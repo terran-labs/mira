@@ -229,8 +229,8 @@ export function grow(kind: Species, lod: Level, seed: number, measure?: HardPart
               tier(4, 2, 3),
               tier(2, 1, 1),
               value,
-              // Subtle night-only bioluminescent spore tips on outer parasol boughs (below zero: night only).
-              !far && b === count - 1 ? (t) => Math.min(0, 2 - 3 * t) : undefined,
+              // Night-only bioluminescent spore tips on outer parasol boughs (below zero: night only, zero daytime change).
+              !far && b >= count - 2 ? (t) => Math.min(0, 1.5 - 2.6 * t) : undefined,
               agedLower,
             )
           }

@@ -24,6 +24,7 @@ import { permitsRoot } from '../surface'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
 import { LOOK_OBSIDIAN } from '../regionalGeology'
+import { fireRegionGroveDensity } from '../fireFlora/fireRegionWeights'
 import { glassRichness, hasGlassCountry } from './country'
 
 export const OBSIDIAN_KINDS = ['spire', 'globe', 'reed', 'fern', 'moss'] as const
@@ -253,8 +254,8 @@ export function* obsidianPlantSiteSteps(
         if (place(p.x, p.z, kind, lo + (hi - lo) * roll * (0.4 + 0.6 * roll))) got++
       }
     }
-    // Tighter organic thicket footprints on Fire so clumps knit into lush groves with open loam clearings (#1700 Round 2).
-    const tight = look === LOOK_OBSIDIAN ? 1 : 0.68
+    // Tighter organic thicket footprints on Fire so clumps knit into lush groves with open drivable lanes (#1700 Round 3).
+    const tight = look === LOOK_OBSIDIAN ? 1 : 0.62
     if (flower) {
       for (let i = 0; i < 12; i++) {
         draws(seed + 1, i)
@@ -267,11 +268,17 @@ export function* obsidianPlantSiteSteps(
       fill(3 + Math.floor(5.99 * big), 'reed', (2.6 + 1.6 * big) * tight, (1.6 + 0.9 * big) * tight, 0.6, 1.2)
       fill(count, 'fern', 7.5 * tight, 5.5 * tight, 0.75, 1.15)
     } else if (kind === 'globes') {
-      fill(4 + Math.floor(5.99 * big), 'globe', (6.5 + 2.5 * big) * tight, (4 + 2 * big) * tight, 0.55, 1.5)
-      if (ferns < 0.4) fill(2, 'fern', 8 * tight, 5 * tight, 0.75, 1.1)
+      if (look === LOOK_OBSIDIAN) {
+        fill(4 + Math.floor(5.99 * big), 'globe', (6.5 + 2.5 * big) * tight, (4 + 2 * big) * tight, 0.55, 1.5)
+        if (ferns < 0.4) fill(2, 'fern', 8 * tight, 5 * tight, 0.75, 1.1)
+      } else {
+        // On Fire, smaller pale-green globe clusters ALWAYS tuck between dense arching ferns (never sitting alone, #1700 Round 3).
+        fill(5 + Math.floor(3.99 * big), 'fern', (4.8 + 1.8 * big) * tight, (3.2 + 1.2 * big) * tight, 0.8, 1.35)
+        fill(2 + Math.floor(2.99 * big), 'globe', (4.2 + 1.6 * big) * tight, (2.8 + 1.1 * big) * tight, 0.65, 1.05)
+      }
     } else {
       fill(4 + Math.floor(5.99 * big), 'fern', (5.5 + 2 * big) * tight, (3.2 + big) * tight, 0.75, 1.45)
-      if (globes < 0.35) fill(1, 'globe', 7 * tight, 5 * tight, 0.7, 1.2)
+      if (globes < 0.35) fill(1, 'globe', 7 * tight, 5 * tight, look === LOOK_OBSIDIAN ? 0.7 : 0.65, look === LOOK_OBSIDIAN ? 1.2 : 1.0)
     }
     if (sites.length === before) return 0
     yield
@@ -350,6 +357,7 @@ export function* obsidianPlantSiteSteps(
     const third = yield* anchor(hand > 0 ? 'spire' : 'globe', next, next + 16, 1, 1.14, hand, hand > 0 ? 3 : 1)
     if (third) {
       around(3, 'reed', third.along + 3, (third.side + 2) * hand, 2.6, 1.8, 0.75, 1.1)
+      if (look !== LOOK_OBSIDIAN) around(3, 'fern', third.along, third.side * hand, 3.6, 2.6, 0.8, 1.25)
       around(2, 'moss', third.along, third.side * hand, 3, 2.4, 0.5, 0.9)
     }
   }
@@ -362,8 +370,9 @@ export function* obsidianPlantSiteSteps(
     if (yield* clump(start.x + a / d * out, start.z + b / d * out, made % 2 ? 'reeds' : 'globes', 0.5 * random(), false)) made++
   }
 
-  // On Fire, gather lush moss, ferns, and round pale seed heads directly around tall canopy trunks
-  // so undergrowth nests beneath umbrella trees and palms rather than scattering evenly (#1700 Round 2).
+  // On Fire, pack dense overlapping ferns, tucked pale-green seed-head clusters, and < 10 cm moss mats
+  // directly around tall canopy trunks for >= 60% grove floor coverage while keeping open drivable lanes
+  // between groves and thinning to ~0.2x in glass plains (#1700 Round 3).
   if (look !== LOOK_OBSIDIAN && standing.length > 0) {
     for (let i = 0; i < standing.length; i++) {
       if (i % 24 === 0) yield
@@ -372,18 +381,22 @@ export function* obsidianPlantSiteSteps(
       const tSeed = hash2(Math.floor(tree.x * 2), Math.floor(tree.z * 2), data.seed ^ 0x1700) | 0
       turn = hash2(tSeed, 0x7475, stream) / 4294967296
       draws(tSeed, 0)
-      if (random() > 0.68) continue
+      const regionGain = fireRegionGroveDensity(data, tree.x, tree.z)
+      if (random() > 0.92 * regionGain) continue
       const skirt = (n: number, kind: ObsidianKind, rMin: number, rMax: number, sMin: number, sMax: number) => {
-        for (let k = 0, got = 0; k < n * 4 && got < n; k++) {
+        for (let k = 0, got = 0; k < n * 5 && got < n; k++) {
           draws(tSeed + 1 + OBSIDIAN_KINDS.indexOf(kind), k)
           const a = random() * TAU
           const dist = tree.radius + rMin + random() * (rMax - rMin)
           if (place(tree.x + Math.cos(a) * dist, tree.z + Math.sin(a) * dist, kind, sMin + (sMax - sMin) * random())) got++
         }
       }
-      skirt(3, 'fern', 0.4, 2.8, 0.75, 1.3)
-      skirt(2, 'globe', 0.8, 3.4, 0.7, 1.25)
-      skirt(4, 'moss', 0.2, 3.0, 0.55, 1.15)
+      // Dense arching ferns hug right up against the tall trunk margin (~3.2..4.6 m from stem).
+      skirt(5, 'fern', 0.55, 2.2, 0.80, 1.35)
+      // Smaller pale-green ribbed seed heads tucked strictly between those ferns.
+      skirt(2, 'globe', 0.70, 2.3, 0.65, 1.02)
+      // Low < 10 cm mossy-loam mats knitting the grove floor together.
+      skirt(4, 'moss', 0.60, 2.4, 0.55, 1.05)
     }
   }
 
@@ -395,8 +408,9 @@ export function* obsidianPlantSiteSteps(
     const x = -half + (cx + 0.2 + 0.6 * random()) * CELL, z = -half + (cz + 0.2 + 0.6 * random()) * CELL
     const roll = random(), pick = random(), big = random()
     const patch = fbm(x * 0.0061 + 3.7, z * 0.0061 - 9.2, data.seed ^ 0x86, 3)
-    const baseRoll = look === LOOK_OBSIDIAN ? 0.12 : 0.07
-    if (roll > baseRoll + 1.9 * patch || glassRichness(look, x, z, size) <= 0) continue
+    const baseRoll = look === LOOK_OBSIDIAN ? 0.12 : 0.055
+    const regionGain = look === LOOK_OBSIDIAN ? 1 : fireRegionGroveDensity(data, x, z)
+    if (roll > (baseRoll + 1.9 * patch) * regionGain || glassRichness(look, x, z, size) <= 0) continue
     const y = ground(x, z)
     if (!(y > SEA_LEVEL + SHORE_CLEAR)) continue
     const dx = wrapDelta(start.x, x, size), dz = wrapDelta(start.z, z, size)

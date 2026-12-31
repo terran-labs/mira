@@ -11,7 +11,9 @@ import { impostorGeometry, type ImpostorAtlas } from '../../src/world/terrain/co
 import { lodDitherKeep } from '../../src/world/lod/lodFadeNode'
 import { lodLevelMesh } from '../../src/world/lod/lodInstances'
 import { fireImpostorMaterial } from '../../src/world/terrain/fireFlora/fireImpostor'
+import { fireRegionGroveDensity, fireRegionWeightsAt } from '../../src/world/terrain/fireFlora/fireRegionWeights'
 import { fireBaseGround, fireRadius, fireSites } from '../../src/world/terrain/fireFlora/layout'
+import { FLORA, type Ground, type Plant } from '../../src/world/terrain/flora'
 import { grow, species } from '../../src/world/terrain/fireFlora/plants'
 import { CRETACEOUS_FIRE_INK, CRETACEOUS_FIRE_LIGHT, fireSurface } from '../../src/world/terrain/fireFlora/surface'
 import { createObsidianGrove } from '../../src/world/terrain/obsidianFlora/grove'
@@ -141,7 +143,7 @@ describe('Cretaceous primordial Fire flora overhaul (#1700)', () => {
     }
   })
 
-  it('gathers Fire undergrowth into tight layered grove thickets around tall canopy trunks', () => {
+  it('gathers Fire undergrowth densely within 4 m of tall trunks and thins glass plains to 0.2x via fireRegionAt', () => {
     const sampler = fireSampler(397952)
     const ground = fireBaseGround(sampler)
     const forest = fireSites(sampler, ground.liquid, ground.banks)
@@ -149,12 +151,72 @@ describe('Cretaceous primordial Fire flora overhaul (#1700)', () => {
     const under = forest.filter(s => s.kind === 'cycad' || s.kind === 'rosette')
     expect(tall.length).toBeGreaterThan(10)
     expect(under.length).toBeGreaterThan(10)
-    let nearTrunk = 0
+    let nearTrunk4m = 0
     for (const u of under) {
-      if (tall.some(t => Math.hypot(u.x - t.x, u.z - t.z) <= 10)) nearTrunk++
+      if (tall.some(t => Math.hypot(u.x - t.x, u.z - t.z) <= 4.5)) nearTrunk4m++
     }
-    expect(nearTrunk / under.length, 'share of low palms/rosettes tucked within 10 m of tall trunks').toBeGreaterThan(0.55)
+    expect(nearTrunk4m / under.length, 'share of cycads/rosettes packed within 4.5 m of tall trunks').toBeGreaterThan(0.55)
+
+    // Without fireRegions (legacy Kalraith / look 5), weights default to ridge=1 and density=1.
+    const legacyW = fireRegionWeightsAt(sampler.data, 0, 0)
+    expect(legacyW).toEqual({ ridge: 1, canyon: 0, plains: 0 })
+    expect(fireRegionGroveDensity(sampler.data, 0, 0)).toBe(1)
+
+    // With #1699 fireRegions attached, ridge & canyon keep 1.0x density while glass plains thin to 0.20x.
+    const side = 5
+    const ridgeMap = { side, valley: new Float32Array(side * side).fill(-120), coast: new Float32Array(side * side).fill(-120) }
+    const canyonMap = { side, valley: new Float32Array(side * side).fill(120), coast: new Float32Array(side * side).fill(120) }
+    const plainsMap = { side, valley: new Float32Array(side * side).fill(-120), coast: new Float32Array(side * side).fill(120) }
+    expect(fireRegionGroveDensity({ ...sampler.data, fireRegions: ridgeMap } as never, 0, 0)).toBeCloseTo(1, 5)
+    expect(fireRegionGroveDensity({ ...sampler.data, fireRegions: canyonMap } as never, 0, 0)).toBeCloseTo(1, 5)
+    expect(fireRegionGroveDensity({ ...sampler.data, fireRegions: plainsMap } as never, 0, 0)).toBeCloseTo(0.2, 5)
   }, 60_000)
+
+  it('keeps Fire moss < 10 cm, globes pale-green ribbed, spire slender, and zero orange grass confetti in moss hollows', () => {
+    // Moss mats on Fire stay strictly < 10 cm high across all LOD tiers.
+    for (const tier of [0, 1, 2] as const) {
+      const m = growPlant('moss', tier, true)
+      expect(m.boundingBox!.max.y, `Fire moss tier ${tier} < 10 cm`).toBeLessThan(0.10)
+      m.dispose()
+    }
+    // Pale-green seed heads (never white/grey balloons: green leads red and blue stays below green).
+    const pale = new THREE.Color(CRETACEOUS_GLASS_INK.seedPale).convertLinearToSRGB()
+    expect(pale.g).toBeGreaterThan(pale.r * 1.1)
+    expect(pale.b).toBeLessThan(pale.g * 0.75)
+
+    // Slender Fire flowering spire is substantially narrower than legacy Obsidian spire above the basal rosette.
+    const fireSpire = growPlant('spire', 0, true), obsSpire = growPlant('spire', 0, false)
+    const upperWidth = (geo: THREE.BufferGeometry) => {
+      const pos = geo.getAttribute('position')
+      let maxR = 0
+      for (let i = 0; i < pos.count; i++) {
+        if (pos.getY(i) > 1.2) maxR = Math.max(maxR, Math.hypot(pos.getX(i), pos.getZ(i)))
+      }
+      return maxR
+    }
+    expect(upperWidth(fireSpire), 'Fire spire slender raceme').toBeLessThan(upperWidth(obsSpire) * 0.85)
+    fireSpire.dispose()
+    obsSpire.dispose()
+
+    // Orange copper grass / anemones / tubes (FLORA[0]) produce ZERO tufts in moss hollows (flow=0, rock<=0.35),
+    // while still growing along lava banks (flow=0.9) and volcanic crack edges (rock=0.72).
+    const [grass, anemones, tubes] = FLORA[0].layers(100)
+    const sampleCell = (layer: typeof grass, g: Partial<Ground>) => {
+      let grown = 0
+      const base: Ground = { x: 0, z: 0, y: 12, patch: 0.9, region: 0.8, rock: 0.2, flow: 0, clumpD: 0.2, clump: 0.5, outX: 1, outZ: 0, treeLine: 100, pocket: 0.5, ...g }
+      for (let i = 0; i < 256; i++) {
+        const out: Plant = { scale: 0, r: 1, g: 1, b: 1, lx: 0, lz: 0, shape: 0 }
+        layer.grow(base, Math.imul(i + 1, 2654435761) >>> 0, out)
+        if (out.scale > 0) grown++
+      }
+      return grown
+    }
+    for (const layer of [grass, anemones, tubes]) {
+      expect(sampleCell(layer, { flow: 0, rock: 0.25 }), 'zero orange tufts in moss hollow').toBe(0)
+      expect(sampleCell(layer, { flow: 0.85, rock: 0.25 }), 'grows on lava bank').toBeGreaterThan(0)
+      expect(sampleCell(layer, { flow: 0, rock: 0.72 }), 'grows on crack edge').toBeGreaterThan(0)
+    }
+  })
 
   it('keeps Fire flora shaders compiling cleanly on desktop and mobile with zero extra buffers', () => {
     const map = new THREE.DataTexture(new Uint8Array([40, 210, 165, 255]), 1, 1)

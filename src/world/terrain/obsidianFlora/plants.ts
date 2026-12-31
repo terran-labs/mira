@@ -48,11 +48,15 @@ export const CRETACEOUS_GLASS_INK = {
   vividTeal: 0x526b2d,
   brightJade: 0x768c3c,
   paleAqua: 0xaab9ab,
-  // Pale silvery-sage stippled seed heads (Artboard B bottom-right beside lava).
-  seedPore: 0x283429,
-  seedDark: 0x475647,
-  seedMid: 0x778979,
-  seedPale: 0xaab9ab,
+  // Pale-green stippled/ribbed seed heads (5..9 smaller clustered orbs tucked in ferns, #1700 Round 3).
+  seedPore: 0x1d2b16,
+  seedDark: 0x354d26,
+  seedMid: 0x5c803d,
+  seedPale: 0x8bb062,
+  // Grounded dark mossy-loam tones closely matching #1699 soil hollows (< 10 cm mats, zero plastic yellow-green).
+  mossDeep: 0x1a2113,
+  mossMid: 0x29371c,
+  mossTop: 0x3b4e27,
   // Aged rust/ochre touch for older outer fern tips and muted sage-gold flowering spire spikes.
   rustFrond: 0x6d4f25,
   deepBud: 0x28351b,
@@ -241,20 +245,22 @@ function globe(s: Shape, tier: Tier, R: number, high: number, random: () => numb
 }
 
 function spire(s: Shape, tier: Tier, random: () => number, onFire: boolean) {
-  globe(s, tier, 0.6, 0.2, random, 0.75, onFire)
+  globe(s, tier, onFire ? 0.52 : 0.6, 0.2, random, onFire ? 0.72 : 0.75, onFire)
   const c = CRETACEOUS_GLASS_INK
-  const H = 3.32
+  const H = onFire ? 3.15 : 3.32
   const path = (t: number) => v3(0.24 * t * t + 0.035 * sin(t * 5), 0.12 + (H - 0.12) * t, 0.09 * sin(t * 2.6) * t)
   stem(s, [7, 5, 3][tier], [[0, 0.12, 0.26, 0.45, 0.65, 0.85, 1], [0, 0.26, 0.6, 1], [0, 0.4]][tier], path,
-    t => 0.06 * (1 - t) ** 0.7 + 0.012, t => ({
+    t => (onFire ? 0.042 : 0.06) * (1 - t) ** 0.7 + 0.010, t => ({
       tint: onFire ? mixInk(c.deepForest, c.deepBud, t * 1.4) : mixInk(paint.ash, paint.oxblood, t * 1.8),
       sway: 0.3 * t * t, silver: 0.4 * (1 - t),
     }))
-  const FROM = 0.2
-  /** How far the flowers stand from the stem, `f` of the way up the head: loose low down, close at the tip. */
-  const swell = (f: number) => 0.016 + 0.235 * sin(PI * (0.13 + 0.87 * f)) ** 0.7 * (1 - 0.5 * f)
+  const FROM = onFire ? 0.28 : 0.2
+  /** Slender tapering raceme on Fire (#1700 Round 3); legacy Obsidian keeps its fuller spindle. */
+  const swell = (f: number) => onFire
+    ? 0.012 + 0.112 * sin(PI * (0.12 + 0.88 * f)) ** 0.8 * (1 - 0.60 * f)
+    : 0.016 + 0.235 * sin(PI * (0.13 + 0.87 * f)) ** 0.7 * (1 - 0.5 * f)
   const wayUp = (f: number) => FROM + (1 - FROM) * f
-  /** Upper flowers open into luminous cyan-aquamarine blossoms on Fire, amber on legacy Obsidian. */
+  /** Upper flowers open into luminous sage-gold & cyan tips on Fire, amber on legacy Obsidian. */
   const rose = (f: number, k: number) => onFire
     ? mixInk(c.deepBud, c.midBloom, k).lerp(mixInk(c.brightBloom, c.bioCyan, k), smooth(0.45, 0.8, f))
     : mixInk(paint.oxblood, paint.copper, k).lerp(mixInk(paint.rust, paint.amber, k), smooth(0.52, 0.8, f))
@@ -263,29 +269,29 @@ function spire(s: Shape, tier: Tier, random: () => number, onFire: boolean) {
   s.patch(around, along, (u, f) => {
     const i = Math.round(u * around) % around, j = Math.round(f * along), k = rough[j * around + i]
     const a = u * TAU, cPos = path(wayUp(f))
-    const r = swell(f) * (tier === 2 ? 0.98 + 0.42 * k : tier ? 0.9 + 0.14 * k : 0.86) * (f <= 0 || f >= 1 ? 0.15 : 1)
+    const r = swell(f) * (tier === 2 ? (onFire ? 0.94 + 0.22 * k : 0.98 + 0.42 * k) : tier ? 0.9 + 0.12 * k : 0.88) * (f <= 0 || f >= 1 ? 0.15 : 1)
     return {
       p: cPos.add(v3(cos(a) * r, 0, sin(a) * r)), tint: rose(f, tier ? 0.12 + 0.7 * k : 0.15 + 0.3 * k),
       sway: 0.3 * wayUp(f) ** 2, soft: 0.4,
     }
   }, p => v3(p.x - 0.08, 0.1, p.z), 0.45, true)
   if (tier === 2) return
-  // Round cupped flowers, crowded over one another: full at the base, buds at the tip, a few standing proud.
-  // The middle shape has half as many, each still round, and the paint of the body says the rest.
-  const n = tier ? 62 : 250, nv = 3
+  // On Fire, finer florets stay tightly seated into the slender rachis (zero floating lumps at outline, #1700 Round 3).
+  const n = tier ? (onFire ? 56 : 62) : (onFire ? 210 : 250), nv = 3
   for (let i = 0; i < n; i++) {
     const f = 0.99 * (i + 0.5) / n, a = i * GOLDEN + 0.5 * random(), t = wayUp(f)
-    const stands = random() < 0.14, proud = stands ? 1.22 + 0.2 * random() : 0.88 + 0.2 * random()
-    const size = (tier ? 0.118 : 0.083) * (1 - 0.6 * f) * (0.78 + 0.5 * random())
+    const stands = !onFire && random() < 0.14
+    const proud = onFire
+      ? 0.70 + 0.16 * random()
+      : stands ? 1.22 + 0.2 * random() : 0.88 + 0.2 * random()
+    const size = (onFire ? (tier ? 0.064 : 0.046) : (tier ? 0.118 : 0.083)) * (1 - 0.58 * f) * (0.82 + 0.36 * random())
     const face = v3(cos(a), 0.1 - 0.6 * (1 - f) * random(), sin(a)).normalize()
     const side = face.clone().cross(UP).normalize(), top = side.clone().cross(face)
     const at = path(t).addScaledVector(v3(cos(a), 0, sin(a)), swell(f) * proud)
     const shade = random(), bud = Math.max(0, (f - 0.7) / 0.3)
-    // A flower lying on the head stops at its widest: its back faces the stem, where nobody sees it.
     const rows = tier || stands ? nv : nv - 1
     s.patch(!tier && bud > 0 ? 6 : 8, rows, (u, along) => {
       const v = along * rows / nv
-      // A ball open at the front: round shoulders, a shallow cup in the middle, the back drawn in to the stem.
       const b = u * TAU, turn = v * PI * 0.8, r = size * sin(turn) * (1 + 0.07 * cos(b * 5) * (1 - bud))
       const out = size * (0.85 * cos(turn) - 0.5 * (1 - bud) * (1 - v) ** 4)
       return {
@@ -450,17 +456,19 @@ function moss(s: Shape, tier: Tier, random: () => number, onFire: boolean) {
   const c = CRETACEOUS_GLASS_INK
   // Its rim is the ground's colour already, and must not be darker than it.
   s.foot = 0.02
-  const LOBES = 9, BUMPS = 38, wave = random() * TAU
+  const LOBES = onFire ? 11 : 9, BUMPS = 38, wave = random() * TAU
   const lobes = Array.from({ length: LOBES }, (_, i) => {
-    // Broad and small ones by turns, never evenly spaced.
-    const a = (i + 0.8 * random()) * TAU / LOBES, wide = 0.08 + 0.17 * random() ** 1.5, out = 0.76 - wide - 0.17 * random()
-    return { x: cos(a) * out, z: sin(a) * out, wide, high: 0.7 + 0.3 * random() }
+    // Broad and small ones by turns, with deeper irregular organic breaks on Fire (#1700 Round 3).
+    const a = (i + 0.8 * random()) * TAU / LOBES
+    const wide = onFire ? 0.06 + 0.16 * random() ** 1.6 : 0.08 + 0.17 * random() ** 1.5
+    const out = (onFire ? 0.72 : 0.76) - wide - (onFire ? 0.24 : 0.17) * random()
+    return { x: cos(a) * out, z: sin(a) * out, wide, high: 0.65 + 0.35 * random() }
   })
-  /** Metres from the middle to the edge that shows: a round heart and its lobes, the same in all three shapes. */
+  /** Metres from the middle to the edge that shows: a broken organic edge on Fire, round heart + lobes on Obsidian. */
   const rim = (a: number) => lobes.reduce((far, l) => {
     const along = l.x * cos(a) + l.z * sin(a), off = l.x * sin(a) - l.z * cos(a)
     return Math.max(far, along + Math.sqrt(Math.max(0, l.wide * l.wide - off * off)))
-  }, 0.5 + 0.04 * sin(2 * a + wave) + 0.03 * sin(3 * a - wave))
+  }, (onFire ? 0.36 : 0.5) + (onFire ? 0.09 : 0.04) * sin(2 * a + wave) + (onFire ? 0.07 : 0.03) * sin(3 * a - wave) + (onFire ? 0.04 * sin(5 * a + wave * 1.7) : 0))
   const bumps = [...lobes, ...Array.from({ length: BUMPS }, (_, i) => {
     const a = i * GOLDEN + 0.5 * random(), r = 0.92 * Math.sqrt((i + 0.4 + 0.3 * random()) / BUMPS) * rim(a)
     return { x: cos(a) * r, z: sin(a) * r, wide: 0.09 + 0.07 * random(), high: 0.6 + 0.4 * random() }
@@ -472,95 +480,115 @@ function moss(s: Shape, tier: Tier, random: () => number, onFire: boolean) {
       const p = v3(x + cos(a) * r, 0, z + sin(a) * r), [y, bump] = lift(t, p.x, p.z, edge - r)
       p.y = under ? -1.2 * dive : y
       // Moss as far as it stands up, and the ground where it lies down to it: cushions keep their colour, hollows lose it.
-      const shift = smooth(0.5, 1, t + 0.16 * sin(7 * p.x + 5 * p.z + wave)), ground = 1 - smooth(0.002, 0.034, p.y)
+      const shift = smooth(0.5, 1, t + 0.16 * sin(7 * p.x + 5 * p.z + wave))
+      const ground = onFire ? 1 - smooth(0.004, 0.028, p.y) : 1 - smooth(0.002, 0.034, p.y)
       const tint = onFire
-        ? mixInk(c.deepForest, c.brightEmerald, bump).lerp(mixInk(c.deepTeal, c.jadeTeal, bump), 0.55 * shift).lerp(s.ground, ground)
+        ? mixInk(c.mossDeep, c.mossTop, bump).lerp(mixInk(c.mossDeep, c.mossMid, bump), 0.45 * shift).lerp(s.ground, ground)
         : mixInk(paint.basalt, paint.sage, bump).lerp(mixInk(paint.ironwood, paint.bronze, bump), 0.85 * shift).lerp(s.ground, ground)
       return {
         p, tint,
-        soft: 0.25 * (1 - ground), tilt: v3(0, 4 * ground, 0),
+        soft: (onFire ? 0.12 : 0.25) * (1 - ground), tilt: v3(0, 4 * ground, 0),
       }
     }, p => v3((p.x - x) * 0.4, 0.6, (p.z - z) * 0.4), 0.15)
   mat([14, 9, 6][tier], 0, 0, rim, 0.1, (t, x, z, inside) => {
     let bump = 0
     for (const b of bumps) bump = Math.max(bump, b.high * Math.max(0, 1 - ((x - b.x) ** 2 + (z - b.z) ** 2) / (b.wide * b.wide)))
     const round = Math.sqrt(bump)
+    // On Fire, keep moss mats strictly < 10 cm high (max ~7.5 cm) with wide feathered edges matching dark mossy loam (#1700 Round 3).
+    if (onFire) {
+      return [(0.016 + 0.022 * (1 - t * t) + [0.036, 0.032, 0.026][tier] * round) * smooth(0, 0.30, inside), round]
+    }
     return [(0.05 + 0.055 * (1 - t * t) + [0.085, 0.08, 0.06][tier] * round) * smooth(0, 0.21, inside), round]
   })
-  // Single tufts, each in the deepest gap of its quarter. With them it still covers no more than MOSS_COVERS (sites.ts).
-  for (let i = 0; i < 4; i++) {
-    const a = Array.from({ length: 12 }, (_, k) => (i + k / 12) * TAU / 4).reduce((best, at) => rim(at) < rim(best) ? at : best)
-    const wide = 0.055 + 0.035 * random(), out = Math.min(0.77 - wide, rim(a) + 0.5 * wide + 0.05 * random())
-    mat([4, 2, 2][tier], cos(a) * out, sin(a) * out, () => wide, 0.06, t => [0.8 * wide * (1 - smooth(0.1, 1, t)), 0.9 - 0.4 * t])
+  // Detached outer moss tufts in the scalloped gaps break up any continuous rim while staying inside MOSS_COVERS.
+  const outerTufts = onFire ? 6 : 4
+  for (let i = 0; i < outerTufts; i++) {
+    const a = Array.from({ length: 12 }, (_, k) => (i + k / 12) * TAU / outerTufts).reduce((best, at) => rim(at) < rim(best) ? at : best)
+    const wide = (onFire ? 0.048 : 0.055) + 0.035 * random(), out = Math.min(0.77 - wide, rim(a) + 0.55 * wide + 0.05 * random())
+    mat([4, 2, 2][tier], cos(a) * out, sin(a) * out, () => wide, 0.06, t => [(onFire ? 0.42 : 0.8) * wide * (1 - smooth(0.1, 1, t)), 0.88 - 0.38 * t])
   }
 }
 
-/** Calibrated night-glow weight for Fire clustered pale seed heads across LOD tiers 0..2. */
-const SEED_LIGHT = [1, 1.07, 1.24]
+/** Calibrated night-glow weight for Fire clustered pale-green seed heads across LOD tiers 0..2. */
+const SEED_LIGHT = [1, 1.07, 1.29]
 
 /**
- * Artboard B clustered round pale stippled seed heads on slender curved olive stalks rising out
- * of a tight dark mossy-olive leaf collar (#1700 Round 2). Strictly inside OBSIDIAN_SHAPE.globe.
+ * Clustered smaller pale-green ribbed/stippled seed heads (7 orbs per cluster, readable from 5 m)
+ * rising on slender stalks out of a mossy-olive basal collar, tucked between ferns (#1700 Round 3).
+ * Strictly inside OBSIDIAN_SHAPE.globe.
  */
 function seedHeads(s: Shape, tier: Tier, random: () => number) {
   const c = CRETACEOUS_GLASS_INK
   s.foot = 0.12
-  // Basal mossy-olive rosette collar hugging the ground around the stalks.
-  const leaves = [28, 16, 10][tier], rows = [4, 3, 2][tier]
+  // Basal mossy-olive leaf collar hugging the ground around the stalks.
+  const leaves = [24, 14, 9][tier], rows = [4, 3, 2][tier]
   for (let i = 0; i < leaves; i++) {
     const a = i * GOLDEN + 0.18 * random(), out = v3(cos(a), 0, sin(a)), side = v3(-sin(a), 0, cos(a))
-    const long = 0.34 + 0.16 * random(), arch = 0.18 + 0.14 * random(), width = [0.052, 0.068, 0.082][tier]
-    const tone = 0.85 + 0.28 * random()
+    const long = 0.32 + 0.15 * random(), arch = 0.18 + 0.13 * random(), width = [0.048, 0.062, 0.076][tier]
+    const tone = 0.84 + 0.28 * random()
     const aged = i % 5 === 0
     s.patch(tier === 2 ? 1 : 2, rows, (u, v) => {
       const e = u * 2 - 1, w = width * sin(PI * (0.12 + 0.88 * v))
-      const p = out.clone().multiplyScalar(0.05 + long * v)
+      const p = out.clone().multiplyScalar(0.04 + long * v)
         .addScaledVector(UP, -0.05 + arch * sin(PI * 0.78 * v) - 0.04 * v * v)
         .addScaledVector(side, e * w)
-      const tint = (aged ? mixInk(c.deepForest, c.sheathJade, 0.25 + 0.65 * v) : mixInk(c.deepForest, 0x688634, 0.18 + 0.82 * v))
+      const tint = (aged ? mixInk(c.deepForest, c.sheathJade, 0.25 + 0.65 * v) : mixInk(c.deepForest, c.emerald, 0.2 + 0.8 * v))
         .multiplyScalar(tone * (0.72 + 0.28 * smooth(0, 0.22, p.y)))
         .lerp(s.ground, (1 - v) * 0.35)
       return { p, tint, sway: 0.04 * v, soft: 0.2 * v }
     }, p => v3(p.x * 0.7, 0.85, p.z * 0.7), 0.45)
   }
-  // 4 clustered spherical stippled pale-sage seed heads at staggered heights on curved dark stalks.
+  // 7 smaller pale-green ribbed/stippled seed heads (5..9 per cluster) at staggered heights on dark stalks.
   const orbs = [
-    { x: 0.01, y: 0.78, z: -0.01, r: 0.215, main: true },
-    { x: 0.24, y: 0.59, z: 0.15, r: 0.165, main: false },
-    { x: -0.22, y: 0.55, z: 0.17, r: 0.155, main: false },
-    { x: 0.06, y: 0.50, z: -0.24, r: 0.145, main: false },
+    { x: 0.01, y: 0.70, z: -0.02, r: 0.112, lit: true },
+    { x: 0.20, y: 0.59, z: 0.11, r: 0.098, lit: true },
+    { x: -0.19, y: 0.56, z: 0.13, r: 0.094, lit: true },
+    { x: 0.06, y: 0.51, z: -0.21, r: 0.090, lit: false },
+    { x: -0.21, y: 0.45, z: -0.13, r: 0.084, lit: false },
+    { x: 0.22, y: 0.43, z: -0.12, r: 0.082, lit: false },
+    { x: -0.02, y: 0.40, z: 0.23, r: 0.078, lit: false },
   ] as const
-  const uSegs = [12, 8, 6][tier], vSegs = [8, 6, 4][tier]
+  const uSegs = [16, 10, 6][tier], vSegs = [8, 6, 4][tier]
   for (let k = 0; k < orbs.length; k++) {
     const o = orbs[k]
-    const headBase = v3(o.x, o.y - o.r * 0.82, o.z)
+    const headBase = v3(o.x, o.y - o.r * 0.80, o.z)
     const stalkPath = (t: number) => v3(
-      o.x * (0.22 * t + 0.78 * t * t),
+      o.x * (0.20 * t + 0.80 * t * t),
       -0.06 + (headBase.y + 0.06) * t,
-      o.z * (0.22 * t + 0.78 * t * t),
+      o.z * (0.20 * t + 0.80 * t * t),
     )
-    stem(s, [6, 4, 3][tier], [0, 0.35, 0.72, 1], stalkPath, t => 0.022 * (1 - 0.35 * t), t => ({
+    stem(s, [5, 4, 3][tier], [0, 0.38, 0.74, 1], stalkPath, t => 0.015 * (1 - 0.35 * t), t => ({
       tint: mixInk(c.basaltMoss, c.sheathJade, t).lerp(s.ground, Math.max(0, 1 - t * 3)),
       sway: 0.06 * t * t,
     }))
     const centre = v3(o.x, o.y, o.z)
     s.patch(uSegs, vSegs, (u, v) => {
       const a = u * TAU, b = (0.04 + 0.92 * v) * PI
-      const pore = 0.5 + 0.5 * sin(a * 7 + k * 1.9) * cos(b * 6 - k * 1.3)
-      const rad = o.r * (0.96 + 0.06 * pore)
+      // 8 sculpted longitudinal ribs + stippled pores so texture reads cleanly from 5 m away.
+      const rib = 0.5 + 0.5 * cos(a * 8 + k * 1.1)
+      const stipple = 0.5 + 0.5 * sin(a * 8 + k * 1.7) * cos(b * 6 - k * 1.3)
+      const rad = o.r * (0.86 + 0.11 * rib + 0.08 * stipple)
       const dir = v3(sin(b) * cos(a), cos(b), sin(b) * sin(a))
+      const tangent = v3(-sin(a), 0, cos(a))
       const p = centre.clone().addScaledVector(dir, rad)
-      // Shadowed mossy underside, stippled pale silvery-sage crown (Artboard B seed heads).
-      const topShare = smooth(-0.65, 0.75, dir.y)
-      const tint = mixInk(c.seedDark, c.seedMid, topShare)
-        .lerp(ink(c.seedPale), smooth(0.35, 0.9, topShare) * (0.55 + 0.45 * pore))
-        .lerp(ink(c.seedPore), smooth(0.76, 0.98, 1 - pore) * 0.45)
-      // Subtle night-only core glow on the main orb, calibrated across all 3 LODs.
-      const ember = o.main
-        ? -0.26 * SEED_LIGHT[tier] * smooth(0.25, 0.7, sin(b)) * Math.max(0, cos(a * 2 - 1.4)) ** 2
+      const topShare = smooth(-0.6, 0.75, dir.y)
+      const groove = (1 - rib) * 0.65 + (1 - stipple) * 0.35
+      // Crisp pale-green ribbed heads with dark olive-moss grooves (zero white balloon look).
+      const tint = mixInk(c.seedDark, c.seedMid, topShare * (0.55 + 0.45 * rib))
+        .lerp(ink(c.seedPale), smooth(0.28, 0.88, topShare) * (0.35 + 0.65 * rib))
+        .lerp(ink(c.seedPore), smooth(0.55, 0.96, groove) * 0.58)
+      const ember = o.lit
+        ? -0.34 * SEED_LIGHT[tier] * smooth(0.22, 0.72, sin(b)) * Math.max(0, cos(a * 2 - 1.2)) ** 2
         : 0
-      return { p, tint, sway: 0.065 * (o.y / 0.8), silver: 0.16 * topShare, soft: 0.45 * topShare, ember }
-    }, p => p.clone().sub(centre), 0.7, true)
+      return {
+        p, tint,
+        sway: 0.065 * (o.y / 0.72),
+        silver: 0.08 * topShare * rib,
+        soft: 0.32 * topShare,
+        ember,
+        tilt: tier === 2 ? undefined : tangent.multiplyScalar(-0.35 * sin(a * 8 + k * 1.1) * sin(b)),
+      }
+    }, p => p.clone().sub(centre), 0.55, true)
   }
 }
 

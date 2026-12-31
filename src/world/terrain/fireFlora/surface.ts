@@ -74,9 +74,10 @@ export const CRETACEOUS_FIRE_LIGHT = {
   /** Warm golden-amber sunlit leaf transmission by day (Artboard B rim light). */
   transmission: [0.88, 0.78, 0.30] as const,
   /** Cool turquoise-cyan reserved strictly for night bioluminescence. */
-  bioCyan: [0.16, 0.88, 0.92] as const,
-  warmCone: [0.96, 0.44, 0.16] as const,
-  canopy: 0.48,
+  bioCyan: [0.18, 0.94, 0.96] as const,
+  /** Warm glowing volcanic amber cones and branch tips after dusk (#1700 Round 3). */
+  warmCone: [1.06, 0.50, 0.17] as const,
+  canopy: 0.56,
 } as const
 
 const ink = Object.fromEntries(Object.entries(CRETACEOUS_FIRE_INK).map(([name, hex]) =>
@@ -251,8 +252,8 @@ export function atlas(seed: number, mobile: boolean) {
 
 const BIO_CYAN_LIGHT = vec3(...CRETACEOUS_FIRE_LIGHT.bioCyan).mul(CRETACEOUS_FIRE_LIGHT.canopy)
 const WARM_CONE_LIGHT = vec3(...CRETACEOUS_FIRE_LIGHT.warmCone).mul(CRETACEOUS_FIRE_LIGHT.canopy)
-/** How bright a bioluminescent spore tip is on araucaria branches at night. */
-const SPORE_TIP = 2.1
+/** How bright bioluminescent spore tips are on umbrella-tree branches at dusk and night (#1700 Round 3). */
+const SPORE_TIP = 2.85
 /** How much of its glow a warm cone or bioluminescent blossom gives, by its paint. */
 const hotPaint = (peak: T.Node<'float'>) => peak.mul(0.8).add(0.2)
 /** Blend between warm volcanic cone glow and cool Cretaceous cyan bioluminescence from local paint hue. */
@@ -316,13 +317,13 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   const scatter = (colour: T.Node<'vec3'>, leafy: T.Node<'float'>) =>
     colour.mul(vec3(...CRETACEOUS_FIRE_LIGHT.transmission)).mul(leafy).mul(light)
   // Warmth above zero pulses gently on warm volcanic cones and night-bioluminescent rosettes.
-  const burn = pulse.mul(dusk.mul(2.3).add(0.45))
+  const burn = pulse.mul(dusk.mul(2.85).add(0.45))
   const heat = warmth.max(0).mul(burn).mul(hotPaint(max(tex.r, tex.b)))
-  // Below zero it is a subtle night-only bioluminescent spore sparkle at araucaria branch tips.
+  // Below zero it is a night-only amber + turquoise bioluminescent sparkle at umbrella branch tips (#1700 Round 3).
   const rib = smoothstep(0.02, 0.09, uv().x.mul(4).fract().sub(0.5).abs())
   const tipLuma = max(tex.g, tex.b)
   const tips = tipLuma.mul(tipLuma).mul(tipLuma)
-  const share = smoothstep(8, 32, toEye.length()).mul(0.09).add(0.04)
+  const share = smoothstep(8, 32, toEye.length()).mul(0.11).add(0.05)
   const points = warmth
     .negate()
     .max(0)
@@ -330,7 +331,9 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
     .mul(tips.mul(tips).add(tipLuma.mul(share)))
     .mul(dusk)
     .mul(SPORE_TIP)
-  material.emissiveNode = scatter(tex.rgb, leaf).add(glowTint(tex.rgb).mul(heat)).add(BIO_CYAN_LIGHT.mul(points))
+  const tipHue = sin(positionWorld.x.mul(0.37).add(positionWorld.z.mul(0.29))).mul(0.5).add(0.5)
+  const tipColor = mix(WARM_CONE_LIGHT, BIO_CYAN_LIGHT, tipHue)
+  material.emissiveNode = scatter(tex.rgb, leaf).add(glowTint(tex.rgb).mul(heat)).add(tipColor.mul(points))
   material.maskNode = lodDitherKeep(carried.z)
   // A leaf's own normal, on both of its sides, as the flat picture has it.
   material.normalNode = mobile ? normalViewGeometry : bumpMap(tex.g, float(0.42), normalViewGeometry)

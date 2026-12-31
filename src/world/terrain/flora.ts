@@ -1793,6 +1793,61 @@ function ember(c: Ground, h: number, out: Plant): void {
   setTint(out, unit(h, 4) < 0.05 ? volcanicInk.amber : volcanicBlooms[index], 0.12, h)
 }
 
+/**
+ * Fire (Veslanis, look 0) ground cover: restrict orange copper grass tufts, anemones, and tubes
+ * strictly to lava banks (c.flow > 0.22) and volcanic crack/rock edges (c.rock > 0.48), leaving
+ * mossy soil hollows free of orange confetti (#1700 Round 3). Legacy look 5 keeps volcanicLayers.
+ */
+function fireLayers(): LayerSpec[] {
+  return [
+    {
+      // Dark blades with ember tips strictly on lava banks and rock/crack lips (zero in moss hollows).
+      n: 176, spacing: 0.8, shade: true, ownRockRule: true, region: false, stands: 'leaves', ...grass(6, 0.5, volcanicInk.basalt, volcanicInk.copper, { glow: volcanicLight.blade, curl: 0.25, width: 0.036 }),
+      grow(c, h, out) {
+        if (c.rock > 0.85 && c.flow < 0.3) return
+        if (c.flow <= 0.22 && c.rock <= 0.48) return
+        const edge = Math.max(smooth(0.22, 0.65, c.flow), smooth(0.48, 0.78, c.rock) * 0.72)
+        if (edge <= 0) return
+        const roll = unit(h, 2)
+        if (roll > 0.12 + 0.82 * edge) return
+        const k = clumped(c, h, out, 1.9)
+        if (!k) return
+        out.scale = (0.55 + 0.65 * edge) * k
+        const v = 0.8 + 0.4 * c.clump
+        out.r = v; out.g = v * (0.85 + 0.3 * unit(h, 12)); out.b = v
+      },
+    },
+    {
+      // Anemones strictly along lava banks and volcanic crack edges (zero in moss hollows).
+      n: 48, spacing: 3.2, geometry: anemone(), stands: 'leaves', ownRockRule: true, clumps: false,
+      grow(c, h, out) {
+        if (c.rock > 0.9 && c.flow < 0.3) return
+        if (c.flow <= 0.22 && c.rock <= 0.48) return
+        const edge = Math.max(smooth(0.22, 0.65, c.flow), smooth(0.48, 0.78, c.rock) * 0.55)
+        const roll = unit(h, 22)
+        if (roll > 0.04 + 0.58 * edge) return
+        out.scale = (0.55 + 0.6 * unit(h, 2)) * (1 + 0.35 * c.flow)
+        ember(c, h, out)
+      },
+    },
+    {
+      // Tube clumps strictly along lava banks, pool rings, and volcanic crack edges (zero in moss hollows).
+      n: 64, spacing: 3.2, geometry: tubes(), stands: 'stalks', ownRockRule: true, clumps: false,
+      grow(c, h, out) {
+        if (c.rock > 0.9 && c.flow < 0.3) return
+        if (c.flow <= 0.22 && c.rock <= 0.48) return
+        const edge = Math.max(smooth(0.22, 0.65, c.flow), smooth(0.48, 0.78, c.rock) * 0.5)
+        const roll = unit(h, 22)
+        if (roll > 0.03 + 0.42 * edge) return
+        out.scale = (0.7 + 1.0 * unit(h, 2)) * (1 + 0.3 * c.flow)
+        ember(c, h, out)
+      },
+    },
+    // Rising amber embers over lava banks and warm volcanic growth after dark.
+    nightLife((c) => (c.rock > 0.9 && c.flow < 0.3 ? 0 : 0.55 * (0.03 + 0.38 * c.flow + 0.1 * smooth(0.6, 0.8, c.patch))), [...volcanicBlooms, volcanicInk.amber], true, undefined, { region: false }),
+  ]
+}
+
 function volcanicLayers(): LayerSpec[] {
   return [
     {
@@ -1965,7 +2020,7 @@ export function hasGroundFlora(look: number): boolean {
 }
 
 export const FLORA: Record<number, Flora> = {
-  0: { layers: volcanicLayers, shade: volcanicInk.umber },
+  0: { layers: fireLayers, shade: volcanicInk.umber },
   1: { layers: () => desertLayers(true), shade: 0xa08a68 },
   2: { layers: alpineLayers, shade: 0x7a9060 },
   3: { layers: () => archipelagoLayers(), shade: 0x6a9058 },
