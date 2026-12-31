@@ -4,10 +4,8 @@ import { rng } from '../noise'
 import type { Ground } from './shape'
 import { bladeSurface } from './surface'
 
-export interface Shelf {
-  x: number; z: number; ground: number; heading: number
-  length: number; width: number; rise: number; thick: number; seed: number
-}
+import type { Shelf } from './layout'
+export type { Shelf } from './layout'
 
 /** Drive toward the lip at (x,z), along +Z turned towards +X. The ground
  * makes the climb. These plates cap only the last metres by the crack. */
