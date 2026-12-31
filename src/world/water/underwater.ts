@@ -735,7 +735,10 @@ export class Underwater {
                 // Focused light brightens and spread light dims, so the bed keeps its own light on average.
                 lit.mulAssign(light.sub(1).mul(nearGain.mul(upFace)).add(1).max(0.04))
               }
-              if (builder.hasGeometryAttribute?.('normal')) {
+              const hasSmoothNormal = Boolean(
+                (builder as unknown as { hasGeometryAttribute?: (name: string) => boolean }).hasGeometryAttribute?.('normal'),
+              )
+              if (hasSmoothNormal) {
                 // Smooth interpolated world normal prevents flat-triangle caustic quads on curved
                 // underwater creatures and hulls while still rejecting downward-facing ceilings (#1757, #1085).
                 const nySmooth = normalWorld.y.toVar()
@@ -778,7 +781,9 @@ export class Underwater {
       // Omitted at compile time on non-Mire worlds (latched in once the Mire is entered).
       if (includeWater && includeMire && receivesBedLight) {
         If(mire.greaterThan(0.001), () => {
-          const hasSmoothNormal = Boolean(builder.hasGeometryAttribute?.('normal'))
+          const hasSmoothNormal = Boolean(
+            (builder as unknown as { hasGeometryAttribute?: (name: string) => boolean }).hasGeometryAttribute?.('normal'),
+          )
           // Derivatives stay in uniform control flow when needed (WebGPU and WebGL 2 both require it).
           const dpx = hasSmoothNormal ? null : p.dFdx()
           const dpy = hasSmoothNormal ? null : p.dFdy()

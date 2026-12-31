@@ -37,7 +37,7 @@ describe('Mire manatee smooth analytical dermal shader & zero grid invariants (#
     // Underwater caustics and Mire biofilm must use smooth interpolated normalWorld.y when
     // geometry has normals so curved underwater creatures never show flat-triangle caustic quads (#1757).
     const uw = readFileSync(resolve(ROOT, 'src/world/water/underwater.ts'), 'utf8')
-    expect(uw).toContain("builder.hasGeometryAttribute?.('normal')")
+    expect(uw).toContain("hasGeometryAttribute?.('normal')")
     expect(uw).toContain('normalWorld.y')
   })
 
