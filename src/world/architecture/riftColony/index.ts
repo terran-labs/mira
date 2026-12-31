@@ -3,6 +3,7 @@ import { nearestImage } from '../../../../shared/wrap'
 import { nextTask } from '../../../core/sliced'
 import type { Game } from '../../../core/Game'
 import type { ColonySite } from '../../riftTraffic/colony'
+import { habitat } from './habitat'
 import { townRoutes } from './roads'
 
 export { townRoutes } from './roads'
@@ -30,7 +31,9 @@ export async function makeTown({game,ground,plan,materials}:Site,cancelled=()=>f
   const far=deck(town,roads,true).geometry
   const trail=seed===102488 && ground.data.riftStart?.x===4 && ground.data.riftStart.z===-298
     ? new Mesh(valleyLights(ground),materials.solid) : undefined
+  let park:Awaited<ReturnType<typeof habitat>>
   const draw=()=>{
+    park?.draw()
     const p=camera.position
     mesh.position.copy(image(p))
     const near=(p.x-mesh.position.x)**2+(p.z-mesh.position.z)**2
@@ -46,6 +49,7 @@ export async function makeTown({game,ground,plan,materials}:Site,cancelled=()=>f
   if(cancelled()){built.geometry.dispose();far.dispose();trail?.geometry.dispose();return}
   const colliders=attachDeck(world,town,built)
   const dispose=()=>{
+    park?.dispose()
     mesh.removeFromParent()
     built.geometry.dispose()
     far.dispose()
@@ -55,6 +59,7 @@ export async function makeTown({game,ground,plan,materials}:Site,cancelled=()=>f
   }
   let anchor:{x:number;z:number}=town
   function fixedUpdate(){
+    park?.fixedUpdate()
     const p=scene.userData.playerVehicleCache?.active?.object?.position ?? camera.position
     const q=image(p)
     if(q.x===anchor.x&&q.z===anchor.z)return
@@ -63,10 +68,14 @@ export async function makeTown({game,ground,plan,materials}:Site,cancelled=()=>f
   }
   await nextTask()
   if(cancelled()){dispose();return}
+  park=await habitat({game,ground,plan,materials},cancelled)
+  if(!park||cancelled()){dispose();return}
+  const prepared=[mesh,...park.meshes]
+  if(trail)prepared.push(trail)
   const roadHeight=roadSampler(town,ground,size,built.floor)
   fixedUpdate()
   draw()
   scene.add(mesh)
   if(trail)scene.add(trail)
-  return {roads,roadHeight,fixedUpdate,draw,meshes:()=>trail?[mesh,trail]:[mesh],dispose}
+  return {roads,roadHeight,fixedUpdate,draw,meshes:()=>prepared,dispose}
 }

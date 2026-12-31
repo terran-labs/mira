@@ -76,7 +76,8 @@ it('borrows base materials before any base is built and follows the correct leve
     try {
       const used=[...town.meshes()].map(m=>m.material)
       expect(used).toContain(materials.solid)
-      expect(used.every(m=>m===materials.solid)).toBe(true)
+      expect(used).toContain(materials.glass)
+      expect(used.filter(m=>m!==materials.solid&&m!==materials.glass)).toHaveLength(1)
       const hill=new Lane(lane.plan,lookout(town.roads),2048)
       let previous=hill.pose(0,(x,z,y)=>town.roadHeight(x,z,y)??0)
       for(let i=1;i<hill.length;i++){
