@@ -39,7 +39,7 @@ const TREE = 6.3
 const view = { detail: 1, small: false }
 export const FIRE_LOD = registerLodKind({
   id: 'fire.flora', levels, transition: 'dither', shadow: 'none',
-  reaches: () => [(view.small ? 4 : 45) * view.detail, (view.small ? 54 : 105) * view.detail],
+  reaches: () => [(view.small ? 1.5 : 45) * view.detail, (view.small ? 48 : 105) * view.detail],
 })
 
 export interface FireFloraRecord {
@@ -566,9 +566,9 @@ export function createFireFlora(
         let sec = 0
         if (small) {
           sec = Math.floor((Math.atan2(entry.x - eye.x, entry.z - eye.z) + Math.PI) * (16 / Math.PI)) & 31
-          // On Phone/Medium, thin back-row plants occluded behind >= 2 closer tall crowns (> 20 m)
+          // On Phone/Medium, thin back-row plants occluded behind >= 2 closer tall crowns (> 18 m)
           // before flattening anything in front to a 2-triangle impostor (#1700).
-          if (distance > 20 && crownSector[sec] >= 2 && (index & 1) === 1) continue
+          if (distance > 18 && crownSector[sec] >= 2) continue
         }
         const level = field.step(index, (distance * zoom) / entry.size, elapsed, reaches),
           mix = field.mix[index]
