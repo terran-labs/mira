@@ -46,16 +46,6 @@ const noise = (v: Node<'vec2'>): Node<'float'> => Fn((_: unknown[], builder: unk
   return noiseFp32(v)
 })() as unknown as Node<'float'>
 
-// One noise function for all five scales. At and above the lip we
-// preserve the original sample, including its mobile rounding.
-const curtainGrain = Fn(([p, flight]: [Node<'vec2'>, Node<'float'>]) => {
-  const base = noise(p).toVar()
-  return select(flight.equal(0), base, mix(base, fallGrain(p), flight))
-}).setLayout({
-  name: 'lavaCurtainGrain', type: 'float',
-  inputs: [{ name: 'point', type: 'vec2' }, { name: 'flight', type: 'float' }],
-})
-
 const lavaMeltRampF16 = wgslFn(compact(`
 fn lavaMeltRampF16(
   meltIn: f32, bubbleIn: f32, maxRimIn: f32, hullCoreIn: f32,
@@ -877,19 +867,18 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     : null
   const lavaShoreChillFn = shoreDepthNode ? makeLavaShoreChillFn() : null
 
-  // The two flow phases and still lava use the same four frequency bands.
-  // Share one shader function, including the distance gate for fine detail.
-  const sampleFlow = Fn(([q, off, rangeSq]: [Node<'vec2'>, Node<'vec2'>, Node<'float'>]) => {
+  // Share the distance gate across the two flow phases and still lava.
+  // Keep the other bands scalar and in their original order. Packing
+  // them into a vector changes rounding on wet surfaces in Kalraith.
+  const flowDetail = Fn(([q, off, rangeSq]: [Node<'vec2'>, Node<'vec2'>, Node<'float'>]) => {
     const c = float(.5).toVar()
     If(rangeSq.lessThan(19600), () => {
       const n = noise(q.mul(6.3).sub(off.mul(1.7)))
-      // Preserve the original full detail sample without a blend on
-      // inland water. A blend at unity can round differently on mobile.
-      c.assign(select(rangeSq.lessThanEqual(6400), n, mix(float(.5), n, invHermite(rangeSq.sqrt(), 80, 1 / 60))))
+      c.assign(mix(float(.5), n, invHermite(rangeSq.sqrt(), 80, 1 / 60)))
     })
-    return vec4(noise(q), noise(q.mul(2.17).add(off.mul(.43))), c, noise(q.mul(.42).add(vec2(7.3, -4.1))))
+    return c
   }).setLayout({
-    name: 'lavaFlowBands', type: 'vec4',
+    name: 'lavaFlowDetail', type: 'float',
     inputs: [{ name: 'q', type: 'vec2' }, { name: 'off', type: 'vec2' }, { name: 'rangeSq', type: 'float' }],
   })
 
@@ -918,12 +907,11 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     })
     const q = coordinates.add(warp).sub(offset).toVar()
     const flowAmt = excessFlowArg.z.toVar()
-    const bands = vec4(0).toVar(), ropes = float(0).toVar()
-    const rangeSq = unified ? select(uHasFar!, distSqArg, float(0)) : (o.far ? distSqArg : float(0))
-    const rope = (at: Node<'vec2'>, sample: Node<'vec4'>) =>
-      noise(vec2(at.dot(across).mul(1.3), at.dot(dir).mul(5.5)).add(sample.yx.mul(2.2)))
+    const a = float(0).toVar(), b = float(0).toVar(), c = float(0.5).toVar(), broad = float(0.5).toVar(), ropes = float(0.5).toVar()
     const qFlow0 = vec2(q).toVar(), qFlow1 = vec2(q).toVar()
     const flowPhaseW = float(0).toVar(), flowVarGain = float(1).toVar()
+    const rangeSq = unified ? select(uHasFar!, distSqArg, float(0)) : (o.far ? distSqArg : float(0))
+    const sampleDetailC = (qIn: Node<'vec2'>, offIn: Node<'vec2'>) => flowDetail(qIn, offIn, rangeSq)
     If(flowAmt.greaterThan(0.001), () => {
       // 2-phase cyclic world-space flow-map advection (#212): both phases converge identically
       // to `q` as `flowAmt -> 0`, and variance-preserving blending keeps river veins crisp.
@@ -943,21 +931,29 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       const q1 = coordinates.add(warp).sub(off1).toVar()
       qFlow0.assign(q0)
       qFlow1.assign(q1)
-      const first = sampleFlow(q0, off0, rangeSq).toVar(), next = sampleFlow(q1, off1, rangeSq).toVar()
-      bands.assign(mix(first, next, w).sub(.5).mul(varGain).add(.5).clamp(0, 1))
-      ropes.assign(mix(rope(q0, first), rope(q1, next), w).sub(.5).mul(varGain).add(.5).clamp(0, 1))
+      const mixVP = (v0: Node<'float'>, v1: Node<'float'>) => mix(v0, v1, w).sub(0.5).mul(varGain).add(0.5).clamp(0, 1)
+      const a0 = noise(q0).toVar(), a1 = noise(q1).toVar()
+      const b0 = noise(q0.mul(2.17).add(off0.mul(0.43))).toVar(), b1 = noise(q1.mul(2.17).add(off1.mul(0.43))).toVar()
+      const c0 = sampleDetailC(q0, off0).toVar(), c1 = sampleDetailC(q1, off1).toVar()
+      const br0 = noise(q0.mul(0.42).add(vec2(7.3, -4.1))).toVar(), br1 = noise(q1.mul(0.42).add(vec2(7.3, -4.1))).toVar()
+      const r0 = noise(vec2(q0.dot(across).mul(1.3), q0.dot(dir).mul(5.5)).add(vec2(b0, a0).mul(2.2))).toVar()
+      const r1 = noise(vec2(q1.dot(across).mul(1.3), q1.dot(dir).mul(5.5)).add(vec2(b1, a1).mul(2.2))).toVar()
+      a.assign(mixVP(a0, a1))
+      b.assign(mixVP(b0, b1))
+      c.assign(mixVP(c0, c1))
+      broad.assign(mixVP(br0, br1))
+      ropes.assign(mixVP(r0, r1))
     }).Else(() => {
-      bands.assign(sampleFlow(q, offset, rangeSq))
-      ropes.assign(rope(q, bands))
+      a.assign(noise(q))
+      b.assign(noise(q.mul(2.17).add(offset.mul(0.43))))
+      c.assign(sampleDetailC(q, offset))
+      broad.assign(noise(q.mul(0.42).add(vec2(7.3, -4.1))))
+      ropes.assign(noise(vec2(q.dot(across).mul(1.3), q.dot(dir).mul(5.5)).add(vec2(b, a).mul(2.2))))
     })
-    const a = bands.x, b = bands.y, c = bands.z, broad = bands.w
     const field = a.mul(0.6).add(b.mul(0.26)).add(c.mul(0.14)).toVar()
     // Temperature of the open melt: broad slow regions, hot where fresh lava wells up, with the
     // finer field riding on them so no patch is one flat colour.
-    const upwelling = float(0).toVar()
-    If(broad.greaterThan(0.3), () => {
-      If(broad.lessThan(0.78), () => { upwelling.assign(hermite(broad, 0.3, 1 / 0.48)) }).Else(() => { upwelling.assign(1) })
-    })
+    const upwelling = hermite(broad, .3, 1 / .48)
     // Bright threads along the seams where sheets of the flow meet; they come and go with `broad`.
     // Guard the seam noise behind gap < veinWidth so ~80% of open-melt lava pixels skip 4 sin hashes.
     const gap = field.sub(0.5).abs()
@@ -1186,12 +1182,8 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         })
       })
       If(cover.lessThan(.999), () => {
-        // Evaluate the original surface once. A select on the graph itself
-        // would inline the entire skin twice into the generated shader.
-        const skin = vec3(0).toVar()
-        skin.assign(shade(positionWorld.xz, flowDir, stillFlowOffset, excess, depthIn, cool, sScale, bubble, wake.x, wake.y, wake.z))
-        If(cover.greaterThan(0), () => { skin.assign(mix(skin, riverColour, cover)) })
-        riverColour.assign(skin)
+        const skin = shade(positionWorld.xz, flowDir, stillFlowOffset, excess, depthIn, cool, sScale, bubble, wake.x, wake.y, wake.z)
+        riverColour.assign(mix(skin, riverColour, cover))
       })
       // Break the river skin in the last five metres. Match the strand
       // phase at the lip, then use flight time down the falling arc.
@@ -1205,9 +1197,9 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         // corner hash only below the lip, where thin, fast threads magnify
         // differences in mobile sine precision.
         const flight = smoothstep(0, .08, t).mul(fireLava).toVar()
-        const strandNoise = (p: Node<'vec2'>) => curtainGrain(p, flight)
-        const bend = strandNoise(vec2(x.mul(.85), travel.mul(3.2))).sub(.5).toVar()
-        const eddy = strandNoise(vec2(x.mul(3.8), travel.mul(12))).sub(.5).toVar()
+        const strandNoise = (p: Node<'vec2'>) => mix(noise(p), fallGrain(p), flight)
+        const bend = noise(vec2(x.mul(.85), travel.mul(3.2))).sub(.5).toVar()
+        const eddy = noise(vec2(x.mul(3.8), travel.mul(12))).sub(.5).toVar()
         const strand = x.add(bend.mul(.38)).add(eddy.mul(.115)).toVar()
         const folds = strandNoise(vec2(strand.mul(1.62), travel.mul(2.3))).toVar()
         const fibre = strandNoise(vec2(strand.mul(6.7), travel.mul(5.1))).toVar()
