@@ -33,8 +33,9 @@ import { seaLevel } from '../seaLevel'
 import { LOOK_DESERT_SAND } from '../terrain/aeolianSand'
 import { LOOK_MARS } from '../terrain/marsRegolith'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
-import { atmosphereValue } from './params'
-import { prevailingWindHeading, prevailingWindStrength } from './wind'
+import { atmosphereValue, storminess } from './params'
+import { emptyWeather, type WeatherAt, type WeatherState } from './weatherState'
+import { FULL_STRENGTH, prevailingWindHeading, prevailingWindStrength, weatherTime } from './wind'
 
 type N = any // TSL node
 
@@ -46,7 +47,75 @@ export const SAND_GUST_COUNTS = { off: 0, light: 480, full: 1280 } as const
 export const SAND_GUST_BOX_SPAN = 56
 export const SAND_GUST_HALF_SPAN = SAND_GUST_BOX_SPAN * 0.5
 /** Fraction of instances rendered as fine saltation grains vs low wind-streaked sand veils. */
-export const SAND_GRAIN_SHARE = 0.72
+export const SAND_GRAIN_SHARE = 0.58
+
+const clamp01 = (v: number): number => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0)
+const smooth01 = (e0: number, e1: number, x: number): number => {
+  const t = clamp01((x - e0) / Math.max(1e-6, e1 - e0))
+  return t * t * (3 - 2 * t)
+}
+
+export interface SandGustStormProfile {
+  /** Combined storm intensity in [0, 1] (0 calm, ~0.13 fresh drop-in, ~0.98+ active storm). */
+  readonly storm: number
+  /** Active instance density share in (0, 1] scaling `geometry.instanceCount` smoothly with storminess. */
+  readonly densityShare: number
+  /** Mean downwind sand drift speed in m/s (slow graceful calm drift -> sweeping storm rush). */
+  readonly driftSpeed: number
+  /** Vertical lift multiplier above the desert floor (1x low dune-skimming calm -> ~7.4x high storm loft). */
+  readonly liftScale: number
+  /** Veil length/thickness scale (1x delicate wisps -> ~1.95x sweeping storm curtains). */
+  readonly veilScale: number
+  /** Opacity multiplier in [0.28, 0.92] (subtle delightful default -> rich active storm). */
+  readonly opacity: number
+  /** Gust-wave cadence multiplier (rad/s) keeping calm motion silky and storm surges organic. */
+  readonly gustPace: number
+}
+
+/**
+ * Derive local storm intensity [0, 1] from live `WeatherState.at(...)` so moving storm cells
+ * amplify sand density, speed, and vertical lift as they sweep across the desert (#1692).
+ */
+export function localStormFromWeather(sample: Pick<WeatherAt, 'solid' | 'kind' | 'rain' | 'windX' | 'windZ'> | null | undefined): number {
+  if (!sample) return 0
+  const solid = clamp01(sample.solid)
+  const kind = clamp01(sample.kind)
+  const rain = clamp01(sample.rain)
+  const windMag = Number.isFinite(sample.windX) && Number.isFinite(sample.windZ)
+    ? Math.hypot(sample.windX, sample.windZ)
+    : 0
+  const cellStorm = Math.max(rain, Math.max(0, solid - 0.35) * 1.25 * (0.4 + 0.6 * kind))
+  const localWindSurge = smooth01(FULL_STRENGTH * 0.42, FULL_STRENGTH * 0.95, windMag)
+  return clamp01(Math.max(cellStorm, localWindSurge * 0.85))
+}
+
+/**
+ * Pure storm-synchronized response profile for Desert/Mars blowing sand (#1692).
+ * At default fair-weather drop-in (`weather.storminess = 0.5`, clear sky), produces a gentle,
+ * low-hugging, graceful drift; as `weather.storminess` or a local storm cell climbs toward `1`,
+ * smoothly scales up density, drift speed, veil breadth, opacity, and vertical lift height.
+ */
+export function sandGustStormProfile(
+  storminessVal: number,
+  windStrength: number,
+  localCellStorm = 0,
+): SandGustStormProfile {
+  const s = clamp01(storminessVal)
+  const w = clamp01(windStrength)
+  const local = clamp01(localCellStorm)
+  const stormCurve = smooth01(0.32, 0.95, s)
+  const windBoost = smooth01(0.45, 0.98, w)
+  const storm = clamp01(Math.max(stormCurve * 0.78 + windBoost * 0.22, local * 0.92))
+  return {
+    storm,
+    densityShare: 0.34 + 0.66 * storm,
+    driftSpeed: 1.6 + 5.8 * Math.pow(storm, 1.15),
+    liftScale: 1.0 + 6.4 * Math.pow(storm, 1.25),
+    veilScale: 1.0 + 0.95 * storm,
+    opacity: 0.28 + 0.64 * Math.pow(storm, 0.85),
+    gustPace: 0.36 + 0.68 * storm,
+  }
+}
 
 /** True only on Desert (`look === 1`) and Mars (`look === 9`); never duplicates Glacial/Alpine Spindrift. */
 export function sandGustBiome(look: number | undefined): 'desert' | 'mars' | null {
@@ -57,10 +126,17 @@ export function sandGustBiome(look: number | undefined): 'desert' | 'mars' | nul
   return null
 }
 
-/** Instance count for the current `weather.sandGusts` tier and `?sandCraft=0` diagnostic switch. */
-export function sandGustInstanceCount(tier = sandGusts.value, craftOff = flashSwitches.sandCraft0): number {
+/** Instance count for the current `weather.sandGusts` tier, `?sandCraft=0` switch, and storm density share. */
+export function sandGustInstanceCount(
+  tier = sandGusts.value,
+  craftOff = flashSwitches.sandCraft0,
+  densityShare = 1,
+): number {
   if (craftOff || !(tier > 0)) return SAND_GUST_COUNTS.off
-  return tier >= 2 ? SAND_GUST_COUNTS.full : SAND_GUST_COUNTS.light
+  const cap = tier >= 2 ? SAND_GUST_COUNTS.full : SAND_GUST_COUNTS.light
+  const share = clamp01(densityShare)
+  if (!(share > 0)) return 0
+  return Math.max(1, Math.min(cap, Math.round(cap * share)))
 }
 
 /** Desert and Mars linear sand albedo tints (warm dune gold vs iron-oxide butterscotch). */
@@ -70,7 +146,9 @@ export const SAND_GUST_TINTS = {
 } as const
 
 type GustGround = Pick<Terrain, 'size' | 'heightAt' | 'liquidHeightAt' | 'lookIndex' | 'onRegenerate' | 'regeneratedByReshape'>
-type GustSky = Pick<Environment, 'sunColor' | 'lightDirection' | 'horizonColor'>
+type GustSky = Pick<Environment, 'sunColor' | 'lightDirection' | 'horizonColor'> & {
+  readonly weather?: Pick<WeatherState, 'at'>
+}
 
 function makePlaceholderHeight(): T.DataTexture {
   const tex = new T.DataTexture(new Float32Array([0]), 1, 1, T.RedFormat, T.FloatType)
@@ -106,10 +184,15 @@ export class SandGusts implements System {
   private readonly uSkyCol = uniform(new T.Vector3(0.42, 0.44, 0.48)).setGroup(renderGroup)
   private readonly uOpacity = uniform(0).setGroup(renderGroup)
   private readonly uCount = uniform(SAND_GUST_COUNTS.full).setGroup(renderGroup)
+  // storm (0..1), liftScale (1..7.4), veilScale (1..1.95), gustPace (0.36..1.04)
+  private readonly uStorm = uniform(new T.Vector4(0.13, 1.5, 1.12, 0.45)).setGroup(renderGroup)
 
   private clockSec = 0
   private driftDist = 0
   private fade = 0
+  private stormSmooth = -1
+  private readonly weatherAtOut = emptyWeather()
+  private lastProfile: SandGustStormProfile = sandGustStormProfile(0.5, 0.5, 0)
 
   constructor(
     private readonly game: Pick<Game, 'scene' | 'camera'>,
@@ -158,6 +241,15 @@ export class SandGusts implements System {
     return this.heightAllocated ? SAND_HEIGHT_RES * SAND_HEIGHT_RES * 4 : 0
   }
 
+  /** Latest storm-synchronized response telemetry for diagnostics and verification tests (#1692). */
+  get liveStormState(): SandGustStormProfile & { readonly instanceCount: number; readonly effectiveOpacity: number } {
+    return {
+      ...this.lastProfile,
+      instanceCount: this.geometry.instanceCount,
+      effectiveOpacity: this.uOpacity.value,
+    }
+  }
+
   private buildMaterial(): void {
     // 4-tap toroidal bilinear heightfield lookup using `load` (0 samplers in vertex AND fragment).
     const sampleGroundY = (wx: N, wz: N): N => Fn(() => {
@@ -189,21 +281,26 @@ export class SandGusts implements System {
     const h2 = fract(idx.mul(0.13787).add(h1.mul(31.19))).toVar()
     const h3 = fract(h0.mul(43.73).add(h2.mul(17.21))).toVar()
 
-    // Two populations in one bufferless draw: fine wind-streaked saltation grains (< 0.72) and low drifting veils (>= 0.72).
-    const slotFrac = idx.div(max(this.uCount, 1))
-    const isVeil = smoothstep(SAND_GRAIN_SHARE - 0.001, SAND_GRAIN_SHARE + 0.001, slotFrac)
+    // Interleave grains and veils across all instance indices via golden-ratio hash so dynamic
+    // storm-driven `instanceCount` scaling keeps an even grain/veil ratio with zero pop-in (#1692).
+    const isVeil = smoothstep(SAND_GRAIN_SHARE - 0.001, SAND_GRAIN_SHARE + 0.001, fract(idx.mul(0.6180339887)))
+    const slotFade = float(1).sub(smoothstep(this.uCount.sub(max(this.uCount.mul(0.14), 16)), this.uCount, idx))
 
     const windDx = this.uWind.x
     const windDz = this.uWind.y
     const windStr = this.uWind.z
     const drift = this.uWind.w
+    const storm = this.uStorm.x
+    const liftScale = this.uStorm.y
+    const veilScale = this.uStorm.z
+    const gustPace = this.uStorm.w
     const crossDx = windDz.negate()
     const crossDz = windDx
 
-    // Individual speed multiplier + travelling gust surge along the wind axis.
-    const speedScale = mix(float(0.85).add(h3.mul(0.95)), float(0.55).add(h3.mul(0.45)), isVeil)
+    // Individual speed multiplier: gentle stratified drift in calm air, sweeping rush in storms.
+    const speedScale = mix(float(0.75).add(h3.mul(0.55)), float(0.55).add(h3.mul(0.40)), isVeil)
     const alongOffset = h0.mul(SAND_GUST_BOX_SPAN).add(drift.mul(speedScale))
-    const acrossOffset = h1.mul(SAND_GUST_BOX_SPAN).add(sin(this.uClock.mul(0.65).add(h2.mul(6.28318))).mul(1.2))
+    const acrossOffset = h1.mul(SAND_GUST_BOX_SPAN).add(sin(this.uClock.mul(float(0.26).add(storm.mul(0.32))).add(h2.mul(6.28318))).mul(float(0.95).add(storm.mul(0.85))))
 
     // Toroidal wrap around the camera in wind-aligned coordinates so particles stream smoothly across the frame.
     const camAlong = cameraPosition.x.mul(windDx).add(cameraPosition.z.mul(windDz))
@@ -215,18 +312,22 @@ export class SandGusts implements System {
     const wz = cameraPosition.z.add(windDz.mul(relAlong)).add(crossDz.mul(relAcross)).toVar()
     const groundY = sampleGroundY(wx, wz).toVar()
 
-    // Travelling gust wave envelope so sand pulses in natural wind gusts instead of uniform static snow.
-    const gustPhase = wx.mul(windDx).add(wz.mul(windDz)).mul(0.055)
-      .sub(this.uClock.mul(float(1.15).add(windStr.mul(1.4))))
-      .add(sin(wx.mul(crossDx).add(wz.mul(crossDz)).mul(0.08)).mul(1.3))
+    // Slow, graceful travelling gust wave envelope synchronized with storm cadence.
+    const gustPhase = wx.mul(windDx).add(wz.mul(windDz)).mul(0.042)
+      .sub(this.uClock.mul(gustPace))
+      .add(sin(wx.mul(crossDx).add(wz.mul(crossDz)).mul(0.065)).mul(1.1))
     const gustWave = sin(gustPhase).mul(0.5).add(0.5).toVar()
-    const gustEnvelope = float(0.28).add(gustWave.mul(gustWave).mul(0.72)).toVar()
+    const gustEnvelope = float(0.24).add(gustWave.mul(gustWave).mul(0.76)).toVar()
 
-    // Saltation arc height for grains vs low terrain-hugging lift for drifting sand veils.
-    const hopPhase = this.uClock.mul(float(2.4).add(h2.mul(2.8)).add(windStr.mul(2.0))).add(h3.mul(18.7))
-    const hop = sin(hopPhase).abs()
-    const grainLift = float(0.06).add(hop.mul(float(0.22).add(h2.mul(0.78))).mul(float(0.45).add(windStr.mul(0.75))))
-    const veilLift = float(0.22).add(h2.mul(0.55)).add(sin(hopPhase.mul(0.35)).mul(0.14))
+    // Calm/default: low dune-hugging wisps (~0.06..0.75 m). Active storm: high-lofted desert sand (~0.25..5.8 m).
+    const hopPhase = this.uClock.mul(float(0.65).add(h2.mul(0.75)).add(storm.mul(1.35))).add(h3.mul(18.7))
+    const hop = sin(hopPhase).mul(0.5).add(0.5)
+    const grainLift = float(0.05).add(storm.mul(0.18))
+      .add(hop.mul(float(0.12).add(h2.mul(0.36))).mul(liftScale))
+      .add(h2.mul(h2).mul(storm).mul(2.1))
+    const veilLift = float(0.14).add(h2.mul(0.36)).mul(liftScale)
+      .add(h3.mul(storm).mul(1.8))
+      .add(sin(hopPhase.mul(0.28)).mul(float(0.06).add(storm.mul(0.22))))
     const wy = groundY.add(mix(grainLift, veilLift, isVeil)).toVar()
 
     // Suppress particles over water/sea basins and fade smoothly near camera and at box perimeter.
@@ -234,22 +335,22 @@ export class SandGusts implements System {
     const center = vec3(wx, wy, wz)
     const toCenter = center.sub(cameraPosition)
     const dist = toCenter.length().toVar()
-    const nearFade = smoothstep(2.2, 5.2, dist)
-    const farFade = float(1).sub(smoothstep(SAND_GUST_HALF_SPAN * 0.62, SAND_GUST_HALF_SPAN * 0.96, max(relAlong.abs(), relAcross.abs())))
-    const active = dryLand.mul(nearFade).mul(farFade).mul(gustEnvelope).toVar()
+    const nearFade = smoothstep(2.4, 5.8, dist)
+    const farFade = float(1).sub(smoothstep(SAND_GUST_HALF_SPAN * 0.60, SAND_GUST_HALF_SPAN * 0.96, max(relAlong.abs(), relAcross.abs())))
+    const active = dryLand.mul(nearFade).mul(farFade).mul(gustEnvelope).mul(slotFade).toVar()
 
-    // Elongated wind-aligned streak for saltation grains; soft low terrain-hugging puff/veil for gusts.
+    // Elongated wind-aligned streak for saltation grains; soft low terrain-hugging wisps scaling up into storm curtains.
     const quadXY = positionGeometry.xy
-    const grainLen = float(0.14).add(h3.mul(0.20)).mul(float(0.65).add(windStr.mul(0.70)))
-    const grainThick = float(0.015).add(h2.mul(0.016)).add(dist.mul(0.0007))
-    const veilLen = float(1.15).add(h3.mul(1.55))
-    const veilThick = float(0.32).add(h2.mul(0.46))
+    const grainLen = float(0.12).add(h3.mul(0.16)).mul(float(0.60).add(storm.mul(0.85)))
+    const grainThick = float(0.012).add(h2.mul(0.012)).add(dist.mul(0.00055))
+    const veilLen = float(1.10).add(h3.mul(1.30)).mul(veilScale)
+    const veilThick = float(0.24).add(h2.mul(0.30)).mul(veilScale)
 
     const streakLen = mix(grainLen, veilLen, isVeil).mul(select(active.greaterThan(0.005), float(1), float(0)))
     const streakThick = mix(grainThick, veilThick, isVeil).mul(select(active.greaterThan(0.005), float(1), float(0)))
 
     // Align quad X along wind direction in world space and quad Y upward/camera-facing so streaks stay readable from every angle.
-    const windAxis = vec3(windDx, float(0.08).mul(windStr), windDz).normalize()
+    const windAxis = vec3(windDx, float(0.05).add(storm.mul(0.11)).mul(max(windStr, 0.25)), windDz).normalize()
     const camUp = cameraWorldMatrix.mul(vec4(0, 1, 0, 0)).xyz.normalize()
     const worldPos = center.add(windAxis.mul(quadXY.x.mul(streakLen))).add(camUp.mul(quadXY.y.mul(streakThick)))
     this.material.positionNode = worldPos
@@ -267,8 +368,8 @@ export class SandGusts implements System {
     // Fragment shader: ZERO textures, ZERO samplers. Pure analytical soft organic wind-streaked plume.
     this.material.opacityNode = Fn(() => {
       const q = uv().sub(0.5).mul(2.0)
-      // Gentle S-curve wave bends the veil axis organically so wind wisps never look like straight brush strokes.
-      const bend = sin(q.x.mul(3.4).add(vMeta.z.mul(17.0)).sub(this.uClock.mul(2.6))).mul(0.24).mul(vMeta.y)
+      // Gentle slow S-curve wave bends the veil axis organically so wind wisps never look rigid or jittery.
+      const bend = sin(q.x.mul(3.1).add(vMeta.z.mul(17.0)).sub(this.uClock.mul(float(0.65).add(this.uStorm.x.mul(0.95))))).mul(0.22).mul(vMeta.y)
       const qy = q.y.add(bend)
       const r2 = q.x.mul(q.x).add(qy.mul(qy))
       const core = float(1).sub(r2).clamp(0, 1)
@@ -278,7 +379,9 @@ export class SandGusts implements System {
       const wispA = sin(qy.mul(5.2).add(q.x.mul(2.3)).add(vMeta.z.mul(19.0))).mul(0.5).add(0.5)
       const wispB = sin(q.x.mul(6.8).sub(qy.mul(3.1)).add(vMeta.w.mul(9.0))).mul(0.5).add(0.5)
       const wisp = float(0.55).add(wispA.mul(wispB).mul(0.45))
-      const baseAlpha = mix(float(0.40), float(0.09), vMeta.y)
+      const grainBase = mix(float(0.20), float(0.34), this.uStorm.x)
+      const veilBase = mix(float(0.075), float(0.135), this.uStorm.x)
+      const baseAlpha = mix(grainBase, veilBase, vMeta.y)
       const shape = mix(grainSoft, veilSoft.mul(wisp), vMeta.y)
       return shape.mul(baseAlpha).mul(vMeta.x).mul(this.uOpacity).clamp(0, 0.55)
     })()
@@ -357,6 +460,7 @@ export class SandGusts implements System {
 
     if (!active) {
       this.fade = 0
+      this.stormSmooth = -1
       this.mesh.visible = false
       this.geometry.instanceCount = 0
       this.uOpacity.value = 0
@@ -389,14 +493,39 @@ export class SandGusts implements System {
     this.ensureHeightfield()
 
     const heading = prevailingWindHeading()
-    const windStr = Math.min(1, Math.max(0.18, prevailingWindStrength() * 1.35))
+    const rawWind = prevailingWindStrength()
+    const localSample = this.sky.weather?.at(eye.x, eye.z, weatherTime(), this.weatherAtOut, eye.y)
+    const localStorm = localStormFromWeather(localSample)
+    const targetProfile = sandGustStormProfile(storminess.value, rawWind, localStorm)
+
+    // Glide smoothly during live play so storm onset/decay never snaps; snap cleanly on first frame or dt=0 capture.
+    if (this.stormSmooth < 0 || safeDt <= 0) {
+      this.stormSmooth = targetProfile.storm
+    } else {
+      const blend = 1 - Math.exp(-safeDt * 1.1)
+      this.stormSmooth += (targetProfile.storm - this.stormSmooth) * blend
+    }
+    const storm = clamp01(this.stormSmooth)
+    const profile: SandGustStormProfile = {
+      storm,
+      densityShare: 0.34 + 0.66 * storm,
+      driftSpeed: 1.6 + 5.8 * Math.pow(storm, 1.15),
+      liftScale: 1.0 + 6.4 * Math.pow(storm, 1.25),
+      veilScale: 1.0 + 0.95 * storm,
+      opacity: 0.28 + 0.64 * Math.pow(storm, 0.85),
+      gustPace: 0.36 + 0.68 * storm,
+    }
+    this.lastProfile = profile
+
+    const windStr = Math.min(1, Math.max(0.12, rawWind * (0.55 + 0.45 * storm)))
     const dx = Math.cos(heading)
     const dz = Math.sin(heading)
     this.clockSec += safeDt
-    this.driftDist = (this.driftDist + safeDt * (3.8 + windStr * 11.5)) % (SAND_GUST_BOX_SPAN * 64)
+    this.driftDist = (this.driftDist + safeDt * profile.driftSpeed) % (SAND_GUST_BOX_SPAN * 64)
 
     this.uClock.value = this.clockSec
     this.uWind.value.set(dx, dz, windStr, this.driftDist)
+    this.uStorm.value.set(profile.storm, profile.liftScale, profile.veilScale, profile.gustPace)
     this.uWorld.value.set(this.bakedWorldSize, 1 / Math.max(1, this.bakedWorldSize), seaLevel(), SAND_HEIGHT_RES)
     const tint = SAND_GUST_TINTS[biome]
     this.uTint.value.set(tint[0], tint[1], tint[2])
@@ -404,12 +533,13 @@ export class SandGusts implements System {
     this.uSunDir.value.copy(this.sky.lightDirection).normalize()
     this.uSkyCol.value.setFromColor(this.sky.horizonColor).multiplyScalar(0.55).addScalar(0.01)
 
-    // Mars has a thin, dusty air stream; Desert carries crisp golden saltation streamers.
+    // Mars has a thin, dusty air stream; Desert carries golden wind-streaked dune wisps and storms.
     const biomeStrength = biome === 'mars' ? 0.92 : 1.0
-    this.uOpacity.value = this.fade * biomeStrength * Math.min(1, 0.35 + windStr * 0.78) * Math.min(1, air * 1.6)
-    this.uCount.value = count
-    this.geometry.instanceCount = count
-    this.mesh.visible = this.uOpacity.value > 0.005
+    const activeCount = sandGustInstanceCount(sandGusts.value, flashSwitches.sandCraft0, profile.densityShare)
+    this.uOpacity.value = this.fade * biomeStrength * profile.opacity * Math.min(1, air * 1.6)
+    this.uCount.value = activeCount
+    this.geometry.instanceCount = activeCount
+    this.mesh.visible = this.uOpacity.value > 0.005 && activeCount > 0
   }
 
   prepareWorldCapture(): void {

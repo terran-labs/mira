@@ -88,6 +88,7 @@ import { seaLevel } from './seaLevel'
 import { advanceCloudDrift } from './weather/clouds'
 import { WEATHER_PICTURE_READERS, createWeatherMap, weatherMapTargetCells, type WeatherMap } from './weather/weatherMap'
 import { createWorldWeather } from './weather/worldWeather'
+import type { WeatherState } from './weather/weatherState'
 import { adoptSharedWeather, adoptSystemSpeed, atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, rareSkyEnvelope, sharedWeather, storminess, sunDogFrequency, systemSpeed, weatherShared, weatherSystemSpeed } from './weather/params'
 import { AURORA_MIN_LEVEL, AURORA_STYLE_STRENGTH, auroraPoleHeading, auroraSeed, auroraStyleFor, turnToward, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraHeight, skyAuroraSpeed, skyAuroraStyle } from './sky/aurora'
 import { sunDogForceFloor, sunDogOccurrence } from './sky/sunDogOccurrence'
@@ -195,6 +196,8 @@ export interface Environment extends System {
   readonly terrainShade: TerrainShade
   /** The same for the drawn sky, on the sphere round the camera (src/world/weather/skyShade.ts). */
   readonly skyShade: SkyShade
+  /** Live shared weather state at any world point (src/world/weather/weatherState.ts, #954). */
+  readonly weather?: WeatherState
 }
 
 const fogBaseColF16 = wgslFn(`
@@ -2500,6 +2503,7 @@ export function createEnvironment(
     fogLayers: haze,
     terrainShade,
     skyShade,
+    weather: weatherNow,
     sunDirection,
     get openSky() { return outdoor },
     sunColor,
