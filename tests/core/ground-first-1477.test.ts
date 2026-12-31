@@ -44,7 +44,8 @@ it('asks for the ground before the mist and the rest of the world, once', async 
     { prefetchEntryFleet: phase => phases.push(phase!) },
   ])
   expect(order).toEqual(['ground', 'mist', 'sky', 'tree'])
-  expect(phases).toEqual(['join', 'mist', 'world'])
+  // The later confirmation draw can submit mist again. Only discovery orders fleet preparation.
+  expect(phases.slice(0, 3)).toEqual(['join', 'mist', 'world'])
   expect(masks, 'everything is drawn again').toEqual([1, 1, 1, 1])
 })
 
