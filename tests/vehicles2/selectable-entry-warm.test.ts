@@ -93,7 +93,11 @@ describe('selectable cold-entry warming (#151)', () => {
     const botWarm = new BotRenderWarm(w.game, w.terrain)
     const cacheSystem = w.systems.find(s => typeof s.warmEntryFleet === 'function')!
     try {
-      cacheSystem.prefetchEntryFleet?.()
+      cacheSystem.prefetchEntryFleet?.('join')
+      await vi.waitFor(() => expect(swapper.cached('omega', 0)).toBeDefined())
+      expect(swapper.cached('jet', 0)).toBeUndefined()
+      expect(swapper.cached('hovercraft', 0)).toBeUndefined()
+      cacheSystem.prefetchEntryFleet?.('world')
       const kinds = (['cyber', 'omega', 'jet', 'hovercraft', 'tank'] as const).filter(isVehicleSelectable)
       await vi.waitFor(() => {
         for (const kind of kinds) expect(swapper.cached(kind, 0), kind).toBeDefined()

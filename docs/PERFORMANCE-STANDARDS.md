@@ -1141,9 +1141,9 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   scene, and dispatches primary visible world then near fleet ahead of hidden secondary FX so Dawn
   compiles the tail in parallel (`0` late Ride or swap pipelines, `< 5 s` cool `entryPrecompileMs`
   on Pixel 11 Pro).
-  Under cover the selectable trucks start first, then the remaining selectable vehicles can
-  take shape while the room and terrain settle. Fleet staging fills any gaps and still waits
-  for the bodies before submitting the parked poses (#1647).
+  Under cover only the selectable trucks start during the room join. After the priority
+  draws the other parked vehicles can take shape between world draws. Fleet staging fills
+  any gaps and still waits for the bodies before submitting the parked poses (#1647).
   Wave 14 binds the showroom environment before its first draw and opts selected effects,
   underwater meshes and vehicle materials into a lighter
   air path. Horizon terrain, caves, monuments and Space Bases retain the full fog evaluation.

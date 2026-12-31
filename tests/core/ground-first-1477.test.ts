@@ -29,6 +29,7 @@ async function enter(systems: (named: Record<string, THREE.Mesh>) => System[]) {
     quality: { governor: { level: 3, auto: false }, renderPreset: (level: number) => ({ level }), markVehicleShadingWarmed() {} },
     renderer: { render() {}, _nodes: { nodeFrame: { frameId: 0 } }, backend },
   })
+  game.prefetchEntryFleet()
   const run = game.precompile()
   await vi.advanceTimersByTimeAsync(500)
   await run
@@ -36,8 +37,14 @@ async function enter(systems: (named: Record<string, THREE.Mesh>) => System[]) {
 }
 
 it('asks for the ground before the mist and the rest of the world, once', async () => {
-  const { order, masks } = await enter(({ ground, mist }) => [{ drawEntryMist: draw => draw(mist) }, { entryGround: () => ground }])
+  const phases: string[] = []
+  const { order, masks } = await enter(({ ground, mist }) => [
+    { drawEntryMist: draw => { phases.push('mist'); draw(mist) } },
+    { entryGround: () => ground },
+    { prefetchEntryFleet: phase => phases.push(phase!) },
+  ])
   expect(order).toEqual(['ground', 'mist', 'sky', 'tree'])
+  expect(phases).toEqual(['join', 'mist', 'world'])
   expect(masks, 'everything is drawn again').toEqual([1, 1, 1, 1])
 })
 

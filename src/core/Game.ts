@@ -232,8 +232,8 @@ export interface System {
   prepareEntryMaterials?(): void
   /** Fetch the entry fleet's files and make its shapes in the spare time of the dive's frames. No vehicle yet (#866). */
   shapeEntryFleet?(): void
-  /** Prepare the nearest real body of each available kind before the remaining distance poses. */
-  prefetchEntryFleet?(): void
+  /** Fetch truck bodies during the join. The other parked vehicles can start after priority discovery. */
+  prefetchEntryFleet?(phase?: 'join' | 'world'): void
   /** Pure CPU warm-up (such as alternate tread convex hulls) that can overlap async GPU pipeline compilation. */
   warmCpuDuringBatch?(yieldFrame: (label: string) => Promise<void>): Promise<void>
   /**
@@ -2273,9 +2273,9 @@ export class Game {
     for (const system of this.systems) system.shapeEntryFleet?.()
   }
 
-  /** Under the cover: build the parked Cyber and Omega, and fetch what is not here yet. */
-  prefetchEntryFleet(): void {
-    for (const system of this.systems) system.prefetchEntryFleet?.()
+  /** Both phases run under cover. Never put parked constructors in the dive. */
+  prefetchEntryFleet(phase: 'join' | 'world' = 'join'): void {
+    for (const system of this.systems) system.prefetchEntryFleet?.(phase)
   }
 
   private async warmEntry(signal: AbortSignal, deadline: () => number, progress?: (label?: string) => void, beginScenery?: () => void,
@@ -2738,7 +2738,7 @@ export class Game {
     // alternates, and distant fleet poses behind ONE batch.ready() barrier (#151).
     if (batch) {
       discover = true
-      this.prefetchEntryFleet()
+      this.prefetchEntryFleet('world')
       const worldStart = performance.now()
       recordEntryStep('fleet prefetch', worldStart)
       // Pre-dispatch every distinct shed and relief PostChain graph right after drawPriority()

@@ -648,15 +648,16 @@ export function createVehicleSwapper(
       // the truck's own load, which asks again.
       if (wanted('omega')) void downloadOmegaShape(0).then(() => loadOmegaShape(0)).then(() => whole('omega')).catch(() => {})
     },
-    prefetchEntryFleet() {
+    prefetchEntryFleet(phase) {
       if (disposed) return
       workBesideMotion(false)
       const kinds = entryWarmKinds()
-      // Start the trucks first so their bodies can load beside the remaining
-      // constructors while we wait for the room and terrain. The dive still
-      // builds shapes only. Once warmVehicles starts it owns any gaps (#1647).
+      // Only the trucks need a head start for their bodies to load. Let the
+      // room join and the ground request go first, then use the turns between
+      // world draws for the other constructors. Staging fills any gaps (#1647).
       building ??= (async () => {
-        const order = new Set(['cyber', 'omega', ...kinds] as const)
+        const trucks = ['cyber', 'omega'] as const
+        const order = phase === 'world' ? new Set([...trucks, ...kinds]) : trucks
         for (const kind of order) {
           if (!kinds.includes(kind) || cache.has(cacheKey(kind, 0))) continue
           await breathe()
