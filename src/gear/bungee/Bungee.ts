@@ -29,7 +29,7 @@ import { nearestImage, wrapDelta } from '../../../shared/wrap'
 import type { Game, System } from '../../core/Game'
 import { retire } from '../../core/retire'
 import { GROUP_ALL, GROUP_LIQUID, GROUP_PROJECTILE, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
-import { aimFrom, type GearControl } from '../aim'
+import { aimFrom, castAim, type GearControl } from '../aim'
 import { sharedLook } from '../warm'
 import {
   bungeeAllowed, bungeeCooldown, bungeeDamping, bungeeHookSpeed, bungeeLength, bungeeMaxPull, bungeeMinLength,
@@ -558,9 +558,12 @@ export class Bungee implements System {
     }
     if (me.kind === 'rey' && me.rig && !me.zorbed) {
       const at = this.launchTarget.copy(aim.o).addScaledVector(aim.d, bungeeLength.value)
-      if (!direction && aim.point) at.copy(aim.point)
+      // A scripted shot, like a cursor shot, names a ray at the nose.
+      // Aim from the offset wrist through that ray's first target.
+      const hit = direction ? castAim(this.game, aim.o, aim.d, bungeeLength.value, me.body)?.point : aim.point
+      if (hit) at.copy(hit)
       me.rig.getGrappleMuzzleWorld(aim.o, at)
-      if (!direction && aim.point && at.distanceToSquared(aim.o) > .01) aim.d.subVectors(at, aim.o).normalize()
+      if (hit && at.distanceToSquared(aim.o) > .01) aim.d.subVectors(at, aim.o).normalize()
     }
     const vel = aim.d.clone().multiplyScalar(bungeeHookSpeed.value)
     this.startHook(this.hooks.self(), aim.o, vel)

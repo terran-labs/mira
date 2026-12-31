@@ -46,7 +46,7 @@ it('equips Grapple on entry and reentry and respects a manual change in between'
 it('fires from the lit muzzle, reels at least twice as fast and carries lateral speed through release', () => {
   vi.stubGlobal('window', { performance })
   vi.stubGlobal('document', { pointerLockElement: null })
-  onTestFinished(() => vi.unstubAllGlobals())
+  onTestFinished(() => { vi.unstubAllGlobals() })
   function launch(kind: string) {
     const { game, world } = harness(0, false)
     Object.assign(game, { time: 0, camera: new T.PerspectiveCamera(), canvas: {} })
@@ -74,9 +74,9 @@ it('fires from the lit muzzle, reels at least twice as fast and carries lateral 
     const cord = gun.mine!
     if (kind === 'rey') {
       const muzzle = rig.getGrappleMuzzleWorld(new T.Vector3())
-      expect(cord.drawn[0].distanceTo(muzzle)).toBeLessThan(.001)
+      expect(cord.drawn![0].distanceTo(muzzle)).toBeLessThan(.001)
       const axis = new T.Vector3(0, -1, 0).applyQuaternion(rig.rightArm.wrist.getWorldQuaternion(new T.Quaternion()))
-      expect(axis.dot(cord.drawn.at(-1)!.clone().sub(muzzle).normalize())).toBeGreaterThan(.999)
+      expect(axis.dot(cord.drawn!.at(-1)!.clone().sub(muzzle).normalize())).toBeGreaterThan(.999)
       const v = body.linvel()
       gun.letGo()
       expect(body.linvel().x).toBe(v.x)
@@ -121,7 +121,7 @@ it('meets on the same pad with opposed palms, bursts once and clears contact on 
   root.position.z = -1.24
   root.rotation.y = -Math.PI / 2
   const hands = greetingHands(scene, group, [b])
-  const off = registerWildlifeSource(visit => visit(0, 0, -1.24, 1, 2, 'glacial-yeti'))
+  const off = registerWildlifeSource(visit => visit(0, 0, -1.24, 1, 2, 'glacial-yeti', 'a Yeti family', true, 14))
   onTestFinished(() => { off(); hands.dispose(); rig.dispose() })
   const tick = (busy = false) => {
     const sc = social.step(.01, true, busy, 0, .92, 0, 0, -1, rig.object.quaternion, scene, 0)
