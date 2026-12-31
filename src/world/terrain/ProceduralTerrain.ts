@@ -816,6 +816,7 @@ export class ProceduralTerrain implements Terrain {
   private stagedColony?: import('../riftTraffic/colony').ColonyPart
   private colonySwept = false
   private colonyFailure?: string
+  private cancelColonyRetry?: () => void
   private cancelColonyWarm?: () => void
   private colonyFrame = 0
   private colonyReady?: Promise<void>
@@ -829,6 +830,8 @@ export class ProceduralTerrain implements Terrain {
 
   private dropColony() {
     this.colonyReady = undefined
+    this.cancelColonyRetry?.()
+    this.cancelColonyRetry = undefined
     this.colonyFailure = undefined
     this.landmarksVer = -1
     this.cancelColonyWarm?.()
@@ -861,7 +864,36 @@ export class ProceduralTerrain implements Terrain {
     })
   }
 
-  private loadColony() { return import('../riftTraffic/colony') }
+  private loadColony(previous?: unknown) {
+    // A browser can cache a failed fetch by URL. Only vary the query
+    // for this origin's own hashed colony chunk.
+    const address = previous && /https?:\/\/[^\s"']+/.exec(String(previous))?.[0]
+    if (typeof address === 'string' && typeof location !== 'undefined' && URL.canParse(address)) {
+      const url = new URL(address)
+      if (url.origin === location.origin && /^\/assets\/colony-[\w-]+\.js$/.test(url.pathname)) {
+        url.search = '?retry=' + Date.now()
+        return import(/* @vite-ignore */ url.href) as Promise<typeof import('../riftTraffic/colony')>
+      }
+    }
+    return import('../riftTraffic/colony')
+  }
+
+  private async fetchColony(stale: () => boolean) {
+    let failure: unknown
+    try { return await this.loadColony() } catch (error) { failure = error }
+    const start = performance.now()
+    for (const at of [600, 3000, 10000, 30000]) {
+      if (stale()) return
+      await new Promise<void>(resolve => {
+        const timer = setTimeout(resolve, Math.max(0, at - (performance.now() - start)))
+        this.cancelColonyRetry = () => { clearTimeout(timer); resolve() }
+      })
+      if (stale()) return
+      this.cancelColonyRetry = undefined
+      try { return await this.loadColony(failure) } catch (error) { failure = error }
+    }
+    throw failure
+  }
 
   private prepareColony() {
     this.dropColony()
@@ -912,22 +944,7 @@ export class ProceduralTerrain implements Terrain {
     if (!plan) return
     // A second visit can reuse the same data and lifetime. Only this build owns its result.
     const stale = (): boolean => this.disposed || this.data !== data || this.colonyReady !== ready
-    const ready: Promise<void> = this.loadColony().catch(async error => {
-      if (stale()) return
-      await new Promise(resolve => setTimeout(resolve, 600))
-      if (stale()) return
-      // Browsers can remember a failed module fetch by URL. Retry only
-      // our own hashed colony chunk, never an arbitrary URL from an error.
-      const address = /https?:\/\/[^\s"']+/.exec(String(error))?.[0]
-      if (address && typeof location !== 'undefined' && URL.canParse(address)) {
-        const url = new URL(address)
-        if (url.origin === location.origin && /^\/assets\/colony-[\w-]+\.js$/.test(url.pathname)) {
-          url.search = '?retry=' + Date.now()
-          return import(/* @vite-ignore */ url.href) as Promise<typeof import('../riftTraffic/colony')>
-        }
-      }
-      return this.loadColony()
-    }).then(async mod => {
+    const ready: Promise<void> = this.fetchColony(stale).then(async mod => {
       if (!mod || stale()) return
       const colony = await mod.makeColony({ game: this.game, ground: this.sampler, plan, materials: this.spaceBases.colonyMaterials, staged: true }, stale)
       if (stale()) { colony?.dispose(); return }

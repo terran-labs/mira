@@ -4,6 +4,7 @@ import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import type { TerrainLandmark } from '../../src/world/terrain'
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.doUnmock('../../src/world/riftTraffic/colony')
 })
 
@@ -43,6 +44,36 @@ it('retries a rejected import during the same cover and opens both sites togethe
   expect(build).toHaveBeenCalledOnce()
   expect(draw).toHaveBeenCalledBefore(part.stand)
   expect(terrain.spoketownStatus).toBe('ready')
+  terrain.colonyLifetime.dispose()
+})
+
+it.each(['recover', 'offline', 'leave'])('keeps an interrupted visit building until the last retry: %s', async action => {
+  vi.useFakeTimers()
+  const { terrain, mark, part, draw } = visit()
+  const load = terrain.loadColony = vi.fn().mockRejectedValue(Error('connection lost'))
+  terrain.prepareColony()
+  const ready = terrain.colonyReady
+  await vi.advanceTimersByTimeAsync(10000)
+  expect(load).toHaveBeenCalledTimes(4)
+  expect(terrain.spoketownStatus).toBe('building')
+  expect(mark()).toBe(true)
+  if (action === 'leave') terrain.colonyLifetime.dispose()
+  if (action === 'recover') load.mockResolvedValueOnce({ makeColony: () => part })
+  await vi.advanceTimersByTimeAsync(20000)
+  await ready
+  if (action === 'leave') {
+    expect(load).toHaveBeenCalledTimes(4)
+    expect(mark()).toBe(false)
+    return
+  }
+  expect(load).toHaveBeenCalledTimes(5)
+  if (action === 'recover') {
+    await terrain.colonyLifetime.warmAfterScenery({ draw })
+    expect(terrain.spoketownStatus).toBe('ready')
+  } else {
+    expect(terrain.spoketownStatus).toMatch(/failed.*connection lost/)
+    expect(mark()).toBe(false)
+  }
   terrain.colonyLifetime.dispose()
 })
 
