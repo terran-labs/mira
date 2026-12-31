@@ -43,7 +43,7 @@ class Batch {
   }
 }
 
-const end = 2.344*turn
+const end = 2.363*turn
 const radius = 94
 const run = 745/radius
 const rise = 7.3
@@ -54,7 +54,9 @@ function route(a) {
   const station = polar(dir,radius,13+dir*rise)
   const tangent = polar(dir+PI/2,1,0)
   station.addScaledVector(tangent,(a-dir)*radius)
-  station.y -= max(0,a-end)*9.8
+  // Round the crest gradually into the descent.
+  const exit=max(0,a-end)
+  station.y += exit*rise - (rise+9.8)*(exit>1?exit-.5:exit*exit*.5)
   if (a<0) {
     const t=max(0,station.z-78)
     station.x-=.0028*t*t
@@ -161,6 +163,9 @@ export function createStudy({terrain,game},design,medium) {
       const outer=boundary.map(place)
       const inner=boundary.map(q=>place(q.clone().lerp(center,large?.052:.066)))
       const color = center.y>.87 ? 0xffd484 : 0xffac63
+      // Warm reflected light on the panes just above the planting beds.
+      const spill=boundary.map(q=>new T.Color(0xff901e).multiplyScalar(1.42*(1-q.y)**4))
+      glow.face(spill,...inner)
       for(let k=0;k<inner.length;k++){
         const j=(k+1)%inner.length
         lit.face(large?0x98ada6:0xb7bda8,outer[k],outer[j],inner[j],inner[k])
@@ -276,7 +281,7 @@ export function createStudy({terrain,game},design,medium) {
   for(let i=-12;i<0;i++)stations.push(i*.2)
   const count=medium?162:314
   for(let i=0;i<=count;i++)stations.push(end*i/count)
-  for(let i=1;i<=23;i++)stations.push(end+run*i/23)
+  for(let i=1;i<=51;i++)stations.push(end+run*i/51)
   let prev
   for(const [i,a] of stations.entries()) {
     const {station:p,across:u}=route(a)
@@ -339,16 +344,16 @@ export function createStudy({terrain,game},design,medium) {
   for(let i=0;i<8;i++) {
     const angle=(i+.54)*turn/8+(i===7?.37:0)
     const top=angle+(i<3?2:1)*turn
-    const foot=polar(angle-.26,111,0)
+    const foot=polar(angle-.26,112,0)
     const low=min(ground(foot.x,foot.z)-3,8), high=route(top).station.y+1
-    const f=t=>polar(angle-.26*(1-t)**1.34,105+6*(1-t)**2,low+(high-low)*t)
+    const f=t=>polar(angle-.26*(1-t)**1.34,100+12*(1-t)**2+4.5*sin(PI*t),low+(high-low)*t)
     const w=polar(angle,1,0)
     arch(f,w,4.2,1.5,pearl)
     for(let a=angle;a<=top;a+=turn) {
       const h=route(a).station.y+1
       const t=max(.04,(h-18-low)/(high-low))
       const start=f(t), end=polar(a,98,h)
-      const ctrl=start.clone().lerp(end,.65).addScaledVector(w,4)
+      const ctrl=start.clone().lerp(end,.65).addScaledVector(w,2.5)
       ctrl.y=h-3
       const curve=new T.QuadraticBezierCurve3(start,ctrl,end)
       arch(u=>curve.getPoint(u),polar(a+PI/2,1,0),2.5,1.58,pearl,medium?4:9)
@@ -390,6 +395,10 @@ export function createStudy({terrain,game},design,medium) {
     terraces(center,78,6,2)
     berm(center,78)
     wash(center,79,13)
+    // A sheltered crescent follows the outer habitats.
+    for(const [x,z,a,b] of [[-90,100,-36,122],[-36,122,18,132],[18,132,59,111],[138,21,130,-42]]) {
+      link(v(x,7,z),v(a,7,b),2.8)
+    }
     const park=v(0,6,0)
     dome(park,78,1.19,true)
     for(const [r,y,h,n] of [[78,6,21,37],[52,19,24,21],[30,32,32,11]]) {
@@ -404,6 +413,12 @@ export function createStudy({terrain,game},design,medium) {
         if(!medium)plant(polar(a+.05,r*.8,y+.2),4.6,2,i)
       }
       lanterns(p,r*.94,Math.round(r*.72),0)
+      // Pools under the path lamps fade over the foliage and ceramic.
+      const warm=new T.Color(0xff9d1c).multiplyScalar(1.6), black=new T.Color(0)
+      for(let j=0;j<72;j++){
+        const floor=(k,y)=>polar(k*turn/72,r*.9,y).add(p)
+        glow.face([warm,warm,black,black],floor(j,.14),floor(j+1,.14),floor(j+1,7),floor(j,7))
+      }
     }
     // A luminous arbor above the third terrace.
     for(let i=0;i<5;i++) {
@@ -603,10 +618,10 @@ export function pose(m,study,shot,seconds=0) {
   const rotation=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(right,up,ahead.clone().negate()))
   const car=toWorld(station.clone().addScaledVector(up,.86))
   const ground=localGround({...terrain.data.riftTraffic.town,...study.root.position},terrain.sampler)
-  const hill=v(204,256,127)
-  const [eye,target,fov,hour] = shot==='hill' ? [hill,v(-14,-21,6),57,19.445] :
-    shot==='sunset' ? [v(194,244,141),v(-16,-20,2),57,19.15] :
-    shot==='ridge' ? [v(241,225,55),v(-15,-29,12),55,19.47] :
+  const hill=v(207,277,129)
+  const [eye,target,fov,hour] = shot==='hill' ? [hill,v(-14,-28,6),54,19.69] :
+    shot==='sunset' ? [v(181,249,146),v(-16,-19,2),56,19.53] :
+    shot==='ridge' ? [v(202,225,103),v(-15,-29,12),61,19.62] :
     chase ? [station.clone().addScaledVector(ahead,-9.4).addScaledVector(up,4.6),
       station.clone().addScaledVector(ahead,9.2).addScaledVector(up,2.3).addScaledVector(right,-2.9),61,15+40/60] :
     [v(85,20.5,147),v(36,46,0),56,15+40/60]
