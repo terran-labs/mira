@@ -3,17 +3,17 @@ import { chromium } from 'playwright-core'
 import { writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-const { NEXUS_OUT:dir, NEXUS_QUEUE_JOB:job, PORT, CHROME }=process.env
+const { NEXUS_OUT:dir, NEXUS_QUEUE_JOB:job, NEXUS_URL, CHROME }=process.env
 if(!job)throw Error('Use the Nexus capture queue')
 const quick=process.argv[2]==='quick'
-const browser=await chromium.launch({executablePath:CHROME,headless:true,args:['--enable-unsafe-webgpu','--use-angle=metal','--ignore-gpu-blocklist']})
+const browser=await chromium.launch({executablePath:CHROME,channel:CHROME?undefined:'chrome',headless:true,args:['--enable-unsafe-webgpu','--use-angle=metal','--ignore-gpu-blocklist']})
 const records=[], errors=[]
 try{
   const width=quick?1200:1920
   const page=await browser.newPage({viewport:{width,height:width*9/16},deviceScaleFactor:1})
   page.on('pageerror',e=>errors.push(e.message))
   page.on('console',m=>{if(/GPUValidationError|GPUDevice lost|\[water\]|ShaderModule.*invalid/i.test(m.text()))errors.push(m.text().slice(0,250))})
-  await page.goto('http://127.0.0.1:'+PORT+'/?planet=ares&seed=805110&capture=1&bots=0&daydream=0&autoplay=1&vehicle=buggy&gfx=3',{timeout:155000,waitUntil:'domcontentloaded'})
+  await page.goto(new URL(NEXUS_URL).origin+'/?planet=ares&seed=805110&capture=1&bots=0&daydream=0&autoplay=1&vehicle=buggy&gfx=3',{timeout:155000,waitUntil:'domcontentloaded'})
   await page.waitForFunction(()=>window.mira?.shell?.playing&&!mira.shell.transitioning&&mira.player?.object?.visible&&!mira.materialize.isMaterializing(mira.player)&&!mira.materialize.isHeld(mira.player),null,{timeout:175000})
   console.log('SITE',await page.evaluate(async()=>{
     const {game,params,terrain,player}=mira
