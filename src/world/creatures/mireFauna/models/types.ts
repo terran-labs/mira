@@ -72,6 +72,7 @@ export interface CapybaraPose {
   ground?: Ground
   passenger?: number
   gallop?: number
+  climb?: number
   doze?: number
   headYaw: number
   headPitch: number

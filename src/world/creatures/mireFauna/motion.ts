@@ -147,6 +147,8 @@ export function capybara(ctx: Coat, plan: MirePlan, i: number) {
     p.stride = path.stride
     p.gait = path.gait
     p.gallop = path.run
+    // A stop at the top is still uphill until the turn towards the grass.
+    p.climb = lawn ? 0 : bout(t,14,36,2)
     p.passenger = i===1 ? rise(visitAt(frame.t),.985,1) : 0
     const onFoot = ground + model.stand*scale
     const afloat = Math.max(ground+.26*scale,water-model.waterline*scale)

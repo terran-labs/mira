@@ -204,9 +204,10 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
       // Follow the uphill grade through the shoulders. Otherwise the hind
       // feet pull the belly down while the forelegs fold into the bank.
       let grade = 0
-      if (run && p.ground) {
+      const climb = unit(p.climb)*(1-swim)
+      if (climb && p.ground) {
         bankNormal(p.ground,0,0,.3,sweep)
-        grade = run*Math.atan2(-sweep.x,sweep.y)
+        grade = climb*Math.atan2(-sweep.x,sweep.y)
       }
       const spring = Math.sin(p.stride)
       const sway = (walk-run)*spring

@@ -654,6 +654,12 @@ it('bounds by choice, turns to the visitor and comes back with the bird still on
     }
     expect(Number.isFinite(low)).toBe(true)
     expect(low).toBeGreaterThan(-.01)
+    // On the first pause past the last bound, the shoulders must not
+    // collapse towards the uphill forepaws just because speed reached zero.
+    poseSlope(ROUND+29,slope)
+    const chest = host.root.getObjectByName('chest')!.getWorldPosition(at)
+    const hip = host.root.getObjectByName('pelvis')!.getWorldPosition(last)
+    expect(chest.y-hip.y).toBeGreaterThan(.08)
     for (let t=65;t<120;t+=.25) {
       frame.t = ROUND+t
       frame.now = 1800000000+frame.t
