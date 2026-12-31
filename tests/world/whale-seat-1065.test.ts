@@ -2,13 +2,15 @@
  * A link to a great whale (#1065) opens on the water, in a vehicle that floats. The bugs this would catch: nobody up while the
  * visitor looks, though at night one of the two always is; a lens that looks past her; and two friends put into one hull.
  */
-import { expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { meetReply, meetThrough, MEET_LATER, MEET_LENS, type MeetGround } from '../../src/world/creatures/meet'
 import { whaleSeat, whaleSwell } from '../../src/world/creatures/seaFauna/whaleSeat'
 import { WHALE_DEPTH, type WhaleSite } from '../../src/world/creatures/seaFauna/whaleSite'
 import { WHALE_NOTICE, WhaleSky, WhaleWatch, watchClock } from '../../src/world/creatures/seaFauna/whaleWatch'
 import { WhaleVisitor } from '../../src/world/creatures/seaFauna/whaleVisitor'
+import { applyPlanet, lobbyOrbitPlanets, ORDINARY_BODY } from '../../src/world/planets'
+import { enterCelestialSystem } from '../../src/world/sky/ephemeris'
 import { hourWhere } from '../../src/world/sky/hourWhere'
 import { sunDayLength, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { CLOCK_SWITCH_SECONDS, setWaterClock } from '../../src/world/water/seaWaves'
@@ -20,6 +22,18 @@ import { wrapCoord, wrapDistance } from '../../shared/wrap'
 const SIZE = 2048, T = 1_800_000_000, SCREENS = [1.6, 390 / 844]
 const site = (scale: number, x = 1010): WhaleSite => ({ x, z: 300, bearing: 1.3, scale, depth: WHALE_DEPTH }) as WhaleSite
 const ground: MeetGround = { heightAt: () => -62, liquidHeightAt: () => 0, lavaAt: () => false, upAt: () => 1, size: SIZE }
+
+// The light determines which side of the whale the visitor sees. Use her
+// home planet and the same neighbours that appear after a lobby visit.
+beforeAll(() => {
+  applyPlanet('archipelago', 8526, { source: 'preset' })
+  const bodies = lobbyOrbitPlanets().map(p => ({ ...(p.body ?? ORDINARY_BODY), id: p.id, color: p.swatch[0] }))
+  enterCelestialSystem(bodies, 'archipelago')
+})
+
+// The wind drives the swell. Keep it on the watch clock even in a slow suite.
+beforeEach(() => setWeatherClock(() => T))
+afterEach(() => setWeatherClock(roomSeconds))
 
 /** The hour at the family's home, held still for the test. */
 function at<R>(hour: number, home: WhaleSite, run: () => R): R {
@@ -104,7 +118,7 @@ it('looks by day where she comes up to whoever waits, at any moment of the waves
         expect(shown.at > .1 && shown.at < .9 && shown.up > .335 && shown.up < .7, `${say}: she is out of the picture`).toBe(true)
       }
     })
-  } finally { performance.now = clock; setWaterClock(() => 0); setWeatherClock(roomSeconds) }
+  } finally { performance.now = clock; setWaterClock(() => 0) }
 })
 
 it.each([20.1, 23])('rests twelve friends in the water apart from each other and out of every first picture, and nobody over a shoal, at %s o\'clock', hour => {

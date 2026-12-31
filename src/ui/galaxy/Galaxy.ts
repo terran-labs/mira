@@ -610,7 +610,7 @@ export function orbitShape(lane: number): { inclination: number; node: number; e
   return {
     inclination: (1.5 + 2.5 * frac(lane * 0.618034 + 0.31)) * Math.PI / 180,
     node: frac(lane * 0.381966 + 0.13) * Math.PI * 2,
-    eccentricity: 0.02 + 0.03 * frac(lane * 0.7548777 + 0.57),
+    eccentricity: 0.02 + 0.03 * frac(lane * 0.7548777 + 0.61),
     perihelion: frac(lane * 0.5698403 + 0.21) * Math.PI * 2,
   }
 }
@@ -624,6 +624,9 @@ type OrbitView = 'lobby' | 'lobby-display'
 
 /** Interleave the angular slots so radial neighbors do not also travel side by side. */
 function lobbyDisplayPhase(lane: number, count: number): number {
+  // Alpine and its Moon now travel next to Glacial. With seven primaries,
+  // every third slot keeps the two silhouettes apart through the phone lap.
+  if (count === 7) return 0.9 + (3 * lane % count) * 2 * Math.PI / count
   const slot = lane < Math.ceil(count / 2) ? 2 * lane : 2 * (lane - Math.ceil(count / 2)) + 1
   return 0.9 + slot * 2 * Math.PI / count
 }
@@ -715,9 +718,9 @@ function spaceOrbits(lanes: readonly OrbitLane[], eccentricities: readonly numbe
   const minGap = canonical ? orbitMinGap.def.default : orbitMinGap.value
   const minGapScale = minGap / gapWeight(outer)
   const innerRadius = canonical ? orbitInnerRadius.def.default : orbitInnerRadius.value
-  let near = Math.min(innerRadius, (budget - minGapScale * gapScale) / innerScale)
-  const gap = (budget - near * innerScale) / gapScale
-  near += (innerRadius - near) * tightness
+  const inner = Math.min(innerRadius, (budget - minGapScale * gapScale) / innerScale)
+  const gap = (budget - inner * innerScale) / gapScale
+  let near = inner
   return lanes.map(({ span }, i) => {
     const outerRing = i >= outer - 1
     const e = eccentricities[i] * (outerRing ? 1 - tightness : 1)
@@ -1103,7 +1106,7 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
   const requestedTightness = canonical || outer < 3 ? 0 : orbitOuterTightness.value
   const ordinaryTightness = lobbyResonantOrbits.value > 0 ? 0 : requestedTightness
   const originalEccentricities = lanes.map(({ eccentricity }, i) => {
-    if (!lobby) return i === outer ? eccentricity : i === outer - 1 ? eccentricity * 0.15 : 0
+    if (!lobby) return i === outer ? eccentricity : i === outer - 1 && !moons.has(order[i]) ? eccentricity * 0.15 : 0
     const trim = 0.45 + 0.33 * i / Math.max(1, outer)
     return eccentricity * (1 - trim * requestedTightness)
   })

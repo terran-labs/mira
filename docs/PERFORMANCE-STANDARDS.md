@@ -1239,25 +1239,13 @@ job `1229-001545-capture-3f9b329e5`), the landing took 1,359 ms and the roads an
 This measures recovery only. Healthy entries run both searches in the terrain worker.
 The terrain worker surveys town lots and entrance slabs after grading the road, before
 handing the heights to the page. On a lobby descent, the colony starts as soon as the sampler uses the new
-ground, alongside terrain preparation. The cover stays up until the port, town and fleet
+ground, alongside terrain preparation. The cover stays up until the port and town
 are ready. Builders yield a task after about six milliseconds of work. Leaving during a
-build releases its partial meshes and colliders. The trucks take shape off scene while the
-port and town still have to be built. Scenery and fleet discovery run independently, then
-the colony joins before the pipeline batch closes. For its first draw, mask the convoy meshes
-off every camera layer. The covered renderer restores hidden parents during discovery.
-Yield a task before discovering truck materials.
-Convoy trucks use the driven vehicles' paint, trim and tyre programs with dry,
-cold liquid state. During entry, expose the running lights separately. The
-truck poses cover every detail level without forcing the hidden levels and
-idle thrusters of every truck into the world confirmation draw.
-Discovery submits one standard truck and one knobby truck per detail level.
-Confirmation draws all twelve before reveal. Where the road plan includes traffic,
-both sides of the truck windows compile under cover. The canyon and pad flights
-can show those windows even on the most distant model. The convoy origin does
-not locate a truck. Keep the middle model with its own wheels available until
-the detailed wheel shaders finish. Ask for those after the first quiet second
-unless the camera already needs the close model. Build truck bodies under
-cover and enable them only after checking the live road for players.
+build releases its partial meshes and colliders. The roads connect the landing, town
+and port without a scenery fleet. Before removal the twelve trucks used 3.4 ms of
+page CPU in the first second after reveal on Nexus (Medium, seed 102488, 30 December
+2026, job `1230-201641-capture-871f38409`). This measures the work removed, not
+a change in phone frame time.
 Keep the dome trees and wildlife on the late list when the flight and
 possible landings are clear of them. On a dry canyon descent the waterline
 can wait too. Check clearance above the sea and away from every inland

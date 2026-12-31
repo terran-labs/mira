@@ -44,7 +44,7 @@ export interface TerrainLandmark {
   /** Personal map layer for places sharing a host category and icon. */
   feature?: 'arch' | 'inland' | 'sea' | 'grotto' | Exclude<CavernKind, 'cavern'>
   /** Search distinguishes the alien court while both bases share the map layer. */
-  baseKind?: 'alien'
+  baseKind?: 'alien' | 'spoketown'
   /** The home shares the grove icon, but has a name of its own in Search. */
   redwoodHome?: boolean
   /** Local references only. The map reads the same plans that carved these entrances. */
