@@ -9,7 +9,7 @@ const v = (x,y,z) => new T.Vector3(x,y,z)
 const yAxis = v(0,1,0)
 const polar = (a,r,h) => v(cos(a)*r,h,-sin(a)*r)
 const plus = (p,x,y,z) => p.clone().add(v(x,y,z))
-const stone = 0x395060, pearl = 0xf5efdc, dark = 0x172c3e, gold = 0xcb7437
+const stone = 0x733e32, pearl = 0xeeeeee, dark = 0x231c2c, gold = 0xc47846
 
 class Batch {
   p = []
@@ -35,21 +35,29 @@ class Batch {
 }
 
 const end = 2.25*turn
-const radius = 45
+const radius = 94
+const run = 745/radius
+const rise = 7.3
 // A single tangent entry, progressive cant and a straight departure over open water.
 function route(a) {
-  const bank = 0.55*min(1,max(0,a/0.75),max(0,(end-a)/0.8))
+  const bank = 0.615*min(1,max(0,a/0.75),max(0,(end-a)/0.8))
   const dir = min(end,max(0,a))
-  const station = polar(dir,radius,10+dir*5.3)
+  const station = polar(dir,radius,13+dir*rise)
   const tangent = polar(dir+PI/2,1,0)
   station.addScaledVector(tangent,(a-dir)*radius)
-  station.y -= max(0,a-end)*5.3
-  if (a<0) station.y = max(4,10+a*2.7)
+  station.y -= max(0,a-end)*6.2
+  if (a<0) {
+    const t=max(0,station.z-78)
+    station.x-=.0028*t*t
+    station.y = 13 + .00025*t*t
+    if(station.z>150)station.y-=(station.z-150)*.158
+  }
   return {station,across:polar(dir,cos(bank),sin(bank)),tangent}
 }
 
 export function createStudy({terrain,game},design,medium) {
-  const {town} = terrain.data.riftTraffic
+  const site = terrain.data.riftTraffic.town
+  const town={...site,x:site.x-18*cos(site.yaw),z:site.z+18*sin(site.yaw)}
   const ground = localGround(town,terrain.sampler)
   const root = new T.Group()
   root.position.set(town.x,town.y,town.z)
@@ -63,7 +71,7 @@ export function createStudy({terrain,game},design,medium) {
   const fineness = medium ? 0.56 : 1
   const slices = r => max(12,Math.ceil(min(92,18+r*2)*fineness))
   const movers = []
-  let windows = 0
+  let gardens = 0
   function beam(a,b,r,s,color,batch=solid,steps=medium?5:8) {
     const axis = b.clone().sub(a).normalize()
     const x = v().crossVectors(axis,Math.abs(axis.y)>.96 ? v(1,0,0) : yAxis).normalize()
@@ -98,30 +106,37 @@ export function createStudy({terrain,game},design,medium) {
     }
     return h-2
   }
-  function cabins(p,r,h,count,step=3.15,base=true) {
-    const n = max(11,Math.round(turn*r/2.65))
-    const low = base ? bottom(p,r)-p.y : h-1.6
-    lathe(p,[[r*.73,low],[r*.82,h-2,stone],[r,h-.5,pearl],[r,h,dark],
-      [r,h+step*count,dark],[r+.55,h+step*count+.34,pearl],[r+.3,h+step*count+.7,pearl],[0,h+step*count+.7,stone]],n)
+  // The lower courses step out into the sand. Each course has a rolled
+  // ceramic lip and a sheltered amber reveal below it.
+  function terraces(p,r,h,count,raised=false) {
+    const n=slices(r), low=raised ? -2.8 : min(-1,bottom(p,r+5)-p.y)
+    const section=[[r*(raised?.52:1.17),low],[r*(raised?.95:1.08),-.45,0xa75735],[r,.2,stone]]
     for(let j=0;j<count;j++) {
-      const y=h+step*j, trim=(j%3===0)
-      band(p,r+.04,y,trim?.62:.32,trim?pearl:stone,solid,n)
-      for(let i=0;i<n;i++) {
-        if((i+2*j)%9===0)continue
-        const point=(u,b)=>polar((i+u)*turn/n,r+.075,y+b*step).add(p)
-        const light=rand(),shade=light<.12?0x254862:light<.31?0x658c99:light<.5?0xff9a41:light<.76?0xffd16c:0xffecc1
-        const off=rand()>.76?.41:.26
-        lit.face(shade,point(.095,off),point(.91,off),point(.91,.8),point(.095,.8))
-        windows++
-      }
+      const b=j*h/count, k=(j+1)*h/count
+      section.push([r-.82,b+.42,dark],[r-.86,k-1.08,0x824436],[r-.72,k-.59,0xff9d40,lit],
+        [r+.42,k-.47,stone],[r+.7,k-.2,pearl],[r+.54,k,0xd4784b])
     }
-    band(p,r+.6,h+step*count+.18,.18,aqua,lit,n)
+    section.push([0,h,0x563a34])
+    lathe(p,section,n)
   }
-
+  function berm(p,r) {
+    // Undulating edge of compacted soil, buried into the sampled surface.
+    const path = (a,f) => {
+      const t=sin(a*3+r)+.55*sin(a*9)
+      const q=polar(a,r+f*(4+1.7*t),0).add(p)
+      q.y=f?ground(q.x,q.z)-.44:max(ground(q.x,q.z)+.32,p.y+.15+t*.6)
+      return q
+    }
+    for(let i=0;i<48;i++) {
+      const a=turn*i/48,b=turn*(i+1)/48
+      solid.face(0xa75735,path(a,0),path(b,0),path(b,1),path(a,1))
+    }
+  }
   // Subdivide an icosahedron, cut every crossing face at the equator and
   // inset each pane. The triangular members share their outside edges.
   function dome(p,r,tall=1,large=false) {
-    const g = new T.IcosahedronGeometry(1,large?(medium?4:7):r>13?(medium?2:4):(medium?1:2))
+    gardens++
+    const g = new T.IcosahedronGeometry(1,large?(medium?6:10):r>13?(medium?2:4):(medium?1:2))
     const pos=g.attributes.position
     for(let i=0;i<pos.count;i+=3) {
       const tri=[0,1,2].map(k=>v().fromBufferAttribute(pos,i+k))
@@ -137,11 +152,12 @@ export function createStudy({terrain,game},design,medium) {
       center.divideScalar(boundary.length)
       const place=q=>v(q.x*r,q.y*r*tall,q.z*r).add(p)
       const outer=boundary.map(place)
-      const inner=boundary.map(q=>place(q.clone().lerp(center,large?.046:.062)))
-      const color = rand()>.8 ? 0x98eeff : rand()>.4 ? 0x2395b0 : 0x4685b0
+      const inner=boundary.map(q=>place(q.clone().lerp(center,large?.055:.071)))
+      const color = rand()>.8 ? 0xffdc9c : rand()>.4 ? 0xdf844b : 0x985538
       for(let k=0;k<inner.length;k++){
         const j=(k+1)%inner.length
-        solid.face(pearl,outer[k],outer[j],inner[j],inner[k])
+        const seam=(i+k*7)%31===0
+        ;(seam?lit:solid).face(seam?0xffde88:pearl,outer[k],outer[j],inner[j],inner[k])
       }
       glass.face(color,...inner)
     }
@@ -151,9 +167,9 @@ export function createStudy({terrain,game},design,medium) {
   }
 
   function garden(p,r,size=1) {
-    const count = Math.round(r*(medium?.78:1.32))
+    const count = Math.round(r*(medium?.8:1.1))
     for(let i=0;i<count;i++) {
-      const foot=polar(turn*i/count,r*(.48+rand()*.31),0).add(p)
+      const foot=polar(turn*i/count,r*(.52+rand()*.27),0).add(p)
       const h=(.19+rand()*.26)*r*size
       const stem=plus(foot,0,h*.66,0)
       beam(foot,stem,h*.056,h*.027,0x683d25,solid,4)
@@ -165,14 +181,15 @@ export function createStudy({terrain,game},design,medium) {
         const w=polar(a+PI/2,s*.34,0)
         const left=mid.clone().add(w),right=mid.clone().sub(w)
         solid.face(col,stem,right,tip,left,[yAxis,w.clone().negate().normalize(),yAxis,w.clone().normalize()])
-        lit.face(i%2?0x3b862a:0x699820,stem,mid,tip)
+        lit.face(i%2?0x1a6d26:0x568627,stem,mid,tip)
       }
     }
   }
   function house(x,z,r,base,count=2,tall=.9,raised=false) {
-    const p=v(x,base,z), top=plus(p,0,count*3.15+.7,0)
-    cabins(p,r,0,count,3.15,!raised)
-    garden(top,r)
+    const p=v(x,base,z), top=plus(p,0,count*3.5,0)
+    terraces(p,r,count*3.5,count,raised)
+    if(!raised)berm(p,r)
+    garden(top,r,min(tall,1.18))
     dome(top,r,tall)
     return top
   }
@@ -188,7 +205,7 @@ export function createStudy({terrain,game},design,medium) {
     beam(plus(p,0,h-.8,0),plus(p,0,h+.4,0),.46,.08,second,lit,6)
   }
   function link(a,b,r=2.25) {
-    beam(a,b,r,r,0x459fbd,glass,10)
+    beam(a,b,r,r,0xffb973,glass,10)
     for (const d of [-1,1]) {
       const p=plus(a,0,d*r*.8,0),q=plus(b,0,d*r*.8,0)
       beam(p,q,.46,.46,pearl,solid,5)
@@ -204,15 +221,15 @@ export function createStudy({terrain,game},design,medium) {
     [-7,-1.4],[-7.9,-.65,pearl],[-7.9,-.22,aqua,lit],[-7.55,0,pearl],
     [-7.55,1.04,stone],[-7.55,1.25,aqua,lit],[-7.14,1.25,pearl],[-7.14,.2,dark],
     [-6.6,0,pearl],[-6.33,0,second,lit],[-5.9,0,stone],[-5.74,0,pearl],
-    [5.74,0,0x43556a],[5.9,0,pearl],[6.33,0,stone],[6.6,0,second,lit],[7.14,.2,pearl],
+    [5.74,0,0x293549],[5.9,0,pearl],[6.33,0,stone],[6.6,0,second,lit],[7.14,.2,pearl],
     [7.14,1.25,dark],[7.55,1.25,pearl],[7.55,1.04,aqua,lit],[7.55,0,stone],
     [7.9,-.22,pearl],[7.9,-.65,aqua,lit],[7,-1.4,pearl],[-7,-1.4,dark]
   ]
   const stations=[]
-  for(let i=-14;i<0;i++)stations.push(i*.2)
-  const count=medium?128:220
+  for(let i=-12;i<0;i++)stations.push(i*.2)
+  const count=medium?162:314
   for(let i=0;i<=count;i++)stations.push(end*i/count)
-  for(let i=1;i<=23;i++)stations.push(end+6*i/23)
+  for(let i=1;i<=23;i++)stations.push(end+run*i/23)
   let prev
   for(const [i,a] of stations.entries()) {
     const {station:p,across:u}=route(a)
@@ -237,119 +254,183 @@ export function createStudy({terrain,game},design,medium) {
     for(const d of [-1,1])beam(hip,plus(p,0,-1,0).addScaledVector(u,5.4*d),1.15,.86,pearl)
   }
   for(let i=-4;i<0;i++)support(i*.52)
-  for(let i=0;i<12;i++)support(i*turn/12)
-  for(let i=1;i<=6;i++)support(end+i*.95)
-  // Braced outward from one lap to the next, clear of both carriageways.
-  for(let i=0;i<15;i++) {
-    const a=i*turn/12
-    const post=polar(a,55,route(a).station.y)
-    const b=plus(post,0,turn*5.3-2,0)
-    beam(post,b,.73,.36,pearl)
-    beam(post,plus(route(a).station,0,2,0).add(polar(a,7,0)),.81,.45,stone)
-    beam(b,plus(route(a+turn).station,0,-1.3,0).add(polar(a,6,0)),.75,.56,pearl)
-    beam(post,plus(b,0,-7,0),.31,.14,aqua,lit,5)
+  for(let i=0;i<16;i++)support(i*turn/16)
+  for(let i=1;i<=11;i++)support(end+i*run/11)
+
+  // Tie the laps together along the high shoulder. The street remains
+  // clear below each arch, including the headroom on the banked side.
+  for(let i=0;i<20;i++) {
+    const a=i*turn/16, y=route(a).station.y
+    const foot=polar(a,100,y+2.7), knee=polar(a+.035,108,y+9)
+    const top=polar(a+.065,100,y+turn*rise+2.7)
+    beam(foot,knee,1.45,1.04,stone)
+    beam(knee,top,1.04,.74,pearl)
+    beam(knee,polar(a-.29,100,y+turn*rise+.1),1.15,.55,pearl)
+    beam(knee,polar(a+.065,101,y+turn*rise+1.4),.32,.21,aqua,lit,4)
   }
 
-  // An offshore terminal. Open docking collar faces the road.
-  const port=route(end+6.45).station
-  lathe(port,[[11,bottom(port,12)-port.y],[13,-14,stone],[38,-4,pearl],[38,-2,dark],[38,-1,second,lit],[38,0,pearl],[0,0,stone]],44)
-  for(const [dx,dz,h] of [[-6,-5,88],[5,20,50]]) {
-    const p=plus(port,dx,0,dz), s=h/88
+  // Separate round berths over the sea, more than 600 m beyond the homes.
+  const port=route(end+run).station
+  for(const [dx,dz,h] of [[-12,-7,83],[4,47,54]]) {
+    const deck=plus(port,dx,0,dz)
+    lathe(deck,[[12,bottom(deck,12)-deck.y],[14,-14,stone],[33,-5,pearl],[33,-2,dark],[33,-1,second,lit],[33,0,pearl],[0,0,stone]],32)
+    const p=plus(deck,-5,0,0), s=h/88
     lathe(p,[[8*s,0],[6*s,h*.12,stone],[9*s,h*.23,pearl],[9*s,h*.67,pearl],[8*s,h*.78,pearl],
-      [6*s,h*.86,dark],[5*s,h*.88,aqua,lit],[3*s,h*.95,pearl],[0,h,pearl]],18)
+      [6*s,h*.86,dark],[5*s,h*.88,aqua,lit],[3*s,h*.95,pearl],[0,h,pearl]],16)
     for(let j=0;j<3;j++) {
       const a=j*turn/3
       beam(polar(a,s*14,0).add(p),polar(a,s*7,h*.39).add(p),s*2.8,s*.8,pearl)
     }
+    lightTower(p.x-20,p.z+9,port.y,67)
   }
-  lightTower(port.x-20,port.z+9,port.y,76)
+
+  function promenade(p,r,a,b,y,w=4) {
+    const steps=medium?25:42
+    const at=(i,d,h)=>polar(a+(b-a)*i/steps,r+d,y+h).add(p)
+    for(let i=0;i<steps;i++) {
+      const quad=(d,h,e,k,color,batch=solid)=>batch.face(color,at(i,d,h),at(i+1,d,h),at(i+1,e,k),at(i,e,k))
+      quad(0,-2,w,-1,stone)
+      quad(w,-1,w,.35,pearl)
+      quad(w,.35,w,1.1,second,lit)
+      quad(w,1.1,-w,1.1,stone)
+    }
+  }
 
   if(design===0) {
-    // An entire park under glass. Balconies step up around its central tree.
+    // A planted amphitheatre lit from its terraces, under one 156 m roof.
     const center=v(0,0,0)
-    cabins(center,32,1.8,3)
-    const park=v(0,12,0)
-    dome(park,32,1.54,true)
-    garden(park,32,1.45)
-    for(let k=0;k<4;k++)cabins(center,14-2*k,12+6.9*k,2,3.1,false)
-    garden(v(0,39,0),9)
-    lightTower(0,0,38,66,3.1)
-    for(const [a,r,f] of [[.5,15,2],[1.08,21,3],[1.81,19,4],[2.52,16,2],[3.03,12,3],
-      [3.64,19,2],[4.26,14,4],[4.79,19,2],[5.91,12,3]]) {
-      const p=polar(a,65+r,2)
-      house(p.x,p.z,r,p.y,f,1.07)
-      if(a<5)link(polar(a,29,16),plus(p,0,f*3-1,0))
-      if(f>=3)lightTower(p.x+6,p.z,1,46+f*8,r*.105)
+    terraces(center,78,6,2)
+    berm(center,78)
+    const park=v(0,6,0)
+    dome(park,78,1.16,true)
+    garden(park,78,1.06)
+    for(let i=0;i<5;i++){
+      const p=v(-5-i*2,6+9*i,-6)
+      terraces(p,38-i*5,9,2,true)
+      garden(plus(p,0,9,0),37-i*5,.64)
     }
-    for(const [x,z,r,n] of [[-94,43,11,2],[-40,92,12,3],[15,99,10,2],[94,-22,12,3],[90,34,10,2]])house(x,z,r,5,n)
+    for(let i=0;i<4;i++)promenade(center,67-i*6,-.47+i*.28,4.7-i*.26,16+i*11,3)
+    for(const [x,z,r,h,n] of [[-90,100,24,.91,3],[-36,122,25,1.07,2],[18,132,21,.74,4],
+      [59,111,16,1.4,2],[138,21,25,1.25,2],[130,-42,19,.93,3],[155,58,12,1.03,1]]) {
+      const p=house(x,z,r,max(1,ground(x,z)),n,h)
+      const u=v(x,0,z).normalize()
+      const a=u.clone().multiplyScalar(76)
+      a.y=5
+      // The approach passes above the western tubes and below the eastern ones.
+      link(a,plus(p,0,-2,0),2)
+    }
+    for(const [x,z,h] of [[-28,-13,138],[-16,-31,112],[65,-12,87],[10,129,61],[-95,102,71],[147,20,84]])lightTower(x,z,0,h,2.2)
   }
+
   if(design===1) {
-    // Twin scalloped escarpments. Floor heights follow the bedrock at the back.
-    for (const side of [-1,1]) {
-      const chain=[]
-      for(let i=0;i<6;i++) {
-        const z=79-32*i+(side===1?6:0)
-        const x=side*(72+9*cos(i*1.32))
-        const h=[4,9,15,12,8,13][side===1?i:5-i]
-        const y=max(2,ground(x,z)+1)
-        const p=house(x,z,17.8,y,h,.83)
-        chain.push(p)
-        const lip=house(x+side*18,z+11,12.6,y,h+4,1.2)
-        if(i%2===0) lightTower(lip.x,lip.z,lip.y-2,31+i*6,2.35)
-        if(i)link(plus(chain[i-1],0,-4,0),plus(p,0,-4,0))
-        for(let j=1;j<h/3;j++) {
-          const shelf=plus(p,0,-j*9.45,0)
-          lathe(shelf,[[17,-1.2],[20.2,-.22,pearl],[20.2,.12,second,lit],[17.3,.3,pearl]],medium?18:38)
+    // Sit each curving ledge astride the actual height contour. The rear
+    // part disappears into the wall and only the balcony projects out.
+    const north=(x,z)=>v(x,0,z)
+    function wall(map,start,finish,front,back,h,bulges) {
+      const points=[]
+      const n=medium?40:84
+      for(let i=0;i<=n;i++) {
+        const x=start+(finish-start)*i/n
+        let u=front
+        for(;u<back;u+=1) {
+          const q=map(x,u)
+          if(ground(q.x,q.z)>h)break
         }
+        points.push(u)
+      }
+      for(let k=0;k<9;k++){
+        const prev=points.slice()
+        for(let i=1;i<n;i++)points[i]=(prev[i-1]+2*prev[i]+prev[i+1])*.25
+      }
+      const pt=(i,d,y)=>{
+        const q=map(start+(finish-start)*i/n,points[i]-d)
+        q.y=h+y
+        return q
+      }
+      for(let i=0;i<n;i++){
+        const profile=[[-13,-8],[2,-7,stone],[9,-3,gold],[11,-2,pearl],[11,-1,aqua,lit],
+          [10,0,stone],[8,0,pearl],[8,3,dark],[8,4,0xffb047,lit],[10,5,pearl],[10,6,gold],[-17,6,stone]]
+        for(let j=1;j<profile.length;j++){
+          const [d,y,color,batch=solid]=profile[j], [l,b]=profile[j-1]
+          batch.face(color,pt(i,l,b),pt(i+1,l,b),pt(i+1,d,y),pt(i,d,y))
+        }
+        if(i%4===0)beam(pt(i,10,-1),pt(i,9,5),.67,.31,pearl,solid,5)
+      }
+      for(const [t,r] of bulges){
+        const i=Math.round(n*t), q=pt(i,10,4)
+        house(q.x,q.z,r,q.y,1,.96,true)
+        beam(pt(i,-1,-12),q,1.4,3,stone)
+      }
+      return pt
+    }
+    const northFace=(x,u)=>north(x,-u)
+    const lower=wall(northFace,-162,128,91,152,22,[[.12,15],[.62,9],[.93,13]])
+    const mid=wall(northFace,-147,125,91,164,46,[[.26,18],[.52,15],[.81,14]])
+    wall(northFace,-102,112,100,175,68,[[.22,10],[.8,17]])
+    const south=(x,u)=>v(x,0,u)
+    wall(south,92,215,45,181,25,[[.29,14],[.82,12]])
+    wall(south,105,215,45,185,55,[[.25,20],[.77,15]])
+    const across=(z,u)=>v(u,0,z)
+    wall(across,-163,-60,183,280,33,[[.39,21]])
+    // Walkways span the open canyon, offset from the tangents of the road.
+    for(const [x,z,u,b,y] of [[100,-107,131,100,53],[126,-114,190,-100,37],[28,-119,149,89,81]]){
+      const a=v(x,y,z),c=v(u,y,b)
+      link(a,c,3)
+      const top=a.clone().lerp(c,.5)
+      top.y+=23
+      for(let j=0;j<20;j++) {
+        const pt=t=>a.clone().lerp(c,t).addScaledVector(yAxis,22*sin(t*PI)+2)
+        beam(pt(j/20),pt((j+1)/20),.54,.54,pearl,solid,4)
+        if(j%2)beam(pt(j/20),a.clone().lerp(c,j/20),.2,.2,gold,solid,4)
       }
     }
-    for(const z of [-62,64]) {
-      const a=v(-75,37,z), b=v(73,37,z)
-      link(a,b,2.55)
-      for(const d of [-1,1]){
-        const p=v(d*57,39,z)
-        beam(v(d*60,ground(d*60,z)-2,z),p,1.5,1.1,pearl)
-        lightTower(p.x,z,37,31)
-        beam(plus(p,0,22,0),v(d*13,36,z),.26,.26,pearl)
-      }
+    for(const t of [.15,.44,.71]){
+      const p=mid(Math.floor((medium?40:84)*t),9,5)
+      lightTower(p.x,p.z,p.y,61+27*t,2.2)
     }
-    house(0,-89,17,4,9)
-    house(-30,-91,14,5,6)
-    for(let i=0;i<3;i++) {
-      const p=polar(i*turn/3,11,0)
-      lightTower(p.x,p.z,0,68+i*11)
-    }
+    for(let i=0;i<3;i++)promenade(v(-24,0,0),42+i*12,.7,5.23,1+i*2,5)
+    for(const [x,z,r] of [[-27,-6,24],[13,42,14],[-59,38,18]])house(x,z,r,0,2,.82)
   }
+
   if(design===2) {
-    // Gardens sit in the crooks of branching supports on the outside of each lap.
-    for(let i=0;i<25;i++) {
-      const a=.28+i*turn/12
-      const r=[10.1,13,9.2,12.4,14][i%5]
-      const point=polar(a,59+r,route(a).station.y-6)
-      const levels=i%3===1?3:2
-      const h=house(point.x,point.z,r,point.y,levels,.94,true)
-      const neck=polar(a,55,point.y+6)
-      link(neck,plus(point,0,4,0),1.55)
-      const core=polar(a,62,point.y-8)
-      beam(core,point,1.1,3.3,pearl)
-      beam(core,neck,1,.6,pearl)
-      if(i<12)beam(v(core.x,ground(core.x,core.z)-3,core.z),core,2.5,1.2,stone)
-      else beam(plus(core,0,-24,0),core,1.3,.96,stone)
-      if(i>=12 && i%3===0)lightTower(point.x,point.z,h.y-1,32+i*.9,1.25)
+    // Each cradle branches from the underside of the banked ribbon.
+    // The gardens taper over two turns and hang entirely from those ribs.
+    const total=22
+    for(let i=0;i<total;i++) {
+      const a=.36+i*turn/10.45, r=24-17*i/(total-1)
+      if(i===2 || i===9 || i===10 || i===13)continue
+      const h=route(a).station.y
+      const p=polar(a,r+105,h-5)
+      house(p.x,p.z,r,p.y,2,.93,true)
+      for(const side of [-1,1]) {
+        const t=a+side*r*.0074
+        const rib=polar(t,98,route(t).station.y+1.25)
+        const bend=polar(t,106,h-7)
+        const toe=polar(a+side*.05,105+r,h-6.6)
+        beam(rib,bend,1.7,1.25,pearl)
+        beam(bend,toe,1.25,2.1,pearl)
+        beam(bend,polar(a,105+r*.28,h-3),.63,.62,second,lit)
+      }
+      link(polar(a,101,h+4),plus(p,0,5.5,0),1.7)
     }
-    for(let i=0;i<5;i++) {
-      const p=polar(i*turn/5,18,0)
-      const h=house(p.x,p.z,10,0,10+i*3,1.27)
-      lightTower(p.x,p.z,h.y,47,1.8)
+    const center=v(0,0,0)
+    for(let i=0;i<4;i++) {
+      terraces(v(0,6*i,0),53-11*i,6,2,i>0)
+      promenade(center,51-i*11,.65*i,4.12+.65*i,6*i+5)
     }
-    lightTower(0,0,0,142,4)
+    garden(v(0,24,0),21)
+    lightTower(0,0,22,163,5.1)
+    for(let j=0;j<6;j++) {
+      const point=t=>polar(t*2.6+j*turn/6,4+28*(1-t)**3,23+t*118)
+      for(let i=0;i<16;i++)beam(point(i/16),point((i+1)/16),1.55-i*.073,1.48-i*.073,pearl,solid,5)
+    }
   }
   // Moving couriers on the enclosed transit routes. Their vertex buffer is one draw.
   for(const [a,b] of movers)beam(a,plus(a,0,1,0),.78,.45,second,traffic,5)
   const pieces=[
     solid.mesh(new T.MeshStandardNodeMaterial({vertexColors:true,roughness:.46,metalness:.19,side:T.DoubleSide})),
-    lit.mesh(new T.MeshBasicNodeMaterial({vertexColors:true,color:new T.Color(2.25,2.25,2.25),side:T.DoubleSide})),
-    glass.mesh(new T.MeshStandardNodeMaterial({vertexColors:true,transparent:true,opacity:.36,roughness:.18,metalness:.23,depthWrite:false})),
+    lit.mesh(new T.MeshBasicNodeMaterial({vertexColors:true,color:new T.Color(3,3,3),side:T.DoubleSide})),
+    glass.mesh(new T.MeshStandardNodeMaterial({vertexColors:true,transparent:true,opacity:.33,roughness:.18,metalness:.23,depthWrite:false})),
     traffic.mesh(new T.MeshBasicNodeMaterial({vertexColors:true,color:new T.Color(5,5,5)}))
   ]
   pieces[0].castShadow=pieces[0].receiveShadow=true
@@ -365,7 +446,7 @@ export function createStudy({terrain,game},design,medium) {
   }
   const tri=pieces.map(m=>m.geometry.attributes.position.count/3)
   return {root,animate,
-    stats:{medium,windows,tri,triangles:tri.reduce((a,b)=>a+b),draws:pieces.length,materials:new Set(pieces.map(m=>m.material)).size},
+    stats:{medium,gardens,tri,triangles:tri.reduce((a,b)=>a+b),draws:pieces.length,materials:new Set(pieces.map(m=>m.material)).size},
     mount(){
       root.add(...pieces)
       registerAcrossWater(pieces[2],'above')
@@ -384,19 +465,19 @@ export function pose(m,study,shot,seconds=0) {
   const {game,player,terrain}=m
   const toWorld=p=>study.root.localToWorld(p)
   const chase=shot==='climb'
-  const a=chase?4.56+seconds*29/radius:-2.07
+  const a=chase?0.88+seconds*29/radius:-1.22
   const {station,across}=route(a)
   const ahead=route(a+.01).station.sub(station).normalize()
   const up=v().crossVectors(across,ahead).normalize()
   const right=v().crossVectors(ahead,up).normalize()
   const rotation=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(right,up,ahead.clone().negate()))
   const car=toWorld(station.clone().addScaledVector(up,.86))
-  const ground=localGround(terrain.data.riftTraffic.town,terrain.sampler)
-  const hill=v(174,ground(174,123)+5,123)
-  const [eye,target,fov,hour] = shot==='hill' ? [hill,v(-13,31,0),47,18.78] :
-    chase ? [station.clone().addScaledVector(ahead,-9.4).addScaledVector(up,3.5),
-      station.clone().addScaledVector(ahead,9.2).addScaledVector(up,1.65).addScaledVector(right,-1.55),60,15.6] :
-    [v(47,12.5,120),v(11,30,0),53,10.25]
+  const ground=localGround({...terrain.data.riftTraffic.town,...study.root.position},terrain.sampler)
+  const hill=v(214,ground(214,149)+8,149)
+  const [eye,target,fov,hour] = shot==='hill' ? [hill,v(-16,44,-8),53,19.42] :
+    chase ? [station.clone().addScaledVector(ahead,-9.4).addScaledVector(up,4.6),
+      station.clone().addScaledVector(ahead,9.2).addScaledVector(up,2.3).addScaledVector(right,-2.9),61,15+40/60] :
+    [v(85,20.5,147),v(36,46,0),56,15+40/60]
   return {eye:toWorld(eye),target:toWorld(target),hour,fov,car,
     apply() {
       player.object.position.copy(car)

@@ -86,7 +86,7 @@ try{
           let data=''
           for(let i=0;i<buf.length;i+=32768)data+=String.fromCharCode(...buf.subarray(i,i+32768))
           return {data:btoa(data),actual:g.camera.position.toArray(),direction:g.camera.getWorldDirection(eye.clone()).toArray(),
-            level:g.quality.governor.level,eye:eye.toArray(),car:car.toArray(),fov:g.camera.fov,hour:shell.skyEnvironment().hour,width:f.width,height:f.height}
+            level:g.quality.governor.level,eye:eye.toArray(),car:car.toArray(),fov:g.camera.fov,sun:shell.skyEnvironment().sunDirection.y,hour:shell.skyEnvironment().hour,width:f.width,height:f.height}
         }finally{g.endCapture()}
       },{shot,quick})
       writeFileSync(resolve(dir,tag+'.jpg'),Buffer.from(data,'base64'))
