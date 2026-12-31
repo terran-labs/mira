@@ -1,8 +1,8 @@
 /**
- * Rey (#459): playable Space Gecko on foot & on his glowing energy hoverboard (admin-only).
+ * Rey (#459): playable Space Gecko on foot & on his glowing energy hoverboard.
  *
  * Covers:
- *  - strict admin-only gating (client switcher, ?vehicle=rey, and Room server validation);
+ *  - public selection in the switcher, saved choices, links and multiplayer rooms
  *  - on-foot walk/run/strafe/jump & shared Body/Accent colour mapping + non-black energy tint;
  *  - energy hoverboard glide, carving bank, ollie pop, and generic water contract;
  *  - flagship Hovercraft wakeboarding (carving stability + physical V-shaped stern wake crest);
@@ -62,8 +62,8 @@ function fakePeer() {
   return { peer, sent }
 }
 
-describe('Rey (#459) admin-only gating & registration', () => {
-  it('gates Rey strictly to admins in client pickers, URL resolution, and server Room', () => {
+describe('Rey (#459) selection and registration', () => {
+  it('offers Rey to players in the picker, links and rooms while keeping bots in their fleet', () => {
     expect(VEHICLE_KINDS.some(v => v.kind === 'rey')).toBe(true)
     expect(cleanKind('rey')).toBe('rey')
     // Never leaks into public PLAY_VEHICLES (used by bots and non-preview pools).
@@ -71,16 +71,16 @@ describe('Rey (#459) admin-only gating & registration', () => {
 
     params.set(newTrucks.def.id, 1)
     setCreatorSession(false)
-    expect(isVehicleSelectable('rey')).toBe(false)
-    expect(playVehicles().some(v => v.id === 'rey')).toBe(false)
-    expect(resolveInitialVehicleKind('rey', 'rey')).toBe('buggy')
+    expect(isVehicleSelectable('rey')).toBe(true)
+    expect(playVehicles().some(v => v.id === 'rey' && v.glyph.length > 0)).toBe(true)
+    expect(resolveInitialVehicleKind('rey', 'rey')).toBe('rey')
 
     setCreatorSession(true)
     expect(isVehicleSelectable('rey')).toBe(true)
     expect(playVehicles().some(v => v.id === 'rey' && v.label === 'Rey')).toBe(true)
     expect(resolveInitialVehicleKind('rey', null)).toBe('rey')
 
-    // Server Room rejects non-creator claiming 'rey', accepts authenticated creator.
+    // Guests and creators can share a room as Rey.
     const secret = 'test_creator_key_for_rey_459_valid_32chars'
     const hash = createHash('sha256').update(secret).digest('hex')
     const room = new Room('test-rey', { creatorKeySha256: hash, now: () => 1000 })
@@ -89,10 +89,7 @@ describe('Rey (#459) admin-only gating & registration', () => {
     room.connect(guest.peer)
     room.receive(guest.peer, JSON.stringify({ type: 'hello', v: 2, name: 'Guest', kind: 'rey', colors: ['#ffffff', '#ff9900'] }))
     const guestWelcome = guest.sent.find(m => m.type === 'welcome') as { players: Array<{ name: string; kind: string }> }
-    expect(guestWelcome.players[0].kind).toBe('buggy')
-    // Profile switch attempt to 'rey' by non-creator is ignored.
-    room.receive(guest.peer, JSON.stringify({ type: 'profile', kind: 'rey' }))
-    expect(guest.sent.some(m => m.type === 'profile' && (m.player as { kind: string }).kind === 'rey')).toBe(false)
+    expect(guestWelcome.players[0].kind).toBe('rey')
 
     const admin = fakePeer()
     room.connect(admin.peer)
