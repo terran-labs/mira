@@ -78,8 +78,8 @@ export interface Crust { glass: number; lift: number; flatten: number }
 
 /** Three planes, steepening from 7 to 16 to 26 degrees toward the lip. */
 export function foldHeight(back: number) {
-  return Math.max(0, (24 - back) * .123) + Math.max(0, (17 - back) * .185)
-    + Math.max(0, (11 - back) * .222)
+  return Math.max(0, (24 - back) * .132) + Math.max(0, (17 - back) * .185)
+    + Math.max(0, (11 - back) * .238)
 }
 
 export function pressure(l: TerrainLayout, s: TerrainSettings, x: number, z: number, mask: Crust) {

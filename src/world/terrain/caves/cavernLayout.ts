@@ -690,12 +690,15 @@ export function findMountainTunnels(data: TerrainData, existing: readonly Cavern
       (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_FALLBACK_SPEC, all, st, ar, survey),
       (st, ar) => findThroughTunnel(data, s, ISLAND_CATHEDRAL_SPEC, all, st, ar, survey),
     ]
-  const grand = first([24, 12, 8], grandSpecs)
+  // The closely spaced Fire folds reject many tunnel aprons in the
+  // same trough. Start one fold apart and refine around usable ridges.
+  const steps = data.fireRegions ? [32, 16, 12] : [24, 12, 8]
+  const grand = first(steps, grandSpecs)
   if (grand) {
     placed.push(grand)
     all.push(grand)
   }
-  const tight = first([24, 12, 8], [
+  const tight = first(steps, [
     (st, ar) => findThroughTunnel(data, s, TIGHT_BORE_SPEC, all, st, ar, survey),
     (st, ar) => findThroughTunnel(data, s, TIGHT_BORE_FALLBACK_SPEC, all, st, ar, survey),
   ])

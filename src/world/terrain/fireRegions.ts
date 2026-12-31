@@ -84,7 +84,7 @@ export function raiseFireTerraces(data: TerrainData, plans: { pts: Point[]; trib
     }
     // The crater and its switchbacks belong to the ridge field. Keep
     // the first steps beyond the flanks, clear of the summit road.
-    valley[k] = Math.max(Math.sqrt(sq), volcano.radius * 1.51 - radius, 372 - start)
+    valley[k] = Math.max(Math.sqrt(sq), volcano.radius * 1.59 - radius, 372 - start)
     coast[k] = Math.min(radius, start + .22 * size)
     if (i < side - 1 && j < side - 1 && heights[stride * (j * n + i)] > 1) dry.push(k)
   }
@@ -102,7 +102,7 @@ export function raiseFireTerraces(data: TerrainData, plans: { pts: Point[]; trib
     const k = j * n + i
     if (heights[k] <= 0 || roadDist[k] < 10) continue
     const { canyon, plains } = fireRegionAt(data, i * cell - size / 2, j * cell - size / 2, weights)
-    const flatten = plains * deltas[k * 2 + 1]
+    const flatten = plains * Math.min(deltas[k * 2 + 1], Math.max(0, heights[k] - 4))
     const free = smoothstep(10, 58, roadDist[k])
     heights[k] += (canyon * deltas[k * 2] - flatten) * free
     // Cinders can settle on the beds where a fold dies out.
