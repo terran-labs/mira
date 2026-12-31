@@ -14,7 +14,9 @@ export interface Shelf {
  * Fade the cross slope out before the crest so both wheels leave together. */
 export function shelfProfile(s: Shelf, heightAt: Ground) {
   const sin = Math.fround(Math.sin(s.heading)), cos = Math.fround(Math.cos(s.heading))
-  const rows = Math.max(16, Math.ceil(s.length)), columns = 2 * Math.ceil(s.width / 8)
+  // Keep the wheel path in one span across. A tyre or skid plate running
+  // along a longitudinal joint can catch a triangle even on a welded deck.
+  const rows = Math.max(16, Math.ceil(s.length / 1.5)), columns = 3
   const stride = columns + 1
   const points: Vector3[] = [], indices: number[] = []
   const at = (u: number, d: number) => new Vector3(s.x + u * cos + d * sin, 0, s.z - u * sin + d * cos)
@@ -22,7 +24,8 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
   const notch = [0.2 + r() * 0.58, 0.2 + r() * 0.58]
   const top = s.ground + s.rise
   for (let j = 0; j <= columns; j++) {
-    const u = s.width * (j / columns - 0.5)
+    const side = j < 2 ? -1 : 1
+    const u = side * (s.width / 2 - (j === 1 || j === 2 ? Math.min(1.6, s.width / 8) : 0))
     const toe = at(u, -s.length), behind = at(u, -s.length - 2)
     const start = heightAt(toe.x, toe.z) - 0.025
     const tangent = (start + 0.025 - heightAt(behind.x, behind.z)) / 2
@@ -83,7 +86,8 @@ export function buildObsidianShelves(shelves: readonly Shelf[], heightAt: Ground
       n.crossVectors(along, across).normalize()
       points[k].toArray(position, position.length)
       normal.push(n.x, n.y, n.z)
-      fracture.push(phase + s.width * j / columns, s.length * i / rows, 0.12, i === rows ? 1 : 0)
+      const cross = points[k].distanceTo(points[i * stride])
+      fracture.push(phase + cross, s.length * i / rows, 0.12, i === rows ? 1 : 0)
     }
     for (let i = 0; i < deck; i++) index.push(base + indices[i])
     let distance = 0
