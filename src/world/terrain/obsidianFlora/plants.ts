@@ -41,12 +41,12 @@ export const CRETACEOUS_GLASS_INK = {
   basaltMoss: 0x1d2515,
   sheathJade: 0x354322,
   deepForest: 0x1d2c15,
-  emerald: 0x32471f,
-  brightEmerald: 0x556c2f,
+  emerald: 0x354e20,
+  brightEmerald: 0x627e30,
   deepTeal: 0x1b2716,
-  jadeTeal: 0x364924,
-  vividTeal: 0x4b5e2e,
-  brightJade: 0x6c7c3e,
+  jadeTeal: 0x3a5224,
+  vividTeal: 0x526b2d,
+  brightJade: 0x768c3c,
   paleAqua: 0xaab9ab,
   // Pale silvery-sage stippled seed heads (Artboard B bottom-right beside lava).
   seedPore: 0x283429,
@@ -518,9 +518,9 @@ function seedHeads(s: Shape, tier: Tier, random: () => number) {
       const p = out.clone().multiplyScalar(0.05 + long * v)
         .addScaledVector(UP, -0.05 + arch * sin(PI * 0.78 * v) - 0.04 * v * v)
         .addScaledVector(side, e * w)
-      const tint = (aged ? mixInk(c.deepForest, c.sheathJade, 0.25 + 0.65 * v) : mixInk(c.deepForest, 0x4c752b, 0.18 + 0.82 * v))
-        .multiplyScalar(tone * (0.65 + 0.35 * smooth(0, 0.22, p.y)))
-        .lerp(s.ground, (1 - v) * 0.4)
+      const tint = (aged ? mixInk(c.deepForest, c.sheathJade, 0.25 + 0.65 * v) : mixInk(c.deepForest, 0x688634, 0.18 + 0.82 * v))
+        .multiplyScalar(tone * (0.72 + 0.28 * smooth(0, 0.22, p.y)))
+        .lerp(s.ground, (1 - v) * 0.35)
       return { p, tint, sway: 0.04 * v, soft: 0.2 * v }
     }, p => v3(p.x * 0.7, 0.85, p.z * 0.7), 0.45)
   }
