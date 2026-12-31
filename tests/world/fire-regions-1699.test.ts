@@ -8,7 +8,8 @@ import { sharedTerrain } from './sharedTerrain'
 it('keeps Fire land and placement decisions reproducible across browsers', () => {
   const source = (file: string) => readFileSync('src/world/' + file + '.ts', 'utf8')
   const unstable = /Math\.(hypot|atan2?|sin|cos|tan|pow|exp|random)\(/
-  for (const file of ['fireRegions', 'fireCrust', 'fireLand', 'fireLava', 'obsidianBlades/layout', 'obsidianBlades/ramps']) {
+  const glass = ['layout', 'ramps', 'shape', 'shelf', 'direction', 'field', 'obstacles', 'falls']
+  for (const file of ['fireRegions', 'fireCrust', 'fireLand', 'fireLava', ...glass.map(name => 'obsidianBlades/' + name)]) {
     expect(source('terrain/' + file), file).not.toMatch(unstable)
   }
   // Shared modules still contain older calculations for other worlds.
