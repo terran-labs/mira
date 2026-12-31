@@ -25,7 +25,9 @@
 /** Leave the soil intact until the final tenth of the blend to bare rock. */
 export const BED_BARE = 0.9
 /** Projected bed width as a fraction of distance, from invisible lip to full relief. */
-export const LIP_FADE = [0.025, 0.06] as const
+export const LIP_FADE = [0.05, 0.09] as const
+/** Round the lowest part of the lip, leaving the slope of the other 92% of the bed intact. */
+export const LIP_ROUND = 0.28
 
 const clamp01 = (x: number): number => (Number.isFinite(x) ? Math.max(0, Math.min(1, x)) : 0)
 const hermite = (x: number, lo: number, invSpan: number): number => {
@@ -46,7 +48,7 @@ export const NOSE_HEIGHT = 0.07
 /** On glass, the share of a bed's thickness a pixel spans where a nose starts to round off, and where it is round (#898). */
 export const NOSE_ROUND: readonly [number, number] = [0.003, 0.015]
 /** Lowest slope at which the fault and wide band calculations run. */
-export const RIB_FROM = 0.05
+export const BED_SLOPE_FROM = 0.05
 /** The close grain's weight in colour and in roughness (issue 448: the normal's own three octaves, reused). */
 export const GRAIN_ALBEDO = 0.26, GRAIN_ROUGHNESS = 0.24
 /** Roughness never leaves this range on geology. */
@@ -113,12 +115,13 @@ export function partingBand(edge: number, bedPixel: number): number {
   const u = clamp01((edge - 0.012) / (hi - 0.012))
   return 1 - u * u * (3 - 2 * u)
 }
-/** A bed's proud nose, 0 at its partings and 1 through its middle (`through` 0 to 1 across the bed), taller on a hard bed. */
+/** Relative height of a whole bed. The flat tangent at each end prevents a step in lighting. */
 export function bedNose(through: number, hardness: number, projectedWidth = 1): number {
   const x = clamp01(through) * 2 - 1
   const x2 = x * x
   const resolved = hermite(projectedWidth, LIP_FADE[0], 1 / (LIP_FADE[1] - LIP_FADE[0]))
-  return (1 - x2 * x2) * (clamp01(hardness) * 0.55 + 0.45) * resolved
+  const rise = 1 - x2 * x2, lip = Math.min(rise, LIP_ROUND)
+  return (rise - lip + lip * lip / (2 * LIP_ROUND)) * (clamp01(hardness) * 0.55 + 0.45) * resolved
 }
 
 /**
@@ -145,7 +148,7 @@ export function bedExposure(cliff: number): number {
 
 /**
  * What the shader draws at a detail tier: 0 nothing, 1 the beds (tone, nose, shade at the foot),
- * 2 everything (partings, dust, ribs, grain in colour and roughness). The quality level sets the
+ * 2 everything (partings, dust, grain in colour and roughness). The quality level sets the
  * tier (terrain.cliffGeologyDetail); the preview switch turns it all off.
  */
 export function geologyTier(on: number, detail: number): 0 | 1 | 2 {

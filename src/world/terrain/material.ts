@@ -74,7 +74,7 @@ import {
   KALRAITH_GLASS_COVER, KALRAITH_OBSIDIAN_COLORS, KALRAITH_OBSIDIAN_GLOSS, KALRAITH_SOIL_ROAD_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
 } from './regionalGeology'
 import {
-  BED_BARE, BED_CAST, BED_HARD, BED_UNEVEN, BED_WAVE, GEOLOGY_FADE, GEOLOGY_REACH, GRAIN_ALBEDO, GRAIN_ROUGHNESS, LIP_FADE, NOSE_HEIGHT, NOSE_ROUND, RIB_FROM,
+  BED_BARE, BED_CAST, BED_HARD, BED_SLOPE_FROM, BED_UNEVEN, BED_WAVE, GEOLOGY_FADE, GEOLOGY_REACH, GRAIN_ALBEDO, GRAIN_ROUGHNESS, LIP_FADE, LIP_ROUND, NOSE_HEIGHT, NOSE_ROUND,
   ROUGHNESS_MAX, ROUGHNESS_MIN, geologyStyle, geologyTier,
 } from './cliffGeology'
 import {
@@ -844,8 +844,7 @@ fn terrainBasaltShoreMacroF16(
 
 const terrainGeologyBedColorF16 = wgslFn(`
 fn terrainGeologyBedColorF16(
-  outIn: vec3<f32>, rockDark: vec3<f32>, rockLight: vec3<f32>, midIn: f32, cliffIn: f32,
-  bedX: f32, bedY: f32, bedZ: f32, markIn: vec4<f32>, geoRockIn: vec4<f32>, shareIn: f32
+  outIn: vec3<f32>, bedX: f32, bedY: f32, markIn: vec4<f32>, geoRockIn: vec4<f32>, shareIn: f32
 ) -> vec3<f32> {
   let res = vec3<f16>(outIn);
   let seen = f16(bedY);
@@ -853,8 +852,7 @@ fn terrainGeologyBedColorF16(
   let geoRock = vec4<f16>(geoRockIn);
   let through = f16(fract(bedX));
   let edge = min(through, 1.0h - through);
-  let ribRock = mix(vec3<f16>(rockDark), vec3<f16>(rockLight), f16(midIn) * 0.3h + 0.45h);
-  let stone = mix(res, ribRock, max(f16(bedZ) - f16(cliffIn), 0.0h) * seen);
+  let stone = res;
   let eT = clamp(edge * f16(1.0 / 0.3), 0.0h, 1.0h);
   let foot = mix(1.0h, eT * eT * (3.0h - 2.0h * eT) * 0.24h + 0.76h, seen);
   let light = (1.0h + (mark.x - 0.5h) * geoRock.y * seen) * (1.0h - mark.z * geoRock.z * seen) * foot;
@@ -1246,7 +1244,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   }
   /** A bed term on rock steep enough to show its beds, `plain` anywhere else and, unless it is `always` needed, while the switch is off. What the branch needs is read before it. */
   const onSteepRock = (plain: () => GroundNode, inputs: () => GroundNode[], work: (...read: GroundNode[]) => GroundNode, always = false): GroundNode => Fn(() => {
-    const out = plain().toVar(), read = inputs().map((node) => node.toVar()), steep = max(terrainCliff, terrainSlope.sub(RIB_FROM)).greaterThan(0.001)
+    const out = plain().toVar(), read = inputs().map((node) => node.toVar()), steep = max(terrainCliff, terrainSlope.sub(BED_SLOPE_FROM)).greaterThan(0.001)
     If(always ? steep : steep.and(uBedShow.greaterThan(0.5)), () => { out.assign(work(...read)) })
     return out
   })().toVar()
@@ -2689,7 +2687,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           // would itself enter the height gradient and light up triangle edges.
           const facing = dot(clipmap?.viewNormal ?? normalViewGeometry, positionViewDirection)
           const resolved = smoothstep(LIP_FADE[0], LIP_FADE[1], facing.mul(bedWidth).div(camDist))
-          nose = float(1).sub(x2.mul(x2)).mul(tall).mul(resolved)
+          // A quadratic meets both its neighbour at zero slope and the original
+          // profile at full slope. Only the gradient contributes to the normal.
+          const rise = float(1).sub(x2.mul(x2)).toVar(), lip = min(rise, LIP_ROUND).toVar()
+          nose = rise.sub(lip).add(lip.mul(lip).mul(1 / (2 * LIP_ROUND))).mul(tall).mul(resolved)
         } else {
           // Glass mirrors the crease under a ledge as a string of beads (#898).
           const curve: GroundNode = glassWorld() ? mix(x2.mul(x2), x2, smoothstep(NOSE_ROUND[0], NOSE_ROUND[1], worldFoot.div(bedWidth))) : x2.mul(x2)
@@ -3257,15 +3258,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             if (useShaderF16(builder)) {
               enableF16(builder)
               return terrainGeologyBedColorF16({
-                outIn: out, rockDark: pal.rockDark, rockLight: pal.rockLight, midIn: mid, cliffIn: cliff,
-                bedX: curGeo.footX, bedY: gSeen, bedZ: curGeo.bed.z, markIn: gMark, geoRockIn: geologyRock, shareIn: share,
+                outIn: out, bedX: curGeo.footX, bedY: gSeen, markIn: gMark, geoRockIn: geologyRock, shareIn: share,
               })
             }
             const seen = gSeen, mark = gMark
             const through = curGeo.footX.fract(), edge = min(through, float(1).sub(through))
-            // Where a rib breaks through soil it is rock; then every bed takes its tone, its cast and its dust.
-            const ribRock = mix(pal.rockDark, pal.rockLight, mid.mul(0.3).add(0.45))
-            const stone: GroundNode = mix(out, ribRock, curGeo.bed.z.sub(cliff).max(0).mul(seen)).toVar()
+            const stone: GroundNode = out
             // The foot of a bed and an overhang hold no light; nor does a parting.
             const foot: GroundNode = mix(float(1), hermite(edge, 0, 1 / 0.3).mul(0.24).add(0.76), seen)
             const light: GroundNode = float(1).add(mark.x.sub(0.5).mul(geologyRock.y).mul(seen)).mul(float(1).sub(mark.z.mul(geologyRock.z).mul(seen))).mul(foot)
@@ -3299,7 +3297,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const screeNoise = hermite(mid.mul(0.65).add(fine.mul(0.55)), -0.15, 1 / 0.75)
           out.assign(mix(out, basaltSandCol, talusBand.mul(screeNoise).mul(0.46)))
           // 3. Exposed Gale/Jezero layered sedimentary strata & angular fractured sandstone/basalt on walls & buttes.
-          const wall = max(max(cliff, marsSurface.y), withGeo ? curGeo.bed.z : float(0)).mul(notRoad).toVar()
+          const wall = max(cliff, marsSurface.y).mul(notRoad).toVar()
           marsWallColour(out, wall, camDist, { p: marsBedPoint, pN, big, mid, fine, ms, worldFoot, resolved })
         })
       }

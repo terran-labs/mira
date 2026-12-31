@@ -108,10 +108,10 @@ describe('partings and noses', () => {
 
   it('a bed\'s nose is proud through its middle, falls to nothing at its partings, and a hard bed\'s is taller', () => {
     expect(bedNose(0, 1)).toBe(0); expect(bedNose(1, 1)).toBe(0)
-    expect(bedNose(0.5, 1)).toBe(1)
+    expect(bedNose(0.5, 1)).toBeGreaterThan(0)
     expect(bedNose(0.5, 0)).toBeLessThan(bedNose(0.5, 1))
     // Resolved beds retain the broad crown and steep lip.
-    expect(bedNose(0.25, 1)).toBeGreaterThan(0.9)
+    expect(bedNose(0.5, 1) - bedNose(0.25, 1)).toBeCloseTo(0.5 ** 4, 6)
     for (const t of steps(20)) { expect(bedNose(t, 0.5)).toBeGreaterThanOrEqual(0); expect(bedNose(t, 0.5)).toBeLessThanOrEqual(1) }
   })
 })
@@ -174,9 +174,11 @@ describe('exposed beds', () => {
     }
   })
 
-  it('keeps relief continuous across changes in hardness', () => {
+  it('joins beds of different hardness with the same tangent', () => {
+    const h = 1e-6
     for (const hard of steps(4)) for (const width of steps(8)) {
       expect(bedNose(1, hard, width)).toBe(bedNose(0, 1 - hard, width))
+      expect((bedNose(1 - h, hard, width) + bedNose(h, 1 - hard, width)) / h).toBeLessThan(0.001)
     }
   })
 })
