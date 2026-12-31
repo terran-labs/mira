@@ -28,6 +28,8 @@ const MAX_YAW_RATE = 3.4
 
 export type ReySocialMode = 'none' | 'greet-walk' | 'greet-face' | 'hearth-walk' | 'hearth-sit'
 
+export type ReyGreetingCue = (ReyHearthSpec | { hearth?: never }) & { skipHighFive?: boolean }
+
 export interface ReyHearthSpec {
   readonly hearth: Readonly<{ x: number; y: number; z: number }>
   readonly approach: Readonly<{ x: number; z: number }>
@@ -154,6 +156,7 @@ export class ReySocial {
   private readonly detour = new T.Vector2()
   private truck?: T.Object3D
   private greetedPalm = false
+  private skipHighFive = false
   private waved = false
   private greetClock = 0
   private greetFaceClock = 0
@@ -173,7 +176,8 @@ export class ReySocial {
   private wait = 0
 
   get cushion() {
-    return this.deliveryScene && this.delivery.stage === 'clear' ? this.seatPos : undefined
+    return this.deliveryScene && camps.has(this.deliveryScene) &&
+      (this.delivery.stage === 'clear' || this.delivery.stage === 'unavailable') ? this.seatPos : undefined
   }
 
   private releaseSeat() {
@@ -257,11 +261,12 @@ export class ReySocial {
   }
 
   /** Explicitly start a smooth walk-up face-to-face greeting toward nearby Yeti(s) (#1672). */
-  startGreeting(hearthOverride?: ReyHearthSpec): void {
+  startGreeting(cue?: ReyGreetingCue): void {
     this.releaseSeat()
     this.contact.end()
     this.greetedPalm = false
-    if (hearthOverride) this.explicitHearth = hearthOverride
+    this.skipHighFive = !!cue?.skipHighFive
+    if (cue?.hearth) this.explicitHearth = cue
     this.explicitCommand = true
     this.mode = 'greet-walk'
     this.greetClock = 0
@@ -347,7 +352,7 @@ export class ReySocial {
       hearthBlend: this.control.hearthBlend,
       greetWeight: this.control.greetWeight,
       cushion: this.deliveryScene ? this.delivery.stage : 'none',
-      contactSeconds: this.greetedPalm ? this.contact.elapsed : 0,
+      contactSeconds: this.greetedPalm ? this.contact.contactSeconds : 0,
       clapped: this.greetedPalm && this.contact.clapped,
       hug: this.contact.hug,
       lift: this.contact.lift,
@@ -627,6 +632,7 @@ export class ReySocial {
           this.hearthClock = 0
         } else {
           this.mode = 'greet-walk'
+          this.skipHighFive = false
           this.greetClock = 0
         }
       } else if (this.hasHearth && hearthDist >= HEARTH_RING_INNER - 0.3 && hearthDist <= HEARTH_AUTO_MAX_DIST && this.idleSeconds >= 1.8) {
@@ -729,7 +735,7 @@ export class ReySocial {
         // Warm wave & nod starts fresh upon arriving face-to-face with the Yeti!
         const facingReady = Math.abs(this.facingErrorRad) < 0.45 && this.mode === 'greet-face'
         if (facingReady && partner && !this.greetedPalm && player?.rig && dist <= 2.1) {
-          this.contact.begin(player.rig.object, partner)
+          this.contact.begin(player.rig.object, partner, this.skipHighFive)
           this.greetedPalm = true
         }
         if (this.contact.partner) {
@@ -744,7 +750,7 @@ export class ReySocial {
 
         // Warm eye-to-eye lock on the greeting Yeti's face, glancing warmly to a second welcoming Yeti every ~3.2 s.
         const glanceSecond = this.hasSecondaryYeti && ((this.greetClock % 5.2) > 3.2)
-        const face = this.contact.partner && this.contact.elapsed > .26 && this.contact.elapsed < .67
+        const face = this.contact.partner && !this.skipHighFive && this.contact.elapsed > .26 && this.contact.elapsed < .67
           ? this.contact.meetPoint : glanceSecond ? this.secondaryYetiFace : this.targetYetiFace
         this.writeLookToward(face.x, face.y, face.z, rx, ry, rz, quat)
 

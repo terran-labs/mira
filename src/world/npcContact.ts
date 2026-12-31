@@ -64,6 +64,7 @@ export const deliveries = new WeakMap<T.Object3D, HearthDelivery>()
 
 export const STRIKE = .46
 const RECOIL = 1.15
+const HUG_START = .62
 export const REUNION_END = 3.85
 const smooth = T.MathUtils.smoothstep
 export class NpcContact {
@@ -78,12 +79,14 @@ export class NpcContact {
   partner?: ContactPartner
   elapsed = 0
   clapped = false
-  get embraces() { return this.clapped && this.partner && !this.partner.seated && this.partner.reach >= .95 }
+  skipHighFive = false
+  get contactSeconds() { return this.elapsed - (this.skipHighFive ? HUG_START : 0) }
+  get embraces() { return (this.skipHighFive || this.clapped) && this.partner && !this.partner.seated && this.partner.reach >= .95 }
   get duration() { return this.embraces ? REUNION_END : RECOIL }
   get phase() { return this.elapsed / this.duration }
-  get weight() { return smooth(this.elapsed, 0, .27) * (1 - smooth(this.elapsed, .62, RECOIL)) }
+  get weight() { return this.skipHighFive ? 0 : smooth(this.elapsed, 0, .27) * (1 - smooth(this.elapsed, .62, RECOIL)) }
   get hug() {
-    return this.embraces ? smooth(this.elapsed, .62, 1.31) * (1 - smooth(this.elapsed, 3.16, REUNION_END)) : 0
+    return this.embraces ? smooth(this.elapsed, HUG_START, 1.31) * (1 - smooth(this.elapsed, 3.16, REUNION_END)) : 0
   }
   get lift() {
     return this.embraces ? .42 * smooth(this.elapsed, 1.31, 1.66) * (1 - smooth(this.elapsed, 2.86, 3.16)) : 0
@@ -91,7 +94,7 @@ export class NpcContact {
   // Close the last part of the gap in the render pose. Keep the pedestrian
   // capsule grounded so input can interrupt the gesture at any time.
   readonly embrace = new T.Vector3()
-  get hop() { return .14 * smooth(this.elapsed, .32, STRIKE) * (1 - smooth(this.elapsed, .5, .73)) }
+  get hop() { return this.skipHighFive ? 0 : .14 * smooth(this.elapsed, .32, STRIKE) * (1 - smooth(this.elapsed, .5, .73)) }
   get nod() { return .19 * Math.sin(Math.PI * smooth(this.elapsed, .63, 1.06)) }
   get pullback() {
     const strike = T.MathUtils.clamp((this.elapsed - .32) / .14, 0, 1)
@@ -106,14 +109,15 @@ export class NpcContact {
     if (rig && this.visitorAt) approaches.set(this.visitorAt, rig)
   }
 
-  begin(rig: T.Object3D, partner: ContactPartner) {
+  begin(rig: T.Object3D, partner: ContactPartner, skipHighFive = false) {
     this.end()
     this.approach(rig, partner)
     this.rig = rig
     riders.set(rig, this)
     this.partner = partner
     partner.contact = this
-    this.elapsed = 0
+    this.skipHighFive = skipHighFive
+    this.elapsed = skipHighFive ? HUG_START : 0
     this.clapped = false
   }
 
@@ -146,7 +150,7 @@ export class NpcContact {
     this.embrace.x -= n.z * .155 * this.hug
     this.embrace.z += n.x * .155 * this.hug
     this.embrace.y = this.lift
-    if (this.elapsed >= RECOIL) return
+    if (this.skipHighFive || this.elapsed >= RECOIL) return
     const a = shoulder.getWorldPosition(this.shoulder).addScaledVector(n, .029)
     const b = p.shoulder.getWorldPosition(this.other).addScaledVector(n, -.101 * p.reach / 1.19)
     a.y += .027

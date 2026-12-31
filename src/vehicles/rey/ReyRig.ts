@@ -530,7 +530,7 @@ export class ReyRig {
         }
       }
       const impact = (greeting.elapsed - STRIKE) * 10
-      if (impact > 0) clapFlick = .65 * Math.sin(impact * 2) * Math.exp(-impact)
+      if (!greeting.skipHighFive && impact > 0) clapFlick = .65 * Math.sin(impact * 2) * Math.exp(-impact)
     } else if (p.climb) this.palms(p.climb)
     else if (p.grab && Number.isFinite(p.grab)) this.edgeGrab(T.MathUtils.clamp(p.grab, 0, 1))
     if (this.release) {

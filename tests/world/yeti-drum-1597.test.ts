@@ -53,7 +53,7 @@ it.each([526290, 5])('keeps the felt in the hand and on the skin at every downbe
     const { x, y, z } = drum.site
     // With no world occupants the rig treats the eye as a parked vehicle.
     camera.position.set(x, y + 2, z + 10)
-    expect(Math.hypot(x - harp.x, z - harp.z)).toBeGreaterThan(3)
+    expect(Math.hypot(x - harp.x, z - harp.z)).toBeGreaterThan(DRUM.radius + 1.24)
     const seat = family.plans.gathering!.seats[DRUM.player]
     for (const other of family.plans.gathering!.seats) {
       expect(Math.hypot(x - other.x, z - other.z)).toBeGreaterThan(DRUM.radius + .74)

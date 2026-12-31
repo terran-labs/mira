@@ -134,6 +134,7 @@ export function greetingHands(scene: T.Object3D, group: T.Group, skeletons: Yeti
         const contact = partners[i].contact
         if (!contact || !partners[i].root.visible) continue
         const miss = highFive(skeletons[i], contact)
+        if (contact.skipHighFive) continue
         const t = contact.elapsed - STRIKE
         if (!contact.clapped && t >= 0 && t <= .12 && miss < .025) {
           contact.clapped = true

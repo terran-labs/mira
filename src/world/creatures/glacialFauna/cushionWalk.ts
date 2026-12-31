@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { camps, deliveries, type HearthDelivery } from '../../npcContact'
+import { solsticeParcel } from '../../yetiCamp/celebration'
 import { keepsake } from '../keepsakes'
 import { padTurn } from '../rig'
 import type { Resident } from './residents'
@@ -18,6 +19,10 @@ const helpers = [8, 9, 7]
  * home after the guest has been given room to step onto the cushion. */
 export class CushionWalk {
   private readonly wool = keepsake('solstice cushion', solsticeCushion)
+  private readonly parcel = keepsake('solstice gift', solsticeParcel)
+  readonly gift = this.parcel.mesh
+  private companion?: Greeting
+  private giftGrip = 0
   readonly mesh = this.wool.mesh
   private request?: HearthDelivery
   private walk?: Greeting
@@ -28,15 +33,52 @@ export class CushionWalk {
 
   constructor(private readonly scene: T.Object3D, group: T.Group, private readonly site: YetiGathering,
     private readonly family: Resident[], private readonly harp?: number) {
-    this.mesh.visible = false
-    group.add(this.mesh)
+    this.mesh.visible = this.gift.visible = false
+    group.add(this.mesh, this.gift)
     camps.add(scene)
+  }
+
+  private bringGift(side: number, time: number) {
+    // The performer at the harp has vacated a front seat. Its neighbour
+    // can now approach on that side without crossing the larger carrier.
+    const front = side > 0 ? 8 : 9
+    const one = this.family[front === this.harp ? (side > 0 ? 6 : 7) : front]
+    if (!one || one === this.walk?.one || one.trip || one.pending || one.yielding) return
+    const g = one.greeting
+    if (g ? g.delivering || g.stage === 'return' || g.stage === 'sit' :
+      !atFire(this.site, one.index, one.pose.x, one.pose.z) || one.pose.rest < .95) return
+    this.companion = one.greeting = g ?? new Greeting(one, side, time + .42, this.site)
+    this.companion.deliver(this.seat.x, this.seat.z, side, time, true)
+  }
+
+  private holdGift(time: number, dx: number, dz: number) {
+    const g = this.companion
+    if (!g || g.one.greeting !== g) {
+      this.gift.visible = false
+      this.giftGrip = 0
+      return
+    }
+    const { pose: p, member, ground } = g.one
+    const scale = member.spec.scale, age = time - this.started
+    this.giftGrip = smoothstep(age, .14, .76)
+    const lift = smoothstep(age, .52, 1.96)
+    this.gift.visible = this.giftGrip > 0
+    this.gift.scale.setScalar(scale * this.giftGrip)
+    this.gift.rotation.y = Math.atan2(p.hx, p.hz)
+    const reach = 1.02 * scale
+    this.gift.position.set(p.x + dx + p.hx * reach,
+      ground(p.x, p.z) + scale * (.05 + lift * (1.08 + .025 * Math.sin(2 * Math.PI * p.stride))),
+      p.z + dz + p.hz * reach)
   }
 
   update(time: number, dx: number, dz: number) {
     const request = deliveries.get(this.scene)
     if (this.request !== request || (request?.stage === 'requested' && this.walk)) {
       if (this.walk) this.walk.leaving = time
+      if (this.companion) this.companion.leaving = time
+      this.companion = undefined
+      this.giftGrip = 0
+      this.gift.visible = false
       this.walk = undefined
       this.request = request
       this.started = time
@@ -44,12 +86,6 @@ export class CushionWalk {
       this.lower = this.grip = 0
     }
     if (!request) return
-    if (request.stage === 'unavailable') {
-      if (this.walk && this.walk.leaving === Infinity) this.walk.leaving = time
-      this.mesh.visible = false
-      this.grip = 0
-      return
-    }
     this.seat.copy(request.seat)
     this.seat.x -= dx
     this.seat.z -= dz
@@ -63,32 +99,38 @@ export class CushionWalk {
         // Joining the fire ends the greeting. With a musician away, the lead
         // can be the only adult in the front row. Let them carry and free
         // the other greeting mark, which can overlap the lowering stance.
-        for (const other of this.family) {
-          const friend = other.greeting
-          if (friend && friend !== g && !friend.delivering) friend.leaving = Math.min(friend.leaving, time)
-        }
         const a = this.site.approach
-        const side = (one.pose.x - this.seat.x) * a.z - (one.pose.z - this.seat.z) * a.x > 0 ? 1 : -1
+        const home = this.site.seats[i]
+        const side = (home.x - this.seat.x) * a.z - (home.z - this.seat.z) * a.x > 0 ? 1 : -1
         this.walk = one.greeting = g ?? new Greeting(one, side, time, this.site)
         this.walk.deliver(this.seat.x, this.seat.z, side, time)
+        this.bringGift(-side, time)
+        for (const other of this.family) {
+          const friend = other.greeting
+          if (friend && !friend.delivering) friend.leaving = Math.min(friend.leaving, time)
+        }
         request.stage = 'carry'
         break
       }
       if (!this.walk && time - this.started > 2) request.stage = 'unavailable'
     }
     const walk = this.walk
-    if (!walk) return
-    if (request.stage === 'clear') {
+    this.holdGift(time, dx, dz)
+    if (walk && request.stage !== 'clear' &&
+      (walk.one.greeting !== walk || time - this.started > 22 || time < this.started)) {
+      walk.leaving = time
+      request.stage = 'unavailable'
+    }
+    // An occupied aisle can prevent a hand delivery. Keep this distinct
+    // from a successful walk for filming, but still provide a prepared seat.
+    if (request.stage === 'clear' || request.stage === 'unavailable') {
+      if (walk && walk.leaving === Infinity) walk.leaving = time
+      this.grip = 0
+      this.mesh.visible = true
       this.mesh.position.copy(request.seat)
       return
     }
-    if (walk.one.greeting !== walk || time - this.started > 22 || time < this.started) {
-      walk.leaving = time
-      request.stage = 'unavailable'
-      this.grip = 0
-      this.mesh.visible = false
-      return
-    }
+    if (!walk) return
     const age = time - this.started
     const landed = walk.stage === 'welcome'
     const end = landed ? time - walk.since : 0
@@ -120,27 +162,31 @@ export class CushionWalk {
   }
 
   hands(one: Resident, b: YetiSkeleton, dx: number, dz: number) {
-    if (!this.grip || one !== this.walk?.one) return
+    const box = one === this.companion?.one
+    const grip = box ? this.giftGrip : one === this.walk?.one ? this.grip : 0
+    if (!grip) return
     for (let i = 0; i < 2; i++) {
       const arm = b.arms[i], s = arm.s
-      at.copy(this.mesh.position)
+      at.copy(box ? this.gift.position : this.mesh.position)
       at.x -= dx
       at.z -= dz
       b.root.worldToLocal(at)
       // Cup the rear quarters during the walk and slide around the sides
       // as the weight transfers to the snow.
-      at.x -= .2 * (1 - this.lower) / b.root.scale.x
-      at.z += s * (.62 + .02 * this.lower) / b.root.scale.x
-      at.y += .075 / b.root.scale.x
+      at.x -= box ? .07 : .2 * (1 - this.lower) / b.root.scale.x
+      at.z += s * (box ? .405 : (.62 + .02 * this.lower) / b.root.scale.x)
+      at.y += box ? .14 : .075 / b.root.scale.x
       padTurn(pole.set(-1, 0, 0), normal.set(0, .74, -s), turn)
-      hold(b, arm, at, turn, pole.set(-.34, -.65, s), this.grip, -s * Math.PI / 2)
-      arm.fingers.rotation.z = lerp(arm.fingers.rotation.z, .44, this.grip)
+      hold(b, arm, at, turn, pole.set(-.34, -.65, s), grip, -s * Math.PI / 2)
+      arm.fingers.rotation.z = lerp(arm.fingers.rotation.z, .44, grip)
     }
   }
 
   dispose() {
     camps.delete(this.scene)
     this.mesh.removeFromParent()
+    this.gift.removeFromParent()
+    this.parcel.dispose()
     this.wool.dispose()
   }
 }

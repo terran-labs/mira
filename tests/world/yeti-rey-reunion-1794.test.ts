@@ -4,6 +4,7 @@ import { ReyRig } from '../../src/vehicles/rey/ReyRig'
 import { ReySocial } from '../../src/vehicles/rey/social'
 import { CUSHION_TOP, deliveries, type HearthDelivery } from '../../src/world/npcContact'
 import { registerWildlifeSource } from '../../src/world/wildlifeRegistry'
+import { DRUM, drumSite } from '../../src/world/yetiCamp/drumSite'
 import { greetingHands } from '../../src/world/creatures/glacialFauna/highFive'
 import { CampHello } from '../../src/world/creatures/glacialFauna/reunion'
 import { CushionWalk } from '../../src/world/creatures/glacialFauna/cushionWalk'
@@ -50,7 +51,7 @@ it('turns the chest and face, opens the smile and raises a waving palm at every 
   expect(angles.size).toBeGreaterThan(2)
 })
 
-it('walks to the clap, lifts only after contact, holds and lands without a step in height', () => {
+it.each([false, true])('walks up, embraces, lifts and lands smoothly with skipHighFive = %s', skipHighFive => {
   const scene = new T.Scene(), group = new T.Group(), rig = new ReyRig(), social = new ReySocial()
   const { b, motion, root } = friend()
   scene.add(group, rig.object)
@@ -64,7 +65,7 @@ it('walks to the clap, lifts only after contact, holds and lands without a step 
   onTestFinished(() => { off(); hands.dispose(); rig.dispose() })
   const p = rig.object.position, look = yetiLookAtRest()
   let peak = 0, held = 0, last = 0, clap = false, landed = false
-  social.startGreeting()
+  social.startGreeting(skipHighFive ? { skipHighFive } : undefined)
   for (let i = 0; i < 480; i++) {
     const sc = social.step(pose.dt, true, false, 0, p.y, p.z, 0, -1, rig.object.quaternion, scene, 0)
     p.z += sc.velZ * pose.dt
@@ -74,7 +75,8 @@ it('walks to the clap, lifts only after contact, holds and lands without a step 
     hands.update()
     const state = social.snapshot
     clap ||= hands.sparks.visible
-    if (state.lift) expect(clap).toBe(true)
+    if (skipHighFive) expect(state.clapped || clap).toBe(false)
+    if (state.lift) expect(clap).toBe(!skipHighFive)
     if (state.lift >= .41) held += pose.dt
     peak = Math.max(peak, state.lift)
     const y = rig.pelvis.position.y
@@ -163,13 +165,20 @@ for (const seed of [2026, 526290, 1, 2, 5, 13, 17, 22, 28, 58, 91, 373048]) {
     const { data, sampler, plans } = harpWorld(seed)
     const site = plans.gathering!, { hearth: h, approach: a } = site
     const group = plans.yetiPlan.groups[0], dt = 1 / 24
+    const ground = (x: number, z: number) => sampler.heightAt(x, z)
+    const drum = drumSite(site, ground)
     let start = group.cycle + plans.campRest!.arrive - group.phase
+    expect(plans.harp).toBeDefined()
     if (plans.harp) {
+      const { player, x, z } = plans.harp
+      const drummer = site.seats[DRUM.player]
+      expect(Math.hypot(x - drum.x, z - drum.z)).toBeGreaterThanOrEqual(1.8)
+      expect(Math.hypot(x - drum.x, z - drum.z)).toBeLessThanOrEqual(2.4)
+      expect(Math.hypot(player.x - drummer.x, player.z - drummer.z)).toBeGreaterThan(coatRadius(DRUM.player) + coatRadius(player.index))
       const dusk = start
       while (start < dusk + group.cycle && !harpStayAt(group, plans.harp, start)) start++
       expect(harpStayAt(group, plans.harp, start)).toBeDefined()
     }
-    const ground = (x: number, z: number) => sampler.heightAt(x, z)
     for (const [u, v, wait] of [[3.6, 7.6, 36], [3.4, 7.2, 16]]) {
       const family = new Residents(plans, sampler, data.size)
       const scene = new T.Scene(), social = new ReySocial(), rotation = new T.Quaternion()
@@ -181,6 +190,7 @@ for (const seed of [2026, 526290, 1, 2, 5, 13, 17, 22, 28, 58, 91, 373048]) {
       const x = h.x + a.z*u + a.x*v, z = h.z - a.x*u + a.z*v
       const people = [{ id: 17, vehicle: 'rey' as const, x, y: ground(x, z) + .92, z, long: .36, beam: .36, radius: 1.25 }]
       const stages = new Set<string>()
+      let travelled = 0
       try {
         for (let i = -18; i < wait + 24 / dt; i++) {
           const t = start + 4 + (i + 18) * dt, guests = i < 0 ? [] : people
@@ -191,12 +201,21 @@ for (const seed of [2026, 526290, 1, 2, 5, 13, 17, 22, 28, 58, 91, 373048]) {
           walk.update(t, 0, 0)
           const request = deliveries.get(scene)
           if (!request) continue
+          const friend = family.yeti.find(one => one.greeting?.presenting)
+          if (friend && walk.gift.visible) {
+            const home = site.seats[friend.index]
+            travelled = Math.max(travelled, Math.hypot(friend.pose.x - home.x, friend.pose.z - home.z))
+          }
           stages.add(request.stage)
           if (request.stage === 'clear' || request.stage === 'unavailable') break
         }
         expect([...stages], `arrival at ${u}, ${v}`).toEqual(['carry', 'lower', 'placed', 'clear'])
         expect(walk.mesh.visible).toBe(true)
         expect(walk.mesh.position.distanceTo(social.cushion!)).toBeLessThan(.01)
+        expect(walk.gift.visible).toBe(true)
+        expect(walk.gift.material.map).toBeNull()
+        expect(travelled).toBeGreaterThan(.6)
+        expect(walk.gift.position.distanceTo(walk.mesh.position)).toBeGreaterThan(1.1)
       } finally {
         off()
         walk.dispose()
@@ -204,6 +223,22 @@ for (const seed of [2026, 526290, 1, 2, 5, 13, 17, 22, 28, 58, 91, 373048]) {
     }
   })
 }
+
+it('keeps a cushion at the seat even when no walker can leave the family', () => {
+  const scene = new T.Scene(), social = new ReySocial(), rotation = new T.Quaternion()
+  const site = { hearth: { x: 0, y: 0, z: 0 }, approach: { x: 0, z: 1 }, seed: 1, phase: 0, stop: 0, seats: [] }
+  const walk = new CushionWalk(scene, new T.Group(), site, [])
+  onTestFinished(() => walk.dispose())
+  social.startHearth(site)
+  for (let i = 0; i < 90; i++) {
+    social.step(.05, true, false, 0, .92, 2.95, 0, -1, rotation, scene, 0)
+    walk.update(i * .05, 0, 0)
+  }
+  expect(social.snapshot.cushion).toBe('unavailable')
+  expect(social.snapshot.mode).toBe('hearth-sit')
+  expect(walk.mesh.visible).toBe(true)
+  expect(walk.mesh.position.distanceTo(social.cushion!)).toBeLessThan(.01)
+})
 
 it('rests the suit on the centre tuft with crossed boots, open knees and the hem above the wool', () => {
   const rig = new ReyRig(), cushion = new T.Vector3()

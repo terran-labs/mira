@@ -76,16 +76,21 @@ export class Greeting {
   leaving = Infinity
   lead = false
   delivering = false
+  presenting = false
   private readonly landingMark = { x: 0, z: 0 }
 
-  deliver(x: number, z: number, side: number, t: number) {
+  deliver(x: number, z: number, side: number, t: number, presenting = false) {
     this.delivering = true
+    this.presenting = presenting
     this.lead = false
     this.leaving = Infinity
     this.guest.x = x
     this.guest.z = z
-    const a = this.site.approach
-    this.mark = { x: x + a.x * .99 + side * a.z * .48, z: z + a.z * .99 - side * a.x * .48 }
+    const { approach: a, hearth: h } = this.site
+    // Keep the present outside the guest's route and the cushion's lowering arc.
+    this.mark = presenting
+      ? { x: h.x + a.x * 3.55 + side * a.z * 3.04, z: h.z + a.z * 3.55 - side * a.x * 3.04 }
+      : { x: x + a.x * .99 + side * a.z * .48, z: z + a.z * .99 - side * a.x * .48 }
     this.gate = true
     if (this.stage === 'welcome') this.change('approach', t)
   }
@@ -136,7 +141,7 @@ export class Greeting {
       }
       return clearOfCars(q, radius, obstacles, size, h.y)
     }
-    if (this.delivering && !back) {
+    if (this.delivering && !this.presenting && !back) {
       // The two greeters can leave different gaps in the aisle. Pick a
       // reachable stance on the near arc of the seat at double support.
       // Once in reach, finish turning in place instead of circling a coat.

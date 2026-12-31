@@ -3,10 +3,8 @@ import { misses, track } from '../../creatures/glacialFauna/yetiForage'
 import type { HarpWork } from '../../creatures/glacialFauna/yetiHarpWalk'
 import type { CreaturePath } from '../../creatures/plan'
 
-/** Place the Ice Harp beside the Ceremonial Drum/Gong on the left arc of the
- * hearth (#1670) so both instruments and their musicians share one cohesive
- * tribal jam stage facing across the coals. Falls back to the right bay only
- * if sloping terrain rejects the left jam stage on a seed. */
+/** The harp shares the left arc with the drummer. Fan the blades towards
+ * the fire and try alternate angles on uneven snow before leaving the camp. */
 export function hearthHarp(work: HarpWork, across: number, behind: number,
   walkable: (path: CreaturePath, index: number) => boolean) {
   const { site, group, paths, ground, seed } = work
@@ -15,11 +13,9 @@ export function hearthHarp(work: HarpWork, across: number, behind: number,
   const baseYaw = Math.atan2(a.x, a.z)
 
   const candidates: readonly { side: -1 | 1; u: number; v: number; angle: number; rimProfiles: readonly [number, number][] }[] = [
-    // Primary jam-session stage: camp-left beside the drum (-1.82, -2.02), blades facing the drummer and hearth.
-    // Primary rim profile tapers cleanly inward past the entrance lantern so outer cave-approach lamps stay clear on every seed.
-    { side: -1, u: -6.50, v: -.75, angle: baseYaw + Math.PI / 2 + .42, rimProfiles: [[9.56, 8.80], [9.56, 9.56]] },
-    // Fallback right-side bay if terrain slopes steeply or outer approach lamps crowd the left rim.
-    { side: 1, u: 7.15, v: 1.34, angle: baseYaw - Math.PI / 2 + .42, rimProfiles: [[9.56, 9.56]] },
+    { side: -1, u: -6.76, v: -.46, angle: baseYaw + Math.PI / 2 + .22, rimProfiles: [[9.56, 8.80], [9.56, 9.56]] },
+    { side: -1, u: -6.89, v: -.6, angle: baseYaw + Math.PI / 2 + .42, rimProfiles: [[9.56, 8.80], [9.56, 9.56]] },
+    { side: -1, u: -6.97, v: -.26, angle: baseYaw + Math.PI / 2, rimProfiles: [[9.56, 9.56]] },
   ]
 
   for (const cand of candidates) {
