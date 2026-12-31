@@ -1308,10 +1308,16 @@ function ownSeat({ number, herds, settle, stand, alone, mine, spot, away, cars, 
   const seats: Seat[] = []
   // As they are now: something may have been set out there since they were given.
   const seat = (at: Seat) => { const y = at.of === number && free(at) ? firm(at) : NaN; if (Number.isFinite(y)) seats.push({ ...at, y }) }
+  const around = (centre: Place) => {
+    for (const at of groundPlaces(centre, SEAT_REACH, size)) if (at.number === number) {
+      const place = settle(at)
+      if (place) seat({ ...place, of: number })
+    }
+  }
   if (herds) herds.seats.forEach(seat)
   else {
     if (met.within !== undefined) hearingPlaces(met, met.within, away, ground, free, counted).forEach(seat)
-    for (const at of groundPlaces(from, SEAT_REACH, size)) if (at.number === number) { const place = settle(at); if (place) seat({ ...place, of: number }) }
+    around(from)
   }
   /** Its own lens wherever that goes with the animal, and where it stands for somebody who asked for less motion. */
   const eyes = pose ? [pose, ...(met.looks ?? []).filter((_, i) => i % JUDGED === 0).map(at => carried(pose, met, at, size)),
@@ -1379,7 +1385,19 @@ function ownSeat({ number, herds, settle, stand, alone, mine, spot, away, cars, 
     }
   }
   const best = open ?? clearest ?? places[0]
-  const first = shared ?? (best && seated(best, kept ? ', at their own place, since it is out of sight from where they stood' : ', at their own place', places))
+  const how = kept ? ', at their own place, since it is out of sight from where they stood' : ', at their own place'
+  const first = shared ?? (best && seated(best, how, places))
+  // Beyond the hearing ring, a place across the animal can be too far from the
+  // first visitor's lens but close to its own. Try this slot's ground pattern
+  // around the animal before parking out of sight. Keep the same lens limit.
+  if (!first && !herds && pose && met.within !== undefined) {
+    seats.length = 0
+    around(met)
+    for (const car of sorted(seats, Infinity)) {
+      const near = seated(car, how, places)
+      if (near.spot.pose) return { places, near, far: () => near }
+    }
+  }
   const farther = () => {
     const given = herds?.all ?? [], far = groundPlaces(from, SEAT_FAR, size).filter(at => at.number === number && free(at) && !given.some(one => off(one, at) < PLACE)).map(at => ({ x: at.x, y: firm(at), z: at.z, of: number })).filter(at => Number.isFinite(at.y)), [best] = sorted(far, Infinity)
     return best && seated(best, ', at their own place', [])
