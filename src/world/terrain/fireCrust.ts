@@ -81,10 +81,10 @@ export function fractures(l: TerrainLayout, s: TerrainSettings) {
 
 export interface Crust { glass: number; lift: number; flatten: number }
 
-/** Three planes, steepening from 7 to 16 to 26 degrees toward the lip. */
+/** Three planes, steepening from 7 to 16 to 32 degrees toward the lip. */
 export function foldHeight(back: number) {
   return Math.max(0, (24 - back) * .123) + Math.max(0, (17 - back) * .164)
-    + Math.max(0, (11 - back) * .209)
+    + Math.max(0, (7 - back) * .335)
 }
 
 export function pressure(l: TerrainLayout, s: TerrainSettings, x: number, z: number, mask: Crust) {
