@@ -1,3 +1,4 @@
+import { formations } from '../caves/tidalProps'
 import type { Vector3 } from 'three/webgpu'
 import { archHeight, buildTidalStone, club } from '../caves/tidalClub'
 import { bracket, v, voice, type Floor, type Tissue, type Surface } from './tidalShapes'
@@ -23,19 +24,6 @@ function prism(out: Tissue, p: ReturnType<typeof v>, r: number, h: number, col: 
 /** Asymmetric natural alcove stone-and-crystal formations tailored to each alcove's theme
  * (replaces the old symmetric circular ring of identical shale pillars). */
 function* alcovePillars(out: Tissue, sea: number) {
-  const formations: readonly { x: number; z: number; h: number; col: number; accent: number; r: number }[] = [
-    // Waterfall Grotto: cool emerald-aqua mossy rock columns framing the plunge pool.
-    { x: -14.8, z: -5.4, h: 6.4, col: 0x26faff, accent: 0x64ffbe, r: 0.62 },
-    { x: -7.8, z: -13.2, h: 7.2, col: 0x3ee8ff, accent: 0x7ef5c4, r: 0.66 },
-    // Crystal Lounge: tall dreamy violet-cyan crystal spires.
-    { x: 13.8, z: -8.6, h: 6.8, col: 0xa478ff, accent: 0x45e8ff, r: 0.58 },
-    { x: 7.4, z: -14.4, h: 7.4, col: 0xc28cff, accent: 0x26faff, r: 0.62 },
-    // Totem Shrine: warm amber-gold mossy basalt outcrops flanking the sanctuary.
-    { x: 16.4, z: -1.6, h: 5.8, col: 0xffc145, accent: 0xff7b54, r: 0.56 },
-    { x: 15.8, z: 4.8, h: 5.4, col: 0xffa838, accent: 0x72f29c, r: 0.54 },
-    // Tidewater Cove: sea-washed coastal rock spire with warm coral glow.
-    { x: -14.2, z: 4.8, h: 5.6, col: 0xff6e7f, accent: 0x3be6d8, r: 0.60 },
-  ]
   for (const [i, f] of formations.entries()) {
     const a = Math.atan2(-f.z, -f.x)
     out.rings(out.sample(24, 14), 12, (j, t) => {

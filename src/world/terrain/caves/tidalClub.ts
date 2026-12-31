@@ -1,3 +1,4 @@
+import { formations, boulders, TIDAL_TOTEMS, GECKO_SIGNS } from './tidalProps'
 import { toWorld, type CavernPlacement } from './cavernShape'
 
 // Hall-local coordinates in metres relative to the cavern hall origin:
@@ -112,22 +113,18 @@ export function tidalStoneHeight(x: number, z: number): number | null {
     if (h > best) best = h
   }
 
-  // 2. Wide dry coastal beach entrance causeway (+x flank, z = +34 into +2) smoothly joining
-  // the interior dry driving promenade around the right and back-right perimeter.
-  if (z > -2.5 && z < 35.5 && x > 1.2 && x < 15.6) {
-    // Gentle S-curve hugging the dry coastal beach flank alongside the incoming ocean water.
-    const curveCenter = 7.95 + 0.65 * sin(z * 0.14 - 0.4) + 0.55 * smooth(16, 28, z)
-    const halfW = 4.35 + 0.45 * sin(z * 0.21 + 0.5) + 0.65 * smooth(14, 26, z)
-    const dx = Math.abs(x - curveCenter) - (halfW + 0.22 * warp)
-    const beachRamp = 1 - 0.55 * smooth(25.5, 34.5, z)
-    const endFade = smooth(-2.5, 1.5, z) * (1 - smooth(31.5, 35.5, z))
-    const across = 1 - smooth(-0.65, 1.35, dx)
-    const mask = across * endFade
-    if (mask > 0.001) {
-      const deckH = (club.dryEntryDeckY + 0.06 * smooth(12, 2, z)) * beachRamp + 0.025 * shelfRelief(x, z)
-      const h = -0.92 + (deckH + 0.92) * mask
-      if (h > best) best = h
-    }
+  // The surveyed shoreline lies 45 to 50 m from the stage. Fan out onto
+  // the bank beyond the cliff, leaving the negative X side open to the tide.
+  if (z > -2.5 && z < 69 && x > 0 && x < 36) {
+    const fan = smooth(32, 50, z)
+    const inner = 2.6 + .46 * sin(.21 * z) + .22 * warp
+    const outer = 14 + 19 * fan + .76 * warp
+    const toe = 55 + 7 * sin(x * .11) + .8 * warp
+    const bank = smooth(inner - 2, inner + 1.5, x) * smooth(outer + 2, outer - 2, x)
+    const end = smooth(-2.5, 1.5, z) * smooth(toe + 6, toe - 3, z)
+    const grade = club.dryEntryDeckY + .13 * fan + .15 * smooth(5, 1, z)
+      + .036 * warp + .36 * shelfRelief(x, z) + .65 * smooth(14, 31, x)
+    best = max(best, -.92 + (grade + .92) * bank * end)
   }
 
   // 3. Wide dry interior perimeter promenade curving from the dry beach entrance around
@@ -193,7 +190,7 @@ export function tidalStoneHeight(x: number, z: number): number | null {
 
 /** True when hall-local `(x, z)` lies on the wide dry coastal beach entrance corridor. */
 export function isDryEntrancePoint(x: number, z: number): boolean {
-  if (z < 2 || z > 28 || x < club.dryEntryMinX || x > club.dryEntryMaxX) return false
+  if (z < 2 || z > 54 || x < club.dryEntryMinX || x > club.dryEntryMaxX) return false
   const h = tidalStoneHeight(x, z)
   return h !== null && h >= 0.42
 }
@@ -201,7 +198,7 @@ export function isDryEntrancePoint(x: number, z: number): boolean {
 /** True when hall-local `(x, z)` is inside the wide unobstructed driving promenade (kept clear of geckos & totems). */
 export function isSafeDriveLane(x: number, z: number): boolean {
   // Dry entrance corridor from the outer coastal beach straight into the interior promenade ring.
-  if (z >= 7.2 && z <= 28 && x >= 3.8 && x <= 10.6) return true
+  if (z >= 7.2 && z <= 54 && x >= 3.8 && x <= 10.6) return true
   // Wide interior driving ring around the right and back-center promenade.
   const r = hypot(x, z)
   if (r >= 8.2 && r <= 12.6 && !(z > 1.5 && x < 3.4) && !(x < -6.5 && z > 1.0)) return true
@@ -234,6 +231,7 @@ function stoneTint(x: number, y: number, z: number): { hex: number; glow: number
     return { hex: STONE_WET_GLOW[idx], glow: 0.72, wet: true }
   }
   if (y < 0.22) return { hex: STONE_DARK, glow: 0.06, wet: false }
+  if (z > 30 && x > 0) return { hex: strata > .28 ? 0xc6ac78 : 0xb49e72, glow: .16, wet: false }
   if (y > 0.78 && moss > 0.72) return { hex: STONE_MOSS, glow: 0.14, wet: false }
   if (strata > 0.32) return { hex: STONE_WARM, glow: 0.12, wet: false }
   return { hex: STONE_BASE, glow: 0.09, wet: false }
@@ -244,7 +242,7 @@ function stoneTint(x: number, y: number, z: number): { hex: number; glow: number
  * the visual cavern ledges/causeway and the atomic Rapier trimesh collider.
  * Zero flat quads, zero circular geometric rings, zero artificial blue boxes.
  */
-export function buildTidalStone(near: boolean): StoneMeshData {
+export function buildTidalStone(_near: boolean, collision = false): StoneMeshData {
   const xyz: number[] = []
   const tri: number[] = []
   const colors: number[] = []
@@ -269,9 +267,9 @@ export function buildTidalStone(near: boolean): StoneMeshData {
 
   // Emit a continuous welded grid over the sculpted organic stone field so adjacent triangles
   // share vertices and Tissue.geometry() yields 100% smooth welded vertex normals.
-  const step = near ? 0.85 : 1.35
-  const minX = -21.5, maxX = 22.5
-  const minZ = -20.5, maxZ = 35.5
+  const step = .85
+  const minX = -21.5, maxX = 36.5
+  const minZ = -20.5, maxZ = 69.5
   const cols = Math.ceil((maxX - minX) / step) + 1
   const rows = Math.ceil((maxZ - minZ) / step) + 1
   const grid = new Int32Array(cols * rows).fill(-1)
@@ -311,8 +309,39 @@ export function buildTidalStone(near: boolean): StoneMeshData {
 
   // Sculpted organic coastal rock ribs framing the wide sea-cave mouth cheeks
   // (replaces the old rectangular 32-segment masonry arch; leaves >= 22 m mouth wide open).
-  const ribSides = near ? 12 : 8
-  const ribRows = near ? 14 : 9
+  // Close the shoreline from the actual directed border, including holes.
+  // Keep the keel above the submerged vehicle turnaround at the inlet.
+  const border = new Map<number, number>()
+  const count = xyz.length / 3
+  const edge = (a: number, b: number) => {
+    if (!border.delete(b * count + a)) border.set(a * count + b, a)
+  }
+  for (let i = 0; i < count; i++) pushVertex(xyz[i*3], -.94, xyz[i*3+2])
+  for (let i = tri.length - 3; i >= 0; i -= 3) {
+    const a = tri[i], b = tri[i+1], c = tri[i+2]
+    edge(a,b); edge(b,c); edge(c,a)
+    tri.push(c+count,b+count,a+count)
+  }
+  for (const [key,a] of border) {
+    const b = key % count
+    tri.push(b,a,a+count,b,a+count,b+count)
+  }
+
+  function cap(first: number, n: number, top: boolean) {
+    let x = 0, y = 0, z = 0
+    for (let j=0;j<n;j++) {
+      const i = 3*(first+j)
+      x+=xyz[i]; y+=xyz[i+1]; z+=xyz[i+2]
+    }
+    const centre = pushVertex(x/n,y/n,z/n)
+    for (let j=0;j<n;j++) {
+      const a = first+j, b = first+(j+1)%n
+      tri.push(centre,top ? b : a,top ? a : b)
+    }
+  }
+
+  const ribSides = 16
+  const ribRows = 14
   for (const side of [-1, 1]) {
     const baseIdx = xyz.length / 3
     for (let j = 0; j < ribRows; j++) {
@@ -337,48 +366,44 @@ export function buildTidalStone(near: boolean): StoneMeshData {
         }
       }
     }
+    cap(baseIdx,ribSides,false)
+    cap(baseIdx+(ribRows-1)*ribSides,ribSides,true)
   }
 
   // Sculpted weathered limestone boulders along the dry entrance lip & alcove margins
   // to organically delineate the wide driving lane from gecko gathering ledges.
-  const boulders: readonly [number, number, number, number, number][] = [
-    [2.55, 16.5, 0.95, 0.58, 1.15],
-    [2.35, 22.8, 1.05, 0.64, 1.25],
-    [11.4, 19.2, 1.15, 0.78, 1.35],
-    [12.2, 9.8, 1.05, 0.72, 1.2],
-    [12.8, -4.6, 1.12, 0.82, 1.25],
-    [6.2, -13.2, 1.08, 0.74, 1.18],
-    [-8.4, -12.6, 1.28, 0.88, 1.4],
-    [-13.8, -4.2, 1.22, 0.84, 1.3],
-    [-12.6, 5.4, 1.32, 0.78, 1.45],
-    [-9.8, 11.2, 1.18, 0.68, 1.35],
-  ]
-  const bCols = near ? 12 : 8
-  const bRows = near ? 6 : 4
-  for (const [bx, bz, rx, ry, rz] of boulders) {
-    const baseY = (tidalStoneHeight(bx, bz) ?? 0.1) - 0.18
-    const startIdx = xyz.length / 3
-    for (let j = 0; j < bRows; j++) {
-      const v = j / (bRows - 1)
-      const phi = v * PI * 0.88
-      const sinP = max(0.04, sin(phi))
-      const cosP = cos(phi)
-      for (let k = 0; k < bCols; k++) {
-        const th = (2 * PI * k) / bCols
-        const lump = 1 + 0.14 * sin(3 * th + bx) + 0.08 * cos(5 * th - bz)
-        const vx = bx + rx * sinP * cos(th) * lump
-        const vy = baseY + ry * (1 - cosP) * (0.85 + 0.15 * lump)
-        const vz = bz + rz * sinP * sin(th) * lump
-        pushVertex(vx, vy, vz)
-        if (j > 0) {
-          const here = startIdx + j * bCols + k
-          const next = startIdx + j * bCols + ((k + 1) % bCols)
-          const prevHere = here - bCols
-          const prevNext = next - bCols
-          tri.push(prevHere, here, next, prevHere, next, prevNext)
-        }
+  // Closed convex profiles share their rings with physics. The broadest
+  // ring is at the foot, so a tyre cannot wedge under a projecting lip.
+  function mound(x:number,z:number,rx:number,rz:number,base:number,height:number,post=false) {
+    const start = xyz.length/3, n = post ? 10 : 16
+    const rows = post ? 3 : 8
+    for (let j=0;j<rows;j++) {
+      const u = j/(rows-1)
+      const angle = u*1.47
+      const r = post ? 1-.12*u*u : cos(angle)
+      const y = base + height*(post ? u : sin(angle))
+      for (let k=0;k<n;k++) {
+        const a = 2*PI*k/n
+        const shear = post ? 0 : .09*rx*sin(angle)
+        pushVertex(x+rx*r*cos(a)+shear,y,z+rz*r*sin(a))
+        if (!j) continue
+        const i = start+j*n+k, next = start+j*n+(k+1)%n
+        tri.push(i-n,i,next,i-n,next,next-n)
       }
     }
+    cap(start,n,false)
+    cap(start+(rows-1)*n,n,true)
+  }
+  for (const [x,z,rx,ry,rz] of boulders) {
+    mound(x,z,rx,rz,(tidalStoneHeight(x,z) ?? .1)-.25,ry*2)
+  }
+  if (collision) {
+    for (const p of formations) mound(p.x,p.z,p.r+.12,p.r+.12,.45,p.h+.15,true)
+    for (const p of [...TIDAL_TOTEMS,...GECKO_SIGNS]) {
+      const r = 'accent' in p ? .39 : .18
+      mound(p.x,p.z,r,r,max(.08,tidalStoneHeight(p.x,p.z) ?? .08)-.34,p.height+.33,true)
+    }
+    mound(0,-5.1,2.38,1.5,.76,2.53,true)
   }
 
   return {
@@ -395,7 +420,7 @@ export function buildTidalStone(near: boolean): StoneMeshData {
 export function tidalCollider(c: CavernPlacement, vertices: Float32Array, indices: Uint32Array) {
   const h = c.tidalHall!
   const o = toWorld(c, h.s, h.t, { x: 0, z: 0 })
-  const mesh = buildTidalStone(false)
+  const mesh = buildTidalStone(false,true)
   const baseVert = vertices.length / 3
   const v = new Float32Array(vertices.length + mesh.vertices.length)
   v.set(vertices)
