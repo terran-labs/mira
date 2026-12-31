@@ -1,0 +1,170 @@
+import { Vector3 } from 'three/webgpu'
+import { rng, subSeed } from '../noise'
+
+/** The placement contract. Angles start at +Z and turn towards +X. */
+export interface Blade {
+  dx: number; dz: number; height: number; width: number; depth: number
+  turn: number; tilt: number; seed: number
+}
+export interface BladeCluster {
+  x: number; z: number; ground: number; radius: number; lean: number
+  blades: readonly Blade[]
+}
+export type Ground = (x: number, z: number) => number
+
+interface Face {
+  loop: number[]
+  broken: number
+}
+
+/** Each piece stays convex. The contact hull can use these same vertices before
+ * any rendering detail is added. Index loops wind outwards. */
+export interface Shard {
+  points: Vector3[]
+  faces: Face[]
+  seed: number
+  foot: number
+  height: number
+  turn: number
+  driftX: number
+  driftZ: number
+}
+
+function cut(points: Vector3[], faces: Face[], plane: Vector3, limit: number, broken: number) {
+  const distances = points.map(p => p.dot(plane) - limit)
+  const splits = new Map<number, number>()
+  const stride = points.length
+  // A cut crosses every shared edge just once. Reuse the intersection so
+  // adjacent faces and the cap have identical boundaries, even at the tip.
+  for (const face of faces) {
+    const next: number[] = []
+    let a = face.loop[face.loop.length - 1]
+    for (const b of face.loop) {
+      if ((distances[a] > 0) !== (distances[b] > 0)) {
+        const edge = Math.min(a, b) * stride + Math.max(a, b)
+        let k = splits.get(edge)
+        if (k === undefined) {
+          const t = distances[a] / (distances[a] - distances[b])
+          k = points.push(points[a].clone().lerp(points[b], t)) - 1
+          splits.set(edge, k)
+        }
+        next.push(k)
+      }
+      if (distances[b] <= 0) next.push(b)
+      a = b
+    }
+    face.loop = next
+  }
+  if (splits.size < 3) return
+  const loop = [...splits.values()]
+  const c = new Vector3()
+  for (const i of loop) c.add(points[i])
+  c.multiplyScalar(1 / loop.length)
+  const u = points[loop[0]].clone().sub(c).normalize()
+  const v = plane.clone().cross(u)
+  const angle = (i: number) => {
+    const d = points[i].clone().sub(c)
+    return Math.atan2(d.dot(v), d.dot(u))
+  }
+  loop.sort((a, b) => angle(a) - angle(b))
+  faces.push({ loop, broken })
+}
+
+function wedge(b: Blade, x: number, z: number, lean: number, heightAt: Ground, slab: boolean): Shard {
+  const r = rng(b.seed)
+  const foot = heightAt(x, z)
+  const across = Math.fround(Math.cos(b.turn)), along = Math.fround(Math.sin(b.turn))
+  const drift = Math.fround(Math.tan(b.tilt))
+  const driftX = Math.fround(Math.sin(lean)) * drift, driftZ = Math.fround(Math.cos(lean)) * drift
+  // An unequal heel and cutting edge. The two long faces have different
+  // lengths. Scaling the whole section about one point keeps them planar.
+  const shoulder = r() * 0.2 - 0.1
+  const edge = r() * 0.33 - 0.165
+  const ring = [
+    [-0.36, -0.48], [0.23 + r() * 0.16, -0.5], [0.53, -0.29 + shoulder],
+    [0.32 + r() * 0.13, 0.19 + shoulder], [edge, 0.53], [-0.46, 0.29 + shoulder],
+    [-0.49, -0.35 + shoulder],
+  ]
+  const taper = slab ? 0.14 + r() * 0.32 : 0.31 + r() * 0.32
+  const shift = r() * 0.21 - 0.105
+  const points: Vector3[] = []
+  const n = ring.length
+  const faces: Face[] = []
+  const bottom = -Math.max(0.2, Math.min(0.65, b.depth / b.height * 0.59))
+  for (const y of [bottom, 1.36]) {
+    for (const [u, v] of ring) points.push(new Vector3(u * (1 - taper * y) + y * shift, y, v * (1 - taper * y)))
+  }
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n
+    faces.push({ loop: [i, i + n, j + n, j], broken: i === 2 || i === 5 ? r() * 0.16 : 0.14 + r() * 0.45 })
+  }
+  faces.push({ loop: ring.map((_, i) => i), broken: 1 })
+  faces.push({ loop: ring.map((_, i) => 2 * n - i - 1), broken: 1 })
+  // Slice through the shaft obliquely, then break a corner off the lip.
+  // On fallen sheets the high side faces the parent block.
+  const slope = slab ? 0.82 + r() * 0.6 : 0.36 + r() * 0.64
+  cut(points, faces, new Vector3(r() * 0.47 - 0.235, 1, -slope), 0.92, 0.76 + r() * 0.22)
+  cut(points, faces, new Vector3((r() < 0.5 ? -1 : 1) * (0.44 + r() * 0.62), 1, 0.11 + r() * 0.4), 1.11, 0.5 + r() * 0.39)
+  if (!slab) cut(points, faces, new Vector3(0.31 - r() * 0.62, 0.51 + r() * 0.33, -1), 0.86, 0.59)
+  // Drop the offcuts before finding the summit or building a convex hull.
+  const kept = faces.filter(face => face.loop.length >= 3)
+  const order = [...new Set(kept.flatMap(f => f.loop))]
+  const vertices = order.map(i => points[i])
+  for (const face of kept) face.loop = face.loop.map(i => order.indexOf(i))
+  const peak = Math.max(...vertices.map(p => p.y))
+  for (const p of vertices) {
+    const u = p.x * b.width, v = p.z * b.depth, y = p.y * b.height / peak
+    p.set(x + across * u + along * v + driftX * y, foot + y, z - along * u + across * v + driftZ * y)
+  }
+  return { points: vertices, faces: kept, seed: b.seed, foot, height: b.height, turn: b.turn, driftX, driftZ }
+}
+
+export function clusterShards(cluster: BladeCluster, heightAt: Ground): Shard[] {
+  const pieces: Shard[] = []
+  if (!cluster.blades.length) return pieces
+  const main = cluster.blades.reduce((a, b) => a.height >= b.height ? a : b)
+  for (const b of cluster.blades) {
+    const x = cluster.x + b.dx, z = cluster.z + b.dz
+    pieces.push(wedge(b, x, z, cluster.lean, heightAt, false))
+    const r = rng(subSeed(b.seed, 1))
+    const sin = Math.sin(b.turn), cos = Math.cos(b.turn)
+    // Partly detached leaves of the same flow split away along the two
+    // broad walls. Keep large stretches of unbroken black between splits.
+    const leaves = b === main ? 3 : b.height > main.height * 0.38 ? 1 : 0
+    const side = r() < 0.5 ? 1 : -1
+    for (let i = 0; i < leaves; i++) {
+      const u = side * (i === 1 ? -1 : 1) * b.width * (0.35 + r() * 0.14)
+      const v = b.depth * (i === 2 ? 0.28 : r() * 0.46 - 0.31)
+      const leaf = {
+        ...b, seed: subSeed(b.seed, 10 + i), turn: b.turn + r() * 0.38 - 0.19,
+        width: b.width * (0.14 + r() * 0.21), depth: b.depth * (0.19 + r() * 0.28),
+        height: b.height * (i === 2 ? 0.25 + r() * 0.17 : 0.48 + r() * 0.45),
+        tilt: b.tilt * (0.8 + r() * 0.32),
+      }
+      pieces.push(wedge(leaf, x + u * cos + v * sin, z - u * sin + v * cos, cluster.lean, heightAt, false))
+    }
+    // Broad, low sheets run down from the spine. Group the little blocks
+    // along the same joints as the long ones instead of a ring of gravel.
+    const aprons = b === main ? 5 : 2
+    for (let i = 0; i < aprons; i++) {
+      const turn = b.turn + (i % 2 ? 0 : Math.PI) + (r() - 0.5) * 2.1
+      const reach = b.depth * (0.48 + r() * 0.44)
+      const h = Math.min(b.height * 0.34, b.depth * (0.35 + r() * 0.39))
+      const count = b === main ? 3 : 2
+      for (let j = 0; j < count; j++) {
+        const scale = j ? 0.24 + r() * 0.46 : 1
+        const length = reach * (j ? 0.73 + r() * 0.45 : 0.58)
+        const offset = (r() - 0.5) * b.width * 1.9
+        const sx = x - Math.sin(turn) * length + Math.cos(turn) * offset
+        const sz = z - Math.cos(turn) * length - Math.sin(turn) * offset
+        const slab = {
+          ...b, seed: subSeed(b.seed, i * 4 + j + 32), tilt: 0.21 + r() * 0.52,
+          turn: turn + (r() - 0.5) * 0.56, width: b.width * (0.61 + r() * 0.81) * scale,
+          depth: reach * (1.0 + r() * 0.43) * scale, height: h * scale,
+        }
+        pieces.push(wedge(slab, sx, sz, turn, heightAt, true))
+      }
+    }
+  }
+  return pieces
+}
