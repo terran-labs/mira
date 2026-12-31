@@ -19,8 +19,8 @@ import { RECOMMENDED_STORMINESS, storminess } from '../../src/world/weather/para
 import {
   SAND_GRAIN_BASE_ALPHA_STORM, SAND_GRAIN_MAX_FULL_LENGTH, SAND_GRAIN_NEAR_FADE_END,
   SAND_GRAIN_NEAR_FADE_START, SAND_GUST_BOX_SPAN, SAND_GUST_COUNTS, SAND_PHASE_RATES, SandGusts,
-  localStormFromWeather, sandGustInstanceCount, sandGustParticleXZ, sandGustPhasesAt,
-  sandGustStormProfile,
+  localStormFromWeather, sandGustInstanceCount, sandGustInstanceRole, sandGustParticleXZ,
+  sandGustPhasesAt, sandGustStormProfile,
 } from '../../src/world/weather/SandGusts'
 import { emptyWeather } from '../../src/world/weather/weatherState'
 import { setWeatherClock, weatherTime } from '../../src/world/weather/wind'
@@ -372,6 +372,64 @@ describe('#1692 storm-synchronized Desert SandGusts', () => {
       expect(nightOp).toBeLessThan(0.75)
     } finally {
       nightGusts.dispose()
+    }
+  })
+
+  it('keeps every instance role and speedScale fixed for life across storm 0, 0.17, 0.5, and 1 in both tiers (#1692 v4)', () => {
+    const storms = [0, 0.17, 0.5, 1] as const
+    const tiers = [
+      { tier: 1, cap: SAND_GUST_COUNTS.light, expectedVeils: 203, expectedStormGrains: 277 },
+      { tier: 2, cap: SAND_GUST_COUNTS.full, expectedVeils: 541, expectedStormGrains: 739 },
+    ] as const
+
+    for (const { tier, cap, expectedVeils, expectedStormGrains } of tiers) {
+      // Every slot 0..cap-1 keeps the exact same role and speedScale across all storm levels.
+      for (let idx = 0; idx < cap; idx++) {
+        const baseRole = sandGustInstanceRole(idx, cap)
+        const h0 = (idx * 0.1031 + 0.713) % 1
+        const h1 = (idx * 0.11369 + h0 * 19.37) % 1
+        const h2 = (idx * 0.13787 + h1 * 31.19) % 1
+        const h3 = (h0 * 43.73 + h2 * 17.21) % 1
+        for (const storm of storms) {
+          const role = sandGustInstanceRole(idx, cap)
+          expect(role.isVeil).toBe(baseRole.isVeil)
+          expect(role.speedScale).toBe(baseRole.speedScale)
+          const placed = sandGustParticleXZ(h0, h1, h2, h3, role.isVeil, {
+            clockSec: 600,
+            stormClockSec: 120,
+            driftX: 1484,
+            driftZ: 310,
+            baseHeading: 0.4,
+            storm,
+          }, 120, 40)
+          expect(placed.speedScale).toBeCloseTo(baseRole.speedScale, 12)
+        }
+      }
+
+      const countRoles = (activeCount: number) => {
+        let veils = 0
+        let grains = 0
+        for (let idx = 0; idx < activeCount; idx++) {
+          if (sandGustInstanceRole(idx, cap).isVeil === 1) veils++
+          else grains++
+        }
+        return { veils, grains }
+      }
+
+      // Default fair-weather active count (storm = 0.17 -> densityShare = 0.7344): mostly veils.
+      const defaultCount = sandGustInstanceCount(tier, false, 0.68 + 0.32 * 0.17)
+      const defTotals = countRoles(defaultCount)
+      expect(defTotals.veils).toBe(expectedVeils)
+      expect(defTotals.veils).toBeGreaterThan(defTotals.grains)
+
+      // Full storm active count (storm = 1.0 -> cap): exact same veils, storm adds only grains.
+      const stormCount = sandGustInstanceCount(tier, false, 1.0)
+      expect(stormCount).toBe(cap)
+      const stormTotals = countRoles(stormCount)
+      expect(stormTotals.veils).toBe(expectedVeils)
+      expect(stormTotals.grains).toBe(expectedStormGrains)
+      expect(stormTotals.veils + stormTotals.grains).toBe(cap)
+      expect(stormTotals.grains - defTotals.grains).toBe(stormCount - defaultCount)
     }
   })
 })

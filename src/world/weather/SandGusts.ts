@@ -48,10 +48,11 @@ export const SAND_GUST_COUNTS = { off: 0, light: 480, full: 1280 } as const
 /** Horizontal radius (m) of the toroidal follow volume around the camera. */
 export const SAND_GUST_BOX_SPAN = 56
 export const SAND_GUST_HALF_SPAN = SAND_GUST_BOX_SPAN * 0.5
-/** Fraction of instances rendered as fine saltation grains vs low wind-streaked sand veils in storms. */
-export const SAND_GRAIN_SHARE = 0.58
-/** Calm-end grain share so added calm instances go strictly to graceful veils, ramping to `SAND_GRAIN_SHARE` in storms (#1692 v3). */
-export const SAND_CALM_GRAIN_SHARE = 0.32
+/** Fraction of the tier cap eligible for veils (`idx < 0.69 * cap`); upper slots are always grains (#1692 v4). */
+export const SAND_VEIL_BAND_SHARE = 0.69
+/** Golden-ratio hash cut inside the veil band (`fract(idx * phi) >= 0.388` -> veil, else grain, #1692 v4). */
+export const SAND_VEIL_BAND_GRAIN_CUT = 0.388
+const SAND_ROLE_HASH = 0.6180339887
 /** Calm-end veil length, thickness, and opacity multipliers tapering to 1.0 by active storm (#1692 v3). */
 export const SAND_CALM_VEIL_LEN_MUL = 1.50
 export const SAND_CALM_VEIL_THICK_MUL = 0.70
@@ -105,6 +106,32 @@ export function sandGustPhasesAt(
       + stormClockSec * SAND_PHASE_RATES.hopStorm + h3 * 18.7,
     bend: clockSec * SAND_PHASE_RATES.bendBase + stormClockSec * SAND_PHASE_RATES.bendStorm,
   }
+}
+
+const frac = (x: number): number => x - Math.floor(x)
+
+/** Tier instance cap (`1280` full, `480` light) packed into `uWind.w` for lifetime-fixed roles (#1692 v4). */
+export function sandGustTierCap(tier = sandGusts.value): number {
+  return tier >= 2 ? SAND_GUST_COUNTS.full : SAND_GUST_COUNTS.light
+}
+
+/**
+ * Exact CPU mirror of the lifetime-fixed GPU instance role (`0` grain, `1` veil) and per-instance
+ * speed scale chosen purely from `(idx, cap)` so storm ramps never flip an in-flight instance's
+ * role or teleport it across the toroidal wrap box (#1692 v4).
+ */
+export function sandGustInstanceRole(idx: number, cap: number): {
+  readonly isVeil: 0 | 1
+  readonly speedScale: number
+} {
+  const h0 = frac(idx * 0.1031 + 0.713)
+  const h1 = frac(idx * 0.11369 + h0 * 19.37)
+  const h2 = frac(idx * 0.13787 + h1 * 31.19)
+  const h3 = frac(h0 * 43.73 + h2 * 17.21)
+  const isVeil: 0 | 1 = idx < cap * SAND_VEIL_BAND_SHARE && frac(idx * SAND_ROLE_HASH) >= SAND_VEIL_BAND_GRAIN_CUT ? 1 : 0
+  const grainScale = 0.75 + h3 * 0.55
+  const veilScale = 0.55 + h3 * 0.40
+  return { isVeil, speedScale: isVeil ? veilScale : grainScale }
 }
 
 /**
@@ -279,7 +306,7 @@ export class SandGusts implements System {
   // Uniforms updated once per frame (zero JS vertex buffer uploads).
   // x = elapsed seconds, y = integral(storm * dt) so storm ramps never rescale elapsed time (#1692).
   private readonly uClock = uniform(new T.Vector2(0, 0)).setGroup(renderGroup)
-  private readonly uWind = uniform(new T.Vector4(0.82, 0.57, 0.4, 0)).setGroup(renderGroup) // live dx, live dz, strength, unused
+  private readonly uWind = uniform(new T.Vector4(0.82, 0.57, 0.4, SAND_GUST_COUNTS.full)).setGroup(renderGroup) // live dx, live dz, strength, tier cap
   private readonly uDrift = uniform(new T.Vector4(0, 0, 0.82, 0.57)).setGroup(renderGroup) // driftX, driftZ, baseDx, baseDz
   private readonly uWorld = uniform(new T.Vector4(2048, 1 / 2048, -1e4, 1)).setGroup(renderGroup) // worldSize, invSize, seaFloor, texRes
   private readonly uTint = uniform(new T.Vector3(...SAND_GUST_TINTS.desert)).setGroup(renderGroup)
@@ -412,12 +439,15 @@ export class SandGusts implements System {
     const h2 = fract(idx.mul(0.13787).add(h1.mul(31.19))).toVar()
     const h3 = fract(h0.mul(43.73).add(h2.mul(17.21))).toVar()
 
-    // Interleave grains and veils across all instance indices via golden-ratio hash so dynamic
-    // storm-driven `instanceCount` scaling keeps smooth transitions; give calm's added instances
-    // strictly to graceful veils while preserving the exact storm 0.58/0.42 grain/veil split (#1692 v3).
+    // Lifetime-fixed instance role chosen purely from index and tier cap (`uWind.w`) so ramping
+    // storm intensity never flips an in-flight instance's role or `speedScale` (#1692 v4):
+    //   - `idx < 0.69 * cap`: veil when `fract(idx * phi) >= 0.388`, else grain (~540 veils, ~343 grains at full).
+    //   - `idx >= 0.69 * cap`: always grain (~397 more; full storm totals ~540 veils + ~740 grains).
     const storm = this.uStorm.x
-    const grainShare = mix(float(SAND_CALM_GRAIN_SHARE), float(SAND_GRAIN_SHARE), storm)
-    const isVeil = smoothstep(grainShare.sub(0.001), grainShare.add(0.001), fract(idx.mul(0.6180339887)))
+    const cap = this.uWind.w
+    const inVeilBand = idx.lessThan(cap.mul(SAND_VEIL_BAND_SHARE))
+    const veilPick = fract(idx.mul(SAND_ROLE_HASH)).greaterThanEqual(SAND_VEIL_BAND_GRAIN_CUT)
+    const isVeil = select(inVeilBand, select(veilPick, float(1), float(0)), float(0))
     const slotFade = float(1).sub(smoothstep(this.uCount.sub(max(this.uCount.mul(0.14), 16)), this.uCount, idx))
 
     const windDx = this.uWind.x
@@ -694,8 +724,9 @@ export class SandGusts implements System {
     this.driftX += safeDt * profile.driftSpeed * dx
     this.driftZ += safeDt * profile.driftSpeed * dz
 
+    const tierCap = sandGustTierCap(sandGusts.value)
     this.uClock.value.set(this.clockSec, this.stormClockSec)
-    this.uWind.value.set(dx, dz, windStr, 0)
+    this.uWind.value.set(dx, dz, windStr, tierCap)
     this.uDrift.value.set(this.driftX, this.driftZ, baseDx, baseDz)
     this.uStorm.value.set(profile.storm, profile.liftScale, profile.veilScale, profile.gustPace)
     this.uWorld.value.set(this.bakedWorldSize, 1 / Math.max(1, this.bakedWorldSize), seaLevel(), SAND_HEIGHT_RES)
@@ -729,6 +760,7 @@ export class SandGusts implements System {
   *precompileMeshes(): Generator<T.Mesh> {
     if (this.eligible()) {
       this.ensureHeightfield()
+      this.uWind.value.w = sandGustTierCap(sandGusts.value)
       this.geometry.instanceCount = Math.max(1, sandGustInstanceCount())
       yield this.mesh
     }
