@@ -27,6 +27,7 @@ import { publicRecipeOf } from '../../shared/publicWorldIdentity'
 import { createdPublicRoom, exactPublicBase, exactPublicRoom } from '../../shared/publicRooms'
 import { clearPublicWorldClaim, publicOffer, publicWorldClaim, reopenPublicWorld } from './publicWorlds'
 import { type ParamValue, params, worldNameSeed, worldSeed } from '../../shared/params'
+import { fleetPaint } from '../bots/fleet'
 import {
   BOT_ID_BASE,
   type BotPlayState,
@@ -195,7 +196,7 @@ export interface NetBots extends RaceBots {
   /** Target bot count after room and quality caps; used to avoid shedding bots mid-rebuild. */
   readonly requested?: number
   remote?: boolean
-  acquireBotVehicle?(kind: VehicleKind, position: THREE.Vector3, heading: number): Vehicle
+  acquireBotVehicle?(kind: VehicleKind, position: THREE.Vector3, heading: number, config?: number): Vehicle
   releaseBotVehicle?(vehicle: Vehicle): boolean
   /** Tell the bots what game is on (the host's manager acts on it). Null is free play. */
   setMatch?(match: BotMatchInfo<Vehicle> | null): void
@@ -2783,11 +2784,12 @@ export class NetClient implements System {
     const t = this.clock.now()
     // Say which vehicle it is before its first state, and again if the slot changes kind
     // (a mixed fleet), so guests build the same one.
-    if (this.botKinds.get(id) !== bot.kind) {
-      this.botKinds.set(id, bot.kind)
+    const build = bot.config ? bot.kind + ':' + bot.config : bot.kind
+    if (this.botKinds.get(id) !== build) {
+      this.botKinds.set(id, build)
       // With its personality, so every screen can show it (only this host can know it: the seed is local).
       const traits = this.bots?.traitsOf?.(id - BOT_ID_BASE)
-      this.send({ type: 'bot', id, kind: bot.kind, ...(traits ? { traits } : {}) })
+      this.send({ type: 'bot', id, kind: bot.kind, ...(bot.config ? { vcfg: bot.config } : {}), ...(traits ? { traits } : {}) })
     }
     const seq = bot.teleportSeq ?? 0
     const seqMap = this.lastBotTeleportSeq ??= new WeakMap()
@@ -3030,7 +3032,7 @@ export class NetClient implements System {
 
   private makeReplica(info: PlayerInfo, position: THREE.Vector3): Vehicle {
     const kind = info.kind as VehicleKind
-    const prepared = isBotId(info.id) ? this.bots?.acquireBotVehicle?.(kind, position, 0) : undefined
+    const prepared = isBotId(info.id) ? this.bots?.acquireBotVehicle?.(kind, position, 0, info.vcfg ?? 0) : undefined
     return prepared ?? createVehicle(this.ctx.game, this.ctx.terrain, kind, position, 0, info.vcfg ?? 0)
   }
 
@@ -3050,8 +3052,7 @@ export class NetClient implements System {
     vehicle.isLocal = false
     vehicle.body.setRotation({ x: s.q[0], y: s.q[1], z: s.q[2], w: s.q[3] }, true)
     this.ctx.game.add(vehicle)
-    const [body, accent] = isBotId(info.id) ? botColors(info.id - BOT_ID_BASE) : info.colors
-    ;(vehicle as VehicleExtras).setColors?.(body, accent, info.trim ?? DEFAULT_TRIM, info.skin ?? DEFAULT_SKIN)
+    paintReplica(vehicle, info)
     const r = new RemotePlayer(info, vehicle)
     r.wrapSize = wrap
     r.groundAt = this.groundAt
@@ -3258,8 +3259,7 @@ export class NetClient implements System {
     next.buffer.copyTimingFrom(r.buffer as never)
     this.remoteTints?.delete(info.id)
     this.remotes.set(info.id, next)
-    const [body, accent] = isBotId(info.id) ? botColors(info.id - BOT_ID_BASE) : info.colors
-    ;(v as VehicleExtras).setColors?.(body, accent, info.trim ?? DEFAULT_TRIM, info.skin ?? DEFAULT_SKIN)
+    paintReplica(v, info)
     // Still waiting its turn to be shown: the new vehicle waits in its place, unseen.
     if (this.arrivals?.replace(info.id, v)) return
     try {
@@ -4815,7 +4815,13 @@ export class NetClient implements System {
   }
 }
 
-/** The bot manager's colours (BotManager.spawn), so a replica looks like the host's bot. */
+function paintReplica(vehicle: Vehicle, info: PlayerInfo): void {
+  const extras = vehicle as VehicleExtras
+  if (isBotId(info.id)) extras.setColors?.(...fleetPaint(info.id - BOT_ID_BASE, info.kind), DEFAULT_SKIN)
+  else extras.setColors?.(...info.colors, info.trim ?? DEFAULT_TRIM, info.skin ?? DEFAULT_SKIN)
+}
+
+/** Default colours before a bot's profile arrives. */
 export function botColors(index: number): [string, string] {
   return [`hsl(${(index * 137.508 + 15) % 360}, 85%, 55%)`, '#ffffff']
 }
