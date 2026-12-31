@@ -142,21 +142,35 @@ function takeoff(x: number, angle: number, radius: number): Section[] {
 }
 
 export type Ground = (x: number, z: number) => number
-// The wide branch meets rows 60 to 68 of the return straight. Drivers
-// arriving from the pad face west, with room to turn either way on top.
-export const entrance = { x: 528, z: end/3, half: end/12 }
+// The entrance sweeps around the outside of the southern banking. Keep
+// the first straight long enough to line up on dust before the bend.
+export const entrance = { x: 264, z: 484, half: 18 }
+const apronX = -76, turnRadius = 130
+const lead = entrance.x - apronX - turnRadius
+const arc = turnRadius * Math.PI / 2
+const length = lead + arc + entrance.z - turnRadius - end
 
-function driveUp(ground: Ground, join: number): Ribbon {
+export function entrancePath(t: number) {
+  const d = length*t
+  const angle = Math.max(0, Math.min(Math.PI/2, (d-lead)/turnRadius))
+  const c = Math.cos(angle), s = Math.sin(angle)
+  const x = entrance.x - Math.min(d, lead) - turnRadius*s
+  const z = entrance.z - turnRadius*(1-c) - Math.max(0, d-lead-arc)
+  return { x, z, c, s }
+}
+
+function driveUp(ground: Ground): Ribbon {
   const { x, z, half } = entrance
   let toe = Infinity
   // Sink the full leading edge, including the two corners of the fascia.
   for (let i = -10; i <= 10; i++) toe = Math.min(toe, ground(x, z + i*half/10) - .55)
-  const run = x - join
-  return { id: 'driveUp', pier: 12, rows: sample(60, t => {
+  return { id: 'access', pier: 16, rows: sample(128, t => {
     // Hermite profile. Leave the ground gently and flatten to the deck tangent.
+    const { x, z, c, s } = entrancePath(t)
     const y = toe * (1-t)**2 * (1+1.5*t)
-    const pitch = Math.atan(-toe*(1-t)*(.5+4.5*t)/run)
-    return { centre: [x-run*t, y, z], right: [0, 0, -1], up: [Math.sin(pitch), Math.cos(pitch), 0], half }
+    const pitch = Math.atan(-toe*(1-t)*(.5+4.5*t)/length)
+    const h = Math.sin(pitch)
+    return { centre: [x, y, z], right: [s, 0, -c], up: [h*c, Math.cos(pitch), h*s], half }
   }) }
 }
 
@@ -200,12 +214,7 @@ export function lunarCircuit(ground: Ground): Ribbon[] {
   // A level junction against the inside edge of the straight lets a driver
   // turn off the common launch apron and line up with the amber stripe.
   roads.push({ id: 'apron', rows: straight(-69, 208, 188, 8, 53), pier: 6 })
-  const toe = Math.min(ground(-94, 388), ground(-58, 388), ground(-76, 388)) - 1
-  roads.push({ id: 'access', pier: 8, rows: sample(48, t => {
-    const u = 1-t
-    return row(-76, toe*u*u, 388-180*t, 18, Math.atan(-2*toe*u/180))
-  }) })
-  roads.push(driveUp(ground, back + bankHalf))
+  roads.push(driveUp(ground))
   return roads
 }
 
