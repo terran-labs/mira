@@ -689,11 +689,16 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   })() : float(0)).toVar()
 
   // Bubbles (Medium and up), in world metres: one possible bubble per 6 m cell, about a third of cells active.
+  const confluence = unified || (river && o.confluence) ? attribute<'vec2'>('confluence', 'vec2') : null
+  const rafting = confluence && raftStyle.greaterThan(.5).and(confluence.x.greaterThanEqual(0)).and(confluence.y.greaterThan(0)).and(faceDirection.greaterThan(0))
   const cellSize = 6
   const bubbles = Fn(() => {
     const out = vec2(0, 0).toVar()
     If(detail.greaterThan(0.5).and(distSq.lessThan(380 * 380)), () => {
       const g = positionWorld.xz.mul(1 / cellSize).toVar()
+      // A fresh bubble must open the same patch when the sea moves by a tile.
+      // Preserve the previous pattern for falls, feeders and other worlds.
+      if (rafting) If(rafting, () => { g.assign(fract(positionWorld.xz.mul(bedFrame.x)).mul(256)) })
       const id = floor(g).toVar()
       const h2 = hash(id.add(17.1)).toVar()
       If(h2.greaterThan(0.62), () => {
@@ -1118,11 +1123,10 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     shadeFn(metres, dir, offset, excessFlowVal, depthVal, coolVal, shoreScaleVal, farFade, distSq, bVal, rimVal, coreVal, bandVal) as unknown as Node<'vec3'>
 
   const evalNear = (depthIn: Node<'float'>, riverTangent: Node<'vec2'> | null): Node<'vec3'> => {
-    if (unified || (river && o.confluence)) {
+    if (confluence && rafting) {
       // (blend, fade) from falls.ts confluenceLine; unified world-space flow-map (#212) fades
       // downstream advection smoothly to zero inside pools so flowing and still lava share one
       // continuous world-space UV field without any straight transition seam.
-      const confluence = attribute<'vec2'>('confluence', 'vec2')
       // Only a fitted feeder has both coordinates negative. Accelerate
       // its river pattern as the banks close in, without changing pools.
       const falling = confluence.x.negate().toVar()
@@ -1152,13 +1156,13 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       // Keep the contact strip fixed to the shore and expose the original wake under wheels.
       const riverColour = vec3(0).toVar()
       const cover = float(0).toVar()
-      If(raftStyle.greaterThan(.5).and(faceDirection.greaterThan(0)).and(confluence.x.greaterThanEqual(0)).and(confluence.y.greaterThan(0)), () => {
+      If(rafting, () => {
         const bank = cool.div(sScale).toVar()
-        const contact = max(max(hullCore, hullRim), max(bubble, crackBand))
+        const contact = max(max(hullCore, hullRim), crackBand)
         cover.assign(smoothstep(.38, 1.65, bank).mul(smoothstep(0, 1, confluence.y)).mul(float(1).sub(smoothstep(0, .66, contact))))
         If(cover.greaterThan(0), () => {
           riverColour.assign(raftSurface(positionWorld.xz, uv(), bedFrame.x, stillDirection, speed.mul(clock), settle,
-            bank, distSq, raftStyle, bankCrustCol, crustFloorCol, hotCol, amberCol, whiteCol))
+            bank, distSq, raftStyle, bubble, bankCrustCol, crustFloorCol, hotCol, amberCol, whiteCol))
         })
       })
       If(cover.lessThan(1), () => {
