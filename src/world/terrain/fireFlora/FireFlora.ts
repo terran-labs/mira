@@ -39,7 +39,7 @@ const TREE = 6.3
 const view = { detail: 1, small: false }
 export const FIRE_LOD = registerLodKind({
   id: 'fire.flora', levels, transition: 'dither', shadow: 'none',
-  reaches: () => [(view.small ? 10 : 45) * view.detail, (view.small ? 54 : 105) * view.detail],
+  reaches: () => [(view.small ? 4 : 45) * view.detail, (view.small ? 54 : 105) * view.detail],
 })
 
 export interface FireFloraRecord {
@@ -351,6 +351,7 @@ export function createFireFlora(
   }
   const nearby: typeof records = []
   const distant: typeof records = []
+  const crownSector = new Uint8Array(32)
   const batches = tiers.flat()
   const previous = new Int32Array(sites.length).fill(-1)
   const frustum = new T.Frustum(),
@@ -558,9 +559,17 @@ export function createFireFlora(
         stats.triangles += 2
       }
       field.begin()
+      if (small) crownSector.fill(0)
       for (const entry of nearby) {
         const { p, index } = entry,
           distance = Math.sqrt(entry.d)
+        let sec = 0
+        if (small) {
+          sec = Math.floor((Math.atan2(entry.x - eye.x, entry.z - eye.z) + Math.PI) * (16 / Math.PI)) & 31
+          // On Phone/Medium, thin back-row plants occluded behind >= 2 closer tall crowns (> 20 m)
+          // before flattening anything in front to a 2-triangle impostor (#1700).
+          if (distance > 20 && crownSector[sec] >= 2 && (index & 1) === 1) continue
+        }
         const level = field.step(index, (distance * zoom) / entry.size, elapsed, reaches),
           mix = field.mix[index]
         composeTiltedMatrix(
@@ -584,6 +593,14 @@ export function createFireFlora(
               ? lodEdge(distance, (index & 1) === 1 ? cycadThin : cycadMax)
               : LOD_FADE_SHOWN
           draw(entry, level, edge)
+        }
+        if (small && distance < 36 && (p.kind === 'araucaria' || p.kind === 'fern')) {
+          if (crownSector[sec] < 4) crownSector[sec]++
+          if (distance < 16) {
+            const left = (sec + 31) & 31, right = (sec + 1) & 31
+            if (crownSector[left] < 4) crownSector[left]++
+            if (crownSector[right] < 4) crownSector[right]++
+          }
         }
       }
       elapsed = 0
