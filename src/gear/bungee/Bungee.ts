@@ -24,6 +24,7 @@ import { readGamepads } from '../../../shared/gamepad'
 import { whaleSharkTowPull, whaleSharkTowStiffness } from '../../../shared/whaleSharkParams'
 import { worldGravity, zorbMaglevBank, zorbMaglevLevel } from '../../../shared/params'
 import { reyGrappleReelMult } from '../../vehicles/rey/params'
+import type { Traversal } from '../../vehicles/rey/traversal'
 import * as THREE from 'three/webgpu'
 import type { CordWire } from '../../../shared/protocol'
 import { nearestImage, wrapDelta } from '../../../shared/wrap'
@@ -63,6 +64,8 @@ export function grappleReelMultiplier(kind?: string): number {
 }
 
 export interface BungeeVehicle {
+  readonly traversal?: Traversal
+  readonly gliderDeployed?: boolean
   readonly rig?: {
     setGrappleEquipped(on: boolean): void
     getGrappleMuzzleWorld(out: THREE.Vector3, target?: THREE.Vector3): THREE.Vector3
@@ -206,6 +209,7 @@ interface Cord {
   fromEnd: 'hitch' | 'nose'
   /** Ground anchor, canonical, and its surface normal. */
   at: THREE.Vector3 | null
+  reelRate?: number
   /** Optional springy flora body handle and rest-frame attachment offset when grappled to a plant. */
   floraHandle?: number
   floraLocal?: { x: number; y: number; z: number }
@@ -561,6 +565,7 @@ export class Bungee implements System {
       me.zorb.centre(aim.o).addScaledVector(aim.d, me.zorb.radius)
     }
     if (me.kind === 'rey' && me.rig && !me.zorbed) {
+      if (!direction) this.assist(me, aim)
       const at = this.launchTarget.copy(aim.o).addScaledVector(aim.d, bungeeLength.value)
       // A scripted shot, like a cursor shot, names a ray at the nose.
       // Aim from the offset wrist through that ray's first target.
@@ -586,8 +591,13 @@ export class Bungee implements System {
     if (!c) return
     this.stats[why]++
     const me = this.hooks.vehicleOf(c.owner)
-    // Keep the full exit velocity. Only a deliberate, loaded board release
-    // adds lift to clear the lip. A snap, a miss or an airborne release adds none.
+    const move = me?.traversal
+    if (why === 'released' && me && move?.attached && !move.cliff.mode && !me.zorbed &&
+      !me.isHoverboarding && me.body.isValid()) {
+      const boost = move.swing.release(me.body.linvel(), this.launchTarget)
+      if (boost.lengthSq()) me.body.applyImpulse(boost.multiplyScalar(massOf(me.body)), true)
+    }
+    // A loaded board release adds a little lift to clear the lip.
     if (why === 'released' && me?.kind === 'rey' && me.isHoverboarding && !me.zorbed &&
       me.wheelsGrounded && !c.hook && c.pull > 0 && me.body.isValid()) {
       const v = me.body.linvel()
@@ -963,14 +973,19 @@ export class Bungee implements System {
     // Reeling in never winds the stretch past where the pull saturates: holding the reel
     // against a stuck load waits instead of storing an ever larger spring.
     const deepest = Math.max(bungeeMinLength.value, length - (t.maxAccel / (t.omega * t.omega)) * 1.1)
+    c.reelRate = 0
     let rest = c.rest
     // The winch slows over the last few metres of a short cord (issue 530), so it brings a vehicle up to its anchor gently.
     if (fire || (!inputBlocked && inHand && this.reel < 0)) {
       const mult = grappleReelMultiplier(this.hooks.vehicleOf(c.owner)?.kind)
+      c.reelRate = mult * bungeeReelSpeed.value
       rest = Math.max(deepest, rest - reelSpeedAt(rest, bungeeReelSpeed.value, bungeeMinLength.value) * mult * dt)
     }
     if (this.keepSlack && !fire) rest = Math.max(rest, length + 0.25)
-    if (!inputBlocked && inHand && (this.keys.has('KeyV') || padOut || this.reel > 0)) rest += bungeeReelSpeed.value * dt
+    if (!inputBlocked && inHand && (this.keys.has('KeyV') || padOut || this.reel > 0)) {
+      rest += bungeeReelSpeed.value * dt
+      c.reelRate = -bungeeReelSpeed.value
+    }
     c.rest = Math.min(bungeeLength.value, Math.max(bungeeMinLength.value, rest))
 
     const timeout = bungeeTimeout.value
@@ -1031,6 +1046,7 @@ export class Bungee implements System {
   private remove(owner: number): void {
     const c = this.cords.get(owner)
     if (!c) return
+    if (c.owner === this.hooks.self()) c.ownerVehicle?.traversal?.detach()
     if (c.mover) this.hooks.movers?.()?.held?.(c.mover.key, false)
     this.look.freeCord(c.slot)
     this.cords.delete(owner)
@@ -1289,6 +1305,16 @@ export class Bungee implements System {
     if (ownsB && other?.zorbed) this.applyZorbMaglev(other, c.maglevB, dt)
     else c.maglevB.valid = false
 
+    const move = owner.traversal
+    if (move && ownsA && c.owner === this.hooks.self() && !this.hooks.control && c.to === null &&
+      !c.mover && c.floraHandle === undefined && !owner.zorbed && !owner.isHoverboarding && !owner.gliderDeployed) {
+      move.hook(owner.body.translation(), e.b, c.reelRate ?? 0, bungeeMinLength.value, bungeeLength.value, this.leaveAnchor)
+      c.rest = THREE.MathUtils.clamp(move.swing.length, bungeeMinLength.value, bungeeLength.value)
+      c.mass = e.ma
+      c.pull = e.ma * move.swing.tension
+      return
+    }
+    if (c.owner === this.hooks.self()) move?.detach()
     const dir = this.pullDir.subVectors(e.b, e.a)
     const lengthSq = dir.lengthSq()
     if (!Number.isFinite(lengthSq) || lengthSq < 1e-8) return
@@ -1726,6 +1752,38 @@ export class Bungee implements System {
    */
   private daydreaming(): boolean { return this.hooks.vehicleOf(this.hooks.self())?.object?.userData?.autopilot === true }
 
+  private readonly leaveAnchor = () => this.letGo('unhooked')
+  private readonly candidate = new THREE.Vector3()
+  private readonly best = new THREE.Vector3()
+
+  // Keep explicit targets, vehicles and downward shots. For a low shot or
+  // a miss, search a narrow fan above the heading for real first hits.
+  // The marker and the fired hook still check the path from the wrist.
+  private assist(me: BungeeVehicle, aim: ReturnType<typeof aimFrom>) {
+    if (!me.traversal || this.hooks.control || aim.handle !== null || aim.d.y < -.12 ||
+      (aim.point && aim.point.y > aim.o.y + 4)) return
+    const { x, y, z } = aim.d
+    const v = me.body.linvel()
+    const side = THREE.MathUtils.clamp((v.z * x - v.x * z) * .012, -.16, .16)
+    let score = 0
+    for (let i = 0; i < 5; i++) {
+      const offset = i < 3 ? 0 : side + (i === 3 ? -.12 : .12)
+      const lift = i < 3 ? .12 + .18 * i : .27
+      const dir = this.candidate.set(x - z * offset, y + lift, z + x * offset).normalize()
+      const hit = this.castHook(aim.o, dir, bungeeLength.value, me.body)
+      if (!hit || hit.point.y < aim.o.y + 1.5 || (hit.handle !== null && this.hooks.idOfBody(hit.handle) !== null)) continue
+      const value = Math.min(24, hit.point.y - aim.o.y) / (1 + lift + Math.abs(offset) + .009 * hit.point.distanceTo(aim.o))
+      if (value > score) {
+        this.best.copy(hit.point)
+        score = value
+      }
+    }
+    if (score > 0) {
+      aim.point = this.best
+      aim.d.subVectors(this.best, aim.o).normalize()
+    }
+  }
+
   /** The landing marker: where the hook would catch, shown while the Bungee is in hand. */
   private drawReticle(camPos: THREE.Vector3): void {
     if (this.marker < 0) return
@@ -1737,6 +1795,7 @@ export class Bungee implements System {
       me.zorb.centre(aim.o).addScaledVector(aim.d, me.zorb.radius)
     }
     if (me.kind === 'rey' && me.rig && !me.zorbed) {
+      this.assist(me, aim)
       me.rig.getGrappleMuzzleWorld(aim.o)
       if (aim.point && aim.o.distanceToSquared(aim.point) > .01) aim.d.subVectors(aim.point, aim.o).normalize()
     }
