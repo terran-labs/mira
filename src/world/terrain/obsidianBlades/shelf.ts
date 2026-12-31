@@ -37,10 +37,9 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
       // the last cell of the heightfield already slopes into the crack.
       const a = 1 + d / s.length
       const curve = start + tangent * s.length * a * (1 - a) + (top - start) * a * a
-      const skin = Math.min(1, a * 3.5)
-      const ground = heightAt(p.x, p.z)
-      const target = Math.max(curve, Math.min(ground, top))
-      p.y = target + (0.13 * skin - 0.08 * (1 - skin)) * (1 - a)
+      // The back starts 8 cm inside the grade. Bring the plate out
+      // gradually without a change of slope where the glass appears.
+      p.y = curve + (0.32 * a - 0.08) * (1 - a)
       const k = clip ? points.length : i * stride + (u < 0 ? 0 : 1)
       points[k] = p
       line.push(k)
@@ -188,6 +187,20 @@ export function buildObsidianShelves(shelves: readonly Shelf[], heightAt: Ground
   mesh.name = 'Obsidian shelves'
   mesh.receiveShadow = true
   return mesh
+}
+
+/** From a distance retain the exact broken lip and shoulder, joining
+ * the front directly to the buried rim without the small steps or chips. */
+export function distantCap(cap: Cap): Cap {
+  const { ring, walls, rubble } = cap
+  const indices = cap.indices.slice(0, walls)
+  const bottom = rubble - 6 * ring.length
+  for (let i = 0; i < ring.length; i++) {
+    const j = (i + 1) % ring.length
+    const a = cap.indices[bottom + i * 6 + 1], b = cap.indices[bottom + j * 6 + 1]
+    indices.push(ring[i], a, ring[j], ring[j], a, b)
+  }
+  return { ...cap, indices, rubble: indices.length }
 }
 
 export function capGeometry(shelves: readonly Shelf[], heightAt: Ground, cap?: Cap) {

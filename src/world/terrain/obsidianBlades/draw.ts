@@ -170,8 +170,9 @@ export class ObsidianDraw {
       const d = Math.hypot(x - eye.x, z - eye.z)
       // A caster can stand behind the eye. Keep its level independent
       // of view direction, zoom and the handover in the colour pass.
-      if (budget.shadows && d < 190 + s.radius + s.topY - s.bottom) {
-        const caster = parts[1] ?? parts[0]
+      const range = Math.hypot(d, Math.max(0, eye.y - s.topY, s.bottom - eye.y))
+      if (budget.shadows && range < 190 + s.radius + s.topY - s.bottom) {
+        const caster = parts[1]
         this.wrap(caster, dx, dz)
         this.shadow.add(caster)
       }
@@ -182,15 +183,12 @@ export class ObsidianDraw {
       this.box.min.set(x - r, s.bottom - drop - 5, z - r)
       this.box.max.set(x + r, s.topY + 5, z + r)
       if (!this.frustum.intersectsBox(this.box)) continue
-      if (parts.length === 1) {
-        this.show(parts[0], dx, dz, 1)
-        continue
-      }
-      const metric = Math.hypot(d, Math.max(0, eye.y - s.topY, s.bottom - eye.y)) * scale / (s.radius / 40)
-      const k = this.levels.step(i, metric, dt, reaches)
+      const metric = range * scale / (s.radius / 40)
+      const k = Math.min(parts.length - 1, this.levels.step(i, metric, dt, reaches))
+      const from = Math.min(parts.length - 1, this.levels.from[i])
       const mix = this.levels.mix[i]
-      if (this.fade && mix < 1) {
-        this.show(parts[this.levels.from[i]], dx, dz, lodFadeValue(mix, true))
+      if (this.fade && mix < 1 && from !== k) {
+        this.show(parts[from], dx, dz, lodFadeValue(mix, true))
         this.show(parts[k], dx, dz, lodFadeValue(mix, false))
       } else this.show(parts[k], dx, dz, 1)
     }

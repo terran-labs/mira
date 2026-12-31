@@ -11,7 +11,7 @@ import type { RockShell } from '../graniteBoulders/rockShell'
 import { type Bounds, ObsidianDraw } from './draw'
 import { bladeGeometry } from './geometry'
 import { clusterShards, type BladeCluster, type Ground, type Shard } from './shape'
-import { capCollider, capGeometry, type Shelf, shelfProfile } from './shelf'
+import { capCollider, capGeometry, distantCap, type Shelf, shelfProfile } from './shelf'
 
 interface Site extends Bounds {
   shelf: boolean
@@ -94,7 +94,7 @@ export class ObsidianField implements System {
       sites.push({ x: s.x, z: s.z, radius: Math.hypot(s.width / 2 + 6, s.length + 3),
         topY: s.ground + s.rise, bottom: s.ground - 2, shelf: true, dx: 0, dz: 0, solids: [] })
       contacts.push([capCollider(cap)])
-      shapes.push([capGeometry([s], heightAt, cap)])
+      shapes.push([capGeometry([s], heightAt, cap), capGeometry([s], heightAt, distantCap(cap))])
       yield
     }
 
