@@ -30,6 +30,32 @@ const styleOf = (look: number): BedBreakStyle => {
 }
 
 describe('bed breakup (#898)', () => {
+  it('folds the beds under soil without cutting a bright line through the grass (#1686)', () => {
+    // A fault can cross a bank squarely even though the cliff mask there is zero.
+    // Its narrow cut once interrupted the raised ribs but had no dark rock to hide it.
+    const bank = [-0.32, Math.sqrt(1 - 0.32 ** 2), 0] as const
+    for (const look of BED_LOOKS.near) {
+      const style = styleOf(look)
+      let open = 0, buried = 0, steepest = 0, last = 0
+      const step = 0.05
+      for (let i = 0; i < 8000; i++) {
+        const x = -770 + i * step
+        const rock = bedMove(x, -342, style, 16, 0.12, bank)
+        const soil = bedMove(x, -342, style, 16, 0.12, bank, 0)
+        open = Math.max(open, rock.crack)
+        buried = Math.max(buried, soil.crack)
+        if (i) steepest = Math.max(steepest, Math.abs(soil.shift - last) / step)
+        last = soil.shift
+      }
+      expect(open, `look ${look} must cross a fault`).toBeGreaterThan(0)
+      expect(buried).toBe(0)
+      // A fold spreads the throw across half a block. Even two opposing throws
+      // and the dip must stay within the slope of that broad ramp.
+      const span = BED_BREAK.rampFold * GEOLOGY_STYLES[look].block
+      expect(steepest).toBeLessThan(1.5 * 2 * style.throwMetres * (1 + BED_BREAK.tilt) / span + style.slope)
+    }
+  })
+
   it('moves nothing when its numbers are zero', () => {
     const off: BedBreakStyle = { slope: 0, throwMetres: 0, joints: 0, seed: 3 }
     for (let i = 0; i < 200; i++) {
