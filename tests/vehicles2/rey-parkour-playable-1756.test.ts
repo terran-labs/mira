@@ -2,6 +2,7 @@ import { type SkinnedMesh, Vector3 } from 'three/webgpu'
 import { beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { Rey } from '../../src/vehicles/rey/Rey'
+import { reyRunSpeed, reyWalkSpeed } from '../../src/vehicles/rey/params'
 import { parkourFor } from '../../src/vehicles/rey/parkour'
 import { harness } from './harness'
 
@@ -25,6 +26,119 @@ function scene(y = 1) {
   const translate = vi.spyOn(rey.body, 'setTranslation')
   return { ...h, rey, input, box, tick, move, translate }
 }
+
+it('walks upright, sprints into a slide and rolls when C is tapped', () => {
+  const { rey, tick, input, move, translate } = scene()
+  input.y = 1
+  for (const sprint of [false, true]) {
+    input.sprint = sprint
+    for (let i = 0; i < 55; i++) tick()
+    const speed = -rey.body.linvel().z
+    const goal = sprint ? reyRunSpeed.value : reyWalkSpeed.value
+    expect(Math.abs(speed - goal)).toBeLessThan(goal * .1)
+    expect(move.state).toBe(sprint ? 'sprint' : 'ground')
+    expect(rey.rig.torso.rotation.x < -.2).toBe(sprint)
+  }
+  input.z = -1
+  tick()
+  expect(move.state).toBe('slide')
+  input.z = 0
+  tick()
+  expect(move.state).toBe('roll')
+  expect(rey.body.linvel().y).toBeGreaterThan(0)
+  expect(translate).not.toHaveBeenCalled()
+})
+
+it.each([[0, 0, 0, 'x', -1], [0, -1, 0, 'x', 1], [-1, 0, 0, 'z', 1],
+  [1, 0, 0, 'z', -1], [0, 0, 1, 'y', -1]] as const)(
+  'spends one directional air charge for x=%s y=%s w=%s', (x, y, w, axis, sign) => {
+    const { rey, tick, input, move } = scene()
+    input.brakes = true
+    tick()
+    input.brakes = false
+    for (let i = 0; i < 20; i++) tick()
+    const before = rey.body.linvel().y
+    Object.assign(input, { x, y, w, brakes: true })
+    tick()
+    expect(rey.body.linvel().y).toBeGreaterThan(before)
+    input.brakes = false
+    for (let i = 0; i < 8; i++) tick()
+    expect(move.bootPulse).toBeGreaterThan(0)
+    expect(rey.rig.pelvis.rotation[axis] * sign).toBeGreaterThan(.4)
+    input.special = true
+    tick()
+    expect(rey.isHoverboarding).toBe(true)
+    input.special = false
+    tick()
+    input.brakes = true
+    tick()
+    expect(rey.jumps).toBe(2)
+    input.brakes = false
+    for (let i = 0; i < 160 && !rey.airJumpReady; i++) tick()
+    expect(rey.airJumpReady).toBe(true)
+  })
+
+it('can mount and dismount on the way down and hold the second jump into a glide', () => {
+  const { rey, tick, input } = scene()
+  input.brakes = true
+  for (let i = 0; i < 54; i++) tick()
+  input.brakes = false
+  input.special = true
+  tick()
+  expect(rey.isHoverboarding).toBe(true)
+  expect(rey.gliderDeployed).toBe(false)
+  input.special = false
+  tick()
+  expect(rey.isHoverboarding).toBe(false)
+  input.brakes = true
+  tick()
+  expect(rey.jumps).toBe(2)
+  for (let i = 0; i < 85 && !rey.gliderDeployed; i++) tick()
+  expect(rey.gliderDeployed).toBe(true)
+})
+
+it('raises only the bottom cap by 55 cm, then rolls and restores the collider', () => {
+  const { rey, tick, input, move } = scene(5)
+  const collider = rey.body.collider(0)
+  const height = collider.halfHeight()
+  rey.body.setLinvel({ x: 0, y: 0, z: -8 }, true)
+  input.z = -1
+  tick()
+  const offset = collider.translationWrtParent()!.y
+  expect(offset + collider.halfHeight()).toBeCloseTo(height)
+  expect(offset - collider.halfHeight() + height).toBeCloseTo(.55)
+  for (let i = 0; i < 65 && move.state !== 'roll'; i++) tick()
+  expect(move.state).toBe('roll')
+  input.z = 0
+  for (let i = 0; i < 45; i++) tick()
+  expect(collider.halfHeight()).toBeCloseTo(height)
+  expect(collider.translationWrtParent()!.y).toBeCloseTo(0)
+})
+
+it('kicks up and away, turns through a backflip and grips the opposite wall', () => {
+  const { rey, tick, input, box, move, translate, world } = scene(5)
+  box(0, 50, -1, 8, .4)
+  box(0, 50, 5, 8, .4)
+  world.step()
+  input.y = 1
+  input.sprint = true
+  for (let i = 0; i < 8; i++) tick()
+  expect(rey.traversal.cliff.mode).toBe('sprint')
+  for (const sign of [1, -1]) {
+    const y = rey.body.translation().y
+    input.brakes = true
+    tick()
+    expect(rey.body.linvel().z * sign).toBeGreaterThan(0)
+    expect(move.kicking).toBe(true)
+    input.brakes = false
+    for (let i = 0; i < 36 && !rey.traversal.cliff.mode; i++) tick()
+    expect(rey.traversal.cliff.normal.z * sign).toBeLessThan(-.9)
+    expect(rey.traversal.cliff.mode).toBe('sprint')
+    expect(rey.body.translation().y).toBeGreaterThan(y)
+    expect(rey.airJumpReady).toBe(true)
+  }
+  expect(translate).not.toHaveBeenCalled()
+})
 
 it('makes a released jump lower without turning a held jump into repeat takeoffs', () => {
   function jump(hold: boolean) {
@@ -67,6 +181,7 @@ it.each([.45, 1.1, 1.45])('vaults a %s m wall at speed with one measured palm an
   const { rey, input, tick, box, move, translate } = scene()
   box(0, height, -9, 2, .45)
   input.y = 1
+  input.sprint = true
   let entered = 0, exit = 0, contact = Infinity, padHeight = Infinity
   for (let i = 0; i < 70; i++) {
     const before = -rey.body.linvel().z
@@ -102,6 +217,7 @@ it.each(['sensor', 'high', 'liquid'])('rejects a %s obstacle as a vault', reason
   if (reason === 'sensor') rail.setSensor(true)
   if (reason === 'liquid') terrain.liquidHeightAt = () => 1
   input.y = 1
+  input.sprint = true
   for (let i = 0; i < 42; i++) {
     tick()
     expect(move.state).not.toBe('vault')
@@ -134,6 +250,7 @@ it('slides with lower head clearance and restores the collider on board deployme
   const capsule = rey.body.collider(0)
   const height = capsule.halfHeight()
   input.y = 1
+  input.sprint = true
   for (let i = 0; i < 30; i++) tick()
   input.z = -1
   tick()

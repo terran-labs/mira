@@ -1,8 +1,44 @@
 /** The floating thumb stick's maths: deflection, dead zone, fixed base and drag threshold. */
 import { describe, expect, it, vi } from 'vitest'
+import { vehicleHelp, touchHelp, quickHelp } from '../../src/ui/VehicleHelp'
 import { Input } from '../../src/core/Input'
 import { jetDoubleTap, ThrottleLatch } from '../../src/core/ThrottleLatch'
 import { TouchControls, bindThrottleButton, DRAG_THRESHOLD, STICK_DEAD_ZONE, isDrag, stickRadius, stickResponse, stickVector } from '../../src/ui/TouchControls'
+
+it('keeps BOARD in the Zorb slot only for Rey and updates its pressed state', () => {
+  const button = () => {
+    const attrs = new Map<string, string>()
+    return {
+      textContent: '', querySelector: () => null, classList: { toggle() {} },
+      getAttribute: (key: string) => attrs.get(key) ?? null,
+      setAttribute: (key: string, value: string) => attrs.set(key, value),
+      removeAttribute: (key: string) => attrs.delete(key),
+    }
+  }
+  const input = new Input(new EventTarget() as Window)
+  input.jumpOnSpace = true
+  const zorbButton = button(), specialButton = button(), brakesButton = button()
+  const touch = Object.assign(Object.create(TouchControls.prototype), {
+    input, kind: 'rey', available: true, tagStick: { held: false }, lastCord: false,
+    syncGearButton() {}, zorbButton, specialButton, brakesButton,
+  })
+  touch.update()
+  expect([zorbButton.textContent, specialButton.textContent, brakesButton.textContent]).toEqual(['BOARD', 'TUCK', 'JUMP'])
+  input.toggleZorb()
+  touch.update()
+  expect(zorbButton.getAttribute('aria-pressed')).toBe('true')
+  expect(input.state.zorb).toBe(false)
+  expect(touchHelp('rey')).toMatch(/JUMP.*TUCK.*BOARD/)
+  for (const lines of [vehicleHelp('rey'), quickHelp('rey')]) {
+    expect(lines.join(' ')).toMatch(/WASD.*walk.*Shift.*sprint.*Z.*hoverboard/)
+    expect(lines.join(' ')).not.toMatch(/zorb/i)
+  }
+  input.jumpOnSpace = false
+  touch.kind = 'buggy'
+  touch.update()
+  expect(zorbButton.textContent).toBe('ZORB')
+  expect(zorbButton.getAttribute('aria-pressed')).toBe('false')
+})
 
 it('marks only the latched Jet throttle button, including minimum throttle', () => {
   const makeButton = (action: string) => {

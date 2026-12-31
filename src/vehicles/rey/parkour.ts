@@ -4,7 +4,7 @@ import type { RayCaster } from '../rayCast'
 import type { Vehicle } from '../Vehicle'
 import type { Rey } from './Rey'
 import { ContactIK } from './contactIK'
-import { REY_REST_HEIGHT, reyJumpSpeed, reyRunSpeed, reyShieldBaseRange, reyShieldThreshold, reyShieldVelGain } from './params'
+import { REY_REST_HEIGHT, reyJumpSpeed, reyShieldBaseRange, reyShieldThreshold, reyShieldVelGain } from './params'
 import { shieldReachForSpeed } from './shield'
 
 const { clamp, smoothstep } = MathUtils
@@ -14,12 +14,14 @@ const solids = groups(GROUP_VEHICLE | GROUP_WALKER, GROUP_TERRAIN | GROUP_VEHICL
 const down = { x: 0, y: -1, z: 0 }
 const standing = new RAPIER.Capsule(REY_REST_HEIGHT - .36, .36)
 const crouched = new RAPIER.Capsule(.23, .36)
+export const COIL_LIFT = .55
+const coiled = new RAPIER.Capsule(standing.halfHeight - COIL_LIFT / 2, .36)
 const overhead = new RAPIER.Cuboid(.35, .34, .35)
 const vaultRoom = new RAPIER.Cuboid(.36, 1.03, .55)
 const identity = new Quaternion()
 const flatHand = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), 1.51)
 
-export type ParkourState = 'ground' | 'sprint' | 'slide' | 'vault' | 'wallrun' | 'ledge' | 'roll' | 'air'
+export type ParkourState = 'ground' | 'crouch' | 'sprint' | 'slide' | 'vault' | 'wallrun' | 'ledge' | 'roll' | 'air'
 
 // The active player bridge runs after the vehicle's ordinary gait and camera.
 // Keep targets per actor, including when two worlds share a render frame.
@@ -45,7 +47,41 @@ export class Parkour {
   private readonly rotation = new Quaternion()
   private low?: RAPIER.Collider
   private speed = 0
-  private sprint = 0
+  private tucked?: RAPIER.Collider
+  private trickTime = 0
+  private flip = 0
+  private spin = 0
+  private cartwheel = 0
+  private kickTime = 0
+  private readonly spentNormal = new Vector3()
+  get coilLift() { return this.tucked ? COIL_LIFT : 0 }
+  get bootPulse() { return this.trickTime > 0 && !this.kickTime ? Math.sin(Math.PI * this.trickTime / .52) : 0 }
+  get kicking() { return this.kickTime > 0 }
+  get crouching() { return this.state === 'crouch' }
+
+  // Turn the skeleton in the air. The camera and collider stay upright.
+  kick(normal: Vector3) {
+    this.spentNormal.copy(normal)
+    this.kickTime = this.trickTime = .52
+    this.flip = 1
+    this.spin = this.cartwheel = 0
+  }
+
+  private coil(body: RAPIER.RigidBody, on: boolean) {
+    if (on && !this.tucked) {
+      this.tucked = body.collider(0)
+      this.tucked.setShape(coiled)
+      this.tucked.setTranslationWrtParent({ x: 0, y: COIL_LIFT / 2, z: 0 })
+    } else if (!on) this.uncoil()
+  }
+
+  private uncoil() {
+    if (this.tucked?.isValid()) {
+      this.tucked.setShape(standing)
+      this.tucked.setTranslationWrtParent({ x: 0, y: 0, z: 0 })
+    }
+    this.tucked = undefined
+  }
   private peak = -Infinity
   private landing = 0
   private brace = 0
@@ -53,9 +89,7 @@ export class Parkour {
   private grace = 0
   private cooldown = 0
   private launch = -1
-  private held = false
   private crouch = false
-  private spentWall = false
   private vaultY = 0
   private vaultRise = 0
   private vaultTime = 0
@@ -65,12 +99,15 @@ export class Parkour {
   constructor(private readonly world: RAPIER.World, private readonly ray: RayCaster) {}
 
   reset() {
+    this.uncoil()
     this.stand()
+    this.trickTime = this.kickTime = 0
+    this.spentNormal.set(0, 0, 0)
     this.state = 'air'
-    this.elapsed = this.sprint = this.buffered = this.grace = this.cooldown = this.brace = this.landing = 0
+    this.elapsed = this.buffered = this.grace = this.cooldown = this.brace = this.landing = 0
     this.peak = -Infinity
     this.launch = -1
-    this.pressed = this.jumped = this.held = this.crouch = this.spentWall = false
+    this.pressed = this.jumped = this.crouch = false
   }
 
   private stand() {
@@ -155,6 +192,7 @@ export class Parkour {
       const hit = this.ray.cast(this.world, p, dir, .85, true, fixed, WALKER_WALL_GROUPS, body)
       if (!hit || hit.timeOfImpact < .25 || Math.abs(hit.normal.y) >= .35) continue
       const n = this.origin.set(hit.normal.x, 0, hit.normal.z).normalize()
+      if (!running && n.dot(this.spentNormal) > .85) continue
       if (running && n.dot(this.wallNormal) < .9) continue
       const approach = -n.dot(v) / speed
       if (!running && (approach < Math.sin(Math.PI / 12) || approach > Math.sin(65 * Math.PI / 180))) continue
@@ -178,23 +216,25 @@ export class Parkour {
   // steering, swimming, board and rope control stay with their existing owners.
   step(rey: Rey, dt: number, p: RAPIER.Vector, v: RAPIER.Vector, fx: number, fz: number,
     gravity: number, mass: number, grounded: boolean, cancel: boolean,
-    forward: Vector3, out: Vector3): boolean {
+    forward: Vector3, out: Vector3, pressed: boolean): boolean {
     const { input, body } = rey
     const held = input.brakes || input.z > .25
-    this.pressed = held && !this.held
-    this.held = held
+    this.pressed = pressed
     this.jumped = false
-    const duck = input.z < -.25 || (input.brakes && input.y < -.25)
+    const duck = input.z < -.25
     const slide = duck && !this.crouch
     this.crouch = duck
-    if (cancel && !this.pressed && !(input.brakes && input.y < -.25 && duck)) {
+    if (cancel) {
       this.reset()
-      this.held = held
       return false
     }
     if (this.state === 'ledge') return false
     const speed = Math.hypot(v.x, v.z)
     const along = v.x * fx + v.z * fz
+    this.trickTime = Math.max(0, this.trickTime - dt)
+    this.kickTime = Math.max(0, this.kickTime - dt)
+    const landingCoil = grounded && !!this.tucked
+    this.coil(body, !grounded && duck && !this.low && this.state === 'air')
     this.elapsed += dt
     this.cooldown = Math.max(0, this.cooldown - dt)
     this.buffered = this.pressed ? .14 : Math.max(0, this.buffered - dt)
@@ -203,7 +243,8 @@ export class Parkour {
     this.peak = Math.max(this.peak, p.y)
     this.landing = Math.max(0, this.landing - dt)
     if (grounded) {
-      this.spentWall = false
+      this.spentNormal.set(0, 0, 0)
+      this.kickTime = this.trickTime = 0
       // A drop of more than a storey is rolled out (the owner, 31 December 2026: "more kind of ninja ... parkour tucks and rolls").
       if (this.peak - p.y > 2.4) this.landing = .22
       this.peak = p.y
@@ -211,7 +252,13 @@ export class Parkour {
     forward.set(fx, 0, fz)
     out.set(0, 0, 0)
 
-    if (this.low && (this.elapsed >= (this.state === 'roll' ? .56 : .75) || !grounded || this.pressed)) {
+    // Tap out of a sprint for a shoulder roll. Keep C down to ride the slide.
+    if (this.state === 'slide' && !duck && this.elapsed < .2) {
+      this.enter('roll')
+      out.y = Math.max(0, 1.35 - v.y)
+    }
+    const finished = this.crouching ? !duck : this.elapsed >= (this.state === 'roll' ? .56 : .75)
+    if (this.low && (finished || !grounded || this.pressed)) {
       const roof = this.origin.set(p.x, p.y + .61, p.z)
       if (!this.world.intersectionWithShape(roof, identity, overhead, noSensors, solids, undefined, body)) {
         this.stand()
@@ -219,17 +266,23 @@ export class Parkour {
       }
     }
     // Braced for by a key, or carried by its own momentum: running off a drop rolls by itself.
-    if (grounded && this.landing && (this.brace || speed > 3.2) && !this.low) {
+    if (grounded && !this.low && ((this.landing && (this.brace || speed > 3.2 || landingCoil)) ||
+      (landingCoil && speed > 1 && along <= 8.5))) {
       this.enter('roll')
       this.speed = speed * .85
       this.brace = this.landing = this.buffered = 0
       this.lowerBody(body)
-    } else if (grounded && slide && along > 8.5 && !this.low) {
+    } else if (grounded && (slide || landingCoil) && along > 8.5 && !this.low) {
       this.enter('slide')
       this.speed = speed
       this.buffered = 0
       this.lowerBody(body)
     }
+    if (grounded && duck && !this.low && !this.pressed) {
+      this.enter('crouch')
+      this.lowerBody(body)
+    }
+    if (this.crouching) return false
     if (this.low) {
       // Leave downhill gravity to Rapier. Replace only part of contact friction.
       if (this.state === 'roll' && speed > this.speed) out.set(v.x, 0, v.z).multiplyScalar(this.speed / speed - 1)
@@ -243,23 +296,25 @@ export class Parkour {
     } else if (this.state === 'wallrun' && this.pressed) {
       out.copy(this.wallNormal).multiplyScalar(7.5 - this.wallNormal.dot(v))
       out.y = 8.5 - v.y
-      this.spentWall = true
+      this.kick(this.wallNormal)
       this.jumped = true
       this.takeoff()
-    } else if (!grounded && !this.spentWall && (this.state !== 'wallrun' || this.elapsed < 1.15) &&
+    } else if (!grounded && (this.state !== 'wallrun' || this.elapsed < 1.15) &&
       input.y > .25 && speed > 5.5 && this.wall(body, p, v, speed)) {
+      this.uncoil()
+      rey.airJumpReady = true
+      this.trickTime = this.kickTime = 0
       forward.copy(this.travel)
       out.copy(forward).multiplyScalar(this.speed).sub(v)
       out.y = gravity * .72 * dt + (this.elapsed === 0 ? 2.2 : 0)
     } else {
-      if (this.state === 'wallrun') this.spentWall = true
+      if (this.state === 'wallrun') this.spentNormal.copy(this.wallNormal)
       if (this.buffered > 1e-6 && this.grace > 1e-6 && !this.cooldown && !(grounded && this.pressed)) {
         out.y = Math.max(0, reyJumpSpeed.value - v.y)
         this.jumped = true
         this.takeoff()
       } else {
-        const running = grounded && input.y > .75 && along > 0
-        this.sprint = clamp(this.sprint + dt * (running ? 1 : -3), 0, 1)
+        const running = grounded && rey.sprinting && input.y > .25 && along > 0
         this.state = grounded ? (running ? 'sprint' : 'ground') : 'air'
         if (running && along > 4 && (this.pressed || along > 8.5)) {
           this.travel.set(v.x, 0, v.z).divideScalar(speed)
@@ -273,11 +328,23 @@ export class Parkour {
             return true
           }
         }
-        // Add to the camera-relative motor, preserving its steering and input magnitude.
-        const extra = running ? reyRunSpeed.value * (.11 * smoothstep(this.sprint, .2, 1)) * 9.5 : 0
+        if (!grounded && this.pressed && rey.airJumpReady) {
+          rey.airJumpReady = false
+          this.trickTime = .52
+          this.kickTime = 0
+          this.cartwheel = Math.abs(input.x) > .4 ? -Math.sign(input.x) : 0
+          this.spin = Math.abs(input.w) > .4 ? -Math.sign(input.w) : 0
+          this.flip = this.cartwheel || this.spin ? 0 : input.y < -.25 ? 1 : -1
+          // A late boost arrests a fall. An early one cannot stack two full launches.
+          out.y = Math.max(0, reyJumpSpeed.value - v.y)
+          this.jumped = true
+          this.takeoff()
+          out.clampLength(0, 750 * dt).multiplyScalar(mass)
+          return true
+        }
         if (this.launch >= 0) this.launch = grounded || v.y <= 0 ? -1 : this.launch + dt
         const fall = !held && this.launch > .14 ? -.8 * gravity : 0
-        if (extra || fall) body.applyImpulse(this.impulse.set(fx * extra, fall, fz * extra).multiplyScalar(mass * dt), true)
+        if (fall) body.applyImpulse(this.impulse.set(0, fall, 0).multiplyScalar(mass * dt), true)
         return false
       }
     }
@@ -294,8 +361,38 @@ export class Parkour {
   layer(rey: Rey) {
     const rig = rey.rig
     if (rig.object.parent !== rey.object || rey.isHoverboarding || rey.zorbed) return
-    if (this.state === 'air' || this.state === 'ground' || this.state === 'sprint') return
+    if (this.state === 'air') {
+      if (this.tucked || this.trickTime) this.airPose(rig)
+      return
+    }
+    if (this.state === 'ground' || this.state === 'sprint') return
     this.applyPose(rig)
+  }
+
+  private airPose(rig: Rey['rig']) {
+    const u = 1 - this.trickTime / .52
+    const turn = 2 * Math.PI * smoothstep(u, 0, 1)
+    const fold = this.tucked ? 1 : smoothstep(u, 0, .18) * (1 - smoothstep(u, .73, 1))
+    const strike = this.tucked || !this.spin ? 0 : Math.sin(Math.PI * u) ** 4
+    const { pelvis, torso, head } = rig
+    if (this.trickTime) {
+      pelvis.rotation.x += this.flip * turn
+      pelvis.rotation.y += this.spin * turn
+      pelvis.rotation.z += this.cartwheel * turn
+    }
+    pelvis.position.y += .09 * fold
+    torso.rotation.x -= .49 * fold
+    head.rotation.x -= .26 * fold
+    for (const side of [-1, 1]) {
+      const leg = side < 0 ? rig.leftLeg : rig.rightLeg
+      const arm = side < 0 ? rig.leftArm : rig.rightArm
+      const kick = side === this.spin ? strike : 0
+      leg.hip.rotation.x = MathUtils.lerp(leg.hip.rotation.x, 2.46 - .92 * kick, fold)
+      leg.knee.rotation.x = MathUtils.lerp(leg.knee.rotation.x, -2.35 + 2.2 * kick, fold)
+      leg.ankle.rotation.x = MathUtils.lerp(leg.ankle.rotation.x, -.35, fold)
+      arm.shoulder.rotation.set(.95 * fold, 0, side * (.54 + strike))
+      arm.elbow.rotation.x = 1.05 * fold
+    }
   }
 
   private applyPose(rig: Rey['rig']) {
@@ -308,6 +405,15 @@ export class Parkour {
       this.target.copy(this.foot).addScaledVector(this.travel, Math.sin(t * 22) * .18)
       this.target.addScaledVector(this.wallNormal, .07 + .18 * Math.max(0, Math.cos(t * 22)))
       this.ik.solve(hip, knee, this.target, this.pole.set(this.side, .1, -1), ankle.position.length())
+      return
+    }
+    if (this.crouching) {
+      pelvis.position.y -= .45
+      torso.rotation.x -= .48
+      for (const leg of [leftLeg, rightLeg]) {
+        leg.hip.rotation.x = 1.32
+        leg.knee.rotation.x = -2.25
+      }
       return
     }
     if (this.state === 'slide' || this.state === 'roll') {
