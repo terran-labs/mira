@@ -28,8 +28,9 @@ export function fireReflection(normal: Signal, rough: Signal, rim: Signal): Sign
   const band = smoothstep(.035, .4, altitude).oneMinus()
   const polish = float(1).sub(rough).clamp().mul(cut.mul(.6).add(.7))
   const tint = mix(vec3(...GLASS.zenith), vec3(...GLASS.horizon), band)
-  const streak = smoothstep(.72, 1, cut).mul(polish).mul(2.1)
-  const sheen = band.mul(band).mul(polish.mul(1.9).add(.42)).add(.33).add(streak).add(rim.mul(.45))
+  const glint = ray.dot(axis).mul(.53).add(cut).add(rough.mul(1.65)).fract().sub(.5).abs()
+  const streak = smoothstep(.29, .48, glint).mul(polish.mul(3.8).add(1.7))
+  const sheen = band.mul(band).mul(.32).add(.59).add(streak).add(rim.mul(.25))
   return tint.mul(sky.mul(sheen))
 }
 
