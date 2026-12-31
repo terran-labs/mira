@@ -29,9 +29,12 @@ export function fireReflection(normal: Signal, rough: Signal, rim: Signal): Sign
   const band = smoothstep(.035, .4, altitude).oneMinus()
   const polish = float(1).sub(rough).clamp().mul(cut.mul(.6).add(.7))
   const tint = mix(vec3(...GLASS.zenith), vec3(...GLASS.horizon), band)
-  const glint = ray.dot(axis).mul(.53).add(cut).add(rough.mul(1.65)).fract().sub(.5).abs()
-  const streak = smoothstep(.29, .48, glint).mul(polish.mul(3.8).add(1.7))
-  const sheen = band.mul(band).mul(.32).add(.59).add(streak).add(rim.mul(.25))
+  // Two broad lobes for the luminous sky near the horizon and the high
+  // violet arc. Roughness softens the reflection without moving the sky.
+  const arc = altitude.add(ray.dot(axis).mul(.19))
+  const distance = arc.sub(.16).abs().min(arc.sub(.79).abs())
+  const streak = smoothstep(.015, .114, distance).oneMinus().mul(polish.mul(4.4).add(2.35))
+  const sheen = band.mul(.12).add(.69).add(streak).add(rim.mul(.24))
   return tint.mul(sky.mul(sheen))
 }
 

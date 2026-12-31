@@ -4154,7 +4154,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const edge = smoothstep(.02, .18, plane.sub(smooth).length())
       const rough = fine.mul(.18).add(mid.mul(.19)).add(.44).sub(edge.mul(.17)).clamp(.19, .78)
       material.roughnessNode = mix(float(material.roughnessNode as GroundNode), rough, glass)
-      const exposed = mix(natural, glass, .45).mul(mix(.46, 1, hollow)).mul(curRift.w.min(1))
+      const exposed = mix(natural, glass, .25).mul(mix(.65, 1, hollow)).mul(curRift.w.min(1))
       reflectedSky = fireReflection(plane, rough, edge).mul(exposed)
     }
     if (material.aoNode !== ownAo) material.aoNode = ownAo
