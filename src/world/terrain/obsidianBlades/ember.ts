@@ -51,7 +51,7 @@ export function glassSources({ lava, rivers, fissures, sea }: GlassSources) {
       if (j % 12 && j + 4 < p.length) continue
       const b = { x: p[j], y: p[j + 1], z: p[j + 2] }
       const end = j + 4 < p.length ? Math.abs(fissureAt(fissures, b.x, b.z).heat) : 0
-      add(a, b, .6, 21, heat, end)
+      add(a, b, .6, 21, heat * .68, end * .68)
       a = b
       heat = end
     }

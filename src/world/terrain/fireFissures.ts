@@ -94,6 +94,8 @@ export interface FissureLine {
 }
 
 export interface FireFissures {
+  /** Heat beneath opposing banks rather than an exposed mountainside. */
+  ridgeFloors?: boolean
   n: number
   /** Metres per texel. */
   cell: number
@@ -269,11 +271,24 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
         points.push(x, y, z, strength)
         if (points.length - from > end - best) { best = from; end = points.length }
       }
-      if ((end - best - 4) * step < 4 * 20) continue
+      const length = ((end - best) / 4 - 1) * step
+      if (length < 20) continue
       const p = new Float32Array(points.slice(best, end))
-      const fade = Math.min((p.length - 4) * step / 10, 11 + ((pick >>> 8) & 15))
+      const fade = Math.min(length * .4, 11 + ((pick >>> 8) & 15))
+      const next = rng(pick)
+      // A narrow, dark skin closes over stretches of the melt. Its
+      // thickness changes along the joint without moving the floor.
+      let startAt = 0, stopAt = 0, low = 0, high = .85
       for (let i = 0; i < p.length; i += 4) {
-        p[i + 3] *= smooth(0, fade, Math.min(i, p.length - 4 - i) * step / 4)
+        const along = i * step / 4
+        if (along >= stopAt) {
+          startAt = stopAt
+          stopAt += 5 + next() * 13
+          low = high
+          high = low > .78 ? .4 + next() * .27 : .8 + next() * .2
+        }
+        const opening = low + (high - low) * smooth(startAt, stopAt, along)
+        p[i + 3] *= opening * smooth(0, fade, Math.min(along, length - along))
         // Reserve the bilinear footprint as well as the centre. Crossing
         // two hot traces would otherwise draw a bright seam between them.
         const u = cellOf(p[i]), v = cellOf(p[i + 2])
@@ -281,7 +296,7 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
       }
       lines.push({ kind: 'crack', stream: false, mountain: -1, family, parent: -1, joins: -1, sheet: 0, points: p })
     }
-    return packFissures(size, lines, [], start, start)
+    return { ...packFissures(size, lines, [], start, start), ridgeFloors: true }
   }
 
   // --- Mountains ------------------------------------------------------------------------------

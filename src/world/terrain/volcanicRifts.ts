@@ -79,6 +79,9 @@ const COLD_DARK = 0.43
 const FISSURES_OFF = flashSwitches.fissures0
 
 const uLoaded = uniform(0), uInvSize = uniform(1 / 1024), uHalf = uniform(512), uCell = uniform(4)
+// On a ridge the dark wall between the hot floor and the glass can be
+// several metres high. Reuse the ground's spill over this longer slope.
+const spillProfile = uniform(new THREE.Vector3(2, .3, .06))
 let loaded: FireFissures | null = null
 let owner: unknown = null
 
@@ -93,6 +96,8 @@ export function setFireFissures(fissures: FireFissures | null | undefined, by: u
   loaded = f
   setBankFissureData(f ? f.field : null)
   uLoaded.value = f ? 1 : 0
+  if (f?.ridgeFloors) spillProfile.value.set(6, 5, .23)
+  else spillProfile.value.set(2, .3, .06)
   if (f) { uInvSize.value = 1 / f.size; uHalf.value = f.size / 2; uCell.value = f.cell }
 }
 
@@ -274,9 +279,9 @@ export function volcanicRifts(
         // inside the field's reach. None by day.
         // By the true distance over the ground, never the wall's own measure across: that one stays small all the
         // way up and down a wall and lit it as a band.
-        const out1 = reach.mul(climb.mul(climb).add(1).sqrt()).add(refuse).sub(halfWidth).max(0).div(halfWidth.mul(2).add(0.3)).oneMinus().max(0)
+        const out1 = reach.mul(climb.mul(climb).add(1).sqrt()).add(refuse).sub(halfWidth).max(0).div(halfWidth.mul(spillProfile.x).add(spillProfile.y)).oneMinus().max(0)
         const spill: Signal = out1.mul(out1).mul(smoothstep(0.25, 1, halfWidth)).mul(open.oneMinus())
-          .mul(day.oneMinus()).mul(0.06)
+          .mul(day.oneMinus()).mul(spillProfile.z)
         const breath = plated ? sin(time.mul(0.5).add(up.mul(0.05))).mul(0.07).add(0.93) : float(1)
         // By day the melt still reads as hot from 30 m, amber, at six tenths of the night's light.
         out.xyz.assign(fire.mul(open).mul(mix(float(1), plated ? float(0.6) : mix(float(LEAN.open.dayGlow), float(LEAN.dayGlow), shut), day)).mul(smoothstep(NARROW_DARK[0], NARROW_DARK[1], halfWidth)).add(tint(RIFT.molten).mul(spill)).mul(thin).mul(heat.mul(0.6).add(0.55)).mul(breath))

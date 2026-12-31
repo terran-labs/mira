@@ -16,10 +16,10 @@ import { shadeAt } from '../seamShift'
 
 // Interpolate the square root of reflected radiance. One multiply in
 // the fragment brings long, lit faces back to dark towards their tips.
-const molten = new Color(RIFT.molten)
+const molten = new Color(RIFT.molten).lerp(new Color(RIFT.core), .33)
 const tint = new Color()
 const ember = uniform(tint).setGroup(renderGroup).onRenderUpdate(() => {
-  const level = .17 + .68 * skyAccessLight.night
+  const level = .14 + .42 * skyAccessLight.night
   return tint.setRGB(Math.sqrt(molten.r * level), Math.sqrt(molten.g * level), Math.sqrt(molten.b * level))
 })
 
