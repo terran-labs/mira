@@ -29,7 +29,7 @@ import {
   centreline, chamberCentreS, deriveOpeningParams, floorAt, groundBefore, hasChamber, magmaBasinDrop, springBed, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld, clearOfCaves
 } from './cavernShape'
 import { findVolcanoChambers } from './volcanoChambers'
-import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
+import { approachRefusedAt, MAX_MOUTH_LOWER, reachableMouthFloor, searchPoints } from './mouthApproach'
 import { attachCavernBranches, attachCavernNetworkEnhancements, extendCavernDescent, flankCircuit, findHillsideBurrows, isPreSierraSavedAlpine } from './hillsideBurrows'
 import { drivableReach, publicYetiMeadow } from '../../creatures/glacialFauna/yetiVista'
 import { plantMarsRocks } from '../marsRockLayout'
@@ -533,6 +533,20 @@ function findThroughTunnel(
       const exSideR = s.heightAt(exX + dirZ * 10, exZ - dirX * 10)
       if (Math.abs(exSideL - gB) > 9.0 || Math.abs(exSideR - gB) > 9.0) continue
 
+      // On the fine search, reject a thin roof before sampling all three
+      // wheel tracks. The first cross section must cover even the lowest
+      // legal floor. Keep the coarse pass intact: it records failed lanes
+      // to choose the next grid. Both bends must fail to rule out a chord.
+      if (around || coneSites) {
+        cand.length = L
+        cand.bend = spec.bendMag
+        cand.y = gA - 0.35 - MAX_MOUTH_LOWER
+        cand.exitY = gB - 0.35 - MAX_MOUTH_LOWER
+        const offset = centreline(cand, 14)
+        const need = spec.tunnelHeight + 2.8 - 1e-6
+        if ((cover(s, cand, 14, offset - tunnelOff, w) < need || cover(s, cand, 14, offset + tunnelOff, w) < need)
+          && (cover(s, cand, 14, -offset - tunnelOff, w) < need || cover(s, cand, 14, -offset + tunnelOff, w) < need)) continue
+      }
       entryFloor ??= reachableMouthFloor(s, x, z, dirX, dirZ, gA - 0.35)
       if (entryFloor === null) break
       cand.y = entryFloor
