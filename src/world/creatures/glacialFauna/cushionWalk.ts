@@ -43,7 +43,13 @@ export class CushionWalk {
       this.mesh.visible = false
       this.lower = this.grip = 0
     }
-    if (!request || request.stage === 'unavailable') return
+    if (!request) return
+    if (request.stage === 'unavailable') {
+      if (this.walk && this.walk.leaving === Infinity) this.walk.leaving = time
+      this.mesh.visible = false
+      this.grip = 0
+      return
+    }
     this.seat.copy(request.seat)
     this.seat.x -= dx
     this.seat.z -= dz
@@ -54,7 +60,8 @@ export class CushionWalk {
         const g = one.greeting
         if (g ? g.lead || g.delivering || g.stage === 'return' || g.stage === 'sit' :
           !atFire(this.site, i, one.pose.x, one.pose.z) || one.pose.rest < .95) continue
-        const side = i === 8 ? 1 : -1
+        const a = this.site.approach
+        const side = (one.pose.x - this.seat.x) * a.z - (one.pose.z - this.seat.z) * a.x > 0 ? 1 : -1
         this.walk = one.greeting = g ?? new Greeting(one, side, time, this.site)
         this.walk.deliver(this.seat.x, this.seat.z, side, time)
         request.stage = 'carry'
@@ -71,6 +78,7 @@ export class CushionWalk {
     if (walk.one.greeting !== walk || time - this.started > 22 || time < this.started) {
       walk.leaving = time
       request.stage = 'unavailable'
+      this.grip = 0
       this.mesh.visible = false
       return
     }

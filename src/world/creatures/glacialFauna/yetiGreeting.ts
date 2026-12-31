@@ -76,6 +76,7 @@ export class Greeting {
   leaving = Infinity
   lead = false
   delivering = false
+  private readonly landingMark = { x: 0, z: 0 }
 
   deliver(x: number, z: number, side: number, t: number) {
     this.delivering = true
@@ -121,12 +122,9 @@ export class Greeting {
     const door = point(lane * 2.55, 4.18)
     if (!back && along(p) >= 3.9 || back && gap(p, door) < .42) this.gate = true
     const goal = !this.gate && along(home) < 3 ? door : back ? home : mark
-    const d = gap(p, goal)
     const face = back ? home.yaw : atan2(guest.z - p.z, guest.x - p.x)
-    const dir = atan2(goal.z - p.z, goal.x - p.x)
     const period = .54 * Math.sqrt(scale)
     const stride = min(.52 * scale, period * .97)
-    const reach = min(d, stride)
     const free = (q: Point) => {
       if (gap(q, h) < 2 + radius) return false
       const u = across(q), v = along(q)
@@ -138,6 +136,33 @@ export class Greeting {
       }
       return clearOfCars(q, radius, obstacles, size, h.y)
     }
+    if (this.delivering && !back) {
+      // The two greeters can leave different gaps in the aisle. Pick a
+      // reachable stance on the near arc of the seat at double support.
+      // Once in reach, finish turning in place instead of circling a coat.
+      const separation = gap(guest, p)
+      if (separation >= .92 && separation <= 1.2 && free(p)) {
+        goal.x = p.x
+        goal.z = p.z
+      } else if (!free(goal)) {
+        const q = this.landingMark
+        let best = Infinity
+        for (let k = -5; k <= 5; k++) {
+          const fwd = 1.07 * cos(k * .21), side = 1.07 * sin(k * .21)
+          q.x = guest.x + fwd * a.x + side * a.z
+          q.z = guest.z + fwd * a.z - side * a.x
+          const score = gap(q, p)
+          if (score < best && free(q)) {
+            best = score
+            goal.x = q.x
+            goal.z = q.z
+          }
+        }
+      }
+    }
+    const d = gap(p, goal)
+    const reach = min(d, stride)
+    const dir = atan2(goal.z - p.z, goal.x - p.x)
     let dx = 0, dz = 0, yaw = dir
     if (d > .001) {
       for (let k = 0; k <= 10; k++) {

@@ -25,8 +25,8 @@ export function highFive(b: YetiSkeleton, contact: NpcContact) {
   if (hug) {
     // Cheek beside the hood, forearms outside the ribs and pads around the cape.
     skull.rotation.x += .24 * hug
-    skull.rotation.y += .38 * hug
-    skull.rotation.z -= .28 * hug
+    skull.rotation.y += .52 * hug
+    skull.rotation.z -= .08 * hug
     b.jaw.rotation.z -= .11 * hug
   }
   if (!w) {

@@ -844,7 +844,6 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       context.speech = undefined
     }
     if (gathering && !frozen) {
-      delivery?.update(shown, offset[0].x, offset[0].z)
       const player = scene.userData.playerVehicleCache?.active
       const p = player?.kind === 'rey' && !player.zorbed && !player.isHoverboarding ? player.object.position : undefined
       const x = p ? p.x - offset[0].x : 0, z = p ? p.z - offset[0].z : 0
@@ -856,6 +855,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       b.pose = b.one.pose
       residents.advance(b.one, shown, now, people, vehicles, frozen)
     }
+    if (!frozen && offset[0].near) delivery?.update(shown, offset[0].x, offset[0].z)
     // Nobody talks over the harp. Asked once its player has been placed, or a paused redraw would shut a mouth that was open.
     if (harp?.hush(shown)) context.speech = undefined
     if (offset[0].near) singing?.sample(voiceTime, residents.yeti, gatheringWeight(context.hour, context.sunset) > 0 && !harp?.hush(shown))

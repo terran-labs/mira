@@ -111,7 +111,7 @@ it('makes closed, smoothly shaded wool without textures', () => {
   expect(new Set(edges.values())).toEqual(new Set([2]))
 })
 
-it('carries a cushion across the real hearth and leaves it on the requested patch of snow', () => {
+it.each([false, true])('delivers to the hearth with walkers already in the aisle = %s', crowded => {
   const { data, plans, sampler } = harpWorld(526290)
   const site = plans.gathering!, { hearth: h, approach: a } = site
   const family = new Residents(plans, sampler, data.size)
@@ -122,13 +122,20 @@ it('carries a cushion across the real hearth and leaves it on the requested patc
   seat.y = sampler.heightAt(seat.x, seat.z)
   const request: HearthDelivery = { seat, stage: 'requested' }
   const stages = new Set<string>()
+  const guest = { id: 17, vehicle: 'rey' as const, x: h.x + 10 * a.x, y: h.y + .92, z: h.z + 10 * a.z,
+    long: .36, beam: .36, radius: 1.25 }
+  const people = crowded ? [guest] : []
+  const invite = crowded ? 400 : 20
   let high = 0
-  for (let i = 0; i < 480; i++) {
+  for (let i = 0; i < invite + 460; i++) {
     const t = start + i / 20
-    if (i === 20) deliveries.set(scene, request)
+    if (i === invite) {
+      if (crowded) expect(family.yeti.some(one => one.greeting)).toBe(true)
+      deliveries.set(scene, request)
+    }
+    family.watch(people, t, .05)
+    for (const one of family.yeti) family.advance(one, t, t, people, people)
     walk.update(t, 0, 0)
-    family.watch([], t, .05)
-    for (const one of family.yeti) family.advance(one, t, t, [], [])
     stages.add(request.stage)
     if (walk.mesh.visible) high = Math.max(high, walk.mesh.position.y - seat.y)
     if (request.stage === 'clear') break
