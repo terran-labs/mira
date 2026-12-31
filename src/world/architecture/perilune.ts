@@ -24,6 +24,7 @@ export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undef
   const { settings, size, seed, spaceBases, monument, layout, architectures, arches } = sampler.data
   if (worldIdForLook(settings.look) !== 'moon' || !settings.spaceBases || size <= 2*reach) return
   const arrival = arrivalGroundOf(sampler)
+  const startY = sampler.heightAt(arrival.x, arrival.z)
   // A featured district's radius includes empty ground hundreds of metres
   // from its buildings. Reserve the actual buildings and the landing instead.
   const stayClear = [
@@ -63,7 +64,8 @@ export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undef
     for (let a = -24; a <= 24; a += 8) for (let b = -16; b <= 16; b += 8) {
       rough = Math.max(rough, Math.abs(ground(entrance.x+a, entrance.z+b) - toe))
     }
-    if (distance + 10*rough >= best) continue
+    const approach = distance + 10*rough + 9*Math.abs(toe - startY)
+    if (approach >= best) continue
     let high = -Infinity
     for (let a = -128; a <= 320; a += 32) for (let b = landingEnd; b <= 364; b += 32) {
       if (!underDeck(a, b)) continue
@@ -77,7 +79,7 @@ export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undef
         ridge = Math.max(ridge, ground(x+s*w, z-c*w) - toe - i*2)
       }
     }
-    const score = distance + 10*rough + 15*ridge + 3*Math.max(0, high-toe)
+    const score = approach + 15*ridge + 3*Math.max(0, high-toe)
     if (score < best) {
       best = score
       where = { x, y: Math.max(high + 18, toe + 34), z }

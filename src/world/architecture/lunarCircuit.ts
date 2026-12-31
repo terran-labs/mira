@@ -167,10 +167,14 @@ function driveUp(ground: Ground): Ribbon {
   // A short climb needs an earlier rise to clear nearby crater lips.
   // Limit the starting slope on bigger climbs and ease into a flat crest.
   const power = Math.min(5, Math.max(2, .18*length / -toe))
+  // For steeper sites reduce the entry grade, spreading the rise into
+  // the middle of the climb. Both profiles have zero slope on the apron.
+  const ease = Math.max(0, 2 - .18*length / -toe)
   return { id: 'access', pier: 16, rows: sample(128, t => {
     const { x, z, c, s } = entrancePath(t)
-    const y = toe * (1-t)**power
-    const pitch = Math.atan(-toe*power*(1-t)**(power-1)/length)
+    const y = toe * (1-t)**power * (1+ease*t)
+    const grade = -toe * (1-t)**(power-1) * (power*(1+ease*t) - ease*(1-t)) / length
+    const pitch = Math.atan(grade)
     const h = Math.sin(pitch)
     return { centre: [x, y, z], right: [s, 0, -c], up: [h*c, Math.cos(pitch), h*s], half }
   }) }
