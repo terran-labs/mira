@@ -38,17 +38,17 @@ export function seaSkin(mobile: boolean): ReturnType<typeof materials> {
   palette.fur.roughness = SEA_SKIN_ROUGHNESS
   const dermal = buildDermalDetail({
     mobile,
-    hideBump: .0013,
-    grainBump: .00048,
+    hideBump: 0.12,
+    grainBump: 0.048,
     hideFreq: 1.05,
     grainFreq: 1.05,
   })
   palette.fur.normalNode = dermal.normal
   const ao = dermal.leather.negate().max(0).mul(.04)
-  const mottle = dermal.warpA.mul(.032).add(dermal.warpB.mul(.024)).add(dermal.grain.mul(.014))
+  const mottle = dermal.mottle.mul(.042).add(dermal.leather.mul(.028)).add(dermal.grain.mul(.014))
   palette.fur.colorNode = materialColor.rgb.mul(float(1).sub(ao).add(mottle))
   palette.fur.roughnessNode = skipInNormalsPrePass(
-    float(SEA_SKIN_ROUGHNESS).add(dermal.leather.mul(.05)).add(dermal.warpA.mul(.035)).clamp(.60, .80),
+    float(SEA_SKIN_ROUGHNESS).add(dermal.leather.mul(.05)).add(dermal.mottle.mul(.035)).clamp(.60, .80),
     float(SEA_SKIN_ROUGHNESS),
   )
   return palette

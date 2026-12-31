@@ -30,20 +30,20 @@ export function iceSkin(mobile: boolean, markings = true): ReturnType<typeof mat
   palette.fur.roughness = ICE_SKIN_ROUGHNESS
   const dermal = buildDermalDetail({
     mobile,
-    hideBump: .00135,
-    grainBump: .00048,
+    hideBump: 0.13,
+    grainBump: 0.05,
     hideFreq: .92,
     grainFreq: .98,
   })
   palette.fur.normalNode = dermal.normal
-  const baseRough = float(ICE_SKIN_ROUGHNESS).add(dermal.leather.mul(.055)).add(dermal.warpA.mul(.035)).clamp(.60, .80)
+  const baseRough = float(ICE_SKIN_ROUGHNESS).add(dermal.leather.mul(.055)).add(dermal.mottle.mul(.035)).clamp(.60, .80)
   const wetRough = float(.48).add(dermal.leather.mul(.045)).clamp(.44, .58)
   palette.fur.roughnessNode = skipInNormalsPrePass(
     mix(baseRough, wetRough, belugaFilm()),
     float(ICE_SKIN_ROUGHNESS),
   )
   const ao = dermal.leather.negate().max(0).mul(.04)
-  const mottle = dermal.warpA.mul(.03).add(dermal.warpB.mul(.022)).add(dermal.grain.mul(.014))
+  const mottle = dermal.mottle.mul(.04).add(dermal.leather.mul(.026)).add(dermal.grain.mul(.014))
   const shade = float(1).sub(ao).add(mottle)
   if (markings) palette.fur.colorNode = iceColour().mul(vec4(shade, shade, shade, 1))
   else palette.fur.colorNode = materialColor.rgb.mul(shade)

@@ -219,9 +219,12 @@ export const nearZ = (frame: SeaFrame, z: number): number => z + Math.round((fra
 /** Squared distance from the camera. */
 export const fromEye2 = (frame: SeaFrame, x: number, y: number, z: number): number =>
   (x - frame.view.x) ** 2 + (y - frame.view.y) ** 2 + (z - frame.view.z) ** 2
-/** The detail level for a squared distance: 0 near, 1 middle, 2 far. */
-export const levelAt = (frame: SeaFrame, d2: number, near: number, mid: number): number =>
-  d2 > (mid * frame.view.reach) ** 2 ? 2 : d2 > (near * frame.view.reach) ** 2 ? 1 : 0
+/** The detail level for a squared distance: 0 near, 1 middle, 2 far. Hero fauna (near >= 25 m) never drop inside 25 m (#1738). */
+export const levelAt = (frame: SeaFrame, d2: number, near: number, mid: number): number => {
+  const nearFloor = near >= 25 ? Math.max(25, near * frame.view.reach) : near * frame.view.reach
+  const midFloor = Math.max(nearFloor + 6, mid * frame.view.reach)
+  return d2 > midFloor * midFloor ? 2 : d2 > nearFloor * nearFloor ? 1 : 0
+}
 
 let active: { name: string; plan(): unknown; triangles(): readonly number[] } | null = null
 /** The sea family mounted now, if any, for diagnostics and capture scripts. */

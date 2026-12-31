@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { flashSwitches } from '../../src/core/flashSwitches'
@@ -17,7 +19,8 @@ import { BowRide, Visit, waterPointClear } from '../../src/world/creatures/swim/
 import type { SwimSea } from '../../src/world/creatures/swim/plan'
 import { newSwimPose } from '../../src/world/creatures/swim/pose'
 
-const prevMeet = flashSwitches.meet
+const ROOT = resolve(__dirname, '../..')
+const prevMeet = flashSwitches.meet ?? null
 afterEach(() => {
   ;(flashSwitches as { meet: string | null }).meet = prevMeet
 })
@@ -57,11 +60,23 @@ describe('Marine mammals Creature Ship Gate overhaul (#1738)', () => {
       sea.dispose()
       ice.dispose()
     }
+
+    for (const rel of [
+      'src/world/creatures/dermalDetail.ts',
+      'src/world/creatures/seaFauna/skin.ts',
+      'src/world/creatures/iceFauna/skin.ts',
+    ]) {
+      const src = readFileSync(resolve(ROOT, rel), 'utf8')
+      expect(src).not.toMatch(/\.dFdx\s*\(/)
+      expect(src).not.toMatch(/\.dFdy\s*\(/)
+      expect(src).not.toMatch(/\.fwidth\s*\(/)
+      expect(src).not.toMatch(/sin\([^)]+\)\s*\.\s*mul\(\s*cos\(/)
+    }
   })
 
   it('keeps offshore swimming Monk Seals clear of submerged rocks and boulders via solidClear', () => {
     const beach: Beach = {
-      x: 0, z: 0, ux: 1, uz: 0, vx: 0, vz: 1, sea: 0, size: 2048, offshore: 18,
+      x: 0, z: 0, ux: 1, uz: 0, sea: 0, size: 2048, offshore: 18,
       clear: () => true,
     }
     const ground = (_x: number, z: number) => (z < -4 ? -4.5 : 0.4)

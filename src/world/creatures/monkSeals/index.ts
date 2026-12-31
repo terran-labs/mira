@@ -214,14 +214,15 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
     top.position.set(x,0,z)
     tracks.move(x,z)
     tracks.mesh.visible = Math.hypot(x-eye.x,z-eye.z)<40*range
-    const nearDist = Math.max(25, (mobile ? MONK_SEAL_NEAR_MOBILE : MONK_SEAL_NEAR_DESKTOP) * (faunaDetail.value ? 1 : 0.96))
+    const nearActual = Math.max(25, (mobile ? MONK_SEAL_NEAR_MOBILE : MONK_SEAL_NEAR_DESKTOP) * range * (faunaDetail.value ? 1 : 0.96))
     for (let i=0;i<seals.length;i++) {
       const {root,model} = seals[i], p = poses[i]
       const dx = p.x-b.x, dz = p.z-b.z
-      const d = Math.hypot(x+dx-eye.x,p.y-eye.y,z+dz-eye.z)/range
+      const rawDist = Math.hypot(x+dx-eye.x,p.y-eye.y,z+dz-eye.z)
+      const d = rawDist/range
       root.visible = d<(mobile?78:120)
       if (!root.visible) continue
-      root.userData.level = d<nearDist?0:d<MONK_SEAL_MID?1:2
+      root.userData.level = rawDist<nearActual?0:d<MONK_SEAL_MID?1:2
       root.position.set(dx,p.y,dz)
       root.rotation.set(p.roll,p.yaw,p.pitch,'YZX')
       model.pose(p.pose,frame.t)
