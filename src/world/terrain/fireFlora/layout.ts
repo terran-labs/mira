@@ -272,15 +272,17 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     const core = soilCore(cx, cz)
     if (core < 0.25 && random() > 0.35) continue
     const beforePocket = sites.length
-    // Pack 4 to 7 tall canopy anchors + palms tightly inside a compact 8.5..10.5 m pocket core.
-    const canopyTries = core >= 0.75 ? 11 : core >= 0.5 ? 8 : 5
+    // Pack 4 to 7 tall canopy anchors + palms tightly inside a compact 8.5..10.5 m pocket core,
+    // leaving sparse rocky-rim sentinels as occasional dramatic lone umbrella trees (#1700 Round 3).
+    const loneSentinel = core < 0.5 && random() < 0.25
+    const canopyTries = loneSentinel ? 1 : core >= 0.75 ? 11 : core >= 0.5 ? 8 : 5
     for (let j = 0; j < canopyTries; j++) {
       const th = random() * Math.PI * 2
-      const rad = Math.pow(random(), 1.15) * (core >= 0.75 ? 9.5 : 8.0)
+      const rad = loneSentinel ? 0 : Math.pow(random(), 1.15) * (core >= 0.75 ? 9.5 : 8.0)
       const px = cx + Math.cos(th) * rad
       const pz = cz + Math.sin(th) * rad
       const roll = random()
-      plant(px, pz, roll < 0.44 ? 'araucaria' : roll < 0.78 ? 'fern' : roll < 0.90 ? 'cycad' : 'rosette')
+      plant(px, pz, loneSentinel ? 'araucaria' : roll < 0.44 ? 'araucaria' : roll < 0.78 ? 'fern' : roll < 0.90 ? 'cycad' : 'rosette')
     }
     if (sites.length > beforePocket) groveCenters.push({ x: cx, z: cz })
   }
@@ -309,6 +311,7 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     if (i % 32 === 0) yield
     const p = sites[i]
     if (p.kind !== 'araucaria' && p.kind !== 'fern') continue
+    if (p.kind === 'araucaria' && soilCore(p.x, p.z) < 0.5 && random() < 0.35) continue
     const wantCycads = 3 + (random() < 0.65 ? 1 : 0)
     const baseYaw = p.yaw + random() * Math.PI * 2
     for (let k = 0; k < wantCycads; k++) {

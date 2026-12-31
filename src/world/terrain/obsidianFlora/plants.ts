@@ -510,7 +510,7 @@ function moss(s: Shape, tier: Tier, random: () => number, onFire: boolean) {
 }
 
 /** Calibrated night-glow weight for Fire clustered pale-green seed heads across LOD tiers 0..2. */
-const SEED_LIGHT = [1, 1.07, 1.38]
+const SEED_LIGHT = [1, 1.06, 1.16]
 
 /**
  * Clustered smaller pale-green ribbed/stippled seed heads (7 orbs per cluster, readable from 5 m)
