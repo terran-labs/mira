@@ -140,10 +140,11 @@ it('protects the submitted pose, including the moving crowd and parented riders'
   const cast=drain(clubCast(true,false,[],sea,skin,755146,floor.constrain))
   const frame=new Matrix4().makeRotationY(.71).setPosition(site.x,site.y,site.z)
   const pose=new Matrix4(), shield=geckoResident(0,0,0)
-  const start=new Vector3(), expected=new Vector3()
+  const start=seats.map(()=>new Vector3()), expected=new Vector3()
   const last=seats.map(()=>new Vector3())
   const sample=new Vector3()
-  let moved=false, rider=false
+  const moved=new Set<number>()
+  let rider=false
   for (let tick=0;tick<384;tick++) {
     cast.update(tick*.25,[],frame,{x:12,z:16})
     for(let i=0;i<cast.bodies.count;i++){
@@ -160,9 +161,11 @@ it('protects the submitted pose, including the moving crowd and parented riders'
         last[i].copy(expected)
       }
       if (p.distanceTo(expected.applyMatrix4(frame))>1e-5) throw Error('Stale field')
+      if (seats[i].kind==='roam') {
+        if (!tick) start[i].copy(p)
+        if (p.distanceTo(start[i])>1) moved.add(i)
+      }
       if (!i) {
-        if (!tick) start.copy(p)
-        if (p.distanceTo(start)>1) moved=true
         const out=createShieldBounce()
         expect(stepCreatureShield(createCreatureShieldState(),{x:p.x,y:p.y,z:p.z,radius:shield.bounds.radius,naturalEscape:false},
           [{id:1,x:p.x+1,y:p.y,z:p.z,radius:1,vx:-3,vz:0}],tick+1,1,out)).toBe(true)
@@ -170,7 +173,8 @@ it('protects the submitted pose, including the moving crowd and parented riders'
       }
     }
   }
-  expect(moved && rider).toBe(true)
+  expect(rider).toBe(true)
+  expect(moved.size).toBe(seats.slice(0,cast.bodies.count).filter(s=>s.kind==='roam').length)
   skin.material.dispose()
   for (const m of [cast.bodies,...cast.wardrobe.meshes]) { m.dispose(); m.geometry.dispose() }
 })

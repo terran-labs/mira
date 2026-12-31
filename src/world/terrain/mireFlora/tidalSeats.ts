@@ -25,20 +25,19 @@ export interface RoamGroup {
   readonly waypoints: readonly RoamWaypoint[]
 }
 
-/** Four organic roaming explorer friend groups strolling between alcoves, totems,
- * gecko signs, the waterfall grotto, and the coastal beach terrace (#1690 Wave 3).
- * Every waypoint stays safely outside the wide driving corridor. */
+/** Four roaming groups follow connected shelves. Keep destinations on the same
+ * side of the waterfall pool, totems and boulders as their approach. */
 export const ROAM_GROUPS: readonly RoamGroup[] = [
   {
     id: 'beach-totem-explorers',
     periodBeats: 96,
     members: 4,
     waypoints: [
-      { x: 12.1, z: 22.4, lookX: 10.9, lookZ: 24.2 }, // Inspecting outer beach glyph sign
-      { x: 12.0, z: 16.4, lookX: 10.7, lookZ: 15.8 }, // Checking mouth dry sign
-      { x: 13.4, z: 5.4, lookX: 12.6, lookZ: 4.8 },   // Entering Totem Shrine
-      { x: 14.0, z: 0.6, lookX: 15.6, lookZ: 1.0 },   // Admiring hero heart totem
-      { x: 13.6, z: -2.0, lookX: 14.4, lookZ: -2.4 }, // Chatting by north totem
+      { x: 11.9, z: 1.9, lookX: 10.9, lookZ: 24.2 }, // Beach overlook
+      { x: 9.4, z: -4.4, lookX: 10.7, lookZ: 15.8 }, // Dry path around the shrine
+      { x: 8.5, z: -6.1, lookX: 12.6, lookZ: 4.8 }, // Crystal bridge
+      { x: 9.7, z: -3.3, lookX: 15.6, lookZ: 1.0 }, // Heart totem
+      { x: 11.4, z: -0.6, lookX: 14.4, lookZ: -2.4 }, // North totem
     ],
   },
   {
@@ -46,10 +45,10 @@ export const ROAM_GROUPS: readonly RoamGroup[] = [
     periodBeats: 96,
     members: 4,
     waypoints: [
-      { x: -8.6, z: -11.4, lookX: -10.6, lookZ: -8.0 }, // Upper basalt ledge
-      { x: -13.2, z: -9.8, lookX: -10.6, lookZ: -8.0 }, // Beside the plunge mist
-      { x: -13.0, z: -5.8, lookX: -12.6, lookZ: -6.2 }, // Reading waterfall glyph sign
-      { x: -11.2, z: -11.2, lookX: -10.6, lookZ: -8.0 }, // Waterfall alcove back ledge
+      { x: -6, z: -9, lookX: -10.6, lookZ: -8.0 }, // Upper basalt ledge
+      { x: -4.4, z: -13.5, lookX: -10.6, lookZ: -8.0 }, // Beside the plunge mist
+      { x: -2.7, z: -12, lookX: -12.6, lookZ: -6.2 }, // Reading waterfall glyph sign
+      { x: -4.8, z: -9, lookX: -10.6, lookZ: -8.0 }, // Waterfall alcove back ledge
     ],
   },
   {
@@ -57,10 +56,10 @@ export const ROAM_GROUPS: readonly RoamGroup[] = [
     periodBeats: 96,
     members: 3,
     waypoints: [
-      { x: 11.2, z: -9.4, lookX: 8.6, lookZ: -8.6 },    // Lounge entry sign
-      { x: 12.2, z: -10.8, lookX: 11.2, lookZ: -11.8 }, // Crystal totem spire
-      { x: 9.2, z: -12.8, lookX: 9.6, lookZ: -10.4 },   // Deep violet moss ledge
-      { x: 7.4, z: -12.2, lookX: 0, lookZ: -5.0 },      // Peeking at the DJ stage
+      { x: 10, z: -7.4, lookX: 8.6, lookZ: -8.6 },    // Lounge entry sign
+      { x: 6.7, z: -8, lookX: 11.2, lookZ: -11.8 }, // Crystal totem spire
+      { x: 5, z: -9.6, lookX: 9.6, lookZ: -10.4 },   // Deep violet moss ledge
+      { x: 7, z: -9.8, lookX: 0, lookZ: -5.0 },      // Peeking at the DJ stage
     ],
   },
   {
@@ -68,10 +67,10 @@ export const ROAM_GROUPS: readonly RoamGroup[] = [
     periodBeats: 96,
     members: 3,
     waypoints: [
-      { x: -11.4, z: 5.8, lookX: -10.8, lookZ: 6.2 },  // Cove glyph sign
-      { x: -12.4, z: 8.4, lookX: -8.0, lookZ: 10.0 },  // Watching incoming ocean surf
-      { x: -10.2, z: 9.6, lookX: -2.0, lookZ: 12.0 },  // Tidewater boulders
-      { x: -11.6, z: 3.4, lookX: -7.0, lookZ: 1.0 },   // Returning along the stream
+      { x: -13.3, z: -0.1, lookX: -10.8, lookZ: 6.2 },  // Cove glyph sign
+      { x: -10.1, z: -0.5, lookX: -8.0, lookZ: 10.0 },  // Watching incoming ocean surf
+      { x: -9.5, z: -2.8, lookX: -2.0, lookZ: 12.0 },  // Tidewater boulders
+      { x: -11.2, z: -1.4, lookX: -7.0, lookZ: 1.0 },   // Returning along the stream
     ],
   },
 ] as const
