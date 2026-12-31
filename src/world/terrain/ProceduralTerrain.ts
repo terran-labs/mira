@@ -5,7 +5,7 @@
 import { DRY_POCKETS, dryPockets, onDryPockets, pocketSurface, type DryPocket } from '../water/dryPocket'
 import { zoneTop } from './elevationZones'
 import { zoneSnowAspect, zoneSnowHold, zoneSnowLine, zoneSnowOn, zoneSnowSoftness, zoneWindScour } from './elevationZonesShader'
-import { cachedCavity, sampleCavity, shadeSteps } from './cavity'
+import { bakedCavityAt, cachedCavity, sampleCavity, shadeSteps } from './cavity'
 import { shaderF16Enabled } from '../../core/shaderF16'
 import { type TerrainSnowQuery, evalTerrainSnowCover, glacialHeldCover } from './snowCover'
 import { publishLandHulls, type PartingVehicle } from './landParting'
@@ -1974,6 +1974,11 @@ export class ProceduralTerrain implements Terrain {
 
   isFreshwaterSea(): boolean {
     return hasGlacialBasin(this.data)
+  }
+
+  /** Signed hollow under a wheel, using the same bake as Fire's surface. */
+  fireCavityAt(x: number, z: number): number {
+    return (this.clip?.field.cavity.value ?? 0) > 0.5 ? bakedCavityAt(this.data, x, z) : 0
   }
 
   /**
