@@ -132,8 +132,8 @@ export function raiseFireTerraces(data: TerrainData, plans: { pts: Point[]; trib
   const sx = (seat % side) * stride, sz = Math.floor(seat / side) * stride
   const clearance = terraceClearance(data)
   // A folded lip crossing the shoulder obliquely can throw one wheel
-  // before the other leaves the lane. Ease the dry bank over one axle
-  // span on each side of the sample. Keep the flat road and coast fixed.
+  // before the other leaves the lane. Ease only breaks steeper than
+  // the approach grade, leaving ordinary slopes and the coast fixed.
   const bank = heights.slice()
   const weights = { ridge: 1, canyon: 0, plains: 0 }
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
@@ -142,8 +142,13 @@ export function raiseFireTerraces(data: TerrainData, plans: { pts: Point[]; trib
     if (clearance[k] < 32 && i > 0 && j > 0 && i < n - 1 && j < n - 1) {
       const weight = smoothstep(10, 17, clearance[k]) * smoothstep(32, 22, clearance[k])
       const low = Math.min(bank[k - 1], bank[k + 1], bank[k - n], bank[k + n], bank[k])
-      const mean = .25 * (bank[k - 1] + bank[k + 1] + bank[k - n] + bank[k + n])
-      heights[k] += (mean - heights[k]) * weight * smoothstep(3, 8, low)
+      const high = Math.max(bank[k - 1], bank[k + 1], bank[k - n], bank[k + n], bank[k])
+      const grade = Math.max(high - bank[k], bank[k] - low) / cell
+      if (grade > .25) {
+        const mean = (bank[k - 1] + bank[k + 1] + bank[k - n] + bank[k + n]
+          + bank[k - n - 1] + bank[k - n + 1] + bank[k + n - 1] + bank[k + n + 1]) / 8
+        heights[k] += (mean - heights[k]) * weight * smoothstep(3, 8, low) * smoothstep(.25, .5, grade)
+      }
     }
     const { canyon, plains } = fireRegionAt(data, i * cell - size / 2, j * cell - size / 2, weights)
     const flatten = plains * Math.min(deltas[k * 2 + 1], Math.max(0, heights[k] - 4))
