@@ -1,15 +1,8 @@
 import { Vector3 } from 'three/webgpu'
 import { rng, subSeed } from '../noise'
 
-/** The placement contract. Angles start at +Z and turn towards +X. */
-export interface Blade {
-  dx: number; dz: number; height: number; width: number; depth: number
-  turn: number; tilt: number; seed: number
-}
-export interface BladeCluster {
-  x: number; z: number; ground: number; radius: number; lean: number
-  blades: readonly Blade[]
-}
+import type { Blade, BladeCluster } from './layout'
+export type { Blade, BladeCluster } from './layout'
 export type Ground = (x: number, z: number) => number
 
 interface Face {

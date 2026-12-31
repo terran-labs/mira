@@ -4,10 +4,8 @@ import { rng } from '../noise'
 import type { Ground } from './shape'
 import { bladeSurface } from './surface'
 
-export interface Shelf {
-  x: number; z: number; ground: number; heading: number
-  length: number; width: number; rise: number; thick: number; seed: number
-}
+import type { Shelf } from './layout'
+export type { Shelf } from './layout'
 
 /** Drive toward the lip at (x,z), along +Z turned towards +X. The ground
  * makes the climb. These plates cap only the last metres by the crack. */
@@ -31,16 +29,15 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
     const line: number[] = []
     for (let i = 0; i <= count; i++) {
       const t = i / count
-      const d = (t - 1) * s.length - clip * t ** 2
+      const d = (t - 1) * s.length - clip * t
       const p = at(u, d)
       // Continue from the measured tangent to the nominal lip even if
       // the last cell of the heightfield already slopes into the crack.
       const a = 1 + d / s.length
       const curve = start + tangent * s.length * a * (1 - a) + (top - start) * a * a
-      const skin = Math.min(1, a * 3.5)
-      const ground = heightAt(p.x, p.z)
-      const target = Math.max(curve, Math.min(ground, top))
-      p.y = target + (0.13 * skin - 0.08 * (1 - skin)) * (1 - a)
+      // The back starts 8 cm inside the grade. Bring the plate out
+      // gradually without a change of slope where the glass appears.
+      p.y = curve + (0.32 * a - 0.08) * (1 - a)
       const k = clip ? points.length : i * stride + (u < 0 ? 0 : 1)
       points[k] = p
       line.push(k)
@@ -57,7 +54,13 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
   const cut = r() < 0.5 ? -1 : 1
   const shoulder = (inner: number[], side: number) => {
     const clip = side === cut ? 2.1 + r() * 1.27 : 0.3 + r() * 0.62
-    const outer = path(side * half, 4, clip)
+    const split = side === cut
+    const wing = (fraction: number, setback: number) => path(side * (lane + fraction * (half - lane)), 4, setback)
+    // A fracture reaches back to bare ground between the centre plate
+    // and its lower neighbour. Both ends stay outside the wheel path.
+    const strips = split ? [wing(0.26, 1.22), wing(0.33, 6.8), wing(0.64, 7.1), wing(0.72, 1.75)] : []
+    strips.push(wing(1, clip))
+    const outer = strips[0]
     const tri = (a: number, b: number, c: number) => {
       if (side === -1) indices.push(a, b, c)
       else indices.push(a, c, b)
@@ -69,7 +72,15 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
       tri(outer[i], outer[i + 1], inner[j])
       while (j < end) tri(outer[i + 1], inner[j + 1], inner[j++])
     }
-    return outer
+    for (let j = 1; j < strips.length; j++) {
+      const a = strips[j - 1], b = strips[j]
+      for (let i = 0; i < 4; i++) {
+        tri(b[i], b[i + 1], a[i])
+        tri(a[i], b[i + 1], a[i + 1])
+      }
+    }
+    const edge = strips.pop()!
+    return [...strips.map(line => line[0]), ...edge, ...strips.reverse().map(line => line[4])]
   }
   const a = shoulder(left, -1), b = shoulder(right, 1)
   const ring = [...a, left[rows], right[rows], ...b.reverse(), right[0], left[0]]
@@ -105,7 +116,8 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
         // Keep the translation down the middle small on narrow crossings.
         const broken = x * cut > lane + 0.1 ? 1 : 0
         const shift = t * (end + yaw * x / half + broken * i * 0.92)
-        const u = x + Math.sign(x) * reach + yaw * d
+        const inBreak = Math.abs(x) < half - 0.1
+        const u = inBreak ? x : x + Math.sign(x) * reach + yaw * d
         const q = at(u, d + shift - (1 - t) * (depth * 0.14 + i * 0.28))
         q.y = p.y - depth - dip * x / half
         if (last && !ledge) q.y = Math.min(q.y, s.ground - 0.4, heightAt(q.x, q.z) - 0.5)
@@ -153,21 +165,47 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
 }
 
 export function shelfColliderDesc(s: Shelf, heightAt: Ground) {
-  const { points, indices } = shelfProfile(s, heightAt)
+  return capCollider(shelfProfile(s, heightAt))
+}
+
+export type Cap = ReturnType<typeof shelfProfile>
+
+export function capCollider({ points, indices }: Cap) {
   const positions = new Float32Array(points.length * 3)
   for (let i = 0; i < points.length; i++) points[i].toArray(positions, 3 * i)
   return RAPIER.ColliderDesc.trimesh(positions, Uint32Array.from(indices), RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
     // Give a fast skid plate contact before it grazes a triangle and
     // loses part of a CCD step. The margin stays below the buried toe.
-    .setContactSkin(0.02).setCollisionGroups(RAMP_DECK_GROUPS).setFriction(0.8)
+    .setContactSkin(0.025).setCollisionGroups(RAMP_DECK_GROUPS).setFriction(0.8)
 }
 
 export function buildObsidianShelves(shelves: readonly Shelf[], heightAt: Ground) {
   if (!shelves.length) return null
+  const mesh = new Mesh(capGeometry(shelves, heightAt), bladeSurface())
+  mesh.name = 'Obsidian shelves'
+  mesh.receiveShadow = true
+  return mesh
+}
+
+/** From a distance retain the exact broken lip and shoulder, joining
+ * the front directly to the buried rim without the small steps or chips. */
+export function distantCap(cap: Cap): Cap {
+  const { ring, walls, rubble } = cap
+  const indices = cap.indices.slice(0, walls)
+  const bottom = rubble - 6 * ring.length
+  for (let i = 0; i < ring.length; i++) {
+    const j = (i + 1) % ring.length
+    const a = cap.indices[bottom + i * 6 + 1], b = cap.indices[bottom + j * 6 + 1]
+    indices.push(ring[i], a, ring[j], ring[j], a, b)
+  }
+  return { ...cap, indices, rubble: indices.length }
+}
+
+export function capGeometry(shelves: readonly Shelf[], heightAt: Ground, cap?: Cap) {
   const position: number[] = [], normal: number[] = [], fracture: number[] = [], index: number[] = []
   const across = new Vector3(), along = new Vector3(), n = new Vector3()
   for (const s of shelves) {
-    const { points, indices, rows, stride, deck, walls, rubble, ring } = shelfProfile(s, heightAt)
+    const { points, indices, rows, stride, deck, walls, rubble, ring } = cap ?? shelfProfile(s, heightAt)
     const phase = rng(s.seed)() * 51
     const base = position.length / 3
     const sin = Math.sin(s.heading), cos = Math.cos(s.heading)
@@ -217,8 +255,5 @@ export function buildObsidianShelves(shelves: readonly Shelf[], heightAt: Ground
   geometry.setAttribute('normal', new Float32BufferAttribute(normal, 3))
   geometry.setAttribute('fracture', new Float32BufferAttribute(fracture, 4))
   geometry.setIndex(index)
-  const mesh = new Mesh(geometry, bladeSurface())
-  mesh.name = 'Obsidian shelves'
-  mesh.receiveShadow = true
-  return mesh
+  return geometry
 }

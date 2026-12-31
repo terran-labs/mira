@@ -154,6 +154,8 @@ import { MoonMarker } from './MoonMarker'
 import { alienBaseSteps, type MoonAlienBase } from '../moonAlienBase'
 import type { RockShell } from './graniteBoulders/rockShell'
 import { type PreparedSites, TerrainOutcroppings } from './TerrainOutcroppings'
+import { ObsidianField } from './obsidianBlades/field'
+import { obsidianObstacles } from './obsidianBlades/obstacles'
 import { DEFAULT_OUTCROP_RECIPES } from './outcropRecipes'
 import { MARS_OUTCROP_RECIPE, refreshMarsGround } from './marsButtes'
 import { GlacialFlora } from './glacialFlora/GlacialFlora'
@@ -586,7 +588,7 @@ export class ProceduralTerrain implements Terrain {
     yield
     const trees = plannedTrees(data), habitat = this.lakeFloor?.habitat(), flora = yield* this.faunaFlora()
     yield
-    const rocks = [this.marsRocks, this.outcroppings, this.lakeFloor].flatMap(s => s ? [...s.obstacles()].flatMap(o => [o.x, o.radius, o.z]) : [])
+    const rocks = [this.marsRocks, this.outcroppings, this.obsidian, this.lakeFloor].flatMap(s => s ? [...s.obstacles()].flatMap(o => [o.x, o.radius, o.z]) : [])
     const plants = flora.grove?.plants ? flora.grove.plants.flatMap(p => [p.x, p.y, p.z, p.scale])
       : (flora.plants ?? []).flatMap(p => [p.x, p.reach, p.z, p.trunkRadius])
     const forest = forestOccupancy(data), solid = new SceneryOccupancy(data.size)
@@ -614,6 +616,12 @@ export class ProceduralTerrain implements Terrain {
       for (const rock of this.marsRocks.originalObstacles()) add(rock.x, rock.z, rock.radius)
       for (const rock of original?.obstacles ?? []) add(rock.x, rock.z, rock.radius)
       for (const { anchor } of (yield* originalLakeFloor(this.sampler)).lodges) add(anchor.lodgeCenter.x, anchor.lodgeCenter.z, anchor.lodgeRadius + .6)
+    }
+    if (world.bladeClusters?.length || world.fireShelves?.length) {
+      originalSolids ??= new SceneryOccupancy(world.size)
+      for (const rock of obsidianObstacles(world.bladeClusters ?? [], world.fireShelves ?? [])) {
+        originalSolids.register({ ...rock, clearance: 0, category: 'rock' })
+      }
     }
     if (archWay) {
       originalSolids ??= new SceneryOccupancy(world.size)
@@ -809,6 +817,20 @@ export class ProceduralTerrain implements Terrain {
   }
   /** Monumental 3D instanced biome terrain outcroppings (#762). */
   outcroppings!: TerrainOutcroppings
+  obsidian?: ObsidianField
+
+  private *rebuildObsidian() {
+    const { bladeClusters, fireShelves, size } = this.data
+    if (!bladeClusters?.length && !fireShelves?.length) {
+      if (this.obsidian) this.game.remove(this.obsidian)
+      this.obsidian = undefined
+      return
+    }
+    const { game, sampler } = this
+    const field = this.obsidian ??= game.add(new ObsidianField(game.scene, game.world, game.camera), 'Obsidian')
+    yield* field.rebuildSteps(bladeClusters ?? [], fireShelves ?? [], (x, z) => sampler.heightAt(x, z), size)
+  }
+
   /** Freshwater lake-floor fallen logs, woven beaver lodges/dams, and spring bubbles (#762). */
   lakeFloor!: LakeFloorScenery
   /** Live procedural Glacial Frost-Crowned Bristlecones and Crystalline Ice-Lotuses (#802). */
@@ -1341,6 +1363,7 @@ export class ProceduralTerrain implements Terrain {
     this.outcroppings = new TerrainOutcroppings(game.scene, game.world, this.sampler, game.camera, DEFAULT_OUTCROP_RECIPES, true, true)
     yield* this.outcroppings.rebuildSteps()
     game.add(this.outcroppings, 'Terrain outcroppings')
+    yield* this.rebuildObsidian()
     this.refreshMarsGround()
     yield
     this.lakeFloor = new LakeFloorScenery(game.scene, game.world, this.sampler, game.camera, true)
@@ -1760,6 +1783,7 @@ export class ProceduralTerrain implements Terrain {
     this.moonMarker.syncColliders(px, pz)
     this.alienBase?.syncColliders({ x: px, y: py, z: pz })
     this.outcroppings.syncColliders(px, pz, otherBodies)
+    this.obsidian?.syncColliders(px, pz, otherBodies)
     this.lakeFloor.syncColliders(px, pz)
   }
 
@@ -2944,6 +2968,10 @@ export class ProceduralTerrain implements Terrain {
       if (crossing) this.solidObstacleGridVer = -1
       if (pause) yield
     }
+    // The checks need the new surface even when a saved spot is far from the landing.
+    if (watched) yield* this.rebuildObsidian()
+    else if (covered()) yield* this.underCover(this.rebuildObsidian(), this.obsidian)
+    else drain(this.rebuildObsidian())
     for (const [body, check] of rockChecks) if (body.isValid()) check()
     this.refreshMarsGround()
     if (covered()) yield* this.underCover(this.lakeFloor.rebuildSteps(undefined, changed), this.lakeFloor)
@@ -4286,7 +4314,8 @@ export class ProceduralTerrain implements Terrain {
       && slabs === this.staticObstacleSlabs
       && outcroppingsOn === this.staticObstacleOutcroppings
     ) return this.staticObstacleCache
-    const obs: TerrainStaticObstacle[] = [...marker]
+    // List the new ground before the render systems finish changing worlds.
+    const obs: TerrainStaticObstacle[] = [...marker, ...obsidianObstacles(this.data.bladeClusters ?? [], this.data.fireShelves ?? [])]
     if (this.alienBase) obs.push(...this.alienBase.obstacles)
     if (camp) obs.push(...camp)
     const m = this.data.monument
@@ -4365,7 +4394,8 @@ export class ProceduralTerrain implements Terrain {
   }
 
   rocksNear(x: number, z: number, reach: number): readonly RockShell[] {
-    return this.outcroppings?.rocksNear(x, z, reach) ?? []
+    const rocks = this.outcroppings?.rocksNear(x, z, reach) ?? []
+    return this.obsidian ? [...rocks, ...this.obsidian.rocksNear(x, z, reach)] : rocks
   }
 
   forEachSolidObstacleNear(
@@ -4398,6 +4428,7 @@ export class ProceduralTerrain implements Terrain {
         rocksOn ? this.marsRocks.obstacles() : undefined,
         this.alienBase ? [...marker, ...this.alienBase.obstacles] : marker,
         outcroppingsOn ? this.outcroppings.obstacles() : undefined,
+        obsidianObstacles(this.data.bladeClusters ?? [], this.data.fireShelves ?? []),
         camp,
         chimeOn ? chimeObstacles(this.data, 'steer') : undefined,
         slabs,
@@ -4475,6 +4506,7 @@ export class ProceduralTerrain implements Terrain {
     this.moonMarker.setDrawDistance(objFar)
     if (this.alienBase) this.alienBase.drawDistance = objFar
     this.outcroppings.setDrawDistance(wideDraw)
+    this.obsidian?.setDrawDistance(wideDraw)
     this.lakeFloor.setDrawDistance(wideDraw)
     this.glacialFlora.setDrawDistance(objFar)
     // The ground shader sheds its close-up grain and glitter first, then its colour extras.
@@ -4784,6 +4816,7 @@ export class ProceduralTerrain implements Terrain {
     remove(this.alienBase)
     remove(this.lakeFloor)
     remove(this.outcroppings)
+    remove(this.obsidian)
     remove(this.glacialFlora)
     remove(this.marsPebbles)
     remove(this.cover)
