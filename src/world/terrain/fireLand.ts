@@ -170,5 +170,7 @@ export function fireLand(l: TerrainLayout, s: TerrainSettings, x: number, z: num
   // Expose the vertical ends of the flows at the shore. Leave a low
   // beach at intervals just as on the inland banks.
   const edge = smoothstep(1.01, .968 - .07 * smoothstep(.42, .2, Math.abs(roll)), coast)
-  return Math.min(0, bottom) * (1 - edge) + (h + .44 * chip) * edge
+  const strand = Math.max(0, 1.01 - coast)
+  return Math.min(0, bottom) * (1 - edge) + Math.min((h + .44 * chip) * edge,
+    strand * 28 + Math.max(0, strand - .13) * 246)
 }

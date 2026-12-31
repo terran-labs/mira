@@ -97,7 +97,9 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
     const index = (k + (data.seed >>> 0)) % p.legs.length
     const leg = p.legs[index]
     if (leg.length < 44) continue
-    cap(leg.x, leg.z, leg.dx, leg.dz, leg.gap, Math.min(54, leg.length * .42), false)
+    // Keep two cells of floor between the toes of opposing walls.
+    // A narrower slot can close at both ends in the blend to the flank.
+    cap(leg.x, leg.z, leg.dx, leg.dz, Math.max(8, leg.gap), Math.min(54, leg.length * .42), false)
   }
   return result
 }
