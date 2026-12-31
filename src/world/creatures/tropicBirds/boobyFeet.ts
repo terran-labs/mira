@@ -15,17 +15,28 @@ const pulse = (t: number, a: number, b: number, c: number, d: number) =>
 export const answerDelay = 10.4
 export const displayLength = 9
 
-export function display(t: number) {
+export interface DisplayState {
+  balance: number
+  left: number
+  right: number
+  parade: number
+  point: number
+  wings: number
+}
+
+export function display(t: number, out?: DisplayState): DisplayState {
   // The breast must arrive over the other foot before a toe leaves the ground.
   const shift = (s: number) => pulse(s,0,.64,2.35,2.73)
   const lift = (s: number) => pulse(s,.68,1.37,1.69,2.31)
   const point = pulse(t,5.47,6.73,7.78,displayLength)
-  return {
-    balance: shift(t) - shift(t-2.74),
-    left: lift(t), right: lift(t-2.74),
-    parade: pulse(t,.02,.91,5.12,6.36), point,
-    wings: pulse(t,5.18,6.44,7.95,displayLength),
-  }
+  const dst = out ?? { balance: 0, left: 0, right: 0, parade: 0, point: 0, wings: 0 }
+  dst.balance = shift(t) - shift(t-2.74)
+  dst.left = lift(t)
+  dst.right = lift(t-2.74)
+  dst.parade = pulse(t,.02,.91,5.12,6.36)
+  dst.point = point
+  dst.wings = pulse(t,5.18,6.44,7.95,displayLength)
+  return dst
 }
 
 // The foot travels back at strideLength * walk body lengths per cycle during
