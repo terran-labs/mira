@@ -691,16 +691,17 @@ export function centreline(c: CavernPlacement, s: number): number {
   return descent ? original + descent.bend * smoothstep(descent.startS, descent.levelS, s) : original
 }
 
-/** Shared floor profile for the heightfield, rock mesh and collider. */
-export function floorAt(c: CavernPlacement, s: number): number {
+function roundedRise(distance: number): number {
   // Round both grade changes over 16 m. On a 4 m grid even a diagonal
   // triangle then interpolates the floor to within a centimetre.
   const halfBlend = 8
-  const roundedRise = (distance: number) => {
-    if (distance <= -halfBlend) return 0
-    if (distance >= halfBlend) return distance
-    return (distance + halfBlend) ** 2 / (4 * halfBlend)
-  }
+  if (distance <= -halfBlend) return 0
+  if (distance >= halfBlend) return distance
+  return (distance + halfBlend) ** 2 / (4 * halfBlend)
+}
+
+/** Shared floor profile for the heightfield, rock mesh and collider. */
+export function floorAt(c: CavernPlacement, s: number): number {
   const descent = c.descent
   const originalEnd = descent ? chamberCentreS(c) : c.length
   const along = roundedRise(s) - roundedRise(s - originalEnd)
