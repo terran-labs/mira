@@ -193,10 +193,10 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     return { body, pool, follow, dispose, point: new Vector3(), patch: new Vector3(), light: 0 }
   })
   const warm = () => residents.flatMap(({ body, pool }) => [body.inner, body.mantle, pool])
-  // Both gardeners use the same mantle shader. Start one with the terrain
-  // so the phone can compile it alongside the other creature shaders.
+  // The gardeners share two body shaders. Request both on one hidden Waft
+  // before fleet staging, otherwise its eyes and hands hold up entry (#1647).
   const warming = {
-    precompileLongestMeshes: () => [first.mantle],
+    precompileLongestMeshes: () => [first.mantle, first.inner],
     precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {},
   }
   game.add(warming, 'Waft warm-up')
