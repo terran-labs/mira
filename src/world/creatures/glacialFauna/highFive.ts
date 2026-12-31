@@ -5,7 +5,9 @@ import { palmPad } from './yetiHands'
 import type { YetiSkeleton } from './yetiSkeleton'
 
 const up = new T.Vector3(0, 1, 0)
-const axis = new T.Vector3(), frame = new T.Quaternion()
+const frame = new T.Quaternion(), head = new T.Vector3(), gaze = new T.Vector3()
+const axisTurn = new T.Quaternion(1, 0, 0, 0)
+const straight = new T.Quaternion()
 const saved = [new T.Quaternion(), new T.Quaternion(), new T.Quaternion()]
 const goal = { at: new T.Vector3(), turn: new T.Quaternion(), pad: new T.Vector3(), pole: new T.Vector3(.05, -.7, 1) }
 
@@ -18,8 +20,16 @@ export function highFive(b: YetiSkeleton, contact: NpcContact) {
   const delta = T.MathUtils.euclideanModulo(turn - root.rotation.y + Math.PI, 2 * Math.PI) - Math.PI
   // Lead with the right shoulder so the two right hands can cross the midline.
   b.chest.rotation.y += w * (.65 + T.MathUtils.clamp(delta, -.75, .75))
-  skull.rotation.y -= w * .55
-  skull.rotation.z -= contact.nod
+  // Look down to Rey's eyes, then follow his fingers into the strike.
+  const focus = T.MathUtils.smoothstep(contact.elapsed, .16, .34) * (1 - T.MathUtils.smoothstep(contact.elapsed, .57, .84))
+  gaze.copy(contact.rider)
+  gaze.y += .74 + contact.hop
+  gaze.lerp(contact.meetPoint, focus).sub(skull.getWorldPosition(head))
+  gaze.applyQuaternion(skull.parent!.getWorldQuaternion(frame).invert())
+  const pitch = Math.atan2(gaze.y, Math.hypot(gaze.x, gaze.z))
+  skull.rotation.set(skull.rotation.x * (1 - w),
+    T.MathUtils.lerp(skull.rotation.y, T.MathUtils.clamp(Math.atan2(-gaze.z, gaze.x), -.9, .9), w),
+    T.MathUtils.lerp(skull.rotation.z, T.MathUtils.clamp(pitch, -.72, .55), w) - contact.nod, 'YZX')
   root.worldToLocal(goal.at.copy(contact.meetPoint).addScaledVector(n, contact.pullback))
   root.getWorldQuaternion(frame).invert()
   goal.turn.setFromAxisAngle(up, turn).multiply(axisTurn).premultiply(frame)
@@ -34,8 +44,6 @@ export function highFive(b: YetiSkeleton, contact: NpcContact) {
   arm.fingers.quaternion.slerp(straight, w)
   return miss * root.scale.x
 }
-const axisTurn = new T.Quaternion().setFromAxisAngle(axis.set(1, 0, 0), Math.PI)
-const straight = new T.Quaternion()
 
 // A pair of short noise transients through the game's existing muted cue bus.
 function clap() {
@@ -86,8 +94,8 @@ export function greetingHands(scene: T.Object3D, group: T.Group, skeletons: Yeti
         sparks.visible = true
         sparks.position.copy(contact.meetPoint)
         for (let j = 0; j < sparks.count; j++) {
-          const a = j * 2.4, radius = (.55 + .17 * (j % 4)) * (t + .05)
-          flake.position.set(Math.cos(a) * radius, t * (1.7 - 4 * t - j * .08), Math.sin(a) * radius)
+          const a = j * 2.4, radius = (.55 + .17 * (j % 4)) * (t + .105)
+          flake.position.set(Math.cos(a) * radius, (t + .065) * (1.72 - 4 * t - j * .18), Math.sin(a) * radius)
           flake.scale.setScalar(.019 * (1 - t / .39))
           flake.rotation.set(a, t * 9, 0)
           flake.updateMatrix()

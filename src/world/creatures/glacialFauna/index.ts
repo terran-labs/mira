@@ -72,6 +72,7 @@ import { carryPose, ride, transferTime } from './yetiCarry'
 import { coatRadius } from './yetiCrowd'
 import { CAMP_COOLDOWN, campContact, cushionCampBounce } from './yetiPassage'
 import { coatSlots, yetiCoats } from './yetiCoats'
+import { greetingClearance } from '../../npcContact'
 import { greetingHands } from './highFive'
 import { campHands, foldKnees, restHands } from './yetiHands'
 import { PoseFade } from '../fade'
@@ -885,20 +886,26 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     placeShield(b)
     // A welcome at arm's length needs the same hull check as the aisle.
     // The broad wildlife shield alone can knock a stationary guest away.
-    if (b.yeti && gathering && (b.one?.greeting ||
-      (b.pose.x - gathering.hearth.x) ** 2 + (b.pose.z - gathering.hearth.z) ** 2 < 36)) {
+    const camp = gathering && (b.one?.greeting ||
+      (b.pose.x - gathering.hearth.x) ** 2 + (b.pose.z - gathering.hearth.z) ** 2 < 36)
+    const player = scene.userData.playerVehicleCache?.active
+    const pedestrian = player?.kind === 'rey' && !player.zorbed && !player.isHoverboarding
+    if (b.yeti && (camp || pedestrian)) {
       const { species, scale } = b.member.spec
       touching.length = 0
       const height = b.shield.offsetY + b.shield.ry
       for (const car of vehicles) {
-        if (campContact(car, b.pose, species.radius * scale, height, gathering, wrapSize, b.one?.crossingMouth)) touching.push(car)
+        if (pedestrian && car.chassis === player.body && greetingClearance(b.root, player.rig.object,
+          (car.vx ?? 0) ** 2 + (car.vz ?? 0) ** 2, (car.x - b.root.position.x) ** 2 + (car.z - b.root.position.z) ** 2,
+          species.radius * scale)) continue
+        if (!camp || campContact(car, b.pose, species.radius * scale, height, gathering, wrapSize, b.one?.crossingMouth)) touching.push(car)
       }
       vehicles = touching
     }
     const bounced = stepCreatureShield(b.shieldState, shieldActor, vehicles, now, faunaShieldBounce.value, bounce,
-      fallbackSpeed, cooldowns, wrapSize, vehicles === touching ? CAMP_COOLDOWN : undefined)
+      fallbackSpeed, cooldowns, wrapSize, camp && vehicles === touching ? CAMP_COOLDOWN : undefined)
     if (bounced) {
-      if (vehicles === touching) cushionCampBounce(bounce, touching)
+      if (camp && vehicles === touching) cushionCampBounce(bounce, touching)
       deflectVehicle(bounce.vehicleId, bounce.vx, bounce.vy, bounce.vz, bounce.wx, bounce.wy, bounce.wz)
     }
     const pulsed = b.shieldState.pulseSeq > (b.lastPulse ?? 0)

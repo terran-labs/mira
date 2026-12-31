@@ -7,7 +7,7 @@ import { helpEntries } from '../../src/ui/ContextHelp'
 import { ReyRig } from '../../src/vehicles/rey/ReyRig'
 import { aroundOmega, ReySocial } from '../../src/vehicles/rey/social'
 import { registerWildlifeSource } from '../../src/world/wildlifeRegistry'
-import { riderContact } from '../../src/world/npcContact'
+import { greetingClearance, riderContact } from '../../src/world/npcContact'
 import { greetingHands } from '../../src/world/creatures/glacialFauna/highFive'
 import { yetiSkeleton } from '../../src/world/creatures/glacialFauna/yetiSkeleton'
 import { palmPad } from '../../src/world/creatures/glacialFauna/yetiHands'
@@ -121,6 +121,14 @@ it('meets on the same pad with opposed palms, bursts once and clears contact on 
   root.position.z = -1.24
   root.rotation.y = -Math.PI / 2
   const hands = greetingHands(scene, group, [b])
+  const start = vi.fn()
+  const context = {
+    state: 'running', sampleRate: 44100,
+    createBuffer: (_channels: number, size: number) => ({ getChannelData: () => new Float32Array(size) }),
+    createBufferSource: () => ({ connect() {}, start }),
+  }
+  vi.stubGlobal('mira', { audio: { cueOutput: { context } } })
+  onTestFinished(() => { vi.unstubAllGlobals() })
   const off = registerWildlifeSource(visit => visit(0, 0, -1.24, 1, 2, 'glacial-yeti', 'a Yeti family', true, 14))
   onTestFinished(() => { off(); hands.dispose(); rig.dispose() })
   const tick = (busy = false) => {
@@ -130,6 +138,9 @@ it('meets on the same pad with opposed palms, bursts once and clears contact on 
     hands.update()
   }
   for (let i = 0; i < 48; i++) tick()
+  expect(greetingClearance(root, rig.object, 1, 1.24 ** 2, .6)).toBe(true)
+  expect(greetingClearance(root, rig.object, 16, 1.24 ** 2, .6)).toBe(false)
+  expect(greetingClearance(root, rig.object, 1, .6 ** 2, .6)).toBe(false)
   const contact = riderContact(rig.object)!
   expect(contact.hop).toBeCloseTo(.14)
   const pad = rig.rightArm.wrist.localToWorld(new T.Vector3(0, -.027, -.029))
@@ -138,7 +149,9 @@ it('meets on the same pad with opposed palms, bursts once and clears contact on 
   const face = new T.Vector3(0, 0, -1).transformDirection(rig.rightArm.wrist.matrixWorld)
   expect(face.dot(new T.Vector3(1, 0, 0).transformDirection(b.arms[1].foot.matrixWorld))).toBeLessThan(-.99)
   expect(hands.sparks.visible).toBe(true)
+  expect(start).toHaveBeenCalledOnce()
   tick(true)
   expect(riderContact(rig.object)).toBeUndefined()
+  expect(greetingClearance(root, rig.object, 1, 1.24 ** 2, .6)).toBe(false)
   expect(hands.sparks.visible).toBe(false)
 })

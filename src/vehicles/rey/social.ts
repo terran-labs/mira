@@ -96,13 +96,13 @@ function crosses(x: number, z: number, u: number, v: number, w: number, l: numbe
  * extra margin absorbs the walk controller's lag when rounding a tire. */
 export function aroundOmega(truck: T.Object3D, wheels: readonly WaterWheel[], rx: number, rz: number,
   tx: number, tz: number, wrap: number, out: T.Vector2): boolean {
-  let w = 1, l = 2.45
+  let w = 1, l = 2.73
   for (const wheel of wheels) {
     w = Math.max(w, Math.abs(wheel.x) + wheel.width / 2)
     l = Math.max(l, Math.abs(wheel.z) + (wheel.length ? wheel.length / 2 : wheel.radius))
   }
-  w += .46
-  l += .46
+  w += .5
+  l += .68
   const q = truck.quaternion
   const yaw = Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y))
   const c = Math.cos(yaw), s = Math.sin(yaw)
@@ -116,7 +116,8 @@ export function aroundOmega(truck: T.Object3D, wheels: readonly WaterWheel[], rx
     if (w - Math.abs(x) < l - Math.abs(z)) mx = Math.sign(x) || -1
     else mz = Math.sign(z) || 1
   } else {
-    for (const a of [-w - .27, w + .27]) for (const b of [-l - .27, l + .27]) {
+    for (let i = 0; i < 4; ++i) {
+      const a = (i & 1 ? 1 : -1) * (w + .27), b = (i & 2 ? 1 : -1) * (l + .27)
       if (crosses(x, z, a, b, w, l)) continue
       const first = Math.hypot(a - x, b - z)
       let cost = first + Math.hypot(u - a, v - b)
@@ -308,6 +309,7 @@ export class ReySocial {
     this.greetFaceClock = 0
     this.hearthClock = 0
     this.greetedThisIdle = false
+    this.waved = false
     this.postTransferGrace = 0
     this.cachedCamp = null
     this.hasHearth = false
@@ -614,13 +616,24 @@ export class ReySocial {
 
         // Leave a full wave's distance for distant wildlife marks without a rig.
         const partner = this.contact.partner ?? partnerAt(scene, this.targetYetiPos)
-        const standoff = partner ? .32 + partner.reach * .78 : YETI_GREET_STANDOFF
+        this.contact.approach(player?.rig?.object, partner)
+        const standoff = partner ? Math.max(.69, .32 + partner.reach * .78) : YETI_GREET_STANDOFF
         const goalDist = Math.max(0, dist - standoff)
+        // Come round into view instead of asking a planted Yeti to twist
+        // all the way backwards. The resident faces local +X.
+        const bearing = partner ? wrapAngle(Math.atan2(dirZ, -dirX) - partner.root.rotation.y) : 0
+        const circle = partner && Math.abs(bearing) > .55 && dist < standoff + .55
         let wantSpeed = 0
         let moveX = dirX, moveZ = dirZ
         if (this.mode === 'greet-walk') {
-          if (goalDist > (partner ? .075 : .22)) {
+          if (circle || goalDist > (partner ? .075 : .22)) {
             wantSpeed = Math.min(GREET_WALK_SPEED, Math.max(0.45, goalDist * 1.15))
+            if (circle) {
+              const side = Math.sign(bearing)
+              moveX = dirZ * side
+              moveZ = -dirX * side
+              wantSpeed = Math.min(GREET_WALK_SPEED, standoff * 1.25)
+            }
             if (scene && player?.parkedSupport?.length) {
               if (this.truck?.parent !== scene) {
                 this.truck = scene.children.find(child => child.visible && child.userData.vehicleTouch?.().kind === 'omega')
@@ -672,7 +685,10 @@ export class ReySocial {
           this.contact.begin(player.rig.object, partner)
           this.greetedPalm = true
         }
-        if (this.contact.partner) this.contact.step(safeDt, player.rig.rightArm.shoulder)
+        if (this.contact.partner) {
+          if (player?.rig) this.contact.step(safeDt, player.rig.rightArm.shoulder)
+          else this.contact.end()
+        }
         const waveWindow = this.greetFaceClock < 3.4 ? 1 : this.explicitCommand ? 0.45 : 0.25
         const targetGreet = facingReady ? waveWindow : 0
         c.greetWeight = T.MathUtils.lerp(c.greetWeight, targetGreet, 1 - Math.exp(-8 * safeDt))
@@ -687,6 +703,7 @@ export class ReySocial {
 
         // In natural gameplay, if Rey finishes greeting right by the hearth, invite him smoothly into the circle!
         if (!this.explicitCommand && this.hasHearth && hearthDist < 7.2 && this.greetFaceClock > 4.2) {
+          this.contact.end()
           this.mode = 'hearth-walk'
           this.hasSeat = false
           this.hearthClock = 0

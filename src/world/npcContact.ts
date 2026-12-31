@@ -2,6 +2,7 @@ import * as T from 'three/webgpu'
 
 /** One clock per local rider. A resident lends its shoulder only while drawn. */
 const residents = new WeakMap<T.Object3D, Set<ContactPartner>>()
+const approaches = new WeakMap<T.Object3D, T.Object3D>()
 const riders = new WeakMap<T.Object3D, NpcContact>()
 export interface ContactPartner {
   root: T.Object3D
@@ -15,6 +16,7 @@ export function registerPartner(scene: T.Object3D, partner: ContactPartner) {
   if (!all) residents.set(scene, all = new Set())
   all.add(partner)
   return () => {
+    approaches.delete(partner.root)
     partner.contact?.end()
     all.delete(partner)
   }
@@ -33,6 +35,12 @@ export function partnerAt(scene: T.Object3D | null, at: T.Vector3) {
   return nearest
 }
 
+/** Only the invited pedestrian may approach inside the broad vehicle shield.
+ * The coat and the rider's capsule must still clear each other. */
+export function greetingClearance(resident: T.Object3D, rig: T.Object3D, speedSq: number, distanceSq: number, coat: number) {
+  return !!rig && approaches.get(resident) === rig && speedSq < 2.2 ** 2 && distanceSq > (coat + .36) ** 2
+}
+
 export function riderContact(rig: T.Object3D) { return riders.get(rig) }
 
 export const STRIKE = .46
@@ -45,6 +53,7 @@ export class NpcContact {
   private readonly shoulder = new T.Vector3()
   private readonly other = new T.Vector3()
   private readonly axis = new T.Vector3()
+  private visitorAt?: T.Object3D
   private rig?: T.Object3D
   partner?: ContactPartner
   elapsed = 0
@@ -59,8 +68,16 @@ export class NpcContact {
       + .18 * smooth(this.elapsed, .6, .94)
   }
 
+  approach(rig?: T.Object3D, partner?: ContactPartner) {
+    if (this.visitorAt === partner?.root) return
+    if (this.visitorAt) approaches.delete(this.visitorAt)
+    this.visitorAt = rig && partner?.root
+    if (rig && this.visitorAt) approaches.set(this.visitorAt, rig)
+  }
+
   begin(rig: T.Object3D, partner: ContactPartner) {
     this.end()
+    this.approach(rig, partner)
     this.rig = rig
     riders.set(rig, this)
     this.partner = partner
@@ -70,6 +87,7 @@ export class NpcContact {
   }
 
   end() {
+    this.approach()
     if (this.rig) riders.delete(this.rig)
     if (this.partner) this.partner.contact = undefined
     this.partner = this.rig = undefined

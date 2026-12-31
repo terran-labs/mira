@@ -80,7 +80,7 @@ function arm(parent: T.Group, side: -1 | 1) {
 // The cuff carries a split ceramic shell over a dark spindle. Negative Y
 // follows the fingers. The light and socket share the front face.
 function grappleLauncher(wrist: T.Group) {
-  const barrel = joint(wrist, 'rey-grapple', .078, 0, 0)
+  const barrel = joint(wrist, 'rey-grapple', .078, -.049, 0)
   const shell = setRole(new T.MeshStandardMaterial({ color: 0xf2e5cf, roughness: .32 }), 'trim')
   const frame = setRole(new T.MeshStandardMaterial({ color: 0x202636, metalness: .65 }), 'frame')
   const core = setRole(new T.MeshStandardMaterial({ color: 0x49e6ff, emissive: 0x49e6ff, emissiveIntensity: 1.8 }), 'glow')
