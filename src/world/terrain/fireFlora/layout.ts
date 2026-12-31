@@ -127,9 +127,23 @@ const wide = (p: FireSite) => fireRadius(p.kind, p.scale)
 /** The plants a Fire world was made with: nothing a player pours or digs takes one from this list. */
 export const fireLaid = (now: HeightSampler, options: FireOptions = {}): FireSite[] => drain(fireLaidSteps(now, options))
 
+// On untouched Fire the animals need the same forest the renderer asks for
+// under cover. Keep only a finished plan, with its exact mushroom reservations.
+// A stroke replaces the data. The live lava and bank checks stay in fireSiteSteps.
+const freshForest = new WeakMap<TerrainData, { grottos: readonly GrottoSite[]; sites: FireSite[] }>()
+
 /** `fireLaid`, a grove at a time (#866). */
-export const fireLaidSteps = (now: HeightSampler, options: FireOptions = {}): Generator<SliceStep, FireSite[]> =>
-  laidOnceSteps(now, `fire ${!!options.unfiltered} ${roundStands(options.grottos)}`, () => layFire(madeGround(now), options))
+export function* fireLaidSteps(now: HeightSampler, options: FireOptions = {}): Generator<SliceStep, FireSite[]> {
+  const { data } = now, { grottos } = options
+  if (data.fireRegions && !data.made && !data.shaped && grottos && !options.unfiltered) {
+    const known = freshForest.get(data)
+    if (known?.grottos === grottos) return known.sites
+    const sites = yield* layFire(now, options)
+    if (now.data === data) freshForest.set(data, { grottos, sites })
+    return sites
+  }
+  return yield* laidOnceSteps(now, `fire ${!!options.unfiltered} ${roundStands(grottos)}`, () => layFire(madeGround(now), options))
+}
 
 /** By the world: the plants no lava poured since has taken, and the list they were asked of. */
 const dry = new WeakMap<TerrainData, { laid: readonly FireSite[]; left: FireSite[] }>()
