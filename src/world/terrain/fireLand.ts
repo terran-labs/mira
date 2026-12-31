@@ -183,7 +183,7 @@ export function fireLand(l: TerrainLayout, s: TerrainSettings, x: number, z: num
   // the exposed sand or changing where the coast crosses sea level.
   const shelf = shore * (.76 + .24 * smoothstep(0, -10, shore))
   // Bring the narrowest shoals clear of the wash before the main rise.
-  const beach = Math.min(.46, strand * 32)
+  const beach = Math.min(.65, strand * 38)
   return shelf * (1 - edge) + Math.min((h + .44 * chip) * edge + beach * (1 - edge),
-    strand * 36 + Math.max(0, strand - .055) * 530)
+    strand * 42 + Math.max(0, strand - .055) * 524)
 }

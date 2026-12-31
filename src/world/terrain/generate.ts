@@ -2106,6 +2106,10 @@ export function passesForWorld(data: Pick<TerrainData, 'settings'>): TerrainPass
   if (usesGlacialBasinPasses(data)) return [sierraBasinPass, cliffShelterPass, forestPass]
   const passes = defaultPasses()
   if (data.settings.kind === KIND_VOLCANIC && data.settings.look === 0 && massifArchetype(data.settings) === 1) {
+    // A temporary ramp or approach can be the only link across a fissure.
+    // Test candidate bases against the roads that will actually remain.
+    passes.splice(passes.indexOf(connectRampRoadsPass), 1)
+    passes.splice(passes.indexOf(spaceBasesPass), 0, connectRampRoadsPass)
     passes.splice(passes.indexOf(forestPass), 0, bladePass)
   }
   return passes
