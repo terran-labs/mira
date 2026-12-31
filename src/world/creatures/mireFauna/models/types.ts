@@ -2,7 +2,6 @@ import type * as THREE from 'three/webgpu'
 import type { Coat, Ground } from '../../worldFauna/sculpt'
 import type { Print } from './limb'
 
-  gallop?: number
 /** Everything the flight code sets each frame. All fields are always finite. */
 export interface BirdPose {
   /** 0 wings folded against the body (perched) .. 1 fully spread flat (soaring). */
@@ -72,6 +71,7 @@ export interface CapybaraPose {
   /** Height of the bank or bed, in the same local frame as the feet. */
   ground?: Ground
   passenger?: number
+  gallop?: number
   doze?: number
   headYaw: number
   headPitch: number

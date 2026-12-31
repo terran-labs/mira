@@ -87,14 +87,15 @@ export function boundPrint(path: Path, scale: number, j: number, pad: Vector3, f
   const time = progress*cycles
   const first = Math.floor(time-contact[j])+contact[j]
   const a = Math.max(0,first)/cycles, b = Math.min(cycles,first+1)/cycles
-  const swing = smooth((progress-a)/(b-a),.12,.88)
+  const beat = (progress-a)/(b-a)
+  const swing = smooth(beat,.09,.91)
   const u = a+(b-a)*swing
   const x = distance*(u-progress), z = distance*(bow(u)-bow(progress))
   const yaw = angle-tangent(u)
   const c = Math.cos(angle), s = Math.sin(angle)
   foot.at.x = c*x+s*z+pad.x*Math.cos(yaw)+pad.z*Math.sin(yaw)
   foot.at.z = c*z-s*x+pad.z*Math.cos(yaw)-pad.x*Math.sin(yaw)
-  foot.lift = Math.sin(Math.PI*swing)
+  foot.lift = Math.sin(Math.PI*smooth(beat,.065,.935))
   foot.at.y = ground(foot.at.x,foot.at.z)+.145*foot.lift
   foot.turn.set(0,Math.sin(yaw/2),0,Math.cos(yaw/2))
 }
