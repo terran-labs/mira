@@ -2057,7 +2057,7 @@ export class AlienSkyMesh extends Mesh {
         // What the sun adds in the air and in the eye: its glow, the ice halo and the cheap rays, without its own disc.
         const bodyGlare = beforeBodies.sub(bodyBg).sub(sunItself.mul(airOnly)).toVar()
         const bodySun: N = (vec4 as N)(sunDir, sqrt(max(float(1).sub(sunAngularDiameterCos.mul(sunAngularDiameterCos)), 1e-8))).toVar()
-        const bodyVis = select(terminatorOn, mix(float(1), sunTerms.w, air), hermite(skyY, -0.015, 1 / 0.095).mul(sunTerms.w)).toVar()
+        const bodyVis = select(terminatorOn, mix(float(1), sunTerms.w, air), hermite(skyY, -0.015, 1 / 0.095).mul(sunTerms.w)).toVar() as N
         if (volcanic) {
           // Thin cosmic violet Fire skies keep neighbor planets visibly crisp by day while storms hide them (#1695).
           const cPlanet = (this.volcanicCosmic as N).w.mul((this.volcanicVent as N).w).mul(smoothstep(0.06, 0.22, direction.y))

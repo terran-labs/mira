@@ -18,7 +18,7 @@ import { params, volcanicSkyRegime } from '../../shared/params'
 import type { Game } from '../../src/core/Game'
 import { presetFor, qualityLevel, qualityProfile } from '../../src/core/quality'
 import type { Terrain } from '../../src/world/Terrain'
-import { createEnvironment, horizonSky } from '../../src/world/Environment'
+import { createEnvironment } from '../../src/world/Environment'
 import { applyPlanet, planetById } from '../../src/world/planets'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 import * as orbit from '../../src/world/sky/ephemeris'
@@ -183,14 +183,20 @@ describe('Fire cosmic violet volcanic sky & ambiance (#1695)', () => {
         const raw = horizonColors(sun, currentSkyParams())
         const expectedSide: [number, number, number] = [0, 0, 0]
         applyFireCosmicVault(raw.side, 0, sky.volcanicCosmic.value, sy, sky.volcanicVent.value.w, expectedSide)
-        // horizonSky.side matches the shared CPU/GPU vault-tinted horizon within 1% on every channel.
+        const hazeSide = sky.haze.side.value as THREE.Vector3
+        const actualSide = [
+          hazeSide.x - fogLighting.scatter.x,
+          hazeSide.y - fogLighting.scatter.y,
+          hazeSide.z - fogLighting.scatter.z,
+        ]
+        // sky.haze.side (minus fogLighting.scatter) matches the shared CPU/GPU vault-tinted horizon within 2% on every channel.
         for (let ch = 0; ch < 3; ch++) {
           const capExp = Math.min(8, expectedSide[ch])
-          expect(Math.abs(horizonSky.side[ch] - capExp), `${label} ch ${ch}`).toBeLessThan(Math.max(0.01, capExp * 0.02))
+          expect(Math.abs(actualSide[ch] - capExp), `${label} ch ${ch}`).toBeLessThan(Math.max(0.01, capExp * 0.02))
         }
         // In storm, horizon fog is substantially darker than raw untinted sky (no pale spires!).
         if (label === 'storm') {
-          expect(horizonSky.side[1]).toBeLessThan(raw.side[1] * 0.45)
+          expect(actualSide[1]).toBeLessThan(raw.side[1] * 0.45)
         }
       }
     } finally {
