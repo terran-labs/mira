@@ -321,12 +321,13 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
       if (random() > Math.max(0.35, regionGain)) continue
       const theta = Math.atan2(q.z - p.z, q.x - p.x)
       for (const side of [-1, 1]) {
-        for (const extra of [1.8, 2.8, 3.8]) {
-          const off = side * (river.width * 0.5 + FIRE_BANK_MARGIN + extra + random() * 0.7)
+        for (const extra of [1.8, 3.2, 5.0]) {
+          const off = side * (river.width * 0.5 + FIRE_BANK_MARGIN + extra + random() * 0.9)
           const x = p.x - off * Math.sin(theta),
             z = p.z + off * Math.cos(theta)
-          plant(x, z, random() < 0.65 ? 'rosette' : 'cycad', true)
-          plant(x + 3.4 * Math.cos(theta), z + 3.4 * Math.sin(theta), random() < 0.6 ? 'cycad' : 'fern', true)
+          const nearKind: Species = extra >= 4.5 ? 'fern' : random() < 0.6 ? 'rosette' : 'cycad'
+          plant(x, z, nearKind, true)
+          plant(x + 3.4 * Math.cos(theta), z + 3.4 * Math.sin(theta), extra >= 4.5 ? 'fern' : random() < 0.6 ? 'cycad' : 'fern', true)
         }
       }
     }
@@ -338,8 +339,10 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     if (random() > Math.max(0.35, regionGain)) continue
     for (let k = 0; k < 36; k++) {
       const a = (k / 36) * Math.PI * 2 + random() * 0.18
-      const r = pool.radius + FIRE_BANK_MARGIN + (k % 2 === 0 ? 1.15 : 2.35) + random() * 1.1
-      plant(pool.x + Math.cos(a) * r, pool.z + Math.sin(a) * r, random() < 0.55 ? 'rosette' : random() < 0.85 ? 'cycad' : 'fern', true)
+      const band = k % 3
+      const r = pool.radius + FIRE_BANK_MARGIN + (band === 0 ? 1.2 : band === 1 ? 2.8 : 4.8) + random() * 1.0
+      const kind: Species = band === 2 ? 'fern' : band === 0 ? 'rosette' : 'cycad'
+      plant(pool.x + Math.cos(a) * r, pool.z + Math.sin(a) * r, kind, true)
     }
   }
   // Dense layered understory hugged directly within 4 m of every tall umbrella tree and volcanic palm trunk:
