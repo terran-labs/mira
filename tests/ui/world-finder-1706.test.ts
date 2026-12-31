@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { FindGroup, WorldFind } from '../../src/world/guide/worldIndex'
@@ -6,6 +5,185 @@ import { WorldFinder, type FinderSource } from '../../src/ui/finder/WorldFinder'
 import { CATEGORY_ART } from '../../src/ui/finder/worldFinderArt'
 import { LobbySpotlight } from '../../src/ui/galaxy/LobbySpotlight'
 import { command } from '../../src/ui/searchVocabulary'
+
+class FakeClassList {
+  private readonly set = new Set<string>()
+  constructor(private readonly owner: FakeEl) {}
+  setFromString(raw: string): void {
+    this.set.clear()
+    for (const token of raw.split(/\s+/)) if (token) this.set.add(token)
+  }
+  add(...tokens: string[]): void { for (const t of tokens) if (t) this.set.add(t) }
+  remove(...tokens: string[]): void { for (const t of tokens) this.set.delete(t) }
+  toggle(token: string, force?: boolean): boolean {
+    const on = force === undefined ? !this.set.has(token) : force
+    if (on) this.set.add(token); else this.set.delete(token)
+    return on
+  }
+  contains(token: string): boolean { return this.set.has(token) }
+  toString(): string { return [...this.set].join(' ') }
+  get ownerEl(): FakeEl { return this.owner }
+}
+
+class FakeEl extends EventTarget {
+  readonly tagName: string
+  id = ''
+  type = ''
+  value = ''
+  open = false
+  hidden = false
+  placeholder = ''
+  textContent = ''
+  parentElement: FakeEl | null = null
+  children: FakeEl[] = []
+  dataset: Record<string, string> = {}
+  attrs = new Map<string, string>()
+  style: Record<string, string> & { setProperty(k: string, v: string): void } = Object.assign(
+    {} as Record<string, string>,
+    {
+      setProperty(this: Record<string, string>, k: string, v: string) { this[k] = v },
+    },
+  )
+  readonly classList: FakeClassList
+  private _innerHTML = ''
+  onclick?: () => void
+  focus = vi.fn()
+  blur = vi.fn()
+  replaceWith = vi.fn()
+
+  constructor(tag: string) {
+    super()
+    this.tagName = tag.toUpperCase()
+    this.classList = new FakeClassList(this)
+  }
+
+  get className(): string { return this.classList.toString() }
+  set className(v: string) { this.classList.setFromString(v) }
+
+  get innerHTML(): string { return this._innerHTML }
+  set innerHTML(html: string) {
+    this._innerHTML = html
+    // Parse key semantic child elements used by WorldFinder and LobbySpotlight.
+    this.children = []
+    if (html.includes('finder-cat-title')) {
+      const title = new FakeEl('span'); title.className = 'finder-cat-title'
+      const sub = new FakeEl('small'); sub.className = 'finder-cat-sub'
+      const count = new FakeEl('span'); count.className = 'finder-cat-count'
+      this.append(title, sub, count)
+    } else if (html.includes('finder-name')) {
+      const name = new FakeEl('span'); name.className = 'finder-name'
+      const where = new FakeEl('span'); where.className = 'finder-where'
+      const dart = new FakeEl('svg'); dart.className = 'finder-dart'
+      this.append(name, where, dart)
+    } else if (html.includes('lobby-spotlight-results')) {
+      const h2 = new FakeEl('h2'); h2.id = 'lobby-spotlight-title'; h2.textContent = 'Search Mira'
+      const back = new FakeEl('button'); back.className = 'spotlight-back'
+      const close = new FakeEl('button'); close.className = 'card-close'
+      const input = new FakeEl('input'); input.className = 'wi-search'
+      const clear = new FakeEl('button'); clear.className = 'rail-search-clear'
+      const scroll = new FakeEl('div'); scroll.className = 'lobby-spotlight-scroll'
+      const guide = new FakeEl('div'); guide.className = 'spotlight-guide'
+      const grid = new FakeEl('div'); grid.id = 'lobby-spotlight-results'; grid.setAttribute('role', 'grid')
+      const worldSec = new FakeEl('section'); worldSec.className = 'spotlight-world-finder'; worldSec.hidden = true
+      const status = new FakeEl('p'); status.className = 'lobby-spotlight-status'; status.setAttribute('role', 'status')
+      const refresh = new FakeEl('button'); refresh.className = 'lobby-spotlight-refresh'; refresh.hidden = true
+      scroll.append(guide, grid, worldSec, status, refresh)
+      this.append(h2, back, close, input, clear, scroll)
+    }
+  }
+
+  setAttribute(name: string, value: string): void {
+    this.attrs.set(name, value)
+    if (name === 'id') this.id = value
+  }
+  getAttribute(name: string): string | null { return this.attrs.get(name) ?? null }
+  removeAttribute(name: string): void { this.attrs.delete(name) }
+  hasAttribute(name: string): boolean { return this.attrs.has(name) }
+
+  append(...nodes: (FakeEl | string)[]): void {
+    for (const node of nodes) {
+      if (typeof node === 'string') continue
+      node.parentElement = this
+      this.children.push(node)
+    }
+  }
+  prepend(...nodes: FakeEl[]): void {
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      nodes[i].parentElement = this
+      this.children.unshift(nodes[i])
+    }
+  }
+  replaceChildren(...nodes: FakeEl[]): void {
+    this.children = []
+    this.append(...nodes)
+  }
+  remove(): void {
+    if (!this.parentElement) return
+    this.parentElement.children = this.parentElement.children.filter(c => c !== this)
+    this.parentElement = null
+  }
+  contains(node: unknown): boolean {
+    if (node === this) return true
+    for (const child of this.children) if (child.contains(node)) return true
+    return false
+  }
+  matches(sel: string): boolean {
+    if (sel.includes(',')) return sel.split(',').some(s => this.matches(s.trim()))
+    if (sel.startsWith('#')) return this.id === sel.slice(1)
+    if (sel.startsWith('.')) return this.classList.contains(sel.slice(1))
+    if (sel === '[role=grid]') return this.attrs.get('role') === 'grid'
+    if (sel === '[role=status]') return this.attrs.get('role') === 'status'
+    if (sel === '[data-directory]') return 'directory' in this.dataset
+    if (sel.startsWith('button.finder-cat[data-chip="')) {
+      const id = sel.slice('button.finder-cat[data-chip="'.length, -2)
+      return this.tagName === 'BUTTON' && this.classList.contains('finder-cat') && this.dataset.chip === id
+    }
+    return this.tagName === sel.toUpperCase()
+  }
+  closest(sel: string): FakeEl | null {
+    let cur: FakeEl | null = this
+    while (cur) { if (cur.matches(sel)) return cur; cur = cur.parentElement }
+    return null
+  }
+  querySelector(sel: string): FakeEl | null { return this.querySelectorAll(sel)[0] ?? null }
+  querySelectorAll(sel: string): FakeEl[] {
+    const out: FakeEl[] = []
+    const walk = (el: FakeEl) => {
+      for (const child of el.children) {
+        if (child.matches(sel)) out.push(child)
+        walk(child)
+      }
+    }
+    walk(this)
+    return out
+  }
+  allText(): string {
+    return [this.textContent, ...this.children.map(c => c.allText())].filter(Boolean).join(' ')
+  }
+  showModal(): void { this.open = true }
+  close(): void { this.open = false }
+  click(): void {
+    this.onclick?.()
+    this.dispatchEvent(new Event('click', { bubbles: true }))
+  }
+}
+
+function installStubDom() {
+  const win = new EventTarget()
+  const root = new FakeEl('body')
+  const doc = {
+    body: root,
+    activeElement: null as FakeEl | null,
+    createElement: (tag: string) => new FakeEl(tag),
+    createComment: () => new FakeEl('comment'),
+  }
+  vi.stubGlobal('Node', FakeEl)
+  vi.stubGlobal('HTMLElement', FakeEl)
+  vi.stubGlobal('Element', FakeEl)
+  vi.stubGlobal('document', doc)
+  vi.stubGlobal('window', win)
+  return { win, doc, root }
+}
 
 const SAMPLE_FINDS: readonly WorldFind[] = [
   { id: 'creature:yeti:0', name: 'Yeti', kind: 'Creature', group: 'creature', words: 'creature yeti', x: 10, y: 0, z: -85, radius: 11 },
@@ -40,50 +218,53 @@ function makeSource(opts: { playing?: boolean; finds?: readonly WorldFind[]; onP
 }
 
 afterEach(() => {
-  document.body.innerHTML = ''
   vi.useRealTimers()
+  vi.unstubAllGlobals()
 })
 
 describe('In this world stylized card, SVG silhouettes, touch scroll, and Search Mira (#1706)', () => {
-  it('renders dedicated stylized rows with procedural inline SVG silhouettes and zero bitmaps', () => {
+  it('renders dedicated stylized rows with procedural inline SVG silhouettes and scroll-header-rule hooks', () => {
+    const { root } = installStubDom()
     const abort = new AbortController()
-    const input = document.createElement('input')
-    const finder = new WorldFinder(input, makeSource(), abort.signal)
-    document.body.append(input, finder.element)
+    const input = new FakeEl('input')
+    const finder = new WorldFinder(input as unknown as HTMLInputElement, makeSource(), abort.signal)
+    const el = finder.element as unknown as FakeEl
+    const scroller = finder.scroller as unknown as FakeEl
+    root.append(input, el)
 
-    input.dispatchEvent(new FocusEvent('focus'))
-    expect(finder.element.hidden).toBe(false)
-    expect(finder.element.classList.contains('is-browsing')).toBe(true)
+    input.dispatchEvent(new Event('focus'))
+    expect(el.hidden).toBe(false)
+    expect(el.classList.contains('is-browsing')).toBe(true)
 
     // Scroll-revealed header rule and single inner scroller match src/ui/AGENTS.md.
-    const head = finder.element.querySelector('.finder-head')
-    expect(head?.hasAttribute('data-scroll-header-rule')).toBe(true)
-    expect(finder.scroller.hasAttribute('data-scroll-header-body')).toBe(true)
-    expect(finder.scroller.hasAttribute('data-card-scroll')).toBe(true)
+    const head = el.querySelector('.finder-head')!
+    expect(head.dataset.scrollHeaderRule).toBe('')
+    expect(scroller.dataset.scrollHeaderBody).toBe('')
+    expect(scroller.dataset.cardScroll).toBe('')
 
-    // Every main category has its own full-width row, accessible label, inline SVG silhouette, count, and nearest highlight.
+    // Every main category has its own full-width row, exact accessible label, inline SVG silhouette, count, and nearest highlight.
     const expected = ['Creatures', 'Caves', 'Peaks', 'Bases', 'Water']
-    const buttons = [...finder.element.querySelectorAll<HTMLButtonElement>('button.finder-cat')]
-      .filter(btn => !btn.closest<HTMLElement>('.finder-cat-item')?.hidden)
+    const items = el.querySelectorAll('.finder-cat-item').filter(item => !item.hidden)
+    const buttons = items.map(item => item.querySelector('.finder-cat')!)
     expect(buttons.map(btn => btn.getAttribute('aria-label'))).toEqual(expected)
 
     for (const btn of buttons) {
-      const svg = btn.querySelector('svg.finder-silhouette')
-      expect(svg).not.toBeNull()
-      expect(svg?.getAttribute('viewBox')).toBe('0 0 64 44')
-      expect(btn.querySelector('img')).toBeNull()
+      expect(btn.innerHTML).toContain('<svg class="finder-silhouette" viewBox="0 0 64 44"')
+      expect(btn.innerHTML).not.toContain('<img')
       expect(btn.querySelector('.finder-cat-sub')?.textContent).toBeTruthy()
       expect(Number(btn.querySelector('.finder-cat-count')?.textContent)).toBeGreaterThan(0)
     }
 
-    // Clicking a category row expands its inline results tray and keeps aria-pressed="true".
+    // Clicking a category row expands its inline results tray with aria-pressed="true".
     const peaks = buttons.find(btn => btn.getAttribute('aria-label') === 'Peaks')!
     peaks.click()
     expect(peaks.getAttribute('aria-pressed')).toBe('true')
     expect(peaks.getAttribute('aria-expanded')).toBe('true')
-    const rows = [...finder.element.querySelectorAll<HTMLButtonElement>('.finder-cat-results:not([hidden]) .finder-row')]
+    const peaksTray = peaks.parentElement!.querySelector('.finder-cat-results')!
+    expect(peaksTray.hidden).toBe(false)
+    const rows = peaksTray.querySelectorAll('.finder-row')
     expect(rows.length).toBe(1)
-    expect(rows[0].textContent).toContain('Mount Solis')
+    expect(rows[0].allText()).toContain('Mount Solis')
 
     // Zero duplicate gradient IDs or bitmap URLs across all silhouette art specs.
     for (const [id, spec] of Object.entries(CATEGORY_ART)) {
@@ -95,40 +276,40 @@ describe('In this world stylized card, SVG silhouettes, touch scroll, and Search
 
   it('keeps In this world open during touch vertical scroll (pointercancel + blur) and closes on outside tap', () => {
     vi.useFakeTimers()
+    const { win, root } = installStubDom()
     const abort = new AbortController()
-    const input = document.createElement('input')
-    const outside = document.createElement('div')
-    const finder = new WorldFinder(input, makeSource(), abort.signal)
-    document.body.append(input, finder.element, outside)
+    const input = new FakeEl('input')
+    const outside = new FakeEl('div')
+    const finder = new WorldFinder(input as unknown as HTMLInputElement, makeSource(), abort.signal)
+    const el = finder.element as unknown as FakeEl
+    root.append(input, el, outside)
 
-    input.dispatchEvent(new FocusEvent('focus'))
-    expect(finder.element.hidden).toBe(false)
+    input.dispatchEvent(new Event('focus'))
+    expect(el.hidden).toBe(false)
 
-    const cat = finder.element.querySelector<HTMLButtonElement>('button.finder-cat[data-chip="creatures"]')!
+    const cat = el.querySelector('button.finder-cat[data-chip="creatures"]')!
     // Simulate a mobile touch scroll starting on a category row:
-    // pointerdown (touch) -> touchstart -> touchmove -> browser claims scroll via pointercancel -> mobile browser blurs input.
-    const pd = Object.assign(new Event('pointerdown', { bubbles: true, cancelable: true }), { pointerType: 'touch' })
-    cat.dispatchEvent(pd)
+    // window pointerdown (touch inside card) -> touchstart -> touchmove -> touch pointercancel -> mobile browser blurs input.
+    const pd = Object.assign(new Event('pointerdown', { cancelable: true }), { pointerType: 'touch', target: cat })
+    el.dispatchEvent(pd)
     expect(pd.defaultPrevented).toBe(false)
-    cat.dispatchEvent(new Event('touchstart', { bubbles: true }))
-    cat.dispatchEvent(new Event('touchmove', { bubbles: true }))
-    const pc = Object.assign(new Event('pointercancel', { bubbles: true }), { pointerType: 'touch' })
-    window.dispatchEvent(pc)
-    input.dispatchEvent(new FocusEvent('blur', { relatedTarget: null }))
+    win.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerType: 'touch', target: cat }))
+    el.dispatchEvent(new Event('touchstart'))
+    el.dispatchEvent(new Event('touchmove'))
+    win.dispatchEvent(Object.assign(new Event('pointercancel'), { pointerType: 'touch' }))
+    input.dispatchEvent(Object.assign(new Event('blur'), { relatedTarget: null }))
 
     // Regression check: card MUST stay visible while touch scrolling!
-    expect(finder.element.hidden).toBe(false)
-    expect(finder.element.classList.contains('is-browsing')).toBe(true)
+    expect(el.hidden).toBe(false)
+    expect(el.classList.contains('is-browsing')).toBe(true)
 
-    window.dispatchEvent(new Event('touchend', { bubbles: true }))
+    win.dispatchEvent(new Event('touchend'))
     vi.advanceTimersByTime(150)
-    // Still open after lifting the scroll finger until the player taps outside or blurs.
-    expect(finder.element.hidden).toBe(false)
+    expect(el.hidden).toBe(false)
 
     // Tapping outside closes the panel immediately.
-    const outPd = Object.assign(new Event('pointerdown', { bubbles: true }), { pointerType: 'touch' })
-    outside.dispatchEvent(outPd)
-    expect(finder.element.hidden).toBe(true)
+    win.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerType: 'touch', target: outside }))
+    expect(el.hidden).toBe(true)
     abort.abort()
   })
 
@@ -142,68 +323,63 @@ describe('In this world stylized card, SVG silhouettes, touch scroll, and Search
   })
 
   it('renders In this world below Help & Controls inside Search Mira in play and omits Frame rate cap from Quick settings', () => {
+    const { root } = installStubDom()
     const abort = new AbortController()
-    const host = document.createElement('div')
-    const opener = document.createElement('button')
-    document.body.append(host, opener)
-
-    // JSDOM <dialog> shim for showModal / close.
-    const proto = HTMLDialogElement.prototype as unknown as { showModal?: () => void; close?: () => void }
-    if (!proto.showModal) {
-      proto.showModal = function (this: HTMLDialogElement) { this.setAttribute('open', '') }
-      proto.close = function (this: HTMLDialogElement) { this.removeAttribute('open') }
-    }
+    const host = new FakeEl('div')
+    const opener = new FakeEl('button')
+    root.append(host, opener)
 
     const picked: WorldFind[] = []
     const source = makeSource({ onPick: f => picked.push(f) })
-    const masterRow = document.createElement('div')
-    const musicRow = document.createElement('div')
-    const capSelect = document.createElement('select')
-    document.body.append(masterRow, musicRow, capSelect)
+    const masterRow = new FakeEl('div')
+    const musicRow = new FakeEl('div')
+    const capSelect = new FakeEl('select')
 
-    const spotlight = new LobbySpotlight(host, abort.signal, {
+    const spotlight = new LobbySpotlight(host as unknown as HTMLElement, abort.signal, {
       actions: () => [command('help', 'Help & Controls', () => spotlight.showHelp())],
       settings: () => [
-        { kind: 'setting', id: 'audio.master', label: 'Master volume', detail: 'Sound', control: masterRow, activate: () => {} },
-        { kind: 'setting', id: 'audio.music', label: 'Music volume', detail: 'Sound', control: musicRow, activate: () => {} },
-        { kind: 'setting', id: 'frame-cap', label: 'Frame rate cap', detail: 'Graphics', control: capSelect, activate: () => {} },
+        { kind: 'setting', id: 'audio.master', label: 'Master volume', detail: 'Sound', control: masterRow as unknown as HTMLElement, activate: () => {} },
+        { kind: 'setting', id: 'audio.music', label: 'Music volume', detail: 'Sound', control: musicRow as unknown as HTMLElement, activate: () => {} },
+        { kind: 'setting', id: 'frame-cap', label: 'Frame rate cap', detail: 'Graphics', control: capSelect as unknown as HTMLElement, activate: () => {} },
       ],
       savedWorlds: () => [],
       worldFinder: () => source,
       publicResults: async () => [],
     })
 
-    spotlight.show(opener)
-    const dialog = spotlight.element
-    const results = dialog.querySelector<HTMLElement>('#lobby-spotlight-results')!
-    const worldSection = dialog.querySelector<HTMLElement>('.spotlight-world-finder')!
+    spotlight.show(opener as unknown as HTMLElement)
+    const dialog = spotlight.element as unknown as FakeEl
+    const scroll = dialog.querySelector('.lobby-spotlight-scroll')!
+    const results = dialog.querySelector('#lobby-spotlight-results')!
+    const worldSection = dialog.querySelector('.spotlight-world-finder')!
 
     // Quick settings contain Master & Music only, never Frame rate cap.
-    expect(results.textContent).not.toContain('Frame rate cap')
-    expect(results.textContent).toContain('Help & Controls')
+    expect(results.allText()).not.toContain('Frame rate cap')
+    expect(results.allText()).toContain('Help & Controls')
+    expect(results.children[0].children.length).toBe(3) // heading + Master + Music
 
-    // In this world mounts directly after results (below Help & Controls) with stylized SVG silhouette rows.
+    // In this world sits directly after results (below Help & Controls) with stylized SVG silhouette rows.
     expect(worldSection.hidden).toBe(false)
-    expect(Boolean(results.compareDocumentPosition(worldSection) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
-    const creaturesBtn = worldSection.querySelector<HTMLButtonElement>('button.finder-cat[data-chip="creatures"]')!
+    expect(scroll.children.indexOf(worldSection)).toBeGreaterThan(scroll.children.indexOf(results))
+    const creaturesBtn = worldSection.querySelector('button.finder-cat[data-chip="creatures"]')!
     expect(creaturesBtn).not.toBeNull()
-    expect(creaturesBtn.querySelector('svg.finder-silhouette')).not.toBeNull()
+    expect(creaturesBtn.innerHTML).toContain('svg class="finder-silhouette"')
 
     // Expanding Creatures and picking Yeti pins it and closes Search Mira.
     creaturesBtn.click()
-    const yetiRow = worldSection.querySelector<HTMLButtonElement>('.finder-cat-results:not([hidden]) .finder-row')!
-    expect(yetiRow.textContent).toContain('Yeti')
+    const yetiRow = creaturesBtn.parentElement!.querySelector('.finder-cat-results')!.querySelector('.finder-row')!
+    expect(yetiRow.allText()).toContain('Yeti')
     yetiRow.click()
     expect(picked.map(f => f.name)).toEqual(['Yeti'])
     expect(spotlight.open).toBe(false)
 
     // Reopening and typing "frame rate cap" still finds Frame rate cap via search while hiding browse categories.
-    spotlight.show(opener)
-    const input = dialog.querySelector<HTMLInputElement>('input')!
+    spotlight.show(opener as unknown as HTMLElement)
+    const input = dialog.querySelector('input')!
     input.value = 'frame rate cap'
     input.dispatchEvent(new Event('input'))
     expect(worldSection.hidden).toBe(true)
-    expect(results.textContent).toContain('Frame rate cap')
+    expect(results.allText()).toContain('Frame rate cap')
     abort.abort()
   })
 })

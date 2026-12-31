@@ -73,7 +73,7 @@ export class LobbySpotlight {
   readonly element = document.createElement('dialog')
   private readonly input: HTMLInputElement
   private readonly list: HTMLElement
-  private readonly worldSection: HTMLElement
+  private readonly worldSection: HTMLElement | null
   private readonly status: HTMLElement
   private readonly refresh: HTMLButtonElement
   private readonly signal: AbortSignal
@@ -119,7 +119,7 @@ export class LobbySpotlight {
     this.input = dialog.querySelector('input')!
     bindSearchClear(dialog, this.input, signal)
     this.list = dialog.querySelector('[role=grid]')!
-    this.worldSection = dialog.querySelector('.spotlight-world-finder')!
+    this.worldSection = dialog.querySelector('.spotlight-world-finder')
     this.status = dialog.querySelector('[role=status]')!
     this.refresh = dialog.querySelector('.lobby-spotlight-refresh')!
     this.refresh.addEventListener('click', () => { this.input.focus(); this.search() }, { signal })
@@ -231,7 +231,7 @@ export class LobbySpotlight {
     if (this.element.dataset.guide) this.leaveGuide()
     this.restoreControls()
     this.worldBrowser?.clearCategory()
-    this.worldSection.hidden = true
+    if (this.worldSection) this.worldSection.hidden = true
     this.render([], '')
     this.options.closed?.()
     if (restoreFocus && this.opener && this.opener.isConnected !== false && !this.opener.closest?.('[hidden], [inert]')) {
@@ -286,9 +286,11 @@ export class LobbySpotlight {
   }
 
   private syncWorldFinder(show: boolean): void {
+    const worldSection = this.worldSection
+    if (!worldSection) return
     const source = show ? (this.options.worldFinder?.() ?? null) : null
     if (!source || !source.from()) {
-      this.worldSection.hidden = true
+      worldSection.hidden = true
       return
     }
     if (!this.worldBrowser || this.worldBrowserSource !== source) {
@@ -303,15 +305,15 @@ export class LobbySpotlight {
       )
       const heading = document.createElement('h3')
       heading.textContent = 'In this world'
-      this.worldSection.replaceChildren(heading, this.worldBrowser.element)
+      worldSection.replaceChildren(heading, this.worldBrowser.element)
     }
     this.worldBrowser.refresh('')
-    this.worldSection.hidden = false
+    worldSection.hidden = false
   }
 
   /** Keep live distances and compass arrows fresh while Search Mira is open in play. */
   update(dt: number): void {
-    if (!this.open || this.worldSection.hidden) return
+    if (!this.open || !this.worldSection || this.worldSection.hidden) return
     this.worldBrowser?.tick(dt)
   }
 
