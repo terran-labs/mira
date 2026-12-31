@@ -21,7 +21,7 @@ function friend() {
   const root = new T.Group()
   const build = { tall: 1, girth: 1, head: 1, eye: 1, arm: 1, shag: .057, stoop: .25, grey: 0 }
   const b = yetiSkeleton(root, [], 1.05, build, 1)
-  const rig = { root, trunk: b.trunk, legs: b.limbs }
+  const rig = { root, trunk: b.trunk, legs: b.limbs, fold: [0, .48] as const }
   return { b, root, motion: yetiMotion(rig, b, build) }
 }
 
