@@ -1178,7 +1178,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         // measured edge narrows with the lip and stays zero under rock.
         const bank = max(cool.div(LAVA_SHORE_CHILL.riverScale), feeder.mul(edgeAttr)).toVar()
         const contact = max(max(wake.x, wake.y), wake.z)
-        cover.assign(smoothstep(.38, 1.65, bank).mul(float(1).sub(smoothstep(0, .66, contact))))
+        cover.assign(float(1).sub(smoothstep(0, .66, contact)))
         If(cover.greaterThan(0), () => {
           riverColour.assign(raftSurface(positionWorld.xz, uv(), bedFrame.x, stillDirection, speed.mul(clock), settle,
             bank, distSq, bubble, bankCrustCol, crustFloorCol, hotCol, amberCol, whiteCol))
@@ -1188,9 +1188,9 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         const skin = shade(positionWorld.xz, flowDir, stillFlowOffset, excess, depthIn, cool, sScale, bubble, wake.x, wake.y, wake.z)
         riverColour.assign(mix(skin, riverColour, cover))
       })
-      // Break the river skin in the last five metres. Match the strand
+      // Stretch the core over the final reach of the feeder. Match the strand
       // phase at the lip, then use flight time down the falling arc.
-      const lipRun = 5
+      const lipRun = 12
       If(falling.greaterThan(.001).and(confluence.y.greaterThan(-lipRun)), () => {
         const stretch = hermite(confluence.y, -lipRun, 1 / lipRun).toVar()
         const t = max(confluence.y, confluence.y.mul(1 / 6)).toVar()

@@ -91,11 +91,26 @@ export function raftSurface(world: Point, river: Point, invSize: Scalar, dir: Po
     const ocean = vec3(0).toVar()
     If(blend.lessThan(1), () => { ocean.assign(layer(scale)) })
     If(blend.greaterThan(0), () => { ocean.assign(mix(ocean, layer(scale.mul(.25)), blend)) })
+    // Bend long, slow currents through the fine grain. In this diagonal
+    // basis each world crossing adds 64 by 8 cells, both whole periods.
+    const bend = grain(sea.mul(.03125), float(8))
+    const lane = grain(sea.mul(vec2(.25, .03125)).add(bend.mul(3)), float(8))
+    ocean.y.addAssign(lane.sub(.5).mul(.48).mul(smoothstep(32, 104, distance)))
     field.assign(mix(field, ocean, smoothstep(.001, .999, settle)))
   })
   const skin = rock.add(floorCol.mul(.37)).mul(field.z.mul(field.z).add(.32))
   const ember = smoothstep(.085, .795, field.y)
   const glow = mix(red.mul(.12), amber.mul(.76), ember.mul(ember))
   const core = mix(glow, white, smoothstep(.83, 1.26, field.y.add(bubble)))
-  return mix(skin, core, max(field.x, smoothstep(.05, .55, bubble)))
+  const out = mix(skin, core, max(field.x, smoothstep(.05, .55, bubble))).toVar()
+  // The outer clinker is welded to the bank. Sample in world metres
+  // so it stays put as the current passes and matches across overlaps.
+  If(bank.lessThan(1.65), () => {
+    const p = world.mul(invSize).mul(4096).toVar()
+    const fleck = fallGrain(p).mul(.65).add(fallGrain(p.mul(4)).mul(.35))
+    const ember = smoothstep(.38, .83, fleck).toVar()
+    const crust = rock.add(red.mul(ember.mul(ember).mul(.09)))
+    out.assign(mix(crust, out, smoothstep(.38, 1.65, bank)))
+  })
+  return out
 }
