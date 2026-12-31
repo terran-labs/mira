@@ -3,7 +3,7 @@
  *
  * Kept separate from `conifers/coniferImpostor.ts` so Alpine conifer LOD work (#1109/#1256)
  * stays completely untouched while Fire's distant conifers, tree ferns, and cycads get:
- * - 4x4 supersampled soft bakes (80 texels per view) so thin branches and fronds never chew away on phones
+ * - 4x4 supersampled soft bakes (128 texels per view by default) so thin branches and fronds stay crisp on phones
  * - level outer views (rim of the hemi-octahedral map) so drivers see plants from their own height
  * - premultiplied coverage division so filtered edges keep the plant's own colour and night lamps
  * - matched leaf lighting (`useLeafLighting`) and night hold (`holdPlantAtNight`)
@@ -32,8 +32,9 @@ import { useLeafLighting } from '../surfaceLook'
 
 /** A soft bake reads a texel in this many places across and up, and keeps the share that is covered. */
 export const FIRE_SOFT_READS = 4
-/** Rows of frames a soft bake draws at a time. Its scratch is 2560 by 640 for 80 texel frames. */
+/** Rows of frames a soft bake draws at a time (2 at <= 80 texels, 1 above so scratch stays <= 4096 px wide). */
 const SOFT_ROWS = 2
+const softRowsFor = (frame: number) => (frame > 80 ? 1 : SOFT_ROWS)
 
 /** Outer views lie at the map's rim, level with the plant, so drivers see branches and cones at true height. */
 const viewAt = (i: number) => i / (IMPOSTOR_GRID - 1)
@@ -70,7 +71,7 @@ export function bakeFireImpostors(
   lights?: THREE.Node<'float'>,
 ): ImpostorAtlas {
   const t0 = performance.now()
-  const n = IMPOSTOR_GRID
+  const n = IMPOSTOR_GRID, softRows = softRowsFor(frame)
   const blockRows = geometries.length > 12 ? 4 : geometries.length > 8 ? 3 : geometries.length > 3 ? 2 : 1
   const cols = Math.ceil(geometries.length / blockRows)
   const rows = Math.ceil(geometries.length / cols)
@@ -118,9 +119,9 @@ export function bakeFireImpostors(
     const halfWidth = radius
     const col = i % cols, row = Math.floor(i / cols)
     variants.push({ radius, halfWidth, centerY, col, row, upright: false })
-    for (let from = 0; from < n; from += SOFT_ROWS) {
-      const mesh = new THREE.InstancedMesh(geometry, colour, n * SOFT_ROWS)
-      for (let fy = from; fy < from + SOFT_ROWS; fy++) for (let fx = 0; fx < n; fx++) {
+    for (let from = 0; from < n; from += softRows) {
+      const mesh = new THREE.InstancedMesh(geometry, colour, n * softRows)
+      for (let fy = from; fy < from + softRows; fy++) for (let fx = 0; fx < n; fx++) {
         const d = hemiOctDecode(viewAt(fx), viewAt(fy))
         const { right, up } = frameBasis(d)
         basis.set(right.x, right.y, right.z, 0, up.x, up.y, up.z, 0, d.x, d.y, d.z, 0, 0, 0, 0, 1)
@@ -149,9 +150,9 @@ export function bakeFireImpostors(
     renderer.autoClear = true
     // Black with zero alpha adds nothing, so the block mean is premultiplied colour/normal/light.
     renderer.setClearColor(0x000000, 0)
-    softBake(renderer, colorTarget, true, scene, camera, parts, variants, frame)
+    softBake(renderer, colorTarget, true, scene, camera, parts, variants, frame, softRows)
     for (const mesh of meshes) mesh.material = normals
-    softBake(renderer, normalTarget, false, scene, camera, parts, variants, frame)
+    softBake(renderer, normalTarget, false, scene, camera, parts, variants, frame, softRows)
   } catch (error) {
     deferTextureDispose(colorTarget)
     deferTextureDispose(normalTarget)
@@ -180,8 +181,9 @@ function softBake(
   parts: readonly { mesh: THREE.InstancedMesh; variant: number; from: number }[],
   variants: readonly ImpostorVariant[],
   frame: number,
+  softRows: number,
 ): void {
-  const n = IMPOSTOR_GRID, wide = n * frame, high = SOFT_ROWS * frame
+  const n = IMPOSTOR_GRID, wide = n * frame, high = softRows * frame
   const scratch = new THREE.RenderTarget(wide * FIRE_SOFT_READS, high * FIRE_SOFT_READS, { depthBuffer: true, generateMipmaps: false })
   scratch.texture.name = 'Fire impostor soft bake'
   if (srgb) scratch.texture.colorSpace = THREE.SRGBColorSpace
@@ -317,7 +319,11 @@ export function fireImpostorMaterial(
       const total = firstWeight.add(secondWeight)
       uvA.assign(frameUV(first))
       uvB.assign(frameUV(second))
-      weights.assign(vec2(firstWeight.div(total), secondWeight.div(total)))
+      // Quintic smoothstep holds the dominant view crisp near 15 to 25 m while keeping C2 smooth
+      // rotation across hemi-octahedral seams (#1700).
+      const t = firstWeight.div(total)
+      const w = t.mul(t).mul(t).mul(t.mul(t.mul(6).sub(15)).add(10))
+      weights.assign(vec2(w, w.oneMinus()))
     }
     const farBand = far.mul(IMPOSTOR_FAR_BAND.share).clamp(IMPOSTOR_FAR_BAND.min, IMPOSTOR_FAR_BAND.max)
     fade.assign(clamp(dist.sub(near).div(band), 0, 1).mul(clamp(far.sub(dist).div(farBand), 0, 1)))

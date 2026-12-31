@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { LodField, lodHysteresis, lodViewFactor } from '../../src/world/lod/lodTransitions'
+import { fireFarDots, LodField, lodHysteresis, lodViewFactor } from '../../src/world/lod/lodTransitions'
+import { bakeFireImpostors } from '../../src/world/terrain/fireFlora/fireImpostor'
 import {
   FIRE_LOD,
   fireFloraCutoffs,
@@ -143,12 +144,48 @@ describe('Fire flora in-motion continuity (#1700)', () => {
     }
   })
 
-  it('keeps FireFlora.ts free of sector-based occlusion skipping', () => {
+  it('keeps FireFlora.ts free of sector-based occlusion skipping and sharpens 128 px impostor bakes', () => {
     const reachesPhone = fireFloraReachesFor(true, 0.75)
     const reachesDesk = fireFloraReachesFor(false, 1.0)
     expect(reachesPhone[0]).toBeGreaterThan(0)
     expect(reachesPhone[1]).toBeGreaterThan(reachesPhone[0])
     expect(reachesDesk[0]).toBe(45)
     expect(reachesDesk[1]).toBe(105)
+    expect(fireFarDots.def.default).toBe(128)
+
+    // Verify 128 px soft bake uses 1 row per scratch slice (4096x512), fills the whole atlas, and leaks zero targets.
+    const map = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
+    const live = new Set<THREE.RenderTarget>()
+    const filled = new Map<THREE.RenderTarget, number>()
+    let maxScratchW = 0
+    let target: THREE.RenderTarget | null = null
+    const renderer = {
+      autoClear: true,
+      getRenderTarget: () => null,
+      getClearColor: (c: THREE.Color) => c,
+      getClearAlpha: () => 1,
+      setClearColor() {},
+      setRenderTarget(next: THREE.RenderTarget | null) {
+        target = next
+        if (!next || filled.has(next)) return
+        live.add(next)
+        filled.set(next, 0)
+        if (next.depthBuffer) maxScratchW = Math.max(maxScratchW, next.width)
+        next.addEventListener('dispose', () => live.delete(next))
+      },
+      render(scene: THREE.Scene, camera: THREE.OrthographicCamera) {
+        const quad = scene.children[0] as THREE.Mesh<THREE.PlaneGeometry>
+        if (scene.children.length === 1 && camera.right - camera.left === target!.width) {
+          filled.set(target!, filled.get(target!)! + quad.geometry.parameters.width * quad.geometry.parameters.height)
+        }
+      },
+    }
+    const plants = [1, 2, 3].map((h) => new THREE.BoxGeometry(1, h, 1))
+    const baked = bakeFireImpostors(renderer as unknown as THREE.WebGPURenderer, plants, map, 128)
+    expect(maxScratchW).toBeLessThanOrEqual(4096)
+    expect([...live].map((t) => t.texture)).toEqual([baked.color, baked.normal])
+    for (const t of live) expect(filled.get(t)).toBe(t.width * t.height)
+    baked.dispose()
+    expect(live.size).toBe(0)
   })
 })
