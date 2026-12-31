@@ -1,7 +1,8 @@
 /** The same cut and specular response for spires, slabs and exposed crust. */
-import { PhysicalLightingModel, type NodeBuilder } from 'three/webgpu'
-import { Fn, cameraViewMatrix, diffuseColor, float, glslFn, mix, normalView, positionViewDirection, roughness, smoothstep, vec3, vec4, wgslFn } from 'three/tsl'
-import { nightGroundLightU } from './caves/skyAccessNodes'
+import { PhysicalLightingModel, Vector3, type NodeBuilder } from 'three/webgpu'
+import { Fn, cameraViewMatrix, diffuseColor, float, glslFn, mix, normalView, positionViewDirection, renderGroup, roughness, smoothstep, uniform, vec3, vec4, wgslFn } from 'three/tsl'
+import { skyAccessLight } from './caves/skyAccessNodes'
+import { nightAmount, smoothstep as fade } from '../sky/skyMath'
 import { compact } from '../../core/shaderF16'
 
 type Signal = any // TSL node
@@ -150,19 +151,34 @@ export function fireSoil(p: Signal, foot: Signal, deposit: Signal, joint: Signal
   return colour.toVar()
 }
 
-type Ground = { glass: Signal; kept: Signal; natural: Signal; sunUp: Signal }
+type Ground = { glass: Signal; kept: Signal; natural: Signal; sun: Signal }
+
+// The hemisphere catches the bright horizon at dusk. Limit the scattered
+// sky by elevation until starlight takes over. All faces share this curve.
+function fireSky(sun: Signal) {
+  const value = new Vector3()
+  return uniform(value).setGroup(renderGroup).onRenderUpdate(() => {
+    const y = sun.value.y
+    const night = nightAmount(y)
+    const sky = skyAccessLight.groundLight * 1.52
+    const level = Math.min(sky, .05 + .33 * Math.max(y, 0))
+    return value.set(level + (sky - level) * night, night, 1 - fade(.22, .71, y))
+  })
+}
 
 class FireGlassLighting extends PhysicalLightingModel {
   private readonly glass: Signal
   private readonly kept: Signal
   private readonly nightPolish: Signal
+  private readonly fill: Signal
   constructor(private readonly ground?: Ground) {
     super()
     this.glass = ground?.glass ?? float(1)
     this.kept = ground?.kept ?? float(1)
-    // Follow skyMath.nightAmount. Rough joints return no violet sheen.
+    this.fill = ground && fireSky(ground.sun)
+    // Rough joints return no violet sheen.
     this.nightPolish = ground
-      ? smoothstep(-.2, 0, ground.sunUp).oneMinus().mul(smoothstep(.23, .69, roughness).oneMinus())
+      ? this.fill.y.mul(smoothstep(.23, .69, roughness).oneMinus())
       : float(0)
   }
 
@@ -179,12 +195,9 @@ class FireGlassLighting extends PhysicalLightingModel {
     const body = diffuseColor.rgb.dot(weights).clamp(0, .04).sqrt()
     // A low key leaves more of the surface lit by the broad sky. Its
     // measured radiance still sets the scale and follows clouds and dusk.
-    const lowSun = smoothstep(.22, .71, this.ground.sunUp).oneMinus()
-    // The low sun catches the bright horizon. Bound its contribution
-    // by elevation so a whole slope cannot light up as the sun sets.
-    const day = smoothstep(-.2, 0, this.ground.sunUp)
-    const soil = this.ground.natural.sub(this.glass).mul(day)
-    const level = nightGroundLightU.mul(1.52).min(mix(1, this.ground.sunUp.mul(.33).add(.05), day))
+    const lowSun = this.fill.z
+    const soil = this.ground.natural.mul(this.kept).sub(this.glass).mul(this.fill.y.oneMinus())
+    const level = this.fill.x
     const overcast = body.mul(level).mul(ambientOcclusion.mul(.27).add(.73))
     const light = sky.add(reflectedLight.directDiffuse).dot(weights)
     const lift = overcast.sub(light.mul(mix(.71, 1.12, lowSun))).max(0).mul(this.ground.natural).mul(this.kept)
@@ -193,9 +206,9 @@ class FireGlassLighting extends PhysicalLightingModel {
     const violet = vec3(.56, .08, 1.45).mul(this.nightPolish).mul(this.glass)
     // Ash and moss scatter their own colour. Keep the existing sheen
     // on bare rock and the full night response on every surface.
-    const loam = diffuseColor.rgb.max(0).sqrt().mul(vec3(1.14, 1, .79))
+    const loam = diffuseColor.rgb.mul(vec3(3, 8.4, 10)).add(vec3(.132, .018, .02))
     sky.addAssign(mix(vec3(.96, .96, 1.12).add(violet).mul(lift),
-      loam.mul(level).mul(4.3).mul(ambientOcclusion), soil))
+      loam.mul(level).mul(ambientOcclusion), soil))
   }
 
   override indirectSpecular(builder: NodeBuilder): void {
