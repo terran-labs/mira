@@ -2848,12 +2848,26 @@ export function* riverSurfaceSteps(
     }
     return true
   }
+  let lip = -1
   for (let i = 0; i < pathLen; i++) {
     if (i % rows === 0) yield
     const prev = path[i > 0 ? i - 1 : 0]
     // Reserve one interval for the split. Keep both waterlines at their
     // measured positions even when the number of columns changes with LOD.
     const section = path[i].fall
+    // Measure back along the surface. Five metres on the map can be
+    // most of a steep hillside. Cool the shoulders before the split so
+    // the molten centre narrows into the lip without moving the banks.
+    let upstream = 0, inset = 0
+    if (section && section.t < 0) {
+      if (i > lip) {
+        lip = i
+        while (lip < pathLen - 1 && (path[lip].fall?.t ?? 0) < 0) lip++
+      }
+      upstream = distances[lip] - distances[i]
+      const taper = Math.max(0, 1 - upstream / 9)
+      inset = Math.max(0, section.half - (path[lip].fall?.half ?? section.half)) * taper * taper
+    }
     const fitted = section?.vertices
     const count = fitted?.offsets.length ?? cols
     const first = vi
@@ -2991,11 +3005,11 @@ export function* riverSurfaceSteps(
       speed[vi] = rowSpeed[row]
       slopes[vi] = slope
       churn[vi] = rowChurn[row]
-      edge[vi] = edgeVal
-      // A lava fall cannot be a confluence. Negative blend marks the
-      // falling part of the ribbon, leaving fade free for time of flight.
+      edge[vi] = inset ? Math.max(0, edgeVal - inset) : edgeVal
+      // Negative blend marks the fitted lava strip. Its second component
+      // carries negative metres upstream, then flight time from 0 to 1.
       confluence[v2] = fall ? -Math.min(1, 2 * (1 + fall.t)) : row >= flowingFrom ? 0 : p.blend
-      confluence[v2 + 1] = fall ? fall.t : p.fade
+      confluence[v2 + 1] = upstream ? -upstream : fall ? fall.t : p.fade
       vi++
     }
     if (i) {
