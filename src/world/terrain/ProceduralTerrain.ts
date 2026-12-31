@@ -821,7 +821,7 @@ export class ProceduralTerrain implements Terrain {
 
   private *rebuildObsidian() {
     const { bladeClusters, fireShelves, size } = this.data
-    if (!bladeClusters?.length && !fireShelves?.length) {
+    if (!bladeClusters?.length && !fireShelves?.length && !this.data.lava.rivers.some(r => r.glassLips?.length)) {
       if (this.obsidian) this.game.remove(this.obsidian)
       this.obsidian = undefined
       return
