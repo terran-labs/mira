@@ -50,6 +50,18 @@ describe('individual Rust Tumblers (#1746)', () => {
     }
   })
 
+  it('looks beyond a flat starting patch for a safe run, without taking a sheer drop', () => {
+    const flatRadius = 95
+    const ground = (x: number, z: number) => {
+      const d = Math.hypot(x - centre.x, z - centre.z)
+      return 10 + Math.max(0, Math.min(55, d - flatRadius)) * .2
+    }
+    const plan = planAres({ ...sand, ground }, pad)!
+    expect(plan.dune).toBe(true)
+    const cliff = planAres({ ...sand, ground: (x, z) => Math.hypot(x - centre.x, z - centre.z) < flatRadius ? 10 : 80 }, pad)!
+    expect(cliff.dune).toBe(false)
+  })
+
   it('climbs to the lip, wiggles, then rolls downhill and unfolds on whole turns', () => {
     for (const [i, r] of hill.routines.entries()) {
       const j = r.legs.findIndex(s => s.activity === Activity.Climb)

@@ -162,19 +162,30 @@ function* siteOk(world: AresWorld, x: number, z: number, radius: number): Genera
   return true
 }
 
-/** The nearest free disc to the pad, largest scale first. */
+/** Keep the first safe flat as a fallback, but prefer a place with a playable slope.
+ * A cheap relief check skips the long stretches of level canyon floor. */
 function* findSite(world: AresWorld, pad: { x: number; z: number }) {
   const turn = hash(world.seed, 0xa7e5) % 16
+  let fallback: { x: number; z: number; radius: number; scale: number; run?: Run } | undefined
   for (const scale of [1, .8, .62, .48]) {
     const radius = ARES.site * scale
     for (const out of [130, 190, 260, 340, 430, 540, 680]) for (let k = 0; k < 16; k++) {
       const [cx, cz] = RING16[(k + turn) % 16]
       const x = pad.x + cx * out, z = pad.z + cz * out
       if (k % 4 === 0) yield
-      if (yield* siteOk(world, x, z, radius)) return { x, z, radius, scale }
+      const reach = ARES.dune * scale, centre = world.ground(x, z)
+      const relief = RING16.some(([dx, dz]) => Math.abs(world.ground(x + dx * reach, z + dz * reach) - centre) > .75)
+      if (fallback && !relief) continue
+      if (!(yield* siteOk(world, x, z, radius))) continue
+      const site = { x, z, radius, scale }
+      fallback ??= site
+      if (relief) {
+        const run = yield* findDune(world, site, scale)
+        if (run) return { ...site, run }
+      }
     }
   }
-  return undefined
+  return fallback
 }
 
 interface Run { tx: number; tz: number; bx: number; bz: number; dx: number; dz: number; drop: number }
@@ -339,9 +350,8 @@ export function planAres(world: AresWorld, pad: { x: number; z: number }): AresP
 export function* planAresSteps(world: AresWorld, pad: { x: number; z: number }): Generator<SliceStep, AresPlan | undefined> {
   const site = yield* findSite(world, pad)
   if (!site) return undefined
-  const { scale } = site
+  const { scale, run } = site
   const seed = world.seed
-  const run = yield* findDune(world, site, scale)
   yield
   // Keep the long crossing downwind.
   const far = ARES.round * scale
@@ -372,5 +382,5 @@ export function* planAresSteps(world: AresWorld, pad: { x: number; z: number }):
       inX: -RING3[j][0], inZ: -RING3[j][1],
     })
   }
-  return { seed, site: { x: site.x, z: site.z, radius: site.radius }, scale, dune: Boolean(run), routines, segments: [wind], cycle: routines[0].period, skimmers }
+  return { seed, site: { x: site.x, z: site.z, radius: site.radius }, scale, dune: routines.some(r => r.legs.some(s => s.activity === Activity.JoyRoll)), routines, segments: [wind], cycle: routines[0].period, skimmers }
 }
