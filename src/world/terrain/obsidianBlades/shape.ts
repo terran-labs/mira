@@ -1,6 +1,7 @@
 import { Vector3 } from 'three/webgpu'
 import { rng, subSeed } from '../noise'
 
+import { glassWave, span, spread, type Direction } from './direction'
 import type { Blade, BladeCluster } from './layout'
 export type { Blade, BladeCluster } from './layout'
 export type Ground = (x: number, z: number) => number
@@ -12,13 +13,12 @@ interface Face {
 
 /** Each piece stays convex. The contact hull can use these same vertices before
  * any rendering detail is added. Index loops wind outwards. */
-export interface Shard {
+export interface Shard extends Direction {
   points: Vector3[]
   faces: Face[]
   seed: number
   foot: number
   height: number
-  turn: number
   driftX: number
   driftZ: number
 }
@@ -55,25 +55,28 @@ function cut(points: Vector3[], faces: Face[], plane: Vector3, limit: number, br
   c.multiplyScalar(1 / loop.length)
   const u = points[loop[0]].clone().sub(c).normalize()
   const v = plane.clone().cross(u)
-  const angle = (i: number) => {
+  // Wind the new cap by half plane, then by the sign of the cross
+  // product within that half. No polar angle participates in a hull.
+  const rim = loop.map(i => {
     const d = points[i].clone().sub(c)
-    return Math.atan2(d.dot(v), d.dot(u))
-  }
-  loop.sort((a, b) => angle(a) - angle(b))
-  faces.push({ loop, broken })
+    return { i, x: d.dot(u), y: d.dot(v) }
+  })
+  rim.sort((a, b) => Number(a.y >= 0) - Number(b.y >= 0) || a.y * b.x - a.x * b.y || b.x - a.x)
+  faces.push({ loop: rim.map(p => p.i), broken })
 }
 
-function wedge(cluster: BladeCluster, b: Blade, x: number, z: number, lean: number, heightAt: Ground, slab: boolean): Shard {
+function wedge(cluster: BladeCluster, b: Blade, x: number, z: number, lean: Direction, heightAt: Ground, slab: boolean): Shard {
   const r = rng(b.seed)
   // A site reserves a disc against roads, pads and other fixed scenery.
   // Bring the root inside before sampling, including on sloping ground.
-  const rootScale = Math.min(1, cluster.radius * 0.8 / Math.max(0.01, Math.hypot(x - cluster.x, z - cluster.z)))
+  const rootScale = Math.min(1, cluster.radius * 0.8 / Math.max(0.01, span(x - cluster.x, z - cluster.z)))
   x = cluster.x + (x - cluster.x) * rootScale
   z = cluster.z + (z - cluster.z) * rootScale
   const foot = heightAt(x, z)
-  const across = Math.fround(Math.cos(b.turn)), along = Math.fround(Math.sin(b.turn))
-  const drift = Math.fround(Math.tan(b.tilt))
-  const driftX = Math.fround(Math.sin(lean)) * drift, driftZ = Math.fround(Math.cos(lean)) * drift
+  const across = Math.fround(b.dirZ), along = Math.fround(b.dirX)
+  const lateral = glassWave(b.tilt)
+  const drift = Math.fround(lateral / Math.sqrt(1 - lateral * lateral))
+  const driftX = Math.fround(lean.dirX) * drift, driftZ = Math.fround(lean.dirZ) * drift
   // An unequal heel and cutting edge. The two long faces have different
   // lengths. Scaling the whole section about one point keeps them planar.
   const shoulder = r() * 0.2 - 0.1
@@ -130,7 +133,7 @@ function wedge(cluster: BladeCluster, b: Blade, x: number, z: number, lean: numb
     p.x = x + (p.x - x) * scale
     p.z = z + (p.z - z) * scale
   }
-  return { points: vertices, faces: kept, seed: b.seed, foot, height: b.height, turn: b.turn,
+  return { points: vertices, faces: kept, seed: b.seed, foot, height: b.height, dirX: b.dirX, dirZ: b.dirZ,
     driftX: driftX * scale, driftZ: driftZ * scale }
 }
 
@@ -140,9 +143,9 @@ export function clusterShards(cluster: BladeCluster, heightAt: Ground): Shard[] 
   const main = cluster.blades.reduce((a, b) => a.height >= b.height ? a : b)
   for (const b of cluster.blades) {
     const x = cluster.x + b.dx, z = cluster.z + b.dz
-    pieces.push(wedge(cluster, b, x, z, cluster.lean, heightAt, false))
+    pieces.push(wedge(cluster, b, x, z, cluster, heightAt, false))
     const r = rng(subSeed(b.seed, 1))
-    const sin = Math.sin(b.turn), cos = Math.cos(b.turn)
+    const sin = b.dirX, cos = b.dirZ
     // Partly detached leaves of the same flow split away along the two
     // broad walls. Keep large stretches of unbroken black between splits.
     const leaves = b === main ? 5 : b.height > main.height * 0.38 ? 1 : 0
@@ -151,18 +154,18 @@ export function clusterShards(cluster: BladeCluster, heightAt: Ground): Shard[] 
       const u = side * (i % 2 ? -1 : 1) * b.width * (0.32 + r() * 0.19)
       const v = b.depth * (i === 2 ? 0.28 : i === 3 ? -0.46 : i === 4 ? 0.47 : r() * 0.46 - 0.31)
       const leaf = {
-        ...b, seed: subSeed(b.seed, 10 + i), turn: b.turn + r() * 0.38 - 0.19,
+        ...b, seed: subSeed(b.seed, 10 + i), ...spread(b, r() * 0.38 - 0.19),
         width: b.width * (0.14 + r() * 0.21), depth: b.depth * (0.19 + r() * 0.28),
         height: b.height * (i === 2 ? 0.25 + r() * 0.17 : i === 3 ? 0.53 + r() * 0.26 : i === 4 ? 0.39 + r() * 0.21 : 0.49 + r() * 0.47),
         tilt: b.tilt * (0.73 + r() * 0.44),
       }
-      pieces.push(wedge(cluster, leaf, x + u * cos + v * sin, z - u * sin + v * cos, cluster.lean, heightAt, false))
+      pieces.push(wedge(cluster, leaf, x + u * cos + v * sin, z - u * sin + v * cos, cluster, heightAt, false))
     }
     // Broad, low sheets run down from the spine. Group the little blocks
     // along the same joints as the long ones instead of a ring of gravel.
     const aprons = b === main ? 5 : 2
     for (let i = 0; i < aprons; i++) {
-      const turn = b.turn + (i % 2 ? 0 : Math.PI) + (r() - 0.5) * 2.1
+      const turn = spread(b, (r() - 0.5) * 2.1, i % 2 ? 1 : -1)
       const reach = Math.min(cluster.radius * 0.71, b.depth * (0.55 + r() * 0.5))
       const h = Math.min(b.height * 0.22, reach * (0.28 + r() * 0.36))
       const count = b === main ? 3 : 2
@@ -170,11 +173,11 @@ export function clusterShards(cluster: BladeCluster, heightAt: Ground): Shard[] 
         const scale = j ? 0.24 + r() * 0.46 : 1
         const length = reach * (j ? 0.73 + r() * 0.45 : 0.58)
         const offset = (r() - 0.5) * b.width * 1.9
-        const sx = x - Math.sin(turn) * length + Math.cos(turn) * offset
-        const sz = z - Math.cos(turn) * length - Math.sin(turn) * offset
+        const sx = x - turn.dirX * length + turn.dirZ * offset
+        const sz = z - turn.dirZ * length - turn.dirX * offset
         const slab = {
           ...b, seed: subSeed(b.seed, i * 4 + j + 32), tilt: 0.21 + r() * 0.52,
-          turn: turn + (r() - 0.5) * 0.56, width: b.width * (0.43 + r() * 0.64) * scale,
+          ...spread(turn, (r() - 0.5) * 0.56), width: b.width * (0.43 + r() * 0.64) * scale,
           depth: reach * (1.0 + r() * 0.43) * scale, height: h * scale,
         }
         pieces.push(wedge(cluster, slab, sx, sz, turn, heightAt, true))

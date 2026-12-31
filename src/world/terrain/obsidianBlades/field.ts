@@ -10,6 +10,7 @@ import type { TerrainStaticObstacle } from '../../Terrain'
 import type { RockShell } from '../graniteBoulders/rockShell'
 import { type Bounds, ObsidianDraw, packObsidian } from './draw'
 import type { GlassSources } from './ember'
+import { span } from './direction'
 import { glassFalls, glassSill } from './falls'
 import { bladeGeometry } from './geometry'
 import { obsidianObstacles, sillBounds } from './obstacles'
@@ -109,16 +110,16 @@ export class ObsidianField implements System {
     }
     for (const s of shelves) {
       const cap = shelfProfile(s, heightAt)
-      sites.push({ x: s.x, z: s.z, radius: Math.hypot(s.width / 2 + 6, s.length + 3),
+      sites.push({ x: s.x, z: s.z, radius: span(s.width / 2 + 6, s.length + 3),
         topY: s.ground + s.rise, bottom: s.ground - 2, shelf: true, dx: 0, dz: 0, solids: [] })
       contacts.push([capCollider(cap)])
       shapes.push([capGeometry([s], heightAt, cap), capGeometry([s], heightAt, distantCap(cap))])
       yield
     }
 
-    if (heat) for (const river of heat.lava.rivers) {
+    if (heat) for (const [i, river] of heat.lava.rivers.entries()) {
       if (!river.glassLips?.length) continue
-      for (const fall of glassFalls({ heightAt }, river, heat.sea)) {
+      for (const fall of glassFalls({ heightAt }, river, heat.sea, heat.rivers?.[i])) {
         const shards = glassSill(fall)
         const bounds = sillBounds(fall.p, fall.q, river.width)
         const { x, z } = bounds

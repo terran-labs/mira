@@ -11,10 +11,10 @@ import { obsidianMap } from '../../src/world/terrain/obsidianBlades/map'
 import { clearOfRocks } from '../../src/world/terrain/rockClearance'
 
 const blade: BladeCluster = {
-  x: 12, z: 24, radius: 25, lean: 0.5, ground: 0,
-  blades: [{ dx: 0, dz: 0, height: 43, width: 7, depth: 15, turn: 0.5, tilt: 0.24, seed: 774 }],
+  x: 12, z: 24, radius: 25, dirX: .48, dirZ: Math.sqrt(1 - .48 * .48), ground: 0,
+  blades: [{ dx: 0, dz: 0, height: 43, width: 7, depth: 15, dirX: .48, dirZ: Math.sqrt(1 - .48 * .48), tilt: 0.24, seed: 774 }],
 }
-const cap: Shelf = { x: 80, z: 0, width: 30, length: 12, heading: 0, ground: 0, rise: 8, thick: 1.4, seed: 42 }
+const cap: Shelf = { x: 80, z: 0, width: 30, length: 12, dirX: 0, dirZ: 1, ground: 0, rise: 8, thick: 1.4, seed: 42 }
 const flat = () => 0
 
 beforeAll(async () => { await initPhysics() })
@@ -63,7 +63,7 @@ it('keeps wrapped rock solid for a hook, makes room for a buried save and leaves
 })
 
 it('marks the two banks on the map without painting over the gap or the next world', () => {
-  const opposite = { ...cap, z: 16, heading: Math.PI }
+  const opposite = { ...cap, z: 16, dirZ: -1 }
   const map = obsidianMap([blade], [cap, opposite], 256, 256)!
   const at = (x: number, z: number) => map[(128 + z) * 256 + x + 128]
   expect(at(blade.x, blade.z)).toBeTruthy()
@@ -164,6 +164,16 @@ it('splits the ribbon over the lip and buries the two banks in solid glass', () 
     const buried = lavaFallLine({ heightAt: () => 15 }, river, draped, 0)
     expect(buried).toEqual(draped)
     expect(fallImpacts(buried)).toHaveLength(0)
+
+    // On a shallow coast the seated river can reach sea level before
+    // the planned toe. It must leave neither a dry gate nor a hidden hull.
+    const short = [points[0], points[1], { x: 0, y: 0, z: 1 }]
+    expect(lavaFallLine(ground, river, short, 0)).toEqual(short)
+    drain(field.rebuildSteps([], [], ground.heightAt, 256, {
+      lava: { lake: null, pools: [], rivers: [river] }, rivers: [short], sea: 0,
+    }))
+    expect(field.active).toBe(false)
+    expect(world.colliders.len()).toBe(0)
   } finally {
     mesh.dispose()
     field.dispose()

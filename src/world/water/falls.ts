@@ -694,13 +694,13 @@ export function lipNotchProfile(u: number, width = 6): number {
  * Stays at `1` at the lip (`t = 0`), contracts smoothly as the accelerating sheet thins under
  * gravity, and stays strictly inside the bank-cleared launch width so rock flanks are never pierced.
  */
-export function ballisticWidthFactor(v0: number, gravity: number, age: number, duration: number, tapered = false): number {
+export function ballisticWidthFactor(v0: number, gravity: number, age: number, duration: number, tapered = false, wave = Math.sin): number {
   const t = duration > 1e-6 ? Math.min(1, Math.max(0, age / duration)) : 0
   const thin = ballisticSheetThickness(v0, gravity, age)
   const waist = tapered ? 0.24 : 0.18
   // Smoothstep easing keeps full river-lip width across the crest before narrowing along the fall.
   const ease = t * t * (3 - 2 * t)
-  const arch = Math.sin(Math.PI * ease)
+  const arch = wave(Math.PI * ease)
   return Math.max(0.58, Math.min(1, 1 - waist * (0.4 + 0.6 * (1 - thin)) * arch))
 }
 
@@ -713,6 +713,9 @@ export function buildFallSheet(
   lip: Point, foot: Point, width: number, gravity: number, maxSpeed: number,
   tapered = false,
   samplesPerMetre: 1 | 8 = 1,
+  // Glass takes its collider edge from this curve and supplies a
+  // reproducible wave. Water sheets are purely visual.
+  wave = Math.sin,
 ): THREE.BufferGeometry | null {
   const dx = foot.x - lip.x, dz = foot.z - lip.z
   const run = Math.sqrt(dx * dx + dz * dz), drop = lip.y - foot.y
@@ -736,7 +739,7 @@ export function buildFallSheet(
     const vCoord = t * duration
     const x = lip.x + dx * t, z = lip.z + dz * t, y = ballisticSheetHeight(lip.y, gravity, vCoord)
     // Volume-conserving narrowing along the accelerating ballistic drop, strictly within the bank envelope.
-    const half = width * .5 * ballisticWidthFactor(launchSpeed, gravity, vCoord, duration, tapered)
+    const half = width * .5 * ballisticWidthFactor(launchSpeed, gravity, vCoord, duration, tapered, wave)
     // A ridge inside the channel can clear both banks and still pierce the sheet.
     const intervals = Math.max(2, 2 * Math.ceil(half * samplesPerMetre))
     const invIntervals = 2 / intervals

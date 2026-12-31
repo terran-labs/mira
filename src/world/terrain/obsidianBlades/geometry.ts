@@ -27,8 +27,7 @@ export function bladeGeometry(shards: readonly Shard[], close = true) {
   }
   const a = new Vector3(), b = new Vector3(), p = new Vector3(), n = new Vector3(), centre = new Vector3()
   for (const shard of shards) {
-    const { points, faces, height, foot, turn, driftX, driftZ } = shard
-    const sin = Math.sin(turn), cos = Math.cos(turn)
+    const { points, faces, height, foot, dirX: sin, dirZ: cos, driftX, driftZ } = shard
     const r = rng(shard.seed)
     const corners = points.map(() => new Vector3())
     const axes = faces.map(({ loop }) => {

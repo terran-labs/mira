@@ -191,7 +191,7 @@ export function structuralOccupancy(data: TerrainData, wrecks: readonly { x: num
   // The ground beneath the decks is flat enough to grow trees. Leave both
   // the deck and the run onto its toe open, including the outer corners.
   for (const s of data.fireShelves ?? []) {
-    const dx = Math.sin(s.heading), dz = Math.cos(s.heading)
+    const dx = s.dirX, dz = s.dirZ
     const step = s.length / 2
     const radius = Math.hypot(s.width / 2 + 6, step / 2)
     for (let i = 0; i < 3; i++) {

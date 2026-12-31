@@ -10,7 +10,7 @@ export type { Shelf } from './layout'
 /** Drive toward the lip at (x,z), along +Z turned towards +X. The ground
  * makes the climb. These plates cap only the last metres by the crack. */
 export function shelfProfile(s: Shelf, heightAt: Ground) {
-  const sin = Math.fround(Math.sin(s.heading)), cos = Math.fround(Math.cos(s.heading))
+  const sin = Math.fround(s.dirX), cos = Math.fround(s.dirZ)
   // Sample the last piece of the rising ground. Across the lane use one
   // span so a skid plate cannot follow the seam of two triangle strips.
   const rows = Math.max(8, Math.ceil(s.length)), columns = 1, stride = 2
@@ -208,7 +208,7 @@ export function capGeometry(shelves: readonly Shelf[], heightAt: Ground, cap?: C
     const { points, indices, rows, stride, deck, walls, rubble, ring } = cap ?? shelfProfile(s, heightAt)
     const phase = rng(s.seed)() * 51
     const base = position.length / 3
-    const sin = Math.sin(s.heading), cos = Math.cos(s.heading)
+    const sin = s.dirX, cos = s.dirZ
     const flow = (p: Vector3, rough: number, rim: number) => {
       const dx = p.x - s.x, dz = p.z - s.z
       fracture.push(phase + dx * cos - dz * sin, dx * sin + dz * cos, rough, rim)
