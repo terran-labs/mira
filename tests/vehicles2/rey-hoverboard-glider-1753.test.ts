@@ -12,7 +12,7 @@
  * exports. Feel-tuned numbers are not pinned.
  */
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { Vector3 } from 'three/webgpu'
+import { Matrix4, Vector3, type Bone } from 'three/webgpu'
 import { params } from '../../shared/params'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { Rey } from '../../src/vehicles/rey/Rey'
@@ -720,6 +720,14 @@ describe('overhead board glider on the real rider (#1753)', () => {
       expect(cuff.distanceTo(grip)).toBeLessThan(0.04)
       // Each hand is on its own side.
       expect(cuff.x * side).toBeGreaterThan(0.15)
+    }
+    // The drawn skin holds on too: its bones are copies of these joints, taken after the pose.
+    const bones: Bone[] = []
+    rey.rig.object.traverse(node => { if ((node as Bone).isBone) bones.push(node as Bone) })
+    expect(bones.length).toBeGreaterThan(0)
+    for (const arm of [leftArm, rightArm]) for (const joint of [arm.shoulder, arm.elbow, arm.wrist]) {
+      const want = new Matrix4().compose(joint.position, joint.quaternion, joint.scale).elements
+      expect(bones.some(bone => bone.matrix.elements.every((e, i) => Math.abs(e - want[i]) < 1e-6))).toBe(true)
     }
     // Let go and the hands come off and the board comes down.
     input.brakes = false

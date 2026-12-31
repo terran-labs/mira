@@ -1707,6 +1707,9 @@ export class Rey extends Vehicle {
     this.rig.update(pose)
     // Last, over the finished pose: the board swings up and both hands take its rails.
     this.gliderPose.apply(this.rig, this.gliderPitch)
+    // The rig hands its joints to the drawn skin inside `update`, before this pose exists.
+    // Hand them over once more, or the skin keeps the falling arms while the board flies above.
+    if (this.gliderPose.blend > 0) this.rig.copyExpression(this.rig)
     this.ridePosition.position.copy(this.rig.rideEye)
     this.resetMotion = false
   }
