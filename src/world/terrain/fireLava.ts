@@ -1,3 +1,4 @@
+import { length2D } from './noise'
 import { fireRegionAt } from './fireRegions'
 import type { TerrainData } from './generate'
 import type { LavaPool, LavaRiver, LavaRiverPoint } from './lava'
@@ -32,7 +33,7 @@ export function meetFireRiver(points: LavaRiverPoint[], pool: LavaPool, rivers: 
   // across the current. Continue along the last tangent in that case.
   const prev = points[points.length - 2]
   const dx = end.x - prev.x, dz = end.z - prev.z
-  const run = Math.hypot(dx, dz)
+  const run = length2D(dx, dz)
   const along = run ? ((pool.x - end.x) * dx + (pool.z - end.z) * dz) / run : 0
   pool.x = end.x
   pool.z = end.z
@@ -54,8 +55,8 @@ export function cutFireLips(data: TerrainData, rivers: LavaRiver[]) {
       const u = a[i - 1], p = a[i], q = a[i + 1], v = a[i + 2]
       const drop = p.y - v.y
       if (v.y < 1 || drop < 6.1 || drop > 15 || p.y > data.layout.summitHeight * .43) continue
-      const dx = q.x - p.x, dz = q.z - p.z, len = Math.hypot(dx, dz)
-      if (len < cell || (v.x - u.x) * dx + (v.z - u.z) * dz < .96 * len * Math.hypot(v.x - u.x, v.z - u.z)) continue
+      const dx = q.x - p.x, dz = q.z - p.z, len = length2D(dx, dz)
+      if (len < cell || (v.x - u.x) * dx + (v.z - u.z) * dz < .96 * len * length2D(v.x - u.x, v.z - u.z)) continue
       if ([u, p, q, v].some(b => roadDist[Math.round((b.z + size / 2) / cell) * resolution
         + Math.round((b.x + size / 2) / cell)] < river.width * .5 + 16)) continue
       if (rivers.some(other => other !== river && distanceToPolylineCapped(other.points, false, p.x, p.z, 32) < 28)) continue
@@ -67,7 +68,7 @@ export function cutFireLips(data: TerrainData, rivers: LavaRiver[]) {
   function cut(river: LavaRiver, i: number) {
     const a = river.points
     const u = a[i - 1], p = a[i], q = a[i + 1], v = a[i + 2]
-    const fraction = cell / Math.hypot(q.x - p.x, q.z - p.z)
+    const fraction = cell / length2D(q.x - p.x, q.z - p.z)
     q.x = p.x + fraction * (q.x - p.x)
     q.z = p.z + fraction * (q.z - p.z)
     q.y = Math.min(q.y, v.y + .05)

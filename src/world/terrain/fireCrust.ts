@@ -20,7 +20,6 @@ function fracturePlan(l: TerrainLayout, s: TerrainSettings) {
   const rows = Math.max(3, Math.round(size / 35))
   const cols = Math.max(3, Math.round(size / 62))
   const pitch = size / rows, span = size / cols
-  const wind = Math.atan2(l.windZ, l.windX)
   const alongX = Math.abs(l.windX) > Math.abs(l.windZ)
   const n = Math.ceil(size / 32), scale = n / size
   const bins = Array.from({ length: n * n }, (): Fold[] => [])
@@ -33,8 +32,14 @@ function fracturePlan(l: TerrainLayout, s: TerrainSettings) {
     const b = (j + ((k >>> 8) & 255) / 256) * span - l.half
     const x = 4 * Math.round((alongX ? a : b) / 4)
     const z = 4 * Math.round((alongX ? b : a) / 4)
-    const angle = wind + (((h >>> 16) & 255) / 255 - .5) * 1.13 + (k % 8 === 0 ? 1.36 : 0)
-    const direction = Math.round(angle * 4 / Math.PI) & 3
+    // Tilt the wind vector by a seeded shear, sometimes across the
+    // grain. Snap to the nearest grid axis at the half-octant boundary.
+    const t = (((h >>> 16) & 255) / 255 - .5) * 1.13
+    const skew = t * (1 + t * t * (.333333333 + t * t * (.133333333 + t * t * .062)))
+    const u = l.windX - skew * l.windZ, v = l.windZ + skew * l.windX
+    const wx = k % 8 ? u : .214 * u - v, wz = k % 8 ? v : u + .214 * v
+    const seam = Math.SQRT2 - 1
+    const direction = Math.abs(wz) < seam * Math.abs(wx) ? 0 : Math.abs(wx) < seam * Math.abs(wz) ? 2 : wx * wz > 0 ? 1 : 3
     const axis = direction === 3 && (k & 3) ? ((k >>> 7) & 2) : direction
     const dx = axis === 0 ? 1 : axis === 2 ? 0 : Math.SQRT1_2
     const dz = axis === 0 ? 0 : axis === 2 ? 1 : axis === 1 ? dx : -dx

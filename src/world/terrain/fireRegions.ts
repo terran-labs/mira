@@ -1,6 +1,6 @@
 import type { TerrainData } from './generate'
 import { fractures } from './fireCrust'
-import { smoothstep } from './noise'
+import { length2D, smoothstep } from './noise'
 import { wrapDelta } from './landforms'
 
 interface Point { x: number; z: number }
@@ -74,8 +74,8 @@ export function raiseFireTerraces(data: TerrainData, plans: { pts: Point[]; trib
     const k = j * side + i
     const x = (i % (side - 1)) * stride * cell - size / 2
     const z = (j % (side - 1)) * stride * cell - size / 2
-    const radius = Math.hypot(x, wrapDelta(z, volcano.z, size))
-    const start = pad ? Math.hypot(wrapDelta(x, pad.x, size), wrapDelta(z, pad.z, size)) : size
+    const radius = length2D(x, wrapDelta(z, volcano.z, size))
+    const start = pad ? length2D(wrapDelta(x, pad.x, size), wrapDelta(z, pad.z, size)) : size
     let sq = size * size
     for (const p of points) {
       const dx = size / 2 - Math.abs(size / 2 - Math.abs(p.x - x))
@@ -84,7 +84,7 @@ export function raiseFireTerraces(data: TerrainData, plans: { pts: Point[]; trib
     }
     // The crater and its switchbacks belong to the ridge field. Keep
     // the first steps beyond the flanks, clear of the summit road.
-    valley[k] = Math.max(Math.sqrt(sq), volcano.radius * 1.59 - radius, 372 - start)
+    valley[k] = Math.max(Math.sqrt(sq), volcano.radius * 1.68 - radius, 372 - start)
     coast[k] = Math.min(radius, start + .22 * size)
     if (i < side - 1 && j < side - 1 && heights[stride * (j * n + i)] > 1) dry.push(k)
   }

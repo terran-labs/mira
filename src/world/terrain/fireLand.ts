@@ -2,7 +2,7 @@ import { pressure, type Crust } from './fireCrust'
 import type { TerrainData, TerrainLayout } from './generate'
 import type { Road } from './roads'
 import type { TerrainSettings } from './settings'
-import { hash2, perlin, smoothstep } from './noise'
+import { length2D, hash2, perlin, smoothstep } from './noise'
 import { wrapDelta } from './landforms'
 import { canyonOffset } from './massifCanyon'
 
@@ -122,7 +122,7 @@ export function supportFireAscent(data: TerrainData, road: Road) {
     }
     if (!bend) continue
     const { cell, resolution: n, heights, size } = data
-    const reach = Math.hypot(bend.x, bend.z - v.z)
+    const reach = length2D(bend.x, bend.z - v.z)
     const dx = bend.x / reach, dz = (bend.z - v.z) / reach
     const lip = 1.4 * v.calderaRadius
     const grade = (summitHeight * 1.22 - bend.y) / Math.max(cell, reach - lip)

@@ -15,7 +15,7 @@ import { fitFeaturedSite } from './fitFeaturedSite'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from '../terrain/generate'
 import { poolLayoutDiscs } from '../terrain/lava'
-import { hash2, rng, smoothstep, subSeed } from '../terrain/noise'
+import { length2D, hash2, rng, smoothstep, subSeed } from '../terrain/noise'
 import { normalize2, withinPolyline } from '../terrain/raster'
 import { HeightSampler } from '../terrain/sampler'
 import { PAD_DECK_RADIUS } from '../terrain/roadConstants'
@@ -275,7 +275,7 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
       for (const c of data.caves ?? []) if (Math.hypot(wrapDelta(x, c.x, size), wrapDelta(z, c.z, size)) < c.halfWidth + 8 + spare) return false
       // Like the other reservations, a whole square can clear every pad once.
       if (featuredSite) for (const p of L.spawns) {
-        if (Math.hypot(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size)) <= SPAWN_BLEND_RADIUS + spare) return false
+        if (length2D(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size)) <= SPAWN_BLEND_RADIUS + spare) return false
       }
       return true
     })

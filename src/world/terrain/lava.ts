@@ -36,7 +36,7 @@ import {
 import { RIVER_WIDEN } from './riverConstants'
 import { fireRegionAt, raiseFireTerraces } from './fireRegions'
 import { cutFireLips, meetFireRiver } from './fireLava'
-import { perlin, rng, smoothstep, subSeed } from './noise'
+import { length2D, perlin, rng, smoothstep, subSeed } from './noise'
 import { KIND_ALPINE, KIND_VOLCANIC, LOOK_ALPINE } from './settings'
 import { LOOK_GLACIAL } from './glacialFields'
 import { isHotSpringExposed, resolveBiomeContext } from '../biomeCanon'
@@ -1212,7 +1212,7 @@ export const lavaPass: TerrainPass = {
         }
         // The wide Fire spillway can span several samples. Keep the
         // sill level once its designed fall ends, up to the rim road.
-        const sill = fire && plan.overflow && Math.hypot(p.x - v.x, p.z - v.z) < ringR + 24
+        const sill = fire && plan.overflow && length2D(p.x - v.x, p.z - v.z) < ringR + 24
         bed = Math.min(target, bed - (sill ? 0 : plan.seaMouth ? 0.012 : 0.05))
         points.push({ x: p.x, y: bed + RIVER_LAVA_DEPTH, z: p.z })
       }
@@ -1238,7 +1238,7 @@ export const lavaPass: TerrainPass = {
         const half = plan.overflow ? 11 : 7
         for (let i = points.length - 2; i > 0; i--) {
           const p = points[i]
-          if (Math.hypot(p.x - pool.x, p.z - pool.z) > Math.min(half, pool.radius)) break
+          if (length2D(p.x - pool.x, p.z - pool.z) > Math.min(half, pool.radius)) break
           p.y = pool.surface
         }
       }

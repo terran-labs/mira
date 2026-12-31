@@ -20,7 +20,7 @@
  */
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { TerrainData } from '../terrain/generate'
-import { smoothstep } from '../terrain/noise'
+import { length2D, smoothstep } from '../terrain/noise'
 import type { HeightSampler } from '../terrain/sampler'
 import { PAD_DECK_RADIUS } from '../terrain/roadConstants'
 import { APPROACH_REACH, MAX_APPROACH_GRADE } from '../terrain/caves/mouthApproach'
@@ -271,7 +271,7 @@ export function gradeAt(g: SiteGrade, px: number, pz: number, d = Math.hypot(px 
 function gradeHeight(g: SiteGrade, px: number, pz: number, d: number, h: number, cell: number): number {
   if (d > g.radius) return h
   // The landing overwrites every other grade inside the disc.
-  const distance = g.landing ? Math.hypot(px - g.landing.x, pz - g.landing.z) : Infinity
+  const distance = g.landing ? length2D(px - g.landing.x, pz - g.landing.z) : Infinity
   if (g.landing && distance <= g.landing.radius) return g.landing.y
   const { w, target, laneCore } = gradeAt(g, px, pz, d)
   if (w > 0) h += (target - h) * w
@@ -289,7 +289,7 @@ function gradeHeight(g: SiteGrade, px: number, pz: number, d: number, h: number,
       const sx = b[0] - a[0], sz = b[2] - a[2], len2 = sx * sx + sz * sz || 1
       const t = Math.max(0, Math.min(1, ((px - a[0]) * sx + (pz - a[2]) * sz) / len2))
       // A grid cell beyond the edge as well, so no uncut node lifts the ground at the ramp's edge.
-      if (Math.hypot(px - a[0] - t * sx, pz - a[2] - t * sz) > reach) continue
+      if (length2D(px - a[0] - t * sx, pz - a[2] - t * sz) > reach) continue
       const ry = a[1] + (b[1] - a[1]) * t
       h = Math.min(h, ry - Math.min(1, Math.max(0.05, (ry - g.y) * 0.5)))
     }
