@@ -14,6 +14,7 @@ import * as THREE from 'three/webgpu'
 import { attachVehicleEffects } from '../../src/vehicles/effects'
 import { OPEN_END, RibbonBatch, markAnchor, trailWidthAt } from '../../src/vehicles/effects/RibbonBatch'
 import { MARK_END_FADE, tyreMarkPressedSnow, tyreMarkStrength } from '../../src/vehicles/effects/markParams'
+import { snowIndentDebugState, syncSnowIndents, sampleSnowIndentAt } from '../../src/world/terrain/snowIndents'
 import { PRESSED_SNOW, TREADS, rutWidth } from '../../src/vehicles/effects/treads'
 import { curveOffsetAt, curveRadius, rigidCurveMatrix, updateCurve } from '../../src/world/curve'
 import { rigidCurve } from '../../shared/previewParams'
@@ -89,6 +90,7 @@ function makeRig(
   wheelWidth: number,
   surfaceAt: (x: number, z: number) => SurfaceKind,
   heightAt: (x: number, z: number) => number,
+  patchWidth?: number,
 ) {
   const scene = new THREE.Scene()
   const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 2000)
@@ -156,6 +158,7 @@ function makeRig(
     zorbed: false,
     mass,
     getWheelEffects: () => contacts,
+    getWaterWheels: () => patchWidth ? [{ width: patchWidth, x: 0, y: 0, z: 0, radius: 0.5 }] : [],
   }
   syncContacts()
 
@@ -296,6 +299,24 @@ describe('unified tire tracks and snow ruts (#812)', () => {
         }
       }
       expect(weldedPairs).toBeGreaterThanOrEqual(offsets.length)
+    } finally {
+      rig.dispose()
+    }
+  })
+
+  it('uses the physical tread for the full ribbon and half of it for the capsule radius', () => {
+    const width = 0.34
+    const rig = makeRig('omega', [[0, 0]], 118, 1, () => 'snow', () => 0, width)
+    try {
+      for (let i = 0; i < 30; i++) rig.step(1 / 30)
+      const { quads } = readQuads(rig.scene)
+      const q = quads[Math.floor(quads.length / 2)]
+      expect(q.wB).toBeCloseTo(width, 3)
+      syncSnowIndents(q.aMid.x, q.aMid.z, WORLD_SIZE)
+      const { originX, originZ } = snowIndentDebugState()
+      const x = q.aMid.x - originX, z = q.aMid.z - originZ
+      expect(sampleSnowIndentAt(x, z).bowl).toBeGreaterThan(0.5)
+      expect(sampleSnowIndentAt(x + width * 0.51, z).bowl).toBe(0)
     } finally {
       rig.dispose()
     }

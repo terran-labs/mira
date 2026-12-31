@@ -191,7 +191,12 @@ describe('toroidal snow deformation VRAM gating and lifecycle (#1576)', () => {
       expect(computeCalls()).toBe(1)
 
       // Toroidal seam shift preserves window without resetting active state.
-      expect(sys.shiftTile(56, -56)).toBe(true)
+      expect(sys.shiftTile(2048, -2048)).toBe(true)
+      sys.update(renderer, 0, 2048, -2048, LOOK_GLACIAL, [], groundAt, isSnowAt)
+      expect(computeCalls()).toBe(1)
+      expect(sys.shiftTile(-2048, 2048)).toBe(true)
+      sys.update(renderer, 0, 0, 0, LOOK_GLACIAL, [], groundAt, isSnowAt)
+      expect(computeCalls()).toBe(1)
 
       // Switching to a non-snow biome (Volcanic look = 0) immediately releases all GPU buffers (0 B leaked).
       sys.update(renderer, 1 / 60, 0, 0, 0, [], groundAt, isSnowAt)

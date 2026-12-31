@@ -116,7 +116,6 @@ interface DynamicIndent {
 // Single shared 82 KiB read-only storage buffer for snowy terrain + camp fire snow pool.
 // Never disposed per-material so sibling terrain materials or planet swaps stay valid.
 const bufferData = new Float32Array(SNOW_INDENT_BUFFER_VEC4S * 4)
-bufferData.fill(0, 0, SNOW_INDENT_HEADER_VEC4S * 4)
 const sharedBuffer = new THREE.StorageBufferAttribute(bufferData, 4)
 const sharedStorage = storage(sharedBuffer, 'vec4').toReadOnly()
 
@@ -313,8 +312,7 @@ export function resetSnowIndents(): void {
   originX = NaN
   originZ = NaN
   activeCount = 0
-  bufferData.fill(0, 0, SNOW_INDENT_HEADER_VEC4S * 4)
-  bufferData.fill(0, SNOW_INDENT_HEADER_VEC4S * 4)
+  bufferData.fill(0)
   uIndentOrigin.value.set(0, 0, 0, 0)
   sharedBuffer.needsUpdate = true
   dirty = false
@@ -400,7 +398,7 @@ export function syncSnowIndents(camX: number, camZ: number, worldSize = currentW
   dirty = false
 
   activeCount = 0
-  bufferData.fill(0, 0, SNOW_INDENT_HEADER_VEC4S * 4)
+  for (let i = 0; i < SNOW_INDENT_HEADER_VEC4S * 4; i += CELL_WORDS) bufferData[i] = 0
   if (dynamicCount > 0) {
     let live = 0
     for (let i = 1; i <= MAX_DYNAMIC_RUTS; i++) {

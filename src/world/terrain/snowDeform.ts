@@ -9,7 +9,7 @@
  *    (`LOOK_ALPINE`) when `?snowDeform=1` is passed.
  *  - Single-pass 512x512 WebGPU compute simulation into one packed f16 `StorageBufferAttribute`
  *    (`512 * 512 * 2` uint32s via `packHalf2x16` / `unpackHalf2x16` = 2.00 MiB VRAM + 3 KiB wheel
- *    brush buffer) covering 56 m x 56 m around the camera (~10.9 cm/texel). Newly exposed edge
+ *    brush buffer) covering 64 m x 64 m around the camera (12.5 cm/texel). Newly exposed edge
  *    strips auto-zero in-place; smooth falloff from 0.80 to 0.96 of half-width hides toroidal edges.
  *  - ZERO extra sampled textures AND ZERO extra fragment samplers across vertex, shadow-depth, and
  *    fragment stages, keeping Alpine PBR Ultra strictly at 18/18 sampled textures and <= 15/16
@@ -47,11 +47,11 @@ type N = any
 export const SNOW_DEFORM_RES = 512
 /** Number of packed u32 words in the 512x512 f16 storage buffer (2 u32s = 4x f16 per texel = 2.00 MiB). */
 export const SNOW_DEFORM_WORDS = SNOW_DEFORM_RES * SNOW_DEFORM_RES * 2
-/** World-space width covered by the toroidal window, metres (56 m => 10.94 cm/texel). */
-export const SNOW_DEFORM_SPAN = 56
-/** Half-width of the active toroidal window, metres (28 m). */
+/** An eighth of a metre per cell keeps whole-metre planet wraps on the exact same texels. */
+export const SNOW_DEFORM_SPAN = 64
+/** Half-width of the active toroidal window, metres (32 m). */
 export const SNOW_DEFORM_HALF = SNOW_DEFORM_SPAN * 0.5
-/** Metres per texel (0.109375 m). */
+/** Metres per texel (0.125 m). */
 export const SNOW_DEFORM_TEXEL = SNOW_DEFORM_SPAN / SNOW_DEFORM_RES
 /** Maximum vertical rut depression represented by R = 1, metres. */
 export const SNOW_DEFORM_MAX_DEPTH = 0.24
@@ -251,7 +251,7 @@ function sampleDeformNyquist3x3(readNode: N, worldXZ: N, spacing: N): N {
 /**
  * Clipmap vertex & shadow-depth vertical displacement node (metres).
  * Evaluates the 3x3 Nyquist filter spaced at `ringStep` so carved snow berms cast self-shadows and
- * never tear or swim across clipmap ring transitions. Early-outs outside the 56 m window with zero
+ * never tear or swim across clipmap ring transitions. Early-outs outside the 64 m window with zero
  * buffer reads, and compiles to a zero-cost constant on WebGL 2 (`!isAvailable('storageBuffer')`).
  */
 export function snowDeformVertexDispNode(
@@ -277,7 +277,7 @@ export function snowDeformVertexDispNode(
           .mul(smoothstep(3.5, 6.0, roadDist))
           .mul(falloff)
           .toVar()
-        If(snowGate.greaterThan(0.002), () => {
+        If(snowGate.greaterThan(0.002).and(ringStep.lessThan(0.55)), () => {
           const st = sampleDeformNyquist3x3(readNode, worldXZ, ringStep).toVar()
           const h = st.y.mul(uDeformParams.z).sub(st.x.mul(uDeformParams.y))
           // A metre-wide triangle cannot resolve a tyre. Let the fragment slope carry
@@ -670,19 +670,13 @@ export class SnowDeformSystem {
               const wantDepth = r1.y.mul(bowl)
               const pushed = max(float(0), wantDepth.sub(depth))
               depth.assign(max(depth, wantDepth))
-              // Suppress displaced snow once, after all overlapping brushes.
               comp.assign(max(comp, r1.w.mul(bowl)))
               crust.assign(crust.mul(float(1).sub(smoothstep(0.02, 0.20, pushed).mul(0.65))))
             })
             // Lateral displaced berm ridge flanking the trough (0.75 < s < 1.88), suppressing trailing dams.
             If(s.greaterThan(0.75), () => {
               const latCos = abs(dot(effDelta, side)).div(max(float(1e-4), dist)).toVar()
-              const ahead = dot(effDelta, dir)
-              const sideWeight = select(
-                ahead.lessThan(0),
-                latCos.mul(latCos),
-                mix(float(0.25), float(1.0), latCos),
-              )
+              const sideWeight = latCos.mul(latCos).mul(smoothstep(0.75, 0.98, s))
               const rimDist = s.sub(1.10).div(0.24)
               // Foot pressure displaces snow around the whole pad, including the toe.
               const rim = exp(rimDist.mul(rimDist).negate()).mul(select(sole, float(1), sideWeight))
@@ -810,8 +804,9 @@ export class SnowDeformSystem {
 
     this.originTexX = nextOriginX
     this.originTexZ = nextOriginZ
-    this._centerX = (nextOriginX + halfTex) * SNOW_DEFORM_TEXEL
-    this._centerZ = (nextOriginZ + halfTex) * SNOW_DEFORM_TEXEL
+    // Only scroll the storage in whole texels. Fade with the continuous camera position.
+    this._centerX = camX
+    this._centerZ = camZ
     uDeformWindow.value.set(this._centerX, this._centerZ, this.wrapOffsetTexX, this.wrapOffsetTexZ)
 
     // Collect generic wheel contact patches via wheelFootprints / Vehicle.getWaterWheels.
