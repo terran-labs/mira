@@ -14,6 +14,7 @@ import { blackbodySootChromaticityNode, fireBlackbodyCurveNode } from './blackbo
 import { clipmapNodes } from '../world/water/clipmap'
 import type { WaveSource } from '../world/water/surface'
 import * as p from './params'
+import { raftSurface } from './lavaRafts'
 import { qualityLevel } from '../core/quality'
 import { lavaCrustCracks, lavaFarTexture } from '../../shared/previewParams'
 import { BANK_CRUST_RGB, type BankLook, bankLightNow, bankLookNow } from '../world/terrain/lavaBanks'
@@ -537,6 +538,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const lavaModeU = unified ? lavaUniform(new Vector4(o.clipmap ? 1 : 0, o.far ? 1 : 0, o.shoreline ? 1 : 0, river ? 1 : 0)) : null
   const uIsClipmap = lavaModeU ? lavaModeU.x.greaterThan(0.5) : null
   const uHasFar = lavaModeU ? lavaModeU.y.greaterThan(0.5) : null
+  const raftStyle = lavaUniform(0)
   const clock = lavaUniform(0), speed = lavaUniform(0), scale = lavaUniform(0), crust = lavaUniform(0), glow = lavaUniform(0)
   // 0..1: turns the glow down when the camera's exposure is turned up at night, so lava stays
   // orange instead of burning out to white, and drops cooled crust emission much further.
@@ -1146,7 +1148,23 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         const ex = rDir.mul(speedUp).sub(stillDirection).mul(flowAmt)
         excess.assign(vec3(ex.x, ex.y, flowAmt))
       })
-      const riverColour = shade(positionWorld.xz, flowDir, stillFlowOffset, excess, depthIn, cool, sScale, bubble, hullRim, hullCore, crackBand).toVar()
+      // Leave the fitted upstream rows and the curtain in the existing river skin.
+      // Keep the contact strip fixed to the shore and expose the original wake under wheels.
+      const riverColour = vec3(0).toVar()
+      const cover = float(0).toVar()
+      If(raftStyle.greaterThan(.5).and(faceDirection.greaterThan(0)).and(confluence.x.greaterThanEqual(0)).and(confluence.y.greaterThan(0)), () => {
+        const bank = cool.div(sScale).toVar()
+        const contact = max(max(hullCore, hullRim), max(bubble, crackBand))
+        cover.assign(smoothstep(.38, 1.65, bank).mul(smoothstep(0, 1, confluence.y)).mul(float(1).sub(smoothstep(0, .66, contact))))
+        If(cover.greaterThan(0), () => {
+          riverColour.assign(raftSurface(positionWorld.xz, uv(), bedFrame.x, stillDirection, speed.mul(clock), settle,
+            bank, distSq, raftStyle, bankCrustCol, crustFloorCol, hotCol, amberCol, whiteCol))
+        })
+      })
+      If(cover.lessThan(1), () => {
+        const skin = shade(positionWorld.xz, flowDir, stillFlowOffset, excess, depthIn, cool, sScale, bubble, hullRim, hullCore, crackBand)
+        riverColour.assign(mix(skin, riverColour, cover))
+      })
       // Break the river skin in the last five metres. Match the strand
       // phase at the lip, then use flight time down the falling arc.
       const lipRun = 5
@@ -1425,7 +1443,8 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const lastSwellKx = new Float64Array(SWELL).fill(NaN)
   const lastSwellKz = new Float64Array(SWELL).fill(NaN)
   let lastWear: ReturnType<typeof p.surfaceLook> | null = null
-  const update = (dt: number, level = 0, exposureDim = 1, crustExposureDim = exposureDim) => {
+  const update = (dt: number, level = 0, exposureDim = 1, crustExposureDim = exposureDim, fire = false) => {
+    raftStyle.value = fire ? p.raftStyle.value : 0
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
     const safeLevel = Number.isFinite(level) ? level : 0
     const safeDim = Number.isFinite(exposureDim) ? Math.max(0, exposureDim) : 1
