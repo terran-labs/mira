@@ -857,14 +857,7 @@ export class Volcanics implements System {
     if (this.warmInlandMesh) yield this.warmInlandMesh
     // Cadence and strength can change in play. Prepare every caldera that can erupt.
     yield* this.geyserMeshes()
-    // The banks' stones, embers and fumes are hidden until the camera is near: warm them now.
-    if (this.pendingInland && this.banksWanted && this.stonesFor !== this.sampler.data) {
-      this.ensureBankDressWarm()
-    } else {
-      this.makeBankDress()
-    }
-    if (this.bankRocks) yield* this.bankRocks.precompileMeshes()
-    if (this.bankEmbers) yield* this.bankEmbers.precompileMeshes()
+    yield* this.bankMeshes()
     // Open leads (#892): their water, one shelf tile and one wall tile, which share their materials with the rest.
     // They are hidden unless a lead is in sight. The covered draw shows them itself, and it comes after this list
     // is read, so nothing here may show them only for the moment they are handed over (#1019).
@@ -876,9 +869,22 @@ export class Volcanics implements System {
     if (this.flowsAreLava && !settings.dry && lava.lake) yield* this.geyser.precompileMeshes()
   }
 
-  /** Request the lead water on ice and the flame and smoke sprites on Fire even out of sight. */
+  private *bankMeshes(): Iterable<THREE.Mesh> {
+    if (this.pendingInland && this.banksWanted && this.stonesFor !== this.sampler.data) {
+      this.ensureBankDressWarm()
+    } else {
+      this.makeBankDress()
+    }
+    if (this.bankRocks) yield* this.bankRocks.precompileMeshes()
+    if (this.bankEmbers) yield* this.bankEmbers.precompileMeshes()
+  }
+
+  /** Request the lead water on ice and the banks and geyser on Fire even out of sight. */
   *precompileLongestMeshes(): Iterable<THREE.Mesh> {
-    if (this.sampler.data.settings.look === 0) yield* this.geyserMeshes()
+    if (this.sampler.data.settings.look === 0) {
+      yield* this.bankMeshes()
+      yield* this.geyserMeshes()
+    }
     const water = this.leadClip?.group.children[0]
     if (water) yield water as THREE.Mesh
   }
