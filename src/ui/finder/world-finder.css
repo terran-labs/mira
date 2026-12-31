@@ -4,12 +4,13 @@
 
 /* ---- Rail card container: matches .wi-cards > .wi-card.is-open across every glass material ---- */
 .mira-shell.exploration-ui .world-inspector .world-finder {
-  flex: 0 1 auto;
+  /* Never squeezed by settings cards under it when typing a query; settings scroll in what is left. */
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
   min-height: 0;
-  max-height: min(52dvh, 520px);
+  max-height: min(44dvh, 460px);
   padding: 0;
   overflow: hidden;
   color: var(--s3-ink);

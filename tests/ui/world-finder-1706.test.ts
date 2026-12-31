@@ -47,6 +47,7 @@ class FakeEl extends EventTarget {
   readonly classList: FakeClassList
   private _innerHTML = ''
   onclick?: () => void
+  scrollTop = 0
   focus = vi.fn()
   blur = vi.fn()
   replaceWith = vi.fn()
@@ -377,7 +378,8 @@ describe('In this world stylized card, SVG silhouettes, touch scroll, and Search
     expect(shellCss).toContain('.world-finder, .finder-scroll')
     // Outer card chrome inherits Holodeck luminous styling from glass.css and never darkens under [data-ui-frost="off"].
     expect(css).not.toContain('rgb(14 14 15 / .94)')
-    expect(glassCss).toMatch(/\.world-finder:not\(\[data-glass-surface="shader"\]\)\s*\{[^}]*background-color:\s*var\(--holo-surface\)[^}]*background-image:\s*var\(--holo-sheen\)[^}]*box-shadow:\s*var\(--holo-panel-glow\)/s)
+    expect(css).toContain('flex: 0 0 auto;')
+    expect(glassCss).toMatch(/\.world-finder\.world-finder:not\(\[data-glass-surface="shader"\]\)\s*\{[^}]*background-color:\s*var\(--holo-surface\)[^}]*background-image:\s*var\(--holo-sheen\)[^}]*box-shadow:\s*var\(--holo-panel-glow\)/s)
     expect(haloCss).toContain('.wi-cards > .wi-card, .wi-ghosts > .wi-ghost, .world-finder')
     // HUD pill and lobby launcher use concise "Find" wording (#1706).
     expect(inspectorTs).toContain('placeholder="Find"')

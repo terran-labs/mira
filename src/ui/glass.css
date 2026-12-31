@@ -640,7 +640,7 @@ html[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspect
   transition: background-color 180ms var(--holo-ease), border-color 180ms var(--holo-ease), box-shadow 180ms var(--holo-ease);
 }
 html[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
-> .world-finder:not([data-glass-surface="shader"]) {
+> .world-finder.world-finder:not([data-glass-surface="shader"]) {
   background-color: var(--holo-surface);
   background-image: var(--holo-sheen);
   border: 1px solid var(--holo-edge);
