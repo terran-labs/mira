@@ -9,6 +9,13 @@ import type { BaseDetail, SpaceBaseLod } from './meshBuilder'
 import type { SpaceBasePlacement } from './spaceBaseLayout'
 
 const reach = Math.ceil(Math.hypot(entrance.x+4, entrance.z+entrance.half+4))
+// The long landing strips and access spur are narrower than the banks.
+function underDeck(x: number, z: number) {
+  if (z < -380) return x <= -20
+  if (z > 210 && x < -18) return Math.abs(x+76) <= 24
+  return true
+}
+
 type Builder = Parameters<BaseDetail>[0]
 
 /** Look for a shelf with an open approach. The park leaves the arrival pad,
@@ -26,7 +33,7 @@ export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undef
     ...(architectures ?? []).map(p => ({ ...p, r: p.radius * p.scale })),
     ...(arches ?? []).map(p => ({ ...p, r: p.halfSpan })),
     ...layout.spawns.map(p => ({ ...p, r: 80 })),
-    ...monument ? [{ ...monument, r: monument.radius }] : [],
+    ...(monument ? [{ ...monument, r: monument.radius }] : []),
     ...(sampler.data.built ?? []).map(p => {
       const dx = wrapDelta(p.x, p.x2, size), dz = wrapDelta(p.z, p.z2, size)
       return { x: p.x + dx/2, z: p.z + dz/2, r: p.r + Math.hypot(dx, dz)/2 }
@@ -38,10 +45,13 @@ export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undef
   const cell = sampler.data.cell
   const snap = (v: number) => wrapCoord(Math.round(v/cell)*cell, size)
   const path = Array.from({ length: 33 }, (_, i) => entrancePath(i/32))
-  for (let ix = 0; ix <= 12; ix++) for (let iz = -12; iz <= 6; iz++) {
-    const distance = 32 * Math.hypot(ix, iz)
-    if (distance >= best) continue
-    const x = snap(arrival.x - entrance.x - 32*ix), z = snap(arrival.z - entrance.z + 32*iz)
+  // Prefer the open side of the entrance. A district across the approach
+  // can force a driver to come around from the other side.
+  for (let i = 0; i <= 30; i++) for (let j = -15; j <= 15; j++) {
+    const dx = (i <= 15 ? -i : i-15)*32, dz = j*32
+    const distance = Math.hypot(dx, dz)
+    if (distance >= best || distance >= size/4) continue
+    const x = snap(arrival.x - entrance.x + dx), z = snap(arrival.z - entrance.z + dz)
     if (stayClear.some(p => {
       const u = wrapDelta(x, p.x, size), v = wrapDelta(z, p.z, size)
       return (u > -148-p.r && u < 346+p.r && v > (u < p.r ? landingEnd-16 : -392)-p.r && v < 370+p.r)
@@ -53,9 +63,10 @@ export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undef
     for (let a = -24; a <= 24; a += 8) for (let b = -16; b <= 16; b += 8) {
       rough = Math.max(rough, Math.abs(ground(entrance.x+a, entrance.z+b) - toe))
     }
+    if (distance + 10*rough >= best) continue
     let high = -Infinity
     for (let a = -128; a <= 320; a += 32) for (let b = landingEnd; b <= 364; b += 32) {
-      if (b < -380 && a > -20 || b > 210 && a < -18 && Math.abs(a+76) > 24) continue
+      if (!underDeck(a, b)) continue
       high = Math.max(high, ground(a, b))
     }
     // Avoid crater rims across the ramp and steep climbs from the start.
@@ -66,7 +77,7 @@ export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undef
         ridge = Math.max(ridge, ground(x+s*w, z-c*w) - toe - i*2)
       }
     }
-    const score = distance + 10*rough + 15*ridge + 3*Math.max(0, high-toe)
+    const score = distance + 10*rough + 15*ridge + 3*Math.max(0, high-toe) + Math.max(0, dx)
     if (score < best) {
       best = score
       where = { x, y: high + 18, z }
@@ -75,7 +86,7 @@ export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undef
   if (!where) return
   // Refine the height against the actual terrain lattice, including bank edges.
   for (let a = -128; a <= 330; a += cell) for (let b = landingEnd-cell; b <= 368; b += cell) {
-    if (b < -380 && a > -20 || b > 210 && a < -18 && Math.abs(a+76) > 24) continue
+    if (!underDeck(a, b)) continue
     const belowTurn = a > 0 && b < -190 && b > -365
     where.y = Math.max(where.y, sampler.heightAt(where.x+a, where.z+b) + (belowTurn ? 22 : 15))
   }
