@@ -812,26 +812,27 @@ function easeLips(data: TerrainData, s: HeightSampler, c: CavernPlacement): void
 
 /** Keep coarse terrain diagonals below the sculpted organic stone terraces and
  * dry coastal beach entrance causeway, while keeping the incoming ocean channel
- * deep (`< sea - 3.5`) right into the sea cave (#1690). */
+ * and the coastal grotto's turnaround room (radius TURN_ROOM_RADIUS around
+ * s = c.length, t = hall.t, plus a full 4 m cell diagonal) smoothly at `bed`
+ * (~sea - 4.5) so no seabed step lifts a turning Cyber Leviathan into the
+ * underside of the stone entrance causeway (#1690, #705). */
 function tidalBed(c: CavernPlacement, s: number, t: number, bed: number): number {
   const hall = c.tidalHall!
   const x = t - hall.t
   const z = hall.s - s
-  // In the outer ocean mouth (z >= hall.radiusLong + 3): keep the ocean channel
-  // deep (`bed`, ~sea - 4.5) through the centreline (x <= 3.2), while gently terracing
-  // the outer dry coastal beach flank (x >= 4.4) beneath the sculpted dry stone causeway.
-  if (z >= hall.radiusLong + 3) {
-    const beachFlank = smoothstep(4.8, 7.6, x) * smoothstep(37, 29, z)
-    return bed + ((hall.sea + 0.06) - bed) * beachFlank
-  }
+  const turnZ = hall.s - c.length
+  const turnClear = smoothstep(13.6, 15.0, Math.hypot(x, z - turnZ))
+  if (turnClear <= 0) return bed
   // Inside the multi-alcove hall: gentle tidal basin below the sculpted stone ledges,
-  // slightly above sea under the dry beach entrance & right promenade (+x flank) so
-  // Meet and vehicle physics see dry ground beneath the sculpted stone deck,
-  // dipping deeper into the real incoming ocean channel on the sea flank (x <= 3.0, z > 6).
-  const dryProm = smoothstep(3.2, 5.4, x) * smoothstep(-14, -8, z)
+  // slightly above sea under the central stage and right promenade (+x flank) so
+  // Meet sees dry ground under the sculpted stone deck, smoothly descending into
+  // the real incoming ocean channel on the sea flank and mouth.
+  const dryProm = smoothstep(3.2, 5.4, x) * smoothstep(-14, -8, z) * smoothstep(16.5, 11.5, z)
   const shallows = hall.sea - 0.105 + 0.18 * Math.max(smoothstep(6.8, 4.8, Math.hypot(x, z)), dryProm)
   const channelCut = smoothstep(3.6, 1.4, x) * smoothstep(6.5, hall.radiusLong + 2, z)
-  return shallows + (bed - shallows) * channelCut
+  const mouthDrop = smoothstep(hall.radiusLong - 1, hall.radiusLong + 3, z)
+  const inner = shallows + (bed - shallows) * Math.max(channelCut, mouthDrop)
+  return bed + (inner - bed) * turnClear
 }
 
 /** Keep the ground under the cavern, then cut the cavern's floor and the ring round it. */
