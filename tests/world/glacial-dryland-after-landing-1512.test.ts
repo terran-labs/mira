@@ -1,6 +1,6 @@
 /**
  * Unseen Glacial (walruses, small ice life), Sea fauna (reef, great whales),
- * Desert (lizard courts), and Mars (Ares tumblers and skimmers) residents stay
+ * Desert (lizard courts), and Mars (Ares tumblers) residents stay
  * off the first second after landing, then build one after another in short
  * pieces while nearby landings, saved resumes, captures, and approaching
  * drivers still find them whole (#1512).
@@ -371,7 +371,7 @@ describe('Desert lizards (#1512)', () => {
 })
 
 describe('Mars Ares fauna (#1512)', () => {
-  it('keeps distant Mars tumblers and skimmers off the first second, covers saved resumes, and finishes on approach or settle', async () => {
+  it('keeps distant Mars tumblers off the first second, covers saved resumes, and finishes on approach or settle', async () => {
     const seed = canonicalSeed('ares')
     const ares = PLANETS.find(r => r.id === 'ares')!
     const sea = Number(ares.values['world.lavaAltitude'])
