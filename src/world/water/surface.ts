@@ -103,6 +103,8 @@ export interface WaterSurface {
   setColours(shallow: number, deep: number): void
   /** Per frame: sea level and, for the sea, the current wave phases. */
   update(level: number): void
+  /** Select the desktop shader variant even when a covered draw skips the wave update. */
+  prepareQuality?(): void
   /** The bed under the water, from `buildBedTexture`: depth per pixel, not per sea vertex. */
   setBed(bed: WaterBed): void
   setCanopy?(data: CanopyWorld): void
@@ -1940,10 +1942,23 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   const window = underside.w
   // Guard above-water albedo behind faceDirection > 0 so underwater underside pixels skip lagoon/foam color math.
   // The land's and cloud deck's shadows on the water (terrainShade.ts, cloudShadow.ts): omitted at compile
-  // time when off (one-way latch in update() rebuilds cleanly if enabled later).
+  // time when off (one-way latch in prepareQuality rebuilds cleanly if enabled later).
   let landInGraph = Number(landShadow.value) > 0
   let cloudsInGraph = Number(weatherCloudShadows.value) > 0
   let refractInGraph = midPassCopyAllowed()
+  function prepareQuality(): void {
+    const wantLand = !landInGraph && Number(landShadow.value) > 0
+    const wantClouds = !cloudsInGraph && Number(weatherCloudShadows.value) > 0
+    const wantRefract = !refractInGraph && midPassCopyAllowed()
+    const wantFoam = !!localFoam && qualityLevel.value >= 3
+    if (wantLand || wantClouds || wantRefract || foamInGraph !== wantFoam) {
+      foamInGraph = wantFoam
+      if (wantLand) landInGraph = true
+      if (wantClouds) cloudsInGraph = true
+      if (wantRefract) refractInGraph = true
+      material.needsUpdate = true
+    }
+  }
   // The builder cache retains the mode and wave bindings from the first material it builds.
   // The apron and inland meshes can have identical layouts, so include the surface mode in
   // their builder keys. Otherwise the river can render with the apron’s sea mode and waves.
@@ -2448,19 +2463,10 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
       computeSunPathParams(sunDir.value.y, sunLightCol.value, sunPathParams.value)
     },
     setWaveSource(next: WaveSource | null) { source = next; wasEmptyField = false },
+    prepareQuality,
     update(l: number) {
       level.value = l
-      const wantLand = !landInGraph && Number(landShadow.value) > 0
-      const wantClouds = !cloudsInGraph && Number(weatherCloudShadows.value) > 0
-      const wantRefract = !refractInGraph && midPassCopyAllowed()
-      const wantFoam = !!localFoam && qualityLevel.value >= 3
-      if (wantLand || wantClouds || wantRefract || foamInGraph !== wantFoam) {
-        foamInGraph = wantFoam
-        if (wantLand) landInGraph = true
-        if (wantClouds) cloudsInGraph = true
-        if (wantRefract) refractInGraph = true
-        material.needsUpdate = true
-      }
+      prepareQuality()
       // Whatever field this body was given (the sea's by default), or flat.
       const field = source?.() ?? null
       if (!field) {

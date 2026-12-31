@@ -2,11 +2,15 @@ import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { params } from '../../shared/params'
 import { qualityLevel, qualityProfile } from '../../src/core/quality'
+import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
+import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings, KIND_ALPINE } from '../../src/world/terrain/settings'
-import { apronGeometry } from '../../src/world/terrain/volcanics'
+import { apronGeometry, Volcanics } from '../../src/world/terrain/volcanics'
 import { buildBedTexture, createWaterSurface } from '../../src/world/water/surface'
 import { hasCoast, ShorelineTile, waterShoreFoamTile } from '../../src/world/water/shorelineFoam'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
+import { sharedTerrain } from '../world/sharedTerrain'
 
 function bed(height: (x: number, z: number) => number) {
   const heights = new Float32Array(33 * 33)
@@ -90,7 +94,33 @@ describe('local breaking foam', () => {
 })
 
 const saved = params.snapshot('all')
-afterEach(() => params.applySnapshot(saved))
+afterEach(() => { params.applySnapshot(saved); snapSeaLevel() })
+
+it('warms the Rift sea shader used by the first frame after a quality change (#1130)', () => {
+  applyPlanet('ares', 102488)
+  snapSeaLevel()
+  params.set(qualityProfile.def.id, 2)
+  params.set(qualityLevel.def.id, 3)
+  const scene = new T.Scene()
+  const water = new Volcanics(scene, new HeightSampler(sharedTerrain(102488, currentTerrainSettings())))
+  try {
+    water.renderUpdate(0)
+    for (const level of [2, 3]) {
+      params.set(qualityLevel.def.id, level)
+      // Manual quality draws under cover without running renderUpdate.
+      Array.from(water.precompileQualityMeshes())
+      water.prepareWorldDraw()
+      const ring = scene.getObjectByName('liquid-clipmap-7') as T.Mesh<T.BufferGeometry, T.Material>
+      expect(ring.visible).toBe(true)
+      const key = ring.material.customProgramCacheKey(), version = ring.material.version
+      water.renderUpdate(0)
+      water.prepareWorldDraw()
+      expect(ring.material.customProgramCacheKey()).toBe(key)
+      expect(ring.material.version).toBe(version)
+    }
+  } finally { water.dispose() }
+})
+
 it('adds one sample only while the desktop tier is above Medium', () => {
   params.set(qualityProfile.def.id, 2)
   params.set(qualityLevel.def.id, 2)
