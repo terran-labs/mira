@@ -1264,10 +1264,12 @@ The terrain worker surveys tangents from the spiral to the launch loop after gra
 canyon road. It hands the page the exit bearing, rise, road end, parking place and ship
 mounts with the heights. The town uses one opaque mesh for its roads. Wheel colliders
 and the road sampler follow the same triangles, including the bank transitions.
-The garden shares the port's stone and glass materials. Its nearby alders share
-one cutout mesh. At the reference field of view, simplified crowns join the
-distant terraces around 370 m. The margin between approaching and leaving
-keeps the levels from flickering. Both road and garden levels warm under cover.
+The garden shares the port's stone. Its roof and terraces have collision at entry.
+From a distant canyon the first view uses the untextured rings and crowns.
+After the dive a worker paints the alders. The close terraces, amber glass and
+grove prepare out of sight in slices and wait for the hidden mesh queue.
+A return near the town prepares them under cover instead. At the reference
+field of view, the distance levels meet around 370 m with a margin on either side.
 The garden paints only the alder foliage and bark in a 512 square atlas, at
 the same density as the 1024 square forest atlas.
 On a lobby descent, the colony starts as soon as the sampler uses the new

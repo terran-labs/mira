@@ -9,7 +9,7 @@ import { townRoutes } from './roads'
 export { townRoutes } from './roads'
 import { attachDeck, deck, roadSampler, valleyLights } from './deck'
 
-type Site = Omit<ColonySite,'game'> & { game: Pick<Game,'world'|'camera'|'scene'|'arrivalView'> }
+type Site = Omit<ColonySite,'game'> & { game: Pick<Game,'world'|'camera'|'scene'|'arrivalView'> & Partial<Pick<Game,'warmHiddenMeshes'|'input'|'worldInView'|'pendingResumes'>> }
 
 export async function makeTown({game,ground,plan,materials}:Site,cancelled=()=>false) {
   if(cancelled())return
@@ -77,12 +77,12 @@ export async function makeTown({game,ground,plan,materials}:Site,cancelled=()=>f
   if(cancelled()){dispose();return}
   park=await habitat({game,ground,plan,materials},roads.climb,cancelled)
   if(!park||cancelled()){dispose();return}
-  const prepared=[mesh,far,...park.meshes]
+  const prepared=[mesh,far]
   if(trail)prepared.push(trail)
   const roadHeight=roadSampler(town,ground,size,built.floor)
   fixedUpdate()
   draw()
   scene.add(mesh,far)
   if(trail)scene.add(trail)
-  return {roads,roadHeight,fixedUpdate,draw,meshes:()=>prepared,dispose}
+  return {roads,roadHeight,fixedUpdate,draw,warm:park.warm,meshes:()=>[...prepared,...park!.meshes],dispose}
 }

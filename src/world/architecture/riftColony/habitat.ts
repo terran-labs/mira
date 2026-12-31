@@ -1,57 +1,36 @@
-import { Mesh, MeshBasicNodeMaterial, AdditiveBlending, DoubleSide } from 'three/webgpu'
-import { nearestImage } from '../../../../shared/wrap'
-import { GROUP_ALL, GROUP_TERRAIN, groups, RAPIER } from '../../../core/physics'
-import { nextFrame, runBreathing } from '../../../core/sliced'
+import { AdditiveBlending, type BufferGeometry, DoubleSide, Mesh, MeshBasicNodeMaterial } from 'three/webgpu'
+import { nearestImage, wrapDistance } from '../../../../shared/wrap'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../../core/physics'
+import { LateJob, nextFrame, runBreathing } from '../../../core/sliced'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import type { ColonySite } from '../../riftTraffic/colony'
 import { gardenMaterial, orchard, startGardenPaint } from './alder'
 import { lodHysteresis, lodViewFactor, wantedLevel } from '../../lod/lodTransitions'
 import type { Station } from './roads'
-import { garden } from './garden'
+import { garden, gardenHull } from './garden'
 
-type Site=Omit<ColonySite,'game'> & {game:Pick<ColonySite['game'],'world'|'camera'|'scene'>}
+type Game=ColonySite['game']
+type Site=Omit<ColonySite,'game'> & {game:Pick<Game,'world'|'camera'|'scene'|'arrivalView'>
+  & Partial<Pick<Game,'warmHiddenMeshes'|'input'|'worldInView'|'pendingResumes'>>}
 
 export async function habitat({game,ground,materials,plan}:Site,climb:Station[],cancelled:()=>boolean) {
   const {scene,world,camera}=game
-  const {size}=ground.data
+  const {size,riftStart}=ground.data
   const {town}=plan
-  const painter=startGardenPaint()
-  const near=await runBreathing(garden(town,false,climb,ground),5)
+  const away=(p:{x:number;z:number})=>wrapDistance(p.x,p.z,town.x,town.z,size)
+  const defer=Boolean(game.warmHiddenMeshes && riftStart && away(riftStart)>400)
   const far=await runBreathing(garden(town,true,climb),5)
-  const trees=await runBreathing(orchard(near.trees),5)
-  const disposeGeometry=()=>{
-    for(const level of [near,far]){
-      level.shell.dispose()
-      level.glass.dispose()
-    }
-    trees?.dispose()
-  }
-  while(painter.pending&&!cancelled())await nextFrame()
-  painter.stop()
-  if(cancelled()||!trees){disposeGeometry();return}
-  const leaves=gardenMaterial(painter.levels)
-  const grove=new Mesh(trees,leaves)
-  const amber=new MeshBasicNodeMaterial({vertexColors:true,transparent:true,
-    blending:AdditiveBlending,side:DoubleSide,depthWrite:false})
-  amber.forceSinglePass=true
-  const levels=[near,far].map(level=>{
-    const shell=new Mesh(level.shell,materials.solid)
-    const glass=new Mesh(level.glass,amber)
-    shell.receiveShadow=true
-    shell.name='Lantern terraces'
-    glass.name='Lantern glass'
-    registerAcrossWater(glass,'above')
-    return {shell,glass}
-  })
-  grove.receiveShadow=true
-  grove.name='Lantern grove'
-  // Present both levels to covered preparation, even from a distant landing.
-  const meshes=[...levels.flatMap(({shell,glass})=>[shell,glass]),grove]
+  const distant=new Mesh(far.shell,materials.solid)
+  distant.name='Lantern terraces'
+  distant.receiveShadow=true
+  far.glass.dispose()
+  const meshes:Mesh[]=[distant]
+  const hull=await runBreathing(gardenHull(town,climb),5)
+  if(cancelled()){far.shell.dispose();return}
   // Like the enterable base domes, this surface must repel from either side.
-  // Fixing internal edges would push a pilot through the roof from inside.
-  const body=world.createCollider(RAPIER.ColliderDesc.trimesh(near.solid,near.triangles)
+  const body=world.createCollider(RAPIER.ColliderDesc.trimesh(hull.solid,hull.triangles)
     .setTranslation(town.x,town.y,town.z).setCollisionGroups(groups(GROUP_TERRAIN,GROUP_ALL)))
-  scene.add(...meshes)
+  scene.add(distant)
   let x=town.x,z=town.z
   function fixedUpdate(){
     const p=scene.userData.playerVehicleCache?.active?.object?.position??camera.position
@@ -60,25 +39,102 @@ export async function habitat({game,ground,materials,plan}:Site,climb:Station[],
     x=a;z=b
     body.setTranslation({x,y:town.y,z})
   }
+
+  let disposed=false,ready=false,started=false
+  let pending:LateJob|undefined
+  let withdraw:(()=>void)|undefined
+  let painter:ReturnType<typeof startGardenPaint>|undefined
+  let release:(()=>void)|undefined
+  function* detail(){
+    const near=yield* garden(town,false,climb,ground)
+    let grove:BufferGeometry|undefined
+    let adopted=false
+    try{
+      yield
+      grove=yield* orchard(near.trees)
+      if(!grove)return
+      yield
+      // A missing worker on a covered
+      // entry can use the synchronous fallback, never on a driving frame.
+      if(pending&&!painter?.levels)return
+      const leaves=gardenMaterial(painter?.levels)
+      painter=undefined
+      const amber=new MeshBasicNodeMaterial({vertexColors:true,transparent:true,
+        blending:AdditiveBlending,side:DoubleSide,depthWrite:false})
+      amber.forceSinglePass=true
+      const shell=new Mesh(near.shell,materials.solid)
+      const glass=new Mesh(near.glass,amber)
+      const trees=new Mesh(grove,leaves)
+      shell.name='Lantern terraces'
+      glass.name='Lantern glass'
+      trees.name='Lantern grove'
+      shell.receiveShadow=trees.receiveShadow=true
+      registerAcrossWater(glass,'above')
+      const hidden=[shell,glass,trees]
+      for(const mesh of hidden){mesh.visible=false;mesh.position.copy(distant.position)}
+      scene.add(...hidden)
+      meshes.push(...hidden)
+      release=()=>{
+        unregisterAcrossWater(glass)
+        leaves.map?.dispose()
+        leaves.dispose()
+        amber.dispose()
+      }
+      adopted=true
+      if(pending&&game.warmHiddenMeshes){
+        withdraw=game.warmHiddenMeshes(hidden,()=>{ready=true})
+      }else ready=true
+    }finally{
+      if(!adopted){near.shell.dispose();near.glass.dispose();grove?.dispose()}
+    }
+  }
+
+  // A saved position, an invite or an arrival by the garden needs
+  // detail under cover, even on a map with a distant canyon start.
+  async function warm(){
+    if(started||disposed)return
+    const end=game.arrivalView?.end
+    const player=scene.userData.playerVehicleCache?.active?.object?.position
+    if(defer && !(end&&away(end)<400) && !(player&&away(player)<400) &&
+      ![...game.pendingResumes?.()??[]].some(({p})=>away({x:p[0],z:p[2]})<400))return
+    started=true
+    painter=startGardenPaint()
+    while(painter.pending&&!cancelled()&&!disposed)await nextFrame()
+    painter.stop()
+    if(!cancelled()&&!disposed)await runBreathing(detail(),5)
+    painter=undefined
+  }
   const reach=[370]
   let level=-1
   function draw(){
+    if(!started&&game.worldInView&&!game.input?.suspended){
+      started=true
+      painter=startGardenPaint()
+      pending=new LateJob(detail())
+    }
+    if(pending&&!pending.done&&!painter?.pending){
+      painter?.stop()
+      void pending.queued(1,()=>!disposed&&!!game.worldInView,true)
+    }
     const p=camera.position
     const a=nearestImage(town.x,p.x,size),b=nearestImage(town.z,p.z,size)
     const distance=Math.sqrt((a-p.x)**2+(b-p.z)**2+(town.y+42-p.y)**2)
     level=wantedLevel(distance*lodViewFactor(camera.fov),reach,level,lodHysteresis.value)
-    for(const mesh of meshes)mesh.position.set(a,town.y,b)
-    for(let i=0;i<levels.length;i++)levels[i].shell.visible=levels[i].glass.visible=level===i
-    grove.visible=level===0
+    for(const mesh of meshes){
+      mesh.position.set(a,town.y,b)
+      mesh.visible=mesh===distant ? !ready||level!==0 : ready&&level===0
+    }
   }
   function dispose(){
-    for(const {glass} of levels)unregisterAcrossWater(glass)
+    disposed=true
+    pending?.drop()
+    painter?.stop()
+    withdraw?.()
+    release?.()
     scene.remove(...meshes)
     world.removeCollider(body,true)
-    disposeGeometry()
-    leaves.map?.dispose()
-    leaves.dispose()
-    amber.dispose()
+    for(const mesh of meshes)mesh.geometry.dispose()
   }
-  return {fixedUpdate,draw,dispose,meshes}
+  if(!defer)await warm()
+  return {fixedUpdate,draw,dispose,meshes,warm}
 }

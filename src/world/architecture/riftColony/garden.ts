@@ -19,7 +19,7 @@ const radius=76, sill=23
 
 // One local frame for the shell, the green terraces and their collision
 // surfaces. The streets continue beneath the glass ring to the central court.
-export function* garden(town:TownSite,far:boolean,climb:Station[],ground?:{heightAt(x:number,z:number):number}) {
+function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:boolean,ground?:{heightAt(x:number,z:number):number}) {
   const positions:number[]=[],paint:number[]=[],index:number[]=[],panes:number[]=[]
   const solid:number[]=[],triangles:number[]=[]
   const trees:Planting[]=[]
@@ -31,6 +31,7 @@ export function* garden(town:TownSite,far:boolean,climb:Station[],ground?:{heigh
     if(d)triangles.push(i,i+2,i+3)
   }
   function face(color:Paint,a:Vector3,b:Vector3,c:Vector3,d?:Vector3) {
+    if(collisionOnly)return
     const i=positions.length/3
     for(const p of d?[a,b,c,d]:[a,b,c]){
       positions.push(p.x,p.y,p.z)
@@ -42,6 +43,7 @@ export function* garden(town:TownSite,far:boolean,climb:Station[],ground?:{heigh
   // Fade only the colour of the reflected strip. Blending the material
   // roles as well would trigger seasonal lamps halfway down the stone.
   function fade(top:Paint,base:Paint,a:Vector3,b:Vector3,c:Vector3,d:Vector3){
+    if(collisionOnly)return
     face(top,a,b,c,d)
     const shade=[Math.floor(base[0]*.49),Math.floor(base[1]*.49),Math.floor(base[2]*.49),glow]
     paint.splice(paint.length-8,8,...shade,...shade)
@@ -67,8 +69,9 @@ export function* garden(town:TownSite,far:boolean,climb:Station[],ground?:{heigh
         centre.add(q)
       }
       centre.divideScalar(edge.length)
-      const inner=edge.map(p=>p.clone().lerp(centre,far?.032:.045))
       barrier(edge[0],edge[1],edge[2],edge[3])
+      if(collisionOnly)continue
+      const inner=edge.map(p=>p.clone().lerp(centre,far?.032:.045))
       for(let j=1;j<inner.length-1;j++){
         for(const q of [inner[0],inner[j],inner[j+1]])panes.push(q.x,q.y,q.z)
       }
@@ -105,6 +108,7 @@ export function* garden(town:TownSite,far:boolean,climb:Station[],ground?:{heigh
       feet.push(V(x-9*s.out.x,s.y-town.y-9*s.slope-1,z-9*s.out.z))
     }
     if(!feet.length)continue
+    yield
     const top=feet[feet.length-1].y
     const side=ring[(i+32)%128]
     const spine=(t:number)=>point(i,80.6+2*t*t,t*(top+6)-6).addScaledVector(side,-16*(1-t)*(1-t))
@@ -141,6 +145,7 @@ export function* garden(town:TownSite,far:boolean,climb:Station[],ground?:{heigh
   yield
   const stride=far?4:2
   function post(p:Vector3,r:number,h:number,t:number,color:Paint,n=5){
+    if(collisionOnly)return
     for(let k=0;k<n;k++){
       const u=ring[Math.floor(k*128/n)],v=ring[Math.floor((k+1)%n*128/n)]
       face(color,p.clone().addScaledVector(u,r),p.clone().addScaledVector(v,r),
@@ -172,6 +177,7 @@ export function* garden(town:TownSite,far:boolean,climb:Station[],ground?:{heigh
 
   function rosette(p:Vector3,i:number,size:number){
     // A curl of leaves over the edge of the planter, lit from the centre.
+    if(collisionOnly)return
     const root=raised(p,.02)
     for(let n=0;n<7;n++){
       const d=ring[(i*5+n*49)%128],w=V(-d.z,0,d.x)
@@ -188,10 +194,10 @@ export function* garden(town:TownSite,far:boolean,climb:Station[],ground?:{heigh
   }
   // Complete rings above traffic. Even the lowest soffit clears the
   // spokes by eight metres. The hub stays open all the way to the sky.
-  const ledges = [[76,23,53],[53,34,31],[31,45,20]] as const
+  const ledges = [[76,23,53],[53,28,31],[31,40,20]] as const
   const litStone=[146,78,44,glow], liner=[84,47,34,glow]
   for(const [r,y,inner] of ledges){
-    const low=r===76?19.95:y-11
+    const low=r===76?19.95:r===53?23:28
     for(let i=0;i<128;i+=stride){
       if(i%32===0)yield
       const j=i+stride
@@ -199,11 +205,12 @@ export function* garden(town:TownSite,far:boolean,climb:Station[],ground?:{heigh
       // Inset galleries sit between continuous bands of planted ceramic.
       // The upper terraces meet the lower ones, without a radial end wall.
       band(r-1,low,r-1,y-1.4,liner,true)
-      if(!far && r<76){
-        for(const h of [y-8.5,y-5]){
+      if(!far && r===31){
+        for(const h of [y-9,y-5]){
           band(r-.98,h-.45,r+.28,h,litStone,true)
           band(r+.28,h,r+.28,h+.35,cream,true)
           band(r+.28,h+.35,r-1,h+.35,moss,true)
+          if(i%4===0)rosette(point(i,r-.34,h+.35),i+h,1.25)
           fade(amber,earth,point(i,r-.94,h-.48),point(j,r-.94,h-.48),point(j,r-.94,h-2.35),point(i,r-.94,h-2.35))
         }
       }
@@ -221,8 +228,10 @@ export function* garden(town:TownSite,far:boolean,climb:Station[],ground?:{heigh
         if(i%4===0)rosette(point(i,r-7.4,y+.04),i,1.3+i%3*.27)
       }
     }
+    if(collisionOnly)continue
     const step=r===76?5:r===53?7:9
     for(let i=0;i<127;i+=step){
+      if(i%3===0)yield
       const p=point(i,r-(r===31?9:13)+(i%3),y+.08)
       const h=(r===76?15:r===53?22:31)*(.72+.094*((i+2)%5))
       if(far){
@@ -241,14 +250,14 @@ export function* garden(town:TownSite,far:boolean,climb:Station[],ground?:{heigh
   // with the same rounded profile all the way around the court.
   for(let i=0;i<128;i+=stride){
     const j=i+stride
-    course(i,j,19,19.2,19,45,liner,true)
-    for(const h of [20.5,26.5,32.5,38.5,44.5]){
+    course(i,j,19,19.2,19,40,liner,true)
+    for(const h of [20.5,25.25,30,34.75,39.5]){
       course(i,j,19,h-1.3,17.4,h-.38,litStone,true)
       course(i,j,17.4,h-.38,17.4,h+.18,cream,true)
       course(i,j,17.4,h+.18,19,h+.18,moss,true)
       if(!far){
         if(h>21)fade([217,129,54,glow],earth,point(i,18.88,h-1.3),point(j,18.88,h-1.3),
-          point(j,18.88,h-5.7),point(i,18.88,h-5.7))
+          point(j,18.88,h-4.5),point(i,18.88,h-4.5))
         rosette(point(i,18,h+.18),i+Math.floor(h),.85+(i%5)*.19)
       }
     }
@@ -275,7 +284,7 @@ export function* garden(town:TownSite,far:boolean,climb:Station[],ground?:{heigh
   // Slender ceramic needles carry blue lanterns through the crown.
   for(const [i,h] of [[90,148],[109,123]]){
     const foot=point(i,25,0)
-    const profile=[[1.9,45],[1.32,54],[.78,h-25],[2,h-23],[1.45,h-14],[.76,h-13],[.06,h]]
+    const profile=[[1.9,40],[1.32,54],[.78,h-25],[2,h-23],[1.45,h-14],[.76,h-13],[.06,h]]
     for(let k=1;k<profile.length;k++){
       const [r,a]=profile[k-1],[s,b]=profile[k]
       const at=(j:number,r:number,y:number)=>point(j,r,y).add(foot)
@@ -291,7 +300,7 @@ export function* garden(town:TownSite,far:boolean,climb:Station[],ground?:{heigh
   const light:number[]=[]
   for(let i=1;i<panes.length;i+=3){
     const h=1-(panes[i]-sill)/88
-    const w=.032+.62*h*h*h*h
+    const w=.04+.48*h*h*h*h
     light.push(w,w*.395,w*.082)
   }
   if(!far&&ground){
@@ -301,10 +310,24 @@ export function* garden(town:TownSite,far:boolean,climb:Station[],ground?:{heigh
       light.push(w,w*.35,w*.085)
     }
     for(let i=0;i<128;i++)for(const [r,s,a,b] of [[52,72,.02,.24],[72,78,.24,.42],[78,85,.42,.13],[85,96,.13,0]]){
+      if(i%16===0&&r===52)yield
       spill(i,r,a);spill(i+1,r,a);spill(i+1,s,b)
       spill(i,r,a);spill(i+1,s,b);spill(i,s,b)
     }
   }
+  yield
+  return {positions,paint,index,panes,light,trees,solid,triangles}
+}
+
+// Even a remote driver standing on the roof needs the full collision
+// surface at entry. No private materials, foliage or panes in this pass.
+export function* gardenHull(town:TownSite,climb:Station[]){
+  const {solid,triangles}=yield* structure(town,false,climb,true)
+  return {solid:new Float32Array(solid),triangles:new Uint32Array(triangles)}
+}
+
+export function* garden(town:TownSite,far:boolean,climb:Station[],ground?:{heightAt(x:number,z:number):number}){
+  const {positions,paint,index,panes,light,trees,solid,triangles}=yield* structure(town,far,climb,false,ground)
   const glass=new BufferGeometry()
   glass.setAttribute('position',new Float32BufferAttribute(panes,3))
   glass.setAttribute('color',new Float32BufferAttribute(light,3))

@@ -129,3 +129,30 @@ it.each([2,3])('drops the road when the player leaves at construction step %i',a
     expect(game.scene.children).toHaveLength(0)
   } finally {world.free();solid.dispose()}
 })
+
+it('leaves the close garden out of a canyon entry but keeps the roof solid and honours a saved return',async()=>{
+  const world=createWorld(9.81)
+  const solid=new MeshStandardNodeMaterial()
+  const scene=new Scene(),camera=new PerspectiveCamera()
+  const game={world,camera,scene,worldInView:false,warmHiddenMeshes:()=>()=>{},
+    pendingResumes:function*(){if(saved)yield {p:[town.x,30,town.z],v:[0,0,0]}}}
+  const plan={town,townPad:pad,launch,port:pad,solar:pad,points:[],rocks:[],townStop:0,portStop:0}
+  const canyon={...ground,data:{...ground.data,riftStart:{x:town.x+440,z:town.z}}} as unknown as HeightSampler
+  let saved=false
+  const part=await makeTown({game,ground:canyon,plan,materials:{solid,glass:solid}})
+  if(!part)throw Error('Missing town')
+  try{
+    await part.warm()
+    part.draw()
+    expect(part.meshes().every(m=>m.material===solid)).toBe(true)
+    world.step()
+    const hit=world.castRay(new RAPIER.Ray({x:town.x+2,y:town.y+106,z:town.z+2},{x:0,y:1,z:0}),8,true)
+    expect(hit).not.toBeNull()
+    saved=true
+    await part.warm()
+    camera.position.set(town.x,40,town.z)
+    part.draw()
+    expect(scene.getObjectByName('Lantern grove')?.visible).toBe(true)
+  }finally{part.dispose();solid.dispose();world.free()}
+  expect(scene.children).toHaveLength(0)
+})

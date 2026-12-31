@@ -14,12 +14,12 @@ const joint = SPACE_BASE_PARTS.findIndex(p=>p.finish===SPACE_BASE_FINISH.concret
 // Use the steady colour of the luminous planting for lane guidance.
 // Calendar lights belong on lamps, never on a lane boundary.
 const lamp = SPACE_BASE_PARTS.findIndex(p=>p.surface[2]>1.3)
-const paving = [94,80,77,joint]
-const worn = [68,65,70,asphalt]
+const paving = [80,82,93,joint]
+const worn = [69,76,92,asphalt]
 const bronze = [170,101,64,rim]
 const amber = [255,173,66,lamp]
 const sky = [103,243,255,lamp]
-const stone = [92,57,40,lamp]
+const stone = [76,54,48,lamp]
 const ceramic = [229,208,178,rim]
 
 export function deck(town:TownSite,roads:Streets, distant=false) {
@@ -64,7 +64,7 @@ export function deck(town:TownSite,roads:Streets, distant=false) {
         // Use the existing transverse cuts for the blue wash. It dies
         // away before the wheel tracks reach the centre inlay.
         if(!distant&&(k===1||k===7)){
-          const bright=[55,133,156,lamp], dim=[54,74,91,lamp]
+          const bright=[64,162,191,lamp], dim=[39,75,93,lamp]
           const near=k===1?bright:dim, far=k===1?dim:bright
           colors.splice(colors.length-16,16,...near,...near,...far,...far)
         }

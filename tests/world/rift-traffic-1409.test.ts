@@ -60,7 +60,7 @@ describe('Rift roads',()=>{
   })
 })
 
-it('borrows base materials before any base is built and follows the correct level of the spiral',async()=>{
+it('borrows base stone before any base is built and follows the correct level of the spiral',async()=>{
   await initPhysics()
   const world=createWorld(0), scene=new Scene(), camera=new PerspectiveCamera()
   const ground={data:{seed:1,size:2048,cell:4,settings:{look:LOOK_MARS},spaceBases:[]},heightAt:()=>0} as unknown as HeightSampler
@@ -84,7 +84,7 @@ it('borrows base materials before any base is built and follows the correct leve
         town.draw()
         const active=all.filter(m=>m.visible)
         expect(active.length).toBeLessThanOrEqual(7)
-        expect(active.filter(m=>m.material===materials.glass)).toHaveLength(1)
+        expect(active.filter(m=>m.name==='Lantern terraces')).toHaveLength(1)
         return active.reduce((sum,m)=>sum+(m.geometry.index?.count??m.geometry.attributes.position.count)/3,0)
       }
       const near=count()
@@ -101,8 +101,9 @@ it('borrows base materials before any base is built and follows the correct leve
       world.removeRigidBody(pilot)
       const used=[...town.meshes()].map(m=>m.material)
       expect(used).toContain(materials.solid)
-      expect(used).toContain(materials.glass)
-      expect(used.filter(m=>m!==materials.solid&&m!==materials.glass)).toHaveLength(1)
+      expect(used).not.toContain(materials.glass)
+      expect(new Set(used).size).toBe(3)
+      expect(all.find(m=>m.name==='Lantern glass')?.visible).toBe(true)
       const hill=new Lane(lane.plan,lookout(town.roads),2048)
       let previous=hill.pose(0,(x,z,y)=>town.roadHeight(x,z,y)??0)
       for(let i=1;i<hill.length;i++){
