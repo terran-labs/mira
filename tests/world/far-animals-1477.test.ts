@@ -170,6 +170,32 @@ it('leaves the bears\' fishing holes for later only where nobody can see them', 
   } finally { residents.dispose() }
 })
 
+it('keeps approaching glass birds hidden without a cover or a whole build until their shaders arrive', () => {
+  const size = 2048, bank = { x: size / 2 - 3, z: 0, hx: 1, hz: 0, phase: 0, warmth: 1, shore: 12 }
+  const { camera, quality, game, group } = stage()
+  const birds = atBank({ game, sampler: { heightAt: () => 0 }, liquidHeightAt: () => -10, data: { seed: 982014, size } } as unknown as WorldFaunaContext, bank)
+  try {
+    const far = group('Fire glass birds')
+    const fault = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const cancel = vi.fn()
+    let ready!: () => void
+    far.leave((_meshes, done) => { ready = done; return cancel })
+    const sight = 160 * faunaRange.value
+    camera.position.set(bank.x - 25 - sight * .75, 2, 0)
+    expect(far.unseenFrom([camera.position])).toBe(false)
+    birds.update(0)
+    expect(birds.skins.top.visible).toBe(false)
+    expect(birds.skins.bodies.done).toBe(false)
+    expect(far.reach([camera.position])).toBeCloseTo(sight * .25)
+    expect(cancel).not.toHaveBeenCalled()
+    ready()
+    birds.update(.1)
+    expect(birds.skins.top.visible).toBe(true)
+    expect(quality.preparePostChange).not.toHaveBeenCalled()
+    expect(fault).not.toHaveBeenCalled()
+  } finally { birds.dispose() }
+})
+
 it('shows Fire\'s glass birds without a cover once their shaders have come, and never before', () => {
   const size = 2048, bank = { x: size / 2 - 3, z: 0, hx: 1, hz: 0, phase: 0, warmth: 1, shore: 12 }
   const { camera, quality, game, group } = stage()

@@ -28,13 +28,11 @@ export const HUD_REVEAL_LAST = 6
 export const HUD_REVEAL_ATTRIBUTE = 'data-hud-reveal'
 /** On a group that opened or closed while the reveal ran: it appears at once (hud-reveal.css). */
 export const HUD_REVEAL_SKIP = 'data-reveal-skip'
-/**
- * What the player can open while the reveal runs: the panels. Opened (or closed) mid-reveal, they
- * appear at once instead of riding the arrival. Only these: the readouts, the minimap and the rest
- * come into being a frame or two after play begins, and they are what the reveal is for.
- */
-const OPENABLE = '.world-inspector'
-const shown = (e: Element): boolean => getComputedStyle(e).display !== 'none'
+
+function setTiming(root: HTMLElement): void {
+  root.style.setProperty('--reveal-ms', `${hudRevealMs.value}ms`)
+  root.style.setProperty('--reveal-step', `${hudRevealStep.value}ms`)
+}
 
 /** The whole reveal's length in milliseconds at the current settings. */
 export const hudRevealTotal = (): number => hudRevealMs.value + hudRevealStep.value * HUD_REVEAL_LAST
@@ -49,6 +47,7 @@ export function prepareHudReveal(root: HTMLElement, cover: HTMLElement): void {
   if (style.display === 'none' || style.visibility !== 'visible' || style.opacity !== '1') return
   const nav = root.querySelector<HTMLElement>('.hud-navigation')
   root.setAttribute('data-hud-ready', nav?.hidden ? 'show-nav' : '')
+  setTiming(root)
   if (nav) nav.hidden = false
 }
 
@@ -65,52 +64,32 @@ export function clearHudReady(root: HTMLElement): void {
  * Play the reveal on the shell `root`, called just after play begins (Shell.closeMenu). Sets one attribute for the reveal's length
  * and clears it after, or at once if play stops first.
  */
-export function startHudReveal(root: HTMLElement): void {
+export function startHudReveal(root: HTMLElement, inspector?: HTMLElement): void {
   clearHudReady(root)
   running.get(root)?.()
   // A reveal must never throw on entry: without a real shell element (a test's stand-in, or
   // anywhere without the DOM's observer) there is simply no reveal.
   if (typeof root?.classList?.contains !== 'function' || typeof MutationObserver === 'undefined') return
   if (!hudRevealOn.value || hudRevealTotal() <= 0 || !root.classList.contains('is-playing')) return
-  root.style.setProperty('--reveal-ms', `${hudRevealMs.value}ms`)
-  root.style.setProperty('--reveal-step', `${hudRevealStep.value}ms`)
+  setTiming(root)
   root.setAttribute(HUD_REVEAL_ATTRIBUTE, '')
   // Whether the panels show as the reveal starts. Opened or closed after that by the player, they
   // are not part of the arrival: they appear at once, with their own motion, if any.
-  const openables = root.querySelectorAll(OPENABLE)
-  const groups: Element[] = new Array(openables.length)
-  const start = new Map<Element, boolean>()
-  for (let i = 0; i < openables.length; i++) {
-    const e = openables[i]
-    groups[i] = e
-    start.set(e, shown(e))
-  }
-  const watch = new MutationObserver(records => {
+  // A closed inspector can be parked outside the DOM. Watch its own hidden flag
+  // so there is no computed style read while the lobby is closing.
+  const hidden = inspector?.hidden
+  const watch = new MutationObserver(() => {
     if (!root.classList.contains('is-playing')) { end(); return }
-    if (start.size === 0) return
-    let rootMutated = false
-    for (let i = 0; i < records.length; i++) {
-      if (records[i].target === root) { rootMutated = true; break }
-    }
-    for (const [e, was] of start) {
-      if (!rootMutated) {
-        let relevant = false
-        for (let i = 0; i < records.length; i++) {
-          const target = records[i].target
-          if (target === e || (target instanceof Element && target.contains(e))) { relevant = true; break }
-        }
-        if (!relevant) continue
-      }
-      if (shown(e) !== was) { e.setAttribute(HUD_REVEAL_SKIP, ''); start.delete(e) }
-    }
+    if (inspector && inspector.hidden !== hidden) inspector.setAttribute(HUD_REVEAL_SKIP, '')
   })
   const timer = setTimeout(() => end(), hudRevealTotal() + 50)
   const off = params.onChange(id => { if (id === hudRevealOn.def.id && !hudRevealOn.value) end() })
   function end(): void {
     clearTimeout(timer); watch.disconnect(); off(); running.delete(root)
     root.removeAttribute(HUD_REVEAL_ATTRIBUTE)
-    for (const e of groups) e.removeAttribute(HUD_REVEAL_SKIP)
+    inspector?.removeAttribute(HUD_REVEAL_SKIP)
   }
-  watch.observe(root, { attributes: true, subtree: true, attributeFilter: ['class', 'hidden'] })
+  watch.observe(root, { attributeFilter: ['class'] })
+  if (inspector) watch.observe(inspector, { attributeFilter: ['hidden'] })
   running.set(root, end)
 }

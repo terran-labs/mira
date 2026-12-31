@@ -199,9 +199,10 @@ it('reads the spark clock of each drawn mesh and disposes the shared graph only 
       const values = new Set<number>()
       material.opacityNode!.traverse(node => {
         if (node.updateType !== 'object' || !('isUniformNode' in node)) return
-        const uniform = node as unknown as { update(frame: { object: THREE.Object3D }): void; value: number }
+        const uniform = node as unknown as { update(frame: { object: THREE.Object3D }): void; value: unknown }
         uniform.update({ object })
-        values.add(uniform.value)
+        // The Ride fade is a vector. Only the clock is a scalar.
+        if (typeof uniform.value === 'number') values.add(uniform.value)
       })
       return [...values]
     }

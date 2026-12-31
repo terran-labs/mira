@@ -290,6 +290,7 @@ export function* lagoon(stage: SeaStage, initial: TropicSeaPlan): Generator<Slic
   })
   return {
     update, hide, dispose: unmark,
+    coatSight: kind => kind === 'spinner-dolphins' ? DOLPHIN_FAR : kind === 'green-turtles' ? TURTLE_FAR : 0,
     visit(report) {
       if (!seaSettled()) return
       const { size } = data

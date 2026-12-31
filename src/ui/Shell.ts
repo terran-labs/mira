@@ -119,7 +119,7 @@ import { CockpitZoomHud } from './CockpitZoomHud'
 import { cockpitZoomDial, camMode, camDistance, camFov, camHeight, camOffset, cameraModeName, normalizeCameraMode } from '../core/ChaseCamera'
 import { CAMERA_MODE, CAMERA_MODE_CHOICES } from '../core/cameraModes'
 import { rideVehicleVisibility, rideVisibilityMix } from '../vehicles/effects/rideVisibility'
-import { arrivalPath } from '../core/arrival'
+import { ARRIVAL_START_FOV, arrivalPath } from '../core/arrival'
 import { recipeKeys, applyPlanet, biomeLine, currentPlanet, currentWorldName, encodeWorld, freshAlpineSettings, freshAlpineWorldCode, hasAlpineWorldSettings, planetById, randomSeed } from '../world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { terrainKey } from '../world/terrain/bootTerrain'
@@ -2460,7 +2460,7 @@ export class Shell implements System {
     recordEntryStep('ground wait')
   }
 
-  private async warmEntryGraphics(prepareControls = false) {
+  private async warmEntryGraphics() {
     const progress = document.createElement('div')
     progress.className = 'entry-warm-progress liquid-glass'
     progress.setAttribute('role', 'status')
@@ -2476,8 +2476,9 @@ export class Shell implements System {
         if (progress.textContent !== label) progress.textContent = label
         // After late shader discovery, while the pipeline batch is pending. A timed-out
         // batch may still report progress after this entry has ended.
-        if (prepareControls && progress.isConnected && label === 'Compiling graphics pipelines') {
+        if (progress.isConnected && label === 'Compiling graphics pipelines') {
           prepareHudReveal(this.element, this.overlay)
+          if (this.element.hasAttribute('data-hud-ready')) this.updateReadouts()
         }
       })
       // The room may have changed the world since the tap: keep them for the one that was built.
@@ -2506,7 +2507,7 @@ export class Shell implements System {
       this.game.requestTapPipelines?.(currentPlanet().id, worldSeed.value, true)
       this.ground?.beginEntry?.()
       await this.waitForEntryWorld(switchingRoom)
-      await this.warmEntryGraphics(true)
+      await this.warmEntryGraphics()
       await this.onSettleWorldArrival?.()
       prepared = true
     } catch (error) {
@@ -2525,7 +2526,7 @@ export class Shell implements System {
         try {
           this.onPrepareWorldArrival?.()
           this.leftWorld = false
-          this.closeMenu(); startHudReveal(this.element)
+          this.closeMenu(); startHudReveal(this.element, this.inspector?.element)
         } finally {
           clearHudReady(this.element)
           if (!this.playing) setNativeGameState(false, 'none')
@@ -2604,7 +2605,12 @@ export class Shell implements System {
       // game camera over the latest spawn while both the terrain and its draws settle.
       const view = (this.game as unknown as { camera?: { position: Vector3 } }).camera
       let pose: (progress: number) => void
-      const lift = () => { pose = this.descentPose(); if (this.descentStill) camera?.clearCinematicPose(); pose(0); if (view && this.descentTop) view.position.copy(this.descentTop) }
+      const lift = () => {
+        pose = this.descentPose(this.game.holdDraws)
+        if (this.descentStill) camera?.clearCinematicPose()
+        pose(0)
+        if (view && this.descentTop) view.position.copy(this.descentTop)
+      }
       lift()
       // The main world listener has already moved the vehicle. Update in that same
       // turn, before the renderer can expose a frame over the previous spawn.
@@ -2621,6 +2627,7 @@ export class Shell implements System {
       await this.onSettleWorldArrival?.()
       try { performance.measure('mira:descent preparation', { start: prepareStart, end: performance.now() }) } catch { /* Older engines. */ }
       this.onPrepareWorldArrival?.()
+      this.game.arrivalView = undefined
       if (ground) ground.staged = false
       this.game.holdDraws = false
       setNativeGameState(false, 'gameplay')
@@ -2678,6 +2685,7 @@ export class Shell implements System {
       if (rejoined && !covered && this.leftWorld) this.sessionNet?.()?.leaveWorld()
       if (covered && this.ground) this.ground.staged = false
       this.game.stopTapPipelines?.()
+      this.game.arrivalView = undefined
       this.game.holdDraws = false
       if (!landed) { this.onCancelWorldArrival?.(); camera?.clearCinematicPose() }
       this.overlay.style.removeProperty('transition'); this.overlay.style.removeProperty('opacity'); root.classList.remove('is-descending')
@@ -2686,11 +2694,11 @@ export class Shell implements System {
       try {
         if (this.started && covered && entering) {
           this.leftWorld = false
-          this.closeMenu(); startHudReveal(this.element); this.showHelp(false)
+          this.closeMenu(); startHudReveal(this.element, this.inspector?.element); this.showHelp(false)
         }
         else if (!this.abort.signal.aborted) { setNativeGameState(false, 'none'); cancelStartupPlayRequest(); this.releaseCursor(); this.overlay.inert = false; galaxy.home() }
         else { setNativeGameState(false, 'none') }
-      } finally { releaseAudio() }
+      } finally { clearHudReady(root); releaseAudio() }
       if (landed && !revealed) this.onWorldArrival?.()
     }
   }
@@ -2819,7 +2827,8 @@ export class Shell implements System {
    * raised by its height ratio, looking level along the vehicle's heading). It falls fast at
    * first, carrying on the dive's speed, and slows into place.
    */
-  private descentPose(): (t: number) => void {
+  private descentPose(preparing = false): (t: number) => void {
+    if (preparing) this.game.arrivalView = undefined
     const live = this.arrivalVehicle?.(), ground = this.ground, camera = this.cinematic
     const self = live ?? this.self
     if (!self || !camera) { this.descentTop = undefined; this.descentStill = false; return () => {} }
@@ -2828,9 +2837,13 @@ export class Shell implements System {
     const under = !!lens && ground?.liquidKindAt?.(lens.x, lens.z) !== 'lava' && (lens.under || lens.y < (ground?.liquidHeightAt?.(lens.x, lens.z) ?? -Infinity))
     this.descentStill = under
     // The path itself is src/core/arrival.ts, built from where the vehicle is now.
+    const fov = camera.linkFov ?? camFov.value
     const path = arrivalPath({ x: self.x, z: self.z, heading: self.heading, floor: ground?.heightAt(self.x, self.z) ?? 0, altitude: live?.altitude ?? this.telemetry.altitude,
-      arm: camOffset.value + camDistance.value, heightRatio: camHeight.value, fov: camera.linkFov ?? camFov.value,
+      arm: camOffset.value + camDistance.value, heightRatio: camHeight.value, fov,
       ...(lens ? { lens: { ...lens, x: nearestImage(lens.x, self.x, size), z: nearestImage(lens.z, self.z, size), under } } : {}) })
+    if (preparing) {
+      this.game.arrivalView = { top: path.top, end: path.end, startFov: under ? fov : ARRIVAL_START_FOV, endFov: fov }
+    }
     this.descentTop = path.top
     const position = new Vector3(), look = new Vector3()
     return t => {
@@ -2885,6 +2898,10 @@ export class Shell implements System {
     this.mobileNudge.sync()
     this.game.input.suspended = false; this.touch.enabled = true; this.audio.enabled = true; this.audio.setLobbyVisible(false); this.paramPanel?.hide()
     this.element.classList.add('is-playing')
+    if (this.element.dataset.glass !== '1') this.element.dataset.glass = '1'
+    // Apply the play blur budget with the menu change. Otherwise the first
+    // driving update restyles the glass across the document a second time.
+    this.syncFrost()
     this.element.querySelector<HTMLElement>('.shell-hud')!.hidden = false
     this.sayApart()
     this.element.querySelector<HTMLElement>('.hud-navigation')!.hidden = false
@@ -6356,9 +6373,14 @@ export class Shell implements System {
       if (card && (left ? card.right > innerWidth - 240 : card.left < 240) && card.top < top + 120 && card.bottom > top - 10) top = card.bottom
       vars['--help-top'] = top + 10
     }
+    // Only these fixed HUD groups use the bands. Inheriting them from the shell
+    // restyled the entire lobby and inspector on every change of readout size.
+    const groups = this.element.querySelectorAll<HTMLElement>('.spawn-help, .hud-help, .shell-toast, .chat-strip, .match-hud, .match-announcement')
     for (const [name, value] of Object.entries(vars)) {
       const text = value === null ? '' : `${Math.round(value)}px`
-      if (this.element.style.getPropertyValue(name) !== text) { if (text) this.element.style.setProperty(name, text); else this.element.style.removeProperty(name) }
+      for (const { style } of groups) {
+        if (style.getPropertyValue(name) !== text) { if (text) style.setProperty(name, text); else style.removeProperty(name) }
+      }
     }
   }
   /** The control tips (help/lessons.ts): what each vehicle's keys do, until the player has used them. */
@@ -6835,7 +6857,6 @@ export class Shell implements System {
   // Installed only by the opt-in renderer. Eligibility belongs to the shell
   // because it owns both the entry transition and the manual quality veil.
   driveGlassFrame?: (playing: boolean, eligible: boolean) => void
-  private glassMarked = false
   private lastUiFrost = ''
   private lastDocGfxNum = -1
   private lastQualityLevel = -1
@@ -6865,6 +6886,47 @@ export class Shell implements System {
     const visible = cockpitZoomDial.value && this.vehicleLabelsVisible && !this.aboutOpen && !this.transitioning && !this.qualityVeil && !this.game.input.suspended
     const mode = this.cinematic?.isScopeHeld ? CAMERA_MODE.ride : normalizeCameraMode(camMode.value)
     this.cockpitZoom.update(visible, mode, this.game.camera.fov)
+  }
+
+  private updateReadouts(): void {
+    const wn = this.placeName(), pl = currentPlanet().label
+    if (wn !== this.lastWorldName || pl !== this.lastPlanetLabel) {
+      this.lastWorldName = wn; this.lastPlanetLabel = pl; this.lastWorldTitle = `${wn} · ${pl}`
+    }
+    const st = this.focusHudState
+    st.speed = this.telemetry.speed
+    st.speedScale = speedFullScale(this.activeVehicleKind)
+    st.heightScale = heightFullScale(this.activeVehicleKind)
+    st.altitude = this.telemetry.seaAltitude
+    st.thrust = this.telemetry.thrust
+    st.thrustHeld = this.telemetry.thrustHeld
+    const rideDrive = omegaRideDriveTelemetry(
+      this.drivenVehicle as { kind?: string; zorbed?: boolean; driveReadout?: number; object?: { userData?: { materializing?: boolean } } } | null,
+      normalizeCameraMode(camMode.value) === CAMERA_MODE.ride,
+      rideVisibilityMix(rideVehicleVisibility.value).solid,
+    )
+    st.drive = rideDrive?.drive
+    st.driveOpacity = rideDrive?.opacity
+    st.world = this.lastWorldTitle
+    this.focusHud.update(true, st)
+  }
+
+  private syncFrost(): void {
+    const qLevel = qualityLevel()
+    const gfxVal = graphicsLevel.value
+    const liveLevel = levelNumber(qualityParam.value)
+    if (qLevel !== this.lastQualityLevel || gfxVal !== this.lastGfxLevelVal || liveLevel !== this.lastFrostLevel || glassBlur.value !== this.lastGlassBlur || this.playing !== this.lastFrostPlaying) {
+      this.lastQualityLevel = qLevel
+      this.lastGfxLevelVal = gfxVal
+      this.lastFrostLevel = liveLevel
+      this.lastGlassBlur = glassBlur.value
+      this.lastFrostPlaying = this.playing
+      const gfxNum = qLevel >= 2 ? 0 : levelNumber(gfxVal)
+      // In play below High the glass drops its blur (#810, hudFrost.ts). GlassPost reads the same setting.
+      const frost = uiFrostState({ budgetFrost: qualityBudget().uiFrost, ladderStep: qLevel, blurInPlay: glassBlur.value, playing: this.playing })
+      if (this.lastUiFrost !== frost) { this.lastUiFrost = frost; this.element.dataset.uiFrost = frost }
+      if (this.lastDocGfxNum !== gfxNum) { this.lastDocGfxNum = gfxNum; document.documentElement.dataset.gfx = String(gfxNum) }
+    }
   }
 
   update(dt = 0): void {
@@ -6939,27 +7001,7 @@ export class Shell implements System {
     if (this.inspector.open) this.updateGI()
     if (this.started && !this.menuVisible) {
       if (!focus && this.inspector.open) this.inspector.update()
-      const wn = this.placeName(), pl = currentPlanet().label
-      if (wn !== this.lastWorldName || pl !== this.lastPlanetLabel) {
-        this.lastWorldName = wn; this.lastPlanetLabel = pl; this.lastWorldTitle = `${wn} · ${pl}`
-      }
-      const st = this.focusHudState
-      st.speed = this.telemetry.speed
-      st.speedScale = speedFullScale(this.activeVehicleKind)
-      st.heightScale = heightFullScale(this.activeVehicleKind)
-      st.altitude = this.telemetry.seaAltitude
-      st.thrust = this.telemetry.thrust
-      st.thrustHeld = this.telemetry.thrustHeld
-      const rideDrive = omegaRideDriveTelemetry(
-        this.drivenVehicle as { kind?: string; zorbed?: boolean; driveReadout?: number; object?: { userData?: { materializing?: boolean } } } | null,
-        normalizeCameraMode(camMode.value) === CAMERA_MODE.ride,
-        rideVisibilityMix(rideVehicleVisibility.value).solid,
-      )
-      st.drive = rideDrive?.drive
-      st.driveOpacity = rideDrive?.opacity
-      st.world = this.lastWorldTitle
-      this.focusHud.update(true, st)
-      if (!this.glassMarked) { this.glassMarked = true; if (this.element.dataset.glass !== '1') this.element.dataset.glass = '1' }
+      this.updateReadouts()
     }
     // The stylesheet drops frost at the lowest graphics level.
     // Frost goes at the lowest graphics level, and when the quality ladder is shedding post effects.
@@ -6973,21 +7015,7 @@ export class Shell implements System {
       this.driveGlassFrame(this.playing, !this.transitioning && !this.qualityVeil && !this.userPaused &&
         !this.game.holdDraws && !this.game.quality.isLoading && !document.hidden && bootOk)
     }
-    const qLevel = qualityLevel()
-    const gfxVal = graphicsLevel.value
-    const liveLevel = levelNumber(qualityParam.value)
-    if (qLevel !== this.lastQualityLevel || gfxVal !== this.lastGfxLevelVal || liveLevel !== this.lastFrostLevel || glassBlur.value !== this.lastGlassBlur || this.playing !== this.lastFrostPlaying) {
-      this.lastQualityLevel = qLevel
-      this.lastGfxLevelVal = gfxVal
-      this.lastFrostLevel = liveLevel
-      this.lastGlassBlur = glassBlur.value
-      this.lastFrostPlaying = this.playing
-      const gfxNum = qLevel >= 2 ? 0 : levelNumber(gfxVal)
-      // In play below High the glass drops its blur (#810, hudFrost.ts). GlassPost reads the same setting.
-      const frost = uiFrostState({ budgetFrost: qualityBudget().uiFrost, ladderStep: qLevel, blurInPlay: glassBlur.value, playing: this.playing })
-      if (this.lastUiFrost !== frost) { this.lastUiFrost = frost; this.element.dataset.uiFrost = frost }
-      if (this.lastDocGfxNum !== gfxNum) { this.lastDocGfxNum = gfxNum; document.documentElement.dataset.gfx = String(gfxNum) }
-    }
+    this.syncFrost()
     if (!this.menuVisible) return
     this.lobbySettings.update()
     this.mobileNudge.sync()

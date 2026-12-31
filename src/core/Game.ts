@@ -1,7 +1,7 @@
 import { lodRings, lodWarmers } from '../world/lod/lodWarm'
 import { CoveredPipelines } from './coveredPipelines'
 import type { FarGroup } from './farGroup'
-import { LateShaderList } from './lateShaderList'
+import { LateShaderList, type Reach } from './lateShaderList'
 import { gearAsked, gearAtWork, gearWearing, isLateGear, type GearPiece } from './lateGear'
 import { isLateVehiclePart, lateVehiclePartOwners, vehiclePartsAsked, vehiclesSeen, wantVehicle } from './lateVehicleParts'
 import { droppedShaders, noteUnseen, noteUnseenMesh, unseenShaders, wearsSame, type UnseenShader } from './unseenShaders'
@@ -285,7 +285,7 @@ export interface System {
    * Near the end of a covered entry: hand over hidden meshes nobody sees from the landing. Their shaders are asked for
    * after all others and the entry does not wait for them (gfx.lateShaders, #1477).
    */
-  queueLateShaders?(warm: (meshes: THREE.Mesh[], ready?: () => void, reach?: (eye: THREE.Vector3, mesh: THREE.Mesh) => number) => () => void): void
+  queueLateShaders?(warm: (meshes: THREE.Mesh[], ready?: () => void, reach?: (eye: THREE.Vector3, mesh: THREE.Mesh) => number, afterLanding?: boolean) => () => void): void
   /** Gear that somebody could use near the player now. Its shaders belong to what an entry waits for (#1477). */
   nearGear?(): Iterable<GearPiece>
   /** Things that stand together and can be prepared after the landing when nobody sees them from there (#1477). */
@@ -1210,8 +1210,10 @@ export class Game {
     }
     if (!submitted) return
     if (batch) {
-      const ready = await withDeadline(batch.ready(), MANUAL_PREPARE_HARD_MS)
-      if (!ready.ok || !ready.value) return
+      const shared = batch.sharedPipelines(queued)
+      if (shared.size) this.lateList.prioritizeShared(shared)
+      const ready = await withDeadline(Promise.all([batch.ready(), ...shared.values()]), MANUAL_PREPARE_HARD_MS)
+      if (!ready.ok || !ready.value[0]) return
     }
     if (this.disposed || !this.holdDraws || (this.renderer as unknown as GuardedRenderer)._isDeviceLost) return
     for (const m of queued) {
@@ -1253,7 +1255,8 @@ export class Game {
     }
     const groups = this.systems.flatMap(system => [...system.farGroups?.() ?? []]).filter(group => group.unseenFrom(eyes)).map(group => ({ group, metres: group.from(eyes) }))
     for (const { group, metres } of groups.sort((a, b) => a.metres - b.metres)) {
-      const reach = () => group.reach(this.eyes())
+      const reach: Reach = () => group.reach(this.eyes())
+      if (group.resident) reach.afterLanding = true
       for (const mesh of group.leave((meshes, ready) => this.warmHiddenMeshes(meshes, ready), metres === Number.MAX_VALUE)) {
         left.add(mesh)
         this.reaches.set(mesh, reach)
@@ -1280,13 +1283,14 @@ export class Game {
     return own ? [this.camera.position, own.object.position] : [this.camera.position]
   }
   /** How far the player is from needing a hidden thing. What is not in here was asked for in play, by an owner somebody came near to. */
-  private farReaches?: WeakMap<THREE.Object3D, () => number>
-  private get reaches() { return this.farReaches ??= new WeakMap<THREE.Object3D, () => number>() }
+  private farReaches?: WeakMap<THREE.Object3D, Reach>
+  private get reaches() { return this.farReaches ??= new WeakMap<THREE.Object3D, Reach>() }
   /** What entries left for later, until it is built. */
   private leftForLater?: LateShaderList
   private get lateList(): LateShaderList {
     return this.leftForLater ??= new LateShaderList({
       building: () => this.distantGoing ?? 0,
+      held: () => this.holdDraws,
       due: () => this.distantMeshes?.size > 0 && !this.quietLanding,
       within: () => this.quietLanding ? this.ownSpeed() * LATE_BUILD_SECONDS : Infinity,
     })
@@ -1319,11 +1323,19 @@ export class Game {
     batch.onAnswer = () => this.lateList.pump()
     this.lateList.cover(() => batch.waitedFor)
     for (const ring of lodRings) ring.askEarly(this.scene)
-    for (const system of this.systems) system.queueLateShaders?.((meshes, ready, reach) => {
-      if (reach) for (const mesh of meshes) this.reaches.set(mesh, () => Math.min(...this.eyes().map(eye => reach(eye, mesh))))
+    for (const system of this.systems) system.queueLateShaders?.((meshes, ready, reach, afterLanding) => {
+      if (reach) for (const mesh of meshes) {
+        const distance: Reach = () => Math.min(...this.eyes().map(eye => reach(eye, mesh)))
+        distance.afterLanding = afterLanding
+        this.reaches.set(mesh, distance)
+      }
       return this.warmHiddenMeshes(meshes, ready)
     })
-    for (const mesh of [...this.distantMeshes.keys()]) {
+    // Discovery can end on any turn. Give the closest graphs to the list
+    // first, or a distant shader already on it can hold up a nearer one.
+    const pending = [...this.distantMeshes.keys()].map(mesh => ({ mesh, metres: this.reaches.get(mesh)?.() ?? Infinity }))
+    pending.sort((a, b) => a.metres - b.metres)
+    for (const { mesh } of pending) {
       if (!this.distantMeshes.has(mesh)) continue // Asked for with one before it: no turn is spent on it.
       if (!batch.answered) await turn()
       if (batch.answered) return
@@ -1353,10 +1365,8 @@ export class Game {
     }
   }
 
-  // Three builds the material graph synchronously even when the GPU compiles
-  // asynchronously. Leave the first second and four intervening draws free.
+  // Leave the first second free. The late list spaces graph discovery after that.
   private distantVisibleMs: number | null = null
-  private distantGap = 0
   private distantGoing = 0
   /** When the flight in from the galaxy should give the player the controls. Null without a flight: a link gives picture and controls at once. */
   private flightEnds: number | null = null
@@ -1385,7 +1395,7 @@ export class Game {
     // The first draw can include the entire time spent behind the cover.
     if (this.distantVisibleMs == null) {
       this.distantVisibleMs = 0
-      this.distantGap = 0
+      this.lateList.startLanding()
       return
     }
     if (this.flightEnds != null && this.view() === 'playing') {
@@ -1394,13 +1404,8 @@ export class Game {
     } else if (this.distantVisibleMs < SETTLED_AT_LAST) this.distantVisibleMs += sinceDraw
     if (this.quietLanding) return
     // One at a time: not beside another, and after what the entry left for later that stands nearer or that somebody waits for.
-    if (this.lateShaders && (this.lateList.ahead || this.distantGoing)) return
-    if (this.distantGap > 0) {
-      this.distantGap--
-      return
-    }
     if (!this.distantMeshes?.size) return
-    this.distantGap = 4
+    if (!this.lateList.canDiscover || (this.lateShaders && this.lateList.ahead)) return
     let next: THREE.Mesh | undefined, least = Infinity
     const known = new Map<() => number, number>()
     for (const mesh of this.distantMeshes.keys()) {
@@ -1425,12 +1430,18 @@ export class Game {
       const draw = () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
       if (batch) {
         noteUnseenMesh(hidden, this.scene, true)
-        batch.discoverHidden(hidden, draw)
-        // The live draw only submitted the request. A whole group may be
-        // exposed together once its last pipeline has finished compiling.
-        this.distantGoing++
-        void batch.ready().then(ok => {
-          this.distantGoing--
+        const shared = batch.discoverHidden(hidden, draw)
+        // Only this draw's own requests occupy the lane. Counting the shared wait
+        // would keep the late list from starting the very pipeline we need.
+        const building = batch.waitedFor > 0
+        if (building) this.distantGoing++
+        else if (shared.size) this.lateList.prioritizeShared(shared)
+        void batch.ready().then(async ok => {
+          if (building) this.distantGoing--
+          if (shared.size) {
+            if (building) this.lateList.prioritizeShared(shared)
+            await Promise.all(shared.values())
+          }
           if (ok) for (const complete of listeners) complete()
         })
       } else {
@@ -1440,6 +1451,7 @@ export class Game {
       }
     } else drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
     if (!this.postChain) renderRideHullDirectFallback(this.renderer, this.scene, this.camera)
+    if (presentedMs !== undefined) this.lateList.presented(!!hidden)
     this.presentedWorldSurface = this.postChain?.drawnSceneTarget?.() ?? this.canvas
   }
 
@@ -1859,6 +1871,10 @@ export class Game {
 
   private drawsHeld = false
   private drawHoldGeneration = 0
+
+  /** Flight in preparation. The camera itself may still carry the lobby lens. */
+  arrivalView?: { top: THREE.Vector3; end: THREE.Vector3; startFov: number; endFov: number }
+
   /** The galaxy owns presentation until handoff. Only its explicit, covered precompile may draw. */
   get holdDraws(): boolean { return this.drawsHeld }
   set holdDraws(held: boolean) {

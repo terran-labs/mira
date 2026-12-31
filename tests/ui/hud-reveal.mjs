@@ -39,7 +39,11 @@ async function enter(options, label) {
       const shell = document.querySelector('.mira-shell')
       if (shell?.hasAttribute('data-hud-ready')) {
         const cover = getComputedStyle(shell.querySelector('.shell-overlay'))
-        if (shell.classList.contains('is-playing') || cover.opacity !== '1' || cover.visibility !== 'visible' || cover.display === 'none')
+        if (shell.classList.contains('is-descending')) {
+          for (const e of shell.querySelectorAll('.focus-hud, .hud-navigation, .gear-selector, .shell-minimap, .hud-help')) {
+            if (getComputedStyle(e).opacity !== '0') covered.leaks.push('visible during flight ' + e.className)
+          }
+        } else if (shell.classList.contains('is-playing') || cover.opacity !== '1' || cover.visibility !== 'visible' || cover.display === 'none')
           covered.leaks.push('prepared outside opaque cover')
         if (!covered.frames++) {
           const controls = shell.querySelectorAll(groups)
@@ -61,7 +65,17 @@ async function enter(options, label) {
     }
     requestAnimationFrame(tick)
   }, GROUPS)
-  await page.goto(`${base}?autoplay=1&room=hud-reveal-${label}-${Date.now()}`)
+  if (label === 'flight') {
+    // A world link is an invitation and locks the choice until play.
+    await page.goto(`${base}?vehicle=buggy&tap=0&bots=0&daydream=0`)
+    await page.waitForFunction(() => window.mira?.shell?.galaxy?.live && window.miraStartup?.firstLobbyFrameMs &&
+      performance.now() >= window.miraStartup.firstLobbyFrameMs + 3000)
+    await page.evaluate(() => {
+      localStorage.setItem('mira.touch.welcome', '1')
+      window.mira.shell.roomInput.value = 'hud-reveal-flight'
+      window.mira.shell.tapWorld('desert')
+    })
+  } else await page.goto(`${base}?autoplay=1&room=hud-reveal-${label}-${Date.now()}`)
   await page.waitForFunction(() => window.mira?.shell?.playing && document.querySelector('.mira-shell').classList.contains('is-playing'), null, { timeout: 240000 })
   const total = await page.evaluate(() => window.mira.params.get('hud.revealMs').value + 6 * window.mira.params.get('hud.revealStep').value)
   await page.waitForFunction(() => !document.querySelector('.mira-shell').hasAttribute('data-hud-reveal'), null, { timeout: 60000 })
@@ -78,10 +92,12 @@ try {
   for (const [label, options] of [
     ['desktop', { viewport: { width: 1280, height: 800 } }],
     ['phone', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }],
+    ['flight', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }],
     ['reduced', { viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }],
   ]) {
     const { context, page, frames } = await enter(options, label)
     const covered = await page.evaluate(() => window.__covered)
+    if (label === 'flight') assert.ok(covered.frames > 0, 'flight prepared the controls before handoff')
     assert.deepEqual(covered.leaks, [], `${label}: prepared controls stay inert behind the lobby`)
     assert.ok(frames.some((f) => f.on), `${label}: the reveal ran on entry`)
     const end = final(frames)

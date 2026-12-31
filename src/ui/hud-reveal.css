@@ -16,7 +16,7 @@
    The bottom stack (the full-room notice, "Preparing world") is never held back. A group
    the player opens or closes while the reveal runs (the panels) is marked
    data-reveal-skip by hudReveal.ts and appears at once. */
-.mira-shell[data-hud-reveal] {
+.mira-shell {
   --reveal-ease: cubic-bezier(.16, 1, .3, 1);
   --reveal-far: 24px;
 }
@@ -31,12 +31,16 @@
   .world-inspector:where(:not(.lobby-settings)), .hud-navigation, .shell-minimap, .chat-strip,
   .focus-hud .fh-left, .focus-hud .fh-right, .spawn-help
 ) {
-  opacity: .01 !important;
+  opacity: var(--hud-prepaint, .01) !important;
   transition: none !important;
   pointer-events: none !important;
   interactivity: inert;
   z-index: 20 !important;
 }
+/* The cover fades away during a flight. Keep the layout but no visible pixels,
+   including the reticle, until the camera hands control to the player. */
+.mira-shell.is-descending[data-hud-ready] { --hud-prepaint: 0; }
+.mira-shell.is-descending[data-hud-ready] .focus-hud { opacity: 0 !important; transition: none !important; }
 /* A separate timer can start a frame before the compositor starts the fade.
    Keep taps and Tab on the fade's clock, including the delay before it starts. */
 @keyframes hud-reveal {
@@ -75,5 +79,5 @@
 /* Important: it must win over every group's own reveal rule above, whatever their weight. */
 .mira-shell[data-hud-reveal] [data-reveal-skip] { animation: none !important; }
 @media (prefers-reduced-motion: reduce) {
-  .mira-shell[data-hud-reveal] { --reveal-far: 0px; }
+  .mira-shell { --reveal-far: 0px; }
 }
