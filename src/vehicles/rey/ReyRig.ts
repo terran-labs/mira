@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import { riderContact, STRIKE } from '../../world/npcContact'
-import { grappleLauncher } from './launcher'
+import { grappleLauncher, WRIST_Y } from './launcher'
 import { retire } from '../../core/retire'
 import { DEFAULT_SKIN, DEFAULT_TRIM } from '../../../shared/protocol'
 import { SIGNATURE_TINTS } from '../tints'
@@ -78,7 +78,7 @@ function leg(parent: T.Group, side: -1 | 1) {
 function arm(parent: T.Group, side: -1 | 1) {
   const shoulder = joint(parent, 'rey-shoulder', side * 0.23, REY_SHOULDER_Y, 0.005)
   const elbow = joint(shoulder, 'rey-elbow', 0, -0.26, 0)
-  const wrist = joint(elbow, 'rey-wrist', 0, -.236, 0)
+  const wrist = joint(elbow, 'rey-wrist', 0, WRIST_Y, 0)
   return { shoulder, elbow, wrist }
 }
 
@@ -490,7 +490,11 @@ export class ReyRig {
       .applyQuaternion(this.torso.quaternion).add(this.torso.position)
       .applyQuaternion(this.pelvis.quaternion).add(this.pelvis.position)
     this.expression(p.dt, p.steer, p)
-    if (this.holding) this.rightArm.wrist.rotation.y += 1.35
+    if (this.holding) {
+      // A relaxed carry clears the recovering thigh on the backswing.
+      this.rightArm.wrist.rotation.y += 1.52
+      this.rightArm.wrist.rotation.x += .26
+    }
     let clapFlick = 0
     const greeting = riderContact(this.object)
     if (greeting && greeting.partner) {

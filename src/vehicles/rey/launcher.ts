@@ -5,6 +5,7 @@ import { loft, piping, type Section } from './sculptGeometry'
 
 // Wrist space. The grip crosses the palm along X. The fingers start on
 // the positive Z side and curl around the front of the handle toward -Z.
+export const WRIST_Y = -.236
 export const GRIP_Y = -.044
 export const GRIP_Z = -.040
 const RADIUS = .016
@@ -25,7 +26,7 @@ export function heldDigit(open: T.BufferGeometry, finger: number): T.BufferGeome
       const r = RADIUS + .011 + profile[row] * Math.sin(a)
       grip.attributes.position.setXYZ(row * sides + j,
         finger * .025 + .008 * trigger + profile[row] * Math.cos(a),
-        -.236 + GRIP_Y - r * Math.sin(angle[row]) - .013 * trigger,
+        WRIST_Y + GRIP_Y - r * Math.sin(angle[row]) - .013 * trigger,
         GRIP_Z + r * Math.cos(angle[row]))
     }
   }
@@ -33,7 +34,7 @@ export function heldDigit(open: T.BufferGeometry, finger: number): T.BufferGeome
   return grip
 }
 
-/** Build one packed draw. The origin is the centre of the handle, not the bore. */
+/** Build one packed draw. The handle centre is the local origin. */
 export function grappleLauncher(wrist: T.Group, pelvis: T.Group) {
   const barrel = new T.Group()
   barrel.name = 'rey-grapple'
@@ -80,6 +81,11 @@ export function grappleLauncher(wrist: T.Group, pelvis: T.Group) {
       [.005, .008, .006], [.019, 0, 0]], 6, undefined, .52)
     add(rail.translate(BORE, 0, side * .042), frame)
     add(new T.BoxGeometry(.005, .050, .003).translate(BORE, -.037, side * .049), core)
+    // Three stepped vents follow the narrower front shroud.
+    for (let i = 0; i < 3; i++) {
+      add(new T.BoxGeometry(.023, .004, .005).rotateZ(.32)
+        .translate(BORE, -.107 - .011 * i, side * .035), trim)
+    }
   }
   mergeStatic(barrel)
   barrel.visible = false

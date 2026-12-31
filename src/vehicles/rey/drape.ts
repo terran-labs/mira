@@ -1155,10 +1155,13 @@ export class ReyDrape {
         const dorsal = Math.sin(angle)
         const outer = radius + build * (.45 + .55 * smoothstep(dorsal, -.8, .3))
         const across = outer * Math.cos(angle), above = .89 * outer * dorsal
+        // Sweep the overlapping lips back over the dorsal ridge, leaving
+        // the underside free to compress. Both edges of each flexure sweep together.
+        const lip = .012 * dorsal * smoothstep(t, .06, .14) * (1 - smoothstep(t, .38, .48))
         this.write(this.tailStart + ring * sides + side, this.torsoMatrix,
-          x + this.cross.x * across + this.up.x * above,
-          y + this.cross.y * across + this.up.y * above,
-          z + this.cross.z * across + this.up.z * above)
+          x + this.cross.x * across + this.up.x * above + this.tangent.x * lip,
+          y + this.cross.y * across + this.up.y * above + this.tangent.y * lip,
+          z + this.cross.z * across + this.up.z * above + this.tangent.z * lip)
       }
     }
     const tip = chain[LINKS]

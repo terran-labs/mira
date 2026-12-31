@@ -74,7 +74,12 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
   const profile = level === 0 ? chest
     : level === 1 ? chest.filter((_, i) => i !== 1 && i !== 4 && i !== 8)
       : [chest[0], chest[2], chest[5], chest[7], chest[9]]
-  add(level === 2 ? 'suit' : 'shell', loft(profile, level === 0 ? 16 : level === 1 ? 10 : 4))
+  // Carry the graphite gusset around the flanks. The two returns meet
+  // on one chest section, with no doubled surface under the arm.
+  if (level === 0) {
+    add('suit', loft(profile.slice(0, 5), 16))
+    add('shell', loft(profile.slice(4), 16))
+  } else add(level === 2 ? 'ceramic' : 'shell', loft(profile, level === 1 ? 10 : 4))
   if (level === 2) return
 
   const start = level === 0 ? 16 : 10
@@ -95,6 +100,8 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
   add('amber', hex([[.049, .049, .004], [.039, .039, .0035]]))
   add('core', hex([[.039, .039, .0035], [0, 0, .003]]))
   if (level === 1) return
+  // Small rising sun set inside the main solstice lens.
+  add('amber', frontPatch([0, .345], [[.019, .019, .005], [0, 0, .007]], chestFront, 10))
   // The shallow back housing fits in the space under the pinned linen yoke.
   add('shell', loft([[.18, .066, .024], [.209, .095, .042], [.368, .104, .047],
     [.412, .078, .032], [.424, 0, 0]], 8, undefined, .52).translate(0, 0, .128))
@@ -114,9 +121,10 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
     [.041, .475], [.055, .484], [.09, .487]], .0045, collarFront))
   // Three overlapping scutes repeat the angle of the hex across the abdomen.
   for (let i = 0; i < 3; i++) {
-    const y = .243 - i * .074, w = .117 - .009 * i
-    armor(add, [[-w, y - .004], [0, y + .024], [w, y - .004], [.84 * w, y - .046],
-      [0, y - .071], [-.84 * w, y - .046]], seat, .012, 'ceramic', 'suit', .87)
+    const y = .244 - i * .073, w = .126 - .010 * i
+    armor(add, [[-w, y + .001], [0, y + .019], [w, y + .001], [.88 * w, y - .039],
+      [.52 * w, y - .054], [0, y - .065], [-.52 * w, y - .054], [-.88 * w, y - .039]],
+    seat, .013, 'ceramic', 'metal', .9)
   }
   for (const side of [-1, 1]) {
     const wing: [number, number][] = [[.055, .443], [.087, .452], [.123, .445], [.158, .429],
@@ -124,6 +132,12 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
     const mirrored = (points: [number, number][]) => side === 1 ? points
       : points.map(([x, y]): [number, number] => [-x, y]).reverse()
     panel(mirrored(wing), .008)
+    // Side ribs turn onto the oblique and taper into the belt line.
+    for (let i = 0; i < 3; i++) {
+      const y = .227 - i * .070, w = .135 - .008 * i
+      armor(add, mirrored([[w, y], [w + .029, y + .022], [w + .023, y - .032],
+        [w - .018, y - .056]]), seat, .012, 'shell')
+    }
     const breast: [number, number][] = [[.054, .373], [.111, .377], [.155, .368], [.178, .344],
       [.167, .302], [.149, .268], [.112, .246], [.078, .263], [.046, .288], [.055, .318]]
     const { face, edge } = panel(mirrored(breast), .010, .90)
@@ -168,9 +182,11 @@ function shadeSkin(add: AddForm, profile: readonly Section[], near: boolean): vo
   for (let i = 0; i < position.count; i++) {
     const y = position.getY(i)
     const back = Math.sin(i % sides * 2 * Math.PI / sides)
-    if (back <= 0 || y < .074) continue
+    if (back <= 0 || y < .027 || y > .3379) continue
     const u = Math.sqrt(Math.max(0, (.338 - y) / .119))
-    const depth = .019 + .107 * u * (2 - u)
+    const crown = .019 + .107 * u * (2 - u)
+    const neck = .070 + .08 * (y - .027)
+    const depth = T.MathUtils.lerp(neck, crown, T.MathUtils.smoothstep(y, .027, .117))
     const [, , rz, z = 0] = profile[Math.floor(i / sides)]
     position.setZ(i, position.getZ(i) + (depth - (z + rz)) * back ** 2)
   }
@@ -211,9 +227,12 @@ export function headForms(add: AddForm, level: SculptLevel, eyes?: ReyEyes): voi
     add('skin', loft([skull[0], skull[2], skull[4], skull[7], skull[11], skull[13], skull[16]], 6))
     return
   }
-  const dense = skull.flatMap((section, i) => i < 7 || i > 13 ? [section] : [
-    interpolateHead(skull[i - 1], section, .5), section,
-  ])
+  const dense = skull.flatMap((section, i) => {
+    if (i === 15) return [[.3295, .067, .057, .016] as Section, section]
+    if (i === 16) return [[.337, .024, .021, .019] as Section, section]
+    if (i === 3 || i === 4 || (i >= 7 && i <= 13)) return [interpolateHead(skull[i - 1], section, .5), section]
+    return [section]
+  })
   const medium = [skull[0], skull[2], skull[4], skull[6], skull[8], skull[10], skull[12], skull[14], skull[16]]
   shadeSkin(add, level === 0 ? dense : medium, level === 0)
   const smile = [[-.118, .188], [-.086, .175], [-.044, .167], [0, .166],
@@ -264,7 +283,7 @@ const upperArm: readonly Section[] = [
   [-.103, .061, .059, -.004], [-.034, .068, .070], [.027, .058, .054], [.066, 0, 0],
 ]
 const forearm: readonly Section[] = [
-  [-.249, .027, .025], [-.22, .038, .037], [-.153, .046, .048],
+  [-.24, .026, .025], [-.22, .035, .033], [-.153, .046, .048],
   [-.079, .057, .055, -.004], [-.012, .046, .046], [.035, 0, 0],
 ]
 const boot: readonly Section[] = [
@@ -297,7 +316,10 @@ export function limbForms(add: AddForm, level: SculptLevel, limb: 'thigh' | 'shi
   const middle = source[Math.floor(source.length / 2)]
   const sections = near ? source : [source[0], source[1], middle, source[source.length - 1]]
   const sides = limbSides(level)
-  const form = loft(sections, sides)
+  // The pressure layer disappears behind the rigid returns. Save its
+  // intermediate rings for the exposed head and hands.
+  const under = near && limb === 'thigh' ? [source[0], source[1], source[2], ...source.slice(5)] : sections
+  const form = loft(under, near && limb !== 'shin' ? 10 : sides)
   if (limb === 'shin') cuffNormals(form, sides, 0)
   if (!near) {
     add('shell', form)
@@ -307,7 +329,7 @@ export function limbForms(add: AddForm, level: SculptLevel, limb: 'thigh' | 'shi
   // returns over it carry the broad side and rear views of each guard.
   add('suit', form)
   const front = (x: number, y: number) => frontOf(source, x, y)
-  const shroud = (profile: Section[], material: Surface = 'shell') => add(material, loft(profile, 12))
+  const shroud = (profile: Section[], material: Surface = 'shell') => add(material, loft(profile, 10))
   if (limb === 'shin') {
     shroud([[-.213, .061, .064, .01], [-.187, .071, .075, .012], [-.108, .082, .088, .012],
       [-.067, .079, .082, .006], [-.054, .069, .071, .005]])
@@ -327,7 +349,7 @@ export function limbForms(add: AddForm, level: SculptLevel, limb: 'thigh' | 'shi
     shroud([[-.094, .060, .058], [-.075, .074, .074], [-.025, .081, .082],
       [.023, .073, .071], [.052, .048, .048], [.068, 0, 0]], 'ceramic')
   } else {
-    shroud([[-.218, .038, .037], [-.193, .046, .046], [-.073, .061, .060, -.004],
+    shroud([[-.218, .036, .034], [-.193, .046, .046], [-.073, .061, .060, -.004],
       [-.048, .057, .053, -.003], [-.041, .048, .048]])
   }
   const [top, bottom, width] = limb === 'thigh' ? [-.064, -.325, .083]
@@ -345,9 +367,9 @@ export function limbForms(add: AddForm, level: SculptLevel, limb: 'thigh' | 'shi
 export function bootForms(add: AddForm, level: SculptLevel, side: number): void {
   // Keep the squared toe and tread, then round the shaft to match the shin exactly.
   const sides = limbSides(level)
-  const foot: readonly Section[] = level === 0 ? boot.slice(3, 7)
+  const foot: readonly Section[] = level === 0 ? [boot[3], boot[5], boot[6]]
     : [boot[0], [REY_SCULPT_SOLE_Y, .066, .107, -.04], boot[4]]
-  const shaft = level === 0 ? boot.slice(7) : [boot[7], boot[9], cuff]
+  const shaft = level === 0 ? [boot[7], boot[8], boot[9], cuff] : [boot[7], boot[9], cuff]
   const shell = loft([...foot, ...shaft], sides)
   const toe = loft(foot, sides, undefined, .73)
   shell.attributes.position.array.set(toe.attributes.position.array)
@@ -356,7 +378,9 @@ export function bootForms(add: AddForm, level: SculptLevel, side: number): void 
   cuffNormals(shell, sides, shell.attributes.position.count - sides)
   add('metal', shell)
   if (level !== 0) return
-  add('tread', loft(boot.slice(0, 4), 12, angle => .0025 * Math.cos(6 * angle), .73))
+  // Recess the outsole between the lugs. Keep the centre pivot at sole height.
+  add('tread', loft([boot[0], [-.103, .060, .103, -.04], boot[2], boot[3]],
+    12, angle => .0025 * Math.cos(6 * angle), .73))
   add('amber', loft([[-.086, .0675, .1056, -.04], [-.081, .068, .107, -.04],
     [-.077, .0665, .105, -.04]], 12, undefined, .73))
   add('ceramic', loft([[.044, .061, .064, .002], [.054, .071, .074, .002],
@@ -365,12 +389,14 @@ export function bootForms(add: AddForm, level: SculptLevel, side: number): void 
   const hinge = frontPatch([0, .079], [[.026, .026, 0], [.021, .021, .008], [0, 0, .008]],
     () => -.071, 8).rotateY(-side * Math.PI / 2)
   add('gold', hinge)
-  armor(add, [[-.052, -.028], [0, -.012], [.052, -.028], [.061, -.065],
-    [.042, -.077], [-.042, -.077], [-.061, -.065]], (x, y) => frontOf(boot, x, y), .009)
+  // A squared toe cap follows the boot's superellipse around the sides.
+  const cap = loft([[-.079, .067, .106, -.04], [-.064, .068, .106, -.041],
+    [-.047, .063, .098, -.035], [-.034, .056, .084, -.032]], sides, undefined, .73)
+  add('ceramic', cap)
   // Transverse lugs share the planted sole plane, including the heel.
-  for (const z of [-.108, -.065, -.022, .026]) {
-    add('tread', new T.BoxGeometry(z < -.10 || z > .02 ? .098 : .126, .011, .019)
-      .translate(0, REY_SCULPT_SOLE_Y + .0055, z))
+  for (const z of [-.109, -.070, -.031, .009, .044]) {
+    add('tread', new T.BoxGeometry(z < -.10 || z > .02 ? .093 : .126, .012, .022)
+      .translate(0, REY_SCULPT_SOLE_Y + .006, z))
   }
 }
 
@@ -399,9 +425,16 @@ export function handForms(add: AddForm, level: SculptLevel, side: number): void 
   const near = level === 0
   if (level === 2) return
   add('suit', oval([0, -.263, -.003], [.043, .039, .026], near ? 10 : 6, near ? 5 : 3))
-  if (!near) return
-  add('ceramic', loft([[-.247, .030, .028], [-.241, .035, .032],
-    [-.215, .039, .036], [-.21, .035, .031]], 12))
+  if (!near) {
+    const grip = side > 0 ? oval([0, -.302, -.040], [.043, .021, .035], 6, 3) : undefined
+    add('skin', oval([0, -.312, -.006], [.041, .031, .017], 6, 3),
+      new T.Matrix4().makeTranslation(0, -.278, -.005), undefined, grip)
+    return
+  }
+  add('shell', frontPatch([0, -.265], [[.029, .024, 0], [.025, .020, .004], [0, 0, .005]],
+    (x, y) => -.023 + 8 * x * x + 10 * (y + .263) ** 2, 8).rotateY(Math.PI))
+  add('ceramic', loft([[-.246, .035, .034], [-.24, .042, .041],
+    [-.218, .044, .043], [-.210, .039, .038]], 12))
   // Fingerless pressure glove with an opposing thumb. The thumb passes
   // behind the grip and meets the far side of the index pad.
   const thumb = loft([[-.057, 0, 0], [-.052, .010, .010], [-.035, .014, .013],
