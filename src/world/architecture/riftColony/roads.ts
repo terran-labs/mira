@@ -129,8 +129,8 @@ function climb(town:TownSite,n:number,height:number) {
   for(let i=0;i<=128;i++){
     const dir=ring[(128+i)%turn]
     const u=dir.x*right.x+dir.z*right.z, v=dir.x*forward.x+dir.z*forward.z
-    const p=shift(shift(centre,right,middle+u*width),forward,v*105-hub*(1-u)/2)
-    const a=105*u-hub*v/2, b=width*v
+    const p=shift(shift(centre,right,middle+u*width),forward,v*84-hub*(1-u)/2)
+    const a=84*u-hub*v/2, b=width*v
     const out=unit(right.x*a+forward.x*b,right.z*a+forward.z*b)
     arc.push(station(p,out))
   }
@@ -144,7 +144,7 @@ function climb(town:TownSite,n:number,height:number) {
     const p=arc[i]
     // Ease out of the bank ahead of the straight. A parabolic vertical
     // transition at either end avoids a kink in the tyre path at the crest.
-    const t=Math.min(Math.max(0,i-1),last-i), roll=smoothstep(0,56,i-1)*smoothstep(0,95,last-i)
+    const t=Math.min(Math.max(0,i-1),last-i), roll=smoothstep(0,32,i-1)*smoothstep(0,75,last-i)
     p.slope=.7002075382097097*roll
     const eased=t<60?t*t/120:t-30
     const y=height*eased/(last-61)

@@ -1,5 +1,9 @@
 import { beforeAll, expect, it } from 'vitest'
 import { MeshStandardNodeMaterial, PerspectiveCamera, Scene } from 'three/webgpu'
+import { harness } from '../../../../tests/vehicles2/harness'
+import { followRoute, type P } from '../../../../tests/world/spaceBaseDriver'
+import { lookout } from '../../riftTraffic/tour'
+import { portCollision } from '../../spaceport/collision'
 import { createWorld, initPhysics, RAPIER } from '../../../core/physics'
 import type { HeightSampler } from '../../terrain/sampler'
 import { canonical, portSite } from '../../spaceport/site'
@@ -39,7 +43,10 @@ it('keeps both wheel tracks on the same lap across the world seam and through th
       }
     }
     expect(gap).toBeLessThan(.002)
-    expect(built.geometry.getIndex()!.count/3).toBeLessThan(97383)
+    const index=built.geometry.getIndex()!
+    const count=built.geometry.getAttribute('position').count
+    expect(index.array.every(i=>i<count)).toBe(true)
+    expect(index.count/3).toBeLessThan(97383)
     for(const attribute of Object.values(built.geometry.attributes))expect(attribute.array.every(Number.isFinite)).toBe(true)
   } finally {
     built.geometry.dispose()
@@ -67,14 +74,43 @@ it('puts the end, both boarding mounts and the parking bay on the launch deck',(
   }finally{built.geometry.dispose()}
 })
 
-it('drops a partially mounted road when the player changes worlds',async()=>{
+it('lets the Leviathan enter the hub and turn around between the two launch towers',()=>{
+  const gravity=9.81
+  const site={...town,x:0,y:0,z:0}
+  const ground={heightAt:()=>0}
+  const map=townRoutes(site,ground)
+  const built=deck(site,map)
+  const end=map.climb[map.climb.length-1]
+  const axis={x:-end.out.z,z:end.out.x}
+  const origin={x:end.x+64*axis.x,y:end.y,z:end.z+64*axis.z}
+  const port=portSite(origin,Math.atan2(-axis.x,-axis.z),2048,pad,300,{x:-axis.x,z:-axis.z})
+  // Start and finish on the straight so both runs cross both apron seams.
+  const through=lookout(map).points
+    .filter(p=>p.y===end.y && (p.x-end.x)*axis.x+(p.z-end.z)*axis.z>=-40)
+    .map(({x,z}):P=>[x,end.y,z])
+  const approaches=[map.entry,map.right,map.runout].map(line=>
+    line.map(({x,y,z}):P=>[x,Math.max(0,y),z]))
+  try {
+    for(const path of [through,...approaches])for(const route of [path,[...path].reverse()]){
+      const h=harness(gravity)
+      try {
+        attachDeck(h.world,site,built)
+        portCollision(h.world,port).update(0)
+        h.world.step()
+        expect(followRoute(h,route,'Rift','cyber',3,gravity)).toBeNull()
+      } finally { h.world.free() }
+    }
+  } finally { built.geometry.dispose() }
+})
+
+it.each([2,3])('drops the road when the player leaves at construction step %i',async step=>{
   const world=createWorld(9.81)
   const solid=new MeshStandardNodeMaterial()
   const game={world,camera:new PerspectiveCamera(),scene:new Scene()}
   const plan={town,townPad:pad,launch,port:pad,solar:pad,points:[],rocks:[],townStop:0,portStop:0}
   try {
     let calls=0
-    const part=await makeTown({game,ground,plan,materials:{solid,glass:solid}},()=>++calls===2)
+    const part=await makeTown({game,ground,plan,materials:{solid,glass:solid}},()=>++calls===step)
     expect(part).toBeUndefined()
     expect(world.colliders.len()).toBe(0)
     expect(game.scene.children).toHaveLength(0)
