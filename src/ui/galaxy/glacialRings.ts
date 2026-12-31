@@ -12,13 +12,25 @@
  *     plus delicate ring-shadow bands projected onto Glacial's sunlit hemisphere.
  */
 
-/** Inner and outer ring radii in multiples of Glacial's drawn globe radius. */
-export const GLACIAL_RING_INNER = 1.28
-export const GLACIAL_RING_OUTER = 2.28
+/**
+ * Lobby globe scale multiplier for Glacial (#1726).
+ * Shrinks Glacial's lobby sphere so the globe plus wide outer ice rings sit in balanced
+ * proportion alongside Alpine, Tropic, Mire, Desert, Fire, and Rift instead of dominating.
+ */
+export const GLACIAL_LOBBY_SCALE = 0.66
+
+/** Lobby globe scale factor for a primary planet recipe ID (`0.66` for Glacial, `1` for others). */
+export function glacialLobbyScale(id?: string): number {
+  return id?.split('~')[0] === 'ice' ? GLACIAL_LOBBY_SCALE : 1
+}
+
+/** Inner and outer ring radii in multiples of Glacial's drawn globe radius (wide Saturn-like Roche gap). */
+export const GLACIAL_RING_INNER = 1.62
+export const GLACIAL_RING_OUTER = 2.68
 
 /** Cassini division and Encke ripple centres (in multiples of Glacial's globe radius). */
-export const GLACIAL_RING_CASSINI = 1.91
-export const GLACIAL_RING_ENCKE = 2.15
+export const GLACIAL_RING_CASSINI = 2.28
+export const GLACIAL_RING_ENCKE = 2.53
 
 /** Natural axial tilt of Glacial's ring plane (24 degrees, squarely within 22 to 26 deg). */
 export const GLACIAL_RING_TILT_DEG = 24
@@ -83,10 +95,10 @@ export function glacialRingDensity(rNorm: number): number {
   if (!Number.isFinite(rNorm) || rNorm <= GLACIAL_RING_INNER || rNorm >= GLACIAL_RING_OUTER) return 0
   const innerEdge = smooth(GLACIAL_RING_INNER, GLACIAL_RING_INNER + 0.045, rNorm)
   const outerEdge = 1 - smooth(GLACIAL_RING_OUTER - 0.055, GLACIAL_RING_OUTER, rNorm)
-  const innerVeil = smooth(GLACIAL_RING_INNER, 1.56, rNorm)
+  const innerVeil = smooth(GLACIAL_RING_INNER, GLACIAL_RING_INNER + 0.26, rNorm)
   const ringlets = 0.78 + 0.14 * Math.sin(rNorm * 42.0) * Math.cos(rNorm * 22.0 + 0.8) + 0.05 * Math.sin(rNorm * 88.0)
   const bBand = 0.30 + 0.60 * innerVeil * ringlets
-  const aFade = 1 - 0.30 * smooth(1.94, GLACIAL_RING_OUTER, rNorm)
+  const aFade = 1 - 0.30 * smooth(GLACIAL_RING_CASSINI + 0.03, GLACIAL_RING_OUTER, rNorm)
   const cassiniD = (rNorm - GLACIAL_RING_CASSINI) / 0.038
   const cassini = 1 - 0.78 * Math.exp(-Math.min(cassiniD * cassiniD, 16))
   const enckeD = (rNorm - GLACIAL_RING_ENCKE) / 0.018
@@ -144,7 +156,7 @@ export function glacialRingState(
     ringWorldRadius > 0
   ) {
     const outer = ringWorldRadius * GLACIAL_RING_OUTER
-    strength *= smooth(outer * 1.06, outer * 1.38, eyeDistToRingWorld)
+    strength *= smooth(outer * 1.02, outer * 1.12, eyeDistToRingWorld)
   }
   if (strength <= 0.001) return NO_GLACIAL_RING
   const [nx, ny, nz] = glacialRingAxis()
@@ -157,6 +169,9 @@ export function glacialRingState(
  */
 export function glacialRingsGlsl(): string {
   const inner = GLACIAL_RING_INNER.toFixed(2)
+  const innerVeilEnd = (GLACIAL_RING_INNER + 0.26).toFixed(2)
+  const aFadeStart = (GLACIAL_RING_CASSINI + 0.03).toFixed(2)
+  const innerBounceEnd = (GLACIAL_RING_INNER + 0.62).toFixed(2)
   const outer = GLACIAL_RING_OUTER.toFixed(2)
   const cassini = GLACIAL_RING_CASSINI.toFixed(2)
   const encke = GLACIAL_RING_ENCKE.toFixed(2)
@@ -167,10 +182,10 @@ uniform int uRingIndex;             // world index carrying Glacial ice rings (-
 uniform vec4 uRingAxis;             // xyz unit ring-plane normal, w strength (0..1)
 
 float glacialRingBands(float rNorm, float detailFade) {
-  float innerVeil = smoothstep(${inner}, 1.56, rNorm);
+  float innerVeil = smoothstep(${inner}, ${innerVeilEnd}, rNorm);
   float fine = 0.78 + (0.14 * sin(rNorm * 42.0) * cos(rNorm * 22.0 + 0.8) + 0.05 * sin(rNorm * 88.0)) * detailFade;
   float bBand = 0.30 + 0.60 * innerVeil * fine;
-  float aFade = 1.0 - 0.30 * smoothstep(1.94, ${outer}, rNorm);
+  float aFade = 1.0 - 0.30 * smoothstep(${aFadeStart}, ${outer}, rNorm);
   float cassiniD = (rNorm - ${cassini}) * (1.0 / 0.038);
   float cassini = 1.0 - 0.78 * exp(-min(cassiniD * cassiniD, 16.0));
   float enckeD = (rNorm - ${encke}) * (1.0 / 0.018);
@@ -246,7 +261,7 @@ vec4 glacialRingSample(vec3 eye, vec3 ray, float nearest, out float ringT) {
   // reads as unmistakably darker slate-blue ice (~25..30% of sunlit) so the eclipse shadow has rich
   // contrast in the lobby while keeping the shaded ring arc and Cassini gap clearly legible.
   float nightFill = ${floorBase} + ${floorNight} * clamp(uNight, 0.0, 2.5);
-  float innerBounce = (1.0 - smoothstep(${inner}, 1.90, rNorm)) * 0.06;
+  float innerBounce = (1.0 - smoothstep(${inner}, ${innerBounceEnd}, rNorm)) * 0.06;
   vec3 umbraCol = iceCol * vec3(0.64, 0.78, 0.98) * (nightFill + innerBounce) * 0.76;
   float penumbraBand = 4.0 * shadow * (1.0 - shadow);
   vec3 ringCol = mix(umbraCol, litCol, shadow) + iceCol * vec3(0.015, 0.028, 0.048) * penumbraBand;

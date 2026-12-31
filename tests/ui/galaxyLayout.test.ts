@@ -602,7 +602,12 @@ describe('galaxy layout', () => {
         const places = orbitLayout(live, 0, false, 'lobby')
         const physical = orbitLayout(live, 0)
         const primaries = places.filter(place => place.parent === undefined)
-        expect(new Set(primaries.map(place => place.radius)).size).toBe(1)
+        const radiusById = new Map(live.map((body, idx) => [body.id!, places[idx].radius]))
+        expect(radiusById.get('ice')!).toBeLessThan(radiusById.get('alpine')! * 0.75)
+        const nonGlacialRadii = live
+          .filter(body => body.parent === undefined && body.id !== 'ice')
+          .map(body => radiusById.get(body.id!)!)
+        expect(new Set(nonGlacialRadii).size).toBe(1)
         expect(new Set(physical.filter(place => place.parent === undefined).map(place => place.radius)).size).toBeGreaterThan(1)
         expect(places[moon].parent).toBe(parent)
         expect(places[moon].radius).toBeLessThan(places[parent].radius)

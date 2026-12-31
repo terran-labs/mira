@@ -671,8 +671,8 @@ export const CONVERGENCE_DEFAULT_TILT_DEG = 0
 export const CONVERGENCE_SUN_AZIMUTH_OFFSET_DEG = 36
 /** Minimum limb-to-limb angular clearance (radians, ~2.8 deg) enforced between any pair of bodies. */
 const CONVERGENCE_MIN_LIMB_GAP_RAD = 0.049
-/** Outer radius multiplier of procedural ice rings in AlienSkyMesh.ts (matches #1678 outer 2.28 + margin). */
-const CONVERGENCE_RING_OUTER_FACTOR = 2.38
+/** Outer radius multiplier of procedural ice rings in AlienSkyMesh.ts (matches #1678/#1726 outer 2.68 + margin). */
+const CONVERGENCE_RING_OUTER_FACTOR = 2.78
 
 export function resolveConvergenceStyle(style?: ConvergenceStyle | number | null): ConvergenceStyle {
   if (typeof style === 'string') {
