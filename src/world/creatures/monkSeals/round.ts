@@ -118,14 +118,14 @@ function clearObstacle(
   b: Beach,
   u: number,
   v: number,
+  heading: number,
   radius: number,
-  swim: boolean,
   solidClear: MonkObstacleCheck,
 ): { u: number; v: number } {
   const pt0 = point(b, u, v)
   if (solidClear(pt0.x, pt0.z, radius)) return { u, v }
 
-  const maxPush = 6.0
+  const maxPush = 8.0
   const isClearAt = (cu: number, cv: number) => {
     const pt = point(b, cu, cv)
     return solidClear(pt.x, pt.z, radius)
@@ -135,7 +135,7 @@ function clearObstacle(
     for (let d = 0.25; d <= maxPush; d += 0.25) {
       if (isClearAt(u + dx * d, v + dy * d)) { hi = d; break }
     }
-    if (hi < 0) return maxPush + 1
+    if (hi < 0) return maxPush
     let lo = Math.max(0, hi - 0.25)
     for (let it = 0; it < 5; it++) {
       const mid = (lo + hi) * 0.5
@@ -145,16 +145,20 @@ function clearObstacle(
     return hi
   }
 
-  // Smooth softmax-weighted outward direction with a gentle seaward bias when swimming so
-  // approaching an obstacle dead-center arcs smoothly around the seaward side instead of flipping.
+  // Smooth perpendicular bias: seaward (-v) when moving horizontally, sideways (+u) when moving vertically,
+  // so approaching any obstacle dead-center arcs smoothly around it instead of flipping or jumping.
+  const ch = Math.cos(heading), sh = Math.sin(heading)
+  const bxRaw = sh * sh, byRaw = -ch * ch
+  const bm = Math.hypot(bxRaw, byRaw) || 1
+  const bx = bxRaw / bm, by = byRaw / bm
+
   const rays = 24
   let sx = 0, sy = 0
   for (let k = 0; k < rays; k++) {
     const a = (k * 2 * pi) / rays
     const dx = Math.cos(a), dy = Math.sin(a)
     const d = exitDistAlong(dx, dy)
-    if (d > maxPush) continue
-    const w = Math.exp(-d * 1.1) * (swim ? 1 + 0.35 * (-dy) : 1)
+    const w = Math.exp(-d * 0.35) * (1 + 0.9 * (dx * bx + dy * by))
     sx += dx * w
     sy += dy * w
   }
@@ -162,7 +166,7 @@ function clearObstacle(
   if (mag < 1e-6) return { u, v }
   const nx = sx / mag, ny = sy / mag
   const push = exitDistAlong(nx, ny)
-  if (push <= maxPush) return { u: u + nx * push, v: v + ny * push }
+  if (push < maxPush || isClearAt(u + nx * push, v + ny * push)) return { u: u + nx * push, v: v + ny * push }
   return { u, v }
 }
 
@@ -206,7 +210,7 @@ export function sealAt(b:Beach, member:number, now:number, ground:Ground, cars:r
   }
 
   if (solidClear) {
-    const nudged = clearObstacle(b, u, v, scale * 1.15, Boolean(swim), solidClear)
+    const nudged = clearObstacle(b, u, v, heading, scale * 1.15, solidClear)
     u = nudged.u
     v = nudged.v
   }
