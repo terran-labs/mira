@@ -37,7 +37,7 @@ import {
   DESERT_WIND, LOOK_DESERT_SAND, applyAeolianSandColor, applyAeolianSandRoughness, makeAeolianSandSignal, uSandCraft,
 } from './aeolianSand'
 import { applyFireHistory } from './fireHistoryShading'
-import { firePavement, fireSpecular } from './fireReflection'
+import { firePavement, fireSoil, fireSpecular } from './fireReflection'
 import { exposedGlass, openGlass, openGlassLighting, volcanicRifts } from './volcanicRifts'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
 import { PLANET_ROAD_SURFACES, rasterCauseway, roadSurfacePaletteFor, volcanicMasonry } from './routeSurface'
@@ -3957,6 +3957,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const ascentStone = curAscentGranite
     const pbrAlpine = curPbrAlpine
     return Fn(() => {
+    // Fire also needs both octaves outside the relief branch for the ash.
+    // The grain already guards its own range and detail level.
+    if (biomeFire) curCloseGrain.toStack()
     const dist = camDist.toVar()
     const height = float(0).toVar()
     if (!pbrAlpine) If(dist.lessThan(220), () => {
@@ -4224,11 +4227,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // hollows collect loose loam. Use the existing 8 and 20 m cavity bake.
       const natural = max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder)).oneMinus().clamp(0, 1).toVar()
       const pocket = bakedCavity.add(mid.mul(.045)).add(fine.mul(.018))
-      const soil = curKalraithObs.oneMinus().mul(smoothstep(-.035, .085, pocket)).toVar()
-      const glass = soil.oneMinus().mul(natural).toVar()
+      const deposit = curKalraithObs.oneMinus().mul(smoothstep(-.035, .085, pocket))
       const damp = big.mul(.64).add(mid.mul(.72)).add(fine.mul(.3)).add(bakedCavity.clamp(0, .35).mul(.55))
-      const moss = smoothstep(.15, .37, damp)
-      const loam = mix(color(0x241f20), color(0x243d2b), moss)
       // Keep the grain and eruption history in value. The rust of the
       // photographed scree must not colour a glass plate in open sunlight.
       const baseColour = vec3(material.colorNode as GroundNode).toVar()
@@ -4236,14 +4236,20 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const plane = clipmap?.viewNormal ?? normalView
       const fold = clipmap ? clipmap.fold.mul(clipmap.native).mul(clipmap.open) : float(0)
       // A glass crest can become subpixel long before the grain of a facing slope.
-      const slab = firePavement(pN, plane, fine, mid, fold, smoothFootprint(.012).toVar(), camDist)
+      const foot = smoothFootprint(.012).toVar()
+      const slab = firePavement(pN, plane, fine, mid, fold, foot)
+      const loam = fireSoil(pN, foot, deposit, slab.crack, damp, curCloseGrain.y)
+      const glass = loam.w.oneMinus().mul(natural).toVar()
       const rock = mix(color(0x191816), color(0x2c2a29), smoothstep(0, .10, value)).mul(slab.tone)
       const grain = fine.mul(.24).add(mid.mul(.16)).add(1)
-      const crust = mix(rock, loam, soil).mul(grain).mul(curRift.w)
+      const crust = mix(rock, loam.xyz, loam.w).mul(grain).mul(curRift.w)
       material.normalNode = mix(vec3(shadedNormal), slab.normal, glass).normalize()
       material.colorNode = mix(baseColour, crust, natural)
-      material.roughnessNode = mix(float(material.roughnessNode as GroundNode), slab.rough, glass)
-      ownAo = skipInNormalsPrePass(hollow.mul(float(1).sub(glass.mul(slab.crack).mul(.87))), float(1))
+      // A partially covered edge scatters the glint before the normal
+      // turns into the soil. Keep the polished bevel on exposed cuts.
+      const contact = glass.mul(loam.w).toVar()
+      material.roughnessNode = mix(float(material.roughnessNode as GroundNode), slab.rough, glass).add(contact.mul(1.6)).min(1)
+      ownAo = skipInNormalsPrePass(hollow.mul(float(1).sub(glass.mul(slab.crack).mul(.87)).sub(contact.mul(1.2))), float(1))
       curFireGlass = glass.mul(curRift.w.min(1))
       curFireNatural = natural
     }

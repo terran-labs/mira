@@ -16,8 +16,16 @@ it('keeps Fire land and placement decisions reproducible across browsers', () =>
   for (const file of ['fireRegions', 'fireCrust', 'fireLand', 'fireLava', ...glass.map(name => 'obsidianBlades/' + name)]) {
     expect(source('terrain/' + file), file).not.toMatch(unstable)
   }
+  const residents = ['chime/sites', 'chime/singer', 'chime/survey', 'creatures/obsidianFauna/glassBank',
+    'creatures/volcanicFauna/plan', 'creatures/arrival']
+  for (const file of residents) {
+    expect(source(file), file).not.toMatch(unstable)
+    // The general wrapping helper uses the platform hypotenuse.
+    expect(source(file), file).not.toMatch(/\bwrapDistance\s*\(/)
+  }
   // Shared modules still contain older calculations for other worlds.
   const shared = [
+    ['terrain/sceneryOccupancy', /s\.width \/ 2 \+ 6/],
     ['terrain/generate', /protectWriteDisk\(s\./],
     ['terrain/scatter', /ax - bx \* t|site\.width \/ 2 \+ 7/],
     ['terrain/lava', /const sill = fire|> Math.min\(half, pool.radius\)/],
