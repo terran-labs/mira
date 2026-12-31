@@ -148,15 +148,19 @@ export interface OllieState {
   /** Spin and flip stored during the crouch, -1 to 1. */
   windYaw: number
   windFlip: number
+  /** The forward stick as it stood when the crouch began, and whether it has moved since. */
+  pitchHeld: number
+  flipArmed: boolean
 }
 
 export const newOllieState = (): OllieState => ({
-  held: false, charging: false, charge: 0, coyote: 0, buffer: 0, cooldown: 0, windYaw: 0, windFlip: 0,
+  held: false, charging: false, charge: 0, coyote: 0, buffer: 0, cooldown: 0, windYaw: 0, windFlip: 0, pitchHeld: 0, flipArmed: false,
 })
 
 export function resetOllie(state: OllieState): void {
   state.held = state.charging = false
-  state.charge = state.coyote = state.buffer = state.cooldown = state.windYaw = state.windFlip = 0
+  state.charge = state.coyote = state.buffer = state.cooldown = state.windYaw = state.windFlip = state.pitchHeld = 0
+  state.flipArmed = false
 }
 
 export interface OllieOut {
@@ -173,7 +177,9 @@ const ollieOut: OllieOut = { fire: false, power: 0, yaw: 0, flip: 0 }
  * Hold to crouch and charge, release to pop. A release up to `OLLIE_COYOTE` after the board
  * leaves the ground still pops, and a tap up to `OLLIE_BUFFER` before it lands pops on
  * touchdown. Steering held during the crouch is stored and handed back with the pop, so a spin
- * starts with the jump. Returns a scratch object.
+ * starts with the jump. The forward stick winds a flip the same way, but only once it has moved
+ * during the crouch: forward is also the push, and a rider who is simply riding along when he
+ * crouches must get a straight ollie (the rule of #1361). Returns a scratch object.
  */
 export function stepOllie(
   state: OllieState, jumpHeld: boolean, grounded: boolean,
@@ -190,8 +196,12 @@ export function stepOllie(
   state.held = jumpHeld
   let fire = false, power = 0
   if (jumpHeld) {
-    if (grounded) state.charging = true
-    else if (state.coyote <= 0) {
+    const p = clamp(finite(pitch), -1, 1)
+    if (grounded && !state.charging) {
+      state.charging = true
+      state.pitchHeld = p
+      state.flipArmed = Math.abs(p) < 0.2
+    } else if (state.coyote <= 0) {
       // Carried off the lip for too long. The held key now belongs to the air.
       state.charging = false
       state.charge = state.windYaw = state.windFlip = 0
@@ -200,7 +210,8 @@ export function stepOllie(
       const rate = dt / time
       state.charge = Math.min(1, state.charge + rate)
       state.windYaw += clamp(clamp(finite(steer), -1, 1) - state.windYaw, -rate, rate)
-      state.windFlip += clamp(clamp(finite(pitch), -1, 1) - state.windFlip, -rate, rate)
+      if (!state.flipArmed && (Math.abs(p) < 0.2 || p * state.pitchHeld < 0)) state.flipArmed = true
+      state.windFlip += clamp((state.flipArmed ? p : 0) - state.windFlip, -rate, rate)
     }
   } else if (released) {
     if (state.charging && state.coyote > 0 && state.cooldown <= 0) {

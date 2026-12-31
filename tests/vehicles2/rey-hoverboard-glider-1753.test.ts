@@ -266,6 +266,23 @@ describe('crouch-charged ollie (#1753)', () => {
     expect(run(t => ({ held: t < 0.3, grounded: true }), 1)[0].yaw).toBe(0)
   })
 
+  it('winds a flip only from a stick moved during the crouch, never from the push he was riding on', () => {
+    const flip = (pitch: (t: number) => number) => {
+      const state = newOllieState()
+      for (let t = 0; t < 1; t += DT) {
+        const out = stepOllie(state, t >= 0.2 && t < 0.2 + reyOllieCharge.value + 0.1, true, 0, pitch(t), reyOllieCharge.value, DT)
+        if (out.fire) return out.flip
+      }
+      return NaN
+    }
+    // Forward held all along is the push: a straight ollie.
+    expect(flip(() => 1)).toBe(0)
+    expect(flip(() => -1)).toBe(0)
+    // Pressed, or reversed, after the crouch began: a flip that way.
+    expect(flip(t => t > 0.25 ? 1 : 0)).toBeGreaterThan(0.8)
+    expect(flip(t => t > 0.25 ? -1 : 1)).toBeLessThan(-0.5)
+  })
+
   it('throws a real board higher from a charged crouch than from a tap, and spins it from the wind-up', () => {
     const peak = (hold: number, steer = 0) => {
       const { rey, input, tick, upY, finite, writes } = spawn()
