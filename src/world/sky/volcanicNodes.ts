@@ -59,13 +59,14 @@ function ring(rgb: N, d: N, sun: N, storm: N, noise: Noise, lights: VolcanicLigh
 /** Coordinates relative to the vent, projected onto the vertical plane through it.
  * The crosswind axis turns with the sight line. Using the vent's depth keeps the
  * waves over the same summit as the observer crosses the wrapping seam. */
-function section(d: N, vent: N) {
+function section(d: N, vent: N, farReach: N = float(0)) {
   const dist = max(1, length(vent.xz)).toVar() as N
   const axis = vent.xz.div(dist).toVar()
   const facing = dot(axis, d.xz).toVar() as N
   const along = dist.div(max(0.08, facing)).toVar()
   const p = vec2(d.x.mul(axis.y).sub(d.z.mul(axis.x)).mul(along), d.y.mul(along).sub(vent.y)).mul(0.0025).toVar() as N
-  const weight = smoothstep(0.08, 0.28, facing).mul(smoothstep(40, 180, dist)).mul(fade(1000, 1600, dist)).toVar() as N
+  const farFade = mix(fade(1000, 1600, dist), fade(2200, 3400, dist), farReach)
+  const weight = smoothstep(0.08, 0.28, facing).mul(smoothstep(40, 180, dist)).mul(farFade).toVar() as N
   return { p, weight, dist, axis }
 }
 
@@ -172,7 +173,8 @@ function crepuscularRays(rgb: N, d: N, storm: N, noise: Noise, L: Light, lights:
 }
 
 function plume(rgb: N, d: N, vent: N, storm: N, noise: Noise, L: Light, lights: VolcanicLights) {
-  const { p, weight, axis } = section(d, vent)
+  const cosmicX = lights.cosmic ? lights.cosmic.x : float(0)
+  const { p, weight, axis } = section(d, vent, cosmicX)
   If(weight.greaterThan(0.001).and(abs(p.x).lessThan(2.3)).and(p.y.greaterThan(-0.25)).and(p.y.lessThan(2.4)), () => {
     const h = p.y.toVar()
     const drift = time.mul(0.045)
@@ -241,7 +243,10 @@ function plume(rgb: N, d: N, vent: N, storm: N, noise: Noise, L: Light, lights: 
     rgb.assign(mix(rgb, rgb.mul(trans).add(light), weight))
     lightning(rgb, p, storm, weight, noise, L)
   })
-  crepuscularRays(rgb, d, storm, noise, L, lights)
+  // Guard regime 3 crepuscular rays strictly to Fire so Obsidian stays bit-identical (#1695).
+  If(cosmicX.greaterThan(0.001), () => {
+    crepuscularRays(rgb, d, storm, noise, L, lights)
+  })
 }
 
 function strata(rgb: N, d: N, vent: N, storm: N, noise: Noise, L: Light, lights: VolcanicLights) {
@@ -256,44 +261,46 @@ function strata(rgb: N, d: N, vent: N, storm: N, noise: Noise, L: Light, lights:
   const cosmicX = lights.cosmic ? lights.cosmic.x : float(0)
   const stormAmt = lights.cosmic ? lights.cosmic.y : float(0)
   const duskAmt = lights.cosmic ? lights.cosmic.z : float(0)
-  const topReach = mix(float(0.64), float(0.40), cosmicX.mul(float(1).sub(stormAmt)))
+  const topReach = mix(float(0.64), float(0.46), cosmicX.mul(float(1).sub(stormAmt)))
   const sheet = smoothstep(0.15, 0.95, grain).mul(float(1).sub(smoothstep(float(0.10), topReach, layer))).mul(smoothstep(-0.2, 0.05, layer))
   // Thin ash seen from below: on Fire, deep obsidian-plum ash tops with fiery molten-gold/vermilion rim
-  // backlighting and magma underglow confined low over the caldera rim (#1695).
+  // backlighting and gentle low magma underglow (no hard orange stripe at midday, #1695).
   const raking = fade(0.1, 0.5, L.dir.y).mul(smoothstep(-0.12, 0.02, L.dir.y)).mul(max(dot(d, L.dir), 0).mul(0.6).add(0.4))
-  const ashAlbedo = mix(vec3(0.36, 0.31, 0.3), mix(vec3(0.16, 0.14, 0.24), vec3(0.09, 0.09, 0.15), stormAmt), cosmicX)
-  const rimTint = mix(vec3(0.62, 0.52, 0.44), vec3(1.12, 0.48, 0.19), cosmicX)
+  const ashAlbedo = mix(vec3(0.36, 0.31, 0.3), mix(vec3(0.18, 0.13, 0.25), vec3(0.08, 0.075, 0.13), stormAmt), cosmicX)
+  const rimTint = mix(vec3(0.62, 0.52, 0.44), vec3(1.05, 0.46, 0.22), cosmicX)
   const dayMask = smoothstep(-0.28, 0.08, L.dir.y).mul(0.8).add(0.2)
-  const underbelly = fade(-0.02, 0.15, layer).mul(smoothstep(-0.12, 0.03, layer)).mul(cosmicX).mul(dayMask)
-    .mul(float(0.12).add(duskAmt.mul(0.42)).add(stormAmt.mul(0.55)))
-  const magmaGlow = vec3(0.84, 0.20, 0.045).mul(underbelly).mul(L.glow)
+  const underbelly = fade(-0.02, 0.11, layer).mul(smoothstep(-0.10, 0.02, layer)).mul(cosmicX).mul(dayMask)
+    .mul(float(0.05).add(duskAmt.mul(0.34)).add(stormAmt.mul(0.55)))
+  const magmaGlow = vec3(0.82, 0.20, 0.05).mul(underbelly).mul(L.glow)
   const ash = lit(L, ashAlbedo, float(0.22), float(0.45))
-    .add(L.key.mul(rimTint).mul(near.mul(1.6).add(raking.mul(1.3))))
+    .add(L.key.mul(rimTint).mul(near.mul(1.5).add(raking.mul(1.25))))
     .add(magmaGlow)
-  const sheetAlpha = sheet.mul(mix(float(0.46), float(0.58), stormAmt)).mul(L.density).min(0.9)
+  // In active volcanic storms on Fire, thicken the ash ceiling so stars do not shine through storm cloud.
+  const stormCeiling = smoothstep(0.08, 0.42, d.y).mul(stormAmt).mul(cosmicX).mul(0.72)
+  const sheetAlpha = max(sheet.mul(mix(float(0.42), float(0.88), stormAmt)).mul(L.density), stormCeiling).min(0.95)
   rgb.assign(mix(rgb, ash, sheetAlpha))
-  // During active volcanic storms on Fire, raise a billowing magma-underlit anvil plume and dry lightning over the vent (#1695).
+  // During active volcanic storms on Fire, raise a towering billowing anvil plume and dry lightning over the vent (#1695).
   If(storm.x.greaterThan(0.001).or(stormAmt.greaterThan(0.22)), () => {
-    const { p, weight } = section(d, vent)
-    If(weight.greaterThan(0.001).and(abs(p.x).lessThan(2.3)).and(p.y.greaterThan(-0.25)).and(p.y.lessThan(2.2)), () => {
+    const { p, weight } = section(d, vent, cosmicX)
+    If(weight.greaterThan(0.001).and(abs(p.x).lessThan(2.6)).and(p.y.greaterThan(-0.25)).and(p.y.lessThan(2.35)), () => {
       const drift = time.mul(0.032)
-      const qAnvil = vec2(p.x.mul(2.4).add(lights.look.w), p.y.mul(3.4).sub(drift)).toVar()
+      const qAnvil = vec2(p.x.mul(2.2).add(lights.look.w), p.y.mul(3.1).sub(drift)).toVar()
       const billow = noise(qAnvil).mul(0.55).add(noise(qAnvil.mul(2.7)).mul(0.30)).toVar() as N
       If(storm.z.greaterThan(6), () => { billow.addAssign(noise(qAnvil.mul(6.2)).mul(0.15)) })
-      const pxWarp = p.x.add(billow.sub(0.5).mul(0.38)).toVar()
-      const pyWarp = p.y.add(billow.sub(0.5).mul(0.26)).toVar()
-      const stem = bell(pxWarp.mul(1.85)).mul(smoothstep(-0.18, 0.22, pyWarp)).mul(fade(0.55, 1.15, pyWarp))
-      const cap = bell(pxWarp.mul(0.72)).mul(smoothstep(0.45, 0.88, pyWarp)).mul(fade(1.18, 1.62, pyWarp))
-      const cloudShape = max(stem, cap).mul(smoothstep(0.18, 0.72, billow)).toVar()
+      const pxWarp = p.x.add(billow.sub(0.5).mul(0.42)).toVar()
+      const pyWarp = p.y.add(billow.sub(0.5).mul(0.28)).toVar()
+      const stem = bell(pxWarp.mul(1.65)).mul(smoothstep(-0.18, 0.16, pyWarp)).mul(fade(0.60, 1.25, pyWarp))
+      const cap = bell(pxWarp.mul(0.56)).mul(smoothstep(0.40, 0.85, pyWarp)).mul(fade(1.25, 1.80, pyWarp))
+      const cloudShape = max(stem, cap).mul(smoothstep(0.12, 0.62, billow)).toVar()
       const anvil = cloudShape.mul(stormAmt).mul(weight).toVar()
-      // Keep magma underglow crisp and turbulent along the lower cloud belly instead of a smooth halo.
-      const magmaVeins = smoothstep(0.38, 0.82, billow).mul(bell(pxWarp.mul(1.55))).mul(bell(pyWarp.sub(0.14).mul(3.4)))
-      const sheetFlash = bell(pxWarp.sub(pyWarp.mul(storm.y.sub(0.5))).mul(2.4)).mul(bell(pyWarp.sub(0.82).mul(2.1))).mul(storm.x).mul(L.glow)
-      const anvilBase = lit(L, mix(vec3(0.06, 0.06, 0.10), vec3(0.18, 0.17, 0.25), smoothstep(0.45, 0.9, billow)), float(0.16), float(0.82))
+      // Anchor magma underglow strictly inside the billowing cloud throat so zero orphan orange blob floats outside it.
+      const magmaVeins = cloudShape.mul(smoothstep(0.36, 0.82, billow)).mul(bell(pxWarp.mul(1.55))).mul(bell(pyWarp.sub(0.14).mul(3.2)))
+      const sheetFlash = cloudShape.mul(bell(pxWarp.sub(pyWarp.mul(storm.y.sub(0.5))).mul(2.2))).mul(bell(pyWarp.sub(0.84).mul(2.0))).mul(storm.x).mul(L.glow)
+      const anvilBase = lit(L, mix(vec3(0.055, 0.052, 0.092), vec3(0.20, 0.16, 0.27), smoothstep(0.40, 0.90, billow)), float(0.16), float(0.82))
       const anvilCol = anvilBase
         .add(vec3(1.15, 0.24, 0.042).mul(magmaVeins).mul(L.glow))
-        .add(vec3(0.72, 0.42, 0.96).mul(sheetFlash))
-      rgb.assign(mix(rgb, anvilCol, anvil.mul(0.84).min(0.9)))
+        .add(vec3(0.92, 0.56, 1.18).mul(sheetFlash))
+      rgb.assign(mix(rgb, anvilCol, anvil.mul(0.96).min(0.96)))
       lightning(rgb, p, storm, weight, noise, L)
     })
   })

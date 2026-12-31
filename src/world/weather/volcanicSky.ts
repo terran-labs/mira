@@ -98,6 +98,80 @@ const smooth = (lo: number, hi: number, x: number) => {
 }
 
 /**
+ * Shared Fire cosmic violet vault constants used identically on CPU (Environment.ts horizon fog and
+ * sky.haze.mid) and GPU (AlienSkyMesh.ts sky dome) so far spires, land fog, and sky haze stay in
+ * strict parity across noon, dusk, and storm (#1695).
+ */
+export const FIRE_COSMIC_VAULT = {
+  upperLo: -0.02,
+  upperHi: 0.34,
+  midLo: -0.02,
+  midHi: 0.14,
+  midFadeLo: 0.16,
+  midFadeHi: 0.42,
+  midStormDamp: 0.6,
+  daySunLo: -0.32,
+  daySunHi: 0.06,
+  dayBase: 0.24,
+  dayScale: 0.76,
+  hTintClear: [0.84, 0.36, 0.34] as readonly [number, number, number],
+  hTintStorm: [0.46, 0.18, 0.21] as readonly [number, number, number],
+  zTintClear: [0.22, 0.048, 0.27] as readonly [number, number, number],
+  zTintStorm: [0.068, 0.036, 0.095] as readonly [number, number, number],
+  midTint: [0.16, 0.028, 0.18] as readonly [number, number, number],
+  rimColor: [0.16, 0.042, 0.018] as readonly [number, number, number],
+  rimBase: 0.18,
+  rimDusk: 0.88,
+  rimStorm: 0.24,
+  rimDecay: -14.0,
+  rimLo: -0.14,
+  rimHi: 0.01,
+  spaceColor: [0.020, 0.005, 0.034] as readonly [number, number, number],
+  spaceStormDamp: 0.65,
+} as const
+
+/**
+ * Pure CPU counterpart of AlienSkyMesh.ts's Fire cosmic vault tint (#1695).
+ * When cosmic.x <= 0.001 or ventWeight <= 0, copies `rgb` verbatim to `out` (zero effect on non-Fire worlds).
+ */
+export function applyFireCosmicVault(
+  rgb: readonly [number, number, number],
+  dirY: number,
+  cosmic: { readonly x: number; readonly y: number; readonly z: number },
+  sunY: number,
+  ventWeight: number,
+  out: [number, number, number],
+): [number, number, number] {
+  const cx = clamp01(cosmic.x)
+  const vw = clamp01(ventWeight)
+  const cAmt = cx * vw
+  if (cAmt <= 0.001) {
+    out[0] = rgb[0]; out[1] = rgb[1]; out[2] = rgb[2]
+    return out
+  }
+  const V = FIRE_COSMIC_VAULT
+  const cUpper = smooth(V.upperLo, V.upperHi, dirY)
+  const cMid = smooth(V.midLo, V.midHi, dirY) * (1 - smooth(V.midFadeLo, V.midFadeHi, dirY))
+  const cStorm = clamp01(cosmic.y)
+  const cDusk = clamp01(cosmic.z)
+  const dayOrDusk = smooth(V.daySunLo, V.daySunHi, sunY) * V.dayScale + V.dayBase
+  const midWeight = cMid * (1 - cStorm * V.midStormDamp)
+  const rimWeight = (V.rimBase + cDusk * V.rimDusk + cStorm * V.rimStorm)
+    * dayOrDusk
+    * Math.exp(Math.abs(dirY) * V.rimDecay)
+    * smooth(V.rimLo, V.rimHi, dirY)
+  const spaceWeight = cUpper * (1 - cStorm * V.spaceStormDamp)
+  for (let i = 0; i < 3; i++) {
+    const hT = V.hTintClear[i] + (V.hTintStorm[i] - V.hTintClear[i]) * cStorm
+    const zT = V.zTintClear[i] + (V.zTintStorm[i] - V.zTintClear[i]) * cStorm
+    const cTint = hT + (zT - hT) * cUpper + V.midTint[i] * midWeight
+    const cVault = rgb[i] * cTint + V.rimColor[i] * rimWeight + V.spaceColor[i] * spaceWeight
+    out[i] = rgb[i] + (cVault - rgb[i]) * cAmt
+  }
+  return out
+}
+
+/**
  * Fire cosmic plum-violet vault, storm supercell escalation, dusk/caldera rim boost, and daytime
  * star/nebula visibility lift (#1695). Strictly zero outside Fire (look !== 0) or in vacuum.
  */
@@ -112,9 +186,9 @@ export function fireCosmicState(out: Vec4, look: number, storminess: number, sun
   const storm = smooth(0.22, 0.88, s)
   // Peak molten-gold/vermilion caldera rim through twilight and low sun while keeping a warm horizon at midday and night.
   const twilightPeak = smooth(-0.22, 0.04, y) * (1 - smooth(0.16, 0.58, y))
-  const duskRim = clamp01(0.36 + 0.64 * twilightPeak)
-  // Thin upper atmosphere keeps stars and cosmic nebulae visible at midday and dims naturally under heavy storm anvils.
-  const starLift = air * (1 - 0.72 * storm)
+  const duskRim = clamp01(0.32 + 0.68 * twilightPeak)
+  // Thin upper atmosphere keeps stars and cosmic nebulae visible in clear weather and hides them completely under storm ash.
+  const starLift = air * (1 - smooth(0.16, 0.65, s))
   out.set(air, storm, duskRim, starLift)
 }
 
@@ -132,7 +206,7 @@ export function fireStormCharge(
   if (!active) return { flash: 0, channel: 0 }
   const effRate = (Number.isFinite(rate) ? rate : 1) * (1 + storm * 0.85)
   const pulse = discharge(seconds, seed, effRate)
-  const gain = regime === 3 ? (isFire ? 0.75 + 0.65 * storm : 1) : storm * 1.2
+  const gain = regime === 3 ? (isFire ? 0.75 + 0.65 * storm : 1) : storm * 1.35
   return { flash: pulse.flash * gain, channel: pulse.channel }
 }
 
@@ -145,8 +219,8 @@ export function fireVolcanicDeckMultipliers(look: number, storminess: number, tw
   const storm = smooth(0.22, 0.88, Number.isFinite(storminess) ? storminess : 0)
   const tw = clamp01(twilight)
   return {
-    density: 1 + 0.45 * storm,
-    glow: 1.15 + 0.35 * tw + 0.55 * storm,
-    rays: 1.55 * (1 - 0.55 * storm),
+    density: 1 + 0.55 * storm,
+    glow: 1.15 + 0.35 * tw + 0.60 * storm,
+    rays: 1.05 * (1 - 0.65 * storm),
   }
 }

@@ -4,10 +4,12 @@
  * Verifies:
  *  - Fire's sky recipe replaces washed-out dusty mustard-ochre with cosmic plum-violet Rayleigh
  *    scattering, thin clear foreground air, warm rose-plum caldera haze, and warm sunsets.
- *  - fireCosmicState, fireStormCharge, and fireVolcanicDeckMultipliers remain strictly neutral
- *    outside Fire and escalate smoothly across midday, dusk, storm, and night on Fire.
- *  - Environment unlocks daytime star + Milky Way nebula visibility at midday, storm supercell
- *    density/underglow/lightning under weather.storminess, and amber-magenta ionosphere aurora at night.
+ *  - Shared CPU/GPU FIRE_COSMIC_VAULT constants and applyFireCosmicVault keep Environment's horizon
+ *    fog (toward/side/away + horizonSky) and sky.haze.mid in strict parity with the tinted sky across
+ *    noon, dusk, and storm, while leaving every other world (including Obsidian) bit-identical.
+ *  - FIRE_COSMIC_SHAFT_LOOK applies strictly to Fire (zero Obsidian regime 3/4 leakage).
+ *  - Active Fire storms completely hide stars and Milky Way behind storm ash while escalating
+ *    density, magma underglow, and deterministic dry lightning.
  *  - Zero shader scope errors and zero extra samplers/textures across WGSL f16, WGSL f32, and GLSL.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -16,16 +18,24 @@ import { params, volcanicSkyRegime } from '../../shared/params'
 import type { Game } from '../../src/core/Game'
 import { presetFor, qualityLevel, qualityProfile } from '../../src/core/quality'
 import type { Terrain } from '../../src/world/Terrain'
-import { createEnvironment } from '../../src/world/Environment'
+import { createEnvironment, horizonSky } from '../../src/world/Environment'
 import { applyPlanet, planetById } from '../../src/world/planets'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 import * as orbit from '../../src/world/sky/ephemeris'
 import { currentSkyParams } from '../../src/world/sky/skyParams'
-import { glowTint } from '../../src/world/sky/skyMath'
+import { glowTint, horizonColors } from '../../src/world/sky/skyMath'
 import { fogLighting, hazeNow, updateFogLighting } from '../../src/world/weather/fog'
 import { storminess } from '../../src/world/weather/params'
 import { PLANET_WEATHER } from '../../src/world/weather/planetWeather'
-import { fireCosmicState, fireStormCharge, fireVolcanicDeckMultipliers, volcanicSky } from '../../src/world/weather/volcanicSky'
+import { FIRE_COSMIC_SHAFT_LOOK, SHAFT_LOOKS, shaftLook } from '../../src/world/weather/shaftLooks'
+import {
+  applyFireCosmicVault,
+  FIRE_COSMIC_VAULT,
+  fireCosmicState,
+  fireStormCharge,
+  fireVolcanicDeckMultipliers,
+  volcanicSky,
+} from '../../src/world/weather/volcanicSky'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 
 const initial = params.snapshot('all')
@@ -71,13 +81,34 @@ describe('Fire cosmic violet volcanic sky & ambiance (#1695)', () => {
     expect(fogLighting.scatter.z).toBeGreaterThan(0)
   })
 
-  it('keeps cosmic state, storm escalation, and deck multipliers finite on Fire and neutral off-world', () => {
+  it('keeps cosmic state, storm escalation, vault tint, and shaftLook strictly scoped to Fire (zero Obsidian leakage)', () => {
     const vec = { v: [0, 0, 0, 0], set(x: number, y: number, z: number, w: number) { this.v = [x, y, z, w] } }
+    const out: [number, number, number] = [0, 0, 0]
     for (const look of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
       fireCosmicState(vec, look, 0.9, 0.5, 1)
       expect(vec.v, `look ${look}`).toEqual([0, 0, 0, 0])
       expect(fireVolcanicDeckMultipliers(look, 0.9, 1), `look ${look}`).toEqual({ density: 1, glow: 1, rays: 1 })
+      applyFireCosmicVault([1.23, 0.45, 0.67], 0.15, { x: vec.v[0], y: vec.v[1], z: vec.v[2] }, 0.5, 1, out)
+      expect(out, `look ${look} vault no-op`).toEqual([1.23, 0.45, 0.67])
     }
+    // Obsidian regime 4 lightning stays strictly silent even at storminess = 0.9.
+    for (let i = 0; i < 200; i++) {
+      expect(fireStormCharge(4, 5, 0.9, 1798675000 + i / 10, 1).flash).toBe(0)
+    }
+    // shaftLook: Fire regimes 3 & 4 get FIRE_COSMIC_SHAFT_LOOK; Obsidian regime 3 stays default SHAFT_LOOKS[1], regime 4 stays SHAFT_LOOKS[3].
+    applyPlanet('obsidian', 1, { source: 'preset' })
+    params.set(volcanicSkyRegime.def.id, 3)
+    expect(shaftLook()).toBe(SHAFT_LOOKS[1])
+    params.set(volcanicSkyRegime.def.id, 4)
+    expect(shaftLook()).toBe(SHAFT_LOOKS[3])
+    applyPlanet('volcanic', 397952, { source: 'preset' })
+    params.set(volcanicSkyRegime.def.id, 3)
+    expect(shaftLook()).toBe(FIRE_COSMIC_SHAFT_LOOK)
+    params.set(volcanicSkyRegime.def.id, 4)
+    expect(shaftLook()).toBe(FIRE_COSMIC_SHAFT_LOOK)
+    expect(FIRE_COSMIC_SHAFT_LOOK.open).toBeLessThan(0.08)
+    expect(FIRE_COSMIC_SHAFT_LOOK.fill).toBeLessThan(0.2)
+
     // Vacuum Fire stays neutral.
     fireCosmicState(vec, 0, 0.5, 0.5, 0)
     expect(vec.v).toEqual([0, 0, 0, 0])
@@ -94,11 +125,15 @@ describe('Fire cosmic violet volcanic sky & ambiance (#1695)', () => {
     const dusk = [...vec.v]
     expect(dusk[2]).toBeGreaterThan(midday[2] + 0.3)
 
-    // Storm escalates supercell and attenuates daytime stars naturally.
+    // Storm escalates supercell and hides daytime stars completely behind storm ash.
     fireCosmicState(vec, 0, 0.9, 0.5, 1)
     const storm = [...vec.v]
     expect(storm[1]).toBeGreaterThan(0.9)
-    expect(storm[3]).toBeLessThan(midday[3] * 0.4)
+    expect(storm[3]).toBe(0)
+
+    // Shared vault constants keep red balanced with blue at zenith (true cosmic violet, never navy).
+    expect(FIRE_COSMIC_VAULT.zTintClear[0]).toBeGreaterThan(FIRE_COSMIC_VAULT.zTintClear[1] * 3)
+    expect(FIRE_COSMIC_VAULT.zTintClear[0] / FIRE_COSMIC_VAULT.zTintClear[2]).toBeGreaterThan(0.65)
 
     // Regime 4 dry lightning stays quiet when calm and discharges during active Fire storms.
     let quietPeak = 0
@@ -117,10 +152,53 @@ describe('Fire cosmic violet volcanic sky & ambiance (#1695)', () => {
     expect(duskMult.glow).toBeGreaterThan(calmMult.glow)
     expect(stormMult.density).toBeGreaterThan(calmMult.density)
     expect(stormMult.glow).toBeGreaterThan(calmMult.glow)
-    expect(calmMult.rays).toBeGreaterThan(1.2)
+    expect(calmMult.rays).toBeGreaterThan(0.95)
+    expect(stormMult.rays).toBeLessThan(calmMult.rays)
   })
 
-  it('drives daytime star/nebula visibility, storm escalation, and amber-magenta night ionosphere aurora in Environment', () => {
+  it('keeps Environment horizon fog and sky.haze.mid in parity with tinted sky across noon, dusk, and storm', () => {
+    applyPlanet('volcanic', 397952, { timeOfDay: 12 })
+    params.set('sun.dayLength', 0)
+    // Disable planetary atmosphere blend so raw horizonColors matches the flat-sky reference directly.
+    params.set('sky.planetaryAtmo', 0)
+    let sunY = 0.836
+    vi.spyOn(orbit, 'surfaceSky').mockImplementation((_id, _t, _h, _lat, _az, sun) => {
+      sun.splice(0, 3, Math.sqrt(Math.max(0, 1 - sunY * sunY)), sunY, 0)
+      return []
+    })
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.set(-657.1, 148.9, -1019.1)
+    const env = createEnvironment(
+      { scene, camera, renderer: { toneMappingExposure: 0.4 }, worldDrawDue: () => false } as unknown as Game,
+      { size: 2048, heightAt: () => 80, summit: () => ({ x: 0, rimHeight: 540, z: 0 }) } as unknown as Terrain,
+    )
+    try {
+      const sky = scene.children.find((o): o is AlienSkyMesh => o instanceof AlienSkyMesh)!
+      for (const [label, sy, st] of [['noon', 0.836, 0.15], ['dusk', 0.04, 0.2], ['storm', 0.35, 0.9]] as const) {
+        sunY = sy
+        params.set(storminess.def.id, st)
+        for (let i = 0; i < 4; i++) env.update!(1 / 60, i / 60)
+        const sun: [number, number, number] = [Math.sqrt(Math.max(0, 1 - sy * sy)), sy, 0]
+        const raw = horizonColors(sun, currentSkyParams())
+        const expectedSide: [number, number, number] = [0, 0, 0]
+        applyFireCosmicVault(raw.side, 0, sky.volcanicCosmic.value, sy, sky.volcanicVent.value.w, expectedSide)
+        // horizonSky.side matches the shared CPU/GPU vault-tinted horizon within 1% on every channel.
+        for (let ch = 0; ch < 3; ch++) {
+          const capExp = Math.min(8, expectedSide[ch])
+          expect(Math.abs(horizonSky.side[ch] - capExp), `${label} ch ${ch}`).toBeLessThan(Math.max(0.01, capExp * 0.02))
+        }
+        // In storm, horizon fog is substantially darker than raw untinted sky (no pale spires!).
+        if (label === 'storm') {
+          expect(horizonSky.side[1]).toBeLessThan(raw.side[1] * 0.45)
+        }
+      }
+    } finally {
+      env.dispose?.()
+    }
+  }, 60_000)
+
+  it('drives daytime star/nebula visibility, storm star hiding, and amber-magenta night ionosphere aurora in Environment', () => {
     applyPlanet('volcanic', 397952, { timeOfDay: 12 })
     params.set('sun.dayLength', 0)
     let sunY = 0.836
@@ -132,7 +210,7 @@ describe('Fire cosmic violet volcanic sky & ambiance (#1695)', () => {
     const camera = new THREE.PerspectiveCamera()
     camera.position.set(-657.1, 148.9, -1019.1)
     const env = createEnvironment(
-      { scene, camera, renderer: { toneMappingExposure: 1 }, worldDrawDue: () => false } as unknown as Game,
+      { scene, camera, renderer: { toneMappingExposure: 0.4 }, worldDrawDue: () => false } as unknown as Game,
       { size: 2048, heightAt: () => 80, summit: () => ({ x: 0, rimHeight: 540, z: 0 }) } as unknown as Terrain,
     )
     try {
@@ -145,14 +223,18 @@ describe('Fire cosmic violet volcanic sky & ambiance (#1695)', () => {
       expect(sky.volcanicCosmic.value.x).toBeGreaterThan(0.95)
       expect(sky.volcanicCosmic.value.y).toBe(0)
       expect(sky.daylightStarGain.value).toBeGreaterThan(0.5)
-      expect(sky.milkyWay.value).toBeGreaterThan(0.28)
+      expect(sky.milkyWay.value).toBeGreaterThan(0.4)
       const calmDensity = sky.volcanicFill.value.w
       const calmGlow = sky.volcanicKey.value.w
 
-      // Active storm (?weather=0.9): supercell escalation raises density and magma underglow.
+      // Active storm (?weather=0.9): supercell escalation raises density/underglow and hides stars & Milky Way.
       params.set(storminess.def.id, 0.9)
       for (let i = 0; i < 4; i++) env.update!(1 / 60, 10 + i / 60)
       expect(sky.volcanicCosmic.value.y).toBeGreaterThan(0.85)
+      expect(sky.volcanicCosmic.value.w).toBe(0)
+      expect(sky.starBrightness.value).toBe(0)
+      expect(sky.daylightStarGain.value).toBe(0)
+      expect(sky.milkyWay.value).toBe(0)
       expect(sky.volcanicFill.value.w).toBeGreaterThan(calmDensity * 1.25)
       expect(sky.volcanicKey.value.w).toBeGreaterThan(calmGlow * 1.25)
 
