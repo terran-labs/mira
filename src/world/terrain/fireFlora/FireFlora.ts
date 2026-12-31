@@ -39,7 +39,7 @@ const TREE = 6.3
 const view = { detail: 1, small: false }
 
 export function fireFloraReachesFor(small: boolean, detail: number): readonly [number, number] {
-  return [(small ? 1.5 : 45) * detail, (small ? 17 : 105) * detail]
+  return [(small ? 1.5 : 45) * detail, (small ? 19 : 105) * detail]
 }
 
 export function fireFloraCutoffs(small: boolean, far: number) {
