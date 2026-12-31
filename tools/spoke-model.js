@@ -61,7 +61,7 @@ function route(a) {
     const t=max(0,station.z-78)
     station.x-=.0028*t*t
     station.y = 13 + .00025*t*t
-    if(station.z>150)station.y-=(station.z-150)*.158
+    if(station.z>150)station.y-=(station.z-150)*.119
   }
   return {station,across:polar(dir,cos(bank),sin(bank)),tangent}
 }
@@ -78,7 +78,7 @@ export function createStudy({terrain,game},design,medium) {
   const aqua = [0x46c3d4,0xffb84c,0x86eaff][design]
   const second = [0xf9ae4c,0x70ecff,0xff8875][design]
   const fineness = medium ? 0.56 : 1
-  const slices = r => max(12,Math.ceil(min(92,18+r*2)*fineness))
+  const slices = r => max(12,Math.ceil(min(92,18+r*2)*fineness)) 
   const movers = []
   let gardens = 0
   function beam(a,b,r,s,color,batch=solid,steps=medium?5:8) {
@@ -155,7 +155,8 @@ export function createStudy({terrain,game},design,medium) {
     for(const d of [-1,1]){
       for(const k of [-1.74,0,1.68]){
         beam(pt(k,d*.77,.62),pt(k,d*1.3,.62),.65,.65,dark,solid,8)
-        beam(pt(k,d*1.3,.62),pt(k,d*1.34,.62),.33,.33,gold,solid,7)
+        beam(pt(k,d*1.3,.62),pt(k,d*1.34,.62),.65,.02,dark,solid,8)
+        beam(pt(k,d*1.34,.62),pt(k,d*1.41,.62),.33,.01,gold,solid,7)
       }
       beam(pt(1.78,.6*d,1.39),pt(2.12,.6*d,1.39),.24,.23,0xffefbf,lit,7)
       const a=new T.Color(0xffbc70),b=new T.Color(0)
@@ -164,13 +165,17 @@ export function createStudy({terrain,game},design,medium) {
   }
 
   function terraces(p,r,h,count,raised=false) {
-    const n=slices(r), low=raised ? -3.7 : min(-1,bottom(p,r+5)-p.y)
+    const n=medium?max(12,Math.floor(slices(r)*.72)):slices(r), low=raised ? -3.7 : min(-1,bottom(p,r+5)-p.y)
     const section=[[r*(raised?.52:1.10),low],[r*(raised?.95:1.08),-.45,0xa75735],[r,.2,stone]]
     for(let j=0;j<count;j++) {
       const b=j*h/count, k=(j+1)*h/count
-      if(r>8)portals(p,r+.26,b)
+      if(r>8&&(!medium||j===0))portals(p,r+.26,b)
       section.push([r-.82,b+.42,dark],[r+.48,k-1.69,0x824436],[r+.54,k-.72,0xee8030,lit],
         [r+.72,k-.47,0xe97130,lit],[r+.79,k-.2,pearl],[r+.54,k,0xd4784b])
+    }
+    if(raised){
+      section[0].push(pearl)
+      section.unshift([0,low-.46],[r*.42,low-.46,dark],[r*.42,low,second,lit])
     }
     section.push([0,h,0x563a34])
     lathe(p,section,n)
@@ -262,11 +267,11 @@ export function createStudy({terrain,game},design,medium) {
       const foot=polar(a,r*(.40+.12*sin(i*5)),.15).add(p)
       const k=i%3===0||i%5===2?0:1
       const h=(k?.62:.76)*size*r*(.8+.18*cos(i*7))
-      if(!medium||i%3!==2)plant(foot,h,k,i)
+      if(!medium||i===0||i===1)plant(foot,h,k,i)
       if(i===0&&!medium)plant(p,r*size*.85,0,i)
-      if(!medium||i%5===1)plant(polar(a+.14,r*.71,.15).add(p),r*.123,2,i)
+      if(!medium||i===1)plant(polar(a+.14,r*.71,.15).add(p),r*.123,2,i)
     }
-    lanterns(p,r*.86,big?44:11,0)
+    lanterns(p,r*.86,big?44:medium?4:11,0)
     lathe(p,[[r*.67,.07],[r*.78,.1,0x316c42,lit],[r*.81,.12,0xcb6a29,lit],
       [r*.88,.1,0xea8728,lit],[r*.9,.09,0xffdf88,lit],[r*.97,.08,0x465b27,lit]],slices(r))
   }
@@ -304,13 +309,17 @@ export function createStudy({terrain,game},design,medium) {
     beam(plus(p,0,h-.8,0),plus(p,0,h+.4,0),.46,.08,second,lit,6)
   }
   function link(a,b,r=2.25) {
-    beam(a,b,r,r,0xffb973,glass,10)
-    for (const d of [-1,1]) {
-      const p=plus(a,0,d*r*.8,0),q=plus(b,0,d*r*.8,0)
-      beam(p,q,.46,.46,pearl,solid,5)
-      beam(plus(p,0,.27,0),plus(q,0,.27,0),.25,.25,aqua,lit,4)
+    // Split the tubes so every hoop follows planetary curvature.
+    const n=Math.ceil(a.distanceTo(b)/9)
+    for(let i=0;i<n;i++) {
+      const p=a.clone().lerp(b,i/n),q=a.clone().lerp(b,(i+1)/n)
+      beam(p,q,r,r,0xffb973,glass,medium?6:10)
+      for(const d of [-1,1]) {
+        const u=plus(p,0,d*r,0),w=plus(q,0,d*r,0)
+        beam(u,w,.37,.37,pearl,solid,4)
+        beam(plus(u,0,.26,0),plus(w,0,.26,0),.18,.18,aqua,lit,4)
+      }
     }
-    const n=Math.ceil(a.distanceTo(b)/8)
     for(let i=1;i<n;i++)beam(a.clone().lerp(b,i/n),a.clone().lerp(b,(i+.055)/n),r+.12,r+.12,pearl,solid,10)
     for(let i=1;i<n;i+=2) {
       const q=a.clone().lerp(b,i/n)
@@ -439,7 +448,12 @@ export function createStudy({terrain,game},design,medium) {
     }
   }
 
-  for(let i=0;i<8;i++)wash(polar(i*turn/8,93,0),1,19)
+  for(let i=0;i<8;i++) {
+    const p=polar(i*turn/8,93,0)
+    p.y=ground(p.x,p.z)
+    pathLamp(p)
+    wash(p,0,17)
+  }
   for(const [x,z,yaw] of [[89,55,.1],[91,52,.2],[93,49,.3],[-8,91,3.1],[-6,95,3.3],[36,91,3.72]])rover(x,z,yaw)
   if(design===0) {
     // The gardens rise on three retaining rings. A sand skirt and a
@@ -477,7 +491,7 @@ export function createStudy({terrain,game},design,medium) {
     // A luminous arbor above the third terrace.
     for(let i=0;i<5;i++) {
       const a=i*turn/5+.52
-      plant(polar(a,14+i%2*5,32),[27,33,21,44,19][i],0,i)
+      plant(polar(a,14+i%2*5,32),[32,40,23,49,21][i],0,i)
     }
     for(const [x,z,r,h,n] of [[-90,100,24,.91,2],[-36,122,25,1.07,2],[18,132,21,.74,4],
       [59,111,16,1.4,2],[138,21,25,1.25,2],[130,-42,19,.93,3],[144,-81,14,1.03,1]]) {
@@ -538,7 +552,7 @@ export function createStudy({terrain,game},design,medium) {
         const rock=1.5*cos(i*1.41)+1.5*sin(i*.6)
         return [[-18,-9],[3+rock,-9,0x602619],[edge,-5,0x923a26],[edge+2,-3,stone],
           [edge+3,-2,pearl],[edge+3,-1,0xffb342,lit],[edge+2,.1,gold],[edge+1,.3,pearl],
-          [2,.3,0xba4920,lit],[2,1.1,0xffc078,lit],[2,H-2.2,0x55212a,lit],
+          [2,.3,0xba4920,lit],[2,1.1,0xffc078,lit],[2,H-2.2,0x321a1a,lit],
           [3,H-1.5,0xff8f25,lit],[7,H-1,0xb34317,lit],[edge,H,0xffcc71,lit],
           [edge+.3,H+1.2,pearl],[edge+1,H+1.8,gold],[edge+rock,18,0x8b3c28],
           [2+rock,22+.4*rock,0x963e1f],[-24,22,0x632118]]
@@ -593,14 +607,73 @@ export function createStudy({terrain,game},design,medium) {
       const p=mid(Math.floor((medium?54:108)*t),9,9)
       lightTower(p.x,p.z,p.y,61+27*t,2.2)
     }
-    for(let i=0;i<3;i++)promenade(v(-24,0,0),42+i*12,.7,5.23,1+i*2,5)
-    for(const [x,z,r] of [[-26,-6,24],[13,42,14],[-59,38,18]])house(x,z,r,0,2,.82)
+    // The canyon returns around the inside of the bend. Build up the short
+    // rock face in the study so the mouths can recede into its thickness.
+    const bays=7, seg=medium?8:16, n=seg*bays
+    const shelf=(i,d,h)=>{
+      const a=1.08+3.36*i/n
+      return polar(a,63+d+1.3*sin(a*5.1)+1.14*cos(a*8),h)
+    }
+    function lip(i){
+      const t=i/n, a=t*turn, wave=2*((i%seg)/seg)-1
+      const apex=6+10*Math.sqrt(max(0,1-wave*wave))
+      const bluff=sin(3*a)+1.8*sin(9*a)+1.2*sin(21*a)
+      const crown=58+12*sin(a*.5)+bluff*1.7
+      const section=[[-10,-6],[-6,3,stone],[-3,6,0x9d4226]]
+      for(const y of [8,31])section.push(
+        [-8,y-1,stone],[-8,y,pearl],[-7,y+.65,aqua,lit],[-6,y+.8,gold],
+        [9,y+.8,stone],[9,y+1.5,0xffac4a,lit],[9,y+apex-2,0x361a20,lit],
+        [7,y+apex-1,0xff7c23,lit],[-3,y+apex,0x87351a,lit],
+        [-5,y+apex+.5,0xffcd78,lit],[-5,y+apex+1.25,pearl],
+        [-3+.32*bluff,y+19,0x73321e],[0,y+20,0xad4e28])
+      section.push([bluff,crown-4,0x91391e],[5+bluff,crown,0xb34f2a],[13,crown-2,0x8c351c],[18,crown-11,stone],[18,-5,0x732b19])
+      return section
+    }
+    for(let i=0;i<n;i++) {
+      const a=lip(i),b=lip(i+1)
+      for(let j=1;j<a.length;j++) {
+        const [, ,c,m=solid]=a[j]
+        m.face(c,shelf(i,...a[j-1]),shelf(i+1,...b[j-1]),shelf(i+1,...b[j]),shelf(i,...a[j]))
+      }
+      for(const y of [8,31]){
+        if(i%seg===0)beam(shelf(i,-4,y),shelf(i,-3,y+9),1.8,3.4,pearl)
+        if(i%(seg/4)===seg/8){
+          beam(shelf(i,4,y),shelf(i,4,y+4.3),1.3,1.15,0xffb341,lit,6)
+          beam(shelf(i,-5,y),shelf(i,-5,y+2.6),.17,.42,0xffdb7a,lit,5)
+          if(!medium)plant(shelf(i,0,y+.8),4.6,1,i)
+        }
+      }
+    }
+    for(const i of [0,n]){
+      const face=lip(i)
+      for(let j=1;j<face.length;j++)solid.face(stone,shelf(i,14,26),shelf(i,...face[j-1]),shelf(i,...face[j]))
+      beam(shelf(i,-1,0),shelf(i,1,53),7,4,stone)
+    }
+    for(const [k,y,r] of [[.5,29,13],[1.6,5,14],[2.46,28,16],[3.57,5,13],[4.5,28,14],[5.55,5,12],[6.45,29,16]]){
+      const p=shelf(k*seg,-6,y)
+      house(p.x,p.z,r,p.y,1,.88,true)
+      beam(plus(p,0,-y,0),p,r*.45,r*.78,stone)
+      wash(p,r-2,10)
+    }
+    for(const i of [2,4,6]){
+      const p=shelf(i*seg,6,47)
+      lightTower(p.x,p.z,p.y,34+i*4,2.3)
+    }
+    for(const [k,x,z,h] of [[2.5,17,1,32],[5.5,17,1,10],[.5,28,-117,32]]){
+      const p=shelf(k*seg,-6,h)
+      link(p,v(x,h,z),2.5)
+    }
+    terraces(v(17,0,1),14,30,7)
+    house(17,1,19,30,1,.82,true)
+    wash(v(17,0,1),15,28)
+    for(let i=0;i<2;i++)promenade(v(15,0,0),20+i*10,.7,5.23,.3+i*.4,3)
+
   }
 
   if(design===2) {
     // Each cradle branches from the underside of the banked ribbon.
     // The gardens taper over two turns and hang entirely from those ribs.
-    const sites=[.18,.84,2.31,2.98,3.67,4.32,4.96,5.47,6.2,6.8,7.28,8.52,9.03,9.54,10.05,10.57,11.06,11.55,12.04,12.52,13.02,13.52,14.09,14.6]
+    const sites=[.18,.72,2.31,2.98,3.67,4.32,4.96,6.2,6.8,7.28,8.52,9.11,9.77,10.39,11.06,11.7,12.39,13.05,13.72,14.46]
     const total=sites.length
     for(let i=0;i<total;i++) {
       const a=sites[i], r=28-20.5*i/(total-1)
@@ -625,9 +698,9 @@ export function createStudy({terrain,game},design,medium) {
     }
     garden(v(0,24,0),21)
     wash(center,55,25)
-    lightTower(0,0,22,163,5.1)
+    lightTower(0,0,22,153,5.1)
     for(let j=0;j<6;j++) {
-      const point=t=>polar(t*2.6+j*turn/6,4+28*(1-t)**3,23+t*118)
+      const point=t=>polar(t*2.6+j*turn/6,4+28*(1-t)**3,10+t*131)
       for(let i=0;i<16;i++)beam(point(i/16),point((i+1)/16),1.55-i*.073,1.48-i*.073,pearl,solid,5)
     }
   }
@@ -690,13 +763,14 @@ export function pose(m,study,shot,seconds=0) {
   const {game,player,terrain}=m
   const toWorld=p=>study.root.localToWorld(p)
   const chase=shot==='climb'
-  const a=chase?0.63+seconds*29/radius:-1.42
+  const a=chase?0.57+seconds*29/radius:-1.25
   const {station,across}=route(a)
   const ahead=route(a+.01).station.sub(station).normalize()
   const up=v().crossVectors(across,ahead).normalize()
   const right=v().crossVectors(ahead,up).normalize()
   const rotation=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(right,up,ahead.clone().negate()))
-  const car=toWorld(station.clone().addScaledVector(up,.69))
+  const contact=player.getWaterWheels()[0]
+  const car=toWorld(station.clone().addScaledVector(up,player.drawnTyreRadius-contact.y-.035))
   const ground=localGround({...terrain.data.riftTraffic.town,...study.root.position},terrain.sampler)
   const hill=v(186,238,88)
   const [eye,target,fov,hour] = shot==='hill' ? [hill,v(0,-18,0),66,19.595] :
@@ -704,7 +778,7 @@ export function pose(m,study,shot,seconds=0) {
     shot==='ridge' ? [v(196,243,133),v(0,-4,0),63,19.601] :
     chase ? [station.clone().addScaledVector(ahead,-9.4).addScaledVector(yAxis,4.1),
       station.clone().addScaledVector(ahead,9.2).addScaledVector(yAxis,2.0).addScaledVector(right,-1.9),66,15+40/60] :
-    [v(69,23,157),v(62,43,0),66,15+40/60]
+    [v(78,21,145),v(69,35,0),66,15+40/60]
   return {eye:toWorld(eye),target:toWorld(target),hour,fov,car,
     apply() {
       player.object.position.copy(car)
