@@ -9,7 +9,7 @@ function fracturePlan(l: TerrainLayout, s: TerrainSettings) {
   const size = l.half * 2
   const broken = smoothstep(.2, .68, s.cragDensity)
   const high = smoothstep(124, 182, s.mesaHeight)
-  const rows = Math.max(3, Math.round(size / (65 - 17 * broken - 12 * high)))
+  const rows = Math.max(3, Math.round(size / (59 - 12 * broken - 9 * high)))
   const cols = Math.max(3, Math.round(size / (166 - 104 * broken - 40 * high)))
   const pitch = size / rows, span = size / cols
   const alongX = Math.abs(l.windX) > Math.abs(l.windZ)
@@ -30,7 +30,7 @@ function fracturePlan(l: TerrainLayout, s: TerrainSettings) {
     // close at ground level, leaving a run out of the crack.
     const gap = (h & 15) === 0 ? 18 : 4 + ((h >>> 4) & 7) * (.95 - .43 * broken)
     const rise = 8.1 + ((h >>> 7) & 7) * .22
-    const endA = ((h >>> 16) & 15) * .011, endB = ((h >>> 20) & 15) * .011
+    const endA = ((h >>> 16) & 15) * .004, endB = ((h >>> 20) & 15) * .004
     legs.push({ start, change, normal, slope, gap, rise, bias: ((h >>> 11) & 7) * .18 - .63, endA, endB })
   }
   return { rows, cols, pitch, span, drift, shifts, legs, alongX, high, broken }
@@ -60,7 +60,7 @@ export function pressure(l: TerrainLayout, s: TerrainSettings, x: number, z: num
   mask.glass = 0
   for (let i = first; i <= first + 1; i++) {
     const leg = p.legs[j * p.rows + (i + p.rows * 2) % p.rows]
-    const taper = smoothstep(0, .16, Math.min(t - leg.endA, 1 - leg.endB - t))
+    const taper = smoothstep(0, .135, Math.min(t - leg.endA, 1 - leg.endB - t))
     const d = (u - i * p.pitch - leg.start - leg.change * t) * leg.normal
     const gap = leg.gap * taper
     const back = Math.abs(d) - gap

@@ -92,7 +92,7 @@ export function placeShelves(data: TerrainData, sample: HeightSampler, clusters:
   }
   const p = fractures(layout, data.settings)
   // Walk each fracture once, starting at a different leg on each seed.
-  const limit = size * size / 69000
+  const limit = size * size / 110000
   for (let k = 0; k < p.legs.length && result.length < limit; k++) {
     const index = (k + (data.seed >>> 0)) % p.legs.length
     const i = index % p.rows, j = Math.floor(index / p.rows), leg = p.legs[index]

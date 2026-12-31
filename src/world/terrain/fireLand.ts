@@ -117,4 +117,3 @@ export function fireLand(l: TerrainLayout, s: TerrainSettings, x: number, z: num
   const edge = smoothstep(1.01, .968 - .07 * smoothstep(.42, .2, Math.abs(roll)), coast)
   return Math.min(0, bottom) * (1 - edge) + (h + .44 * chip) * edge
 }
-

@@ -113,4 +113,3 @@ export const bladePass: TerrainPass = {
     data.fireShelves = placeShelves(data, sample, clusters)
   },
 }
-
