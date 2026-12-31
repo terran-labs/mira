@@ -20,11 +20,16 @@ export function fireReflection(normal: Signal, rough: Signal, rim: Signal): Sign
   const ray = positionViewDirection.negate().reflect(n)
   // Reflect the bright horizon across the actual plane. A small change
   // in cut moves that band across a neighbouring face.
-  const altitude = ray.dot(up).abs()
-  const band = smoothstep(.04, .38, altitude).oneMinus()
-  const polish = float(1).sub(rough).clamp()
+  // Cleavage along a fixed world axis gives each plane a small, stable
+  // difference in polish and tilt. Moving the camera only moves the reflection.
+  const axis = cameraViewMatrix.mul(vec4(.8, 0, -.6, 0)).xyz
+  const cut = n.dot(axis).mul(3.7).add(.33).fract().sub(.5).abs().mul(2)
+  const altitude = ray.dot(up).add(cut.sub(.5).mul(.13)).abs()
+  const band = smoothstep(.035, .4, altitude).oneMinus()
+  const polish = float(1).sub(rough).clamp().mul(cut.mul(.6).add(.7))
   const tint = mix(vec3(...GLASS.zenith), vec3(...GLASS.horizon), band)
-  const sheen = band.mul(band).mul(polish.mul(2.1).add(.5)).add(.37).add(rim.mul(.4))
+  const streak = smoothstep(.72, 1, cut).mul(polish).mul(2.1)
+  const sheen = band.mul(band).mul(polish.mul(1.9).add(.42)).add(.33).add(streak).add(rim.mul(.45))
   return tint.mul(sky.mul(sheen))
 }
 
