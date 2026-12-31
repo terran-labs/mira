@@ -1069,21 +1069,9 @@ export class ProceduralTerrain implements Terrain {
     const prefetchFireFlora = (): Promise<typeof import('./fireFlora/FireFlora') | undefined> | undefined => {
       if (this.data.settings.look !== 0 || !isFloraActive()) return undefined
       if (this.fireFloraMod) return Promise.resolve(this.fireFloraMod)
-      if (!this.fireFloraImport) {
-        if (performance.now() < this.fireFloraRetryAt) return undefined
-        const job = import('./fireFlora/FireFlora').then(mod => {
-          this.fireFloraMod = mod
-          this.fireFloraRetryAt = 0
-          return mod
-        }).catch(err => {
-          if (this.fireFloraImport === job) this.fireFloraImport = undefined
-          this.fireFloraRetryAt = performance.now() + 5000
-          console.warn('Fire flora module failed to load; will retry later', err)
-          return undefined
-        })
-        this.fireFloraImport = job
-      }
-      return this.fireFloraImport
+      // Only consume the module under cover. Even when it is ready at the
+      // tap, let the first ground draw submit before constructing the atlas.
+      return this.loadFireFlora()?.then(mod => this.fireFloraMod = mod)
     }
     let fireExposed = false
     const buildFireFlora = () => {
@@ -2367,8 +2355,22 @@ export class ProceduralTerrain implements Terrain {
     fetchGroundFor(settings)
     // Only fetch the module during the flight. The actual atlas needs the
     // selected world and renderer under cover. The covered load handles retry.
-    if (settings.look === 0) void import('./fireFlora/FireFlora').catch(err => console.warn('Fire flora prefetch failed', err))
+    if (settings.look === 0) void this.loadFireFlora()
   }
+
+  private loadFireFlora() {
+    if (this.fireFloraImport) return this.fireFloraImport
+    if (performance.now() < this.fireFloraRetryAt) return undefined
+    const job = import('./fireFlora/FireFlora').catch(err => {
+      if (this.fireFloraImport === job) this.fireFloraImport = undefined
+      this.fireFloraRetryAt = performance.now() + 5000
+      console.warn('Fire flora module failed to load; will retry later', err)
+      return undefined
+    })
+    this.fireFloraImport = job
+    return job
+  }
+
   async entryGround(): Promise<void> {
     await terrainPbrPackForEntry()
     // Alpine's plants keep off its rock, which lies elsewhere without the photographs. Here, not at the next
