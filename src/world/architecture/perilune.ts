@@ -1,0 +1,232 @@
+import { worldIdForLook } from '../../../shared/recipes'
+import { wrapDelta } from '../../../shared/wrap'
+import type { HeightSampler } from '../terrain/sampler'
+import { ARCH_PALETTES, type ArchMaterialRole, type SpaceBasePlan } from './grammar'
+import { flatFraction, landingEnd, lunarCircuit, offset, roadMesh, type Ground, type Point, type Ribbon, type Section } from './lunarCircuit'
+import type { BaseDetail, SpaceBaseLod } from './meshBuilder'
+import type { SpaceBasePlacement } from './spaceBaseLayout'
+
+const reach = Math.ceil(Math.hypot(128, landingEnd))
+type Builder = Parameters<BaseDetail>[0]
+
+/** Look for a shelf with an open approach. The park leaves the arrival pad,
+ * existing architecture and the crater alone. Everything is in metres. */
+export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undefined {
+  const { settings, size, seed, spaceBases, monument, layout, architectures, arches } = sampler.data
+  if (worldIdForLook(settings.look) !== 'moon' || !settings.spaceBases || size <= 2*reach) return
+  const stayClear = [
+    ...(spaceBases ?? []).map(p => ({ x: p.x, z: p.z, r: p.footprintRadius })),
+    ...(architectures ?? []).map(p => ({ x: p.x, z: p.z, r: p.radius })),
+    ...(arches ?? []).map(p => ({ x: p.x, z: p.z, r: p.halfSpan })),
+    ...layout.spawns.map(p => ({ x: p.x, z: p.z, r: 80 })),
+    ...monument ? [{ x: monument.x, z: monument.z, r: monument.radius }] : [],
+  ]
+  const arrival = spaceBases?.[0]?.featured ?? layout.spawns[0]
+  let best = Infinity, where: { x: number; y: number; z: number } | undefined
+  // The straight runs due north. Prefer level ground near the existing base.
+  for (let ix = -5; ix <= 5; ix++) for (let iz = -5; iz <= 5; iz++) {
+    const x = ix * size/12, z = iz * size/12
+    if (stayClear.some(p => {
+      const u = wrapDelta(x, p.x, size), v = wrapDelta(z, p.z, size)
+      return u > -148-p.r && u < 346+p.r && v > landingEnd-16-p.r && v < 410+p.r
+    })) continue
+    let low = Infinity, high = -Infinity
+    for (let a = -128; a <= 320; a += 32) for (let b = landingEnd; b <= 364; b += 32) {
+      const h = sampler.heightAt(x+a, z+b)
+      high = Math.max(high, h)
+      low = Math.min(low, h)
+    }
+    const toe = sampler.heightAt(x - 76, z + 388)
+    const distance = arrival ? Math.hypot(wrapDelta(x-76, arrival.x, size), wrapDelta(z+388, arrival.z, size)) : 0
+    const score = high-low + 2*Math.abs(high-toe) + 0.045*distance
+    if (score < best) {
+      best = score
+      where = { x, y: high + 18, z }
+    }
+  }
+  if (!where) return
+  // Refine the height against the actual terrain lattice, including bank edges.
+  const cell = sampler.data.cell
+  for (let a = -128; a <= 330; a += cell) for (let b = landingEnd-cell; b <= 368; b += cell) {
+    const belowTurn = a > 0 && b < -190 && b > -365
+    where.y = Math.max(where.y, sampler.heightAt(where.x+a, where.z+b) + (belowTurn ? 22 : 15))
+  }
+  const plan: SpaceBasePlan = {
+    archetype: 'geodesic-overpass', title: 'Perilune', subtitle: 'Lunar aerodrome', seed, perilune: true,
+    palette: { ...ARCH_PALETTES.moon, deck: '#344359', trim: '#182335', accent: '#ff9137', glow: '#73ecff' },
+    footprintRadius: reach, scaleVehiclePose: { x: 0, y: 1, z: 190, yaw: 0 }, primitives: [],
+  }
+  return { ...where, yaw: 0, archetype: plan.archetype, plan, look: settings.look, seed, footprintRadius: reach, plinthRadius: 0 }
+}
+
+function pier(m: Builder, r: Section, ground: Ground, lod: SpaceBaseLod, shift = 0) {
+  // A level cap pokes through a high bank. Recess its full radius below
+  // the lower edge, then join the tilted soffit with two angled braces.
+  const [x, top, z] = offset(r, shift, -1.35)
+  const y = top - 3.6 * Math.hypot(r.up[0], r.up[2]) / r.up[1]
+  const bottom = Math.min(ground(x-3, z), ground(x+3, z), ground(x, z-3), ground(x, z+3)) - 2
+  if (y <= bottom) return
+  const sides = [12, 8, 6, 5][lod]
+  m.addCylinder('trim', x, bottom, z, 2.8, 1.5, y-bottom, sides, true)
+  if (lod < 3) {
+    m.addCylinder('shell', x, y-3.1, z, 1.55, 3.4, 3.2, sides, false)
+    m.addCylinder('accent', x, y-3.6, z, 1.65, 1.65, 0.4, sides, false)
+  }
+  if (lod < 2 || y < top-0.5) for (const side of [-1, 1]) {
+    m.addBeam('shell', [x, y-6, z], offset(r, shift+side*7, -1.1), 0.62)
+  }
+}
+
+/** Two open trusses cradle the unsupported span. Their depth grows to the
+ * crown. Keep the outer chords at every distance so the silhouette holds. */
+function loopArch(m: Builder, rows: Section[], lod: SpaceBaseLod) {
+  const first = 64, last = rows.length-1-first
+  for (const side of [-1, 1]) {
+    const foot = (i: number) => offset(rows[i], side*(rows[i].half-1.4), -1.1)
+    const chord = (i: number) => {
+      const wave = Math.sin(Math.PI*(i-first)/(last-first))
+      return offset(rows[i], side*(rows[i].half-1.4+2*wave), -1.15-5.5*wave)
+    }
+    const step = lod === 3 ? 16 : 8
+    for (let i = first; i < last; i += step) {
+      const a = chord(i), b = chord(i+step)
+      m.addBeam(i%64 < 16 ? 'accent' : 'shell', a, b, .67, true)
+      if (lod < 2) {
+        const light = (j: number) => offset(rows[j], side*(rows[j].half+.34), -.46)
+        if (i%32 < 16) m.addBeam('glow', light(i), light(i+step), .15)
+      }
+    }
+    const bay = lod < 3 ? 16 : 32
+    for (let i = first; i < last; i += bay) {
+      const apex = chord(i+bay/2)
+      m.addBeam('shell', foot(i), apex, .32, true)
+      m.addBeam('shell', apex, foot(i+bay), .32, true)
+    }
+  }
+}
+
+/** The high lane shares its inner edge with the main banking. Keep the
+ * amber outside line visible even when the truss details drop away. */
+function drawOuterLane(m: Builder, rows: Section[], lod: SpaceBaseLod) {
+  const stride = [1, 1, 2, 4][lod]
+  for (let i = 1; i < rows.length; i++) {
+    const a = rows[i-1].rim, b = rows[i].rim
+    if (!a || !b) continue
+    for (let j = stride; j < a.length; j += stride) {
+      const p = a[j], q = a[j-stride], r = b[j-stride], s = b[j]
+      const paint = j === a.length-1 ? 'accent' : 'deck'
+      m.addTri(paint, p.centre, q.centre, r.centre, false, [p.up, q.up, r.up])
+      m.addTri(paint, p.centre, r.centre, s.centre, false, [p.up, r.up, s.up])
+      m.addQuad('trim', offset(q, 0, -1.05), offset(p, 0, -1.05),
+        offset(s, 0, -1.05), offset(r, 0, -1.05))
+    }
+    if (lod < 2 && i%8 === 4) {
+      m.addBeam('shell', offset(a[0], 4, -1.3), offset(a[7], 0, -1.12), .48)
+    }
+  }
+}
+
+/** Sweep an edged box girder. Paint bands replace the deck where they run,
+ * so markings follow the bank and the raised shoulders. */
+function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground) {
+  const { rows, id } = road
+  const jump = id.startsWith('jump'), landing = id.startsWith('land'), loop = id === 'loop'
+  if (loop) loopArch(m, rows, lod)
+  const half = rows[0].half
+  const edge = half - 1.1
+  const stride = [1, 2, 4, 8][lod]
+  const rowsToDraw = rows.filter((_, i) => i % stride === 0 || i === rows.length-1)
+  if (rows[0].rim) drawOuterLane(m, rowsToDraw, lod)
+  function strip(role: ArchMaterialRole, left: number, h1: number, right: number, h2: number, smooth = false, outer = false) {
+    const point = (r: Section, side: number, height: number) => {
+      const rim = outer && r.rim?.at(-1)
+      if (rim) return offset(rim, side+half, height)
+      const at = loop && Math.abs(side) === half*flatFraction ? side*r.half/half : side + Math.sign(side)*(r.half-half)
+      return offset(r, at, height)
+    }
+    let a = point(rowsToDraw[0], left, h1), b = point(rowsToDraw[0], right, h2)
+    for (let i = 1; i < rowsToDraw.length; i++) {
+      const r = rowsToDraw[i], prev = rowsToDraw[i-1]
+      const c = point(r, right, h2), d = point(r, left, h1)
+      m.addTri(role, a, b, c, false, smooth ? [prev.up, prev.up, r.up] : undefined)
+      m.addTri(role, a, c, d, false, smooth ? [prev.up, r.up, r.up] : undefined)
+      a = d
+      b = c
+    }
+  }
+  const flat = loop ? half*flatFraction : edge
+  strip('deck', -flat, 0, flat, 0, true)
+  for (const side of [-1, 1]) {
+    const l = side*edge, h = side*half
+    const ribbon = (role: ArchMaterialRole, a: number, b: number, c: number, d: number, top = false) => {
+      if (side > 0) strip(role, a, b, c, d, top)
+      else strip(role, c, d, a, b, top, !top && (a < h || c < h))
+    }
+    if (loop) ribbon('deck', side*flat, 0, l, 0)
+    ribbon(jump || loop ? 'accent' : 'shell', l, 0, h, 0, !loop)
+    ribbon('shell', h, 0, h+side*0.28, -0.26)
+    if (lod < 2) {
+      ribbon('glow', h+side*0.28, -0.26, h+side*0.28, -0.46)
+      ribbon('trim', h+side*0.28, -0.46, h, -1.05)
+    } else ribbon('trim', h+side*0.28, -0.26, h, -1.05)
+    ribbon('shell', h, -1.05, l, -1.35)
+  }
+  if (loop) {
+    strip('trim', edge, -1.35, flat, -1.35)
+    strip('trim', -flat, -1.35, -edge, -1.35)
+  }
+  strip('trim', flat, -1.35, -flat, -1.35)
+  if (jump || landing || id === 'access' || id === 'apron') for (const r of [rows[0], rows[rows.length-1]]) {
+    m.addQuad('trim', offset(r, -half), offset(r, half), offset(r, edge, -1.35), offset(r, -edge, -1.35))
+  }
+  // Chevron flights count the launch grade. A long amber centre mark
+  // distinguishes the orbital run from the three white landing strips.
+  if (lod < 3 && id !== 'apron') {
+    const step = loop ? 24 : 8
+    for (let i = 2; i+2 < rows.length; i += step) {
+      const a = rows[i], b = rows[i+(loop ? 4 : jump && i>=16 ? 2 : 1)]
+      if (jump) {
+        const count = a.centre[0] < -90 ? 3 : a.centre[0] < -60 ? 2 : 1
+        for (let k = 0; k < count; k++) for (const side of [-1,1]) {
+          const x = 5 * (k - (count-1)/2)
+          m.addQuad('accent', offset(a, x+side*2, .038), offset(a, x+side*1.45, .038),
+            offset(b, x, .038), offset(b, x+side*.55, .038))
+        }
+      } else {
+        const mark = loop || id === 'approach' ? 'accent' : 'shell'
+        m.addQuad(mark, offset(a,-.30,.032), offset(a,.30,.032), offset(b,.30,.032), offset(b,-.30,.032))
+        if (landing && i%16 === 2) for (const side of [-1, 1]) {
+          // Paired touchdown marks, spaced roughly 64 m apart.
+          for (const x of [5, 6.4]) {
+            const mid = x*side
+            m.addQuad('shell', offset(a,mid-.35,.032), offset(a,mid+.35,.032),
+              offset(b,mid+.35,.032), offset(b,mid-.35,.032))
+          }
+        }
+        if (lod < 2) for (const side of [-1,1]) {
+          const x = side*(a.half-2.1), end = side*(b.half-2.1)
+          m.addQuad('glow', offset(a,x-.13,.032), offset(a,x+.13,.032), offset(b,end+.13,.032), offset(b,end-.13,.032))
+        }
+      }
+    }
+  }
+  if (road.pier) {
+    for (let i = road.pier/2; i < rows.length; i += road.pier) {
+      if (id === 'apron') for (const x of [-40, 0, 40]) pier(m, rows[i], ground, lod, x)
+      else pier(m, rows[i], ground, lod)
+    }
+  } else {
+    for (const i of [28, 72, rows.length-73, rows.length-29]) pier(m, rows[i], ground, lod)
+  }
+}
+
+export function periluneDetail(ground: Ground): BaseDetail {
+  const roads = lunarCircuit(ground)
+  return (mesh, _plan, lod) => {
+    if (mesh.buildCollider) {
+      mesh.addRoad(roadMesh(roads.filter(r => r.id !== 'loop')))
+      mesh.addRoad(roadMesh(roads.filter(r => r.id === 'loop')), true)
+    }
+    for (const road of roads) drawRibbon(mesh, road, lod, ground)
+  }
+}

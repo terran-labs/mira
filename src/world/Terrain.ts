@@ -92,6 +92,8 @@ export interface MeetAnswer {
 }
 /** A start beside it: the line the chase camera is given, a lens of its own, and whether that lens goes with the animal. */
 export interface MeetStart extends MeetAnswer, SpawnPoint {
+  /** Surface at this start only, when a raised deck spans the ground. */
+  deckY?: number
   look: number
   pose?: MeetPose
   follow?: string

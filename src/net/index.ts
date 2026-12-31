@@ -284,7 +284,7 @@ export interface NetContext {
    * from since it was first asked, and nobody has seen the world yet; undefined then keeps the first answer, and null takes
    * it back for the pad. 'lifting': the same, as the cover lifts.
    */
-  arrivalStart?(others: readonly { x: number; y: number; z: number }[], again?: boolean | 'lifting'): { position: THREE.Vector3; heading: number; beside?: readonly { x: number; z: number }[] } | null | undefined
+  arrivalStart?(others: readonly { x: number; y: number; z: number }[], again?: boolean | 'lifting'): { position: THREE.Vector3; heading: number; deckY?: number; beside?: readonly { x: number; z: number }[] } | null | undefined
   /** Look in pieces for the start `arrivalStart` is about to be asked for. Undefined where there is none to look for. */
   arrivalLook?(others: readonly { x: number; y: number; z: number }[], again?: boolean | 'lifting'): Promise<void> | undefined
   /**
@@ -3418,6 +3418,10 @@ export class NetClient implements System {
   private probePlayerMaterialization(x: number, z: number, underwater = false): MaterializationSurface | null {
     const terrain = this.ctx.terrain
     if (!terrain.wrapSize && (Math.abs(x) > terrain.size / 2 - 3 || Math.abs(z) > terrain.size / 2 - 3)) return null
+    const deck = this.arrivalDeck
+    if (deck && deck.x === x && deck.z === z) {
+      return { surfaceY: deck.y, baseY: deck.y + this.ctx.player.restHeight() }
+    }
     const ground = terrain.heightAt(x, z)
     if (!Number.isFinite(ground)) return null
     const floats = !underwater && (this.kind === 'hovercraft' || this.kind === 'jet')
@@ -3435,9 +3439,16 @@ export class NetClient implements System {
 
   /** The places round a start the visit asked for: the pad's own are across the world from it. */
   private besideStart?: readonly { x: number; z: number }[]
+  private arrivalDeck?: { x: number; y: number; z: number }
   private askedStart(occupants: readonly MaterializationOccupant[], again: boolean | 'lifting' = false) {
     const start = this.ctx.arrivalStart?.(occupants.filter(o => o.human), again)
-    if (start !== undefined || !again) this.besideStart = start ? start.beside ?? [] : undefined
+    if (start !== undefined || !again) {
+      this.besideStart = start ? start.beside ?? [] : undefined
+      // Only a world generated start can supply a deck. The ground below
+      // stays usable, including for saved positions and neighbouring arrivals.
+      this.arrivalDeck = start?.deckY !== undefined && Number.isFinite(start.deckY)
+        ? { x: start.position.x, y: start.deckY, z: start.position.z } : undefined
+    }
     return start === null ? this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0) : start
   }
 
