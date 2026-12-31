@@ -1255,6 +1255,8 @@ export class Game {
     const systems = pending?.size ? [...pending] : this.systems
     pending?.clear()
     const eyes = this.eyes()
+    // Include any planned arrival lens/destination (e.g., ?meet= links or dive end) so nearby far groups warm under cover (#1738).
+    if (this.arrivalView) eyes.push(this.arrivalView.top, this.arrivalView.end)
     // A reload gives a jet its speed back, and a new level can be prepared at full speed: far is then a second away. The entry waits for all of it.
     if (this.ownSpeed() > FAST_LANDING) return left
     // Offline, the vehicle still stands on the pad. Keep both possible landings
