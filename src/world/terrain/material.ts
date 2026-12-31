@@ -16,7 +16,7 @@ import { deferTextureDispose } from '../../core/textureLifecycle'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, Loop, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, color, cos, dot, float, floor, inverseSqrt, max, min, mix, mod as wrap,
-  normalGeometry, normalView, normalViewGeometry, positionView, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
+  normalGeometry, normalView, normalViewGeometry, positionView, positionViewDirection, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
   uniform, uniformArray, vec2, vec3, vec4, viewportSize, wgslFn, length, round,
 } from 'three/tsl'
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
@@ -2684,11 +2684,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const tall = bedIn.w.mul(0.55).add(0.45)
         let nose: GroundNode
         if (!stateIn && withTier2) {
-          // Fade by distance in bed widths. Differentiating a height weighted by
-          // the triangle's pixel footprint would light up its edges on the Moon.
-          const shoulder = invHermite(x2, 0.15, 1 / 0.85).toVar()
-          const resolved = invHermite(camDist.div(bedWidth), LIP_FADE[0], 1 / (LIP_FADE[1] - LIP_FADE[0]))
-          nose = shoulder.mul(shoulder).mul(tall).mul(resolved)
+          // The lip of a whole bed becomes a sawtooth at grazing angles. Estimate
+          // its projected width from the smooth normal. A screen derivative here
+          // would itself enter the height gradient and light up triangle edges.
+          const facing = dot(clipmap?.viewNormal ?? normalViewGeometry, positionViewDirection)
+          const resolved = smoothstep(LIP_FADE[0], LIP_FADE[1], facing.mul(bedWidth).div(camDist))
+          nose = float(1).sub(x2.mul(x2)).mul(tall).mul(resolved)
         } else {
           // Glass mirrors the crease under a ledge as a string of beads (#898).
           const curve: GroundNode = glassWorld() ? mix(x2.mul(x2), x2, smoothstep(NOSE_ROUND[0], NOSE_ROUND[1], worldFoot.div(bedWidth))) : x2.mul(x2)

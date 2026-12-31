@@ -24,8 +24,8 @@
 
 /** Leave the soil intact until the final tenth of the blend to bare rock. */
 export const BED_BARE = 0.9
-/** Camera distance in bed widths over which a whole bed loses its narrow lip. */
-export const LIP_FADE = [10, 30] as const
+/** Projected bed width as a fraction of distance, from invisible lip to full relief. */
+export const LIP_FADE = [0.025, 0.06] as const
 
 const clamp01 = (x: number): number => (Number.isFinite(x) ? Math.max(0, Math.min(1, x)) : 0)
 const hermite = (x: number, lo: number, invSpan: number): number => {
@@ -114,11 +114,11 @@ export function partingBand(edge: number, bedPixel: number): number {
   return 1 - u * u * (3 - 2 * u)
 }
 /** A bed's proud nose, 0 at its partings and 1 through its middle (`through` 0 to 1 across the bed), taller on a hard bed. */
-export function bedNose(through: number, hardness: number, distanceBeds = 0): number {
+export function bedNose(through: number, hardness: number, projectedWidth = 1): number {
   const x = clamp01(through) * 2 - 1
-  const shoulder = 1 - hermite(x * x, 0.15, 1 / 0.85)
-  const resolved = 1 - hermite(distanceBeds, LIP_FADE[0], 1 / (LIP_FADE[1] - LIP_FADE[0]))
-  return shoulder * shoulder * (clamp01(hardness) * 0.55 + 0.45) * resolved
+  const x2 = x * x
+  const resolved = hermite(projectedWidth, LIP_FADE[0], 1 / (LIP_FADE[1] - LIP_FADE[0]))
+  return (1 - x2 * x2) * (clamp01(hardness) * 0.55 + 0.45) * resolved
 }
 
 /**

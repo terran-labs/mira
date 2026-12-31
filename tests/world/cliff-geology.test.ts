@@ -110,7 +110,7 @@ describe('partings and noses', () => {
     expect(bedNose(0, 1)).toBe(0); expect(bedNose(1, 1)).toBe(0)
     expect(bedNose(0.5, 1)).toBe(1)
     expect(bedNose(0.5, 0)).toBeLessThan(bedNose(0.5, 1))
-    // The bed keeps its broad crown, with no jump in slope at either edge.
+    // Resolved beds retain the broad crown and steep lip.
     expect(bedNose(0.25, 1)).toBeGreaterThan(0.9)
     for (const t of steps(20)) { expect(bedNose(t, 0.5)).toBeGreaterThanOrEqual(0); expect(bedNose(t, 0.5)).toBeLessThanOrEqual(1) }
   })
@@ -168,13 +168,15 @@ describe('exposed beds', () => {
   })
 
   it('lets distant ledges flatten before they turn into dots', () => {
-    for (const t of steps(16)) expect(bedNose(t, 1, LIP_FADE[1])).toBe(0)
+    for (const t of steps(16)) for (const hard of steps(4)) {
+      expect(bedNose(t, hard, LIP_FADE[0])).toBe(0)
+      expect(bedNose(t, hard, LIP_FADE[1])).toBeCloseTo(bedNose(t, hard))
+    }
   })
 
-  it('meets the next whole bed with a flat tangent even across different hardnesses', () => {
-    const step = 1e-6
-    for (const hard of steps(4)) for (const t of [step, 1 - step]) {
-      expect(bedNose(t, hard) / step).toBeLessThan(0.001)
+  it('keeps relief continuous across changes in hardness', () => {
+    for (const hard of steps(4)) for (const width of steps(8)) {
+      expect(bedNose(1, hard, width)).toBe(bedNose(0, 1 - hard, width))
     }
   })
 })
