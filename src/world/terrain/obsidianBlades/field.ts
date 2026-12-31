@@ -62,7 +62,7 @@ export class ObsidianField implements System {
   obstacles(): readonly TerrainStaticObstacle[] { return this.obstaclesList }
 
   /** Time spent preparing this field, excluding the frames between slices. */
-  readonly buildStats = { ms: 0, maxStep: 0, steps: 0 }
+  readonly buildStats = { ms: 0, maxStep: 0, steps: 0 };
 
   *rebuildSteps(clusters: readonly BladeCluster[], shelves: readonly Shelf[], heightAt: Ground, size: number) {
     const time = this.buildStats
