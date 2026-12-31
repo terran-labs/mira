@@ -86,7 +86,18 @@ export function deck(town:TownSite,roads:Streets, distant=false) {
     const across=left(along)
     const at=(u:number,v:number)=>shift(shift(o,along,v),across,u)
     const a=at(width,from),b=at(width,to),c=at(-width,to),d=at(-width,from)
-    quad(a,b,c,d,paving,driving)
+    if(distant)quad(a,b,c,d,paving)
+    else{
+      // Continue the blue pool across the apron, including the two
+      // junctions. No second layer coplanar with the tyre surface.
+      const bands=[-width,-width+3,0,width-3,width]
+      const tones=[wash[8.52],wash[6],wash[3],wash[6],wash[8.52]]
+      for(let i=1;i<bands.length;i++){
+        const l=bands[i-1],r=bands[i]
+        quad(at(l,from),at(l,to),at(r,to),at(r,from),tones[i-1],driving)
+        colors.splice(colors.length-8,8,...tones[i],...tones[i])
+      }
+    }
     const bottom=(p:P)=>({...p,y:p.y-1.1})
     quad(bottom(d),bottom(c),bottom(b),bottom(a),stone)
     rail(d,at(-halfWidth,from)); rail(at(halfWidth,from),a)
@@ -117,6 +128,19 @@ export function painted(positions:number[],colors:number[],faces:number[]) {
   const vertices=new Float32Array(positions)
   geometry.setAttribute('position',new BufferAttribute(vertices,3))
   geometry.setAttribute('aPaint',new BufferAttribute(new Uint8Array(colors),4,true))
+  // The shared port shader chases a seasonal pulse over upward inlays.
+  // Wind our double-sided light strips face down so they stay steady
+  // even on level ground. The physics indices keep their original order.
+  for(let i=0;i<faces.length;i+=3){
+    const a=faces[i]*3,b=faces[i+1]*3,c=faces[i+2]*3
+    if(colors[faces[i]*4+3]!==lamp)continue
+    if((vertices[b+2]-vertices[a+2])*(vertices[c]-vertices[a])>
+       (vertices[b]-vertices[a])*(vertices[c+2]-vertices[a+2])){
+      const next=faces[i+1]
+      faces[i+1]=faces[i+2]
+      faces[i+2]=next
+    }
+  }
   geometry.setIndex(faces)
   geometry.computeVertexNormals()
   const normals=geometry.getAttribute('normal').array as Float32Array

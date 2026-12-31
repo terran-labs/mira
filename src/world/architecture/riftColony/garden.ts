@@ -1,15 +1,16 @@
 import { BufferGeometry, Float32BufferAttribute, IcosahedronGeometry, Vector3 } from 'three/webgpu'
 import { SPACE_BASE_PARTS, SPACE_BASE_FINISH } from '../meshBuilder'
+import { homeSites, neighbourhood } from './district'
 import { painted } from './deck'
 import type { Planting } from './alder'
 import type { TownSite, Station } from './roads'
 
 type Paint = readonly number[]
 const finish=(f:number)=>SPACE_BASE_PARTS.findIndex(p=>p.finish===f)
-const stone=finish(SPACE_BASE_FINISH.shell),trim=finish(SPACE_BASE_FINISH.trim)
+const trim=finish(SPACE_BASE_FINISH.trim)
 const glow=SPACE_BASE_PARTS.findIndex(p=>p.surface[2]>1.3)
 const leaf=SPACE_BASE_PARTS.findIndex(p=>p.surface[2]===.14)
-const rust=[183,93,62,stone], earth=[134,73,49,leaf], ceramic=[255,225,186,trim]
+const earth=[134,73,49,leaf], ceramic=[255,225,186,trim]
 const amber=[255,168,70,glow],cream=[255,231,172,glow]
 const moss=[85,145,60,leaf],sage=[115,166,56,leaf],pine=[48,103,66,leaf]
 const ivory=[184,196,191,glow],bronze=[183,100,57,trim]
@@ -50,37 +51,46 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
   }
   // Clip each geodesic face against the equator before insetting the
   // pane. The ribs follow the actual pane edges even at the cut.
-  const sphere=new IcosahedronGeometry(1,far?3:7)
-  try{
-    const pos=sphere.getAttribute('position')
-    for(let i=0;i<pos.count;i+=3){
-      if(i%600===0)yield
-      const tri=[0,1,2].map(k=>new Vector3().fromBufferAttribute(pos,i+k))
-      const edge:Vector3[]=[]
-      for(let j=0;j<3;j++){
-        const a=tri[j],b=tri[(j+1)%3]
-        if(a.y>=0)edge.push(a)
-        if(a.y*b.y<0)edge.push(a.clone().lerp(b,a.y/(a.y-b.y)))
+  const light:number[]=[]
+  function* dome(origin:Vector3,width:number,height:number,detail:number){
+    const sphere=new IcosahedronGeometry(1,detail)
+    try{
+      const pos=sphere.getAttribute('position')
+      for(let i=0;i<pos.count;i+=3){
+        if(i%600===0)yield
+        const tri=[0,1,2].map(k=>new Vector3().fromBufferAttribute(pos,i+k))
+        const edge:Vector3[]=[]
+        for(let j=0;j<3;j++){
+          const a=tri[j],b=tri[(j+1)%3]
+          if(a.y>=0)edge.push(a)
+          if(a.y*b.y<0)edge.push(a.clone().lerp(b,a.y/(a.y-b.y)))
+        }
+        if(edge.length<3)continue
+        const centre=V(0,0,0)
+        for(const q of edge){
+          q.set(q.x*width,q.y*height,q.z*width).add(origin)
+          centre.add(q)
+        }
+        centre.divideScalar(edge.length)
+        barrier(edge[0],edge[1],edge[2],edge[3])
+        if(collisionOnly)continue
+        const inner=edge.map(p=>p.clone().lerp(centre,far?.032:.045))
+        if(!far)for(let j=1;j<inner.length-1;j++){
+          for(const q of [inner[0],inner[j],inner[j+1]]){
+            panes.push(q.x,q.y,q.z)
+            const h=1-(q.y-origin.y)/height
+            const w=.055+.57*h*h*h*h
+            light.push(w,w*.45,w*.103)
+          }
+        }
+        for(let j=0;j<edge.length;j++){
+          const k=(j+1)%edge.length
+          face(ivory,edge[j],edge[k],inner[k],inner[j])
+        }
       }
-      if(edge.length<3)continue
-      const centre=V(0,0,0)
-      for(const q of edge){
-        q.set(q.x*radius,sill+q.y*88,q.z*radius)
-        centre.add(q)
-      }
-      centre.divideScalar(edge.length)
-      barrier(edge[0],edge[1],edge[2],edge[3])
-      if(collisionOnly)continue
-      const inner=edge.map(p=>p.clone().lerp(centre,far?.032:.045))
-      if(!far)for(let j=1;j<inner.length-1;j++){
-        for(const q of [inner[0],inner[j],inner[j+1]])panes.push(q.x,q.y,q.z)
-      }
-      for(let j=0;j<edge.length;j++){
-        const k=(j+1)%edge.length
-        face(ivory,edge[j],edge[k],inner[k],inner[j])
-      }
-    }
-  }finally{sphere.dispose()}
+    }finally{sphere.dispose()}
+  }
+  yield* dome(V(0,sill,0),radius,88,far?3:7)
 
   const axis=town.axis??{x:1,z:0}
   const ring=[V(axis.z,0,-axis.x)]
@@ -275,18 +285,72 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
     if(!far)for(const r of [24,36,47,62,72])course(i,j,r,19.9,r+.55,19.9,amber)
   }
   yield
-  // Round foundations between the roads, swept out under the first terrace.
-  for(const i of [15,46,76,89,102,115]){
-    const p=point(i,55,0)
-    const pad=(j:number,r:number,y:number)=>point(j,r,y).add(p)
-    const profile=[[6,-6],[5,9],[5.4,13],[6,15],[7,17],[10,19.95]]
-    for(let j=0;j<128;j+=8){
-      for(let k=1;k<profile.length;k++){
-        const [r,h]=profile[k-1],[s,t]=profile[k]
-        const a=pad(j,r,h),b=pad(j+8,r,h),c=pad(j+8,s,t),d=pad(j,s,t)
-        face(k===3?cream:k===5?litStone:rust,a,b,c,d)
+  // The plinth meets sand between the three streets and the low runout.
+  // The openings follow the surveyed bend under the western gallery.
+  const port=(i:number)=>i<4||i>=124||i>=28&&i<36||i>=40&&i<62
+  const skirt=[[79,-6],[78,5],[77,5.6],[77,11],[76,11.7],[76,17.7],[75,18.4],[75,20]]
+  for(let i=0;i<128;i+=2){
+    if(port(i))continue
+    const j=i+2
+    for(let k=1;k<skirt.length;k++){
+      const [r,y]=skirt[k-1],[s,h]=skirt[k]
+      course(i,j,r,y,s,h,k%2?litStone:amber,true)
+      for(const l of [i,j]){
+        if(!port(l===i?i-2:j))continue
+        const a=point(l,r,y),b=point(l,s,h),c=point(l,65,h),d=point(l,65,y)
+        face(k%2?liner:cream,a,b,c,d)
         barrier(a,b,c,d)
       }
+    }
+    if(!far&&!collisionOnly){
+      for(const [r,y] of [[77,7],[76,13]]){
+        const end=i%6?j:i+1
+        course(i,end,r+.06,y,r+.06,y+1.35,i%10?cream:liner)
+      }
+      if(i%4===0)rosette(point(i,77.44,5.5),i,1.9)
+    }
+  }
+
+  // Traces of the residents are baked into the same masonry batch.
+  // Arched doors, curved clerestories and seats all use the ring frame.
+  if(!far&&!collisionOnly){
+    for(const [r,y] of [[52,23],[30,28],[30,31.4],[30,35.4]]){
+      yield
+      for(let i=0;i<128;i+=4){
+        const variant=(i*7+Math.floor(y)*11+i*i)%17
+        const color=variant<5?liner:variant<11?cream:amber
+        const a=point(i,r+.13,y+.12),b=point(i+2,r+.13,y+.12)
+        if(variant%3){
+          const end=variant%2?i+2:i+3
+          for(let k=i;k<end;k++)course(k,k+1,r+.13,y+1,r+.13,y+1.76+variant*.025,color)
+        }else{
+          const centre=point(i+1,r+.12,y+1.35)
+          const arch=[0,.65,.9,.65,0]
+          for(let k=0;k<4;k++){
+            const top=(m:number)=>raised(a.clone().lerp(b,m/4),1.23+arch[m])
+            face(color,a.clone().lerp(b,k/4),a.clone().lerp(b,(k+1)/4),top(k+1),top(k))
+            face(ivory,top(k),top(k+1),raised(top(k+1),.12),raised(top(k),.12))
+          }
+          if(variant===0)lantern(raised(centre,-1.29).addScaledVector(ring[i+1],.9))
+        }
+      }
+    }
+    for(let i=4;i<128;i+=12){
+      const bench=(r:number,y:number,s:number,h:number,color:Paint)=>course(i,i+2,r,y,s,h,color)
+      bench(37.6,28.52,38.4,28.52,ceramic)
+      bench(38.4,28,38.4,29.12,litStone)
+      bench(37.6,28,37.6,28.52,bronze)
+      const jar=point(i+3,38,28)
+      post(jar,.5,.7,.85,ceramic,8)
+      rosette(raised(jar,.7),i,1.2)
+    }
+  }
+  // Shallow flight from the lower walk to the middle gallery.
+  for(const i of [18,82]){
+    for(let k=0;k<25;k++){
+      const r=61-k*.4,y=23+k*.2
+      course(i,i+2,r,y,r,y+.2,k%5?litStone:amber,true)
+      course(i,i+2,r,y+.2,r-.4,y+.2,ceramic,true)
     }
   }
 
@@ -306,13 +370,19 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
   }
   // One additive layer for the warmth held in the panes and the pool of
   // light on the actual sand. Depth testing masks it behind the road.
-  const light:number[]=[]
-  for(let i=1;i<panes.length;i+=3){
-    const h=1-(panes[i]-sill)/88
-    const w=.055+.57*h*h*h*h
-    light.push(w,w*.45,w*.103)
+  if(ground){
+    const homes=homeSites(town,ground,point)
+    yield* neighbourhood(homes,{
+      point,face,barrier,dome,palm,rosette,ivory,amber,cream,moss,liner,litStone,cyan:[76,244,255,glow],
+      pane(a,b,c,d){
+        for(const p of [a,b,c,a,c,d]){
+          panes.push(p.x,p.y,p.z)
+          light.push(.12,.085,.045)
+        }
+      },
+    },far,collisionOnly)
   }
-  if(!far&&ground){
+  if(!far&&!collisionOnly&&ground){
     const spill=(i:number,r:number,w:number)=>{
       const p=point(i,r,0)
       panes.push(p.x,ground.heightAt(town.x+p.x,town.z+p.z)-town.y+.32,p.z)
@@ -330,8 +400,8 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
 
 // Even a remote driver standing on the roof needs the full collision
 // surface at entry. No private materials, foliage or panes in this pass.
-export function* gardenHull(town:TownSite,climb:Station[]){
-  const {solid,triangles}=yield* structure(town,false,climb,true)
+export function* gardenHull(town:TownSite,climb:Station[],ground:{heightAt(x:number,z:number):number}){
+  const {solid,triangles}=yield* structure(town,false,climb,true,ground)
   return {solid:new Float32Array(solid),triangles:new Uint32Array(triangles)}
 }
 

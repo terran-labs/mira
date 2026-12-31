@@ -19,13 +19,13 @@ export async function habitat({game,ground,materials,plan}:Site,climb:Station[],
   const {town}=plan
   const away=(p:{x:number;z:number})=>wrapDistance(p.x,p.z,town.x,town.z,size)
   const defer=Boolean(game.warmHiddenMeshes && riftStart && away(riftStart)>400)
-  const far=await runBreathing(garden(town,true,climb),5)
+  const far=await runBreathing(garden(town,true,climb,ground),5)
   const distant=new Mesh(far.shell,materials.solid)
   distant.name='Lantern terraces'
   distant.receiveShadow=true
   far.glass.dispose()
   const meshes:Mesh[]=[distant]
-  const hull=await runBreathing(gardenHull(town,climb),5)
+  const hull=await runBreathing(gardenHull(town,climb,ground),5)
   if(cancelled()){far.shell.dispose();return}
   // Like the enterable base domes, this surface must repel from either side.
   const body=world.createCollider(RAPIER.ColliderDesc.trimesh(hull.solid,hull.triangles)
