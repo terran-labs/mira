@@ -4029,7 +4029,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // into bright dots, even across molten rock (#1545). Fade the slope after
       // differentiation so the edge of the fade cannot make another ledge.
       const distance = glassFault.z.abs().mul(uBedSeam.y).sub(worldFoot)
-      const resolved = smoothstep(BED_BREAK.crack, 2 * BED_BREAK.crack, distance)
+      // Fade ledge normals at a turned cave collar after differentiation.
+      const resolved = biomeFire && clipmap ? clipmap.open : smoothstep(BED_BREAK.crack, 2 * BED_BREAK.crack, distance)
       const ledge = curGeo.ledge
       dH.addAssign(vec2(ledge.dFdx(), ledge.dFdy()).mul(bedRelief).mul(resolved))
     }

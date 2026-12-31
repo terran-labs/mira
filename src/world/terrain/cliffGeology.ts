@@ -73,7 +73,9 @@ export interface GeologyStyle {
 
 /** By planet look (palettes.ts LOOK_NAMES): volcanic, desert, alpine, archipelago, ice, obsidian, badlands, moon, swamp, ares (Mars). */
 export const GEOLOGY_STYLES: readonly GeologyStyle[] = [
-  { bed: 1.8, tone: 0.30, parting: 0.55, cast: 0.02, silt: 0.15, ribs: 0.6, dip: 4, throw: 5, joints: 0.8, seam: 1, block: 40 }, // volcanic: dark basalt ledges
+  // Fire's pressure ridges and open fissures already split the glass.
+  // A second displaced bed cut through the soil and glinted at cave lips.
+  { bed: 1.8, tone: 0.14, parting: 0.18, cast: 0.02, silt: 0.05, ribs: 0, dip: 4, throw: 0, joints: 0.4, seam: 1, block: 40 },
   { bed: 2.6, tone: 0.42, parting: 0.50, cast: 0.08, silt: 0.50, ribs: 0.8, dip: 0.5, throw: 3, joints: 0.5, seam: 1, block: 40 }, // desert: warm sandstone, as its arches
   { bed: 1.4, tone: 0.34, parting: 0.70, cast: 0.03, silt: 0.25, ribs: 0.9, dip: 6, throw: 4, joints: 0.7, seam: 1, block: 40 }, // alpine: fractured slate and granite
   { bed: 2.2, tone: 0.32, parting: 0.45, cast: 0.05, silt: 0.35, ribs: 0.6, dip: 5, throw: 5, joints: 0.6, seam: 1, block: 40 }, // archipelago: coastal cliff rock
