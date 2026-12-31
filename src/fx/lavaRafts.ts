@@ -1,39 +1,39 @@
 import type { Node } from 'three/webgpu'
-import { Fn, If, Loop, float, floor, fract, max, min, mix, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, Loop, float, floor, fract, max, min, mix, select, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 
 type Scalar = Node<'float'>
 type Point = Node<'vec2'>
 type Colour = Node<'vec3'>
 
-// The sea spans 256 cells per tile. Wrap each vertex of the noise separately,
-// including the neighbours across the seam. All the octaves use integer scales.
-function wrap(p: Point) {
-  return p.sub(floor(p.mul(1 / 256)).mul(256))
+// Wrap every corner, including the neighbouring tile, at the period of
+// this octave. The period is always a power of two.
+function wrap(p: Point, cells: Scalar) {
+  return fract(p.div(cells)).mul(cells)
 }
 
-const grain = Fn(([p]: [Point]) => {
+const grain = Fn(([p, cells]: [Point, Scalar]) => {
   const i = floor(p).toVar(), f = fract(p).toVar()
   const w = f.mul(f).mul(vec2(3).sub(f.mul(2))).toVar()
-  const a = wrap(i).toVar(), b = wrap(i.add(1)).toVar()
+  const a = wrap(i, cells).toVar(), b = wrap(i.add(1), cells).toVar()
   const h = fract(vec4(a.x, b.x, a.x, b.x).mul(.1031).add(vec4(a.y, a.y, b.y, b.y).mul(.11369))).toVar()
   const n = fract(h.mul(h.add(19.19)).mul(h.add(3.73))).toVar()
   return mix(mix(n.x, n.y, w.x), mix(n.z, n.w, w.x), w.y)
-}).setLayout({ name: 'raftGrain', type: 'float', inputs: [{ name: 'point', type: 'vec2' }] })
+}).setLayout({ name: 'raftGrain', type: 'float', inputs: [{ name: 'point', type: 'vec2' }, { name: 'cells', type: 'float' }] })
 
 // Advect the fragments in metres along the channel. A gentle oscillation of
 // each seed turns the shared fracture between two pieces without opening a
 // discontinuity when the closest seed changes.
-const crustField = Fn(([p, time, wear, open, bank, blur]: [Point, Scalar, Scalar, Scalar, Scalar, Scalar]) => {
-  const broad = grain(p).toVar(), torn = grain(p.mul(4).add(19.7)).toVar()
-  const flake = grain(p.mul(16).add(65.3)).toVar()
-  const cinder = grain(p.mul(57).add(flake.mul(1.6))).toVar()
+const crustField = Fn(([p, time, wear, open, bank, blur, cells]: [Point, Scalar, Scalar, Scalar, Scalar, Scalar, Scalar]) => {
+  const broad = grain(p, cells).toVar(), torn = grain(p.mul(4).add(19.7), cells).toVar()
+  const flake = grain(p.mul(16).add(65.3), cells).toVar()
+  const cinder = grain(p.mul(57).add(flake.mul(1.6)), cells).toVar()
   const phase = time.mul(.22).toVar()
   const q = p.add(vec2(broad, torn).sub(.5).mul(vec2(.4, .2))).add(flake.sub(.5).mul(.055)).add(cinder.sub(.5).mul(.021)).toVar()
   const centre = floor(q).toVar(), local = fract(q).sub(.5).toVar()
   const first = float(9).toVar(), second = float(9).toVar()
   Loop(9, ({ i }: { i: Node<'int'> }) => {
     const off = vec2(float(i.mod(3)), floor(float(i).mul(1 / 3))).sub(1).toVar()
-    const id = wrap(centre.add(off)).toVar()
+    const id = wrap(centre.add(off), cells).toVar()
     const h = fract(id.mul(vec2(.1031, .11369))).toVar()
     const key = h.add(h.dot(h.yx.add(33.33))).toVar()
     const jitter = fract(key.x.add(key.y).mul(key)).sub(.5).toVar()
@@ -58,7 +58,7 @@ const crustField = Fn(([p, time, wear, open, bank, blur]: [Point, Scalar, Scalar
   const heat = hot.mul(.45).add(torn.mul(.31)).add(flake.mul(.21)).add(cinder.mul(.17))
     .add(line.mul(.43).mul(float(1).sub(open.mul(.72)))).mul(inner).toVar()
   // A last thread of incandescence in the skin, then cooler broken clinker.
-  const fleck = grain(p.mul(127)).toVar()
+  const fleck = grain(p.mul(127), cells).toVar()
   const vein = float(1).sub(smoothstep(.004, .034, flake.add(torn.mul(.18)).sub(.59).abs()))
   const clinker = cinder.mul(.49).add(fleck.mul(.38)).add(flake.mul(.36))
     .add(vein.mul(torn.mul(2.1)).mul(float(1).sub(smoothstep(.014, .04, blur))))
@@ -69,25 +69,35 @@ const crustField = Fn(([p, time, wear, open, bank, blur]: [Point, Scalar, Scalar
   inputs: [
     { name: 'point', type: 'vec2' }, { name: 'age', type: 'float' },
     { name: 'wear', type: 'float' }, { name: 'openness', type: 'float' },
-    { name: 'bankDepth', type: 'float' }, { name: 'blur', type: 'float' },
+    { name: 'bankDepth', type: 'float' }, { name: 'blur', type: 'float' }, { name: 'cells', type: 'float' },
   ],
 })
 
 export function raftSurface(world: Point, river: Point, invSize: Scalar, dir: Point, time: Scalar, settle: Scalar,
   bank: Scalar, distSq: Scalar, style: Scalar, bubble: Scalar, rock: Colour, floorCol: Colour, red: Colour, amber: Colour, white: Colour) {
   const wear = style.sub(1).clamp(0, 1).toVar(), open = style.sub(2).clamp(0, 1).toVar()
-  const blur = distSq.sqrt().mul(.00036).add(.012).min(.18).toVar()
+  const distance = distSq.sqrt().toVar()
+  const blur = distance.mul(.00036).add(.012).min(.18).toVar()
   const field = vec3(0).toVar()
   // Cross-fade the two fields only at a mouth. Mixing the coordinates would
   // pull the whole length of the river across the mouth as the clock advances.
   If(settle.lessThan(1), () => {
     const channel = vec2(river.x, river.y.sub(time.mul(1.45))).mul(vec2(.187, .121).mul(wear.mul(.64).add(1))).toVar()
-    field.assign(crustField(channel, time, wear, open, bank, blur))
+    field.assign(crustField(channel, time, wear, open, bank, blur, float(256)))
   })
   If(settle.greaterThan(0), () => {
     const sea = fract(world.mul(invSize)).mul(256).sub(dir.mul(time.mul(.098))).toVar()
-    const raft = crustField(sea, time, wear, open, bank, blur)
-    field.assign(mix(field, raft, settle))
+    // Fixed 8, 32 and 128 metre cells in a standard tile. Cross-fade the
+    // fields, never their coordinates, so moving the camera cannot tow them.
+    // Both scales share the same velocity in metres per second.
+    const near = distance.lessThan(200)
+    const scale = select(near, float(1), float(.25)).toVar()
+    const blend = select(near, smoothstep(54, 148, distance), smoothstep(260, 620, distance)).toVar()
+    const layer = (s: Scalar) => crustField(sea.mul(s), time, wear, open, bank, distance.mul(s).mul(.00036).add(.012).min(.18), s.mul(256))
+    const ocean = vec3(0).toVar()
+    If(blend.lessThan(1), () => { ocean.assign(layer(scale)) })
+    If(blend.greaterThan(0), () => { ocean.assign(mix(ocean, layer(scale.mul(.25)), blend)) })
+    field.assign(mix(field, ocean, settle))
   })
   const skin = rock.add(floorCol.mul(.37)).mul(field.z.mul(field.z).add(.32))
   const ember = smoothstep(.11, .76, field.y)

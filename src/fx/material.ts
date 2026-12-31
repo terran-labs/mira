@@ -4,7 +4,7 @@ import {
   Break, Discard, Fn, If, Loop, abs, attribute, cameraPosition, dFdx, dFdy, exp, faceDirection, float, floor, fract, inverseSqrt, length, max, min, mix, modelWorldMatrix, positionGeometry, positionLocal, positionWorld, renderGroup, select, sin,
   smoothstep, texture, uniform, uniformArray, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
-import { enableF16, useShaderF16 } from '../core/shaderF16'
+import { compact, enableF16, useShaderF16 } from '../core/shaderF16'
 import { NO_BED } from '../world/water/bed'
 import { cameraInLavaNode } from '../world/water/daylight'
 import { lavaSurfaceMaterials } from '../world/water/underwater'
@@ -25,7 +25,7 @@ const hash = (v: Node<'vec2'>) => fract(sin(v.dot(vec2(127.1, 311.7))).mul(43758
 // which says why each corner is hashed from its own coordinates: issue 362). On shader-f16 WebGPU
 // devices, keep exact f32 corner hashing for continuity and run smoothstep/bilinear interpolation in f16.
 const noiseFp32 = Fn(([v]: [Node<'vec2'>]) => valueNoiseGraph(v), { v: 'vec2', return: 'float' }) as (v: Node<'vec2'>) => Node<'float'>
-const lavaNoiseF16 = wgslFn(`
+const lavaNoiseF16 = wgslFn(compact(`
 fn lavaNoiseF16(v: vec2<f32>) -> f32 {
   let i = floor(v);
   let f = vec2<f16>(fract(v));
@@ -37,7 +37,7 @@ fn lavaNoiseF16(v: vec2<f32>) -> f32 {
   let hi = mix(h.z, h.w, u.x);
   return f32(mix(lo, hi, u.y));
 }
-`)
+`))
 const noise = (v: Node<'vec2'>): Node<'float'> => Fn((_: unknown[], builder: unknown) => {
   if (useShaderF16(builder)) {
     enableF16(builder)
@@ -46,7 +46,7 @@ const noise = (v: Node<'vec2'>): Node<'float'> => Fn((_: unknown[], builder: unk
   return noiseFp32(v)
 })() as unknown as Node<'float'>
 
-const lavaMeltRampF16 = wgslFn(`
+const lavaMeltRampF16 = wgslFn(compact(`
 fn lavaMeltRampF16(
   meltIn: f32, bubbleIn: f32, maxRimIn: f32, hullCoreIn: f32,
   hotColIn: vec3<f32>, amberColIn: vec3<f32>, whiteColIn: vec3<f32>,
@@ -93,9 +93,9 @@ fn lavaMeltRampF16(
   }
   return vec3<f32>(lit);
 }
-`)
+`))
 
-const lavaFarMacroColorF16 = wgslFn(`
+const lavaFarMacroColorF16 = wgslFn(compact(`
 fn lavaFarMacroColorF16(
   styleIn: f32, n1In: f32, n2In: f32, bendIn: vec2<f32>, footIn: f32,
   coverIn: f32, crustDimIn: f32, keepIn: f32,
@@ -254,7 +254,7 @@ fn lavaFarMacroColorF16(
   }
   return vec3<f32>(res);
 }
-`)
+`))
 const hermite = (x: Node<'float'>, lo: number | Node<'float'>, invSpan: number | Node<'float'>): Node<'float'> => {
   if (typeof lo === 'number' && typeof invSpan === 'number' && invSpan > 0) return smoothstep(lo, lo + 1 / invSpan, x)
   const shifted = lo === 0 ? x : x.sub(lo)
@@ -1386,14 +1386,17 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       const riverTangent = computeRiverTangentUniform()
       const depthHere = (shoreDepthNode ?? float(0)).toVar()
       const far = farColour.toVar()
-      const ff = float(farFade).toVar()
+      // The large rafts stay legible past the fine sea pattern. Only
+      // the very last octave fades to the horizon colour.
+      const rafts = raftStyle.greaterThan(.5)
+      const ff = select(rafts, smoothstep(.24, 1, farFade), farFade).toVar()
       // How bright the distant pattern is here against the flat glow. The near pattern takes it on
       // early in the blend, so plates and rifts arrive as light and shade on the fine detail and
       // the detail then thins away inside them: no band where two unrelated patterns overlap.
       const shadeMul = float(1).toVar()
       // Only where the far colour shows at all, so the near band pays nothing for it.
       const showFarMacro = unified
-        ? uHasFar!.and(macroStyle.greaterThan(0.5)).and(ff.greaterThan(0.001))
+        ? uHasFar!.and(rafts.not()).and(macroStyle.greaterThan(0.5)).and(ff.greaterThan(0.001))
         : macroStyle.greaterThan(0.5).and(ff.greaterThan(0.001))
       If(showFarMacro, () => {
         far.assign(farMacro())
