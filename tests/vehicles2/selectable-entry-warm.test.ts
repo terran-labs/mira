@@ -75,14 +75,14 @@ describe('selectable cold-entry warming (#151)', () => {
     params.set(newTrucks.def.id, initialTrucks)
   })
 
-  it('warms Cyber beside Omega and skips Rey during non-admin entry warm, keeping track pods and on-demand remote creation', async () => {
+  it('warms Cyber, Omega and Rey for guests, keeping track pods and on-demand remote creation', async () => {
     params.set(newTrucks.def.id, 1)
     setCreatorSession(false)
     expect(isVehicleAvailable('cyber')).toBe(true)
     expect(isVehicleAvailable('rey')).toBe(true)
     expect(isVehicleSelectable('omega')).toBe(true)
     expect(isVehicleSelectable('cyber')).toBe(true)
-    expect(isVehicleSelectable('rey')).toBe(false)
+    expect(isVehicleSelectable('rey')).toBe(true)
 
     const factory = stubBrowserSkins()
     const w = makeWorld()
@@ -107,8 +107,8 @@ describe('selectable cold-entry warming (#151)', () => {
       expect(playerKeys).toContain('player:jet')
       expect(playerKeys).toContain('player:hovercraft')
       expect(playerKeys).toContain('player:cyber')
-      expect(playerKeys).not.toContain('player:rey')
-      expect(swapper.cached('rey', 0)).toBeUndefined()
+      expect(playerKeys).toContain('player:rey')
+      expect(swapper.cached('rey', 0)).toBeDefined()
 
       const cpuLabels: string[] = []
       await cacheSystem.warmCpuDuringBatch!(async label => { if (label) cpuLabels.push(label) })
@@ -123,9 +123,9 @@ describe('selectable cold-entry warming (#151)', () => {
       })
       expect(botKeys).toContain('bot:omega:near')
       expect(botKeys).toContain('bot:cyber:near')
-      expect(botKeys).not.toContain('bot:rey:near')
+      expect(botKeys).toContain('bot:rey:near')
 
-      // Remote craft still build cleanly on demand via isVehicleAvailable (admin-only Rey included).
+      // Remote craft still build cleanly on demand via isVehicleAvailable.
       const remoteCyber = vehicles.createVehicle(w.game, w.terrain, 'cyber', new T.Vector3(10, 2, 0), 0)
       const remoteRey = vehicles.createVehicle(w.game, w.terrain, 'rey', new T.Vector3(20, 2, 0), 0)
       try {
@@ -212,7 +212,7 @@ describe('selectable cold-entry warming (#151)', () => {
     }
   })
 
-  it('warms Cyber and admin-only Rey across swapper, treadWarm, and BotRenderWarm for authenticated creator sessions', async () => {
+  it('warms Cyber and Rey across swapper, treadWarm, and BotRenderWarm for authenticated creator sessions', async () => {
     params.set(newTrucks.def.id, 1)
     setCreatorSession(true)
     expect(isVehicleSelectable('cyber')).toBe(true)

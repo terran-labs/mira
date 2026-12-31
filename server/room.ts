@@ -2002,7 +2002,7 @@ export class Room {
     const info: PlayerInfo = {
       id, name: this.uniqueName(this.allowedName(cleanName(msg.name, id), id, role)), slot, score: 0,
       ...(role ? { role } : {}),
-      kind: this.allowedKind(cleanKind(msg.kind), role) ?? 'buggy',
+      kind: cleanKind(msg.kind) ?? 'buggy',
       ...vcfgOf(msg.vcfg),
       colors: cleanColors(msg.colors) ?? [...DEFAULT_COLORS],
       // The trim colour only when chosen (issue 529): absent is gloss black, for every client.
@@ -2452,7 +2452,7 @@ export class Room {
   }
 
   private onProfile(player: Player, kind: unknown, colors: unknown, name: unknown, play?: unknown, vcfg?: unknown, trim?: unknown, skin?: unknown): void {
-    const k = kind === undefined ? player.info.kind : this.allowedKind(cleanKind(kind), player.info.role)
+    const k = kind === undefined ? player.info.kind : cleanKind(kind)
     // A configuration belongs to its kind: a new kind sent without one starts at the standard build.
     const config = vcfg === undefined ? (k === player.info.kind ? player.info.vcfg ?? 0 : 0) : cleanVehicleConfig(vcfg)
     const c = colors === undefined ? player.info.colors : cleanColors(colors)
@@ -4118,22 +4118,13 @@ export class Room {
     return false
   }
 
-  /** A rejoin and a live sign-out must release the same reserved names and vehicles. */
+  /** A rejoin and a live sign-out must release the same reserved names. */
   private updateCreator(player: Player, role: PlayerInfo['role']): boolean {
     const info = player.info
-    const loseRey = info.kind === 'rey' && !role
-    if (role === info.role && !loseRey && this.nameAllowed(info.name, role)) return false
+    if (role === info.role && this.nameAllowed(info.name, role)) return false
     if (role) info.role = role
     else delete info.role
     info.name = this.uniqueName(this.allowedName(info.name, info.id, role), player)
-    if (loseRey) {
-      info.kind = 'buggy'
-      delete info.vcfg
-      if (player.session) {
-        sessionKind(player.session, this.now(), info.kind)
-        player.sessionVersion = (player.sessionVersion ?? 0) + 1
-      }
-    }
     return true
   }
 
@@ -4148,13 +4139,6 @@ export class Room {
     // Counts only, never the key.
     if (this.keyFailures.fail(this.now())) logEvent('creator_key_flood', { room: this.tag })
     return undefined
-  }
-
-  /** Admin-only kinds (Rey, #459) are accepted only from authenticated creators. */
-  private allowedKind(kind: WireVehicleKind | null, role: PlayerInfo['role']): WireVehicleKind | null {
-    if (!kind) return null
-    if (kind === 'rey' && role !== 'creator') return null
-    return kind
   }
 
   private nameAllowed(name: string, role: PlayerInfo['role']): boolean {
