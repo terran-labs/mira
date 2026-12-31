@@ -172,7 +172,7 @@ export class LobbySpotlight {
   }
 
   /** Search keeps its live results underneath Help. Direct entry never focuses a search field. */
-  showHelp(source: 'search' | 'pause' | 'welcome' = 'search', opener?: HTMLElement): void {
+  showHelp(source: 'search' | 'pause' | 'welcome' | 'rail' = 'search', opener?: HTMLElement): void {
     const dialog = this.element
     if (this.open !== (source === 'search') || dialog.dataset.guide) return
     const welcome = source === 'welcome'

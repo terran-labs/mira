@@ -161,6 +161,25 @@ it.each(['help', 'controls', 'keybinds'])('opens %s on Enter and isolates Escape
   } finally { f.abort.abort() }
 })
 
+it.each([false, true])('opens Help directly from the rail and restores focus on dismissal (touch %s)', touch => {
+  const f = openSpotlight(false, touch)
+  try {
+    f.spotlight.close(false)
+    const button = new SpotlightElement()
+    f.input.focus.mockClear()
+    f.spotlight.showHelp('rail', button as unknown as HTMLElement)
+    expect(f.spotlight.open).toBe(true)
+    expect(f.dialog.querySelector('h2').textContent).toBe('Help & Controls')
+    expect(f.dialog.querySelector('.spotlight-guide').innerHTML).toContain(touch ? 'Touch &amp; drag left side' : 'W A S D')
+    expect(f.dialog.querySelector('.card-close').focus).toHaveBeenCalledOnce()
+    expect(f.input.focus).not.toHaveBeenCalled()
+    if (touch) f.dialog.dispatchEvent(new Event('click'))
+    else f.dialog.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' }))
+    expect(f.spotlight.open).toBe(false)
+    expect(button.focus).toHaveBeenCalledOnce()
+  } finally { f.abort.abort() }
+})
+
 it.each([false, true])('maps both touch views to the driving hand (left-handed %s)', left => {
   const f = openSpotlight(true, true, left)
   try {
