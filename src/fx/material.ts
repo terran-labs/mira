@@ -14,7 +14,7 @@ import { blackbodySootChromaticityNode, fireBlackbodyCurveNode } from './blackbo
 import { clipmapNodes } from '../world/water/clipmap'
 import type { WaveSource } from '../world/water/surface'
 import * as p from './params'
-import { raftSurface } from './lavaRafts'
+import { fallGrain, raftSurface } from './lavaRafts'
 import { qualityLevel } from '../core/quality'
 import { lavaCrustCracks, lavaFarTexture } from '../../shared/previewParams'
 import { BANK_CRUST_RGB, type BankLook, bankLightNow, bankLookNow } from '../world/terrain/lavaBanks'
@@ -1156,7 +1156,9 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       wake.assign(vec3(hullGlow, crackBand))
       const riverColour = vec3(0).toVar()
       const cover = float(0).toVar()
-      If(fireLava.greaterThan(.5).and(faceDirection.greaterThan(0)).and(confluence.x.greaterThanEqual(0)).and(confluence.y.greaterThan(0)), () => {
+      // The last row of the curtain has x = -1. Continue the pool under
+      // its splash through the triangles joining that row to x = 0.
+      If(fireLava.greaterThan(.5).and(faceDirection.greaterThan(0)).and(falling.lessThan(.999)).and(confluence.y.greaterThan(0)), () => {
         // A metre of depth can cover tens of metres of the shallow sea
         // shelf. Keep the contact line fixed but bring the rafts inshore,
         // using the same scale on both meshes at a river mouth.
@@ -1180,14 +1182,14 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         const t = max(confluence.y, confluence.y.mul(1 / 6)).toVar()
         const x = uv().x.toVar()
         const travel = t.sub(clock.mul(.76)).toVar()
-        const bend = noise(vec2(x.mul(.85), travel.mul(3.2))).sub(.5).toVar()
-        const eddy = noise(vec2(x.mul(3.8), travel.mul(12))).sub(.5).toVar()
+        const bend = fallGrain(vec2(x.mul(.85), travel.mul(3.2))).sub(.5).toVar()
+        const eddy = fallGrain(vec2(x.mul(3.8), travel.mul(12))).sub(.5).toVar()
         const strand = x.add(bend.mul(.38)).add(eddy.mul(.115)).toVar()
-        const folds = noise(vec2(strand.mul(1.62), travel.mul(2.3))).toVar()
-        const fibre = noise(vec2(strand.mul(6.7), travel.mul(5.1))).toVar()
+        const folds = fallGrain(vec2(strand.mul(1.62), travel.mul(2.3))).toVar()
+        const fibre = fallGrain(vec2(strand.mul(6.7), travel.mul(5.1))).toVar()
         // Fade out the thinnest detail before it can sparkle at range.
         const detail = invHermite(distSq, 225, 1 / 1800).toVar()
-        const streak = mix(float(.5), noise(vec2(strand.mul(10.2), travel.mul(14))), detail).toVar()
+        const streak = mix(float(.5), fallGrain(vec2(strand.mul(10.2), travel.mul(14))), detail).toVar()
         const heat = hermite(folds.mul(.45).add(fibre.mul(.37)).add(streak.mul(.18)), .25, 2.18).toVar()
         const tear = invHermite(t.add(bend.mul(.18)).abs(), .014, 6).toVar()
         const splash = hermite(t.add(eddy.mul(.13)), .89, 10).toVar()

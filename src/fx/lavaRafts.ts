@@ -20,6 +20,10 @@ const grain = Fn(([p, cells]: [Point, Scalar]) => {
   return mix(mix(n.x, n.y, w.x), mix(n.z, n.w, w.x), w.y)
 }).setLayout({ name: 'raftGrain', type: 'float', inputs: [{ name: 'point', type: 'vec2' }, { name: 'cells', type: 'float' }] })
 
+// Shared with the fitted Fire curtain. Wrap each integer corner before
+// hashing it, so adjacent cells agree without relying on GPU sine precision.
+export const fallGrain = (p: Point) => grain(p, float(256))
+
 // Advect the fragments in metres along the channel. A gentle oscillation of
 // each seed turns the shared fracture between two pieces without opening a
 // discontinuity when the closest seed changes.
@@ -55,9 +59,9 @@ const crustField = Fn(([p, time, bank, blur, cells]: [Point, Scalar, Scalar, Sca
   const line = float(1).sub(smoothstep(0, blur.add(.031), gap)).toVar()
   // Stretch fine skins along the advected channel. Bend them with the
   // same eddies that break the rafts, so they travel with the hot core.
-  const thread = grain(p.mul(vec2(31, 5)).add(torn.mul(1.7)).add(flake.mul(.4)), cells).toVar()
-  const heat = hot.mul(.19).add(torn.mul(.26)).add(flake.mul(.23)).add(cinder.mul(.16))
-    .add(line.mul(.1204)).add(thread.mul(.41)).add(.055).mul(inner).toVar()
+  const thread = grain(p.mul(vec2(31, 5)).add(torn.mul(1.7)).add(flake.mul(.69)), cells).toVar()
+  const heat = hot.mul(.355).add(torn.mul(.30)).add(flake.mul(.21)).add(cinder.mul(.17))
+    .add(line.mul(.1204)).add(thread.mul(.32)).sub(.047).mul(inner).toVar()
   // A last thread of incandescence in the skin, then cooler broken clinker.
   const fleck = grain(p.mul(127), cells).toVar()
   const vein = float(1).sub(smoothstep(.004, .034, flake.add(torn.mul(.18)).sub(.59).abs()))
@@ -89,9 +93,8 @@ export function raftSurface(world: Point, river: Point, invSize: Scalar, dir: Po
     // drift and still repeats exactly across both axes of the world.
     const drift = fract(world.mul(invSize)).mul(256).sub(dir.mul(time.mul(.098))).toVar()
     const sea = vec2(drift.y.sub(drift.x), drift.y.add(drift.x)).toVar()
-    // Cross-fade the three fixed scales of the
-    // field so moving the camera cannot tow the rafts.
-    // All three have the same velocity in metres per second.
+    // All three fixed scales drift together. Blend colours between
+    // scales so moving the camera cannot tow the rafts.
     const near = distance.lessThan(200)
     const scale = select(near, float(1), float(.25)).toVar()
     const blend = select(near, smoothstep(54, 148, distance), smoothstep(260, 620, distance)).toVar()
