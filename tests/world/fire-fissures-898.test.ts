@@ -272,9 +272,12 @@ describe("Fire's fissures", () => {
     // the far wall of the owner's picture) and more than 16 m from both ends of its hot length. The ends are judged by
     // eye, not here: a cell of the field is 8 m, so an end shorter than two cells is drawn pinched and a little off
     // its course, which reads as the crack closing. On walls the ground makes the course itself (see the next test).
-    const STEP = 0.25, LIMIT = 1, ENDS = 16
+    const STEP = 0.25, LIMIT = 1
     for (const seed of SEEDS) {
       const f = fissures(seed), read = { distance: 0, heat: 0 }, ground = new HeightSampler(worlds.get(seed)!)
+      // Exclude two samples at each end. A ridge profile resolves two
+      // metres per station, so the old 16 m margin skipped entire openings.
+      const ENDS = 2 * (f.ridgeFloors ? 2 : f.cell)
       let walked = 0, longest = 0, where = ''
       for (const l of f.lines) {
         const p = l.points, n = p.length / 4, along = new Float64Array(n)

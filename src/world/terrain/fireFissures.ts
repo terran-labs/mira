@@ -239,8 +239,8 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
 
   // A fold can be buried under a neighbouring flow, cut by a road, or
   // flattened by a settlement. Trace only the longest surviving trough.
-  // Keep the original axis even on diagonals so the glow cannot zigzag
-  // between the corners of the terrain grid.
+  // Measure stations on the original axis even when the flame steps
+  // sideways. This keeps the glow independent of the grid diagonals.
   if (data.fireShelves) {
     const start = performance.now()
     const lines: FissureLine[] = []
@@ -301,7 +301,8 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
         let jog = (shift + (target - shift) * clamp((along - bend) / 5, 0, 1)) * smooth(0, 6, tip)
         for (let trial = 0; trial < 3; trial++) {
           const u = x + dx * jog, v = z + dz * jog, at = h(u, v)
-          if (at < y + .38 * (rim - y) && glass(u, v, at) > .5) {
+          if (at < y + .38 * (rim - y) && glass(u, v, at) > .5
+            && at < Math.min(h(u + dx * gap, v + dz * gap), h(u - dx * gap, v - dz * gap))) {
             p[i] = u; p[i + 1] = at; p[i + 2] = v
             break
           }

@@ -154,20 +154,28 @@ export function volcanicRifts(
       If(ridge, () => {
         If(a.z.greaterThan(.53).and(a.w.sub(a.w.round()).abs().lessThan(.001)), () => {
           const heat = b.z.mul(smoothstep(.53, .76, a.z)).toVar()
-          const halfWidth = heat.mul(.85).add(.15).toVar()
-          const across = a.x.sub(b.x).add(grit.mul(.12)).abs().toVar()
+          const halfWidth = fissureWidth(heat).min(1).toVar()
+          const across = a.x.sub(b.x).add(grit.mul(.28)).abs().toVar()
           const aa = pixel.mul(.6).max(.015)
           const opening = smoothstep(halfWidth.sub(aa), halfWidth.add(aa), across).oneMinus().toVar()
           const core = across.div(halfWidth).oneMinus().clamp().toVar()
           const day = daylight().toVar()
-          const melt = mix(tint(RIFT.ember), tint(RIFT.core), core.mul(heat).mul(.92))
-          const hot = opening.mul(smoothstep(.015, .24, heat)).mul(halfWidth.mul(2).div(aa).min(1))
+          // Dark fragments of skin raft across the opening. Let the hot
+          // middle show through in tears, fading the detail with distance.
+          const detail = smoothstep(.035, .24, pixel).oneMinus()
+          const skin = sin(p.x.mul(2.1).add(p.z.mul(1.6)).add(mid.mul(8))).mul(.17).add(grit.mul(.63)).mul(detail)
+          const molten = core.add(skin).mul(heat).toVar()
+          const melt = mix(tint(RIFT.ember), tint(RIFT.core), smoothstep(.14, .86, molten))
+          const hot = opening.mul(smoothstep(.08, .32, heat)).mul(halfWidth.mul(2).div(aa).min(1))
+            .mul(smoothstep(-.035, .24, molten))
           // The bank sees the melt below it. Cool horizontal plates and
           // the top half of the cut receive no light from the floor.
-          const wall = p.y.sub(b.y).mul(b.w).oneMinus().clamp().mul(normal.xz.length()).toVar()
-          const light = tint(RIFT.molten).mul(wall.mul(wall)).mul(heat).mul(.72)
+          const above = p.y.sub(b.y).toVar()
+          const wall = max(above, a.x.abs().mul(.49)).mul(b.w).oneMinus().clamp()
+            .mul(smoothstep(-.45, 0, above)).mul(normal.xz.length()).toVar()
+          const light = tint(RIFT.molten).mul(wall).mul(heat).mul(.48)
           const fade = smoothstep(1, 2.5, pixel).oneMinus().mul(rock)
-          out.xyz.assign(melt.mul(hot).mul(heat.mul(1.8).add(.32)).add(light).mul(fade).mul(day.mul(-.7).add(1)))
+          out.xyz.assign(melt.mul(hot).mul(heat.mul(1.2).add(.18)).add(light).mul(fade).mul(day.mul(-.7).add(1)))
           out.w.mulAssign(float(1).sub(opening.mul(fade).mul(.8)))
         })
       }).ElseIf(max(a.z.abs(), b.z.abs()).greaterThan(0.004), () => {
