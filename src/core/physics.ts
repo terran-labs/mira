@@ -20,6 +20,12 @@ export { RAPIER }
 // mesh. Mark the actual surfaces so a placement query still sees mesh walls.
 const floors = new WeakSet<RAPIER.Collider>()
 
+/** Only the running surface of a loop may support a wheel through vertical.
+ * Its walls and the rest of the world keep the normal wall rejection. */
+export const loopSurfaces = new WeakSet<RAPIER.Collider>()
+/** Camera cue for the banked surface. Ordinary wall rejection still applies. */
+export const bankedSurfaces = new WeakSet<RAPIER.Collider>()
+
 export function markTerrainFloor(collider: RAPIER.Collider): RAPIER.Collider {
   floors.add(collider)
   return collider

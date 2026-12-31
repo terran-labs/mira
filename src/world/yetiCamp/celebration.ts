@@ -37,10 +37,10 @@ import { ash, bark, cord, cos, PI, sin, V } from './objects/surface'
 
 /** Single source of truth shared by festive visuals (`celebration.ts`) and solid colliders (`solids.ts`). */
 export const FESTIVE_CAMP_LAYOUT = {
-  presentHut: { x: -6.72, z: 4.12, angle: .86, halfW: 1.15, halfD: .88, height: 1.72 },
+  presentHut: { x: 7.12, z: 1.75, angle: -1.35, halfW: 1.15, halfD: .88, height: 1.72 },
   leftTent: { x: -4.85, z: -7.25, doorYaw: .62, radius: 1.30, height: 2.35 },
   rightTent: { x: 6.95, z: -5.25, doorYaw: -.95, radius: 1.30, height: 2.35 },
-  starTree: { x: -6.18, z: -.65, radius: .52, height: 1.66 },
+  starTree: { x: 7.05, z: 4.65, radius: .52, height: 1.66 },
   snowYeti: { x: 8.92, z: -4.24, facing: -2.15, radius: .42, height: 1.50 },
 } as const
 
@@ -843,9 +843,9 @@ function* festiveShapeSteps({ seed, mobile, ground }: Pick<CampCelebrationOption
       ? [[-4.98, 5.94], [4.98, 5.94], [-3.15, -5.92], [3.15, -5.92]]
       : [
         [-4.98, 5.94], [4.98, 5.94],
-        ...(activeSet.has('presentHut') ? [[-5.95, 2.86], [-7.56, 5.14]] as [number, number][] : []),
+        ...(activeSet.has('presentHut') ? [[6.25, .45], [6.50, 3.05]] as [number, number][] : []),
         [-3.15, -5.92], [3.15, -5.92],
-        [6.02, .39], [-6.28, .84],
+        [5.45, -1.85], [-5.95, 2.85],
       ]
     for (let i = 0; i < lampSpots.length; i++) {
       addCulturalLamp(frame, glow, ground, lampSpots[i][0], lampSpots[i][1], cycle, phase + i * 1.7)

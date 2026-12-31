@@ -205,6 +205,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
     values: {
       ...planetWeather('swamp'),
       ...SKY_PRESETS['Mire green'], 'sky.aurora': 0.9, 'sky.meteors': 0.8, 'weather.cloudCoverage': 0.56, 'weather.fogDensity': 0.00044, 'world.atmosphere': 1.42,
+      'sun.timeOfDay': 11,
       // Murky: a tenth of the bed's light is left after 6 m of water, not the clear default's 15 (#77).
       'water.clarity': 6,
       'terrain.kind': 1, 'terrain.look': 8, 'world.seaKind': 1, 'world.lavaAltitude': 0,
@@ -223,7 +224,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
     id: 'ares', label: BIOME_NAMES[9], centre: 'A shield volcano with a caldera you could lose a city in',
     blurb: 'Rust dust, rift canyons, old craters and small seas under thin butterscotch air. The sunsets are blue.',
     // Cold and far out: past the temperate band, inside the ice. Two captured moonlets cross its sky.
-    swatch: [0xc77a44, 0x4a2c20], body: { size: 0.65, heat: 0.25, density: 3.93, moonlets: 2 },
+    swatch: [0xc77a44, 0x4a2c20], accent: 0xe07b42, body: { size: 0.65, heat: 0.25, density: 3.93, moonlets: 2 },
     values: {
       ...planetWeather('ares'),
       ...SKY_PRESETS['Mars blue'], 'sky.aurora': 0.2, 'sky.meteors': 1.4,
@@ -254,17 +255,20 @@ for (let i = 0; i < PLANETS.length; i++) {
 
 export function planetById(id: string | null | undefined): PlanetRecipe | undefined {
   if (!id) return undefined
-  return PLANETS_BY_ID.get(id) ?? (id.toLowerCase() === 'kalraith' ? PLANETS_BY_ID.get('volcanic') : undefined)
+  const direct = PLANETS_BY_ID.get(id)
+  if (direct) return direct
+  const lower = id.toLowerCase()
+  if (lower === 'kalraith') return PLANETS_BY_ID.get('volcanic')
+  if (lower === 'mars' || lower === 'rift') return PLANETS_BY_ID.get('ares')
+  return undefined
 }
 
 /**
  * Recipes the lobby does not offer. Their recipes still resolve for saves, links and rooms.
  * The merged worlds come from the one merge map (shared/recipes.ts MERGED_WORLDS): Obsidian is
- * the obsidian country of the Fire world (#690) and the Badlands are a region of Mars (#746).
- * Mars itself is a world; the private playtest omits it from selection while the Desert
- * prototype is in progress.
+ * the obsidian country of the Fire world (#690) and the Badlands are a region of Rift (#746, #1097).
  */
-export const LOBBY_ORBIT_HIDDEN: ReadonlySet<string> = new Set([...Object.keys(MERGED_WORLDS), 'ares'])
+export const LOBBY_ORBIT_HIDDEN: ReadonlySet<string> = new Set([...Object.keys(MERGED_WORLDS)])
 
 /** The destinations offered in the lobby galaxy and flat selector. */
 export function lobbyOrbitPlanets(): readonly PlanetRecipe[] {

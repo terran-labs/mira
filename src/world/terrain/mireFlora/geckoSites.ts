@@ -1,6 +1,5 @@
 import { Vector3 } from 'three/webgpu'
 import type { CavernPlacement } from '../caves/cavernShape'
-import { wrapDistance } from '../../../../shared/wrap'
 import { LOOK_MIRE } from '../SucculentGroves'
 import { groundBefore, rockField, toLocal, toWorld } from '../caves/cavernShape'
 import { club } from '../caves/tidalClub'
@@ -8,8 +7,7 @@ import { forestOccupancy } from '../forest'
 import { builtOn, keepPlants, madeGround, roadCame, type WaterIn } from '../madeGround'
 import { ROAD_FLAT_HALF } from '../roadConstants'
 import type { HeightSampler } from '../sampler'
-import { structuralOccupancy } from '../sceneryOccupancy'
-import { stem, type Plant, type Water } from './sites'
+import type { Plant, Water } from './sites'
 import type { LobeSite } from './lobeSites'
 
 export const danceFloorRadius = 2.6
@@ -59,19 +57,17 @@ export function dryPath(start: Vector3, end: Vector3, water: Water) {
   return true
 }
 
-/** Only the flooded cathedral has an indoor band. Inland caves have
- * neither dance pads nor a fallback gig while a venue is warming. */
-export function* circleSteps(sampler: HeightSampler, water: Water, plants: readonly Plant[],
-  lobes: readonly LobeSite[], blooms: readonly { x: number; z: number }[], drawn?: Water) {
+/** Every Mire world has one single vaulted Tidal Cathedral Gecko Rave (#1581, #1680).
+ * Legacy bare-beach reef clusters and inland cave fallbacks are never spawned. */
+export function* circleSteps(sampler: HeightSampler, water: Water, _plants: readonly Plant[] = [],
+  _lobes: readonly LobeSite[] = [], _blooms: readonly { x: number; z: number }[] = [], _drawn?: Water) {
   const { data } = sampler, { size, cell } = data
   const sites: Circle[] = []
   if (Math.round(data.settings.look) !== LOOK_MIRE) return sites
-  const normal = new Vector3()
-  let tidal: Circle | undefined
   for (const c of data.caverns ?? []) {
     yield
     const hall = c.tidalHall
-    if (!hall || tidal) continue
+    if (!hall) continue
     const {s,t,sea} = hall
     const { x, z } = toWorld(c, s, t, { x: 0, z: 0 })
     const ground = (a: number, b: number) => {
@@ -104,46 +100,8 @@ export function* circleSteps(sampler: HeightSampler, water: Water, plants: reado
       return h > water(a,b)+.25 && Math.abs(h-y) < .9 && field(local.s,local.t,h+.72) < -r
     }
     site.tidal = c
-    tidal = site
+    sites.push(site)
+    break
   }
-  // Only contact with the visible surface may depend on the camera. Search,
-  // order and score all use the same full-resolution terrain for every player.
-  const ground = drawn ?? ((x: number, z: number) => sampler.heightAt(x, z))
-  const occupied = structuralOccupancy(data)
-  function reserve({x,z}: {x:number; z:number}, radius: number) {
-    occupied.register({x,z,radius,category:'Mire plants',clearance:0})
-  }
-  for (const p of plants) reserve(p,stem(p.kind,p.scale))
-  for (const p of lobes) reserve(p,p.radius)
-  for (const p of blooms) reserve(p,1.4)
-  let reefs = 0
-  // Follow a lily pool up onto its bank, checking the entire dance floor.
-  for (const p of plants) {
-    if (reefs >= 6) break
-    if (!p.floating) continue
-    yield
-    if (sites.some(q => wrapDistance(q.x, q.z, p.x, p.z, size) < 105)) continue
-    for (let i = 0; i < 72; i++) {
-      const a = i * 2.39996, r = 5 + i * .16
-      const x = p.x + r * Math.cos(a), z = p.z + r * Math.sin(a)
-      const y = sampler.heightAt(x, z), height = y - water(x, z)
-      if (!(height > .38 && height < 1.6) || sampler.normalAt(x, z, normal).y < .97) continue
-      if (occupied.overlaps(x,z,danceFloorRadius)) continue
-      let clear = true
-      for (let j = 0; j < 12; j++) {
-        const px = x + danceFloorRadius * Math.cos(j * Math.PI / 6), pz = z + danceFloorRadius * Math.sin(j * Math.PI / 6)
-        const h = sampler.heightAt(px,pz)
-        if (!(h > water(px, pz) + .12) || Math.abs(h - y) > .68) { clear = false; break }
-      }
-      if (!clear) continue
-      sites.push({ kind: 'reef', x, y, z, ground, canStand(a,b,r) {
-        const h = sampler.heightAt(a,b)
-        return h > water(a,b)+.22 && Math.abs(h-y)<1 && sampler.normalAt(a,b,normal).y>.94 && !occupied.overlaps(a,b,r)
-      } })
-      reefs++
-      break
-    }
-  }
-  if (tidal) sites.push(tidal)
   return sites
 }

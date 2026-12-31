@@ -23,6 +23,13 @@ interface EntryPage {
   firstVisit?: FirstVisit
 }
 
+/** An invite, a world code and a saved game each have their own destination.
+ * Public invites name only the planet. A vehicle reload from the lobby adds autoplay. */
+export function freshLanding(query: URLSearchParams, saved: boolean): boolean {
+  return !saved && !query.has('room') && !query.has('world') && !query.has('forge')
+    && !(query.has('planet') && !query.has('seed') && !query.has('autoplay'))
+}
+
 export class EntryWorld {
   /** Until the first entry, on a plain first visit. */
   firstVisit?: FirstVisit
@@ -33,6 +40,12 @@ export class EntryWorld {
   private own?: string
 
   constructor(private readonly page: EntryPage) { this.firstVisit = page.firstVisit }
+
+  /** Ordinary lobby entries include named rooms and occupied public rooms. */
+  freshLanding(): boolean {
+    const { query, saved, shell } = this.page
+    return !shell.enteringSavedWorld && freshLanding(query, saved)
+  }
 
   /** The room an entry into this world asks for: at the tap, the world it will be; at the entry, the one in hand. */
   room(joined = false, planet = currentPlanet().id, seed = worldSeed.value): { asked: string; newParallelAlpine: boolean } {
@@ -63,7 +76,7 @@ export class EntryWorld {
    * Set the world an entry into that room starts from: a planet's public room is its lobby preview
    * (publicWorlds.ts); any other keeps the settings in hand. Done again, it changes nothing.
    */
-  settle(asked: string, timeOfDay?: number): { target: ReturnType<typeof joinRoom>; appliedPreset: boolean } {
+  settle(asked: string): { target: ReturnType<typeof joinRoom>; appliedPreset: boolean } {
     const { query, shell } = this.page
     if (!shell.enteringSavedWorld) this.firstVisit?.enter(asked)
     const target = joinRoom(asked, currentPlanet().id)
@@ -74,7 +87,6 @@ export class EntryWorld {
         applyPlanet(target.recipe, seed, {
           nameSeed, source: 'preset',
           resetWorld: !query.has('world'),
-          ...(timeOfDay !== undefined ? { timeOfDay } : {}),
         })
         appliedPreset = true
       }

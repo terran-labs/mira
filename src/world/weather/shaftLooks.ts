@@ -12,6 +12,7 @@
  *      darkest land shadow across the ground and the sea.
  *   0  The sliders alone, unscaled.
  */
+import { params } from '../../../shared/params'
 import { volcanicSky } from './volcanicSky'
 import { postVolumetricFogLook } from '../../fx/post/params'
 
@@ -46,11 +47,35 @@ export const SHAFT_LOOKS: readonly ShaftLook[] = [
   { glow: 1.3, forward: 0.04, phaseCap: 1.1, open: 0.32, rays: 0.95, mist: 1.2, trough: 2.2, troughMost: 0.88, tint: [1.06, 0.98, 0.86], fill: 0.6, land: 1.1 },
 ]
 
+/**
+ * Dedicated Fire cosmic shaft look (#1695): keeps open cloudless cosmic violet sky crisp and free of
+ * grey-olive volumetric mist (low open-air share and fill) while carving strong dramatic volcano/ridge
+ * shafts where terrain casts shadow. Strictly scoped to Fire (look === 0); Obsidian stays untouched.
+ */
+export const FIRE_COSMIC_SHAFT_LOOK: ShaftLook = {
+  glow: 1.15,
+  forward: 0.08,
+  phaseCap: 1.0,
+  open: 0.04,
+  rays: 0.95,
+  mist: 0.55,
+  trough: 2.2,
+  troughMost: 0.88,
+  tint: [1.08, 0.76, 0.92],
+  fill: 0.12,
+  land: 1.1,
+}
+
 /** The look in force. A value off the list reads as the nearest one on it. */
 export function shaftLook(value?: number): ShaftLook {
   if (value === undefined) {
     value = postVolumetricFogLook.value
-    if (value === postVolumetricFogLook.def.default && volcanicSky() === 4) value = 3
+    if (value === postVolumetricFogLook.def.default) {
+      const lookIdx = Math.round(Number(params.get('terrain.look')?.value ?? 2))
+      const regime = volcanicSky(lookIdx)
+      if (lookIdx === 0 && regime >= 3) return FIRE_COSMIC_SHAFT_LOOK
+      if (regime === 4) value = 3
+    }
   }
   const index = Number.isFinite(value) ? Math.min(SHAFT_LOOKS.length - 1, Math.max(0, Math.round(value))) : 0
   return SHAFT_LOOKS[index]

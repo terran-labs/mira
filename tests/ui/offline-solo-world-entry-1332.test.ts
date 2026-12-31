@@ -6,6 +6,7 @@ import { NetClient } from '../../src/net'
 import { PublicWorldError } from '../../src/net/publicWorlds'
 import { BiomeBanner } from '../../src/ui/galaxy/BiomeBanner'
 import { Shell } from '../../src/ui/Shell'
+import { openingHour } from '../../src/world/landingHour'
 import { currentPlanet } from '../../src/world/planets'
 
 afterEach(() => {
@@ -143,7 +144,6 @@ describe('Shell offline solo world entry (#1332)', () => {
       roomInput,
       lobbyAddress: { showPlay },
       biomeBanner: { close },
-      lobbySolarHour: () => 11.5,
       requestEntryCursor: vi.fn(),
       stopAttract: vi.fn(),
       begin,
@@ -161,7 +161,8 @@ describe('Shell offline solo world entry (#1332)', () => {
       expect(worldSeed.value).toBe(44123)
       expect(worldNameSeed.value).toBe(778899)
       expect(begin).toHaveBeenCalledOnce()
-      expect(onPlay).toHaveBeenCalledWith({ timeOfDay: 11.5 })
+      expect(onPlay).toHaveBeenCalledOnce()
+      expect(params.get('sun.timeOfDay')!.value).toBe(openingHour())
       expect(enterOfflineSolo).toHaveBeenCalledOnce()
       expect(showPlay).toHaveBeenCalledWith(roomInput.value, expect.stringContaining('alpine.44123'))
       expect(close).toHaveBeenCalledWith(false)
@@ -182,11 +183,11 @@ describe('Shell offline solo world entry (#1332)', () => {
       dropping: false,
       savedEntering: false,
       started: true,
+      onNewWorld: vi.fn(),
       galaxy: { live: false, setSurfaceWorld: vi.fn() },
       roomInput,
       lobbyAddress: { showPlay },
       biomeBanner: { close: vi.fn() },
-      lobbySolarHour: () => 14.0,
       requestEntryCursor: vi.fn(),
       stopAttract: vi.fn(),
       sessionNet: () => ({ switchRoom, enterOfflineSolo }),
@@ -202,6 +203,8 @@ describe('Shell offline solo world entry (#1332)', () => {
       expect(isParallelRoom(switchedRoom)).toBe(true)
       expect(roomInput.value).toBe(switchedRoom)
       expect(currentPlanet().id).toBe('desert')
+      expect(params.get('sun.timeOfDay')!.value).toBe(openingHour())
+      expect(shell.onNewWorld).toHaveBeenCalledOnce()
       expect(worldSeed.value).toBe(91234)
       expect(worldNameSeed.value).toBe(334455)
       expect(enterOfflineSolo).toHaveBeenCalledOnce()

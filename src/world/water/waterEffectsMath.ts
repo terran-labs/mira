@@ -1,3 +1,33 @@
+import { wrapDistance } from '../../../shared/wrap'
+import type { TerrainData } from '../terrain/generate'
+
+/** Dry radius around a landing, apart from the sea (checked by height).
+ * Bound every river segment, including the length between samples. */
+export function inlandClearance(data: Pick<TerrainData,'size'|'lava'|'caves'|'caverns'>, at: {x:number;z:number}) {
+  const {size,lava} = data
+  let distance = size/2
+  function include(p: {x:number;z:number}, radius:number) {
+    distance = Math.min(distance,wrapDistance(p.x,p.z,at.x,at.z,size)-radius)
+  }
+  if(lava.lake)include(lava.lake,lava.lake.radius)
+  for(const pool of lava.pools)include(pool,pool.radius)
+  for(const river of lava.rivers) {
+    if(river.source)include(river.source,river.source.radius)
+    include(river.pool,river.pool.radius)
+    let previous = river.points[0]
+    for(const point of river.points) {
+      include(point,river.width+Math.hypot(point.x-previous.x,point.z-previous.z))
+      previous = point
+    }
+  }
+  for(const cave of data.caves ?? [])if(cave.poolRadius>0)include({x:cave.poolX,z:cave.poolZ},cave.poolRadius)
+  for(const cave of data.caverns ?? []) {
+    const pool = cave.magmaPool ?? cave.mineralPool
+    if(pool)include(pool,2*pool.radius) // Includes the fan spreading out of a spring.
+  }
+  return distance
+}
+
 /** Fraction of a vertical body interval below the liquid surface. */
 export function submergedFraction(bottom:number,top:number,surface:number):number {
   if(!Number.isFinite(bottom)||!Number.isFinite(top)||!Number.isFinite(surface)||top<=bottom)return 0

@@ -4,11 +4,10 @@ import type { HeightSampler } from './sampler'
 import { MARS_BEDS, MARS_WIND, marsStrataStep } from './marsRegolith'
 import { hash2, smoothstep } from './noise'
 import { matchMarsRimNormals } from './marsRunout'
+import { MARS_SKIRT } from './marsSites'
 import type { OutcropArchetype, TerrainOutcropping } from './TerrainOutcroppings'
 
-// Leave room for a foreground cliff even if all other silhouettes are visible.
-export const MARS_SITE_LIMIT = 14
-export const MARS_SKIRT = -0.26
+export { MARS_SITE_LIMIT, MARS_SKIRT } from './marsSites'
 // Fallen stones encode a 0 to 16 metre offset in the lower 15 bits of
 // the wall and apron bytes. Standing cap rock always has wall >= 0.9.
 export const SCREE_UNITS_PER_METRE = 2048

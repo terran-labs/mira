@@ -1,94 +1,162 @@
 import { type BufferAttribute, Color, Float32BufferAttribute, Vector3 } from 'three/webgpu'
 import { Camp, cos, path, PI, sin, V } from './objects/surface'
-import { DRUM, drumFeet } from './drumSite'
+import { DRUM } from './drumSite'
 import type { Detail, Ground } from './fire/hearth'
 
-const TAU = 2 * PI, top = DRUM.head, base = top - .61
-const cedar = 0x783818, cut = 0xd68a4a, knot = 0x54271d, spruce = 0x186771
-const skin = 0xffe6ba, ochre = 0xae4822, gold = 0xda974f
+const TAU = 2 * PI
+const cedar = 0x763718, darkCedar = 0x4b2314, cut = 0xd28a4c, knot = 0x51261b, spruce = 0x1b626c
+const skin = 0xf4dcb2, rawhide = 0xe8c793, cordDark = 0xb87b45, ochre = 0xa84621, gold = 0xcf8c47
+const slate = 0x474c54, slateHi = 0x747b84, snowCol = 0xe3f3fc
 const tint = (hex: number, light = 1) => new Color(hex).multiplyScalar(light)
 const polar = (a: number, r: number, y: number) => new V(r * cos(a), y, r * sin(a))
 export const drumYaw = DRUM.yaw - PI
 export const campX = (x: number, z: number) => DRUM.x + cos(drumYaw) * x + sin(drumYaw) * z
 export const campZ = (x: number, z: number) => DRUM.z - sin(drumYaw) * x + cos(drumYaw) * z
 
-function cradle(c: Camp) {
-  for (const { x, z } of drumFeet) {
-    const foot = c.foot(x, z, -.18)
-    const leg = (t: number) => new V(x * (1 - .31 * sin(PI * t)), foot.y + (base - foot.y) * t, z * (1 - .41 * t))
-    c.rod(path(c.steps(2, 4, 4, 6), leg), .089, tint(0x673724))
+/** Smooth organic snow-drift collar banking cleanly outside the grounded stone plinth. */
+function snowCollar(c: Camp, innerR: number, outerR: number, height: number) {
+  const cols = c.steps(12, 20, 24, 32)
+  c.frame.panel(cols, 3, (u, v) => {
+    const a = u * TAU
+    const wobble = 1 + .05 * sin(5 * a + .8) + .03 * cos(3 * a)
+    const r = innerR + (outerR - innerR) * v * wobble
+    const x = r * cos(a), z = r * sin(a)
     const snow = c.ground(x, z)
-    c.frame.panel(c.steps(5, 8, 8, 10), 3, (u, v) => {
-      const r = .185 * (1 - .8 * v) * (1 + .1 * sin(3 * u * TAU + z))
-      return new V(x + r * cos(u * TAU), snow - .065 + .164 * Math.sqrt(v), z + r * sin(u * TAU))
-    }, (_, v) => tint(0xe5f6ff, .62 + .38 * v), true)
-    if (c.detail) c.rod([leg(.63), leg(.75)], .098, tint(spruce))
-  }
-  for (const s of [-1, 1]) {
-    const rail = (t: number) => new V(.625 * t, base - .075 + .123 * t ** 6, .212 * s)
-    c.rod(path(c.steps(4, 6, 6, 8), u => rail(2 * u - 1)), .098, tint(0x71361f))
-    c.rod([new V(.287 * s, .36, -.29), new V(.287 * s, .36, .29)], .059, tint(knot))
-    for (const end of [-1, 1]) {
-      const tip = rail(end)
-      // End grain, a turquoise collar and a carved bone plug on each horn.
-      c.rod([rail(.91 * end), tip], .104, tint(spruce))
-      c.rod([tip, rail(1.036 * end)], .081, tint(cut))
-      if (c.detail === 2) c.rod([rail(1.03 * end), rail(1.06 * end)], .04, tint(skin))
-    }
-  }
+    const rise = height * (1 - v) * (1 - .45 * v)
+    return new V(x, snow - .04 + rise, z)
+  }, (_, v) => tint(snowCol, .74 + .26 * (1 - v)), true)
 }
 
-function shell(c: Camp) {
-  // A rolled lip over each cut stave. The darker edge of the stave lies in
-  // its shallow groove, with grain running from there to the opposite hoop.
-  // Turn the hoops, bindings and staves in one section. This saves six
-  // long sweeps per drum. Recess the closing cap below the deepest recoil.
-  const bands = c.detail === 0 ? [[.58, 0, knot], [.61, .5, cedar], [.61, .98, skin]] :
-    [[.54, 0, knot], [.635, .05, cut], [.637, .115, cut], [.605, .15, knot],
-      [.616, .2, gold], [.607, .23, cedar], [.616, .51, cedar], [.607, .77, cedar],
-      [.616, .8, gold], [.61, .85, knot], [.635, .9, knot], [.637, .96, cut], [.596, .994, skin], [.59, .93, knot]]
-  const columns = c.steps(14, 28, 28, 42)
-  const row = (v: number) => bands[Math.round(v * (bands.length - 1))]
-  const joint = (u: number) => Math.round(u * columns) % (columns / 14) === 0
-  c.frame.panel(columns, bands.length - 1, (u, v) => {
-    const [r, f, dye] = row(v)
-    return polar(-TAU * u, r - (dye === cedar && joint(u) ? .007 : 0), base + .61 * f)
+/** Grounded carved ring of glacial hearth stones with a crisp flat bevelled top seat. */
+function stonePlinth(c: Camp, outerR: number, topR: number, seatR: number, topY: number, lobes: number) {
+  const cols = c.steps(14, 24, 28, 40)
+  const tiers: readonly [r: number, h: number, shade: number][] = [
+    [outerR, 0, .74],
+    [outerR * .985, .42, .86],
+    [topR * 1.02, .82, .96],
+    [topR, 1.0, 1.02],
+    [seatR, 1.0, .82],
+  ]
+  const last = tiers.length - 1
+  c.frame.panel(cols, last, (u, v) => {
+    const a = u * TAU
+    const [rBase, hFrac] = tiers[Math.round(v * last)]
+    const lobe = Math.abs(sin(lobes * a * .5))
+    const bulge = hFrac < 1 ? (.97 + .04 * lobe) : 1
+    const r = rBase * bulge
+    const x = r * cos(a), z = r * sin(a)
+    const footY = c.ground(x, z) - .18
+    const rimY = topY * (hFrac < .99 ? (.96 + .04 * lobe) : 1)
+    return new V(x, footY + (rimY - footY) * hFrac, z)
   }, (u, v) => {
-    const a = TAU * u, grain = sin(39 * a + 2 * v + .6 * sin(11 * a + 3 * v))
-    const dye = row(v)[2]
-    return dye === cedar ? tint(cedar, (.91 + .18 * grain + .19 * sin(5 * a)) * (c.detail && joint(u) ? .52 : 1))
-      : tint(dye, .94 + .145 * grain)
+    const a = u * TAU
+    const [, hFrac, shade] = tiers[Math.round(v * last)]
+    const crevice = Math.pow(Math.abs(sin(lobes * a * .5)), .35)
+    const grain = .08 * sin(17 * a + 5 * v) + .05 * cos(9 * a - 3 * v)
+    const baseCol = new Color(slate).lerp(new Color(slateHi), .22 + .38 * hFrac * crevice)
+    return baseCol.multiplyScalar(shade * (.78 + .24 * crevice) * (1 + grain))
   }, true)
+  // Solid grounded base floor spanning the stone plinth so sloping snow never opens a gap underneath.
+  c.frame.panel(c.steps(10, 14, 16, 20), 2, (u, v) => {
+    const a = u * TAU, r = outerR * .92 * (1 - .45 * v)
+    const x = r * cos(a), z = r * sin(a)
+    return new V(x, c.ground(x, z) - .17 + .04 * (1 - v), z)
+  }, () => tint(slate, .6), true)
+}
+
+/** Stretched top rawhide membrane (UV island shifted +4 in Y for procedural hide shader). */
+function topMembrane(c: Camp, radius: number, topY: number) {
+  c.frame.panel(c.steps(14, 28, 28, 42), c.steps(1, 3, 3, 5),
+    (u, v) => polar(u * TAU, radius * v, topY - .009 * v ** 6),
+    (u, v) => tint(skin, 1 - .21 * v ** 5 + .075 * v * cos(16 * u * TAU)))
+}
+
+/** Grounded low circular tribal powwow drum on a carved timber-and-stone hearth ring (#1669). */
+function buildPowwowDrum(c: Camp, topY: number) {
+  const baseY = .32
+  stonePlinth(c, .64, .615, .55, .19, 8)
+  snowCollar(c, .625, .665, .07)
+
+  // Low continuous carved cedar hearth-ring cradle seated cleanly atop the stone plinth at y = 0.19.
+  const ringCols = c.steps(16, 28, 32, 44)
+  const ringBands: readonly [r: number, y: number, dye: number][] = [
+    [.58, .185, knot], [.602, .205, darkCedar], [.605, .265, cedar], [.588, .305, knot], [.612, .35, cut],
+  ]
+  c.frame.panel(ringCols, ringBands.length - 1, (u, v) => {
+    const [r, y] = ringBands[Math.round(v * (ringBands.length - 1))]
+    const a = -TAU * u
+    // Four subtle carved hearth-light flutes in the low solid skirt ring.
+    const carve = c.detail ? -.012 * Math.max(0, cos(4 * a)) ** 2 * sin(PI * v) : 0
+    return polar(a, r + carve, y)
+  }, (u, v) => {
+    const [, , dye] = ringBands[Math.round(v * (ringBands.length - 1))]
+    return tint(dye, .88 + .14 * sin(31 * TAU * u + 2 * v))
+  }, true)
+
+  // Broad low cylindrical bentwood powwow drum shell (diameter 1.24 m, height 0.62 m).
+  const bands: readonly [r: number, y: number, dye: number][] = c.detail === 0
+    ? [[.59, baseY, knot], [.62, (baseY + topY) / 2, cedar], [.61, topY - .01, skin]]
+    : [
+        [.56, baseY, knot],
+        [.628, baseY + .035, cut],
+        [.630, baseY + .085, cut],
+        [.602, baseY + .11, knot],
+        [.612, baseY + .15, gold],
+        [.605, baseY + .18, cedar],
+        [.614, (baseY + topY) / 2, cedar],
+        [.605, topY - .15, cedar],
+        [.612, topY - .12, spruce],
+        [.606, topY - .085, knot],
+        [.628, topY - .055, cut],
+        [.630, topY - .02, cut],
+        [.60, topY - .004, skin],
+        [.588, topY - .055, knot],
+      ]
+  const cols = c.steps(16, 28, 32, 44)
+  const row = (v: number) => bands[Math.round(v * (bands.length - 1))]
+  const stave = (u: number) => Math.round(u * cols) % Math.max(1, Math.round(cols / 16)) === 0
+  c.frame.panel(cols, bands.length - 1, (u, v) => {
+    const [r, y, dye] = row(v)
+    return polar(-TAU * u, r - (dye === cedar && c.detail && stave(u) ? .006 : 0), y)
+  }, (u, v) => {
+    const a = TAU * u, grain = sin(37 * a + 2 * v + .5 * sin(11 * a + 3 * v))
+    const dye = row(v)[2]
+    return tint(dye, (.91 + .16 * grain + .14 * sin(5 * a)) * (dye === cedar && c.detail && stave(u) ? .56 : 1))
+  }, true)
+
   if (!c.detail) return
-  for (let i = 0; i < 14; i++) {
+  // 16 taut crisscrossing rawhide side lashings + spruce/ochre binding wraps.
+  for (let i = 0; i < 16; i++) {
     for (const s of [-1, 1]) {
-      // Opposite strands pass over and under instead of cutting through the barrel.
-      const lace = (t: number) => polar(TAU * (i + t * s) / 14, .639 + (.012 + s * .014) * sin(t * PI), base + .054 + .5 * t)
-      c.rod(path(2, lace), .014, tint(s === 1 ? 0xffdfaa : 0xd59255))
-      if (s > 0) c.rod([lace(.39), lace(.59)], .019, tint(i % 2 ? spruce : ochre))
+      const lace = (t: number) => polar(TAU * (i + t * s) / 16, .634 + (.011 + s * .011) * sin(t * PI), baseY + .055 + (topY - baseY - .095) * t)
+      c.rod(path(2, lace), .013, tint(s > 0 ? rawhide : cordDark))
+      if (s > 0) c.rod([lace(.42), lace(.58)], .018, tint(i % 2 ? spruce : ochre))
+    }
+  }
+  // Four restrained ceremonial hanging charms around the firelit front arc.
+  if (c.detail === 2) {
+    for (const ang of [-PI * .78, -PI * .58, -PI * .42, -PI * .22]) {
+      const top = polar(ang, .635, topY - .06)
+      const mid = polar(ang, .648, topY - .22)
+      const tip = polar(ang, .642, topY - .34)
+      c.rod([top, tip], .009, tint(cordDark))
+      c.rod([mid.clone().add(new V(0, .024, 0)), mid.clone().add(new V(0, -.024, 0))], .019, tint(spruce))
+      c.rod([tip.clone().add(new V(0, .035, 0)), tip], .016, tint(skin, .95))
     }
   }
 }
 
-/** The paint follows the vibrating membrane. The raised UV island marks
- * the skin, leaving the rest of the draw for cedar, bone, cord and snow. */
-function membrane(c: Camp) {
-  c.frame.panel(c.steps(14, 28, 28, 42), c.steps(1, 3, 3, 5),
-    (u, v) => polar(u * TAU, .61 * v, top - .009 * v ** 6),
-    (u, v) => tint(skin, 1 - .21 * v ** 5 + .075 * v * cos(14 * u * TAU)))
-}
-
-function withGrain(c: Camp, hide = 0, frostEnd = hide) {
+function withGrain(c: Camp, activeEnd: number, frostEnd: number) {
   const g = c.frame.geometry(), p = g.getAttribute('position')
   const uv = new Float32Array(p.count * 2)
   for (let i = 0; i < p.count; i++) {
-    if (i >= hide && i < frostEnd) {
-      const corner = (i - hide) % 4
+    if (i >= activeEnd && i < frostEnd) {
+      const corner = (i - activeEnd) % 4
       uv[i * 2] = corner % 2 ? 1 : -1
       uv[i * 2 + 1] = corner < 2 ? -5 : -3
     } else {
       uv[i * 2] = p.getX(i)
-      uv[i * 2 + 1] = p.getZ(i) + (i < hide ? 4 : 0)
+      uv[i * 2 + 1] = p.getZ(i) + (i < activeEnd ? 4 : 0)
     }
   }
   g.setAttribute('uv', new Float32BufferAttribute(uv, 2))
@@ -98,10 +166,12 @@ function withGrain(c: Camp, hide = 0, frostEnd = hide) {
 export function drumShape(ground: Ground, detail: Detail, mobile: boolean) {
   const y = ground(DRUM.x, DRUM.z)
   const c = new Camp((x, z) => ground(campX(x, z), campZ(x, z)) - y, detail, mobile, 0)
-  membrane(c)
-  const hide = c.frame.vertexCount
-  // Three crossing discs keep a round silhouette even from straight above.
-  // Save their unit offsets once so the moving grains only update positions.
+
+  // Put the vibrating membrane first (vertices 0 .. activeEnd) so `shake()` updates only one contiguous range.
+  topMembrane(c, DRUM.headRadius, DRUM.head)
+  const activeEnd = c.frame.vertexCount
+
+  // Three crossing frost-dust discs keep a soft round silhouette from any camera angle.
   const grains = c.steps(0, 25, 30, 44)
   for (let i = 0; i < grains; i++) {
     const dye = () => tint(0xe3faff, 1.45)
@@ -110,32 +180,35 @@ export function drumShape(ground: Ground, detail: Detail, mobile: boolean) {
     c.frame.panel(1, 1, (u, v) => new V(2 * v - 1, 0, 2 * u - 1), dye)
   }
   const frostEnd = c.frame.vertexCount
-  cradle(c)
-  shell(c)
-  const geometry = withGrain(c, hide, frostEnd)
+
+  buildPowwowDrum(c, DRUM.head)
+
+  const geometry = withGrain(c, activeEnd, frostEnd)
   const p = geometry.getAttribute('position') as BufferAttribute
-  const offsets = p.array.slice(hide * 3, frostEnd * 3)
+  const offsets = p.array.slice(activeEnd * 3, frostEnd * 3)
   geometry.rotateY(drumYaw).translate(DRUM.x, y, DRUM.z)
-  const rest = Float32Array.from({ length: hide }, (_, i) => p.getY(i))
-  const weights = Float32Array.from({ length: hide }, (_, i) =>
-    Math.max(0, 1 - ((p.getX(i) - DRUM.x) ** 2 + (p.getZ(i) - DRUM.z) ** 2) / .61 ** 2))
+
+  const restY = Float32Array.from({ length: activeEnd }, (_, i) => p.getY(i))
+  const weights = Float32Array.from({ length: activeEnd }, (_, i) =>
+    Math.max(0, 1 - ((p.getX(i) - DRUM.x) ** 2 + (p.getZ(i) - DRUM.z) ** 2) / (DRUM.headRadius ** 2)))
+
   let last = NaN
   function shake(age: number, force: number) {
     const t = age < .42 ? age : -1
     if (last === t) return
     last = t
     const dip = t < 0 ? 0 : -.019 * force * Math.cos(87 * t) * Math.exp(-15 * t)
-    for (let i = 0; i < hide; i++) p.setY(i, rest[i] + dip * weights[i])
+    for (let i = 0; i < activeEnd; i++) p.setY(i, restY[i] + dip * weights[i])
     for (let i = 0; i < grains; i++) {
       const a = i * 2.4, dt = Math.max(0, t - .005 * (i % 4))
       const life = Math.min(1, dt / (.24 + .04 * (i % 5)))
-      const r = .52 + .085 * sin(i) + life * .23
-      const h = y + top + life * (1 - life) * (.51 + .42 * force + .39 * cos(5 * i))
+      const r = DRUM.headRadius * .86 + .085 * sin(i) + life * .23
+      const h = y + DRUM.head + life * (1 - life) * (.51 + .42 * force + .39 * cos(5 * i))
       const size = (.016 + .008 * sin(13 * i)) * sin(PI * Math.sqrt(life))
       const x = DRUM.x + r * cos(a), z = DRUM.z + r * sin(a)
       for (let j = i * 12; j < (i + 1) * 12; j++) {
         const k = j * 3
-        p.setXYZ(hide + j, x + size * offsets[k], h + size * offsets[k + 1], z + size * offsets[k + 2])
+        p.setXYZ(activeEnd + j, x + size * offsets[k], h + size * offsets[k + 1], z + size * offsets[k + 2])
       }
     }
     p.clearUpdateRanges()
@@ -165,6 +238,6 @@ export function strikerShape(mobile: boolean) {
     const a = TAU * u, b = PI * v
     const r = DRUM.felt * sin(b) * (1 + .043 * sin(a * 5 + b))
     return new Vector3(DRUM.shaft - DRUM.felt * cos(b), r * cos(a), r * sin(a))
-  }, (u, v) => tint(v < .18 ? ochre : v < .26 ? gold : 0xffedce, .82 + .18 * sin(TAU * 7 * u + 5 * v) + .14 * v))
-  return withGrain(c)
+  }, (u, v) => tint(v < .18 ? ochre : v < .26 ? gold : 0xf6e2bf, .82 + .18 * sin(TAU * 7 * u + 5 * v) + .14 * v))
+  return withGrain(c, 0, 0)
 }

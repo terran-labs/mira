@@ -20,7 +20,7 @@ const PARTS: Record<string, readonly string[]> = {
  */
 const SEEN = 300
 
-const partOf = (material: string | undefined): readonly string[] | undefined => PARTS[(material ?? '').replace(/ showroom \d$/, '')]
+const partName = (material: string | undefined): string => (material ?? '').replace(/ showroom \d$/, '')
 
 /** The name to hold a shader back by: its material's, unless that one name stands for two shaders. */
 export function shaderName(object: object, material: { name?: string; userData?: Record<string, unknown> } | undefined): string | undefined {
@@ -30,7 +30,7 @@ export function shaderName(object: object, material: { name?: string; userData?:
 }
 
 /** The vehicles that wear this material, when it is one of these parts. */
-export const lateVehiclePartOwners = (material: string): readonly string[] => partOf(material) ?? []
+export const lateVehiclePartOwners = (material: string): readonly string[] => PARTS[partName(material)] ?? []
 
 const VEHICLE_KIND_RE = /^(omega|cyber|rey)/
 
@@ -49,6 +49,9 @@ function seenVehicleKind(object: Object3D): string | undefined {
 export function vehiclesSeen(scene: Object3D, own: Object3D | undefined, at: { x: number; z: number }, size: number, within = SEEN): Set<string> {
   const seen = new Set<string>(), away = (d: number) => size > 0 ? Math.abs(d - size * Math.round(d / size)) : Math.abs(d)
   for (const object of scene.children) {
+    // A convoy's origin is not a vehicle position. It supplies its entry
+    // materials separately and asks for running gear as the flight settles.
+    if (object.userData.vehicleFleet) continue
     const kind = seenVehicleKind(object)
     if (kind && (object === own || Math.hypot(away(object.position.x - at.x), away(object.position.z - at.z)) < within)) seen.add(kind)
   }
@@ -56,8 +59,9 @@ export function vehiclesSeen(scene: Object3D, own: Object3D | undefined, at: { x
 }
 
 /** Whether a shader can be asked for last: a part of vehicles of which none is `seen`. */
-export function isLateVehiclePart(material: string | undefined, seen: ReadonlySet<string>): boolean {
-  return partOf(material)?.every(kind => !seen.has(kind)) ?? false
+export function isLateVehiclePart(material: string | undefined, seen: ReadonlySet<string>, required?: ReadonlySet<string>): boolean {
+  const part = partName(material)
+  return !required?.has(part) && (PARTS[part]?.every(kind => !seen.has(kind)) ?? false)
 }
 
 /** By kind, when its parts can be drawn. */
@@ -68,7 +72,7 @@ const KINDS = ['cyber', 'omega', 'rey']
 
 /** These materials' shaders are to come. Until then such a rider is not shown, and a switch to such a vehicle waits. */
 export function vehiclePartsAsked(materials: readonly string[], ready: Promise<void>): void {
-  for (const kind of new Set(materials.flatMap(name => partOf(name) ?? []))) {
+  for (const kind of new Set(materials.flatMap(lateVehiclePartOwners))) {
     const before = waits.get(kind)
     const all: Promise<void> = (before ? Promise.all([before, ready]) : ready).then(() => {
       if (waits.get(kind) !== all) return

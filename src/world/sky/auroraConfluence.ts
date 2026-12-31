@@ -3,7 +3,7 @@ import { smoothstep } from './skyMath'
 
 // Minimum storm activity and peak brightness, indexed by terrain.look.
 const FIELDS = [
-  [0.55, 0.52], [0.85, 0.40], [0.10, 1.00],
+  [0.48, 0.98], [0.85, 0.40], [0.10, 1.00],
   [0.60, 0.48], [0.06, 1.16], [0.14, 1.05],
   [0.88, 0.36], [1.00, 0.00], [0.52, 0.55],
   // 9 Ares IV: thin air and no magnetic field to speak of: rare, and faint when it comes.

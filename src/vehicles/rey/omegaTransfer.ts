@@ -514,17 +514,28 @@ export class OmegaTransfer {
       }
     }
     const join = T.MathUtils.smoothstep(this.joinTime, 0, EXIT_JOIN_SECONDS)
+    const prevYaw = Math.atan2(
+      2 * (root.quaternion.y * root.quaternion.w + root.quaternion.x * root.quaternion.z),
+      1 - 2 * (root.quaternion.y * root.quaternion.y + root.quaternion.z * root.quaternion.z),
+    )
     root.position.set(x, T.MathUtils.lerp(walkY, this.livePosition.y, join), z)
     if (this.effect || Math.hypot(dx, dz) < .08) this.walkFacing.copy(this.liveFacing)
     else this.walkFacing.setFromAxisAngle(UP, Math.atan2(-dx, -dz))
     root.quaternion.copy(this.exitFacing)
       .slerp(this.walkFacing, T.MathUtils.smoothstep(progress, 0, .22))
       .slerp(this.liveFacing, T.MathUtils.smoothstep(progress, .65, 1))
+    const nextYaw = Math.atan2(
+      2 * (root.quaternion.y * root.quaternion.w + root.quaternion.x * root.quaternion.z),
+      1 - 2 * (root.quaternion.y * root.quaternion.y + root.quaternion.z * root.quaternion.z),
+    )
+    const dYaw = Math.atan2(Math.sin(nextYaw - prevYaw), Math.cos(nextYaw - prevYaw))
+    const steer = dt > 0 ? T.MathUtils.clamp(-dYaw / (dt * 4.5), -1, 1) : 0
 
     const speed = dt > 0 ? Math.hypot(dx, dz) * (blend - T.MathUtils.smoothstep(previous, 0, 1)) / dt : 0
     rig.update({
-      dt, speed, forwardSpeed: speed, lateralSpeed: 0, verticalSpeed: 0, steer: 0,
+      dt, speed, forwardSpeed: speed, lateralSpeed: 0, verticalSpeed: 0, steer,
       grounded: true, boardBlend: 0, bankRad: 0, glideBlend: 0, towed: false, crouch: 0,
+      wind: this.rey.wind,
     })
     // Carry the last planted pose into the ordinary gait instead of
     // snapping to the saved walk cycle on the first frame of the step.
@@ -549,7 +560,10 @@ export class OmegaTransfer {
     this.rig.head.visible = true
     this.rig.pelvis.visible = true
     this.rig.boardAnchor.visible = this.boardVisible
-    if (this.exitWalk && this.joinTime >= EXIT_JOIN_SECONDS) return
+    if (this.exitWalk && this.joinTime >= EXIT_JOIN_SECONDS) {
+      if (!this.entering) this.rey.noteExitTransfer()
+      return
+    }
     this.rig.pelvis.position.copy(this.pelvisPosition)
     for (const { joint, rotation } of this.joints) joint.quaternion.copy(rotation)
     if (this.entering) this.rig.syncPose(0)
@@ -652,7 +666,7 @@ export class OmegaTransfer {
       for (const { joint, rotation } of this.joints) joint.quaternion.slerp(rotation, rest)
     }
     const holdSill = ease(time, .98, 1.25) * (1 - seated)
-    rig.syncPose(dt, this.capeGather, this.tailDeflection, -look, Math.max(exterior, seated, holdSill * .65), this.tailLift)
+    rig.syncPose(dt, this.capeGather, this.tailDeflection, -look, Math.max(exterior, seated, holdSill * .65), this.tailLift, 0, 0, this.rey.wind)
   }
 
   private target(from: Point, to: Point, blend: number, lift = 0): void {

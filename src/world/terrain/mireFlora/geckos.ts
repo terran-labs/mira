@@ -86,11 +86,10 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
   caves?: Pick<import('../caves/Caverns').Caverns, 'watchInterior'>, game?: Game) {
   const { size, seed } = sampler.data
   const { circles, searchMs } = prepared
-  // A stand-alone grove has no cave to visit. In a world with caverns the
-  // band belongs to the shore even before a renderer can warm its meshes.
-  const sites = caves ? circles : circles.filter(site=>!site.tidal)
+  const sites = circles
   const concert = new GeckoConcert(sites, size, dayNow)
-  const hall = game?.warmHiddenMeshes ? sites.find(site=>site.tidal) : undefined
+  const cathedral = sites.find(site=>site.tidal)
+  const hall = caves && game?.warmHiddenMeshes ? cathedral : undefined
   let venue: ReturnType<typeof import('./tidalVenue').createTidalVenue> | undefined
   let loading: Promise<void> | undefined, disposed = false, retryAfter = 0, visitingHall = false
   function prepareHall() {
@@ -341,12 +340,12 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
   // Seat the audience before a saved driver or Meet visitor arrives. Once
   // the show starts, retain their actual places when the camera turns away.
   const fans = fanCount(mobile)
-  const dancers = hall ? Array.from({length:roles.length+fans},(_,i)=>{
-    if (i<roles.length) return geckoResident(hall.x,hall.y,hall.z,.68)
-    const {dirX,dirZ} = hall.tidal!
+  const dancers = cathedral ? Array.from({length:roles.length+fans},(_,i)=>{
+    if (i<roles.length) return geckoResident(cathedral.x,cathedral.y,cathedral.z,.68)
+    const {dirX,dirZ} = cathedral.tidal!
     const a = audienceAngle(i-roles.length,fans), r = audienceRadius(i)
-    const x = hall.x-dirZ*r*sin(a)-dirX*r*cos(a), z = hall.z+dirX*r*sin(a)-dirZ*r*cos(a)
-    return geckoResident(x,hall.ground(x,z),z,.68,hall)
+    const x = cathedral.x-dirZ*r*sin(a)-dirX*r*cos(a), z = cathedral.z+dirX*r*sin(a)-dirZ*r*cos(a)
+    return geckoResident(x,cathedral.ground(x,z),z,.68,cathedral)
   }) : []
   for (const resident of dancers) resident.gone=true
   const residents = [...stages.flatMap(s => s.site.tidal ? dancers : [...s.players,...s.fans].map(p => p.resident)),

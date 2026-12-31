@@ -27,11 +27,16 @@ export function fireCut(plane: Signal) {
 // sites into plates. Ignore rivals on the same plate when measuring
 // the gap. Those healed seams lose the change in slope and gloss too.
 //
+// Estimate the plate's projected width from the winning site's weight
+// and the smooth hillside footprint. Lose tilt and polish with the seam.
+// A secondary fracture that meets the boundary at less than 60 degrees
+// heals into the adjacent shard. The squared dot tests either direction.
+// At a three-way meeting, let the short return run into the next plate
+// when both sides lead to the same neighbour.
+//
 // The two backends share this arithmetic. Keeping the local variables
 // inside a single compact function matters for the phone shader budget.
 const fracture = `
-  float nearMask = (1.0 - smoothstep(68.0,119.0,rangeM)) * (1.0 - smoothstep(0.22,0.82,foot));
-  float sharp = (1.0 - smoothstep(0.025,0.092,foot)) * nearMask;
   vec2 a = p.xz + vec2(0.13,-0.19) * p.y;
   vec2 uv = (a + sin(a.yx * 0.125) * 2.6) * vec2(0.274,0.36);
   vec2 q = fract(uv);
@@ -42,6 +47,11 @@ const fracture = `
   vec4 d = x*x + z*z - w * 0.874;
   float best = min(min(d.x,d.y),min(d.z,d.w));
   vec4 win = step(d,vec4(best));
+  float pixels = (1.9 + 2.4*dot(w,win))/max(foot,0.001);
+  float nearField = 1.0 - smoothstep(68.0,119.0,rangeM);
+  float resolved = smoothstep(14.0,60.0,pixels);
+  float nearMask = nearField * resolved;
+  float sharp = (1.0 - smoothstep(0.025,0.092,foot)) * nearMask;
 
   vec2 g = uv * vec2(0.49,0.5) + uv.yx * vec2(0.17,-0.15);
   vec4 u = floor(vec4(g.x) + x*0.49 + z*0.17 + w*0.44);
@@ -52,13 +62,24 @@ const fracture = `
   float seed = dot(seeds,win);
   vec4 other = d + step(abs(seeds - vec4(seed)),vec4(0.00001))*4.0;
   float nextD = min(min(other.x,other.y),min(other.z,other.w));
-  float rival = dot(seeds,step(other,vec4(nextD)));
-  float gap = (nextD - best)*1.53;
+  vec4 runner = step(other,vec4(nextD));
+  float rival = dot(seeds,runner);
+  vec4 remaining = other + runner*8.0;
+  float third = min(min(remaining.x,remaining.y),min(remaining.z,remaining.w));
+  float bend = dot(step(remaining,vec4(third)),step(abs(seeds-vec4(rival)),vec4(0.00001)));
+  float join = bend*(1.0-smoothstep(0.12,0.58,third-best));
+  float gap = (nextD - best)*1.53 + join*0.23;
   float high = step(rival,seed);
 
   vec2 r = g - origin - vec2(0.3,0.68);
-  vec2 f = vec2(r.x + (seed - 0.28)*r.y, r.y - (seed + 0.61)*r.x);
-  float split = smoothstep(0.45,0.71,abs(fold) + 0.8*fract(seed*8.7));
+  float turn = seed - 0.28;
+  vec2 f = r + vec2(r.y,-r.x)*turn;
+  vec2 wall = vec2(dot(x,runner-win),dot(z,runner-win));
+  vec2 cut = vec2(0.49,0.17) + vec2(-0.15,0.5)*turn;
+  vec2 axis = mix(cut,vec2(-cut.y,cut.x),step(abs(f.y),abs(f.x)));
+  float cosine = dot(wall,axis);
+  float acute = step(0.25*dot(wall,wall)*dot(axis,axis),cosine*cosine);
+  float split = smoothstep(0.45,0.71,abs(fold) + 0.8*fract(seed*8.7)) * (1.0-acute*(1.0-smoothstep(0.1,0.73,gap)));
   float shard = min(abs(f.x),abs(f.y))*5.0;
   float edge = min(gap,shard + (1.0 - split)*0.42);
   float wedge = step(0.0,f.x*f.y);
@@ -75,7 +96,8 @@ const fracture = `
   vec2 tilt = sin(vec2(0.0,1.57) + vec2(seed*57.3)) * (0.033+0.06*polish);
   vec2 slope = tilt*nearMask + vec2(rim*0.17);
   float tone = (1.0 + polish*0.85 + band*0.051 + rim*2.1)*(1.0 - seam*0.84)*(1.0 - shade*0.65)*(1.0 + fold*0.28);
-  float gloss = clamp(0.46 - polish*0.29 + fine*0.082 + band*0.012 + seam*0.35 - rim*0.37 - fold*0.055,0.16,0.89);
+  float facet = clamp(0.46 - polish*0.29 + fine*0.082 + band*0.012 + seam*0.35 - rim*0.37 - fold*0.055,0.16,0.89);
+  float gloss = mix(facet,0.505,nearField*(1.0-resolved));
   return vec4(slope,tone,gloss);
 `
 const fractureGL = glslFn(compact(`vec4 firePlate(vec3 p, float fine, float mid, float fold, float foot, float rangeM) {${fracture}}`))
