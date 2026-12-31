@@ -4219,6 +4219,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     }
     const crack = crackDark(), hollow: GroundNode = crack ? float(bakedAo).mul(float(1).sub(crack.mul(FAULT_CRACK.shade))) : bakedAo
     // Restore the original graph only when leaving a glazed or a cracked variant.
+    let bankReturn: GroundNode | undefined
     let ownAo = crack ? skipInNormalsPrePass(hollow, float(1)) : groundAo
     curFireGlass = float(0)
     curFireNatural = float(0)
@@ -4250,6 +4251,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const contact = glass.mul(loam.w).toVar()
       material.roughnessNode = mix(float(material.roughnessNode as GroundNode), slab.rough, glass).add(contact.mul(1.6)).min(1)
       ownAo = skipInNormalsPrePass(hollow.mul(float(1).sub(glass.mul(slab.crack).mul(.87)).sub(contact.mul(1.2))), float(1))
+      // The bank bounce includes a constant return from black basalt.
+      // Let the exposed facets catch it, but keep it out of deep joints.
+      bankReturn = mix(float(1), slab.tone.clamp(.08, 1.8), glass)
       curFireGlass = glass.mul(curRift.w.min(1))
       curFireNatural = natural
     }
@@ -4292,7 +4296,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const contactGloss = biomeLava && rich
       ? (h: GroundNode, weight: GroundNode) => max(invHermite(h, 1, 1 / 11).mul(weight).sub(invHermite(aboveSea, 1, 1 / 11)), 0).mul(glow).mul(0.12)
       : undefined
-    const bank = bankGround(p, surfaceNormal, camDist, material.colorNode, material.roughnessNode, time, contactGloss, biomeFire)
+    const bank = bankGround(p, surfaceNormal, camDist, material.colorNode, material.roughnessNode, time, contactGloss, biomeFire, bankReturn)
     material.colorNode = bank.colour
     material.roughnessNode = bank.roughness
     material.emissiveNode = buildBaseEmissive(biomeLava, biomeSeam, biomeSnow, biomeRouteLook, includeDecking, biomeKalraith, bank.contact).add(bank.light)
