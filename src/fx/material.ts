@@ -690,76 +690,82 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
 
   // Bubbles (Medium and up), in world metres: one possible bubble per 6 m cell, about a third of cells active.
   const cellSize = 6
-  const bubbles = Fn(() => {
+  // Use two grids but emit the complete bubble and burst code only once.
+  // Keep the grid calculation in the caller so the six metre lattice on
+  // existing surfaces keeps its original precision at cell boundaries.
+  const bubbleAt = Fn(([g, age]: [Node<'vec2'>, Node<'float'>]) => {
     const out = vec2(0, 0).toVar()
-    If(detail.greaterThan(0.5).and(distSq.lessThan(380 * 380)), () => {
-      // Keep the original six metre grid for falls and other worlds. The
-      // drifting sea needs an integer number of cells across the tile.
-      const g = positionWorld.xz.mul(1 / cellSize).toVar()
-      const id = floor(g).toVar(), f = fract(g).toVar()
-      if (unified) {
-        const c = attribute<'vec2'>('confluence', 'vec2')
-        const wet = attribute<'float'>('edge', 'float').greaterThan(.4).or(c.x.greaterThan(.5))
-        If(raftStyle.greaterThan(.5).and(c.x.greaterThanEqual(0)).and(c.y.greaterThan(0)).and(wet).and(faceDirection.greaterThan(0)), () => {
-          const grid = fract(positionWorld.xz.mul(bedFrame.x)).mul(256).toVar()
-          id.assign(floor(grid))
-          f.assign(fract(grid))
-        })
-      }
-      const h2 = hash(id.add(17.1)).toVar()
-      If(h2.greaterThan(0.62), () => {
-        const h1 = hash(id).toVar()
-        const period = h1.mul(6).add(4)
-        const phase = fract(clock.div(period).add(h1.mul(3.7))).toVar()
-        const centre = vec2(hash(id.add(3.3)).mul(0.5).add(0.25), hash(id.add(9.1)).mul(0.5).add(0.25))
-        const df = f.sub(centre).toVar()
-        const radius = float(1.45).toVar()
-        If(phase.lessThan(0.85), () => { radius.assign(hermite(phase, 0, 1 / 0.85).mul(1.25).add(0.2)) })
-        const swelling = float(1).toVar()
-        If(phase.greaterThan(0.86), () => {
-          If(phase.lessThan(0.88), () => { swelling.assign(invHermite(phase, 0.86, 50)) }).Else(() => { swelling.assign(0) })
-        })
-        // During swelling (86% of cycle), ring == 0 and r >= rawDist * 0.83; compare squared
-        // cell-space distance first to skip sqrt + both bubble noises on ~70% of cell pixels.
-        const maxCellR = radius.mul(1.25 / (0.83 * cellSize)).toVar()
-        const dfSq = df.dot(df).toVar()
-        If(swelling.lessThan(0.999).or(dfSq.lessThan(maxCellR.mul(maxCellR))), () => {
-          const rawDist = dfSq.sqrt().mul(cellSize)
-          const r = rawDist.mul(noise(f.mul(5).add(id)).mul(0.35).add(0.83)).toVar()
-          const dome = float(0).toVar()
-          const rimDark = float(0).toVar()
-          If(swelling.greaterThan(0.001), () => {
-            const rn = r.div(radius).toVar()
-            If(rn.lessThan(1.0), () => {
-              If(rn.greaterThan(0.1), () => { dome.assign(invHermite(rn, 0.1, 1 / 0.9).mul(swelling)) })
-                .Else(() => { dome.assign(swelling) })
-            })
-            // Rise [0.7, 1.0] and fall [1.0, 1.25] are disjoint: skip outside (0.7, 1.25).
-            If(rn.greaterThan(0.7).and(rn.lessThan(1.25)), () => {
-              If(rn.lessThan(1.0), () => { rimDark.assign(hermite(rn, 0.7, 1 / 0.3).mul(swelling)) })
-                .Else(() => { rimDark.assign(invHermite(rn, 1, 4).mul(swelling)) })
-            })
-          })
-          const ringTerm = float(0).toVar()
-          // Burst ring is strictly zero while swelling == 1 (86% of cycle): skip burstT, ring Hermite, and ring noise.
-          If(swelling.lessThan(0.999), () => {
-            const burstT = float(0).toVar()
-            If(phase.greaterThan(0.88), () => { burstT.assign(hermite(phase, 0.88, 1 / 0.12)) })
-            const ringOff = r.sub(radius.add(burstT.mul(2.5))).abs().toVar()
-            If(ringOff.lessThan(0.35), () => {
-              const ring = invHermite(ringOff, 0, 1 / 0.35).mul(float(1).sub(burstT)).mul(float(1).sub(swelling)).toVar()
-              If(ring.greaterThan(0.001), () => {
-                ringTerm.assign(ring.mul(0.3).mul(noise(f.mul(9).add(id.mul(1.7)))))
-              })
-            })
-          })
-          const active = float(1).toVar()
-          If(h2.lessThan(0.66), () => { active.assign(hermite(h2, 0.62, 25)) })
-          // Soft and uneven: a swelling of brighter melt and a broken ripple, never a disc or a drawn ring.
-          const bubbleNow = active.mul(max(dome.mul(0.6), ringTerm))
-          out.assign(vec2(bubbleNow, rimDark.mul(active)))
-        })
+    const id = floor(g).toVar()
+    const h2 = hash(id.add(17.1)).toVar()
+    If(h2.greaterThan(0.62), () => {
+      const f = fract(g).toVar()
+      const h1 = hash(id).toVar()
+      const period = h1.mul(6).add(4)
+      const phase = fract(age.div(period).add(h1.mul(3.7))).toVar()
+      const centre = vec2(hash(id.add(3.3)).mul(0.5).add(0.25), hash(id.add(9.1)).mul(0.5).add(0.25))
+      const df = f.sub(centre).toVar()
+      const radius = float(1.45).toVar()
+      If(phase.lessThan(0.85), () => { radius.assign(hermite(phase, 0, 1 / 0.85).mul(1.25).add(0.2)) })
+      const swelling = float(1).toVar()
+      If(phase.greaterThan(0.86), () => {
+        If(phase.lessThan(0.88), () => { swelling.assign(invHermite(phase, 0.86, 50)) }).Else(() => { swelling.assign(0) })
       })
+      // During swelling (86% of cycle), ring == 0 and r >= rawDist * 0.83; compare squared
+      // cell-space distance first to skip sqrt + both bubble noises on ~70% of cell pixels.
+      const maxCellR = radius.mul(1.25 / (0.83 * cellSize)).toVar()
+      const dfSq = df.dot(df).toVar()
+      If(swelling.lessThan(0.999).or(dfSq.lessThan(maxCellR.mul(maxCellR))), () => {
+        const rawDist = dfSq.sqrt().mul(cellSize)
+        const r = rawDist.mul(noise(f.mul(5).add(id)).mul(0.35).add(0.83)).toVar()
+        const dome = float(0).toVar()
+        const rimDark = float(0).toVar()
+        If(swelling.greaterThan(0.001), () => {
+          const rn = r.div(radius).toVar()
+          If(rn.lessThan(1.0), () => {
+            If(rn.greaterThan(0.1), () => { dome.assign(invHermite(rn, 0.1, 1 / 0.9).mul(swelling)) })
+              .Else(() => { dome.assign(swelling) })
+          })
+          // Rise [0.7, 1.0] and fall [1.0, 1.25] are disjoint: skip outside (0.7, 1.25).
+          If(rn.greaterThan(0.7).and(rn.lessThan(1.25)), () => {
+            If(rn.lessThan(1.0), () => { rimDark.assign(hermite(rn, 0.7, 1 / 0.3).mul(swelling)) })
+              .Else(() => { rimDark.assign(invHermite(rn, 1, 4).mul(swelling)) })
+          })
+        })
+        const ringTerm = float(0).toVar()
+        // Burst ring is strictly zero while swelling == 1 (86% of cycle): skip burstT, ring Hermite, and ring noise.
+        If(swelling.lessThan(0.999), () => {
+          const burstT = float(0).toVar()
+          If(phase.greaterThan(0.88), () => { burstT.assign(hermite(phase, 0.88, 1 / 0.12)) })
+          const ringOff = r.sub(radius.add(burstT.mul(2.5))).abs().toVar()
+          If(ringOff.lessThan(0.35), () => {
+            const ring = invHermite(ringOff, 0, 1 / 0.35).mul(float(1).sub(burstT)).mul(float(1).sub(swelling)).toVar()
+            If(ring.greaterThan(0.001), () => {
+              ringTerm.assign(ring.mul(0.3).mul(noise(f.mul(9).add(id.mul(1.7)))))
+            })
+          })
+        })
+        const active = float(1).toVar()
+        If(h2.lessThan(0.66), () => { active.assign(hermite(h2, 0.62, 25)) })
+        // Soft and uneven: a swelling of brighter melt and a broken ripple, never a disc or a drawn ring.
+        const bubbleNow = active.mul(max(dome.mul(0.6), ringTerm))
+        out.assign(vec2(bubbleNow, rimDark.mul(active)))
+      })
+    })
+    return out
+  }).setLayout({
+    name: 'lavaBubble', type: 'vec2',
+    inputs: [{ name: 'grid', type: 'vec2' }, { name: 'age', type: 'float' }],
+  })
+  const bubbles = Fn(() => {
+    const out = vec2(0).toVar()
+    If(detail.greaterThan(0.5).and(distSq.lessThan(380 * 380)), () => {
+      const original = () => out.assign(bubbleAt(positionWorld.xz.mul(1 / cellSize), clock))
+      if (!unified) { original(); return }
+      const c = attribute<'vec2'>('confluence', 'vec2')
+      const wet = attribute<'float'>('edge', 'float').greaterThan(.4).or(c.x.greaterThan(.5))
+      If(raftStyle.greaterThan(.5).and(c.x.greaterThanEqual(0)).and(c.y.greaterThan(0)).and(wet).and(faceDirection.greaterThan(0)), () => {
+        out.assign(bubbleAt(fract(positionWorld.xz.mul(bedFrame.x)).mul(256), clock))
+      }).Else(() => { original() })
     })
     return out
   })().toVar()
@@ -861,6 +867,20 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     : null
   const lavaShoreChillFn = shoreDepthNode ? makeLavaShoreChillFn() : null
 
+  // The two flow phases and still lava use the same four frequency bands.
+  // Share one shader function, including the distance gate for fine detail.
+  const sampleFlow = Fn(([q, off, rangeSq]: [Node<'vec2'>, Node<'vec2'>, Node<'float'>]) => {
+    const c = float(.5).toVar()
+    If(rangeSq.lessThan(19600), () => {
+      const n = noise(q.mul(6.3).sub(off.mul(1.7)))
+      c.assign(mix(float(.5), n, invHermite(rangeSq.sqrt(), 80, 1 / 60)))
+    })
+    return vec4(noise(q), noise(q.mul(2.17).add(off.mul(.43))), c, noise(q.mul(.42).add(vec2(7.3, -4.1))))
+  }).setLayout({
+    name: 'lavaFlowBands', type: 'vec4',
+    inputs: [{ name: 'q', type: 'vec2' }, { name: 'off', type: 'vec2' }, { name: 'rangeSq', type: 'float' }],
+  })
+
   /**
    * The surface's colour for one pattern: `metres` are its coordinates and `dir` the way it
    * creeps in them. For confluence rivers (#212), `excessFlowArg = (excessX, excessZ, flowAmt)`
@@ -886,28 +906,12 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     })
     const q = coordinates.add(warp).sub(offset).toVar()
     const flowAmt = excessFlowArg.z.toVar()
-    const a = float(0).toVar(), b = float(0).toVar(), c = float(0.5).toVar(), broad = float(0.5).toVar(), ropes = float(0.5).toVar()
+    const bands = vec4(0).toVar(), ropes = float(0).toVar()
+    const rangeSq = unified ? select(uHasFar!, distSqArg, float(0)) : (o.far ? distSqArg : float(0))
+    const rope = (at: Node<'vec2'>, sample: Node<'vec4'>) =>
+      noise(vec2(at.dot(across).mul(1.3), at.dot(dir).mul(5.5)).add(sample.yx.mul(2.2)))
     const qFlow0 = vec2(q).toVar(), qFlow1 = vec2(q).toVar()
     const flowPhaseW = float(0).toVar(), flowVarGain = float(1).toVar()
-    const sampleDetailC = (qIn: Node<'vec2'>, offIn: Node<'vec2'>): Node<'float'> => {
-      if (unified || o.far) {
-        return Fn(() => {
-          const out = float(0.5).toVar()
-          const nearEnough = unified ? uHasFar!.not().or(distSqArg.lessThan(19600)) : distSqArg.lessThan(19600)
-          If(nearEnough, () => {
-            const n63 = noise(qIn.mul(6.3).sub(offIn.mul(1.7)))
-            const fullDetail = unified ? uHasFar!.not().or(distSqArg.lessThanEqual(6400)) : distSqArg.lessThanEqual(6400)
-            If(fullDetail, () => {
-              out.assign(n63)
-            }).Else(() => {
-              out.assign(mix(float(0.5), n63, invHermite(distSqArg.sqrt(), 80, 1 / 60)))
-            })
-          })
-          return out
-        })()
-      }
-      return noise(qIn.mul(6.3).sub(offIn.mul(1.7)))
-    }
     If(flowAmt.greaterThan(0.001), () => {
       // 2-phase cyclic world-space flow-map advection (#212): both phases converge identically
       // to `q` as `flowAmt -> 0`, and variance-preserving blending keeps river veins crisp.
@@ -927,32 +931,18 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       const q1 = coordinates.add(warp).sub(off1).toVar()
       qFlow0.assign(q0)
       qFlow1.assign(q1)
-      const mixVP = (v0: Node<'float'>, v1: Node<'float'>) => mix(v0, v1, w).sub(0.5).mul(varGain).add(0.5).clamp(0, 1)
-      const a0 = noise(q0).toVar(), a1 = noise(q1).toVar()
-      const b0 = noise(q0.mul(2.17).add(off0.mul(0.43))).toVar(), b1 = noise(q1.mul(2.17).add(off1.mul(0.43))).toVar()
-      const c0 = sampleDetailC(q0, off0).toVar(), c1 = sampleDetailC(q1, off1).toVar()
-      const br0 = noise(q0.mul(0.42).add(vec2(7.3, -4.1))).toVar(), br1 = noise(q1.mul(0.42).add(vec2(7.3, -4.1))).toVar()
-      const r0 = noise(vec2(q0.dot(across).mul(1.3), q0.dot(dir).mul(5.5)).add(vec2(b0, a0).mul(2.2))).toVar()
-      const r1 = noise(vec2(q1.dot(across).mul(1.3), q1.dot(dir).mul(5.5)).add(vec2(b1, a1).mul(2.2))).toVar()
-      a.assign(mixVP(a0, a1))
-      b.assign(mixVP(b0, b1))
-      c.assign(mixVP(c0, c1))
-      broad.assign(mixVP(br0, br1))
-      ropes.assign(mixVP(r0, r1))
+      const first = sampleFlow(q0, off0, rangeSq).toVar(), next = sampleFlow(q1, off1, rangeSq).toVar()
+      bands.assign(mix(first, next, w).sub(.5).mul(varGain).add(.5).clamp(0, 1))
+      ropes.assign(mix(rope(q0, first), rope(q1, next), w).sub(.5).mul(varGain).add(.5).clamp(0, 1))
     }).Else(() => {
-      a.assign(noise(q))
-      b.assign(noise(q.mul(2.17).add(offset.mul(0.43))))
-      c.assign(sampleDetailC(q, offset))
-      broad.assign(noise(q.mul(0.42).add(vec2(7.3, -4.1))))
-      ropes.assign(noise(vec2(q.dot(across).mul(1.3), q.dot(dir).mul(5.5)).add(vec2(b, a).mul(2.2))))
+      bands.assign(sampleFlow(q, offset, rangeSq))
+      ropes.assign(rope(q, bands))
     })
+    const a = bands.x, b = bands.y, c = bands.z, broad = bands.w
     const field = a.mul(0.6).add(b.mul(0.26)).add(c.mul(0.14)).toVar()
     // Temperature of the open melt: broad slow regions, hot where fresh lava wells up, with the
     // finer field riding on them so no patch is one flat colour.
-    const upwelling = float(0).toVar()
-    If(broad.greaterThan(0.3), () => {
-      If(broad.lessThan(0.78), () => { upwelling.assign(hermite(broad, 0.3, 1 / 0.48)) }).Else(() => { upwelling.assign(1) })
-    })
+    const upwelling = hermite(broad, .3, 1 / .48)
     // Bright threads along the seams where sheets of the flow meet; they come and go with `broad`.
     // Guard the seam noise behind gap < veinWidth so ~80% of open-melt lava pixels skip 4 sin hashes.
     const gap = field.sub(0.5).abs()
