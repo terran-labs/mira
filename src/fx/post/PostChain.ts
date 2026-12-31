@@ -3271,7 +3271,7 @@ export class PostChain {
             const shine = smoothstep(0, .008, abs(edge)).oneMinus().mul(u.filmLight.w).mul(u.invExposure)
             c.assign(mix(c, refracted.add(vec3(.08, .11, .12).mul(shine)), wet.mul(.43)))
           })
-        }
+        })
         return c
       })
       hdrStages.push((inHdr, ctx) => applyLensWater(inHdr, ctx.pw))
