@@ -47,6 +47,33 @@ it('retries a rejected import during the same cover and opens both sites togethe
   terrain.colonyLifetime.dispose()
 })
 
+it('releases the cover within a second of a five second outage and opens the town after hidden preparation', async () => {
+  vi.useFakeTimers()
+  const { terrain, part, draw, warmHiddenMeshes, finish } = visit()
+  const start = performance.now()
+  terrain.loadColony = vi.fn(async () => {
+    if (performance.now() - start < 5000) throw Error('connection lost')
+    return { makeColony: () => part }
+  })
+  terrain.prepareColony()
+  const continued = vi.fn()
+  const cover = terrain.colonyLifetime.warmAfterScenery({ draw, wait: (p: Promise<void>) => p }).then(continued)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(continued).toHaveBeenCalledOnce()
+  await cover
+  expect(draw).not.toHaveBeenCalled()
+  expect(terrain.spoketownStatus).toBe('building')
+  terrain.game.worldInView = true
+  await vi.advanceTimersByTimeAsync(9000)
+  terrain.colonyLifetime.update(.016)
+  expect(warmHiddenMeshes).toHaveBeenCalledOnce()
+  expect(part.stand).not.toHaveBeenCalled()
+  finish()
+  expect(part.stand).toHaveBeenCalledWith(true)
+  expect(terrain.spoketownStatus).toBe('ready')
+  terrain.colonyLifetime.dispose()
+})
+
 it.each(['recover', 'offline', 'leave'])('keeps an interrupted visit building until the last retry: %s', async action => {
   vi.useFakeTimers()
   const { terrain, mark, part, draw } = visit()

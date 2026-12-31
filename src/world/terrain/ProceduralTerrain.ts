@@ -820,6 +820,7 @@ export class ProceduralTerrain implements Terrain {
   private cancelColonyWarm?: () => void
   private colonyFrame = 0
   private colonyReady?: Promise<void>
+  private colonyCover?: Promise<void>
   private colonyLifetime?: System
 
   get spoketownStatus(): string | undefined {
@@ -830,6 +831,7 @@ export class ProceduralTerrain implements Terrain {
 
   private dropColony() {
     this.colonyReady = undefined
+    this.colonyCover = undefined
     this.cancelColonyRetry?.()
     this.cancelColonyRetry = undefined
     this.colonyFailure = undefined
@@ -878,7 +880,7 @@ export class ProceduralTerrain implements Terrain {
     return import('../riftTraffic/colony')
   }
 
-  private async fetchColony(stale: () => boolean) {
+  private async fetchColony(stale: () => boolean, releaseCover: () => void) {
     let failure: unknown
     try { return await this.loadColony() } catch (error) { failure = error }
     const start = performance.now()
@@ -891,6 +893,9 @@ export class ProceduralTerrain implements Terrain {
       if (stale()) return
       this.cancelColonyRetry = undefined
       try { return await this.loadColony(failure) } catch (error) { failure = error }
+      // Only the first retry belongs to the covered scenery sweep.
+      // A longer outage must leave time for the rest of the world.
+      if (at === 600) releaseCover()
     }
     throw failure
   }
@@ -918,7 +923,8 @@ export class ProceduralTerrain implements Terrain {
           const ready = this.colonyReady
           if (!ready) return
           try {
-            await (warm.wait ? warm.wait(ready) : ready)
+            const cover = this.colonyCover ?? ready
+            await (warm.wait ? warm.wait(cover) : cover)
             if (ready !== this.colonyReady) return
             const built = this.colony ?? this.stagedColony
             if (!built) return
@@ -944,7 +950,9 @@ export class ProceduralTerrain implements Terrain {
     if (!plan) return
     // A second visit can reuse the same data and lifetime. Only this build owns its result.
     const stale = (): boolean => this.disposed || this.data !== data || this.colonyReady !== ready
-    const ready: Promise<void> = this.fetchColony(stale).then(async mod => {
+    let releaseCover!: () => void
+    const offline = new Promise<void>(resolve => { releaseCover = resolve })
+    const ready: Promise<void> = this.fetchColony(stale, releaseCover).then(async mod => {
       if (!mod || stale()) return
       const colony = await mod.makeColony({ game: this.game, ground: this.sampler, plan, materials: this.spaceBases.colonyMaterials, staged: true }, stale)
       if (stale()) { colony?.dispose(); return }
@@ -957,6 +965,7 @@ export class ProceduralTerrain implements Terrain {
       this.landmarksVer = -1
     })
     this.colonyReady = ready
+    this.colonyCover = Promise.race([ready, offline])
   }
 
   /** `changed`: the ground a stroke moved. The base stays where it would be the same one (#1557). */

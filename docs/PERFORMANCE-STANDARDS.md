@@ -1265,8 +1265,9 @@ handing the heights to the page. On a lobby descent, the colony starts as soon a
 ground, alongside terrain preparation. The cover waits for the port and town.
 If the cover expires first, the same build continues in slices. Both sites remain hidden
 with collision disabled until their meshes have finished warming together. Each late
-site then waits for vehicles to clear its footprint. A failed import retries for up to
-30 seconds while the player stays in the world (#1806).
+site then waits for vehicles to clear its footprint. Only the first retry, after
+0.6 seconds, holds the cover. Further retries continue in the background for up
+to 30 seconds while the player stays in the world (#1806).
 Builders yield a task after about six milliseconds of work. Leaving during a
 build releases its partial meshes and colliders. The roads connect the landing, town
 and port without a scenery fleet. Before removal the twelve trucks used 3.4 ms of
