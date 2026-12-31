@@ -1596,12 +1596,16 @@ export function createEnvironment(
       volcanicAnchor(vent, sky.volcanicVent.value)
       volcanicAnchor(peak, sky.volcanicSpire.value)
       sky.volcanicVent.value.w = airVis * (1 - smoothstep(0.72, 1.1, camera.y / Math.max(1, P.skyAtmoHeight.value)))
-      // Dim Fire's aerial in-scattering by the exact luminance share FIRE_COSMIC_VAULT takes from the horizon sky
-      // so distant storm spires stay in parity with the storm sky beside them (#1695).
+      // Dim Fire's aerial in-scattering by the luminance share FIRE_COSMIC_VAULT takes from the horizon sky
+      // (and damp sunward forward-scattering through the opaque storm ash ceiling) so distant spires stay in parity (#1695).
       if (lookIdx === 0 && aerialLive.on && sky.volcanicCosmic.value.x > 0.001 && sky.volcanicVent.value.w > 0) {
-        const vaultShare = fireVaultHorizonShare(sky.volcanicCosmic.value.y)
+        const cStorm = sky.volcanicCosmic.value.y
+        const hShare = fireVaultHorizonShare(cStorm)
+        const vaultShare = hShare * (1 - 0.78 * cStorm)
         const vaultAmt = sky.volcanicCosmic.value.x * sky.volcanicVent.value.w
         aerialLive.sunScale *= 1 + (vaultShare - 1) * vaultAmt
+        const ambScale = 1 + (hShare - 1) * vaultAmt
+        for (let i = 0; i < 3; i++) aerialLive.ambient[i] *= ambScale
       }
       const pulse = fireStormCharge(regime, lookIdx, storminess.value, roomNow, worldSeed.value)
       // The level's own row (sky.volcanicSteps): 0 is the flat sky of Minimal and Low. A phone never takes more than 8.
@@ -1838,7 +1842,7 @@ export function createEnvironment(
       dimLight.reference = groundReference(lookIdx)
     }
     const fireStormSun = lookIdx === 0 && regime > 0 && sky.volcanicCosmic.value.y > 0.001
-      ? 1 - 0.62 * sky.volcanicCosmic.value.y * sky.volcanicVent.value.w
+      ? 1 - 0.72 * sky.volcanicCosmic.value.y * sky.volcanicVent.value.w
       : 1
     if (moon <= 0) {
       if (!sunlightValid) {
@@ -2364,6 +2368,11 @@ export function createEnvironment(
         applyFireCosmicVault(sanitizeRGB(hc.toward, 1e3), 0, cv, sun[1], vw, hc.toward)
         applyFireCosmicVault(sanitizeRGB(hc.away, 1e3), 0, cv, sun[1], vw, hc.away)
         applyFireCosmicVault(sanitizeRGB(hc.side, 1e3), 0, cv, sun[1], vw, hc.side)
+        // Diffuse sunward horizon glare into the uniform storm ash ceiling so sunward spires never glow brighter than storm sky (#1695).
+        if (cv.y > 0.001) {
+          const stormDiffuse = 0.88 * cv.y * vw
+          for (let i = 0; i < 3; i++) hc.toward[i] += (hc.side[i] - hc.toward[i]) * stormDiffuse
+        }
       }
       t = capRGB(sanitizeRGB(hc.toward, 1e3), FOG_MAX)
       a = capRGB(sanitizeRGB(hc.away, 1e3), FOG_MAX)
@@ -2379,6 +2388,10 @@ export function createEnvironment(
       applyFireCosmicVault(sanitizeRGB(hc.toward, 1e3), 0, cv, sun[1], vw, hc.toward)
       applyFireCosmicVault(sanitizeRGB(hc.away, 1e3), 0, cv, sun[1], vw, hc.away)
       applyFireCosmicVault(sanitizeRGB(hc.side, 1e3), 0, cv, sun[1], vw, hc.side)
+      if (cv.y > 0.001) {
+        const stormDiffuse = 0.88 * cv.y * vw
+        for (let i = 0; i < 3; i++) hc.toward[i] += (hc.side[i] - hc.toward[i]) * stormDiffuse
+      }
       t = capRGB(hc.toward, FOG_MAX)
       a = capRGB(hc.away, FOG_MAX)
       s = capRGB(hc.side, FOG_MAX)

@@ -143,7 +143,7 @@ describe('Fire cosmic violet volcanic sky & ambiance (#1695)', () => {
     let prevR = Infinity, prevG = Infinity, prevB = Infinity
     for (const dy of sampleDirYs) {
       const vOut: [number, number, number] = [0, 0, 0]
-      applyFireCosmicVault([1, 1, 1], dy, { x: 1, y: 0, z: 0.32 }, 0.84, 1, vOut)
+      applyFireCosmicVault([1, 1, 1], dy, { x: 1, y: 0, z: 0 }, 0.84, 1, vOut)
       expect(vOut[0], `monotonic R at dirY=${dy}`).toBeLessThanOrEqual(prevR + 1e-6)
       expect(vOut[1], `monotonic G at dirY=${dy}`).toBeLessThanOrEqual(prevG + 1e-6)
       expect(vOut[2], `monotonic B at dirY=${dy}`).toBeLessThanOrEqual(prevB + 1e-6)

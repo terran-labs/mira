@@ -1866,14 +1866,14 @@ export class AlienSkyMesh extends Mesh {
           sundiscColor.mulAssign(clear)
           sunItself.mulAssign(clear)
 
-          // Fire cosmic plum-violet dome and smooth molten caldera horizon (#1695).
+          // Fire cosmic plum-violet dome and smooth molten caldera horizon anchored to curved horizon skyY (#1695).
           // Shares FIRE_COSMIC_VAULT constants verbatim with CPU Environment.ts for strict land-fog parity.
           const cosmic = this.volcanicCosmic as N
           If(cosmic.x.greaterThan(0.001), () => {
             const V = FIRE_COSMIC_VAULT
-            const cUpper = smoothstep(V.upperLo, V.upperHi, direction.y).toVar()
-            const cMid = smoothstep(V.midLo, V.midHi, direction.y)
-              .mul(float(1).sub(smoothstep(V.midFadeLo, V.midFadeHi, direction.y))).toVar()
+            const cUpper = smoothstep(V.upperLo, V.upperHi, skyY).toVar()
+            const cMid = smoothstep(V.midLo, V.midHi, skyY)
+              .mul(float(1).sub(smoothstep(V.midFadeLo, V.midFadeHi, skyY))).toVar()
             const cStorm = cosmic.y
             const cDusk = cosmic.z
             const dayOrDusk = smoothstep(V.daySunLo, V.daySunHi, sunDir.y).mul(V.dayScale).add(V.dayBase)
@@ -1882,9 +1882,10 @@ export class AlienSkyMesh extends Mesh {
             const cTint = mix(hTint, zTint, cUpper).add(vec3(...V.midTint).mul(cMid).mul(float(1).sub(cStorm.mul(V.midStormDamp))))
             const cRim = vec3(...V.rimColor)
               .mul(float(V.rimBase).add(cDusk.mul(V.rimDusk)).add(cStorm.mul(V.rimStorm)))
+              .mul(float(1).sub(cStorm.mul(V.rimStormDamp)))
               .mul(dayOrDusk)
-              .mul(exp(abs(direction.y).mul(V.rimDecay)))
-              .mul(smoothstep(V.rimLo, V.rimHi, direction.y))
+              .mul(exp(max(skyY, 0.0).mul(V.rimDecay)))
+              .mul(smoothstep(V.rimLo, V.rimHi, skyY))
             const cSpace = vec3(...V.spaceColor).mul(cUpper).mul(float(1).sub(cStorm.mul(V.spaceStormDamp)))
             const cAmt = (this.volcanicVent as N).w.mul(open).mul(float(1).sub(keep)).mul(cosmic.x).toVar()
             const cVault = graded.mul(cTint).add(cRim).add(cSpace)
@@ -2000,7 +2001,7 @@ export class AlienSkyMesh extends Mesh {
             If(cStar.greaterThan(0.001), () => {
               const sunMask = float(1).sub(smoothstep(0.96, 0.996, cosTheta))
               // Start midday stars well above the bright rose-pink horizon and fade strictly with sky brightness.
-              const dayVaultDark = invHermite(skyLumG, 0.020, 1 / 0.26).mul(smoothstep(0.18, 0.44, direction.y)).mul(sunMask).mul(cStar).mul(0.88)
+              const dayVaultDark = invHermite(skyLumG, 0.020, 1 / 0.26).mul(smoothstep(0.18, 0.44, skyY)).mul(sunMask).mul(cStar).mul(0.88)
               dark.assign(max(dark, dayVaultDark))
             })
           }
@@ -2423,8 +2424,10 @@ export class AlienSkyMesh extends Mesh {
             })
             if (volcanic) {
               const obsThin = volcanic === 4 ? float(0) : (volcanic === 1 ? float(1) : this.volcanicObsidian as N)
-              const thin = max(obsThin, (this.volcanicCosmic as N).x.mul(0.86))
-              clearHere.mulAssign(float(1).sub(thin.mul(smoothstep(-0.08, 0.25, direction.y))))
+              const cX = (this.volcanicCosmic as N).x
+              const thin = max(obsThin, cX.mul(0.86))
+              const elevY = select(cX.greaterThan(0.001), skyY, direction.y)
+              clearHere.mulAssign(float(1).sub(thin.mul(smoothstep(-0.08, 0.25, elevY))))
             }
             texColor.addAssign(colour.sub(texColor).mul(skyHazeAmount(tau, haze.strength).mul(fade).mul(hazeAir).mul(clearHere)))
           })

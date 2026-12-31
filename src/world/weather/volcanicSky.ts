@@ -120,12 +120,13 @@ export const FIRE_COSMIC_VAULT = {
   zTintStorm: [0.068, 0.036, 0.095] as readonly [number, number, number],
   midTint: [0, 0, 0] as readonly [number, number, number],
   rimColor: [0.16, 0.042, 0.018] as readonly [number, number, number],
-  rimBase: 0.14,
-  rimDusk: 0.88,
-  rimStorm: 0.06,
-  rimDecay: -14.0,
-  rimLo: -0.14,
-  rimHi: 0.01,
+  rimBase: 0.06,
+  rimDusk: 0.72,
+  rimStorm: 0,
+  rimStormDamp: 0.88,
+  rimDecay: -5.5,
+  rimLo: -0.22,
+  rimHi: 0.02,
   spaceColor: [0.020, 0.005, 0.034] as readonly [number, number, number],
   spaceStormDamp: 0.65,
 } as const
@@ -170,8 +171,9 @@ export function applyFireCosmicVault(
   const dayOrDusk = smooth(V.daySunLo, V.daySunHi, sunY) * V.dayScale + V.dayBase
   const midWeight = cMid * (1 - cStorm * V.midStormDamp)
   const rimWeight = (V.rimBase + cDusk * V.rimDusk + cStorm * V.rimStorm)
+    * (1 - cStorm * V.rimStormDamp)
     * dayOrDusk
-    * Math.exp(Math.abs(dirY) * V.rimDecay)
+    * Math.exp(Math.max(dirY, 0) * V.rimDecay)
     * smooth(V.rimLo, V.rimHi, dirY)
   const spaceWeight = cUpper * (1 - cStorm * V.spaceStormDamp)
   for (let i = 0; i < 3; i++) {
@@ -197,9 +199,9 @@ export function fireCosmicState(out: Vec4, look: number, storminess: number, sun
   const s = Number.isFinite(storminess) ? storminess : 0
   const y = Number.isFinite(sunY) ? sunY : 0.5
   const storm = smooth(0.22, 0.88, s)
-  // Peak molten-gold/vermilion caldera rim through twilight and low sun while keeping a warm horizon at midday and night.
-  const twilightPeak = smooth(-0.22, 0.04, y) * (1 - smooth(0.16, 0.58, y))
-  const duskRim = clamp01(0.32 + 0.68 * twilightPeak)
+  // Peak molten-gold/vermilion caldera rim strictly through twilight and low sun (zero midday/storm stripe).
+  const twilightPeak = smooth(-0.22, 0.04, y) * (1 - smooth(0.14, 0.36, y))
+  const duskRim = clamp01(twilightPeak)
   // Thin upper atmosphere keeps stars and cosmic nebulae visible in clear weather and hides them completely under storm ash.
   const starLift = air * (1 - smooth(0.16, 0.65, s))
   out.set(air, storm, duskRim, starLift)
