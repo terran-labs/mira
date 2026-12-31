@@ -68,8 +68,10 @@ function buildSnowboardFieldGeometry(length = 1.72, width = 0.48, segL = 24, seg
 export const GLOW_GROUND_MARGIN = 0.04
 /** No part of the glow is lifted further than this from its place under the deck (m). */
 export const GLOW_MAX_LIFT = 0.6
-/** Places along and across the glow where the ground is asked. The rest is read between them. */
+/** Places along and across the glow where the ground is asked, on a grid. The rest is read between them. */
 const GLOW_ALONG = 7, GLOW_ACROSS = 3
+/** Ground this close under an asked place has every vertex checked (m). */
+const GLOW_NEAR = 0.15
 
 /**
  * How far each asked place has to rise, in metres of world height, to clear the ground by
@@ -216,8 +218,10 @@ export class EnergyHoverboard {
   private elapsed = 0
   /** The wave's vertices as built, flat under the deck. */
   private readonly waveRest: Float32Array
-  private readonly glowHeights = new Float32Array(GLOW_ALONG * GLOW_ACROSS * 2)
-  private readonly glowLift = new Float32Array(GLOW_ALONG * GLOW_ACROSS)
+  /** The ground's height under each asked place. */
+  private readonly glowGround = new Float32Array(GLOW_ALONG * GLOW_ACROSS)
+  /** The lowest the wave lies in its own frame: the asked places are taken there, so none is missed. */
+  private readonly waveFloor: number
   private readonly glowPoint = new T.Vector3()
   private glowLifted = false
 
@@ -239,6 +243,9 @@ export class EnergyHoverboard {
     this.waveMesh.position.y = -0.095
     this.waveMesh.renderOrder = 1
     this.waveRest = Float32Array.from(waveGeometry.getAttribute('position').array)
+    let floor = Infinity
+    for (let i = 1; i < this.waveRest.length; i += 3) floor = Math.min(floor, this.waveRest[i])
+    this.waveFloor = floor
     // Room for the lift, so a glow laid on a crest is not culled with the flat one's bounds.
     waveGeometry.computeBoundingSphere()
     waveGeometry.boundingSphere!.radius += GLOW_MAX_LIFT
@@ -298,29 +305,31 @@ export class EnergyHoverboard {
   /**
    * Lay the glow on the ground where the ground reaches it. Call once the board stands where it
    * will be drawn. `groundAt` is the height of the land at a place in the world. The ground is
-   * asked at 21 places and each vertex rises straight up by what lies between them, so the
-   * ribbon bends over a crest instead of passing through it. Away from the ground it costs the
-   * 21 questions and writes nothing.
+   * asked at 21 places on a grid under the wave; each vertex reads the ground between them and
+   * rises straight up until it is `GLOW_GROUND_MARGIN` clear, so the ribbon bends over a crest
+   * or along a bank instead of passing through it. Away from the ground it costs the 21
+   * questions and writes nothing.
    */
   conformGlow(groundAt: ((x: number, z: number) => number) | undefined): void {
     const wave = this.waveMesh, position = wave.geometry.getAttribute('position') as T.BufferAttribute
-    const rest = this.waveRest, lifts = this.glowLift, heights = this.glowHeights, p = this.glowPoint
-    let most = 0
+    const rest = this.waveRest, grounds = this.glowGround, p = this.glowPoint
+    const halfL = 1.66 * 0.5, halfW = 0.56 * 0.5
+    let near = false
     if (groundAt && this.object.visible && wave.visible) {
       wave.updateWorldMatrix(true, false)
-      const halfL = 1.66 * 0.5
       for (let j = 0; j < GLOW_ALONG; j++) {
-        const s = j / (GLOW_ALONG - 1) * 2 - 1, half = boardWidthAt(s, 0.56)
         for (let i = 0; i < GLOW_ACROSS; i++) {
-          const across = i / (GLOW_ACROSS - 1) * 2 - 1, k = (j * GLOW_ACROSS + i) * 2
-          p.set(across * half, boardDeckHeight(s, across), s * halfL).applyMatrix4(wave.matrixWorld)
-          heights[k] = p.y
-          heights[k + 1] = groundAt(p.x, p.z)
+          const n = j * GLOW_ACROSS + i
+          p.set((i / (GLOW_ACROSS - 1) * 2 - 1) * halfW, this.waveFloor, (j / (GLOW_ALONG - 1) * 2 - 1) * halfL).applyMatrix4(wave.matrixWorld)
+          const ground = groundAt(p.x, p.z)
+          // Ground that is not known is taken as far below: it lifts nothing.
+          grounds[n] = Number.isFinite(ground) ? ground : p.y - 1e3
+          // Near enough that a rise between two asked places could reach the glow.
+          near ||= grounds[n] + GLOW_GROUND_MARGIN + GLOW_NEAR > p.y
         }
       }
-      most = glowLifts(heights, lifts)
     }
-    if (most <= 0) {
+    if (!near) {
       if (!this.glowLifted) return
       ;(position.array as Float32Array).set(rest)
       position.needsUpdate = true
@@ -332,15 +341,21 @@ export class EnergyHoverboard {
     let ux = e[1], uy = e[5], uz = e[9]
     const scale = Math.hypot(ux, uy, uz) || 1, per = 1 / (scale * scale)
     ux *= per; uy *= per; uz *= per
-    const uv = wave.geometry.getAttribute('uv') as T.BufferAttribute, out = position.array as Float32Array
+    const out = position.array as Float32Array
+    let lifted = false
     for (let n = 0; n < position.count; n++) {
-      const lift = glowLiftAt(lifts, uv.getX(n), uv.getY(n))
-      out[n * 3] = rest[n * 3] + ux * lift
-      out[n * 3 + 1] = rest[n * 3 + 1] + uy * lift
-      out[n * 3 + 2] = rest[n * 3 + 2] + uz * lift
+      const x = rest[n * 3], y = rest[n * 3 + 1], z = rest[n * 3 + 2]
+      const ground = glowLiftAt(grounds, x / (2 * halfW) + 0.5, z / (2 * halfL) + 0.5)
+      const lift = Math.min(GLOW_MAX_LIFT, Math.max(0, ground + GLOW_GROUND_MARGIN - (e[1] * x + e[5] * y + e[9] * z + e[13])))
+      lifted ||= lift > 0
+      out[n * 3] = x + ux * lift
+      out[n * 3 + 1] = y + uy * lift
+      out[n * 3 + 2] = z + uz * lift
     }
+    // Near the ground but clear of it, nothing has changed and nothing is sent to the GPU.
+    if (!lifted && !this.glowLifted) return
     position.needsUpdate = true
-    this.glowLifted = true
+    this.glowLifted = lifted
   }
 
   dispose(): void {
