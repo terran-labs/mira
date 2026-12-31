@@ -39,6 +39,7 @@ export type SwitchKey = 'blank' | 'shadows0' | 'shadows1' | 'shading0' | 'postBa
   | 'vehicleShade0'
   | 'cameraCaves0'
   | 'ownEdges0'
+  | 'meniscus0'
 
 /** How the rows group the switches; a group is a sub-heading. */
 export type SwitchGroup = 'Graphics' | 'Sun shadows' | 'Renderer' | 'Interface' | 'Governor' | 'Recorder'
@@ -117,6 +118,7 @@ export const FIELD_SWITCHES: readonly FieldSwitch[] = [
   { key: 'skyComputePmrem1', name: 'skyComputePmrem', value: '1', values: '`1`', label: 'Single-pass compute sky PMREM (probe)', note: 'Prefilter SkyEnvironmentMap IBL cubemap mips in one WebGPU compute pass instead of 24 fragment cube-face draws.', live: false, group: 'Graphics', row: true },
   { key: 'aoGtvbao', name: 'ao', value: 'gtvbao', values: '`gtvbao`', label: 'GT-VBAO visibility-bitmask AO (probe)', note: 'Use cosine-weighted visibility-bitmask GT-VBAO in place of GTAO where ambient occlusion is enabled.', live: true, group: 'Graphics', row: true },
   { key: 'waterLean0', name: 'waterLean', value: '0', values: '`0`', label: 'Legacy water sun glitter (LEAN off)', note: 'Revert water sun glitter, grazing reflection tilt and wind-aligned aged foam streaks to the legacy sun-path shading.', live: true, group: 'Graphics', row: true },
+  { key: 'meniscus0', name: 'water.meniscus', value: '0', values: '`0`', label: 'Plain waterline film', note: 'Keep the aligned waterline and soft blur without the optical rim or surfacing sheen.', live: true, group: 'Graphics', row: true },
   { key: 'vehicleShade0', name: 'vehicleShade', value: '0', values: '`0`', label: 'Phone vehicle shadows off', note: 'Hide the soft vehicle shadows on phones at Medium.', live: true, group: 'Graphics', row: true },
   { key: 'seaIceGlint0', name: 'seaIceGlint', value: '0', values: '`0`', label: 'Level ice highlights', note: 'Use a flat surface for sea ice highlights on computers, as on phones.', live: false, group: 'Graphics', row: true },
   { key: 'fireBlackbody0', name: 'fireBlackbody', value: '0', values: '`0`', label: 'Legacy fire ramps (blackbody off)', note: 'Revert lava melt, flames, Yeti campfires and embers to legacy RGB fire ramps and unscaled sparks.', live: true, group: 'Graphics', row: true },

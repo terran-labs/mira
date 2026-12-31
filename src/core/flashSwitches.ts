@@ -112,6 +112,8 @@ export interface FlashSwitches {
   arch: boolean
   /** ?waterLean=0: revert water sun glitter, grazing reflection tilt, and aged foam streaks to pre-LEAN shading (#1431). */
   waterLean0: boolean
+  /** Keep the original split and blur, bypass the capillary optics and drain. */
+  meniscus0: boolean
   vehicleShade0: boolean
   seaIceGlint0: boolean
   /** ?fireBlackbody=0..3: force legacy fire ramps (0) or pin a CIE 1931 Planck blackbody variant (1..3); null follows lava.fireBlackbody (#1577). */
@@ -205,6 +207,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     aoGtvbao: on(q, 'ao', 'gtvbao'),
     arch: on(q, 'arch'),
     waterLean0: on(q, 'waterLean', '0'),
+    meniscus0: on(q, 'water.meniscus', '0'),
     vehicleShade0: on(q, 'vehicleShade', '0'),
     seaIceGlint0: on(q, 'seaIceGlint', '0'),
     fireBlackbody: fb === '0' ? 0 : fb === '1' ? 1 : fb === '2' ? 2 : fb === '3' ? 3 : null,
@@ -283,6 +286,7 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.aoGtvbao) out.push('ao=gtvbao')
   if (s.arch) out.push('arch=1')
   if (s.waterLean0) out.push('waterLean=0')
+  if (s.meniscus0) out.push('water.meniscus=0')
   if (s.vehicleShade0) out.push('vehicleShade=0')
   if (s.seaIceGlint0) out.push('seaIceGlint=0')
   if (s.fireBlackbody !== null) out.push('fireBlackbody=' + s.fireBlackbody)
