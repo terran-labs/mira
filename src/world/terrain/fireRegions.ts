@@ -84,12 +84,12 @@ export function raiseFireTerraces(data: TerrainData, plans: { pts: Point[]; trib
     }
     // The crater and its switchbacks belong to the ridge field. Keep
     // the first steps beyond the flanks, clear of the summit road.
-    valley[k] = Math.max(Math.sqrt(sq), volcano.radius * 1.76 - radius, 372 - start)
+    valley[k] = Math.max(Math.sqrt(sq), volcano.radius * 1.51 - radius, 372 - start)
     coast[k] = Math.min(radius, start + .22 * size)
     if (i < side - 1 && j < side - 1 && heights[stride * (j * n + i)] > 1) dry.push(k)
   }
   dry.sort((a, b) => valley[a] - valley[b])
-  const width = valley[dry[Math.floor(dry.length * .28)]] ?? 190
+  const width = valley[dry[Math.floor(dry.length * .27)]] ?? 190
   const outer = dry.filter(k => valley[k] > width).sort((a, b) => coast[b] - coast[a])
   const edge = coast[outer[Math.floor(outer.length * .39)]] ?? size * .4
   for (let i = 0; i < valley.length; i++) {

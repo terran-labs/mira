@@ -17,8 +17,8 @@ export function fissurePick(seed: number, leg: Fold, family: number) {
  * rows start at different stations. Gaps leave low tables between them. */
 function fracturePlan(l: TerrainLayout, s: TerrainSettings) {
   const size = l.half * 2
-  const rows = Math.max(3, Math.round(size / 34))
-  const cols = Math.max(3, Math.round(size / 72))
+  const rows = Math.max(3, Math.round(size / 35))
+  const cols = Math.max(3, Math.round(size / 62))
   const pitch = size / rows, span = size / cols
   const wind = Math.atan2(l.windZ, l.windX)
   const alongX = Math.abs(l.windX) > Math.abs(l.windZ)
@@ -27,7 +27,7 @@ function fracturePlan(l: TerrainLayout, s: TerrainSettings) {
   const legs: Fold[] = []
   for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
     const h = hash2(i, j, l.seeds.ridge)
-    if (h % 4 === 0) continue
+    if (h % 3 === 0) continue
     const k = hash2(i, j, l.seeds.spire)
     const a = (i + .25 + (k & 255) / 510) * pitch - l.half
     const b = (j + ((k >>> 8) & 255) / 256) * span - l.half
@@ -42,8 +42,8 @@ function fracturePlan(l: TerrainLayout, s: TerrainSettings) {
     // diagonal needs two equal rows at the top to bridge that cut.
     const row = axis & 1 ? 4 * Math.SQRT1_2 : 4
     const crown = axis === 3 ? row / 2 : 0
-    const broad = h % 9 < 4
-    const length = span * ((broad ? 1.52 : k % 7 === 0 ? .5 : 1) + (k >>> 24) / 480)
+    const broad = h % 7 < 3
+    const length = span * ((broad ? 1.58 : k % 7 === 0 ? .5 : 1.08) + (k >>> 24) / 480)
     const width = (h & 15) === 0 ? 18 : 4 + ((h >>> 4) & 7) * .38
     const gap = Math.round((width - crown) / row) * row + crown
     const bias = ((h >>> 11) & 7) * .16 - .56
@@ -78,7 +78,7 @@ export interface Crust { glass: number; lift: number; flatten: number }
 
 /** Three planes, steepening from 7 to 16 to 26 degrees toward the lip. */
 export function foldHeight(back: number) {
-  return Math.max(0, (24 - back) * .123) + Math.max(0, (17 - back) * .164)
+  return Math.max(0, (24 - back) * .123) + Math.max(0, (17 - back) * .185)
     + Math.max(0, (11 - back) * .222)
 }
 

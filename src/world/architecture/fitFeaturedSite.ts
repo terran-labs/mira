@@ -157,7 +157,7 @@ function worldShelves(sampler: HeightSampler, clear: (x: number, z: number) => b
             nearest = Math.min(nearest, (p.x - x) ** 2 + (p.z - z) ** 2)
           }
         }
-        score += 84 * (1 - ridge) + .27 * Math.max(0, Math.sqrt(nearest) - 300)
+        score += 115 * (1 - ridge) + .38 * Math.max(0, Math.sqrt(nearest) - 280)
       }
       sites.push({ x, z, score: toMillimetre(score) })
     }
@@ -230,6 +230,10 @@ function broadPoses(
       if (here.length > 4) here.pop()
     }
     // A few from each place, or a hundred turns of one good shelf would crowd out the next.
+    if (sampler.data.fireRegions) {
+      const { ridge } = fireRegionAt(sampler.data, x, z)
+      for (const p of here) p.score = toMillimetre(p.score + 12 * (1 - ridge))
+    }
     poses.push(...here)
   }
   return poses.sort((a, b) => a.score - b.score).slice(0, BROAD_POSES)
