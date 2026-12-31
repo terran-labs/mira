@@ -354,8 +354,10 @@ recordStartupPhase('fetch and run modules up to Game.ts', 0)
 const ENTRY_SHARES = 6
 /** Milliseconds the end of an entry waits at most for a late shader that is still being built (#1477). */
 const LATE_FINISH_MS = 150
-/** Milliseconds a phone builds at most at a short late shader: gear takes 50 to 290. A redwood's hollow takes 800, and no wait at the end would catch it. */
-const SHORT_LATE_MS = 300
+// Gear usually finishes in 50 to 290 ms. On Rift the scorch mark took 313 to
+// 316 ms and crossed the reveal (#1647). Allow two more 60 Hz frames for a
+// short build without raising the 150 ms cap or waiting on long scenery builds.
+const SHORT_LATE_MS = 350
 /** Seconds in which a late shader is there, with those before it: what the driver covers in them at a landing cannot wait for it to settle (#1477). */
 const LATE_BUILD_SECONDS = 2
 /** #1477, m/s. From `entryFarAway`, 224 m, to where a solid far thing has to be drawn, 120 m, this takes two seconds: as long as their shaders may need. */

@@ -138,8 +138,16 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
       // Warm every real LOD tier mesh directly (hero, mid, far) so Three.js WebGPU builds
       // each RenderObject's WGSLNodeBuilder graph behind the loading cover instead of on
       // first encounter in play (#408).
+      // The three transition meshes share one masked shader. Discover it on
+      // the actual hero edge here, before the first in-play LOD change (#1647).
+      // LodRing still decides when to use it and owns its removal.
+      const edge = outer[0]
+      if (!edge.mesh.parent) {
+        edge.mesh.count = 0
+        scene.add(edge.mesh)
+      }
       camera.getWorldDirection(warmPos).multiplyScalar(4).add(camera.position)
-      for (const tier of tiers) {
+      for (const tier of [...tiers, edge]) {
         if (tier.mesh.count === 0) {
           tier.mesh.count = 1
           tier.mesh.setMatrixAt(0, translation.compose(warmPos, warmQuat, warmScale))
