@@ -475,7 +475,11 @@ export function createFireFlora(
         zoom = lodViewFactor(camera.fov)
       // Every tree past this is an impostor. A fifth over the last switch, so a tree leaving at
       // speed is done handing over before it gets there.
-      const rosettes = small ? 82 : 155
+      // On Phone/Medium, thin understory (rosettes and cycads) beyond 60 m while keeping tall
+      // umbrella and palm silhouettes full range out to 420 m (#1700 Round 5).
+      const rosettes = small ? 56 : 155
+      const cycadMax = small ? 60 : far.value
+      const cycadThin = small ? 36 : far.value
       const meshes = (1.2 * (1 + lodHysteresis.value) * reaches[1] * largest) / zoom
       const nearLimitSq = Math.max(rosettes, meshes) ** 2
       const visit = (list: typeof records) => {
@@ -486,7 +490,12 @@ export function createFireFlora(
           entry.x = nearestImage(p.x, eye.x, size)
           entry.z = nearestImage(p.z, eye.z, size)
           const d2 = (entry.x - eye.x) ** 2 + (p.y - eye.y) ** 2 + (entry.z - eye.z) ** 2
-          if (d2 > farSq || (p.kind === 'rosette' && d2 > rosettes * rosettes)) continue
+          if (d2 > farSq) continue
+          if (p.kind === 'rosette' && d2 > rosettes * rosettes) continue
+          if (small && p.kind === 'cycad') {
+            const cut = (entry.index & 1) === 1 ? cycadThin : cycadMax
+            if (d2 > cut * cut) continue
+          }
           entry.d = d2
           // Only sort candidates for a mesh. Keep the distant forest in stable
           // planting order so tiny camera movements do not reshuffle the batch.
@@ -568,10 +577,22 @@ export function createFireFlora(
         if (mix < 1) {
           draw(entry, level, lodFadeValue(mix, false))
           draw(entry, field.from[index], lodFadeValue(mix, true))
-        } else draw(entry, level, p.kind === 'rosette' ? lodEdge(distance, rosettes) : LOD_FADE_SHOWN)
+        } else {
+          const edge = p.kind === 'rosette'
+            ? lodEdge(distance, rosettes)
+            : small && p.kind === 'cycad'
+              ? lodEdge(distance, (index & 1) === 1 ? cycadThin : cycadMax)
+              : LOD_FADE_SHOWN
+          draw(entry, level, edge)
+        }
       }
       elapsed = 0
-      for (const entry of distant) draw(entry, 2, LOD_FADE_SHOWN)
+      for (const entry of distant) {
+        const edge = small && entry.p.kind === 'cycad'
+          ? lodEdge(Math.sqrt(entry.d), (entry.index & 1) === 1 ? cycadThin : cycadMax)
+          : LOD_FADE_SHOWN
+        draw(entry, 2, edge)
+      }
       farGeometry.instanceCount = count
       impostors.visible = count > 0
       if (count) stats.draws++
