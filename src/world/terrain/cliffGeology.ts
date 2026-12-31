@@ -10,7 +10,7 @@
  * This is the same geology for the ground's rock, inside 320 m: discrete warped beds with a
  * hardness tone and a warm or cool cast each, partings, shade at a bed's foot, a proud
  * nose for the shading normal, pale dust on ledge tops and roughness that follows the tone.
- * Hard ribs stand out on exposed rock and taper away at both ends of a bed.
+ * The cliff blend exposes beds only where the soil gives way to rock.
  *
  * It costs no new noise: the beds are sines of the position and the two slow fields the colour
  * already computed, and the grain is the three close octaves the normal already computed and
@@ -22,8 +22,10 @@
  * The formulas here are the shader's (material.ts), as plain functions for tests.
  */
 
-/** The final quarter of the soil to cliff blend exposes ledges. */
-export const BED_BARE = 0.75
+/** Leave the soil intact until the final tenth of the blend to bare rock. */
+export const BED_BARE = 0.9
+/** Camera distance in bed widths over which a whole bed loses its narrow lip. */
+export const LIP_FADE = [10, 30] as const
 
 const clamp01 = (x: number): number => (Number.isFinite(x) ? Math.max(0, Math.min(1, x)) : 0)
 const hermite = (x: number, lo: number, invSpan: number): number => {
@@ -62,8 +64,6 @@ export interface GeologyStyle {
   cast: number
   /** Pale dust on ledge tops. */
   silt: number
-  /** How readily hard beds break through gentle slopes as ribs, 0 to 1. */
-  ribs: number
   /** Bed breakup (issue 898, bedBreakup.ts): the beds' dip in degrees, a fault's throw in metres, and how dark joints are, 0 to 1. */
   dip: number
   throw: number
@@ -75,17 +75,17 @@ export interface GeologyStyle {
 
 /** By planet look (palettes.ts LOOK_NAMES): volcanic, desert, alpine, archipelago, ice, obsidian, badlands, moon, swamp, ares (Mars). */
 export const GEOLOGY_STYLES: readonly GeologyStyle[] = [
-  { bed: 1.8, tone: 0.30, parting: 0.55, cast: 0.02, silt: 0.15, ribs: 0.6, dip: 4, throw: 5, joints: 0.8, seam: 1, block: 40 }, // volcanic: dark basalt ledges
-  { bed: 2.6, tone: 0.42, parting: 0.50, cast: 0.08, silt: 0.50, ribs: 0.8, dip: 0.5, throw: 3, joints: 0.5, seam: 1, block: 40 }, // desert: warm sandstone, as its arches
-  { bed: 1.4, tone: 0.34, parting: 0.70, cast: 0.03, silt: 0.25, ribs: 0.9, dip: 6, throw: 4, joints: 0.7, seam: 1, block: 40 }, // alpine: fractured slate and granite
-  { bed: 2.2, tone: 0.32, parting: 0.45, cast: 0.05, silt: 0.35, ribs: 0.6, dip: 5, throw: 5, joints: 0.6, seam: 1, block: 40 }, // archipelago: coastal cliff rock
-  { bed: 3.2, tone: 0.30, parting: 0.65, cast: -0.04, silt: 0.10, ribs: 0.5, dip: 3, throw: 6, joints: 0.8, seam: 1, block: 40 }, // ice: cool bedded slate (#1441)
-  { bed: 2.0, tone: 0.20, parting: 0.60, cast: 0.01, silt: 0.05, ribs: 0.5, dip: 4, throw: 4, joints: 0.7, seam: 1, block: 40 }, // obsidian: dark glassy ledges
-  { bed: 3.0, tone: 0.50, parting: 0.45, cast: 0.10, silt: 0.45, ribs: 0.9, dip: 1, throw: 3, joints: 0.4, seam: 1, block: 40 }, // badlands: banded canyon walls
-  { bed: 4.0, tone: 0.18, parting: 0.30, cast: 0.00, silt: 0.60, ribs: 0.4, dip: 3, throw: 2, joints: 0.8, seam: 0, block: 14 }, // moon: dusty regolith over basalt
+  { bed: 1.8, tone: 0.30, parting: 0.55, cast: 0.02, silt: 0.15, dip: 4, throw: 5, joints: 0.8, seam: 1, block: 40 }, // volcanic: dark basalt ledges
+  { bed: 2.6, tone: 0.42, parting: 0.50, cast: 0.08, silt: 0.50, dip: 0.5, throw: 3, joints: 0.5, seam: 1, block: 40 }, // desert: warm sandstone, as its arches
+  { bed: 1.4, tone: 0.34, parting: 0.70, cast: 0.03, silt: 0.25, dip: 6, throw: 4, joints: 0.7, seam: 1, block: 40 }, // alpine: fractured slate and granite
+  { bed: 2.2, tone: 0.32, parting: 0.45, cast: 0.05, silt: 0.35, dip: 5, throw: 5, joints: 0.6, seam: 1, block: 40 }, // archipelago: coastal cliff rock
+  { bed: 3.2, tone: 0.30, parting: 0.65, cast: -0.04, silt: 0.10, dip: 3, throw: 6, joints: 0.8, seam: 1, block: 40 }, // ice: cool bedded slate (#1441)
+  { bed: 2.0, tone: 0.20, parting: 0.60, cast: 0.01, silt: 0.05, dip: 4, throw: 4, joints: 0.7, seam: 1, block: 40 }, // obsidian: dark glassy ledges
+  { bed: 3.0, tone: 0.50, parting: 0.45, cast: 0.10, silt: 0.45, dip: 1, throw: 3, joints: 0.4, seam: 1, block: 40 }, // badlands: banded canyon walls
+  { bed: 4.0, tone: 0.18, parting: 0.30, cast: 0.00, silt: 0.60, dip: 3, throw: 2, joints: 0.8, seam: 0, block: 14 }, // moon: dusty regolith over basalt
   // Mire moss covers the slopes. Only exposed cliffs show the beds (#1684).
-  { bed: 2.0, tone: 0.30, parting: 0.40, cast: 0.05, silt: 0.30, ribs: 0, dip: 6, throw: 4, joints: 0.5, seam: 1, block: 40 }, // swamp
-  { bed: 2.3, tone: 0.48, parting: 0.64, cast: 0.10, silt: 0.45, ribs: 0.88, dip: 2, throw: 3, joints: 0.5, seam: 1, block: 40 }, // ares (Mars): Gale/Jezero layered sedimentary & fractured basalt
+  { bed: 2.0, tone: 0.30, parting: 0.40, cast: 0.05, silt: 0.30, dip: 6, throw: 4, joints: 0.5, seam: 1, block: 40 }, // swamp
+  { bed: 2.3, tone: 0.48, parting: 0.64, cast: 0.10, silt: 0.45, dip: 2, throw: 3, joints: 0.5, seam: 1, block: 40 }, // ares (Mars): Gale/Jezero layered sedimentary & fractured basalt
 ]
 export const geologyStyle = (look: number): GeologyStyle => GEOLOGY_STYLES[Math.round(look)] ?? GEOLOGY_STYLES[1]
 
@@ -114,10 +114,10 @@ export function partingBand(edge: number, bedPixel: number): number {
   return 1 - u * u * (3 - 2 * u)
 }
 /** A bed's proud nose, 0 at its partings and 1 through its middle (`through` 0 to 1 across the bed), taller on a hard bed. */
-export function bedNose(through: number, hardness: number, pixelSpan = 0): number {
+export function bedNose(through: number, hardness: number, distanceBeds = 0): number {
   const x = clamp01(through) * 2 - 1
   const shoulder = 1 - hermite(x * x, 0.15, 1 / 0.85)
-  const resolved = 1 - hermite(pixelSpan, NOSE_ROUND[1], 1 / 0.03)
+  const resolved = 1 - hermite(distanceBeds, LIP_FADE[0], 1 / (LIP_FADE[1] - LIP_FADE[0]))
   return shoulder * shoulder * (clamp01(hardness) * 0.55 + 0.45) * resolved
 }
 
@@ -141,11 +141,6 @@ export function geologyRoughness(hardness: number, parting: number, silt: number
 /** Only the exposed end of the cliff blend shows the beds, even on a steep slope. */
 export function bedExposure(cliff: number): number {
   return hermite(cliff, BED_BARE, 1 / (1 - BED_BARE))
-}
-
-/** The hard part of a rib, including the soil mask shared by all beds. */
-export function ribExposure(cliff: number, hardness: number, style: GeologyStyle, through = 0.5): number {
-  return bedExposure(cliff) * hermite(hardness * through * (1 - through) * 4, 0.45, 1 / 0.25) * clamp01(style.ribs)
 }
 
 /**

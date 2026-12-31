@@ -8,12 +8,12 @@
  *  - Roughness stays in the range rock has, whatever the inputs.
  *  - Nothing finer than a pixel is drawn, and the geology is gone by the distance where the far
  *    relief (issue 431) has taken over, without a step on the way.
- *  - Level ground grows no ribs.
+ *  - Soil covers the beds.
  */
 import { describe, expect, it } from 'vitest'
 import {
-  GEOLOGY_FADE, GEOLOGY_REACH, GEOLOGY_STYLES, ROUGHNESS_MAX, ROUGHNESS_MIN,
-  bedExposure, bedCast, bedCoord, bedHardness, bedNose, bedsSeen, geologyDistanceShare, geologyRoughness, geologyShade, geologyStyle, geologyTier, partingBand, ribExposure,
+  GEOLOGY_FADE, GEOLOGY_REACH, GEOLOGY_STYLES, LIP_FADE, ROUGHNESS_MAX, ROUGHNESS_MIN,
+  bedExposure, bedCast, bedCoord, bedHardness, bedNose, bedsSeen, geologyDistanceShare, geologyRoughness, geologyShade, geologyStyle, geologyTier, partingBand,
 } from '../../src/world/terrain/cliffGeology'
 import { ROCK_THRESHOLD } from '../../src/world/terrain/rockCover'
 import { MACRO_FROM, MACRO_FULL, macroDistanceShare } from '../../src/world/terrain/macroRelief'
@@ -161,21 +161,14 @@ describe('what is drawn at a distance', () => {
   })
 })
 
-describe('ribs', () => {
-  it('keeps even hard beds under the moss between Mire cliffs (#1684)', () => {
-    const mire = geologyStyle(LOOK_NAMES.indexOf('swamp'))
-    for (const t of steps(8)) expect(ribExposure(t, 1, mire)).toBe(0)
-  })
-
-  it('keeps the soil continuous and leaves bare cliffs exposed (#1709)', () => {
+describe('exposed beds', () => {
+  it('keeps beds under the soil and leaves bare cliffs exposed (#1684, #1709)', () => {
     for (const t of steps(8)) expect(bedExposure(t * ROCK_THRESHOLD)).toBe(0)
     expect(bedExposure(1)).toBe(1)
-    expect(ribExposure(1, 1, desert)).toBe(desert.ribs)
-    expect(ribExposure(1, 0.2, desert)).toBe(0)
-    for (const style of GEOLOGY_STYLES) for (const hard of steps(4)) {
-      expect(ribExposure(ROCK_THRESHOLD, hard, style)).toBe(0)
-      for (const edge of [0, 1]) expect(ribExposure(1, hard, style, edge)).toBe(0)
-    }
+  })
+
+  it('lets distant ledges flatten before they turn into dots', () => {
+    for (const t of steps(16)) expect(bedNose(t, 1, LIP_FADE[1])).toBe(0)
   })
 
   it('meets the next whole bed with a flat tangent even across different hardnesses', () => {
@@ -191,7 +184,7 @@ describe('each planet\'s rock', () => {
     expect(GEOLOGY_STYLES).toHaveLength(10)
     for (const s of GEOLOGY_STYLES) {
       expect(s.bed).toBeGreaterThanOrEqual(1); expect(s.bed).toBeLessThanOrEqual(5)
-      for (const v of [s.tone, s.parting, s.silt, s.ribs]) { expect(v).toBeGreaterThanOrEqual(0); expect(v).toBeLessThanOrEqual(1) }
+      for (const v of [s.tone, s.parting, s.silt]) { expect(v).toBeGreaterThanOrEqual(0); expect(v).toBeLessThanOrEqual(1) }
       expect(Math.abs(s.cast)).toBeLessThanOrEqual(0.15)
     }
     expect(geologyStyle(99)).toBe(GEOLOGY_STYLES[1])
