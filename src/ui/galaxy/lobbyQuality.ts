@@ -85,6 +85,8 @@ export interface LobbyQualityPolicy {
   readonly still: boolean
   /** Planet skylines and cloud tufts (planetRelief.ts): how many worlds, how many steps, whether clouds. */
   readonly relief: ReliefTier
+  /** Procedural per-planet atmospheric and orbital phenomena strength (0 at Minimal/still .. 1.0 at High+, #1681). */
+  readonly atmoFx: number
 }
 
 /**
@@ -146,6 +148,11 @@ export function lobbyQualityPolicy(
     }
   }
 
+  const atmoFx = still || clampedLevel <= 0 ? 0
+    : clampedLevel === 1 ? 0.65
+      : phone && clampedLevel === 2 ? 0.85
+        : 1.0
+
   return {
     ratioCap: ratioCap > 0.75 ? ratioCap : 0.75,
     crispAllowed,
@@ -154,5 +161,6 @@ export function lobbyQualityPolicy(
     idleMs: Math.round(1000 / (idleFps > 1 ? idleFps : 1)),
     still,
     relief: still ? RELIEF_OFF : lobbyReliefTier(clampedLevel, phone, thermal, thermalGuardOn),
+    atmoFx,
   }
 }
