@@ -28,6 +28,7 @@
  *
  * `update()` runs every frame and touches the DOM only when the rows or their anchor change.
  */
+import { bungeeAllowed } from '../gear/bungee/params'
 import type { PilotingAction } from './PilotingHints'
 import { keycap } from './keycap'
 
@@ -135,6 +136,17 @@ export function helpEntries(s: HelpState): HelpEntry[] {
   if (s.daydream) { out.push({ id: 'daydream', kind: 'keys', priority: 100, caps: CAPS_EMPTY, text: 'Daydreaming', quiet: true }); return out }
   if (s.nearPad && !s.grappleAttached) out.unshift({ id: 'vehicles', kind: 'keys', priority: 30, caps: s.touch ? CAPS_EMPTY : CAPS_V, text: 'Switch vehicle', action: 'vehicles' })
   if (!s.kind || s.tipsDisabled) return out
+  if (s.kind === 'rey' && !s.zorbed) {
+    if (bungeeAllowed.value) {
+      out.push({ id: 'rey.hook', kind: 'keys', priority: 10, caps: s.touch ? ['HOOK'] : ['Click', 'L'], text: 'Grapple equipped by default' })
+      out.push({ id: 'rey.reel', kind: 'keys', priority: 11, caps: s.touch ? ['REEL'] : ['Hold L'], text: 'Tow fast uphill or on flats' })
+      out.push({ id: 'rey.release', kind: 'keys', priority: 12, caps: s.touch ? ['LET GO'] : CAPS_G, text: 'Slingshot past the anchor' })
+    }
+    out.push({ id: 'rey.board', kind: 'keys', priority: 13, caps: s.touch ? ['BOARD'] : CAPS_SPACE, text: 'Hoverboard tricks and grinds' })
+    out.push({ id: 'rey.jump', kind: 'keys', priority: 14, caps: s.touch ? ['BRAKE'] : ['Shift'], text: 'Parkour jump or ollie' })
+    out.push({ id: 'rey.glide', kind: 'keys', priority: 15, caps: s.touch ? ['Hold BRAKE'] : ['Hold Shift'], text: 'Overhead glider while falling' })
+    if (!s.grappleAttached) out.push({ id: 'rey.greet', kind: 'keys', priority: 16, caps: s.touch ? ['WAVE'] : ['N'], text: 'High-five a nearby Yeti' })
+  }
   const jet = s.kind === 'jet' && !s.zorbed, mode = s.flight ? 'flight' : 'hover'
   if (jet && (s.touch ? !s.jetIntro : s.locked)) {
     out.push({ id: 'jet.throttle', kind: 'keys', priority: 10, caps: s.touch ? CAPS_THR : CAPS_EQ, text: s.flight ? 'Tap twice: full / zero throttle' : 'Hold to climb / descend' })
