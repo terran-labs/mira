@@ -9,6 +9,7 @@
  * - matched leaf lighting (`useLeafLighting`) and night hold (`holdPlantAtNight`)
  */
 import * as THREE from 'three/webgpu'
+import { recordStartupPhase } from '../../../core/diagnostics'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import {
   Fn, If, abs, attribute, cameraPosition, cameraViewMatrix, clamp, cos, float, max,
@@ -166,8 +167,10 @@ export function bakeFireImpostors(
     colour.dispose()
     normals.dispose()
   }
+  // CPU time to submit all views. The GPU can finish alongside entry work.
+  const end = recordStartupPhase('Fire tree picture submission', t0, `${variants.length} species at ${frame} texels`)
   return {
-    color: colorTarget.texture, normal: normalTarget.texture, variants, cols, rows, frame, bakeMs: performance.now() - t0,
+    color: colorTarget.texture, normal: normalTarget.texture, variants, cols, rows, frame, bakeMs: end - t0,
     dispose() { deferTextureDispose(colorTarget); deferTextureDispose(normalTarget) },
   }
 }
