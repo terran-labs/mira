@@ -509,8 +509,9 @@ export class ReyRig {
       if (hug) {
         this.object.getWorldQuaternion(this.frame).invert()
         this.pelvis.position.add(this.offset.copy(greeting.embrace).applyQuaternion(this.frame))
-        this.head.rotation.z += .24 * hug
-        this.head.rotation.y -= .35 * hug
+        this.head.rotation.z -= .19 * hug
+        this.head.rotation.y = T.MathUtils.lerp(this.head.rotation.y, -.62, hug)
+        this.blink = Math.max(this.blink, .23 * hug)
         const swing = Math.sin((greeting.elapsed - 1.3) * 5)
         const up = greeting.lift / .42
         for (let side = -1; side <= 1; side += 2) {

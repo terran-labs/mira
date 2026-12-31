@@ -252,6 +252,12 @@ export function hearthWelcome(site: YetiGathering, family: Resident[], size: num
       here.z = h.z + delta(h.z, guest.z)
       lastSeen = t
     }
+    // A direct invitation to the fire may have no visitor in the aisle.
+    // Let its carrier finish returning even after Rey has walked away.
+    for (const one of family) {
+      const g = one.greeting
+      if (g?.delivering && g.stage === 'sit' && t > g.since + rise) one.greeting = undefined
+    }
     if (visitor === undefined) {
       if (!guest || family.some(one => one.greeting?.delivering)) return
       const left = ready(family[9])

@@ -141,7 +141,10 @@ export class NpcContact {
     }
     const gap = n.length()
     n.normalize()
-    this.embrace.copy(n).multiplyScalar(this.hug * Math.max(0, gap - .83))
+    this.embrace.copy(n).multiplyScalar(this.hug * Math.max(0, gap - .90))
+    // Put Rey's cheek beside the muzzle, leaving the scarf and chin free.
+    this.embrace.x -= n.z * .155 * this.hug
+    this.embrace.z += n.x * .155 * this.hug
     this.embrace.y = this.lift
     if (this.elapsed >= RECOIL) return
     const a = shoulder.getWorldPosition(this.shoulder).addScaledVector(n, .029)

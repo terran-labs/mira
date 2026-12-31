@@ -804,7 +804,9 @@ export class ReySocial {
 
         if (this.mode === 'hearth-walk') {
           const inRing = fireDist >= HEARTH_RING_INNER && fireDist <= HEARTH_SEAT_RADIUS + 0.65
-          if (seatDist > (this.cushion ? .05 : inRing ? .28 : .18)) {
+          // Stop within the foot plant and turn once. Demanding a five
+          // centimetre stop makes the yaw controller chase its own coast.
+          if (seatDist > (this.cushion ? .185 : inRing ? .28 : .18)) {
             let moveX = toSeatX / seatDist
             let moveZ = toSeatZ / seatDist
             // Route smoothly around the fire stones if the chord crosses inside the hearth ring.
@@ -843,7 +845,7 @@ export class ReySocial {
                 }
               }
             }
-            const wantSpeed = Math.min(HEARTH_WALK_SPEED, Math.max(this.cushion ? .14 : .45, seatDist * 1.25))
+            const wantSpeed = Math.min(HEARTH_WALK_SPEED, Math.max(.45, seatDist * 1.25))
             const walkErr = wrapAngle(Math.atan2(fx * moveZ - fz * moveX, fx * moveX + fz * moveZ))
             c.active = true
             c.moving = true

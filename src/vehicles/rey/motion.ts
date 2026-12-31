@@ -139,6 +139,7 @@ export class ReyMotion {
   private waveWeight = 0
   private waveClock = 0
   private readonly rootPosition = new Vector3()
+  private readonly seatOffset = new Vector3()
   private readonly rootScale = new Vector3()
   private readonly rootRotation = new Quaternion()
   private readonly inverseRoot = new Quaternion()
@@ -314,12 +315,17 @@ export class ReyMotion {
       this.lowerToContact(rig, rig.rightLeg, this.gait.right, shortStep && this.gait.left.blendingFromIdle)
     }
 
-    const seatY = p.cushion ? p.cushion.y - this.rootPosition.y + CUSHION_TOP : -REY_REST_HEIGHT
+    const offset = this.seatOffset.set(0, 0, 0)
+    if (hearth && p.cushion) {
+      offset.subVectors(p.cushion, this.rootPosition).applyQuaternion(this.inverseRoot)
+    }
+    const seatY = p.cushion ? offset.y + CUSHION_TOP : -REY_REST_HEIGHT
     if (hearth) {
       // The suit extends .149 m below the pelvis. Let the centre tuft
       // carry the weight while the ribs and head continue to breathe.
       rig.pelvis.position.y = mix(rig.pelvis.position.y, seatY + .149, hearth)
-      rig.pelvis.position.z = mix(rig.pelvis.position.z, .044, hearth)
+      rig.pelvis.position.x = mix(rig.pelvis.position.x, offset.x, hearth)
+      rig.pelvis.position.z = mix(rig.pelvis.position.z, offset.z + .044, hearth)
     }
     this.solveLeg(rig, rig.leftLeg, this.gait.left, this.leftFoot, blend, glide, onFoot, hearth, seatY)
     this.solveLeg(rig, rig.rightLeg, this.gait.right, this.rightFoot, blend, glide, onFoot, hearth, seatY)
@@ -557,7 +563,8 @@ export class ReyMotion {
     const fold = MathUtils.smoothstep(hearth, side > 0 ? .12 : 0, side > 0 ? 1 : .88)
     if (hearth) {
       const arc = Math.sin(Math.PI * fold)
-      this.sole.lerp(this.target.set(-side * .083, seatY + (side > 0 ? .145 : .029), -.33 + side * .066), fold)
+      this.sole.lerp(this.target.set(this.seatOffset.x - side * .083, seatY + (side > 0 ? .145 : .029),
+        this.seatOffset.z - .33 + side * .066), fold)
       this.sole.y += arc * (side > 0 ? .24 : .155)
       this.ankle.slerp(this.roll.setFromAxisAngle(this.up.set(0, 1, 0), side * 1.32), fold)
     }

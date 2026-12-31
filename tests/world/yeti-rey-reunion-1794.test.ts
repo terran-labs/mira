@@ -65,7 +65,8 @@ it('walks to the clap, lifts only after contact, holds and lands without a step 
   for (let i = 0; i < 480; i++) {
     const sc = social.step(pose.dt, true, false, 0, p.y, p.z, 0, -1, rig.object.quaternion, scene, 0)
     p.z += sc.velZ * pose.dt
-    rig.update({ ...pose, greet: sc.greetWeight, socialClock: sc.socialClock })
+    rig.update({ ...pose, speed: Math.abs(sc.velZ), forwardSpeed: -sc.velZ,
+      greet: sc.greetWeight, socialClock: sc.socialClock })
     motion.animate(i * pose.dt, look)
     hands.update()
     const state = social.snapshot
@@ -74,7 +75,7 @@ it('walks to the clap, lifts only after contact, holds and lands without a step 
     if (state.lift >= .41) held += pose.dt
     peak = Math.max(peak, state.lift)
     const y = rig.pelvis.position.y
-    if (i) expect(Math.abs(y - last)).toBeLessThan(.06)
+    if (i) expect(Math.abs(y - last), 'frame ' + i + ' at ' + state.contactSeconds).toBeLessThan(.06)
     last = y
     if (peak && !state.hug && !state.lift) { landed = true; break }
     for (const part of [rig.leftLeg.ankle, rig.rightArm.wrist, b.arms[0].foot, b.arms[1].foot]) {
