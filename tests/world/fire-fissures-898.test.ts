@@ -11,6 +11,7 @@ import { generateTerrain, terrainChecksum, type TerrainData } from '../../src/wo
 import {
   buildFireFissures, fissureAt, fissureHalfWidth, segmentsCross, type FireFissures, type FissureLine,
 } from '../../src/world/terrain/fireFissures'
+import { fractures } from '../../src/world/terrain/fireCrust'
 import { wrapDelta } from '../../src/world/terrain/landforms'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { SCULPT } from '../../src/world/terrain/sculpt'
@@ -23,7 +24,8 @@ const fissures = (seed: number): FireFissures => worlds.get(seed)!.fireFissures!
 beforeAll(() => {
   for (const seed of SEEDS) {
     applyPlanet('volcanic', seed, { source: 'preset' })
-    worlds.set(seed, generateTerrain(seed, currentTerrainSettings()))
+    // The mountain tracer still serves terrain without the pressure ridges.
+    worlds.set(seed, generateTerrain(seed, { ...currentTerrainSettings(), massifStyle: 0 }))
   }
 }, 240000)
 
@@ -98,6 +100,31 @@ function oldLattice(x: number, z: number): boolean {
 }
 
 describe("Fire's fissures", () => {
+  it('keeps a single tapered line on the surviving floor between opposing ridges', () => {
+    const seed = 370055
+    applyPlanet('volcanic', seed, { source: 'preset' })
+    const data = generateTerrain(seed, { ...currentTerrainSettings(), massifStyle: 1 })
+    const { legs } = fractures(data.layout, data.settings)
+    const sampler = new HeightSampler(data), f = data.fireFissures!
+    expect(f.lines.length).toBeGreaterThan(0)
+    expect(new Set(f.lines.map(l => l.family)).size).toBe(f.lines.length)
+    for (const line of f.lines) {
+      const { dx, dz, gap } = legs[line.family]
+      const p = line.points
+      expect(p[3]).toBe(0)
+      expect(p[p.length - 1]).toBe(0)
+      for (let i = 0; i < p.length; i += 4) {
+        const height = (d: number) => sampler.heightAt(p[i] + dx * d, p[i + 2] + dz * d)
+        expect(p[i + 1]).toBeCloseTo(height(0), 3)
+        expect(Math.min(height(gap), height(-gap))).toBeGreaterThan(p[i + 1])
+      }
+      const m = Math.floor(p.length / 8) * 4
+      const sample = fissureAt(f, p[m], p[m + 2])
+      expect(sample.heat).toBeGreaterThan(0)
+      expect(sample.distance).toBeLessThan(fissureHalfWidth(sample.heat))
+    }
+  }, 30000)
+
   it('are traced with the world, the same every time, and move nothing', () => {
     for (const seed of SEEDS) {
       const data = worlds.get(seed)!, f = fissures(seed)
@@ -289,7 +316,7 @@ describe("Fire's fissures", () => {
     let x = 0, z = 0, most = 0
     for (const l of f.lines) if (l.kind === 'crack') for (let k = 0; k < l.points.length; k += 4) { const h = fissureAt(f, l.points[k], l.points[k + 2]).heat; if (h > most) { most = h; x = l.points[k]; z = l.points[k + 2] } }
     expect(most).toBeGreaterThan(0.4)
-    const shaped = generateTerrain(seed, currentTerrainSettings(), { made: true, sculpt: [{ t: SCULPT.raise, x, z, r: 24, a: 9 }] })
+    const shaped = generateTerrain(seed, plain.settings, { made: true, sculpt: [{ t: SCULPT.raise, x, z, r: 24, a: 9 }] })
     const was = new HeightSampler(plain), now = new HeightSampler(shaped)
     // The stroke did move the ground there, or the rest shows nothing.
     expect(now.heightAt(x, z) - was.heightAt(x, z)).toBeGreaterThan(4)
