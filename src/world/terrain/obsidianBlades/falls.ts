@@ -105,7 +105,7 @@ export function fallImpacts(line: readonly (LavaRiverPoint | Row)[]) {
 /** Break the rim into independent courses. Each course encloses just the
  * part of the arc at its height. Across the bank the fault runs back
  * into the terrain, leaving the hillside exposed beside the wet edge. */
-export function glassSill({ p, q, dx, dz, half, outer, rows }: Fall): Shard[] {
+export function glassSill({ p, q, dx, dz, run, half, outer, rows }: Fall): Shard[] {
   const foot = q.y - 2.5, shards: Shard[] = []
   const point = (u: number, v: number, y: number) => new Vector3(p.x + dx * v - dz * u, y, p.z + dz * v + dx * u)
   const seed = fallSeed(p), random = rng(seed)
@@ -165,5 +165,13 @@ export function glassSill({ p, q, dx, dz, half, outer, rows }: Fall): Shard[] {
   const crest = (du: number, v: number) => point(u + du * w, v, h + du * cant - v * .14)
   slab([crest(-1.2, -1.9), crest(.82, -1.9), crest(1.16, .28), crest(.2, 1.1), crest(-1, .7)],
     h - p.y + 2.1, .17 * Math.sign(split), .46)
+
+  // A broken corner caught in the chute partly hides the point where
+  // the two streams meet. It is embedded in the bed and in the sill.
+  const rise = Math.min((p.y - q.y) * .33, 1.3 + random() * 2.1)
+  const side = Math.sign(split)
+  const toe = (a: number, b: number) => point(u + a * w, b, q.y + rise - (b - run) * .23 + a * side * .68)
+  slab([toe(-1, -.15), toe(1.13, 0), toe(.82, run - .5), toe(.04, run + .19), toe(-.56, run - .4)],
+    rise + 2.3, .35 * side, .44)
   return shards
 }

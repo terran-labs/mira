@@ -77,7 +77,7 @@ function curtainLight(f: NonNullable<Bounds['fall']>, x: number, y: number, z: n
     const toward = side > 0 ? half * (1 + split) * .5 : half * (split - 1) * .5
     const facing = ((nz * f.dx - nx * f.dz) * (toward - u) + (nx * f.dx + nz * f.dz) * forward + ny * dy)
       / Math.sqrt((toward - u) ** 2 + forward * forward + dy * dy + .01)
-    best = Math.max(best, (.18 + .55 * Math.max(0, facing)) * (1 - distance2 / 16) / (1 + .61 * distance2))
+    best = Math.max(best, (.34 + .48 * Math.max(0, facing)) * (1 - distance2 / 16) / (1 + .58 * distance2))
   }
   return best
 }
