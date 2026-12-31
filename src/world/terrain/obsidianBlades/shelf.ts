@@ -81,7 +81,7 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
   let end = 0
   for (let i = 0; i < count; i++) {
     const last = i + 1 === count
-    const thick = Math.min(1.5, i === 0 ? Math.min(s.thick, 0.42 / bevel) : (s.rise - depth) / (count - i) * (0.87 + r() * 0.25))
+    const thick = Math.min(1.5, i === 0 ? Math.min(s.thick, 0.38 / bevel) : (s.rise - depth) / (count - i) * (0.87 + r() * 0.25))
     const across = i === 0 ? 0 : (r() - 0.5) * 0.28
     const shear = i === 0 ? 0 : (r() - 0.5) * 0.32
     const course = (ledge: boolean) => {
@@ -92,7 +92,7 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
         const side = x < 0 ? -1 : 1
         const t = 1 + d / s.length
         const u = x + side * flank[x < 0 ? 0 : 1] + across * t
-        const q = at(u, d + (end + shear * x / half) * t - (1 - t) * depth * 0.32)
+        const q = at(u, d + (end + shear * x / half) * t - (1 - t) * (depth * 0.14 + i * 0.36))
         q.y = p.y - depth
         if (last && !ledge) q.y = Math.min(q.y, heightAt(q.x, q.z) - 0.72)
         return points.push(q) - 1
@@ -107,7 +107,7 @@ export function shelfProfile(s: Shelf, heightAt: Ground) {
       course(true)
     }
     depth += thick
-    end -= i === 0 ? bevel * thick : r() * 0.22
+    end -= i === 0 ? bevel * thick : r() * 0.13
     course(false)
   }
 
