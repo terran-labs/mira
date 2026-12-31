@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { registerPartner, STRIKE, type ContactPartner, type NpcContact } from '../../npcContact'
+import { keepsake } from '../keepsakes'
 import { solveLimb } from '../rig'
 import { palmPad } from './yetiHands'
 import type { YetiSkeleton } from './yetiSkeleton'
@@ -67,9 +68,16 @@ function clap() {
 }
 
 export function greetingHands(scene: T.Object3D, group: T.Group, skeletons: YetiSkeleton[]) {
-  const sparks = new T.InstancedMesh(new T.OctahedronGeometry(1), new T.MeshBasicMaterial({ color: 0xffefbd }), 14)
-  sparks.name = 'Palm snow'
-  sparks.frustumCulled = false
+  // The family is made again whenever the ground by its home is shaped. A new material is a new shader and a held frame, so the
+  // mesh, its shape and its material are left to the next making (keepsakes.ts) and freed by their keeper when the world goes.
+  const kept = keepsake('palm snow', () => {
+    const sparks = new T.InstancedMesh(new T.OctahedronGeometry(1), new T.MeshBasicMaterial({ color: 0xffefbd }), 14)
+    sparks.name = 'Palm snow'
+    sparks.frustumCulled = false
+    return { sparks, dispose() { sparks.dispose(); sparks.geometry.dispose(); sparks.material.dispose() } }
+  })
+  const { sparks } = kept
+  // It may come back from a making that ended mid high-five.
   sparks.visible = false
   group.add(sparks)
   const flake = new T.Object3D()
@@ -107,9 +115,8 @@ export function greetingHands(scene: T.Object3D, group: T.Group, skeletons: Yeti
     dispose() {
       for (const off of remove) off()
       sparks.removeFromParent()
-      sparks.dispose()
-      sparks.geometry.dispose()
-      sparks.material.dispose()
+      // Does nothing while the family keeps it; outside a keeping it frees the mesh, its shape and its material.
+      kept.dispose()
     },
   }
 }
