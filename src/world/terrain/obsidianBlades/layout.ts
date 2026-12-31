@@ -1,7 +1,7 @@
 import { placeShelves } from './ramps'
-import { fractures } from '../fireCrust'
+import { fissurePick, fractures } from '../fireCrust'
 import type { TerrainData, TerrainPass } from '../generate'
-import { hash2, rng, subSeed } from '../noise'
+import { rng, subSeed } from '../noise'
 import { HeightSampler } from '../sampler'
 import { wrapDelta } from '../landforms'
 
@@ -99,25 +99,31 @@ export const bladePass: TerrainPass = {
     const { legs } = fractures(data.layout, s)
     for (let family = 0; family < legs.length; family++) {
       const leg = legs[family]
-      if (hash2(leg.x, leg.z, data.seed ^ family) % 5 !== 0) continue
+      const hot = fissurePick(data.seed, leg, family) !== undefined
       const u = leg.dx * leg.gap, v = leg.dz * leg.gap
       for (let d = -leg.length / 2; d <= leg.length / 2; d += cell) {
         const x = leg.x + d * leg.dz, z = leg.z - d * leg.dx
         const k = index(x, z)
-        if (Math.min(data.heights[index(x + u, z + v)], data.heights[index(x - u, z - v)]) - data.heights[k] >= 1.4) trough[k] = 1
+        if (Math.min(data.heights[index(x + u, z + v)], data.heights[index(x - u, z - v)]) - data.heights[k] >= 1.4) {
+          trough[k] = hot ? 2 : Math.max(1, trough[k])
+        }
       }
     }
     function crossesTrough(x: number, z: number, radius: number) {
       const k = index(x, z), r = radius / cell
       for (let j = -Math.floor(r); j <= r; j++) for (let i = -Math.floor(r); i <= r; i++) {
-        if (trough[k + j * n + i] && i * i + j * j <= r * r) return true
+        const t = k + j * n + i
+        // Keep the full apron off lava. On a dry fold only the dense
+        // central blades could surround a driver in the trough.
+        if (i * i + j * j > r * r) continue
+        if (data.heights[t] <= 0 || trough[t] === 2 || (trough[t] && i * i + j * j < r * r * .25)) return true
       }
       return false
     }
     const target = s.spireHeight ? Math.round(size * size / (2048 * 2048) * (20 + 72 * s.cragDensity) * s.cragDensity) : 0
     const scale = Math.min(1, size / 2048)
     const next = rng(subSeed(data.seed, 1699))
-    for (let k = 0; k < 90 * target && clusters.length < target; k++) {
+    for (let k = 0; k < 200 * target && clusters.length < target; k++) {
       const x = Math.round((next() - .5) * size / cell) * cell
       const z = Math.round((next() - .5) * size / cell) * cell
       const height = Math.min(140, s.spireHeight * (.16 + .55 * next() + .4 * Math.max(0, .42 - s.cragDensity))) * scale

@@ -38,7 +38,7 @@
  */
 import type { TerrainData, TerrainPass } from './generate'
 import { SPAWN_BLEND_RADIUS } from './generate'
-import { fractures } from './fireCrust'
+import { fissurePick, fractures } from './fireCrust'
 import { wrapDelta } from './landforms'
 import { hash2, rng, subSeed } from './noise'
 import { distanceToPolylineCapped } from './raster'
@@ -249,8 +249,8 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
     const step = 2
     for (let family = 0; family < legs.length; family++) {
       const leg = legs[family]
-      const pick = hash2(leg.x, leg.z, data.seed ^ family)
-      if (pick % 5 !== 0) continue
+      const pick = fissurePick(data.seed, leg, family)
+      if (pick === undefined) continue
       const { dx, dz, gap } = leg
       const halfLength = Math.floor(leg.length / (2 * step))
       const near = Math.min(gap, 3)

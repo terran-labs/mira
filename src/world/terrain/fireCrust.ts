@@ -7,6 +7,12 @@ interface Fold {
   length: number; gap: number; bias: number; rake: number; crown: number
 }
 
+/** The hot joints need a clear bed before the final fissure is traced. */
+export function fissurePick(seed: number, leg: Fold, family: number) {
+  const pick = hash2(leg.x, leg.z, seed ^ family)
+  return pick % 5 === 0 ? pick : undefined
+}
+
 /** Scatter finite straight fractures across the cooled flows. Neighbouring
  * rows start at different stations. Gaps leave low tables between them. */
 function fracturePlan(l: TerrainLayout, s: TerrainSettings) {
