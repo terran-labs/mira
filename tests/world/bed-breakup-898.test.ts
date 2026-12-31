@@ -59,9 +59,13 @@ describe('bed breakup (#898)', () => {
     }
   })
 
+  // Keep the original fault geometry independent of Fire's current surface.
+  // With no displacement the crack never opens, so neither width check runs.
+  const fault: BedBreakStyle = { slope: dipSlope(4), throwMetres: 5, joints: 0.8, seed: 1.7, block: 40 }
+
   // Beds once faded out for metres on both sides of a fault, which read as a bald smear down the cliff.
   it('cuts a fault as a crack a metre or two wide, with whole beds right up to it', () => {
-    const B = BED_BREAK, style = styleOf(0), step = 0.05, widths: number[] = []
+    const B = BED_BREAK, style = fault, step = 0.05, widths: number[] = []
     let steepOutside = 0, torn = 0, n = 0, least = 1, most = 0
     for (let row = 0; row < 40; row++) {
       let run = 0, last = Number.NaN
@@ -88,7 +92,7 @@ describe('bed breakup (#898)', () => {
   // The width was once measured along the strike alone, and a hillside lying along the fault showed the crack as a dark
   // smear tens of metres across.
   it('never smears a crack, whichever way the ground faces', () => {
-    const B = BED_BREAK, style = styleOf(0), step = 0.1
+    const B = BED_BREAK, style = fault, step = 0.1
     let widest = 0, seen = 0
     for (const steep of [30, 45, 60, 75, 90]) for (let face = 0; face <= 90; face += 15) for (let row = 0; row < 8; row++) {
       const a = steep * Math.PI / 180, f = face * Math.PI / 180, along = Math.sin(a) * Math.cos(f), aside = Math.sin(a) * Math.sin(f)
