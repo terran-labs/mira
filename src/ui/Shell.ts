@@ -75,6 +75,7 @@ import { wordmarkSvg } from './brand/logo'
 import { Galaxy, GALAXY_MAX, compactLandscapeSky, pickLobbyTarget, shortLandscapeLayout, type GalaxyOptions, type GalaxyWorld, type LobbyFailure } from './galaxy/Galaxy'
 import { lobbyQualityPolicy } from './galaxy/lobbyQuality'
 import { deviceClassSync } from '../core/device'
+import { flashSwitches } from '../core/flashSwitches'
 import { onThermal, setNativeGameState, thermalStatus } from '../core/thermal'
 import { CAPTION_INSET, captionBlocked, captionFadeHeld, captionNeedsSnap, captionKey, captionLayout, captionMove, captionOptions, compactCaptionReturn, dockButtonBounds, preferPrevious, type CaptionCandidate, type CaptionOption, type CaptionSize, type CaptionSpace, type LabelPlace, type ScreenBox } from './galaxy/labels'
 import { captionScale } from './galaxy/captionScale'
@@ -2645,12 +2646,14 @@ export class Shell implements System {
       const length = skip ? 0 : seen > 0 ? 1700 : 2400
       this.game.flyIn?.(length)
       if (game) { game.style.transition = 'none'; game.style.filter = skip ? 'none' : 'blur(12px) brightness(1.3)' }
-      this.overlay.style.transition = `opacity ${skip ? 0.2 : 0.6}s ease-out`
+      const fadeMs = skip ? 200 : 600
+      this.overlay.style.transition = `opacity ${fadeMs}ms ease-out`
       if (this.started && recordStartupReveal()) markShaderReveal()
       // Faded out, the galaxy is drawn for nobody (#904). Its own event, not a time: a slow frame moves the fade.
       this.overlay.addEventListener('transitionend', event => {
         if (event.target === this.overlay && event.propertyName === 'opacity') galaxy.restUnseen()
       }, { signal: skipping.signal })
+      if (!skip && deviceClassSync() === 'phone' && !flashSwitches.lobbyFade0) galaxy.fadeOverWorld(fadeMs)
       this.overlay.style.opacity = '0'
       await frame()
       if (game && !skip) { game.style.transition = `filter ${(length * 0.7 / 1000).toFixed(2)}s cubic-bezier(.1,.6,.3,1)`; game.style.filter = 'none' }

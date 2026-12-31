@@ -3261,7 +3261,7 @@ export class Galaxy {
     this.syncPresence()
     // Each showing of the lobby fades the logo in afresh (a context restore, below, does not),
     // and counts as handling the view, so the resting tilt waits its few seconds again.
-    if (!value) { this.releaseRevealHold(); this.release(); this.mapsFor = undefined; return }
+    if (!value) { this.fade = undefined; this.releaseRevealHold(); this.release(); this.mapsFor = undefined; return }
     this.logoSeen = false; this.handled = performance.now()
     // The time in play is not lobby time: the orbits carry on from where they were left.
     this.present.resume(performance.now())
@@ -3547,6 +3547,19 @@ export class Galaxy {
   }
   /** Faded out over the game, by the shell: nothing of the galaxy is on screen until home() or the next flight. */
   private unseen = false
+  private fade?: { holdAt: number; skip: boolean }
+  /** The flight is complete. Only the air streaks still move above the falling camera.
+   * CSS ease-out leaves about 35% opacity 47% of the way through the transition. */
+  fadeOverWorld(durationMs: number): void {
+    if (this.active && this.diving) this.fade = { holdAt: performance.now() + durationMs * 0.47, skip: false }
+  }
+  private holdFadeFrame(now: number): boolean {
+    const fade = this.fade
+    if (!fade) return false
+    if (now >= fade.holdAt) return true
+    fade.skip = !fade.skip
+    return fade.skip
+  }
   /** Whether a frame drawn now could be seen. */
   private get drawn(): boolean { return this.active && !document.hidden && !this.unseen }
   /**
@@ -3561,6 +3574,7 @@ export class Galaxy {
   }
   /** Back on the next frame, from now: the clocks do not make up the time it was not drawn. */
   private drawAgain(): void {
+    this.fade = undefined
     if (!this.unseen) return
     this.unseen = false; this.last = -Infinity
     this.present.resume(performance.now())
@@ -4463,6 +4477,8 @@ export class Galaxy {
     // second on a 120 Hz screen the worlds crossed it in steps of up to 170 px (issue 89).
     const busy = this.opening !== null || !!this.flight || this.returnTo !== null || this.framingMoving || !this.settled || this.drag !== null || this.pointers.size > 0 || !this.swingResting || this.motionEasing || (this.chosen >= 0 && !this.arrived)
     if (!force && !frameDue(now - this.last, busy, policy?.idleMs ?? 33, frameCapMs())) return
+    // Keep the last canvas through the faint tail. Resize and tab restoration must repaint it.
+    if (!force && this.fade && this.holdFadeFrame(now)) return
     // Eases and springs step by the presentation clock too: a late frame is one ordinary step.
     const elapsed = this.present.advance(performance.now()) / 1000
     this.last = now; this.step = elapsed

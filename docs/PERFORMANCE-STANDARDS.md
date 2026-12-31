@@ -501,7 +501,9 @@ How the governor applies them:
   the world; the idle lobby can still prepare retained vehicle and equipment looks. On
   the Fold8 the covered loop at 120 ticks a second held the main thread 40 to 50 per cent busy
   behind a lobby that drew at 30 (4 December 2026, `tools/lobby-timeline.mjs`).
-- **The galaxy is drawn only while it can be seen.** Its last picture is the cloud over an entry. Once
+- **The galaxy is drawn only while it can be seen.** On phones the air streaks draw on alternate
+  frames during the normal entry fade, then the last picture fades from about 35% opacity.
+  A resize or a return to the tab can still repaint the canvas. Use `?lobbyFade=0` for full rate. Once
   the shell has faded it out over the world, `Galaxy.restUnseen` stops its loop for the rest of the
   fall; `home()` or the next flight starts it again (#904). On a Pixel 11 Pro entering Alpine, the longest
   frame as the player gets the controls was 48, 51 and 64 ms with it, against 174 to 370 ms without

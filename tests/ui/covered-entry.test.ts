@@ -241,15 +241,43 @@ it('stops drawing the galaxy once it has faded out over the world, and draws it 
   expect(await drawnIn(160)).toBeGreaterThan(5)
 })
 
+it('keeps the streaks moving into the phone fade, holds the faint tail and releases it on interruption', async () => {
+  const { shell, galaxy, page } = flight()
+  vi.stubGlobal('navigator', { userAgent: 'Android 12 Mobile' })
+  galaxy.present = { now: 600, resume: vi.fn() }
+  let interrupted = false
+  vi.spyOn(galaxy, 'descend').mockImplementation(async () => { galaxy.diving = true; return true })
+  shell.descentPose = vi.fn(() => () => { if (interrupted) throw new Error('interrupted') })
+  shell.say = vi.fn()
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const arriving = shell.descent('desert', () => true)
+  await vi.advanceTimersByTimeAsync(32)
+  expect(shell.overlay.style.opacity).toBe('0')
+  const now = performance.now()
+  expect([0, 16, 32, 48].map(ms => galaxy.holdFadeFrame(now + ms))).toEqual([true, false, true, false])
+  page.hidden = true
+  await vi.advanceTimersByTimeAsync(380)
+  page.hidden = false
+  expect(galaxy.holdFadeFrame(performance.now())).toBe(true)
+  expect(galaxy.holdFadeFrame(performance.now() + 16)).toBe(true)
+  interrupted = true
+  await vi.advanceTimersByTimeAsync(16)
+  await arriving
+  expect(galaxy.drawn).toBe(true)
+  expect(galaxy.holdFadeFrame(performance.now())).toBe(false)
+})
+
 it('draws the galaxy again for the next flight, in or out (#904)', () => {
   for (const go of ['descend', 'ascend', 'home'] as const) {
     const { galaxy } = flight()
     galaxy.present = { now: 600, resume: vi.fn() }
     galaxy.loop = vi.fn(); galaxy.diving = true
+    galaxy.fadeOverWorld(600)
     galaxy.restUnseen()
     expect(galaxy.drawn, go).toBe(false)
     if (go === 'home') galaxy.home(); else galaxy[go]('no such world')
     expect(galaxy.drawn, go).toBe(true)
+    expect(galaxy.holdFadeFrame(performance.now() + 1000), go).toBe(false)
   }
   // Only a galaxy that has flown down to a world rests: the lobby never does.
   const { galaxy } = flight()

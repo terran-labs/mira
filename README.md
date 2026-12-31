@@ -153,6 +153,7 @@ effect at once or after a reload). This table is written from the switch list in
 | `?skyVars=0` | `0` | Leave the variables of the sky's shader outside its main function, which takes some phones longer to build. | after a reload |
 | `?cameraCaves=0` | `0` | Check distant caves and every candidate camera angle to compare frame times. | at once |
 | `?ownEdges=0` | `0` | Ignore vehicle motion when upscaling the player’s vehicle. | at once |
+| `?lobbyFade=0` | `0` | Keep drawing the phone lobby at full rate as it fades over the world. | at once |
 | `?lateShaders=1` | `1` | Unseen shaders last at the entry: Ask for the shaders of things nobody sees at the landing after all others, and enter without waiting for them. | after a reload |
 | `?lateShaders=0` | `0` | Unseen shaders last at the entry: Leave the shaders of things nobody sees at the landing to the first seconds of play, one at a time. | after a reload |
 | `?frameCanary=1` | `1` | Count WebGPU command buffers the browser accepted but never ran, which shows on screen as a black frame and which Safari reports nowhere, in the same on-screen counter as ?blank=1 and in the report. It starts with the renderer. | after a reload |
