@@ -13,6 +13,7 @@ import { skyAccessLight } from '../caves/skyAccessNodes'
 import { RIFT } from '../regionalGeology'
 import { bankGround } from '../lavaBanks'
 import { shadeAt } from '../seamShift'
+import { fireReflection, fireSpecular } from '../fireReflection'
 
 // Interpolate the square root of reflected radiance. One multiply in
 // the fragment brings long, lit faces back to dark towards their tips.
@@ -26,6 +27,7 @@ const ember = uniform(tint).setGroup(renderGroup).onRenderUpdate(() => {
 export function bladeSurface(masked = false, baked = false) {
   const material = new MeshStandardNodeMaterial({ metalness: 0 })
   material.name = 'Obsidian fracture glass'
+  material.setupLightingModel = fireSpecular()
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'underwater'
   if (masked) material.maskNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
   const p = positionWorld, distance = cameraPosition.distance(p)
@@ -69,6 +71,7 @@ export function bladeSurface(masked = false, baked = false) {
   // it would project the same glowing crack all the way up the wall.
   const bounce = attribute<'float'>('ember', 'float')
   const incident = fill.add(bank.light.mul(baked ? bounce : rim.mul(0.65).add(1.15)))
+    .add(fireReflection(normalView, rough, rim))
   const reflected = varying(ember.mul(bounce))
   material.emissiveNode = skipInNormalsPrePass(baked ? incident.add(reflected.mul(reflected)) : incident, vec3(0))
 
