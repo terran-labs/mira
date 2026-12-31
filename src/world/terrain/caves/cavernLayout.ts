@@ -1079,11 +1079,16 @@ export const cavernPass = {
         carveCavern(data, t)
         placed.push(t)
       }
-      const volcanoChambers = findVolcanoChambers(data, placed)
+      // On fractured ground a clear entrance can still leave no rock for
+      // the return loop. Try another site before giving up the chamber.
+      const complete = (vc: CavernPlacement, prior: readonly CavernPlacement[]) => {
+        attachCavernBranches(data, sampler, vc, prior)
+        attachCavernNetworkEnhancements(data, sampler, vc, prior)
+        return legacy || (!!vc.loops?.length && (vc.branches?.length ?? 0) >= 2)
+      }
+      const volcanoChambers = findVolcanoChambers(data, placed, fractured ? complete : undefined)
       for (const vc of volcanoChambers) {
-        attachCavernBranches(data, sampler, vc, placed)
-        attachCavernNetworkEnhancements(data, sampler, vc, placed)
-        if (!legacy && (!vc.loops?.length || (vc.branches?.length ?? 0) < 2)) continue
+        if (!fractured && !complete(vc, placed)) continue
         if (wet) placeSpring(vc)
         easeLips(data, sampler, vc)
         carveCavern(data, vc)

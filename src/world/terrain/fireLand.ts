@@ -179,9 +179,11 @@ export function fireLand(l: TerrainLayout, s: TerrainSettings, x: number, z: num
   // Extend the strand below sea level. The submerged approach needs
   // the same gentle grade as the visible beach, even on a small cape.
   const shore = Math.min(0, bottom)
-  const shelf = shore * (.54 + .46 * smoothstep(0, -10, shore))
+  // Keep submerged shoals clear of the flicker band without steepening
+  // the exposed sand or changing where the coast crosses sea level.
+  const shelf = shore * (.76 + .24 * smoothstep(0, -10, shore))
   // Bring the narrowest shoals clear of the wash before the main rise.
-  const beach = Math.min(.46, strand * 32)
+  const beach = Math.min(.65, strand * 38)
   return shelf * (1 - edge) + Math.min((h + .44 * chip) * edge + beach * (1 - edge),
-    strand * 36 + Math.max(0, strand - .055) * 530)
+    strand * 42 + Math.max(0, strand - .055) * 524)
 }

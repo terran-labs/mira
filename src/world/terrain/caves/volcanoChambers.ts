@@ -266,6 +266,7 @@ function findSingleVolcanoChamber(
   spec: VolcanoChamberSpec,
   existing: readonly CavernPlacement[],
   avoidAngles: readonly number[],
+  viable?: (site: CavernPlacement, prior: readonly CavernPlacement[]) => boolean,
 ): CavernPlacement | null {
   const v = data.layout.volcano
   const lake = data.lava.lake
@@ -457,7 +458,6 @@ function findSingleVolcanoChamber(
           if (score >= bestScore) continue
           if (!verifyCarveSafety(data, cand, lakeX, lakeZ, minLakeClearR)) continue
           if (score < bestScore) {
-            bestScore = score
             const copy: CavernPlacement = {
               ...cand,
               ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
@@ -477,6 +477,8 @@ function findSingleVolcanoChamber(
                 break
               }
             }
+            if (viable && !viable(copy, existing)) continue
+            bestScore = score
             best = copy
           }
           break
@@ -496,6 +498,7 @@ function findSingleVolcanoChamber(
 export function findVolcanoChambers(
   data: TerrainData,
   existing: readonly CavernPlacement[],
+  viable?: (site: CavernPlacement, prior: readonly CavernPlacement[]) => boolean,
 ): CavernPlacement[] {
   const v = data.layout.volcano
   // Skip flat/small central cones that cannot house a deep vaulted flank chamber safely.
@@ -510,19 +513,17 @@ export function findVolcanoChambers(
     && data.settings.look === LOOK_ALPINE
     && (data.settings.alpineAscent ?? 0) === 1
     && (data.settings.alpineRelief ?? 0) < 4
-  const primary = (!preSierra ? findSingleVolcanoChamber(data, s, VOLCANO_CHAMBER_DEEP, all, usedAngles) : null)
-    ?? findSingleVolcanoChamber(data, s, VOLCANO_CHAMBER_PRIMARY, all, usedAngles)
-    ?? findSingleVolcanoChamber(data, s, VOLCANO_CHAMBER_COMPACT, all, usedAngles)
-    ?? findSingleVolcanoChamber(data, s, VOLCANO_CHAMBER_ISLAND, all, usedAngles)
+  const find = (spec: VolcanoChamberSpec) => findSingleVolcanoChamber(data, s, spec, all, usedAngles, viable)
+  const primary = (!preSierra ? find(VOLCANO_CHAMBER_DEEP) : null)
+    ?? find(VOLCANO_CHAMBER_PRIMARY) ?? find(VOLCANO_CHAMBER_COMPACT) ?? find(VOLCANO_CHAMBER_ISLAND)
   if (primary) {
     placed.push(primary)
     all.push(primary)
     usedAngles.push(Math.atan2(primary.z - v.z, primary.x - v.x))
   }
 
-  const secondary = (!preSierra ? findSingleVolcanoChamber(data, s, LAVA_TUBE_DEEP, all, usedAngles) : null)
-    ?? findSingleVolcanoChamber(data, s, LAVA_TUBE_PRIMARY, all, usedAngles)
-    ?? findSingleVolcanoChamber(data, s, LAVA_TUBE_COMPACT, all, usedAngles)
+  const secondary = (!preSierra ? find(LAVA_TUBE_DEEP) : null)
+    ?? find(LAVA_TUBE_PRIMARY) ?? find(LAVA_TUBE_COMPACT)
   if (secondary) {
     placed.push(secondary)
     all.push(secondary)
