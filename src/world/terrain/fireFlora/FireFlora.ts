@@ -39,7 +39,7 @@ const TREE = 6.3
 const view = { detail: 1, small: false }
 export const FIRE_LOD = registerLodKind({
   id: 'fire.flora', levels, transition: 'dither', shadow: 'none',
-  reaches: () => [(view.small ? 14 : 45) * view.detail, (view.small ? 40 : 105) * view.detail],
+  reaches: () => [(view.small ? 5 : 45) * view.detail, (view.small ? 15 : 105) * view.detail],
 })
 
 export interface FireFloraRecord {
@@ -477,9 +477,9 @@ export function createFireFlora(
       // speed is done handing over before it gets there.
       // On Phone/Medium, thin understory (rosettes and cycads) beyond 60 m while keeping tall
       // umbrella and palm silhouettes full range out to 420 m (#1700 Round 5).
-      const rosettes = small ? 48 : 155
-      const cycadMax = small ? 58 : far.value
-      const cycadThin = small ? 32 : far.value
+      const rosettes = small ? 40 : 155
+      const cycadMax = small ? 50 : far.value
+      const cycadThin = small ? 26 : far.value
       const meshes = (1.2 * (1 + lodHysteresis.value) * reaches[1] * largest) / zoom
       const nearLimitSq = Math.max(rosettes, meshes) ** 2
       const visit = (list: typeof records) => {

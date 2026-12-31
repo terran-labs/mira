@@ -290,8 +290,8 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
       const y = sampler.heightAt(x, z)
       if (!Number.isFinite(y) || y - baseLiquid(x, z) < FIRE_SEA_CLEARANCE) continue
       if (sampler.normalAt(x, z, normal).y < 0.85) continue
-      const rg = fireRegionGroveDensity(data, x, z)
-      if (rg >= 0.55) beltAnchors.push({ x, z })
+      const wCell = fireRegionWeightsAt(data, x, z)
+      if (wCell.plains < 0.35) beltAnchors.push({ x, z })
       else plainsAnchors.push({ x, z })
     }
   }
@@ -345,7 +345,7 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
         const nx = wrapCoord(gx + Math.cos(candH) * stepDist, size)
         const nz = wrapCoord(gz + Math.sin(candH) * stepDist, size)
         if (nx * nx + nz * nz > maxR2) continue
-        if (fireRegionGroveDensity(data, nx, nz) < 0.55) continue
+        if (fireRegionWeightsAt(data, nx, nz).plains >= 0.35) continue
         if (groveSpace.overlaps(nx, nz, 10.5)) continue
         if (permitsRoot(sampler, nx, nz)) {
           nextX = nx; nextZ = nz; nextH = candH
@@ -375,17 +375,17 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   for (let i = 0; i < plainsAnchors.length; i++) {
     if (i % 24 === 0) yield
     const a = plainsAnchors[i]
-    if (plainsSpace.overlaps(a.x, a.z, 13.5) || groveSpace.overlaps(a.x, a.z, 18)) continue
+    if (plainsSpace.overlaps(a.x, a.z, 16) || groveSpace.overlaps(a.x, a.z, 22)) continue
     const sr = random()
     const kind: Species = sr < 0.52 ? 'araucaria' : 'fern'
     if (plant(a.x, a.z, kind)) {
       const idx = sites.length - 1
-      if (random() < 0.45) sentinelIndices.add(idx)
-      plainsSpace.register({ x: a.x, z: a.z, radius: 13.5, category: 'plains', clearance: 0 })
+      if (random() < 0.5) sentinelIndices.add(idx)
+      plainsSpace.register({ x: a.x, z: a.z, radius: 16, category: 'plains', clearance: 0 })
       // Occasional companion palm beside a lone plains conifer.
-      if (random() < 0.45) {
+      if (random() < 0.35) {
         const ang = random() * Math.PI * 2
-        plant(a.x + Math.cos(ang) * 4.8, a.z + Math.sin(ang) * 4.8, 'fern')
+        plant(a.x + Math.cos(ang) * 5.2, a.z + Math.sin(ang) * 5.2, 'fern')
       }
     }
   }
