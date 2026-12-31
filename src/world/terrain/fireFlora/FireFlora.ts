@@ -509,7 +509,7 @@ export function createFireFlora(
           const crown = kit.crowns[entry.variant]
           const drop = Math.abs(curveDrop(entry.x, entry.z))
           bounds.center.set(entry.x, p.y + crown.center.y * p.scale - drop * 0.5, entry.z)
-          bounds.radius = (crown.radius + Math.hypot(crown.center.x, crown.center.z)) * p.scale + drop * 0.5 + 1
+          bounds.radius = (crown.radius + Math.hypot(crown.center.x, crown.center.z)) * p.scale + drop * 0.5 + (small ? 0 : 1)
           if (frustum.intersectsSphere(bounds)) nearby.push(entry)
         }
       }
@@ -566,10 +566,10 @@ export function createFireFlora(
         let sec = 0
         if (small) {
           sec = Math.floor((Math.atan2(entry.x - eye.x, entry.z - eye.z) + Math.PI) * (16 / Math.PI)) & 31
-          // On Phone/Medium, thin hidden understory (> 14 m behind a closer crown) and two-thirds
-          // of deep back-row trees (> 22 m behind >= 2 closer tall crowns) before flattening front trees (#1700).
+          // On Phone/Medium, thin hidden understory (> 14 m behind a closer crown) and occluded
+          // back-row trees (> 22 m behind >= 2 closer tall crowns) before flattening front trees (#1700).
           if ((p.kind === 'cycad' || p.kind === 'rosette') && distance > 14 && crownSector[sec] >= 1) continue
-          if (distance > 22 && crownSector[sec] >= 2 && (index % 3) !== 0) continue
+          if (distance > 22 && crownSector[sec] >= 2) continue
         }
         const level = field.step(index, (distance * zoom) / entry.size, elapsed, reaches),
           mix = field.mix[index]
