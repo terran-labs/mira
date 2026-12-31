@@ -240,11 +240,11 @@ html:is([data-glass-material], *) .mira-shell.exploration-ui.is-playing .report-
 }
 
 /* Search Mira opened in play (#lobby-spotlight): give enough vertical room for Quick settings,
-   Help & Controls, and the stylized In This World rows without clipping (#1706). */
+   Help & Controls, and all five stylized In This World rows without clipping on 720p (#1706). */
 html .mira-shell.exploration-ui.is-playing #lobby-spotlight[open] {
   --spotlight-pad: clamp(20px, 4.5vw, 28px);
-  margin-top: max(12px, min(6dvh, 44px), env(safe-area-inset-top));
-  max-height: calc(100dvh - max(24px, env(safe-area-inset-top) + env(safe-area-inset-bottom)) - min(6dvh, 44px));
+  margin-top: max(12px, min(3dvh, 22px), env(safe-area-inset-top));
+  max-height: calc(100dvh - max(24px, env(safe-area-inset-top) + env(safe-area-inset-bottom)) - min(3dvh, 22px));
   padding: 0;
 }
 html .mira-shell.exploration-ui.is-playing #lobby-spotlight[open]:not([data-guide]) .lobby-spotlight-scroll {
