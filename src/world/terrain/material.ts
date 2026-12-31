@@ -84,7 +84,7 @@ import {
 import { caveAccessAt, daylightAt, setSunWall } from '../sky/terminatorNodes'
 import { caveInside, caveMinimumRadiance, setTerrainSkyHeight } from './caves/skyAccessNodes'
 import { graniteSurfaceNodes, outdoorMinimum } from './alpineCliffs/surface'
-import { SNOW_SHARE, SNOW_TINT, subsurfaceU, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
+import { swashWetness, SNOW_SHARE, SNOW_TINT, subsurfaceU, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
 import { waterSeaFrozen } from '../water/params'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 import { levelNumber, presetCell, qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
@@ -1689,7 +1689,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     })
     return out
   })()
-  const shoreWet: GroundNode = shoreWetAt(aboveSea, pN, big, mid).toVar()
+  const runup = swashWetness().mul(wetOn).mul(smoothstep(0, .14, aboveSea))
+    .mul(smoothstep(1.2, WET_REACH, aboveSea).oneMinus()).toVar()
+  const shoreWet: GroundNode = max(shoreWetAt(aboveSea, pN, big, mid), runup).toVar()
   /** Ground `col` as dark and saturated as `wet` of it is soaked. */
   const wetGround = (col: GroundNode, wet: GroundNode): GroundNode => Fn((_: unknown[], builder: GroundNode) => {
     if (useShaderF16(builder)) {
@@ -3504,7 +3506,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       if (withWetShore) {
         // Sierra's natural bank already darkens toward the water. Keep the
         // shared wet colour where the underlying pad and road still show.
-        const wetColour = granitic ? shoreWet.mul(max(paved, max(padMask, padShoulder))).toVar() : shoreWet
+        const wetColour = granitic ? max(shoreWet.mul(max(paved, max(padMask, padShoulder))), runup.mul(.78)).toVar() : shoreWet
         If(wetColour.greaterThan(0.001), () => {
           out.assign(wetGround(out, wetColour))
         })
