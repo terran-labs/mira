@@ -68,7 +68,9 @@ export function shelfColliderDesc(s: Shelf, heightAt: Ground) {
   const positions = new Float32Array(points.length * 3)
   for (let i = 0; i < points.length; i++) points[i].toArray(positions, 3 * i)
   return RAPIER.ColliderDesc.trimesh(positions, Uint32Array.from(indices), RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
-    .setCollisionGroups(RAMP_DECK_GROUPS).setFriction(0.8)
+    // Give a fast skid plate contact before it grazes a triangle and
+    // loses part of a CCD step. The margin stays below the buried toe.
+    .setContactSkin(0.02).setCollisionGroups(RAMP_DECK_GROUPS).setFriction(0.8)
 }
 
 export function buildObsidianShelves(shelves: readonly Shelf[], heightAt: Ground) {
@@ -102,7 +104,7 @@ export function buildObsidianShelves(shelves: readonly Shelf[], heightAt: Ground
         position.push(p.x, p.y, p.z, q.x, q.y, q.z)
         normal.push(n.x, n.y, n.z, n.x, n.y, n.z)
         const d = distance + (j === k ? 0 : step)
-        fracture.push(phase, d, 0.39, 1, phase + p.y - q.y, d, 0.48, 0)
+        fracture.push(phase, d, 0.39, 1, phase + p.y - q.y, d, 0.48, 1 - 2.2 * (p.y - q.y))
       }
       index.push(v, v + 1, v + 2, v + 2, v + 1, v + 3)
       distance += step
