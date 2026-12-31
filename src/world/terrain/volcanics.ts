@@ -690,6 +690,15 @@ export class Volcanics implements System {
   private leadBuildQueued = false
   /** Lake, pools and rivers, with their canonical centres, culling bounds, and whether their uvs are world metres. */
   private meshes: BodyMesh[] = []
+
+  visitLensWater(visit: (mesh: THREE.Mesh, iceLine: number) => void): void {
+    const line = this.laid?.iceLine ?? Infinity
+    for (const { mesh, ice } of this.meshes) {
+      if (!mesh.visible || ice) continue
+      const m = mesh.material
+      if (m === this.newRiver.material || m === this.ascentLake?.material || m === this.calmLake?.material) visit(mesh, line)
+    }
+  }
   private readonly named = new Map<string, number>()
   /** The body being laid. */
   private laying = ''

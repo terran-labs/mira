@@ -3,9 +3,9 @@
  *
  * A sheet just in front of the lens. While the lens is near the surface the sheet draws the
  * surface where it crosses the glass: everything below the line takes the liquid's colour and
- * the line itself is the meniscus, the film of liquid that clings to the glass there. Over the sea
- * (drawnSurface.ts) the line sits where this pixel's near-plane point meets the drawn sea mesh;
- * lava and inland water keep the fitted plane.
+ * the line itself is the meniscus, the film of liquid that clings to the glass there. At sea and on
+ * inland sheets, drawnSurface.ts locates the cut on the displaced mesh. Lava and surfaces
+ * without a mounted sheet use the local fitted plane.
  *
  * The meniscus has no light of its own (issue 278: it was unlit HDR white, a glowing bar at
  * night). It is a band several pixels wide, shaded with the liquid's colour as the lens sees it,
@@ -25,6 +25,8 @@ import {
 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { liquidDaylightNode } from './daylight'
+import { LensFilm, surfacingDetail } from './lensFilm'
+export { surfacingDetail } from './lensFilm'
 import { REFERENCE_HEIGHT, heightAtLens, lensCoverNow, lensNearSea, lensNearSeaNow, lensSurfacePx, meniscusOpacityNode, meniscusProfile, meniscusWidthNode, waterlineProbe, waterlineProbeNow } from './drawnSurface'
 
 /** How far in front of the lens the sheet sits, in near-plane distances. */
@@ -51,11 +53,6 @@ const LAVA_FILM_BODY = 0.6
 const LAVA_FILM_LIP = 0.9
 /** Default seconds the lens droplets take to clear after surfacing. */
 export const DRIP_SECONDS = 2.2
-
-export const surfacingDetail = defineParam<number>({
-  id: 'water.surfacingDetail', label: 'Surfacing bead detail', group: 'Water', scope: 'client',
-  default: 1, min: 0, max: 1, step: 0.1,
-})
 
 export const waterLensDrops = defineParam<number>({
   id: 'water.lensDrops', label: 'Lens water drops', group: 'Water', scope: 'client',
@@ -264,6 +261,7 @@ export class Waterline {
   private lastSubmergedKind: string | null = null
   private readonly previewFilm = uniform(0)
   private surfaced = 99
+  private readonly film = new LensFilm()
   private readonly forward = new T.Vector3()
   private readonly rightAxis: [number, number, number] = [0, 0, 0]
   private readonly upAxis: [number, number, number] = [0, 0, 0]
@@ -468,6 +466,7 @@ export class Waterline {
     const safeCrossing = Number.isFinite(crossing) ? Math.max(0, crossing) : 0
     this.crossing.value = Math.min(1, safeCrossing * 1.6)
     const height = Number.isFinite(surface) ? camera.position.y - surface : 10
+    this.film.update(camera, kind === 'water' && Number.isFinite(surface), height, tint, safeDt)
     const under = height < 0
     if (under) {
       this.lastSubmergedKind = kind
@@ -540,6 +539,7 @@ export class Waterline {
 
   /** Clear lens-drip and crossing state on world switch so the next world starts dry. */
   reset(): void {
+    this.film.reset()
     this.wasUnder = false
     this.emergedFromWater = false
     this.lastSubmergedKind = null
@@ -553,6 +553,7 @@ export class Waterline {
   }
 
   dispose(): void {
+    this.film.reset()
     this.scene.remove(this.mesh)
     this.mesh.geometry.dispose()
     this.mesh.material.dispose()

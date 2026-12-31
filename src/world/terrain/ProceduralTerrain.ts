@@ -3457,6 +3457,10 @@ export class ProceduralTerrain implements Terrain {
   private surfBreaksSea = 0
   private surfBreaksOf?: TerrainData
   private readonly liquidSlopeScratch = { sx: 0, sz: 0 }
+  visitLensWater(visit: (mesh: THREE.Mesh, iceLine: number) => void): void {
+    this.volcanics.visitLensWater(visit)
+  }
+
   private restSurface = 0
   private restGround = 0
   private inlandBoundsVer = -1

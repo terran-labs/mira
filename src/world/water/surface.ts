@@ -48,6 +48,7 @@ import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
 import { cameraInPocketNode, cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { airFogOf, waterFogComposerOf, waterSurfaceMaterials } from './underwater'
 import { mediumHere, seaUnderAtLensVar, undersideVisibility, undersideVisibilityCpu, useLensSeaVertex, waterlineProbe } from './drawnSurface'
+import { useInlandVertex } from './inlandLens'
 import { REFRACT_DEPTH, refractThrough, sceneCopyNodes, waterSceneCopy } from './refraction'
 import { seaReflectionWeight, traceReflection, waterSsr } from './ssr'
 import { capillarySlope, waterCapillary } from './capillary'
@@ -1167,6 +1168,9 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
       })
       If(inlandIce.x.greaterThan(0.5).and(uIsSea.not()), () => {
         lift.mulAssign(smoothstep(0, ICE_WAVE_BLEND, inlandIce.y.sub(baseY)))
+      })
+      If(uIsSea.not(), () => {
+        useInlandVertex(w, height => lift.assign(height.sub(baseY)))
       })
       return basePos.add(vec3(0, lift, 0))
     })()
