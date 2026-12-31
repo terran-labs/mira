@@ -5,7 +5,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { defaultPasses, generateTerrain, terrainChecksum, type TerrainData } from '../../src/world/terrain/generate'
+import { generateTerrain, passesForWorld, terrainChecksum, type TerrainData } from '../../src/world/terrain/generate'
 import { buildFireHistory, fireHistoryPass, type FireHistory } from '../../src/world/terrain/fireHistory'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { wrapDelta } from '../../src/world/terrain/landforms'
@@ -19,7 +19,9 @@ beforeAll(() => {
   applyPlanet('volcanic', SEED, { source: 'preset' })
   const settings = currentTerrainSettings()
   without = generateTerrain(SEED, settings)
-  withHistory = generateTerrain(SEED, settings, { passes: [...defaultPasses(), fireHistoryPass] })
+  // Fire inserts glass before the forest. Compare the same finished land
+  // with and without history, including those changes to the heightfield.
+  withHistory = generateTerrain(SEED, settings, { passes: [...passesForWorld({ settings }), fireHistoryPass] })
   history = withHistory.fireHistory!
 }, 120000)
 
