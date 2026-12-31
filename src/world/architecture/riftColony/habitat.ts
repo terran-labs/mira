@@ -5,17 +5,18 @@ import { nextFrame, runBreathing } from '../../../core/sliced'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import type { ColonySite } from '../../riftTraffic/colony'
 import { gardenMaterial, orchard, startGardenPaint } from './alder'
+import type { Station } from './roads'
 import { garden } from './garden'
 
 type Site=Omit<ColonySite,'game'> & {game:Pick<ColonySite['game'],'world'|'camera'|'scene'>}
 
-export async function habitat({game,ground,materials,plan}:Site,cancelled:()=>boolean) {
+export async function habitat({game,ground,materials,plan}:Site,climb:Station[],cancelled:()=>boolean) {
   const {scene,world,camera}=game
   const {size}=ground.data
   const {town}=plan
   const painter=startGardenPaint()
-  const near=await runBreathing(garden(town,false),5)
-  const far=await runBreathing(garden(town,true),5)
+  const near=await runBreathing(garden(town,false,climb),5)
+  const far=await runBreathing(garden(town,true,climb),5)
   const trees=await runBreathing(orchard(near.trees),5)
   const disposeGeometry=()=>{
     for(const level of [near,far]){

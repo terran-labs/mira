@@ -11,13 +11,15 @@ type Streets = ReturnType<typeof townRoutes>
 const asphalt = SPACE_BASE_PARTS.findIndex(p=>p.finish===SPACE_BASE_FINISH.asphalt)
 const rim = SPACE_BASE_PARTS.findIndex(p=>p.finish===SPACE_BASE_FINISH.trim)
 const joint = SPACE_BASE_PARTS.findIndex(p=>p.finish===SPACE_BASE_FINISH.concrete)
-const lamp = SPACE_BASE_PARTS.findIndex(p=>p.surface[2]>1)
+// Use the steady colour of the luminous planting for lane guidance.
+// Calendar lights belong on lamps, never on a lane boundary.
+const lamp = SPACE_BASE_PARTS.findIndex(p=>p.surface[2]>1.3)
 const paving = [94,80,77,joint]
 const worn = [68,65,70,asphalt]
 const bronze = [170,101,64,rim]
 const amber = [255,173,66,lamp]
 const sky = [96,220,225,lamp]
-const stone = [157,88,61,rim]
+const stone = [117,75,65,rim]
 const ceramic = [229,208,178,rim]
 
 export function deck(town:TownSite,roads:Streets, distant=false) {
@@ -41,7 +43,7 @@ export function deck(town:TownSite,roads:Streets, distant=false) {
     // together are the whole guard, including the taper off the bank.
     if(distant)quad(pa,pb,v,u,ceramic)
     else {
-      const p={...u,y:u.y-.16},q={...v,y:v.y-.16}
+      const p={...u,y:u.y-.43},q={...v,y:v.y-.43}
       quad(pa,pb,q,p,stone,guards)
       quad(p,q,v,u,light,guards)
     }
@@ -54,7 +56,7 @@ export function deck(town:TownSite,roads:Streets, distant=false) {
       // The base shader already filters concrete joints and asphalt
       // aggregate. Set the worn wheel paths and centre inlay in the pour.
       const marking=line===roads.loop || i%4!==0 ? amber : bronze
-      const widths=distant ? [9,-9] : [9,8.65,6,3,.12,-.12,-3,-6,-8.65,-9]
+      const widths=distant ? [9,-9] : [9,8.52,6,3,.12,-.12,-3,-6,-8.52,-9]
       const paint=distant ? [paving] : [sky,paving,worn,paving,marking,paving,worn,paving,sky]
       for(let k=0;k<paint.length;k++){
         const l=widths[k],r=widths[k+1]

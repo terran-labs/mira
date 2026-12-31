@@ -68,7 +68,7 @@ export async function makeTown({game,ground,plan,materials}:Site,cancelled=()=>f
   }
   await nextTask()
   if(cancelled()){dispose();return}
-  park=await habitat({game,ground,plan,materials},cancelled)
+  park=await habitat({game,ground,plan,materials},roads.climb,cancelled)
   if(!park||cancelled()){dispose();return}
   const prepared=[mesh,...park.meshes]
   if(trail)prepared.push(trail)

@@ -2,24 +2,25 @@ import { BufferGeometry, Float32BufferAttribute, IcosahedronGeometry, Vector3 } 
 import { SPACE_BASE_PARTS, SPACE_BASE_FINISH } from '../meshBuilder'
 import { painted } from './deck'
 import type { Planting } from './alder'
-import type { TownSite } from './roads'
+import type { TownSite, Station } from './roads'
 
 type Paint = readonly number[]
 const finish=(f:number)=>SPACE_BASE_PARTS.findIndex(p=>p.finish===f)
 const stone=finish(SPACE_BASE_FINISH.shell),trim=finish(SPACE_BASE_FINISH.trim)
-const glow=SPACE_BASE_PARTS.findIndex(p=>p.surface[2]>1)
+const lamp=SPACE_BASE_PARTS.findIndex(p=>p.surface[2]===1.05)
+const glow=SPACE_BASE_PARTS.findIndex(p=>p.surface[2]>1.3)
 const leaf=SPACE_BASE_PARTS.findIndex(p=>p.surface[2]===.14)
-const rust=[168,77,52,stone], earth=[90,48,41,stone], ceramic=[255,225,186,trim]
+const rust=[183,93,62,stone], earth=[134,73,49,leaf], ceramic=[255,225,186,trim]
 const amber=[255,168,70,glow],cream=[255,226,157,glow],blue=[109,224,230,glow]
 const moss=[85,127,53,leaf],sage=[131,173,63,leaf],pine=[48,103,66,leaf]
-const ivory=[167,173,157,glow],bronze=[183,100,57,trim]
+const ivory=[175,166,145,glow],bronze=[183,100,57,trim]
 const V=(x:number,y:number,z:number)=>new Vector3(x,y,z)
 const raised=(p:Vector3,h:number)=>V(p.x,p.y+h,p.z)
 const radius=76, sill=23
 
 // One local frame for the shell, the green terraces and their collision
 // surfaces. The streets continue beneath the glass ring to the central court.
-export function* garden(town:TownSite,far:boolean) {
+export function* garden(town:TownSite,far:boolean,climb:Station[]) {
   const positions:number[]=[],paint:number[]=[],index:number[]=[],panes:number[]=[]
   const solid:number[]=[],triangles:number[]=[]
   const trees:Planting[]=[]
@@ -60,7 +61,7 @@ export function* garden(town:TownSite,far:boolean) {
         centre.add(q)
       }
       centre.divideScalar(edge.length)
-      const inner=edge.map(p=>p.clone().lerp(centre,far?.042:.061))
+      const inner=edge.map(p=>p.clone().lerp(centre,far?.032:.045))
       barrier(edge[0],edge[1],edge[2],edge[3])
       for(let j=1;j<inner.length-1;j++){
         for(const q of [inner[0],inner[j],inner[j+1]])panes.push(q.x,q.y,q.z)
@@ -87,6 +88,45 @@ export function* garden(town:TownSite,far:boolean) {
     face(color,a,b,c,d)
     if(hard)barrier(a,b,c,d)
   }
+  // A tapered rib grows just inside the bank. The branches end at the
+  // actual inner lip of each passing deck. Skip the approach streets.
+  for(const i of [9,20,40,74,85,96,107,118]){
+    const feet:Vector3[]=[]
+    for(const s of climb){
+      const a=ring[i]
+      const x=s.x-town.x,z=s.z-town.z
+      if((x-94*a.x)**2+(z-94*a.z)**2>.001)continue
+      feet.push(V(x-9*s.out.x,s.y-town.y-9*s.slope-1,z-9*s.out.z))
+    }
+    if(!feet.length)continue
+    const top=feet[feet.length-1].y
+    const side=ring[(i+32)%128]
+    const spine=(t:number)=>point(i,81+2*t,t*(top+6)-6).addScaledVector(side,-10*(1-t)*(1-t))
+    function rib(a:Vector3,b:Vector3,w:number,v:number){
+      const corners=(p:Vector3,r:number)=>[
+        p.clone().addScaledVector(side,r),p.clone().addScaledVector(ring[i],r*.58),
+        p.clone().addScaledVector(side,-r),p.clone().addScaledVector(ring[i],-r*.58)]
+      const u=corners(a,w),q=corners(b,v)
+      for(let k=0;k<4;k++){
+        const l=(k+1)%4
+        face(k===0?ceramic:k===1?bronze:rust,u[k],u[l],q[l],q[k])
+        barrier(u[k],u[l],q[l],q[k])
+      }
+      if(!far){
+        const stripe=(p:Vector3,r:number,j:number)=>p.clone().addScaledVector(ring[i],r*.56).addScaledVector(side,j*r*.09)
+        face(cream,stripe(a,w,-1),stripe(a,w,1),stripe(b,v,1),stripe(b,v,-1))
+      }
+    }
+    const n=far?4:10
+    for(let j=0;j<n;j++)rib(spine(j/n),spine((j+1)/n),3.5-2*j/n,3.5-2*(j+1)/n)
+    for(const p of feet){
+      const start=spine(Math.max(0,(p.y-7)/(top+6)))
+      const mid=start.clone().lerp(p,.65).addScaledVector(ring[i],-1.4)
+      rib(start,mid,1.5,1.2)
+      rib(mid,p,1.2,1.7)
+    }
+  }
+  yield
   const stride=far?4:1
   for(let i=0;i<128;i+=stride){
     const j=i+stride
@@ -107,14 +147,14 @@ export function* garden(town:TownSite,far:boolean) {
   function lantern(p:Vector3) {
     post(p,.14,1.35,.09,bronze,4)
     post(raised(p,1.35),.1,.42,.42,amber,4)
-    post(raised(p,1.77),.42,.57,.06,cream,4)
+    post(raised(p,1.77),.42,.57,.06,[255,203,116,lamp],4)
   }
   function palm(p:Vector3,h:number,seed:number){
-    post(p,h*.032,h,.19,bronze)
+    post(p,h*.023,h,.14,bronze)
     const crown=raised(p,h)
     for(let k=0;k<10;k++){
       const a=ring[(k*49+seed*13)%128],side=V(-a.z,0,a.x)
-      const radius=h*(.32+.038*(k%5)),rise=h*(.22-k*.025)
+      const radius=h*(.34+.044*(k%5)),rise=h*(.22-k*.025)
       let l=crown,r=crown
       for(let j=1;j<=4;j++){
         const f=j/4
@@ -139,12 +179,12 @@ export function* garden(town:TownSite,far:boolean) {
       for(let i=start;i<end;i+=stride){
         const j=Math.min(end,i+stride)
         const wall=(a:number,h:number,b:number,k:number,color:Paint,hard=false)=>course(i,j,a,h,b,k,color,hard)
-        wall(r,bottom,r,y-2,rust,true)
+        wall(r,bottom,r,y-2,earth,true)
         wall(r,y-2,r+.4,y-1.2,amber,true)
         wall(r+.4,y-1.2,r+.4,y-.45,cream,true)
         wall(r+.4,y-.45,r,y,ceramic,true)
         wall(r,y,inner,y,moss,true)
-        wall(inner,y,inner,y-1,cream,true)
+        wall(inner,y,inner,y-1,amber,true)
         wall(inner,y-1,inner,bottom,earth,true)
         if(bottom>0)wall(inner,bottom,r,bottom,bronze,true)
         if(!far){
@@ -154,6 +194,13 @@ export function* garden(town:TownSite,far:boolean) {
           for(let k=y-5;k>Math.max(bottom+1,11);k-=4){
             wall(r+.06,k,r+.06,k+.53,amber)
             wall(inner-.06,k,inner-.06,k+.52,amber)
+          }
+          if(i%3===0 && bottom<0){
+            // Recesses under the balcony, facing the court.
+            const a=point(i,inner-.15,12),b=point(j,inner-.15,12)
+            const h=y-14
+            face(bronze,a,b,raised(b,h),raised(a,h))
+            face(cream,a,a.clone().lerp(b,.18),raised(a,h).lerp(raised(b,h),.18),raised(a,h))
           }
           if((i-start)%2===0)lantern(point(i,r-3,y))
         }
@@ -180,12 +227,12 @@ export function* garden(town:TownSite,far:boolean) {
       const step=r>70?3:r>40?4:6
       for(let i=start+2;i<end-1;i+=step){
         const p=point(i,r-12+(i%3),y+.1)
-        const h=(r>70?16:r>40?22:32)*(.72+.08*(i%5))
+        const h=(r>70?16:r>40?22:32)*(.81+.085*(i%5))
         if(far){
           post(p,h*.09,h*.58,h*.3,pine)
           post(raised(p,h*.58),h*.3,h*.36,.4,moss)
         }else{
-          if((i-start-2)/step%3===0||r<40)trees.push({x:p.x,y:p.y,z:p.z,height:h})
+          if((i-start-2)/step%4===0||r<40)trees.push({x:p.x,y:p.y,z:p.z,height:h})
           else palm(p,h,i)
           palm(point(i-1,r-9,y+.12),3+i%5,i+1)
         }
