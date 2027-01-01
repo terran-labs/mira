@@ -55,7 +55,7 @@ export class HarpVoice {
     this.plug = new TimedPlug(this.mix, output)
     this.noise = whiteBuffer(ctx)
     kRate(this.mix.gain, this.air.frequency)
-    if (stage === drumStage) drumStage.cancelPending = this.cancelPending
+    stage.cancelPending = this.cancelPending
   }
 
   // A director can replace the score between mixer frames, inside the lookahead.
@@ -139,6 +139,7 @@ export class HarpVoice {
       return
     }
     const until = at + PARTIALS[0][2] + .1
+    if (!force) return
     for (const [k, [ratio, share, ring]] of PARTIALS.entries()) {
       const f = hz * ratio
       if (f > ctx.sampleRate * .45) continue
@@ -170,7 +171,7 @@ export class HarpVoice {
 
   dispose(): void {
     if (this.disposed) return
-    if (drumStage.cancelPending === this.cancelPending) drumStage.cancelPending = undefined
+    if (this.stage.cancelPending === this.cancelPending) this.stage.cancelPending = undefined
     this.sweep(Infinity)
     this.disposed = true
     this.close = false
