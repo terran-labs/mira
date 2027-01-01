@@ -595,7 +595,9 @@ function sampleStorageSlope(lp: N): N {
           const depression = float(0).toVar()
           Loop({ start: uint(1), end: uint(count), type: 'uint', condition: '<=' }, ({ i }) => {
             const row = sharedStorage.element(cell.add(i.shiftRight(uint(2)))).toVar()
-            const recBase = uint(row.element(i.bitAnd(uint(3)))).mul(2).add(SNOW_INDENT_HEADER_VEC4S).toVar()
+            const pair = select(i.bitAnd(uint(2)).equal(uint(0)), row.xy, row.zw).toVar()
+            const index = select(i.bitAnd(uint(1)).equal(uint(0)), pair.x, pair.y)
+            const recBase = uint(index).mul(2).add(SNOW_INDENT_HEADER_VEC4S).toVar()
             const meta = sharedStorage.element(recBase.add(1)).toVar()
             const ev = evalSnowIndentSlotFn(lp, sharedStorage.element(recBase), meta).toVar()
             If(ev.x.lessThan(SNOW_INDENT_SUPPORT), () => {
