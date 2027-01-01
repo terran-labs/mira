@@ -183,6 +183,15 @@ export const voiceDuckHold = defineParam<number>({
   id: 'audio.voiceDuckHold', label: 'Voice dip: hold after speech (ms)', group: 'Audio', scope: 'client',
   default: 600, min: 100, max: 2000, step: 10, hidden: true,
 })
+/**
+ * Nearby speech is muffled while the listener is under a liquid and rings inside a cavern, as
+ * engines do (#868). On for everyone: the owner's choice, 1 January 2027. The Everyone
+ * channel stays clear whatever this says.
+ */
+export const voiceWorld = defineParam({
+  id: 'audio.voiceWorld', label: 'Nearby voices follow water and caves', group: 'Audio', scope: 'client',
+  default: true,
+})
 export const voiceRange = defineParam<number>({
   id: 'audio.voiceRange', label: 'Spatial voice range (m)', group: 'Audio', scope: 'client',
   default: 800, min: 100, max: 1600, step: 10,
