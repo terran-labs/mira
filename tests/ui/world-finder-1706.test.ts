@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { searchFinds, type FindGroup, type WorldFind } from '../../src/world/guide/worldIndex'
+import { creatureFinds, searchFinds, type FindGroup, type WorldFind } from '../../src/world/guide/worldIndex'
 import { WorldFinder, type FinderSource } from '../../src/ui/finder/WorldFinder'
 import { CATEGORY_ART } from '../../src/ui/finder/worldFinderArt'
 import { LobbySpotlight } from '../../src/ui/galaxy/LobbySpotlight'
@@ -234,6 +234,27 @@ afterEach(() => {
 })
 
 describe('In this world stylized card, SVG silhouettes, touch scroll, and Search Mira (#1706)', () => {
+  it('shows the live Arctic Foxes once under Friends and keeps them in Creatures', () => {
+    const { root } = installStubDom()
+    const from = {x:0, y:0, z:0}
+    const finds = creatureFinds([visit => {
+      visit(5,0,0,.45,3,'arctic-foxes','an arctic fox')
+      visit(6,0,0,.45,3,'arctic-foxes','an arctic fox')
+      visit(4,0,0,1,3,'seals','a seal')
+    }], from, 2048)
+    expect(searchFinds(finds,'friends',from,2048).map(f => f.live)).toEqual(['arctic-foxes'])
+    const input = new FakeEl('input'), abort = new AbortController()
+    const finder = new WorldFinder(input as unknown as HTMLInputElement, makeSource({finds}), abort.signal)
+    const el = finder.element as unknown as FakeEl
+    root.append(input,el)
+    input.dispatchEvent(new Event('focus'))
+    const friends = el.querySelector('button.finder-cat[data-chip="friends"]')!
+    expect(friends.querySelector('.finder-cat-count')?.textContent).toBe('1')
+    friends.click()
+    expect(el.querySelector('.finder-drill')!.querySelectorAll('.finder-name').map(n => n.textContent)).toEqual(['Arctic Foxes'])
+    abort.abort()
+  })
+
   it('renders dedicated stylized rows with procedural inline SVG silhouettes and scroll-header-rule hooks', () => {
     const { root } = installStubDom()
     const abort = new AbortController()

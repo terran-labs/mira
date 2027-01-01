@@ -27,6 +27,7 @@ import { ASIDE_TRIP, VISIT_SHARES, VISIT_TRIP, asideTarget, planStepAside, planT
 /** What networking tells the animals about the room. Set from src/main.ts. */
 export interface CreatureRoom {
   /** A room that accepts creature records is connected now. */
+  companions?(): boolean
   active(): boolean
   /** This client speaks for person or bot `id`: it is us, or a bot we drive. */
   speaksFor(id: number): boolean
@@ -57,6 +58,9 @@ export function setCreatureRoom(next: CreatureRoom | undefined): void {
 
 /** The room, when one is listening for creature records; otherwise trips stay local. */
 export function creatureRoom(): CreatureRoom | undefined { return room?.active() ? room : undefined }
+
+/** A connected older room cannot agree hops. Keep the normal round there. */
+export const companyEnabled = () => room?.companions?.() ?? !creatureRoom()
 
 /** A record the room relayed: the room checked it already, so it replaces any older one it does not follow. */
 export function receiveCreatureEvent(e: CreatureEvent): void {

@@ -26,6 +26,9 @@ import { materials } from '../../src/world/creatures/worldFauna/sculpt'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { buildPenguin, buildSeal, type FoxPose, type IceBuilder } from '../../src/world/creatures/iceFauna/models'
 import { iceSkin } from '../../src/world/creatures/iceFauna/skin'
+import { FoxCompany } from '../../src/world/creatures/iceFauna/foxCompany'
+import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
+import { COMPANY, type CreatureEvent } from '../../shared/creatureEvents'
 import { FoxPassage } from '../../src/world/creatures/iceFauna/foxPassage'
 import { crossingPenguinAt, planLeadCrossings, type LeadCrossing } from '../../src/world/creatures/iceFauna/leadPenguins'
 import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, PENGUIN_WALK, SEALS, planIce, type IcePlan, type IceWorld } from '../../src/world/creatures/iceFauna/plan'
@@ -110,6 +113,56 @@ function animal<P>(build: IceBuilder<P>, pose: P) {
 
 const angle = (a: THREE.Quaternion, b: THREE.Quaternion) => a.angleTo(b)
 const flat: IceWorld = { seed: 1, size: 2048, ground: () => 0, ice: 0 }
+
+it('keeps both companions on foot through greeting, play, rest and the walk home, including a late arrival', () => {
+  const {plan} = iceOf(526290)
+  const round = plan.foxes[0], file = plan.files[round.file]
+  const t0 = file.walkUp + file.dither + file.cascade + file.walkBack - file.offset + file.period
+  const b = newBody(), p = newFoxPose()
+  foxAt(round,file,0,flat,t0,b,p)
+  const rey = {id:1,onFoot:true,x:b.x+5,y:1,z:b.z,waving:false,resting:false,vx:0}
+  const records: CreatureEvent[] = []
+  const pair = new FoxCompany()
+  const adapter = {active:()=>true,speaksFor:()=>true,send:(e:CreatureEvent)=>{ records.push(e); receiveCreatureEvent(e) }}
+  try {
+    setCreatureRoom(adapter)
+    for (let i=0;i<40;i++) pair.update(round,file,flat,t0+i/10,.1,rey)
+    expect(records).toHaveLength(0)
+    setCreatureRoom({...adapter,companions:()=>true})
+    let curled = false, bowed = false, walked = false
+    const last = [newBody(),newBody()]
+    for (let i=0;i<1000;i++) {
+      const t = t0+i/10
+      rey.waving = i>=58 && i<76
+      rey.vx = i>=80 && i<130 ? 1.5 : 0
+      rey.x += rey.vx*.1
+      rey.resting = i>=135
+      rey.onFoot = i<210
+      pair.update(round,file,flat,t,.1,rey)
+      for (const w of [0,1] as const) {
+        if (!pair.sample(w,flat,t,b,p)) foxAt(round,file,w,flat,t,b,p)
+        else {
+          curled ||= rey.resting && p.curl > .9
+          bowed ||= p.playBow > .5
+          walked ||= rey.vx > 0 && p.gait > 0
+        }
+        expect(Number.isFinite(b.x+b.y+b.z+b.yaw+p.stride)).toBe(true)
+        if (i) expect(Math.hypot(b.x-last[w].x,b.z-last[w].z)).toBeLessThan(1)
+        Object.assign(last[w],b)
+      }
+      if (i === 180) {
+        const late = new FoxCompany()
+        late.update(round,file,flat,t,0)
+        const body = newBody(), pose = newFoxPose()
+        expect(late.sample(1,flat,t,body,pose)).toBe(true)
+        expect([body,pose]).toEqual([b,p])
+      }
+    }
+    expect([bowed,walked,curled]).toEqual([true,true,true])
+    expect(records.at(-1)?.cue).toBe(COMPANY.goodbye)
+    expect(pair.sample(0,flat,t0+100,b,p)).toBe(false)
+  } finally { setCreatureRoom(undefined); resetCreatureEvents() }
+})
 
 // Parking on a landing used to put both foxes in the chassis. A visitor
 // arriving during the detour must see the same tracks and the same dive.

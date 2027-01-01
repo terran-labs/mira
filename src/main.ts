@@ -1701,6 +1701,10 @@ async function main(): Promise<void> {
     if (entry) { entry.id = id; entry.x = p.x; entry.y = p.y; entry.z = p.z; entry.vx = vel.x; entry.vy = vel.y; entry.vz = vel.z; entry.radius = radius; entry.beam = beam; entry.long = long; entry.heading = heading }
     else landVehicles[idx] = { id, x: p.x, y: p.y, z: p.z, vx: vel.x, vy: vel.y, vz: vel.z, radius, beam, long, heading }
     landVehicles[idx].vehicle = v.kind
+    const rey = idx === 0 && v.kind === 'rey' ? v as import('./vehicles/rey/Rey').Rey : undefined
+    landVehicles[idx].onFoot = !!rey && !rey.isHoverboarding && !rey.isGliding && !rey.zorbed && !rey.climbing
+    landVehicles[idx].waving = rey?.waving
+    landVehicles[idx].resting = rey?.socialState.mode === 'hearth-sit'
     landVehicles[idx].nose = stand?.nose
     landVehicles[idx].tail = stand?.tail
     landVehicles[idx].under = stand ? v.restHeight() : radius
@@ -1722,6 +1726,7 @@ async function main(): Promise<void> {
   // room's record (world/creatures/events.ts); with no room, each client decides as before.
   setCreatureRoom({
     active: () => Boolean(net?.creaturesAgreed),
+    companions: () => !net?.connected || net.roomCompanions,
     speaksFor: id => Boolean(net?.speaksFor(id)),
     send: e => net?.sendCreature(e),
   })

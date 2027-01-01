@@ -19,7 +19,11 @@ import type { GeographyKind } from './geography'
 
 export type FindGroup = 'creature' | 'driver' | 'cave' | 'peak' | 'base' | 'water' | 'landmark' | 'exit'
 
+/** Live wildlife IDs whose members can leave their round and travel with Rey. */
+const FRIENDS = new Map([['arctic-foxes', { name: 'Arctic Foxes', hint: 'Walk up slowly as Rey and wave' }]])
+
 export interface WorldFind {
+  friend?: boolean
   /** Stable while the world stands, so a pinned row knows itself. */
   id: string
   name: string
@@ -50,6 +54,7 @@ export interface WorldFind {
 /** The quick filters under an empty Find. */
 export const FIND_CHIPS: readonly { id: string; label: string; groups: readonly FindGroup[] }[] = [
   { id: 'exit', label: 'Way out', groups: ['exit'] },
+  { id: 'friends', label: 'Friends', groups: ['creature'] },
   { id: 'creatures', label: 'Creatures', groups: ['creature'] },
   { id: 'caves', label: 'Caves', groups: ['cave'] },
   { id: 'peaks', label: 'Peaks', groups: ['peak'] },
@@ -120,8 +125,10 @@ export function creatureFinds(sources: readonly WildlifeSource[], from: { x: num
   interface Herd { live: string; name: string; x: number; y: number; z: number; d: number; reach: number; familyMark?: FamilyMark; activity?: () => string }
   const kinds = new Map<string, Herd[]>()
   for (const source of sources) source((x, y, z, radius, _buffer, id, label, _admirable, _notices, familyMark, activity) => {
-    const name = creatureName(label ?? id ?? '')
+    const friend = FRIENDS.get(id ?? '')
+    const name = friend?.name ?? creatureName(label ?? id ?? '')
     if (!name || !Number.isFinite(x + y + z)) return
+    if (friend) activity ??= () => friend.hint
     let herds = kinds.get(name)
     if (!herds) kinds.set(name, herds = [])
     if (familyMark) {
@@ -141,7 +148,7 @@ export function creatureFinds(sources: readonly WildlifeSource[], from: { x: num
     const also = ALSO.filter(([test]) => test.test(lower)).map(([, words]) => words).join(' ')
     herds.sort((a, b) => a.d - b.d).slice(0, HERDS_EACH).forEach((h, i) => out.push({
       id: `creature:${lower}:${i}`, name, kind: 'Creature', activity: h.activity, group: 'creature', words: `${CREATURE_WORDS} ${also}`,
-      x: h.x, y: h.y, z: h.z, radius: h.reach, live: h.live, familyMark: h.familyMark,
+      friend: FRIENDS.has(h.live), x: h.x, y: h.y, z: h.z, radius: h.reach, live: h.live, familyMark: h.familyMark,
     }))
   }
   return out
@@ -485,7 +492,7 @@ const says = (text: readonly string[], word: string, prefix: number) => {
 const ASIDE_LETTERS = 4
 
 /** 0 exact name, 1 name begins with it, 2 in the name or kind, 3 a word it also answers to, -1 no match. */
-export function findRank(find: Pick<WorldFind, 'name' | 'kind' | 'words'> & Partial<Pick<WorldFind, 'group'>>, query: string): number {
+export function findRank(find: Pick<WorldFind, 'name' | 'kind' | 'words'> & Partial<Pick<WorldFind, 'group' | 'friend'>>, query: string): number {
   const words = tokens(query)
   if (!words.length) return -1
   const name = fold(find.name), typed = words.join(' ')
@@ -498,7 +505,7 @@ export function findRank(find: Pick<WorldFind, 'name' | 'kind' | 'words'> & Part
   if (words.every(w => says(title, w, 1))) return 2
   // "friends" calls the visitors. Keep the singular "friend" for nearby wildlife
   // without filling that command's results with every herd in the world.
-  if (typed === 'friends' && find.group === 'creature') return -1
+  if (typed === 'friends' && find.group === 'creature') return find.friend ? 0 : -1
   const also = tokens(find.words)
   return words.every(w => says(title, w, 1) || says(also, w, ASIDE_LETTERS)) ? 3 : -1
 }

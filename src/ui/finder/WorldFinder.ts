@@ -284,16 +284,18 @@ export class WorldFinderBrowser {
       let activeFinds: WorldFind[] = []
       let total = 0
 
+      const creatures = this.source.find('', ['creature'])
       for (const slot of this.slots) {
         const finds = slot.id === 'exit'
           ? exitFinds
-          : nearestFirst(this.source.find('', slot.groups), from, size)
-        const hidden = slot.id === 'exit' && !this.wayOutShown
+          : nearestFirst(slot.id === 'friends' ? creatures.filter(f => f.friend)
+            : slot.id === 'creatures' ? creatures : this.source.find('', slot.groups), from, size)
+        const hidden = slot.id === 'exit' && !this.wayOutShown || slot.id === 'friends' && !finds.length
         slot.item.hidden = hidden
         if (hidden && this.chip === slot.id) this.chip = ''
         slot.item.classList.toggle('is-empty', finds.length === 0)
         setLiveText(slot.count, finds.length ? String(finds.length) : '0')
-        if (!hidden) total += finds.length
+        if (!hidden && slot.id !== 'friends') total += finds.length
 
         const art = CATEGORY_ART[slot.id] ?? CATEGORY_ART.peaks
         if (finds.length > 0) {

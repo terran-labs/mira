@@ -973,6 +973,7 @@ export type ServerMessage =
        * Animal trips still playing (shared/creatureEvents.ts), so a newcomer sees what everyone
        * else sees. Present, even empty, only from a room that accepts `creature` records.
        */
+      companions?: true
       creatures?: CreatureEventWire[]
       /** Only one Chime visit can be active. Older rooms omit its vehicle. */
       chimeVehicle?: WireVehicleKind

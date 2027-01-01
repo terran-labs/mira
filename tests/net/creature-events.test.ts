@@ -21,7 +21,7 @@ import {
 } from '../../src/world/creatures/events'
 import {
   CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_EVENT_WINDOW, ESCORT_SECONDS, VISIT_FAR, VISIT_STILL_SPEED, toQuarters, CREATURE_LIVE_PER_PERSON, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_REVISIT_COOLDOWN, CREATURE_TRIP_LIMITS, CREATURE_TRIP_MAX,
-  BIGFOOT_ASIDE_SECONDS, CREATURE_VISIT, agreedCreatureEvent, CREATURE_CHAIN_MOST, CREATURE_CHAIN_SECONDS, GOAT_ASIDE_FAR, GOAT_ASIDE_WALK,
+  COMPANY, CREATURE_COMPANY, BIGFOOT_ASIDE_SECONDS, CREATURE_VISIT, agreedCreatureEvent, CREATURE_CHAIN_MOST, CREATURE_CHAIN_SECONDS, GOAT_ASIDE_FAR, GOAT_ASIDE_WALK,
   creatureCooldown, creatureTripReach, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
 } from '../../shared/creatureEvents'
 import { BOT_ID_BASE, MAX_JSON_BYTES, PROTOCOL_VERSION, type ServerMessage, encodeState } from '../../shared/protocol'
@@ -73,10 +73,10 @@ class FakePeer implements Peer {
 
 let clock = 0
 let room: Room
-function join(name: string, largeWelcome = true) {
+function join(name: string, largeWelcome = true, kind = 'buggy') {
   const peer = new FakePeer()
   room.connect(peer)
-  room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name, ...(largeWelcome ? { largeWelcome: true } : {}) }))
+  room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name, kind, ...(largeWelcome ? { largeWelcome: true } : {}) }))
   return { peer, id: peer.all('welcome')[0]!.id }
 }
 const send = (peer: Peer, msg: object) => room.receive(peer, JSON.stringify(msg))
@@ -107,6 +107,22 @@ const heard = (peer: FakePeer) => peer.all('creature').map(m => decodeCreatureEv
 
 describe('creature records in the room', () => {
   beforeEach(() => { clock = 1_800_000_000_000; room = new Room('test', { now: () => clock }) })
+
+  it('agrees a pair for one Rey at a time and replays the walk to a newcomer', () => {
+    const a = join('Rey',true,'rey'), b = join('Visitor',true,'rey'), car = join('Driver')
+    expect(a.peer.all('welcome')[0].companions).toBe(true)
+    const greet = trip(a.id,{plan:CREATURE_PLANS.glacialFoxes,member:0,kind:CREATURE_COMPANY,cue:COMPANY.greet,heading:0,after:0})
+    expect(decodeCreatureEvent(encodeCreatureEvent({...greet,heading:360}))).toBeNull()
+    expect(decodeCreatureEvent(encodeCreatureEvent({...greet,plan:CREATURE_PLANS.sierraDeer}))).toBeNull()
+    propose(car.peer,{...greet,who:car.id})
+    propose(a.peer,greet)
+    clock += 2000
+    const walk = {...greet,start:now()+.5,end:now()+20,cue:COMPANY.follow,after:greet.start}
+    propose(b.peer,{...walk,who:b.id})
+    propose(a.peer,walk)
+    expect(heard(b.peer)).toEqual([greet,walk])
+    expect(join('Late').peer.all('welcome')[0].creatures!.map(decodeCreatureEvent)).toEqual([greet,walk])
+  })
 
   it('shares a pad hop with both drivers and a newcomer without taking the manatee’s visit', () => {
     const a = join('Driver'), b = join('Watcher')

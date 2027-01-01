@@ -20,6 +20,16 @@ export interface CategoryArtSpec {
  * midground terrain/silhouette, foreground highlights) stay crisp at any DPI and in forced-colors.
  */
 export const CATEGORY_ART: Record<string, CategoryArtSpec> = {
+  friends: {
+    accent: '#ffbd89',
+    emptySubtitle: 'No companions nearby',
+    svg: `<svg class="finder-silhouette" viewBox="0 0 64 44" aria-hidden="true" fill="currentColor">
+      <circle cx="32" cy="21" r="19" opacity=".14"/>
+      <path d="M7 13l10 6q5-2 9 0l8-6-2 13-11 10L9 26Z" opacity=".9"/>
+      <path d="M32 17l9 5q4-2 8 0l8-5-2 11-10 9-11-9Z" opacity=".62"/>
+      <path d="M32 15C15 5 32 0 32 7c1-7 17-2 0 8Z"/>
+    </svg>`,
+  },
   creatures: {
     accent: '#6be6bc',
     emptySubtitle: 'Quiet out here right now',

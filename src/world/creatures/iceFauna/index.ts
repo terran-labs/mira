@@ -75,6 +75,7 @@ import { roundThePieces, type Way } from '../ways'
 import { buildFox, buildNarwhal, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose, type WhalePose } from './models'
 import { FOXES, NEAR_PENGUINS, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, iceWays, planIceSteps, type IcePlan, type IceWorld } from './plan'
 import { FOX_OUT, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt, type IceBody } from './pose'
+import { FoxCompany } from './foxCompany'
 import { FoxPassage, standing } from './foxPassage'
 
 /** How deep a beluga's body is, metres. */
@@ -332,6 +333,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   for (const seal of seals) seal.root.userData.bellyShade = true
   const foxes = yield* each(FOXES * 2, k => { const i = k >> 1, w = k & 1; return make(buildFox, plan.foxes[i]?.scales[w] ?? 1, `Arctic fox ${i}.${w}`, newFoxPose(), false, furred) })
   for (const { root } of foxes) root.userData.onLegs = true
+  const company = new FoxCompany()
   const ways = Array.from({ length: FOXES }, () => new FoxPassage())
   const passing: WorldPerson[] = []
   // Last in the stream so the shapes and colours of the other families stay put.
@@ -690,11 +692,13 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       if (!round) { hide(a); continue }
       const way = ways[i >> 1], file = p.files[round.file]
       if (!(i & 1)) way.update(round, file, world, vehicles, frozen)
-      way.sample(file, (i & 1) as 0 | 1, world, shown, a.body, a.pose)
+      if (!i && !frozen) company.update(round, file, world, shown, dt, vehicles[0])
+      const together = i < 2 && company.sample(i, world, shown, a.body, a.pose)
+      if (!together) way.sample(file, (i & 1) as 0 | 1, world, shown, a.body, a.pose)
       // It walks, trots or bounds, and nothing between.
       a.model.fade?.begin(shown, a.body.act, a.pose.gait, a.body.act === 'shake' ? FOX_OUT : undefined)
       if (!place(a, FOX_LEVELS, reach, size)) continue
-      const calm = a.body.act === 'rest' || a.body.act === 'shake' || a.body.act === 'listen' || a.body.act === 'trail' || a.body.act === 'wait'
+      const calm = !together && ['rest', 'shake', 'listen', 'trail', 'wait'].includes(a.body.act)
       const who = calm ? slowVisitor(people, a.x, a.z) : undefined
       glance(a.notice, who && lookYaw(a, who.x, who.z, 1.1), dt)
       const interest = a.notice.interest
@@ -753,7 +757,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       if (!ready) {
         const way = ways[i >> 1], file = p.files[round.file]
         if (!(i & 1)) way.update(round, file, world, worldVehicles())
-        way.sample(file, (i & 1) as 0 | 1, world, t, a.body, a.pose, false)
+        if (i >= 2 || !company.sample(i, world, t, a.body, a.pose)) way.sample(file, (i & 1) as 0 | 1, world, t, a.body, a.pose, false)
       }
       visit(a.body.x, a.body.y, a.body.z, 0.45, 3, 'arctic-foxes', 'an arctic fox', true, CURIOUS_RANGE)
     }
@@ -823,7 +827,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       if (animal === 'arctic-fox' && p.foxes[0] && p.files[p.foxes[0].file]) {
         const round = p.foxes[0], file = p.files[round.file]
         ways[0].update(round, file, world, worldVehicles())
-        ways[0].sample(file, 0, world, t, body, newFoxPose(), false)
+        if (!company.sample(0, world, t, body, newFoxPose())) ways[0].sample(file, 0, world, t, body, newFoxPose(), false)
       } else if (family && memberOf(animal, 'beluga') === 1) {
         // The mother, who swims round the lead with her calf inside her, for the lens that goes with her.
         const home = family, place = (m: number, when = t) => {

@@ -32,9 +32,14 @@ import { cleanKind, type WireVehicleKind } from './protocol'
 export const CREATURE_VISIT = 1
 /** A vehicle is passing: the animal walks a few paces aside and back. Never fear. */
 export const CREATURE_ASIDE = 2
+/** One shared destination for a whole party. The tail is [cue, heading in degrees, previous start]. */
+export const CREATURE_COMPANY = 4
+export const COMPANY = { greet: 0, follow: 1, play: 2, rest: 3, guide: 4, goodbye: 5 } as const
+export const COMPANY_HOPS = 120, COMPANY_SECONDS = 300
 
 /** Plan keys. A world's fauna names its plan here so other worlds can share the record. */
 export const CREATURE_PLANS = {
+  glacialFoxes: 28,
   sierraDeer: 1, alpineGoats: 2, glacialYeti: 3, glacialBears: 4,
   alpineBigfoot: 5,
   mireWaft: 6,
@@ -65,6 +70,7 @@ export const GOAT_BANDS_MAX = 8, GOATS_PER_BAND = 4
  * the same change (tests/world/creatures-room-trip.test.ts compares it with the planned family).
  */
 export const CREATURE_PLAN_SHAPES: Readonly<Record<number, readonly number[]>> = {
+  [CREATURE_PLANS.glacialFoxes]: [1], // Both foxes share a claim.
   // The Sierra's mule deer: one family, a doe, her fawn and a buck.
   [CREATURE_PLANS.sierraDeer]: [3],
   [CREATURE_PLANS.alpineGoats]: Array.from({ length: GOAT_BANDS_MAX }, () => GOATS_PER_BAND),
@@ -129,8 +135,14 @@ export const BIGFOOT_ASIDE_SECONDS = 150
  */
 export const CREATURE_CHAIN_MOST = 6, CREATURE_CHAIN_SECONDS = 180
 /** Only the latest trip in a bounded chain can be interrupted, by a record naming its start. */
-export const creatureFollows = (chain: readonly Pick<CreatureEvent, 'start' | 'end'>[], e: Pick<CreatureEvent, 'start' | 'end' | 'after'>): boolean => {
+type ChainLink = Pick<CreatureEvent, 'start' | 'end'> & Partial<Pick<CreatureEvent, 'kind' | 'who' | 'cue' | 'after'>>
+export const creatureFollows = (chain: readonly ChainLink[], e: ChainLink): boolean => {
   const last = chain[chain.length - 1]
+  if (last?.kind === CREATURE_COMPANY || e.kind === CREATURE_COMPANY) {
+    return last?.kind === CREATURE_COMPANY && e.kind === last.kind && e.who === last.who &&
+      last.cue !== COMPANY.goodbye && e.after === last.start && e.start >= last.start + 1 &&
+      e.start < last.end && chain.length < COMPANY_HOPS && e.end - chain[0].start <= COMPANY_SECONDS
+  }
   return last !== undefined && e.after === last.start && e.start < last.end && chain.length < CREATURE_CHAIN_MOST && e.end - chain[0].start <= CREATURE_CHAIN_SECONDS
 }
 /**
@@ -183,6 +195,7 @@ const REACH_SLACK = 3
 export const CREATURE_TRIP_LIMITS: Readonly<Record<number, { least: number; most: number; cooldown: number; reach: number; reachSeconds: number }>> = {
   // A visitor stands at most VISIT_FAR from the animal, which walks toward them and stops short:
   // the target is within VISIT_FAR of where they stand.
+  [CREATURE_COMPANY]: { least: 4, most: 60, cooldown: 45, reach: 12, reachSeconds: 0 },
   [CREATURE_VISIT]: { least: 2.5, most: CREATURE_TRIP_MAX, cooldown: 45, reach: VISIT_FAR + REACH_SLACK, reachSeconds: 0 },
   // Honest steps aside measured 24.5 to 32.5 s (fawn, Sierra seed 373048, 160 of them: about
   // 12.5 s each way at its walk, a 5 s stand and a turn), so 40 s leaves room and no more. The
@@ -243,6 +256,8 @@ export interface CreatureEvent {
   /** For a Chime, the vehicle the room saw at acceptance. Never part of a proposal. */
   chimeVehicle?: WireVehicleKind
   /** Course of a Mars vehicle at the start of a pass, in centimetres per second. */
+  cue?: number
+  heading?: number
   course?: readonly [number, number]
   /** Where a moving animal sets off from in whole quarter metres and the start of the trip it breaks off, or 0. */
   from?: readonly [number, number]
@@ -269,7 +284,8 @@ export const toQuarters = (metres: number) => Math.round(metres * 4)
 
 export function encodeCreatureEvent(e: CreatureEvent): CreatureEventWire {
   const wire: CreatureEventWire = [e.plan, e.group, e.member, e.kind, e.start, e.end, e.x, e.z, e.who]
-  if (e.course) wire.push(e.course[0], e.course[1])
+  if (e.kind === CREATURE_COMPANY) wire.push(e.cue, e.heading, e.after ?? 0)
+  else if (e.course) wire.push(e.course[0], e.course[1])
   else if (e.from) wire.push(e.from[0], e.from[1], e.after ?? 0)
   return wire
 }
@@ -289,6 +305,13 @@ export function decodeCreatureEvent(raw: unknown): CreatureEvent | null {
   if (!Number.isInteger(x) || !Number.isInteger(z) || Math.abs(x as number) > QUARTER_LIMIT || Math.abs(z as number) > QUARTER_LIMIT) return null
   if (!Number.isInteger(who) || (who as number) <= 0 || (who as number) > 0xffff) return null
   const e: CreatureEvent = { plan, group, member, kind, start, end, x: x as number, z: z as number, who: who as number }
+  if (kind === CREATURE_COMPANY) {
+    if (plan !== CREATURE_PLANS.glacialFoxes || raw.length !== 12 || !byte(fromX) || fromX > COMPANY.goodbye ||
+      typeof fromZ !== 'number' || !Number.isInteger(fromZ) || fromZ < 0 || fromZ >= 360 ||
+      typeof after !== 'number' || !(after >= 0 && after < start) || (after === 0) !== (fromX === COMPANY.greet)) return null
+    return { ...e, cue: fromX, heading: fromZ, after }
+  }
+  if (plan === CREATURE_PLANS.glacialFoxes) return null
   if (plan === CREATURE_PLANS.aresFauna) {
     if (kind !== CREATURE_ASIDE || raw.length !== 11 || Math.abs(end - start - ESCORT_SECONDS) > .001
       || !Number.isInteger(fromX) || !Number.isInteger(fromZ)) return null

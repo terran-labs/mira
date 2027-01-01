@@ -127,7 +127,7 @@ import { CHARGE_OFF, cleanChargeAim } from '../shared/chargeAim'
 import {
   ASIDE_BUDGET, ASIDE_WINDOW, CREATURE_ASIDE,
   CREATURE_EVENT_WINDOW, CREATURE_LIVE_PER_PERSON, CREATURE_TRIP_LIMITS, CREATURE_VISIT, VISIT_STILL_SPEED,
-  CREATURE_PLANS, agreedCreatureEvent, creatureKey, creatureTripFits, decodeCreatureEvent, encodeCreatureEvent,
+  COMPANY, CREATURE_COMPANY, CREATURE_PLANS, agreedCreatureEvent, creatureKey, creatureTripFits, decodeCreatureEvent, encodeCreatureEvent,
   creatureCooldown, creatureFollows, creatureTripReach, type CreatureEvent, type CreatureEventWire,
 } from '../shared/creatureEvents'
 import { decodeHornTune, encodeHornTune, TUNE_ROOM_GAP, TUNE_WINDOW } from '../shared/botTune'
@@ -2097,6 +2097,7 @@ export class Room {
       creatorSync: this.devOpenPortalCreator ? 'local' : 'strict',
       horn: true,
       tunes: true,
+      companions: true,
       creatures: this.liveCreatures(),
       chimeVehicle: this.creatures.get(CHIME_KEY)?.e.chimeVehicle,
       portalSync: true,
@@ -3437,6 +3438,8 @@ export class Room {
     if (isBotId(e.who) ? player.info.id !== this.host || !this.bots.has(e.who) : e.who !== player.info.id) return false
     const now = this.now() / 1000
     if (Math.abs(e.start - now) > CREATURE_EVENT_WINDOW || !creatureTripFits(e, now)) return false
+    if (e.kind === CREATURE_COMPANY && (isBotId(e.who) ||
+      (e.cue !== COMPANY.goodbye && player.info.kind !== 'rey'))) return false
     if (!this.creatureWithin(e)) return false
     for (const [key, live] of this.creatures) if (live.e.end <= now) this.creatures.delete(key)
     const key = creatureKey(e)
@@ -3493,6 +3496,7 @@ export class Room {
     if (!actor || !st || st.paused || this.now() - actor.lastStateAt > RESPONDING_MS) return false
     // Self-reported, so held to the room's trusted speed: a huge one must not stretch the reach.
     const speed = Math.min(TRUSTED_SPEED, Math.hypot(st.v[0], st.v[2]))
+    if (e.kind === CREATURE_COMPANY && !e.after && speed > VISIT_STILL_SPEED) return false
     if (e.kind === CREATURE_VISIT && (isBotId(e.who) || speed > VISIT_STILL_SPEED)) return false
     const size = this.wrapSize(), x = e.x / 4, z = e.z / 4
     const gap = size > 0 ? wrapDistance(st.p[0], st.p[2], x, z, size) : Math.hypot(x - st.p[0], z - st.p[2])
@@ -3512,7 +3516,7 @@ export class Room {
 
   /** Person or bot `id` is gone: its animals are free for anyone else's trip at once. */
   private releaseCreatures(id: number): void {
-    for (const live of this.creatures.values()) if (live.e.who === id) live.blocking = false
+    for (const live of this.creatures.values()) if (live.e.who === id && live.e.kind !== CREATURE_COMPANY) live.blocking = false
   }
 
   /** Tell everyone a player's cord is gone: it stretched out of reach, or its owner dropped out. */

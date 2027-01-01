@@ -503,6 +503,7 @@ export class NetClient implements System {
   private roomHorn = false
   private roomTunes = false
   /** This room agrees animals' trips (welcome `creatures`, shared/creatureEvents.ts). */
+  roomCompanions = false
   private roomCreatures = false
   /** This room relays shared Portal Gun pairs (`portal`, #37). */
   private roomPortals = false
@@ -3821,6 +3822,7 @@ export class NetClient implements System {
         this.roomHorn = msg.horn === true
         this.roomTunes = msg.tunes === true
         this.roomCreatures = Array.isArray(msg.creatures)
+        this.roomCompanions = this.roomCreatures && msg.companions === true
         resetCreatureEvents((msg.creatures ?? []).flatMap(raw => agreedCreatureEvent(raw, msg.chimeVehicle) ?? []))
         this.roomCanReport = msg.canReport === true
         this.uiDirty = true

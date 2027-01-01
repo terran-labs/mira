@@ -8,6 +8,10 @@ export interface WorldPerson {
   id: number
   /** Local cues for proposing a shared wildlife encounter. */
   honked?: boolean
+  /** Local cues only. Other players sample the room's agreed walk. */
+  onFoot?: boolean
+  waving?: boolean
+  resting?: boolean
   headlights?: boolean
   /** A local visit takes the kind once. Network visits use the room's record. */
   vehicle?: import('../../shared/protocol').WireVehicleKind
