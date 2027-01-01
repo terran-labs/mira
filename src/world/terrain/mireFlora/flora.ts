@@ -14,6 +14,27 @@ const color = (hex: number, gain = 1) => new T.Color(hex).multiplyScalar(gain)
 const polar = (a: number, r: number, y: number, w = 0) =>
   new T.Vector3(r * cos(a) - w * sin(a), y, r * sin(a) + w * cos(a))
 
+// Also sampled by the harvestmen. Keep the seed sequence and the grid
+// diagonal with the mesh so their feet walk on the same buttresses we draw.
+function spirePoint(a: number, reach: number, v: number, s: number) {
+  const crest = 1 - s*s, t = .42 * (1-v) ** 2
+  return polar(a + .77 * (1-v), .15 + reach * v ** 1.6 + .23 * crest,
+    .55 * crest * sin(v * PI) - .24, s * (.19 + .23 * sin(v * PI)))
+    .add(polar(t * 3.9, .55 * sin(PI * t), t * 6.9 - .18))
+}
+
+const rootReach = (random: () => number) => 1.55 + random() * .72
+const rootSteps = 10, rootWidth = 8
+export function spireRoots() {
+  const random = rng(802)
+  return Array.from({ length:8 }, (_, i) => {
+    const reach = rootReach(random)
+    return Array.from({ length:rootSteps+1 }, (_, j) =>
+      Array.from({ length:rootWidth+1 }, (_, k) =>
+        spirePoint(tau*i/8, reach, j/rootSteps, k*2/rootWidth-1)))
+  })
+}
+
 interface Sample {
   p: T.Vector3
   tint: T.Color
@@ -88,23 +109,21 @@ export function grow(kind: Kind, tier: Tier, seed: number, measure?: HardParts) 
       }
     })
     for (let i = 0; i < 8; i++) {
-      const a = tau * i / 8, reach = 1.55 + random() * .72
+      const a = tau * i / 8, reach = rootReach(random)
       // The crown's short buttress turns upright at the foot. Draw the
       // outside of that rounded face and measure the same centre and radius.
       const width = (v: number) => tall ? .19 + .23 * sin(v * PI) : .36
       const rib = (v: number, s: number, centre = false) => {
-        const crest = 1 - s * s
         if (!tall) {
           const t = 1 - Math.max(0, 1 - v * 2) ** 2
           const edge = centre ? 0 : width(v) * cos(s * PI)
           return polar(a + .77 * (1 - t), .15 + (reach - .15) * t + edge,
             -.42 + (1 - v) * (3 + 1.25 * v), sin(s * PI) * width(v))
         }
-        return polar(a + .77 * (1 - v), .15 + reach * v ** 1.6 + .23 * crest,
-          .55 * crest * sin(v * PI) - .24, s * width(v)).add(axis(.42 * (1 - v) ** 2))
+        return spirePoint(a, reach, v, s)
       }
       measure?.record('root', v => rib(v, 0, true), width)
-      patch(pick(8, 4, 2), pick(10, 5, 2), (u, v) => {
+      patch(pick(rootWidth, 4, 2), pick(rootSteps, 5, 2), (u, v) => {
         const s = u * 2 - 1, crest = 1 - s * s
         return {
           p: rib(v, s),
