@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { placeOf } from '../chain'
 import { padTurn, solveLimb } from '../rig'
 import { smooth, type Ground } from '../worldFauna/sculpt'
 import type { Fan } from './body'
@@ -10,18 +11,19 @@ export interface Trace {
   angle: number
   tuck?: number
 }
-export type Journey = (seconds: number, out: Trace) => void
+export type Journey = (seconds: number, out: Trace, footprint?: boolean) => void
 
 const { sin, cos, floor, PI } = Math
 const trace = (): Trace => ({ x:0, z:0, angle:0 })
 const centre = trace(), last = trace(), next = trace()
 const up = new T.Vector3(), ahead = new T.Vector3()
+const sole = new T.Vector3(), socket = new T.Quaternion()
 const goal = { at:new T.Vector3(), turn:new T.Quaternion(), pole:new T.Vector3() }
 const stride = .48, still = .59, feel = .022
 
 function print(path: Journey, t: number, foot: T.Vector3, scale: number, out: Trace) {
   out.tuck = 0
-  path(t,out)
+  path(t,out,true)
   const c = cos(out.angle)*scale, s = sin(out.angle)*scale
   // Step under the hips as the knees fold. Sample at plant time
   // so lowering the belly never slides a loaded foot over the sand.
@@ -85,6 +87,15 @@ export function poseFan(fan: Fan, ground: Ground, path: Journey, seconds: number
     padTurn(up,ahead,goal.turn)
     goal.at.set((px-x)*c+(pz-z)*s,ground(px,pz)+lift-y,(pz-z)*c-(px-x)*s).divideScalar(scale)
     goal.pole.set(l.fore ? -.36 : .36,.24+.46*rest,l.side)
-    solveLimb(l.joints,frame,l.spec,goal)
+    // If a sidestep carries the shoulder past a straight leg's reach,
+    // let the shoulder follow the foot by just the shortfall. Both
+    // segments keep their length and the sole stays on its print.
+    l.arm.position.copy(l.hip)
+    if (solveLimb(l.joints,frame,l.spec,goal)>1e-6) {
+      placeOf(l.paw,frame,sole)
+      socket.copy(hips.quaternion)
+      if (l.fore) socket.multiply(ribs.quaternion)
+      l.arm.position.add(sole.subVectors(goal.at,sole).applyQuaternion(socket.invert()))
+    }
   }
 }

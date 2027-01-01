@@ -34,8 +34,7 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
   let elapsed = 0, rate = 0, at = 0
   const { dx,dz,hand=1 } = site
   const crestHeight = ground(site.x,site.z)
-  // Compute a fixed detour once per parked hull. Apply it to every
-  // footprint at its own time, including the next one round a bend.
+  // Compute a fixed detour once per parked hull.
   const parked: {x:number; z:number; nx:number; nz:number; shift:number; radius:number}[] = []
   let count = 0
   function lanes(cars: readonly WorldPerson[]) {
@@ -180,11 +179,20 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
         member.look += (glance+(turn-glance)*attention-member.look)*ease
       },
     }
-    function path(time: number, out: Trace) {
+    function path(time: number, out: Trace, footprint = false) {
       const ahead = time-at
       const since = elapsed+ahead*rate
       route(since,out)
       out.tuck = settle(time,since)
+      // A footprint can anticipate the known bend of the file. A visitor
+      // may steer or stop during the swing, so carry only the sidestep
+      // already taken. Projecting its velocity can reverse the entire
+      // lead in a single frame. The body still rocks with the actual pace.
+      if (footprint) {
+        out.x += shiftX
+        out.z += shiftZ
+        return
+      }
       bow(out)
       out.x += shiftX+vx*ahead-parkedX
       out.z += shiftZ+vz*ahead-parkedZ
