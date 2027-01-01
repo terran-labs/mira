@@ -795,10 +795,13 @@ export function matteDielectricSpecular(r: number): number {
  * leaving `setupLightingModel` untouched so `TerminatorSunLightNode`'s standard-direct path and
  * snow subsurface lighting stay intact (#1322).
  */
-export function useMatteDielectricSpecular(material: THREE.MeshStandardNodeMaterial): void {
+export function useMatteDielectricSpecular(material: THREE.MeshStandardNodeMaterial, normalSpread?: () => N): void {
   if ((material as { isMeshPhysicalNodeMaterial?: boolean }).isMeshPhysicalNodeMaterial) return
   material.setupSpecular = function (this: THREE.MeshStandardNodeMaterial) {
-    const dielectricSpec = float(1).sub(smoothstep(MATTE_SPECULAR_FROM, MATTE_SPECULAR_TO, roughness))
+    // Filtering the facets broadens the GGX lobe without making glass porous.
+    const spread = normalSpread?.()
+    const finish = spread ? roughness.sub(spread) : roughness
+    const dielectricSpec = float(1).sub(smoothstep(MATTE_SPECULAR_FROM, MATTE_SPECULAR_TO, finish))
     specularColor.assign(vec3(0.04).mul(dielectricSpec))
     specularColorBlended.assign(mix(specularColor, diffuseColor.rgb, metalness))
     specularF90.assign(mix(dielectricSpec, float(1), metalness))
@@ -832,7 +835,7 @@ function plantEnvironment(material: THREE.MeshStandardNodeMaterial, reflection: 
  * metals.
  */
 class AdaptiveRoughEnvironment extends THREE.EnvironmentNode {
-  constructor(envNode: N, private readonly threshold = 0.84) { super(envNode) }
+  constructor(envNode: N, private readonly threshold = 0.84, private readonly separateFinish = false) { super(envNode) }
   override setup(builder: THREE.NodeBuilder): null {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const self = this as any
@@ -850,7 +853,8 @@ class AdaptiveRoughEnvironment extends THREE.EnvironmentNode {
     )
     const context = (builder as unknown as { context: { irradiance: N; radiance: N } }).context
     context.irradiance.addAssign(irradianceBase.mul(Math.PI))
-    const specWeight = mix(float(1).sub(smoothstep(MATTE_SPECULAR_FROM, MATTE_SPECULAR_TO, roughness)), float(1), metalness)
+    // The separate finish has already set F90 in setupSpecular. Use that same weight for the lookup.
+    const specWeight = this.separateFinish ? specularF90 : mix(float(1).sub(smoothstep(MATTE_SPECULAR_FROM, MATTE_SPECULAR_TO, roughness)), float(1), metalness)
     const radiance = Fn(() => {
       const out = vec3(0).toVar()
       If(specWeight.greaterThan(0.001), () => {
@@ -888,12 +892,12 @@ export function useRoughEnvironment(material: THREE.MeshStandardNodeMaterial): v
  * surfaces, and tapers dielectric Fresnel specular smoothly over `MATTE_SPECULAR_FROM..MATTE_SPECULAR_TO`
  * (#1322).
  */
-export function useAdaptiveRoughEnvironment(material: THREE.MeshStandardNodeMaterial, threshold = 0.84): void {
+export function useAdaptiveRoughEnvironment(material: THREE.MeshStandardNodeMaterial, threshold = 0.84, normalSpread?: () => N): void {
   material.setupEnvironment = function (this: THREE.MeshStandardNodeMaterial, builder: THREE.NodeBuilder) {
     const env = this.envNode ?? (builder as unknown as { environmentNode?: N }).environmentNode ?? null
-    return env ? new AdaptiveRoughEnvironment(env, threshold) : null
+    return env ? new AdaptiveRoughEnvironment(env, threshold, !!normalSpread?.()) : null
   } as THREE.MeshStandardNodeMaterial['setupEnvironment']
-  useMatteDielectricSpecular(material)
+  useMatteDielectricSpecular(material, normalSpread)
 }
 
 /**

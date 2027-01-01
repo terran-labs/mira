@@ -45,7 +45,7 @@ export function fireGround(slope: GroundNode, normal: GroundNode, hollow: Ground
   return {
     look, colour, tone,
     roughness: max(float(.26), rough.add(grit.mul(.19)).add(fine.mul(.06))),
-    flow: { ash, glass: fireGroundChoice === 'a', broken: broken.toVar(), coverDetail: coverDetail.toVar(), incline: rope ? .56 : 0,
+    flow: { ash, glass: fireGroundChoice === 'a', fold, broken: broken.toVar(), coverDetail: coverDetail.toVar(), incline: rope ? .56 : 0,
       polish, grainRough: ash ? .72 : rope ? .543 : .459, foot },
   }
 }

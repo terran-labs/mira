@@ -80,7 +80,7 @@ export interface LayeredGroundInputs {
   /** Left out, height and slope place the flat roles by the look's own bands. */
   zones?: LayeredGroundZones
   /** Authored flows carry roughness and relief together. The world decides where the rough surface breaks through. */
-  flow?: { broken: GroundNode; coverDetail: GroundNode; incline: number; ash: boolean; glass: boolean; polish: number; grainRough: number; foot: GroundNode }
+  flow?: { broken: GroundNode; coverDetail: GroundNode; incline: number; ash: boolean; glass: boolean; fold: GroundNode; polish: number; grainRough: number; foot: GroundNode }
 }
 
 export interface LayeredGroundResult {
@@ -90,6 +90,8 @@ export interface LayeredGroundResult {
   normalDelta: GroundNode
   /** The finished roughness, as the colour. */
   roughness: GroundNode
+  /** Broadening from unresolved glass facets, separate from the finish of the rock. */
+  normalSpread?: GroundNode
   /** How much of the normal to use over the generated ground's. */
   weight: GroundNode
 }
@@ -121,7 +123,9 @@ export function photoRoughness<T>(photo: T, own: T, wet: T, min: (a: T, b: T | n
 /** How much of a photograph's relief water takes away. With all of it left, a wet shore glittered in low sun. */
 const WET_FLATTENS = 0.7
 
-const LaidGround = struct({ colour: 'vec3', tilt: 'vec4', weight: 'float' }, 'LaidGround')
+const layers = { colour: 'vec3', tilt: 'vec4', weight: 'float' } as const
+const LaidGround = struct(layers, 'LaidGround')
+const LaidGlass = struct({ ...layers, spread: 'float' }, 'LaidGlass')
 
 type Role = typeof PACK_ROLE_WALL | typeof PACK_ROLE_LOOSE | typeof PACK_ROLE_SHORE | typeof PACK_ROLE_COVER
 
@@ -201,6 +205,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
 
     const colour = vec3(gen).toVar()
     const tilt = vec4(0, 0, 0, genRough).toVar()
+    const spread = flow?.glass ? float(0).toVar() : null
     If(weight.greaterThan(0.002), () => {
       // A slow warp from the shared fields bends the rows of a repeat.
       const warp = fields.x.mul(vec2(0.18, -0.08)).add(fields.y.mul(vec2(0.06, 0.14))).toVar()
@@ -281,7 +286,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
       const shell = flow?.glass ? vec4(0).toVar() : null
       const local = shell ? smoothstep(13, 18, camD).oneMinus().mul(wall.oneMinus()).toVar() : null
       if (shell && flow) If(local.greaterThan(0), () => {
-        const slope = (rich ? fireShells : phoneFireShells)(at.xz, flow.foot).toVar()
+        const slope = (rich ? fireShells : phoneFireShells)(at.xz, flow.foot, flow.fold).toVar()
         // The cover and loose glass both have median roughness 0.29.
         shell.assign(vec4(slope.x, 0, slope.y, fields.z.mul(.067).add(.294)))
       })
@@ -407,15 +412,17 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
       const unflooded = float(1).sub(wetK.mul(WET_FLATTENS))
       const shape = flow ? fireFlowRelief(at, camD, fields, flow.foot, laidTilt.xyz, laidTilt.w) : null
       const rough = shape?.rough ?? photoRoughness<GroundNode>(laidTilt.w, genRough, wetK, min, max, mix)
+      if (spread) spread.assign(rough.sub(laidTilt.w).mul(weight))
       tilt.assign(vec4((shape?.tilted ?? laidTilt.xyz).mul(clear ? unflooded.mul(clear) : unflooded), mix(genRough, rough, weight)))
     })
-    return LaidGround(colour, tilt, weight)
+    return spread ? LaidGlass(colour, tilt, weight, spread) : LaidGround(colour, tilt, weight)
   })().toVar()
 
   return {
     colour: ground.get('colour'),
     normalDelta: ground.get('tilt').xyz,
     roughness: ground.get('tilt').w,
+    normalSpread: flow?.glass ? ground.get('spread') : undefined,
     weight: ground.get('weight'),
   }
 }

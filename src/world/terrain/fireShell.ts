@@ -12,8 +12,15 @@ import type { GroundNode } from './material'
 // few millimetres at the meeting line roll into the lip. The peak depth
 // is 0.78 * pitch * aspect * radius, below 0.18 strides at every scale.
 function fractureSlope(layers: number) {
+  // Leave the interior of a sheet intact. Two crossing fracture sets
+  // and the terrain's own folds let deeper cuts reach its surface.
+  // Compare against the same depth for every scale so small chips are
+  // the first to disappear. The boundary is a bevel, never a texel.
   const body = `
-    vec3 face = vec3(0.0);
+    float seam = sin(dot(point, vec2(0.67, 0.36)) + 0.89 * sin(dot(point, vec2(-0.43, 0.76))));
+    float splitLine = sin(dot(point, vec2(-0.32, 0.54)) + 0.62 * sin(dot(point, vec2(1.09, 0.37))));
+    float intact = smoothstep(0.40, 0.79, abs(seam * splitLine) - 0.37 * abs(fold));
+    vec3 face = vec3(0.0, 0.0, 0.31 * intact);
     float blur = max(0.0006, pixel * 0.49);
     float bevel = 1.0 - smoothstep(0.008, 0.031, pixel);
     for (int layer = 0; layer < ${layers}; layer++) {
@@ -68,15 +75,15 @@ function fractureSlope(layers: number) {
     }
     return face.xy;
   `
-  const gl = glslFn(compact(`vec2 shellSlope(vec2 point, float pixel) {${body}}`))
-  const gpu = wgslFn(compact(`fn shellSlope(point: vec2<f32>, pixel: f32) -> vec2<f32> {
+  const gl = glslFn(compact(`vec2 shellSlope(vec2 point, float pixel, float fold) {${body}}`))
+  const gpu = wgslFn(compact(`fn shellSlope(point: vec2<f32>, pixel: f32, fold: f32) -> vec2<f32> {
     ${body.replace('vec3 face =', 'var face =').replace(/\b(?:float|vec[23]) /g, 'let ')
       .replace(/\bvec([23])\(/g, 'vec$1f(').replace(/float\(/g, 'f32(')
       .replace(/for \(int /g, 'for (var ').replace('i >> 1', 'i >> 1u')}
   }`))
-  return (point: GroundNode, pixel: GroundNode) => Fn((_: unknown[], builder: GroundNode) => {
+  return (point: GroundNode, pixel: GroundNode, fold: GroundNode) => Fn((_: unknown[], builder: GroundNode) => {
     const webgpu = typeof builder.enableDirective === 'function' && builder.renderer?.backend?.isWebGPUBackend !== false
-    return webgpu ? gpu({ point, pixel }) : gl({ point, pixel })
+    return webgpu ? gpu({ point, pixel, fold }) : gl({ point, pixel, fold })
   })()
 }
 
