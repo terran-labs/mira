@@ -6,7 +6,10 @@ import { wrapDelta } from '../../../shared/wrap'
 
 // Surveyed centres in world metres. The colony and port builders share these
 // anchors. Terrain settings and player builds take precedence over a survey.
-const sites: Record<number, readonly [number, number, number, number]> = {
+// A surveyed approach saves repeating the fine search on a difficult
+// pass. It still has to pass the same view, seating and road checks.
+type Survey = readonly [number, number, number, number] | readonly [number, number, number, number, number, number]
+const sites: Record<number, Survey> = {
   1: [-916, 572, 852, 168],
   2: [-700, -568, -888, 324],
   3: [800, 764, 912, -888],
@@ -36,6 +39,7 @@ const sites: Record<number, readonly [number, number, number, number]> = {
   34: [-668, -572, -780, 708],
   42: [440, -772, -720, 900],
   47: [916, 772, 180, 884],
+  1153: [-880, 236, -624, -732, -572, 160],
   45190: [-436, -856, 24, -876],
   76403: [608, -700, 372, -816],
   238933: [916, -724, 900, -324],
@@ -90,7 +94,11 @@ export function* destinations(data: TerrainData, ground: HeightSampler,
   if (pin) {
     const town = { x: pin[0], z: pin[1] }, port = { x: pin[2], z: pin[3] }
     if (distance(town,port) >= 360 && fits(town,true) && fits(port,false)) {
-      yield { town, ports: [port], surveyed: true }
+      if (pin.length === 6) {
+        yield { town, ports: [port], surveyed: true, approach: { x: pin[4], z: pin[5] } }
+      } else {
+        yield { town, ports: [port], surveyed: true }
+      }
     }
   }
 

@@ -180,12 +180,16 @@ export function* surveyRift(data: TerrainData, sea: number) {
     const retry = step === 36
     const thorough = retry || step === 4
     let attempts = 0
-    for (const {town,ports,surveyed} of destinations(data,ground,reserved,step)) {
+    for (const destination of destinations(data,ground,reserved,step)) {
+      const {town,ports,surveyed} = destination
+      const approach = 'approach' in destination ? destination.approach : undefined
       const choices: (View & {port:Point})[] = []
       const base=h(town.x,town.z)
       const reach=step===24 ? 336 : 376
       const stride=retry ? 4 : 8
-      for (let i = -reach; i <= reach; i += stride) for (let j = -reach; j <= reach; j += stride) {
+      const u = approach ? wrapDelta(approach.x,town.x,size) : undefined
+      const v = approach ? wrapDelta(approach.z,town.z,size) : undefined
+      for (let i = u ?? -reach; i <= (u ?? reach); i += stride) for (let j = v ?? -reach; j <= (v ?? reach); j += stride) {
         const d = length2D(i,j)
         if (d < 244 || d > reach) continue
         const x = wrapCoord(town.x-i,size), z = wrapCoord(town.z-j,size), y = h(x,z)
