@@ -258,7 +258,7 @@ export class Parkour {
         this.jumped = true
         this.takeoff()
       } else {
-        const running = grounded && input.y > .75 && along > 0
+        const running = grounded && rey.sprinting && input.y > .25 && along > 0
         this.sprint = clamp(this.sprint + dt * (running ? 1 : -3), 0, 1)
         this.state = grounded ? (running ? 'sprint' : 'ground') : 'air'
         if (running && along > 4 && (this.pressed || along > 8.5)) {

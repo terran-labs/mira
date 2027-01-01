@@ -3,11 +3,11 @@
  *
  * Modes & Capabilities:
  *   1. On Foot (`!boardActive`): Camera-relative walk and run, turn toward travel, jump
- *      (`Shift` or `R`), slopes, realistic articulated gait with swishing 5-segment tail & flowing
+ *      (`Space` or `R`), slopes, realistic articulated gait with swishing 5-segment tail & flowing
  *      tunic, and natural swimming/wading out of deep water or lava (no-reset compliant).
- *   2. Energy Hoverboard (`Space` toggle): Snowboard-style glowing energy force field with a
+ *   2. Energy Hoverboard (`Z` toggle): Snowboard-style glowing energy force field with a
  *      single unbroken travelling maglev wave underneath. Pure glide physics on land (no engine),
- *      carving edge grip & turn banking, ollie pops (`Shift`/`R`), mid-air spins & flips, and
+ *      carving edge grip & turn banking, ollie pops (`Space`/`R`), mid-air spins & flips, and
  *      energy grapple acceleration!
  *   3. Hovercraft Wakeboarding: Attaching the Energy Grapple/Winch to a moving Hovercraft (or any
  *      vehicle/bot) engages smooth carving edge control, board bank-into-turn physics, physical
@@ -206,6 +206,11 @@ export class Rey extends Vehicle {
   /** Monotonic counters so a cue survives multiple physics steps in one frame. */
   greetings = 0
   jumps = 0
+  get sprinting() {
+    // Bots and legacy controls have no local sprint button.
+    const sprint = this.isLocal && !this.object.userData.autopilot ? this.game.input.state.sprint : undefined
+    return sprint ?? Math.abs(this.input.y) > .65
+  }
   landings = 0
   private autoBoardTimer = 0
   private jumpCooldown = 0
@@ -718,7 +723,7 @@ export class Rey extends Vehicle {
     if (this.gliderRecent > 0) this.gliderRecent = Math.max(0, this.gliderRecent - dt)
     if (this.wobble > 0) this.wobble = Math.max(0, this.wobble - dt / 0.7)
 
-    // Manual toggle (`Space` -> input.special) OR temporary auto-deploy for maglev cliff landings.
+    // Manual toggle (`Z` -> input.special) OR temporary auto-deploy for maglev cliff landings.
     // A board held overhead carries nothing: its pads and the rail guide wait until it comes down.
     const wantBoard = this.input.special || this.autoBoardTimer > 0
     this.boardActive = wantBoard && !this.gliderOpen
@@ -1000,10 +1005,7 @@ export class Rey extends Vehicle {
       return
     }
 
-    const effort = Math.hypot(moveFwd, strafe)
-    const baseSpeed = camera
-      ? THREE.MathUtils.lerp(reyWalkSpeed.value, reyRunSpeed.value, THREE.MathUtils.smoothstep(effort, .55, 1))
-      : Math.abs(moveFwd) > .65 ? reyRunSpeed.value : reyWalkSpeed.value
+    const baseSpeed = this.sprinting ? reyRunSpeed.value : reyWalkSpeed.value
     const wantFwd = moveFwd * baseSpeed
     const wantLat = strafe * (camera ? baseSpeed : reyStrafeSpeed.value)
     // Preserve ballistic horizontal momentum in mid-air when hands are off; brake smoothly on touchdown.
