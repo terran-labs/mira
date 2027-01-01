@@ -405,12 +405,17 @@ function* underSweater(mesh: THREE.SkinnedMesh, rig: YetiSkeleton, cut: SweaterC
     if (i % 512 === 0) yield
     p.fromBufferAttribute(position, i)
     const arm = sleeve[skinIndex.getX(i)]
-    const edge = arm ? Math.min(p.y - cut.cuff, cut.shoulder - p.y) : Math.min(p.y - cut.hem, collar(p) - p.y)
+    const top = arm ? cut.shoulder : collar(p)
+    const edge = Math.min(p.y - (arm ? cut.cuff : cut.hem), top - p.y)
     // The raised sleeve can turn all the way back onto the shoulder.
     // End the arm inside the cuff, before the upper arm doubles back.
     if (arm && p.y > cut.cuff + .1) covered[i] = 2
     else if (edge >= 0) covered[i] = 1
     inset(p, arm, .31 * smooth(edge, -.09, 0))
+    // The collar rolls inward. When a shoulder rises or the chin tucks,
+    // moving the seam toward the spine pushes it through that fold.
+    // Turn only the covered end of the chest down beneath the ribbing.
+    if (!arm && edge >= 0) p.y -= .18 * smooth(p.y, top - .34, top - .035)
     shape.setXYZ(i, p.x, p.y, p.z)
   }
   let count = 0
