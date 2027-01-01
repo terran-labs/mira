@@ -118,6 +118,7 @@ export class BiomeBanner {
   /** A first reveal held while the selected globe crosses the card (#747): its token. */
   private heldReveal?: object
   private readonly more: HTMLButtonElement
+  private readonly retry: HTMLButtonElement
   private readonly controls = new Map<string, RoomControl>()
   private readonly pointers = new Set<number>()
   private openingClickPending = false
@@ -175,6 +176,7 @@ export class BiomeBanner {
             <button type="button" class="panel-action biome-banner-more" hidden>More worlds</button>
           </div>
           <p class="biome-banner-status" role="status"></p>
+          <button type="button" class="panel-action biome-banner-retry" hidden>${noticeIcon('reload')}Try again</button>
           <div class="biome-banner-entry-notice">
             <p role="status"></p>
             <button type="button" class="panel-action" aria-label="Dismiss world notice" hidden>${noticeIcon('cancel')}Dismiss</button>
@@ -202,6 +204,7 @@ export class BiomeBanner {
     this.entryStatus = banner.querySelector('.biome-banner-entry-notice p')!
     this.dismissEntryStatus = banner.querySelector('.biome-banner-entry-notice button')!
     this.more = banner.querySelector('.biome-banner-more')!
+    this.retry = banner.querySelector('.biome-banner-retry')!
     // The viewport root also clips against the inner scroller or the landscape rail.
     this.roomObserver = new IntersectionObserver(entries => {
       for (const entry of entries) {
@@ -234,10 +237,9 @@ export class BiomeBanner {
     this.meet.addEventListener('click', () => { if (this.recipe) options.meet?.(this.recipe) }, listeners)
     this.village.addEventListener('click', () => { if (this.recipe) options.village?.(this.recipe, this.rows) }, listeners)
     this.newWorld.addEventListener('click', () => { if (this.recipe) options.newWorld(this.recipe) }, listeners)
-    this.more.addEventListener('click', () => {
-      if (this.request) return
-      void this.load(this.cursor)
-    }, listeners)
+    const loadPage = () => { void this.load(this.cursor) }
+    this.more.addEventListener('click', loadPage, listeners)
+    this.retry.addEventListener('click', loadPage, listeners)
     this.bindCardClicks(signal)
     const release = (event: PointerEvent) => {
       if (this.pointers.delete(event.pointerId)) this.queueRender()
@@ -466,6 +468,7 @@ export class BiomeBanner {
     this.worldsTitle.hidden = true
     this.scroller.hidden = true
     this.more.hidden = true
+    this.retry.hidden = true
     this.status.textContent = ''
     const note = destination.notice?.trim() ?? ''
     this.destinationNote.textContent = note
@@ -683,7 +686,7 @@ export class BiomeBanner {
       if (request !== this.request) return
       if (append && this.rows.length <= PUBLIC_ROOM_PAGE_SIZE) priorRooms = this.rows.map(row => row.room)
       else this.availableUntil.clear()
-      if (append && document.activeElement === this.more) {
+      if (append && (document.activeElement === this.more || document.activeElement === this.retry)) {
         this.nextFocus = page.rows.find(row => row.players > 0 && rankedRoomJoinable(row) && !this.byRoom.has(row.room))?.room
       }
       this.rows = mergeRankedPublicRooms(append ? this.rows : [], page.rows)
@@ -862,24 +865,30 @@ export class BiomeBanner {
     const hasRows = this.rows.length > 0
     this.emptyHint.hidden = hasRows || Date.now() >= this.emptyUntil
     this.worldsTitle.hidden = !hasRows
-    this.scroller.hidden = !hasRows && this.cursor === null && !this.failed
-    this.more.hidden = this.cursor === null && !this.failed
-    if (this.failed) this.more.innerHTML = noticeIcon('reload') + 'Try again'
-    else this.more.textContent = this.request ? 'Loading worlds…' : 'More worlds'
+    this.more.hidden = this.cursor === null || this.failed
+    this.scroller.hidden = !hasRows && this.more.hidden
+    this.more.textContent = this.request ? 'Loading worlds…' : 'More worlds'
     this.more.setAttribute('aria-disabled', String(!!this.request))
     this.status.textContent = this.failed ? 'Offline · solo play available' : !this.hasPage && this.request ? 'Finding public worlds…' : ''
+    this.retry.hidden = !this.failed
     const anchorItem = anchor && this.controls.get(anchor.id)?.item
     if (anchor && anchorItem) {
       scrollBox.scrollTop += anchorItem.getBoundingClientRect().top - scrollBox.getBoundingClientRect().top - anchor.delta
     } else scrollBox.scrollTop = oldTop
     const nextButton = this.nextFocus ? this.controls.get(this.nextFocus)?.button : undefined
     this.nextFocus = undefined
-    if (active === this.more && nextButton && !nextButton.disabled) {
-      nextButton.focus({ preventScroll: true })
-      nextButton.scrollIntoView({ block: 'nearest' })
-    } else if (focusedRoom || active === this.more && this.more.hidden) {
-      const button = focusedRoom ? this.controls.get(focusedRoom)?.button : undefined
-      const focus = button && !button.disabled ? button : this.newWorld.hidden ? this.meet : this.newWorld
+    const fallback = this.newWorld.hidden ? this.meet : this.newWorld
+    if (active === this.more || active === this.retry) {
+      if (nextButton && !nextButton.disabled) {
+        nextButton.focus({ preventScroll: true })
+        nextButton.scrollIntoView({ block: 'nearest' })
+      } else {
+        const action = this.failed ? this.retry : this.more.hidden ? fallback : this.more
+        if (action !== active) action.focus({ preventScroll: action === fallback })
+      }
+    } else if (focusedRoom) {
+      const button = this.controls.get(focusedRoom)?.button
+      const focus = button && !button.disabled ? button : fallback
       if (focus !== document.activeElement) focus.focus({ preventScroll: true })
     }
     if (this.revealEntryNotice && this.entryNotice) {
