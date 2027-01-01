@@ -1,8 +1,7 @@
-import { length2D, smoothstep } from './noise'
+import { length2D } from './noise'
 import { fireRegionAt } from './fireRegions'
 import type { TerrainData } from './generate'
 import type { LavaPool, LavaRiver, LavaRiverPoint } from './lava'
-import type { HeightSampler } from './sampler'
 import { distanceToPolylineCapped } from './raster'
 
 /** A tributary ends inside a moving ribbon. The plan's six metre
@@ -90,37 +89,4 @@ export function cutFireLips(data: TerrainData, rivers: LavaRiver[]) {
     if (chosen.size === 4) break
   }
   return chosen
-}
-
-/** Across the crater breach, the summit lake's planned level can be tens
- * of metres above the seated stream. Grade from the actual bed at the lip
- * and foot, before the drape samples it for both wheels and rendering. */
-export function gradeFireOverflow(data: TerrainData, ground: HeightSampler, river: LavaRiver): void {
-  const fall = river.drops[0]?.steepest
-  if (!fall) return
-  const a = river.points[fall.start], b = river.points[fall.end]
-  const dx = b.x - a.x, dz = b.z - a.z
-  const span = length2D(dx, dz)
-  if (!span) return
-  const high = ground.heightAt(a.x, a.z), low = ground.heightAt(b.x, b.z)
-  if (high <= low) return
-  const { cell, size, heights, resolution: n } = data
-  const half = size / 2, blend = 6
-  const ux = dx / span, uz = dz / span
-  // Keep the triangles supporting both endpoints on the same grade.
-  const apron = cell * Math.sqrt(2)
-  const width = river.width / 2 + cell / 2
-  const reach = span + width + apron + 2 * blend
-  const x0 = Math.floor((a.x + half - reach) / cell), x1 = Math.floor((a.x + half + reach) / cell)
-  const z0 = Math.floor((a.z + half - reach) / cell), z1 = Math.floor((a.z + half + reach) / cell)
-  for (let iz = z0; iz <= z1; iz++) for (let ix = x0; ix <= x1; ix++) {
-    const x = ix * cell - half - a.x, z = iz * cell - half - a.z
-    const s = x * ux + z * uz, t = z * ux - x * uz
-    const side = (t < 0 ? -t : t) - width
-    const end = (s < 0 ? -s : s - span) - apron
-    if (side >= blend || end >= blend) continue
-    const weight = smoothstep(blend, 0, side) * smoothstep(blend, 0, end)
-    const i = iz * n + ix
-    heights[i] += (high + (low - high) * (s / span) - heights[i]) * weight
-  }
 }
