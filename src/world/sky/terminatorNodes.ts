@@ -163,9 +163,6 @@ export function ambientScaleAt(h: N): N {
 /** terminator.nightAt as nodes via native WGSL smoothstep. */
 export const nightAtNode = (h: N): N => float(1).sub(smoothstep(-0.2, 0, softened(h)))
 
-/** True where a place's direct light is the sun's (terminator.sunLit). */
-export const sunLitNode = (h: N): N => softened(h).greaterThan(SUN_SET_HEIGHT)
-
 /**
  * The sun's height over a point of the drawn picture (the sky, a cloud shell): `up` is the unit
  * vector from the planet's centre to the point.
@@ -195,6 +192,17 @@ export function spreadUp(up: N): N {
   })()
 }
 
+const brightness = (c: N): N => dot(c, (vec3 as N)(0.2126, 0.7152, 0.0722))
+
+/**
+ * From direction `a` to direction `b` as `t` goes 0 to 1, by way of straight up: the sun and the moon can
+ * stand opposite each other, and a plain mix of those two passes through no direction at all.
+ */
+const turned = (a: N, b: N, t: N): N => {
+  const apart = (float(1).sub(dot(a, b)) as N).mul((float(1).sub(t) as N).mul(t)).mul(2)
+  return normalize((mix(a, b, t) as N).add((vec3 as N)(0, apart, 0)))
+}
+
 /**
  * A cloud's light at a place in the drawn picture where the sun's height is `h`, given the
  * light the camera's own place has (`sunlight` from `toward`). Off, both come back unchanged.
@@ -202,8 +210,9 @@ export function spreadUp(up: N): N {
  * and means something only with the gate on: a caller selects between it and its own.
  */
 export function placeLight(h: N, sunlight: N, toward: N, fullNightMoon?: N): { sunlight: N; toward: N; ambient: N; night: N } {
+  // rgb is the light, and w the share of it that is the camera's own.
   const light = Fn(() => {
-    const out = vec3(sunlight).toVar()
+    const out = (vec4 as N)(sunlight, 1).toVar()
     If(terminatorOn, () => {
       const hv = h.toVar()
       // Round the camera the layer keeps its own light (the cirrus holds the sunset longest).
@@ -216,16 +225,21 @@ export function placeLight(h: N, sunlight: N, toward: N, fullNightMoon?: N): { s
           remote.mulAssign(mix(float(1), fullNightMoon, float(1).sub(smoothstep(-0.2, 0, hs))))
         })
       }
-      out.assign(mix(remote, sunlight, near(hv)))
+      const n = near(hv).toVar(), own = brightness(sunlight).mul(n).toVar()
+      const other = brightness(remote).mul(float(1).sub(n)).toVar()
+      out.assign((vec4 as N)(mix(remote, sunlight, n), own.div(max(own.add(other), 1e-9))))
     })
     return out
-  })()
+  })().toVar()
   const dir = Fn(() => {
     const out = vec3(toward).toVar()
     If(terminatorOn, () => {
-      const hv = h.toVar()
-      If(near(hv).lessThan(0.5), () => {
-        out.assign(select(sunLitNode(hv), terminatorU.sun, terminatorU.night))
+      // The direction goes with the light: as much the camera's own as the light is. Choosing one or the
+      // other drew a bright line across the clouds at dawn, where the sun hands over to the moon (#1835).
+      // That hand-over stands where neither gives any light, so nothing is left to jump there.
+      If(light.w.lessThan(1), () => {
+        const remote = vec3(select(softened(h).greaterThan(SUN_SET_HEIGHT), terminatorU.sun, terminatorU.night)).toVar()
+        out.assign(turned(remote, toward, light.w))
       })
     })
     return out
@@ -240,7 +254,7 @@ export function placeLight(h: N, sunlight: N, toward: N, fullNightMoon?: N): { s
     If(terminatorOn, () => { out.assign(nightAtNode(h)) })
     return out
   })()
-  return { sunlight: light, toward: dir, ambient, night }
+  return { sunlight: light.xyz, toward: dir, ambient, night }
 }
 
 const daylightAtFn = Fn(([worldXZ, cameraValue, frameVec, sunVec, shapeVec]: [N, N, N, N, N]) => {

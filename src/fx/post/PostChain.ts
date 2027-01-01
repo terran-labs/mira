@@ -82,6 +82,7 @@ import { cloudVolume, sampleCompositeCloud } from './clouds'
 import { CloudTemporal } from './cloudTemporal'
 import { CloudHandover } from './cloudHandover'
 import { filterCloudVolume } from './cloudStrata'
+import { keptClouds } from './cloudKept'
 import { OUTLINE_STEPS, cloudShapeStep, stepsForShape } from './cloudRelief'
 import { sampleCompositeFog, volumetricFog, volumetricFogAmount, volumetricFogSpec } from './volumetricFog'
 import { AlienSkyMesh, rayLight, skyCloudField, skyScatter } from '../../world/sky/AlienSkyMesh'
@@ -1567,16 +1568,17 @@ export class PostChain {
     // The governor shedding every effect (tier 'base' on a level whose own tier draws effects) used to
     // take the cloud volume with it: the sky's flat layer came back in one frame, and since flying into a
     // cloud is what costs the frames, punching through one turned it from a volume into a shell (the
-    // owner, v26.12.800, issue 433). The volume is kept through a shed, at its cheapest: a quarter
-    // resolution and twelve steps, with no temporal pass and no full resolution high layers.
+    // owner, v26.12.800, issue 433). The volume is kept through a shed, at less than its level's own price:
+    // no full resolution high layers, and the size and steps of cloudKept.ts.
     // The same answer for the live frame and for the shed graph prepared under cover (a preset marked shed),
     // or the kept volume would be a graph nobody prepared, built in view at the first shed.
     const shedOfEffects = !effects && tier === 'base' && (preset
       ? preset.shed === true && Boolean(postValue(P.postOn, preset)) && drawsEffects(preset.tier)
       : P.postOn.value && drawsEffects(this.host.quality.postTier ?? 'full'))
     const cloudsKept = shedOfEffects
+    const kept = keptClouds(resolvedQualityProfile() === 'mobile', Number(vPostCloudScale), Number(vPostCloudSteps))
     const cloudsOn = (effects || cloudsKept) && vPostClouds > 0 && !!clouds
-    const baseCloudScale = cloudsOn ? (cloudsKept ? 0.25 : Math.max(0.25, Math.min(0.5, Math.round(Number(vPostCloudScale) * 20) / 20))) : 0.5
+    const baseCloudScale = cloudsOn ? (cloudsKept ? kept.scale : Math.max(0.25, Math.min(0.5, Math.round(Number(vPostCloudScale) * 20) / 20))) : 0.5
     const cloudScale = cloudsOn && !cloudsKept && !preset ? effectiveCloudScale(baseCloudScale) : baseCloudScale
     const aoScale = !preset && (aoOn || giOn) ? effectiveAoScale() : 0.5
     const cloudLook = cloudsOn && vPostCloudLook > 0 ? (vPostCloudLook >= 2 ? 2 : 1) : 0
@@ -1587,7 +1589,7 @@ export class PostChain {
     const cloudChromaClamp = cloudTemporal && postValue(P.postCloudChromaClamp, preset)
     const cloudLightTaps = cloudLook && vPostCloudLightTaps < 2.5 ? 2 : 3
     const cloudShape = cloudShapeStep(postValue(P.postCloudShape, preset), cloudLook)
-    const cloudSteps = cloudsOn ? (cloudsKept ? 12 : stepsForShape(Math.max(8, Math.min(32, Math.round(Number(vPostCloudSteps) / 4) * 4)), cloudShape)) : 24
+    const cloudSteps = cloudsOn ? (cloudsKept ? kept.steps : stepsForShape(Math.max(8, Math.min(32, Math.round(Number(vPostCloudSteps) / 4) * 4)), cloudShape)) : 24
     const cloudSoftEdge = cloudShape >= 2 && cloudSteps >= OUTLINE_STEPS && postValue(P.postCloudSoftEdge, preset) > 0
     const cloudClock = sharedTurnKey()
     // The froxel volume (issue 403): the level gives the slices (PRESET_TABLE: 0 below Cinematic); post.froxelFog is the preview switch.
