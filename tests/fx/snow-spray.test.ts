@@ -5,6 +5,7 @@ import type { Terrain } from '../../src/world/Terrain'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { attachVehicleEffects } from '../../src/vehicles/effects'
 import { snowLightLevels, type ParticleBatch } from '../../src/vehicles/effects/ParticleBatch'
+import { tyrePowderGain } from '../../src/vehicles/effects/snowSpray'
 import { LOOK_GLACIAL } from '../../src/world/terrain/glacialFields'
 import { waterSortOf } from '../../src/world/water/acrossSurface'
 
@@ -73,6 +74,15 @@ function drive({ speed = 18, slip = 0, fps = 30, ice = false, hover = false, rem
 }
 
 describe('Glacial snow spray', () => {
+  it('leaves daylight and night alone and keeps silver powder visible through dusk', () => {
+    expect(tyrePowderGain(12, 1)).toBe(1)
+    expect(tyrePowderGain(23, 1)).toBe(1)
+    expect(tyrePowderGain(19.55, 0)).toBe(1)
+    const dusk = tyrePowderGain(19.55, 1)
+    expect(dusk).toBeGreaterThan(0)
+    expect(dusk).toBeLessThan(tyrePowderGain(19.55, .5))
+  })
+
   it('keeps daylight unchanged and separates twilight sky fill from headlight bounce', () => {
     const light = (night: number, lamps: number, exposure = 1) =>
       snowLightLevels(new Vector2(), night, exposure, lamps)

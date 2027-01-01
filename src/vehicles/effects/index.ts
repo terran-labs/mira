@@ -1,4 +1,5 @@
 import { headlightLevel } from '../../world/headlightDaylight'
+import { hourWhere } from '../../world/sky/hourWhere'
 import { coldLampGain } from '../../world/coldAir'
 import { params } from '../../../shared/params'
 import { fxLuminousEnergy, lightTwilightReadability, rigidCurve, underwaterReachScale, wingScan } from '../../../shared/previewParams'
@@ -65,7 +66,7 @@ import {contactWispSprite,wispCentre,wispQuad} from '../../fx/contactWisp'
 import {DEFAULT_TREAD,DUSTS,SILT,TREADS,markChannel,markVariant,rutWidth,siltChance,treadStyleFor,wheelMark,type WheelMark} from './treads'
 import {groundColour,markRatio,terrainDustColour,type RGB} from './groundTone'
 import {deckBelow,dustSourceAt,type DustTerrain} from './dustSource'
-import {SnowSpray,snowLoad} from './snowSpray'
+import {SnowSpray,snowLoad,tyrePowderGain} from './snowSpray'
 import {LOOK_GLACIAL} from '../../world/terrain/glacialFields'
 import {terrainMarsRealism} from '../../../shared/previewParams'
 import {marsRealismActive} from '../../world/terrain/marsRegolith'
@@ -1547,6 +1548,8 @@ class VehicleEffects {
         const contacts=this.wheeled?v.getWheelEffects?.():undefined
         const strength=tyreMarkStrength.value,lifeScale=tyreMarkLife.value
         const look=this.terrain.lookIndex?.()??0,dustDue=this.dustTimer>=dustInterval&&speed>2.5
+        const snowNight=look===LOOK_GLACIAL?headlightLevel(w.game.scene):0
+        const powderGain=snowNight>0?tyrePowderGain(hourWhere(p.x,this.terrain.size),snowNight):1
         const marsReal=marsRealismActive(look,terrainMarsRealism.value),pressedSnow=tyreMarkPressedSnow.value>0
         // Rigidly bent vehicles keep true 1.0x wheel track on curved worlds while ribbons bend
         // vertex-by-vertex (#528, #812): anchor marks around the physics pivot so snow and surface
@@ -1675,7 +1678,7 @@ class VehicleEffects {
               const local=temp.subVectors(wp,anchorPivot).applyQuaternion(inverse)
               const direction=this.localVelocity.z>0?-1:1
               this.snow[i].sweep(w,dt,wp,rawVelocity,Math.sign(local.x)*direction,
-                tank||local.z*direction>=0,slip,load,rateScale,source)
+                tank||local.z*direction>=0,slip,load,rateScale,source,powderGain)
               continue
             }
           }
@@ -1703,8 +1706,8 @@ class VehicleEffects {
             groundDust.setRGB(src.rgb[0],src.rgb[1],src.rgb[2])
             // Glacial tracks use dark road albedo. The crystals kicked off them
             // still catch the twilight sky. Keep the packed surface's own spray rate.
-            const snowLight=look===LOOK_GLACIAL&&src.surface==='track'?headlightLevel(w.game.scene):0
-            if(snowLight>0)groundDust.lerp(packedPowder,snowLight)
+            const snowLight=src.surface==='track'?snowNight:0
+            if(snowLight>0)groundDust.lerp(packedPowder,snowLight).multiplyScalar(powderGain)
             const speedFactor=clamp((speed-2.5)/13,0,1)
             const slipFactor=clamp((slip-.8)*.14,0,.55)
             const effAmount=amount*(speedFactor*.65+speedFactor*speedFactor*.35+slipFactor)

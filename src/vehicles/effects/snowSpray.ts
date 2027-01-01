@@ -1,10 +1,17 @@
-import { Color, Vector3 } from 'three/webgpu'
+import { Color, MathUtils, Vector3 } from 'three/webgpu'
 import type { ParticleBatch } from './ParticleBatch'
 import { DUST_AMOUNTS, dustAmount, type DustSource } from './dustSource'
 import { LOOK_GLACIAL } from '../../world/terrain/glacialFields'
 
 const birth = new Vector3(), kick = new Vector3(), tint = new Color()
 const saturate = (x: number) => Math.min(1, Math.max(0, x))
+
+/** Ease the silver tyre tint down briefly as the ambient night fill takes over.
+ * Apply at birth so the shared dust material and hovering cushions stay unchanged. */
+export function tyrePowderGain(hour: number, night: number): number {
+  const dusk = MathUtils.smoothstep(hour, 18.55, 19.55) * (1 - MathUtils.smoothstep(hour, 19.55, 20.85))
+  return 1 - .12 * dusk * night
+}
 
 /** Powder on Glacial ice is windblown snow. The hard surface itself still produces no dust. */
 export function snowLoad(look: number, source: DustSource): number {
@@ -31,7 +38,7 @@ export class SnowSpray {
   reset() { this.last = -Infinity }
 
   sweep(world: SprayWorld, dt: number, point: Vector3, motion: Vector3, side: number,
-    rear: boolean, slip: number, load: number, rate: number, source: DustSource) {
+    rear: boolean, slip: number, load: number, rate: number, source: DustSource, gain = 1) {
     const speed = Math.hypot(motion.x, motion.z)
     if (!(dt > 0 && load > 0 && speed > 1)) { this.reset(); return }
     const distance = point.distanceTo(this.previous)
@@ -66,7 +73,7 @@ export class SnowSpray {
       birth.y += width * .12
       kick.set(-x * back - z * spread, rise, -z * back + x * spread)
       // Cool skylight in lifted powder counters the warm soil bounce built into dust lighting.
-      tint.fromArray(source.rgb).multiplyScalar(1.32 + .32 * world.noise() + .15 * roll)
+      tint.fromArray(source.rgb).multiplyScalar((1.32 + .32 * world.noise() + .15 * roll) * gain)
       tint.g *= 1.11
       tint.b *= 1.29
       // Start on the rising shoulder of the dust shader's fade, close to the tread. Wind,

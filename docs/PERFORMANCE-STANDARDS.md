@@ -917,6 +917,8 @@ sooner in a crowd. The existing birth size carries a sign bit for powder. Multi-
 dust adds one procedural value noise sample for nearby snow, fading the detail out by
 50 m. One shared uniform supplies exposure-adjusted sky fill and headlight bounce
 for powder at dusk. Lamp bounce fades with particle age. Daylight skips both terms.
+Glacial tyres sample local time once per moving vehicle to temper the powder tint
+at dusk. Hover cushions keep their original tint.
 The effect adds no texture, material, draw batch or pass. Frame cost on desktop
 and phone has not been measured.
 
@@ -924,7 +926,9 @@ Blowing snow on Glacial and snowy Alpine ground (#1291, `weather.spindrift`) use
 single-pass batch of ground strips and one instanced batch of ice crystals. Desktop High
 and above draw up to 49 strips and 960 crystals. Mobile Medium and above draw up to
 25 strips and 320 crystals. Lower presets skip both draws. Neither batch adds a terrain
-texture or a render pass. Sustained phone cost has not been measured.
+texture or a render pass. At Glacial twilight the crystal vertices vary the size
+and opacity of loose tufts and tint them by distance from the hearth. They reuse
+the same instances and radial mask. Sustained phone cost has not been measured.
 A strip checks snow and slope at all 15 of its points when it is laid (#1491). That adds
 about 5 to 6 microseconds of CPU time a strip, timed in Node on a busy Nexus on
 28 December 2026 and so only a guide. At 40 m/s desktop lays 62 strips a second and phones 43,
