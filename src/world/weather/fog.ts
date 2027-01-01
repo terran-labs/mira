@@ -811,7 +811,7 @@ export function scaleSourceFog(source: N, material: THREE.Material, fogged: () =
   if (!scale && !material.transparent) return fogged()
   const result = vec4(source).toVar()
   // A custom premultiplied blend can emit RGB independently of alpha.
-  const visible = material.transparent && material.blending !== THREE.CustomBlending
+  const visible = material.transparent && (material.blending !== THREE.CustomBlending || material.blendSrc === THREE.SrcAlphaFactor)
     ? source.a.greaterThan(0)
     : undefined
   const enabled = scale ? scale.greaterThan(0) : undefined

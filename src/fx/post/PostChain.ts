@@ -76,6 +76,7 @@ import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
 import { denoise } from 'three/addons/tsl/display/DenoiseNode.js'
 import { taau } from './TAAUNode'
 import { CloudBackdrop } from './CloudBackdrop'
+import { seenThroughWaterNode, underCloudsNode, withoutWaterNode } from './behindWater'
 import { CurvedVelocity } from './CurvedVelocity'
 import { getNormalsOnlyPrePassSkip, getPrePassSkip } from '../../core/prePassSkip'
 import { cloudVolume, sampleCompositeCloud } from './clouds'
@@ -2712,6 +2713,8 @@ export class PostChain {
       d0: N
       hasDepth: N
       vis: N
+      /** Share of what lies behind the water that still shows here (behindWater.ts). 1 outside the cloud backdrop. */
+      behindWater: N
       view: N
       invDist: N
       dist: N
@@ -2843,7 +2846,7 @@ export class PostChain {
         // Skip full-res cloud bilateral upsample while clouds are off or submerged underwater.
         if (inlineCloud) If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
           const deck = sampleCompositeCloud(inlineCloud.volume, cloudDepth, u.projInv, float(1), ctx.d0, ctx, tier === 'base', cloudShape > 0)
-          cloud.assign(deck.mul(vis.mul(u.cloudActive)))
+          cloud.assign(deck.mul(vis.mul(u.cloudActive).mul(ctx.behindWater)))
         })
         const bankShare = float(0).toVar()
         const weights = skyBanks!.openBank!.input.weights
@@ -2887,7 +2890,7 @@ export class PostChain {
                   cloud.assign(vec4(mix(cloud.rgb, skyBanks!.bankColor.mul(cloud.a), share), cloud.a))
                 })
                 If(skyOpen, () => {
-                  bankShare.assign(share.mul(edge).mul(vis).mul(openSkyAboveSea))
+                  bankShare.assign(share.mul(edge).mul(vis).mul(openSkyAboveSea).mul(ctx.behindWater))
                 })
               })
             } else {
@@ -2910,7 +2913,7 @@ export class PostChain {
         const vis = ctx.vis
         If(u.cloudActive.greaterThan(0).and(vis.greaterThan(0.0005)), () => {
           const deck = sampleCompositeCloud(inlineCloud.volume, cloudDepth, u.projInv, float(1), ctx.d0, ctx, tier === 'base', cloudShape > 0)
-          const cloud = deck.mul(vis.mul(u.cloudActive)).toVar()
+          const cloud = deck.mul(vis.mul(u.cloudActive).mul(ctx.behindWater)).toVar()
           result.assign(compositeAtmosphere(inHdr, cloud, float(0), ctx, opacity))
         })
         return result
@@ -3289,7 +3292,11 @@ export class PostChain {
         const mask = step(depth.sample(p).level(float(0)).r, float(0.99995))
         // Only a marked opening needs a writable mask for the sky beyond it.
         const skyMask = glowMarks ? mask.toVar() : mask
-        if (glowMarks) If(glowMarked.greaterThan(0), () => { skyMask.mulAssign(min(scenePass.getTextureNode('output').sample(p).level(float(0)).a, float(1))) })
+        if (glowMarks) If(glowMarked.greaterThan(0), () => {
+          const mark = scenePass.getTextureNode('output').sample(p).level(float(0)).a.toVar()
+          // Below 0 it is water's cover, still there where the clouds are blended in (behindWater.ts), and water may glow.
+          skyMask.mulAssign(select(mark.lessThan(0), float(1), min(mark, float(1))))
+        })
         const rgb = color.sample(p).level(float(0)).rgb.mul(u.exposure).toVar()
         const peak = max(rgb.r, max(rgb.g, rgb.b)).toVar()
         const shoulder = hot.mul(0.25)
@@ -3953,17 +3960,21 @@ export class PostChain {
           hasRay.assign(1)
         })
       }
-      return { p, pw, d0, hasDepth, vis, view, invDist, dist, ray, builder, sampleDepth: sampleDepthFn, ensureDepth, ensureView, ensureRay }
+      return { p, pw, d0, hasDepth, vis, behindWater: float(1), view, invDist, dist, ray, builder, sampleDepth: sampleDepthFn, ensureDepth, ensureView, ensureRay }
     }
     if (backdrop) {
       const opaque = texture(scenePass.getTexture('output'))
+      const sky = this.sun as SunSource
+      const cloudBase = sky.clouds ? uniform(0).setGroup(renderGroup).onRenderUpdate(() => P.postCloudBase.value * (0.5 + sky.clouds!.elevation)) : null
       backdrop.material.fragmentNode = Fn((_: unknown[], builder: N) => {
         const ctx = pixelContext(builder, at => cloudDepth.sample(at).level(0).r)
         const sceneColor = opaque.sample(ctx.p).level(float(0)).toVar()
         let cur: N = cloudMsaa && !inlineCloud && !skyBanks?.openBank ? vec3(0) : sceneColor.rgb
         const opacity = cloudMsaa ? float(0).toVar() : undefined
+        // Water has left its cover in the alpha: under the deck the clouds show only as far as it lets them through (#1990).
+        if (cloudBase) ctx.behindWater = mix(float(1), seenThroughWaterNode(sceneColor.a), underCloudsNode(u.camPos.y, cloudBase)).toVar()
         for (const stage of cloudStages) cur = stage(cur, ctx, opacity)
-        return vec4(cur, opacity ?? sceneColor.a)
+        return vec4(cur, opacity ?? withoutWaterNode(sceneColor.a, glowMarked))
       })()
     }
     const hdr: N = Fn((_: unknown[], builder: N) => {
