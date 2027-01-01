@@ -63,6 +63,7 @@ export function grappleReelMultiplier(kind?: string): number {
 }
 
 export interface BungeeVehicle {
+  readonly reyAttention?: { trackGrapple(point: THREE.Vector3): void }
   readonly rig?: {
     setGrappleEquipped(on: boolean): void
     getGrappleMuzzleWorld(out: THREE.Vector3, target?: THREE.Vector3): THREE.Vector3
@@ -1580,6 +1581,7 @@ export class Bungee implements System {
     const sag = c.hook ? 0 : cordSag(span, c.rest)
     c.twang = Math.max(0, c.twang - dt * 2.5)
     const glow = c.hook ? 0.2 : cordGlow(c.pull, c.mass, t)
+    if (!this.hooks.control && c.owner === this.hooks.self()) owner.reyAttention?.trackGrapple(b)
     const time = this.game.time
     // Beads run the way the pull goes, a stroll when slack and a rush when taut. Reduced
     // motion holds them, and the taut pulse that shares their phase, still.
@@ -1702,6 +1704,9 @@ export class Bungee implements System {
       // Drawn as a cord still half under tension as it goes (wider and brighter than slack),
       // easing to slack as it fades, so the whip reads at a distance.
       const sail = rope.kind === 'sail', n = rope.pos.length - 1
+      if (!this.hooks.control && !this.mine && l.owner === this.hooks.self() && rope.kind === 'released') {
+        owner?.reyAttention?.trackGrapple(rope.pos[n])
+      }
       // A missed hook sails off as a taut, bright line easing slack as it goes, its star at the
       // head with a comet tail: drawn like a let-go cord it was too faint to see at play distance
       // (the sail strip, 19 November 2026).
