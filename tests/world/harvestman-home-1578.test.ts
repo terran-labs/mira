@@ -186,9 +186,9 @@ it('links to all three at noon, lists them in Search, and holds their feet in a 
       // As the cover lifts the game asks again with the parked vehicle.
       // Frame actual bodies, since an aim between them can be empty.
       const start=meetReply('harvestman',ask,now,ground,aspect,[],0,visit.position)
-      if(!start?.pose || !start.position) throw Error('Lost the lens after parking')
+      if(!start?.position || !start.pose) throw Error('Lost the lens after parking')
       expect(wrapDistance(start.position.x,start.position.z,home.x,home.z,size)).toBeLessThan(ask(now)!.within!)
-      for(const pt of [along(home,-2.88),along(home,2.88),...home.seats.slice(1).map(s=>along(home,s.x,s.z))]){
+      for(const pt of [along(home,-2.88,0),along(home,2.88,0),...home.seats.slice(1).map(s=>along(home,s.x,s.z))]){
         const screen=meetThrough(start.pose,pt.x,heightAt(pt.x,pt.z)+.65,pt.z,aspect,size)
         expect(screen.ahead).toBeGreaterThan(0)
         expect(Math.abs(screen.at-.5)).toBeLessThan(.47)
