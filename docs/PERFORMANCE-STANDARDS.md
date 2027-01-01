@@ -867,8 +867,12 @@ player's vehicle dissolves over `lod.fadeSeconds` at the end of its reach, `vehi
 way. While it leaves, each texel of the shadow map keeps or drops the vehicle by the shared screen threshold. A whole
 shadow uses the same shader, so none is built in play. On phones it still ends in one frame, because a mask on
 a solid shape has not been timed in a phone's shadow maps. From High up on a computer a Buggy casts as far as
-every other vehicle, where it stopped at 20 m; phones keep its 14 m. What the longer reach costs is not measured yet,
-planned for the night of 28 December.
+every other vehicle, where it stopped at 20 m; phones keep its 14 m. On a computer the longer reach costs too little
+GPU time to tell from noise. With four Buggies 26 to 43 m away, the frame took 0.07 ms longer on average with their
+shadows than without (95 percent range from 0.12 ms less to 0.26 ms more, on a frame of 5.7 ms). The shadows add 16
+draws and about 70,600 triangles. Measured on 31 December 2026 at 2:00 AM PST on the Nexus Mac, an M3 Ultra with no
+other job running: beta v26.12.3001, WebGPU, High, 1280 by 720, 16 blocks of 20 timed frames a side. No phone was
+measured.
 
 **Plant shadows (issue 1007, 24 December 2026; `light.plantShadowReach`; `src/world/terrain/plantShadows.ts`).** Plants do not
 cast from the shapes that are drawn. Each plant kind that casts has one instanced caster on a layer only the
