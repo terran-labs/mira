@@ -863,10 +863,13 @@ export class Bungee implements System {
   update(dt: number, alpha = 1): void {
     const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
     this.alpha = Number.isFinite(alpha) ? Math.max(0, Math.min(1, alpha)) : 1
-    const needReticle = this.marker >= 0 && !this.hooks.control && bungeeAllowed.value && this.hooks.inHand() && !this.mine && !this.daydreaming()
+    const aiming = this.marker >= 0 && !this.hooks.control && bungeeAllowed.value && this.hooks.inHand() && !this.mine && !this.daydreaming()
+    // The landing ring shares its mesh with live tether sparks. Keep the
+    // equipment and cord in the shot and clear only the marker slot.
+    const needReticle = aiming && !this.game.capturing
     if (!this.hooks.control) {
       const me = this.hooks.vehicleOf(this.hooks.self())
-      const rig = me?.kind === 'rey' && !me.zorbed && (needReticle || this.mine) ? me.rig : undefined
+      const rig = me?.kind === 'rey' && !me.zorbed && (aiming || this.mine) ? me.rig : undefined
       if (this.equipped !== rig) this.equipped?.setGrappleEquipped(false)
       this.equipped = rig
       rig?.setGrappleEquipped(true)
@@ -887,7 +890,7 @@ export class Bungee implements System {
       for (const c of this.cords.values()) this.drawCord(c, safeDt, camPos, t)
     }
     if (this.loose.length) this.drawLoose(safeDt)
-    this.drawReticle(camPos)
+    this.drawReticle(camPos, needReticle)
     this.look.flush()
   }
 
@@ -1729,11 +1732,10 @@ export class Bungee implements System {
   private daydreaming(): boolean { return this.hooks.vehicleOf(this.hooks.self())?.object?.userData?.autopilot === true }
 
   /** The landing marker: where the hook would catch, shown while the Bungee is in hand. */
-  private drawReticle(camPos: THREE.Vector3): void {
+  private drawReticle(camPos: THREE.Vector3, show: boolean): void {
     if (this.marker < 0) return
-    const me = this.hooks.vehicleOf(this.hooks.self())
-    const show = !this.hooks.control && bungeeAllowed.value && this.hooks.inHand() && !this.mine && me && !me.object.userData?.autopilot
-    if (!show) { this.look.showMarker(this.marker, false); return }
+    const me = show && this.hooks.vehicleOf(this.hooks.self())
+    if (!me) { this.look.showMarker(this.marker, false); return }
     const aim = aimFrom(this.game, me.body, bungeeLength.value, BUNGEE_MUZZLE_UP, BUNGEE_MUZZLE_AHEAD, LIFT, !this.hooks.control, noseWorld(me, this.noseAim))
     if (me.zorbed && me.zorb && me.zorb.radius > 0) {
       me.zorb.centre(aim.o).addScaledVector(aim.d, me.zorb.radius)

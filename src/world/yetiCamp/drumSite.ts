@@ -1,12 +1,12 @@
 import type { YetiGathering } from '../creatures/glacialFauna/yetiLife'
 
-/** Grounded tribal powwow drum placed on the hearth's left jam arc (#1669, #1670).
- * The back left adult faces the fire. Leave the central driving lane and the
- * walk out past the left seats open. Drum +Z points back to the player. */
+/** The back left adult faces along the arc beside the harp. Keep the drum
+ * in the player's grip frame so the same strokes land after moving the seat. */
+const seatX = -4.73, seatZ = -2.62, yaw = -.137
 export const DRUM = {
-  x: -1.82,
-  z: -2.02,
-  yaw: Math.PI / 4,
+  seatX, seatZ, yaw,
+  x: seatX + 1.747 * Math.sin(yaw) + .12 * Math.cos(yaw),
+  z: seatZ + 1.747 * Math.cos(yaw) - .12 * Math.sin(yaw),
   player: 1,
   head: .94,
   headRadius: .60,

@@ -1,6 +1,7 @@
 import { glacialFissure } from '../../flora/glacialFissure'
 import { glacialFieldPhases } from '../../terrain/glacialFields'
 import type { yetiHallAccess } from '../../yetiCamp/cave/access'
+import { HEARTH_HARP } from '../../yetiCamp/life/hearthHarp'
 import { legDistance, legOn, turnOnSpot, type CreatureGroup, type CreatureLeg, type CreaturePath } from '../plan'
 import { coatRadius } from './yetiCrowd'
 import { misses, track, trailPart, type Meadow } from './yetiForage'
@@ -272,6 +273,8 @@ export function* hallTripSteps(group: CreatureGroup, site: YetiGathering, hall: 
   if (hall.seats.length < visitors.length || hall.sillIndex < 1) return
   const { hearth: h, approach: a } = site
   const phases = glacialFieldPhases(meadow.seed)
+  const { u, v, clearance } = HEARTH_HARP
+  const harp = { x: h.x + u * a.z + v * a.x, z: h.z + v * a.z - u * a.x }
   const reach = distance(hall.sill, h) + 35
   const plants = meadow.plants.filter(p => distance(h,p) < reach + p.reach)
   const foot = hall.lane[0]
@@ -285,7 +288,7 @@ export function* hallTripSteps(group: CreatureGroup, site: YetiGathering, hall: 
     const seat = hall.seats[slot]
     if (radius > hall.halfWidth || 2.9 * spec.scale > hall.headroom) return
     let best: CreaturePath | undefined
-    let cost = Infinity, cut = false
+    let cost = Infinity, cut = false, clearsHarp = false
     for (const arc of approaches(site, approach(i), hall)) {
       yield
       const p = track(intoSeat(arc, seat), () => false, () => true, h, .52)
@@ -325,10 +328,15 @@ export function* hallTripSteps(group: CreatureGroup, site: YetiGathering, hall: 
         if (!inside && !bank && glacialFissure(x,z,size,phases)) cracks++
         lastY = y
       }
-      if (ok && cracks < cost) {
+      // A tangent to the bank can cut through the future harp stand.
+      // Prefer a clear arc, keeping the hall reachable if none fits.
+      if (!ok) continue
+      const clear = misses(p, harp, radius + clearance)
+      if (clear === clearsHarp ? cracks < cost : clear) {
         best = p
         cost = cracks
-        if (!cost) break
+        clearsHarp = clear
+        if (clear && !cost) break
       }
     }
     if (!best && cut) return timetable([], 0, 0, { leave: 0, arrive: 0 }, hall.seats)

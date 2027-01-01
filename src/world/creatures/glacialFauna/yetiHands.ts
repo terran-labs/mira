@@ -20,6 +20,7 @@ export function palmPad(b: YetiSkeleton, out: THREE.Vector3) {
 const pad = new V(), reached = new V(), allowed = new THREE.Quaternion()
 const roll = new THREE.Quaternion(), longAxis = new V(0, 1, 0)
 const wristLimit = 2.45
+const handTarget = { at, turn, pad, pole, limit: undefined as number | undefined }
 type Arm = YetiSkeleton['arms'][number]
 
 /** Fade into the solve from the current gesture. Never move the joint at the top of the arm. */
@@ -31,7 +32,12 @@ export function hold(b: YetiSkeleton, arm: Arm, goal: THREE.Vector3, facing: THR
     saved[1].copy(lower.quaternion)
     saved[2].copy(foot.quaternion)
   }
-  const target = { at: goal, turn: facing, pad: palmPad(b, pad), pole: elbow, limit: pronation ? undefined : wristLimit }
+  const target = handTarget
+  target.at = goal
+  target.turn = facing
+  palmPad(b, pad)
+  target.pole = elbow
+  target.limit = pronation ? undefined : wristLimit
   let missed = solveLimb(arm, b.root, b.spec, target)
   if (pronation) {
     // The elbow plane fixes the forearm's bend but leaves its long axis free.
