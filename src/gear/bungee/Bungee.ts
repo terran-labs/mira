@@ -97,6 +97,8 @@ export interface BungeeVehicle {
   readonly colors?: { readonly body: string; readonly accent: string }
   /** Monotonic portal transit counter (`Vehicle.teleportSeq`): snaps attached cords on portal teleport. */
   readonly teleportSeq?: number
+  /** Once, when this rider's own hook catches a vehicle, before the first pull. */
+  onVehicleGrapple?(anchor: THREE.Vector3, velocity: THREE.Vector3): void
   /** Optional wakeboarding tow signal (Rey #459): called each step while tethered so hoverboard carving & wake ramps engage. */
   onWakeboardTow?(
     anchorX: number, anchorY: number, anchorZ: number,
@@ -1100,7 +1102,13 @@ export class Bungee implements System {
     c.since = this.game.time
     c.twang = 1
     if (victim === null) this.stats.attachedGround++
-    else this.stats.attachedVehicle++
+    else {
+      this.stats.attachedVehicle++
+      if (owner.onVehicleGrapple && !this.hooks.control) {
+        const ends = this.ends(c, true)
+        if (ends) owner.onVehicleGrapple(ends.b, ends.vb)
+      }
+    }
     this.hooks.cue?.('bungeeAttach', victim === null ? h.pos : this.spanB)
     this.send(c, true)
   }
@@ -1363,7 +1371,8 @@ export class Bungee implements System {
     c.pull = f
     c.mass = mu
     // Notify wakeboarding craft (e.g. Rey on hoverboard behind a Hovercraft, #459) of live tow craft pose & velocity.
-    if (ownsA && owner.onWakeboardTow) {
+    // Remote riders also need the tow pose, even with the jump button still held.
+    if ((ownsA || c.to !== null) && owner.onWakeboardTow) {
       owner.onWakeboardTow(e.b.x, e.b.y, e.b.z, e.vb.x, e.vb.y, e.vb.z, f, c.to !== null)
     }
     if (ownsB && other?.onWakeboardTow) {

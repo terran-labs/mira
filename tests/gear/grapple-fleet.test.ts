@@ -15,7 +15,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
-import type { Game } from '../../src/core/Game'
+import { Input } from '../../src/core/Input'
 import { RAPIER, initPhysics } from '../../src/core/physics'
 import { createVehicle, VEHICLE_KINDS, type VehicleKind } from '../../src/vehicles'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
@@ -57,11 +57,8 @@ function rig(pullerKind: VehicleKind, targetKind: VehicleKind) {
   const h = harness(9.81, false)
   vi.stubGlobal('window', { performance })
   vi.stubGlobal('document', { pointerLockElement: null })
-  const game = h.game as unknown as Game & { time: number; camera: THREE.PerspectiveCamera; input: { state: { fire: boolean } } }
-  game.time = 0
-  game.camera = new THREE.PerspectiveCamera()
-  ;(game as unknown as { canvas: object }).canvas = {}
-  Object.assign(game.input, { state: { ...(game.input as { state: object }).state, fire: false } })
+  const events = { addEventListener() {} } as unknown as Window
+  const game = Object.assign(h.game, { time: 0, camera: new THREE.PerspectiveCamera(), canvas: {}, input: new Input(events) })
   const puller = createVehicle(game, h.terrain, pullerKind, new THREE.Vector3(0, 20, 0), 0)
   const target = createVehicle(game, h.terrain, targetKind, new THREE.Vector3(0, 20, -14), 0)
   for (const v of [puller, target]) { v.body.setLinvel({ x: 0, y: 0, z: 0 }, true); v.body.setGravityScale(0, true) }
@@ -73,8 +70,8 @@ function rig(pullerKind: VehicleKind, targetKind: VehicleKind) {
     idOfBody: handle => handle === target.body.handle ? 2 : handle === puller.body.handle ? 1 : null,
     owns: () => true, lagOf: () => 0, wrapSize: () => 0, now: () => game.time,
     inHand: () => true,
-  }, { addEventListener() {} } as unknown as Window)
-  const close = () => { grapple.dispose(); puller.dispose(); target.dispose(); h.world.free() }
+  }, events)
+  const close = () => { grapple.dispose(); game.input.dispose(); puller.dispose(); target.dispose(); h.world.free() }
   return { world: h.world, game, puller, target, grapple, close }
 }
 
@@ -87,6 +84,7 @@ describe('the grapple leaves the facing end of the puller and holds the facing e
         for (const pullerFacing of ['ahead', 'behind'] as const) {
           for (const targetFrom of ['front', 'behind'] as const) {
             r.grapple.reset()
+            r.game.input.state.special = false
             // Puller at origin facing -Z (target ahead) or +Z (target behind).
             // Target at z = -14 facing +Z (front faces puller) or -Z (rear faces puller).
             setPose(r.puller, 0, 20, 0, pullerFacing === 'ahead' ? 0 : Math.PI)
@@ -99,6 +97,7 @@ describe('the grapple leaves the facing end of the puller and holds the facing e
             for (let i = 0; i < 120 && !r.grapple.attached; i++) { r.grapple.fixedUpdate(0.02); r.game.time += 0.02 }
             const label = `${pullerKind} (${pullerFacing}) -> ${targetKind} (${targetFrom})`
             expect(r.grapple.mine?.to, `${label}: hook caught target`).toBe(2)
+            expect(r.game.input.state.special, label).toBe(pullerKind === 'rey')
 
             const expectedFromEnd = pullerFacing === 'ahead' ? 'nose' : 'hitch'
             const expectedToEnd = targetFrom === 'front' ? 'nose' : 'hitch'
