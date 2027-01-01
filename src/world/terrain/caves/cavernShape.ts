@@ -225,7 +225,24 @@ export interface YetiCaveSanctuary {
   side: 1 | -1
 }
 
+export interface CavernPool {
+  liquid: 'water' | 'lava'
+  x: number
+  z: number
+  radius: number
+  surface: number
+  depth: number
+}
+
+/** Shared by the driven floor and liquid queries. Only numbers cross the worker boundary. */
+export function cavernPoolBed(p: CavernPool, x: number, z: number): number {
+  const r = Math.sqrt((x - p.x) ** 2 + (z - p.z) ** 2) / p.radius
+  return p.surface - p.depth * smoothstep(1, 0.35, r)
+}
+
 export interface CavernPlacement {
+  /** Additional basins, side by side with the decorated spring and magma chamber. */
+  pools?: CavernPool[]
   /** The entry mouth: where the tunnel's axis meets the slope, in canonical tile metres. */
   x: number
   z: number
@@ -289,9 +306,9 @@ export interface CavernPlacement {
   /** Deterministic mineral palette index (0..3) for interior crystal clusters. */
   crystalTheme?: number
   /** A perched spring and its ceiling seep. Coordinates are canonical world metres. */
-  mineralPool?: { x: number; z: number; radius: number; surface: number; fallX: number; fallZ: number }
+  mineralPool?: { liquid?: 'water'; x: number; z: number; radius: number; surface: number; fallX: number; fallZ: number }
   /** Recessed basalt basin on active volcanic worlds (#705). */
-  magmaPool?: { x: number; z: number; radius: number; surface: number }
+  magmaPool?: { liquid?: 'lava'; x: number; z: number; radius: number; surface: number }
   /** Interior volcanic ember-basalt crack and magma bounce glow strength (0 for cold caverns, #705 Phase 3). */
   volcanicGlow?: number
   /**
@@ -365,7 +382,14 @@ export function cavernMagmaPoolSurfaceAt(
   if (!Number.isFinite(x + z)) return fallback
   let y = fallback
   for (let i = 0; i < caverns.length; i++) {
-    const mp = caverns[i].magmaPool
+    const c = caverns[i]
+    if (c.pools) for (const p of c.pools) {
+      if (p.liquid !== 'lava' || p.surface <= y) continue
+      const dx = size > 0 ? wrapDelta(x, p.x, size) : x - p.x
+      const dz = size > 0 ? wrapDelta(z, p.z, size) : z - p.z
+      if (dx * dx + dz * dz < p.radius * p.radius) y = p.surface
+    }
+    const mp = c.magmaPool
     if (!mp || mp.surface <= y) continue
     const dx = size > 0 ? wrapDelta(x, mp.x, size) : x - mp.x
     const dz = size > 0 ? wrapDelta(z, mp.z, size) : z - mp.z
@@ -424,20 +448,40 @@ export function springProfile(c: CavernPlacement, x: number, z: number, floor: n
   return (p.surface - 0.85) * (1 - bank) + floor * bank
 }
 
-/** Canonical coordinates. A single pass for both kinds on the wheel sampling path. */
-export function cavernPoolAt(caverns: readonly CavernPlacement[], x: number, z: number, above: number) {
+export interface CavernHit {
+  surface: number
+  liquid?: 'lava' | 'water'
+  bed?: number
+}
+
+/** Record the winning surface in the original pass, without allocating per wheel. */
+export function cavernPoolAt(caverns: readonly CavernPlacement[], x: number, z: number, above: number, out?: CavernHit) {
   let hit: CavernPlacement | undefined
   for (let i = 0; i < caverns.length; i++) {
-    const c = caverns[i], p = c.magmaPool ?? c.mineralPool
-    if (!p || p.surface <= above) continue
-    const d2 = (x - p.x) ** 2 + (z - p.z) ** 2
-    if (d2 >= (p.radius / 0.64) ** 2) continue
-    if (hasSpringFan(c)) {
-      const s = (x - c.x) * c.dirX + (z - c.z) * c.dirZ
-      if (springBed(c, x, z, floorAt(c, s) + FLOOR_LIFT) >= p.surface) continue
-    } else if (d2 >= p.radius ** 2) continue
-    hit = c
-    above = p.surface
+    const c = caverns[i]
+    const count = c.pools?.length ?? 0
+    for (let j = -2; j < count; j++) {
+      const p = j === -2 ? c.magmaPool : j === -1 ? c.mineralPool : c.pools![j]
+      if (!p || p.surface <= above) continue
+      const d2 = (x - p.x) ** 2 + (z - p.z) ** 2
+      if (d2 >= (p.radius / 0.64) ** 2) continue
+      let bed: number | undefined
+      if (p === c.mineralPool) {
+        const s = (x - c.x) * c.dirX + (z - c.z) * c.dirZ
+        bed = springBed(c, x, z, floorAt(c, s) + FLOOR_LIFT)
+        if (hasSpringFan(c) ? bed >= p.surface : d2 >= p.radius ** 2) continue
+      } else {
+        if (d2 >= p.radius ** 2) continue
+        if ('depth' in p) bed = cavernPoolBed(p, x, z)
+      }
+      hit = c
+      above = p.surface
+      if (out) {
+        out.surface = above
+        out.liquid = p.liquid ?? (p === c.magmaPool ? 'lava' : 'water')
+        out.bed = bed
+      }
+    }
   }
   return hit
 }

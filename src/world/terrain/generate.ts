@@ -22,6 +22,7 @@
  * Rapier or the DOM, so it runs in tests, a worker or a server unchanged. See noise.ts for
  * the determinism rules this file must follow.
  */
+import { defaultLiquid, tagInland } from './inlandLiquid'
 import { sealSeam } from './sampler'
 import { beginFireRelief, type FireRegions } from './fireRegions'
 import { fireLand } from './fireLand'
@@ -2207,6 +2208,7 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     // The sea renderer, maps and vehicle effects use the world's actual dry setting.
     data.settings.dry = settings.dry
     // Water lookups wrap across the tile's edge (lava.ts lavaSurfaceAt).
+    tagInland(data.lava, defaultLiquid(data.settings))
     data.lava.size = data.size
     return data
   }

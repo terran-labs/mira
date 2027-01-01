@@ -23,6 +23,7 @@
  * It becomes one of the world's pools, exactly as an inland lake does (inlandLakes.ts), so the
  * surface, the swimming, the wakes and the maps already know it. On a lava planet it is lava.
  */
+import { defaultLiquid } from './inlandLiquid'
 import type { TerrainData, TerrainPass } from './generate'
 import { zoneTop } from './elevationZones'
 import { HELD, holdAt, riverHold, structureHold } from './heldGround'
@@ -309,7 +310,7 @@ export function applyPonds(data: TerrainData, stamps: readonly SculptStamp[]): v
     if (pondRefusal(data, x, z, stamp.r)) continue
     const lake = pondLake(data, x, z, stamp.r)
     carveLake(data, lake, data.seed, structureHold(data))
-    data.lava.pools.push({ x, z, radius: lake.radius, surface: lake.surface, player: true })
+    data.lava.pools.push({ x, z, radius: lake.radius, surface: lake.surface, player: true, liquid: defaultLiquid(data.settings) })
   }
 }
 

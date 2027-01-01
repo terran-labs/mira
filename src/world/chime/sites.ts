@@ -13,6 +13,7 @@
  * again on the ground as it now is, one spoiled row would deal the others and the singer's home
  * afresh. So a stroke never moves a word: each row is only asked whether its ground still takes it.
  */
+import { isLandlocked } from '../terrain/settings'
 import { VISIT_FAR } from '../../../shared/creatureEvents'
 import { wrapCoord } from '../../../shared/wrap'
 import { drain, type SliceStep } from '../../core/sliced'
@@ -183,7 +184,8 @@ function taken(data: TerrainData, arrival: { x: number; z: number }): (x: number
 /** What a row asks of the ground, in the world as it was made and as somebody has since shaped it. */
 function reading(data: TerrainData, sampler: HeightSampler) {
   const normal = { x: 0, y: 1, z: 0 }
-  const lava = (x: number, z: number): number => lavaSurfaceAt(data.lava, x, z, LAVA_LEVEL)
+  const sea = isLandlocked(data.settings) ? -Infinity : LAVA_LEVEL
+  const lava = (x: number, z: number): number => lavaSurfaceAt(data.lava, x, z, sea)
   const roadDistance = (x: number, z: number): number => sampleGrid(data, data.roadDist, x, z)
   // The game's own rule for obsidian underfoot, on the world as it was generated.
   const isGlass = (x: number, z: number): boolean => {
@@ -191,7 +193,7 @@ function reading(data: TerrainData, sampler: HeightSampler) {
     if (!(obsidianZone > 0.55)) return false
     const height = sampler.heightAndNormalAt(x, z, normal)
     return classifySurface({
-      look: LOOK_FIRE, slope: 1 - normal.y, height, sea: LAVA_LEVEL, lavaSea: true, snowHeight: 1e6,
+      look: LOOK_FIRE, slope: 1 - normal.y, height, sea, lavaSea: sea === LAVA_LEVEL, snowHeight: 1e6,
       volcanic: sampleGrid(data, data.volcanic, x, z), roadDist: roadDistance(x, z), madeRoad: false, obsidianZone,
     }) === 'glass'
   }

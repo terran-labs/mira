@@ -978,7 +978,7 @@ function placeSpring(c: CavernPlacement): void {
   if (c.skylights?.some(sk => Math.hypot(sk.worldX - fall.x, sk.worldZ - fall.z) < sk.radius + 1.8)) return
   // Set the overflow below the downhill lip so the disc ends under rock.
   const surface = Math.min(floorAt(c, s - radius), floorAt(c, s + radius)) - 0.12
-  c.mineralPool = { ...p, radius, surface, fallX: fall.x, fallZ: fall.z }
+  c.mineralPool = { ...p, liquid: 'water', radius, surface, fallX: fall.x, fallZ: fall.z }
 }
 
 /** The original surface exclusions also seed the forest and the solid

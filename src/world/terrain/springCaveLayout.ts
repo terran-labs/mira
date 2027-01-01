@@ -3,6 +3,7 @@
  * heightfield that drives terrain, water and collisions. None gets a cave of its own.
  * Keep the historical pass and placement names for callers that use spring clearances.
  */
+import type { LiquidSample } from './inlandLiquid'
 import { defineParam } from '../../../shared/params'
 import { wrapDelta } from '../../../shared/wrap'
 import { type TerrainData, type TerrainPass, SPAWN_BLEND_RADIUS } from './generate'
@@ -43,7 +44,7 @@ export const MIN_SPRING_CAVE_POOL_RADIUS = 5.2
 export const MAX_SPRING_CAVE_MOUTH_HANG = 25
 export const MAX_SPRING_CAVE_FRONT_HANG = 32
 
-export interface SpringCavePlacement {
+export interface SpringCavePlacement extends LiquidSample {
   /** Mouth where the spring joins the original downhill channel, in canonical tile metres. */
   x: number
   /** Outlet bed elevation (`surfaceY - RIVER_LAVA_DEPTH`) in metres. */
@@ -105,6 +106,7 @@ export function springCavePoolSurfaceAt(
   x: number,
   z: number,
   fallback: number,
+  hit?: LiquidSample,
 ): number {
   if (!caves || caves.length === 0) return fallback
   let y = fallback
@@ -118,6 +120,7 @@ export function springCavePoolSurfaceAt(
     const r = c.outletHalfWidth !== undefined ? c.poolRadius + 1.25 : c.poolRadius
     if (dx * dx + dz * dz < r * r) {
       y = c.surfaceY
+      if (hit) hit.liquid = c.liquid ?? (c.hot ? 'lava' : 'water')
       continue
     }
     if (c.outletHalfWidth !== undefined && c.outletHalfWidth > 0) {
@@ -127,6 +130,7 @@ export function springCavePoolSurfaceAt(
       const lz = mdx * c.dirX + mdz * c.dirZ
       if (lz >= -c.poolCenterBack && lz <= c.depthFront + 1.0 && Math.abs(lx) <= c.outletHalfWidth + 1.5) {
         y = c.surfaceY
+        if (hit) hit.liquid = c.liquid ?? (c.hot ? 'lava' : 'water')
       }
     }
   }
@@ -502,7 +506,8 @@ export const springCavesPass: TerrainPass = {
         outletHalfWidth,
         wallThick,
         clearRadius,
-        hot,
+        liquid: r.liquid ?? (hot ? 'lava' : 'water'),
+        hot: r.liquid ? r.liquid === 'lava' : hot,
         seed: caveSeed,
       }
       caves.push(spring)

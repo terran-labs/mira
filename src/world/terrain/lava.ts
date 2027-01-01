@@ -33,6 +33,7 @@
 import {
   type TerrainData, type TerrainPass, SPAWN_BLEND_RADIUS, randomDirection, volcanoT,
 } from './generate'
+import { defaultLiquid, tagInland, type LiquidSample } from './inlandLiquid'
 import { RIVER_WIDEN } from './riverConstants'
 import { fireRegionAt, raiseFireTerraces } from './fireRegions'
 import { cutFireLips, meetFireRiver } from './fireLava'
@@ -49,7 +50,7 @@ import { FORD_DEPTH, MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadCons
 import { HeightSampler } from './sampler'
 import { buildWatershedContext, hasSpringHeadwaterSupport, registerWatershedRiver, routeWatershed, smoothVolcanicRiverPolyline } from './hydrology'
 
-export interface LavaLake {
+export interface LavaLake extends LiquidSample {
   x: number
   z: number
   radius: number
@@ -57,7 +58,7 @@ export interface LavaLake {
   floor: number
 }
 
-export interface LavaPool {
+export interface LavaPool extends LiquidSample {
   /** A Fire tributary meets moving lava here. There is no pool to back up into it. */
   flowingMouth?: true
   /** A landing basin that a continuous Archipelago cascade passes through on its way downhill (#571). */
@@ -121,7 +122,7 @@ export function findDrops(points: readonly LavaRiverPoint[]): RiverDrop[] {
   return drops
 }
 
-export interface LavaRiver {
+export interface LavaRiver extends LiquidSample {
   /** True for the Archipelago river shaped into broad stepped falls and shelf pools (#571). */
   cascade?: true
   points: LavaRiverPoint[]
@@ -1373,6 +1374,7 @@ export const lavaPass: TerrainPass = {
       })
     }
     data.lava = { lake, rivers, pools }
+    tagInland(data.lava, defaultLiquid(data.settings))
     // Ensure every inland lake and pool above sea level sits inside a containing terrain basin
     // rim outside genuine river channels, preventing open-air vertical water walls (#521).
     containBasins(data)
@@ -1981,7 +1983,9 @@ export function lavaSurfaceAt(
    */
   seatGround?: number,
   readStrip = riverStripAt,
+  hit?: LiquidSample,
 ): number {
+  if (hit) hit.liquid = undefined
   if (!Number.isFinite(x) || !Number.isFinite(z)) return fallback
   let y = fallback
   // Across the tile's edge by the shortest way round (#542). Within half a tile of a centre
@@ -1991,14 +1995,14 @@ export function lavaSurfaceAt(
   const lake = lava.lake
   if (lake && lake.surface > y) {
     const dx = size ? aroundTile(x - lake.x, size, half) : x - lake.x, dz = size ? aroundTile(z - lake.z, size, half) : z - lake.z
-    if (dx * dx + dz * dz < sq(lake.radius)) y = lake.surface
+    if (dx * dx + dz * dz < sq(lake.radius)) { y = lake.surface; if (hit) hit.liquid = lake.liquid }
   }
   const pools = lava.pools
   for (let i = 0; i < pools.length; i++) {
     const p = pools[i]
     if (!(p.surface > y)) continue
     const dx = size ? aroundTile(x - p.x, size, half) : x - p.x, dz = size ? aroundTile(z - p.z, size, half) : z - p.z
-    if (dx * dx + dz * dz < sq(p.radius)) y = p.surface
+    if (dx * dx + dz * dz < sq(p.radius)) { y = p.surface; if (hit) hit.liquid = p.liquid }
   }
   const lavaRivers = lava.rivers
   for (let ri = 0; ri < lavaRivers.length; ri++) {
@@ -2006,7 +2010,7 @@ export function lavaSurfaceAt(
     const source = r.source
     if (source && source.surface > y) {
       const dx = size ? aroundTile(x - source.x, size, half) : x - source.x, dz = size ? aroundTile(z - source.z, size, half) : z - source.z
-      if (dx * dx + dz * dz < sq(source.radius)) y = source.surface
+      if (dx * dx + dz * dz < sq(source.radius)) { y = source.surface; if (hit) hit.liquid = source.liquid }
     }
     const b = r.bounds
     const w = r.width * 0.5
@@ -2017,7 +2021,7 @@ export function lavaSurfaceAt(
     const reachZ = size > 0 && (b.minZ - reach < -half || b.maxZ + reach > half) ? 1 : 0
     for (let ix = -reachX; ix <= reachX; ix++) for (let iz = -reachZ; iz <= reachZ; iz++) {
       const sy = riverSurfaceAt(r, ri, x + ix * size, z + iz * size, w, rivers, seatGround, readStrip)
-      if (sy > y) y = sy
+      if (sy > y) { y = sy; if (hit) hit.liquid = r.liquid }
     }
   }
   return y

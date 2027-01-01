@@ -5,7 +5,7 @@ import { feederSurface, lavaFallLine, spillRibbon } from '../terrain/obsidianBla
 import { lavaFeeders, DROP_FALL, RIVER_DRAPE_DEPTH, findDrops, riverSpeed, waterStrips, type LavaFeatures, type RiverDrop } from '../terrain/lava'
 import { distanceToPolyline } from '../terrain/raster'
 import { RIVER_WIDEN } from '../terrain/riverConstants'
-import { KIND_VOLCANIC } from '../terrain/settings'
+import { defaultLiquid } from '../terrain/inlandLiquid'
 
 type Point = { x: number; y: number; z: number }
 type Ground = { heightAt(x: number, z: number): number }
@@ -176,13 +176,16 @@ export function cachedDrapedRivers(lava: LavaFeatures, sea: number, seated = fal
  * meaning each river's planned line, which is where unseated lava rivers are drawn.
  */
 export function waterRiverLines(data: { lava: LavaFeatures; settings: { kind: number; dry: number; riverSeating?: number; waterwaysV2?: number } }, ground: Ground, sea: number): readonly (readonly Point[])[] | undefined {
-  if (data.settings.kind === KIND_VOLCANIC && !data.settings.riverSeating) return undefined
+  const fallback = defaultLiquid(data.settings)
+  const water = data.lava.rivers.findIndex(r => (r.liquid ?? fallback) === 'water')
+  if (water < 0 && fallback === 'lava' && !data.settings.riverSeating) return undefined
   const level = data.settings.dry ? -Infinity : sea
   const lines = drapedRivers(data.lava, ground, level, !!data.settings.riverSeating)
-  if (data.settings.kind === KIND_VOLCANIC) {
+  if (data.settings.riverSeating) {
     let still: ReturnType<typeof receivingWater> | undefined
     for (let i = 0; i < lines.length; i++) {
       const river = data.lava.rivers[i], line = lines[i]
+      if ((river.liquid ?? fallback) !== 'lava') continue
       if ((!river.glassLips?.length && !river.spill) || line.length < 2 || lavaFeeders.has(line)) continue
       still ??= receivingWater(data.lava, level, true)
       const ribbon = lavaFallLine(ground, river, clipRiverAboveLevel(confluenceLine(line, still), level), level)
@@ -190,7 +193,7 @@ export function waterRiverLines(data: { lava: LavaFeatures; settings: { kind: nu
       lavaFeeders.set(line, { ribbon: spill?.ribbon ?? ribbon, surface: feederSurface(ribbon), spill: spill?.surface, banks: spill?.banks })
     }
   }
-  if (data.settings.kind !== KIND_VOLCANIC && lines.length && !waterStrips.has(lines[0])) {
+  if (water >= 0 && lines.length && !waterStrips.has(lines[water])) {
     const { lava } = data
     const above = (y: number) => y > level + 0.02
     const blend = receivingWater(lava, level, true)
@@ -200,6 +203,7 @@ export function waterRiverLines(data: { lava: LavaFeatures; settings: { kind: nu
     }, -Infinity)
     for (const [i, points] of lines.entries()) {
       const r = lava.rivers[i], half = r.width / 2
+      if ((r.liquid ?? fallback) === 'lava') continue
       const receive = r.tributary ? (x: number, z: number) => {
         const dx = x - r.pool.x, dz = z - r.pool.z
         const base = blend(x, z)

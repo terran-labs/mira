@@ -1,0 +1,146 @@
+import { describe, expect, it, vi } from 'vitest'
+import { DirectionalLight, PerspectiveCamera, Scene } from 'three/webgpu'
+import { lavaProximity } from '../../src/audio/WorldAudio'
+import { podCorridorClear } from '../../src/bots/play/HoverPodBreach'
+import { allowsUnderwaterLens } from '../../src/core/ChaseCamera'
+import type { Game } from '../../src/core/Game'
+import { classifyImpact } from '../../src/gear/impact/recipes'
+import { hasWaterContact } from '../../src/vehicles/buoyancy'
+import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { defaultTerrainSettings, KIND_VOLCANIC, terrainKind, worldSeaKind } from '../../src/world/terrain/settings'
+import { bakeMapColours, MAP_GRID } from '../../src/world/terrain/mapColours'
+import type { CavernPlacement } from '../../src/world/terrain/caves/cavernShape'
+import { fireBaseGround } from '../../src/world/terrain/fireFlora/layout'
+import { describeWaterBodies } from '../../src/world/water/waterBody'
+import { WaterEffects } from '../../src/world/water/WaterEffects'
+import { Underwater, cameraMediumFor } from '../../src/world/water/underwater'
+
+function fire() {
+  const data = generateTerrain(982014, { ...defaultTerrainSettings(), look: 0, kind: KIND_VOLCANIC,
+    landlocked: 1, dry: 0, riverSeating: 0 }, { size: 1024, resolution: 65, passes: [] })
+  data.heights.fill(14)
+  data.roadDist.fill(100)
+  data.layout = { ...data.layout, summitHeight: 100 }
+  const water = { x: 200, z: 200, radius: 60, surface: 32, liquid: 'water' as const }
+  const lava = { ...water, z: -200, liquid: 'lava' as const }
+  data.lava = { lake: { ...lava, floor: 14 }, pools: [water], rivers: [water, lava].map(pool => ({
+    liquid: pool.liquid, pool, width: 40, drops: [],
+    points: [{ x: -200, z: pool.z, y: 34 }, { x: 200, z: pool.z, y: 32 }],
+    bounds: { minX: -200, maxX: 200, minZ: pool.z, maxZ: pool.z },
+  })) }
+  const sampler = new HeightSampler(data)
+  // Exercise the real ring cache, surface, waves and callers without constructing a GPU scene.
+  const terrain: ProceduralTerrain = Object.assign(Object.create(ProceduralTerrain.prototype), {
+    data, sampler, version: 1, inlandBoundsVer: -1, iceTop: -Infinity, heightAt: () => 14,
+    vents: () => [], bodies: {
+      sea: { kind: 'sea', liquid: 'lava', frozen: false },
+      inland: { kind: 'inland', liquid: 'water', frozen: false },
+      spring: { kind: 'inland', liquid: 'water', frozen: false, still: true },
+    },
+  })
+  return { terrain, data, sampler }
+}
+
+describe('Fire with a freshwater and a molten catchment', () => {
+  it('keeps both kinds through alternating lake, river, seam and cached wheel samples', () => {
+    const { terrain, data } = fire()
+    const first = terrain.liquidBodyAt(200, 200)
+    for (const x of [200, 0, 1024, 200]) {
+      expect(terrain.liquidKindAt(x, -200)).toBe('lava')
+      expect(terrain.liquidKindAt(x, 200)).toBe('water')
+      expect(terrain.liquidKindAt(x, 0)).toBeNull()
+    }
+    expect(first?.liquid).toBe('water')
+    expect(describeWaterBodies(data, 0, 0).map(b => b.kind === 'lava')).toEqual([true, false])
+  })
+
+  it('floats the wheels in water alone', () => {
+    const { terrain } = fire()
+    for (const z of [200, -200]) {
+      const body = { translation: () => ({ x: 0, y: 28, z }), rotation: () => ({ x: 0, y: 0, z: 0, w: 1 }) }
+      expect(hasWaterContact(body as Parameters<typeof hasWaterContact>[0], terrain)).toBe(z > 0)
+    }
+  })
+
+  it('hears the molten shore alone', () => {
+    const { terrain } = fire()
+    expect(lavaProximity(terrain, { x: 200, y: 32, z: 200 })).toBe(0)
+    expect(lavaProximity(terrain, { x: 200, y: 32, z: -200 })).toBeGreaterThan(0.9)
+  })
+
+  it('prepares both sprays and sends a liquid impact to the local spray', () => {
+    const { terrain } = fire()
+    const spray = { prepareClimb: vi.fn() }, lavaSpray = { prepareClimb: vi.fn() }
+    const effects = Object.assign(Object.create(WaterEffects.prototype), { terrain, spray, lavaSpray })
+    const kind = terrainKind.value, sea = worldSeaKind.value
+    try {
+      terrainKind.value = KIND_VOLCANIC
+      worldSeaKind.value = 0
+      effects.prepareClimb()
+      expect(spray.prepareClimb).toHaveBeenCalledOnce()
+      expect(lavaSpray.prepareClimb).toHaveBeenCalledOnce()
+      expect(classifyImpact({ x: 0, z: 200 }, false, terrain, true)).toBe('water')
+      expect(classifyImpact({ x: 0, z: -200 }, false, terrain, true)).toBe('lava')
+    } finally { terrainKind.value = kind; worldSeaKind.value = sea }
+  })
+
+  it('allows a regular underwater lens only in the freshwater lake', () => {
+    const { terrain } = fire()
+    for (const z of [200, -200]) expect(allowsUnderwaterLens(terrain, { x: 200, y: 28, z }, null, true)).toBe(z > 0)
+  })
+
+  it('switches the fog medium as the lens crosses between rivers', () => {
+    const { terrain } = fire()
+    const scene = new Scene(), camera = new PerspectiveCamera()
+    scene.add(new DirectionalLight())
+    const fog = new Underwater({ scene, camera } as Game, terrain)
+    try {
+      for (const z of [200, -200, 200]) {
+        camera.position.set(0, 28, z)
+        camera.updateMatrixWorld()
+        fog.update(0.1)
+        expect(cameraMediumFor(camera)?.kind).toBe(z > 0 ? 'water' : 'lava')
+      }
+    } finally { fog.dispose() }
+  })
+
+  it('permits a water pod run only on the freshwater reach', () => {
+    const { terrain } = fire()
+    expect(podCorridorClear(terrain, -100, 200, 1, 0)).toBe(true)
+    expect(podCorridorClear(terrain, -100, -200, 1, 0)).toBe(false)
+  })
+
+  it('draws only the molten catchment orange on the map', () => {
+    const { data, sampler } = fire()
+    const map = bakeMapColours(data, sampler, { sea: -Infinity, lava: true, frozen: false, snow: 100 })
+    const at = (x: number, z: number) => map[Math.floor((z / data.size + 0.5) * MAP_GRID) * MAP_GRID + Math.floor((x / data.size + 0.5) * MAP_GRID)]
+    expect(at(200, -200)).toBe(0xff7a1a)
+    expect(at(0, -200)).toBe(at(200, -200))
+    expect(at(200, 200)).not.toBe(at(200, -200))
+    expect(at(0, 200)).toBe(at(200, 200))
+  })
+
+  it('keeps both lakes off dry footing and only lava in the light and warmth field', () => {
+    const { sampler } = fire()
+    const ground = fireBaseGround(sampler)
+    expect(ground.liquid(200, 200)).toBe(32)
+    expect(ground.banks.discs.map(p => p.z)).toEqual([-200])
+    expect(ground.molten(0, 200)).toBe(-Infinity)
+    expect(ground.molten(0, -200)).toBeGreaterThan(14)
+  })
+
+  it('finds separate pools below the former sea, without wetting the hill above', () => {
+    const { terrain, data } = fire()
+    data.caverns = [{ pools: [
+      { liquid: 'water', x: -80, z: 0, radius: 12, surface: -41, depth: 4 },
+      { liquid: 'lava', x: 80, z: 0, radius: 15, surface: -39, depth: 2 },
+    ] } as CavernPlacement]
+    expect(terrain.liquidLevelAt(-80, 0)).toBe(-41)
+    expect(terrain.liquidKindAt(-80, 0)).toBe('water')
+    expect(terrain.liquidKindAt(80, 0)).toBe('lava')
+    expect(terrain.liquidKindAt(0, 0)).toBeNull()
+    expect(terrain.liquidHeightAt(-80, 0, 14)).toBeLessThan(14)
+  })
+})

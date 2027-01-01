@@ -26,6 +26,7 @@
  * shade on the ground under a lone plant, and light through the tips. Off, the cover is drawn
  * as shipped: the same shader takes either path by a uniform, so the switch builds nothing.
  */
+import { defaultLiquid, type LiquidSample } from './inlandLiquid'
 import { RUT_HALF_TRACK } from './ruts'
 import { plateClearings, singerClearings } from '../chime/sites'
 import { captureGroundCoverReach, effectiveGroundCoverGridN } from '../../core/captureLimits'
@@ -1302,8 +1303,8 @@ class Layer {
   private readonly nearArchs: { x: number; z: number; dirX: number; dirZ: number; alongHalf: number; acrossHalf: number }[] = []
   private readonly nearCaves: { x: number; z: number; r2: number }[] = []
   private readonly nearPiers: { x: number; z: number; pr2: number }[] = []
-  private readonly nearPools: { x: number; z: number; radius: number }[] = []
-  private readonly nearRivers: { bounds: { minX: number; maxX: number; minZ: number; maxZ: number }; points: readonly { x: number; z: number }[]; halfW: number }[] = []
+  private readonly nearPools: (LiquidSample & { x: number; z: number; radius: number })[] = []
+  private readonly nearRivers: { liquid?: 'water' | 'lava'; bounds: { minX: number; maxX: number; minZ: number; maxZ: number }; points: readonly { x: number; z: number }[]; halfW: number }[] = []
   private hasNearLava = false
   private hasNearCavern = false
   private readonly forestOcc: SceneryOccupancy
@@ -2191,7 +2192,7 @@ class Layer {
       if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
       let dz = cz - rcz
       if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
-      if (Math.abs(dx) <= rhx && Math.abs(dz) <= rhz) nearRivers.push({ bounds: b, points: r.points, halfW })
+      if (Math.abs(dx) <= rhx && Math.abs(dz) <= rhz) nearRivers.push({ liquid: r.liquid, bounds: b, points: r.points, halfW })
     }
     this.hasNearLava = nearLake || nearPools.length > 0 || nearRivers.length > 0
   }
@@ -2200,7 +2201,7 @@ class Layer {
   private lavaEdgeNear(x: number, z: number, reach: number): number {
     let best = reach
     const lake = this.sampler.data.lava.lake
-    if (lake) {
+    if (lake && lake.liquid !== 'water') {
       const lim = best + lake.radius
       const dx = lake.x - x
       if (dx > -lim && dx < lim) {
@@ -2217,6 +2218,7 @@ class Layer {
     const pools = this.nearPools
     for (let i = 0; i < pools.length; i++) {
       const p = pools[i]
+      if (p.liquid === 'water') continue
       const lim = best + p.radius
       const dx = p.x - x
       if (dx <= -lim || dx >= lim) continue
@@ -2231,6 +2233,7 @@ class Layer {
     const rivers = this.nearRivers
     for (let i = 0; i < rivers.length; i++) {
       const r = rivers[i], b = r.bounds, span = best + r.halfW
+      if (r.liquid === 'water') continue
       if (x < b.minX - span || x > b.maxX + span || z < b.minZ - span || z > b.maxZ + span) continue
       const d = distanceToPolylineCapped(r.points, false, x, z, span) - r.halfW
       if (d < best) {
@@ -2507,8 +2510,9 @@ class Layer {
     const waterMargin = this.multiLake ? dryMargin : 0.3
     if (this.hasNearLava && lavaSurfaceAt(data.lava, wx, wz, -1e9, rivers, undefined, riverProfileAt) > y - waterMargin) return false
     // Keep every planted species back from damp gravel, including flowers and scatter.
-    if (this.nearRivers.length && rivers && data.settings.kind !== KIND_VOLCANIC && !this.spec.motes) {
+    if (this.nearRivers.length && rivers && !this.spec.motes) {
       for (let i = 0; i < rivers.length; i++) {
+        if ((data.lava.rivers[i].liquid ?? defaultLiquid(data.settings)) === 'lava') continue
         const { width, bounds } = data.lava.rivers[i]
         const near = width * 0.5 + RIVER_MARGIN, half = near + RIVER_WIDEN
         // The image of this spot nearest the river: its bank may lie across the world's seam.
@@ -4266,8 +4270,9 @@ export class GroundCover implements System {
             if (Math.abs(along) < site.alongHalf && Math.abs(across) < site.acrossHalf) return 0
           }
           if (gpuHasLava && lavaSurfaceAt(data.lava, wx, wz, -1e9, gpuRivers, undefined, riverProfileAt) > y - gpuWaterMargin) return 0
-          if (gpuRivers && data.settings.kind !== KIND_VOLCANIC) {
+          if (gpuRivers) {
             for (let ri = 0; ri < gpuRivers.length; ri++) {
+              if ((data.lava.rivers[ri].liquid ?? defaultLiquid(data.settings)) === 'lava') continue
               const { width, bounds } = data.lava.rivers[ri]
               const near = width * 0.5 + RIVER_MARGIN, half = near + RIVER_WIDEN
               const rx = nearestImage(wx, (bounds.minX + bounds.maxX) * 0.5, gpuWorldSize)
@@ -4279,17 +4284,19 @@ export class GroundCover implements System {
           }
           if (gpuBankMargin > 0 && gpuHasLava) {
             const lake = data.lava.lake
-            if (lake) {
+            if (lake && lake.liquid !== 'water') {
               const d = Math.hypot(wrapDelta(lake.x, wx, gpuWorldSize), wrapDelta(lake.z, wz, gpuWorldSize)) - lake.radius
               if (d <= gpuBankMargin * 0.85) return 0
             }
             for (let pi = 0; pi < data.lava.pools.length; pi++) {
               const p = data.lava.pools[pi]
+              if (p.liquid === 'water') continue
               const d = Math.hypot(wrapDelta(p.x, wx, gpuWorldSize), wrapDelta(p.z, wz, gpuWorldSize)) - p.radius
               if (d <= gpuBankMargin * 0.85) return 0
             }
             for (let ri = 0; ri < data.lava.rivers.length; ri++) {
               const r = data.lava.rivers[ri], b = r.bounds, span = gpuBankMargin + r.width * 0.5
+              if (r.liquid === 'water') continue
               const rx = nearestImage(wx, (b.minX + b.maxX) * 0.5, gpuWorldSize)
               const rz = nearestImage(wz, (b.minZ + b.maxZ) * 0.5, gpuWorldSize)
               if (rx < b.minX - span || rx > b.maxX + span || rz < b.minZ - span || rz > b.maxZ + span) continue

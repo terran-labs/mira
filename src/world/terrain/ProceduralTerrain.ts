@@ -81,7 +81,8 @@ import { LakeFloorScenery, originalLakeFloor } from './LakeFloorScenery'
 import { SunkenStructures } from './SunkenStructureSystem'
 import { sunkenGateForceAt } from './sunkenStructures'
 import { springCavePoolSurfaceAt } from './springCaveLayout'
-import { cavernPoolAt, springBed, floorAt, FLOOR_LIFT } from './caves/cavernShape'
+import { defaultLiquid, hasInland } from './inlandLiquid'
+import { cavernPoolAt, type CavernHit } from './caves/cavernShape'
 import { Caverns } from './caves/Caverns'
 import { CaveGlowWorms } from './caves/glowWorms/CaveGlowWorms'
 import { RtinTerrain } from './rtin/RtinTerrain'
@@ -132,6 +133,7 @@ import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSetting
 
 /** The sea of a world that has none, metres: under any ground or carve. */
 const NO_SEA = -10_000
+const MOLTEN_BODY: LiquidBody = { kind: 'inland', liquid: 'lava', frozen: false }
 const NO_RAILS: readonly RailLine[] = []
 /** A road somebody built this far over the ground is driven under, m. The tallest vehicle is 4 m. */
 const DRIVE_UNDER = 6
@@ -2120,8 +2122,7 @@ export class ProceduralTerrain implements Terrain {
   /** Colours, snow and glow for this kind of world and its sea. */
   private lightLake(): void {
     const lake = this.data.lava.lake
-    const kind = this.data.settings.kind
-    const hot = kind === KIND_VOLCANIC
+    const hot = (lake?.liquid ?? defaultLiquid(this.data.settings)) === 'lava'
     // The adopted terrain seed can still differ from the next requested seed. Glacial ice
     // fields and Sierra granite faces (#762) both read these seeded phases.
     {
@@ -3583,7 +3584,7 @@ export class ProceduralTerrain implements Terrain {
   private liquidCacheZ = new Float64Array(8)
   private liquidCacheSurf = new Float64Array(8)
   private liquidCacheGround = new Float64Array(8)
-  /** 0 = dry (null), 1 = sea, 2 = inland, 3 = cave spring. */
+  /** 0 = dry (null), 1 = sea, 2 = inland water, 3 = cave spring, 4 = lava. */
   private liquidCacheCode = new Int8Array(8)
   private liquidCacheCount = 0
   private liquidCacheHead = 0
@@ -3607,9 +3608,26 @@ export class ProceduralTerrain implements Terrain {
     return { any: this.hasInland, minX: this.inlandMinX, maxX: this.inlandMaxX, minZ: this.inlandMinZ, maxZ: this.inlandMaxZ }
   }
 
+  private inlandWater = false
+  private inlandLava = false
+
+  hasInlandWater(): boolean {
+    if (!this.data?.lava) return false
+    this.ensureInlandBounds()
+    return this.inlandWater
+  }
+
+  hasInlandLava(): boolean {
+    if (!this.data?.lava) return false
+    this.ensureInlandBounds()
+    return this.inlandLava
+  }
+
   private ensureInlandBounds(): void {
     if (this.inlandBoundsVer === this.version) return
     this.inlandBoundsVer = this.version
+    this.inlandWater = hasInland(this.data, 'water')
+    this.inlandLava = hasInland(this.data, 'lava')
     const lava = this.data.lava
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
     let any = false
@@ -3634,7 +3652,7 @@ export class ProceduralTerrain implements Terrain {
     for (let i = 0; i < rivers.length; i++) {
       const r = rivers[i]
       const b = r.bounds
-      const pad = r.width * 0.5 + 0.05 + (this.data.settings.kind === KIND_VOLCANIC && !r.glassLips?.length ? 0 : RIVER_WIDEN)
+      const pad = r.width * 0.5 + 0.05 + ((r.liquid ?? defaultLiquid(this.data.settings)) === 'lava' && !r.glassLips?.length ? 0 : RIVER_WIDEN)
       any = true
       if (b.minX - pad < minX) minX = b.minX - pad
       if (b.maxX + pad > maxX) maxX = b.maxX + pad
@@ -3659,14 +3677,15 @@ export class ProceduralTerrain implements Terrain {
       if (c.poolZ + c.poolRadius > maxZ) maxZ = c.poolZ + c.poolRadius
     }
     const caverns = this.data.caverns ?? []
-    for (let i = 0; i < caverns.length; i++) {
-      const mp = caverns[i].magmaPool ?? caverns[i].mineralPool
-      if (!mp) continue
+    const include = (p: { x: number; z: number; radius: number }) => {
       any = true
-      if (mp.x - mp.radius < minX) minX = mp.x - mp.radius
-      if (mp.x + mp.radius > maxX) maxX = mp.x + mp.radius
-      if (mp.z - mp.radius < minZ) minZ = mp.z - mp.radius
-      if (mp.z + mp.radius > maxZ) maxZ = mp.z + mp.radius
+      minX = Math.min(minX, p.x - p.radius); maxX = Math.max(maxX, p.x + p.radius)
+      minZ = Math.min(minZ, p.z - p.radius); maxZ = Math.max(maxZ, p.z + p.radius)
+    }
+    for (const c of caverns) {
+      if (c.mineralPool) include(c.mineralPool)
+      if (c.magmaPool) include(c.magmaPool)
+      if (c.pools) for (const p of c.pools) include(p)
     }
     this.hasInland = any
     this.inlandMinX = minX; this.inlandMaxX = maxX
@@ -3698,13 +3717,13 @@ export class ProceduralTerrain implements Terrain {
     this.liquidCacheHead = 0
     this.bodies.sea.liquid = seaKind === 0 ? 'lava' : 'water'
     this.bodies.sea.frozen = seaFrozen
-    this.bodies.inland.liquid = resolveBiomeContext({ settings: this.data.settings, sea, seaKind }).hasMoltenInland ? 'lava' : 'water'
-    this.bodies.inland.frozen = seaFrozen && this.bodies.inland.liquid === 'water'
+    this.bodies.inland.frozen = seaFrozen
     this.ensureInlandBounds()
   }
 
   private liquidBodyFor(code: number, x: number, z: number): LiquidBody | null {
     if (code === 0) return null
+    if (code === 4) return MOLTEN_BODY
     if (code === 3 && !this.bodies.inland.frozen) return this.bodies.spring
     if (code === 3 || this.inlandIceHeightAt(x, z) > this.restGround) {
       this.restSurface = -Infinity
@@ -3742,29 +3761,14 @@ export class ProceduralTerrain implements Terrain {
     const wx = x >= -half && x < half ? x : wrapCoord(x, size)
     const wz = z >= -half && z < half ? z : wrapCoord(z, size)
     let ground = this.sampleHeightWrapped(wx, wz)
-    let spring = false
-    // Seated rivers (previewParams.ts riverSeating) stand no deeper than a river over the ground.
-    let surface = this.hasInland && wx >= this.inlandMinX && wx <= this.inlandMaxX && wz >= this.inlandMinZ && wz <= this.inlandMaxZ
-      ? lavaSurfaceAt(this.data.lava, wx, wz, sea, this.waterRivers(sea), seated ? ground : undefined)
+    const hit: CavernHit = this.inlandHit ??= { surface: sea }
+    const surface = this.hasInland && wx >= this.inlandMinX && wx <= this.inlandMaxX && wz >= this.inlandMinZ && wz <= this.inlandMaxZ
+      ? this.inlandAt(this.data, wx, wz, sea, this.waterRivers(sea), seated ? ground : undefined, riverStripAt)
       : sea
-    if (this.hasInland && this.data.caves?.length) {
-      surface = springCavePoolSurfaceAt(this.data.caves, wx, wz, surface)
-    }
-    if (this.hasInland && this.data.caverns?.length) {
-      const c = cavernPoolAt(this.data.caverns, wx, wz, surface)
-      // The surface sampler sees the mountain roof above a real opening.
-      // Sample the driven bed here, leaving the exterior height intact.
-      if (c?.magmaPool) surface = c.magmaPool.surface
-      else if (c?.mineralPool) {
-        const s = (wx - c.x) * c.dirX + (wz - c.z) * c.dirZ
-        ground = springBed(c, wx, wz, floorAt(c, s) + FLOOR_LIFT)
-        surface = c.mineralPool.surface
-        spring = true
-      }
-    }
+    if (surface > sea && hit.bed !== undefined) ground = hit.bed
     this.restSurface = surface
     this.restGround = ground
-    const code = surface <= ground ? 0 : spring ? 3 : surface > sea ? 2 : 1
+    const code = surface <= ground ? 0 : surface <= sea ? 1 : hit.liquid === 'lava' ? 4 : hit.bed !== undefined ? 3 : 2
     const slot = this.liquidCacheHead
     cx[slot] = x; cz[slot] = z
     this.liquidCacheSurf[slot] = surface
@@ -3795,9 +3799,10 @@ export class ProceduralTerrain implements Terrain {
   private restLevelAt(x: number, z: number, cellGround?: number, readStrip = riverProfileAt): number {
     // The sampled river can extend past the last ribbon triangle at a bank.
     // Never let bots or rain effects find liquid in that margin.
-    if (waterSeaFrozen.value && this.data.settings.kind !== KIND_VOLCANIC) {
+    if (waterSeaFrozen.value) {
       const sea = this.seaHere()
-      return this.waterBelowIce(x, z, cellGround, readStrip) > sea ? -Infinity : sea
+      const level = this.waterBelowIce(x, z, cellGround, readStrip)
+      return level > sea && this.inlandHit?.liquid === 'water' ? -Infinity : level
     }
     const ice = this.inlandIceHeightAt(x, z)
     if (ice > -Infinity && ice > this.sampler.heightAt(x, z)) return -Infinity
@@ -3814,7 +3819,11 @@ export class ProceduralTerrain implements Terrain {
     if (readStrip === riverStripAt) {
       this.syncLiquidCacheState(sea, seaKind, seaFrozen, seated)
       for (let i = 0; i < this.liquidCacheCount; i++) {
-        if (this.liquidCacheX[i] === x && this.liquidCacheZ[i] === z) return this.liquidCacheSurf[i]
+        if (this.liquidCacheX[i] === x && this.liquidCacheZ[i] === z) {
+          const hit: CavernHit = this.inlandHit ??= { surface: sea }
+          hit.liquid = this.liquidCacheCode[i] === 4 ? 'lava' : 'water'
+          return this.liquidCacheSurf[i]
+        }
       }
     } else this.ensureInlandBounds()
     const size = this.data.size, half = size * 0.5
@@ -3827,12 +3836,20 @@ export class ProceduralTerrain implements Terrain {
     // Reuse the ground sample if the caller already has it.
     const sampled = wx === x && wz === z ? cellGround : undefined
     const ground = seated ? this.sampleHeightWrapped(wx, wz, sampled) : undefined
-    let surface = lavaSurfaceAt(this.data.lava, wx, wz, sea, rivers, ground, readStrip)
-    if (this.data.caves?.length) surface = springCavePoolSurfaceAt(this.data.caves, wx, wz, surface)
-    if (this.data.caverns?.length) {
-      const c = cavernPoolAt(this.data.caverns, wx, wz, surface)
-      surface = c?.magmaPool?.surface ?? c?.mineralPool?.surface ?? surface
-    }
+    return this.inlandAt(this.data, wx, wz, sea, rivers, ground, readStrip)
+  }
+
+  private inlandHit?: CavernHit
+
+  /** Carry kind and cave floor out of the same highest-surface pass as the level. */
+  private inlandAt(world: TerrainData, x: number, z: number, sea: number,
+    lines: ReturnType<typeof waterRiverLines>, ground: number | undefined, strip: typeof riverStripAt): number {
+    const hit: CavernHit = this.inlandHit ??= { surface: sea }
+    hit.bed = undefined
+    let surface = lavaSurfaceAt(world.lava, x, z, sea, lines, ground, strip, hit)
+    if (world.caves?.length) surface = springCavePoolSurfaceAt(world.caves, x, z, surface, hit)
+    if (world.caverns?.length && cavernPoolAt(world.caverns, x, z, surface, hit)) return hit.surface
+    hit.liquid ??= defaultLiquid(world.settings)
     return surface
   }
 
@@ -3849,7 +3866,7 @@ export class ProceduralTerrain implements Terrain {
     if (world !== this.data.made) return this.restLevelAt(x, z)
     const level = this.madeWaterBelowIce(x, z, world), sea = this.seaHere()
     // Inland water is ground on a frozen world (#1450), as in restLevelAt: otherwise a first stroke lays its plants by other water.
-    return level > sea && waterSeaFrozen.value && world.settings.kind !== KIND_VOLCANIC ? -Infinity : level
+    return level > sea && waterSeaFrozen.value && this.inlandHit?.liquid === 'water' ? -Infinity : level
   }
 
   private madeWaterBelowIce(x: number, z: number, world: TerrainData): number {
@@ -3857,16 +3874,9 @@ export class ProceduralTerrain implements Terrain {
     let rivers = this.madeRivers
     if (rivers?.world !== world || rivers.sea !== sea) rivers = this.madeRivers = { world, sea, lines: waterRiverLines(world, ground, sea) }
     const seated = Boolean(world.settings.riverSeating) && !world.settings.waterwaysV2
-    let surface = lavaSurfaceAt(world.lava, wx, wz, sea, rivers.lines, seated ? ground.heightAt(wx, wz) : undefined, riverProfileAt)
-    if (world.caves?.length) surface = springCavePoolSurfaceAt(world.caves, wx, wz, surface)
-    if (world.caverns?.length) {
-      const c = cavernPoolAt(world.caverns, wx, wz, surface)
-      surface = c?.magmaPool?.surface ?? c?.mineralPool?.surface ?? surface
-    }
-    return surface
+    return this.inlandAt(world, wx, wz, sea, rivers.lines, seated ? ground.heightAt(wx, wz) : undefined, riverProfileAt)
   }
 
-  /** The same below any ice: a mushroom needs soil above the water a frozen lake hides. */
   private readonly belowIceIn: WaterIn = (x, z, world) => world === this.data.made ? this.madeWaterBelowIce(x, z, world) : this.waterBelowIce(x, z)
 
   /** The same where a frozen sea counts as ground to stand on. */
@@ -3881,7 +3891,7 @@ export class ProceduralTerrain implements Terrain {
   private readonly openWaterIn: WaterIn = (x, z, world) => {
     const level = this.waterIn(x, z, world)
     if (level <= this.groundIn(world).heightAt(x, z)) return level
-    const shut = level > this.seaHere() ? world.settings.kind === KIND_VOLCANIC : (worldSeaKind.value as number) === 0 || waterSeaFrozen.value
+    const shut = level > this.seaHere() ? this.inlandHit?.liquid === 'lava' : (worldSeaKind.value as number) === 0 || waterSeaFrozen.value
     return shut ? NaN : level
   }
 
@@ -4082,7 +4092,9 @@ export class ProceduralTerrain implements Terrain {
 
   /** True when the current world actually carries molten lava (never Moon or Mars on shape 0, #1296 P1). */
   hasLava(): boolean {
-    return worldHasMoltenLava(resolveBiomeContext({
+    if (!this.data?.lava) return false
+    this.ensureInlandBounds()
+    return this.inlandLava || worldHasMoltenLava(resolveBiomeContext({
       settings: this.data.settings,
       layout: this.data.layout,
       sea: this.seaHere(),
@@ -4103,11 +4115,9 @@ export class ProceduralTerrain implements Terrain {
   }
 
   /**
-   * What the liquid at (x, z) is, or null where the ground is dry. The sea and everything
-   * that flows from the volcano are lava on this world.
+   * The highest exposed liquid at this point, or null where the ground is dry.
    */
   liquidKindAt(x: number, z: number): 'lava' | 'water' | null {
-    // Above the sea level it is the lake, a river or a pool; otherwise it is the sea.
     const body = this.liquidBodyAt(x, z)
     return body && !body.frozen ? body.liquid : null
   }
@@ -4797,7 +4807,7 @@ export class ProceduralTerrain implements Terrain {
 
   private needsWaterLevelMap(): boolean {
     this.ensureInlandBounds()
-    return waterLevelMapWanted(this.volcanics.flowsAreLava, this.hasWaterSea(), this.hasInland && !waterSeaFrozen.value)
+    return waterLevelMapWanted(!this.inlandWater, this.hasWaterSea(), this.hasInland && !waterSeaFrozen.value)
   }
 
   private hasWaterSea(): boolean {
@@ -4816,7 +4826,6 @@ export class ProceduralTerrain implements Terrain {
   private *waterLevelMapSteps(version: number): Generator<void, number> {
     const sea = this.seaHere()
     const wetSea = this.hasWaterSea()
-    const lavaFlows = this.volcanics.flowsAreLava
     const build = ++this.waterLevelMapBuild
     this.waterLevelMapWhole = false
     const isCurrent = () => !this.disposed && this.version === version && this.waterLevelMapBuild === build
@@ -4825,7 +4834,7 @@ export class ProceduralTerrain implements Terrain {
       wetSea ? sea : -Infinity,
       (x, z, ground) => {
         const surface = this.restLevelAt(x, z, isCurrent() ? ground : undefined, riverStripAt)
-        if (surface > sea) return lavaFlows ? -Infinity : surface
+        if (surface > sea) return this.inlandHit?.liquid === 'lava' ? -Infinity : surface
         return wetSea ? surface : -Infinity
       },
       (x, z) => this.sampler.heightAt(x, z),

@@ -1,3 +1,4 @@
+import { isLandlocked } from '../../terrain/settings'
 import { worldLavaAltitude } from '../../../../shared/params'
 import { wrapDelta } from '../../../../shared/wrap'
 import { drain, type SliceStep } from '../../../core/sliced'
@@ -177,7 +178,7 @@ export function planVolcanic(data: TerrainData, land: CreatureGround, sea: numbe
 /** `planVolcanic`, a place at a time (#866). */
 export function* planVolcanicSteps(data: TerrainData, land: CreatureGround, sea: number,
   clear?: (x: number, z: number, radius: number) => boolean, arrival?: Arrival, plants?: readonly WorldPlant[]): Generator<SliceStep, CreaturePlan | undefined> {
-  const bank = yield* warmBank(data, land, sea, clear, arrival, plants)
+  const bank = yield* warmBank(data, land, isLandlocked(data.settings) ? -Infinity : sea, clear, arrival, plants)
   if (!bank) return
   const [a, b] = bank, length = Math.sqrt(distance2(a, b))
   const hx = (b.x - a.x) / length, hz = (b.z - a.z) / length

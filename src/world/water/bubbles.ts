@@ -7,7 +7,7 @@ import { worldGravity } from '../../../shared/params'
 import { graphicsLevel } from '../../core/quality'
 import { seaLevel } from '../seaLevel'
 import { findDrops, type LavaFeatures } from '../terrain/lava'
-import { KIND_VOLCANIC } from '../terrain/settings'
+import { defaultLiquid } from '../terrain/inlandLiquid'
 import type { Terrain } from '../Terrain'
 
 /** A bubble's one colour, linear: pale water-blue air. Its rim takes this, its highlight is white. */
@@ -323,7 +323,7 @@ export class UnderwaterBubbles {
   private plungeSource: PlungeTerrainData | null = null
   private plungeCarry = 0
   private readonly nearbyPool: { site: PlungePoolSite | null; wx: number; wz: number; d2: number }[] = []
-  constructor(private scene:T.Scene,private terrain:Water & Pick<Terrain,"onRegenerate"|"regeneratedByReshape"|"thermalVentSites"|"size"|"wrapSize"> & { data?: PlungeTerrainData },private camera:T.Camera){
+  constructor(private scene:T.Scene,private terrain:Water & Pick<Terrain,"hasInlandWater"|"onRegenerate"|"regeneratedByReshape"|"thermalVentSites"|"size"|"wrapSize"> & { data?: PlungeTerrainData },private camera:T.Camera){
     this.unsubscribe=terrain.onRegenerate?.(()=>{
       this.plungeSites=null;this.plungeSource=null
       if(!terrain.regeneratedByReshape?.())this.clear()
@@ -478,7 +478,7 @@ export class UnderwaterBubbles {
   private jetSeed=977
   private resolvePlungeSites():PlungePoolSite[] {
     const data=this.terrain.data
-    if(!data||!data.lava||data.settings.dry>0||data.settings.kind===KIND_VOLCANIC||data.lava.rivers.length===0)return []
+    if(!data||!data.lava||data.settings.dry>0||this.terrain.hasInlandWater?.()===false||data.lava.rivers.length===0)return []
     if(this.plungeSites&&this.plungeSource===data)return this.plungeSites
     const sea=seaLevel()
     const seated=!!data.settings.riverSeating
@@ -486,7 +486,7 @@ export class UnderwaterBubbles {
     const sites:PlungePoolSite[]=[]
     for(let ri=0;ri<draped.length;ri++){
       const pts=draped[ri],river=data.lava.rivers[ri]
-      if(!river||pts.length<2)continue
+      if(!river||pts.length<2||(river.liquid??defaultLiquid(data.settings))==='lava')continue
       const drops=findDrops(pts)
       for(let di=0;di<drops.length;di++){
         const s=drops[di].steepest

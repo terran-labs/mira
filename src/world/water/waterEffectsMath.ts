@@ -22,8 +22,9 @@ export function inlandClearance(data: Pick<TerrainData,'size'|'lava'|'caves'|'ca
   }
   for(const cave of data.caves ?? [])if(cave.poolRadius>0)include({x:cave.poolX,z:cave.poolZ},cave.poolRadius)
   for(const cave of data.caverns ?? []) {
-    const pool = cave.magmaPool ?? cave.mineralPool
-    if(pool)include(pool,2*pool.radius) // Includes the fan spreading out of a spring.
+    if(cave.magmaPool)include(cave.magmaPool,2*cave.magmaPool.radius)
+    if(cave.mineralPool)include(cave.mineralPool,2*cave.mineralPool.radius)
+    if(cave.pools)for(const pool of cave.pools)include(pool,pool.radius)
   }
   return distance
 }

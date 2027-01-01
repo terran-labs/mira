@@ -13,6 +13,7 @@
  *
  * No three.js or DOM imports: runs in tests, workers and the server.
  */
+import { defaultLiquid, type LiquidSample } from './terrain/inlandLiquid'
 import { PLANETS, planetById, type PlanetRecipe } from './planetRecipes'
 import { seedName as planetName } from './worldName'
 import { generateTerrain, type TerrainData } from './terrain/generate'
@@ -24,7 +25,7 @@ import {
   BADLANDS_PROVINCE_COLORS, KALRAITH_OBSIDIAN_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
   badlandsProvinces, kalraithObsidianZone, type BadlandsProvinces,
 } from './terrain/regionalGeology'
-import { defaultTerrainSettings, KIND_VOLCANIC, TERRAIN_PARAMS, type TerrainSettings } from './terrain/settings'
+import { defaultTerrainSettings, TERRAIN_PARAMS, type TerrainSettings } from './terrain/settings'
 import { HeightSampler } from './terrain/sampler'
 import { designedArrival } from './terrain/spawn'
 import { planetMapSite, primarySite } from './planetMapSite'
@@ -188,16 +189,18 @@ function stamp(grid: Float32Array, n: number, half: number, cell: number, x: num
   }
 }
 
-interface Overlays { n: number; cell: number; liquid: Float32Array; trees: Float32Array }
+interface Overlays { n: number; cell: number; liquid: Float32Array; molten: Float32Array; trees: Float32Array }
 
 /** Rivers, pools and the lake as a liquid mask; trees as a density mask. Both on a fine grid. */
 function overlays(data: TerrainData): Overlays {
   const n = 257, cell = data.size / (n - 1), half = data.size / 2
   const liquid = new Float32Array(n * n), trees = new Float32Array(n * n)
   const { lake, rivers, pools } = data.lava
-  if (lake) stamp(liquid, n, half, cell, lake.x, lake.z, lake.radius)
-  for (const p of pools) stamp(liquid, n, half, cell, p.x, p.z, p.radius)
-  for (const r of rivers) for (const p of r.points) stamp(liquid, n, half, cell, p.x, p.z, Math.max(r.width * 0.5, cell * 0.75))
+  const molten = new Float32Array(n * n)
+  const mask = (body: LiquidSample) => (body.liquid ?? defaultLiquid(data.settings)) === 'lava' ? molten : liquid
+  if (lake) stamp(mask(lake), n, half, cell, lake.x, lake.z, lake.radius)
+  for (const p of pools) stamp(mask(p), n, half, cell, p.x, p.z, p.radius)
+  for (const r of rivers) for (const p of r.points) stamp(mask(r), n, half, cell, p.x, p.z, Math.max(r.width * 0.5, cell * 0.75))
   const t = data.trees
   const invCell = 1 / cell
   for (let i = 0; i + TREE_STRIDE - 1 < t.length; i += TREE_STRIDE) {
@@ -209,7 +212,7 @@ function overlays(data: TerrainData): Overlays {
       trees[idx] = Math.min(1, trees[idx] + 0.5)
     }
   }
-  return { n, cell, liquid, trees }
+  return { n, cell, liquid, molten, trees }
 }
 
 const CRATER_LAYERS: readonly (readonly [number, number, number])[] = [[34, 0.45, 11], [90, 0.35, 23]]
@@ -245,7 +248,6 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
   const actual = settingsForRecipe(recipe)
   const settings = { ...actual, spaceBases: 0 }
   const data = generateTerrain(seed, settings, { resolution })
-  const kind = settings.kind
   const isKalraith = settings.look === LOOK_KALRAITH
   const isAlpine = settings.look === 2
   const isArchipelago = settings.look === 3
@@ -258,7 +260,6 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
   // A frozen sea is ice from space too: floes and blue cracks, and dry to the lobby's glints.
   const frozen = !lavaSea && recipe.values['world.seaFrozen'] === true
   const seaWet = frozen ? 0 : 1
-  const lavaLake = kind === KIND_VOLCANIC
   const dry = settings.dry > 0
   // Match the terrain material's threshold; the map still approximates slope and noise.
   const snowy = settings.snowLine < 2
@@ -541,10 +542,11 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
       col[0] *= lit; col[1] *= lit; col[2] *= lit
     }
     // Lake, rivers and pools over the ground, with soft round shores.
-    const wet = bilerp(ov.liquid, ovN, ogi, ofx, ofz)
+    const molten = bilerp(ov.molten, ovN, ogi, ofx, ofz)
+    const wet = Math.max(molten, bilerp(ov.liquid, ovN, ogi, ofx, ofz))
     if (wet > 0.42) {
       keepWet[0] = col[0]; keepWet[1] = col[1]; keepWet[2] = col[2]
-      liquid(lavaLake, 0.6, nx, ny, nz)
+      liquid(molten === wet, 0.6, nx, ny, nz)
       const t = smooth(0.42, 0.58, wet)
       col[0] = keepWet[0] + (col[0] - keepWet[0]) * t; col[1] = keepWet[1] + (col[1] - keepWet[1]) * t; col[2] = keepWet[2] + (col[2] - keepWet[2]) * t
       return t

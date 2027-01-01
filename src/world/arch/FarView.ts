@@ -512,7 +512,6 @@ export class FarView {
   /** The rock's beds (cliffGeology.ts): thickness, tone, parting, cast; and the dust on their ledges. */
   private readonly uBeds: N = uniform(new THREE.Vector4(2, 0, 0, 0))
   private readonly uSilt: N = uniform(0)
-  private readonly uInlandLava: N = uniform(0)
   private readonly uDeep: N = uniform(new THREE.Color())
   private readonly uShallow: N = uniform(new THREE.Color())
   private readonly uFloor: N = uniform(new THREE.Color())
@@ -1758,7 +1757,6 @@ export class FarView {
     const beds = geologyStyle(world.look)
     this.uBeds.value.set(beds.bed, beds.tone, beds.parting, beds.cast)
     this.uSilt.value = beds.silt
-    this.uInlandLava.value = world.inlandLava ? 1 : 0
     this.uTile.value.z = 1 / world.size
     this.uEdge.value = (FAR_MESH_SIDE - 1) / 2 * world.cell
     // A sea hides the ground under it by a cut in the ground's own shader: an exact shoreline at any distance.
@@ -2243,10 +2241,10 @@ export class FarView {
       const bentX: N = dFdx(n).toVar(), bentY: N = dFdy(n).toVar(), bends: N = min(dot(bentX, bentX).add(dot(bentY, bentY)).mul(SPECULAR_AA_GAIN), SPECULAR_AA_CAP)
       lit.addAssign(this.polish(n, sight, sqrt(sqrt(pow(polished, 4).add(bends))).toVar(), open))
       lit.assign(this.dusk.ground(lit, albedo, n, sight, hill))
-      // A lake, river or pool: molten where the world's inland liquid is, else a mirror of its sky.
+      // A lake, river or pool: molten where the sampled body is lava, else a mirror of its sky.
       const mirror = this.skyAt(reflect(sight, vec3(0, 1, 0))).mul(0.55).add(albedo.mul(this.uFillSky).mul(0.25 / Math.PI).mul(this.waterShade(hill.x)))
       // Molten rock makes its own light, whatever the hour: bright enough to hold at a day exposure.
-      lit.assign(mix(mix(mirror, albedo.mul(14), this.uInlandLava), lit, tint.a))
+      lit.assign(mix(mix(mirror, albedo.mul(14), rocks.a), lit, tint.a))
       // The far ground ends two tiles out: it melts into the horizon before its edge.
       const edge = smoothstep(this.uEdge.mul(0.7), this.uEdge.mul(0.97), length(world.xz))
       return this.stored(this.aired(lit, world, edge, n))

@@ -473,7 +473,7 @@ function findSingleVolcanoChamber(
                 if (!at) continue
                 const mpWorld = { x: 0, z: 0 }
                 toWorld(copy, at.s, at.t, mpWorld)
-                copy.magmaPool = { x: mpWorld.x, z: mpWorld.z, radius: mpRadius, surface: floorAt(copy, at.s) - 0.16 }
+                copy.magmaPool = { liquid: 'lava', x: mpWorld.x, z: mpWorld.z, radius: mpRadius, surface: floorAt(copy, at.s) - 0.16 }
                 break
               }
             }

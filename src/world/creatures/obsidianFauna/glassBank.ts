@@ -46,7 +46,7 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
   yield* chimeSearchSteps(words)
   const singer = singerPlace(words)
   yield
-  const {liquid} = fireBaseGround(sampler)
+  const {liquid, molten} = fireBaseGround(sampler)
   yield
   const keep = [...plateClearings(words), ...singerClearings(words)]
   if (herd) {
@@ -100,7 +100,7 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
     for (let d=5; d<=limit; d+=.5) {
       if (d%4===1) yield
       const {x,z} = onBank(bank,d,0)
-      if (sampler.heightAt(x,z)<=liquid(x,z)) {
+      if (sampler.heightAt(x,z)<=molten(x,z)) {
         bank.shore = d
         bank.warmth = Math.min(1,14/d)
         return bank
@@ -134,7 +134,7 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
           for (let d=8; d<Math.min(nearest,116); d+=4) {
             if (d%32===8) yield
             const px=x+hx*d, pz=z+hz*d
-            if (sampler.heightAt(px,pz)>liquid(px,pz)) continue
+            if (sampler.heightAt(px,pz)>molten(px,pz)) continue
             const facing = {...bank,hx,hz,warmth:Math.min(1,14/d)}
             if (yield* acceptable(facing)) {
               best = facing
@@ -156,9 +156,10 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
   function add(p: Point,r:number) {
     sources.push({x:p.x,z:p.z,r,distance:near ? distance(p,near) : 0})
   }
-  for (const p of lava.pools) add(p,p.radius)
-  if (lava.lake) add(lava.lake,lava.lake.radius)
+  for (const p of lava.pools) if (p.liquid !== 'water') add(p,p.radius)
+  if (lava.lake && lava.lake.liquid !== 'water') add(lava.lake,lava.lake.radius)
   for (const river of lava.rivers) {
+    if (river.liquid === 'water') continue
     for (let n=1;n<river.points.length;n+=3) {
       add(river.points[n],river.width/2)
       if (sources.length%64===0) yield

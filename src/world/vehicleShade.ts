@@ -134,8 +134,10 @@ class Receiver {
       }
     }
     for (const c of data.caverns ?? []) {
-      const p = c.magmaPool ?? c.mineralPool
-      if (p && (x - p.x) ** 2 + (z - p.z) ** 2 <= (radius + 2 * p.radius) ** 2) return false
+      for (let i = -2; i < (c.pools?.length ?? 0); i++) {
+        const p = i === -2 ? c.magmaPool : i === -1 ? c.mineralPool : c.pools![i]
+        if (p && (x - p.x) ** 2 + (z - p.z) ** 2 <= (radius + 2 * p.radius) ** 2) return false
+      }
     }
     this.clear = true
     return true

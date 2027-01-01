@@ -12,6 +12,7 @@
  * chunks make, so the sea never ends. Vents are re-placed at their nearest images whenever
  * the camera has moved an eighth of a tile.
  */
+import { defaultLiquid, hasInland } from './inlandLiquid'
 import * as THREE from 'three/webgpu'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { Fn, If, attribute, dot, float, fract, inverseSqrt, mix, positionGeometry, positionWorld, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
@@ -44,7 +45,7 @@ import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtI
 import { alpineAscentActive } from './alpineValley'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, markTerrainFloor } from '../../core/physics'
 import type { HeightSampler } from './sampler'
-import { KIND_VOLCANIC, hasMarsOceans, isLandlocked, worldSeaKind } from './settings'
+import { hasMarsOceans, isLandlocked, worldSeaKind } from './settings'
 import { seabedDome } from '../water/dryPocket'
 import { type RiverDrop, lavaFeeders, lavaSurfaceAt, riverSpeed } from './lava'
 import { nearCavern } from './caves/cavernLayout'
@@ -213,7 +214,7 @@ function waterOn(changed: GroundTiles, data: TerrainData): boolean {
   const disc = (d: Parameters<typeof poolOn>[1]) => poolOn(changed, d)
   return disc(lake) || pools.some(disc) || rivers.some(r => streamOn(changed, r))
     || (data.caves ?? []).some(c => c.poolRadius > 0 && changed.touches(c.poolX, c.poolZ, c.poolRadius + BANK_REACH))
-    || (data.caverns ?? []).some(c => disc(c.magmaPool))
+    || (data.caverns ?? []).some(c => disc(c.magmaPool) || c.pools?.some(disc))
 }
 
 /** Shift a mesh by whole tiles in x and z, keeping its world-metre uvs continuous. */
@@ -714,6 +715,8 @@ export class Volcanics implements System {
     const size = this.sampler.data.size
     return this.alpineIceGround.heightAt(wrapCoord(x, size), wrapCoord(z, size), normal)
   }
+  private inlandWater = false
+  private inlandLava = false
   private hasStillMesh = false
   /** The water in each seabed dome's moonpool (#542), apart from the world's own bodies. */
   private readonly moonpools: THREE.Mesh[] = []
@@ -868,7 +871,7 @@ export class Volcanics implements System {
 
   private *geyserMeshes(): Iterable<THREE.Mesh> {
     const { settings, lava } = this.sampler.data
-    if (this.flowsAreLava && !settings.dry && lava.lake) yield* this.geyser.precompileMeshes()
+    if (this.flowsAreLava && !settings.dry && lava.lake && lava.lake.liquid !== 'water') yield* this.geyser.precompileMeshes()
   }
 
   private *bankMeshes(): Iterable<THREE.Mesh> {
@@ -935,7 +938,7 @@ export class Volcanics implements System {
 
   /** True when the lake, rivers and pools are lava: only on volcanic worlds. */
   get flowsAreLava(): boolean {
-    return this.sampler.data.settings.kind === KIND_VOLCANIC
+    return this.inlandLava
   }
 
   private groundFor(data: TerrainData, qualityOnly: boolean): WaterBed {
@@ -989,7 +992,7 @@ export class Volcanics implements System {
   setMoonpools(pools: readonly { x: number; y: number; z: number; radius: number }[]): void {
     for (const mesh of this.moonpools) { this.group.remove(mesh); mesh.geometry.dispose(); retire(mesh) }
     this.moonpools.length = 0
-    if (this.flowsAreLava) return
+    if (this.flowsAreLava && !this.inlandWater) return
     const ground = { heightAt: (x: number, z: number) => this.sampler.heightAt(x, z) }
     for (const p of pools) {
       const mesh = new THREE.Mesh(buildStillSurface(ground, p.x, p.y, p.z, p.radius, 2, undefined, true), this.newStill.material)
@@ -1480,8 +1483,18 @@ export class Volcanics implements System {
   }
 
   private *inlandSteps(data: TerrainData, ground: Ground, level: number, qualityOnly: boolean, moved: GroundTiles | null): Generator<SliceStep, void> {
+    this.inlandLava = hasInland(data, 'lava')
+    this.inlandWater = hasInland(data, 'water')
+    // Keep the original river indices for the draped lines and their seat profiles.
+    if (this.inlandWater || !this.inlandLava) yield* this.liquidSteps(data, ground, level, qualityOnly, moved, false)
+    if (this.inlandLava) yield* this.liquidSteps(data, ground, level, qualityOnly, moved, true)
+  }
+
+  private *liquidSteps(data: TerrainData, ground: Ground, level: number, qualityOnly: boolean, moved: GroundTiles | null, hot: boolean): Generator<SliceStep, void> {
     const lava = data.lava
-    const hot = this.flowsAreLava
+    const fallback = defaultLiquid(data.settings)
+    const matches = (p: { liquid?: 'lava' | 'water' }) => ((p.liquid ?? fallback) === 'lava') === hot
+    const mixed = this.inlandLava && this.inlandWater
     // Another tessellation of the same water: its banks, its bed and its mist stay as they are.
     const finer = !!this.replacement && !moved
     // Issue 289 (previewParams.ts riverSeating): rivers lie in the ground under them across
@@ -1499,7 +1512,7 @@ export class Volcanics implements System {
     const iceLine = Math.fround(alpineIceLine(data, this.builtFrozen))
     // Frozen Alpine / ice worlds build alpineIceGround + Rapier trimesh colliders synchronously so
     // inlandIceHeightAt() is populated before the first physics step (#572).
-    const defer = this.deferInland && (!qualityOnly || finer) && !moved && (iceLine === Infinity || hot)
+    const defer = !mixed && this.deferInland && (!qualityOnly || finer) && !moved && (iceLine === Infinity || hot)
     // The frozen lakes and pools alone. They are all laid before the first stream.
     const bodies = this
     let lakes: AlpineIceGround | undefined
@@ -1571,14 +1584,14 @@ export class Volcanics implements System {
       if (geometry !== ice && geometry !== water) geometry.dispose()
     }
     if (!hot) {
-      if (!finer) {
+      if (!finer && !mixed) {
         this.banks.setSources({ strips: [], discs: [], worldSize: data.size })
         this.stonesFor = null
         this.stonesJob?.drop()
         this.bankRocks?.rebuild(this.banks.current, { size: data.size, heightAt: () => 0, roadDistanceAt: () => 1e6 }, data.seed)
       }
       // Receiving water for a river's mouth: the lake, a pool or the sea, never a river.
-      const seaLevel = data.settings.dry ? -Infinity : this.builtSea
+      const seaLevel = data.settings.dry || isLandlocked(data.settings) ? -Infinity : this.builtSea
       const aboveSea = (surface: number) => data.settings.dry > 0 || surface > seaLevel + 0.02
       const pendingStills: PendingStillBody[] = []
       // Water: still surfaces with the bed under them, rivers at their true surface.
@@ -1615,13 +1628,13 @@ export class Volcanics implements System {
         }
         return lake.material
       }
-      if (lava.lake && aboveSea(lava.lake.surface)) {
+      if (lava.lake && matches(lava.lake) && aboveSea(lava.lake.surface)) {
         yield* queueStill(lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, true, false, calmLakes ? calmLake() : still)
       }
       yield
       const routeLake = alpineAscentActive(data) ? data.alpineAscent?.lake : null
       for (const p of lava.pools) {
-        if (!aboveSea(p.surface)) continue
+        if (!matches(p) || !aboveSea(p.surface)) continue
         if (calmLakes && !p.hotSpring) {
           yield* queueStill(p.x, p.surface, p.z, p.radius, true, false, calmLake())
           yield
@@ -1654,9 +1667,12 @@ export class Volcanics implements System {
         const p = c.mineralPool
         if (p && aboveSea(p.surface)) yield* queueStill(p.x, p.surface, p.z, p.radius, false, false, still, 'hall')
       }
+      for (const c of data.caverns ?? []) if (c.pools) for (const p of c.pools) {
+        if (matches(p) && aboveSea(p.surface)) yield* queueStill(p.x, p.surface, p.z, p.radius, false, true, still, 'hall')
+      }
       const caves = data.caves ?? []
       for (const c of caves) {
-        if (c.poolRadius > 0 && aboveSea(c.surfaceY)) {
+        if (matches(c) && c.poolRadius > 0 && aboveSea(c.surfaceY)) {
           // Tuck the flat disc into the bank. Alpine springs reflect the cliff with the
           // same still-water material as the tarns they feed.
           const discR = v2 ? c.poolRadius + 0.85 : c.poolRadius
@@ -1665,7 +1681,7 @@ export class Volcanics implements System {
         }
       }
       for (const { source: p } of lava.rivers) {
-        if (!p || !aboveSea(p.surface)) continue
+        if (!p || !matches(p) || !aboveSea(p.surface)) continue
         if (caves.some(c => c.poolRadius > 0 && c.poolX === p.x && c.poolZ === p.z)) continue
         yield* queueStill(p.x, p.surface, p.z, p.radius, true, false, calmLakes ? calmLake() : still, 'stream')
         yield
@@ -1683,7 +1699,7 @@ export class Volcanics implements System {
       const lines = waterRiverLines(data, this.sampler, seaLevel)!
       yield
       for (const [ri, r] of lava.rivers.entries()) {
-        if (r.points.length < 2) continue
+        if (!matches(r) || r.points.length < 2) continue
         // Drawn where the water is held up; off a lip it falls (falls.ts drapeRiver).
         const pieces = riverPieces(ground, r.points, r.width, r.overflow ? poolAndSea : waterAt, worldGravity.value, waterRiverMaxSpeed.value, lines[ri], v2, !!r.cascade)
         if (pieces.points.length < 2) continue
@@ -1773,10 +1789,12 @@ export class Volcanics implements System {
       this.place()
       return
     }
-    this.hasFalls = false
-    this.mist.clear()
+    if (!mixed) {
+      this.hasFalls = false
+      this.mist.clear()
+    }
     const still = this.lavaStill.material
-    const hotSeaLevel = data.settings.dry ? -Infinity : this.builtSea
+    const hotSeaLevel = data.settings.dry || isLandlocked(data.settings) ? -Infinity : this.builtSea
     const aboveHotSea = (surface: number) => data.settings.dry > 0 || surface > hotSeaLevel + 0.02
     const pendingLavaStills: PendingStillBody[] = []
     const queueLavaStill = function* (x: number, y: number, z: number, radius: number, useLip: boolean, calm: boolean, minY: number): Generator<SliceStep, void> {
@@ -1790,19 +1808,22 @@ export class Volcanics implements System {
       }
     }
     // Lava lakes and pools use the same rings as water, so they can carry a slow swell too.
-    if (lava.lake && aboveHotSea(lava.lake.surface)) yield* queueLavaStill(lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, true, false, hotSeaLevel)
+    if (lava.lake && matches(lava.lake) && aboveHotSea(lava.lake.surface)) yield* queueLavaStill(lava.lake.x, lava.lake.surface, lava.lake.z, lava.lake.radius, true, false, hotSeaLevel)
     for (const p of lava.pools) {
-      if (!aboveHotSea(p.surface)) continue
+      if (!matches(p) || !aboveHotSea(p.surface)) continue
       yield* queueLavaStill(p.x, p.surface, p.z, p.radius, true, false, hotSeaLevel)
     }
     const hotCaves = data.caves ?? []
     for (const c of hotCaves) {
-      if (c.poolRadius > 0 && aboveHotSea(c.surfaceY)) {
+      if (matches(c) && c.poolRadius > 0 && aboveHotSea(c.surfaceY)) {
         const discR = v2 ? c.poolRadius + 0.85 : c.poolRadius
         yield* queueLavaStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2, -Infinity)
       }
     }
     for (const c of data.caverns ?? []) {
+      if (c.pools) for (const p of c.pools) {
+        if (matches(p) && aboveHotSea(p.surface)) yield* queueLavaStill(p.x, p.surface, p.z, p.radius, false, true, -Infinity)
+      }
       const mp = c.magmaPool
       if (mp && aboveHotSea(mp.surface)) {
         // Extend disc 1.6 m past nominal radius so molten edge tucks seamlessly under the rising basalt dish lip (#705 Phase 3).
@@ -1810,7 +1831,7 @@ export class Volcanics implements System {
       }
     }
     for (const { source: p } of lava.rivers) {
-      if (!p || !aboveHotSea(p.surface)) continue
+      if (!p || !matches(p) || !aboveHotSea(p.surface)) continue
       if (hotCaves.some(c => c.poolRadius > 0 && c.poolX === p.x && c.poolZ === p.z)) continue
       yield* queueLavaStill(p.x, p.surface, p.z, p.radius, true, false, -Infinity)
     }
@@ -1820,20 +1841,20 @@ export class Volcanics implements System {
     // cells are carved down to the lowest point of the channel crossing them, and tens of
     // metres above the bowl of the pool it ends in.
     const lines = seated ? waterRiverLines(data, this.sampler, this.builtSea) : undefined
-    const stillAt = receivingWater(lava, data.settings.dry ? -Infinity : this.builtSea, true)
+    const stillAt = receivingWater(lava, data.settings.dry || isLandlocked(data.settings) ? -Infinity : this.builtSea, true)
     yield
     // The banks' field: every river as it is drawn, and the lake and pools.
     const strips: BankStrip[] = []
-    const discs: BankDisc[] = lava.pools.map(p => ({ x: p.x, z: p.z, radius: p.radius, surface: p.surface }))
-    if (lava.lake) discs.push({ x: lava.lake.x, z: lava.lake.z, radius: lava.lake.radius, surface: lava.lake.surface })
+    const discs: BankDisc[] = lava.pools.filter(matches).map(p => ({ x: p.x, z: p.z, radius: p.radius, surface: p.surface }))
+    if (lava.lake && matches(lava.lake)) discs.push({ x: lava.lake.x, z: lava.lake.z, radius: lava.lake.radius, surface: lava.lake.surface })
     for (const { source: p } of lava.rivers) {
-      if (!p || !aboveHotSea(p.surface)) continue
+      if (!p || !matches(p) || !aboveHotSea(p.surface)) continue
       if (hotCaves.some(c => c.poolRadius > 0 && c.poolX === p.x && c.poolZ === p.z)) continue
       discs.push({ x: p.x, z: p.z, radius: p.radius, surface: p.surface })
     }
     const pendingLavaRivers: PendingLavaRiver[] = []
     for (const [ri, r] of lava.rivers.entries()) {
-      if (r.points.length < 2) continue
+      if (!matches(r) || r.points.length < 2) continue
       if (lines) {
         if (lines[ri].length < 2) continue
         const riverLine = lavaFeeders.get(lines[ri])?.ribbon
@@ -2353,8 +2374,8 @@ export class Volcanics implements System {
     const seaWaterActive = !seaIsLava && !seaFrozen() && this.clip !== null
     this.syncLeadWater()
     const leadWaterActive = this.leadClip !== null
-    const stillWaterActive = !flowsAreLava && (this.hasStillMesh || this.moonpools.length > 0)
-    const riverWaterActive = !flowsAreLava && this.hasRiverMesh
+    const stillWaterActive = (this.inlandWater || !flowsAreLava) && (this.hasStillMesh || this.moonpools.length > 0)
+    const riverWaterActive = (this.inlandWater || !flowsAreLava) && this.hasRiverMesh
     const fire = !!this.sampler.data.fireRegions && this.sampler.data.settings.look === 0
     if (seaIsLava) this.lavaSea.update(dt, level, dim, crustDim, fire)
     if (this.hasFalls) {
