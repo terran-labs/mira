@@ -258,6 +258,8 @@ export interface Terrain {
   materializationPoint?(): SpawnPoint
   /** First arrivals share the same centre and nearby places, even before other cars report positions. */
   canyonStart?(): (SpawnPoint & { beside: readonly { x: number; z: number }[] }) | undefined
+  /** Optional first camera bearing from this driver's seat on Rift. */
+  canyonPortraitYaw?(x: number, z: number): number | undefined
   /** The clear places round that point, nearest first, where a base stands beside it. */
   arrivalPlaces?(): readonly { readonly x: number; readonly z: number }[] | undefined
   /** Brightest active arrival on the deck, zero when the deck is idle. */
