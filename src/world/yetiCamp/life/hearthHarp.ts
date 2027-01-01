@@ -3,6 +3,9 @@ import { misses, track } from '../../creatures/glacialFauna/yetiForage'
 import type { HarpWork } from '../../creatures/glacialFauna/yetiHarpWalk'
 import type { CreaturePath } from '../../creatures/plan'
 
+/** The hall visitors choose their route before the harp is installed. */
+export const HEARTH_HARP = { u: -6.76, v: -.46, clearance: 1.45 }
+
 /** The harp shares the left arc with the drummer. Fan the blades towards
  * the fire and try alternate angles on uneven snow before leaving the camp. */
 export function hearthHarp(work: HarpWork, across: number, behind: number,
@@ -13,7 +16,7 @@ export function hearthHarp(work: HarpWork, across: number, behind: number,
   const baseYaw = Math.atan2(a.x, a.z)
 
   const candidates: readonly { side: -1 | 1; u: number; v: number; angle: number; rimProfiles: readonly [number, number][] }[] = [
-    { side: -1, u: -6.76, v: -.46, angle: baseYaw + Math.PI / 2 + .22, rimProfiles: [[9.56, 8.80], [9.56, 9.56]] },
+    { side: -1, ...HEARTH_HARP, angle: baseYaw + Math.PI / 2 + .22, rimProfiles: [[9.56, 8.80], [9.56, 9.56]] },
     { side: -1, u: -6.89, v: -.6, angle: baseYaw + Math.PI / 2 + .42, rimProfiles: [[9.56, 8.80], [9.56, 9.56]] },
     { side: -1, u: -6.97, v: -.26, angle: baseYaw + Math.PI / 2, rimProfiles: [[9.56, 9.56]] },
   ]
@@ -26,8 +29,8 @@ export function hearthHarp(work: HarpWork, across: number, behind: number,
     const way = local(across, behind + 1.07)
     const y = ground(c.x, c.z)
     if (!(Math.abs(ground(mark.x, mark.z) - y) < .14) || !work.free(c.x, c.z, 1.55) ||
-        paths.some(({ i, path }) => !misses(path, c, coatRadius(i) + 1.45)) ||
-        seats.some((s, i) => Math.hypot(s.x - c.x, s.z - c.z) < coatRadius(i) + 1.45)) continue
+        paths.some(({ i, path }) => !misses(path, c, coatRadius(i) + HEARTH_HARP.clearance)) ||
+        seats.some((s, i) => Math.hypot(s.x - c.x, s.z - c.z) < coatRadius(i) + HEARTH_HARP.clearance)) continue
     // The middle fixes hand height. The feet can sink into uneven powder,
     // but never bridge a drop or bury the resonator.
     let level = true

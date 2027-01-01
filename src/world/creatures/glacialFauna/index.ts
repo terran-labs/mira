@@ -424,7 +424,10 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     if (disposed) return
     yield* batch.warmMeshes(camera)
     yield greetings.sparks
-    if (delivery) yield delivery.mesh
+    if (delivery) {
+      yield delivery.mesh
+      yield delivery.gift
+    }
     const festiveWarm = celebrationWardrobe.warmMesh()
     if (festiveWarm) yield festiveWarm
     // The middle pack shares the near cloth. The far pack uses plain wool.

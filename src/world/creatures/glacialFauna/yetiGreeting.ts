@@ -87,9 +87,10 @@ export class Greeting {
     this.guest.x = x
     this.guest.z = z
     const { approach: a, hearth: h } = this.site
-    // Keep the present outside the guest's route and the cushion's lowering arc.
+    // Leave room for the full swing of the cushion as its carrier turns
+    // toward the seat. The parcel projects another arm's length inward.
     this.mark = presenting
-      ? { x: h.x + a.x * 3.55 + side * a.z * 3.04, z: h.z + a.z * 3.55 - side * a.x * 3.04 }
+      ? { x: h.x + a.x * 3.75 + side * a.z * 3.76, z: h.z + a.z * 3.75 - side * a.x * 3.76 }
       : { x: x + a.x * .99 + side * a.z * .48, z: z + a.z * .99 - side * a.x * .48 }
     this.gate = true
     if (this.stage === 'welcome') this.change('approach', t)

@@ -11,6 +11,7 @@ import { CushionWalk } from '../../src/world/creatures/glacialFauna/cushionWalk'
 import { Residents } from '../../src/world/creatures/glacialFauna/residents'
 import { solsticeCushion } from '../../src/world/creatures/glacialFauna/solsticeCushion'
 import { coatRadius } from '../../src/world/creatures/glacialFauna/yetiCrowd'
+import { misses } from '../../src/world/creatures/glacialFauna/yetiForage'
 import { harpStayAt } from '../../src/world/creatures/glacialFauna/yetiHarpWalk'
 import { yetiLookAtRest } from '../../src/world/creatures/glacialFauna/yeti'
 import { yetiMotion } from '../../src/world/creatures/glacialFauna/yetiPose'
@@ -174,6 +175,9 @@ for (const seed of [2026, 526290, 1, 2, 5, 13, 17, 22, 28, 58, 91, 373048]) {
       const drummer = site.seats[DRUM.player]
       expect(Math.hypot(x - drum.x, z - drum.z)).toBeGreaterThanOrEqual(1.8)
       expect(Math.hypot(x - drum.x, z - drum.z)).toBeLessThanOrEqual(2.4)
+      for (const { i, path } of plans.hall!.trip.lanes) {
+        expect(misses(path, plans.harp, coatRadius(i) + 1.4), 'hall visitor ' + i).toBe(true)
+      }
       expect(Math.hypot(player.x - drummer.x, player.z - drummer.z)).toBeGreaterThan(coatRadius(DRUM.player) + coatRadius(player.index))
       const dusk = start
       while (start < dusk + group.cycle && !harpStayAt(group, plans.harp, start)) start++
@@ -191,6 +195,7 @@ for (const seed of [2026, 526290, 1, 2, 5, 13, 17, 22, 28, 58, 91, 373048]) {
       const people = [{ id: 17, vehicle: 'rey' as const, x, y: ground(x, z) + .92, z, long: .36, beam: .36, radius: 1.25 }]
       const stages = new Set<string>()
       let travelled = 0
+      let closest = Infinity
       try {
         for (let i = -18; i < wait + 24 / dt; i++) {
           const t = start + 4 + (i + 18) * dt, guests = i < 0 ? [] : people
@@ -205,6 +210,11 @@ for (const seed of [2026, 526290, 1, 2, 5, 13, 17, 22, 28, 58, 91, 373048]) {
           if (friend && walk.gift.visible) {
             const home = site.seats[friend.index]
             travelled = Math.max(travelled, Math.hypot(friend.pose.x - home.x, friend.pose.z - home.z))
+            if (request.stage === 'carry' && walk.mesh.visible) {
+              const box = walk.gift.position, wool = walk.mesh.position
+              // Subtract the half diagonal of the wrapped parcel at this scale.
+              closest = Math.min(closest, Math.hypot(box.x - wool.x, box.z - wool.z) - Math.hypot(.39, .29) * walk.gift.scale.x)
+            }
           }
           stages.add(request.stage)
           if (request.stage === 'clear' || request.stage === 'unavailable') break
@@ -215,6 +225,7 @@ for (const seed of [2026, 526290, 1, 2, 5, 13, 17, 22, 28, 58, 91, 373048]) {
         expect(walk.gift.visible).toBe(true)
         expect(walk.gift.material.map).toBeNull()
         expect(travelled).toBeGreaterThan(.6)
+        expect(closest, 'clearance for the cushion rim').toBeGreaterThan(.71)
         expect(walk.gift.position.distanceTo(walk.mesh.position)).toBeGreaterThan(1.1)
       } finally {
         off()
