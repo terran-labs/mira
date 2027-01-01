@@ -174,15 +174,16 @@ export function* surveyRift(data: TerrainData, sea: number) {
   const cuts: { start: Point; town: Point; port: Point }[] = []
   const nearby = (a: Point, b: Point) =>
     length2D(wrapDelta(a.x,b.x,size),wrapDelta(a.z,b.z,size)) < 64
-  for (const [step,retry] of [[24,false],[48,false],[16,false],[4,false],[24,true]] as const) {
-    // The fine survey favours a different town on the same shelf.
-    // If none connects, revisit the original shelf from more angles.
+  for (const step of [24,48,16,36,4]) {
+    // Shift the town survey by half a coarse grid step and try the
+    // remaining approaches at wheel resolution before the fine search.
+    const retry = step === 36
     const thorough = retry || step === 4
     let attempts = 0
     for (const {town,ports,surveyed} of destinations(data,ground,reserved,step)) {
       const choices: (View & {port:Point})[] = []
       const base=h(town.x,town.z)
-      const reach=step===24 && !retry ? 336 : 376
+      const reach=step===24 ? 336 : 376
       const stride=retry ? 4 : 8
       for (let i = -reach; i <= reach; i += stride) for (let j = -reach; j <= reach; j += stride) {
         const d = length2D(i,j)
