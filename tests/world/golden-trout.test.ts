@@ -86,6 +86,23 @@ it('opens on a dry shore in fresh Sierra and leaves legacy Alpine alone', () => 
   expect(falls).toBeDefined()
 })
 
+it('turns through both views of a visitor directly astern without snapping across the pool (#1148)', () => {
+  const fps = 60
+  for (const second of [94.294, 99.811]) {
+    let previous: number | undefined
+    for (let k = -6; k <= 6; k++) {
+      const t = second + k / fps
+      const distance = 3 + 40 * (1 - THREE.MathUtils.smoothstep(t, 90, 96))
+      const car = { id: 1, x: lake.x + distance, y: lake.y + 1, z: lake.z, radius: 2 }
+      const p = troutAt(lake, 10, 1_800_000_000 + t, 0, [car], size, water)!
+      // The chord at the nose ignores whole revolutions in the yaw representation.
+      // Even the fast run below allows only seven metres per second.
+      if (previous !== undefined) expect(p.length * Math.abs(Math.sin((p.yaw - previous) / 2))).toBeLessThan(7 / fps)
+      previous = p.yaw
+    }
+  }
+})
+
 it('the first rings precede rolls and leaps, and the old trout never leaves the water', () => {
   const light = lastLight(17.5, 18)
   let ring = Infinity, roll = Infinity, leap = Infinity, oldRoll = false, oldLeap = false
