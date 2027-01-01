@@ -951,6 +951,16 @@ export type { FootGround } from './footColour'
 let footGround: FootGround | null = null
 const footColours = new Map<string, FootColour>()
 
+/** Trees and grass read one field, including the photographed soil and its cover shade. */
+export const TREE_GROUND: FootLayers = { alpine: true, badlands: true, shore: true }
+
+export function plantFootColour(ground: FootGround, layers: FootLayers): FootColour {
+  const key = Object.keys(layers).sort().join('+')
+  const colour = footColours.get(key) ?? new FootColour(ground, layers)
+  footColours.set(key, colour)
+  return colour
+}
+
 /** The terrain whose ground plants take from here on. Set before its plants are made; labs and tests have none. */
 export function setFootGround(ground: FootGround | null): void {
   for (const field of footColours.values()) field.dispose()
@@ -1069,8 +1079,7 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
   // An own property, so two materials that differ only here never share a compiled shader.
   const key = Object.keys(layers).sort().join('+')
   m.rootedIn = `${key}:${reach}:${trunk ? 'trunk' : ''}:${takes ? 'some' : ''}:${skirt ? 'skirt' : ''}:${climbs ? 'tall' : ''}`
-  const colour = footColours.get(key) ?? new FootColour(from, layers)
-  footColours.set(key, colour)
+  const colour = plantFootColour(from, layers)
   /** The ground's colour, and its weight: 1 where a vertex found it and 0 elsewhere. */
   const seen: N = varyingProperty('vec4', 'vFootGround')
   /** How far up the climb a point is: 0 on the ground, 1 where the bark is whole. A `BarkMaterial` has room for it. */
