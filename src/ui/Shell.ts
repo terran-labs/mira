@@ -1655,7 +1655,7 @@ export class Shell implements System {
         match: matchesPortalSearch, activate: () => this.openPortalFromSearch() },
       command('settings', 'Settings', query => this.playing ? this.showCard('performance', query) : this.lobbySettings.open(query)),
       command('help', 'Help & Controls', showGuide),
-      command('scope', 'Quick Ride Scope', showGuide, 'Hold T and scroll to zoom'),
+      command('scope', 'Quick Ride Scope', showGuide, 'Hold O and scroll to zoom'),
       command('about', 'Welcome / About', () => this.playing ? this.openAbout() : this.showLobbyAbout()),
       command('updates', 'Updates', () => this.showUpdates()),
       command('invite', 'Invite players', () => this.openJoin()),
@@ -4176,7 +4176,7 @@ export class Shell implements System {
       this.inspector.element.querySelector<HTMLInputElement>('.wi-search')!.focus()
       return
     }
-    if (!editing && plainKey && this.started && !this.menuVisible && !event.repeat && event.key === '?') { event.preventDefault(); this.toggleHelp(); return }
+    if (!editing && plainKey && this.started && !this.menuVisible && !event.repeat && !event.altKey && (event.key === '?' || event.code === 'KeyH')) { event.preventDefault(); this.toggleHelp(); return }
     if (!editing && plainKey && this.started && !this.menuVisible && !this.userPaused && !event.repeat && event.code === INTERFACE_KEY && this.capturesCursor) { event.preventDefault(); setInterfaceMode(nextInterfaceMode(interfaceMode.value)); return }
     // A drive key outside any field means the player wants to drive: resume if paused, and
     // capture the cursor (a key press is a gesture). This is also the keyboard-only way back.
@@ -6489,7 +6489,7 @@ export class Shell implements System {
   /**
    * The controls card, in the lower left so it never covers the vehicle. After Play it is the
    * short version: it leaves after five seconds or on the first key, click or touch, but stays
-   * at least a second and a half so an eager driver still gets to read it. ? opens the
+   * at least a second and a half so an eager driver still gets to read it. H or ? opens the
    * full list, which stays for its whole time because the player asked for it.
    */
   showHelp(full = true): void {
@@ -6504,7 +6504,7 @@ export class Shell implements System {
     renderHelp(hint.querySelector('div')!, this.activeVehicleKind, touch, !full, this.hasSeveralGear, Boolean(this.hoverSubModeParam?.value))
     hint.classList.remove('is-tips', 'is-fading'); this.tipsShown = ''
     hint.classList.toggle('is-full', full); this.touch.highlight(null)
-    fillHelpLine(hint.querySelector('small')!, touch ? '' : '?: hide')
+    fillHelpLine(hint.querySelector('small')!, touch ? '' : 'H or ?: hide')
     hint.hidden = false; clearTimeout(this.helpTimer); this.helpInput?.abort(); this.helpInput = undefined
     const hide = () => this.hideHelp()
     this.helpTimer = setTimeout(hide, full ? 8500 : 5000)

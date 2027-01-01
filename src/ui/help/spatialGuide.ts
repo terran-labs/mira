@@ -111,8 +111,8 @@ function desktopGuide(vehicle: GuideVehicle): string {
     ['Zoom', 'Scroll'],
   ]
   const tips: Row[] = [
-    rey ? ['Glide', `Hold ${keycapHtml(parkour ? 'Space' : 'Shift')} in the air`] : ['Sound the horn', keycapHtml(keyFor('horn'))],
-    parkour ? ['Slide', `Hold ${keycapHtml('C')} as you run`] : ['Quick Ride Scope', `Hold ${keycapHtml('T')}`],
+    rey ? ['Glide', `Hold ${keycapHtml(parkour ? 'Space' : 'Shift')} in the air`] : ['Horn or interact', keycapHtml(keyFor('horn'))],
+    parkour ? ['Slide', `Hold ${keycapHtml('C')} as you run`] : ['Quick Ride Scope', `Hold ${keycapHtml('O')}`],
     rey ? ['Wave or interact', keycapHtml(keyFor('horn'))] : ['Switch vehicles', keycapHtml('V')],
   ]
   return `<div class="guide-keyboard">

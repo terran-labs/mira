@@ -98,9 +98,9 @@ const controls = `<h3>Controls</h3>
       <li><span>${k(keyFor('horn'))}</span>interact nearby, wave as Rey or hold to sound a vehicle’s horn</li>
       <li><span>${k('click')}</span>capture the mouse to look round</li>
       <li><span>${k('C')}</span>camera views</li>
-      <li><span>${k('T')}</span>hold for Quick Ride Scope and scroll to zoom</li>
+      <li><span>${k('O')}</span>hold for Quick Ride Scope and scroll to zoom</li>
       <li><span>${k('/')}</span>search for settings, actions and help</li>
-      <li><span>${k('?')}</span>this vehicle’s controls</li>
+      <li><span>${k('H')}<i>or</i>${k('?')}</span>this vehicle’s controls</li>
       <li><span>${k('J')}</span>invite players</li>
       <li><span>${k('Y')}</span>chat</li>
       <li><span>${k('I')}</span>interface: full, driving, hidden</li>

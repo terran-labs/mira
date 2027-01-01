@@ -81,7 +81,7 @@ export function offeredGearHelp(lines: readonly string[]): string[] {
 const LAUNCH_KEYS = 'Launch: stopped, double tap and hold Shift · W spins the motor up · let go of Shift'
 const LAUNCH_TOUCH = ' LAUNCH: stopped, double tap and hold BRAKE, push the stick forward, then let go of BRAKE.'
 export const chatHelp = 'Y: Chat · Enter: send · Esc: close'
-export const cameraHelp = ['Click: capture the mouse, then move it to look round · Esc: release', 'C: orbit, ride, stationary, roam · Right click: ride', 'Wheel or + / −: distance · T: hold for Quick Ride Scope, scroll to zoom · X: pause unless using an attached Grapple', 'I: interface full, driving or hidden · Esc: back to full']
+export const cameraHelp = ['Click: capture the mouse, then move it to look round · Esc: release', 'C: orbit, ride, stationary, roam · Right click: ride', 'Wheel or + / −: distance · O: hold for Quick Ride Scope, scroll to zoom · X: pause unless using an attached Grapple', 'I: interface full, driving or hidden · Esc: back to full']
 export function touchHelp(kind: VehicleKind, hoverSub = false, config?: number): string {
   if (kind === 'hovercraft' && hoverSub) return 'Left thumb: thrust, reverse and turn. In hover mode, MODE switches to sub when available and HOP jumps. In sub mode, ↑ surfaces, ↓ dives and MODE switches to hover.'
   if (kind === 'cyber') {
@@ -95,7 +95,7 @@ export function touchHelp(kind: VehicleKind, hoverSub = false, config?: number):
 /**
  * The few controls worth showing over the game right after Play. The card sits in a corner
  * and must not compete with the first look at the vehicle, the road and the volcano, so
- * this is two lines; ? opens the full list from `vehicleHelp` and `cameraHelp`.
+ * this is two lines; H or ? opens the full list from `vehicleHelp` and `cameraHelp`.
  */
 /** On a desktop the first click captures the cursor; after that the mouse looks round. */
 const MOUSE_LOOK = 'Click, then move the mouse to look round · Esc: release'

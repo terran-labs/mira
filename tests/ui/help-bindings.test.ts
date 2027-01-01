@@ -17,8 +17,8 @@ describe('the help\'s key table', () => {
       for (const code of KEYS[action]) expect(input, `${action}: ${code}`).toContain(`'${code}'`)
   })
   it('shows the driving horn key in the HUD, Search and guide', () => {
-    expect(HORN.code).toBe('KeyH')
-    expect(HORN.cap).toBe('H')
+    expect(HORN.code).toBe('KeyT')
+    expect(HORN.cap).toBe('T')
     expect(keyFor('horn')).toBe(HORN.cap)
   })
   it('names the keys the jet reads for lift and thrust, the right way round', () => {

@@ -132,7 +132,7 @@ it('opens the shared guide below Quick settings without Frame rate cap and retur
     button.onclick!()
     expect(f.dialog.dataset.guide).toBe('search')
     const guide = f.dialog.querySelector('.spotlight-guide').innerHTML
-    expect(guide).toContain('>H</kbd>')
+    expect(guide).toContain('>O</kbd>')
     expect(guide).toContain('>T</kbd>')
     expect(guide).toContain('Quick Ride Scope')
     expect(guide).toContain('Drive and steer')

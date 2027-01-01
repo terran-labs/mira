@@ -488,7 +488,7 @@ describe('Rey wave pose, controls, and network bit (#889)', () => {
     expect(wave).toBeDefined()
     let asked = 0
     wave.toggle({ greet: () => { asked++ } } as unknown as Input)
-    expect(wave.code).toBe('KeyH')
+    expect(wave.code).toBe('KeyT')
     expect(accessoriesOf('rey').some(a => a.id === 'horn')).toBe(false)
     expect(asked).toBe(1)
     const out = newAccessoryState()

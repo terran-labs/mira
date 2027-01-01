@@ -139,7 +139,7 @@ export const FLIP: Accessory = {
 
 /** Vehicles use the horn when there is nothing nearby to interact with. */
 export const HORN: Accessory = {
-  id: 'horn', name: 'Horn', cap: 'H', code: 'KeyH', quiet: true, title: 'H or touch your vehicle to interact nearby. Hold to sound the horn in open space.',
+  id: 'horn', name: 'Horn', cap: 'T', code: 'KeyT', quiet: true, title: 'T or touch your vehicle to interact nearby. Hold to sound the horn in open space.',
   read(_vehicle, _input, out) {
     out.on = false; out.value = 'Ready'; out.moving = -1; out.unavailable = ''
     return out
@@ -247,7 +247,7 @@ const REY_BOARD: Accessory = {
 /** One greeting control in place of the vehicle horn. */
 const REY_WAVE: Accessory = {
   id: 'wave', name: 'Wave', cap: HORN.cap, code: HORN.code, quiet: true,
-  title: 'H or tap Rey to interact nearby. In open space he waves and chirps.',
+  title: 'T or tap Rey to interact nearby. In open space he waves and chirps.',
   reasons: { 'In Zorb': 'There is no room to wave inside the Zorb.' },
   read(vehicle, input, out) {
     out.on = Boolean(vehicle.waving)

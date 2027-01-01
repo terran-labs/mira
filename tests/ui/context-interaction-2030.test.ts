@@ -28,10 +28,10 @@ it('only teaches the current movement or tether', () => {
   expect(ids({ movement: 'falling' })).toEqual(['rey.glide', 'unlock'])
   expect(ids({ movement: 'gliding' })).toEqual(['rey.wing', 'unlock'])
   expect(ids({ grappleAttached: true })).toEqual(['rey.reel', 'rey.release', 'unlock'])
-  expect(helpEntries({ ...ground, interaction: 'High-five Yeti' }).find(r => r.id === 'interact')?.caps).toEqual(['H'])
+  expect(helpEntries({ ...ground, interaction: 'High-five Yeti' }).find(r => r.id === 'interact')?.caps).toEqual(['T'])
 })
 
-it.each(fleet)('dispatches H and touch to a live target first and restores the %s default', kind => {
+it.each(fleet)('dispatches T and touch to a live target first and restores the %s default', kind => {
   const scene = new Group(), object = new Group(), root = new Group()
   scene.add(object, root)
   const driver = { kind, object } as Vehicle
@@ -42,7 +42,7 @@ it.each(fleet)('dispatches H and touch to a live target first and restores the %
   input.jumpOnSpace = kind === 'rey'
   input.onInteract = () => interact(driver, interactionAt(scene, driver), () => input.requestWave())
   input.onHorn = horn
-  const press = (code = 'KeyH') => {
+  const press = (code = 'KeyT') => {
     for (const event of ['keydown', 'keyup']) keys.dispatchEvent(Object.assign(new Event(event), { code }))
   }
   try {
