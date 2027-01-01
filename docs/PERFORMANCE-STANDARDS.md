@@ -596,6 +596,10 @@ distance: plants, vehicles, creatures, structures, terrain and effects.
   components of the root and tint rows. Grass blades open across a third of their reach,
   staggered by tuft. Alpine meadow and sward retire their detail blades before changing
   meshes, so the blades common to both are drawn once.
+  On Alpine's photographed meadow, grass reads the same ground colour field as tree
+  roots at each blade's foot. This includes the ground's cover shade. Count it once.
+  Only the upper half takes the tuft's tint, clump shade and transmitted light. Low
+  cover takes hill shade from the existing land map without sampling sun cascades.
 - **Render scale never changes a level.** The governor lowering the resolution must not move a
   switch.
 - **The graphics level moves the distances, never the mechanism.** Reaches scale with its detail

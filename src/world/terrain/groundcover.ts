@@ -102,8 +102,9 @@ import { deviceClassSync } from '../../core/device'
 import { terrainCavityAO, fireflyGlades, hoverJumpGrassRadius, vegBlend, vegContactShade, wildflowers } from '../../../shared/previewParams'
 import {
   CLUMP_SHADE, CLUMP_SHADE_AT, CLUMP_SHADE_TOP, PUDDLE_DEPTH, PUDDLE_REACH, ROOT_SHARPNESS, type PuddleField, blendU, clumpShadeNode, puddleShadeNode,
-  puddles, rootMixNode, seatDropNode, syncVegBlend, useMattePlantLighting, useRoughPlantLighting,
+  TREE_GROUND, currentFootGround, plantFootColour, puddles, rootMixNode, seatDropNode, syncVegBlend, useMattePlantLighting, useRoughPlantLighting,
 } from './vegBlend'
+import { setSunWall } from '../sky/terminatorNodes'
 import { MIRE_LOOK } from '../weather/mireSporeVeil'
 import { aboveLiquid, flyReeds, mireFlyMaterial } from './mireFireflies'
 import { FireflyScare, applyFireflyParams, fireflies, fireflyMaterial } from './fireflies'
@@ -2943,6 +2944,12 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
     })
     return out
   })().toVar()
+  // The wind moves a blade's tip. Its colour and its wheel track both come from its fixed foot.
+  const bladeOffset = (sz: GroundNode) => {
+    const foot = trackFootNode(trackFoot).toVar()
+    const c = cos(param.x).toVar(), s = sin(param.x).toVar()
+    return vec2(foot.x.mul(c).add(foot.y.mul(s)), foot.y.mul(c).sub(foot.x.mul(s))).mul(sz)
+  }
   // Culled grass tufts (behind camera, outside horizontal cone, or past drawn reach — >60%
   // of the 360-degree treadmill) collapse to origin with zero scale. Guarding yaw trig, wind,
   // vehicle benders, swish track texture fetch, and vertex soil noise skips all of that ALU per vertex.
@@ -2996,9 +3003,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
               })
               // Read at this blade's own place, turned and scaled with its plant: an Alpine clump is over a
               // metre across, so blades under a tyre can belong to plants centred outside its track (#822).
-              const own = trackFootNode(trackFoot).toVar()
-              const cY = cos(param.x).toVar(), sY = sin(param.x).toVar()
-              const stand = foot.add(vec2(own.x.mul(cY).add(own.y.mul(sY)), own.y.mul(cY).sub(own.x.mul(sY))).mul(sz)).toVar()
+              const stand = foot.add(bladeOffset(sz)).toVar()
               const track = texture(swish.texture, stand.mul(1 / (SWISH_N * SWISH_CELL)).add(swishShift)).level(float(0)).toVar()
               If(track.z.greaterThan(0.001), () => {
                 const raw = track.z.mul(swishTop).min(1).toVar()
@@ -3073,6 +3078,10 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
   const applyCoverGraph = () => {
     const blendOn = Boolean(vegBlend.value)
     const biomeOpts = look?.activeGroundBiomes ?? { alpine: true, snow: true, lava: true }
+    const ground = currentFootGround()
+    const field = blendOn && inputs.born && biomeOpts.turf && ground && ground.look === look
+      ? plantFootColour(ground, TREE_GROUND) : null
+    setSunWall(material, field ? { normal: normalView, keeps: null, landOnly: true } : undefined)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     material.positionNode = buildWorldPos(blendOn) as any
     if (blendOn) {
@@ -3083,12 +3092,22 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
         If(sz.greaterThan(0.001), () => {
           // Where this vertex stands: its own place so a wide plant's roots follow ground colour across it.
           const at = vec3(origin.x.add(turned.x.mul(blendU.x)), origin.y, origin.z.add(turned.z.mul(blendU.x)))
-          const surface = look
-            ? look.groundSurface(at, groundAttr.y, groundAttr.w, biomeOpts, groundAttr)
-            : { col: fallbackSoil as GroundNode, roughness: float(0.9) as GroundNode }
-          const soilCol = vec3(surface.col).toVar()
-          // The ground as the terrain draws it here, the shade plants leave on it included.
-          out.assign(vec4(soilCol.mul(float(1).sub(puddleShadeNode(at.x, at.z))), surface.roughness))
+          const usualSoil = () => {
+            const surface = look
+              ? look.groundSurface(at, groundAttr.y, groundAttr.w, biomeOpts, groundAttr)
+              : { col: fallbackSoil as GroundNode, roughness: float(0.9) as GroundNode }
+            const soilCol = vec3(surface.col).toVar()
+            // The ground as the terrain draws it here, the shade plants leave on it included.
+            out.assign(vec4(soilCol.mul(float(1).sub(puddleShadeNode(at.x, at.z))), surface.roughness))
+          }
+          if (field && inputs.born) {
+            // The field includes the meadow and contact shades. Negative roughness
+            // marks a blade so the fragment doesn't apply them a second time.
+            If(inputs.born.lessThan(0), () => {
+              const foot = vec2(origin.x, origin.z).add(bladeOffset(sz))
+              out.assign(vec4(field.sampleGround(foot), -0.9))
+            }).Else(usualSoil)
+          } else usualSoil()
         })
         return out
       })())
@@ -3150,10 +3169,24 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
         })
         return vec4(outCol, outRough)
       })() as GroundNode).toVar()
-      material.colorNode = coverSurface.xyz
-      material.roughnessNode = coverSurface.w
-      if (deviceClassSync() !== 'desktop') useMattePlantLighting(material, vMine.w)
-      else useRoughPlantLighting(material, vMine.w)
+      // A blade's bend is halfway up. Keep its whole lower half on the ground
+      // colour, including on the distant triangles that have no bend vertex.
+      const blade = vSoil.w.lessThan(0)
+      const upper = vMine.w.mul(2).sub(1).max(0).mul(vPack.z)
+      const surface = field ? Fn(() => {
+        const out = vec4(0).toVar()
+        If(blade, () => {
+          const shade = clumpShadeNode(vPack.y, vPack.w)
+          const tint = mix(vSoil.xyz, vMine.xyz, vPack.x).mul(shade)
+          out.assign(vec4(mix(vSoil.xyz, tint, upper), vSoil.w.negate()))
+        }).Else(() => { out.assign(coverSurface) })
+        return out
+      })().toVar() : coverSurface
+      const tip = field ? blade.select(upper, vMine.w) : vMine.w
+      material.colorNode = surface.xyz
+      material.roughnessNode = surface.w
+      if (deviceClassSync() !== 'desktop') useMattePlantLighting(material, tip)
+      else useRoughPlantLighting(material, tip)
     } else {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const vSoil: any = varying(Fn(() => {

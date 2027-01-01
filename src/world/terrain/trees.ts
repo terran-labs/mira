@@ -20,9 +20,8 @@ import { params } from '../../../shared/params'
  */
 import * as THREE from 'three/webgpu'
 import { attribute, vertexColor } from 'three/tsl'
-import type { FootLayers } from './material'
 import { CANOPY_GREEN, CANOPY_SHARE, LEAF_TINT, useSubsurfaceLighting } from './surfaceLook'
-import { rootInGround, usePlantIrradiance, useRoughEnvironment } from './vegBlend'
+import { TREE_GROUND, rootInGround, usePlantIrradiance, useRoughEnvironment } from './vegBlend'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, TIMBER_GROUPS, groups } from '../../core/physics'
 import { qualityBudget, resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
@@ -336,9 +335,6 @@ export function treeUsesCanopy(data: Pick<TerrainData, 'settings'>, species: num
 
 /** Species that are stone, not plants: the owner's rule on vegetation (issue 533) is not theirs. */
 export const TREE_MINERALS: readonly number[] = [SPECIES.crystal]
-
-/** What a tree can be planted in, on every world this system plants (#1067). */
-const TREE_GROUND: FootLayers = { alpine: true, badlands: true, shore: true }
 
 /** Continuous fluted root flare. Analytic slope keeps lighting continuous across rings. */
 function rooted(species: number, bark: THREE.Color, crown = bark): Builder {
