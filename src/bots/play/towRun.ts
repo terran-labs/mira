@@ -48,18 +48,19 @@ export class TowRun {
     const here = Math.max(t.heightAt(p.x, p.z), t.liquidLevelAt?.(p.x, p.z) ?? t.liquidHeightAt?.(p.x, p.z) ?? -Infinity)
     // On a plain, draw long shallow S bends. Ease back into them after a
     // detour instead of steering across a road or away from open water.
-    const bend = this.initialYaw + .32 * Math.sin(this.elapsed * .43)
+    const bend = this.initialYaw + (jet ? 0 : .32 * Math.sin(this.elapsed * .43))
+    // A tow can yaw the hull sideways. Anchor the scan to the course rather
+    // than feeding each twitch of the hitch back into the next steering goal.
+    const course = Math.cos(yaw - bend) > .5 ? bend : yaw
     for (const turn of angles) {
-      const angle = yaw + turn, ux = Math.cos(angle), uz = Math.sin(angle)
+      const angle = course + turn, ux = Math.cos(angle), uz = Math.sin(angle)
       let limit = jet ? Infinity : this.solids.arcHit(fx, fz, ux, uz, reach)
       for (const o of this.structures) {
         const dx = o.x - p.x, dz = o.z - p.z
         const along = dx * ux + dz * uz, side = dx * uz - dz * ux
         if (along > 0 && Math.abs(side) < o.r) limit = Math.min(limit, along - Math.sqrt(o.r * o.r - side * side))
       }
-      const sweep = !jet && Math.cos(yaw - bend) > .75
-      const error = sweep ? Math.atan2(Math.sin(angle - bend), Math.cos(angle - bend)) : turn
-      let score = -Math.abs(error) * 5
+      let score = -Math.abs(turn) * 5
       if (Number.isFinite(this.heading)) score -= 6 * (1 - Math.cos(angle - this.heading))
       let prev = here, grade = 0, clear = 0
       for (let i = 1; i <= 12; i++) {
