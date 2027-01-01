@@ -1,3 +1,5 @@
+import type { Camera, Scene, WebGPURenderer } from 'three/webgpu'
+
 const IOS_UA = /iPhone|iPad|iPod/
 const MAC_UA = /Macintosh/
 const SAFARI_UA = /Safari\//
@@ -181,11 +183,27 @@ export interface PostChain<Renderer = unknown, Scene = unknown, Camera = unknown
   render(renderer: Renderer, scene: Scene, camera: Camera, frameMs: number): void
 }
 
-/**
- * Draw one frame: straight through the renderer when no chain is registered, exactly as
- * before the hook existed, and through the chain alone when one is.
- */
-export function drawFrame<R extends { render(scene: S, camera: C): unknown }, S, C>(renderer: R, scene: S, camera: C, chain: PostChain<R, S, C> | null, frameMs: number): void {
-  if (chain) chain.render(renderer, scene, camera, frameMs)
-  else renderer.render(scene, camera)
+/** Draw one frame to the canvas, either directly or through the post chain. */
+export function drawFrame<C extends Camera>(
+  renderer: WebGPURenderer, scene: Scene, camera: C,
+  chain: PostChain<WebGPURenderer, Scene, C> | null, frameMs: number,
+): void {
+  const { toneMapping, outputColorSpace, contextNode, transparent, opaque } = renderer
+  const xrEnabled = renderer.xr?.enabled
+  try {
+    if (chain) chain.render(renderer, scene, camera, frameMs)
+    else renderer.render(scene, camera)
+  } catch (error) {
+    // Even a direct draw can bind Three's intermediate framebuffer. A throw skips
+    // the target restore in _renderScene and any enclosing PassNode / RenderPipeline.
+    renderer.setRenderTarget(null)
+    renderer.setMRT(null)
+    renderer.contextNode = contextNode
+    renderer.transparent = transparent
+    renderer.opaque = opaque
+    renderer.toneMapping = toneMapping
+    renderer.outputColorSpace = outputColorSpace
+    if (xrEnabled !== undefined) renderer.xr.enabled = xrEnabled
+    throw error
+  }
 }
