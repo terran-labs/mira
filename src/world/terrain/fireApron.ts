@@ -12,7 +12,11 @@ export const FIRE_MAX_GRADE = .21
 // the fitted toe and lane vector through generation, before they become
 // a display heading. No angles or extra data in the worker result.
 const ramps = new WeakMap<TerrainData, { x: number; z: number; toe: number; floor: number }>()
+// The oceanless study keeps the actual cuts and landings clear, including
+// the outlying ramps. This plan stays local to generation.
+export const fireGrade = new WeakMap<TerrainData, SiteGrade>()
 export function rememberFireRamp(data: TerrainData, grade: SiteGrade) {
+  fireGrade.set(data, grade)
   const pad = grade.landing!
   const lane = grade.lanes.find(l => l.dx === pad.dx && l.dz === pad.dz)
   if (!lane) return pad.y

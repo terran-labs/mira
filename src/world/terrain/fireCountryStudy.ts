@@ -4,6 +4,7 @@ import type { TerrainData, TerrainPass } from './generate'
 import { CAVERN_REACH } from './caves/cavernShape'
 import { length2D, perlin, rng, smoothstep as ease, subSeed } from './noise'
 import { ROAD_FLAT_HALF } from './roadConstants'
+import { fireGrade } from './fireApron'
 
 type Point = { x: number; z: number }
 type Form = 'bench' | 'ring' | 'valley' | 'fan'
@@ -21,7 +22,7 @@ const clamp = (v: number, lo: number, hi: number) => v < lo ? lo : v > hi ? hi :
 
 /** A single wrapped exclusion field. Protect the ground the player already
  * drives, including both approaches and the whole gap under each glass lip. */
-export function reserves(d: TerrainData) {
+export function reserves(d: TerrainData, fitted = false, openOutlets = false) {
   const { size, cell, resolution: n, layout, lava, heights } = d
   const m = n - 1, half = size / 2
   const free = new Float32Array(heights.length).fill(1)
@@ -56,8 +57,10 @@ export function reserves(d: TerrainData) {
   for (const p of lava.pools) keep(p, p.radius + 10)
   for (const r of lava.rivers) {
     if (r.source) keep(r.source, r.source.radius + 10)
-    if (r.pool) keep(r.pool, r.pool.radius + 10)
-    for (const p of r.points) keep(p, r.width * .5 + 10)
+    const trim = openOutlets && r.seaMouth
+    if (r.pool && !trim) keep(r.pool, r.pool.radius + 10)
+    const end = r.points.length - (trim ? 6 : 0)
+    for (let i = 0; i < end; i++) keep(r.points[i], r.width * .5 + 10)
   }
   for (const p of d.spaceBases ?? []) {
     if (p.featured) {
@@ -69,7 +72,17 @@ export function reserves(d: TerrainData) {
   // An open hillside in the district can carry loam. Never regrade any
   // part of that district, including the ground between its towers.
   const ground = free.slice()
-  for (const p of d.spaceBases ?? []) keep(p, Math.max(p.gradeRadius ?? 0, p.footprintRadius) + cell)
+  for (const p of d.spaceBases ?? []) {
+    const grade = fitted && fireGrade.get(d)
+    if (!grade) { keep(p, Math.max(p.gradeRadius ?? 0, p.footprintRadius) + cell); continue }
+    keep(p, Math.max(120, grade.plinthRadius + grade.plinthTaper))
+    for (const t of grade.terraces) keep(t, t.r + t.taper + 12)
+    for (const t of grade.lanes) {
+      for(let i = -10; i < t.length + 16; i += 8)
+        keep({x:t.x+t.dx*i, z:t.z+t.dz*i}, t.halfWidth + 10 + t.sideTaper)
+    }
+    for (const c of grade.cuts) for (const [x,,z] of c.pts) keep({x,z}, c.halfWidth + 12)
+  }
   return { free, ground }
 }
 
@@ -99,10 +112,10 @@ export function fanHeight(back: number) {
   return 6.3585 + (u - 21.5) * .51 * (1 - (u - 21.5) / 5)
 }
 
-export function makeCountry(data: TerrainData, mix: Mix) {
+export function makeCountry(data: TerrainData, mix: Mix, district?: ReturnType<typeof reserves>) {
   const { heights, roadDist, size, cell, resolution: n, layout, seed } = data
   const half = size * .5, m = n - 1
-  const { free, ground } = reserves(data)
+  const { free, ground } = district ?? reserves(data)
   const soil = data.fireSoil = new Float32Array(heights.length)
   const weight = new Float32Array(heights.length), lift = new Float32Array(heights.length)
   const next = rng(subSeed(seed, 1992))
@@ -116,7 +129,7 @@ export function makeCountry(data: TerrainData, mix: Mix) {
   for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
     const k = j * n + i, y = heights[k]
     if (y > 0) dry++
-    const open = ease(1.3, 4, y) * ease(95, 53, y)
+    const open = ease(1.3, 4, y) * (district ? ease(116, 82, y) : ease(95, 53, y))
     ground[k] *= open * ease(5, 9, roadDist[k])
     free[k] *= open * ease(ROAD_FLAT_HALF + 1, 21, roadDist[k])
     if (i % stride === 0 && j % stride === 0 && ground[k] > .65) candidates.push(k)
@@ -240,7 +253,8 @@ export function makeCountry(data: TerrainData, mix: Mix) {
   }
 
   const order = orders[mix]
-  for (let i = 0; candidates.length && i < 160 && laid < .289 * dry; i++) {
+  const goal = (district ? .113 : .289) * dry
+  for (let i = 0; candidates.length && i < 160 && laid < goal; i++) {
     const form = i === 0 ? 'bench' : order[(i - 1) % order.length]
     const k = choose(form, i === 0)
     if (k === -1) continue

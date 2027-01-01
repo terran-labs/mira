@@ -460,7 +460,10 @@ export function defaultTerrainSettings(): TerrainSettings {
 export function currentTerrainSettings(): TerrainSettings {
   return {
     // Study only. Travel with the request so the worker and page see the same composition.
-    ...(typeof window === 'undefined' ? {} : { study1992: new URLSearchParams(window.location.search).get('study1992') }),
+    ...(typeof window === 'undefined' ? {} : {
+      study1992: new URLSearchParams(window.location.search).get('study1992'),
+      study1999: new URLSearchParams(window.location.search).get('study1999'),
+    }),
     planetRouteStyles: planetRouteStyles.value,
     massifStyle: massifStyle.value,
     alpineGranite: alpineGranite.value,

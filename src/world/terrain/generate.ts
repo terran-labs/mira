@@ -27,6 +27,7 @@ import { beginFireRelief, type FireRegions } from './fireRegions'
 import { fireLand } from './fireLand'
 import { fireApronPass } from './fireApron'
 import { fireCountryStudy } from './fireCountryStudy'
+import { fireSinksStudy, oceanlessStudy } from './fireSinksStudy'
 import { bladePass, type BladeCluster, type Shelf } from './obsidianBlades/layout'
 import { hasPonds, pondPass, sculptPass, type SculptStamp } from './sculpt'
 import { keepOffPass, scatterPass, type KeepOut, type ScatterStamp } from './scatter'
@@ -333,6 +334,7 @@ export interface TerrainData {
   fireRegions?: FireRegions
   /** Study #1992. Deposit share, same lattice as heights, duplicate edges included. */
   fireSoil?: Float32Array
+  fireCountry?: import('./fireSinksStudy').Country
   bladeClusters?: BladeCluster[]
   fireShelves?: Shelf[]
   seed: number
@@ -2121,7 +2123,8 @@ export function passesForWorld(data: Pick<TerrainData, 'settings'>): TerrainPass
     passes.splice(passes.indexOf(connectRampRoadsPass), 1)
     passes.splice(passes.indexOf(spaceBasesPass), 0, connectRampRoadsPass)
     passes.splice(passes.indexOf(forestPass), 0, bladePass)
-    passes.splice(passes.indexOf(fireFissuresPass), 0, fireApronPass, fireCountryStudy)
+    const land = oceanlessStudy(data.settings) ? fireSinksStudy : fireCountryStudy
+    passes.splice(passes.indexOf(fireFissuresPass), 0, fireApronPass, land)
   }
   return passes
 }
@@ -2188,6 +2191,11 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   // tileSize, which the room server uses too), at 4 m (default) or 2 m cells (terrain.gridStep).
   const size = options.size ?? tileSize(settings.planetSize)
   const terrainSettings = { ...terrainGenerationSettings(settings) }
+  // Use the original coast to place all roads, jumps, bases and caves.
+  // Only the final relief pass replaces the seabed. The landing-only
+  // query ends early and still describes a world with no ocean.
+  const oceanless = oceanlessStudy(settings)
+  if (oceanless) terrainSettings.landlocked = 0
   const targetCell = terrainCellStep(terrainSettings)
   const resolution = options.resolution ?? Math.round(size / targetCell) + 1
   const timings: Record<string, number> = {}
@@ -2209,6 +2217,7 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     run(data, passes)
     // The sea renderer, maps and vehicle effects use the world's actual dry setting.
     data.settings.dry = settings.dry
+    if (oceanless) data.settings.landlocked = 1
     // Water lookups wrap across the tile's edge (lava.ts lavaSurfaceAt).
     data.lava.size = data.size
     return data
