@@ -110,6 +110,7 @@ describe('Glacial walruses and small life (#1512)', () => {
 
   it('slices walruses outside sight even while landing', async () => {
     const s = stageGlacial()
+    const nowSpy = vi.spyOn(performance, 'now')
     try {
       s.camera.position.set(s.bank.x + WALRUS_ROOM + SEAL_LEVELS[2] + 30, s.bank.sea + 2, s.bank.z)
       for (const sys of s.systems) await sys.warmCpuDuringBatch?.(async () => {})
@@ -119,7 +120,7 @@ describe('Glacial walruses and small life (#1512)', () => {
       // slice and step those frames independently of the runner's CPU load.
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       let elapsed = 0
-      vi.spyOn(performance, 'now').mockImplementation(() => elapsed += 3)
+      nowSpy.mockImplementation(() => elapsed += 3)
       s.game.worldInView = true
       s.fauna.update(.1)
       expect(herd()).toBe(0)
@@ -128,6 +129,7 @@ describe('Glacial walruses and small life (#1512)', () => {
       await vi.runAllTimersAsync()
       expect(herd()).toBeGreaterThan(0)
     } finally {
+      nowSpy.mockRestore()
       vi.useRealTimers()
       s.fauna.dispose()
     }
