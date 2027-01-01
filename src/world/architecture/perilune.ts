@@ -28,7 +28,10 @@ export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undef
   // A featured district's radius includes empty ground hundreds of metres
   // from its buildings. Reserve the actual buildings and the landing instead.
   const stayClear = [
-    { ...arrival, r: 48 },
+    // Keep the whole approach, including its lit fins, beyond the 120 m
+    // launch sightline (#1119). Reserve every bearing so a change of
+    // welcome heading cannot move the circuit or turn it into a wall.
+    { ...arrival, r: 120 },
     ...(spaceBases ?? []).slice(1).map(p => ({ ...p, r: p.footprintRadius })),
     ...(spaceBases?.length ? inSquares(baseParts(sampler), 24) : []),
     ...(architectures ?? []).map(p => ({ ...p, r: p.radius * p.scale })),
