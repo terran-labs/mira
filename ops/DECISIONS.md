@@ -2,6 +2,14 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Thursday 31 December 2026 at 9:24 PM PST. Count the rules check once
+
+**Decided.** The owner chose "Run it once" when typecheck covers the rules check on the same revision.
+
+**Why.** The Nexus log showed two successful rules checks in one job. Typecheck had already run the same command.
+
+**What it changes.** The [builder handoff](../.claude/skills/mira-pico-factory/handoff.md) requires a passing rules check on the revision under test. Run it separately only if typecheck did not cover that revision.
+
 ## Thursday 31 December 2026 at 9:12 PM PST. Keep Codex 1 on the full-week glide
 
 **Decided.** The owner limited [two-phase pacing](PROTOCOL.md#weekly-quota-pacing) to Codex 2, Codex 3 Chr and future additional Codex accounts. This supersedes the 9:09 PM instruction for Codex 1.

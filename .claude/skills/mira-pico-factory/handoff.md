@@ -5,7 +5,7 @@ The Coordinator gives builders their scope and applicable checks directly. Name 
 ## Phase 1. Build and review
 
 1. Start an isolated worktree from the assigned beta revision. Keep concurrent edits disjoint. Name work branches by issue and coordinate shared contracts before changing them.
-2. Run typecheck, `npm run check:rules` and focused tests as appropriate to the change. Capture matched phone and desktop views for visual work. Compare a real browser drive against `main` for physics. Boot real Workers and check two players for networking.
+2. Run `npm run typecheck` and focused tests. Check `package.json` on the revision under test. If `npm run typecheck` runs `npm run check:rules` successfully on that revision, count it once. Otherwise run `npm run check:rules` separately. Never reuse a result from another revision. Capture matched phone and desktop views for visual work. Compare a real browser drive against `main` for physics. Boot real Workers and check two players for networking.
 3. Push the branch that day. Apply the [builder labels on push](roles.md) even if checks remain. Send the base and remote tip, diff summary, job IDs, result lines, frames and unfinished work. Hold the final suite and illustrated story for review.
 4. The Coordinator verifies the branch with `git ls-remote origin`, reads the whole change from its base and inspects results against the issue. Compare matched scenes and motion directly. An independent reviewer cannot be the author. Review clearance starts final checks and grants no release acceptance.
 
