@@ -114,16 +114,17 @@ export function moonShadowShare(moonlight: number): number {
  * 31 December 2026: "What if we go as soft and we decrease the minimum brightness to add more relief for the terrain?"
  * The minimum alone hardly showed, because this light filled the shade before it.
  */
-export const MOONLIT_SHADE = 0.5
+export const MOONLIT_SHADE = 0.7
 export function moonlitShade(moonlight: number, night = 1): number {
   return 1 - (1 - MOONLIT_SHADE) * moonShadowShare(moonlight) * Math.max(0, Math.min(1, night))
 }
 /**
  * How much of the ground's least brightness (light.nightGroundMinimum) is left on a moonlit night. Whole, it is as bright
  * as dark turf in the moonlight itself, and a hill's shadow on a meadow did not show (#1844). The night is read by the
- * moon now, and the minimum only keeps its shade from black.
+ * moon now, and the minimum only keeps its shade from black. A third of it, tried first, left Alpine's woods and meadows
+ * black at 4 to 5 of 255; two thirds leaves them 8 to 10, where the plain night has 12.
  */
-export const MOONLIT_LEAST = 0.5
+export const MOONLIT_LEAST = 2 / 3
 export const moonlitLeast = (moonUp: number): number => 1 - (1 - MOONLIT_LEAST) * Math.max(0, Math.min(1, moonUp))
 /**
  * What the moonlight adds to open level ground, in units of the plain night's whole light. Black glass is lit harder

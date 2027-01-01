@@ -39,17 +39,17 @@ describe('ground in a moon shadow (#1844)', () => {
   })
 })
 
-describe('open ground at night never goes black, and never falls under the caves', () => {
-  it('shows the open-ground minimum no lower than the cave minimum on every world grade', () => {
+describe('open ground at night never goes black, and stays above the caves', () => {
+  it('shows the open-ground minimum above the cave minimum on every world grade', () => {
     const open = openGroundTarget(nightGroundMinimum.def.default, caveMinimum.def.default)
-    expect(open).toBeGreaterThanOrEqual(caveMinimum.def.default)
+    expect(open).toBeGreaterThan(caveMinimum.def.default)
     const sliders = { contrast: 0, saturation: 1, warmth: 0 }
     const looks: [string, Look][] = [...Object.entries(BIOME_LOOKS), ...Object.entries(LOOKS)]
     const lum = (c: readonly number[]) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
     for (const [name, look] of looks) {
       const g0 = gradeFor(look, 1, sliders)
       const g = { gain: lum(g0.gain), lift: lum(g0.lift), contrast: g0.contrast }
-      expect(caveMinimumShown(open, g), name).toBeGreaterThanOrEqual(caveMinimumShown(caveMinimum.def.default, g))
+      expect(caveMinimumShown(open, g), name).toBeGreaterThan(caveMinimumShown(caveMinimum.def.default, g))
     }
     // However the two are set, the open ground never falls under the cave's.
     for (const cave of [0, 0.01, 0.05, 0.1]) for (const o of [0, 0.01, 0.05]) expect(openGroundTarget(o, cave)).toBeGreaterThanOrEqual(cave)
