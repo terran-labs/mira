@@ -1,10 +1,11 @@
 // Zorb mode browser evidence: noon and night, grown, rolling, and just after an impact, plus the
 // graphics level 0 fresnel-only shield. Toggles through the real KeyZ path.
 //   npx vite --port 5206 --strictPort --config tests/vehicles2/zorb-vite.config.ts
-//   node tests/vehicles2/zorb-capture.mjs [/tmp/syn3h-vehicles2/zorb] [url]
+//   node tests/vehicles2/zorb-capture.mjs [$TMPDIR/syn3h-vehicles2/zorb] [url]
+import { tmpdir } from 'node:os'
 import {chromium} from 'playwright-core'
 import {mkdir,writeFile,readFile} from 'node:fs/promises'
-const out=process.argv[2]??'/tmp/syn3h-vehicles2/zorb',base=process.argv[3]??'http://localhost:5206/'
+const out=process.argv[2]??`${tmpdir()}/syn3h-vehicles2/zorb`,base=process.argv[3]??'http://localhost:5206/'
 await mkdir(out,{recursive:true})
 const kinds=(process.env.KIND??'buggy').split(',')
 const browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=metal','--ignore-gpu-blocklist']})

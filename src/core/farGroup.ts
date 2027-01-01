@@ -37,10 +37,17 @@ export class FarGroup {
    * is too early: for solid things from where a driver has to see them, for small ones from where they are drawn at all.
    */
   constructor(readonly name: string, private readonly meshes: () => Iterable<Mesh>,
-    private readonly away: (eye: Place) => number, private readonly shown: (eye: Place) => boolean, private readonly early: Early, private readonly close = SEEN_BY_A_DRIVER) {}
+    private readonly away: (eye: Place) => number, private readonly shown: (eye: Place) => boolean, private readonly early: Early, private readonly close = SEEN_BY_A_DRIVER,
+    readonly resident?: { inSight: () => boolean; sight: () => number }) {}
 
   /** Whether their shaders are there, or were never left for later. */
   get ready(): boolean { return !this.waiting }
+
+  // Residents can first come into sight a metre after landing. Allow at
+  // least half their sight range for the queue before forcing a draw.
+  private get urgentDistance(): number {
+    return this.resident ? Math.min(this.close, this.resident.sight() / 2) : this.close
+  }
 
   /** Asked by their owner in every frame that could draw them. */
   mayDraw(eye: Place): boolean {
@@ -50,7 +57,7 @@ export class FarGroup {
       this.told = true
       this.ask(warm)
     }
-    if (this.waiting && !this.told && this.away(eye) < this.close) {
+    if (this.waiting && !this.told && this.away(eye) < this.urgentDistance) {
       this.told = true
       recordEntryWarmIssue('Far scenery not ready in time')
       console.error('[mira] bug: somebody is near far scenery before its shaders are there:', this.name)
@@ -64,6 +71,7 @@ export class FarGroup {
    * drive up to a solid thing. What is drawn from 20 m only, such as a frog, leaves as much time from 100 m nearer.
    */
   unseenFrom(eyes: readonly Place[]): boolean {
+    if (this.resident) return !this.resident.inSight() && eyes.every(eye => !this.shown(eye))
     return eyes.every(eye => this.away(eye) >= entryFarAway.value - Math.max(0, SEEN_BY_A_DRIVER - this.close) && !this.shown(eye))
   }
 
@@ -74,7 +82,7 @@ export class FarGroup {
 
   /** Metres somebody at one of these places can still go before they are too early. The least goes first. */
   reach(eyes: readonly Place[]): number {
-    return Math.min(Infinity, ...eyes.map(this.away)) - this.close
+    return Math.min(Infinity, ...eyes.map(this.away)) - this.urgentDistance
   }
 
   private ask(warm: Warm, meshes = [...this.meshes()]): void {

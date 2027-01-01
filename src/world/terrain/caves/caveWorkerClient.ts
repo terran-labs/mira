@@ -190,7 +190,12 @@ export class WorkerCaves {
   }
 
   private indexOf(ground: TerrainData, cave: CavernPlacement): number {
-    return ground === this.ground ? ground.caverns?.indexOf(cave) ?? -1 : -1
+    if (ground !== this.ground || !ground.caverns) return -1
+    // A distant stroke keeps the entry and its placement, but the worker owns
+    // a fresh list. Resolve the retained cave in that list, never by its old slot.
+    const index = ground.caverns.indexOf(cave)
+    return index >= 0 ? index : ground.caverns.findIndex(c =>
+      c.seed === cave.seed && c.centreX === cave.centreX && c.centreZ === cave.centreZ)
   }
 
   private readonly stop = (): void => {

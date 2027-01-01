@@ -126,6 +126,9 @@ export function laplaceAngles(turns: readonly number[], phases: readonly number[
 const KNOWN_PHASES: Readonly<Record<string, readonly number[]>> = {
   // The nine worlds before Ares IV: eight planets (the Moon goes with Alpine). At most six in a quarter of the sky, for 2.6% of the pattern.
   '41,24,16,11,8,6,4,3': laplaceHeld([41, 24, 16, 11, 8, 6, 4, 3], 0.6935, [1, 1, 1, 12, 6, 19]),
+  // Rift third, Alpine's Moon beside Glacial. The full catalogue includes
+  // the two legacy worlds. At most six in a quarter for 10.7% of the repeat.
+  '46,28,19,13,10,8,6,4,3': laplaceHeld([46, 28, 19, 13, 10, 8, 6, 4, 3], 0.90774, [92, 22, 87, 19, 37, 118, 14]),
   // The ten shipped worlds since Ares IV (issue 449): nine planets and Alpine's Moon. One more lane is one more
   // planet to keep apart: at most six of the nine in a quarter of the sky, for 11% of the pattern. A search of
   // 40,000 sets of phases that hold the Laplace angles found none better.

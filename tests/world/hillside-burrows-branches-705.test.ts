@@ -9,7 +9,7 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { INSET_CARVE_ROAD_CLEAR } from '../../src/world/terrain/terrainInsets'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import {
-  floorAt, isBurrow, toWorld,
+  floorAt, hasSpringFan, isBurrow, toWorld,
 } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { FINDS_PER_CAVE, planCaveFinds } from '../../src/world/terrain/caves/caveFinds'
@@ -116,26 +116,30 @@ describe('Connected mountain caves', () => {
     }
   })
 
-  it('keeps the Fire crossing and leaves the downhill road shoulder intact', () => {
-    const { data } = buildWorld('volcanic', 805284)
-    const c = data.caverns!.find(c => c.through && Math.hypot(
-      c.x + c.dirX * c.length - 409.7, c.z + c.dirZ * c.length + 492.9,
-    ) < c.tunnelHalf)!
-    expect(c.loops?.length).toBeGreaterThan(0)
-    expect(c.branches?.length).toBeGreaterThanOrEqual(2)
-    const { nx, nz, ix0, iz0, heights } = c.ground
+  // The old exit at (409.7, -492.9) moved with the mountain. Check every
+  // road-adjacent cut on the original seed and a through crossing on Fire 6.
+  it.each([805284, 6])('keeps Fire galleries off the downhill road shoulder on %i', seed => {
+    const { data } = buildWorld('volcanic', seed)
     let adjacent = 0
-    for (let z = 0; z < nz; z++) for (let x = 0; x < nx; x++) {
-      const i = (iz0 + z) * data.resolution + ix0 + x
-      if (data.roadDist[i] >= INSET_CARVE_ROAD_CLEAR) continue
-      adjacent++
-      expect(data.heights[i]).toBe(heights[z * nx + x])
+    for (const c of data.caverns!) {
+      const { nx, nz, ix0, iz0, heights } = c.ground
+      let touches = false
+      for (let z = 0; z < nz; z++) for (let x = 0; x < nx; x++) {
+        const i = (iz0 + z) * data.resolution + ix0 + x
+        if (data.roadDist[i] >= INSET_CARVE_ROAD_CLEAR) continue
+        touches = true
+        expect(data.heights[i]).toBe(heights[z * nx + x])
+      }
+      if (!touches) continue
+      expect(c.loops?.length).toBeGreaterThan(0)
+      expect(c.branches?.length).toBeGreaterThanOrEqual(2)
+      if (seed !== 6 || c.through) adjacent++
     }
     expect(adjacent).toBeGreaterThan(0)
   })
 
   it.each([['alpine', 856324], ['swamp', 7]] as const)(
-    'cuts a real pool beneath a ceiling fall and embeds minerals in the %s crossing', (planet, seed) => {
+    'feeds a real pool from the rock and embeds minerals in the %s crossing', (planet, seed) => {
       const { data } = buildWorld(planet, seed)
       applyRealHoleOpenings(data)
       const c = data.caverns!.find(a => a.archetype === 'grand-cathedral')!
@@ -149,11 +153,30 @@ describe('Connected mountain caves', () => {
       const spring = mineralSpring(c, vol)
       try {
         const flow = spring.geometry.getAttribute('springFlow')
-        let height = 0
-        for (let i = 0; i < flow.count; i++) height = Math.max(height, flow.getZ(i) - 1)
-        expect(height).toBeGreaterThan(3)
-        expect(segmentHitsCollider(vertices, indices, p.fallX - c.centreX,
-          p.surface + 2, p.surface + height, p.fallZ - c.centreZ)).toBe(true)
+        if (hasSpringFan(c)) {
+          // In a hall the source is on the wall. Every visible run must
+          // stay against solid stone all the way down from the source.
+          const pos = spring.geometry.getAttribute('position')
+          let top = -Infinity
+          for (let i = 0; i < flow.count; i++) {
+            if (flow.getZ(i) > -2 || !flow.getW(i)) continue
+            const px = pos.getX(i), py = pos.getY(i), pz = pos.getZ(i)
+            let nearest = Infinity
+            for (let k = 0; k < vertices.length; k += 3) {
+              const dx = vertices[k] - px, dy = vertices[k + 1] - py, dz = vertices[k + 2] - pz
+              nearest = Math.min(nearest, dx * dx + dy * dy + dz * dz)
+            }
+            expect(nearest).toBeLessThan(0.02 ** 2)
+            top = Math.max(top, py)
+          }
+          expect(top - p.surface).toBeGreaterThan(3)
+        } else {
+          let height = 0
+          for (let i = 0; i < flow.count; i++) height = Math.max(height, flow.getZ(i) - 1)
+          expect(height).toBeGreaterThan(3)
+          expect(segmentHitsCollider(vertices, indices, p.fallX - c.centreX,
+            p.surface + 2, p.surface + height, p.fallZ - c.centreZ)).toBe(true)
+        }
       } finally {
         spring.geometry.dispose()
       }

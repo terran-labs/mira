@@ -3,16 +3,13 @@ import {
   CLEAR_LANE_HALF,
   CLEAR_LANE_TOP,
   FLOOR_LIFT,
-  type CavernBranch,
   type CavernPlacement,
-  branchPlanDistance,
   clearLaneDistance,
   floorAt,
   springBed,
   toLocal,
   tunnelEndS,
 } from '../cavernShape'
-import type { CavernVolume } from '../cavernVolume'
 import type { HeightSampler } from '../../sampler'
 import type { FindGeometryData } from '../caveFinds'
 
@@ -275,107 +272,4 @@ function laneScale(
     scale = Math.min(scale, (roof - top) / (roof - wy))
   }
   return scale
-}
-
-/**
- * Sampled interior rock surface point in cavern-local coordinates, pre-tagged with cavern `(s, t)`,
- * height above floor, and light occlusion factor from `volume.rock`.
- */
-export interface RockAnchor {
-  x: number
-  y: number
-  z: number
-  nx: number
-  ny: number
-  nz: number
-  s: number
-  t: number
-  floorY: number
-  heightAboveFloor: number
-  light: number
-  /** Index into `c.branches`, or `-1` if along the main tunnel / main chamber. */
-  branchIndex: number
-}
-
-export interface RockSurfaceBuckets {
-  ceilings: RockAnchor[]
-  walls: RockAnchor[]
-  /** Anchors grouped per branch (matching `c.branches` indices) so Track A multi-branch layouts populate evenly. */
-  branchCeilings: RockAnchor[][]
-  branchWalls: RockAnchor[][]
-}
-
-/**
- * Collect interior non-skin rock vertices from `volume.rock` into ceiling and wall buckets,
- * excluding portals and magma pools. Runs once per lazy near build in O(V) with strided sampling.
- */
-export function indexCavernRockSurface(c: CavernPlacement, volume: CavernVolume): RockSurfaceBuckets {
-  const rock = volume.rock
-  const n = rock.skin.length
-  const ceilings: RockAnchor[] = []
-  const walls: RockAnchor[] = []
-  const allBranches: readonly CavernBranch[] = [...(c.branches ?? []), ...(c.subBranches ?? [])]
-  const branchCeilings: RockAnchor[][] = allBranches.map(() => [])
-  const branchWalls: RockAnchor[][] = allBranches.map(() => [])
-  const skylights = c.skylights ?? []
-
-  const sMin = c.portal + 4.5
-  const sMax = c.through && c.exitPortal !== undefined ? c.exitPortal - 4.5 : Infinity
-  const endS = tunnelEndS(c)
-  const mp = c.magmaPool
-  const mpRSq = mp ? (mp.radius + 2.2) ** 2 : 0
-  // Stride keeps indexing under ~0.8 ms even on massive multi-branch Track A cathedral meshes.
-  const stride = n > 24000 ? 4 : n > 12000 ? 3 : n > 6000 ? 2 : 1
-  const local = { s: 0, t: 0 }
-
-  for (let v = 0; v < n; v += stride) {
-    if (rock.skin[v] > 0.04) continue
-    const v3 = v * 3
-    const x = rock.positions[v3], y = rock.positions[v3 + 1], z = rock.positions[v3 + 2]
-    let nx = rock.normals[v3], ny = rock.normals[v3 + 1], nz = rock.normals[v3 + 2]
-    const nl = Math.hypot(nx, ny, nz)
-    if (nl < 0.5) continue
-    nx /= nl; ny /= nl; nz /= nl
-
-    const wx = x + c.centreX, wz = z + c.centreZ
-    if (mp) {
-      const mdx = wx - mp.x, mdz = wz - mp.z
-      if (mdx * mdx + mdz * mdz < mpRSq) continue
-    }
-    toLocal(c, wx, wz, local)
-    if (local.s < sMin || local.s > sMax) continue
-
-    const sc = local.s < -c.apron ? -c.apron : local.s > endS ? endS : local.s
-    const floorY = floorAt(c, sc)
-    const h = y - floorY
-    if (h < 0.25) continue
-
-    let branchIndex = -1
-    for (let bi = 0; bi < allBranches.length; bi++) {
-      if (branchPlanDistance(allBranches[bi], local.s, local.t) <= 2.4) {
-        branchIndex = bi
-        break
-      }
-    }
-
-    const occ = rock.occlusion ? rock.occlusion[v] : 0.45
-    const light = Math.max(0.32, Math.min(1, 0.3 + 0.7 * occ))
-    const anchor: RockAnchor = {
-      x, y, z, nx, ny, nz,
-      s: local.s, t: local.t,
-      floorY, heightAboveFloor: h,
-      light, branchIndex,
-    }
-    if (ny < -0.58 && h >= CLEAR_LANE_TOP + 1.15) {
-      // Never hang stalactites or drapery inside an open overhead skylight throat (#805).
-      if (skylights.some(sk => Math.hypot(local.s - sk.s, local.t - sk.t) <= sk.radius + 2.0)) continue
-      ceilings.push(anchor)
-      if (branchIndex >= 0) branchCeilings[branchIndex].push(anchor)
-    } else if (Math.abs(ny) < 0.48 && h >= 0.45 && h <= 8.5) {
-      walls.push(anchor)
-      if (branchIndex >= 0) branchWalls[branchIndex].push(anchor)
-    }
-  }
-
-  return { ceilings, walls, branchCeilings, branchWalls }
 }

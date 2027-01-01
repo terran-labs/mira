@@ -6,6 +6,7 @@ import { NetClient } from '../../src/net'
 import { PublicWorldError } from '../../src/net/publicWorlds'
 import { BiomeBanner } from '../../src/ui/galaxy/BiomeBanner'
 import { Shell } from '../../src/ui/Shell'
+import { openingHour } from '../../src/world/landingHour'
 import { currentPlanet } from '../../src/world/planets'
 
 afterEach(() => {
@@ -20,7 +21,8 @@ describe('BiomeBanner offline public-rooms UX (#1332)', () => {
     vi.stubGlobal('HTMLButtonElement', class {})
     const emptyHint = { hidden: true }
     const scroller = { hidden: true, scrollTop: 0, getBoundingClientRect: () => ({ top: 0 }) }
-    const more = { hidden: true, textContent: '', innerHTML: '', setAttribute: vi.fn() }
+    const more = { hidden: true, textContent: '', setAttribute: vi.fn() }
+    const retry = { hidden: true, focus: vi.fn() }
     const status = { textContent: '' }
     const newWorld = { disabled: false, focus: vi.fn() }
     const banner: BiomeBanner = Object.assign(Object.create(BiomeBanner.prototype), {
@@ -45,6 +47,7 @@ describe('BiomeBanner offline public-rooms UX (#1332)', () => {
       list: { firstElementChild: null, insertBefore: vi.fn(), contains: () => false },
       worldsTitle: { hidden: true },
       more,
+      retry,
       status,
       roomObserver: { observe: vi.fn(), unobserve: vi.fn() },
       scheduleRefresh: vi.fn(),
@@ -85,15 +88,22 @@ describe('BiomeBanner offline public-rooms UX (#1332)', () => {
     await banner['load'](null)
     expect(status.textContent).toBe('Offline · solo play available')
     expect(status.textContent).not.toContain('Could not refresh')
-    expect(more.hidden).toBe(false)
-    expect(more.innerHTML).toMatch(/<svg\b.*<\/svg>Try again$/)
+    // A failed first page needs a reachable retry even with the room scroller hidden (#1785).
+    expect(scroller.hidden).toBe(true)
+    expect(more.hidden).toBe(true)
+    expect(retry.hidden).toBe(false)
     expect(newWorld.disabled).toBe(false)
 
     await banner['load'](null)
     expect(status.textContent).toBe('Offline · solo play available')
+    expect(retry.hidden).toBe(false)
 
+    vi.stubGlobal('document', { hidden: false, activeElement: retry })
     await banner['load'](null)
     expect(status.textContent).toBe('')
+    expect(retry.hidden).toBe(true)
+    expect(scroller.hidden).toBe(false)
+    expect(newWorld.focus).toHaveBeenCalled()
     expect(banner['rows']).toHaveLength(1)
   })
 })
@@ -143,7 +153,6 @@ describe('Shell offline solo world entry (#1332)', () => {
       roomInput,
       lobbyAddress: { showPlay },
       biomeBanner: { close },
-      lobbySolarHour: () => 11.5,
       requestEntryCursor: vi.fn(),
       stopAttract: vi.fn(),
       begin,
@@ -161,7 +170,8 @@ describe('Shell offline solo world entry (#1332)', () => {
       expect(worldSeed.value).toBe(44123)
       expect(worldNameSeed.value).toBe(778899)
       expect(begin).toHaveBeenCalledOnce()
-      expect(onPlay).toHaveBeenCalledWith({ timeOfDay: 11.5 })
+      expect(onPlay).toHaveBeenCalledOnce()
+      expect(params.get('sun.timeOfDay')!.value).toBe(openingHour())
       expect(enterOfflineSolo).toHaveBeenCalledOnce()
       expect(showPlay).toHaveBeenCalledWith(roomInput.value, expect.stringContaining('alpine.44123'))
       expect(close).toHaveBeenCalledWith(false)
@@ -182,11 +192,11 @@ describe('Shell offline solo world entry (#1332)', () => {
       dropping: false,
       savedEntering: false,
       started: true,
+      onNewWorld: vi.fn(),
       galaxy: { live: false, setSurfaceWorld: vi.fn() },
       roomInput,
       lobbyAddress: { showPlay },
       biomeBanner: { close: vi.fn() },
-      lobbySolarHour: () => 14.0,
       requestEntryCursor: vi.fn(),
       stopAttract: vi.fn(),
       sessionNet: () => ({ switchRoom, enterOfflineSolo }),
@@ -202,6 +212,8 @@ describe('Shell offline solo world entry (#1332)', () => {
       expect(isParallelRoom(switchedRoom)).toBe(true)
       expect(roomInput.value).toBe(switchedRoom)
       expect(currentPlanet().id).toBe('desert')
+      expect(params.get('sun.timeOfDay')!.value).toBe(openingHour())
+      expect(shell.onNewWorld).toHaveBeenCalledOnce()
       expect(worldSeed.value).toBe(91234)
       expect(worldNameSeed.value).toBe(334455)
       expect(enterOfflineSolo).toHaveBeenCalledOnce()

@@ -37,6 +37,7 @@ export function yetiHallAccess(data: TerrainData, sampler: Pick<HeightSampler, '
   // Fixed obstacles only. The planner reserves the three guest seats itself.
   const obstacles = [...village.huts, ...village.posts].map(p => ({ x: p.worldX, z: p.worldZ, radius: p.radius }))
   obstacles.push({ ...hearth, radius: 1.27 })
+  obstacles.push({ x: village.second.worldX, z: village.second.worldZ, radius: 1.27 })
   for (const v of residents.villagers) obstacles.push({ x: v.member.x, z: v.member.z, radius: 1.425 * v.scale })
   for (const p of approachPosts(c)) obstacles.push({ ...point(p.s, p.t), radius: .65 })
   const pillar = chamberPillarLocal(c)

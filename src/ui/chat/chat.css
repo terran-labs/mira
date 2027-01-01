@@ -41,7 +41,7 @@
    line waits, unseen but kept, and shows when the toast goes. On its side they never meet. */
 @media (orientation: portrait) { .mira-shell.has-touch > .shell-toast:not([hidden]) ~ .chat-strip { visibility: hidden; } }
 
-.mira-shell:not(.is-playing) .chat-strip { display: none; }
+.mira-shell:not(.is-playing, [data-hud-ready]) .chat-strip { display: none; }
 /* A name label or readout passed behind the strip: it steps back until they part. */
 .chat-strip.is-yielding { opacity: .18; }
 /* Each line is one message bubble (the owner, 19 November 2026): the Panels button's radius (a

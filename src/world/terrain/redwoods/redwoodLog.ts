@@ -1,4 +1,4 @@
-import { REDWOOD_LOG } from '../forestKinds'
+import { REDWOOD_LOG } from './dimensions'
 import { rng } from '../noise'
 import { barkUV, rootSoilUV } from '../conifers/coniferAtlasPaint'
 import { MeshOut, add, cross, len, norm, sub, v3, type Vec, type ConiferLevel } from '../conifers/coniferTree'

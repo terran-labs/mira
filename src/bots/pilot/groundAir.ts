@@ -37,7 +37,7 @@ function surface(terrain: Terrain, x: number, z: number) {
 
 /** First intersection along the flight path. Sampling also catches rising ground before the
  * ballistic arc would reach the height directly under the vehicle. */
-function touchdown(terrain: Terrain, p: Point, v: Point, gravity: number, clearance: number) {
+export function touchdown(terrain: Terrain, p: Point, v: Point, gravity: number, clearance: number) {
   const gap = (t: number) => p.y + (v.y - gravity * t * 0.5) * t - clearance - surface(terrain, p.x + v.x * t, p.z + v.z * t)
   const step = Math.min(0.1, 2 / (Math.hypot(v.x, v.z) || 1))
   let leftGround = gap(0) > 0

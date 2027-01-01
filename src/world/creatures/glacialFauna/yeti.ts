@@ -72,6 +72,7 @@ const BUILDS: Readonly<Record<YetiAge | 'baby', BipedBuild>> = {
 export interface YetiLook {
   /** Head up and turned to something, 0 to 1, and where, radians from straight ahead. */
   alert: number
+  welcome?: number
   turn: number
   gaze?: Gaze
   /** How fast it is going against its cruise, 0 to 1, and strides walked. */
@@ -83,6 +84,8 @@ export interface YetiLook {
   play: number
   /** A slow wave with one raised arm, 0 to 1. */
   wave: number
+  /** Local beat of a reply to a horn. */
+  replyBeat?: number
   /** Head tipped to one side, -1 to 1. */
   tilt: number
   /** Drawn in against the weather: head down, arms folded across the chest, 0 to 1. */

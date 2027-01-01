@@ -1436,6 +1436,12 @@ def work(hours, memory):
         log = RESULTS / f'{jid}.log'
         fresh_only = rank(job, accept)[0][0] == 0 or job.get('fresh') or job.get('by') in listed('operator')  # a release trusts no kept checkout
         env = {**{k: v for k, v in os.environ.items() if k != 'NEXUS_KEEP'}, **({} if fresh_only else {'NEXUS_KEEP': '1'}), 'NEXUS_QUEUE_JOB': jid, 'MIRA_HEAVY_PRIORITY': '1' if rank(job, accept)[0][0] == 0 else '0'}  # first in line for a slot too
+        # Results stay with the queue across worker restarts. Only scratch follows the worker's temporary disk.
+        if env.get('MIRA_TMP_DIR'):
+            env['TMPDIR'] = env['MIRA_TMP_DIR']
+        # The lane wrapper borrows MIRA_HEAVY_ROOT for its own slot. Save the job root for nexus-lib.sh.
+        env['MIRA_HEAVY_ROOT'] = env.get('MIRA_HEAVY_ROOT') or str(LOCKS / 'heavy')
+        env['NEXUS_JOB_HEAVY_ROOT'] = env['MIRA_HEAVY_ROOT']
         if fast:
             env['NEXUS_FAST'] = '1'  # four test workers, however idle the box is (nexus-lib.sh)
         if past:

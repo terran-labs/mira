@@ -25,7 +25,7 @@ function leaveAndPress(room: string, ids: number[]) {
   const net = { id: 1, room, players: new Map(ids.map(id => [id, {}])), leaveWorld }
   const shell = Object.assign(Object.create(Shell.prototype), {
     started: true, exitAsking: true, previews: new PublicPreviews(), game: { input: {} }, setExitAsking() {}, stopAttract() {}, ascent: async () => {},
-    sessionNet: () => net, onSwitchPublicWorld: () => true, tapWorld, enterWithoutFlight,
+    roomInput: { value: room }, sessionNet: () => net, onSwitchPublicWorld: () => true, tapWorld, enterWithoutFlight,
   }) as { answerExit(leave: boolean): void; play(): void }
   shell.answerExit(true)
   expect(leaveWorld).toHaveBeenCalledOnce()

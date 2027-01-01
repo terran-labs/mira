@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os'
 import { appendFileSync } from 'node:fs'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { Quaternion, Scene, Vector3 } from 'three/webgpu'
@@ -20,7 +21,7 @@ beforeAll(async () => {
   if (process.env.BOT_FORWARD_FLIGHT !== undefined) params.set('bots.jetForwardFlight', process.env.BOT_FORWARD_FLIGHT === '1')
 })
 const DT = 0.02
-const DRIVE_LOG = process.env.BOT_DRIVE_LOG ?? '/tmp/syn3h-island-drive.log'
+const DRIVE_LOG = process.env.BOT_DRIVE_LOG ?? `${tmpdir()}/syn3h-island-drive.log`
 
 /** Drive the real island for `seconds` and report where the mind went and how it fared. */
 export function drive(seed: string, seconds: number, verbose = false, vehicleKind: 'buggy' | 'jet' | 'hovercraft' = 'buggy', world_: number | string = 0, countReachable = true) {
@@ -114,7 +115,7 @@ describe('minds on the newer planets', () => {
     '%s: a %s tours safely and keeps moving (BOT_TOUR=1: five minutes, three seeds, lively on most)', (planet, vehicle) => {
       const runs = SEEDS.map(seed => { const r = drive(seed, SECONDS, process.env.BOT_VERBOSE === '1', vehicle, planet, TOUR); record(`${planet} ${vehicle} ${seed}`, r); return r })
       const gravity = runs[0].gravity, unsafe = runs.filter(r => !safe(r, vehicle)).length, dull = runs.filter(r => !lively(r, SECONDS, gravity)).length
-      appendFileSync('/tmp/syn3h-planets.log', `${planet} ${vehicle}: unsafe ${unsafe}/${runs.length} dull ${dull}/${runs.length} ${runs.map(r => `[path ${Math.round(r.path)} wet ${Math.round(r.wet)} flipped ${Math.round(r.flipped)} low ${Math.round(r.low)} slow ${Math.round(r.slow)} cells ${r.cells}/${r.reachable}]`).join(' ')}\n`)
+      appendFileSync(`${tmpdir()}/syn3h-planets.log`, `${planet} ${vehicle}: unsafe ${unsafe}/${runs.length} dull ${dull}/${runs.length} ${runs.map(r => `[path ${Math.round(r.path)} wet ${Math.round(r.wet)} flipped ${Math.round(r.flipped)} low ${Math.round(r.low)} slow ${Math.round(r.slow)} cells ${r.cells}/${r.reachable}]`).join(' ')}\n`)
       for (const r of runs) { expect(safe(r, vehicle), JSON.stringify(r)).toBe(true); expect(r.path, JSON.stringify(r)).toBeGreaterThan(30) }
       if (TOUR) expect(runs.filter(r => lively(r, SECONDS, gravity)).length, JSON.stringify(runs)).toBeGreaterThanOrEqual(2)
     }, 120000)

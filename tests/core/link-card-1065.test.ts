@@ -31,15 +31,15 @@ describe('a plain ?meet= link', () => {
   })
 
   it('opens a Mars animal in a Buggy and asks for the animal, even without a lobby globe', () => {
-    for (const name of ['dust-skimmer', 'rust-tumbler']) {
-      const one = link('meet=' + name), asked = vi.fn(() => start)
-      expect(one.direct).toEqual({ planet: 'ares', vehicle: 'buggy', config: 0 })
-      expect(one.take(arrive('ares', asked))).toBe(start)
-      expect(asked).toHaveBeenCalledWith(name, undefined, undefined, undefined, undefined)
-      for (const prefix of ['room=camp', 'seed=7', 'world=ares.7', 'planet=moon', 'forge=1']) {
-        expect(link(prefix + '&meet=' + name).direct).toBeUndefined()
-      }
+    const one = link('meet=rust-tumbler'), asked = vi.fn(() => start)
+    expect(one.direct).toEqual({ planet: 'ares', vehicle: 'buggy', config: 0 })
+    expect(one.take(arrive('ares', asked))).toBe(start)
+    expect(asked).toHaveBeenCalledWith('rust-tumbler', undefined, undefined, undefined, undefined)
+    for (const prefix of ['room=camp', 'seed=7', 'world=ares.7', 'planet=moon', 'forge=1']) {
+      expect(link(prefix + '&meet=rust-tumbler').direct).toBeUndefined()
     }
+    // Dust skimmers were removed from Rift/Mars spawning (#1745).
+    expect(link('meet=dust-skimmer').direct).toBeUndefined()
   })
 
   it('keeps its start through another planet, uses it once on its own, and then says nothing more', () => {
@@ -63,7 +63,7 @@ describe('the lobby a plain ?meet= link opens', () => {
     const { openLinkCard, lobbyUpdate } = Shell.prototype as unknown as { openLinkCard(): void; lobbyUpdate(this: unknown): void }
     const shell = {
       openLinkCard, menuVisible: true, mobileNudge: { sync() {} }, lobbySpotlight: { open: false }, linkCard: 'ice', galaxy, galaxyWorlds: [{ id: 'alpine' }, { id: 'ice' }], lobbySettings: quiet, lobbySheets: [],
-      publicDirectoryVisible: () => true, activateGalaxyWorld, ...state,
+      publicDirectoryVisible: () => true, destinationBannerVisible: () => true, activateGalaxyWorld, ...state,
     }
     // The tick the game gives a lobby over a world nobody has entered yet (Game.stepLobbyTick): `update` does not run there.
     return { shell, galaxy, activateGalaxyWorld, frame: () => lobbyUpdate.call(shell) }
@@ -81,11 +81,11 @@ describe('the lobby a plain ?meet= link opens', () => {
   })
 
   it('never opens it over what the visitor has opened, then or later', () => {
-    for (const chose of [{ selectedBiome: { recipe: 'alpine' } }, { planetCardEntry: { id: 'custom' } }, { lobbySettings: { ...quiet, isOpen: true } }, { lobbySheets: [{ isOpen: true }] },
+    for (const chose of [{ selectedBiome: { recipe: 'alpine' } }, { biomeBanner: { open: true, isDirectory: false, close: vi.fn() } }, { lobbySettings: { ...quiet, isOpen: true } }, { lobbySheets: [{ isOpen: true }] },
       { started: true }, { inviteOpen: true }, { lobbySpotlight: { open: true } }, { twinChooser: { open: true } }, { creationOpen: true }]) {
       const { shell, activateGalaxyWorld, frame } = lobby(chose)
       frame()
-      Object.assign(shell, { selectedBiome: undefined, planetCardEntry: undefined, lobbySettings: quiet, lobbySheets: [], started: false, inviteOpen: false,
+      Object.assign(shell, { selectedBiome: undefined, biomeBanner: undefined, lobbySettings: quiet, lobbySheets: [], started: false, inviteOpen: false,
         lobbySpotlight: { open: false }, twinChooser: undefined, creationOpen: false })
       frame()
       expect(activateGalaxyWorld, JSON.stringify(chose)).not.toHaveBeenCalled()
@@ -120,7 +120,6 @@ describe('the lobby a plain ?meet= link opens', () => {
         biomeBanner: { open: true, close: vi.fn(), showEntryNotice: vi.fn() },
         publicDirectoryVisible: () => true,
         galaxy: { live: true, setSurfaceWorld: vi.fn() },
-        lobbySolarHour: () => 14,
         roomInput: { value: '' },
         stopAttract: vi.fn(), requestEntryCursor: vi.fn(), syncWorldBiome: vi.fn(), unlockAudio: vi.fn(),
         begin: vi.fn(), onPlay: vi.fn(), say: vi.fn(), closeMenu: vi.fn(),
@@ -150,7 +149,7 @@ describe('the lobby a plain ?meet= link opens', () => {
     const calm = makeShell()
     expect(await enterPublicInstance.call(calm.shell, row, true)).toBe(true)
     expect(calm.descent).not.toHaveBeenCalled()
-    expect(calm.play).toHaveBeenCalledWith(false, false, 14, 'ice')
+    expect(calm.play).toHaveBeenCalledWith(false, false, 'ice')
   })
 
   // The bug: the card's button put back the old Alpine by the sea, and only an answer from the room brought the mountains.
@@ -169,7 +168,7 @@ describe('the lobby a plain ?meet= link opens', () => {
           previews: new PublicPreviews(() => preview),
           dropping: false, savedEntering: false, started: false, menuVisible: true, leftWorld: false,
           selectedBiome: { recipe: 'alpine' }, biomeBanner: { open: true, close: vi.fn(), showEntryNotice: vi.fn() },
-          publicDirectoryVisible: () => true, galaxy: { live: true, setSurfaceWorld: vi.fn() }, lobbySolarHour: () => 14, roomInput: { value: '' },
+          publicDirectoryVisible: () => true, galaxy: { live: true, setSurfaceWorld: vi.fn() }, roomInput: { value: '' },
           stopAttract: vi.fn(), requestEntryCursor: vi.fn(), syncWorldBiome: vi.fn(), unlockAudio: vi.fn(), begin: vi.fn(), onPlay: vi.fn(), say: vi.fn(),
           descent, play: vi.fn(),
         }

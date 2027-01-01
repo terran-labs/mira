@@ -21,7 +21,8 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  attribute, color, cos, float, mix, normalWorld, positionLocal, positionWorld, sin, smoothstep as nodeSmoothstep, time, vec3,
+  attribute, color, cos, float, Fn, fwidth, mix, normalWorld, positionGeometry, positionLocal, positionWorld, sin,
+  smoothstep as nodeSmoothstep, time, vec3,
 } from 'three/tsl'
 import type { System } from '../../core/Game'
 import { drain, type SliceStep } from '../../core/sliced'
@@ -886,7 +887,7 @@ export function buildFallenLogGeometry(mobile: boolean): THREE.BufferGeometry {
     rings, segs,
     0.024, 0.9,
     bark, heartwood,
-    0.54, 0.085,
+    0, 0.085, // The trunk's moss follows the water and the bark in the timber shader.
     true, true,
   )
 
@@ -1237,6 +1238,33 @@ class TimberLighting extends THREE.PhysicalLightingModel {
   }
 }
 
+// In the original trunk X runs along the log, even after it has rolled and
+// tilted into the lake. Stay in this small frame for the fine grain as well:
+// half precision loses centimetres at the world coordinates of the perch.
+function fallenBark(wood: THREE.Node<'vec3'>, dry: THREE.Node<'float'>, damp: THREE.Node<'float'>) {
+  const p = positionGeometry
+  const weather = fastNoise3(p.mul(10)).toVar()
+  const along = p.mul(vec3(13, 76, 76)).add(weather.mul(1.65))
+  const ridges = fastNoise3(along).toVar()
+  const flecks = fastNoise3(p.mul(227).add(ridges)).toVar()
+  const pixel = fwidth(p).length()
+  const close = nodeSmoothstep(.002, .012, pixel).oneMinus()
+  const relief = nodeSmoothstep(.009, .047, pixel).oneMinus()
+  const grit = flecks.mul(close)
+  const split = nodeSmoothstep(.13, .29, ridges.add(grit.mul(.18)))
+  const worn = ridges.mul(-.52).sub(split.mul(.34)).mul(relief).add(grit.mul(.48))
+  const bark = mix(wood, color(0xbab1a2), dry.mul(.42))
+    .mul(weather.mul(.32).add(.91).add(worn).max(.16)).mul(damp.mul(.22).oneMinus())
+
+  // Moss gathers on the damp upper face, breaking into small islands at
+  // the edge. Filter the fine torn edge before it shrinks below a pixel.
+  const fringe = weather.add(ridges.mul(relief).mul(.17)).add(grit.mul(.42))
+  const moss = nodeSmoothstep(.03, .13, fringe.add(damp.mul(.15)).sub(dry.mul(.055)))
+    .mul(nodeSmoothstep(.12, .84, normalWorld.y))
+  const velvet = mix(color(0x283e1d), color(0x8abc63), grit.mul(.87).add(weather).add(.32).clamp())
+  return mix(bark, velvet, moss.mul(.93))
+}
+
 /** Shared procedural wet timber, driftwood and moss material (zero extra textures). */
 export function createLakeWoodMaterial(waterY = 0): THREE.MeshStandardNodeMaterial {
   void waterY
@@ -1270,13 +1298,16 @@ export function createLakeWoodMaterial(waterY = 0): THREE.MeshStandardNodeMateri
   const mossMask = mossNoise.mul(nodeSmoothstep(0.32, 0.82, ny)).mul(dampBand).mul(0.52)
 
   // Apply vertex color (bark / chewed tips / dark lodge throat / mud dome) with calibrated daylight/underwater brightness.
-  const baseCol = color(0xffffff)
   const vc = attribute('color', 'vec3')
   const textured = vc.mul(barkMod)
   const bleached = mix(textured, color(0xbab1a2), dryTop.mul(0.40))
   const wetWood = bleached.mul(float(1).sub(dampBand.mul(0.22)))
   const mossy = mix(wetWood, color(0x3a6434), mossMask)
-  const finalCol = mossy.mul(baseCol)
+  // Logs and lodges already compile separately. Only the instanced trunks
+  // have a common grain direction. Leave the woven sticks and mud alone.
+  const finalCol = Fn((_: unknown[], builder: THREE.NodeBuilder) =>
+    builder.object instanceof THREE.InstancedMesh ? fallenBark(vc, dryTop, dampBand) : mossy
+  )()
 
   mat.colorNode = skipInNormalsPrePass(finalCol, vec3(0.5))
   mat.roughnessNode = skipInNormalsPrePass(

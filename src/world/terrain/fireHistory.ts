@@ -52,7 +52,7 @@ export interface FireHistorySource {
    * may run down an existing lava channel; the live lava still covers the deposit there.
    */
   end?: 'basin' | 'sea' | 'length'
-  /** Texels this source laid basalt on. */
+  /** Distinct texels reached by this source, including overlaps with earlier flows. */
   texels: number
   /** A vent's traced flow, x, y, z per step from the vent down: the provenance of its basalt. */
   path?: Float32Array
@@ -207,6 +207,10 @@ export function buildFireHistory(data: TerrainData): FireHistory | null {
     }
   }
 
+  // Trace each source separately. Two flows can share a channel all the
+  // way to the sea even when their vents are far apart. Only the stronger
+  // deposit supplies the packed texture at a shared texel.
+  const footprint = new Set<number>()
   for (const { v, index } of chosen) {
     const y0 = sampler.heightAt(v.x, v.z)
     // Glass apron, pushed downhill: the far side of the vent's fall line reaches further.
@@ -243,25 +247,27 @@ export function buildFireHistory(data: TerrainData): FireHistory | null {
       path.push([xs(ci), xs(cj), h(ci, cj)])
       if (h(ci, cj) <= 0) { end = 'sea'; break }
     }
-    let laid = 0
+    footprint.clear()
     for (let s = 0; s < path.length; s++) {
       const [px, pz] = path[s]
       const t = path.length > 1 ? s / (path.length - 1) : 0
       const w = (6 + 1.2 * v.size) * (0.7 + 0.9 * t)
       stampDisc(px, pz, w, (k, d) => {
         const b = (1 - smooth(0.55 * w, w, d)) * (1 - 0.25 * t)
-        if (b > basalt[k]) { if (basalt[k] < 0.01) laid++; basalt[k] = b; phase[k] = t }
+        if (b > 0) footprint.add(k)
+        if (b > basalt[k]) { basalt[k] = b; phase[k] = t }
       })
     }
     const last = path[path.length - 1]
     const trace = new Float32Array(path.length * 3)
     path.forEach(([px, pz, py], s) => { trace[s * 3] = px; trace[s * 3 + 1] = py; trace[s * 3 + 2] = pz })
-    sources.push({ kind: 'vent', index, x: v.x, z: v.z, y: y0, startY: path[0][2], length, endY: last[2], end, texels: laid, path: trace })
+    sources.push({ kind: 'vent', index, x: v.x, z: v.z, y: y0, startY: path[0][2], length, endY: last[2], end, texels: footprint.size, path: trace })
   }
 
   // Older levees along the existing lava rivers: earlier flows used the same channels.
   rivers.forEach((river, index) => {
-    let laid = 0, length = 0
+    footprint.clear()
+    let length = 0
     const pts = river.points
     for (let s = 0; s < pts.length; s++) {
       if (s > 0) length += Math.hypot(pts[s].x - pts[s - 1].x, pts[s].z - pts[s - 1].z)
@@ -270,11 +276,12 @@ export function buildFireHistory(data: TerrainData): FireHistory | null {
       stampDisc(pts[s].x, pts[s].z, outer, (k, d) => {
         if (d < inner) return
         const b = 0.6 * (1 - smooth(inner + 0.5 * (outer - inner), outer, d))
-        if (b > basalt[k]) { if (basalt[k] < 0.01) laid++; basalt[k] = b; phase[k] = 0.5 + 0.5 * t }
+        if (b > 0) footprint.add(k)
+        if (b > basalt[k]) { basalt[k] = b; phase[k] = 0.5 + 0.5 * t }
       })
     }
     const p0 = pts[0], pe = pts[pts.length - 1]
-    if (p0) sources.push({ kind: 'river', index, x: p0.x, z: p0.z, y: p0.y, length, endY: pe.y, texels: laid })
+    if (p0) sources.push({ kind: 'river', index, x: p0.x, z: p0.z, y: p0.y, length, endY: pe.y, texels: footprint.size })
   })
 
   // Lay the deposits in order and pack them.

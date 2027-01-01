@@ -319,6 +319,11 @@ const evalSurfBreakSlotFn = Fn(([xz, surfWorld, geom, sPhase, sDir]: [N, N, N, N
   ],
 })
 
+/** Height of the terrain before planet curvature, including dry land. */
+export function splitBedHeightNode(xz: N): N {
+  return splitBedMap.sample(xz.mul(splitBedFrame.x).add(splitBedFrame.y.add(0.5))).level(float(0)).r.add(splitBedFrame.z)
+}
+
 function swellHeightNode(xz: N, baseLevel: N): N {
   let swellSum: N = evalSwellSlotFn(xz, swell[0])
   for (let i = 1; i < swell.length; i++) {
@@ -326,7 +331,7 @@ function swellHeightNode(xz: N, baseLevel: N): N {
   }
   const h: N = swellSum.toVar()
   If(splitSurfActive.greaterThan(0.5), () => {
-    const bedY = splitBedMap.sample(xz.mul(splitBedFrame.x).add(splitBedFrame.y.add(0.5))).level(float(0)).r.add(splitBedFrame.z)
+    const bedY = splitBedHeightNode(xz)
     const sShoal = smoothstep(0, 1, baseLevel.sub(bedY).sub(splitSurfWorld.z).mul(splitSurfWorld.w)).toVar()
     If(sShoal.greaterThan(0.0001), () => {
       let surfSum: N = evalSurfBreakSlotFn(xz, splitSurfWorld, splitSurfGeom[0], splitSurfPhase[0], splitSurfDir[0])

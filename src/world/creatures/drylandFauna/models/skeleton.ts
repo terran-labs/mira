@@ -151,10 +151,10 @@ export function eyes(ctx: Coat, frame: T.Group, head: T.Group, x: number, y: num
   return (blink: number) => { line.scale.y = 1-.958*blink }
 }
 
-export function whiskers(face: Sculpt, x: number, y: number, z: number, length: number) {
+export function whiskers(face: Sculpt, x: number, y: number, z: number, length: number, thin?: true) {
   for (const s of sides) for (const i of [-1,0,1]) {
     face.loft([[x,y,s*z,length*.011],[x+length*.08,y+length*.09*i,s*(z+length*.46),length*.007],
       [x+length*(.21*i-.09),y+length*(.22*i-.055),s*(z+length),length*.001]],
-    milk,{ rings:4, steps:2, near:'only' })
+    milk,{ rings:thin && face.mobile ? 9 : 4, steps:2, near:'only', thin:thin ? 'whisker' : undefined })
   }
 }

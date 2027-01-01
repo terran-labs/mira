@@ -1,11 +1,12 @@
 /** Offline audio acceptance and an audition artifact. Run through the shared heavy queue. */
 import '../../tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
+import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 const base = process.env.MIRA_URL
 assert.ok(base, 'MIRA_URL is required')
-const out = process.env.MIRA_OUT ?? '/tmp/syn3h-gear-audio'
+const out = process.env.MIRA_OUT ?? `${tmpdir()}/syn3h-gear-audio`
 await mkdir(out, { recursive: true })
 const browser = await chromium.launch({ channel: 'chrome', headless: true })
 try {

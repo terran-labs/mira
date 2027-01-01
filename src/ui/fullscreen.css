@@ -1,7 +1,8 @@
-/* On narrow phones let the placeholder use the empty clear button's space.
-   Once typing starts, keep the clear target and reclaim the magnifier's space. */
-@media (max-width: 375px) {
-  :root .mira-shell .world-inspector .rail-command:has(> .rail-fullscreen:not([hidden])) {
+/* The desktop rail can be as narrow as the phone drawer. Let Search use the
+   clear button's space while empty, then the magnifier's space while typing. */
+.mira-shell > .world-inspector > .rail-command { container: commands / inline-size; }
+@container commands (max-width: 385px) {
+  :root .mira-shell.exploration-ui > .world-inspector > .rail-command:has(> .rail-help) {
     & > .rail-search-icon { left: 10px; }
     & > input.wi-search[type=search]:placeholder-shown {
       padding-inline: 32px 8px;
@@ -11,5 +12,13 @@
       padding-left: 12px;
     }
     & > input:not(:placeholder-shown) + .rail-search-icon { display: none; }
+  }
+}
+/* Keep four touch targets and the full placeholder on the smallest phones. */
+@container commands (max-width: 336px) {
+  :root .mira-shell.exploration-ui > .world-inspector > .rail-command:has(> .rail-fullscreen:not([hidden])) {
+    & > button { width: 44px; }
+    & > .rail-search-icon { display: none; }
+    & > input.wi-search[type=search]:placeholder-shown { padding-inline: 10px; }
   }
 }

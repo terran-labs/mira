@@ -295,6 +295,14 @@ export const worldGravity = defineParam({
   default: 9.81, min: 0.81, max: 18.81, step: 0.01,
 })
 
+export const MARS_GRAVITY = 3.72
+export const MARS_ATMOSPHERE = 0.32
+/** Flight density relative to Earth. The Moon keeps its clear sky at every setting. */
+export const worldAtmosphere = defineParam({
+  id: 'world.atmosphere', label: 'Atmospheric Density', group: 'World', scope: 'world',
+  default: 1, min: 0, max: 3, step: 0.01,
+})
+
 // Stable numeric wire values. Links may also name the weather directly.
 export const VOLCANIC_SKIES = ['auto', 'void-ion-ring', 'lenticular-anvil', 'pyrocumulus-lightning', 'laminar-strata-rays'] as const
 export const volcanicSkyRegime = defineParam<number>({
@@ -353,6 +361,14 @@ export const spindrift = defineParam<number>({
   id: 'weather.spindrift', label: 'Blowing snow and ice crystals (0 off, 1 light, 2 full)', group: 'Weather', scope: 'client',
   default: 2, min: 0, max: 2, step: 1,
 })
+export const seaDrift = defineParam<number>({
+  id: 'weather.seaDrift', label: 'Low winding snow drift over a frozen sea (0 off, 1 on)', group: 'Weather', scope: 'client',
+  default: 1, min: 0, max: 1, step: 1,
+})
+export const sandGusts = defineParam<number>({
+  id: 'weather.sandGusts', label: 'Wind-transport sand gusts on Desert and Mars (0 off, 1 light, 2 full)', group: 'Weather', scope: 'client',
+  default: 2, min: 0, max: 2, step: 1,
+})
 
 export const localizedThermals = defineParam<number>({
   id: 'weather.localizedThermals', label: 'Localized thermals', group: 'Weather', scope: 'world',
@@ -372,6 +388,12 @@ export const waterWakeCaustics = defineParam<number>({
   default: 0, min: 0, max: 1, step: 1,
 })
 
+/** Strength of the vehicle contact patch when both real shadow paths are off. */
+export const vehicleGroundShade = defineParam({
+  id: 'vehicle.groundShade', label: 'Vehicle ground shade', group: 'Graphics', scope: 'client',
+  default: 0, min: 0, max: 1, step: 0.01,
+})
+
 /** Altitude of the lava or sea surface in metres. */
 export const worldLavaAltitude = defineParam({
   id: 'world.lavaAltitude', label: 'Sea level (m)', group: 'World', scope: 'world',
@@ -389,6 +411,11 @@ export const snowGlints = defineParam({ ...snowFinish, id: 'terrain.snowGlints',
  */
 export const snowSunGlints = defineParam({
   id: 'terrain.snowSunGlints', label: 'Sunlit snow crystal glints', group: 'Terrain', scope: 'client',
+  default: 1, min: 0, max: 1, step: 1,
+})
+
+export const seaIceGlint = defineParam<number>({
+  id: 'terrain.seaIceGlint', label: 'Sea ice highlight facets', group: 'Terrain', scope: 'client',
   default: 1, min: 0, max: 1, step: 1,
 })
 
@@ -587,4 +614,53 @@ export const surfaceSeaIceGrip = defineParam({
 export const surfaceSeaIceFriction = defineParam({
   id: 'surface.friction.seaIce', label: 'Collider friction on the frozen sea', group: 'Surfaces', scope: 'world',
   default: 0.06, min: 0.05, max: 1.0, step: 0.01,
+})
+
+/**
+ * Organic asymmetric celestial convergence alignment (#1616, #1671).
+ * 0 is OFF (default, strictly zero-delta normal orbital ephemeris and identical channel parity).
+ * Values in (0, 1] smoothly gather 3 bodies in an asymmetric non-collinear composition above
+ * the horizon with varied sizes, altitudes, and coherent crescent-to-gibbous lighting.
+ */
+export const skyConvergence = defineParam({
+  id: 'sky.convergence',
+  label: 'Celestial convergence (0 off, 1 aligned)',
+  group: 'Sky',
+  scope: 'client',
+  default: 0,
+  min: 0,
+  max: 1,
+  step: 0.005,
+})
+
+/**
+ * Composition selector for celestial convergence when sky.convergence > 0 (#1671):
+ * 0 = organic-triad (asymmetric 3-body convergence with glacial moon, default),
+ * 1 = ringed-conjunction (close ice-ringed pair + distant high wanderer),
+ * 2 = glacial-moon-triad (prominent cratered glacial moon + two distant worlds).
+ */
+export const skyConvergenceStyle = defineParam({
+  id: 'sky.convergenceStyle',
+  label: 'Celestial convergence layout (0 triad, 1 ringed, 2 moon)',
+  group: 'Sky',
+  scope: 'client',
+  default: 0,
+  min: 0,
+  max: 2,
+  step: 1,
+})
+
+/**
+ * Canonical procedural overhead icy planetary ring arch on Glacial (Sylnathea) (#1671, #1678).
+ * 1 is full default strength; 0 suppresses the overhead arch cleanly (also serves as A/B GPU probe switch).
+ */
+export const skyGlacialRing = defineParam({
+  id: 'sky.glacialRing',
+  label: 'Glacial icy ring arch (0 off, 1 full)',
+  group: 'Sky',
+  scope: 'client',
+  default: 1,
+  min: 0,
+  max: 1,
+  step: 0.05,
 })

@@ -47,14 +47,7 @@ export const REDWOOD_YOUNG_CROWN_RADIUS = 6.5
 /** Radius of a young redwood's foot at scale 1, with the widest girth. */
 export const REDWOOD_YOUNG_FOOT_RADIUS = 1.3
 export const REDWOOD_YOUNG_SCALE_MIN = 0.4
-/**
- * A fallen redwood at scale 1 (redwoods/redwoodLog.ts): 16 m along its own X from the torn root
- * plate at -8 to the broken end at +8, its axis `axisY` above its origin. `radius` is the solid
- * trunk's, `rootRadius` the root plate's, a ball at `rootAt` along the axis. It beds `sink` into
- * the ground. One or two lie in each grove that has the shade for one (REDWOOD_LOG_SITE), carried in
- * the tree list as SPECIES.redwoodLog.
- */
-export const REDWOOD_LOG = { half: 8, radius: 1.3, rootRadius: 2.3, rootAt: -7.4, axisY: 1.18, sink: 0.25, scaleMin: 0.85, scaleMax: 1.1 } as const
+export { REDWOOD_LOG, REDWOOD_STUMP } from './redwoods/dimensions'
 /**
  * Where a fallen log may lie. The first rule took the first clear place it tried, and on Alpine
  * 894493 that was the grove's fringe: meadow grass underfoot and a base ten metres off (frames of
@@ -75,14 +68,6 @@ export const REDWOOD_LOG_SITE = { cover: 1, tries: 400, trunkGap: 3.5, padBerth:
  * is the drawn instance turned k times 22.5 degrees about the vertical, which carries its own +X
  * to (cos, -sin). Written out, so the planting uses no trigonometry.
  */
-/**
- * The old stump at the heart of a ring of redwoods (redwoods/redwoodStump.ts), carried in the tree list
- * as SPECIES.redwoodStump at scale 1. Not a standing tree: it shades nothing. `seed` grows the one
- * stump drawn and sizes its collider (redwoodStumpSize); `most` is the widest any seed's stump
- * reaches with its root folds, for the bots' grid and the ferns, which do not grow the model.
- */
-export const REDWOOD_STUMP = { seed: 29, most: 3, sink: 0.1 } as const
-
 export const LOG_HEADINGS: readonly (readonly [number, number])[] = [
   [1, 0], [0.92388, -0.382683], [0.707107, -0.707107], [0.382683, -0.92388],
   [0, -1], [-0.382683, -0.92388], [-0.707107, -0.707107], [-0.92388, -0.382683],

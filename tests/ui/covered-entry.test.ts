@@ -65,6 +65,7 @@ function flight() {
     startReturn: vi.fn(),
   })
   const shell = Object.assign(Object.create(Shell.prototype), {
+    roomInput: { value: 'party' },
     game: { holdDraws: false }, ground: { staged: false }, overlay: Object.assign(new EventTarget(), { inert: false, style: { removeProperty: vi.fn() } }),
     audio: loadingAudio(), element: { classList: { add: vi.fn(), remove: vi.fn() } }, galaxy, abort: new AbortController(),
     descentPose: vi.fn(() => vi.fn()), waitForEntryWorld: vi.fn(async () => {}),
@@ -72,6 +73,61 @@ function flight() {
   })
   return { shell, galaxy, page, input }
 }
+
+it.each([false, true])('warms the canyon flight over the same spot it reveals (connected %s)', async connected => {
+  const { shell, galaxy } = flight()
+  vi.spyOn(galaxy, 'descend').mockResolvedValue(true)
+  const camera = shell.game.camera = new PerspectiveCamera()
+  const start = { position: camera.position.clone().set(4, 125, -298), heading: 1 }
+  const x = start.position.x + (connected ? 8 : 0)
+  let placed = false
+  shell.canyonArrival = () => start
+  shell.sessionNet = () => ({ connected })
+  shell.waitForEntryWorld = async () => { placed = connected }
+  shell.onPrepareWorldArrival = () => { placed = true }
+  shell.arrivalVehicle = () => placed ? { x, z: -298, heading: 1, altitude: 1 } : { x: -340, z: -887, heading: 0, altitude: 1 }
+  shell.ground.heightAt = () => 124
+  shell.cinematic = { clearCinematicPose: vi.fn(), setCinematicPose: vi.fn() }
+  delete shell.descentPose
+  const covered = camera.position.clone()
+  shell.warmEntryGraphics = async () => {
+    covered.copy(camera.position)
+    expect(shell.game.arrivalView?.top).toEqual(covered)
+  }
+  const entering = shell.descent('ares', () => { shell.started = true })
+  await vi.runAllTimersAsync()
+  await entering
+  expect(covered).toEqual(camera.position)
+  expect(covered.x).toBeGreaterThan(x)
+  expect(shell.game.arrivalView).toBeUndefined()
+})
+
+it('launches one Fire dive after selection and keeps the player under cover until the first world is ready', async () => {
+  const { shell, galaxy } = flight()
+  vi.stubGlobal('window', {})
+  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  galaxy.options.worlds = [{ id: 'volcanic' }]
+  const dive = vi.spyOn(galaxy, 'descend').mockResolvedValue(true)
+  let resume!: () => void
+  const choose = vi.fn(), join = vi.fn()
+  Object.assign(shell, {
+    galaxyWorlds: galaxy.options.worlds, stopAttract: vi.fn(), unlockAudio: vi.fn(), requestEntryCursor: vi.fn(),
+    deferEntry: (enter: () => void) => { resume = enter; return true },
+    chooseFirstWorld: choose, firstFlight: vi.fn(), changesWorld: () => false, canSwitchPublicPlanet: () => false,
+    begin: () => { shell.started = true }, onPlay: join,
+  })
+  shell.tapWorld('volcanic')
+  expect(choose).toHaveBeenCalledBefore(dive)
+  expect(shell.firstFlight).toHaveBeenCalledWith(dive.mock.results[0].value)
+  await vi.runAllTimersAsync()
+  expect(join).not.toHaveBeenCalled()
+  expect(shell.game.holdDraws).toBe(true)
+  resume()
+  await vi.runAllTimersAsync()
+  expect(dive).toHaveBeenCalledOnce()
+  expect(join).toHaveBeenCalledOnce()
+  expect(shell.game.holdDraws).toBe(false)
+})
 
 it('gives a deferred cinematic flight the first loading hold for its warp', async () => {
   const { shell, galaxy } = flight()
@@ -234,7 +290,7 @@ it('takes gesture-only input immediately and joins from the lobby form once the 
   vi.stubGlobal('matchMedia', () => ({ matches: false }))
   Object.assign(shell, { menuVisible: true, stopAttract: vi.fn(), requestEntryCursor: vi.fn(), unlockAudio: vi.fn(),
     begin: vi.fn(), onPlay: vi.fn(), descent: vi.fn() })
-  shell.play(true, false, 13, 'desert')
+  shell.play(true, false, 'desert')
   expect(shell.requestEntryCursor).toHaveBeenCalledOnce()
   expect(shell.unlockAudio).toHaveBeenCalledOnce()
   expect(shell.begin).not.toHaveBeenCalled()
@@ -243,7 +299,7 @@ it('takes gesture-only input immediately and joins from the lobby form once the 
   expect(destination).toBe('desert')
   covered()
   expect(shell.begin).toHaveBeenCalledOnce()
-  expect(shell.onPlay).toHaveBeenCalledWith({ timeOfDay: 13, automatic: false })
+  expect(shell.onPlay).toHaveBeenCalledWith({ automatic: false })
 })
 
 it('uses the covered entry when returning after Exit World', () => {
@@ -343,7 +399,7 @@ it.each([false, true])('keeps deferred direct entry muted and only cues a manual
   const sessionNet = vi.fn(() => ({ connected: true, arrivalPlacementPending: false, joinStatus: '' }))
   Object.assign(shell, {
     menuVisible: true, closeMenu: () => { shell.menuVisible = false },
-    stopAttract: vi.fn(), unlockAudio: vi.fn(), requestEntryCursor: vi.fn(), lobbySolarHour: () => 13,
+    stopAttract: vi.fn(), unlockAudio: vi.fn(), requestEntryCursor: vi.fn(),
     begin: () => { shell.started = true }, sessionNet,
     onPlay: () => {
       expect(holds).toBe(2)
@@ -353,7 +409,7 @@ it.each([false, true])('keeps deferred direct entry muted and only cues a manual
     onWorldArrival: vi.fn(() => expect.soft(holds).toBe(0)),
   })
   const releasePending = shell.audio.holdLoadingAudio()
-  shell.resumeDeferredEntry(() => shell.play(false, automatic, undefined, 'desert'), releasePending)
+  shell.resumeDeferredEntry(() => shell.play(false, automatic, 'desert'), releasePending)
   expect(holds).toBe(1)
   expect(shell.game.holdDraws).toBe(true)
   await vi.runAllTimersAsync()
@@ -1103,7 +1159,8 @@ it('overlaps warmCpuDuringBatch with WebGPU batch.ready(), emits Compiling graph
     },
   })
   let entryResolved = false
-  const entryRun = game.precompile((label?: string) => { if (label) labels.push(label) }).then(() => { entryResolved = true })
+  const settleHour = vi.fn()
+  const entryRun = game.precompile((label?: string) => { if (label) labels.push(label) }, settleHour).then(() => { entryResolved = true })
   await vi.advanceTimersByTimeAsync(20)
   // Both batch.ready() and warmCpuDuringBatch are running concurrently, and the label moved to Compiling graphics pipelines.
   expect(labels).toContain('Compiling graphics pipelines')
@@ -1114,11 +1171,13 @@ it('overlaps warmCpuDuringBatch with WebGPU batch.ready(), emits Compiling graph
   await vi.advanceTimersByTimeAsync(20)
   expect(cpuFinished).toBe(false)
   expect(entryResolved).toBe(false)
+  expect(settleHour).not.toHaveBeenCalled()
   releaseCpu()
   await vi.advanceTimersByTimeAsync(200)
   await entryRun
   expect(cpuFinished).toBe(true)
   expect(entryResolved).toBe(true)
+  expect(settleHour).toHaveBeenCalledOnce()
 })
 
 it('still completes warmCpuDuringBatch before entry resolves on WebGL2 with no CoveredPipelines batch', async () => {
@@ -1157,19 +1216,40 @@ it('kicks off prefetchEntryFleet when Play enters waitForEntryWorld', async () =
   await waiting
 })
 
-it('starts prefetchEntryFleet at descent start and hands straight to clearCinematicPose(0.9) without a 1.2 s settle stall (#151)', async () => {
+it('builds no shader and lifts no cover until the entered ground has its files (#926)', async () => {
+  let arrived!: () => void
+  const entryGround = vi.fn(() => new Promise<void>(resolve => { arrived = resolve }))
+  const precompile = vi.fn(async () => {})
+  const status = { setAttribute: vi.fn(), remove: vi.fn() }
+  vi.stubGlobal('document', { createElement: () => status })
+  const shell = Object.assign(Object.create(Shell.prototype), {
+    bottomStack: { isConnected: true, append: vi.fn() }, ground: { entryGround }, game: { precompile },
+  })
+  const warming = shell.warmEntryGraphics()
+  await Promise.resolve()
+  expect(entryGround).toHaveBeenCalledOnce()
+  expect(precompile).not.toHaveBeenCalled()
+  arrived()
+  await warming
+  expect(precompile).toHaveBeenCalledOnce()
+  expect(status.remove).toHaveBeenCalledOnce()
+})
+
+it('starts on the entry fleet\'s files and shapes at descent start, builds no vehicle in the dive (#866), and hands straight to clearCinematicPose(0.9) without a 1.2 s settle stall (#151)', async () => {
   const { shell, galaxy } = flight()
-  const prefetchEntryFleet = vi.fn()
+  const prefetchEntryFleet = vi.fn(), shapeEntryFleet = vi.fn()
   const clearCinematicPose = vi.fn()
   const camera = { position: { copy: vi.fn(), distanceTo: () => 50 } }
-  Object.assign(shell.game, { prefetchEntryFleet, camera })
+  Object.assign(shell.game, { prefetchEntryFleet, shapeEntryFleet, camera })
   Object.assign(shell, { cinematic: { setCinematicPose: vi.fn(), clearCinematicPose } })
   const build = vi.fn(() => { shell.started = true })
   const arriving = shell.descent('desert', build)
-  expect(prefetchEntryFleet).toHaveBeenCalledOnce()
+  expect(shapeEntryFleet).toHaveBeenCalledOnce()
   expect(build).not.toHaveBeenCalled()
   expect(galaxy.setSurfaceWorld).not.toHaveBeenCalled()
   expect(shell.descentPose).not.toHaveBeenCalled()
+  // Making the vehicles is under-cover work (waitForEntryWorld, replaced here): it held the dive for long frames.
+  expect(prefetchEntryFleet).not.toHaveBeenCalled()
   galaxy.flightDone = true
   galaxy.afterDiveDraw()
   await vi.advanceTimersByTimeAsync(16)

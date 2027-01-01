@@ -14,7 +14,8 @@ import sys
 import time
 import uuid
 
-root = Path(os.environ.get('MIRA_HEAVY_ROOT', '/tmp/syn3h-heavy-v2'))
+# Host sessions can have different TMPDIRs. All must see the same slots and release hold.
+root = Path(os.environ.get('MIRA_HEAVY_ROOT') or '/tmp/syn3h-heavy-v2')
 root.mkdir(parents=True, exist_ok=True)
 # One heavy slot and one fast slot (#1050). This machine is also the Host the owner talks to: on
 # 24 December 2026 three heavy and two fast slots, a release's own suite and thirty live threads held

@@ -2,23 +2,19 @@ import { CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, ESCORT_SECONDS, cr
 import { nearestImage, wrapCoord } from '../../../../shared/wrap'
 import { creatureKept, creatureRoom, creatureRoomEpoch, currentCreatureEvent } from '../events'
 import type { WorldPerson } from '../../people'
-import { ARES, TUMBLERS, type AresPlan, type Segment } from './plan'
+import { ARES, TUMBLERS, type AresPlan, type Leg } from './plan'
 
 interface Point { x: number; z: number }
 export interface Park extends Point { radius: number; anchor: Point }
 const { abs, acos, atan2, ceil, cos, hypot, max, min, sin, sqrt } = Math
 
-/** All five tracks, including the climb and the short walk out of the heap. The same
- * lines are used for every arrival, however long a visitor leaves the car there. */
+/** Sample the actual routes, including short trips to a feeding patch. */
 export function roundWay(plan: AresPlan): Point[] {
   const way: Point[] = []
-  for (const s of plan.segments) {
-    if (s.kind === 'look') continue
-    for (let i = 0; i < TUMBLERS; i++) {
-      const dx = s.bx[i] - s.ax[i], dz = s.bz[i] - s.az[i]
-      const steps = ceil(hypot(dx, dz) / 2)
-      for (let k = 0; k < steps; k++) way.push({ x: s.ax[i] + dx * k / steps, z: s.az[i] + dz * k / steps })
-    }
+  for (const { legs } of plan.routines) for (const s of legs) {
+    const dx = s.bx - s.ax, dz = s.bz - s.az
+    const steps = ceil(hypot(dx, dz) / 2)
+    for (let k = 0; k < steps; k++) way.push({ x: s.ax + dx * k / steps, z: s.az + dz * k / steps })
   }
   return way
 }
@@ -143,28 +139,28 @@ function outside(x: number, z: number, car: Park): Point {
 
 /** Replace only the obstructed stretch by its two tangents and the shorter arc
  * between them. Keep the timetable, distributing its travel over the new length. */
-export function passParked(p: Point, s: Segment, i: number, cars: readonly Park[]) {
+export function passParked(p: Point, s: Leg, cars: readonly Park[]) {
   for (const car of cars) {
     const r = car.radius
     if (abs(p.x - car.x) > 4 * r || abs(p.z - car.z) > 4 * r) continue
-    const dx = s.bx[i] - s.ax[i], dz = s.bz[i] - s.az[i], length = hypot(dx, dz)
+    const dx = s.bx - s.ax, dz = s.bz - s.az, length = hypot(dx, dz)
     if (!length) { Object.assign(p, outside(p.x, p.z, car)); continue }
     const ux = dx / length, uz = dz / length
-    const centre = (car.x - s.ax[i]) * ux + (car.z - s.az[i]) * uz
+    const centre = (car.x - s.ax) * ux + (car.z - s.az) * uz
     const nearest = max(0, min(length, centre))
-    if (hypot(s.ax[i] + nearest * ux - car.x, s.az[i] + nearest * uz - car.z) >= r) continue
+    if (hypot(s.ax + nearest * ux - car.x, s.az + nearest * uz - car.z) >= r) continue
     const lo = max(0, centre - 3 * r), hi = min(length, centre + 3 * r)
     // A last shove, or roundoff at the end of a segment, can be just past the
     // endpoint. It still belongs at the same stop as the following segment.
-    const along = min(length, max(0, (p.x - s.ax[i]) * ux + (p.z - s.az[i]) * uz))
+    const along = min(length, max(0, (p.x - s.ax) * ux + (p.z - s.az) * uz))
     if (along < lo || along > hi || hi <= lo) continue
-    const a = outside(s.ax[i] + ux * lo, s.az[i] + uz * lo, car)
-    const b = outside(s.ax[i] + ux * hi, s.az[i] + uz * hi, car)
+    const a = outside(s.ax + ux * lo, s.az + uz * lo, car)
+    const b = outside(s.ax + ux * hi, s.az + uz * hi, car)
     const ax = a.x - car.x, az = a.z - car.z, bx = b.x - car.x, bz = b.z - car.z
     const cross = ax * bz - az * bx, dot = ax * bx + az * bz
     const alpha = acos(min(1, r / hypot(ax, az))), beta = acos(min(1, r / hypot(bx, bz)))
     // A car creeping across the line must not reverse the arc midway.
-    const side = ux * (car.anchor.z - s.az[i]) - uz * (car.anchor.x - s.ax[i]) < -.25 ? -1 : 1
+    const side = ux * (car.anchor.z - s.az) - uz * (car.anchor.x - s.ax) < -.25 ? -1 : 1
     const sweep = abs(atan2(cross, dot))
     const angle = (side * cross < 0 ? 2 * Math.PI - sweep : sweep) - alpha - beta
     const u = (along - lo) / (hi - lo)

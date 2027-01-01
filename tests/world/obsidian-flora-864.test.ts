@@ -219,7 +219,8 @@ describe.each(WORLDS)('%s, seed %i', (planet, seed) => {
 
 describe('two friends in one world', () => {
   it('have the same plants in the same places when one keeps wider lava banks bare: some are hidden, none is moved', () => {
-    const sampler = world(7, 1, 'volcanic'), ground = fireGround(sampler), hit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
+    // Many trees must stand by the lava here. On a world with one or two, any change of the ground empties the sample.
+    const sampler = world(29, 1, 'volcanic'), ground = fireGround(sampler), hit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
     const mine = () => {
       const grove = createObsidianGrove(new T.Scene(), sampler, [], ground)!, glass = [...grove.sites]
       grove.dispose()
@@ -233,6 +234,7 @@ describe('two friends in one world', () => {
       const kept = new Set(wide[forest].map(p => JSON.stringify(p))), all = usual[forest].map(p => JSON.stringify(p))
       expect([...kept].filter(p => !all.includes(p)), `${forest} moved`).toEqual([])
       expect(usual[forest].filter((p, i) => !kept.has(all[i]) && !bankAt(ground.banks, p.x, p.z, margin + p.radius, hit)), `${forest} hidden away from the lava`).toEqual([])
+      expect(wide[forest].filter(p => bankAt(ground.banks, p.x, p.z, margin + p.radius, hit)), `${forest} left standing by the lava`).toEqual([])
     }
     expect(wide.fire.length).toBeLessThan(usual.fire.length)
   })

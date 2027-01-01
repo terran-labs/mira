@@ -173,13 +173,13 @@ describe('Desert paddle fans',()=>{
         mesh.getMatrixAt(i,stock)
         const blade=g.getAttribute('position'), delta=g.getAttribute('stockDelta')
         const rim:number[]=[], heights:number[]=[]
-        const coords=g.getAttribute('uv')
+        const surface=g.getAttribute('stockNormal')
         for (let j=0;j<blade.count;j++) {
           const p=new T.Vector3().fromBufferAttribute(blade,j).applyMatrix4(stock)
           p.addScaledVector(new T.Vector3().fromBufferAttribute(delta,j),state.getY(i))
           p.y+=p.x*state.getZ(i)+p.z*state.getW(i)
           heights.push(p.y-slope(p.x,p.z))
-          if (coords.getY(j)===-1) rim.push(p.y-slope(p.x,p.z))
+          if (surface.getW(j)===-1) rim.push(p.y-slope(p.x,p.z))
         }
         expect(rim.length).toBeGreaterThan(0)
         expect(Math.max(...rim)).toBeLessThan(0)

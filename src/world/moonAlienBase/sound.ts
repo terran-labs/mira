@@ -1,4 +1,5 @@
 import type { Vec3Like } from '../terrain/sampler'
+import { bays } from './bays'
 import type { Flight } from './flight'
 
 /** Route all voices, including the horn reply, through the game's music
@@ -6,12 +7,14 @@ import type { Flight } from './flight'
 export class Resonance {
   private sources: OscillatorNode[] = []
   private panners: PannerNode[] = []
+  private signals: AudioParam[] = []
   private readonly level: GainNode
   constructor(private ctx: AudioContext, readonly bus: GainNode) {
     this.level = ctx.createGain()
     this.level.gain.value = 0
     this.level.connect(bus)
-    for (const tones of [[73.42, 110, 147.14], [440, 441.3], [659, 661]]) {
+    const voices = [[73.42, 110, 147.14], [440, 441.3], [659, 661], ...bays.map((_, i) => [220 + i*110])]
+    for (const tones of voices) {
       const p = ctx.createPanner()
       p.refDistance = 12
       p.rolloffFactor = 1.6
@@ -20,7 +23,10 @@ export class Resonance {
       for (const hz of tones) {
         const osc = ctx.createOscillator(), gain = ctx.createGain()
         osc.frequency.value = hz
-        gain.gain.value = hz < 200 ? .035 : .006
+        if (tones.length === 1) {
+          gain.gain.value = 0
+          this.signals.push(gain.gain)
+        } else gain.gain.value = hz < 200 ? .035 : .006
         osc.connect(gain).connect(p)
         osc.start()
         this.sources.push(osc)
@@ -32,7 +38,9 @@ export class Resonance {
     const now = this.ctx.currentTime
     this.level.gain.setTargetAtTime(gain, now, .08)
     this.panners.forEach((p, i) => {
-      const offset = flight.craft[i - 1]
+      const ship = flight.visitors[i-3]
+      if (ship) this.signals[i-3].setTargetAtTime(ship.reply*.06, now, .04)
+      const offset = ship?.position ?? flight.craft[i - 1]
       p.positionX.value = site.x + (offset?.x ?? 0)
       p.positionY.value = site.y + (offset?.y ?? 4)
       p.positionZ.value = site.z + (offset?.z ?? 0)

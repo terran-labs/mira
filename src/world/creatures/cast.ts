@@ -359,7 +359,7 @@ function* mount(ctx: WorldFaunaContext, suited: readonly CastFamily[], keep: Kee
         if (!one) {
           if (gone && family.ahead) {
             ground?.settle()
-            yield* family.ahead(habitat)
+            yield* keep ? keep.aheadSteps(family.id, () => family.ahead!(habitat)) : family.ahead(habitat)
           }
           if (gone) {
             if (reshape) reshape.old.halfway = true

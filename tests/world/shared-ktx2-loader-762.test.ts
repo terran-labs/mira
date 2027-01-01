@@ -17,6 +17,7 @@ const tracker = vi.hoisted(() => ({
   detectSupportCalls: 0,
   parseCalls: 0,
   disposeCalls: 0,
+  unpackerFails: false,
 }))
 
 vi.mock('three/addons/loaders/KTX2Loader.js', () => {
@@ -30,12 +31,8 @@ vi.mock('three/addons/loaders/KTX2Loader.js', () => {
       tracker.transcoderPaths.push(path)
       return this
     }
-    detectSupport() {
-      tracker.detectSupportCalls++
-      return this
-    }
-    parse(_buf: ArrayBuffer, onLoad: (tex: THREE.CompressedArrayTexture) => void) {
-      tracker.parseCalls++
+    setPriority() { return this }
+    init() {
       if (!this.inited) {
         this.inited = true
         if (tracker.active > 0) {
@@ -44,6 +41,15 @@ vi.mock('three/addons/loaders/KTX2Loader.js', () => {
         tracker.active++
         if (tracker.active > tracker.maxActive) tracker.maxActive = tracker.active
       }
+      return tracker.unpackerFails ? Promise.reject(new Error('no unpacker')) : Promise.resolve()
+    }
+    detectSupport() {
+      tracker.detectSupportCalls++
+      return this
+    }
+    parse(_buf: ArrayBuffer, onLoad: (tex: THREE.CompressedArrayTexture) => void) {
+      tracker.parseCalls++
+      void this.init()
       queueMicrotask(() => {
         const tex = new THREE.DataArrayTexture(new Uint8Array(4 * 4 * 2 * 4), 4, 4, 2)
         onLoad(tex as unknown as THREE.CompressedArrayTexture)
@@ -59,7 +65,7 @@ vi.mock('three/addons/loaders/KTX2Loader.js', () => {
   return { KTX2Loader: FakeKTX2Loader }
 })
 
-import { disposeSharedKtx2Loader, getSharedKtx2Loader } from '../../src/world/terrain/sharedKtx2Loader'
+import { disposeSharedKtx2Loader, getSharedKtx2Loader, startSharedUnpacker } from '../../src/world/terrain/sharedKtx2Loader'
 import { fetchAndTranscodeTerrainPack } from '../../src/world/terrain/pbrTerrainPackLoad'
 
 describe('Shared KTX2Loader singleton (#762)', () => {
@@ -75,6 +81,7 @@ describe('Shared KTX2Loader singleton (#762)', () => {
     tracker.detectSupportCalls = 0
     tracker.parseCalls = 0
     tracker.disposeCalls = 0
+    tracker.unpackerFails = false
     ;(globalThis as { window?: unknown }).window = { location: { origin: 'https://mira.test' } }
     globalThis.fetch = vi.fn(async () => ({
       ok: true,
@@ -114,6 +121,28 @@ describe('Shared KTX2Loader singleton (#762)', () => {
     expect(tracker.constructed).toBe(1)
     expect(tracker.parseCalls).toBe(3)
     expect(warnSpy).not.toHaveBeenCalled()
+  })
+
+  it('fetches the unpacker beside the pack, before there is a renderer, and unpacks once there is one (#926)', async () => {
+    let attach!: (renderer: THREE.WebGPURenderer) => void
+    const pack = fetchAndTranscodeTerrainPack('mars', 'mobile', new Promise(resolve => { attach = resolve }), undefined, 'low')
+    expect(tracker.active).toBe(1)
+    expect(globalThis.fetch).toHaveBeenCalledOnce()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(tracker.parseCalls).toBe(0)
+    attach({ id: 'late' } as unknown as THREE.WebGPURenderer)
+    expect((await pack).texture).toBeDefined()
+    expect(tracker).toMatchObject({ constructed: 1, detectSupportCalls: 1, parseCalls: 1 })
+  })
+
+  it('asks for the unpacker again after its download failed (#926)', async () => {
+    tracker.unpackerFails = true
+    startSharedUnpacker()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(tracker.active).toBe(0)
+    tracker.unpackerFails = false
+    startSharedUnpacker()
+    expect(tracker).toMatchObject({ constructed: 2, active: 1, maxActive: 1 })
   })
 
   it('disposes the previous loader before creating a replacement when the renderer changes', () => {

@@ -9,11 +9,9 @@
  *
  * On an airless world the clouds move exactly as before (the Moon has none anyway).
  */
+import { CLOUD_STORM_SPEEDUP } from '../../../shared/cloudMotion'
 import type { Terrain } from '../Terrain'
 import { type WindFrame, currentWindFrame, weatherTime, windHeading } from './wind'
-
-/** How much faster the clouds move in a gale than in calm air. */
-export const CLOUD_STORM_SPEEDUP = 2
 
 const frame = {} as WindFrame
 

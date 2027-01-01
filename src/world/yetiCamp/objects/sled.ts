@@ -31,7 +31,7 @@ export function sled(c: Camp, small: boolean) {
     (u, v) => at(.94 * (u - .5), -1.12 + 1.91 * v, .24 - .047 * sin(3 * PI * v) ** 2 * sin(PI * u)))
   const loop = path(c.steps(6, 10, 12, 18), t => {
     const a = PI * t
-    return at(.565 * cos(a), 1.59 + 1.24 * sin(a), .014 + .582 * (1 - sin(a)) ** 3)
+    return at(.565 * cos(a), 1.59 + .73 * sin(a), .014 + .582 * (1 - sin(a)) ** 3)
   })
   c.rod(loop, .032 * size, small ? fleece : cord)
   if (small) return
