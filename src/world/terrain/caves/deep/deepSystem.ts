@@ -56,7 +56,8 @@ export function deepSystem(part: 'water' | 'whole' = 'whole'): DeepPlan {
   }]
   const pools: DeepPool[] = [
     { name: 'pool under the fall', liquid: 'water', s: 199.5, t: -38, dirS: 1, dirT: 0, long: 26.5, wide: 14, surface: -62.3, depth: 6, beach: 0.17, bank: 0.9 },
-    { name: 'side pool', liquid: 'water', s: 183, t: -25.5, dirS: 1, dirT: 0, long: 11, wide: 7, surface: -62.3, depth: 1.6, beach: 0.17, bank: 0.35 },
+    // Its beach looks past the column beside it, not at it.
+    { name: 'side pool', liquid: 'water', s: 183, t: -25.5, dirS: 0.8, dirT: 0.6, long: 11, wide: 7, surface: -62.3, depth: 1.6, beach: 0.17, bank: 0.35 },
     { name: 'still pool', liquid: 'water', s: 131, t: 36, dirS: 1, dirT: 0, long: 9.5, wide: 7.5, surface: -56.3, depth: 2.4, beach: 0.2, bank: 0.5 },
   ]
   const falls: DeepPlan['falls'] = [{ name: 'the great fall', liquid: 'water', s: 224, t: -38, dirS: 0, dirT: 1, width: 10, lip: -23, foot: -62.3, shelves: [-55, -52, -49] }]
