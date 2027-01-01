@@ -402,7 +402,8 @@ export class Bungee implements System {
   private readonly shared: { look: TetherLook; release(): void }
   private readonly look: TetherLook
   /** This Bungee's landing marker in the shared look, or -1 (bots aim without one). */
-  private readonly marker: number
+  private readonly markerSlot: number
+  private get marker() { return this.stowed ? -1 : this.markerSlot }
   private readonly ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 })
   /** Scratch for drawing, so a frame allocates nothing per cord. */
   private readonly points = Array.from({ length: TETHER_SEGMENTS + 1 }, () => new THREE.Vector3())
@@ -438,7 +439,7 @@ export class Bungee implements System {
   constructor(private readonly game: Game, private readonly hooks: BungeeHooks, target: Window = window) {
     this.shared = sharedLook(game, 'bungee', () => new TetherLook(game))
     this.look = this.shared.look
-    this.marker = hooks.control ? -1 : this.look.takeMarker()
+    this.markerSlot = hooks.control ? -1 : this.look.takeMarker()
     if (hooks.control) return
     const isEditable = (el: EventTarget | null): boolean =>
       typeof HTMLElement !== 'undefined' && el instanceof HTMLElement
@@ -874,8 +875,7 @@ export class Bungee implements System {
   update(dt: number, alpha = 1): void {
     const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
     this.alpha = Number.isFinite(alpha) ? Math.max(0, Math.min(1, alpha)) : 1
-    if (this.stowed && !this.hooks.inHand()) this.stowed = false
-    const needReticle = !this.stowed && this.marker >= 0 && !this.hooks.control && bungeeAllowed.value && this.hooks.inHand() && !this.mine && !this.daydreaming()
+    const needReticle = this.marker >= 0 && !this.hooks.control && bungeeAllowed.value && this.hooks.inHand() && !this.mine && !this.daydreaming()
     if (!this.hooks.control) {
       const me = this.hooks.vehicleOf(this.hooks.self())
       const rig = me?.kind === 'rey' && !me.zorbed && (needReticle || this.mine) ? me.rig : undefined
@@ -910,7 +910,7 @@ export class Bungee implements System {
     this.reel = 0
     for (const id of [...this.cords.keys()]) this.remove(id)
     this.dropLoose()
-    this.look.freeMarker(this.marker)
+    this.look.freeMarker(this.markerSlot)
     this.look.flush()
     this.shared.release()
   }
@@ -920,6 +920,7 @@ export class Bungee implements System {
   private controls(dt: number): void {
     const input = this.game.input.state
     const inHand = this.hooks.inHand()
+    if (!inHand) this.stowed = false
     const control = this.hooks.control?.()
     const inputBlocked = !control && (this.game.input.suspended || this.game.input.typing)
     let fire: boolean, pressed: boolean
@@ -1763,6 +1764,7 @@ export class Bungee implements System {
     if (stow) {
       // Spend this press without changing gear under a held trigger.
       this.stowed = true
+      this.look.showMarker(this.markerSlot, false)
       this.trigger.clear()
       this.waiting = false
       this.lastPress = -Infinity
@@ -1807,7 +1809,7 @@ export class Bungee implements System {
   private drawReticle(camPos: THREE.Vector3): void {
     if (this.marker < 0) return
     const me = this.hooks.vehicleOf(this.hooks.self())
-    const show = !this.stowed && !this.hooks.control && bungeeAllowed.value && this.hooks.inHand() && !this.mine && me && !me.object.userData?.autopilot
+    const show = !this.hooks.control && bungeeAllowed.value && this.hooks.inHand() && !this.mine && me && !me.object.userData?.autopilot
     if (!show) { this.look.showMarker(this.marker, false); return }
     const aim = aimFrom(this.game, me.body, bungeeLength.value, BUNGEE_MUZZLE_UP, BUNGEE_MUZZLE_AHEAD, LIFT, !this.hooks.control, noseWorld(me, this.noseAim))
     if (me.zorbed && me.zorb && me.zorb.radius > 0) {
