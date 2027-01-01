@@ -1198,7 +1198,8 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   binding. Covered water preparation can remove the foam binding.
 - **Cinematic to High after a climb (#1932).** When Cinematic starts with effects
   faded out, its blank occlusion and contact shadow inputs still define the scene
-  shader. High keeps those inputs while the post budget recovers.
+  shader. High keeps those inputs while the post budget recovers. The covered
+  draw uses the destination bloom strength and separates glass by cloud shape.
 - **One lit shader per scene, effects on or off (23 December 2026, `#882`):** the screen-space
   inputs a lit material reads (occlusion, contact shadow, and Ultra's indirect light) come through
   shared textures that stay bound to a blank when the effects are dropped. A lit shader never holds

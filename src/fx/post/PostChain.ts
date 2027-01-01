@@ -1848,9 +1848,13 @@ export class PostChain {
     if (graph.raysFirstTex) graph.raysFirstTex.autoUpdate = true
     let drew = false
     const presetEffects = drawsEffects(tier)
+    // A climb can start with bloom faded out. FastBloom skips every pass
+    // at zero strength, so draw the destination's pyramid under cover (#1932).
+    const liveBloom = this.u.bloom.value
     const presetShedOfEffects = !presetEffects && tier === 'base' && preset.shed === true && Boolean(postValue(P.postOn, preset)) && drawsEffects(preset.tier)
     const presetCloudsWanted = (presetEffects || presetShedOfEffects) && postValue(P.postClouds, preset) > 0
     try {
+      if (spec.glowOn) this.u.bloom.value = postValue(P.postBloom, preset)
       if (this.updateCloudPasses(graph, presetCloudsWanted)) this.resetHistory(graph)
       this.setGraphEffectsActive(graph.clouds, graph.froxelFog)
       this.syncSkyBanks(graph.backdropSkyBanks)
@@ -1878,6 +1882,7 @@ export class PostChain {
         perspective.projectionMatrix.copy(cameraView.projection)
         perspective.projectionMatrixInverse.copy(cameraView.inverse)
       }
+      this.u.bloom.value = liveBloom
       this.setGraphEffectsActive(clouds, froxelFog, beams, volumeShare)
       if (this.sky?.skyBankOn && prevSkyBankOn !== undefined) this.sky.skyBankOn.value = prevSkyBankOn
       if (graph.maskTex) graph.maskTex.autoUpdate = maskUpdate
@@ -2654,7 +2659,9 @@ export class PostChain {
         })
         return layer
       })
-      backdrop = new CloudBackdrop(scenePass, cloudCover, this.isWebGPU(renderer), atmosphereAtSurface(screenUV, positionView), !!temporalNode, cloudMsaa, `clouded-${tier}`)
+      // High and Cinematic both use base when faded, with different cloud
+      // marches. Give their glass separate slots so neither evicts the other.
+      backdrop = new CloudBackdrop(scenePass, cloudCover, this.isWebGPU(renderer), atmosphereAtSurface(screenUV, positionView), !!temporalNode, cloudMsaa, `clouded-${tier}-${cloudShape}`)
       if (temporalNode) temporalNode.cloudBackdrop = backdrop
       else {
         color = backdrop.outputTexture

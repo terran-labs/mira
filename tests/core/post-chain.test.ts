@@ -593,7 +593,14 @@ describe('covered post graphs', () => {
       const highGraph = rendered[0]
       setPostActive.mockClear() // Only covered warm-up must leave the live state alone.
       expect(chain.coveredVariantKey(medium)).not.toBe(chain.coveredVariantKey(ultra))
+      // The live level has bloom off. The destination must still draw its
+      // bloom pyramid under cover, then restore the live strength (#1932).
+      pipelineDraw.mockImplementationOnce(function (this: THREE.RenderPipeline) {
+        expect(chain['u'].bloom.value).toBeGreaterThan(0)
+        rendered.push(this)
+      })
       await chain.warmCovered(warm, medium)
+      expect(chain['u'].bloom.value).toBe(0)
       const mediumGraph = rendered[1]
       await chain.warmCovered(warm, ultra)
       await chain.warmCovered(warm, medium)
