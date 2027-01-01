@@ -39,7 +39,8 @@ import {
   DESERT_WIND, LOOK_DESERT_SAND, applyAeolianSandColor, applyAeolianSandRoughness, makeAeolianSandSignal, uSandCraft,
 } from './aeolianSand'
 import { applyFireHistory } from './fireHistoryShading'
-import { firePavement, fireSoil, fireSpecular } from './fireReflection'
+import { compactFireAsh, fireGround } from './fireGround'
+import { fireGroundLighting } from './fireReflection'
 import { exposedGlass, openGlass, openGlassLighting, volcanicRifts } from './volcanicRifts'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
 import { PLANET_ROAD_SURFACES, rasterCauseway, roadSurfacePaletteFor, volcanicMasonry } from './routeSurface'
@@ -2519,7 +2520,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
    * share one evaluation. Sierra also packs a ground colour channel weighted
    * toward the isotropic octaves, without changing the existing two outputs.
    */
-  const makeCloseGrain = (withMicro23: boolean, sierra = false, fireSoil = false): GroundNode => Fn(() => {
+  const makeCloseGrain = (withMicro23: boolean, sierra = false, looseGrain = false): GroundNode => Fn(() => {
     const out = sierra ? null : vec2(0).toVar()
     const sierraOut = sierra ? vec3(0).toVar() : null
     const near = camDist.lessThan(60)
@@ -2531,8 +2532,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       return float(1).sub(smoothstep(0.28, 0.78, cycles))
     })().toVar() : undefined
     // Medium can shed the close normal while retaining ground colour.
-    // Keep its filtered 3.1/m octave for both moss tone and the deposit edge.
-    const primaryEnabled = fireSoil ? detail.or(uMacro.greaterThan(0)) : detail
+    // Keep its filtered 3.1/m octave in the generated basalt and ash.
+    const primaryEnabled = looseGrain ? detail.or(uMacro.greaterThan(0)) : detail
     If(sierra ? near : near.and(primaryEnabled), () => {
       const primary = sierraPrimary ?? resolved(primaryFrequency).toVar()
       If(primary.greaterThan(0.001), () => {
@@ -2546,7 +2547,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           .mul(float(1).sub(smoothstep(0.095, 0.27, worldFoot))).toVar() : null
         const r87 = resolved(8.7).toVar()
         const secondary = r87.greaterThan(0.001)
-        If(sierra || fireSoil ? secondary.and(detail) : secondary, () => {
+        If(sierra || looseGrain ? secondary.and(detail) : secondary, () => {
           const g1 = mx_noise_float(pN.mul(8.7)).mul(r87).toVar()
           sum.addAssign(g1.mul(0.02))
           mixSum.addAssign(g1.mul(0.3))
@@ -2979,8 +2980,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
    * groundBedColour gives other seabeds (#1237). In the render group: other materials read it.
    */
   const uSierraLakeBed = uniform(0).setGroup(renderGroup)
-  let curFireGlass: GroundNode = float(0)
-  let curFireNatural: GroundNode = float(0)
   let curKalraithObs: GroundNode = float(0)
 
   /**
@@ -3594,6 +3593,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const useSnowSss = () => biomeSnow && !leanMobile
   // The land's own smooth normal, before any relief: what the headlights (#1278) and the sun (#1489) ask first.
   const baseHeadlightNormal: GroundNode = surfaceViewNormal ?? normalViewGeometry
+  let curGlassEdge: GroundNode | null = null
   const applyLightingModel = () => {
     if (useSnowSss()) {
       const snow = base.snow.mul(float(1).sub(curRoadPad.paved))
@@ -3604,7 +3604,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       setSunWall(material, { normal: baseHeadlightNormal, keeps: glowing ? curGlacial!.held : null })
       material.setupLightingModel = rich && curGlacial
         ? (curSnowGlint && !leanMobile ? curGlacial.lightingModel(curSnowGlint) : curGlacial.setupLightingModel)
-        : biomeFire ? fireSpecular(() => ({ glass: curFireGlass, kept: curRift.w.min(1), natural: curFireNatural, sun: sunDir.value }))
+        : biomeFire ? fireGroundLighting(max(curRoadPad.paved.mul(curLookPat.w), max(curRoadPad.padMask, curRoadPad.padShoulder)).oneMinus().clamp(0, 1), curRift.w.min(1), curGlassEdge)
         : biomeKalraith || biomeSeam ? openGlassLighting(vec3(surfaceNormal).y, curKalraithObs, curRoadPad.paved, () => curRift.w.min(1))
         : THREE.MeshStandardNodeMaterial.prototype.setupLightingModel
       const lit = material as unknown as { __miraSubsurface?: { grazing: boolean; active: GroundNode } }
@@ -4249,42 +4249,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const crack = crackDark(), hollow: GroundNode = crack ? float(bakedAo).mul(float(1).sub(crack.mul(FAULT_CRACK.shade))) : bakedAo
     // Restore the original graph only when leaving a glazed or a cracked variant.
     let bankReturn: GroundNode | undefined
-    let ownAo = crack ? skipInNormalsPrePass(hollow, float(1)) : groundAo
-    curFireGlass = float(0)
-    curFireNatural = float(0)
+    const ownAo = crack ? skipInNormalsPrePass(hollow, float(1)) : groundAo
     if (biomeFire) {
-      // Roots use the depth of weathered material. Only its pockets in
-      // hollows collect loose loam. Use the existing 8 and 20 m cavity bake.
+      // Let the return from the bank follow the rock's actual grain.
+      // The rift has already darkened the colour above.
       const natural = max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder)).oneMinus().clamp(0, 1).toVar()
-      const pocket = bakedCavity.add(mid.mul(.045)).add(fine.mul(.018))
-      const deposit = curKalraithObs.oneMinus().mul(smoothstep(-.035, .085, pocket))
-      const damp = big.mul(.64).add(mid.mul(.72)).add(fine.mul(.3)).add(bakedCavity.clamp(0, .35).mul(.55))
-      // Keep the grain and eruption history in value. The rust of the
-      // photographed scree must not colour a glass plate in open sunlight.
-      const baseColour = vec3(material.colorNode as GroundNode).toVar()
-      const value = baseColour.dot(vec3(.24, .6, .16)).clamp(0, .12)
-      const plane = clipmap?.viewNormal ?? normalView
-      const fold = clipmap ? clipmap.fold.mul(clipmap.native).mul(clipmap.open) : float(0)
-      // A glass crest can become subpixel long before the grain of a facing slope.
-      const foot = smoothFootprint(.012).toVar()
-      const slab = firePavement(pN, plane, fine, mid, fold, foot)
-      const loam = fireSoil(pN, foot, deposit, slab.crack, damp, curCloseGrain.y)
-      const glass = loam.w.oneMinus().mul(natural).toVar()
-      const rock = mix(color(0x191816), color(0x2c2a29), smoothstep(0, .10, value)).mul(slab.tone)
-      const grain = fine.mul(.24).add(mid.mul(.16)).add(1)
-      const crust = mix(rock, loam.xyz, loam.w).mul(grain).mul(curRift.w)
-      material.normalNode = mix(vec3(shadedNormal), slab.normal, glass).normalize()
-      material.colorNode = mix(baseColour, crust, natural)
-      // A partially covered edge scatters the glint before the normal
-      // turns into the soil. Keep the polished bevel on exposed cuts.
-      const contact = glass.mul(loam.w).toVar()
-      material.roughnessNode = mix(float(material.roughnessNode as GroundNode), slab.rough, glass).add(contact.mul(1.6)).min(1)
-      ownAo = skipInNormalsPrePass(hollow.mul(float(1).sub(glass.mul(slab.crack).mul(.87)).sub(contact.mul(1.2))), float(1))
-      // The bank bounce includes a constant return from black basalt.
-      // Let the exposed facets catch it, but keep it out of deep joints.
-      bankReturn = mix(float(1), slab.tone.clamp(.08, 1.8), glass)
-      curFireGlass = glass.mul(curRift.w.min(1))
-      curFireNatural = natural
+      const value = vec3(material.colorNode as GroundNode).dot(vec3(.24, .6, .16))
+      bankReturn = mix(float(1), value.mul(32).add(.43).clamp(.26, 1.48), natural)
     }
     if (material.aoNode !== ownAo) material.aoNode = ownAo
     if (!banks || !biomeLava) {
@@ -4326,7 +4297,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       ? (h: GroundNode, weight: GroundNode) => max(invHermite(h, 1, 1 / 11).mul(weight).sub(invHermite(aboveSea, 1, 1 / 11)), 0).mul(glow).mul(0.12)
       : undefined
     const bank = bankGround(p, surfaceNormal, camDist, material.colorNode, material.roughnessNode, time, contactGloss, biomeFire, bankReturn)
-    material.colorNode = bank.colour
+    // Cooling ash can dull a polished cut. Do not replace black glass
+    // with a lighter band of sinter. Lava still lights the bank below.
+    material.colorNode = biomeFire ? min(bank.colour, vec3(material.colorNode as GroundNode)) : bank.colour
     material.roughnessNode = bank.roughness
     material.emissiveNode = buildBaseEmissive(biomeLava, biomeSeam, biomeSnow, biomeRouteLook, includeDecking, biomeKalraith, bank.contact).add(bank.light)
     applyDdgi()
@@ -4361,6 +4334,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     curZoneSnow,
     curRoadPad,
     curRift,
+    curGlassEdge,
     curSnowShadowAmt,
     curLookPat,
     curLookAux,
@@ -4371,8 +4345,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     curParting,
     curMarsSignal,
     curDesertAeolian,
-    curFireGlass,
-    curFireNatural,
     curKalraithObs,
     curBadlandsProv,
     curGlacial,
@@ -4417,6 +4389,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curZoneSnow = saved.curZoneSnow
       curRoadPad = saved.curRoadPad
       curRift = saved.curRift
+      curGlassEdge = saved.curGlassEdge
       curSnowShadowAmt = saved.curSnowShadowAmt
       curLookPat = saved.curLookPat
       curLookAux = saved.curLookAux
@@ -4427,8 +4400,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curParting = saved.curParting
       curMarsSignal = saved.curMarsSignal
       curDesertAeolian = saved.curDesertAeolian
-      curFireGlass = saved.curFireGlass
-      curFireNatural = saved.curFireNatural
       curKalraithObs = saved.curKalraithObs
       curBadlandsProv = saved.curBadlandsProv
       curGlacial = saved.curGlacial
@@ -4616,6 +4587,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         material.roughnessNode = mix(float(material.roughnessNode as GroundNode), rock.roughness, amount)
         material.normalNode = shadedNormal = mix(vec3(shadedNormal), rock.normal, amount).normalize()
       }
+      curGlassEdge = null
+      const flow = biomeFire ? fireGround(terrainSlope, bakedCavity,
+        clipmap ? clipmap.fold.mul(clipmap.native).mul(clipmap.open) : float(0),
+        big, mid, fine, curCloseGrain.y, smoothFootprint(.025)) : null
+      if (flow) {
+        const rock = coverShade && !biomeLayeredPack ? coverShade(p, flow.colour) : flow.colour
+        const made = includeBasalt ? compactFireAsh(material.colorNode, material.roughnessNode, curLookPat, curRoadPad.rut, curCloseGrain.y) : null
+        material.colorNode = mix(vec3(made?.colour ?? material.colorNode as GroundNode), rock, natural)
+        material.roughnessNode = mix(float(made?.roughness ?? material.roughnessNode as GroundNode), flow.roughness, natural)
+      }
       if (biomeLayeredPack) {
         // The world's ground pack laid over the generated ground (#926, pbrLayeredGround.ts), off roads and pads.
         const ground = TERRAIN_PBR_PACKS[biomeLayeredPack].ground
@@ -4631,6 +4612,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const uneven = biomeMars ? MARS_BEDS.uneven : BED_UNEVEN
           const fadeMetres = max(float(0.03), smoothFootprint().mul(2.6))
           const laid = pbrLayeredGroundSurface(terrainPbrPackNode(biomeLayeredPack), ground.look, {
+            flow: flow?.flow,
             p, pN, dpx: pDx, dpy: pDy, normal: surfaceNormal, aboveWater: aboveSea, big, mid, fine,
             bed: broken ? broken.x : bedHeight.add(sin(bedHeight.mul(uneven.k).add(uneven.p)).mul(uneven.a)),
             // A few centimetres either side of a bed's edge, two pixels at least, a quarter of the bed at most.
@@ -4648,16 +4630,23 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             zones: ground.look.zones && LAYERED_ZONES[ground.look.zones],
           })
           const nW = vec3(surfaceNormal).normalize()
+          if (laid.rim) curGlassEdge = laid.rim.mul(smoothstep(0, .05, sunDaylight))
           const lean = vec3(laid.normalDelta).mul(laid.weight)
           const tangent = lean.sub(nW.mul(nW.dot(lean)))
-          material.colorNode = coverShade ? coverShade(p, laid.colour) : laid.colour
+          const dressed = flow
+            ? mix(laid.colour, laid.colour.mul(flow.tone).min(.09), laid.weight)
+            : laid.colour
+          material.colorNode = coverShade ? coverShade(p, dressed) : dressed
           material.roughnessNode = curDesertAeolian
             ? applyAeolianSandRoughness(laid.roughness, curDesertAeolian, curSpark)
             : laid.roughness
           const pbrNormalWeight = curDesertAeolian
             ? mix(float(0.55), float(0.32), curDesertAeolian.w.mul(curDesertAeolian.z))
             : float(0.55)
-          material.normalNode = shadedNormal = vec3(shadedNormal).add(cameraViewMatrix.mul(vec4(tangent, 0)).xyz.mul(pbrNormalWeight)).normalize()
+          // A mapped flow supplies the short slopes. Keep the smooth land
+          // normal underneath and the generated detail on made surfaces.
+          const under = flow ? mix(vec3(shadedNormal), clipmap?.viewNormal ?? normalView, laid.weight) : vec3(shadedNormal)
+          material.normalNode = shadedNormal = under.add(cameraViewMatrix.mul(vec4(tangent, 0)).xyz.mul(pbrNormalWeight)).normalize()
         }
       }
       if (biomeLayeredPack === 'mire' && clipmap) {
@@ -5318,7 +5307,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       if (!biomeLava) return
       surfaces.clear()
       // As in setCoverShade: a colour-only rebuild would drop the world's ground pack (#926).
-      if (biomeLayeredPack) { rebuild(); return }
+      if (biomeLayeredPack || biomeFire) { rebuild(); return }
       const effectiveGeo = geologyOn && !(biomeGranitic && biomePbrRocks)
       material.colorNode = buildColour(effectiveGeo)
       material.roughnessNode = buildRoughness(shadedNormal, effectiveGeo)
@@ -5331,7 +5320,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       surfaces.clear()
       // A colour-only rebuild would drop the shared granite, or the world's ground pack (#926),
       // over the finished hillside while leaving its normals on the old graph.
-      if (biomeGranitic || biomeLayeredPack) { rebuild(); return }
+      if (biomeGranitic || biomeLayeredPack || biomeFire) { rebuild(); return }
       const effectiveGeo = geologyOn && !(biomeGranitic && biomePbrRocks)
       material.colorNode = buildColour(effectiveGeo)
       material.roughnessNode = buildRoughness(shadedNormal, effectiveGeo)
