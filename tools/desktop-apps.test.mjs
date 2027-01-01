@@ -60,6 +60,17 @@ test('Windows Tauri and Linux Electron manifests and wrappers uphold WebGPU, san
   assert.ok(linuxMain.includes("host.length > '.cloudflareaccess.com'.length"));
 });
 
+test('the Android and Apple apps may ask for the microphone, or nobody can talk in them', () => {
+  const read = (path) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+  const android = read('tools/android-webview/app/src/main/AndroidManifest.xml');
+  assert.match(android, /uses-permission android:name="android\.permission\.RECORD_AUDIO"/);
+  // Without this line Google Play hides the app from devices that have no microphone.
+  assert.match(android, /android\.hardware\.microphone" android:required="false"/);
+  assert.match(read('tools/android-webview/app/src/main/java/cc/mira/app/MainActivity.kt'), /override fun onPermissionRequest\(/);
+  assert.match(read('native/apple/Info.plist'), /<key>NSMicrophoneUsageDescription<\/key><string>[^<]{20,}<\/string>/);
+  assert.match(read('native/apple/Mira.entitlements'), /<key>com\.apple\.security\.device\.audio-input<\/key><true\/>/);
+});
+
 test('native/prepare.py compiles cleanly and syncs CalVer versions and channel configs for Windows and Linux', () => {
   execFileSync('python3', ['-m', 'py_compile', 'native/prepare.py', 'native/test_prepare.py'], { cwd: ROOT });
 

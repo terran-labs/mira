@@ -30,6 +30,7 @@ struct MiraWebView: PlatformWebView {
         #endif
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = coordinator
+        webView.uiDelegate = coordinator
         webView.allowsBackForwardNavigationGestures = false
         #if os(macOS)
         let background = NSColor(srgbRed: 5 / 255, green: 7 / 255, blue: 12 / 255, alpha: 1)
@@ -48,7 +49,7 @@ struct MiraWebView: PlatformWebView {
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         let onFailure: () -> Void
         init(onFailure: @escaping () -> Void) { self.onFailure = onFailure }
 
@@ -99,6 +100,16 @@ struct MiraWebView: PlatformWebView {
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!,
                      withError error: Error) { handle(error) }
+
+        /// Voice chat (#2025). Only Mira's own sites, and only the microphone. The system still asks
+        /// the player the first time; this spares them WebKit's second question at every launch.
+        func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                     initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                     decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+            let own = origin.protocol == "https" && MiraConfig.sites.contains(origin.host)
+                && (origin.port == 0 || origin.port == 443)
+            decisionHandler(own && frame.isMainFrame && type == .microphone ? .grant : .deny)
+        }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { onFailure() }
 

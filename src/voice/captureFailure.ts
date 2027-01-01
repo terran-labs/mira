@@ -1,12 +1,13 @@
 const failureText = {
-  NotAllowedError: 'Microphone permission denied, dismissed or blocked. Check this site’s microphone setting in Safari.',
+  // The same words in every browser and in the apps, so no one browser is named.
+  NotAllowedError: 'The microphone is not allowed. Allow it for Mira in your browser or device settings, then turn voice on again.',
   NotFoundError: 'No microphone found.',
   NotReadableError: 'The microphone is in use or the system refused it.',
   AbortError: 'The microphone is in use or the system refused it.',
   OverconstrainedError: 'The microphone cannot provide the requested settings.',
-  SecurityError: 'Microphone capture is blocked in this browser context. Open the HTTPS link in Safari.',
-  TypeError: 'Microphone capture is unavailable here. Check HTTPS and open the link directly in Safari.',
-  'Capture API unavailable': 'This browser has no microphone capture API. Open the HTTPS link directly in Safari.',
+  SecurityError: 'The microphone is blocked here. Open mira.cc directly in your browser.',
+  TypeError: 'The microphone is not available here. Open mira.cc directly in your browser.',
+  'Capture API unavailable': 'This browser cannot use a microphone. Open mira.cc directly in your browser.',
   'WebRTC unavailable': 'This browser cannot make a voice connection.',
   'Game audio unavailable': 'The game audio output could not start.',
   'No live track': 'Capture returned without a live microphone track.',

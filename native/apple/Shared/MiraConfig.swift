@@ -1,10 +1,13 @@
 import Foundation
 
 enum MiraConfig {
+    /// The game's own sites: the stable one and the beta.
+    static let sites = ["mira.cc", "beta.mira.cc"]
+
     static let startURL: URL = {
         guard let value = Bundle.main.object(forInfoDictionaryKey: "MiraStartURL") as? String,
               let url = URL(string: value), allowsNavigation(to: url),
-              ["mira.cc", "beta.mira.cc"].contains(url.host) else {
+              let host = url.host, sites.contains(host) else {
             preconditionFailure("Invalid MiraStartURL in application configuration")
         }
         return url
