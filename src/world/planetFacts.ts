@@ -88,8 +88,8 @@ export const PLANET_LORE: Readonly<Record<string, Lore>> = {
     temperature: [4, 41], weather: ['Dust storms', 'Ochre, by the hour'],
   },
   moon: {
-    history: 'Alpine knocked this moon loose ages ago, and it still refuses to offer wind, weather, or sensible gravity. Pick any crater rim, floor it, and see how much of the horizon you can clear before physics notices.',
-    temperature: [-173, 127], weather: ['None', 'No air to carry any'],
+    history: 'Alpine knocked this moon loose ages ago, and it still refuses to offer wind or weather. Pick any crater rim, floor it, and see how much of the horizon you can clear before physics notices.',
+    temperature: [-173, 127], weather: ['None', 'No wind or rain'],
   },
   swamp: {
     history: 'Thick green air softens the mesas and reed flats while murky shallows hold a quiet chorus of night light. Park near a mushroom grotto at dusk and watch the whole marsh come alive in slow colour.',
