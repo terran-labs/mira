@@ -42,6 +42,22 @@ export const THRUST_PITCH_ACCEL = 7.0
 export const THRUST_ROLL_ACCEL = 9.5
 export const THRUST_RATE_DAMP = 2.2
 
+/** Landing jets share the manual nozzles. Their separate accumulator fills on the ground. */
+export const cyberLandingWindow = defineParam({
+  id: 'cyber.landingWindow', label: 'Maximum landing lead (s)', group: 'Cyber', scope: 'world',
+  default: 1.4, min: 0, max: 2, step: 0.05,
+})
+export const cyberLandingReserve = defineParam({
+  id: 'cyber.landingReserve', label: 'Landing reserve (share of tank)', group: 'Cyber', scope: 'world',
+  default: 0.2, min: 0, max: 0.5, step: 0.01,
+})
+export const cyberLandingSpeed = defineParam({
+  id: 'cyber.landingSpeed', label: 'Start cushioning above (m/s)', group: 'Cyber', scope: 'world',
+  default: 14, min: 5, max: 40, step: 1,
+})
+export const LANDING_RESPONSE = 8 // Natural frequency (rad/s) of the critically damped attitude loop.
+export const LANDING_MAX_SLOPE = 40 * Math.PI / 180
+
 /**
  * Suspension lift in metres: extra spring travel, so the truck stands this much taller and its
  * wheels reach this much further into a dip. Applies live.
