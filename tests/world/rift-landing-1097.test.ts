@@ -26,7 +26,7 @@ import { plantMarsButtes } from '../../src/world/terrain/marsButtes'
 import { finishRift } from '../../src/world/riftTraffic/plan'
 import { townCircuit } from '../../src/world/riftTraffic/tour'
 import { separated, townAxis } from '../../src/world/riftTraffic/tracks'
-import { edge, halfWidth, townRoutes } from '../../src/world/architecture/riftColony/roads'
+import { edge, halfWidth, mouthPanels, mouthScale, townRoutes } from '../../src/world/architecture/riftColony/roads'
 import { currentTerrainSettings, hasMarsOceans } from '../../src/world/terrain/settings'
 import { arrivalPlacesOf, flatDistXZ, HUMAN_CLEAR_RADIUS, materializationPointOf, resolveMaterializationSpot, type MaterializationOccupant } from '../../src/world/terrain/spawn'
 
@@ -227,6 +227,23 @@ function checkView(s: HeightSampler, label: string) {
   // straight that takes off from it towards the launch pad.
   expect(visible({...town,y:town.y+23+88}),label).toBe(true)
   const streets = townRoutes(town,s,townAxis(town) === undefined ? 96 : 152,launch)
+  for (const line of [streets.right,streets.entry,streets.runout]) {
+    const toe = line[line.length-1]
+    let exposed = -Infinity
+    for (let i=-18;i<=18;i++) {
+      const q=edge(toe,halfWidth*mouthScale(0)*i/18)
+      exposed=Math.max(exposed,q.y-s.heightAt(q.x,q.z))
+    }
+    expect(exposed,label+' exposed street end').toBeLessThanOrEqual(0)
+  }
+  let through = -Infinity
+  for (const p of streets.runout.slice(1,-mouthPanels)) {
+    for (let i=-halfWidth;i<=halfWidth;i++) {
+      const q=edge(p,i)
+      through=Math.max(through,s.heightAt(q.x,q.z)-q.y)
+    }
+  }
+  expect(through,label+' return bend in hillside').toBeLessThanOrEqual(0)
   const upper = streets.climb.filter(q => q.y > town.y+90 && Math.hypot(q.x-town.x,q.z-town.z) < 100)
   expect(upper.some(visible),label).toBe(true)
   // Both screens use the same vertical field. Allow for the downward
@@ -248,7 +265,7 @@ function checkView(s: HeightSampler, label: string) {
 }
 
 it('frames Spoketown on a clear drive out with parking for a full room (#1806)', () => {
-  const seeds = LONG_SWEEPS ? [...new Set([...landingSeeds,370907,805110,73073,609368,522585,983292,238933,34,42,47,1002])] : [370907,805110,102488,73073,1002]
+  const seeds = LONG_SWEEPS ? [...new Set([...landingSeeds,370907,805110,73073,609368,522585,983292,238933,34,42,47,1002,1063,1171])] : [370907,805110,102488,73073,1002]
   for (const seed of seeds) {
     applyPlanet('ares', seed, { fresh: true, nameSeed: canonicalNameSeed('ares'), resetWorld: true })
     snapSeaLevel()

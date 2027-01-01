@@ -1260,7 +1260,9 @@ failure on Nexus with Chrome's page CPU slowed fourfold (29 December 2026, seed 
 job `1229-001545-capture-3f9b329e5`), the landing took 1,359 ms and the roads and town took
 1,206 ms within an 11,893 ms gap between frames. All twelve trucks and the town appeared.
 This measures recovery only. Healthy entries run both searches in the terrain worker.
-The terrain worker surveys tangents from the spiral to the launch loop after grading the
+The terrain worker checks the lower turn, street width and return bend against the graded ground.
+The flared ends sample the sand across both shoulders. The worker then surveys tangents
+from the spiral to the launch loop after grading the
 canyon road. It hands the page the exit bearing, rise, road end, parking place and ship
 mounts with the heights. The town uses one opaque mesh for its roads. Wheel colliders
 and the road sampler follow the same triangles, including the bank transitions.

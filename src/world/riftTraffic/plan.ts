@@ -2,7 +2,8 @@ import { MAX_WORLD_VEHICLES } from '../../../shared/params'
 import { wrapCoord, wrapDistance } from '../../../shared/wrap'
 import { NodeHeap } from '../../bots/nav/heap'
 import { MAX_CUT_FILL } from '../architecture/siteGrading'
-import { surveyLaunch, townRoutes } from '../architecture/riftColony/roads'
+import { length2D } from '../terrain/noise'
+import { halfWidth, mouthPanels, mouthScale, surveyLaunch, townRoutes } from '../architecture/riftColony/roads'
 import type { Launch } from '../spaceport/site'
 import type { TerrainData } from '../terrain/generate'
 import { flattenRoads, MAX_GRADE, ROAD_WIDTH, type Road, type RoadPoint } from '../terrain/roads'
@@ -258,6 +259,43 @@ export function finishRift(data: TerrainData, sea: number, progress?: (stage: st
 
 type Site = ReturnType<typeof surveyRift> extends Generator<infer T> ? T : never
 
+// The graded circle ends inside the takeoff square. Test the actual
+// return bend and lower turn on the finished collider before adopting
+// the grade. A safe centreline alone can put the outside rail in rock.
+function streetsClear(town: TrafficPlan['town'], check: HeightSampler, streets: ReturnType<typeof townRoutes>,
+  stones: readonly (Point & {radius:number;y:number;sy:number;topY?:number})[]) {
+  const size=check.data.size
+  const distance=(p:Point,q:Point)=>length2D(wrapCoord(p.x-q.x,size),wrapCoord(p.z-q.z,size))
+  const near=stones.filter(r=>distance(town,r)<240+r.radius)
+  for(const line of [streets.runout,streets.left,streets.entry,streets.right,streets.climb]){
+    const mouth=line!==streets.left&&line!==streets.climb
+    // Subsequent turns share the footprint and are higher.
+    const end=line===streets.climb?Math.min(line.length-1,256):line.length-1
+    for(let i=0;i<end;i++){
+      const a=line[i],b=line[i+1], d=length2D(a.x-b.x,a.z-b.z)
+      if(Math.abs(a.y-b.y)>d*.55)return false
+      const n=1+Math.floor(d)
+      for(let j=0;j<n;j++){
+        const f=j/n, x=a.x+(b.x-a.x)*f, z=a.z+(b.z-a.z)*f, y=a.y+(b.y-a.y)*f
+        const left=end-i-f
+        const width=halfWidth*(mouth?mouthScale(left):1)
+        for(const r of near){
+          if(r.y-r.sy>y+4||(r.topY??r.y+r.sy)<y)continue
+          if(distance({x,z},r)<width+r.radius+.15)return false
+        }
+        // In the flare the deck deliberately disappears into the sand.
+        if(mouth&&left<mouthPanels)continue
+        const dx=a.out.x+(b.out.x-a.out.x)*f, dz=a.out.z+(b.out.z-a.out.z)*f
+        const slope=a.slope+(b.slope-a.slope)*f
+        for(let w=-halfWidth;w<=halfWidth;w++){
+          if(check.heightAt(x+w*dx,z+w*dz)>y+w*slope)return false
+        }
+      }
+    }
+  }
+  return true
+}
+
 function planTraffic(data: TerrainData, targets: Site): TrafficPlan | undefined {
   const { size }=data, ground=new HeightSampler(data)
   const {start,dx,dz,blocked,rocks}=targets
@@ -315,7 +353,9 @@ function planTraffic(data: TerrainData, targets: Site): TrafficPlan | undefined 
     const deepCuts = grade(data,ground,route.points,(x,z,fill)=>occupied(x,z,9)||blocked(x,z,1,false,fill),
       port,pad,targets.town,route.yaw,check=>{
         town.y=check.heightAt(town.x,town.z)
-        plan.launch=surveyLaunch(town,check,[...rocks,...data.marsRocks??[]],plan.townPad)
+        const stones=[...rocks,...data.marsRocks??[]]
+        if(!streetsClear(town,check,townRoutes(town,check,fixed?152:96),stones))return false
+        plan.launch=surveyLaunch(town,check,stones,plan.townPad)
         return targets.valid(check,plan.launch.height)
       })
     if (!deepCuts) continue

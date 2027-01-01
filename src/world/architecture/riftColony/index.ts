@@ -7,6 +7,7 @@ import type { Game } from '../../../core/Game'
 import type { ColonySite } from '../../riftTraffic/colony'
 import { handover, lanternStone } from './finish'
 import { habitat } from './habitat'
+import { townAxis } from '../../riftTraffic/tracks'
 import { townRoutes } from './roads'
 
 export { townRoutes } from './roads'
@@ -19,7 +20,7 @@ export async function makeTown({game,ground,plan,materials,staged=false}:Site,ca
   const {world,scene,camera}=game
   const {town,launch}=plan
   const {size,seed}=ground.data
-  const roads=townRoutes(town,ground,seed===102488?152:96,launch)
+  const roads=townRoutes(town,ground,townAxis(town)===undefined?96:152,launch)
   const built=deck(town,roads,false,{ground,size,points:plan.points})
   const mesh=new Mesh(built.geometry,materials.solid)
   mesh.name='Spoketown'

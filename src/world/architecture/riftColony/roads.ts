@@ -147,6 +147,28 @@ function climb(town:TownSite,n:number,height:number) {
   return arc
 }
 
+// The last eight panels spread into the sand. Survey the whole mouth,
+// including the two wings beyond the normal tyre lanes.
+export const mouthPanels=8
+export const mouthScale=(remaining:number)=>1+.36*Math.max(0,1-remaining/mouthPanels)**2
+
+function seatMouth(line:Station[],ground:Terrain){
+  const last=line.length-1, toe=line[last]
+  const reach=halfWidth*mouthScale(0)
+  let low=Infinity
+  for(let j=-36;j<=36;j++){
+    const w=reach*j/36
+    low=Math.min(low,ground.heightAt(toe.x+w*toe.out.x,toe.z+w*toe.out.z))
+  }
+  // Preserve the surveyed street before the flare. Finish the descent
+  // smoothly rather than stepping down at the last panel.
+  const from=last-mouthPanels
+  const end=Math.min(toe.y,low-.3)
+  for(let i=from+1;i<=last;i++){
+    line[i].y=line[from].y+(end-line[from].y)*(i-from)/mouthPanels
+  }
+}
+
 function approach(start:SitePoint,axis:Point,ground:Terrain,run:number) {
   const out=left(axis)
   const road:Station[]=[]
@@ -162,6 +184,7 @@ function approach(start:SitePoint,axis:Point,ground:Terrain,run:number) {
   }
   for(let i=road.length-2;i>0;i--) road[i].y=Math.max(road[i].y,road[i+1].y-.65)
   for(let i=1;i<road.length;i++)road[i].y=Math.max(road[i].y,road[i-1].y-.65)
+  seatMouth(road,ground)
   return road
 }
 
@@ -199,13 +222,23 @@ export function townRoutes(town:TownSite,ground:Terrain,run=96,launch?:Launch) {
   const toe=shift(shift(centre,forward,56),right,-31)
   const runout=bend(shift(gate,ahead,hub),ahead,toe,right,34)
   for(const [i,p] of runout.entries()){
-    let low=Infinity
-    for(let w=-halfWidth;w<=halfWidth;w+=3){
+    let low=Infinity,high=-Infinity
+    for(let w=-halfWidth;w<=halfWidth;w++){
       const q=edge(p,w)
-      low=Math.min(low,ground.heightAt(q.x,q.z))
+      const h=ground.heightAt(q.x,q.z)
+      low=Math.min(low,h)
+      high=Math.max(high,h)
     }
     p.y+=(low-.3-p.y)*smoothstep(0,32,i)
+    // Keep the outside tyre above the uphill shoulder until the flare.
+    if(i>0&&i<=32-mouthPanels)p.y=Math.max(p.y,high+.4)
   }
+  // Carry a high shoulder back to the previous panel instead of leaving
+  // a single steep step. The first panel belongs to the gate.
+  for(let i=runout.length-2-mouthPanels;i>0;i--){
+    runout[i].y=Math.max(runout[i].y,runout[i+1].y-.75)
+  }
+  seatMouth(runout,ground)
   return {
     entry:spoke(forward,run),left:[station(centre,forward),...bend(shift(centre,link,hub),link,shift(gate,gate.out,-hub),gate.out,28)],
     right:spoke(right,96),gate,runout:[station(gate,gate.out),...runout],

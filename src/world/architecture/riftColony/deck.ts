@@ -3,7 +3,7 @@ import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, bankedSurfaces, groups } from '../../../core/physics'
 import { GROUP_BASE_GUARD, packedNormals, SPACE_BASE_FINISH, SPACE_BASE_PARTS } from '../meshBuilder'
 import type { SitePoint } from '../../spaceport/schedule'
-import { edge, frame, halfWidth, hub, left, reverse, shift, type Station, type TownSite, type townRoutes } from './roads'
+import { edge, frame, halfWidth, hub, left, mouthPanels, mouthScale, reverse, shift, type Station, type TownSite, type townRoutes } from './roads'
 
 type P = SitePoint
 type Face = [P,P,P]
@@ -69,9 +69,9 @@ export function deck(town:TownSite,roads:Streets, distant:boolean|'landing'=fals
       first=i
       const mouth=line===roads.entry||line===roads.right||line===roads.runout
       const leftToGo=mouth?line.length-1-i:100
-      const flare=(d:number)=>Math.max(0,1-d/8)**2
+      const flare=(d:number)=>Math.max(0,1-d/mouthPanels)**2
       const fa=flare(leftToGo+1),fb=flare(leftToGo)
-      const wa=1+.36*fa,wb=1+.36*fb
+      const wa=mouthScale(leftToGo+1),wb=mouthScale(leftToGo)
       // Divide the bank across its width too. Twisted panels in the
       // transitions give a wheel a different slope across the diagonal.
       // The base shader already filters concrete joints and asphalt
