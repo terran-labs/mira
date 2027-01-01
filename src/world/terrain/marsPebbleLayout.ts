@@ -15,6 +15,7 @@
  * slopes, and none on roads, pads, caves or structures.
  */
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
+import { onRaceCourse } from '../riftTraffic/raceCrater'
 import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import { LOOK_MARS } from './marsRegolith'
@@ -313,6 +314,7 @@ export function plantPebbleCell(field: PebbleField, ci: number, cj: number, opts
 
       const ri = cellRoadIndex(data, x, z)
       if (data.roadDist[ri] < ROAD_FLAT_HALF + 0.5) continue
+      if (data.raceCrater && onRaceCourse(data.raceCrater, data.size, x, z)) continue
       let blocked = false
       for (let i = 0; i < spawns.length && !blocked; i++) {
         let dx = x - spawns[i].x, dz = z - spawns[i].z

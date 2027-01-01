@@ -9,8 +9,7 @@ import { sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { riftPlanningSea } from '../../src/world/terrain/terrainWorkerClient'
 
-it('connects Spoketown and the port when the first sites have no usable road', () => {
-  const seed = 1020
+it.each([1020,819410])('connects Spoketown and the port after a failed approach on %i', seed => {
   applyPlanet('ares', seed, { fresh: true, nameSeed: canonicalNameSeed('ares'), resetWorld: true })
   snapSeaLevel()
   const data = generateTerrain(seed, currentTerrainSettings())
@@ -19,7 +18,7 @@ it('connects Spoketown and the port when the first sites have no usable road', (
   finishRift(data, riftPlanningSea())
   expect(data.riftStart).toBeDefined()
   expect(data.riftTraffic?.town).toBeDefined()
-  expect(data.riftTraffic?.plots?.length).toBeGreaterThan(0)
+  expect(data.riftTraffic?.launch).toBeDefined()
   expect(data.riftTraffic?.port).toBeDefined()
   expect(data.riftTraffic?.points.length).toBeGreaterThan(0)
 })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CONIFER_ALPHA_CUTOFF, coniferAtlasLevels, sprayTile } from '../../src/world/terrain/conifers/coniferAtlasPaint'
+import { alderAtlasLevels, CONIFER_ALPHA_CUTOFF, coniferAtlasLevels, sprayTile } from '../../src/world/terrain/conifers/coniferAtlasPaint'
 import { twigMean, twigPush } from '../../src/world/terrain/conifers/coniferImpostor'
 import { CONIFER_VARIANTS } from '../../src/world/terrain/conifers/coniferVariants'
 
@@ -10,6 +10,23 @@ import { CONIFER_VARIANTS } from '../../src/world/terrain/conifers/coniferVarian
 describe('twigs on a distant tree (#1256)', () => {
   const levels = coniferAtlasLevels(1)
   const pictured = CONIFER_VARIANTS.filter(v => !v.meshOnly)
+
+  it('keeps the forest alder leaves and bark at the same resolution inside the garden', () => {
+    const garden = alderAtlasLevels()
+    // Check each tile down to its last independent mip. A leaf edge must
+    // keep its alpha coverage or an entire branch disappears in the distance.
+    for (let k = 0; k <= 7; k++) {
+      const a = garden[k], b = levels[k]
+      expect(a.width).toBe(b.width / 2)
+      for (let y = 0; y < a.height; y++) {
+        const leaf = y < a.height / 2
+        const start = 4 * (y * a.width)
+        const source = 4 * ((y + a.height) * b.width + (leaf ? a.width : 0))
+        const count = (leaf ? 4 : 2) * a.width
+        expect(a.data.subarray(start, start + count).every((byte,i) => byte === b.data[source + i])).toBe(true)
+      }
+    }
+  })
 
   it('every pictured tree has a painted spray, with leaf and air in it', () => {
     for (const v of pictured) {

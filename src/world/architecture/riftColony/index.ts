@@ -1,199 +1,155 @@
-import { Group, Mesh, type BufferGeometry, type MeshStandardNodeMaterial } from 'three/webgpu'
+import { Mesh } from 'three/webgpu'
 import { nearestImage, wrapDistance } from '../../../../shared/wrap'
-import { FarGroup } from '../../../core/farGroup'
-import { nextTask, type SliceStep } from '../../../core/sliced'
-import { resolveRoads } from '../roadLanding'
-import type { RAPIER } from '../../../core/physics'
-import type { Game } from '../../../core/Game'
+import { RAPIER } from '../../../core/physics'
 import type { WorldPerson } from '../../people'
-import { lodViewFactor } from '../../lod/lodTransitions'
-import type { HeightSampler } from '../../terrain/sampler'
-import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
-import {
-  spaceBaseColliderSteps, buildGlassBuffer, mergedSolidBufferSteps, removeSpaceBaseCollider, translateSpaceBaseCollider, setSpaceBaseEnabled,
-} from '../meshBuilder'
-import { gardenMaterial, startGardenPaint } from './alder'
-import { bounds, surveyPlots, type Plot } from './plots'
-import type { Beacon } from '../../riftTraffic/skyline'
-import { townGeometrySteps, type Detail } from './masses'
-import { paintColony, type ColonyGeometry } from './paint'
-import { colonyRoads, localGround, roadSampler, routesFromPaths, type TownSite } from './roads'
+import { nextTask } from '../../../core/sliced'
+import type { Game } from '../../../core/Game'
+import type { ColonySite } from '../../riftTraffic/colony'
+import { PLANT_SHADOW_LAYER } from '../../terrain/plantShadows'
+import { handover, fadingStone } from './finish'
+import { habitat } from './habitat'
+import { townAxis } from '../../riftTraffic/tracks'
+import { townRoutes } from './roads'
 
 export { townRoutes } from './roads'
+import { attachDeck, deck, roadSampler, valleyLights } from './deck'
 
-interface Site {
-  staged?: boolean
-  game: Pick<Game, 'scene' | 'camera' | 'world' | 'arrivalView'>
-  ground: HeightSampler
-  plan: { town: TownSite; plots?: Plot[]; beacon?: Beacon }
-  materials: { solid: MeshStandardNodeMaterial; glass: MeshStandardNodeMaterial }
-}
+type Site = Omit<ColonySite,'game'> & { game: Pick<Game,'world'|'camera'|'scene'|'arrivalView'> & Partial<Pick<Game,'warmHiddenMeshes'|'input'|'worldInView'|'pendingResumes'>> }
 
-interface Level {
-  detail: Detail
-  solid: BufferGeometry
-  glass: BufferGeometry
-  garden?: BufferGeometry
-}
-
-/** Give the page a task between slices. Closing the iterator also releases
- * the partial buffers and garden worker if the player leaves mid-build. */
-export async function makeTown(site: Site, cancelled = () => false) {
-  const steps = townSteps(site)
-  let start = performance.now()
-  while (!cancelled()) {
-    const step = steps.next()
-    if (step.done) return step.value
-    if (step.value === 'paint') await new Promise(resolve => setTimeout(resolve, 4))
-    else if (step.value === 'task' || performance.now()-start >= 6) await nextTask()
-    else continue
-    start = performance.now()
-  }
-  steps.return(undefined)
-}
-
-function* townSteps(site: Site): Generator<SliceStep | 'paint', ReturnType<typeof mount> | undefined> {
-  const {ground, plan:{town}} = site
-  const run = ground.data.seed===102488 ? 152 : 96
-  const paint = startGardenPaint()
-  const buffers: BufferGeometry[] = []
-  let mounted = false
-  let collider: RAPIER.Collider | undefined
-  try {
-    const plots = site.plan.plots ?? surveyPlots(town,ground)
-    yield
-    const mast = site.plan.beacon
-    // The square encloses every polygonal foot, including the far model.
-    const relay = mast && {...mast,low:bounds(town,ground,{...mast,w:9.2,d:9.2,angle:0}).low}
-    const terrain = localGround(town,ground)
-    const pieces = colonyRoads(terrain,run)
-    const paths = resolveRoads(pieces,1)
-    const roads = routesFromPaths(town,paths)
-    const roadHeight = roadSampler(town,ground,ground.data.size,pieces,paths)
-    const batches: Level[] = []
-    let near: ColonyGeometry | undefined
-    for (const detail of ['near','middle','far'] as const) {
-      yield 'task' as const
-      const built = yield* townGeometrySteps(terrain,plots,detail,run,detail==='near',pieces,relay)
-      if (detail==='near') near = built
-      if (built.garden) buffers.push(built.garden)
-      yield 'task' as const
-      const solid = yield* mergedSolidBufferSteps(built)
-      buffers.push(solid)
-      yield
-      paintColony(built,solid)
-      const glass = buildGlassBuffer(built)!
-      buffers.push(glass)
-      batches.push({detail,solid,glass,garden:built.garden})
-    }
-
-    // Build the collision shapes while the garden worker is still painting.
-    yield 'task' as const
-    collider = yield* spaceBaseColliderSteps(site.game.world,near!,town,town.yaw,!site.staged)
-    yield 'task' as const
-    while (paint.pending) yield 'paint' as const
-    const result = mount(site,batches,collider,gardenMaterial(paint.levels),roads,roadHeight)
-    mounted = true
-    return result
-  } finally {
-    paint.stop()
-    if (!mounted) {
-      if (collider) removeSpaceBaseCollider(site.game.world,collider)
-      for (const buffer of buffers) buffer.dispose()
-    }
-  }
-}
-
-function mount(
-  {game, ground, plan:{town,beacon}, materials, staged}: Site, batches: Level[], collider: RAPIER.Collider,
-  trees: ReturnType<typeof gardenMaterial>, roads: ReturnType<typeof routesFromPaths>,
-  roadHeight: ReturnType<typeof roadSampler>,
-) {
-  const {scene, camera, world} = game
-  const {size} = ground.data
-  const root = new Group()
-  root.name = 'Spoketown'
-  root.visible = !staged
-  root.rotation.y = town.yaw
-  const prepared: Mesh[] = []
-  const alders: Mesh[] = []
-  const levels = batches.map(batch => {
-    const level = new Group()
-    level.name = batch.detail
-    const walls = new Mesh(batch.solid,materials.solid)
-    walls.castShadow = walls.receiveShadow = true
-    const glass = new Mesh(batch.glass,materials.glass)
-    registerAcrossWater(glass,'above')
-    level.add(walls,glass)
-    prepared.push(walls,glass)
-    if (batch.garden) {
-      const garden = new Mesh(batch.garden,trees)
-      level.add(garden)
-      alders.push(garden)
-      prepared.push(garden)
-    }
-    root.add(level)
-    return {level,glass}
+export async function makeTown({game,ground,plan,materials,staged=false}:Site,cancelled=()=>false) {
+  if(cancelled())return
+  const {world,scene,camera}=game
+  const {town,launch}=plan
+  const {size,seed}=ground.data
+  const roads=townRoutes(town,ground,townAxis(town)===undefined?96:152,launch)
+  const built=deck(town,roads,false,{ground,size,points:plan.points})
+  const mesh=new Mesh(built.geometry,materials.solid)
+  mesh.name='Spoketown'
+  mesh.receiveShadow=true
+  // Centre the wrapping decision between the two sites. Anchoring
+  // it at the hub can flip the entire road under a car on the far loop.
+  const end=roads.climb[roads.climb.length-1]
+  const x=(end.x+town.x)/2, z=(end.z+town.z)/2
+  const image=(p:{x:number;z:number})=>({
+    x:town.x+(nearestImage(x,p.x,size)-x),y:town.y,z:town.z+(nearestImage(z,p.z,size)-z),
   })
-  const anchor = {x:town.x,y:town.y,z:town.z}
-  function fixedUpdate() {
-    const p = scene.userData.playerVehicleCache?.active?.object?.position ?? camera.position
-    const x = nearestImage(town.x,p.x,size), z = nearestImage(town.z,p.z,size)
-    if (anchor.x===x && anchor.z===z) return
-    anchor.x=x
-    anchor.z=z
-    translateSpaceBaseCollider(collider,anchor)
+  await nextTask()
+  if(cancelled()){built.geometry.dispose();return}
+  const start=ground.data.riftStart
+  const nearby=!!start&&wrapDistance(start.x,start.z,town.x,town.z,size)<=400
+  const stone=nearby?fadingStone(materials.solid):materials.solid
+  // Both decks have the same vertex layout. Stage one opaque finish and
+  // one dithered finish so either level can fade without compiling on approach.
+  const roadLevel=handover()
+  const crest=roads.climb[roads.climb.length-76]
+  const far=new Mesh(deck(town,roads,nearby?'landing':true).geometry,stone)
+  far.name='Spoketown'
+  far.receiveShadow=true
+  // The sun sees one continuous deck, including while the two visible
+  // levels cross-fade. Borrow both resources and never cast the dither.
+  const shadow=new Mesh(far.geometry,materials.solid)
+  shadow.name='Spoketown deck shadow'
+  shadow.layers.set(PLANT_SHADOW_LAYER)
+  shadow.castShadow=true
+  const trail=seed===102488 && ground.data.riftStart?.x===4 && ground.data.riftStart.z===-298
+    ? new Mesh(valleyLights(ground),materials.solid) : undefined
+  let park:Awaited<ReturnType<typeof habitat>>
+  const draw=(dt=0)=>{
+    park?.draw(dt)
+    const p=camera.position
+    mesh.position.copy(image(p))
+    const near=(p.x-mesh.position.x)**2+(p.z-mesh.position.z)**2
+    const closeEnd=(p.x-mesh.position.x+town.x-end.x)**2+(p.z-mesh.position.z+town.z-end.z)**2
+    // Stay detailed on the viaduct, including halfway between the two ends.
+    far.position.copy(mesh.position)
+    shadow.position.copy(mesh.position)
+    if(nearby){
+      // Measure to the actual elevated straight. Ground underneath
+      // the bridge should not select the full road on the horizon.
+      const u=p.x-mesh.position.x+town.x-crest.x,v=p.z-mesh.position.z+town.z-crest.z
+      const dx=end.x-crest.x,dz=end.z-crest.z
+      const t=Math.min(1,Math.max(0,(u*dx+v*dz)/(dx*dx+dz*dz)))
+      const bridge=(u-t*dx)**2+(v-t*dz)**2+(p.y-crest.y)**2
+      const show=roadLevel(Math.sqrt(Math.min(near,closeEnd,bridge*6.25)),camera.fov,dt)
+      show(mesh,0)
+      show(far,1)
+      // Only overlapping levels need fragment discard. Keep the masked
+      // variant on the hidden level for subsequent warm-up passes.
+      mesh.material=mesh.visible && !far.visible ? materials.solid : stone
+      far.material=far.visible && !mesh.visible ? materials.solid : stone
+    }else{
+      mesh.visible=Math.min(near,closeEnd)<520*520
+      far.visible=!mesh.visible
+    }
+    if(trail){
+      trail.position.set(nearestImage(0,p.x,size),0,nearestImage(-320,p.z,size)+320)
+      trail.visible=(p.x-trail.position.x)**2+(p.z-trail.position.z+320)**2<240*240
+    }
   }
-
-  // Only the near dome has trees. Include the whole flight and the narrowest
-  // lens it uses, even when the lobby camera is still looking elsewhere.
-  const away = (p: {x:number; z:number}) => wrapDistance(p.x,p.z,town.x,town.z,size)
-  const sight = () => 240 / lodViewFactor(camera.fov)
-  const inSight = () => {
-    const path = game.arrivalView
-    if (!path) return false
-    const reach = 240 / lodViewFactor(Math.min(path.startFov,path.endFov))
-    return away(path.top) <= reach + Math.hypot(path.top.x-path.end.x,path.top.z-path.end.z)
+  await nextTask()
+  if(cancelled()){
+    built.geometry.dispose();far.geometry.dispose();trail?.geometry.dispose()
+    if(nearby)stone.dispose()
+    return
   }
-  const garden = new FarGroup('Spoketown alders', () => alders, away,
-    eye => away(eye) <= sight(), 'hidden', 240, { inSight, sight })
-  let shown = -1
-  function draw() {
-    const eye = camera.position
-    root.position.set(nearestImage(town.x,eye.x,size),town.y,nearestImage(town.z,eye.z,size))
-    const distance = eye.distanceTo(root.position)*lodViewFactor(camera.fov)
-    const next = distance < (shown===0 ? 240 : 220) && garden.mayDraw(eye) ? 0 : distance < (shown===2 ? 445 : 475) ? 1 : 2
-    if (next===shown) return
-    for (let i=0;i<levels.length;i++) levels[i].level.visible = i===next
-    shown = next
+  const colliders=attachDeck(world,town,built)
+  if(staged)for(const collider of colliders)collider.setEnabled(false)
+  const dispose=()=>{
+    park?.dispose()
+    if(nearby)stone.dispose()
+    mesh.removeFromParent()
+    shadow.removeFromParent()
+    far.removeFromParent()
+    built.geometry.dispose()
+    far.geometry.dispose()
+    trail?.removeFromParent()
+    trail?.geometry.dispose()
+    for(const collider of colliders)world.removeCollider(collider,true)
   }
-
+  let anchor:{x:number;z:number}=town
+  function fixedUpdate(){
+    park?.fixedUpdate()
+    const p=scene.userData.playerVehicleCache?.active?.object?.position ?? camera.position
+    const q=image(p)
+    if(q.x===anchor.x&&q.z===anchor.z)return
+    for(const collider of colliders)collider.setTranslation(q)
+    anchor=q
+  }
+  await nextTask()
+  if(cancelled()){dispose();return}
+  try {
+    park=await habitat({game,ground,plan,materials,staged},roads.climb,cancelled,nearby)
+  } catch(error) {
+    dispose()
+    throw error
+  }
+  if(!park||cancelled()){dispose();return}
+  const prepared=[mesh,far,shadow]
+  if(trail)prepared.push(trail)
+  const roadHeight=roadSampler(town,ground,size,built.floor)
+  function occupied(v: WorldPerson){
+    const radius=Math.max(.5,v.radius??0)
+    // A shell is empty to Rapier even when the entire vehicle is inside.
+    // Keep the gardens clear, then test the walls and both road meshes
+    // in their own wrapped image, including the straight and launch loop.
+    if(v.y-radius<town.y+120 && park!.lights.some(p=>wrapDistance(p.x,p.z,v.x,v.z,size)<p.r+radius+5))return true
+    const ball=new RAPIER.Ball(radius), rotation={x:0,y:0,z:0,w:1}
+    function hits(c:RAPIER.Collider,centre:{x:number;z:number}){
+      const base=c.translation()
+      const at={x:nearestImage(v.x,base.x+centre.x-town.x,size),y:v.y,z:nearestImage(v.z,base.z+centre.z-town.z,size)}
+      return c.intersectsShape(ball,at,rotation)
+    }
+    return hits(park!.body,town)||colliders.some(c=>hits(c,{x,z}))
+  }
+  function stand(){
+    shadow.visible=true
+    for(const collider of colliders)collider.setEnabled(true)
+    park!.stand()
+  }
   fixedUpdate()
-  draw()
-  scene.add(root)
-  const c = Math.cos(town.yaw), s = Math.sin(town.yaw)
-  const mast = beacon && { x:town.x+c*beacon.x+s*beacon.z, z:town.z+c*beacon.z-s*beacon.x }
-  return {
-    occupied(v: WorldPerson) {
-      const r = v.radius ?? 0
-      // The outer lots are at 98 m. The long entry can run beyond
-      // them, and the relay can stand on a separate wrapped ridge.
-      return (away(v) <= 114+r && v.y-r <= town.y+220)
-        || roads.entry.some(p => Math.abs(v.y-p.y) <= 4+r && wrapDistance(v.x,v.z,p.x,p.z,size) <= 12+r)
-        || !!(mast && wrapDistance(v.x,v.z,mast.x,mast.z,size) <= 8+r)
-    },
-    stand() { setSpaceBaseEnabled(collider,true); root.visible=true },
-    roads, roadHeight, fixedUpdate, draw, meshes: () => prepared,
-    farGroups: () => [garden],
-    dispose() {
-      garden.dispose()
-      root.removeFromParent()
-      removeSpaceBaseCollider(world,collider)
-      for (const {glass} of levels) unregisterAcrossWater(glass)
-      for (const mesh of prepared) mesh.geometry.dispose()
-      // Both base materials are borrowed. Only the alder atlas belongs here.
-      trees.map?.dispose()
-      trees.dispose()
-    },
-  }
+  if(staged)for(const m of prepared)m.visible=false
+  else draw()
+  scene.add(mesh,far,shadow)
+  if(trail)scene.add(trail)
+  return {roads,roadHeight,lights:park.lights,occupied,stand,fixedUpdate,draw,warm:park.warm,meshes:()=>[...prepared,...park!.meshes],dispose}
 }

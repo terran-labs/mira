@@ -1,10 +1,14 @@
 import { expect, it } from 'vitest'
 import { Scene } from 'three/webgpu'
-import { LONG_SWEEPS, sweepName } from '../longSweeps'
+import { LONG_SWEEPS } from '../longSweeps'
 import { canonicalNameSeed } from '../../shared/publicWorldIdentity'
 import { MAX_WORLD_VEHICLES, worldLavaAltitude } from '../../shared/params'
 import { EntryWorld } from '../../src/core/entryWorld'
-import { CHASE_STAND } from '../../src/core/chaseStand'
+import { wrapDelta } from '../../shared/wrap'
+import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
+import { lavaSurfaceAt } from '../../src/world/terrain/lava'
+import { camFov } from '../../src/core/ChaseCamera'
+import { BUGGY_REST, CHASE_STAND } from '../../src/core/chaseStand'
 import { PublicPreviews } from '../../src/core/publicWorlds'
 import { standsLevel, laneDrives } from '../../src/world/architecture/siteFootprint'
 import { PLANETS, planetById, lobbyOrbitPlanets } from '../../src/world/planetRecipes'
@@ -12,22 +16,19 @@ import { settingsForRecipe } from '../../src/world/planetMap'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { curveParam } from '../../src/world/curveParam'
-import { SKY_PRESETS } from '../../src/world/sky/presets'
-import { DEFAULT_LATITUDE, solarCoordinates, SUMMER_DECLINATION, sunDirection } from '../../src/world/sky/skyMath'
-import { arrivalEyeHeight, readArrivalView } from '../../src/world/terrain/arrivalView'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { MaterializationPad } from '../../src/world/terrain/MaterializationPad'
 import { PAD_DECK_RADIUS } from '../../src/world/terrain/roadConstants'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
-import { riftLanding, riftSlotsOverlap, surveyRift } from '../../src/world/terrain/riftLanding'
+import { riftLanding, riftSlotsOverlap } from '../../src/world/terrain/riftLanding'
 import { plantMarsButtes } from '../../src/world/terrain/marsButtes'
-import { finishRift, planTraffic } from '../../src/world/riftTraffic/plan'
+import { finishRift } from '../../src/world/riftTraffic/plan'
 import { townCircuit } from '../../src/world/riftTraffic/tour'
 import { separated, townAxis } from '../../src/world/riftTraffic/tracks'
-import { townRoutes } from '../../src/world/architecture/riftColony/roads'
+import { edge, halfWidth, mouthPanels, mouthScale, townRoutes } from '../../src/world/architecture/riftColony/roads'
 import { currentTerrainSettings, hasMarsOceans } from '../../src/world/terrain/settings'
-import { arrivalPlacesOf, baseParts, flatDistXZ, HUMAN_CLEAR_RADIUS, materializationPointOf, resolveMaterializationSpot, type MaterializationOccupant } from '../../src/world/terrain/spawn'
+import { arrivalPlacesOf, flatDistXZ, HUMAN_CLEAR_RADIUS, materializationPointOf, resolveMaterializationSpot, type MaterializationOccupant } from '../../src/world/terrain/spawn'
 
 it('keeps the twelfth place when engines round a seven metre gap in opposite directions', () => {
   // Two readings of adjacent places across the seam on seed 373048.
@@ -39,7 +40,7 @@ it('keeps the twelfth place when engines round a seven metre gap in opposite dir
   }
 })
 
-it('uses the canyon landing only for Rift, keeping the Badlands landing intact', () => {
+it('uses the town landing only for Rift, keeping the Badlands landing intact', () => {
   for (const planet of [...lobbyOrbitPlanets(), planetById('badlands')!]) {
     expect(hasMarsOceans(settingsForRecipe(planet)), planet.id).toBe(planet.id === 'ares')
   }
@@ -82,7 +83,7 @@ it('frames a wall beside the buggy on the original Rift pad without closing the 
   expect([-1, 1].some(sign => [7, 9, 11, 13, 15].filter(a => crest(sign * a) > 8).length >= 3)).toBe(true)
 })
 
-it.each([5, 609368, 26])('shares the canyon or its fallback with a full room and connects Spoketown to the port on %i', seed => {
+it.each([5, 609368, 26])('shares the landing with a full room and connects Spoketown to the port on %i', seed => {
   const planet = planetById('ares')!
   const data = generateTerrain(seed, settingsForRecipe(planet))
   sealSeam(data)
@@ -106,7 +107,7 @@ it.each([5, 609368, 26])('shares the canyon or its fallback with a full room and
   expect(data.riftTraffic?.points.length).toBeGreaterThan(0)
 })
 
-it('finds a level, unobstructed way into the cut without moving the shared pad or the base', () => {
+it('finds a level, unobstructed way out without moving the shared pad or the base', () => {
   const planet = planetById('ares')!
   const data = generateTerrain(5, settingsForRecipe(planet))
   sealSeam(data)
@@ -196,122 +197,110 @@ it('lands on bare sand in Rift and keeps terrain below the deck elsewhere (#1774
   }
 }, 600_000)
 
-// Each world needs a complete arrival for a room. A partial set of places would send
-// later players to the old base while their friends were already in the canyon.
-it.runIf(LONG_SWEEPS)(sweepName(true, 'finds at least 30 canyons in 40 worlds and keeps the old pad everywhere else'), () => {
-  const seeds = landingSeeds
-  const fallback: number[] = []
-  const rad = Math.PI / 180
+// Check the actual curved view independently of the survey's three rays.
+// The upper road can be on either side of the hub, depending on the launch.
+function checkView(s: HeightSampler, label: string) {
+  const { size, riftStart: p, riftTraffic: plan } = s.data
+  const { town, launch } = plan!, { x,z,heading } = p!
+  const dx = -Math.sin(heading), dz = -Math.cos(heading)
+  const tx = wrapDelta(x,town.x,size), tz = wrapDelta(z,town.z,size)
+  expect((tx*dx+tz*dz)/Math.hypot(tx,tz),label).toBeGreaterThanOrEqual(Math.cos(12*Math.PI/180))
+  const radius = size / (2 * Math.sqrt(Math.PI) * curveParam.value)
+  const eye = radius + s.heightAt(x,z) + CHASE_STAND.up
+  const cx = x - dx*CHASE_STAND.behind, cz = z - dz*CHASE_STAND.behind
+  const angle = (d: number,y: number) => Math.atan2((radius+y)*Math.cos(d/radius)-eye,(radius+y)*Math.sin(d/radius))
+  const stones = [...plan!.rocks,...s.data.marsRocks ?? []]
+  function visible(q: { x: number; y: number; z: number }) {
+    const u = wrapDelta(cx,q.x,size), v = wrapDelta(cz,q.z,size), d = Math.hypot(u,v)
+    const target = angle(d,q.y)
+    for (let i=1;i<d;i++) {
+      if (angle(i,s.heightAt(cx+u*i/d,cz+v*i/d)) >= target) return false
+    }
+    for (const r of stones) {
+      const a = wrapDelta(cx,r.x,size), b = wrapDelta(cz,r.z,size), along = (a*u+b*v)/d
+      if (along <= 0 || along >= d || Math.abs(a*v-b*u) > r.radius*d) continue
+      if (angle(Math.max(1,along-r.radius),'topY' in r ? r.topY : r.y+r.sy) >= target) return false
+    }
+    return true
+  }
+  // Garden sill plus crown height. Only inspect the spiral, not the long
+  // straight that takes off from it towards the launch pad.
+  expect(visible({...town,y:town.y+23+88}),label).toBe(true)
+  const streets = townRoutes(town,s,townAxis(town) === undefined ? 96 : 152,launch)
+  for (const line of [streets.right,streets.entry,streets.runout]) {
+    const toe = line[line.length-1]
+    let exposed = -Infinity
+    for (let i=-18;i<=18;i++) {
+      const q=edge(toe,halfWidth*mouthScale(0)*i/18)
+      exposed=Math.max(exposed,q.y-s.heightAt(q.x,q.z))
+    }
+    expect(exposed,label+' exposed street end').toBeLessThanOrEqual(0)
+  }
+  let through = -Infinity
+  for (const p of streets.runout.slice(1,-mouthPanels)) {
+    for (let i=-halfWidth;i<=halfWidth;i++) {
+      const q=edge(p,i)
+      through=Math.max(through,s.heightAt(q.x,q.z)-q.y)
+    }
+  }
+  expect(through,label+' return bend in hillside').toBeLessThanOrEqual(0)
+  const upper = streets.climb.filter(q => q.y > town.y+90 && Math.hypot(q.x-town.x,q.z-town.z) < 100)
+  expect(upper.some(visible),label).toBe(true)
+  // Both screens use the same vertical field. Allow for the downward
+  // resting pitch and test the banked edges in camera space. A ray to
+  // the hub alone misses the near turn that used to clip at the top.
+  const pitch = Math.atan2(CHASE_STAND.up - BUGGY_REST, CHASE_STAND.behind)
+  const ceiling = (camFov.value / 2 - 4) * Math.PI / 180 - pitch
+  let highest = -Infinity
+  for (const station of upper) for (const side of [-halfWidth,halfWidth]) {
+    const rail = edge(station,side)
+    const u = wrapDelta(cx,rail.x,size), v = wrapDelta(cz,rail.z,size)
+    const d = Math.hypot(u,v)
+    const r = radius + rail.y + .46 + (side > 0 ? 2.78 * station.slope : 0)
+    const forward = r * Math.sin(d/radius) * (u*dx+v*dz)/d
+    highest = Math.max(highest,Math.atan2(r*Math.cos(d/radius)-eye,forward))
+  }
+  expect(highest,label).toBeLessThan(ceiling)
+  return streets
+}
+
+it('frames Spoketown on a clear drive out with parking for a full room (#1806)', () => {
+  // On Rift 6 a launch run-out crossed the tile seam under all twelve seats.
+  const seeds = LONG_SWEEPS ? [...new Set([...landingSeeds,370907,805110,73073,609368,522585,983292,238933,34,42,47,1002,1063,1116,1153,1171,533653,863396,819410])] : [6,370907,805110,102488,73073,1002,1116,1153]
   for (const seed of seeds) {
     applyPlanet('ares', seed, { fresh: true, nameSeed: canonicalNameSeed('ares'), resetWorld: true })
     snapSeaLevel()
     const data = generateTerrain(seed, currentTerrainSettings())
     sealSeam(data)
     applyRealHoleOpenings(data)
-    const s = new HeightSampler(data), sea = worldLavaAltitude.value
-    const original = { ...materializationPointOf(s) }
-    const survey = surveyRift(data, sea)
-    const p = survey?.start
-    const label = 'Rift ' + seed
-    expect({ ...materializationPointOf(s) }, label).toEqual(original)
-    const h = (x: number, z: number) => s.heightAt(x, z)
-    function checkRoads() {
-      const parked = p ? [p, ...p.beside] : [original]
-      const seatHeights = parked.map(q => h(q.x, q.z))
-      if (p) data.riftStart = p
-      const route = planTraffic(data, sea, survey?.allows)
-      expect(route, label).toBeDefined()
-      if (p) expect(laneDrives(h, p, Math.sin(p.heading), Math.cos(p.heading), 45), label).toBe(true)
-      expect(parked.map(q => h(q.x, q.z)), label).toEqual(seatHeights)
-      const streets = townRoutes(route!.town, s, townAxis(route!.town) === undefined ? 96 : 152)
-      // Check the full circuit including both town turns.
-      const course = townCircuit(route!, streets, data.size)
-      expect(separated(course.points, data.size), label).toBe(true)
-      for (const [pad, radius] of [[route!.port, 76], [route!.townPad, 10]] as const) {
-        for (let angle = 0; angle < 360; angle += 5) {
-          expect(h(pad.x + radius * Math.sin(angle * rad), pad.z + radius * Math.cos(angle * rad)), label).toBeCloseTo(pad.y, 5)
-        }
+    const before = new HeightSampler({ ...data, heights: data.heights.slice() })
+    const sea = worldLavaAltitude.value
+    finishRift(data,sea)
+    const s = new HeightSampler(data), label = 'Rift ' + seed
+    const h = (x: number, z: number) => s.heightAt(x,z)
+    expect(data.riftStart,label).toBeDefined()
+    expect(data.riftTraffic,label).toBeDefined()
+    const p = data.riftStart!, route = data.riftTraffic!
+    const parked = [p,...p.beside]
+    expect(parked,label).toHaveLength(MAX_WORLD_VEHICLES)
+    expect(flatDistXZ(p.x,p.z,p.beside[0].x,p.beside[0].z,data.size),label).toBeGreaterThanOrEqual(8.07)
+    for (const [i,q] of parked.entries()) {
+      const y = h(q.x,q.z)
+      expect(y,label).toBe(before.heightAt(q.x,q.z))
+      expect(y,label).toBeGreaterThan(lavaSurfaceAt(data.lava,q.x,q.z,sea))
+      expect(nearCavern(data,q.x,q.z,8),label).toBe(false)
+      expect(standsLevel(h,q,y),label).toBe(true)
+      expect(route.rocks.every(b => flatDistXZ(q.x,q.z,b.x,b.z,data.size) > b.radius+6),label).toBe(true)
+      expect(parked.slice(0,i).every(b => flatDistXZ(q.x,q.z,b.x,b.z,data.size) >= HUMAN_CLEAR_RADIUS-.01),label).toBe(true)
+    }
+    expect(laneDrives(h,p,Math.sin(p.heading),Math.cos(p.heading),45),label).toBe(true)
+    const streets = checkView(s,label)
+    expect(separated(townCircuit(route,streets,data.size).points,data.size),label).toBe(true)
+    for (const [pad,radius] of [[route.port,76],[route.townPad,10]] as const) {
+      for (let angle=0;angle<360;angle+=5) {
+        const a = angle*Math.PI/180
+        expect(h(pad.x+radius*Math.sin(a),pad.z+radius*Math.cos(a)),label).toBeCloseTo(pad.y,5)
       }
     }
-    if (!p) { fallback.push(seed); checkRoads(); continue }
-
-    const sites = plantMarsButtes(data, s)
-    const parked = [p, ...p.beside]
-    expect(parked.length, label).toBe(MAX_WORLD_VEHICLES)
-    for (const [i, q] of parked.entries()) {
-      const y = h(q.x, q.z)
-      expect(y > sea && standsLevel(h, q, y), label).toBe(true)
-      expect(sites.every(b => flatDistXZ(q.x, q.z, b.x, b.z, data.size) > b.radius + 6), label).toBe(true)
-      expect(parked.slice(0, i).every(b => flatDistXZ(q.x, q.z, b.x, b.z, data.size) >= HUMAN_CLEAR_RADIUS - 0.01), label).toBe(true)
-    }
-
-    const dx = -Math.sin(p.axis), dz = -Math.cos(p.axis)
-    const turn = (p.heading - p.axis) / rad
-    expect(Math.abs(turn), label).toBeLessThanOrEqual(12 + 1e-9)
-    if (turn) expect(laneDrives(h, p, Math.sin(p.heading), Math.cos(p.heading), 80), label).toBe(true)
-    const ground = (along: number, across: number) => h(p.x + dx * along - dz * across, p.z + dz * along + dx * across)
-    const paired = (along: number) => [-1, 1].every(sign => {
-      const top = ground(along, 0) + 30
-      for (let d = 30; d <= 90; d += 4) if (ground(along, sign * d) >= top) return true
-      return false
-    })
-    const length = (sign: number) => {
-      let d = 0
-      while (d < 200 && paired(sign * (d + 4))) d += 4
-      return d
-    }
-    const ahead = length(1)
-    expect(paired(0) && ahead >= 40 && ahead + length(-1) >= 80, label).toBe(true)
-    expect(laneDrives(h, p, -dx, -dz, 45), label).toBe(true)
-    expect([-1, 1].some(sign => {
-      let clear = 0
-      for (let d = 32; d <= 200; d += 4) {
-        clear = paired(sign * d) ? 0 : clear + 4
-        if (clear >= 16 && laneDrives(h, p, -dx * sign, -dz * sign, d)) return true
-      }
-      return false
-    }), label).toBe(true)
-
-    // Measure the curved skyline independently, at finer intervals than the search.
-    const radius = data.size / (2 * Math.sqrt(Math.PI) * curveParam.value)
-    const eye = radius + ground(0, 0) + arrivalEyeHeight.value
-    const sky = (angle: number, reach: number) => {
-      const u = Math.cos((angle - turn) * rad), v = Math.sin((angle - turn) * rad)
-      let peak = -90
-      for (let d = 1; d <= reach; d++) {
-        const r = radius + ground(d * u, d * v)
-        peak = Math.max(peak, Math.atan2(r * Math.cos(d / radius) - eye, r * Math.sin(d / radius)) / rad)
-      }
-      return peak
-    }
-    for (const sign of [-1, 1]) {
-      expect(laneDrives(h, p, sign * dz, -sign * dx, 30), label).toBe(true)
-      expect([40, 45, 50].some(a => sky(sign * a, 140) >= 20), label).toBe(true)
-    }
-    if (turn) {
-      // Reproject the chosen heading independently. Steering the wrong way
-      // can leave the wall behind the driver even with a perfectly safe lane.
-      const width = (offset: number) => Math.max(...[-1, 1].map(sign => {
-        let count = 0
-        for (let a = 5.25; a < 15; a += 0.5) if (sky(offset + sign * a, 250) >= 12) count++
-        return count
-      }))
-      expect(width(0), label).toBeGreaterThanOrEqual(width(turn) - 1)
-    }
-    let peak = -90
-    for (let angle = -5; angle <= 5; angle += 0.5) peak = Math.max(peak, sky(angle, 250))
-    expect(peak, label).toBeLessThan(12)
-    expect(readArrivalView(s, p.x, p.z, p.heading, data.spaceBases?.length ? baseParts(s) : [], sea, 5).kept, label).toBe(true)
-    expect(flatDistXZ(p.x, p.z, p.beside[0].x, p.beside[0].z, data.size), label).toBeGreaterThanOrEqual(8.07)
-    const local = { longitude: 0, latitude: 0 }
-    solarCoordinates(p.x, p.z, data.size, 1, DEFAULT_LATITUDE, local)
-    const hour = SKY_PRESETS['Mars blue']['sun.timeOfDay'] + local.longitude * 12 / Math.PI
-    const [x, y, z] = sunDirection(hour, local.latitude / rad, 0, undefined, SUMMER_DECLINATION)
-    if (y > 0 && y < 0.45) expect((-Math.sin(p.heading) * x - Math.cos(p.heading) * z) / Math.hypot(x, z), label).toBeLessThanOrEqual(0.94)
-
-    // Reuse the finished height field for the road pass. A pad that
-    // shares a grid cell with the road can cut off the road to town.
-    checkRoads()
   }
-  expect(seeds.length - fallback.length, 'Original pad on ' + fallback.join(', ')).toBeGreaterThanOrEqual(30)
 }, 180_000)

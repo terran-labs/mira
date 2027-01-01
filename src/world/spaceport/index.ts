@@ -16,7 +16,7 @@ import type { HeightSampler } from '../terrain/sampler'
 import type { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import type { SitePoint } from './schedule'
 import { PAD_Y, townLandingPad } from './shuttle'
-import { canonical, canyonCrossing, portSite, type PortSite } from './site'
+import { canonical, canyonCrossing, portSite, type Launch, type PortSite } from './site'
 import { buildWatch, watchSteps } from './watch'
 
 export { portSite, type PortSite } from './site'
@@ -148,6 +148,7 @@ export function createSpaceport(game: Pick<Game, 'camera' | 'scene' | 'world'>, 
 }
 
 interface PortPlan {
+  launch?: Launch
   port: SitePoint
   solar: Pick<SitePoint, 'x' | 'z'>
   townPad: SitePoint
@@ -161,11 +162,13 @@ export async function makeSpaceport({ game, ground, plan, staged = false }: {
   ground: HeightSampler
   plan: PortPlan
 }, cancelled: () => boolean) {
-  const { port, solar, townPad } = plan
+  const { launch, solar, townPad } = plan
+  const port = launch?.origin ?? plan.port
   const { size, seed } = ground.data
-  const yaw = Math.atan2(wrapDelta(solar.x, port.x, size), wrapDelta(solar.z, port.z, size))
+  const yaw = launch ? Math.atan2(-launch.forward.x,-launch.forward.z) : Math.atan2(wrapDelta(solar.x, port.x, size), wrapDelta(solar.z, port.z, size))
   const landing = { ...townPad, y: townPad.y + PAD_Y }
-  const site = portSite(port, yaw, size, landing, Math.max(port.y, townPad.y) + 115)
+  const site = portSite(port, yaw, size, landing, Math.max(port.y, townPad.y) + 115,
+    launch && {x:-launch.forward.x,z:-launch.forward.z})
   function height(x: number, z: number) {
     const p = canonical(site, { x, y: 0, z })
     return ground.heightAt(p.x, p.z) - port.y
@@ -178,6 +181,7 @@ export async function makeSpaceport({ game, ground, plan, staged = false }: {
     }
   }
   canyonCrossing(site,ground)
+  const apron = launch ? () => 0 : height
   const light = new T.Vector3()
   let sky: AlienSkyMesh | undefined
   function daylight() {
@@ -194,7 +198,7 @@ export async function makeSpaceport({ game, ground, plan, staged = false }: {
   let start = performance.now()
   try {
     for (const detail of details) {
-      const steps = watchSteps(site, detail, height, partial)
+      const steps = watchSteps(site, detail, apron, partial)
       for (;;) {
         const step = steps.next()
         if (step.done) { watches.push(step.value); break }
@@ -210,7 +214,7 @@ export async function makeSpaceport({ game, ground, plan, staged = false }: {
   } finally {
     for (const group of partial) group.traverse(o => { if (o instanceof T.Mesh) o.geometry.dispose() })
   }
-  const runtime = createSpaceport(game, site, seed, height, daylight, dayNow, watches, staged)
+  const runtime = createSpaceport(game, site, seed, apron, daylight, dayNow, watches, staged)
   const pad = townLandingPad()
   pad.visible = !staged
   pad.rotation.y = yaw
