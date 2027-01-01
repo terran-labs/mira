@@ -16,12 +16,17 @@ function fractureSlope(layers: number) {
   // and the terrain's own folds let deeper cuts reach its surface.
   // Compare against the same depth for every scale so small chips are
   // the first to disappear. The boundary is a bevel, never a texel.
+  // The slope jump points across the ridge where two cuts meet. Keep
+  // the strongest visible ridge, fading it under a deeper cut. Widen
+  // its band to the pixel footprint while conserving its coverage.
   const body = `
     float seam = sin(dot(point, vec2(0.67, 0.36)) + 0.89 * sin(dot(point, vec2(-0.43, 0.76))));
     float splitLine = sin(dot(point, vec2(-0.32, 0.54)) + 0.62 * sin(dot(point, vec2(1.09, 0.37))));
     float intact = smoothstep(0.40, 0.79, abs(seam * splitLine) - 0.37 * abs(fold));
-    vec3 face = vec3(0.0, 0.0, 0.31 * intact);
+    vec4 face = vec4(0.0, 0.0, 0.31 * intact, 0.0);
+    vec2 arc = vec2(0.0);
     float blur = max(0.0006, pixel * 0.49);
+    float width = 0.0058 + blur * 0.89;
     float bevel = 1.0 - smoothstep(0.008, 0.031, pixel);
     for (int layer = 0; layer < ${layers}; layer++) {
       float stride = 1.72 * pow(0.493, float(layer));
@@ -68,17 +73,23 @@ function fractureSlope(layers: number) {
             float share = smoothstep(-blur, blur, gap);
             float lip = bevel * (1.0 - smoothstep(0.0, 0.005 + blur, abs(gap)));
             float crest = share + (share * 2.0 - 1.0) * lip * 0.27;
-            face = vec3(mix(face.xy, lean, crest), max(face.z, score));
+            vec2 jump = lean - face.xy;
+            float steepness = length(jump);
+            float sharp = smoothstep(0.22, 0.58, steepness);
+            float band = (1.0 - smoothstep(0.0, width, abs(gap))) * (0.0058 / width);
+            float remains = face.w * (1.0 - smoothstep(0.0, width, gap));
+            arc = mix(arc, jump / max(0.001, steepness), step(remains, sharp * band));
+            face = vec4(mix(face.xy, lean, crest), max(face.z, score), max(remains, sharp * band));
           }
         }
       }
     }
-    return face.xy;
+    return vec4(face.xy, arc * face.w);
   `
-  const gl = glslFn(compact(`vec2 shellSlope(vec2 point, float pixel, float fold) {${body}}`))
-  const gpu = wgslFn(compact(`fn shellSlope(point: vec2<f32>, pixel: f32, fold: f32) -> vec2<f32> {
-    ${body.replace('vec3 face =', 'var face =').replace(/\b(?:float|vec[23]) /g, 'let ')
-      .replace(/\bvec([23])\(/g, 'vec$1f(').replace(/float\(/g, 'f32(')
+  const gl = glslFn(compact(`vec4 shellSlope(vec2 point, float pixel, float fold) {${body}}`))
+  const gpu = wgslFn(compact(`fn shellSlope(point: vec2<f32>, pixel: f32, fold: f32) -> vec4<f32> {
+    ${body.replace(/\b(?:float|vec[234]) (\w+) =/g, (_, name) => `${name === 'face' || name === 'arc' ? 'var' : 'let'} ${name} =`)
+      .replace(/\bvec([234])\(/g, 'vec$1f(').replace(/float\(/g, 'f32(')
       .replace(/for \(int /g, 'for (var ').replace('i >> 1', 'i >> 1u')}
   }`))
   return (point: GroundNode, pixel: GroundNode, fold: GroundNode): GroundNode => Fn((_: unknown[], builder: GroundNode) => {

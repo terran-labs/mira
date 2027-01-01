@@ -92,6 +92,8 @@ export interface LayeredGroundResult {
   roughness: GroundNode
   /** How much of the normal to use over the generated ground's. */
   weight: GroundNode
+  /** Direction across the sharpest exposed cut, scaled by its pixel coverage. */
+  rim: GroundNode | null
 }
 
 /**
@@ -122,6 +124,7 @@ export function photoRoughness<T>(photo: T, own: T, wet: T, min: (a: T, b: T | n
 const WET_FLATTENS = 0.7
 
 const LaidGround = struct({ colour: 'vec3', tilt: 'vec4', weight: 'float' }, 'LaidGround')
+const LaidGlass = struct({ colour: 'vec3', tilt: 'vec4', weight: 'float', rim: 'vec2' }, 'LaidGlass')
 
 type Role = typeof PACK_ROLE_WALL | typeof PACK_ROLE_LOOSE | typeof PACK_ROLE_SHORE | typeof PACK_ROLE_COVER
 
@@ -200,6 +203,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
     const inBeds = bedded ? float(bed).toVar() : float(0), edgeOfBed = bedded ? float(bedFade).toVar() : float(1)
 
     const colour = vec3(gen).toVar()
+    const rim = flow?.glass ? vec2(0).toVar() : null
     const tilt = vec4(0, 0, 0, genRough).toVar()
     If(weight.greaterThan(0.002), () => {
       // A slow warp from the shared fields bends the rows of a repeat.
@@ -282,6 +286,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
       const local = shell ? smoothstep(13, 18, camD).oneMinus().mul(wall.oneMinus()).toVar() : null
       if (shell && flow && local) If(local.greaterThan(0), () => {
         const slope = (rich ? fireShells : phoneFireShells)(at.xz, flow.foot, flow.fold).toVar()
+        rim?.assign(slope.zw.mul(local).mul(weight).mul(smoothstep(.018, .055, flow.foot).oneMinus()))
         // The cover and loose glass both have median roughness 0.29.
         shell.assign(vec4(slope.x, 0, slope.y, fields.z.mul(.067).add(.294)))
       })
@@ -409,7 +414,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
       const rough = shape?.rough ?? photoRoughness<GroundNode>(laidTilt.w, genRough, wetK, min, max, mix)
       tilt.assign(vec4((shape?.tilted ?? laidTilt.xyz).mul(clear ? unflooded.mul(clear) : unflooded), mix(genRough, rough, weight)))
     })
-    return LaidGround(colour, tilt, weight)
+    return rim ? LaidGlass(colour, tilt, weight, rim) : LaidGround(colour, tilt, weight)
   })().toVar()
 
   return {
@@ -417,5 +422,6 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
     normalDelta: ground.get('tilt').xyz,
     roughness: ground.get('tilt').w,
     weight: ground.get('weight'),
+    rim: flow?.glass ? ground.get('rim') : null,
   }
 }

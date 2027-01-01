@@ -3574,6 +3574,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const useSnowSss = () => biomeSnow && !leanMobile
   // The land's own smooth normal, before any relief: what the headlights (#1278) and the sun (#1489) ask first.
   const baseHeadlightNormal: GroundNode = clipmap?.viewNormal ?? normalViewGeometry
+  let curGlassEdge: GroundNode | null = null
   const applyLightingModel = () => {
     if (useSnowSss()) {
       const snow = base.snow.mul(float(1).sub(curRoadPad.paved))
@@ -3584,7 +3585,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       setSunWall(material, { normal: baseHeadlightNormal, keeps: glowing ? curGlacial!.held : null })
       material.setupLightingModel = rich && curGlacial
         ? (curSnowGlint && !leanMobile ? curGlacial.lightingModel(curSnowGlint) : curGlacial.setupLightingModel)
-        : biomeFire ? fireGroundLighting(max(curRoadPad.paved.mul(curLookPat.w), max(curRoadPad.padMask, curRoadPad.padShoulder)).oneMinus().clamp(0, 1), curRift.w.min(1))
+        : biomeFire ? fireGroundLighting(max(curRoadPad.paved.mul(curLookPat.w), max(curRoadPad.padMask, curRoadPad.padShoulder)).oneMinus().clamp(0, 1), curRift.w.min(1), curGlassEdge)
         : biomeKalraith || biomeSeam ? openGlassLighting(vec3(surfaceNormal).y, curKalraithObs, curRoadPad.paved, () => curRift.w.min(1))
         : THREE.MeshStandardNodeMaterial.prototype.setupLightingModel
       const lit = material as unknown as { __miraSubsurface?: { grazing: boolean; active: GroundNode } }
@@ -4314,6 +4315,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     curZoneSnow,
     curRoadPad,
     curRift,
+    curGlassEdge,
     curSnowShadowAmt,
     curLookPat,
     curLookAux,
@@ -4368,6 +4370,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curZoneSnow = saved.curZoneSnow
       curRoadPad = saved.curRoadPad
       curRift = saved.curRift
+      curGlassEdge = saved.curGlassEdge
       curSnowShadowAmt = saved.curSnowShadowAmt
       curLookPat = saved.curLookPat
       curLookAux = saved.curLookAux
@@ -4565,6 +4568,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         material.roughnessNode = mix(float(material.roughnessNode as GroundNode), rock.roughness, amount)
         material.normalNode = shadedNormal = mix(vec3(shadedNormal), rock.normal, amount).normalize()
       }
+      curGlassEdge = null
       const flow = biomeFire ? fireGround(terrainSlope, surfaceNormal, bakedCavity,
         clipmap ? clipmap.fold.mul(clipmap.native).mul(clipmap.open) : float(0),
         big, mid, fine, curCloseGrain.y, smoothFootprint(.025)) : null
@@ -4607,6 +4611,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             zones: ground.look.zones && LAYERED_ZONES[ground.look.zones],
           })
           const nW = vec3(surfaceNormal).normalize()
+          if (laid.rim) curGlassEdge = laid.rim.mul(smoothstep(0, .05, sunDaylight))
           const lean = vec3(laid.normalDelta).mul(laid.weight)
           const tangent = lean.sub(nW.mul(nW.dot(lean)))
           const dressed = flow

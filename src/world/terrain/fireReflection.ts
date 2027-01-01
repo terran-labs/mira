@@ -1,6 +1,6 @@
 /** Standing spires and slabs. The ground takes its roughness from the maps. */
 import { PhysicalLightingModel, type NodeBuilder } from 'three/webgpu'
-import { cameraViewMatrix, diffuseColor, normalView, positionViewDirection, renderGroup, roughness, uniform, vec3, vec4 } from 'three/tsl'
+import { cameraViewMatrix, diffuseColor, normalView, normalViewGeometry, positionViewDirection, renderGroup, roughness, smoothstep, uniform, vec3, vec4 } from 'three/tsl'
 import { nightUpU, skyAccessLight } from './caves/skyAccessNodes'
 
 type Signal = any // TSL node
@@ -10,6 +10,8 @@ export const FIRE_ROCK = [0x151618, 0x36383a] as const
 // the glass reflection only. The diffuse sky keeps the scene intensity.
 const FIRE_REFLECTION = 1 / .15
 const SUN = [1.05, 1, .99] as const
+// Strength of sunlight reflected by a resolved edge between two near cuts.
+const SUN_FLASH_GAIN = .98
 
 /** A fixed cleavage direction in world space. A cut varies slightly
  * from the next one, but stays put as the camera goes by. */
@@ -52,7 +54,7 @@ const skyReturn = uniform(0).setGroup(renderGroup).onRenderUpdate(() => {
 })
 
 class FireGroundLighting extends PhysicalLightingModel {
-  constructor(private readonly natural: Signal, private readonly kept: Signal) { super() }
+  constructor(private readonly natural: Signal, private readonly kept: Signal, private readonly rim: Signal) { super() }
 
   override indirectRadiance(): void {
     // The hemisphere already supplies diffuse fill. Reflect the filtered sky
@@ -70,6 +72,19 @@ class FireGroundLighting extends PhysicalLightingModel {
     const flash = vec3(0).toVar()
     super.direct({ ...input, reflectedLight: { ...input.reflectedLight, directSpecular: flash } }, builder)
     input.reflectedLight.directSpecular.addAssign(flash.mul(this.kept))
+    if (!this.rim) return
+
+    // The half vector must cross the ridge. Use the stable land normal
+    // for incidence and the shadowed light colour for the available sun.
+    const incidence = normalViewGeometry.dot(input.lightDirection).max(0)
+    const half = input.lightDirection.add(positionViewDirection).normalize()
+    const crest = cameraViewMatrix.mul(vec4(this.rim.x, 0, this.rim.y, 0)).xyz.cross(normalViewGeometry).toVar()
+    const coverage = crest.length().toVar()
+    const offset = crest.dot(half).abs().div(coverage.max(.001))
+    const alignment = smoothstep(.04, .32, offset).oneMinus().pow2()
+    const spark = coverage.mul(SUN_FLASH_GAIN).mul(incidence.sqrt()).mul(alignment).mul(this.kept)
+    const key = input.lightColor.dot(vec3(.2126, .7152, .0722))
+    input.reflectedLight.directSpecular.addAssign(vec3(...SUN).mul(key).mul(spark))
   }
 
   override ambientOcclusion(builder: NodeBuilder): void {
@@ -90,6 +105,6 @@ class FireGroundLighting extends PhysicalLightingModel {
   }
 }
 
-export const fireGroundLighting = (natural: Signal, kept: Signal) => Object.assign(
-  () => new FireGroundLighting(natural, kept), { frontFacesOnly: true },
+export const fireGroundLighting = (natural: Signal, kept: Signal, rim: Signal) => Object.assign(
+  () => new FireGroundLighting(natural, kept, rim), { frontFacesOnly: true },
 )
