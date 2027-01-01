@@ -27,7 +27,7 @@ describe('headlights light dark ground', () => {
   })
 })
 
-describe('open ground at night never goes black, and never falls under the caves'', () => {
+describe('open ground at night never goes black, and never falls under the caves', () => {
   it('shows the open-ground minimum no lower than the cave minimum on every world grade', () => {
     const open = openGroundTarget(nightGroundMinimum.def.default, caveMinimum.def.default)
     expect(open).toBeGreaterThanOrEqual(caveMinimum.def.default)
