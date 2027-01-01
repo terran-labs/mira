@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { Group, PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
+import { Group, PerspectiveCamera, Scene, Vector2, Vector3 } from 'three/webgpu'
 import type { Game, System } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { attachVehicleEffects } from '../../src/vehicles/effects'
-import type { ParticleBatch } from '../../src/vehicles/effects/ParticleBatch'
+import { snowLightLevels, type ParticleBatch } from '../../src/vehicles/effects/ParticleBatch'
 import { LOOK_GLACIAL } from '../../src/world/terrain/glacialFields'
 import { waterSortOf } from '../../src/world/water/acrossSurface'
 
@@ -68,6 +68,22 @@ function drive({ speed = 18, slip = 0, fps = 30, ice = false, hover = false, rem
 }
 
 describe('Glacial snow spray', () => {
+  it('keeps daylight unchanged and separates twilight sky fill from headlight bounce', () => {
+    const light = (night: number, lamps: number, exposure = 1) =>
+      snowLightLevels(new Vector2(), night, exposure, lamps)
+    expect(light(0, 1).length()).toBe(0)
+    const unlit = light(1, 0), dusk = light(.5, .5), full = light(1, 1)
+    expect(unlit.x).toBeGreaterThan(0)
+    expect(unlit.y).toBe(0)
+    expect(dusk.x).toBeGreaterThan(0)
+    expect(dusk.x).toBeLessThan(full.x)
+    expect(full.x).toBe(unlit.x)
+    expect(dusk.y).toBeGreaterThan(0)
+    expect(light(.5, 1).y).toBeGreaterThan(dusk.y)
+    expect(light(1, 1, 4).multiplyScalar(4)).toEqual(full)
+    expect(Number.isFinite(light(1, 1, 0).length())).toBe(true)
+  })
+
   it('covers the path behind the rear tyre between slow frames, without a frame rate bias', () => {
     const slow = drive({ fps: 15 })
     expect(slow.length).toBeGreaterThan(1)

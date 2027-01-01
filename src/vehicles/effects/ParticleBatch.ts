@@ -1,6 +1,8 @@
 import {hotExposureNode} from '../skins/hotExposure'
 import * as T from 'three/webgpu'
-import {Fn,If,atan,attribute,cameraViewMatrix,dot,float,instanceIndex,inverseSqrt,max,mix,positionView,positionWorld,sin,smoothstep,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
+import {Fn,If,atan,attribute,cameraViewMatrix,dot,float,instanceIndex,inverseSqrt,max,mix,positionView,positionWorld,renderGroup,sin,smoothstep,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
+import { headlightLevel } from '../../world/headlightDaylight'
+import { headlightBrightness, headlightsEnabled } from './headlights'
 import {applyFireBlend,fireNoise,particleSeed,type PooledSpriteMeta,type Sprite} from './sprites'
 import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
 import {cutCockpit,outsideCockpit} from '../../world/water/vehicleCutout'
@@ -12,6 +14,18 @@ import { midPassCopyAllowed } from '../../core/midPassCopy'
 import { vertexStageOnly } from './vertexStage'
 
 const batches = new WeakMap<T.Object3D, ParticleBatch>()
+
+/** Exposed sky fill and lamp bounce for suspended snow. The ground gets a night
+ * minimum but unlit sprites miss both that minimum and the headlight pools. */
+export function snowLightLevels(out: T.Vector2, night: number, exposure: number, lamps: number) {
+  const scale = exposure > .02 ? night / exposure : 0
+  return out.set(.24 * scale, .22 * scale * lamps)
+}
+
+const snowLight = new T.Vector2()
+const snowFill = uniform(snowLight).setGroup(renderGroup).onRenderUpdate(frame =>
+  snowLightLevels(snowLight, frame.scene ? headlightLevel(frame.scene as T.Scene) : 0,
+    frame.renderer?.toneMappingExposure ?? 1, headlightsEnabled.value ? headlightBrightness.value : 0))
 
 const hermite = (x: T.Node<'float'>, lo: number, invSpan: number): T.Node<'float'> => {
   const s = (lo === 0 ? x : x.sub(lo)).mul(invSpan).clamp(0, 1).toVar()
@@ -278,7 +292,7 @@ function buildPooledParticleMaterial(
   // per-pixel particleSeed hashing, clock subtraction, and lifetime division.
   const vPartMeta = vec4(seedVert.x, seedVert.y, t, unit).toVarying('vPartMeta')
   // Carry computed world billboard size into fragment for depth-aware soft fading without forwarding fxSettings.
-  const signedSize = isDust && count > 1 ? cfg.z.lessThan(0).select(visibleSize.negate(), visibleSize) : visibleSize
+  const signedSize = isDust ? cfg.z.lessThan(0).select(visibleSize.negate(), visibleSize) : visibleSize
   const vPartSize = signedSize.toVarying('vPartSize')
   const depthTex = midPassCopyAllowed() ? createSoftDepthTexture() : undefined
   const dustLight = isDust ? particleLightingNodes() : null
@@ -330,7 +344,14 @@ function buildPooledParticleMaterial(
         const edgeRim = float(1.12).sub(zBulge.mul(0.52))
         const hemiIrrad = mix(dustLight!.groundRad, dustLight!.skyRad, hemi).mul(0.88)
         const directWeight = wrapDiff.mul(0.58).add(fwdScatter.mul(edgeRim).mul(0.28)).add(0.08)
-        const volLight = hemiIrrad.add(dustLight!.sunRad.mul(directWeight))
+        const volLight = hemiIrrad.add(dustLight!.sunRad.mul(directWeight)).toVar()
+        // Snow already has a cool tint. Keep the sky brighter on the upper curl
+        // and let the warmer road bounce fall away as the plume leaves the tyres.
+        If(vPartSize.lessThan(0).and(snowFill.x.greaterThan(0)), () => {
+          const sky = snowFill.x.mul(hemi.mul(.4).add(.8))
+          const bounce = snowFill.y.mul(vPartMeta.w.oneMinus())
+          volLight.addAssign(vec3(.95, 1, 1.06).mul(sky).add(vec3(1.2, 1, .74).mul(bounce)))
+        })
         const coverage = s.alpha.mul(round).mul(vPart.w).mul(soft).toVar()
         // Fine crystals roll through the soft body. Ease out the detail before it shimmers
         // at distance and leave the single-octave fallback on the coarse billow alone.
