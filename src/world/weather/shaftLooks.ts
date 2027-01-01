@@ -13,7 +13,7 @@
  *   0  The sliders alone, unscaled.
  */
 import { params } from '../../../shared/params'
-import { fireStorm, volcanicSky } from './volcanicSky'
+import { fireAshAir, volcanicSky } from './volcanicSky'
 import { storminess } from './params'
 import { postVolumetricFogLook } from '../../fx/post/params'
 
@@ -92,7 +92,7 @@ export function shaftLook(value?: number): ShaftLook {
     if (value === postVolumetricFogLook.def.default) {
       const lookIdx = Math.round(Number(params.get('terrain.look')?.value ?? 2))
       const regime = volcanicSky(lookIdx)
-      if (lookIdx === 0 && regime >= 3) return fireShaftLook(fireStorm(storminess.value))
+      if (lookIdx === 0 && regime >= 3) return fireShaftLook(fireAshAir(storminess.value))
       if (regime === 4) value = 3
     }
   }

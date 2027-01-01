@@ -236,8 +236,8 @@ export function applyFireCosmicVault(
   return out
 }
 
-/** How far a Fire storm has built, 0 in clear weather to 1: its ash, its plume and its lit mist share it (#1695, #1813). */
-export const fireStorm = (storminess: number): number => smooth(0.22, 0.88, Number.isFinite(storminess) ? storminess : 0)
+/** How far ash has filled Fire's air, 0 to 1. Above 0 only past the everyday weather (RECOMMENDED_STORMINESS, 0.5), whose sky stays clear of haze (#1813). */
+export const fireAshAir = (storminess: number): number => smooth(0.58, 0.9, Number.isFinite(storminess) ? storminess : 0)
 
 /**
  * Fire cosmic plum-violet vault, storm supercell escalation, dusk/caldera rim boost, and daytime
@@ -251,7 +251,7 @@ export function fireCosmicState(out: Vec4, look: number, storminess: number, sun
   }
   const s = Number.isFinite(storminess) ? storminess : 0
   const y = Number.isFinite(sunY) ? sunY : 0.5
-  const storm = fireStorm(s)
+  const storm = smooth(0.22, 0.88, s)
   // Peak molten-gold/vermilion caldera rim strictly through twilight and low sun (zero midday/storm stripe).
   const twilightPeak = smooth(-0.22, 0.04, y) * (1 - smooth(0.14, 0.36, y))
   const duskRim = clamp01(twilightPeak)
