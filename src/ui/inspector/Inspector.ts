@@ -2034,6 +2034,11 @@ export class Inspector {
   }
   private toggle(card: HTMLElement, open = !card.classList.contains('is-open')): void {
     const id = card.dataset.section!, at = this.openOrder.indexOf(id)
+    // Build needs the height of the palette. Search handles its own temporary set of open cards.
+    if (open && id === 'build' && !this.beforeSearch) {
+      const settings = this.element.querySelector<HTMLElement>('.wi-card.is-open[data-section="performance"]')
+      if (settings) this.toggle(settings, false)
+    }
     if (open && at < 0) this.openOrder.push(id)
     if (!open && at >= 0) this.openOrder.splice(at, 1)
     if (!open) { card.style.removeProperty('min-height'); card.style.removeProperty('flex'); card.classList.remove('is-sized') }
