@@ -7,9 +7,10 @@ import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { presetFor, qualityLevel, qualityProfile, type QualityLevel } from '../../src/core/quality'
+import { type CavernPlacement, centreline } from '../../src/world/terrain/caves/cavernShape'
 import { greenLook } from '../../src/world/terrain/caves/mouthGround'
 import { caveRockGeometry, createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
-import { mouthMark, setMark } from '../../src/world/terrain/caves/mouthMarks'
+import { mouthMark, setMark, wayAt } from '../../src/world/terrain/caves/mouthMarks'
 import { groundLightFor, setHillSkyShare } from '../../src/world/terrain/caves/skyAccessNodes'
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
@@ -66,6 +67,19 @@ it('reads a mark back out of a normal of any direction', () => {
     // A phone's square root may be a few steps of a float off.
     for (const off of [-8, 0, 8]) expect(Math.floor((long * (1 + off * 2 ** -24) - 1) * 32768 + 0.5)).toBe(mark)
     expect(frame[3]).toBe(-37)
+  }
+})
+
+it('knows the way in of a cave with one mouth as of one with two', () => {
+  // With no far end its distance was infinity less infinity: every such mouth on the green worlds drew broken normals.
+  const cave = { tunnelHalf: 5, length: 60, bendAmp: 0, bendPhase: 0 } as unknown as CavernPlacement
+  for (const back of [Infinity, 60]) {
+    const way = { front: 2, back, out: 4, outBack: 5 }
+    expect(wayAt(cave, way, 30, centreline(cave, 30)), `far end at ${back}`).toBe(1)
+    for (let s = -10; s <= 75; s++) for (const t of [-20, -3, 0, 4]) {
+      const near = wayAt(cave, way, s, t)
+      expect(near >= 0 && near <= 1, `${near} at ${s}, ${t}, far end at ${back}`).toBe(true)
+    }
   }
 })
 

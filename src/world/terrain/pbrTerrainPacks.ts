@@ -1270,7 +1270,7 @@ export function pbrAlpineSurface(
       const lowMoss = float(1).sub(smoothstep(top.mul(0.32), top.mul(0.50), y))
         .mul(smoothstep(0.10, 0.58, float(mid).mul(0.5).add(float(fine).mul(0.5))))
       talusCol.assign(mix(talusCol, talusCol.mul(vec3(0.55, 0.72, 0.48)), lowMoss.mul(0.42)))
-      if (mouth && cover) If(bareHere, () => {
+      if (mouth && cover && bareHere) If(bareHere, () => {
         const here = terrainPbrPackReady('alpine'), even = (c: GroundNode, mean: readonly [number, number, number]) => mix(vec3(1), vec3(c).div(vec3(...mean)), here)
         talusCol.assign(mouthGravel(vec3(mouth.earth), even(talusA, SOIL_MEAN), even(talusB, GRAVEL_MEAN), cover.y, mid, fine))
       })

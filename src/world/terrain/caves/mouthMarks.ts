@@ -41,14 +41,14 @@ export const readMark = (frame: N): N => {
     vec3(FAR, 0, frame.y.abs().div(long.max(1e-3))))
 }
 
-/** Where the way into a cave meets its hill: its two ends along the tunnel (the far one only where the cave goes through), and how far bare ground runs out from each. */
+/** Where the way into a cave meets its hill: its two ends along the tunnel (`back` is Infinity where the cave has one mouth), and how far bare ground runs out from each. */
 export interface MouthWay { readonly front: number; readonly back: number; readonly out: number; readonly outBack: number }
 
 /** How near (s, t) lies to the middle of the way in, 0 to 1. */
 export function wayAt(c: CavernPlacement, way: MouthWay, s: number, t: number): number {
   const half = c.tunnelHalf * 1.25
   return (1 - ease(0.28, 0.86, Math.abs(t - centreline(c, s)) / half))
-    * ease(way.front - way.out, way.front - 0.4, s) * (1 - ease(way.back + 0.4, way.back + way.outBack, s))
+    * ease(way.front - way.out, way.front - 0.4, s) * (way.back === Infinity ? 1 : 1 - ease(way.back + 0.4, way.back + way.outBack, s))
 }
 
 /** The corners of a mouth's rock, `positions` and `normals` metres from (wx, 0, wz), all of them in one list; the triangles of the lip and of the stone; and how far each corner still wears the hill's paint. */
