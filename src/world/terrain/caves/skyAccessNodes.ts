@@ -309,7 +309,7 @@ const hillSkyShare = new WeakMap<Material, N>()
  * How far a surface takes the light from below as a hill does, 0 to 1 per pixel. The hemisphere light's ground colour knows
  * no hill's shade and hardly falls in the morning. Level land has next to nothing of it, but the steep rock of a cave's mouth
  * took half its light from there and stood twice as bright as its hill (#1842). With 1 it gets no more from below than the sky
- * gives the hill there.
+ * gives the hill there, in its own colour: held channel by channel it lost its red, and shaded rock in a sunlit hill turned blue.
  */
 export function setHillSkyShare(material: Material, share: N): void {
   hillSkyShare.set(material, share)
@@ -318,7 +318,9 @@ export function setHillSkyShare(material: Material, share: N): void {
 /** The light from below for `material`, of the light's own `ground` colour and its `sky` colour in the hill's shade. */
 export function groundLightFor(material: Material | null | undefined, ground: N, sky: N): N {
   const share = material ? hillSkyShare.get(material) : undefined
-  return share ? mix(ground, ground.min(sky), share) : ground
+  if (!share) return ground
+  const bright = (c: N) => dot(vec3(c), vec3(0.2126, 0.7152, 0.0722))
+  return vec3(ground).mul(mix(float(1), min(float(1), bright(sky).div(max(bright(ground), float(1e-5)))), share))
 }
 
 /**
