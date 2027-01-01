@@ -163,6 +163,7 @@ function wrapAngle(a: number): number {
 export class Rey extends Vehicle {
   readonly kind = 'rey' as const
   readonly rig: ReyRig
+  override readonly headlightAnchor: THREE.Object3D
   readonly hoverboard: EnergyHoverboard
   readonly shieldVisual: PersonalShieldVisual
   override readonly ridePosition = new THREE.Object3D()
@@ -470,6 +471,7 @@ export class Rey extends Vehicle {
     this.body.setAngularDamping(2.0)
 
     this.rig = new ReyRig()
+    this.headlightAnchor = this.rig.chestLight
     this.object.add(this.rig.object)
     this.hoverboard = new EnergyHoverboard(this.energyHex)
     this.shieldVisual = new PersonalShieldVisual(this.energyHex, () => this.inYetiReunion)
