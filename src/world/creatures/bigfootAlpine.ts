@@ -80,7 +80,10 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
   top.name = 'Alpine tree line'
   freezeMatrix(top)
   const root = joint(top, 'Bigfoot')
-  const batch = new FaunaBatch(), palette = keepsake('coat', () => bigfootMaterials(mobile))
+  const batch = new FaunaBatch(), palette = keepsake('coat', () => {
+    const coat = bigfootMaterials(mobile)
+    return { ...coat, closeGloss: coat.polished.roughness }
+  })
   // Rank the same sites once. No walking grid or path search for a distant
   // arrival. An edited world may need both the original and the new survey.
   let survey: RedwoodSurvey
@@ -349,6 +352,14 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
       adult.posture(pose, member, look, world.ground)
       applyCreaturePose(adult.rig, member, pose)
       adult.animate(shown % 3600, look)
+      // In a few pixels the near lids and sky reflection crowd out the pupil.
+      // Keep his close expression and each blink. The middle eyes already use the coat.
+      if (root.userData.level === 0) {
+        const fade = THREE.MathUtils.smoothstep(distance, 4, 10)
+        adult.bones.lids.rotation.z *= 1 + .14 * fade
+        palette.polished.roughness = THREE.MathUtils.lerp(palette.closeGloss, palette.fur.roughness, fade)
+        palette.polished.color.setScalar(1 - .55 * fade)
+      }
       if(day) {
         hands.reach(day,pose)
       }
