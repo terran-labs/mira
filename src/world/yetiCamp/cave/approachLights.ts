@@ -177,6 +177,8 @@ function pendant(c: Camp, pivot: THREE.Vector3, lamp: ApproachLamp, far: boolean
  * so the small bright centre and the long tail need no extra rings. */
 function pool(c: Camp, lamp: ApproachLamp, centre: THREE.Vector3, base: THREE.Vector3, facing: number[]) {
   const radius = lamp.li === 2 ? 9.2 : 6.2
+  // A short bank can put the last pair closer than the usual crest.
+  const crest = Math.min(6.5, -lamp.s)
   const dx = (centre.x - base.x) / radius, dz = (centre.z - base.z) / radius
   // The outer ring is buried. Allow for the wash sitting just above
   // the snow so it does not brighten the bottom edge of the stones.
@@ -189,7 +191,7 @@ function pool(c: Camp, lamp: ApproachLamp, centre: THREE.Vector3, base: THREE.Ve
     const y = c.ground(x, z) + .036
     // The height field climbs onto the roof at the cave mouth. Fade on
     // the last stretch of snow so no lit triangles span the opening.
-    const approach = THREE.MathUtils.smoothstep(base.z - z - lamp.s, 2.5, 5.5)
+    const approach = THREE.MathUtils.smoothstep(base.z - z - lamp.s, crest - 1.75, crest)
     const below = THREE.MathUtils.smoothstep(centre.y - y, .2, 1)
     // Signed distance along the arm, in cairn radii. The front edge is +1.
     const along = ((x - base.x) * dx + (z - base.z) * dz) / radius
