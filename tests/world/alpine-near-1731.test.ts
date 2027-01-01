@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { presetCell } from '../../src/core/quality'
-import { alpineLevel } from '../../src/world/creatures/worldFauna'
+import { alpineLevel, otterLevel } from '../../src/world/creatures/worldFauna'
 
 it('keeps Alpine faces intact through 25 m and shows the middle shape before the far one', () => {
   for (const [profile, level] of [['mobile', 2], ['desktop', 3], ['desktop', 4]] as const) {
@@ -11,7 +11,7 @@ it('keeps Alpine faces intact through 25 m and shows the middle shape before the
     for (const [near, far] of [
       [herd, herd * (detailed ? 3.4 : 2)], // Bears and elk
       [herd, mobile ? 18 : 30], // Deer and goats
-      mobile ? [3.6, 10] : [5.2, 18], // Otters and loon
+      mobile ? [3.6, 10] : [5.2, 18], // Loon
     ]) {
       const shape = (m: number) => alpineLevel(m ** 2, near * scale, far * scale)
       expect([shape(10), shape(20), shape(25)]).toEqual([0, 0, 0])
@@ -22,4 +22,14 @@ it('keeps Alpine faces intact through 25 m and shows the middle shape before the
   // A longer range selected by the player still wins.
   expect(alpineLevel(27 ** 2, 28, 35)).toBe(0)
   expect(alpineLevel(34 ** 2, 28, 35)).toBe(1)
+})
+
+it('keeps the otters out of the coarse far shape through 25 m without extending their close coat', () => {
+  for (const [profile, level] of [['mobile', 2], ['desktop', 3], ['desktop', 4]] as const) {
+    const scale = Number(presetCell('fauna.range', level, profile))
+    const near = (profile === 'mobile' ? 3.6 : 5.2) * scale
+    const far = (profile === 'mobile' ? 10 : 18) * scale
+    const shape = (m: number) => otterLevel(m ** 2, near, far)
+    expect([shape(near), shape(near + .01), shape(10), shape(20), shape(25), shape(26)]).toEqual([0, 1, 1, 1, 1, 2])
+  }
 })

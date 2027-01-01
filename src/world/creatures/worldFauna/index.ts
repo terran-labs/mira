@@ -18,7 +18,7 @@ import { creatureRoom, followCreatureTrip, proposeCreatureTrip, sendChosenTrip, 
 import { ASIDE_NEAR, ASIDE_SPEED, CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT } from '../../../../shared/creatureEvents'
 import { PoseFade } from '../fade'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
-import { farStart, nearEnd } from '../nearFloor'
+import { farStart, HERO_NEAR, nearEnd } from '../nearFloor'
 import {
   absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
   type CreatureShieldState, type ShieldActor,
@@ -87,6 +87,10 @@ export {
 export function alpineLevel(distanceSq: number, nearMetres: number, farMetres: number): number {
   const near = nearEnd(nearMetres)
   return distanceSq <= near ** 2 ? 0 : distanceSq <= farStart(near, farMetres) ** 2 ? 1 : 2
+}
+
+export function otterLevel(distanceSq: number, nearMetres: number, farMetres: number): number {
+  return distanceSq <= nearMetres ** 2 ? 0 : distanceSq <= Math.max(HERO_NEAR, farMetres) ** 2 ? 1 : 2
 }
 
 /** Maximum rise or fall from the waterline during the surface stroke, in metres. */
@@ -252,7 +256,7 @@ interface Actor extends Traveller {
   furthest?: readonly (() => void)[]
   phase: number
   range: number
-  hero?: boolean
+  level?: typeof alpineLevel
   radius: number
   swimmer?: boolean
   resume?: number
@@ -790,8 +794,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       })
       actors.push({
         passage, clearance,
-        // Match the loon's phone range so Medium can draw the far shape beyond 31 m.
-        root, animate, furthest, phase: phaseOffset, hero: true, range: mobile ? 55 : 82, swimmer: false, radius: 12,
+        // The smooth middle coat holds through 25 m. Near adds 16,920 desktop triangles per pair for no visible gain.
+        root, animate, furthest, phase: phaseOffset, level: otterLevel, range: mobile ? 46 : 82, swimmer: false, radius: 12,
         wildlifeId: 'alpine-river-otter', wildlifeLabel: 'river otters', wildlifeBuffer: 3.6,
         fallbackPos: { x: otterHome.x, y: lakeWaterY, z: otterHome.z },
         shieldState: createCreatureShieldState(),
@@ -880,7 +884,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     }
     actors.push({
       passage:new ValleyPassage(dxW), clearance:1.05,
-      root, animate, phase: 7.5, roomVisit: true, hero: true, range: mobile ? 55 : 95, swimmer: true, radius: 12,
+      root, animate, phase: 7.5, roomVisit: true, level: alpineLevel, range: mobile ? 55 : 95, swimmer: true, radius: 12,
       // Survey both ends of the wingbeat as well as the longest underwater reach.
       furthest: [46.52, 46.98, 28].map(t => () => {
         shown = t - 7.5
@@ -1454,8 +1458,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const { root, radius, range, phase, animate } = actor
       const distance = dist2W(eye.x, eye.z, root.position.x, root.position.z) + (eye.y - root.position.y) ** 2
       const inRange = distance < (range*reach)**2
-      root.userData.level = actor.hero
-        ? alpineLevel(distance, 2 * smallNear * reach, 2 * smallMid * reach)
+      root.userData.level = actor.level
+        ? actor.level(distance, 2 * smallNear * reach, 2 * smallMid * reach)
         : distance > 4*(smallMid*reach)**2 ? 2 : distance > 4*(smallNear*reach)**2 ? 1 : 0
       // While frozen (paused / Ultra Shot), never pop an unposed culled actor into frame at a
       // stale anchor and never re-run animate(), which samples live wall-clock waterTime() waves
