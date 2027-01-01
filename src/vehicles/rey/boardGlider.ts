@@ -13,6 +13,7 @@
  * body is never placed or turned by hand (root rule 3).
  */
 import * as T from 'three/webgpu'
+import { criticalEase } from '../damp'
 import { REY_BOARD_WIDTH, REY_BOARD_LENGTH, REY_BOARD_Y, boardWidthAt } from './boardContact'
 import { ContactIK } from './contactIK'
 
@@ -30,6 +31,10 @@ export const GLIDER_FOOT_HANDOFF = 0.25
 export const GLIDER_BOARD_HANDOFF = 1.5
 /** Turn rate at a bank of 90 degrees, rad/s. The real rate is this times the sine of the bank. */
 export const GLIDER_TURN_RATE = 1.6
+/** Time to reverse cruise momentum at full wing load (seconds). */
+export const GLIDER_REDIRECT_TIME = 0.38
+/** Heading response to a course change, independent of the wing's roll. */
+const GLIDER_YAW_LIMIT = Math.PI / GLIDER_REDIRECT_TIME
 /**
  * The held board is turned a quarter about its own up axis, so its length lies across the
  * direction of travel (the owner, 31 December 2026: "perpendicular to his direction of travel
@@ -112,8 +117,12 @@ export function stepGliderDeploy(state: GliderDeployState, q: GliderDeployInput)
 
 export interface GliderAeroInput {
   vx: number; vy: number; vz: number
-  /** Unit heading on the ground plane. */
+  /** Desired horizontal unit course, or body heading without a view. */
   fx: number; fz: number
+  /** Signed angle from the nose to the course, positive right. Omit for chassis controls. */
+  turn?: number
+  /** Stick deflection requesting the course, 0 to 1. */
+  effort?: number
   /** -1 flare to 1 dive. */
   pitch: number
   /** Current bank, radians, right side down positive. */
@@ -162,7 +171,7 @@ export const newGliderAeroOut = (): GliderAeroOut => ({ ax: 0, ay: 0, az: 0, yaw
 export function gliderAero(q: GliderAeroInput, out: GliderAeroOut): GliderAeroOut {
   out.ax = out.ay = out.az = out.yawRate = out.pitchRad = out.flare = out.sink = out.forward = 0
   const sum = q.vx + q.vy + q.vz + q.fx + q.fz + q.pitch + q.bank + q.maxBank + q.gravity + q.clearance
-    + q.updraft + q.ratio + q.cruise + q.diveSink + q.blend
+    + q.updraft + q.ratio + q.cruise + q.diveSink + q.blend + (q.turn ?? 0) + (q.effort ?? 0)
   if (!Number.isFinite(sum) || !(q.gravity > 0) || !(q.ratio > 0) || !(q.cruise > 0) || !(q.blend > 0)) return out
   const g = q.gravity
   const scale = Math.sqrt(g / 9.81)
@@ -187,14 +196,24 @@ export function gliderAero(q: GliderAeroInput, out: GliderAeroOut): GliderAeroOu
   const vl = q.vx * rx + q.vz * rz
   // Flying speed is well under the cruise, however slow the cruise is set.
   const air = clamp(Math.hypot(vf, vl) / (Math.min(3.4, q.cruise * 0.3) * scale), 0.35, 1)
-  const along = clamp((forward - vf) * (1.4 + 2.6 * flare), -0.9 * g, 0.9 * g)
-  const across = -vl * 3.2
+  let along = clamp((forward - vf) * (1.4 + 2.6 * flare), -0.9 * g, 0.9 * g)
+  let across = -vl * 3.2
+  if (q.turn !== undefined && q.effort) {
+    // Resolve thrust and drag in the requested course frame. Brake through
+    // zero on a reversal. One force budget covers both axes, even diagonally.
+    const load = 0.35 + 0.65 * q.effort
+    const error = Math.hypot(forward - vf, vl)
+    const gain = load / GLIDER_REDIRECT_TIME * Math.min(4, 2 * cruise / Math.max(error, 0.01))
+    along = (forward - vf) * gain
+    across = -vl * gain
+  }
   const lift = clamp(g + (q.updraft - sink - q.vy) * (2.6 + 4.4 * flare), 0, (2.2 + 0.8 * flare) * g) * mix(air, 1, flare)
   const blend = clamp(q.blend, 0, 1)
   out.ax = (q.fx * along + rx * across) * blend
   out.ay = lift * blend
   out.az = (q.fz * along + rz * across) * blend
-  out.yawRate = -GLIDER_TURN_RATE * Math.sin(bank) * blend
+  out.yawRate = q.turn === undefined ? -GLIDER_TURN_RATE * Math.sin(bank) * blend
+    : -clamp(q.turn * 12, -GLIDER_YAW_LIMIT, GLIDER_YAW_LIMIT) * blend
   out.pitchRad = ((u >= 0 ? -14 * u : -16 * u) + 18 * flare) * Math.PI / 180
   out.flare = flare
   out.sink = sink
@@ -217,11 +236,16 @@ export function ridgeLift(
 }
 
 interface GliderArm { readonly shoulder: T.Group; readonly elbow: T.Group; readonly wrist: T.Group }
+interface GliderLeg { readonly hip: T.Group; readonly knee: T.Group; readonly ankle: T.Group }
 
 /** The joints the pose moves. `ReyRig` satisfies it. */
 export interface GliderRig {
   readonly boardAnchor: T.Object3D
+  readonly pelvis: T.Object3D
   readonly torso: T.Object3D
+  readonly head: T.Object3D
+  readonly leftLeg: GliderLeg
+  readonly rightLeg: GliderLeg
   readonly leftArm: GliderArm
   readonly rightArm: GliderArm
 }
@@ -241,6 +265,8 @@ export function gliderGrip(side: -1 | 1, out: T.Vector3): T.Vector3 {
 const GLIDER_REACH = 0.455
 /** Angle of attack of the held board in the steady glide, radians. */
 const TRIM_PITCH = 8 * Math.PI / 180
+// Response times in seconds. The eyes lead, the legs finish the turn.
+const FOLLOW = { look: .045, wing: .075, chest: .105, hips: .165, legs: .23, tuck: .11 }
 
 /**
  * Carries the board overhead and holds it there.
@@ -260,42 +286,100 @@ export class GliderPose {
   private readonly frame = new T.Quaternion()
   private readonly basis = new T.Matrix4()
   private readonly overhead = new T.Vector3()
+  private readonly span = new T.Vector3()
+  private readonly angles = new T.Euler()
+  private readonly look = { x: 0, v: 0 }
+  private readonly roll = { x: 0, v: 0 }
+  private readonly chest = { x: 0, v: 0 }
+  private readonly hips = { x: 0, v: 0 }
+  private readonly legs = { x: 0, v: 0 }
+  private readonly tuck = { x: 0, v: 0 }
   /** Eased 0 to 1: board under the boots to board overhead. */
   blend = 0
 
-  reset(): void { this.blend = 0 }
+  reset(): void {
+    this.blend = 0
+    for (const state of [this.look, this.roll, this.chest, this.hips, this.legs, this.tuck]) state.x = state.v = 0
+  }
 
   /** How firmly the hands hold the rails, 0 to 1. The fingers close as the palms arrive. */
   get grip(): number { return smooth((this.blend - 0.5) / 0.4) }
 
   /** Advance the swing. Returns the eased blend. */
-  step(dt: number, open: boolean): number {
+  step(dt: number, open: boolean, bank = 0, turn = 0, pitch = 0): number {
     const step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0
     // Reaches 95 per cent in `GLIDER_SWING`.
     this.blend += ((open ? 1 : 0) - this.blend) * (1 - Math.exp(-3 * step / GLIDER_SWING))
     if (Math.abs((open ? 1 : 0) - this.blend) < 0.004) this.blend = open ? 1 : 0
+    if (this.blend > 0) {
+      const bend = open ? clamp(turn, -1, 1) : 0
+      criticalEase(this.look, bend, FOLLOW.look, step)
+      criticalEase(this.roll, open ? bank : 0, FOLLOW.wing, step)
+      criticalEase(this.chest, bend, FOLLOW.chest, step)
+      criticalEase(this.hips, bend, FOLLOW.hips, step)
+      criticalEase(this.legs, bend, FOLLOW.legs, step)
+      criticalEase(this.tuck, open ? clamp(.55 * Math.abs(bend) + 2.5 * pitch, 0, 1) : 0, FOLLOW.tuck, step)
+    }
     return this.blend
+  }
+
+  private rotate(joint: T.Object3D, weight: number, x: number, y: number, z: number): void {
+    joint.quaternion.slerp(this.frame.setFromEuler(this.angles.set(x, y, z)), weight)
+  }
+
+  private hang(rig: GliderRig, weight: number): void {
+    const chest = this.chest.x, hips = this.hips.x, legs = this.legs.x, tuck = this.tuck.x
+    // The chest leads into the bank. The hips swing out, then unwind past
+    // the shoulders as the wing levels. The gaze stays on the exit.
+    const twist = .78 * hips - .42 * legs
+    this.rotate(rig.pelvis, weight, -.22 + .35 * tuck, twist, .12 * hips)
+    this.rotate(rig.torso, weight, -.09 - .23 * tuck, -twist - .26 * chest, -.12 * hips - .47 * this.roll.x)
+    this.rotate(rig.head, weight, .24 - .12 * tuck, .26 * chest - .98 * this.look.x, .36 * this.roll.x)
+    this.scissor(rig.leftLeg, -1, weight, tuck)
+    this.scissor(rig.rightLeg, 1, weight, tuck)
+  }
+
+  private scissor(leg: GliderLeg, side: number, weight: number, tuck: number): void {
+    // Draw the inside knee up while the outside boot sweeps back.
+    const swing = side * this.legs.x
+    const fold = tuck * (.75 + .25 * swing)
+    this.rotate(leg.hip, weight, .12 + .94 * fold + .49 * swing, -.18 * this.legs.x, side * .13 - .29 * this.legs.x)
+    this.rotate(leg.knee, weight, -.26 - 1.13 * fold - .25 * swing, 0, 0)
+    this.rotate(leg.ankle, weight, -.38 + .38 * fold, -side * .1, 0)
   }
 
   /** Pose the board and both arms. `pitchRad` is the wing's pitch, nose up positive. */
   apply(rig: GliderRig, pitchRad: number): void {
-    const e = smooth(this.blend)
+    const e = smooth(this.blend / .9)
     if (e <= 0) return
+    this.hang(rig, e)
     const anchor = rig.boardAnchor
     const arc = Math.sin(Math.PI * e)
-    // Hold it where the arms can reach it however he leans: the trailing rail a forearm and most
-    // of an upper arm above the shoulders, the grips a little outside them.
+    // Turn the wing across the path, then pitch, roll and yaw about the rail.
+    anchor.rotation.set((TRIM_PITCH + (Number.isFinite(pitchRad) ? pitchRad : 0)) * e, GLIDER_WING_YAW * e, anchor.rotation.z * (1 - e) - 0.9 * arc)
+    anchor.quaternion.premultiply(this.frame.setFromEuler(this.angles.set(0, -.36 * this.look.x * e, -.7 * this.roll.x * e)))
+
+    // Position the rail by its midpoint. The higher grip sets the height
+    // limit for BOTH hands. Keep the elbows unlocked even at maximum bank.
     const frame = anchor.parent
-    rig.leftArm.shoulder.getWorldPosition(this.overhead).add(rig.rightArm.shoulder.getWorldPosition(this.target)).multiplyScalar(0.5)
-    if (frame) frame.worldToLocal(this.overhead)
-    gliderGrip(1, this.target)
-    this.overhead.y += GLIDER_REACH - this.target.y
-    // The trailing rail over the shoulders: the wing's middle is that far ahead of them.
-    this.overhead.z += this.target.x
+    const { leftArm, rightArm } = rig
+    leftArm.shoulder.getWorldPosition(this.overhead)
+    rightArm.shoulder.getWorldPosition(this.target)
+    if (frame) {
+      frame.worldToLocal(this.overhead)
+      frame.worldToLocal(this.target)
+    }
+    this.overhead.add(this.target).multiplyScalar(.5)
+    const halfShoulders = this.target.sub(this.overhead)
+    const offset = this.span.set(0, 0, GLIDER_GRIP_SPAN).applyQuaternion(anchor.quaternion).sub(halfShoulders)
+    const length = leftArm.elbow.position.length() + leftArm.wrist.position.length() - .003
+    const ahead = .085
+    const rise = Math.sqrt(Math.max(0, length ** 2 - offset.x ** 2 - (Math.abs(offset.z) + ahead) ** 2))
+    this.overhead.y += Math.min(GLIDER_REACH, rise - Math.abs(offset.y))
+    this.overhead.z -= ahead
+    this.overhead.sub(gliderGrip(1, this.target).setZ(0).applyQuaternion(anchor.quaternion))
     // Round the right side of the body, never through it.
     anchor.position.set(this.overhead.x * e + 0.46 * arc, mix(REY_BOARD_Y, this.overhead.y, e), this.overhead.z * e - 0.12 * arc)
-    // Euler XYZ: the quarter turn is taken first, then the pitch about the rider's own side axis.
-    anchor.rotation.set((TRIM_PITCH + (Number.isFinite(pitchRad) ? pitchRad : 0)) * e, GLIDER_WING_YAW * e, anchor.rotation.z * (1 - e) - 0.9 * arc)
     const weight = smooth((this.blend - 0.35) / 0.55)
     if (weight <= 0) return
     anchor.updateWorldMatrix(true, false)
