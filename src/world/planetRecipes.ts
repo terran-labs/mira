@@ -1,5 +1,5 @@
 /** Renderer-independent planet presets shared by the room and the lobby. */
-import { MARS_ATMOSPHERE, MARS_GRAVITY, worldAtmosphere, worldGravity, type ParamValue } from '../../shared/params'
+import { worldAtmosphere, worldGravity, type ParamValue } from '../../shared/params'
 import { BIOME_NAMES, MERGED_WORLDS } from '../../shared/recipes'
 import { SKY_PRESETS } from './sky/presets'
 import { planetWeather } from './weather/planetWeather'
@@ -178,7 +178,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
   },
   {
     id: 'moon', label: BIOME_NAMES[7], centre: 'A giant impact crater with a central peak',
-    blurb: 'Jump a crater rim in Mars gravity and glide under a sky full of stars.',
+    blurb: 'Jump a crater rim and glide under a sky full of stars.',
     swatch: [0xa6a6a8, 0x3a3a3e], accent: 0xaab4c8, body: { size: 0.42, heat: 0.32, density: 3.3, parent: 'alpine' },
     values: {
       ...planetWeather('moon'),
@@ -188,7 +188,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
       'sun.timeOfDay': 15.2,
       // No sky to meter from: a black sky would push the auto exposure until the dust burns white.
       'sky.autoExposure': 0, 'sky.exposure': 0.28,
-      'world.gravity': MARS_GRAVITY, 'world.atmosphere': MARS_ATMOSPHERE,
+      'world.gravity': worldGravity.def.default, 'world.atmosphere': worldAtmosphere.def.default,
       'terrain.kind': 0, 'terrain.look': 7, 'terrain.dry': 1, 'terrain.craters': 0.7,
       'world.seaKind': 1, 'world.lavaAltitude': -80,
       'terrain.landShare': 0.7,
