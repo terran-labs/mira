@@ -402,6 +402,11 @@ export class Rey extends Vehicle {
     return this.social.snapshot
   }
 
+  /** Read by the camp each frame without allocating a social snapshot. */
+  get inYetiReunion(): boolean {
+    return this.social.mode !== 'none'
+  }
+
   /** Walk to the greeter. Set skipHighFive for a direct embrace on contact. */
   greetYeti(cue?: ReyGreetingCue): void {
     this.social.startGreeting(cue)
@@ -449,7 +454,7 @@ export class Rey extends Vehicle {
     this.rig = new ReyRig()
     this.object.add(this.rig.object)
     this.hoverboard = new EnergyHoverboard(this.energyHex)
-    this.shieldVisual = new PersonalShieldVisual(this.energyHex)
+    this.shieldVisual = new PersonalShieldVisual(this.energyHex, () => this.inYetiReunion)
     this.detachDetail = registerVehicleDetail(this.object, (distance, remote) => {
       // Compile-ahead calls this callback with synthetic distances to warm each tier.
       const next = this.liveDetail

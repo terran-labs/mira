@@ -411,6 +411,11 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     shieldActor.y = p.y + b.shield.offsetY
     shieldActor.z = p.z - b.shield.offsetX * sy
     shieldActor.radius = b.shield.radius
+    const player = scene.userData.playerVehicleCache?.active
+    // Include the whole greeting party, even when the carrier is still
+    // crossing the aisle. Other wildlife keeps its ordinary impact effects.
+    shieldActor.suppressPulse = !!(b.yeti && player?.inYetiReunion &&
+      (b.one?.greeting || b.root.position.distanceToSquared(player.object.position) < WAVE_NEAR * WAVE_NEAR))
   }
   const fallbackSpeed = (id: number) => residents.speedOf(id)
 
@@ -945,6 +950,13 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     if (bounced) {
       if (camp && vehicles === touching) cushionCampBounce(bounce, touching)
       deflectVehicle(bounce.vehicleId, bounce.vx, bounce.vy, bounce.vz, bounce.wx, bounce.wy, bounce.wz)
+    }
+    if (shieldActor.suppressPulse) {
+      // Retire a flash already on screen and consume any pending hit so
+      // it cannot replay when Rey leaves the fire.
+      b.lastPulse = b.shieldState.pulseSeq
+      hideShield(b)
+      return
     }
     const pulsed = b.shieldState.pulseSeq > (b.lastPulse ?? 0)
     if (!pulsed && !b.shieldVisual) return
