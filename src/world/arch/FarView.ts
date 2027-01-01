@@ -70,7 +70,7 @@ import {
   BUTTRESS_HEIGHT, CRAG_FREQUENCY, CRAG_HEIGHT, MACRO_FADE, MACRO_FROM, MACRO_FULL, MACRO_GAIN, MACRO_TO, SPECULAR_AA_CAP, SPECULAR_AA_GAIN,
   STRATA_BIG, STRATA_FREQUENCY, STRATA_HEIGHT, STRATA_MID, STRATA_RATE,
 } from '../terrain/macroRelief'
-import { KALRAITH_OBSIDIAN_COLORS, KALRAITH_OBSIDIAN_GLOSS, LOOK_KALRAITH } from '../terrain/regionalGeology'
+import { KALRAITH_OBSIDIAN_COLORS, LOOK_KALRAITH } from '../terrain/regionalGeology'
 import { galacticSkyNode } from '../sky/galacticSky'
 import { SUN_DISC_COS, SUN_DISC_EDGE } from '../sky/marsSky'
 import { milkyWayLook } from '../sky/milkyWayParams'
@@ -1964,7 +1964,7 @@ export class FarView {
    * as `SkyEnvironmentMap.ts` has it; and the highlight of the sun, or of the night's key.
    * `shade`: the share of that direct light which reaches the face.
    */
-  private polish(n: N, sight: N, rough: N, shade: N): N {
+  private polish(n: N, sight: N, rough: N, shade: N, skyShare: N = this.uSkyShare): N {
     const toEye: N = sight.negate(), nv: N = clamp(dot(toEye, n), 0, 1).toVar(), nl: N = clamp(dot(n, this.uKey), 0, 1).toVar()
     const a: N = rough.mul(rough).toVar(), a2: N = a.mul(a).toVar()
     // Karis' fit to how much of a sky a rough face returns, by the angle it is seen at.
@@ -1972,7 +1972,7 @@ export class FarView {
     const share: N = dip.mul(0.9984).add(rough.mul(-0.00088).add(0.0016))
     const to: N = reflect(sight, n).toVar(), above: N = smoothstep(a.negate().sub(0.12), a, to.y)
     const sky: N = this.skyAt(normalize(vec3(to.x, max(to.y, 0).add(a.mul(0.6)), to.z))).toVar()
-    const round: N = mix(this.uBelow, sky, above).mul(share).mul(this.uSkyShare)
+    const round: N = mix(this.uBelow, sky, above).mul(share).mul(skyShare)
     const half: N = normalize(toEye.add(this.uKey)), nh: N = clamp(dot(n, half), 0, 1), peak: N = nh.mul(nh).mul(a2.sub(1)).add(1)
     const spread: N = nl.mul(sqrt(a2.add(nv.mul(nv).mul(float(1).sub(a2))))).add(nv.mul(sqrt(a2.add(nl.mul(nl).mul(float(1).sub(a2))))))
     const fresnel: N = pow(float(1).sub(clamp(dot(toEye, half), 0, 1)), 5).mul(0.96).add(0.04)
@@ -2239,9 +2239,12 @@ export class FarView {
       const sight: N = normalize(world.sub(cameraPosition)).toVar()
       // Its shine, most of all on Fire's volcanic glass: as rough as the game leaves glass, rock and
       // soil, and rougher where one pixel spans a bend.
-      const polished: N = max(mix(float(0.87), float(0.72), shown).sub(rocks.g.mul(float(1).sub(rocks.b)).mul(cliff.mul(0.52).add(0.78)).mul(KALRAITH_OBSIDIAN_GLOSS)), 0.11)
+      // Only Fire writes glass. Give uncovered rock the pack's wall roughness and the full sky
+      // return of FireGroundLighting, keeping soil, trees, roads and snow on the ordinary light.
+      const glass = rocks.g.mul(float(1).sub(rocks.b)).toVar()
+      const polished: N = mix(mix(float(0.87), float(0.72), shown), float(0.336), glass)
       const bentX: N = dFdx(n).toVar(), bentY: N = dFdy(n).toVar(), bends: N = min(dot(bentX, bentX).add(dot(bentY, bentY)).mul(SPECULAR_AA_GAIN), SPECULAR_AA_CAP)
-      lit.addAssign(this.polish(n, sight, sqrt(sqrt(pow(polished, 4).add(bends))).toVar(), open))
+      lit.addAssign(this.polish(n, sight, sqrt(sqrt(pow(polished, 4).add(bends))).toVar(), open, mix(this.uSkyShare, float(1), glass)))
       lit.assign(this.dusk.ground(lit, albedo, n, sight, hill))
       // A lake, river or pool: molten where the world's inland liquid is, else a mirror of its sky.
       const mirror = this.skyAt(reflect(sight, vec3(0, 1, 0))).mul(0.55).add(albedo.mul(this.uFillSky).mul(0.25 / Math.PI).mul(this.waterShade(hill.x)))

@@ -27,8 +27,8 @@ import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from '../terrain
 import { paletteFor, SEA_ICE } from '../terrain/palettes'
 import { ROAD_FLAT_HALF } from '../terrain/roadConstants'
 import {
-  BADLANDS_PROVINCE_COLORS, KALRAITH_OBSIDIAN_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
-  badlandsProvinces, kalraithObsidianZone, type BadlandsProvinces,
+  BADLANDS_PROVINCE_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
+  badlandsProvinces, kalraithObsidianZone, volcanicSoilShare, type BadlandsProvinces,
 } from '../terrain/regionalGeology'
 import { KIND_VOLCANIC } from '../terrain/settings'
 import { SKY_PRESETS } from '../sky/presets'
@@ -524,9 +524,12 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
     gd: rgb(groundPal.groundDark), gl: rgb(groundPal.groundLight), rd: rgb(groundPal.rockDark), rl: rgb(groundPal.rockLight),
     ba: rgb(groundPal.darkRockA), bb: rgb(groundPal.darkRockB), shore: rgb(lavaSea ? 0x241715 : pal.shore), snow: rgb(pal.snow),
     road: rgb(pal.roadLight), deep: rgb(pal.seaDeep), shallow: rgb(pal.seaShallow),
-    obsDark: rgb(KALRAITH_OBSIDIAN_COLORS.groundDark), obsLight: rgb(KALRAITH_OBSIDIAN_COLORS.groundLight),
+    // Fire's pack means, 0.013 to 0.016 linear, in the sRGB bytes used by both grids.
+    obsDark: 35, obsLight: 39,
     alkali: rgb(BADLANDS_PROVINCE_COLORS.alkaliFlat), basalt: rgb(BADLANDS_PROVINCE_COLORS.basaltDark), hoodoo: rgb(BADLANDS_PROVINCE_COLORS.hoodooOchre),
   }
+  // STAND_IN_TURF has the photograph's mean brightness, already including the meadow correction (#1838).
+  if (isAlpine) C.gd = C.gl = [92, 107, 63]
   // Keep thin rivers visible between samples. A lake's radius only bounds its bowl:
   // the water has to stand above the height drawn here, even where the fine grid eases onto the coarse one.
   const still = { ...data.lava, rivers: [] }
@@ -578,10 +581,12 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
         mixInto(col, rock, clamp01(vol * (0.45 + smooth(0.03, 0.2, slope) * 0.35)))
       }
       if (look === LOOK_KALRAITH) {
-        const obs = laid[1] = clamp01(kalraithObsidianZone(wx, wz, size))
-        if (obs > 0.01) {
-          rock[0] = C.obsDark[0] + (C.obsLight[0] - C.obsDark[0]) * v; rock[1] = C.obsDark[1] + (C.obsLight[1] - C.obsDark[1]) * v; rock[2] = C.obsDark[2] + (C.obsLight[2] - C.obsDark[2]) * v
-          mixInto(col, rock, obs * 0.92)
+        // Use the same divide between ash and bare rock as wheel contact, before applying cover.
+        const zone = kalraithObsidianZone(wx, wz, size)
+        const glass = laid[1] = 1 - volcanicSoilShare(h, 1 - slope, vol, zone)
+        if (glass > 0) {
+          rock[0] = rock[1] = rock[2] = C.obsDark + (C.obsLight - C.obsDark) * v
+          mixInto(col, rock, glass)
         }
       } else if (look === LOOK_BADLANDS) {
         badlandsProvinces(wx, wz, size, prov)
