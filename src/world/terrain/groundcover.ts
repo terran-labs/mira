@@ -4918,11 +4918,6 @@ export class GroundCover implements System {
     return alpineLandscapeEnabled(data) && data.settings.alpineRelief === 4 && pbrRocksActive('alpine')
   }
 
-  /** Plant again if the entry has just changed which rock the ground draws. */
-  matchGround(): void {
-    if (!this.disposed && this.photographedRock() !== this.plantedPbr) this.rebuild()
-  }
-
   private slidersChanged(): boolean {
     return groundCover.value !== this.plantedCover
       || coverRockThreshold.value !== this.plantedRockThreshold
