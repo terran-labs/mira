@@ -456,16 +456,18 @@ function sharpen(
     const l = a[i] + (a[i + 1] - a[i]) * t
     return l + (a[i + side] + (a[i + side + 1] - a[i + side]) * t - l) * u
   }
-  const ax = cell * 0.406,
-    az = ax
-  for (let j = 10; j < n - 10; j++) {
+  // Reserve the same 32 metres at either terrain resolution.
+  const stride = Math.max(1, Math.floor(4 / cell))
+  const border = 8 * stride + 2
+  const ax = cell * 0.406
+  for (let j = border; j < n - border; j++) {
     const v = j * step,
       row = Math.floor(v),
       vz = v - row
-    for (let k = 10; k < n - 10; k++) {
+    for (let k = border; k < n - border; k++) {
       const i = j * n + k,
         y = h[i]
-      if (y < 3 || y > 32 || cut[i] < 0 || !open.room(i, 1)) continue
+      if (y < 3 || y > 32 || cut[i] < 0 || !open.room(i, stride)) continue
       if (Math.abs(h[i - 1] - h[i + 1]) > ax || Math.abs(h[i - n] - h[i + n]) > ax) continue
       const lo = Math.min(
         h[i - 1],
@@ -489,10 +491,10 @@ function sharpen(
       )
       if (hi - lo > ax || hi - y > ax || y - lo > ax) continue
       let w = 1
-      if (!open.room(i, 8)) {
-        let m = open.room(i, 4) ? 4 : 0
-        if (open.room(i, m + 2)) m += 2
-        if (open.room(i, m + 1)) m++
+      if (!open.room(i, 8 * stride)) {
+        let m = open.room(i, 4 * stride) ? 4 : 0
+        if (open.room(i, (m + 2) * stride)) m += 2
+        if (open.room(i, (m + 1) * stride)) m++
         w = smoothstep(0, 8, m)
         if (!w) continue
       }
@@ -521,11 +523,11 @@ function sharpen(
     if (cut[i] > h[i]) {
       cut[i] = Math.max(
         h[i],
-        Math.min(cut[i], Math.max(h[i - 1], cut[i - 1]) + ax, Math.max(h[i - n], cut[i - n]) + az),
+        Math.min(cut[i], Math.max(h[i - 1], cut[i - 1]) + ax, Math.max(h[i - n], cut[i - n]) + ax),
       )
     }
   for (let i = h.length - n - 2; i > n; i--)
     if (cut[i] > h[i]) {
-      h[i] = Math.max(h[i], Math.min(cut[i], h[i + 1] + ax, h[i + n] + az))
+      h[i] = Math.max(h[i], Math.min(cut[i], h[i + 1] + ax, h[i + n] + ax))
     }
 }
