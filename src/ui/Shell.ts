@@ -738,6 +738,7 @@ export class Shell implements System {
       hoverRow: (id, button) => this.playerPanel.hoverRow(id, button),
       leave: () => this.playerPanel.leave(),
       openId: () => this.playerPanel?.openId ?? null,
+      unmute: id => this.muteForMe(id, false),
     })
     this.abort.signal.addEventListener('abort', persistGatewayGun(), { once: true })
     this.touch = new TouchControls(game.input); this.element.classList.toggle('has-touch', this.touch.layout)
@@ -853,7 +854,7 @@ export class Shell implements System {
     players.querySelector('.rail-player-body')!.prepend(this.element.querySelector('.hud-scoreboard')!)
     // Players-card rows open the player panel, beside the sidebar (src/ui/players).
     this.playerPanel = new PlayerPanel(this.element, () => this.inspector.element, {
-      muteForMe: (id, muted) => this.sessionNet()?.chat.mute(id, muted),
+      muteForMe: (id, muted) => this.muteForMe(id, muted),
       muteForAll: (id, muted) => this.playerHooks.muteForAll?.(id, muted),
       moderation: id => this.playerHooks.moderation?.(id) ?? { ok: false, reason: 'unknown' },
       eject: (id, stop) => this.playerHooks.eject?.(id, stop),
@@ -4294,6 +4295,15 @@ export class Shell implements System {
   }
   /** The notices nobody asked for. They wait while a link's first picture stands (#1229). */
   readonly firstLook = new FirstLook<[text: string, options?: ToastOptions]>(notice => this.toast(...notice))
+  chatMuteNotice(id: number, message?: string): void {
+    const key = `chat-mute-${id}`
+    if (message) this.toast(message, { key, durationMs: 5000 })
+    else this.toastStack.dismissKey(key)
+  }
+  private muteForMe(id: number, muted: boolean): void {
+    this.sessionNet()?.chat.mute(id, muted)
+    if (!muted) this.chatMuteNotice(id)
+  }
   private toast(text: string, options?: ToastOptions): void {
     if (!this.toastStack) return
     // A bot named in the toast carries its mark, as everywhere else (playerMarks.ts).

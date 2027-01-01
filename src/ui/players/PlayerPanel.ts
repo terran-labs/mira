@@ -364,20 +364,23 @@ export class PlayerPanel {
       return
     }
 
-    if (p.bot) el.append(this.vehicleSection(p, mod))
-    if (p.bot && hasTraits) el.append(this.traitSection(p, mod))
-
-    if (!p.bot) {
+    const forMe = this.toggle(p.bot ? 'Mute' : 'For me', 'me', on => this.actions.muteForMe(p.id, on))
+    this.muteBtns.push(forMe)
+    if (p.bot) {
+      const line = this.line('Chat', 'pp-mute')
+      line.querySelector('.pp-line-head')!.append(forMe)
+      el.append(line, this.vehicleSection(p, mod))
+      if (hasTraits) el.append(this.traitSection(p, mod))
+    } else {
       // Mute: two toggles side by side; Mute for me is everyone's, Mute for everyone the host's.
       const line = this.line('Mute', 'pp-mute')
       const pair = document.createElement('div'); pair.className = 'pp-pair'
-      const forMe = this.toggle('For me', 'me', on => this.actions.muteForMe(p.id, on))
       const forAll = this.toggle('For everyone', 'all', on => this.actions.muteForAll(p.id, on))
       forAll.disabled = !mod.ok
-      this.muteBtns.push(forMe, forAll)
+      this.muteBtns.push(forAll)
       pair.append(forMe, forAll)
       line.append(pair,
-        Object.assign(document.createElement('p'), { className: 'pp-why', textContent: 'For me hides their messages and silences their voice for you.' }),
+        Object.assign(document.createElement('p'), { className: 'pp-why', textContent: 'A personal mute hides their messages and silences their voice for you.' }),
         Object.assign(document.createElement('p'), { className: 'pp-why', textContent: mod.ok ? 'For everyone silences their chat for the whole world.' : moderationWords(mod.reason, 'mute') }))
       el.append(line)
     }
@@ -670,7 +673,10 @@ export class PlayerPanel {
       const b = this.muteBtns[i]
       const on = b.dataset.mute === 'all' ? Boolean(p.mutedForAll) : p.muted
       const val = String(on)
-      if (b.getAttribute('aria-pressed') !== val) b.setAttribute('aria-pressed', val)
+      if (b.getAttribute('aria-pressed') !== val) {
+        b.setAttribute('aria-pressed', val)
+        if (b.dataset.mute === 'me') b.querySelector('span')!.textContent = on ? 'Unmute' : p.bot ? 'Mute' : 'For me'
+      }
     }
     for (let i = 0; i < this.vehicleBtns.length; i++) {
       const b = this.vehicleBtns[i]

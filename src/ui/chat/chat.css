@@ -63,7 +63,6 @@
   overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
 }
 .chat-strip .chat-line.is-leaving { opacity: 0; }
-.chat-strip .chat-time { display: none; }
 .chat-strip .chat-name { pointer-events: none; }
 
 /* "Show chat" off: no card. */
@@ -188,8 +187,13 @@ html:root .mira-shell.exploration-ui .world-inspector.is-single .wi-cards > .wi-
 :root .mira-shell .chat-strip .chat-name { text-shadow: 0 1px 2px rgb(0 0 0 / .5); }
 /* A bot's mark (playerMarks.ts) needs no shadow of its own on a card; over the game it gets one. */
 .chat-strip .chat-name .bot-mark { filter: drop-shadow(0 1px 1px rgb(0 0 0 / .5)); }
-.chat-time { display: none; margin-left: 8px; color: var(--s3-soft, #cfcfcf); font-size: 11px; }
-.chat-log .chat-line:hover .chat-time, .chat-log .chat-line:focus-within .chat-time, .chat-log .chat-line.show-time .chat-time { display: inline; }
+/* The actual local time sets its column width, including any AM/PM suffix. */
+.chat-log .chat-line:not(.is-system) { display: grid; grid-template-columns: minmax(0, 1fr) max-content; column-gap: 8px; align-items: baseline; }
+.chat-log .chat-message { min-width: 0; }
+.chat-log .chat-name { max-width: 100%; overflow-wrap: anywhere; }
+.chat-time { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--s3-soft, #cfcfcf); font-size: 11px; opacity: 0; }
+.chat-log .chat-line:is(:hover, :focus-within, .show-time) .chat-time { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) { .chat-time { transition: opacity .12s ease-out; } }
 .chat-status { margin: 0; padding: 4px 2px; color: var(--s3-dim, #e2e2e2); font-size: 12px; }
 .chat-status[hidden] { display: none; }
 /* (The field's selectors carry .chat-body so they outrank theme-halo.css's underline on every
@@ -247,8 +251,23 @@ html:root .mira-shell.exploration-ui .world-inspector.is-single .wi-cards > .wi-
 }
 
 /* A name's mute menu, beside the name, over the panel. */
-.chat-menu { position: fixed; z-index: 70; max-width: min(260px, calc(100vw - 16px)); box-sizing: border-box; padding: 4px; border: 1px solid var(--s3-line, rgb(232 232 232 / .42)); border-radius: 8px; background: rgb(12 12 13 / .96); pointer-events: auto; }
-.chat-menu > button { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mira-shell .chat-menu {
+  position: fixed; z-index: 70; width: max-content; max-width: min(260px, calc(100vw - 16px));
+  box-sizing: border-box; overflow: hidden; pointer-events: auto; border-radius: 12px;
+  border: 1px solid var(--panel-material-edge, var(--s3-line)); background: var(--panel-material-fill, rgb(25 25 25 / .82));
+  -webkit-backdrop-filter: var(--panel-material-filter, blur(24px)); backdrop-filter: var(--panel-material-filter, blur(24px));
+  box-shadow: var(--panel-material-shadow, 0 4px 16px rgb(0 0 0 / .2));
+}
+html .mira-shell.exploration-ui .chat-menu > button {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 0 13px;
+  border: 0; border-radius: inherit; background: none; box-shadow: none; color: var(--s3-ink, #fff);
+  font: 550 13px/1.35 system-ui, sans-serif; letter-spacing: normal; text-shadow: none;
+}
+.chat-menu > button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-menu > button svg { flex: none; width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+html .mira-shell.exploration-ui.has-touch .chat-menu > button { min-height: 44px; }
+html .mira-shell.exploration-ui .chat-menu > button:is(:hover, :focus-visible) { background: rgb(255 255 255 / .14); }
+html .mira-shell.exploration-ui .chat-menu > button:focus-visible { outline: 2px solid white; outline-offset: -2px; }
 .chat-menu[hidden] { display: none; }
 .chat-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
