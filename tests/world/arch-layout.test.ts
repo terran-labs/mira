@@ -103,7 +103,8 @@ describe('world arch site (#993)', () => {
 
   it.each([
     // Desert moved 8 m because the old front bend exceeded the hovercraft’s climbing limit.
-    ['volcanic', 982014, -348, -747], ['desert', 558900, -125, -625], ['alpine', 373048, -916, 280],
+    // Fire now lands beside the finished roads (#1699), 352 m from the old site.
+    ['volcanic', 982014, -662, -392], ['desert', 558900, -125, -625], ['alpine', 373048, -916, 280],
     ['archipelago', 8526, -270, -527], ['ice', 526290, -879, 192], ['moon', 594610, 736, -742],
     ['moon', 753131, -15, 644], ['swamp', 562949, -570, 320], ['swamp', 296442, -212, 32],
   ] as const)('keeps the open approach on %s %i', (recipe, seed, x, z) => {

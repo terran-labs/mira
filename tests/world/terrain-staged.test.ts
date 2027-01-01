@@ -175,8 +175,8 @@ describe('a staged terrain rebuild', () => {
       snapSeaLevel()
       const rock = world.createCollider(RAPIER.ColliderDesc.ball(1))
       // Only the plan stays fixed through the dig. Build and reuse the real sheet and exit slope.
-      const t = page({ game: { world }, syncLeads() {}, colliders: [], building: 1, reshapeToken: 1, prepare() {} }) as ReturnType<typeof page> & {
-        syncIce(): void; ice: RAPIER.Collider[]
+      const t = page({ game: { world }, syncLeads() {}, colliders: [], reshapeToken: 1, prepare() {} }) as ReturnType<typeof page> & {
+        syncIce(): void; ice: RAPIER.Collider[]; building: number
       }
       const tops = new Float32Array(t.sampler.data.resolution ** 2)
       tops[Math.floor(tops.length / 2)] = -2
@@ -184,6 +184,7 @@ describe('a staged terrain rebuild', () => {
       t.syncIce()
       const ice = t.ice.slice()
       expect(ice).toHaveLength(2)
+      t.building = 1 // Start the dig only after the old ground and its sheet stand together.
       t.unseen = new UnseenSolids(world)
       const steps = t.rebuildSteps(1)
       steps.next() // wait for the heights

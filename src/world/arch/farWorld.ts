@@ -18,7 +18,7 @@ import { skyDensity } from '../weather/planetWeather'
 import type { PlanetRecipe } from '../planetRecipes'
 import { ATMO_EYE_HEIGHT, ATMO_MIN_ALTITUDE, FLAT_WORLD_RADIUS, aboveLimb, limbSine, atmoMarch, createAtmoState, planetarySkyRadiance, updateAtmoState, type AtmoState } from '../sky/planetaryAtmo'
 import { duskLiftAtSun, planetStarFrame } from '../sky/terminator'
-import { MARS_DUSK_TINT, marsDustOptics, marsSkyActive } from '../sky/marsSky'
+import { MARS_DUSK_TINT, marsDayStars, marsDustOptics, marsInsideAir, marsSkyActive } from '../sky/marsSky'
 import { skyMarsRealism, skyMarsDusk, skyMarsDustWarmth, skyMarsBlueNoon, skyMarsBlueLow, skyMarsBlueTightness, skyMarsDustSpread } from '../../../shared/previewParams'
 import { applyFireCosmicVault, fireCosmicState, volcanicSky } from '../weather/volcanicSky'
 import { settingsForRecipe } from '../planetMap'
@@ -293,15 +293,15 @@ export function farStarFrame(recipe: PlanetRecipe, sun: readonly [number, number
 const starsTurned = (recipe: PlanetRecipe, planetHour: number): number[] => planetStarFrame(wrapHour(planetHour), num(recipe, 'sun.tilt', DEFAULT_LATITUDE), num(recipe, 'sun.azimuth', 0))
 
 /** The stars at the planet's own hour, by the sums the game's sky takes them from (`Environment.ts`). `clear`: what the air lets through, by row. */
-function starsAt(recipe: PlanetRecipe, sun: Vec3, planetHour: number, clear: Float32Array): FarStars {
+function starsAt(recipe: PlanetRecipe, sun: Vec3, planetHour: number, clear: Float32Array, visible: number): FarStars {
   const air = clamp01(skyDensity(recipe.values['terrain.look'], num(recipe, 'world.atmosphere', 1))), night = nightAmount(sun[1])
   const byDay = own('sky.milkyWayByDay', 0.1), shown = own('sky.orbitalStars', 1) > 0 ? num(recipe, 'sky.stars', 1) : 0
   return {
     frame: starsTurned(recipe, planetHour),
     // Without air they are out by day too.
-    gain: shown * Math.max(night, smooth(0.5, 1, 1 - air)),
+    gain: shown * Math.max(night, smooth(0.5, 1, 1 - air)) * visible,
     size: num(recipe, 'sky.starSize', 1.8), radius: 0.24 - 0.12 * air, twinkle: num(recipe, 'sky.starTwinkle', 0.25) * air, clarity: 1 - air,
-    milkyWay: own('sky.milkyWay', 0.4) * (byDay + (1 - byDay) * night), boost: own('sky.orbitalStarBoost', 2.2), clear,
+    milkyWay: own('sky.milkyWay', 0.4) * (byDay + (1 - byDay) * night) * visible, boost: own('sky.orbitalStarBoost', 2.2), clear,
   }
 }
 
@@ -367,6 +367,7 @@ export function* farSkySteps(recipe: PlanetRecipe, at?: number | FarSkyAt, dome:
   function* rest(): Generator<void, void, void> { yield; if (atmo) farAtmo(recipe, p) }
   const eye = when.place ? Math.max(ATMO_MIN_ALTITUDE, when.eye ?? ATMO_EYE_HEIGHT) : ATMO_EYE_HEIGHT
   const limb = atmo ? limbSine(atmo.shape.radius, eye) : 0
+  const marsStars = 1 - (1 - marsDayStars(!!p.duskTint, sun[1])) * marsInsideAir(eye, atmo?.shape.height ?? 720)
   if (atmo) {
     seen = (dir, sunDir, params, out) => planetarySkyRadiance(dir, sunDir, eye, atmo, params, out)
     for (let j = 0; j < FAR_SKY_EL; j++) {
@@ -425,7 +426,7 @@ export function* farSkySteps(recipe: PlanetRecipe, at?: number | FarSkyAt, dome:
       exposure,
       // The seed and override choose which volcanic sky. All of them replace ordinary cloud.
       clouds: airless || dust.on || volcanicSky(look, 0, 0) ? 0 : clamp01(num(recipe, 'weather.cloudCoverage', 0.15)),
-      stars: starsAt(recipe, sun, (known ? farHourOf(sun, num(recipe, 'sun.azimuth', 0), from.latitude) : from.hour) - from.east, clear),
+      stars: starsAt(recipe, sun, (known ? farHourOf(sun, num(recipe, 'sun.azimuth', 0), from.latitude) : from.hour) - from.east, clear, marsStars),
     },
   }
 }
