@@ -192,7 +192,10 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
       // Only the body's weight shift needs instantaneous velocity.
       // Projecting it into a footprint reverses the lead in one frame
       // when a driver steers across the file or comes to a stop.
-      if (footprint) out.sidestep = sidestep
+      if (footprint) {
+        out.sidestep = sidestep
+        out.offset = hypot(shiftX-parkedX,shiftZ-parkedZ)
+      }
       out.x += shiftX+(footprint ? 0 : vx*ahead)-parkedX
       out.z += shiftZ+(footprint ? 0 : vz*ahead)-parkedZ
     }

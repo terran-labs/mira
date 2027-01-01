@@ -11,6 +11,7 @@ export interface Trace {
   angle: number
   tuck?: number
   sidestep?: number
+  offset?: number
 }
 export type Journey = (seconds: number, out: Trace, footprint?: boolean) => void
 
@@ -26,6 +27,7 @@ function print(path: Journey, t: number, leg: Fan['legs'][number], scale: number
   const { foot, pivot } = leg
   out.tuck = 0
   out.sidestep = 0
+  out.offset = 0
   path(t,out,true)
   const c = cos(out.angle)*scale, s = sin(out.angle)*scale
   // Step under the hips as the knees fold. Sample at plant time
@@ -34,7 +36,10 @@ function print(path: Journey, t: number, leg: Fan['legs'][number], scale: number
   // A foot planted wide cannot support a whole sidestep. Bring the
   // landing under its hip as the carrier moves aside. Count distance
   // since contact so reversing direction cannot undo this mid swing.
-  const side = previous===undefined ? 0 : out.sidestep-previous
+  // A late join has no preceding contact. Allow both feet in that
+  // first stride for the distance already taken off the usual path.
+  const side = previous===undefined ? out.offset : out.sidestep-previous
+  if (previous===undefined) out.sidestep -= side
   const brace = .5*(1-tuck)*smooth(side,0,.036)
   const x = foot.x*(1-.16*tuck) + (pivot.x-foot.x)*brace
   const z = foot.z*(1-.29*tuck) + (pivot.z-foot.z)*brace
