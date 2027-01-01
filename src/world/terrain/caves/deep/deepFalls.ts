@@ -72,6 +72,28 @@ function upstream(sheet: THREE.BufferGeometry, lip: THREE.Vector3Like, from: THR
   return out
 }
 
+/** How far the falling water of a great cave is heard, metres: from the ledge of the first look, over a hundred metres away, it is a third of its full sound. `UNDER`: how deep under the land a listener hears all of it. */
+const HEARD = 180, UNDER = 6
+
+/**
+ * How near water falling in a great cave is, 0 to 1, for the sound of it. It is heard along the gallery before it is seen, over its
+ * whole height, and not on the hill above: rock lies between. `land` is the height of the ground over the listener.
+ */
+export function fallNearness(caves: readonly CavernPlacement[], p: THREE.Vector3Like, size: number, land: number): number {
+  const under = Math.min(1, (land - p.y) / UNDER)
+  if (!(under > 0)) return 0
+  let best = HEARD * HEARD
+  for (const c of caves) for (const f of c.deep?.falls ?? []) {
+    if (f.liquid !== 'water') continue
+    toWorld(c, f.s, f.t, heard)
+    const dx = p.x - heard.x, dz = p.z - heard.z, x = dx - size * Math.round(dx / size), z = dz - size * Math.round(dz / size)
+    const y = p.y - Math.max(f.foot, Math.min(f.lip, p.y))
+    best = Math.min(best, x * x + y * y + z * z)
+  }
+  return under * (1 - Math.sqrt(best) / HEARD)
+}
+const heard = { x: 0, z: 0 }
+
 /** The fall of a world's great cave. Its meshes and shaders are kept when the cave is built again. */
 export class DeepFalls {
   private readonly sheet = new THREE.Mesh(new THREE.BufferGeometry(), createFallMaterial())

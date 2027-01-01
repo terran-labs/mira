@@ -1,8 +1,8 @@
 /** The water that falls in a great cave comes out of an opening in its wall, passes through no rock and ends in its pool (#1999). */
 import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { toLocal } from '../../src/world/terrain/caves/cavernShape'
-import { DeepFalls, fallMesh } from '../../src/world/terrain/caves/deep/deepFalls'
+import { toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { DeepFalls, fallMesh, fallNearness } from '../../src/world/terrain/caves/deep/deepFalls'
 import { deepCavern } from '../../src/world/terrain/caves/deep/deepPlacement'
 import { raisePlan } from '../../src/world/terrain/caves/deep/deepPlan'
 import { deepCavity } from '../../src/world/terrain/caves/deep/deepRock'
@@ -37,4 +37,17 @@ it('is drawn only with its cave, and asks for no new shader when the cave is mad
   const again = falls.set(c, 2048)
   expect(again[0]).toBe(first[0]); expect(again[0].material).toBe(material)
   falls.dispose()
+})
+
+it('is heard in the gallery before the hall and from the ledge, over the seam of the world, and not on the hill above', () => {
+  const size = 2048, land = 64, c = deepCavern(raisePlan(deepSystem('water'), 52), { x: 980, z: -120, dirX: 1, dirZ: 0 }, 5, () => land), f = c.deep!.falls[0], at = { x: 0, z: 0 }
+  const near = (s: number, t: number, y: number, over = land) => { toWorld(c, s, t, at); return fallNearness([c], { x: at.x > size / 2 ? at.x - size : at.x, y, z: at.z }, size, over) }
+  const ledge = c.deep!.ledges[0], foot = near(f.s, f.t, f.foot + 1), first = near(ledge.s, ledge.t, ledge.y + 2)
+  expect(foot).toBeGreaterThan(0.95)
+  expect(near(f.s, f.t, f.lip)).toBeGreaterThan(0.95)
+  expect(first).toBeGreaterThan(0.2); expect(first).toBeLessThan(foot)
+  expect(near(ledge.s - 50, ledge.t, ledge.y + 2)).toBeGreaterThan(0); expect(near(ledge.s - 50, ledge.t, ledge.y + 2)).toBeLessThan(first)
+  expect(near(f.s, f.t, land + 1)).toBe(0)
+  expect(near(f.s, f.t + 400, f.foot)).toBe(0)
+  expect(fallNearness([{ ...c, deep: undefined }], { x: at.x, y: f.foot, z: at.z }, size, land)).toBe(0)
 })

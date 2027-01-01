@@ -83,6 +83,7 @@ import { sunkenGateForceAt } from './sunkenStructures'
 import { springCavePoolSurfaceAt } from './springCaveLayout'
 import { cavernPoolAt, springBed, floorAt, FLOOR_LIFT } from './caves/cavernShape'
 import { Caverns } from './caves/Caverns'
+import { fallNearness } from './caves/deep/deepFalls'
 import { CaveGlowWorms } from './caves/glowWorms/CaveGlowWorms'
 import { RtinTerrain } from './rtin/RtinTerrain'
 import { type RtinBuild, levelsDownTo } from './rtin/rtinMesh'
@@ -4031,6 +4032,11 @@ export class ProceduralTerrain implements Terrain {
   }
 
   waterfallProximity(p: { x: number; y: number; z: number }): number {
+    const caves = this.data.caverns, river = this.riverFallNearness(p)
+    return caves?.some(c => c.deep) ? Math.max(river, fallNearness(caves, p, this.data.size, this.heightAt(p.x, p.z))) : river
+  }
+
+  private riverFallNearness(p: { x: number; y: number; z: number }): number {
     const rivers = this.data.lava.rivers
     if (this.data.settings.dry > 0 || (worldSeaKind.value as number) !== 1 || rivers.length === 0) return 0
     const sea = this.seaHere()
