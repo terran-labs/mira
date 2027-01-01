@@ -11,6 +11,7 @@ import { HeadlightSpot } from '../../vehicles/effects/headlightSpot'
 import type { Environment } from '../Environment'
 import type { Terrain } from '../Terrain'
 import { applyCurve } from '../curve'
+import { nightAmount } from '../sky/skyMath'
 import { LOOK_GLACIAL } from '../terrain/glacialFields'
 import { rng } from '../terrain/noise'
 import { LOOK_ALPINE } from '../terrain/settings'
@@ -330,6 +331,7 @@ export class Spindrift implements System {
   private readonly floor = uniform(0)
   private readonly unlisten?: () => void
   private readonly snow = uniform(0)
+  private readonly twilight = uniform(0)
   /** Whether low drift is laid now, and how far the change to it or back has faded in. */
   private snakes = false
   private turn = 1
@@ -398,13 +400,22 @@ export class Spindrift implements System {
     const distance = delta.length()
     const fade = smoothstep(1.8, 3.8, distance).mul(smoothstep(9, 13, distance).oneMinus())
       .mul(smoothstep(.32, .49, local.y.abs()).oneMinus()).mul(smoothstep(0, .4, centre.y.sub(this.floor)))
+    // A few larger, loose tufts rock across the prevailing wind with the
+    // crystals. Keep the same radial feather and let the wider tufts thin out.
+    const tuft = smoothstep(.78, 1, seed.w).mul(this.twilight)
     const size = seed.w.pow(3).mul(.018).add(.009).add(distance.mul(.0007))
+      .mul(tuft.mul(flutter.mul(.24).add(.85)).add(1))
     const offset = cameraWorldMatrix.mul(vec4(positionGeometry.xy.mul(size), 0, 0)).xyz
     m.positionNode = centre.add(offset)
-    m.colorNode = this.lighting.at(centre).mul(2.6)
+    // Use the same wrapped hearth and sky as the strips. Let the cool fill
+    // read away from the fire, and soften the change to amber at its edge.
+    const fire = centre.sub(this.lighting.hearth.xyz)
+    const warm = smoothstep(4, 81, fire.dot(fire)).oneMinus().mul(this.lighting.hearth.w)
+    const tint = vec3(.018, .032, .064).add(vec3(.34, .13, .025).mul(warm))
+    m.colorNode = this.lighting.at(centre).mul(2.6).add(varying(tint.mul(this.twilight)))
     const spot = uv().sub(.5).mul(2)
     m.opacityNode = spot.dot(spot).oneMinus().clamp().pow(2).mul(this.snow)
-      .mul(varying(fade.mul(flutter.mul(.16).add(.62)).mul(seed.w.mul(.6).add(.4))))
+      .mul(varying(fade.mul(flutter.mul(.16).add(.62)).mul(seed.w.mul(.6).add(.4)).mul(tuft.mul(.46).oneMinus())))
   }
 
   private eligible() {
@@ -450,6 +461,7 @@ export class Spindrift implements System {
     shift.set(mod(shift.x + speed * Math.cos(heading), 26), mod(shift.y - dt * .32, 13), mod(shift.z + speed * Math.sin(heading), 26))
     this.floor.value = Math.max(water, eye.y - 8)
     this.lighting.update(this.game.scene, this.sky)
+    this.twilight.value = alpine ? 0 : nightAmount(this.sky.sunDirection?.y ?? 1)
     const wanted = seaDrift.value > 0 && !alpine && this.overSea(eye)
     this.turn = wanted === this.snakes ? Math.min(1, this.turn + dt * 2) : Math.max(0, this.turn - dt * 2)
     if (wanted !== this.snakes && this.turn === 0) {

@@ -1,11 +1,12 @@
 import * as THREE from 'three/webgpu'
-import { attribute, diffuseColor, mix, positionGeometry, smoothstep, uniform, vec3 } from 'three/tsl'
+import { Fn, attribute, diffuseColor, mix, positionGeometry, smoothstep, uniform, vec3 } from 'three/tsl'
 import type { SliceStep } from '../../../core/sliced'
 import { keepsake, shapeSteps } from '../../creatures/keepsakes'
 import { scenery, type Ground } from '../../creatures/worldFauna/sculpt'
 import { FLOOR_LIFT, type CavernPlacement } from '../../terrain/caves/cavernShape'
 import { rng } from '../../terrain/noise'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
+import { airTo } from '../../weather/atmosphere'
 import { prevailingWindHeading, prevailingWindStrength } from '../../weather/wind'
 import { bark, Camp, cord, cos, fleece, path, PI, sin, V } from '../objects/surface'
 import { planApproachLamps, type ApproachLamp } from './approachLamps'
@@ -209,14 +210,14 @@ function pool(c: Camp, lamp: ApproachLamp, centre: THREE.Vector3, base: THREE.Ve
 /** The posts and the light they throw on the snow. Neither hangs on the ground, so they outlive a brush stroke (keepsakes.ts). */
 function lanternPaint(mobile: boolean) {
   const motion = attribute('pendant', 'vec4')
-  const warmth = uniform(0)
+  const warmth = uniform(0), glow = uniform(1)
   const swing = uniform(new THREE.Vector2())
   const breeze = uniform(new V())
   const timber = scenery(new THREE.MeshStandardNodeMaterial({
     name: 'Yeti approach lanterns', vertexColors: true, side: THREE.DoubleSide, roughness: .88,
   }), mobile)
   timber.positionNode = positionGeometry.add(breeze.mul(motion.xy.dot(swing)))
-  timber.emissiveNode = vec3(1.48, .43, .048).mul(motion.z)
+  timber.emissiveNode = vec3(1.48, .43, .048).mul(motion.z).mul(glow)
     .add(diffuseColor.rgb.mul(vec3(1, .78, .48)).mul(motion.w).mul(warmth))
   const wash = scenery(new THREE.MeshBasicNodeMaterial({
     name: 'Lantern light on snow', transparent: true, depthWrite: false,
@@ -239,8 +240,11 @@ function lanternPaint(mobile: boolean) {
   const facing = attribute('facing', 'vec2')
   const front = smoothstep(-.8, .05, facing.y)
   const contact = smoothstep(0, mix(.00475, .000375, front), r2.add(patch.z))
-  wash.colorNode = vec3(26, 9, 1.6).mul(intensity).mul(fade).mul(contact).mul(facing.x)
-  return { timber, wash, warmth, swing, breeze, intensity, dispose() { timber.dispose(); wash.dispose() } }
+  // DstColor + One adds light without replacing any of the snow or its air.
+  const spill = vec3(26, 9, 1.6).mul(intensity).mul(fade).mul(contact).mul(facing.x)
+  wash.colorNode = Fn((_: unknown[], builder: THREE.NodeBuilder & { fogNode?: unknown }) =>
+    spill.mul(airTo(builder.fogNode).transmit))()
+  return { timber, wash, warmth, glow, swing, breeze, intensity, dispose() { timber.dispose(); wash.dispose() } }
 }
 
 interface ApproachShapes { posts: THREE.BufferGeometry; pools: THREE.BufferGeometry; split: number }
@@ -351,8 +355,13 @@ export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, s
       breeze.value.set(x * dirZ - z * dirX, 0, x * dirX + z * dirZ)
         .multiplyScalar(MAX_SWAY * prevailingWindStrength())
       swing.value.set(sin(3.2 * seconds), cos(3.2 * seconds))
-      warmth.value = .05 + .92 * night
-      intensity.value = night ** 4
+      // The parent follows the nearest wrapped image of the hearth. Keep the
+      // fade independent of the post LOD and leave the timber itself opaque.
+      const distance = eye && group.parent ? eye.distanceTo(group.parent.position) : 0
+      const climb = THREE.MathUtils.smoothstep(distance, 120, 800)
+      paint.glow.value = THREE.MathUtils.lerp(1, .28, climb)
+      warmth.value = (.05 + .92 * night) * paint.glow.value
+      intensity.value = night ** 4 * THREE.MathUtils.lerp(.85, .14, climb)
     },
     dispose() {
       unregisterAcrossWater(light)
