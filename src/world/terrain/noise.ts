@@ -7,6 +7,11 @@
  * whose last bits may differ between engines.
  */
 
+/** Planar distance for terrain decisions. Math.hypot may round differently across engines. */
+export function length2D(x: number, z: number): number {
+  return Math.sqrt(x * x + z * z)
+}
+
 /** 32-bit integer avalanche hash of two lattice coordinates and a seed. */
 export function hash2(ix: number, iz: number, seed: number): number {
   let h = Math.imul(ix | 0, 0x27d4eb2d) ^ Math.imul(iz | 0, 0x165667b1) ^ Math.imul(seed | 0, 0x9e3779b1)

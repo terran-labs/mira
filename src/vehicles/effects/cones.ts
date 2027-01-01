@@ -27,7 +27,7 @@ import { skyAccessHere } from '../../world/terrain/caves/skyAccessNodes'
 import { defineParam } from '../../../shared/params'
 import { cameraInWaterNode } from '../../world/water/daylight'
 import { waterFieldParams } from '../../world/water/localSurface'
-import { SIDE_BAND, surfaceOffsetNode } from '../../world/water/sideOfSurface'
+import { SIDE_BAND, splitBedHeightNode, surfaceOffsetNode } from '../../world/water/sideOfSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { MAX_SPREAD, lampDepth, lampPitch, lampRangeScale, underwaterBeam, type LampPose } from './lamps'
 import { lightTwilightReadability, underwaterReachScale } from '../../../shared/previewParams'
@@ -113,6 +113,10 @@ export const underwaterShaft = defineParam({ id: 'light.underwaterShaft', label:
 export const SHAFT_CAP = 0.28
 /** Metres over which a cone fades where it meets the scene behind it. */
 export const CONE_SOFT_DEPTH = 1.5
+/** Vertical clearance over the ground on devices that cannot copy scene depth. */
+export const CONE_GROUND_SOFT = 0.75
+/** No tunnel below this lamp. Use the outdoor terrain without a ceiling. */
+export const NO_CONE_FLOOR = 1e9
 /**
  * Metres above the water over which an air beam fades in: the water writes no depth, so the
  * fade against the scene behind (CONE_SOFT_DEPTH) cannot soften a beam's end on it.
@@ -211,6 +215,10 @@ function coneGeometry(): T.BufferGeometry {
   g.translate(0, -0.5, 0) // apex at the origin, base at y = -1
   g.rotateX(Math.PI / 2) // y -> z: base at z = -1
   g.setAttribute('lampEye', new T.InstancedBufferAttribute(new Float32Array(MAX_CONES * 4), 4).setUsage(T.StreamDrawUsage))
+  if (!midPassCopyAllowed()) {
+    // A height field sees the roof over a tunnel. Allow its floor to replace that height.
+    g.setAttribute('lampFloor', new T.InstancedBufferAttribute(new Float32Array(MAX_CONES * 2).fill(NO_CONE_FLOOR), 2).setUsage(T.StreamDrawUsage))
+  }
   addCurvePivots(g, MAX_CONES)
   // Per cone: how far under water its lamp is (0 in the air, 1 submerged: lamps.ts lampWetness),
   // whether its beam meets the sea, the inland water ceiling, and its root fade as a share of length.
@@ -405,6 +413,12 @@ function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
                   })
                 })
                 shapeWeight = rf.mul(soft).toVar()
+              } else {
+                // A cone's axis can still be in the air when its lower wall cuts a slope.
+                // Reuse the water split's filtered terrain field, without a mid-pass copy.
+                const floor = attribute('lampFloor', 'vec2')
+                const ground = min(splitBedHeightNode(positionWorld.xz), mix(floor.x, floor.y, along))
+                shapeWeight = rf.mul(hermite(positionWorld.y.sub(ground), 0, 1 / CONE_GROUND_SOFT)).toVar()
               }
               If(shapeWeight.greaterThan(0.0001), () => {
                 // The haze here: height haze, plus the fog banks from the map at this place.

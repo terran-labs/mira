@@ -3,14 +3,16 @@ import { noticeIcon } from '../../core/noticeAction'
 import { exactPublicRoom, PUBLIC_ROOM_AVAILABILITY_TTL_MS, PUBLIC_ROOM_PAGE_SIZE, type PublicRoomRow } from '../../../shared/publicRooms'
 import { lobbyLook } from '../../world/lobbyLook'
 import { planetCardById } from '../../world/planetFacts'
+import { levelNumber, qualityLevel } from '../../core/quality'
 import {
-  BANNER_HOLOGRAM_MS, BANNER_RETIRE_MS, BANNER_REVEAL_EASE, BANNER_REVEAL_MS, bannerBandFrame, bannerBandFront, bannerHologramBand,
-  bannerHologramImages, hologramMaskPosition, prepareBannerHologram,
-} from '../brand/hologramReveal'
+  dissolveElement, hudDissolveAllowed, hudDissolveStrip, prepareHudDissolve,
+  VERTICAL_DISSOLVE_CLOSE_MS, VERTICAL_DISSOLVE_OPEN_MS, type DissolveHandle,
+} from '../hudScan'
 import { CARD_CLOSE } from '../cardClose'
 import { formatInt } from '../formatNumber'
 import { FACT_ICONS } from './PlanetTooltip'
 import { biomeGlyph } from './biomeGlyphs'
+import { calibrateBiomeCta } from './ctaContrast'
 import './biome-glyphs.css'
 import { activePlayersLabel } from './presence'
 import {
@@ -44,6 +46,9 @@ export interface BiomeBannerOptions {
   close(): void
   /** One line about who is there, under the name: the visitor's link asked for them (`?meet=`, world/linkStart.ts). */
   guest?(recipe: RecipeId): string | undefined
+  /** Optional custom CTA label for the primary arrival button (defaults to `'Start Beside Them'`). */
+  meetLabel?(recipe: RecipeId): string | undefined
+  meetOnly?(): boolean
   /** The button to them, shown with that line: into the planet's own public world, whichever of its rooms has a seat. */
   meet?(recipe: RecipeId): void
   /** The name of that world, by the rooms the card knows to be full. */
@@ -72,42 +77,6 @@ const PAW = 'M8 8c2.2 0 4.2 2 4.2 3.9 0 1.4-1.1 2-2.2 1.8-.7-.1-1.3-.3-2-.3s-1.3
 /** A dome on its deck: the button back to what the player built. */
 const DOME = 'M8 2.6a5.4 5.4 0 0 1 5.4 5.4v2H2.6V8A5.4 5.4 0 0 1 8 2.6ZM1 11.2h14v1.6H1zM3 13.8h2.4v1.4H3zM10.6 13.8H13v1.4h-2.4z'
 const MIN_SCROLL_REFRESH_MS = 1000
-const REVEAL_POSITION = '--biome-hologram-position'
-const REVEAL_FRAME = '--biome-hologram-frame'
-const REVEAL_FRONT = '--biome-hologram-front'
-/** Inline properties a band reveal sets, copied to a retiring pane with the animated frame and front. */
-const BAND_PROPERTIES = ['--biome-hologram-mask', '--biome-hologram-light', '--biome-hologram-frames', '--biome-hologram-unit', '--biome-hologram-tile'] as const
-
-/**
- * The logo's height on screen when nothing reports it: its resting share of the shorter side
- * (measured 16 December 2026: 98 px at 1280x800, 55 px on a 390x664 phone).
- */
-const estimatedMarkHeight = () => typeof innerWidth === 'number' ? Math.max(32, Math.min(160, Math.min(innerWidth, innerHeight) * .13)) : 96
-
-/**
- * Mask a pane for its reveal (#747): the logo's own moving hologram band when one is ready for this
- * card shape, else the still pattern. Returns the band's geometry, 'still', or false without masks.
- */
-function applyBannerMask(pane: HTMLElement, unit: number): { frames: number; height: number; unit: number } | 'still' | false {
-  const height = typeof pane.getBoundingClientRect === 'function' ? pane.getBoundingClientRect().height : 0
-  const band = height > 0 ? bannerHologramBand(height / unit) : undefined
-  if (band) {
-    pane.style.setProperty('--biome-hologram-mask', band.mask)
-    pane.style.setProperty('--biome-hologram-light', band.light)
-    pane.style.setProperty('--biome-hologram-frames', String(band.frames))
-    pane.style.setProperty('--biome-hologram-unit', `${unit}px`)
-    pane.style.setProperty('--biome-hologram-tile', `${unit * band.tileUnits}px`)
-    pane.classList.add('is-hologram-revealing', 'is-hologram-animated')
-    return { frames: band.frames, height, unit }
-  }
-  const images = bannerHologramImages()
-  if (!images) return false
-  pane.style.setProperty('--biome-hologram-mask', images.mask)
-  pane.style.setProperty('--biome-hologram-light', images.seam)
-  pane.classList.add('is-hologram-revealing')
-  pane.classList.remove('is-hologram-animated')
-  return 'still'
-}
 
 /** The non-modal world picker. Shell owns the selected biome and both entry actions. */
 /** A world's atmosphere colour for its card, as CSS, or undefined for an airless world. */
@@ -124,9 +93,9 @@ export class BiomeBanner {
   private readonly story: HTMLElement
   private readonly guest: HTMLElement
   private readonly scrollBody: HTMLElement
-  private fade?: Animation
+  private fade?: DissolveHandle
   private retiring?: HTMLElement
-  private retireFade?: Animation
+  private retireFade?: DissolveHandle
   private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
   private readonly worldsTitle: HTMLElement
   private readonly meet: HTMLButtonElement
@@ -149,8 +118,10 @@ export class BiomeBanner {
   /** A first reveal held while the selected globe crosses the card (#747): its token. */
   private heldReveal?: object
   private readonly more: HTMLButtonElement
+  private readonly retry: HTMLButtonElement
   private readonly controls = new Map<string, RoomControl>()
   private readonly pointers = new Set<number>()
+  private openingClickPending = false
   private spaceHeld = false
   private frame = 0
   private request?: AbortController
@@ -181,7 +152,6 @@ export class BiomeBanner {
     banner.hidden = true
     banner.setAttribute('aria-labelledby', 'biome-banner-title')
     banner.innerHTML = `<span class="pc-sheen" aria-hidden="true"></span>
-      <span class="biome-hologram-seam" aria-hidden="true"></span>
       <div class="biome-pane-content">
         <button type="button" class="card-close" aria-label="Close biome details">${CARD_CLOSE}</button>
         <section class="biome-banner-facts">
@@ -206,6 +176,7 @@ export class BiomeBanner {
             <button type="button" class="panel-action biome-banner-more" hidden>More worlds</button>
           </div>
           <p class="biome-banner-status" role="status"></p>
+          <button type="button" class="panel-action biome-banner-retry" hidden>${noticeIcon('reload')}Try again</button>
           <div class="biome-banner-entry-notice">
             <p role="status"></p>
             <button type="button" class="panel-action" aria-label="Dismiss world notice" hidden>${noticeIcon('cancel')}Dismiss</button>
@@ -233,6 +204,7 @@ export class BiomeBanner {
     this.entryStatus = banner.querySelector('.biome-banner-entry-notice p')!
     this.dismissEntryStatus = banner.querySelector('.biome-banner-entry-notice button')!
     this.more = banner.querySelector('.biome-banner-more')!
+    this.retry = banner.querySelector('.biome-banner-retry')!
     // The viewport root also clips against the inner scroller or the landscape rail.
     this.roomObserver = new IntersectionObserver(entries => {
       for (const entry of entries) {
@@ -249,7 +221,7 @@ export class BiomeBanner {
     this.dismissEntryStatus.addEventListener('click', () => {
       const button = this.entryNotice && this.controls.get(this.entryNotice.room)?.button
       this.clearEntryNotice()
-      const target = button && !button.disabled ? button : this.newWorld
+      const target = button && !button.disabled ? button : this.newWorld.hidden ? this.meet : this.newWorld
       target.focus()
     }, listeners)
     banner.addEventListener('keydown', event => {
@@ -258,18 +230,17 @@ export class BiomeBanner {
     }, listeners)
     this.destinationEnter.addEventListener('click', () => {
       const action = this.destination?.enter
-      if (!action || this.mode !== 'destination') return
-      this.close(true)
+      if (!action) return
+      this.close(true, false)
       action()
     }, listeners)
     this.meet.addEventListener('click', () => { if (this.recipe) options.meet?.(this.recipe) }, listeners)
     this.village.addEventListener('click', () => { if (this.recipe) options.village?.(this.recipe, this.rows) }, listeners)
     this.newWorld.addEventListener('click', () => { if (this.recipe) options.newWorld(this.recipe) }, listeners)
-    this.more.addEventListener('click', () => {
-      if (this.request) return
-      void this.load(this.cursor)
-    }, listeners)
-    banner.addEventListener('pointerdown', event => this.pointers.add(event.pointerId), listeners)
+    const loadPage = () => { void this.load(this.cursor) }
+    this.more.addEventListener('click', loadPage, listeners)
+    this.retry.addEventListener('click', loadPage, listeners)
+    this.bindCardClicks(signal)
     const release = (event: PointerEvent) => {
       if (this.pointers.delete(event.pointerId)) this.queueRender()
     }
@@ -305,7 +276,6 @@ export class BiomeBanner {
     // (.is-reveal-held). Keyboard or assistive input on it shows it whole at once; an activating key
     // or click is withheld so nothing unseen is acted on. Other keys (Tab, Escape) keep their meaning.
     // Programmatic focus does not count.
-    banner.addEventListener('click', event => this.heldInput(event, true), { ...listeners, capture: true })
     banner.addEventListener('keydown', event => this.heldInput(event, event.key === 'Enter' || event.key === ' '), { ...listeners, capture: true })
     this.reducedMotion.addEventListener('change', () => {
       if (this.reducedMotion.matches) this.clearFade()
@@ -319,11 +289,27 @@ export class BiomeBanner {
   get destinationId(): string | undefined { return this.mode === 'destination' ? this.destination?.id : undefined }
   get selectedRecipe(): RecipeId | undefined { return this.recipe }
 
-  /** Prepare the lobby card hologram band for the current viewport if motion is allowed. */
+  /** Prepare the vertical-wipe holographic dissolve strip for the lobby banner (#1697). */
   prepareHologram(): void {
-    if (this.reducedMotion.matches) return
-    const phone = innerWidth <= 650
-    prepareBannerHologram((phone ? innerHeight * .45 : 390) / this.markUnit())
+    if (!this.canDissolve()) return
+    prepareHudDissolve(this.shell(), 'vertical')
+  }
+
+  private shell(): HTMLElement | null {
+    return this.element.closest?.<HTMLElement>('.mira-shell') ?? null
+  }
+
+  private canDissolve(): boolean {
+    const shell = this.shell()
+    const root = typeof document !== 'undefined' ? document.documentElement : undefined
+    if (typeof root?.classList?.contains === 'function' && root.classList.contains('glass-lite')) return false
+    if (typeof shell?.classList?.contains === 'function' && shell.classList.contains('glass-lite')) return false
+    return hudDissolveAllowed(
+      root?.dataset ?? {},
+      shell?.dataset ?? {},
+      this.reducedMotion.matches,
+      levelNumber(qualityLevel.value),
+    )
   }
 
   private populateBiome(recipeKey: string, subtitle?: string): void {
@@ -341,6 +327,15 @@ export class BiomeBanner {
       this.element.style.setProperty('--pc-land', `#${land.toString(16).padStart(6, '0')}`)
       this.element.style.setProperty('--pc-sea', `#${sea.toString(16).padStart(6, '0')}`)
       this.element.style.setProperty('--pc-hue', `#${card.accent.toString(16).padStart(6, '0')}`)
+      const cta = calibrateBiomeCta(land, sea, card.accent)
+      if (this.element.dataset) this.element.dataset.ctaTone = cta.mode
+      this.element.style.setProperty('--pc-cta-0', cta.stops[0])
+      this.element.style.setProperty('--pc-cta-1', cta.stops[1])
+      this.element.style.setProperty('--pc-cta-2', cta.stops[2])
+      this.element.style.setProperty('--pc-cta-ink', cta.ink)
+      this.element.style.setProperty('--pc-cta-sub-ink', cta.subInk)
+      this.element.style.setProperty('--pc-cta-shadow', cta.textShadow)
+      this.element.style.setProperty('--pc-cta-icon-filter', cta.iconFilter)
     }
     // The world's atmosphere, as its limb shows from space (lobbyLook): it tints the divider, nothing
     // else (#747). An airless world has none and it stays neutral. The heading takes the biome's
@@ -363,18 +358,34 @@ export class BiomeBanner {
     }
   }
 
+  private bindCardClicks(signal: AbortSignal): void {
+    this.element.addEventListener('pointerdown', event => {
+      this.openingClickPending = false
+      this.pointers.add(event.pointerId)
+    }, { capture: true, signal })
+    this.element.addEventListener('click', event => {
+      // A globe's pointerup can put Close or Enter under the same finger (#1843).
+      // A fresh press on the card clears the guard. Keyboard clicks have zero detail.
+      if (this.openingClickPending && event.detail > 0) {
+        this.openingClickPending = false
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        return
+      }
+      this.heldInput(event, true)
+    }, { capture: true, signal })
+  }
+
   private revealOpen(first: boolean, holdReveal?: (release: () => void) => boolean): void {
+    // Only a globe pointer tap supplies holdReveal, even when reduced motion skips the hold.
+    this.openingClickPending = first && !!holdReveal
     this.element.hidden = false
     this.element.classList?.add('is-shown')
     this.scrollBody.scrollTop = 0
     this.facts.parentElement!.scrollTop = 0
-    if (!this.reducedMotion.matches) {
-      const unit = this.markUnit()
+    if (this.canDissolve()) {
       // Held: undrawn (no mask frame shows, not even the first) until released; else revealed now.
-      if (!(first && holdReveal && this.holdReveal(holdReveal))) this.revealPane(unit)
-      // A card of another shape (a rotated phone, a resized window) has its band ready next time.
-      const height = typeof this.element.getBoundingClientRect === 'function' ? this.element.getBoundingClientRect().height : 0
-      if (height > 0) prepareBannerHologram(height / unit)
+      if (!(first && holdReveal && this.holdReveal(holdReveal))) this.revealPane()
     }
   }
 
@@ -382,7 +393,7 @@ export class BiomeBanner {
    * `holdReveal`, for a first opening only: asks the galaxy to hold the reveal while the selected globe
    * crosses the card (#747). It returns whether it holds, and calls the release it is given once.
    */
-  show(recipe: RecipeId, opener?: HTMLElement, suggestedName?: string, holdReveal?: (release: () => void) => boolean): void {
+  show(recipe: RecipeId, opener?: HTMLElement, suggestedName?: string, holdReveal?: (release: () => void) => boolean, invite?: BiomeBannerDestination): void {
     const first = !this.open
     if (this.open && this.mode === 'directory' && this.recipe === recipe) {
       this.suggestion.textContent = suggestedName ?? ''
@@ -391,11 +402,13 @@ export class BiomeBanner {
     }
     this.retirePane()
     this.mode = 'directory'
-    this.destination = undefined
+    this.destination = invite
     this.element.classList?.remove('is-destination')
     if (this.destinationEnter) {
-      this.destinationEnter.hidden = true
-      this.destinationEnter.classList?.remove('pc-enter')
+      this.destinationEnter.hidden = !invite
+      this.destinationEnter.classList.toggle('pc-enter', !!invite)
+      this.destinationEnterLabel.textContent = invite?.enterLabel ?? ''
+      this.destinationEnterDetail.textContent = invite?.detail ?? ''
     }
     if (this.destinationNote) {
       this.destinationNote.hidden = true
@@ -404,7 +417,6 @@ export class BiomeBanner {
     this.meet.classList?.add('pc-enter')
     this.village.classList?.add('pc-enter')
     this.newWorld.classList?.add('pc-enter')
-    this.newWorld.hidden = false
     this.suggestion.textContent = suggestedName ?? ''
     this.resetDirectory()
     this.recipe = recipe
@@ -412,12 +424,17 @@ export class BiomeBanner {
     const guest = this.options.guest?.(recipe)
     this.populateBiome(recipe, guest)
     this.meet.hidden = !guest
+    this.newWorld.hidden = !!guest && !!this.options.meetOnly?.()
+    if (guest) {
+      const label = this.meet.querySelector('strong')
+      if (label) label.textContent = this.options.meetLabel?.(recipe) ?? 'Start Beside Them'
+    }
     this.nameMeet()
-    const village = this.options.villageName?.(recipe)
+    const village = this.newWorld.hidden ? undefined : this.options.villageName?.(recipe)
     this.village.hidden = !village
     if (village) this.village.querySelector('small')!.textContent = village
     this.revealOpen(first, holdReveal)
-    const firstAction = [this.meet, this.village, this.newWorld].find(button => !button.hidden)!
+    const firstAction = invite ? this.destinationEnter : [this.meet, this.village, this.newWorld].find(button => !button.hidden)!
     firstAction.focus({ preventScroll: true })
     void this.load(null)
   }
@@ -451,6 +468,7 @@ export class BiomeBanner {
     this.worldsTitle.hidden = true
     this.scroller.hidden = true
     this.more.hidden = true
+    this.retry.hidden = true
     this.status.textContent = ''
     const note = destination.notice?.trim() ?? ''
     this.destinationNote.textContent = note
@@ -465,41 +483,26 @@ export class BiomeBanner {
     focusTarget.focus({ preventScroll: true })
   }
 
-  private markUnit(): number {
-    const reported = this.options.markHeight?.()
-    return reported !== undefined && Number.isFinite(reported) && reported >= 16 ? reported : estimatedMarkHeight()
-  }
-
-  private revealPane(unit: number): void {
+  private revealPane(): void {
     const pane = this.element
-    const mask = applyBannerMask(pane, unit)
-    let animation: Animation
-    if (typeof mask === 'object') {
-      // The logo's arrival: 0.8 s on smootherstep. One band frame per 60 Hz frame, each held until the
-      // next so the frontier and its grain move together; one pass, never looped.
-      const keyframes: Keyframe[] = Array.from({ length: mask.frames }, (_, k) => ({
-        offset: k / mask.frames, easing: 'step-end',
-        [REVEAL_FRAME]: k, [REVEAL_FRONT]: `${bannerBandFront(bannerBandFrame(k, mask.frames).wipe, mask.height, mask.unit)}px`,
-      }))
-      keyframes.push({ ...keyframes[mask.frames - 1], offset: 1 })
-      animation = pane.animate(keyframes, { duration: BANNER_HOLOGRAM_MS, fill: 'both' })
-    } else {
-      const keyframes = mask
-        ? [0, 1].map(progress => ({ [REVEAL_POSITION]: `${hologramMaskPosition(progress)}%` }))
-        : [{ opacity: 0 }, { opacity: 1 }]
-      animation = pane.animate(keyframes, { duration: BANNER_REVEAL_MS, easing: BANNER_REVEAL_EASE, fill: 'both' })
-    }
-    this.fade = animation
-    void animation.finished.then(() => {
-      if (this.fade === animation) this.clearReveal()
-    }, () => {})
+    if (typeof pane.animate !== 'function') return
+    this.clearReveal()
+    const strip = hudDissolveStrip(this.shell(), 'vertical')
+    const handle = dissolveElement(pane, {
+      mode: 'vertical',
+      show: true,
+      strip,
+      duration: VERTICAL_DISSOLVE_OPEN_MS,
+      onFinish: () => {
+        if (this.fade === handle) this.fade = undefined
+      },
+    })
+    this.fade = handle
   }
 
   private clearReveal(): void {
     this.fade?.cancel()
     this.fade = undefined
-    this.element.classList.remove('is-hologram-revealing', 'is-hologram-animated')
-    for (const property of BAND_PROPERTIES) this.element.style.removeProperty(property)
   }
 
   /** Hold the first reveal undrawn while `holdReveal` (the galaxy) says the selected globe is in the way. */
@@ -521,7 +524,7 @@ export class BiomeBanner {
   private releaseHeldReveal(token: object): void {
     if (this.heldReveal !== token) return
     this.endHold()
-    if (this.open && !this.reducedMotion.matches) this.revealPane(this.markUnit())
+    if (this.open && this.canDissolve()) this.revealPane()
   }
   /** Keyboard or assistive input on a held card: show it whole now; withhold an activation it could not see. */
   private heldInput(event: Pick<Event, 'preventDefault' | 'stopPropagation'>, activates: boolean): void {
@@ -540,29 +543,19 @@ export class BiomeBanner {
   }
 
   private retirePane(): void {
-    const style = this.open && !this.reducedMotion.matches ? getComputedStyle(this.element) : undefined
-    const opacity = style ? Number(style.opacity) : 0
-    // The outgoing pane's reveal exactly as it shows now: its own mask, seam, frames, frame and
-    // frontier. Read before clearFade clears them; the detached copy is never re-measured (#747).
-    const revealing = this.element.classList.contains('is-hologram-revealing')
-    const kept = revealing ? {
-      animated: this.element.classList.contains('is-hologram-animated'),
-      inline: BAND_PROPERTIES.map(property => [property, this.element.style.getPropertyValue(property)] as const),
-      animatedValues: [REVEAL_FRAME, REVEAL_FRONT, REVEAL_POSITION].map(property => [property, style?.getPropertyValue(property) ?? ''] as const),
-    } : undefined
+    const canAnimate = this.open && this.canDissolve()
+    const style = canAnimate && typeof getComputedStyle === 'function' ? getComputedStyle(this.element) : undefined
+    const opacity = style ? Number(style.opacity) : (canAnimate ? 1 : 0)
+    const midProgress = this.fade ? this.fade.progress() : 0
+    const wasMidOpen = Boolean(this.fade && midProgress > 0.02 && midProgress < 0.96)
     this.clearFade()
-    if (!(opacity > 0)) return
-    // Keep the outgoing pane at its old anchor with its scroll position and palette.
+    if (!canAnimate || !(opacity > 0) || typeof this.element.cloneNode !== 'function') return
+    // Keep the outgoing pane at its old anchor with its scroll position and palette, dissolving out vertically (#1697).
     const pane = this.element.cloneNode(true) as HTMLElement
+    pane.querySelectorAll?.('.hud-dissolve-sparks').forEach(node => node.remove?.())
     pane.classList.remove('biome-banner')
     pane.classList.add('is-retiring')
-    // A fast switch keeps the exiting pane's currently visible frontier as it fades out.
-    if (kept && style) {
-      for (const [property, value] of [...kept.inline, ...kept.animatedValues]) if (value) pane.style.setProperty(property, value)
-      pane.classList.add('is-hologram-revealing')
-      if (kept.animated) pane.classList.add('is-hologram-animated')
-      else pane.classList.remove('is-hologram-animated')
-    }
+    if (pane.dataset) delete pane.dataset.hudDissolve
     pane.inert = true
     pane.setAttribute('aria-hidden', 'true')
     pane.removeAttribute('aria-labelledby')
@@ -573,15 +566,26 @@ export class BiomeBanner {
       ['.biome-banner-facts', this.facts.parentElement!],
       ['.biome-banner-scroll', this.scroller],
     ] as const
-    for (const [selector, source] of scroll) pane.querySelector<HTMLElement>(selector)!.scrollTop = source.scrollTop
+    for (const [selector, source] of scroll) {
+      const copy = pane.querySelector<HTMLElement>(selector)
+      if (copy) copy.scrollTop = source.scrollTop
+    }
     this.retiring = pane
-    this.retireFade = pane.animate([{ opacity }, { opacity: 0 }], { duration: BANNER_RETIRE_MS, easing: BANNER_REVEAL_EASE })
-    void this.retireFade.finished.then(() => {
-      if (this.retiring !== pane) return
-      pane.remove()
-      this.retiring = undefined
-      this.retireFade = undefined
-    }, () => {})
+    const strip = hudDissolveStrip(this.shell(), 'vertical')
+    const handle = dissolveElement(pane, {
+      mode: 'vertical',
+      show: false,
+      strip,
+      duration: VERTICAL_DISSOLVE_CLOSE_MS,
+      fromProgress: wasMidOpen ? Math.max(0, Math.min(1, 1 - midProgress)) : undefined,
+      onFinish: () => {
+        if (this.retiring !== pane) return
+        pane.remove()
+        this.retiring = undefined
+        this.retireFade = undefined
+      },
+    })
+    this.retireFade = handle
   }
 
   showEntryNotice(room: string, message: string): boolean {
@@ -599,13 +603,14 @@ export class BiomeBanner {
     this.dismissEntryStatus.hidden = true
   }
 
-  close(restoreFocus = true): void {
+  close(restoreFocus = true, animateClose = restoreFocus): void {
     if (!this.open) return
     const opener = this.opener
+    if (animateClose) this.retirePane()
+    else this.clearFade()
     this.element.hidden = true
     this.element.classList?.remove('is-shown')
     this.element.classList?.remove('is-destination')
-    this.clearFade()
     this.mode = 'directory'
     this.destination = undefined
     this.recipe = undefined
@@ -681,7 +686,7 @@ export class BiomeBanner {
       if (request !== this.request) return
       if (append && this.rows.length <= PUBLIC_ROOM_PAGE_SIZE) priorRooms = this.rows.map(row => row.room)
       else this.availableUntil.clear()
-      if (append && document.activeElement === this.more) {
+      if (append && (document.activeElement === this.more || document.activeElement === this.retry)) {
         this.nextFocus = page.rows.find(row => row.players > 0 && rankedRoomJoinable(row) && !this.byRoom.has(row.room))?.room
       }
       this.rows = mergeRankedPublicRooms(append ? this.rows : [], page.rows)
@@ -860,24 +865,30 @@ export class BiomeBanner {
     const hasRows = this.rows.length > 0
     this.emptyHint.hidden = hasRows || Date.now() >= this.emptyUntil
     this.worldsTitle.hidden = !hasRows
-    this.scroller.hidden = !hasRows && this.cursor === null && !this.failed
-    this.more.hidden = this.cursor === null && !this.failed
-    if (this.failed) this.more.innerHTML = noticeIcon('reload') + 'Try again'
-    else this.more.textContent = this.request ? 'Loading worlds…' : 'More worlds'
+    this.more.hidden = this.cursor === null || this.failed
+    this.scroller.hidden = !hasRows && this.more.hidden
+    this.more.textContent = this.request ? 'Loading worlds…' : 'More worlds'
     this.more.setAttribute('aria-disabled', String(!!this.request))
     this.status.textContent = this.failed ? 'Offline · solo play available' : !this.hasPage && this.request ? 'Finding public worlds…' : ''
+    this.retry.hidden = !this.failed
     const anchorItem = anchor && this.controls.get(anchor.id)?.item
     if (anchor && anchorItem) {
       scrollBox.scrollTop += anchorItem.getBoundingClientRect().top - scrollBox.getBoundingClientRect().top - anchor.delta
     } else scrollBox.scrollTop = oldTop
     const nextButton = this.nextFocus ? this.controls.get(this.nextFocus)?.button : undefined
     this.nextFocus = undefined
-    if (active === this.more && nextButton && !nextButton.disabled) {
-      nextButton.focus({ preventScroll: true })
-      nextButton.scrollIntoView({ block: 'nearest' })
-    } else if (focusedRoom || active === this.more && this.more.hidden) {
-      const button = focusedRoom ? this.controls.get(focusedRoom)?.button : undefined
-      const focus = button && !button.disabled ? button : this.newWorld
+    if (active === this.more || active === this.retry) {
+      if (nextButton && !nextButton.disabled) {
+        nextButton.focus({ preventScroll: true })
+        nextButton.scrollIntoView({ block: 'nearest' })
+      } else {
+        const fallback = this.newWorld.hidden ? this.meet : this.newWorld
+        const action = this.failed ? this.retry : this.more.hidden ? fallback : this.more
+        if (action !== active) action.focus({ preventScroll: action === fallback })
+      }
+    } else if (focusedRoom) {
+      const button = this.controls.get(focusedRoom)?.button
+      const focus = button && !button.disabled ? button : this.newWorld.hidden ? this.meet : this.newWorld
       if (focus !== document.activeElement) focus.focus({ preventScroll: true })
     }
     if (this.revealEntryNotice && this.entryNotice) {

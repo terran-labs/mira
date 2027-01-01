@@ -8,7 +8,8 @@
  * Needs the lane dev server on 5187.
  */
 import '../../tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
-import { chromium, devices, webkit } from 'playwright-core'
+import { chromium, devices } from 'playwright-core'
+import { coreBrowserName, launchCoreBrowser } from '../../tools/lib/core-browser.mjs'
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 /** The dev server to check (default the lane's old port). */
@@ -54,12 +55,15 @@ try {
     await page.screenshot({ path: `${out}/${view.name}-lobby.png` })
     await context.close()
   }
-  // Safari on a phone and a tablet over a slow link: the bundle is held back.
+  // Hold the bundle back on the same phone and tablet profiles in either engine.
   // The indicator is visible before the bundle and a slow load shows status and progress.
-  const safari = await webkit.launch()
+  const mobile = await launchCoreBrowser()
   for (const name of ['iPhone 14', 'iPad Pro 11 landscape']) {
-    const context = await safari.newContext({ ...devices[name] }), page = await context.newPage()
-    page.on('pageerror', e => { if (!/image\.complete/.test(e.message)) errors.push(`${name}: ${e.message}`) })
+    const context = await mobile.newContext({ ...devices[name] }), page = await context.newPage()
+    page.on('pageerror', e => {
+      if (coreBrowserName() === 'webkit' && /image\.complete/.test(e.message)) return
+      errors.push(`${name}: ${e.message}`)
+    })
     // Held until released below: a link as slow as it needs to be. No screenshots here: WebKit
     // cannot take one while the page's module script is pending. The Chrome pass above has them.
     let arrive; const slow = new Promise(resolve => { arrive = resolve })
@@ -86,7 +90,7 @@ try {
     await page.locator('.boot-veil').waitFor({ state: 'hidden' })
     await context.close()
   }
-  await safari.close()
+  await mobile.close()
   // A failure at startup is shown at once, not hidden behind the veil.
   const broken = await browser.newPage({ viewport: { width: 1280, height: 720 } })
   await broken.addInitScript(() => { Object.defineProperty(navigator, 'gpu', { get() { throw new Error('graphics refused for this test') } }); HTMLCanvasElement.prototype.getContext = () => { throw new Error('graphics refused for this test') } })

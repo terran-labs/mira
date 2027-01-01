@@ -308,6 +308,7 @@ export class ReyRig {
     const look = free && p.look && Number.isFinite(p.look.right + p.look.up) ? p.look : undefined
     const social = free && p ? Math.max(clamp(p.hearth ?? 0, 0, 1), clamp(p.greet ?? 0, 0, 1)) : 0
     const hearth = free && p ? clamp(p.hearth ?? 0, 0, 1) : 0
+    this.blink = Math.max(this.blink, hearth * (.18 + .06 * Math.sin(this.lookTime * 1.6)))
     const idle = free && !p.boardActive && !p.boardBlend && p.grounded && !p.busy &&
       !p.waving && !p.crouch && social < .05 && p.speed < .14 && Math.abs(steer) < .05
     if (p?.reset || !p) {
@@ -480,7 +481,8 @@ export class ReyRig {
     this.braced = !!p.climb && p.climb.time < 1.4
     this.lastPose = p
     this.seatLauncher(this.equipped)
-    this.motion.update(p, this)
+    const greeting = riderContact(this.object)
+    this.motion.update(p, this, greeting)
     const { sculpt, drape } = this.views[this.level]
     const boardBlend = Number.isFinite(p.boardBlend) ? p.boardBlend : 0
     this.grip = 0
@@ -496,7 +498,6 @@ export class ReyRig {
       this.rightArm.wrist.rotation.x += .26
     }
     let clapFlick = 0
-    const greeting = riderContact(this.object)
     if (greeting && greeting.partner) {
       this.pelvis.position.y += greeting.hop
       this.head.rotation.x -= greeting.nod
@@ -508,8 +509,32 @@ export class ReyRig {
       this.contact.y -= .027
       this.pole.set(1, -.6, .35)
       this.plant(this.rightArm, greeting.weight)
+      const hug = greeting.hug
+      if (hug) {
+        this.object.getWorldQuaternion(this.frame).invert()
+        this.pelvis.position.add(this.offset.copy(greeting.embrace).applyQuaternion(this.frame))
+        this.head.rotation.z -= .19 * hug
+        this.head.rotation.y = T.MathUtils.lerp(this.head.rotation.y, -.62, hug)
+        this.blink = Math.max(this.blink, .23 * hug)
+        const swing = Math.sin((greeting.elapsed - 1.3) * 5)
+        const up = greeting.lift / .42
+        for (let side = -1; side <= 1; side += 2) {
+          const leg = side < 0 ? this.leftLeg : this.rightLeg
+          leg.hip.rotation.x -= up * (.11 + side * .08 * swing)
+          leg.knee.rotation.x -= up * (.32 + side * .14 * swing)
+          leg.ankle.rotation.x -= up * .29
+          const arm = side < 0 ? this.leftArm : this.rightArm
+          this.contact.copy(greeting.rider).add(greeting.embrace).addScaledVector(n, .34)
+          this.contact.x -= side * n.z * .49
+          this.contact.z += side * n.x * .49
+          this.contact.y += .43 + .04 * side
+          this.pole.set(side, .64, .2)
+          this.turnHand.setFromAxisAngle(this.aim.set(0, 1, 0), Math.atan2(-n.x, -n.z) + side * .85)
+          this.plant(arm, hug)
+        }
+      }
       const impact = (greeting.elapsed - STRIKE) * 10
-      if (impact > 0) clapFlick = .65 * Math.sin(impact * 2) * Math.exp(-impact)
+      if (!greeting.skipHighFive && impact > 0) clapFlick = .65 * Math.sin(impact * 2) * Math.exp(-impact)
     } else if (p.climb) this.palms(p.climb)
     else if (p.grab && Number.isFinite(p.grab)) this.edgeGrab(T.MathUtils.clamp(p.grab, 0, 1))
     if (this.release) {

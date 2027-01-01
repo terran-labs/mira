@@ -53,7 +53,7 @@ it('releases the previous colony without requesting a builder for a world with n
   }
 })
 
-it('covers the windows of approaching trucks even before the convoy joins the scene', async () => {
+it('keeps absent Cyber windows out of the colony landing wait', async () => {
   const game = Object.assign(Object.create(Game.prototype), {
     scene: new Scene(), camera: { position: new Vector3() }, systems: [] as unknown[],
     add(system: unknown) { this.systems.push(system); return system },
@@ -65,14 +65,14 @@ it('covers the windows of approaching trucks even before the convoy joins the sc
   terrain.data = {}
   terrain.prepareColony()
   await building
-  expect(late('cyber-glass showroom 2')).toBe(false)
+  expect(late('cyber-glass showroom 2')).toBe(true)
   expect(late('instanced vehicle surface')).toBe(true)
   expect(game.lateByName()('cyber-glass showroom 2'), 'switched to a world without traffic').toBe(true)
 })
 
 it('discards a replaced build and warms only the second visit, even with the same ground', async () => {
   const old = { dispose: vi.fn(), warm: vi.fn() }
-  const next = { dispose: vi.fn(), warm: vi.fn() }
+  const next = { dispose: vi.fn(), warm: vi.fn(), draw: vi.fn(), fixedUpdate: vi.fn() }
   let release!: () => void
   const pending = new Promise<void>(resolve => { release = resolve })
   const makeColony = vi.fn().mockImplementationOnce(async () => { await pending; return old }).mockResolvedValue(next)
@@ -85,10 +85,9 @@ it('discards a replaced build and warms only the second visit, even with the sam
     await vi.waitFor(() => expect(makeColony).toHaveBeenCalledOnce())
     const lifetime = terrain.colonyLifetime
     const first = lifetime.warmAfterScenery({})
-    const interrupted = new Error('Left the dive')
-    await expect(lifetime.warmAfterScenery({ wait: () => Promise.reject(interrupted) })).rejects.toBe(interrupted)
-    expect(terrain.colonyReady).toBeUndefined()
-    await lifetime.warmAfterScenery({})
+    // Only a replacement, not a cover deadline, invalidates the first build.
+    terrain.prepareColony()
+    await lifetime.warmAfterScenery({ draw: vi.fn() })
     release()
     await first
     expect(old.dispose).toHaveBeenCalledOnce()

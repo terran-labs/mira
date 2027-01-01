@@ -9,6 +9,7 @@
  *
  * Behind `terrain.riverSeating` (shared/previewParams.ts): off in production, on in beta.
  */
+import { Ray, Vector3 } from 'three/webgpu'
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { riverSeating } from '../../shared/previewParams'
@@ -18,7 +19,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
-import { RIVER_DRAPE_DEPTH, lavaSurfaceAt } from '../../src/world/terrain/lava'
+import { RIVER_DRAPE_DEPTH, lavaFeeders, lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { CONFLUENCE_REACH, CONFLUENCE_RUN, confluenceLine, drapedRivers, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../../src/world/water/falls'
 import { buildRiverSurface, buildStillSurface } from '../../src/world/water/surface'
 
@@ -37,7 +38,7 @@ function world(planet: string, seed: number, seated: number) {
   return out
 }
 
-/** Every river ribbon of a world exactly as volcanics.ts builds it, with the line each is built on. */
+/** Ordinary river beds, before fitting the glass spillways. */
 function ribbons(data: ReturnType<typeof generateTerrain>, ground: HeightSampler, sea: number, step: number) {
   const lava = data.lava, hot = data.settings.kind === 0, seated = !!data.settings.riverSeating
   const stillAt = receivingWater(lava, sea)
@@ -73,7 +74,7 @@ function worstHover(data: ReturnType<typeof generateTerrain>, ground: HeightSamp
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), over = y - Math.max(ground.heightAt(x, z), stillAt(x, z))
       vertices++
-      if (data.settings.riverSeating && over > RIVER_DRAPE_DEPTH + 1e-3 && y <= r.pool.surface + 1e-3) {
+      if (data.settings.riverSeating && !r.pool.flowingMouth && over > RIVER_DRAPE_DEPTH + 1e-3 && y <= r.pool.surface + 1e-3) {
         backwater = Math.max(backwater, Math.hypot(x - r.pool.x, z - r.pool.z) - r.pool.radius)
         continue
       }
@@ -81,6 +82,32 @@ function worstHover(data: ReturnType<typeof generateTerrain>, ground: HeightSamp
     }
   }
   return { worst, vertices, backwater }
+}
+
+/** An independent ray through the triangles above a glass lip. Omit the
+ * falling curtain, which a vehicle can cross without floating on it. */
+function feederRay(ground: HeightSampler, line: NonNullable<ReturnType<typeof waterRiverLines>>[number], width: number) {
+  const plan = lavaFeeders.get(line)
+  if (!plan) return
+  const mesh = buildRiverSurface(ground, plan.ribbon, width + 2.5, () => 0, 2,
+    { bankTucked: true, alongSurface: true, lavaBanks: { cell: ground.data.cell } })
+  const pos = mesh.getAttribute('position'), time = mesh.getAttribute('confluence'), ix = mesh.index!.array
+  const triangles: Vector3[] = []
+  for (let i = 0; i < ix.length; i += 3) {
+    const a = time.getY(ix[i]), b = time.getY(ix[i + 1]), c = time.getY(ix[i + 2])
+    if (Math.max(a, b, c) > 0 || Math.min(a, b, c) >= 0) continue
+    for (let j = 0; j < 3; j++) triangles.push(new Vector3().fromBufferAttribute(pos, ix[i + j]))
+  }
+  mesh.dispose()
+  const ray = new Ray(new Vector3(), new Vector3(0, -1, 0)), hit = new Vector3()
+  return (x: number, z: number) => {
+    ray.origin.set(x, 1000, z)
+    let top = -Infinity
+    for (let i = 0; i < triangles.length; i += 3) {
+      if (ray.intersectTriangle(triangles[i], triangles[i + 1], triangles[i + 2], false, hit)) top = Math.max(top, hit.y)
+    }
+    return top
+  }
 }
 
 describe('the preview setting', () => {
@@ -122,9 +149,10 @@ describe('seated rivers lie in the ground', () => {
   }, 120_000)
 
   // Bug: a vehicle floating on liquid that is not drawn, or sinking through liquid that is.
-  it.each([['volcanic', 1], ['volcanic', 2], ['alpine', 4]] as const)('%s %i: physics floats things on the ribbon that is drawn, and nowhere above the ground by more than a river', (planet, seed) => {
+  it.each([['volcanic', 1], ['volcanic', 2], ['alpine', 4]] as const)('%s %i: physics floats things on the drawn ribbon, including the approach to a glass lip', (planet, seed) => {
     const { data, ground } = world(planet, seed, 1)
     const lava = data.lava, lines = waterRiverLines(data, ground, 0)!, stillAt = receivingWater(lava, 0, true)
+    const feeders = lines.map((line, i) => feederRay(ground, line, lava.rivers[i].width))
     let compared = 0
     for (const { r, ri, geometry } of ribbons(data, ground, 0, 2)) {
       const pos = geometry.getAttribute('position'), uv = geometry.getAttribute('uv'), edge = geometry.getAttribute('edge')
@@ -132,15 +160,23 @@ describe('seated rivers lie in the ground', () => {
       for (let i = 0; i < pos.count; i++) {
         const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), g = ground.heightAt(x, z)
         const all = lavaSurfaceAt(lava, x, z, 0, lines, g)
-        // Nothing floats in the air: liquid deeper than a river is a lake, a pool or the sea.
-        if (all > g + RIVER_DRAPE_DEPTH + 1e-3) expect([Math.max(0, stillAt(x, z)), r.pool.surface].some((level) => Math.abs(all - level) < 1e-3), `${all} over ground ${g}`).toBe(true)
-        // A seated river never runs under the pool it feeds.
-        expect(y).toBeGreaterThanOrEqual(Math.min(r.pool.surface, g + 0.25) - 1e-3)
+        // Deep liquid must match a still body or the visible surface over a glass sill.
+        if (all > g + RIVER_DRAPE_DEPTH + 1e-3) {
+          const levels = [Math.max(0, stillAt(x, z)), r.pool.surface]
+          if (!levels.some(level => Math.abs(all - level) < 1e-3)) {
+            expect(Math.max(...feeders.map(ray => ray?.(x, z) ?? -Infinity)), `${all} over ground ${g}`).toBeCloseTo(all, 3)
+          }
+        }
+        // Only a real pool can back up into the river. At a flowing
+        // junction even the last wet row must stay seated on the bed.
+        if (r.pool.flowingMouth) expect(y).toBeLessThanOrEqual(Math.max(stillAt(x, z), g + RIVER_DRAPE_DEPTH) + 1e-3)
+        else expect(y).toBeGreaterThanOrEqual(Math.min(r.pool.surface, g + 0.25) - 1e-3)
         // On the centre line the river alone is the ribbon, to a millimetre (32 bit vertices).
         if (uv.getX(i) !== 0 || edge.getX(i) <= 0) continue
         const river = lavaSurfaceAt(alone, x, z, -Infinity, [lines[ri]], g)
         if (!Number.isFinite(river) || y <= stillAt(x, z) + 1e-3) continue
-        expect(river).toBeCloseTo(y, 2)
+        const overGlass = feeders[ri]?.(x, z) ?? -Infinity
+        expect(river).toBeCloseTo(Number.isFinite(overGlass) ? overGlass : y, 2)
         compared++
       }
     }

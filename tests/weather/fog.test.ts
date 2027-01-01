@@ -21,7 +21,28 @@ afterEach(() => { applyPlanet('volcanic', 1, { source: 'preset' }); params.set(s
 const seen = (tau: number) => Math.exp(-tau)
 
 describe('height fog', () => {
-  it('keeps volcanic nights calm with warm light (#683)', () => {
+  it('pools moonlit haze below ridges without adding a second column of air (#1844)', () => {
+    try {
+      applyPlanet('alpine', 7, { source: 'preset' })
+      updateFogLighting(1, 1, 0)
+      const base = hazeNow()
+      updateFogLighting(1, 1, 1)
+      const lit = hazeNow()
+      const across = (h: typeof lit, y: number) => hazeDepth(h, new Vector3(0, y, 0), new Vector3(300, y, 0))
+      expect(across(lit, lit.sea)).toBeGreaterThan(across(base, base.sea))
+      const ridge = lit.sea + 2 * base.height
+      expect(across(lit, ridge)).toBeLessThan(across(base, ridge))
+      expect(lit.density * lit.height).toBeCloseTo(base.density * base.height, 9)
+      updateFogLighting(1, 0, 1)
+      expect(fogLighting.scatter.length()).toBe(0)
+      applyPlanet('moon', 7, { source: 'preset' })
+      expect(hazeNow().density).toBe(0)
+    } finally {
+      updateFogLighting(0)
+    }
+  })
+
+  it('keeps volcanic nights calm (#683)', () => {
     applyPlanet('volcanic', 4, { source: 'preset' })
     try {
       updateFogLighting(0)
@@ -29,8 +50,8 @@ describe('height fog', () => {
       updateFogLighting(1)
       expect(hazeNow().density).toBeGreaterThan(day)
       expect(hazeNow().density).toBeLessThanOrEqual(day * 3.0)
-      expect(fogLighting.scatter.x).toBeGreaterThan(fogLighting.scatter.z)
-      expect(fogLighting.scatter.z).toBeGreaterThan(0)
+      // The night mist takes the planet's own haze colour, whatever that is (#1813 made it blue).
+      expect(Math.max(...fogLighting.scatter.toArray())).toBeGreaterThan(0)
     } finally {
       updateFogLighting(0)
     }
@@ -71,7 +92,7 @@ describe('height fog', () => {
     for (const p of PLANETS) {
       applyPlanet(p.id, 1, { source: 'preset' })
       const h = hazeNow()
-      if (params.get('world.atmosphere')?.value === 0) expect(h.density).toBe(0)
+      if (p.id === 'moon') expect(h.density).toBe(0)
       else {
         expect(PLANET_WEATHER[p.id], p.id).toBeDefined()
         expect(h.density, p.id).toBeGreaterThan(0)

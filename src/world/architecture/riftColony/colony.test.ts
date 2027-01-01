@@ -108,7 +108,7 @@ function checkTracks(world: RAPIER.World, route: P[], ground: Ground) {
 for (const seed of [102488,558900]) describe('Rift '+seed, () => {
   let terrain: ReturnType<typeof site>
   beforeAll(() => { terrain = site(seed) })
-  const look = 'Spoke town'
+  const look = 'Spoketown'
   const run = seed===102488 ? 152 : 96
   it.each([1,2,3])('drops an unfinished town after level %i when the player leaves', async count => {
     const world = new RAPIER.World({x:0,y:gravity,z:0})

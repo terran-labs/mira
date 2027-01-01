@@ -94,27 +94,25 @@ const sample = (a: number[][], t: number) => {
     return b+u*.5*(c-p+u*(2*p-5*b+4*c-d+u*(3*(b-c)+d-p)))})
 }
 
-/** The natural colours live on the skin. The two texture coordinates
- * carry eye gloss and the patch of algae that catches the night light. */
+/** The natural colours live on the skin. Keep macro anatomy smooth per vertex
+ * so fine mottling and algae breakup happen strictly in fragment space (#1757). */
 function paint(geometry: T.BufferGeometry, rest: number[][], styles: number[], age: number) {
   const colours = new Float32Array(rest.length*3), uv = new Float32Array(rest.length*2)
   const c = new T.Color()
   for (let i = 0; i<rest.length; i++) {
     const [x, y, z] = rest[i], style = styles[i]
-    const bloom = .5 + .25*sin(16*x+11*z+age)*cos(18*y-6*z)+.15*sin(34*z-25*x)+.10*cos(49*x+21*y)
-    const algae = ease(.14, .42, y+.075*(bloom-.5))*ease(.33, .91, x)*[1, .7, .36, .09][age]*bloom
-    const belly = ease(-.08, -.43, y)*ease(.12, .63, x)
-    const fold = x+.095*y-.39*y*y
-    const ripple = bell(fold, .536, .012)+.85*bell(fold, .585, .010)+.62*bell(fold, .623, .009)
-    const value = (1-.25*ripple*ease(.14, -.12, y))*(.89+.18*bloom)
-    c.setHex([0x838583, 0x757977, 0x211d1a, 0x68665f, 0x302825, 0xb39e80, 0x938879, 0xcab898][style])
+    const algae = ease(.08, .38, y)*ease(.28, .92, x)*[1, .75, .42, .12][age]
+    const belly = ease(-.06, -.44, y)*ease(.10, .66, x)
+    const countershade = mix(.92, 1.05, ease(-.35, .35, y))
+    c.setHex([0x6d716c, 0x6d716c, 0x1a1715, 0x575650, 0x2c2522, 0xa18e73, 0x827769, 0xb9a88a][style])
     if (style < 2) {
-      c.multiplyScalar([1, .9, 1.12, 1.3][age]*value)
-      c.r += .098*belly; c.g += .062*belly; c.b += .031*belly
-      c.r += .016*algae; c.g += .077*algae; c.b *= 1-.79*algae
+      const flipperTip = style === 1 ? ease(.40, .61, abs(z)) : 0
+      c.multiplyScalar([1, .92, 1.10, 1.24][age]*countershade*(1 - .10*flipperTip))
+      c.r += .088*belly; c.g += .064*belly; c.b += .038*belly
     }
     c.toArray(colours, 3*i)
-    uv[2*i] = style === 2 ? 1 : 0
+    // The grazing bed in the same draw has zero UVs. Only hide takes the flank maps.
+    uv[2*i] = style === 2 ? 1 : style < 2 ? -1 : 0
     uv[2*i+1] = algae
   }
   geometry.setAttribute('color', new T.BufferAttribute(colours, 3))
@@ -123,7 +121,7 @@ function paint(geometry: T.BufferGeometry, rest: number[][], styles: number[], a
 
 function* skin(age: number, lod: number, names: string[]): Generator<SliceStep, T.BufferGeometry> {
   const girth = [1, .95, .91, .91][age], head = [1, 1.015, 1.10, 1.24][age]
-  const ring = [36, 24, 20, 12][lod], sub = [2, 1, 1, 1][lod], sides = [16, 10, 8, 6][lod]
+  const ring = [52, 44, 28, 18][lod], sub = [2, 2, 1, 1][lod], sides = [20, 18, 12, 8][lod]
   const verts: T.Vector3[] = [], rest: number[][] = [], faces: number[] = [], styles: number[] = []
   const slots: number[] = [], weights: number[] = []
   const farIndex: Record<string, number> = { skull:0, jaw:0, shoulder:1, chest:1, neck:0, trunk:2, back:2, loin:3, stock:3, wrist:4, fan:4, edge:4 }
@@ -164,8 +162,17 @@ function* skin(age: number, lod: number, names: string[]): Generator<SliceStep, 
     const [x, cy, ry, rz] = sample(sections, t), R = []
     for (let j = 0; j<ring; j++) {
       const a = tau*j/ring
-      const fold = 1-.031*bell(x, .565+.028*cos(a*2), .024)-.014*bell(x, .616, .019)
-      let y = cy+ry*cos(a)*fold, z = rz*sin(a)*fold
+      const ca = cos(a), sa = sin(a)
+      // Smooth organic cervical dip, broad gentle back, and full rib-flank weight (zero longitudinal ridges, #1729).
+      const fold = 1-.022*bell(x, .575+.022*cos(a*2), .046)
+      const trunkZone = ease(.55, .95, x)*ease(2.35, 1.95, x)
+      const dorsalFlat = 1 - .028*trunkZone*pow(max(0, ca), 2)
+      const flankBelly = 1 + .042*trunkZone*(.5 - .5*ca)
+      // Thicker fleshy caudal peduncle keel and vaulted rounded spatulate paddle (#1729).
+      const paddleZone = ease(2.42, 2.68, x)
+      const paddleVault = 1 + .22*paddleZone*pow(abs(ca), 1.4)*ease(3.16, 2.75, x)
+      const peduncleKeel = 1 + .055*bell(x, 2.34, .20)*pow(abs(sa), 2)
+      let y = cy+ry*ca*fold*dorsalFlat*paddleVault, z = rz*sa*fold*flankBelly*peduncleKeel
       // Two independently moving muzzle pads meet at a recessed vertical cleft.
       const snout = ease(.21, .036, x)
       const cleft = snout*bell(z, 0, .034)*bell(y, -.156, .09)
@@ -249,9 +256,20 @@ function* skin(age: number, lod: number, names: string[]): Generator<SliceStep, 
       [.843, -.434, .51, .105, .055], [.929, -.498, .546, .108, .047],
       [1.02, -.539, .578, .097, .038], [1.092, -.566, .596, .071, .028],
       [1.123, -.576, .603, .038, .019], [1.137, -.579, .608, .009, .009]]
-    for (let f = 0; f<=9; f+=lod===0 ? .5:1) {
+    if (lod < 2) {
+      const [px0, py0, pz0, d0, w0] = fp[0]
+      const wCollar = strand([-1.2, 2.0, 4.3, 6.5], ['shoulder', 'arm'+s, 'elbow'+s, hand], -0.5)
+      const out0 = vec(0, .56, .83*s), R0 = []
+      for (let j = 0; j<N; j++) {
+        const theta = tau*(j-(b-a)/2)/N, [sx, sy, sz] = rest[skin[j]]
+        const p0 = vec(px0 - cos(theta)*d0, py0 + sin(theta)*w0*out0.y, pz0*s + sin(theta)*w0*out0.z)
+        R0.push(vtx(vec((sx + p0.x)*.5, (sy + p0.y)*.5, (sz + p0.z)*.5), wCollar))
+      }
+      if (s>0)bridge(R0, skin, 1); else bridge(skin, R0, 1); skin = R0
+    }
+    for (let f = 0; f<=9; f+=lod<2 ? .5:1) {
       const [px, py, pz, depth, wide] = sample(fp, f), R = []
-      const w = strand([-1, 1.7, 3.8, 6], ['shoulder', 'arm'+s, 'elbow'+s, hand], f)
+      const w = strand([-1.2, 2.0, 4.3, 6.5], ['shoulder', 'arm'+s, 'elbow'+s, hand], f)
       const bend = ease(1, 6, f)*1.18, across = vec(cos(bend), sin(bend), 0)
       const outward = vec(-sin(bend)*.56, cos(bend)*.56, .83*s)
       for (let j = 0; j<N; j++) {

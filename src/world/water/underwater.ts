@@ -24,7 +24,7 @@
  */
 import * as T from 'three/webgpu'
 import {
-  Fn, If, cameraPosition, cameraWorldMatrix, cos, exp, faceDirection, float, inverseSqrt, max, min, mix, output, positionView, positionWorld,
+  Fn, If, cameraPosition, cameraWorldMatrix, cos, exp, faceDirection, float, inverseSqrt, max, min, mix, normalWorld, output, positionView, positionWorld,
   renderGroup, select, sin, smoothstep, time, uniform, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
@@ -40,6 +40,7 @@ import type { Game } from '../../core/Game'
 import type { Terrain } from '../Terrain'
 import { paletteFor } from '../terrain/palettes'
 import { cameraInLava, cameraInPocket, cameraInWater, cameraInWaterNode, liquidDaylight } from './daylight'
+import { lensReach } from './inlandLens'
 import { LENS_BAND, drawnSeaNearNow, lensBlend, lensCockpitDryNode, lensCoverNow, lensNearSeaNow, mediumHere, resetDrawnSea, setLensCamera, setLensCockpitDry, setLensPlane, undersideHaze, waterSplitView } from './drawnSurface'
 import { activeCockpitTopY, isInsideActiveCockpit, outsideCockpit, syncCutout } from './vehicleCutout'
 import { callLavaMedium } from './lavaMedium'
@@ -712,19 +713,7 @@ export class Underwater {
             })
             const nearGain = near.mul(gain).mul(reach).toVar()
             If(nearGain.greaterThan(0.002), () => {
-              const flatN = dpx.cross(dpy).toVar()
-              const nLen2 = max(flatN.dot(flatN), 1e-10).toVar()
-              // The face that is drawn looks at the lens. Its normal's height, signed: a ceiling or the
-              // underside of anything afloat points down, away from the light, and takes none (#1085).
-              const ny = flatN.y.mul(select(flatN.dot(cameraPosition.sub(p)).lessThan(0), float(-1), float(1))).toVar()
-              const ny2 = ny.mul(ny).toVar()
-              // ny <= FROM: a wall or anything facing down skips inverseSqrt, smoothstep, and every wave.
-              // ny >= TO (>75% of seabed floors): upFace == 1, skipping inverseSqrt.
-              If(ny.greaterThan(0).and(ny2.greaterThan(nLen2.mul(CAUSTIC_FACE_FROM * CAUSTIC_FACE_FROM))), () => {
-                const upFace = float(1).toVar()
-                If(ny2.lessThan(nLen2.mul(CAUSTIC_FACE_TO * CAUSTIC_FACE_TO)), () => {
-                  upFace.assign(smoothstep(CAUSTIC_FACE_FROM, CAUSTIC_FACE_TO, ny.mul(inverseSqrt(nLen2))))
-                })
+              const applyCaustics = (upFace: N) => {
                 // Where this point's sunlight came in through the surface: back along the refracted ray.
                 const proj = shadeAt(p).xz.sub(causticSunShift.mul(below))
                 // A river's current slides its pattern a bounded way. Never scale world coordinates by flow.
@@ -746,7 +735,38 @@ export class Underwater {
                 this.wake?.apply(builder.renderer, p.xz.sub(causticSunShift.mul(below)), along, footprint, light)
                 // Focused light brightens and spread light dims, so the bed keeps its own light on average.
                 lit.mulAssign(light.sub(1).mul(nearGain.mul(upFace)).add(1).max(0.04))
-              })
+              }
+              const hasSmoothNormal = Boolean(
+                (builder as unknown as { hasGeometryAttribute?: (name: string) => boolean }).hasGeometryAttribute?.('normal'),
+              )
+              if (hasSmoothNormal) {
+                // Smooth interpolated world normal prevents flat-triangle caustic quads on curved
+                // underwater creatures and hulls while still rejecting downward-facing ceilings (#1757, #1085).
+                const nySmooth = normalWorld.y.toVar()
+                If(nySmooth.greaterThan(CAUSTIC_FACE_FROM), () => {
+                  const upFace = float(1).toVar()
+                  If(nySmooth.lessThan(CAUSTIC_FACE_TO), () => {
+                    upFace.assign(smoothstep(CAUSTIC_FACE_FROM, CAUSTIC_FACE_TO, nySmooth))
+                  })
+                  applyCaustics(upFace)
+                })
+              } else {
+                const flatN = dpx.cross(dpy).toVar()
+                const nLen2 = max(flatN.dot(flatN), 1e-10).toVar()
+                // The face that is drawn looks at the lens. Its normal's height, signed: a ceiling or the
+                // underside of anything afloat points down, away from the light, and takes none (#1085).
+                const ny = flatN.y.mul(select(flatN.dot(cameraPosition.sub(p)).lessThan(0), float(-1), float(1))).toVar()
+                const ny2 = ny.mul(ny).toVar()
+                // ny <= FROM: a wall or anything facing down skips inverseSqrt, smoothstep, and every wave.
+                // ny >= TO (>75% of seabed floors): upFace == 1, skipping inverseSqrt.
+                If(ny.greaterThan(0).and(ny2.greaterThan(nLen2.mul(CAUSTIC_FACE_FROM * CAUSTIC_FACE_FROM))), () => {
+                  const upFace = float(1).toVar()
+                  If(ny2.lessThan(nLen2.mul(CAUSTIC_FACE_TO * CAUSTIC_FACE_TO)), () => {
+                    upFace.assign(smoothstep(CAUSTIC_FACE_FROM, CAUSTIC_FACE_TO, ny.mul(inverseSqrt(nLen2))))
+                  })
+                  applyCaustics(upFace)
+                })
+              }
             })
           })
         })
@@ -762,14 +782,21 @@ export class Underwater {
       // Omitted at compile time on non-Mire worlds (latched in once the Mire is entered).
       if (includeWater && includeMire && receivesBedLight) {
         If(mire.greaterThan(0.001), () => {
-          // Derivatives stay in uniform control flow (WebGPU and WebGL 2 both require it).
-          const dpx = p.dFdx()
-          const dpy = p.dFdy()
+          const hasSmoothNormal = Boolean(
+            (builder as unknown as { hasGeometryAttribute?: (name: string) => boolean }).hasGeometryAttribute?.('normal'),
+          )
+          // Derivatives stay in uniform control flow when needed (WebGPU and WebGL 2 both require it).
+          const dpx = hasSmoothNormal ? null : p.dFdx()
+          const dpy = hasSmoothNormal ? null : p.dFdy()
           If(below.greaterThan(1).and(here.greaterThan(0.001)).and(distSq.lessThan(14400)), () => {
-            const flat = dpx.cross(dpy).toVar()
-            // Which way the surface faces: the derivative normal, turned toward the lens.
-            const toward = flat.dot(cameraPosition.sub(p))
-            const up: N = flat.y.mul(inverseSqrt(max(flat.dot(flat), 1e-12))).mul(select(toward.lessThan(0), float(-1), float(1))).toVar()
+            const up: N = hasSmoothNormal
+              ? normalWorld.y.toVar()
+              : (() => {
+                  const flat = dpx!.cross(dpy!).toVar()
+                  // Which way the surface faces: the derivative normal, turned toward the lens.
+                  const toward = flat.dot(cameraPosition.sub(p))
+                  return flat.y.mul(inverseSqrt(max(flat.dot(flat), 1e-12))).mul(select(toward.lessThan(0), float(-1), float(1))).toVar()
+                })()
             const glow = callMireBiofilm(p, up, below, time)
             lit.addAssign(glow.mul(mire.mul(smoothstep(1, 6, below)).mul(here)))
           })
@@ -1477,36 +1504,20 @@ export class Underwater {
     this.active = true
   }
 
-  /**
-   * A lake, river, pool or lava surface within LENS_BAND of the lens: hand it to the per-pixel
-   * medium as a plane fitted where the lens is (the sea's own drawn surface keeps the lens unless
-   * this liquid is not the sea). True while it does.
-   */
-  private lastLensFov = NaN
-  private lastLensAspect = NaN
-  private lastLensNear = NaN
-  private cachedLensReach = 0
-
+  /** Use the owning body, including inland water just above a moving sea. */
   private lensPlane(kind: 'water' | 'lava' | null, surface: number): boolean {
     if (!waterSplitView.value || !kind || !Number.isFinite(surface)) { setLensPlane(false); return false }
     const camera = this.game.camera, p = camera.position
-    const fov = camera.fov ?? 60
-    const aspect = camera.aspect || 1
-    const near = camera.near ?? 0.1
-    if (fov !== this.lastLensFov || aspect !== this.lastLensAspect || near !== this.lastLensNear) {
-      this.lastLensFov = fov; this.lastLensAspect = aspect; this.lastLensNear = near
-      const tanHalf = Math.tan((fov * Math.PI) / 360)
-      this.cachedLensReach = near * Math.sqrt(1 + tanHalf * tanHalf * (1 + aspect * aspect))
-    }
-    const reach = this.cachedLensReach
+    const reach = lensReach(camera)
     let on = Math.abs(p.y - surface) < LENS_BAND + reach
     if (on && drawnSeaNearNow()) {
       // The drawn sea (water or lava) decides the lens over the sea itself; an inland pool/lake above sea level is its own.
-      on = (this.terrain.liquidLevelAt?.(p.x, p.z) ?? seaLevel()) > seaLevel() + 0.05
+      const body = this.terrain.liquidBodyAt?.(p.x, p.z)
+      on = body ? body.kind === 'inland' : (this.terrain.liquidLevelAt?.(p.x, p.z) ?? seaLevel()) > seaLevel()
     }
     if (!on) { setLensPlane(false); return false }
     liquidSurfaceSlope(this.terrain, p.x, p.z, surface, kind, SLOPE_SCRATCH)
-    setLensPlane(true, kind, p.x, p.z, surface, SLOPE_SCRATCH.sx, SLOPE_SCRATCH.sz, reach)
+    setLensPlane(true, kind, p.x, p.z, surface, SLOPE_SCRATCH.sx, SLOPE_SCRATCH.sz, reach, this.terrain)
     return lensNearSeaNow()
   }
 

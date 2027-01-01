@@ -26,8 +26,14 @@ export function geckoVisit({ data, grove, sampler }: Pick<WorldFaunaContext,'dat
     const site = places?.find(s => s.tidal && !s.gone)
     if (!site?.tidal) return
     const { x, y, z } = site
-    const face = { hx: -site.tidal.dirX, hz: -site.tidal.dirZ }
-    return { x, y, z, ...face, best: face, aside: [0, .21, -.21], tall: 1.28, keep: club.road, lensUp: 1.43, lensDistance: 4.7,
-      fixedLens: true, within: 12, about: () => ({ home: x, hour: 19, parkAcross: true, way: [{ x, z }] }) }
+    const { dirX, dirZ } = site.tidal
+    const face = { hx: -dirX, hz: -dirZ }
+    // Park arriving visitors cleanly on the wide dry coastal beach entrance causeway
+    // (+x flank, angle +0.62 rad toward +x) looking across the incoming ocean channel
+    // into the glowing asymmetric multi-alcove cathedral (#1690 Wave 1).
+    const ca = Math.cos(0.62), sa = Math.sin(0.62)
+    const best = { hx: -dirX * ca - dirZ * sa, hz: -dirZ * ca + dirX * sa }
+    return { x, y, z, ...face, best, aside: [-0.62, -0.48, -0.76], tall: 1.28, keep: club.road, lensUp: 1.52, lensDistance: 5.2,
+      fixedLens: true, within: 14, about: () => ({ home: x, hour: 19, parkAcross: true, way: [{ x, z }] }) }
   }
 }

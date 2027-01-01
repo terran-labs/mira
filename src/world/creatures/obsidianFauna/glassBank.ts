@@ -1,7 +1,8 @@
-import { wrapDistance } from '../../../../shared/wrap'
+import { COMPASS, glassZone, RIM, surveyDistance } from '../../chime/survey'
 import type { SliceStep } from '../../../core/sliced'
 import { chimeSearchSteps, plateClearings, singerClearings, singerPlace } from '../../chime/sites'
 import { fireBaseGround } from '../../terrain/fireFlora/layout'
+import { length2D } from '../../terrain/noise'
 import { obsidianCountry } from '../../terrain/regionalGeology'
 import { sampleGrid, volcanicSoilShareAt } from '../../terrain/surface'
 import type { CreaturePlan } from '../plan'
@@ -50,7 +51,7 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
   const keep = [...plateClearings(words), ...singerClearings(words)]
   if (herd) {
     const [a,b] = herd.groups[0].stops
-    keep.push({ x:(a.x+b.x)/2, z:(a.z+b.z)/2, radius:5+Math.hypot(a.x-b.x,a.z-b.z)/2 })
+    keep.push({ x:(a.x+b.x)/2, z:(a.z+b.z)/2, radius:5+length2D(a.x-b.x,a.z-b.z)/2 })
   }
   yield
   const plants = new SceneryOccupancy(size)
@@ -62,18 +63,19 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
   yield
   const bare = ctx.bare ?? ctx.clear
   const normal = { x:0, y:1, z:0 }
-  const distance = (a: Point, b: Point) => wrapDistance(a.x,a.z,b.x,b.z,size)
+  const distance = (a: Point, b: Point) => surveyDistance(a.x,a.z,b.x,b.z,size)
+  const zone = (x: number, z: number) => obsidianCountry(settings.look,x,z,size,glassZone)
   const dryGlass = (x: number, z: number) => {
-    const obsidianZone = obsidianCountry(settings.look,x,z,size)
+    const obsidianZone = zone(x,z)
     if (obsidianZone <= .55) return false
     const height = sampler.heightAndNormalAt(x,z,normal)
     if (normal.y < .965 || !(height > liquid(x,z)+.4)) return false
-    return sampleGrid(data,data.roadDist,x,z) > 6 && volcanicSoilShareAt(sampler,x,z,height) >= SHELF
+    return sampleGrid(data,data.roadDist,x,z) > 6 && volcanicSoilShareAt(sampler,x,z,height,glassZone) >= SHELF
   }
   function* acceptable(bank: GlassBank): Generator<SliceStep,boolean> {
     const {x,z} = bank
     if (Math.max(Math.abs(x),Math.abs(z)) > size/2-20 || !dryGlass(x,z) ||
-        obsidianCountry(settings.look,x,z,size)<=INSIDE) return false
+        zone(x,z)<=INSIDE) return false
     yield
     if (arrival && !arrival.open(x,z,7)) return false
     if (keep.some(d => distance(bank,d) < d.radius+8) || data.layout.spawns.some(p => distance(bank,p)<34)) return false
@@ -111,17 +113,21 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
   if (singer) {
     let best: GlassBank | undefined, nearest = Infinity
     const directions = Array.from({length:12},(_,i) => {
-      const a = i*Math.PI/6
-      const x=Math.round(Math.cos(a)*1024), z=Math.round(Math.sin(a)*1024)
+      const {c,s} = RIM[i*2]
+      const x=Math.floor(c*1024+.5), z=Math.floor(s*1024+.5)
       const length=Math.sqrt(x*x+z*z)
       return {hx:x/length,hz:z/length}
     })
-    for (let row=-22; row<=22; row++) {
+    // A folded coast can leave only one terrain cell wide enough for the
+    // three perches. Search whole cells inside the song's 190 m reach.
+    const step = data.fireRegions ? 4 : 8
+    const radius = data.fireRegions ? Math.floor(190 / step) : 22
+    for (let row=-radius; row<=radius; row++) {
       yield
-      for (let col=-22; col<=22; col++) {
+      for (let col=-radius; col<=radius; col++) {
         if (col%4===0) yield
-        if (row*row+col*col>22*22) continue
-        const x = singer.x+col*8, z = singer.z+row*8
+        if (row*row+col*col>radius*radius) continue
+        const x = singer.x+col*step, z = singer.z+row*step
         const bank = { x,z,hx:1,hz:0,warmth:.1,phase:(seed>>>0)%43 }
         if (!(yield* acceptable(bank))) continue
         for (const {hx,hz} of directions) {
@@ -168,10 +174,10 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
     const source = sources[i]
     for (const gap of [8, 12, 18, 26, 36]) {
       yield
-      if (obsidianCountry(settings.look,source.x,source.z,size) < .1 && gap+source.r < 10) continue
+      if (zone(source.x,source.z) < .1 && gap+source.r < 10) continue
       for (let n=0; n<16; n++) {
         if (n%4===0) yield
-        const a = ((seed+n*7)&15)*Math.PI/8, hx = Math.cos(a), hz = Math.sin(a)
+        const {c:hx,s:hz} = COMPASS[(seed+n*7)&15]
         const bank = { x:source.x-(source.r+gap)*hx, z:source.z-(source.r+gap)*hz, hx,hz,
           warmth:8/gap, phase:(seed>>>0)%43 }
         if (!(yield* acceptable(bank))) continue

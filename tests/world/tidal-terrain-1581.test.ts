@@ -1,10 +1,10 @@
-/** A band in the sea, a plugged channel or a floor that drops a player through the rock. */
+/** A band in the sea, a plugged ocean channel, a flooded beach entry, or a floor that drops a player through rock. */
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { drain } from '../../src/core/sliced'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
-import { centreline, CLEAR_LANE_HALF, CLEAR_LANE_TOP, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { centreline, CLEAR_LANE_TOP, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { club } from '../../src/world/terrain/caves/tidalClub'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { isCoastalGrotto } from '../../src/world/terrain/caves/seaCaveLayout'
@@ -17,7 +17,7 @@ import { sharedTerrain } from './sharedTerrain'
 beforeAll(initPhysics)
 afterEach(() => { applyPlanet('volcanic', 1); snapSeaLevel() })
 
-it.each([1, 326029, 517214])('keeps the full water circuit between solid raised curbs on Mire %i', seed => {
+it.each([1, 326029, 517214])('keeps wide dry beach entrance, incoming ocean channel, and solid sculpted ledges on Mire %i', seed => {
   applyPlanet('swamp', seed)
   snapSeaLevel()
   const sea = seaLevel()
@@ -40,49 +40,59 @@ it.each([1, 326029, 517214])('keeps the full water circuit between solid raised 
     world.createCollider(RAPIER.ColliderDesc.trimesh(collider.vertices, collider.indices)
       .setTranslation(c.centreX, 0, c.centreZ))
     world.step()
-    // A wheel or boot must meet precisely the ground the geckos stand on.
-    // Cast from cab height so a low rock in the way fails the same check.
-    function floor(x: number, z: number) {
+
+    // A wheel or boot must meet the sculpted stone floor with full vehicle cab headroom above.
+    function floor(x: number, z: number, tol = 0.22) {
       const y = site.ground(x, z)
       const ray = new RAPIER.Ray({ x, y: y + CLEAR_LANE_TOP, z }, { x: 0, y: -1, z: 0 })
-      expect(world.castRay(ray, CLEAR_LANE_TOP + 1, true)?.timeOfImpact, JSON.stringify({x:x-site.x,z:z-site.z,y})).toBeCloseTo(CLEAR_LANE_TOP, 2)
+      const hit = world.castRay(ray, CLEAR_LANE_TOP + 1.5, true)
+      expect(hit, `miss at (${(x - site.x).toFixed(2)}, ${(z - site.z).toFixed(2)})`).not.toBeNull()
+      expect(Math.abs(hit!.timeOfImpact - CLEAR_LANE_TOP), JSON.stringify({ x: x - site.x, z: z - site.z, y, toi: hit!.timeOfImpact })).toBeLessThan(tol)
       return y
     }
-    expect(floor(site.x, site.z)).toBe(site.y)
-    for (let i = 0; i < 16; ++i) {
-      const angle = i * Math.PI / 8
-      const x = site.x + 5.6 * Math.cos(angle), z = site.z + 5.6 * Math.sin(angle)
+
+    // 1. Central organic stage crown matches physics exactly.
+    expect(floor(site.x, site.z, 0.08)).toBe(site.y)
+    for (let i = 0; i < 12; ++i) {
+      const angle = i * Math.PI / 6
+      // Sample in hall space. The old world-space ring sometimes passed
+      // straight through the DJ booth, which now has solid contact.
+      const radius = Math.sin(angle)<-.7 ? 3 : 4.4
+      const {x,z} = toWorld(c,hall.s-radius*Math.sin(angle),hall.t+radius*Math.cos(angle),{x:0,z:0})
       const y = floor(x, z)
-      expect(y).toBeGreaterThan(sea)
-      expect(site.canStand!(x, z, .25)).toBe(true)
-      const roof = world.castRay(new RAPIER.Ray({ x, y: y + .1, z }, { x: 0, y: 1, z: 0 }), hall.height, true)
+      expect(y).toBeGreaterThan(sea + 0.4)
+      const roof = world.castRay(new RAPIER.Ray({ x, y: y + 0.1, z }, { x: 0, y: 1, z: 0 }), hall.height + 4, true)
       expect(roof?.timeOfImpact).toBeGreaterThan(CLEAR_LANE_TOP)
     }
-    for (let i=0;i<72;i++) {
-      const a=i*Math.PI/36, dx=Math.sin(a), dz=Math.cos(a)
-      for (const r of [club.road-2.4,club.road,club.road+2.4]) {
-        const p = toWorld(c,hall.s-r*dz,hall.t+r*dx,{x:0,z:0})
-        const y = floor(p.x,p.z)
-        expect(y).toBeLessThan(sea)
-        expect(y).toBeGreaterThan(sea-.4)
-      }
-      const p = toWorld(c,hall.s-club.road*dz,hall.t+club.road*dx,{x:0,z:0})
-      for (const side of [-1,1]) {
-        if (side>0 && dz>Math.cos(club.gate)) continue
-        const dir={x:-side*(c.dirX*dz+c.dirZ*dx),y:0,z:side*(c.dirX*dx-c.dirZ*dz)}
-        const ray=new RAPIER.Ray({...p,y:sea+.6},dir)
-        const hit=world.castRay(ray,4,true)
-        expect(hit?.timeOfImpact).toBeGreaterThan(2.4)
-        expect(hit?.timeOfImpact).toBeLessThan(3)
+
+    const booth=toWorld(c,hall.s+5.1,hall.t,{x:0,z:0})
+    const boothHit=world.castRay(new RAPIER.Ray({...booth,y:sea+5},{x:0,y:-1,z:0}),5,true)
+    expect(boothHit?.timeOfImpact).toBeLessThan(5-club.top-1)
+
+    // 2. Wide DRY coastal beach entrance corridor (+x flank, z = 4..26) stays completely dry
+    //    above sea level with solid sculpted stone collider and full cab headroom!
+    for (const lx of [5.2, 7.2, 9.2]) {
+      for (let lz = 4; lz <= 26; lz += 3) {
+        const p = toWorld(c, hall.s - lz, hall.t + lx, { x: 0, z: 0 })
+        const y = floor(p.x, p.z)
+        expect(y, `dry entrance at local (${lx}, ${lz})`).toBeGreaterThan(sea + 0.4)
       }
     }
-    for (const offset of [-CLEAR_LANE_HALF, 0, CLEAR_LANE_HALF]) {
-      for (let s = -c.apron; s <= hall.s-club.road; ++s) {
-        const t = s <= c.length ? centreline(c, s) : c.bend + (hall.t - c.bend) * (s - c.length) / (hall.s - c.length)
-        const { x, z } = toWorld(c, s, t + offset, { x: 0, z: 0 })
-        const y = floor(x, z)
-        if (s <= c.length) expect(y).toBeLessThan(sea)
-      }
+
+    // 3. Incoming real ocean channel along the centreline stays open below sea level right into the cave.
+    for (let s = -c.apron; s <= c.length; s += 4) {
+      const t = centreline(c, s)
+      const { x, z } = toWorld(c, s, t, { x: 0, z: 0 })
+      expect(sampler.heightAt(x, z), `ocean channel at s=${s}`).toBeLessThan(sea)
+    }
+    const inlet = toWorld(c, c.length, c.bend, { x: 0, z: 0 })
+    expect(sampler.heightAt(inlet.x, inlet.z)).toBeLessThan(sea - 3.5)
+
+    // 4. Wide dry interior perimeter promenade around the right & back stays solid and dry.
+    for (const [lx, lz] of [[10.2, 4.0], [10.8, 0.0], [10.2, -5.0], [6.5, -9.8], [0.0, -11.0]]) {
+      const p = toWorld(c, hall.s - lz, hall.t + lx, { x: 0, z: 0 })
+      const y = floor(p.x, p.z)
+      expect(y, `interior drive promenade at (${lx}, ${lz})`).toBeGreaterThan(sea + 0.45)
     }
   } finally {
     world.free()

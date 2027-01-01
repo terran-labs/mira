@@ -86,7 +86,6 @@ const counts = () => ({
 /** Tropic living canopy and lagoon gardens with solid Cathedral Fig trunks and springy flora (#710, #802). */
 export class TropicFlora implements System {
   readonly group = new THREE.Group()
-  private readonly warmGroup = new THREE.Group()
   /** The canopy's shadows. The lagoon plants float too low to throw one. */
   private readonly shadows = new PlantShadows(this.group, TROPIC_SHADOWS)
   private casters: THREE.BufferGeometry[] = []
@@ -94,7 +93,6 @@ export class TropicFlora implements System {
   private atlas?: ReturnType<typeof createTropicAtlasTexture>
   private materials: THREE.Material[] = []
   private batches: Batch[][] = []
-  private warmMeshes: THREE.InstancedMesh[] = []
   private layout = empty()
   private layoutPending = false
   private candidates: Candidate[] = []
@@ -127,9 +125,6 @@ export class TropicFlora implements System {
   private fernNeck = 0
   private readonly color = new THREE.Color()
   private readonly scale = new THREE.Vector3()
-  private readonly warmPos = new THREE.Vector3()
-  private readonly warmQuat = new THREE.Quaternion()
-  private readonly warmScale = new THREE.Vector3(0.001, 0.001, 0.001)
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -139,11 +134,10 @@ export class TropicFlora implements System {
     world?: RAPIER.World,
   ) {
     this.group.name = 'tropic-flora'
-    this.warmGroup.name = 'tropic-flora-warm'
     this.physics = new AstraFloraPhysics(world, ground.data.size, () => {
       this.dirty = true
     })
-    scene.add(this.group, this.warmGroup)
+    scene.add(this.group)
     // The game builds terrain before the lobby shell exists. Wait for entry.
     if (!renderer || typeof document === 'undefined') this.rebuild()
   }
@@ -228,11 +222,6 @@ export class TropicFlora implements System {
     this.revision++
     this.layoutPending = false
     this.physics.clear()
-    for (const mesh of this.warmMeshes) {
-      mesh.removeFromParent()
-      mesh.dispose()
-    }
-    this.warmMeshes = []
     for (const tiers of this.batches)
       for (const { mesh } of tiers) {
         if (mesh.userData.chainPatch !== undefined) clearLandChainPatch(mesh.userData.chainPatch)
@@ -478,32 +467,10 @@ export class TropicFlora implements System {
 
   *precompileMeshes() {
     if (!this.atlas || !this.batches.length) return
-    // Yield 1-instance hidden warm-up meshes for both land and lagoon materials so
-    // every WebGPU/Vulkan/WebGL2 driver compiles both pipelines behind cover even
-    // when no cove or hero tree sits in the arrival frustum.
-    if (!this.warmMeshes.length) {
-      for (const kind of [0, 2]) {
-        const geo = this.batches[kind][2].mesh.geometry
-        const mesh = new THREE.InstancedMesh(geo, this.materials[kind >> 1], 1)
-        mesh.name = kind < 2 ? 'Tropic canopy warm-up' : 'Tropic lagoon warm-up'
-        mesh.castShadow = kind < 2 && !this.mobile
-        mesh.visible = false
-        mesh.frustumCulled = false
-        mesh.receiveShadow = true
-        mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
-        mesh.setColorAt(0, this.color.setScalar(1))
-        mesh.instanceColor!.setUsage(THREE.StreamDrawUsage)
-        this.warmGroup.add(mesh)
-        this.warmMeshes.push(mesh)
-      }
-    }
-    this.camera.getWorldDirection(this.warmPos).multiplyScalar(4).add(this.camera.position)
-    this.matrix.compose(this.warmPos, this.warmQuat.identity(), this.warmScale)
-    for (const mesh of this.warmMeshes) {
-      mesh.setMatrixAt(0, this.matrix)
-      mesh.instanceMatrix.needsUpdate = true
-      yield mesh
-    }
+    // Three sizes the matrix buffer from instance capacity. A one-slot
+    // proxy misses the lagoon vertex shader and the other LODs' graphs.
+    // HiddenMeshes restores visibility after the draw. Leave live counts alone.
+    for (const tiers of this.batches) for (const { mesh } of tiers) yield mesh
     yield* this.shadows.warm(this.camera)
   }
   precompileQualityMeshes() {
@@ -678,6 +645,6 @@ export class TropicFlora implements System {
     this.disposed = true
     this.warmedForEntry = false
     this.clear()
-    this.scene.remove(this.group, this.warmGroup)
+    this.scene.remove(this.group)
   }
 }

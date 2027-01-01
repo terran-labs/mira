@@ -189,6 +189,7 @@ export function limbDrop(bend: Vector3, x: number, y: number, z: number): number
 /** Call once per frame before rendering, with the camera's world position. */
 export function updateCurve(cameraPosition: Vector3, size: number, groundHeight = 0): void {
   const blend = flightBlend(cameraPosition.y, groundHeight)
+  currentFlight = blend
   flightScale = 1 + (flightRadius.value - 1) * blend
   limbState.w = (1 - flightFanout.value) * blend
   const cv = curveParam.value / flightScale
@@ -240,6 +241,13 @@ export function floorEyeAngle(R: number, eye: number, floor: number): number {
 }
 
 let flightScale = 1
+let currentFlight = 0
+
+/** The same clearance gate as the current frame’s vertex bend, even on high roads. */
+export function flightProgress(): number {
+  return currentFlight
+}
+
 /** The chase arm is solved before terrain follows this frame's camera. Use
  * the last rendered scale with the current world's size and roundness. */
 export function chaseRadius(size: number): number {

@@ -25,9 +25,12 @@ import { Caverns } from '../../src/world/terrain/caves/Caverns'
 import { caveBounce } from '../../src/world/terrain/caves/caveBounce'
 import { horizonSky } from '../../src/world/sky/horizonSky'
 
-/** The cave level meshes precompileMeshes() yields, without the one-triangle crystal warm meshes (#724, #726). */
+/** One-triangle stand-ins that only prepare a shader: finds, crystals (#724, #726) and the near rock's sun shadow (#1130). */
+const STAND_INS = new Set(['cave-finds-warm', 'cave-crystals-warm', 'cave-shadow-warm'])
+
+/** The cave level meshes precompileMeshes() yields, without the stand-ins. */
 function caveLevelMeshes(caverns: { precompileMeshes(): Iterable<THREE.Mesh> }): THREE.Mesh[] {
-  return [...caverns.precompileMeshes()].filter(m => m.name !== 'cave-finds-warm' && m.name !== 'cave-crystals-warm')
+  return [...caverns.precompileMeshes()].filter(m => !STAND_INS.has(m.name))
 }
 
 beforeAll(initPhysics)
