@@ -315,7 +315,9 @@ function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground)
       const onArc = (jump && i>48) || (landing && i<=33)
       const count = onArc ? 6 : loop ? 4 : access ? 2 : 1
       const first = rows[i], last = rows[Math.min(rows.length-1,i+count)]
-      const [a,b] = landing ? [last,first] : [first,last]
+      // From either gate, point up both climbs away from the grid.
+      const reverse = access && (id === 'access' ? first.centre[2] < entrance.z : first.centre[2] > recovery.z)
+      const [a,b] = landing || reverse ? [last,first] : [first,last]
       if (access) {
         for (const side of [-1, 1]) {
           m.addQuad('accent', offset(a, side*7, .04), offset(a, side*5, .04),

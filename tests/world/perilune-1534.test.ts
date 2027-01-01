@@ -7,7 +7,7 @@ import { tyreProbe } from '../../src/vehicles/chassis/WheelSuspension'
 import { initPhysics, loopSurfaces, RAPIER } from '../../src/core/physics'
 import { attachSpaceBaseCollider, buildSpaceBaseGeometry, removeSpaceBaseCollider } from '../../src/world/architecture/meshBuilder'
 import { bowl, lunarCircuit, offset } from '../../src/world/architecture/lunarCircuit'
-import { periluneDetail, periluneSite } from '../../src/world/architecture/perilune'
+import { coursePoint, periluneDetail, periluneSite } from '../../src/world/architecture/perilune'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS, planetById } from '../../src/world/planetRecipes'
 import { generateTerrain } from '../../src/world/terrain/generate'
@@ -34,7 +34,15 @@ it('keeps the same road under the wheels through both banks, the inversion and t
   expect(early.deckY).toBe(site.y)
   expect(terrain.meetStart('perilune-low')?.position).toEqual(early.position)
   expect(terrain.meetPlain('perilune-low', undefined, [early.position])).toBeUndefined()
-  const ground = (x: number, z: number) => sampler.heightAt(site.x+x, site.z+z)-site.y
+  const driver = terrain.meetPlain('perilune-access', undefined, [], 0)!
+  const guest = terrain.meetPlain('perilune-access', undefined, [], 1)!
+  expect(guest.position.distanceTo(driver.position)).toBeGreaterThanOrEqual(8)
+  expect(guest.deckY).toBeCloseTo(driver.deckY!)
+  expect(terrain.meetStart('perilune-access', undefined, [driver.position], 0)?.position).toEqual(guest.position)
+  const ground = (u: number, v: number) => {
+    const {x,z} = coursePoint(site,u,v)
+    return sampler.heightAt(x,z)-site.y
+  }
   const detail = periluneDetail(ground)
   const world = new RAPIER.World({ x: 0, y: -Number(planetById('moon')!.values['world.gravity']), z: 0 })
   const rays = new RayCaster(8), shapes = new ShapeCaster()
