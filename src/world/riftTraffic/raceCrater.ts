@@ -1,4 +1,4 @@
-import { approach, nearSpur, type Spur } from './raceApproach'
+import { approach, nearSpur, parkingRadius, type Spur } from './raceApproach'
 import { wrapCoord } from '../../../shared/wrap'
 import type { TerrainData } from '../terrain/generate'
 import { length2D, phash2 } from '../terrain/noise'
@@ -24,6 +24,10 @@ const LIMIT = 800
 const GRADE = 0.282
 const CUT = MAX_RACE_CUT - 0.01 // Reserve float rounding before sealing the grid.
 const AXIS_OFFSET = 82
+const APRON = 36
+const RUN_END = 544
+const RUN_EDGE = 64
+const FLARE = 5
 const CROSS = 0.8660254037844386
 const STEP = 6
 const HALF = Math.floor(LIMIT / STEP)
@@ -208,6 +212,11 @@ function chooseDirection(
     pick: (Point & { hand: number }) | undefined
 
   const { size, resolution: n, cell, roadDist } = data
+  const pad = data.riftStart!
+  const px = wrapCoord(pad.x - site.x, size),
+    pz = wrapCoord(pad.z - site.z, size),
+    parking = parkingRadius(data)
+  if (length2D(px, pz) < RADIUS + APRON + parking) return
   const index = (v: number) => Math.floor((wrapCoord(v, size) + size / 2) / cell + 0.5) % (n - 1)
   const near = keep
     .map((q) => ({ x: wrapCoord(q.x - site.x, size), z: wrapCoord(q.z - site.z, size), radius: q.radius }))
@@ -223,6 +232,14 @@ function chooseDirection(
       direction: for (const hand of [-1, 1]) {
         const fx = 0.5 * d.x - CROSS * d.z * hand,
           fz = 0.5 * d.z + CROSS * d.x * hand
+        // Reject the whole cut, including the flared shoulder, before
+        // grading. Try another bearing instead of denting the run-out.
+        const along = px * fx + pz * fz,
+          across = hand * (px * fz - pz * fx) - AXIS_OFFSET
+        if (
+          along > 35 - parking && along < RUN_END + parking &&
+          across > -RUN_EDGE - parking && across < RUN_EDGE + FLARE + parking
+        ) continue
         for (const q of near) {
           const s = q.x * fx + q.z * fz,
             a = hand * (q.x * fz - q.z * fx) - (AXIS_OFFSET + 4)
@@ -327,7 +344,7 @@ export function onRaceCourse(c: RaceCrater, size: number, x: number, z: number, 
 function grade(data: TerrainData, c: RaceCrater, keep: Keep[], sea: number) {
   const { heights, cell, resolution: n, size } = data
   const { x, z, dx, dz, radius: R, floor } = c
-  const edge = R + 36,
+  const edge = R + APRON,
     period = n - 1
   const fx = 0.5 * dx - CROSS * dz * c.hand,
     fz = 0.5 * dz + CROSS * dx * c.hand
@@ -352,12 +369,12 @@ function grade(data: TerrainData, c: RaceCrater, keep: Keep[], sea: number) {
       const s = a * fx + b * fz
       if (
         a * a + b * b > edge * edge &&
-        (s <= 35 || s >= 544 || Math.abs((a * fz - b * fx) * c.hand - AXIS_OFFSET) > 69)
+        (s <= 35 || s >= RUN_END || Math.abs((a * fz - b * fx) * c.hand - AXIS_OFFSET) > RUN_EDGE + FLARE)
       )
         continue
-      const flare = 5 * ease(180, 250, s),
+      const flare = FLARE * ease(180, 250, s),
         across = Math.abs((a * fz - b * fx) * c.hand - AXIS_OFFSET - flare)
-      const inStrip = s > 35 && s < 544 && across < 64
+      const inStrip = s > 35 && s < RUN_END && across < RUN_EDGE
       if (a * a + b * b > edge * edge && !inStrip) continue
       const k = row + ((i + period) % period),
         old = heights[k],
@@ -370,7 +387,7 @@ function grade(data: TerrainData, c: RaceCrater, keep: Keep[], sea: number) {
       const hill = (6 + Math.max(-2, Math.min(3, (old - floor - 18) * 0.11))) * (1 - ease(6, 46, r))
       const launch = u > 0 ? 1 - ease(73, 106, (Math.abs(v) * R) / Math.max(1, r)) : 0
       const bank = raceWall(t)
-      const lane = (1 - ease(33 + flare, 64, across)) * ease(38, 70, s) * (1 - ease(479, 544, s))
+      const lane = (1 - ease(33 + flare, RUN_EDGE, across)) * ease(38, 70, s) * (1 - ease(479, RUN_END, s))
       const ext = raceWall(2) + GRADE * (Math.min(r, 157) - 93)
       // Retain the high wall before the turn opens, so a car following
       // the bank can pass the exit without rolling onto the ramp.

@@ -9,6 +9,21 @@ type Point = { x: number; z: number }
 type Reserve = Point & { radius: number }
 export type Spur = Point & { dx: number; dz: number; length: number }
 const LINE = 102
+const SPUR_EDGE = 20
+
+// Keep the town pad's ten metres around every seat. The sampler can
+// reach one cell diagonal farther, including across the tile seam.
+export function parkingRadius({ riftStart, size, cell }: TerrainData) {
+  if (!riftStart) return 0
+  let farthest = 0
+  for (const p of riftStart.beside) {
+    const x = wrapCoord(p.x - riftStart.x, size),
+      z = wrapCoord(p.z - riftStart.z, size)
+    farthest = Math.max(farthest, length2D(x, z))
+  }
+  return farthest + 10 + cell * Math.sqrt(2)
+}
+
 const ease = (a: number, b: number, t: number) => {
   t = Math.min(1, Math.max(0, (t - a) / (b - a)))
   return t * t * (3 - 2 * t)
@@ -79,7 +94,7 @@ export function approach(
     ...plan.rocks,
   ]
   if (plan.launch) reserves.push({ ...plan.launch.origin, radius: 55 }, { ...plan.launch.end, radius: 55 })
-  if (data.riftStart) reserves.push({ ...data.riftStart, radius: 32 })
+  const parking = parkingRadius(data)
   for (const p of data.caves ?? []) reserves.push({ x: p.x, z: p.z, radius: p.depthBack + p.chamberRadius })
   for (const p of data.caverns ?? []) reserves.push({ x: p.centreX, z: p.centreZ, radius: p.clearRadius })
   for (const { x, z, length } of choices) {
@@ -90,6 +105,8 @@ export function approach(
       const a = x - dx * length,
         b = z - dz * length
       const p = { x: c.x + a, z: c.z + b, dx, dz, length }
+      const pad = data.riftStart
+      if (pad && nearSpur(p, pad.x, pad.z, size, parking + SPUR_EDGE)) continue
       // Keep the launch and landing path unbroken.
       for (let s = 24; s < length; s += 16) {
         const u = (a + dx * s) * c.dx + (b + dz * s) * c.dz,
@@ -135,13 +152,13 @@ export function approach(
           const u = (i - x0) * cell,
             s = u * dx + v * dz,
             t = Math.abs(u * dz - v * dx)
-          if (s < 0 || s > length || t >= 20) continue
+          if (s < 0 || s > length || t >= SPUR_EDGE) continue
           const k = row + ((i + m) % m),
             d = roadDist[k],
             old = heights[k]
           if (d <= ROAD_FLAT_HALF) continue
           const weight =
-            ease(-3, 14, s) * ease(98, 102, length2D(a + u, b + v)) * (1 - ease(8, 20, t)) * ease(ROAD_FLAT_HALF, 13, d)
+            ease(-3, 14, s) * ease(98, 102, length2D(a + u, b + v)) * (1 - ease(8, SPUR_EDGE, t)) * ease(ROAD_FLAT_HALF, 13, d)
           const cross = (a * u + b * v) / LINE
           const goal = y0 + rate * (s < 36 ? (s * s) / 72 : s - 18) + 0.65 * cross * (1 - ease(0, 30, s))
           const y = old + (goal - old) * weight
