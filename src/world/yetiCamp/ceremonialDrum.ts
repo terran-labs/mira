@@ -116,7 +116,7 @@ export function createDrum(play: DrumPlay, mobile: boolean, shapes: ReturnType<t
   grip.rotation.y = drumYaw
   const striker = new THREE.InstancedMesh(strikerShape(mobile), parts[0].material, 2)
   striker.name = 'Solstice felt beater'
-  striker.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+  striker.instanceMatrix.setUsage(THREE.StreamDrawUsage)
   // One local bound covers both raised hands and the resting pair.
   striker.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, DRUM.head + .5, .4), 1.6)
   const beaters = [play.hands.L, play.hands.R]

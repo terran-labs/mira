@@ -131,7 +131,7 @@ function harpFrame(mobile: boolean, seed: number, g: THREE.PlaneGeometry, fire?:
     const part = (geometry: THREE.BufferGeometry, material: THREE.Material, name: string) => {
       const mesh = name === 'mallet' ? new THREE.InstancedMesh(geometry, material, 2) : new THREE.Mesh(geometry, material)
       if (mesh instanceof THREE.InstancedMesh) {
-        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+        mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
         mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1.2, .5), 1.9)
       }
       mesh.name = `Ice harp ${name} ${detail}`
