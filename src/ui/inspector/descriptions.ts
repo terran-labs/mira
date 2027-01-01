@@ -145,6 +145,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'hud.glass': 'Choose Holodeck, Liquid, or Flat for the interface.',
   'hud.mode': 'Full shows the panels. Driving shows only what you see with the mouse captured. Hidden shows nothing but the world, for pictures. I cycles them; Esc returns to Full.',
   'hud.units': 'Metric shows speed in km/h and heights and distances in metres (the default); imperial shows mph and feet.',
+  'hud.driverTrails': 'Show faint paths where people drove in this world over the last 24 hours. Trails have no names.',
   'hud.mapVisible': 'Show the map on this device when the room allows it.',
   'hud.mapNorthUp': 'Keep north at the top instead of turning the map with the camera.',
   'hud.mapPole': 'Mark the summit when it comes into view.',

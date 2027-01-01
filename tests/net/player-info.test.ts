@@ -477,7 +477,11 @@ describe('RoomDO banish storage', () => {
       waitUntil: () => {},
       acceptWebSocket: () => {},
       getWebSockets: () => sockets,
-      blockConcurrencyWhile: async <T>(fn: () => Promise<T>) => fn(),
+      ready: Promise.resolve(),
+      blockConcurrencyWhile(fn: () => Promise<void>) {
+        this.ready = fn()
+        return this.ready
+      },
     })
     const makeWs = () => {
       const sent: string[] = []
@@ -494,8 +498,9 @@ describe('RoomDO banish storage', () => {
     }
     const env = { ROOMS: { idFromName: () => ({}), get: () => ({ fetch: async () => new Response(null, { status: 204 }) }) } }
     const host = makeWs(), guest = makeWs()
-    const do1 = new RoomDO(mkState([host, guest]) as never, env as never)
-    await Promise.resolve(); await Promise.resolve()
+    const first = mkState([host, guest])
+    const do1 = new RoomDO(first as never, env as never)
+    await first.ready
     do1.webSocketMessage(host as never, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name: 'Host', params: {} }))
     do1.webSocketMessage(guest as never, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name: 'Guest', aid: 'e'.repeat(32), params: {} }))
     const guestId = (JSON.parse(guest.sent.find(s => s.includes('"welcome"'))!) as { id: number }).id
@@ -506,8 +511,9 @@ describe('RoomDO banish storage', () => {
     expect(store.has('banishes')).toBe(true)
 
     const again = makeWs()
-    const do2 = new RoomDO(mkState([again]) as never, env as never)
-    await Promise.resolve(); await Promise.resolve()
+    const second = mkState([again])
+    const do2 = new RoomDO(second as never, env as never)
+    await second.ready
     do2.webSocketMessage(again as never, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name: 'Guest', aid: 'e'.repeat(32), params: {} }))
     expect(again.sent.some(s => s.includes('"ejected"'))).toBe(true)
     expect(again.closed).toBe(CLOSE_EJECTED)
