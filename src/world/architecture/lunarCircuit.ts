@@ -23,7 +23,7 @@ const Y: Point = [0, 1, 0], X: Point = [1, 0, 0]
 export const jumps = [
   { x: -76, degrees: 8, radius: 60, start: 125, lip: 76, gap: 7, direction: -1 },
   { x: -288, degrees: 16, radius: 60, start: -168, lip: -104, gap: 14, direction: 1 },
-  { x: -394, degrees: 26, radius: 90, start: 161, lip: 76, gap: 22, direction: -1 },
+  { x: -394, degrees: 26, radius: 90, start: 161, lip: 76, gap: 17, direction: -1 },
 ] as const
 const lane = 11
 export const flatFraction = .8
