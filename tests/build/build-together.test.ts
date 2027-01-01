@@ -15,6 +15,7 @@ import * as THREE from 'three/webgpu'
 import { Room } from '../../server/room'
 import { BUILD_SPAN_MOST, buildEveryone } from '../../shared/buildState'
 import { params } from '../../shared/params'
+import type { BrushMark } from '../../src/build/brushGlow'
 import { BuildMode, type BuildHost } from '../../src/build/BuildMode'
 import { MAX_PIECES, PIECE_KINDS, STOREY, pieceTops } from '../../src/build/playerBase'
 import { RoomBuild } from '../../src/build/roomBuild'
@@ -71,6 +72,10 @@ function player(name: string, token: string, store = new Map<string, string>(), 
     floors: [] as number[],
     /** The Build card in the side panel, whether it is open, and whether its camera flies. */
     card: false, open: false, flying: false, holds: true, preview: null as Parameters<BuildHost['setPreview']>[0],
+    /** What the brush lights, and how often its light was asked for. */
+    lit: null as BrushMark | null, asked: 0,
+    /** Something stands wherever the cursor is, so the ground there keeps its shape. */
+    stands: false,
     /** A base of this world waits for a vehicle (#1507). */
     waits: false,
     /** How high the ground is, for this player's version of the game, and whether it has caught up with their brush. */
@@ -89,7 +94,7 @@ function player(name: string, token: string, store = new Map<string, string>(), 
     setPlayerBases: placements => {
       me.standing = placements.map(p => p.y)
       me.floors = placements.flatMap(p => p.plan!.primitives.flatMap(q => q.kind === 'deck' ? Math.round((p.y + q.y) * 100) / 100 : [])).sort((a, b) => a - b)
-    }, setPreview: p => { me.preview = p }, movePreview: () => {},
+    }, setPreview: p => { me.preview = p }, movePreview: () => {}, showBrush: at => { me.lit = at; me.asked++ }, groundHeld: () => me.stands,
     onWorldRebuilt: run => { rebuilt.push(run); return () => {} }, basesWait: () => me.waits,
     card: body => { me.card = body !== null; if (!body) me.open = false }, cardOpen: () => me.open,
     buildCamera: reach => { me.flying = reach !== null }, buildCameraHolds: () => me.holds, moveCamera: () => {}, aimCamera: () => {},
@@ -491,6 +496,37 @@ describe('the Build card', () => {
     me.me.vehicle = { x: 900, y: 31, z: 900 }
     play(150, me); me.on(() => me.mode.act())
     expect(me.mode.pieces).toMatchObject([{ x: 0, x2: 60 }])
+  })
+
+  it('lights the ground a brush is about to shape, red where it can do nothing, and nothing else', () => {
+    const me = player('Me', HOST, undefined, false)
+    play(100, me)
+    expect(me.me.asked).toBe(0)
+    open(me)
+    const land = (card: number) => me.on(() => me.dock.shelves.get('Land')!.grid.children[card].click())
+    me.on(() => me.dock.toolButtons.mode.click())
+    play(100, me)
+    // Made ready with the card, before a brush is in hand.
+    expect([me.me.asked > 0, me.me.lit]).toEqual([true, null])
+    land(0)
+    me.dock.pick = () => ({ x: 40, y: 30, z: 8 }); play(50, me)
+    expect(me.me.lit).toMatchObject({ x: 40, z: 8, refused: false, pressed: false })
+    expect(me.me.lit!.r).toBeGreaterThan(8)
+    expect(me.me.preview, 'no ring stands in the air').toBeNull()
+    me.me.stands = true; play(50, me)
+    expect(me.me.lit).toMatchObject({ refused: true })
+    me.me.stands = false
+    // The cursor leaves the ground, the brush is put down, another tool is taken: the light is out.
+    me.dock.pick = () => null; play(50, me)
+    expect(me.me.lit).toBeNull()
+    me.dock.pick = () => ({ x: 40, y: 30, z: 8 }); play(50, me)
+    expect(me.me.lit).not.toBeNull()
+    land(0); play(50, me)
+    expect(me.me.lit).toBeNull()
+    land(0); play(50, me)
+    expect(me.me.lit).not.toBeNull()
+    me.me.open = false; play(100, me)
+    expect(me.me.lit).toBeNull()
   })
 
   it('leaves the camera alone for a player who turned it off, and lets go of it when they change camera', () => {

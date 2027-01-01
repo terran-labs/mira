@@ -1,0 +1,165 @@
+/**
+ * The light a Land brush lays on the ground it is about to shape (#1822). The owner, 31 December 2026:
+ * "Something like a green glow would look better than the current solid ring ... The glow should of
+ * course drape over the surface of existing terrain rather than just intersecting it".
+ *
+ * One grid of points on the ground's own lattice, each at the height the ground is drawn at, so the
+ * light follows every ridge and hollow and goes up with a hill while it is raised. Its colour comes
+ * from the distance to the brush's middle alone: a fine bright rim at the brush's width, light
+ * spilling to both sides of it, and inside a soft fill that is as strong as the brush is there.
+ * It gives the same light on the screen by day and by night, and dims the ground under it a little,
+ * so that it is as plain on snow in the sun as on dark rock.
+ *
+ * It is made when the Build card is first opened and its shader is built out of sight; until then
+ * nothing is shown.
+ */
+import * as THREE from 'three/webgpu'
+import { Fn, cameraPosition, float, positionGeometry, smoothstep, toneMappingExposure, uniform } from 'three/tsl'
+import { nearestImage } from '../../shared/wrap'
+import type { Game } from '../core/Game'
+import { registerAcrossWater } from '../world/water/acrossSurface'
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type N = any
+
+export interface BrushMark {
+  readonly x: number
+  readonly z: number
+  /** How far the brush reaches, m. */
+  readonly r: number
+  /** Nothing can be done here: the light is red. */
+  readonly refused?: boolean
+  /** The brush is down: the light is stronger. */
+  readonly pressed?: boolean
+  /** The ground under it has just changed: every point is read again at once. */
+  readonly fresh?: boolean
+}
+
+const GREEN = new THREE.Color(0.1, 1, 0.34), RED = new THREE.Color(1, 0.13, 0.06)
+/** Squares from the middle of the grid to its side. A wide brush takes wider squares, not more of them. */
+const RINGS = 24
+const SIDE = 2 * RINGS + 1
+/** Ground that changed without word of it is read again in this many frames. */
+const TURNS = 8
+/** How far the light goes from the middle: what spills past the rim is gone by then. */
+const reachOf = (r: number): number => r * 1.16 + 3
+
+/** The squares from the middle outward, so the first rings alone can be drawn. */
+function ringIndex(): Uint16Array {
+  const index = new Uint16Array((2 * RINGS) ** 2 * 6)
+  let at = 0
+  for (let ring = 1; ring <= RINGS; ring++) {
+    for (let iz = RINGS - ring; iz < RINGS + ring; iz++) {
+      const edge = iz === RINGS - ring || iz === RINGS + ring - 1
+      for (let ix = RINGS - ring; ix < RINGS + ring; ix += edge ? 1 : 2 * ring - 1) {
+        // The ground's own two triangles: its squares are cut from the east corner to the south one.
+        const a = iz * SIDE + ix, b = a + 1, c = a + SIDE
+        index.set([a, c, b, b, c, c + 1], at)
+        at += 6
+      }
+    }
+  }
+  return index
+}
+
+export class BrushGlow {
+  readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicNodeMaterial>
+  private readonly points = new THREE.BufferAttribute(new Float32Array(SIDE * SIDE * 3), 3).setUsage(THREE.DynamicDrawUsage)
+  private readonly origin: N = uniform(new THREE.Vector3())
+  private readonly middle: N = uniform(new THREE.Vector2())
+  private readonly radius: N = uniform(1)
+  private readonly press: N = uniform(0)
+  private readonly tint: N = uniform(GREEN.clone())
+  private ready = false
+  private step = 0
+  private rings = 0
+  private turn = 0
+
+  constructor(private readonly game: Pick<Game, 'scene' | 'camera' | 'warmHiddenMeshes'>) {
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', this.points)
+    geometry.setIndex(new THREE.BufferAttribute(ringIndex(), 1))
+    this.mesh = new THREE.Mesh(geometry, this.material())
+    this.mesh.name = 'build-brush-glow'
+    this.mesh.frustumCulled = false
+    this.mesh.visible = false
+    this.mesh.renderOrder = 4
+    registerAcrossWater(this.mesh, 'origin')
+    game.scene.add(this.mesh)
+    game.warmHiddenMeshes([this.mesh], () => { this.ready = true })
+  }
+
+  private material(): THREE.MeshBasicNodeMaterial {
+    const m = new THREE.MeshBasicNodeMaterial({ name: 'build brush glow', transparent: true, depthWrite: false })
+    // Toward the eye, so each point stays where it is on the screen and lies before the ground there,
+    // which is drawn in larger triangles far away.
+    m.positionNode = Fn(() => {
+      const toEye = (cameraPosition as N).sub(positionGeometry).sub(this.origin).toVar()
+      const away = toEye.length().max(0.01).toVar()
+      return (positionGeometry as N).add(toEye.mul(away.mul(0.006).add(0.4).min(away.mul(0.5)).div(away)))
+    })()
+    const d: N = (positionGeometry as N).xz.sub(this.middle).toVarying('vBrushAt').length().toVar()
+    const light: N = Fn(() => {
+      const r = this.radius, past = d.sub(r).toVar()
+      const inside = float(1).sub(d.div(r).pow2()).max(0).toVar()
+      // The rim is at least a pixel and a half wide from any height.
+      const rim = float(1).sub(smoothstep(0, d.fwidth().mul(1.5).max(0.28), past.abs())).toVar()
+      const spill = past.max(0).div(r.mul(0.035).add(0.6)).add(past.min(0).negate().div(r.mul(0.11).add(1.2))).negate().exp().toVar()
+      const fill = inside.pow2().mul(0.24).add(smoothstep(0, 0.02, inside).mul(0.05)).mul(this.press.mul(0.8).add(1)).toVar()
+      return rim.mul(1.5).add(spill.mul(this.press.mul(0.25).add(0.6))).add(fill)
+    })().toVar()
+    m.colorNode = (this.tint as N).mul(light).div((toneMappingExposure as N).max(1e-3))
+    m.opacityNode = light.mul(0.55).min(0.8)
+    m.fog = false
+    m.blending = THREE.CustomBlending
+    m.blendSrc = m.blendSrcAlpha = THREE.OneFactor
+    m.blendDst = m.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
+    return m
+  }
+
+  /**
+   * Show the brush there, or nothing. `surface` is the ground as it is drawn, or the water over it;
+   * `cell` and `size` are the ground's lattice and how far it goes before it repeats (0: never).
+   */
+  show(at: BrushMark | null, surface: (x: number, z: number) => number, cell = 4, size = 0): void {
+    this.mesh.visible = !!at && this.ready
+    if (!at || !this.ready) return
+    const eye = this.game.camera.position
+    const x = nearestImage(at.x, eye.x, size), z = nearestImage(at.z, eye.z, size), reach = reachOf(at.r)
+    const step = cell * Math.ceil(reach / (cell * (RINGS - 1))), rings = Math.ceil(reach / step) + 1
+    const onLattice = (v: number): number => Math.round((v + size / 2) / step) * step - size / 2
+    const mx = onLattice(x), mz = onLattice(z), p = this.mesh.position
+    const all = at.fresh || step !== this.step || rings > this.rings || mx !== p.x || mz !== p.z
+    if (all) {
+      const y = surface(mx, mz)
+      p.set(mx, Number.isFinite(y) ? y : 0, mz)
+      this.mesh.updateMatrixWorld()
+    }
+    this.step = step
+    this.rings = rings
+    this.turn = (this.turn + 1) % TURNS
+    this.read(surface, all ? 0 : this.turn, all ? 1 : TURNS)
+    this.mesh.geometry.setDrawRange(0, (2 * rings) ** 2 * 6)
+    this.origin.value.copy(p)
+    this.middle.value.set(x - mx, z - mz)
+    this.radius.value = at.r
+    this.press.value = at.pressed ? 1 : 0
+    this.tint.value.copy(at.refused ? RED : GREEN)
+  }
+
+  /** Lay every `every`-th row of points on the ground, from the `first`. */
+  private read(surface: (x: number, z: number) => number, first: number, every: number): void {
+    const { array } = this.points, { x, y, z } = this.mesh.position, { rings, step } = this
+    let moved = every === 1
+    for (let iz = -rings + first; iz <= rings; iz += every) {
+      for (let ix = -rings, i = ((iz + RINGS) * SIDE + ix + RINGS) * 3; ix <= rings; ix++, i += 3) {
+        const h = surface(x + ix * step, z + iz * step), up = Number.isFinite(h) ? h - y : 0
+        if (!moved && Math.abs(up - array[i + 1]) > 0.01) moved = true
+        array[i] = ix * step
+        array[i + 1] = up
+        array[i + 2] = iz * step
+      }
+    }
+    if (moved) this.points.needsUpdate = true
+  }
+}

@@ -56,6 +56,7 @@ import { MADE_WITH_NOTHING, reshapeAsk, type MadeWith } from './reshapeAsk'
 import { bedHeight, brushwork, carriedBy, clearances, keepSeats, readSeats, reseated, reseatedToo, seatHeight, settled, takeSeats, type Seats } from './seating'
 import { arrivedBase, placeBlueprint, shareLink } from './shareBase'
 import './build-mode.css'
+import type { BrushMark } from './brushGlow'
 import { ARCH_WAY_OPEN, archPreview, inArchWay, pieceInArchWay, standingByArch } from '../world/arch/archPieces'
 import type { ArchSite } from '../world/arch/contract'
 import { MAX_DRY_POCKETS, setDryPockets } from '../world/water/dryPocket'
@@ -131,6 +132,8 @@ export interface BuildHost {
   drawStrokes?(held: SculptStamp | null): void
   /** The ground as it is drawn, strokes ahead of the ground itself included. */
   drawnHeightAt?(x: number, z: number): number
+  /** Light the ground a brush is about to shape, draped over `surface` (brushGlow.ts), or put the light out. */
+  showBrush?(at: BrushMark | null, surface: (x: number, z: number) => number): void
   /** Whether the ground now standing is this world's, made with exactly this shaping and these paths. Absent: it always is. */
   groundMadeWith?(stamps: readonly SculptStamp[], paths: PlayerPaths): boolean
   /** The scatter brushes this world offers (scatter.ts scatterKindsFor). Absent: none. */
@@ -345,6 +348,9 @@ export class BuildMode {
   private candidate: BuildPiece | null = null
   private target: BuildPiece | null = null
   private shownShape = ''
+  /** The brush lights the ground, and the drawn ground has changed since it last did. */
+  private lit = false
+  private groundNew = false
   private courseAt: { x: number; y: number; z: number } | null = null
   private shownAt = ''
   private settle = 0
@@ -816,7 +822,7 @@ export class BuildMode {
     else if (ask === 'soon') this.reshapeSoon()
     // Somebody else's: soon after a quiet spell, and no more often than `othersGround` while they go on.
     else if (ask === 'now') {
-      this.host.drawStrokes?.(this.stroke?.held ?? null)
+      this.drawStrokes()
       const now = performance.now(), due = Math.max(now + 350, this.reshapedAt + othersGround.value * 1000)
       if (this.reshapeTimer === undefined || this.reshapeDue > due) this.reshapeSoon(due - now)
     }
@@ -963,8 +969,13 @@ export class BuildMode {
     this.restore(next)
   }
 
-  private reshapeSoon(delay = 350): void {
+  private drawStrokes(): void {
     this.host.drawStrokes?.(this.stroke?.held ?? null)
+    this.groundNew = true
+  }
+
+  private reshapeSoon(delay = 350): void {
+    this.drawStrokes()
     clearTimeout(this.reshapeTimer)
     this.reshapeDue = performance.now() + delay
     this.reshapeTimer = setTimeout(() => {
@@ -1451,6 +1462,8 @@ export class BuildMode {
       this.reseatedCount = 0
       this.toldOfArch = ''
       this.renderState()
+      // The brush's light is made ready now, long before a brush is taken up.
+      this.host.showBrush?.(null, this.drawnSurface)
     }
     if (this.notice && performance.now() >= this.notice.until) this.notice = null
     // Every time the card is opened, once any other line has had its time: neither is lost.
@@ -1479,7 +1492,7 @@ export class BuildMode {
     } else if (this.tool === 'linked') {
       this.target = null
       this.candidate = null
-      this.showRing(hit, this.linked!.radius, `linked|${this.linked!.radius}`)
+      this.showCircle(hit, this.linked!.radius)
     } else if (this.tool === 'erase') {
       this.target = this.mayRemove(this.pieceUnder(hit))
       this.candidate = null
@@ -1490,7 +1503,7 @@ export class BuildMode {
       const ghost = this.candidate ?? this.rejected
       if (ghost && ghost.x2 !== undefined && Math.hypot(ghost.x2 - ghost.x, ghost.z2! - ghost.z) < 0.1) {
         // A coincident pair has no drawable ramp yet.
-        this.showRing(hit, this.kind.radius, 'span-start', true)
+        this.showCircle(hit, this.kind.radius, true)
       } else this.showPreview(ghost, !!this.rejected)
     }
     this.renderHint(hit)
@@ -1529,6 +1542,7 @@ export class BuildMode {
   }
 
   private showPreview(piece: BuildPiece | null, invalid = false): void {
+    this.light(null)
     if (!piece) {
       if (this.shownShape) { this.host.setPreview(null); this.shownShape = '' }
       return
@@ -1606,20 +1620,20 @@ export class BuildMode {
   }
 
   /** A thin lit ring `r` metres round, built from the same parts as a deck, and what is drawn with it. */
-  private litRing(r: number, more: ReturnType<typeof coursePreview> = []) {
+  private litPlan(r: number, primitives: ReturnType<typeof coursePreview>) {
     const plan = previewPlan({ id: 0, k: 'pad', x: 0, y: 0, z: 0, r: 0, s: 1, g: 0 }, this.world())
-    if (!plan?.plan) return null
-    return { ...plan, footprintRadius: r, plan: { ...plan.plan, footprintRadius: r, primitives: [ringOf(r), ...more] } }
+    return plan?.plan ? { ...plan, footprintRadius: r, plan: { ...plan.plan, footprintRadius: r, primitives } } : null
   }
 
   /**
-   * The brush's ring round the piece the remove tool is on, when that is one left out for the arch: nobody
+   * A ring round the piece the remove tool is on, when that is one left out for the arch: nobody
    * is to take away what they cannot see, and nobody can take a ring for the wall that is not there.
    */
   private showPlace(piece: BuildPiece | null): void {
+    this.light(null)
     if (!piece || this.mayStand.includes(piece)) { this.showPreview(null); return }
     const { x, z } = pieceCenter(piece), r = pieceRadius(piece), shape = `place|${r}`
-    if (shape !== this.shownShape) { this.shownShape = shape; this.host.setPreview(this.litRing(r)) }
+    if (shape !== this.shownShape) { this.shownShape = shape; this.host.setPreview(this.litPlan(r, [ringOf(r)])) }
     this.host.movePreview(x, (piece.y + (piece.y2 ?? piece.y)) / 2 + 0.6, z, 0)
   }
 
@@ -1659,41 +1673,43 @@ export class BuildMode {
     } catch { this.refuse('This browser did not let the link be copied.') }
   }
 
-  /** A thin lit ring on the ground. */
-  private showRing(hit: Hit | null, r: number, shape: string, invalid = false): void {
-    if (!hit) {
-      if (this.shownShape) { this.host.setPreview(null); this.shownShape = '' }
-      return
-    }
-    if (shape !== this.shownShape) {
-      this.shownShape = shape
-      const ring = this.litRing(r)
-      if (!ring) return
-      this.drawPreview(ring, invalid)
-    }
-    this.host.movePreview(hit.x, hit.y + 0.3, hit.z, 0)
+  private readonly drawnSurface = (x: number, z: number): number => this.surface(x, z, this.host.drawnHeightAt ?? this.host.heightAt)
+
+  /** Light a circle of the ground (brushGlow.ts), or none. */
+  private light(at: Omit<BrushMark, 'fresh'> | null): void {
+    if (at || this.lit) this.host.showBrush?.(at && { ...at, fresh: this.groundNew }, this.drawnSurface)
+    this.lit = !!at
+    if (at) this.groundNew = false
+  }
+
+  /** The ground lit as far as something reaches, with nothing drawn on it. */
+  private showCircle(hit: Hit | null, r: number, refused = false): void {
+    this.showPreview(null)
+    if (hit) this.light({ x: hit.x, z: hit.z, r, refused })
   }
 
   private showBrush(cursor: Hit | null): void {
-    const hit = this.rule === ARCH_WAY_OPEN ? cursor : this.pondAim(cursor).at
-    if (!hit) {
-      if (this.shownShape) { this.host.setPreview(null); this.shownShape = '' }
-      return
-    }
+    const aim = this.rule === ARCH_WAY_OPEN ? { at: cursor, no: null } : this.pondAim(cursor), hit = aim.at
     // A river brush also shows the course the water would take from here (pathBrushes.ts coursePreview).
-    const r = this.brush.path ? 6 : this.brushWidth
-    const course = this.brush.path === 'river' && !worldPoursNothing()
-    const shape = course ? courseKey(hit.x, hit.z) : `brush|${r}`
-    if (shape !== this.shownShape) {
-      this.shownShape = shape
-      const ring = this.litRing(r, course ? coursePreview(hit.x, hit.z, (x, z) => this.host.heightAt(x, z), (x, z) => this.host.liquidHeightAt(x, z), (x, z) => this.host.groundHeld?.(x, z) ?? false) : [])
-      if (!ring) return
-      this.host.setPreview(ring)
-      this.courseAt = { x: hit.x, y: hit.y, z: hit.z }
+    if (!hit || this.brush.path !== 'river' || worldPoursNothing()) this.showPreview(null)
+    else {
+      const shape = courseKey(hit.x, hit.z)
+      if (shape !== this.shownShape) {
+        this.shownShape = shape
+        const course = coursePreview(hit.x, hit.z, (x, z) => this.host.heightAt(x, z), (x, z) => this.host.liquidHeightAt(x, z), (x, z) => this.host.groundHeld?.(x, z) ?? false)
+        this.host.setPreview(course.length ? this.litPlan(6, course) : null)
+        this.courseAt = { x: hit.x, y: hit.y, z: hit.z }
+      }
+      // It is drawn where it was traced; the light follows the cursor.
+      const at = this.courseAt ?? hit
+      this.host.movePreview(at.x, at.y + 0.6, at.z, 0)
     }
-    // A course is drawn where it was traced; a plain ring follows the cursor.
-    const at = course && this.courseAt ? this.courseAt : hit
-    this.host.movePreview(at.x, at.y + 0.6, at.z, 0)
+    if (!hit) return
+    const sculpts = !this.brush.path && !('scatter' in this.brush)
+    this.light({
+      x: hit.x, z: hit.z, r: this.brush.path ? 6 : this.brushWidth, pressed: !!this.stroke,
+      refused: !!this.rule || !!aim.no || (sculpts && !!this.host.groundHeld?.(hit.x, hit.z)),
+    })
   }
 
   /**
