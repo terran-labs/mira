@@ -1,3 +1,4 @@
+import { formations } from '../caves/tidalProps'
 import { Matrix4, Vector3 } from 'three/webgpu'
 import { club, isSafeDriveLane, tidalStoneHeight } from '../caves/tidalClub'
 import { v, type Surface } from './tidalShapes'
@@ -5,10 +6,7 @@ import { v, type Surface } from './tidalShapes'
 const { sin, cos, atan2, hypot, PI } = Math
 
 /** Asymmetric alcove rock columns where wall-climbing geckos ascend and pause. */
-export const pillars: readonly [number, number][] = [
-  [-14.8, -5.4], [-7.8, -13.2], [13.8, -8.6], [7.4, -14.4],
-  [16.4, -1.6], [15.8, 4.8], [-14.2, 4.8],
-]
+export const pillars: readonly [number, number][] = formations.map(f => [f.x,f.z])
 
 const up = v(0, 1, 0)
 
@@ -27,20 +25,19 @@ export interface RoamGroup {
   readonly waypoints: readonly RoamWaypoint[]
 }
 
-/** Four organic roaming explorer friend groups strolling between alcoves, totems,
- * gecko signs, the waterfall grotto, and the coastal beach terrace (#1690 Wave 3).
- * Every waypoint stays safely outside the wide driving corridor. */
+/** Four roaming groups follow connected shelves. Keep destinations on the same
+ * side of the waterfall pool, totems and boulders as their approach. */
 export const ROAM_GROUPS: readonly RoamGroup[] = [
   {
     id: 'beach-totem-explorers',
     periodBeats: 96,
     members: 4,
     waypoints: [
-      { x: 12.1, z: 22.4, lookX: 10.9, lookZ: 24.2 }, // Inspecting outer beach glyph sign
-      { x: 12.0, z: 16.4, lookX: 10.7, lookZ: 15.8 }, // Checking mouth dry sign
-      { x: 13.4, z: 5.4, lookX: 12.6, lookZ: 4.8 },   // Entering Totem Shrine
-      { x: 14.0, z: 0.6, lookX: 15.6, lookZ: 1.0 },   // Admiring hero heart totem
-      { x: 13.6, z: -2.0, lookX: 14.4, lookZ: -2.4 }, // Chatting by north totem
+      { x: 6.8, z: 1.3, lookX: 10.9, lookZ: 24.2 }, // Beach overlook
+      { x: 5, z: 0.9, lookX: 10.7, lookZ: 15.8 }, // Dry path around the shrine
+      { x: 4.1, z: -2.5, lookX: 12.6, lookZ: 4.8 }, // Crystal bridge
+      { x: 4.5, z: -1.4, lookX: 15.6, lookZ: 1.0 }, // Heart totem
+      { x: 5.6, z: 0.65, lookX: 14.4, lookZ: -2.4 }, // North totem
     ],
   },
   {
@@ -48,10 +45,10 @@ export const ROAM_GROUPS: readonly RoamGroup[] = [
     periodBeats: 96,
     members: 4,
     waypoints: [
-      { x: -8.6, z: -11.4, lookX: -10.6, lookZ: -8.0 }, // Upper basalt ledge
-      { x: -13.2, z: -9.8, lookX: -10.6, lookZ: -8.0 }, // Beside the plunge mist
-      { x: -13.0, z: -5.8, lookX: -12.6, lookZ: -6.2 }, // Reading waterfall glyph sign
-      { x: -11.2, z: -11.2, lookX: -10.6, lookZ: -8.0 }, // Waterfall alcove back ledge
+      { x: -4.8, z: -13.5, lookX: -10.6, lookZ: -8.0 }, // Upper basalt ledge
+      { x: -3.6, z: -14.1, lookX: -10.6, lookZ: -8.0 }, // Beside the plunge mist
+      { x: 0.6, z: -14, lookX: -12.6, lookZ: -6.2 }, // Reading waterfall glyph sign
+      { x: -2.5, z: -13.7, lookX: -10.6, lookZ: -8.0 }, // Waterfall alcove back ledge
     ],
   },
   {
@@ -59,10 +56,10 @@ export const ROAM_GROUPS: readonly RoamGroup[] = [
     periodBeats: 96,
     members: 3,
     waypoints: [
-      { x: 11.2, z: -9.4, lookX: 8.6, lookZ: -8.6 },    // Lounge entry sign
-      { x: 12.2, z: -10.8, lookX: 11.2, lookZ: -11.8 }, // Crystal totem spire
-      { x: 9.2, z: -12.8, lookX: 9.6, lookZ: -10.4 },   // Deep violet moss ledge
-      { x: 7.4, z: -12.2, lookX: 0, lookZ: -5.0 },      // Peeking at the DJ stage
+      { x: 9, z: -11.8, lookX: 8.6, lookZ: -8.6 },    // Lounge entry sign
+      { x: 10, z: -14, lookX: 11.2, lookZ: -11.8 }, // Crystal totem spire
+      { x: 11.8, z: -14, lookX: 9.6, lookZ: -10.4 },   // Deep violet moss ledge
+      { x: 9.8, z: -13.8, lookX: 0, lookZ: -5.0 },      // Peeking at the DJ stage
     ],
   },
   {
@@ -70,10 +67,10 @@ export const ROAM_GROUPS: readonly RoamGroup[] = [
     periodBeats: 96,
     members: 3,
     waypoints: [
-      { x: -11.4, z: 5.8, lookX: -10.8, lookZ: 6.2 },  // Cove glyph sign
-      { x: -12.4, z: 8.4, lookX: -8.0, lookZ: 10.0 },  // Watching incoming ocean surf
-      { x: -10.2, z: 9.6, lookX: -2.0, lookZ: 12.0 },  // Tidewater boulders
-      { x: -11.6, z: 3.4, lookX: -7.0, lookZ: 1.0 },   // Returning along the stream
+      { x: -5, z: 1, lookX: -10.8, lookZ: 6.2 },  // Cove glyph sign
+      { x: -5.7, z: -2.3, lookX: -8.0, lookZ: 10.0 },  // Watching incoming ocean surf
+      { x: -4.5, z: -4.4, lookX: -2.0, lookZ: 12.0 },  // Tidewater boulders
+      { x: -4, z: -1.4, lookX: -7.0, lookZ: 1.0 },   // Returning along the stream
     ],
   },
 ] as const
@@ -219,12 +216,12 @@ export function tidalSeats(roof: readonly Surface[], sea: number): Seat[] {
     for (let i = pass; i < pillars.length; i += 2) {
       const [px, pz] = pillars[i]
       const n = v(-px, 0, -pz).normalize()
-      const p = v(px, sea + 2.15 + pass * 1.15, pz).addScaledVector(n, 0.62)
+      const p = v(px, sea + 2.15 + pass * 1.15, pz).addScaledVector(n, formations[i].r + .16)
       pushFixed('climb', p, v(0, 1, 0), n, 0.74, -1, true)
     }
     for (let i = 4 + pass * 10; i < roof.length; i += 20) {
       const patch = roof[i]
-      pushFixed('climb', patch.point, v(1, 0, 0.4), patch.normal, 0.78, -1, true)
+      pushFixed('climb', patch.point.clone().addScaledVector(patch.normal,.14), v(1, 0, 0.4), patch.normal, 0.78, -1, true)
     }
   }
 
