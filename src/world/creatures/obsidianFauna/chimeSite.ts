@@ -28,7 +28,9 @@ import { fireLightFor } from '../fireLight'
 import type { Whereabouts } from '../meet'
 import { guardBodies } from '../volcanicFauna/guards'
 import type { WorldFaunaContext } from '../worldFauna'
+import { FaunaBatch } from '../worldFauna/batch'
 import { chimeSteps, type Chime } from './chime'
+import { chimeAir, chimeAtlasSteps, chimeSurface } from './chimeSurface'
 import { CHIME_NOTICE, chimeEncounter, type ChimeCue, type ChimeVisitor } from './chimeEncounter'
 
 /** Cue times are absolute seconds on the same clock as the writing. */
@@ -52,6 +54,8 @@ export const CHIME_CAST: CastFamily = {
   *create(ctx) {
     const place = singerPlace(ctx.data.made ?? ctx.data)
     if (!place) return { update() {}, dispose() {}, round: () => undefined }
+    // Slice the atlas before the covered draw needs the two skin textures.
+    if (ctx.game.backend === 'webgpu') yield* chimeAtlasSteps()
     // A brush stroke never moves its home (chime/sites.ts). The ground carries it and its choir up or down, or puts them
     // away until it is mended, and the bodies stay: made again in play, they would build their shaders in view (#542).
     const court = chimeSites(ctx.data.made ?? ctx.data)[place.site]
@@ -106,8 +110,9 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
   const away = (p: { x: number; z: number }) => wrapDistance(place.x, place.z, p.x, p.z, size)
   const tribeInView = () => nearArrival(game, away, tribeReach())
   let callerCovered = false
+  let standIn: { root: Group; batch: FaunaBatch; surface: Chime['surface'] } | undefined
   const caller = new LateJob((function* (): Generator<SliceStep, void> {
-    singer = yield* chimeSteps(mobile)
+    singer = yield* chimeSteps(mobile, 'adult', standIn?.surface)
     const { object, bones } = singer
     object.name = 'Chime by the ash word'
     object.rotation.y = yaw
@@ -145,7 +150,22 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     if (!callerCovered && !cancelWarm && game.backend === 'webgpu' && game.worldInView) cancelWarm = game.warmHiddenMeshes([...singer.warmMeshes(game.camera)])
   })())
   function* warm() {
-    if (singer && tribeInView()) {
+    // A distant caller is sculpted after landing. Warm its two materials now
+    // with the same vertex layout and 32 bone matrices used by every age (#1939).
+    if (!singer && !standIn && game.backend === 'webgpu') {
+      const root = new Group(), batch = new FaunaBatch(), surface = chimeSurface(mobile)
+      root.visible = false
+      batch.standIn(root, surface.palette.fur, surface.palette.polished, !mobile, 32)
+      const air = chimeAir()
+      for (const mesh of batch.warmMeshes(game.camera)) mesh.userData.chimeAir = air
+      registerAcrossWater(root, 'above')
+      game.scene.add(root)
+      standIn = { root, batch, surface }
+    }
+    if (standIn) {
+      yield* standIn.batch.warmMeshes(game.camera)
+      callerCovered = true
+    } else if (singer && (game.backend === 'webgpu' || tribeInView())) {
       yield* singer.warmMeshes(game.camera)
       callerCovered = true
     }
@@ -302,6 +322,12 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
       unregisterAcrossWater(singer.object)
       singer.object.removeFromParent()
       singer.dispose()
+    }
+    if (standIn) {
+      unregisterAcrossWater(standIn.root)
+      standIn.root.removeFromParent()
+      standIn.batch.dispose()
+      standIn.surface.dispose()
     }
   }
   // The cast asks about the unvisited world when planning a first
