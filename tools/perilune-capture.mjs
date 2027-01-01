@@ -1,4 +1,4 @@
-/** Nexus capture lane. One fresh, private local room per entry. Nothing
+/** Nexus capture lane. A fresh browser context per entry. Nothing
  * writes a vehicle pose or velocity. The only driving inputs are a held W
  * or full touch axis, plus ordinary steering through the bank. */
 import { PHONE, checkProfile } from './lib/phone-page.mjs'
@@ -54,7 +54,10 @@ async function run(line) {
     const name = race ? 'perilune' : line === 'loop' || line === 'link' || phone ? 'perilune' : 'perilune-' + line
     url.search = new URLSearchParams({ autoplay: 1, capture: 1, planet: 'moon', vehicle: 'buggy',
       seed: race ? 23956 : 42, meet: name, gfx: phone ? 2 : 4, daydream: 0, time: 10, room: 'perilune' + Date.now() })
-    if (race) url.searchParams.set('entry','access')
+    if (race) {
+      url.pathname = '/lunar-raceway'
+      url.search = new URLSearchParams({ capture:1, gfx:phone ? 2 : 4, daydream:0 })
+    }
     await page.goto(url.href)
     if (race) {
       await page.waitForFunction(() => window.mira?.game?.renderer?._pipelines, null, {timeout:90000})
@@ -70,7 +73,8 @@ async function run(line) {
     const setup = await page.evaluate(async ({ phone, line, race }) => {
       window.__phase = 'capture setup'
       const s = window.mira, g = s.game
-      s.shell.play()
+      if (race && (!s.shell.playing || s.player.kind !== 'buggy')) throw Error('Raceway did not autoplay in Buggy')
+      if (!race) s.shell.play()
       document.activeElement?.blur()
       const b = s.terrain.spaceBases
       const site = b.lunarSite
@@ -148,7 +152,7 @@ async function run(line) {
       frames.push({id,at,width,height,draws})
     }
     if (race) {
-      if (setup.level !== (phone ? 2 : 4) || setup.seed !== 23956) throw Error('Unexpected seed or quality')
+      if (setup.level !== (phone ? 2 : 4) || Math.abs(setup.gravity+9.81) > .001 || Math.abs(setup.initial.z-348) > 3 || Math.abs(setup.initial.x-216) > 4) throw Error('Unexpected entrance, gravity or quality')
       // The first readback creates the recorder's own compute pipelines.
       // Prime the recorder before taking a single measured frame.
       const preparation = await page.evaluate(async () => {
@@ -162,17 +166,17 @@ async function run(line) {
       })
       const {x,z} = setup.human
       const midX = (Math.max(350,x)+Math.min(-430,x))/2
-      const midZ = (Math.max(510,z)+Math.min(-420,z))/2
-      const high = Math.max(930, Math.abs(z-midZ)*1.93)
-      await shot('overview', [midX, high, midZ+135], [midX,-70,midZ], 65)
+      const midZ = (Math.max(585,z)+Math.min(-420,z))/2
+      const high = Math.max(855, Math.abs(z-midZ)*1.84)
+      await shot('overview', [midX, high, midZ+1], [midX,0,midZ], 65)
       await shot('sweeper', [293,14,-57], [270,.8,-78], 46)
       await shot('sliders', [246,24,110], [216,-2,78], 54)
-      await shot('gap', [-436,31,80], [-394,5,65], 54)
+      await shot('gap', [-248,22,38], [-210,2,55], 54)
       const data = await page.evaluate(async () => {
         const { game, capture } = window.mira
         window.trace.length=0
         game.input.external.y = .65
-        for (let i=0; i<180 && window.sample().x>213; i++) capture.step(80)
+        for (let i=0; i<180 && window.sample().z>226; i++) capture.step(80)
         game.input.external.y = 0
         await game.renderer.backend.device.queue.onSubmittedWorkDone()
         return {trace:window.trace, final:window.sample()}
@@ -183,8 +187,8 @@ async function run(line) {
         return { builds:window.__shaderProbe.snapshot().rows, device:window.deviceErrors }
       })
       gpu.push(...checks.device)
-      const entered = data.final.x < 250 && data.final.y > setup.initial.y+1 &&
-        data.trace.some(p => p.x < 260 && p.wheels >= 2) && data.trace.every(p => p.sequence === setup.initial.sequence)
+      const entered = data.final.z < 260 && data.final.y > setup.initial.y+1 &&
+        data.trace.some(p => p.z < 270 && p.wheels >= 2) && data.trace.every(p => p.sequence === setup.initial.sequence)
       const builds = checks.builds.filter(row => row.request.phase === 'perilune' ||
         row.finish?.phase === 'perilune' || row.nativeFinish?.phase === 'perilune')
       const report = {line, setup, frames, errors, gpu, entered, ...data, preparation, builds}

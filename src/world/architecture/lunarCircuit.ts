@@ -264,9 +264,9 @@ export function lunarCircuit(ground: Ground): Ribbon[] {
     if (id === 'approach') height *= 1-smooth(t)
     if (id === 'exit') height *= smooth(t)
     // Give the rotor tips clearance and flatten the two bridge seams.
-    if (id === 'return') height *= smooth(Math.max(0,1.6-2*t))
+    if (id === 'return') height *= smooth(Math.min(1, Math.max(0,1.6-2*t)))
     if (id === 'weave-in') height *= Math.sin(Math.PI*t)**2
-    if (id === 'access') r.shoulder! *= smooth(Math.min(1,t*6))
+    if (id === 'access') r.shoulder = (r.shoulder ?? 0)*smooth(Math.min(1,t*6))
     r.shoulder ??= height
   })
   outerLane(north,returning)

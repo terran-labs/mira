@@ -86,7 +86,7 @@ export interface LinkStart {
   readonly asks: boolean
   readonly geckoVisit: boolean
   /** A vehicle invitation enters without opening a lobby card. */
-  readonly direct?: ReturnType<typeof directMeet>
+  readonly direct?: ReturnType<typeof directMeet> | { planet: 'moon'; vehicle: 'buggy'; config: 0 }
   /** The planet whose card the lobby opens by itself. Undefined for a link that names a room or a world of its own, or no animal of its planet. */
   readonly card?: RecipeId
   /** True when the link begins on the seabed, where buoyant saved craft would float away (#1259). */
@@ -147,15 +147,18 @@ export function readLinkStart(
   clock: () => number = () => performance.now(),
   vanity: ResolvedVanityAlias | null = null,
 ): LinkStart {
-  const raw = query.get('meet'), direct = directMeet(query), asked = linkHour(query.get('time'))
+  const raw = query.get('meet'), invite = directMeet(query), asked = linkHour(query.get('time'))
   // A room, a seed or a world in the link is the world it means, whichever that is. Else it is its planet's public one.
   const own = ['room', 'seed', 'world'].some(key => query.has(key))
-  const activeVanity = !raw && !direct && !own && !query.has('forge') ? vanity : null
+  const activeVanity = !raw && !invite && !own && !query.has('forge') ? vanity : null
+  const requested = query.get('planet')?.trim().toLowerCase()
+  const raceway = activeVanity?.slug === 'lunar-raceway' && (!requested || requested === activeVanity.planet)
+  const direct = raceway ? { planet: 'moon', vehicle: 'buggy', config: 0 } as const : invite
   const vanityCyber = activeVanity?.meet === CYBER_MEET.vehicle
   const animal = meetAnimal(raw) ?? (activeVanity?.meet && !vanityCyber ? meetAnimal(activeVanity.meet) : undefined)
   // The aerodrome uses first-entry placement only. Reloads still restore the saved pose.
   const runway = query.get('planet') === 'moon' && raw && /^perilune(?:-low|-medium|-steep|-bank)?$/.test(raw)
-  const destination = animal ?? direct?.vehicle ?? (vanityCyber ? CYBER_MEET.vehicle : undefined) ?? (runway ? raw : undefined)
+  const destination = raceway ? 'perilune-access' : animal ?? invite?.vehicle ?? (vanityCyber ? CYBER_MEET.vehicle : undefined) ?? (runway ? raw : undefined)
   if (raw && !destination) log(`[meet] "${raw}" is not a destination this link knows (${MEET_LINKS.join(', ')}); starting at the pad`)
   let taken = false, restored = false, used = false, left = LINK_WAIT
   // A different ledge may be half a world away. Keep the requested local hour with the

@@ -258,6 +258,23 @@ describe('lobby-card-first readLinkStart & clean LobbyAddress handling (#1685)',
 })
 
 describe('Cloudflare Worker vanity routing & Open Graph metadata (#1685)', () => {
+  it.each(['mira.cc','beta.mira.cc'])('opens Lunar Raceway in a Buggy and shares the %s card', async host => {
+    const url = new URL('https://'+host+'/lunar-raceway')
+    const alias = resolveVanityAlias(url.pathname)
+    const start = readLinkStart(url.searchParams, () => {}, false, undefined, alias)
+    expect(start.direct).toEqual({ planet:'moon', vehicle:'buggy', config:0 })
+    expect(start.asks).toBe(true)
+    for (const override of ['room=party','world=ice.1','planet=ice','forge=1','meet=yeti','seed=123']) {
+      expect(readLinkStart(new URLSearchParams(override), () => {}, false, undefined, alias).direct).toBeUndefined()
+    }
+    const reply = await worker.fetch(new Request(url,{headers:{'user-agent':'Discordbot/2.0'}}),makeWorkerEnv())
+    expect(reply.status).toBe(200)
+    const html = await reply.text()
+    expect(html).toContain('property="og:title" content="Lunar Raceway on the Moon | Mira"')
+    expect(html).toContain('property="og:description" content="'+alias!.ogDescription+'"')
+    expect(html).toContain('property="og:url" content="'+url.href+'"')
+  })
+
   it('serves 200 HTML for vanity aliases, injects bespoke OG tags for crawlers, and rewrites beta origins', async () => {
     const env = makeWorkerEnv()
     const human = await worker.fetch(new Request('https://mira.cc/Yeti', { headers: { 'user-agent': 'Mozilla/5.0' } }), env)

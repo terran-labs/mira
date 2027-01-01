@@ -15,6 +15,8 @@ import { moonMarkerSite } from '../../src/world/terrain/moonMarkerLayout'
 import { materializationPointOf } from '../../src/world/terrain/spawn'
 import { harness } from '../vehicles2/harness'
 import { sharedTerrain } from './sharedTerrain'
+import { Quaternion, Vector3 } from 'three/webgpu'
+import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { followRoute, type P } from './spaceBaseDriver'
 
 beforeAll(initPhysics)
@@ -71,7 +73,7 @@ it.each([canonicalSeed('moon'), 23956, 42, 219, 553386, 333409])('keeps the entr
   expect(wrapDistance(foot.x, foot.z, x, z, data.size)).toBeGreaterThan(ramp[0].half)
 })
 
-for (const kind of ['buggy','omega','cyber','rey'] as const) it.each([
+for (const kind of ['buggy','omega','cyber','rey','zorb'] as const) it.each([
   ['access',1.62], ['access',9.81], ['recovery',1.62], ['recovery',9.81],
 ] as const)(kind+' drives across dust and up the %s ramp at %f m/s²', (id, gravity) => {
   const { sampler, site, ground, data } = course(canonicalSeed('moon'))
@@ -97,6 +99,27 @@ for (const kind of ['buggy','omega','cyber','rey'] as const) it.each([
     for (const {centre:[u,y,v]} of rows) if (v < gate.z-18) {
       const p = coursePoint(site,u,v)
       route.push([p.x,site.y+y,p.z])
+    }
+    if (kind === 'zorb') {
+      const start = point(gate.x,gate.z)
+      const v = new MiraBuggy(h.game,h.terrain,new Vector3(start[0],start[1]+3,start[2]))
+      v.isLocal = false
+      v.input.zorb = true
+      v.zorbView = new Quaternion().setFromAxisAngle(new Vector3(0,1,0),site.yaw)
+      const seq = v.teleportSeq
+      for (let i=0; i<2500; i++) {
+        const velocity = v.body.linvel()
+        v.input.y = Math.max(-.25,Math.min(1,(10-Math.hypot(velocity.x,velocity.z))*.25))
+        h.step(v)
+        const p = v.body.translation()
+        const [u,y,w] = route.at(-1)!
+        if (Math.hypot(u-p.x,w-p.z)<3 && p.y>y && p.y<y+6) {
+          expect(v.zorbed).toBe(true)
+          expect(v.teleportSeq).toBe(seq)
+          return
+        }
+      }
+      throw Error('Zorb missed the crest at '+JSON.stringify(v.body.translation()))
     }
     expect(followRoute(h,route,id,kind,0,gravity)).toBeNull()
   } finally { h.world.free() }

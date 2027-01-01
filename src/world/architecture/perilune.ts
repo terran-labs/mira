@@ -132,12 +132,14 @@ export function gradeRaceway(data: HeightSampler['data']) {
     const centre = coursePoint(site,gate.x,gate.z)
     // Cap the change of elevation so both sides of the dip stay driveable.
     const floor = Math.max(site.y-64,sampler.heightAt(centre.x,centre.z))
+    // Snap once. At half-cell coordinates a tiny yaw error can round
+    // adjacent samples onto the same vertex and leave holes in the gate.
+    const cx = Math.round((centre.x+size/2)/cell), cz = Math.round((centre.z+size/2)/cell)
+    const c = Math.round(Math.cos(site.yaw)), s = Math.round(Math.sin(site.yaw))
+    const vertex = (v: number) => ((v%(n-1))+(n-1))%(n-1)
     const radius = Math.ceil(150/cell)
     for (let i = -radius; i <= radius; i++) for (let j = -radius; j <= radius; j++) {
-      const p = coursePoint(site,gate.x+i*cell,gate.z+j*cell)
-      const ix = Math.round((wrapCoord(p.x,size)+size/2)/cell)%(n-1)
-      const iz = Math.round((wrapCoord(p.z,size)+size/2)/cell)%(n-1)
-      const at = iz*n+ix
+      const at = vertex(cz-s*i+c*j)*n+vertex(cx+c*i+s*j)
       const side = Math.max(0,Math.abs(i*cell)-26)
       const along = Math.max(0,Math.abs(j*cell)-gateHalfLength-10)
       const t = Math.min(1,Math.hypot(side,along)/90)
