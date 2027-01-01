@@ -29,6 +29,7 @@ import { buildRtinChunks, chunkCellsFor, maxFinestCellsFor } from '../../src/wor
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { insetHoleCells } from '../../src/world/terrain/terrainInsets'
 import { createVehicle } from '../../src/vehicles'
+import { sharedTerrain } from './sharedTerrain'
 
 beforeAll(initPhysics)
 afterEach(() => { for (const p of params.all()) params.set(p.def.id, p.def.default) })
@@ -54,19 +55,20 @@ function raycastGround(world: RAPIER.World, x: number, z: number): number | null
   return hit ? 1200 - hit.timeOfImpact : null
 }
 
+const bytes = (a: Float32Array) => Buffer.from(a.buffer, a.byteOffset, a.byteLength)
+
 describe('terrain.gridStep saved-world bit-exactness and tiering (#1352)', () => {
-  it('keeps legacy omitted gridStep bit-identical to explicit 4 m on Glacial and Alpine', () => {
-    for (const recipe of ['ice', 'alpine'] as const) {
-      const seed = recipe === 'ice' ? 827566 : 373048
-      const legacy = generateTerrain(seed, settingsForRecipe(recipe, undefined))
-      const explicit4 = generateTerrain(seed, settingsForRecipe(recipe, 4))
-      expect(legacy.resolution).toBe(513)
-      expect(legacy.cell).toBe(4)
-      expect(explicit4.resolution).toBe(513)
-      expect(explicit4.cell).toBe(4)
-      expect(legacy.heights).toEqual(explicit4.heights)
-      expect(legacy.volcanic).toEqual(explicit4.volcanic)
-      expect(legacy.roadDist).toEqual(explicit4.roadDist)
+  it.each(['ice', 'alpine'] as const)('keeps legacy omitted gridStep bit-identical to explicit 4 m on %s', recipe => {
+    const seed = recipe === 'ice' ? 827566 : 373048
+    const legacy = generateTerrain(seed, settingsForRecipe(recipe))
+    const explicit4 = sharedTerrain(seed, settingsForRecipe(recipe, 4))
+    expect(legacy.resolution).toBe(513)
+    expect(legacy.cell).toBe(4)
+    expect(explicit4.resolution).toBe(513)
+    expect(explicit4.cell).toBe(4)
+    // Compare every bit without walking 513 x 513 properties per array in Vitest.
+    for (const field of ['heights', 'volcanic', 'roadDist'] as const) {
+      expect(bytes(legacy[field]).equals(bytes(explicit4[field])), field).toBe(true)
     }
   })
 
@@ -215,13 +217,13 @@ describe('physical 2 m heightfield invariants (Glacial 827566 & Alpine 373048)',
       for (const lv of ch.levels) {
         const vCount = lv.positions.length / 3
         expect(vCount).toBeLessThanOrEqual(65535)
-        for (let k = 0; k < lv.indices.length; k++) expect(lv.indices[k]).toBeLessThan(vCount)
+        expect(lv.indices.every(index => index < vCount), 'RTIN indices fit the vertex buffer').toBe(true)
       }
     }
   }, 60_000)
 
   it('keeps Alpine rev 2 geomorphology macro-heights consistent and finite at 2 m', () => {
-    const d4 = generateTerrain(373048, settingsForRecipe('alpine', 4))
+    const d4 = sharedTerrain(373048, settingsForRecipe('alpine', 4))
     const d2 = generateTerrain(373048, settingsForRecipe('alpine', 2))
     expect(d2.resolution).toBe(1025)
     expect(d2.cell).toBe(2)

@@ -115,11 +115,22 @@ describe('Glacial walruses and small life (#1512)', () => {
       for (const sys of s.systems) await sys.warmCpuDuringBatch?.(async () => {})
       const herd = () => builtAnimalSkins(s.scene.getObjectByName('Walrus haul out')!).length
       expect(herd()).toBe(0)
+      // Node uses a zero-delay timer for each frame. Charge each yield a full
+      // slice and step those frames independently of the runner's CPU load.
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      let elapsed = 0
+      vi.spyOn(performance, 'now').mockImplementation(() => elapsed += 3)
       s.game.worldInView = true
       s.fauna.update(.1)
       expect(herd()).toBe(0)
-      await expect.poll(herd).toBeGreaterThan(0)
-    } finally { s.fauna.dispose() }
+      await vi.advanceTimersToNextTimerAsync()
+      expect(herd(), 'the first slice leaves work for later frames').toBe(0)
+      await vi.runAllTimersAsync()
+      expect(herd()).toBeGreaterThan(0)
+    } finally {
+      vi.useRealTimers()
+      s.fauna.dispose()
+    }
   })
 
   it('finishes the nursery in slices before it comes into sight', async () => {
