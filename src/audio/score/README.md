@@ -47,7 +47,7 @@ comparison. `tools/lobby-audio-render.mjs` renders the lobby and the opening off
 loudness and spectrum summary.
 
 A world at rest may let its plucked notes lead (`rest: 'notes'` in `WorldThemes.ts`, #1973, the
-owner's choice of 1 January 2027 for Fire): the held layers drop back until the vehicle is under
+owner's choice of 1 January 2027 for Fire and Alpine): the held layers drop back until the vehicle is under
 way or a release wants them.
 
 ## The arc

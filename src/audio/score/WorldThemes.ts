@@ -62,7 +62,7 @@ const THEMES = {
   alpine: {
     // High Pass: D–A–E and the answer at beat six, transposed into the world's mode.
     // The road ostinato's 0/.77/1.54/2/2.77/3.48 beats sit at 0/3/6/8/11/14 here.
-    title: 'High Pass', restBpm: 78, cruiseBpm: 110,
+    title: 'High Pass', restBpm: 78, cruiseBpm: 110, rest: 'notes',
     harmony: [[0, 5, 2, 6], [0, 5, 3, 6]],
     phrases: [
       [[0, 0, 5], [6, 4, 5], [12, 1, 8], [24, 2, 3], [28, -1, 3]],
