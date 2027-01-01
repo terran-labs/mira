@@ -45,8 +45,10 @@ export const CYBER_HEIGHT = 1.7938
 export const CYBER_SHAPE: CyberShape = {
   sill: [0.79, 0.257],
   stations: [
-    { z: -CYBER_HALF_LENGTH, belt: [0.67, 0.90], top: [0.67, 1.012], sill: 0.48 },
-    { z: -2.57, belt: [1, 1.107], top: [1, 1.108], sill: 0.325 },
+    // Keep the low-poly skid ramp inside the bumper. A vertical chin catches
+    // the bank before the front tires can take load on a 55 degree climb.
+    { z: -CYBER_HALF_LENGTH, belt: [0.67, 0.96], top: [0.67, 1.012], sill: 0.935 },
+    { z: -2.57, belt: [1, 1.107], top: [1, 1.108], sill: 0.65 },
     { z: -2.18, belt: [1.0158, 1.026], top: [0.954, 1.243], sill: 0.312 },
     { z: -1.42, belt: [1, 1.16], top: [0.868, 1.492] },
     { z: -0.50, belt: [1, 1.205], top: [0.768, CYBER_HEIGHT] },

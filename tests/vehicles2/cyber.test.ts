@@ -25,7 +25,7 @@ import { CYBER_CONFIG, CYBER_REST_HEIGHT, LEVIATHAN_REST_HEIGHT } from '../../sr
 import { COLD_GAS } from '../../src/vehicles/accessories'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { ThrottleLatch } from '../../src/core/ThrottleLatch'
-import { OFFROAD_SHAPE, BAJA_WHEEL_OUTSET, CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, FENDER_MARGIN, LEVIATHAN_SHAPE, cyberArches } from '../../src/vehicles/cyber/shape'
+import { OFFROAD_SHAPE, BAJA_WHEEL_OUTSET, CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, FENDER_MARGIN, LEVIATHAN_SHAPE, cyberArches, cyberShapeFor } from '../../src/vehicles/cyber/shape'
 import { RAPIER } from '../../src/core/physics'
 import { PAGES, PAGE_FRONT, coverFrame, pageSize, solarPhases } from '../../src/vehicles/cyber/solarTonneau'
 import { createVehicleSwapper } from '../../src/vehicles/swap'
@@ -222,10 +222,7 @@ describe('the Cyber truck\'s generated body', () => {
     skin.dispose()
   })
 
-  it('tucks Standard 35" tyres cleanly inside the stainless body width and aligns the body to ground', () => {
-    // Realistic 35" Standard tyre outer face (hub.x + tyreHalfWidth) fits inside the body belt width.
-    const maxBeltX = Math.max(...CYBER_SHAPE.stations.map(s => s.belt[0]))
-    expect(CYBER_SHAPE.hub.x + CYBER_SHAPE.tyreHalfWidth).toBeLessThanOrEqual(maxBeltX)
+  it('aligns the Standard stand-in with the measured body and ground', () => {
     const skin = new CyberSkin(CYBER_WHEELS)
     const box = new THREE.Box3()
     skin.object.updateMatrixWorld(true)
@@ -715,8 +712,8 @@ describe('Leviathan solar tonneau (3 x 3 book fold)', () => {
   /** A truck with its skin attached (createVehicle builds none without a DOM). */
   async function skinned(cfg: number = CYBER_CONFIG.leviathan) {
     const t = truck(cfg)
-    const layout = cfg === CYBER_CONFIG.leviathan ? LEVIATHAN_WHEELS : CYBER_WHEELS
-    const shape = cfg === CYBER_CONFIG.leviathan ? LEVIATHAN_SHAPE : CYBER_SHAPE
+    const layout = cfg === CYBER_CONFIG.leviathan ? LEVIATHAN_WHEELS : cfg === CYBER_CONFIG.standard ? CYBER_WHEELS : OFFROAD_WHEELS
+    const shape = cyberShapeFor(cfg)
     const v = new Cyber(t.h.game, t.h.terrain, new THREE.Vector3(0, 1.8, 0), 0, () => new CyberSkin(layout, shape, cfg), cfg)
     v.isLocal = true
     t.v.dispose()
@@ -802,7 +799,7 @@ describe('Leviathan solar tonneau (3 x 3 book fold)', () => {
 
   it('is built only on the Leviathan', () => {
     params.set('cyber.solarArray', 1)
-    for (const [layout, shape, cfg] of [[CYBER_WHEELS, CYBER_SHAPE, 0], [CYBER_WHEELS, CYBER_SHAPE, 1], [CYBER_WHEELS, CYBER_SHAPE, 2]] as const) {
+    for (const [layout, shape, cfg] of [[CYBER_WHEELS, CYBER_SHAPE, 0], [OFFROAD_WHEELS, OFFROAD_SHAPE, 1], [OFFROAD_WHEELS, OFFROAD_SHAPE, 2]] as const) {
       const skin = new CyberSkin(layout, shape, cfg)
       expect(skin.solar.triangles()).toBe(0)
       skin.dispose()

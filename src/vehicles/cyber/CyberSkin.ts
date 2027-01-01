@@ -1,8 +1,8 @@
 /**
  * Photorealistic Cyber exoskeleton skin (issue 450):
- *   - Generates the stock body, cabin, lights, wheels and distant geometry from the authored
- *     dimensions. Behemoth, Tracks and Leviathan compose their configuration deltas over this
- *     base. Tracks also mounts the fleet's shared mechanical pod.
+ *   - Standard mounts the Blender body and wheel kit with procedural jets.
+ *     Behemoth, Tracks and Leviathan share generated cabin hardware.
+ *     Tracks also mounts the fleet's shared mechanical pod.
  *   - Applies 100% procedural showroom PBR materials at runtime: brushed 30X stainless steel, matte
  *     automotive cladding, deep dark wheel-well liners, slatted vault tonneau, dark-satin alloy
  *     wheels, ventilated steel rotors, procedural rubber tyres & scrolling chevron tracks, and

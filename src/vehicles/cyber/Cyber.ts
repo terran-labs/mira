@@ -27,6 +27,7 @@ import { inHullBand } from '../lava'
 import { DriftTrialState, driftForceProbe, type DriftBuild } from '../chassis/DriftTrial'
 import { LAUNCH_UPRIGHT, LaunchState, launchSpringOffset, stepLaunch, type LaunchInput } from '../chassis/LaunchControl'
 import { TRACK_POD_LIFT, TRACK_POD_MAX_STEER_DEG, TRACK_POD_TARGET_LENGTH } from '../trackPod'
+import { trackUnseenBody } from '../unseenBody'
 import { Vehicle, createWaterWheels, createWheelEffects, type WaterWheel, type WheelEffect } from '../Vehicle'
 import type { ChassisSpec, SkinFactory, WheelSpec } from '../MiraBuggy'
 import {
@@ -70,7 +71,7 @@ function cyberAxlePair(axle: number, front: boolean, steerShare = 1): [WheelSpec
  * enclosed vault in Boat Mode while leaving the exterior body and fenders meeting the waterline.
  */
 export const CYBER_COCKPIT: CockpitVolume = { centre: [0, 0.38, -0.26], half: [0.83, 0.52, 1.16], radius: 0.20 }
-const OFFROAD_COCKPIT: CockpitVolume = { centre: [0, 0.40, -0.10], half: [0.75, 0.50, 1.18], radius: 0.28 }
+export const OFFROAD_COCKPIT: CockpitVolume = { centre: [0, 0.40, -0.10], half: [0.75, 0.50, 1.18], radius: 0.28 }
 export const LEVIATHAN_COCKPIT: CockpitVolume = { centre: [0, 0.44, 0.35], half: [0.88, 0.54, 1.55], radius: 0.32 }
 
 export const CYBER_WHEELS: readonly WheelSpec[] = [
@@ -590,7 +591,7 @@ export class Cyber extends Vehicle {
       const wheel = this.wheels[i], w = this.waterWheels[i]
       w.x = wheel.side * hubX
       w.z = this.wheelZ(wheel)
-      w.y = Math.min(bumpY - this.drop[i], this.skin?.maxHubY(i, w.z) ?? Infinity)
+      w.y = Math.min(bumpY - this.drop[i], this.skin?.maxHubY?.(i, w.z) ?? Infinity)
       w.radius = radius
       w.width = width
       w.length = length
@@ -701,7 +702,8 @@ export class Cyber extends Vehicle {
       this.skinReady = true
       this.showBody()
       this.object.userData.ridePartsVersion = ((this.object.userData.ridePartsVersion as number) || 0) + 1
-    })
+    }, show => this.whenUnseen(show))
+    if (this.mounting && typeof window !== 'undefined') trackUnseenBody(this.mounting.ready)
     this.placeWheels(1)
   }
 
