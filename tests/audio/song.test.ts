@@ -9,7 +9,7 @@ import { engineIdle } from '../../src/audio/params'
 import { VEHICLE_KINDS } from '../../shared/protocol'
 import { ChimeSong, harmony, vehicleName } from '../../src/audio/song/ChimeSong'
 import { HarpVoice } from '../../src/audio/song/HarpVoice'
-import { harpStage } from '../../src/audio/song/harpStage'
+import { drumStage, harpStage } from '../../src/audio/song/harpStage'
 import { chimeStage, ChimePart } from '../../src/audio/song/chimeStage'
 import { pitchOf, wordFor } from '../../src/world/chime/figure'
 import { chimeCue } from '../../src/world/creatures/obsidianFauna/chimeEncounter'
@@ -58,7 +58,7 @@ function fakeContext(sampleRate = 48000) {
     createConstantSource: () => node('constant', ['offset']),
     createBuffer: (_channels: number, length: number, rate: number) => {
       const data = new Float32Array(length)
-      return { length, numberOfChannels: 1, sampleRate: rate, getChannelData: () => data }
+      return { length, duration: length / rate, numberOfChannels: 1, sampleRate: rate, getChannelData: () => data }
     },
     createOscillator: () => node('osc', ['frequency', 'detune']),
     createBiquadFilter: () => node('biquad', ['frequency', 'Q', 'gain']),
@@ -661,6 +661,33 @@ describe('songs by rule: the live voice', () => {
 describe('the ice harp', () => {
   const part = { x: 3, y: 0, z: 4, hz: [523, 440, 392, 330, 262], notes: [{ time: 1001, blade: 0, force: .7 }, { time: 1003, blade: 4, force: .9 }] }
   afterEach(() => { harpStage.part = undefined })
+
+  it('cancels a queued drum beat on takeover and sounds simultaneous hands once each', () => {
+    const fake = fakeContext(), voice = new HarpVoice(fake.context, fake.output, drumStage)
+    const starts: number[] = [], stops: number[] = []
+    const make = fake.context.createBufferSource.bind(fake.context)
+    fake.context.createBufferSource = () => {
+      const source = make()
+      source.start = (at = 0) => { starts.push(at) }
+      source.stop = (at = 0) => { stops.push(at) }
+      return source
+    }
+    const beat = { time: 1000.25, blade: 0, force: .6 }
+    const update = () => voice.update(part, true, 0, 1000)
+    try {
+      drumStage.part = { ...part, hz: [82], notes: [beat] }
+      update()
+      drumStage.cancelPending!()
+      expect(stops).toEqual([0])
+      drumStage.part.notes = [{ ...beat, time: 1000.125 }, { ...beat, time: 1000.125 }]
+      update()
+      update()
+      expect(starts).toEqual([.25, .125, .125])
+    } finally {
+      voice.dispose()
+      drumStage.part = undefined
+    }
+  })
 
   it('strikes each note once at the moment the room gives it, and leaves nothing behind', () => {
     const fake = fakeContext(), voice = new HarpVoice(fake.context, fake.output), lag = 990

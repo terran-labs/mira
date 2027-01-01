@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { expect, it } from 'vitest'
-import { drumImpulse, drumPhrase, DRUM_RATE } from '../../src/audio/song/drumVoice'
+import { drumImpulse, drumPhrase, DRUM_OPENING, DRUM_RATE } from '../../src/audio/song/drumVoice'
 import { roomSeconds } from '../../src/core/clock'
 import { createGlacialResidents } from '../../src/world/creatures/glacialFauna'
 import { misses } from '../../src/world/creatures/glacialFauna/yetiForage'
@@ -82,12 +82,63 @@ it.each([526290, 5])('keeps the felt in the hand and on the skin at every downbe
     }
     const lifted = sample(first - .17)
     expect(lifted.y).toBeGreaterThan(DRUM.head + DRUM.felt)
-    for (const note of drum.part.notes) {
+    for (const [i, note] of drum.part.notes.entries()) {
       const hit = sample(note.time)
+      const hand = i < DRUM_OPENING || (i - DRUM_OPENING) % 2 ? 'R' : 'L'
+      expect(note.hand).toBe(hand)
+      expect(drum.hands[hand].lift).toBe(0)
+      expect(drum.hands[hand === 'R' ? 'L' : 'R'].lift).toBeGreaterThan(0)
       expect(Math.abs(hit.y - DRUM.felt - DRUM.head)).toBeLessThan(.01)
       expect(Math.hypot(hit.x, hit.z)).toBeLessThan(DRUM.radius / 2)
     }
-    console.info('Drum tuning', seed, drum.part.hz, 'first', first)
+    // The next wind-up starts before contact. Seek in both directions, as in a retake.
+    const hits = [
+      { time: first, hand: 'L', force: .4 },
+      { time: first + .18, hand: 'R', force: 1 },
+      { time: first + .32, hand: 'L', force: .8 },
+      { time: first + .45, hand: 'L', force: .5 },
+      { time: first + 4, hand: 'R', force: .6 },
+    ] as const
+    drum.setSchedule([...hits].reverse())
+    drum.cue(first + 2)
+    const clearance = (hand: 'L' | 'R') => {
+      const m = drum.hands[hand]
+      expect(m.gesture.held).toBe(true)
+      expect(m.at.distanceTo(m.gesture.grip)).toBeLessThan(.001)
+      return m.at.y + m.along.y * DRUM.shaft - DRUM.head - DRUM.felt
+    }
+    for (const { time, hand, force } of [...hits, hits[0]]) {
+      sample(time - .01)
+      expect(clearance(hand)).toBeGreaterThan(0)
+      sample(time)
+      expect(drum.age).toBe(0)
+      expect(drum.strength).toBe(force)
+      expect(clearance(hand)).toBeCloseTo(0, 6)
+      expect(clearance(hand === 'L' ? 'R' : 'L')).toBeGreaterThan(0)
+      sample(time + .01)
+      expect(clearance(hand)).toBeGreaterThan(0)
+    }
+    sample(first + 2)
+    expect(drum.age).toBeCloseTo(2 - .45)
+    expect(clearance('R')).toBeGreaterThan(0)
+    expect(clearance('L')).toBeGreaterThan(0)
+    expect(drum.part.notes.map(({ time, hand, force }) => ({ time, hand, force }))).toEqual(hits)
+    drum.setSchedule([{ time: first, hand: 'L' }, { time: first, hand: 'R', force: .3 }])
+    sample(first - .17)
+    expect(clearance('L')).toBeGreaterThan(clearance('R'))
+    sample(first)
+    expect(clearance('L')).toBeCloseTo(0, 6)
+    expect(clearance('R')).toBeCloseTo(0, 6)
+    drum.setSchedule([])
+    now = first
+    family.update(frame += 100)
+    expect(drum.part.notes).toEqual([])
+    expect(drum.age).toBe(Infinity)
+    expect(drum.gesture.held).toBe(false)
+    drum.clearSchedule()
+    family.update(frame += 100)
+    expect(drum.scheduled).toBe(false)
+    expect(new Set(drum.part.notes.map(n => n.hand))).toEqual(new Set(['L', 'R']))
   } finally {
     family.dispose()
     setDayClock(roomSeconds)
