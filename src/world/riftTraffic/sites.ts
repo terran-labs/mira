@@ -1,7 +1,9 @@
 import type { TerrainData } from '../terrain/generate'
 import type { HeightSampler } from '../terrain/sampler'
 import type { Point } from './tracks'
-import { wrapDistance } from '../../../shared/wrap'
+import { publicRift } from '../planetMapSite'
+import { length2D } from '../terrain/noise'
+import { wrapDelta } from '../../../shared/wrap'
 
 // Surveyed centres in world metres. The colony and port builders share these
 // anchors. Terrain settings and player builds take precedence over a survey.
@@ -37,7 +39,7 @@ const sites: Record<number, readonly [number, number, number, number]> = {
   47: [916, 772, 180, 884],
   45190: [-436, -856, 24, -876],
   76403: [608, -700, 372, -816],
-  102488: [-588, -736, -656, 564],
+  102488: [...publicRift.town, -656, 564],
   238933: [916, -724, 900, -324],
   269215: [-412, -916, -900, -528],
   373048: [824, -304, 408, 552],
@@ -51,47 +53,81 @@ const sites: Record<number, readonly [number, number, number, number]> = {
   997403: [728, -544, 612, 936],
 }
 
-export function destinations(data: TerrainData, ground: HeightSampler, start: Point,
-  reserved: (x: number, z: number, margin: number) => boolean) {
+export function* destinations(data: TerrainData, ground: HeightSampler,
+  reserved: (x: number, z: number, margin: number) => boolean, step: number) {
   const { size } = data
-  const distance = (a: Point, b: Point) => wrapDistance(a.x, a.z, b.x, b.z, size)
+  const distance = (a: Point, b: Point) => length2D(wrapDelta(a.x,b.x,size), wrapDelta(a.z,b.z,size))
+  // Adjacent footprints overlap. Cache the six metre clearance once
+  // per lattice point, independently of the terrain grid resolution.
+  const row = Math.floor(size / 4) + 1
+  const flags = new Uint8Array(row * row)
+  function taken(x: number, z: number) {
+    const i = (x+size/2)/4 + (z+size/2)/4 * row
+    if (i !== Math.floor(i)) return reserved(x,z,6)
+    if (!flags[i]) flags[i] = reserved(x,z,6) ? 1 : 2
+    return flags[i] === 1
+  }
   function fits(p: Point, town: boolean) {
-    const d = distance(start, p)
-    if (d < 400 || d > 1200) return false
     const r = town ? 108 : 76
     let low = Infinity, high = -Infinity
+    // The ports are square. Four corners rule out most steep slopes.
+    if (!town) {
+      const a=ground.heightAt(p.x-r,p.z-r), b=ground.heightAt(p.x+r,p.z-r)
+      const c=ground.heightAt(p.x-r,p.z+r), d=ground.heightAt(p.x+r,p.z+r)
+      low = Math.min(a,b,c,d)
+      high = Math.max(a,b,c,d)
+      if (high-low > 20) return false
+    }
     for (let i = -r; i <= r; i += 8) for (let j = -r; j <= r; j += 8) {
       if (town && i*i+j*j > r*r) continue
       const x = p.x+i, z = p.z+j
       const y = ground.heightAt(x,z)
       low = Math.min(low,y)
       high = Math.max(high,y)
-      if (high-low > (town ? 36 : 20) || reserved(x,z,6)) return false
+      if (high-low > (town ? 36 : 20) || taken(x,z)) return false
     }
     return true
   }
-  const pin = sites[data.seed]
-  if (pin && size === 2048) {
-    const town = {x:pin[0],z:pin[1]}, port = {x:pin[2],z:pin[3]}
-    if (fits(town, true) && fits(port, false)) return {town,port}
-  }
-  // Unsurveyed worlds get the same space and relief limits. Reject the
-  // common steep and flooded cases with five probes before the full scan.
-  function find(town?: Point) {
-    const r = town ? 76 : 108
-    for (const step of [48, 16, 4]) {
-      for (let x = r-size/2; x <= size/2-r; x += step) {
-        for (let z = r-size/2; z <= size/2-r; z += step) {
-          const p = {x,z}
-          if (town && distance(p,town) < 268) continue
-          const y = ground.heightAt(x,z), limit = town ? 20 : 36
-          if (Math.abs(ground.heightAt(x+r,z)-y) > limit || Math.abs(ground.heightAt(x-r,z)-y) > limit ||
-              Math.abs(ground.heightAt(x,z+r)-y) > limit || Math.abs(ground.heightAt(x,z-r)-y) > limit) continue
-          if (fits(p,!town)) return p
-        }
-      }
+  const pin = size === 2048 && step === 24 ? sites[data.seed] : undefined
+  if (pin) {
+    const town = { x: pin[0], z: pin[1] }, port = { x: pin[2], z: pin[3] }
+    if (distance(town,port) >= 360 && fits(town,true) && fits(port,false)) {
+      yield { town, ports: [port], surveyed: true }
     }
   }
-  const town = find(), port = town && find(town)
-  if (town && port) return {town,port}
+
+  function find(town: boolean) {
+    const r = town ? 108 : 76, limit = town ? 36 : 20
+    const found: Point[] = []
+    for (let x = r-size/2; x <= size/2-r; x += step) {
+      for (let z = r-size/2; z <= size/2-r; z += step) {
+        const p = {x,z}
+        if (found.some(q => distance(p,q) < 160)) continue
+        const y = ground.heightAt(x,z)
+        if (Math.abs(ground.heightAt(x+r,z)-y) > limit || Math.abs(ground.heightAt(x-r,z)-y) > limit ||
+            Math.abs(ground.heightAt(x,z+r)-y) > limit || Math.abs(ground.heightAt(x,z-r)-y) > limit) continue
+        if (fits(p,town)) found.push(p)
+      }
+    }
+    return found
+  }
+
+  // Survey both ends at the same spacing. A distant port can require
+  // crossing several ridges, so try towns with short connections first.
+  const ports = find(false)
+  if (!ports.length) return
+  const pairs = []
+  for (const town of find(true)) {
+    const choices = ports.filter(p => distance(town,p) >= 360 && distance(town,p) <= 1520)
+    if (!choices.length) continue
+    // A wider grid selects a different centre even on the same shelf.
+    // Try one independent approach before the expensive fine search.
+    if (step===48) {
+      yield { town, ports: choices, surveyed: true }
+      return
+    }
+    pairs.push({ town, ports: choices, surveyed: false, span: Math.min(...choices.map(p => distance(town,p))) })
+  }
+  pairs.sort((a,b) => a.span-b.span)
+  yield* pairs
 }
