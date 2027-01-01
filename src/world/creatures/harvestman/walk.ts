@@ -1,9 +1,9 @@
 /** Laboratory path for the spire root study. +X down the bank, +Z across it. */
 import * as T from 'three/webgpu'
-import { legOn, turnOnSpot, type CreatureLeg, type CreatureMember, type GaitSpec, type LegSpec } from '../../../world/creatures/plan'
-import { archedWalkPose, newCreaturePose, pathSeat, settlePose, standPose, type CreatureGround } from '../../../world/creatures/pose'
-import { chooseLimbPole, padTurn, solveLimb } from '../../../world/creatures/rig'
-import { placeOf } from '../../../world/creatures/chain'
+import { legOn, turnOnSpot, type CreatureLeg, type CreatureMember, type GaitSpec, type LegSpec } from '../plan'
+import { archedWalkPose, newCreaturePose, pathSeat, settlePose, standPose, type CreatureGround } from '../pose'
+import { chooseLimbPole, padTurn, solveLimb } from '../rig'
+import { placeOf } from '../chain'
 
 export const HIP = .78, RADIUS = .022, END = 2.88
 // A cross section at the 24.1 cm crest on 562949. The base slopes both ways.

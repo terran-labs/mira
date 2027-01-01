@@ -68,7 +68,7 @@ function shellPoint(a: number, b: number, extra = 0) {
 }
 
 function shell(skin: Skin, detail: Detail) {
-  skin.oval([96, 48, 20][detail], [28, 16, 10][detail], (a, b) => {
+  skin.oval([48, 32, 16][detail], [15, 11, 8][detail], (a, b) => {
     const y = sin(b), x = cos(a) * cos(b)
     const edge = y - x * .15 + .028 * cos(8 * a) * cos(b)
     const ribs = cos(16 * a - 3.5 * y) * cos(b) * (1 - smooth(x, .76, .96))
@@ -83,11 +83,11 @@ function shell(skin: Skin, detail: Detail) {
   // Little pale shoots follow the curve of the green saddle. At distance
   // the same seed heads remain, but their stems vanish into the colour.
   const ink = colour(0xffeb9d)
-  const lift = [.009, .021, .044][detail]
+  const lift = [.021, .032, .055][detail]
   function seed(a: number, b: number, width: number, height: number, slant: number) {
     const centre = [skin.point(shellPoint(a, b, lift + .002), ink)]
-    const rim = Array.from({length:[8, 6, 4][detail]}, (_, j) => {
-      const t = j * 2 * PI / [8, 6, 4][detail]
+    const rim = Array.from({length:[5, 4, 3][detail]}, (_, j) => {
+      const t = j * 2 * PI / [5, 4, 3][detail]
       return skin.point(shellPoint(a + slant * cos(t) + width * sin(t), b + height * cos(t), lift), ink)
     })
     skin.join(centre, rim)
@@ -102,7 +102,7 @@ function shell(skin: Skin, detail: Detail) {
     }
     seed(a + d * .066, b + .245, .022, .038, d * .01)
     seed(a + .20, b + .07, .023, .023, 0)
-    if (detail < 2) seed(a + .23, b + .44 + .1 * sin(j), .035, .023, 0)
+    if (detail === 0) seed(a + .23, b + .44 + .1 * sin(j), .035, .023, 0)
   }
 }
 
@@ -113,7 +113,7 @@ function eyes(skin: Skin, detail: Detail) {
     const right = new T.Vector3().crossVectors(normal, new T.Vector3(0, 1, 0)).normalize()
     const up = new T.Vector3().crossVectors(right, normal)
     function bead(centre: V, radius: number, depth: number, kind: 'eye' | 'light') {
-      const sides = kind === 'light' ? [8,6,4][detail] : [20,12,8][detail]
+      const sides = kind === 'light' ? [5,4,4][detail] : [12,8,6][detail]
       skin.oval(sides, Math.ceil(sides / 2), (a,b) => {
         const v = centre.clone().addScaledVector(normal, cos(b) * cos(a) * depth)
           .addScaledVector(right, cos(b) * sin(a) * radius).addScaledVector(up, sin(b) * radius)
@@ -157,30 +157,30 @@ function leg(skin: Skin, study: Study, i: number, frame: T.Matrix4, detail: Deta
   const shin = (u: number) => knee.clone().lerp(toe, u)
   add(socket, .025, amber, 0)
   add(hip.clone().addScaledVector(outward, -.009), .034, sun, 0, base, .12)
-  if (detail < 2) add(thigh(.022), .031, 0xf1b560, 0, base, .65)
+  if (detail === 0) add(thigh(.022), .031, 0xf1b560, 0, base, .65)
   add(thigh(.057), .024, amber, base)
-  if (detail < 2) add(thigh(.39).add(new T.Vector3(0, .013, 0)), .021, sun, base)
+  if (detail === 0) add(thigh(.39).add(new T.Vector3(0, .013, 0)), .021, sun, base)
   add(thigh(.86), .018, amber, base)
   add(thigh(.88), .02, milk, base)
   const start = thigh(.94), end = shin(.043)
-  for (let j = 0; j <= 4; j++) {
+  for (let j = 0; j <= 4; j += detail ? 2 : 1) {
     const f = j / 4
     const at = start.clone().lerp(knee, f).lerp(knee.clone().lerp(end, f), f)
     add(at, .0215, j === 4 ? sun : milk, base, base + 1, f)
   }
-  add(shin(.074), .018, amber, base + 1)
+  if (detail < 2) add(shin(.074), .018, amber, base + 1)
   add(shin(.39), .0155, sun, base + 1)
   add(shin(.405), .0185, milk, base + 1)
   add(shin(.467), .018, milk, base + 1)
   add(shin(.48), .015, amber, base + 1)
-  add(shin(.70), .013, 0xba7423, base + 1)
+  if (detail < 2) add(shin(.70), .013, 0xba7423, base + 1)
   add(shin(.82), .012, green, base + 1)
-  add(shin(.962), .01, green, base + 1)
+  if (detail < 2) add(shin(.962), .01, green, base + 1)
   add(shin(.991), .008, 0x233629, base + 1, base + 2, .5)
   // The last point, not a cap below the ankle, lands on the sampled plane.
   add(toe, 0, 0x233629, base + 2)
 
-  const sides = [9, 6, 4][detail]
+  const sides = [5, 4, 4][detail]
   let prev: number[] = []
   const across = new T.Vector3().crossVectors(knee.clone().sub(hip), toe.clone().sub(knee)).normalize()
   for (const [j, s] of stations.entries()) {

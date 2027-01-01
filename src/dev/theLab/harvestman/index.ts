@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import type { Model } from '../types'
-import { walkingStudy, bank, RADIUS, type Study } from './walk'
+import { walkingStudy, bank, RADIUS, type Study } from '../../../world/creatures/harvestman/walk'
 
 /** Keep the display and the feet on the same surveyed cross section. */
 export function ridge(ground = bank) {

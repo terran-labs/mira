@@ -1,8 +1,8 @@
 import * as T from 'three/webgpu'
 import type { Model } from '../types'
-import { coat, type Detail } from './coat'
+import { coat, type Detail } from '../../../world/creatures/harvestman/coat'
 import { ridge } from './index'
-import { HIP, walkingStudy } from './walk'
+import { HIP, walkingStudy } from '../../../world/creatures/harvestman/walk'
 
 const levels = ['near', 'middle', 'far'] as const
 const options = (labels: Record<string, string>) => Object.entries(labels).map(([value, label]) => ({value, label}))

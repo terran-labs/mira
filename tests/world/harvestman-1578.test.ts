@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { Vector3 as V } from 'three/webgpu'
-import { bank, RADIUS, walkingStudy, type Study } from '../../src/dev/theLab/harvestman/walk'
+import { bank, RADIUS, walkingStudy, type Study } from '../../src/world/creatures/harvestman/walk'
 import { chooseLimbPole } from '../../src/world/creatures/rig'
 
 const a=new V(),b=new V(),d=new V(),delta=new V()
