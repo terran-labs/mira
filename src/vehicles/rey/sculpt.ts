@@ -50,7 +50,7 @@ function makePalette(level: SculptLevel): Record<Exclude<Surface, 'jaw' | 'jawBl
     tread: craftMaterial('trim', 0x172432, { roughness: .83 }),
     gold: level !== 2 ? craftMaterial('trim', 0xd69b4d, { roughness: .32, metalness: .55 })
       : craftMaterial('trim', 0xb77b36, { roughness: .36, metalness: .63 }),
-    amber: lamp(0xffac31, 11),
+    amber: lamp(0xffac31, 15),
     core: lamp(0xe98412, 2.1),
     cyan: lamp(0x68dfff, 3.6),
     skin: craftMaterial('trim', GECKO_COLOURS.skin, { roughness: .64 }),
@@ -59,7 +59,7 @@ function makePalette(level: SculptLevel): Record<Exclude<Surface, 'jaw' | 'jawBl
     iris: craftMaterial('trim', 0xf79923, { roughness: eyeRoughness, metalness: .12 }),
     irisRim: craftMaterial('trim', 0x45200a, { roughness: level === 2 ? .29 : eyeRoughness }),
     pupil: craftMaterial('trim', 0x110906, { roughness: level === 2 ? .13 : .10 }),
-    enamel: craftMaterial('trim', 0xffcea3, { roughness: .31, metalness: .19 }),
+    enamel: craftMaterial('trim', 0xffdabb, { roughness: .31, metalness: .19 }),
   }
 }
 
@@ -379,7 +379,7 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
 
   const colour = new T.Color(), ivory = new T.Color(0xf2e5cf), ceramicTint = new T.Color(0xaebfd0)
   // The breastplate has a warm pearl finish, still tinted by custom paint.
-  const champagne = new T.Color(0xffcea3)
+  const champagne = new T.Color(0xffdabb)
   const setColors = (bodyHex: string, skinHex: string, trim?: string) => {
     palette.ceramic.color.copy(colour.set(bodyHex)).lerp(ivory, .1)
     palette.enamel.color.copy(palette.ceramic.color).multiply(champagne)

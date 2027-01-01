@@ -94,13 +94,20 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
 
   const chestFront = (x: number, y: number) => frontOf(profile, x, y)
   const seat = (x: number, y: number) => chestFront(x, y) + .001
-  const panel = (points: [number, number][], lift: number, bevel = .93) =>
-    armor(add, points, seat, lift, 'enamel', 'gold', bevel)
+  // Packing transforms each mesh into the skeleton's bind pose in place.
+  // Keep faces in torso space until every light has sampled its triangles.
+  const faces: T.BufferGeometry[] = []
+  const panel = (points: [number, number][], lift: number, bevel = .93) => {
+    const face = plate(points, seat, lift, bevel)
+    add('gold', splitPlate(face))
+    faces.push(face)
+    return face
+  }
   type Path = [number, number][]
   const trace = (surface: Surface, path: Path, width: number, under: (x: number, y: number) => number) =>
     add(surface, inlay(path, width, under))
   const inset = (face: T.BufferGeometry) => (x: number, y: number) =>
-    (plateDepth(face, x, y) ?? chestFront(x, y)) - .0016
+    (plateDepth(face, x, y) ?? chestFront(x, y)) - .0022
 
   // A raised ivory socket with a narrow gold reveal and a light set
   // down inside the bevel. The amber glass recedes toward the centre.
@@ -116,8 +123,9 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
   panel([[-.092, .446], [.092, .446], [.075, .413], [.036, .402],
     [0, .422], [-.036, .402], [-.075, .413]], .012)
   const collarFront = (x: number, y: number) => frontOf(collar, x, y) - .002
-  trace('gold', [[-.099, .487], [-.052, .484], [-.040, .474], [0, .473],
-    [.040, .474], [.052, .484], [.099, .487]], .004, collarFront)
+  trace('gold', [[-.099, .487], [-.089, .486], [-.074, .485], [-.052, .484], [-.040, .474],
+    [-.02, .473], [0, .473], [.02, .473], [.040, .474], [.052, .484], [.074, .485],
+    [.089, .486], [.099, .487]], .004, collarFront)
   const keel = panel([[-.03, .318], [0, .302], [.03, .318], [.023, .259], [-.023, .259]], .014)
   for (const side of [-1, 1]) {
     const mirror = (path: Path): Path => side === 1 ? path
@@ -132,14 +140,13 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
     const lower = panel(mirror([[.057, .242], [.128, .272], [.18, .312],
       [.165, .256], [.128, .211]]), .013)
     const front = inset(breast)
-    // The wide amber tracks sit in narrow bronze channels. Stop each
-    // run before the bevel to keep the light from breaking at a seam.
-    const upper = mirror([[.17, .367], [.15, .361], [.128, .355], [.107, .349], [.104, .339]])
-    const arc = mirror([[.169, .336], [.147, .328], [.139, .324], [.127, .302],
+    // The hot center of each strip follows a wider amber channel.
+    const upper = mirror([[.17, .367], [.16, .364], [.15, .361], [.128, .355], [.107, .349], [.104, .339]])
+    const arc = mirror([[.169, .336], [.159, .332], [.147, .328], [.139, .324], [.127, .302],
       [.112, .289], [.097, .279], [.088, .277]])
     for (const path of [upper, arc]) {
-      trace('gold', path, .012, front)
-      trace('amber', path, .0068, (x, y) => front(x, y) - .001)
+      trace('core', path, .012, front)
+      trace('amber', path, .0068, (x, y) => front(x, y) - .0014)
     }
     trace('cyan', mirror([[.104, .339], [.103, .333], [.102, .325]]), .008, front)
     trace('cyan', mirror([[.158, .275], [.151, .271], [.145, .269]]), .006, inset(lower))
@@ -154,16 +161,17 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
       }
     }
   }
-  if (level === 1) return
-  // The shallow back housing fits in the space under the pinned linen yoke.
-  add('shell', loft([[.18, .066, .024], [.209, .095, .042], [.368, .104, .047],
-    [.412, .078, .032], [.424, 0, 0]], 8, undefined, .52).translate(0, 0, .128))
   // The first flex plate slots between the turned lower breastplate edges.
   const bridge = panel([[-.128, .208], [-.026, .256], [.026, .256], [.128, .208],
     [.108, .188], [0, .176], [-.108, .188]], .015)
   for (const side of [-1, 1]) {
     trace('cyan', [[side * .079, .217], [side * .072, .22], [side * .064, .222]], .005, inset(bridge))
   }
+  for (const face of faces) add('enamel', face)
+  if (level === 1) return
+  // The shallow back housing fits in the space under the pinned linen yoke.
+  add('shell', loft([[.18, .066, .024], [.209, .095, .042], [.368, .104, .047],
+    [.412, .078, .032], [.424, 0, 0]], 8, undefined, .52).translate(0, 0, .128))
   for (let i = 1; i < 3; i++) {
     const y = .244 - i * .073, w = .126 - .010 * i
     armor(add, [[-w, y + .001], [0, y + .019], [w, y + .001], [.88 * w, y - .039],

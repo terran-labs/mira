@@ -1,7 +1,8 @@
 import { expect, it, onTestFinished } from 'vitest'
-import { Mesh, SkinnedMesh, Vector3 } from 'three/webgpu'
+import { type BufferGeometry, Mesh, SkinnedMesh, Vector3 } from 'three/webgpu'
 import { ReyRig, type ReyPoseInput } from '../../src/vehicles/rey/ReyRig'
-import { farTail } from '../../src/vehicles/rey/sculptForms'
+import { plateDepth } from '../../src/vehicles/rey/sculptGeometry'
+import { farTail, torsoForms } from '../../src/vehicles/rey/sculptForms'
 import { GliderPose, gliderGrip } from '../../src/vehicles/rey/boardGlider'
 
 const idle: ReyPoseInput = {
@@ -71,6 +72,37 @@ it('has one smooth convex rear skull from the nape over the crown', () => {
     z0 = z
   }
   expect(gradient).toBeLessThan(0)
+})
+
+it.each([0, 1] as const)('keeps the chest lights visible after packing at detail %i', level => {
+  const { rig } = rider()
+  const plates: BufferGeometry[] = [], lights: BufferGeometry[] = []
+  // The packer moves vertices into the bind pose as soon as it receives
+  // them. A second projection against a moved plate buries the light.
+  rig.torso.updateMatrix()
+  torsoForms((surface, g) => {
+    g.applyMatrix4(rig.torso.matrix)
+    if (surface === 'enamel') plates.push(g)
+    if (surface === 'amber' || surface === 'cyan') lights.push(g)
+    onTestFinished(() => g.dispose())
+  }, level)
+  const sides = new Set<number>()
+  const center = new Vector3(), vertex = new Vector3()
+  for (const light of lights) {
+    const p = light.attributes.position, index = light.index!
+    for (let i = 0; i < index.count; i += 3) {
+      center.set(0, 0, 0)
+      for (let j = 0; j < 3; j++) center.add(vertex.fromBufferAttribute(p, index.getX(i + j)))
+      const { x, y, z } = center.divideScalar(3)
+      // Exclude the cylindrical neck ring and the recessed central lens.
+      if (Math.abs(x) < .06 || y > rig.torso.position.y + .40) continue
+      const depth = Math.min(...plates.map(plate => plateDepth(plate, x, y) ?? Infinity))
+      expect(Number.isFinite(depth)).toBe(true)
+      expect(z).toBeLessThan(depth)
+      sides.add(Math.sign(x))
+    }
+  }
+  expect(sides.size).toBe(2)
 })
 
 it('keeps the far tail sleeve on the body side of the midpoint', () => {
