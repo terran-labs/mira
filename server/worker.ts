@@ -31,6 +31,7 @@ import {
   newPlayerId, playerCookie, playersTodayDigest, readPlayerId, readPlayersTodayDigest,
 } from './playersToday'
 export { PlayersTodayDO } from './playersToday'
+import { TrailBook, type TrailStore } from './driverTrails'
 import { ATTACHMENT_HEARD_MS, ATTACHMENT_PAUSE_MS, BUILD_STORE_KEYS, CLOCK_MS, type Peer, Room, snapshotHoldDeadline, type RoomSnapshot } from './room'
 import { REJOIN_GRACE } from '../src/modes/params'
 import type { VoiceChannel } from '../shared/voice'
@@ -1099,6 +1100,23 @@ const OCCUPANCY_PREFIX = 'occupancy:'
 export class RoomDO {
   private room: Room | null = null
   private snapshot: RoomSnapshot | undefined
+  private trails = new TrailBook()
+
+  // Trail expiry shares the DO alarm. An earlier clock or hold always wins.
+  private async armTrailExpiry(): Promise<void> {
+    const storage = this.state.storage
+    if (!Number.isFinite(this.trails.expires) || !storage.getAlarm) return
+    const alarm = await storage.getAlarm()
+    const expiry = this.trails.expires
+    if (Number.isFinite(expiry) && (alarm == null || expiry < alarm)) await storage.setAlarm(expiry)
+  }
+
+  private async storeTrails(): Promise<void> {
+    const saved = this.trails.snapshot(Date.now())
+    if (saved.length) await this.state.storage.put('driverTrails', saved)
+    else await this.state.storage.delete?.('driverTrails')
+    await this.armTrailExpiry()
+  }
   private readonly peers = new WeakMap<WebSocket, Peer>()
   private readonly openingWorld = new WeakSet<WebSocket>()
   /** When each socket's attachment last took a pause/session change (ms): see ATTACHMENT_PAUSE_MS. */
@@ -1123,6 +1141,9 @@ export class RoomDO {
   constructor(private readonly state: DurableObjectState, private readonly env: Env) {
     state.blockConcurrencyWhile(async () => {
       this.snapshot = await state.storage.get<RoomSnapshot>('room')
+      const saved = await state.storage.get<TrailStore>('driverTrails').catch(() => undefined)
+      this.trails = new TrailBook(saved)
+      if (saved?.length && this.trails.expires === Infinity) await state.storage.delete?.('driverTrails')
       // Banishes are kept apart from the snapshot (server/banish.ts): a world's reset never clears them.
       this.banishes = await state.storage.get('banishes')
       // The build is kept apart from the snapshot too (#542): a key for each half, written only when
@@ -1761,7 +1782,7 @@ export class RoomDO {
     if (room.publicEmptyUntil > Date.now()) {
       this.clockAt = 0
       this.stopClock(room, 'empty')
-      void this.state.storage.setAlarm(room.publicEmptyUntil)
+      void this.state.storage.setAlarm(Math.min(this.trails.expires, room.publicEmptyUntil))
       return
     }
     if (room.connectionCount === 0) {
@@ -1780,7 +1801,7 @@ export class RoomDO {
       this.clockAt = 0
       this.stopClock(room, 'only_held')
       const deadline = room.holdDeadline || (Date.now() + REJOIN_GRACE * 1000)
-      void this.state.storage.setAlarm(Math.max(Date.now() + 1000, deadline + 2000))
+      void this.state.storage.setAlarm(Math.min(this.trails.expires, Math.max(Date.now() + 1000, deadline + 2000)))
     }
   }
 
@@ -1827,7 +1848,9 @@ export class RoomDO {
         }
         return
       }
+      if (this.trails.expires <= Date.now()) await this.storeTrails()
       await this.runAlarm()
+      await this.armTrailExpiry()
     } catch (error) {
       // Logged, then thrown on so the runtime retries the alarm as before.
       logError('error', error, { where: 'alarm', room: this.tag() })
@@ -1942,6 +1965,8 @@ export class RoomDO {
     const room = new Room(name, {
       channel,
       createdWorld,
+      trailBook: () => this.trails,
+      saveTrails: () => this.state.waitUntil(this.storeTrails().catch(() => {})),
       onPersist: (s) => { this.snapshot = s; void this.state.storage.put('room', s) },
       banishes: this.banishes,
       onBanishes: (list) => void this.state.storage.put('banishes', list),

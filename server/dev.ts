@@ -10,6 +10,7 @@ import { createdPublicRoom, exactPublicBase, exactPublicRoom, MEET_ROOM_SOFT_CAP
 import type { Channel } from '../shared/channel'
 import { createServer } from 'node:http'
 import { WebSocket, WebSocketServer } from 'ws'
+import { TrailBook } from './driverTrails'
 import { CLOCK_MS, Room } from './room'
 import { parseRequestUrl, roomName } from './util'
 import { logError, logEvent } from './log'
@@ -27,6 +28,13 @@ const channel: Channel = process.env.MIRA_CHANNEL === 'beta' ? 'beta' : 'product
 // Room voice, when the four VOICE_* values are in this process's environment (server/voiceProvider.ts).
 const devVoiceConfig = voiceConfig(process.env)
 const devVoice = devVoiceConfig ? new CloudflareRealtime(devVoiceConfig) : null
+
+// Empty rooms are dropped immediately. Keep their anonymous routes across
+// reconnects, with a hard cap even when a test creates many room names.
+const history = new Map<string, TrailBook>()
+setInterval(() => {
+  for (const book of history.values()) book.prune(Date.now())
+}, 60_000).unref()
 
 const service = createNodeRoomService({
   Room: Room as never,
@@ -60,6 +68,13 @@ const service = createNodeRoomService({
 }, {
   resolveChannel: () => channel,
   roomOptions: {
+    trailBook(name: string) {
+      const book = history.get(name) ?? new TrailBook()
+      history.delete(name)
+      history.set(name, book)
+      if (history.size > 128) history.delete(history.keys().next().value!)
+      return book
+    },
     creatorKeySha256: process.env.CREATOR_KEY_SHA256,
     devOpenPortalCreator: process.env.CREATOR_KEY_SHA256 === undefined,
     reservedNames: process.env.CREATOR_RESERVED_NAMES,
