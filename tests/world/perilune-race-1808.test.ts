@@ -1,8 +1,12 @@
-import { beforeAll, expect, it } from 'vitest'
-import { Vector3 } from 'three/webgpu'
-import { initPhysics, RAPIER } from '../../src/core/physics'
+import { beforeAll, expect, it, vi } from 'vitest'
+import { Group, MeshStandardMaterial, Vector3 } from 'three/webgpu'
+import { captureWorldClocks, holdWorldClocks } from '../../src/core/clock'
+import { setWaterClock } from '../../src/world/water/seaWaves'
+import { ARCH_PALETTES } from '../../src/world/architecture/grammar'
+import { PeriluneMachinery } from '../../src/world/architecture/periluneMachinery'
+import { FIXED_DT, initPhysics, RAPIER } from '../../src/core/physics'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
-import { bridge, jumps, lunarCircuit, roadMesh } from '../../src/world/architecture/lunarCircuit'
+import { bridge, jumps, lunarCircuit, raceLanes, roadMesh, sweeper } from '../../src/world/architecture/lunarCircuit'
 import { harness } from '../vehicles2/harness'
 
 beforeAll(initPhysics)
@@ -64,4 +68,108 @@ for (const jump of jumps) it.each([9.81, 1.62])('clears the open '+jump.degrees+
     }
     throw Error('No touchdown on landing strip at '+JSON.stringify(buggy.body.translation()))
   } finally { h.world.free() }
+})
+
+function machines(world: RAPIER.World) {
+  const root = new Group()
+  const material = new MeshStandardMaterial()
+  const race = new PeriluneMachinery(world, root, {
+    archetype: 'geodesic-overpass', title: 'Perilune', subtitle: '', seed: 0, perilune: true,
+    palette: ARCH_PALETTES.moon, footprintRadius: 600, primitives: [],
+    scaleVehiclePose: { x:0, y:0, z:0, yaw:0 },
+  }, material)
+  return { root, race, dispose() { race.dispose(); material.dispose() } }
+}
+
+it('agrees across room joins, freezes while paused and rebases without sweeping across a tile', () => {
+  const a = harness(9.81,false), b = harness(9.81,false)
+  const first = machines(a.world), second = machines(b.world)
+  const perf = vi.spyOn(performance, 'now')
+  let time = 1_800_000_002
+  const poses = (world: RAPIER.World) => {
+    const values: number[] = []
+    world.forEachRigidBody(body => {
+      expect(body.isKinematic()).toBe(true)
+      const p = body.translation(), q = body.rotation()
+      values.push(p.x,p.y,p.z,q.x,q.y,q.z,q.w)
+    })
+    expect(values.length).toBe(7*(1+bridge.count))
+    expect(values.every(Number.isFinite)).toBe(true)
+    return values
+  }
+  try {
+    perf.mockReturnValue(100)
+    setWaterClock(() => time)
+    perf.mockReturnValue(2100)
+    const tick = () => {
+      first.race.step(22,3,12,Math.PI/2)
+      a.world.step()
+      return poses(a.world)
+    }
+    const before = tick()
+    time += .5
+    const active = tick()
+    expect(active).not.toEqual(before)
+    second.race.step(22,3,12,Math.PI/2)
+    b.world.step()
+    expect(poses(b.world)).toEqual(active)
+    const restore = holdWorldClocks(captureWorldClocks())
+    try {
+      time += 33
+      expect(tick()).toEqual(active)
+    } finally { restore() }
+    expect(tick()).not.toEqual(active)
+    first.race.step(4022,3,12,Math.PI/2)
+    a.world.step()
+    a.world.forEachRigidBody(body => expect(body.linvel().x).toBeCloseTo(0))
+    first.race.step(NaN,3,NaN,0)
+    expect(a.world.colliders.len()).toBe(0)
+    expect(a.world.bodies.len()).toBe(0)
+  } finally {
+    perf.mockRestore()
+    setWaterClock(() => 0)
+    first.dispose()
+    second.dispose()
+    expect(b.world.colliders.len()).toBe(0)
+    a.world.free()
+    b.world.free()
+  }
+})
+
+it('moves the only wheel support across the bridge gap and bumps a stationary Buggy by contact', () => {
+  const h = harness(9.81,false)
+  const { race, root, dispose } = machines(h.world)
+  try {
+    const { back, crossing } = raceLanes()
+    const mesh = roadMesh(roads)
+    h.world.createCollider(RAPIER.ColliderDesc.trimesh(mesh.vertices,mesh.indices,RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES))
+    Object.assign(h.terrain, { heightAt: () => -45, liquidHeightAt: () => -Infinity, liquidKindAt: () => null })
+    const centre = new RAPIER.Ray({ x:crossing, y:2, z:bridge.start+bridge.length/2 }, { x:0,y:-1,z:0 })
+    race.step(0,0,0,0,2.25)
+    h.world.step()
+    expect(h.world.castRay(centre,3,true)).toBeNull()
+    centre.origin.x = root.children[1].position.x
+    expect(h.world.castRay(centre,3,true)?.timeOfImpact).toBeCloseTo(2)
+    race.step(0,0,0,0,0)
+    h.world.step()
+    centre.origin.x = crossing
+    expect(h.world.castRay(centre,3,true)?.timeOfImpact).toBeCloseTo(2)
+    const buggy = new MiraBuggy(h.game,h.terrain,new Vector3(back,1,sweeper.z-12))
+    buggy.isLocal = false
+    h.step(buggy,80)
+    const seq = buggy.teleportSeq
+    let touched = false
+    for (let i=1; i<=150; i++) {
+      race.step(0,0,0,0,i*FIXED_DT)
+      h.step(buggy)
+      for (let j=0; j<buggy.body.numColliders(); j++) {
+        h.world.contactPairsWith(buggy.body.collider(j), other => {
+          if (other.parent()?.isKinematic()) touched = true
+        })
+      }
+    }
+    expect(touched).toBe(true)
+    expect(Math.abs(buggy.body.translation().x-back)).toBeGreaterThan(1)
+    expect(buggy.teleportSeq).toBe(seq)
+  } finally { dispose(); h.world.free() }
 })

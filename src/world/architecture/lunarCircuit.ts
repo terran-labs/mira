@@ -32,6 +32,11 @@ export const flatFraction = .8
 const runoff = 17
 const end = 208
 const northRadius = 120
+const weave = 54
+export function raceLanes(loop = loopRows()) {
+  const back = loop[steps].centre[0]+2*northRadius
+  return { back, crossing: back-weave }
+}
 const bankHalf = 16
 export const landingEnd = -410
 export const bridge = { start: 56, length: 22, count: 2, half: 7, travel: 11 }
@@ -233,7 +238,7 @@ function returnRamp(ground: Ground): Ribbon {
 export function lunarCircuit(ground: Ground): Ribbon[] {
   const loop = loopRows()
   const [out, , exitZ] = loop[steps].centre
-  const back = out + 2*northRadius
+  const { back, crossing } = raceLanes(loop)
   const straight = (x: number, from: number, to: number, count: number, half = lane) =>
     sample(count, t => row(x, 0, from + (to-from)*t, half))
   const roads: Ribbon[] = [
@@ -245,8 +250,8 @@ export function lunarCircuit(ground: Ground): Ribbon[] {
     { id: 'north', rows: bend((back+out)/2, -end, 1, (back-out)/2), pier: 32 },
     { id: 'return', rows: straight(back, -end, -52, 64, bankHalf).map((r, i) =>
       ({ ...r, half: bankHalf + 8*smooth(Math.max(0, 1-i/40)), right: [-1,0,0] })), pier: 12 },
-    { id: 'weave-in', rows: chicane(back, -54, -52, 108, bankHalf), pier: 12 },
-    { id: 'weave-out', rows: chicane(back-54, 54, bridge.start+bridge.count*bridge.length, 108, bankHalf), pier: 12 },
+    { id: 'weave-in', rows: chicane(back, -weave, -52, bridge.start+52, bankHalf), pier: 12 },
+    { id: 'weave-out', rows: chicane(crossing, weave, bridge.start+bridge.count*bridge.length, end-bridge.start-bridge.count*bridge.length, bankHalf), pier: 12 },
     { id: 'south', rows: bend(back/2, end, -1, back/2), pier: 24 },
   ]
   outerLane(roads.find(r => r.id === 'north')!.rows, roads.find(r => r.id === 'return')!.rows)
