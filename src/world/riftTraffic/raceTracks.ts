@@ -110,15 +110,7 @@ export function raceTracks(data: TerrainData) {
     const { ring, exit, approach } = lines(data.raceCrater, ground)
     for (const path of [ring, exit, approach]) {
       if (!path.length) continue
-      const launch = path === exit
-      stamp(data, roadDist, path, launch)
-      // The close field already feathers the surface around a path end.
-      // Put its last tyre imprint halfway through the distant fade.
-      if (launch) {
-        const t = 1 - (LAUNCH_FADE * 0.5) / LAUNCH_LENGTH
-        const p = launchPoint(data.raceCrater, t)
-        path.splice(Math.floor(t * (path.length - 1)) + 1, path.length, { ...p, y: ground.heightAt(p.x, p.z) })
-      }
+      stamp(data, roadDist, path, path === exit)
       roads.push(...roadPieces(path, data.size))
     }
     const n = data.resolution

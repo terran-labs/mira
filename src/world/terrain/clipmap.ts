@@ -16,6 +16,7 @@ import { SMOOTH_FLAG, type ClipmapField } from './clipmapField'
 import type { TerrainData } from './generate'
 import type { TerrainMeshes } from './mesh'
 import { HeightSampler } from './sampler'
+import { LAUNCH_LENGTH, launchPoint } from '../riftTraffic/raceTracks'
 import { rtinDrawn, rtinOn } from './rtin/rtinParams'
 
 const CELL_OFFSETS = [0, -1, 1] as const
@@ -33,9 +34,15 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
   // The near rings and far ground share one material. Keep the world
   // coordinates with it, including when a new seed reuses these rings.
   const bowl = new T.Vector4()
+  const lip = new T.Vector4()
   const setBowl = (world: TerrainData) => {
     const c = world.raceCrater
     material.userData.riftBowl = bowl.set(c?.x ?? 0, c?.z ?? 0, c?.radius ?? 0, world.size)
+    if (c) {
+      const start = launchPoint(c, 0), end = launchPoint(c, 1)
+      lip.set(end.x, end.z, (end.x - start.x) / LAUNCH_LENGTH, (end.z - start.z) / LAUNCH_LENGTH)
+    }
+    material.userData.riftLip = c ? lip : undefined
   }
   setBowl(data)
   const wantCavity = terrainCavityAO.value > 0.5
