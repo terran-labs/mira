@@ -7,7 +7,7 @@ import { studies, wardrobe } from './rey-suit-looks.mjs'
 
 const panels = [
   { title: 'Front', w: 660, yaw: 32, pitch: 5 },
-  { title: 'Rear', w: 802, yaw: 133, pitch: 7 },
+  { title: 'Rear', w: 802, yaw: -137, pitch: 5 },
   { title: 'Collar and breastplate', w: 996, yaw: -7, pitch: 2, close: true },
 ]
 const h = 1080, pad = 32, gap = 10, top = 132
@@ -19,10 +19,23 @@ function daylight(scene, renderer) {
   renderer.toneMappingExposure = 1.01
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = T.PCFShadowMap
-  scene.background = new T.Color(0xc3dce6)
-  scene.fog = new T.FogExp2(0xede3d5, .041)
-  const key = new T.DirectionalLight(0xfff5e7, 2.16)
-  key.position.set(-3.6, 6, -4.7)
+  // A cool upper sky and pale horizon make the warmer materials easier to compare.
+  const sky = new T.SphereGeometry(55, 48, 128)
+  const colors = new T.BufferAttribute(new Float32Array(sky.attributes.position.count * 3), 3)
+  const horizon = new T.Color(0xf6ebe1), zenith = new T.Color(0x83b0c9)
+  const sample = new T.Color()
+  for (let i = 0; i < colors.count; i++) {
+    const altitude = sky.attributes.position.getY(i) / 55
+    sample.copy(horizon).lerp(zenith, T.MathUtils.smoothstep(altitude, -.08, .19))
+    colors.setXYZ(i, sample.r, sample.g, sample.b)
+  }
+  sky.setAttribute('color', colors)
+  scene.add(new T.Mesh(sky, new T.MeshBasicMaterial({
+    side: T.BackSide, vertexColors: true, fog: false, toneMapped: false,
+  })))
+  scene.fog = new T.FogExp2(0xf0e8de, .037)
+  const key = new T.DirectionalLight(0xfffaf4, 2.58)
+  key.position.set(2.6, 5.3, -5.4)
   key.castShadow = true
   Object.assign(key.shadow.camera, { left: -1.65, right: 1.65, top: 2.25, bottom: -1, near: .2, far: 14 })
   key.shadow.camera.updateProjectionMatrix()
@@ -30,9 +43,9 @@ function daylight(scene, renderer) {
   key.shadow.bias = -.00018
   key.shadow.normalBias = .004
   key.shadow.radius = 3
-  const bounce = new T.DirectionalLight(0xffefd3, 1.28)
-  bounce.position.set(2.8, 3.8, 5.3)
-  scene.add(key, bounce, new T.HemisphereLight(0xf2f7ff, 0xffe2bf, 1.72))
+  const bounce = new T.DirectionalLight(0xfff8ee, 1.42)
+  bounce.position.set(-2.8, 3.8, 5.3)
+  scene.add(key, bounce, new T.HemisphereLight(0xe4f3ff, 0xffefe1, 1.74))
 
   // The level foreground gives way to smooth, wind-shaped banks in the distance.
   const sand = new T.PlaneGeometry(90, 90, 240, 240).rotateX(-Math.PI / 2)
@@ -43,7 +56,7 @@ function daylight(scene, renderer) {
     pos.setY(i, T.MathUtils.smoothstep(Math.hypot(x, z), 6, 18) * (.54 + .49 * ridges))
   }
   sand.computeVertexNormals()
-  const floor = new T.Mesh(sand, new T.MeshStandardMaterial({ color: 0xcbb395, roughness: 1 }))
+  const floor = new T.Mesh(sand, new T.MeshStandardMaterial({ color: 0xbda78f, roughness: 1 }))
   floor.receiveShadow = true
   scene.add(floor)
 }
@@ -155,7 +168,7 @@ export async function makeStudio() {
   const sheet = document.createElement('canvas')
   sheet.width = width
   sheet.height = height
-  const ctx = sheet.getContext('2d', { alpha: false })
+  const ctx = sheet.getContext('2d', { alpha: false, willReadFrequently: true })
   ctx.imageSmoothingQuality = 'high'
   const views = framing.map(({ title, camera }) => ({
     title, position: camera.position.toArray(), matrix: camera.projectionMatrix.toArray(),

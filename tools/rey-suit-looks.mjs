@@ -11,14 +11,14 @@ export const studies = {
     ceramic: [0xeee3d0, .52, .04], enamel: [0xf6e5ce, .42, .09],
     suit: [0xc6b398, .93, 0], shell: [0xd8c5ac, .64, .05],
     metal: [0xceba9e, .51, .19], tread: [0x9c8d78, .91, 0],
-    gold: [0xc29e74, .45, .24], linen: 0xf4e6d4, binding: 0xe3cfb0, mantle: .20,
+    gold: [0xc29e74, .45, .24], linen: 0xf4e6d4, binding: 0xe3cfb0, mantle: .25,
   },
   B: {
     name: 'Sun-Bleached Nomad Cream', finish: 'Parchment, ochre linen and fine clay piping',
     ceramic: [0xe8ca9e, .68, .02], enamel: [0xf6dfba, .56, .04],
     suit: [0xc8a57d, .98, 0], shell: [0xdbb889, .81, .02],
     metal: [0xd4ac84, .65, .06], tread: [0xa27d62, .94, 0],
-    gold: [0xc18462, .63, .07], linen: 0xe7c69d, binding: 0xc9855e, mantle: .30,
+    gold: [0xc18462, .63, .07], linen: 0xe7c69d, binding: 0xc9855e, mantle: .34,
   },
   C: {
     name: 'Refined Desert-Tech Satin', finish: 'Linen ivory, sand pewter and recessed warm grey seams',
@@ -99,6 +99,11 @@ function collar(group, surfaces, look) {
     [.485, .114, .108, .005], [.491, .117, .111, .005],
     [.502, .116, .110, .005], [.504, .113, .107, .005],
   ], 48), surfaces[slots.metal]))
+  // Close the gap between the rim and the base of the neck with a recessed fabric seal.
+  group.add(new T.Mesh(loft([
+    [.504, .106, .099, .005], [.500, .098, .091, .005],
+    [.484, .080, .076, .005], [.482, .062, .058, .005],
+  ], 48), surfaces[slots.suit]))
   if (!look.mantle) return
   for (const side of [-1, 1]) {
     const clasp = new T.Mesh(new T.TorusGeometry(.016, .0038, 10, 32), surfaces[slots.gold])
@@ -130,13 +135,13 @@ function gatherLinen(group, rig, drape, look) {
       const edge = new T.Vector3().fromBufferAttribute(position, index(row))
         .lerp(sample.fromBufferAttribute(position, index(row + 1)), i / 6 - row).applyMatrix4(toTorso)
       const wrap = Math.sin(Math.PI * t)
-      const lip = new T.Vector3(side * (.119 + .203 * Math.sin(t * 1.78)),
-        .421 - look.mantle * t ** 1.45, -.121 - .039 * wrap + .172 * t ** 4)
+      const lip = new T.Vector3(side * (.119 + .198 * Math.sin(t * 1.64)),
+        .421 - look.mantle * t ** 1.18, -.121 - .032 * wrap + .24 * t ** 4)
       hem.push(lip)
       for (let j = 0; j <= across; j++) {
         const v = j / across
         const p = edge.clone().lerp(lip, v)
-        const rise = Math.sin(v * Math.PI) * (.009 + .043 * wrap)
+        const rise = Math.sin(v * Math.PI) * (.009 + .033 * wrap)
         const fold = (.009 + .016 * wrap) * Math.cos(v * 5 * Math.PI + .6 * t) * Math.sin(v * Math.PI)
         p.x += side * rise * t
         p.y += (.56 * rise + fold) * (1 - v)
