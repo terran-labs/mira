@@ -763,7 +763,9 @@ On Glacial (#1800) the sky, land and water shaders draw the rings and twilight
 without another pass or texture. The sky projects ray derivatives onto the ring
 plane and filters each radial wave at its local frequency. The ice sheet, lead
 water, walls, shelves and floes share one coverage value based on flight clearance,
-so the sheet closes before orbital lighting takes over. Above the mountains the
+so the sheet closes before orbital lighting takes over. On phones the sheet
+draws the distant ice and snow. The mobile water shader omits that graph even
+in the leads, which close with the same mask (#1901). Above the mountains the
 shaders sample a common field of pack ice. Orbital lighting uses the drawn
 radius throughout the climb so the change in ground twilight cannot move the
 limb. When clouds are active, two samples through the snow layer and one toward
