@@ -208,7 +208,9 @@ function basin(ground: Ground): Ribbon[] {
       const x = (east ? back : west) + (east ? -1 : 1) *
         (turn*(1-c)+Math.max(0,local-start-arc))
       let z = entrance.z+corner+turn*s
-      const run = entrance.z-crossingEnd-gateHalfLength
+      // A level runout lets the rear axle clear the moving joint
+      // before gravity has to pull the car into the descending ramp.
+      const run = entrance.z-crossingEnd-gateHalfLength-16
       const f = Math.max(0, Math.min(1, (Math.abs(local)-gateHalfLength)/run))
       const low = gates[east ? 0 : 1]
       const pitch = Math.atan(-low*6*f*(1-f)/run*Math.sign(local)*(east ? 1 : -1))
