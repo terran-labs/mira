@@ -1170,7 +1170,7 @@ export function bankGround(
   contactGloss?: (h: N, weight: N) => N,
   fireGround = false,
   facetReturn?: N,
-): { colour: N; roughness: N; light: N; contact: N; exposed: N } {
+): { colour: N; roughness: N; light: N; contact: N } {
   // The crust's noise and plates are read where the seam shift puts them (seamShift.ts, #784).
   const pN = shadeAt(p)
   // Share one guarded bankSample + away/height calculation across both scorch/sinter colour and emissive light.
@@ -1319,8 +1319,6 @@ export function bankGround(
   return {
     colour: scorched,
     roughness: scorchSurface.w,
-    // Fraction of the original rock left by the two sequential surface mixes.
-    exposed: shares.x.oneMinus().mul(shares.y.oneMinus()),
     light,
     contact,
   }

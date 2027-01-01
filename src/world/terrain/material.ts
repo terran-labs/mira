@@ -3557,8 +3557,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
 
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0 })
   if (clipmap) setTerrainSkyHeight(material, clipmap.nativeHeight)
-  let curGlassSpread: GroundNode | undefined
-  useAdaptiveRoughEnvironment(material, 0.84, () => curGlassSpread)
+  useAdaptiveRoughEnvironment(material, 0.84)
   const wrapPrePassOutputs = () => {
     material.colorNode = skipInNormalsPrePass(material.colorNode, vec3(0.5))
     material.roughnessNode = skipInNormalsPrePass(material.roughnessNode, float(1))
@@ -4282,7 +4281,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // with a lighter band of sinter. Lava still lights the bank below.
     material.colorNode = biomeFire ? min(bank.colour, vec3(material.colorNode as GroundNode)) : bank.colour
     material.roughnessNode = bank.roughness
-    if (curGlassSpread) curGlassSpread = curGlassSpread.mul(bank.exposed)
     material.emissiveNode = buildBaseEmissive(biomeLava, biomeSeam, biomeSnow, biomeRouteLook, includeDecking, biomeKalraith, bank.contact).add(bank.light)
     applyDdgi()
     wrapPrePassOutputs()
@@ -4335,7 +4333,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     curSnowIndent,
     curKerbMarkerEmissive,
     curSpark,
-    curGlassSpread,
     colorNode: material.colorNode,
     aoNode: material.aoNode,
     normalNode: material.normalNode,
@@ -4390,7 +4387,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curSnowIndent = saved.curSnowIndent
       curKerbMarkerEmissive = saved.curKerbMarkerEmissive
       curSpark = saved.curSpark
-      curGlassSpread = saved.curGlassSpread
       material.colorNode = saved.colorNode
       material.aoNode = saved.aoNode
       material.roughnessNode = saved.roughnessNode
@@ -4578,7 +4574,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         material.colorNode = mix(vec3(made?.colour ?? material.colorNode as GroundNode), rock, natural)
         material.roughnessNode = mix(float(made?.roughness ?? material.roughnessNode as GroundNode), flow.roughness, natural)
       }
-      curGlassSpread = undefined
       if (biomeLayeredPack) {
         // The world's ground pack laid over the generated ground (#926, pbrLayeredGround.ts), off roads and pads.
         const ground = TERRAIN_PBR_PACKS[biomeLayeredPack].ground
@@ -4618,7 +4613,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             ? mix(laid.colour, laid.colour.mul(flow.tone).min(.09), laid.weight)
             : laid.colour
           material.colorNode = coverShade ? coverShade(p, dressed) : dressed
-          curGlassSpread = laid.normalSpread
           material.roughnessNode = curDesertAeolian
             ? applyAeolianSandRoughness(laid.roughness, curDesertAeolian, curSpark)
             : laid.roughness
