@@ -447,9 +447,7 @@ export const caveInside = (access: N): N => float(1).sub(access).mul(10).clamp(0
  * `nightExposure`: the exposure the picture settles at in full night, whatever the hour is now (#1028).
  * `workLight`: how many times its least brightness the night shows, for a player who is building (#542). 1 is the night as it is.
  */
-export const skyAccessLight = { keyIsSky: 0, night: 0, nightExposure: 0, duskFloor: 0, nightLevel: 1, workLight: 1, groundLight: 0, sky: 0, bounce: 0, key: 0, keyCasts: 0, keyDir: new Vector3(0, 1, 0), groundTint: new Vector3(...CAVE_MIN_TINT) }
-/** The night key's light a face can count on for its minimum: none of it once the key casts shadows (#1844), or the ground in a hill's shadow, taken for lit, went black. */
-export const keyCounted = (): number => skyAccessLight.key * (1 - Math.min(1, Math.max(0, skyAccessLight.keyCasts)))
+export const skyAccessLight = { keyIsSky: 0, night: 0, nightExposure: 0, duskFloor: 0, nightLevel: 1, workLight: 1, groundLight: 0, sky: 0, bounce: 0, key: 0, keyDir: new Vector3(0, 1, 0), groundTint: new Vector3(...CAVE_MIN_TINT) }
 /**
  * Night ambient level (`Environment.ts` `nightLevelNow`, 1 by day, `sky.starlightBrightness` at
  * full night) for diffuse environment `iblIrradiance` on terrain, rocks, and foliage (#1322).
@@ -465,12 +463,16 @@ export const nightIblLevelU: N = uniform(1).setGroup(renderGroup).onRenderUpdate
  * its height, over pi), before exposure (#715): a surface's albedo times this is roughly what the night
  * already shows it, so the open ground's minimum can fill only the shortfall and leave lit ground alone.
  */
-export const nightGroundLightU: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => skyAccessLight.groundLight - (skyAccessLight.key - keyCounted()) * NIGHT_SKY_DIR_Y)
+export const nightGroundLightU: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => skyAccessLight.groundLight)
+/** The night key's part of it. */
+const nightGroundKeyU: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => skyAccessLight.key * NIGHT_SKY_DIR_Y)
+/** Level ground's light with the shares a hill's shadow leaves of the sky's and of the moon's (`nightFaceLight`). */
+export const nightLevelLight = (skyShare: N | null, keyShare: N | null): N => skyShare ? nightGroundLightU.sub(nightGroundKeyU).mul(skyShare).add(keyShare ? nightGroundKeyU.mul(keyShare) : nightGroundKeyU) : nightGroundLightU
 const nightKeyValue = new Vector3(), nightSkyValue = new Vector4(), nightUpScratch = new Vector3()
 const nightKeyU: N = uniform(nightKeyValue).setGroup(renderGroup).onRenderUpdate((frame) => {
   nightKeyValue.copy(skyAccessLight.keyDir)
   if (frame.camera) nightKeyValue.transformDirection(frame.camera.matrixWorldInverse)
-  return nightKeyValue.multiplyScalar(keyCounted())
+  return nightKeyValue.multiplyScalar(skyAccessLight.key)
 })
 const nightSkyU: N = uniform(nightSkyValue).setGroup(renderGroup).onRenderUpdate((frame) => {
   const { sky, bounce } = skyAccessLight, up = nightUpScratch.set(0, 1, 0)
@@ -482,11 +484,13 @@ const nightSkyU: N = uniform(nightSkyValue).setGroup(renderGroup).onRenderUpdate
  * The same light on a face with view space normal `n`: the night sky and the ground's bounce as the sky light
  * mixes them, and the starlight key only where the face looks at it. On level ground it is `nightGroundLightU`.
  * A wall turned from the key was credited with level ground's light, so its minimum came out as nothing and
- * the rock went black (#1156). `skyShare` is the part of the sky's light a hill's shadow leaves here.
+ * the rock went black (#1156). `skyShare` is the part of the sky's light a hill's shadow
+ * leaves here and `keyShare` of the moon's, which casts that shadow (#1844): counted whole, it left shaded meadow at 2 of 255.
  */
-export const nightFaceLight = (n: N, skyShare: N | null = null): N => {
+export const nightFaceLight = (n: N, skyShare: N | null = null, keyShare: N | null = null): N => {
   const sky = dot(n, nightSkyU.xyz).add(nightSkyU.w).max(0)
-  return (skyShare ? sky.mul(skyShare) : sky).add(dot(n, nightKeyU).max(0))
+  const key = dot(n, nightKeyU).max(0)
+  return (skyShare ? sky.mul(skyShare) : sky).add(keyShare ? key.mul(keyShare) : key)
 }
 const nightUpValue = new Vector3()
 /** Straight up in view space. */

@@ -48,7 +48,7 @@ export const AMBIENT_HEIGHTS = [-0.3, 0.03, 0.6] as const
 export const AMBIENT_SCALE_MAX = 24
 
 /**
- * The dusk key of the sky's light for an eye that has adapted to the night. On a small planet land a few hundred metres
+ * A dusk or day key of the sky's light for an eye that has adapted to the night. On a small planet land a few hundred metres
  * off can still be in twilight, and through the night's exposure its snow clipped to flat white (#1844). Its sky gives
  * it no more than moonlit land here has: `here` is the light on level ground at the camera, `night` the deep night's key, `share` how far the eye is in that night: 0 by day and above
  * the air, where the day side is meant to be bright. Never under the night's own key.

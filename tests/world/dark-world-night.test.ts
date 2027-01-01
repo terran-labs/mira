@@ -10,7 +10,6 @@
 import { describe, expect, it } from 'vitest'
 import { LAMP_DARK_GAIN_MAX, headlightDarkGround, lampGroundGain } from '../../src/vehicles/effects/lampDarkGround'
 import { NIGHT_RELIEF_FACE_MAX, caveMinimum, caveMinimumShown, nightGroundMinimum, nightGroundRelief, nightGroundShown, nightLightOnFace, nightMinimumShare, nightReliefOnFace, openGroundTarget } from '../../src/world/terrain/caves/skyAccessParams'
-import { keyCounted, skyAccessLight } from '../../src/world/terrain/caves/skyAccessNodes'
 import { BIOME_LOOKS, LOOKS, gradeFor, type Look } from '../../src/fx/post/looks'
 import { DIM_GROUND_PART, dimGain, lightDimContrast } from '../../src/world/sky/dimLight'
 
@@ -29,15 +28,14 @@ describe('headlights light dark ground', () => {
 })
 
 describe('ground in a moon shadow (#1844)', () => {
-  it('is not taken for lit by the moon that does not reach it, so its minimum stays whole', () => {
-    const saved = { ...skyAccessLight }
-    try {
-      Object.assign(skyAccessLight, { key: 0.09, keyCasts: 1 })
-      expect(keyCounted()).toBe(0)
-      // Plain starlight casts no shadow, so all of it can be counted on.
-      skyAccessLight.keyCasts = 0
-      expect(keyCounted()).toBe(0.09)
-    } finally { Object.assign(skyAccessLight, saved) }
+  it('shows its whole minimum where the moon is hidden, and lit ground takes none of it', () => {
+    const relief = nightGroundRelief.def.default
+    for (const pale of [0.034, 0.07, 0.104, 0.3]) {
+      const least = nightMinimumShare(pale, 0, relief), lit = 4
+      // The moon is most of the light: a hill's shadow leaves a tenth of it.
+      expect(nightGroundShown(pale, lit, 0.1, relief)).toBeCloseTo(least, 9)
+      expect(nightGroundShown(pale, lit, 1, relief)).toBeCloseTo(lit, 9)
+    }
   })
 })
 

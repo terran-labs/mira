@@ -2318,8 +2318,11 @@ export function createEnvironment(
           }
         }
       }
-      // Far land still at dusk does not blaze over moonlit land (#1844).
-      if (moonUp > 0) tl.ambientKeys[1] = duskLandKey(tl.ambientKeys[1], tl.ambientKeys[0], luminance(directScratch) * NIGHT_SKY_DIR_Y + tl.camAmbient, moonUp * night * Math.min(1, Math.max(0, atmoLive.air)))
+      // Far land still at dusk does not blaze over moonlit land, nor does the shaded side of a peak the sun still reaches (#1844).
+      if (moonUp > 0) {
+        const here = luminance(directScratch) * NIGHT_SKY_DIR_Y + tl.camAmbient, share = moonUp * night * Math.min(1, Math.max(0, atmoLive.air))
+        for (let i = 1; i < AMBIENT_HEIGHTS.length; i++) tl.ambientKeys[i] = duskLandKey(tl.ambientKeys[i], tl.ambientKeys[0], here, share)
+      }
     } else ambientKeysReady = false
     // What the cloud strata light themselves with (src/fx/post/cloudStrata.ts).
     cloudSky.params = sp
@@ -2357,7 +2360,6 @@ export function createEnvironment(
     skyAccessLight.sky = (0.2126 * hemi.color.r + 0.7152 * hemi.color.g + 0.0722 * hemi.color.b) / Math.PI
     skyAccessLight.bounce = (0.2126 * hemi.groundColor.r + 0.7152 * hemi.groundColor.g + 0.0722 * hemi.groundColor.b) / Math.PI
     skyAccessLight.key = skyAccessLight.keyIsSky * (0.2126 * sunColor.r + 0.7152 * sunColor.g + 0.0722 * sunColor.b) / Math.PI
-    skyAccessLight.keyCasts = moonUp
     skyAccessLight.keyDir.copy(lightDirection)
     skyAccessLight.groundLight = skyAccessLight.sky + skyAccessLight.key * NIGHT_SKY_DIR_Y
     const bounceTint = starlightGroundTint(lookIdx)

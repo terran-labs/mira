@@ -2122,7 +2122,7 @@ export class FarView {
       // A little of the stone is metal (`metalnessNode`), which has no colour of its own but in its reflection.
       const lit: N = albedo.mul(0.87).mul(this.uSunlight.mul(max(dot(n, this.uKey), 0)).mul(shade).add(fill)).div(Math.PI).toVar()
       lit.addAssign(this.polish(n, normalize(world.sub(cameraPosition)), rough, shade))
-      lit.assign(this.dusk.standing(lit, albedo, n, hill.y, null, null, 0.87))
+      lit.assign(this.dusk.standing(lit, albedo, n, hill, null, null, 0.87))
       lit.addAssign(this.uAccent.mul(inlay.mul(0.5)))
       return this.stored(this.aired(lit, world, float(0), n))
     })()
@@ -2156,7 +2156,7 @@ export class FarView {
       // light, and closer to a pane of its own colour and sky the more it is seen edge on. A pool is fuller.
       const pane: N = pow(float(1).sub(clamp(dot(sight.negate(), n), 0, 1)), 2.4).mul(0.46).add(0.14).add(smoothstep(0.82, 0.96, abs(n.y)).mul(0.32)).toVar()
       const behind = lit.mul(mix(float(0.5), float(1), pane)).add(this.polish(n, sight, float(0.2), hill.x).mul(pane)).toVar()
-      lit.assign(mix(this.dusk.standing(lit, albedo, n, hill.y, leaf, float(1).sub(glass)), behind, glass))
+      lit.assign(mix(this.dusk.standing(lit, albedo, n, hill, leaf, float(1).sub(glass)), behind, glass))
       lit.addAssign(albedo.mul(glow).mul(this.uLamps))
       return this.stored(this.aired(lit, world, float(0), n))
     })()
@@ -2242,7 +2242,7 @@ export class FarView {
       const polished: N = max(mix(float(0.87), float(0.72), shown).sub(rocks.g.mul(float(1).sub(rocks.b)).mul(cliff.mul(0.52).add(0.78)).mul(KALRAITH_OBSIDIAN_GLOSS)), 0.11)
       const bentX: N = dFdx(n).toVar(), bentY: N = dFdy(n).toVar(), bends: N = min(dot(bentX, bentX).add(dot(bentY, bentY)).mul(SPECULAR_AA_GAIN), SPECULAR_AA_CAP)
       lit.addAssign(this.polish(n, sight, sqrt(sqrt(pow(polished, 4).add(bends))).toVar(), open))
-      lit.assign(this.dusk.ground(lit, albedo, n, sight, hill.y))
+      lit.assign(this.dusk.ground(lit, albedo, n, sight, hill))
       // A lake, river or pool: molten where the world's inland liquid is, else a mirror of its sky.
       const mirror = this.skyAt(reflect(sight, vec3(0, 1, 0))).mul(0.55).add(albedo.mul(this.uFillSky).mul(0.25 / Math.PI).mul(this.waterShade(hill.x)))
       // Molten rock makes its own light, whatever the hour: bright enough to hold at a day exposure.
@@ -2357,9 +2357,9 @@ export class FarView {
       // Ice: floes in two whites with blue cracks, matt. To the game it is a thing that lies there, and not water.
       const k = this.uKind, level = vec3(0, 1, 0)
       const floe: N = mix(this.uDeep, this.uShallow, smoothstep(-0.2, 0.25, g2)).mul(float(1).sub(smoothstep(0.035, 0.0, abs(g1)).mul(0.5))).toVar()
-      const ice = this.dusk.standing(floe.mul(matt), floe, level, hill.y, null, k.z)
+      const ice = this.dusk.standing(floe.mul(matt), floe, level, hill, null, k.z)
       // No sea: the plain beyond the far ground's edge.
-      const plain = this.dusk.ground(this.uFloor.mul(matt), this.uFloor, level, sight, hill.y, k.w)
+      const plain = this.dusk.ground(this.uFloor.mul(matt), this.uFloor, level, sight, hill, k.w)
       const rgb = water.mul(k.x).add(lava.mul(k.y)).add(ice.mul(k.z)).add(plain.mul(k.w))
       return this.stored(this.aired(rgb, world, float(0), vec3(0, 1, 0)))
     })()
