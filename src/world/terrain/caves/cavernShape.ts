@@ -652,8 +652,10 @@ function bottomAt(c: CavernPlacement, s: number): number {
 /** Rock kept between the highest crown and the top of the meshed volume. */
 export const VOLUME_HEADROOM = 12
 
+/** What the two below read of a cave: where its toe is, and the unit vector into the hill. */
+export type CaveFrame = Pick<CavernPlacement, 'x' | 'z' | 'dirX' | 'dirZ'>
 /** Local coordinates of a world position: `s` into the hill, `t` across. */
-export function toLocal(c: CavernPlacement, x: number, z: number, out: { s: number; t: number }): { s: number; t: number } {
+export function toLocal(c: CaveFrame, x: number, z: number, out: { s: number; t: number }): { s: number; t: number } {
   const dx = x - c.x, dz = z - c.z
   out.s = dx * c.dirX + dz * c.dirZ
   out.t = -dx * c.dirZ + dz * c.dirX
@@ -677,7 +679,7 @@ export function clearOfCaves(
 }
 
 /** World position of local coordinates. */
-export function toWorld(c: CavernPlacement, s: number, t: number, out: { x: number; z: number }): { x: number; z: number } {
+export function toWorld(c: CaveFrame, s: number, t: number, out: { x: number; z: number }): { x: number; z: number } {
   out.x = c.x + s * c.dirX - t * c.dirZ
   out.z = c.z + s * c.dirZ + t * c.dirX
   return out

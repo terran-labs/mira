@@ -14,7 +14,8 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { createTerrainColliders } from '../../src/world/terrain/collider'
-import { floorAt } from '../../src/world/terrain/caves/cavernShape'
+import { type CaveFrame, floorAt, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { layTrial } from '../../src/world/terrain/caves/deep/deepPlacement'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { applyRealHoleOpenings, supportBelowAt } from '../../src/world/terrain/caves/realHoles'
 import { harness } from './harness'
@@ -23,9 +24,13 @@ beforeAll(initPhysics)
 
 type Line = [s: number, t: number][]
 
-function ride(kind: VehicleKind, config: number) {
+/** A cave that runs south, as the mouths of the new Fire land do. Null: the trial's own, which runs east. */
+const SOUTH: CaveFrame = { x: 560, z: 540, dirX: 0, dirZ: 1 }
+
+function ride(kind: VehicleKind, config: number, mouth: CaveFrame | null) {
   applyPlanet('volcanic', 255104, { nameSeed: 1 })
-  const data = generateTerrain(255104, { ...currentTerrainSettings(), caves: 1, landlocked: 1, deepCave: 1 })
+  const data = generateTerrain(255104, { ...currentTerrainSettings(), caves: 1, landlocked: 1, deepCave: mouth ? 0 : 1 })
+  if (mouth) layTrial(data, mouth)
   sealSeam(data)
   applyRealHoleOpenings(data)
   const ground = new HeightSampler(data), c = data.caverns!.find(k => k.deep)!, plan = c.deep!, h = harness(9.81, false)
@@ -41,18 +46,20 @@ function ride(kind: VehicleKind, config: number) {
     normalAt: (x: number, z: number, out: THREE.Vector3) => ground.normalAt(x, z, out),
     liquidHeightAt: () => -Infinity, liquidKindAt: () => null,
   })
+  const place = (s: number, t: number, y: number) => { const { x, z } = toWorld(c, s, t, { x: 0, z: 0 }); return new THREE.Vector3(x, y, z) }
   const input = new Input(new EventTarget() as unknown as Window), game = h.game as unknown as { input: Input; time: number }
   game.input = input; game.time = 0
-  const v = createVehicle(h.game, h.terrain, kind, new THREE.Vector3(c.x - 20, c.y + 2, c.z), 0, config, false)
+  const v = createVehicle(h.game, h.terrain, kind, place(-20, 0, c.y + 2), 0, config, false)
   v.isLocal = true
-  const forward = () => { const q = v.body.rotation(); return Math.atan2(-2 * (q.x * q.z + q.w * q.y), -(1 - 2 * (q.x * q.x + q.y * q.y))) }
+  /** Its heading in the cave's own frame: 0 along t, a quarter turn along s. */
+  const forward = () => { const q = v.body.rotation(), x = -2 * (q.x * q.z + q.w * q.y), z = -(1 - 2 * (q.x * q.x + q.y * q.y)); return Math.atan2(x * c.dirX + z * c.dirZ, z * c.dirX - x * c.dirZ) }
   const zero = forward()
-  const at = () => { const p = v.body.translation(); return { s: p.x - c.x, t: p.z - c.z, y: p.y } }
+  const at = () => { const p = v.body.translation(); return { ...toLocal(c, p.x, p.z, { s: 0, t: 0 }), y: p.y } }
   const speed = () => { const q = v.body.linvel(); return Math.hypot(q.x, q.y, q.z) }
   const step = (n = 1) => { for (let i = 0; i < n; i++) { h.step(v); game.time += 1 / 50 } }
   const put = (s: number, t: number, heading: number, y = floorAt(c, s, t) + 1.2) => {
     input.state.x = input.state.y = 0
-    v.teleport(new THREE.Vector3(c.x + s, y, c.z + t), heading - zero)
+    v.teleport(place(s, t, y), heading - zero)
     v.body.setLinvel({ x: 0, y: 0, z: 0 }, true); v.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
   }
   /** Follows corners at a careful pace. The corner it came to, and how often it was under the floor. */
@@ -80,14 +87,16 @@ function ride(kind: VehicleKind, config: number) {
     input.state.y = 0
     return far
   }
-  return { c, plan, v, input, at, step, put, follow, way, gets, forward }
+  /** Sent off the way it points at this pace. */
+  const send = (pace: number) => { const f = forward(), ds = pace * Math.sin(f), dt = pace * Math.cos(f); v.body.setLinvel({ x: ds * c.dirX - dt * c.dirZ, y: 0, z: ds * c.dirZ + dt * c.dirX }, true) }
+  return { c, plan, v, input, at, step, put, follow, way, gets, send }
 }
 
 describe('the great cave of 255104', () => {
   // The widest thing a player drives, and a small light one.
-  for (const [kind, config, name] of [['cyber', 3, 'Leviathan'], ['buggy', 0, 'Buggy']] as const) {
+  for (const [kind, config, name, mouth] of [['cyber', 3, 'Leviathan', null], ['buggy', 0, 'Buggy', SOUTH]] as const) {
     it(`lets a ${name} in, round its hall and out, and out of its shaft`, () => {
-      const r = ride(kind, config), gallery = r.way('gallery'), ramp = r.way('ramp of water'), round = r.way('round of water').slice(0, -1)
+      const r = ride(kind, config, mouth), gallery = r.way('gallery'), ramp = r.way('ramp of water'), round = r.way('round of water').slice(0, -1)
       r.put(-22, 0, Math.PI / 2); r.step(60)
       const runs = {
         gallery: r.follow(gallery, 10), ramp: r.follow([[116, -44], ...ramp.slice(1)], 8),
@@ -102,11 +111,10 @@ describe('the great cave of 255104', () => {
     }, 60_000)
 
     it(`holds no ${name} that leaves the ledge badly`, () => {
-      const r = ride(kind, config), held: string[] = []
+      const r = ride(kind, config, mouth), held: string[] = []
       for (const pace of [2, 4, 6, 8, 10, 12, 15, 30]) for (const turn of pace > 15 ? [0] : [0, 0.5, -0.5]) {
         r.put(117, -37 + 3 * Math.sign(turn), Math.atan2(Math.cos(turn), Math.sin(turn))); r.step(40)
-        const f = r.forward()
-        r.v.body.setLinvel({ x: pace * Math.sin(f), y: 0, z: pace * Math.cos(f) }, true)
+        r.send(pace)
         for (let i = 0; i < 500; i++) {
           const p = r.at(), q = r.v.body.linvel()
           r.input.state.y = p.s < 128 && p.y > r.c.y - 7 && Math.hypot(q.x, q.z) < pace ? 0.6 : 0
