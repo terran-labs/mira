@@ -247,10 +247,11 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const glow = cavernData.z
   // Only the Yeti hall writes negative volcanic weights. Attenuate
   // the outside light without changing the colour of the fire at night.
-  // Two more on the stone behind a land cave's lip (LAND_LIP).
-  const landLip = step(1.5, cavernData.w)
-  const volcanic = cavernData.w.max(0).sub(landLip.mul(LAND_LIP))
-  const dayCover = float(1).add(cavernData.w.min(0).mul(smoothstep(.001, .055, sunOnGround.g)))
+  // LAND_LIP more on the stone behind a land cave's lip, the Yeti hall's too.
+  const landLip = step(LAND_LIP / 2, cavernData.w)
+  const weight = cavernData.w.sub(landLip.mul(LAND_LIP))
+  const volcanic = weight.max(0)
+  const dayCover = float(1).add(weight.min(0).mul(smoothstep(.001, .055, sunOnGround.g)))
   // Keep fill, mouth light and unsigned glow in separate channels of
   // one varying. Three scalar locations overflow Ultra's 16 input limit.
   const caveLight = varying(vec3(
@@ -660,8 +661,11 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   return { material, lavaGlow, clock, sunOnGround, outsideGround, skyLight, dispose: () => material.dispose() }
 }
 
-/** Added to the volcanic share (0 to 1) of stone that goes on from a land cave's lip: only there the lip has the open sky. */
-export const LAND_LIP = 2
+/**
+ * Added to the volcanic share (0 to 1, or the Yeti hall's shelter, down to -1) of stone that goes on from a land cave's lip:
+ * only there the lip has the open sky. Half of it must lie above every share without it and below every share with it.
+ */
+export const LAND_LIP = 3
 
 /** How level the stone behind a lip counts on the green worlds: where rock and turf mix (rockCover.ts, cliffStart). */
 const LIP_MOSS = 0.67

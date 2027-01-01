@@ -465,6 +465,8 @@ function shadeEntrance(geo: THREE.BufferGeometry, c: CavernPlacement): void {
     // driveable threshold begins out on the exposed apron at s = 0.
     const distance = c.through ? Math.min(local.s, c.length - local.s) : local.s
     if (distance >= 14) continue
+    // The floor in front of the mouth lies in the open: none of the cave's baked darkness there.
+    if (home && distance < 6 && geo.getAttribute('normal').getY(i) > 0.7) attr.setY(i, attr.getY(i) + (1 - attr.getY(i)) * (1 - Math.max(0, distance) / 6))
     const ground = 1 - Math.max(0, distance) / 14
     attr.setX(i, Math.max(attr.getX(i), ground * OUTER_ROCK_ISO))
   }
@@ -1208,7 +1210,13 @@ export class Caverns implements System {
     if (placement.realHole && !submerged && (!meshGround || placement.yetiSanctuary)) {
       shadeEntrance(rockGeo, placement)
     }
-    if (placement.yetiSanctuary) shapeYetiVault(rockGeo, placement)
+    if (placement.yetiSanctuary) {
+      shapeYetiVault(rockGeo, placement)
+      // Its lip is under the open sky as any land cave's is. Without this the floor in front of the mouth kept the cave's
+      // share of the moon and the daylight: a grey slab with a hard edge on the snow (#1844).
+      const light = rockGeo.getAttribute('cavernData')
+      if (placement.realHole && !submerged) for (let i = 0; i < light.count; i++) light.setW(i, light.getW(i) + LAND_LIP)
+    }
     if (finds?.length) raiseCrystalBeds(rockGeo, finds)
     const rock = new THREE.Mesh(rockGeo, this.caveRock.material)
     if (outerGeo && meshGround) {
