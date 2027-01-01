@@ -192,9 +192,9 @@ export function planMire(data: TerrainData): MireCourse {
             const dx = wrap(x - pad.x) / dist,
               dz = wrap(z - pad.z) / dist
             const ahead =
-              forward > 0 &&
+              forward > 0.55 &&
               laneDrives(height, pad, -dx, -dz, 45) &&
-              !sight.some((b) => b.x * dx + b.z * dz > 0 && Math.abs(b.x * dz - b.z * dx) < b.r + 5)
+              !sight.some((b) => b.x * dx + b.z * dz > 0 && Math.abs(b.x * dz - b.z * dx) < b.r + 8)
             if (!ahead) {
               let close = false
               for (const road of roads) {
@@ -225,7 +225,7 @@ export function planMire(data: TerrainData): MireCourse {
           rz = v
         }
       }
-    if (first && !small && best > 16 && track(true, false, true, best)) return true
+    if (first && !small && best > 11 && track(true, false, true, best)) return true
     if (!chosen) return false
     tracks.push(chosen)
     used.push({ x: chosen.x, z: chosen.z, rx, rz })
@@ -331,13 +331,17 @@ function cut(track: Raceway, x: number, z: number, ground: number, surface: Uint
   // Decode these four discrete weights at the corners of the same triangles
   // the wheels follow. Worn lines run below the moss, through both exits.
   if (offset < rim + 4) surface[k] = exit > 0.55 ? 2 : offset > 21 ? 3 : offset > 9 && offset < 17 ? 2 : 1
+  // Mark just the return to untouched ground for slope limiting. Never
+  // spread a cut into a reserved cell or smooth out the racing line.
+  if (offset > bank && offset < rim + fade) surface[k] |= 8
   if (end < 0 || fromLine >= 16 || straight === 0) return bankY
   const u = Math.min(1, end / 32)
   const lift = bankHeight(24) + 3.5 * u * u
   const jump = floor + lift - 7.1 * smoothstep(32, 76, end)
   if (end > 12 && end < 68 && fromLine < 10) surface[k] = fromLine < 6 ? 2 : 1
   const reach = smoothstep(0, 22, end) * (1 - smoothstep(54, 76, end))
-  return bankY + (jump - bankY) * reach * (1 - smoothstep(3, 16, fromLine)) * smoothstep(18, 24, offset)
+  if (reach > 0 && fromLine > 3 && offset > bank) surface[k] |= 8
+  return bankY + (jump - bankY) * reach * (1 - smoothstep(1, 16, fromLine)) * smoothstep(18, 24, offset)
 }
 
 function shaleLift(s: Shale, x: number, z: number) {
@@ -368,7 +372,28 @@ export function shapeMire(data: TerrainData, course: MireCourse) {
       }
     }
   }
-  for (const p of course.tracks) stamp(p, p.straight / 2 + p.radius + bank + shoulder + fade + 12, cut)
+  const blend: number[] = []
+  for (const p of course.tracks) {
+    stamp(p, p.straight / 2 + p.radius + bank + shoulder + fade + 12, (t, x, z, y, surface, k) => {
+      const next = cut(t, x, z, y, surface, k)
+      if (surface[k] & 8) {
+        surface[k] &= 7
+        blend.push(k)
+      }
+      return next
+    })
+  }
+  // On a hillside one side of the cut can stand much higher than
+  // the other. Share a steep step between adjacent shoulder samples.
+  const step = cell * 0.65
+  for (let pass = 0; pass < 3; pass++) {
+    for (let j = 0; j < blend.length; j++) {
+      const k = blend[pass === 1 ? blend.length - 1 - j : j]
+      const lo = Math.min(heights[k-1], heights[k+1], heights[k-n], heights[k+n])
+      const hi = Math.max(heights[k-1], heights[k+1], heights[k-n], heights[k+n])
+      heights[k] = hi-lo > 2*step ? (lo+hi)*0.5 : Math.max(hi-step, Math.min(lo+step, heights[k]))
+    }
+  }
   for (const p of course.slabs)
     stamp(p, p.length + 4, (s, x, z, y, surface, k) => {
       const lift = shaleLift(s, x, z)
