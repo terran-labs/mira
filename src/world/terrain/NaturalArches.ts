@@ -161,7 +161,7 @@ function buildArchGeometry(a: ArchPlacement, sampler: HeightSampler): THREE.Buff
 
       pos[pOff] = vx; pos[pOff + 1] = vy; pos[pOff + 2] = vz
       const cOff = (pOff / 3) * 4
-      cavernData[cOff] = iceVal; cavernData[cOff + 1] = ao; cavernData[cOff + 2] = 0; cavernData[cOff + 3] = localVol
+      cavernData[cOff] = iceVal; cavernData[cOff + 1] = ao; cavernData[cOff + 2] = Math.min(12, Math.max(-4, a.y + vy - sampler.heightAt(wx, wz))); cavernData[cOff + 3] = localVol
       pOff += 3
     }
   }

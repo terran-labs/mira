@@ -95,7 +95,11 @@ export function graniteMaterial(instanced = true, readSnowLine: () => number = (
   const moss = float(1).sub(smoothstep(0.08, 0.92, clearance.add(stain.mul(0.83))))
   const patina = mix(vec3(0.43, 0.48, 0.54), vec3(0.11, 0.24, 0.09), moss)
     .mul(stain.mul(0.85).add(0.94).clamp(0.28, 1.55))
-  const surface = mix(aged.mul(mix(vec3(1), patina, bank)), cap, snow)
+  // Soil splashed up the foot of a stone that lies in a meadow, along a broken edge (#1842). A lake's bank has its moss.
+  const soiled = weathering && instanced
+    ? mix(aged, vec3(0.069, 0.051, 0.032), float(1).sub(smoothstep(0.02, 0.42, clearance.add(stain.mul(0.2)))).mul(float(1).sub(bank)).mul(0.8))
+    : aged
+  const surface = mix(soiled.mul(mix(vec3(1), patina, bank)), cap, snow)
   const roughness = float(0.84).sub(wet.mul(0.42)).sub(quartz.mul(0.49)).sub(mica.mul(0.22))
     .add(lichen.mul(0.11)).clamp(0.25, 1)
   material.colorNode = skipInNormalsPrePass(surface, vec3(0.5))
