@@ -54,7 +54,8 @@ export class Parkour {
   private cartwheel = 0
   private kickTime = 0
   private readonly spentNormal = new Vector3()
-  get coilLift() { return this.tucked ? COIL_LIFT : 0 }
+  private landingLift = 0
+  get coilLift() { return this.tucked ? COIL_LIFT : this.landingLift }
   get bootPulse() { return this.trickTime > 0 && !this.kickTime ? Math.sin(Math.PI * this.trickTime / .52) : 0 }
   get kicking() { return this.kickTime > 0 }
   get crouching() { return this.state === 'crouch' }
@@ -111,6 +112,7 @@ export class Parkour {
   }
 
   private stand() {
+    this.landingLift = 0
     if (!this.low) return
     if (this.low.isValid()) {
       this.low.setShape(standing)
@@ -124,7 +126,11 @@ export class Parkour {
     // Keep the soles at the same height. The capsule has zero density.
     this.low = body.collider(0)
     this.low.setShape(crouched)
-    this.low.setTranslationWrtParent({ x: 0, y: crouched.halfHeight - standing.halfHeight, z: 0 })
+    this.setLowSoles()
+  }
+
+  private setLowSoles() {
+    this.low?.setTranslationWrtParent({ x: 0, y: crouched.halfHeight - standing.halfHeight + this.landingLift, z: 0 })
   }
 
   private enter(state: ParkourState) {
@@ -234,6 +240,13 @@ export class Parkour {
     this.trickTime = Math.max(0, this.trickTime - dt)
     this.kickTime = Math.max(0, this.kickTime - dt)
     const landingCoil = grounded && !!this.tucked
+    // On touchdown the hips are still low. Extend the legs over several steps
+    // instead of growing a full 55 cm of collider into the support in one tick.
+    if (landingCoil) this.landingLift = COIL_LIFT
+    else if (this.landingLift && this.low) {
+      this.landingLift = Math.max(0, this.landingLift - 3 * dt)
+      this.setLowSoles()
+    }
     this.coil(body, !grounded && duck && !this.low && this.state === 'air')
     this.elapsed += dt
     this.cooldown = Math.max(0, this.cooldown - dt)
@@ -267,7 +280,7 @@ export class Parkour {
     }
     // Braced for by a key, or carried by its own momentum: running off a drop rolls by itself.
     if (grounded && !this.low && ((this.landing && (this.brace || speed > 3.2 || landingCoil)) ||
-      (landingCoil && speed > 1 && along <= 8.5))) {
+      (landingCoil && along <= 8.5))) {
       this.enter('roll')
       this.speed = speed * .85
       this.brace = this.landing = this.buffered = 0
@@ -285,8 +298,13 @@ export class Parkour {
     if (this.crouching) return false
     if (this.low) {
       // Leave downhill gravity to Rapier. Replace only part of contact friction.
-      if (this.state === 'roll' && speed > this.speed) out.set(v.x, 0, v.z).multiplyScalar(this.speed / speed - 1)
+      if (this.state === 'roll' && speed > this.speed) {
+        const slow = this.speed / speed - 1
+        out.x = v.x * slow
+        out.z = v.z * slow
+      }
       if (this.state === 'slide' && speed > 1) out.set(v.x, 0, v.z).multiplyScalar(.16 * gravity * dt / speed)
+      if (landingCoil) out.y = Math.max(0, -v.y)
     } else if (this.state === 'vault' && this.elapsed < .36) {
       forward.copy(this.travel)
       const t = Math.min(1, this.elapsed / this.vaultTime)
@@ -390,8 +408,9 @@ export class Parkour {
       leg.hip.rotation.x = MathUtils.lerp(leg.hip.rotation.x, 2.46 - .92 * kick, fold)
       leg.knee.rotation.x = MathUtils.lerp(leg.knee.rotation.x, -2.35 + 2.2 * kick, fold)
       leg.ankle.rotation.x = MathUtils.lerp(leg.ankle.rotation.x, -.35, fold)
-      arm.shoulder.rotation.set(.95 * fold, 0, side * (.54 + strike))
-      arm.elbow.rotation.x = 1.05 * fold
+      arm.shoulder.rotation.x = MathUtils.lerp(arm.shoulder.rotation.x, .95, fold)
+      arm.shoulder.rotation.z = MathUtils.lerp(arm.shoulder.rotation.z, side * (.54 + strike), fold)
+      arm.elbow.rotation.x = MathUtils.lerp(arm.elbow.rotation.x, 1.05, fold)
     }
   }
 
@@ -420,7 +439,7 @@ export class Parkour {
       const roll = this.state === 'roll'
       const u = Math.min(1, t / (roll ? .56 : .75))
       const w = smoothstep(u, 0, .16) * (1 - smoothstep(u, .78, 1))
-      pelvis.position.y -= (roll ? .17 : .49) * w
+      pelvis.position.y += this.landingLift - (roll ? .17 : .49) * w
       pelvis.rotation.x -= roll ? 2 * Math.PI * smoothstep(u, 0, 1) : 0
       torso.rotation.x += (roll ? -.88 : .46) * w
       torso.rotation.z += .33 * w

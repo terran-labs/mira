@@ -134,7 +134,9 @@ describe('Rey’s planted gait', () => {
     let planted = contacts.map(foot => foot.planted)
     const touchdowns = [0, 0]
     const travelPattern = [0.35, 0.56, 0.88, 0.61, 0.43, 0.74]
-    for (let frame = 0; frame < 100; frame++) {
+    // Exercise the same distance even when the walking speed changes.
+    const frames = Math.ceil(5 / (walk * basePose.dt))
+    for (let frame = 0; frame < frames; frame++) {
       const previousZ = rey.object.position.z
       step(walk * travelPattern[frame % travelPattern.length])
       const travel = previousZ - rey.object.position.z

@@ -756,7 +756,7 @@ export class Rey extends Vehicle {
     const wasGrounded = this.groundedNow
     const parkour = this.ledge.parkour
     const soleGap = clearance + parkour.coilLift
-    this.groundedNow = this.boardActive ? supportCount > 0 : soleGap <= .24 && v.y < (parkour.coilLift ? .5 : 6.5)
+    this.groundedNow = this.boardActive ? supportCount > 0 : soleGap <= .24 && v.y < 6.5
     if (this.groundedNow) this.airJumpReady = true
     this.wheelsGrounded = this.boardActive ? Math.min(2, supportCount) : this.groundedNow ? 2 : 0
     this.grab.step(dt, this.isWakeboarding && !this.groundedNow && this.tmpUp.y > .45,
@@ -982,7 +982,7 @@ export class Rey extends Vehicle {
     }
     // A straight 180 has zero cross product. Use the signed angle so the
     // turn completes even with the camera still aimed at the launch wall.
-    const crossing = this.traversal.chaining && this.input.y > .25
+    const crossing = this.traversal.chaining && this.input.y >= 0 && Math.abs(this.input.x + this.input.w) < .25
     if (crossing) {
       const n = this.traversal.kickNormal
       const error = Math.atan2(this.tmpFwd.z * n.x - this.tmpFwd.x * n.z, this.tmpFwd.x * n.x + this.tmpFwd.z * n.z)
@@ -1036,7 +1036,10 @@ export class Rey extends Vehicle {
     const wantLat = strafe * (camera ? baseSpeed : reyStrafeSpeed.value)
     // Preserve ballistic horizontal momentum in mid-air when hands are off; brake smoothly on touchdown.
     const coastingFast = !camera && Math.abs(moveFwd) < 0.05 && Math.abs(strafe) < 0.05 && Math.abs(forwardVel) > 4.5
-    const accelGain = coastingFast ? 1.8 : walkGain
+    // At walking pace ground friction eats a large fraction of each stride.
+    // Track that lower target more closely without sharpening the sprint.
+    const walking = !this.sprinting && Math.hypot(moveFwd, strafe) > .05
+    const accelGain = coastingFast ? 1.8 : walking ? 24 : walkGain
     const dvFwd = this.groundedNow
       ? (wantFwd - forwardVel) * Math.min(1, accelGain * dt)
       : Math.abs(moveFwd) > 0.05 ? (wantFwd - forwardVel) * Math.min(1, 2.2 * dt) : 0

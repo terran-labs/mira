@@ -34,6 +34,7 @@ it('walks upright, sprints into a slide and rolls when C is tapped', () => {
     input.sprint = sprint
     for (let i = 0; i < 55; i++) tick()
     const speed = -rey.body.linvel().z
+    console.info('Rey flat ground m/s', sprint ? 'sprint' : 'walk', speed)
     const goal = sprint ? reyRunSpeed.value : reyWalkSpeed.value
     expect(Math.abs(speed - goal)).toBeLessThan(goal * .1)
     expect(move.state).toBe(sprint ? 'sprint' : 'ground')
@@ -111,6 +112,7 @@ it('raises only the bottom cap by 55 cm, then rolls and restores the collider', 
   expect(move.state).toBe('roll')
   input.z = 0
   for (let i = 0; i < 45; i++) tick()
+  expect(rey.body.translation().y).toBeCloseTo(rey.restHeight(), 1)
   expect(collider.halfHeight()).toBeCloseTo(height)
   expect(collider.translationWrtParent()!.y).toBeCloseTo(0)
 })
@@ -166,7 +168,7 @@ it('spends a jump pressed just before ground contact only once', () => {
   expect(rey.body.linvel().y).toBeGreaterThan(0)
 })
 
-it.each([2, 9])('allows a late takeoff only near the lip (%i ticks)', delay => {
+it.each([2, 9])('spends the air charge only outside the lip grace period (%i ticks)', delay => {
   const { tick, input, rey, box, world } = scene(2)
   const deck = box(0, 1, 0, 3, 3)
   for (let i = 0; i < 16; i++) tick()
@@ -174,7 +176,8 @@ it.each([2, 9])('allows a late takeoff only near the lip (%i ticks)', delay => {
   for (let i = 0; i < delay; i++) tick()
   input.z = 1
   tick()
-  expect(rey.body.linvel().y > 0).toBe(delay === 2)
+  expect(rey.body.linvel().y).toBeGreaterThan(0)
+  expect(rey.airJumpReady).toBe(delay === 2)
 })
 
 it.each([.45, 1.1, 1.45])('vaults a %s m wall at speed with one measured palm and no position writes', height => {
