@@ -4,6 +4,7 @@ import type { RayCaster } from '../rayCast'
 import type { Vehicle } from '../Vehicle'
 import type { Rey } from './Rey'
 import { ContactIK } from './contactIK'
+import { airPose, Cartwheel, chooseAerial, type Aerial } from './acrobatics'
 import { REY_REST_HEIGHT, reyJumpSpeed, reyShieldBaseRange, reyShieldThreshold, reyShieldVelGain } from './params'
 import { shieldReachForSpeed } from './shield'
 
@@ -21,7 +22,7 @@ const vaultRoom = new RAPIER.Cuboid(.36, 1.03, .55)
 const identity = new Quaternion()
 const flatHand = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), 1.51)
 
-export type ParkourState = 'ground' | 'crouch' | 'sprint' | 'slide' | 'vault' | 'wallrun' | 'ledge' | 'roll' | 'air'
+export type ParkourState = 'ground' | 'crouch' | 'sprint' | 'slide' | 'vault' | 'wallrun' | 'ledge' | 'roll' | 'air' | 'cartwheel'
 
 // The active player bridge runs after the vehicle's ordinary gait and camera.
 // Keep targets per actor, including when two worlds share a render frame.
@@ -49,9 +50,15 @@ export class Parkour {
   private speed = 0
   private tucked?: RAPIER.Collider
   private trickTime = 0
-  private flip = 0
-  private spin = 0
-  private cartwheel = 0
+  aerial: Aerial = 'layout'
+  private readonly wheel = new Cartwheel()
+  private wheelHeld = false
+  private readonly palmFloor = (point: Vector3) => {
+    const hit = this.ray.cast(this.world, point, down, 1.4, true, fixed, WALKER_WALL_GROUPS, undefined)
+    if (!hit || hit.normal.y < .72 || hit.timeOfImpact < .1) return false
+    point.y += .065 - hit.timeOfImpact
+    return true
+  }
   private kickTime = 0
   private readonly spentNormal = new Vector3()
   private landingLift = 0
@@ -66,8 +73,7 @@ export class Parkour {
   kick(normal: Vector3) {
     this.spentNormal.copy(normal)
     this.kickTime = this.trickTime = .52
-    this.flip = 1
-    this.spin = this.cartwheel = 0
+    this.aerial = 'back'
   }
 
   private coil(body: RAPIER.RigidBody, on: boolean) {
@@ -114,6 +120,8 @@ export class Parkour {
     this.pressed = this.jumped = this.crouch = false
     this.compression = this.fromSlide = 0
     this.rollArmed = false
+    this.wheel.reset()
+    this.wheelHeld = false
   }
 
   private stand() {
@@ -271,6 +279,27 @@ export class Parkour {
     forward.set(fx, 0, fz)
     out.set(0, 0, 0)
 
+    const wheel = duck && Math.abs(input.w) > .4
+    if (wheel && !this.wheelHeld && grounded && !landingCoil &&
+      (this.crouching || this.state === 'ground' || this.state === 'sprint' || this.state === 'slide') &&
+      !this.world.intersectionWithShape(this.origin.set(p.x, p.y + .79, p.z), identity, overhead, noSensors, solids, undefined, body)) {
+      this.stand()
+      this.wheel.start(input.w, fx, fz, v)
+      this.enter('cartwheel')
+    }
+    this.wheelHeld = wheel
+    if (this.state === 'cartwheel') {
+      this.buffered = this.grace = 0
+      if (this.wheel.step(dt, pressed, grounded, v, out)) {
+        this.jumped = true
+        this.aerial = 'handspring'
+        this.trickTime = .52
+        this.takeoff()
+      } else if (this.wheel.finished) this.enter(grounded ? 'ground' : 'air')
+      out.clampLength(0, 750 * dt).multiplyScalar(mass)
+      return true
+    }
+
     // A short press works at a jog too. A held slide flows into a low
     // walk, including when the exit is still underneath an overhang.
     const tap = !duck && this.elapsed < .2 && (this.state === 'slide' || (this.crouching && this.speed > 1.6))
@@ -375,9 +404,8 @@ export class Parkour {
           rey.airJumpReady = false
           this.trickTime = .52
           this.kickTime = 0
-          this.cartwheel = Math.abs(input.x) > .4 ? -Math.sign(input.x) : 0
-          this.spin = Math.abs(input.w) > .4 ? -Math.sign(input.w) : 0
-          this.flip = this.cartwheel || this.spin ? 0 : input.y < -.25 ? 1 : -1
+          this.aerial = chooseAerial(input.x, input.y, input.w, duck)
+          this.side = Math.sign(this.aerial === 'corkscrew' ? input.w : input.x) || 1
           // A late boost arrests a fall. An early one cannot stack two full launches.
           out.y = Math.max(0, reyJumpSpeed.value - v.y)
           this.jumped = true
@@ -404,39 +432,16 @@ export class Parkour {
   layer(rey: Rey) {
     const rig = rey.rig
     if (rig.object.parent !== rey.object || rey.isHoverboarding || rey.zorbed) return
+    if (this.state === 'cartwheel') {
+      this.wheel.pose(rig, this.palmFloor)
+      return
+    }
     if (this.state === 'air') {
-      if (this.tucked || this.trickTime) this.airPose(rig)
+      if (this.tucked || this.trickTime) airPose(rig, this.aerial, this.side, 1 - this.trickTime / .52, !!this.tucked)
       return
     }
     if (this.state === 'ground' || this.state === 'sprint') return
     this.applyPose(rig)
-  }
-
-  private airPose(rig: Rey['rig']) {
-    const u = 1 - this.trickTime / .52
-    const turn = 2 * Math.PI * smoothstep(u, 0, 1)
-    const fold = this.tucked ? 1 : smoothstep(u, 0, .18) * (1 - smoothstep(u, .73, 1))
-    const strike = this.tucked || !this.spin ? 0 : Math.sin(Math.PI * u) ** 4
-    const { pelvis, torso, head } = rig
-    if (this.trickTime) {
-      pelvis.rotation.x += this.flip * turn
-      pelvis.rotation.y += this.spin * turn
-      pelvis.rotation.z += this.cartwheel * turn
-    }
-    pelvis.position.y += .09 * fold
-    torso.rotation.x -= .49 * fold
-    head.rotation.x -= .26 * fold
-    for (const side of [-1, 1]) {
-      const leg = side < 0 ? rig.leftLeg : rig.rightLeg
-      const arm = side < 0 ? rig.leftArm : rig.rightArm
-      const kick = side === this.spin ? strike : 0
-      leg.hip.rotation.x = MathUtils.lerp(leg.hip.rotation.x, 2.46 - .92 * kick, fold)
-      leg.knee.rotation.x = MathUtils.lerp(leg.knee.rotation.x, -2.35 + 2.2 * kick, fold)
-      leg.ankle.rotation.x = MathUtils.lerp(leg.ankle.rotation.x, -.35, fold)
-      arm.shoulder.rotation.x = MathUtils.lerp(arm.shoulder.rotation.x, .95, fold)
-      arm.shoulder.rotation.z = MathUtils.lerp(arm.shoulder.rotation.z, side * (.54 + strike), fold)
-      arm.elbow.rotation.x = MathUtils.lerp(arm.elbow.rotation.x, 1.05, fold)
-    }
   }
 
   private applyPose(rig: Rey['rig']) {
