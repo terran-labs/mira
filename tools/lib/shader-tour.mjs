@@ -38,6 +38,7 @@ export async function visit(page, planet, expectedBackend, errors) {
   async function stage(name, run, settle = 0) {
     console.log(`Ledger ${world} ${seed} / ${name}`)
     const before = await page.evaluate(name => {
+      if (name === 'second world') window.__originLook = window.mira.params.get('terrain.look').value
       window.__phase = name
       return window.mira.game.performance.draws
     }, name)
@@ -61,7 +62,6 @@ export async function visit(page, planet, expectedBackend, errors) {
     // Keep the special phase name and origin look used by installShaderProbe.exposed().
     await stage('second world', async () => {
       const look = await page.evaluate(() => {
-        window.__originLook = window.mira.params.get('terrain.look').value
         window.mira.shell.openMenu()
         return window.__originLook
       })
@@ -94,6 +94,14 @@ export async function visit(page, planet, expectedBackend, errors) {
       })
       await wait(() => !window.mira.bots.vehicles.length && !window.mira.bots.leaving.size && !window.mira.bots.arriving)
     })
+    // The timed drive can end in dense trees. Rey correctly refuses a switch
+    // there if the new hull cannot fit. Stage the fleet at the same pad every run.
+    await stage('return to pad', () => page.evaluate(() => {
+      const { terrain, player, game } = window.mira
+      const pad = terrain.spawnPoint(0)
+      player.teleport(pad.position, pad.heading)
+      game.input.external.brakes = true
+    }), 1500)
     await stage('bots arrive', async () => {
       await page.evaluate(() => {
         window.mira.params.set('bots.fleet', 1)
@@ -111,9 +119,24 @@ export async function visit(page, planet, expectedBackend, errors) {
       await stage(`switch ${vehicle} to ${kind}`, async () => {
         await page.evaluate(kind => {
           const s = window.mira
-          if (!s.swapVehicle(kind) || s.player.kind !== kind) throw Error('Could not switch to ' + kind)
+          // Another vehicle can occupy the pad. Try the other arrival slots
+          // only for a refused placement, always requiring a real switch.
+          const from = s.player.kind
+          for (let slot = 0; slot < 12; slot++) {
+            if (slot) {
+              const pad = s.terrain.spawnPoint(slot)
+              s.player.teleport(pad.position, pad.heading)
+            }
+            if (!s.swapVehicle(kind)) break
+            if (s.player.kind === kind) return
+            if (from !== 'rey' || s.player.kind !== from) break
+          }
+          throw Error('Could not switch from ' + from + ' to ' + kind)
         }, kind)
-        await wait(kind => window.mira.player.kind === kind && !window.mira.materialize.isMaterializing(window.mira.player), kind)
+        await wait(kind => {
+          const { player, materialize } = window.mira
+          return player.kind === kind && !materialize.isMaterializing(player) && !player.boarding && !player.object.userData.transferring
+        }, kind)
       }, 1000)
       vehicle = kind
       if (ridden.has(kind)) continue
