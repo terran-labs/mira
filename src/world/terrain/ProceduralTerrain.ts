@@ -824,7 +824,10 @@ export class ProceduralTerrain implements Terrain {
   private colonyLifetime?: System
 
   get spoketownStatus(): string | undefined {
-    if (!this.data?.riftTraffic) return
+    if (!this.data?.riftTraffic) {
+      if (this.data?.timings?.riftTraffic !== undefined) return 'failed (no safe town and port route)'
+      return
+    }
     if (this.colonyFailure) return 'failed (' + this.colonyFailure + ')'
     return this.colony && !this.colony.waiting ? 'ready' : this.colonyReady ? 'building' : undefined
   }
