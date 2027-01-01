@@ -35,6 +35,17 @@ it('finds the next greeting inside the map with a tusk above the sea across the 
     expect(meet.z).toBe(wrapCoord(meet.z,data.size))
 
     const body = newBody(), pose = newWhalePose()
+    const cruising = pod.members.map((_, m) => {
+      const t = pod.out / 2 - pod.offset
+      narwhalAt(pod,m,plan,world,data.cell,t,body,pose)
+      const angle = [pose.headPitch, pose.headYaw]
+      narwhalAt(pod,m,plan,world,data.cell,meet.t,body,pose)
+      if (m < 2) expect(Math.hypot(pose.headPitch, pose.headYaw)).toBe(0)
+      narwhalAt(pod,m,plan,world,data.cell,t,body,pose)
+      expect([pose.headPitch, pose.headYaw]).toEqual(angle)
+      return angle.join(',')
+    })
+    expect(new Set(cruising).size).toBe(pod.members.length)
     narwhalAt(pod,0,plan,world,data.cell,meet.t,body,pose)
     expect(body.act).toBe('tusk')
     expect(wrapDistance(meet.x,meet.z,body.x,body.z,data.size)).toBeLessThan(4 * pod.members[0].scale)

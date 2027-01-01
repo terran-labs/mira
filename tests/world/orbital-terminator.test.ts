@@ -24,9 +24,10 @@ import { ATMO_LUT_SIZE, atmoDiscE, atmoLive, atmoMarch, buildAtmoLut, createAtmo
 import { luminance, sunDirection, sunE, type RGB, type Vec3 } from '../../src/world/sky/skyMath'
 import { currentSkyParams, skyAtmoDensity, skyAtmoHeight } from '../../src/world/sky/skyParams'
 import {
-  AMBIENT_HEIGHTS, LIGHT_KEYS, SUN_SET_HEIGHT, ambientAt, ambientScaleAt, brightestSunHeight, directLightAt, discShowing, keyHeight, keyPosition, limbClearance, localSkyDirection,
+  AMBIENT_HEIGHTS, LIGHT_KEYS, SUN_SET_HEIGHT, ambientAt, ambientScaleAt, brightestSunHeight, directLightAt, discShowing, duskLandKey, keyHeight, keyPosition, limbClearance, localSkyDirection,
   localSunHeight, nightAt, planetBlocks, sphereUp, starFrame, sunLit, terminatorLive,
 } from '../../src/world/sky/terminator'
+import { NIGHT_SKY_DIR_Y } from '../../src/world/sky/starlightNight'
 import { Vector3 } from 'three/webgpu'
 
 const SIZE = 2048
@@ -293,6 +294,36 @@ it.each(['alpine', 'ice'])('keeps distant %s ridges in twilight through first li
     expect(terminatorLive.sun[1]).toBeLessThan(AMBIENT_HEIGHTS[0])
     expect(ambientAt(AMBIENT_HEIGHTS[2])).toBeGreaterThan(ambientAt(AMBIENT_HEIGHTS[0]))
   } finally { env.dispose?.(); params.applySnapshot(saved) }
+})
+
+it('keeps land still at dusk near the moonlit land to a night eye, and all its light by day and from orbit (#1844)', () => {
+  expect(duskLandKey(5, 0.1, 0.3, 0)).toBe(5)
+  expect(duskLandKey(5, 0.1, 0.3, 1)).toBeCloseTo(0.3, 9)
+  expect(duskLandKey(0.2, 0.1, 0.3, 1)).toBe(0.2)
+  expect(duskLandKey(5, 1, 0.3, 1)).toBe(1)
+  let last = Infinity
+  for (let share = 0; share <= 1; share += 0.05) {
+    const key = duskLandKey(5, 0.1, 0.3, share)
+    expect(key).toBeLessThanOrEqual(last)
+    last = key
+  }
+})
+
+it.each(['alpine', 'ice', 'archipelago'])('lights %s hills in the same night as the player like the ground the player stands on (#1844)', planet => {
+  const w = world(planet, 23.5, 12, 1)
+  try {
+    // The keys are worked out one a frame.
+    for (let i = 0; i < 4; i++) w.env.update!(1, 0)
+    const sunY = terminatorLive.sun[1]
+    expect(sunY).toBeLessThan(-0.2)
+    // An aurora adds to the camera's own light, so the camera may have more.
+    expect(terminatorLive.ambientKeys[0]).toBeLessThan(terminatorLive.camAmbient * 1.3)
+    expect(ambientScaleAt(-0.25, sunY)).toBeLessThan(1.5)
+    // Land still at dusk has no more of it than moonlit ground here.
+    const here = luminance(terminatorLive.camLight) * NIGHT_SKY_DIR_Y + terminatorLive.camAmbient
+    expect(terminatorLive.ambientKeys[1]).toBeLessThan(here * 1.05)
+    expect(terminatorLive.ambientKeys[2]).toBeLessThan(here * 1.05)
+  } finally { w.close() }
 })
 
 describe.each(['alpine', 'volcanic', 'archipelago'])('the light across %s from orbit', planet => {

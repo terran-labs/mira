@@ -7,7 +7,8 @@
 // pinned here; touch layout lives in phone-panels.mjs. Also: a bot's row without the bot mark.
 //   MIRA_URL=http://127.0.0.1:5173/ tools/heavy.sh node tests/ui/sidebar.mjs
 import '../../tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
-import { chromium, webkit, devices } from 'playwright-core'
+import { chromium, devices } from 'playwright-core'
+import { launchCoreBrowser } from '../../tools/lib/core-browser.mjs'
 import assert from 'node:assert/strict'
 
 const SECTIONS = ['game', 'players', 'world', 'build', 'performance', 'chat']
@@ -51,7 +52,7 @@ async function checkDrivingChat(page, tag) {
 
 for (const mode of ['desktop', 'phone']) {
   const touch = mode === 'phone'
-  const browser = await (touch ? webkit.launch() : chromium.launch({ channel: 'chrome', headless: true }))
+  const browser = await (touch ? launchCoreBrowser() : chromium.launch({ channel: 'chrome', headless: true }))
   try {
     const page = await browser.newPage(touch ? devices['iPhone 14'] : { viewport: { width: 1440, height: 1000 } })
     const errors = []; page.on('pageerror', e => errors.push(e.message))
@@ -91,9 +92,19 @@ for (const mode of ['desktop', 'phone']) {
     await press(help)
     const guide = page.getByRole('dialog', { name: 'Help & Controls' })
     await guide.waitFor({ state: 'visible' })
-    assert.match(await guide.locator('.guide-halves').innerText(), touch ? /touch & drag/i : /arrow keys/i)
-    if (touch) await guide.locator('.guide-halves').tap()
-    else await page.keyboard.press('Escape')
+    const prompt = guide.locator('.guide-prompt')
+    assert.equal(await prompt.innerText(), touch ? 'Tap anywhere to play' : 'Click anywhere to play')
+    assert.ok(await prompt.evaluate(el => el.getBoundingClientRect().bottom <= el.parentElement.querySelector('.guide-cards').getBoundingClientRect().top))
+    if (touch) {
+      assert.deepEqual(await guide.locator('.guide-cards h3').allTextContents(), ['Tips & Extras', 'On the Right Side'])
+      assert.equal(await guide.locator('kbd').count(), 0)
+      assert.doesNotMatch(await guide.innerText(), /W\s*A\s*S\s*D|arrow keys|mouse/i)
+      await guide.locator('.guide-halves').tap()
+    } else {
+      assert.equal(await guide.locator('.guide-halves').count(), 0)
+      assert.deepEqual(await guide.locator('.guide-cluster kbd').allTextContents(), ['W', 'A', 'S', 'D', '↑', '←', '↓', '→'])
+      await page.keyboard.press('Escape')
+    }
     await guide.waitFor({ state: 'hidden' })
     assert.ok(await help.evaluate(el => document.activeElement === el), 'Help returns focus to its button')
     assert.ok(await page.evaluate(() => !mira.game.input.suspended), 'driving is available again')
@@ -107,11 +118,21 @@ for (const mode of ['desktop', 'phone']) {
     assert.equal(await cards.count(), 0, `${mode}: categories replace sidebar cards`)
     assert.ok(!meets(await header.evaluate(el => el.getBoundingClientRect().toJSON()),
       await finder.evaluate(el => el.getBoundingClientRect().toJSON())), `${mode}: Search stays clear of categories`)
+    // A kind opens its own list over the categories, and Back returns to them (#1706).
     const peaks = finder.getByRole('button', { name: 'Peaks', exact: true })
+    const back = finder.getByRole('button', { name: 'Back to In this world', exact: true })
     await press(peaks)
-    assert.equal(await peaks.getAttribute('aria-pressed'), 'true')
+    await back.waitFor({ state: 'visible' })
+    assert.equal((await back.textContent()).trim(), 'Peaks', `${mode}: the list names its kind`)
+    assert.equal(await peaks.count(), 0, `${mode}: the list replaces the categories`)
     assert.ok(await finder.locator('.finder-row:visible, .finder-note:visible').count(), `${mode}: category answers`)
     assert.equal(await cards.count(), 0)
+    await press(back)
+    await peaks.waitFor({ state: 'visible' })
+    assert.equal(await back.count(), 0, `${mode}: Back returns to the categories`)
+    assert.equal(await cards.count(), 0)
+    // The card holds itself open for 120 ms after a finger lifts, so that scrolling never closes it.
+    if (touch) await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 200)))
     await search.focus()
     await search.blur()
     await finder.waitFor({ state: 'hidden' })

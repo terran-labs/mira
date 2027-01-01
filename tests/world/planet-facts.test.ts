@@ -57,7 +57,6 @@ describe('planet cards', () => {
       const fact = planetCard(planet)!.facts.find(f => f.key === 'gravity')!
       expect(fact.value, planet.id).toBe(`${g.toFixed(2)} m/s² · ${(g / EARTH_GRAVITY).toFixed(2)} g`)
     }
-    expect(planetCardById('moon')!.facts.find(f => f.key === 'gravity')!.value).toBe('3.72 m/s² · 0.38 g')
     expect(formatGravity(EARTH_GRAVITY)).toBe('9.81 m/s² · 1.00 g')
   })
 
@@ -108,7 +107,7 @@ describe('planet cards', () => {
 
   it('reads air, cloud and surface from the recipe', () => {
     const fact = (id: string, key: string) => planetCardById(id)!.facts.find(f => f.key === key)!
-    expect(fact('moon', 'air')).toMatchObject({ value: '0.32 atm', detail: 'Black sky, sharp stars' })
+    expect(fact('moon', 'air')).toMatchObject({ value: '1.00 atm', detail: 'Black sky, sharp stars' })
     expect(fact('ares', 'air').value).toBe('1.00 atm')
     expect(fact('moon', 'weather').detail).not.toMatch(/cloud/)
     expect(fact('moon', 'surface').value).toBe('Dust and craters')

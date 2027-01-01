@@ -12,6 +12,7 @@
  * or a release artefact, not in the repository.
  */
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
 
 const IMAGE = /\.(png|jpe?g|webp|gif|bmp|ico|avif|tga|tiff?|ktx2?|hdr|exr|dds|basis)$/i
@@ -65,6 +66,17 @@ const tracked = (): string[] =>
 
 const trackedAll = (): string[] =>
   execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0').filter(Boolean)
+
+it('keeps vehicle models texture-free, including the unmounted Cyber review export', () => {
+  const models = trackedAll().filter(path =>
+    /^(src\/vehicles\/[^/]+\/meshes|tools\/models\/class-a)\/.*\.glb$/i.test(path))
+  for (const path of models) {
+    const bytes = readFileSync(path)
+    const document = JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)))
+    expect(document.images ?? [], path).toEqual([])
+    expect(document.textures ?? [], path).toEqual([])
+  }
+})
 
 it('no tracked image file exists outside the shrinking allow list', () => {
   const extra = tracked().filter((f) => !ALLOWED.has(f) && !aboutPicture(f) && !terrainPbrPack(f))

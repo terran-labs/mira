@@ -229,7 +229,11 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   }
   const warmMeshes = function* (): Iterable<THREE.Mesh> {
     if (disposed) return
-    yield* batch.warmMeshes(camera)
+    for (const mesh of batch.warmMeshes(camera)) {
+      // Discover both skin graphs in one covered draw. The shade and shield can wait (#1130).
+      if (mesh.material === palette.fur || mesh.material === palette.polished) mesh.userData.coveredGraphGroup = top.uuid
+      yield mesh
+    }
     const warmShield = shieldPool[0]
     if (warmShield) {
       warmShield.prepareForWarm(camera)

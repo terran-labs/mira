@@ -9,6 +9,7 @@ import { canonicalVehicleKind, createVehicle, isVehicleSelectable, VEHICLE_KINDS
 import { Jet } from '../vehicles/Jet'
 import { Hovercraft } from '../vehicles/Hovercraft'
 import { MiraBuggy } from '../vehicles/MiraBuggy'
+import { needsVehicleModel } from '../vehicles/available'
 import { Cyber } from '../vehicles/cyber/Cyber'
 import { Omega } from '../vehicles/omega/Omega'
 import { Vehicle, vehicleDetail } from '../vehicles/Vehicle'
@@ -192,7 +193,7 @@ export class BotRenderWarm {
       for (const { kind, poses } of fleet) {
         // Warm only kinds selectable in this session: Cyber and Omega for every player while the
         // truck setting is enabled (#450); admin-only Rey only for authenticated creators (#151).
-        if (!isVehicleSelectable(kind)) continue
+        if (!isVehicleSelectable(kind) || (warm.lobby && needsVehicleModel(kind))) continue
         const key = (look: Look) => `bot:${kind}:${look.name}`
         if (this.reserve.has(kind) && poses.every(look => warm.prepared?.(key(look)))) continue
         if (!current()) break

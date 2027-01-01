@@ -7,6 +7,7 @@ import { breathe, hurry, workBesideMotion } from '../core/sliced'
 import type { CoveredWarm, Game } from '../core/Game'
 import { KEEP_SPECIAL_ON_EXIT } from '../core/Input'
 import { coverPose } from '../core/coveredFleet'
+import { needsVehicleModel } from './available'
 import { loadCyberShape } from './cyber/stockBase'
 import { downloadOmegaShape, loadOmegaShape } from './omega/stockBase'
 import { warmAlternateTreads } from './treadWarm'
@@ -226,6 +227,7 @@ export function createVehicleSwapper(
   slot: PlayerSlot,
   attach?: (vehicle: Vehicle) => () => void,
   drawParkedRide?: (root: THREE.Object3D, draw: () => void) => void,
+  deferOmegaUntilCovered = false,
 ): VehicleSwapper {
   const lights = [0,1].map(() => new HeadlightSpot(new THREE.Color(1,.9965517,.875),0,50,Math.PI/6,.45,2))
   const attachEffects = attach ?? ((vehicle: Vehicle) => attachVehicleEffects(game, terrain, vehicle, { local: true, spots: lights }))
@@ -262,7 +264,8 @@ export function createVehicleSwapper(
   // Read live from isVehicleSelectable so cold entry warms Cyber and Omega for every player while the
   // truck setting is enabled (#450), skips admin-only Rey for non-admins, and still warms it for
   // authenticated creator sessions; a remote admin's Rey renders via isVehicleAvailable (#151).
-  const entryWarmKinds = () => (['jet', 'hovercraft', 'tank', 'cyber', 'omega', 'rey', 'buggy'] as const).filter(isVehicleSelectable)
+  const entryWarmKinds = () => (['jet', 'hovercraft', 'tank', 'cyber', 'omega', 'rey', 'buggy'] as const)
+    .filter(kind => !(deferOmegaUntilCovered && kind === 'omega') && isVehicleSelectable(kind))
   const warmStats = {
     pending: true, current: null as string | null, get active() { return slot.current },
   }
@@ -323,7 +326,7 @@ export function createVehicleSwapper(
     warmStats.pending = true
     try {
       finishNow(slot.current)
-      const entries = entryWarmEntries()
+      const entries = entryWarmEntries().filter(({ kind }) => !warm.lobby || !needsVehicleModel(kind))
       // Kick off all missing entry vehicles up front so GLB-backed skins (cyber, omega) fetch and
       // parse concurrently rather than serializing one network request per loop iteration. Each takes a
       // turn of its own: made in one go they held the page, and the cloud over it, for all of them (#866).
@@ -650,6 +653,7 @@ export function createVehicleSwapper(
     },
     prefetchEntryFleet(phase) {
       if (disposed) return
+      deferOmegaUntilCovered = false
       workBesideMotion(false)
       const kinds = entryWarmKinds()
       // Only the trucks need a head start for their bodies to load. Let the

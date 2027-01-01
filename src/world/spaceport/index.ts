@@ -26,13 +26,13 @@ export { portSite, type PortSite } from './site'
  * from the terrain owner and dispose before releasing its physics world. */
 export function createSpaceport(game: Pick<Game, 'camera' | 'scene' | 'world'>, site: PortSite,
   seed: number, ground: Ground, daylight: () => number, now = dayNow,
-  watches = details.map(detail => buildWatch(site, detail, ground))) {
+  watches = details.map(detail => buildWatch(site, detail, ground)), staged = false) {
   const { origin, size } = site
   const { camera, scene, world } = game
   const mobile = resolvedQualityProfile() === 'mobile'
   const writeArms = batchDistant(watches[2])
   const levels = distanceLevels(watches, mobile)
-  const collision = portCollision(world, site)
+  const collision = portCollision(world, site, staged)
   const port = new T.Group(), shuttle = new T.Group()
   port.name = 'Arrival towers'
   shuttle.name = 'Town shuttle'
@@ -135,7 +135,7 @@ export function createSpaceport(game: Pick<Game, 'camera' | 'scene' | 'world'>, 
   const prepared = [...levels.meshes, ...effects.meshes]
   const precompileMeshes = () => prepared
   return {
-    fixedUpdate, renderUpdate, revealed: sound.revealed, precompileMeshes, precompileFirstMeshes: precompileMeshes,
+    occupied: collision.occupied, stand: collision.stand, fixedUpdate, renderUpdate, revealed: sound.revealed, precompileMeshes, precompileFirstMeshes: precompileMeshes,
     precompileQualityMeshes: precompileMeshes,
     dispose() {
       sound.dispose()
@@ -155,7 +155,8 @@ interface PortPlan {
 
 /** Entry point for the Rift traffic owner. Both surveyed pads have ground
  * elevations. The hopper lands on the upper face of the raised disk. */
-export async function makeSpaceport({ game, ground, plan }: {
+export async function makeSpaceport({ game, ground, plan, staged = false }: {
+  staged?: boolean
   game: Game
   ground: HeightSampler
   plan: PortPlan
@@ -209,12 +210,15 @@ export async function makeSpaceport({ game, ground, plan }: {
   } finally {
     for (const group of partial) group.traverse(o => { if (o instanceof T.Mesh) o.geometry.dispose() })
   }
-  const runtime = createSpaceport(game, site, seed, height, daylight, dayNow, watches)
+  const runtime = createSpaceport(game, site, seed, height, daylight, dayNow, watches, staged)
   const pad = townLandingPad()
+  pad.visible = !staged
   pad.rotation.y = yaw
   game.scene.add(pad)
   const meshes = [...runtime.precompileMeshes(), pad]
   return {
+    occupied: runtime.occupied,
+    stand() { runtime.stand(); pad.visible = true },
     fixedUpdate: (_dt: number) => runtime.fixedUpdate(),
     draw(dt: number) {
       if (game.worldInView) runtime.revealed()

@@ -243,6 +243,17 @@ it('warms the skin before play, builds after entry, and releases the whole famil
       longest = Math.max(longest, performance.now() - t)
       steps++
     }
+    // Without an explicit tangent on either the warm-up or the final
+    // geometry Three falls back to a derivative frame on the skin.
+    let bodies = 0
+    scene.traverse(mesh => {
+      if (!(mesh instanceof T.SkinnedMesh) || !ready.has(mesh.material)) return
+      const { position, tangent } = mesh.geometry.attributes
+      expect(tangent?.count).toBe(position.count)
+      expect(tangent.getX(0)).toBe(1)
+      if (!warmed.includes(mesh)) bodies++
+    })
+    expect(bodies).toBeGreaterThan(0)
     const { x, z } = family.home!
     const names = creatureFinds([forEachWildlife], { x, z }, ctx.data.size).filter(f => f.live === 'manatee')
     expect(names).toHaveLength(1)

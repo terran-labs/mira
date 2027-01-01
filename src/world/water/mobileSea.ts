@@ -939,6 +939,9 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
   const matOut = material as unknown as { setupOutput: OutputSetup }
   const prevOutput = matOut.setupOutput ?? Object.getPrototypeOf(material).setupOutput
   matOut.setupOutput = function probeOutput(builder, output) {
+    // The ice sheet owns orbital lighting on phones. Its complementary mask closes
+    // the leads during ascent (#1800). A uniform branch here would compile the
+    // entire pack ice and snow graph into every mobile sea and river (#1901).
     const colour = prevOutput.call(this, builder, output) as THREE.Node<'vec4'>
     const out = variant === 'singing-sea' || variant === 'singing-river' ? songLight(colour, uIsSea) : colour
     return cutCockpit(select(probeCut, vec4(0, 2.2, 0, 1), out), positionWorld)

@@ -5,9 +5,8 @@
  * fitted between them: on level ground, which the Yetis sweep clear down to the ice, off the roads, the
  * plants and every trodden path, clear of the arrival fan and the parked car. In the evening an old or a
  * grown one goes there from the seat beside the opening, the only one that can be left without passing a
- * neighbour. By day the family has no room in its round for the trip, and the harp answers whoever drives
- * past (yetiCamp/life/harpAnswer.ts). Where nothing fits there is no harp, and that world keeps its plan
- * as it was. Everything here follows from the camp's own plan, so a camp that moves takes its harp along.
+ * neighbour. By day the family has no room in its round for the trip.
+ * Where nothing fits there is no harp, and that world keeps its plan as it was. Everything here follows from the camp's own plan, so a camp that moves takes its harp along.
  */
 import { glacialFissure } from '../../flora/glacialFissure'
 import { hearthHarp } from '../../yetiCamp/life/hearthHarp'

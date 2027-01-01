@@ -17,6 +17,9 @@ type Clearance = (x: number, z: number, r: number) => boolean
 function pathfinder(ground: HeightSampler, clear: Clearance) {
   const {size}=ground.data
   const heap = new NodeHeap()
+  // Both destinations and the steeper second pass sample the same grid.
+  // Cache centimetres for a crossing, never across a change to the grade.
+  const elevations = new Int32Array(Math.round(size / 8) ** 2)
   return function path(start: Point, to: Point, step: number, margin: number, used: Set<number>, uphill: number) {
     const n = Math.round(size / step), half = size / 2
     const index = (x: number, z: number) => ((z+n)%n)*n + (x+n)%n
@@ -27,7 +30,7 @@ function pathfinder(ground: HeightSampler, clear: Clearance) {
     const closed = new Uint8Array(n*n)
     const xAt = (i: number) => i%n*step-half
     const zAt = (i: number) => Math.floor(i/n)*step-half
-    const yAt = (i: number) => Math.round(ground.heightAt(xAt(i),zAt(i))*100)
+    const yAt = (i: number) => elevations[i] ||= Math.round(ground.heightAt(xAt(i),zAt(i))*100)
     heap.clear()
     heap.push(first,0)
     cost[first] = 0

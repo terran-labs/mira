@@ -19,6 +19,7 @@
  * cone of 48.6 degrees round straight up (the critical angle for water, asin(1 / 1.333)),
  * and dark total internal reflection outside it.
  */
+import { glacialShoreDetail, glacialSurface } from '../sky/glacialOrbitNodes'
 import * as THREE from 'three/webgpu'
 import {
   abs, array, attribute, Break, cameraNear, cameraPosition, select, cameraViewMatrix, cameraWorldMatrix, color, cos, dFdx, dFdy, dot, exp, faceDirection, float, floor, pow, inverseSqrt, Loop, mat3, max, min, mix, modelWorldMatrix,
@@ -1867,7 +1868,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
     return vec3(outClear, outFoam, outRiverFade)
   })().toVar()
   const shoreClear = shoreFoamState.x
-  const foam: Sum = shoreFoamState.y
+  const foam: Sum = shoreFoamState.y.mul(glacialShoreDetail())
   const riverFade: THREE.Node<'float'> = shoreFoamState.z
   // A running stream, 0 at sea, in a lake and where a river has settled into one.
   const running: THREE.Node<'float'> = waterModeU.y.mul(settle.oneMinus())
@@ -2418,7 +2419,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   const matOut = material as unknown as { setupOutput: OutputSetup }
   const prevOutput = matOut.setupOutput ?? Object.getPrototypeOf(material).setupOutput
   matOut.setupOutput = function probeOutput(builder, output) {
-    const colour = prevOutput.call(this, builder, output) as THREE.Node<'vec4'>
+    const colour = prevOutput.call(this, builder, glacialSurface(output, faceDirection.greaterThan(0))) as THREE.Node<'vec4'>
     const out = variant === 'singing-sea' || variant === 'singing-river' ? songLight(colour, uIsSea) : colour
     // Last of all, the dry inside of the player's cockpit: those fragments are not drawn (vehicleCutout.ts).
     return cutCockpit(select(probeCut, vec4(0, 2.2, 0, 1), out), positionWorld)

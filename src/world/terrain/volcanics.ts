@@ -39,6 +39,7 @@ import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
 import { LEAD_SHELF_MESH, createLeadEdgeMaterial, createSeaIceMaterial, currentSeaLeads, seaFrozen, seaLeadEdgeAt, seaLeadEdgeHere, seaLeadIceDepth, leadLipDepth, seaLeadRevision, seaLeadShelf, seaLeadWalls, seaLeadsPresent, INLAND_ICE_FRICTION } from './seaIce'
 import { openWaterInSight, WALL_LIP_MAX, WALL_RANGE, wallTileImage, type ShelfTile, type WallTile } from './seaLeads'
 import { bakeIceShore } from './iceShore'
+import { glacialLeadMask } from '../sky/glacialOrbitNodes'
 import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtIceLineSteps, thinPoolIce, tuckStreamIce } from './alpineIce'
 import { alpineAscentActive } from './alpineValley'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, markTerrainFloor } from '../../core/physics'
@@ -105,7 +106,7 @@ export function createLeadWater(): ReturnType<typeof createWaterSurface> {
   const edge = seaLeadEdgeHere()
   const water = createWaterSurface('sea', false, false, true, (eye, grazing, bed) => seaLeadIceDepth(edge, eye, grazing, bed), leadLipDepth(edge))
   water.material.name = 'sea-lead-water'
-  water.material.maskNode = edge.lessThan(0)
+  water.material.maskNode = edge.lessThan(0).and(glacialLeadMask())
   water.setWaveSource(() => liquidWaves(LEAD_BODY))
   return water
 }

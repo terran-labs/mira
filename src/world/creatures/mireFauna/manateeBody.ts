@@ -111,7 +111,8 @@ function paint(geometry: T.BufferGeometry, rest: number[][], styles: number[], a
       c.r += .088*belly; c.g += .064*belly; c.b += .038*belly
     }
     c.toArray(colours, 3*i)
-    uv[2*i] = style === 2 ? 1 : 0
+    // The grazing bed in the same draw has zero UVs. Only hide takes the flank maps.
+    uv[2*i] = style === 2 ? 1 : style < 2 ? -1 : 0
     uv[2*i+1] = algae
   }
   geometry.setAttribute('color', new T.BufferAttribute(colours, 3))

@@ -60,7 +60,7 @@ import { lobbyLook, type LobbyLook } from '../../world/lobbyLook'
 import { qualityFrame, qualityScale, qualityShed, setQualityFloor } from '../quality/ladder'
 import { LOBBY_QUALITY_PARAM_IDS, lobbyReliefExaggeration, type LobbyQualityPolicy } from './lobbyQuality'
 import { chooseRelief, mipCount, NO_RELIEF, reliefGlsl, reliefMips, type ReliefCandidate, type ReliefFrame } from './planetRelief'
-import { glacialRingState, glacialRingsGlsl } from './glacialRings'
+import { glacialLobbyScale, glacialRingState, glacialRingsGlsl } from './glacialRings'
 import type { PlanetRelief } from '../../world/planetMap'
 import { primarySite } from '../../world/planetMapSite'
 import { pickTwin, projectTwins, type TwinAction, type TwinPlace } from './twinProjection'
@@ -1089,7 +1089,7 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
   const display = view === 'lobby-display'
   const radiusAt = (i: number) => {
     if (!lobby) return worldRadius(bodies[i].size)
-    return isMoon(i) ? Math.min(worldRadius(bodies[i].size), PLANET * 0.6) : PLANET
+    return isMoon(i) ? Math.min(worldRadius(bodies[i].size), PLANET * 0.6) : PLANET * glacialLobbyScale(bodies[i].id)
   }
   // A planet's reach: its own radius, or its farthest moon's swing round it.
   const span = (i: number) => {
@@ -3112,7 +3112,7 @@ export class Galaxy {
   private shownScale = 0
   private arriving = 0
   private arrived = false
-  private drag: { id: number; x: number; y: number; moved: boolean; caption?: string; target?: string } | null = null
+  private drag: { id: number; x: number; y: number; moved: boolean; caption?: string; target?: string; action?: TwinAction } | null = null
   private readonly pointers = new Map<number, { x: number; y: number }>()
   private pinch = 0
   private readonly abort = new AbortController()
@@ -4955,11 +4955,9 @@ export class Galaxy {
       if (mark.placement) {
         const p = mark.placement
         gl.uniform3f(u.uMarkCentre, p.centre[0], p.centre[1], p.centre[2]); gl.uniform3f(u.uMarkRight, p.right[0], p.right[1], p.right[2]); gl.uniform3f(u.uMarkUp, p.up[0], p.up[1], p.up[2])
-        // Back from a world the name returns by its dissolve, not a plain fade (issue 446): the return's own
-        // 0 to 1 drives the wipe, and the opacity stays whole. The opening keeps its fade.
-        const backFromWorld = (this.returnTo !== null && !this.returnTo.framing) || this.returning !== null
-        gl.uniform1f(u.uMarkOpacity, mark.opacity * (backFromWorld ? 1 : reveal.mark) * (1 - this.dive)); gl.uniform1f(u.uMarkSun, p.sunDistance)
-        gl.uniform1f(u.uMarkWipe, (backFromWorld ? reveal.mark : 1) * visibleWipe)
+        // Automatic camera moves can fade the whole name, but only a drag sweeps through it.
+        gl.uniform1f(u.uMarkOpacity, mark.opacity * reveal.mark * (1 - this.dive)); gl.uniform1f(u.uMarkSun, p.sunDistance)
+        gl.uniform1f(u.uMarkWipe, visibleWipe)
         if (import.meta.env.DEV) {
           const pitch = p.pitch ?? 0
           gl.uniform2f(u.uMarkStudyPitch, Math.sin(pitch), Math.cos(pitch))
@@ -5436,13 +5434,9 @@ export class Galaxy {
     const lift = this.liftShown * this.liftShown * (3 - 2 * this.liftShown)
     const markView = poseView(this.markRig.pose!, VIEW_TAN)
     const correction = mode === 7 && outer ? this.restMarkRise(system, outer) : 0
-    // The name stands at its resting height whatever the view's side of the plane (issue 446): it no longer
-    // slides down to the plane and back up. It goes and comes by its dissolve alone (the wipe below).
     const base = raisePlacement(placeWordmark(mode, markView, screen, system), correction)
-    // The name stands at a height above the sun found at the overview's rest view, and keeps it
-    // in the world elsewhere (#747, the owner: "positioning the logo in actual world place relative
-    // to the central Sun"): tilting down carries it up and out with the planets, and a selected
-    // world's flatter view sees it where it stands. Only at rest is the height solved again.
+    // Follow the same eased midpoint through automatic selection and back. Hold the height
+    // in world space while the player moves the camera, so the name still has parallax.
     // Kept current while a sheet lifts the name too: frameName can change the tilt under a sheet,
     // and a rise left from before it made the name jump when the sheet closed (#758).
     // After a rotation with a world's card open, the height is solved once for the new layout, as at
@@ -5479,13 +5473,15 @@ export class Galaxy {
     }
     const atRest = !dragging && this.selectedBiome === undefined && !this.returnTo &&
       Math.abs(this.pitch - (this.overviewHome?.pitch ?? REST.pitch)) < 0.02
+    const automaticFrame = !dragging && !this.selectionManual && !this.markRiseLayoutStale &&
+      (this.returnTo?.framing || (this.selectedBiome !== undefined && this.landscapeLens < 1))
     const landscapeShifting = lensChanged && !dragging && !this.selectionManual && !this.markRiseLayoutStale
     if (overview && halfShort > 0) {
       if (this.returningHome) {
         // Solve the resting rise at the return destination pose rather than holding a stale
         // pre-exit rise, so the fading-in wordmark never snaps when returningHome settles (#791).
         this.overviewMarkRise = this.layoutRestRise(mode, layout.box, system, correction, usableTop, orbits, arrival, this.returnTo!.to)
-      } else if (atRest || landscapeShifting || this.overviewMarkRise === 0 || lift > 0) {
+      } else if (atRest || automaticFrame || landscapeShifting || this.overviewMarkRise === 0 || lift > 0) {
         const target = (frameY - anchor) / halfShort * view.tan
         this.overviewMarkRise = wordmarkRiseToViewY(base, view, target, ASPECT, this.markSamples)
       }
@@ -5501,16 +5497,16 @@ export class Galaxy {
     const projectedBox = mode >= 4 ? this.projectMarkBox(placement, view) : undefined
     // Unify tilt and full-box globe triggers into one monotonic eased sweep (#1320), with no
     // wordmarkDrawnShare feedback loop and no mid-descent rebound if a planet clears underneath.
-    const tiltWipe = projectedBox ? lobbyWordmarkWipe(placement, view, sunScreenY) : 1
-    const globeWipe = projectedBox ? wordmarkGlobeWipe(projectedBox, discs) : 1
+    const manualDrag = this.drag?.moved === true
+    const tiltWipe = manualDrag && projectedBox ? lobbyWordmarkWipe(placement, view, sunScreenY) : 1
+    const globeWipe = manualDrag && projectedBox ? wordmarkGlobeWipe(projectedBox, discs) : 1
     const eyeLen = Math.hypot(view.eye[0], view.eye[1], view.eye[2])
     const elevation = eyeLen > 1e-6 ? view.eye[1] / eyeLen : 1
     const prevWipeState = Number.isFinite(this.markWipe)
       ? (this.markWipeState ?? { shown: this.markWipe, prevElevation: elevation, lowElevation: elevation, downCeiling: 1, downLocked: false, stallSeconds: 0 })
       : undefined
-    const resetLock = Boolean(this.opening) || this.returning !== null || (this.returnTo !== null && !this.returnTo.framing)
     const wipeStep = stepWordmarkWipe(prevWipeState, {
-      tiltWipe, globeWipe, elevation, elapsed, dragging, snap: held, resetLock,
+      tiltWipe, globeWipe, elevation, elapsed, dragging: manualDrag, snap: held || !manualDrag, resetLock: !manualDrag,
     }, chaseWipe)
     this.markWipeState = wipeStep.state
     this.markWipe = wipeStep.wipe
@@ -6068,7 +6064,7 @@ export class Galaxy {
     // A mouse hovers; a finger only points while it is down. A drag is not pointing.
     if (event.pointerType !== 'mouse' && event.type !== 'pointerdown' && !this.pointers.has(event.pointerId)) return
     if (this.drag?.moved) { this.pointAt(undefined); return }
-    if (this.drag?.caption) { this.pointAt(this.drag.target); return }
+    if (this.drag) { this.pointAt(this.drag.target); return }
     const margin = event.pointerType === 'mouse' ? 6 : 16
     this.pointAt((caption ? undefined : this.twinTarget(event, margin))?.id ?? this.pointerTarget(event, margin, caption))
   }
@@ -6095,12 +6091,17 @@ export class Galaxy {
   activate(id: string, pointer = false): void { if (!this.options.onTap?.(id, pointer)) this.choose(id) }
   private down(event: PointerEvent, caption?: string): void {
     this.handled = performance.now()
-    this.point(event, caption)
     try { this.canvas.setPointerCapture(event.pointerId) } catch {}
     this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
     if (this.pointers.size === 1) {
+      // The view can keep settling under a still finger. Pick the visible target and
+      // its public/private action together, but wait for a confirmed tap to open it.
+      const twin = caption ? undefined : this.twinTarget(event, 22)
+      const target = twin?.id ?? this.pointerTarget(event, caption ? 0 : 22, caption)
+      this.drag = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false, caption, target, action: twin?.action }
+      this.pointAt(target)
       // A finger stops a coast where it is, and picks up a stretched tilt where it shows.
-      this.drag = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false, caption, target: caption ? this.pointerTarget(event, 0, caption) : undefined }; this.adopt()
+      this.adopt()
       const pitch = this.swingPitch; pitch.aim = pitch.view; pitch.aimSpeed = 0; this.swingYaw.aim = this.swingYaw.view; this.swingYaw.aimSpeed = 0
       const edge = pitch.aim > PITCH_HIGH ? PITCH_HIGH : pitch.aim < PITCH_LOW ? PITCH_LOW : pitch.aim
       this.pull = { pitch: edge + rubberPull(pitch.aim - edge), yaw: 0 }
@@ -6154,15 +6155,14 @@ export class Galaxy {
       this.skipped = null
       return
     }
-    const twin = drag.caption ? undefined : this.twinTarget(event, 22)
-    const found = drag.caption ? drag.target : twin?.id ?? this.pointerTarget(event, 22)
+    const found = drag.target
     this.skipped = null
     if (drag.caption) {
       const hit = document.elementFromPoint(event.clientX, event.clientY)
       if (hit !== this.canvas && !hit?.closest('.galaxy-label')) return
     }
     if (found) {
-      if (twin && twin.action !== 'public') this.options.onTwinAction?.(found, twin.action)
+      if (drag.action && drag.action !== 'public') this.options.onTwinAction?.(found, drag.action)
       else this.activate(found, true)
     }
     else if (!drag.caption) {

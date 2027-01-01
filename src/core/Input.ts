@@ -98,6 +98,16 @@ export class Input {
   readonly external: Partial<Omit<InputState, 'special' | 'zorb'>> = {}
   /** E/Q also drive vertical trim for the hovercraft's submarine mode. */
   hoverSubTrim = false
+  /**
+   * Space and the brake key change places (the owner on Rey, 31 December 2026: "I really want to
+   * jump using the spacebar. Let's shift the spacebar and the brake controls"). Held Space is
+   * then `brakes`, which is Rey's jump, ollie and glider, and a press of Shift is the special
+   * press, his board. Only the two keyboard keys move: `InputState` means what it always did, so
+   * other players, the pad and the touch buttons need to know nothing. The Zorb keeps Space on
+   * every vehicle (issue 527), so inside the ball the keys are as they were.
+   */
+  jumpOnSpace = false
+  private get keysSwapped(): boolean { return this.jumpOnSpace && !this.state.zorb }
   private strafeEnabled = false
   /** The hovercraft uses these physical keys separately from gamepad yaw and throttle. */
   get hoverStrafeEnabled(): boolean { return this.strafeEnabled }
@@ -299,13 +309,16 @@ export class Input {
       if (e.code === 'KeyW' || e.code === 'ArrowUp' || e.code === 'KeyS' || e.code === 'ArrowDown') {
         this.throttleEdge('driveKeys', 0, 'cancel', e.timeStamp)
       }
-      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.cancelThrottle()
+      const shift = e.code === 'ShiftLeft' || e.code === 'ShiftRight', swapped = this.keysSwapped
+      if (swapped ? e.code === 'Space' : shift) this.cancelThrottle()
       if (e.code === 'KeyR' || (e.code === 'KeyE' && !this.strafeEnabled)) this.throttleDown(e.code, 1, e.timeStamp)
       if (e.code === 'KeyF' || (e.code === 'KeyQ' && !this.strafeEnabled)) this.throttleDown(e.code, -1, e.timeStamp)
       if (e.code === 'Space') {
-        this.pressSpecial(true)
+        if (!swapped) this.pressSpecial(true)
         e.preventDefault()
       }
+      // A held Shift repeats on some systems; the board is switched by the press alone.
+      if (swapped && shift && !e.repeat) this.pressSpecial()
       if (e.code === 'KeyZ') this.toggleZorb()
       if (e.code === 'KeyU') this.requestFlip()
       if (e.code === 'KeyH') this.pressHorn('key')
@@ -464,7 +477,7 @@ export class Input {
         const vw = (keys.has('KeyE') ? 1 : 0) - (keys.has('KeyQ') ? 1 : 0) + mouseW
         s.w = vw < -1 ? -1 : vw > 1 ? 1 : vw
       }
-      s.brakes = keys.has('ShiftLeft') || keys.has('ShiftRight')
+      s.brakes = this.keysSwapped ? keys.has('Space') : keys.has('ShiftLeft') || keys.has('ShiftRight')
       s.fire = keys.has('KeyL') || keys.has('Enter') || this.mouseFire
     } else {
       s.x = 0; s.y = 0; s.z = 0; s.w = this.hoverSubTrim ? 0 : mouseW

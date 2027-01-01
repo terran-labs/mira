@@ -175,6 +175,9 @@ export interface CameraVehicle extends Vehicle {
   wingOpen?: boolean
   camSmooth?: boolean
   camOffset?: number
+  readonly cameraRoofHeight?: number
+  readonly cameraCabinReach?: number
+  readonly cameraBodyReach?: number
   ridePosition?: THREE.Object3D
   ridePos?: THREE.Object3D
   /** True only on vehicles whose chase/orbit camera follows them beneath lava (Omega, #477). */
@@ -199,7 +202,7 @@ export function zoomLimits(kind: string | undefined): readonly [number, number] 
 export function vehicleRoofTop(vehicle: CameraVehicle): number {
   const kind = vehicle.kind
   let roof = 1.05
-  if (kind === 'cyber') roof = 1.22
+  if (kind === 'cyber') roof = vehicle.cameraRoofHeight ?? 1.22
   else if (kind === 'omega') roof = 1.08
   else if (kind === 'tank') roof = 1.25
   else if (kind === 'jet') roof = 1.05 * Math.max(1, (vehicle.camOffset ?? 5) / 5)
@@ -212,7 +215,7 @@ export function vehicleRoofTop(vehicle: CameraVehicle): number {
 
 function vehicleCabinHalfLength(vehicle: CameraVehicle): number {
   const kind = vehicle.kind
-  if (kind === 'cyber') return 2.2
+  if (kind === 'cyber') return vehicle.cameraCabinReach ?? 2.2
   if (kind === 'omega') return 1.9
   if (kind === 'tank') return 1.8
   if (kind === 'jet') return 2.0 * Math.max(1, (vehicle.camOffset ?? 5) / 5)
@@ -1609,7 +1612,7 @@ export class ChaseCamera implements System {
       const camera = this.game.camera
       const vehicle = this.vehicle?.object === target ? this.vehicle : null
       const [near, far] = zoomLimits(vehicle?.kind)
-      const wantedOffset = Math.max(vehicle?.camOffset ?? camOffset.value, vehicle?.zorb?.radius ?? 0)
+      const wantedOffset = Math.max(vehicle?.camOffset ?? camOffset.value, vehicle?.cameraBodyReach ?? 0, vehicle?.zorb?.radius ?? 0)
       if (!Number.isFinite(this.offset)) this.offset = wantedOffset
       const wantedAimClear = vehicleAimClearance(vehicle)
       if (!Number.isFinite(this.aimClear)) this.aimClear = wantedAimClear
@@ -2320,7 +2323,7 @@ export class ChaseCamera implements System {
         this.previousPosition.copy(target.position)
         this.pivotY = target.position.y
         const [near, far] = zoomLimits(this.vehicle?.kind)
-        const baseOffset = Number.isFinite(this.offset) ? this.offset : (this.vehicle?.camOffset ?? camOffset.value)
+        const baseOffset = Number.isFinite(this.offset) ? this.offset : Math.max(this.vehicle?.camOffset ?? camOffset.value, this.vehicle?.cameraBodyReach ?? 0)
         this.distance = clamp(camera.position.distanceTo(target.position) - baseOffset, near, far)
       }
     } else if (target) {
@@ -2748,7 +2751,7 @@ export class ChaseCamera implements System {
     const farLimit = camZoomFar.value + (kind === 'jet' ? 8 : kind === 'tank' ? 2 : 0)
     // A zorb ball is a larger clearance: keep the camera outside it (src/vehicles/zorb.ts).
     const unified = camUnifiedOrbit.value > 0
-    const wantedOffset = Math.max(vehicle?.camOffset ?? camOffset.value, vehicle?.zorb?.radius ?? 0)
+    const wantedOffset = Math.max(vehicle?.camOffset ?? camOffset.value, vehicle?.cameraBodyReach ?? 0, vehicle?.zorb?.radius ?? 0)
     const corridor = unified && mode === CAMERA_MODE.orbit && !first && typeof vehicle?.standingPlan === 'function' ? vehicle : null
     const radius = Math.max(0.32, nearCornerFactor(Math.max(camera.fov, camFov.value), camera.aspect)
       * Math.min(camRockNearMin.value, camClearance.value / 2) + camRockSkin.value + 0.03)

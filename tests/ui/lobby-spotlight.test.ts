@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { welcomeOnEntry } from '../../src/ui/help/spatialGuide'
+import { spatialGuide, welcomeOnEntry, type GuideVehicle } from '../../src/ui/help/spatialGuide'
 import { command } from '../../src/ui/searchVocabulary'
 import { LobbySpotlight, rankSpotlightResults } from '../../src/ui/galaxy/LobbySpotlight'
 
@@ -50,7 +50,7 @@ class SpotlightElement extends EventTarget {
   }
 }
 
-function openSpotlight(quick = false, touch = false, leftHanded = false) {
+function openSpotlight(quick = false, touch = false, leftHanded = false, guideVehicle?: () => GuideVehicle) {
   const dialog = new SpotlightElement(), opener = new SpotlightElement()
   const control = new SpotlightElement(), slot = new SpotlightElement()
   vi.stubGlobal('document', {
@@ -59,10 +59,14 @@ function openSpotlight(quick = false, touch = false, leftHanded = false) {
   })
   const abort = new AbortController(), closed = vi.fn()
   const spotlight = new LobbySpotlight(new SpotlightElement() as unknown as HTMLElement, abort.signal, {
-    touch: () => touch, leftHanded: () => leftHanded,
+    touch: () => touch, leftHanded: () => leftHanded, guideVehicle,
     actions: () => [command('help', 'Help & Controls', () => spotlight.showHelp())],
-    settings: () => [{ kind: 'setting', id: quick ? 'frame-cap' : 'fps', label: 'Frame rate cap', detail: 'Graphics',
-      control: control as unknown as HTMLElement, activate: control.focus }],
+    settings: () => [
+      { kind: 'setting', id: quick ? 'audio.master' : 'fps', label: quick ? 'Master volume' : 'Frame rate cap', detail: quick ? 'Sound' : 'Graphics',
+        control: control as unknown as HTMLElement, activate: control.focus },
+      ...(quick ? [{ kind: 'setting' as const, id: 'frame-cap', label: 'Frame rate cap', detail: 'Graphics',
+        activate: vi.fn() }] : []),
+    ],
     savedWorlds: () => [],
     publicResults: async () => [],
     closed,
@@ -116,21 +120,23 @@ it('keeps the active editor in place when directory results arrive and returns i
   }
 })
 
-it('opens the shared guide below Quick settings and returns to the same editor', () => {
+it('opens the shared guide below Quick settings without Frame rate cap and returns to the same editor', () => {
   const f = openSpotlight(true)
   try {
     const groups = f.dialog.querySelector('[role=grid]').children
     expect(groups[0].children[0].textContent).toBe('Quick settings')
+    // Frame rate cap must not appear in empty-query Quick settings (#1706).
+    expect(groups[0].children.length).toBe(2)
     const button = groups[1].children[0].children[0].children[0]
     expect(button.children[0].textContent).toBe('Help & Controls')
     button.onclick!()
     expect(f.dialog.dataset.guide).toBe('search')
     const guide = f.dialog.querySelector('.spotlight-guide').innerHTML
-    expect(guide).toContain('Press H')
-    expect(guide).toContain('Hold T')
+    expect(guide).toContain('>H</kbd>')
+    expect(guide).toContain('>T</kbd>')
     expect(guide).toContain('Quick Ride Scope')
-    expect(guide).toContain('W A S D')
-    expect(guide).not.toContain('Double-tap')
+    expect(guide).toContain('Drive and steer')
+    expect(guide).not.toMatch(/guide-halves|stickFill|Tap twice/)
     expect(guide).not.toContain('Ways to play')
     expect(guide).not.toContain('<img')
     f.dialog.querySelector('.spotlight-back').onclick!()
@@ -170,7 +176,10 @@ it.each([false, true])('opens Help directly from the rail and restores focus on 
     f.spotlight.showHelp('rail', button as unknown as HTMLElement)
     expect(f.spotlight.open).toBe(true)
     expect(f.dialog.querySelector('h2').textContent).toBe('Help & Controls')
-    expect(f.dialog.querySelector('.spotlight-guide').innerHTML).toContain(touch ? 'Touch &amp; drag left side' : 'W A S D')
+    const guide = f.dialog.querySelector('.spotlight-guide').innerHTML
+    expect(guide).toContain(touch ? 'Drag on the left' : 'guide-cluster')
+    expect(guide).toContain('guide-prompt')
+    expect(guide.indexOf('guide-prompt')).toBeLessThan(guide.indexOf('guide-cards'))
     expect(f.dialog.querySelector('.card-close').focus).toHaveBeenCalledOnce()
     expect(f.input.focus).not.toHaveBeenCalled()
     if (touch) f.dialog.dispatchEvent(new Event('click'))
@@ -186,39 +195,90 @@ it.each([false, true])('maps both touch views to the driving hand (left-handed %
     const search = f.dialog.querySelector('[role=grid]').children[1].children[0].children[0].children[0]
     search.onclick!()
     const guide = f.dialog.querySelector('.spotlight-guide')
-    const drive = 'Touch &amp; drag ' + (left ? 'right' : 'left') + ' side'
-    const look = 'Drag ' + (left ? 'left' : 'right') + ' side'
+    const drive = 'Drag on the ' + (left ? 'right' : 'left') + '</strong><span>Drive and steer'
+    const look = 'Drag on the ' + (left ? 'left' : 'right') + '</strong><span>Look around'
     expect(guide.innerHTML).toContain(drive)
     expect(guide.innerHTML).toContain(look)
     expect(guide.innerHTML.indexOf(look) < guide.innerHTML.indexOf(drive)).toBe(left)
-    expect(guide.innerHTML).toContain(left ? 'On the left side' : 'On the right side')
-    for (const word of ['Double-tap', 'Pinch', 'Tap anywhere to return']) expect(guide.innerHTML).toContain(word)
+    expect(guide.innerHTML).toContain(left ? 'Tap twice on the left' : 'Tap twice on the right')
+    for (const word of ['Pinch', 'Tap anywhere to play']) expect(guide.innerHTML).toContain(word)
+    const headings = [...guide.innerHTML.matchAll(/<h3>.*?<\/svg>(.*?)<\/h3>/g)].map(match => match[1])
+    expect(headings).toEqual(['Tips &amp; Extras', left ? 'Camera' : 'On the Right Side'])
     expect(guide.innerHTML).not.toContain('About Mira')
     const help = guide.innerHTML
     f.dialog.dispatchEvent(new Event('click'))
     expect(f.spotlight.open).toBe(false)
     f.spotlight.showHelp('welcome')
-    expect(f.dialog.querySelector('h2').textContent).toBe('Welcome to Mira')
-    expect(guide.innerHTML).toBe(help.replace('Tap anywhere to return', 'Tap anywhere to start driving'))
+    expect(f.dialog.querySelector('h2').textContent).toBe('Help & Controls')
+    expect(guide.innerHTML).toBe(help)
     f.dialog.querySelector('.card-close').dispatchEvent(new Event('click'))
     expect(f.spotlight.open).toBe(false)
   } finally { f.abort.abort() }
 })
 
-it('offers Welcome once on manual touch entry and only remembers a successful opening', () => {
+it('reads the current vehicle on every opening and keeps both movement clusters on desktop only', () => {
+  let vehicle: GuideVehicle = { kind: 'rey' }
+  const f = openSpotlight(false, false, false, () => vehicle)
+  try {
+    const guide = f.dialog.querySelector('.spotlight-guide')
+    f.spotlight.showHelp()
+    expect(guide.innerHTML).toContain('Move Rey')
+    expect(guide.innerHTML).toContain('>Shift</kbd> Jump')
+    expect(guide.innerHTML).toContain('>Space</kbd> Hoverboard')
+    expect(guide.innerHTML).not.toMatch(/guide-halves|stickFill|Drive and steer/)
+    expect(guide.innerHTML.match(/class="guide-cluster"/g)).toHaveLength(2)
+    for (const key of 'WASD↑←↓→') expect(guide.innerHTML).toContain('>' + key + '</kbd>')
+    f.spotlight.close(false)
+    vehicle = { kind: 'omega' }
+    f.spotlight.showHelp('welcome')
+    expect(guide.innerHTML).toContain('Click anywhere to play')
+    expect(guide.innerHTML).not.toContain('guide-halves')
+    expect(guide.innerHTML).toContain('Drive and steer')
+    expect(guide.innerHTML).toContain('>Space</kbd> Toggle roof')
+    expect(guide.innerHTML).not.toContain('Move Rey')
+  } finally { f.abort.abort() }
+})
+
+it('teaches parkour instead of the old board, camera and Zorb bindings when Rey jumps on Space', () => {
+  const rey: GuideVehicle = { kind: 'rey', jumpOnSpace: true }
+  const keyboard = spatialGuide(false, false, rey)
+  for (const action of ['Shift</kbd> Sprint', 'Space</kbd> Jump', 'Z</kbd> Hoverboard']) expect(keyboard).toContain(action)
+  expect(keyboard).not.toMatch(/Zorb|Cycle cameras|guide-halves/)
+  const touch = spatialGuide(true, false, rey)
+  expect(touch).toContain('JUMP')
+  expect(touch).toContain('BOARD')
+  expect(touch).not.toMatch(/BRAKE|ZORB|<kbd|Space|Shift/)
+})
+
+it('keeps touch free of keyboard hints and only offers available vehicle actions', () => {
+  const vehicles: GuideVehicle[] = [{ kind: 'buggy' }, { kind: 'rey' }, { kind: 'cyber', config: 2 }, { kind: 'jet' }, { kind: 'hovercraft', subMode: 'sub' }]
+  const views = vehicles.map(vehicle => spatialGuide(true, false, vehicle))
+  for (const guide of views) {
+    expect(guide).toContain('guide-halves')
+    expect(guide).not.toMatch(/<kbd|W\s*A\s*S\s*D|arrow keys|mouse|keyboard|guide-cluster/i)
+  }
+  expect(views[0]).toContain('WINGS')
+  expect(views[1]).toContain('BOARD')
+  expect(views[2]).not.toContain('THRUST')
+  expect(views[3]).toContain('THR +')
+  expect(views[4]).toContain('Surface')
+})
+
+it('offers Help once on first world entry and only remembers a successful opening', () => {
   const storage = new Map<string, string>()
   vi.stubGlobal('localStorage', { getItem: (key: string) => storage.get(key), setItem: (key: string, value: string) => storage.set(key, value) })
   vi.stubGlobal('navigator', { webdriver: true })
   const open = vi.fn(() => true)
-  welcomeOnEntry(true, false, open)
+  welcomeOnEntry(open)
   vi.stubGlobal('navigator', { webdriver: false })
-  welcomeOnEntry(false, false, open)
-  welcomeOnEntry(true, true, open)
+  storage.set('mira.touch.driven', '1')
+  welcomeOnEntry(open)
   expect(open).not.toHaveBeenCalled()
-  welcomeOnEntry(true, false, () => false)
+  storage.clear()
+  welcomeOnEntry(() => false)
   expect(storage.size).toBe(0)
-  welcomeOnEntry(true, false, open)
-  welcomeOnEntry(true, false, open)
+  welcomeOnEntry(open)
+  welcomeOnEntry(open)
   expect(open).toHaveBeenCalledOnce()
   expect(storage.size).toBe(1)
 })
@@ -256,6 +316,21 @@ it('lets Escape finish IME editing before closing Spotlight', () => {
     f.dialog.dispatchEvent(escape)
     expect(f.spotlight.open).toBe(false)
     expect(f.opener.focus).toHaveBeenCalledOnce()
+  } finally {
+    f.abort.abort()
+  }
+})
+
+it('uses concise Find wording on the modal header and restores it after Help (#1706)', () => {
+  const f = openSpotlight()
+  try {
+    expect(f.dialog.innerHTML).toContain('<h2 id="lobby-spotlight-title">Find</h2>')
+    expect(f.dialog.innerHTML).toContain('aria-label="Find"')
+    expect(f.dialog.innerHTML).toContain('aria-label="Close find"')
+    f.spotlight.showHelp('search')
+    expect(f.dialog.querySelector('h2').textContent).toBe('Help & Controls')
+    f.dialog.querySelector('.spotlight-back').onclick!()
+    expect(f.dialog.querySelector('h2').textContent).toBe('Find')
   } finally {
     f.abort.abort()
   }

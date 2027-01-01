@@ -1,4 +1,5 @@
 import { Group } from 'three/webgpu'
+import { delivered } from '../unseenBody'
 import { CYBER_CONFIG } from './params'
 import { drain, runBreathing, type SliceStep } from '../../core/sliced'
 import { cyberVariant } from './cyberVariant'
@@ -45,6 +46,26 @@ function* stockCyberBaseSteps(): Generator<SliceStep, Group> {
 /** The same shape made in one go. */
 export const stockCyberBase = (): Group => drain(stockCyberBaseSteps())
 
+let sculpt: Promise<Group | undefined> | undefined
+
+async function loadStandard(): Promise<Group | undefined> {
+  // The file wait is bounded. A late download can serve a later truck,
+  // but cannot change a truck that already has its generated body.
+  let file: Awaited<ReturnType<typeof fetchStandard>> | undefined
+  await delivered(fetchStandard().then(value => { file = value }))
+  if (!file) return undefined
+  const { url, loadMeshoptGlb, cyberSource } = file
+  return cyberSource((await loadMeshoptGlb(url)).scene)
+}
+
+async function fetchStandard() {
+  const [{ default: url }, { loadMeshoptGlb, downloadMeshoptGlb }, { cyberSource }] = await Promise.all([
+    import('./meshes/cyber-base.glb?url'), import('../skins/meshoptGlb'), import('./cyberAsset'),
+  ])
+  await downloadMeshoptGlb(url)
+  return { url, loadMeshoptGlb, cyberSource }
+}
+
 /** Tracks takes its wheel scene from the separately loaded fleet pod. */
 export async function loadCyberShape(config: number): Promise<[base: Group, delta: Group | null, wheels: Group | null]> {
   if (config === CYBER_CONFIG.knobby || config === CYBER_CONFIG.tracks || config === CYBER_CONFIG.leviathan) {
@@ -52,7 +73,22 @@ export async function loadCyberShape(config: number): Promise<[base: Group, delt
     const { body, wheels } = cyberVariant(config, hardware)
     return [scene, body, wheels]
   }
-  // The dive begins it and the parked truck takes it over, wherever it stands (#866).
+  // The dive and all parked players share one decode. A later entry can retry
+  // a failed download. The generated truck still works with stale asset URLs.
+  if (typeof window !== 'undefined') {
+    try {
+      const base = await (sculpt ??= loadStandard().then(value => {
+        if (!value) sculpt = undefined
+        return value
+      }).catch(error => {
+        sculpt = undefined
+        throw error
+      }))
+      if (base) return [base, null, base]
+    } catch (error) {
+      console.warn('Cyber model unavailable, using generated body', error)
+    }
+  }
   const stock = standard ?? await (making ??= runBreathing(stockCyberBaseSteps()).finally(() => { making = undefined }))
   return [stock, null, stock]
 }

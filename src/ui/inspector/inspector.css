@@ -109,6 +109,11 @@ html[data-gfx="0"] .mira-shell[data-glass] .wi-glass { -webkit-backdrop-filter: 
    iPhone; a search opens every card with a match, hundreds of rows at once). The browser keeps
    each row's last height so the scroll does not jump. */
 .mira-shell .world-inspector .wi-row { content-visibility: auto; contain-intrinsic-size: auto var(--wi-row, 44px); }
+/* Phone search can replace thousands of wrapped rows at once. Give WebKit their
+   actual heights up front so the cards do not resize again during paint. */
+@media (max-width: 700px), (max-height: 500px) {
+  .mira-shell.has-touch .world-inspector.is-searching:not(.lobby-settings) .wi-row { content-visibility: visible; }
+}
 .mira-shell .wi-row { display: grid; grid-template-columns: minmax(0, 1fr) 118px 50px; align-items: center; gap: 8px; padding: 3px 6px 3px 16px; border-radius: 8px; }
 .mira-shell .wi-row[hidden] { display: none; }
 /* Dedicated class avoids WebKit :has(... [hidden]) invalidation stalls across 600+ rows on search. */

@@ -17,7 +17,6 @@ import { FrameCanary } from './frameCanary'
 import { FrameProbe } from './frameProbe'
 import { refractionState } from '../world/water/refraction'
 import { curveParam } from '../world/curve'
-import { groundGeneratedForVisit } from '../world/terrain/pbrTerrainPacks'
 import { installLongFrameRenderer } from './longFrameRenderer'
 import { installShaderModuleCache } from './shaderModuleCache'
 import { skyOwnVariables } from './skyVariables'
@@ -58,7 +57,7 @@ import { disposeSharedRideHullFallback, renderRideHullDirectFallback, warmRideHu
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
-import { qualityProfile, entryLateShaders, entryTapPipelines, thermalGuard, GOVERNOR, QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
+import { qualityProfile, useLateShaders, entryTapPipelines, thermalGuard, GOVERNOR, QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
 import { deviceClassSync } from './device'
 import { clearRetired, freeRetired, type RetireRenderer } from './retire'
 import { drawCoveredShowroomVariant, syncShowroomEnvironment } from '../vehicles/skins/showroom'
@@ -212,6 +211,8 @@ export function stepPhysicsWorld(world: RAPIER.World): void {
 
 /** A normal frame through the production post chain, drawn with the entry overlay opaque. */
 export interface CoveredWarm {
+  /** Idle lobby passes can only prepare vehicles that need no model files. */
+  readonly lobby?: boolean
   draw(vehicleKind?: string, vehicleRoot?: THREE.Object3D, look?: string, parts?: readonly THREE.Object3D[]): void
   /** Covered entry can attach independent actual models together before a single draw. */
   stage?: StageCoveredPose
@@ -1232,7 +1233,7 @@ export class Game {
     }
   }
 
-  private get lateShaders(): boolean { return this.backend === 'webgpu' && (flashSwitches.lateShaders === null ? entryLateShaders.value : flashSwitches.lateShaders === 1) }
+  private get lateShaders(): boolean { return this.backend === 'webgpu' && useLateShaders() }
   /** For browser checks: what was asked for unseen, and whether it was. */
   get unseenShaders(): readonly UnseenShader[] { return unseenShaders }
   /** Held shaders whose wearers were replaced before they were asked for. Each name should be among those above as well. */
@@ -1330,8 +1331,8 @@ export class Game {
    * Build the graph of everything in that queue under the entry's cover, after all shaders the entry waits for (#1477),
    * and hand its pipelines to the late list, which asks for them one after another. What joins the queue later is warmed
    * in play, as below. Three writes a shader's text at once and the dive is on screen meanwhile, so each mesh gets a turn
-   * of its own, with those that wear the same shader. The entry never waits for this list: once everything it does wait
-   * for is there (a fast computer, a second visit), what is left stays in the queue for play.
+   * of its own, with those that wear the same shader. Only explicit graph groups still need discovery once the batch
+   * answers. Their GPU requests stay on the late list, spaced like the rest (#1130).
    * `far` (leaveFar) is kept out of these draws as well: its owner may not have hidden it yet, and what a draw meets by
    * itself counts as needed. That made Glacial wait two seconds for ice floes nobody could see.
    */
@@ -1356,9 +1357,11 @@ export class Game {
     for (const { mesh } of pending) {
       if (!this.distantMeshes.has(mesh)) continue // Asked for with one before it: no turn is spent on it.
       if (!batch.answered) await turn()
-      if (batch.answered) return
+      const group = mesh.userData.coveredGraphGroup
+      if (batch.answered && !group) continue
       if (!this.distantMeshes.has(mesh)) continue // Let go of meanwhile.
-      const same = [...this.distantMeshes.keys()].filter(other => other === mesh || wearsSame(other, mesh))
+      const same = [...this.distantMeshes.keys()].filter(other => other === mesh || wearsSame(other, mesh) ||
+        (group && other.userData.coveredGraphGroup === group))
       const leftOut = [...far].filter(o => o.visible)
       this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)
       try {
@@ -2263,7 +2266,7 @@ export class Game {
   stopTapPipelines(): void { this.kept?.stop() }
   /** The entry's pipelines are all built. Keep its requests for the next one, unless it was cut short or changed level. */
   keepEntryPipelines(planet: string, seed: number): void {
-    if (this.incompleteEntryLevel === undefined && this.entryQualityLevel === this.quality?.governor.level) this.kept?.entered(this.keptLevel(), planet, String(seed), !groundGeneratedForVisit())
+    if (this.incompleteEntryLevel === undefined && this.entryQualityLevel === this.quality?.governor.level) this.kept?.entered(this.keptLevel(), planet, String(seed))
   }
 
   /** At the tap: the files and shapes of the entry fleet, and no vehicle built while the dive is on screen (#866). */
