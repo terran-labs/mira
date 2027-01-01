@@ -640,13 +640,13 @@ export class Rey extends Vehicle {
       else this.waveTimer = Math.max(0, this.waveTimer - dt)
       this.waving = this.waveTimer > 0
     }
-    this.liquidState.ownsWaterForces = false
     if (kinematic || this.zorbed) {
-      this.swim.reset()
       this.ledge.reset()
       this.grab.reset()
       this.resetGrind()
       resetAirGyroState(this.boardArming)
+      this.swim.reset()
+      this.liquidState.ownsWaterForces = false
       this.resetRideFeel()
       if (this.zorbed) {
         this.boardActive = false
@@ -957,6 +957,11 @@ export class Rey extends Vehicle {
       return
     }
 
+    if (this.liquidState.ownsWaterForces) {
+      const wade = 1 - .4 * THREE.MathUtils.smoothstep(liquidY - this.stepPos.y + REY_REST_HEIGHT, 0, 1)
+      moveFwd *= wade
+      strafe *= wade
+    }
     const walkGain = 9.5
     if (this.standHold && this.groundedNow) {
       // Balance gravity throughout Rapier's substeps. A single uphill impulse
@@ -981,10 +986,8 @@ export class Rey extends Vehicle {
     const baseSpeed = camera
       ? THREE.MathUtils.lerp(reyWalkSpeed.value, reyRunSpeed.value, THREE.MathUtils.smoothstep(effort, .55, 1))
       : Math.abs(moveFwd) > .65 ? reyRunSpeed.value : reyWalkSpeed.value
-    const wade = this.liquidState.ownsWaterForces
-      ? 1 - .55 * THREE.MathUtils.smoothstep(liquidY - this.stepPos.y + REY_REST_HEIGHT, 0, 1) : 1
-    const wantFwd = moveFwd * baseSpeed * wade
-    const wantLat = strafe * (camera ? baseSpeed : reyStrafeSpeed.value) * wade
+    const wantFwd = moveFwd * baseSpeed
+    const wantLat = strafe * (camera ? baseSpeed : reyStrafeSpeed.value)
     // Preserve ballistic horizontal momentum in mid-air when hands are off; brake smoothly on touchdown.
     const coastingFast = !camera && Math.abs(moveFwd) < 0.05 && Math.abs(strafe) < 0.05 && Math.abs(forwardVel) > 4.5
     const accelGain = coastingFast ? 1.8 : walkGain
@@ -1796,7 +1799,6 @@ export class Rey extends Vehicle {
   }
 
   protected override onTeleportPose(_linvel: THREE.Vector3): void {
-    this.swim.reset()
     this.ledge.reset()
     this.grab.reset()
     this.social.reset()
@@ -1805,6 +1807,7 @@ export class Rey extends Vehicle {
     resetAirGyroState(this.boardArming)
     this.resetRideFeel()
     this.gliderPose.reset()
+    this.swim.reset()
     this.resetMotion = true
     this.towTimer = 0
   }

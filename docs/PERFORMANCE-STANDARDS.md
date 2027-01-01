@@ -910,8 +910,6 @@ The Mire's tidal stage (#1581, 29 December 2026) uses the coastal cave survey an
 
 ## 5. Transparency
 
-Rey's rebreather (#1849) uses one merged opaque mesh at close range. Breath puffs use the existing underwater bubble batch, which registers below the water surface and warms under cover.
-
 Blowing snow on Glacial and snowy Alpine ground (#1291, `weather.spindrift`) uses one
 single-pass batch of ground strips and one instanced batch of ice crystals. Desktop High
 and above draw up to 49 strips and 960 crystals. Mobile Medium and above draw up to
@@ -947,6 +945,8 @@ Vehicle headlight fades and underwater range changes reuse the local spotlights 
 shared cone, glare and ground-pool batches. Switching the lamps or crossing the surface
 must keep the same lights and materials in the scene, with no extra shadow map or render
 pass (issues #398 and #399, 6 December 2026).
+
+Rey's rebreather (#1849) uses one merged opaque mesh at close range. Breath puffs use the existing underwater bubble batch, which registers below the water surface and warms under cover.
 
 ## 6. Shaders, materials and assets
 
