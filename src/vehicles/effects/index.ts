@@ -17,7 +17,10 @@ import { clearCaveHeadlight, setCaveHeadlight } from '../../world/terrain/caves/
 import { skyAccessHere, skyAccessLight } from '../../world/terrain/caves/skyAccessNodes'
 import { cavernDepthCue } from '../../world/terrain/caves/skyAccessParams'
 import {seaLevel} from '../../world/seaLevel'
+import {worldSeaKind} from '../../world/terrain/settings'
+import {waterSeaFrozen} from '../../world/water/params'
 import {GroundPools,groundPools,type PoolSource} from './pools'
+import {PoolGround} from './poolGround'
 import {clearActivePoolLight} from './poolLight'
 import {farHalfWanted,hasWaterSplit,mayHaveWaterSplit} from '../../world/water/sideOfSurface'
 import {readInstancedHeights} from '../../world/water/heightEnvelope'
@@ -432,10 +435,15 @@ class EffectWorld implements System {
   /** The ground, for laying the pools; set when a vehicle attaches. */
   terrain:Terrain|null=null
   private readonly poolSources:PoolSource[]=[]
-  private readonly poolUpdateOptions={cacheEpoch:0,coarse:false}
+  private readonly poolUpdateOptions:{cacheEpoch:number;coarse:boolean;waveAt?:(x:number,z:number)=>number}={cacheEpoch:0,coarse:false}
   private poolCacheEpoch=0
   private poolLastTerrain:Terrain|null=null
   private poolLastLook=-1
+  private poolLastSea=Number.NaN
+  private poolLastSeaKind=-1
+  /** The ground the patches asked about before (poolGround.ts), and whether this frame may use it. */
+  private poolStore:PoolGround|null=null
+  private poolStored=false
   private poolLook=0
   private poolSampleX = Number.NaN
   private poolSampleZ = Number.NaN
@@ -449,11 +457,13 @@ class EffectWorld implements System {
   private samplePoolHeights(x:number,z:number){
     if(x===this.poolSampleX&&z===this.poolSampleZ)return
     const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null;readonly iceSurfaceLevel?:number}
-    const ground=t.renderHeightAt?.(x,z)??t.heightAt(x,z)
-    const kind=t.liquidKindAt?t.liquidKindAt(x,z):undefined
-    const liquid=kind===null?-Infinity:(t.liquidHeightAt?.(x,z)??-Infinity)
+    const store=this.poolStored?this.poolStore:null
+    store?.sample(x,z)
+    const ground=store?store.ground:t.renderHeightAt?.(x,z)??t.heightAt(x,z)
+    const kind=store?store.kind:t.liquidKindAt?t.liquidKindAt(x,z):undefined
+    const liquid=store?store.liquid:kind===null?-Infinity:(t.liquidHeightAt?.(x,z)??-Infinity)
     let ice=-Infinity, floe=-Infinity
-    if((kind===null||kind===undefined)&&liquid===-Infinity){
+    if(!store&&(kind===null||kind===undefined)&&liquid===-Infinity){
       const iceLevel=t.iceSurfaceLevel
       if(iceLevel!==undefined){
         if(iceLevel>-Infinity&&ground<iceLevel)ice=iceLevel
@@ -462,7 +472,7 @@ class EffectWorld implements System {
       }
     }
     // Over open water a slab of ice may float (#1019): the light falls on it, not on the bed below.
-    if(liquid>ground&&kind==='water'){floe=t.floeTopAt?.(x,z)??-Infinity;ice=floe}
+    if(!store&&liquid>ground&&kind==='water'){floe=t.floeTopAt?.(x,z)??-Infinity;ice=floe}
     const base=ice>ground?ice:ground
     this.poolSampleGround=ground
     this.poolSampleLiquid=liquid
@@ -476,6 +486,7 @@ class EffectWorld implements System {
   private readonly poolHeight=(x:number,z:number)=>{this.samplePoolHeights(x,z);return this.poolSampleTop}
   /** The bed below transparent water (opaque lava still stops the pool on top). */
   private readonly poolGround=(x:number,z:number)=>{this.samplePoolHeights(x,z);return this.poolSampleBed}
+  private readonly poolWave=(x:number,z:number)=>this.terrain!.liquidHeightAt!(x,z)
   /** The cave a lamp shines in, whose floor lies under the hill the lookups above answer (#1227). */
   private readonly poolCave=(x:number,y:number,z:number,dirX:number,dirZ:number,reach:number)=>this.terrain?.lampCave?.(x,y,z,dirX,dirZ,reach)??null
   /** The edge of the sea's ice by a lamp: its light ends there, and never lies on the open water (#1233). */
@@ -496,7 +507,7 @@ class EffectWorld implements System {
       slab=wet&&(t.floeTopAt?.(x,z)??-Infinity)>-Infinity
     }
     if(wet&&!slab){out.r=out.g=out.b=.12;return}
-    const kind=slab?'ice':t.surfaceAt?.(x,z)??'dust'
+    const kind=slab?'ice':this.poolStored?this.poolStore!.surface(x,z):t.surfaceAt?.(x,z)??'dust'
     const c=groundColour(look,kind as SurfaceKind)
     out.r=c[0];out.g=c[1];out.b=c[2]
     // The meadow can still have grass grip where the cut exposes stone.
@@ -728,14 +739,18 @@ class EffectWorld implements System {
     }
     if(terrain&&(sources.length>0||this.pools.drawn>0)){
       this.poolSampleX=Number.NaN
-      const look=terrain.lookIndex?.()??0
-      if(terrain!==this.poolLastTerrain||look!==this.poolLastLook){
-        this.poolLastTerrain=terrain;this.poolLastLook=look;this.poolCacheEpoch++
+      const look=terrain.lookIndex?.()??0,sea=seaLevel(),seaKind=(worldSeaKind.value as number)*2+(waterSeaFrozen.value?1:0)
+      if(terrain!==this.poolLastTerrain||look!==this.poolLastLook||sea!==this.poolLastSea||seaKind!==this.poolLastSeaKind){
+        this.poolLastTerrain=terrain;this.poolLastLook=look;this.poolLastSea=sea;this.poolLastSeaKind=seaKind;this.poolCacheEpoch++
       }
       this.poolLook=look
       this.poolUpdateOptions.cacheEpoch=this.poolCacheEpoch
       this.poolUpdateOptions.coarse=lvl===0
-      this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size*0.5,this.poolGround,this.poolCave,this.poolIce,this.poolUpdateOptions)
+      const eye=this.game.camera.position
+      this.poolStored=sources.length>0&&(this.poolStore??=new PoolGround()).frame(terrain,this.poolCacheEpoch,terrain.renderCellSize??4,eye.x,eye.z)
+      this.poolUpdateOptions.waveAt=this.poolStored?this.poolWave:undefined
+      this.pools.update(sources,eye,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size*0.5,this.poolGround,this.poolCave,this.poolIce,this.poolUpdateOptions)
+      this.poolStored=false
     }else{clearActivePoolLight()}
     const poolsOn=this.pools.drawn>0
     const froxelBeams=conesOn && isFroxelVolumeEnabled()
