@@ -208,7 +208,7 @@ const at = new V(), fingers = new V(), palm = new V(), along = new V(), pole = n
 const turnTo = new THREE.Quaternion(), into = new THREE.Quaternion(), frame = new THREE.Quaternion(), wrist = new THREE.Quaternion()
 const UP = new V(0, 1, 0)
 /** From the shaft towards the hand, beside the way to the shoulder, in the body's frame. */
-const OVER = new V(.3, .8, .4)
+const OVER = new V(.3, .8, .4), OVER_LEFT = new V(.3, .8, -.4)
 /** From the pad of the palm to the middle of the shaft in it. */
 const THICK = .034
 
@@ -217,13 +217,13 @@ export const harpTurnOf = (harp: Pick<HarpSite, 'hx' | 'hz'>, out: THREE.Quatern
   out.setFromAxisAngle(UP, Math.atan2(-harp.hx, -harp.hz))
 
 /**
- * Close the right hand on the shaft. Returns how far short of the grip the arm stopped, metres. With
+ * Close either hand on the shaft. Returns how far short of the grip the arm stopped, metres. With
  * the mallet in the hand, `out` gets where the hand really carries it, in the harp's frame.
  */
-export function harpHand(b: YetiSkeleton, harp: Pick<HarpSite, 'x' | 'y' | 'z' | 'hx' | 'hz'>, g: HarpGesture, out: { at: THREE.Vector3; along: THREE.Vector3 }): number {
+export function harpHand(b: YetiSkeleton, harp: Pick<HarpSite, 'x' | 'y' | 'z' | 'hx' | 'hz'>, g: HarpGesture, out: { at: THREE.Vector3; along: THREE.Vector3 }, side: 1 | -1 = 1): number {
   if (!g.arm) return 0
   const { root } = b, scale = root.scale.x
-  const arm = b.arms.find(one => one.s > 0)!
+  const arm = b.arms.find(one => one.s === side)!
   // From the harp's frame into the body's.
   into.copy(root.quaternion).invert().multiply(harpTurnOf(harp, frame))
   along.copy(g.along).applyQuaternion(into)
@@ -234,22 +234,22 @@ export function harpHand(b: YetiSkeleton, harp: Pick<HarpSite, 'x' | 'y' | 'z' |
   // above. Fixed over the shaft, as it was, the wrist met its stop before most of the blades and the felt stopped
   // up to 31 cm off the ice.
   placeOf(arm.upper, root, fingers)
-  fingers.sub(at).normalize().add(OVER).negate()
+  fingers.sub(at).normalize().add(side > 0 ? OVER : OVER_LEFT).negate()
   fingers.addScaledVector(along, -fingers.dot(along)).normalize()
   // The head comes out past the little finger, so the elbow stays outside and never crosses the chest.
-  palm.crossVectors(along, fingers)
+  palm.crossVectors(along, fingers).multiplyScalar(side)
   padTurn(fingers.negate(), palm, turnTo)
   at.addScaledVector(palm, -THICK / scale)
-  const short = hold(b, arm, at, turnTo, pole.set(0, -.35, .9), g.arm)
+  const short = hold(b, arm, at, turnTo, pole.set(0, -.35, side * .9), g.arm)
   arm.fingers.rotation.z = lerp(arm.fingers.rotation.z, g.held ? 1.12 : .5, g.arm)
-  arm.thumb.rotation.x = lerp(arm.thumb.rotation.x, g.held ? -.5 : -.2, g.arm)
+  arm.thumb.rotation.x = lerp(arm.thumb.rotation.x, side * (g.held ? -.5 : -.2), g.arm)
   if (g.held) {
     placeOf(arm.foot, root, at, wrist)
     at.add(palmPad(b, pad).applyQuaternion(wrist)).add(palm.set(THICK / scale, 0, 0).applyQuaternion(wrist))
     at.multiplyScalar(scale).applyQuaternion(root.quaternion).add(root.position)
     at.x -= harp.x; at.y -= harp.y; at.z -= harp.z
     out.at.copy(at).applyQuaternion(frame.invert())
-    out.along.set(0, 0, 1).applyQuaternion(wrist).applyQuaternion(root.quaternion).applyQuaternion(frame).normalize()
+    out.along.set(0, 0, side).applyQuaternion(wrist).applyQuaternion(root.quaternion).applyQuaternion(frame).normalize()
   }
   return short * scale
 }

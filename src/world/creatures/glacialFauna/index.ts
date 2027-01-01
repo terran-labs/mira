@@ -620,7 +620,10 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     // A piece cut short, as by somebody who moves the sun, leaves the arms in the air. They come down from there.
     const eased = harp?.harp.player.index === one.index ? arms ??= new PoseFade(y.bones.arms.flatMap(a => [a.upper, a.lower, a.foot, a.fingers, a.thumb])) : undefined
     eased?.begin(now, tune && harp!.playing ? 'harp' : 'camp')
-    if (seated && one.index === DRUM.player && !one.trip) drum?.prepare(shown, pose, look, one.member.legs.length > 0)
+    if (one.index === DRUM.player && drum && (drum.scheduled || (seated && !one.trip))) {
+      // Film frames sample the exact room clock, independent of the family's eased walk clock.
+      drum.prepare(drum.scheduled ? voiceTime : shown, pose, look, one.member.legs.length > 0)
+    }
     y.posture(pose, one.member, look, one.ground)
     if (tune && look.cue) harpBody(tune, look.cue, pose, one.member.spec.scale)
     b.shade.position.y = .014 + (one.ground(pose.x, pose.z) - pose.y) / one.member.spec.scale
@@ -630,7 +633,6 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     foldKnees(y.bones, one.member.spec.species.legs, look.sit)
     restHands(y.bones, look, pose, t, one.ground)
     if (look.cue) campHands(y.bones, look.cue)
-    if (one.index === DRUM.player) drum?.grip(y.bones)
     if (tune && mallet && harp) {
       harpHand(y.bones, harp.harp, tune, mallet)
       mallet.held = tune.held
@@ -830,14 +832,23 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       b.pose = one.pose
       if (!b.yeti) residents.advance(one, shown, now, people, vehicles, frozen)
       const pose = one.pose
+      // The director owns the drummer's mark for the take, even during a planned walk.
+      const drummer = b.yeti && one.index === DRUM.player ? drum : undefined
+      if (drummer?.scheduled && drummer.part.notes.length && gathering) {
+        standPose(one.member, gathering.seats[DRUM.player], one.ground, pose)
+        settlePose(one.member, one.ground, pose)
+      }
       const distance = (pose.x + o.x - eye.x) ** 2 + (pose.y - eye.y) ** 2 + (pose.z + o.z - eye.z) ** 2
       b.root.visible = distance < drawn * drawn
       b.root.userData.dist2 = distance
       b.root.userData.level = distance > mid2 ? 2 : distance > near2 ? 1 : 0
       if (b.yeti && b.root.userData.level === 0 && !selected?.includes(b)) b.root.userData.level = 1
       if (!b.root.visible) { if (!frozen) hideShield(b); continue }
-      if (b.yeti) driveYeti(b, t + b.phase, people, now, huddle, dt)
-      else driveBear(b, t + b.phase, people, previousTime, frozen)
+      if (b.yeti) {
+        driveYeti(b, t + b.phase, people, now, huddle, dt)
+        // A greeting must not pull a hand off its shaft. Solve before world wrapping.
+        drummer?.grip(b.yeti.bones)
+      } else driveBear(b, t + b.phase, people, previousTime, frozen)
       b.root.position.x += o.x; b.root.position.z += o.z
       b.shade.visible = b.root.userData.level < 2
       if (b.shade.visible) layShade(b.shade, pose, one.ground)

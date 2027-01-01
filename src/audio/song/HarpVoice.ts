@@ -32,7 +32,7 @@ export class HarpVoice {
   private readonly plug: TimedPlug
   private readonly noise: AudioBuffer
   /** Nodes of strokes that still ring, and when they are done. */
-  private readonly ringing: { until: number; nodes: AudioNode[]; sources: AudioScheduledSourceNode[] }[] = []
+  private readonly ringing: { at: number; until: number; nodes: AudioNode[]; sources: AudioScheduledSourceNode[] }[] = []
   private notes?: HarpPart['notes']
   private booked = -Infinity
   private close = false
@@ -55,6 +55,18 @@ export class HarpVoice {
     this.plug = new TimedPlug(this.mix, output)
     this.noise = whiteBuffer(ctx)
     kRate(this.mix.gain, this.air.frequency)
+    if (stage === drumStage) drumStage.cancelPending = this.cancelPending
+  }
+
+  // A director can replace the score between mixer frames, inside the lookahead.
+  // Cancel at the source immediately, letting previously struck beats ring out.
+  private readonly cancelPending = () => {
+    const now = this.ctx.currentTime
+    for (const one of this.ringing) {
+      if (one.at <= now || one.until <= now) continue
+      for (const source of one.sources) source.stop(now)
+      one.until = now
+    }
   }
 
   private silence(now: number): void {
@@ -96,8 +108,10 @@ export class HarpVoice {
     const gain = BASE * Math.min(2, worldLevel) * Math.min(2, transmission) * songVolume.value * open
     this.air.frequency.setTargetAtTime(clampAudioHz(this.ctx, Math.max(1500, songCutoff(open))), now, .05)
     if (this.ringing.length) this.mix.gain.setTargetAtTime(gain, now, .06)
+    // Both hands may be due at exactly the same time in this batch.
+    const alreadyBooked = this.booked
     for (const note of part.notes) {
-      if (note.time <= this.booked || note.time > room + AHEAD) continue
+      if (note.time <= alreadyBooked || note.time > room + AHEAD) continue
       this.booked = note.time
       const due = now + note.time - room, at = Math.max(now, due)
       if (due < now - LATE) continue
@@ -120,7 +134,7 @@ export class HarpVoice {
       hit.connect(env).connect(this.pan)
       hit.start(at)
       const until = at + hit.buffer.duration
-      this.ringing.push({ until, nodes: [hit, env], sources: [hit] })
+      this.ringing.push({ at, until, nodes: [hit, env], sources: [hit] })
       this.plug.wake(until + .1)
       return
     }
@@ -150,12 +164,13 @@ export class HarpVoice {
     felt.connect(body).connect(knock).connect(this.pan)
     felt.start(at, seed % 1 * .5); felt.stop(at + .08)
     nodes.push(felt, body, knock); sources.push(felt)
-    this.ringing.push({ until, nodes, sources })
+    this.ringing.push({ at, until, nodes, sources })
     this.plug.wake(until + .1)
   }
 
   dispose(): void {
     if (this.disposed) return
+    if (drumStage.cancelPending === this.cancelPending) drumStage.cancelPending = undefined
     this.sweep(Infinity)
     this.disposed = true
     this.close = false

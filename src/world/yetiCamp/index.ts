@@ -306,7 +306,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
 
     const shown = family.shownSeconds
     const state = family.gatheringState
-    drum?.update(seconds, game.camera, !game.isPaused && state === 'present' && family.group.visible)
+    drum?.update(seconds, game.camera, !game.isPaused && family.group.visible && (state === 'present' || !!family.drum?.scheduled))
     if (harp && family.harp) {
       harp.root.visible = true
       const clock = Number.isFinite(shown) ? shown : room, { turn } = family.harp
