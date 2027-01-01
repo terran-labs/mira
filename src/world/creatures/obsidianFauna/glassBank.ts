@@ -2,17 +2,41 @@ import { COMPASS, glassZone, RIM, surveyDistance } from '../../chime/survey'
 import type { SliceStep } from '../../../core/sliced'
 import { chimeSearchSteps, plateClearings, singerClearings, singerPlace } from '../../chime/sites'
 import { fireBaseGround } from '../../terrain/fireFlora/layout'
+import { fissureAt, fissureHalfWidth } from '../../terrain/fireFissures'
+import { hasFireDeposit } from '../../terrain/fireSoil'
 import { length2D } from '../../terrain/noise'
-import { obsidianCountry } from '../../terrain/regionalGeology'
-import { sampleGrid, volcanicSoilShareAt } from '../../terrain/surface'
+import { kalraithObsidianZone, obsidianCountry, volcanicSoilShare } from '../../terrain/regionalGeology'
+import { terrainTriangle } from '../../terrain/rockCover'
+import type { HeightSampler } from '../../terrain/sampler'
+import { fireDrawnSoilAt, sampleGrid } from '../../terrain/surface'
 import type { CreaturePlan } from '../plan'
 import { SceneryOccupancy } from '../../terrain/sceneryOccupancy'
 import type { WorldFaunaContext } from '../worldFauna'
 
-// The centre must be well inside the glass province, even where ash
-// fills the joints underfoot. Exposed glass above .48 can open a rift
-// (volcanicRifts.ts). Leave a margin for interpolation on the screen.
-const INSIDE = .8, SHELF = .58
+const INSIDE = .8
+
+/** The bank survey and the moving feet read the same ground. Only the
+ * survey uses the original liquid level and the repeatable court angles. */
+export function birdFooting(sampler: HeightSampler, liquid: (x:number,z:number) => number,
+  clearance: number, zone = kalraithObsidianZone) {
+  const { data } = sampler
+  // The old coast chose shelves by weathering. Keep its triangle and
+  // margin exactly, even though the surface reader now reports loam.
+  const old = hasFireDeposit(data) ? undefined : terrainTriangle(data)
+  const crack = { distance: 0, heat: 0 }
+  return (x:number, z:number, y = sampler.heightAt(x,z)) => {
+    if (!(y > liquid(x,z) + clearance)) return false
+    if (old) {
+      const { slope, basalt } = old(x,z)
+      return volcanicSoilShare(y,1-slope,basalt,zone(x,z,data.size)) >= .58
+    }
+    // classifySurface counts an even mix as soil. Bare glass can still be hot.
+    if (fireDrawnSoilAt(sampler,x,z,y) >= .5) return false
+    if (!data.fireFissures) return true
+    fissureAt(data.fireFissures,x,z,crack)
+    return !crack.heat || crack.distance > fissureHalfWidth(crack.heat)
+  }
+}
 
 interface Point { x: number; z: number }
 export interface GlassBank extends Point {
@@ -47,6 +71,7 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
   const singer = singerPlace(words)
   yield
   const {liquid, molten} = fireBaseGround(sampler)
+  const footing = birdFooting(sampler,liquid,.4,glassZone)
   yield
   const keep = [...plateClearings(words), ...singerClearings(words)]
   if (herd) {
@@ -69,8 +94,7 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
     const obsidianZone = zone(x,z)
     if (obsidianZone <= .55) return false
     const height = sampler.heightAndNormalAt(x,z,normal)
-    if (normal.y < .965 || !(height > liquid(x,z)+.4)) return false
-    return sampleGrid(data,data.roadDist,x,z) > 6 && volcanicSoilShareAt(sampler,x,z,height,glassZone) >= SHELF
+    return normal.y >= .965 && sampleGrid(data,data.roadDist,x,z) > 6 && footing(x,z,height)
   }
   function* acceptable(bank: GlassBank): Generator<SliceStep,boolean> {
     const {x,z} = bank
@@ -84,6 +108,10 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
       yield
       const at = perchOf(bank,i)
       if (!dryGlass(at.x,at.z) || bare?.(at.x,at.z,2.1) === false || plants.overlaps(at.x,at.z,2.1)) return false
+      // A fine crack can cross the toes without reaching the perch centre.
+      if (hasFireDeposit(data)) for (const side of [-.13,.13]) {
+        if (!dryGlass(at.x-side*bank.hz,at.z+side*bank.hx)) return false
+      }
     }
     // Walks, landings and the little sideways hops all end on dry glass.
     for (let s=-3; s<=3; s++) {

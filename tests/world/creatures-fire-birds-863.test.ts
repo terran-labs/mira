@@ -10,7 +10,7 @@ import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../.
 import { atBank, FIRE_GLASS_BIRDS } from '../../src/world/creatures/obsidianFauna/fireBirds'
 import { birdFrames } from '../../src/world/creatures/obsidianFauna/birdBodies'
 import { birdEncounter, sampleBirds } from '../../src/world/creatures/obsidianFauna/birdEncounter'
-import { glassBankSteps, onBank, perchOf, ROOSTS, type GlassBank } from '../../src/world/creatures/obsidianFauna/glassBank'
+import { birdFooting, glassBankSteps, onBank, perchOf, ROOSTS, type GlassBank } from '../../src/world/creatures/obsidianFauna/glassBank'
 import { GLASSWING_SPEED, GRIP_OFFSET } from '../../src/world/creatures/obsidianFauna/glassFlight'
 import { planEmberlings } from '../../src/world/creatures/obsidianFauna/pack'
 import { Keepsakes } from '../../src/world/creatures/keepsakes'
@@ -20,9 +20,9 @@ import { setVehicleDeflector, type WorldPerson } from '../../src/world/people'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { fireBaseGround } from '../../src/world/terrain/fireFlora/layout'
-import { volcanicSoilShareAt } from '../../src/world/terrain/surface'
+import { terrainTriangle } from '../../src/world/terrain/rockCover'
 import { planVolcanic } from '../../src/world/creatures/volcanicFauna/plan'
-import { obsidianCountry } from '../../src/world/terrain/regionalGeology'
+import { kalraithObsidianZone, obsidianCountry, volcanicSoilShare } from '../../src/world/terrain/regionalGeology'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
 import { forEachWildlifeMark } from '../../src/world/wildlifeMarks'
@@ -64,9 +64,12 @@ it('lets only Fire mount the birds and leaves open glass around all three perche
   const gap = wrapDistance(at.x,at.z,singer.x,singer.z,data.size)
   const shore = at.shore
   const pack = planEmberlings(at,seed), frames = birdFrames(pack,at)
+  // Preserve the old coast's weathering margin independently of the loam grid.
+  const triangle = terrainTriangle(data)
   let exposed = 0, nearest = Infinity
   const check = (x:number,z:number) => {
-    exposed = Math.max(exposed,1-volcanicSoilShareAt(sampler,x,z))
+    const {slope,basalt} = triangle(x,z)
+    exposed = Math.max(exposed,1-volcanicSoilShare(ground(x,z),1-slope,basalt,kalraithObsidianZone(x,z,data.size)))
     nearest = Math.min(nearest,ground(x,z)-liquidHeightAt(x,z))
   }
   for (const i of ROOSTS.keys()) {
@@ -88,8 +91,7 @@ it('lets only Fire mount the birds and leaves open glass around all three perche
   expect(shore).toBeDefined()
   // At the warm end of the walk the birds face a bank close enough to share the picture.
   expect(shore!-3.55).toBeLessThan(20)
-  crossing('public',at,data.size,ground,(x,z) =>
-    ground(x,z)>liquidHeightAt(x,z)+.2 && volcanicSoilShareAt(sampler,x,z)>=.58)
+  crossing('public',at,data.size,ground,birdFooting(sampler,liquidHeightAt,.2))
   // Outside the published earshot the scene cannot play. Leave room for the moving caller too.
   expect(wrapDistance(at.x,at.z,singer.x,singer.z,data.size)).toBeLessThan(190)
   for (const p of [at,...ROOSTS.map((_,i)=>perchOf(at,i))]) {

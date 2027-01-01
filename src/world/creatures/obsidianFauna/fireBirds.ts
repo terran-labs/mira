@@ -3,7 +3,6 @@ import { chimeStage } from '../../../audio/song/chimeStage'
 import type { SliceStep } from '../../../core/sliced'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import { worldVehicles } from '../../people'
-import { volcanicSoilShareAt } from '../../terrain/surface'
 import { dayNow } from '../../sky/dayCycle'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
@@ -15,7 +14,7 @@ import { roundThePieces, type Way } from '../ways'
 import { birdBodies, birdFrames } from './birdBodies'
 import type { CoolGround } from './birdTraffic'
 import { birdEncounter, NOTICE, sampleBirds } from './birdEncounter'
-import { glassBankSteps, perchOf, ROOSTS, type GlassBank } from './glassBank'
+import { birdFooting, glassBankSteps, perchOf, ROOSTS, type GlassBank } from './glassBank'
 import { glassFlight, gliderFrame } from './glassFlight'
 import { planEmberlings } from './pack'
 
@@ -40,10 +39,7 @@ export const FIRE_GLASS_BIRDS = {
     const {plan:bank, displaced} = yield* roundThePieces(ctx,world => glassBankSteps(world,herd?.plan),glassWays)
     const keep = {displaced, round: () => bank}
     if (!bank) return {...keep,update(){},dispose(){}}
-    const birds = atBank(ctx,bank,(x,z) => {
-      const floor = ctx.sampler.heightAt(x,z)
-      return floor>ctx.liquidHeightAt(x,z)+.2 && volcanicSoilShareAt(ctx.sampler,x,z,floor)>=.58
-    })
+    const birds = atBank(ctx,bank,birdFooting(ctx.sampler,ctx.liquidHeightAt,.2))
     return Object.assign(birds,keep,{ways: () => glassWays(bank)})
   },
 } satisfies CastFamily
