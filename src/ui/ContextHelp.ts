@@ -167,7 +167,7 @@ export function helpEntries(s: HelpState): HelpEntry[] {
       out.push({ id: 'rey.board', kind: 'keys', priority: 13, caps: CAPS_Z, text: 'Hoverboard' })
       out.push({ id: 'rey.jump', kind: 'keys', priority: 14, caps: CAPS_SPACE, text: 'Jump, tap again to flip' })
       out.push({ id: 'rey.walk', kind: 'keys', priority: 15, caps: ['WASD'], text: 'Walk' })
-      out.push({ id: 'rey.run', kind: 'keys', priority: 15, caps: CAPS_SHIFT, text: 'Sprint, vault and wall run' })
+      out.push({ id: 'rey.run', kind: 'keys', priority: 15, caps: CAPS_SHIFT, text: 'Sprint, double-tap to lock' })
       out.push({ id: 'rey.coil', kind: 'keys', priority: 16, caps: ['C'], text: 'Crouch, slide or tuck' })
     }
     out.push({ id: 'rey.glide', kind: 'keys', priority: 17, caps: ['Hold Space'], text: 'Overhead glider while falling' })

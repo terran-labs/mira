@@ -168,7 +168,8 @@ html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .shell-minimap
 
 .touch-controls .touch-actions { grid-template-rows: repeat(2, var(--thumb-size)); grid-template-areas: "fire special" "zorb brakes"; }
 /* Reserve the inner slot even when Rey needs both hands. */
-.touch-controls[data-vehicle="rey"] .touch-actions { grid-template-areas: "wave fire special" ". zorb brakes"; }
+.touch-controls[data-vehicle="rey"] .touch-actions { grid-template-areas: "wave fire special" "run zorb brakes"; }
+.touch-controls .touch-actions [data-action="run"] { grid-area: run; }
 .touch-controls .touch-actions [data-action="wave"] { grid-area: wave; }
 .touch-controls[data-vehicle="rey"][data-trim] [data-action="wave"] { display: none; }
 .touch-controls[data-trim] .touch-actions { grid-template-areas: "throttleUp fire special" "throttleDown zorb brakes"; }
@@ -199,12 +200,15 @@ html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .shell-minimap
 .touch-controls .touch-actions [data-action="throttleUp"] { grid-area: throttleUp; }
 .touch-controls .touch-actions [data-action="throttleDown"] { grid-area: throttleDown; }
 /* The held setting stays visible on the native button over either glass surface. */
+:root .touch-controls[data-vehicle="rey"] .touch-actions button[data-action="run"][aria-pressed="true"],
 :root .touch-controls[data-vehicle="jet"] .touch-actions button[data-action^="throttle"][aria-pressed="true"] {
   outline: 2px solid #fff; outline-offset: -2px;
 }
+:root .touch-controls[data-vehicle="rey"] .touch-actions button[data-action="run"][aria-pressed="true"]:focus-visible,
 :root .touch-controls[data-vehicle="jet"] .touch-actions button[data-action^="throttle"][aria-pressed="true"]:focus-visible {
   outline-offset: 3px;
 }
+:root .touch-controls[data-vehicle="rey"] .touch-actions button[data-action="run"][aria-pressed="true"]::after,
 :root .touch-controls[data-vehicle="jet"] .touch-actions button[data-action^="throttle"][aria-pressed="true"]::after {
   --throttle-lock: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 11'%3E%3Cpath d='M2 5V3.5a2.5 2.5 0 0 1 5 0V5h1v6H1V5zm1 0h3V3.5a1.5 1.5 0 0 0-3 0z'/%3E%3C/svg%3E");
   content: ""; position: absolute; inset: 7px auto auto calc(50% - 4.5px); width: 9px; height: 11px;

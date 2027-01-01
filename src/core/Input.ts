@@ -7,6 +7,7 @@
  */
 
 import { readGamepads } from '../../shared/gamepad'
+import { ReyRun } from './ReyRun'
 
 export interface InputState {
   /** -1 left to +1 right. */
@@ -100,9 +101,11 @@ export class Input {
   readonly external: Partial<Omit<InputState, 'special' | 'zorb'>> = {}
   /** E/Q also drive vertical trim for the hovercraft's submarine mode. */
   hoverSubTrim = false
+  readonly reyRun = new ReyRun()
   private reyControls = false
   get jumpOnSpace() { return this.reyControls }
   set jumpOnSpace(on: boolean) {
+    if (on !== this.reyControls) this.reyRun.reset()
     this.reyControls = on
     if (on) this.state.zorb = false
     else delete this.state.sprint
@@ -141,6 +144,10 @@ export class Input {
   }
 
   private notifyClear(): void {
+    if (this.jumpOnSpace) {
+      this.reyRun.reset()
+      this.state.sprint = false
+    }
     this.waveRequested = false
     this.padWaveWasDown = true // Require a release after a menu, where X selects a private room.
     this.crabTapUntil = 0
@@ -316,6 +323,7 @@ export class Input {
         if (!swapped) this.pressSpecial(true)
         e.preventDefault()
       }
+      if (swapped && (e.code === 'ShiftLeft' || e.code === 'ShiftRight')) this.reyRun.press(e.code, e.timeStamp)
       if (e.code === 'KeyZ') this.toggleZorb()
       if (e.code === 'KeyU') this.requestFlip()
       if (e.code === 'KeyH') this.pressHorn('key')
@@ -329,6 +337,7 @@ export class Input {
       }
     })
     listen<KeyboardEvent>(target as unknown as EventTarget, 'keyup', (e) => {
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.reyRun.release(e.code, e.timeStamp)
       this.keys.delete(e.code); this.throttleButtons.delete(e.code); if (e.code === 'KeyH') this.releaseHorn('key')
       // A Mac sends no keyup for a key lifted while Command is down, so any key held before Command
       // may be up already: let go of them all, here and in the camera, or the vehicle drives on (#952).
@@ -550,7 +559,7 @@ export class Input {
     }
     if (this.jumpOnSpace) {
       // Full stick travel sprints, leaving the other thumb free to jump.
-      s.sprint = keys.has('ShiftLeft') || keys.has('ShiftRight') ||
+      s.sprint = this.reyRun.active ||
         Math.hypot(ext.x ?? 0, ext.y ?? 0) > .86 || !!pad?.buttons[10]?.pressed
       if (keys.has('KeyC')) s.z = -1
     }
