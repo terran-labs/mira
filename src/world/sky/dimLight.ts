@@ -111,6 +111,12 @@ export function dimShown(reflectance: number, light: number, minimum: number, re
 export const dimLight = { exponent: 0, reference: 0.1, mute: 0 }
 
 /**
+ * The share of the rule left once the moonlight is up (`moonUp`, 0 to 1, as it casts shadows): lit ground is out of the
+ * toe of the tone curve that stretched its paint, and the layers in rock and snow are its relief (#1844).
+ */
+export const moonlitDimShare = (moonUp: number): number => 1 - 0.6 * Math.min(1, Math.max(0, moonUp))
+
+/**
  * How far strong moonlight takes the colour out of green paint, its brightness kept: eyes see little colour by it, and
  * a meadow kept its noon green (#1844). On the moonlight alone: lamps, lava and glowing plants show true colours.
  */

@@ -14,9 +14,9 @@
 import { params } from '../../../shared/params'
 import { FLAT_CLOUD_FILL, cloudPalette, cloudStarlightFill, nightAmbientShare, strataFor } from '../../fx/post/cloudLook'
 import { airlessFloor } from '../sky/airlessLighting'
-import { dimAmount, dimReference, lightDimContrast } from '../sky/dimLight'
+import { dimAmount, dimReference, lightDimContrast, moonlitDimShare } from '../sky/dimLight'
 import { lowSunGrade, luminance, moonAmount, nightAmount, smoothstep, sunE, sunlightColor, wrapHour, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
-import { moonShadowShare, moonlightHere, NIGHT_SKY_DIR_Y, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from '../sky/starlightNight'
+import { moonShadowShare, moonlightHere, moonlitShade, NIGHT_SKY_DIR_Y, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from '../sky/starlightNight'
 import { CAVE_MIN_EDGE, CAVE_MIN_TINT, caveMinimum, exposedForShown, nightGroundMinimum, openGroundTarget } from '../terrain/caves/skyAccessParams'
 import { paletteFor } from '../terrain/palettes'
 import { greyGrade, shownTone, worldGrade } from './farGrade'
@@ -86,7 +86,7 @@ export function farLight(sun: Vec3, p: SkyParams, sky: FarLightSky, world: FarLi
   const { zenith: z, mean: m, exposure } = sky
   const night = nightAmount(sun[1]), moon = moonAmount(sun[1]), air = Math.min(1, Math.max(0, p.atmosphere ?? 1))
   const moonlight = moonlightHere(own('sky.moonlight', 3.5), air)
-  const level = own('sky.starlightBrightness', 0.25), nightLevel = 1 + (level - 1) * night
+  const level = own('sky.starlightBrightness', 0.25), nightLevel = (1 + (level - 1) * night) * moonlitShade(moonlight, night)
   const key: Vec3 = [sun[0], sun[1], sun[2]], keyLight: RGB = [0, 0, 0]
   if (moon > 0) {
     starlightKeyDirection(world.azimuth, farHourOf(sun, world.azimuth, world.latitude), key)
@@ -146,7 +146,7 @@ export function farLight(sun: Vec3, p: SkyParams, sky: FarLightSky, world: FarLi
   return {
     cloud, key, keyLight, sunUp: moon > 0 ? 0 : 1, casts: moon > 0 ? moon * moonShadowShare(moonlight) : 1, fillSky: fill, fillGround: under,
     least: [CAVE_MIN_TINT[0] * least, CAVE_MIN_TINT[1] * least, CAVE_MIN_TINT[2] * least],
-    dim: [dusk * Math.max(0, Number(lightDimContrast.value)), dimReference(linear(pal.groundLight), linear(pal.groundDark))],
+    dim: [dusk * Math.max(0, Number(lightDimContrast.value)) * moonlitDimShare(moon > 0 ? moon * moonShadowShare(moonlight) : 0), dimReference(linear(pal.groundLight), linear(pal.groundDark))],
     night: [luminance(fill) / Math.PI, luminance(under) / Math.PI, moon > 0 ? luminance(keyLight) / Math.PI : 0],
   }
 }

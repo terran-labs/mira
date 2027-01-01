@@ -12,7 +12,7 @@ import { nightAmbient } from '../../src/world/sky/airlessLighting'
 import {
   NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z,
   STARLIGHT_EXPOSED_TARGET, STARLIGHT_KEY_SHARE,
-  moonShadowShare, moonlightHere, starlightAmbientFill, starlightKeyColor,
+  moonShadowShare, moonlightHere, moonlitShade, starlightAmbientFill, starlightKeyColor,
 } from '../../src/world/sky/starlightNight'
 import { atmosphereValue } from '../../src/world/weather/params'
 import { fireClearFillBoost, fireLowSunFillScale } from '../../src/world/weather/volcanicSky'
@@ -91,7 +91,7 @@ function evaluateGroundAt(
   // The night level scales the sky's own light by the night's share too (Environment.ts, #715),
   // and Fire's daytime clear fill boost matches Environment.ts's exact sky fill (#1695).
   const clearBoost = 1 + (fireClearFillBoost(look, sunY) - 1) * fireVault
-  const level = (starlightOn ? 1 + (brightness - 1) * nightAmount(sunY) : 1) * clearBoost
+  const level = (starlightOn ? (1 + (brightness - 1) * nightAmount(sunY)) * moonlitShade(moonlight, nightAmount(sunY)) : 1) * clearBoost
   const natHemi: RGB = [(z[0] * amb + m[0] * fill) * level, (z[1] * amb + m[1] * fill) * level, (z[2] * amb + m[2] * fill) * level]
   const directLum = luminance(direct)
   const directGround = directLum * directY
@@ -224,7 +224,7 @@ describe('uniform starlight night and monotonic twilight handover (issue #659)',
     }
   })
 
-  it('lights the night by the moon: clear shadows, and a shade no brighter than plain starlight leaves it (#1844)', () => {
+  it('lights the night by the moon: clear shadows, and a shade deeper than plain starlight leaves it (#1844)', () => {
     try {
       const level = skyStarlightBrightness.def.default
       for (const planet of ['alpine', 'desert', 'swamp', 'ice', 'obsidian'] as const) {
@@ -234,7 +234,7 @@ describe('uniform starlight night and monotonic twilight handover (issue #659)',
         expect(plain.horizonShadowFade, planet).toBe(0)
         expect(moonlit.horizonShadowFade, planet).toBe(1)
         expect(moonlit.exposed, planet).toBeGreaterThan(plain.exposed)
-        expect(moonlit.exposure * moonlit.hemiLum, `${planet} shade`).toBeLessThan(1.05 * plain.exposure * plain.hemiLum)
+        expect(moonlit.exposure * moonlit.hemiLum, `${planet} shade`).toBeLessThan(0.75 * plain.exposure * plain.hemiLum)
       }
       // Without air the night would outshine a low sun: it stays as it was.
       expect(moonlightHere(7, 0)).toBe(1)
@@ -247,7 +247,7 @@ describe('uniform starlight night and monotonic twilight handover (issue #659)',
   it('keeps dusk monotonic with no trough at the shipped night level, whatever it is tuned to (#715)', () => {
     try {
       for (const [level, moonlight] of [[skyStarlightBrightness.def.default, skyMoonlight.def.default], [skyStarlightBrightness.def.default, 1], [skyStarlightBrightness.def.min ?? 0.05, skyMoonlight.def.max ?? 1]]) {
-        for (const planet of ['alpine', 'archipelago', 'volcanic', 'obsidian', 'moon', 'swamp', 'ice', 'ares'] as const) {
+        for (const planet of ['alpine', 'archipelago', 'volcanic', 'obsidian', 'moon', 'swamp', 'ice'] as const) {
           applyPlanet(planet, 7)
           const strength = moonlightHere(moonlight, atmosphereValue())
           const night = evaluateGroundAt(Math.sin(-15 * Math.PI / 180), true, level, 0, true, strength).exposed

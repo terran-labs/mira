@@ -102,6 +102,15 @@ export function moonShadowShare(moonlight: number): number {
   return Math.max(0, Math.min(1, (moonlight - 1) / 2.5))
 }
 /**
+ * How much of the sky's own light is left in the shade of a moonlit night, where the plain night has 1 (#1844). The owner,
+ * 31 December 2026: "What if we go as soft and we decrease the minimum brightness to add more relief for the terrain?"
+ * The minimum alone hardly showed, because this light filled the shade before it.
+ */
+export const MOONLIT_SHADE = 0.5
+export function moonlitShade(moonlight: number, night = 1): number {
+  return 1 - (1 - MOONLIT_SHADE) * moonShadowShare(moonlight) * Math.max(0, Math.min(1, night))
+}
+/**
  * What the moonlight adds to open level ground, in units of the plain night's whole light. Black glass is lit harder
  * already (`starlightAlbedoScale`) and takes that much less of it.
  */
@@ -169,7 +178,8 @@ export function starlightAmbientFill(
   }
   // Gently slope the floor from ~1.12x at sunset (+2.3 deg) to 1.00x at twilight/night (-2.6 deg)
   // so 0 deg never dips below full starry night.
-  const baseTarget = STARLIGHT_EXPOSED_TARGET * brightness * (starlightAlbedoScale(nightSkyFill) + moonlightAdds(moonlight, nightSkyFill))
+  const plain = starlightAlbedoScale(nightSkyFill), shade = 1 - (1 - moonlitShade(moonlight)) * (1 - STARLIGHT_KEY_SHARE)
+  const baseTarget = STARLIGHT_EXPOSED_TARGET * brightness * (plain * shade + moonlightAdds(moonlight, nightSkyFill))
   const sunsetLift = 1 + 0.12 * smoothstep(-0.045, 0.04, sunY)
   const targetExposed = baseTarget * sunsetLift
   const gap = targetExposed - Math.max(0, naturalExposed)

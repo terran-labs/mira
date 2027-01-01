@@ -52,8 +52,8 @@ import { createNocturnalEffects, createNocturnalStage, evaluateNocturnalStage, f
 import { skyAtmoSunPath, skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyMoonlight, skyPlanetaryAtmo, skyStarlightBrightness, skyStarlightNight, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyDuskSkyLift, skyTerminatorNight, skyTerminatorScale, skyTerminatorScaleFrom, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
 import { skyAccessHere, skyAccessLight } from './terrain/caves/skyAccessNodes'
 import { cavernDepthCue } from './terrain/caves/skyAccessParams'
-import { MOONLIT_PAINT_MUTE, dimAmount, dimLight, duskGroundFloor, lightDimContrast } from './sky/dimLight'
-import { moonShadowShare, moonlightHere, NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from './sky/starlightNight'
+import { MOONLIT_PAINT_MUTE, dimAmount, dimLight, duskGroundFloor, moonlitDimShare, lightDimContrast } from './sky/dimLight'
+import { moonShadowShare, moonlightHere, moonlitShade, NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from './sky/starlightNight'
 // The owner's glow settings (#607), on their own line so the sky lane's import above stays its own.
 import { skyNightGlow, skyNightGlowHue, skyNightGlowPlanetshine, skyOrbitGlow } from '../../shared/previewParams'
 import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } from './sky/ionosphere'
@@ -1860,8 +1860,9 @@ export function createEnvironment(
     // come in with it, before sunset. Tied to the night they came after it, and dusk was the darkest hour.
     skyAccessLight.night = Math.max(dimAmount(sun[1]), ecl.twilightFloor * 0.75)
     skyAccessLight.duskFloor = Math.max(duskGroundFloor(sun[1], airVis), ecl.twilightFloor * airVis)
-    dimLight.exponent = skyAccessLight.night * Math.max(0, lightDimContrast.value)
-    dimLight.mute = starlightOn ? moon * moonShadowShare(moonlight) * MOONLIT_PAINT_MUTE : 0
+    const moonUp = starlightOn ? moon * moonShadowShare(moonlight) : 0
+    dimLight.exponent = skyAccessLight.night * Math.max(0, lightDimContrast.value) * moonlitDimShare(moonUp)
+    dimLight.mute = moonUp * MOONLIT_PAINT_MUTE
     if (lookIdx !== dimLook) {
       dimLook = lookIdx
       dimLight.reference = groundReference(lookIdx)
@@ -2131,8 +2132,9 @@ export function createEnvironment(
       directScratch[0] = sunColor.r; directScratch[1] = sunColor.g; directScratch[2] = sunColor.b
       // The sky's own light at night follows the night level too (#715); by day nightLevelNow is 1.
       // On Fire, keep shaded ground readable (~50% of pre-#1695 shade by day) and ease storm fill cleanly (#1695).
-      const hemiScale = nightLevelNow * fireHemiScale
-      const groundScale = nightLevelNow * fireStormFill
+      const shade = moonlitShade(moonlight, night)
+      const hemiScale = nightLevelNow * shade * fireHemiScale
+      const groundScale = nightLevelNow * shade * fireStormFill
       natHemiScratch[0] = (z[0] * amb + m[0] * fill) * hemiScale
       natHemiScratch[1] = (z[1] * amb + m[1] * fill) * hemiScale
       natHemiScratch[2] = (z[2] * amb + m[2] * fill) * hemiScale
@@ -2616,19 +2618,18 @@ export function createEnvironment(
       }
     }
     // The moonlight's shadows come in with it (#1844), and with plain starlight there are none.
-    const moonShadow = starlightOn ? moon * moonShadowShare(moonlight) : 0
     // The land's shadow on surfaces follows the light that casts it; nothing is swept while it is off.
     // A crossing's hold has it in the light it keeps, and there is none besides: the sun now is over the wrong place, and the fog
     // has the shade swept for it. It comes in again with the far world's light, and never from quite nothing: the far ground is
     // swept in the long frame the hold ends in, not in the driver's first.
     const shaded = !crossing ? 1 : crossing.held ? 0 : Math.max(crossing.shown, 1e-6)
-    terrainShade.cast(lightDirection, starlightOn && moon > 0 ? moonShadow * shaded : lightHandover(sun[1]) * shaded * (moon <= 0 ? ecl.shadowScale : 1), snapLandShadow)
+    terrainShade.cast(lightDirection, starlightOn && moon > 0 ? moonUp * shaded : lightHandover(sun[1]) * shaded * (moon <= 0 ? ecl.shadowScale : 1), snapLandShadow)
     snapLandShadow = false
     const stabilize = lowSunShadow.value && moon <= 0
     const restoreBias = csm?.stabilizeSun && !stabilize
     if (csm) csm.stabilizeSun = stabilize
     const sunFade = lowSunShadow.value ? sunShadowFade(sun[1]) : smoothstep(-0.04, 0.02, sun[1])
-    const horizonFade = starlightOn ? Math.max(sunFade, moonShadow) : Math.max(sunFade, moon * brightest)
+    const horizonFade = starlightOn ? Math.max(sunFade, moonUp) : Math.max(sunFade, moon * brightest)
     const sf = shadowFloor.value
     if (sf !== lastShadowFloor) { lastShadowFloor = sf; cachedSinShadowFloor = Math.sin(THREE.MathUtils.degToRad(sf * 2)) }
     const grazing = stabilize ? 1 - smoothstep(0, cachedSinShadowFloor, sun[1]) : 0

@@ -41,7 +41,7 @@ export const caveFillFollowsAccess = defineParam({
 export const caveMinimum = defineParam({
   id: 'light.caveMinimum', label: 'Cave walls never go black: least brightness on screen', group: 'Light', scope: 'client',
   // #748 raises #715's 0.015 floor slightly to 0.020 so deep turns and forks read cleanly while
-  // staying strictly below openGroundTarget (0.030 = 1.5 * 0.020). The owner, 24 December 2026 (#1156): both
+  // never above openGroundTarget. The owner, 24 December 2026 (#1156): both
   // minimums show at their settings, after an AgX screen had shown them at over twice that since 9 December.
   default: 0.020, min: 0, max: 0.2, step: 0.005,
 })
@@ -50,11 +50,12 @@ export const caveMinimum = defineParam({
  * dark-world night card: "Both" — headlights light dark ground, and open ground gets a small visible
  * minimum so it never reads black. Same on-screen value as light.caveMinimum (through the tone map and
  * the world's grade), for terrain outside caves, faded in with the night so daylight is untouched. It is
- * kept above the cave minimum (at least 1.5 times it) so a cave always reads darker than the open night.
+ * never under the cave minimum. 0.03 until the moonlight (#1844): open ground is lit now, so a cave reads darker than
+ * the night outside without it, and the owner asked for a lower one, so that the shade gives the land more relief.
  */
 export const nightGroundMinimum = defineParam({
   id: 'light.nightGroundMinimum', label: 'Open ground at night never goes black: least brightness on screen', group: 'Light', scope: 'client',
-  default: 0.03, min: 0, max: 0.2, step: 0.005,
+  default: 0.02, min: 0, max: 0.2, step: 0.005,
 })
 /**
  * How much of a surface's own colour the open ground's night minimum keeps (#1035). The owner, 24 December
@@ -133,13 +134,11 @@ export function nightGroundShown(reflectance: number, lit: number, skyShare: num
   return here + nightMinimumShare(reflectance, lit, relief, face) + Math.min(lit, need) - Math.min(here, need)
 }
 
-/** The open-ground minimum is held at least this many times the cave minimum, so caves stay darker. */
-export const OPEN_OVER_CAVE = 1.5
-/** The open ground's on-screen minimum for given settings: never under OPEN_OVER_CAVE times the cave's. */
+/** The open ground's on-screen minimum for given settings: never under the cave's, so no cave is brighter than the land outside. */
 export function openGroundTarget(open: number, cave: number): number {
   const o = Number.isFinite(open) && open > 0 ? open : 0
   const c = Number.isFinite(cave) && cave > 0 ? cave : 0
-  return Math.max(o, OPEN_OVER_CAVE * c)
+  return Math.max(o, c)
 }
 
 /**

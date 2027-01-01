@@ -13,7 +13,7 @@ import { applyBounce, groundReference, lightSkyReflection } from '../../../world
 import { AlienSkyMesh } from '../../../world/sky/AlienSkyMesh'
 import { addAirlessFloor } from '../../../world/sky/airlessFloorParams'
 import { starRadiance } from '../../../world/sky/airlessLighting'
-import { MOONLIT_PAINT_MUTE, dimAmount, dimLight, duskGroundFloor, lightDimContrast } from '../../../world/sky/dimLight'
+import { MOONLIT_PAINT_MUTE, dimAmount, dimLight, duskGroundFloor, moonlitDimShare, lightDimContrast } from '../../../world/sky/dimLight'
 import { IBL_GROUND_BOUNCE_GAIN, SkyEnvironmentMap } from '../../../world/sky/SkyEnvironmentMap'
 import {
   TWILIGHT_LEVEL, autoExposure, betaM, betaR, glowTint, horizonColors, lowSunGrade, luminance, moonAmount, nightAmount, nightTint,
@@ -102,9 +102,10 @@ function lightSet(sky: AlienSkyMesh, reflections: SkyEnvironmentMap, held: THREE
   skyAccessLight.key = skyAccessLight.keyIsSky * lit(key.color)
   skyAccessLight.keyDir.copy(from)
   skyAccessLight.groundLight = skyAccessLight.sky + skyAccessLight.key * from.y
-  dimLight.exponent = skyAccessLight.night * Math.max(0, lightDimContrast.value)
+  const moonUp = moon * moonShadowShare(moonlightHere(skyMoonlight.value, air))
+  dimLight.exponent = skyAccessLight.night * Math.max(0, lightDimContrast.value) * moonlitDimShare(moonUp)
   dimLight.reference = groundReference(look)
-  dimLight.mute = moon * moonShadowShare(moonlightHere(skyMoonlight.value, air)) * MOONLIT_PAINT_MUTE
+  dimLight.mute = moonUp * MOONLIT_PAINT_MUTE
 
   reflections.setGroundBounce(fill.groundColor, IBL_GROUND_BOUNCE_GAIN * lightTwilightReadability.value)
   reflections.update(0, 2, true)
