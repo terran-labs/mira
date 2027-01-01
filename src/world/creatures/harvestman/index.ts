@@ -16,7 +16,7 @@ import { createCreatureShieldState, createShieldBounce, stepCreatureShield } fro
 import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch } from '../worldFauna/batch'
 import { coatSteps } from './coat'
-import { crossingClock, NOTICE, SPAN } from './day'
+import { crossingClock, NOTICE, openingPlaces, SPAN } from './day'
 import { crossingFloor } from './floor'
 import { along, crossingSteps, type OtherHomes } from './site'
 import { amberSkin } from './skin'
@@ -36,9 +36,12 @@ export function* harvestmanSteps(ctx: WorldFaunaContext, others: OtherHomes = {}
   top.name = 'Mire harvestmen'
   top.visible = false
   top.rotation.y = Math.atan2(-bank.dz,bank.dx)
-  const family = bank.seats.map((seat,i) => {
+  const places = openingPlaces(bank,surface.offset,size,worldVehicles())
+  let waitingOffPath = !places[0].walk
+  const family = places.map(({seat,walk:cross,absent},i) => {
     const {x,z,facing,scale} = seat
-    const walk = walkingStudy(4,surface.forSeat(seat),undefined,i ? 'seat' : 'path')
+    let ground = surface.forSeat(seat)
+    const walk = walkingStudy(4,(u,v)=>ground(u,v),undefined,i ? 'seat' : 'path')
     walk.body.name = 'Harvestman'
     const group = new Group()
     group.position.set(x,0,z)
@@ -46,7 +49,19 @@ export function* harvestmanSteps(ctx: WorldFaunaContext, others: OtherHomes = {}
     group.scale.setScalar(scale)
     const at = along(bank,x,z)
     const actor = { ...at, y:surface.offset+surface.floor(x,z)+HIP*scale, radius:SPAN*scale, naturalEscape:false }
-    return { walk,group,seat,actor,field:createCreatureShieldState(),skins:[] as SkinnedMesh[], posed:NaN }
+    return {
+      walk,cross,absent,group,seat,actor,field:createCreatureShieldState(),skins:[] as SkinnedMesh[], posed:NaN,
+      returnHome() {
+        const own=bank.seats[i]
+        this.absent=false
+        this.cross=i===0
+        this.posed=NaN
+        ground=surface.forSeat(own)
+        group.position.set(own.x,0,own.z)
+        group.rotation.y=-own.facing
+        Object.assign(actor,along(bank,own.x,own.z),{y:surface.offset+surface.floor(own.x,own.z)+HIP*own.scale})
+      },
+    }
   })
   const clock = crossingClock(bank,surface.offset,size,family[0].walk)
   const bounce = createShieldBounce(), cooldowns = new Map<number,number>()
@@ -92,10 +107,10 @@ export function* harvestmanSteps(ctx: WorldFaunaContext, others: OtherHomes = {}
 
   let last = NaN, shown = NaN, opened = NaN, disposed = false
   let current: ReturnType<typeof clock.tick>
-  const familyMark = () => disposed ? undefined : family[0].actor
+  const familyMark = () => disposed ? undefined : family.find(a=>!a.absent)?.actor
   const unregister = registerWildlifeSource(emit => {
     if (disposed || faunaRange.value<=0) return
-    for (const {actor} of family)
+    for (const {actor,absent} of family) if (!absent)
       emit(actor.x,actor.y,actor.z,actor.radius,4,'harvestman','Harvestman',true,NOTICE,familyMark)
   })
 
@@ -104,15 +119,23 @@ export function* harvestmanSteps(ctx: WorldFaunaContext, others: OtherHomes = {}
     const vehicles = worldVehicles(), eye = camera.position
     const advance = !Number.isFinite(last) || (!game.isPaused && seconds>last)
     if (advance) {
+      // A spare seat lasts through this visit. Rejoin the regular crossing
+      // when the obstruction and the witnesses have gone, never on camera.
+      if (waitingOffPath && !top.visible && away(eye)>range()+10 && vehicles.every(v=>away(v)>NOTICE)) {
+        for (const a of family) a.returnHome()
+        waitingOffPath=false
+      }
       last = seconds
       shown = dayNow()
       current = clock.tick(shown,vehicles,worldPeople())
-      const leader = family[0].actor
-      leader.x = bank.x+bank.dx*current.x
-      leader.z = bank.z+bank.dz*current.x
-      leader.y = surface.offset+surface.floor(current.x,0)+HIP
+      if (family[0].cross) {
+        const leader = family[0].actor
+        leader.x = bank.x+bank.dx*current.x
+        leader.z = bank.z+bank.dz*current.x
+        leader.y = surface.offset+surface.floor(current.x,0)+HIP
+      }
       if (!game.isPaused && faunaShield.value && vehicles.length && faunaRange.value>0) {
-        for (const {actor,field} of family) {
+        for (const {actor,field,absent} of family) if (!absent) {
           if (stepCreatureShield(field,actor,vehicles,seconds,faunaShieldBounce.value,bounce,undefined,cooldowns,size))
             deflectVehicle(bounce.vehicleId,bounce.vx,bounce.vy,bounce.vz,bounce.wx,bounce.wy,bounce.wz)
         }
@@ -130,16 +153,16 @@ export function* harvestmanSteps(ctx: WorldFaunaContext, others: OtherHomes = {}
     for (const [i,a] of family.entries()) {
       const {actor,walk,skins,group} = a
       const d = Math.hypot(wrapDistance(eye.x,eye.z,actor.x,actor.z,size),eye.y-actor.y)
-      group.visible = d<sight
+      group.visible = !a.absent && d<sight
       if (!group.visible) continue
       const level = d<=near ? 0 : d<far ? 1 : 2
       walk.body.userData.level = level
       for (let j=0;j<skins.length;j++) skins[j].visible = j===level
       // Sample the same room clock at every distance. A stationary companion
       // needs a fresh solve only while answering. No frame history in the IK.
-      const sample = i ? current.dips[i] : shown
+      const sample = a.cross ? shown : current.dips[i]
       if (a.posed!==sample && (level!==2 || i || !Number.isFinite(a.posed) || Math.abs(shown-a.posed)>=.1)) {
-        walk.at(current.time,i!==0,current.dips[i])
+        walk.at(current.time,!a.cross,current.dips[i],!a.cross)
         a.posed = sample
       }
     }
@@ -149,10 +172,12 @@ export function* harvestmanSteps(ctx: WorldFaunaContext, others: OtherHomes = {}
     if (name!=='harvestman') return
     meeting = true
     const x = game.isPaused || t===shown ? current.x : clock.predict(t)
-    const at = along(bank,x,0), aim = along(bank,0,-1.1)
+    const at = family[0].cross ? along(bank,x,0) : familyMark()
+    if (!at) return
+    const aim = along(bank,0,-1.1)
     const lens = along(bank,0,-6.9)
     const y = (p:{x:number;z:number}) => sampler.heightAt(p.x,p.z)
-    const herd = family.slice(1).map(({actor,seat})=>({x:actor.x,z:actor.z,y:y(actor),tall:1.5*seat.scale}))
+    const herd = family.slice(1).filter(a=>!a.absent).map(({actor,seat})=>({x:actor.x,z:actor.z,y:y(actor),tall:1.5*seat.scale}))
     return { ...at,y:y(at),hx:bank.dz,hz:-bank.dx,tall:1.5,long:2*SPAN,keep:8,herd,
       about:()=>({home:bank.x,hour:12,way:[along(bank,-2.88,0),bank,along(bank,2.88,0)],wayRoom:SPAN,
         view:{entry:bank.parking,eye:{...lens,y:y(lens)+1.65},aim:{...aim,y:y(aim)+.68},halfWidth:SPAN}}) }

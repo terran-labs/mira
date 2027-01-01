@@ -115,9 +115,9 @@ export function walkingStudy(pairs: 3 | 4 = 4, ground: CreatureGround = bank, ca
     return free
   }
   let missed=0, short=0
-  function at(seconds:number,stand=false,dip=0) {
+  function at(seconds:number,stand=false,dip=0,centred=bankSide==='seat') {
     if (!clear || stand) {
-      standPose(member,bankSide==='seat' ? {x:0,z:0,hx:1,hz:0} : starts[0],ground,pose)
+      standPose(member,centred ? {x:0,z:0,hx:1,hz:0} : starts[0],ground,pose)
       settlePose(member,ground,pose)
     } else {
       const t=((seconds%duration)+duration)%duration

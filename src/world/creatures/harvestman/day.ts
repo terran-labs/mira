@@ -1,9 +1,9 @@
 import { MathUtils } from 'three/webgpu'
-import { wrapDelta } from '../../../../shared/wrap'
+import { wrapDelta, wrapDistance } from '../../../../shared/wrap'
 import { isBotId } from '../../../../shared/protocol'
 import type { WorldPerson } from '../../people'
 import { legDistance } from '../plan'
-import type { Crossing } from './site'
+import type { Crossing, Seat } from './site'
 import { END, type Study } from './walk'
 
 export const NOTICE = 17
@@ -20,6 +20,36 @@ function bow(t:number, start:number) {
 }
 export function answer(t:number, i:number) {
   return i===2 ? bow(t,4.45)+bow(t,6.35) : bow(t,1+i*1.7)
+}
+
+// A room can open with a vehicle already straddling the entire crossing.
+// Reuse the surveyed dry lookout in that case. Pick a free resting place
+// before any skin is shown. A vehicle entering later meets the normal shield.
+export function openingPlaces(bank:Crossing,height:number,size:number,vehicles:readonly WorldPerson[]) {
+  const free=(x:number,z:number,r:number)=>vehicles.every(v=>{
+    if(Math.abs(v.y-height)>3)return true
+    const dx=wrapDelta(bank.x,v.x,size), dz=wrapDelta(bank.z,v.z,size)
+    return Math.hypot(dx*bank.dx+dz*bank.dz-x,dz*bank.dx-dx*bank.dz-z)>r+(v.hull??v.radius??2.6)+.12
+  })
+  const taken:Seat[]=[]
+  const parking={x:0,z:-wrapDistance(bank.x,bank.z,bank.parking.x,bank.parking.z,size),facing:Math.PI/2}
+  const ends=[{x:-END,z:0,facing:0},{x:END,z:0,facing:Math.PI}]
+  const blocked=bank.seats.slice(1).some(s=>!free(s.x,s.z,s.scale*SPAN))
+  const cross=!blocked && ends.some(s=>free(s.x,s.z,SPAN))
+  return bank.seats.map((s,i)=>{
+    if(!i && cross)return {seat:s,walk:true}
+    const options=i ? [s,parking,...ends] : [...ends,parking]
+    for (const p of options) {
+      if (!free(p.x,p.z,SPAN*s.scale)) continue
+      if(taken.some(q=>Math.hypot(q.x-p.x,q.z-p.z)<SPAN*(s.scale+q.scale)))continue
+      const seat={...p,scale:s.scale}
+      taken.push(seat)
+      return {seat,walk:false}
+    }
+    // Several saved vehicles can fill even the spare places. Leave this
+    // one off the bank instead of drawing it through a hull.
+    return {seat:s,walk:false,absent:true}
+  })
 }
 
 export function crossingClock(home:Crossing, height:number, size:number, walk:Study) {
@@ -54,15 +84,19 @@ export function crossingClock(home:Crossing, height:number, size:number, walk:St
     last=now
     const clock=wrap(now), beat=clock%half
     let quiet=0
-    for(const v of visitors) {
-      if(v.driving || isBotId(v.id) || Math.abs(v.y-height)>3)continue
-      const {x,z}=local(v)
+    for (const person of visitors) {
+      if (isBotId(person.id) || Math.abs(person.y-height)>3) continue
+      // The people list establishes presence. Only the matching vehicle
+      // carries the driver's controls and velocity, even when coasting.
+      const v = vehicles.find(vehicle=>vehicle.id===person.id) ?? person
+      if (v.driving) continue
+      const {x,z}=local(person)
       quiet=Math.max(quiet,(1-smoothstep(Math.hypot(x,z),NOTICE-2,NOTICE))*
         (1-smoothstep(Math.hypot(v.vx??0,v.vz??0),.12,.75)))
     }
     // No arrival-relative oscillator. Two settled observers sample the same
     // greeting. Blend only the end when a driver leaves in the middle of a bow.
-    calm=fresh?quiet:Math.max(quiet,calm-dt*1.5)
+    calm=fresh ? quiet : MathUtils.clamp(quiet,calm-dt*1.5,calm+dt*1.5)
     const open=(t:number)=>gap(centre(t),0,1,vehicles)
     if(fresh) {
       held=0

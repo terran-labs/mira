@@ -6,7 +6,7 @@ import { forEachWildlife } from '../../src/world/wildlifeRegistry'
 import { creatureFinds, searchFinds } from '../../src/world/guide/worldIndex'
 import { meetReply } from '../../src/world/creatures/meet'
 import { harvestmanSteps } from '../../src/world/creatures/harvestman'
-import { crossingClock } from '../../src/world/creatures/harvestman/day'
+import { crossingClock, openingPlaces } from '../../src/world/creatures/harvestman/day'
 import { coatSteps } from '../../src/world/creatures/harvestman/coat'
 import { PerspectiveCamera, Scene, MeshStandardMaterial, SkinnedMesh, Vector3 } from 'three/webgpu'
 import { wrapDistance } from '../../shared/wrap'
@@ -132,7 +132,18 @@ it('answers a parked visitor twice with the smallest body and never walks into a
     if(k===199) expect(b.tick(t,[],[guest])).toEqual(state)
   }
   expect(replies).toEqual([0,1,2,2])
-  const block={...guest,...along(home,2.75,0),hull:1.8}
+  const saved={...guest,x:home.x,z:home.z,hull:2.6}
+  const places=openingPlaces(home,floor.offset,ctx.data.size,[saved])
+  for(const {seat,walk,absent} of places) {
+    expect(absent).toBeFalsy()
+    expect(walk).toBe(false)
+    expect(a.gap(seat.x,seat.z,seat.scale,[saved])).toBeGreaterThan(0)
+    expect(ctx.clear!(along(home,seat.x,seat.z).x,along(home,seat.x,seat.z).z,1.91*seat.scale)).toBe(true)
+  }
+  const moving=clock()
+  expect(moving.tick(start+1.75,[{...guest,vx:2}],[guest]).dips[0]).toBe(0)
+  expect(moving.tick(start+1.8,[{...guest,driving:true}],[guest]).dips[0]).toBe(0)
+  const block={...guest,id:2,...along(home,2.75,0),hull:1.8}
   let closest=Infinity,step=0,last=-2.88,waited=false
   for(let k=270;k<a.round*60;k++){
     const cars=k<a.round*30?[block]:[]
@@ -197,6 +208,15 @@ it('links to all three at noon, lists them in Search, and holds their feet in a 
     Object.assign(ctx.game,{isPaused:false})
     cast.update(13)
     expect(collect()).not.toEqual(first)
+    const {actor,skins}=cast.family[0]
+    const down=collect()
+    for (const distance of [60,25,9]) {
+      camera.position.set(actor.x,actor.y+distance,actor.z)
+      cast.update(13)
+      expect(skins.filter(mesh=>mesh.visible)).toHaveLength(1)
+      expect(skins[0].visible).toBe(distance<=25)
+      expect(collect()).toEqual(down)
+    }
     const material=new MeshStandardMaterial()
     const counts=cast.family[0].skins.map(part=>part.geometry.index!.count/3)
     const phone=([0,1,2] as const).map(level=>{
