@@ -183,7 +183,8 @@ describe('a staged terrain rebuild', () => {
       Object.assign(t, { leads: { tops, plan: { sea: 0 } } })
       t.syncIce()
       const ice = t.ice.slice()
-      expect(ice).toHaveLength(2)
+      // Both surfaces are tiled (#1619). The sheet slips and the exit slopes grip.
+      expect(new Set(ice.map(c => c.friction())).size).toBe(2)
       t.building = 1 // Start the dig only after the old ground and its sheet stand together.
       t.unseen = new UnseenSolids(world)
       const steps = t.rebuildSteps(1)
