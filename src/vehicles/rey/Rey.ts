@@ -50,7 +50,7 @@ import { REY_BOARD_Y, REY_BOARD_SUPPORTS, REY_BOARD_PAD_Z, REY_BOARD_PAD_X } fro
 import type { ReyGroundContact } from './motion'
 import { LedgeCatch } from './ledge'
 import { ReyAttention } from './attention'
-import { ReySocial, type ReyHearthSpec, type ReySocialSnapshot } from './social'
+import { ReySocial, type ReyGreetingCue, type ReyHearthSpec, type ReySocialSnapshot } from './social'
 import { reyDetailLevel } from './detail'
 import { EnergyHoverboard } from './hoverboard'
 import { newGrindState, stepGrind, type GrindInput, type GrindStance } from './railGrind'
@@ -420,9 +420,14 @@ export class Rey extends Vehicle {
     return this.social.snapshot
   }
 
-  /** Walk smoothly up to nearby Yeti(s) to greet them face to face (#1672). */
-  greetYeti(hearthOverride?: ReyHearthSpec): void {
-    this.social.startGreeting(hearthOverride)
+  /** Read by the camp each frame without allocating a social snapshot. */
+  get inYetiReunion(): boolean {
+    return this.social.mode !== 'none'
+  }
+
+  /** Walk to the greeter. Set skipHighFive for a direct embrace on contact. */
+  greetYeti(cue?: ReyGreetingCue): void {
+    this.social.startGreeting(cue)
   }
 
   /** Walk smoothly into an open spot inside the Yeti campfire circle and warm hands (#1673). */
@@ -467,7 +472,7 @@ export class Rey extends Vehicle {
     this.rig = new ReyRig()
     this.object.add(this.rig.object)
     this.hoverboard = new EnergyHoverboard(this.energyHex)
-    this.shieldVisual = new PersonalShieldVisual(this.energyHex)
+    this.shieldVisual = new PersonalShieldVisual(this.energyHex, () => this.inYetiReunion)
     this.detachDetail = registerVehicleDetail(this.object, (distance, remote) => {
       // Compile-ahead calls this callback with synthetic distances to warm each tier.
       const next = this.liveDetail
@@ -1752,6 +1757,7 @@ export class Rey extends Vehicle {
       look: this.climbing ? undefined : look,
       wind: this.wind,
       hearth: sc.hearthBlend,
+      cushion: this.social.cushion,
       greet: sc.greetWeight,
       socialClock: sc.socialClock,
       climb: this.climbing ? this.ledge : undefined,

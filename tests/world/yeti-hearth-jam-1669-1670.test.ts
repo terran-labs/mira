@@ -186,9 +186,8 @@ describe('Yeti Ice Harp active-player glow gating & campfire jam-session proximi
       const hearth = family.plans.gathering!.hearth
       const drumToHarp = Math.hypot(drum.x - harp.x, drum.z - harp.z)
       const harpToHearth = Math.hypot(harp.x - hearth.x, harp.z - hearth.z)
-      // Previously 9.58 m apart on opposite sides of the camp; now grouped beside each other on the hearth's left jam arc.
-      expect(drumToHarp).toBeGreaterThan(3)
-      expect(drumToHarp).toBeLessThan(5.6)
+      expect(drumToHarp).toBeGreaterThanOrEqual(1.8)
+      expect(drumToHarp).toBeLessThanOrEqual(2.4)
       expect(harpToHearth).toBeLessThan(7.0)
     } finally {
       family.dispose()

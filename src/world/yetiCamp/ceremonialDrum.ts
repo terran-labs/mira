@@ -90,7 +90,7 @@ export function createDrum(play: DrumPlay, mobile: boolean, shapes: ReturnType<t
       material.colorNode = surf.color
       material.roughnessNode = surf.roughness
       // Grazing firelight catches the hearth-facing rim of the rawhide head and bentwood hoop.
-      const face = positionGeometry.xz.sub(vec2(DRUM.x, DRUM.z)).dot(vec2(.67, .74))
+      const face = positionGeometry.xz.sub(vec2(DRUM.x, DRUM.z)).dot(vec2(-DRUM.x, -DRUM.z).normalize())
       const facing = smoothstep(.18, .62, face)
       const rim = surf.isHide.select(
         smoothstep(.42, .56, surf.radius).mul(.09),
