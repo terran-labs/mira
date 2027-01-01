@@ -931,7 +931,8 @@ export class CyberSkin implements BuggySkin {
     this.solar.object.removeFromParent()
     this.solarDraws.push(solarDraw(this.solar, this.body, this.liner))
     for (const group of [this.lod1, this.lod2]) {
-      const panel = group.children.find((o): o is T.Mesh => o instanceof T.Mesh && mergedSurfaces.has(o.material))
+      const panel = group.children.find((o): o is T.Mesh<T.BufferGeometry, T.Material> =>
+        o instanceof T.Mesh && !Array.isArray(o.material) && mergedSurfaces.has(o.material))
       if (panel) this.solarDraws.push(solarDraw(this.solar, group, this.liner, panel))
     }
   }

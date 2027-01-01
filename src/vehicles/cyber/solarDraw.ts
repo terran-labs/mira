@@ -9,7 +9,7 @@ import { pageSize, type SolarTonneau } from './solarTonneau'
  * the plates and posts to a private copy of the reduced truck's draw.
  * Update only changing slots, only during the fold, at the visible level.
  */
-export function solarDraw(solar: SolarTonneau, parent: T.Group, liner: T.MeshStandardMaterial, reduced?: T.Mesh) {
+export function solarDraw(solar: SolarTonneau, parent: T.Group, liner: T.MeshStandardMaterial, reduced?: T.Mesh<T.BufferGeometry, T.Material>) {
   const original = reduced?.geometry
   const materials = reduced ? mergedSurfaces.get(reduced.material)! : []
   const slots: { part: T.Mesh; index: number; source: T.BufferGeometry; offset: number; role: number }[] = []
