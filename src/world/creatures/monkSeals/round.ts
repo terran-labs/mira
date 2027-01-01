@@ -32,8 +32,11 @@ function haul(p: MonkPose, distance:number, moving:number, step=.52) {
   return distance - moving*.72*Math.sin(phase)*step/(2*pi)
 }
 
+const bedHeading = (t:number) => -pi*hold(t,34,37,44,47.8)
+const pupDelay = .55
+const climbing = (t:number) => hold(t,22,26,29,33)
+
 function onSand(p: MonkPose, t:number, pup:boolean) {
-  const turn = hold(t,34,37,44,47.8)
   const walk = hold(t,15,16.5,19.5,21) + hold(t,37,38,42,44)
   const progress = hold(t,15,21,37,44)
   const u = haul(p,1.6*progress,walk,pup?.29:.53)-.8
@@ -47,7 +50,7 @@ function onSand(p: MonkPose, t:number, pup:boolean) {
   p.blink = .75*roll
   p.yawn = hold(t,4,5.8,6,7.4)
   asleep(p,1-hold(t,2,4,46,48))
-  return {u,v:-(pup?.13:.26)*roll,heading:-pi*turn,roll:-1.95*roll}
+  return {u,v:-(pup?.13:.26)*roll,heading:bedHeading(t),roll:-1.95*roll}
 }
 
 function visitElder(p: MonkPose, now:number, visit?: Visit) {
@@ -176,7 +179,11 @@ const bedU = (-1.08+.8)/2, bedV = (-.26+1.73)/2
 const halfU = .8-bedU, halfV = 1.73-bedV
 const sealRadius = 1.15
 const spareSand = bedU-halfU-elder.u-2*sealRadius
-const walkSpeed = 1.9 // m/s, out and back
+const walkSpeed = 1.9 // m/s to make room
+const homeSpeed = walkSpeed/2
+const pivotSpeed = 1.4 // radians/s
+const parkingSlack = .5 // metres of suspension travel and creep on the sloping strand
+const pullAwaySpeed = .6 // m/s with the driver asking to move
 
 // Move just far enough along the hull normal to put the whole bed beyond its tangent.
 function clearHull(du:number, dv:number, radius:number, pair:boolean) {
@@ -205,16 +212,65 @@ function clearWalk(trip:Visit, u:number, v:number, cu:number, cv:number, radius:
 }
 
 /** Only the sidestep has memory. A new observer starts at the current target. */
-interface Sidestep { u:number; v:number }
+interface Sidestep {
+  u:number; v:number
+  parkedAt?:Map<number,{u:number;v:number}>
+  facing?:number
+  walked?:number
+}
+
+// A braked Buggy rocks through the parking threshold several times.
+// Keep the first footprint until the driver pulls away or the hull leaves it.
+function footprint(step:Sidestep, car:WorldPerson, c:{u:number;v:number}) {
+  const stops = step.parkedAt
+  const spot = stops?.get(car.id)
+  if (stops && spot) {
+    const leaving = car.driving && Math.hypot(car.vx??0,car.vz??0)>pullAwaySpeed
+    if (!leaving && Math.hypot(spot.u-c.u,spot.v-c.v)<=parkingSlack) return spot
+    stops.delete(car.id)
+  }
+  if (!parked(car)) return
+  step.parkedAt ??= new Map()
+  step.parkedAt.set(car.id,c)
+  return c
+}
+
+// Both centres move by exactly the same amount. Turn on each seal's
+// own belly, never swinging the pup around the mother's pivot.
+function walkPair(step:Sidestep, u:number, v:number, t:number, dt:number) {
+  const du = u-step.u, dv = v-step.v, left = Math.hypot(du,dv)
+  const home = Math.hypot(u,v)<1e-8
+  const rest = bedHeading(t)
+  // Let the pup finish climbing on or off before starting home.
+  const climb = climbing(t-pupDelay)
+  if (home && left>1e-8 && climb>0 && climb<1) return
+  const face = step.facing ?? rest
+  const target = left>1e-8 ? Math.atan2(dv,du) : rest
+  const angle = Math.atan2(Math.sin(target-face),Math.cos(target-face))
+  if (Math.abs(angle)>pivotSpeed*dt) {
+    step.facing = face+Math.sign(angle)*pivotSpeed*dt
+    return
+  }
+  if (left<=1e-8) {
+    step.facing = undefined
+    if (home) step.walked = 0
+    return
+  }
+  step.facing = target
+  const distance = Math.min(left,(home ? homeSpeed : walkSpeed)*dt)
+  step.u = distance===left ? u : step.u+du*distance/left
+  step.v = distance===left ? v : step.v+dv*distance/left
+  step.walked = (step.walked??0)+distance
+}
 
 export function sealAt(b:Beach, member:number, now:number, ground:Ground, cars:readonly WorldPerson[],
   trip?:Visit, outPose?:MonkPose, solidClear?:MonkObstacleCheck, step?:Sidestep, dt?:number) {
   const pup = member===1, scale = pup?.51:1
-  const t = cycle(now-(pup?.55:0),48)
+  const t = cycle(now-(pup?pupDelay:0),48)
   const pose = outPose ? resetPose(outPose) : resting()
   const swim = member===3 ? crossing(pose,b,now) : undefined
   let {u,v,heading,roll} = swim ?? (member===2 ? visitElder(pose,now,trip) : onSand(pose,t,pup))
-  const climb = pup ? hold(t,22,26,29,33) : 0
+  const climb = pup ? climbing(t) : 0
   const ride = smooth(climb,.27,.73)
   if (pup) {
     v += (1.21+.52*hold(t,32,34,45,47))*(1-climb)
@@ -224,11 +280,20 @@ export function sealAt(b:Beach, member:number, now:number, ground:Ground, cars:r
   }
 
   const startU = u, startV = v
+  const pairStep = member<2 ? step : undefined
+  if (pairStep?.parkedAt) {
+    if (dt===undefined) pairStep.parkedAt.clear()
+    else if (dt>0) for (const id of pairStep.parkedAt.keys()) {
+      if (!cars.some(car=>car.id===id && Math.abs(car.y-(b.sea+1))<=6)) pairStep.parkedAt.delete(id)
+    }
+  }
   // A driver can steer around a resting seal. Only a parked hull takes
   // space from the beds or the elder's walk. The swimmer keeps its route.
   for (const car of cars) {
-    if (Math.abs(car.y-(b.sea+1))>6 || (!swim && !parked(car))) continue
-    const c = local(b,car.x,car.z)
+    if (Math.abs(car.y-(b.sea+1))>6) continue
+    const centre = local(b,car.x,car.z)
+    const c = pairStep && dt!==0 ? footprint(pairStep,car,centre) : (swim || parked(car) ? centre : undefined)
+    if (!c) continue
     const radius = (car.hull ?? car.radius ?? 2.2)+1.4
     if (member === 2 && trip && radius<4.1 && Math.hypot(c.u-trip.carU,c.v-trip.carV)<4.1-radius) continue
     if (!swim) {
@@ -258,7 +323,23 @@ export function sealAt(b:Beach, member:number, now:number, ground:Ground, cars:r
 
   // Limit the combined displacement, even when two visitors park or
   // leave together. The seal's own round keeps running on room time.
-  if (step && !swim) {
+  let pivot = 0
+  if (pairStep) {
+    const phase = cycle(now,48)
+    if (dt===undefined) {
+      pairStep.u = u-startU
+      pairStep.v = v-startV
+      pairStep.facing = undefined
+      pairStep.walked = Math.hypot(pairStep.u,pairStep.v)
+    } else if (dt>0) walkPair(pairStep,u-startU,v-startV,phase,dt)
+    u = startU+pairStep.u
+    v = startV+pairStep.v
+    if (pairStep.facing!==undefined) {
+      const turn = pairStep.facing-bedHeading(phase)
+      pivot = Math.atan2(Math.sin(turn),Math.cos(turn))
+      heading += pivot
+    }
+  } else if (step && !swim) {
     const du = u-startU-step.u, dv = v-startV-step.v
     const distance = Math.hypot(du,dv)
     if (dt!==undefined && distance>walkSpeed*dt) {
@@ -270,19 +351,32 @@ export function sealAt(b:Beach, member:number, now:number, ground:Ground, cars:r
     step.v = v-startV
   }
 
-  if (!swim && (u!==startU || v!==startV)) {
+  if (!swim && (u!==startU || v!==startV || pivot!==0)) {
     // Use distance along the sidestep for the same belly and flipper
     // stroke as the haul. The pup keeps her seat through the whole turn.
     const du = u-startU, dv = v-startV, away = Math.hypot(du,dv)
-    const upright = ease(away,0,.64)
+    const upright = ease(Math.max(away,Math.abs(pivot)),0,.64)
     roll *= 1-upright
     pose.fan *= 1-upright
-    const effort = upright*(1-ride)
-    const side = (du*Math.sin(heading)-dv*Math.cos(heading))/Math.max(1,away)
-    heading += 1.28*side
-    pose.humpPhase -= 2*pi*away/(pup?.81:1.16)
-    pose.hump += (.76-pose.hump)*effort
-    const lift = .11+.09*Math.sin(pose.humpPhase)
+    const effort = ease(away,0,.64)*(1-ride)
+    if (member===2) {
+      const side = (du*Math.sin(heading)-dv*Math.cos(heading))/Math.max(1,away)
+      heading += 1.28*side
+    }
+    const phase = pose.humpPhase-2*pi*(pairStep?.walked??away)/(pup?.81:1.16)
+    const lift = .11+.09*Math.sin(phase)
+    // The two walks can overlap. Hand the wave back to the round without
+    // resetting its phase under a moving spine.
+    if (pairStep && pose.hump && effort<1) {
+      const base = pose.hump*(1-effort)
+      const wave = base*Math.sin(pose.humpPhase)+.76*effort*Math.sin(phase)
+      const arch = base*Math.cos(pose.humpPhase)+.76*effort*Math.cos(phase)
+      pose.hump = Math.hypot(wave,arch)
+      pose.humpPhase = Math.atan2(wave,arch)
+    } else {
+      pose.humpPhase = phase
+      pose.hump += (.76-pose.hump)*effort
+    }
     pose.foreL += (lift-pose.foreL)*effort
     pose.foreR += (lift-pose.foreR)*effort
     pose.blink *= 1-effort
