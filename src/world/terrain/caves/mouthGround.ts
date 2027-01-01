@@ -47,7 +47,7 @@ const stones = Fn(([at]: [N]) => {
     best.assign(k.greaterThan(best.x).select(vec4(k, fract(r.x.mul(7.3).add(r.z.mul(3.1))), d), best))
   })
   return best
-}, { at: 'vec2', return: 'vec4' } as never) as unknown as (at: N) => N
+}, { name: 'mouthStones', type: 'vec4', inputs: [{ name: 'at', type: 'vec2' }] } as never) as unknown as (at: N) => N
 
 /**
  * The bare floor at `at` (flat metres): its colour, and in w how its stones lean (`mouthLean`).
