@@ -157,7 +157,7 @@ class Surface {
 }
 
 export const species = ['Sunscroll Tree Fern', 'Cathedral Fig', 'Tidewheel Lily Pad', 'Moonfire Lotus'] as const
-export function grow(kind: number, lod: number, seed = 802 + kind, measure?: HardParts) {
+export function grow(kind: number, lod: number, seed = 802 + kind, measure?: HardParts, shadow = false) {
   const s = new Surface(measure),
     rng = random(seed)
   const q = (hero: number, mid: number, far: number) => [hero, mid, far][lod]
@@ -173,9 +173,9 @@ export function grow(kind: number, lod: number, seed = 802 + kind, measure?: Har
     tier = 0,
   ) {
     // Keep the fern's midrib and the fig's full arch through the first switch.
-    const across = tile ? q(6, 2, 1) : q(6, 4, 2)
-    const along = tile ? q(4, 3, 1) : q(13, 7, 3)
-    const farFig = lod === 2 && tile === 1
+    const across = shadow ? (tile ? 1 : 2) : tile ? q(6, 2, 1) : q(6, 4, 2)
+    const along = shadow ? (tile ? 2 : 3) : tile ? q(4, 3, 1) : q(13, 7, 3)
+    const farFig = !shadow && lod === 2 && tile === 1
     const ridge = farFig && (tier === 0 || tier === 3 || tier >= 12)
     const upper = farFig && tier >= 12
     const blade: Point = (u, t) => {
@@ -190,7 +190,7 @@ export function grow(kind: number, lod: number, seed = 802 + kind, measure?: Har
         .add(radial(a, t * len, t * rise - t * t * fall - width * x * x * (0.15 + 0.25 * t)))
         .add(radial(a + PI / 2, span, 0.14 * x * sin(t * 5)))
       // Three straight sections would drop the fern's crest between samples.
-      if (lod === 2 && !tile && t > 0 && t < 1) p.y += 0.12
+      if ((shadow || lod === 2) && !tile && t > 0 && t < 1) p.y += 0.12
       if (farFig) {
         // Keep the lowest spray anchored to the bough. The bright fans arch up
         // from a lower base than the inner sprays, leaving valleys between clumps.
@@ -208,21 +208,22 @@ export function grow(kind: number, lod: number, seed = 802 + kind, measure?: Har
   if (kind === 0) {
     s.fit = true
     const stem = (t: number) => new V(1.8 * t * t, 10 * t - 0.3, sin(t * 4) * 0.56)
-    // From a distance the rings of old leaf scars read as part of the trunk.
-    const girth = lod === 2 ? 0.37 : 0.33
+    // From a distance (and in the shadow map) the rings of old leaf scars read as part of the trunk.
+    const girth = shadow || lod === 2 ? 0.37 : 0.33
     s.tube(
-      q(16, 9, 6), q(24, 12, 8), stem,
+      shadow ? 6 : q(16, 9, 6), shadow ? 8 : q(24, 12, 8), stem,
       (t) => girth + 0.43 * (1 - t) ** 6 + 0.19 * t ** 9,
       lod === 2 ? 0xc3804c : 0xc58852, 0, 2, 0.55, undefined, 'trunk',
     )
     // The bark bands and croziers below are sculpted ring by ring: leave them as sampled.
     s.fit = false
-    // The whole stack of scars stays in register up to the crown (#1015).
-    if (lod < 2)
+    // The whole stack of scars stays in register up to the crown (#1015). Mid uses 6-sided rings;
+    // shadow casters omit sub-texel 5 cm trunk bumps and fold their radius into `girth` (#954).
+    if (!shadow && lod < 2)
       for (let j = 0; j < 38; j++) {
         const t = 0.05 + j * 0.024
         s.tube(
-          9,
+          q(9, 6, 0),
           2,
           (u) => stem(t + u * 0.008),
           (u) => 0.35 + 0.43 * (1 - t) ** 6 + 0.19 * t ** 9 + 0.05 * sin(u * PI),
@@ -230,7 +231,7 @@ export function grow(kind: number, lod: number, seed = 802 + kind, measure?: Har
         )
       }
     const head = stem(1)
-    // All 24 fronds keep their own reach and direction through both switches.
+    // All 24 fronds keep their own reach and direction through both switches and in shadows.
     for (let i = 0; i < 24; i++) {
       const t = i / 24,
         a = i * 2.4,
@@ -247,22 +248,36 @@ export function grow(kind: number, lod: number, seed = 802 + kind, measure?: Har
         i,
       )
     }
-    // A young frond starts as a tightly wound crozier.
-    for (let j = 0; j < 3; j++) {
-      const a = (j * tau) / 3
-      const path = (t: number) => {
-        const b = Math.max(0, t - 0.48) * tau * 3.2,
-          r = 0.76 * Math.exp(-b * 0.19)
-        return head
-          .clone()
-          .add(
-            radial(a, Math.min(t, 0.48) * 3 + 0.76 - r * cos(b), Math.min(t, 0.48) * (10 - j * 1.6) + r * sin(b)),
-          )
+    // A young frond starts as a tightly wound crozier (omitted on shadow casters: 8 cm spirals are sub-texel, #954).
+    if (!shadow)
+      for (let j = 0; j < 3; j++) {
+        const a = (j * tau) / 3
+        const path = (t: number) => {
+          const b = Math.max(0, t - 0.48) * tau * 3.2,
+            r = 0.76 * Math.exp(-b * 0.19)
+          return head
+            .clone()
+            .add(
+              radial(a, Math.min(t, 0.48) * 3 + 0.76 - r * cos(b), Math.min(t, 0.48) * (10 - j * 1.6) + r * sin(b)),
+            )
+        }
+        // The bottom 48 percent is straight. On mid and far, spend one segment on the straight stem
+        // and put the remaining rings on the curl (10 curl segments on mid, 6 on far). Far uses a
+        // flat profile strip perpendicular to the curl plane, matching Cathedral Fig's far limbs (#954).
+        const segs = q(46, 11, 7)
+        const at = (t: number) => lod > 0 ? Math.min(t * segs * 0.48, 1 - (1 - t) * segs * 0.52 / (segs - 1)) : t
+        s.tube(
+          q(8, 4, 1),
+          segs,
+          (t) => path(at(t)),
+          (t) => 0.115 - 0.07 * at(t),
+          0xffb228,
+          0.22,
+          3,
+          0.55,
+          lod === 2 ? radial(a + PI / 2, 1, 0) : undefined,
+        )
       }
-      // The bottom 48 percent is straight. Spend one segment there and eight on the curl.
-      const at = (t: number) => lod === 2 ? Math.min(t * 9 * 0.48, 1 - (1 - t) * 9 * 0.52 / 8) : t
-      s.tube(q(8, 5, 3), q(46, 19, 9), (t) => path(at(t)), (t) => 0.115 - 0.07 * at(t), 0xffb228, 0.22, 3)
-    }
   }
   if (kind === 1) {
     s.fit = true
@@ -272,8 +287,8 @@ export function grow(kind: number, lod: number, seed = 802 + kind, measure?: Har
     // Its foot dives, so that no open end shows on the downhill side of a slope.
     const core = (t: number) => new V(0.5 * sin(4 * t), t * 7 - 1.2 * (1 - t) ** 14, 0)
     s.tube(
-      q(15, 8, 6),
-      q(12, 6, 4),
+      shadow ? 6 : q(15, 8, 6),
+      shadow ? 4 : q(12, 6, 4),
       core,
       // And its top comes to a point under the crown.
       (t) => 0.64 + 1.2 * (1 - t) ** 4 - 0.6 * t ** 5,
@@ -295,10 +310,10 @@ export function grow(kind: number, lod: number, seed = 802 + kind, measure?: Har
           .addScaledVector(lean, Math.max(0, 1 - 2.2 * t) ** 2)
       const girth = (t: number) => 0.58 - 0.48 * t - 0.08 * t ** 8
       const first = s.pos.length / 3,
-        around = q(8, 5, 1),
-        along = q(7, 4, 2)
+        around = shadow ? 3 : q(8, 5, 1),
+        along = shadow ? 3 : q(7, 4, 2)
       const drawn = s.tube(around, along, branch, girth, bark, 0, 2, 0.55 + 0.45 * joint,
-        lod === 2 ? new V(0, 1, 0) : undefined)
+        !shadow && lod === 2 ? new V(0, 1, 0) : undefined)
       // The middle of the limb as its few rings draw it, and how thick a thing can be there and stay inside it.
       const inside = (t: number): [T.Vector3, number] => {
         const k = Math.min(along - 1, Math.floor(t * along)), f = t * along - k
@@ -318,11 +333,11 @@ export function grow(kind: number, lod: number, seed = 802 + kind, measure?: Har
         // It starts inside its limb: thicker than the limb, its open end was a sawn-off pole over the leaves.
         const [o, neck] = inside(0.9 - 0.22 * j)
         const reach = 0.35 + rng() * 1.8
-        if (j >= q(3, 2, 2)) continue
+        if (j >= (shadow ? 2 : q(3, 2, 2))) continue
         s.tube(
-          q(6, 4, 1),
+          shadow ? 3 : q(6, 4, 1),
           // Keep both flares and the thin shaft of each of the middle tree's roots.
-          q(9, 5, 5),
+          shadow ? 3 : q(9, 5, 5),
           (t) =>
             o
               .clone()
@@ -335,27 +350,32 @@ export function grow(kind: number, lod: number, seed = 802 + kind, measure?: Har
           0,
           2,
           0.55,
-          lod === 2 ? radial(a, 1, 0) : undefined,
+          !shadow && lod === 2 ? radial(a, 1, 0) : undefined,
           'root',
         )
       }
       for (let k = 0; k < 4; k++) {
         const [p] = inside(0.66 + rng() * 0.32),
           l = 1.3 + rng() * 3
-        if (k >= q(4, 2, 0)) continue
+        if (shadow || k >= q(4, 2, 0)) continue
         s.tube(
-          3,
+          q(3, 1, 0),
           q(4, 2, 0),
           (t) => p.clone().add(radial(a + 0.8, 0.26 * sin(5 * t), -l * t)),
           (t) => 0.04 - 0.036 * t,
           0x91804b,
+          0,
+          2,
+          0.55,
+          lod === 1 ? radial(a + 0.8 + PI / 2, 1, 0) : undefined,
         )
       }
       for (let k = 0; k < 16; k++) {
         const reach = 2.6 + rng() * 1.55
         // Keep the top fan and the outward sprays below it. The ones pointing
         // back into the crown are covered by the neighbouring boughs.
-        if (lod === 2 && k < 12 && cos(k * 2.4) < (k < 4 ? 0 : 0.4)) continue
+        // Shadow casters keep all 16 sprays per limb so overhead canopy shade stays full (#954).
+        if (!shadow && lod === 2 && k < 12 && cos(k * 2.4) < (k < 4 ? 0 : 0.4)) continue
         const p = branch(1),
           t = k / 16
         p.y += t * 1.6 - rise
@@ -446,4 +466,13 @@ export function grow(kind: number, lod: number, seed = 802 + kind, measure?: Har
     }
   }
   return s.geometry()
+}
+
+/**
+ * Silhouette-matched shadow caster for Tropic canopy species (Sunscroll and Cathedral Fig).
+ * Keeps every frond, limb, prop root, and canopy leaf spray in exact rng lockstep with the
+ * rendered tiers while dropping sub-texel trunk bark scars, croziers, and hanging vine threads (#954).
+ */
+export function growShadow(kind: 0 | 1, seed = 802 + kind): T.BufferGeometry {
+  return grow(kind, 1, seed, undefined, true)
 }

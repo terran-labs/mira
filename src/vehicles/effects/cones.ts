@@ -23,10 +23,11 @@ import {
 } from 'three/tsl'
 import { GatedViewportDepthTexture, midPassCopyAllowed, midPassCopyNode } from '../../core/midPassCopy'
 import { addCurvePivots, applyCurve, writeCurvePivot } from '../../world/curve'
+import { skyAccessHere } from '../../world/terrain/caves/skyAccessNodes'
 import { defineParam } from '../../../shared/params'
 import { cameraInWaterNode } from '../../world/water/daylight'
 import { waterFieldParams } from '../../world/water/localSurface'
-import { SIDE_BAND, surfaceOffsetNode } from '../../world/water/sideOfSurface'
+import { SIDE_BAND, splitBedHeightNode, surfaceOffsetNode } from '../../world/water/sideOfSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { MAX_SPREAD, lampDepth, lampPitch, lampRangeScale, underwaterBeam, type LampPose } from './lamps'
 import { lightTwilightReadability, underwaterReachScale } from '../../../shared/previewParams'
@@ -89,6 +90,8 @@ export function hasCone(kind: string): boolean {
  * reads as a bright beam rather than a white-out. Tuned by frames.
  */
 export const CONE_GAIN = 19.6, CONE_DENSITY_SCALE = 120
+/** Retain a trace of dust even with the cave sky floor at zero (#1521). */
+const CAVE_DUST = 0.25 * (1 - Math.exp(-CLEAR_AIR_CONE_DUST * CONE_DENSITY_SCALE))
 /** Fraction of a cone's length over which its root eases in from nothing at the lamp. */
 export const CONE_ROOT = 0.32
 /** Water extends the throw without pushing the visible start of the beam away from its lamp. */
@@ -110,6 +113,10 @@ export const underwaterShaft = defineParam({ id: 'light.underwaterShaft', label:
 export const SHAFT_CAP = 0.28
 /** Metres over which a cone fades where it meets the scene behind it. */
 export const CONE_SOFT_DEPTH = 1.5
+/** Vertical clearance over the ground on devices that cannot copy scene depth. */
+export const CONE_GROUND_SOFT = 0.75
+/** No tunnel below this lamp. Use the outdoor terrain without a ceiling. */
+export const NO_CONE_FLOOR = 1e9
 /**
  * Metres above the water over which an air beam fades in: the water writes no depth, so the
  * fade against the scene behind (CONE_SOFT_DEPTH) cannot soften a beam's end on it.
@@ -208,6 +215,10 @@ function coneGeometry(): T.BufferGeometry {
   g.translate(0, -0.5, 0) // apex at the origin, base at y = -1
   g.rotateX(Math.PI / 2) // y -> z: base at z = -1
   g.setAttribute('lampEye', new T.InstancedBufferAttribute(new Float32Array(MAX_CONES * 4), 4).setUsage(T.StreamDrawUsage))
+  if (!midPassCopyAllowed()) {
+    // A height field sees the roof over a tunnel. Allow its floor to replace that height.
+    g.setAttribute('lampFloor', new T.InstancedBufferAttribute(new Float32Array(MAX_CONES * 2).fill(NO_CONE_FLOOR), 2).setUsage(T.StreamDrawUsage))
+  }
   addCurvePivots(g, MAX_CONES)
   // Per cone: how far under water its lamp is (0 in the air, 1 submerged: lamps.ts lampWetness),
   // whether its beam meets the sea, the inland water ceiling, and its root fade as a share of length.
@@ -402,6 +413,12 @@ function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
                   })
                 })
                 shapeWeight = rf.mul(soft).toVar()
+              } else {
+                // A cone's axis can still be in the air when its lower wall cuts a slope.
+                // Reuse the water split's filtered terrain field, without a mid-pass copy.
+                const floor = attribute('lampFloor', 'vec2')
+                const ground = min(splitBedHeightNode(positionWorld.xz), mix(floor.x, floor.y, along))
+                shapeWeight = rf.mul(hermite(positionWorld.y.sub(ground), 0, 1 / CONE_GROUND_SOFT)).toVar()
               }
               If(shapeWeight.greaterThan(0.0001), () => {
                 // The haze here: height haze, plus the fog banks from the map at this place.
@@ -454,7 +471,7 @@ let cachedSpreadAngle = Number.NaN, cachedSpreadTan = 0
  * attribute): the lamp's wetness, and 1 where its beam meets the sea. Left out, nothing is clipped.
  * Returns the next free index.
  */
-export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: T.Object3D, points: readonly T.Object3D[], colour: T.Color, brightness: number, scratch: T.Matrix4, camera: T.Vector3 | undefined, pose: LampPose, lengths: readonly number[], water?: readonly number[], depths?: readonly number[]): number {
+export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: T.Object3D, points: readonly T.Object3D[], colour: T.Color, brightness: number, scratch: T.Matrix4, camera: T.Vector3 | undefined, pose: LampPose, lengths: readonly number[], water?: readonly number[], depths?: readonly number[], exposure = 1): number {
   const lampEye = mesh.geometry.getAttribute('lampEye') as T.InstancedBufferAttribute
   const lampWater = mesh.geometry.getAttribute('lampWater') as T.InstancedBufferAttribute | undefined
   const coneColour = mesh.geometry.getAttribute('coneColour') as T.InstancedBufferAttribute | undefined
@@ -470,6 +487,22 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     return index
   }
   const se = scratch.elements
+  // Sample the existing CPU grid once between the lamps. At a slanted mouth the
+  // pair must fade together. Keep the outdoor fog and the volume's lamps intact.
+  let air = brightness
+  if (index < MAX_CONES && points.length && coneHandoff < 1) {
+    const a = points[0].matrixWorld.elements, b = points[2]?.matrixWorld.elements ?? a
+    const sky = skyAccessHere((a[12] + b[12]) * .5, (a[13] + b[13]) * .5, (a[14] + b[14]) * .5)
+    if (sky < 1) {
+      // Ease in slowly at the mouth. Deep halls retain some sky light, so
+      // reach the full limit while 10% of the sky is still visible.
+      const sheltered = 1 - sky
+      const scatter = brightness * (sky + sheltered * CAVE_DUST)
+      const limit = T.MathUtils.smoothstep(sheltered * sheltered, 0, 0.9 * 0.9)
+      const dim = scatter / (1 + limit * scatter * CONE_GAIN * exposure / SHAFT_CAP)
+      air = T.MathUtils.lerp(dim, brightness, coneHandoff)
+    }
+  }
   for (let i = 0, k = 0; i < points.length && index < MAX_CONES; i += 2, k++, index++) {
     const pe = points[i].matrixWorld.elements
     // The lamp's world height is the translation row of its matrix.
@@ -519,7 +552,8 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
     writeCurvePivot(mesh.geometry, index, object.matrixWorld)
     // The underwater boost brightens what the lamp lights (its spot light), never its shaft (#732):
     // the cone takes the boost's spread and reach only; the shaft has its own control in the shader.
-    tmpColour.copy(colour).multiplyScalar(brightness * fade)
+    const shaft = air === brightness ? brightness : T.MathUtils.lerp(air, brightness, wet)
+    tmpColour.copy(colour).multiplyScalar(shaft * fade)
     coneColour?.setXYZW(index, tmpColour.r, tmpColour.g, tmpColour.b, length)
     // The same lamp for the dry-air froxel volume: submerged lamps never receive the underwater
     // scatter boost in air and taper cleanly to zero once beneath the water surface (#508).

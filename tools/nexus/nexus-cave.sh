@@ -16,7 +16,7 @@ if [ -z "${NEXUS_QUEUE_JOB:-}" ]; then
   exit 2
 fi
 SHA="$(git rev-parse HEAD)" || exit 2
-LOG="$(mktemp)"; START=$SECONDS
+LOG="$(mktemp "${TMPDIR:-/tmp}/mira-cave.XXXXXX")" || exit 2; START=$SECONDS
 npx tsx tools/cave-drive-report.ts > "$LOG" 2>&1; RC=$?
 tail -40 "$LOG"
 python3 -I "$HOME/mira-runner/nexus-result.py" report cave-drive-report "$SHA" "$RC" "$LOG" "$((SECONDS - START))" || echo "could not write the report's result"

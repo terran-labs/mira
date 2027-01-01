@@ -6,12 +6,13 @@
  *
  * Fails on page or console errors, unavailable controls, a fall or insufficient travel.
  */
+import { tmpdir } from 'node:os'
 import { chromium } from 'playwright-core'
 
 // ?autoplay=1 skips the lobby so the test drives straight away.
 const base = process.argv[2] ?? 'http://localhost:5173/'
 const url = base + (base.includes('?') ? '&' : '?') + 'autoplay=1'
-const shot = process.argv[3] ?? '/tmp/syn3h-smoke.png'
+const shot = process.argv[3] ?? `${tmpdir()}/syn3h-smoke.png`
 
 // Physics ticks also advance behind the menu and while arrival pins the vehicle.
 // Capture the starting position on the first ready sample, before pressing any keys.

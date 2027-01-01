@@ -4,15 +4,15 @@ import { longFrames } from './longFrames'
 import { endRestoredOverlap, holdRestoredOverlap } from './restoredOverlap'
 import { Vector3, Quaternion } from 'three/webgpu'
 import { params, worldSeed, worldNameSeed, type ParamValue } from '../../shared/params'
+import { cleanRecipeId } from '../../shared/recipes'
 import type { Game, System } from './Game'
 import type { Vehicle } from '../vehicles/Vehicle'
 import type { VehicleKind } from '../vehicles'
 import type { Terrain } from '../world/Terrain'
 import type { TerrainData } from '../world/terrain/generate'
-import { buriedInCaveRock } from '../world/terrain/caves/realHoles'
 import { currentHour } from '../world/sky/dayCycle'
 import { normalizeCameraMode } from './cameraModes'
-import { headingOf, reseatPosition } from './worldEntry'
+import { headingOf, reseatPosition, seatGround } from './worldEntry'
 import { isIcePlace, type IcePlace } from '../world/terrain/floes/place'
 import { clearOfRocks } from '../world/terrain/rockClearance'
 import { clearOfTrees } from '../world/terrain/treeClearance'
@@ -83,7 +83,7 @@ export function prepareResume(query: URLSearchParams, storage: Pick<Storage, 'ge
   // When an explicit private or parallel ?room= already matched saved.room above, preserve that
   // room's saved pose even when ?planet=<id> stays in the URL.
   const linkPlanet = publicRecipeOf(query.get('room'))
-    ?? (isDefaultRoom(askedRoom) ? query.get('planet')?.trim().toLowerCase() : null)
+    ?? (isDefaultRoom(askedRoom) ? (cleanRecipeId(query.get('planet')?.trim()) ?? query.get('planet')?.trim().toLowerCase()) : null)
   if (linkPlanet && publicRecipeOf(saved.room) !== linkPlanet) return null
   // The unchanged URL can still contain the seed from before a host edited it. A link to a
   // different seed (?seed= or ?world=recipe.seed) is a new destination and wins.
@@ -133,9 +133,6 @@ export function resumesHere(saved: ResumeSnapshot | null, room: string, kind: st
 }
 
 type ResumeGround = Pick<Terrain, 'size' | 'heightAt' | 'supportBelow'> & { data?: TerrainData }
-/** The ground at a saved position. Under a roof (#705 trial) it is the floor beneath, not the hill above. */
-const savedGround = ({ p: [x, y, z] }: Pick<ResumeSnapshot, 'p'>, terrain: ResumeGround): number =>
-  terrain.supportBelow ? terrain.supportBelow(x, y, z) : terrain.heightAt(x, z)
 
 /**
  * Whether a saved position names a place in this world. Only a broken pose is refused: not a
@@ -147,7 +144,7 @@ export function safeResumePosition(saved: Pick<ResumeSnapshot, 'p'>, terrain: Re
   const [x, y, z] = saved.p
   if (![x, y, z].every(Number.isFinite)) return false
   if (Math.abs(x) > terrain.size / 2 + 2 || Math.abs(z) > terrain.size / 2 + 2) return false
-  const ground = savedGround(saved, terrain)
+  const ground = seatGround(terrain, x, y, z)
   return Number.isFinite(ground) && y <= ground + 10000
 }
 
@@ -156,15 +153,8 @@ export function safeResumePosition(saved: Pick<ResumeSnapshot, 'p'>, terrain: Re
  * saved (the owner, 24 December 2026, #1054), so a hill may have grown where a player parked.
  */
 export function groundRoseOver(saved: ResumeSnapshot, terrain: ResumeGround): boolean {
-  return raisedLayer(saved, terrain) !== null
-}
-
-function raisedLayer(saved: ResumeSnapshot, terrain: ResumeGround): 'support' | 'surface' | null {
   const [x, y, z] = saved.p
-  if (y < savedGround(saved, terrain) + 0.2) return 'support'
-  if (!terrain.data || !terrain.supportBelow) return null
-  const h = terrain.heightAt(x, z)
-  return y < h - 0.2 && buriedInCaveRock(terrain.data, x, y, z, h) ? 'surface' : null
+  return y < seatGround(terrain, x, y, z) + 0.2
 }
 /** The pose to resume in: where the slab it rested on has taken it, if that slab is in this world, else the pose as saved. */
 export function resumePose(saved: ResumeSnapshot, terrain: Pick<Terrain, 'icePose'>): Pick<ResumeSnapshot, 'p' | 'q' | 'v' | 'w'> {
@@ -264,42 +254,38 @@ export class ResumeSession implements System {
     if (s && at) {
       const q = new Quaternion(...at.q).normalize()
       const heading = headingOf(q)
-      // Its ice slab first (#1019): what now stands on the saved spot is not where that slab has drifted to.
-      const ashore = at === s
-      // The same spot on the new surface, upright, still and facing the same way, as after a rebuild in play.
-      const layer = ashore ? raisedLayer(s, o.terrain) : null
-      // A saved height inside solid rock would select the tunnel floor again.
-      const seat = (x: number, z: number) => reseatPosition(layer === 'surface' ? { x, z } : { x, y: s.p[1], z }, o.terrain, o.player.restHeight())
-      const raised = layer ? seat(s.p[0], s.p[2]) : null
-      // A tree planted on the spot since (#1044): the shortest way out of it, set down the same way.
-      // Null for a spot clear of trees, which then comes back exactly as it was saved.
-      const beside = ashore ? clearOfTrees(o.player.body, o.terrain, raised ?? { x: s.p[0], y: s.p[1], z: s.p[2] }, raised ? uprightAt(heading) : q, heading, seat) : null
-      // A meadow rock grown over the spot (#1239): beside it, on the open ground. Null outside every rock.
-      const aside = ashore ? clearOfRocks(o.player.body, o.terrain, beside ?? raised ?? { x: s.p[0], y: s.p[1], z: s.p[2] }, heading,
-        (x, z) => reseatPosition({ x, z }, o.terrain, o.player.restHeight())) : null
-      const stood = aside ?? beside ?? raised
+      const [x, y, z] = s.p
+      const { player, terrain } = o
+      // A drifting slab carries its own pose. Otherwise only changed ground or a new
+      // obstruction calls for a fresh upright seat, even when the saved spot is underwater.
+      let stood: { x: number; y: number; z: number } | null = null
+      if (at === s) {
+        const saved = { x, y, z }, upright = uprightAt(heading)
+        const seat = (x: number, z: number, height?: number) =>
+          reseatPosition({ x, y: height, z }, terrain, player.restHeight(), player, upright)
+        if (groundRoseOver(s, terrain)) stood = seat(x, z, y)
+        stood = clearOfTrees(player.body, terrain, stood ?? saved, stood ? upright : q, heading,
+          (x, z) => seat(x, z, y)) ?? stood
+        stood = clearOfRocks(player.body, terrain, stood ?? saved, heading, seat) ?? stood
+      }
       if (stood) {
-        o.player.teleport(new Vector3(stood.x, stood.y, stood.z), heading)
+        player.teleport(new Vector3().copy(stood), heading)
       } else {
-        o.player.teleport(new Vector3(...at.p))
-        o.player.body.setRotation(q, true)
-        o.player.body.setLinvel(new Vector3(...at.v), true)
-        o.player.body.setAngvel(new Vector3(...at.w), true)
+        player.teleport(new Vector3(...at.p))
+        player.body.setRotation(q, true)
+        player.body.setLinvel(new Vector3(...at.v), true)
+        player.body.setAngvel(new Vector3(...at.w), true)
       }
       // Scenery may have changed shape since the save: let the vehicle drive out of it (#830).
-      if (o.game.world) holdRestoredOverlap(o.game.world, o.player)
+      if (o.game.world) holdRestoredOverlap(o.game.world, player)
       // Reset both interpolation endpoints to the restored pose.
-      o.player.postPhysics(0); o.player.postPhysics(0)
-      o.onRestored?.({ x: s.p[0], y: s.p[1], z: s.p[2] })
-      o.game.input.state.special = s.special
-      o.player.input.special = s.special
-      o.player.wingsOpen = s.wingsOpen
-      if (s.zorbed) {
-        o.game.input.state.zorb = true
-        o.player.input.zorb = true
-      }
+      player.postPhysics(0); player.postPhysics(0)
+      o.onRestored?.({ x, y, z })
+      o.game.input.state.special = player.input.special = s.special
+      player.wingsOpen = s.wingsOpen
+      if (s.zorbed) o.game.input.state.zorb = player.input.zorb = true
       const colors = { ...s.colors, skin: s.colors.skin ?? DEFAULT_SKIN }
-      o.player.setColors(colors.body, colors.accent, colors.trim, colors.skin)
+      player.setColors(colors.body, colors.accent, colors.trim, colors.skin)
       o.network?.setProfile?.({ colors })
       params.set('camera.mode', normalizeCameraMode(s.cameraMode))
       ;(o.toast ?? resumedToast)('Resumed where you left off')

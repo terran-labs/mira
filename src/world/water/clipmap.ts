@@ -286,7 +286,10 @@ export class Clipmap {
         geometry.setAttribute('churn', churnZero)
         geometry.setAttribute('edge', far1)
         geometry.setAttribute('confluence', ones2)
-        geometry.setIndex(clipmapIndices(layout.cells, ((v / 3) | 0) - 1, (v % 3) - 1, l > 0))
+        // Only the centre is solid. Every outer ring has the same nine
+        // holes. Copy the typed indices and keep independent GPU buffers.
+        geometry.setIndex(l > 1 ? this.geometries[1][v].getIndex()!.clone()
+          : clipmapIndices(layout.cells, ((v / 3) | 0) - 1, (v % 3) - 1, l > 0))
         // Displacement is in the vertex shader: give culling a sphere round the whole level.
         geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), radius)
         variants.push(geometry)

@@ -74,7 +74,7 @@ async function tap(world: Record<string, unknown>, { room = 'public-alpine', slo
   const shell = Object.assign(Object.create(Shell.prototype), {
     started, menuVisible: true, selectedBiome: { recipe: 'alpine' }, biomeBanner: { open: true, close() {} },
     publicDirectoryVisible: () => true, previews: { get: () => ({ seed, nameSeed }), show() {} }, galaxy: { live: true, setSurfaceWorld() {} }, galaxyWorlds: [{ id: 'alpine', seed }],
-    sessionNet: () => ({ actualRoomName: 'public-ice', room: 'public-ice' }), lobbySolarHour: () => 14, roomInput: { value: '' },
+    sessionNet: () => ({ actualRoomName: 'public-ice', room: 'public-ice' }), roomInput: { value: '' },
     stopAttract() {}, requestEntryCursor() {}, syncWorldBiome() {}, unlockAudio() {}, begin() {}, onPlay() {}, say() {},
     ground: { prepare: async (s: number, settings: TerrainSettings) => want(terrainKey(s, settings)) },
     descent: async (id: string, switchWorld: () => unknown, exactSeed: number, sierra: boolean) => {
@@ -82,8 +82,8 @@ async function tap(world: Record<string, unknown>, { room = 'public-alpine', slo
       underLight = switchWorld
     },
     // What main.ts applies in the switch.
-    onSwitchPublicWorld: (recipe: string, timeOfDay?: number, _address?: string, preset?: { seed: number; nameSeed: number }, currentGround?: boolean) => {
-      applyPlanet(recipe, preset?.seed ?? seed, { nameSeed: preset?.nameSeed ?? nameSeed, source: 'preset', currentGround, resetWorld: true, timeOfDay })
+    onSwitchPublicWorld: (recipe: string, _address?: string, preset?: { seed: number; nameSeed: number }, currentGround?: boolean) => {
+      applyPlanet(recipe, preset?.seed ?? seed, { nameSeed: preset?.nameSeed ?? nameSeed, source: 'preset', currentGround, resetWorld: true })
       return true
     },
   })

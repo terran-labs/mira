@@ -240,4 +240,4 @@ it('keeps one real carrier on the Desert map and in Search even with the camera 
     for (const [id,value] of restore) params.set(id,value)
   }
   expect(members()).toEqual([])
-},30_000)
+})

@@ -17,6 +17,7 @@ import { paintPlanetMap } from '../planetMap'
 import { generateTerrain } from './generate'
 import { sealSeam } from './sampler'
 import type { TerrainSettings } from './settings'
+import type { FireArrival } from './fireFlora/layout'
 import { buildRtinChunks } from './rtin/rtinMesh'
 import { type RtinRequest, rtinTransfers } from './rtin/rtinWorkerClient'
 import { insetHoleCells } from './terrainInsets'
@@ -44,10 +45,10 @@ interface PlanetMapRequest {
  * `caves`: also mesh the caves, once the ground is sent, under this number (caves/caveWorkerJob.ts, #904).
  * The rest is what a player made by hand (#542); `made`: send the unshaped world too.
  */
-interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[]; caves?: number; sculpt?: SculptStamp[]; paths?: unknown; pathTuning?: PathTuning; scatter?: ScatterStamp[]; scatterKeepOut?: KeepOut[]; made?: boolean; arch?: ArchSeat }
+interface Request { kind?: undefined; flight?: boolean; key: string; seed: number; settings: TerrainSettings; arrivalSea?: number; rtinLevels?: number[]; caves?: number; sculpt?: SculptStamp[]; paths?: unknown; pathTuning?: PathTuning; scatter?: ScatterStamp[]; scatterKeepOut?: KeepOut[]; made?: boolean; arch?: ArchSeat }
 const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | LabTerrainRequest | FarWorldRequest | RtinRequest | PlanetMapRequest | CavesFromPage | CavesOver | CaveFull>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
 const caveJob = new CaveJob((message, transfer) => scope.postMessage(message, transfer))
-scope.onmessage = event => {
+scope.onmessage = async event => {
   if (!event.data) return
   // The world seen through a world arch (#993): its code is a file of its own, loaded at the first request.
   if (event.data.kind === 'farWorld') {
@@ -101,12 +102,14 @@ scope.onmessage = event => {
     const working = (stage: string) => scope.postMessage({ key, progress: stage })
     // The first word before any work: this worker runs (firstWorld.ts).
     working('started')
+    const traffic = event.data.arrivalSea === undefined ? undefined : await import('../riftTraffic/plan')
     const data = generateTerrain(seed, settings, { onPass: working, ...(sculpt?.length ? { sculpt } : {}), ...(hasPaths(paths) ? { paths, pathTuning } : {}), ...(scatter?.length ? { scatter } : {}), ...(scatterKeepOut?.length ? { scatterKeepOut } : {}), made: event.data.made === true, ...(arch ? { arch: archOnPlanet(arch) } : {}) })
     // The unshaped world gets the same last touches as the shaped one, and goes with it.
     if (data.made) { sealSeam(data.made); applyRealHoleOpenings(data.made) }
     const seam = sealSeam(data)
     const holeState = applyRealHoleOpenings(data)
     const realHoles = holeState ? serializeRealHoleState(holeState) : null
+    if (event.data.arrivalSea !== undefined) traffic?.finishRift(data, event.data.arrivalSea, working)
     const ms = performance.now() - start
     // The far chunks in the same job, before the heights are transferred away: the world arrives with
     // them, so entry never waits on a second request (#762, RtinTerrain.offer). A failure here costs
@@ -116,16 +119,27 @@ scope.onmessage = event => {
     if (rtinLevels?.length) {
       try { rtin = buildRtinChunks(data, rtinLevels, insetHoleCells(data)) } catch (error) { console.warn('Far terrain build failed in the worker', error) }
     }
+    // Only a dive has time to spare here. Boot, a stroke and a crossing need the
+    // heights immediately. An unavailable planner leaves the normal page search intact.
+    let fireArrival: FireArrival | undefined
+    if (event.data.flight && data.fireRegions) {
+      working('Fire sites')
+      try {
+        const { planFireArrival } = await import('./fireFlora/layout')
+        fireArrival = planFireArrival(data)
+      } catch (error) { console.warn('Preparing Fire sites failed. Planning on arrival.', error) }
+    }
     const transfer: Transferable[] = []
     for (const world of data.made ? [data, data.made] : [data]) {
       transfer.push(world.heights.buffer, world.volcanic.buffer, world.roadDist.buffer, world.trees.buffer)
       if (world.treeOriginalSlots) transfer.push(world.treeOriginalSlots.buffer)
       if (world.treePlan) transfer.push(world.treePlan.buffer)
+      if (world.fireFissures) transfer.push(world.fireFissures.field.buffer)
     }
     if (realHoles) transfer.push(...realHoleTransfers(realHoles))
     if (rtin) transfer.push(...rtinTransfers(rtin))
     const forCaves = caves !== undefined && data.caverns?.length ? keepForCaves(data) : null
-    scope.postMessage({ key, data, seam, ms, rtin, realHoles }, transfer)
+    scope.postMessage({ key, data, seam, ms, rtin, realHoles, ...(fireArrival && { fireArrival }) }, transfer)
     if (forCaves) caveJob.start(caves!, key, forCaves)
   } catch (error) {
     scope.postMessage({ key, error: String(error) })

@@ -78,6 +78,11 @@ const MOTIF_GLOW_HEX: Record<Exclude<GrottoEggMotif, 'glow-worm-sky'>, readonly 
  * tide-grotto, chambered submarine sea cave, or the deep pocket of a rear descent.
  */
 export function grottoEasterEggPlacement(c: CavernPlacement): GrottoEasterEggPlacement | null {
+  // Saved discoveries refer to the original inland dome, not the smaller
+  // turning room at the end of the tide channel.
+  const hall = c.tidalHall
+  if (hall) c = { ...c, length: hall.s, bend: hall.t, chamberLong: hall.radiusLong,
+    chamberWide: hall.radiusWide, chamberHeight: hall.height }
   const deepPocket = c.descent ? c.branches?.at(-1) : undefined
   if (!deepPocket && (!isSeaCavern(c) || !hasChamber(c))) return null
   const seed = ((c.seed ^ 0x705e991) >>> 0)

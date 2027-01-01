@@ -1,3 +1,4 @@
+import { buildResident, nearArrival } from '../../residentBuild'
 import type { Group, Vector3 } from 'three/webgpu'
 import { faunaRange } from '../../../../../shared/faunaParams'
 import { nearestImage } from '../../../../../shared/wrap'
@@ -43,14 +44,21 @@ export function smallLife(ctx: IceFaunaContext, group: Group,
     }
     return nearest
   }
-  const far = new FarGroup('Glacial small life',() => meshes,away,eye => away(eye) < POLAR_SEEN*faunaRange.value,'hidden',POLAR_SEEN)
+  const nearNursery = () => nearArrival(game, away, POLAR_SEEN * faunaRange.value)
+  const far = new FarGroup('Glacial small life',() => meshes,away,eye => away(eye) < POLAR_SEEN*faunaRange.value,'hidden',POLAR_SEEN,
+    { inSight: nearNursery, sight: () => POLAR_SEEN * faunaRange.value })
   const warm = {
     // Start the slow mantle pipeline with the ground, before the fleet and hidden scenery.
     precompileLongestMeshes: () => angels.meshes.filter(mesh => mesh.material.transparent),
     precompileMeshes: () => meshes,
     precompileQualityMeshes: () => meshes,
     farGroups: () => [far],
-    warmCpuDuringBatch: (next: (label: string) => Promise<void>) => skins.covered(next,'Small life under the ice'),
+    async warmCpuDuringBatch(next: (label: string) => Promise<void>) {
+      if (!skins.done && nearNursery()) await skins.covered(next,'Small life under the ice',2)
+    },
+    prepareWorldCapture() {
+      if (!skins.done && nearNursery()) skins.now()
+    },
     dispose() {},
   }
   if (typeof game.add === 'function') game.add(warm,'Glacial small life')
@@ -87,7 +95,9 @@ export function smallLife(ctx: IceFaunaContext, group: Group,
     triangles: (level: number) => angels.triangles(level)+cod.triangles(level),
     animals: () => habitable && swim ? [...angels.animals(swim.angels),...cod.animals(swim.school)] : [],
     update(t: number, dt: number, eye: Vector3, reach: number) {
-      if (!skins.done && game.worldInView) void skins.sliced()
+      if (!skins.done && game.worldInView) {
+        buildResident(skins, game, away, eye, POLAR_SEEN * reach)
+      }
       const live = reach > 0 ? place(t) : undefined
       if (!live || !skins.done || !far.mayDraw(eye)) {
         for (const mesh of meshes) mesh.visible = false

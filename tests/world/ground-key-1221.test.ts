@@ -14,6 +14,10 @@
  *
  * Badlands' burrow banks are drawn with the ground's colour by a material of their own, built once for each world. When
  * the ground's beds change under them their bands have to change too, or three patches of even stripes lie in broken ones.
+ *
+ * A lava world wears its ground photographs only where the device grants the textures for them (#926), so both sizes are
+ * flown twice: on a device that grants the default 16, where only a phone has room for them, and on one that grants all
+ * the ground can use.
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
@@ -22,9 +26,10 @@ import { params } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { presetFor, qualityLevel, qualityProfile, type QualityLevel } from '../../src/core/quality'
 import { terrainBedBreakup } from '../../shared/previewParams'
-import { BASELINE_SAMPLED_TEXTURES, noteGrantedSampledTextures } from '../../src/core/textureBudget'
+import { BASELINE_SAMPLED_TEXTURES, GROUND_SAMPLED_TEXTURES, noteGrantedSampledTextures } from '../../src/core/textureBudget'
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
 import { type GroundNode, createTerrainMaterial, inlandWaterFor } from '../../src/world/terrain/material'
+import { residentTerrainPbrPack } from '../../src/world/terrain/pbrTerrainPacks'
 import { createEnvironment } from '../../src/world/Environment'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
@@ -33,12 +38,15 @@ import { KIND_VOLCANIC, currentTerrainSettings, worldSeaKind } from '../../src/w
 import { alpineLandscapeEnabled, alpineValleyActive } from '../../src/world/terrain/alpineValley'
 import { terrainSnowHeight } from '../../src/world/terrain/alpineIce'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
+import type { DeviceClass } from '../../shared/device'
 import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 
 const saved = params.snapshot('all')
-afterAll(() => { params.applySnapshot(saved) })
-noteGrantedSampledTextures({ backend: { isWebGPUBackend: true, device: { limits: { maxSampledTexturesPerShaderStage: BASELINE_SAMPLED_TEXTURES } } } })
+const grant = (textures: number, on: DeviceClass = 'desktop'): void => {
+  noteGrantedSampledTextures({ backend: { isWebGPUBackend: true, device: { limits: { maxSampledTexturesPerShaderStage: textures } } } }, false, on)
+}
+afterAll(() => { params.applySnapshot(saved); grant(BASELINE_SAMPLED_TEXTURES) })
 
 type Ground = ReturnType<typeof createTerrainMaterial>
 const ids = PLANETS.map((p) => p.id)
@@ -109,15 +117,20 @@ describe('the ground after a flight (#1221)', () => {
   }
   const withText = (run: (text: (g: Ground) => string) => void): void => withDrawn((drawn) => run((g) => drawn(g.material).text))
 
-  it.each([['phone', 1, 2], ['desktop', 2, 3]] as [string, 1 | 2, QualityLevel][])('is drawn with the new planet\'s shader: %s', (_size, prof, level) => {
+  it.each([
+    ['phone', 1, 2, BASELINE_SAMPLED_TEXTURES], ['desktop', 2, 3, BASELINE_SAMPLED_TEXTURES],
+    ['phone', 1, 2, GROUND_SAMPLED_TEXTURES], ['desktop', 2, 3, GROUND_SAMPLED_TEXTURES],
+  ] as [string, 1 | 2, QualityLevel, number][])('is drawn with the new planet\'s shader: %s, profile %i, level %i, %i textures granted', (_size, prof, level, granted) => {
+    grant(granted, prof === 1 ? 'phone' : 'desktop')
     setLevel(prof, level)
     enter(ids[0])
     withText((text) => {
       const fresh = new Map(ids.map((id) => {
         const g = make()
-        try { land(g, id); return [id, { text: text(g), key: key(g) }] } finally { g.dispose() }
+        try { land(g, id); return [id, { text: text(g), key: key(g), pack: residentTerrainPbrPack() }] } finally { g.dispose() }
       }))
       expect(new Set([...fresh.values()].map((f) => f.text)).size, 'planets have grounds of their own').toBeGreaterThan(3)
+      expect(fresh.get('volcanic')!.pack, 'the lava world wears its photographs where they fit').toBe(prof === 1 || granted >= GROUND_SAMPLED_TEXTURES ? 'volcanic' : null)
       const keepsOldShader: string[] = [], buildsTwice: string[] = [], dependsOnLast: string[] = []
       for (const from of ids) {
         const g = make()

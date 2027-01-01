@@ -1099,7 +1099,7 @@ export class TerrainOutcroppings implements System {
   /** Every batch, talus level and knob scree level for covered shader precompile: each cliff batch has shader graphs of its own. */
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (this.talus) yield* this.talus.precompileMeshes()
-    // The knob scree's material is its own (it carries the weathering).
+    // The knob scree's material is its own (its weathering is at work), its shader the talus's.
     if (this.knobScree) yield* this.knobScree.precompileMeshes()
     for (const batch of this.batches) yield batch.mesh
   }

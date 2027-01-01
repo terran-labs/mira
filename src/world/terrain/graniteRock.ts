@@ -1,4 +1,4 @@
-import { bedZones } from '../water/sediment'
+import { bedLies, bedZones } from '../water/sediment'
 import { Fn, If, cameraPosition, color, dot, float, floor, fract, hash, max, min, mix, mx_noise_float, select, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 import { HIGH_ROCK, SIERRA_ROCK } from './rockCover'
 import { LAKE_DEEP_FROM, LAKE_DEEP_SHADE, LAKE_DEEP_TO, LAKE_SILT } from './lakeShade'
@@ -619,7 +619,7 @@ export function lakeBedMean(depth: GroundNode, mid: GroundNode, fine: GroundNode
 
 /** The bed under the Sierra lake and the wet band at its edge; `ground` everywhere else. */
 function sierraLakeBed(p: GroundNode, ground: GroundNode, mid: GroundNode, fine: GroundNode, footprint: GroundNode,
-  waterHeight: GroundNode, slope: GroundNode, broad: GroundNode): GroundNode {
+  waterHeight: GroundNode, slope: GroundNode, broad: GroundNode, rock: GroundNode): GroundNode {
   return Fn(() => {
     const y = float(waterHeight).toVar()
     const out = vec3(ground).toVar()
@@ -662,7 +662,7 @@ function sierraLakeBed(p: GroundNode, ground: GroundNode, mid: GroundNode, fine:
         const mottled = bed.mul(float(1).add(mottle.mul(mix(float(0.16), float(0.3), smoothstep(0.1, 1.2, y.negate())))))
         // Darker and greener with depth, sooner than before: shelves 1 m down are already dim,
         // and the water's absorption deepens it further.
-        out.assign(mix(out, mottled.mul(lakeDeepShadeNode(y.negate())), submerged))
+        out.assign(mix(out, mix(out, mottled, bedLies(slope, rock)).mul(lakeDeepShadeNode(y.negate())), submerged))
       })
     })
     return out
@@ -813,7 +813,7 @@ export function sierraLandColour(
   const ground = mix(hillside, granitic ? sierraLakeBank(p, gravel, meadow, broad, mid, fine) : gravel, bank).toVar()
   if (granitic && canopy) ground.assign(sierraForestFloor(ground, canopy, rock, mid, fine))
   const waterHeight = inland ? mix(y, inland.y, inland.x) : y
-  ground.assign(sierraLakeBed(p, ground, mid, fine, footprint, waterHeight, slope, broad))
+  ground.assign(sierraLakeBed(p, ground, mid, fine, footprint, waterHeight, slope, broad, rock))
   if (snowLine === null) return ground.mul(float(1).sub(hollow.mul(0.22)))
   if (granitic && shelfSnow) {
     const snow = mix(color(0xbfc4c7), color(0xf6f3e9), mottled)

@@ -2,12 +2,8 @@
  * Ares residents (issue #863): where the Rust tumblers and Dust skimmers live and what their
  * day is, planned once from the world's seed and terrain.
  *
- * The plan is a playground and a timetable. The playground is one disc of open desert near the
- * arrival pad with no road, pad, base or sea anywhere in it, so nothing the animals do inside it
- * can put one on a road. The timetable is a closed round the five tumblers keep for ever on the
- * room clock: they stand and look about, furl into balls and roll to the next place in a loose
- * line, and where the disc holds a dune face they roll down it, pile up at the bottom, sort
- * themselves out, trot back up and do it again before rolling on.
+ * The site is shared. Each Tumbler follows its own closed route on the room clock.
+ * Pairs meet for a game of tag. The skimmers draft behind the scout.
  *
  * Everything here is arithmetic on the seed and the ground (+ - * / and sqrt, integer hashing):
  * two players build the same plan to the last bit. Angles appear only in pose.ts.
@@ -47,20 +43,8 @@ export const ARES = {
   /** Mean speed of a roll and of the trot back up the dune, m/s. */
   rollSpeed: 4.6,
   trotSpeed: 1.7,
-  /** Each tumbler sets off this long after the one in front. */
-  stagger: .7,
-  /** Standing and looking about at a stop. */
   look: 7.5,
-  /** The last of a stop is spent on four feet turning to the next heading. */
   turn: 1.5,
-  /** How long the pile lies still before it stirs, then the gap between risers. */
-  pileHold: 2.6,
-  pileRise: .6,
-  /** Stepping out of the pile, then looking about. */
-  sortOut: 2.4,
-  pileLook: 4.2,
-  /** How far each arrival shoves the balls already in the pile, metres. */
-  shove: .05,
   /** Site radius at full scale, and the rings the round and the dune are looked for inside. */
   site: 85,
   round: 44,
@@ -68,28 +52,50 @@ export const ARES = {
   duneRun: 26,
 } as const
 
-export type SegmentKind = 'look' | 'roll' | 'pile' | 'climb'
+export const Activity = {
+  Watch: 0, Forage: 1, Dig: 2, Climb: 3, Rim: 4, JoyRoll: 5,
+  Chase: 6, Tag: 7, Lounge: 8, Nap: 9, Roam: 10, WindRoll: 11,
+} as const
+export type Activity = typeof Activity[keyof typeof Activity]
 
-/** One step of the round. Arrays are per tumbler, with the group's own anchor last. */
-export interface Segment {
-  kind: SegmentKind
+export interface Personality {
+  curiosity: number
+  boldness: number
+  playfulness: number
+  laziness: number
+  social: number
+}
+
+export interface Leg {
+  activity: Activity
   start: number
   duration: number
-  /** Unit heading at the start and at the end. A roll and a climb travel along `ex, ez`. */
-  fx: number; fz: number
+  ax: number; az: number
+  bx: number; bz: number
   ex: number; ez: number
-  /** Where each one starts and ends. */
+  /** Travel excludes turning, curling and unfolding. */
+  travel: number
+  turns: number
+}
+
+export interface Routine {
+  personality: Personality
+  legs: Leg[]
+  period: number
+  offset: number
+  partner: number
+}
+
+/** The shared downwind crossing, including each individual's lane and departure. */
+export interface Segment {
+  kind: 'roll'
+  start: number
+  duration: number
+  ex: number; ez: number
   ax: number[]; az: number[]
   bx: number[]; bz: number[]
-  /** Seconds each waits after the segment starts. */
   delay: number[]
-  /** Seconds of travel, the same for all. */
   travel: number
-  /** A roll: whole turns each makes, and whether it ends in the pile (still curled). */
-  turns: number[]
-  pile: boolean
-  /** A pile: the roll that made it. */
-  from: number
 }
 
 export interface SkimmerPlan {
@@ -112,6 +118,7 @@ export interface AresPlan {
   scale: number
   /** True when the round includes a dune face to roll down. */
   dune: boolean
+  routines: Routine[]
   segments: Segment[]
   cycle: number
   skimmers: SkimmerPlan[]
@@ -155,19 +162,30 @@ function* siteOk(world: AresWorld, x: number, z: number, radius: number): Genera
   return true
 }
 
-/** The nearest free disc to the pad, largest scale first. */
+/** Keep the first safe flat as a fallback, but prefer a place with a playable slope.
+ * A cheap relief check skips the long stretches of level canyon floor. */
 function* findSite(world: AresWorld, pad: { x: number; z: number }) {
   const turn = hash(world.seed, 0xa7e5) % 16
+  let fallback: { x: number; z: number; radius: number; scale: number; run?: Run } | undefined
   for (const scale of [1, .8, .62, .48]) {
     const radius = ARES.site * scale
     for (const out of [130, 190, 260, 340, 430, 540, 680]) for (let k = 0; k < 16; k++) {
       const [cx, cz] = RING16[(k + turn) % 16]
       const x = pad.x + cx * out, z = pad.z + cz * out
       if (k % 4 === 0) yield
-      if (yield* siteOk(world, x, z, radius)) return { x, z, radius, scale }
+      const reach = ARES.dune * scale, centre = world.ground(x, z)
+      const relief = RING16.some(([dx, dz]) => Math.abs(world.ground(x + dx * reach, z + dz * reach) - centre) > .75)
+      if (fallback && !relief) continue
+      if (!(yield* siteOk(world, x, z, radius))) continue
+      const site = { x, z, radius, scale }
+      fallback ??= site
+      if (relief) {
+        const run = yield* findDune(world, site, scale)
+        if (run) return { ...site, run }
+      }
     }
   }
-  return undefined
+  return fallback
 }
 
 interface Run { tx: number; tz: number; bx: number; bz: number; dx: number; dz: number; drop: number }
@@ -202,13 +220,125 @@ function* findDune(world: AresWorld, site: { x: number; z: number }, scale: numb
   return best
 }
 
-// Where each tumbler stands in a loose file behind a point, and where each ball comes to rest
-// in the pile: along the heading, then to its right. Pile places are more than a ball apart.
-const FILE: readonly (readonly [number, number])[] = [[0, 0], [-1.25, .45], [-2.5, -.45], [-3.75, .4], [-5, -.35]]
-const PILE: readonly (readonly [number, number])[] = [[.62, 0], [.1, .29], [.1, -.29], [-.42, 0], [-.95, .16]]
-/** Pile places spread about their middle by this much are far enough apart to stand up in. */
-const SPREAD = 2.4
-const PILE_MID = -.11
+interface Point { x: number; z: number }
+const distance = (a: Point, b: Point) => Math.sqrt((a.x - b.x) ** 2 + (a.z - b.z) ** 2)
+
+/** Follow the face uphill as far as the actual lip, stopping before a wall or a dip.
+ * Each animal samples its own line. A neighbouring line may cross a gully. */
+function crest(world: AresWorld, foot: Point, dx: number, dz: number, scale: number) {
+  let top = foot, height = world.ground(foot.x, foot.z)
+  const base = height
+  for (let d = .5; d <= (ARES.duneRun + 13) * scale; d += .5) {
+    const x = foot.x - dx * d, z = foot.z - dz * d
+    const y = world.ground(x, z)
+    if (y < height - .008 || y - height > .34 || y <= world.liquid(x, z) + 1 || !world.clear(x, z, 1)) break
+    if (y > height) { top = { x, z }; height = y }
+  }
+  return height - base > 1 && distance(top, foot) >= 5 ? top : undefined
+}
+
+/** Plan from the room clock, never the viewer or elapsed frames. Friends meet for a
+ * short race, then take different routes and breaks until their next rendezvous. */
+function* routinesFor(world: AresWorld, site: Point, scale: number, run: Run | undefined, a: Point, b: Point) {
+  const length = distance(a, b), ex = (b.x - a.x) / length, ez = (b.z - a.z) / length
+  const wind: Segment = {
+    kind: 'roll', start: ARES.look, duration: 2 * ARES.furl + length / ARES.rollSpeed,
+    ex, ez, ax: [], az: [], bx: [], bz: [], delay: [], travel: length / ARES.rollSpeed,
+  }
+  const dx = run?.dx ?? ex, dz = run?.dz ?? ez
+  const nest = run ? { x: run.bx, z: run.bz } : site
+  const routines: Routine[] = []
+  for (let i = 0; i < TUMBLERS; i++) {
+    yield
+    const seed = hash(world.seed, i + 201)
+    const personality: Personality = {
+      curiosity: unit(seed, 0), boldness: unit(seed, 1), playfulness: unit(seed, 2),
+      laziness: unit(seed, 3), social: unit(seed, 4),
+    }
+    const { curiosity, boldness, playfulness, laziness, social } = personality
+    // Two pairs on either side of the scout. Even at the tag, leave room for two shells.
+    const side = i === 0 ? 0 : (i < 3 ? -1 : 1) * (i % 2 ? 1.35 : 2.65)
+    const near = (along: number, across = side): Point => ({
+      x: nest.x + dx * along - dz * across, z: nest.z + dz * along + dx * across,
+    })
+    const home = near(-unit(seed, 5) * 2)
+    const start = { x: a.x - ez * side, z: a.z + ex * side }
+    const end = { x: b.x - ez * side, z: b.z + ex * side }
+    wind.ax.push(start.x); wind.az.push(start.z); wind.bx.push(end.x); wind.bz.push(end.z)
+    const legs: Leg[] = []
+    let here = home, clock = 0, hx = dx, hz = dz
+    function step(activity: Activity, duration: number, to = here, travel = 0, turns = 0) {
+      const d = distance(here, to)
+      if (d > 0) { hx = (to.x - here.x) / d; hz = (to.z - here.z) / d }
+      legs.push({ activity, start: clock, duration, ax: here.x, az: here.z, bx: to.x, bz: to.z, ex: hx, ez: hz, travel, turns })
+      clock += duration
+      here = to
+    }
+    const walk = (activity: Activity, to: Point, speed: number) => {
+      const travel = distance(here, to) / speed
+      step(activity, ARES.turn + travel, to, travel)
+    }
+    const roll = (activity: Activity, to: Point, speed: number) => {
+      const d = distance(here, to), travel = d / speed
+      if (d < 1.5) { walk(Activity.Roam, to, 1); return }
+      // Face the run on four feet before tucking in.
+      hx = (to.x - here.x) / d; hz = (to.z - here.z) / d
+      step(activity === Activity.JoyRoll ? Activity.Rim : Activity.Watch, ARES.turn + (activity === Activity.JoyRoll ? 1.3 + playfulness : 0))
+      step(activity, 2 * ARES.furl + travel, to, travel, Math.round(d / (2 * Math.PI * TUMBLER_RADIUS)))
+    }
+    const partner = i === 0 ? -1 : i % 2 ? i + 1 : i - 1
+    if (partner >= 0) {
+      // The first to run out waits for its friend, who gets the first roll back.
+      const lead = i % 2 === 1
+      step(lead ? Activity.Watch : Activity.Dig, (lead ? 1.7 : 2.65) + .32 * (1 - social))
+      const lane = side + Math.sign(side) * (lead ? 1 : -1) * .23 * social
+      walk(Activity.Chase, near(-8 - playfulness, lane), 2.1 + .35 * playfulness)
+      if (lead) step(Activity.Watch, 1.85)
+      roll(Activity.Tag, home, 3.1 + playfulness)
+    }
+    const feed = () => {
+      const lane = side + (unit(seed, 6) - .5) * (1 - social * .6)
+      walk(Activity.Forage, near(1.8 + curiosity * 2, lane), .48 + .28 * curiosity)
+      step(Activity.Dig, 2.2 + 3 * curiosity)
+      walk(Activity.Forage, home, .62 + .37 * boldness)
+    }
+    const rest = () => {
+      step(Activity.Lounge, 5 + 11 * laziness)
+      step(Activity.Nap, 7 + 14 * laziness)
+      step(Activity.Watch, 2 + 4 * curiosity)
+    }
+    const climb = () => {
+      const top = run && crest(world, home, dx, dz, scale)
+      if (!top) { step(Activity.Watch, 3 + 4 * boldness); return }
+      walk(Activity.Climb, top, ARES.trotSpeed * (.68 + .34 * boldness))
+      roll(Activity.JoyRoll, home, ARES.rollSpeed * (.78 + .3 * boldness))
+    }
+    function explore() {
+      roll(Activity.Roam, start, ARES.rollSpeed)
+      step(Activity.Watch, 2 + 4 * curiosity)
+      roll(Activity.WindRoll, end, ARES.rollSpeed)
+      step(Activity.Dig, 2 + 3 * curiosity)
+      roll(Activity.Roam, home, ARES.rollSpeed)
+    }
+    // Alternate the first errand of each pair and vary the rest by temperament.
+    const errands = i % 2 ? [feed, rest, climb, explore] : [rest, climb, explore, feed]
+    if (boldness > laziness) [errands[1], errands[2]] = [errands[2], errands[1]]
+    for (const errand of errands) errand()
+    const crossing = legs.find(s => s.activity === Activity.WindRoll)!
+    const offset = i === 0 ? crossing.start - wind.start : (i < 3 ? 13 : 57) + unit(world.seed, i < 3 ? 70 : 71) * 14
+    wind.delay.push(crossing.start - offset - wind.start)
+    routines.push({ personality, legs, period: clock, offset, partner })
+  }
+  // Only the next invitation is shared. One friend can be asleep while the other returns.
+  for (const r of routines) {
+    const p = routines[r.partner]
+    if (!p || r.period >= p.period) continue
+    const home = r.legs[r.legs.length - 1]
+    r.legs.push({ ...home, ax: home.bx, az: home.bz, travel: 0, turns: 0, activity: Activity.Lounge, start: r.period, duration: p.period - r.period })
+    r.period = p.period
+  }
+  return { routines, wind }
+}
 
 /**
  * The plan for one world, or nothing where no open desert lies in reach of the pad.
@@ -220,13 +350,10 @@ export function planAres(world: AresWorld, pad: { x: number; z: number }): AresP
 export function* planAresSteps(world: AresWorld, pad: { x: number; z: number }): Generator<SliceStep, AresPlan | undefined> {
   const site = yield* findSite(world, pad)
   if (!site) return undefined
-  const { scale } = site
+  const { scale, run } = site
   const seed = world.seed
-  const run = yield* findDune(world, site, scale)
   yield
-  const N = TUMBLERS
-
-  // Three stops on the open ground, turned so the first roll runs before the wind.
+  // Keep the long crossing downwind.
   const far = ARES.round * scale
   let turn = 0, fair = -Infinity
   for (let k = 0; k < 16; k++) {
@@ -239,107 +366,7 @@ export function* planAresSteps(world: AresWorld, pad: { x: number; z: number }):
     const [cx, cz] = RING16[(turn + k) % 16], r = far * (.86 + .14 * unit(seed, salt))
     return { x: site.x + cx * r, z: site.z + cz * r }
   }
-  const w0 = stop(0, 1)
-  let w1 = stop(5, 2), w2 = stop(11, 3)
-  if (run) {
-    // A stop almost on the dune would make a roll of a few steps: stand it off along the face's own line.
-    const off = 16 * scale
-    if ((w1.x - run.tx) ** 2 + (w1.z - run.tz) ** 2 < off * off) w1 = { x: run.tx - run.dx * off, z: run.tz - run.dz * off }
-    if ((w2.x - run.bx) ** 2 + (w2.z - run.bz) ** 2 < off * off) w2 = { x: run.bx + run.dx * off, z: run.bz + run.dz * off }
-  }
-
-  const segments: Segment[] = []
-  let clock = 0
-  // Where everybody is and which way they face, carried from one segment to the next.
-  let px: number[] = [], pz: number[] = [], hx = 1, hz = 0
-  const place = (at: { x: number; z: number }, dx: number, dz: number, table: readonly (readonly [number, number])[], back = 0) => {
-    const xs: number[] = [], zs: number[] = []
-    for (let i = 0; i <= N; i++) {
-      // The anchor (last) is the point itself; the others keep their places with a little of their own.
-      const along = i === N ? 0 : table[i][0] + back + (table === FILE ? (unit(seed, 40 + i) - .5) * .3 : 0)
-      const side = i === N ? 0 : table[i][1]
-      xs.push(at.x + dx * along - dz * side); zs.push(at.z + dz * along + dx * side)
-    }
-    return { xs, zs }
-  }
-  const push = (seg: Omit<Segment, 'start'>) => { segments.push({ ...seg, start: clock }); clock += seg.duration }
-  const still = () => new Array<number>(N + 1).fill(0)
-  const order = (gap: number, reverse = false) => {
-    const out: number[] = []
-    for (let i = 0; i < N; i++) out.push(gap * (reverse ? N - 1 - i : i))
-    out.push(gap * (N - 1) * .5)
-    return out
-  }
-
-  const look = (nx: number, nz: number) => {
-    push({ kind: 'look', duration: ARES.look, fx: hx, fz: hz, ex: nx, ez: nz, ax: px, az: pz, bx: px, bz: pz, delay: order(.3), travel: 0, turns: still(), pile: false, from: -1 })
-    hx = nx; hz = nz
-  }
-  const roll = (to: { x: number; z: number }, pile: boolean) => {
-    const mx = px[N], mz = pz[N]
-    const length = Math.sqrt((to.x - mx) ** 2 + (to.z - mz) ** 2)
-    const end = place(to, hx, hz, pile ? PILE : FILE)
-    const turns: number[] = []
-    for (let i = 0; i <= N; i++) {
-      const own = Math.sqrt((end.xs[i] - px[i]) ** 2 + (end.zs[i] - pz[i]) ** 2)
-      turns.push(Math.max(1, Math.round(own / (2 * 3.141592653589793 * TUMBLER_RADIUS))))
-    }
-    const travel = length / ARES.rollSpeed, delay = order(ARES.stagger)
-    push({ kind: 'roll', duration: ARES.furl + travel + (pile ? .6 : ARES.furl) + delay[N - 1], fx: hx, fz: hz, ex: hx, ez: hz, ax: px, az: pz, bx: end.xs, bz: end.zs, delay, travel, turns, pile, from: -1 })
-    px = end.xs; pz = end.zs
-  }
-  const heading = (from: { x: number; z: number }, to: { x: number; z: number }) => {
-    const dx = to.x - from.x, dz = to.z - from.z, d = Math.sqrt(dx * dx + dz * dz)
-    return [dx / d, dz / d] as const
-  }
-  const pileUp = (nx: number, nz: number, at: { x: number; z: number }) => {
-    // Out of the heap: each steps away from its middle until there is room to stand.
-    const xs: number[] = [], zs: number[] = []
-    for (let i = 0; i <= N; i++) {
-      const along = i === N ? 0 : PILE_MID + (PILE[i][0] - PILE_MID) * SPREAD, side = i === N ? 0 : PILE[i][1] * SPREAD
-      xs.push(at.x + hx * along - hz * side); zs.push(at.z + hz * along + hx * side)
-    }
-    const delay = order(ARES.pileRise, true)
-    push({ kind: 'pile', duration: ARES.pileHold + delay[0] + ARES.furl + ARES.sortOut + ARES.pileLook + ARES.turn, fx: hx, fz: hz, ex: nx, ez: nz, ax: px, az: pz, bx: xs, bz: zs, delay, travel: ARES.sortOut, turns: still(), pile: true, from: segments.length - 1 })
-    px = xs; pz = zs; hx = nx; hz = nz
-  }
-  const climb = (to: { x: number; z: number }, dx: number, dz: number) => {
-    // Back up the face in file, the ones that came down last leading, to stand behind the lip.
-    const end = place(to, dx, dz, FILE, -.6)
-    const length = Math.sqrt((to.x - px[N]) ** 2 + (to.z - pz[N]) ** 2)
-    const travel = length / ARES.trotSpeed, delay = order(.5, true)
-    push({ kind: 'climb', duration: ARES.turn + travel + delay[0] + .3, fx: hx, fz: hz, ex: -dx, ez: -dz, ax: px, az: pz, bx: end.xs, bz: end.zs, delay, travel, turns: still(), pile: false, from: -1 })
-    px = end.xs; pz = end.zs; hx = -dx; hz = -dz
-  }
-
-  // The round. It closes on itself: the last roll ends where the first look began.
-  const last = heading(w2, w0)
-  const begin = place(w0, last[0], last[1], FILE)
-  px = begin.xs; pz = begin.zs; hx = last[0]; hz = last[1]
-  const first = heading(w0, w1)
-  look(first[0], first[1])
-  roll(w1, false)
-  if (run) {
-    const top = { x: run.tx, z: run.tz }, foot = { x: run.bx, z: run.bz }
-    const toTop = heading(w1, top)
-    look(toTop[0], toTop[1])
-    roll(top, false)
-    look(run.dx, run.dz)
-    roll(foot, true)
-    pileUp(run.dx, run.dz, foot)
-    climb(top, run.dx, run.dz)
-    look(run.dx, run.dz)
-    roll(foot, true)
-    const on = heading(foot, w2)
-    pileUp(on[0], on[1], foot)
-    roll(w2, false)
-  } else {
-    const on = heading(w1, w2)
-    look(on[0], on[1])
-    roll(w2, false)
-  }
-  look(last[0], last[1])
-  roll(w0, false)
+  const { routines, wind } = yield* routinesFor(world, site, scale, run, stop(0, 1), stop(5, 2))
 
   // The skimmers: three arcs of different sizes and beats, and a ring at the middle for the night.
   const RING3: readonly (readonly [number, number])[] = [[1, 0], [-.5, .8660254037844386], [-.5, -.8660254037844386]]
@@ -355,5 +382,5 @@ export function* planAresSteps(world: AresWorld, pad: { x: number; z: number }):
       inX: -RING3[j][0], inZ: -RING3[j][1],
     })
   }
-  return { seed, site: { x: site.x, z: site.z, radius: site.radius }, scale, dune: Boolean(run), segments, cycle: clock, skimmers }
+  return { seed, site: { x: site.x, z: site.z, radius: site.radius }, scale, dune: routines.some(r => r.legs.some(s => s.activity === Activity.JoyRoll)), routines, segments: [wind], cycle: routines[0].period, skimmers }
 }

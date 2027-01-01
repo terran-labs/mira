@@ -23,6 +23,21 @@ afterEach(() => {
   setVehicleDeflector(() => false)
 })
 
+it('keeps Yeti contact physical without shield pulses during a reunion and resumes on the next ordinary hit', () => {
+  const actor: ShieldActor = { x: 0, y: 0, z: 0, radius: 1, naturalEscape: false, suppressPulse: true }
+  const state = createCreatureShieldState(), bounce = createShieldBounce()
+  const guest = [{ id: 17, x: 0, y: 0, z: 1.1, radius: .65, vx: 0, vz: -2 }]
+  expect(stepCreatureShield(state, actor, guest, 1, 1, bounce)).toBe(true)
+  expect(bounce.vz).toBeGreaterThan(0)
+  expect(absorbCreatureShieldLaser(state, actor, 0, 0, 1, .1, 2)).toBe(true)
+  expect(absorbCreatureShieldShot(state, actor, 0, 0, 1, 0, 0, -20, .02, 3)).toBe(true)
+  expect(state.pulseSeq).toBe(0)
+  expect(state.activeUntil).toBe(-Infinity)
+  actor.suppressPulse = false
+  expect(stepCreatureShield(state, actor, guest, 4, 1, bounce)).toBe(true)
+  expect(state.pulseSeq).toBe(1)
+})
+
 it('stays completely invisible before physical contact and scales repulsion smoothly with incoming speed', () => {
   const state = createCreatureShieldState()
   const outSlow = createShieldBounce(), outFast = createShieldBounce()

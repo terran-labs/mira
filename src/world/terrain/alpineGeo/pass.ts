@@ -32,7 +32,8 @@ const SHELF_PAD_CLEAR = 90
  * Every revision 2 Alpine world, saved or new: better ground carries no link
  * row (#1054). terrain.alpineShelves defaults on and is kept only to turn the pass off while tuning.
  *
- * Cost: it runs in the terrain worker during world entry and freezes no frame. Measured 23 December
+ * Lobby entry can prepare the ground in the terrain worker during the dive. A direct link can
+ * run this on the page's main thread before play. Measured 23 December
  * 2026 on the M5 (Apple M5 Max, Node 24, shared and busy at the time), shelves and goat ledges
  * together: 57 to 78 ms per world across seeds 894493, 4, 7, 42, 4242, 1, 99, 123, 2024 and 555
  * (data.timings.graniteShelves; shelves alone took 22 to 34). Not yet measured on a phone.

@@ -1,16 +1,30 @@
 import { Vector3, type Camera, type Scene } from 'three/webgpu'
 import { GROUP_ALL, GROUP_TERRAIN, groups, RAPIER } from '../../core/physics'
 import type { System } from '../../core/Game'
+import { drain, type SliceStep } from '../../core/sliced'
 import { nearestImage, wrapDelta } from '../../../shared/wrap'
+import { sameValue, type GroundTiles } from '../terrain/groundTiles'
 import type { HeightSampler, Vec3Like } from '../terrain/sampler'
-import { alienMark, alienSite } from './site'
+import { alienMark, alienSiteSteps, GROUND_ASKED } from './site'
 import { sculpture } from './sculpture'
 import { Flight } from './flight'
 import { Resonance } from './sound'
 
 export function buildAlienBase(scene: Scene, world: RAPIER.World, ground: HeightSampler, camera: Camera, stone?: Vec3Like | null) {
-  const site = alienSite(ground, stone)
-  return site ? new MoonAlienBase(scene, world, ground, camera, site) : undefined
+  return drain(alienBaseSteps(scene, world, ground, camera, stone))
+}
+
+/**
+ * The base of this ground. After a stroke that is `old` itself where it would stand at the same place on ground that did not move: made
+ * again, its craft began their flight anew at every stroke anywhere on the Moon, and the picture stood still for it (#1557). The place
+ * is looked for all the same, so everybody finds the base where somebody who joins later does.
+ */
+export function* alienBaseSteps(scene: Scene, world: RAPIER.World, ground: HeightSampler, camera: Camera, stone?: Vec3Like | null,
+  old?: MoonAlienBase, changed?: GroundTiles | null): Generator<SliceStep, MoonAlienBase | undefined> {
+  const site = yield* alienSiteSteps(ground, stone)
+  if (!site) return undefined
+  if (old && changed && sameValue(site, old.site) && !changed.touches(site.x, site.z, GROUND_ASKED)) return old
+  return new MoonAlienBase(scene, world, ground, camera, site)
 }
 
 export class MoonAlienBase implements System {
@@ -55,7 +69,10 @@ export class MoonAlienBase implements System {
     const { root } = this.art, { size } = this.ground.data
     const { x, y, z } = this.site, eye = this.camera.position
     root.position.set(nearestImage(x, eye.x, size), y, nearestImage(z, eye.z, size))
-    root.visible = root.position.distanceTo(eye) < this.drawDistance
+    const distance = root.position.distanceTo(eye)
+    root.visible = distance < this.drawDistance
+    const fov = 'fov' in this.camera ? Number(this.camera.fov) : 80
+    this.art.detail(dt, distance, fov, this.drawDistance)
     if (this.flight.step(dt, this.player, this.height)) this.reply = true
     if (root.visible) this.art.animate(this.flight, this.player)
   }

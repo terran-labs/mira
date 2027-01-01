@@ -69,6 +69,7 @@ html[data-glass-material="frost"] .mira-shell:not([data-ui-frost="off"]) #lobby-
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   padding: 0 calc(var(--spotlight-pad) - 10px) 14px;
   scrollbar-width: thin;
 }
@@ -188,6 +189,23 @@ html[data-focus-by="keyboard"] #lobby-spotlight .spotlight-field > :is(select, i
 #lobby-spotlight[data-guide] > header > .spotlight-inspector,
 #lobby-spotlight[data-guide] .lobby-spotlight-scroll > :not(.spotlight-guide) { display: none; }
 #lobby-spotlight .lobby-spotlight-scroll { touch-action: pan-y; }
+#lobby-spotlight .spotlight-world-finder[hidden] { display: none; }
+#lobby-spotlight .spotlight-world-finder {
+  margin: 12px 2px 2px;
+  padding-top: 10px;
+  border-top: 1px solid transparent;
+  border-image: var(--rule) 1;
+}
+#lobby-spotlight .spotlight-world-finder > h3 {
+  margin: 0 8px 8px;
+  color: var(--s3-soft);
+  font: 500 11px/1.4 system-ui, sans-serif;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+}
+#lobby-spotlight .spotlight-world-finder .finder-categories {
+  gap: 6px;
+}
 #lobby-spotlight .spotlight-destination[data-search-action="help"] {
   display: flex; align-items: center; gap: 12px; padding-inline: 14px;
   color: var(--s3-ink); background: rgb(255 255 255 / .055);

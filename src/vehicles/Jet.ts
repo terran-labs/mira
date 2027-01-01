@@ -10,9 +10,8 @@ import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import type { Terrain } from '../world/Terrain'
 import { RAPIER } from '../core/physics'
-import { defineParam, jetRepulsors, jetCatchDuration, vehicleOmniTireCollision } from '../../shared/params'
+import { defineParam, jetRepulsors, jetCatchDuration, vehicleOmniTireCollision, worldAtmosphere } from '../../shared/params'
 import { defaultPreset, definePresets } from '../../shared/presets'
-import { atmosphereValue } from '../world/weather/params'
 import { Vehicle } from './Vehicle'
 import { GameJet } from './jetgen/GameJet'
 import { jetScale } from './jetgen/size'
@@ -170,7 +169,9 @@ export function hoverRightingTorque(up: THREE.Vector3, mass: number, out = new T
     const d = rad * (180 / Math.PI)
     if (d > deg) deg = d
   }
-  const scale = deg * HOVER_RIGHTING_PER_MASS * mass
+  // Hover and low speed handover share this assist. Never overpower the
+  // fixed strength of the pilot's thrust controls, even in dense air.
+  const scale = deg * HOVER_RIGHTING_PER_MASS * mass * Math.min(1, worldAtmosphere.value)
   // up x (0, 1, 0) = (-up.z, 0, up.x)
   return out.set(-up.z * scale, 0, up.x * scale)
 }
@@ -920,13 +921,13 @@ export class Jet extends Vehicle {
         r20 * stx + r21 * sty + r22 * stz + righting.z,
       )
       this.writer.addTorque(steerWorld)
-      const hoverAir=Math.max(0,atmosphereValue())
+      const hoverAir=worldAtmosphere.value
       drag=jetHoverDrag.value*speed*(this.input.brakes?7:1)*(hoverAir>1?1+(hoverAir-1)*0.45:1)
     }else{
       // VhiclJet.cs 151-159 preserves the original clamped two-piece atmosphere and stall curves.
       // That curve is Earth's; the planet's own air (world.atmosphere, 0 vacuum to 1 Earthlike, >1 dense)
       // scales it, so lift, drag and control surfaces scale with air density across thin and dense worlds.
-      const air=Math.max(0,atmosphereValue())
+      const air=worldAtmosphere.value
       const stallVal=jetStall.value
       this.atmosDensity=(posNow.y<15240?lerp(1.225,.18756,posNow.y*(1/15240)):lerp(.18756,.017102,posNow.y*(1/30480)))*air
       if (air !== this.lastAir) { this.lastAir = air; this.cachedInvSqrtAir = air > 1 ? 1 / Math.sqrt(air) : 1 }
@@ -1126,7 +1127,7 @@ export class Jet extends Vehicle {
       r02*lv.x+r12*lv.y+r22*lv.z,
     )
     const speed=local.length()
-    const air=Math.max(0,atmosphereValue())
+    const air=worldAtmosphere.value
     if (air !== this.lastAir) { this.lastAir = air; this.cachedInvSqrtAir = air > 1 ? 1 / Math.sqrt(air) : 1 }
     const effStall=jetStall.value*this.cachedInvSqrtAir
     const airAuthority=lerp(0,1,(speed/effStall)*.7)*this.atmosDensity

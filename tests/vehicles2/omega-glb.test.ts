@@ -6,9 +6,10 @@ import { camMode, ChaseCamera } from '../../src/core/ChaseCamera'
 import { initPhysics } from '../../src/core/physics'
 import { RIDE_HULL_LAYER, RideVehicleLook, rideOverlayState, rideVehicleVisibility } from '../../src/vehicles/effects/rideVisibility'
 import { Omega } from '../../src/vehicles/omega/Omega'
+import { HINGE_X, HINGE_Z } from '../../src/vehicles/omega/driverDoor'
 import { OmegaBody } from '../../src/vehicles/omega/omegaBody'
 import {
-  DROP_GLASS, GLASS_SWING, OMEGA_6X6_REAR_SHIFT_Z, OMEGA_GLB_MATERIALS,
+  DROP_GLASS, SIDE_GLASS_LEAN, SIDE_GLASS_FOOT_Y, glassX, OMEGA_6X6_REAR_SHIFT_Z, OMEGA_GLB_MATERIALS,
   ROOF_BAY_PITCH, ROOF_BAY_Z, omegaGlassPose, omegaRoofCrown, omegaRoofPanelPose,
 } from '../../src/vehicles/omega/omegaGlb'
 import { OMEGA_BUILDS } from '../../src/vehicles/omega/omegaChassis'
@@ -103,7 +104,7 @@ describe('Omega sculpted meshes mounted', () => {
       body.attachGlb(base, delta)
       const hull = body.object.getObjectByName('omega-body')!
       body.object.updateMatrixWorld(true)
-      const ray = new THREE.Raycaster(new THREE.Vector3(-2, .1, -.3), new THREE.Vector3(1, 0, 0), 0, 1.23)
+      const ray = new THREE.Raycaster(new THREE.Vector3(-2, .1, -.05), new THREE.Vector3(1, 0, 0), 0, 1.23)
       // The inside pull projects beyond the skin toward Rey's thigh.
       const pull = new THREE.Raycaster(new THREE.Vector3(-.75, .155, -.2), new THREE.Vector3(1, 0, 0), 0, .12)
       const roof = body.sculptedParts!.panels[0]
@@ -123,7 +124,7 @@ describe('Omega sculpted meshes mounted', () => {
       for (let i = 0; i < position.count; i++) {
         if (surfaceId.getX(i) !== slot || position.getX(i) >= 0) continue
         draw.getVertexPosition(i, point)
-        homePoint.fromBufferAttribute(position, i).add(body.driverDoorOffset!)
+        homePoint.fromBufferAttribute(position, i).applyMatrix4(body.driverDoorMatrix!)
         expect(point.distanceTo(homePoint)).toBeLessThan(1e-5)
         corners++
       }
@@ -322,9 +323,10 @@ describe('Omega sculpted meshes mounted', () => {
       expect(panel.position.y).toBeLessThan(homes[i].y + 0.01)
     }
     expect(parts.drop.position.y).toBeCloseTo(-DROP_GLASS, 6)
-    // The side panes have swung upright, the left one's top outward to -X, the right one's to +X.
-    expect(parts.glass.left.rotation.z).toBeGreaterThan(0.2)
-    expect(parts.glass.right.rotation.z).toBeLessThan(-0.2)
+    expect(parts.glass.left.rotation.z).toBe(0)
+    expect(parts.glass.right.rotation.z).toBe(0)
+    expect(parts.glass.left.position.x).toBeCloseTo(-SIDE_GLASS_LEAN * DROP_GLASS)
+    expect(parts.glass.right.position.x).toBeCloseTo(SIDE_GLASS_LEAN * DROP_GLASS)
     craft.setRoofOpen(0)
     for (const [i, panel] of parts.panels.entries()) {
       expect(panel.position.distanceTo(homes[i])).toBeLessThan(1e-9)
@@ -408,18 +410,101 @@ describe('Omega sculpted meshes mounted', () => {
     }
   })
 
-  it('the door glass drops to DROP_GLASS and is upright before it is a swing deep', () => {
-    // Bug caught: the glass dropped leaning in, so its top passed through the door card's sill.
-    expect(omegaGlassPose(0)).toEqual({ drop: 0, side: 0, rearDz: 0 })
+  it('rolls the side panes along their guides over the whole stroke', () => {
+    expect(omegaGlassPose(0)).toEqual({ drop: 0, sideDx: 0, rearDz: 0 })
     expect(omegaGlassPose(1).drop).toBeCloseTo(DROP_GLASS, 9)
     let last = -1
     for (let k = 0; k <= 100; k++) {
       const pose = omegaGlassPose(k / 100)
       expect(pose.drop).toBeGreaterThanOrEqual(last)
       last = pose.drop
-      if (pose.drop >= GLASS_SWING) expect(pose.side).toBeCloseTo(omegaGlassPose(1).side, 9)
+      expect(glassX(.82) + pose.sideDx).toBeCloseTo(glassX(.82 - pose.drop), 9)
     }
     for (const bad of [NaN, -3, 7]) expect(Object.values(omegaGlassPose(bad)).every(Number.isFinite)).toBe(true)
+  })
+
+  it.each(BUILDS)('%s: swings each skin and mirror about a fixed front pin, independently', async (_name, id) => {
+    const [base, delta] = await loadOmegaShape(id)
+    const body = new OmegaBody()
+    try {
+      body.attachGlb(base, delta)
+      const hull = body.object.getObjectByName('omega-body')!
+      const draw = hull.getObjectByName('Merged static surfaces') as THREE.Mesh
+      const position = draw.geometry.attributes.position
+      const point = new THREE.Vector3(), home = new THREE.Vector3()
+      for (const side of [-1, 1] as const) {
+        const pin = new THREE.Vector3(side * HINGE_X, 0, HINGE_Z)
+        let previous = 0
+        for (let step = 0; step <= 20; step++) {
+          body.setFrontDoor(side, step / 20)
+          let reach = 0, radiusError = 0, mirror = 0
+          for (let i = 0; i < position.count; i++) {
+            home.fromBufferAttribute(position, i)
+            draw.getVertexPosition(i, point)
+            if (home.x * side < 0 && !point.equals(home)) throw Error('Opposite door moved')
+            if (home.z < HINGE_Z - .001 && !point.equals(home)) throw Error('Fender moved')
+            if (home.x * side > 1.1 && home.y > .49 && home.y < .61 && Math.abs(home.z + .67) < .07) {
+              mirror = Math.max(mirror, side * (point.x - home.x))
+            }
+            if (home.distanceToSquared(point) < 1e-12) continue
+            if (point.y < .3 && (point.z < HINGE_Z || Math.abs(home.x) > HINGE_X && home.z < -.25)) {
+              throw Error('Door carries the flare or crosses the front jamb')
+            }
+            radiusError = Math.max(radiusError, Math.abs(point.distanceTo(pin) - home.distanceTo(pin)))
+            if (home.z > 0 && home.y < .45 && Math.abs(home.x) > .98) {
+              if (point.z > home.z + .01) throw Error('Latch slid toward the rear')
+              reach = Math.max(reach, side * (point.x - home.x))
+            }
+          }
+          expect(radiusError).toBeLessThan(1e-6)
+          if (step) {
+            expect(reach).toBeGreaterThan(previous)
+            expect(mirror).toBeGreaterThan(0)
+          }
+          previous = reach
+        }
+        expect(previous).toBeGreaterThan(.75)
+        body.setFrontDoor(side, 0)
+      }
+    } finally { body.dispose() }
+  })
+
+  it('clips each descending front and rear window at the belt in its original plane, even mid-swing', async () => {
+    const [base] = await loadOmegaShape(0)
+    const body = new OmegaBody()
+    try {
+      body.attachGlb(base)
+      const parts = body.sculptedParts!
+      const moving = parts.movingGlass!.mesh.geometry
+      const trailing = 3 * (triangles(parts.roof) + triangles(parts.fixedGlass))
+      const point = new THREE.Vector3(), normal = new THREE.Vector3()
+      const homeNormal = new THREE.Vector3()
+      for (const open of [0, .35, .7, 1]) {
+        body.setDriverDoor(open)
+        const inverse = body.driverDoorMatrix!.clone().invert()
+        for (const t of [.001, .1, .3, .6, .9, 1, .6, .3, .001]) {
+          body.setRoofOpen(t)
+          const seen = new Set<string>()
+          // The side windows precede the tailgate and roof in the moving batch.
+          for (let i = 0; i < moving.drawRange.count - trailing; i++) {
+            point.fromBufferAttribute(moving.attributes.position, i)
+            if (point.z > 1.5) break
+            normal.fromBufferAttribute(moving.attributes.normal, i)
+            const front = point.z < .22
+            if (front && point.x < 0) {
+              point.applyMatrix4(inverse)
+              normal.transformDirection(inverse)
+            }
+            seen.add(Math.sign(point.x) + ':' + front)
+            homeNormal.set(Math.sign(point.x), SIDE_GLASS_LEAN, 0).normalize()
+            expect(Math.abs(normal.dot(homeNormal))).toBeCloseTo(1, 5)
+            expect(Math.abs(point.x)).toBeCloseTo(glassX(point.y), 5)
+            expect(point.y).toBeGreaterThanOrEqual(Math.fround(SIDE_GLASS_FOOT_Y))
+          }
+          expect(seen.size).toBe(omegaGlassPose(t).drop < .32 ? 4 : 0)
+        }
+      }
+    } finally { body.dispose() }
   })
 
   it('keeps Omega glass forceSinglePass and LOD2 opaque receiveShadow parity (#151)', async () => {
@@ -762,7 +847,6 @@ describe('Omega sculpted meshes mounted', () => {
         })
       }
       const total = (root: THREE.Object3D) => triangles(root) * 3
-      const rearStart = total(parts.glass.left) + total(parts.glass.right)
       const trailing = total(parts.roof) + total(parts.fixedGlass)
       const home = rearTriangles()
       const planeY = Math.fround(0.525)
@@ -784,6 +868,9 @@ describe('Omega sculpted meshes mounted', () => {
         expect(visibleGlass).toEqual([t === 0 ? parts.closedGlass : parts.movingGlass!.mesh])
         if (t === 0) continue
 
+        // Side panes now clip too, so the tailgate's start changes with each stroke.
+        let rearStart = 0
+        while (rearStart < moving.drawRange.count - trailing && position.getZ(rearStart) < 1.5) rearStart++
         const rearCount = moving.drawRange.count - rearStart - trailing
         expect(rearCount).toBeGreaterThanOrEqual(0)
         expect(rearCount % 3).toBe(0)

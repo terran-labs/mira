@@ -9,6 +9,7 @@
  * missing and the game must fall back to WebGL. Passes (exit 0) when both players load,
  * render, connect to the room over ws:// and see each other move.
  */
+import { tmpdir } from 'node:os'
 import { chromium } from 'playwright-core'
 
 const base = process.argv[2]
@@ -54,11 +55,11 @@ try {
     inviteOrigin: location.origin,
     hud: document.getElementById('hud')?.textContent.split('\n').slice(0, 2).join(' | '),
   }))
-  await b.screenshot({ path: '/tmp/syn3h-venue-check.png' })
+  await b.screenshot({ path: `${tmpdir()}/syn3h-venue-check.png` })
   ok = moved > 3 && errors.length === 0
   console.log(JSON.stringify({ browser, movedOnOtherScreen: +moved.toFixed(1), errors }, null, 2))
 } finally {
   await Promise.all(browsers.map((b) => b.close()))
 }
-console.log(ok ? 'VENUE CHECK OK, screenshot /tmp/syn3h-venue-check.png' : 'VENUE CHECK FAILED')
+console.log(ok ? `VENUE CHECK OK, screenshot ${tmpdir()}/syn3h-venue-check.png` : 'VENUE CHECK FAILED')
 process.exit(ok ? 0 : 1)

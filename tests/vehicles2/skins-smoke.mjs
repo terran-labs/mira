@@ -1,6 +1,7 @@
+import { tmpdir } from 'node:os'
 import { chromium } from 'playwright-core'
 import fs from 'node:fs'
-const out = '/tmp/syn3h-vehicles2'
+const out = `${tmpdir()}/syn3h-vehicles2`
 fs.mkdirSync(out, {recursive: true})
 const browser = await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=metal','--ignore-gpu-blocklist']})
 try {

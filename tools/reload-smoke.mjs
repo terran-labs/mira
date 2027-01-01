@@ -1,11 +1,12 @@
 /** Tests proposed main.ts integration without changing it. Owns port 5186 for this run. */
+import { tmpdir } from 'node:os'
 import { createServer } from 'vite';
 import { chromium } from 'playwright-core';
 import { integrateResume } from './resume-integration.mjs';
 import { manualReload } from './manual-reload.mjs';
 import { serveStable } from './serve-stable.mjs';
 import assert from 'node:assert/strict';
-const roomServer = await serveStable({ dir: process.argv[2] ?? '/tmp/syn3h-stable-verify', port: 0 });
+const roomServer = await serveStable({ dir: process.argv[2] ?? `${tmpdir()}/syn3h-stable-verify`, port: 0 });
 const port = roomServer.server.address().port;
 const vite = await createServer({ configFile:false, plugins:[{name:'resume-test-integration',enforce:'pre',transform(code,id){if(id.endsWith('/src/main.ts'))return integrateResume(code);}},manualReload()],server:{host:'127.0.0.1',port:5186,strictPort:true,proxy:{'/ws':{target:`ws://127.0.0.1:${port}`,ws:true}}} });
 let browser;
@@ -39,7 +40,7 @@ try {
   await page.waitForTimeout(500);
   assert.equal(await page.evaluate(()=>window.resumePageIdentity),marker);
   console.log('PASS full reload event keeps the running game and displays notice');
-  await page.screenshot({path:'/tmp/syn3h-resume-notice.png'});
+  await page.screenshot({path:`${tmpdir()}/syn3h-resume-notice.png`});
   await Promise.all([page.waitForEvent('load'),page.click('#mira-build-notice')]);
   await page.waitForFunction(()=>window.miraNet?.connected);
   assert.equal(await page.evaluate(()=>window.resumePageIdentity),undefined);

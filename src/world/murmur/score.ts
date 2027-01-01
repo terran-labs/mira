@@ -1,5 +1,5 @@
 /**
- * The Murmur's score (issue #1094): what the flock is doing at a moment of the room clock.
+ * Score for the laboratory's vehicle drawing exhibit (#1094). Rift uses flight.ts.
  *
  * Owner, 24 December 2026: "One mind, the mirror." The flock greets a visitor by drawing the
  * visitor's vehicle in the sky, flies it alongside, and draws an arrow toward the nearest sea.
@@ -66,7 +66,7 @@ export const WANDER = { x: [46, 16], z: [38, 14] } as const
 /** Wingbeats per second: two rates, so the flock does not beat in step. */
 export const FLAP_HZ: readonly number[] = [4.3, 5.1]
 
-/** Which way a person's driver looks, and how near the drawing must come to be seen (`view.ts`). */
+/** Which way a person's driver looks, and how near the drawing must come to be seen. */
 export interface MurmurView {
   /** Turn about the vertical, radians: 0 looks toward -Z. */
   yaw: number

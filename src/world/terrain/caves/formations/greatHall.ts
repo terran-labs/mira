@@ -338,7 +338,9 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
           const y = roof.y + (rim.y - roof.y) * (1 - v) ** 3 - v * length
           const rootShare = medium ? Math.max(0, 1 - v / 0.32) : 0
           if (rootShare) bd.roots.push(bd.pos.length, rim.nx, rim.ny, rim.nz, rootShare)
-          vertex(px, y, pz, p, (0.78 + 0.22 * v) * (1 - rootShare))
+          // A thin, upturned end drains faster than the adjoining fold.
+          const lip = medium ? Math.max(0, 1 - Math.abs(u - 0.9) * 18) * Math.min(1, v * v * 2.5) : 0
+          vertex(px, y, pz, p, (0.78 + 0.22 * v) * (1 - rootShare) * (1 - 0.44 * lip))
         }
         if (i && j) {
           const k = bd.pos.length / 3 - 1, l = k - rows * 2 - 1

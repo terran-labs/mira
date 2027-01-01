@@ -1142,6 +1142,15 @@ export const skyStarlightBrightness = defineParam<number>({
   // The owner, 15 December 2026, on the night level card (#715): "0.25, moody".
   default: 0.25, min: 0.05, max: 3, step: 0.01,
 })
+/**
+ * Moonlight (#1844): how many times the plain starlight key the night's directional light is. The sky's own fill
+ * stays as dark as `sky.starlightBrightness` sets it, so this is how hard the night is lit, not how bright its shade is.
+ */
+export const skyMoonlight = defineParam<number>({
+  id: 'sky.moonlight', label: 'Moonlight: how strongly it lights the land and casts shadows', group: 'Sky', scope: 'client',
+  // The owner, 31 December 2026, on the moonlight card (#1844): "Soft".
+  default: 3.5, min: 1, max: 14, step: 0.5,
+})
 /** The share of the air's height at which sky.terminatorScale starts easing back to 1 (issue 640). */
 export const skyTerminatorScaleFrom = defineParam<number>({
   id: 'sky.terminatorScaleFrom', label: 'Terminator: spread eases out from (share of the air)', group: 'Sky', scope: 'world',

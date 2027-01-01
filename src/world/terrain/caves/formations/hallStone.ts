@@ -5,7 +5,7 @@ import type { CavernPlacement } from '../cavernShape'
 import type { CavernRockMesh, CavernVolume } from '../cavernVolume'
 import { isSeaCavern } from '../seaCaveLayout'
 import { isFeaturePermitted, resolveBiomeContext } from '../../../biomeCanon'
-import { WonderBuilder, indexCavernRockSurface, paletteForCavern, type BiomeWonderPalette, type WonderLod } from './types'
+import { WonderBuilder, paletteForCavern, type BiomeWonderPalette, type WonderLod } from './types'
 import { type SpeleothemSite, buildSpeleothems, planSpeleothems } from './speleothems'
 import { buildGreatHall, hallVault, hasHallSpace } from './greatHall'
 import { hallSand } from './hallSand'
@@ -59,9 +59,8 @@ export function planStone(
   if (density <= 0 || hotChamber || !isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'geology:cave-dripstone')) {
     return { placement: c, palette, speleothems: [] }
   }
-  const buckets = indexCavernRockSurface(c, volume)
-  const sites = planSpeleothems(c, buckets)
-  return { placement: c, palette, ground: new HeightSampler(data), rock: volume.rock, speleothems: sites.filter(site => site.seed / 0x100000000 < density) }
+  const speleothems = planSpeleothems(c, volume.rock, density)
+  return { placement: c, palette, ground: new HeightSampler(data), rock: volume.rock, speleothems }
 }
 
 /** Only called by the terrain worker, after the full rock is available. */

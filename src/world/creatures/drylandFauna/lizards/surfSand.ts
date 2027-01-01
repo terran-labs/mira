@@ -4,10 +4,11 @@ import { retire } from '../../../../core/retire'
 import { groundColour } from '../../../../vehicles/effects/groundTone'
 import { GroundShade } from '../../groundShade'
 import type { Ground } from '../../worldFauna/sculpt'
+import { loosePiece } from './court'
 import type { Blade } from './paddles'
 
 /** Four grains per instance. Every board shares the same draw and the
- * court stone shader. The hull shades the sand even on a phone. */
+ * court pieces shader. The hull shades the sand even on a phone. */
 export function edgeSand(top:T.Group,stone:T.Material,ground:Ground,mobile:boolean) {
   const hulls=Array.from({length:4},()=>new T.Object3D())
   const shade=new GroundShade(hulls.map(()=>({x:.025,z:0,long:.49,wide:.28,low:0,close:1.35})),ground,mobile)
@@ -16,7 +17,7 @@ export function edgeSand(top:T.Group,stone:T.Material,ground:Ground,mobile:boole
   const specks=[[0,0,0,1],[-2.8,1,3,.67],[2,-1.5,-1,.54],[4,2,1,.79]].map(([x,y,z,r])=>
     new T.SphereGeometry(r,5,3).scale(1.45,.61,.96).translate(x,y,z))
   const capacity=mobile ? 60 : 96
-  const grains=new T.InstancedMesh(mergeGeometries(specks),stone,capacity)
+  const grains=new T.InstancedMesh(loosePiece(mergeGeometries(specks),capacity),stone,capacity)
   for(const g of specks) g.dispose()
   grains.name='Sand off the leaf'
   const at=new T.Object3D(), tint=new T.Color()

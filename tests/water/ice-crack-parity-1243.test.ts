@@ -124,6 +124,18 @@ function crackSignal(noise: (x: number, y: number, z: number) => number, wx: num
 }
 
 describe('ice field crack parity across WebGPU f16, WebGPU f32, and WebGL 2 (#1243)', () => {
+  it('keeps level ice and faceted ice in separate material caches (#1509)', () => {
+    params.set(qualityProfile.def.id, 1)
+    const phone = createSeaIceMaterial()
+    params.set(qualityProfile.def.id, 2)
+    const desktop = createSeaIceMaterial()
+    try {
+      expect(phone.customProgramCacheKey()).not.toBe(desktop.customProgramCacheKey())
+    } finally {
+      phone.dispose()
+      desktop.dispose()
+    }
+  })
   it.each([
     ['sheet', { clipmap: true, leads: true }],
     ['apron', { clipmap: false, leads: true }],

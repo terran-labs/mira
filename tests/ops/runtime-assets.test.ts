@@ -52,7 +52,9 @@ describe('allowlist', () => {
   })
   it('allows hashed Option C vehicle GLBs under /assets/vehicles/ while rejecting legacy or unhashed models', () => {
     expect(allowed({ kind: 'model', path: '/assets/vehicles/omega-base.a1b2c3d4.glb' })).toBeTruthy()
-    expect(allowed({ kind: 'model', path: '/assets/vehicles/omega-delta-6x6.C9SGhNfu.glb' })).toBeTruthy()
+    expect(allowed({ kind: 'model', path: '/assets/vehicles/omega-leviathan.C9SGhNfu.glb' })).toBeTruthy()
+    expect(allowed({ kind: 'model', path: '/assets/vehicles/cyber-base.C9SGhNfu.glb' })).toBeTruthy()
+    expect(allowed({ kind: 'model', path: '/assets/vehicles/buggy-base.C9SGhNfu.glb' })).toBeNull()
     expect(allowed({ kind: 'model', path: '/assets/vehicles/omega-base.glb' })).toBeNull()
     expect(allowed({ kind: 'model', path: '/assets/vehicles/omega-unhashed.glb' })).toBeNull()
     expect(allowed({ kind: 'model', path: '/assets/omega-base.a1b2c3d4.glb' })).toBeNull()

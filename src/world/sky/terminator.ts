@@ -47,6 +47,17 @@ export const AMBIENT_HEIGHTS = [-0.3, 0.03, 0.6] as const
 /** The most a place's sky light or fog is brightened over the camera's (a day side seen from night). */
 export const AMBIENT_SCALE_MAX = 24
 
+/**
+ * A dusk or day key of the sky's light for an eye that has adapted to the night. On a small planet land a few hundred metres
+ * off can still be in twilight, and through the night's exposure its snow clipped to flat white (#1844). Its sky gives
+ * it no more than moonlit land here has: `here` is the light on level ground at the camera, `night` the deep night's key, `share` how far the eye is in that night: 0 by day and above
+ * the air, where the day side is meant to be bright. Never under the night's own key.
+ */
+export function duskLandKey(dusk: number, night: number, here: number, share: number): number {
+  const most = Math.max(night, here)
+  return dusk > most ? dusk + (most - dusk) * clamp(share, 0, 1) : dusk
+}
+
 /** What the renderer reads each frame, written by Environment. */
 export const terminatorLive = {
   on: 0,

@@ -464,7 +464,11 @@ export class FaunaBatch {
         if (!found) { found = plan(animal); known?.set(name, found) }
         return found
       }
-      const plans = this.animals.map(a => a.root.userData.afloat ? undefined : planOf(a))
+      const plans: (Footprint | undefined)[] = []
+      for (const a of this.animals) {
+        plans.push(a.root.userData.afloat ? undefined : planOf(a))
+        yield
+      }
       if (this.shade) this.shade.plant(plans)
       else top.add((this.shade = new GroundShade(plans, ground, !shadows)).mesh)
     }

@@ -42,7 +42,6 @@ export const MEET = {
   manatee: { planet: 'swamp', lives: 'Manatees live' },
   'glow-shrimp': { planet: 'swamp', lives: 'Glow shrimp live' },
   archerfish: { planet: 'swamp', lives: 'Archerfish live' },
-  'dust-skimmer': { planet: 'ares', lives: 'Dust skimmers glide' },
   'rust-tumbler': { planet: 'ares', lives: 'Rust tumblers roll' },
   bigfoot: { planet: 'alpine', lives: 'Bigfoot lives' },
   'bigfoot-home': { planet: 'alpine', lives: 'Bigfoot lives' },
@@ -73,6 +72,7 @@ export const MEET_ANIMALS = Object.keys(MEET) as MeetAnimal[]
 /** The animal a link names, however it is typed, or undefined when it names none we know. */
 export function meetAnimal(raw: string | null | undefined): MeetAnimal | undefined {
   const name = raw?.trim().toLowerCase().replace(/[\s_]+/g, '-') ?? ''
+  if (name === 'gecko') return 'mire-gecko'
   return MEET_ANIMALS.find(animal => animal === name)
 }
 
