@@ -209,6 +209,7 @@ async function main(): Promise<void> {
     const submerged = Boolean(lens && terrain.liquidKindAt?.(lens.x, lens.z) !== 'lava' &&
       (lens.under || lens.y < (terrain.liquidHeightAt?.(lens.x, lens.z) ?? -Infinity) && lens.y > terrain.heightAt(lens.x, lens.z)))
     linkHold = linkCameraHold(camera, () => terrain.wrapSize ?? 0, {
+      frameSeconds: () => game.lastFrameMs / 1000,
       ground: (x, z) => submerged ? terrain.heightAt(x, z) : Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity),
       ...(submerged ? { ceiling: (x: number, z: number) => (terrain.liquidHeightAt?.(x, z) ?? Infinity) - 0.3 } : {}),
       clear: (x, z, r) => terrain.meetClear?.(x, z, r) ?? true,
