@@ -10,10 +10,10 @@ const fakeInput = () => {
 }
 
 describe('vehicle accessories', () => {
-  it('lists what each vehicle has: wings on the buggy, a mode on the jet, Zorb on all', () => {
+  it('lists what each vehicle has: wings on the buggy, a mode on the jet, Zorb on all except Rey', () => {
     for (const kind of ['buggy', 'buggy-syn3h', 'buggy-classic'] as const) expect(ACCESSORIES[kind]).toContain(WINGS)
     expect(ACCESSORIES.jet).toContain(FLIGHT)
-    for (const kind of Object.keys(ACCESSORIES)) expect(accessoriesOf(kind)).toContain(ZORB)
+    for (const kind of Object.keys(ACCESSORIES)) expect(accessoriesOf(kind).includes(ZORB)).toBe(kind !== 'rey')
     expect(accessoriesOf('hovercraft')).not.toContain(WINGS)
     expect(accessoriesOf('jet')).not.toContain(WINGS)
     // A kind added later without an entry still gets Zorb, the horn, Flip upright and Lift me out.

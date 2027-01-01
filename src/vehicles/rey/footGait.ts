@@ -535,7 +535,7 @@ export class ReyFootGait {
     }
     this.hadTerrainProbe = probe !== undefined
 
-    const effort = smooth(Math.max(0, Math.min(1, (speed - 1.65) / 4.6)))
+    const effort = smooth(Math.max(0, Math.min(1, (speed - reyWalkSpeed.value) / 4.6)))
     this.runBlend += (effort - this.runBlend) * (reseat ? 1 : 1 - Math.exp(-10 * dt))
     if (speed < 0.22 && (reseat || translation <= dt * 0.22)) {
       this.moving = false

@@ -6426,7 +6426,7 @@ export class Shell implements System {
     const st = this.vehicleToastState
     if (!vehicle) { st.vehicle = null; return }
     const v = vehicle as Vehicle & { hoverMode?: boolean; roofOpen?: number }
-    const wings = Boolean(v.wingsOpen)
+    const wings = v.kind === 'rey' ? v.input.special : Boolean(v.wingsOpen)
     const zorbed = Boolean(v.zorbed)
     const hover = v.kind === 'jet' ? !v.input.special : Boolean(v.hoverMode)
     const roofOpen = typeof v.roofOpen === 'number' ? v.roofOpen > 0.5 : false
@@ -6463,7 +6463,7 @@ export class Shell implements System {
     this.helpStateCache.init = false
     if (kind !== this.activeVehicleKind) this.game.input.hoverSubTrim = false
     this.activeVehicleKind = kind
-    // Rey jumps on Space and switches his board on Shift (Input.jumpOnSpace).
+    // Rey jumps on Space and switches his board on Z (Input.jumpOnSpace).
     this.game.input.jumpOnSpace = kind === 'rey'
     this.game.input.hoverStrafeEnabled = kind === 'hovercraft' && hoverStrafeThrust.value > 0
     this.activeVehicleConfig = resolveVehicleConfig(kind, config)
@@ -7493,7 +7493,7 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
       hintInput.kind = activePlayer.kind; hintInput.touch = shell.touch.inUse; hintInput.altitude = clearance
       hintInput.speed = speed; hintInput.steer = input.x; hintInput.pitch = input.y; hintInput.throttle = input.z
       hintInput.hoverMode = !input.special; hintInput.canLiftOut = activePlayer.canLiftOut; hintInput.canLift = activePlayer.canLift
-      hintInput.zorbed = activePlayer.zorbed; hintInput.zorbAvailable = zorbSpeed.value > 0
+      hintInput.zorbed = activePlayer.zorbed; hintInput.zorbAvailable = activePlayer.kind !== 'rey' && zorbSpeed.value > 0
       hintInput.x = p.x; hintInput.z = p.z
       hintInput.drives = !input.brakes && !shell.towing && !activePlayer.object.userData.autopilot && !activePlayer.body.isKinematic()
       hint = hints.update(dt, hintInput)

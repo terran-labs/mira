@@ -47,15 +47,13 @@ export interface GliderDeployState {
   open: boolean
   /** Opened by the fall itself, not by a held key. Stays open until landing or a tap. */
   auto: boolean
-  /** The board key was pressed in the air: stay open without holding jump. */
-  latch: boolean
   /** Let go on purpose in this fall: it stays down for the dive until a key asks again. */
   dropped: boolean
   /** The board toggle on the last step. Null before the first: a board already on is no press. */
   special: boolean | null
 }
 
-export const newGliderDeployState = (): GliderDeployState => ({ open: false, auto: false, latch: false, dropped: false, special: null })
+export const newGliderDeployState = (): GliderDeployState => ({ open: false, auto: false, dropped: false, special: null })
 
 export interface GliderDeployInput {
   /** False on the ground, on a rail, towed, climbing, in liquid, upside down or switched off. */
@@ -74,7 +72,7 @@ export interface GliderDeployInput {
  * Decide whether the board is overhead this step.
  *
  * Held jump opens it above `GLIDER_MIN_CLEARANCE` once falling, and letting go drops it for a
- * dive. Pressing the board key in the air latches it open without a held key. On foot it also
+ * dive. Switching the board in the air puts it at the feet. On foot it also
  * opens by itself on a long fall or a forward leap from height, as the old precipice glide did,
  * and then stays open until the ground unless jump is tapped. A board let go of stays down for
  * the rest of that fall unless a key asks again. It closes at the handoff height, lower on foot
@@ -85,12 +83,15 @@ export function stepGliderDeploy(state: GliderDeployState, q: GliderDeployInput)
   const lifted = !q.special && state.special === true
   state.special = q.special
   if (!q.eligible || !Number.isFinite(q.altitude + q.vy)) {
-    state.open = state.auto = state.latch = state.dropped = false
+    state.open = state.auto = state.dropped = false
     return false
   }
-  if (pressed && q.altitude > GLIDER_MIN_CLEARANCE) state.latch = true
-  if (lifted) state.latch = false
-  const hold = q.jumpHeld || state.latch
+  if (pressed || lifted) {
+    state.open = state.auto = false
+    state.dropped = true
+    return false
+  }
+  const hold = q.jumpHeld
   const handoff = q.special ? GLIDER_BOARD_HANDOFF : GLIDER_FOOT_HANDOFF
   if (state.open) {
     if (hold) state.auto = false

@@ -105,14 +105,14 @@ export class Cliff {
   }
 
   drive(body: RAPIER.RigidBody, v: RAPIER.Vector, dt: number, forward: number, across: number,
-    rope: boolean, out: Vector3) {
+    rope: boolean, out: Vector3, sprint = false) {
     const n = this.normal, speed = Math.hypot(v.x, v.z)
     if (!this.mode) {
-      this.sprint = !rope && speed > 8 ? 1 : 0
+      this.sprint = !rope && (sprint || speed > 8) ? 1 : 0
       this.phase = 0
     }
     if (forward < .75) this.sprint = 0
-    else if (!rope) this.sprint = Math.min(1, this.sprint + dt * .67)
+    else if (!rope && sprint) this.sprint = 1
     this.mode = rope ? 'rappel' : this.sprint >= 1 ? 'sprint' : 'crawl'
     const scale = Math.max(1, Math.hypot(forward, across))
     const dir = this.motion.copy(this.rise).multiplyScalar(forward).addScaledVector(this.right, across).divideScalar(scale)
