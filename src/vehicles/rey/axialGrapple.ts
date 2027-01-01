@@ -74,16 +74,16 @@ export function axialGrapple(wrist: T.Group, pelvis: T.Group) {
       .rotateZ(RAKE - Math.PI / 2).translate(s * .042, -s * .042, 0), brass)
 
     // Standoffs leave a finger-width channel between the barrel and the rail.
-    add(loft([[-.102, 0, 0], [-.098, .014, .018], [-.087, .014, .018],
+    add(loft([[-.113, 0, 0], [-.113, .011, .017], [-.108, .014, .022], [-.087, .014, .022],
       [-.023, .016, .031], [-.014, 0, 0]], 8, undefined, .52)
       .rotateX(Math.PI / 2).translate(s * .054, BRACE.y, 0), shell)
   }
-  const ribs: Section[] = [[-.060, 0, 0], [-.056, .017, .017]]
+  const ribs: Section[] = [[-.055, 0, 0], [-.051, .016, .016]]
   for (let i = -2; i <= 2; i++) {
     const x = i * .016
     ribs.push([x - .006, .015, .015], [x, .017, .017], [x + .004, .017, .017])
   }
-  ribs.push([.056, .017, .017], [.060, 0, 0])
+  ribs.push([.051, .016, .016], [.055, 0, 0])
   add(loft(ribs, 10).rotateZ(-Math.PI / 2).translate(...BRACE.toArray()), frame)
   mergeStatic(barrel)
   barrel.visible = false

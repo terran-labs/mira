@@ -93,14 +93,17 @@ export class GrapplePose {
 
     // Project the common grip into both arms' reachable spheres. Recompute
     // roll and aim after each correction, including on a very short cast.
-    for (let i = 0; i < 5; i++) {
+    for (let remaining = 5; remaining >= 0; remaining--) {
       d.subVectors(this.anchor, pivot)
       const length = d.length()
       if (length < 1e-7) d.copy(FORWARD)
       else d.divideScalar(length)
       if (length < MUZZLE + .005) pivot.copy(this.anchor).addScaledVector(d, -MUZZLE - .005)
       this.turn.setFromUnitVectors(FORWARD, d).multiply(LEVEL)
-      const left = w && this.constrain(leftArm, LEFT_CUFF, w)
+      // Even at the iteration limit the bore must follow the corrected
+      // pivot. Projecting again here would leave the previous angle in use.
+      if (!remaining) break
+      const left = w && this.demand && this.constrain(leftArm, LEFT_CUFF, w)
       const right = this.constrain(rightArm, RIGHT_CUFF, 1)
       if (!left && !right) break
     }
