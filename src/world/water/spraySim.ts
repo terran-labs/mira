@@ -370,6 +370,7 @@ export class SpraySim {
   private dragDrop = 1
   private lastWakeDt = -1
   private wakeSlow = 1
+  private totalWakePoints = 0
   /** Bumped whenever anything visible changes, so the renderer packs at most once per change. */
   version = 0
   constructor(cap: SprayCapacity, private water: SprayWater | null = null, private liquid: 'water' | 'lava' = 'water') {
@@ -391,12 +392,12 @@ export class SpraySim {
     const h = this.water?.liquidHeightAt?.(x, z)
     return h !== undefined && Number.isFinite(h) ? h : fallback
   }
-  get wakePoints() { let n = 0; for (let i = 0; i < this.armCount.length; i++) n += this.armCount[i]; return n }
-  private hasWake() { for (let i = 0; i < this.armCount.length; i++) if (this.armCount[i] > 0) return true; return false }
+  get wakePoints() { return this.totalWakePoints }
+  private hasWake() { return this.totalWakePoints > 0 }
   get vehicleCount() { return this.vehicles.size }
 
   clear() {
-    this.dropletCount = this.ringCount = this.ringNext = this.rippletCount = this.rippletNext = 0
+    this.dropletCount = this.ringCount = this.ringNext = this.rippletCount = this.rippletNext = this.totalWakePoints = 0
     this.armStart.fill(0); this.armCount.fill(0); this.armHeadActive.fill(0); this.armKind.fill(0); this.slotUsed.fill(0)
     this.vehicles.clear(); this.crossings.clear(); this.version++
   }
@@ -495,10 +496,13 @@ export class SpraySim {
         let start = this.armStart[arm]
         const base = arm * P
         // Oldest first: drop expired points from the tail of the ring.
+        let expired = 0
         while (count > 0 && p[(base + start) * W + WAGE] + dt >= p[(base + start) * W + WLIFE]) {
           start = start + 1 === P ? 0 : start + 1
           count--
+          expired++
         }
+        if (expired > 0) this.totalWakePoints -= expired
         this.armStart[arm] = start; this.armCount[arm] = count
         if (count > 0) {
           hasWakeAfter = true
@@ -569,7 +573,7 @@ export class SpraySim {
       slot = evicted.slot; this.vehicles.delete(oldest!)
       const { seen: was, submerged, x: ex, z: ez, depth, deepest, under, leadUnder, leadDeepest, leadFired, exitCounted, exitAt, clearAt, enterAt, transSeq, transStage } = evicted
       this.crossings.set(oldest!, { seen: was, submerged, x: ex, z: ez, depth, deepest, under, leadUnder, leadDeepest, leadFired, exitCounted, exitAt, clearAt, enterAt, transSeq, transStage })
-      for (let a = 0; a < ARMS; a++) { this.armCount[slot * ARMS + a] = 0; this.armHeadActive[slot * ARMS + a] = 0 }
+      for (let a = 0; a < ARMS; a++) { this.totalWakePoints -= this.armCount[slot * ARMS + a]; this.armCount[slot * ARMS + a] = 0; this.armHeadActive[slot * ARMS + a] = 0 }
     }
     this.slotUsed[slot] = 1
     this.armKind.fill(0, slot * ARMS, slot * ARMS + ARMS)
@@ -1465,7 +1469,7 @@ export class SpraySim {
       const dxp = x - p[o + WX], dzp = z - p[o + WZ]
       if (dxp * dxp + dzp * dzp < spacing * spacing) return
     }
-    if (count === P) { this.armStart[arm] = (this.armStart[arm] + 1) % P; count--; p[(arm * P + this.armStart[arm]) * W + WLINK] = 0 }
+    if (count === P) { this.armStart[arm] = (this.armStart[arm] + 1) % P; count--; this.totalWakePoints--; p[(arm * P + this.armStart[arm]) * W + WLINK] = 0 }
     const o = (arm * P + (this.armStart[arm] + count) % P) * W
     p[o + WX] = x; p[o + WY] = h[head + 1]; p[o + WZ] = z; p[o + WVX] = sx * drift; p[o + WVZ] = sz * drift
     p[o + WAGE] = 0; p[o + WLIFE] = life; p[o + WWIDTH] = half; p[o + WSTRENGTH] = strength; p[o + WSPREAD] = spread
@@ -1473,6 +1477,7 @@ export class SpraySim {
     // Metres from where this piece began, for its soft ends.
     if (p[o + WLINK]) { const l = (arm * P + (this.armStart[arm] + count - 1) % P) * W; const dxl = x - p[l + WX], dzl = z - p[l + WZ]; p[o + WRUN] = p[l + WRUN] + Math.sqrt(dxl * dxl + dzl * dzl) } else p[o + WRUN] = 0
     this.armCount[arm] = count + 1
+    this.totalWakePoints++
   }
   private off(s: VehicleState, except = -1) { for (let a = 0; a < ARMS; a++) if (a !== except) this.armHeadActive[s.slot * ARMS + a] = 0 }
 

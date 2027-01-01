@@ -19,12 +19,15 @@
  */
 import { DataUtils } from 'three/webgpu'
 import { aerialMie, aerialRayleigh, aerialScattering, fogDayDensity, fogNightDensity, fogNightLight } from '../../../shared/previewParams'
+import { skyDensity } from '../weather/planetWeather'
 import type { PlanetRecipe } from '../planetRecipes'
 import { aerialLive, aerialPerspective, createAerialResult, updateAerialLive, type AerialAir } from '../sky/aerialPerspective'
-import { ATMO_EYE_HEIGHT, RAYLEIGH_SCALE_SHARE } from '../sky/planetaryAtmo'
+import { fireVaultHorizonShare } from '../weather/volcanicSky'
+import { aboveLimb, RAYLEIGH_SCALE_SHARE } from '../sky/planetaryAtmo'
 import { IBL_GROUND_BOUNCE_GAIN } from '../sky/SkyEnvironmentMap'
-import { lowSunGrade, luminance, nightAmount, type RGB, type Vec3 } from '../sky/skyMath'
-import { alpineValleyMistFactorCpu, hazeDepth } from '../weather/fog'
+import { lowSunGrade, luminance, moonAmount, nightAmount, type RGB, type Vec3 } from '../sky/skyMath'
+import { MOON_MIST, MOON_MIST_THICKER, alpineValleyMistFactorCpu, hazeDepth, valleyCompression } from '../weather/fog'
+import { moonlightHere, moonlitHaze } from '../sky/starlightNight'
 import { SKY_HAZE_TOP, skyHazeDepthCpu } from '../weather/haze'
 import { HORIZON_BALANCED_A, evalHorizonAerialVeil, horizonBlendWeight, veilGrazing } from '../weather/horizonBlend'
 import { own } from './farLight'
@@ -55,6 +58,8 @@ const smooth = (a: number, b: number, v: number): number => { const t = clamp01(
 
 /** A world's air under a sun, seen from a height: what every sum below needs. */
 export interface FarAir {
+  limb: number
+  vault: FarWorld['sky']['vault']
   /** False without air: nothing is hidden and nothing added. */
   on: boolean
   eye: number
@@ -66,6 +71,8 @@ export interface FarAir {
   aerial: AerialAir | null
   rayleigh: number
   mist: number
+  /** The moon's light in that mist. */
+  moonMist: RGB
   /** The horizon's colours, night mist in them, and the haze's hue at the brightness of one. */
   toward: RGB; away: RGB; side: RGB; mid: RGB
   tint: RGB; tinted: number
@@ -82,7 +89,7 @@ export interface FarAir {
 /** The game's haze settings for a world under this sky (`fog.ts` `hazeNow`, `updateFogLighting`; `Environment.ts`). */
 export function farAir(recipe: PlanetRecipe, sky: FarWorld['sky'], eye: number, sea: number, strength = 1): FarAir {
   const num = (id: string, fallback: number): number => { const v = recipe.values[id]; return typeof v === 'number' && Number.isFinite(v) ? v : fallback }
-  const { sun, light, fog } = sky, air = Math.max(0, num('world.atmosphere', 1)), night = nightAmount(sun[1])
+  const { sun, light, fog } = sky, air = skyDensity(recipe.values['terrain.look'], Math.max(0, num('world.atmosphere', 1))), night = nightAmount(sun[1])
   // A setting of the world's that its recipe leaves alone is at its default there, whatever it is here.
   const std = (p: { def: { id: string; default: unknown } }): number => num(p.def.id, Number(p.def.default))
   const day = std(fogDayDensity), dark = std(fogNightDensity)
@@ -90,8 +97,12 @@ export function farAir(recipe: PlanetRecipe, sky: FarWorld['sky'], eye: number, 
   const tint: RGB = [num('weather.hazeTintR', 0.72), num('weather.hazeTintG', 0.62), num('weather.hazeTintB', 0.56)]
   // Night mist: the tint's own hue to the fourth power, as bright as its brightest channel says.
   const fourth = tint.map(v => v ** 4), top = Math.max(...fourth, 1e-6)
-  const level = 1 + (own('sky.starlightBrightness', 0.25) - 1) * night
+  const level = (1 + (own('sky.starlightBrightness', 0.25) - 1) * night)
+    * moonlitHaze(moonlightHere(own('sky.moonlight', 3.5), clamp01(num('world.atmosphere', 1))), moonAmount(sun[1]), Number(recipe.values['terrain.look'] ?? 2))
+  // And what the moon adds to a valley's mist (`fog.ts` `lightValleyMist`).
+  const moonUp = light.sunUp ? 0 : light.casts, moonlit = MOON_MIST * moonUp
   const glow = night * std(fogNightLight) * Math.max(0, level) * clamp01(Math.max(...tint)) / top
+  const compression = valleyCompression(moonAmount(sun[1]))
   const misted = (c: RGB): RGB => [c[0] + fourth[0] * glow, c[1] + fourth[1] * glow, c[2] + fourth[2] * glow]
   const lum = Math.max(luminance(tint), 0.05)
   const round = farPlanetRadius(recipe), radius = Number.isFinite(round) ? round : Infinity
@@ -102,14 +113,20 @@ export function farAir(recipe: PlanetRecipe, sky: FarWorld['sky'], eye: number, 
     aerial = { ...aerialLive, tauR: [0, 0, 0], tauM: [0, 0, 0], warm: [0, 0, 0], ambient: [0, 0, 0] }
     updateAerialLive(atmo, farSkyParams(recipe), sun[1], eye, std(aerialScattering) > 0.5, rayleigh, std(aerialMie), true, aerial)
     if (!aerial.on) aerial = null
+    else if (sky.vault.x > 0) {
+      const { x, y, weight } = sky.vault, share = fireVaultHorizonShare(y)
+      aerial.sunScale *= 1 + (share * (1 - 0.78 * y) - 1) * x * weight
+      for (let i = 0; i < 3; i++) aerial.ambient[i] *= 1 + (share - 1) * x * weight
+    }
   }
   const flat = Math.hypot(sun[0], sun[2])
   return {
+    limb: sky.limb, vault: sky.vault,
     on: air > 0, eye, sea, radius, aerial, rayleigh, strength: Math.max(0, strength),
-    haze: { density: num('weather.hazeDensity', 0.00075) * dense, height: Math.max(1, num('weather.hazeHeight', 80)), sea },
+    haze: { density: num('weather.hazeDensity', 0.00075) * dense * compression, height: Math.max(1, num('weather.hazeHeight', 80)) / compression, sea },
     // The even fog thins with the planet's air, a sixth of the shell's height to a third.
     even: { density: num('weather.fogDensity', 0.0002) * dense, height: atmo ? atmo.shape.height * RAYLEIGH_SCALE_SHARE : 1e9, sea },
-    mist: num('weather.alpineValleyMist', 0),
+    mist: num('weather.alpineValleyMist', 0) * (1 + MOON_MIST_THICKER * moonUp), moonMist: [light.keyLight[0] * moonlit, light.keyLight[1] * moonlit, light.keyLight[2] * moonlit],
     toward: misted(fog.toward), away: misted(fog.away), side: misted(fog.side), mid: misted(fog.mid),
     tint: [tint[0] / lum, tint[1] / lum, tint[2] / lum], tinted: clamp01(num('weather.hazeTintAmount', 0.35)),
     lobe: LOBE_DAY + (LOBE_LOW_SUN - LOBE_DAY) * lowSunGrade(sun[1]),
@@ -155,7 +172,7 @@ export function farAirAt(a: FarAir, turn: number, dist: number, y: number, out: 
   const veil = Math.min(evalHorizonAerialVeil(L, y, a.sea, blend, -over, a.rayleigh).veil, a.aerial ? 1 : 1 - clear)
   const mist = a.mist > 0 ? alpineValleyMistFactorCpu(a.eye, y, L, a.sea, a.mist) : 0
   for (const lit of [0, 1]) {
-    horizonColour(a, along, rise, lit, bare)
+    horizonColour(a, along, a.vault.x > 0 && a.vault.weight > 0 ? 2.3 * aboveLimb(rise, a.limb) : rise, lit, bare)
     tinted(a, bare, hazed)
     if (a.aerial) aerialPerspective(a.aerial, y, L, cosine, lit, 1, seen)
     const mistLight = luminance(bare)
@@ -165,7 +182,7 @@ export function farAirAt(a: FarAir, turn: number, dist: number, y: number, out: 
       let light = keep * (hazed[i] * (1 - clear) + (a.aerial ? seen.light[i] * (0.5 + 0.5 * clear) : 0))
       through *= 1 - veil; light += (bare[i] - light) * veil
       if (mist > 0) {
-        const pale = (mistLight * MIST_HUE[i] * 0.68 + bare[i] * 0.32) * 0.76
+        const pale = (mistLight * MIST_HUE[i] * 0.68 + bare[i] * 0.32) * 0.76 + a.moonMist[i]
         through *= 1 - mist; light += (pale - light) * mist
       }
       if (a.strength !== 1) {
@@ -211,10 +228,11 @@ export function* hazeFarSky(a: FarAir, dome: Float32Array, clear: Float32Array):
   const invR = Number.isFinite(a.radius) ? 1 / a.radius : 0, camAbove = Math.max(0, a.eye - a.sea)
   const depth = { density: a.haze.density, height: a.haze.height, aerialDensity: 0, aerialHeight: 1, camAbove, invR, uniformDensity: a.even.density * Math.exp(-camAbove / a.even.height) }
   for (let j = 0; j < FAR_SKY_EL; j++) {
-    const el = farSkyElevation(j), rise = Math.sin(el), level = Math.cos(el)
+    const el = farSkyElevation(j), rise = aboveLimb(Math.sin(el), a.limb), level = Math.cos(el)
     if (rise >= SKY_HAZE_TOP) return
     if (j && j % FAR_SKY_STEP_ROWS === 0) yield
     const amount = (1 - Math.exp(-skyHazeDepthCpu(rise, depth) * a.horizon * a.strength)) * (1 - smooth(SKY_HAZE_TOP * 0.35, SKY_HAZE_TOP, rise))
+      * (1 - 0.86 * a.vault.x * smooth(-0.08, 0.25, rise))
     if (!(amount > 0)) continue
     for (let i = 0; i < FAR_SKY_AZ; i++) {
       const az = i / FAR_SKY_AZ * Math.PI * 2, o = (j * FAR_SKY_AZ + i) * 3
@@ -272,6 +290,6 @@ export function* farDaySteps(recipe: PlanetRecipe, at: FarSkyAt & { eye: number;
   yield* fillFarAir(air, into.air)
   yield
   yield* hazeFarSky(air, sky.dome, sky.stars.clear)
-  const dip = Number.isFinite(air.radius) && air.radius > 0 ? Math.sqrt(2 * ATMO_EYE_HEIGHT / air.radius) : 0
+  const dip = sky.limb
   return { sky, air: into.air, sea, round: farRound(sky.dome, sky.light.fillGround, dip) }
 }

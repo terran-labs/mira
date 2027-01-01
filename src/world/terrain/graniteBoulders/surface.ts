@@ -83,8 +83,8 @@ export function graniteMaterial(instanced = true, readSnowLine: () => number = (
   const ledge = smoothstep(0.59, 0.77, n.y.add(warp.mul(0.12)).add(chips.mul(0.13)))
   const snow = band.mul(ledge).mul(cavity).mul(float(1).sub(wet)).toVar()
   const cap = mix(color(0xdee6ef), color(0xfaf9f3), broad.add(0.5).clamp())
-  // Scree round a meadow outcrop (#1033) takes that outcrop's weathering, under the snow. Every
-  // other stone passes nothing and its shader is unchanged.
+  // Scree round a meadow outcrop (#1033) takes that outcrop's weathering, under the snow. The other instanced
+  // stones pass an amount of nothing, so that both wear one shader (#1477). Mars passes none and has no such line.
   const aged = weathering
     ? mix(stone, stone.mul(vec3(...weathering.tint)), uniform(weathering.amount()).setGroup(renderGroup).onRenderUpdate(weathering.amount))
     : stone

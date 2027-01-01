@@ -14,7 +14,7 @@ import { randomNameSeed, randomPublicPlanet } from '../../shared/publicWorldIden
 import { params, VOLCANIC_SKIES, volcanicSkyRegime, worldGravity, worldNameSeed, worldSeed, type ParamValue } from '../../shared/params'
 import { terrainGridStep } from '../../shared/previewParams'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
-import { applyPlanet, applyWorldLink, currentPlanet, freshAlpineSettings, LOBBY_ORBIT_HIDDEN, randomSeed, worldLinkIsNewer } from '../world/planets'
+import { applyPlanet, applyWorldLink, currentPlanet, freshAlpineSettings, LOBBY_ORBIT_HIDDEN, planetById, randomSeed, worldLinkIsNewer } from '../world/planets'
 import { readFlashSwitches } from './flashSwitches'
 import { directMeet } from '../world/meetLinks'
 import { noteNewerWorld } from './newerLink'
@@ -65,6 +65,19 @@ export function resumesLegacyAlpineHost(room: string, seed: number): boolean {
   return legacyAlpineHost?.room === (exactPublicRoom(room) ?? canonicalRoom(room)) && legacyAlpineHost.seed === seed
 }
 
+/**
+ * True when an address directly names a known planet and valid seed without a `?room=`
+ * (for example `/?planet=alpine&seed=373048`). Because the public-planet lobby cannot offer
+ * a specific unroomed seed, such links enter that exact world straight away in its own parallel
+ * room (#1589) while leaving plain `/`, `?planet=<id>`, `?room=`, `?world=`, and `?forge=` intact.
+ */
+export function isDirectSeededPlanetLink(query: URLSearchParams): boolean {
+  if (query.has('room') || query.has('world') || query.has('forge')) return false
+  const planet = query.get('planet')?.trim().toLowerCase()
+  if (!planet || !planetById(planet)) return false
+  return linkSeed(query) !== null
+}
+
 export function applyStartWorld(
   query: URLSearchParams, storage: Pick<Storage, 'getItem'> | null = sessionStore(), random: () => number = randomSeed,
   publicWorld?: PublicWorldPreset,
@@ -99,7 +112,7 @@ export function applyStartWorld(
   else if (ordinaryAlpine && parsedSeed === null) {
     applyPlanet('alpine', random(), { nameSeed: randomNameSeed(), source: 'preset' })
   }
-  else if (query.has('planet')) applyPlanet(query.get('planet')!, parsedSeed ?? random(), {
+  else if (query.has('planet')) applyPlanet(query.get('planet')!.trim().toLowerCase(), parsedSeed ?? random(), {
     source: 'preset', ...(parsedSeed === null && !query.has('room') ? { nameSeed: randomNameSeed() } : {}),
   })
   else if (parsedSeed !== null) {

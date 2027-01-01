@@ -43,7 +43,9 @@ export const gearWearing = (material: string | undefined): readonly GearPiece[] 
 /** Whether a shader can be asked for last: gear of which no wearer is `near`. */
 export function isLateGear(material: string | undefined, near: ReadonlySet<GearPiece>): boolean {
   const pieces = gearWearing(material)
-  return pieces.length > 0 && pieces.every(piece => !near.has(piece))
+  // Wildlife uses the Zorb material on contact without waiting for a gear
+  // press. One covered draw can warm only one of its post variants.
+  return pieces.length > 0 && pieces.every(piece => piece !== 'zorb' && !near.has(piece))
 }
 
 /** Whether this mesh draws anything now. An idle pool of gear stays in the scene with nothing in it. */

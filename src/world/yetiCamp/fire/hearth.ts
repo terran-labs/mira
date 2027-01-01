@@ -11,7 +11,7 @@ export function hearth(...args: Parameters<typeof hearthShapeSteps>): THREE.Buff
   return drain(hearthShapeSteps(...args))
 }
 
-/** One solid draw. A separate stream for each craft keeps the same arrangement across LODs. */
+/** One solid draw. A separate stream for each craft keeps the same arrangement across LODs. In pieces, for a fire lit in play (#1477). */
 export function* hearthShapeSteps(seed: number, ground: Ground, detail: Detail, mobile: boolean): Generator<SliceStep, THREE.BufferGeometry> {
   const templates = new Map<number, THREE.BufferGeometry>()
   try {
@@ -68,8 +68,9 @@ function* buildHearth(seed: number, ground: Ground, detail: Detail, mobile: bool
   // Sweep unequal arcs, with heavier windbreak stones opposite the approach.
   const spans = Array.from({ length: 12 }, () => .77 + ring() * .47)
   const scale = turn / spans.reduce((sum, span) => sum + span)
-  let angle = ring() * .36
+  let angle = ring() * .36, laid = 0
   for (const span of spans) {
+    if (laid++ % 4 === 3) yield
     const arc = span * scale, mid = angle + arc * .5, r = .95 + .09 * ring()
     const x = Math.cos(mid) * r, z = Math.sin(mid) * r
     stone(Math.floor(ring() * 6) as GraniteForm, x, z, Math.min(.34, arc * .56),
@@ -108,6 +109,7 @@ function* buildHearth(seed: number, ground: Ground, detail: Detail, mobile: bool
       a, .42 + bed() * .83, true)
     if (i % 8 === 7) yield
   }
+  yield
 
   // Two half-burnt billets laid across two more. Warp the cross sections along
   // the grain and leave bright fissures in the bark and recessed, broken ends.
@@ -147,6 +149,7 @@ function* buildHearth(seed: number, ground: Ground, detail: Detail, mobile: bool
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
   geometry.setAttribute('coal', new THREE.Float32BufferAttribute(heat, 2))
   geometry.setIndex(indices)
+  yield
   geometry.computeVertexNormals()
   geometry.computeBoundingSphere()
   return geometry

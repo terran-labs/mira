@@ -12,7 +12,7 @@ import { GROUP_ALL, GROUP_TERRAIN, TIMBER_GROUPS, groups, RAPIER } from '../../.
 import { FLOOR_LIFT, floorAt, type CavernPlacement } from '../../terrain/caves/cavernShape'
 import type { TerrainStaticObstacle } from '../../Terrain'
 import { planApproachLamps } from './approachLamps'
-import { planInteriorVillage } from './layout'
+import { entry, lodge, planInteriorVillage } from './layout'
 
 const UP = new Vector3(0, 1, 0)
 
@@ -64,9 +64,42 @@ export function interiorVillageSolids(
   // Central interior stone hearth rim: low rounded rim matching the outdoor hearth feel.
   addCylinder(hearthX, hearthY - 0.14, hearthZ, 0.14, 1.05, 0.22)
 
-  // Perimeter Yeti huts: smooth circular footprint collars so vehicles glide gently past walls.
+  addCylinder(plan.second.worldX, hearthY - .14, plan.second.worldZ, .14, 1.05, .22)
+
+  // Keep bot avoidance conservative, but let a pedestrian actually cross
+  // the threshold. Join thin wall segments with rounded ends at the jambs.
   for (const hut of huts) {
-    addCylinder(hut.worldX, hut.worldY, hut.worldZ, 1.55 * hut.scale + hut.ledge / 2, hut.radius * (hut.ledge ? 1 : .92))
+    const { half, depth, peak, wall } = lodge[hut.kind]
+    const { scale, worldX, worldY, worldZ } = hut
+    const yaw = Math.atan2(cavern.dirX, cavern.dirZ) + hut.yaw
+    const rotation = new Quaternion().setFromAxisAngle(UP, yaw)
+    const panel = (x: number, z: number, width: number, angle: number, bottom = -.15, top = wall) => {
+      const at = new Vector3(x, (bottom + top) / 2, z).multiplyScalar(scale).applyQuaternion(rotation)
+      at.add(new Vector3(worldX, worldY, worldZ))
+      const desc = RAPIER.ColliderDesc.roundCuboid(width * scale / 2, (top - bottom) * scale / 2, .045, .055)
+        .setTranslation(at.x, at.y, at.z).setRotation(new Quaternion().setFromAxisAngle(UP, yaw + angle))
+        .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(.35).setEnabled(false)
+      pieces.push({ dx: at.x - hearthX, dz: at.z - hearthZ, at, collider: world.createCollider(desc), enabled: false })
+    }
+    const jamb = entry.half + entry.beam
+    let front = depth
+    if (hut.kind === 'dome') {
+      const gap = Math.asin(jamb / half), step = (2 * Math.PI - 2 * gap) / 12
+      front = half * Math.cos(gap)
+      for (let i = 0; i < 12; i++) {
+        const a = gap + step * (i + .5), r = half * Math.cos(step / 2)
+        panel(Math.sin(a) * r, Math.cos(a) * r, 2 * half * Math.sin(step / 2), a)
+      }
+    } else {
+      panel(0, -depth, 2 * half, 0)
+      for (const sign of [-1, 1]) {
+        panel(sign * half, 0, 2 * depth, Math.PI / 2)
+        panel(sign * (half + jamb) / 2, depth, half - jamb, 0)
+      }
+    }
+    panel(0, front, 2 * jamb, 0, entry.height + .06)
+    addCylinder(worldX, worldY + wall * scale, worldZ, (peak - wall) * scale / 2, half * scale, 0, undefined, false)
+    obstacles.push({ x: worldX, z: worldZ, radius: hut.radius, topY: worldY + peak * scale })
   }
 
   // Flanking carved entrance & plaza totem lantern posts (standing timber round cylinders).

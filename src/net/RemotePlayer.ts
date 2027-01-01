@@ -138,6 +138,13 @@ export class RemotePlayer {
     this.buffer.push(p === s.p && !parked ? s : { ...s, p, q, ...(parked ? { said: { p: s.p, q: s.q } } : {}) }, now, sendRate, measure)
   }
 
+  /** Ask at the copy's height so a tunnel uses its floor, and only lift the copy. */
+  private clearGround(x: number, y: number, z: number): number {
+    if (!this.groundAt) return y
+    const ground = this.groundAt(x, z, y + 1.5)
+    return Number.isFinite(ground) ? Math.max(y, ground + this.clearance) : y
+  }
+
   /** Run before the vehicle's own fixed step. */
   steer(renderTime: number, maxExtrapolate: number, localPos: { x: number; y: number; z: number }, radius: number, blend: number): void {
     const s = this.buffer.sample(renderTime, maxExtrapolate, this.sample)
@@ -193,11 +200,7 @@ export class RemotePlayer {
         this.jumped = true
       }
     }
-    // Never inside a hill: see groundAt. Aircraft, airborne vehicles, and #705 cavern interiors stay at their true floor.
-    if (this.groundAt) {
-      const ground = this.groundAt(px, pz, py + 1.5)
-      if (Number.isFinite(ground)) py = Math.max(py, ground + this.clearance)
-    }
+    py = this.clearGround(px, py, pz)
     const teleported = this.lastEpoch !== -1 && s.epoch !== this.lastEpoch
     this.lastEpoch = s.epoch
     const refX = teleported ? px : cx, refY = teleported ? py : cy, refZ = teleported ? pz : cz
@@ -231,7 +234,10 @@ export class RemotePlayer {
       body.setNextKinematicRotation(scratchRot)
       return
     }
-    scratchPos.x = cx + ex * blend; scratchPos.y = cy + ey * blend; scratchPos.z = cz + ez * blend
+    // Both endpoints can clear a ridge while the intermediate position is inside it.
+    scratchPos.x = cx + ex * blend
+    scratchPos.z = cz + ez * blend
+    scratchPos.y = this.clearGround(scratchPos.x, cy + ey * blend, scratchPos.z)
     body.setTranslation(scratchPos, true)
     const r = body.rotation()
     this.q.set(r.x, r.y, r.z, r.w).slerp(this.qt.set(q[0], q[1], q[2], q[3]), blend)

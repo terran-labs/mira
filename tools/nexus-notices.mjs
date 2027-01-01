@@ -27,6 +27,10 @@
 // words that call it a possible repeat (the coordinator, that night). A repeat is never repeated. A restart is seen by the
 // start time in Vorteo's own record, which does not change when only its worker crashes: those are not seen here.
 //
+// Four minutes are not always enough. Vorteo first holds new turns until the running ones have ended, for 35 minutes on
+// 29 December 2026, and what it takes in that time is lost too: 15 jobs that day. Its log has a line for each message
+// that waits for such a hold, seconds after it was handed over, and those are sent once more however old they are.
+//
 // Fewer messages: every one makes a thread read its whole memory again, and that uses up its account. quiet.json beside the
 // log says who hears less, and is read anew in every turn:
 //   { "everyone": { "redOnly": true, "until": "2026-12-27T08:00:00-08:00" }, "<thread id>": { "redOnly": false, "never": ["<job name>"] } }
@@ -55,6 +59,8 @@ const PER_MINUTE = 10 // messages. Up to 30 are allowed (the coordinator, 24 Dec
 const AGAIN = 'Possible repeat after Vorteo restart. '
 const PER_MESSAGE = 12 // jobs
 const LOST_MS = 4 * 60_000 // before a restart: what Vorteo took then may be lost
+const HELD_MS = 60_000 // after a message was handed over: when Vorteo's log says that it waits for a restart
+const KEEP_MS = 3 * 3_600_000 // what was handed over, in case a restart follows
 const TURN_MS = 45_000 // no message leaves later in a turn than this
 const WAIT_MS = 3_600_000 // for an account that is loading or gives an error
 const KNOWN = 1000 // ids
@@ -155,6 +161,19 @@ function threadOf(id) {
   return found.length === 1 ? found[0] : id
 }
 
+/** When Vorteo wrote that a message to a thread waits for a restart: [{ to, at }], from the log in use and the last three put away. */
+function heldMessages() {
+  const old = readdirSync(STATE).filter((name) => /^\d{8}-\d{4}-\d+-daemon\.log$/.test(name)).sort().slice(-3), out = []
+  for (const name of [...old, 'daemon.log']) {
+    let text
+    try { text = readFileSync(join(STATE, name), 'utf8') } catch { continue }
+    for (const line of text.split('\n')) if (line.includes('Agent message waits for the restart hold to end')) {
+      try { const { agentId, time } = JSON.parse(line); if (Number.isFinite(time)) out.push({ to: agentId, at: time }) } catch { /* cut short */ }
+    }
+  }
+  return out
+}
+
 /** What stands against a message to this thread: { skip: why }, { wait: why } or {}. A message would bring an archived thread back. */
 function against(thread, providers, accounts) {
   if (!thread) return { skip: 'Vorteo has no such thread' }
@@ -204,7 +223,9 @@ async function turn(dir, sender) {
   const vorteo = Date.parse(readRecord(join(STATE, 'paseo.pid'))?.startedAt) || state.vorteo
   if (vorteo !== state.vorteo) {
     // Kept in one write with the new start time, so a turn that is killed here repeats nothing twice.
-    const lost = state.vorteo === null ? [] : state.handed.filter((h) => h.at <= vorteo && h.at >= vorteo - LOST_MS).flatMap((h) => h.jobs)
+    const before = state.vorteo === null ? [] : state.handed.filter((h) => h.at <= vorteo), held = before.length ? heldMessages() : []
+    const waited = (h) => held.some((m) => m.to === h.jobs[0].by && m.at >= h.at && m.at <= Math.min(h.at + HELD_MS, vorteo))
+    const lost = before.filter((h) => h.at >= vorteo - LOST_MS || waited(h)).flatMap((h) => h.jobs)
     keep({ vorteo, handed: state.handed.filter((h) => h.at > vorteo), waiting: [...state.waiting, ...lost.map((j) => ({ ...j, said: undefined, again: true }))] })
     if (lost.length) say(`Vorteo restarted at ${when(vorteo)} and may have lost these, so they are sent once more: ${ids(lost)}.`)
   }
@@ -249,8 +270,7 @@ async function turn(dir, sender) {
     keep({ sending: null })
     // It may have arrived all the same, so it is not sent again. One lost message says enough: the others wait a minute.
     if (sent.code) return say(`MAYBE LOST: Vorteo did not confirm the message to ${thread} about ${ids(jobs)}: ${sent.err ? quoted(sent.err) : `exit code ${sent.code}`}`)
-    // Ten minutes are enough: a restart is seen by the turn after it, and nothing is handed over in between but by a turn already at work.
-    if (!jobs[0].again) keep({ handed: [...state.handed.filter((h) => h.at > Date.now() - 600_000), { at: Date.now(), jobs }] })
+    if (!jobs[0].again) keep({ handed: [...state.handed.filter((h) => h.at > Date.now() - KEEP_MS), { at: Date.now(), jobs }] })
     say(`Handed to Vorteo for ${thread}${jobs[0].again ? ' once more' : ''}: ${ids(jobs)}, ${Math.round(Date.now() / 1000 - Math.min(...jobs.map((j) => j.finished || Date.now() / 1000)))} s after the first of them ended.`)
   }
 }

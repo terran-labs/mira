@@ -6,7 +6,7 @@ export interface MotionStudySetting { readonly mode: MotionStudyMode; readonly r
 export const MOTION_STUDY_RATE = { min: 0.25, max: 4, step: 0.05 } as const
 const WHIMSY_SPIN_SECONDS = new Map<string, number>([
   ['volcanic', 48], ['desert', 75], ['alpine', 60],
-  ['archipelago', 38], ['ice', 112], ['swamp', 92],
+  ['archipelago', 38], ['ice', 112], ['swamp', 92], ['ares', 68],
 ])
 const DEFAULT_WHIMSY_SPIN: MotionStudySetting = Object.freeze({ mode: 'whimsy', rate: 1 })
 

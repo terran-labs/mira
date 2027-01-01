@@ -263,7 +263,7 @@ export class LobbyWarm {
         const batch = batchFor()
         // Without parallel driver compilation, a cold program link would block lobby input.
         if (!batch) { this.finished = true; return }
-        const submitted = await warmVehicleLooks(warm => system.warmCovered!(warm), confirmed, yieldFrame, wait, batch, (...args) => {
+        const submitted = await warmVehicleLooks(warm => system.warmCovered!({ ...warm, lobby: true }), confirmed, yieldFrame, wait, batch, (...args) => {
           check()
           draw(...args)
         }, beforeConfirmation, true)

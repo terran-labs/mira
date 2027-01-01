@@ -30,6 +30,38 @@ const styleOf = (look: number): BedBreakStyle => {
 }
 
 describe('bed breakup (#898)', () => {
+  // Keep the original fault geometry independent of Fire's current surface.
+  // With no displacement the crack never opens, so the seam and width checks need a displaced bed.
+  const fault: BedBreakStyle = { slope: dipSlope(4), throwMetres: 5, joints: 0.8, seed: 1.7, block: 40 }
+
+  it('folds the beds under soil without cutting a bright line through the grass (#1686)', () => {
+    // A fault can cross a bank squarely even though the cliff mask there is zero.
+    // Its narrow cut once interrupted the raised ribs but had no dark rock to hide it.
+    const bank = [-0.32, Math.sqrt(1 - 0.32 ** 2), 0] as const
+    const cases = BED_LOOKS.near.map(look => ({ name: `look ${look}`, style: styleOf(look) }))
+    cases.push({ name: 'original volcanic fault', style: fault })
+    for (const { name, style } of cases) {
+      let open = 0, buried = 0, steepest = 0, last = 0
+      const step = 0.05
+      for (let i = 0; i < 8000; i++) {
+        const x = -770 + i * step
+        const rock = bedMove(x, -342, style, 16, 0.12, bank)
+        const soil = bedMove(x, -342, style, 16, 0.12, bank, 0)
+        open = Math.max(open, rock.crack)
+        buried = Math.max(buried, soil.crack)
+        if (i) steepest = Math.max(steepest, Math.abs(soil.shift - last) / step)
+        last = soil.shift
+      }
+      if (style.throwMetres === 0) expect(open, name).toBe(0)
+      else expect(open, `${name} must cross a fault`).toBeGreaterThan(0)
+      expect(buried).toBe(0)
+      // A fold spreads the throw across half a block. Even two opposing throws
+      // and the dip must stay within the slope of that broad ramp.
+      const span = BED_BREAK.rampFold * (style.block ?? BED_BREAK.cell)
+      expect(steepest).toBeLessThan(1.5 * 2 * style.throwMetres * (1 + BED_BREAK.tilt) / span + style.slope)
+    }
+  })
+
   it('moves nothing when its numbers are zero', () => {
     const off: BedBreakStyle = { slope: 0, throwMetres: 0, joints: 0, seed: 3 }
     for (let i = 0; i < 200; i++) {
@@ -61,7 +93,7 @@ describe('bed breakup (#898)', () => {
 
   // Beds once faded out for metres on both sides of a fault, which read as a bald smear down the cliff.
   it('cuts a fault as a crack a metre or two wide, with whole beds right up to it', () => {
-    const B = BED_BREAK, style = styleOf(0), step = 0.05, widths: number[] = []
+    const B = BED_BREAK, style = fault, step = 0.05, widths: number[] = []
     let steepOutside = 0, torn = 0, n = 0, least = 1, most = 0
     for (let row = 0; row < 40; row++) {
       let run = 0, last = Number.NaN
@@ -88,7 +120,7 @@ describe('bed breakup (#898)', () => {
   // The width was once measured along the strike alone, and a hillside lying along the fault showed the crack as a dark
   // smear tens of metres across.
   it('never smears a crack, whichever way the ground faces', () => {
-    const B = BED_BREAK, style = styleOf(0), step = 0.1
+    const B = BED_BREAK, style = fault, step = 0.1
     let widest = 0, seen = 0
     for (const steep of [30, 45, 60, 75, 90]) for (let face = 0; face <= 90; face += 15) for (let row = 0; row < 8; row++) {
       const a = steep * Math.PI / 180, f = face * Math.PI / 180, along = Math.sin(a) * Math.cos(f), aside = Math.sin(a) * Math.sin(f)
@@ -270,29 +302,46 @@ describe('bed breakup (#898)', () => {
     }
   })
 
+  it('meets an open parting with the same tangent on both sides', () => {
+    // Matching heights alone still let alternating pixel pairs light the sandstone lip.
+    const step = 1e-5
+    let open = 0
+    for (let b = -20; b <= 20; b++) {
+      if (partingOpen(b, 52, -77, 1.7, 1) < 0.9) continue
+      open++
+      for (const filled of [false, true]) {
+        const h = (at: number) => bedLedgeHeight(at, 52, -77, 1.7, 2.6, 0.08, 1, 1, 0, false, filled)
+        const left = (h(b) - h(b - step)) / step
+        const right = (h(b + step) - h(b)) / step
+        expect(Math.abs(left - right)).toBeLessThan(0.001)
+      }
+    }
+    expect(open).toBeGreaterThan(0)
+  })
+
   // Close-up Fire banks once showed 1-pixel dotted lines along healed partings because ledge relief multiplied a
   // non-zero healed plateau by discontinuous per-bed rib exposure, per-bed pixel fades, and massive-bed joint steps.
-  it('never steps ledge relief across bed boundaries, rib slopes, pixel fades, or massive-bed joints', () => {
+  it('never steps ledge relief across bed boundaries, soil, pixel fades, or massive-bed joints', () => {
     const bedWidth = 1.8, seed = 1.7, db = 0.002
     // Bound for smooth ledge variation across db=0.002 beds; a boundary step jump was > 0.025 m (> 20x higher).
     const maxStep = 0.004
-    for (const [cliff, ribBand, foot, jointRaw] of [
-      [0.0, 0.6, 0.01, 0],     // close-up gentle rib bank (hard ribs in soil, Fire bank repro)
-      [0.12, 0.6, 0.015, 0],   // moderate bank where cliff < ribBand
-      [0.5, 0.6, 0.02, 0.9],   // close cliff with vertical joints crossing massive/thin boundaries
-      [1.0, 0.6, 0.35, 0.8],   // medium-range cliff where thin beds fade before massive beds
-      [1.0, 0.6, 0.75, 0],     // farther cliff near the thin/massive pixel fade crossover
+    for (const [cliff, foot, jointRaw] of [
+      [0, 0.01, 0],            // Fire bank under the soil
+      [0.95, 0.015, 0],        // blend into exposed rock
+      [1, 0.02, 0.9],          // vertical joints crossing massive and thin beds
+      [1, 0.35, 0.8],          // medium range where thin beds fade first
+      [1, 0.75, 0],            // pixel fade crossover
     ] as const) {
       for (const glass of [false, true]) for (const [x, z] of [[200, -305], [-140, 220], [52, -77]] as const) {
-        let last = bedLedgeHeight(0, x, z, seed, bedWidth, foot, cliff, ribBand, 1, jointRaw, glass)
+        let last = bedLedgeHeight(0, x, z, seed, bedWidth, foot, cliff, 1, jointRaw, glass)
         let worst = 0
         for (let b = db; b <= 30; b += db) {
-          const now = bedLedgeHeight(b, x, z, seed, bedWidth, foot, cliff, ribBand, 1, jointRaw, glass)
+          const now = bedLedgeHeight(b, x, z, seed, bedWidth, foot, cliff, 1, jointRaw, glass)
           expect(Number.isFinite(now)).toBe(true)
           worst = Math.max(worst, Math.abs(now - last))
           last = now
         }
-        expect(worst, `cliff=${cliff} rib=${ribBand} foot=${foot} joint=${jointRaw} glass=${glass} at (${x},${z})`).toBeLessThan(maxStep)
+        expect(worst, `cliff=${cliff} foot=${foot} joint=${jointRaw} glass=${glass} at (${x},${z})`).toBeLessThan(maxStep)
       }
     }
   })

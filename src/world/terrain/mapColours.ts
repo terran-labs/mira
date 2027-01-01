@@ -8,13 +8,14 @@ import { Vector3 } from 'three/webgpu'
 import type { TerrainData } from './generate'
 import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from './glacialFields'
 import { glacialGroundColour, glacialTones, type RGB } from './glacialGround'
-import { lavaSurfaceAt } from './lava'
+import { lavaSurfaceAt, riverProfileAt } from './lava'
 import { paletteFor, SEA_ICE } from './palettes'
 import {
   BADLANDS_PROVINCE_COLORS, KALRAITH_OBSIDIAN_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
   badlandsProvinces, kalraithObsidianZone, type BadlandsProvinces,
 } from './regionalGeology'
 import { ROAD_WIDTH } from './roadConstants'
+import { obsidianMap } from './obsidianBlades/map'
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC } from './settings'
 import { sampleGrid } from './surface'
@@ -71,6 +72,7 @@ export function* mapColourSteps(data: TerrainData, sampler: Pick<HeightSampler, 
   const roadReach = ROAD_WIDTH * 0.65, invRoadReach = 1 / roadReach
   const hasRoad = data.roadDist.length > 0
   const shoreTop = seaLevel + 6
+  const glass = layers?.terrain === false ? undefined : obsidianMap(data.bladeClusters ?? [], data.fireShelves ?? [], size, n)
   const groundDark = pal.groundDark, groundLight = pal.groundLight
   const rockDark = pal.rockDark, shore = pal.shore, snow = pal.snow
   const seaDeep = pal.seaDeep, seaShallow = pal.seaShallow
@@ -156,6 +158,7 @@ export function* mapColourSteps(data: TerrainData, sampler: Pick<HeightSampler, 
           const hFactor = (h - snowLine) / 30
           c = mixHex(c, snow, (hFactor < 1 ? hFactor : 1) * sFactor)
         }
+        if (glass?.[rowOffset + ix]) c = mixHex(c, 0x110f0e, 0.87)
         if (hasRoad && layers?.roads !== false) {
           const rd = sampleGrid(data, data.roadDist, x, z)
           if (rd < roadReach) {
@@ -163,7 +166,7 @@ export function* mapColourSteps(data: TerrainData, sampler: Pick<HeightSampler, 
           }
         }
         // Lake, pools and rivers above the sea: lava on a volcano's world, else water.
-        if (inland && lavaSurfaceAt(lavaData, x, z, -Infinity, rivers) > h - 0.5) c = lakeColor
+        if (inland && lavaSurfaceAt(lavaData, x, z, -Infinity, rivers, undefined, riverProfileAt) > h - 0.5) c = lakeColor
       }
       out[rowOffset + ix] = c
     }

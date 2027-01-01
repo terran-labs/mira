@@ -14,10 +14,11 @@
 import { params } from '../../../shared/params'
 import { FLAT_CLOUD_FILL, cloudPalette, cloudStarlightFill, nightAmbientShare, strataFor } from '../../fx/post/cloudLook'
 import { airlessFloor } from '../sky/airlessLighting'
-import { dimAmount, dimReference, lightDimContrast } from '../sky/dimLight'
+import { dimAmount, dimReference, lightDimContrast, moonlitDimShare } from '../sky/dimLight'
 import { lowSunGrade, luminance, moonAmount, nightAmount, smoothstep, sunE, sunlightColor, wrapHour, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
-import { NIGHT_SKY_DIR_Y, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from '../sky/starlightNight'
-import { CAVE_MIN_EDGE, CAVE_MIN_TINT, caveMinimum, exposedForShown, nightGroundMinimum, openGroundTarget } from '../terrain/caves/skyAccessParams'
+import { moonShadowShare, moonlightHere, moonlitLeafShare, moonlitShade, NIGHT_SKY_DIR_Y, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from '../sky/starlightNight'
+import { CAVE_MIN_EDGE, caveMinimum, exposedForShown, nightGroundMinimum, openGroundTarget, openMinimumTint } from '../terrain/caves/skyAccessParams'
+import { fireClearFillBoost, fireLowSunFillScale } from '../weather/volcanicSky'
 import { paletteFor } from '../terrain/palettes'
 import { greyGrade, shownTone, worldGrade } from './farGrade'
 
@@ -34,22 +35,24 @@ export interface FarLight {
   key: Vec3
   /** That light, linear, in the game's own units. */
   keyLight: RGB
-  /** 1 while the direct light is the sun, 0 while it is the starlight key, which casts no shadow and has no disc. */
+  /** 1 while the direct light is the sun, 0 while it is the night's key, which has no disc. */
   sunUp: number
+  /** How much of a full shadow the direct light casts: 1 for the sun, and after dark the moonlight's share. */
+  casts: number
   /** The hemisphere light on ground that faces up, and on ground that faces down. */
   fillSky: RGB
   fillGround: RGB
   /** How far paint is evened out as the light goes (`sky/dimLight.ts`): the rule's strength, 0 by day, and the reflectance it holds still, the ground's. */
   dim: [number, number]
-  /** What open ground shows after dark whatever its colour, as radiance seen face on; and the light it is measured from, luminances over pi: the night's from above, from below, and the starlight key's. */
+  /** What open ground shows after dark whatever its colour, as radiance seen face on; and the light it is measured from, luminances over pi: the night's from above, from below, the starlight key's, and the share of that key foliage is credited with. */
   least: RGB
-  night: [number, number, number]
+  night: [number, number, number, number]
   /** High cloud: its own light, and the share of the sky behind it that it adds. */
   cloud: { light: RGB; sky: RGB }
 }
 
 /** The sky as the light needs it: its own radiance overhead and round the horizon, and the exposure the eye settles on under it. */
-export interface FarLightSky { zenith: RGB; mean: RGB; exposure: number }
+export interface FarLightSky { zenith: RGB; mean: RGB; exposure: number; vault?: { x: number; y: number; weight: number } }
 /** `plain`: the frame has no colour grade, as at the lowest quality level. */
 export interface FarLightWorld { kind: number; look: number; plain: boolean; intensity: number; ambient: number; azimuth: number; latitude: number; nightFill: number; fillSaturation: number; nightClouds: number }
 
@@ -83,19 +86,23 @@ export function farHourOf(sun: Vec3, azimuthDegrees: number, latitudeDegrees: nu
 export function farLight(sun: Vec3, p: SkyParams, sky: FarLightSky, world: FarLightWorld): FarLight {
   const { zenith: z, mean: m, exposure } = sky
   const night = nightAmount(sun[1]), moon = moonAmount(sun[1]), air = Math.min(1, Math.max(0, p.atmosphere ?? 1))
-  const level = own('sky.starlightBrightness', 0.25), nightLevel = 1 + (level - 1) * night
+  const moonlight = moonlightHere(own('sky.moonlight', 3.5), air)
+  const level = own('sky.starlightBrightness', 0.25), nightLevel = (1 + (level - 1) * night) * moonlitShade(moonlight, night)
   const key: Vec3 = [sun[0], sun[1], sun[2]], keyLight: RGB = [0, 0, 0]
   if (moon > 0) {
     starlightKeyDirection(world.azimuth, farHourOf(sun, world.azimuth, world.latitude), key)
-    starlightKeyColor(moon, level, Math.max(exposure, 0.25), world.nightFill, keyLight)
+    starlightKeyColor(moon, level, Math.max(exposure, 0.25), world.nightFill, keyLight, moonlight)
   } else {
     sunlightColor(sun, p, keyLight)
     for (let i = 0; i < 3; i++) keyLight[i] = Math.min(1, Math.max(0, keyLight[i] || 0)) * world.intensity
   }
   // The sky's own light: the zenith by sun.ambient, and a share of the horizon at a low sun.
-  const amb = Math.PI * world.ambient, low = lowSunGrade(sun[1]) * LOW_SUN_FILL * amb
+  const fire = sky.vault, amount = fire ? fire.x * fire.weight : 0
+  const storm = fire && fire.y > 0.001 ? 1 - 0.2 * fire.y * fire.weight : 1
+  const hemi = storm * (1 + (fireClearFillBoost(world.look, sun[1]) - 1) * amount)
+  const amb = Math.PI * world.ambient, low = lowSunGrade(sun[1]) * LOW_SUN_FILL * amb * (1 + (fireLowSunFillScale(world.look, sun[1]) - 1) * amount)
   const fill: RGB = [0, 0, 0]
-  for (let i = 0; i < 3; i++) fill[i] = (z[i] * amb + m[i] * low) * nightLevel
+  for (let i = 0; i < 3; i++) fill[i] = (z[i] * amb + m[i] * low) * nightLevel * hemi
   const keep = Math.max(0, world.fillSaturation + (1 - world.fillSaturation) * night)
   if (keep < 1) {
     const l = luminance(fill), lean = [1 + 0.04 * (1 - keep), 1, 1 - 0.06 * (1 - keep)]
@@ -103,11 +110,11 @@ export function farLight(sun: Vec3, p: SkyParams, sky: FarLightSky, world: FarLi
   }
   // And what the game adds from sunset on, so the ground's light never dips between the sun and the stars.
   const natural = exposure * (luminance(keyLight) * (moon > 0 ? NIGHT_SKY_DIR_Y : Math.max(0, sun[1])) + luminance(fill))
-  const stars = starlightAmbientFill(sun[1], air, level, exposure, natural, world.nightFill), tint = starlightGroundTint(world.look)
+  const stars = starlightAmbientFill(sun[1], air, level, exposure, natural, world.nightFill, undefined, moonlight), tint = starlightGroundTint(world.look)
   const under: RGB = [0, 0, 0]
   for (let i = 0; i < 3; i++) {
     fill[i] += stars[i]
-    under[i] = m[i] * amb * 0.5 * nightLevel + stars[i] * STARLIGHT_GROUND_SHARE * tint[i]
+    under[i] = m[i] * amb * 0.5 * nightLevel * storm + stars[i] * STARLIGHT_GROUND_SHARE * tint[i]
   }
   const albedo = farGroundAlbedo(world.look)
   if (air < 0.05) {
@@ -126,6 +133,7 @@ export function farLight(sun: Vec3, p: SkyParams, sky: FarLightSky, world: FarLi
   // world's own grade: the picture is bent to show it (`farGrade.ts`). It comes in with the rule for dim
   // light, before the sun is down (`Environment.ts`).
   const dusk = dimAmount(sun[1]), pal = paletteFor(world.look)
+  const moonUp = moon > 0 ? moon * moonShadowShare(moonlight) : 0
   const least = dusk * exposedForShown(openGroundTarget(Number(nightGroundMinimum.value), Number(caveMinimum.value)), greyGrade(worldGrade(world.kind, world.look, world.plain)), shownTone(world.plain)) / (CAVE_MIN_EDGE * Math.max(exposure, 0.02))
   // Cloud, as the game lights its flat clouds (`AlienSkyMesh.ts` `flatCloudShadeF16`): by day the sky behind
   // them and the sun on top, or a white cloud is a grey patch on a bright horizon; after dark the sky
@@ -141,9 +149,9 @@ export function farLight(sun: Vec3, p: SkyParams, sky: FarLightSky, world: FarLi
     cloud.sky[i] = tints.shade[i] * (raised * (1 - dark) + 0.75 * dark)
   }
   return {
-    cloud, key, keyLight, sunUp: moon > 0 ? 0 : 1, fillSky: fill, fillGround: under,
-    least: [CAVE_MIN_TINT[0] * least, CAVE_MIN_TINT[1] * least, CAVE_MIN_TINT[2] * least],
-    dim: [dusk * Math.max(0, Number(lightDimContrast.value)), dimReference(linear(pal.groundLight), linear(pal.groundDark))],
-    night: [luminance(fill) / Math.PI, luminance(under) / Math.PI, moon > 0 ? luminance(keyLight) / Math.PI : 0],
+    cloud, key, keyLight, sunUp: moon > 0 ? 0 : 1, casts: moon > 0 ? moon * moonShadowShare(moonlight) : 1, fillSky: fill, fillGround: under,
+    least: [openMinimumTint(0, moonUp) * least, openMinimumTint(1, moonUp) * least, openMinimumTint(2, moonUp) * least],
+    dim: [dusk * Math.max(0, Number(lightDimContrast.value)) * moonlitDimShare(moonUp), dimReference(linear(pal.groundLight), linear(pal.groundDark))],
+    night: [luminance(fill) / Math.PI, luminance(under) / Math.PI, moon > 0 ? luminance(keyLight) / Math.PI : 0, moon > 0 ? moonlitLeafShare(moonlight) : 1],
   }
 }

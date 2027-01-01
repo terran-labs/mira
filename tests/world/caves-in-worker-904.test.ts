@@ -17,7 +17,11 @@ import { type CavernVolume, buildCavernVolume, nearVoxel } from '../../src/world
 import { adoptRealHoleState, realHoleState } from '../../src/world/terrain/caves/realHoles'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
+import { changedGround } from '../../src/world/terrain/groundTiles'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { adoptFireArrival, fireFootprints, fireLaid } from '../../src/world/terrain/fireFlora/layout'
+import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
+import { chimePlan } from '../../src/world/chime/sites'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { type TerrainResult, type TerrainWorkerLike, requestTerrain } from '../../src/world/terrain/terrainWorkerClient'
 
@@ -75,14 +79,36 @@ function expectSame(got: CavernVolume, want: CavernVolume, what: string) {
 
 function open(ground: TerrainResult, caves: WorkerCaves | null) {
   const scene = new THREE.Scene(), world = createWorld(9.81), look = createTerrainMaterial(), rock = createCaveRock(look)
-  const caverns = new Caverns(scene, world, new HeightSampler(ground.data), new THREE.PerspectiveCamera(), look, rock, true, true, undefined, true)
+  const sampler = new HeightSampler(ground.data)
+  const caverns = new Caverns(scene, world, sampler, new THREE.PerspectiveCamera(), look, rock, true, true, undefined, true)
   caverns.holdFarFlush = () => true
   caverns.fromWorker = caves
   caverns.rebuild()
-  return { caverns, world, scene, close() { caverns.dispose(); rock.dispose(); look.dispose(); world.free() } }
+  return { caverns, sampler, world, scene, close() { caverns.dispose(); rock.dispose(); look.dispose(); world.free() } }
 }
 
 describe('caves from the terrain worker', () => {
+  it('keeps the same trunks and court beside the cut openings on a Fire dive and a direct visit', async () => {
+    const seed = 982014, settings = settingsOf('volcanic', seed)
+    const result = await requestTerrain(new RealWorker(), 'dive', seed, settings, 60_000, undefined, false, {}, true)
+    if (!('data' in result) || !result.fireArrival) throw new Error('missing Fire placement')
+    const { data, fireArrival, realHoles } = result
+    const direct = structuredClone(data)
+    if (realHoles) {
+      adoptRealHoleState(data, realHoles)
+      adoptRealHoleState(direct, structuredClone(realHoles))
+    }
+    adoptFireArrival(data, fireArrival)
+    const sites = fireLaid(new HeightSampler(data), { grottos: [] })
+    expect(sites).toBe(fireArrival.sites)
+    expect(fireFootprints(data, sites)).toBe(fireArrival.footprints)
+    expect(fireArrival.footprints).toEqual(sites.map(fireFootprint))
+    expect(fireFootprints(data, sites.slice(1))).toEqual(sites.slice(1).map(fireFootprint))
+    expect(sites.length).toBeGreaterThan(0)
+    expect(sites).toEqual(fireLaid(new HeightSampler(direct), { grottos: [] }))
+    expect(chimePlan(data)).toEqual(chimePlan(direct))
+  })
+
   it('a reload keeps the cut mouth and collision of the page, then releases the old ground', async () => {
     const worker = new RealWorker()
     const { data, caves } = await ask(worker, 'alpine', 4)
@@ -284,6 +310,42 @@ describe('a cave at full detail from the terrain worker', () => {
       expect(u.entry.near).not.toBeNull()
     } finally { u.w.close() }
   }, 120_000)
+
+  it('asks for the retained cave at its new worker index on a second approach after a distant stroke', async () => {
+    const t = await near(null)
+    const { caverns, sampler } = t.w
+    try {
+      t.at(490)
+      expect(fullAsks(t.real)).toContain(t.index)
+      t.at(520)
+      caverns.update(1 / 60)
+      caverns.fromWorker!.close()
+
+      // Raise a sample in the opposite half of the world. The new worker sends fresh
+      // objects and may list this cave in a different slot.
+      const { size, resolution, cell, heights } = t.data
+      const slot = (v: number) => Math.floor((v + size) / cell) % resolution
+      const caves = structuredClone(t.data.caverns!)
+      const [next] = caves.splice(t.index, 1)
+      const index = t.index === 0 ? caves.length : 0
+      caves.splice(index, 0, next)
+      expect(index).not.toBe(t.index)
+      const edited = { ...t.data, heights: heights.slice(), caverns: caves }
+      edited.heights[slot(t.cave.centreZ) * resolution + slot(t.cave.centreX)] += 1
+      const stroke = changedGround(t.data, edited)!
+      expect(stroke.empty).toBe(false)
+      const port = new Listeners()
+      sampler.data = edited
+      caverns.fromWorker = new WorkerCaves(port, 2, edited)
+      caverns.rebuild(stroke)
+      expect(t.inside.entries.includes(t.entry)).toBe(true)
+      caverns.fromWorker.wantFull(t.data, t.cave, null)
+      expect(fullAsks(port)).toEqual([])
+      t.at(490)
+      expect(fullAsks(port)).toEqual([index])
+      expect(caverns.fromWorker.expectsFull(edited, next)).toBe(true)
+    } finally { caverns.fromWorker?.close(); t.w.close() }
+  }, 60_000)
 
   it('is let go when the vehicle turns away', async () => {
     const t = await near(null)

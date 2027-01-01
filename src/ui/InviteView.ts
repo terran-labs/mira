@@ -2,6 +2,7 @@ import { wordmarkSvg } from './brand/logo'
 import { qrSvg } from './QrCode'
 import { isDefaultRoom, roomLabel } from '../core/roomAddress'
 import { inviteAddress } from './LobbyAddress'
+import { appearModal, cancelModalDissolve, dissolveModalOut } from './hudScan'
 import { createdPublicRoom, exactPublicRoom } from '../../shared/publicRooms'
 import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
 /** A link into a room (none named for the public room). With `world`, an empty room rebuilds that world. */
@@ -54,9 +55,16 @@ export class InviteView {
     const safeCount = Number.isFinite(count) && count >= 0 ? Math.floor(count) : 0
     if(safeCount!==this.count){this.count=safeCount;this.countEl.textContent=`${safeCount} ${safeCount===1?'player':'players'} ${this.roomIsDefault?'here':'in this room'}`}
   }
-  show():void {this.element.hidden=false;this.closeBtn.focus()}
-  hide():void {this.element.hidden=true}
-  dispose():void {this.element.remove()}
+  show():void {
+    this.element.hidden=false
+    this.closeBtn.focus()
+    appearModal(this.element, { shell: this.element.closest?.<HTMLElement>('.mira-shell') ?? null, key: 'join-view' })
+  }
+  hide():void {
+    if (!this.element.hidden) dissolveModalOut(this.element, { shell: this.element.closest?.<HTMLElement>('.mira-shell') ?? null, key: 'join-view' })
+    this.element.hidden=true
+  }
+  dispose():void { cancelModalDissolve(this.element, 'join-view'); this.element.remove() }
 }
 export function renderQr(host:Element,url:string):void {
   const style=(host as Partial<HTMLElement>).style

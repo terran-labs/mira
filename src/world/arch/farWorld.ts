@@ -14,10 +14,13 @@
  */
 import { tileSize } from '../../../shared/protocol'
 import { wrapDelta } from '../../../shared/wrap'
+import { skyDensity } from '../weather/planetWeather'
 import type { PlanetRecipe } from '../planetRecipes'
-import { ATMO_EYE_HEIGHT, ATMO_MIN_ALTITUDE, FLAT_WORLD_RADIUS, atmoMarch, createAtmoState, planetarySkyRadiance, updateAtmoState, type AtmoState } from '../sky/planetaryAtmo'
+import { ATMO_EYE_HEIGHT, ATMO_MIN_ALTITUDE, FLAT_WORLD_RADIUS, aboveLimb, limbSine, atmoMarch, createAtmoState, planetarySkyRadiance, updateAtmoState, type AtmoState } from '../sky/planetaryAtmo'
 import { duskLiftAtSun, planetStarFrame } from '../sky/terminator'
-import { volcanicSky } from '../weather/volcanicSky'
+import { MARS_DUSK_TINT, marsDustOptics, marsSkyActive } from '../sky/marsSky'
+import { skyMarsRealism, skyMarsDusk, skyMarsDustWarmth, skyMarsBlueNoon, skyMarsBlueLow, skyMarsBlueTightness, skyMarsDustSpread } from '../../../shared/previewParams'
+import { applyFireCosmicVault, fireCosmicState, volcanicSky } from '../weather/volcanicSky'
 import { settingsForRecipe } from '../planetMap'
 import { generateTerrain, passesForWorld, terrainPassRunner, type TerrainData, type TerrainPass } from '../terrain/generate'
 import { TREE_STRIDE } from '../terrain/forest'
@@ -30,7 +33,7 @@ import {
   badlandsProvinces, kalraithObsidianZone, type BadlandsProvinces,
 } from '../terrain/regionalGeology'
 import { KIND_VOLCANIC } from '../terrain/settings'
-import { nightClouds } from '../weather/params'
+import { nightClouds, storminess } from '../weather/params'
 import { SKY_PRESETS } from '../sky/presets'
 import { autoExposure, DEFAULT_LATITUDE, horizonColors, lowSunGrade, luminance, moonAmount, nightAmount, skyRadiance, solarCoordinates, SUMMER_DECLINATION, sunDirection, wrapHour, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
 import { archWorldRecipe, archWorldSea, archWorldSettings, asPlayed } from './archGround'
@@ -138,6 +141,8 @@ export interface FarWorld {
      * FAR_SKY_AZ columns.
      */
     dome: Float32Array
+    limb: number
+    vault: { x: number; y: number; weight: number }
     /** The same units: zenith, and the horizon toward and away from the sun and to its side. */
     zenith: RGB
     toward: RGB
@@ -195,6 +200,7 @@ const now = (): number => (typeof performance !== 'undefined' ? performance.now(
  */
 export { archWorldRecipe as farRecipe } from './archGround'
 
+const setting = (recipe: PlanetRecipe, p: { def: { id: string; default: number } }) => num(recipe, p.def.id, p.def.default)
 function num(recipe: PlanetRecipe, id: string, fallback: number): number {
   const v = recipe.values[id]
   return typeof v === 'number' && Number.isFinite(v) ? v : fallback
@@ -203,6 +209,7 @@ function num(recipe: PlanetRecipe, id: string, fallback: number): number {
 /** The recipe's scattering parameters. A value it does not set is the registry default, the Mars day preset. */
 export function farSkyParams(recipe: PlanetRecipe): SkyParams {
   const d = SKY_PRESETS['Mars day']
+  const mars = marsSkyActive(num(recipe, 'terrain.look', 2), setting(recipe, skyMarsRealism))
   return {
     rayleighColor: [num(recipe, 'sky.rayleighR', d['sky.rayleighR']), num(recipe, 'sky.rayleighG', d['sky.rayleighG']), num(recipe, 'sky.rayleighB', d['sky.rayleighB'])],
     rayleigh: num(recipe, 'sky.rayleigh', d['sky.rayleigh']),
@@ -210,8 +217,9 @@ export function farSkyParams(recipe: PlanetRecipe): SkyParams {
     mieCoefficient: num(recipe, 'sky.mieCoefficient', d['sky.mieCoefficient']),
     mieDirectionalG: num(recipe, 'sky.mieDirectionalG', d['sky.mieDirectionalG']),
     nightBrightness: num(recipe, 'sky.nightBrightness', 1),
-    atmosphere: Math.max(0, num(recipe, 'world.atmosphere', 1)),
+    atmosphere: Math.max(0, skyDensity(recipe.values['terrain.look'], num(recipe, 'world.atmosphere', 1))),
     blueSunset: num(recipe, 'sky.blueSunset', 0),
+    ...(mars && { duskTint: MARS_DUSK_TINT, duskShare: setting(recipe, skyMarsDusk) }),
   }
 }
 
@@ -285,7 +293,7 @@ const starsTurned = (recipe: PlanetRecipe, planetHour: number): number[] => plan
 
 /** The stars at the planet's own hour, by the sums the game's sky takes them from (`Environment.ts`). `clear`: what the air lets through, by row. */
 function starsAt(recipe: PlanetRecipe, sun: Vec3, planetHour: number, clear: Float32Array): FarStars {
-  const air = clamp01(num(recipe, 'world.atmosphere', 1)), night = nightAmount(sun[1])
+  const air = clamp01(skyDensity(recipe.values['terrain.look'], num(recipe, 'world.atmosphere', 1))), night = nightAmount(sun[1])
   const byDay = own('sky.milkyWayByDay', 0.1), shown = own('sky.orbitalStars', 1) > 0 ? num(recipe, 'sky.stars', 1) : 0
   return {
     frame: starsTurned(recipe, planetHour),
@@ -348,18 +356,32 @@ export function* farSkySteps(recipe: PlanetRecipe, at?: number | FarSkyAt, dome:
   // The two faces share the air tables between steps. Keep this sun's dusk lift with its sky.
   const air = farAtmo(recipe, p)
   const duskLift = num(recipe, 'sky.orbitalTerminator', 1) > 0 ? duskLiftAtSun(own('sky.duskSkyLift', 4), sun[1]) : 0
-  const atmo = air && { ...air, duskLift }
+  // Each face owns its dust optics. The shared atmosphere can be reused between rows.
+  const dust = marsDustOptics(!!p.duskTint, sun[1], {
+    warmth: setting(recipe, skyMarsDustWarmth), blueNoon: setting(recipe, skyMarsBlueNoon),
+    blueLow: setting(recipe, skyMarsBlueLow), tightness: setting(recipe, skyMarsBlueTightness), spread: setting(recipe, skyMarsDustSpread),
+  })
+  const atmo = air && { ...air, duskLift, dust }
   /** Between steps another world's sky may have been worked out: bring the one table of air back to this one's. */
   function* rest(): Generator<void, void, void> { yield; if (atmo) farAtmo(recipe, p) }
+  const eye = when.place ? Math.max(ATMO_MIN_ALTITUDE, when.eye ?? ATMO_EYE_HEIGHT) : ATMO_EYE_HEIGHT
+  const limb = atmo ? limbSine(atmo.shape.radius, eye) : 0
   if (atmo) {
-    const eye = when.place ? Math.max(ATMO_MIN_ALTITUDE, when.eye ?? ATMO_EYE_HEIGHT) : ATMO_EYE_HEIGHT
     seen = (dir, sunDir, params, out) => planetarySkyRadiance(dir, sunDir, eye, atmo, params, out)
     for (let j = 0; j < FAR_SKY_EL; j++) {
       const el = Math.max(farSkyElevation(j), 0.02)
       clear[j] = clamp01(luminance(atmoMarch([Math.cos(el), Math.sin(el), 0], sun, eye, atmo).through))
     }
   }
+  // Fire's vault colours the visible sky and fog, not the daylight meter (Environment).
+  const look = Math.round(num(recipe, 'terrain.look', 0)), visible = clamp01(p.atmosphere!)
+  const cosmic = { x: 0, y: 0, z: 0, set(x: number, y: number, z: number) { this.x = x; this.y = y; this.z = z } }
+  fireCosmicState(cosmic, look, setting(recipe, storminess), sun[1], visible)
+  const weight = visible * (1 - smooth(0.72, 1.1, eye / Math.max(1, num(recipe, 'sky.atmoHeight', 720))))
+  const vault = { x: cosmic.x, y: cosmic.y, weight }
+  const tint = (c: RGB, y: number) => { if (cosmic.x > 0) applyFireCosmicVault(c, y, cosmic, sun[1], weight, c) }
   const hs = horizonColors(sun, p, undefined, seen)
+  tint(hs.toward, 0); tint(hs.away, 0); tint(hs.side, 0)
   const airless = !(p.atmosphere! > 0.01)
   const dir: Vec3 = [0, 0, 0], c: RGB = [0, 0, 0]
   for (let j = 0; j < FAR_SKY_EL; j++) {
@@ -370,6 +392,7 @@ export function* farSkySteps(recipe: PlanetRecipe, at?: number | FarSkyAt, dome:
       const az = (i / FAR_SKY_AZ) * Math.PI * 2
       dir[0] = Math.cos(az) * ce; dir[2] = Math.sin(az) * ce
       seen(dir, sun, p, c)
+      tint(c, aboveLimb(dir[1], limb))
       const o = (j * FAR_SKY_AZ + i) * 3
       for (let ch = 0; ch < 3; ch++) dome[o + ch] = airless ? 0 : cap(c[ch], 64)
     }
@@ -378,6 +401,7 @@ export function* farSkySteps(recipe: PlanetRecipe, at?: number | FarSkyAt, dome:
   const flat = Math.hypot(sun[0], sun[2]), across = Math.sqrt(1 - MID_RISE * MID_RISE), bx = flat > 1e-5 ? sun[0] / flat : 1, bz = flat > 1e-5 ? sun[2] / flat : 0
   const mid: RGB = [0, 0, 0]
   seen([-bz * across, MID_RISE, bx * across], sun, p, mid)
+  tint(mid, MID_RISE)
   const raw = (v: RGB): RGB => (airless ? [0, 0, 0] : [cap(v[0], 50), cap(v[1], 50), cap(v[2], 50)])
   const zenith = raw(h.zenith), mean = raw(h.mean), toward = raw(h.toward), side = raw(h.side)
   // The game's eye adaptation, from the same sky: zenith and side horizon, with a share of the low sun's glow.
@@ -388,19 +412,18 @@ export function* farSkySteps(recipe: PlanetRecipe, at?: number | FarSkyAt, dome:
   const starlit = moonAmount(sun[1]) * (1 - clamp01(p.atmosphere!)) * num(recipe, 'sun.starlight', 0.38)
   const settled = num(recipe, 'sky.exposure', 0.3) * autoExposure(luminance(metered), num(recipe, 'sky.autoExposure', 0.8)) * (1 + 5 * starlit)
   const exposure = Number.isFinite(settled) && settled > 0 ? settled : 0.3
-  const look = Math.round(num(recipe, 'terrain.look', 0))
-  const light = farLight(sun, p, { zenith, mean, exposure }, {
+  const light = farLight(sun, p, { zenith, mean, exposure, vault }, {
     kind: num(recipe, 'terrain.kind', 0), look, plain: when.plain === true, intensity: num(recipe, 'sun.intensity', 12), ambient: num(recipe, 'sun.ambient', 0.6),
     nightClouds: num(recipe, nightClouds.def.id, nightClouds.def.default),
     azimuth: num(recipe, 'sun.azimuth', 0), latitude: from.latitude, nightFill: num(recipe, 'sun.nightSkyFill', 0.38), fillSaturation: num(recipe, 'sky.fillSaturation', 1),
   })
   return {
     sky: {
-      sun: [sun[0], sun[1], sun[2]], light, dome, zenith, toward, away: raw(h.away), side,
+      sun: [sun[0], sun[1], sun[2]], light, dome, limb, vault, zenith, toward, away: raw(h.away), side,
       fog: { toward: fogCap(raw(hs.toward)), away: fogCap(raw(hs.away)), side: fogCap(raw(hs.side)), mid: fogCap(raw(mid)) },
       exposure,
       // The seed and override choose which volcanic sky. All of them replace ordinary cloud.
-      clouds: airless || volcanicSky(look, 0, 0) ? 0 : clamp01(num(recipe, 'weather.cloudCoverage', 0.15)),
+      clouds: airless || dust.on || volcanicSky(look, 0, 0) ? 0 : clamp01(num(recipe, 'weather.cloudCoverage', 0.15)),
       stars: starsAt(recipe, sun, (known ? farHourOf(sun, num(recipe, 'sun.azimuth', 0), from.latitude) : from.hour) - from.east, clear),
     },
   }

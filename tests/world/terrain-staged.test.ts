@@ -79,7 +79,7 @@ describe('a staged terrain rebuild', () => {
       bodies: { sea: { kind: 'sea', liquid: 'water', frozen: false }, inland: { kind: 'inland', liquid: 'water', frozen: false } },
       meshes: { updateSteps: () => [] }, trees: { rebuild() {}, *rebuildSteps() {}, *slowSteps() {} },
       moonMarker: { rebuild() {}, syncColliders() {}, obstacles: () => noStone },
-      *faunaSteps() {}, rebuildAlienBase() {}, refreshMarsGround() {},
+      *faunaSteps() {}, *rebuildAlienBase() {}, *rebuildObsidian() {}, refreshMarsGround() {},
       tropicFlora: { *planSteps() {}, rebuild() {} }, biomeFlora: { *planSteps() {}, rebuild() {}, *slowSteps() {} },
       grottos: { *rebuildSteps() {} },
       needsWaterLevelMap: () => false, buildSkyAccess() {}, refreshFauna() {},
@@ -268,6 +268,29 @@ describe('a staged terrain rebuild', () => {
     expect(whole).toEqual({ drawn: [10, 20], rocks: [10, 20] })
     expect(rebuild('covered')).toEqual(whole)
     expect(rebuild('interrupted')).toEqual(whole)
+  }, 60_000)
+
+  it('keeps the remaining glass work sliced if the picture leaves mid-build', async () => {
+    await initPhysics()
+    const world = createWorld(9.81)
+    let made = 0
+    const t = page({ game: { world }, building: 1, prepare() {}, *rebuildObsidian() {
+      while (made < 4) { made++; yield }
+    } })
+    t.unseen = new UnseenSolids(world)
+    t.spreadSlowWork(true, () => true)
+    const steps = t.rebuildSteps(1)
+    try {
+      while (!made && !steps.next().done) { /* reach the first glass batch */ }
+      expect(made).toBe(1)
+      t.spreadSlowWork(false)
+      expect(made).toBe(1)
+      for (let before = made; !steps.next().done; before = made) expect(made - before).toBeLessThanOrEqual(1)
+      expect(made).toBe(4)
+    } finally {
+      steps.return(undefined)
+      world.free()
+    }
   }, 60_000)
 
   /**

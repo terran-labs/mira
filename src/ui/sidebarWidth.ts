@@ -76,9 +76,11 @@ export function hudReach(doc: Document = document, viewport = innerWidth): numbe
   const laidOut = (el: Element) => el.getClientRects().length > 0
   // Not the pause bar: paused, the column fades out with the rest of the interface.
   for (const el of doc.querySelectorAll('.bottom-stack > :not(.pause-actions)')) if (laidOut(el)) { const r = el.getBoundingClientRect(); reach = Math.max(reach, centre - r.left, r.right - centre) }
-  // The instruments show only with the cursor captured (exploration.css), when the column is hidden;
-  // beside the column they are gone, so they count only in that state.
-  const instruments = doc.querySelector('.mira-shell.is-focus') ? doc.querySelectorAll('.focus-hud .fh-read:not(.fh-corner)') : []
+  // Driving readouts show only with the cursor captured (.is-focus), while the world name (.fh-top,
+  // #1691) shows when unlocked beside the sidebar column. Measure whichever is visible.
+  const instruments = doc.querySelector('.mira-shell.is-focus')
+    ? doc.querySelectorAll('.focus-hud .fh-read:not(.fh-corner):not(.fh-top)')
+    : doc.querySelectorAll('.focus-hud .fh-top')
   for (const el of instruments) {
     if (!laidOut(el)) continue
     const r = el.getBoundingClientRect()

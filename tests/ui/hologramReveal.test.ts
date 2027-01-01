@@ -118,7 +118,7 @@ describe('shared logo and biome banner reveal', () => {
       }
     }
     // Frames written so far: each finished frame of rows is put once on the matte and once on the light.
-    return { m, prepare, step, run, live, peak: () => peak, pairs: () => canvases.length / 2, revoke, framesDone: () => puts / 2 }
+    return { m, prepare, step, run, live, peak: () => peak, pairs: () => canvases.length / 2, revoke, framesDone: () => puts / 2, queued: () => queue.length }
   }
 
   // Bug caught (#747): with the lobby animating every frame no idle period comes, so each slice ran from
@@ -330,6 +330,77 @@ describe('shared logo and biome banner reveal', () => {
       await rig.run()
       expect(rig.m.bannerHologramBand(3)?.ratio).toBe(3)
       expect(rig.m.bannerHologramBand(7)?.ratio).toBe(3)   // the failed shape is served by the nearest
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+      vi.restoreAllMocks()
+    }
+  })
+
+  // Bug caught (#1553): lobby hologram baking continued firing requestIdleCallback slices or worker
+  // decodes during post-reveal gameplay when entering gameplay or via direct-link entry.
+  it('pauses idle baking while playing and resumes cleanly when returning to the lobby', async () => {
+    try {
+      const rig = await bandRig(undefined, () => ({ didTimeout: true, timeRemaining: () => 0 }))
+      rig.prepare(4)
+      rig.step()
+      const framesBeforePause = rig.framesDone()
+      expect(framesBeforePause).toBeGreaterThan(0)
+
+      rig.m.setBannerHologramPaused(true)
+      // Running the already-queued idle callback while paused must do no pixel work or reschedule.
+      rig.step()
+      expect(rig.framesDone()).toBe(framesBeforePause)
+      expect(rig.queued()).toBe(0)
+
+      // Requesting another shape while paused defers until unpaused.
+      rig.prepare(6)
+      expect(rig.queued()).toBe(0)
+
+      rig.m.setBannerHologramPaused(false)
+      await rig.run()
+      expect(rig.m.bannerHologramBand(4)?.ratio).toBe(4)
+      expect(rig.m.bannerHologramBand(6)?.ratio).toBe(6)
+    } finally {
+      vi.unstubAllGlobals()
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('pauses an in-flight worker on gameplay entry without marking workers broken, and resumes on lobby return', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      let respond: ((data: unknown) => void) | undefined
+      const made = { terminated: 0, posted: [] as unknown[] }
+      vi.stubGlobal('Worker', class {
+        onmessage: ((e: { data: unknown }) => void) | null = null
+        onerror: ((e: { preventDefault(): void }) => void) | null = null
+        onmessageerror: (() => void) | null = null
+        postMessage(data: unknown) {
+          made.posted.push(data)
+          respond = payload => this.onmessage?.({ data: payload })
+        }
+        terminate() { made.terminated++ }
+      })
+      vi.stubGlobal('OffscreenCanvas', class { convertToBlob() {} })
+      const rig = await bandRig()
+      rig.prepare(4)
+      expect(made.posted).toHaveLength(1)
+
+      // Entering gameplay terminates the in-flight worker and queues the shape for lobby return.
+      rig.m.setBannerHologramPaused(true)
+      expect(made.terminated).toBe(1)
+      vi.advanceTimersByTime(7000)
+      expect(rig.pairs()).toBe(0)
+      expect(rig.m.bannerHologramBand(4)).toBeUndefined()
+
+      // Returning to the lobby restarts the worker cleanly and finishes the band.
+      rig.m.setBannerHologramPaused(false)
+      expect(made.posted).toHaveLength(2)
+      respond?.({ mask: new Blob(['m']), light: new Blob(['l']) })
+      for (let i = 0; i < 20; i++) await Promise.resolve()
+      expect(rig.m.bannerHologramBand(4)?.ratio).toBe(4)
+      expect(made.terminated).toBe(2)
     } finally {
       vi.useRealTimers()
       vi.unstubAllGlobals()

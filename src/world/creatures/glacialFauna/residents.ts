@@ -38,6 +38,7 @@ import { HarpTurn } from './yetiHarpPlay'
 import { harpTuning } from '../../yetiCamp/life/harpTune'
 import { campContact, campPassage, reserveSeats, seatFamily } from './yetiPassage'
 import { coatRadius, yetiCrowd, type Disc } from './yetiCrowd'
+import { hearthWelcome, type Greeting } from './yetiGreeting'
 import { atFire, type YetiGathering, type YetiPoint } from './yetiLife'
 import { YETI_BASE_MIN_EDGE } from './yetiVista'
 import { yetiGroup } from './yetiSpecies'
@@ -300,6 +301,7 @@ export interface Resident extends CreatureTripState {
   activity: CreatureActivity
   /** How alert a visit has it, 0 to 1, or -1 on its round; and how playful its greeting is. */
   visiting: number
+  greeting?: Greeting
   play: number
   /** The times before which it will not consider another visit, or another step aside. */
   settled?: number
@@ -325,6 +327,7 @@ export class Residents {
   private readonly calm = new Map<number, Calm>()
   private readonly passage?: ReturnType<typeof campPassage>
   private readonly separate: ReturnType<typeof yetiCrowd>
+  private readonly welcome?: ReturnType<typeof hearthWelcome>
   /** Whose turn it is at the ice harp (#1437). */
   readonly harp?: HarpTurn
   private readonly parked: Disc[] = []
@@ -364,8 +367,9 @@ export class Residents {
     }
     this.separate = yetiCrowd(this.yeti, plans.gathering, (one, x, z, near) => this.takenByCar(one, x, z, near))
     if (plans.gathering) this.passage = campPassage(plans.gathering, this.yeti, wrapSize)
+    if (plans.gathering) this.welcome = hearthWelcome(plans.gathering, this.yeti, wrapSize, plans.harp?.player.index)
     if (plans.gathering && plans.harp) {
-      this.harp = new HarpTurn(plans.harp, plans.yetiPlan.groups[0], plans.gathering.seed, plans.gathering.phase)
+      this.harp = new HarpTurn(plans.harp, plans.yetiPlan.groups[0], plans.gathering.seed)
     }
     for (let g = 0; g < plans.bearPlan.groups.length; g++) add('bear', plans.bearPlan, CREATURE_PLANS.glacialBears, g, ice, g === 0 ? 1 : -1)
     if (plans.yetiPlan.groups[0].members.length > YETI_WALKERS || plans.bearPlan.groups.some((group, g) => group.members.length > (BEAR_GROUPS[g] ?? 0))) {
@@ -401,7 +405,11 @@ export class Residents {
    * one is due. `now` is the clock `watch` was given. With `frozen` nothing new is decided.
    */
   advance(one: Resident, shown: number, now: number, people: readonly WorldPerson[], vehicles: readonly WorldPerson[], frozen = false): void {
-    if (one.kind === 'yeti') { this.harp?.at(shown); this.vehicles = vehicles }
+    if (one.kind === 'yeti') {
+      this.harp?.at(shown)
+      this.vehicles = vehicles
+      this.welcome?.(shown, people, vehicles, frozen)
+    }
     this.sample(one, shown, now, people, vehicles, frozen)
     if (one.kind !== 'yeti') return
     this.separate(one, shown, this.carsFor(one, vehicles))
@@ -456,6 +464,10 @@ export class Residents {
       pose.graze = pose.look = 0
     }
     one.visiting = -1; one.play = 0
+    if (one.greeting) {
+      one.greeting.pose(shown, this.yeti, vehicles, this.wrapSize)
+      return
+    }
     // The hall seats and the walk through the entrance are reserved.
     // The outdoor visit grid describes the mountain above the hall.
     if (one.kind === 'yeti' && this.plans.hall?.trip.active && this.plans.hall.trip.includes(index) &&

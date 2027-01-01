@@ -44,8 +44,10 @@ import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMar
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { CREATURE_SOUND_HOOVES, CREATURE_SOUND_LOON, LOON_SLOT_SECONDS, emitCreatureSound, loonCalls } from '../../creatureSounds'
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
-import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
+import { joint, randomStream, scenery, type Ground } from './sculpt'
+import { alpineMaterials } from './lakeSkins'
 import { FaunaBatch } from './batch'
+import { thinParts } from '../thinParts'
 import { keepsake } from '../keepsakes'
 import { faunaDetail, faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
@@ -286,6 +288,8 @@ export interface WorldFaunaContext {
   desertPlantReach?: () => number
   desertSprings?: (sites: readonly import('../../terrain/astraFloraPhysics').SpringPlantSite[]) => () => void
   interiorVisible?: (placement: import('../../terrain/caves/cavernShape').CavernPlacement) => boolean
+  /** Whether a cave was built on in this frame. What can wait leaves the frame to it. */
+  cavesAtWork?: () => boolean
   data: TerrainData
   game: Game
   sampler: HeightSampler
@@ -459,7 +463,9 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   const seed = worldSeed.value
   const group = joint(scene,'Sierra wildlife')
   freezeMatrix(group)
-  const palette = keepsake('coat', () => materials(mobile))
+  const palette = keepsake('coat', () => alpineMaterials(mobile))
+  // Apply the vertex paint after the turtle's shell seams, before the first draw.
+  if (mobile) thinParts(palette.fur, 'stroke')
   partial.drop = () => { group.removeFromParent(); palette.dispose() }
   yield
   // Every sculpted part of every animal goes into one shared draw per material.

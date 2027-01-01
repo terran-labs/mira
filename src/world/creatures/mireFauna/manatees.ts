@@ -1,13 +1,13 @@
-import { DoubleSide, Group } from 'three/webgpu'
-import { materialColor, mix, positionGeometry, sin, smoothstep, uniform, uv, vec3 } from 'three/tsl'
-import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
+import { DoubleSide, Group, Int8BufferAttribute, SkinnedMesh } from 'three/webgpu'
+import { float, materialColor, mix, positionGeometry, smoothstep, tangentView, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { faunaRange } from '../../../../shared/faunaParams'
 import { worldLavaAltitude } from '../../../../shared/params'
-import { nearestImage } from '../../../../shared/wrap'
+import { nearestImage, wrapDistance } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { LateJob, orTakenBack, type SliceStep } from '../../../core/sliced'
 import { markStaticCurveTree } from '../../curve'
-import { worldVehicles, type WorldPerson } from '../../people'
+import { worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { seaSettled } from '../../seaLevel'
 import { dayNow } from '../../sky/dayCycle'
 import { GroundTiles } from '../../terrain/groundTiles'
@@ -15,6 +15,7 @@ import { seaFrozen } from '../../terrain/seaIce'
 import { worldSeaKind } from '../../terrain/settings'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
+import { buildDermalDetail } from '../dermalDetail'
 import { memberOf, type Whereabouts } from '../meet'
 import type { Gardeners } from '../waft/garden'
 import { laidBedSteps } from '../waft/plant'
@@ -24,30 +25,98 @@ import { Arrival } from '../arrival'
 import { homeSteps, livesAtSteps } from '../home'
 import { keepsakeSteps } from '../keepsakes'
 import { FaunaBatch } from '../worldFauna/batch'
+import { flankDetail, proceduralSkinMap } from '../worldFauna/proceduralSkinMap'
 import { BED_JOINTS, grazingBed } from './manateeBed'
-import { FAMILY_BONES, lengths, manateeBody, manateeSkeleton } from './manateeBody'
-import { animateManatee, NOTICE, poolTraffic, swim, swimmer, type Visit } from './manateeRound'
-import { manateeHome, POOL_RADIUS } from './manateeSite'
+import { CHEST, FAMILY_BONES, lengths, manateeBody, manateeSkeleton } from './manateeBody'
+import { animateManatee, NOTICE, poolTraffic, swim, swimmer, type Visit, type WaterObstacleCheck } from './manateeRound'
+import { manateeHome, nearAnyManateeCave, POOL_RADIUS } from './manateeSite'
 import { manateeVisitor } from './manateeVisitor'
 import { chorus } from './motion'
 import { frogSkin } from './skin'
 
-function manateeSkin(mobile: boolean) {
+/** Hero manatee LOD distances (metres): keep full near geometry past 25 m on every device (#1729). */
+export const MANATEE_NEAR_DESKTOP = 28
+export const MANATEE_NEAR_MOBILE = 26
+export const MANATEE_FAR_START = 44
+
+// Three skins this axis alongside the normal. Supply it on both the stand-in
+// and the merged bodies so neither draw needs a derivative tangent frame.
+export function manateeTangents(top: Group) {
+  for (const mesh of top.children) {
+    if (!(mesh instanceof SkinnedMesh) || mesh.geometry.hasAttribute('tangent')) continue
+    const geometry = mesh.geometry
+    const axis = new Int8BufferAttribute(geometry.attributes.position.count * 4, 4, true)
+    for (let i = 0; i < axis.count; i++) axis.setXYZW(i, 1, 0, 0, 1)
+    geometry.setAttribute('tangent', axis)
+  }
+}
+
+export function manateeSkin(mobile: boolean) {
   const palette = frogSkin(mobile), night = uniform(0), skin = palette.fur
   skin.name = 'Manatee skin'
   skin.side = DoubleSide
-  // Uneven skin folds turn round the neck and all but disappear over
-  // the ribs. In bind space the ridges stay with the animal as it bends.
+  // Pure analytical 3D bind-space weathered dermal hide relief and fragment-space
+  // organic mottling/algae breakup (zero sin*cos grids, zero dFdx/dFdy/fwidth, #1757).
   const q = positionGeometry
-  const crease = q.x.add(q.y.mul(.12)).sub(q.y.mul(q.y).mul(.38))
-  const bend = crease.mul(99).add(sin(q.z.mul(24).add(q.y.mul(13))).mul(.66))
-  const neck = smoothstep(.04, .29, crease.add(.73).abs()).oneMinus()
-  const fade = smoothstep(.55, 2.5, bend.fwidth()).oneMinus()
-  const folds = smoothstep(.44, 1, sin(bend)).mul(fade).mul(neck.mul(.25).add(.045))
-  skin.colorNode = materialColor.rgb.mul(folds.oneMinus())
-  skin.roughnessNode = mix(.56, .14, uv().x)
-  skin.emissiveNode = vec3(.002, .008, .004).mul(uv().y).mul(night)
-  return { skin, night, dispose() { palette.dispose() } }
+  const eyeMask = smoothstep(.45, .75, uv().x)
+  const algaeBase = uv().y.clamp(0, 1)
+  const dermal = buildDermalDetail({
+    mobile,
+    hideBump: 0.14,
+    grainBump: 0.055,
+    hideFreq: 1.0,
+    grainFreq: 1.0,
+    mask: eyeMask.oneMinus(),
+  })
+  const maps = proceduralSkinMap('manatee', mobile)
+  const st = vec2(q.x.add(CHEST).div(lengths[0]), q.y.div(1.08).add(.5))
+  const hide = flankDetail(maps, st, uv().x.negate().clamp(), dermal.normal, tangentView)
+  skin.normalNode = hide.normal
+
+  // Smooth anatomical neck fold AO confined strictly to the neck (exclude flippers at |q.z| >= 0.34).
+  const crease = q.x.add(q.y.mul(.12)).sub(q.y.mul(q.y).mul(.36))
+  const onNeck = smoothstep(.34, .24, q.z.abs())
+  const neckDip = smoothstep(.09, .0, crease.add(.72).abs()).mul(onNeck)
+
+  // Organic fragment-space dorsal algae breakup (smooth per-pixel, zero vertex aliasing).
+  const algaePatch = algaeBase.mul(float(.52).add(dermal.mottle.mul(.32)).add(dermal.leather.mul(.18))).clamp(0, 1)
+  const creviceAO = neckDip.mul(.045).add(dermal.leather.negate().max(0).mul(.055))
+  const hideMottle = dermal.mottle.mul(.055).add(dermal.leather.mul(.035)).add(dermal.grain.mul(.018))
+  const baseTone = materialColor.rgb.mul(hide.tint).mul(float(1).sub(creviceAO).add(hideMottle))
+  const algaeTint = vec3(
+    baseTone.r.add(algaePatch.mul(.014)),
+    baseTone.g.add(algaePatch.mul(.068)),
+    baseTone.b.mul(float(1).sub(algaePatch.mul(.72))),
+  )
+  skin.colorNode = mix(algaeTint, materialColor.rgb, eyeMask)
+
+  // Matte-wet weathered leather (0.76..0.92) with glossy dark eyes (0.16) only.
+  const hideRough = float(.80).add(algaePatch.mul(.09)).add(dermal.leather.mul(.04)).add(dermal.grain.mul(.02)).clamp(.76, .92)
+  skin.roughnessNode = mix(hideRough, float(.16), eyeMask)
+  skin.emissiveNode = vec3(.002, .008, .004).mul(algaePatch).mul(night)
+  return { skin, night, dispose() { maps.dispose(); palette.dispose() } }
+}
+
+/** Real-time underwater wall, cliff, boulder, and cavern clearance guard for Mire manatees (#1729). */
+export function buildManateeObstacleGuard(ctx: WorldFaunaContext, waterLevel: number): WaterObstacleCheck {
+  const { sampler, data, clear, open } = ctx
+  return (worldX: number, worldZ: number, radius: number) => {
+    const bodyClear = radius + 0.5
+    if (clear && !clear(worldX, worldZ, bodyClear)) return false
+    if (open && !open(worldX, worldZ, bodyClear)) return false
+    if (nearAnyManateeCave(data, worldX, worldZ, bodyClear)) return false
+    const centerDepth = waterLevel - sampler.heightAt(worldX, worldZ)
+    if (!Number.isFinite(centerDepth) || centerDepth < 1.8) return false
+    for (let k = 0; k < 8; k++) {
+      const a = k * Math.PI * 0.25
+      const px = worldX + radius * Math.cos(a)
+      const pz = worldZ + radius * Math.sin(a)
+      const d = waterLevel - sampler.heightAt(px, pz)
+      if (!Number.isFinite(d) || d < 1.55) return false
+      if (Math.abs(d - centerDepth) > radius * 0.62) return false
+    }
+    return true
+  }
 }
 
 export function* manateeSteps(ctx: WorldFaunaContext, waft?: Gardeners) {
@@ -92,11 +161,13 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
   const bed = grazingBed(top, ground)
   if (home) bed.plant(home)
   batch.standIn(top, skin, skin, false, FAMILY_BONES + BED_JOINTS)
+  manateeTangents(top)
   const bodies = new LateJob(sculpt())
   function* sculpt(): Generator<SliceStep, void> {
     for (const m of animals) yield* manateeBody(batch, far, m, mobile)
     yield* bed.build(batch, roots[0], far, mobile)
     yield* batch.buildSteps(top, skin, skin, false)
+    manateeTangents(top)
     markStaticCurveTree(top)
   }
 
@@ -106,7 +177,18 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
     return Number.isFinite(surface) && surface > ground(x, z)
   }
   const warm = () => batch.warmMeshes(camera)
-  const warmUp = { precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {} }
+  const drawRange = () => (mobile ? 75 : 120) * faunaRange.value
+  const warmUp = {
+    precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {},
+    async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
+      if (!home || bodies.done) return
+      // The saved car and the opening camera can be on opposite sides of a seam.
+      for (const p of [camera.position, worldPeople()[0]]) {
+        if (p && wrapDistance(p.x, p.z, home.x, home.z, data.size) < drawRange())
+          return bodies.covered(yieldFrame, 'Mire manatees', 2)
+      }
+    },
+  }
   const registered = typeof game.add === 'function'
   if (registered) game.add(warmUp, 'Mire manatees')
   const mark: WildlifeMark = { kind: 'manatee', x: 0, z: 0, groupId: data.seed }
@@ -171,7 +253,6 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
     // A survey can finish on a paused frame. Leave it covered until the
     // room clock can be sampled again, without booking a visit on a redraw.
     if (game.isPaused && Number.isFinite(shown) && !Number.isFinite(last)) return
-    if (!bodies.done && game.worldInView) void bodies.sliced(1.5)
     const eye = camera.position
     top.position.set(nearestImage(home.x, eye.x, data.size), 0, nearestImage(home.z, eye.z, data.size))
     if (!Number.isFinite(last) || (!game.isPaused && seconds > last)) {
@@ -182,8 +263,9 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
       night.value = chorus(shown, home.x, home.size)
       poolTraffic(home, worldVehicles(), traffic)
       trip = game.isPaused ? undefined : visit(home, home.x + guest.x, home.z + guest.z, shown, traffic, liquid)
+      const solidClear = buildManateeObstacleGuard(ctx, home.water)
       for (const m of animals) {
-        const p = swim(poses[m.age], home, m.age, shown, traffic, trip)
+        const p = swim(poses[m.age], home, m.age, shown, traffic, trip, solidClear)
         if (!p.clear || !animateManatee(m, p, home, ground, ctx.liquidHeightAt)) {
           last = -Infinity
           return
@@ -191,12 +273,17 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
       }
     }
     afloat = true
-    if (!bodies.done) return
     const range = faunaRange.value
     const distance = Math.hypot(top.position.x - eye.x, top.position.z - eye.z, home.water - eye.y)
-    top.visible = distance < (mobile ? 75 : 120) * range
-    far.visible = distance > 32 * range
-    const near = (faunaDetail.value ? 12 : 7) * range
+    const inRange = distance < drawRange()
+    if (!bodies.done && game.worldInView) {
+      if (inRange) bodies.now()
+      else if (game.landingSettled !== false) void bodies.sliced(1.5)
+    }
+    if (!bodies.done) return
+    top.visible = inRange
+    far.visible = distance > Math.max(42, MANATEE_FAR_START * range)
+    const near = Math.max(25, (mobile ? MANATEE_NEAR_MOBILE : MANATEE_NEAR_DESKTOP) * range)
     for (const root of roots) {
       const p = root.position
       root.visible = true
@@ -217,11 +304,12 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
   function whereabouts(name: string, t: number): Whereabouts | undefined {
     const pool = home, age = memberOf(name, 'manatee')
     if (!pool || !afloat || disposed || age === undefined || age >= lengths.length) return
+    const solidClear = buildManateeObstacleGuard(ctx, pool.water)
     const family = animals.map(m => {
       const i = m.age
       const live = t === shown || game.isPaused
       const model = live ? m : (forecast[i] ??= manateeSkeleton(i))
-      const p = live ? poses[i] : swim(swimmer(), pool, i, t, traffic, trip)
+      const p = live ? poses[i] : swim(swimmer(), pool, i, t, traffic, trip, solidClear)
       if (!live && (!p.clear || !animateManatee(model, p, pool, ground, ctx.liquidHeightAt))) return
       const tall = .96 * model.root.scale.x
       return { x: pool.x + p.x, z: pool.z + p.z, y: model.root.position.y - tall / 2, tall, hx: p.hx, hz: p.hz }

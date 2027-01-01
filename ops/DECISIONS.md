@@ -2,6 +2,12 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Thursday 31 December 2026 at 5:24 PM PST. Cyber and the Class-A model budget (#1833)
+
+The owner approved Cyber alongside Omega under #1025. Meshopt GLBs may cost up to 250 KiB gzip and 400 KiB raw each. The fleet keeps its 1.2 MiB aggregate limit. Ask first with reasons for any higher ceiling. The owner puts rendering cost, triangle counts and draw calls ahead of file size. Keep discrete LODs and load only under cover, never on first load or in the lobby.
+
+Every Expert Modeler pass needs weighted face normals, two-segment bevels, 3 mm recessed shutlines, vertex-color micro-AO and automated Blender topology checks. Inspect orthographic views, eight angles and Studio close-ups of lights, pillars, roof rails, wheel wells and panel seams. Cyber stays unmounted for visual review (#1834).
+
 ## Monday 28 December 2026 (about 2:02 PM PST): four of the seven new animals may go to production (`#1065`)
 
 **Decided** by the owner on question card `ec6a200a`, "Which of the seven new animals may go to production?": "Black bears, Walruses, Monk seals, Flamingos". The owner accepted the animals lead's recommendation.
@@ -143,6 +149,14 @@ late work or the timing pass sees fewer late builds or undrawn async pipelines.
 **Why.** A terrain slider or seed moved by any player in an unlocked room rebuilds the terrain on every client, and the rebuild set each player's vehicle on the ground or the liquid's surface, level and at rest. A jet at 200 m was parked on the ground, a moving vehicle stopped dead, one on a base deck ended under the deck and one sunk on a sea bed was lifted to the surface. That is the game moving a player who has not gone anywhere, against the rule of 18 November 2026.
 
 **What it changes.** `seatAfterRebuild` (`src/core/worldEntry.ts`) leaves the vehicle's pose, velocity and modes untouched on a same-world rebuild, and raises only a vehicle the new ground would bury, straight up and just far enough to stand on it. Ground that drops away lets the vehicle fall by physics. The sentence in `AGENTS.md` under "nothing but physics moves a player" that allowed a re-seat onto the ground or the liquid's surface is replaced. Held by `tests/vehicles2/rebuild-keeps-pose-945.test.ts`. Entering a different world still starts at the pad.
+
+## Wednesday 23 December: a ground pack for every biome, limited per download instead of in total (`#926`)
+
+**Decided** by the owner on `#926`, asked how the other biomes should reach Alpine's ground quality: "Raise the cap. Note: I trust you. Do this right. It could make sense to eliminate the cap entirely, just ensure that we're optimizing textures as much as possible and being smart, but also going for AAA quality visuals. We should be able to lazy load texture packages for each world on entry and cache them intelligently, correct?"
+
+**Why.** The 20 December limits (`<= 600 KiB` mobile, `<= 1.5 MiB` desktop, `<= 2.5 MiB` for all packs together) left room for Alpine's pack and no other, so every other biome painted its ground from generated patterns alone. No player downloads every pack: a world entry fetches one file for its tier, and its address carries a hash of its contents, so a browser keeps it until the file changes.
+
+**What it changes.** `tools/build-size-check.mjs` keeps the two per-download ceilings (`<= 600 KiB` mobile, `<= 1.5 MiB` desktop, per pack) and drops the ceiling on all packs together, printing their total on a `TERRAIN PACKS` line in every size report instead. The two build ceilings keep the numbers of 24 December (`#1000`) and now measure everything except biome ground packs, so a new biome needs no raise. The registry (`src/world/terrain/pbrTerrainPackRegistry.ts`) holds one pack per biome that earns it, chosen from the world by data; one pack is in graphics memory at a time (`pbrPackResidency.ts`); the packer is checked in as `tools/terrain-pack-build.mjs`; and Tropic, Mars, Desert, Volcanic and the Mire follow Alpine. Generated ground remains the fallback when a pack is off (`?pbrRocks=0`) or fails to load. Sources stay public domain, kept outside the repository with their origin records.
 
 ## Sunday 20 December (14:40 PST): never hold back beta deploys for active players (`#761`)
 

@@ -58,9 +58,9 @@ release.
 
 ## 3. What runs at each release stage
 
-`ops/RELEASE.md` sets the stages. The table is generated from `tools/release-tiers.mjs`,
-`ops/browser-core.json` and the scripts themselves, so a browser named here is one the script
-starts.
+`ops/RELEASE.md` sets the stages. The table shows the default browsers for the checks in
+`tools/release-tiers.mjs` and `ops/browser-core.json`. All ten core checks use Chrome by default.
+Set `MIRA_CHECK_WEBKIT=1` to run the WebKit cases in eight of them.
 
 <!-- generated:releaseChecks -->
 | Tier | Required check | Runs | Browsers it starts |
@@ -69,15 +69,15 @@ starts.
 | Beta | `unit-suite` | | none |
 | Beta | `tool-tests` | | none |
 | Production | `browser-core` | `tests/ui/galaxy.mjs` | Chrome |
-| Production | `browser-core` | `tests/ui/tap-to-begin.mjs` | Chrome and WebKit |
-| Production | `browser-core` | `tests/ui/touch-stick.mjs` | WebKit |
-| Production | `browser-core` | `tests/ui/play-controls-leave.mjs` | Chrome and WebKit |
-| Production | `browser-core` | `tests/ui/boot-veil.mjs` | Chrome and WebKit |
+| Production | `browser-core` | `tests/ui/tap-to-begin.mjs` | Chrome |
+| Production | `browser-core` | `tests/ui/touch-stick.mjs` | Chrome |
+| Production | `browser-core` | `tests/ui/play-controls-leave.mjs` | Chrome |
+| Production | `browser-core` | `tests/ui/boot-veil.mjs` | Chrome |
 | Production | `browser-core` | `tests/ui/cursor.mjs` | Chrome |
-| Production | `browser-core` | `tests/ui/gear-wired.mjs` | Chrome and WebKit |
-| Production | `browser-core` | `tests/ui/saved-worlds.mjs` | Chrome and WebKit |
-| Production | `browser-core` | `tests/ui/phone-panels.mjs` | WebKit |
-| Production | `browser-core` | `tests/ui/sidebar.mjs` | Chrome and WebKit |
+| Production | `browser-core` | `tests/ui/gear-wired.mjs` | Chrome |
+| Production | `browser-core` | `tests/ui/saved-worlds.mjs` | Chrome |
+| Production | `browser-core` | `tests/ui/phone-panels.mjs` | Chrome |
+| Production | `browser-core` | `tests/ui/sidebar.mjs` | Chrome |
 | Production | `gl-error-probe` | `tools/gl-error-probe.mjs` | Chrome |
 | Production | `quality-frame-cost` | `tools/quality-frame-cost.mjs` | Chrome |
 | Production | `vehicle-switch-cost` | `tools/vehicle-switch-cost.mjs` | Chrome |
@@ -124,7 +124,7 @@ What the code enforces about these (`tools/release-tiers.mjs`, read 24 December 
   off today: `MIRA_SWEEPS_REQUIRED=1` refuses a promotion whose long sweeps have not passed.
 
 The long sweeps are cases held out of the blocking suite: the same checks over more worlds, seeds and
-gravities. They are 33 cases in seven files (24 December 2026). A blocking run prints them as skipped,
+They include the Rift survey of 40 worlds (#1097), which checks canyon views and the fallback pad. A blocking run prints them as skipped,
 with names that begin "long sweep:"; `npm run test:sweeps` runs those files whole. No tier runs them: the
 release operator queues them after each beta (`ops/RELEASE.md`).
 

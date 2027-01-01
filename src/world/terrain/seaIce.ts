@@ -9,14 +9,15 @@
  * Inland Alpine ice uses the same material with its own clipped surfaces.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, Loop, abs, attribute, cameraPosition, color, dot, float, floor, glslFn, int, min, mix, output, positionLocal, positionWorld, select, smoothstep, uint, uniform, uniformArray, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { Fn, If, Loop, abs, attribute, cameraPosition, color, dot, float, floor, glslFn, int, min, mix, normalViewGeometry, output, positionLocal, positionViewDirection, positionWorld, select, smoothstep, uint, uniform, uniformArray, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { compact, enableF16, fastNoise3, useShaderF16, simplex3F32Wgsl } from '../../core/shaderF16'
-import { params, surfaceSeaIceFriction } from '../../../shared/params'
+import { params, seaIceGlint, surfaceSeaIceFriction } from '../../../shared/params'
 import { longFrames } from '../../core/longFrames'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, markTerrainFloor } from '../../core/physics'
 import { markGround } from '../../core/restoredOverlap'
 import { COLLIDER_MARGIN, colliderMarginFor, createGridCollider } from './collider'
 import { LOOK_GLACIAL } from './glacialFields'
+import { glacialLeadMask, glacialShoreDetail, glacialSurface } from '../sky/glacialOrbitNodes'
 import type { TerrainData } from './generate'
 import { SEA_ICE } from './palettes'
 import { LEAD_WATER_EPS, NO_SEA_LEVEL, RAGGED_AMP, RAGGED_OCTAVES, raggedNoise, type LeadPlan, type LeadShelf, type WallTile } from './seaLeads'
@@ -26,7 +27,10 @@ import { ICE_SHARE, SNOW_TINT, useSubsurfaceLighting } from './surfaceLook'
 import { SHORE_REACH, SHORE_ROUGHNESS, SHORE_SNOW } from './iceShore'
 import { ZONE_WIND } from './elevationZones'
 import { LEAD_LIP, SUNK_SIZE, sunkIceDepth } from './sunkIce'
-import { resolvedQualityProfile } from '../../core/quality'
+import { levelNumber, presetCell, qualityLevel, resolvedQualityProfile } from '../../core/quality'
+import { flashSwitches } from '../../core/flashSwitches'
+import { caveMinimumRadiance } from './caves/skyAccessNodes'
+import { CAVE_MIN_EDGE, ICE_HALL_BASE_RGB } from './caves/skyAccessParams'
 import { shadeAt } from './seamShift'
 
 /** Default collider friction of a body on the frozen sea: the heightfield's is 1. */
@@ -76,57 +80,409 @@ export function createSeaIceCollider(world: RAPIER.World, data: TerrainData, cen
   }
 }
 
+/** Cells per side of one canonical Glacial sea-ice collider tile (128 m at 4 m and 2 m grids). */
+const ICE_CHUNK = 32
+function iceChunkFor(cell: number): number {
+  return Math.max(ICE_CHUNK, Math.round((ICE_CHUNK * 4) / (cell > 0 ? cell : 4)))
+}
+
+interface SeaIceMeshData {
+  verts: Float32Array
+  idx: Uint32Array
+}
+interface SeaIceChunkSpec {
+  bx: number
+  bz: number
+  cx: number
+  cz: number
+  baseX: number
+  baseZ: number
+  halfX: number
+  halfZ: number
+  flatFull: boolean
+  sheet: SeaIceMeshData | null
+  shelf: SeaIceMeshData | null
+}
+interface SeaIceSlot {
+  sheet: RAPIER.Collider | null
+  shelf: RAPIER.Collider | null
+}
+interface SeaIceGridMeta {
+  data: TerrainData
+  tops: Float32Array
+  level: number
+  friction: number
+  specs: SeaIceChunkSpec[]
+  active: Map<number, SeaIceSlot>[]
+}
+
+const seaIceMetaCache = new WeakMap<RAPIER.Collider[], SeaIceGridMeta>()
+const seaIcePos = { x: 0, y: 0, z: 0 }
+
+function iceTileKey(kx: number, kz: number): number {
+  return (kx + 1024) * 2048 + (kz + 1024)
+}
+
+function makeFlatRectMesh(halfX: number, halfZ: number, level: number): SeaIceMeshData {
+  return {
+    verts: new Float32Array([
+      -halfX, level, -halfZ,
+      -halfX, level, halfZ,
+      halfX, level, -halfZ,
+      halfX, level, halfZ,
+    ]),
+    idx: new Uint32Array([0, 1, 2, 2, 1, 3]),
+  }
+}
+
+function buildSeaIceChunkSpecs(data: TerrainData, tops: Float32Array, level: number): SeaIceChunkSpec[] {
+  const { resolution: n, cell, size } = data
+  const period = n - 1
+  const half = size / 2
+  const chunkCells = iceChunkFor(cell)
+  const dry = level - LEAD_WATER_EPS
+  const fullHalf = (chunkCells * cell) / 2
+  const flatFullMesh = makeFlatRectMesh(fullHalf, fullHalf, level)
+  const specs: SeaIceChunkSpec[] = []
+  const maxVerts = (chunkCells + 1) * (chunkCells + 1)
+  const sheetMap = new Int32Array(maxVerts)
+  const shelfMap = new Int32Array(maxVerts)
+
+  for (let bz = 0; bz < period; bz += chunkCells) {
+    const cz = Math.min(chunkCells, period - bz)
+    const halfZ = (cz * cell) / 2
+    const baseZ = -half + bz * cell + halfZ
+    for (let bx = 0; bx < period; bx += chunkCells) {
+      const cx = Math.min(chunkCells, period - bx)
+      const halfX = (cx * cell) / 2
+      const baseX = -half + bx * cell + halfX
+      let allFlat = true
+      for (let j = 0; j <= cz && allFlat; j++) {
+        const row = (bz + j) * n + bx
+        for (let i = 0; i <= cx; i++) {
+          if (tops[row + i] !== level) { allFlat = false; break }
+        }
+      }
+      if (allFlat) {
+        const flatFull = cx === chunkCells && cz === chunkCells
+        specs.push({
+          bx, bz, cx, cz, baseX, baseZ, halfX, halfZ, flatFull,
+          sheet: flatFull ? flatFullMesh : makeFlatRectMesh(halfX, halfZ, level),
+          shelf: null,
+        })
+        continue
+      }
+
+      const stride = cx + 1
+      const count = stride * (cz + 1)
+      sheetMap.fill(-1, 0, count)
+      shelfMap.fill(-1, 0, count)
+      const sheetVerts: number[] = [], sheetIdx: number[] = []
+      const shelfVerts: number[] = [], shelfIdx: number[] = []
+      const vert = (map: Int32Array, verts: number[], li: number, lj: number, y: number): number => {
+        const k = lj * stride + li
+        let v = map[k]
+        if (v === -1) {
+          v = verts.length / 3
+          map[k] = v
+          verts.push(-halfX + li * cell, y, -halfZ + lj * cell)
+        }
+        return v
+      }
+
+      for (let lj = 0; lj < cz; lj++) {
+        const row = (bz + lj) * n + bx, next = row + n
+        let run = 0
+        const flat = (end: number) => {
+          if (end === run) return
+          const v00 = vert(sheetMap, sheetVerts, run, lj, level)
+          const v01 = vert(sheetMap, sheetVerts, run, lj + 1, level)
+          const v10 = vert(sheetMap, sheetVerts, end, lj, level)
+          const v11 = vert(sheetMap, sheetVerts, end, lj + 1, level)
+          sheetIdx.push(v00, v01, v10, v10, v01, v11)
+        }
+        for (let li = 0; li < cx; li++) {
+          const a = tops[row + li], b = tops[row + li + 1], c = tops[next + li], d = tops[next + li + 1]
+          if (a === level && b === level && c === level && d === level) continue
+          flat(li)
+          run = li + 1
+          if (Math.min(a, b, c) < dry) {
+            shelfIdx.push(
+              vert(shelfMap, shelfVerts, li, lj, a),
+              vert(shelfMap, shelfVerts, li, lj + 1, c),
+              vert(shelfMap, shelfVerts, li + 1, lj, b),
+            )
+          } else {
+            sheetIdx.push(
+              vert(sheetMap, sheetVerts, li, lj, a),
+              vert(sheetMap, sheetVerts, li, lj + 1, c),
+              vert(sheetMap, sheetVerts, li + 1, lj, b),
+            )
+          }
+          if (Math.min(b, c, d) < dry) {
+            shelfIdx.push(
+              vert(shelfMap, shelfVerts, li + 1, lj, b),
+              vert(shelfMap, shelfVerts, li, lj + 1, c),
+              vert(shelfMap, shelfVerts, li + 1, lj + 1, d),
+            )
+          } else {
+            sheetIdx.push(
+              vert(sheetMap, sheetVerts, li + 1, lj, b),
+              vert(sheetMap, sheetVerts, li, lj + 1, c),
+              vert(sheetMap, sheetVerts, li + 1, lj + 1, d),
+            )
+          }
+        }
+        flat(cx)
+      }
+
+      specs.push({
+        bx, bz, cx, cz, baseX, baseZ, halfX, halfZ, flatFull: false,
+        sheet: sheetIdx.length ? { verts: new Float32Array(sheetVerts), idx: new Uint32Array(sheetIdx) } : null,
+        shelf: shelfIdx.length ? { verts: new Float32Array(shelfVerts), idx: new Uint32Array(shelfIdx) } : null,
+      })
+    }
+  }
+  return specs
+}
+
+function createIceMeshCollider(
+  world: RAPIER.World,
+  mesh: SeaIceMeshData,
+  friction: number,
+  tx: number,
+  ty: number,
+  tz: number,
+): RAPIER.Collider {
+  const desc = RAPIER.ColliderDesc.trimesh(mesh.verts, mesh.idx, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+    .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+    .setFriction(friction)
+    .setTranslation(tx, ty, tz)
+  return markGround(markTerrainFloor(world.createCollider(desc)))
+}
+
+function syncSeaIceWindow(
+  world: RAPIER.World,
+  colliders: RAPIER.Collider[],
+  meta: SeaIceGridMeta,
+  centreX: number,
+  centreZ: number,
+  yOffset: number,
+): void {
+  if (!Number.isFinite(centreX) || !Number.isFinite(centreZ)) return
+  const { data, specs, active, friction } = meta
+  const period = data.resolution - 1
+  const size = data.size
+  const m = Math.min(colliderMarginFor(data.cell), period)
+  const reqHalf = size / 2 + m * data.cell + 1e-4
+  const minX = centreX - reqHalf, maxX = centreX + reqHalf
+  const minZ = centreZ - reqHalf, maxZ = centreZ + reqHalf
+  const ty = Number.isFinite(yOffset) ? yOffset : 0
+  let listChanged = false
+
+  const evictedFlat: RAPIER.Collider[] = []
+  const evictedBySpec = new Map<number, SeaIceSlot[]>()
+  const ranges = new Int32Array(specs.length * 4)
+
+  // Pass 1: evict tiles outside the shifted window; pool identical full-size flat sheets across specs.
+  for (let s = 0; s < specs.length; s++) {
+    const spec = specs[s]
+    const kMinX = Math.floor((minX - spec.halfX - spec.baseX) / size) + 1
+    const kMaxX = Math.ceil((maxX + spec.halfX - spec.baseX) / size) - 1
+    const kMinZ = Math.floor((minZ - spec.halfZ - spec.baseZ) / size) + 1
+    const kMaxZ = Math.ceil((maxZ + spec.halfZ - spec.baseZ) / size) - 1
+    const r = s * 4
+    ranges[r] = kMinX; ranges[r + 1] = kMaxX; ranges[r + 2] = kMinZ; ranges[r + 3] = kMaxZ
+
+    const map = active[s]
+    for (const [k, slot] of map) {
+      const kx = Math.floor(k / 2048) - 1024
+      const kz = (k & 2047) - 1024
+      if (kx >= kMinX && kx <= kMaxX && kz >= kMinZ && kz <= kMaxZ) continue
+      map.delete(k)
+      if (spec.flatFull) {
+        if (slot.sheet && slot.sheet.isValid()) evictedFlat.push(slot.sheet)
+      } else {
+        let list = evictedBySpec.get(s)
+        if (!list) evictedBySpec.set(s, list = [])
+        list.push(slot)
+      }
+    }
+  }
+
+  // Pass 2: populate newly entered edge tiles, recycling evicted colliders via setTranslation whenever possible.
+  for (let s = 0; s < specs.length; s++) {
+    const spec = specs[s]
+    const map = active[s]
+    const r = s * 4
+    const kMinX = ranges[r], kMaxX = ranges[r + 1], kMinZ = ranges[r + 2], kMaxZ = ranges[r + 3]
+    const sameSpecPool = evictedBySpec.get(s)
+    for (let kz = kMinZ; kz <= kMaxZ; kz++) {
+      const tz = spec.baseZ + kz * size
+      for (let kx = kMinX; kx <= kMaxX; kx++) {
+        const k = iceTileKey(kx, kz)
+        if (map.has(k)) continue
+        const tx = spec.baseX + kx * size
+        if (spec.flatFull) {
+          let sheet: RAPIER.Collider | null = null
+          while (evictedFlat.length > 0 && !sheet) {
+            const candidate = evictedFlat.pop()!
+            if (candidate.isValid()) {
+              seaIcePos.x = tx; seaIcePos.y = ty; seaIcePos.z = tz
+              candidate.setTranslation(seaIcePos)
+              sheet = candidate
+            }
+          }
+          if (!sheet && spec.sheet) {
+            sheet = createIceMeshCollider(world, spec.sheet, friction, tx, ty, tz)
+            listChanged = true
+          }
+          map.set(k, { sheet, shelf: null })
+          continue
+        }
+
+        let reused: SeaIceSlot | undefined
+        while (sameSpecPool && sameSpecPool.length > 0 && !reused) {
+          const candidate = sameSpecPool.pop()!
+          const sheetOk = !spec.sheet || (candidate.sheet !== null && candidate.sheet.isValid())
+          const shelfOk = !spec.shelf || (candidate.shelf !== null && candidate.shelf.isValid())
+          if (sheetOk && shelfOk) {
+            seaIcePos.x = tx; seaIcePos.y = ty; seaIcePos.z = tz
+            if (candidate.sheet) candidate.sheet.setTranslation(seaIcePos)
+            if (candidate.shelf) candidate.shelf.setTranslation(seaIcePos)
+            reused = candidate
+          } else {
+            if (candidate.sheet && candidate.sheet.isValid()) world.removeCollider(candidate.sheet, true)
+            if (candidate.shelf && candidate.shelf.isValid()) world.removeCollider(candidate.shelf, true)
+            listChanged = true
+          }
+        }
+        if (reused) {
+          map.set(k, reused)
+          continue
+        }
+        const sheet = spec.sheet ? createIceMeshCollider(world, spec.sheet, friction, tx, ty, tz) : null
+        const shelf = spec.shelf ? createIceMeshCollider(world, spec.shelf, 1, tx, ty, tz) : null
+        if (sheet || shelf) listChanged = true
+        map.set(k, { sheet, shelf })
+      }
+    }
+  }
+
+  // Pass 3: remove any leftover evicted colliders that were not recycled.
+  for (let i = 0; i < evictedFlat.length; i++) {
+    const col = evictedFlat[i]
+    if (col.isValid()) world.removeCollider(col, true)
+    listChanged = true
+  }
+  for (const pool of evictedBySpec.values()) {
+    for (let i = 0; i < pool.length; i++) {
+      const slot = pool[i]
+      if (slot.sheet && slot.sheet.isValid()) world.removeCollider(slot.sheet, true)
+      if (slot.shelf && slot.shelf.isValid()) world.removeCollider(slot.shelf, true)
+      listChanged = true
+    }
+  }
+
+  if (listChanged) {
+    colliders.length = 0
+    for (let s = 0; s < active.length; s++) {
+      for (const slot of active[s].values()) if (slot.sheet) colliders.push(slot.sheet)
+    }
+    for (let s = 0; s < active.length; s++) {
+      for (const slot of active[s].values()) if (slot.shelf) colliders.push(slot.shelf)
+    }
+  }
+}
+
 /**
- * Rapier assigns friction per collider. Partition Glacial's lead grid on its existing
- * diagonals so the sloping exit has bed friction and the level sheet stays slippery.
- * Merge runs of flat cells to avoid building two triangles per cell across the whole sea.
+ * Rapier assigns friction per collider. Partition Glacial's lead grid into fixed periodic tiles
+ * (matching `collider.ts`) on its existing diagonals so the sloping exit has bed friction and the
+ * level sheet stays slippery, while window recenters keep interior tiles untouched and recycle
+ * edge tiles instead of rebuilding the whole sea (#1471, #1619).
  */
 export function createSeaIceColliders(world: RAPIER.World, data: TerrainData, centreX: number, centreZ: number,
   level: number, tops: Float32Array | null): RAPIER.Collider[] {
   if (!tops || data.settings.look !== LOOK_GLACIAL) {
     return [createSeaIceCollider(world, data, centreX, centreZ, level, tops ?? undefined)]
   }
-  const { resolution: n, cell } = data
-  const period = n - 1, margin = Math.min(period, colliderMarginFor(cell))
-  const left = Math.round(centreX / cell) - margin, back = Math.round(centreZ / cell) - margin
-  const side = period + 2 * margin
-  const wrap = (i: number) => i - period * Math.floor(i / period)
-  const dry = level - LEAD_WATER_EPS
-  const sheet: number[] = [], shelf: number[] = []
-  for (let z = back; z < back + side; z++) {
-    const row = wrap(z) * n, next = row + n
-    const z0 = (z - period / 2) * cell, z1 = z0 + cell
-    let run = left
-    const flat = (end: number) => {
-      if (end === run) return
-      const a = (run - period / 2) * cell, b = (end - period / 2) * cell
-      sheet.push(a, level, z0, a, level, z1, b, level, z0, b, level, z0, a, level, z1, b, level, z1)
-    }
-    for (let x = left; x < left + side; x++) {
-      const i = wrap(x)
-      const a = tops[row + i], b = tops[row + i + 1], c = tops[next + i], d = tops[next + i + 1]
-      if (a === level && b === level && c === level && d === level) continue
-      flat(x)
-      run = x + 1
-      const x0 = (x - period / 2) * cell, x1 = x0 + cell
-      const first = Math.min(a, b, c) < dry ? shelf : sheet
-      const second = Math.min(b, c, d) < dry ? shelf : sheet
-      first.push(x0, a, z0, x0, c, z1, x1, b, z0)
-      second.push(x1, b, z0, x0, c, z1, x1, d, z1)
-    }
-    flat(left + side)
+  const spanStart = longFrames.start()
+  try {
+    longFrames.event('terrain.collider.ice')
+    const cx = Number.isFinite(centreX) ? centreX : 0
+    const cz = Number.isFinite(centreZ) ? centreZ : 0
+    const y = Number.isFinite(level) ? level : 0
+    const friction = surfaceSeaIceFriction.value
+    const specs = buildSeaIceChunkSpecs(data, tops, y)
+    const active = specs.map(() => new Map<number, SeaIceSlot>())
+    const colliders: RAPIER.Collider[] = []
+    const meta: SeaIceGridMeta = { data, tops, level: y, friction, specs, active }
+    syncSeaIceWindow(world, colliders, meta, cx, cz, 0)
+    seaIceMetaCache.set(colliders, meta)
+    return colliders
+  } finally {
+    longFrames.end('terrain.collider.ice', spanStart)
   }
-  const colliders: RAPIER.Collider[] = []
-  for (const vertices of [sheet, shelf]) {
-    if (!vertices.length) continue
-    const indices = new Uint32Array(vertices.length / 3)
-    for (let i = 0; i < indices.length; i++) indices[i] = i
-    const desc = RAPIER.ColliderDesc.trimesh(new Float32Array(vertices), indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
-      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-      .setFriction(vertices === sheet ? surfaceSeaIceFriction.value : 1)
-    colliders.push(markGround(markTerrainFloor(world.createCollider(desc))))
+}
+
+/**
+ * Recenter sea-ice colliders around `(centreX, centreZ)` without rebuilding the whole sheet (#1619).
+ * Tiled Glacial colliders keep interior chunks untouched and recycle/shift only edge tiles; flat
+ * slabs translate in place.
+ */
+export function recenterSeaIceColliders(
+  world: RAPIER.World,
+  colliders: RAPIER.Collider[],
+  data: TerrainData,
+  centreX: number,
+  centreZ: number,
+  level: number,
+  tops: Float32Array | null,
+  yOffset?: number,
+): RAPIER.Collider[] {
+  if (!Number.isFinite(centreX) || !Number.isFinite(centreZ)) return colliders
+  const spanStart = longFrames.start()
+  try {
+    longFrames.event('terrain.collider.ice')
+    const meta = seaIceMetaCache.get(colliders)
+    const friction = surfaceSeaIceFriction.value
+    if (
+      meta &&
+      meta.tops === tops &&
+      meta.level === level &&
+      meta.friction === friction &&
+      meta.data.resolution === data.resolution &&
+      meta.data.cell === data.cell &&
+      meta.data.size === data.size &&
+      meta.data.settings.look === data.settings.look
+    ) {
+      let yOff = yOffset
+      if (yOff === undefined || !Number.isFinite(yOff)) {
+        const first = colliders.find(c => c.isValid())
+        yOff = first ? first.translation().y : 0
+      }
+      syncSeaIceWindow(world, colliders, meta, centreX, centreZ, yOff)
+      return colliders
+    }
+    if (!tops && colliders.length === 1 && colliders[0].isValid() && colliders[0].shapeType() === RAPIER.ShapeType.Cuboid) {
+      const at = colliders[0].translation()
+      seaIcePos.x = centreX; seaIcePos.y = at.y; seaIcePos.z = centreZ
+      colliders[0].setTranslation(seaIcePos)
+      return colliders
+    }
+    for (const c of colliders) if (c.isValid()) world.removeCollider(c, true)
+    const next = createSeaIceColliders(world, data, centreX, centreZ, level, tops)
+    if (yOffset && Number.isFinite(yOffset)) {
+      for (const c of next) {
+        const at = c.translation()
+        seaIcePos.x = at.x; seaIcePos.y = yOffset; seaIcePos.z = at.z
+        c.setTranslation(seaIcePos)
+      }
+    }
+    return next
+  } finally {
+    longFrames.end('terrain.collider.ice', spanStart)
   }
-  return colliders
 }
 
 /**
@@ -324,7 +680,8 @@ const leadEdge = Fn(([p]: [N]) => {
   const column = at.x.toInt().min(NEAR_CELLS - 1).toVar(), line = at.y.toInt().min(NEAR_CELLS - 1)
   const row = leadSlot(line, LEAD_CELLS).toVar()
   const word = select(column.lessThan(32), select(column.lessThan(16), row.x, row.y), select(column.lessThan(48), row.z, row.w))
-  If(word.toUint().shiftRight(column.toUint().bitAnd(uint(15))).bitAnd(uint(1)).equal(uint(1)), () => {
+  const occupied = word.toUint().shiftRight(column.toUint().bitAnd(uint(15))).bitAnd(uint(1)).equal(uint(1))
+  If(glacialShoreDetail().greaterThan(0).and(occupied), () => {
   const bestRaw = reachOut.toVar()
   const bestW = float(1).toVar()
   // Named counters (#775): nested TSL loops otherwise both declare `i` and the inner one corrupts the outer.
@@ -431,6 +788,7 @@ export const LEAD_SHELF_MESH = 'leadShelf'
 export function createLeadEdgeMaterial(): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.3, metalness: 0, side: THREE.DoubleSide })
   material.name = 'sea-lead-edge'
+  material.maskNode = glacialLeadMask()
   const shelf = uniform(0).onObjectUpdate(({ object }) => object?.userData[LEAD_SHELF_MESH] ? 1 : 0)
   const h = positionWorld.y.sub(leadSea)
   const face = mix(color(0x1f5c86), color(SEA_ICE.scour), smoothstep(-0.6, 0.05, h))
@@ -587,6 +945,10 @@ fn seaIceBlendF16(floeMixIn: f32, scourIn: f32, ridgeIn: f32, cracksIn: f32, gra
 export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boolean } = {}): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.4, metalness: 0 })
   material.name = 'sea-ice'
+  const setupOutput = material.setupOutput
+  material.setupOutput = function (builder, output) {
+    return setupOutput.call(this, builder, glacialSurface(output))
+  }
   // The sheet floats on the sea and river ice lies above it: no light through water ever falls on either.
   material.userData.neverSubmerged = true
   const cut = options.leads !== false
@@ -595,7 +957,8 @@ export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boole
   // the other's flag and place its points wrongly. They were kept apart only by the rings' geometry
   // lacking `groundHeight`. The key says it outright. It names the build, not the shader: the two
   // still write the same text and share one pipeline, so the flag in the key compiles nothing more.
-  const key = (cut ? 'sea-ice' : 'sea-ice-whole') + (options.clipmap ? ':rings' : '')
+  const glint = presetCell(seaIceGlint.def.id, levelNumber(qualityLevel.value)) === 1 && !flashSwitches.seaIceGlint0
+  const key = (cut ? 'sea-ice' : 'sea-ice-whole') + (options.clipmap ? ':rings' : '') + (glint ? ':glint' : '')
   material.customProgramCacheKey = () => key
   // Uniform-branch clipmap vs plain mesh geometry so the sea-ice horizon apron and clipmap rings
   // share one vertex/fragment program and WebGPU pipeline instead of compiling two ~39 KB copies.
@@ -698,14 +1061,15 @@ export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boole
   const grain = cracksAndGrain.y
   const shore = attribute('iceShore', 'vec2')
   // The last participating sea ring fades out as it collapses onto the
-  // offshore grid. Inland shores stay visible in the high orbit camera.
+  // offshore grid. Lose the narrow shore strokes before the orbital blend ends.
+  const shoreDetail = glacialShoreDetail()
   const strength = select(isClipmap.greaterThan(0.5),
     float(1).sub(smoothstep(4, 8, grid.fadeCell)), float(1)).toVarying('vIceShoreFade')
   const mobile = resolvedQualityProfile() === 'mobile'
   const margin = Fn(() => {
     const out = vec3(0).toVar()
     const d = shore.x.mul(SHORE_REACH).max(0).toVar()
-    If(d.lessThan(6).and(strength.greaterThan(0)), () => {
+    If(d.lessThan(6).and(strength.greaterThan(0)).and(shoreDetail.greaterThan(0)), () => {
       const q = shadeAt(positionWorld).xz
       const u = dot(q, vec2(...ZONE_WIND)), v = dot(q, vec2(-ZONE_WIND[1], ZONE_WIND[0]))
       const gust = iceNoise3(vec3(u.mul(0.125), v.mul(0.36), 14.5)).toVar()
@@ -729,12 +1093,13 @@ export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boole
       const frostWidth = gust.mul(2.3).add(fleck).add(1.45).add(tongue.mul(2.3)).clamp(0.32, 4.9)
       const frost = float(1).sub(smoothstep(0.08, frostWidth, d))
       const contact = float(1).sub(smoothstep(0.06, 0.62, d))
-      out.assign(vec3(frost, powder.max(contact), fleck.mul(float(1).sub(contact))).mul(strength))
+      out.assign(vec3(frost, powder.max(contact), fleck.mul(float(1).sub(contact))).mul(strength).mul(shoreDetail))
     })
     return out
   })().toVar()
   const burial = margin.x.max(margin.y).toVar()
-  const cracks = cracksAndGrain.x.mul(float(1).sub(burial).pow2())
+  // Blue fracture lines can survive the lead itself and outline the distant ocean.
+  const cracks = cracksAndGrain.x.mul(float(1).sub(burial).pow2()).mul(shoreDetail)
   const iceSurface = (Fn((_: unknown[], builder: THREE.NodeBuilder) => {
     if (useShaderF16(builder)) {
       enableF16(builder)
@@ -759,22 +1124,39 @@ export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boole
   // there, with the shelf and the wall as meshes of their own (createLeadEdgeMaterial). On the ice:
   // a thin dark wet line at the edge and a few metres of brash and snow along the lip, broken up by
   // the ice's own grain.
+  // The sheet is level, so the low sun stood on wind-scoured ice as one burnt white egg (#1509).
+  // Its own grain leans the surface a little to and from the eye, for the lights' highlights alone.
+  // Leaning the shading and the sky's mirror image too made the ice read as rippled water.
+  // Of 4, 8, 12 and 16, only 16 burnt less than level ice in all twelve low sun views, driving included.
+  // Keep the original node weight on level ice so its whole lighting graph stays unchanged.
+  const facet = glint ? () => normalViewGeometry.add(positionViewDirection.mul(grain.mul(16))).normalize() : undefined
+  const weight = glint ? ICE_SHARE : float(ICE_SHARE)
   if (!cut) {
     // Whole ice (a floe): no hole, no rim, no shelf; the ice's own look only.
     material.colorNode = iceColour
     material.roughnessNode = iceRough
-    useSubsurfaceLighting(material, float(ICE_SHARE), SNOW_TINT, true)
+    useSubsurfaceLighting(material, weight, SNOW_TINT, true, facet)
     return material
   }
   const sdRaw = leadEdge(positionWorld.xz).toVar()
-  material.maskNode = sdRaw.greaterThanEqual(0)
+  // As the wall and water dither away, fill precisely those pixels with the
+  // unbroken sheet. Their different depths otherwise leave a thin black seam.
+  material.maskNode = sdRaw.greaterThanEqual(0).or(glacialLeadMask().not())
   const sd = sdRaw.add(grain.mul(18)).max(0).toVar()
-  const wetLine = float(1).sub(smoothstep(0.1, 0.9, sd))
-  const lip = smoothstep(0.4, 1.4, sd).mul(float(1).sub(smoothstep(2.5, 6, sd)))
+  const wetLine = float(1).sub(smoothstep(0.1, 0.9, sd)).mul(shoreDetail)
+  const lip = smoothstep(0.4, 1.4, sd).mul(float(1).sub(smoothstep(2.5, 6, sd))).mul(shoreDetail)
   material.colorNode = mix(mix(iceColour, vec3(...SHORE_SNOW).mul(1.04), lip.mul(0.75)), vec3(0.3, 0.38, 0.44), wetLine.mul(0.8))
   // Polished blue ice is smooth and catches the sun; ridges and cracks are rough.
   material.roughnessNode = mix(iceRough, float(0.62), lip.mul(0.6))
+  // A hall spring freezes as one disc. Its tag keeps the cave minimum off
+  // outdoor ice without sampling the cave grid in this shader (#1555).
+  const hall = uniform(0).onObjectUpdate(({ object }) => object instanceof THREE.Mesh && object.geometry.userData.hallIce ? 1 : 0)
+  const facing = normalViewGeometry.dot(positionViewDirection).clamp(0, 1)
+  // The lid scatters the same blue light as the surrounding ice. Its own
+  // pigment keeps the cracks visible even with the headlights off.
+  const scattered = iceColour.mul(vec3(...ICE_HALL_BASE_RGB))
+  material.emissiveNode = caveMinimumRadiance.add(scattered).mul(facing.mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE)).mul(hall)
   // Sea ice glows pale where the sun skims it (issue 430). Nothing with terrain.subsurfaceLook off.
-  useSubsurfaceLighting(material, float(ICE_SHARE), SNOW_TINT, true)
+  useSubsurfaceLighting(material, weight, SNOW_TINT, true, facet)
   return material
 }

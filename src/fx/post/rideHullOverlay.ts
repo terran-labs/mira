@@ -18,7 +18,7 @@ import {
   Fn, If, abs, clamp, float, getViewPosition, int, ivec2, max, min, renderOutput,
   smoothstep, step, texture, textureSize, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
-import { RIDE_HULL_LAYER, rideOpacity, rideOverlayState } from '../../vehicles/effects/rideOverlayState'
+import { RIDE_HULL_LAYER, RIDE_VIGNETTE_INNER_DEFAULT, rideOpacity, rideOverlayState } from '../../vehicles/effects/rideOverlayState'
 import { registerCoveredPassNode } from '../../core/coveredPipelines'
 
 type N = any // TSL node
@@ -91,8 +91,8 @@ const rideDepthJump = Fn(([zC, aNbr, pNbr, dNbr, projInv, curMax]: [N, N, N, N, 
 })
 
 /** Pure radial screen-space vignette hull alpha (`rideA * solid * (1 - vignetteClear)`). */
-const rideHullAlpha = Fn(([at, rideA, solid, centreClear, edgeClear]: [N, N, N, N, N]) => {
-  return rideA.mul(rideOpacity(at, solid, centreClear, edgeClear))
+const rideHullAlpha = Fn(([at, rideA, solid, centreClear, edgeClear, vignetteInner]: [N, N, N, N, N, N]) => {
+  return rideA.mul(rideOpacity(at, solid, centreClear, edgeClear, vignetteInner))
 }).setLayout({
   name: 'rideHullAlpha',
   type: 'float',
@@ -102,6 +102,7 @@ const rideHullAlpha = Fn(([at, rideA, solid, centreClear, edgeClear]: [N, N, N, 
     { name: 'solid', type: 'float' },
     { name: 'centreClear', type: 'float' },
     { name: 'edgeClear', type: 'float' },
+    { name: 'vignetteInner', type: 'float' },
   ],
 })
 
@@ -112,6 +113,7 @@ function createRideOverlayUniforms(dummyColor: THREE.DataTexture, dummyDepth: TH
     contour: uniform(0),
     centreClear: uniform(0),
     edgeClear: uniform(0),
+    vignetteInner: uniform(RIDE_VIGNETTE_INNER_DEFAULT),
     contourColor: uniform(new THREE.Color(0xffffff)),
     dpr: uniform(1),
     invSize: uniform(new THREE.Vector2(1 / 1280, 1 / 720)),
@@ -225,7 +227,7 @@ export function buildRideOverlayLayerNode(
               unoccluded.assign(step(rideD, sceneD.add(1e-4)))
             }
           }
-          const hullAlpha = rideHullAlpha(p, rideC.a, u.solid, u.centreClear, u.edgeClear).mul(unoccluded)
+          const hullAlpha = rideHullAlpha(p, rideC.a, u.solid, u.centreClear, u.edgeClear, u.vignetteInner).mul(unoccluded)
           If(hullAlpha.greaterThan(0.001), () => {
             const { cloud, water } = atHull(rideD)
             coverage.assign(hullAlpha.mul(float(water)))
@@ -341,7 +343,7 @@ export function buildRideOverlayLayerNode(
           }
 
           // Radial screen-space vignette clear (centreClear -> edgeClear).
-          const hullAlpha = rideHullAlpha(p, rideC.a, u.solid, u.centreClear, u.edgeClear).mul(unoccluded)
+          const hullAlpha = rideHullAlpha(p, rideC.a, u.solid, u.centreClear, u.edgeClear, u.vignetteInner).mul(unoccluded)
 
           If(unoccluded.greaterThan(0.001), () => {
             const { cloud, water } = atHull(hullD)
@@ -386,7 +388,7 @@ export function buildRideFallbackFragmentNode(
     // 1 texture fetch per pixel across both empty sky and solid hull.
     If(u.contour.lessThanEqual(0.001), () => {
       If(rideC.a.greaterThan(0.001), () => {
-        const hullA = rideHullAlpha(p, rideC.a, u.solid, u.centreClear, u.edgeClear)
+        const hullA = rideHullAlpha(p, rideC.a, u.solid, u.centreClear, u.edgeClear, u.vignetteInner)
         const mappedHull = renderOutput(vec4(rideC.rgb, 1), toneMap, colorSpace).rgb
         res.assign(vec4(mappedHull.mul(hullA), clamp(hullA, 0, 1)))
       })
@@ -440,7 +442,7 @@ export function buildRideFallbackFragmentNode(
         const contourMask = max(outerEdge, depthEdge).toVar()
         const haloMask = clamp(max(contourMask, farMaxA.sub(rideC.a).max(0).mul(0.85)), 0, 1)
 
-        const hullA = rideHullAlpha(p, rideC.a, u.solid, u.centreClear, u.edgeClear).toVar()
+        const hullA = rideHullAlpha(p, rideC.a, u.solid, u.centreClear, u.edgeClear, u.vignetteInner).toVar()
         const mappedHull = renderOutput(vec4(rideC.rgb, 1), toneMap, colorSpace).rgb
 
         const haloA = haloMask.mul(u.contour).mul(0.52).toVar()
@@ -595,6 +597,7 @@ export class RideHullOverlayPass {
     u.contour.value = rideOverlayState.contour
     u.centreClear.value = rideOverlayState.centreClear
     u.edgeClear.value = rideOverlayState.edgeClear
+    u.vignetteInner.value = rideOverlayState.vignetteInner
     u.contourColor.value.copy(rideOverlayState.contourColor)
     u.dpr.value = renderer.getPixelRatio()
     u.projInv.value.copy(camera.projectionMatrixInverse)

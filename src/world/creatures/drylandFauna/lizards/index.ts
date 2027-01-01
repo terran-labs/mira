@@ -1,8 +1,10 @@
+import { buildResident, nearArrival } from '../../residentBuild'
 import * as T from 'three/webgpu'
-import { uniform } from 'three/tsl'
+import { attribute, uniform } from 'three/tsl'
 import { faunaDetail, faunaRange } from '../../../../../shared/faunaParams'
 import { nearestImage, wrapDistance } from '../../../../../shared/wrap'
 import { flashSwitches } from '../../../../core/flashSwitches'
+import type { System } from '../../../../core/Game'
 import { resolvedQualityProfile } from '../../../../core/quality'
 import { retire } from '../../../../core/retire'
 import { LateJob, orTakenBack, type SliceStep } from '../../../../core/sliced'
@@ -300,6 +302,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     const slide=ridden(site)
     const games=schedule(site.seed,site,size,slide?.harvest,plan.shared,clock)
     const crew=slide ? surfCrew(site,slide,games,ground,size,height,paddles.harvest) : undefined
+    const animalReach = (range: number) => (mobile ? 48 : 78) * range + (crew ? 70 : 24)
     const animals=games.pack.map((self,i)=>{
       const root=joint(top,'Desert lizard '+i)
       const rig=basilisk(root,site.slot===boards)
@@ -388,7 +391,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       reaches[1]=16*range
       const zoom=lodViewFactor(game.camera.fov)
       const reach=(mobile ? 48 : 78)*range
-      const shown=range>0 && (arriving || d<reach+(crew ? 70 : 24))
+      const shown=range>0 && (arriving || d<animalReach(range))
       arena.group.visible=arriving || d*zoom<courtReach()
       arena.group.position.set(offsetX,0,offsetZ)
       arena.view(d*zoom,arrival.value)
@@ -608,7 +611,9 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       if (arena) retire(arena.group)
       for (const fn of own.splice(0)) fn()
     }
-    return {site,slide,animals,batch,bodies,worn,games,crew,get arena(){return arena},update,locate,leave}
+    const distance = (p: { x: number; z: number }) => wrapDistance(site.x, site.z, p.x, p.z, size)
+    const sight = (fov: number) => Math.max(courtReach() / lodViewFactor(fov), animalReach(faunaRange.value))
+    return {site,slide,animals,batch,bodies,worn,games,crew,distance,sight,get arena(){return arena},update,locate,leave}
   }
   // The car and eye may still be at the pad when the cover asks for
   // bodies. A solo fallback may even finish placing the car after warmup.
@@ -642,7 +647,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     standIns=courtStandIns(top,mobile,materials)
     // For as long as anybody may ride here, though the slope be dug away today.
     if (laid.slides.size) {
-      sand=edgeSand(top,materials.stone,drawn,mobile)
+      sand=edgeSand(top,materials.pieces,drawn,mobile)
       tracks=surfTrail(top,drawn,mobile,ctx.drawnGround)
       tracks.mesh.material.opacity=1
       drop.push(sand.dispose,tracks.dispose)
@@ -651,7 +656,9 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     for (const g of groups) g.batch.standIn(top,palette.fur,palette.polished,!mobile,32,drawn)
     if (!compiled) {
       const mask=lodDitherKeep(arrival)
-      for (const m of [palette.fur,palette.polished,materials.stone,materials.wood,...paddles.meshes.map(m=>m.material)])
+      // Stone fades already include arrival. Other pieces carry a steady 1.
+      materials.pieces.maskNode=lodDitherKeep(attribute<'float'>('lodFade','float').min(arrival))
+      for (const m of [palette.fur,palette.polished,...paddles.meshes.map(m=>m.material)])
         m.maskNode=mask
       for (const mesh of [sand?.shade,...groups.map(g=>g.batch.groundMesh)]) {
         if (!mesh) continue
@@ -682,16 +689,15 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     }
     yield* guards.warm()
   }
-  const near=(site:Site,p:{x:number;z:number})=>wrapDistance(site.x,site.z,p.x,p.z,size)<200
-  function nearby({site}:typeof groups[number]) {
-    const local=worldPeople()[0] ?? ctx.data.layout.spawns[0]
-    const eye=game.camera.position
-    return near(site,eye) || (local && near(site,local))
+  type Court = typeof groups[number]
+  function nearby(g: Court) {
+    return nearArrival(game, g.distance, g.sight, ctx.data.layout.spawns[0])
   }
   // A reload can place the car after the survey. Decide at the covered
   // draw, using the same two positions as the CPU preparation below.
   function coverArrival() {
-    if (!compiled && !cancelWarm && (arriving || groups.some(nearby))) {
+    if (compiled || cancelWarm) return compiled
+    if (arriving || groups.some(nearby) || nearArrival(game,paddles.untilClose,0,ctx.data.layout.spawns[0])) {
       compiled=true
       arrival.value=1
       reveal()
@@ -701,8 +707,18 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   function* warm() {
     if (!disposed && coverArrival()) yield* meshes()
   }
+  // The courts, both sizes of lizard and their shields already have their
+  // shader inputs. Only the models themselves need the work in play.
+  const queueLateShaders: NonNullable<System['queueLateShaders']> = request => {
+    if (disposed || compiled || cancelWarm) return
+    cancelWarm=request([...meshes()],()=>{ compiled=true },eye=>{
+      let left=paddles.untilClose(eye)
+      for (const g of groups) left=Math.min(left,g.distance(eye)-g.sight(game.camera.fov))
+      return Math.max(0,left)
+    },true)
+  }
   const cover={
-    precompileMeshes:warm,precompileQualityMeshes:warm,dispose(){},
+    precompileMeshes:warm,precompileQualityMeshes:warm,queueLateShaders,dispose(){},
     async warmCpuDuringBatch(yieldFrame:(label:string)=>Promise<void>) {
       if (disposed || !coverArrival()) return
       const asked=arriving
@@ -720,6 +736,10 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       }
       for (const g of groups) if (nearby(g))
         await g.bodies.covered(yieldFrame,'Building desert lizards',2)
+    },
+    prepareWorldCapture() {
+      if (disposed) return
+      for (const g of groups) if (!g.bodies.done && nearby(g)) g.bodies.now()
     },
   }
   game.add?.(cover,'Desert lizards')
@@ -819,18 +839,21 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     const playing=game.worldInView && previous!==-Infinity && !game.isPreEntry?.()
     previous=seconds
     if (playing) {
-      if (coming) void coming.sliced(2)
-      for (const g of groups) if (!g.bodies.done) void g.bodies.sliced(2)
+      const canDefer = () => !disposed && game.worldInView && game.landingSettled !== false && !game.isPreEntry?.()
+      if (coming && !coming.done && game.landingSettled !== false) void coming.queued(2, canDefer)
+      for (const g of groups) {
+        if (!g.bodies.done) buildResident(g.bodies, game, g.distance, game.camera.position, g.sight(game.camera.fov),
+          { allowed: () => !disposed && !game.isPreEntry?.(), vertical: game.camera.position.y - g.site.y })
+      }
     }
     if (!compiled) {
-      if (!cancelWarm && playing)
-        cancelWarm=game.warmHiddenMeshes([...meshes()],()=>{ compiled=true })
+      if (!cancelWarm && playing) queueLateShaders(game.warmHiddenMeshes.bind(game))
       return
     }
     guards.finishWarm()
     if (arrival.value<1) {
       if (!top.visible) {
-        if (!playing || dt<=0 || groups.some(g=>!g.bodies.done)) return
+        if (!playing || dt<=0 || !groups.some(g=>g.bodies.done)) return
         // A fast driver can beat a busy queue. Never create a rock
         // through their chassis, even if the last shader just finished.
         const car=worldPeople()[0]
@@ -850,7 +873,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     for (const g of groups) {
       if (!g.bodies.done) continue
       if (away.has(g.site)) {
-        if (!comes(g.site)) continue
+        if (game.isPaused || !comes(g.site)) continue
         away.delete(g.site)
         homeVisit=undefined
         solids?.add(g.site)
@@ -867,7 +890,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   // Headless simulations have no cover or render loop.
   for (const g of groups) {
     if (!game.add || g.worn) g.bodies.now()
-    else if (ctx.crossingAt && near(g.site,ctx.crossingAt)) yield* g.bodies.steps()
+    else if (ctx.crossingAt && g.distance(ctx.crossingAt) <= g.sight(game.camera.fov)) yield* g.bodies.steps()
   }
   update(0)
   function whereabouts(name:string,t:number) {

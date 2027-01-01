@@ -233,7 +233,7 @@ attach)
   echo "Attached before: $(printf '%s ' $BEFORE)"
   if printf '%s\n' "$BEFORE" | grep -qx "$H"; then echo "$H is already attached; nothing to do."; exit 0; fi
   # Only records that were exported may be removed, and only if they are still as exported.
-  NOW_FILE="$(mktemp)"; current_records "$NOW_FILE"
+  NOW_FILE="$(mktemp "${TMPDIR:-/tmp}/mira-domain.XXXXXX")"; current_records "$NOW_FILE"
   REMOVE="$(web_records "$H" "$EXPORT/records.json")"
   [ "$(web_records "$H" "$NOW_FILE" | jq -c 'map(.id) | sort')" = "$(printf '%s' "$REMOVE" | jq -c 'map(.id) | sort')" ] \
     || die "the records at $H changed since $EXPORT: export again"
@@ -304,11 +304,11 @@ check)
   case "$got" in "200 "*) ;; *) echo "CHECK OK: $H redirects to $CANONICAL and keeps its socket; no game to smoke-test there."; exit 0 ;; esac
   if [ -n "${MIRA_SHORT_CHECK:-}" ]; then
     # After a release's production deploy: the short public check (tools/public-check.mjs).
-    run_public_check "https://$H/" /tmp/syn3h-domain-check.log || die "public check failed on $H"
+    run_public_check "https://$H/" "${TMPDIR:-/tmp}/syn3h-domain-check.log" || die "public check failed on $H"
   else
-    SHOT_PARENT="$(mktemp -d "/tmp/syn3h-shot-domain-$H.XXXXXX")" || die "could not reserve domain evidence directory"
+    SHOT_PARENT="$(mktemp -d "${TMPDIR:-/tmp}/syn3h-shot-domain-$H.XXXXXX")" || die "could not reserve domain evidence directory"
     echo "Shot evidence: $SHOT_PARENT/evidence (https://$H/)"
-    run_smoke "https://$H/" /tmp/syn3h-domain-check.log "$SHOT_PARENT/evidence" || die "net-smoke failed on $H"
+    run_smoke "https://$H/" "${TMPDIR:-/tmp}/syn3h-domain-check.log" "$SHOT_PARENT/evidence" || die "net-smoke failed on $H"
   fi
   ;;
 
@@ -339,7 +339,7 @@ redirect-www)
   [ -n "$APPROVED" ] || die "redirect-www changes the mira.cc zone; pass --owner-approved"
   fresh_export
   Z="$(zone_id)" || die "could not read zone $ZONE_NAME from the API"
-  NOW_FILE="$(mktemp)"; current_records "$NOW_FILE"
+  NOW_FILE="$(mktemp "${TMPDIR:-/tmp}/mira-domain.XXXXXX")"; current_records "$NOW_FILE"
   WWW="$(web_records "$REDIRECT_ONLY" "$NOW_FILE")"; rm -f "$NOW_FILE"
   STATE="$EXPORT/redirect-www.json"; [ -f "$STATE" ] || echo '{}' > "$STATE"
   # The placeholder goes in before the parking record comes out, so the name never stops resolving:
@@ -424,7 +424,7 @@ clean-parking)
   printf '%s' "$TARGETS" | jq -r '.[] | "  \(.type) \(.name) -> \(.content) proxied=\(.proxied) id=\(.id)"'
   [ -n "$CONFIRMED" ] || die "read the list above, then run again with --confirm-delete"
   if live; then
-    NOW_FILE="$(mktemp)"; current_records "$NOW_FILE"
+    NOW_FILE="$(mktemp "${TMPDIR:-/tmp}/mira-domain.XXXXXX")"; current_records "$NOW_FILE"
     for rid in $(printf '%s' "$TARGETS" | jq -r '.[].id'); do jq -e --arg id "$rid" 'any(.result[]; .id == $id)' "$NOW_FILE" >/dev/null || die "record $rid is gone since $EXPORT: export again"; done
     rm -f "$NOW_FILE"
   fi

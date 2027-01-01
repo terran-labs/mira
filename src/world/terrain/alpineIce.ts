@@ -1,4 +1,5 @@
 import { BufferAttribute, BufferGeometry, type Vector3 } from 'three/webgpu'
+import { drain, type SliceStep } from '../../core/sliced'
 import type { TerrainData } from './generate'
 import { KIND_ALPINE, KIND_VOLCANIC } from './settings'
 import { smoothstep } from './noise'
@@ -32,6 +33,14 @@ type WaterParts = { ice?: BufferGeometry; water?: BufferGeometry }
  * Whole lakes and reaches keep their existing geometry and the caller retains ownership.
  */
 export function splitWaterAtIceLine(geometry: BufferGeometry, line: number): WaterParts {
+  return drain(splitWaterAtIceLineSteps(geometry, line))
+}
+
+/** Triangles of the water sorted to one side in one piece. */
+const SPLIT_PIECE = 1000
+
+/** `splitWaterAtIceLine`, a share of the triangles at a time, for a stream laid again in play (#1559). */
+export function* splitWaterAtIceLineSteps(geometry: BufferGeometry, line: number): Generator<SliceStep, WaterParts> {
   if (line === -Infinity) return { ice: geometry }
   if (!Number.isFinite(line)) return { water: geometry }
   geometry.computeBoundingBox()
@@ -41,7 +50,7 @@ export function splitWaterAtIceLine(geometry: BufferGeometry, line: number): Wat
   const position = geometry.getAttribute('position'), sourceIndex = geometry.getIndex(), count = position.count
   const height = new Float64Array(count)
   for (let i = 0; i < count; i++) height[i] = position.getY(i)
-  const makeSide = (ice: boolean) => {
+  const makeSide = function* (ice: boolean): Generator<SliceStep, BufferGeometry | undefined> {
     // Each corner of a side is one of the water's own (`from` and `to` the same) or where the line cuts the edge between two.
     const own = new Int32Array(count).fill(-1), crossings = new Map<number, number>()
     const from: number[] = [], to: number[] = [], indices: number[] = []
@@ -58,6 +67,7 @@ export function splitWaterAtIceLine(geometry: BufferGeometry, line: number): Wat
     }
     const triangle = (a: number, b: number, c: number) => { if (a !== b && b !== c && c !== a) indices.push(a, b, c) }
     for (let i = 0; i < (sourceIndex?.count ?? count); i += 3) {
+      if (i % (3 * SPLIT_PIECE) === 0) yield
       const a = sourceIndex?.getX(i) ?? i, b = sourceIndex?.getX(i + 1) ?? i + 1, c = sourceIndex?.getX(i + 2) ?? i + 2
       const kept = +keeps(a) + +keeps(b) + +keeps(c)
       if (kept === 3) triangle(add(a, a), add(b, b), add(c, c))
@@ -72,6 +82,7 @@ export function splitWaterAtIceLine(geometry: BufferGeometry, line: number): Wat
     if (!indices.length) return undefined
     const side = new BufferGeometry()
     for (const [name, attr] of Object.entries(geometry.attributes)) {
+      yield
       const size = attr.itemSize, values = new Float32Array(from.length * size)
       // Read straight from the array where it holds the numbers as they are: a long stream has tens of thousands of corners.
       const plain = attr instanceof BufferAttribute && !attr.normalized ? attr.array : undefined
@@ -88,7 +99,7 @@ export function splitWaterAtIceLine(geometry: BufferGeometry, line: number): Wat
     side.setIndex(indices)
     return side
   }
-  return { ice: makeSide(true), water: makeSide(false) }
+  return { ice: yield* makeSide(true), water: yield* makeSide(false) }
 }
 
 /**
@@ -103,7 +114,29 @@ export function liquidFallSheetAtIceLine(geometry: BufferGeometry, line: number)
   if (!Number.isFinite(line)) return geometry
   const { ice, water } = splitWaterAtIceLine(geometry, line)
   if (ice && ice !== geometry) ice.dispose()
-  return water ?? null
+  if (!water) return null
+  // When clipped at the ice line, remap `flight` from 0 at the cut edge to 1 at the foot while
+  // keeping physical `uv.y` fall age intact so the sheet feathers smoothly out from under the ice
+  // instead of exposing a hard horizontal cut edge (#1657).
+  if (water !== geometry) {
+    const flight = water.getAttribute('flight')
+    if (flight && flight.count > 0) {
+      let minF = Infinity, maxF = -Infinity
+      for (let i = 0; i < flight.count; i++) {
+        const f = flight.getX(i)
+        if (f < minF) minF = f
+        if (f > maxF) maxF = f
+      }
+      const span = maxF - minF
+      if (minF > 1e-4 && span > 1e-4) {
+        for (let i = 0; i < flight.count; i++) {
+          flight.setX(i, Math.min(1, Math.max(0, (flight.getX(i) - minF) / span)))
+        }
+        flight.needsUpdate = true
+      }
+    }
+  }
+  return water
 }
 
 const CELL = 4

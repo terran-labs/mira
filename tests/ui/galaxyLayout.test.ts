@@ -602,7 +602,12 @@ describe('galaxy layout', () => {
         const places = orbitLayout(live, 0, false, 'lobby')
         const physical = orbitLayout(live, 0)
         const primaries = places.filter(place => place.parent === undefined)
-        expect(new Set(primaries.map(place => place.radius)).size).toBe(1)
+        const radiusById = new Map(live.map((body, idx) => [body.id!, places[idx].radius]))
+        expect(radiusById.get('ice')!).toBeLessThan(radiusById.get('alpine')! * 0.75)
+        const nonGlacialRadii = live
+          .filter(body => body.parent === undefined && body.id !== 'ice')
+          .map(body => radiusById.get(body.id!)!)
+        expect(new Set(nonGlacialRadii).size).toBe(1)
         expect(new Set(physical.filter(place => place.parent === undefined).map(place => place.radius)).size).toBeGreaterThan(1)
         expect(places[moon].parent).toBe(parent)
         expect(places[moon].radius).toBeLessThan(places[parent].radius)
@@ -686,7 +691,7 @@ describe('galaxy layout', () => {
       params.set(orbitOuterTightness.def.id, orbitOuterTightness.def.default)
       const tightened = orbitLayout(live, 0)
       const newGaps = laneGaps(live)
-      // Volcanic / Desert, Mire / Archipelago and Archipelago / Alpine were already neighbors.
+      // Volcanic / Desert, Rift / Mire and Mire / Archipelago were already neighbors.
       for (const [before, after] of [[0, 0], [3, 2], [4, 3]]) {
         expect(newGaps[after]).toBeGreaterThanOrEqual(oldGaps[before] - 1e-10)
       }
@@ -740,8 +745,7 @@ describe('galaxy layout', () => {
   it('orders the system as its worlds are: molten inside, dry, then wet and living, then frozen; the Moon circles Alpine', () => {
     const places = orbitLayout(recipeBodies, 0)
     const lanes = PLANETS.map((recipe, i) => ({ id: recipe.id, place: places[i] })).filter(l => l.place.parent === undefined).sort((a, b) => a.place.orbit - b.place.orbit).map(l => l.id)
-    // Ares IV is cold and far out: past Alpine, inside the ice.
-    expect(lanes).toEqual(['volcanic', 'obsidian', 'desert', 'badlands', 'swamp', 'archipelago', 'alpine', 'ares', 'ice'])
+    expect(lanes).toEqual(['volcanic', 'obsidian', 'desert', 'badlands', 'ares', 'swamp', 'archipelago', 'alpine', 'ice'])
     expect(places[PLANETS.findIndex(r => r.id === 'moon')].parent).toBe(PLANETS.findIndex(r => r.id === 'alpine'))
   })
   it('keeps deterministic lane tilts and reference ellipse shapes', () => {
@@ -821,7 +825,7 @@ describe('galaxy layout', () => {
           .filter(({ place }) => place.parent === undefined)
           .sort((a, b) => a.place.orbit - b.place.orbit)
         expect(lanes.map(({ recipe }) => [recipe.id, recipe.label])).toEqual([
-          ['volcanic', 'Fire'], ['desert', 'Desert'], ['swamp', 'Mire'],
+          ['volcanic', 'Fire'], ['desert', 'Desert'], ['ares', 'Rift'], ['swamp', 'Mire'],
           ['archipelago', 'Tropic'], ['alpine', 'Alpine'], ['ice', 'Glacial'],
         ])
         const moon = liveRecipes.findIndex(r => r.id === 'moon')
@@ -868,8 +872,11 @@ describe('galaxy layout', () => {
 
   // #747: an open card's view turns with the formation, and its heading is chosen once for the lap
   // ahead as the frame draws it. Live settled states measured on 16 December 2026 (card open,
-  // framing, orbit compression, card top, pose and display clock), from the issue's calibrated run.
-  const followBodies = () => lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
+  // framing, orbit compression, card top, pose and display clock), from the issue's calibrated 6-orbit run.
+  const recordedFollowIds = new Set(['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'moon', 'swamp'])
+  const followBodies = () => lobbyOrbitPlanets()
+    .filter(recipe => recordedFollowIds.has(recipe.id))
+    .map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
   const followCase = (c: { w: number; h: number; id: string; framing: readonly [number, number, number]; compression: number; cardTop: number; yaw: number; clock: number }, yawMax: number, pitchMax: number) => {
     const bodies = followBodies()
     return chooseFollowHeading({
@@ -932,13 +939,33 @@ describe('galaxy layout', () => {
   })
 
   it('never calls a pose clear when the selected world is not drawn', () => {
-    const bodies = followBodies()
+    const bodies = lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
     const tiny = chooseFollowHeading({
       bodies, index: bodies.findIndex(body => body.id === 'ice'), clock: 1797490444.424, pose: { yaw: 0.6, pitch: 0.16, distance: 16.263 },
-      yawMax: 0.35, pitchMax: 0.16, width: 40, height: 40, framing: [0.5, 0.5, 1], compression: 1, squeezeWidth: undefined, landscape: false,
+      yawMax: 0.35, pitchMax: 0.16, width: 40, height: 40, framing: [2.5, 0.5, 1], compression: 1, squeezeWidth: undefined, landscape: false,
     })
+    expect(tiny.selectedShown).toBe(false)
     expect(tiny.rule).toBe('least-bad')
     expect(tiny.hard).toBeLessThan(0)
+  })
+
+  it('frames the live 7-orbit lobby with Rift (ares) selected and drawn on desktop and phone', () => {
+    const bodies = lobbyOrbitPlanets().map(recipe => ({ ...(recipe.body ?? ORDINARY_BODY), id: recipe.id }))
+    const index = bodies.findIndex(body => body.id === 'ares')
+    expect(index).toBeGreaterThanOrEqual(0)
+    for (const { width, height, cardTop } of [
+      { width: 1440, height: 900, cardTop: 520 },
+      { width: 390, height: 844, cardTop: 380 },
+    ]) {
+      const home = arrivalPose(bodies, width, height)
+      const chosen = chooseFollowHeading({
+        bodies, index, clock: 360, pose: { yaw: home.yaw, pitch: 0.16, distance: home.distance },
+        yawMax: 0.35, pitchMax: LOBBY_FOLLOW_MAX_PITCH, width, height,
+        framing: [0.5, 0.5, 1], compression: 1, squeezeWidth: width < height ? width : undefined, landscape: false, cardTop,
+      })
+      expect(chosen.selectedShown, `${width}x${height}`).toBe(true)
+      expect(Math.abs(chosen.turn), `${width}x${height}`).toBeLessThanOrEqual(0.35 + 1e-9)
+    }
   })
 
   it('keeps a clear desktop selection and spreads the search over frames', () => {
@@ -967,7 +994,7 @@ describe('galaxy layout', () => {
   // choice was cancelled with no input, or still pending at 6 s, and on desktop the turn beyond the
   // formation's reached 0.3557 against 0.35). The frame's own state is set as the live frame has it.
   const followRig = (c: { w: number; h: number; id: string; framing: readonly [number, number, number]; compression: number; cardTop: number; yaw: number; clock: number }) => {
-    const worlds = lobbyOrbitPlanets().map(recipe => ({ id: recipe.id }))
+    const worlds = lobbyOrbitPlanets().filter(recipe => recordedFollowIds.has(recipe.id)).map(recipe => ({ id: recipe.id }))
     const pose = { yaw: c.yaw, pitch: 0.16, distance: 16.263 }
     const g: Galaxy = Object.assign(Object.create(Galaxy.prototype), {
       options: { worlds, bannerDrawnTop: () => c.cardTop }, hostWidth: c.w, hostHeight: c.h, framing: [...c.framing], orbitCompression: c.compression,

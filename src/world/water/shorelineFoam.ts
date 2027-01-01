@@ -214,6 +214,8 @@ export class ShorelineTile {
 
   // Remember the pressure at each world cell so a parked hull leaves no permanent froth.
   private readonly pressure = new Float32Array(WAKE_N * WAKE_N)
+  // Per-cell cover-change seed bilinearly sampled onto the foam tile (no per-cell dot stamps).
+  private readonly hullSeed = new Float32Array(WAKE_N * WAKE_N)
 
   /** Seed the history through the same wet mask used for propagation. */
   wake(x: number, z: number, strength: number) {
@@ -231,14 +233,56 @@ export class ShorelineTile {
 
   private hulls() {
     if (!seaWake.hasActive) { this.pressure.fill(0); return }
-    for (let z = (Math.floor(this.z / WAKE_CELL) + .5) * WAKE_CELL; z < this.z + SPAN; z += WAKE_CELL) {
-      for (let x = (Math.floor(this.x / WAKE_CELL) + .5) * WAKE_CELL; x < this.x + SPAN; x += WAKE_CELL) {
-        const cover = seaWake.coverAt(x, z)
-        const i = wrap(Math.floor(z / WAKE_CELL), WAKE_N) * WAKE_N + wrap(Math.floor(x / WAKE_CELL), WAKE_N)
-        const change = Math.abs(cover - this.pressure[i])
-        this.pressure[i] = cover
-        if (change > .01 && Math.abs(seaWake.touchAt(x, z) - this.level) <= seaWake.spanAt(x, z) + .12)
-          this.wake(x, z, Math.min(.8, change * 2.5))
+    const cxStart = Math.floor((this.x + 1.5 / RATE) / WAKE_CELL - .5)
+    const cxEnd = Math.floor((this.x + (N - 1.5) / RATE) / WAKE_CELL - .5) + 1
+    const czStart = Math.floor((this.z + 1.5 / RATE) / WAKE_CELL - .5)
+    const czEnd = Math.floor((this.z + (N - 1.5) / RATE) / WAKE_CELL - .5) + 1
+    let minCx = Infinity, maxCx = -Infinity, minCz = Infinity, maxCz = -Infinity
+    for (let cz = czStart; cz <= czEnd; cz++) {
+      const wz = (cz + .5) * WAKE_CELL
+      const row = wrap(cz, WAKE_N) * WAKE_N
+      for (let cx = cxStart; cx <= cxEnd; cx++) {
+        const wx = (cx + .5) * WAKE_CELL
+        const idx = row + wrap(cx, WAKE_N)
+        const cover = seaWake.coverAt(wx, wz)
+        const change = Math.abs(cover - this.pressure[idx])
+        this.pressure[idx] = cover
+        let strength = 0
+        if (change > .01 && Math.abs(seaWake.touchAt(wx, wz) - this.level) <= seaWake.spanAt(wx, wz) + .12) {
+          strength = Math.min(.8, change * 2.5)
+          if (cx < minCx) minCx = cx
+          if (cx > maxCx) maxCx = cx
+          if (cz < minCz) minCz = cz
+          if (cz > maxCz) maxCz = cz
+        }
+        this.hullSeed[idx] = strength
+      }
+    }
+    if (minCx > maxCx) return
+    const seed = this.hullSeed
+    const i0 = Math.max(1, Math.floor(((minCx - .5) * WAKE_CELL - this.x) * RATE))
+    const i1 = Math.min(N - 1, Math.ceil(((maxCx + 1.5) * WAKE_CELL - this.x) * RATE))
+    const j0 = Math.max(1, Math.floor(((minCz - .5) * WAKE_CELL - this.z) * RATE))
+    const j1 = Math.min(N - 1, Math.ceil(((maxCz + 1.5) * WAKE_CELL - this.z) * RATE))
+    for (let j = j0; j < j1; j++) {
+      const gz = (this.z + (j + .5) / RATE) / WAKE_CELL - .5
+      const cz0 = Math.floor(gz), fz = gz - cz0, mz = 1 - fz
+      const row0 = wrap(cz0, WAKE_N) * WAKE_N
+      const row1 = wrap(cz0 + 1, WAKE_N) * WAKE_N
+      const rowBase = j * N
+      for (let i = i0; i < i1; i++) {
+        const k = rowBase + i
+        if (this.distance[k] <= 0) continue
+        const gx = (this.x + (i + .5) / RATE) / WAKE_CELL - .5
+        const cx0 = Math.floor(gx), fx = gx - cx0
+        const col0 = wrap(cx0, WAKE_N), col1 = wrap(cx0 + 1, WAKE_N)
+        const s0 = seed[row0 + col0] + (seed[row0 + col1] - seed[row0 + col0]) * fx
+        const s1 = seed[row1 + col0] + (seed[row1 + col1] - seed[row1 + col0]) * fx
+        const strength = s0 * mz + s1 * fz
+        if (strength > 0) {
+          if (strength > this.previous[k]) this.previous[k] = strength
+          this.live = true
+        }
       }
     }
   }

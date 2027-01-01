@@ -10,6 +10,13 @@ export function bandSeat(i: number) {
   return { x:1.48*Math.sin(a), z:-1.48*Math.cos(a), a }
 }
 
+// The same two arcs seat the audience before and during the first dance.
+export function audienceAngle(k: number, n: number) {
+  const half = Math.ceil(n/2)
+  return k<half ? -2.41+2.03*k/Math.max(1,half-1) : .38+2.03*(k-half)/Math.max(1,n-half-1)
+}
+export const audienceRadius = (i: number) => 2.69+.14*Math.sin(i*4)
+
 const bunches = [3,3,3,2,3,3]
 const dyes = [
   [1,1,1], [1.35,.84,2.95], [6.6,1.23,.44], [9,.68,.45],
