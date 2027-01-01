@@ -1,4 +1,4 @@
-import { Vector4 } from 'three/webgpu'
+import { Vector4, type Node } from 'three/webgpu'
 import {
   Fn, If, abs, atan, clamp, cos, diffuseColor, dot, exp, float, fract, length, max, mix,
   positionWorld, renderGroup, sin, smoothstep, vec2, vec3, vec4, uniform,
@@ -15,7 +15,7 @@ export const iceWeather = uniform(new Vector4()).setGroup(renderGroup)
 
 /** Wind the streaks around two low pressure centres on the same wrapping tile as the terrain.
  * Integer arm counts keep atan's branch cut invisible. Each storm ends before the wrap. */
-function cyclone(tile: N, scale: number, spin: number): N {
+function cyclone(tile: Node<'vec2'>, scale: number, spin: number): N {
   const p = fract(tile.add(0.5)).sub(0.5).mul(scale).toVar()
   const r = length(p).toVar()
   const cloud = float(0).toVar()
@@ -68,7 +68,7 @@ export function glacialSurface(output: N, seaGate?: N): N {
 }
 
 /** In orbit the eye resolves the polar oval at the limb, instead of separate vertical rays. */
-export function polarRibbon(direction: N, eye: N, axis: N, sun: N, colour: N): void {
+export function polarRibbon(direction: Node<'vec3'>, eye: Node<'float'>, axis: N, sun: N, colour: N): void {
   If(iceLight.z.greaterThan(0).and(direction.y.lessThan(0)), () => {
     const impact = length(direction.xz).mul(eye).toVar()
     If(impact.greaterThan(1).and(impact.lessThan(AURORA_TOP)), () => {

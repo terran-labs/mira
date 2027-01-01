@@ -167,7 +167,7 @@ export function glacialSkyRingNode(
     const ringN = ringAxis.xyz
     const denom = dot(direction, ringN).toVar()
     If(denom.lessThan(-1e-5), () => {
-      const eye = select(atmoU.shape.w.greaterThan(0), max(atmoU.shape.z, 0).mul(atmoU.derived3.z).add(1), float(1)).toVar()
+      const eye = select(atmoU.shape.w.greaterThan(0), max(float(atmoU.shape.z), 0).mul(float(atmoU.derived3.z)).add(1), float(1)).toVar()
       const t = ringN.y.negate().mul(eye).div(denom).toVar()
       const rel = direction.mul(t).add(vec3(0, eye, 0)).toVar()
       const rNorm = length(rel).div(GLACIAL_RING_SCALE).toVar()
