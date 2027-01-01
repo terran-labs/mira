@@ -17,6 +17,7 @@
 import * as T from 'three/webgpu'
 import { DEFAULT_SKIN } from '../../../shared/protocol'
 import { retire } from '../../core/retire'
+import type { Bearing } from '../rey/headLook'
 import { ReyDriver } from '../drivers/ReyDriver'
 import { GeckoDriver, addGeckoSilhouette } from '../drivers/GeckoDriver'
 import { headlightDrl } from '../effects/headlights'
@@ -903,8 +904,8 @@ export class OmegaBody {
   }
 
   /** Once a frame: the wheel and the driver's hands turn with `steer` (-1 left to 1 right), the driver sways with the rest. */
-  update(steer: number, accel: number, dt: number, bump = 0, camera?: T.Camera): void {
-    this.driver.update(steer, accel, dt, bump, camera)
+  update(steer: number, accel: number, dt: number, bump = 0, camera?: T.Camera, look?: Bearing): void {
+    this.driver.update(steer, accel, dt, bump, camera, look)
     this.steering.rotation.z = this.driver.pose.wheel
     // The sculpted wheel turns the same way by the same angle, about its own column.
     this.glb?.steer.quaternion.setFromAxisAngle(STEERING_AXIS, this.driver.pose.wheel)

@@ -1,6 +1,8 @@
 import * as T from 'three/webgpu'
 import { STEERING_AXIS, STEERING_PIVOT } from '../omega/omegaGlb'
 import { ContactIK } from '../rey/contactIK'
+import { ReyAttention } from '../rey/attention'
+import type { Bearing } from '../rey/headLook'
 import { ReyRig } from '../rey/ReyRig'
 import { vehiclePartsMissing } from '../../core/lateVehicleParts'
 
@@ -11,13 +13,11 @@ export function elbowPole(target: T.Vector3, side: number, seated: number): T.Ve
 const front = new T.Vector3(0, 0, -1)
 const pivot = new T.Vector3(...STEERING_PIVOT)
 const safe = (v: number) => Number.isFinite(v) ? T.MathUtils.clamp(v, -1, 1) : 0
-const { clamp, degToRad, smoothstep } = T.MathUtils
-const maxYaw = degToRad(60), minPitch = degToRad(-26), maxPitch = degToRad(22)
-const rearStart = degToRad(110), rearEnd = degToRad(175)
 
 /** The sculpted cabin uses the playable skeleton at full size. All contacts
  * are measured from the cabin, including the actual rake of the column. */
 export class ReyDriver {
+  readonly attention = new ReyAttention()
   readonly rig = new ReyRig()
   readonly object = this.rig.object
   readonly head = this.rig.head
@@ -45,27 +45,22 @@ export class ReyDriver {
     this.update(0, 0, 0)
   }
 
-  update(steer: number, accel: number, dt: number, bump = 0, camera?: T.Camera): void {
+  update(steer: number, accel: number, dt: number, bump = 0, camera?: T.Camera, look?: Bearing): void {
     const step = Number.isFinite(dt) ? T.MathUtils.clamp(dt, 0, .1) : 0
     const turn = safe(steer)
     this.pose.wheel += (-turn * 1.1 - this.pose.wheel) * (1 - Math.exp(-14 * step))
     // Remote poses carry steering but no camera. Keep their existing glance into a turn.
-    let yaw = -turn * .38, elevation = 0, gaze = turn
     this.object.getWorldQuaternion(this.facing)
-    if (camera?.isCamera) {
-      // Read the view in the seat frame, including the truck's bank and climb.
-      const { x, y, z } = camera.getWorldDirection(this.target).applyQuaternion(this.inverse.copy(this.facing).invert())
-      const horizontal = Math.hypot(x, z)
-      const angle = Math.atan2(-x, -z)
-      // Release the turn before atan2 changes sides behind us, and at the vertical poles.
-      const weight = (1 - smoothstep(Math.abs(angle), rearStart, rearEnd)) * smoothstep(horizontal, 0, .25)
-      yaw = Number.isFinite(weight) ? clamp(angle, -maxYaw, maxYaw) * weight : 0
-      elevation = Number.isFinite(y + horizontal) ? clamp(Math.atan2(y, horizontal), minPitch, maxPitch) : 0
-      gaze = -yaw / maxYaw
+    const tracking = camera?.isCamera ? this.rig.headLook : undefined
+    if (tracking && camera) {
+      tracking.update(step, this.object, camera, look)
+      this.pose.head = tracking.turn
+      this.pose.pitch = tracking.nod
+    } else {
+      const follow = 1 - Math.exp(-6 * step)
+      this.pose.head += (-turn * .38 - this.pose.head) * follow
+      this.pose.pitch *= 1 - follow
     }
-    const follow = 1 - Math.exp(-6 * step)
-    this.pose.head += clamp((yaw - this.pose.head) * follow, -4 * step, 4 * step)
-    this.pose.pitch += (elevation - this.pose.pitch) * follow
     this.lean += (.055 * safe(accel) - .032 * safe(bump) - this.lean) * (1 - Math.exp(-5 * step))
     // Whole or not yet: never a rider whose head is still to come (#1477). The rig itself belongs to the ride camera and the roof.
     // The rider of a parked Omega looks as well, and must not put its shaders before what the player is driving to.
@@ -81,10 +76,8 @@ export class ReyDriver {
     this.breath = (this.breath + step * 1.55) % (2 * Math.PI)
     const pitch = this.lean + .012 * Math.sin(this.breath)
     this.rig.torso.rotation.set(pitch, .045 * this.pose.wheel, .036 * this.pose.wheel)
-    if (camera?.isCamera) {
-      // Cancel the whole shoulder rotation so steering cannot drag the sight line.
-      this.head.rotation.set(this.pose.pitch, this.pose.head, 0, 'YXZ')
-      this.head.quaternion.premultiply(this.inverse.copy(this.rig.torso.quaternion).invert())
+    if (tracking) {
+      tracking.apply(this.head, this.rig.torso, this.rig.pelvis)
     } else {
       this.head.rotation.set(-.5 * pitch, this.pose.head - .045 * this.pose.wheel, -.018 * this.pose.wheel, 'XYZ')
     }
@@ -102,6 +95,6 @@ export class ReyDriver {
       leg.knee.getWorldQuaternion(this.inverse).invert()
       leg.ankle.quaternion.multiplyQuaternions(this.inverse, this.facing)
     }
-    this.rig.syncPose(step, 1, 1.32, gaze, 1)
+    this.rig.syncPose(step, 1, 1.32, tracking ?? turn, 1)
   }
 }
