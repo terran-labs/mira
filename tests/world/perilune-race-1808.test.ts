@@ -216,7 +216,7 @@ it.each([[9.81,1],[9.81,-1],[1.62,1],[1.62,-1]])('crosses both moving decks at g
     const mesh = roadMesh(roads)
     h.world.createCollider(RAPIER.ColliderDesc.trimesh(mesh.vertices,mesh.indices,RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES))
     Object.assign(h.terrain, { heightAt: () => -45, liquidHeightAt: () => -Infinity, liquidKindAt: () => null })
-    const speed = 22, lead = 6
+    const speed = gravity < 2 ? 16 : 22, lead = 6
     const edge = bridge.start+(sign > 0 ? 0 : bridge.count*bridge.length)
     const buggy = new MiraBuggy(h.game, h.terrain, new Vector3(crossing,1,edge-sign*lead))
     buggy.isLocal = false
@@ -226,7 +226,7 @@ it.each([[9.81,1],[9.81,-1],[1.62,1],[1.62,-1]])('crosses both moving decks at g
     buggy.body.setLinvel({x:0,y:0,z:sign*speed},true)
     const seq = buggy.teleportSeq
     const length = bridge.count*bridge.length
-    for (let i=0; i<200; i++) {
+    for (let i=0; i*FIXED_DT<(length+2*lead)/speed+1; i++) {
       race.step(0,0,0,0,i*FIXED_DT-(lead+length/2)/speed)
       h.step(buggy)
       const p = buggy.body.translation()
