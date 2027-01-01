@@ -43,17 +43,19 @@ it('closes the Desert brow and keeps cave light off the shared terrain edge', ()
 
     // The lip starts with the slope its hill is drawn with. So must the hill's own cut edge: with the lip's raw slope there,
     // a strip of cliff with a dark crack ran round the mouth through level turf (#1842).
-    const lipAt = geometry('cavern-outer-rock-').getAttribute('position'), cutFrame = ground.getAttribute('insetFrame'), cut = ground.getAttribute('position')
+    const lipAt = geometry('cavern-outer-rock-').getAttribute('position'), lipFrame = geometry('cavern-outer-rock-').getAttribute('insetFrame'), cutFrame = ground.getAttribute('insetFrame'), cut = ground.getAttribute('position')
     const g = c.ground!, hillY = (x: number, z: number) => samplePatch(g, g.heights, data.cell, data.size / 2, x + c.centreX, z + c.centreZ, false)
     let level = 0
     for (const v of new Set(skin.rimEdges)) {
       const x = cut.getX(v), y = cut.getY(v), z = cut.getZ(v), e = data.cell
-      let under = Infinity, near = 1.5
+      let under = Infinity, near = 1.5, sill = false
       for (let i = 0; i < lipAt.count; i++) {
         const d = Math.hypot(lipAt.getX(i) - x, lipAt.getY(i) - y, lipAt.getZ(i) - z)
         if (d < near) { near = d; under = hillY(lipAt.getX(i), lipAt.getZ(i)) - lipAt.getY(i) }
+        // Where the mouth's floor runs out, the lip is drawn level from the start, and the hill turns level with it.
+        if (d < 1.5 && lipFrame.getY(i) > 0.75) sill = true
       }
-      if (under > 0.15) continue
+      if (under > 0.15 || sill) continue
       const slope = new THREE.Vector3(hillY(x - e, z) - hillY(x + e, z), 2 * e, hillY(x, z - e) - hillY(x, z + e)).normalize()
       const turned = slope.angleTo(new THREE.Vector3(cutFrame.getX(v), cutFrame.getY(v), cutFrame.getZ(v))) * 180 / Math.PI
       level++
