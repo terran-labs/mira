@@ -40,6 +40,8 @@ export function deepCavern(plan: DeepPlan, mouth: CaveFrame, seed: number, land:
     chamberLong: 0, chamberWide: 0, chamberHeight: 0, apron: 12, portal: 8,
     centreX: 0, centreZ: 0, clearRadius: Math.hypot(middleS, (t1 - t0) / 2), seed, kind: 'cavern', profile: 'catenary',
     ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: new Float32Array(0), volcanic: new Float32Array(0) },
+    // Daylight comes in at both ends, as in every cave that runs through its hill.
+    ...(plan.exit ? { length: plan.exit, through: true, exitPortal: plan.exit - 8, exitApron: 12 } : {}),
   }
   toWorld(c, middleS, middleT, place)
   c.centreX = place.x; c.centreZ = place.z
@@ -79,8 +81,8 @@ export function layTrial(data: TerrainData, mouth: CaveFrame): CavernPlacement {
 }
 
 /** Put a great cave under land that is there already. Its toe is at `mouth`, and `low` is the lowest ground on its roof. */
-export function layDeepCave(data: TerrainData, mouth: CaveFrame, low: number): CavernPlacement {
-  const c = deepCavern(raisePlan(deepSystem('water'), low), { x: mouth.x, z: mouth.z, dirX: mouth.dirX, dirZ: mouth.dirZ }, 0x1999 ^ data.seed, (x, z) => terrainSurfaceAt(data, x, z))
+export function layDeepCave(data: TerrainData, mouth: CaveFrame, low: number, part: 'water' | 'whole' = 'water'): CavernPlacement {
+  const c = deepCavern(raisePlan(deepSystem(part), low), { x: mouth.x, z: mouth.z, dirX: mouth.dirX, dirZ: mouth.dirZ }, 0x1999 ^ data.seed, (x, z) => terrainSurfaceAt(data, x, z))
   capturePatch(data, c, c.clearRadius + CAVERN_REACH + 3 * data.cell)
   ;(data.caverns ??= []).push(c)
   return c

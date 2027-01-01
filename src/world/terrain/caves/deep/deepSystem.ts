@@ -96,5 +96,5 @@ export function deepSystem(part: 'water' | 'whole' = 'whole'): DeepPlan {
   pools.push({ name: 'magma pool', liquid: 'lava', s: 222, t: 62, dirS: 1, dirT: 0, long: 15, wide: 11, surface: -72.3, depth: 1.2, beach: 0.15, bank: 0.3 })
   falls.push({ name: 'the lava fall', liquid: 'lava', s: 236, t: 61, dirS: 0, dirT: 1, width: 7, lip: -40, foot: -72.3 })
   layRounds(ways, halls)
-  return { ways, ledges, halls, pools, falls, shafts, gardens }
+  return { ways, ledges, halls, pools, falls, shafts, gardens, exit: 450 }
 }

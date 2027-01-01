@@ -39,7 +39,7 @@ export interface DeepFall { name: string; liquid: 'water' | 'lava'; s: number; t
 export interface DeepGarden { name: string; s: number; t: number; long: number; wide: number }
 /** A shaft up to the open sky. `flare` metres wider where it enters the vault. */
 export interface DeepShaft { s: number; t: number; radius: number; flare: number; from: number }
-export interface DeepPlan { ways: DeepWay[]; ledges: DeepLedge[]; halls: DeepHall[]; pools: DeepPool[]; falls: DeepFall[]; shafts: DeepShaft[]; gardens?: DeepGarden[]; /** Where it comes near the land (nearLand), in a cave that has its place. */ near?: { s: number; t: number; radius: number }[] }
+export interface DeepPlan { ways: DeepWay[]; ledges: DeepLedge[]; halls: DeepHall[]; pools: DeepPool[]; falls: DeepFall[]; shafts: DeepShaft[]; gardens?: DeepGarden[]; /** Where its far mouth has its toe, if it has one. */ exit?: number; /** Where it comes near the land (nearLand), in a cave that has its place. */ near?: { s: number; t: number; radius: number }[] }
 
 /** What a plan says about one place. Distances in plan, below zero inside. */
 export interface DeepPlace {
@@ -301,7 +301,7 @@ export function raisePlan(plan: DeepPlan, up: number): DeepPlan {
   return {
     ways: plan.ways.map(w => ({ ...w, nodes: w.nodes.map(n => ({ ...n, y: n.y + up })) })), ledges: plan.ledges.map(l => ({ ...l, y: l.y + up })),
     halls: plan.halls.map(h => ({ ...h, floor: h.floor + up, vaults: h.vaults.map(v => ({ ...v, base: v.base + up, top: v.top + up })), levels: h.levels.map(l => ({ ...l, y: l.y + up })) })),
-    pools: plan.pools.map(p => ({ ...p, surface: p.surface + up })), falls: plan.falls.map(f => ({ ...f, lip: f.lip + up, foot: f.foot + up, shelves: f.shelves?.map(y => y + up) })), shafts: plan.shafts.map(s => ({ ...s, from: s.from + up })), gardens: plan.gardens,
+    pools: plan.pools.map(p => ({ ...p, surface: p.surface + up })), falls: plan.falls.map(f => ({ ...f, lip: f.lip + up, foot: f.foot + up, shelves: f.shelves?.map(y => y + up) })), shafts: plan.shafts.map(s => ({ ...s, from: s.from + up })), gardens: plan.gardens, exit: plan.exit,
   }
 }
 
