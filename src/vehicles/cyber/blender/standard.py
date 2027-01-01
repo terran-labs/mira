@@ -248,17 +248,29 @@ def top(steel, trim, windows, level, runtime=False):
                        for y in (PEAK-0.015, PEAK, PEAK+0.015)])
 
     # A flush bed cover sits between the two straight sail rails.
-    panel(trim, "CyberTonneau" if not level else SATIN, TAIL+0.032, -0.862, 0.159, -0.009)
+    if runtime and not level:
+        # A vertical 2 mm lip on each rib aliases to black stripes at the
+        # chase camera's grazing angle. Form the same 37 mm pitch as shallow
+        # folds in a single closed cover, with a flat underside.
+        rows = [(TAIL+0.032, 0)]
+        for k in range(52):
+            y = TAIL + 0.057 + 0.037*k
+            rows.extend([(y-0.009, 0), (y, 0.00018), (y+0.009, 0)])
+        rows.append((-0.862, 0))
+        trim.loft("CyberTonneau", [
+            [(s*(outer(y)-0.159), y, roof(y)+z) for s, z in
+             ((1, h-0.009), (-1, h-0.009), (-1, -0.021), (1, -0.021))]
+            for y, h in rows])
+    else:
+        panel(trim, "CyberTonneau" if not level else SATIN, TAIL+0.032, -0.862, 0.159, -0.009)
     for s in (-1, 1):
         steel.sheet(STEEL, [(s*(outer(y)-w), y, roof(y)+0.0005) for y, w in
                             ((TAIL, 0), (TAIL, 0.159), (-0.86, 0.159), (-0.86, 0))], (0, 0, -0.021))
     if not level:
-        # The 4 mm ribs alias against the reflective cover at chase distance.
-        # Keep their relief but give both faces the same finish in the game.
-        rib = "CyberTonneau" if runtime else DARK
-        for k in range(52):
-            y = TAIL + 0.055 + 0.037*k
-            panel(trim, rib, y, y+0.004, 0.162, -0.007)
+        if not runtime:
+            for k in range(52):
+                y = TAIL + 0.055 + 0.037*k
+                panel(trim, DARK, y, y+0.004, 0.162, -0.007)
         # Dark returns under the two transverse glass joints stop light leaks.
         trim.block(DARK, -0.840, 0.840, -0.892, -0.843, 1.569, 1.603)
         trim.block(DARK, -0.912, 0.912, 2.153, 2.210, 1.198, 1.223)

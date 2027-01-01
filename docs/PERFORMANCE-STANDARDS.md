@@ -1101,7 +1101,7 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
 
   | File, before its content hash | Size | Source |
   |---|---:|---|
-  | `assets/vehicles/cyber-base.glb` | 184.0 KiB | #1834 |
+  | `assets/vehicles/cyber-base.glb` | 183.3 KiB | #1834 |
   | `assets/vehicles/omega-base.glb` | 126.9 KiB | #783 |
   | `assets/vehicles/omega-standard.glb` | 88.7 KiB | #783 |
   | `assets/vehicles/omega-leviathan.glb` | 87.2 KiB | #783 |
