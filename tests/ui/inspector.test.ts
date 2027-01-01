@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { Inspector } from '../../src/ui/inspector/Inspector'
 import { buildTree, exportDefs, exportSection, exportWorld, fraction, limits, parseWorld, pasteSummary, show, type PropertyDef } from '../../src/ui/inspector/model'
 
 const def = (id: string, group: string, scope: 'world' | 'client', value: number | boolean, min?: number, max?: number, step?: number): PropertyDef => ({ id, label: id, group, scope, default: value, min, max, step })
@@ -8,6 +9,23 @@ const DEFS = [
   def('novel.thing', 'Brand new group', 'world', 3, 0, 9, 1), def('novel.mine', 'Another new group', 'client', false),
 ]
 const values = new Map<string, number | boolean>(DEFS.map(d => [d.id, d.default]))
+
+it('opening Build closes Settings and leaves other cards alone', () => {
+  const card = (section: string) => ({
+    dataset: { section }, style: { removeProperty() {} }, classList: { toggle() {}, remove() {} },
+    body: { hidden: false, inert: false, setAttribute() {} },
+    querySelector() { return this.body },
+  })
+  const settings = card('performance'), build = card('build')
+  const inspector = Object.assign(Object.create(Inspector.prototype), {
+    element: { querySelector: (s: string) => s.includes('performance') ? settings : null },
+    openOrder: ['players', 'performance'], remember() {}, syncSingle() {},
+  })
+  inspector.toggle(build, true)
+  expect(inspector.openOrder).toEqual(['players', 'build'])
+  expect(settings.body.hidden && settings.body.inert).toBe(true)
+  expect(build.body.hidden).toBe(false)
+})
 
 describe('the inspector tree', () => {
   const tree = buildTree(DEFS)

@@ -151,6 +151,7 @@ export const camRoamSpeed = number('roamSpeed', 'Roam speed', 2, 0.25, 25)
 /** Roam speed at full deflection of a touch stick (build mode on a phone, #542), m/s. */
 export const camRoamTouchSpeed = number('roamTouchSpeed', 'Roam speed with a touch stick (m/s)', 18, 2, 60, 1)
 /** The build camera's held buttons (#542): degrees a second round what it looks at, and how much nearer or farther a second. */
+export const camBuildGlide = number('buildGlide', 'Build camera transition (s)', 0.7, 0, 2, 0.05)
 export const camBuildTurn = number('buildTurn', 'Build camera turn speed (degrees/s)', 75, 10, 240, 5)
 export const camBuildZoom = number('buildZoom', 'Build camera closer and farther speed', 1.1, 0.2, 4, 0.1)
 export const camRideHeight = number('rideHeight', 'Fallback ride height', 0.95, 0, 5)
@@ -1040,6 +1041,7 @@ export class ChaseCamera implements System {
   private roamMiddle: () => number = () => 0
   /** What the build camera turns about, `d` metres off and `m` up the screen, until the player flies or looks somewhere else. */
   private readonly roamFocus = { on: false, x: 0, y: 0, z: 0, d: 0, m: 0, aspect: 0 }
+  private beforeBuild: { yaw: number; pitch: number } | null = null
   private readonly roamHeld = { turn: 0, zoom: 0 }
   private readonly unbind: (() => void)[] = []
   /** Smoothed copies: the car's height without its suspension bounce, its velocity without the bumps. */
@@ -1168,6 +1170,12 @@ export class ChaseCamera implements System {
     listen(window, 'keydown', ((event: KeyboardEvent) => {
       // Ctrl or Command with a key is a shortcut (browser zoom, Search), never the camera (#747).
       if (editable(event.target) || this.game.input.suspended || this.game.input.typing || event.ctrlKey || event.metaKey) return
+      if (this.roamReach && (event.code === 'KeyR' || event.code === 'KeyF')) {
+        this.keys.add(event.code)
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        return
+      }
       this.keys.add(event.code)
       if (event.code === 'KeyC' && !event.repeat) {
         const nextMode = nextCameraMode(camMode.value)
@@ -1401,6 +1409,14 @@ export class ChaseCamera implements System {
    * the top half, and what is being built belongs in the middle of the rest.
    */
   buildCamera(reach: (() => number) | null, middle: () => number = () => 0): void {
+    if (reach && !this.roamReach) this.beforeBuild = { yaw: this.yaw, pitch: this.pitch }
+    if (!reach && this.beforeBuild) {
+      this.yaw = this.shownYaw = this.beforeBuild.yaw
+      this.pitch = this.shownPitch = this.beforeBuild.pitch
+      this.lastRotPitch = NaN
+      this.beforeBuild = null
+      this.glideBuild()
+    }
     this.roamReach = reach
     this.roamMiddle = middle
     this.roamFocus.on = false
@@ -1414,10 +1430,21 @@ export class ChaseCamera implements System {
     this.roamHeld.zoom = clamp(zoom, -1, 1)
   }
 
-  /** Look straight down on what the build camera looks at, or from there back at a slant. */
-  buildCameraAbove(): void {
-    if (!this.holdFocus()) return
-    this.pitch = this.pitch < -1.2 ? BUILD_PITCH : -Math.PI * 0.49
+  get buildLookingDown(): boolean { return this.pitch < -1.45 }
+
+  buildCameraAbove(above = !this.buildLookingDown): void {
+    if (this.holdFocus()) this.pitch = above ? -Math.PI * 0.49 : BUILD_PITCH
+  }
+
+  // Let follow solve the destination independently. A reversal starts from the frame on screen.
+  private glideBuild(destination?: THREE.Vector3): void {
+    const camera = this.game.camera
+    const length = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : camBuildGlide.value
+    this.blend = length > 0 ? {
+      from: camera.position.clone(), turn: camera.quaternion.clone(), fov: camera.fov, time: 0, length,
+      own: destination ? { position: destination.clone(), turn: this.rotation.clone(), fov: camera.fov } : null,
+    } : null
+    if (!this.blend && destination) camera.position.copy(destination)
   }
 
   /** Put the build camera `d` metres from a place, looking down at it at a slant, from the side it is on now. */
@@ -1425,14 +1452,13 @@ export class ChaseCamera implements System {
     const camera = this.game.camera, dx = camera.position.x - x, dz = camera.position.z - z
     this.yaw = this.shownYaw = Math.hypot(dx, dz) < 0.5 ? this.yaw : Math.atan2(dx, dz)
     this.pitch = this.shownPitch = BUILD_PITCH
+    this.turn[0] = this.turn[1] = 0
     this.lastRotPitch = NaN
-    this.blend = null
     Object.assign(this.roamFocus, { on: true, x, y, z, d, m: this.roamMiddle(), aspect: camera.aspect })
     this.rotation.setFromEuler(this.euler.set(BUILD_PITCH, this.yaw, 0, 'YXZ'))
     this.fromFocus(this.desired)
-    // Straight there: a sweep from where it stood would stop at the first hill between.
     const cx = x + this.desired.x, cz = z + this.desired.z
-    camera.position.set(cx, Math.max(y + this.desired.y, surfaceHeight(this.terrain, cx, cz) + camClearance.value), cz)
+    this.glideBuild(this.desired.set(cx, Math.max(y + this.desired.y, surfaceHeight(this.terrain, cx, cz) + camClearance.value), cz))
   }
 
   /** Take hold of the ground straight ahead, so turning and coming closer go round it. The view does not move. */
@@ -2941,19 +2967,26 @@ export class ChaseCamera implements System {
     const previousLensX = this.previousBoom.x, previousLensZ = this.previousBoom.z
     if (mode === CAMERA_MODE.roam && !first) {
       const rx = Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA'))
-      const ry = Number(this.keys.has('KeyE')) - Number(this.keys.has('KeyQ'))
+      const turn = Number(this.keys.has('KeyE')) - Number(this.keys.has('KeyQ'))
+      const tilt = Number(this.keys.has('KeyF')) - Number(this.keys.has('KeyR'))
+      const ry = this.roamReach ? 0 : turn
       const rz = -(Number(this.keys.has('KeyW')) - Number(this.keys.has('KeyS')))
-      this.direction.set(rx, ry, rz).applyQuaternion(this.rotation)
+      // In Build, WASD pans along the ground even when looking straight down.
+      if (this.roamReach) this.direction.set(rx, 0, rz).applyAxisAngle(THREE.Object3D.DEFAULT_UP, this.shownYaw)
+      else this.direction.set(rx, ry, rz).applyQuaternion(this.rotation)
       this.desired.copy(camera.position).addScaledVector(this.direction, dt * camRoamSpeed.value * (this.keys.has('ShiftLeft') ? 10 : 1))
       // A thumb on a touch stick glides over the ground: level, along the view's heading, so a
       // camera looking down does not dive into the ground when pushed forward.
       const sx = this.roamStick.x, sy = this.roamStick.y
       const focus = this.roamFocus
       if (rx || ry || rz || sx || sy) focus.on = false
+      else if (this.roamReach && (turn || tilt || this.roamHeld.turn || this.roamHeld.zoom)) this.holdFocus()
       if (focus.on) {
         // A phone turned upright puts the card over what was in the middle: bring that to where it can be seen.
         if (focus.aspect !== camera.aspect) { focus.aspect = camera.aspect; focus.m = this.roamMiddle() }
-        this.yaw += this.roamHeld.turn * camBuildTurn.value * Math.PI / 180 * dt
+        const step = camBuildTurn.value * Math.PI / 180 * dt
+        this.yaw += clamp(this.roamHeld.turn + turn, -1, 1) * step
+        if (tilt) this.pitch = clamp(this.pitch + tilt * step, -Math.PI * 0.49, -0.08)
         focus.d = clamp(focus.d * Math.exp(this.roamHeld.zoom * camBuildZoom.value * dt), BUILD_NEAR, BUILD_FAR)
         this.fromFocus(this.desired)
         this.desired.x += focus.x; this.desired.y += focus.y; this.desired.z += focus.z

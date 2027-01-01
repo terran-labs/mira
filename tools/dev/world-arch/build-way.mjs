@@ -181,6 +181,7 @@ async function install() {
     const keep = card()
     for (const el of document.querySelectorAll('[data-arch-keep]')) if (el !== keep) delete el.dataset.archKeep
     if (keep) keep.dataset.archKeep = '1'
+    b.help.dataset.archKeep = '1'
     canvas.dataset.archView = '1'
     const visit = root => {
       if (!root.querySelector('style[data-arch-hides]')) {
@@ -197,7 +198,7 @@ async function install() {
   const strays = () => {
     const keep = card(), names = []
     for (const el of document.body.querySelectorAll('*')) {
-      if (el === canvas || keep?.contains(el) || getComputedStyle(el).visibility !== 'visible') continue
+      if (el === canvas || keep?.contains(el) || b.help.contains(el) || getComputedStyle(el).visibility !== 'visible') continue
       const r = el.getBoundingClientRect()
       if (r.width && r.height) names.push(`${el.tagName.toLowerCase()}.${String(el.className?.baseVal ?? el.className).split(' ')[0]}`)
     }
@@ -212,7 +213,11 @@ async function install() {
     let seen = 1
     for (let el = b.hint; el; el = el.parentElement) seen *= Number(getComputedStyle(el).opacity)
     if (seen < 0.95 || getComputedStyle(b.hint).visibility !== 'visible') return `the line is drawn at ${seen.toFixed(2)}`
-    return card().contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)) ? null : 'something covers the line'
+    // The HUD normally passes clicks through to the world.
+    b.help.style.pointerEvents = 'auto'
+    const visible = b.help.contains(document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2))
+    b.help.style.removeProperty('pointer-events')
+    return visible ? null : 'something covers the line'
   }
 
   /** How much of the lit ring stands clear of the ground and of the arch's own floor, 0 to 1, and its height over that floor. */
@@ -270,7 +275,11 @@ async function install() {
       let same = 0, was = ''
       for (const end = performance.now() + 1500; performance.now() < end && same < 6;) { await frames(1); const r = card()?.getBoundingClientRect(), now = r ? `${r.left},${r.top},${r.width},${r.height}` : ''; same = now && now === was ? same + 1 : 0; was = now }
     },
-    openCard: () => { if (!m.shell.cardShown('build')) m.shell.showCard('build') },
+    openCard: async () => {
+      if (!m.shell.cardShown('build')) m.shell.showCard('build')
+      await frames(2)
+      if (!b.isActive) b.toolButtons.mode.click()
+    },
     /** The card's own header, as a player closes it. */
     pressHead: () => { const k = card(); (k.querySelector(':scope > .wi-head [data-wi="toggle"]') ?? k.querySelector(':scope > .wi-head')).click() },
     pick: id => { for (const [item, button] of b.picks) if (item.id === id) { button.click(); return `${b.tool} ${b.kind.id}` } return `no ${id} in the card` },

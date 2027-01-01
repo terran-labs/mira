@@ -46,6 +46,38 @@ afterEach(() => {
 })
 
 describe('the build camera', () => {
+  it('glides back to orbit and takes off again without cutting on either toggle', () => {
+    const high = camera.position.clone()
+    chase.buildCamera(null)
+    params.set(camMode.def.id, CAMERA_MODE.orbit)
+    step(1)
+    expect(camera.position.distanceTo(high)).toBeLessThan(1)
+    step()
+    const low = camera.position.clone()
+    expect(low.y).toBeLessThan(high.y)
+    params.set(camMode.def.id, CAMERA_MODE.roam)
+    chase.buildCamera(() => 55)
+    chase.buildCameraAt(100, 0, 40, 55)
+    step(1)
+    expect(camera.position.distanceTo(low)).toBeLessThan(1)
+    step()
+    expect(camera.position.y).toBeGreaterThan(low.y)
+  })
+
+  it('turns and tilts around the site with Q, E, R and F', () => {
+    const site = seen(), start = camera.position.clone()
+    const press = (code: string) => { key('keydown', code); step(18); key('keyup', code); step() }
+    press('KeyQ')
+    expect(camera.position.distanceTo(start)).toBeGreaterThan(1)
+    press('KeyE')
+    expect(camera.position.distanceTo(start)).toBeLessThan(1)
+    press('KeyR')
+    expect(camera.position.y).toBeGreaterThan(start.y)
+    press('KeyF')
+    expect(seen().distanceTo(site)).toBeLessThan(1)
+    expect(camera.position.distanceTo(start)).toBeLessThan(1)
+  })
+
   it('starts over the vehicle, looking down at it, clear of the ground', () => {
     expect(seen().distanceTo(new Vector3(100, 0, 40))).toBeLessThan(1)
     expect(camera.position.y).toBeGreaterThan(15)

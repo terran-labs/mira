@@ -3464,6 +3464,7 @@ export class Shell implements System {
    * leaves the cursor free, and a tap beside the panels is the world's and does not close them.
    */
   worldInUse: () => boolean = () => false
+  cancelBuildPlacement: () => boolean = () => false
   private modeBeforeCard: number | null = null
   /** True while the sidebar is showing. */
   get panelsOpen(): boolean { return this.inspector.open }
@@ -4200,6 +4201,10 @@ export class Shell implements System {
       if (this.started && !this.menuVisible && target instanceof HTMLElement && (target.isContentEditable || target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && !/^(range|checkbox|radio|button|color)$/.test(target.type)))) {
         if (event.isComposing || event.keyCode === 229) return
         target.blur()
+        return
+      }
+      if (!this.menuVisible && !this.userPaused && this.cancelBuildPlacement()) {
+        event.preventDefault(); event.stopImmediatePropagation()
         return
       }
       setInterfaceMode(0)
