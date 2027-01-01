@@ -348,6 +348,10 @@ export class BuildMode {
   private spanStart: SpanEnd | null = null
 
   private pointer: { x: number; y: number } | null = null
+  /** How far along the cursor's ray the last pick met the ground, m. */
+  private away = Infinity
+  /** Where the brush is, and that place as it was drawn when the cursor was last put on it (`aim`). `laid`: a stroke went down there. */
+  private aimed: { x: number; z: number; mark: THREE.Vector3; laid: boolean } | null = null
   private looking = false
   private tap: { id: number; x: number; y: number; t: number } | null = null
   private candidate: BuildPiece | null = null
@@ -1129,18 +1133,43 @@ export class BuildMode {
   /** What a piece stands on: the ground or the water over it, and for a seabed dome the sea's floor. */
   private readonly underneath = (x: number, z: number, bed?: boolean): number => bed ? this.host.heightAt(x, z) : this.surface(x, z)
 
-  private pick(groundOnly = false): Hit | null {
+  /** Point `ray` through the cursor. How high the view is, px, or 0 with no cursor in it. */
+  private sight(): number {
     const p = this.pointer
-    if (!p) return null
+    if (!p) return 0
     const rect = this.host.canvas.getBoundingClientRect()
-    if (!rect.width || !rect.height) return null
+    if (!rect.width || !rect.height) return 0
     this.ndc.set(((p.x - rect.left) / rect.width) * 2 - 1, -((p.y - rect.top) / rect.height) * 2 + 1)
     this.host.camera.updateMatrixWorld()
     this.ray.setFromCamera(this.ndc, this.host.camera)
+    return rect.height
+  }
+
+  /**
+   * Where the brush in hand is. It moves with the hand and with the camera, and not because the ground did: on a
+   * hill that rises under a still cursor the same place on the screen is the near side of it, so one click laid
+   * two hills, and a few in one place a row of them coming toward the camera.
+   */
+  private aim(): Hit | null {
+    const there = ({ x, z }: { x: number; z: number }): Hit => ({ x, y: this.surface(x, z, this.host.drawnHeightAt ?? this.host.heightAt), z })
+    if (this.stroke && this.rests) return there(this.stroke)
+    const was = this.aimed, high = was ? this.sight() : 0, ray = this.ray.ray
+    if (was && high) {
+      // How far the place now is from the cursor on the screen, px. A hand that has just pressed shakes a little.
+      const off = ray.distanceToPoint(was.mark) / ray.origin.distanceTo(was.mark) * this.host.camera.projectionMatrix.elements[5] * high / 2
+      if (off < (was.laid ? 6 : 1)) return there(was)
+    }
+    const hit = this.pick(true)
+    this.aimed = hit && { x: hit.x, z: hit.z, mark: ray.at(this.away, new THREE.Vector3()), laid: false }
+    return hit
+  }
+
+  private pick(groundOnly = false): Hit | null {
+    if (!this.sight()) return null
     const ray = this.ray.ray, bend = copyCurveState(this.bend), spot = this.spot
     const size = this.size
     const drawn = this.host.drawnHeightAt ?? this.host.heightAt
-    const ground = groundUnder(ray, bend, (x, z) => this.surface(x, z, drawn), REACH, spot)
+    const ground = this.away = groundUnder(ray, bend, (x, z) => this.surface(x, z, drawn), REACH, spot)
     // Into the tile here, once: everything built or brushed from a hit is stored inside the world,
     // where the ground, the water and the course clock all look for it.
     const gx = wrapCoord(spot.x, size), gz = wrapCoord(spot.z, size)
@@ -1488,7 +1517,7 @@ export class BuildMode {
       this.renderHint(null)
       return
     }
-    const hit = this.pick(this.tool === 'land' || this.tool === 'linked')
+    const hit = this.tool === 'land' ? this.aim() : this.pick(this.tool === 'linked')
     this.rule = null
     if (this.tool === 'land') {
       this.target = null
@@ -1598,7 +1627,7 @@ export class BuildMode {
   act(): void {
     if (!this.isActive || !this.canEdit || this.tool === 'none') return
     if (this.tool === 'land') {
-      const ground = this.pick(true)
+      const ground = this.aim()
       if (ground) { this.beginStroke(ground); this.stroke = null; this.dropEmptyStep() }
       return
     }
@@ -1787,7 +1816,7 @@ export class BuildMode {
       return
     }
     if (!stroke) return
-    if (Math.hypot(hit.x - stroke.x, hit.z - stroke.z) < this.brushWidth * 0.45 || (stroke.set !== undefined && this.shaped && stencilOf(this.brushShape).once)) { this.grow(); return }
+    if (Math.hypot(hit.x - stroke.x, hit.z - stroke.z) < this.brushWidth * 0.45 || this.rests) { this.grow(); return }
     this.keepHeld()
     const brush = this.brush
     if ('scatter' in brush) {
@@ -1804,6 +1833,7 @@ export class BuildMode {
     const a = t === SCULPT.level ? stroke.level : t === SCULPT.smooth ? 0.8 : t === SCULPT.pond ? 0 : this.brushStrength
     if (this.put('s', [...this.now.s, { t, x: hit.x, z: hit.z, r: this.brushWidth, a, ...this.shapeNow() }])) this.reshapeSoon()
     stroke.set = stroke.grown = performance.now()
+    if (this.aimed) this.aimed.laid = true
     // A pond is poured once per press, not smeared along a drag.
     if (t === SCULPT.pond) this.stroke = null
     this.renderState()
@@ -1841,6 +1871,8 @@ export class BuildMode {
 
   /** The brush in hand has a shape: it raises, carves, levels or smooths. */
   private get shaped(): boolean { return this.tool === 'land' && !this.brush.path && 'kind' in this.brush && this.brush.kind !== SCULPT.pond }
+  /** What is being laid is laid once for each press: it grows where it is, wherever the hand goes. */
+  private get rests(): boolean { return this.stroke?.set !== undefined && this.shaped && !!stencilOf(this.brushShape).once }
   /** That shape shows which way it is turned. */
   private get turns(): boolean { return this.shaped && !stencilOf(this.brushShape).round }
   private shapeNow(): Pick<SculptStamp, 'f' | 'd'> { return this.shaped ? shapeOf(this.brushShape, this.yaw * 180 / Math.PI) : {} }
@@ -1934,7 +1966,7 @@ export class BuildMode {
     // With nothing in hand the build camera is looked round with either button.
     if (e.button === 0 && this.tool === 'none') { this.looking = true; return }
     if (e.button === 0 && !this.canEdit) return
-    if (e.button === 0 && this.tool === 'land') { const ground = this.pick(true); if (ground) this.beginStroke(ground) }
+    if (e.button === 0 && this.tool === 'land') { const ground = this.aim(); if (ground) this.beginStroke(ground) }
     else if (e.button === 0) this.act()
     else if (e.button === 2 || e.button === 1) this.looking = true
   }

@@ -3,7 +3,7 @@
  * another way, than the light showed; ground torn at a brush's edge; and a shape lost in a save, on
  * the way to a friend or when the hill is taken back.
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { BRUSH_SHAPES, cleanBuildStamps } from '../../shared/buildState'
 import { BrushGlow } from '../../src/build/brushGlow'
@@ -14,6 +14,8 @@ import { strokesBetween } from '../../src/world/terrain/strokeSketch'
 
 const stroke = (shape: number, degrees = 0, more: Partial<SculptStamp> = {}): SculptStamp => ({ t: SCULPT.raise, x: 20, z: -36, r: 60, a: 10, ...shapeOf(shape, degrees), ...more })
 const all = STENCILS.map((s, i) => [s.name, i] as const)
+
+afterEach(() => { vi.unstubAllGlobals(); vi.resetModules() })
 
 describe('brush shapes', () => {
   it.each(all)('%s works inside its outline and nowhere else', (_, i) => {
@@ -40,6 +42,28 @@ describe('brush shapes', () => {
     expect(sculptKey([stroke(2, 30)])).not.toBe(sculptKey([stroke(2, 45)]))
     // A stroke from before there were shapes keeps its name, on the wire and for the ground kept from it.
     expect(wireOf('s', stroke(0, 30))).toEqual([0, 20, -36, 60, 10])
+  })
+
+  it('are kept with the ground, in this visit and the next', async () => {
+    const kept = new Map<string, string>(), key = 'alpine:1822:0', made = all.map(([, i]) => stroke(i, 285, { x: 20.04 }))
+    vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v) }, removeItem: (k: string) => { kept.delete(k) } })
+    const now = await import('../../src/build/landStore')
+    now.saveLand(key, made)
+    expect(now.landFor(key)).toEqual(made.map(s => ({ ...s, x: 20 })))
+    // A page opened anew remembers nothing but what was stored.
+    vi.resetModules()
+    const next = await import('../../src/build/landStore')
+    expect(next.landFor).not.toBe(now.landFor)
+    expect(next.landFor(key)).toEqual(now.landFor(key))
+  })
+
+  it('leave the round one as it always was, to the last bit', () => {
+    const n = 65, cell = 4, size = (n - 1) * cell, heights = new Float32Array(n * n), s = stroke(0, 0, { x: 3.7, z: -11.3, r: 47.3, a: 13.7 })
+    applyStamp({ resolution: n, cell, size, heights }, s, new Float32Array(n * n), () => new Float32Array(n * n))
+    const cx = (s.x + size / 2) / cell, cz = (s.z + size / 2) / cell, was = new Float32Array(n * n)
+    for (let iz = 0; iz < n; iz++) for (let ix = 0; ix < n; ix++) { const t = Math.hypot(ix - cx, iz - cz) * cell / s.r, u = 1 - t * t; if (t < 1) was[iz * n + ix] = s.a * (u * u) }
+    expect(heights.some(h => h > 10)).toBe(true)
+    expect(heights).toEqual(was)
   })
 
   it('fall back to the round one where the save is broken or newer, and the room refuses nonsense', () => {

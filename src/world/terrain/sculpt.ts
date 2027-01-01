@@ -28,7 +28,7 @@ import { zoneTop } from './elevationZones'
 import { HELD, holdAt, riverHold, structureHold } from './heldGround'
 import { type InlandLake, carveLake, lakeGround } from './inlandLakes'
 import { isLandlocked } from './settings'
-import { STENCILS, stencilOf, turned } from './stencils'
+import { STENCILS, bell, stencilOf, turned } from './stencils'
 import { wrapCoord } from '../../../shared/wrap'
 import { PAD_VEGETATION_CLEAR } from './roadConstants'
 
@@ -275,7 +275,8 @@ export function applyStamp(
   for (let iz = z0; iz <= z1; iz++) {
     const row = wrap(iz) * n
     for (let ix = x0; ix <= x1; ix++) {
-      const w = weight(...turned((ix - cx) * cell / s.r, (iz - cz) * cell / s.r, cos, sin))
+      // The round brush stays as it was before there were others, to the last bit.
+      const w = s.f ? weight(...turned((ix - cx) * cell / s.r, (iz - cz) * cell / s.r, cos, sin)) : bell(Math.hypot(ix - cx, iz - cz) * cell / s.r)
       if (w <= 0) continue
       const i = row + wrap(ix)
       let h = heights[i]

@@ -29,7 +29,7 @@ const round = (v: number) => Math.round(v * 10) / 10
 export function saveLand(key: string, stamps: readonly SculptStamp[]): void {
   // Held as stored: the terrain is made with exactly what a reload reads back, and what a room
   // hands back compares equal to it (BuildMode.sameAsOwn).
-  const kept = parseSculpt(stamps).map(s => ({ t: s.t, x: round(s.x), z: round(s.z), r: round(s.r), a: round(s.a) }))
+  const kept = parseSculpt(stamps).map(s => ({ ...s, x: round(s.x), z: round(s.z), r: round(s.r), a: round(s.a) }))
   cache.set(key, kept)
   try {
     if (kept.length) localStorage.setItem(STORE + key, JSON.stringify(kept))

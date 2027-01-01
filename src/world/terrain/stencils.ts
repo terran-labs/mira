@@ -11,7 +11,7 @@
  */
 
 /** Full in the middle, level and smooth at the rim. */
-const bell = (d: number): number => { const u = 1 - d * d; return u > 0 ? u * u : 0 }
+export const bell = (d: number): number => { const u = 1 - d * d; return u > 0 ? u * u : 0 }
 /** From 0 at `a` to 1 at `b`, level at both ends. */
 const ease = (a: number, b: number, v: number): number => { const k = Math.max(0, Math.min(1, (v - a) / (b - a))); return k * k * (3 - 2 * k) }
 

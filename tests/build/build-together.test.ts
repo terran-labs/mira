@@ -728,12 +728,52 @@ describe('somebody else\'s ground', () => {
     host.on(() => mode.chooseShape(ramp))
     press(200, 240, 280)
     expect(land(host).slice(before + 2).map(s => [s.x, s.f, s.d]), 'one ramp for one press').toEqual([[200, ramp, 30]])
+    // Held while the hand moves on, it grows where it was laid, and its light stays on it until it is let go.
+    host.on(() => mode.beginStroke({ x: -900, y: 30, z: 0 }))
+    host.dock.pick = () => ({ x: -820, y: 30, z: 0 }); play(900, host, sam)
+    expect(host.me.lit).toMatchObject({ x: -900, shape: ramp, pressed: true })
+    expect(host.me.held).toMatchObject({ x: -900, f: ramp, d: 30 })
+    host.on(() => mode.onPointerUp({ pointerType: 'mouse' })); play(600, host, sam)
+    expect(host.me.lit).toMatchObject({ x: -820, pressed: false })
     expect(land(sam)).toEqual(land(host))
     // A pond has no shape, and a shape chosen with one in hand takes up the brush that raises hills.
     host.brush(500, 500, 4); play(500, host, sam)
     expect(land(host).at(-1)).not.toHaveProperty('f')
     host.on(() => mode.chooseShape(ridge)); press(-300)
     expect(land(host).at(-1)).toMatchObject({ t: 0, x: -300, f: ridge })
+  })
+
+  // The bug this catches (#1822): a hill rises under a still cursor, which is then on its near side, so one click laid two
+  // hills and a few in one place laid a row of them coming toward the camera.
+  it('keeps the brush in its place while the ground under it rises, and lets it go with the hand or the camera', () => {
+    const me = player('Me', HOST)
+    play(500, me); me.brush(-600, 600); play(500, me)
+    const mode = me.dock as unknown as { host: BuildHost & { drawnHeightAt?: unknown }; brushStrength: number; pick?: unknown; onPointerDown(e: object): void; onPointerMove(e: object): void; onPointerUp(e: object): void }
+    const laid = () => me.copy.land(KEY)!, before = laid().length, { canvas, camera } = mode.host
+    // The real way from the cursor to the ground, over ground that goes up with every stroke.
+    delete mode.pick
+    me.dock.brushRadius = 50; mode.brushStrength = 16
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 800 }) as DOMRect
+    mode.host.drawnHeightAt = (x: number, z: number) => 30 + [...laid().slice(before), ...(me.me.held ? [me.me.held as never] : [])]
+      .reduce((up, s: { x: number; z: number; r: number; a: number }) => up + s.a * Math.max(0, 1 - ((x - s.x) ** 2 + (z - s.z) ** 2) / s.r ** 2) ** 2, 0)
+    camera.position.set(300, 54, 380); camera.lookAt(300, 30, 300)
+    const mouse = (x: number) => ({ target: canvas, pointerType: 'mouse', button: 0, clientX: x, clientY: 400, preventDefault() {}, stopImmediatePropagation() {} })
+    const click = (x = 500, hold = 100) => { me.on(() => { mode.onPointerMove(mouse(x)); mode.onPointerDown(mouse(x)) }); play(hold, me); me.on(() => mode.onPointerUp(mouse(x))); play(500, me) }
+    const places = () => laid().slice(before).map(s => [Math.round(s.x), Math.round(s.z)])
+    click()
+    expect(places(), 'one click, one hill').toEqual([[300, 300]])
+    click(); click(503)
+    expect(places(), 'and the next ones on top of it, by a hand that shakes a little').toEqual([[300, 300], [300, 300], [300, 300]])
+    click(500, 2000)
+    expect(places().slice(3), 'held, it grows where it is').toEqual([[300, 300], [300, 300]])
+    expect(me.me.lit).toMatchObject({ x: expect.closeTo(300, 0), z: expect.closeTo(300, 0) })
+    me.on(() => mode.onPointerMove(mouse(700))); play(50, me)
+    expect(me.me.lit!.x, 'the brush follows the hand').toBeGreaterThan(310)
+    me.on(() => mode.onPointerMove(mouse(500))); play(50, me)
+    const was = me.me.lit!
+    expect(was.z, 'on the hill\'s near side, where the cursor is').toBeGreaterThan(310)
+    camera.position.x += 40; play(50, me)
+    expect(me.me.lit!.x, 'and the camera').toBeCloseTo(was.x + 40, 0)
   })
 
   it('carries a road on while somebody else lays theirs', () => {
