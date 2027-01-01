@@ -64,6 +64,56 @@ it('opens the public beach visit within reach of the curious seal on both screen
   }
 })
 
+it('keeps a parked hull clear of both seal beds and the elder’s greeting walk (#1148)', () => {
+  const beach = { ...b, ux:1, uz:0, x:0, z:0 }
+  const ground = () => beach.sea+1, now = 1_800_000_058
+  for (const [x,z] of [[.953,.315],[-4,1]]) {
+    const car = {id:1,x,z,y:ground()+1,hull:2}
+    const family = [0,1,2].map(i=>sealAt(beach,i,now,ground,[car]))
+    for (const [i,p] of family.entries()) {
+      expect(Math.hypot(p.x-x,p.z-z)).toBeGreaterThanOrEqual(car.hull+(i===1?.65:1.3))
+      if (i<2) expect(Math.hypot(p.x-family[2].x,p.z-family[2].z)).toBeGreaterThan(2)
+    }
+  }
+
+  const visitor = {id:1,x:-2,z:11,y:ground()+1,hull:2}
+  const trip = greeter(beach,ground)(now-8,[visitor])!
+  const mid = sealAt(beach,2,now,ground,[visitor],trip)
+  const second = {id:2,x:mid.x,z:mid.z,y:ground()+1,hull:2}
+  for (const t of [now-.5, now, now+.5]) {
+    const p = sealAt(beach,2,t,ground,[visitor,second],trip)
+    expect(Math.hypot(p.x-second.x,p.z-second.z)).toBeGreaterThanOrEqual(second.hull+1.3)
+  }
+})
+
+it('walks out and back without jumping when a visitor parks or leaves (#1148)', () => {
+  const beach = { ...b, ux:1, uz:0, x:0, z:0 }
+  const ground = () => beach.sea+1
+  const fps = 60, dt = 1/fps
+  for (const member of [0,1,2]) {
+    const [x,z] = member===2 ? [-4,1] : [-.14,.735]
+    const car = {id:1,x,z,y:ground()+1,hull:2}
+    const shift = {u:0,v:0}
+    // The driver stops as the pair rolls. A new observer starts at the
+    // parked position. Everyone sees the same seal once it gets there.
+    for (let k=0;k<6*fps;k++) {
+      const t = 1_800_000_058+k*dt
+      const cars = k<3*fps ? [car] : []
+      const u = shift.u, v = shift.v
+      const p = sealAt(beach,member,t,ground,cars,undefined,undefined,undefined,shift,dt)
+      expect(Math.hypot(shift.u-u,shift.v-v)).toBeLessThanOrEqual(1.9*dt+1e-9)
+      if (!k) {
+        const paused = sealAt(beach,member,t,ground,cars,undefined,undefined,undefined,shift,0)
+        expect(paused).toEqual(p)
+      }
+      if ((k+1)%(3*fps)===0) {
+        const late = sealAt(beach,member,t,ground,cars,undefined,undefined,undefined,{u:0,v:0})
+        expect(p).toEqual(late)
+      }
+    }
+  }
+})
+
 it.each([20,30,60])('keeps the same family on the strand and clear of a parked Buggy at %i fps', fps => {
   const parked = point(b,-2,11)
   const car = { ...parked,y:height(parked.x,parked.z)+.65,hull:2.25,id:1 }

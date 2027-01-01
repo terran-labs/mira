@@ -1,7 +1,7 @@
 import type { WorldPerson } from '../../people'
 import { smooth } from '../worldFauna/sculpt'
 import { inlets, local, point, type Beach } from './beach'
-import { elder, type Visit } from './visit'
+import { elder, parked, type Visit } from './visit'
 import type { MonkPose } from './model'
 
 const pi = Math.PI
@@ -170,7 +170,45 @@ function clearObstacle(
   return { u, v }
 }
 
-export function sealAt(b:Beach, member:number, now:number, ground:Ground, cars:readonly WorldPerson[], trip?:Visit, outPose?:MonkPose, solidClear?:MonkObstacleCheck) {
+// The pair shares a bed even when the pup rides. Their rolls and hauls
+// span [-1.08, .8] along the beach and [-.26, 1.73] inland.
+const bedU = (-1.08+.8)/2, bedV = (-.26+1.73)/2
+const halfU = .8-bedU, halfV = 1.73-bedV
+const sealRadius = 1.15
+const spareSand = bedU-halfU-elder.u-2*sealRadius
+const walkSpeed = 1.9 // m/s, out and back
+
+// Move just far enough along the hull normal to put the whole bed beyond its tangent.
+function clearHull(du:number, dv:number, radius:number, pair:boolean) {
+  const d = Math.hypot(du,dv)
+  const nu = d ? du/d : 0, nv = d ? dv/d : 1
+  const reach = pair ? halfU*Math.abs(nu)+halfV*Math.abs(nv) : 0
+  const shift = Math.max(0,radius+reach-d)
+  return {u:nu*shift,v:nv*shift}
+}
+
+// A second visitor may park on the elder's walk. Choose the side from
+// the whole path so it stays the same as she draws level with the car.
+function clearWalk(trip:Visit, u:number, v:number, cu:number, cv:number, radius:number) {
+  const du = trip.u-elder.u, dv = trip.v-elder.v
+  const along = ((cu-elder.u)*du+(cv-elder.v)*dv)/(du*du+dv*dv || 1)
+  const at = Math.max(0,Math.min(1,along))
+  const x = elder.u+at*du, y = elder.v+at*dv
+  const near = 1-ease(Math.hypot(u-x,v-y),radius,radius+2)
+  let nu = x-cu, nv = y-cv
+  const d = Math.hypot(nu,nv)
+  // On the line itself use its perpendicular, away from the pair.
+  if (d<1e-6) { nu = -dv; nv = du }
+  const length = Math.hypot(nu,nv) || 1
+  const shift = near*Math.max(0,radius-d)/length
+  return {u:nu*shift,v:nv*shift}
+}
+
+/** Only the sidestep has memory. A new observer starts at the current target. */
+interface Sidestep { u:number; v:number }
+
+export function sealAt(b:Beach, member:number, now:number, ground:Ground, cars:readonly WorldPerson[],
+  trip?:Visit, outPose?:MonkPose, solidClear?:MonkObstacleCheck, step?:Sidestep, dt?:number) {
   const pup = member===1, scale = pup?.51:1
   const t = cycle(now-(pup?.55:0),48)
   const pose = outPose ? resetPose(outPose) : resting()
@@ -185,32 +223,73 @@ export function sealAt(b:Beach, member:number, now:number, ground:Ground, cars:r
     pose.headPitch -= 1.65*climb*(1-climb)
   }
 
-  // A car parked across the swimmer's line bends the whole approach
-  // round its hull. Begin the diversion before either flipper reaches it.
+  const startU = u, startV = v
+  // A driver can steer around a resting seal. Only a parked hull takes
+  // space from the beds or the elder's walk. The swimmer keeps its route.
   for (const car of cars) {
-    if (Math.abs(car.y-(b.sea+1))>6) continue
+    if (Math.abs(car.y-(b.sea+1))>6 || (!swim && !parked(car))) continue
     const c = local(b,car.x,car.z)
     const radius = (car.hull ?? car.radius ?? 2.2)+1.4
     if (member === 2 && trip && radius<4.1 && Math.hypot(c.u-trip.carU,c.v-trip.carV)<4.1-radius) continue
-    // Keep the pair together even while the pup is astride its mother.
-    // Choose the side from the bed, not from the current swing of the roll.
-    if (member<2) {
-      const side = c.v>.65 ? -1 : 1
-      const spare = side>0 ? -.26-c.v : c.v-1.73
-      v += side*Math.max(0,radius-spare)*(1-smooth(Math.abs(c.u),radius+1,radius+4))
-    } else if (swim && c.v < -b.offshore+5) {
+    if (!swim) {
+      const cu = c.u-(u-startU), cv = c.v-(v-startV)
+      const pair = clearHull(bedU-cu,bedV-cv,radius,true)
+      const neighbour = clearHull(elder.u-cu,elder.v-cv,radius,false)
+      // Once the sand between the beds runs out, carry the neighbour
+      // along the strand too. A greeting still follows its own path.
+      if (member<2) {
+        u += neighbour.u>spareSand ? Math.max(pair.u,neighbour.u-spareSand) : pair.u
+        v += pair.v
+      } else {
+        const here = trip ? clearWalk(trip,startU,startV,cu,cv,radius) : neighbour
+        u += pair.u < -spareSand && here.u<=0 ? Math.min(here.u,pair.u+spareSand) : here.u
+        v += here.v
+      }
+    } else if (c.v < -b.offshore+5) {
       v -= Math.max(0,radius+v-c.v)*(1-smooth(Math.abs(u-c.u),radius,radius+3))*
         (1-smooth(Math.abs(v-c.v),radius,radius+3))
     } else {
-      const side = swim ? (c.u<8?1:-1) : (elder.u>=c.u?1:-1)
+      const side = c.u<8 ? 1 : -1
       const spare = (u-c.u)*side
       const amount = Math.max(0,radius-spare)*(1-smooth(Math.abs(v-c.v),radius,radius+3))
       u += side*amount*(1-smooth(Math.abs(spare),radius,radius+3))
     }
   }
 
+  // Limit the combined displacement, even when two visitors park or
+  // leave together. The seal's own round keeps running on room time.
+  if (step && !swim) {
+    const du = u-startU-step.u, dv = v-startV-step.v
+    const distance = Math.hypot(du,dv)
+    if (dt!==undefined && distance>walkSpeed*dt) {
+      const part = walkSpeed*dt/distance
+      u = startU+step.u+du*part
+      v = startV+step.v+dv*part
+    }
+    step.u = u-startU
+    step.v = v-startV
+  }
+
+  if (!swim && (u!==startU || v!==startV)) {
+    // Use distance along the sidestep for the same belly and flipper
+    // stroke as the haul. The pup keeps her seat through the whole turn.
+    const du = u-startU, dv = v-startV, away = Math.hypot(du,dv)
+    const upright = ease(away,0,.64)
+    roll *= 1-upright
+    pose.fan *= 1-upright
+    const effort = upright*(1-ride)
+    const side = (du*Math.sin(heading)-dv*Math.cos(heading))/Math.max(1,away)
+    heading += 1.28*side
+    pose.humpPhase -= 2*pi*away/(pup?.81:1.16)
+    pose.hump += (.76-pose.hump)*effort
+    const lift = .11+.09*Math.sin(pose.humpPhase)
+    pose.foreL += (lift-pose.foreL)*effort
+    pose.foreR += (lift-pose.foreR)*effort
+    pose.blink *= 1-effort
+  }
+
   if (solidClear) {
-    const nudged = clearObstacle(b, u, v, heading, scale * 1.15, solidClear)
+    const nudged = clearObstacle(b, u, v, heading, scale * sealRadius, solidClear)
     u = nudged.u
     v = nudged.v
   }
