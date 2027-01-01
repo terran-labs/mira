@@ -1750,7 +1750,7 @@ class VehicleEffects {
             // Multi-scale wake dust (#684, #725, #794): compact tyre kick-up cores layered with
             // restrained atmospheric billows scaled smoothly by speed and slip so low-speed
             // cruising and lush grass stay crisp while fast desert/volcanic drives hold clear trails.
-            const src=this.dustSource(wp.x,wp.y,wp.z)
+            const src=this.dustSource(wp.x,wp.y,wp.z,kind)
             const marsPlume=marsReal&&src.surface===kind&&(kind==='dust'||kind==='track'||kind==='sand')
             const ds=src.style,amount=src.amount
             groundDust.setRGB(src.rgb[0],src.rgb[1],src.rgb[2])

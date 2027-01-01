@@ -138,7 +138,7 @@ const NO_RAILS: readonly RailLine[] = []
 const DRIVE_UNDER = 6
 import { paletteFor } from './palettes'
 import { bakeMapColours, mapColourSteps, MAP_GRID, type MapSurface } from './mapColours'
-import { type SurfaceInput, type SurfaceKind, classifySurface, volcanicSoilShareAt } from './surface'
+import { type SurfaceInput, type SurfaceKind, classifySurface, fireSoilAt, volcanicSoilShareAt } from './surface'
 import { faunaGround } from './faunaGround'
 import { LOOK_KALRAITH, LOOK_OBSIDIAN } from './regionalGeology'
 import { arrivalPlacesOf, materializationPointOf, spawnPointAt } from './spawn'
@@ -2195,9 +2195,11 @@ export class ProceduralTerrain implements Terrain {
     return hasGlacialBasin(this.data)
   }
 
-  /** Signed hollow under a wheel, using the same bake as Fire's surface. */
-  fireCavityAt(x: number, z: number): number {
-    return (this.clip?.field.cavity.value ?? 0) > 0.5 ? bakedCavityAt(this.data, x, z) : 0
+  /** Loose cover at a contact, including exposed glass inside a broader soil region. */
+  fireSoilCoverAt(x: number, y: number, z: number, useF16: boolean): number {
+    const cavity = (this.clip?.field.cavity.value ?? 0) > 0.5 ? bakedCavityAt(this.data, x, z) : 0
+    const shift = seamShift.value
+    return fireSoilAt(this.sampler, x, z, useF16, y, shift.x, shift.y, cavity)
   }
 
   /**
