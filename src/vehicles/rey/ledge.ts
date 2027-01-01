@@ -170,7 +170,8 @@ export class LedgeCatch {
     // Keep the rig's authored 1.63 second palm and foot timeline. Lateral
     // input holds the hang only while both new handholds still have support.
     const across = rey ? clamp(rey.input.x + rey.input.w, -1, 1) : 0
-    if (this.time < .31 && Math.abs(across) > .2 && this.time >= .14) {
+    const hang = this.time >= .14 && this.time < .31
+    if (hang && Math.abs(across) > .2) {
       const dx = -this.forward.z * across * dt, dz = this.forward.x * across * dt
       this.lip.x += dx
       this.lip.z += dz
@@ -179,7 +180,7 @@ export class LedgeCatch {
         this.lip.z -= dz
         this.clear(body, p)
       }
-    } else this.time += dt * 1.63 / this.duration
+    } else if (!hang || !rey || rey.input.z >= -.25) this.time += dt * 1.63 / this.duration
     move.elapsed = this.time
     const { time: t, forward: f, lip } = this
     // Load the arms before the pull. Lift the capsule outside the face

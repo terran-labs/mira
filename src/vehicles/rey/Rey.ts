@@ -53,6 +53,7 @@ import { REY_BOARD_Y, REY_BOARD_SUPPORTS, REY_BOARD_PAD_Z, REY_BOARD_PAD_X } fro
 import type { ReyGroundContact } from './motion'
 import { LedgeCatch } from './ledge'
 import { Traversal } from './traversal'
+import { FootSteering } from './footSteering'
 import { ReyAttention } from './attention'
 import { ReySocial, type ReyGreetingCue, type ReyHearthSpec, type ReySocialSnapshot } from './social'
 import { reyDetailLevel } from './detail'
@@ -188,6 +189,12 @@ export class Rey extends Vehicle {
   }
   private readonly swim = new ReySwim()
   get swimming(): boolean { return this.swim.active }
+  protected override get ownsQE(): boolean { return true }
+  get jumpHeld() {
+    return (this.input.brakes && !this.game.input.brakesLocked) ||
+      (this.input.z > .25 && !(this.isLocal && this.game.input.reySwimming))
+  }
+  private readonly steering = new FootSteering()
   get diving(): boolean { return this.swim.diving }
   private swimAxis = 0
   private readonly waterWheels: WaterWheel[] = createWaterWheels(2)
@@ -777,7 +784,7 @@ export class Rey extends Vehicle {
 
     // Copy the centre sample before the four suspension probes reuse the sampler.
     const { liquidY, isLiquid, nx, ny, nz, surfaceVy } = gnd
-    const jumpHeld = this.input.brakes || this.input.z > 0.25
+    const jumpHeld = this.jumpHeld
     const jumpPressed = jumpHeld && !this.prevJumpHeld
     this.prevJumpHeld = jumpHeld
     if (this.input.special && !this.gliderOpen && !this.isWakeboarding && this.tmpUp.y > 0.7 && reyRailGrind.value >= 1) {
@@ -880,7 +887,7 @@ export class Rey extends Vehicle {
     const lateralVel = v.x * rx + v.z * rz
     const inDeepLiquid = Number.isFinite(liquidY) && liquidY > p.y - 0.55
     const water = !this.boardActive && isLiquid && this.terrain.liquidKindAt?.(p.x, p.z) !== 'lava'
-    this.swimAxis = this.input.brakes && !this.game.input.brakesLocked ? 1 : this.input.z
+    this.swimAxis = this.input.z || (this.input.brakes && !this.game.input.brakesLocked ? 1 : 0)
     this.swim.sample(water ? liquidY - p.y : -Infinity, liquidY - surfaceY, this.swimAxis)
     this.liquidState.ownsWaterForces = water
 
@@ -1008,18 +1015,15 @@ export class Rey extends Vehicle {
         view.set(view.z, 0, -view.x)
       }
       view.normalize()
-      const across = THREE.MathUtils.clamp(this.input.x + strafe, -1, 1)
-      const scale = Math.max(1, Math.hypot(across, moveFwd))
-      moveFwd /= scale
-      strafe = across / scale
-      const dx = view.x * moveFwd - view.z * strafe
-      const dz = view.z * moveFwd + view.x * strafe
-      const error = Math.atan2(fx * dz - fz * dx, fx * dx + fz * dz)
-      const limit = turnLimit * 4
-      yawRate = Math.hypot(dx, dz) < .05 ? 0 : -THREE.MathUtils.clamp(error * 12, -limit, limit)
+      const facingFwd = fx * view.x + fz * view.z
+      const facingRight = fz * view.x - fx * view.z
       fx = view.x; fz = view.z; rx = -fz; rz = fx
       forwardVel = v.x * fx + v.z * fz
       lateralVel = v.x * rx + v.z * rz
+      yawRate = this.steering.steer(dt, turnLimit, moveFwd, this.input.x, strafe,
+        forwardVel, lateralVel, facingFwd, facingRight, this.groundedNow && !inDeepLiquid)
+      moveFwd = this.steering.forward
+      strafe = this.steering.across
     }
     // A straight 180 has zero cross product. Use the signed angle so the
     // turn completes even with the camera still aimed at the launch wall.
@@ -1104,8 +1108,9 @@ export class Rey extends Vehicle {
     this.tmpImpulse.y = 0
     this.tmpImpulse.z = m * (fz * dvFwd + rz * dvLat)
 
-    if (jumpPressed && this.groundedNow && this.jumpCooldown <= 0) {
-      this.tmpImpulse.y = m * Math.max(0, reyJumpSpeed.value - Math.max(0, v.y))
+    if (jumpPressed && this.groundedNow && this.jumpCooldown <= 0 && !this.ledge.parkour.crouching) {
+      const spring = 1 + .22 * this.ledge.parkour.compression
+      this.tmpImpulse.y = m * Math.max(0, reyJumpSpeed.value * spring - Math.max(0, v.y))
       if (this.tmpImpulse.y > 0) {
         this.jumps++
         if (moveFwd >= 0 && this.towTimer <= 0) this.ledge.jump(this.body.translation())
@@ -1879,6 +1884,7 @@ export class Rey extends Vehicle {
       socialClock: sc.socialClock,
       climb: this.climbing ? this.ledge : undefined,
       nearWall: this.ledge.nearWall,
+      duck: this.isLocal && !showBoard ? this.ledge.parkour.compression : 0,
       grab: Math.max(this.grab.weight, this.trick.weight),
       tuck: this.boardActive && !this.gliderOpen ? this.airTuckWeight : 0,
       sweep: this.grab.sweep,

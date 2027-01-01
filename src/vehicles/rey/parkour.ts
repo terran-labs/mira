@@ -59,6 +59,8 @@ export class Parkour {
   get bootPulse() { return this.trickTime > 0 && !this.kickTime ? Math.sin(Math.PI * this.trickTime / .52) : 0 }
   get kicking() { return this.kickTime > 0 }
   get crouching() { return this.state === 'crouch' }
+  compression = 0
+  private fromSlide = 0
 
   // Turn the skeleton in the air. The camera and collider stay upright.
   kick(normal: Vector3) {
@@ -91,6 +93,7 @@ export class Parkour {
   private cooldown = 0
   private launch = -1
   private crouch = false
+  private rollArmed = false
   private vaultY = 0
   private vaultRise = 0
   private vaultTime = 0
@@ -109,6 +112,8 @@ export class Parkour {
     this.peak = -Infinity
     this.launch = -1
     this.pressed = this.jumped = this.crouch = false
+    this.compression = this.fromSlide = 0
+    this.rollArmed = false
   }
 
   private stand() {
@@ -224,7 +229,7 @@ export class Parkour {
     gravity: number, mass: number, grounded: boolean, cancel: boolean,
     forward: Vector3, out: Vector3, pressed: boolean): boolean {
     const { input, body } = rey
-    const held = input.brakes || input.z > .25
+    const held = rey.jumpHeld
     this.pressed = pressed
     this.jumped = false
     const duck = input.z < -.25
@@ -237,6 +242,7 @@ export class Parkour {
     if (this.state === 'ledge') return false
     const speed = Math.hypot(v.x, v.z)
     const along = v.x * fx + v.z * fz
+    this.compression = MathUtils.damp(this.compression, this.crouching ? 1 : 0, 17, dt)
     this.trickTime = Math.max(0, this.trickTime - dt)
     this.kickTime = Math.max(0, this.kickTime - dt)
     const landingCoil = grounded && !!this.tucked
@@ -265,23 +271,40 @@ export class Parkour {
     forward.set(fx, 0, fz)
     out.set(0, 0, 0)
 
-    // Tap out of a sprint for a shoulder roll. Keep C down to ride the slide.
-    if (this.state === 'slide' && !duck && this.elapsed < .2) {
+    // A short press works at a jog too. A held slide flows into a low
+    // walk, including when the exit is still underneath an overhang.
+    const tap = !duck && this.elapsed < .2 && (this.state === 'slide' || (this.crouching && this.speed > 1.6))
+    const pushOff = this.crouching && duck && rey.sprinting && input.y > .4 && this.rollArmed
+    if (grounded && !this.pressed && (tap || pushOff)) {
+      this.fromSlide = this.state === 'slide' ? smoothstep(this.elapsed, 0, .12) : 0
+      this.side = input.x < 0 ? -1 : 1
       this.enter('roll')
+      this.speed = Math.max(speed, this.speed)
       out.y = Math.max(0, 1.35 - v.y)
+      if (pushOff) {
+        this.speed = Math.max(this.speed, reyJumpSpeed.value * .58)
+        out.copy(forward).multiplyScalar(this.speed).sub(v)
+        out.y = Math.max(0, 1.35 - v.y)
+      }
     }
     const finished = this.crouching ? !duck : this.elapsed >= (this.state === 'roll' ? .56 : .75)
     if (this.low && (finished || !grounded || this.pressed)) {
       const roof = this.origin.set(p.x, p.y + .61, p.z)
-      if (!this.world.intersectionWithShape(roof, identity, overhead, noSensors, solids, undefined, body)) {
+      const blocked = this.world.intersectionWithShape(roof, identity, overhead, noSensors, solids, undefined, body)
+      if (!blocked && !(grounded && duck && !this.pressed)) {
         this.stand()
         this.enter(grounded ? 'ground' : 'air')
+      } else if (finished && !this.crouching) {
+        this.enter('crouch')
+        this.speed = 0
+        this.rollArmed = false
       }
     }
     // Braced for by a key, or carried by its own momentum: running off a drop rolls by itself.
     if (grounded && !this.low && ((this.landing && (this.brace || speed > 3.2 || landingCoil)) ||
       (landingCoil && along <= 8.5))) {
       this.enter('roll')
+      this.fromSlide = 0
       this.speed = speed * .85
       this.brace = this.landing = this.buffered = 0
       this.lowerBody(body)
@@ -293,6 +316,8 @@ export class Parkour {
     }
     if (grounded && duck && !this.low && !this.pressed) {
       this.enter('crouch')
+      this.rollArmed = !rey.sprinting
+      this.speed = speed
       this.lowerBody(body)
     }
     if (this.crouching) return false
@@ -426,27 +451,36 @@ export class Parkour {
       this.ik.solve(hip, knee, this.target, this.pole.set(this.side, .1, -1), ankle.position.length())
       return
     }
-    if (this.crouching) {
-      pelvis.position.y -= .45
-      torso.rotation.x -= .48
-      for (const leg of [leftLeg, rightLeg]) {
-        leg.hip.rotation.x = 1.32
-        leg.knee.rotation.x = -2.25
-      }
-      return
-    }
+    // Crouch is blended before the ground IK pass so the boots stay planted.
+    if (this.crouching) return
     if (this.state === 'slide' || this.state === 'roll') {
       const roll = this.state === 'roll'
       const u = Math.min(1, t / (roll ? .56 : .75))
-      const w = smoothstep(u, 0, .16) * (1 - smoothstep(u, .78, 1))
-      pelvis.position.y += this.landingLift - (roll ? .17 : .49) * w
-      pelvis.rotation.x -= roll ? 2 * Math.PI * smoothstep(u, 0, 1) : 0
-      torso.rotation.x += (roll ? -.88 : .46) * w
-      torso.rotation.z += .33 * w
+      const w = smoothstep(u, 0, .2) * (1 - smoothstep(u, .7, 1))
+      const slide = roll ? this.fromSlide * (1 - smoothstep(u, 0, .2)) : 0
+      const shoulder = this.side * (roll ? .46 : .33) * w
+      pelvis.position.y += this.landingLift - (roll ? .28 : .49) * w - .49 * slide
+      if (roll) {
+        // Shift weight across one shoulder, open the legs ahead of the
+        // hips, then let the planted gait absorb the last quarter turn.
+        pelvis.position.x += .11 * shoulder
+        pelvis.rotation.z += shoulder
+        pelvis.rotation.x -= 2 * Math.PI * (u - Math.sin(2 * Math.PI * u) * .72 / (2 * Math.PI))
+        for (const arm of [rig.leftArm, rig.rightArm]) {
+          const lead = (arm === rig.leftArm) === (this.side < 0)
+          arm.shoulder.rotation.x = MathUtils.lerp(arm.shoulder.rotation.x, lead ? 1.8 : 1.1, w)
+          arm.elbow.rotation.x = MathUtils.lerp(arm.elbow.rotation.x, lead ? .9 : 1.5, w)
+        }
+      }
+      torso.rotation.x += (roll ? -.88 : .46) * w + .46 * slide
+      torso.rotation.z += shoulder + .33 * slide
       rig.head.rotation.x -= .6 * w
       for (const leg of [leftLeg, rightLeg]) {
-        leg.hip.rotation.x = MathUtils.lerp(leg.hip.rotation.x, roll ? 2 : 1.29, w)
-        leg.knee.rotation.x = MathUtils.lerp(leg.knee.rotation.x, roll ? -2.2 : leg === leftLeg ? -.42 : -1.1, w)
+        const tuck = roll ? smoothstep(u, 0, .19) * (1 - smoothstep(u, leg === leftLeg ? .6 : .72, 1)) : 0
+        leg.hip.rotation.x = MathUtils.lerp(leg.hip.rotation.x, 1.29, slide || (!roll ? w : 0))
+        leg.knee.rotation.x = MathUtils.lerp(leg.knee.rotation.x, leg === leftLeg ? -.42 : -1.1, slide || (!roll ? w : 0))
+        leg.hip.rotation.x = MathUtils.lerp(leg.hip.rotation.x, 2.22, tuck)
+        leg.knee.rotation.x = MathUtils.lerp(leg.knee.rotation.x, -2.4, tuck)
       }
       return
     }

@@ -249,6 +249,13 @@ export class ReyFootGait {
     foot.planted = supporting && !foot.stance && hasSurface
     foot.stance = stance
     if (!foot.planted) {
+      // Pass the trailing boot in front of the loaded shin. The offset
+      // closes at both endpoints, leaving each world-space plant alone.
+      if (!supporting && this.sideways > .1) {
+        const pass = this.sideways * arc * arc
+        foot.sole.point.addScaledVector(this.forward, pass * .115)
+        foot.sole.point.y += pass * .05
+      }
       const lift = supporting ? 0.035 : liftHeight * arc * (1 + run * .28 * Math.cos(Math.PI * u))
       foot.sole.point.y += lift
     }

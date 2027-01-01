@@ -10,6 +10,8 @@ import { REY_REST_HEIGHT, REY_SHOULDER_Y } from './params'
 export type { ReyGroundContact, ReyTerrainProbe } from './footGait'
 
 export interface ReyMotionInput {
+  /** Sustained low stance on foot, separate from a board load or impact. */
+  readonly duck?: number
   readonly nearWall?: boolean
   readonly terrain?: ReyTerrainProbe
   readonly root?: Object3D
@@ -223,6 +225,7 @@ export class ReyMotion {
     this.airborne = mix(this.airborne, Number(!grounded), p.reset ? 1 : 1 - Math.exp(-15 * dt))
     const drive = free * Math.max(-1, Math.min(1, (speed - this.pace) / 4))
     const bank = this.turn * free
+    const duck = free * (p.duck ?? 0)
     const air = free * this.airborne
     // Carry the knee up on launch. Open both hands and reach down with
     // the boots as vertical momentum reverses, even on an unplanned fall.
@@ -260,17 +263,18 @@ export class ReyMotion {
     rig.pelvis.position.y = -0.047 - blend * 0.16 - load * 0.065 - crouch * 0.095
       - stride * (.083 - rise + .023 * run - (.035 + .053 * run) * push)
       - idle * .032 + .024 * Math.abs(balance) - .046 * Math.abs(drive) - .03 * Math.abs(bank)
-      + extension * .052 - .046 * absorb
+      + extension * .052 - .046 * absorb - .42 * duck
     rig.pelvis.position.x = -carve * .16 + support * (.042 - .025 * run) + balance * .087 + bank * .038 + hearthSway * .026
     rig.pelvis.position.z = boardLean * .21 + idle * .033 + balance * .047 + absorb * .05 + hearth * .065 + blend * .04 * Math.max(-1, Math.min(1, -verticalSpeed / 5))
     const walkLean = (1 - blend) * (1 - glide) * Math.min(.19, Math.max(-.1, forwardSpeed * (.009 + .028 * run)))
     const sprintLean = .17 * run * stride * free
-    const hips = -.115 * swing - .14 * idle * (1 - hearth) - .055 * balance
+    const hips = -.115 * swing - .14 * idle * (1 - hearth) - .055 * balance + .11 * bank
+    rig.pelvis.position.z += .115 * duck
     rig.pelvis.rotation.set(-boardLean - glide * 1.05 - walkLean * .54 - hearth * .12,
       stanceYaw + hips + hearthSway * .04, -carve * .23 + support * .078 - bank * .11 + .126 * balance + hearthSway * .035)
     // Counter-rotate the shoulder girdle, then let the neck stabilize the gaze.
-    const chest = swing * (.22 + .095 * run) - follow * .046 - bank * .18 + idle * (1 - hearth) * .16 + balance * .165 + hearthSway * .055
-    rig.torso.rotation.set(-walkLean * .88 - sprintLean - drive * .15 - crouch * free * .14
+    const chest = swing * (.22 + .095 * run) - follow * .046 - bank * .29 + idle * (1 - hearth) * .16 + balance * .165 + hearthSway * .055
+    rig.torso.rotation.set(-walkLean * .88 - sprintLean - drive * .15 - crouch * free * .14 - .74 * duck
         - idle * .199 * (1 - hearth) + breath * .031 - absorb * .14 - air * .105 - hearth * .035 - greet * .075 + hearthBreath * .022,
       chest, -support * .115 - bank * .14 - balance * .205 + hearthSway * .042)
     if (onFoot && (p.greeting || contact)) {
@@ -442,7 +446,7 @@ export class ReyMotion {
     const glance = Math.sin(this.clock * 1.6 - .22)
     const curious = (idle + .64 * stride * (1 - run)) * (1 - Math.max(hearth, greet)) * Math.sign(glance) * Math.max(0, Math.abs(glance) - .75)
     const greetNod = greet * 0.13 * Math.sin(socialClock * 3.1) * (1 - MathUtils.smoothstep(socialClock, 2.6, 3.8))
-    rig.head.rotation.set(boardLean * .6 - .06 + walkLean * 1.1 + sprintLean * .8 + this.flightArc * .20 + drive * .1 + .165 * idle - breath * .021 + .12 * absorb + hearth * .16 + greetNod,
+    rig.head.rotation.set(boardLean * .6 - .06 + walkLean * 1.1 + sprintLean * .8 + this.flightArc * .20 + drive * .1 + .165 * idle - breath * .021 + .12 * absorb + hearth * .16 + greetNod + .55 * duck,
       this.headYaw - (chest + hips) * .8 - curious * .69, carve * .3 + bank * .15 - curious * .31 + .13 * balance + hearthSway * .04)
     if (p.towed || glide > 0) {
       if (!p.towed) {
