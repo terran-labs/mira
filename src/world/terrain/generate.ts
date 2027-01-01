@@ -26,6 +26,7 @@ import { sealSeam } from './sampler'
 import { beginFireRelief, type FireRegions } from './fireRegions'
 import { fireLand } from './fireLand'
 import { fireApronPass } from './fireApron'
+import { fireCountryStudy } from './fireCountryStudy'
 import { bladePass, type BladeCluster, type Shelf } from './obsidianBlades/layout'
 import { hasPonds, pondPass, sculptPass, type SculptStamp } from './sculpt'
 import { keepOffPass, scatterPass, type KeepOut, type ScatterStamp } from './scatter'
@@ -330,6 +331,8 @@ export interface TerrainLayout {
 
 export interface TerrainData {
   fireRegions?: FireRegions
+  /** Study #1992. Deposit share, same lattice as heights, duplicate edges included. */
+  fireSoil?: Float32Array
   bladeClusters?: BladeCluster[]
   fireShelves?: Shelf[]
   seed: number
@@ -2118,7 +2121,7 @@ export function passesForWorld(data: Pick<TerrainData, 'settings'>): TerrainPass
     passes.splice(passes.indexOf(connectRampRoadsPass), 1)
     passes.splice(passes.indexOf(spaceBasesPass), 0, connectRampRoadsPass)
     passes.splice(passes.indexOf(forestPass), 0, bladePass)
-    passes.splice(passes.indexOf(fireFissuresPass), 0, fireApronPass)
+    passes.splice(passes.indexOf(fireFissuresPass), 0, fireApronPass, fireCountryStudy)
   }
   return passes
 }

@@ -135,6 +135,7 @@ scope.onmessage = async event => {
       if (world.treeOriginalSlots) transfer.push(world.treeOriginalSlots.buffer)
       if (world.treePlan) transfer.push(world.treePlan.buffer)
       if (world.fireFissures) transfer.push(world.fireFissures.field.buffer)
+      if (world.fireSoil) transfer.push(world.fireSoil.buffer)
     }
     if (realHoles) transfer.push(...realHoleTransfers(realHoles))
     if (rtin) transfer.push(...rtinTransfers(rtin))
