@@ -132,7 +132,7 @@ export function froxelBlend(u: number, v: number, s: number, change: number): nu
 /** Sentinel water ceiling for dry-air lamps (no water-surface clip). */
 export const FROXEL_NO_WATER_CEIL = 1e6
 /** A lamp, as the volume is lit by it: where it is, where it points, how far and how wide, its light, and optional water ceiling. */
-export interface FroxelLamp { x: number; y: number; z: number; dx: number; dy: number; dz: number; reach: number; slope: number; r: number; g: number; b: number; waterY?: number }
+export interface FroxelLamp { x: number; y: number; z: number; dx: number; dy: number; dz: number; reach: number; slope: number; r: number; g: number; b: number; waterY?: number; barX?: number; barY?: number; barZ?: number }
 
 /**
  * The share of a lamp's light at a place (px, py, pz): 1 on the beam's axis at the lamp,
@@ -143,7 +143,9 @@ export function lampShare(lamp: FroxelLamp, px: number, py: number, pz: number):
   const rx = px - lamp.x, ry = py - lamp.y, rz = pz - lamp.z
   const along = rx * lamp.dx + ry * lamp.dy + rz * lamp.dz
   if (!(along > 0) || !(lamp.reach > 0) || !(along < lamp.reach)) return 0
-  const offSq = Math.max(0, rx * rx + ry * ry + rz * rz - along * along)
+  const bx = lamp.barX ?? 0, by = lamp.barY ?? 0, bz = lamp.barZ ?? 0
+  const tBar = Math.max(-1, Math.min(1, (rx * bx + ry * by + rz * bz) / Math.max(1e-8, bx * bx + by * by + bz * bz)))
+  const offSq = Math.max(0, (rx - tBar * bx) ** 2 + (ry - tBar * by) ** 2 + (rz - tBar * bz) ** 2 - along * along)
   // The cone's radius here, with a little width at the lamp itself so the beam has a root.
   const radius = along * lamp.slope + LAMP_ROOT
   const across = 1 - Math.min(1, offSq / (radius * radius))

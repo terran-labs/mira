@@ -36,11 +36,11 @@ it('decodes the shipped Standard Cyber with micro-AO and fits each assembled LOD
   expect(faceZ('LOD0_Cladding', 0, 0.535, -1)).toBeCloseTo(-CYBER_HALF_LENGTH, 3)
   expect(faceZ('LOD0_Cladding', 0, 0.4125, 1)).toBeCloseTo(CYBER_HALF_LENGTH - 0.012, 3)
   const lamp = lampPoseFor('cyber')
-  for (const sign of [-1, 1]) {
-    const lens = faceZ('Shared_FrontLight', sign * lamp.x, lamp.y + CYBER_SHAPE.ground, -1)
-    expect(lens - lamp.z).toBeGreaterThanOrEqual(0)
-    expect(lens - lamp.z).toBeLessThan(0.015)
-  }
+  const lens = faceZ('Shared_FrontLight', lamp.x, lamp.y + CYBER_SHAPE.ground, -1)
+  expect(lens - lamp.z).toBeGreaterThanOrEqual(0)
+  expect(lens - lamp.z).toBeLessThan(0.015)
+  const strip = new T.Box3().setFromObject(source.getObjectByName('Shared_FrontLight')!)
+  expect(lamp.barHalfWidth).toBeCloseTo((strip.max.x - strip.min.x) / 2, 2)
   // The studio blocks must never be part of the spinning shader carcass.
   // Look at the decoded crown in axle space, including both edges of the tire.
   const crown = (node: string) => {

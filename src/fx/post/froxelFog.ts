@@ -54,6 +54,7 @@ import {
   type FroxelGrid,
 } from './froxelGrid'
 import { BeamSum } from './beamSum'
+import { fromLightBar } from '../../vehicles/effects/lightBar'
 import { froxelLampsNow } from './froxelLamps'
 import { FroxelSun, froxelTurnCut, type FroxelSunInputs } from './froxelSun'
 import type { MistMatch } from '../../world/weather/mistLayer'
@@ -136,6 +137,8 @@ export class FroxelFogNode extends Node {
   private readonly lampPlace = Array.from({ length: FROXEL_LAMPS }, () => new Vector4())
   private readonly lampAim = Array.from({ length: FROXEL_LAMPS }, () => new Vector4(0, 0, 1, 0))
   private readonly lampLight = Array.from({ length: FROXEL_LAMPS }, () => new Vector4())
+  private readonly lampBar = Array.from({ length: FROXEL_LAMPS }, () => new Vector4())
+  private readonly lampBarU: N = uniformArray(this.lampBar, 'vec4')
   private readonly lampPlaceU: N = uniformArray(this.lampPlace, 'vec4')
   private readonly lampAimU: N = uniformArray(this.lampAim, 'vec4')
   private readonly lampLightU: N = uniformArray(this.lampLight, 'vec4')
@@ -298,8 +301,9 @@ export class FroxelFogNode extends Node {
             const rel = lampWorld.sub(place.xyz).toVar()
             const along = dot(rel, aim.xyz).toVar()
             If(along.greaterThan(0).and(along.lessThan(place.w)), () => {
+              const fromStrip = fromLightBar(rel, this.lampBarU.element(i).xyz).toVar()
               const relSq = dot(rel, rel).toVar()
-              const offSq = max(relSq.sub(along.mul(along)), 0).toVar()
+              const offSq = max(dot(fromStrip, fromStrip).sub(along.mul(along)), 0).toVar()
               const radius = along.mul(aim.w).add(LAMP_ROOT).toVar()
               const invR2 = float(1).div(radius.mul(radius)).toVar()
               const across = float(1).sub(min(offSq.mul(invR2), 1)).toVar()
@@ -522,6 +526,7 @@ export class FroxelFogNode extends Node {
     for (let i = 0; i < FROXEL_LAMPS; i++) {
       const l = lamps[i], on = i < activeLampCount
       this.lampPlace[i].set(on ? l.x : 0, on ? l.y : 0, on ? l.z : 0, on ? l.reach : 0)
+      this.lampBar[i].set(l.barX ?? 0, l.barY ?? 0, l.barZ ?? 0, 0)
       this.lampAim[i].set(on ? l.dx : 0, on ? l.dy : 0, on ? l.dz : 1, on ? l.slope : 0)
       this.lampLight[i].set(on ? l.r : 0, on ? l.g : 0, on ? l.b : 0, on ? (l.waterY ?? FROXEL_NO_WATER_CEIL) : FROXEL_NO_WATER_CEIL)
     }

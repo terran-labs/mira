@@ -19,7 +19,7 @@
 import * as T from 'three/webgpu'
 import {
   Fn, If, abs, attribute, cameraFar, cameraNear, clamp, dot, exp, float, inverseSqrt, max, min, mix, normalize, perspectiveDepthToViewZ,
-  positionGeometry, positionView, positionWorld, pow, texture, uniform, vec2, vec3, vec4,
+  normalGeometry, positionGeometry, positionLocal, positionView, positionWorld, pow, texture, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { GatedViewportDepthTexture, midPassCopyAllowed, midPassCopyNode } from '../../core/midPassCopy'
 import { addCurvePivots, applyCurve, writeCurvePivot } from '../../world/curve'
@@ -211,7 +211,12 @@ function emptyMap(): T.DataTexture {
 
 /** The cone geometry: apex at the origin, opening along -Z, length 1 and end radius 1. */
 function coneGeometry(): T.BufferGeometry {
-  const g = new T.ConeGeometry(1, 1, 32, 1, true)
+  // Keep both triangles of each panel so the apex can open into a line.
+  // A zero top radius in ConeGeometry deletes one of those triangles.
+  const g = new T.CylinderGeometry(1, 1, 32, 1, true)
+  const p = g.getAttribute('position')
+  for (let i = 0; i < p.count; i++) if (p.getY(i) > 0) p.setXYZ(i, 0, .5, 0)
+  g.setAttribute('lampBar', new T.InstancedBufferAttribute(new Float32Array(MAX_CONES * 3), 3).setUsage(T.StreamDrawUsage))
   g.translate(0, -0.5, 0) // apex at the origin, base at y = -1
   g.rotateX(Math.PI / 2) // y -> z: base at z = -1
   g.setAttribute('lampEye', new T.InstancedBufferAttribute(new Float32Array(MAX_CONES * 4), 4).setUsage(T.StreamDrawUsage))
@@ -275,6 +280,10 @@ function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
   const m = (texture(emptyMap()) as N).sample(vec2(positionWorld.x, positionWorld.z).mul(haze.bankInvSize).add(0.5)).level(float(0))
   haze.bankMaps.push(m)
   // Per-instance colour * CONE_GAIN and inverse cone-normal length (1/sqrt(1+eye.w^2)) are constant across the cone: evaluate once per vertex.
+  // positionLocal includes the instance transform. Sweep the cone across
+  // the strip in the vehicle's right direction, retaining the soft radial rim.
+  const bar = attribute('lampBar', 'vec3')
+  material.positionNode = positionLocal.add(bar.mul(clamp(normalGeometry.x.mul(8), -1, 1)))
   const eye = attribute('lampEye', 'vec4')
   const water = attribute('lampWater', 'vec4') as N
   // Under water the shaft is its own, much dimmer control (#732); in air the beam is as tuned.
@@ -475,9 +484,12 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
   const lampEye = mesh.geometry.getAttribute('lampEye') as T.InstancedBufferAttribute
   const lampWater = mesh.geometry.getAttribute('lampWater') as T.InstancedBufferAttribute | undefined
   const coneColour = mesh.geometry.getAttribute('coneColour') as T.InstancedBufferAttribute | undefined
+  const lampBar = mesh.geometry.getAttribute('lampBar') as T.InstancedBufferAttribute | undefined
+  const width = pose.barHalfWidth ?? 0
+  const pointCount = width ? Math.min(points.length, 2) : points.length
   const active = object.visible && brightness > 0
   if (!active) {
-    for (let i = 0; i < points.length && index < MAX_CONES; i += 2, index++) {
+    for (let i = 0; i < pointCount && index < MAX_CONES; i += 2, index++) {
       lampEye.setXYZW(index, 0, 0, 1, 0)
       if (lampWater) lampWater.setXYZW(index, 0, 0, 1e9, CONE_ROOT)
       mesh.setMatrixAt(index, hidden)
@@ -503,8 +515,9 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
       air = T.MathUtils.lerp(dim, brightness, coneHandoff)
     }
   }
-  for (let i = 0, k = 0; i < points.length && index < MAX_CONES; i += 2, k++, index++) {
+  for (let i = 0, k = 0; i < pointCount && index < MAX_CONES; i += 2, k++, index++) {
     const pe = points[i].matrixWorld.elements
+    lampBar?.setXYZ(index, pe[0] * width, pe[1] * width, pe[2] * width)
     // The lamp's world height is the translation row of its matrix.
     const depth = depths?.[k] ?? lampDepth(pe[13])
     const pitch = -lampPitch(pose, lampRangeScale(depth))
@@ -562,7 +575,7 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
       const light = brightness * dryShare, il = -1 / length
       const drySlope = Math.tan(Math.min(MAX_SPREAD, pose.spread))
       const waterY = depth > 0 ? pe[13] + depth : FROXEL_NO_WATER_CEIL
-      addFroxelLamp(pe[12], pe[13], pe[14], se[8] * il, se[9] * il, se[10] * il, pose.reach * LAMP_REACH_SCALE, drySlope, colour.r * light, colour.g * light, colour.b * light, waterY)
+      addFroxelLamp(pe[12], pe[13], pe[14], se[8] * il, se[9] * il, se[10] * il, pose.reach * LAMP_REACH_SCALE, drySlope, colour.r * light, colour.g * light, colour.b * light, waterY, pe[0] * width, pe[1] * width, pe[2] * width)
     }
   }
   return index
@@ -574,7 +587,9 @@ export function writeVehicleCones(mesh: T.InstancedMesh, index: number, object: 
  */
 export function writeVehicleFroxelLamps(object: T.Object3D, points: readonly T.Object3D[], colour: T.Color, brightness: number, pose: LampPose, depths?: readonly number[]): void {
   if (!object.visible || !(brightness > 0)) return
-  for (let i = 0, k = 0; i < points.length; i += 2, k++) {
+  const width = pose.barHalfWidth ?? 0
+  const pointCount = width ? Math.min(points.length, 2) : points.length
+  for (let i = 0, k = 0; i < pointCount; i += 2, k++) {
     const pe = points[i].matrixWorld.elements
     const depth = depths?.[k] ?? lampDepth(pe[13])
     // Submerged vehicles must never inject underwater-boosted beams into the dry-air froxel volume (#508).
@@ -590,7 +605,7 @@ export function writeVehicleFroxelLamps(object: T.Object3D, points: readonly T.O
     const dz = pe[6] * sp - pe[10] * cp
     const light = brightness * dryShare
     const waterY = depth > 0 ? pe[13] + depth : FROXEL_NO_WATER_CEIL
-    addFroxelLamp(pe[12], pe[13], pe[14], dx, dy, dz, pose.reach * LAMP_REACH_SCALE, cachedSpreadTan, colour.r * light, colour.g * light, colour.b * light, waterY)
+    addFroxelLamp(pe[12], pe[13], pe[14], dx, dy, dz, pose.reach * LAMP_REACH_SCALE, cachedSpreadTan, colour.r * light, colour.g * light, colour.b * light, waterY, pe[0] * width, pe[1] * width, pe[2] * width)
   }
 }
 

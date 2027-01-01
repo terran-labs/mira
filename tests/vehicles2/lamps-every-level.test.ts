@@ -10,7 +10,8 @@ import type { Game, System } from '../../src/core/Game'
 import { presetCell, qualityLevel } from '../../src/core/quality'
 import { attachVehicleEffects } from '../../src/vehicles/effects'
 import { headlightBrightness, headlightsEnabled } from '../../src/vehicles/effects/headlights'
-import { LAMP_POSES } from '../../src/vehicles/effects/lamps'
+import { HeadlightSpot } from '../../src/vehicles/effects/headlightSpot'
+import { lampPoseFor, LAMP_POSES } from '../../src/vehicles/effects/lamps'
 import { clearActivePoolLight, getActivePoolLight } from '../../src/vehicles/effects/poolLight'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import type { Terrain } from '../../src/world/Terrain'
@@ -38,6 +39,9 @@ function runEffectsFrame(opts: {
   profile: 'desktop' | 'mobile'
   nightLevel?: number
   zorbed?: boolean
+  kind?: Vehicle['kind']
+  config?: number
+  spots?: HeadlightSpot[]
   brightness?: number
 }) {
   params.set(qualityLevel.def.id, opts.level)
@@ -75,7 +79,7 @@ function runEffectsFrame(opts: {
   } as unknown as Terrain
 
   const vehicle = {
-    kind: 'buggy',
+    kind: opts.kind ?? 'buggy', config: opts.config ?? 0,
     object,
     body: { translation: () => object.position, linvel: () => ({ x: 0, y: 0, z: 0 }) },
     prevPos: new T.Vector3(),
@@ -89,13 +93,14 @@ function runEffectsFrame(opts: {
     zorbed: opts.zorbed ?? false,
   } as unknown as Vehicle
 
-  detach = attachVehicleEffects(game, terrain, vehicle, { local: true })
+  detach = attachVehicleEffects(game, terrain, vehicle, { local: true, spots: opts.spots })
   const effectWorld = systems[0] as unknown as {
     update(dt: number): void
     precompileMeshes(): Iterable<T.Mesh>
     stats: { pools: number }
   }
   effectWorld.update(1)
+  scene.updateMatrixWorld(true)
   return {
     poolIntensity: getActivePoolLight().intensity,
     caveStrength: (caveHeadlightParams.value as T.Vector4).x,
@@ -104,6 +109,32 @@ function runEffectsFrame(opts: {
     realSpotLights: headlightsEnabled.value,
   }
 }
+
+describe('light bar on the shared headlight rig (#2036)', () => {
+  for (const kind of ['cyber', 'omega'] as const) {
+    it.each([0, 1, 2, 3])(`${kind} build %i lights the full front strip with one emitter`, config => {
+      const spots = [new HeadlightSpot(), new HeadlightSpot()]
+      runEffectsFrame({ level: 4, profile: 'desktop', kind, config, spots })
+      const [primary, spare] = spots
+      expect(primary.parent).toBeTruthy()
+      expect(spare.parent).toBe(primary.parent)
+      expect(primary.position.x).toBe(0)
+      expect(primary.target.position.x).toBe(0)
+      expect(primary.bar.length()).toBeCloseTo(lampPoseFor(kind, config).barHalfWidth!, 5)
+      expect(primary.intensity).toBeGreaterThan(0)
+      expect(spare.intensity).toBe(0)
+      detach()
+      runEffectsFrame({ level: 4, profile: 'desktop', kind: 'buggy', spots })
+      expect(primary.position.x).toBeLessThan(0)
+      expect(spare.position.x).toBeGreaterThan(0)
+      for (const spot of spots) {
+        expect(spot.intensity).toBeGreaterThan(0)
+        expect(spot.bar.length()).toBe(0)
+        spot.dispose()
+      }
+    })
+  }
+})
 
 describe('player headlight ground and cave fallback at every quality level (#1560)', () => {
   for (const profile of ['desktop', 'mobile'] as const) {

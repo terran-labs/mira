@@ -172,10 +172,11 @@ export function rideGrazingIncidence(geomNL: number, distance: number, near1: nu
   return geomNL + (lifted - geomNL) * w
 }
 
-const posed = { x: 0, y: 0, z: 0, restHeight: 0, landing: 0, spread: 0, reach: 0 }
+const posed = { barHalfWidth: 0, x: 0, y: 0, z: 0, restHeight: 0, landing: 0, spread: 0, reach: 0 }
 /** `pose` as the driver's view aims it. Returns `pose` itself when nothing changes; otherwise shared scratch. */
 export function rideLampPose(pose: LampPose, v: RideLampView): LampPose {
   if (v.landing === 1 && v.spread === 1 && v.reach === 1) return pose
+  posed.barHalfWidth = pose.barHalfWidth ?? 0
   posed.x = pose.x; posed.y = pose.y; posed.z = pose.z; posed.restHeight = pose.restHeight
   posed.landing = pose.landing * v.landing; posed.spread = pose.spread * v.spread; posed.reach = pose.reach * v.reach
   return posed

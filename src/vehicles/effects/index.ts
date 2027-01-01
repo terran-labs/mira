@@ -416,6 +416,7 @@ class EffectWorld implements System {
       // Each only if it changed: most beams hold their colour and water state (fx/updateRanges.ts uploadChanged).
       uploadChanged(this.cones.instanceMatrix,n)
       uploadChanged(this.cones.geometry.getAttribute('coneColour') as T.InstancedBufferAttribute,n)
+      uploadChanged(this.cones.geometry.getAttribute('lampBar') as T.InstancedBufferAttribute,n)
       const lampEye=this.cones.geometry.getAttribute('lampEye') as T.InstancedBufferAttribute | undefined
       if(lampEye)uploadChanged(lampEye,n)
       const lampWater=this.cones.geometry.getAttribute('lampWater') as T.InstancedBufferAttribute | undefined
@@ -808,7 +809,7 @@ export function samplePlanktonSources(game:Game, slots:readonly PlanktonSource[]
 class HeadlightRig extends T.Group {
   private readonly beamDirection = new T.Vector3()
   beamIntensity=0
-  constructor(private readonly anchor:T.Object3D){
+  constructor(private readonly anchor:T.Object3D, private readonly barHalfWidth=0){
     super()
     this.matrixWorldAutoUpdate=false
   }
@@ -819,7 +820,12 @@ class HeadlightRig extends T.Group {
     while(parent && parent!==this.parent && parent.visible)parent=parent.parent
     const intensity=parent===this.parent ? this.beamIntensity : 0
     // Swaps move the same emitters to the next rig. Only their current owner writes them.
-    for(const child of this.children)if(child instanceof T.SpotLight)child.intensity=intensity
+    for(const child of this.children)if(child instanceof T.SpotLight){
+      const bar=this.barHalfWidth
+      child.intensity=bar && child!==this.children[0] ? 0 : intensity
+      // Shared lights move between rigs. Reset the strip on every non-bar vehicle too.
+      if(child instanceof HeadlightSpot)child.bar.setFromMatrixColumn(this.matrixWorld,0).multiplyScalar(bar)
+    }
     super.updateMatrixWorld(force)
     const spot = this.children[0]
     if (spot instanceof T.SpotLight) {
@@ -962,7 +968,7 @@ class VehicleEffects {
       const tail=new T.Object3D();tail.scale.set(1.7,.6,.5);tail.position.set(sign*width,(hover?.35:.12)*s,(jet?2.7:1.7)*s);this.root.add(tail);this.lampPoints.push(tail)
     }
     if(local){
-      this.headlightRig=new HeadlightRig(this.root)
+      this.headlightRig=new HeadlightRig(this.root,(pose.barHalfWidth??0)*s)
       // Attach real-time SpotLights to the scene only once light.headlights has been enabled
       // in this session so lower quality levels never compile 2x SpotLight code at cold entry.
       // Once attached in a session, keep the rig attached across vehicle swaps and Auto drops (#408).
@@ -1103,7 +1109,7 @@ class VehicleEffects {
     const pose=lampPoseFor(this.vehicle.kind, this.vehicle.config)
     this.root.getWorldQuaternion(coneQuat)
     const gain=Math.min(1,light*(this.buggy?headlightScale().beam:1))
-    for(let i=0;i<2&&2*i<this.lampPoints.length;i++){
+    for(let i=0;i<(pose.barHalfWidth?1:2)&&2*i<this.lampPoints.length;i++){
       this.lampPoints[2*i].getWorldPosition(coneOrigin)
       const {x,y,z}=coneOrigin
       if(this.terrain.liquidKindAt?.(x,z)!=='water')continue
@@ -1166,7 +1172,7 @@ class VehicleEffects {
     // reach (where it has faded out) when it misses: a jet high up points at nothing it lights.
     this.root.getWorldQuaternion(coneQuat)
     const lampFloor=batch.geometry.getAttribute('lampFloor') as T.InstancedBufferAttribute | undefined
-    for(let i=0,k=0;i<this.lampPoints.length;i+=2,k++){
+    for(let i=0,k=0;i<this.lampPoints.length&&(!pose.barHalfWidth||k===0);i+=2,k++){
       this.lampPoints[i].getWorldPosition(coneOrigin)
       // A beam from the air ends at the water; from under it, at the bed (#277). The end eases
       // from one to the other over the lamp's first half metre of depth (lamps.ts lampWetness).
@@ -1205,7 +1211,7 @@ class VehicleEffects {
     this.root.updateWorldMatrix(true,true)
     const pose=lampPoseFor(this.vehicle.kind, this.vehicle.config)
     let wet=false
-    for(let i=0,k=0;i<this.lampPoints.length;i+=2,k++){
+    for(let i=0,k=0;i<this.lampPoints.length&&(!pose.barHalfWidth||k===0);i+=2,k++){
       this.lampPoints[i].getWorldPosition(coneOrigin)
       this.coneDepths[k]=this.lampWaterDepth(coneOrigin.x,coneOrigin.y,coneOrigin.z)
       if(this.coneDepths[k]>0)wet=true
@@ -1459,7 +1465,7 @@ class VehicleEffects {
       const isRide=inRideCamera(w.game.camera)
       const ride=rideLampView(isRide,undefined,isRide?this.lampSubmergence(basePose):0)
       const baseCandela=v.kind==='rey'?240:v.kind==='jet'?600:1600
-      const intensity=level*baseCandela/this.spots.length*(this.buggy?headlightScale().beam:1)*SPOT_MATCH*ride.gain
+      const intensity=level*baseCandela/(basePose.barHalfWidth?1:this.spots.length)*(this.buggy?headlightScale().beam:1)*SPOT_MATCH*ride.gain
       for(const spot of this.spots)if(spot instanceof HeadlightSpot){
         spot.rideNear.set(ride.near0,ride.near1)
         spot.rideFar.set(ride.farRatio,ride.graze)

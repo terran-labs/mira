@@ -90,8 +90,8 @@ function mistAt(x: number, y: number, z: number): number {
 export class BeamSum {
   /** Beams with any light this frame. */
   readonly count = uniform(0)
-  /** Four rows a lamp: place and reach; aim and edge; light; near glow, far glow and softness. One array, so one binding. */
-  private readonly rows = Array.from({ length: FROXEL_LAMPS * 4 }, () => new Vector4())
+  /** Five rows per lamp include the vector from the centre to one end of the strip. One array, so one binding. */
+  private readonly rows = Array.from({ length: FROXEL_LAMPS * 5 }, () => new Vector4())
   private readonly rowsU: N = uniformArray(this.rows, 'vec4')
 
   /**
@@ -120,11 +120,13 @@ export class BeamSum {
         const gain = strength * BEAM_MATCH * BEAM_GAIN * Math.exp(-0.5 * (here + mist) * distance)
         if (!(near + far > 0) || !(long > 0) || !(gain > 1e-6) || !Number.isFinite(distance + long)) continue
         ax /= long; ay /= long; az /= long
-        const soft = SOFT + SOFT_FAR * distance, row = n * 4
+        const soft = SOFT + SOFT_FAR * distance, row = n * 5
         this.rows[row].set(x, y, z, l.reach)
         this.rows[row + 1].set(ax, ay, az, 1 / Math.sqrt(1 + l.slope * l.slope))
         this.rows[row + 2].set(l.r * gain, l.g * gain, l.b * gain, 0)
         this.rows[row + 3].set(near, far, soft * soft, 0)
+        const bx = l.barX ?? 0, by = l.barY ?? 0, bz = l.barZ ?? 0
+        this.rows[row + 4].set(bx, by, bz, bx * bx + by * by + bz * bz)
         n++
       }
     }
@@ -137,10 +139,19 @@ export class BeamSum {
       const out = vec3(0).toVar()
       Loop(FROXEL_LAMPS, ({ i }: { i: N }) => {
         If(float(i).greaterThanEqual(this.count), () => { Break() })
-        const row = i.mul(4).toVar()
+        const row = i.mul(5).toVar()
         const place = this.rowsU.element(row).toVar(), aim = this.rowsU.element(row.add(1)).toVar()
-        const s0 = dot(place.xyz, ray).toVar()
-        const across = ray.mul(s0).sub(place.xyz).toVar()
+        // Use the point on the strip nearest this sight line as the origin
+        // for the existing integral. A side view projects it to a point.
+        const bar = this.rowsU.element(row.add(4)).toVar()
+        const origin = place.xyz.toVar()
+        If(bar.w.greaterThan(0), () => {
+          const projected = bar.xyz.sub(ray.mul(dot(bar.xyz, ray))).toVar()
+          const u = dot(place.xyz, projected).div(max(dot(projected, projected), 1e-6))
+          origin.subAssign(bar.xyz.mul(clamp(u, -1, 1)))
+        })
+        const s0 = dot(origin, ray).toVar()
+        const across = ray.mul(s0).sub(origin).toVar()
         const q = dot(across, across).toVar()
         const p = dot(aim.xyz, across).mul(inverseSqrt(q.add(1e-4))).toVar()
         const along = dot(aim.xyz, ray).toVar()

@@ -57,6 +57,7 @@ import { applyCurve } from '../../world/curve'
 import { cameraInWaterNode } from '../../world/water/daylight'
 import type { LampCave } from '../../world/terrain/caves/lampCave'
 import { ICE_EDGE_FAR, type LampIce } from '../../world/terrain/lampIce'
+import { fromLightBar } from './lightBar'
 import { groundHit, lampAxis, lampRangeScale, lampWetness, type LampPose } from './lamps'
 import { underwaterReachScale } from '../../../shared/previewParams'
 import { headlightDarkGround, lampGroundGain } from './lampDarkGround'
@@ -124,6 +125,7 @@ export interface PoolUpdateOptions {
 
 /** Preallocated per-source snapshot used for staging and lossless stationary pose caching (#1560). */
 interface PoolSourceSnapshot {
+  bar: T.Vector3
   lx: number; ly: number; lz: number
   ax: number; ay: number; az: number
   lowX: number; lowY: number; lowZ: number
@@ -138,6 +140,7 @@ interface PoolSourceSnapshot {
 
 function makeSnapshot(): PoolSourceSnapshot {
   return {
+    bar: new T.Vector3(),
     lx: 0, ly: 0, lz: 0,
     ax: 0, ay: 0, az: 0,
     lowX: 0, lowY: 0, lowZ: 0,
@@ -197,7 +200,7 @@ let cachedSpread = NaN, cachedCosSpread = 1, cachedSinSpread = 0, cachedTanSprea
  * of its normal: 1 beside the slope of a ground seen from above, less on a mouth's walls, below 0 on its roof. A frame's
  * pools are then one upload, not eight.
  */
-const POS = 0, SLOPE = 3, STRENGTH = 6, BENEATH = 7, TINT = 8, LAMP = 11, AXIS = 15, EDGE = 19, WATER_DELTA = 20, UP = 21, STRIDE = 22
+const POS = 0, SLOPE = 3, STRENGTH = 6, BENEATH = 7, TINT = 8, LAMP = 11, AXIS = 15, EDGE = 19, WATER_DELTA = 20, UP = 21, BAR = 22, STRIDE = 25
 /** Metres the light stands off a mouth's own triangles, against flicker with them. */
 const MOUTH_LIFT = 0.01
 /** Metres round the light in which a mouth's corners are taken along: the far level's triangles are up to 3.5 m long. */
@@ -253,6 +256,7 @@ class MouthLight {
   /** False while corners still wait to be measured. */
   private whole = false
   // The lamp at the last choice, and as last written.
+  private readonly bar = new T.Vector3()
   private readonly chosenLamp = new T.Vector3()
   private readonly chosenAxis = new T.Vector3()
   private readonly lamp = new T.Vector3()
@@ -303,12 +307,13 @@ class MouthLight {
 
   /** The lamp as it stands this frame. A new choice is laid with the next one. */
   shine(rock: T.BufferGeometry, cave: LampCave, room: number, lx: number, ly: number, lz: number, ax: number, ay: number, az: number, cosSpread: number, reach: number,
-    strength: number, near0: number, near1: number, farRatio: number, wet: number, tintAt: TintAt, hillAt: (x: number, z: number) => number): void {
+    bar: T.Vector3, strength: number, near0: number, near1: number, farRatio: number, wet: number, tintAt: TintAt, hillAt: (x: number, z: number) => number): void {
     // The same rock on the same side of the wrapping world: its place carries rounding that changes as the lamp moves.
     this.lit = this.mouth !== null && this.mouth.rock === rock && Math.abs(this.ox - cave.mouthRockX) < 1 && Math.abs(this.oz - cave.mouthRockZ) < 1
-    if (this.lit && (away2(this.lamp, lx, ly, lz) > MOUTH_STILL * MOUTH_STILL || away2(this.axis, ax, ay, az) > MOUTH_STILL_TURN * MOUTH_STILL_TURN
+    if (this.lit && (!this.bar.equals(bar) || away2(this.lamp, lx, ly, lz) > MOUTH_STILL * MOUTH_STILL || away2(this.axis, ax, ay, az) > MOUTH_STILL_TURN * MOUTH_STILL_TURN
       || Math.abs(this.strength - strength) > 0.002 * strength || Math.abs(this.cosSpread - cosSpread) > MOUTH_STILL_TURN || this.near0 !== near0 || this.near1 !== near1 || this.farRatio !== farRatio)) {
       this.moved = true
+      this.bar.copy(bar)
       this.lamp.set(lx, ly, lz); this.axis.set(ax, ay, az)
       this.strength = strength; this.cosSpread = cosSpread; this.near0 = near0; this.near1 = near1; this.farRatio = farRatio
       const d = this.d, c = this.mouth!.corners, chosen = this.mouth!.chosen
@@ -324,6 +329,7 @@ class MouthLight {
         const mdx = d[o + POS] - lx, mdy = d[o + POS + 1] - ly, mdz = d[o + POS + 2] - lz
         const dryEnv = near1 > 0 ? rideDistanceEnvelope(Math.sqrt(mdx * mdx + mdy * mdy + mdz * mdz), near0, near1, farRatio) : 1
         d[o + STRENGTH] = strength * cave.mouthShareAt(c[q + 1], c[q + 2], c[q + 3]) * dryEnv * (share?.getX(chosen[v]) ?? 1)
+        bar.toArray(d, o + BAR)
         d[o + LAMP] = lx; d[o + LAMP + 1] = ly; d[o + LAMP + 2] = lz; d[o + LAMP + 3] = cosSpread
         d[o + AXIS] = ax; d[o + AXIS + 1] = ay; d[o + AXIS + 2] = az
       }
@@ -448,6 +454,7 @@ export class GroundPools {
     at('poolBeneath', 1, BENEATH)
     at('poolTint', 3, TINT)
     // Per vertex, its pool's lamp: place and the cosine of its spread; axis and reach.
+    at('poolBar', 3, BAR)
     at('poolLamp', 4, LAMP)
     at('poolAxis', 4, AXIS)
     // Metres to the edge of the ice it lies on; ICE_EDGE_FAR where there is none near.
@@ -547,8 +554,14 @@ export class GroundPools {
         cachedTanSpread = cachedSinSpread / cachedCosSpread
       }
       const cosSpread = cachedCosSpread, sinSpread = cachedSinSpread, tanSpread = cachedTanSpread
+      if (activeCount >= this.staged.length) {
+        this.staged.push(makeSnapshot())
+        this.cached.push(makeSnapshot())
+      }
+      const st = this.staged[activeCount++]
+      st.bar.set((pose.barHalfWidth ?? 0) * s.size, 0, 0).applyQuaternion(o.quaternion)
       if (s.local === true) {
-        setActivePoolLight(lx, ly, lz, cosSpread, ax, ay, az, reach, strength, near0, near1, farRatio, graze)
+        setActivePoolLight(lx, ly, lz, cosSpread, ax, ay, az, reach, strength, near0, near1, farRatio, graze, st.bar)
         localUpdated = true
       }
       const lowLocalY = lay * cosSpread + laz * sinSpread
@@ -559,11 +572,6 @@ export class GroundPools {
       const cave = caveAt ? caveAt(lx, ly, lz, ax, az, reach) : null
       const mouth = s.skipCaveFloor === true && cave !== null && !cave.sealed ? cave.mouthRock : null
       if (submerged > 0 || cave !== null || ice !== null || mouth !== null) anySpecial = true
-      if (activeCount >= this.staged.length) {
-        this.staged.push(makeSnapshot())
-        this.cached.push(makeSnapshot())
-      }
-      const st = this.staged[activeCount++]
       st.lx = lx; st.ly = ly; st.lz = lz
       st.ax = ax; st.ay = ay; st.az = az
       st.lowX = lowX; st.lowY = lowY; st.lowZ = lowZ
@@ -596,7 +604,8 @@ export class GroundPools {
       for (let k = 0; k < activeCount; k++) {
         const st = this.staged[k], pv = this.cached[k]
         if (
-          Math.abs(st.lx - pv.lx) > MOUTH_STILL
+          st.bar.distanceToSquared(pv.bar) > MOUTH_STILL_TURN * MOUTH_STILL_TURN
+          || Math.abs(st.lx - pv.lx) > MOUTH_STILL
           || Math.abs(st.ly - pv.ly) > MOUTH_STILL
           || Math.abs(st.lz - pv.lz) > MOUTH_STILL
           || Math.abs(st.ax - pv.ax) > MOUTH_STILL_TURN
@@ -632,6 +641,7 @@ export class GroundPools {
       if (n >= this.capacity) break
       const st = this.staged[si]
       const lx = st.lx, ly = st.ly, lz = st.lz
+      const barWidth = st.bar.length()
       const ax = st.ax, ay = st.ay, az = st.az
       const cosSpread = st.cosSpread, sinSpread = st.sinSpread, tanSpread = st.tanSpread
       const reach = st.reach, strength = st.strength
@@ -668,8 +678,8 @@ export class GroundPools {
         }
         // Bound the light projected onto the horizontal plane, including a lamp aimed down.
         const wet = submerged > 0 && !st.openSpread
-        const minX = lx - reach * lightExtent(-ax, cosSpread, sinSpread, wet), maxX = lx + reach * lightExtent(ax, cosSpread, sinSpread, wet)
-        const minZ = lz - reach * lightExtent(-az, cosSpread, sinSpread, wet), maxZ = lz + reach * lightExtent(az, cosSpread, sinSpread, wet)
+        const minX = lx - barWidth - reach * lightExtent(-ax, cosSpread, sinSpread, wet), maxX = lx + barWidth + reach * lightExtent(ax, cosSpread, sinSpread, wet)
+        const minZ = lz - barWidth - reach * lightExtent(-az, cosSpread, sinSpread, wet), maxZ = lz + barWidth + reach * lightExtent(az, cosSpread, sinSpread, wet)
         // Near a cave mouth (unsealed), refine both hill and floor sheets to half-cell pitch (2 m
         // on a 4 m world) on the exact same lattice so a steep 3 m mouth opening never falls
         // between 4 m vertices and both sheets cross-fade cleanly with zero dark band (#1254).
@@ -729,7 +739,7 @@ export class GroundPools {
         const useConeCull = coarse && !onFloor && submerged === 0 && cave === null && !onIce && Math.abs(ay) < cosSpread * 0.85
         const useAxisTint = coarse && !onFloor && cave === null && !onIce
         const coneMaxSlope = useConeCull ? sinSpread / Math.sqrt(cosSpread * cosSpread - ay * ay) : 0
-        const cullPad = pitch * 2 + 1
+        const cullPad = pitch * 2 + 1 + barWidth
         const cullReach = reach + cullPad
         const cullReachSq = cullReach * cullReach
         let baseTr = 0, baseTg = 0, baseTb = 0
@@ -764,7 +774,7 @@ export class GroundPools {
         // Evaluate ground tint per vertex inside a conservative margin around the cone (#912) so
         // rock, grass, sand, and snow each keep their own tone instead of snapping the whole patch
         // when the single 8 m probe crosses a surface boundary. Extra +2 m margin covers steep cliffs.
-        const pad = pitch * 1.5 + 2
+        const pad = pitch * 1.5 + 2 + barWidth
         const reachPad = reach + pad
         const reachPadSq = reachPad * reachPad
         const conePad = pad * (1 + Math.max(0, cosSpread))
@@ -834,6 +844,7 @@ export class GroundPools {
               tr = this.tint.r * lift; tg = this.tint.g * lift; tb = this.tint.b * lift
             }
             d[o + TINT] = tr; d[o + TINT + 1] = tg; d[o + TINT + 2] = tb
+            st.bar.toArray(d, o + BAR)
             d[o + LAMP] = lx; d[o + LAMP + 1] = ly; d[o + LAMP + 2] = lz; d[o + LAMP + 3] = cosSpread
             d[o + AXIS] = ax; d[o + AXIS + 1] = ay; d[o + AXIS + 2] = az; d[o + AXIS + 3] = reach
             let edge = iceEdge
@@ -1117,7 +1128,7 @@ export class GroundPools {
         }
         n++
       }
-      if (mouth !== null) kept.shine(mouth, cave!, this.capacity - 1, lx, ly, lz, ax, ay, az, cosSpread, reach, strength, near0, near1, farRatio, submerged === 0 ? 1 : scale, tintAt, hillAt)
+      if (mouth !== null) kept.shine(mouth, cave!, this.capacity - 1, lx, ly, lz, ax, ay, az, cosSpread, reach, st.bar, strength, near0, near1, farRatio, submerged === 0 ? 1 : scale, tintAt, hillAt)
     }
     const first = kept.lit ? 0 : kept.indices, corners = kept.corners
     if (!kept.lit) n -= kept.room
@@ -1221,7 +1232,7 @@ function poolMaterial(): T.MeshBasicNodeMaterial {
     If(st.greaterThan(0.001), () => {
       // The patch's own vertices are world positions (the mesh is not moved), before the planet's curve.
       // Compare normalized squared distance (distSq * invReachSq) against 1, skipping sqrt/div.
-      const toLamp = lampA.xyz.sub(positionGeometry).toVar() as N
+      const toLamp = fromLightBar(lampA.xyz.sub(positionGeometry), attribute('poolBar', 'vec3')).toVar() as N
       const distSq = dot(toLamp, toLamp).toVar() as N
       const dRatio2 = distSq.mul(vPoolParams.y).toVar() as N
       If(dRatio2.lessThan(float(1)), () => {
