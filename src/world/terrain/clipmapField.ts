@@ -517,7 +517,12 @@ const unpackCanopy = (p: GroundNode) => p.z.sub(p.z.floor()).mul(1 / CANOPY_SCAL
 // strip of shale. Only the Mire material requests this varying.
 const courseWeights = (p: GroundNode) => {
   const code = p.z.fract().mul(1024).fract().mul(8)
-  return vec4(1, 2, 3, 4).sub(code).abs().oneMinus().max(0)
+  const type = vec4(1, 2, 3, 4).sub(code).abs().oneMinus().max(0)
+  // The three spare bits already distinguish seven kinds of ground.
+  // A soft verge (5) is half packed. A hollow (6) can collect runoff.
+  const verge = code.sub(5).abs().oneMinus().max(0).mul(.5)
+  const hollow = code.sub(6).abs().oneMinus().max(0)
+  return vec4(type.x.add(verge).add(type.w), type.y.add(verge), type.z, hollow)
 }
 const foldBit = (p: GroundNode) => p.y.fract().mul(FOLD_SCALE).fract().mul(2)
 /** (volcanic share, occlusion, signed cavity) of one atlas texel, while the cavity bake is in it. */

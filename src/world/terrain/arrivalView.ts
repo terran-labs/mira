@@ -490,8 +490,33 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
   if (bowl && !hemmed) {
     const dx = wrapDelta(x, bowl.x, size), dz = wrapDelta(z, bowl.z, size)
     const solids = data.spaceBases?.[0] ? spaceBaseSteerSolids(data.spaceBases[0]) : []
+    const obstructed = (u: number, v: number) => solids.some(p => {
+      const a = wrapDelta(x, p.x, size), b = wrapDelta(z, p.z, size)
+      const along = a*u + b*v
+      return along > 0 && along < waterNear + p.r && Math.abs(a*v - b*u) < p.r + 2
+    })
+    // Give both stones room beside the car. Test the actual departure
+    // lane on each side of the gate, keeping the original route as fallback.
     let best = 0
-    for (const [i, b] of ring.entries()) {
+    if (gate) {
+      const aligned = ring.findIndex((_, i) => gate.dx * dxs[i] + gate.dz * dzs[i] > .999)
+      for (const side of [-1, 1]) {
+        const bearing = ring[(aligned + side * 2 + ARRIVAL_RING) % ARRIVAL_RING]
+        if (aligned < 0 || !bearing.drives || bearing.waterNear) continue
+        // Twelve degrees on the pad is about eleven from the chase camera.
+        const u = gate.dx * .9781476007338057 + side * gate.dz * .20791169081775934
+        const v = gate.dz * .9781476007338057 - side * gate.dx * .20791169081775934
+        if (obstructed(u, v)) continue
+        if (!laneDrives((a,b) => sampler.heightAt(a,b), {x,z}, -u,-v, waterNear)) continue
+        const score = 1 + Math.min(30, bearing.clearance) + (bearing.coneOpen ? 10 : 0)
+        if (score <= best) continue
+        heading = (ring[aligned].heading + side * 12 * DEG + TAU) % TAU
+        kept = heading === designed
+        tier = bearing.coneOpen ? 1 : 3
+        best = score
+      }
+    }
+    if (!best) for (const [i, b] of ring.entries()) {
       if (b.waterNear || !b.drives || b.clearance < Math.min(room, 5)) continue
       // A rise beyond the gate can close the skyline. Only the surveyed
       // line with two clear tips can take that bearing. Check solids below.
@@ -500,11 +525,7 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
       if (ahead <= best) continue
       // Check the physical width of the way out. A building's centre
       // alone says little about the gap between two columns.
-      if (solids.some(p => {
-        const u = wrapDelta(x,p.x,size), v = wrapDelta(z,p.z,size)
-        const along = u*dxs[i] + v*dzs[i]
-        return along > 0 && along < waterNear + p.r && Math.abs(u*dzs[i] - v*dxs[i]) < p.r + 2
-      })) continue
+      if (obstructed(dxs[i], dzs[i])) continue
       heading = b.heading
       kept = heading === designed
       tier = b.coneOpen ? 1 : 3

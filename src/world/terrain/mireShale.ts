@@ -1,4 +1,5 @@
 import { BufferGeometry, Camera, Color, Float32BufferAttribute, Group, InstancedMesh, Matrix4, MeshStandardNodeMaterial, Scene } from 'three/webgpu'
+import { dFdx, dFdy, normalGeometry, normalViewGeometry, positionGeometry, positionView, sin, smoothstep, vec3 } from 'three/tsl'
 import { nearestImage } from '../../../shared/wrap'
 import { RAMP_DECK_GROUPS, RAPIER } from '../../core/physics'
 import { qualityBudget } from '../../core/quality'
@@ -85,9 +86,35 @@ export function shaleContact(s: Shale, shape: BufferGeometry) {
     .setTranslation(s.x,0,s.z).setContactSkin(.015).setCollisionGroups(RAMP_DECK_GROUPS).setFriction(.8)
 }
 
+// All three silhouettes have the same local axes. Veneers are shallow
+// relief in the light only, so neither LOD changes the wheel plane.
+function shaleMaterial() {
+  const material = new MeshStandardNodeMaterial({vertexColors:true, roughness:.88})
+  const x = positionGeometry.x, z = positionGeometry.z
+  const top = smoothstep(.92, .99, normalGeometry.y)
+  const reach = smoothstep(36, 104, positionView.z.negate()).oneMinus().mul(top)
+  const chip = sin(z.mul(137).add(x.mul(66))).mul(.012).add(sin(z.mul(51)).mul(.021))
+  const split = x.mul(5.8).add(z.mul(.73)).add(chip).add(sin(z.mul(13)).mul(.043)).toVar()
+  const joint = split.fract().sub(.5).abs().toVar()
+  const step = smoothstep(.022, .055, joint).oneMinus()
+  const lip = smoothstep(-.09, -.015, x.add(chip)).mul(sin(z.mul(235)).mul(.5).add(.5))
+  const worn = smoothstep(.018, .086, z.abs().sub(.093).abs()).oneMinus()
+  const crack = smoothstep(.004, .018, joint).oneMinus().mul(smoothstep(-.45, .22, sin(z.mul(14).add(x.mul(17)))))
+  const relief = step.mul(-.034).sub(lip.mul(.046)).mul(reach).toVar()
+  // Convert the change in bed height over a pixel to a view-space slope.
+  const n = normalViewGeometry
+  const rx = dFdy(positionView).cross(n), ry = n.cross(dFdx(positionView))
+  const det = dFdx(positionView).dot(rx)
+  const grad = rx.mul(dFdx(relief)).add(ry.mul(dFdy(relief)))
+  material.normalNode = n.sub(grad.mul(det.sign()).div(det.abs().max(.000001))).normalize()
+  const wear = worn.mul(.26).sub(step.mul(.24)).sub(crack.mul(.5)).sub(lip.mul(.34))
+  material.colorNode = vec3(1).add(vec3(.18, .065, .005).add(wear).mul(reach))
+  return material
+}
+
 export class MireShale {
   private root = new Group()
-  private material = new MeshStandardNodeMaterial({vertexColors:true, roughness:.88})
+  private material = shaleMaterial()
   private batches: InstancedMesh[] = []
   private stones: {s: Shale; body: RAPIER.Collider; x: number; z: number}[] = []
   private matrix = new Matrix4()

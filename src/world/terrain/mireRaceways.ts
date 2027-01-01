@@ -323,7 +323,7 @@ export function planMire(data: TerrainData): MireCourse {
     for (const side of [-spread, spread]) {
       slabs.push({
         x: p.x - p.dz * side, z: p.z + p.dx * side, dx: p.dx, dz: p.dz,
-        length: 23, width: tight ? 9 : 11, rise: tight ? 6 : side < 0 ? 5.4 : 6,
+        length: 26, width: tight ? 9 : 11, rise: side < 0 ? 7.8 : 8.6,
         variant: side < 0 ? 0 : 2, foot: 0,
       })
     }
@@ -440,8 +440,11 @@ function cut(track: Raceway, x: number, z: number, ground: number, surface: Uint
   const outer = rim + 1 + (hash2(k, 12, 51) % 5) - 2
   const throat = Math.abs(b) + smoothstep(rim, rim + fade, round) * 4
   if (offset < outer || (round < rim + fade && throat < 9)) {
+    // A half worn sample either side keeps the line continuous even
+    // where the grid runs diagonally across a turn.
+    const across = Math.abs(rut) / (1 + .22 * v0)
     surface[k] = exit > .4 && throat < 8 ? 2 : offset >= outer - 1 ? 3 :
-      Math.abs(rut) < 4.5 + 1.5 * v0 ? 2 : 1
+      across < 2.5 ? 2 : across < 6 ? 5 : offset < -3 ? 6 : 1
   }
   // Mark just the return to untouched ground for slope limiting. Never
   // spread a cut into a reserved cell or smooth out the racing line.
@@ -516,14 +519,14 @@ export function shapeMire(data: TerrainData, course: MireCourse) {
   const lane = course.entrance
   if (lane) {
     const {x,z,dx,dz,dist}=lane
-    for(let d=-dist+14;d<21;d+=cell*.5){
-      const span = 3 + 2*smoothstep(-dist+14,-dist+36,d) - 3*smoothstep(-4,20,d)
+    for(let d=-dist+4;d<21;d+=cell*.5){
+      const span = 3 + 2*smoothstep(-dist+4,-dist+36,d) - 3*smoothstep(-4,20,d)
       for(let u=-span;u<=span;u+=cell*.5){
         const i = Math.floor((x+d*dx-u*dz+size/2)/cell+.5)
         const j = Math.floor((z+d*dz+u*dx+size/2)/cell+.5)
         const k = ((j+n-1)%(n-1))*n+(i+n-1)%(n-1)
-        if (data.roadDist[k]>ROAD_FLAT_HALF+cell && heights[k]>1)
-          course.surface[k] = Math.abs(u)<3?2:1
+        if ((d < -dist + 16 || data.roadDist[k] > ROAD_FLAT_HALF + cell) && heights[k] > 1)
+          course.surface[k] = Math.abs(u) < 3 ? 2 : 5
       }
     }
   }
