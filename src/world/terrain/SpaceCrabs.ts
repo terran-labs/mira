@@ -108,7 +108,17 @@ export const CRAB_LASER_SAFETY_R = 6.0
 export const CRAB_BURROW_RATE = 5.5 // ~0.18 s baseline full burrow
 export const CRAB_UNBURROW_RATE = 2.6
 export const CRAB_HOLD_MIN_S = 2.0
-export const CRAB_PEEK_DURATION_S = 1.1
+export const CRAB_PEEK_DURATION_S = 2.25
+export const CRAB_PEEK_LIFT = .74
+const PEEK_DEPTH = .76
+export const CRAB_SINK = 1.15
+
+/** Only the stalks are above the rim during this turn. Keep the walking heading intact. */
+export function crabDrawYaw(a: SpaceCrabAgent): number {
+  if (a.state !== CRAB_PEEK) return a.yaw
+  const t = 1 - a.stateTimer / CRAB_PEEK_DURATION_S
+  return a.yaw + a.sideDir * .66 * a.peekAmount * Math.sin(2 * Math.PI * t)
+}
 export const CRAB_SAFE_CLEAR_R = 14.0
 /** Fastest a crab walks to catch up with its plan (after hiding, or coming into a dance), m/s. */
 export const CRAB_CATCH_UP_SPEED = 3.2
@@ -612,18 +622,21 @@ export function stepSpaceCrabAgent(
   }
 
   if (agent.state === CRAB_PEEK) {
-    // Ease eyestalks up slightly while keeping body safely tucked under the sand mound.
-    const peekWave = 1 - Math.abs((agent.stateTimer / CRAB_PEEK_DURATION_S) * 2 - 1)
-    agent.peekAmount = Math.min(1, Math.max(0, peekWave * 1.4))
-    agent.burrowProgress = Math.max(0.72, agent.burrowProgress - 1.5 * stepDt)
+    // Ease up once, then stay extended through both looks and into the climb.
+    const rise = Math.min(1, (CRAB_PEEK_DURATION_S - agent.stateTimer) / .35)
+    agent.peekAmount = rise * rise * (3 - 2 * rise)
+    agent.burrowProgress = 1 - (1 - PEEK_DEPTH) * agent.peekAmount
     agent.feistyAmount = Math.max(0, agent.feistyAmount - 4 * stepDt)
     return
   }
 
-  // Pop back up cleanly above sand when returning from PEEK / BURROW.
-  agent.peekAmount = Math.max(0, agent.peekAmount - 6 * stepDt)
+  // The agent's world XZ is the dive anchor. Keep it through the first
+  // fully surfaced frame, even when the colony's plan has moved far away.
   if (agent.burrowProgress > 0) {
     agent.burrowProgress = Math.max(0, agent.burrowProgress - CRAB_UNBURROW_RATE * stepDt)
+    agent.peekAmount = agent.burrowProgress / PEEK_DEPTH
+    agent.y = ground.heightAt(agent.x, agent.z)
+    return
   }
 
   let speed = 0
@@ -844,7 +857,9 @@ export function createSpaceCrabMaterial(): {
     const bob = abs(sin(phase)).mul(0.035).add(feisty.mul(0.04))
     const eyeBob = sin(phase.mul(0.37).add(cPart.z.mul(3))).mul(0.025).mul(flex).mul(isEye)
     // Under the sand: the whole crab sinks by more than its height; while peeking only the eyes come back up.
-    const sink = burrow.mul(1.15).sub(peek.mul(0.5).mul(isEye))
+    // Stretch from the buried root. The top ring and eye move together.
+    const stalk = smoothstep(.2, .5, flex).mul(isEye)
+    const sink = burrow.mul(CRAB_SINK).sub(peek.mul(CRAB_PEEK_LIFT).mul(stalk))
     // Fold the claws and walking legs in before they reach the lip.
     const tuck = float(1).sub(smoothstep(0, .24, burrow).mul(isLeg.add(isClaw)).mul(.46))
     const lx = local.x.add(stride).add(clawSpread).mul(tuck)
@@ -1257,7 +1272,7 @@ export class SpaceCrabs implements System {
       const farShape = (drawX - cam.x) ** 2 + (drawZ - cam.z) ** 2 > farSq
       const at = farShape ? farAt : nearAt, st = farShape ? farState : nearState, lk = farShape ? farLook : nearLook
       const o = (farShape ? nFar++ : nNear++) * 4
-      at[o] = drawX; at[o + 1] = a.y; at[o + 2] = drawZ; at[o + 3] = a.yaw
+      at[o] = drawX; at[o + 1] = a.y; at[o + 2] = drawZ; at[o + 3] = crabDrawYaw(a)
       st[o] = a.scuttlePhase; st[o + 1] = a.feistyAmount; st[o + 2] = a.burrowProgress; st[o + 3] = a.peekAmount
       lk[o] = a.hueIndex; lk[o + 1] = a.tint; lk[o + 2] = this.glowFor(a, t, plan); lk[o + 3] = a.scale
     }

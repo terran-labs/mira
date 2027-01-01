@@ -13,7 +13,8 @@ import { fastNoise3 as mx_noise_float } from '../../core/shaderF16'
 import { impactScorchDark } from './params'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
-import { burrowShade } from '../../world/terrain/burrowShade'
+import { BURROW_BANK, BURROW_EARTH, burrowShade } from '../../world/terrain/burrowShade'
+import { nightIblLevelU } from '../../world/terrain/caves/skyAccessNodes'
 import { markRange } from '../../fx/updateRanges'
 
 type N = any // TSL's arithmetic nodes are dynamically typed.
@@ -146,9 +147,9 @@ export class ScorchMarks {
     const heatV: N = heat.toVar()
     const lamp = burrow && uniform(options.burrows?.lamp ?? new T.Vector3())
     const sun = burrow && uniform(options.burrows?.sun ?? new T.Vector3())
-    // On sand the grain channel carries the strength of the overhead light.
+    // Carry sky fill and the high sun in the unused grain channel for burrows.
     const grain = burrow && lamp && sun
-      ? burrow.select(smoothstep(.35, .9, sun.y).mul(float(1).sub(lamp.z)), closeGrain)
+      ? burrow.select(nightIblLevelU.mul(smoothstep(.35, .9, sun.y).mul(.6).add(.4)), closeGrain)
       : closeGrain
     const vScorch: N = vec4(heatV, fade.mul(dark), grain, s.z).toVarying('vScorch')
     // Burrow slots use the glow triplet for centre XZ and the fourth corner's
@@ -264,18 +265,24 @@ export class ScorchMarks {
         }
         if (burrow && vHole) {
           If(burrow, () => {
-            const opacity = burrowShade(vHole.xy, vHole.zw, vScorch.w).mul(vScorch.y).min(.985).toVar()
-            // Bright sand clips before the shaded wall does. Attenuate the
-            // reflected light a second time in the deep, sunlit recess.
-            const shade = opacity.add(opacity.mul(float(1).sub(opacity)).mul(vScorch.z)).min(.985)
-            out.assign(vec4(0, 0, 0, shade.mul(waterHalfWeight(positionWorld, half))))
+            const depth = burrowShade(vHole.xy, vHole.zw, vScorch.w).toVar()
+            // Leave the lit ground and its grain visible even in the deepest recess.
+            const cover = depth.mul(.78).mul(vScorch.y).mul(waterHalfWeight(positionWorld, half)).toVar()
+            const earth = mix(vec3(...BURROW_BANK), vec3(...BURROW_EARTH), depth)
+            out.assign(vec4(earth.mul(vScorch.z).mul(cover), cover))
           }).ElseIf(hotOrDark, scorch)
         } else If(hotOrDark, scorch)
         return out
       })().toVar()
       m.colorNode = halfShaped.xyz
       m.opacityNode = halfShaped.w
-      m.fog = false
+      // Match the terrain's per-pixel air. The shared fog hook weights inscatter
+      // by coverage for One / OneMinusSrcAlpha. Keep the gear path unchanged.
+      m.fog = withCrabs
+      if (burrow) {
+        m.userData.airVolume = false
+        m.userData.fogScaleNode = burrow.select(1, 0)
+      }
       return m
     }
     return makeMaterial('auto')
