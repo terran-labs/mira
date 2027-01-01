@@ -336,7 +336,7 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
       rgba[k] = h
       rgba[k + 1] = volcanic[i]
       const rd = roadDist[i]
-      rgba[k + 2] = packRoadCanopy(rd, canopy ? canopy[zN] : 0)
+      rgba[k + 2] = packRoadCanopy(rd, data.fireSoil?.[i] ?? (canopy ? canopy[zN] : 0))
       const nx = heights[zRow + xm] - heights[zRow + xp]
       const nz = heights[zmRow] - heights[zpRow]
       const norm = (nx < 0 ? -nx : nx) + twoCell + (nz < 0 ? -nz : nz)
@@ -356,7 +356,7 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
       rgba[k] = h
       rgba[k + 1] = volcanic[i]
       const rd = roadDist[i]
-      rgba[k + 2] = packRoadCanopy(rd, canopy ? canopy[cellIdx] : 0)
+      rgba[k + 2] = packRoadCanopy(rd, data.fireSoil?.[i] ?? (canopy ? canopy[cellIdx] : 0))
       const nx = heights[i - 1] - heights[i + 1]
       const nz = heights[zmRow + x] - heights[zpRow + x]
       const norm = (nx < 0 ? -nx : nx) + twoCell + (nz < 0 ? -nz : nz)
@@ -379,7 +379,7 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
       rgba[k] = h
       rgba[k + 1] = volcanic[i]
       const rd = roadDist[i]
-      rgba[k + 2] = packRoadCanopy(rd, canopy ? canopy[cellIdx] : 0)
+      rgba[k + 2] = packRoadCanopy(rd, data.fireSoil?.[i] ?? (canopy ? canopy[cellIdx] : 0))
       const nx = heights[i - 1] - heights[zRow]
       const nz = heights[zmRow + x] - heights[zpRow + x]
       const norm = (nx < 0 ? -nx : nx) + twoCell + (nz < 0 ? -nz : nz)
@@ -449,7 +449,7 @@ function packShade(data: TerrainData, shade: CavityField, i: number, rock: numbe
  * |----|-----------------------------------------------------|-----------------------------------|
  * | R  | height (metres, a plain float)                      |                                   |
  * | G  | cavity code (cavity.ts; 0 with `cavity` off)        | volcanic rock mask × 0.5, low bit for folds on baked Fire          |
- * | B  | road distance × 16 (1/16 m steps, capped at 64 m)   | forest canopy or exposed Rift cut × 0.999 |
+ * | B  | road distance × 16 (1/16 m steps, capped at 64 m)   | canopy, Rift cut or Fire study soil × 0.999 |
  * | A  | octahedral normal nx + 1024·nz (below 2^20), smooth 2^20, micro 2^21, hole level 2^22 and 2^23 (0 to 3); no spare bit | none |
  *
  * Every packed channel is decoded per triangle corner before interpolation. With `cavity` the

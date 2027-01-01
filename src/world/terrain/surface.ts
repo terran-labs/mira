@@ -165,10 +165,12 @@ export function volcanicSoilShareAt(sampler: HeightSampler, x: number, z: number
   const { data } = sampler
   let read = triangles.get(data)
   if (!read) {
-    read = terrainTriangle(data)
+    // Temporary study adapter. Use the clipmap triangle for the soil channel.
+    read = terrainTriangle(data.fireSoil ? { ...data, volcanic: data.fireSoil } : data)
     triangles.set(data, read)
   }
   const { slope, basalt } = read(x, z)
+  if (data.fireSoil) return basalt * smoothstep(.46, .27, slope)
   return volcanicSoilShare(y, 1 - slope, basalt, zone(x, z, data.size))
 }
 
@@ -189,6 +191,7 @@ export function fireSoilAt(
   shiftZ = 0,
 ): number {
   const weathered = volcanicSoilShareAt(sampler, x, z, y)
+  if (sampler.data.fireSoil) return weathered
   if (weathered < ROOT_SOIL) return 0
   const { data } = sampler
   const cavity = sampleCavity(cachedCavity(data), data.size, data.cell, x, z)
@@ -213,6 +216,7 @@ export function fireDrawnSoilAt(
   shiftZ = 0,
 ): number {
   const weathered = volcanicSoilShareAt(sampler, x, z, y)
+  if (sampler.data.fireSoil) return weathered
   if (weathered < ROOT_SOIL) return 0
   const { data } = sampler
   const cavity = sampleCavity(cachedCavity(data), data.size, data.cell, x, z)
@@ -231,7 +235,10 @@ export function fireDrawnSoilAt(
 
 export function permitsRoot(sampler: HeightSampler, x: number, z: number, y?: number, shiftX = 0, shiftZ = 0): boolean {
   const look = sampler.data.settings.look
-  if (look === 0) return fireDrawnSoilAt(sampler, x, z, y, shiftX, shiftZ) >= FIRE_DRAWN_SOIL
+  if (look === 0) {
+    const drawn = fireDrawnSoilAt(sampler, x, z, y, shiftX, shiftZ)
+    return drawn >= FIRE_DRAWN_SOIL && (!sampler.data.fireSoil || triangles.get(sampler.data)!(x, z).slope <= .0603)
+  }
   return look !== OBSIDIAN || volcanicSoilShareAt(sampler, x, z, y) >= ROOT_SOIL
 }
 
