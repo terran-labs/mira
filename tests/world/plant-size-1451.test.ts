@@ -6,6 +6,7 @@ import { drain } from '../../src/core/sliced'
 import { GroundTiles } from '../../src/world/terrain/groundTiles'
 import { qualityProfile } from '../../src/core/quality'
 import { lodWarmers } from '../../src/world/lod/lodWarm'
+import { lodFadeSeconds } from '../../src/world/lod/lodTransitions'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -72,15 +73,18 @@ function drawn(p: Point) {
       found.push({ scale, share: mesh.geometry.getAttribute('lodFade')?.getX(i), masked: !!(mesh.material as T.NodeMaterial).maskNode })
     }
   })
-  expect(found).toHaveLength(1)
-  return found[0]
+  return found
 }
 
-function holds(p: Point, reach: number, update: (eye: T.Vector3) => void, offset = 0) {
+function holds(p: Point, reach: number, update: (eye: T.Vector3, dt: number) => void, offset = 0, handover = false) {
   function at(d: number) {
     const eye = new T.Vector3(p.x, p.y, p.z + d + offset)
-    update(eye)
-    return drawn(p)
+    update(eye, .016)
+    // The camera jumps across up to two levels. Check the settled batch.
+    if (handover) for (let i = 0; i < 2; i++) update(eye, lodFadeSeconds.value)
+    const parts = drawn(p)
+    expect(parts).toHaveLength(1)
+    return parts[0]
   }
   const near = at(5)
   const first = at(reach * .99)
@@ -93,15 +97,24 @@ function holds(p: Point, reach: number, update: (eye: T.Vector3) => void, offset
   expect(edge.share).toBeLessThan(1)
   expect(edge.scale.distanceTo(near.scale)).toBeLessThan(.0001)
   expect(middle.scale.distanceTo(near.scale)).toBeLessThan(.0001)
+  if (handover) {
+    const eye = new T.Vector3(p.x, p.y, p.z + 2)
+    update(eye, .016)
+    update(eye, lodFadeSeconds.value / 2)
+    const pair = drawn(p)
+    expect(pair).toHaveLength(2)
+    expect(pair.every(m => m.masked)).toBe(true)
+    expect(pair.map(m => m.share).sort()).toEqual([-1.5, .5])
+  }
 }
 
 it.each([...species, 'ripple', 'catcher'])('keeps a Mire %s at full size through the last screen pixels', kind => {
   const p = grove.sites.find(s => s.kind === kind) ?? grove.cups!.items.find(s => s.p.kind === kind)!.p
-  holds(p, MIRE_PHONE_REACH, eye => grove.update(.016, eye, 1))
+  holds(p, MIRE_PHONE_REACH, (eye, dt) => grove.update(dt, eye, 1), 0, true)
 })
 
 it('keeps the star bloom at full size', () => {
-  holds(blooms.sites[0], MIRE_PHONE_REACH, eye => blooms.update(.016, eye, undefined, 1))
+  holds(blooms.sites[0], MIRE_PHONE_REACH, (eye, dt) => blooms.update(dt, eye, undefined, 1), 0, true)
 })
 
 // A stroke used to drop the queued mesh or build a fresh graph in sight.
@@ -142,7 +155,10 @@ it('keeps the same Mire meshes through a flood during warmup and undo after it',
   try {
     flora.prepareCoveredDraw()
     await flora.warmCpuDuringBatch(async () => {})
+    const covered = new Set([...flora.precompileMeshes(), ...bed.precompileMeshes(eye)].map(m => m.material))
     frame()
+    // Confirmations in play must use materials already seen under cover.
+    for (const group of pending.values()) for (const mesh of group) expect(covered.has(mesh.material), mesh.name).toBe(true)
     const original = new Map(meshes().map(mesh => [mesh, mesh.material]))
     const sameDraws = () => {
       expect(meshes()).toHaveLength(original.size)
@@ -192,10 +208,16 @@ it('keeps the cascade fern at full size', () => {
   const sampler = ground('archipelago', 8526)
   const ferns = new ArchipelagoFerns(scene, sampler, camera)
   try {
-    holds(fernSites(sampler)[0][0], 380, eye => {
+    ferns.prepareCoveredDraw()
+    const edges = [...ferns.precompileMeshes()].filter(m => m.name.endsWith(' edge'))
+    expect(edges).toHaveLength(1)
+    expect(edges[0].parent).toBeTruthy()
+    expect((edges[0] as T.InstancedMesh).count).toBeGreaterThan(0)
+    expect((edges[0].material as T.MeshStandardNodeMaterial).maskNode).toBeTruthy()
+    holds(fernSites(sampler)[0][0], 380, (eye, dt) => {
       camera.position.copy(eye)
-      ferns.update(.016)
-    })
+      ferns.update(dt)
+    }, 0, true)
     keepsBatch([...ferns.precompileMeshes()][0].parent!, () => ferns.rebuild(true))
   } finally { ferns.dispose() }
 })
