@@ -1,6 +1,6 @@
 import { StockParts, type Point } from '../omega/stockGeometry'
 import { cowl, dark, nose, outer, roof, satin, steel, tail, trim, type Pair } from './variantPanels'
-import { offroadNoseAt as noseAt, OFFROAD_PROJECTOR } from './shape'
+import { offroadNoseAt as noseAt, OFFROAD_PROJECTOR, TRACK_LAMP_RISE } from './shape'
 import { LEVIATHAN_CARRY } from './leviathanCarry'
 
 const head = 'CyberHeadLamp',
@@ -19,6 +19,10 @@ export function fascia(
   tracks: boolean,
   six: boolean
 ) {
+  // Keep the central winch at the same height. Pull the sides of the
+  // bumper above the idler at simultaneous full rock, bump and lock.
+  const rise = tracks ? TRACK_LAMP_RISE : 0
+  const width = tracks ? 0.485 : 0.535
   const ribbon = (dst: StockParts, role: string, xs: number[], profile: (h: number, x: number) => Pair[]) =>
     dst.rings(
       role,
@@ -57,31 +61,40 @@ export function fascia(
   ])
   ribbon(body, steel, face, h => [
     [0.002, h - 0.058],
-    [0.015, 0.681],
-    [0.018, 0.669],
-    [0.05, 0.669],
+    [0.015, 0.681 + rise],
+    [0.018, 0.669 + rise],
+    [0.05, 0.669 + rise],
     [0.043, h - 0.058],
   ])
   ribbon(kit, dark, face, () => [
-    [0.039, 0.674],
-    [0.045, 0.595],
-    [0.135, 0.588],
-    [0.094, 0.675],
+    [0.039, 0.674 + rise],
+    [0.045, 0.595 + rise],
+    [0.135, 0.588 + rise],
+    [0.094, 0.675 + rise],
   ])
-  ribbon(kit, trim, face, () => [
-    [0.014, 0.605],
-    [0.023, 0.569],
+  ribbon(kit, trim, tracks ? [-width, 0, width] : face, () => [
+    [0.014, 0.605 + rise],
+    [0.023, 0.569 + rise],
     [0.071, 0.51],
     [0.155, 0.517],
-    [0.15, 0.605],
+    [0.15, 0.605 + rise],
   ])
-  ribbon(kit, dark, [-0.59, 0, 0.59], () => [
+  ribbon(kit, dark, [-width, 0, width], () => [
     [0.106, 0.531],
     [0.127, 0.409],
     [0.188, 0.409],
     [0.188, 0.543],
   ])
-  const width = tracks ? 0.535 : 0.565
+  if (tracks) {
+    for (const s of [-1, 1]) {
+      ribbon(kit, trim, [s * 0.482, s], () => [
+        [0.018, 0.61 + rise],
+        [0.032, 0.588 + rise],
+        [0.092, 0.586 + rise],
+        [0.095, 0.611 + rise],
+      ])
+    }
+  }
   kit.rings(
     satin,
     [-width, width].map(x => [
@@ -131,19 +144,20 @@ export function fascia(
     ]),
     0
   )
-  band(dark, 0, 1.956, 0.682, 0.078, 0.084, 0.142)
-  band(trim, 0, 1.12, 0.489, 0.098, 0.146, 0.238)
+  band(dark, 0, 1.956, 0.682, 0.078, 0.084, tracks ? 0.037 : 0.142)
+  band(trim, 0, tracks ? 0.97 : 1.12, 0.489, 0.098, 0.146, 0.238)
   for (const s of [-1, 1]) {
     kit.rings(
       trim,
-      [0.228, 0.677, 0.99].map(x => {
-        const cut = Math.max(0, x - 0.677) * 0.34
+      (tracks ? [0.228, 0.475, 0.99] : [0.228, 0.677, 0.99]).map(x => {
+        const cut = tracks ? 0 : Math.max(0, x - 0.677) * 0.34
+        const depth = tracks ? 0.087 : 0.212
         return [
           [s * x, tail + 0.018 + cut, 0.664],
           [s * x, tail + 0.005 + cut, 0.623],
           [s * x, tail + 0.043 + cut, 0.521 + cut * 0.48],
-          [s * x, tail + 0.212, 0.525 + cut * 0.48],
-          [s * x, tail + 0.219, 0.661],
+          [s * x, tail + depth, 0.525 + cut * 0.48],
+          [s * x, tail + depth + 0.007, 0.661],
         ]
       }),
       0
@@ -152,7 +166,8 @@ export function fascia(
   }
   if (!near) return
   for (const s of [-1, 1]) {
-    const { x, h, inset } = OFFROAD_PROJECTOR
+    const { x, inset } = OFFROAD_PROJECTOR
+    const h = OFFROAD_PROJECTOR.h + rise
     ribbon(lights, head, [s * (x - 0.106), s * (x + 0.106)], () => [
       [inset, h + 0.01],
       [inset + 0.001, h - 0.01],
@@ -162,10 +177,10 @@ export function fascia(
     for (let i = 0; i < 6; i++) {
       const x = 0.422 + 0.041 * i
       ribbon(i < 2 ? kit : lights, i < 2 ? satin : head, [s * x, s * (x + 0.034)], () => [
-        [0.028, 0.653],
-        [0.03, 0.626],
-        [0.05, 0.626],
-        [0.048, 0.653],
+        [0.028, 0.653 + rise],
+        [0.03, 0.626 + rise],
+        [0.05, 0.626 + rise],
+        [0.048, 0.653 + rise],
       ])
     }
     // Skid ribs follow its leading fold. The tow loops stay inside the
@@ -175,7 +190,7 @@ export function fascia(
     }
     for (const y of [2.722, tail + 0.047]) {
       const role = tracks ? 'CyberRotor' : 'CyberAccent'
-      const x = s * 0.453,
+      const x = s * (tracks ? 0.399 : 0.453),
         z = y > 0 ? 0.482 : 0.556
       for (const dx of [-0.049, 0.049]) kit.box(role, [0.022, 0.079, 0.092], [x + dx, y, z], 0.005)
       kit.box(role, [0.118, 0.035, 0.024], [x, y, z - 0.046], 0.006)
@@ -183,7 +198,7 @@ export function fascia(
     }
   }
   for (const h of [0.439, 0.474, 0.509])
-    ribbon(kit, trim, [-0.56, 0, 0.56], () => [
+    ribbon(kit, trim, [-width, 0, width], () => [
       [0.068, h],
       [0.072, h - 0.008],
       [0.14, h - 0.007],

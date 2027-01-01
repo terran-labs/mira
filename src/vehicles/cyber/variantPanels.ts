@@ -1,14 +1,14 @@
 import * as T from 'three/webgpu'
-import { CYBER_HEIGHT, OFFROAD_NOSE } from './shape'
+import { CYBER_HEIGHT, OFFROAD_NOSE, OFFROAD_TAIL, OFFROAD_SHAPE } from './shape'
 import { StockParts, type Point } from '../omega/stockGeometry'
 
 /** Class A stations (blender/standard.py), in the offroad drawing frame.
  * Y points forward, Z up. Keep the ends and bed break on the carry datums. */
 export const nose = OFFROAD_NOSE,
-  tail = -2.84,
-  peak = 0.5,
-  cowl = 2.18,
-  back = -0.858
+  tail = -OFFROAD_TAIL,
+  peak = -OFFROAD_SHAPE.stations[3].z,
+  cowl = -OFFROAD_SHAPE.stations[2].z,
+  back = -OFFROAD_SHAPE.stations[4].z
 const height = CYBER_HEIGHT
 const shoulder = 2.56
 export const roof = (y: number) =>
@@ -270,7 +270,8 @@ export function greenhouse(body: StockParts, trimParts: StockParts, panes: Stock
   )
   trimParts.box(trim, [0.044, 0.065, 0.038], [-0.85, 2.115, 1.271], 0.004)
   trimParts.box(dark, [1.83, 0.088, 0.048], [0, 2.164, 1.21], 0, [0, 0, 0], 0)
-  trimParts.box(dark, [1.74, 0.046, 1.088], [0, -0.913, 1.049], 0, [0, 0, 0], 0)
+  trimParts.box(dark, [1.74, 0.046, 0.452], [0, -0.913, 1.367], 0, [0, 0, 0], 0)
+  trimParts.box(dark, [1.064, 0.042, 0.672], [0, -0.913, 0.815], 0, [0, 0, 0], 0)
 }
 
 /** Soft contact shading in the recesses only. Keep the broad stainless

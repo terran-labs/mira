@@ -6,6 +6,7 @@ import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
 import { loadCyberShape } from '../../src/vehicles/cyber/stockBase'
 import { lampPoseFor } from '../../src/vehicles/effects/lamps'
+import { detailDistances, type VehicleDetail } from '../../src/vehicles/skins/mergeStatic'
 import { loadTrackPod } from '../../src/vehicles/trackPod'
 
 const { knobby, tracks, leviathan } = CYBER_CONFIG
@@ -14,8 +15,15 @@ it.each([knobby, tracks, leviathan])('keeps the cables and road beams on the act
   const spec = cyberBuildFor(config)
   const [base, delta, wheels] = await loadCyberShape(config)
   const skin = new CyberSkin(spec.wheels, spec.shape, config)
+  let detail!: VehicleDetail
+  skin.object.userData.registerVehicleDetail = (set: VehicleDetail) => {
+    detail = set
+    return () => {}
+  }
   try {
     skin.attachGlbAssets(base, wheels ?? (await loadTrackPod()), delta)
+    skin.setTyreScale(spec.tyreMul, 1)
+    expect(skin.restHubY() - spec.shape.ground).toBeCloseTo(spec.restHubY, 5)
     const near = skin.object.getObjectByName('cyber-lod0')!
     near.updateWorldMatrix(true, true)
     function hit(x: number, y: number, end: number) {
@@ -30,6 +38,7 @@ it.each([knobby, tracks, leviathan])('keeps the cables and road beams on the act
     expect(hit(front.x, front.y, -1)).toBeCloseTo(front.z, 3)
     expect(hit(rear.x, rear.y, 1)).toBeCloseTo(rear.z, 3)
     const pose = lampPoseFor('cyber', config)
+    expect(pose.restHeight).toBeCloseTo(spec.baseRest + pose.y, 5)
     for (const side of [-1, 1]) {
       const gap = hit(side * pose.x, pose.y, -1) - pose.z
       expect(gap).toBeGreaterThanOrEqual(0)
@@ -39,20 +48,40 @@ it.each([knobby, tracks, leviathan])('keeps the cables and road beams on the act
     expect(base.getObjectByName('Shared_Thruster')).toBeUndefined()
     expect(spec.hasThrusters).toBe(false)
 
-    // Count the mounted body, glass passes, all moving instances and closed cover.
-    const gear = skin.object.getObjectByName('cyber-wheels')!
-    for (const [level, triangles, draws] of [
-      [0, 35000, 10],
-      [1, 2500, 3],
-      [2, 500, 1],
-    ]) {
-      gear.visible = level === 0
-      for (let i = 0; i < 3; i++) skin.object.getObjectByName('cyber-lod' + i)!.visible = i === level
-      const stats = countStats(skin.object)
-      console.info(`Cyber ${config} LOD${level} draws ${stats.drawCalls}, triangles ${stats.triangles}`)
-      expect(stats.triangles).toBeGreaterThan(0)
-      expect(stats.triangles).toBeLessThanOrEqual(triangles)
-      expect(stats.drawCalls).toBeLessThanOrEqual(draws)
+    // Exercise the actual distance switches, including the array at full span.
+    const distances = detailDistances()
+    for (const open of config === leviathan ? [false, true, false] : [false]) {
+      if (config === leviathan) {
+        for (let i = 0; i < 32; i++) skin.setSolar(open, 0.5)
+        expect(skin.solarFold).toBe(open ? 1 : 0)
+      }
+      for (const [level, distance, triangles, draws] of [
+        [0, 0, 35000, 10],
+        [1, distances.near * 2, 2500, 3],
+        [2, distances.far * 2, 500, 1],
+      ]) {
+        detail(distance, true, 3)
+        const model = skin.object.getObjectByName('cyber-lod' + level)!
+        expect(model.visible).toBe(true)
+        const stats = countStats(skin.object)
+        console.info(
+          `Cyber ${config} LOD${level} solar ${skin.solarFold}, draws ${stats.drawCalls}, triangles ${stats.triangles}`
+        )
+        expect(stats.triangles).toBeGreaterThan(0)
+        expect(stats.triangles).toBeLessThanOrEqual(triangles)
+        expect(stats.drawCalls).toBeLessThanOrEqual(draws)
+        if (config !== leviathan) continue
+        const bounds = new T.Box3(),
+          point = new T.Vector3()
+        model.traverseVisible(m => {
+          if (!(m instanceof T.Mesh)) return
+          const p = m.geometry.attributes.position
+          const end = Math.min(m.geometry.drawRange.count, p.count)
+          for (let i = 0; i < end; i++) bounds.expandByPoint(point.fromBufferAttribute(p, i))
+        })
+        expect(bounds.max.z > skin.solar.cover.z1 + 1).toBe(open)
+        expect(bounds.max.x > skin.solar.cover.half1 * 2).toBe(open)
+      }
     }
   } finally {
     skin.dispose()

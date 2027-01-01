@@ -53,7 +53,7 @@ import {
 } from './params'
 import {
   BAJA_WHEEL_OUTSET, CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, LEVIATHAN_SHAPE, OFFROAD_SHAPE, CYBER_FRONT, CYBER_REAR, CYBER_HALF_LENGTH,
-  CYBER_HEIGHT, TRACK_WHEEL_OUTSET, LEVIATHAN_WHEEL_OUTSET, cyberHullPoints, cyberShapeFor, levelRun, type CyberShape,
+  BAJA_LIFT, BAJA_TYRE_SCALE, TRACK_CHASSIS_LIFT, TRACK_WHEEL_OUTSET, LEVIATHAN_WHEEL_OUTSET, cyberHullPoints, cyberShapeFor, levelRun, type CyberShape,
 } from './shape'
 import { LEVIATHAN_CARRY } from './leviathanCarry'
 import { coverFrame, cyberSolarArray, cyberSolarDelay, solarReach } from './solarTonneau'
@@ -73,10 +73,11 @@ function cyberAxlePair(axle: number, front: boolean, steerShare = 1): [WheelSpec
  */
 export const CYBER_COCKPIT: CockpitVolume = { centre: [0, 0.38, -0.26], half: [0.83, 0.52, 1.16], radius: 0.20 }
 export const OFFROAD_COCKPIT: CockpitVolume = { ...CYBER_COCKPIT }
+const carry = LEVIATHAN_CARRY.elements
 export const LEVIATHAN_COCKPIT: CockpitVolume = {
-  centre: [0, (CYBER_COCKPIT.centre[1] + CYBER_SHAPE.ground) * 1.145 - LEVIATHAN_SHAPE.ground,
-    LEVIATHAN_CARRY.elements[14] + CYBER_COCKPIT.centre[2] * LEVIATHAN_CARRY.elements[10]],
-  half: [0.83 * 1.23, 0.52 * 1.145, 1.16 * LEVIATHAN_CARRY.elements[10]], radius: 0.24,
+  centre: [0, (CYBER_COCKPIT.centre[1] + CYBER_SHAPE.ground) * carry[5] - LEVIATHAN_SHAPE.ground,
+    carry[14] + CYBER_COCKPIT.centre[2] * carry[10]],
+  half: [CYBER_COCKPIT.half[0] * carry[0], CYBER_COCKPIT.half[1] * carry[5], CYBER_COCKPIT.half[2] * carry[10]], radius: 0.24,
 }
 
 export const CYBER_WHEELS: readonly WheelSpec[] = [
@@ -177,17 +178,17 @@ export const CYBER_CHASSIS: ChassisSpec = buildChassis(
   { wheelMountY: 0.10, liftOffset: 0, speedRideHeight: 0.32, comY: -0.20, rollRelief: 0.74, shockScale: 1.15, reboundScale: 1.25 },
 )
 
-const CYBER_BAJA_REST_HEIGHT = CYBER_REST_HEIGHT + 0.14
+const CYBER_BAJA_REST_HEIGHT = CYBER_REST_HEIGHT + BAJA_LIFT
 
 export const CYBER_KNOBBY_CHASSIS: ChassisSpec = buildChassis(
   OFFROAD_SHAPE, CYBER_MASS, 0.34, 0.54, -0.06, 1.14, 0.24,
-  { x: 2.38, y: 0.85, z: 5.95 }, 1.17, 1.24, 1.10, 0.88, CYBER_BAJA_REST_HEIGHT,
+  { x: 2.38, y: 0.85, z: 5.95 }, BAJA_TYRE_SCALE, 1.24, 1.10, 0.88, CYBER_BAJA_REST_HEIGHT,
   { wheelMountY: -0.054, wheelOutset: BAJA_WHEEL_OUTSET, liftOffset: 0, speedRideHeight: 0.40, comY: -0.22, rollRelief: 0.76, springScale: 0.84, shockScale: 1.48, reboundScale: 1.75, bumpScale: 1.1 },
 )
 
 export const CYBER_TRACKS_CHASSIS: ChassisSpec = buildChassis(
   OFFROAD_SHAPE, CYBER_MASS + 4, 0.34, 0.54, 0.0, 1.14, 0.24,
-  { x: 2.30, y: 0.85, z: 5.70 }, 1.0, 1.35, 1.1, 0.78, CYBER_REST_HEIGHT + 0.125,
+  { x: 2.30, y: 0.85, z: 5.70 }, 1.0, 1.35, 1.1, 0.78, CYBER_REST_HEIGHT + TRACK_CHASSIS_LIFT,
   {
     wheelMountY: -0.09,
     wheelOutset: TRACK_WHEEL_OUTSET,
@@ -241,7 +242,7 @@ export function cyberBuildFor(rawConfig: number): CyberConfigBuild {
   switch (config) {
     case CYBER_CONFIG.knobby: {
       const shape = cyberShapeFor(config)
-      const tyreMul = 1.17
+      const tyreMul = BAJA_TYRE_SCALE
       const baseRadius = shape.wheelRadius * tyreMul
       // Drawing stance: Baja stands on 0.527 m tyres with 0.31 m hub offset over standard ground (0.8615 m).
       const baseRest = CYBER_BAJA_REST_HEIGHT + (baseRadius - shape.wheelRadius)
@@ -256,7 +257,7 @@ export function cyberBuildFor(rawConfig: number): CyberConfigBuild {
     case CYBER_CONFIG.tracks: {
       const shape = cyberShapeFor(config)
       const baseRadius = shape.wheelRadius
-      const baseRest = CYBER_REST_HEIGHT + 0.125 + TRACK_POD_LIFT
+      const baseRest = CYBER_REST_HEIGHT + TRACK_CHASSIS_LIFT + TRACK_POD_LIFT
       return {
         config, wheels: OFFROAD_WHEELS, chassis: CYBER_TRACKS_CHASSIS, shape, hasThrusters: false,
         tyreMul: 1, baseRadius, baseRest, restHubY: baseRadius - baseRest,
@@ -558,24 +559,25 @@ export class Cyber extends Vehicle {
 
   get cameraRoofHeight(): number {
     const { shape } = this.build
-    return CYBER_HEIGHT * (this.build.is6x6 ? LEVIATHAN_CARRY.elements[5] : 1) - shape.ground
+    return shape.stations[shape.cab[1]].top[1] - shape.ground
   }
   get cameraCabinReach(): number {
-    const m = LEVIATHAN_CARRY.elements
-    return this.build.is6x6 ? 2.18 * m[10] - m[14] : 2.18
+    const { shape } = this.build
+    return Math.abs(shape.stations[shape.cab[0]].z)
   }
   get cameraBodyReach(): number {
-    return this.build.is6x6 ? 4 : this.config === CYBER_CONFIG.standard ? CYBER_HALF_LENGTH : 2.84
+    const { stations } = this.build.shape
+    return Math.max(-stations[0].z, stations[stations.length - 1].z)
   }
 
-  /** Physical front bumper nose tip (issue 474), synced to cyber-standard.glb and cyber-leviathan.glb. */
+  /** Physical front bumper nose tip (issue 474), at the centre of the front socket. */
   override noseLocal(out: THREE.Vector3): THREE.Vector3 {
     const is6x6 = this.build?.is6x6 ?? this.config === CYBER_CONFIG.leviathan
     if (this.config === CYBER_CONFIG.standard) return out.set(0, 0.535 - CYBER_SHAPE.ground, -CYBER_HALF_LENGTH)
     return is6x6 ? out.set(0, 0.14, -3.02) : out.set(0, 0.14, -2.80)
   }
 
-  /** Rear tow-hitch receiver under the tailgate bumper (issue 475), synced to cyber-standard.glb and cyber-leviathan.glb. */
+  /** Rear tow-hitch receiver under the tailgate bumper (issue 475), at the rear socket. */
   override towHitchLocal(out: THREE.Vector3): THREE.Vector3 {
     const is6x6 = this.build?.is6x6 ?? this.config === CYBER_CONFIG.leviathan
     if (this.config === CYBER_CONFIG.standard) return out.set(0, 0.4125 - CYBER_SHAPE.ground, CYBER_HALF_LENGTH - 0.012)

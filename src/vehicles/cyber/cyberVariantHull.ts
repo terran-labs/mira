@@ -211,13 +211,13 @@ function wings(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
       }
     }
   }
-  kit.box(dark, [1.1, 5.12, 0.108], [0, -0.028, 0.397], 0, [0, 0, 0], 0)
+  kit.box(dark, [f.tracks ? 0.996 : 1.1, 5.12, 0.108], [0, -0.028, 0.397], 0, [0, 0, 0], 0)
   // Inboard walls close the wheel tubs on the linkage seat line.
   for (const [a, b, h] of [
     [-2.71, -0.892, 1.218],
     [1.36, 2.65, 0.992],
   ]) {
-    kit.box(dark, [1.09, b - a, h - 0.438], [0, (a + b) / 2, (h + 0.438) / 2], 0, [0, 0, 0], 0)
+    kit.box(dark, [f.tracks ? 0.996 : 1.09, b - a, h - 0.438], [0, (a + b) / 2, (h + 0.438) / 2], 0, [0, 0, 0], 0)
   }
 }
 
@@ -347,7 +347,7 @@ function distant(f: Frame) {
   return part('LOD2', p)
 }
 
-export function buildCyberVariantHull(config: number, needShared: boolean) {
+export function buildCyberVariantHull(config: number) {
   const f = frame(config)
   const panels = new StockParts(true),
     kit = new StockParts(true)
@@ -374,8 +374,6 @@ export function buildCyberVariantHull(config: number, needShared: boolean) {
     node.applyMatrix4(f.carry)
     body.add(node)
   }
-  const shared = needShared
-    ? [part('Shared_Window', glass), part('Shared_FrontLight', front), part('Shared_RearLight', rear)]
-    : []
+  const shared = [part('Shared_Window', glass), part('Shared_FrontLight', front), part('Shared_RearLight', rear)]
   return { body, shared }
 }

@@ -7,6 +7,7 @@
  * sill and glass break of blender/standard.py. The other builds keep their wider arches.
  */
 import { CYBER_CONFIG } from './params'
+import { LEVIATHAN_CARRY } from './leviathanCarry'
 
 /**
  * Reference ground offset baked into the unlifted sculpted GLB drawings (metres below the physics
@@ -45,9 +46,14 @@ export const CYBER_HEIGHT = 1.7938
 // Offroad datum at the bumper centre. The projector sits behind the two
 // swept corners of the light bar. Both the lens and the beam read this.
 export const OFFROAD_NOSE = 2.80
+export const OFFROAD_TAIL = 2.84
+export const BAJA_TYRE_SCALE = 1.17
+export const BAJA_LIFT = 0.14
+export const TRACK_CHASSIS_LIFT = 0.125
 export const offroadNoseAt = (x: number) =>
   OFFROAD_NOSE - 0.069 * Math.min(0.67, Math.abs(x)) - 0.587 * Math.max(0, Math.abs(x) - 0.67)
 export const OFFROAD_PROJECTOR = { x: 0.785, h: 0.642, inset: 0.025 }
+export const TRACK_LAMP_RISE = 0.12
 export const TRACK_WHEEL_OUTSET = 0.05
 export const LEVIATHAN_WHEEL_OUTSET = 0.04
 export const CYBER_SHAPE: CyberShape = {
@@ -76,13 +82,15 @@ export const CYBER_SHAPE: CyberShape = {
 export const OFFROAD_SHAPE: CyberShape = {
   sill: [0.98, 0.34],
   stations: [
-    { z: -2.84, belt: [0.98, 0.90], top: [0.94, 1.05], sill: 0.88 }, // nose fascia + steep approach
-    { z: -2.35, belt: [1.05, 0.94], top: [0.96, 1.12], sill: 0.76 }, // raked steel front skid / bumper corner
-    { z: -1.78, belt: [1.06, 0.99], top: [0.96, 1.18] },             // base of raked windshield
-    { z: -0.45, belt: [1.06, 1.03], top: [0.78, 1.83] },             // razor-sharp triangular roof apex
-    { z: 0.95, belt: [1.06, 1.05], top: [0.88, 1.56] },              // back of cab / vault start
-    { z: 2.38, belt: [1.05, 1.06], top: [0.95, 1.38] },              // rear quarter shoulder
-    { z: 2.85, belt: [1.04, 1.06], top: [0.95, 1.34], sill: 0.74 },  // vertical tailgate & diffuser
+    // Keep the skid ramps inside the armour. The upper points follow
+    // the hood, windshield, roof break and vault in the panel drawing.
+    { z: -OFFROAD_NOSE, belt: [0.67, 0.90], top: [0.67, 1.026], sill: 0.88 },
+    { z: -2.56, belt: [1.00, 1.10], top: [1.00, 1.11], sill: 0.76 },
+    { z: -2.18, belt: [1.06, 0.99], top: [0.954, 1.243] },
+    { z: -0.50, belt: [1.00, 1.03], top: [0.768, CYBER_HEIGHT] },
+    { z: 0.858, belt: [1.00, 1.05], top: [0.866, 1.625] },
+    { z: 2.38, belt: [1.05, 1.06], top: [0.976, 1.42] },
+    { z: OFFROAD_TAIL, belt: [0.99, 1.06], top: [1, 1.358], sill: 0.74 },
   ],
   cab: [2, 3, 4],
   wheelRadius: 0.45,
@@ -99,13 +107,15 @@ export const OFFROAD_SHAPE: CyberShape = {
 export const LEVIATHAN_SHAPE: CyberShape = {
   sill: [1.16, 0.40],
   stations: [
-    { z: -3.02, belt: [1.16, 1.02], top: [1.10, 1.18], sill: 0.88 },
-    { z: -2.54, belt: [1.24, 1.07], top: [1.13, 1.24], sill: 0.68 },
-    { z: -1.96, belt: [1.25, 1.13], top: [1.13, 1.31] },
-    { z: -0.52, belt: [1.25, 1.17], top: [0.92, 2.05] },
-    { z: 1.02, belt: [1.25, 1.19], top: [1.04, 1.74] },
-    { z: 3.45, belt: [1.24, 1.20], top: [1.12, 1.54] },
-    { z: 4.00, belt: [1.22, 1.20], top: [1.12, 1.49], sill: 0.80 },
+    ...OFFROAD_SHAPE.stations.map(({ z, top, belt }, i): Station => {
+      const m = LEVIATHAN_CARRY.elements
+      const sill = i === 0 ? 0.88 : i === 1 ? 0.68 : i === 6 ? 0.80 : undefined
+      return {
+        z: z * m[10] + m[14],
+        belt: [Math.min(1.25, belt[0] * m[0]), belt[1] * m[5]],
+        top: [top[0] * m[0], top[1] * m[5]], sill,
+      }
+    }),
   ],
   cab: [2, 3, 4],
   wheelRadius: 0.54,
@@ -121,10 +131,10 @@ export const LEVIATHAN_SHAPE: CyberShape = {
  * tyre size, whose width grows by half its size step) so the outer track is unchanged.
  */
 export const CYBER_BAJA_TYRE_HALF_WIDTH = 0.21
-export const BAJA_WHEEL_OUTSET = 0.14 - (CYBER_BAJA_TYRE_HALF_WIDTH - OFFROAD_SHAPE.tyreHalfWidth) * (1 + (1.17 - 1) * 0.5)
+export const BAJA_WHEEL_OUTSET = 0.14 - (CYBER_BAJA_TYRE_HALF_WIDTH - OFFROAD_SHAPE.tyreHalfWidth) * (1 + (BAJA_TYRE_SCALE - 1) * 0.5)
 
 /**
- * The wheel arches in the side view, from cyber_build.py (ARCHES, BUILDS): each is (z, y) points in
+ * The wheel arches in the side view: each is (z, y) points in
  * the drawing's frame (game z, nose at -Z; y over the drawing's ground), from the arch's rear foot
  * over its top to its front foot. A wheel drawn under an arch never rises into it
  * (cyberMaxHubY); the 6x6's two rear axles share one well.
@@ -160,7 +170,7 @@ export function cyberArches(config: number): readonly ArchOutline[] {
     ]
   }
   return [-1.924, 1.776].map(z => config === CYBER_CONFIG.tracks
-    ? opening([z], 0.928, 0.825, 0.405, 0.982, 0.396, 0.686)
+    ? opening([z], 0.984, 0.947, 0.405, 0.982, 0.396, 0.744)
     : opening([z], 0.612, 0.601, 0.335, 1.014, 0.384, 0.605))
 }
 

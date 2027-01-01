@@ -22,7 +22,7 @@ import * as T from 'three/webgpu'
 import { defineParam, params } from '../../../shared/params'
 import { seaLevel } from '../../world/seaLevel'
 import { headlampOptics, underwaterReachScale } from '../../../shared/previewParams'
-import { CYBER_DRAWING_GROUND, LEVIATHAN_DRAWING_GROUND, OFFROAD_PROJECTOR, offroadNoseAt } from '../cyber/shape'
+import { CYBER_DRAWING_GROUND, LEVIATHAN_DRAWING_GROUND, OFFROAD_PROJECTOR, offroadNoseAt, TRACK_LAMP_RISE } from '../cyber/shape'
 import { CYBER_CONFIG } from '../cyber/params'
 import { LEVIATHAN_CARRY } from '../cyber/leviathanCarry'
 import { NACELLE } from '../buggygen/nacelle'
@@ -100,7 +100,7 @@ const projector = new T.Vector3(OFFROAD_PROJECTOR.x, OFFROAD_PROJECTOR.h,
   OFFROAD_PROJECTOR.inset - offroadNoseAt(OFFROAD_PROJECTOR.x) - 0.006)
 const cyberBaja = { ...LAMP_POSES.cyber, x: projector.x, y: projector.y - CYBER_DRAWING_GROUND,
   z: projector.z, restHeight: projector.y + 0.2165 }
-const cyberTracks = { ...cyberBaja, restHeight: projector.y + 0.275 }
+const cyberTracks = { ...cyberBaja, y: cyberBaja.y + TRACK_LAMP_RISE, restHeight: projector.y + TRACK_LAMP_RISE + 0.275 }
 const carried = projector.clone().applyMatrix4(LEVIATHAN_CARRY)
 const cyberSix = { ...LAMP_POSES.cyber, x: carried.x, y: carried.y - LEVIATHAN_DRAWING_GROUND,
   z: carried.z, restHeight: carried.y }
