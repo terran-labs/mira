@@ -93,7 +93,7 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild)
     b.pelvis.position.set(0, -.125*bounce-(forest ? .045 : .012)*pace, (forest ? .059 : .038)*sway)
     b.pelvis.rotation.set(.036*sway, .062*twist, 0)
     b.spine.spread(-.28*lowerChild-.14*twist+(forest ? .39 : .17)*look('chest', .33)+.48*play*sin(t*1.25) + (cue?.twist ?? 0),
-      -.069*pace-.37*fold-.105*sit-.24*huddle-.08*build.stoop+.019*breath-.09*bounce-.19*press-.34*lowerChild - (cue?.lean ?? 0) - reply * (.105 + .024 * cos(beat)),
+      -.069*pace-.37*fold-.105*sit-.24*huddle-.08*build.stoop+.019*breath-.09*bounce-.19*press-.34*lowerChild - (cue?.lean ?? 0),
       .052*sway+.27*press+.25*lowerChild + (cue?.sway ?? 0) + (v.rock ?? 0))
     b.chest.position.set(0, (.34 + .011 * breath) * build.tall, 0)
     if (!forest) {
@@ -121,7 +121,7 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild)
       b.chest.quaternion.multiplyQuaternions(frame, chestTurn)
     }
     const pitch = -.04-.35*press+.46*glance-.17*fold-.14*huddle-.036*build.stoop+.075*v.alert+.031*pace*sin(2*step)-.57*meet - (cue?.nod ?? 0)
-    const roll = reply * (.16 + .055 * sin(beat - .85)) + .28*v.tilt+.11*glance+.11*play*sin(2.1*t) + (cue?.tilt ?? 0)
+    const roll = .28*v.tilt+.11*glance+.11*play*sin(2.1*t) + (cue?.tilt ?? 0)
     b.cervical.spread(.47*look('neck', .17), pitch-.12*huddle, -.05*sway+.3*roll)
     placeOf(b.chest, b.root, at, frame)
     wanted.setFromEuler(angles.set(roll, lerp(look('head', .065), -1.17*glance, Math.abs(glance)), pitch-.33*huddle,'YZX')).premultiply(frame.invert())

@@ -735,7 +735,11 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     const idleWave = child || sample !== undefined ? 0 : .46 * smooth(warmth, .4, .7) * smooth(Math.sin(t * .8 + b.phase), .2, .9)
     look.wave = Math.max(response, idleWave)
     // A continuous local beat keeps a half-raised greeting smooth when a horn interrupts it.
-    look.replyBeat = (sample ?? last) * (child ? 8.8 : 5.4 + 1.45 * variation) + 6 * variation
+    const beat = (sample ?? last) * (child ? 8.8 : 5.4 + 1.45 * variation) + 6 * variation
+    look.replyBeat = beat
+    const cue = look.cue ??= newYetiCue()
+    cue.lean = look.wave * (.105 + .024 * Math.cos(beat))
+    cue.tilt = look.wave * (.16 + .055 * Math.sin(beat - .85))
     look.pace = Math.min(1, pose.speed / Math.max(.1, cruise))
     look.stride = pose.stride
     look.sit = state.sit
@@ -987,7 +991,6 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   function dispose() {
     if (disposed) return
     disposed = true
-    stopHorn?.()
     greetings.dispose()
     unregisterMarks(); unregisterWildlife(); unhear()
     group.removeFromParent()
@@ -1004,6 +1007,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     retire(group)
     group.traverse(node => { if (node instanceof THREE.Mesh) node.geometry.dispose() })
     palette.dispose(); shadeMaterial.dispose(); holeMaterial.dispose()
+    stopHorn?.()
     residents.dispose()
     bodies.length = 0
     group.clear()
