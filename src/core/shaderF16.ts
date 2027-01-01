@@ -36,11 +36,17 @@ export function useShaderF16(builder: N): boolean {
   return builder.renderer?.hasFeature?.('shader-f16') === true
 }
 
-/** A shader function with the spaces its body can spare taken out: phone shaders are held to a length. */
+/**
+ * A shader function with the spaces its body can spare taken out: phone shaders are held to a length.
+ * A function passed to it must not contain a `//` comment, because everything after it would be commented out.
+ */
 export const compact = (code: string): string => {
   const body = code.indexOf('{')
   return code.slice(0, body) + code.slice(body).replace(/\s+/g, ' ').replace(/ ?([-+*/=(){},;<>&|!:^]) ?/g, '$1')
 }
+
+/** The same 32 bit number in nine digits, which is all it takes: JavaScript would write up to 17 into a shader. */
+export const nineDigits = (x: number): number => Number(Math.fround(x).toPrecision(9))
 
 /**
  * Written out corner by corner on purpose. The same arithmetic on vec4s is half as long, and cost a Pixel
@@ -104,6 +110,73 @@ fn simplex3F16(p : vec3<f32>) -> f32 {
   let m2 = m * m;
   let m4 = m2 * m2;
   return f32(dot(m4, vec4<f16>(d0, d1, d2, d3)) * 32.0h);
+}
+`))
+
+/**
+ * Exact FP32 WGSL twin of `simplex3F16`, for two uses. WebGPU devices without `shader-f16` (or with `gfx.shaderF16`
+ * off) draw sea ice cracks in the exact same places with it (#1243). And relief on a surface that mirrors needs it:
+ * half precision keeps the place inside a cell in steps, a centimetre of ground on an 11 m pattern, and a normal
+ * taken by screen derivatives jumps at each one. Fire's glass showed the jumps as rows of white dots (#898).
+ */
+export const simplex3F32Wgsl = wgslFn(compact(`
+fn simplex3F32(p : vec3<f32>) -> f32 {
+  let s = (p.x + p.y + p.z) * 0.33333334;
+  let i = floor(p + vec3<f32>(s));
+  let t = (i.x + i.y + i.z) * 0.16666667;
+  let x0 = p - i + vec3<f32>(t);
+
+  let g = step(x0.yzx, x0.xyz);
+  let l = vec3<f32>(1.0) - g;
+  let i1 = min(g.xyz, l.zxy);
+  let i2 = max(g.xyz, l.zxy);
+
+  let x1 = x0 - i1 + vec3<f32>(0.16666667);
+  let x2 = x0 - i2 + vec3<f32>(0.33333333);
+  let x3 = x0 - vec3<f32>(0.5);
+
+  let ip = vec3<i32>(i);
+  let i1i = vec3<i32>(i1);
+  let i2i = vec3<i32>(i2);
+  let ux = bitcast<u32>(ip.x);
+  let uy = bitcast<u32>(ip.y);
+  let uz = bitcast<u32>(ip.z);
+
+  let h0 = (ux * 374761393u) ^ (uy * 668265263u) ^ (uz * 2147483647u);
+  let h1 = ((ux + bitcast<u32>(i1i.x)) * 374761393u) ^ ((uy + bitcast<u32>(i1i.y)) * 668265263u) ^ ((uz + bitcast<u32>(i1i.z)) * 2147483647u);
+  let h2 = ((ux + bitcast<u32>(i2i.x)) * 374761393u) ^ ((uy + bitcast<u32>(i2i.y)) * 668265263u) ^ ((uz + bitcast<u32>(i2i.z)) * 2147483647u);
+  let h3 = ((ux + 1u) * 374761393u) ^ ((uy + 1u) * 668265263u) ^ ((uz + 1u) * 2147483647u);
+
+  let k0 = (h0 ^ (h0 >> 13u)) * 1274126177u;
+  let k1 = (h1 ^ (h1 >> 13u)) * 1274126177u;
+  let k2 = (h2 ^ (h2 >> 13u)) * 1274126177u;
+  let k3 = (h3 ^ (h3 >> 13u)) * 1274126177u;
+
+  let b0 = (k0 ^ (k0 >> 16u)) & 15u;
+  let b1 = (k1 ^ (k1 >> 16u)) & 15u;
+  let b2 = (k2 ^ (k2 >> 16u)) & 15u;
+  let b3 = (k3 ^ (k3 >> 16u)) & 15u;
+
+  let u0 = select(x0.y, x0.x, b0 < 8u);
+  let v0 = select(select(x0.z, x0.x, b0 == 12u || b0 == 14u), x0.y, b0 < 4u);
+  let d0 = select(u0, -u0, (b0 & 1u) != 0u) + select(v0, -v0, (b0 & 2u) != 0u);
+
+  let u1 = select(x1.y, x1.x, b1 < 8u);
+  let v1 = select(select(x1.z, x1.x, b1 == 12u || b1 == 14u), x1.y, b1 < 4u);
+  let d1 = select(u1, -u1, (b1 & 1u) != 0u) + select(v1, -v1, (b1 & 2u) != 0u);
+
+  let u2 = select(x2.y, x2.x, b2 < 8u);
+  let v2 = select(select(x2.z, x2.x, b2 == 12u || b2 == 14u), x2.y, b2 < 4u);
+  let d2 = select(u2, -u2, (b2 & 1u) != 0u) + select(v2, -v2, (b2 & 2u) != 0u);
+
+  let u3 = select(x3.y, x3.x, b3 < 8u);
+  let v3 = select(select(x3.z, x3.x, b3 == 12u || b3 == 14u), x3.y, b3 < 4u);
+  let d3 = select(u3, -u3, (b3 & 1u) != 0u) + select(v3, -v3, (b3 & 2u) != 0u);
+
+  let m = max(vec4<f32>(0.6) - vec4<f32>(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3)), vec4<f32>(0.0));
+  let m2 = m * m;
+  let m4 = m2 * m2;
+  return dot(m4, vec4<f32>(d0, d1, d2, d3)) * 32.0;
 }
 `))
 
@@ -253,12 +326,13 @@ export function fastSimplex3(p: N, fallback: (v: N) => N = mx_noise_float): THRE
  * MaterialX-calibrated 3D Simplex noise using hardware `f16` vector math on WebGPU devices with
  * `shader-f16`, falling back cleanly to `fallback` (default `mx_noise_float`) on WebGL 2 or
  * non-f16 WebGPU. Scaled (0.5x pos, 0.76x amp) so feature size and contrast match Perlin grain.
+ * `whole`, asked as the shader is built, takes the same noise in full precision (`simplex3F32Wgsl`).
  */
-export function fastNoise3(p: N, fallback: (v: N) => N = mx_noise_float): THREE.Node<'float'> {
+export function fastNoise3(p: N, fallback: (v: N) => N = mx_noise_float, whole?: () => boolean): THREE.Node<'float'> {
   return Fn((_: unknown[], builder: N) => {
     if (useShaderF16(builder)) {
       enableF16(builder)
-      return (simplex3F16({ p: vec3(p).mul(PERLIN_MATCH_SCALE) }) as N).mul(PERLIN_MATCH_WEIGHT)
+      return ((whole?.() ? simplex3F32Wgsl : simplex3F16)({ p: vec3(p).mul(PERLIN_MATCH_SCALE) }) as N).mul(PERLIN_MATCH_WEIGHT)
     }
     return fallback(p)
   })() as unknown as THREE.Node<'float'>

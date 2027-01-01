@@ -12,7 +12,7 @@ import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
 import { buildButtress } from '../../src/world/terrain/alpineCliffs/buttress'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { ShoreBoulders, shoreNearNow } from '../../src/world/terrain/ShoreBoulders'
+import { BOULDER_LOD, SHORE_FULL_RADIUS, ShoreBoulders } from '../../src/world/terrain/ShoreBoulders'
 import { ConiferForest } from '../../src/world/terrain/conifers/coniferForest'
 import { plantShoreBoulders } from '../../src/world/terrain/shoreBoulderLayout'
 import { TerrainOutcroppings } from '../../src/world/terrain/TerrainOutcroppings'
@@ -91,11 +91,14 @@ it.each([4, 373048])('matches the visible surface of every solid Alpine rock on 
       expect(solids.length).toBeGreaterThan(0)
       for (const { x, y, z } of solids) {
         camera.position.set(x, y, z)
-        if (system === rocks) rocks.update()
+        // Long enough for a stone seen from afar a moment ago to finish both hand-overs.
+        const settle = () => { for (let k = 0; k < 5; k++) system.update(1) }
+        if (system === rocks) settle()
         else {
           camera.updateMatrixWorld()
           updateCurve(camera.position, data.size)
           cliffs.refreshVisibility()
+          settle()
         }
         system.syncColliders(x, z)
         const matches: RAPIER.Collider[] = []
@@ -157,11 +160,11 @@ it('keeps a solid stone on the same mesh as the camera bobs across its detail bo
     const radius = 2
     shore.rebuild([{ x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, radius,
       sx: 2, sy: 1, sz: 2, form: 0, kind: 0, rank: 0, solid: true }], 2048)
-    const edge = radius + shoreNearNow()
-    shore.update(edge - 0.6, 0)
+    const edge = radius + BOULDER_LOD.reaches()[0] * radius / SHORE_FULL_RADIUS
+    shore.update({ x: edge - 0.6, y: 0, z: 0 })
     const near = instanceAt(parent, 0, 0).geometry
     // Move far enough to force compaction on both sides of the threshold.
-    shore.update(edge + 0.6, 0)
+    shore.update({ x: edge + 0.6, y: 0, z: 0 }, 1)
     expect(instanceAt(parent, 0, 0).geometry).toBe(near)
   } finally {
     shore.dispose()

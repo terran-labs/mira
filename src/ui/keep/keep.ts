@@ -199,7 +199,7 @@ function statusLine(left: number, right: number, y: number, k = 1): string {
 }
 
 /** A seeded scatter of stars, so the handset sky is the same on every visit. */
-function starField(seed: number, count: number, x: number, y: number, w: number, h: number): string {
+export function starField(seed: number, count: number, x: number, y: number, w: number, h: number): string {
   let s = seed >>> 0
   const rnd = () => {
     s = (s + 0x6d2b79f5) >>> 0

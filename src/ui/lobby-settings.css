@@ -142,24 +142,44 @@ html .mira-shell.exploration-ui:not(.is-playing) .world-inspector.lobby-settings
 /* No rule between the sections: each heading row is its own divider, the same space apart (the
    owner, 17 December 2026, #747). */
 html .mira-shell.exploration-ui:is([data-glass], *) .world-inspector.lobby-settings .wi-card + .wi-card:not([hidden]) { border-top: 0; border-image: none; }
-/* Player Name is a row like the section headings under it: the same type, height and inset as
-   GRAPHICS or SOUND, the name itself at the right where their summaries stand (#747). */
-html .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-player-name {
-  display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; flex: 0 0 auto; box-sizing: border-box;
-  min-height: var(--wi-head, 44px); margin: 0; padding: 0 11px;
-  font: 500 11.5px/1 system-ui, sans-serif; letter-spacing: .18em; text-transform: uppercase;
-  /* The heading keeps one line; the field takes the rest, and drops below it only where even its
-     narrowest no longer fits beside it (a very narrow screen or a large text zoom). */
-  white-space: nowrap;
-  color: var(--s3-ink); text-shadow: var(--halo-under); border: 0;
+.mira-shell.exploration-ui .world-inspector.lobby-settings:not(.is-searching) > .rail-command { display: none; }
+html .mira-shell.exploration-ui .world-inspector.lobby-settings > .rail-command { margin-inline: 10px; }
+html .mira-shell.exploration-ui .world-inspector.lobby-settings > .rail-command > input.wi-search[type=search] { border-radius: var(--halo-r, 999px); }
+/* Player Name uses the unified pillbox text field (#1353): smaller inline left label inside the
+   capsule border and larger editable input beside it, matching Game -> Me. */
+html .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-player-name.wi-pill-field {
+  flex: 0 0 auto;
+  width: calc(100% - 20px);
+  height: 44px;
+  min-height: 44px;
+  margin: 4px 10px 8px;
+  padding: 0;
+  border-radius: 999px;
 }
-html .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-player-name > input {
-  flex: 1 1 7em; min-width: 7em; max-width: 100%; height: auto; min-height: 44px; margin: 0; padding: 0 2px;
-  font: 400 15px/1.2 system-ui, sans-serif; letter-spacing: normal; text-transform: none; text-align: right;
-  color: var(--s3-ink); background: none; border: 0; border-bottom: 1px solid transparent; border-radius: 0; box-shadow: none;
+html .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-player-name.wi-pill-field > .wi-pill-label {
+  font-size: 11.5px;
+  letter-spacing: .04em;
+  text-transform: none;
+  padding: 0 6px 0 16px;
 }
-html .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-player-name > input:is(:hover, :focus) { border-bottom-color: var(--s3-line); outline: none; }
-html[data-focus-by="keyboard"] .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-player-name > input:focus { outline: 2px solid var(--theme-focus-ring, white); outline-offset: 2px; }
+html .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-player-name.wi-pill-field > input.wi-pill-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  padding: 0 16px 0 6px;
+  font: 400 15px/1.2 system-ui, sans-serif;
+  text-align: left;
+  border: 0;
+  border-bottom: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+html[data-focus-by="keyboard"] .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-player-name.wi-pill-field:focus-within {
+  outline: 2px solid var(--theme-focus-ring, white);
+  outline-offset: 2px;
+}
 /* The stack scrolls under the fixed header, whose scroll-revealed rule stays hidden at top
    and fades in once scrolled (card-chrome.css); a card's body does not scroll under its own
    heading here, so it has none (the owner, 22 November 2026: no rule under the Glass heading). */
@@ -179,17 +199,32 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
 .world-inspector.lobby-settings .host-controls legend { display: none; }
 
 /* The card's lower edge: Settings, drawn where the button stands, in the button's type. A press
-   closes the card back into the button. The button itself hides under the card once it is open. */
-.mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-settings-foot {
+   closes the card back into the button. The button itself hides under the card once it is open.
+   Inside the open drawer it never draws a pill border or hover glow box (#1353): hover only
+   transitions the text and icon color smoothly. */
+html .mira-shell.exploration-ui.exploration-ui .world-inspector.lobby-settings > button.lobby-settings-foot {
   position: absolute; right: 0; bottom: 0; z-index: 1; box-sizing: border-box;
   display: flex; align-items: center; justify-content: flex-start; gap: 10px;
   width: var(--gear-width, 148px); height: var(--gear-height, 44px); min-height: 0; margin: 0; padding: 0 16px 0 14px;
   border: 0; border-radius: var(--glass-control-radius, 24px); background: transparent; box-shadow: none; text-shadow: none;
-  color: #fff; font: 500 11.5px/1 system-ui, sans-serif; letter-spacing: .2em; text-transform: uppercase; text-align: left; cursor: pointer;
+  color: rgb(226 232 238 / .8); font: 500 11.5px/1 system-ui, sans-serif; letter-spacing: .2em; text-transform: uppercase; text-align: left; cursor: pointer;
+  transition: color 180ms cubic-bezier(.22, 1, .36, 1), opacity 180ms cubic-bezier(.22, 1, .36, 1), transform 140ms cubic-bezier(.22, 1, .36, 1);
 }
-.mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-settings-foot:hover { background: transparent; box-shadow: none; }
-.mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-settings-foot:focus-visible { outline: 2px solid white; outline-offset: -3px; }
-.world-inspector.lobby-settings > .lobby-settings-foot .lobby-control-icon { width: 16px; height: 16px; flex: none; overflow: visible; }
+html .mira-shell.exploration-ui.exploration-ui .world-inspector.lobby-settings > button.lobby-settings-foot:hover:not(:disabled) {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: #fff;
+}
+html .mira-shell.exploration-ui.exploration-ui .world-inspector.lobby-settings > button.lobby-settings-foot:active:not(:disabled) {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: #fff;
+  transform: scale(.98);
+}
+html .mira-shell.exploration-ui.exploration-ui .world-inspector.lobby-settings > button.lobby-settings-foot:focus-visible { outline: 2px solid white; outline-offset: -3px; }
+.world-inspector.lobby-settings > .lobby-settings-foot .lobby-control-icon { width: 16px; height: 16px; flex: none; overflow: visible; transition: color 180ms cubic-bezier(.22, 1, .36, 1), opacity 180ms cubic-bezier(.22, 1, .36, 1); }
 .world-inspector.lobby-settings > .lobby-settings-foot .lobby-control-icon path { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .lobby-gear-dock .lobby-gear.is-under-card { visibility: hidden; }
 
@@ -207,22 +242,45 @@ html .mira-shell.exploration-ui .world-inspector.lobby-settings .wi-card > .wi-b
   height: 44px;
   margin: 0;
   padding: 0;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: 50%;
   background: none;
   box-shadow: none;
   color: var(--s3-ink);
-  opacity: .78;
+  opacity: .82;
   cursor: pointer;
   pointer-events: auto;
+  --quick-ease: 180ms cubic-bezier(.22, 1, .36, 1);
+  transition: color var(--quick-ease), opacity var(--quick-ease);
 }
-.mira-shell.exploration-ui .lobby-gear-dock .lobby-quick-controls > button:is(:hover, :focus-visible) { opacity: 1; }
-.mira-shell.exploration-ui .lobby-gear-dock .lobby-quick-controls > button:is(:focus, :focus-visible) { outline: none; box-shadow: none; }
-.lobby-mute-icon { width: 20px; height: 20px; overflow: visible; }
-.lobby-mute-icon path { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.mira-shell.exploration-ui .lobby-gear-dock .lobby-quick-controls > button:hover:not(:disabled) {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  opacity: 1;
+  color: #fff;
+}
+.lobby-mute-icon {
+  width: 20px; height: 20px; overflow: visible;
+  transition: transform var(--quick-ease), filter var(--quick-ease);
+}
+.lobby-mute-icon path {
+  fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
+  transition: stroke-width var(--quick-ease);
+}
+.lobby-quick-controls > button:is(:hover, :focus-visible):not(:disabled) .lobby-mute-icon {
+  transform: scale(1.06);
+  filter: drop-shadow(0 0 4px rgb(255 255 255 / .46));
+}
+.lobby-quick-controls > button:is(:hover, :focus-visible):not(:disabled) path { stroke-width: 2; }
+.lobby-quick-controls > button:active:not(:disabled) .lobby-mute-icon { transform: scale(.94); }
+.mira-shell.exploration-ui .lobby-gear-dock .lobby-quick-controls > button:is(:focus, :focus-visible) { opacity: 1; outline: none; box-shadow: none; }
+@media (prefers-reduced-motion: reduce) {
+  .lobby-quick-controls > button:is(:hover, :focus-visible, :active):not(:disabled) .lobby-mute-icon { transform: none; }
+  .lobby-quick-controls .lobby-mute-icon, .lobby-quick-controls .lobby-mute-icon path { transition: none; }
+}
 .lobby-gear-dock.is-open .lobby-quick-controls,
-.mira-shell.biome-banner-open .lobby-gear-dock .lobby-quick-controls,
-.mira-shell:has(.planet-card.is-pinned.is-shown) .lobby-gear-dock .lobby-quick-controls { visibility: hidden; }
+.mira-shell.biome-banner-open .lobby-gear-dock .lobby-quick-controls { visibility: hidden; }
 
 /* Phones: one full-width card with its own close control, as the in-game panels are; the buttons
    step aside while it is open. It takes the height its rows need, up to the whole screen, and

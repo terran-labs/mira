@@ -1,5 +1,5 @@
 import { defineParam } from '../../shared/params'
-import { MathUtils } from 'three/webgpu'
+import { MathUtils, Vector3 } from 'three/webgpu'
 
 const clientLight = { group: 'Light', scope: 'client' } as const
 export const lowSunShadow = defineParam({ ...clientLight, id: 'light.lowSunShadow', label: 'Stabilize low sun shadows', default: true })
@@ -14,6 +14,9 @@ let cachedStartDeg = NaN
 let cachedSinStart = 0
 let cachedEndDeg = NaN
 let cachedSinEnd = 0
+
+/** Unit vector toward the light that casts the shadows now: the sun, or the night's light. Written by Environment. */
+export const shadowLight = new Vector3(0, 1, 0)
 
 export function casterHeight(height: number, horizontal: number, floor: number) {
   const safeFloor = Number.isFinite(floor) ? MathUtils.clamp(floor, 0, 89) : 10

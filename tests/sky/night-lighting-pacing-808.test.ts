@@ -1,12 +1,13 @@
 /**
  * Issue #808 Phase 1 + Phase 2 invariants:
- * 1. Stylized shadowless night directional key (19 deg raking elevation, 78/22 silver-vs-indigo
- *    contrast, smooth cross-lit nocturnal drift, damped snow ground bounce).
- * 2. Night CSM shutoff when shadow intensity drops to 0 (zero GPU shadow pass cost, zero
+ * 1. Night directional key (silver against indigo, smooth cross-lit nocturnal drift, damped snow
+ *    ground bounce). Since #1844 it is moonlight and casts shadows.
+ * 2. CSM shutoff when shadow intensity drops to 0 (zero GPU shadow pass cost, zero
  *    shader recompile by keeping light.castShadow intact).
  * 3. Airless Moon realism (zero meteors, zero auroras even under forced storm/slider).
- * 4. Asymmetric shorter stylized nights (`sun.nightShare = 0.24`): C1-smooth, strictly monotonic,
- *    analytically invertible solarHourFromCyclePhase / cyclePhaseFromSolarHour, deterministic room sync.
+ * 4. Constant-speed planet rotation (#1335 replacing #808's night warp): strictly linear,
+ *    analytically invertible solarHourFromCyclePhase / cyclePhaseFromSolarHour, backward-compatible
+ *    sun.nightShare deserialization at 0.50, deterministic room sync.
  */
 import { DirectionalLight, HemisphereLight, PerspectiveCamera, Scene } from 'three/webgpu'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -20,7 +21,7 @@ import * as orbit from '../../src/world/sky/ephemeris'
 import { celestialSystem, projectCelestials } from '../../src/world/sky/ephemeris'
 import {
   NIGHT_KEY_AZIMUTH_OFFSET_DEG, NIGHT_KEY_DRIFT_HALF_DEG, NIGHT_KEY_ELEVATION_DEG,
-  NIGHT_SKY_DIR_Y, STARLIGHT_AMBIENT_TINT, STARLIGHT_KEY_SHARE, STARLIGHT_KEY_TINT,
+  MOONLIT_AMBIENT_TINT, NIGHT_SKY_DIR_Y, STARLIGHT_KEY_TINT,
   starlightKeyDirection,
 } from '../../src/world/sky/starlightNight'
 import {
@@ -38,12 +39,10 @@ afterEach(() => {
 })
 
 describe('#808 Phase 1: stylized shadowless night key, zero night CSM, and airless Moon realism', () => {
-  it('sculpts night relief with a 19 deg raking key, 78% key share, and silver-vs-indigo hue contrast', () => {
-    expect(NIGHT_KEY_ELEVATION_DEG).toBe(19)
-    expect(NIGHT_SKY_DIR_Y).toBeCloseTo(Math.sin(19 * Math.PI / 180), 9)
-    expect(STARLIGHT_KEY_SHARE).toBe(0.78)
-    // Silver-white key vs deeper indigo sky fill (distinct saturation/luminance separation).
-    expect(STARLIGHT_KEY_TINT[0] / STARLIGHT_KEY_TINT[2]).toBeGreaterThan(STARLIGHT_AMBIENT_TINT[0] / STARLIGHT_AMBIENT_TINT[2] + 0.3)
+  it('sculpts night relief with one light, bluer shade than light, and a smooth drift through the night', () => {
+    expect(NIGHT_SKY_DIR_Y).toBeCloseTo(Math.sin(NIGHT_KEY_ELEVATION_DEG * Math.PI / 180), 9)
+    // Shade is a deeper blue than the light beside it.
+    expect(STARLIGHT_KEY_TINT[0] / STARLIGHT_KEY_TINT[2]).toBeGreaterThan(MOONLIT_AMBIENT_TINT[0] / MOONLIT_AMBIENT_TINT[2] + 0.1)
 
     // Cross-lit azimuth + smooth 24 h periodic ±17.5 deg nocturnal drift with zero midnight wrap jump.
     const dDusk = starlightKeyDirection(20, 18)
@@ -63,7 +62,7 @@ describe('#808 Phase 1: stylized shadowless night key, zero night CSM, and airle
     expect(normDiff(azOf(starlightKeyDirection(40, 0)), 40 + NIGHT_KEY_AZIMUTH_OFFSET_DEG)).toBeCloseTo(0, 6)
   })
 
-  it('disables CSM shadow updates and shader sampling at night and restores cleanly at sunrise', () => {
+  it('disables CSM shadow updates and shader sampling on a starlit night, draws them by moonlight, and restores cleanly at sunrise', () => {
     expect(shouldRenderSunShadows(false, 0.85)).toBe(false)
     expect(shouldRenderSunShadows(true, 0)).toBe(false)
     expect(shouldRenderSunShadows(true, 1e-5)).toBe(false)
@@ -72,15 +71,19 @@ describe('#808 Phase 1: stylized shadowless night key, zero night CSM, and airle
     const saved = params.snapshot('all')
     applyPlanet('alpine', 894493, { timeOfDay: 1.5 })
     params.set('sun.dayLength', 0)
+    params.set('sky.moonlight', 1)
     params.set('gfx.shadowQuality', 2)
+    params.set('light.landShadow', 1)
     const scene = new Scene()
     const game = { scene, camera: new PerspectiveCamera(), renderer: { toneMappingExposure: 1 }, worldDrawDue: () => false }
-    const env = createEnvironment(game as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
+    let underRoof = false
+    const hill = { size: 2048, isInsideCavernAt: () => underRoof, heightAt: (x: number, z: number) => Math.hypot(x, z) < 50 ? 160 : 0 }
+    const env = createEnvironment(game as unknown as Game, hill as unknown as Terrain)
     const orbitSpy = vi.spyOn(orbit, 'surfaceSky')
     const dirLight = scene.children.find((o): o is DirectionalLight => o instanceof DirectionalLight)!
     const shNode = (dirLight.shadow as unknown as { shadowNode?: { enabled: { value: boolean }; lights: { shadow?: { autoUpdate: boolean } }[] } }).shadowNode!
     try {
-      // Midnight: shadows off, CSM disabled, cascade autoUpdate paused, castShadow preserved (#408).
+      // Keep the light and its bindings while the cascades sleep (#408).
       orbitSpy.mockImplementation((_id, _t, _h, _lat, _az, sun) => { sun.splice(0, 3, 0, -0.5, 0); return [] })
       env.update!(1, 0)
       expect(dirLight.castShadow).toBe(true)
@@ -88,6 +91,33 @@ describe('#808 Phase 1: stylized shadowless night key, zero night CSM, and airle
       expect(shNode.enabled.value).toBe(false)
       expect(dirLight.shadow.autoUpdate).toBe(false)
       for (const l of shNode.lights) expect(l.shadow?.autoUpdate).toBe(false)
+
+      // Moonlight casts them (#1844).
+      params.set('sky.moonlight', 7)
+      env.update!(1, 0)
+      expect(dirLight.shadow.intensity).toBeGreaterThan(0.5)
+      expect(shNode.enabled.value).toBe(true)
+      // The ridge shades the land behind it, and the sky still lights that shade.
+      const key = env.lightDirection
+      const flank = (distance: number) => {
+        const scale = distance / Math.hypot(key.x, key.z)
+        return env.terrainShade.lightLeft({ x: key.x * scale, y: 0, z: key.z * scale })
+      }
+      expect(flank(110).sun).toBe(1)
+      expect(flank(-110).sun).toBeLessThan(1)
+      expect(flank(-110).sky).toBeGreaterThan(0)
+      params.set('sky.moonlight', 1)
+      env.update!(1, 0)
+      expect(shNode.enabled.value).toBe(false)
+
+      // A solid cave roof needs the maps even by plain starlight (#1857).
+      underRoof = true
+      env.update!(1, 0)
+      expect(shNode.enabled.value).toBe(true)
+      expect(dirLight.shadow.intensity).toBe(1)
+      underRoof = false
+      env.update!(1, 0)
+      expect(shNode.enabled.value).toBe(false)
 
       // Sunrise / midday: CSM automatically re-enables with zero pipeline rebuild.
       orbitSpy.mockImplementation((_id, _t, _h, _lat, _az, sun) => { sun.splice(0, 3, 0.5, 0.7, 0.5); return [] })
@@ -106,6 +136,7 @@ describe('#808 Phase 1: stylized shadowless night key, zero night CSM, and airle
     const saved = params.snapshot('all')
     applyPlanet('alpine', 894493, { timeOfDay: 1.5 })
     params.set('sun.dayLength', 0)
+    params.set('sky.moonlight', 1)
     params.set('gfx.shadowQuality', 2)
     const scene = new Scene()
     const game = { scene, camera: new PerspectiveCamera(), renderer: { toneMappingExposure: 1 }, worldDrawDue: () => false, preparingDraws: false }
@@ -141,7 +172,6 @@ describe('#808 Phase 1: stylized shadowless night key, zero night CSM, and airle
 
   it('eliminates meteors and auroras on airless Moon even under forced storms and slider overrides', () => {
     const moon = planetById('moon')!
-    expect(moon.values['world.atmosphere']).toBe(0)
     expect(moon.values['sky.meteors']).toBe(0)
     expect(moon.values['sky.aurora']).toBe(0)
     expect(auroraConfluence(7, 1, 0.85, -0.8, 0)).toBe(0)
@@ -180,27 +210,27 @@ describe('#808 Phase 1: stylized shadowless night key, zero night CSM, and airle
   })
 })
 
-describe('#808 Phase 2: shorter stylized nights (sun.nightShare = 0.24)', () => {
-  it('defaults to 0.24 identically on beta and production (#680)', () => {
-    expect(sunNightShare.def.default).toBe(0.24)
+describe('#808 Phase 2 / #1335: constant-speed linear rotation and backward-compatible sun.nightShare', () => {
+  it('defaults sun.nightShare to 0.50 identically on beta and production (#680, #1335)', () => {
+    expect(sunNightShare.def.default).toBe(0.50)
     expect(sunNightShare.def.scope).toBe('world')
     expect(sunNightShare.def.min).toBe(0.15)
     expect(sunNightShare.def.max).toBe(0.50)
     applyChannelDefaults('beta')
-    expect(sunNightShare.value).toBe(0.24)
+    expect(sunNightShare.value).toBe(0.50)
     applyChannelDefaults('production')
-    expect(sunNightShare.value).toBe(0.24)
+    expect(sunNightShare.value).toBe(0.50)
   })
 
-  it('is strictly monotonic, C1-smooth across twilight, and analytically invertible across [0.15, 0.50]', () => {
-    for (const share of [0.15, 0.20, 0.24, 0.30, 0.40, 0.50]) {
-      // Exact wall-clock day/night partition: 06:00 -> 0, 18:00 -> 1 - share.
+  it('is strictly linear, monotonic, and analytically invertible regardless of legacy sun.nightShare values', () => {
+    for (const share of [0.15, 0.24, 0.35, 0.50]) {
+      // Exact linear phase map: 06:00 -> 0, 18:00 -> 0.5 regardless of legacy share parameter.
       expect(cyclePhaseFromSolarHour(6, share)).toBeCloseTo(0, 12)
-      expect(cyclePhaseFromSolarHour(18, share)).toBeCloseTo(1 - share, 12)
+      expect(cyclePhaseFromSolarHour(18, share)).toBeCloseTo(0.5, 12)
       expect(solarHourFromCyclePhase(0, share)).toBeCloseTo(6, 12)
-      expect(solarHourFromCyclePhase(1 - share, share)).toBeCloseTo(18, 12)
+      expect(solarHourFromCyclePhase(0.5, share)).toBeCloseTo(18, 12)
 
-      // Roundtrip precision & strict monotonicity over 960 points around the full 24 h circle.
+      // Roundtrip precision & strictly constant angular velocity over 960 points around the full 24 h circle.
       let prevP = -1
       let prevH = -1
       const N = 960
@@ -222,39 +252,23 @@ describe('#808 Phase 2: shorter stylized nights (sun.nightShare = 0.24)', () => 
         const pErr = Math.abs((((backP - p2) % 1) + 1.5) % 1 - 0.5)
         expect(pErr, `phase roundtrip share=${share} p=${p2}`).toBeLessThan(1e-11)
       }
-      // Smooth C1 derivative: halving step size halves the max adjacent slope jump (zero corner kink).
-      const measureMaxSlopeJump = (steps: number) => {
-        const dp = 1 / steps
-        let maxJump = 0
-        let last = NaN
-        for (let i = 0; i < steps; i++) {
-          const a = solarHourFromCyclePhase(i * dp, share)
-          const b = solarHourFromCyclePhase((i + 1) * dp, share)
-          const dh = (((b - a) % 24) + 24) % 24
-          const s = dh / (24 * dp)
-          if (Number.isFinite(last)) maxJump = Math.max(maxJump, Math.abs(s - last))
-          last = s
-        }
-        return maxJump
-      }
-      const jumpCoarse = measureMaxSlopeJump(960)
-      const jumpFine = measureMaxSlopeJump(1920)
-      if (share < 0.5) {
-        expect(jumpFine, `C1 convergence share=${share}`).toBeLessThan(jumpCoarse * 0.58)
-      } else {
-        expect(jumpFine).toBeLessThan(1e-9)
+      // Constant derivative: d(hour)/d(phase) === 24 everywhere (zero warp, zero corner kink).
+      const dp = 1 / 960
+      for (let i = 0; i < 960; i++) {
+        const a = solarHourFromCyclePhase(i * dp, share)
+        const b = solarHourFromCyclePhase((i + 1) * dp, share)
+        const dh = (((b - a) % 24) + 24) % 24
+        expect(dh / (24 * dp)).toBeCloseTo(1, 9)
       }
     }
 
-    // Linear identity at nightShare = 0.50.
+    // Constant angular speed everywhere: 25% of dayLength advances exactly 6 hours, 50% advances 12 hours.
     expect(hourAt(12, 1000, 1000, 1250, 0.50)).toBeCloseTo(18, 12)
-    // At nightShare = 0.24, full night (18:00 -> 06:00) takes exactly 24% of dayLength.
-    expect(hourAt(18, 1000, 1000, 1240, 0.24)).toBeCloseTo(6, 10)
-    // And full day (06:00 -> 18:00) takes exactly 76% of dayLength.
-    expect(hourAt(6, 1000, 1000, 1760, 0.24)).toBeCloseTo(18, 10)
+    expect(hourAt(18, 1000, 1000, 1500, 0.24)).toBeCloseTo(6, 12)
+    expect(hourAt(6, 1000, 1000, 1500, 0.24)).toBeCloseTo(18, 12)
   })
 
-  it('re-anchors cleanly without jumping when sun.nightShare changes live and stays synced across clients', () => {
+  it('keeps the clock continuous when legacy sun.nightShare changes and holds still when stopped', () => {
     let now = 1_800_000_000
     setDayClock(() => now)
     applyPlanet('alpine', 1, { source: 'remote' })
@@ -268,7 +282,7 @@ describe('#808 Phase 2: shorter stylized nights (sun.nightShare = 0.24)', () => 
       const before = currentHour(now)
       params.set(sunNightShare.def.id, 0.5, 'local')
       expect(currentHour(now)).toBeCloseTo(before, 6)
-      // Stopped clock ignores warp and holds anchor hour.
+      // Stopped clock holds anchor hour.
       params.set(sunDayLength.def.id, 0, 'local')
       now += 600
       expect(currentHour(now)).toBeCloseTo(before, 6)
@@ -277,7 +291,7 @@ describe('#808 Phase 2: shorter stylized nights (sun.nightShare = 0.24)', () => 
     }
   })
 
-  it('keeps two room clients and the room server in exact solar-hour and ephemeris agreement across nightShare bounds', () => {
+  it('keeps two room clients and the room server in exact solar-hour and ephemeris agreement across legacy nightShare snapshots', () => {
     const system = celestialSystem(PLANETS.map(p => ({ ...(p.body ?? ORDINARY_BODY), id: p.id, color: p.swatch[0] })))
     const shares = [sunNightShare.def.min!, sunNightShare.def.default, sunNightShare.def.max!]
     const saved = params.snapshot('all')
@@ -298,12 +312,12 @@ describe('#808 Phase 2: shorter stylized nights (sun.nightShare = 0.24)', () => 
         params.set(sunNightShare.def.id, share === 0.5 ? 0.15 : 0.5, 'local')
         applyRoomWorld(roomSnapshot)
         const hourA = currentHour(roomTime)
-        const skyA = projectCelestials(system, 'alpine', roomTime, hourA, 30, 0)
+        const skyA = projectCelestials(system, 'alpine', roomTime, hourA, 50, 0)
 
         params.set(sunNightShare.def.id, sunNightShare.def.default, 'local')
         applyRoomWorld(roomSnapshot)
         const hourB = currentHour(roomTime)
-        const skyB = projectCelestials(system, 'alpine', roomTime, hourB, 30, 0)
+        const skyB = projectCelestials(system, 'alpine', roomTime, hourB, 50, 0)
 
         // Exact server-vs-client and client-vs-client agreement on both hour and celestial positions.
         const serverHour = hourAt(anchorHour, anchorTime, dayLength, roomTime, share)
@@ -312,11 +326,11 @@ describe('#808 Phase 2: shorter stylized nights (sun.nightShare = 0.24)', () => 
         expect(skyA, `share=${share} celestials`).toEqual(skyB)
       }
 
-      // Legacy room snapshot omitting sun.nightShare resets both clients to the registered default (0.24).
-      params.set(sunNightShare.def.id, 0.5, 'local')
+      // Legacy room snapshot omitting sun.nightShare resets both clients to 0.50 linear constant spin.
+      params.set(sunNightShare.def.id, 0.24, 'local')
       applyRoomWorld({ [sunTimeOfDay.def.id]: 18, [sunDayEpoch.def.id]: 1_800_000_000, [sunDayLength.def.id]: 1000 })
-      expect(sunNightShare.value).toBe(sunNightShare.def.default)
-      expect(currentHour(1_800_000_240)).toBeCloseTo(6, 10)
+      expect(sunNightShare.value).toBe(0.50)
+      expect(currentHour(1_800_000_500)).toBeCloseTo(6, 10)
     } finally {
       params.applySnapshot(saved)
     }

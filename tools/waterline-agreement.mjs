@@ -11,7 +11,13 @@
  * its fragments at the near plane green, which is where the near plane cuts the mesh: the drawn
  * edge. Per screen column, the distance from the green band's centre to the nearest red edge.
  * Columns where either is missing (the line is off screen, or the cut is hidden) are skipped and
- * counted. Fails if any frame's 95th percentile exceeds MAX_PX.
+ * counted. Fails if any frame's 95th percentile exceeds MAX_PX, or if a sea and pose is measured at
+ * no height at all: a run that saw no waterline has shown nothing.
+ *
+ * Filmed at midnight with the exposure held: the eye's adaptation washes the red marker to orange and
+ * the green one to white, and the scene itself stays black behind them.
+ *
+ * Runs on the Tropic. It used Alpine until the Sierra (#762) left that world without open deep sea.
  */
 import { chromium } from 'playwright-core'
 import { execFileSync } from 'node:child_process'
@@ -19,6 +25,8 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { serveStable } from './serve-stable.mjs'
 
 const MAX_PX = 3
+/** A frame counts as measured from this share of its columns: fewer are bubbles and specks. */
+const MIN_COLUMNS = 0.05
 const argv = process.argv.slice(2)
 const opt = (n, d) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : d }
 const [out, dir] = argv
@@ -46,11 +54,13 @@ for (const viewport of sizes) {
   const ctx = await browser.newContext(phone ? { viewport, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } : { viewport })
   const page = await ctx.newPage()
   page.on('pageerror', (e) => report.errors.push(e.message))
-  await page.goto(`http://127.0.0.1:${port}/?autoplay=1&vehicle=buggy&planet=alpine&seed=4&room=wla${Date.now().toString(36)}&daydream=0${webgl ? '&webgl=1' : ''}`)
+  await page.goto(`http://127.0.0.1:${port}/?autoplay=1&vehicle=buggy&planet=archipelago&seed=4&room=wla${Date.now().toString(36)}&daydream=0${webgl ? '&webgl=1' : ''}`)
   await page.waitForFunction(() => window.mira?.game.tick > 30 && window.mira.shell.playing, null, { timeout: 240000 })
   await page.evaluate(() => {
     const s = window.mira
-    s.params.set('bots.count', 0); s.params.set('sun.timeOfDay', 11); s.params.set('sun.dayLength', 0)
+    s.params.set('bots.count', 0); s.params.set('sun.dayLength', 0)
+    // The hour is the planet's: without spatialScale 0 the spot's own hour depends on where it lies.
+    s.params.set('sun.spatialScale', 0); s.params.set('sun.timeOfDay', 0); s.params.set('sky.autoExposure', 0)
     const q = s.game.quality; q.setAuto?.(false); q.setLevel(3)
     // No post effects: set after quality.setLevel, which enables post.on and post.bloom from level 1 upward.
     s.params.set('post.on', false); s.params.set('post.bloom', 0)
@@ -71,12 +81,17 @@ for (const viewport of sizes) {
     }
     const canvas = s.game.canvas ?? document.querySelector('canvas')
     for (const el of document.body.querySelectorAll('*')) if (el !== canvas && !el.contains(canvas)) el.style.visibility = 'hidden'
-    const t = s.terrain, size = t.wrapSize, depth = (x, z) => t.liquidHeightAt(x, z) - t.heightAt(x, z)
-    outer: for (let gx = -size / 2; gx < size / 2; gx += 32) for (let gz = -size / 2; gz < size / 2; gz += 32) {
-      let ok = depth(gx, gz) > 25
-      for (let k = -200; k <= 200 && ok; k += 50) ok = depth(gx + k, gz) > 25 && depth(gx, gz + k) > 25
-      if (ok) { window.wlaSpot = { x: gx, z: gz }; break outer }
+    // The most open sea on the world: the place whose shallowest point within 200 m, along x and z,
+    // is deepest. Shallow water would break the waves and hide the cut.
+    const t = s.terrain, size = t.wrapSize
+    const depth = (x, z) => (t.liquidKindAt(x, z) === 'water' ? t.liquidHeightAt(x, z) - t.heightAt(x, z) : -1)
+    let best = 0
+    for (let gx = -size / 2; gx < size / 2; gx += 32) for (let gz = -size / 2; gz < size / 2; gz += 32) {
+      let least = depth(gx, gz)
+      for (let k = -200; k <= 200 && least > best; k += 50) least = Math.min(least, depth(gx + k, gz), depth(gx, gz + k))
+      if (least > best) { best = least; window.wlaSpot = { x: gx, z: gz, depth: least } }
     }
+    if (best < 8) throw new Error(`no open sea: the best place is ${best.toFixed(1)} m deep`)
     // Shader work, to show the probe builds nothing during the run after the first switch.
     const b = s.game.renderer.backend
     let work = 0
@@ -100,6 +115,10 @@ for (const viewport of sizes) {
     window.wlaFreeze = (on) => { window.wlaClock = on && clock ? clock.now() : null }
   })
   await page.waitForTimeout(6000)
+  await page.waitForFunction(() => !window.mira.shell.qualityVeil, null, { timeout: 120000 })
+  report.spot = await page.evaluate(() => window.wlaSpot)
+  report.drawn = await page.evaluate(() => window.mira.game.backend)
+  console.log('spot', JSON.stringify(report.spot), 'drawing with', report.drawn)
   // No post effects: set after quality level transition settles so async preset application cannot re-enable bloom.
   await page.evaluate(() => { window.mira.params.set('post.on', false); window.mira.params.set('post.bloom', 0) })
   await page.waitForTimeout(300)
@@ -122,8 +141,8 @@ for (const viewport of sizes) {
       const hits = []
       for (let y = 1; y < c.height; y++) {
         const i = (y * c.width + x) * 4, j = ((y - 1) * c.width + x) * 4
-        if (kind === 'red') { const a = d[i] > 128 && d[i + 1] < 64, b = d[j] > 128 && d[j + 1] < 64; if (a !== b) hits.push(y) }
-        else if (d[i + 1] > 180 && d[i + 1] - Math.max(d[i], d[i + 2]) > 50) hits.push(y)
+        if (kind === 'red') { const a = d[i] > 128 && d[i] - Math.max(d[i + 1], d[i + 2]) > 80, b = d[j] > 128 && d[j] - Math.max(d[j + 1], d[j + 2]) > 80; if (a !== b) hits.push(y) }
+        else if (d[i + 1] > 100 && d[i + 1] - Math.max(d[i], d[i + 2]) > 50) hits.push(y)
       }
       // The green band lies against the cut on the drawn side: its pixel nearest the line is the cut.
       rows.push(hits)
@@ -190,13 +209,19 @@ for (const viewport of sizes) {
           gaps.push(best)
         }
         gaps.sort((a, b) => a - b)
-        const at = (q) => (gaps.length ? gaps[Math.min(gaps.length - 1, Math.floor(gaps.length * q))] : null)
+        const seen = gaps.length >= red.width * MIN_COLUMNS
+        const at = (q) => (seen ? gaps[Math.min(gaps.length - 1, Math.floor(gaps.length * q))] : null)
         const limitPx = MAX_PX * (phone ? 2 : 1)
         const name = `${report.backend}-${viewport.width}x${viewport.height}-${seaName}-${poseName}-${h >= 0 ? '+' : ''}${h.toFixed(2)}m`
         bands.sort((a, b) => a - b)
-        const row = { name, columns: gaps.length, skipped, p50: at(0.5), p95: at(0.95), max: gaps.at(-1) ?? null, limitPx, bandPx: bands.length ? bands[Math.floor(bands.length / 2)] : null }
+        const row = { name, group: `${viewport.width}x${viewport.height}-${seaName}-${poseName}`, columns: gaps.length, skipped, p50: at(0.5), p95: at(0.95), max: seen ? gaps.at(-1) : null, limitPx, bandPx: bands.length ? bands[Math.floor(bands.length / 2)] : null }
         row.pass = row.p95 === null || row.p95 <= limitPx
-        if (row.p95 === null && saved < 4) { saved++; await writeFile(`${out}/${name}-red.png`, shots[1]); await writeFile(`${out}/${name}-green.png`, shots[2]) }
+        if (row.p95 === null) {
+          // What each marker showed on its own, and the state it was drawn in: which of the two is missing.
+          row.redColumns = red.rows.filter((x) => x.length).length; row.greenColumns = green.rows.filter((x) => x.length).length
+          row.state = await page.evaluate(() => { const s = window.mira, p = s.params; return { level: s.game.quality.level, post: p.get('post.on').value, hour: p.get('sun.timeOfDay').value, exposure: s.game.renderer.toneMappingExposure, camera: s.game.camera.position.toArray(), surface: s.terrain.liquidHeightAt(window.wlaSpot.x, window.wlaSpot.z) } })
+        }
+        if (row.p95 === null && saved < 12) { saved++; await writeFile(`${out}/${name}-red.png`, shots[1]); await writeFile(`${out}/${name}-green.png`, shots[2]) }
         if (!row.pass) { await writeFile(`${out}/${name}-red.png`, shots[1]); await writeFile(`${out}/${name}-green.png`, shots[2]) }
         report.frames.push(row)
         console.log(JSON.stringify(row))
@@ -209,7 +234,8 @@ for (const viewport of sizes) {
 await browser.close()
 await new Promise((r) => app.server.close(r))
 const measured = report.frames.filter((f) => f.p95 !== null)
-report.summary = { frames: report.frames.length, measured: measured.length, failed: report.frames.filter((f) => !f.pass).length, worstP95: Math.max(0, ...measured.map((f) => f.p95)) }
+const unseen = [...new Set(report.frames.map((f) => f.group))].filter((g) => !measured.some((f) => f.group === g))
+report.summary = { frames: report.frames.length, measured: measured.length, failed: report.frames.filter((f) => !f.pass).length, worstP95: Math.max(0, ...measured.map((f) => f.p95)), unseen }
 await writeFile(`${out}/report-${report.backend}.json`, JSON.stringify(report, null, 1))
 console.log(JSON.stringify(report.summary), 'errors', report.errors.length)
-process.exit(report.summary.failed ? 1 : 0)
+process.exit(report.summary.failed || (!shotList.length && (unseen.length || !measured.length)) ? 1 : 0)

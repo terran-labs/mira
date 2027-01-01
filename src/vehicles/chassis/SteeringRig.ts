@@ -6,8 +6,8 @@
  *             authority curve (`SteerAuthority`).
  *   Rears     turn against the fronts at low speed for a tight circle, by up to `rearSteer`,
  *             fading out over `rearFade` m/s. A tandem axle takes its `steerShare` of that.
- *   Crab      Q and E: every wheel turns the same way by one angle, easing to CRAB_FAST of it
- *             over CRAB_FADE, so the truck moves diagonally without turning.
+ *   Crab      Q and E turn every wheel the same way. The angle eases to the truck's
+ *             retained share over CRAB_FADE so it moves diagonally without turning.
  *   Air       with no wheel on the ground nothing grips, so the speed limits mean nothing: the
  *             fronts and the rears reach their slow-speed angles (`airReach` blends to that),
  *             which spins the wheels' gyroscopes over for a landing (BrushDrivetrain airborneGyro).
@@ -53,6 +53,8 @@ export interface SteerLimits {
   rearSteer: number
   /** Crab steer angle, degrees. */
   crabAngle: number
+  /** Fraction of crab lock retained at speed. Trucks without a setting keep CRAB_FAST. */
+  crabFast?: number
   /** The tyres' grip, as a multiple of load. */
   grip: number
   /** Share of the grip a full input asks for at speed (see `gripAuthority`). */
@@ -69,7 +71,7 @@ export interface SteerLimits {
 /** `front` and `rear` are each end's steering; `same` is crab steer, added to every wheel whole. */
 export interface SteerOut { front: number; rear: number; same: number }
 
-/** Speeds over which crab steer eases to CRAB_FAST of its angle: at speed a small angle is already a lane change. */
+/** Speed range (m/s) for the transition to high-speed crab lock and its default share. */
 export const CRAB_FADE = [12, 30] as const
 export const CRAB_FAST = 0.3
 
@@ -90,7 +92,7 @@ export function steerRig(steer: number, crab: number, speed: number, wheelbase: 
   const rearFull = Math.min(limits.rearSteer * RAD, front)
   const rearGround = Math.min(limits.rearSteer * RAD, groundFront) * (1 - smooth(v, limits.rearFadeFrom, Math.max(limits.rearFadeFrom + 1e-3, limits.rearFadeTo)))
   const rear = rearGround + (rearFull - rearGround) * air
-  const crabEase = 1 - (1 - CRAB_FAST) * smooth(v, CRAB_FADE[0], CRAB_FADE[1])
+  const crabEase = 1 - (1 - (limits.crabFast ?? CRAB_FAST)) * smooth(v, CRAB_FADE[0], CRAB_FADE[1])
   const same = -crab * limits.crabAngle * RAD * (crabEase + (1 - crabEase) * air)
   // (+ 0: a product with an input's 0 can be -0.)
   out.front = -steer * front + 0

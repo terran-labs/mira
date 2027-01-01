@@ -9,7 +9,7 @@ import { leadsMoveBears } from '../../src/world/creatures/glacialFauna/habitat'
 import type { GlacialResidentsHandle } from '../../src/world/creatures/glacialFauna'
 import { iceWorldOf } from '../../src/world/creatures/iceFauna'
 import { crossingPenguinAt, planLeadCrossings } from '../../src/world/creatures/iceFauna/leadPenguins'
-import { leadDepthAt, narwhalAt, narwhalShoreward, nextNarwhalMeeting, planNarwhals } from '../../src/world/creatures/iceFauna/narwhals'
+import { leadDepthAt, narwhalAt, narwhalShoreward, nextNarwhalBlow, nextNarwhalMeeting, planNarwhals } from '../../src/world/creatures/iceFauna/narwhals'
 import { planIce } from '../../src/world/creatures/iceFauna/plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt } from '../../src/world/creatures/iceFauna/pose'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
@@ -17,18 +17,22 @@ import { planResidents } from '../../src/world/creatures/glacialFauna/residents'
 import { meetFind, planWay, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
+import { NotingSampler } from '../../src/world/terrain/groundTiles'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { emptyLeadPlan, iceTopAt, leadEdgeAt, leadPlanOf, LEAD_WATER_EPS, nearestLead, RAGGED_AMP } from '../../src/world/terrain/seaLeads'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
+import { plantGround, plantGrottos } from '../../tools/lib/plantGround'
 import { planGlacialFlora } from '../../src/world/terrain/glacialFlora/glacialPlacement'
 import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
 import { arrivalPlacesOf, materializationPointOf, spawnPointAt } from '../../src/world/terrain/spawn'
+import { LONG_SWEEPS, sweepName } from '../longSweeps'
 import { sharedTerrain } from './sharedTerrain'
 
 afterEach(() => { applyPlanet('volcanic', 1); snapSeaLevel() })
 
-function world(seed: number) {
+const worldCache = new Map<number, ReturnType<typeof buildWorld>>()
+function buildWorld(seed: number) {
   applyPlanet('ice', seed)
   snapSeaLevel()
   const data = sharedTerrain(seed, currentTerrainSettings()), sampler = new HeightSampler(data), keeper = new LeadKeeper()
@@ -45,15 +49,34 @@ function world(seed: number) {
     liquidHeightAt: (x, z) => heightAt(x, z) < sea - LEAD_WATER_EPS ? sea : -Infinity,
     upAt: (x, z) => { sampler.normalAt(x, z, up); return sampler.heightAt(x, z) > sea ? up.y : 1 },
   }
-  return { data, sampler, leads, ground, plants: planGlacialFlora(sampler).map(glacialFootprint) }
+  const grottos = plantGrottos(sampler, plantGround(sampler, sea).liquid)
+  const plants = planGlacialFlora(sampler, { grottos }).map(glacialFootprint)
+  const plans = planResidents(data, sampler, 1, undefined, undefined, plants, leads)
+  return { data, sampler, leads, ground, plants, plans, sea }
 }
 
-it('puts no camp, bear, plant or start of a visit over a crack or a pool, on forty frozen seas', () => {
+function world(seed: number) {
+  let entry = worldCache.get(seed)
+  if (!entry) {
+    entry = buildWorld(seed)
+    worldCache.set(seed, entry)
+  } else {
+    applyPlanet('ice', seed)
+    snapSeaLevel()
+  }
+  return entry
+}
+
+// 12 frozen seas (including 14 and public Glacial 526290) block every run; all 41 run under `npm run test:sweeps` (#1570).
+const CORE_SEEDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14]
+const ALL_SEEDS = Array.from({ length: 40 }, (_, i) => i + 1)
+const SEEDS = LONG_SWEEPS ? ALL_SEEDS : CORE_SEEDS
+
+it(sweepName(false, 'puts no camp, bear, plant or start of a visit over a crack or a pool, on frozen seas'), () => {
   let bears = 0, camps = 0, starts = 0, cracked = 0
-  for (let seed = 1; seed <= 40; seed++) {
-    const { data, sampler, leads, ground, plants } = world(seed)
+  for (const seed of SEEDS) {
+    const { data, sampler, leads, ground, plants, plans } = world(seed)
     if (leads.count) cracked++
-    const plans = planResidents(data, sampler, 1, undefined, undefined, plants, leads)
     const dry = (what: string, x: number, z: number, room: number) => {
       // Whatever the ragged edge does there.
       const near = nearestLead(leads, x, z, room + RAGGED_AMP * leads.ragged, { x: 0, z: 0, hx: 1, hz: 0, edge: 0, open: 0 })
@@ -91,15 +114,15 @@ it('puts no camp, bear, plant or start of a visit over a crack or a pool, on for
     for (const p of [pad, ...arrivalPlacesOf(sampler) ?? [], ...[0, 1, 2, 3, 4, 5, 6, 7].map(i => spawnPointAt(sampler, i))]) dry('an arrival', p.x, p.z, 4)
   }
   console.info('open water homes', { cracked, camps, bears, starts })
-  expect(cracked, 'most of these seas have open water').toBeGreaterThan(30)
-  expect(Math.min(camps, bears, starts), 'somebody lives there to be checked').toBeGreaterThan(20)
+  expect(cracked, 'most of these seas have open water').toBeGreaterThan(Math.floor(SEEDS.length * 0.75))
+  expect(Math.min(camps, bears, starts), 'somebody lives there to be checked').toBeGreaterThan(Math.floor(SEEDS.length * 0.5))
 }, 240_000)
 
-it('keeps the penguins, seals and foxes on solid ice and off the bears\' and the Yetis\' ground, and the narwhals in open water, on forty frozen seas', () => {
+it('keeps the penguins, seals and foxes on solid ice and off the bears\' and the Yetis\' ground, and the narwhals in open water, on frozen seas', () => {
   const lives = { files: 0, foxes: 0, seals: 0, crossings: 0, pods: 0 }, wrong: string[] = []
-  for (let seed = 1; seed <= 40; seed++) {
-    const { data, sampler, leads, plants } = world(seed)
-    const plans = planResidents(data, sampler, 1, undefined, undefined, plants, leads), homes = [plans.yeti, ...plans.bears]
+  for (const seed of SEEDS) {
+    const { data, sampler, leads, plans } = world(seed)
+    const homes = [plans.yeti, ...plans.bears]
     const { clear } = besideResidents({ data } as WorldFaunaContext, { plans } as GlacialResidentsHandle)
     const ice = iceWorldOf(data, sampler, seaLevel(), clear, leads), crossings = planLeadCrossings(ice, leads)
     const plan = planIce(ice, crossings), body = newBody(), said = new Set<string>()
@@ -112,8 +135,12 @@ it('keeps the penguins, seals and foxes on solid ice and off the bears\' and the
     for (const file of plan.files) for (let m = 0; m < file.members.length; m++) for (let t = 0; t < file.period; t += .5) {
       penguinAt(file, m, ice, t, body, newPenguinPose()); walks('a penguin')
     }
+    const shore = plan.seals.find(s => s.haulOut)
     for (const round of plan.foxes) for (const which of [0, 1] as const) for (let t = 0; t < plan.files[round.file].period; t += .5) {
       foxAt(round, plan.files[round.file], which, ice, t, body, newFoxPose()); walks('a fox')
+      if (shore) for (const [x,z] of [shore.a, shore.b]) {
+        if (Math.hypot(wrapDelta(body.x,x,data.size),wrapDelta(body.z,z,data.size)) < 2) say('a fox','through a resting seal')
+      }
     }
     for (const [i, seal] of plan.seals.entries()) for (let t = 0; t < seal.period; t += .5) { sealAt(seal, i, ice, t, body, newSealPose()); walks('a seal') }
     lives.crossings += crossings.length
@@ -130,9 +157,9 @@ it('keeps the penguins, seals and foxes on solid ice and off the bears\' and the
       if (!(body.y < pod.sea)) say('a narwhal', 'above the water')
     }
   }
-  console.info('ice animals on forty seas', JSON.stringify(lives))
+  console.info('ice animals on frozen seas', JSON.stringify(lives))
   expect(wrong).toEqual([])
-  expect(Math.min(...Object.values(lives)), 'every kind lives somewhere to be checked').toBeGreaterThan(5)
+  expect(Math.min(...Object.values(lives)), 'every kind lives somewhere to be checked').toBeGreaterThan(LONG_SWEEPS ? 5 : 1)
 }, 240_000)
 
 /**
@@ -142,10 +169,10 @@ it('keeps the penguins, seals and foxes on solid ice and off the bears\' and the
 it('brings the narwhals to the ice edge to breathe and to greet, wherever the lead allows it', () => {
   const edge: number[] = [], middle: number[] = [], none: number[] = [], wrong: string[] = [], far = { near: Infinity, far: 0 }, most = { speed: 0, turn: 0 }
   let shown = 0, across = 0, starts = 0
+  const waits: number[] = []
   const planning: number[] = []
-  for (const seed of [...Array.from({ length: 40 }, (_, i) => i + 1), 526290]) {
-    const { data, sampler, leads, ground, plants } = world(seed), sea = seaLevel()
-    const plans = planResidents(data, sampler, 1, undefined, undefined, plants, leads)
+  for (const seed of [...SEEDS, 526290]) {
+    const { data, sampler, leads, ground, plans, sea } = world(seed)
     const { clear } = besideResidents({ data } as WorldFaunaContext, { plans } as GlacialResidentsHandle)
     const ice = iceWorldOf(data, sampler, sea, clear, leads), before = performance.now(), pod = planNarwhals(ice, leads, data.cell)
     planning.push(Math.round(performance.now() - before))
@@ -167,15 +194,20 @@ it('brings the narwhals to the ice edge to breathe and to greet, wherever the le
       // Across the way the pod lies or swims, within 45 degrees.
       if (Math.abs(dx * -turn.hz + dz * turn.hx) / l < .71) across++
     }
-    // Every breath out of the rest, by the one who leads.
-    const lead = pod.members[0]
-    for (let k = 0; k * lead.breathEvery < pod.period - 1; k++) {
-      const t = 3.5 - lead.breathPhase + k * lead.breathEvery
-      narwhalAt(pod, 0, leads, ice, data.cell, t, body, pose)
+    // How long a visitor waits for the next to come up, at 24 moments of the round.
+    for (let k = 0; k < 24; k++) {
+      const t = 1_800_000_000 + (k + .5) * pod.period / 24, wait = nextNarwhalBlow(pod, t).t - t
+      waits.push(wait)
+      if (!(wait < 52)) say('the wait', `${wait.toFixed(1)} s`)
+    }
+    // Every breath out of the rest, by whichever adult.
+    for (let next = nextNarwhalBlow(pod, 0); next.t < pod.period; next = nextNarwhalBlow(pod, next.t + .01)) {
+      const { m, t } = next
+      narwhalAt(pod, m, leads, ice, data.cell, t, body, pose)
       if (body.act !== 'breathe') continue
       if (pose.blowhole > .5 && body.y > sea - .6) shown++; else say('a breath', `at ${body.y.toFixed(2)} over a sea at ${sea.toFixed(2)}`)
       off(body.x, body.z, 'a breath')
-      visit(body.x, body.z, t, narwhalShoreward(pod, t), 'a breath')
+      if (!m) visit(body.x, body.z, t, narwhalShoreward(pod, t), 'a breath')
     }
     const meet = nextNarwhalMeeting(pod, data.size, 0)!
     off(meet.x, meet.z, 'the greeting')
@@ -204,7 +236,8 @@ it('brings the narwhals to the ice edge to breathe and to greet, wherever the le
       }
     }
   }
-  console.info('narwhals at the ice edge', JSON.stringify({ worlds: edge.length, keepTheMiddle: middle, noPod: none, shown, starts, across, metresOff: far, most, planningMs: planning.sort((a, b) => a - b).filter((_, i, all) => i === all.length >> 1 || i > all.length - 4) }))
+  waits.sort((a, b) => a - b)
+  console.info('narwhals at the ice edge', JSON.stringify({ wait: [.5, .95, .999].map(q => +waits[Math.floor(waits.length * q)].toFixed(1)), worlds: edge.length, keepTheMiddle: middle, noPod: none, shown, starts, across, metresOff: far, most, planningMs: planning.sort((a, b) => a - b).filter((_, i, all) => i === all.length >> 1 || i > all.length - 4) }))
   expect(wrong).toEqual([])
   expect(edge).toEqual(expect.arrayContaining([14, 526290]))
   expect(across, 'a visitor looks across the pod').toBe(starts)
@@ -224,6 +257,13 @@ it('walks the bears round a crack that opens on their way, the same for whoever 
     for (let i = 0; i < path.n; i++, walked++) expect(leadEdgeAt(opened, path.x[i], path.z[i])).toBeGreaterThan(spec.species.radius * spec.scale)
   }
   expect(walked, 'the bears still walk').toBeGreaterThan(0)
+  // Somebody shaping land far off meanwhile (#542): the rounds they had are taken over, but none whose crack has moved.
+  const walks = (of: typeof after) => [...of.yetiPlan.groups, ...of.bearPlan.groups].map(({ stops, members }) => ({ stops, ways: members.map(m => m.legs.map(({ path }) => [path.x, path.z])) }))
+  const noting = new NotingSampler(data)
+  noting.ask()
+  const had = planResidents(data, noting, 1, undefined, undefined, plants, solid)
+  expect(had.found.rounds.size, 'rounds to take over').toBeGreaterThan(0)
+  expect(walks(planResidents(data, noting, 1, undefined, undefined, plants, opened, { plans: had, untouched: () => true }))).toEqual(walks(after))
   // The camp is on land and does not move for it.
   expect(after.gathering).toEqual(before.gathering)
   // A crack no bear could reach makes nobody plan again.

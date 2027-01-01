@@ -62,6 +62,7 @@ export function moderationWords(reason: ModerationReason, control: 'mute' | 'eje
   switch (reason) {
     case 'public-world': return "Only Mira's creator can, in a public world."
     case 'target-creator': return control === 'traits' || control === 'vehicle' ? 'Not available.' : "Mira's creator cannot be muted or ejected."
+    case 'target-builder': return 'This player started this world, so they stay in it.'
     case 'not-host': return control === 'mute' ? 'Only the host can mute for everyone.' : control === 'eject' ? 'Only the host can eject.' : control === 'vehicle' ? "Only the host can change a bot's vehicle." : 'Only the host can change these.'
     case 'self': return ''
     default: return 'Not available right now.'
@@ -445,13 +446,21 @@ export class PlayerPanel {
       reasons.append(b)
     }
 
+    const noteField = document.createElement('div')
+    noteField.className = 'pp-report-note-field wi-pill-field'
+    const noteLabel = document.createElement('label')
+    noteLabel.className = 'wi-pill-label'
+    noteLabel.textContent = 'Note'
     const note = Object.assign(document.createElement('input'), {
       type: 'text',
-      className: 'pp-report-note',
+      id: `pp-report-note-${p.id}`,
+      className: 'pp-report-note wi-pill-input',
       maxLength: MAX_REPORT_NOTE_LENGTH,
       placeholder: 'Optional short note',
     })
+    noteLabel.htmlFor = note.id
     note.setAttribute('aria-label', 'Optional short note')
+    noteField.append(noteLabel, note)
 
     const disclosure = Object.assign(document.createElement('p'), {
       className: 'pp-why pp-report-disclosure',
@@ -471,7 +480,7 @@ export class PlayerPanel {
       textContent: 'Send report',
     })
     actions.append(cancel, send)
-    form.append(reasons, note, disclosure, actions)
+    form.append(reasons, noteField, disclosure, actions)
     section.append(status, form)
 
     const setOpen = (open: boolean) => {

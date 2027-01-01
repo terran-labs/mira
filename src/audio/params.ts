@@ -1,4 +1,14 @@
-import { defineParam, params, voiceDuck, voiceVolume, type LobbySettingsGroup } from '../../shared/params'
+import {
+  defineParam,
+  params,
+  planetaryAmbienceDensity,
+  planetaryAmbienceVolume,
+  surfaceFoleyVolume,
+  voiceDuck,
+  voiceVolume,
+  type LobbySettingsGroup,
+} from '../../shared/params'
+export { planetaryAmbienceDensity, planetaryAmbienceVolume, surfaceFoleyVolume }
 import { rememberSettings } from '../core/rememberedSettings'
 import { localStore } from '../core/safeStorage'
 import { deviceClassSync } from '../core/device'
@@ -16,7 +26,7 @@ const mix = (id: string, label: string, value: number, lobbyGroup?: LobbySetting
   id: `audio.${id}`, label, lobbyGroup, group: 'Audio', scope: 'client', default: value, min: 0, max: 1, step: 0.01,
 })
 /** First in the Me card's Audio group: the one sound switch a player reaches for (moved from Players & session, 22 November 2026). */
-export const muted = defineParam({ id: 'audio.muted', label: 'Mute audio', group: 'Audio', scope: 'client', default: false })
+export const muted = defineParam({ id: 'audio.muted', label: 'Audio', group: 'Audio', scope: 'client', default: false })
 /**
  * Mute survives a reload (the owner, 15 December 2026, #739: "Reloading with audio muted should
  * leave audio muted"). It is read here, as the setting is defined and before anything can make a
@@ -33,7 +43,7 @@ export function storeMuted(on: boolean, storage: Pick<Storage, 'setItem' | 'remo
 if (storedMuted()) params.set(muted.def.id, true)
 params.onChange((id, value) => { if (id === muted.def.id) storeMuted(value === true) })
 /** Silences score and arrival music while keeping vehicle, world, and voice audio active. */
-export const musicMuted = defineParam({ id: 'audio.musicMuted', label: 'Mute music', group: 'Audio', scope: 'client', default: false })
+export const musicMuted = defineParam({ id: 'audio.musicMuted', label: 'Music', group: 'Audio', scope: 'client', default: false })
 export const masterVolume = mix('master', 'Master volume', 0.8)
 export const musicVolume = mix('music', 'Music volume', 0.22)
 export const effectsVolume = mix('effects', 'Effects volume', 0.7)
@@ -100,7 +110,14 @@ export const omegaShimmer = defineParam({ id: 'audio.omegaShimmer', label: 'Omeg
 /** Airborne unloaded motor free-rev pitch and inverter harmonic resonance boost on Omega (#555). 0 disables spool-up. */
 export const omegaAirWhine = defineParam({ id: 'audio.omegaAirWhine', label: 'Omega airborne motor whine', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 
+/** The launch note (issue 922, launchVoice.ts): its level against the motor, where it starts and how far it climbs while arming. */
+export const launchVolume = defineParam({ id: 'audio.launchVolume', label: 'Launch note volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+export const launchBaseHz = defineParam({ id: 'audio.launchBaseHz', label: 'Launch note base (Hz)', group: 'Audio', scope: 'client', default: 120, min: 40, max: 400, step: 5 })
+export const launchRise = defineParam({ id: 'audio.launchRise', label: 'Launch note climb (octaves)', group: 'Audio', scope: 'client', default: 1.5, min: 0, max: 3, step: 0.1 })
+
 export const worldVolume = mix('world', 'World ambience', 0.45)
+/** Procedural fire and lava combustion audio (dQ/dt whump, roar AM, clustered crackles and pops, #1577/#1355). 0 silences it. */
+export const combustionVolume = defineParam({ id: 'audio.combustion', label: 'Hearth and lava combustion volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 export const cuesVolume = mix('cues', 'Game and UI cues', 0.5)
 export const remoteVolume = mix('remote', 'Other vehicles', 0.65)
 /** The water entry splash against the other cues (src/audio/Cues.ts, splash). Added 30 November 2026 with the synthesised splash. */
@@ -151,6 +168,7 @@ export const landmarkAnswer = defineParam({ id: 'audio.landmarkAnswer', label: '
 rememberSettings([
   musicMuted, masterVolume, musicVolume, effectsVolume, engineVolume, dirtVolume, slipVolume, windVolume,
   worldVolume, cuesVolume, remoteVolume, voiceVolume, voiceDuck,
+  surfaceFoleyVolume, planetaryAmbienceVolume, combustionVolume,
   splashVolume, footstepVolume, impactVolume, scrapeVolume, landmarkVolume, baseHumVolume, wildlifeVolume, yetiVolume,
   leadVolume, leadDaylight, leadLobby,
 ])

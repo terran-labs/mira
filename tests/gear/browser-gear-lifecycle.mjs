@@ -9,12 +9,13 @@
  *   2. Anchors again and the planet changes in place while playing (no Exit world): the same.
  */
 import '../../tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
+import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
 import { mkdir } from 'node:fs/promises'
 const base = process.env.MIRA_URL
 if (!base) throw new Error('Set MIRA_URL to the isolated lane preview')
-const out = '/tmp/syn3h-gear-lifecycle/current'
+const out = `${tmpdir()}/syn3h-gear-lifecycle/current`
 await mkdir(out, { recursive: true })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 const errors = [], received = [], report = {}

@@ -65,7 +65,7 @@ export function lateShaderWorkCount(): number {
   return phaseCalls(phases[1])
 }
 
-/** Completed CPU build calls made behind the quality-change veil since the first gameplay overlay faded (#719). */
+/** Completed CPU build calls made behind cover (a quality veil or a later world's loading screen) since the first gameplay overlay faded (#719, #1079). */
 export function coveredShaderWorkCount(): number {
   return phaseCalls(phases[2])
 }
@@ -76,9 +76,8 @@ let outerPhase: Phase = 0
 let coveredPredicate: (() => boolean) | null = null
 
 /**
- * Register the active scene-covered check matching tools/gl-error-probe.mjs
- * (`game.isApplyingQuality && qualityVeil mounted`), so builds prepared behind
- * the veil are tracked apart from in-view post-reveal builds (#719).
+ * Register the active scene-covered check (quality veil or later world loading cover),
+ * so builds prepared behind cover are tracked apart from in-view post-reveal builds (#719, #1079).
  */
 export function setShaderCoveredPredicate(predicate: (() => boolean) | null): void {
   coveredPredicate = predicate
@@ -219,7 +218,7 @@ export function shaderReportLines(): string[] {
     pushPhaseSection(lines, 'After first overlay fade (pending)', phases[1])
   } else {
     pushPhaseSection(lines, 'After first overlay fade (in view)', phases[1])
-    pushPhaseSection(lines, 'After first overlay fade (under the veil)', phases[2])
+    pushPhaseSection(lines, 'After first overlay fade (behind cover)', phases[2])
   }
   return lines
 }

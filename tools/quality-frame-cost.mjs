@@ -1,6 +1,7 @@
 // Run from a checkout with dependencies: tools/heavy.sh node tools/quality-frame-cost.mjs [built checkout or release snapshot]
 // Prints a Markdown table for release notes. Timing values are observations. No performance thresholds.
-// To compare a setting, MIRA_FRAME_COST_PARAMS='{"sky.planetaryAtmo":1}' sets parameters after the rig's own, and
+// To compare a setting, MIRA_FRAME_COST_PARAMS='{"sky.planetaryAtmo":1}' sets parameters after the rig's own and again after every
+// change of level, which writes the level's preset over them (#1482). One that does not hold ends the run with no table.
 // MIRA_FRAME_COST_SKY=1 tilts the fixed camera up so the sky fills most of the frame. Both are named in the table's first line.
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
@@ -22,12 +23,22 @@ export function quantile(values, fraction) {
 
 const fmt = (value) => (value === null || value === undefined ? 'n/a' : Number(value).toFixed(2))
 
-/** Measure settled night frame cost on a built checkout or frozen snapshot across backends and quality levels. */
+/** Stop when the page does not hold a setting that was asked for: its cost would be the preset's, under the wrong name (#1482). */
+async function assertHeld(page, wanted, where) {
+  const found = await page.evaluate((ids) => ids.map((id) => window.mira.params.get(id)?.value ?? null), Object.keys(wanted))
+  const lost = Object.entries(wanted).flatMap(([id, value], i) =>
+    found[i] !== null && (found[i] === value || Math.abs(Number(found[i]) - Number(value)) < 1e-6) ? []
+      : [`${id}: asked for ${value}, found ${found[i] ?? 'no such setting in this build'}`])
+  if (lost.length) throw Error(`A setting did not hold ${where}, so nothing is reported. ${lost.join('; ')}`)
+}
+
+/** Measure settled dusk frame cost on a built checkout or frozen snapshot across backends and quality levels. */
 export async function measureSnapshot({ dir = '.', browser: passedBrowser = null, backends = DEFAULT_BACKENDS, levels = DEFAULT_LEVELS, params: extraParams = {}, sky = false } = {}) {
   const release = await readFile(join(dir, 'dist/build.json'), 'utf8').then(JSON.parse).catch(() => ({}))
   const app = await serveStable({ dir, port: 0 })
   const rows = new Map()
   const loads = [loadavg()[0]]
+  let local = null
   const ownBrowser = !passedBrowser
   const browser = passedBrowser ?? await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
   const defaultOrder = [0, 3, 1, 4, 2, 5]
@@ -53,6 +64,8 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
           // Measure settled presets. The manual transition veil starts asynchronous
           // preparation for other variants, which can continue into the next block.
           game.quality.manualChange = (_level, apply) => apply()
+          // A level is timed settled: with the clouds' fade on, its first 0.6 s would draw two skies (#824).
+          if (params.get('post.cloudHandover')) params.set('post.cloudHandover', 0)
           params.set('bots.keepCount', true)
           params.set('bots.fleet', 1)
           params.set('bots.count', 4)
@@ -82,9 +95,15 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
         }
         const byLevel = new Map()
         for (const level of [...order, ...order.toReversed()]) {
-          await page.evaluate((l) => window.mira.game.quality.setLevel(l), level)
+          // In one call with the level, so that a rebuild the settings start is behind the veil before the next line looks for it.
+          await page.evaluate(({ level, extraParams }) => {
+            const { params, game } = window.mira
+            game.quality.setLevel(level)
+            for (const [id, value] of Object.entries(extraParams)) params.set(id, value)
+          }, { level, extraParams })
           await page.waitForFunction((l) => window.mira.game.quality.governor.level === l && !document.querySelector('.quality-change-veil'), level, { timeout: 90000 })
           await page.evaluate(placeActors)
+          await assertHeld(page, extraParams, `at ${backend} level ${level} before timing`)
           const block = await page.evaluate(async () => {
             const { game, bots } = window.mira
             const frame = () => new Promise((resolve) => requestAnimationFrame(resolve))
@@ -105,7 +124,7 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
             const drain = b.device ? () => b.device.queue.onSubmittedWorkDone()
               : readCanvas
             const nativeTimer = b.device?.features.has('timestamp-query') || b.disjoint
-            const original = game.frame, tracking = b.trackTimestamp
+            const original = game.frame
             // Read the actual first-to-last pass span. Adding individual pass durations
             // double counts GPU work on hardware that overlaps vertex and fragment stages.
             const device = b.device
@@ -114,7 +133,8 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
             const read = pool && device.createBuffer({ size: 2048, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ })
             const init = b.initTimestampQuery
             let slots = 0
-            const stamp = (type, uid, descriptor) => {
+            const stamp = (...args) => {
+              const descriptor = args.at(-1) // r188 dropped the leading query type.
               if (slots >= pool.count) throw Error('Too many passes for this timestamp sample')
               descriptor.timestampWrites = { querySet: pool, beginningOfPassWriteIndex: slots++, endOfPassWriteIndex: slots++ }
             }
@@ -128,7 +148,6 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
                 await frame()
                 const timerFrame = i % 5 === 4
                 const timedPasses = timerFrame && nativeTimer
-                b.trackTimestamp = false
                 slots = 0
                 b.initTimestampQuery = timedPasses && pool ? stamp : init
                 const query = timedPasses && !device ? b.gl.createQuery() : null
@@ -172,7 +191,6 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
               }
             } finally {
               game.frame = original
-              b.trackTimestamp = tracking
               b.initTimestampQuery = init
               pool?.destroy()
               resBuf?.destroy()
@@ -186,9 +204,13 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
               const p = v.body.translation(), a = actors[i]
               return v.object.id !== a.id || !v.object.visible || Math.hypot(p.x - a.pos.x, p.y - a.pos.y, p.z - a.pos.z) > 0.1
             })) throw Error('The four parked bot vehicles must remain in formation and visible')
-            return { transitionError, name: game.quality.getQualityState().name, script, tail, full, gpu,
+            // The scene's hour is the planet's. The sun follows the camera's place on it, where the hour is another one.
+            const sky = game.systems?.find((s) => Number.isFinite(s?.hour) && s.sunDirection)
+            return { transitionError, local: sky ? { hour: sky.hour, sun: Math.asin(sky.sunDirection.y) * 180 / Math.PI } : null, name: game.quality.getQualityState().name, script, tail, full, gpu,
               pools: game.scene.userData.vehicleEffects?.pools }
           })
+          await assertHeld(page, extraParams, `at ${backend} level ${level} after timing`)
+          local ??= block.local
           const samples = byLevel.get(level) ?? { script: [], tail: [], full: [], gpu: [] }
           for (const metric of Object.keys(samples)) samples[metric].push(...block[metric])
           byLevel.set(level, samples)
@@ -228,6 +250,7 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
       cpuModel: cpus()[0].model,
       platform: process.platform,
       arch: process.arch,
+      local,
       loads,
       loadMin: Math.min(...loads),
       loadMax: Math.max(...loads),
@@ -240,11 +263,18 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
   }
 }
 
+/** The hour and the sun where the camera stands, for the scene's name. Empty for a build that does not show them. */
+function formatLocal(local) {
+  if (!local) return ''
+  const minute = Math.floor(local.hour * 60) % 1440, two = (n) => String(n).padStart(2, '0'), sun = Math.round(local.sun)
+  return ` (${two(Math.floor(minute / 60))}:${two(minute % 60)} at the camera, sun ${Math.abs(sun)}° ${sun < 0 ? 'below' : 'above'} the horizon)`
+}
+
 /** Render the classic single-version frame-cost Markdown table for release checks and notes. */
 export function formatSingleVersionTable(measurement) {
-  const { release, browserVersion, cpuModel, platform, arch, loadMin, loadMax, rows, variant } = measurement
+  const { release, browserVersion, cpuModel, platform, arch, loadMin, loadMax, rows, variant, local } = measurement
   const lines = [
-    `Frame cost (ms), ${release.version ?? 'local build'}. Chrome ${browserVersion}, ${cpuModel}, ${platform} ${arch}, 1280×720 DPR 1. Alpine seed 4, 23:00, four parked mixed bots${variant ? `, ${variant}` : ''}. Sampled load ${loadMin.toFixed(1)} to ${loadMax.toFixed(1)}.`,
+    `Frame cost (ms), ${release.version ?? 'local build'}. Chrome ${browserVersion}, ${cpuModel}, ${platform} ${arch}, 1280×720 DPR 1. Alpine seed 4, 23:00${formatLocal(local)}, four parked mixed bots${variant ? `, ${variant}` : ''}. Sampled load ${loadMin.toFixed(1)} to ${loadMax.toFixed(1)}.`,
     '| Backend | Quality | Script p50 | GPU tail p50 | Total p50 | Total p95 | GPU span p50 |',
     '|---|---|---:|---:|---:|---:|---:|',
     ...rows.map((r) => `| ${[r.label, r.name, fmt(r.scriptP50), fmt(r.tailP50), fmt(r.totalP50), fmt(r.totalP95), fmt(r.gpuSpanP50)].join(' | ')} |`),

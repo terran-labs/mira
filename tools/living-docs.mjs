@@ -23,6 +23,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { limitsTable } from './build-size-check.mjs'
+import { coreBrowserName } from './lib/core-browser.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const read = path => readFileSync(join(ROOT, path), 'utf8')
@@ -37,20 +38,35 @@ function arrayLiteral(source, name) {
   return cells == null ? null : cells.split(',').map(cell => cell.trim()).filter(Boolean)
 }
 
-/** The graphics level table, from LEVELS in src/core/quality.ts. */
-export function levelsTable(source) {
-  const body = /export const LEVELS[^=]*=\s*\[([\s\S]*?)\n\]/.exec(source)?.[1]
-  if (!body) throw new Error('LEVELS not found in src/core/quality.ts')
+function parseLevelsTable(source, constName, label) {
+  const body = new RegExp(`export const ${constName}[^=]*=\\s*\\[([\\s\\S]*?)\\n\\]`).exec(source)?.[1]
+  if (!body) throw new Error(`${constName} not found in src/core/quality.ts`)
   const rows = [...body.matchAll(/\{([^}]*)\}/g)].map(([, fields]) =>
     Object.fromEntries([...fields.matchAll(/(\w+):\s*('[^']*'|[\w.]+)/g)].map(([, key, value]) => [key, value.replace(/'/g, '')])))
-  if (rows.length !== 6) throw new Error(`Expected six graphics levels, found ${rows.length}`)
+  if (rows.length !== 6) throw new Error(`Expected six graphics levels in ${constName}, found ${rows.length}`)
   const columns = ['name', 'pixelRatio', 'targetFps', 'particles', 'shadows', 'bots', 'drawDistance', 'detail', 'postTier']
-  for (const row of rows) for (const key of columns) if (!(key in row)) throw new Error(`Level ${row.name ?? '?'} has no ${key}; the LEVELS literal changed shape`)
+  for (const row of rows) for (const key of columns) if (!(key in row)) throw new Error(`Level ${row.name ?? '?'} has no ${key}; the ${constName} literal changed shape`)
   // MAX_WORLD_BOTS (shared/params.ts) is every bot the world allows; the table says so in words.
   const bots = value => value === 'MAX_WORLD_BOTS' ? 'all' : value
-  const head = '| Level | Start pixel ratio | Target fps | Particles | Shadows | Bots | Draw distance (m) | Detail scale | Post chain |\n|---|---|---|---|---|---|---|---|---|'
+  const head = `| ${label} | Start pixel ratio | Target fps | Particles | Shadows | Bots | Draw distance (m) | Detail scale | Post chain |\n|---|---|---|---|---|---|---|---|---|`
   return [head, ...rows.map((r, i) =>
     `| ${i} ${r.name} | ${r.pixelRatio} | ${r.targetFps} | ${r.particles} | ${r.shadows} | ${bots(r.bots)} | ${r.drawDistance} | ${r.detail} | ${r.postTier} |`)].join('\n')
+}
+
+/** The desktop graphics level table, from LEVELS in src/core/quality.ts. */
+export function levelsTable(source) { return parseLevelsTable(source, 'LEVELS', 'Level') }
+
+/** The phone and tablet graphics level table, from MOBILE_LEVELS in src/core/quality.ts. */
+export function mobileLevelsTable(source) { return parseLevelsTable(source, 'MOBILE_LEVELS', 'Phone level') }
+
+function parsePresetRow(source, section, id) {
+  const value = new RegExp(`'${id.replace(/\./g, '\\.')}':\\s*(\\[[^\\]]*\\]|\\w+)`).exec(section)?.[1]
+  if (!value) return null
+  const cells = value.startsWith('[') ? value.slice(1, -1).split(',').map(cell => cell.trim()) : arrayLiteral(source, value)
+  if (!cells) throw new Error(`${id} refers to ${value}, which is not an array literal in the file`)
+  const values = cells.map(cell => cell === 'D' ? 'default' : cell)
+  if (values.length !== 6) throw new Error(`${id} does not have six values`)
+  return values
 }
 
 /**
@@ -59,16 +75,34 @@ export function levelsTable(source) {
  * parameter's own default.
  */
 export function presetsTable(source, ids) {
+  const start = source.indexOf('const PRESET_TABLE')
+  const end = source.indexOf('const MOBILE_PRESET_OVERRIDES')
+  const section = start >= 0 ? source.slice(start, end > start ? end : undefined) : source
   const head = '| Setting | Minimal | Low | Medium | High | Cinematic | Ultra |\n|---|---|---|---|---|---|---|'
   const rows = ids.map(id => {
-    const value = new RegExp(`'${id.replace(/\./g, '\\.')}':\\s*(\\[[^\\]]*\\]|\\w+)`).exec(source)?.[1]
-    if (!value) throw new Error(`${id} not found in PRESET_TABLE`)
-    const cells = value.startsWith('[') ? value.slice(1, -1).split(',').map(cell => cell.trim()) : arrayLiteral(source, value)
-    if (!cells) throw new Error(`${id} refers to ${value}, which is not an array literal in the file`)
-    const values = cells.map(cell => cell === 'D' ? 'default' : cell)
-    if (values.length !== 6) throw new Error(`${id} does not have six values`)
+    const values = parsePresetRow(source, section, id)
+    if (!values) throw new Error(`${id} not found in PRESET_TABLE`)
     return `| \`${id}\` | ${values.join(' | ')} |`
   })
+  return [head, ...rows].join('\n')
+}
+
+/**
+ * Rows of PRESET_ROWS that MOBILE_PRESET_OVERRIDES changes for phones and tablets.
+ * Keys omitted from MOBILE_PRESET_OVERRIDES inherit their desktop PRESET_TABLE row unchanged.
+ */
+export function mobilePresetsTable(source, ids) {
+  const start = source.indexOf('const MOBILE_PRESET_OVERRIDES')
+  if (start < 0) throw new Error('MOBILE_PRESET_OVERRIDES not found in src/core/quality.ts')
+  const end = source.indexOf('\n}', start)
+  const section = source.slice(start, end > start ? end + 2 : undefined)
+  const head = '| Setting (phone override) | Minimal | Low | Medium | High | Cinematic | Ultra |\n|---|---|---|---|---|---|---|'
+  const rows = []
+  for (const id of ids) {
+    const values = parsePresetRow(source, section, id)
+    if (values) rows.push(`| \`${id}\` | ${values.join(' | ')} |`)
+  }
+  if (!rows.length) throw new Error('No MOBILE_PRESET_OVERRIDES rows matched PRESET_ROWS')
   return [head, ...rows].join('\n')
 }
 
@@ -125,7 +159,19 @@ export function phoneSceneTable(source) {
     ...drawn.map((r, i) => `| ${i} ${r.name} | ${r.ratio} | ${r.share} | ${(r.pixels / drawn[2].pixels).toFixed(2)} |`)].join('\n')
 }
 
-export const PRESET_ROWS = ['terrain.clipmapSpacing', 'terrain.lodRadius', 'terrain.lodMaxStep', 'terrain.microDisplacementScale', 'terrain.cliffGeologyDetail', 'gfx.shadowQuality', 'gfx.vehicleShading', 'gfx.glassBlur', 'vehicle.detailNear', 'lava.particleBudget', 'thunder.chargeDetail', 'water.seabedLife', 'fauna.range', 'fauna.detail', 'fauna.residentNear', 'fauna.residentMid', 'water.mireNightGlow', 'bases.nightLights', 'water.rippleSize', 'water.riverStones', 'sky.limbShafts', 'post.clouds', 'weather.cloudShadows', 'post.underwaterFocus', 'post.underwaterFocusScale', 'post.volumetricFog', 'post.volumetricFogSteps', 'post.volumetricFogScale', 'post.froxelSlices', 'light.landShadow', 'sky.atmoRaySteps', 'sky.ionoLayers', 'post.ao', 'post.contact', 'post.bloom', 'post.temporal', 'post.gi']
+/** The hand-over every change of level uses, from src/world/lod/lodTransitions.ts. */
+export function lodTransitionTable(source) {
+  const value = id => {
+    const found = new RegExp(`id: '${id.replace(/\./g, '\\.')}'[^}]*?default: ([\\d.]+)`).exec(source)?.[1]
+    if (!found) throw new Error(`${id} not found in src/world/lod/lodTransitions.ts`)
+    return found
+  }
+  return ['| Control | Default | Setting |', '|---|---|---|',
+    `| Both levels drawn for | ${value('lod.fadeSeconds')} s | \`lod.fadeSeconds\` |`,
+    `| Margin past a switch point | ${Number((100 * value('lod.hysteresis')).toFixed(1))}% of its distance | \`lod.hysteresis\` |`].join('\n')
+}
+
+export const PRESET_ROWS = ['terrain.clipmapSpacing', 'terrain.lodRadius', 'terrain.lodMaxStep', 'terrain.microDisplacementScale', 'terrain.cliffGeologyDetail', 'gfx.shadowQuality', 'light.plantShadowReach', 'gfx.vehicleShading', 'gfx.glassBlur', 'vehicle.detailNear', 'lava.particleBudget', 'thunder.chargeDetail', 'water.seabedLife', 'fauna.range', 'fauna.detail', 'fauna.residentNear', 'fauna.residentMid', 'water.mireNightGlow', 'bases.nightLights', 'water.rippleSize', 'water.riverStones', 'gfx.fogBanks', 'post.shafts', 'sky.limbShafts', 'post.clouds', 'post.cloudScale', 'post.cloudSteps', 'post.cloudLightTaps', 'post.cloudShape', 'post.cloudHighRes', 'post.cloudSun', 'post.cloudGround', 'weather.cloudShadows', 'post.underwaterFocus', 'post.underwaterFocusScale', 'post.volumetricFog', 'post.volumetricFogSteps', 'post.volumetricFogScale', 'post.froxelSlices', 'light.landShadow', 'sky.atmoRaySteps', 'sky.viewLut', 'sky.ionoLayers', 'sky.volcanicSteps', 'post.ao', 'post.contact', 'post.bloom', 'post.temporal', 'post.taauScale', 'post.gi']
 
 /** A whole number constant, `NAME = 5400` or `name: 60_000`, from a source text. */
 function numberIn(source, name, where) {
@@ -165,17 +211,20 @@ export function testLimitsTable(viteConfig, tiers) {
 }
 
 /**
- * What each release tier requires, and which browser engines each core browser check starts.
- * `scriptOf(name)` returns a check's source; the engines are read from its launch calls, so the
- * table cannot name a browser the script does not open, or leave one out.
+ * What each release tier requires and which browsers its checks start by default.
  */
 export function releaseChecksTable(tiers, coreNames, scriptOf) {
-  // An engine counts when the script launches it by name, or names it again after importing it
-  // (tests/ui/tap-to-begin.mjs launches through a variable that holds one or the other).
   const engines = path => {
     const source = scriptOf(path)
+    // Read the shared launcher's default even when the person syncing opted into WebKit.
+    const shared = source.includes('tools/lib/core-browser.mjs') && /\blaunchCoreBrowser\s*\(/.test(source)
+    const defaultEngine = coreBrowserName({}) === 'chrome' ? 'chromium' : 'webkit'
+    // An engine passed through a variable must also be imported. A string like 'webkit'
+    // in an opt-in condition or output label does not launch it.
     const found = ['chromium', 'webkit', 'firefox'].filter(engine =>
-      source.includes(`${engine}.launch(`) || (source.match(new RegExp(`\\b${engine}\\b`, 'g')) ?? []).length > 1)
+      (shared && engine === defaultEngine) || source.includes(`${engine}.launch(`) ||
+      (source.includes('.launch(') && new RegExp(`import\\s*\\{[^}]*\\b${engine}\\b[^}]*\\}\\s*from\\s*['"]playwright(?:-core)?['"]`).test(source) &&
+        (source.match(new RegExp(`\\b${engine}\\b`, 'g')) ?? []).length > 1))
     if (!found.length) throw new Error(`${path} launches no browser the table can name`)
     return found.map(engine => engine === 'chromium' ? 'Chrome' : engine === 'webkit' ? 'WebKit' : 'Firefox').join(' and ')
   }
@@ -205,9 +254,12 @@ const GENERATORS = {
   releaseChecks: () => releaseChecksTable(read('tools/release-tiers.mjs'), JSON.parse(read('ops/browser-core.json')), read),
   buildSize: () => limitsTable(),
   levels: () => levelsTable(read('src/core/quality.ts')),
+  mobileLevels: () => mobileLevelsTable(read('src/core/quality.ts')),
   presets: () => presetsTable(read('src/core/quality.ts'), PRESET_ROWS),
+  mobilePresets: () => mobilePresetsTable(read('src/core/quality.ts'), PRESET_ROWS),
   axis: () => axisTable(read('src/core/quality.ts')),
   phoneScene: () => phoneSceneTable(read('src/core/quality.ts')),
+  lodTransition: () => lodTransitionTable(read('src/world/lod/lodTransitions.ts')),
   terrainRings: () => {
     const radii = arrayLiteral(read('shared/terrainLod.ts'), 'TERRAIN_LOD_RADII')
     if (!radii?.length || radii.some(r => !Number.isInteger(Number(r)))) throw new Error('Missing terrain radius ladder')

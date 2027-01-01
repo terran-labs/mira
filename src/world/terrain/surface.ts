@@ -8,10 +8,15 @@
  * their midpoints: it names the surface a wheel is on, it does not reproduce every patch.
  */
 import { wrapCoord } from '../../../shared/wrap'
+import { cachedCavity, sampleCavity } from './cavity'
 import { ZONE_BANDS } from './elevationZones'
 import type { TerrainData } from './generate'
+import { smoothstep } from './noise'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
-import { SNOW_SURFACE_THRESHOLD } from './snowCover'
+import { kalraithObsidianZone, ROOT_SOIL, volcanicSoilShare } from './regionalGeology'
+import { ROCK_NOISE, terrainTriangle } from './rockCover'
+import type { HeightSampler } from './sampler'
+import { shaderNoise3, SNOW_SURFACE_THRESHOLD } from './snowCover'
 
 export const SURFACE_KINDS = [
   'dust', 'sand', 'grass', 'mud', 'snow', 'ice', 'glass', 'regolith', 'rock', 'road', 'track',
@@ -50,6 +55,8 @@ export interface SurfaceInput {
   waterDepth?: number
   /** Optional 0..1 regional obsidian glass share on Kalraith (look 0, #690). */
   obsidianZone?: number
+  /** Full soil reading at a wheel, including the drawn slope and basalt mask. */
+  volcanicSoil?: number
   /** Alpine revision (`terrain.alpineRevision`): >= 1 uses Sierra zoned elevation bands and turfed banks (#762, #794). */
   alpineRev?: number
   /** Reference summit height (`zoneTop(data)`) for zoned Alpine elevation bands (#762, #794). */
@@ -61,8 +68,8 @@ export interface SurfaceInput {
    */
   snowCover?: number
   /**
-   * Opaline glacier coverage `[0, 1]` on Glacial worlds (`sampleGlacialField`, #727).
-   * Glacial draws zero snow (`snowLine = 1e6`) and paints opaline ice over cratered lunar regolith.
+   * Opal ice drawn here, `[0, 1]`, on Glacial worlds: the glacier's field times what the slope holds (#727, #1441).
+   * `snowCover` is the snow beside it; a cliff has neither and is bare slate.
    */
   glacialIce?: number
 }
@@ -91,7 +98,8 @@ export function classifySurface(i: SurfaceInput): SurfaceKind {
   // Submerged water beds (inland mountaintop lakes, pools, rivers and ocean beds alike):
   // treat as soft bed sediment instead of snow or bare rock so submerged tyres leave clear
   // tracks and raise rich silt plumes everywhere underwater (#517).
-  if ((i.waterDepth ?? 0) > 0.05 && !i.lavaSea) {
+  const depth = i.waterDepth ?? (i.look === ICE ? i.sea - i.height : 0)
+  if ((i.look === ICE ? depth > 0 : depth > 0.05) && !i.lavaSea) {
     if (i.slope > 0.55) return 'rock'
     if (i.look === SWAMP) return 'mud'
     if (i.look === 0 || i.look === OBSIDIAN || i.look === 6 || i.look === MOON) return 'dust'
@@ -99,10 +107,11 @@ export function classifySurface(i: SurfaceInput): SurfaceKind {
   }
   const zonedAlpine = i.look === ALPINE && (i.alpineRev ?? 0) >= 1
   const zonedTop = zonedAlpine && (i.zoneTop ?? 0) > 0 ? i.zoneTop! : 0
-  // Glacial (`look === ICE`) forces `snowLine = 1e6` in material.ts and paints opaline ice over lunar
-  // highlands rather than snow (#727). When `glacialIce` is supplied, follow the shader's exact field.
+  // Glacial lies under snow and opal ice wherever its slope holds them (glacialGround.ts, #1441). When
+  // `glacialIce` is supplied, follow the shader: whichever of the two covers more, or bare slate.
   if (i.look === ICE && i.glacialIce !== undefined) {
-    if (i.glacialIce >= 0.5) return 'ice'
+    const snow = i.snowCover ?? 0
+    if (snow + i.glacialIce >= SNOW_SURFACE_THRESHOLD) return i.glacialIce >= snow ? 'ice' : 'snow'
     return i.slope > 0.27 ? 'rock' : 'regolith'
   }
   // Snow lies where the terrain shader draws snow cover (#727): exact mirrored mask when `snowCover`
@@ -140,9 +149,90 @@ export function classifySurface(i: SurfaceInput): SurfaceKind {
       return 'dust'
     }
   }
-  // Kalraith regional obsidian provinces classify flat volcanic glass as 'glass', while Martian soil stays 'dust' (#690).
-  if (i.look === 0 && (i.obsidianZone ?? 0) > 0.55) return 'glass'
+  if (i.volcanicSoil !== undefined) return i.volcanicSoil < 0.5 ? 'glass' : 'dust'
+  if ((i.look === 0 || i.look === OBSIDIAN) && i.obsidianZone !== undefined) {
+    return volcanicSoilShare(i.height, 1 - i.slope, i.volcanic, i.obsidianZone) < 0.5 ? 'glass' : 'dust'
+  }
   return BASE[i.look] ?? 'dust'
+}
+
+const triangles = new WeakMap<TerrainData, ReturnType<typeof terrainTriangle>>()
+
+/** A collider face can be level while the renderer still shows a cliff at its foot.
+ * Read the same three corners as the clipmap, including the basalt under the root. */
+export function volcanicSoilShareAt(sampler: HeightSampler, x: number, z: number, y = sampler.heightAt(x, z),
+  zone = kalraithObsidianZone): number {
+  const { data } = sampler
+  let read = triangles.get(data)
+  if (!read) {
+    read = terrainTriangle(data)
+    triangles.set(data, read)
+  }
+  const { slope, basalt } = read(x, z)
+  return volcanicSoilShare(y, 1 - slope, basalt, zone(x, z, data.size))
+}
+
+/** Minimum drawn Fire loam share (matching material.ts applyBank `soil`) required for roots under both f32 and f16 noise (#1396, #1700). */
+export const FIRE_DRAWN_SOIL = 0.55
+
+/**
+ * Exact Fire drawn soil share at (x, z) for one shader noise path (`useF16`), mirroring
+ * `material.ts` `applyBank()` and `dustSource.ts` `fireGround()` using the shared cavity bake.
+ */
+export function fireSoilAt(
+  sampler: HeightSampler,
+  x: number,
+  z: number,
+  useF16: boolean,
+  y = sampler.heightAt(x, z),
+  shiftX = 0,
+  shiftZ = 0,
+): number {
+  const weathered = volcanicSoilShareAt(sampler, x, z, y)
+  if (weathered < ROOT_SOIL) return 0
+  const { data } = sampler
+  const cavity = sampleCavity(cachedCavity(data), data.size, data.cell, x, z)
+  if (cavity < -0.05) return 0
+  const px = x + shiftX, pz = z + shiftZ
+  const { mid, fine } = ROCK_NOISE
+  const m = shaderNoise3(px * mid, y * mid, pz * mid, useF16)
+  const f = shaderNoise3(px * fine, y * fine, pz * fine, useF16)
+  return weathered * smoothstep(-0.035, 0.085, cavity + m * 0.045 + f * 0.018)
+}
+
+/**
+ * Conservative drawn Fire soil share across BOTH GPU noise backends (`shader-f16` on and off),
+ * guaranteeing deterministic multiplayer plant layouts never land on obsidian plates on any device.
+ */
+export function fireDrawnSoilAt(
+  sampler: HeightSampler,
+  x: number,
+  z: number,
+  y = sampler.heightAt(x, z),
+  shiftX = 0,
+  shiftZ = 0,
+): number {
+  const weathered = volcanicSoilShareAt(sampler, x, z, y)
+  if (weathered < ROOT_SOIL) return 0
+  const { data } = sampler
+  const cavity = sampleCavity(cachedCavity(data), data.size, data.cell, x, z)
+  if (cavity < -0.05) return 0
+  const px = x + shiftX, pz = z + shiftZ
+  const { mid, fine } = ROCK_NOISE
+  const m32 = shaderNoise3(px * mid, y * mid, pz * mid, false)
+  const f32 = shaderNoise3(px * fine, y * fine, pz * fine, false)
+  const s32 = weathered * smoothstep(-0.035, 0.085, cavity + m32 * 0.045 + f32 * 0.018)
+  if (s32 < FIRE_DRAWN_SOIL) return s32
+  const m16 = shaderNoise3(px * mid, y * mid, pz * mid, true)
+  const f16 = shaderNoise3(px * fine, y * fine, pz * fine, true)
+  const s16 = weathered * smoothstep(-0.035, 0.085, cavity + m16 * 0.045 + f16 * 0.018)
+  return s32 < s16 ? s32 : s16
+}
+
+export function permitsRoot(sampler: HeightSampler, x: number, z: number, y?: number, shiftX = 0, shiftZ = 0): boolean {
+  const look = sampler.data.settings.look
+  if (look === 0) return fireDrawnSoilAt(sampler, x, z, y, shiftX, shiftZ) >= FIRE_DRAWN_SOIL
+  return look !== OBSIDIAN || volcanicSoilShareAt(sampler, x, z, y) >= ROOT_SOIL
 }
 
 let lastGridCell = -1

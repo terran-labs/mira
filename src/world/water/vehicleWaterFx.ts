@@ -10,6 +10,7 @@
 import * as THREE from 'three/webgpu'
 import { Vector3 } from 'three/webgpu'
 import type { Vehicle } from '../../vehicles/Vehicle'
+import { waterSplashSheets } from '../../../shared/params'
 
 /** Where the effects go: the water spray (spray.ts Spray) in play, a recorder in the tests. */
 export interface LiquidFxSink {
@@ -20,7 +21,7 @@ export interface LiquidFxSink {
 /** The liquid under a point. */
 export interface LiquidFxTerrain {
   liquidKindAt?(x: number, z: number): string | null | undefined
-  liquidHeightAt?(x: number, z: number): number | undefined
+  liquidHeightAt?(x: number, z: number, y?: number): number | undefined
 }
 
 /**
@@ -94,24 +95,47 @@ export class VehicleLiquidFx {
   /** This frame's wheels of the vehicle being worked, in the world image nearest the camera. */
   private readonly wheelX=new Float64Array(MAX_WATER_WHEELS);private readonly wheelY=new Float64Array(MAX_WATER_WHEELS);private readonly wheelZ=new Float64Array(MAX_WATER_WHEELS)
   private readonly wheelR=new Float64Array(MAX_WATER_WHEELS);private readonly wheelW=new Float64Array(MAX_WATER_WHEELS);private readonly wheelRim=new Float64Array(MAX_WATER_WHEELS);private readonly wheelSide=new Float64Array(MAX_WATER_WHEELS)
+  private readonly wheelSurface=new Float64Array(MAX_WATER_WHEELS)
+  private placeSeq=0
+  private wheelSurfaceSeq=-1
+  private lastPlacedVehicle:Vehicle|null=null
+  private lastWheelTotal=0
+  private lastPlacedHalfBeam=0
   private readonly basisF=new Vector3();private readonly basisU=new Vector3();private readonly basisS=new Vector3()
+  /** Clear transient per-frame wheel caches on world switch or disposal. */
+  reset():void{
+    this.placeSeq++;this.wheelSurfaceSeq=-1;this.lastPlacedVehicle=null;this.lastWheelTotal=0;this.lastPlacedHalfBeam=0
+  }
   /** Puts every wheel the vehicle reports (Vehicle.getWaterWheels) into the world; returns how many. */
   place(v:Vehicle,p:{x:number;y:number;z:number},ox:number,oz:number):number{
-    if(v.zorbed)return 0
-    const wheels=v.getWaterWheels(),n=Math.min(MAX_WATER_WHEELS,wheels.length)
+    this.placeSeq++
+    this.lastPlacedVehicle=v
+    this.lastWheelTotal=0
+    this.lastPlacedHalfBeam=0
+    if(v.zorbed||!Number.isFinite(p.x+p.y+p.z+ox+oz))return 0
+    const wheels=v.getWaterWheels(),total=wheels.length,n=Math.min(MAX_WATER_WHEELS,total)
+    this.lastWheelTotal=total
     if(!n)return 0
     const r=v.body.rotation(),qx=r.x,qy=r.y,qz=r.z,qw=r.w
     const xx=qx*qx,yy=qy*qy,zz=qz*qz,xy=qx*qy,xz=qx*qz,yz=qy*qz,wxq=qw*qx,wyq=qw*qy,wzq=qw*qz
     const f=this.basisF.set(-2*(xz+wyq),-2*(yz-wxq),-(1-2*(xx+yy)))
     const u=this.basisU.set(2*(xy-wzq),1-2*(xx+zz),2*(yz+wxq))
     const side=this.basisS.set(1-2*(yy+zz),2*(xy+wzq),2*(xz-wyq))
+    let beam=0
     for(let i=0;i<n;i++){
       const w=wheels[i],lx=w.x,ly=w.y,lz=-w.z
       this.wheelX[i]=p.x+ox+side.x*lx+u.x*ly+f.x*lz
       this.wheelY[i]=p.y+side.y*lx+u.y*ly+f.y*lz
       this.wheelZ[i]=p.z+oz+side.z*lx+u.z*ly+f.z*lz
       this.wheelR[i]=w.radius>0?w.radius:.5;this.wheelW[i]=w.width>0?w.width:.5;this.wheelRim[i]=Number.isFinite(w.rimSpeed)?w.rimSpeed:0;this.wheelSide[i]=lx<0?-1:1
+      const edge=Math.abs(lx)+w.width*.5
+      if(edge>beam)beam=edge
     }
+    for(let i=n;i<total;i++){
+      const w=wheels[i],edge=Math.abs(w.x)+w.width*.5
+      if(edge>beam)beam=edge
+    }
+    this.lastPlacedHalfBeam=beam
     return n
   }
   /** The vehicle's lowest point: where its body rests (Vehicle.restHeight) or the bottom of its lowest tyre. */
@@ -123,6 +147,7 @@ export class VehicleLiquidFx {
   private readonly beamCache=new WeakMap<object,number>()
   /** Half the vehicle's beam, metres: from its outermost tyre's outer face, else from its colliders. */
   halfBeam(v:Vehicle):number{
+    if(v===this.lastPlacedVehicle&&this.lastPlacedHalfBeam>0)return this.lastPlacedHalfBeam
     const wheels=v.getWaterWheels()
     let b=0
     for(let i=0;i<wheels.length;i++){const w=wheels[i];b=Math.max(b,Math.abs(w.x)+w.width*.5)}
@@ -156,7 +181,7 @@ export class VehicleLiquidFx {
     return true
   }
   /** Each vehicle's tyres' last height over the water (NaN unknown) and when each last splashed. */
-  private readonly strikes=new WeakMap<object,{rel:Float64Array;at:Float64Array}>()
+  private readonly strikes=new WeakMap<object,{rel:Float64Array;at:Float64Array;seen:number}>()
   /**
    * A splash and ripple where a tyre strikes the water (issue 78, made generic in issue 498): a
    * tyre's bottom going from clear of the surface to under it, at every wheel the vehicle reports.
@@ -165,14 +190,34 @@ export class VehicleLiquidFx {
   wheelStrikes(v:Vehicle,dt:number,wheelCount:number,vel:{x:number;y:number;z:number}){
     if(!wheelCount||!(dt>0))return
     let st=this.strikes.get(v)
-    if(!st){st={rel:new Float64Array(MAX_WATER_WHEELS).fill(Number.NaN),at:new Float64Array(MAX_WATER_WHEELS).fill(-Infinity)};this.strikes.set(v,st)}
+    if(!st){st={rel:new Float64Array(MAX_WATER_WHEELS).fill(Number.NaN),at:new Float64Array(MAX_WATER_WHEELS).fill(-Infinity),seen:-Infinity};this.strikes.set(v,st)}
+    const flick=waterSplashSheets.value && this.time-st.seen<=dt*1.5
+    st.seen=this.time
     const t=this.terrain,along=Math.sqrt(vel.x*vel.x+vel.z*vel.z)
+    const cacheSurfaces=v===this.lastPlacedVehicle
     for(let i=0;i<wheelCount;i++){
       const hx=this.wheelX[i],hz=this.wheelZ[i]
-      const surface=t.liquidKindAt?.(hx,hz)==='water'?t.liquidHeightAt?.(hx,hz)??-Infinity:-Infinity
+      const surface=t.liquidKindAt?.(hx,hz)==='water'?t.liquidHeightAt?.(hx,hz,this.wheelY[i])??-Infinity:-Infinity
+      if(cacheSurfaces)this.wheelSurface[i]=surface
       if(!Number.isFinite(surface)){st.rel[i]=Number.NaN;continue}
       const rel=this.wheelY[i]-this.wheelR[i]-surface,was=st.rel[i]
       st.rel[i]=rel
+      // An axle can clear the surface without the whole hull ever diving.
+      // Shed from the trailing tread, once on the upward crossing, even at high refresh.
+      if(flick && was<=0 && rel>0 && rel<this.wheelR[i] && (along>2 || vel.y>1)){
+        const radius=this.wheelR[i], side=this.wheelSide[i], rim=this.wheelRim[i]
+        const pace=Math.min(18,Math.max(along,Math.abs(rim),vel.y))
+        const spin=Math.sign(rim)||Math.sign(vel.x*this.basisF.x+vel.z*this.basisF.z)
+        const size=Math.sqrt(tyreFootprint(radius,this.wheelW[i]))
+        const at=this.wheelAt.set(hx,this.wheelY[i]-radius*.68,hz)
+          .addScaledVector(this.basisF,-spin*radius*.65).addScaledVector(this.basisS,side*this.wheelW[i]*.45)
+        for(let j=0;j<3;j++){
+          const lateral=side*(.38+j*.53), back=spin*pace*(.11+j*.15)
+          const lift=.55+pace*(.08+j*.072)+Math.max(0,vel.y)*.21
+          this.sink.tyreDrop(at,vel.x*.86-this.basisF.x*back+this.basisS.x*lateral,
+            lift,vel.z*.86-this.basisF.z*back+this.basisS.z*lateral,(.069-j*.016)*size)
+        }
+      }
       if(!(was>.02)||!(rel<-.02)||this.time-st.at[i]<WHEEL_STRIKE_GAP)continue
       const into=(was-rel)/dt
       if(!(into>.8))continue
@@ -181,6 +226,7 @@ export class VehicleLiquidFx {
       this.sink.wheelSkip(this.wheelAt.set(hx,surface,hz),vel.x,vel.z,Math.min(12,into)*Math.min(2,Math.sqrt(k)),along)
       this.stats.wheelStrikes++
     }
+    if(cacheSurfaces)this.wheelSurfaceSeq=this.placeSeq
   }
   /** Fractional drops owed to each vehicle's tyres, and the time since each last frothed. */
   private readonly tyreOwed=new WeakMap<object,{drops:Float32Array;bow:Float32Array;foam:Float32Array}>()
@@ -202,7 +248,7 @@ export class VehicleLiquidFx {
    * drops share the spray pool's throttle with every other spray (SpraySim.fling).
    */
   tyreSpray(v:Vehicle,dt:number,wheelCount:number,knownSurface:number,p:{x:number;y:number;z:number},lin:{x:number;y:number;z:number},rate:number){
-    if(!(rate>0)||!wheelCount||!(dt>0))return
+    if(!(rate>0)||!wheelCount||!(dt>0)||!Number.isFinite(p.x+p.y+p.z+lin.x+lin.y+lin.z))return
     let maxR=0
     for(let i=0;i<wheelCount;i++)maxR=Math.max(maxR,this.wheelR[i])
     // Early-out when well above the water or deep under it.
@@ -215,9 +261,11 @@ export class VehicleLiquidFx {
     const f=this.basisF,u=this.basisU,side=this.basisS
     const forward=lin.x*f.x+lin.y*f.y+lin.z*f.z
     // The weight on each tyre against the buggy's (30 over four), bounded.
-    const wheelsAll=Math.max(1,v.getWaterWheels().length)
+    const reusePlaced=v===this.lastPlacedVehicle
+    const wheelsAll=Math.max(1,reusePlaced&&this.lastWheelTotal>0?this.lastWheelTotal:v.getWaterWheels().length)
     const load=Math.max(1,Math.min(TYRE_LOAD_MAX,Math.sqrt((Number.isFinite(v.mass)&&v.mass>0?v.mass:30)/wheelsAll/7.5)))
     const t=this.terrain,hasLiquidKind=typeof t.liquidKindAt==='function'
+    const reuseWheelSurface=reusePlaced&&this.wheelSurfaceSeq===this.placeSeq
     const byWheel=this.stats.tyreDropsByWheel
     byWheel.fill(0)
     for(let i=0;i<wheelCount;i++){
@@ -227,7 +275,9 @@ export class VehicleLiquidFx {
       const through=Math.max(Math.abs(rim),Math.abs(forward))
       if(!(through>TYRE_SPRAY_PACE)){owed.drops[i]=0;owed.bow[i]=0;continue}
       const hub=this.tyreHub.set(this.wheelX[i],this.wheelY[i],this.wheelZ[i])
-      const surface=hasLiquidKind&&t.liquidKindAt!(hub.x,hub.z)==='water'?t.liquidHeightAt?.(hub.x,hub.z)??-Infinity:-Infinity
+      const surface=reuseWheelSurface
+        ?this.wheelSurface[i]
+        :(hasLiquidKind&&t.liquidKindAt!(hub.x,hub.z)==='water'?t.liquidHeightAt?.(hub.x,hub.z,hub.y)??-Infinity:-Infinity)
       if(!Number.isFinite(surface))continue
       // Wet from the tyre's bottom. The rim throws water while its top clears the surface; the bow of a
       // tyre a little under still heaves water up and out ahead of it.

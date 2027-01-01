@@ -7,8 +7,8 @@ const release = 0.8
 const INV_RELEASE = 1 / release
 
 /**
- * Psychedelic trip started by physical contact with a large mushroom (#801). Each trip draws its
- * own length between the registry's shortest and longest, and its strength follows one curve
+ * Physical contact with any grotto mushroom starts a trip (#801, #1300). Its share of the
+ * planet's largest scale shortens the random roll. Strength still follows one curve
  * over that whole length (#999): zero when it starts, full at the middle, zero when it ends, with
  * no fade of fixed seconds anywhere. A long trip therefore rises and falls as slowly as it is
  * long. Everything a trip does (the screen shimmer, the vehicle's paint) reads `strength`.
@@ -39,6 +39,8 @@ export class MushroomTrip {
   strength = 0
   /** Seconds this trip drew when it started; 0 while there is none. */
   duration = 0
+  private scale = 0
+  private nextScale = 0
 
   constructor(private readonly random: () => number = Math.random) {}
 
@@ -46,16 +48,20 @@ export class MushroomTrip {
     return this.remaining > 0
   }
 
-  /**
-   * Start a trip of a newly drawn length. A touch while one is running changes nothing: the
-   * trip keeps its one curve, so its strength can never jump, and the next touch after it ends
-   * starts a new one.
-   */
-  trigger(): void {
-    if (this.remaining > 0) return
+  /** A young cap on the way to an elder must not mask it. Of any larger fungi
+   * touched, save just the largest until this curve reaches zero. */
+  trigger(relativeScale = 1): void {
+    const share = relativeScale > 0 ? Math.min(1, relativeScale) : 0
+    if (this.active) {
+      if (share > this.scale && share > this.nextScale) this.nextScale = share
+      return
+    }
+    this.scale = share
     const shortest = mushroomTripShortest()
     const r = this.random()
-    this.duration = shortest + (mushroomTripLongest() - shortest) * (r > 0 ? (r < 1 ? r : 1) : 0)
+    const roll = shortest + (mushroomTripLongest() - shortest) * (r > 0 ? (r < 1 ? r : 1) : 0)
+    // Keep even a tiny cap perceptible at the shortest supported setting.
+    this.duration = Math.max(mushroomTripMin.def.min!, roll * share)
     this.elapsed = 0
     this.remaining = this.duration
     this.strength = 0
@@ -70,8 +76,10 @@ export class MushroomTrip {
     this.elapsed += dt
     const rem = this.duration - this.elapsed
     if (!(rem > 0)) {
-      this.elapsed = this.remaining = this.strength = this.duration = 0
-      return false
+      const next = this.nextScale
+      this.reset()
+      if (next > 0) this.trigger(next)
+      return this.active
     }
     this.remaining = rem
     this.strength = mushroomTripEnvelope(this.elapsed / this.duration)
@@ -80,6 +88,7 @@ export class MushroomTrip {
 
   reset(): void {
     this.elapsed = this.remaining = this.strength = this.duration = 0
+    this.scale = this.nextScale = 0
   }
 }
 
@@ -151,13 +160,13 @@ let localMushroomHandle: number | null = null
 /** Read-only live local player trip readout for PostChain.ts (zero allocations). */
 export const localMushroomTrip = { strength: 0, elapsed: 0 }
 
-export function triggerMushroomTrip(bodyHandle: number): void {
+export function triggerMushroomTrip(bodyHandle: number, relativeScale = 1): void {
   let trip = mushroomTrips.get(bodyHandle)
   if (!trip) {
     trip = new MushroomTrip()
     mushroomTrips.set(bodyHandle, trip)
   }
-  trip.trigger()
+  trip.trigger(relativeScale)
   if (bodyHandle === localMushroomHandle) {
     localMushroomTrip.strength = trip.strength
     localMushroomTrip.elapsed = trip.elapsed

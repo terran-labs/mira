@@ -5,7 +5,7 @@
  *  - every build still rests upright, drives, turns and stops with the beta settings on;
  *  - a Behemoth tyre parked on a ridge under its front sits on the ridge, not through it;
  *  - no wheel is drawn or sprung above the arch over it, at the largest tyre size, on Earth or Mars;
- *  - in the air, throttle lifts the nose and the brake drops it, and the wheels reach full lock;
+ *  - in the air, forward drops the nose and reverse lifts it, and the wheels reach full lock;
  *  - turning at speed, the beta settings turn the truck further than the first truck did;
  *  - heading for water with the roof off, it starts closing before it is in.
  * Bugs these catch are named on each. Handling numbers are compared, never pinned.
@@ -286,7 +286,7 @@ describe('the Omega on its side', () => {
 })
 
 describe('the Omega in the air (#513)', () => {
-  it('throttle lifts the nose and the brake drops it, with the gyro on; turned off it does neither', () => {
+  it('forward and braking lower the nose, reverse raises it and disabling the gyro removes the response', () => {
     const rate = (beta: boolean, controls: Partial<{ y: number; brakes: boolean }>) => {
       if (beta) betaOmega()
       else legacyOmega()
@@ -300,9 +300,11 @@ describe('the Omega in the air (#513)', () => {
       for (const p of params.all()) params.set(p.def.id, p.def.default)
       return r
     }
-    expect(rate(true, { y: 1 })).toBeGreaterThan(0.2)
+    expect(rate(true, { y: 1 })).toBeLessThan(-0.2)
+    expect(rate(true, { y: -1 })).toBeGreaterThan(0.2)
     expect(rate(true, { brakes: true })).toBeLessThan(-0.2)
     expect(Math.abs(rate(false, { y: 1 }))).toBeLessThan(0.05)
+    expect(Math.abs(rate(false, { y: -1 }))).toBeLessThan(0.05)
   })
 
   it('every wheel reaches for its full lock while airborne at speed', () => {

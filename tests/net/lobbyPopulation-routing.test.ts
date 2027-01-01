@@ -268,13 +268,11 @@ describe('registry wake', () => {
   })
 
 
-  it('with the shared counter, gives an empty host its live zero at once and the shared day once read, never a false zero', async () => {
+  it('with the shared counter, gives an empty host its live zero and shared day on the first cold /presence, never a false zero', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(start)
     const fixture = storageFixture(counterStub(() => 7))
     try {
       const empty = fixture.room('#status')
-      expect(await populationOf(empty)).toEqual({ online: 0 })
-      await fixture.settle()
       expect(await populationOf(empty)).toEqual({ online: 0, today: 7 })
     } finally {
       fixture.database.close()
@@ -330,7 +328,7 @@ describe('registry wake', () => {
       fixture.database.close()
     }
   })
-  it('with the shared counter, shows its day after a wake, never the host\'s own, and the live count once known', async () => {
+  it('with the shared counter, shows its day on the first cold /presence after a wake, never the host\'s own, and the live count once known', async () => {
     let now = start
     vi.spyOn(Date, 'now').mockImplementation(() => now)
     let shared: number | Error = 5
@@ -341,9 +339,7 @@ describe('registry wake', () => {
       await fixture.settle()
       expect(await populationOf(first)).toEqual({ online: 1, today: 5 })
       const woken = fixture.room('#status')
-      // The first read warms the shared count while the room has not reported: nothing exact yet.
-      expect(await populationOf(woken)).toBeUndefined()
-      await fixture.settle()
+      // The first cold /presence awaits the shared counter so the lobby sees today immediately (#1314).
       expect(await populationOf(woken)).toEqual({ today: 5 })
       await reportTo(woken, 'world', [key(1)])
       await fixture.settle()

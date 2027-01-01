@@ -47,6 +47,40 @@ function player(w:ReturnType<typeof world>,kind:VehicleKind='buggy',chase?:Chase
 const KINDS:VehicleKind[]=(['jet','hovercraft','tank','buggy'] as VehicleKind[]).filter(isVehicleAvailable)
 
 describe('swapping the player vehicle in place',()=>{
+ it('reuses both covered Jet panes when a bot arrives after the High preset settles (#1846)',async({onTestFinished})=>{
+  for(const id of ['gfx.vehicleShading','gfx.ddgi','vehicles.newTrucks']){
+   const value=params.get(id)!.value
+   onTestFinished(()=>{params.set(id,value)})
+  }
+  params.set('vehicles.newTrucks',0)
+  params.set('gfx.ddgi',0)
+  params.set('gfx.vehicleShading',1)
+  const w=world(),{slot,swapper}=player(w)
+  const fleet=w.systems.find(s=>s.warmEntryFleet&&s.warmClimbLooks)!
+  const warm={yieldFrame:async()=>{},prepared:(key:string)=>!key.startsWith('player:jet')}
+  const panes=(root:T.Object3D)=>{
+   const found=new Map<string,T.Material>()
+   root.traverseVisible(o=>{
+    if(o instanceof T.Mesh&&(o.name==='Jet ribbon windows'||o.name==='jet-glass'))found.set(o.name,o.material)
+   })
+   expect(found.size).toBe(2)
+   return found
+  }
+  try{
+   await fleet.warmEntryFleet!({...warm,draw:()=>{}})
+   // The parked Jet builds its High materials on the first write. A new Jet sees both.
+   params.set('gfx.vehicleShading',2)
+   params.set('gfx.ddgi',1)
+   let covered!:Map<string,T.Material>
+   await fleet.warmClimbLooks!({...warm,draw:(kind,root)=>{if(kind==='jet')covered=panes(root!)}})
+   const bot=createVehicle(w.game,w.terrain,'jet',w.game.camera.position.clone(),0)
+   try{
+    bot.isLocal=false
+    bot.update(0,1)
+    for(const [name,material] of panes(bot.object))expect(material===covered.get(name),name).toBe(true)
+   }finally{bot.dispose()}
+  }finally{swapper.dispose();slot.current.dispose();w.physics.free()}
+ })
  it('keeps Jet on its native opaque PBR material across RIDE_HULL_LAYER isolation and shading swaps (#653)',async({onTestFinished})=>{
   for(const id of ['gfx.vehicleShading','camera.mode','camera.rideVehicleVisibility','vehicles.newTrucks']){
    const value=params.get(id)!.value
@@ -141,6 +175,24 @@ describe('swapping the player vehicle in place',()=>{
    expect(sparks.geometry.instanceCount).toBeGreaterThan(0)
   } finally {buggy.dispose();w.physics.free()}
  })
+ it('carries skin into the parked driver and refreshes it on each handoff', async () => {
+  const w = world(), { slot, swapper } = player(w, 'rey')
+  try {
+   expect(slot.current.colors.skin).toBe('#ef7719')
+   slot.current.setColors('#446688', '#201000', '#112233', '#aa79e6')
+   await swapper.prepare('omega')
+   expect(swapper.cached('omega')?.colors.skin).toBe('#aa79e6')
+   slot.current.setColors('#446688', '#201000', '#112233', '#21bfad')
+   const truck = swapper.swap('omega')
+   expect(truck.colors.skin).toBe('#21bfad')
+   truck.setColors('#ffffff', '#000000', '#555555')
+   expect(swapper.swap('rey').colors).toEqual({ body: '#ffffff', accent: '#000000', trim: '#555555', skin: '#21bfad' })
+  } finally {
+   swapper.dispose()
+   slot.current.dispose()
+   w.physics.free()
+  }
+ })
  it('keeps the full pose, velocity, identity and controls',()=>{
   const w=world(),{slot,swapper}=player(w);w.step(60)
   const old=slot.current,p=old.body.translation()
@@ -155,7 +207,7 @@ describe('swapping the player vehicle in place',()=>{
   expect([w3.x,w3.y,w3.z]).toEqual([.25,-.5,.75])
   expect(Math.abs(attitude.dot(new T.Quaternion().copy(r)))).toBeCloseTo(1,6)
   expect(Math.abs(attitude.dot(next.object.quaternion))).toBeCloseTo(1,6)
-  expect({id:next.id,name:next.name,slot:next.spawnSlot,colors:next.colors,throttle:next.input.y}).toEqual({id:'7',name:'Ada',slot:3,colors:{body:'#ff8800',accent:'#00ffaa',trim:'#0c0e11'},throttle:1})
+  expect({id:next.id,name:next.name,slot:next.spawnSlot,colors:next.colors,throttle:next.input.y}).toEqual({id:'7',name:'Ada',slot:3,colors:{body:'#ff8800',accent:'#00ffaa',trim:'#0c0e11',skin:'#ef7719'},throttle:1})
   expect(next.wind.toArray()).toEqual([1,0,2])
   expect(old.body.isEnabled()).toBe(false)
   w.physics.free()
@@ -425,6 +477,29 @@ describe('swapping the player vehicle in place',()=>{
    expect(w.game.input.state.special).toBe(false)
    expect(jet.input.special).toBe(false)
    expect(jet.input.zorb).toBe(true)
+  }finally{
+   swapper.dispose();slot.current.dispose();w.physics.free()
+  }
+ })
+ // Bug caught (#970): a Space tap in a Cyber build without thrusters (Knobby, Leviathan; Tracks is
+ // lab only and cannot be swapped into in play) left the toggle on, and the swap to Standard carried it, so Standard arrived boosting with no
+ // key held and nothing but another Space press would stop it.
+ it.each([['Knobby',1],['Leviathan',3]] as const)('a Space tap in Cyber %s does not arrive in Standard as a burning thruster (#970)',(_name,config)=>{
+  const w=world(),{slot,swapper}=player(w,'cyber')
+  try{
+   w.step(10)
+   const other=swapper.swap('cyber',config)
+   expect(other.config).toBe(config)
+   w.step(10)
+   w.game.input.state.special=true
+   other.input.special=true
+   const standard=swapper.swap('cyber',0) as Vehicle&{thrusterMode:string;thrusterFuel:number}
+   expect(standard.config).toBe(0)
+   expect(w.game.input.state.special).toBe(false)
+   expect(standard.input.special).toBe(false)
+   w.step(150)
+   expect(standard.thrusterMode).toBe('off')
+   expect(standard.thrusterFuel).toBe(1)
   }finally{
    swapper.dispose();slot.current.dispose();w.physics.free()
   }

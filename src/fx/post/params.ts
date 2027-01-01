@@ -150,7 +150,9 @@ export const postSunGlare = defineParam({ id: 'post.sunGlare', label: 'Sun glare
 export const postSunGlareReach = defineParam({ id: 'post.sunGlareReach', label: 'Sun glare reach (screen heights)', group: g, scope: c, default: 0.3, min: 0.05, max: 1, step: 0.01 })
 export const postFlare = defineParam({ id: 'post.flare', label: 'Lens streak and ghosts', group: g, scope: c, default: 0.5, min: 0, max: 2, step: 0.05, deferred: true })
 
-export const postMotionBlur = defineParam({ id: 'post.motionBlur', label: 'Motion blur (shutter)', group: g, scope: c, default: 1, min: 0, max: 1.5, step: 0.05, deferred: true })
+export const postMotionBlur = defineParam({ id: 'post.motionBlur', label: 'Motion blur (shutter)', group: g, scope: c, default: 0.5, min: 0, max: 1.5, step: 0.05, deferred: true })
+/** Keep the ten jittered samples within about four pixels of each other at 4K. */
+export const postMotionMax = defineParam({ id: 'post.motionMax', label: 'Longest blur (screen fraction)', group: g, scope: c, default: 0.01, min: 0.001, max: 0.04, step: 0.001 })
 /**
  * Issue 824: how long a frame may take before the picture's history (clouds, fog, anti-aliasing) is thrown away
  * as if the camera had jumped. A long frame is not a jump: the view is checked for one on its own (40 m or
@@ -163,12 +165,11 @@ export const postHistoryGap = defineParam({ id: 'post.historyGap', label: 'Longe
 /**
  * Issue 954: seconds the marched clouds and the sky dome's painted clouds take to hand over when a graphics
  * level crosses the line where the march exists. Both are drawn for that long and their shares add to 1
- * (cloudHandover.ts). The mist volume and the headlight beams it draws cross with it. 0 swaps them all in one
- * frame, as before. A preview: the default stays at 0 until the owner
- * has seen a capture of the fade; 0.6 s is the length it was built and captured at.
+ * (cloudHandover.ts). The mist volume and the headlight beams it draws cross with it. The owner approved a fade
+ * of 0.6 s on 24 December 2026 (issue 824). 0 still swaps them all in one frame.
  */
-export const postCloudHandover = defineParam({ id: 'post.cloudHandover', label: 'Handover of clouds, mist and headlight beams at a level change (s)', group: g, scope: c, default: 0, min: 0, max: 3, step: 0.1 })
-export const postMotionNear = defineParam({ id: 'post.motionNear', label: 'Motion blur starts past (m)', group: g, scope: c, default: 14, min: 2, max: 60, step: 1 })
+export const postCloudHandover = defineParam({ id: 'post.cloudHandover', label: 'Handover of clouds, mist and headlight beams at a level change (s)', group: g, scope: c, default: 0.6, min: 0, max: 3, step: 0.1 })
+export const postMotionNear = defineParam({ id: 'post.motionNear', label: 'Motion blur starts past (m)', group: g, scope: c, default: 2, min: 2, max: 60, step: 1 })
 
 export const postAO = defineParam({ id: 'post.ao', label: 'Ambient occlusion', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05, deferred: true })
 export const postGI = defineParam({ id: 'post.gi', label: 'Indirect light from visible surfaces', group: g, scope: c, default: 1, min: 0, max: 4, step: 0.1, deferred: true })
@@ -209,6 +210,15 @@ export const postCloudLightTaps = defineParam({ id: 'post.cloudLightTaps', label
 export const postCloudSilver = defineParam({ id: 'post.cloudSilver', label: 'Cloud silver lining toward the sun', group: g, scope: c, default: 1, min: 0, max: 3, step: 0.05 })
 export const postCloudPowder = defineParam({ id: 'post.cloudPowder', label: 'Cloud depth shading (powder)', group: g, scope: c, default: 0.7, min: 0, max: 1, step: 0.05 })
 export const postCloudFill = defineParam({ id: 'post.cloudFill', label: 'Cloud fill light from sky and ground', group: g, scope: c, default: 1, min: 0, max: 3, step: 0.05 })
+/**
+ * Issue 1053: the drawn sky stands for a sun many times the one that lights the clouds (cloudSun.ts). The clouds' sunlight
+ * times that ratio to this power: 0 the clouds' own sun, the shader as it was; 1 the sky's. It eases out by sunset. Only
+ * the clouds take it: not the land, not their shadows, not the exposure. Over 0 the march is built with it.
+ * The owner, 27 December 2026: "Yes, a bit more sun". High and up on computers (quality.ts), and not on the Mire.
+ */
+export const postCloudSun = defineParam({ id: 'post.cloudSun', label: 'Clouds lit by the sky\'s own sun', group: g, scope: c, default: 0.3, min: 0, max: 1, step: 0.05, deferred: true })
+/** Issue 1053: the sunlit ground's light on cloud bases, in the ground's own colour (cloudSun.ts cloudGroundLight). 0 the shader as it was; 1 what the ground sends up. Over 0 the march is built with it. */
+export const postCloudGround = defineParam({ id: 'post.cloudGround', label: 'Sunlit ground on cloud bases', group: g, scope: c, default: 0.5, min: 0, max: 1, step: 0.05, deferred: true })
 export const postCloudSunset = defineParam({ id: 'post.cloudSunset', label: 'Cloud sunset colour', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postCloudBillow = defineParam({ id: 'post.cloudBillow', label: 'Cumulus heaping (0 flat sheet)', group: g, scope: c, default: 1, min: 0, max: 1.5, step: 0.05 })
 export const postCloudMid = defineParam({ id: 'post.cloudMid', label: 'Mid-level cloud rows and lenses', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
@@ -251,6 +261,34 @@ export const postCloudLimbRing = defineParam({ id: 'post.cloudLimbRing', label: 
  * uniform: dragging one rebuilds nothing.
  */
 export const postCloudDetail = defineParam({ id: 'post.cloudDetail', label: 'Cloud edge wisps (detail erosion)', group: g, scope: c, default: 0.5, min: 0, max: 1, step: 0.05 })
+/**
+ * Shape and self-shadow of the low deck (#954, #859; cloudRelief.ts). This chooses what the march is built with, so
+ * a change rebuilds the cloud pass behind the settings veil (a row of PRESET_TABLE). 0 is the shader as it was, and what
+ * every level draws but Cinematic and Ultra on computers. The owner, 27 December 2026, shown shape 3: "Yes, but softer edges first".
+ */
+export const postCloudShape = defineParam({ id: 'post.cloudShape', label: 'Cloud shape: 0 plain, 1 solid with light and shade, 2 and round billows, 3 and small knobs on them, in more march steps', group: g, scope: c, default: 3, min: 0, max: 3, step: 1, deferred: true })
+/**
+ * How deep into a cloud, in metres, its edge goes on building up from the thin cloud of shape 0 to the solid body. 0 is the shader
+ * without it, and over 0 the march is built with it. The owner, 27 December 2026, shown 6, 12 and 20 m: "Middle".
+ */
+export const postCloudSoftEdge = defineParam({ id: 'post.cloudSoftEdge', label: 'Cloud shape 2 up: see-through edge, in metres', group: g, scope: c, default: 12, min: 0, max: 40, step: 1, deferred: true })
+/** Tuning inside a build that has them, each a uniform: free to drag, and read by nothing while the shape is 0. */
+export const postCloudSelfShadow = defineParam({ id: 'post.cloudSelfShadow', label: 'Cloud shape 1 up: dark bases and folds, bright heads', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
+export const postCloudSilverEdge = defineParam({ id: 'post.cloudSilverEdge', label: 'Cloud shape 2 up: silver edge against the sun', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
+export const postCloudBody = defineParam({ id: 'post.cloudBody', label: 'Cloud shape 1 up: solid bodies', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
+/**
+ * The eye gets the whole body, the way to the sun this share of it. The whole would make that way six times as deep
+ * over Alpine, and at dusk, when light crosses the deck at a slant, each cloud would put out the ones behind it and
+ * the sky's pink underlighting (#646, #649) with them. The default is worked out, not measured: at dusk Alpine's
+ * light step is 94 m, so a cloud 200 m sunward is seen by the far sun tap alone, at an optical depth of 1.4 with
+ * three taps and 1.7 with two before any body. At 0.1 that is 2.1 and 3.0, and the cloud behind keeps 60 to 75
+ * percent of the direct light it has now. Seen away from the sun it would keep about 40 at 0.45, a third at 1.
+ */
+export const postCloudBodySun = defineParam({ id: 'post.cloudBodySun', label: 'Cloud shape 1 up: how much of that the sunlight must cross', group: g, scope: c, default: 0.1, min: 0, max: 1, step: 0.05 })
+export const postCloudBillowDomes = defineParam({ id: 'post.cloudBillowDomes', label: 'Cloud shape 2 up: round heads', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
+export const postCloudBillowLumps = defineParam({ id: 'post.cloudBillowLumps', label: 'Cloud shape 2 up: lumps on the heads', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
+/** How much of the billows a cloud's outline takes: 0 draws them in light alone, as a level with few march steps does (cloudRelief.ts OUTLINE_STEPS). */
+export const postCloudBillowOutline = defineParam({ id: 'post.cloudBillowOutline', label: 'Cloud shape 2 up: billows in the outline (0 in light only)', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 export const postCloudMultiScatter = defineParam({ id: 'post.cloudMultiScatter', label: 'Cloud light scattered many times', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postCloudWeather = defineParam({ id: 'post.cloudWeather', label: 'Cloud weather map (0 even cover)', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 /**
@@ -336,7 +374,7 @@ export const postVolumetricFogLook = defineParam({ id: 'post.volumetricFogLook',
 export const postVolumetricFogSteps = defineParam({ id: 'post.volumetricFogSteps', label: 'Volumetric fog march steps (0 off)', group: g, scope: c, default: 12, min: 0, max: 24, step: 4, deferred: true })
 /**
  * The froxel volume (issue 403, stage 2a; froxelFog.ts): headlights scattering in the mist, in three
- * dimensions. The preview switch: 0 in production, 1 in the beta. A level owns whether it runs
+ * dimensions. On by default (1) on beta and production (#680). A level owns whether it runs
  * through post.froxelSlices.
  */
 export const postFroxelFog = defineParam({ id: 'post.froxelFog', label: 'Headlight beams as light in the mist (preview)', group: g, scope: c, default: 1, min: 0, max: 1, step: 1, deferred: true })
@@ -354,6 +392,13 @@ export const postFroxelLampForward = defineParam({ id: 'post.froxelLampForward',
  * from behind (cones.ts keptShare), where the two already match and more would be glare (#673). 0 keeps none.
  */
 export const postFroxelBeamKeep = defineParam<number>({ id: 'post.froxelBeamKeep', label: 'Froxel volume: beam kept from the side (0 none, preview)', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
+/**
+ * Headlight beams added up exactly along each line of sight (#860, beamSum.ts) in place of the froxel
+ * volume's own, where the volume draws them: their brightness against the painted cones'. 0 builds none.
+ * The owner chose a third on 25 December 2026, from pictures drawn at 0.33 on the desktop. Phones and tablets
+ * hold 0 (core/quality.ts). Part of the post graph's key by being above 0; its value is live.
+ */
+export const postBeamSum = defineParam<number>({ id: 'post.beamSum', label: 'Froxel volume: headlight beams summed exactly (0 off)', group: g, scope: c, default: 0.33, min: 0, max: 1, step: 0.01, deferred: true })
 export const postVolumetricFogScale = defineParam({ id: 'post.volumetricFogScale', label: 'Volumetric fog resolution scale', group: g, scope: c, default: 0.3, min: 0.25, max: 0.35, step: 0.05, deferred: true })
 /** The pass's own mist, on top of the scene's haze: extinction per metre at sea level. It glows where the sun is on it. */
 export const postVolumetricFogDensity = defineParam({ id: 'post.volumetricFogDensity', label: 'Volumetric fog added mist at sea level (per m)', group: g, scope: c, default: 0.00035, min: 0, max: 0.004, step: 0.00005 })
@@ -389,6 +434,14 @@ export const postLook = defineParam({ id: 'post.look', label: 'Planet colour loo
 export const postContrast = defineParam({ id: 'post.contrast', label: 'Contrast', group: g, scope: c, default: 0, min: -0.5, max: 0.5, step: 0.01 })
 export const postSaturation = defineParam({ id: 'post.saturation', label: 'Saturation', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.01 })
 export const postWarmth = defineParam({ id: 'post.warmth', label: 'Warmth', group: g, scope: c, default: 0, min: -1, max: 1, step: 0.01 })
+/**
+ * How much of the slope at black the planet's grade takes away is given back by day (#1080). The S curve keeps
+ * 1 minus its contrast of a dark tone (0.18 on Fire, 0.34 on Alpine, 0.45 on Desert), so shaded slopes there turned
+ * black under a bright sky. Only the darkest tones ease, by the brightest channel, so lit rock, snow, sky and lava
+ * stay; none at dusk, by night or deep in a cave (looks.ts shadowToeNow). A world with little contrast of its own
+ * hardly changes. The default is the owner's "Medium", 27 December 2026. 0 builds the shader without it.
+ */
+export const postShadowToe = defineParam({ id: 'post.shadowToe', label: 'Readable shade by day (0 off)', group: g, scope: c, default: 0.7, min: 0, max: 1, step: 0.05, deferred: true })
 export const postVignette = defineParam({ id: 'post.vignette', label: 'Vignette', group: g, scope: c, default: 0.3, min: 0, max: 1, step: 0.01 })
 export const postGrain = defineParam({ id: 'post.grain', label: 'Film grain', group: g, scope: c, default: 0.35, min: 0, max: 2, step: 0.05 })
 

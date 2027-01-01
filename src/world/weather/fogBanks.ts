@@ -8,6 +8,7 @@ import { renderGroup, texture, uniform } from 'three/tsl'
 import { params } from '../../../shared/params'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import type { Terrain } from '../Terrain'
+import { daylightWhere } from '../sky/hourWhere'
 import type { TerrainData } from '../terrain/generate'
 import { ALPINE_VALLEY_START, alpineAscentActive } from '../terrain/alpineValley'
 import { seaLevel } from '../seaLevel'
@@ -42,8 +43,8 @@ export interface FogBanks {
    */
   update(hour: number, camera: THREE.Vector3, sunY?: number, cloudBase?: number): void
   /**
-   * Work for about `budgetMs` at a map the wind asked for in play (#954), which replaces the one in use when
-   * it is whole. False, at no cost, with none waiting.
+   * Work for about `budgetMs` at a map the wind or a brush stroke asked for in play (#954), which replaces the
+   * one in use when it is whole. False, at no cost, with none waiting.
    */
   step(budgetMs: number): boolean
   /** Upload the map again after its rising mist channel was written (fogBridge.ts). */
@@ -84,7 +85,7 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
   let lastCamX = NaN
   let lastCamZ = NaN
   let lastHadSample = false
-  let lastHour = NaN
+  let lastHour = NaN, lastSunrise = NaN
   let lastSunY = NaN
   let lastAir = NaN
   let lastBanks = NaN
@@ -136,7 +137,7 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
     const steps = begin()
     if (steps) place(runSteps(steps))
   }
-  /** The same land's fog under another wind, a slice a frame. */
+  /** Fog for another wind, or for land shaped in play, a slice a frame. */
   const change = () => {
     if (pending || disposed) return
     const steps = begin()
@@ -157,7 +158,8 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
     if (id === 'weather.fogLavaCoast') build()
     else if (id === weatherWindTerrain.def.id || id === WIND_PARAM_IDS.direction && weatherWindTerrain.value > 0) change()
   })
-  const unsubscribe = terrain.onRegenerate?.(build) ?? (() => {})
+  // Land shaped in play keeps the fog it has until its own is whole (#542). A world nobody has seen yet is built at once.
+  const unsubscribe = terrain.onRegenerate?.(() => { if (terrain.regeneratedByReshape?.() && !pending) change(); else build() }, true) ?? (() => {})
 
   const banks: FogBanks = {
     input: { map: mapNode, weights, invSize, height, invHeight, detail, atCamera, glow, bridge, invBridgeReach, bridgeAtCamera },
@@ -181,6 +183,7 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
     update(hour, camera, sunY = 1, cloudBase = 300) {
       if (disposed) return
       if (pending) ensureBuilt()
+      const { sunrise } = daylightWhere(camera.z, terrain.size)
       const safeHour = Number.isFinite(hour) ? hour : 12
       const safeSunY = Number.isFinite(sunY) ? sunY : 1
       const safeCloudBase = Number.isFinite(cloudBase) ? cloudBase : 300
@@ -209,16 +212,17 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
         detail.value = detailVal
       }
       if (
-        safeHour !== lastHour || air !== lastAir || banksVal !== lastBanks || postCloudFogBridge.value !== lastBridgeOn ||
+        sunrise !== lastSunrise || safeHour !== lastHour || air !== lastAir || banksVal !== lastBanks || postCloudFogBridge.value !== lastBridgeOn ||
         allDayVal !== lastAllDay || coastVal !== lastCoast || valleyVal !== lastValley
       ) {
+        lastSunrise = sunrise
         lastHour = safeHour; lastAir = air; lastBanks = banksVal
         lastAllDay = allDayVal; lastCoast = coastVal; lastValley = valleyVal
         const strength = banksVal * air * FOG_BANK_DENSITY
         let wCoast = 0
         let wValley = 0
         if (strength > 0) {
-          const w = fogHourWeights(safeHour, allDayVal, hourWeights)
+          const w = fogHourWeights(safeHour, allDayVal, hourWeights, sunrise)
           wCoast = strength * coastVal * w.coast
           wValley = strength * valleyVal * w.valley
         }

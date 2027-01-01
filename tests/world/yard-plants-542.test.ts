@@ -1,8 +1,9 @@
 /**
  * What grows in a base's yard moves nothing else on Glacial (#542).
  *
- * The bug this catches: every plant's place comes off one run of random numbers, so the first pine let into a
+ * The bug this catches: every plant's place came off one run of random numbers, so the first pine let into a
  * yard moved every later one on the planet. The Yeti family walks round those trunks, and plans its camp by them.
+ * Every cell rolls its own now (#1383); a yard must still take nothing from the plants outside it.
  */
 import { expect, it } from 'vitest'
 import { applyPlanet } from '../../src/world/planets'

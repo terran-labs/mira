@@ -1,7 +1,11 @@
+import { initPhysics, RAPIER } from '../../src/core/physics'
+import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { landChainKey, landChainLeanOf } from '../../src/world/terrain/chainSlots'
 import * as T from 'three/webgpu'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { wrapDistance } from '../../shared/wrap'
+import { RETIRE_FRAMES, freeRetired } from '../../src/core/retire'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -10,7 +14,7 @@ import { SPAWN_BLEND_RADIUS } from '../../src/world/terrain/generate'
 import { ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { bloomGeometry } from '../../src/world/terrain/starBloom/bloomGeometry'
-import { bloomSites, createStarBlooms } from '../../src/world/terrain/starBloom/StarBlooms'
+import { bloomSites, createStarBlooms, freeBloomSkin, type BloomSkin } from '../../src/world/terrain/starBloom/StarBlooms'
 import { validateShaderMesh } from '../lib/shaderScope'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -77,6 +81,38 @@ describe('Mire star-blooms', () => {
     }
   })
 
+  it('pushes back at the neck while the flower still opens for a visitor', async () => {
+    await initPhysics()
+    const seed = canonicalSeed('swamp')
+    applyPlanet('swamp', seed)
+    snapSeaLevel()
+    const sampler = new HeightSampler(sharedTerrain(seed, currentTerrainSettings()))
+    const scene = new T.Scene(), world = new RAPIER.World({ x: 0, y: 0, z: 0 })
+    const blooms = createStarBlooms(scene, sampler, () => 0, [], () => new T.Texture(), world)!
+    const p = blooms.sites[0]
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic()
+      .setTranslation(p.x, p.y + .9, p.z + 1.4).setLinvel(0, 0, -2))
+    world.createCollider(RAPIER.ColliderDesc.cuboid(.6, .3, .6), body)
+    const key = landChainKey(scene.children[0].userData.chainPatch, 0)
+    try {
+      for (let i = 0; i < 12; i++) {
+        blooms.physics.syncColliders(p.x, p.z)
+        blooms.physics.stepSprings(body, world.timestep)
+        world.step()
+        blooms.update(world.timestep, p, body.translation(), 1)
+      }
+      expect(body.linvel().z).toBeGreaterThan(-2)
+      expect(p.response).toBeGreaterThan(0)
+      expect(landChainLeanOf(key)).toBeDefined()
+    } finally {
+      blooms.dispose()
+      world.removeRigidBody(body)
+      expect(world.colliders.len()).toBe(0)
+      expect(landChainLeanOf(key)).toBeUndefined()
+      world.free()
+    }
+  })
+
   it('adds only render instances, shares one surface, freezes on pause and frees all batches', () => {
     const { sampler, water } = mire()
     const scene = new T.Scene(), atlas = new T.CanvasTexture({} as HTMLCanvasElement)
@@ -112,24 +148,60 @@ describe('Mire star-blooms', () => {
       .map(resource => vi.spyOn(resource, 'dispose'))
     blooms.dispose()
     expect(scene.children).toHaveLength(0)
+    // A mesh goes a few drawn frames later, once its replacement holds the shader.
+    for (let i = 0; i < RETIRE_FRAMES; i++) freeRetired({})
     for (const dispose of freed) expect(dispose).toHaveBeenCalledOnce()
   })
 
-  it('yields all 3 real LOD tier meshes with count=1 hidden warm-up instances and disposes cleanly (#408)', () => {
+  it('keeps its atlas and material for a world made again, and frees them once with their keeper (#542)', () => {
+    const { sampler, water } = mire()
+    const scene = new T.Scene(), atlas = new T.CanvasTexture({} as HTMLCanvasElement), paint = vi.fn(() => atlas)
+    const kept: { skin?: BloomSkin } = {}
+    const first = createStarBlooms(scene, sampler, water, [], paint, undefined, undefined, kept)!, meshes = [...scene.children]
+    first.update(1, first.sites.at(-1)!, undefined, 1)
+    const dispose = vi.spyOn(first.surface.material, 'dispose')
+    first.dispose()
+    expect(scene.children).toHaveLength(0)
+    const again = createStarBlooms(scene, sampler, water, [], paint, undefined, undefined, kept)!
+    expect(scene.children, 'the meshes, whose shaders are built').toEqual(meshes)
+    expect(again.surface.material).toBe(first.surface.material)
+    expect(paint).toHaveBeenCalledOnce()
+    // Every plant stands where new meshes would have it: nothing of the last planting is left on these.
+    const apart = new T.Scene(), other = createStarBlooms(apart, sampler, water, [], () => new T.CanvasTexture({} as HTMLCanvasElement))!
+    const eye = { ...again.sites[0] }
+    for (const blooms of [again, other]) blooms.update(1, eye, undefined, 1)
+    const drawn = (from: T.Scene) => (from.children as T.InstancedMesh[]).map(mesh => ({ name: mesh.name, visible: mesh.visible, count: mesh.count,
+      at: [...mesh.instanceMatrix.array.slice(0, 16 * mesh.count)], pose: [...mesh.geometry.getAttribute('bloomPose').array.slice(0, 4 * mesh.count)] }))
+    expect(drawn(scene)).toEqual(drawn(apart))
+    expect(drawn(scene).some(tier => tier.count > 0)).toBe(true)
+    other.dispose()
+    again.dispose()
+    expect(dispose).not.toHaveBeenCalled()
+    freeBloomSkin(kept.skin)
+    expect(dispose).toHaveBeenCalledOnce()
+  })
+
+  it('warms the three hidden LOD meshes and their shared transition material under cover (#408, #1647)', () => {
     const { sampler, water } = mire()
     const scene = new T.Scene(), camera = new T.PerspectiveCamera()
     const atlas = new T.CanvasTexture({} as HTMLCanvasElement)
     const blooms = createStarBlooms(scene, sampler, water, [], () => atlas)!
     const warm = [...blooms.precompileMeshes(camera)] as T.InstancedMesh[]
-    expect(warm).toHaveLength(3)
-    expect(warm.map(m => m.name)).toEqual(['Mire star-bloom hero', 'Mire star-bloom mid', 'Mire star-bloom far'])
+    const solids = warm.filter(m => m.material === blooms.surface.material)
+    expect(solids.map(m => m.name)).toEqual(['Mire star-bloom hero', 'Mire star-bloom mid', 'Mire star-bloom far'])
+    const edges = warm.filter(m => m.material !== blooms.surface.material)
+    expect(edges.map(m => m.name)).toEqual(['Mire star-bloom hero edge'])
+    const mask = edges[0].material as T.NodeMaterial
+    expect(mask.maskNode).toBeTruthy()
+    const released = vi.spyOn(mask, 'dispose')
     for (const mesh of warm) {
       expect(mesh.count).toBe(1)
       expect(mesh.visible).toBe(false)
       expect(mesh.frustumCulled).toBe(false)
-      expect(mesh.material).toBe(blooms.surface.material)
+      expect(mesh.parent).toBe(scene)
     }
     blooms.dispose()
     expect(scene.children).toHaveLength(0)
+    expect(released).toHaveBeenCalledOnce()
   })
 })

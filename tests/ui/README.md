@@ -33,7 +33,7 @@ The coordinator has wired saved kinds and colours into the vehicle factory and n
 The chooser supports Mira Buggy, Classic, Hovercraft and Jet. `?vehicle=...` overrides
 the spawned vehicle; help and touch controls follow the actual spawned kind.
 
-Vehicle controls appear in the lobby and for 8.5 seconds on spawn, H or ?. Jet touch
+Vehicle controls appear in the lobby and for 8.5 seconds on spawn, ? for the full sheet. Jet touch
 controls add independent thrust up and down buttons; opposite holds cancel and releasing
 one preserves the other. The vehicle GLB previews for Jet and Hovercraft show their own
 materials; the colour controls still save the colours applied by the actual vehicles.
@@ -211,7 +211,7 @@ swift tests/ui/decode-qr.swift tests/ui/artifacts/narrow-qr.png
 The first five seconds after Play are checked by `node tests/ui/first-impression.mjs <label>`
 against the lane dev server. It asserts, at 1280 by 720, 1920 by 1080 and a 390 by 844
 touch screen, that the controls card shows, never overlaps the vehicle in the chase camera,
-leaves on first input (or after five seconds), and that H reopens and closes the full list.
+leaves on first input (or after five seconds), and that ? reopens and closes the full list.
 It then photographs pad 0 and the summit rim at the hours given, for choosing lighting.
 `--az=335` tries a sun azimuth; `--record` captures a build that fails the assertions.
 
@@ -450,10 +450,9 @@ asked for this to replace the panel lobby on 14 November 2026.
   shadows and frost on glass; noise octaves and night lights; then render scale 0.86, 0.73,
   0.6. It has no imports, so the game's renderer can call it and share the one state.
 - There is no other lobby (the owner's choice, 14 November). At `gfx.level` 0, and with
-  reduced motion, the galaxy is held still and draws only while something moves. Without
-  WebGL 2 the index says the browser cannot run Mira; the game cannot draw there either.
-  If WebGL 2 exists but the galaxy's shader will not start, its world names stay as a row
-  of buttons (`.galaxy-flat`) so a visitor can still choose and play.
+  reduced motion, the galaxy is held still and draws only while something moves. A refused
+  context or shader link triggers two automatic retries. If both fail, the lobby offers
+  a manual retry and direct world entry. Returning to the tab also retries graphics.
 
 Known gaps: no keyboard way to swing the view (the labels and links are all reachable by
 keyboard); frame cost unmeasured on real devices; the game measures its own frame rate
@@ -525,7 +524,7 @@ their limits only; switching vehicle reloads the page and respawns you.
 
 While the host allows more than one kind of gear, a chip under the speed reads
 "Gear: Tag beam" or "Gear: Bungee"; tapping it or pressing T switches. The help card gains
-the gear lines. On touch, LET OUT (holds V) and LET GO show only while a cord is attached.
+the gear lines. On touch, LET OUT (holds the reel) and LET GO show only while a cord is attached.
 Cues `bungeeLaunch`, `bungeeAttach` and `bungeeRelease` exist in `src/audio/Cues.ts`; the
 Bungee's `cue` hook in `src/net/index.ts` calls `audio.cue(name, at)`.
 

@@ -15,7 +15,7 @@ import {
   COCKPIT_VOLUMES, activeCockpitTopY, cockpitDistance, cockpitVolumeOf, insideCockpit, refreshCutout, setCutoutSubject, syncCutout,
 } from '../../src/world/water/vehicleCutout'
 import { waterVehicleCutout } from '../../src/world/water/params'
-import { lensCoverNow, lensNearSeaNow, setLensCamera, setLensCockpitDry, updateDrawnSea } from '../../src/world/water/drawnSurface'
+import { lensCockpitDryNow, lensCoverNow, lensNearSeaNow, setLensCamera, setLensCockpitDry, updateDrawnSea } from '../../src/world/water/drawnSurface'
 import { Underwater, cameraMedium } from '../../src/world/water/underwater'
 import { CYBER_COCKPIT, LEVIATHAN_COCKPIT, Cyber } from '../../src/vehicles/cyber/Cyber'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
@@ -295,8 +295,8 @@ describe('what the water\'s shader is given each frame', () => {
   })
 })
 
-describe('dry cockpit suppresses waterline split and premature underwater lens tint (#424)', () => {
-  it('keeps lens tint and near-plane waterline off inside a half-submerged cockpit, then ramps smoothly once the roof submerges', () => {
+describe('dry cockpit keeps interior dry while preserving outside-world per-pixel waterline split (#424, #1328)', () => {
+  it('keeps cockpit interior dry and whole-lens tint off until roof submerges while per-pixel waterline split stays active', () => {
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 500)
     const sea = 0
@@ -318,6 +318,8 @@ describe('dry cockpit suppresses waterline split and premature underwater lens t
       updateDrawnSea({ level: sea, components: [], shoal: 0, cell: 1, near: true })
 
       // 1. Ride camera inside dry cockpit, 6.5 cm BELOW sea level while canopy roof is 6 cm ABOVE sea level.
+      // Cockpit interior stays dry (lensCockpitDryNow === true, whole-lens amount === 0 until roof submerges),
+      // while per-pixel waterline splitting stays live (lensNearSeaNow === true) for every outside pixel.
       const eyeWorld = world(omegaObj, OMEGA_EYE[0], OMEGA_EYE[1], OMEGA_EYE[2])
       expect(eyeWorld.y).toBeLessThan(sea)
       camera.position.copy(eyeWorld)
@@ -328,8 +330,9 @@ describe('dry cockpit suppresses waterline split and premature underwater lens t
       for (let i = 0; i < 20; i++) underwater.update(1 / 60, 1, 'water', sea)
       expect(underwater.amount).toBe(0)
       expect(cameraMedium().kind).toBeNull()
-      expect(lensNearSeaNow()).toBe(false)
-      expect(lensCoverNow(camera)).toBeNull()
+      expect(lensCockpitDryNow()).toBe(true)
+      expect(lensNearSeaNow()).toBe(true)
+      expect(lensCoverNow(camera)).not.toBeNull()
 
       // 2. Sink Omega so the entire cockpit roof drops 0.6 m below sea level -> underwater view ramps in smoothly.
       omegaObj.position.set(0, -1.48, 0)
@@ -342,12 +345,13 @@ describe('dry cockpit suppresses waterline split and premature underwater lens t
       for (let i = 0; i < 30; i++) underwater.update(1 / 60, 0, 'water', sea)
       expect(underwater.amount).toBeGreaterThan(0.95)
       expect(cameraMedium().kind).toBe('water')
-      expect(lensNearSeaNow()).toBe(false)
+      expect(lensCockpitDryNow()).toBe(true)
 
       // 3. Exterior camera at the waterline outside the cockpit still gets normal per-pixel split and underwater tint.
       camera.position.set(5, -0.1, 5)
       camera.updateMatrixWorld(true)
       underwater.update(1 / 60, 0, 'water', sea)
+      expect(lensCockpitDryNow()).toBe(false)
       expect(lensNearSeaNow()).toBe(true)
       expect(cameraMedium().kind).toBe('water')
     } finally {

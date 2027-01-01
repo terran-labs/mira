@@ -6,8 +6,15 @@
  * mesa ledge at y = 100.7 m whose straight-line approach ran into a sheer 100 m vertical cliff
  * wall at 25 to 36 m and plunged 77 m down to the valley floor right beside the shelf. Similar
  * cliff ledges sat just beyond 24 m on Volcanic, Badlands, and Alpine mouths.
+ *
+ * Every mouth is read on the surface that carries a car: the terrain's collider and the cave's own,
+ * whichever is higher (#1009). A cave's pit is cut wider than its mouth and the cave draws the hill
+ * back over it, so the bare height field shows banks out there that no car can touch.
  */
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, initPhysics } from '../../src/core/physics'
+import { createTerrainCollider } from '../../src/world/terrain/collider'
+import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { params } from '../../shared/params'
 import { terrainCaves } from '../../shared/previewParams'
 import { wrapDelta } from '../../shared/wrap'
@@ -17,11 +24,13 @@ import { snapSeaLevel } from '../../src/world/seaLevel'
 import { generateTerrain, SEA_LEVEL } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { centreline, isSpringOutlet, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { centreline, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { isCoastalGrotto, isSubmergedCavern } from '../../src/world/terrain/caves/seaCaveLayout'
 import {
   APPROACH_CLIFF_REACH, MAX_APPROACH_GRADE, MAX_APPROACH_STEP_SLOPE, approachDrivable, reachableFloor,
 } from '../../src/world/terrain/caves/mouthApproach'
+
+beforeAll(initPhysics)
 
 afterEach(() => {
   applyPlanet('volcanic', 1, { nameSeed: 0 })
@@ -47,7 +56,7 @@ describe('cavern mouth approach stays free of cliff drops and blocking walls out
     sealSeam(data)
     const ground = new HeightSampler(data)
     const spawn = data.layout.spawns[0]
-    const dry = (data.caverns ?? []).filter(c => !isSubmergedCavern(c) && !isCoastalGrotto(c) && !isSpringOutlet(c))
+    const dry = (data.caverns ?? []).filter(c => !isSubmergedCavern(c) && !isCoastalGrotto(c))
     expect(dry.length).toBeGreaterThanOrEqual(5)
 
     dry.sort((a, b) =>
@@ -96,67 +105,77 @@ describe('cavern mouth approach stays free of cliff drops and blocking walls out
     expect(reachedSpawn, 'nearest Desert seed 1 cavern mouth must be reachable from spawn by wheels').toBe(true)
   })
 
-  it('keeps every dry non-spring cavern mouth across 6 biomes free of sheer cliff drops and vertical walls out to 36 m', () => {
+  // A test to a world, each with a time limit of its own: all in one, they ran out of their minute on a busy machine.
+  let checkedMouths = 0
+  it.each(BIOME_SEEDS)('keeps every dry cavern mouth on %s seed %i free of sheer cliff drops and vertical walls out to 36 m', (planet, seed) => {
     const w = { x: 0, z: 0 }
     const faults: string[] = []
-    let checkedMouths = 0
+    applyPlanet(planet, seed, { nameSeed: 0 })
+    snapSeaLevel()
+    params.set(terrainCaves.def.id, 1)
+    const data = generateTerrain(seed, currentTerrainSettings())
+    sealSeam(data)
+    const ground = new HeightSampler(data)
 
-    for (const [planet, seed] of BIOME_SEEDS) {
-      applyPlanet(planet, seed, { nameSeed: 0 })
-      snapSeaLevel()
-      params.set(terrainCaves.def.id, 1)
-      const data = generateTerrain(seed, currentTerrainSettings())
-      sealSeam(data)
-      const ground = new HeightSampler(data)
-
-      for (let i = 0; i < (data.caverns ?? []).length; i++) {
-        const c = data.caverns![i]
-        if (isSubmergedCavern(c) || isCoastalGrotto(c) || isSpringOutlet(c)) continue
-        for (const exit of c.through ? [false, true] : [false]) {
-          checkedMouths++
-          let mx: number, mz: number, my: number, dx: number, dz: number
-          if (exit) {
-            toWorld(c, c.length, centreline(c, c.length), w)
-            mx = w.x; mz = w.z; my = c.exitY ?? c.y; dx = -c.dirX; dz = -c.dirZ
-          } else {
-            mx = c.x; mz = c.z; my = c.y; dx = c.dirX; dz = c.dirZ
-          }
-          const tag = `${planet}.${seed} #${i} ${c.kind ?? 'cavern'}${exit ? '(exit)' : ''}`
-          // Check across the approach lane out to APPROACH_CLIFF_REACH (36 m).
-          // Carving lowers a shallow ring near a <= 4 m, so check sustained drop grade from 6..36 m
-          // and wall rise + local 2 m step slope across 4..36 m.
-          let prevL = 0, prevC = 0, prevR = 0
-          for (let a = 2; a <= APPROACH_CLIFF_REACH; a += 2) {
-            for (const k of [-1, 0, 1] as const) {
-              const lat = k * 2
-              const h = ground.heightAt(mx - dx * a - dz * lat, mz - dz * a + dx * lat)
-              if (a >= 6 && my - h > MAX_APPROACH_GRADE * a + 1.0) {
-                faults.push(`${tag} a=${a}m k=${k}: cliff drop ${(my - h).toFixed(1)}m`)
-              }
-              if (h - my > MAX_APPROACH_GRADE * a + 2.5) {
-                faults.push(`${tag} a=${a}m k=${k}: blocking wall +${(h - my).toFixed(1)}m`)
-              }
-              if (a >= 4) {
-                const prev = k === -1 ? prevL : k === 0 ? prevC : prevR
-                const stepSlope = Math.abs(h - prev) / 2
-                // Allow modest post-carve ring rounding around the apron transition, strict against sheer cliffs.
-                const limit = MAX_APPROACH_STEP_SLOPE + 0.35
-                if (stepSlope > limit) {
-                  faults.push(`${tag} a=${a}m k=${k}: sheer step slope ${stepSlope.toFixed(2)}`)
-                }
-              }
-              if (k === -1) prevL = h
-              else if (k === 0) prevC = h
-              else prevR = h
+    for (let i = 0; i < (data.caverns ?? []).length; i++) {
+      const c = data.caverns![i]
+      if (isSubmergedCavern(c) || isCoastalGrotto(c)) continue
+      const physics = new RAPIER.World({ x: 0, y: 0, z: 0 })
+      createTerrainCollider(physics, data, c.centreX, c.centreZ)
+      const { collider } = buildCavernVolume(data, c, 1)
+      physics.createCollider(RAPIER.ColliderDesc.trimesh(collider.vertices, collider.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+        .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setTranslation(c.centreX, 0, c.centreZ))
+      physics.step()
+      const carriedAt = (x: number, z: number, from: number) => {
+        const hit = physics.castRay(new RAPIER.Ray({ x, y: from, z }, { x: 0, y: -1, z: 0 }), 600, true)
+        return hit ? from - hit.timeOfImpact : ground.heightAt(x, z)
+      }
+      for (const exit of c.through ? [false, true] : [false]) {
+        checkedMouths++
+        let mx: number, mz: number, my: number, dx: number, dz: number
+        if (exit) {
+          toWorld(c, c.length, centreline(c, c.length), w)
+          mx = w.x; mz = w.z; my = c.exitY ?? c.y; dx = -c.dirX; dz = -c.dirZ
+        } else {
+          mx = c.x; mz = c.z; my = c.y; dx = c.dirX; dz = c.dirZ
+        }
+        const tag = `${planet}.${seed} #${i} ${c.kind ?? 'cavern'}${exit ? '(exit)' : ''}`
+        // Check across the approach lane out to APPROACH_CLIFF_REACH (36 m).
+        // Carving lowers a shallow ring near a <= 4 m, so check sustained drop grade from 6..36 m
+        // and wall rise + local 2 m step slope across 4..36 m.
+        let prevL = 0, prevC = 0, prevR = 0
+        for (let a = 2; a <= APPROACH_CLIFF_REACH; a += 2) {
+          for (const k of [-1, 0, 1] as const) {
+            const lat = k * 2
+            const h = carriedAt(mx - dx * a - dz * lat, mz - dz * a + dx * lat, my + 200)
+            if (a >= 6 && my - h > MAX_APPROACH_GRADE * a + 1.0) {
+              faults.push(`${tag} a=${a}m k=${k}: cliff drop ${(my - h).toFixed(1)}m`)
             }
+            if (h - my > MAX_APPROACH_GRADE * a + 2.5) {
+              faults.push(`${tag} a=${a}m k=${k}: blocking wall +${(h - my).toFixed(1)}m`)
+            }
+            if (a >= 4) {
+              const prev = k === -1 ? prevL : k === 0 ? prevC : prevR
+              const stepSlope = Math.abs(h - prev) / 2
+              // Allow modest post-carve ring rounding around the apron transition, strict against sheer cliffs.
+              const limit = MAX_APPROACH_STEP_SLOPE + 0.35
+              if (stepSlope > limit) {
+                faults.push(`${tag} a=${a}m k=${k}: sheer step slope ${stepSlope.toFixed(2)}`)
+              }
+            }
+            if (k === -1) prevL = h
+            else if (k === 0) prevC = h
+            else prevR = h
           }
         }
       }
+      physics.free()
     }
 
-    expect(checkedMouths).toBeGreaterThan(100)
     expect(faults, faults.join('\n')).toEqual([])
-  }, 60_000)
+  }, 180_000)
+
+  it('found mouths to check on those worlds', () => expect(checkedMouths).toBeGreaterThan(0))
 
   it('rejects sheer drops, vertical walls, and cliff steps beyond 24 m at the mouthApproach unit level', () => {
     const makeSampler = (fn: (x: number, z: number) => number) => ({

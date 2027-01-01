@@ -1,29 +1,35 @@
-import { AdditiveBlending, Mesh, MeshBasicNodeMaterial, PlaneGeometry, Vector2, Vector3 } from 'three/webgpu'
+import { AdditiveBlending, Mesh, MeshBasicNodeMaterial, PlaneGeometry, Vector2, Vector3, type Object3D } from 'three/webgpu'
 import { positionGeometry, uniform } from 'three/tsl'
 import { VISIT_FAR, type CreatureEvent } from '../../../../shared/creatureEvents'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
 import { nearestImage, wrapDistance } from '../../../../shared/wrap'
+import { FarGroup } from '../../../core/farGroup'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
+import { drain, orTakenBack, type SliceStep } from '../../../core/sliced'
 import { applyCurve, markStaticCurveTree } from '../../curve'
 import { worldVehicles } from '../../people'
 import { seaSettled } from '../../seaLevel'
 import { dayNow } from '../../sky/dayCycle'
-import { materializationPointOf } from '../../terrain/spawn'
+import type { GrottoSite } from '../../terrain/Grottos'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
+import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { Arrival } from '../arrival'
+import { homeOf, homeSteps, staysHome } from '../home'
+import { keepsake } from '../keepsakes'
 import { memberOf, type Whereabouts } from '../meet'
+import { nearArrival } from '../residentBuild'
 import type { WorldFaunaContext } from '../worldFauna'
-import { createBody } from './body'
-import { plantBed } from './plant'
+import { bodySteps, type createBody } from './body'
+import { WAFT_HOME } from './plant'
 import { CROWN_HEIGHT } from './rig'
-import { COMPANION, planGarden } from './route'
+import { COMPANION, gardenRouteSteps, type gardenRoute } from './route'
 
 // A tilted disc can disappear into a ridge, cutting the light in a
 // straight line. Follow the drawn terrain on its own cell diagonals.
 // Only the centre of the falloff moves between grid crossings.
-function groundLight(ctx: WorldFaunaContext, light: ReturnType<typeof createBody>['light']) {
+function groundLight(ctx: WorldFaunaContext, light: ReturnType<typeof createBody>['light'], which: number) {
   const { drawnGround, sampler } = ctx
   const cell = ctx.data.cell || .5, radius = 2.75
   const pitch = cell / 2 ** Math.max(0, Math.round(Math.log2(cell / .5)))
@@ -32,14 +38,17 @@ function groundLight(ctx: WorldFaunaContext, light: ReturnType<typeof createBody
   geometry.rotateX(-Math.PI / 2)
   const vertices = geometry.getAttribute('position')
   const patch = { spacing: 0, relief: 0, morph: 0 }
-  const centre = uniform(new Vector2()), strength = uniform(0)
-  const mat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending,
-    polygonOffset: true, polygonOffsetFactor: -2 })
-  const delta = positionGeometry.xz.sub(centre)
-  const fade = delta.dot(delta).div(radius * radius).oneMinus().max(0)
-  mat.colorNode = light
-  mat.opacityNode = fade.mul(fade).mul(strength)
-  applyCurve(mat)
+  const lit = keepsake('ground light ' + which, () => {
+    const centre = uniform(new Vector2()), strength = uniform(0)
+    const mat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending,
+      polygonOffset: true, polygonOffsetFactor: -2 })
+    const delta = positionGeometry.xz.sub(centre)
+    const fade = delta.dot(delta).div(radius * radius).oneMinus().max(0)
+    mat.colorNode = light
+    mat.opacityNode = fade.mul(fade).mul(strength)
+    applyCurve(mat)
+    return { mat, centre, strength, dispose() { mat.dispose() } }
+  }, light), { mat, centre, strength } = lit
   const pool = new Mesh(geometry, mat)
   pool.name = 'Waft ground light'
   pool.frustumCulled = false
@@ -61,34 +70,69 @@ function groundLight(ctx: WorldFaunaContext, light: ReturnType<typeof createBody
     vertices.needsUpdate = true
     geometry.computeBoundingSphere()
   }
-  return { pool, follow }
+  return { pool, follow, dispose() { geometry.dispose(); lit.dispose() } }
 }
 
 /** The two gardeners share the same geometry and a path. The botanical
  * layout and the mushrooms' physics belong to Grottos. */
-export function createGardener(ctx: WorldFaunaContext) {
+export function createGardener(ctx: WorldFaunaContext): Gardeners {
+  return drain(gardenerSteps(ctx))
+}
+
+export interface Gardeners {
+  update(seconds: number): void
+  dispose(): void
+  whereabouts?(animal: string, t: number): Whereabouts | undefined
+  root?: Object3D
+  readonly route?: ReturnType<typeof gardenRoute>
+  /** Whether a brush stroke leaves them at their work (cast.ts). */
+  stays?(ctx: WorldFaunaContext): boolean | undefined
+  round(): unknown
+}
+
+/** `createGardener`, a piece at a time (#866). Closed early, it takes back what it had made. */
+export const gardenerSteps = (ctx: WorldFaunaContext): Generator<SliceStep, Gardeners> => orTakenBack(made => build(made, ctx))
+
+function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<SliceStep, Gardeners> {
   const { data, game, sampler, garden } = ctx
-  if (!garden) return { update() {}, dispose() {} }
+  if (!garden) return { update() {}, dispose() {}, stays: () => true as const, round: () => undefined }
   const { scene, camera } = game
   const mobile = resolvedQualityProfile() === 'mobile'
   const levels = [mobile ? 'phone' : 'near', 'middle', 'far'] as const
-  const first = createBody(data.seed, levels)
-  const second = createBody(data.seed ^ COMPANION, levels, false, first.shapes)
+  const first = yield* bodySteps(data.seed, levels)
+  made.drop = () => { garden.tend([]); first.dispose() }
+  const second = yield* bodySteps(data.seed ^ COMPANION, levels, false, first.shapes)
+  made.drop = () => { garden.tend([]); first.dispose(); second.dispose() }
   second.root.name = 'Waft companion'
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
-  const water = ctx.grove?.waterAt ?? ctx.liquidHeightAt
+  // The world as it was at the last stroke. The groves may be laid anew long after they were mounted, and then they choose on this one.
+  let now = ctx, moved = false
+  const water = (x: number, z: number) => now.grove ? now.grove.waterAt(x, z, now.data) : now.liquidHeightAt(x, z)
+  // The groves as they were laid. A brush stroke changes which of them stand, and is no change of layout (`stays` answers for it).
+  const laid = () => garden.laid?.() ?? garden.layout()
+  let living = yield* homeSteps(ctx, WAFT_HOME)
+  yield
   let sites: ReturnType<typeof garden.layout> | undefined
   let settling: { layout: ReturnType<typeof garden.layout>; until: number } | undefined
-  let active: ReturnType<typeof planGarden>
+  let active: ReturnType<typeof gardenRoute> | undefined
   let last = NaN, held = dayNow(), pending = true, located = false, disposed = false
   let visit: CreatureEvent | undefined
+
+  // Take the groves as they are laid now, and go to work at the home chosen among them.
+  function* settle(layout: readonly GrottoSite[]) {
+    sites = layout
+    const { plan } = living
+    active = plan && (!plan.planted || garden!.plantGarden?.(plan.site)) ? yield* gardenRouteSteps(data.seed, data.settings.look, plan, ground, water) : undefined
+    // Ground dug away under their bed: they work in a wild grove now, and nobody keeps the old one.
+    if (!plan?.planted) garden!.plantGarden?.()
+    garden!.tend(active?.plants ?? [])
+  }
 
   // A visit or Search can ask before the first frame of a new layout.
   const currentRoute = () => {
     if (disposed) return
-    const layout = garden.layout()
+    const layout = laid()
     if (sites !== layout) {
-      let survey = ctx
       if (sites && garden.plantGarden && ctx.grove && layout.length) {
         // Grottos have already removed the old caps. Don't send Search
         // there or survey every intermediate position of a dragged slider.
@@ -101,21 +145,22 @@ export function createGardener(ctx: WorldFaunaContext) {
         if (!seaSettled() || performance.now() < settling.until) return
         // A late joiner starts with these grottos, today's water and an
         // unclaimed arrival. Keep the mounted capybaras on their own plan.
-        survey = { ...ctx, grove: { ...ctx.grove, grottos: layout }, arrival: new Arrival(data, sampler, ctx.clear) }
+      }
+      if (sites) {
+        const grove = now.grove && { waterAt: now.grove.waterAt, grottos: layout }
+        living = homeOf({ ...now, grove, asMade: now.asMade && { ...now.asMade, grove }, arrival: new Arrival(now.data, now.sampler, now.clear) }, WAFT_HOME)
+        moved = true
       }
       settling = undefined
-      sites = layout
-      active = plantBed(survey, sites) ?? planGarden(data.seed, data.settings.look, sites, ground, water, ctx.clear, {
-        size: data.size, arrival: materializationPointOf(sampler), roads: data.roads,
-      })
-      garden.tend(active?.plants ?? [])
+      drain(settle(layout))
       visit = undefined
       located = false
       pending = true
     }
     return active
   }
-  currentRoute()
+  yield* settle(laid())
+  yield
 
   function whereabouts(animal: string, t: number): Whereabouts | undefined {
     // The first gardener answers to `waft`, the other to `waft:1`.
@@ -141,16 +186,35 @@ export function createGardener(ctx: WorldFaunaContext) {
     }
   }
 
-  const residents = [first, second].map(body => {
-    const { pool, follow } = groundLight(ctx, body.light)
+  const residents = [first, second].map((body, i) => {
+    const { pool, follow, dispose } = groundLight(ctx, body.light, i)
     body.inner.visible = body.mantle.visible = pool.visible = false
     registerAcrossWater(pool, 'above')
     markStaticCurveTree(body.root)
     scene.add(body.root, pool)
-    return { body, pool, follow, point: new Vector3(), patch: new Vector3(), light: 0 }
+    return { body, pool, follow, dispose, point: new Vector3(), patch: new Vector3(), light: 0 }
   })
+  const gardenRange = 130
+  const away = (eye: { x: number; z: number }) => {
+    const site = active?.site
+    return site ? wrapDistance(eye.x, eye.z, site.x, site.z, data.size) : Infinity
+  }
+  const sight = () => gardenRange * faunaRange.value
+  // Allow a full second of travel at the entry speed limit, plus 10 m
+  // for the chase camera. Check the whole flight in, including seam copies.
+  const approach = () => sight() + 60
   const warm = () => residents.flatMap(({ body, pool }) => [body.inner, body.mantle, pool])
-  const warming = { precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {} }
+  // The gardeners share two body shaders. Request both on one hidden Waft
+  // before fleet staging, otherwise its eyes and hands hold up entry (#1647).
+  const warming = {
+    precompileLongestMeshes: () => [first.mantle, first.inner],
+    precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {},
+    farGroups: () => [far],
+  }
+  // A distant landing can leave both gardeners and their lights together.
+  // A visit, a fast arrival or a nearby saved position still waits for them.
+  const far = new FarGroup('Waft gardeners', warm, away, eye => away(eye) <= approach(), 'hidden', gardenRange,
+    { inSight: () => nearArrival(game, away, approach()), sight })
   game.add(warming, 'Waft warm-up')
 
   function update(seconds: number) {
@@ -165,11 +229,10 @@ export function createGardener(ctx: WorldFaunaContext) {
     }
     const eye = camera.position
     const range = faunaRange.value
-    const near = route && range > 0 && Math.hypot(nearestImage(route.site.x, eye.x, data.size) - eye.x,
-      nearestImage(route.site.z, eye.z, data.size) - eye.z) < 130 * range
+    const near = route && far.mayDraw(eye) && away(eye) < sight()
     const visitors = near && pending && route ? worldVehicles() : undefined
     if (visitors && route) visit = route.welcome(held, visitors, data.size)
-    const poses = visitors && route ? route.pairAt(held, visitors, data.size, visit) : undefined
+    const poses = visitors && route ? route.follow(held, visitors, data.size, visit) : undefined
     if (poses) { pending = false; located = true }
     for (const [i, resident] of residents.entries()) {
       const { body, point, pool, follow, patch } = resident
@@ -214,7 +277,7 @@ export function createGardener(ctx: WorldFaunaContext) {
   // A bot can reach the garden while the camera is across the world.
   // Sample the round once for nearby queries without posing either skin
   // or letting a query propose a visit on a driver's behalf.
-  const unregister = registerWildlifeSource((emit, x, z, range, wrap) => {
+  function locate(x?: number, z?: number, range?: number, wrap?: number) {
     // A distant garden can be visited. With animals switched off the
     // visitor would find nobody there.
     if (!(faunaRange.value > 0)) return
@@ -228,23 +291,43 @@ export function createGardener(ctx: WorldFaunaContext) {
       for (let i = 0; i < residents.length; i++) residents[i].point.copy(poses[i].position)
       located = true
     }
+    return route
+  }
+  const unregister = registerWildlifeSource((emit, x, z, range, wrap) => {
+    const route = locate(x, z, range, wrap)
+    if (!route) return
     for (const { point } of residents) emit(point.x, point.y, point.z, route.radius, undefined, 'waft', 'Waft gardeners', true, VISIT_FAR)
+  })
+  // Follow the same gardener through every exchange of caps.
+  const mark: WildlifeMark = { kind: 'waft', x: 0, z: 0 }
+  const unmark = registerWildlifeMarkSource(emit => {
+    if (!locate()) return
+    const { point } = residents[0]
+    mark.x = point.x
+    mark.z = point.z
+    emit(mark)
   })
   function dispose() {
     if (disposed) return
     disposed = true
     unregister()
+    unmark()
     garden!.tend([])
+    far.dispose()
     game.remove(warming)
-    for (const [i, { body, pool }] of residents.entries()) {
+    for (const [i, { body, pool, dispose }] of residents.entries()) {
       garden!.lantern(0, 0, 0, 0, i)
       unregisterAcrossWater(pool)
       pool.removeFromParent()
       retire(body.root, pool)
-      pool.material.dispose()
-      pool.geometry.dispose()
+      dispose()
       body.dispose()
     }
   }
-  return { update, dispose, whereabouts, root: first.root, get route() { return currentRoute() } }
+  // Whoever noted what the first plan read knows nothing of a home chosen since: a stroke on that ground has them made afresh.
+  const stays = (next: WorldFaunaContext) => {
+    now = next
+    return staysHome(next, WAFT_HOME, living) ?? (moved ? false : undefined)
+  }
+  return { update, dispose, whereabouts, stays, round: () => living.plan, root: first.root, get route() { return currentRoute() } }
 }

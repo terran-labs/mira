@@ -10,7 +10,9 @@
 import { DirectionalLight, PerspectiveCamera, Scene } from 'three/webgpu'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
+import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { setDayClock } from '../../src/world/sky/dayCycle'
+import { DIM_GROUND_PART, dimGain, dimLight } from '../../src/world/sky/dimLight'
 import { skyOrbitalTerminator, skySunLook } from '../../shared/previewParams'
 import type { Game } from '../../src/core/Game'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
@@ -22,9 +24,10 @@ import { ATMO_LUT_SIZE, atmoDiscE, atmoLive, atmoMarch, buildAtmoLut, createAtmo
 import { luminance, sunDirection, sunE, type RGB, type Vec3 } from '../../src/world/sky/skyMath'
 import { currentSkyParams, skyAtmoDensity, skyAtmoHeight } from '../../src/world/sky/skyParams'
 import {
-  LIGHT_KEYS, SUN_SET_HEIGHT, ambientScaleAt, brightestSunHeight, directLightAt, discShowing, keyHeight, keyPosition, limbClearance, localSkyDirection,
+  AMBIENT_HEIGHTS, LIGHT_KEYS, SUN_SET_HEIGHT, ambientAt, ambientScaleAt, brightestSunHeight, directLightAt, discShowing, duskLandKey, keyHeight, keyPosition, limbClearance, localSkyDirection,
   localSunHeight, nightAt, planetBlocks, sphereUp, starFrame, sunLit, terminatorLive,
 } from '../../src/world/sky/terminator'
+import { NIGHT_SKY_DIR_Y } from '../../src/world/sky/starlightNight'
 import { Vector3 } from 'three/webgpu'
 
 const SIZE = 2048
@@ -248,6 +251,81 @@ describe('a place\'s sun height', () => {
   })
 })
 
+it.each(['alpine', 'ice'])('keeps distant %s ridges in twilight through first light (#1457)', planet => {
+  const saved = params.snapshot('all')
+  applyPlanet(planet, 323801, { fresh: true })
+  if (planet === 'alpine') {
+    for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) params.set(id, value)
+  }
+  params.set('sun.dayLength', 0)
+  params.set('sun.timeOfDay', 23.62) // 03:40 local at the camera
+  const camera = new PerspectiveCamera()
+  camera.position.set(345.4, planet === 'alpine' ? 54.6 : 70, 64.3)
+  updateCurve(camera.position, SIZE)
+  const renderer = { toneMappingExposure: 1 }
+  const game = { scene: new Scene(), camera, renderer, worldDrawDue: () => false }
+  const env = createEnvironment(game as unknown as Game, { size: SIZE, heightAt: () => 0 } as unknown as Terrain)
+  try {
+    env.update!(1, 0)
+    const { sun, invR, camAmbient } = terminatorLive
+    const eye = sun[1]
+    expect(eye).toBeCloseTo(-0.139, 3)
+    const [x, z] = planet === 'alpine' ? [514, -392] : [821, -349]
+    const ridge = localSunHeight(x - camera.position.x, z - camera.position.z, invR, sun)
+    expect(sunLit(ridge)).toBe(planet === 'ice')
+    // The camera's adapted night fill must not amplify the daylight part of
+    // the curve. Even a white diffuse face looking into the first sun stays
+    // within display white. Include the actual ridge and the sunlit side.
+    expect(ambientAt(eye)).toBeLessThanOrEqual(camAmbient + 1e-6)
+    const snowGain = dimGain(1, dimLight.reference, dimLight.exponent * DIM_GROUND_PART)
+    expect(snowGain).toBeLessThanOrEqual(1)
+    for (const h of [ridge, AMBIENT_HEIGHTS[1]]) {
+      const sky = camAmbient * ambientScaleAt(h, eye)
+      const key = luminance(directLightAt(h, eye))
+      expect(sky).toBeGreaterThan(camAmbient)
+      expect((sky + key) * snowGain * renderer.toneMappingExposure / Math.PI).toBeLessThan(1)
+    }
+    expect(ambientScaleAt(eye, eye)).toBe(1)
+
+    // A dark midnight camera must not flatten the day side to the night floor.
+    params.set('weather.auroraFrequency', 0)
+    params.set('sun.timeOfDay', 24 - 24 * camera.position.x / SIZE)
+    env.update!(1, 0)
+    expect(terminatorLive.sun[1]).toBeLessThan(AMBIENT_HEIGHTS[0])
+    expect(ambientAt(AMBIENT_HEIGHTS[2])).toBeGreaterThan(ambientAt(AMBIENT_HEIGHTS[0]))
+  } finally { env.dispose?.(); params.applySnapshot(saved) }
+})
+
+it('keeps land still at dusk near the moonlit land to a night eye, and all its light by day and from orbit (#1844)', () => {
+  expect(duskLandKey(5, 0.1, 0.3, 0)).toBe(5)
+  expect(duskLandKey(5, 0.1, 0.3, 1)).toBeCloseTo(0.3, 9)
+  expect(duskLandKey(0.2, 0.1, 0.3, 1)).toBe(0.2)
+  expect(duskLandKey(5, 1, 0.3, 1)).toBe(1)
+  let last = Infinity
+  for (let share = 0; share <= 1; share += 0.05) {
+    const key = duskLandKey(5, 0.1, 0.3, share)
+    expect(key).toBeLessThanOrEqual(last)
+    last = key
+  }
+})
+
+it.each(['alpine', 'ice', 'archipelago'])('lights %s hills in the same night as the player like the ground the player stands on (#1844)', planet => {
+  const w = world(planet, 23.5, 12, 1)
+  try {
+    // The keys are worked out one a frame.
+    for (let i = 0; i < 4; i++) w.env.update!(1, 0)
+    const sunY = terminatorLive.sun[1]
+    expect(sunY).toBeLessThan(-0.2)
+    // An aurora adds to the camera's own light, so the camera may have more.
+    expect(terminatorLive.ambientKeys[0]).toBeLessThan(terminatorLive.camAmbient * 1.3)
+    expect(ambientScaleAt(-0.25, sunY)).toBeLessThan(1.5)
+    // Land still at dusk has no more of it than moonlit ground here.
+    const here = luminance(terminatorLive.camLight) * NIGHT_SKY_DIR_Y + terminatorLive.camAmbient
+    expect(terminatorLive.ambientKeys[1]).toBeLessThan(here * 1.05)
+    expect(terminatorLive.ambientKeys[2]).toBeLessThan(here * 1.05)
+  } finally { w.close() }
+})
+
 describe.each(['alpine', 'volcanic', 'archipelago'])('the light across %s from orbit', planet => {
   it('is finite, and falls from day through twilight to night', () => {
     const w = world(planet, 15, ORBIT, 1)
@@ -308,6 +386,7 @@ describe.each(['alpine', 'volcanic', 'archipelago'])('the light across %s from o
       const sun: Vec3 = [w.env.sunDirection.x, w.env.sunDirection.y, w.env.sunDirection.z]
       expect(sun[1]).toBeLessThan(SUN_SET_HEIGHT)
       // The furthest ground in view toward the sun: the planet's edge, as far round as the camera sees.
+      const R = 1 / curveFactor()
       const reach = horizonDip(R, ORBIT) * R * 0.98, bearing = Math.hypot(sun[0], sun[2])
       const there = localSunHeight(sun[0] / bearing * reach, sun[2] / bearing * reach, curveFactor(), sun)
       expect(there).toBeGreaterThan(0)

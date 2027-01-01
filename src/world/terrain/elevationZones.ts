@@ -102,9 +102,11 @@ export const ZONE_TOP_PERCENTILE = 0.995
  * The height zones are measured against: the high ground the terrain actually has, the 99.5th percentile of its
  * land heights (so one spike or a sharpened wall does not drag every band up), and at least its layout summit.
  * The Sierra layout's summit only scans its own basin (302 m on seeds 373048 and 1, where real peaks reach about
- * 630 m), so bands against it would sit far too low. Cached per height array.
+ * 630 m), so bands against it would sit far too low. Cached per height array. A world a player has shaped
+ * carries the height its planet had before (`layout.zoneTop`, sculpt.ts), so no brush moves the bands.
  */
-export function zoneTop(data: { heights: ArrayLike<number> & object; layout: { summitHeight: number }; alpineLandforms?: { zoneTop?: number } }): number {
+export function zoneTop(data: { heights: ArrayLike<number> & object; layout: { summitHeight: number; zoneTop?: number }; alpineLandforms?: { zoneTop?: number } }): number {
+  if (data.layout.zoneTop !== undefined) return data.layout.zoneTop
   // The glaciated range (#1009) states its own scale: its summits stand a third as high as the eroded
   // range's, and bands read off its highest ground would put the snow line on the meadows.
   const stated = data.alpineLandforms?.zoneTop

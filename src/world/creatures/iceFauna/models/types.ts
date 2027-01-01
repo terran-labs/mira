@@ -1,4 +1,5 @@
 import type * as THREE from 'three/webgpu'
+import type { PoseFade } from '../../fade'
 import type { Coat } from '../../worldFauna/sculpt'
 
 /** Shared by every ice animal. All fields always finite. Angles in radians. */
@@ -73,6 +74,8 @@ export interface WhalePose extends IceHeadPose {
   bend: number
   /** Body bend in the vertical plane (+ head and tail up) for spy-hopping and arching to blow. */
   arch: number
+  /** The beluga lifts its chest while its tail trails down the ice shelf. */
+  shelfRise?: number
   /** Flippers: rotation out from the body, 0 tucked .. 1 spread. Left and right apart. */
   flipperL: number
   flipperR: number
@@ -116,6 +119,8 @@ export interface IceModel<P> {
   readonly nose: THREE.Object3D
   /** Half extents of a box that holds the animal at rest, for the force field and terrain clearance. */
   readonly halfExtents: THREE.Vector3
+  /** For an animal that changes from one pose to another at once. `pose` carries it; whoever drives the animal begins it. */
+  readonly fade?: PoseFade
 }
 
 export interface IceModelBuild<P> {

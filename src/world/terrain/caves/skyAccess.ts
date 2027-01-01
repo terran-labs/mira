@@ -12,8 +12,8 @@
  * touched, so crystals, magma, glowing life and headlights become the light inside.
  *
  * How `d` is known everywhere: at world build every enclosed space (each cavern placement in
- * `data.caverns`: hillside caverns, through tunnels, spring outlets, sea caves and tide grottos,
- * volcano chambers, lava tubes; and each welded spring hood in `data.caves`) gets a small plan grid
+ * `data.caverns`: hillside caverns, through tunnels, sea caves and tide grottos,
+ * volcano chambers, lava tubes) gets a small plan grid
  * in its own frame, through one `Enclosure` interface. Cells under open sky are the openings
  * (d = 0); `d` floods from them through the passage's covered cells by shortest path, so it is
  * measured along the passage, never through rock. Rock cells take the value of the nearest open
@@ -27,15 +27,12 @@ import type { TerrainData } from '../generate'
 import { wrapDelta } from '../../../../shared/wrap'
 import { type CavernPlacement, centreline, chamberCentreS, floorAt, hasChamber, planDistance, tunnelEndS } from './cavernShape'
 import { cavernRoofAt } from './cavernVolume'
-import { springCaveArchLean, springCaveMouthStyle, springCaveVaultSdf, springHoodBrowReach } from './hoodVolume'
-import type { SpringCavePlacement } from '../springCaveLayout'
-import { sampleGrid as sampleSurface } from '../surface'
 import { ACCESS_CELL, ACCESS_SEALED, MAX_SIDE, ROCK_MARGIN, gridDistanceAt, skyAccess, type AccessGrid } from './skyAccessParams'
 export * from './skyAccessParams'
 
 /**
  * Any enclosed space, as the grid builder needs it: a plan frame, an extent, and a query per plan
- * column. Every cave family is one of these (cavern placements and welded spring hoods today;
+ * column. Every cave family is one of these (cavern placements today;
  * phase 4 burrows and branches add an adapter, never a special case in the builder).
  *
  * The frame: local `s` runs along (dirX, dirZ), `t` across it, world = origin + s * dir + t * (-dirZ, dirX).
@@ -54,7 +51,7 @@ export interface Enclosure {
   /**
    * One plan column at local (s, t), world (wx, wz): whether it is open to the sky (an opening),
    * a passage under cover (air a vehicle or the camera can be in), or rock under cover; and the
-   * roof's top there in world metres (a point above `roof - ROOF_SKIN` is outside, on the hill or the hood).
+   * roof's top there in world metres (a point above `roof - ROOF_SKIN` is outside, on the hill).
    * `crown` is set only where the terrain itself runs inside, as the floor: terrain under it is inside, and all
    * other terrain is outside. The roof cannot tell the two apart on a steep wall: read between 1 m cells it
    * stands metres over the hill's own creases, and drew them as black slivers (#740, #1202).
@@ -232,7 +229,7 @@ export function hasSkylightAt(c: CavernPlacement, s: number, t: number, wx: numb
 /** How far past a cavern's plan outline its walls' relief can leave the carved floor showing (m). */
 const FLOOR_PAST_PLAN = 2
 
-/** A cavern placement (data.caverns: hillside caverns, through tunnels, spring outlets, sea caves and tide grottos, volcano chambers, lava tubes). */
+/** A cavern placement (data.caverns: hillside caverns, through tunnels, sea caves and tide grottos, volcano chambers, lava tubes). */
 export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosure {
   const endS = Math.max(tunnelEndS(c), hasChamber(c) ? chamberCentreS(c) + c.chamberLong : 0)
   // A chamberless wide shelter's rounded back cap extends tunnelHalf past c.length (matching cavernVolume.ts).
@@ -305,53 +302,17 @@ export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosur
       const skylight = covered && plan < 1.5 && hasSkylightAt(c, s, t, wx, wz, data.size)
       out.kind = !covered || skylight ? ColumnKind.Open : inPlan ? ColumnKind.Passage : ColumnKind.Rock
       out.roof = top
-      // The carved floor runs a little way under the walls, and a spring outlet's tight cut climbs them.
-      // Halfway up to the hill is well clear of both: the ground inside stays under it, the hill over it.
+      // The carved floor runs a little way under the walls. Halfway up
+      // to the hill is well clear of that: the ground inside stays under it, the hill over it.
       if (out.kind !== ColumnKind.Open && plan < FLOOR_PAST_PLAN) out.crown = (floor + top) / 2
     },
   }
 }
 
-/** Metres above the vault's ceiling the hood's own roof counts as rock: under its thinnest crown (hoodVolume.ts roofBase >= 2.2 m). */
-const HOOD_ROOF = 1.5
-/**
- * A welded spring cave hood (data.caves, hoodVolume.ts). Its frame runs into the hill (against the
- * stream's downhill direction). A column is passage where the vault is open a metre over its floor,
- * covered behind the brow's reach, and its roof is the vault's ceiling plus the hood's least crown,
- * or the hill where that stands higher.
- */
-export function springHoodEnclosure(data: TerrainData, c: SpringCavePlacement): Enclosure {
-  const lean = springCaveArchLean(c), style = springCaveMouthStyle(c)
-  const maxHalf = Math.max(c.halfWidth, c.chamberRadius) + c.wallThick + ROCK_MARGIN
-  const domeH = Math.max(c.archHeight * (1 + Math.abs(lean)), c.chamberHeight)
-  return {
-    // s = -lz (into the hill), t = lx: the hood's world = c + lx * (dirZ, -dirX) + lz * (dirX, dirZ).
-    x: c.x, z: c.z, dirX: -c.dirX, dirZ: -c.dirZ,
-    sMin: -(c.depthFront + 8), sMax: c.depthBack + c.wallThick + 4, tMin: -maxHalf, tMax: maxHalf, baseY: c.y,
-    column(s, t, wx, wz, out) {
-      const lx = t, lz = -s
-      const hill = sampleSurface(data, data.heights, wx, wz)
-      const open = springCaveVaultSdf(c, lx, lz, 1) < 0
-      const covered = lz < springHoodBrowReach(c, lx, lean, style) - 0.3
-      if (!covered) { out.kind = ColumnKind.Open; out.roof = hill; return }
-      if (!open) { out.kind = ColumnKind.Rock; out.roof = hill; return }
-      // The ceiling over this column: the first height above the floor where the vault closes.
-      let ceiling = domeH
-      for (let y = 1.25; y <= domeH + 1; y += 0.25) {
-        if (springCaveVaultSdf(c, lx, lz, y) >= 0) { ceiling = y; break }
-      }
-      out.kind = ColumnKind.Passage
-      out.crown = c.y + ceiling
-      out.roof = Math.max(c.y + ceiling + HOOD_ROOF, Math.min(hill, c.y + ceiling + HOOD_ROOF + 40))
-    },
-  }
-}
-
-/** Every enclosed space of a world: its cavern placements and its welded spring hoods. */
+/** Every enclosed space of a world: its cavern placements. Mountain springs have no roof (#819). */
 export function worldEnclosures(data: TerrainData): Enclosure[] {
   const out: Enclosure[] = []
   for (const c of data.caverns ?? []) out.push(cavernEnclosure(data, c))
-  for (const c of data.caves ?? []) out.push(springHoodEnclosure(data, c))
   return out
 }
 

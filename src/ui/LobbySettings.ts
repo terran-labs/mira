@@ -25,6 +25,7 @@ import { formatInt } from './formatNumber'
  */
 import { glassStyleChoice, LIQUID_TUNING_GROUPS } from './glassMaterial'
 import { MAX_NAME_LENGTH } from '../../shared/protocol'
+import { canShowProjectSetting } from '../vehicles/available'
 import { bindPortalHeading, openPortal } from './creatorReveal'
 import { ACCORDION_ARROW } from './accordionArrow'
 import { params, type LobbySettingsGroup } from '../../shared/params'
@@ -42,8 +43,10 @@ import { channel, type Channel } from '../core/channel'
 import { communityNav } from './communityLinks'
 import { PLACEMENTS, placementOf } from './brand/wordmarkScene'
 import { introMode } from './galaxy/opening'
+import { fullscreenButton } from './fullscreen'
 import { bindMuteButton } from './muteToggle'
 import { SEARCH_ARIA_SHORTCUTS, SEARCH_SHORTCUTS_TEXT } from './searchShortcut'
+import { SEARCH_TOOLS, bindSearchClear } from './searchField'
 
 const SCENE_GROUPS = ['Sun', 'Planets', 'Orbits', 'Camera', 'Mira name', 'Opening', 'Lobby music'] as const satisfies readonly LobbySettingsGroup[]
 
@@ -221,15 +224,15 @@ export class LobbySettings {
     bindMuteButton(this.mute, signal, 'lobby-mute-icon', () => options.cue?.())
     this.search.type = 'button'; this.search.className = 'lobby-search'
     // Its tooltip names the shortcut that opens it from anywhere (searchShortcut.ts).
-    this.search.dataset.tip = `Search Mira (${SEARCH_SHORTCUTS_TEXT})`
-    this.search.setAttribute('aria-label', 'Search Mira')
+    this.search.dataset.tip = `Find (${SEARCH_SHORTCUTS_TEXT})`
+    this.search.setAttribute('aria-label', 'Find')
     this.search.setAttribute('aria-keyshortcuts', SEARCH_ARIA_SHORTCUTS)
     this.search.setAttribute('aria-haspopup', 'dialog')
     this.search.setAttribute('aria-controls', 'lobby-spotlight')
     this.search.innerHTML = '<svg class="lobby-mute-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 16l4.5 4.5 M17.5 10.75a6.75 6.75 0 1 1-13.5 0 6.75 6.75 0 0 1 13.5 0Z"/></svg>'
     const quick = document.createElement('div')
     quick.className = 'lobby-quick-controls'
-    quick.append(this.search, this.mute)
+    quick.append(this.search, this.mute, fullscreenButton('lobby', signal))
     this.dock.append(quick, this.menu, this.menuPanel)
 
     const nav = communityNav(this.version)
@@ -286,10 +289,18 @@ export class LobbySettings {
     panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'true'); panel.setAttribute('aria-label', 'Settings')
     const head = document.createElement('header'); head.className = 'lobby-settings-head'; head.dataset.scrollHeaderRule = ''
     head.innerHTML = `<h2>Settings</h2><button type="button" class="lobby-settings-close lobby-close card-close" aria-label="Close" data-tip="Close">${CARD_CLOSE}</button>`
-    // The world tools (search, copy, paste, reset world) belong to a world, not the lobby.
+    // Keep the inspector's own filter and listeners when dropping the world tools.
+    const filter = document.createElement('div')
+    filter.className = 'rail-command'
+    const search = panel.querySelector<HTMLInputElement>('.wi-search')!
+    search.placeholder = 'Filter settings'
+    search.setAttribute('aria-label', search.placeholder)
+    filter.append(search)
+    search.insertAdjacentHTML('afterend', SEARCH_TOOLS)
+    bindSearchClear(filter, search, signal)
     panel.querySelector('.wi-top')?.remove()
     const cards = panel.querySelector<HTMLElement>('.wi-cards')!
-    cards.before(head)
+    cards.before(head, filter)
     this.closeBtn = head.querySelector<HTMLButtonElement>('.lobby-settings-close')!
     this.closeBtn.addEventListener('click', () => this.close(), { signal })
     // The card grows out of Settings (the owner, 23 November 2026): its lower edge is the button,
@@ -303,16 +314,21 @@ export class LobbySettings {
     this.foot.addEventListener('click', () => this.close(), { signal })
     addEventListener('resize', () => { if (this.shown) this.anchor() }, { signal })
 
-    const nameRow = document.createElement('label')
-    nameRow.className = 'lobby-player-name'
-    nameRow.textContent = 'Player Name'
+    const nameRow = document.createElement('div')
+    nameRow.className = 'lobby-player-name wi-pill-field'
+    const nameLabel = document.createElement('label')
+    nameLabel.className = 'wi-pill-label'
+    nameLabel.textContent = 'Name'
     const name = this.nameInput
+    name.id = 'lobby-player-name'
+    name.className = 'wi-pill-input'
     name.type = 'text'
     name.setAttribute('autocomplete', 'nickname')
     name.maxLength = MAX_NAME_LENGTH
     name.value = options.playerName?.() ?? ''
-    nameRow.append(name)
-    head.after(nameRow)
+    nameLabel.htmlFor = name.id
+    nameRow.append(nameLabel, name)
+    filter.after(nameRow)
     cards.dataset.scrollHeaderBody = ''
     const commitName = () => {
       options.rename?.(name.value)
@@ -372,11 +388,12 @@ export class LobbySettings {
     signal.addEventListener('abort', params.onChange(id => { if (id === material.def.id) this.syncLiquid(true) }))
     // Play: whether the bots may play with you, set before you join a world.
     const play = document.createElement('div')
-    this.inspector.addCard('play', 'Play', play, () => `Bots may play with me: ${params.get(playWithMe.def.id)?.value ? 'yes' : 'no'}`, {
+    this.inspector.addCard('play', 'Play', play, () => `Bots play with me: ${params.get(playWithMe.def.id)?.value ? 'yes' : 'no'}`, {
       fill: () => { play.replaceChildren(this.inspector.row(playWithMe.def as PropertyDef)) },
     })
     if (options.host) {
       const room = document.createElement('div'); room.append(options.host)
+      room.dataset.search = 'room lock shared sliders'
       this.roomCard = this.inspector.addCard('room', 'Room', room, () => options.hostSummary?.() ?? '')
     }
     const replayActions = document.createElement('div')
@@ -395,7 +412,7 @@ export class LobbySettings {
     const scene = document.createElement('div')
     this.inspector.addCard('lobby-scene', 'Lobby scene', scene, () => '', {
       fill: () => {
-        const defs = params.all().map(param => param.def).filter(def => def.scope === 'client' && !def.hidden)
+        const defs = params.all().map(param => param.def).filter(def => def.scope === 'client' && !def.hidden && canShowProjectSetting(def.id))
         const groups = SCENE_GROUPS.map(group => {
           const rows = defs.filter(def => def.lobbyGroup === group)
           const fold = this.inspector.fold(group, rows.length, false)
@@ -491,7 +508,7 @@ export class LobbySettings {
     add(this.nameInput, 'player-name', 'Player Name', 'Settings', 'rename identity')
     add(panel.querySelector('.wi-level-select'), 'quality', 'Quality level', 'Graphics')
     add(panel.querySelector('.wi-framecap-select'), 'frame-cap', 'Frame rate cap', 'Graphics', 'fps')
-    add(panel.querySelector('.wi-resolution'), 'resolution', 'Render resolution', 'Graphics')
+    add(panel.querySelector('.wi-resolution'), 'resolution', 'Auto resolution', 'Graphics', 'render resolution scale')
     if (this.options.inRoom?.()) add(panel.querySelector('.host-lock'), 'host-lock', 'Lock shared sliders', 'Room')
     for (const row of panel.querySelectorAll<HTMLElement>('.wi-row[data-id]')) {
       const id = row.dataset.id!, def = params.get(id)?.def
@@ -564,7 +581,7 @@ export class LobbySettings {
       .filter(el => !(el as HTMLButtonElement).disabled && !el.closest('[hidden], [inert]') && el.getClientRects().length > 0)
   }
 
-  open(): void {
+  open(query = ''): void {
     if (this.shown) return
     this.closeMenu()
     this.shown = true; this.closing?.cancel(); this.closing = undefined
@@ -577,7 +594,9 @@ export class LobbySettings {
     }
     this.anchor()
     this.parent.append(this.host)
+    this.inspector.clearSearch()
     this.inspector.rebuild(); this.update()
+    if (query) this.inspector.filterSettings(query)
     // Glass never nests: the card is the one glass surface, so the in-game cards' own glass
     // marks (the phone close x in each card head) are plain here.
     for (const el of this.inspector.element.querySelectorAll('.liquid-glass')) el.classList.remove('liquid-glass', 'glass-round')

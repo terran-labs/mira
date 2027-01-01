@@ -31,7 +31,7 @@ describe('the nose tip', () => {
     expect(noseOf(MiraBuggy).toArray()).toEqual([0, 0.28, -1.96])
     expect(noseOf(Hovercraft).toArray()).toEqual([0, 0.10, -2.04])
     expect(noseOf(Tank).toArray()).toEqual([0, 0.355, -3.79])
-    expect(noseOf(Cyber, { config: CYBER_CONFIG.standard }).toArray()).toEqual([0, 0.14, -2.80])
+    expect(noseOf(Cyber, { config: CYBER_CONFIG.standard }).toArray()).toEqual([0, 0.535 - 0.645, -2.84145])
     expect(noseOf(Cyber, { config: CYBER_CONFIG.leviathan }).toArray()).toEqual([0, 0.14, -3.02])
     expect(noseOf(Omega).toArray()).toEqual([0, -0.26, -2.48])
     // Rey is a humanoid Space Gecko: chest grapple tip sits ahead of Rey's -0.20 m front face (#663).
@@ -60,7 +60,7 @@ describe('the nose tip', () => {
     expect(hitchOf(MiraBuggy).toArray()).toEqual([0, 0.30, 1.96])
     expect(hitchOf(Hovercraft).toArray()).toEqual([0, 0.25, 2.05])
     expect(hitchOf(Tank).toArray()).toEqual([0, 0.355, 3.79])
-    expect(hitchOf(Cyber, { config: CYBER_CONFIG.standard }).toArray()).toEqual([0, -0.025, 2.75])
+    expect(hitchOf(Cyber, { config: CYBER_CONFIG.standard }).toArray()).toEqual([0, 0.4125 - 0.645, 2.84145 - 0.012])
     expect(hitchOf(Cyber, { config: CYBER_CONFIG.leviathan }).toArray()).toEqual([0, -0.05, 3.88])
     expect(hitchOf(Omega, { craft: { rear: 2.5 } }).toArray()).toEqual([0, -0.34, 2.54])
     expect(hitchOf(Omega, { craft: { rear: 3.8 } }).toArray()).toEqual([0, -0.34, 3.84])

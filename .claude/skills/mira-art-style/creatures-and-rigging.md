@@ -108,7 +108,7 @@ Every animal that uses the shared layer waits until the owner has seen the goat:
 
 ## Levels of detail
 
-Near, middle and far are separate shapes made together, switched whole by distance. Numbers are in [performance-on-phones.md](performance-on-phones.md). What survives longest, as part of N5: outline, then coat pattern, leg shape, ears and horns, face. A far animal is still the same animal standing the same way.
+Near, middle and far are separate shapes made together. One hands over to the next as rule 10 of [SKILL.md](SKILL.md) says. Numbers are in [performance-on-phones.md](performance-on-phones.md). What survives longest, as part of N5: outline, then coat pattern, leg shape, ears and horns, face. A far animal is still the same animal standing the same way.
 
 ## Everyone in a family is somebody
 

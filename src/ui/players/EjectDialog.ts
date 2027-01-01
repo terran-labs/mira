@@ -8,6 +8,7 @@
  * asks to remove it and has no slider: a bot cannot come back on its own.
  */
 
+import { appearModal, cancelModalDissolve, dissolveModalOut } from '../hudScan'
 import { syncExitAsking } from '../noticeFlags'
 
 /** The five stops of Banish for, left to right. `seconds` < 0 is permanent. */
@@ -137,20 +138,25 @@ export class EjectDialog {
     this.visibilityChanged?.()
     syncExitAsking(this.element.closest('.mira-shell'))
     this.cancel.focus()
+    appearModal(this.card, { backdrop: this.element, shell: this.element.closest?.<HTMLElement>('.mira-shell') ?? null, key: 'eject-confirm' })
   }
 
-  close(restore = true): void {
+  close(restore = true, animate = true): void {
     if (this.element.hidden) return
+    const shell = this.element.closest?.<HTMLElement>('.mira-shell') ?? null
+    if (animate) dissolveModalOut(this.card, { backdrop: this.element, shell, key: 'eject-confirm' })
+    else cancelModalDissolve(this.card, 'eject-confirm')
     this.element.hidden = true
     this.visibilityChanged?.()
-    syncExitAsking(this.element.closest('.mira-shell'))
+    syncExitAsking(shell)
     this.confirmFn = null
     if (restore && this.returnFocus?.isConnected) this.returnFocus.focus()
     this.returnFocus = null
   }
 
   dispose(): void {
-    this.close(false)
+    this.close(false, false)
+    cancelModalDissolve(this.card, 'eject-confirm')
     this.confirmFn = null
     this.returnFocus = null
     this.element.remove()

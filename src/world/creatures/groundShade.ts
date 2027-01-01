@@ -14,7 +14,10 @@ import * as THREE from 'three/webgpu'
 import { attribute, float, uniform, vec3, vertexColor } from 'three/tsl'
 import { faunaShade } from '../../../shared/faunaParams'
 import { retire } from '../../core/retire'
-import { skyAccessLight } from '../terrain/caves/skyAccessNodes'
+import { nightVisNode } from '../terrain/bioGlow'
+import { shadeKeeps } from '../footShade'
+export { footShade, shadeKeeps } from '../footShade'
+import { keepsake } from './keepsakes'
 import { scenery, type Ground } from './worldFauna/sculpt'
 
 type N = any // TSL's arithmetic nodes are dynamically typed.
@@ -27,6 +30,9 @@ const LIFT = .012
 /** How dark the ground gets right under a body that lies on it. */
 const DARKEST = .42
 
+/** What shade is painted with, linear: a warm near black. */
+export const SHADE = [.037, .023, .013] as const
+
 /** A unit disc, dark in the middle and clear at its edge: by default the falloff a deer's hoof wants. */
 export function shadeGeometry(fall = (r: number) => .3*(1-r*r)**2) {
   const points: number[] = [], colors: number[] = [], indices: number[] = []
@@ -36,7 +42,7 @@ export function shadeGeometry(fall = (r: number) => .3*(1-r*r)**2) {
     for (let j = 0; j < segments; j++) {
       const a = j*Math.PI*2/segments
       points.push(r*Math.cos(a),0,r*Math.sin(a))
-      colors.push(.037,.023,.013,fall(r))
+      colors.push(...SHADE, fall(r))
       if (i) {
         const n = segments*i+j, next = segments*i+(j+1)%segments
         indices.push(n-segments,next,n,next,n-segments,next-segments)
@@ -113,6 +119,8 @@ export function footprintOf(index: ArrayLike<number>, at: (vertex: number, out: 
 export interface Stance { pitch: number; roll: number }
 
 const hidden = new THREE.Matrix4().makeScale(0, 0, 0)
+/** Places a shade has at least: one prepared before its animals have a plan must hold them all when they are planted (#1113). */
+const ROOM = 32
 /** What a slot was laid from: x, y, z, heading, scale, pitch, roll. */
 const LAID = 7
 
@@ -124,22 +132,29 @@ export class GroundShade {
   private readonly laid: Float64Array
   private shown = 0
 
-  constructor(private readonly plans: readonly (Footprint | undefined)[], private readonly ground: Ground, mobile: boolean) {
+  /** `veiled`: the shade goes as the night's own lights come up, as under the octopuses. */
+  constructor(private plans: readonly (Footprint | undefined)[], private readonly ground: Ground, mobile: boolean, veiled = false, footprint?: THREE.BufferGeometry) {
     // The middle of the disc is hidden by the body itself. What is seen is the ground about its edge, three
     // quarters of the way out, so the shade is still a third as dark there.
-    const geometry = shadeGeometry(r => DARKEST * (1 - r * r) ** 1.25), n = plans.length
+    const geometry = footprint ?? shadeGeometry(r => DARKEST * (1 - r * r) ** 1.25), n = Math.max(1, Math.ceil(plans.length / ROOM)) * ROOM
     this.dark = new THREE.InstancedBufferAttribute(new Float32Array(n), 1).setUsage(THREE.StreamDrawUsage)
     geometry.setAttribute('aShade', this.dark)
-    const material = scenery(new THREE.MeshBasicNodeMaterial({
-      name: 'Animal ground shade', transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
-    }), mobile)
-    const strength: N = uniform(faunaShade.value).onFrameUpdate(() => faunaShade.value)
-    // The shade is painted. Dim its colour with the snow at night, as for the polar bears.
-    const light: N = uniform(1).onFrameUpdate(() => 1 - .95 * skyAccessLight.night)
-    const skin: N = vertexColor()
-    material.colorNode = vec3(skin.rgb).mul(light)
-    material.opacityNode = float(skin.a).mul(attribute('aShade', 'float') as N).mul(strength).min(1)
+    const material = keepsake(veiled ? 'veiled ground shade' : 'ground shade', () => {
+      const made = scenery(new THREE.MeshBasicNodeMaterial({
+        name: 'Animal ground shade', transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
+      }), mobile)
+      const strength: N = uniform(faunaShade.value).onFrameUpdate(() => faunaShade.value)
+      // The shade is painted. Dim its colour with the snow at night, as for the polar bears.
+      const light: N = uniform(shadeKeeps()).onFrameUpdate(shadeKeeps)
+      const skin: N = vertexColor()
+      made.colorNode = vec3(skin.rgb).mul(light)
+      // In every shade, though only some are veiled, so that one shader draws them all.
+      const night: N = float(1).sub((nightVisNode as N).mul(uniform(veiled ? 1 : 0)))
+      made.opacityNode = float(skin.a).mul(attribute('aShade', 'float') as N).mul(strength).min(1).mul(night)
+      return made
+    })
     this.mesh = new THREE.InstancedMesh(geometry, material, n)
+    this.mesh.count = Math.max(1, plans.length)
     this.mesh.name = 'Animal ground shade'
     this.mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
     for (let i = 0; i < n; i++) this.mesh.setMatrixAt(i, hidden)
@@ -149,6 +164,13 @@ export class GroundShade {
     this.mesh.matrixAutoUpdate = this.mesh.matrixWorldAutoUpdate = false
     this.mesh.visible = false
     this.laid = new Float64Array(n * LAID).fill(NaN)
+  }
+
+  /** The plans of animals sculpted after the shade was made. */
+  plant(plans: readonly (Footprint | undefined)[]): void {
+    if (plans.length * LAID > this.laid.length) throw new RangeError(`No room for ${plans.length} shades`)
+    this.plans = plans
+    this.mesh.count = Math.max(1, plans.length)
   }
 
   begin(): void { this.shown = 0 }

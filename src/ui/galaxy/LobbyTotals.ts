@@ -2,7 +2,7 @@ import type { LobbyPopulationSnapshot } from '../../../shared/lobbyPopulation'
 import './lobbyTotals.css'
 
 export function lobbyTotalsText(population: LobbyPopulationSnapshot | null, format = new Intl.NumberFormat()) {
-  if (!population) return { online: '', today: 'Player totals unavailable' }
+  if (!population) return { online: '', today: '' }
   const players = (count: number) => `${format.format(count)} ${count === 1 ? 'player' : 'players'}`
   return {
     // Absent just after the registry wakes (#759) and hidden at a confirmed zero: no line either way.
@@ -25,7 +25,14 @@ export function mountLobbyTotals(host: HTMLElement) {
     const text = lobbyTotalsText(population, format)
     online.textContent = text.online
     today.textContent = text.today
+    host.hidden = !text.online && !text.today
   }
   setPopulation(null)
-  return { setPopulation, dispose: () => totals.remove() }
+  return {
+    setPopulation,
+    dispose: () => {
+      totals.remove()
+      host.hidden = true
+    },
+  }
 }

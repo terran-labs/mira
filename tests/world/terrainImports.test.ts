@@ -20,6 +20,6 @@ describe('terrain module initialization', () => {
         ]));
       `], { cwd: root, encoding: 'utf8', timeout: 15000 })
       expect(JSON.parse(output.trim())).toEqual([0.35, 11, 9.5, 12, 0.2, 35.1, 14.5])
-    }, 20000)
+    })
   }
 })

@@ -1,5 +1,6 @@
 /** Fire glassworkers. One skin from the tip of the tail to the muzzle. */
 import * as THREE from 'three/webgpu'
+import type { SliceStep } from '../../../core/sliced'
 import { instrument, plain, scales, throat, weave } from './chimeSurface'
 import { Sculpt, color, mix, smooth, type Coat } from '../worldFauna/sculpt'
 import { fixed, restOf, strand, type Hold, type Link } from '../worldFauna/skin'
@@ -10,7 +11,7 @@ const basalt = color(0x312c3d), plum = color(0x623a58), ash = color(0xb3a6b2), s
 const link = (bone: THREE.Group, y: number, soft: number, up = false): Link =>
   ({ bone, at: new V(0, y, 0), way: new V(0, up ? 1 : -1, 0), soft })
 
-function skull(ctx: Coat, { head, root, crest, f }: ChimeBones) {
+function* skull(ctx: Coat, { head, root, crest, f }: ChimeBones): Generator<SliceStep, void> {
   const shape = new Sculpt(ctx, head, 'Muzzle', false, fixed(root, head))
   const eyes = new Sculpt(ctx, head, 'Eyes', true, fixed(root, head))
   const glint = new V(.083,.048,.157), radius = .008
@@ -40,8 +41,10 @@ function skull(ctx: Coat, { head, root, crest, f }: ChimeBones) {
       [.294,-.089,s*.062,.003],[.377,-.091,s*.063,.003],[.411,-.09,s*.052,.003],
       [.422,-.088,s*.029,.002],[.425,-.087,0,.001]],soot,6,1)
   }
-  shape.finish(true, scales)
-  eyes.finish(true, (g, level) => {
+  yield
+  yield* shape.finishSteps(true, scales)
+  yield
+  yield* eyes.finishSteps(true, (g, level) => {
     plain(g)
     // The far mesh omits the white oval. Mark the same spot on the
     // underlying iris in the unused top edge of the plain strip.
@@ -56,6 +59,7 @@ function skull(ctx: Coat, { head, root, crest, f }: ChimeBones) {
     }
   })
 
+  yield
   // Roll the last rings back down the bore after lofting, so the tangent stays continuous at the rim.
   const seat = restOf(head, root)
   const bell = new Sculpt(ctx, head, 'Hollow crest', true, strand(root, head, [{
@@ -85,7 +89,8 @@ function skull(ctx: Coat, { head, root, crest, f }: ChimeBones) {
   bell.loft(rows, (_, top, _side, t) =>
     t > .94 ? soot : mix(plum, pearl, smooth(t,.21,.84) * (.66 - .28*top + .2*f.silver)),
     { rings:26, nearRings:28, farRings:10, steps:1 })
-  bell.finish(true, (g, level) => {
+  yield
+  yield* bell.finishSteps(true, (g, level) => {
     const { position } = g.attributes
     const rings = level === 2 ? (rows.length + 1) / 2 : rows.length
     const count = position.count / rings, sides = count - 1
@@ -185,7 +190,7 @@ function ashCloth(h: number, w: number, start: number) {
       }
     }
   }
-  function drape(mantle: Sculpt) {
+  function* drape(mantle: Sculpt): Generator<SliceStep, void> {
     const dust = color(0xd5ccd1)
     const profile = lift.map((v,i) => {
       if (!Number.isFinite(v)) throw Error('Missing section under the ash cloth')
@@ -207,7 +212,8 @@ function ashCloth(h: number, w: number, start: number) {
       const shade = mix(basalt, ash, .74 + .1*pleat - .055*top)
       return mix(shade, dust, .46*hem + .16*smooth(-pleat,.47,1))
     }, { rings:24, steps:1 })
-    mantle.finish(true, (g, level) => {
+    yield
+    yield* mantle.finishSteps(true, (g, level) => {
       // Both faces meet at the hem. A fan across the folded edge would
       // fill the pleats. Keep just the strips between consecutive rows.
       const count = level === 2 ? (sections+1)/2 : sections
@@ -248,7 +254,8 @@ function spine(b: ChimeBones): Hold {
   }
 }
 
-export function chimeBody(ctx: Coat, b: ChimeBones) {
+/** The whole singer, a part at a time (#866). */
+export function* chimeBodySteps(ctx: Coat, b: ChimeBones): Generator<SliceStep, void> {
   const { root, f, hip, ribs, thigh, sole } = b
   const heel = b.heel + sole
   const h = f.hip, y = h + f.ribs, w = .214, span = f.span, a = f.arm, x = f.chest
@@ -286,6 +293,7 @@ export function chimeBody(ctx: Coat, b: ChimeBones) {
   const necklace: THREE.Vector3[] = []
 
   for (const [i,{ s, upper, lower, foot, toes }] of b.legs.entries()) {
+    yield
     const z = s*span*.66, k = h - thigh
     // At full flexion a narrow blend reverses the inside rows of the
     // knee and hock. Carry the turn out over the tapered shafts.
@@ -313,6 +321,7 @@ export function chimeBody(ctx: Coat, b: ChimeBones) {
     }
   }
   for (const [i,{ s, upper, lower, fold, foot, fingers, thumb }] of b.hands.entries()) {
+    yield
     const z = s*span, u = y-.085, wrist = u-2*a
     // A fan of skin on the inside covers the moving crease. The sloping
     // cuts keep the outer point short while taking in both inner ridges.
@@ -349,7 +358,8 @@ export function chimeBody(ctx: Coat, b: ChimeBones) {
     }
   }
 
-  body.finish(true, (g,level) => {
+  yield
+  yield* body.finishSteps(true, (g,level) => {
     throat(g)
     if (!level) {
       fitBeads(g, new V(x, y+.155, 0), necklace)
@@ -357,6 +367,7 @@ export function chimeBody(ctx: Coat, b: ChimeBones) {
     }
   })
 
+  yield
   // The large drops settle on the breast. Smaller ones follow the neck over the nape.
   const collar = new Sculpt(ctx, root, 'Blown beads', true, back)
   const glass = [0x93c8cc,0x835883,0x689397,0xb286a0]
@@ -366,8 +377,10 @@ export function chimeBody(ctx: Coat, b: ChimeBones) {
     return [...p.toArray(), .007]
   })
   collar.tube([...loop, loop[0]], basalt, 5, 1)
-  collar.finish(true, plain)
+  yield* collar.finishSteps(true, plain)
 
-  cloth.drape(new Sculpt(ctx, root, 'Pleated ash cloth', true, back))
-  skull(ctx,b)
+  yield
+  yield* cloth.drape(new Sculpt(ctx, root, 'Pleated ash cloth', true, back))
+  yield
+  yield* skull(ctx,b)
 }

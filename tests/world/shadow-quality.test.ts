@@ -14,6 +14,7 @@ import { activeWeather } from '../../src/world/weather/weatherState'
 
 it('casts the paused Ultra cloud deck’s shadows and clears them when the play graph returns', () => {
   const saved = params.snapshot('all')
+  params.set('terrain.look', 2) // Alpine has an ordinary cloud deck. Fire replaces it.
   const game = { scene: new Scene(), camera: new PerspectiveCamera(), renderer: {}, worldDrawDue: () => false }
   const env = createEnvironment(game as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
   try {
@@ -32,6 +33,13 @@ it('casts the paused Ultra cloud deck’s shadows and clears them when the play 
     expect(cloudShadowUniforms.strength.value).toBeGreaterThan(0)
     env.setVolumetricCloudsActive(false)
     expect(cloudShadowUniforms.strength.value).toBe(0)
+
+    env.setVolumetricCloudsActive(true)
+    for (const look of [5, 0, 2]) {
+      params.set('terrain.look', look)
+      env.update!(0, 0)
+      expect(cloudShadowUniforms.strength.value > 0).toBe(look === 2)
+    }
   } finally {
     env.dispose?.()
     params.applySnapshot(saved)
@@ -43,6 +51,7 @@ it('casts the paused Ultra cloud deck’s shadows and clears them when the play 
 it('turns the cloud shadows over as it always did, or with weather.shared on the room\'s clock alone', () => {
   const saved = params.snapshot('all')
   const game = { scene: new Scene(), camera: new PerspectiveCamera(), renderer: {}, worldDrawDue: () => false }
+  params.set('terrain.look', 2)
   params.set('weather.shared', 0)
   const env = createEnvironment(game as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
   try {

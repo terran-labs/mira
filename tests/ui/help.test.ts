@@ -19,7 +19,7 @@ describe('vehicle controls', () => {
     // Standard config 0 retains cold-gas thruster controls
     expect(vehicleHelp('cyber', false, 0).join(' ')).toContain('vertical pop')
     expect(touchHelp('cyber', false, 0)).toContain('THRUST')
-    expect(touchHelp('cyber', false, 0)).toContain('ROLL L / ROLL R')
+    expect(touchHelp('cyber', false, 0)).toContain('YAW L / YAW R')
     // Behemoth (1) and Leviathan (3) have no thrusters or air barrel roll
     for (const cfg of [1, 3]) {
       const desktop = vehicleHelp('cyber', false, cfg).join(' ')
@@ -33,7 +33,7 @@ describe('vehicle controls', () => {
       expect(quick).not.toContain('air lift')
       expect(touch).not.toContain('THRUST')
       expect(touch).not.toContain('LIFT')
-      expect(touch).not.toContain('ROLL L')
+      expect(touch).not.toContain('YAW L')
       expect(touch).toContain('BRAKE')
     }
     // Tracks (2) advertises Q / E crab walk without cold-gas thrusters

@@ -5,6 +5,9 @@
  * water drawn over solid ice everywhere, which copies the whole picture twice in every frame; and the walls,
  * the shelf or the water left out of the covered draw, or out of the one a climb in quality makes in play, so
  * their shaders are built in view at the first crack.
+ * The first water of a visit built in open play, by a host who freezes the sea: its shader stops the game for everyone.
+ * The shelf and the walls of the whole world made over again at a change of quality, which changes neither: a pause of a
+ * quarter of a second on a slow device, at the moment it is given less to do because it is slow.
  * And a camera low over solid ice taken for one at the water's surface: the open sea's swell, which a frozen
  * sea does not have and nobody draws, rose over the lens and turned the whole sky the green of deep water.
  */
@@ -132,6 +135,62 @@ describe('the water in the open leads', () => {
       expect(first).toHaveLength(1)
       expect(rings()).toContain(first[0])
       expect(names()).toBe('') // handed over as it is: the covered draw shows it and puts it away again
+    } finally { volcanics.dispose() }
+  })
+
+  it('is first built behind the veil when the sea freezes in play, by the rebuild or the next frame, and once', () => {
+    const { data, volcanics, plan } = glacial()
+    volcanics.dispose()
+    const freeze = () => setSeaLeads(true, (x, z) => leadEdgeAt(plan, x, z), null, plan, [])
+    for (const how of ['rebuild', 'frame'] as const) {
+      setSeaLeads(false, () => Infinity, null)
+      const water = new Volcanics(new THREE.Scene(), new HeightSampler(data), () => 1, () => 1, new THREE.PerspectiveCamera())
+      const inside = water as unknown as { leadClip: unknown; syncLeadWater(): void }, covered: (() => void)[] = []
+      try {
+        expect(inside.leadClip).toBeNull()
+        water.veil = (_label, apply) => { covered.push(apply) }
+        freeze()
+        if (how === 'rebuild') water.rebuild()
+        else inside.syncLeadWater()
+        inside.syncLeadWater()
+        expect(inside.leadClip, `${how}: built in view`).toBeNull()
+        expect(covered, how).toHaveLength(1)
+        covered[0]()
+        expect(inside.leadClip, how).not.toBeNull()
+        // The shaders are there: leads planned again are swapped at once.
+        freeze(); inside.syncLeadWater()
+        expect(covered, how).toHaveLength(1)
+      } finally { water.dispose() }
+    }
+  })
+
+  it('has its shelf and its walls kept through a change of quality, and made anew for a new plan', () => {
+    const { data, volcanics, rings } = glacial()
+    type Tiles = { mesh: THREE.Mesh }[]
+    const inside = volcanics as unknown as { leadShelf: Tiles; leadWalls: Tiles; group: THREE.Group; rebuildSurfaces(qualityOnly: boolean): void; syncLeadWater(): void }
+    const ice = () => [...inside.leadShelf, ...inside.leadWalls].map(t => t.mesh)
+    try {
+      const first = ice(), water = rings()[0]
+      expect(inside.leadShelf.length * inside.leadWalls.length).toBeGreaterThan(0)
+      inside.rebuildSurfaces(true)
+      expect(rings()[0], 'the water has the new sea\'s rings').not.toBe(water)
+      const kept = ice()
+      expect(kept).toHaveLength(first.length)
+      expect(kept.every((mesh, i) => mesh === first[i] && mesh.parent === inside.group)).toBe(true)
+
+      const again = new LeadKeeper()
+      again.sync(data, 1, true)
+      const { plan: next, tops } = again
+      setSeaLeads(true, (x, z) => leadEdgeAt(next, x, z), shelfGeometry(data, next, tops!), next, leadWallTiles(next))
+      inside.rebuildSurfaces(true)
+      const made = ice()
+      expect(made.length).toBeGreaterThan(0)
+      expect(made.some(mesh => first.includes(mesh))).toBe(false)
+      expect(first.every(mesh => mesh.parent === null)).toBe(true)
+
+      setSeaLeads(false, () => Infinity, null)
+      inside.syncLeadWater()
+      expect(ice()).toHaveLength(0)
     } finally { volcanics.dispose() }
   })
 

@@ -4,7 +4,7 @@
  *   omega-body             the config's watertight Class-A exterior shell, roof frame, flares & trim
  *   omega-shared-front     shared lightbar, grille, skid, cowl, mirrors, pillars & welded cabin tub
  *   omega-shared-rear      shared tail lamps, D-pillars, tailgate trim, spare cover & hitch (shifted +1.30 m Z on 6x6)
- *   omega-drop-glass-side  door windows, swung upright and lowered DROP_GLASS m when the roof is off
+ *   omega-drop-glass-side  door windows, lowered along their fixed rake when the roof is off
  *   omega-drop-glass-back  tailgate window (shifted +1.30 m Z on 6x6)
  *   omega-roof             the four Sky Panels, which slide back under the solid rear roof
  *   omega-steering         wheel and column, turning about STEERING_PIVOT along STEERING_AXIS
@@ -24,6 +24,8 @@ export const OMEGA_6X6_REAR_SHIFT_Z = 1.30
 export const OMEGA_GLB_MATERIALS = [
   'paint', 'accent', 'gloss', 'matte', 'silver', 'glass', 'head', 'amber', 'fog', 'tail', 'cabin', 'seat', 'tyre', 'wheel',
   'trimlight', 'bronze', 'screen', 'mirror', 'ruby', 'tailguide',
+  // Only on the two distant bodies: lamps as large as a phone can draw, dimmed to the near lamp's light.
+  'farlens', 'farbar', 'faramber',
 ] as const
 export type OmegaGlbMaterial = typeof OMEGA_GLB_MATERIALS[number]
 
@@ -56,7 +58,7 @@ export interface OmegaGlbNodes {
   dropGlassSide?: T.Object3D
   dropGlassBack?: T.Object3D
   roof: T.Object3D
-  frontRoofBar?: T.Object3D
+  roofFrame?: T.Object3D
   steering: T.Object3D
   wheel: T.Object3D
   pod?: T.Object3D
@@ -88,7 +90,7 @@ export function omegaGlbNodes(baseScene: T.Object3D, deltaScene?: T.Object3D | n
     dropGlassSide,
     dropGlassBack,
     roof: get(baseScene, 'omega-roof'),
-    frontRoofBar: baseScene.getObjectByName('omega-front-roof-bar'),
+    roofFrame: baseScene.getObjectByName('omega-roof-frame'),
     steering: get(baseScene, 'omega-steering'),
     wheel: pick('omega-wheel'),
     pod: deltaScene?.getObjectByName('omega-pod') ?? baseScene.getObjectByName('omega-pod') ?? undefined,
@@ -135,7 +137,9 @@ export const ROOF_BOW_Z = 0.267
 /** How far each pair drops below the roof's skin to slide under it: the rears clear the shell, the fronts the rears. */
 export const ROOF_DROP_REAR = 0.052, ROOF_DROP_FRONT = 0.070
 const ROOF_SEAL_RELEASE = 0.035
-export const roofSealRetraction = (open: number): number => smooth(clamp01(open) / ROOF_SEAL_RELEASE)
+// Each pair releases just before its own drop, including the second pair at mid-stroke.
+export const roofSealRetraction = (open: number, bay: number): number =>
+  smooth((clamp01(open) - (bay === 0 ? 0 : (1 - ROOF_SEAL_RELEASE) / 2)) / ROOF_SEAL_RELEASE)
 /** The roof's front edge, and its rear lip on the 4x4 and the 6x6, along the body (blender ROOF_Y0, Y_SPOIL). */
 const ROOF_FRONT_Z = -0.72, ROOF_LIP_Z = 2.15, ROOF_STRETCH = 1.3, ROOF_STOCK_SPAN = 2.87
 /** The roof's measured top line as a share of its length (blender CROWN). */
@@ -183,36 +187,33 @@ export function omegaRoofPanelPose(index: number, open: number, is6x6 = false, o
 }
 
 // ---- the drop glass ----
-// The side glass leans in toward the roof, and at the belt the door leaves it a slot between the
-// door card's sill and the skin. Dropped straight, its top passed through the door card. So each pane
-// first swings upright about its foot (over the first GLASS_SWING metres of its drop) and then goes
-// straight down. The rear pane slides along its original perimeter slope through a fixed wiper.
+// A single rake defines both the authored panes and their travel through the belt seal.
+export const SIDE_GLASS_FOOT_Y = .469
+export const SIDE_GLASS_LEAN = .1 / .41
+export const glassX = (height: number) => .895 - SIDE_GLASS_LEAN * (height - .465)
 /** How far the door and tailgate glass drops into the doors with the roof off, metres. */
 export const DROP_GLASS = 0.46
-/** The drop over which a pane swings upright. */
-export const GLASS_SWING = 0.08
 /** Rear pane perimeter datums in the unstretched body frame, metres. */
 export const REAR_GLASS_FOOT_Y = 0.525, REAR_GLASS_HEADER_Y = 0.840
 export const REAR_GLASS_FOOT_Z = 2.305, REAR_GLASS_HEADER_Z = 2.138
 export const REAR_GLASS_CROWN = 0.014
 export const REAR_GLASS_WIPER_Y = 0.525
-/** The side glass leans out, and the tailgate glass leans aft, per metre down. */
-export const SIDE_GLASS_LEAN = 0.244, BACK_GLASS_LEAN = 167 / 315
+/** The tailgate glass leans aft per metre down. */
+export const BACK_GLASS_LEAN = 167 / 315
 
 export interface GlassPose {
   /** How far every pane has dropped, metres. */
   drop: number
-  /** The side panes' swing to upright, radians (unsigned). */
-  side: number
+  /** Outward displacement in the side pane's plane, metres. */
+  sideDx: number
   /** The continuous aft component of the rear pane's translation, metres. */
   rearDz: number
 }
 /** The drop glass for an opening amount (0 up, 1 down in the doors). */
-export function omegaGlassPose(open: number, out: GlassPose = { drop: 0, side: 0, rearDz: 0 }): GlassPose {
+export function omegaGlassPose(open: number, out: GlassPose = { drop: 0, sideDx: 0, rearDz: 0 }): GlassPose {
   const drop = DROP_GLASS * smooth(clamp01(open))
-  const s = smooth(drop / GLASS_SWING)
   out.drop = drop
-  out.side = Math.atan(SIDE_GLASS_LEAN) * s
+  out.sideDx = SIDE_GLASS_LEAN * drop
   out.rearDz = BACK_GLASS_LEAN * drop
   return out
 }

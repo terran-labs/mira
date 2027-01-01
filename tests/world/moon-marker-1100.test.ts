@@ -13,7 +13,9 @@ import { solarCoordinates } from '../../src/world/sky/skyMath'
 import { sunAzimuth, sunSpatialScale, sunTilt } from '../../src/world/sky/skyParams'
 import { MoonMarker } from '../../src/world/terrain/MoonMarker'
 import { MARKER, moonMarkerSite } from '../../src/world/terrain/moonMarkerLayout'
+import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { SCULPT, type SculptStamp } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -62,6 +64,24 @@ it('no other world has one', () => {
     expect(moonMarkerSite({ ...data, settings: currentTerrainSettings() }), planet.id).toBeNull()
   }
 })
+
+it('stays where it is when a player shapes the ground elsewhere, and rides down with its own (#542)', () => {
+  const plain = moon(SEEDS[0]), site = moonMarkerSite(plain)!, settings = currentTerrainSettings()
+  const world = createWorld(0), scene = new THREE.Scene()
+  const stone = (sculpt: SculptStamp[]) => {
+    const marker = new MoonMarker(scene, world, new HeightSampler(generateTerrain(SEEDS[0], settings, { sculpt, made: true })))
+    const at = { ...marker.site! }
+    marker.dispose()
+    return at
+  }
+  try {
+    const far = stone([{ t: SCULPT.raise, x: site.x + 400, z: site.z, r: 40, a: 20 }])
+    expect([far.x, far.y, far.z, far.dirX, far.dirZ]).toEqual([site.x, site.y, site.z, site.dirX, site.dirZ])
+    const under = stone([{ t: SCULPT.carve, x: site.x, z: site.z, r: 40, a: 8 }])
+    expect([under.x, under.z]).toEqual([site.x, site.z])
+    expect(under.y, 'a stone left in the air').toBeLessThan(site.y - 4)
+  } finally { world.free() }
+}, 60_000)
 
 it('stops a vehicle from every side, is known to the bots, and is still solid across the edge of the world', () => {
   const data = moon(SEEDS[0]), world = createWorld(0), scene = new THREE.Scene()

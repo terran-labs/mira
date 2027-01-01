@@ -11,8 +11,11 @@ import { worldGravity } from '../../shared/params'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { MERGED_WORLDS, WORLD_NAMES } from '../../shared/recipes'
 import { PLANETS, type PlanetRecipe } from './planetRecipes'
-import { effectiveDayLength, formatDayLength, rotationHours } from './sky/dayCycle'
-import { sunDayLength } from './sky/dayParams'
+import {
+  currentDeclination, cyclePhaseFromSolarHour, formatDayLength, planetDayLength, rotationHours,
+} from './sky/dayCycle'
+import { sunDayLength, sunNightShare } from './sky/dayParams'
+import { sunTilt } from './sky/skyParams'
 
 /** Standard gravity, m/s^2: what "1 g" means on a card. */
 export const EARTH_GRAVITY = 9.80665
@@ -22,7 +25,7 @@ export interface PlanetFact {
   key: PlanetFactKey
   /** The card's small heading, e.g. "Gravity". */
   label: string
-  /** The figure, e.g. "1.62 m/s² · 0.17 g". */
+  /** The figure, e.g. "3.72 m/s² · 0.38 g". */
   value: string
   /** A line under it, e.g. "655 h local day". */
   detail: string
@@ -73,7 +76,7 @@ export const PLANET_LORE: Readonly<Record<string, Lore>> = {
     temperature: [21, 31], weather: ['Warm rain', 'Brief, most afternoons'],
   },
   ice: {
-    history: 'Pale opaline glaciers wind between cratered highlands toward an endless sheet of cracked, glittering sea ice. Fine diamond dust drifts from a crisp winter sky before the brightest auroras in the system take over.',
+    history: 'Pale opaline glaciers wind between snowbound highlands toward an endless sheet of cracked, glittering sea ice. Fine diamond dust drifts from a crisp winter sky before the brightest auroras in the system take over.',
     temperature: [-140, -45], weather: ['Diamond dust', 'Ice crystals from a clear sky'],
   },
   obsidian: {
@@ -81,19 +84,19 @@ export const PLANET_LORE: Readonly<Record<string, Lore>> = {
     temperature: [210, 520], weather: ['Glass rain', 'Fine, sharp and rare'],
   },
   badlands: {
-    history: `These are the ${MERGED_WORLDS.badlands.region} of ${WORLD_NAMES[MERGED_WORLDS.badlands.into]}, where ancient rivers carved striped clay canyons, pale alkali flats and golden sandstone hoodoos before drying up. Dark basalt caprock still crowns the mesas like the last stubborn lid on the desert.`,
+    history: `These are the ${MERGED_WORLDS.badlands.region} of ${WORLD_NAMES[MERGED_WORLDS.badlands.into]}, where shallow canyon fords and remnant waters still wind between striped clay buttes, alkali flats and golden sandstone hoodoos. Dark basalt caprock still crowns the mesas like the last stubborn lid on the desert.`,
     temperature: [4, 41], weather: ['Dust storms', 'Ochre, by the hour'],
   },
   moon: {
-    history: 'Alpine knocked this moon loose ages ago, and it still refuses to offer wind, weather, or sensible gravity. Pick any crater rim, floor it, and see how much of the horizon you can clear before physics notices.',
-    temperature: [-173, 127], weather: ['None', 'No air to carry any'],
+    history: 'Alpine knocked this moon loose ages ago, and it still refuses to offer wind or weather. Pick any crater rim, floor it, and see how much of the horizon you can clear before physics notices.',
+    temperature: [-173, 127], weather: ['None', 'No wind or rain'],
   },
   swamp: {
     history: 'Thick green air softens the mesas and reed flats while murky shallows hold a quiet chorus of night light. Park near a mushroom grotto at dusk and watch the whole marsh come alive in slow colour.',
     temperature: [24, 38], weather: ['Spore mist', 'Green, low and all day'],
   },
   ares: {
-    history: 'The fourth world out is small, cold and rusted through, and it kept its canyons as a receipt for the rivers it once had. Probes were landing here long before anyone drove it, and two captured rocks still hurry across its sky as if late for something.',
+    history: 'The third world out is small, cold and rusted through, and it kept its canyons as a receipt for the rivers it once had. Probes were landing here long before anyone drove it, and two captured rocks still hurry across its sky as if late for something.',
     temperature: [-125, 20], weather: ['Ochre dust', 'Thin air, butterscotch days, blue sunsets'],
   },
 }
@@ -103,7 +106,7 @@ const num = (recipe: PlanetRecipe, id: string, fallback: number): number => {
   return typeof v === 'number' && Number.isFinite(v) ? v : fallback
 }
 
-/** "1.62 m/s² · 0.17 g". */
+/** "3.72 m/s² · 0.38 g". */
 export function formatGravity(metresPerSecondSquared: number): string {
   return `${metresPerSecondSquared.toFixed(2)} m/s² · ${(metresPerSecondSquared / EARTH_GRAVITY).toFixed(2)} g`
 }
@@ -118,15 +121,63 @@ export function planetGravity(recipe: PlanetRecipe): number {
   return num(recipe, 'world.gravity', worldGravity.def.default)
 }
 
-/** Seconds one day and night take in play on this planet, as its recipe sets the day clock. 0 when stopped. */
+/**
+ * Real seconds one full day and night take in a new room on this planet (0 when stopped).
+ * Follows `planetDayLength(recipe.id)` when `sun.dayLength` is automatic (`< 0`), matching
+ * `src/net/index.ts` and `bindDayClock()` (#1195).
+ */
 export function planetDaySeconds(recipe: PlanetRecipe): number {
-  return effectiveDayLength(num(recipe, 'sun.dayLength', sunDayLength.def.default), recipe.id)
+  const setting = num(recipe, 'sun.dayLength', sunDayLength.def.default)
+  if (setting < 0) return planetDayLength(recipe.id)
+  return setting > 0 ? setting : 0
+}
+
+/**
+ * Real seconds of daylight (`sunY >= 0`) and night (`sunY < 0`) in one full cycle of a new
+ * room on `recipe` (#1195). Combines spherical sunrise/sunset from `sun.tilt` and
+ * `currentDeclination()` with `cyclePhaseFromSolarHour`, so the card stays in lockstep with
+ * both the room's clock (`sun.nightShare`) and mild summer axial tilt (`#1335`).
+ */
+export function planetDayNightSeconds(recipe: PlanetRecipe): { total: number; day: number; night: number } {
+  const total = planetDaySeconds(recipe)
+  if (!(total > 0)) return { total: 0, day: 0, night: 0 }
+  const tiltDeg = num(recipe, 'sun.tilt', sunTilt.def.default)
+  const dec = currentDeclination()
+  const latRad = Math.min(89.9, Math.max(-89.9, tiltDeg)) * (Math.PI / 180)
+  const decRad = Math.min(Math.PI * 0.499, Math.max(-Math.PI * 0.499, dec))
+  const cosH0 = -Math.tan(latRad) * Math.tan(decRad)
+  let dayShare: number
+  if (cosH0 <= -1) {
+    dayShare = 1
+  } else if (cosH0 >= 1) {
+    dayShare = 0
+  } else {
+    const halfDay = Math.acos(cosH0) * (12 / Math.PI)
+    const sunrise = 12 - halfDay
+    const sunset = 12 + halfDay
+    const nightShare = num(recipe, 'sun.nightShare', sunNightShare.def.default)
+    const pRise = cyclePhaseFromSolarHour(sunrise, nightShare)
+    const pSet = cyclePhaseFromSolarHour(sunset, nightShare)
+    dayShare = ((pSet - pRise) % 1 + 1) % 1
+  }
+  const day = total * dayShare
+  return { total, day, night: total - day }
+}
+
+/** Format the Day / Night card value: two lengths when they differ, "X each" when equal, "Sun stands still" when stopped. */
+export function formatDayNight(day: number, night: number, total: number = day + night): string {
+  if (!(total > 0)) return 'Sun stands still'
+  const dayS = Math.round(day), nightS = Math.round(night)
+  if (dayS <= 0) return 'Always night'
+  if (nightS <= 0) return 'Always day'
+  if (dayS === nightS) return `${formatDayLength(dayS)} each`
+  return `${formatDayLength(dayS)} / ${formatDayLength(nightS)}`
 }
 
 function airFact(recipe: PlanetRecipe): PlanetFact {
   const air = num(recipe, 'world.atmosphere', 1), aurora = Math.round(num(recipe, 'sky.aurora', 0) * 100)
   const value = !(air > 0) ? 'Vacuum' : air >= 1.5 ? `Dense, ${air.toFixed(2)} atm` : air > 1.05 ? `Thick, ${air.toFixed(2)} atm` : `${air.toFixed(2)} atm`
-  return { key: 'air', label: 'Atmosphere', value, detail: !(air > 0) ? 'Black sky, sharp stars' : aurora > 0 ? `Aurora ${aurora}%` : 'No aurora' }
+  return { key: 'air', label: 'Atmosphere', value, detail: recipe.id === 'moon' || !(air > 0) ? 'Black sky, sharp stars' : aurora > 0 ? `Aurora ${aurora}%` : 'No aurora' }
 }
 
 function surfaceFact(recipe: PlanetRecipe): PlanetFact {
@@ -144,13 +195,12 @@ function surfaceFact(recipe: PlanetRecipe): PlanetFact {
 export function planetCard(recipe: PlanetRecipe | undefined): PlanetCard | undefined {
   const lore = recipe && PLANET_LORE[recipe.id]
   if (!recipe || !lore) return undefined
-  const seconds = planetDaySeconds(recipe), hours = rotationHours(recipe.id)
+  const { total, day, night } = planetDayNightSeconds(recipe), hours = rotationHours(recipe.id)
   // The lobby describes a new world. Old Alpine codes keep their original recipe.
   const coverage = recipe.id === 'alpine' ? ALPINE_SIERRA_SETTINGS['weather.cloudCoverage'] : num(recipe, 'weather.cloudCoverage', 0)
   const cloud = Math.round(coverage * 100)
   const facts: PlanetFact[] = [
-    // Day and night share the turn: each lasts half of it in play.
-    { key: 'day', label: 'Day / Night', value: seconds > 0 ? `${formatDayLength(seconds / 2)} each` : 'Sun stands still', detail: `${hours >= 100 ? Math.round(hours) : hours.toFixed(1)} h local day` },
+    { key: 'day', label: 'Day / Night', value: formatDayNight(day, night, total), detail: `${hours >= 100 ? Math.round(hours) : hours.toFixed(1)} h local day` },
     { key: 'gravity', label: 'Gravity', value: formatGravity(planetGravity(recipe)), detail: planetGravity(recipe) < 4 ? 'Jump. Really.' : 'Feels like home' },
     { key: 'temperature', label: 'Temperature', value: formatTemperature(lore.temperature), detail: lore.temperature[1] > 100 ? 'Mind the paintwork' : lore.temperature[1] < 0 ? 'Bring a heater' : 'Shirtsleeves, mostly' },
     { key: 'weather', label: 'Weather', value: lore.weather[0], detail: cloud > 0 ? `${lore.weather[1]} · ${cloud}% cloud` : lore.weather[1] },

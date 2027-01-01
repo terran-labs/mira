@@ -1,9 +1,9 @@
 /** What the player is being guided to, how far it is, and the button that lets it go (#1155). In the bottom strip (bottom-stack.css). */
 import type { Waypoint } from '../../world/guide/waypoint'
-import { compassPoint } from '../../world/guide/worldIndex'
+import { whereWord } from '../../world/guide/worldIndex'
 import { setLiveText } from '../liveText'
 import { distanceText } from '../units'
-import { GUIDE_DART, dartTurn } from './WorldFinder'
+import { GUIDE_DART, guideTurn } from './WorldFinder'
 
 export class GuideChip {
   readonly element = document.createElement('div')
@@ -27,13 +27,13 @@ export class GuideChip {
 
   /** Every frame; writes only what changed (liveText.ts says why). */
   update(waypoint: Waypoint, heading: number, visible: boolean): void {
-    const { target } = waypoint, on = visible && !!target && Number.isFinite(waypoint.distance)
+    const { target, offset, below } = waypoint, on = visible && !!target && Number.isFinite(waypoint.distance)
     if (this.element.hidden === on) this.element.hidden = !on
     if (!on) return
     this.element.classList.toggle('is-there', waypoint.arrived)
     setLiveText(this.name, waypoint.arrived ? `Reached ${target!.name}` : target!.name)
-    setLiveText(this.where, waypoint.arrived ? '' : `${distanceText(waypoint.distance)} ${compassPoint(waypoint.offset.x, waypoint.offset.z)}`)
-    const turn = dartTurn(waypoint.offset.x, waypoint.offset.z, heading)
+    setLiveText(this.where, waypoint.arrived ? '' : `${distanceText(waypoint.distance)} ${whereWord(below, offset.x, offset.z)}`)
+    const turn = guideTurn(below, offset.x, offset.z, heading)
     if (turn !== this.turn) { this.turn = turn; this.dart.style.rotate = `${turn}deg` }
     // Whole for most of the fade, so the word "Reached" can be read.
     const opacity = Math.round(Math.min(1, waypoint.shown * 2.5) * 20) / 20

@@ -284,7 +284,7 @@ const baseApproach = ({ data }: HeightSampler) => {
 
 /** The ground a player first sees round them: the base's landing where they arrive there, else the old pad. */
 export const arrivalGroundOf = (sampler: HeightSampler): { readonly x: number; readonly z: number } =>
-  baseApproach(sampler) ?? sampler.data.layout.spawns[0] ?? { x: 0, z: 0 }
+  sampler.data.riftStart ?? baseApproach(sampler) ?? sampler.data.layout.spawns[0] ?? { x: 0, z: 0 }
 
 const standing = new WeakMap<HeightSampler['data'], readonly Standing[]>()
 
@@ -303,8 +303,10 @@ export function baseParts({ data }: HeightSampler): readonly Standing[] {
  * "Face open country". So the base stands to one side or behind, and the view is chosen as on any other pad (#1104).
  * Where no such view exists, or the welcome step is off, it faces the ramp, whose lane the landing keeps clear.
  */
-function baseHeading(sampler: HeightSampler, { x, z, heading }: { x: number; z: number; heading: number }): number {
+function baseHeading(sampler: HeightSampler, { x, z, heading, terrace }: { x: number; z: number; heading: number; terrace?: object }): number {
   if (!arrivalWelcome.value) return heading
+  // A coastal balcony landing was placed and verified specifically to face its sea view (#1251).
+  if (terrace) return heading
   const view = arrivalView(sampler, x, z, designedHeading(sampler.data, x, z).heading, baseParts(sampler))
   return view.hemmed ? heading : view.heading
 }
@@ -318,6 +320,8 @@ const ordered = new WeakMap<HeightSampler['data'], { heading: number; places: Pl
  * (#1119). A pad has open ground all round.
  */
 export function arrivalPlacesOf(sampler: HeightSampler): Places | undefined {
+  const start = sampler.data.riftStart
+  if (start) return [start, ...start.beside]
   const approach = baseApproach(sampler)
   if (!approach) return undefined
   const heading = baseHeading(sampler, approach), known = ordered.get(sampler.data)
@@ -354,6 +358,8 @@ function designedHeading(data: HeightSampler['data'], x: number, z: number): { h
  * welcome step (#1104, arrivalView.ts) looks at what stands in the way.
  */
 export function designedArrival(sampler: HeightSampler): { x: number; z: number; heading: number; rule: ArrivalRule } {
+  const canyon = sampler.data.riftStart
+  if (canyon) return { x: canyon.x, z: canyon.z, heading: canyon.heading, rule: 'route' }
   if (sampler.data.alpineAscent && alpineAscentActive(sampler.data)) {
     const start = sampleAlpineAscentRoute(sampler.data, 0)
     if (start) return { x: start.x, z: start.z, heading: start.heading, rule: 'route' }
@@ -370,9 +376,15 @@ export function designedArrival(sampler: HeightSampler): { x: number; z: number;
  */
 export function materializationPointOf(sampler: HeightSampler): SpawnSpot {
   const { x, z, heading: designed, rule } = designedArrival(sampler)
-  const heading = rule === 'route' ? designed : rule === 'base' ? baseHeading(sampler, { x, z, heading: designed })
-    : welcomeHeading(sampler, x, z, designed)
-  return { x, y: sampler.heightAt(x, z) + SPAWN_CLEARANCE, z, heading }
+  return {
+    x, y: sampler.heightAt(x, z) + SPAWN_CLEARANCE, z,
+    // The open view takes a look all round, so only whoever asks which way it faces pays for that. A hint that wanted
+    // the place alone cost every brush stroke 22 ms on a phone (#542).
+    get heading() {
+      return rule === 'route' ? designed : rule === 'base' ? baseHeading(sampler, baseApproach(sampler)!)
+        : welcomeHeading(sampler, x, z, designed)
+    },
+  }
 }
 
 /**

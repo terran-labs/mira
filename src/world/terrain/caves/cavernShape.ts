@@ -9,6 +9,7 @@
  * Pure TypeScript, deterministic (see ../noise.ts), shared by the terrain pass and the mesher.
  */
 import { smoothstep } from '../noise'
+import { fanBed, poolFloor, springSurface, springSurfaces } from './springBed'
 import { wrapDelta } from '../../../../shared/wrap'
 import { fbm3, noise3, smoothMax, smoothMin } from './field'
 
@@ -31,7 +32,7 @@ export type CavernArchetype = 'cavern' | 'tight-tunnel' | 'grand-cathedral'
 export type OpeningProfile = 'arch' | 'cleft' | 'karst-ledge' | 'terrace' | 'catenary' | 'burrow'
 
 /** Semantic role of a carved cavern placement (#705). */
-export type CavernKind = 'cavern' | 'through-tunnel' | 'spring-outlet' | 'volcano-chamber' | 'lava-tube' | 'burrow'
+export type CavernKind = 'cavern' | 'through-tunnel' | 'volcano-chamber' | 'lava-tube' | 'burrow'
 
 /**
  * Welded branching subterranean side gallery and turnaround pocket carved off a parent cavern's
@@ -103,6 +104,10 @@ export interface CavernChamber {
  * Exposed on `CavernPlacement.skylights` for lighting, sun shafts, and interior formations.
  */
 export interface CavernSkylight {
+  /** Depth of the bell-shaped vault leading into the narrower smoke vent. */
+  funnel?: number
+  /** Side of the bore on which the upper flue must stay clear of the tunnel roof. */
+  boreSide?: 1 | -1
   /** Cavern-local `(s, t)` centre of the chimney throat. */
   s: number
   t: number
@@ -132,18 +137,13 @@ export interface OpeningStyleParams {
 
 /**
  * Deterministically derive a distinct geological opening profile and structural asymmetry
- * from `(seed, kind, look)` so every cavern mouth and spring opening has a unique silhouette
+ * from `(seed, kind, look)` so every cavern mouth has a unique silhouette
  * aligned with its host biome geology (#705).
  */
 export function deriveOpeningParams(seed: number, kind: CavernKind, look: number): OpeningStyleParams {
   const s = seed >>> 0
   let pool: readonly OpeningProfile[]
-  if (kind === 'spring-outlet') {
-    // Carved cliff spring outlets retire uniform round arches completely: strictly geological clefts, ledges, terraces, catenaries.
-    pool = look === 0 || look === 5 || look === 9
-      ? ['cleft', 'catenary', 'terrace', 'karst-ledge']
-      : ['cleft', 'karst-ledge', 'terrace', 'catenary']
-  } else if (kind === 'volcano-chamber' || kind === 'lava-tube') {
+  if (kind === 'volcano-chamber' || kind === 'lava-tube') {
     // Deep volcano chambers and lava tubes use dramatic tall catenary basalt vaults and angular volcanic clefts (#705 Phase 3).
     pool = ['catenary', 'cleft']
   } else if (kind === 'burrow') {
@@ -187,6 +187,44 @@ export function deriveOpeningParams(seed: number, kind: CavernKind, look: number
   }
 }
 
+/**
+ * Grand Glacial Yeti home cavern village metadata (#1272): anchors the Yeti civilization directly
+ * to the largest dry Glacial cave opening, with an enlarged vaulted interior hall, a natural rock
+ * convection chimney straight above the interior hearth, and an outdoor welcome terrace.
+ */
+export interface YetiCaveSanctuary {
+  /** Cavern-local `(s, t)` centre of the grand vaulted Yeti village hall. */
+  hallS: number
+  hallT: number
+  /** Hall plan radii along `s`, across `t`, and ceiling crown height above floor (m). */
+  hallLong: number
+  hallWide: number
+  hallHeight: number
+  exitHalf: number
+  exitHeight: number
+  /** Cavern-local `(s, t)` of the interior central campfire hearth beneath the chimney. */
+  hearthS: number
+  hearthT: number
+  /** Canonical world-space position of the interior central campfire hearth on the cavern floor. */
+  hearthX: number
+  hearthY: number
+  hearthZ: number
+  /** Natural rock convection chimney throat radius (m) and pre-carve exterior ridge rim height (m). */
+  chimneyRadius: number
+  chimneyRimY: number
+  /** Packed incline from the meadow to the sill. Heights live in the terrain grid. */
+  snowApproach?: { startS: number; startT: number; halfWidth: number }
+  /** Outdoor welcome terrace world position right outside the grand cave mouth. */
+  terraceX: number
+  terraceY: number
+  terraceZ: number
+  /** Unit direction pointing outward from the outdoor terrace toward approaching visitors. */
+  outX: number
+  outZ: number
+  /** Side sign (+1 or -1) of the interior village plaza relative to the main cavern centreline. */
+  side: 1 | -1
+}
+
 export interface CavernPlacement {
   /** The entry mouth: where the tunnel's axis meets the slope, in canonical tile metres. */
   x: number
@@ -216,10 +254,10 @@ export interface CavernPlacement {
   centreZ: number
   clearRadius: number
   seed: number
-  /** Surveyed Alpine 373048 cliff spring outlet (#572); exclusively set on that surveyed pilot. */
-  outletPilot?: true
   /** Reversible real-hole trial (#705, caves/realHoles.ts): hill stays uncarved; cave owns its terrain cells. */
   realHole?: true
+  /** True for the caves wholly under water, in a sea or a lake. */
+  submerged?: boolean
   /** Semantic role of this carved placement (`'cavern'` when omitted, #705). */
   kind?: CavernKind
   /** Seed-selected geological mouth and gallery cross-section profile (`'arch'` when omitted, #705). */
@@ -250,7 +288,9 @@ export interface CavernPlacement {
   hasCrystals?: boolean
   /** Deterministic mineral palette index (0..3) for interior crystal clusters. */
   crystalTheme?: number
-  /** Optional recessed shallow magma pool inside the rear chamber on active volcanic worlds (#705 Phase 3). */
+  /** A perched spring and its ceiling seep. Coordinates are canonical world metres. */
+  mineralPool?: { x: number; z: number; radius: number; surface: number; fallX: number; fallZ: number }
+  /** Recessed basalt basin on active volcanic worlds (#705). */
   magmaPool?: { x: number; z: number; radius: number; surface: number }
   /** Interior volcanic ember-basalt crack and magma bounce glow strength (0 for cold caverns, #705 Phase 3). */
   volcanicGlow?: number
@@ -267,8 +307,12 @@ export interface CavernPlacement {
   loops?: CavernLoop[]
   /** Optional extra vaulted cathedral/junction chambers with off-lane rock pillars (#805). */
   chambers?: CavernChamber[]
+  /** The inland dome of a Mire tide grotto, also in chambers for rock, light and clearance. */
+  tidalHall?: CavernChamber & { floorY: number; sea: number }
   /** Optional natural skylight chimneys punched upward through the hillside roof (#805). */
   skylights?: CavernSkylight[]
+  /** Grand Glacial Yeti home cave sanctuary & natural rock convection chimney metadata (#1272). */
+  yetiSanctuary?: YetiCaveSanctuary
   /** Rear extension of a single-mouth cave, sharing one heightfield floor with the original route (#748). */
   descent?: {
     startS: number
@@ -277,11 +321,6 @@ export interface CavernPlacement {
     bend: number
     cathedral?: boolean
   }
-}
-
-/** True when this cavern is a cliff-carved spring outlet (either the #572 pilot or planet-wide #705). */
-export function isSpringOutlet(c: CavernPlacement): boolean {
-  return Boolean(c.outletPilot || c.kind === 'spring-outlet')
 }
 
 /** True when this cavern is a deep volcano flank interior chamber or catenary lava tube (#705 Phase 3). */
@@ -333,6 +372,74 @@ export function cavernMagmaPoolSurfaceAt(
     if (dx * dx + dz * dz < mp.radius * mp.radius) y = mp.surface
   }
   return y
+}
+
+/** A side pocket with its own solid floor. The main tunnel and small mineral
+ * pools keep the original bed. The fall bearing already points at the wall. */
+export function hasSpringFan(c: CavernPlacement): boolean {
+  const p = c.mineralPool
+  if (!p || !c.realHole || !c.branches?.length || c.magmaPool || c.yetiSanctuary || c.kind === 'burrow') return false
+  if ((c.volcanicGlow ?? 0) > 0 || (c.through && c.chamberWide >= 19 && c.chamberLong >= 21)) return false
+  return p.radius >= 8 && c.chamberLong >= 12 && c.chamberWide >= 10 && c.chamberHeight >= 10
+}
+
+export function keepSpringSurface(was: CavernPlacement, now: CavernPlacement) {
+  if (hasSpringFan(now)) springSurfaces.set(now, springSurface(was))
+}
+
+// Shared by the rendered mesh, its Rapier triangles and the support query.
+// The floor eases back to the authored grade before the gallery walls.
+export function springBed(c: CavernPlacement, x: number, z: number, floor: number): number {
+  const faces = springSurfaces.get(c)?.floor
+  if (!faces) return springProfile(c, x, z, floor)
+  const p = c.mineralPool!
+  if ((x - p.x) ** 2 + (z - p.z) ** 2 >= (p.radius / 0.64) ** 2) return floor
+  return poolFloor(c, faces, x, z) ?? Math.max(p.surface, springProfile(c, x, z, floor))
+}
+
+// Always mesh from the profile, even when a previous visit left a near
+// floor ready for wheel and water queries on the page.
+export function springProfile(c: CavernPlacement, x: number, z: number, floor: number): number {
+  const p = c.mineralPool
+  if (!p) return floor
+  const dx = x - p.x, dz = z - p.z
+  if (hasSpringFan(c)) {
+    // placeSpring uses 64% of the side gallery radius. The original
+    // floor continues through the pocket wall into the surrounding hill.
+    const inside = p.radius / 0.64 - Math.hypot(dx, dz)
+    if (inside <= 0) return floor
+    const { s, t } = toLocal(c, x, z, { s: 0, t: 0 })
+    const axisX = (p.fallX - p.x) / (0.56 * p.radius)
+    const axisZ = (p.fallZ - p.z) / (0.56 * p.radius)
+    const u = dx * axisX + dz * axisZ
+    const v = dz * axisX - dx * axisZ
+    const bed = p.surface + fanBed(c, u, v, clearLaneDistance(c, s, t) - CLEAR_LANE_HALF, floor - p.surface)
+    return floor + (bed - floor) * smoothstep(0, 0.6, inside)
+  }
+  if (dx * dx + dz * dz >= p.radius ** 2) return floor
+  const bankNoise = noise3(dx * 0.32, 1, dz * 0.32, c.seed)
+  const d = Math.hypot(dx, dz) / (p.radius * (0.86 + bankNoise * 0.14))
+  if (d >= 1) return floor
+  const bank = smoothstep(0.18, 1, d)
+  return (p.surface - 0.85) * (1 - bank) + floor * bank
+}
+
+/** Canonical coordinates. A single pass for both kinds on the wheel sampling path. */
+export function cavernPoolAt(caverns: readonly CavernPlacement[], x: number, z: number, above: number) {
+  let hit: CavernPlacement | undefined
+  for (let i = 0; i < caverns.length; i++) {
+    const c = caverns[i], p = c.magmaPool ?? c.mineralPool
+    if (!p || p.surface <= above) continue
+    const d2 = (x - p.x) ** 2 + (z - p.z) ** 2
+    if (d2 >= (p.radius / 0.64) ** 2) continue
+    if (hasSpringFan(c)) {
+      const s = (x - c.x) * c.dirX + (z - c.z) * c.dirZ
+      if (springBed(c, x, z, floorAt(c, s) + FLOOR_LIFT) >= p.surface) continue
+    } else if (d2 >= p.radius ** 2) continue
+    hit = c
+    above = p.surface
+  }
+  return hit
 }
 
 /** Outside this plan distance from the cavity the ground is untouched. */
@@ -435,7 +542,7 @@ export function clearLaneDistance(c: CavernPlacement, s: number, t: number): num
 }
 
 /** Plan radius (m) of a chamber pillar's flared foot at the floor, with its noise and rounding. */
-const PILLAR_FOOT = 5.5
+export const PILLAR_FOOT = 5.5
 
 /**
  * Radius (m) of the turnaround room every dead-end chamber keeps clear round its centre (#705: a
@@ -485,7 +592,7 @@ const pillarCache = new WeakMap<CavernPlacement, { key: string; at: { s: number;
  * through-cave's pillars stand on its flanks, clear of the lane by construction.
  */
 export function chamberPillarLocal(c: CavernPlacement): { s: number; t: number } | null {
-  if (!hasChamber(c) || isBurrow(c)) return null
+  if (!hasChamber(c) || isBurrow(c) || c.yetiSanctuary) return null
   if (c.through) {
     const cs = chamberCentreS(c)
     const sideSign = Math.sign(c.bend || 1)
@@ -548,6 +655,22 @@ export function toLocal(c: CavernPlacement, x: number, z: number, out: { s: numb
   return out
 }
 
+/** Room taken by a cave, or left free behind a spring (springCaveLayout.ts): its middle and its radius, metres. */
+export type CaveRoom = Pick<CavernPlacement, 'centreX' | 'centreZ' | 'clearRadius'>
+
+/** Whether a cave of this size keeps `pad` metres from every cave that stands, and from the room the springs keep. */
+export function clearOfCaves(
+  { size, springRooms }: { size: number; springRooms?: readonly CaveRoom[] }, existing: readonly CaveRoom[], x: number, z: number, clearRadius: number, pad: number,
+): boolean {
+  for (const rooms of [existing, springRooms ?? []]) {
+    for (let i = 0; i < rooms.length; i++) {
+      const dx = wrapDelta(x, rooms[i].centreX, size), dz = wrapDelta(z, rooms[i].centreZ, size), reach = rooms[i].clearRadius + clearRadius + pad
+      if (dx * dx + dz * dz < reach * reach) return false
+    }
+  }
+  return true
+}
+
 /** World position of local coordinates. */
 export function toWorld(c: CavernPlacement, s: number, t: number, out: { x: number; z: number }): { x: number; z: number } {
   out.x = c.x + s * c.dirX - t * c.dirZ
@@ -568,16 +691,17 @@ export function centreline(c: CavernPlacement, s: number): number {
   return descent ? original + descent.bend * smoothstep(descent.startS, descent.levelS, s) : original
 }
 
-/** Shared floor profile for the heightfield, rock mesh and collider. */
-export function floorAt(c: CavernPlacement, s: number): number {
+function roundedRise(distance: number): number {
   // Round both grade changes over 16 m. On a 4 m grid even a diagonal
   // triangle then interpolates the floor to within a centimetre.
   const halfBlend = 8
-  const roundedRise = (distance: number) => {
-    if (distance <= -halfBlend) return 0
-    if (distance >= halfBlend) return distance
-    return (distance + halfBlend) ** 2 / (4 * halfBlend)
-  }
+  if (distance <= -halfBlend) return 0
+  if (distance >= halfBlend) return distance
+  return (distance + halfBlend) ** 2 / (4 * halfBlend)
+}
+
+/** Shared floor profile for the heightfield, rock mesh and collider. */
+export function floorAt(c: CavernPlacement, s: number): number {
   const descent = c.descent
   const originalEnd = descent ? chamberCentreS(c) : c.length
   const along = roundedRise(s) - roundedRise(s - originalEnd)
@@ -585,9 +709,21 @@ export function floorAt(c: CavernPlacement, s: number): number {
     const grade = (c.exitY - c.y) / Math.max(1, c.length)
     return c.y + grade * along
   }
-  const slope = isSpringOutlet(c) ? 0.025 : isVolcanoChamber(c) ? -0.015 : isBurrow(c) ? -0.012 : -0.02
+  const slope = isVolcanoChamber(c) ? -0.015 : isBurrow(c) ? -0.012 : -0.02
   const drop = descent ? descent.drop * smoothstep(descent.startS, descent.levelS, s) : 0
   return c.y + slope * along - drop
+}
+
+/** A through cave keeps the original far passage. Ease the enlarged
+ * entrance back to that bore behind the hearth. */
+function towardExit(c: CavernPlacement, s: number): number {
+  const a = c.yetiSanctuary
+  return a && c.through ? smoothstep(a.hallS, a.hallS + a.hallLong, s) : 0
+}
+
+function tunnelHeightAt(c: CavernPlacement, s: number) {
+  const a = c.yetiSanctuary
+  return a ? c.tunnelHeight + (a.exitHeight - c.tunnelHeight) * towardExit(c, s) : c.tunnelHeight
 }
 
 /** Tunnel half-width at `s`: flared a quarter wider at each open mouth. */
@@ -595,7 +731,9 @@ function tunnelHalfAt(c: CavernPlacement, s: number): number {
   const entryFlare = smoothstep(10, -4, s)
   const exitFlare = c.through ? smoothstep(c.length - 10, c.length + 4, s) : 0
   const flare = entryFlare > exitFlare ? entryFlare : exitFlare
-  return c.tunnelHalf * (1 + 0.25 * flare)
+  const a = c.yetiSanctuary
+  const half = a ? c.tunnelHalf + (a.exitHalf - c.tunnelHalf) * towardExit(c, s) : c.tunnelHalf
+  return half * (1 + 0.25 * flare)
 }
 
 /** Plan distance (metres) from `(s, t)` to a single branching side gallery and its back turnaround pocket. */
@@ -974,26 +1112,71 @@ function geologicalWallRelief(
     const scallop = 0.24 * Math.sin(s * 0.44 + y * 0.52 + (c.seed & 31) * 0.17)
     return strataAmp * strataWave + ribWave + scallop
   }
+  if (c.loops?.length && !c.yetiSanctuary) {
+    // Bedding breaks along larger vertical joints. Keep the modulation
+    // in the shared field so the drawn ledges and the collider agree.
+    const bed = noise3(s * 0.19, y * 0.7, t * 0.19, c.seed + 33)
+    const block = noise3(s * 0.24, y * 0.07, t * 0.24, c.seed + 18)
+    return strataAmp * strataWave + ribWave + bed * 0.58 + block * 0.54
+  }
   return strataAmp * strataWave + ribWave
 }
 
-/** Portal collar band at `(s, dt)` with seeded asymmetric brow skew so portals never read as stamped hoops. */
-function portalCollarBand(c: CavernPlacement, s: number, dt: number, asym: number, lipStep: number): number {
-  if (isSpringOutlet(c) || c.realHole) return -4
-  const skew = asym * 0.42 * Math.max(-c.tunnelHalf, Math.min(c.tunnelHalf, dt))
-  const browBias = (lipStep - 1.2) * 0.35
-  const bandEntry = 2.2 - Math.abs(s - (c.portal - 1.5 + skew + browBias)) * 0.75
-  const bandExit = c.through && c.exitPortal !== undefined
-    ? 2.2 - Math.abs(s - (c.exitPortal + 1.5 - skew - browBias)) * 0.75
-    : -4
-  return bandEntry > bandExit ? bandEntry : bandExit
+/**
+ * How far a wall's ledges and ribs stand out, 0 to 1, `hill` metres under the hill's surface. At the mouth of a cave
+ * under water, and of a chamber with a magma pool, they fade out toward the lip. The rock is meshed at a metre and
+ * its ledges lie 2.4 m apart, so where they met the hill at a low angle the lip was drawn as a row of teeth, on Fire
+ * as pale slivers half in the sun (#1383).
+ */
+function ledgesUnder(c: CavernPlacement, hill: number): number {
+  return c.submerged || c.magmaPool ? smoothstep(0.5, 4.5, hill) : 1
+}
+
+/** Air kept round the clear lane beyond its own size, m: the rock is meshed on a grid as wide as a metre, which rounds a corner off. */
+const LANE_AIR = 0.5
+
+/**
+ * The cavity after its relief. Scallops, ledges and ribs together can swell two metres into a bore, and now and then
+ * they met in the driving lane: a knob of rock at a truck's window height in a burrow's mouth (#542). The lane is air.
+ * `bare`: the cavity before the relief. `across`, `up`: metres from the lane's centre line and above the floor.
+ */
+function besideLane(bare: number, cavity: number, across: number, up: number): number {
+  const side = across - CLEAR_LANE_HALF - LANE_AIR, over = up - CLEAR_LANE_TOP - LANE_AIR
+  const lane = side > over ? side : over
+  return cavity > lane && cavity > bare ? (bare > lane ? bare : lane) : cavity
+}
+
+function carveBranch(b: CavernBranch, s: number, t: number, y: number, tubeTopBase: number, cavity: number): number {
+  const bds = s - b.startS, bdt = t - b.startT
+  const u = bds * b.dirS + bdt * b.dirT
+  const v = -bds * b.dirT + bdt * b.dirS
+  const uc = u < 0 ? 0 : u > b.length ? b.length : u
+  const acrossB = Math.hypot(u - uc, v)
+  const bTubeH = b.height - FLOOR_LIFT
+  const bTubeScale = Math.min(b.halfWidth, b.height)
+  let bTube: number
+  if (y >= tubeTopBase) {
+    const ea = acrossB / b.halfWidth
+    const ey = (y - tubeTopBase) / bTubeH
+    bTube = (Math.pow(Math.pow(ea, 2.2) + Math.pow(ey, 2.2), 1 / 2.2) - 1) * bTubeScale
+  } else bTube = acrossB - b.halfWidth
+  const pr = Math.hypot(u - b.length, v)
+  const pNorm = pr / b.pocketRadius
+  const pScale = Math.min(b.pocketRadius, b.pocketHeight)
+  let bPocket: number
+  if (y >= tubeTopBase) {
+    const eyP = (y - tubeTopBase) / b.pocketHeight
+    bPocket = (Math.sqrt(pNorm * pNorm + eyP * eyP) - 1) * pScale
+  } else bPocket = pr - b.pocketRadius
+  const bCav = smoothMin(bTube, bPocket, 2.2)
+  return smoothMin(cavity, bCav, 2.4)
 }
 
 /**
  * The rock field at a world position. `ground` is the hill's surface height there (already
- * lowered wherever the caller wants the skin to dive under the terrain). The hill, thickened
- * by a collar of rock round the portal, with the tunnel, chamber and their relief cut out and
- * a pillar left standing: every join is rounded, so the surface has no crease anywhere.
+ * lowered wherever the caller wants the skin to dive under the terrain). The hill with the
+ * tunnel, chamber and their relief cut out and a pillar left standing: every join is rounded,
+ * so the surface has no crease anywhere.
  */
 export function rockField(c: CavernPlacement, s: number, t: number, y: number, ground: number, out: RockSample): RockSample {
   const hill = ground - y
@@ -1016,8 +1199,9 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
   const ribStrength = c.fractureRibs ?? 0
   const tubeBase = floor - bottomAt(c, sc)
   const tubeTopBase = floor + FLOOR_LIFT
-  const tubeH = c.tunnelHeight - FLOOR_LIFT
-  const tubeScale = Math.min(half, c.tunnelHeight)
+  const height = tunnelHeightAt(c, sc)
+  const tubeH = height - FLOOR_LIFT
+  const tubeScale = Math.min(half, height)
   const tube = y >= tubeTopBase
     ? profiledTubeAbove(c.profile, asym, strataSin, lipStep, ds, dt, across, half, y - tubeTopBase, tubeH, tubeScale)
     : across - half
@@ -1042,38 +1226,13 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
     // trench across the chamber's doorway.
     cavity = smoothMin(tube, chamber, 3)
   }
-  const carveBranch = (b: CavernBranch): void => {
-    const bds = s - b.startS, bdt = t - b.startT
-    const u = bds * b.dirS + bdt * b.dirT
-    const v = -bds * b.dirT + bdt * b.dirS
-    const uc = u < 0 ? 0 : u > b.length ? b.length : u
-    const acrossB = Math.hypot(u - uc, v)
-    const bTubeH = b.height - FLOOR_LIFT
-    const bTubeScale = Math.min(b.halfWidth, b.height)
-    let bTube: number
-    if (y >= tubeTopBase) {
-      const ea = acrossB / b.halfWidth
-      const ey = (y - tubeTopBase) / bTubeH
-      bTube = (Math.pow(Math.pow(ea, 2.2) + Math.pow(ey, 2.2), 1 / 2.2) - 1) * bTubeScale
-    } else bTube = acrossB - b.halfWidth
-    const pr = Math.hypot(u - b.length, v)
-    const pNorm = pr / b.pocketRadius
-    const pScale = Math.min(b.pocketRadius, b.pocketHeight)
-    let bPocket: number
-    if (y >= floor + FLOOR_LIFT) {
-      const eyP = (y - (floor + FLOOR_LIFT)) / b.pocketHeight
-      bPocket = (Math.sqrt(pNorm * pNorm + eyP * eyP) - 1) * pScale
-    } else bPocket = pr - b.pocketRadius
-    const bCav = smoothMin(bTube, bPocket, 2.2)
-    cavity = smoothMin(cavity, bCav, 2.4)
-  }
   const branches = c.branches
   if (branches && branches.length > 0) {
-    for (let bi = 0; bi < branches.length; bi++) carveBranch(branches[bi])
+    for (let bi = 0; bi < branches.length; bi++) cavity = carveBranch(branches[bi], s, t, y, tubeTopBase, cavity)
   }
   const subBranches = c.subBranches
   if (subBranches && subBranches.length > 0) {
-    for (let bi = 0; bi < subBranches.length; bi++) carveBranch(subBranches[bi])
+    for (let bi = 0; bi < subBranches.length; bi++) cavity = carveBranch(subBranches[bi], s, t, y, tubeTopBase, cavity)
   }
   const loops = c.loops
   if (loops && loops.length > 0) {
@@ -1111,8 +1270,8 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
       if (r > sk.radius * 1.6 + 8) continue
       const span = Math.max(4, sk.rimY - capY)
       const frac = y <= capY ? 0 : y >= sk.rimY ? 1 : (y - capY) / span
-      const effR = sk.radius * (1 + 0.24 * frac * frac)
-      const chimney = smoothMax(r - effR, capY - y, 1.5)
+      const effR = ventRadius(sk.radius, frac, sk.funnel ?? 0, s - sk.s, t - sk.t)
+      const chimney = smoothMax(ventWall(sk, frac, dt, r - effR), capY - y, 1.5)
       cavity = smoothMin(cavity, chimney, 2.0)
     }
   }
@@ -1128,11 +1287,11 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
     const entryProx = 1 - smoothstep(2, 14, Math.abs(s - c.portal))
     const exitProx = c.through && c.exitPortal !== undefined ? 1 - smoothstep(2, 14, Math.abs(s - c.exitPortal)) : 0
     const portalProx = entryProx > exitProx ? entryProx : exitProx
-    cavity += lift * (
+    cavity = besideLane(cavity, cavity + lift * (c.yetiSanctuary ? .5 : 1) * (
       1.15 * fbm3(s * 0.085, y * 0.11, t * 0.085, c.seed, 3)
       + 0.3 * noise3(s * 0.31, y * 0.31, t * 0.31, c.seed + 977)
-      + geologicalWallRelief(c, s, t, y, strataCos, strataSin, ribStrength, portalProx)
-    )
+      + ledgesUnder(c, hill) * geologicalWallRelief(c, s, t, y, strataCos, strataSin, ribStrength, portalProx)
+    ), across, y - floor)
   }
 
   // Natural rock pillar(s) left standing inside the chamber, offset cleanly away from the driving centreline.
@@ -1152,7 +1311,7 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
       const pillar = 1.9 + 2.6 * flare * flare + 0.5 * noise3(s * 0.2, y * 0.16, t * 0.2, c.seed + 311) - pr
       cavity = smoothMax(cavity, pillar, 2)
     }
-    if (c.through && c.chamberWide >= 14) {
+    if (c.through && !c.yetiSanctuary && c.chamberWide >= 14) {
       const ps2 = s - (cs - c.chamberLong * 0.20)
       const pt2 = t - (ct + sideSign * Math.max(c.tunnelHalf + 4.8, c.chamberWide * 0.58))
       const pr2b = ps2 * ps2 + pt2 * pt2
@@ -1184,24 +1343,12 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
     }
   }
 
-  // The collar: a band of rock round the tunnel where it leaves the hill, the portal's brow (at both mouths for through-tunnels).
-  // Real-hole caverns (#705) keep the uncarved HoleSkin cliff right up to the 12-step bisected
-  // cavity lip, so smoothMin(hill, cavity, 1.4) carves a clean inward bevel into the hillside
-  // without bulging a proud voxel skirt in front of the cliff face.
-  let body = hill
-  if (!c.realHole) {
-    const band = portalCollarBand(c, s, dt, asym, lipStep)
-    const shell = 2.1 - Math.abs(tube)
-    const rawCollar = shell < band ? shell : band
-    const floorFade = smoothstep(floor - 0.9, floor + 1.1, y)
-    const collar = -4 + (rawCollar + 4) * floorFade
-    body = smoothMax(hill, collar, 3)
-  }
-
-  out.value = smoothMin(body, cavity, 1.4)
-  // Skin where neither the cavity nor the collar is near the surface.
-  // (measured, for the collar, by how far the join still holds the rock off the hill).
-  out.skin = smoothstep(0.4, 2.2, cavity - hill) * (1 - smoothstep(0.03, 0.5, body - hill))
+  // The hill is cut where the tunnel leaves it and nothing is added round the mouth: the uncarved cliff runs right
+  // up to the lip, and smoothMin carves an inward bevel into it. Until #1383 the caves under water, the tide grottos
+  // and the magma chambers still wore a band of rock here, a shell standing clear of its own hillside.
+  out.value = smoothMin(hill, cavity, c.yetiSanctuary ? 1.4 + 2.6 * smoothstep(.5, 3, y - floor) : 1.4)
+  // Skin where the cavity is not near the surface.
+  out.skin = smoothstep(0.4, c.yetiSanctuary ? 5 : 2.2, cavity - hill)
   return out
 }
 
@@ -1232,6 +1379,24 @@ const colChPilSeed = new Int32Array(COL_MAX_CH)
 const colChHasPil = new Uint8Array(COL_MAX_CH)
 
 const COL_MAX_SK = 8
+// Share one profile between point queries and the mesher's column sampler.
+function ventRadius(radius: number, frac: number, flare: number, ds: number, dt: number) {
+  if (!flare) return radius * (1 + .24 * frac * frac)
+  const rim = Math.atan2(dt, ds)
+  const wear = .44 * Math.sin(3 * rim + frac) + .21 * Math.cos(7 * rim - frac * 4)
+  return radius + wear + flare * (1 - smoothstep(.08, .5, frac)) + 1.25 * smoothstep(.82, 1, frac)
+}
+
+// Leave the bell open over the fire. As it narrows, round the near wall
+// away from the bore so the 4 m snow bevel and wall relief cannot cut
+// into the ridge above the centreline, even where the tunnel bends.
+function ventWall(sk: CavernSkylight, frac: number, across: number, wall: number) {
+  if (!sk.boreSide || frac <= .35) return wall
+  const shoulder = 4.5 - sk.boreSide * across
+  return wall + (smoothMax(wall, shoulder, 3) - wall) * smoothstep(.35, .78, frac)
+}
+
+const colSkIndex = new Uint8Array(COL_MAX_SK)
 const colSkR = new Float64Array(COL_MAX_SK)
 const colSkRadius = new Float64Array(COL_MAX_SK)
 const colSkRimY = new Float64Array(COL_MAX_SK)
@@ -1239,8 +1404,8 @@ const colSkSpan = new Float64Array(COL_MAX_SK)
 
 /**
  * Sample an entire vertical voxel column of `rockField` at fixed `(s, t)`, hoisting all
- * column-invariant geometry (centreline, floor, tunnel/chamber plan terms, pillar distance,
- * portal collar band) out of the `y` loop and skipping unused `skin` smoothsteps.
+ * column-invariant geometry (centreline, floor, tunnel/chamber plan terms, pillar distance)
+ * out of the `y` loop and skipping unused `skin` smoothsteps.
  */
 export function rockFieldColumn(
   c: CavernPlacement, s: number, t: number, y0: number, voxel: number, ny: number,
@@ -1255,8 +1420,9 @@ export function rockFieldColumn(
   const floor = floorAt(c, sc)
   const tubeBase = floor - bottomAt(c, sc)
   const tubeTopBase = floor + FLOOR_LIFT
-  const tubeH = c.tunnelHeight - FLOOR_LIFT
-  const tubeScale = Math.min(half, c.tunnelHeight)
+  const height = tunnelHeightAt(c, sc)
+  const tubeH = height - FLOOR_LIFT
+  const tubeScale = Math.min(half, height)
   const tubeBelow = across - half
   const asym = c.asymmetry ?? 0
   const strataAngle = c.strataAngle ?? 0
@@ -1370,6 +1536,7 @@ export function rockFieldColumn(
       const sk = c.skylights[si]
       const r = Math.hypot(s - sk.s, t - sk.t)
       if (r > sk.radius * 1.6 + 8) continue
+      colSkIndex[nSk] = si
       colSkR[nSk] = r
       colSkRadius[nSk] = sk.radius
       colSkRimY[nSk] = sk.rimY
@@ -1388,14 +1555,13 @@ export function rockFieldColumn(
   const nearPillar = withChamber && pr2 < 81
   const pr = nearPillar ? Math.sqrt(pr2) : 0
 
-  const hasSecondPillar = withChamber && !!c.through && c.chamberWide >= 14
+  const hasSecondPillar = withChamber && !!c.through && !c.yetiSanctuary && c.chamberWide >= 14
   const ps2 = hasSecondPillar ? s - (cs - c.chamberLong * 0.20) : 100
   const pt2 = hasSecondPillar ? t - (ct + sideSign * Math.max(c.tunnelHalf + 4.8, c.chamberWide * 0.58)) : 100
   const pr2b = ps2 * ps2 + pt2 * pt2
   const nearPillar2 = hasSecondPillar && pr2b < 81
   const prB = nearPillar2 ? Math.sqrt(pr2b) : 0
 
-  const band = portalCollarBand(c, s, dt, asym, lipStep)
   const entryProx = 1 - smoothstep(2, 14, Math.abs(s - c.portal))
   const exitProx = c.through && c.exitPortal !== undefined ? 1 - smoothstep(2, 14, Math.abs(s - c.exitPortal)) : 0
   const portalProx = entryProx > exitProx ? entryProx : exitProx
@@ -1482,8 +1648,9 @@ export function rockFieldColumn(
     for (let si = 0; si < nSk; si++) {
       const rimY = colSkRimY[si]
       const frac = y <= skyCapY ? 0 : y >= rimY ? 1 : (y - skyCapY) / colSkSpan[si]
-      const effR = colSkRadius[si] * (1 + 0.24 * frac * frac)
-      const chimney = smoothMax(colSkR[si] - effR, skyCapY - y, 1.5)
+      const sk = c.skylights![colSkIndex[si]]
+      const effR = ventRadius(colSkRadius[si], frac, sk.funnel ?? 0, s - sk.s, t - sk.t)
+      const chimney = smoothMax(ventWall(sk, frac, dt, colSkR[si] - effR), skyCapY - y, 1.5)
       cavity = smoothMin(cavity, chimney, 2.0)
     }
     const under = tubeBase - y
@@ -1491,11 +1658,11 @@ export function rockFieldColumn(
     if (cavity > 6 && hill > 6) { out[fi] = cavity < hill ? cavity : hill; continue }
     if (y > floorRelief && cavity < 4.5 && cavity > -4.5) {
       const lift = smoothstep(0.2, 2.6, y - floor)
-      cavity += lift * (
+      cavity = besideLane(cavity, cavity + lift * (c.yetiSanctuary ? .5 : 1) * (
         1.15 * fbm3(s085, y * 0.11, t085, c.seed, 3)
         + 0.3 * noise3(s31, y * 0.31, t31, c.seed + 977)
-        + geologicalWallRelief(c, s, t, y, strataCos, strataSin, ribStrength, portalProx)
-      )
+        + ledgesUnder(c, hill) * geologicalWallRelief(c, s, t, y, strataCos, strataSin, ribStrength, portalProx)
+      ), across, y - floor)
     }
     if (nearPillar) {
       let pu = (y - floor) * invChamberH
@@ -1519,14 +1686,6 @@ export function rockFieldColumn(
       const pillar = colChPilR[ci] + 1.8 * flare * flare + 0.45 * noise3(s20, y * 0.16, t20, colChPilSeed[ci]) - colChPilPr[ci]
       cavity = smoothMax(cavity, pillar, 2)
     }
-    let body = hill
-    if (!c.realHole) {
-      const shell = 2.1 - Math.abs(tube)
-      const rawCollar = shell < band ? shell : band
-      const floorFade = smoothstep(floor - 0.9, floor + 1.1, y)
-      const collar = -4 + (rawCollar + 4) * floorFade
-      body = smoothMax(hill, collar, 3)
-    }
-    out[fi] = smoothMin(body, cavity, 1.4)
+    out[fi] = smoothMin(hill, cavity, c.yetiSanctuary ? 1.4 + 2.6 * smoothstep(.5, 3, y - floor) : 1.4)
   }
 }

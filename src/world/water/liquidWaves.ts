@@ -398,6 +398,12 @@ export function liquidWaveOffset(body: LiquidBody, x: number, z: number, depth: 
   return h
 }
 
+/** The most a body's waves can add to its rest height, in any weather, at any depth and moment. A surf break's own wave is not in it. */
+export function liquidWaveCrest(body: LiquidBody): number {
+  const which = fieldOf(body)
+  return which === 'sea' ? waterWaveHeight.value * 0.5 : which ? (which === 'lava' ? LAVA : INLAND).height * 0.5 : 0
+}
+
 /** Vertical speed of the surface (m/s) at (x, z), shoaled like the height. */
 export function liquidWaveSpeed(body: LiquidBody, x: number, z: number, depth: number): number {
   let v = fieldSpeed(liquidWaves(body), x, z, depth)

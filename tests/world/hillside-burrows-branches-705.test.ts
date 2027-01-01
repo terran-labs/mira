@@ -1,36 +1,21 @@
-/**
- * #705 Phase 4: Branching Subterranean Chambers (`CavernBranch[]`) & Alpine / Multi-Biome Hillside
- * Burrows across all 9 active worlds (plus legacy Obsidian).
- *
- * Invariants that must stay true:
- *  - Deterministic hillside burrow placement across all 9 active worlds (Volcanic/Kalraith, Desert,
- *    Alpine, Archipelago, Ice, Badlands, Moon, Mire, Mars) plus legacy Obsidian, with >= 2 Alpine burrows.
- *  - Cozy drivable entrance dimensions (`>= 9 m` wide, `>= 5 m` high, `burrow`/`terrace`/`cleft` profiles,
- *    approach grade `<= 24 deg`) and strict road/caldera/spawn clearances across every carved grid cell.
- *  - Welded 1 to 2 `CavernBranch` side galleries + turnaround pockets inside major hillside caverns and
- *    volcano chambers with unobstructed drive lanes, solid rock roofs, smooth outward Surface Nets meshes
- *    (`rock.agree > 0.995`), and a few biome-matched mineral finds (#724).
- *  - Preserves `caverns[0]` / Alpine 373048 `#572` carved outlet pilot untouched.
- */
+/** Current dry caves earn their portals with real side galleries and a circuit. */
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { terrainCaves } from '../../shared/previewParams'
-import { wrapDelta } from '../../shared/wrap'
 import '../../src/world/terrain/settings'
 import { applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
-import { distanceToPolyline } from '../../src/world/terrain/raster'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { INSET_CARVE_ROAD_CLEAR } from '../../src/world/terrain/terrainInsets'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import {
-  CAVERN_REACH, centreline, isBurrow, planDistance, toLocal, toWorld,
+  floorAt, hasSpringFan, isBurrow, toWorld,
 } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { FINDS_PER_CAVE, planCaveFinds } from '../../src/world/terrain/caves/caveFinds'
-import {
-  BURROW_ROAD_CLEARANCE, MAX_BURROW_ENTRY_GRADE,
-} from '../../src/world/terrain/caves/hillsideBurrows'
-import { VOLCANO_CALDERA_WALL_CLEARANCE } from '../../src/world/terrain/caves/volcanoChambers'
+import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
+import { mineralSpring } from '../../src/world/terrain/caves/mineralSpring'
+import { isSeaCavern } from '../../src/world/terrain/caves/seaCaveLayout'
 
 afterEach(() => {
   applyPlanet('volcanic', 1, { nameSeed: 0 })
@@ -90,103 +75,121 @@ function segmentHitsCollider(
   return false
 }
 
-describe('#705 Phase 4: Hillside burrows and branching subterranean chambers', () => {
-  it('places deterministic hillside burrows across all 9 active worlds plus Obsidian with road, caldera, and spawn clearances', () => {
-    const worlds: readonly [string, number, number][] = [
-      ['volcanic', 3, 1],
-      ['desert', 7, 1],
-      ['alpine', 7, 2],
-      ['alpine', 373048, 2],
-      ['archipelago', 8526, 1],
-      ['ice', 7, 1],
-      ['badlands', 3, 1],
-      ['moon', 1, 1],
-      ['swamp', 7, 1],
-      ['ares', 1, 1],
-      ['obsidian', 1, 1],
-    ]
-    const w = { x: 0, z: 0 }
-    const local = { s: 0, t: 0 }
-
-    for (const [planet, seed, minBurrows] of worlds) {
-      const { data, ground } = buildWorld(planet, seed)
-      const burrows = (data.caverns ?? []).filter(isBurrow)
-      expect(burrows.length, `${planet} ${seed} burrow count`).toBeGreaterThanOrEqual(minBurrows)
-
-      // Deterministic across rebuilds on key worlds.
-      if (planet === 'alpine' || planet === 'moon' || planet === 'volcanic') {
-        const again = buildWorld(planet, seed).data
-        expect(terrainChecksum(again), `${planet} ${seed} deterministic checksum`).toBe(terrainChecksum(data))
-        expect((again.caverns ?? []).filter(isBurrow).length).toBe(burrows.length)
-      }
-
-      if (planet === 'alpine' && seed === 373048) {
-        expect(data.caverns![0].outletPilot, 'Alpine 373048 preserves #572 pilot at index 0').toBe(true)
-      }
-
-      const v = data.layout.volcano
-      const lake = data.lava.lake
-      const lakeX = lake ? lake.x : v.x
-      const lakeZ = lake ? lake.z : v.z
-      const lakeR = Math.max(lake ? lake.radius : 0, v.calderaRadius)
-
-      for (const b of burrows) {
-        expect(['burrow', 'terrace', 'cleft']).toContain(b.profile)
-        expect(b.tunnelHalf * 2, `${planet} ${seed} burrow width >= 9 m`).toBeGreaterThanOrEqual(9)
-        expect(b.tunnelHeight, `${planet} ${seed} burrow height >= 5 m`).toBeGreaterThanOrEqual(5)
-
-        // Entry approach grade <= 24 deg.
-        toWorld(b, -8, 0, w)
-        const ap8 = ground.heightAt(w.x, w.z)
-        toWorld(b, -16, 0, w)
-        const ap16 = ground.heightAt(w.x, w.z)
-        expect(Math.abs(b.y - ap8) / 8, `${planet} ${seed} 8 m burrow grade`).toBeLessThanOrEqual(MAX_BURROW_ENTRY_GRADE + 0.01)
-        expect(Math.abs(b.y - ap16) / 16, `${planet} ${seed} 16 m burrow grade`).toBeLessThanOrEqual(MAX_BURROW_ENTRY_GRADE + 0.01)
-
-        // Spawn clearance at mouth.
-        for (const sp of data.layout.spawns) {
-          const dSp = Math.hypot(wrapDelta(b.x, sp.x, data.size), wrapDelta(b.z, sp.z, data.size))
-          expect(dSp, `${planet} ${seed} burrow spawn clearance`).toBeGreaterThanOrEqual(100)
-        }
-
-        // Road polyline clearance across cavity span.
-        const maxS = b.through ? b.length + (b.exitApron ?? b.apron) : b.length + b.chamberLong
-        for (let ls = -b.apron; ls <= maxS; ls += 10) {
-          const sc = Math.max(-b.apron, Math.min(b.length, ls))
-          toWorld(b, ls, centreline(b, sc), w)
-          for (const road of data.roads) {
-            expect(
-              distanceToPolyline(road.points, road.closed, w.x, w.z),
-              `${planet} ${seed} burrow road (${road.kind}) clearance`,
-            ).toBeGreaterThanOrEqual(BURROW_ROAD_CLEARANCE)
-          }
-        }
-
-        // Exact carved cell audit: every touched heightfield sample keeps roadDist > 20 and caldera > lakeR + 28.
-        const g = b.ground
-        const half = data.size / 2
-        for (let iz = g.iz0; iz < g.iz0 + g.nz; iz++) {
-          const wz = -half + iz * data.cell
-          for (let ix = g.ix0; ix < g.ix0 + g.nx; ix++) {
-            const wx = -half + ix * data.cell
-            toLocal(b, wx, wz, local)
-            if (planDistance(b, local.s, local.t) >= CAVERN_REACH) continue
-            const idx = iz * data.resolution + ix
-            expect(data.roadDist[idx], `${planet} ${seed} burrow carved cell roadDist`).toBeGreaterThan(20)
-            const dLake = Math.hypot(wrapDelta(wx, lakeX, data.size), wrapDelta(wz, lakeZ, data.size))
-            expect(dLake, `${planet} ${seed} burrow carved cell caldera clearance`).toBeGreaterThan(lakeR + VOLCANO_CALDERA_WALL_CLEARANCE)
-          }
-        }
+describe('Connected mountain caves', () => {
+  it('never fills an unused slot with a shelter, burrow or unbranched bore', () => {
+    const worlds = [
+      ['volcanic', 3], ['desert', 7], ['alpine', 7], ['alpine', 373048], ['archipelago', 8526],
+      ['ice', 7], ['badlands', 3], ['moon', 1], ['swamp', 7], ['ares', 1], ['obsidian', 1],
+    ] as const
+    for (const [planet, seed] of worlds) {
+      const { data } = buildWorld(planet, seed)
+      for (const c of data.caverns ?? []) {
+        expect(c.shelter || isBurrow(c), planet).toBeFalsy()
+        if (isSeaCavern(c) || c.yetiSanctuary) continue
+        expect(c.branches?.length ?? 0, planet).toBeGreaterThanOrEqual(2)
+        expect(c.loops?.length ?? 0, planet).toBeGreaterThan(0)
+        if (c.through) expect(c.exitPortal!, planet).toBeGreaterThan(c.portal)
       }
     }
-  }, 120000)
+  })
+
+  it('keeps the Ares drive-out open and joins both side chambers through solid rock', () => {
+    const { data } = buildWorld('ares', 4)
+    applyRealHoleOpenings(data)
+    const c = data.caverns!.find(c => Math.hypot(c.x - 817, c.z + 352) < c.tunnelHalf)!
+    expect(c.realHole).toBe(true)
+    expect(c.branches?.length).toBeGreaterThanOrEqual(2)
+    const loop = c.loops![0].points
+    const { vertices, indices } = buildCavernVolume(data, c, 1).collider
+    const point = { x: 0, z: 0 }
+    for (let i = 1; i < loop.length; i++) {
+      const a = loop[i - 1], b = loop[i]
+      const steps = Math.ceil(Math.hypot(b.s - a.s, b.t - a.t) / 2)
+      for (let j = 0; j <= steps; j++) {
+        const s = a.s + (b.s - a.s) * j / steps
+        toWorld(c, s, a.t + (b.t - a.t) * j / steps, point)
+        const x = point.x - c.centreX, z = point.z - c.centreZ, y = floorAt(c, s)
+        expect(segmentHitsCollider(vertices, indices, x, y - 1, y + 1, z)).toBe(true)
+        expect(segmentHitsCollider(vertices, indices, x, y + 1, y + 4, z)).toBe(false)
+        expect(segmentHitsCollider(vertices, indices, x, y + 4, y + 20, z)).toBe(true)
+      }
+    }
+  })
+
+  // The old exit at (409.7, -492.9) moved with the mountain. Check every
+  // road-adjacent cut on the original seed and a through crossing on Fire 6.
+  it.each([805284, 6])('keeps Fire galleries off the downhill road shoulder on %i', seed => {
+    const { data } = buildWorld('volcanic', seed)
+    let adjacent = 0
+    for (const c of data.caverns!) {
+      const { nx, nz, ix0, iz0, heights } = c.ground
+      let touches = false
+      for (let z = 0; z < nz; z++) for (let x = 0; x < nx; x++) {
+        const i = (iz0 + z) * data.resolution + ix0 + x
+        if (data.roadDist[i] >= INSET_CARVE_ROAD_CLEAR) continue
+        touches = true
+        expect(data.heights[i]).toBe(heights[z * nx + x])
+      }
+      if (!touches) continue
+      expect(c.loops?.length).toBeGreaterThan(0)
+      expect(c.branches?.length).toBeGreaterThanOrEqual(2)
+      if (seed !== 6 || c.through) adjacent++
+    }
+    expect(adjacent).toBeGreaterThan(0)
+  })
+
+  it.each([['alpine', 856324], ['swamp', 7]] as const)(
+    'feeds a real pool from the rock and embeds minerals in the %s crossing', (planet, seed) => {
+      const { data } = buildWorld(planet, seed)
+      applyRealHoleOpenings(data)
+      const c = data.caverns!.find(a => a.archetype === 'grand-cathedral')!
+      expect(c.realHole && c.through && c.hasCrystals).toBe(true)
+      const p = c.mineralPool!
+      const vol = buildCavernVolume(data, c, 1)
+      const { vertices, indices } = vol.collider
+      const x = p.x - c.centreX, z = p.z - c.centreZ
+      expect(segmentHitsCollider(vertices, indices, x, p.surface - 2, p.surface, z)).toBe(true)
+      expect(segmentHitsCollider(vertices, indices, x, p.surface, p.surface + 3, z)).toBe(false)
+      const spring = mineralSpring(c, vol)
+      try {
+        const flow = spring.geometry.getAttribute('springFlow')
+        if (hasSpringFan(c)) {
+          // In a hall the source is on the wall. Every visible run must
+          // stay against solid stone all the way down from the source.
+          const pos = spring.geometry.getAttribute('position')
+          let top = -Infinity
+          for (let i = 0; i < flow.count; i++) {
+            if (flow.getZ(i) > -2 || !flow.getW(i)) continue
+            const px = pos.getX(i), py = pos.getY(i), pz = pos.getZ(i)
+            let nearest = Infinity
+            for (let k = 0; k < vertices.length; k += 3) {
+              const dx = vertices[k] - px, dy = vertices[k + 1] - py, dz = vertices[k + 2] - pz
+              nearest = Math.min(nearest, dx * dx + dy * dy + dz * dz)
+            }
+            expect(nearest).toBeLessThan(0.02 ** 2)
+            top = Math.max(top, py)
+          }
+          expect(top - p.surface).toBeGreaterThan(3)
+        } else {
+          let height = 0
+          for (let i = 0; i < flow.count; i++) height = Math.max(height, flow.getZ(i) - 1)
+          expect(height).toBeGreaterThan(3)
+          expect(segmentHitsCollider(vertices, indices, p.fallX - c.centreX,
+            p.surface + 2, p.surface + height, p.fallZ - c.centreZ)).toBe(true)
+        }
+      } finally {
+        spring.geometry.dispose()
+      }
+      const finds = planCaveFinds(data, c, vol)
+      expect(finds.some(f => f.family === 'slab' && f.surface)).toBe(true)
+    },
+  )
 
   it('welds branching subterranean galleries and turnaround pockets cleanly into parent cavern meshes and colliders', () => {
     const w = { x: 0, z: 0 }
     let verifiedBranchedCaverns = 0
-    let verifiedBurrowMeshes = 0
 
-    for (const [planet, seed] of [['volcanic', 3], ['alpine', 7], ['moon', 1]] as const) {
+    for (const [planet, seed] of [['volcanic', 3], ['alpine', 7], ['ice', 7]] as const) {
       const { data, ground } = buildWorld(planet, seed)
       const caverns = data.caverns ?? []
 
@@ -234,30 +237,8 @@ describe('#705 Phase 4: Hillside burrows and branching subterranean chambers', (
         expect(finds.length).toBeLessThanOrEqual(FINDS_PER_CAVE.maxChamber)
       }
 
-      // Check one hillside burrow mesh + unobstructed drive lane per sampled biome.
-      const burrow = caverns.find(isBurrow)
-      expect(burrow, `${planet} ${seed} has hillside burrow`).toBeDefined()
-      if (burrow) {
-        verifiedBurrowMeshes++
-        const vol = buildCavernVolume(data, burrow, 1)
-        const rock = meshHealth(vol.rock.positions, vol.rock.normals, vol.rock.indices)
-        const hill = meshHealth(vol.ground.positions, vol.ground.normals, vol.ground.indices)
-        expect(rock.finite && hill.finite && rock.inRange && hill.inRange, `${planet} ${seed} burrow mesh finite`).toBe(true)
-        expect(rock.agree, `${planet} ${seed} burrow rock outward normals`).toBeGreaterThan(0.995)
-        expect(hill.agree, `${planet} ${seed} burrow hill outward normals`).toBeGreaterThan(0.99)
-        for (let s = -burrow.apron; s <= burrow.length - 2; s += 4) {
-          toWorld(burrow, s, centreline(burrow, Math.max(0, s)), w)
-          const fl = ground.heightAt(w.x, w.z)
-          expect(
-            segmentHitsCollider(vol.collider.vertices, vol.collider.indices, w.x - burrow.centreX, fl + 0.35, fl + 3.4, w.z - burrow.centreZ),
-            `${planet} ${seed} clear burrow drive lane s=${s}`,
-          ).toBe(false)
-        }
-        expect(planCaveFinds(data, burrow, vol).length).toBeLessThanOrEqual(FINDS_PER_CAVE.burrow)
-      }
     }
 
     expect(verifiedBranchedCaverns, 'at least one major cavern/volcano chamber welds branching galleries').toBeGreaterThanOrEqual(2)
-    expect(verifiedBurrowMeshes).toBe(3)
   }, 120000)
 })

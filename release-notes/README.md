@@ -138,10 +138,11 @@ Public release at 7:08pm Pacific on 14 November 2026, live at https://mira.cc/.
 
 ### The story so far   required, always first
 ### Features           required
-### Fixes              optional
-### Handling           optional: the handling report's top table (npx tsx tools/handling-report.ts)
-### Play               production only: https://mira.cc/ and the controls that matter
-### Known issues       optional: as they were true of that build when it was made
+### Fixes              required
+### Handling           required: the handling report's top table (npx tsx tools/handling-report.ts)
+### Play               required for production and beta: https://mira.cc/ and the controls that matter
+### Performance        required: frame cost and timing notes
+### Known issues       required: as they were true of that build when it was made
 ```
 
 The line under the deck is written by the tool from the history row and checked exactly:

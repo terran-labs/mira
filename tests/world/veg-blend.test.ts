@@ -11,6 +11,7 @@ import { GroundCover } from '../../src/world/terrain/groundcover'
 import { SPECIES } from '../../src/world/terrain/forest'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
+import { terrainPbrRocks } from '../../src/world/terrain/pbrTerrainPacks'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { recordSierraErraticContacts } from '../../src/world/terrain/sceneryFootprints'
 import { SeabedLife } from '../../src/world/terrain/SeabedLife'
@@ -338,24 +339,43 @@ describe('plants blended into the ground (#330)', () => {
       cover.update()
       const mesh = (scene.getObjectByName('groundcover')!.children as THREE.Mesh[]).find((m) => m.name !== 'fireflies')!
       const mat = mesh.material as THREE.MeshStandardNodeMaterial
-      expect(mat.customProgramCacheKey()).toBe('groundcover:blend')
+      // Its ground branches, whatever its plants add to the name (a kind that stands, #1451).
+      expect(mat.customProgramCacheKey()).toMatch(/^groundcover:blend(:|$)/)
+      const archName = mat.customProgramCacheKey()
       const archBlend = buildStages(mesh, THREE.WGSLNodeBuilder)
       expect(shaderScopeErrors(archBlend.vertex, archBlend.fragment, 'wgsl'), 'groundcover arch blend').toEqual([])
 
       // Switching to Alpine+Snow rebuilds groundcover shader with snow+alpine branches and bumps version.
       const v0 = mat.version
       look.setLook(2, false, false, 80)
-      expect(mat.customProgramCacheKey()).toBe('groundcover:blend-snow-alpine')
+      expect(mat.customProgramCacheKey()).toMatch(/^groundcover:blend-snow-alpine(:|$)/)
+      const alpineName = mat.customProgramCacheKey()
+      expect(alpineName, 'another ground, so another shader').not.toBe(archName)
       expect(mat.version).toBeGreaterThan(v0)
       const alpineBlend = buildStages(mesh, THREE.WGSLNodeBuilder)
       expect(shaderScopeErrors(alpineBlend.vertex, alpineBlend.fragment, 'wgsl'), 'groundcover alpine blend').toEqual([])
       expect(alpineBlend.vertex.length).toBeGreaterThan(archBlend.vertex.length)
 
+      // A live change of the ground pack must not leave pale shingle on
+      // the grass after the bank itself has switched to meadow (#1154).
+      const previous = terrainPbrRocks.value
+      try {
+        look.setLook(2, false, false, 80, false, true, 4)
+        params.set(terrainPbrRocks.def.id, 1)
+        const turf = buildStages(mesh, THREE.WGSLNodeBuilder)
+        expect(shaderScopeErrors(turf.vertex, turf.fragment, 'wgsl')).toEqual([])
+        const turfVersion = mat.version
+        params.set(terrainPbrRocks.def.id, 0)
+        expect(mat.version).toBeGreaterThan(turfVersion)
+        expect(buildStages(mesh, THREE.WGSLNodeBuilder).vertex).not.toBe(turf.vertex)
+      } finally { params.set(terrainPbrRocks.def.id, previous) }
+
       // Toggling terrain.vegBlend off rebuilds to compact plain shader (omits coverSurfaceF16/vPack/vMine).
       const v1 = mat.version
       look.setLook(0, false, false, 1e6)
       params.set(vegBlend.def.id, 0)
-      expect(mat.customProgramCacheKey()).toBe('groundcover:plain')
+      expect(mat.customProgramCacheKey()).toMatch(/^groundcover:plain(:|$)/)
+      expect([archName, alpineName], 'no blend, so another shader').not.toContain(mat.customProgramCacheKey())
       expect(mat.version).toBeGreaterThan(v1)
       const archPlain = buildStages(mesh, THREE.WGSLNodeBuilder)
       expect(shaderScopeErrors(archPlain.vertex, archPlain.fragment, 'wgsl'), 'groundcover arch plain').toEqual([])

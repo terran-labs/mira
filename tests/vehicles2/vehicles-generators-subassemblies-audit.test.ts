@@ -209,8 +209,8 @@ describe('Vehicle generators, sub-assemblies & drivers audit invariants', () => 
       skin.setPodRock(0, NaN)
       skin.setTyreScale(0, NaN)
       skin.setLights(false, true, NaN, NaN)
-      skin.setThrusters(NaN, 'both', NaN, NaN, NaN)
-      skin.setThrusters(0.8, 'boost', 0, 0, 0.1)
+      skin.setThrusters({ belly: NaN, boost: NaN, retro: NaN, pitch: NaN, roll: NaN, yaw: NaN }, NaN)
+      skin.setThrusters({ belly: 0, boost: 0.8, retro: 0, pitch: 0, roll: 0, yaw: 0 }, 0.1)
       expect(allFiniteColor(skin.headGlow)).toBe(true)
       expect(allFiniteColor(skin.tailGlow)).toBe(true)
       skin.object.traverse(o => {

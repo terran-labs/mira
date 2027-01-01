@@ -1,11 +1,14 @@
+import { clearsWater } from '../rockWater'
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { homeIn, multiLakeFaunaFrame, SIERRA_DEER_FAMILY } from '../../creatures/worldFauna/species'
 import { SIERRA_SMALL_GROUPS } from '../../creatures/worldFauna/speciesSmall'
 import { nearCavern } from '../caves/cavernLayout'
 import { freshwaterLakesOf, isMultiLakeWorld } from '../forestLayout'
+import { asLaid, laidOnce, madeGround, settled, skirtLeft } from '../madeGround'
 import { hash2 } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
-import { ROAD_SHOULDER } from '../roadConstants'
+import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../roadConstants'
+import { onGraniteShelf } from '../alpineGeo/shelfKeepOut'
 import type { HeightSampler } from '../sampler'
 import type { TerrainOutcropping } from '../TerrainOutcroppings'
 import { seatKnob } from './meadow'
@@ -30,13 +33,30 @@ const LEAST_FACE = 16
 const MIN_SLOPE = Math.tan(6 * Math.PI / 180)
 const MAX_SLOPE = Math.tan(16 * Math.PI / 180)
 
-export function composeBands(sampler: HeightSampler, anchors: TerrainOutcropping[]): TerrainOutcropping[] {
-  return planBands(sampler, anchors).standing
-}
-
 /** The cliffs that stand, and the whole plan with the places of those the ground does not back: loose rock
  * is planted from the plan (TerrainOutcroppings), so a cliff left out never moves a stone (#1169). */
-export function planBands(sampler: HeightSampler, anchors: TerrainOutcropping[]): { standing: TerrainOutcropping[]; planned: TerrainOutcropping[] } {
+export interface BandPlan { standing: TerrainOutcropping[]; planned: TerrainOutcropping[] }
+
+export function composeBands(now: HeightSampler, anchors: TerrainOutcropping[]): TerrainOutcropping[] {
+  return planBands(now, anchors).standing
+}
+
+/**
+ * The cliff bands, on the ground as it now is (madeGround.ts): composed round the outcrops the world was
+ * made with, and the plan is that world's. Each cliff that stands is the caller's own copy: the ground baked
+ * for one is written on it (contact.ts), and on the planting every stroke starts from it would pass for the
+ * ground of the next world.
+ */
+export function planBands(now: HeightSampler, anchors: TerrainOutcropping[]): BandPlan {
+  const laid = asLaid(anchors) as TerrainOutcropping[]
+  const plan = laidOnce(now, `cliffs ${laid.length}`, () => layBands(madeGround(now), laid))
+  const cliffs = settled(now, 'cliffs', plan.standing, ROAD_FLAT_HALF + 6, skirtLeft)
+  // In place: `asLaid` knows this list.
+  for (let i = 0; i < cliffs.length; i++) cliffs[i] = { ...cliffs[i] }
+  return { standing: cliffs, planned: plan.planned }
+}
+
+function layBands(sampler: HeightSampler, anchors: TerrainOutcropping[]): BandPlan {
   const data = sampler.data
   const { size, resolution, heights, cell, seed } = data
   const height = (x: number, z: number) => sampler.heightAt(x, z)
@@ -46,6 +66,8 @@ export function planBands(sampler: HeightSampler, anchors: TerrainOutcropping[])
   // Pieces the ground does not back. They keep their places while the layout is planned and are left
   // out of the result. Filling a gap would shift every piece planned after it, and put rock over open
   // ground where someone in a saved world may be parked: a world can lose a cliff here, never gain one.
+  // Reject after planning so an unsafe seat cannot shuffle the remaining walls or their talus.
+  const visible = (it: TerrainOutcropping) => !unbacked.has(it) && clearsWater(data, it.x, it.z, it.radius)
   const unbacked = new Set<TerrainOutcropping>()
 
   // The minimum over every grid vertex in the padded footprint also bounds every
@@ -113,7 +135,7 @@ export function planBands(sampler: HeightSampler, anchors: TerrainOutcropping[])
         planned.push({ ...knob, sx: it.sx, sz: it.sz })
       }
     }
-    return { standing: out.filter(it => !unbacked.has(it)), planned }
+    return { standing: out.filter(visible), planned }
   }
   for (const it of anchors) if (it.sy >= 58 && out.length < 18) seat({ ...it, sy: it.sy * 0.81 })
 
@@ -122,6 +144,8 @@ export function planBands(sampler: HeightSampler, anchors: TerrainOutcropping[])
   const lakes = freshwaterLakesOf(data)
   const origin = frame.pad
   function clear(x: number, z: number, r: number): boolean {
+    // Granite shelves and their approaches stay open (#820).
+    if (onGraniteShelf(data, x, z, r)) return false
     // Beyond the painted shoulder roadDist may already read its sentinel.
     // Test the actual centreline, including its other image near a tile edge.
     for (const road of data.roads) {
@@ -212,5 +236,5 @@ export function planBands(sampler: HeightSampler, anchors: TerrainOutcropping[])
     if (it.archetype < 2 || out.some(o => distance(it.x, it.z, o) < it.radius + o.radius)) continue
     out.push(seatKnob(sampler, it))
   }
-  return { standing: out.filter(it => !unbacked.has(it)), planned: out }
+  return { standing: out.filter(visible), planned: out }
 }

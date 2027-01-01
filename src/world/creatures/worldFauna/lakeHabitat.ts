@@ -10,6 +10,7 @@
  * All motion is pure, deterministic on the shared room clock (`dayNow`), calm, and non-violent:
  * zero fear, flinch, or teleport states.
  */
+import { nearestImage } from '../../../../shared/wrap'
 import type { FaunaFrame } from './species'
 import type { Ground } from './sculpt'
 
@@ -41,6 +42,8 @@ export interface BeaverLodgeAnchor {
   readonly lodgeInterior?: Vec3XYZ
   /** Calm open-water surface exit point just beyond the underwater tunnel mouth (y ~ 0). */
   readonly surfaceExit: Vec3XYZ
+  /** Which of the world's lakes it is in: 0, or left out, for the animals' own, beside the landing pad. */
+  readonly lake?: number
 }
 
 /**
@@ -55,6 +58,8 @@ export interface SunkenLogAnchor {
   readonly baskSpot?: Vec3XYZ
   /** Optional heading (radians, +X = 0) along the log for basking alignment. */
   readonly baskYaw?: number
+  /** Which of the world's lakes it is in: 0, or left out, for the animals' own, beside the landing pad. */
+  readonly lake?: number
 }
 
 /** Optional freshwater lake habitat anchors supplied by lake-floor scenery into `WorldFaunaContext`. */
@@ -77,12 +82,15 @@ export interface ResolvedFreshwaterHabitat {
   readonly lodgeInterior?: Vec3XYZ
   readonly sunkenLogs: readonly SunkenLogAnchor[]
   readonly otterHome?: { x: number; z: number; radius: number }
+  /** The log the otters loop round: one of `sunkenLogs`, or a line through open water where none will do. */
+  readonly otterLog?: SunkenLogAnchor
   readonly turtleBask?: { x: number; y: number; z: number; yaw: number; waterDirX: number; waterDirZ: number }
   readonly turtleGlide?: { x: number; z: number; radius: number }
   readonly loonHome?: { x: number; z: number; radius: number }
 }
 
 const TAU = Math.PI * 2
+const angle = (radians: number) => Math.atan2(Math.sin(radians), Math.cos(radians))
 const clamp = (v: number, lo: number, hi: number) => !Number.isFinite(v) ? lo : v < lo ? lo : v > hi ? hi : v
 const smooth01 = (x: number) => !(x > 0) ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x)
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t
@@ -215,6 +223,38 @@ function defaultBeaverLodge(
   }
 }
 
+/** Radius of the otters' home, m. */
+const OTTER_RADIUS = 7.5
+/** Metres their loop reaches along their log and, at its widest, to each side of it. */
+const otterReach = (radius: number) => ({ along: Math.min(radius * 0.72, 5.2), across: Math.min(radius * 0.44, 3.1) * 0.5 })
+
+/** Whether otters can loop round a log: it lies under water, and so does the bed all the way round their loop. */
+function loopsClear(log: SunkenLogAnchor, land: Ground, waterY: number): boolean {
+  const { start, end } = log
+  if (!((start.y + end.y) * 0.5 < waterY - 0.9 && Math.max(start.y, end.y) < waterY - 0.45)) return false
+  const len = Math.hypot(end.x - start.x, end.z - start.z) || 1
+  const ax = (end.x - start.x) / len, az = (end.z - start.z) / len, { along, across } = otterReach(OTTER_RADIUS)
+  for (let k = 0; k < 32; k++) {
+    const u = Math.sin((k * TAU) / 32) * along, v = Math.sin((k * TAU) / 16) * across
+    if (!(land((start.x + end.x) * 0.5 + ax * u - az * v, (start.z + end.z) * 0.5 + az * u + ax * v) < waterY - 0.5)) return false
+  }
+  return true
+}
+
+/**
+ * A home in the animals' own lake, written beside the rest of their country. Where the lake is across the
+ * world's seam from the pad, the lodge and logs are numbered from the other side of the world, and an
+ * animal sent to those numbers is drawn a whole world away from its lake.
+ */
+function beside<A extends BeaverLodgeAnchor | SunkenLogAnchor>(anchor: A, at: Vec3XYZ, frame: FaunaFrame, size: number): A {
+  if (anchor.lake || !(size > 0)) return anchor
+  const dx = nearestImage(at.x, frame.lake.centre.x, size) - at.x, dz = nearestImage(at.z, frame.lake.centre.z, size) - at.z
+  if (!dx && !dz) return anchor
+  const moved = (v: unknown): unknown => Array.isArray(v) ? v.map(moved)
+    : v && typeof v === 'object' ? { ...v, x: (v as Vec3XYZ).x + dx, z: (v as Vec3XYZ).z + dz } : v
+  return Object.fromEntries(Object.entries(anchor).map(([k, v]) => [k, moved(v)])) as unknown as A
+}
+
 function validLodge(l: BeaverLodgeAnchor | undefined): l is BeaverLodgeAnchor {
   return Boolean(l && finiteVec3(l.lodgeCenter) && finiteVec3(l.underwaterEntrance) && finiteVec3(l.surfaceExit))
 }
@@ -222,12 +262,17 @@ function validLodge(l: BeaverLodgeAnchor | undefined): l is BeaverLodgeAnchor {
 /**
  * Resolve freshwater habitat anchors from optional scenery-provided anchors, falling back
  * deterministically to basin-frame lake sites so every Alpine world is richly inhabited.
+ *
+ * The animals live in the frame's lake, so only a lodge, a log or a perch in that lake is a home. Building
+ * can take the last one there: the next in the list may be another lake's, a walk over the hills away.
+ * `size`: the world's width where it wraps.
  */
 export function resolveFreshwaterHabitat(
   land: Ground,
   frame: FaunaFrame,
   swimCenter: Vec2XZ | undefined,
   supplied?: FreshwaterHabitatAnchors,
+  size = 0,
 ): ResolvedFreshwaterHabitat {
   const frameWaterY = frame.waterY ?? (frame.lake as { waterY?: number }).waterY
   const waterY = supplied?.waterY !== undefined && Number.isFinite(supplied.waterY)
@@ -235,14 +280,14 @@ export function resolveFreshwaterHabitat(
     : (frameWaterY !== undefined && Number.isFinite(frameWaterY) ? frameWaterY : 0)
 
   const suppliedLodges: BeaverLodgeAnchor[] = []
-  if (validLodge(supplied?.beaverLodge)) suppliedLodges.push(supplied.beaverLodge)
+  if (validLodge(supplied?.beaverLodge)) suppliedLodges.push(beside(supplied.beaverLodge, supplied.beaverLodge.lodgeCenter, frame, size))
   if (supplied?.beaverLodges) {
     for (let i = 0; i < supplied.beaverLodges.length; i++) {
       const l = supplied.beaverLodges[i]
-      if (validLodge(l) && !suppliedLodges.includes(l)) suppliedLodges.push(l)
+      if (validLodge(l) && l !== supplied.beaverLodge) suppliedLodges.push(beside(l, l.lodgeCenter, frame, size))
     }
   }
-  const rawLodge = suppliedLodges[0] ?? defaultBeaverLodge(land, frame, waterY, swimCenter)
+  const rawLodge = suppliedLodges.find(l => !l.lake) ?? defaultBeaverLodge(land, frame, waterY, swimCenter)
   const beaverLodges = suppliedLodges.length ? suppliedLodges : (rawLodge ? [rawLodge] : [])
 
   const lodgeInterior: Vec3XYZ | undefined = rawLodge
@@ -260,15 +305,10 @@ export function resolveFreshwaterHabitat(
     for (let i = 0; i < supplied.sunkenLogs.length; i++) {
       const l = supplied.sunkenLogs[i]
       if (finiteVec3(l.start) && finiteVec3(l.end) && Number.isFinite(l.radius) && l.radius > 0.05) {
-        logs.push(l)
+        logs.push(beside(l, l.start, frame, size))
       }
     }
   }
-
-  // The scenery lays logs in every lake of a world with several, and the lakes may stand tens of metres
-  // apart in height. This family lives in one: a turtle given another lake's log slid up a mountainside to it.
-  const homeLogs = logs.filter(l =>
-    Math.hypot((l.start.x + l.end.x) * 0.5 - frame.lake.centre.x, (l.start.z + l.end.z) * 0.5 - frame.lake.centre.z) < frame.lake.radius + 30)
 
   const used: Vec2XZ[] = []
   if (swimCenter) used.push(swimCenter)
@@ -276,11 +316,11 @@ export function resolveFreshwaterHabitat(
   // River otter play zone: wide open deep water around a sunken log or deep lake pocket
   // (6.8 m clearance radius keeps corkscrew figure-8 loops cleanly off steep underwater banks).
   let otterHome: { x: number; z: number; radius: number } | undefined
-  const deepLog = homeLogs.find(l => (l.start.y + l.end.y) * 0.5 < waterY - 0.9)
-  if (deepLog) {
-    const mx = (deepLog.start.x + deepLog.end.x) * 0.5
-    const mz = (deepLog.start.z + deepLog.end.z) * 0.5
-    otterHome = { x: mx, z: mz, radius: 7.5 }
+  let otterLog = logs.find(l => !l.lake && loopsClear(l, land, waterY))
+  if (otterLog) {
+    const mx = (otterLog.start.x + otterLog.end.x) * 0.5
+    const mz = (otterLog.start.z + otterLog.end.z) * 0.5
+    otterHome = { x: mx, z: mz, radius: OTTER_RADIUS }
     used.push({ x: mx, z: mz })
   } else {
     const spot = findDeepPatch(
@@ -293,19 +333,19 @@ export function resolveFreshwaterHabitat(
       used, 6,
     )
     if (spot) {
-      otterHome = { x: spot.x, z: spot.z, radius: 7.5 }
+      otterHome = { x: spot.x, z: spot.z, radius: OTTER_RADIUS }
       used.push(spot)
-      // Synthesize a virtual submerged patrol log axis when scenery hasn't supplied logs yet.
+      // A line through the open water stands in for the log.
       const axis = frame.dirToWorld({ x: 1, z: 0.35 })
       const aLen = Math.hypot(axis.x, axis.z) || 1
       const ax = (axis.x / aLen) * 3.0, az = (axis.z / aLen) * 3.0
       const floorY = land(spot.x, spot.z)
       const ly = Number.isFinite(floorY) ? Math.max(floorY + 0.32, waterY - 2.2) : waterY - 1.8
-      logs.push({
+      otterLog = {
         start: { x: spot.x - ax, y: ly, z: spot.z - az },
         end: { x: spot.x + ax, y: ly, z: spot.z + az },
         radius: 0.28,
-      })
+      }
     }
   }
 
@@ -313,7 +353,7 @@ export function resolveFreshwaterHabitat(
   // always bask on a real sunlit log/bank and glide in bright shallow water, never abyssal depths).
   let turtleBask: ResolvedFreshwaterHabitat['turtleBask']
   let turtleGlide: { x: number; z: number; radius: number } | undefined
-  const baskLog = homeLogs.find(l => finiteVec3(l.baskSpot))
+  const baskLog = logs.find(l => !l.lake && finiteVec3(l.baskSpot))
   if (baskLog && baskLog.baskSpot) {
     const bs = baskLog.baskSpot
     const yaw = Number.isFinite(baskLog.baskYaw)
@@ -372,6 +412,7 @@ export function resolveFreshwaterHabitat(
     lodgeInterior,
     sunkenLogs: logs,
     otterHome,
+    otterLog,
     turtleBask,
     turtleGlide,
     loonHome,
@@ -422,6 +463,7 @@ export function evaluateBeaverLodgePose(
   t: number,
   retreatDepth: number,
   out: AquaticPose,
+  crossing?: Vec2XZ & { yaw: number; leaving: boolean },
 ): AquaticPose {
   const r = clamp(retreatDepth, 0, 1)
   const ent = lodge.underwaterEntrance
@@ -432,7 +474,7 @@ export function evaluateBeaverLodgePose(
   const safePace = clamp(patrolPace, 0, 1)
   const safeSurfaceY = Number.isFinite(surfaceY) ? surfaceY : exit.y
 
-  if (r <= 1e-4) {
+  if (!r) {
     out.x = safeX
     out.z = safeZ
     out.y = safeSurfaceY
@@ -450,7 +492,8 @@ export function evaluateBeaverLodgePose(
   // Smooth 2-stage underwater retreat into the lodge:
   //   r in [0, 0.55]: curve from patrol point smoothly down to `underwaterEntrance`
   //   r in [0.55, 1.0]: glide smoothly along tunnel from `underwaterEntrance` into `lodgeInterior`
-  let x: number, y: number, z: number, tx: number, tz: number, pitch: number
+  const clearance = .28
+  let x: number, y: number, z: number, pitch: number
   if (r < 0.55) {
     const u = smooth01(r / 0.55)
     // Arc gently through `surfaceExit` on the way down so the beaver never clips the bank/dam.
@@ -462,37 +505,62 @@ export function evaluateBeaverLodgePose(
     z = lerp(q0z, q1z, u)
     const floor = land(x, z)
     const targetY = lerp(safeSurfaceY, ent.y, u * u)
-    y = Number.isFinite(floor) ? Math.max(floor + 0.28, targetY) : targetY
-    tx = ent.x - x
-    tz = ent.z - z
+    y = Number.isFinite(floor) ? Math.max(floor + clearance, targetY) : targetY
     pitch = -0.32 * Math.sin(u * Math.PI)
   } else {
     const u = smooth01((r - 0.55) / 0.45)
     x = lerp(ent.x, lodgeInterior.x, u)
-    y = lerp(ent.y, lodgeInterior.y, u)
     z = lerp(ent.z, lodgeInterior.z, u)
-    tx = lodgeInterior.x - ent.x
-    tz = lodgeInterior.z - ent.z
-    pitch = -0.14 * (1 - u)
+    // Start at the same height above the bed as the last open-water stroke.
+    // The tunnel itself can run under the bank.
+    const floor = land(ent.x, ent.z)
+    const mouthY = Number.isFinite(floor) ? Math.max(floor + clearance, ent.y) : ent.y
+    y = lerp(mouthY, lodgeInterior.y, u)
+    pitch = -.14 * Math.sin(u * Math.PI)
   }
 
-  const hLen = Math.hypot(tx, tz)
-  const travelYaw = hLen > 1e-3 ? Math.atan2(-tz, tx) : safeYaw
-  // Blend yaw smoothly from patrol heading to tunnel heading.
-  const yawBlend = smooth01(r / 0.22)
-  const diff = Math.atan2(Math.sin(travelYaw - safeYaw), Math.cos(travelYaw - safeYaw))
+  // Choose the two turns from the start of the crossing. A heading taken
+  // from the last millimetre to the mouth collapses to zero on arrival.
+  const reverse = crossing?.leaving ? Math.PI : 0
+  const tunnel = Math.atan2(ent.z - lodgeInterior.z, lodgeInterior.x - ent.x) + reverse
+  const dx = ent.x - (crossing?.x ?? safeX), dz = ent.z - (crossing?.z ?? safeZ)
+  const approach = Math.hypot(dx, dz) > 1e-3 ? Math.atan2(-dz, dx) + reverse : tunnel
+  const start = crossing?.yaw ?? safeYaw
+  const surface = approach + angle(start - approach) + angle(safeYaw - start)
   out.x = x
   out.y = y
   out.z = z
-  out.yaw = safeYaw + diff * yawBlend
-  out.pitch = pitch
+  out.yaw = lerp(surface, approach, smooth01(r / .32)) + angle(tunnel - approach) * smooth01((r - .25) / .30)
+  out.pitch = crossing?.leaving ? -pitch : pitch
   out.roll = 0
   out.submerged = smooth01(r / 0.35)
-  out.pace = Math.max(safePace, 0.65)
-  out.rest = 0
+  out.pace = lerp(safePace, Math.max(safePace, .65), out.submerged)
+  out.rest = (1 - safePace) * (1 - out.submerged)
   out.play = 0
   out.visible = r < 0.96
   return out
+}
+
+/** The young otter rolls onto its back first, then dives while the adult still floats. */
+export const OTTERS = [{ scale: 1, phase: 0 }, { scale: .84, phase: 10 }] as const
+
+/** The log and its two ends give every client the same axis for a shorter
+ * swimming loop when a parked vehicle occupies part of the water. */
+export function otterLoop(home: { x:number; z:number; radius:number }, log: SunkenLogAnchor | undefined, scale:number) {
+  // Lemniscate / figure-8 loop aligned with the sunken log axis when present.
+  let ax = 1, az = 0
+  let cx = home.x, cz = home.z
+  if (log) {
+    cx = (log.start.x + log.end.x) * 0.5
+    cz = (log.start.z + log.end.z) * 0.5
+    const dx = log.end.x - log.start.x, dz = log.end.z - log.start.z
+    const len = Math.hypot(dx, dz)
+    if (len > 0.2) { ax = dx / len; az = dz / len }
+  }
+  const reach = otterReach(home.radius), size = 0.85 + 0.15 * scale
+  const rx = reach.along * size
+  const rz = reach.across * 2 * size
+  return { cx,cz,ax,az,rx,rz,fraction:1 }
 }
 
 export interface CuriousUnderwaterGuest {
@@ -519,35 +587,33 @@ export function evaluateRiverOtterPose(
   scale: number,
   guest: CuriousUnderwaterGuest | undefined,
   out: AquaticPose,
+  loop?: ReturnType<typeof otterLoop>,
 ): AquaticPose {
   const safeT = Number.isFinite(t) ? t : 0
   const safePhase = Number.isFinite(phase) ? phase : 0
   const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1
   const cycleLen = 44
   const localT = (((safeT + safePhase) % cycleLen) + cycleLen) % cycleLen
-  // Back-floating calm spell from 25 s to 37 s; sinuous underwater corkscrew swim otherwise.
-  const backFloat = smooth01((localT - 25) / 2.4) * (1 - smooth01((localT - 35.5) / 2.2))
+  // Float after the second barrel roll. For part of this spell both are belly up.
+  const backFloat = smooth01((localT - 22) / 2.4) * (1 - smooth01((localT - 41.6) / 2.2))
 
-  // Lemniscate / figure-8 loop aligned with the sunken log axis when present.
-  let ax = 1, az = 0
-  let cx = home.x, cz = home.z
-  if (log) {
-    cx = (log.start.x + log.end.x) * 0.5
-    cz = (log.start.z + log.end.z) * 0.5
-    const dx = log.end.x - log.start.x, dz = log.end.z - log.start.z
-    const len = Math.hypot(dx, dz)
-    if (len > 0.2) { ax = dx / len; az = dz / len }
-  }
+  const {cx,cz,ax,az,rx,rz,fraction} = loop ?? otterLoop(home,log,safeScale)
   const px = -az, pz = ax
-  const aSpeed = 0.24 * (1 - 0.82 * backFloat)
-  const theta = (safeT + safePhase * 1.37) * 0.24
-  // Slow the angular progression visually during back-float by easing the sample angle.
-  const rx = Math.min(home.radius * 0.72, 5.2) * (0.85 + 0.15 * safeScale)
-  const rz = Math.min(home.radius * 0.44, 3.1) * (0.85 + 0.15 * safeScale)
-  const u = Math.sin(theta) * rx
-  const v = Math.sin(2 * theta) * 0.5 * rz
-  const du = Math.cos(theta) * rx * 0.24
-  const dv = Math.cos(2 * theta) * rz * 0.24
+  // One lap per round. Ease both through the same stretch of quiet water
+  // so the first to roll over never gets overtaken. Integrate the speed
+  // on the room clock so a new visitor sees the same pair immediately.
+  const rate = TAU / cycleLen
+  const lap = (safeT % cycleLen - 6) * rate // slowest at 28 s, halfway through the shared float
+  const swing = .24 - rate
+  const speed = rate + swing * Math.cos(lap)
+  // Rest on a bend. Leave two seconds of full swimming between the two bodies.
+  const theta = lap + swing / rate * Math.sin(lap) + TAU / 6 - safePhase * .2 * .24
+  const u = Math.sin(theta) * rx * fraction
+  const v = Math.sin(2 * theta) * 0.5 * rz * fraction
+  // A newly parked vehicle can shorten the track in one frame. Keep the
+  // same swimming pitch and heading while the animal steers into it.
+  const du = Math.cos(theta) * rx * speed
+  const dv = Math.cos(2 * theta) * rz * speed
 
   let x = cx + ax * u + px * v
   let z = cz + az * u + pz * v
@@ -564,7 +630,7 @@ export function evaluateRiverOtterPose(
   const safeSwimY = Math.max(fY + 0.38, Math.min(sY - 0.42, sY - swimDepth))
   const floatY = sY - 0.06
   let y = lerp(safeSwimY, floatY, backFloat)
-  let dy = Math.cos(theta * 2.0 + 0.8) * 0.55 * 0.48 * (1 - backFloat)
+  const dy = -Math.cos(theta * 2.0 + 0.8) * 1.1 * speed * (1 - backFloat)
 
   // Curious underwater visit: if a patient player is underwater nearby, curve smoothly past them!
   let curiousBlend = 0
@@ -587,6 +653,19 @@ export function evaluateRiverOtterPose(
     }
   }
 
+  // The log lies above the bed and can slope uphill. Sample its actual
+  // segment, even when a parked car has moved the crossing along the trunk.
+  if (log && backFloat < 1) {
+    const { start, end, radius } = log
+    const dx = end.x - start.x, dz = end.z - start.z
+    const length2 = dx * dx + dz * dz
+    const along = length2 ? clamp(((x - start.x) * dx + (z - start.z) * dz) / length2, 0, 1) : 0
+    const gap = Math.hypot(x - (start.x + dx * along), z - (start.z + dz * along)) - radius
+    const over = Math.min(sY - .22, lerp(start.y, end.y, along) + radius + .44)
+    // Start lifting a body length before the nose reaches the wood.
+    y += Math.max(0, over - y) * smooth01((1.65 - gap) / 1.3)
+  }
+
   const hSpeed = Math.hypot(vx, vz)
   const yaw = hSpeed > 1e-3 ? Math.atan2(-vz, vx) : 0
   const swimPitch = clamp(Math.atan2(dy, Math.max(0.4, hSpeed)), -0.45, 0.45)
@@ -606,7 +685,7 @@ export function evaluateRiverOtterPose(
   out.pitch = lerp(swimPitch, -0.18, backFloat)
   out.roll = lerp(rollAngle, Math.PI, backFloat)
   out.submerged = 1 - backFloat
-  out.pace = clamp(aSpeed / 0.24 * (0.75 + 0.25 * (1 - backFloat)), 0.12, 1)
+  out.pace = clamp((1 - .82 * backFloat) * (1 - .25 * backFloat), .12, 1)
   out.rest = backFloat
   out.play = Math.max(corkscrew, backFloat * 0.85, curiousBlend)
   out.visible = true
@@ -632,15 +711,16 @@ export function evaluatePondTurtlePose(
   const safePhase = Number.isFinite(phase) ? phase : 0
   const cycleLen = 52
   const localT = (((safeT + safePhase) % cycleLen) + cycleLen) % cycleLen
-  // Symmetric calm plateau: bask 2..22 s when a sunlit perch exists, glide underwater 25..49 s.
+  const climb = .5, leave = 22, slide = 3.2
   const plateau = bask
-    ? smooth01((localT - 0.5) / 2.8) * (1 - smooth01((localT - 22.0) / 3.2))
+    ? smooth01((localT - climb) / 2.8) * (1 - smooth01((localT - leave) / slide))
     : 0
   const baskWeight = clamp(plateau * (1 - clamp(disturbed, 0, 1)), 0, 1)
 
   // Quiet underwater figure-oval just above the cobble lake bed.
   const omega = 0.13
-  const ang = (safeT + safePhase * 0.7) * omega
+  const offset = safePhase * .7
+  const ang = (safeT + offset) * omega
   const rx = glide.radius * 0.78
   const rz = glide.radius * 0.56
   const gx = glide.x + Math.cos(ang) * rx
@@ -656,14 +736,16 @@ export function evaluatePondTurtlePose(
   const sunlitFloor = Math.max(fY + 0.42, sY - 2.3)
   const gy = Math.min(sY - 0.32, sunlitFloor + 0.16 * Math.sin(ang * 2.0))
   const gYaw = Math.atan2(-gvz, gvx)
+  const gPitch = .08 * Math.cos(2 * ang)
+  const gRoll = -.10 * Math.sin(ang)
 
-  if (!bask || baskWeight <= 1e-4) {
+  if (!bask || !baskWeight) {
     out.x = gx
     out.y = gy
     out.z = gz
     out.yaw = gYaw
-    out.pitch = 0.08 * Math.cos(ang * 2.0)
-    out.roll = -0.10 * Math.sin(ang)
+    out.pitch = gPitch
+    out.roll = gRoll
     out.submerged = 1
     out.pace = 0.65
     out.rest = 0
@@ -676,15 +758,23 @@ export function evaluatePondTurtlePose(
   const x = lerp(gx, bask.x, baskWeight)
   const z = lerp(gz, bask.z, baskWeight)
   const y = lerp(gy, bask.y, baskWeight)
-  const yawDiff = Math.atan2(Math.sin(bask.yaw - gYaw), Math.cos(bask.yaw - gYaw))
+  // Choose the turn once per visit. The oval's tangent can pass opposite
+  // the log during a climb, making the shorter turn flip sides mid-stroke.
+  // Neither half of the visit covers half the oval, so the tangent stays
+  // on the same arc relative to the midpoint, even on a partial climb.
+  const start = Math.floor((safeT + safePhase) / cycleLen) * cycleLen - safePhase
+  const mid = (start + (climb + leave + slide) / 2 + offset) * omega
+  const heading = Math.atan2(-rz * Math.cos(mid), -rx * Math.sin(mid))
+  const yawDiff = Math.atan2(Math.sin(bask.yaw - heading), Math.cos(bask.yaw - heading))
+    + Math.atan2(Math.sin(heading - gYaw), Math.cos(heading - gYaw))
   out.x = x
   out.y = y
   out.z = z
   out.yaw = gYaw + yawDiff * baskWeight
   // Gentle downward pitch while sliding smoothly into the water.
   const sliding = 4 * baskWeight * (1 - baskWeight)
-  out.pitch = lerp(0.06, 0.04, baskWeight) - 0.28 * sliding
-  out.roll = 0
+  out.pitch = lerp(gPitch, .04, baskWeight) - .28 * sliding
+  out.roll = gRoll * (1 - baskWeight)
   out.submerged = 1 - baskWeight
   out.pace = 0.65 * (1 - baskWeight)
   out.rest = baskWeight

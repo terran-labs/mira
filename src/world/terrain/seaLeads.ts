@@ -17,8 +17,9 @@
  *
  * Shapes are planned once per world from its seed, sea level and terrain. Planning uses integer
  * hashing and + - * / sqrt only, so every client plans the same leads bit for bit. Leads keep to
- * water deep enough for whales and well away from land, spawn pads, roads and bases.
+ * water deep enough for whales and well away from land, spawn pads, roads, bases and the world arch.
  */
+import { drain, type SliceStep } from '../../core/sliced'
 import { hash2, subSeed } from './noise'
 import type { TerrainData } from './generate'
 
@@ -28,7 +29,7 @@ export const SHELF_DROP = 2.6
 export const LEAD_MIN_DEPTH = 9
 /** Metres kept between a lead's outer edge and any land. */
 export const LEAD_LAND_CLEAR = 40
-/** Metres kept between a lead's outer edge and a spawn pad, a road or a base. */
+/** Metres kept between a lead's outer edge and a spawn pad, a road, a base or the middle of the world arch. */
 export const LEAD_SITE_CLEAR = 90
 /** The ice top under open water sits this far below the bed, so the bed is the contact. */
 const UNDER_BED = 3
@@ -177,15 +178,24 @@ const wrapDelta = (d: number, size: number): number => d - size * Math.round(d /
 
 /** Plan the leads of a frozen sea. Deterministic: the same world and options give the same plan everywhere. */
 export function planLeads(data: TerrainData, sea: number, o: LeadOptions): LeadPlan {
+  return drain(planLeadsSteps(data, sea, o))
+}
+
+/** `planLeads`, a try at a time (#866). */
+export function* planLeadsSteps(data: TerrainData, sea: number, o: LeadOptions): Generator<SliceStep, LeadPlan> {
   const size = data.size, half = size / 2
   const ground = groundOf(data)
   const seed = subSeed(data.seed, 0x892)
-  // Places the leads keep clear of: spawn pads and route anchors, road points, bases.
+  // Places the leads keep clear of: spawn pads and route anchors, road points, bases, the world arch.
   const sites: number[] = []
   for (const p of data.layout.spawns) sites.push(p.x, p.z)
   for (const p of data.layout.routeAnchors) sites.push(p.x, p.z)
   for (const r of data.roads) for (const p of r.points) sites.push(p.x, p.z)
   for (const b of data.spaceBases ?? []) sites.push(b.x, b.z)
+  // The arch (#993) may stand out on the ice, and this reaches past both ends of the way through it. The ground and the sea
+  // alone say where it stands. A rebuild seats it before it plans the leads. When a host moves the sea in play the leads are
+  // planned first, round the arch that still stands, and again once the arch has followed with its rebuild.
+  if (data.worldArch) sites.push(data.worldArch.pose.p[0], data.worldArch.pose.p[2])
   const clearOfSites = (x: number, z: number, r: number): boolean => {
     const keep = (r + LEAD_SITE_CLEAR) * (r + LEAD_SITE_CLEAR)
     for (let i = 0; i < sites.length; i += 2) {
@@ -256,6 +266,7 @@ export function planLeads(data: TerrainData, sea: number, o: LeadOptions): LeadP
   // centre. Tried at full size, then shrunk in steps to 200 m across before giving up a slot.
   const basinCount = scaled(o.basins, 12)
   for (let i = 0, tries = 0; shapes.length < basinCount && tries < 300; tries++, i++) {
+    yield
     const salt = 3000 + i
     const full = (o.basinSize ?? 420) * (0.83 + 0.17 * unit(hash2(salt, 4, seed)))
     for (let across = full; across >= 200 - 1e-6; across *= 0.85) {
@@ -281,6 +292,7 @@ export function planLeads(data: TerrainData, sea: number, o: LeadOptions): LeadP
   for (let slot = 0, i = 0; slot < greatCount && i < GREAT_TRY_BUDGET; slot++) {
     let best: number[] | null = null, bestLen = 0, bestWidest = 0, full = false
     for (let t = 0; t < GREAT_TRIES && i < GREAT_TRY_BUDGET && !full; t++, i++) {
+      yield
       const salt = 2000 + i
       const segments = 12 + (hash2(salt, 7, seed) % 5)
       const length = (o.greatLength ?? 1100) * (0.82 + 0.36 * unit(hash2(salt, 8, seed)))
@@ -307,6 +319,7 @@ export function planLeads(data: TerrainData, sea: number, o: LeadOptions): LeadP
   const before = shapes.length
   // Polynyas: one capsule each, short and round.
   for (let i = 0, tries = 0; shapes.length - before < o.pools && tries < 400; tries++, i++) {
+    if (i % 16 === 0) yield
     const r = outer(o.width * (0.7 + 0.8 * unit(hash2(i, 3, seed))))
     const x = pick(i, 1), z = pick(i, 2)
     if (!fits(x, z, r) || !apart(x, z, r, shapes.length)) continue
@@ -321,6 +334,7 @@ export function planLeads(data: TerrainData, sea: number, o: LeadOptions): LeadP
   const pools = shapes.length
   // Leads: a wandering chain of capsules, widest in the middle, tapering to a crack at each end.
   for (let i = 0, tries = 0; shapes.length - pools < o.leads && tries < 400; tries++, i++) {
+    if (i % 8 === 0) yield
     const salt = 1000 + i
     let x = pick(salt, 1), z = pick(salt, 2)
     let [dx, dz] = hashedDirection(seed, salt, 3)
@@ -343,6 +357,7 @@ export function planLeads(data: TerrainData, sea: number, o: LeadOptions): LeadP
     }
     if (chain.length >= 15) { shapes.push(chain); kinds.push(LEAD_KIND.lead) }
   }
+  yield
   const starts = [0]
   for (const c of shapes) { for (const v of c) caps.push(v); starts.push(caps.length / 5) }
   return bucketize(Float64Array.from(caps), Int32Array.from(starts), Uint8Array.from(kinds), data.cell, o.shelf, size, sea, Math.max(0, o.ragged ?? 0), subSeed(data.seed, 0x893))
@@ -540,30 +555,67 @@ export function shelfDrop(d: number, shelf: number): number {
  * sloping down across each shelf, and below the bed where the water is open.
  */
 export function iceTopGrid(data: TerrainData, plan: LeadPlan): Float32Array {
+  return drain(iceTopGridSteps(data, plan))
+}
+
+/** `iceTopGrid`, a few rows at a time (#866). */
+export function* iceTopGridSteps(data: TerrainData, plan: LeadPlan): Generator<SliceStep, Float32Array> {
   const n = data.resolution, cell = data.cell, half = data.size / 2
   const out = new Float32Array(n * n)
-  const sea = plan.sea
   for (let iz = 0; iz < n; iz++) {
+    if (iz % 16 === 0) yield
     const z = -half + iz * cell
     for (let ix = 0; ix < n; ix++) {
       const x = -half + ix * cell
       const i = iz * n + ix
-      // The drop starts one grid cell inside the drawn edge. The collider and the liquid queries are
-      // this grid, interpolated between samples; starting a cell in means no interpolated dip ever
-      // reaches outside the hole the ice is cut with (seaIce.ts), so wherever ice is drawn there is
-      // ice to stand on. Inside the hole's first cell the shelf mesh shows the ice just under the
-      // surface, which is where a vehicle stands.
-      const drop = shelfDrop(leadEdgeAt(plan, x, z) + cell, plan.shelf)
-      // Where the slope runs below the bed the bed is the bottom; the ice top is clamped a little under it.
-      const bed = data.heights[i] - UNDER_BED
-      out[i] = drop === 0 ? sea : Math.max(bed, sea - drop)
+      out[i] = iceVertex(data, plan, i, x, z)
     }
   }
   return out
 }
 
+// The shelf begins one whole grid cell inside the drawn edge. A tyre
+// standing on the ice cannot drop through a triangle crossing the rim.
+function iceVertex(data: TerrainData, plan: LeadPlan, i: number, x: number, z: number): number {
+  const drop = shelfDrop(leadEdgeAt(plan, x, z) + data.cell, plan.shelf)
+  return drop === 0 ? plan.sea : Math.max(data.heights[i] - UNDER_BED, plan.sea - drop)
+}
+
+/** A planner can ask for a few small patches before the whole collider
+ * is ready. Use exactly its vertex heights and triangle diagonals. */
+export function shelfSampler(data: TerrainData, plan: LeadPlan): (x: number, z: number) => number {
+  const { resolution: n, cell, size } = data
+  const seen = new Map<number, number>()
+  const at = (i: number) => {
+    const hit = seen.get(i)
+    if (hit !== undefined) return hit
+    const x = (i % n)*cell - size/2, z = Math.floor(i/n)*cell - size/2
+    const y = Math.fround(iceVertex(data, plan, i, x, z))
+    seen.set(i, y)
+    return y
+  }
+  return (x, z) => iceTopAt(data, at, x, z)
+}
+
+/**
+ * The ice top after somebody shaped the ground from `was` to `now` (#542), asked only where the ground changed. Null when
+ * none of that is in a lead or a cell from its edge: `tops` and the shelf cut from it are still right.
+ */
+export function reshapeIceTop(was: TerrainData, now: TerrainData, plan: LeadPlan, tops: Float32Array): Float32Array | null {
+  const n = now.resolution, cell = now.cell, half = now.size / 2
+  let out: Float32Array | null = null
+  for (let i = 0; i < tops.length; i++) {
+    if (was.heights[i] === now.heights[i]) continue
+    const x = -half + (i % n) * cell, z = -half + Math.floor(i / n) * cell
+    if (leadEdgeAt(plan, x, z) >= cell) continue
+    out ??= tops.slice()
+    out[i] = iceVertex(now, plan, i, x, z)
+  }
+  return out
+}
+
 /** The ice top at (x, z), interpolated on the collider's own triangles over `grid`. */
-export function iceTopAt(data: TerrainData, grid: Float32Array, x: number, z: number): number {
+export function iceTopAt(data: TerrainData, grid: Float32Array | ((i: number) => number), x: number, z: number): number {
   const n = data.resolution, cell = data.cell, half = data.size / 2, size = data.size
   const maxIdx = n - 2
   let wx = x, wz = z
@@ -575,6 +627,14 @@ export function iceTopAt(data: TerrainData, grid: Float32Array, x: number, z: nu
   const fx = gx <= 0 ? 0 : gx > maxIdx + 1 ? 1 : gx - ix
   const fz = gz <= 0 ? 0 : gz > maxIdx + 1 ? 1 : gz - iz
   const i = iz * n + ix
+  if (typeof grid === 'function') {
+    if (fx + fz <= 1) {
+      const y = grid(i)
+      return y + (grid(i + 1) - y) * fx + (grid(i + n) - y) * fz
+    }
+    const y = grid(i + n + 1)
+    return y + (grid(i + n) - y) * (1 - fx) + (grid(i + 1) - y) * (1 - fz)
+  }
   if (fx + fz <= 1) return grid[i] + (grid[i + 1] - grid[i]) * fx + (grid[i + n] - grid[i]) * fz
   const h11 = grid[i + n + 1]
   return h11 + (grid[i + n] - h11) * (1 - fx) + (grid[i + 1] - h11) * (1 - fz)
@@ -623,11 +683,19 @@ export interface LeadShelf { positions: Float32Array; indices: Uint32Array; tile
  * its edge showed deep water over solid ice. Tiles over the horizon or behind the camera are not drawn.
  */
 export function shelfGeometry(data: TerrainData, plan: LeadPlan, tops: Float32Array, tile = SHELF_TILE): LeadShelf | null {
+  return drain(shelfGeometrySteps(data, plan, tops, tile))
+}
+
+/** `shelfGeometry`, a few rows and then a tile at a time (#866). */
+export function* shelfGeometrySteps(data: TerrainData, plan: LeadPlan, tops: Float32Array, tile = SHELF_TILE): Generator<SliceStep, LeadShelf | null> {
   const n = data.resolution, cell = data.cell, half = data.size / 2, sea = plan.sea, h = data.heights
   // Drawn ice stops at the lead's edge. A cell whose corners are all further than a cell from the edge has none in it.
   const wet = (i: number, x: number, z: number) => tops[i] > h[i] + SHELF_BED_CLEAR && (tops[i] < sea - LEAD_WATER_EPS || leadEdgeAt(plan, x, z) < cell)
   const open = new Uint8Array(n * n)
-  for (let iz = 0; iz < n; iz++) for (let ix = 0; ix < n; ix++) if (wet(iz * n + ix, -half + ix * cell, -half + iz * cell)) open[iz * n + ix] = 1
+  for (let iz = 0; iz < n; iz++) {
+    if (iz % 16 === 0) yield
+    for (let ix = 0; ix < n; ix++) if (wet(iz * n + ix, -half + ix * cell, -half + iz * cell)) open[iz * n + ix] = 1
+  }
   const index = new Int32Array(n * n).fill(-1)
   const pos: number[] = [], idx: number[] = []
   const vertex = (i: number): number => {
@@ -643,6 +711,7 @@ export function shelfGeometry(data: TerrainData, plan: LeadPlan, tops: Float32Ar
   }
   const tiles: ShelfTile[] = [], across = Math.max(1, Math.round(tile / cell)), wide = across * cell
   for (let tz = 0; tz < n - 1; tz += across) for (let tx = 0; tx < n - 1; tx += across) {
+    yield
     const start = idx.length
     let bottom = sea
     for (let iz = tz; iz < Math.min(n - 1, tz + across); iz++) for (let ix = tx; ix < Math.min(n - 1, tx + across); ix++) {
@@ -656,6 +725,7 @@ export function shelfGeometry(data: TerrainData, plan: LeadPlan, tops: Float32Ar
     if (idx.length > start) tiles.push({ cx: -half + tx * cell + wide / 2, cz: -half + tz * cell + wide / 2, radius: wide * Math.SQRT1_2, bottom, start, count: idx.length - start })
   }
   if (!idx.length) return null
+  yield
   return { positions: Float32Array.from(pos), indices: Uint32Array.from(idx), tiles }
 }
 
@@ -692,6 +762,11 @@ export interface WallTile {
 
 /** Trace the lead walls of `plan` into tiles, or none without leads. Run when the leads are planned. */
 export function leadWallTiles(plan: LeadPlan): WallTile[] {
+  return drain(leadWallTilesSteps(plan))
+}
+
+/** `leadWallTiles`, a bucket and then a tile at a time (#866). */
+export function* leadWallTilesSteps(plan: LeadPlan): Generator<SliceStep, WallTile[]> {
   if (plan.count === 0) return []
   const size = plan.size, half = size / 2, nb = plan.nb, B = plan.bucket, sea = plan.sea
   const per = Math.round(B / WALL_STEP), side = per + 1
@@ -745,6 +820,7 @@ export function leadWallTiles(plan: LeadPlan): WallTile[] {
     const x0 = -half + bi * B, z0 = -half + bj * B
     // A bucket wholly inside open water or wholly on ice has no edge in it.
     if (!(Math.abs(leadRawEdgeAt(plan, x0 + B / 2, z0 + B / 2)) <= reach)) continue
+    yield
     for (let j = 0; j < side; j++) for (let i = 0; i < side; i++) vals[j * side + i] = leadEdgeAt(plan, x0 + i * WALL_STEP, z0 + j * WALL_STEP)
     for (let j = 0; j < per; j++) for (let i = 0; i < per; i++) {
       const a = vals[j * side + i], b = vals[j * side + i + 1], c = vals[(j + 1) * side + i], d = vals[(j + 1) * side + i + 1]
@@ -761,6 +837,7 @@ export function leadWallTiles(plan: LeadPlan): WallTile[] {
   }
   const out: WallTile[] = []
   for (const [key, list] of pos) {
+    yield
     const ti = key % tilesAcross, tj = (key - ti) / tilesAcross
     const segs = list.length / 18
     const idx = new Uint32Array(segs * 12)

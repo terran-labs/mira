@@ -52,6 +52,8 @@ export interface MobileNudgeOptions {
 
 export interface MobileNudgeView {
   readonly element: HTMLElement
+  /** True while the home screen prompt is eligible to appear or showing (not dismissed, not standalone, mobile browser). */
+  readonly pending: boolean
   notifyWorldReturn(): void
   sync(): void
   dispose(): void
@@ -181,6 +183,9 @@ export function mountMobileNudge(parent: HTMLElement, opts: MobileNudgeOptions):
 
   return {
     element,
+    get pending(): boolean {
+      return !disposed && !dismissedInSession && shouldShowMobileNudge(controller.snapshot(), opts.storage)
+    },
     notifyWorldReturn: () => {
       triggered = true
       sync()

@@ -1,3 +1,5 @@
+import { clearLandChainPatch, landChainPatch, showStemBend } from '../chainSlots'
+import { timberSite, timberOf, growTimber } from '../timber'
 import * as THREE from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { ARCHIPELAGO_LOOK } from '../../../../shared/water/surfBreaks'
@@ -6,9 +8,10 @@ import type { System } from '../../../core/Game'
 import type { RAPIER } from '../../../core/physics'
 import { qualityBudget, resolvedQualityProfile } from '../../../core/quality'
 import { viewState } from '../../../core/renderOptions'
+import { lodFadeValue, LOD_FADE_SHOWN } from '../../lod/lodFadeNode'
+import { LodField, lodViewFactor, registerLodKind } from '../../lod/lodTransitions'
 import { seaLevel } from '../../seaLevel'
 import { AlienSkyMesh } from '../../sky/AlienSkyMesh'
-import { shadowQuality } from '../../sky/skyParams'
 import { waterSeaFrozen } from '../../water/params'
 import {
   AstraFloraPhysics,
@@ -17,20 +20,55 @@ import {
   type SolidTrunkSite,
   type SpringPlantSite,
 } from '../astraFloraPhysics'
+import { PlantShadows } from '../plantShadows'
 import type { HeightSampler } from '../sampler'
 import { worldSeaKind } from '../settings'
-import { buildTropicFloraLayout, hasLagoonDepth, type TropicFloraLayout } from './tropicLayout'
+import { drain, type SliceStep } from '../../../core/sliced'
+import type { PlantSpace } from '../plantSpace'
+import { hasLagoonDepth, MAX_TROPIC_CANOPY, MAX_TROPIC_LAGOON, settleTropicFlora, type TropicFloraLayout } from './tropicLayout'
 import {
   createTropicAtlasTexture,
   createTropicLandMaterial,
   createTropicLagoonMaterial,
+  TROPIC_SHADOWS,
   TROPIC_UNIFORMS,
 } from './tropicMaterial'
-import { grow, species } from './tropicSpecies'
+import { grow, growShadow, species } from './tropicSpecies'
+import { FloatingPads, newPad, type Pad, type PadMover } from '../floatingPads'
+import { padMovers } from '../padMovers'
+import { structuralOccupancy, type SceneryOccupancy } from '../sceneryOccupancy'
 
 type Site = TropicFloraLayout['canopy' | 'lagoon'][number]
-type Candidate = { site: Site; position: THREE.Vector3; distance: number; tilt: THREE.Quaternion }
-type Batch = { mesh: THREE.InstancedMesh; cost: number }
+type Candidate = { site: Site; index: number; position: THREE.Vector3; distance: number; tilt: THREE.Quaternion; pad?: Pad; motion?: { vx: number; vz: number } }
+type Batch = { mesh: THREE.InstancedMesh; cost: number; fade: THREE.InstancedBufferAttribute }
+
+/**
+ * The Tropic plants' levels (issue 1015). A plant's level is its own: its distance for its
+ * size, with a margin either side of each switch and a timed cross-fade (lodTransitions.ts).
+ * Before, 16 full-detail slots and one triangle allowance were dealt nearest first among the
+ * plants in view, so driving toward a grove or turning the camera changed trees' levels with
+ * none of them crossing a line, each in one frame.
+ *
+ * Reaches are metres for a plant of scale 1 at the level's detail share. A phone draws its
+ * full and mid shapes over a shorter reach: it used to hold them to 3 full trees and 68,000
+ * triangles by dealing, and the shorter reach is what holds the cost now. Counted beside 220 trees
+ * of seed 751482 at High on a phone, half the views submit under 39,000 and 19 in 20 under 67,000.
+ */
+const tropicView = { detail: 1, mobile: false }
+const PHONE_FULL_SHARE = 0.35
+const PHONE_MID_SHARE = 0.4
+const reachesFor = (full: number, mid: number) => () => {
+  const { detail, mobile } = tropicView
+  return [full * detail * (mobile ? PHONE_FULL_SHARE : 1), mid * detail * (mobile ? PHONE_MID_SHARE : 1)]
+}
+const LEVELS = ['hero', 'mid', 'far'] as const
+/** Every canopy tree casts one mid shape of its own, whatever level is drawn (#1007). */
+export const TROPIC_CANOPY_LOD = registerLodKind({
+  id: 'tropic.canopy', levels: LEVELS, reaches: reachesFor(39, 108), transition: 'dither', shadow: 'separate',
+})
+export const TROPIC_LAGOON_LOD = registerLodKind({
+  id: 'tropic.lagoon', levels: LEVELS, reaches: reachesFor(24, 68), transition: 'dither', shadow: 'none',
+})
 
 const CELL = 32
 const empty = (): TropicFloraLayout => ({ canopy: [], lagoon: [], coveCount: 0, openCorridorShare: 1 })
@@ -48,15 +86,22 @@ const counts = () => ({
 /** Tropic living canopy and lagoon gardens with solid Cathedral Fig trunks and springy flora (#710, #802). */
 export class TropicFlora implements System {
   readonly group = new THREE.Group()
-  private readonly warmGroup = new THREE.Group()
+  /** The canopy's shadows. The lagoon plants float too low to throw one. */
+  private readonly shadows = new PlantShadows(this.group, TROPIC_SHADOWS)
+  private casters: THREE.BufferGeometry[] = []
   private readonly physics: AstraFloraPhysics
   private atlas?: ReturnType<typeof createTropicAtlasTexture>
   private materials: THREE.Material[] = []
   private batches: Batch[][] = []
-  private warmMeshes: THREE.InstancedMesh[] = []
   private layout = empty()
   private layoutPending = false
   private candidates: Candidate[] = []
+  /** Each plant's level and fade, land plants and lagoon plants (indexed as `candidates`). */
+  private fields: [LodField, LodField] = [new LodField(TROPIC_CANOPY_LOD, 0), new LodField(TROPIC_LAGOON_LOD, 0)]
+  /** Plants part way through a fade: while any are, the draw runs with a still camera too. */
+  private fading = 0
+  /** Seconds since the levels were last advanced. */
+  private elapsed = 0
   private cells = new Map<number, Candidate[]>()
   private cellsPerSide = 1
   private visible: Candidate[] = []
@@ -77,11 +122,9 @@ export class TropicFlora implements System {
   private readonly lastCamera = new THREE.Matrix4()
   private readonly sphere = new THREE.Sphere()
   private readonly matrix = new THREE.Matrix4()
+  private fernNeck = 0
   private readonly color = new THREE.Color()
   private readonly scale = new THREE.Vector3()
-  private readonly warmPos = new THREE.Vector3()
-  private readonly warmQuat = new THREE.Quaternion()
-  private readonly warmScale = new THREE.Vector3(0.001, 0.001, 0.001)
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -91,11 +134,10 @@ export class TropicFlora implements System {
     world?: RAPIER.World,
   ) {
     this.group.name = 'tropic-flora'
-    this.warmGroup.name = 'tropic-flora-warm'
     this.physics = new AstraFloraPhysics(world, ground.data.size, () => {
       this.dirty = true
     })
-    scene.add(this.group, this.warmGroup)
+    scene.add(this.group)
     // The game builds terrain before the lobby shell exists. Wait for entry.
     if (!renderer || typeof document === 'undefined') this.rebuild()
   }
@@ -122,7 +164,26 @@ export class TropicFlora implements System {
 
   stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]) {
     this.physics.stepSprings(body, dt, extraBodies)
+    // Drawn again while any pad is off its root, and once more as the last comes home.
+    const moving = this.pads.step(dt, padMovers(body, extraBodies, this.movers))
+    if (moving || this.padsMoving) this.dirty = true
+    this.padsMoving = moving
   }
+
+  /** Lily pads and lotuses slide out of a hull's way (issue 1011): no body to drive through. */
+  readonly pads = new FloatingPads(0, {
+    level: () => this.layoutSea,
+    // The depth hasLagoonDepth plants a pad's rim with.
+    afloat: (x, z, level) => level - this.ground.heightAt(x, z) >= 0.16,
+    taken: (x, z, radius) => {
+      let met = !!this.taken?.overlaps(x, z, radius, 0)
+      if (!met) this.physics.forEachSolidTrunkNear(x, z, radius, () => { met = true })
+      return met
+    },
+  })
+  private taken?: SceneryOccupancy
+  private readonly movers: PadMover[] = []
+  private padsMoving = false
 
   private enabled() {
     const settings = this.ground.data.settings
@@ -161,13 +222,9 @@ export class TropicFlora implements System {
     this.revision++
     this.layoutPending = false
     this.physics.clear()
-    for (const mesh of this.warmMeshes) {
-      mesh.removeFromParent()
-      mesh.dispose()
-    }
-    this.warmMeshes = []
     for (const tiers of this.batches)
       for (const { mesh } of tiers) {
+        if (mesh.userData.chainPatch !== undefined) clearLandChainPatch(mesh.userData.chainPatch)
         mesh.dispose()
         mesh.geometry.dispose()
       }
@@ -175,10 +232,13 @@ export class TropicFlora implements System {
     deferTextureDispose(this.atlas?.texture)
     this.atlas = undefined
     this.sky = undefined
+    this.shadows.clear()
+    this.dropCasters()
     this.group.clear()
     this.materials = []
     this.batches = []
     this.layout = empty()
+    this.pads.setPads(this.ground.data.size, [])
     this.candidates = []
     this.cells.clear()
     this.visible = []
@@ -195,13 +255,17 @@ export class TropicFlora implements System {
     ]
     this.batches = species.map((name, kind) =>
       ['hero', 'mid', 'far'].map((tier, lod) => {
-        const geometry = grow(kind, lod)
-        // The cheapest mesh costs 290 triangles. Even a single-species vista cannot
-        // fill more slots than the frame budget allows.
+        const geometry = lod === 0 ? growTimber(grow, kind, 802 + kind) : grow(kind, lod)
         const cost = geometry.index!.count / 3
-        const capacity = Math.min(lod === 0 ? 16 : Infinity, Math.floor(this.budget() / cost))
+        // Room for every plant of the world at any level: which level a plant takes is its
+        // own business, so no level may run out of slots.
+        const capacity = kind < 2 ? MAX_TROPIC_CANOPY : MAX_TROPIC_LAGOON
+        const fade = new THREE.InstancedBufferAttribute(new Float32Array(capacity).fill(LOD_FADE_SHOWN), 1)
+        fade.setUsage(THREE.StreamDrawUsage)
+        geometry.setAttribute('lodFade', fade)
         const mesh = new THREE.InstancedMesh(geometry, this.materials[kind >> 1], capacity)
         mesh.name = name + ' ' + tier
+        if (kind === 0) mesh.userData.chainPatch = landChainPatch()
         mesh.frustumCulled = false
         mesh.receiveShadow = true
         mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
@@ -210,9 +274,25 @@ export class TropicFlora implements System {
         mesh.count = 0
         mesh.visible = false
         this.group.add(mesh)
-        return { mesh, cost }
+        return { mesh, cost, fade }
       }),
     )
+  }
+
+  /**
+   * Dedicated silhouette-matched shadow caster for PlantShadows (#1007, #954). Shares the exact
+   * wind-sway attributes and rng layout as the drawn canopy without sub-texel trunk scars,
+   * croziers, or hanging vine threads, and binds a constant full-visibility `lodFade` stream.
+   */
+  private casterShape(shape: THREE.BufferGeometry): THREE.BufferGeometry {
+    shape.setAttribute('lodFade', new THREE.InstancedBufferAttribute(new Float32Array(MAX_TROPIC_CANOPY).fill(LOD_FADE_SHOWN), 1))
+    this.casters.push(shape)
+    return shape
+  }
+
+  private dropCasters() {
+    for (const shape of this.casters) shape.dispose()
+    this.casters = []
   }
 
   private cellKey(cx: number, cz: number): number {
@@ -220,46 +300,65 @@ export class TropicFlora implements System {
     return (((cz % n) + n) % n) * n + (((cx % n) + n) % n)
   }
 
+  // The mushrooms need the canopy before the renderer warms up. Give both consumers
+  // one plan, tied to this ground and water level, independent of graphics quality.
+  private planting?: { data: HeightSampler['data']; sea: number; space: PlantSpace; layout: Readonly<TropicFloraLayout> }
+
+  *planSteps(): Generator<SliceStep, void> {
+    const data = this.ground.data, sea = seaLevel()
+    this.planting = undefined
+    if (Math.round(data.settings.look) !== ARCHIPELAGO_LOOK) return
+    // Ask even when nothing changed here. A link may have settled the plan for another
+    // waterline, and the shore birds wait for this one. A known plan costs nothing.
+    const { space, layout } = yield* settleTropicFlora(data, sea)
+    if (this.ground.data === data) this.planting = { data, sea, space, layout }
+  }
+
+  canopySpace(): PlantSpace | undefined {
+    drain(this.planSteps())
+    return this.planting?.space
+  }
+
   private populateLayout() {
     this.layoutPending = false
     this.layoutSea = seaLevel()
-    this.layout = buildTropicFloraLayout(this.ground.data, this.layoutSea, 1, false)
+    drain(this.planSteps())
+    this.layout = this.planting?.layout ?? empty()
     const size = this.ground.data.size
     const half = size * 0.5
     this.cellsPerSide = Math.max(1, Math.round(size / CELL))
     this.cells.clear()
-    this.candidates = [...this.layout.canopy, ...this.layout.lagoon].map((site) => {
-      const item: Candidate = { site, position: new THREE.Vector3(), distance: 0, tilt: new THREE.Quaternion() }
+    this.candidates = [...this.layout.canopy, ...this.layout.lagoon].map((site, index) => {
+      const item: Candidate = { site, index, position: new THREE.Vector3(), distance: 0, tilt: new THREE.Quaternion() }
       const key = this.cellKey(Math.floor((site.x + half) / CELL), Math.floor((site.z + half) / CELL))
       let bucket = this.cells.get(key)
       if (!bucket) this.cells.set(key, (bucket = []))
       bucket.push(item)
       return item
     })
+    // Dedicated silhouette-matched shadow caster for each canopy tree. Phones never cast these.
+    this.shadows.clear()
+    this.dropCasters()
+    if (!this.mobile)
+      for (const kind of [0, 1] as const) this.shadows.kind(species[kind], this.casterShape(growShadow(kind, 802 + kind)), this.materials[0])
     const trunks: SolidTrunkSite[] = []
     const springs: SpringPlantSite[] = []
+    const pads: Pad[] = []
     const sunscrollShape = this.batches[0]?.[1]
       ? cachedAstraChainShape('tropic:sunscroll', this.batches[0][1].mesh.geometry)
       : null
-    const tidewheelShape = this.batches[2]?.[1]
-      ? cachedAstraChainShape('tropic:tidewheel', this.batches[2][1].mesh.geometry)
-      : null
-    const moonfireShape = this.batches[3]?.[1]
-      ? cachedAstraChainShape('tropic:moonfire', this.batches[3][1].mesh.geometry)
-      : null
+    this.fernNeck = sunscrollShape?.neck ?? 0
     for (const item of this.candidates) {
       const site = item.site
       if ('y' in site) {
+        if (!this.mobile) this.shadows.plant(site.variant, site.x, site.y, site.z, site.yaw, site.scale, site.scale, item.tilt)
         if (site.kind === 'cathedral-fig') {
-          trunks.push({
-            x: site.x,
-            y: site.y,
-            z: site.z,
-            radius: 0.85 * site.scale,
-            height: 6.2 * site.scale,
-          })
+          trunks.push(timberSite(site, timberOf(grow, 1, 803), site.scale, site.scale, this.ground))
         } else if (sunscrollShape) {
           springs.push({
+            wood: timberOf(grow, 0),
+            bow: true,
+            motion: lean => { item.motion = lean },
             x: site.x,
             y: site.y,
             z: site.z,
@@ -272,26 +371,15 @@ export class TropicFlora implements System {
           })
         }
       } else {
-        const shape = site.kind === 'tidewheel' ? tidewheelShape : moonfireShape
-        if (shape) {
-          springs.push({
-            x: site.x,
-            y: this.layoutSea,
-            z: site.z,
-            yaw: site.yaw,
-            girth: site.scale,
-            scale: site.scale,
-            radius: site.radius,
-            shape,
-            soft: true,
-            softBend: 0.42,
-            wake: site.radius + 12,
-            tilt: item.tilt,
-          })
-        }
+        pads.push((item.pad = newPad(site.x, site.z, site.radius)))
       }
     }
+    this.shadows.ready(size)
     this.physics.setSites(size, trunks, springs)
+    this.taken = pads.length ? structuralOccupancy(this.ground.data) : undefined
+    this.pads.setPads(size, pads)
+    this.fields = [new LodField(TROPIC_CANOPY_LOD, this.candidates.length), new LodField(TROPIC_LAGOON_LOD, this.candidates.length)]
+    this.fading = 0
     this.dirty = true
   }
 
@@ -379,37 +467,11 @@ export class TropicFlora implements System {
 
   *precompileMeshes() {
     if (!this.atlas || !this.batches.length) return
-    // Yield 1-instance hidden warm-up meshes for both land and lagoon materials so
-    // every WebGPU/Vulkan/WebGL2 driver compiles both pipelines behind cover even
-    // when no cove or hero tree sits in the arrival frustum.
-    if (!this.warmMeshes.length) {
-      const specs: [number, boolean][] = [
-        [0, false],
-        [2, false],
-      ]
-      if (!this.mobile) specs.push([0, true])
-      for (const [kind, castShadow] of specs) {
-        const geo = this.batches[kind][2].mesh.geometry
-        const mesh = new THREE.InstancedMesh(geo, this.materials[kind >> 1], 1)
-        mesh.name = kind < 2 ? 'Tropic canopy warm-up' : 'Tropic lagoon warm-up'
-        mesh.visible = false
-        mesh.frustumCulled = false
-        mesh.castShadow = castShadow
-        mesh.receiveShadow = true
-        mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
-        mesh.setColorAt(0, this.color.setScalar(1))
-        mesh.instanceColor!.setUsage(THREE.StreamDrawUsage)
-        this.warmGroup.add(mesh)
-        this.warmMeshes.push(mesh)
-      }
-    }
-    this.camera.getWorldDirection(this.warmPos).multiplyScalar(4).add(this.camera.position)
-    this.matrix.compose(this.warmPos, this.warmQuat.identity(), this.warmScale)
-    for (const mesh of this.warmMeshes) {
-      mesh.setMatrixAt(0, this.matrix)
-      mesh.instanceMatrix.needsUpdate = true
-      yield mesh
-    }
+    // Three sizes the matrix buffer from instance capacity. A one-slot
+    // proxy misses the lagoon vertex shader and the other LODs' graphs.
+    // HiddenMeshes restores visibility after the draw. Leave live counts alone.
+    for (const tiers of this.batches) for (const { mesh } of tiers) yield mesh
+    yield* this.shadows.warm(this.camera)
   }
   precompileQualityMeshes() {
     return this.precompileMeshes()
@@ -427,6 +489,7 @@ export class TropicFlora implements System {
     } else if (this.layoutPending) {
       this.populateLayout()
     }
+    if (dt > 0) this.elapsed += Math.min(0.1, dt)
     this.draw()
     if (dt > 0) {
       TROPIC_UNIFORMS.time.value += Math.min(0.1, dt)
@@ -437,18 +500,18 @@ export class TropicFlora implements System {
     }
   }
 
-  private budget() {
-    return this.mobile ? 68000 : 420000
-  }
-
   private draw() {
     const { camera, mobile } = this
     const detail = qualityBudget(mobile ? 'mobile' : 'desktop').detail
     const water = seaLevel()
     camera.updateMatrixWorld()
+    this.shadows.update(camera, true, this.dirty)
     this.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
-    if (!this.dirty && this.drawnSea === water && this.detail === detail && this.lastCamera.equals(this.projection))
+    if (!this.dirty && !this.fading && this.drawnSea === water && this.detail === detail && this.lastCamera.equals(this.projection)) {
+      // Nothing is fading, so time spent standing still is not owed to the next fade.
+      this.elapsed = 0
       return
+    }
     this.lastCamera.copy(this.projection)
     this.drawnSea = water
     this.detail = detail
@@ -457,10 +520,8 @@ export class TropicFlora implements System {
     const treeFar = Math.min(this.drawDistance, (mobile ? 340 : 720) * detail)
     const waterFar = Math.min(this.drawDistance, (mobile ? 135 : 230) * detail)
     const u = TROPIC_UNIFORMS
-    u.eye.value.copy(camera.position)
     u.near.value = treeFar * 0.85
     u.band.value = treeFar * 0.15
-    u.shadowFar.value = 90 * detail
     u.lagoonFar.value = waterFar
     u.lagoonBand.value = waterFar * 0.16
     const size = this.ground.data.size,
@@ -470,13 +531,14 @@ export class TropicFlora implements System {
     const visit = (list: readonly Candidate[]) => {
       for (let i = 0; i < list.length; i++) {
         const item = list[i]
-        const { site, position } = item
+        const { site, position, pad } = item
         const land = 'y' in site
         const dx = wrapDelta(eye.x, site.x, size),
           dz = wrapDelta(eye.z, site.z, size)
         const reach = land ? treeFar : waterFar
         if (dx * dx + dz * dz > reach * reach) continue
         position.set(eye.x + dx, land ? site.y : water, eye.z + dz)
+        if (pad) { position.x += pad.ox; position.y -= 0.12 * pad.sink; position.z += pad.oz }
         const d2 = position.distanceToSquared(eye)
         if (d2 > reach * reach) continue
         this.sphere.center.copy(position)
@@ -503,56 +565,63 @@ export class TropicFlora implements System {
         }
       }
     }
+    // Nearest first, so near leaves hide far ones before those are shaded. Order only: no level
+    // depends on it.
     this.visible.sort((a, b) => a.distance - b.distance)
-    for (const tiers of this.batches) for (const { mesh } of tiers) mesh.count = 0
-
-    // Reserve distant silhouettes first, then spend the remaining budget on
-    // nearby heroes and mid detail. One shared cap across land and lagoon.
-    let reserve = 0,
-      end = 0
-    for (const { site } of this.visible) {
-      const cost = this.batches[site.variant][2].cost
-      if (reserve + cost > this.budget() * 0.48) break
-      reserve += cost
-      end++
+    // Sorting by distance can give an old slot to a different fern.
+    for (const tiers of this.batches) for (const { mesh } of tiers) {
+      if (mesh.userData.chainPatch !== undefined) clearLandChainPatch(mesh.userData.chainPatch)
+      mesh.count = 0
     }
-    let heroes = 0,
-      total = 0
-    for (let i = 0; i < end; i++) {
-      const { site, position, distance, tilt } = this.visible[i]
+
+    // Each plant asks for its own level. One changing level is drawn at both for the fade.
+    tropicView.detail = detail
+    tropicView.mobile = mobile
+    const view = lodViewFactor((camera as THREE.PerspectiveCamera).fov)
+    const reaches = [TROPIC_CANOPY_LOD.reaches(), TROPIC_LAGOON_LOD.reaches()]
+    const dt = this.elapsed
+    this.elapsed = 0
+    for (const field of this.fields) field.begin()
+    let total = 0
+    for (const { site, index, position, distance, tilt, pad, motion } of this.visible) {
       const land = 'y' in site
+      const which = land ? 0 : 1
+      const field = this.fields[which]
       const tiers = this.batches[site.variant]
-      reserve -= tiers[2].cost
-      const available = this.budget() - total - reserve
-      const hero = distance < (land ? 39 : 24) * detail && heroes < (mobile ? 3 : 16)
-      const mid = distance < (land ? 108 : 68) * detail
-      const lod = hero && tiers[0].cost <= available ? 0 : mid && tiers[1].cost <= available ? 1 : 2
-      if (!lod) heroes++
-      const { mesh, cost } = tiers[lod]
-      const slot = mesh.count++
+      const lod = field.step(index, (distance * view) / site.scale, dt, reaches[which])
+      const mix = field.mix[index]
       composeTiltedMatrix(
         this.matrix,
         position.x,
         position.y,
         position.z,
-        site.yaw,
+        site.yaw + (pad?.turn ?? 0),
         site.scale,
         site.scale,
         site.scale,
-        tilt,
+        land ? undefined : tilt,
       )
-      mesh.setMatrixAt(slot, this.matrix)
-      mesh.setColorAt(slot, this.color.setScalar(site.tint))
-      total += cost
+      this.color.setScalar(site.tint)
+      for (const leaving of mix < 1 ? [false, true] : [false]) {
+        const { mesh, cost, fade } = tiers[leaving ? field.from[index] : lod]
+        if (mesh.count >= mesh.instanceMatrix.count) continue
+        const slot = mesh.count++
+        const patch = mesh.userData.chainPatch
+        if (patch !== undefined) showStemBend(patch, slot, tilt, this.fernNeck, site.scale, position, motion)
+        mesh.setMatrixAt(slot, this.matrix)
+        mesh.setColorAt(slot, this.color)
+        fade.array[slot] = lodFadeValue(mix, leaving)
+        total += cost
+      }
     }
+    this.fading = this.fields[0].fading + this.fields[1].fading
     let draws = 0
-    for (const [kind, tiers] of this.batches.entries())
-      for (const [lod, { mesh }] of tiers.entries()) {
+    for (const tiers of this.batches)
+      for (const { mesh, fade } of tiers) {
         mesh.visible = mesh.count > 0
-        mesh.castShadow = !mobile && shadowQuality.value > 0 && kind < 2 && lod < 2
         if (!mesh.visible) continue
         draws++
-        for (const attr of [mesh.instanceMatrix, mesh.instanceColor!]) {
+        for (const attr of [mesh.instanceMatrix, mesh.instanceColor!, fade]) {
           attr.clearUpdateRanges()
           attr.addUpdateRange(0, mesh.count * attr.itemSize)
           attr.needsUpdate = true
@@ -576,6 +645,6 @@ export class TropicFlora implements System {
     this.disposed = true
     this.warmedForEntry = false
     this.clear()
-    this.scene.remove(this.group, this.warmGroup)
+    this.scene.remove(this.group)
   }
 }

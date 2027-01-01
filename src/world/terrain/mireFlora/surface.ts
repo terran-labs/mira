@@ -1,11 +1,14 @@
 import * as T from 'three/webgpu'
 import {
-  attribute, float, mix, normalViewGeometry, positionWorld, positionViewDirection,
+  Fn, attribute, float, mix, modelWorldMatrix, normalViewGeometry, positionLocal, positionPrevious, positionWorld, positionViewDirection,
   sin, smoothstep, texture, uniform, varying, vec3, vec4,
 } from 'three/tsl'
 import { applyCurve } from '../../curve'
+import { rootInGround } from '../vegBlend'
 import { resolvedQualityProfile } from '../../../core/quality'
+import { lodDitherKeep } from '../../lod/lodFadeNode'
 import { MIRE_LOOK } from '../../water/mireGlow'
+import { drawnWaterLift } from '../../water/drawnWaterLift'
 import { BarkMaterial } from '../barkGround'
 import { rng } from '../noise'
 
@@ -76,11 +79,15 @@ export function paintVeins(seed: number): T.Texture {
 
 
 // Wrap light around the thin margins and shade a luminous core behind the
-// vessels. Keeping depth writes avoids sorting overlapping transparent instances.
-export function surface(atlas: T.Texture) {
-  const seconds = uniform(0), daylight = uniform(1)
+// vessels. Keeping depth writes avoids sorting overlapping transparent instances. `masked`
+// (lodTransitions.solidMask) hands a plant over from one shape to the next pixel by pixel.
+// `land` is given for the pads and lotuses: a material of their own, on the land plants' clock and daylight, that rides
+// the water. Only they pay for reading it.
+type Clock = { seconds: T.UniformNode<'float', number>; daylight: T.UniformNode<'float', number> }
+export function surface(atlas: T.Texture, masked: boolean, land?: Clock, clock: Clock | undefined = land) {
+  const seconds = clock?.seconds ?? uniform(0), daylight = clock?.daylight ?? uniform(1)
   const material = new BarkMaterial({ side: T.DoubleSide })
-  material.name = 'Mire foliage'
+  material.name = land ? 'Mire floating foliage' : 'Mire foliage'
   material.userData.foliage = true
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
   const N = normalViewGeometry
@@ -120,6 +127,22 @@ export function surface(atlas: T.Texture) {
   const glow = lamp.xyz.mul(core.mul(2.6).add(lamp.w)).add(vec3(1, .77, .42).mul(core.pow(2).mul(daylight.mul(-.6).add(1))))
     .add(vein.mul(pearl.mul(daylight.mul(.25)).add(petal.xyz.mul(petal.w)))).add(vec3(.37, 1, .84).mul(edge.mul(daylight.mul(.69))))
   material.emissiveNode = glow.mul(pulse).add(scatter)
+  if (land) {
+    // A pad or lotus rides the water drawn under each point of it, wakes and chop included (#1011).
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    material.positionNode = Fn((_: unknown[], builder: any) => {
+      const p = positionLocal.toVar()
+      p.y.addAssign(drawnWaterLift(modelWorldMatrix.mul(vec4(p, 1)).xz))
+      if (builder.needsPreviousData()) positionPrevious.addAssign(p.sub(positionLocal))
+      return p
+    })()
+    if (masked) material.maskNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
+    // No foot in the ground: the bed is at least .35 m down (poolFits), and a leaf takes its colour from the lowest 3 cm.
+  } else {
+    // With the foot's share of the sky, in one input: a pixel shader has sixteen, and one stays free.
+    if (masked) material.maskNode = lodDitherKeep(material.sharedInput(vec3(attribute<'float'>('lodFade', 'float'), 0, 0)).x)
+    rootInGround(material, { layers: { shore: true }, wood })
+  }
   applyCurve(material, 'instance')
   return { material, seconds, daylight }
 }

@@ -8,9 +8,9 @@
  * - Entry campaign tag (?ref=): read once at first load, cleaned (lower-case letters, digits,
  *   dash, at most 24 characters, else dropped), kept for the tab, and sent with each hello.
  *   It never selects a room or a world; src/ui/LobbyAddress.ts removes it from the bar.
- * - Reports to /e: at most CRASHES_PER_PAGE crash reports (one per distinct stack) and
- *   EVENTS_PER_PAGE health events per page load, sent with sendBeacon (fetch with keepalive
- *   as a fallback), never awaited, never retried. A crash loop costs a handful of requests.
+ * - Reports to /e: at most CRASHES_PER_PAGE crash reports (one per distinct stack),
+ *   EVENTS_PER_PAGE health events and one first-entry result per page load.
+ *   The entry result uses credential-free keepalive fetch, never awaited or retried.
  */
 import { levelNumber, qualityLevel } from '../core/quality'
 import { deviceClassSync as deviceClass } from '../core/device'
@@ -22,6 +22,7 @@ declare const __MIRA_BUILD__: string | undefined
 
 export const CRASHES_PER_PAGE = 5
 export const EVENTS_PER_PAGE = 10
+export const ENTRY_MAX_SECONDS = 999
 const AID_KEY = 'mira.aid'
 const REF_KEY = 'mira.ref'
 const REF_ARRIVED_KEY = 'mira.ref.arrived'
@@ -134,7 +135,7 @@ export interface ReportContext { backend?: string; recipe?: string; vehicle?: st
 let context: () => ReportContext = () => ({})
 export function setReportContext(read: () => ReportContext): void { context = read }
 
-let crashes = 0, events = 0
+let crashes = 0, events = 0, entrySent = false
 const stacksSent = new Set<string>()
 /** The rate key travels in the address (?k=), so the server can limit before reading a body. */
 type Send = (body: string, key: string, privatePost?: boolean) => void
@@ -173,6 +174,7 @@ export function setReportTransport(fn: Send): void {
   send = fn
   crashes = 0
   events = 0
+  entrySent = false
   arrivedNoStorage = false
   invited = false
   inviteCount = 0
@@ -221,6 +223,29 @@ export function reportEvent(kind: ClientEvent, attempt = 0, ref?: string): void 
     }
     const safeAttempt = Number.isFinite(attempt) ? Math.max(0, Math.round(attempt)) : 0
     send(JSON.stringify({ ...body, type: 'event', kind, attempt: safeAttempt }), key)
+  } catch { /* never affects play */ }
+}
+
+/** No socket text, room address or persistent identifier. Zero means no close was observed. */
+export function reportRoomEvent(kind: 'room_stop' | 'room_move' | 'room_drop', code = 0): void {
+  try {
+    if (events >= EVENTS_PER_PAGE) return
+    events++
+    send(JSON.stringify({ type: 'event', kind, code, build: buildVersion(), device: deviceClass() }), PAGE_KEY, true)
+  } catch { /* never affects play */ }
+}
+
+/** Report only the first covered warm-up. Use the page key and omit identity and room context. */
+export function reportEntry(outcome: 'done' | 'giveup', durationMs: number, renderer: 'webgpu' | 'webgl'): void {
+  if (entrySent) return
+  entrySent = true
+  try {
+    if (typeof navigator === 'undefined' || navigator.webdriver || !Number.isFinite(durationMs) || durationMs < 0) return
+    // Round up so 15,001 ms counts as over 15 seconds but 15,000 ms does not.
+    const attempt = Math.min(ENTRY_MAX_SECONDS, Math.ceil(durationMs / 1000))
+    const kind = outcome === 'done' ? 'entry_done' : 'entry_giveup'
+    const backend = renderer === 'webgl' ? 'webgl2' : renderer
+    send(JSON.stringify({ type: 'event', kind, attempt, backend, device: deviceClass(), build: buildVersion() }), PAGE_KEY, true)
   } catch { /* never affects play */ }
 }
 

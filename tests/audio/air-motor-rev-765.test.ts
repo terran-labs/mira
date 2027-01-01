@@ -14,7 +14,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { GameAudio } from '../../src/audio'
-import { motionMix, voiceProfile, type MotionAudio } from '../../src/audio/Engine'
+import { gasVoice, motionMix, voiceProfile, type MotionAudio } from '../../src/audio/Engine'
 import { omegaMix } from '../../src/audio/omegaVoice'
 import {
   engineIdle,
@@ -264,4 +264,15 @@ describe('#765 airborne throttle reapplication revs motor across all wheeled and
       }
     })
   }
+})
+
+it('places cold-gas puffs on the firing side and keeps main bells lower than attitude jets', () => {
+  const idle = { belly: 0, boost: 0, retro: 0, yaw: 0, roll: 0, pitch: 0 }
+  for (const side of [-1, 1]) {
+    const roll = gasVoice({ ...idle, roll: side }, 0.45)
+    expect(roll.pan * side).toBeGreaterThan(0)
+    expect(gasVoice({ ...idle, yaw: side }, 0.45).pan * side).toBeLessThan(0)
+    expect(roll.hz).toBeGreaterThan(gasVoice({ ...idle, belly: 1 }, 1).hz)
+  }
+  expect(gasVoice({ ...idle, retro: 1 }, 1).hz).toBeGreaterThan(gasVoice({ ...idle, boost: 1 }, 1).hz)
 })

@@ -27,7 +27,7 @@ import { SIERRA_SMALL_GROUPS } from '../../creatures/worldFauna/speciesSmall'
 import { reachableFloor, reachableMouthFloor } from './mouthApproach'
 import { subSeed } from '../noise'
 import { carveCavern } from './cavernLayout'
-import { type CavernPlacement, deriveOpeningParams, floorAt, toWorld } from './cavernShape'
+import { type CavernPlacement, deriveOpeningParams, floorAt, toWorld, clearOfCaves } from './cavernShape'
 import { findUnderwaterLakeCaves, type LakeCaveBasin } from './lakeCaves'
 import { INSET_CARVE_ROAD_CLEAR } from '../terrainInsets'
 
@@ -370,15 +370,7 @@ export function findMultiLakeCliffShelter(
     if (ix < 4 || iz < 4 || ix >= n - 4 || iz >= n - 4) return 0
     return data.roadDist[iz * n + ix]
   }
-  const clearOfExisting = (x: number, z: number) => {
-    for (let i = 0; i < existing.length; i++) {
-      const ex = existing[i]
-      const minD = ex.clearRadius + 52
-      const dx = wrapDelta(x, ex.centreX, data.size), dz = wrapDelta(z, ex.centreZ, data.size)
-      if (dx * dx + dz * dz < minD * minD) return false
-    }
-    return true
-  }
+  const clearOfExisting = (x: number, z: number) => clearOfCaves(data, existing, x, z, 0, 52)
   const aboveAllLakes = (x: number, z: number, floor: number) => {
     for (let i = 0; i < lakes.length; i++) {
       const lk = lakes[i]

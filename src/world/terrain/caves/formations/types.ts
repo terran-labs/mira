@@ -2,15 +2,15 @@ import * as THREE from 'three/webgpu'
 import {
   CLEAR_LANE_HALF,
   CLEAR_LANE_TOP,
-  type CavernBranch,
+  FLOOR_LIFT,
   type CavernPlacement,
-  branchPlanDistance,
   clearLaneDistance,
   floorAt,
+  springBed,
   toLocal,
   tunnelEndS,
 } from '../cavernShape'
-import type { CavernVolume } from '../cavernVolume'
+import type { HeightSampler } from '../../sampler'
 import type { FindGeometryData } from '../caveFinds'
 
 export interface RGB {
@@ -20,6 +20,9 @@ export interface RGB {
 }
 
 export const WONDER_MODE_STONE = 0
+
+/** Horizontal extent of an attached skirt in the cave's local metres. */
+export interface HangingRoot { x: number; z: number; radius: number }
 
 export type WonderLod = 0 | 1 | 2
 
@@ -120,6 +123,11 @@ export interface WonderCheckpoint {
  * candidate formation can be verified vertex-by-vertex against `#705` clear lanes before committing.
  */
 export class WonderBuilder {
+  readonly rockData: number[] = []
+  readonly fill: number[] = []
+  readonly mouth: number[] = []
+  readonly roots: number[] = []
+  readonly hangingRoots: HangingRoot[] = []
   readonly pos: number[] = []
   readonly col: number[] = []
   readonly att: number[] = []
@@ -135,6 +143,9 @@ export class WonderBuilder {
   }
 
   rollback(cp: WonderCheckpoint): void {
+    this.rockData.length = cp.att
+    this.fill.length = this.mouth.length = cp.pos / 3
+    while (this.roots.length && this.roots[this.roots.length - 5] >= cp.pos) this.roots.length -= 5
     this.pos.length = cp.pos
     this.col.length = cp.col
     this.att.length = cp.att
@@ -160,9 +171,20 @@ export class WonderBuilder {
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
     geo.setIndex(new THREE.BufferAttribute(indices, 1))
     geo.computeVertexNormals()
+    const normals = geo.getAttribute('normal').array as Float32Array
+    for (let i = 0; i < this.roots.length; i += 5) {
+      const k = this.roots[i], t = this.roots[i + 4]
+      const x = normals[k] * (1 - t) + this.roots[i + 1] * t
+      const y = normals[k + 1] * (1 - t) + this.roots[i + 2] * t
+      const z = normals[k + 2] * (1 - t) + this.roots[i + 3] * t
+      const scale = 1 / (Math.sqrt(x * x + y * y + z * z) || 1)
+      normals[k] = x * scale
+      normals[k + 1] = y * scale
+      normals[k + 2] = z * scale
+    }
     return {
       positions,
-      normals: geo.getAttribute('normal').array as Float32Array,
+      normals,
       colors: new Float32Array(this.col),
       attrs: new Float32Array(this.att),
       indices,
@@ -173,11 +195,18 @@ export class WonderBuilder {
 
 const _loc = { s: 0, t: 0 }
 
+/** The heightfield of a cut tunnel is the intact hill overhead. Its rock
+ * floor meets the exterior at the mouth, where the lower surface wins. */
+export function laneFloor(c: CavernPlacement, x: number, z: number, planned: number, terrain: number): number {
+  const surface = c.realHole ? Math.min(terrain, springBed(c, x, z, planned + FLOOR_LIFT)) : terrain
+  return Math.max(planned, surface)
+}
+
 /**
  * Strict `#705` vertex-level clear-lane and turnaround-room check for cavern interior wonders.
  * Returns true if ANY vertex from `startFloatIndex` onward intrudes into:
  *  - the main bore or any side branch clear lane (`CLEAR_LANE_HALF + extraMargin`) between
- *    `floor + 0.35 m` and `floor + CLEAR_LANE_TOP + 0.45 m`,
+ *    the underbody and the roof, including the planned floor's relief allowance,
  *  - a dead-end chamber's turnaround room (handled inside `clearLaneDistance`), or
  *  - a cavern's recessed magma pool.
  */
@@ -186,7 +215,31 @@ export function verticesReachClearLane(
   pos: readonly number[],
   startFloatIndex: number,
   extraSideMargin = 0.45,
+  ground?: HeightSampler,
 ): boolean {
+  return laneScale(c, pos, startFloatIndex, extraSideMargin, ground) === 0
+}
+
+/** Keep the roof seam fixed and lift both lobes together. The horizontal
+ * footprint stays put, so the tightest vertex sets the scale in one pass. */
+export function fitHangingStone(
+  c: CavernPlacement, pos: number[], start: number, ground: HeightSampler,
+  anchorY: (i: number) => number,
+): boolean {
+  const scale = laneScale(c, pos, start, 0.45, ground, anchorY)
+  if (scale < 1 / 3) return false
+  if (scale < 1) for (let i = start; i < pos.length; i += 3) {
+    const y = pos[i + 1]
+    pos[i + 1] = y + Math.max(0, anchorY(i) - y) * (1 - scale)
+  }
+  return true
+}
+
+function laneScale(
+  c: CavernPlacement, pos: readonly number[], startFloatIndex: number, extraSideMargin: number,
+  ground?: HeightSampler, anchorY?: (i: number) => number,
+): number {
+  let scale = 1
   const endS = tunnelEndS(c)
   const laneHalf = CLEAR_LANE_HALF + extraSideMargin
   const mp = c.magmaPool
@@ -198,118 +251,25 @@ export function verticesReachClearLane(
     const wz = pos[i + 2] + c.centreZ
     if (mp) {
       const mdx = wx - mp.x, mdz = wz - mp.z
-      if (mdx * mdx + mdz * mdz < mpRSq) return true
+      if (mdx * mdx + mdz * mdz < mpRSq) return 0
     }
     toLocal(c, wx, wz, _loc)
     const sc = _loc.s < -c.apron ? -c.apron : _loc.s > endS ? endS : _loc.s
-    const floor = floorAt(c, sc)
-    // Low flush features below 0.32 m (rimstone pool lip) stay strictly under Leviathan UNDER_GAP (0.45 m);
-    // high ceiling features above CLEAR_LANE_TOP + 0.45 m stay strictly clear of Leviathan roof.
-    if (wy < floor + 0.32 || wy > floor + CLEAR_LANE_TOP + 0.45) continue
-    if (clearLaneDistance(c, _loc.s, _loc.t) < laneHalf) return true
+    const planned = floorAt(c, sc)
+    if (!anchorY && wy < planned + 0.32) continue
+    // The original 45 cm allowance already covers the rock floor's lift.
+    // A carved shoulder can rise farther into the lane (#1383, Alpine 7).
+    const limit = planned + CLEAR_LANE_TOP + 0.45
+    const floor = ground ? laneFloor(c, wx, wz, planned, ground.heightAt(wx, wz)) : planned
+    if (wy > limit && wy > floor + CLEAR_LANE_TOP) continue
+    if (clearLaneDistance(c, _loc.s, _loc.t) >= laneHalf) continue
+    // Do not revive sites already excluded by the original placement rule.
+    if (!anchorY || wy <= limit) return 0
+    // Allow for rounding when the mesh is packed into floats.
+    const top = floor + CLEAR_LANE_TOP + 0.001
+    const roof = anchorY(i)
+    if (roof <= top) return 0
+    scale = Math.min(scale, (roof - top) / (roof - wy))
   }
-  return false
-}
-
-/**
- * Sampled interior rock surface point in cavern-local coordinates, pre-tagged with cavern `(s, t)`,
- * height above floor, and light occlusion factor from `volume.rock`.
- */
-export interface RockAnchor {
-  x: number
-  y: number
-  z: number
-  nx: number
-  ny: number
-  nz: number
-  s: number
-  t: number
-  floorY: number
-  heightAboveFloor: number
-  light: number
-  /** Index into `c.branches`, or `-1` if along the main tunnel / main chamber. */
-  branchIndex: number
-}
-
-export interface RockSurfaceBuckets {
-  ceilings: RockAnchor[]
-  walls: RockAnchor[]
-  /** Anchors grouped per branch (matching `c.branches` indices) so Track A multi-branch layouts populate evenly. */
-  branchCeilings: RockAnchor[][]
-  branchWalls: RockAnchor[][]
-}
-
-/**
- * Collect interior non-skin rock vertices from `volume.rock` into ceiling and wall buckets,
- * excluding portals and magma pools. Runs once per lazy near build in O(V) with strided sampling.
- */
-export function indexCavernRockSurface(c: CavernPlacement, volume: CavernVolume): RockSurfaceBuckets {
-  const rock = volume.rock
-  const n = rock.skin.length
-  const ceilings: RockAnchor[] = []
-  const walls: RockAnchor[] = []
-  const allBranches: readonly CavernBranch[] = [...(c.branches ?? []), ...(c.subBranches ?? [])]
-  const branchCeilings: RockAnchor[][] = allBranches.map(() => [])
-  const branchWalls: RockAnchor[][] = allBranches.map(() => [])
-  const skylights = c.skylights ?? []
-
-  const sMin = c.portal + 4.5
-  const sMax = c.through && c.exitPortal !== undefined ? c.exitPortal - 4.5 : Infinity
-  const endS = tunnelEndS(c)
-  const mp = c.magmaPool
-  const mpRSq = mp ? (mp.radius + 2.2) ** 2 : 0
-  // Stride keeps indexing under ~0.8 ms even on massive multi-branch Track A cathedral meshes.
-  const stride = n > 24000 ? 4 : n > 12000 ? 3 : n > 6000 ? 2 : 1
-  const local = { s: 0, t: 0 }
-
-  for (let v = 0; v < n; v += stride) {
-    if (rock.skin[v] > 0.04) continue
-    const v3 = v * 3
-    const x = rock.positions[v3], y = rock.positions[v3 + 1], z = rock.positions[v3 + 2]
-    let nx = rock.normals[v3], ny = rock.normals[v3 + 1], nz = rock.normals[v3 + 2]
-    const nl = Math.hypot(nx, ny, nz)
-    if (nl < 0.5) continue
-    nx /= nl; ny /= nl; nz /= nl
-
-    const wx = x + c.centreX, wz = z + c.centreZ
-    if (mp) {
-      const mdx = wx - mp.x, mdz = wz - mp.z
-      if (mdx * mdx + mdz * mdz < mpRSq) continue
-    }
-    toLocal(c, wx, wz, local)
-    if (local.s < sMin || local.s > sMax) continue
-
-    const sc = local.s < -c.apron ? -c.apron : local.s > endS ? endS : local.s
-    const floorY = floorAt(c, sc)
-    const h = y - floorY
-    if (h < 0.25) continue
-
-    let branchIndex = -1
-    for (let bi = 0; bi < allBranches.length; bi++) {
-      if (branchPlanDistance(allBranches[bi], local.s, local.t) <= 2.4) {
-        branchIndex = bi
-        break
-      }
-    }
-
-    const occ = rock.occlusion ? rock.occlusion[v] : 0.45
-    const light = Math.max(0.32, Math.min(1, 0.3 + 0.7 * occ))
-    const anchor: RockAnchor = {
-      x, y, z, nx, ny, nz,
-      s: local.s, t: local.t,
-      floorY, heightAboveFloor: h,
-      light, branchIndex,
-    }
-    if (ny < -0.58 && h >= CLEAR_LANE_TOP + 1.15) {
-      // Never hang stalactites or drapery inside an open overhead skylight throat (#805).
-      if (skylights.some(sk => Math.hypot(local.s - sk.s, local.t - sk.t) <= sk.radius + 2.0)) continue
-      ceilings.push(anchor)
-      if (branchIndex >= 0) branchCeilings[branchIndex].push(anchor)
-    } else if (Math.abs(ny) < 0.48 && h >= 0.45 && h <= 8.5) {
-      walls.push(anchor)
-      if (branchIndex >= 0) branchWalls[branchIndex].push(anchor)
-    }
-  }
-
-  return { ceilings, walls, branchCeilings, branchWalls }
+  return scale
 }

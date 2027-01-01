@@ -25,7 +25,10 @@
  * With directional lighting enabled, the same cells also scatter the sky and the shadowed
  * sun or moon. Only additional mist attenuates the composite; material fog keeps its extinction.
  *
- * Costs: two small draws a frame and two half-float atlases (three targets with the history).
+ * Costs: two small passes a frame (inject fragment draw plus a single WebGPU compute gather pass,
+ * or a full-atlas fragment draw on WebGL 2). The constructor allocates four half-float atlases of
+ * the same size: two ping-pong inject render targets, one gather render target (WebGL 2), and one
+ * gather storage texture (WebGPU compute); each active frame writes three of them.
  * Off (post.froxelFog 0, or a level whose post.froxelSlices is 0) nothing is built or drawn.
  * With no lamp lit the two draws are skipped and the lookup is one uniform test a pixel.
  */
@@ -41,6 +44,7 @@ import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { curveFactor } from '../../world/curve'
 import { hazeNow } from '../../world/weather/fog'
+import { cameraInWater } from '../../world/water/daylight'
 import { atmosphereValue } from '../../world/weather/params'
 import type { FogBanksInput } from '../../world/weather/fog'
 import { fogValleyFalloff } from '../../../shared/previewParams'
@@ -49,14 +53,26 @@ import {
   FROXEL_LAMP_EYE_FADE_FAR, FROXEL_LAMP_EYE_FADE_NEAR, FROXEL_NEAR, FROXEL_NO_WATER_CEIL, LAMP_ROOT, LAMP_SPREAD_KEEP,
   type FroxelGrid,
 } from './froxelGrid'
+import { BeamSum } from './beamSum'
 import { froxelLampsNow } from './froxelLamps'
 import { FroxelSun, froxelTurnCut, type FroxelSunInputs } from './froxelSun'
 import type { MistMatch } from '../../world/weather/mistLayer'
 export type { FroxelSunInputs } from './froxelSun'
-import { postFroxelLampGain, postFroxelLampForward } from './params'
+import { postBeamSum, postFroxelLampGain, postFroxelLampForward } from './params'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
+
+/**
+ * Smooth underwater suppression for dry-air froxel headlight injection (#1336): 1 when the camera
+ * is in air, easing smoothly to 0 as the camera submerges so dry-air beams above the water never
+ * leak across the waterline or through Snell's window while skipping the 8-lamp loop underwater.
+ */
+export function froxelAirLampShare(camWater: number): number {
+  if (!Number.isFinite(camWater) || camWater <= 0) return 1
+  if (camWater >= 1) return 0
+  return 1 - camWater * camWater * (3 - 2 * camWater)
+}
 
 const LOG_SPAN = Math.log(FROXEL_FAR / FROXEL_NEAR)
 /** Where in a cell the sample is taken, frame after frame: a low-discrepancy walk through its depth. */
@@ -132,12 +148,15 @@ export class FroxelFogNode extends Node {
   private readonly prevView = new Matrix4()
   private readonly prevProj = new Matrix4()
   private readonly sun?: FroxelSun
+  /** The lamps' beams summed exactly in the picture (post.beamSum, #860); the cells then hold no lamp light. */
+  private readonly beams?: BeamSum
   /** Who draws the added mist (world/weather/mistLayer.ts). Fixed for the life of the node: it shapes the shaders. */
   private get mistMatch(): MistMatch { return this.sun?.inputs.mistMatch ?? 0 }
 
-  constructor(readonly grid: FroxelGrid, private readonly camera: Camera, private readonly banks: FogBanksInput | undefined, sunlight?: FroxelSunInputs) {
+  constructor(readonly grid: FroxelGrid, private readonly camera: Camera, private readonly banks: FogBanksInput | undefined, sunlight?: FroxelSunInputs, beamSum = false) {
     super('float')
     if (sunlight) this.sun = new FroxelSun(sunlight)
+    if (beamSum) this.beams = new BeamSum()
     const opts = { depthBuffer: false, generateMipmaps: false, type: HalfFloatType, minFilter: LinearFilter, magFilter: LinearFilter, wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping }
     const a = new RenderTarget(grid.atlasWidth, grid.atlasHeight, opts), b = new RenderTarget(grid.atlasWidth, grid.atlasHeight, opts)
     this.gathered = new RenderTarget(grid.atlasWidth, grid.atlasHeight, opts)
@@ -473,7 +492,9 @@ export class FroxelFogNode extends Node {
     if (!renderer) return undefined
     const camera = this.camera, u = this.u
     const { lamps, count } = froxelLampsNow()
-    const gain = Math.max(0, postFroxelLampGain.value)
+    const airLampShare = froxelAirLampShare(cameraInWater.value)
+    const activeLampCount = airLampShare > 1e-4 ? count : 0
+    const gain = Math.max(0, postFroxelLampGain.value) * airLampShare
     const air = this.sun ? Math.max(0, atmosphereValue()) : 1
     const covered = !!this.sun?.inputs.covered?.()
     const h = hazeNow(this.hazeState)
@@ -482,9 +503,9 @@ export class FroxelFogNode extends Node {
     const inAir = !this.sun || air > 0
     const scattering = this.sun && air > 0 && (h.density > 0 || this.sun.mist.value > 0 || this.sun.weatherSlope.value > 0 ||
       (banks && banks.detail.value > 0.5 && banks.weights.value.x + banks.weights.value.y + (this.mistMatch ? banks.bridge?.value ?? 0 : 0) > 0))
-    const lit = !!(inAir && (count > 0 && gain > 0 || scattering))
-    this.stats.lamps = count
-    if (count > 0) { const l = lamps[0]; this.stats.first = [l.x, l.y, l.z, l.reach, l.r, l.g, l.b] }
+    const lit = !!(inAir && (activeLampCount > 0 && gain > 0 || scattering))
+    this.stats.lamps = activeLampCount
+    if (activeLampCount > 0) { const l = lamps[0]; this.stats.first = [l.x, l.y, l.z, l.reach, l.r, l.g, l.b] }
     // Nothing shining: no draw. One more frame is drawn after the last lamp goes out, so the history clears.
     if (!lit && (!this.lit || this.sun) && !covered) {
       this.active.value = 0
@@ -499,20 +520,22 @@ export class FroxelFogNode extends Node {
     // and adaptive change blending handle moving lamps cleanly without suspension-pitch strobing.
     if (this.sun && (covered || froxelTurnCut(camera.matrixWorld, this.prevView))) this.valid = false
     for (let i = 0; i < FROXEL_LAMPS; i++) {
-      const l = lamps[i], on = i < count
+      const l = lamps[i], on = i < activeLampCount
       this.lampPlace[i].set(on ? l.x : 0, on ? l.y : 0, on ? l.z : 0, on ? l.reach : 0)
       this.lampAim[i].set(on ? l.dx : 0, on ? l.dy : 0, on ? l.dz : 1, on ? l.slope : 0)
       this.lampLight[i].set(on ? l.r : 0, on ? l.g : 0, on ? l.b : 0, on ? (l.waterY ?? FROXEL_NO_WATER_CEIL) : FROXEL_NO_WATER_CEIL)
     }
-    u.lampCount.value = lit ? count : 0
+    u.lampCount.value = lit && !this.beams ? activeLampCount : 0
     u.gain.value = gain
     u.forward.value = Math.min(0.95, Math.max(0, postFroxelLampForward.value))
     ;(u.projInv.value as Matrix4).copy(camera.projectionMatrixInverse)
     ;(u.camWorld.value as Matrix4).copy(camera.matrixWorld)
     const camPos = (u.camPos.value as Vector3).setFromMatrixPosition(camera.matrixWorld)
+    // A camera under water sees no beam that shines in the air above it, as the cells have it (#1336).
+    this.beams?.update(camPos, lamps, gain > 0 ? activeLampCount : 0, air, postBeamSum.value * airLampShare)
     let maxLampDist = 0
-    if (lit && count > 0) {
-      for (let i = 0; i < count && i < FROXEL_LAMPS; i++) {
+    if (lit && activeLampCount > 0) {
+      for (let i = 0; i < activeLampCount && i < FROXEL_LAMPS; i++) {
         const l = lamps[i]
         const d = Math.hypot(l.x - camPos.x, l.y - camPos.y, l.z - camPos.z) + l.reach + 2
         if (d > maxLampDist) maxLampDist = d
@@ -590,6 +613,9 @@ export class FroxelFogNode extends Node {
     this.valid = false
   }
 
+  /** The camera was carried by a rigid turn and the picture with it: `back` is that turn's inverse (PostChain.carryHistory). */
+  carryHistory(back: Matrix4): void { this.prevView.multiply(back) }
+
   dispose(): void {
     this.sun?.dispose()
     deferTextureDispose(this.targets[0])
@@ -620,6 +646,17 @@ export class FroxelFogNode extends Node {
         const t = clamp(d.sub(FROXEL_FAR * (1 - FROXEL_HANDOFF)).mul(1 / (FROXEL_FAR * FROXEL_HANDOFF)), 0, 1).toVar()
         out.assign(mix(near, far, f).mul(float(1).sub(t.mul(t).mul(float(3).sub(t.mul(2))))).mul(this as N))
       })
+      return out
+    })()
+  }
+
+  /** The beams' light from the eye to `distance` metres along the unit `ray` (post.beamSum, #860). Nothing is built without them. */
+  beamLight(ray: N, distance: N): N | undefined {
+    const beams = this.beams
+    if (!beams) return undefined
+    return Fn(() => {
+      const out = vec3(0).toVar()
+      If(this.active.greaterThan(0.5).and(beams.count.greaterThan(0.5)), () => { out.assign(beams.light(ray, distance)) })
       return out
     })()
   }

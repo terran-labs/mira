@@ -298,7 +298,7 @@ describe('the game client on a lost connection', () => {
     const net = Object.create(NetClient.prototype)
     const removed: number[] = []
     Object.assign(net, {
-      ctx: { onJoinStatus: vi.fn() }, conn: { state: 'closed', close: vi.fn() },
+      ctx: { onJoinStatus: vi.fn() }, conn: { state: 'closed', close: vi.fn() }, game: {},
       bots: { remote: true, vehicles: [] }, botKinds: new Map(), players: new Map([[1, {}]]), wasHost: false,
       remotes: new Map([[2, {}], [3, {}], [4, {}]]), welcomed: true, pingsSent: 5,
       clock: { reset: vi.fn() }, raceBridge: { disconnect: vi.fn() }, resetGear: vi.fn(), event: vi.fn(),

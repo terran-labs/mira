@@ -11,7 +11,7 @@
  *  - the cone colour applied twice again: three multiplies a material's colour by the mesh's
  *    instanceColor on its own, so the cones must not have one and must read their own attribute.
  */
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import type { Game, System } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
@@ -24,13 +24,20 @@ import { VEHICLE_KINDS } from '../../src/vehicles'
 import { qualityLevel } from '../../src/core/quality'
 import { params } from '../../shared/params'
 import { setFroxelVolumeEnabled } from '../../src/fx/post/froxelLamps'
-// For the fades at the end of this file (#954). Everything above them runs at the settings that ship.
+// For the fades at the end of this file (#954). Everything above them sets the handover length to 0: no fade.
 import { froxelLampDryShare } from '../../src/vehicles/effects/cones'
 import { setFroxelBeamShare } from '../../src/fx/post/froxelLamps'
 import { postCloudHandover, postFroxelBeamKeep } from '../../src/fx/post/params'
 
 const restore: (() => void)[] = []
 afterEach(() => { while (restore.length) restore.pop()!() })
+
+/** The volume draws the whole of a dry beam or none of it, as at a handover length of 0. */
+const withoutFade = () => beforeEach(() => {
+  const prev = postCloudHandover.value
+  restore.push(() => { postCloudHandover.value = prev })
+  postCloudHandover.value = 0
+})
 
 /** Every vehicle kind that throws beams, from the registry: never a list of names here. */
 const CONE_KINDS = VEHICLE_KINDS.map(v => v.kind).filter(k => hasCone(k) && k in LAMP_POSES) as (keyof typeof LAMP_POSES)[]
@@ -90,6 +97,8 @@ function rig(kind: keyof typeof LAMP_POSES, lampHeight: number, opts: { froxel: 
 }
 
 describe('headlight beams under water (#732)', () => {
+  withoutFade()
+
   it.each(CONE_KINDS)('%s: a lamp 25 m down at night throws its beam with the froxel volume on', (kind) => {
     const r = rig(kind, -25, { froxel: true, night: 1 })
     expect(r.near.visible).toBe(true)
@@ -115,6 +124,8 @@ describe('headlight beams under water (#732)', () => {
 })
 
 describe('headlight cone colour applied once (#728)', () => {
+  withoutFade()
+
   it('gives the cone meshes no instanceColor, so three never multiplies it in a second time', () => {
     const r = rig('buggy', -5, { froxel: false, night: 1 })
     expect(r.near.instanceColor).toBeNull()
@@ -138,7 +149,7 @@ describe('headlight beams while the mist volume fades, with a handover length se
       postFroxelBeamKeep.value = prev.keep
       setFroxelBeamShare(1)
     })
-    postCloudHandover.value = 0.6
+    postCloudHandover.value = postCloudHandover.def.default
     // No cone kept beside the volume (#860), so what these count is the hand over alone.
     postFroxelBeamKeep.value = 0
     setFroxelBeamShare(opts.share ?? 1)

@@ -396,16 +396,16 @@ export const DEFAULT_HOVER_TRANSITION: Readonly<HoverTransitionTune> = {
   altAirHi: 11.0,
   cushionLo: 0.05,
   cushionHi: 0.90,
-  cushionWeight: 0.20,
-  airBlendTauUp: 0.28,
+  cushionWeight: 0.30,
+  airBlendTauUp: 0.22,
   airBlendTauDown: 0.22,
   roofClearLo: 1.22,
   roofClearHi: 2.0,
   nearGroundLo: 2.0,
   nearGroundHi: 12.0,
-  airControlPower: 1.5,
-  airRateFloor: 0.30,
-  airControlGain: 6.5,
+  airControlPower: 1.25,
+  airRateFloor: 0.42,
+  airControlGain: 7.2,
   neutralAirDamper: 0.55,
   activeAirDamper: 0.28,
   leadScale: 1.25,
@@ -552,12 +552,16 @@ export function hoverTransitionEnvelope(
   const controlYield = stuntsOn * smoothstep(0.15, 0.65, demand)
 
   let descentLevel = 0
+  let descentImminent = 0
   if (assist > 0 && padFade > 0 && vy < -0.4 * rootScale && Number.isFinite(input.tImpact) && input.leadTime > 0) {
     const proxSpan = Math.max(1e-3, input.leadTime * tune.proxSpanShare)
     const timeProx = smoothstep(0, proxSpan, input.leadTime - input.tImpact)
     const downBlend = smoothstep(0.4 * rootScale, 4.5 * rootScale, -vy)
     const airRamp = smoothstep(0.05, 0.35, airTime)
-    descentLevel = timeProx * downBlend * airRamp * padFade
+    // Early in descent, yield partly to active pilot crest-hop pitch/roll; near imminent impact,
+    // full landing alignment re-engages so cliff flips still catch cleanly upright (#1366).
+    descentImminent = smoothstep(0.45, 0.90, timeProx)
+    descentLevel = timeProx * downBlend * airRamp * padFade * (1 - 0.55 * controlYield * (1 - descentImminent))
   }
 
   let passiveLevel = 0
@@ -572,7 +576,7 @@ export function hoverTransitionEnvelope(
   const levelDamping = (tune.passiveDamping * passiveLevel + tune.descentDamping * descentLevel) * assist
   const levelLimit = (tune.passiveLimit * passiveLevel + tune.descentLimit * descentLevel) * assist
 
-  const airControl = stuntsOn * Math.pow(air, tune.airControlPower) * (1 - descentLevel) * roofClear
+  const airControl = stuntsOn * Math.pow(air, tune.airControlPower) * (1 - descentLevel * (0.55 + 0.45 * descentImminent)) * roofClear
   const airRateScale = tune.airRateFloor + (1 - tune.airRateFloor) * airControl
   const airControlGain = tune.airControlGain * airControl
   const groundAuthority = cush * (1 - air) * (1 - descentLevel)

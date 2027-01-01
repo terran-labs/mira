@@ -58,6 +58,79 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks())
 
 describe('creator role', () => {
+  it('wires open-portal access into the local server only when the hash is absent', async () => {
+    // Read the actual dev entry point's options without binding a port in the unit suite.
+    const service = vi.fn()
+    vi.doMock('../../server/nodeRoomServer', () => ({ createNodeRoomService: service }))
+    vi.doMock('node:http', () => ({ createServer: () => ({ on() {}, listen() {} }) }))
+    try {
+      for (const configured of [undefined, HASH, '']) {
+        vi.stubEnv('CREATOR_KEY_SHA256', configured)
+        vi.resetModules()
+        await import('../../server/dev')
+        const options = service.mock.lastCall![1].roomOptions
+        room = new Room('test', options)
+        const player = join('Local', { creator: 'x' })
+        expect(room.info(player.peer)?.role).toBe(configured === undefined ? 'creator' : undefined)
+        send(player.peer, { type: 'creator-key', request: 1 })
+        expect(room.info(player.peer)?.role).toBeUndefined()
+        send(player.peer, { type: 'creator-key', request: 2, creator: KEY })
+        expect(room.info(player.peer)?.role).toBe(configured === '' ? undefined : 'creator')
+      }
+    } finally {
+      vi.unstubAllEnvs()
+      vi.doUnmock('node:http')
+      vi.doUnmock('../../server/nodeRoomServer')
+      vi.resetModules()
+    }
+  })
+
+  it('limits open portal keys to the explicit, unconfigured local server', () => {
+    expect(readFileSync(new URL('../../server/worker.ts', import.meta.url), 'utf8')).not.toContain('devOpenPortalCreator')
+    for (const options of [{}, { creatorKeySha256: '' }, { creatorKeySha256: 'invalid' }, { creatorKeySha256: HASH }]) {
+      room = new Room('test', { ...options, devOpenPortalCreator: 'creatorKeySha256' in options })
+      const player = join('Guest', { creator: WRONG })
+      expect(room.info(player.peer)?.role).toBeUndefined()
+      send(player.peer, { type: 'creator-key', request: 1, creator: KEY })
+      expect(room.info(player.peer)?.role).toBe(options.creatorKeySha256 === HASH ? 'creator' : undefined)
+      send(player.peer, { type: 'creator-key', request: 2, creator: WRONG })
+      expect(room.info(player.peer)?.role).toBeUndefined()
+    }
+    room = new Room('test', { devOpenPortalCreator: true })
+    for (const creator of [undefined, null, false, 1, '', '   ', {}]) {
+      expect(room.info(join('Guest', { creator }).peer)?.role).toBeUndefined()
+    }
+    const player = join('Local', { creator: 'x' })
+    expect(room.info(player.peer)?.role).toBe('creator')
+    send(player.peer, { type: 'creator-key', request: 1 })
+    expect(room.info(player.peer)?.role).toBeUndefined()
+  })
+
+  it('lets guests choose Rey without granting a reserved name or creator role', () => {
+    const guest = join('Aubrey', { kind: 'rey' })
+    expect(room.info(guest.peer)).toMatchObject({ kind: 'rey', name: `Player ${guest.id}` })
+    send(guest.peer, { type: 'profile', kind: 'buggy' })
+    expect(room.info(guest.peer)?.kind).toBe('buggy')
+    send(guest.peer, { type: 'profile', name: 'Aubrey', kind: 'rey' })
+    expect(room.info(guest.peer)).toMatchObject({ kind: 'rey', name: `Player ${guest.id}` })
+    expect(room.info(guest.peer)?.role).toBeUndefined()
+  })
+
+  it('keeps Rey but releases the reserved name and badge for all observers on sign-out', () => {
+    const player = join('Guest'), other = join('Observer')
+    send(player.peer, { type: 'creator-key', request: 1, creator: KEY })
+    expect(player.peer.last('profile')?.creatorRequest).toBe(1)
+    send(player.peer, { type: 'profile', name: 'Aubrey', kind: 'rey' })
+    expect(seen(other.peer, player.id)).toMatchObject({ role: 'creator', name: 'Aubrey', kind: 'rey' })
+    send(player.peer, { type: 'creator-key', request: 2 })
+    for (const viewer of [player, other]) {
+      expect(seen(viewer.peer, player.id)).toMatchObject({ kind: 'rey', name: `Player ${player.id}` })
+      expect(seen(viewer.peer, player.id)?.role).toBeUndefined()
+      expect(viewer.peer.raw.join('')).not.toContain(KEY)
+    }
+    expect(player.peer.all('welcome')).toHaveLength(1)
+  })
+
   // Bug: a player badges themselves by claiming the role in their own messages.
   it('ignores a role a client sends at hello or in a profile', () => {
     const a = join('Sam', { role: 'creator' }), b = join('Bob')
@@ -165,7 +238,7 @@ describe('creator role', () => {
   it('survives a rejoin with the key; a held seat taken without the key loses it', () => {
     const SECRET = 'creator-resume-0123456789'
     const other = join('Bob')
-    const c = join('Aubrey', { creator: KEY, resume: SECRET })
+    const c = join('Aubrey', { creator: KEY, resume: SECRET, kind: 'rey' })
     room.disconnect(c.peer)
     clock += 1000
     const back = join('Aubrey', { creator: KEY, resume: SECRET })
@@ -178,6 +251,7 @@ describe('creator role', () => {
     expect(thief.id).toBe(c.id)
     const now = seen(other.peer, c.id)!
     expect(now.role).toBeUndefined()
+    expect(now.kind).toBe('rey')
     expect(now.name).toBe(`Player ${c.id}`)
   })
 

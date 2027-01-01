@@ -1,83 +1,9 @@
-/**
- * Tag display: a marker floating over whoever is "it", and the original's bounds reset for
- * the local vehicle (VehicleMe.js 70-77). The rules themselves run on the room server.
- */
 import { reportRescue } from '../core/rescueLog'
-import * as THREE from 'three/webgpu'
-import type { Game, System } from '../core/Game'
-import { retire } from '../core/retire'
+import type { System } from '../core/Game'
 import type { Vehicle } from '../vehicles/Vehicle'
 import type { Terrain } from '../world/Terrain'
-import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acrossSurface'
 
-export class TagMarker implements System {
-  /** The vehicle that is "it", or null. */
-  target: Vehicle | null = null
-  /**
-   * The local vehicle. Its own marker is hidden: from the chase camera a point above your own
-   * car lands on whoever is ahead of you, which reads as them being "it". The HUD says it instead.
-   */
-  local: Vehicle | null = null
-  private readonly marker = new THREE.Group()
-  private t = 0
-  private disposed = false
-
-  constructor(private readonly game: Game) {
-    const glow = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.25, 1.6, 0.15) })
-    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.7), glow)
-    gem.scale.set(1, 1.6, 1)
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(1.3, 0.08, 12, 32),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0.4, 2, 0.3), transparent: true, opacity: 0.8 }),
-    )
-    ring.rotation.x = Math.PI / 2
-    // A thin beam down to the vehicle makes "it" findable across the map.
-    const beam = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.05, 0.05, 30, 12, 1, true),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(0.3, 1.5, 0.2), transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending }),
-    )
-    beam.position.y = 15
-    this.marker.add(gem, ring, beam)
-    this.marker.visible = false
-    registerAcrossWater(this.marker, 'origin')
-    game.scene.add(this.marker)
-  }
-
-  update(dt: number): void {
-    if (this.disposed) return
-    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
-    this.t += safeDt
-    const v = this.target
-    const show = Boolean(v) && v !== this.local && !v!.detached
-    if (!show) {
-      if (this.marker.visible) this.marker.visible = false
-      return
-    }
-    const vp = v!.object.position
-    if (!Number.isFinite(vp.x) || !Number.isFinite(vp.y) || !Number.isFinite(vp.z)) {
-      if (this.marker.visible) this.marker.visible = false
-      return
-    }
-    if (!this.marker.visible) this.marker.visible = true
-    this.marker.position.set(vp.x, vp.y + 3.2 + Math.sin(this.t * 3) * 0.25, vp.z)
-    this.marker.rotation.y = this.t * 2
-  }
-
-  dispose(): void {
-    if (this.disposed) return
-    this.disposed = true
-    unregisterAcrossWater(this.marker)
-    this.game.scene.remove(this.marker)
-    for (const child of this.marker.children) {
-      if (child instanceof THREE.Mesh) {
-        child.geometry.dispose()
-        if (Array.isArray(child.material)) for (const m of child.material) m.dispose()
-        else child.material.dispose()
-      }
-    }
-    retire(this.marker)
-  }
-}
+export { ItMarker as TagMarker } from '../net/ItMarker'
 
 const _halvedVel = { x: 0, y: 0, z: 0 }
 

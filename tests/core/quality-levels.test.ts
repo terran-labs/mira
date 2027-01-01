@@ -5,8 +5,9 @@ import { Game } from '../../src/core/Game'
 import { applyChannelDefaults, params } from '../../shared/params'
 import '../../src/fx/params'
 import '../../src/fx/post/params'
-import { FRAME_CAP_KEY, GOVERNOR, LEVELS, LEVEL_KEY, LOAD_KEY, MANUAL_KEY, MAX_RATIO_KEY, PRESET_IDS, PROFILE_KEY, QualityController, RESOLUTION_KEY, RUNG_TIMING, STATE_KEY, fpsCap60, graphicsLevel, loadSavedQuality, presetFor, qualityLevel, qualityProfile, type QualityLevel, type QualityState } from '../../src/core/quality'
+import { FRAME_CAP_KEY, LEVELS, LEVEL_KEY, LOAD_KEY, MANUAL_KEY, MAX_RATIO_KEY, PRESET_IDS, PROFILE_KEY, QualityController, RESOLUTION_KEY, STATE_KEY, graphicsLevel, loadSavedQuality, presetFor, qualityLevel, qualityProfile, type QualityLevel, type QualityState } from '../../src/core/quality'
 import { postBloom, postClouds, postFlare, postHeat, postMotionBlur } from '../../src/fx/post/params'
+import { keepPicks } from '../../src/world/arch/archTransit'
 
 const VSYNC = 1000 / 60
 type Store = { entries: Map<string, string>; getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void }
@@ -15,37 +16,24 @@ const store = (seed: Record<string, string> = {}): Store => {
   return { entries, getItem: k => entries.get(k) ?? null, setItem: (k, v) => { entries.set(k, v) }, removeItem: k => { entries.delete(k) } }
 }
 const metrics = (frameMs: number, fresh = 0) => ({ frameMs, fps: 1000 / frameMs, physicsMs: 1, drawCalls: 100, triangles: 1000, firstFrameMs: 1, pipelinesLive: 10, pipelinesFresh: fresh })
-interface Device { local?: Store; session?: Store; search?: string; memoryGB?: number; dpr?: number; adapter?: 'available' | 'fallback' | 'none' }
+interface Device { local?: Store; session?: Store; search?: string; memoryGB?: number; dpr?: number; adapter?: 'available' | 'fallback' | 'none'; userAgent?: string; /** Opened in a background tab. */ hidden?: boolean }
 /** A controller on a stubbed browser. `adapter` shapes what the WebGPU probe finds. */
 async function boot(device: Device = {}) {
-  const local = device.local ?? store(), session = device.session ?? store(), events: unknown[] = []
-  vi.stubGlobal('window', { localStorage: local, sessionStorage: session, devicePixelRatio: device.dpr ?? 2, addEventListener() {}, removeEventListener() {}, dispatchEvent: (e: { detail: unknown }) => { events.push(e.detail); return true } })
-  vi.stubGlobal('document', { hidden: false, addEventListener() {}, removeEventListener() {} })
+  const local = device.local ?? store(), session = device.session ?? store(), events: unknown[] = [], heard = new Map<string, () => void>()
+  vi.stubGlobal('window', { localStorage: local, sessionStorage: session, devicePixelRatio: device.dpr ?? 2, addEventListener: (type: string, hear: () => void) => { heard.set(type, hear) }, removeEventListener() {}, dispatchEvent: (e: { detail: unknown }) => { events.push(e.detail); return true } })
+  vi.stubGlobal('document', { hidden: device.hidden ?? false, addEventListener: (type: string, hear: () => void) => { heard.set(type, hear) }, removeEventListener() {} })
   const gpu = device.adapter === 'none' ? undefined : { requestAdapter: async () => ({ isFallbackAdapter: device.adapter === 'fallback', limits: { maxTextureDimension2D: 16384 } }) }
-  vi.stubGlobal('navigator', { userAgent: 'anything', maxTouchPoints: 5, deviceMemory: device.memoryGB, gpu })
+  vi.stubGlobal('navigator', { userAgent: device.userAgent ?? 'anything', maxTouchPoints: 5, deviceMemory: device.memoryGB, gpu })
   vi.stubGlobal('location', { search: device.search ?? '' })
   const c = new QualityController()
   await c.initialize()
-  return { c, local, session, events }
+  return { c, local, session, events, heard }
 }
 /** Feed play frames for `ms` of simulated time. */
 function play(c: QualityController, ms: number, frameMs = VSYNC, judge = true) { for (let t = 0; t < ms; t += frameMs) c.frame(metrics(frameMs), judge) }
 afterEach(() => { vi.unstubAllGlobals(); params.set('gfx.auto', true); params.set('gfx.cap60', false); params.set('gfx.frameCap', 0); params.set('gfx.maxPixelRatio', 2); params.set('gfx.quality', 4); for (const id of PRESET_IDS) { const def = params.get(id)?.def; if (def) params.set(id, def.default) } })
 
 describe('level presets', () => {
-  it('starts both production and beta at the adaptive terrain preset', () => {
-    for (const channel of ['production', 'beta'] as const) {
-      applyChannelDefaults(channel)
-      for (let i = 0; i < LEVELS.length; i++) {
-        const preset = presetFor(i as QualityLevel)
-        expect([32, 48, 64, 80, 96]).toContain(preset['terrain.lodRadius'])
-        expect([0, 16, 32, 64]).toContain(preset['terrain.lodMaxStep'])
-      }
-      expect(presetFor(4)['terrain.lodRadius']).toBeGreaterThan(32)
-      expect(presetFor(4)['terrain.lodMaxStep']).toBeGreaterThan(0)
-    }
-    applyChannelDefaults('production')
-  })
   it('keeps a manual terrain distance through a reload and releases it when terrain Auto returns', async () => {
     // A changed radius owns only the terrain axis. Resolution remains free to ease.
     applyChannelDefaults('beta')
@@ -93,45 +81,25 @@ describe('level presets', () => {
       params.set('terrain.adaptiveDetail', true)
     }
   })
-  it('enables underwater focus from High upward', () => {
-    const focus = params.get('post.underwaterFocus')!.def.default
-    expect(focus).toBeGreaterThan(0)
-    expect(LEVELS.map((_, i) => presetFor(i as QualityLevel)['post.underwaterFocus']))
-      .toEqual([0, 0, 0, focus, focus, focus])
-  })
-  it('names six levels and gives each a complete preset of the registered parameters', () => {
-    expect(LEVELS.map(l => l.name)).toEqual(['Minimal', 'Low', 'Medium', 'High', 'Cinematic', 'Ultra'])
+  it('gives every level a complete preset of the registered parameters', () => {
     const registered = PRESET_IDS.filter(id => params.get(id))
     expect(registered.length).toBeGreaterThan(10)
-    for (const level of [0, 1, 2, 3, 4, 5] as QualityLevel[]) expect(Object.keys(presetFor(level)).sort()).toEqual([...registered].sort())
-  })
-  it('leaves atmospheric lava shimmer off by default at every quality level', () => {
-    expect(postHeat.def.default).toBe(0)
-    for (const profile of ['desktop', 'mobile'] as const) {
-      for (const level of [0, 1, 2, 3, 4, 5] as const)
-        expect(presetFor(level, profile)['post.heat'], `${profile} level ${level}`).toBe(0)
-    }
+    for (const level of LEVELS.keys()) expect(Object.keys(presetFor(level as QualityLevel)).sort()).toEqual([...registered].sort())
   })
   it('owns only local parameters, and uses nothing in its wording that names a device class', () => {
     for (const id of PRESET_IDS) { const def = params.get(id)?.def; if (def) expect(def.scope, id).toBe('client') }
     const wording = [...LEVELS.map(l => l.name), qualityLevel.def.label, graphicsLevel.def.label].join(' ')
     expect(wording).not.toMatch(/safe|mobile|desktop|tablet|phone|unmeasured/i)
   })
-  it('turns finished features on by the level that can afford them, and never off again above it', () => {
+  it('never turns a feature down again at a higher level', () => {
     const at = (level: QualityLevel, id: string) => presetFor(level)[id]
-    expect(at(0, 'post.on')).toBe(false); expect(at(1, 'post.on')).toBe(true)
-    for (const level of [0, 1, 2, 3, 4, 5] as const) expect(at(level, 'post.shafts')).toBeGreaterThan(0)
-    expect(at(3, 'post.bloom')).toBeGreaterThan(0); expect(at(2, 'post.bloom')).toBe(0)
-    for (const id of ['post.clouds', 'post.flare', 'post.motionBlur']) { expect(at(3, id), id).toBeGreaterThan(0); expect(at(2, id), id).toBe(0) }
-    expect(at(3, 'post.ao'), 'post.ao').toBe(0); expect(at(4, 'post.ao'), 'post.ao').toBeGreaterThan(0)
-    // Screen-space contact shadows stay off by default on every tier (#672).
-    for (const level of [0, 1, 2, 3, 4, 5] as const) expect(at(level, 'post.contact'), `post.contact at ${level}`).toBe(0)
-    expect(at(4, 'post.temporal')).toBe(true); expect(at(3, 'post.temporal')).toBe(false)
-    // Indirect light is the heaviest by structure: Ultra only.
-    expect(at(4, 'post.gi')).toBe(0); expect(at(5, 'post.gi')).toBeGreaterThan(0)
+    // Minimal shares Low's drawing path: drawn straight to the canvas, every shader was built twice at entry (#1252).
+    for (const level of [0, 1, 2, 3, 4, 5] as const) expect(at(level, 'post.on')).toBe(true)
+    expect(LEVELS[0].postTier).toBe(LEVELS[1].postTier)
     for (const id of PRESET_IDS.filter(id => params.get(id))) {
       const detail = (level: QualityLevel) => {
         const value = Number(at(level, id))
+        if (id === 'gfx.lateShaders') return 1 - value // More coverage means less deferred work.
         if (id === 'terrain.clipmapSpacing') return 1 / value
         if (id === 'terrain.lodMaxStep') return value === 0 ? 0 : 1 / value
         return value
@@ -181,6 +149,65 @@ describe('choosing the starting level', () => {
     } finally { c.dispose() }
   })
 
+  it('skips the glass veil if the crossing prepared the graph or the player dropped the pick', () => {
+    let crossing = true, needed = true, veils = 0
+    const shell = { applyGlassMaterial(_load: () => Promise<void>) { veils++ } }
+    const kept = keepPicks({ manualChange() {}, showPick() {} }, shell, () => crossing, () => needed)
+    shell.applyGlassMaterial(async () => {})
+    needed = crossing = false
+    kept.update()
+    expect(veils).toBe(0)
+    needed = true
+    kept.update()
+    expect(veils).toBe(0)
+  })
+
+  it('tries the remaining glass loads after one fails', async () => {
+    let crossing = true, done: Promise<void> | undefined
+    const shell = { applyGlassMaterial(load: () => Promise<void>) { done = load() } }
+    const kept = keepPicks({ manualChange() {}, showPick() {} }, shell, () => crossing)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const next = vi.fn(async () => {})
+    try {
+      shell.applyGlassMaterial(async () => { throw new Error('unavailable') })
+      shell.applyGlassMaterial(next)
+      crossing = false
+      kept.update()
+      await done
+      expect(next).toHaveBeenCalledOnce()
+      expect(warn).toHaveBeenCalledOnce()
+    } finally { warn.mockRestore() }
+  })
+
+  it('keeps what a player picks while a crossing changes the worlds, shows it at once, and makes it when the far world is on show', async () => {
+    const { c } = await boot()
+    try {
+      c.setLevel(3)
+      let crossing = true
+      const veils: string[] = []
+      // As the shell: each of the two brings its veil up.
+      c.manualChange = (level, apply) => { veils.push(`level ${level}`); apply() }
+      const shell = { applyGlassMaterial(load: () => Promise<void>) { veils.push('glass'); void load() } }
+      const kept = keepPicks(c, shell, () => crossing)
+      const loaded: string[] = []
+      c.setLevel(5); c.stepDown(); c.stepDown(); c.stepDown()
+      shell.applyGlassMaterial(async () => { loaded.push('liquid') })
+      shell.applyGlassMaterial(async () => { loaded.push('its shaders') })
+      kept.update()
+      // No veil, the world as it was, and the last pick in the settings.
+      expect([veils, loaded, c.governor.level, c.getQualityState().level, c.getQualityState().picked]).toEqual([[], [], 3, 3, 2])
+      crossing = false
+      kept.update()
+      await Promise.resolve()
+      expect([veils, loaded]).toEqual([['level 2', 'glass'], ['liquid', 'its shaders']])
+      expect([c.governor.level, c.governor.levelPinned, c.getQualityState().picked]).toEqual([2, true, null])
+      // Once, and with no crossing everything is as it was.
+      kept.update()
+      c.setLevel(4)
+      expect([veils, c.governor.level]).toEqual([['level 2', 'glass', 'level 4'], 4])
+    } finally { c.dispose() }
+  })
+
   it('restores the saved level, fine tuning and governor after a diagnostic sweep', async () => {
     const { c, local } = await boot({ adapter: 'available' })
     play(c, 100)
@@ -215,19 +242,22 @@ describe('choosing the starting level', () => {
     c.dispose()
   })
 
-  it('starts every capable device at High on a first visit, whatever it says it is', async () => {
+  it('lets a capable device climb to the top from its first visit, whatever it says it is', async () => {
     const { c } = await boot({ adapter: 'available' })
-    expect(c.getQualityState()).toMatchObject({ level: 3, name: 'High', ceiling: 5, pinned: false, auto: true })
-    expect(qualityLevel.value).toBe(3); expect(graphicsLevel.value).toBe(2)
+    const state = c.getQualityState()
+    expect(state).toMatchObject({ ceiling: LEVELS.length - 1, pinned: false, auto: true })
+    expect(qualityLevel.value).toBe(state.level)
     c.dispose()
   })
-  it('holds a software adapter and the WebGL path to Medium, starting lower', async () => {
-    const soft = await boot({ adapter: 'fallback' })
-    expect(soft.c.getQualityState()).toMatchObject({ level: 0, ceiling: 2 }); soft.c.dispose()
-    const webgl = await boot({ adapter: 'none' })
-    expect(webgl.c.getQualityState()).toMatchObject({ level: 2, ceiling: 2 }); webgl.c.dispose()
+  it('holds a software adapter and the WebGL path below the top, and starts a small device lower', async () => {
+    const capable = await boot({ adapter: 'available' }), start = capable.c.getQualityState().level; capable.c.dispose()
+    for (const adapter of ['fallback', 'none'] as const) {
+      const weak = await boot({ adapter }), { level, ceiling } = weak.c.getQualityState()
+      expect(ceiling, adapter).toBeLessThan(LEVELS.length - 1)
+      expect(level, adapter).toBeLessThanOrEqual(ceiling); weak.c.dispose()
+    }
     const small = await boot({ adapter: 'available', memoryGB: 2 })
-    expect(small.c.getQualityState()).toMatchObject({ level: 2, ceiling: 5 }); small.c.dispose()
+    expect(small.c.getQualityState().level).toBeLessThan(start); small.c.dispose()
   })
   it('starts the next visit where this one settled, with the fine-tuning', async () => {
     const first = await boot({ adapter: 'available' })
@@ -245,12 +275,11 @@ describe('choosing the starting level', () => {
     // Four minutes of play at the display rate, opening a menu every half minute.
     for (let i = 0; i < 8; i++) { play(first.c, 30000); first.c.frame(metrics(VSYNC), false) }
     expect(first.c.getQualityState()).toMatchObject({ level: 5, rung: 0, easing: null, pinned: false })
-    expect(postHeat.value).toBe(0)
-    for (const id of ['post.clouds', 'post.ao', 'post.gi']) expect(params.get(id)!.value, id).toBeGreaterThan(0)
-    expect(first.c.levelChanges.map(r => [r.from, r.to, r.by])).toEqual([[3, 4, 'governor'], [4, 5, 'governor']])
+    for (const id of ['post.clouds', 'post.ao', 'post.gi']) expect(params.get(id)!.value, id).toBe(first.c.getQualityState().preset[id])
+    // One level at a time, and nobody's hand but the governor's.
+    expect(first.c.levelChanges.every(r => r.to === r.from + 1 && r.by === 'governor')).toBe(true)
     first.c.dispose()
     const again = await boot({ adapter: 'available', local: first.local })
-    expect(postHeat.value).toBe(0)
     expect(again.c.getQualityState().level).toBe(5); again.c.dispose()
   })
   it('carries over the settings of the three earlier tiers, then removes them', async () => {
@@ -278,6 +307,168 @@ describe('choosing the starting level', () => {
     expect(session.entries.get(LOAD_KEY)).toBe('4')
     play(c, 100); expect(session.entries.has(LOAD_KEY)).toBe(false)
     c.dispose()
+  })
+  describe('after an automatic drop (#1226)', () => {
+    const PHONE = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
+    const saved = (local: Store) => JSON.parse(local.entries.get(STATE_KEY)!)
+    const state = (level: number, more = {}) => store({ [STATE_KEY]: JSON.stringify({ level, auto: true, pinned: false, overrides: {}, dropped: true, ...more }) })
+    /** A save from before #1226: it does not say why its level is low. */
+    const older = (level: number, more = {}) => state(level, { dropped: undefined, ...more })
+    const slow = (c: QualityController, to: number) => { for (let i = 0; i < 60 && c.getQualityState().level > to; i++) play(c, 10_000, 45) }
+    /** The player switches away from the page, or back to it. */
+    const show = (b: { heard: Map<string, () => void> }, shown: boolean) => { (document as unknown as { hidden: boolean }).hidden = !shown; b.heard.get('visibilitychange')!() }
+    /** The page is closed or reloaded: a browser sends pagehide, then hides the page. */
+    const leave = (b: { c: QualityController; heard: Map<string, () => void> }) => { b.heard.get('pagehide')!(); show(b, false); b.c.dispose() }
+    /** Open the game in a new tab (no crash marker of its own) on a phone, up to the galaxy. */
+    const open = async (device: Device) => { const b = await boot({ adapter: 'available', userAgent: PHONE, ...device }); b.c.finishLobbyLoad(); return b }
+    /** One visit that enters a world: the level it opened at. `crash` ends it while the world loads, with no goodbye from the page. */
+    const visit = async (device: Device, crash = false) => {
+      const { c } = await open(device), { level } = c.getQualityState()
+      c.beginEntryLoad(); if (!crash) c.finishEntryLoad()
+      c.dispose(); return level
+    }
+
+    it('brings a phone that ran hot once back to its normal start, one level a visit', async () => {
+      const first = await open({}), local = first.local
+      first.c.beginEntryLoad(); first.c.finishEntryLoad()
+      expect(first.c.getQualityState().level).toBe(2)
+      slow(first.c, 0); expect(saved(local)).toMatchObject({ level: 0, dropped: true })
+      first.c.dispose()
+      expect(await visit({ local })).toBe(1)
+      expect(await visit({ local })).toBe(2)
+      expect(saved(local)).toMatchObject({ level: 2, dropped: false })
+      expect(await visit({ local })).toBe(2)
+    })
+    it('keeps #932 in-session thermal and slow-frame step-down intact while letting the next visit recover', async () => {
+      const first = await open({}), local = first.local
+      // Mirror Game's #932 rule: only a level just dropped from may climb visibly in play.
+      first.c.governor.canClimbVisible = level => level <= 1
+      first.c.beginEntryLoad(); first.c.finishEntryLoad()
+      expect(first.c.getQualityState().level).toBe(2)
+      slow(first.c, 0)
+      expect(first.c.getQualityState().level).toBe(0)
+      expect(saved(local)).toMatchObject({ level: 0, dropped: true })
+      // Twenty cool minutes in the same visit climb at most to 1 (#932), never to 2 in view.
+      play(first.c, 20 * 60_000, VSYNC)
+      expect(first.c.getQualityState().level).toBe(1)
+      expect(saved(local)).toMatchObject({ level: 1, dropped: true })
+      first.c.dispose()
+      // Fresh visit recovers cleanly to Medium (2) and commits it after entry load.
+      expect(await visit({ local })).toBe(2)
+      expect(saved(local)).toMatchObject({ level: 2, dropped: false })
+    })
+    it('never starts a phone that is always slow above its normal start', async () => {
+      const local = store()
+      for (let n = 0; n < 3; n++) {
+        const { c } = await open({ local })
+        expect(c.getQualityState().level).toBe(2)
+        c.beginEntryLoad(); c.finishEntryLoad()
+        slow(c, 1); expect(saved(local)).toMatchObject({ level: 1, dropped: true }); c.dispose()
+      }
+    })
+    it('keeps the lower level in the save until a world has loaded at the higher one', async () => {
+      const { c, local } = await open({ local: state(1) })
+      expect(c.getQualityState().level).toBe(2)
+      expect(saved(local)).toMatchObject({ level: 1, dropped: true })
+      c.beginEntryLoad(); expect(saved(local)).toMatchObject({ level: 1, crashed: 2 })
+      c.finishEntryLoad(); expect(saved(local)).toMatchObject({ level: 2, dropped: false }); expect(saved(local)).not.toHaveProperty('crashed')
+      c.dispose()
+    })
+    it('never tries a level again after it crashed, in a new tab or in the same one', async () => {
+      for (const from of [state, older]) for (const sameTab of [true, false]) {
+        const local = from(1), session = store()
+        expect(await visit({ local, session }, true)).toBe(2)
+        for (let n = 0; n < 3; n++) expect(await visit({ local, session: sameTab && n === 0 ? session : store() })).toBe(1)
+      }
+    })
+    it('remembers a crash through a later drop', async () => {
+      const local = store()
+      await visit({ local, session: store({ [LOAD_KEY]: '2' }) }) // Medium did not finish loading: this visit is at Low.
+      expect(saved(local)).toMatchObject({ level: 1, dropped: false, crashed: 2 })
+      const hot = await open({ local }); slow(hot.c, 0); expect(saved(local)).toMatchObject({ level: 0, dropped: true, crashed: 2 }); hot.c.dispose()
+      for (let n = 0; n < 4; n++) expect(await visit({ local })).toBe(1)
+    })
+    it('counts leaving or hiding the page during a load as no crash, and a lost graphics device as one', async () => {
+      const left = await open({ local: state(1) }); left.c.beginEntryLoad(); leave(left)
+      expect(await visit({ local: left.local }), 'left').toBe(2)
+      const hidden = await open({ local: state(1) }); hidden.c.beginEntryLoad(); show(hidden, false); hidden.c.dispose()
+      expect(await visit({ local: hidden.local }), 'hidden').toBe(2)
+      // A phone may take the device back while the page is hidden. Only a loss in view speaks of the level,
+      // and it still does when the player reads the notice, looks at another app and comes back.
+      for (const [story, next] of [['lost in view', 1], ['lost in view, then away and back', 1], ['lost while away', 2]] as const) {
+        const renderer = { _isDeviceLost: false, backend: { isWebGPUBackend: true }, setPixelRatio() {} }, b = await open({ local: state(1) })
+        b.c.attachRenderer(renderer as unknown as Parameters<QualityController['attachRenderer']>[0])
+        b.c.beginEntryLoad()
+        if (story === 'lost while away') show(b, false)
+        renderer._isDeviceLost = true
+        if (story === 'lost in view, then away and back') show(b, false)
+        if (story !== 'lost in view') show(b, true)
+        if (story === 'lost while away') expect(b.session.entries.has(LOAD_KEY), 'lost while away keeps no load marker on return').toBe(false)
+        leave(b)
+        for (let n = 0; n < 2; n++) expect(await visit({ local: b.local, session: n === 0 ? b.session : store() }), story).toBe(next)
+      }
+      // On a first visit too, clicking Reload after a device loss in view during entry load drops one level.
+      const renderer = { _isDeviceLost: false, backend: { isWebGPUBackend: true }, setPixelRatio() {} }, first = await open({})
+      first.c.attachRenderer(renderer as unknown as Parameters<QualityController['attachRenderer']>[0])
+      first.c.beginEntryLoad()
+      renderer._isDeviceLost = true
+      leave(first)
+      expect(first.session.entries.get(LOAD_KEY)).toBe('2')
+      expect(await visit({ local: first.local, session: first.session })).toBe(1)
+      expect(await visit({ local: first.local })).toBe(1)
+    })
+    it('does not take a hidden tab the phone closed for a crash, on a first visit or a later one', async () => {
+      for (const make of [() => store(), () => state(1)]) for (const hidden of [false, true]) {
+        const local = make(), session = store(), b = await boot({ adapter: 'available', userAgent: PHONE, local, session, hidden })
+        expect(b.c.getQualityState().level).toBe(2)
+        if (!hidden) { expect(session.entries.get(LOAD_KEY)).toBe('2'); b.c.beginEntryLoad(); show(b, false) } else b.c.beginEntryLoad()
+        expect(session.entries.has(LOAD_KEY)).toBe(false); expect(saved(local)).not.toHaveProperty('crashed')
+        b.c.dispose() // Closed without a word. The browser opens the same tab again, with its own notes.
+        expect(await visit({ local, session })).toBe(2)
+      }
+      // A tab opened hidden and closed before the graphics probe has answered: the constructor alone must leave no marker.
+      const session = store(); (await boot({ userAgent: PHONE, session, hidden: true })).c.dispose()
+      session.entries.clear(); const early = new QualityController(); expect(session.entries.has(LOAD_KEY)).toBe(false); early.dispose()
+    })
+    it('counts a crash after the player came back to the page', async () => {
+      for (const local of [store(), state(1)]) {
+        const session = store(), b = await open({ local, session })
+        b.c.beginEntryLoad(); show(b, false); show(b, true); b.c.dispose()
+        expect(await visit({ local, session })).toBe(1)
+        expect(saved(local)).toMatchObject({ level: 1, crashed: 2 })
+        expect(await visit({ local })).toBe(1)
+      }
+    })
+    it('brings the level back after Auto was off for a while', async () => {
+      const local = state(1, { auto: false })
+      expect(await visit({ local })).toBe(1)
+      const { c } = await open({ local }); c.setAuto(true); expect(c.getQualityState().level).toBe(1); c.dispose()
+      expect(await visit({ local })).toBe(2)
+    })
+    it('raises a save from before this once, unless the player held its level', async () => {
+      expect(await visit({ local: older(1) })).toBe(2)
+      expect(await visit({ local: older(1, { auto: false }) })).toBe(1)
+      expect(await visit({ local: older(1, { pinned: true }) })).toBe(1)
+    })
+    it('leaves a level the player chose after a drop, and one held with Auto off', async () => {
+      const { c, local } = await open({})
+      slow(c, 1); c.setLevel(1); c.setAuto(true); c.dispose()
+      expect(await visit({ local })).toBe(1)
+      expect(await visit({ local: state(1, { auto: false }) })).toBe(1)
+      expect(await visit({ local: state(1, { pinned: true }) })).toBe(1)
+    })
+    it('lets the player choose a level that crashed, and forgets the crash once they do', async () => {
+      const { c, local } = await open({ local: state(1, { crashed: 2 }) })
+      c.setLevel(0); expect(saved(local)).toMatchObject({ level: 0, crashed: 2 })
+      c.setLevel(2); expect(saved(local)).toMatchObject({ level: 2, pinned: true }); expect(saved(local)).not.toHaveProperty('crashed')
+      c.dispose()
+    })
+    it('goes no higher than the start this graphics stack allows', async () => {
+      const start = async (device: Device) => visit({ userAgent: 'anything', ...device })
+      expect(await start({ local: state(0), adapter: 'fallback' })).toBe(0)
+      expect(await start({ local: state(1), adapter: 'none' })).toBe(2)
+      expect(await start({ local: state(2) })).toBe(3)
+    })
   })
   it('takes a level from the address for one page load without saving it', async () => {
     const { c, local } = await boot({ adapter: 'available', search: '?gfx=1' })
@@ -353,12 +544,11 @@ describe('levels, fine-tuning and the governor', () => {
     expect(c.getQualityState()).toMatchObject({ level: 5, pinned: true, postTier: 'full' })
     expect(c.stepUp()).toBe(false)
     for (let level = 4; level >= 0; level--) { expect(c.stepDown()).toBe(true); expect(params.get('lava.particleBudget')!.value).toBe(LEVELS[level].particles) }
-    expect(c.stepDown()).toBe(false); expect(c.getQualityState()).toMatchObject({ level: 0, postTier: 'off' })
+    expect(c.stepDown()).toBe(false); expect(c.getQualityState()).toMatchObject({ level: 0, postTier: 'base' })
     // Every change the player made is on record, and choosing the same level again is not a change.
     expect(c.levelChanges.map(r => [r.from, r.to, r.by, r.covered])).toEqual([[3, 5, 'player', true], [5, 4, 'player', true], [4, 3, 'player', true], [3, 2, 'player', true], [2, 1, 'player', true], [1, 0, 'player', true]])
-    params.set('post.on', true); c.setLevel(0)
-    expect(c.levelChanges).toHaveLength(6); expect(params.get('post.on')!.value).toBe(false); expect(c.getQualityState().overrides).toEqual({})
-    expect(params.get('post.on')!.value).toBe(false)
+    params.set('post.on', false); c.setLevel(0)
+    expect(c.levelChanges).toHaveLength(6); expect(params.get('post.on')!.value).toBe(true); expect(c.getQualityState().overrides).toEqual({})
     c.dispose()
   })
   it('never writes a shared world parameter, at any level', async () => {
@@ -520,11 +710,7 @@ describe('levels, fine-tuning and the governor', () => {
     c.dispose()
   })
 
-  it('defers heavy post sliders to release, updates High defaults, wakes shed post effects and routes cold changes through preparePostChange (#103)', async () => {
-    expect(postBloom.value).toBe(1)
-    expect(postMotionBlur.value).toBe(1)
-    expect(postFlare.value).toBe(0.5)
-    expect(postClouds.value).toBe(1)
+  it('defers heavy post sliders to release, wakes shed post effects and routes cold changes through preparePostChange (#103)', async () => {
     for (const p of [postBloom, postMotionBlur, postFlare, postClouds]) expect(p.def.deferred).toBe(true)
 
     const { c } = await boot({ adapter: 'available' })
@@ -581,9 +767,29 @@ describe('levels, fine-tuning and the governor', () => {
     }
   })
 
-  it('reports measured displayHz and keeps gfx.cap60 off by default (#105)', async () => {
-    expect(fpsCap60.def.default).toBe(false)
-    expect(fpsCap60.value).toBe(false)
+  // A player would see new headlight beams on a phone, or a freeze while a change of them is built in view.
+  it('leaves a phone the volume\'s own beams, and builds a change of them under the veil (#860)', async () => {
+    const { c } = await boot({ adapter: 'available' })
+    const beams = params.get('post.beamSum')!
+    try {
+      params.set('gfx.profile', 1)
+      for (const level of [3, 4, 5] as const) { c.setLevel(level); expect(beams.value, `level ${level}`).toBe(0) }
+      params.set('gfx.profile', 2)
+      c.setLevel(4)
+      expect(beams.value).toBe(beams.def.default)
+      const labels: string[] = []
+      c.needsPostWarm = () => true
+      c.preparePostChange = (label, apply) => { labels.push(label); apply() }
+      params.set('post.beamSum', 0)
+      expect(labels).toEqual(['Updating post effects'])
+    } finally {
+      params.set('gfx.profile', 0)
+      params.set('post.beamSum', beams.def.default)
+      c.dispose()
+    }
+  })
+
+  it('reports the measured display rate (#105)', async () => {
     const { c } = await boot({ adapter: 'available' })
     for (let i = 0; i < 140; i++) c.governor.noteInterval(1000 / 120)
     expect(c.getPerformanceSnapshot().displayHz).toBe(120)

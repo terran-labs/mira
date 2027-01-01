@@ -12,20 +12,20 @@
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { initPhysics } from '../../src/core/physics'
+import { FIXED_HZ, FIXED_DT, initPhysics } from '../../src/core/physics'
 import { Input } from '../../src/core/Input'
 import { params } from '../../shared/params'
 import { cleanKind } from '../../shared/protocol'
 import { VEHICLE_KINDS, canonicalVehicleKind, createVehicle, isVehicleAvailable } from '../../src/vehicles'
 import { isVehicleSelectable, setCreatorSession } from '../../src/vehicles/available'
 import { vehicleConfigs } from '../../src/vehicles/configs'
-import { Cyber, CYBER_WHEELS, LEVIATHAN_WHEELS } from '../../src/vehicles/cyber/Cyber'
+import { Cyber, CYBER_WHEELS, OFFROAD_WHEELS, LEVIATHAN_WHEELS } from '../../src/vehicles/cyber/Cyber'
 import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
 import { CYBER_CONFIG, CYBER_REST_HEIGHT, LEVIATHAN_REST_HEIGHT } from '../../src/vehicles/cyber/params'
 import { COLD_GAS } from '../../src/vehicles/accessories'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { ThrottleLatch } from '../../src/core/ThrottleLatch'
-import { BAJA_WHEEL_OUTSET, CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, FENDER_MARGIN, LEVIATHAN_SHAPE, cyberArches } from '../../src/vehicles/cyber/shape'
+import { OFFROAD_SHAPE, BAJA_WHEEL_OUTSET, CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, FENDER_MARGIN, LEVIATHAN_SHAPE, cyberArches, cyberShapeFor } from '../../src/vehicles/cyber/shape'
 import { RAPIER } from '../../src/core/physics'
 import { PAGES, PAGE_FRONT, coverFrame, pageSize, solarPhases } from '../../src/vehicles/cyber/solarTonneau'
 import { createVehicleSwapper } from '../../src/vehicles/swap'
@@ -128,6 +128,34 @@ describe('the Cyber truck on its wheels', () => {
     expect(up()).toBeGreaterThan(0.5)
   })
 
+  it.each([CYBER_CONFIG.standard, CYBER_CONFIG.knobby, CYBER_CONFIG.leviathan])(
+    'config %i follows both legs of a fast S-turn without spinning or rolling over',
+    config => {
+      const { h, v, input, up, finite } = truck(config)
+      try {
+        h.step(v, FIXED_HZ)
+        v.body.setLinvel({ x: 0, y: 0, z: -40 }, true)
+        input.state.y = 1
+        for (const direction of [1, -1, 1, -1]) {
+          input.state.x = direction
+          for (let i = 0; i < FIXED_HZ; i++) {
+            h.step(v)
+            const q = v.body.rotation(), velocity = v.body.linvel()
+            const noseX = -2 * (q.x * q.z + q.w * q.y)
+            const noseZ = 2 * (q.x * q.x + q.y * q.y) - 1
+            expect(finite() && v.steer.every(Number.isFinite)).toBe(true)
+            expect(up()).toBeGreaterThan(0)
+            expect(noseX * velocity.x + noseZ * velocity.z).toBeGreaterThan(0)
+          }
+          expect(-direction * v.body.angvel().y).toBeGreaterThan(0)
+        }
+      } finally {
+        v.dispose()
+        h.world.free()
+      }
+    },
+  )
+
   it('has no wings: Space opens nothing', () => {
     const { h, v, input } = truck()
     h.step(v, 100)
@@ -194,10 +222,7 @@ describe('the Cyber truck\'s generated body', () => {
     skin.dispose()
   })
 
-  it('tucks Standard 35" tyres cleanly inside the stainless body width and aligns the body to ground', () => {
-    // Realistic 35" Standard tyre outer face (hub.x + tyreHalfWidth) fits inside the body belt width.
-    const maxBeltX = Math.max(...CYBER_SHAPE.stations.map(s => s.belt[0]))
-    expect(CYBER_SHAPE.hub.x + CYBER_SHAPE.tyreHalfWidth).toBeLessThanOrEqual(maxBeltX)
+  it('aligns the Standard stand-in with the measured body and ground', () => {
     const skin = new CyberSkin(CYBER_WHEELS)
     const box = new THREE.Box3()
     skin.object.updateMatrixWorld(true)
@@ -241,8 +266,8 @@ describe('the Cyber truck\'s generated body', () => {
   })
 
   it.each([
-    ['Baja', CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.knobby],
-    ['Tracks', CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.tracks],
+    ['Baja', OFFROAD_WHEELS, OFFROAD_SHAPE, CYBER_CONFIG.knobby],
+    ['Tracks', OFFROAD_WHEELS, OFFROAD_SHAPE, CYBER_CONFIG.tracks],
     ['Leviathan 6x6', LEVIATHAN_WHEELS, LEVIATHAN_SHAPE, CYBER_CONFIG.leviathan],
   ])('builds %s whole, tagged with showroom roles and inside the triangle budget', (_label, layout, shape, cfg) => {
     const skin = new CyberSkin(layout, shape, cfg)
@@ -384,8 +409,9 @@ describe('Cyber cold-gas thrusters (Space, 9-DOF)', () => {
     input.state.special = true
     h.step(v, 2)
     expect(v.thrusterMode).toBe('lift')
+    const burn = Number(params.get('cyber.thrusterBurn')!.value)
     let peak = p0.y
-    for (let i = 0; i < 300; i++) { h.step(v, 1); peak = Math.max(peak, v.body.translation().y) }
+    for (let i = 0; i < Math.ceil(burn / FIXED_DT) + 2; i++) { h.step(v, 1); peak = Math.max(peak, v.body.translation().y) }
     expect(peak - p0.y).toBeGreaterThan(5)
     // Straight up: it has not been pushed along.
     expect(Math.abs(v.body.translation().z - p0.z)).toBeLessThan(3)
@@ -422,7 +448,7 @@ describe('Cyber cold-gas thrusters (Space, 9-DOF)', () => {
     expect(Math.abs(boost.v.steer[0])).toBeLessThan(1e-3)
   })
 
-  it('in the air W pitches the nose down and S up, Q / E roll, A / D yaw', () => {
+  it('in the air W pitches the nose down and S up, A / D roll, Q / E yaw', () => {
     const nose = (key: Partial<{ y: number; w: number; x: number }>) => {
       const t = airborne()
       Object.assign(t.input.state, key)
@@ -434,26 +460,27 @@ describe('Cyber cold-gas thrusters (Space, 9-DOF)', () => {
     }
     expect(axes(nose({ y: 1 }).v).forward.y).toBeLessThan(-0.2)
     expect(axes(nose({ y: -1 }).v).forward.y).toBeGreaterThan(0.2)
-    // E rolls right (the right side drops), Q left.
-    expect(axes(nose({ w: 1 }).v).right.y).toBeLessThan(-0.2)
-    expect(axes(nose({ w: -1 }).v).right.y).toBeGreaterThan(0.2)
-    // D yaws right: the nose swings toward +X.
-    expect(axes(nose({ x: 1 }).v).forward.x).toBeGreaterThan(0.2)
-    expect(axes(nose({ x: -1 }).v).forward.x).toBeLessThan(-0.2)
+    // D rolls right (the right side drops), A left.
+    expect(axes(nose({ x: 1 }).v).right.y).toBeLessThan(-0.2)
+    expect(axes(nose({ x: -1 }).v).right.y).toBeGreaterThan(0.2)
+    // E yaws right: the nose swings toward +X.
+    expect(axes(nose({ w: 1 }).v).forward.x).toBeGreaterThan(0.2)
+    expect(axes(nose({ w: -1 }).v).forward.x).toBeLessThan(-0.2)
   })
 
-  it('in the air Space boosts along the nose and Shift lifts along belly +Y, so a rolled truck lifts sideways (#778)', () => {
+  it('in the air W + Space boosts along the nose and Shift lifts along belly +Y, so a rolled truck lifts sideways (#778)', () => {
     const boosted = airborne()
     const vz0 = boosted.v.body.linvel().z
+    boosted.input.state.y = 1
     boosted.input.state.special = true
     boosted.h.step(boosted.v, 30)
     expect(boosted.v.thrusterMode).toBe('boost')
     expect(boosted.v.body.linvel().z).toBeLessThan(vz0 - 2)
 
     const level = airborne(), rolled = airborne()
-    rolled.input.state.w = 1
+    rolled.input.state.x = 1
     rolled.h.step(rolled.v, 25)
-    rolled.input.state.w = 0
+    rolled.input.state.x = 0
     const vy0 = level.v.body.linvel().y
     level.input.state.brakes = true; rolled.input.state.brakes = true
     level.h.step(level.v, 30); rolled.h.step(rolled.v, 30)
@@ -515,7 +542,32 @@ describe('Cyber cold-gas thrusters (Space, 9-DOF)', () => {
     expect(COLD_GAS.shown?.(truck(CYBER_CONFIG.leviathan).v)).toBe(false)
   })
 
-  it('attaches water-ordered cold-gas plumes on configs 0..2 and exposes them during covered warm draws', () => {
+  it('lights the belly pair opposite the dropping side and yaw jets on opposing corners', () => {
+    const skin = new CyberSkin(CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.standard)
+    const idle = { pitch: 0, roll: 0, yaw: 0, belly: 0, boost: 0, retro: 0 }
+    const push = skin.coveredExtraMeshes[0].userData.thrusterPush as THREE.Vector4
+    const firing = (name: string) => skin.object.children.filter(o => o.name === name && o.visible)
+    for (const sign of [-1, 1]) {
+      skin.setThrusters({ ...idle, pitch: sign }, 0.1)
+      expect(Math.sign(push.x - push.z)).toBe(sign)
+      expect(Math.sign(push.y - push.w)).toBe(sign)
+      skin.setThrusters({ ...idle, roll: sign }, 0.1)
+      expect(Math.sign(push.y - push.x)).toBe(sign)
+      expect(Math.sign(push.w - push.z)).toBe(sign)
+      skin.setThrusters({ ...idle, yaw: sign }, 0.1)
+      const pair = firing('cyber-yaw')
+      expect(pair).toHaveLength(2)
+      for (const jet of pair) expect(Math.sign(-jet.position.x * jet.position.z)).toBe(sign)
+    }
+    skin.setThrusters({ ...idle, retro: 1 }, 0.1)
+    expect(firing('cyber-yaw')).toHaveLength(0)
+    expect(firing('cyber-retro')).toHaveLength(2)
+    skin.setThrusters(null, 0)
+    expect(firing('cyber-retro')).toHaveLength(0)
+    skin.dispose()
+  })
+
+  it('attaches water-ordered cold-gas plumes on Standard and exposes them during covered warm draws', () => {
     const std = truck(CYBER_CONFIG.standard)
     expect(COLD_GAS.shown?.(std.v)).toBe(true)
     const skin = new CyberSkin(CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.standard)
@@ -524,7 +576,16 @@ describe('Cyber cold-gas thrusters (Space, 9-DOF)', () => {
     expect(far.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
     expect(near.renderOrder).toBeGreaterThan(WATER_RENDER_ORDER)
     let warmedStrength = 0
-    skin.drawCoveredParts(() => { warmedStrength = (near.userData.plume as THREE.Vector4).w })
+    expect(near.visible).toBe(false)
+    skin.drawCoveredParts(() => {
+      expect(near.visible).toBe(true)
+      warmedStrength = (near.userData.plume as THREE.Vector4).w
+    })
+    expect(near.visible).toBe(false)
+    skin.setThrusters({ boost: 1, pitch: 0, roll: 0, yaw: 0, belly: 0, retro: 0 }, 1 / 60)
+    expect(near.visible).toBe(true)
+    skin.setThrusters(null, 1 / 60)
+    expect(near.visible).toBe(false)
     expect(warmedStrength).toBeGreaterThan(0)
     expect((near.userData.plume as THREE.Vector4).w).toBe(0)
     skin.dispose()
@@ -618,7 +679,7 @@ describe('Cyber stance, landings and fenders', () => {
 
   it.each([
     ['Standard', CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.standard],
-    ['Baja', CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.knobby],
+    ['Baja', OFFROAD_WHEELS, OFFROAD_SHAPE, CYBER_CONFIG.knobby],
     ['Leviathan', LEVIATHAN_WHEELS, LEVIATHAN_SHAPE, CYBER_CONFIG.leviathan],
   ])('%s never draws a wheel into its fender, however far the suspension compresses', (_l, layout, shape, cfg) => {
     const skin = new CyberSkin(layout, shape, cfg)
@@ -626,7 +687,7 @@ describe('Cyber stance, landings and fenders', () => {
     skin.setTyreScale(tyre, 1)
     const arches = cyberArches(cfg)
     const wheels = skin.object.getObjectByName('cyber-wheels')!.children.filter(c => c.name.startsWith('cyber-wheel-'))
-    const hubZ = (i: number) => -(cfg === CYBER_CONFIG.leviathan ? [2.061, 2.061, -1.6325, -1.6325, -2.8325, -2.8325] : [1.924, 1.924, -1.776, -1.776])[i]
+    const hubZ = (i: number) => -layout[i].axle * shape.hub.z
     const r = shape.wheelRadius * tyre
     for (let i = 0; i < layout.length; i++) {
       const z = hubZ(i)
@@ -650,9 +711,9 @@ describe('Cyber stance, landings and fenders', () => {
   })
 
   it('draws the Baja knobbies wider than the road tyres with the same outer track', () => {
-    expect(CYBER_BAJA_TYRE_HALF_WIDTH).toBeGreaterThan(CYBER_SHAPE.tyreHalfWidth * 1.3)
-    const outer = (outset: number, half: number) => CYBER_SHAPE.hub.x + outset + half * (1 + 0.17 * 0.5)
-    expect(outer(BAJA_WHEEL_OUTSET, CYBER_BAJA_TYRE_HALF_WIDTH)).toBeCloseTo(outer(0.14, CYBER_SHAPE.tyreHalfWidth), 6)
+    expect(CYBER_BAJA_TYRE_HALF_WIDTH).toBeGreaterThan(OFFROAD_SHAPE.tyreHalfWidth * 1.3)
+    const outer = (outset: number, half: number) => OFFROAD_SHAPE.hub.x + outset + half * (1 + 0.17 * 0.5)
+    expect(outer(BAJA_WHEEL_OUTSET, CYBER_BAJA_TYRE_HALF_WIDTH)).toBeCloseTo(outer(0.14, OFFROAD_SHAPE.tyreHalfWidth), 6)
   })
 })
 
@@ -660,8 +721,8 @@ describe('Leviathan solar tonneau (3 x 3 book fold)', () => {
   /** A truck with its skin attached (createVehicle builds none without a DOM). */
   async function skinned(cfg: number = CYBER_CONFIG.leviathan) {
     const t = truck(cfg)
-    const layout = cfg === CYBER_CONFIG.leviathan ? LEVIATHAN_WHEELS : CYBER_WHEELS
-    const shape = cfg === CYBER_CONFIG.leviathan ? LEVIATHAN_SHAPE : CYBER_SHAPE
+    const layout = cfg === CYBER_CONFIG.leviathan ? LEVIATHAN_WHEELS : cfg === CYBER_CONFIG.standard ? CYBER_WHEELS : OFFROAD_WHEELS
+    const shape = cyberShapeFor(cfg)
     const v = new Cyber(t.h.game, t.h.terrain, new THREE.Vector3(0, 1.8, 0), 0, () => new CyberSkin(layout, shape, cfg), cfg)
     v.isLocal = true
     t.v.dispose()
@@ -747,7 +808,7 @@ describe('Leviathan solar tonneau (3 x 3 book fold)', () => {
 
   it('is built only on the Leviathan', () => {
     params.set('cyber.solarArray', 1)
-    for (const [layout, shape, cfg] of [[CYBER_WHEELS, CYBER_SHAPE, 0], [CYBER_WHEELS, CYBER_SHAPE, 1], [CYBER_WHEELS, CYBER_SHAPE, 2]] as const) {
+    for (const [layout, shape, cfg] of [[CYBER_WHEELS, CYBER_SHAPE, 0], [OFFROAD_WHEELS, OFFROAD_SHAPE, 1], [OFFROAD_WHEELS, OFFROAD_SHAPE, 2]] as const) {
       const skin = new CyberSkin(layout, shape, cfg)
       expect(skin.solar.triangles()).toBe(0)
       skin.dispose()

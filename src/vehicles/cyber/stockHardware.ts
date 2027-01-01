@@ -1,8 +1,10 @@
 import * as T from 'three/webgpu'
+import type { SliceStep } from '../../core/sliced'
 import { box, carve, intersect, offset, solidGroup, type Solid } from './cyberSolid'
 import { lightBarClip, stockCyberEnvelope } from './stockHull'
 import { buildCyberWindowCutters } from './stockGlassCuts'
 import { StockParts, type Point } from '../omega/stockGeometry'
+import { CYBER_SHAPE, CYBER_THRUSTER_SPEC } from './shape'
 
 const tau = Math.PI * 2
 type Pair = readonly [number, number]
@@ -195,7 +197,41 @@ function doorCards(parts: StockParts, matte: string, satin: string, dashEdge: nu
   }
 }
 
-function thrusters() {
+/** Sleeved bumper jets in the existing alloy and dark liner palette. StockParts
+ * uses forward Y and up Z. Extend the sleeve into the sloping cladding. */
+export function bumperJets() {
+  const parts = new StockParts()
+  const segments = 12
+  const section = [[-0.14, 0.081], [-0.01, 0.081], [0, 0.071], [0, 0.055], [-0.022, 0.043]]
+  for (const port of [...CYBER_THRUSTER_SPEC.yaw, ...CYBER_THRUSTER_SPEC.retro]) {
+    const dx = -port.dir[0], dy = port.dir[2]
+    const points: Point[] = [], faces: number[][] = [], roles: string[] = []
+    for (const [depth, radius] of section) {
+      for (let i = 0; i < segments; i++) {
+        const angle = tau * i / segments, u = Math.cos(angle) * radius
+        points.push([port.x + dx * depth - dy * u, -port.z + dy * depth + dx * u,
+          port.y + CYBER_SHAPE.ground + Math.sin(angle) * radius])
+      }
+    }
+    for (let k = 0; k < section.length - 1; k++) {
+      for (let i = 0; i < segments; i++) {
+        const a = k * segments + i, b = k * segments + (i + 1) % segments
+        faces.push([a, b, b + segments, a + segments])
+        roles.push(k === 1 || k === 2 ? 'CyberAlloy' : 'CyberLiner')
+      }
+    }
+    faces.push(Array.from({ length: segments }, (_, i) => points.length - segments + i))
+    roles.push('CyberLiner')
+    parts.surface(roles, points, faces, 0)
+  }
+  return named('Standard_BumperJets', parts)
+}
+
+export function standardThrusters() {
+  return thrusters(true)
+}
+
+function thrusters(standard = false) {
   const parts = new StockParts()
   const profile = [
     [0, 0.03],
@@ -239,6 +275,11 @@ function thrusters() {
       }
     }
     parts.surface(roles, points, faces, 0)
+  }
+  if (standard) {
+    for (const p of CYBER_THRUSTER_SPEC.rear) bell([p.x, -p.z, p.y + CYBER_SHAPE.ground], -1, 0, 14, 1, 1, 0.119)
+    for (const p of CYBER_THRUSTER_SPEC.lift) bell([p.x, -p.z, p.y + CYBER_SHAPE.ground], 0, -1, 16, 1.35, 0.8, 0.119 * 0.8)
+    return named('Shared_Thruster', parts)
   }
   const angle = (20 * Math.PI) / 180,
     diffuser = -2.745,
@@ -406,6 +447,14 @@ function lightsAndGlass() {
   ]
 }
 
-export function buildCyberSharedHardware() {
-  return [...lightsAndGlass(), ...cabin(), thrusters()]
+/** The cabin, glass and lights every Cyber shares, a piece at a time (#866). */
+export function* cyberSharedHardwareSteps(): Generator<SliceStep, T.Group[]> {
+  // Kept once made; the glass, the lamps and the cabin all measure from it.
+  stockCyberEnvelope()
+  yield
+  const lights = lightsAndGlass()
+  yield
+  const inside = cabin()
+  yield
+  return [...lights, ...inside, thrusters()]
 }

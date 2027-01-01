@@ -1,22 +1,18 @@
 import { IrradianceNode, MeshStandardNodeMaterial, SkinnedMesh, Vector3 } from 'three/webgpu'
 import { atan, attribute, dot, float, normalView, positionGeometry, positionViewDirection, sin, smoothstep, uniform, uv, vec3 } from 'three/tsl'
+import { drain } from '../../../core/sliced'
 import { lampsAsPainted } from '../../../vehicles/effects/lampDarkGround'
 import { applyCurve } from '../../curve'
 import { nightVisNode } from '../../terrain/bioGlow'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
+import { keepsake, keepsakeSteps } from '../keepsakes'
 import { createRig, type Task } from './rig'
 import { waftShape, type Detail } from './shape'
 
 export const AMBER = vec3(1, .465, .14)
 
-/** One skeleton and two surfaces. Switching distance changes only the two
- * geometry references. A stand only needs its selected distance. */
-export function createBody(seed: number, levels: readonly Detail[], stand = false,
-  shared?: readonly ReturnType<typeof waftShape>[]) {
-  const rig = createRig(seed)
-  const { root, skeleton } = rig
-  root.name = 'Waft'
-  const shapes = shared ?? levels.map(detail => waftShape(rig, detail))
+/** A gardener's two surfaces, and what drives their light. */
+function newSkin(stand: boolean) {
   const dusk = uniform(0), pulse = uniform(0)
   const night = stand ? dusk : nightVisNode
   const light = AMBER.mul(pulse).mul(night.mul(.76).add(.028))
@@ -81,6 +77,28 @@ export function createBody(seed: number, levels: readonly Detail[], stand = fals
     .mul(smoothstep(1.14, 1.35, p.y).oneMinus()).mul(visible).mul(.085)
   tissue.emissiveNode = light.mul(heart.max(hem).max(slit)).mul(rib.mul(-.17).add(1))
   if (!stand) { applyCurve(flesh); applyCurve(tissue) }
+  return { flesh, tissue, dusk, pulse, light, dispose() { flesh.dispose(); tissue.dispose() } }
+}
+
+/** One skeleton and two surfaces. Switching distance changes only the two
+ * geometry references. A stand only needs its selected distance. */
+export function createBody(...args: Parameters<typeof bodySteps>) {
+  return drain(bodySteps(...args))
+}
+
+/** `createBody`, one distance's shape at a time (#866). Nothing outside it is touched until the last. */
+export function* bodySteps(seed: number, levels: readonly Detail[], stand = false,
+  shared?: readonly ReturnType<typeof waftShape>[]) {
+  const rig = createRig(seed)
+  const { root, skeleton } = rig
+  root.name = 'Waft'
+  const own = shared ? undefined : yield* keepsakeSteps('gardener shapes ' + levels.join(), function* () {
+    const cut: ReturnType<typeof waftShape>[] = []
+    for (const detail of levels) { cut.push(waftShape(rig, detail)); yield }
+    return { cut, dispose() { for (const shape of cut) { shape.inner.dispose(); shape.mantle.dispose() } } }
+  })
+  const shapes = shared ?? own!.cut
+  const skin = keepsake('gardener ' + seed, () => newSkin(stand)), { flesh, tissue, dusk, pulse, light } = skin
   const inner = new SkinnedMesh(shapes[0].inner, flesh)
   const mantle = new SkinnedMesh(shapes[0].mantle, tissue)
   for (const mesh of [inner, mantle]) {
@@ -107,9 +125,8 @@ export function createBody(seed: number, levels: readonly Detail[], stand = fals
     root.removeFromParent()
     unregisterAcrossWater(mantle)
     skeleton.dispose()
-    if (!shared) for (const shape of shapes) { shape.inner.dispose(); shape.mantle.dispose() }
-    flesh.dispose()
-    tissue.dispose()
+    own?.dispose()
+    skin.dispose()
   }
   return { root, rig, inner, mantle, shapes, light, task, pose, setLevel, dispose }
 }

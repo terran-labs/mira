@@ -119,6 +119,16 @@ it('compile-time omits snow noise from groundColourPair on snowless planets and 
     const dryGlsl = buildStages(mesh, THREE.GLSLNodeBuilder)
     expect(shaderScopeErrors(dryGlsl.vertex, dryGlsl.fragment, 'glsl'), 'Cave dry GLSL').toEqual([])
 
+    // Both use bare ground. A cached dry cave must still acquire its ice and lose it on return.
+    const dryKey = rock.material.customProgramCacheKey(), dryVersion = rock.material.version
+    look.setLook(4, false, false, 1e6)
+    expect(rock.material.customProgramCacheKey()).not.toBe(dryKey)
+    expect(rock.material.version).toBeGreaterThan(dryVersion)
+    const iceVersion = rock.material.version
+    look.setLook(0, false, false, 1e6)
+    expect(rock.material.customProgramCacheKey()).toBe(dryKey)
+    expect(rock.material.version).toBeGreaterThan(iceVersion)
+
     const versionBefore = rock.material.version
     look.setLook(2, false, false, 80) // LOOK_ALPINE (2) / snowy
     expect(look.hasSnow).toBe(true)

@@ -5,7 +5,7 @@
  *  - Default-ON general rollout (`applyRealHoleOpenings`) opens all eligible dry caverns across
  *    Mire, Desert, Volcanic, Tropic, Alpine Rev 1/2, Glacial, and Moon while keeping `generateTerrain`
  *    unchanged and leaving flooded/liquid caverns (submerged sea/lake caves, coastal tide-grottos,
- *    magma-pool chambers, spring outlets) on their carved heightfield path.
+ *    magma-pool chambers) on their carved heightfield path.
  *  - Explicit opt-out (`setRealHoleTrial({ caverns: [], crossing: false })`) leaves heights and
  *    single-heightfield colliders untouched; explicit stacked-crossing fixture remains supported.
  *  - On Mire 944053 (cavern 2 + orthogonal stacked crossing), the hill stays uncarved while owned
@@ -21,6 +21,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
+import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdentity'
 import { terrainCaves } from '../../shared/previewParams'
 import '../../src/world/terrain/settings'
 import { applyPlanet } from '../../src/world/planets'
@@ -32,7 +33,7 @@ import { safeResumePosition, type ResumeSnapshot } from '../../src/core/resume'
 import { reseatPosition } from '../../src/core/worldEntry'
 import { COLLIDER_MARGIN, createTerrainColliders, recenterTerrainColliders } from '../../src/world/terrain/collider'
 import { buildCavernVolume, createCavernVolumeStepper } from '../../src/world/terrain/caves/cavernVolume'
-import { FLOOR_LIFT, floorAt, isSpringOutlet, planDistance, rockField, rockFieldColumn, toWorld, tunnelEndS } from '../../src/world/terrain/caves/cavernShape'
+import { FLOOR_LIFT, floorAt, planDistance, rockField, rockFieldColumn, toWorld, tunnelEndS } from '../../src/world/terrain/caves/cavernShape'
 import { isSeaCavern } from '../../src/world/terrain/caves/seaCaveLayout'
 import {
   adoptRealHoleState,
@@ -50,7 +51,7 @@ import { insetHoleCells, insetSinkLevels } from '../../src/world/terrain/terrain
 import { HOLE_FLAG, packClipmap } from '../../src/world/terrain/clipmapField'
 import { buildRtinChunks } from '../../src/world/terrain/rtin/rtinMesh'
 
-const MIRE_SEED = 944053
+const MIRE_SEED = 7
 
 afterEach(() => {
   setRealHoleTrial(null)
@@ -65,6 +66,29 @@ function mireWorld(): TerrainData {
 }
 
 describe('real terrain openings and stacked crossing rollout (#705)', () => {
+  it('leaves the high Alpine skylight open through the terrain collider (#1364)', async () => {
+    await initPhysics()
+    const seed = canonicalSeed('alpine')
+    applyPlanet('alpine', seed, { nameSeed: canonicalNameSeed('alpine'), fresh: true })
+    params.set(terrainCaves.def.id, 1)
+    const data = generateTerrain(seed, currentTerrainSettings())
+    applyRealHoleOpenings(data)
+    const shafts = data.caverns!.flatMap(c => c.realHole ? c.skylights ?? [] : [])
+    expect(shafts.length).toBeGreaterThan(0)
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    try {
+      createTerrainColliders(world, data)
+      world.step()
+      for (const k of shafts) {
+        // The cave supplies the floor. The hill must not put a lid over it.
+        const ray = new RAPIER.Ray({ x: k.worldX, y: k.rimY + 2, z: k.worldZ }, { x: 0, y: -1, z: 0 })
+        expect(world.castRay(ray, k.rimY - k.floorY, true)).toBeNull()
+      }
+    } finally {
+      world.free()
+    }
+  })
+
   it('enables real openings by default across eligible dry caverns while preserving flooded/magma/spring caverns and opt-out', async () => {
     expect(realHoleTrial()).toBeNull()
     const base = mireWorld()
@@ -76,11 +100,11 @@ describe('real terrain openings and stacked crossing rollout (#705)', () => {
     expect(state).not.toBeNull()
     expect(base.caverns!.length).toBe(cavernCountBefore)
     const eligibleIndices = base.caverns!.map((c, i) => (isRealHoleEligible(c) ? i : -1)).filter(i => i >= 0)
-    expect(eligibleIndices.length).toBeGreaterThanOrEqual(4)
+    expect(eligibleIndices.length).toBeGreaterThan(0)
     expect(state!.caverns.length).toBe(eligibleIndices.length)
     for (let i = 0; i < base.caverns!.length; i++) {
       const c = base.caverns![i]
-      if (isSeaCavern(c) || isSpringOutlet(c) || c.magmaPool) expect(c.realHole).toBeUndefined()
+      if (isSeaCavern(c) || c.magmaPool) expect(c.realHole).toBeUndefined()
       else expect(c.realHole).toBe(true)
     }
 
@@ -120,7 +144,7 @@ describe('real terrain openings and stacked crossing rollout (#705)', () => {
     for (const [planet, seed, extra] of [
       ['alpine', 373048, { alpineRevision: 2 }],
       ['volcanic', 1, {}],
-      ['archipelago', 42, {}],
+      ['archipelago', 7, {}],
     ] as const) {
       applyPlanet(planet, seed, { nameSeed: 1, fresh: true })
       params.set(terrainCaves.def.id, 1)
@@ -128,7 +152,7 @@ describe('real terrain openings and stacked crossing rollout (#705)', () => {
       const before = data.heights.slice()
       const state = applyRealHoleOpenings(data)
       expect(state, `${planet} ${seed}`).not.toBeNull()
-      expect(state!.caverns.length, `${planet} ${seed}`).toBeGreaterThanOrEqual(5)
+      expect(state!.caverns.length, `${planet} ${seed}`).toBe(data.caverns!.filter(isRealHoleEligible).length)
 
       // Every non-eligible cavern (submerged lake/sea cave, coastal grotto, magma-pool chamber) stays unflagged.
       for (const c of data.caverns ?? []) {

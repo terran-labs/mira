@@ -1,4 +1,5 @@
 import '../../tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
+import { tmpdir } from 'node:os'
 import { mergeConfig, type Plugin } from 'vite'
 import {existsSync,readFileSync} from 'node:fs'
 import base from '../../vite.config'
@@ -20,6 +21,6 @@ const baseline:Plugin={name:'vehicle-baseline-profile',enforce:'pre',load(id){
 }}
 export default mergeConfig(base, {
  plugins:[baseline,...(process.env.MIRA_TEST_EFFECTS?[effectsTest]:[])],
- cacheDir:'/tmp/syn3h-vehicles2-vite',
+ cacheDir:`${tmpdir()}/syn3h-vehicles2-vite`,
  server:{proxy:{'/ws':{target:`ws://127.0.0.1:${process.env.MIRA_ROOM_PORT ?? '8787'}`,ws:true}}},
 })

@@ -99,7 +99,7 @@
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-level .wi-step:disabled { color: var(--s3-soft); border-color: var(--s3-line-quiet); opacity: .45; }
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-level .wi-step svg { width: 16px; height: 16px; }
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-level-pick { display: grid; justify-items: center; gap: 2px; min-width: 0; }
-.mira-shell.exploration-ui .world-inspector .wi-cards .wi-level-pick select { width: 100%; height: var(--wi-hit); min-height: var(--wi-hit); padding: 0 6px; background: none; border: 0; border-bottom: 1px solid var(--s3-line); border-radius: 0; color: var(--s3-ink); font: 500 16px system-ui, sans-serif; letter-spacing: .08em; text-align: center; text-align-last: center; }
+.mira-shell.exploration-ui .world-inspector .wi-cards .wi-level-pick select { width: 100%; height: var(--wi-hit); min-height: var(--wi-hit); padding: 0 6px; background: none; border: 0; border-radius: 0; color: var(--s3-ink); font: 500 16px system-ui, sans-serif; letter-spacing: .08em; text-align: center; text-align-last: center; }
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-level-of { color: var(--s3-soft); font-size: 11px; letter-spacing: .06em; }
 /* Auto quality sits on its own line below the stepper, set off by a hairline, so it reads as a
    setting of its own and not as part of choosing the level. */
@@ -154,7 +154,7 @@
 /* On narrow touch phones where the right reset slot is 44 px, mirroring that 44 px on the left
    squeezes fine-tune labels under 90 px; reclaim the empty left slot while keeping the 44 px reset target. */
 @media (max-width: 480px) {
-  html .mira-shell.exploration-ui.has-touch .world-inspector .wi-cards .wi-group .wi-row.is-fine { padding-inline-start: 12px; }
+  html .mira-shell.exploration-ui.has-touch .world-inspector .wi-cards .wi-group .wi-row.is-fine:not(.is-switch) { padding-inline-start: 12px; }
 }
 /* Diagnostics flow inside the card's own scroll, not a box of their own. */
 .mira-shell.exploration-ui .world-inspector .wi-cards .performance-diagnostics .performance-body { overflow: visible; min-height: 0; padding: 0 2px 8px; }

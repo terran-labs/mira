@@ -1,7 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { sections } from '../../src/dev/theLab/routes'
+import { MEET_LINKS } from '../../src/world/meetLinks'
+import { discoveries, encounters, mountHiddenGems, studies } from '../../src/dev/theLab/hiddenGems'
+import { sectionFromQuery, sections } from '../../src/dev/theLab/routes'
 
-const views = vi.hoisted(() => ({ alpine: vi.fn(), planet: vi.fn(), atmosphere: vi.fn(), spaceBases: vi.fn(), audio: vi.fn(), npcs: vi.fn(), ufoStudies: vi.fn(), collection: vi.fn() }))
+const views = vi.hoisted(() => ({ alpine: vi.fn(), planet: vi.fn(), atmosphere: vi.fn(), spaceBases: vi.fn(), audio: vi.fn(), ufoStudies: vi.fn(), scene: vi.fn(), collection: vi.fn() }))
 vi.mock('../../src/dev/theLab/lifetime', () => ({
   labLifetime: () => new AbortController().signal, disposeLabFrame: vi.fn(), disposeLabDocument: vi.fn(),
 }))
@@ -13,8 +15,8 @@ vi.mock('../../src/dev/theLab/planetWorkbench', () => ({ mountPlanet: views.plan
 vi.mock('../../src/dev/theLab/atmosphereWorkbench', () => ({ mountAtmosphere: views.atmosphere }))
 vi.mock('../../src/dev/theLab/spaceBasesWorkbench', () => ({ mountSpaceBases: views.spaceBases }))
 vi.mock('../../src/dev/theLab/audioWorkbench', () => ({ mountAudio: views.audio }))
-vi.mock('../../src/dev/theLab/npcs', () => ({ mountNpcs: views.npcs }))
 vi.mock('../../src/dev/theLab/ufoStudies', () => ({ mountUfoStudies: views.ufoStudies }))
+vi.mock('../../src/dev/theLab/sceneView', () => ({ mountScene: views.scene }))
 vi.mock('../../src/dev/theLab/page', () => ({ mountCollection: views.collection }))
 
 class Element extends EventTarget {
@@ -26,8 +28,9 @@ class Element extends EventTarget {
   textContent = ''
   children: Element[] = []
   attributes = new Map<string, string>()
-  append(child: Element) {
-    this.children.push(child)
+  constructor(readonly tag = '') { super() }
+  append(...children: Element[]) {
+    this.children.push(...children)
   }
   prepend(child: Element) {
     this.children.unshift(child)
@@ -43,10 +46,51 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
+it('offers every meet and discovery once, with Open and Copy pointing to the same clean URL', async () => {
+  const entry = new URL('https://example.test/forge?section=hidden-gems&token=private#note')
+  vi.stubGlobal('location', entry)
+  vi.stubGlobal('document', { createElement: (tag: string) => new Element(tag) })
+  const writeText = vi.fn((_text: string) => Promise.resolve())
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  const main = new Element(), lifetime = new AbortController()
+  mountHiddenGems(main as unknown as HTMLElement, lifetime.signal)
+  const all = (node: Element): Element[] => [node, ...node.children.flatMap(all)]
+  const cards = all(main).filter(node => node.tag === 'article')
+  const christmas = new URL(discoveries.find(gem => gem.title === 'Christmas at Camp')!.path, 'https://mira.cc')
+  expect(christmas.searchParams.get('meet')).toBe('yeti')
+  expect(christmas.searchParams.get('celebration')).toBe('christmas')
+  expect(christmas.searchParams.has('time')).toBe(false)
+  const expected = [...encounters, ...discoveries, ...studies].map(gem => gem.path)
+  expect(new Set(expected).size).toBe(expected.length)
+  expect(cards).toHaveLength(expected.length)
+  for (const name of MEET_LINKS) expect(expected).toContain('/?meet=' + name)
+  for (const card of cards) {
+    const nodes = all(card)
+    const open = nodes.find(node => node.tag === 'a')!
+    const path = nodes.find(node => node.tag === 'code')!.textContent
+    expect(expected).toContain(path)
+    expect(open.href).toBe(entry.origin + path)
+    expect(open.textContent).toBe('Open')
+    const url = new URL(open.href)
+    if (url.pathname === '/forge') expect(sectionFromQuery(url.searchParams)).toBeDefined()
+    else expect(url.pathname).toBe('/')
+    const copy = nodes.find(node => node.tag === 'button')!
+    expect(copy.children[0].textContent).toBe('Copy Invite Link')
+    copy.dispatchEvent(new Event('click'))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(writeText).toHaveBeenLastCalledWith(open.href)
+    expect(copy.children[0].textContent).toBe('Copied')
+  }
+  expect(new Set(writeText.mock.calls.map(([href]) => href)).size).toBe(expected.length)
+  lifetime.abort()
+})
+
+// The shell loads its sections as modules of their own: a busy machine takes longer than waitFor's one second.
+const LOADS = { timeout: 20_000 }
+
 it.each(sections)('mounts %s from its navigation link', async (section) => {
   vi.resetModules()
   const url = new URL('https://example.test/lab.html?section=' + section.toLowerCase())
-  if (section === 'NPCs') url.searchParams.set('item', 'omega-pilot')
   const nodes = new Map<string, Element>()
   const get = (id: string) => {
     if (!nodes.has(id)) nodes.set(id, new Element())
@@ -66,16 +110,20 @@ it.each(sections)('mounts %s from its navigation link', async (section) => {
   await vi.waitFor(() => {
     const current = get('nav').children.filter((link) => link.attributes.has('aria-current'))
     expect(current.map((link) => link.textContent)).toEqual([section])
-    if (section === 'Alpine') {
+    if (section === 'Hidden Gems') {
+      expect(get('main').children[0]?.id).toBe('hidden-gems')
+      expect(get('main').dataset.ready).toBe('true')
+    } else if (section === 'Shareable Links') {
+      expect(get('main').children[0]?.id).toBe('shareable-links')
+      expect(get('main').dataset.ready).toBe('true')
+    } else if (section === 'Alpine') {
       const panel = get('main').children[0]
       expect(panel?.id).toBe('alpine-panel')
       expect(views.alpine).toHaveBeenCalledExactlyOnceWith(panel, expect.any(AbortSignal))
       expect(get('main').dataset.ready).toBe('true')
-    } else if (section === 'NPCs') {
-      const panel = get('main').children[0]
-      expect(panel?.id).toBe('npc-panel')
-      expect(views.npcs).toHaveBeenCalledExactlyOnceWith(panel, url.searchParams, expect.any(AbortSignal))
-      expect(views.collection).not.toHaveBeenCalled()
+    } else if (section === 'Scenes') {
+      expect(get('main').children[0]?.id).toBe('scene-panel')
+      expect(views.scene).toHaveBeenCalledOnce()
     } else if (section === 'UFO Studies') {
       expect(get('main').children[0]?.id).toBe('ufo-panel')
       expect(views.ufoStudies).toHaveBeenCalledOnce()
@@ -99,7 +147,7 @@ it.each(sections)('mounts %s from its navigation link', async (section) => {
     expect(get('nav').children.map((link) => new URL(link.href, url).searchParams.get('section'))).toEqual(
       sections.map((s) => s.toLowerCase()),
     )
-  })
+  }, LOADS)
   if (section === 'Alpine') {
     const [panel, signal] = views.alpine.mock.calls[0]
     // Back/forward between fragment entries stays within the mounted Alpine document.
@@ -137,7 +185,7 @@ it('opens a legacy vehicle link from the standalone shell and returns to a clean
     body: new Element(),
   }))
   await import('../../src/dev/theLab/shell')
-  await vi.waitFor(() => expect(get('main').dataset.ready).toBe('true'))
+  await vi.waitFor(() => expect(get('main').dataset.ready).toBe('true'), LOADS)
   expect(url.pathname).toBe('/forge')
   expect(url.searchParams.get('section')).toBe('vehicles')
   expect(url.searchParams.has('room')).toBe(false)

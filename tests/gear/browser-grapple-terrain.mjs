@@ -130,7 +130,7 @@ await checkpoint('native attached', { nativeBefore, attached })
 assert.equal(attached.stats.launched, nativeBefore.stats.launched + 1, 'one native launch')
 assert.ok(attached.at && attached.tick > nativeBefore.tick, 'normal simulation attached to terrain')
 await page.screenshot({ timeout: remaining(10000), path: `${out}/native-attached.png` })
-await held('KeyV', async () => {
+await held('KeyX', async () => {
   await ready(rest => window.miraNet.bungee.mine?.rest > rest + 3, attached.rest, { timeout: 10000 })
 })
 const extended = await evaluate(() => ({ rest: window.miraNet.bungee.mine.rest, time: window.mira.game.time }))

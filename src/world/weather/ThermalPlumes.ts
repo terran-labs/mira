@@ -38,6 +38,12 @@ const SPARKLE_STEAM = new THREE.Color(0xdff6f4)
 /** What every sparkle leans toward at night: a cool, faint glint. */
 const SPARKLE_NIGHT = new THREE.Color(0xa9c6ff)
 
+/**
+ * Where a mote stands round the axis, how high it starts and how fast it climbs are three separate
+ * choices. Never step two of them by the golden ratio: its steps of 0.382 and 0.618 add up to one,
+ * so height followed bearing and a column was drawn as one curved line of dots (#1449). The start
+ * heights step by the plastic number, which stays even beside the golden angle; the pace is a hash.
+ */
 const SP_COUNT = SPARKLE.count
 const SP_ANGLE = new Float32Array(SP_COUNT)
 const SP_COS_A = new Float32Array(SP_COUNT)
@@ -53,8 +59,9 @@ for (let i = 0; i < SP_COUNT; i++) {
   SP_ANGLE[i] = a
   SP_COS_A[i] = Math.cos(a)
   SP_SIN_A[i] = Math.sin(a)
-  SP_RATE[i] = 0.75 + 0.5 * ((i * 0.381966) % 1)
-  SP_PHASE_OFF[i] = i * 0.618
+  const h0 = Math.sin(i * 12.9898 + 391.165) * 43758.5453
+  SP_RATE[i] = 0.75 + 0.5 * (h0 - Math.floor(h0))
+  SP_PHASE_OFF[i] = i * 0.7548776662
   SP_RADIAL[i] = Math.sqrt((i + 0.5) / SP_COUNT)
   const h1 = Math.sin(i * 12.9898 + 78.233) * 43758.5453
   SP_BASE_W[i] = SPARKLE.size + SPARKLE.vary * (h1 - Math.floor(h1))

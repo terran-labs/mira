@@ -4,6 +4,7 @@ import '../../tools/lib/legacy-env.mjs'
 import { chromium } from 'playwright-core'
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { namesAtRest } from './lib/namesAtRest.mjs'
 
 const url = process.env.MIRA_URL
 assert.ok(url, 'MIRA_URL is required')
@@ -81,6 +82,13 @@ try {
             ...(mark && mark.width > 0 && mark.height > 0 ? [{ left: mark.x, top: mark.y, right: mark.x + mark.width, bottom: mark.y + mark.height }] : []),
           ]
           for (const chip of shown) {
+            // A name leaving its place fades out where it stands and is never cut, even when a
+            // planet comes over it (Shell.ts oldSafe, 22 December 2026, for the owner's "I hate how
+            // they flash in and out"). Setting the clock here throws every planet to a new place
+            // in one frame, so such a name can lie over one until its fade ends. That is not a
+            // name shown over a planet: as in `measure` above, shown means half opacity or more,
+            // and a name the shell has marked as leaving is not shown at any opacity (#1129).
+            if (chip.classList.contains('is-reflowing') || Number(getComputedStyle(chip).opacity) < 0.5) continue
             const place = visible.find(p => p.id === chip.dataset.world)
             const rect = chip.querySelector('.galaxy-caption-text').getBoundingClientRect()
             if (captionClearance(rect, place, visible, galaxy.sunScreen) < 0) throw Error(`Foreground crosses ${place.id} at ${t}s`)
@@ -113,6 +121,14 @@ try {
           rows.push({ orbitSeconds: t, closest, archipelago: describe(visible.find(p => p.id === 'archipelago')) })
         }
         await draw(0)
+        // From names at rest: one still fading from the last seek holds its old place and then leaps (#1129).
+        const begun = performance.now()
+        for (let last = '', since = begun; performance.now() - since < 1000;) {
+          if (performance.now() - begun > 15000) throw Error('The names never came to rest')
+          const state = chips.map(chip => `${chip.className} ${Number(getComputedStyle(chip).opacity) >= 0.5}`).join()
+          if (state !== last) { last = state; since = performance.now() }
+          await new Promise(requestAnimationFrame)
+        }
         // Reconstruct one-pixel crossings of the actual dock corner from the measured caption.
         const p = galaxy.screen.find(place => place.id === 'archipelago')
         const dock = shell.lobbySettings.dock.getBoundingClientRect().toJSON()
@@ -141,7 +157,7 @@ try {
       for (const [i, row] of trace.dockCorner.entries()) {
         const prior = trace.dockCorner[i - 1]
         assert.ok(row.shown, `${name}: caption stays visible while passing the dock corner`)
-        if (prior?.shown) assert.ok(Math.abs(row.left - prior.left) < 4, `${name}: no horizontal jump at the dock corner`)
+        if (prior?.shown) assert.ok(Math.abs(row.left - prior.left) < 4, `${name}: no horizontal jump at the dock corner (${prior.left.toFixed(1)} to ${row.left.toFixed(1)} at step ${i})`)
       }
     }
     // Reduced motion keeps the 0.35 s opacity cross-fades; wait for captions to settle after
@@ -149,11 +165,16 @@ try {
     await page.waitForFunction(() => [...document.querySelectorAll('.galaxy-label')]
       .filter(chip => !chip.hidden && !chip.classList.contains('is-reflowing') && Number(getComputedStyle(chip).opacity) >= 0.5).length >= 2, null, { timeout: 10000 })
     await page.waitForTimeout(450)
+    // With reduced motion the worlds stand still and the names must come to rest.
+    if (reducedMotion === 'reduce') await namesAtRest(page)
+    // Where the worlds move, names come and go: two were up just now, and how many are at a given
+    // moment is chance (#1129). Those that are up stay on the screen and apart.
+    const least = reducedMotion === 'reduce' ? 2 : 0
     const resting = await measure()
-    check(resting)
+    check(resting, least)
     await page.waitForTimeout(400)
     const later = await measure()
-    check(later)
+    check(later, least)
     if (reducedMotion === 'reduce') {
       assert.deepEqual(later.map(chip => chip.id), resting.map(chip => chip.id), `${name}: resting captions stay visible`)
       const pixel = 1 / await page.evaluate(() => devicePixelRatio)
@@ -191,13 +212,18 @@ try {
     })
     assert.ok(target, `${name}: a caption and its globe are both reachable`)
     const tap = ({ x, y }) => phone ? page.touchscreen.tap(x, y) : page.mouse.click(x, y)
-    const picks = () => page.evaluate(() => window.captionPicks)
+    // A busy page answers a tap when it can. Wait for the answer, then a moment more for one too many.
+    const picks = async (count = 0) => {
+      await page.waitForFunction(n => window.captionPicks.length >= n, count, { timeout: 5000 }).catch(() => {})
+      await page.waitForTimeout(150)
+      return page.evaluate(() => window.captionPicks)
+    }
     await tap(target.caption)
-    assert.deepEqual(await picks(), [target.id], `${name}: tap activates its caption exactly once`)
+    assert.deepEqual(await picks(1), [target.id], `${name}: tap activates its caption exactly once`)
     await tap(target.globe)
-    assert.deepEqual(await picks(), [target.id, target.id], `${name}: globe activates the same world`)
+    assert.deepEqual(await picks(2), [target.id, target.id], `${name}: globe activates the same world`)
     await page.locator(`.galaxy-label[data-world="${target.id}"]`).press('Enter')
-    assert.deepEqual(await picks(), Array(3).fill(target.id), `${name}: keyboard activates the caption`)
+    assert.deepEqual(await picks(3), Array(3).fill(target.id), `${name}: keyboard activates the caption`)
     await page.evaluate(() => document.activeElement.blur())
 
     // Dragging from text still pans the scene and does not select the caption.
@@ -217,13 +243,16 @@ try {
       if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [at] })
       else await page.mouse.move(at.x, at.y)
       await page.waitForTimeout(80)
-      // Mid-drag on a short phone landscape viewport (height <= 400), planets can briefly cross
-      // blockers/each other leaving 1 visible caption; still strictly enforce bounds and non-overlap.
-      check(await measure(), height <= 400 ? 1 : 2)
+      // While the view turns, names fade out and in at new places, so how many are up at one moment
+      // is chance (#1129). Those that are up stay on the screen and apart.
+      check(await measure(), 0)
     }
     if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     else await page.mouse.up()
     assert.deepEqual(await picks(), Array(3).fill(target.id), `${name}: dragging selects nothing`)
+    // Once the drag is over the names come back.
+    await page.waitForFunction(() => [...document.querySelectorAll('.galaxy-label')]
+      .filter(chip => !chip.hidden && Number(getComputedStyle(chip).opacity) >= 0.5).length >= 2, null, { timeout: 10000 })
     await page.waitForFunction(yaw => Math.abs(window.mira.shell.galaxy.yaw - yaw) > 0.02, start.yaw, { timeout: 5000 })
 
     await page.evaluate(() => {

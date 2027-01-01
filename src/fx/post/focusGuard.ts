@@ -23,12 +23,12 @@ export const GUARD_MIN_CORE = 3.6 * 0.6, GUARD_FEATHER = 3.6 * 0.4
 /** Seconds between refreshes of a vehicle's bounds. */
 const REFRESH_SECONDS = 0.5
 
-interface Bounds { centre: THREE.Vector3; radius: number; at: number }
+interface Bounds { centre: THREE.Vector3; halfExtents: THREE.Vector3; radius: number; at: number }
 const known = new WeakMap<THREE.Object3D, Bounds>()
 const box = new THREE.Box3(), part = new THREE.Box3(), inverse = new THREE.Matrix4(), toRoot = new THREE.Matrix4(), sphere = new THREE.Sphere(), centreView = new THREE.Vector3()
 
 /** The sphere round `root`'s visible meshes, in `root`'s own space. */
-export function localBounds(root: THREE.Object3D, out: { centre: THREE.Vector3; radius: number }): { centre: THREE.Vector3; radius: number } {
+export function localBounds(root: THREE.Object3D, out: { centre: THREE.Vector3; halfExtents?: THREE.Vector3; radius: number }): { centre: THREE.Vector3; radius: number } {
   root.updateWorldMatrix(true, true)
   inverse.copy(root.matrixWorld).invert()
   box.makeEmpty()
@@ -40,23 +40,27 @@ export function localBounds(root: THREE.Object3D, out: { centre: THREE.Vector3; 
     toRoot.multiplyMatrices(inverse, o.matrixWorld)
     box.union(part.copy(geometry.boundingBox).applyMatrix4(toRoot))
   })
+  if (out.halfExtents) box.getSize(out.halfExtents).multiplyScalar(0.5)
   if (box.isEmpty()) { out.centre.set(0, 0, 0); out.radius = 0; return out }
   box.getBoundingSphere(sphere)
   out.centre.copy(sphere.center); out.radius = sphere.radius
   return out
 }
 
-/**
- * Writes the guard for `subject` seen by `camera` into `guard` (view-space centre, edge radius)
- * and returns the core radius. `now` is seconds, for the refresh.
- */
-export function focusGuard(subject: THREE.Object3D, camera: THREE.Camera, guard: THREE.Vector4, now: number): number {
+/** Share the mesh walk between motion blur and underwater focus. */
+export function subjectBounds(subject: THREE.Object3D, now: number): Bounds {
   let b = known.get(subject)
   if (!b || now - b.at > REFRESH_SECONDS || now < b.at) {
-    b = b ?? { centre: new THREE.Vector3(), radius: 0, at: now }
+    b = b ?? { centre: new THREE.Vector3(), halfExtents: new THREE.Vector3(), radius: 0, at: now }
     localBounds(subject, b); b.at = now
     known.set(subject, b)
   }
+  return b
+}
+
+/** Write the view-space centre and edge radius, returning the sharp core radius. */
+export function focusGuard(subject: THREE.Object3D, camera: THREE.Camera, guard: THREE.Vector4, now: number): number {
+  const b = subjectBounds(subject, now)
   const core = Math.max(GUARD_MIN_CORE, b.radius * subject.matrixWorld.getMaxScaleOnAxis())
   const at = centreView.copy(b.centre).applyMatrix4(subject.matrixWorld).applyMatrix4(camera.matrixWorldInverse)
   guard.set(at.x, at.y, at.z, core + GUARD_FEATHER)

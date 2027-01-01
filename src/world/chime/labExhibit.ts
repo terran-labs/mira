@@ -1,17 +1,15 @@
 /**
- * The Chime ash plate in the laboratory (issue 1095): one plate on the stage and a test voice.
- *
- * The note and the chord built on it are settings beside the exhibit. The plate takes
- * the same input here as in the world, plain frequencies, so what the laboratory shows is what a
- * song will write. The test tone is the laboratory's alone: the world's plates are silent until
- * the song engine sings them.
+ * The ash plate takes the visitor's notes. Each court drum takes the
+ * pitch of its singer. Both use the same ash and glass as the world.
  */
 import * as THREE from 'three/webgpu'
 import { audioContext } from '../../audio/unlock'
 import type { Exhibit, Model } from '../../dev/theLab/types'
-import { MAX_NOTES, pitchOf, plateTuning, type PlateNote } from './figure'
-import { PLATE_HALF, buildPlateGeometry, createChimeLook, type ChimeLook } from './look'
-import { chimeAshGrains, chimeGlow, chimeLabChord, chimeLabNote, chimeLabTone, chimePlateTilt } from './params'
+import { MAX_NOTES, pitchOf, plateTuning, wordFor, type PlateNote } from './figure'
+import { choirChord } from './choir'
+import type { DrumVoice } from './drum'
+import { PLATE_HALF, buildPlateGeometry, createChimeLook } from './look'
+import { chimeAshGrains, chimeGlow, chimeLabChord, chimeLabNote, chimeLabTone } from './params'
 import { AshPlate } from './plate'
 
 /** Semitones above the note that each chord setting adds. */
@@ -79,43 +77,24 @@ class GlassTone {
   }
 }
 
-function build(): Model {
+function plateStand(drum?: DrumVoice): Model {
   const object = new THREE.Group()
   const tone = new GlassTone()
-  let look: ChimeLook | null = null
-  let geometries: { near: THREE.BufferGeometry; far: THREE.BufferGeometry } | null = null
-  let plate: AshPlate | null = null
-  let builtTilt = NaN
+  const look = createChimeLook(false)
+  const geometries = { near: buildPlateGeometry('near'), far: buildPlateGeometry('far') }
+  const plate = new AshPlate(look, { ...plateTuning(1), drum }, geometries, 0)
+  object.add(plate.group)
   let time = 0
-  const drop = (): void => {
-    plate?.dispose()
-    geometries?.near.dispose()
-    geometries?.far.dispose()
-    look?.dispose()
-    plate = null; geometries = null; look = null
-  }
-  const raise = (): void => {
-    drop()
-    builtTilt = Number(chimePlateTilt.value)
-    const tilt = (Math.min(45, Math.max(0, builtTilt || 0)) * Math.PI) / 180
-    look = createChimeLook(false)
-    geometries = { near: buildPlateGeometry('near', tilt), far: buildPlateGeometry('far', tilt) }
-    plate = new AshPlate(look, plateTuning(1), geometries, tilt, 0)
-    object.add(plate.group)
-  }
   const update = (dt: number): void => {
     time += Number.isFinite(dt) && dt > 0 ? dt : 0
-    if (Number(chimePlateTilt.value) !== builtTilt) raise()
-    if (!plate || !look) return
-    const notes = labNotes()
+    const notes = drum ? [{ hz: drum.pitch, gain: 1 }] : labNotes()
     plate.setNotes(notes, time)
     look.setFrame(Number(chimeGlow.value), time)
     plate.update({ now: time, grains: Number(chimeAshGrains.value) || 0, fade: 1, near: true })
     tone.set(chimeLabTone.value ? notes : [])
   }
-  raise()
   update(0)
-  return { object, radius: PLATE_HALF * 1.6, update, dispose() { tone.stop(); drop() } }
+  return { object, radius: PLATE_HALF * 1.6, update, dispose() { tone.stop(); plate.dispose(); geometries.near.dispose(); geometries.far.dispose(); look.dispose() } }
 }
 
 export const exhibits: Exhibit[] = [{
@@ -124,7 +103,27 @@ export const exhibits: Exhibit[] = [{
   category: 'Structures',
   parameters: [
     chimeLabNote.def.id, chimeLabChord.def.id, chimeLabTone.def.id,
-    chimePlateTilt.def.id, chimeGlow.def.id, chimeAshGrains.def.id,
+    chimeGlow.def.id, chimeAshGrains.def.id,
   ],
-  build,
+  build: () => plateStand(),
+}, {
+  id: 'chime-court-drums',
+  label: 'Chime court drums',
+  category: 'Structures',
+  single: true,
+  parameters: [chimeLabTone.def.id, chimeGlow.def.id, chimeAshGrains.def.id],
+  build() {
+    const pitches = choirChord(wordFor(1))
+    const options = ['Low', 'Middle', 'High'].map(label => ({ label, value: label.toLowerCase() }))
+    const drum = { index: 2, pitch: pitches[2] }
+    const model = plateStand(drum)
+    model.choices = () => [{
+      id: 'drum', label: 'Drum', options, value: options[drum.index].value,
+      set(value) {
+        const index = options.findIndex(option => option.value === value)
+        if (index >= 0) { drum.index = index; drum.pitch = pitches[index] }
+      },
+    }]
+    return model
+  },
 }]

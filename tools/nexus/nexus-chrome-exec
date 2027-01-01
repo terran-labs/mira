@@ -7,6 +7,21 @@
 B="$HOME/Library/Caches/ms-playwright"
 FULL="$(ls -d "$B"/chromium-*/chrome-mac-arm64/*.app/Contents/MacOS/* | tail -1)"
 SHELL_EXE="$(ls "$B"/chromium_headless_shell-*/*/{chrome-headless-shell,headless_shell} 2>/dev/null | tail -1)"
+# About 80 scripts start Chrome without a graphics switch, and the page is then drawn on the processor: 10 to 11 cores a job on
+# 24 December 2026, under 30 frames a second. nexus-capture.sh sets NEXUS_METAL=1, and such a start then gets the switches for
+# the graphics chip. A script that names a choice of its own keeps it: --use-angle, --use-gl, or --disable-gpu,
+# with which tests/ui/no-graphics.mjs plays a device that cannot draw. Without the mark, as in a cost run, nothing changes.
+# Playwright keeps what a browser says to itself, so each start writes a line in $NEXUS_OUT/chrome-starts.log.
+METAL=()
+if [ -n "${NEXUS_METAL:-}" ]; then
+  OWN=""
+  for a in "$@"; do case "$a" in --use-angle|--use-angle=*|--use-gl|--use-gl=*|--disable-gpu) OWN="$OWN $a" ;; esac; done
+  if [ -n "$OWN" ]; then SAY="as its script asks:$OWN"
+  elif [ "$NEXUS_METAL" = 1 ]; then METAL=(--use-angle=metal --enable-gpu --ignore-gpu-blocklist); SAY="asked to draw with metal"
+  else SAY="left to the processor, because NEXUS_METAL=$NEXUS_METAL"; fi
+  [ ! -d "${NEXUS_OUT:-}" ] || echo "$SAY" >> "$NEXUS_OUT/chrome-starts.log"
+fi
+set -- ${METAL[@]+"${METAL[@]}"} "$@"
 [ "${NEXUS_FULL_CHROME:-0}" != 1 ] || exec "$FULL" "$@"
 case " $* " in
   *" --headless"*) exec "$SHELL_EXE" "$@" ;;

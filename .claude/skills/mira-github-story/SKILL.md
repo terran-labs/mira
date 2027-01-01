@@ -35,6 +35,6 @@ Canonical operational playbook: [ops/PROTOCOL.md](../../../ops/PROTOCOL.md) (Sec
 
 - Every work branch carries its issue number (`fix/586-polar-marker`) and is pushed the day it is created.
 - Every unmerged remote branch sits in one of five explicit states visible on its issue: `ready-to-merge` (accepted tip named), active worker on coordinator checklist, `needs-owner` (with open Question Card), `built-unshipped` (parked with remaining work noted), or dropped/superseded (noted on issue and branch deleted).
-- Builders pushing a tested revision label the issue `built-unshipped`, remove `factory:ready`, and message the coordinator with the tip.
+- Builders pushing any work revision label the issue `built-unshipped`, remove `factory:ready`, and message the coordinator with the tip.
 - Coordinators sweep `node tools/unshipped-report.mjs` at session start, handoff, and before every beta train.
 - **Read rendered output before acceptance:** open the rendered issue and PR, verify the story reads cleanly without chat, confirm images/clips load and captions match evidence, and verify the accepted tip on the remote directly.

@@ -94,6 +94,9 @@ describe('driven and going nowhere', () => {
     for (let i = 0; i < 6; i++) { run(hints, 1, { ...held, pitch: i % 2 ? 1 : -1, x: 500 + 0.6 * (i % 2) }); run(hints, 0.3, { ...held, pitch: 0 }) }
     expect(hints.wedged).toBe(true)
   })
+  it('leaves the Zorb control alone when only the lift gets them out', () => {
+    expect(after(5, { canLift: true })).toMatchObject({ wedged: true, zorbCue: false })
+  })
   it('stops once it moves, the ball is out, or the player lets go for good', () => {
     expect(after(5, { x: 504 }).wedged).toBe(false)
     expect(after(5, { zorbed: true }).wedged).toBe(false)

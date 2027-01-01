@@ -45,6 +45,7 @@ import { resolvedQualityProfile } from '../../core/quality'
 import { scenerySpringPhysics } from '../../../shared/previewParams'
 import { applyCurve } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
+import { hasMildOcean } from '../water/waterProperties'
 import { curveOntoSpring } from './mushroomBendNode'
 import { hash2 } from './noise'
 import { chainShape, geometryPoints, plantChain, plantChainContact, type ChainShape } from './plantChain'
@@ -216,7 +217,8 @@ function buildVentEcosystemFromSelected(
   const creatures: VentCreatureSample[] = []
   const bubbleTarget = mobile ? BUBBLES_PER_VENT_MOBILE : BUBBLES_PER_VENT_DESKTOP
   const wormTarget = mobile ? WORMS_PER_VENT_MOBILE : WORMS_PER_VENT_DESKTOP
-  const creatureTarget = mobile ? CREATURES_PER_VENT_MOBILE : CREATURES_PER_VENT_DESKTOP
+  // Keep the vents and rooted tube worms in cold seas, but omit the warm plume's swimmers.
+  const creatureTarget = hasMildOcean(sampler.data, sea) ? (mobile ? CREATURES_PER_VENT_MOBILE : CREATURES_PER_VENT_DESKTOP) : 0
 
   const mouths: VentMouth[] = []
   for (let ni = 0; ni < nearby.length; ni++) {

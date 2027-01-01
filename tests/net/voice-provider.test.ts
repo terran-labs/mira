@@ -4,8 +4,8 @@
  * place, a provider error message carrying a secret or SDP into the logs, and TURN entries a
  * browser cannot use (port 53) or extra fields passing through to players.
  */
-import { describe, expect, it } from 'vitest'
-import { CloudflareRealtime, voiceConfig, VoiceProviderError } from '../../server/voiceProvider'
+import { describe, expect, it, vi } from 'vitest'
+import { CloudflareRealtime, VOICE_CONNECT_CALL_MS, voiceConfig, VoiceProviderError } from '../../server/voiceProvider'
 import { cleanIceServers } from '../../shared/voice'
 
 const env = {
@@ -73,5 +73,25 @@ describe('voice provider', () => {
 
   it('keeps only usable ICE entries', () => {
     expect(cleanIceServers([{ urls: 'javascript:alert(1)' }, { urls: ['turn:a:3478'], username: 'u', credential: 'c' }, 'junk'])).toEqual([{ urls: ['turn:a:3478'], username: 'u', credential: 'c' }])
+  })
+
+  it('honours an extended subscribe timeout for slow-connecting speakers and reports abort as timeout (#1255)', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetcher = ((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
+      })) as typeof fetch
+      const sfu = new CloudflareRealtime(voiceConfig(env)!, fetcher)
+      const pending = sfu.subscribe('abcdef0123456789', [{ sessionId: 'other0123456789', trackName: 'mic' }], VOICE_CONNECT_CALL_MS)
+      let settled: unknown = null
+      void pending.catch(e => { settled = e })
+      await vi.advanceTimersByTimeAsync(25_000)
+      expect(settled).toBeNull()
+      await vi.advanceTimersByTimeAsync(VOICE_CONNECT_CALL_MS - 25_000 + 10)
+      expect(settled).toBeInstanceOf(VoiceProviderError)
+      expect(settled).toMatchObject({ op: 'subscribe', status: 0, code: 'timeout' })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

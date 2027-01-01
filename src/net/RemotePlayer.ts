@@ -9,6 +9,7 @@ import * as THREE from 'three/webgpu'
 import { isBotId, type PlayerInfo, type WireState } from '../../shared/protocol'
 import { RAPIER } from '../core/physics'
 import type { Vehicle, VehicleObjectEvents } from '../vehicles/Vehicle'
+import type { IcePose, IceSeat } from '../world/terrain/floes/place'
 import { emptySample, type Sample, SnapshotBuffer } from './SnapshotBuffer'
 
 /** Bounds on the learned ride height, metres; see RemotePlayer.clearance. */
@@ -56,6 +57,20 @@ export class RemotePlayer {
    */
   groundAt: ((x: number, z: number, y?: number) => number) | null = null
   /**
+   * Where the ice has a vehicle that parked on a floating slab, in the pose it gave at room time `t`
+   * (#1019, WireState.onIce, Terrain.iceSince), or null when that slab is not in this world. A paused
+   * player speaks once a second and the slab under them drifts, and tips under others, every step.
+   */
+  iceSince: ((p: [number, number, number], q: [number, number, number, number], t: number) => { p: [number, number, number]; q: [number, number, number, number] } | null) | null = null
+  /**
+   * The seat on a floating slab of a vehicle in the pose it had at room time `t`, given how high it stands, and
+   * where that seat is as the slab lies now (Terrain.iceSeat, iceShown): we show others late, and the ice not.
+   */
+  iceSeat: ((id: number, pose: IcePose, rest: number, t: number, last: IceSeat | null) => IceSeat | null) | null = null
+  iceShown: ((seat: IceSeat, pose: IcePose, carried: number) => IcePose | null) | null = null
+  private seat: IceSeat | null = null
+  private seatAt = Number.NaN
+  /**
    * The least height above the ground this vehicle's own snapshots have shown, metres: its
    * ride height at its most compressed, learned from the sender, which is never underground.
    * It differs by vehicle (a buggy on its wheels, a hovercraft on its cushion, a zorb ball)
@@ -66,6 +81,12 @@ export class RemotePlayer {
   jumped = false
   /** Local arrival clock (`performance.now()`) of the latest pushed state snapshot. */
   lastPushedAt = -Infinity
+  /**
+   * It came into the world moving (#993) and no physics step has had it yet. Until then it is put
+   * outright where playback has it, so it sets off from there at its own speed: blended toward that
+   * place it would run after it, faster than the car it copies.
+   */
+  arriving = false
   /** Removes this vehicle's effects; call before removing the vehicle. */
   disposeEffects: () => void = () => {}
   private readonly q = new THREE.Quaternion()
@@ -94,7 +115,12 @@ export class RemotePlayer {
 
   push(s: WireState, now: number, sendRate: number, measure = true): void {
     this.lastPushedAt = HAS_PERF ? performance.now() : Date.now()
-    let p = s.p
+    // Parked on an ice slab: kept as that spot lies here, so the way there from the last live state
+    // is no detour, with the sender's own word beside it for `steer` to go on working from.
+    const parked = s.paused === true && s.onIce === true
+    const ice = parked ? this.iceSince?.(s.p, s.q, s.t) ?? null : null
+    let p = ice ? ice.p : s.p
+    const q = ice ? ice.q : s.q
     const wrap = this.wrapSize
     const head = this.buffer.newest
     if (wrap > 0 && head) {
@@ -109,7 +135,14 @@ export class RemotePlayer {
       // A state at or under the ground teaches nothing (and is lifted like any other sample).
       if (above > 0) this.clearance = Math.max(MIN_CLEARANCE, Math.min(this.clearance, above))
     }
-    this.buffer.push(p === s.p ? s : { ...s, p }, now, sendRate, measure)
+    this.buffer.push(p === s.p && !parked ? s : { ...s, p, q, ...(parked ? { said: { p: s.p, q: s.q } } : {}) }, now, sendRate, measure)
+  }
+
+  /** Ask at the copy's height so a tunnel uses its floor, and only lift the copy. */
+  private clearGround(x: number, y: number, z: number): number {
+    if (!this.groundAt) return y
+    const ground = this.groundAt(x, z, y + 1.5)
+    return Number.isFinite(ground) ? Math.max(y, ground + this.clearance) : y
   }
 
   /** Run before the vehicle's own fixed step. */
@@ -127,10 +160,28 @@ export class RemotePlayer {
     // It ends with the news of it: a waver who pauses, hides the tab or drops off mid-wave sends
     // no "arm down", so a paused or stale rider is never left waving.
     else if (this.vehicle.kind === 'rey') this.vehicle.waving = Boolean(s.hoverSub) && !s.input.zorb && !s.paused && s.mode !== 'stale'
+    // From a truck it is armed to launch (#922, chassis/LaunchControl.ts). Like the wave, it ends with the news of it.
+    else if (this.vehicle.launch) this.vehicle.launch.remote = Boolean(s.hoverSub) && !s.input.zorb && !s.paused && s.mode !== 'stale'
 
     const body = this.vehicle.body
     const at = body.translation()
-    let px = s.p[0], py = s.p[1], pz = s.p[2]
+    let px = s.p[0], py = s.p[1], pz = s.p[2], q = s.q, v = s.v, w = s.w
+    // Parked on the ice from the moment they stopped until the moment they went on, and not from the
+    // moment we heard of either: we show everyone a little late.
+    const held = this.iceSince ? this.buffer.at(renderTime) : undefined
+    const ride = held?.said ? this.iceSince!(held.said.p, held.said.q, held.t) : null
+    if (ride) { [px, py, pz] = ride.p; q = ride.q; this.paused = true }
+    else if (this.iceSeat && !s.paused) {
+      // Its seat is worked out from the last word of it, once, and kept: somebody whose connection drops
+      // stays where they were on a slab that goes on moving, for as long as the room holds their place.
+      const past = s.overrun > 0, t = past ? this.buffer.newest!.t : renderTime, carried = Math.min(s.overrun, maxExtrapolate)
+      if (t !== this.seatAt) {
+        this.seatAt = t
+        this.seat = this.iceSeat(this.info.id, past ? this.buffer.newest! : s, this.vehicle.restHeight(), t, this.seat)
+      }
+      const on = this.seat && this.iceShown?.(this.seat, s, carried)
+      if (on) { [px, py, pz] = on.p; q = on.q; v = on.v; w = on.w }
+    }
     let cx = at.x, cy = at.y, cz = at.z
     this.jumped = false
     if (this.wrapSize > 0) {
@@ -149,11 +200,7 @@ export class RemotePlayer {
         this.jumped = true
       }
     }
-    // Never inside a hill: see groundAt. Aircraft, airborne vehicles, and #705 cavern interiors stay at their true floor.
-    if (this.groundAt) {
-      const ground = this.groundAt(px, pz, py + 1.5)
-      if (Number.isFinite(ground)) py = Math.max(py, ground + this.clearance)
-    }
+    py = this.clearGround(px, py, pz)
     const teleported = this.lastEpoch !== -1 && s.epoch !== this.lastEpoch
     this.lastEpoch = s.epoch
     const refX = teleported ? px : cx, refY = teleported ? py : cy, refZ = teleported ? pz : cz
@@ -163,18 +210,18 @@ export class RemotePlayer {
     this.setPhysical(near && this.responding && !this.paused)
 
     const ex = px - cx, ey = py - cy, ez = pz - cz
-    const snap = teleported || ex * ex + ey * ey + ez * ez > SNAP_DISTANCE_SQ
+    const snap = this.arriving || teleported || ex * ex + ey * ey + ez * ez > SNAP_DISTANCE_SQ
     if (snap) {
       scratchPos.x = px; scratchPos.y = py; scratchPos.z = pz
-      scratchRot.x = s.q[0]; scratchRot.y = s.q[1]; scratchRot.z = s.q[2]; scratchRot.w = s.q[3]
+      scratchRot.x = q[0]; scratchRot.y = q[1]; scratchRot.z = q[2]; scratchRot.w = q[3]
       this.snapTo(scratchPos, scratchRot)
       if (!this.physical) {
         body.setNextKinematicTranslation(scratchPos)
         body.setNextKinematicRotation(scratchRot)
       } else {
-        scratchVec.x = s.v[0]; scratchVec.y = s.v[1]; scratchVec.z = s.v[2]
+        scratchVec.x = v[0]; scratchVec.y = v[1]; scratchVec.z = v[2]
         body.setLinvel(scratchVec, true)
-        scratchVec.x = s.w[0]; scratchVec.y = s.w[1]; scratchVec.z = s.w[2]
+        scratchVec.x = w[0]; scratchVec.y = w[1]; scratchVec.z = w[2]
         body.setAngvel(scratchVec, true)
       }
       return
@@ -182,19 +229,22 @@ export class RemotePlayer {
 
     if (!this.physical) {
       scratchPos.x = px; scratchPos.y = py; scratchPos.z = pz
-      scratchRot.x = s.q[0]; scratchRot.y = s.q[1]; scratchRot.z = s.q[2]; scratchRot.w = s.q[3]
+      scratchRot.x = q[0]; scratchRot.y = q[1]; scratchRot.z = q[2]; scratchRot.w = q[3]
       body.setNextKinematicTranslation(scratchPos)
       body.setNextKinematicRotation(scratchRot)
       return
     }
-    scratchPos.x = cx + ex * blend; scratchPos.y = cy + ey * blend; scratchPos.z = cz + ez * blend
+    // Both endpoints can clear a ridge while the intermediate position is inside it.
+    scratchPos.x = cx + ex * blend
+    scratchPos.z = cz + ez * blend
+    scratchPos.y = this.clearGround(scratchPos.x, cy + ey * blend, scratchPos.z)
     body.setTranslation(scratchPos, true)
     const r = body.rotation()
-    this.q.set(r.x, r.y, r.z, r.w).slerp(this.qt.set(s.q[0], s.q[1], s.q[2], s.q[3]), blend)
+    this.q.set(r.x, r.y, r.z, r.w).slerp(this.qt.set(q[0], q[1], q[2], q[3]), blend)
     body.setRotation(this.q, true)
-    scratchVec.x = s.v[0]; scratchVec.y = s.v[1]; scratchVec.z = s.v[2]
+    scratchVec.x = v[0]; scratchVec.y = v[1]; scratchVec.z = v[2]
     body.setLinvel(scratchVec, true)
-    scratchVec.x = s.w[0]; scratchVec.y = s.w[1]; scratchVec.z = s.w[2]
+    scratchVec.x = w[0]; scratchVec.y = w[1]; scratchVec.z = w[2]
     body.setAngvel(scratchVec, true)
   }
 

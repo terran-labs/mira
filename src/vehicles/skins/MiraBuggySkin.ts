@@ -14,6 +14,7 @@ import { graphicsLevel, levelNumber, resolvedQualityProfile } from '../../core/q
 import { retire } from '../../core/retire'
 import * as THREE from 'three/webgpu'
 import { buggyBody } from '../buggygen/body'
+import { drain, type SliceStep } from '../../core/sliced'
 import { buggyHeadlights, headlightScale, headlightsEnabled, headlightBrightness, headlightDrl } from '../effects/headlights'
 import { headlightCones } from '../effects/cones'
 import { luminousEnergyNode, pickEnergyColor } from '../effects/energyTint'
@@ -197,12 +198,17 @@ function extractMergedPart<K extends string>(
   return part
 }
 
-function getBuggyTemplate(bodySource: BuggyBodySource): CachedBuggyTemplate {
+const getBuggyTemplate = (bodySource: BuggyBodySource): CachedBuggyTemplate => drain(buggyTemplateSteps(bodySource))
+
+/** The template every buggy shares, a piece at a time: made behind the lobby before the first buggy (#866). */
+export function* buggyTemplateSteps(bodySource: BuggyBodySource = buggyBody): Generator<SliceStep, CachedBuggyTemplate> {
   const cached = buggyTemplateCache.get(bodySource)
   if (cached) return cached
 
   const bodyPieces = bodySource.build(0).filter(p => p.part === 'body')
+  yield
   const fitted = buildParts(0, bodyPieces.map(p => p.geometry))
+  yield
   const pieces: { part: string; role: string; geometry: THREE.BufferGeometry }[] = [...bodyPieces, ...fitted.pieces]
   const of = (part: string) => pieces.filter(p => p.part === part)
   const tag = <T extends THREE.MeshStandardMaterial>(m: T, key: string): T => { m.userData.templateKey = key; return m }
@@ -241,6 +247,7 @@ function getBuggyTemplate(bodySource: BuggyBodySource): CachedBuggyTemplate {
     mat.dispose()
   })
   for (const m of dummySurfaces.values()) m.dispose()
+  yield
 
   const dummyGlass = new THREE.MeshStandardMaterial({ color: 0x192c44, metalness: .65, roughness: .18 })
   dummyGlass.userData.separate = true
@@ -276,6 +283,7 @@ function getBuggyTemplate(bodySource: BuggyBodySource): CachedBuggyTemplate {
   }
   const shock = extractMergedPart<'accent' | 'chrome'>(shockGroup, true)
 
+  yield
   const wingGroup = new THREE.Group()
   for (const p of of('wings')) wingGroup.add(pieceMesh(p.geometry, new THREE.MeshStandardMaterial()))
   mergeStatic(wingGroup, true)
@@ -799,12 +807,10 @@ export class MiraBuggySkin implements BuggySkin {
     this.object.add(wingGroup)
     this.setColors(this.bodyColor, this.accentColor, this.hasTrim ? this.trimColor : undefined)
     this.setWings(this.wingInput[0], this.wingInput[1], this.wingInput[2])
-    const shadows:THREE.Mesh[]=[];this.object.traverse(o=>{if(o instanceof THREE.Mesh&&o.castShadow)shadows.push(o)})
     let lastDetail: 0 | 1 | 2 = 0
     let prevDetail: -1 | 0 | 1 | 2 = -1
     let prevStruts: boolean | null = null
     let prevFineSub: boolean | null = null
-    let prevCast: boolean | null = null
     let prevTyreCast: boolean | null = null
     this.detachDetail=registerVehicleDetail(this.object,(distance,remote,level)=>{
       this.isRemote = remote
@@ -834,14 +840,11 @@ export class MiraBuggySkin implements BuggySkin {
 
       // Sparks are a close-up detail; other players' buggies only show them nearby.
       this.sparksAllowed=!remote||distance<(isMobile?14:level===2?40:20)
-      const cast=!remote||distance<(level===2?(isMobile?14:20):0)
-      const tyreCast = cast && (!remote || !isMobile)
-      if (cast !== prevCast || tyreCast !== prevTyreCast) {
-        prevCast = cast
+      // How far the rest casts, and how its shadow leaves, is the vehicle's: MiraBuggy.shadowReach.
+      const tyreCast = !remote || !isMobile
+      if (tyreCast !== prevTyreCast) {
         prevTyreCast = tyreCast
-        for (let i = 0; i < shadows.length; i++) {
-          shadows[i].castShadow = shadows[i] === this.tyreBatch ? tyreCast : cast
-        }
+        this.tyreBatch!.castShadow = tyreCast
       }
     })
     const reduced = [midBody, farBody, this.midTyres, this.midArms]

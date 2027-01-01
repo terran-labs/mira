@@ -90,15 +90,16 @@ describe('the panels when the player changes hands (#972)', () => {
     const canvas = { setPointerCapture() {}, addEventListener: (name: string, heard: (event: object) => void) => { if (name === 'pointerdown') press = heard }, requestPointerLock: () => new Promise<void>((yes, no) => { answer = { yes: () => { document.pointerLockElement = canvas; yes() }, no: () => no(new Error('refused')) } }) }
     vi.stubGlobal('document', document); vi.stubGlobal('HTMLElement', class {}); vi.stubGlobal('window', { addEventListener() {} })
     const node = () => ({ classList: { toggle() {} }, setAttribute() {}, inert: false })
+    const controls = node()
     const inspector = { open: false, element: node(), hideTooltip() {} }, classes = new Map<string, boolean>()
     const shell = Object.assign(Object.create(Shell.prototype), {
       started: true, menuVisible: false, userPaused: false, touchPanels: false, cursorPending: false, cursorRefused: false, cursorRequest: 0, touch: Object.assign(touch, { available: true }), inspector,
       abort: new AbortController(), game: { canvas, input }, gearSelector: { element: node() }, interfaceVeil: { update() {} },
-      element: { classList: { toggle: (name: string, on: boolean) => classes.set(name, on) }, querySelector: node },
+      element: { classList: { toggle: (name: string, on: boolean) => classes.set(name, on) }, querySelector: () => controls },
     }) as unknown as { syncPanels(): boolean; showPanels(): void; drive(): void; captureCursor(): Promise<void>; bindCanvas(canvas: object): void }
     shell.bindCanvas(canvas)
     return {
-      shell, touch, open: () => { shell.syncPanels(); return inspector.open },
+      shell, touch, controls, inspector, open: () => { shell.syncPanels(); return inspector.open },
       /** The driving view hides the Controls button. */
       hidesControls: () => { shell.syncPanels(); return classes.get('is-focus') ?? false },
       capture: (on: boolean) => { document.pointerLockElement = on ? canvas : null }, captured: () => document.pointerLockElement === canvas,
@@ -110,6 +111,17 @@ describe('the panels when the player changes hands (#972)', () => {
     }
   }
   const laptop = () => playing({ layout: false, inUse: false }), tablet = () => playing({ layout: true, inUse: true })
+
+  it('takes the rail and left controls out of hit testing as soon as the cursor locks', () => {
+    const { open, capture, inspector, controls } = laptop()
+    expect(open()).toBe(true)
+    for (const locked of [true, false]) {
+      capture(locked)
+      expect(open()).toBe(!locked)
+      expect(inspector.element.inert).toBe(locked)
+      expect(controls.inert).toBe(locked)
+    }
+  })
 
   it('open panels stay open under the finger that touches them', () => {
     const { open, touch } = laptop()

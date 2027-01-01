@@ -137,7 +137,7 @@ describe('Ride first-entry zero-compile invariants (#782)', () => {
       expect(renderSpy).toHaveBeenCalledTimes(0)
       expect(rideOverlay.uniforms.active.value).toBe(0)
 
-      // ?post=off / Minimal covered draw warms the fallback quad at 1x1 viewport with active = 0.
+      // ?post=off covered draw warms the fallback quad at 1x1 viewport with active = 0.
       const offChain = new PostChain(
         { quality: { postTier: 'off', getQualityState: () => ({ level: 0 }) } },
         { sunDirection: new THREE.Vector3(0.4, 0.5, 0.7) },
@@ -314,7 +314,7 @@ describe('Ride first-entry zero-compile invariants (#782)', () => {
       // Applying Ride fade keeps the shared inline material untouched and sets per-object rideFade.
       look.apply(50)
       expect(glowMesh.material).toBe(mat)
-      expect(glowMesh.userData.rideFade).toBeInstanceOf(THREE.Vector3)
+      expect(glowMesh.userData.rideFade).toBeInstanceOf(THREE.Vector4)
       look.restore()
       expect(glowMesh.userData.rideFade).toBeUndefined()
 
@@ -354,7 +354,7 @@ describe('Ride first-entry zero-compile invariants (#782)', () => {
 
       look.apply(80)
       expect(ribbonMesh.material).toBe(mat)
-      expect(ribbonMesh.userData.rideFade).toBeInstanceOf(THREE.Vector3)
+      expect(ribbonMesh.userData.rideFade).toBeInstanceOf(THREE.Vector4)
       look.restore()
 
       for (const [Builder, lang] of [[THREE.WGSLNodeBuilder, 'wgsl'], [THREE.GLSLNodeBuilder, 'glsl']] as const) {

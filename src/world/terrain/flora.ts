@@ -8,9 +8,7 @@
  *              bellflowers, umbels and speedwell spires, gathered into pockets and bouquets
  *  - desert:   clumps of dry golden grass, foxtail seed heads, dusty succulent rosettes,
  *              a few sunset-coloured blooms and pebbles
- *  - volcanic: dark blades with ember tips, alien anemones and tube clumps in one ember,
- *              red and magenta family with a rare cold cyan, thickest near the lava
- *  - obsidian: the volcanic plants in magenta, violet and ember red on black glass
+ *  - volcanic and obsidian: bronze blades, anemones and tubes with copper and amber tips
  *  - badlands: the desert's plants on red clay
  *  - archipelago: short lush turf, sea oats along the shore, tropical blooms in drifts
  *              (with terrain.wildflowers: frangipani, hibiscus, ixora and shore bells)
@@ -26,9 +24,11 @@
  */
 import { fireflyGlades, wildflowers } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
+import { volcanicBlooms, volcanicInk, volcanicLight } from './volcanicPalette'
 import { packTrackFoot } from './swish'
 import { sierraCushion, sierraFern, sierraHeathMat, sierraLitter, sierraMeadowClump, sierraRush, sierraShrub, sierraSward } from './elevationUndergrowth'
 import { seaLevel } from '../seaLevel'
+import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 
 // ---------------------------------------------------------------------------------------
 // The ground at a cell, and what grows there
@@ -98,8 +98,8 @@ export interface LayerSpec {
    * are not drawn by day. Their shape comes from `motes()`.
    */
   motes?: boolean
-  /** What grows in a cell, given the ground there and a hash of the cell. */
-  grow(c: Ground, h: number, out: Plant): void
+  /** Only extra attempts from the player's flower brush pass sown. */
+  grow(c: Ground, h: number, out: Plant, sown?: boolean): void
   /** This layer's plants darken the ground beneath them (see SHADE_N in groundcover.ts). */
   shade?: boolean
   /** Lies on rock as well as soil (loose stones, fallen litter). Every other layer keeps to drawn soil and turf (rockCover.ts, #1035). */
@@ -139,6 +139,15 @@ export interface LayerSpec {
   maxRoll22?: number
   /** Early-reject elevation ceiling: cells above this never grow. */
   maxHeight?: number
+  /**
+   * At the edge of its reach a plant stands at its full height and narrows about its own stems.
+   * A stone keeps its outline and takes on its colour. Only fallen litter shrinks (#1451). Each blade or
+   * stalk must name its foot (Builder.blade), or it narrows about the plant's middle. `leaves` lean straight
+   * out from the plant's middle and take its tint, as a petal or a plume does (what takes none stands upright
+   * at its foot); `stalks` all stand upright at theirs; `blades` are a mat's, each leaning its own way from its
+   * foot to a tip that is one point. Extra near blades narrow where they end too.
+   */
+  stands?: 'leaves' | 'stalks' | 'blades' | 'stone'
 }
 
 export interface Flora {
@@ -264,11 +273,22 @@ export function matchFarShape(near: THREE.BufferGeometry, far: THREE.BufferGeome
 const r01 = (i: number, k: number) => (((i * k) % 97) / 97)
 
 /**
+ * How far under the ground a narrowed blade foot goes, metres, before the plant's own size. The ground's
+ * colour fades out from the foot up, so what is buried is lost to it: at 3 cm the blades met the sand green.
+ */
+const FOOT_DEEP = 0.01
+
+interface TuftOptions { glow?: number; curl?: number; width?: number; foot?: number }
+
+/**
  * A tuft of tapered blades leaning outward, each bent once partway up so it arcs instead
  * of standing as a flat spike. Three triangles per blade. The tuft takes the plant's tint.
+ * `foot` is how wide a blade is where it leaves the ground, as a share of `width`: under about 0.6 it is
+ * widest at its bend, as a blade is, and does not end on bare sand in a broad flat cut (#1067). A narrowed
+ * foot also stands FOOT_DEEP lower, so the cut itself is under the sand.
  */
-export function tuft(blades: number, height: number, root: number, tip: number, opts: { glow?: number; curl?: number; width?: number } = {}): THREE.BufferGeometry {
-  const { glow = 0, curl = 0, width = 0.028 } = opts
+export function tuft(blades: number, height: number, root: number, tip: number, opts: TuftOptions = {}): THREE.BufferGeometry {
+  const { glow = 0, curl = 0, width = 0.028, foot = 1 } = opts
   const b = new Builder(height * 0.45)
   const cr = C(root), ct = C(tip), cm = cr.clone().lerp(ct, 0.55)
   for (let i = 0; i < blades; i++) {
@@ -277,6 +297,7 @@ export function tuft(blades: number, height: number, root: number, tip: number, 
     const h = height * (0.6 + 0.4 * r01(i, 53))
     const ox = Math.cos(a), oz = Math.sin(a)
     const cx = ox * out, cz = oz * out
+    b.blade(cx, cz)
     // Blade faces sideways to its lean, so the tuft has volume from every direction.
     const wx = -oz * width, wz = ox * width
     const lean = 0.18 + curl + 0.12 * r01(i, 71)
@@ -285,7 +306,8 @@ export function tuft(blades: number, height: number, root: number, tip: number, 
     const m = [cx + ox * mo, mh, cz + oz * mo]
     const t = [cx + ox * h * lean * 1.4, h, cz + oz * h * lean * 1.4]
     const w1 = 0.62
-    const a0 = [cx - wx, 0, cz - wz], a1 = [cx + wx, 0, cz + wz]
+    const deep = foot < 1 ? -FOOT_DEEP : 0
+    const a0 = [cx - wx * foot, deep, cz - wz * foot], a1 = [cx + wx * foot, deep, cz + wz * foot]
     const m0 = [m[0] - wx * w1, m[1], m[2] - wz * w1], m1 = [m[0] + wx * w1, m[1], m[2] + wz * w1]
     b.tri(a0, a1, m1, [cr, cr, cm], [0, 0, 0.45], 1)
     b.tri(a0, m1, m0, [cr, cm, cm], [0, 0.45, 0.45], 1)
@@ -298,8 +320,9 @@ export function tuft(blades: number, height: number, root: number, tip: number, 
  * The same tuft for the distance: about half the blades, one triangle each and about twice
  * as wide, so a far meadow keeps its height, colour and cover at a seventh of the
  * triangles. At 24 m a blade is a few pixels wide and its bend cannot be seen.
+ * It keeps its broad base whatever `foot` says: stood on its point, a far meadow turned into kites (#1067).
  */
-export function farTuft(blades: number, height: number, root: number, tip: number, opts: { glow?: number; curl?: number; width?: number } = {}): THREE.BufferGeometry {
+export function farTuft(blades: number, height: number, root: number, tip: number, opts: TuftOptions = {}): THREE.BufferGeometry {
   const { glow = 0, curl = 0, width = 0.028 } = opts
   const b = new Builder(height * 0.45)
   const cr = C(root), ct = C(tip)
@@ -321,6 +344,7 @@ export function farTuft(blades: number, height: number, root: number, tip: numbe
     const h = height * (0.6 + 0.4 * r01(i, 53)) * stretch
     const ox = Math.cos(a), oz = Math.sin(a)
     const cx = ox * out, cz = oz * out
+    b.blade(cx, cz)
     const wx = -oz * w, wz = ox * w
     const lean = 0.18 + curl + 0.12 * r01(i, 71)
     const t = [cx + ox * h * lean * 1.4, h, cz + oz * h * lean * 1.4]
@@ -371,7 +395,7 @@ export const GLADE_COLUMN = { edge: 6.5, heart: 15, stray: 16.5 } as const
  *    metres across as thick as the whole swarm once was.
  *
  * `floor` is the least it falls to anywhere: 0 leaves the meadows dark between swarms (the
- * owner, 5 December 2026); the Mire keeps a thin scatter over all its wet ground.
+ * owner, 5 December 2026); Mire has its own water-margin rule below.
  */
 const INV_HALO_SPAN = 1 / (0.74 - 0.46)
 const INV_WISP_SPAN = 1 / (0.72 - 0.32)
@@ -453,7 +477,7 @@ function nightLife(
 }
 
 /** The main grass of a world: the full tuft, and its cheaper shape for the distance. */
-function grass(blades: number, height: number, root: number, tip: number, opts: { glow?: number; curl?: number; width?: number } = {}) {
+function grass(blades: number, height: number, root: number, tip: number, opts: TuftOptions = {}) {
   return { geometry: tuft(blades, height, root, tip, opts), far: farTuft(blades, height, root, tip, opts) }
 }
 
@@ -560,6 +584,7 @@ export function flowerTuft(height: number, blooms: number, petals: number, radiu
     const h = height * tall
     const top = [ox * reach * height, h, oz * reach * height]
     const foot = [ox * 0.015, 0, oz * 0.015]
+    b.blade(foot[0], foot[2])
     if (far) {
       ribbon(b, foot, top, 0.012, 0.008, cs, cs, 0, tall)
       farBloom(b, top[0], top[1], top[2], radius * size, 0.066 * cup, cc, tall)
@@ -571,6 +596,7 @@ export function flowerTuft(height: number, blooms: number, petals: number, radiu
   }
   if (far) return b.build()
   // A bud still closed, low on its own short stem.
+  b.blade(0, 0)
   const ba = 4.4 + turn, bh = height * 0.5
   const bud = [Math.cos(ba) * height * 0.3, bh, Math.sin(ba) * height * 0.3]
   stem(b, [[0, 0, 0], bud], 0.007, 0.005, cs, cs, { s1: 0.5 })
@@ -598,6 +624,7 @@ export function bellflower(height: number, stemCol: number, far = false): THREE.
   for (const [a, tall, bells] of [[0.4, 1, 3], [3.1, 0.76, 2]]) {
     const ox = Math.cos(a), oz = Math.sin(a), h = height * tall
     const p0 = [ox * 0.01, 0, oz * 0.01]
+    b.blade(p0[0], p0[2])
     const p1 = [ox * h * 0.1, h * 0.6, oz * h * 0.1]
     const p2 = [ox * h * 0.3, h, oz * h * 0.3]
     const p3 = [ox * h * 0.5, h * 0.92, oz * h * 0.5]
@@ -634,6 +661,7 @@ export function bellflower(height: number, stemCol: number, far = false): THREE.
   }
   if (far) return b.build()
   // Narrow leaves at the foot.
+  b.blade(0, 0)
   for (let k = 0; k < 3; k++) {
     const la = k * 2.1 + 1.6
     ribbon(b, [0, 0, 0], [Math.cos(la) * 0.09, 0.09 + 0.02 * k, Math.sin(la) * 0.09], 0.012, 0.003, cs, cs, 0, 0.3)
@@ -814,16 +842,18 @@ export function seedGrass(stalks: number, height: number, stalkCol: number, plum
     const h = height * (0.75 + 0.25 * r01(i, 31))
     const ox = Math.cos(a), oz = Math.sin(a)
     const lean = 0.12 + 0.1 * r01(i, 13)
+    const foot = [ox * 0.03, 0, oz * 0.03]
+    b.blade(foot[0], foot[2])
     const top = [ox * (0.04 + h * lean), h, oz * (0.04 + h * lean)]
     if (far) {
       // For the distance: a flat stalk and the head as one tapering ribbon, four
       // triangles for the full stalk's fifteen.
       const flen = plumeLen * (0.8 + 0.4 * r01(i, 7))
-      ribbon(b, [ox * 0.03, 0, oz * 0.03], top, 0.012, 0.008, cs, cs, 0, 0.9)
+      ribbon(b, foot, top, 0.012, 0.008, cs, cs, 0, 0.9)
       ribbon(b, top, [top[0] + ox * 0.35 * flen, h + flen, top[2] + oz * 0.35 * flen], 0.022, 0.006, cp, cp, 0.9, 1.05, { tint: 1 })
       continue
     }
-    stem(b, [[ox * 0.03, 0, oz * 0.03], top], 0.009, 0.006, cs, cs, { s1: 0.9 })
+    stem(b, [foot, top], 0.009, 0.006, cs, cs, { s1: 0.9 })
     // The head: the stalk runs on through it, set with small spikelets in two
     // alternating rows that angle up and out, like an ear of wild grain. No closed outline,
     // so it never reads as a diamond.
@@ -987,6 +1017,8 @@ export function rosette(): THREE.BufferGeometry {
       const p = [ox * len, r.rise + 0.02, oz * len]
       const mid = [ox * len * 0.45, r.rise * 0.8, oz * len * 0.45]
       const ridge = [mid[0], mid[1] + 0.03, mid[2]]
+      // Where the leaf is broadest: it narrows to its keel there, and its flushed point stays out at its end.
+      b.blade(mid[0], mid[2])
       const l = [mid[0] + sx * r.w, mid[1], mid[2] + sz * r.w], rr = [mid[0] - sx * r.w, mid[1], mid[2] - sz * r.w]
       // Tint only toward the tip: green leaves with red-flushed points.
       b.v(0, 0.02, 0, base, 0); b.v(l[0], l[1], l[2], base, 0.1); b.v(ridge[0], ridge[1], ridge[2], keel, 0.1)
@@ -998,6 +1030,9 @@ export function rosette(): THREE.BufferGeometry {
   return b.build()
 }
 
+/** How far out of an anemone's middle its arms have their feet, in metres. */
+export const ANEMONE_FEET = 0.03
+
 /**
  * The alien bloom of the volcanic worlds: a dark stalk the colour of the soil, a small
  * glowing heart, and a crown of long arms that arch out and droop like a sea anemone's.
@@ -1006,7 +1041,7 @@ export function rosette(): THREE.BufferGeometry {
  */
 export function anemone(): THREE.BufferGeometry {
   const b = new Builder(0.2)
-  const soil = C(0x2a1a18)
+  const soil = C(volcanicInk.basalt)
   const deep = C(0x303030), body = C(0x8a8a8a), tip = C(0xe0e0e0)
   // A short, thick stalk: the crown sits low, so the plant reads as a bloom on the ground,
   // never as a little palm.
@@ -1016,7 +1051,7 @@ export function anemone(): THREE.BufferGeometry {
   // The heart: a small glowing bud where the arms meet.
   for (const [wx, wz] of [[1, 0], [0, 1]]) {
     const w = 0.05
-    b.tri([hx - wx * w, H - 0.02, hz - wz * w], [hx + wx * w, H - 0.02, hz + wz * w], [hx, H + 0.09, hz], [body, body, tip], [0.6, 0.6, 0.6], 1, [0.6, 0.6, 1])
+    b.tri([hx - wx * w, H - 0.02, hz - wz * w], [hx + wx * w, H - 0.02, hz + wz * w], [hx, H + 0.09, hz], [body, body, tip], [0.6, 0.6, 0.6], 1, [0.6 * volcanicLight.bloom, 0.6 * volcanicLight.bloom, volcanicLight.bloom])
   }
   const ARMS = 8
   const SEG = 4
@@ -1024,6 +1059,10 @@ export function anemone(): THREE.BufferGeometry {
     const a = (k / ARMS) * Math.PI * 2 + 0.3 + 0.25 * r01(k, 17)
     const ox = Math.cos(a), oz = Math.sin(a), sx = -oz, sz = ox
     const len = 0.42 + 0.14 * r01(k, 23)
+    // Its foot is close by the stalk, out towards the arm's own middle: that is the line it opens from
+    // (LayerSpec.stands), and near enough to its neighbours' that a wheel track bends them together.
+    const mx = hx + ox * len * 0.55, mz = hz + oz * len * 0.55, near = ANEMONE_FEET / Math.hypot(mx, mz)
+    b.blade(mx * near, mz * near)
     const pts: number[][] = []
     for (let i = 0; i <= SEG; i++) {
       const t = i / SEG
@@ -1038,7 +1077,7 @@ export function anemone(): THREE.BufferGeometry {
       const p = pts[i], q = pts[i + 1]
       const c0 = t0 < 0.3 ? deep : body, c1 = t1 > 0.9 ? tip : body
       // Glow only in the last stretch of the arm.
-      const g0 = t0 > 0.6 ? 0.6 : 0, g1 = t1 > 0.6 ? 1 : 0
+      const g0 = t0 > 0.6 ? 0.6 * volcanicLight.bloom : 0, g1 = t1 > 0.6 ? volcanicLight.bloom : 0
       const s0 = 0.6 + 0.4 * t0, s1 = 0.6 + 0.4 * t1
       // Folded along the spine: the spine is raised, the edges hang below it.
       const k0 = 0.022 * (1 - t0), k1 = 0.022 * (1 - t1)
@@ -1054,12 +1093,12 @@ export function anemone(): THREE.BufferGeometry {
 }
 
 /**
- * A clump of tapering tubes of different heights, like tube worms on a sea vent: soil
- * coloured along their length, the plant's colour toward the top, and a glowing rim.
+ * A clump of tapering tubes of different heights, like tube worms on a sea vent: dark
+ * basalt shafts with the plant's colour on the glowing rim.
  */
 export function tubes(): THREE.BufferGeometry {
   const b = new Builder(0.25)
-  const soil = C(0x2a1a18), lip = C(0xffffff)
+  const soil = C(volcanicInk.coal), stalk = C(volcanicInk.basalt), lip = C(0xffffff)
   for (let k = 0; k < 6; k++) {
     const a = k * 2.4 + 0.5
     const r = 0.05 + 0.12 * r01(k, 29)
@@ -1068,13 +1107,16 @@ export function tubes(): THREE.BufferGeometry {
     const lean = 0.2
     const tip = [x + Math.cos(a) * h * lean, h, z + Math.sin(a) * h * lean]
     const mid = [x + Math.cos(a) * h * lean * 0.45, h * 0.6, z + Math.sin(a) * h * lean * 0.45]
-    stem(b, [[x, 0, z], mid, tip], 0.045, 0.03, soil, C(0x8a8a8a), { tint: 1, earth: 0.5 })
+    // Its middle, which it narrows to at the edge of its reach (LayerSpec.stands).
+    b.blade(mid[0], mid[2])
+    // A headlight should catch the mineral stalk. Only the mouth takes the bloom tint.
+    stem(b, [[x, 0, z], mid, tip], 0.045, 0.03, soil, stalk)
     // The mouth: a flared rim, lit from inside.
     const R = 0.05
     for (let i = 0; i < 4; i++) {
       const a0 = (i / 4) * Math.PI * 2 + 0.4, a1 = ((i + 1) / 4) * Math.PI * 2 + 0.4
       b.tri([tip[0], tip[1] - 0.02, tip[2]], [tip[0] + Math.cos(a0) * R, tip[1] + 0.02, tip[2] + Math.sin(a0) * R],
-        [tip[0] + Math.cos(a1) * R, tip[1] + 0.02, tip[2] + Math.sin(a1) * R], [lip, lip, lip], [1, 1, 1], 1, [1, 0.8, 0.8])
+        [tip[0] + Math.cos(a1) * R, tip[1] + 0.02, tip[2] + Math.sin(a1) * R], [lip, lip, lip], [1, 1, 1], 1, [volcanicLight.bloom, 0.8 * volcanicLight.bloom, 0.8 * volcanicLight.bloom])
     }
   }
   return b.build()
@@ -1094,6 +1136,7 @@ export function reeds(): THREE.BufferGeometry {
     const out = 0.03 + 0.08 * r01(i, 13)
     const lean = 0.1 + 0.18 * r01(i, 59)
     const p0 = [ox * out, 0, oz * out]
+    b.blade(p0[0], p0[2])
     const p1 = [ox * (out + h * lean * 0.3), h * 0.55, oz * (out + h * lean * 0.3)]
     const p2 = [ox * (out + h * lean), h, oz * (out + h * lean)]
     ribbon(b, p0, p1, 0.022, 0.016, root, root.clone().lerp(tip, 0.6), 0, 0.5, { tint: 1 })
@@ -1103,6 +1146,7 @@ export function reeds(): THREE.BufferGeometry {
   for (let i = 0; i < 3; i++) {
     const a = i * 2.1 + 1
     const x = Math.cos(a) * 0.06, z = Math.sin(a) * 0.06
+    b.blade(x, z)
     const h = 1.1 + 0.25 * r01(i, 17)
     stem(b, [[x, 0, z], [x + 0.02, h - 0.2, z]], 0.006, 0.005, root, root, { s1: 0.8 })
     stem(b, [[x + 0.02, h - 0.2, z], [x + 0.025, h, z]], 0.022, 0.018, spike, spike, { s0: 0.8, s1: 0.9 })
@@ -1121,6 +1165,7 @@ export function glowcaps(): THREE.BufferGeometry {
     const a = i * 2.4 + 0.3, r = 0.04 + 0.12 * r01(i, 29)
     const x = Math.cos(a) * r, z = Math.sin(a) * r
     const h = 0.07 + 0.16 * r01(i, 41)
+    b.blade(x + 0.01, z) // under the middle of its cap, which narrows to it (LayerSpec.stands)
     stem(b, [[x, 0, z], [x + 0.01, h, z]], 0.008, 0.006, soil, soil, { earth: 0.6, s1: 0.3 })
     const R = 0.03 + 0.03 * r01(i, 7)
     for (let k = 0; k < 5; k++) {
@@ -1268,7 +1313,7 @@ function wildflowerLayer(kinds: FlowerKind[], thin: (c: Ground) => number, maxHe
   return {
     // No kind fills more than three cells in ten of the grid: a pocket is a share of the
     // ground and every kind a share of the pocket (tests/world/wildflowers.test.ts).
-    n: 80, spacing: 1.6, geometry: shapes[0].geometry, far: shapes[0].far, shapes, share: 0.3, pockets: true,
+    n: 80, spacing: 1.6, geometry: shapes[0].geometry, far: shapes[0].far, shapes, share: 0.3, pockets: true, stands: 'leaves',
     maxRoll22: 0.956, maxHeight,
     grow(c, h, out) { growWildflowers(c, h, out, kinds, thin(c)) },
   }
@@ -1353,10 +1398,6 @@ const ALPINE_CUSHIONS = [0xd86ab8, 0xb06ad0, 0xffffff, 0xe890c8]
 const LUPINS = [0x4a5cf0, 0x7a52e0, 0x5a7cf8, 0x9a5ae0]
 // Desert: sunset colours from the sand and sandstone.
 const DESERT_BLOOMS = [0xff8a2a, 0xff5a4a, 0xffd04a, 0xf06a8a]
-// Volcanic: ember orange, deep red and magenta. CYAN is the one cold accent, about one
-// plant in twenty.
-const EMBERS = [0xf05a14, 0xc41c12, 0xb8185c, 0xe03a16, 0x9c1048]
-const CYAN = 0x26e8ff
 
 /** Uneven arching blades emerge from the same bunch, with older blades in the skirt. */
 export function sierraTurf(far = false): THREE.BufferGeometry {
@@ -1370,6 +1411,7 @@ export function sierraTurf(far = false): THREE.BufferGeometry {
   ] as const
   for (let i = 0; i < (far ? 2 : blades.length); i++) {
     const [cx, cz, angle, height, reach, width] = blades[i]
+    b.blade(cx, cz)
     const x = Math.cos(angle), z = Math.sin(angle)
     const point = (d: number, y: number, side: number) => [cx + x * d - z * side, y, cz + z * d + x * side]
     const l0 = point(0, -0.043, -width * 0.37), r0 = point(0, -0.043, width * 0.43)
@@ -1452,6 +1494,7 @@ export function sierraBankSeedHeads(far = false): THREE.BufferGeometry {
     const a = [0.41, 1.46, 4.15][i], x = Math.cos(a), z = Math.sin(a)
     const h = [0.43, 0.31, 0.37][i]
     const seat = [x * 0.021, -0.04, z * 0.021], head = [x * (0.091 + 0.018 * i), h, z * (0.091 + 0.018 * i)]
+    b.blade(seat[0], seat[2])
     const end = [head[0] + x * 0.043, h + 0.095, head[2] + z * 0.043]
     if (far) ribbon(b, seat, head, 0.013, 0.006, root, green, 0, 0.71)
     else {
@@ -1495,7 +1538,7 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
     {
       // Meadow grass in clumps: tall and lush in some regions, short turf in others, with
       // sun-dried gold patches and bare earth showing between clumps.
-      n: 176, spacing: 0.8, shade: true, maxHeight: treeLine,
+      n: 176, spacing: 0.8, shade: true, stands: 'leaves', maxHeight: treeLine,
       ...(shore ? { geometry: sierraMeadowClump(), far: sierraMeadowClump(true), clumps: false, patch: false, region: false }
         : grass(7, 0.42, 0x2a5418, 0xa6d060, { width: 0.03 })),
       grow(c, h, out) {
@@ -1516,7 +1559,7 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
     },
     {
       // Seed-head grasses standing above the turf where the grass is tall.
-      n: 80, spacing: 1.6, clumps: false, flow: false, maxRoll22: 0.55, maxHeight: treeLine85,
+      n: 80, spacing: 1.6, stands: 'leaves', clumps: false, flow: false, maxRoll22: 0.55, maxHeight: treeLine85,
       ...(shore ? {
         geometry: sierraBankSeedHeads(), far: sierraBankSeedHeads(true), forestFloor: 'sprig' as const,
         patch: false, region: false, maxRoll22: 0.30,
@@ -1534,7 +1577,7 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
     },
     wild ? wildflowerLayer(alpineWildflowers(treeLine), (c) => (c.y > treeLine ? 0 : c.y <= treeLine70 ? 1 : 1 - 0.8 * smooth(treeLine70, treeLine, c.y)), treeLine) : {
       // Daisies in drifts, each drift mostly one colour.
-      n: 80, spacing: 1.6, clumps: false, region: false, flow: false, maxHeight: treeLine, ...daisies(0.42, 9, 0.11, 0x3a6a26, 0xf0b828),
+      n: 80, spacing: 1.6, clumps: false, region: false, flow: false, maxHeight: treeLine, stands: 'leaves', ...daisies(0.42, 9, 0.11, 0x3a6a26, 0xf0b828),
       grow(c, h, out) {
         if (c.y > treeLine) return
         const band = Math.floor(c.patch * 9)
@@ -1550,7 +1593,7 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
     {
       // Cushion flowers, low and tight, where the grass thins: up toward the tree line.
       n: 56, spacing: 1.6, forestFloor: 'low' as const, pockets: wild, clumps: false, flow: false, maxRoll22: cushionMaxRoll, maxHeight: treeLine115,
-      geometry: cushion(),
+      geometry: cushion(), stands: 'leaves' as const,
       grow(c, h, out) {
         if (c.y > treeLine115) return
         const roll = unit(h, 22)
@@ -1567,7 +1610,7 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
     ]) as LayerSpec[]),
     {
       // Lupins: tall spikes in stands where the grass is tall, thickest by the water.
-      n: 64, spacing: 3.2, geometry: lupin(), clumps: wild, maxRoll22: wild ? 0.95 : 0.8, maxHeight: treeLine80,
+      n: 64, spacing: 3.2, geometry: lupin(), stands: 'leaves', clumps: wild, maxRoll22: wild ? 0.95 : 0.8, maxHeight: treeLine80,
       grow(c, h, out) {
         if (c.y > treeLine80) return
         const roll = unit(h, 22)
@@ -1599,7 +1642,7 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
     // litter under the firs. Placement is the glacial cover's own (groundcover.ts); `grow` here
     // is never called for them.
     ...(shore ? [{
-      geometry: fern!.geometry, far: fern!.far, forestFloor: 'under' as const, undergrowth: true,
+      geometry: fern!.geometry, far: fern!.far, forestFloor: 'under' as const, undergrowth: true, stands: 'leaves' as const,
       // 96 x 1.6 m: out to about 77 m at full reach, so the banks seen across a cove carry their drifts.
       // Shapes: fern, low shrub (also the dwarf willow, by tint and scale) and cushion. Rushes grow in
       // the waterline layer. Every shape of a world counts against the merged draw (MAX_COVER_ROWS).
@@ -1610,7 +1653,7 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
       // Short sward under and between the clumps, out through mid range (128 x 0.4 m: about 26 m at
       // full reach, scaled by the level's cover.reach).
       // Shapes: the meadow sward, and near the camera the subalpine heath and sedge turf.
-      n: 128, spacing: 0.4, geometry: sierraSward(), far: sierraSward(true), forestFloor: 'sward' as const, undergrowth: true,
+      n: 128, spacing: 0.4, geometry: sierraSward(), far: sierraSward(true), forestFloor: 'sward' as const, undergrowth: true, stands: 'blades' as const,
       shapes: [{ geometry: sierraSward(), far: sierraSward(true) }, { geometry: sierraHeathMat() }], share: 0.95,
       clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.95,
       grow() {},
@@ -1618,7 +1661,7 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
       // Waterline drifts: dense fern and sedge masses from the water's edge to about 4 m inland,
       // on a 0.8 m grid that reaches about 45 m, so a bank seen across the water carries them.
       // 150 x 0.6 m: about 45 m. Below High the drifts are thinned to the old 0.8 m density (groundcover.ts).
-      n: 150, spacing: 0.6, geometry: fern!.geometry, far: fern!.far, forestFloor: 'edge' as const, undergrowth: true,
+      n: 150, spacing: 0.6, geometry: fern!.geometry, far: fern!.far, forestFloor: 'edge' as const, undergrowth: true, stands: 'leaves' as const,
       shapes: [fern!, { geometry: sierraRush(), far: sierraRush(true) }], share: 0.7,
       clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.95,
       grow() {},
@@ -1626,7 +1669,7 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
       // Bank sward: the far sward mat on a coarser grid that reaches the banks seen across a cove
       // (96 x 0.8 m: about 38 m at full reach). Banks only.
       // Shapes: the bank sward mat, and the heath and sedge turf of the subalpine and tree-limit bands.
-      n: 96, spacing: 0.8, geometry: sierraSward(true), forestFloor: 'bankSward' as const, undergrowth: true,
+      n: 96, spacing: 0.8, geometry: sierraSward(true), forestFloor: 'bankSward' as const, undergrowth: true, stands: 'blades' as const,
       shapes: [{ geometry: sierraSward(true) }, { geometry: sierraHeathMat() }], share: 0.8,
       clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.8,
       grow() {},
@@ -1637,7 +1680,7 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
     }] : []),
     {
       // Stones, scattered and in small fields, more of them toward the heights.
-      n: 48, spacing: 3.2, geometry: shore ? sierraShingle() : stone(),
+      n: 48, spacing: 3.2, geometry: shore ? sierraShingle() : stone(), stands: 'stone',
       forestFloor: 'stone', growsOnRock: true, clumps: false, region: false, flow: false, maxRoll22: 0.64,
       grow(c, h, out) {
         const roll = unit(h, 22)
@@ -1664,7 +1707,7 @@ function desertLayers(sparseOpen = false): LayerSpec[] {
   return [
     {
       // Dry grass in clumps with bare sand between, greener by the water.
-      n: 176, spacing: 0.8, shade: true, region: false, ...grass(7, 0.5, 0x8a6a2a, 0xf0dc9a),
+      n: 176, spacing: 0.8, shade: true, region: false, stands: 'leaves', ...grass(7, 0.5, 0x8a6a2a, 0xf0dc9a),
       grow(c, h, out) {
         if (c.rock > 0.5) return
         const roll = unit(h, 2)
@@ -1678,7 +1721,7 @@ function desertLayers(sparseOpen = false): LayerSpec[] {
     },
     {
       // Foxtail seed heads standing out of the bigger clumps.
-      n: 80, spacing: 1.6, clumps: false, region: false, flow: false, maxRoll22: 0.4, ...seedGrasses(5, 0.55, 0xa08048, 0xf4e6b8, 0.2),
+      n: 80, spacing: 1.6, clumps: false, region: false, flow: false, maxRoll22: 0.4, stands: 'leaves', ...seedGrasses(5, 0.55, 0xa08048, 0xf4e6b8, 0.2),
       grow(c, h, out) {
         if (c.rock > 0.5) return
         const roll = unit(h, 22)
@@ -1690,7 +1733,7 @@ function desertLayers(sparseOpen = false): LayerSpec[] {
     sparseOpen ? {
       // Succulent rosettes where a succulent finds shelter: in little colonies on stony ground and along
       // the runoff by water, and only a rare one out on the open sand (#763).
-      n: 80, spacing: 1.6, geometry: rosette(), ownRockRule: true, clumps: false, flow: true,
+      n: 80, spacing: 1.6, geometry: rosette(), stands: 'leaves', ownRockRule: true, clumps: false, flow: true,
       grow(c, h, out) {
         const roll = unit(h, 22)
         // Shelter where stone meets sand: the rock mask's margin, not its uniform core, since on Desert
@@ -1708,7 +1751,7 @@ function desertLayers(sparseOpen = false): LayerSpec[] {
       },
     } : {
       // Succulent rosettes, alone or in little colonies on firmer, rockier ground.
-      n: 80, spacing: 1.6, geometry: rosette(), ownRockRule: true, clumps: false, flow: false,
+      n: 80, spacing: 1.6, geometry: rosette(), stands: 'leaves', ownRockRule: true, clumps: false, flow: false,
       grow(c, h, out) {
         const roll = unit(h, 22)
         const base = 0.03 + 0.15 * c.rock
@@ -1719,7 +1762,7 @@ function desertLayers(sparseOpen = false): LayerSpec[] {
       },
     },
     {
-      n: 80, spacing: 1.6, clumps: false, maxRoll22: 0.22, ...daisies(0.3, 7, 0.1, 0x7a7a3a, 0x5a2a10),
+      n: 80, spacing: 1.6, clumps: false, maxRoll22: 0.22, stands: 'leaves', ...daisies(0.3, 7, 0.1, 0x7a7a3a, 0x5a2a10),
       grow(c, h, out) {
         if (c.rock > 0.5) return
         const roll = unit(h, 22)
@@ -1731,7 +1774,7 @@ function desertLayers(sparseOpen = false): LayerSpec[] {
     },
     {
       // Pebbles on the stony ground.
-      n: 48, spacing: 3.2, geometry: stone(), growsOnRock: true, clumps: false, region: false, flow: false,
+      n: 48, spacing: 3.2, geometry: stone(), stands: 'stone', growsOnRock: true, clumps: false, region: false, flow: false,
       grow(c, h, out) {
         const roll = unit(h, 22)
         const base = 0.03 + 0.4 * c.rock
@@ -1744,21 +1787,69 @@ function desertLayers(sparseOpen = false): LayerSpec[] {
   ]
 }
 
-// Obsidian: black glass with magenta seams, so its plants lean magenta and violet with
-// ember red, and the same rare cold accent.
-const SEAMS = [0xd8206e, 0x9c1048, 0xb030c0, 0xc41c12, 0x7a18a8]
-
-/** One of the palette's colours for the plant, or one time in twenty the cold accent. */
-function ember(c: Ground, h: number, out: Plant, vary: number, palette: number[]): void {
-  if (unit(h, 4) < 0.05) { setTint(out, CYAN, vary, h); return }
-  setTint(out, palette[(Math.floor(c.region * 13) + ((h >>> 6) % 2)) % palette.length], vary, h)
+/** One in twenty blooms carries the lightest amber at its tips. */
+function ember(c: Ground, h: number, out: Plant): void {
+  const index = (Math.floor(c.region * 13) + ((h >>> 6) % 2)) % volcanicBlooms.length
+  setTint(out, unit(h, 4) < 0.05 ? volcanicInk.amber : volcanicBlooms[index], 0.12, h)
 }
 
-function volcanicLayers(palette: number[]): LayerSpec[] {
+/** Wild Fire groundcover follows the warm edges of lava flows. */
+export const FIRE_BANK_FLOW = 0.32
+
+/** Only the flower brush can plant in cool hollows. Look 5 keeps volcanicLayers. */
+function fireLayers(): LayerSpec[] {
+  return [
+    {
+      // Dark blades with ember tips strictly along lava banks and hot crack/flow edges (zero in moss hollows).
+      n: 176, spacing: 0.8, shade: true, ownRockRule: true, region: false, stands: 'leaves', ...grass(6, 0.5, volcanicInk.basalt, volcanicInk.copper, { glow: volcanicLight.blade, curl: 0.25, width: 0.036 }),
+      grow(c, h, out) {
+        if (c.flow <= FIRE_BANK_FLOW) return
+        const edge = smooth(FIRE_BANK_FLOW, 0.72, c.flow)
+        if (edge <= 0) return
+        const roll = unit(h, 2)
+        if (roll > 0.14 + 0.82 * edge) return
+        const k = clumped(c, h, out, 1.9)
+        if (!k) return
+        out.scale = (0.55 + 0.65 * edge) * k
+        const v = 0.8 + 0.4 * c.clump
+        out.r = v; out.g = v * (0.85 + 0.3 * unit(h, 12)); out.b = v
+      },
+    },
+    {
+      // Wild anemones follow lava. A player can sow violet ones on cool
+      // soil too. The same root and cliff checks apply to both.
+      n: 48, spacing: 3.2, geometry: anemone(), stands: 'leaves', ownRockRule: true, clumps: false,
+      grow(c, h, out, sown) {
+        if (!sown && c.flow <= FIRE_BANK_FLOW) return
+        const edge = sown ? 1 : smooth(FIRE_BANK_FLOW, 0.72, c.flow)
+        if (unit(h, 22) > 0.04 + 0.58 * edge) return
+        out.scale = (0.55 + 0.6 * unit(h, 2)) * (1 + 0.35 * c.flow)
+        if (c.flow <= FIRE_BANK_FLOW) setTint(out, 0xb796ed, 0.12, h)
+        else ember(c, h, out)
+      },
+    },
+    {
+      // Tube clumps strictly along lava banks and pool rings (zero in moss hollows).
+      n: 64, spacing: 3.2, geometry: tubes(), stands: 'stalks', ownRockRule: true, clumps: false,
+      grow(c, h, out) {
+        if (c.flow <= FIRE_BANK_FLOW) return
+        const edge = smooth(FIRE_BANK_FLOW, 0.72, c.flow)
+        const roll = unit(h, 22)
+        if (roll > 0.03 + 0.42 * edge) return
+        out.scale = (0.7 + 1.0 * unit(h, 2)) * (1 + 0.3 * c.flow)
+        ember(c, h, out)
+      },
+    },
+    // Rising amber embers over lava banks and warm volcanic growth after dark.
+    nightLife((c) => (c.rock > 0.9 && c.flow < 0.3 ? 0 : 0.55 * (0.03 + 0.38 * c.flow + 0.1 * smooth(0.6, 0.8, c.patch))), [...volcanicBlooms, volcanicInk.amber], true, undefined, { region: false }),
+  ]
+}
+
+function volcanicLayers(): LayerSpec[] {
   return [
     {
       // Dark blades with ember tips, in clumps, curling over. Thickest near the lava.
-      n: 176, spacing: 0.8, shade: true, ownRockRule: true, region: false, ...grass(6, 0.5, 0x1a0e10, 0xd0402a, { glow: 0.45, curl: 0.25, width: 0.036 }),
+      n: 176, spacing: 0.8, shade: true, ownRockRule: true, region: false, stands: 'leaves', ...grass(6, 0.5, volcanicInk.basalt, volcanicInk.copper, { glow: volcanicLight.blade, curl: 0.25, width: 0.036 }),
       grow(c, h, out) {
         if (c.rock > 0.85 && c.flow < 0.3) return
         const roll = unit(h, 2)
@@ -1775,35 +1866,35 @@ function volcanicLayers(palette: number[]): LayerSpec[] {
     },
     {
       // Anemones, in groves that share a colour, densest along the lava.
-      n: 48, spacing: 3.2, geometry: anemone(), ownRockRule: true, clumps: false,
+      n: 48, spacing: 3.2, geometry: anemone(), stands: 'leaves', ownRockRule: true, clumps: false,
       grow(c, h, out) {
-        // Bare rock grows nothing, unless lava runs close by and feeds it.
+        // Thin the growth on cooling banks. GroundCover checks the final root against the soil.
         if (c.rock > 0.9 && c.flow < 0.3) return
         const roll = unit(h, 22)
         const base = 0.03 + 0.6 * c.flow
         if (roll > base + 0.4) return
         if (roll > base && roll > base + 0.4 * smooth(0.62, 0.8, c.patch)) return
         out.scale = (0.55 + 0.6 * unit(h, 2)) * (1 + 0.35 * c.flow)
-        ember(c, h, out, 0.12, palette)
+        ember(c, h, out)
       },
     },
     {
       // Tube clumps, where the anemones are not, and in rings round the pools.
-      n: 64, spacing: 3.2, geometry: tubes(), ownRockRule: true, clumps: false,
+      n: 64, spacing: 3.2, geometry: tubes(), stands: 'stalks', ownRockRule: true, clumps: false,
       grow(c, h, out) {
-        // Bare rock grows nothing, unless lava runs close by and feeds it.
+        // Thin the growth on cooling banks. GroundCover checks the final root against the soil.
         if (c.rock > 0.9 && c.flow < 0.3) return
         const roll = unit(h, 22)
         const base = 0.025 + 0.4 * c.flow
         if (roll > base + 0.35) return
         if (roll > base && roll > base + 0.35 * smooth(0.42, 0.22, c.patch)) return
         out.scale = (0.7 + 1.0 * unit(h, 2)) * (1 + 0.3 * c.flow)
-        ember(c, h, out, 0.12, palette)
+        ember(c, h, out)
       },
     },
     // Spores rising off the growth, thickest along the lava, in the plants' own colours.
     // Embers off the hot ground, not fireflies: half as many as the spores they replace.
-    nightLife((c) => (c.rock > 0.9 && c.flow < 0.3 ? 0 : 0.5 * (0.03 + 0.35 * c.flow + 0.1 * smooth(0.6, 0.8, c.patch))), [...palette, CYAN], true, undefined, { region: false }),
+    nightLife((c) => (c.rock > 0.9 && c.flow < 0.3 ? 0 : 0.5 * (0.03 + 0.35 * c.flow + 0.1 * smooth(0.6, 0.8, c.patch))), [...volcanicBlooms, volcanicInk.amber], true, undefined, { region: false }),
   ]
 }
 
@@ -1814,7 +1905,7 @@ function archipelagoLayers(): LayerSpec[] {
   return [
     {
       // Short lush turf in clumps, greenest inland, sparse and salt-bleached at the shore.
-      n: 176, spacing: 0.8, shade: true, patch: false, ...grass(7, 0.4, 0x2e6a1c, 0xb8e070, { width: 0.034 }),
+      n: 176, spacing: 0.8, shade: true, patch: false, ...grass(7, 0.4, 0x2e6a1c, 0xb8e070, { width: 0.034, foot: 0.25 }),
       grow(c, h, out) {
         const k = clumped(c, h, out, 2.4)
         if (!k) return
@@ -1823,10 +1914,11 @@ function archipelagoLayers(): LayerSpec[] {
         const v = 0.85 + 0.3 * c.clump
         out.r = v * (1 + 0.5 * salt); out.g = v; out.b = v * (1 - 0.3 * salt)
       },
+      stands: 'leaves',
     },
     {
       // Sea oats: pale seed heads leaning in the wind, in a band along the shore.
-      n: 80, spacing: 1.6, clumps: false, patch: false, region: false, maxRoll22: 0.63, ...seedGrasses(5, 0.7, 0x9a9a5a, 0xf0e2b0, 0.2),
+      n: 80, spacing: 1.6, clumps: false, patch: false, region: false, maxRoll22: 0.63, stands: 'leaves', ...seedGrasses(5, 0.7, 0x9a9a5a, 0xf0e2b0, 0.2),
       grow(c, h, out) {
         const roll = unit(h, 22)
         if (roll > 0.63) return
@@ -1837,7 +1929,7 @@ function archipelagoLayers(): LayerSpec[] {
     },
     wildflowers.value > 0 ? wildflowerLayer(isleWildflowers(), (c) => (c.flow <= 0.6 ? 1 : 1 - 0.75 * smooth(0.6, 1, c.flow))) : {
       // Tropical blooms in drifts.
-      n: 80, spacing: 1.6, clumps: false, region: false, flow: false, ...daisies(0.32, 6, 0.12, 0x2e6a1c, 0xffd23a),
+      n: 80, spacing: 1.6, clumps: false, region: false, flow: false, stands: 'leaves', ...daisies(0.32, 6, 0.12, 0x2e6a1c, 0xffd23a),
       grow(c, h, out) {
         const band = Math.floor(c.patch * 9)
         if (unit(h, 22) > (band % 2 === 1 ? 0.6 : 0.05)) return
@@ -1851,11 +1943,13 @@ function archipelagoLayers(): LayerSpec[] {
   ]
 }
 
+const MIRE_FLY_COLOURS = [0xffe883, 0xd9ff72, 0xa4ff97, 0x81f9dc]
+
 function swampLayers(): LayerSpec[] {
   return [
     {
       // Low olive sedge in clumps over the mud.
-      n: 176, spacing: 0.8, shade: true, region: false, ...grass(6, 0.36, 0x262a10, 0x8a9440, { width: 0.026, curl: 0.1 }),
+      n: 176, spacing: 0.8, shade: true, region: false, stands: 'leaves', ...grass(6, 0.36, 0x262a10, 0x8a9440, { width: 0.026, curl: 0.1 }),
       grow(c, h, out) {
         const roll = unit(h, 2)
         if (roll > 0.6 + 0.4 * c.flow && roll > 0.6 + 0.4 * smooth(0.4, 0.7, c.patch)) return
@@ -1868,7 +1962,7 @@ function swampLayers(): LayerSpec[] {
     },
     {
       // Reed beds, thickest along the water.
-      n: 80, spacing: 1.6, geometry: reeds(), clumps: false, region: false,
+      n: 80, spacing: 1.6, geometry: reeds(), clumps: false, region: false, stands: 'leaves',
       grow(c, h, out) {
         const roll = unit(h, 22)
         const base = 0.06 + (c.flow > 0.2 ? 0.85 * smooth(0.2, 0.8, c.flow) : 0)
@@ -1880,7 +1974,7 @@ function swampLayers(): LayerSpec[] {
     },
     {
       // Glowcaps in the damp hollows: teal, now and then a sickly green.
-      n: 80, spacing: 1.6, geometry: glowcaps(), clumps: false, region: false,
+      n: 80, spacing: 1.6, geometry: glowcaps(), clumps: false, region: false, stands: 'stalks',
       grow(c, h, out) {
         const roll = unit(h, 22)
         const damp = 0.5 * (0.5 + 0.5 * c.flow)
@@ -1890,8 +1984,22 @@ function swampLayers(): LayerSpec[] {
         setTint(out, unit(h, 4) < 0.2 ? 0x9aff4a : 0x2ae8c8, 0.15, h)
       },
     },
-    // Fireflies over the wet ground: sickly green, now and then teal like the glowcaps.
-    nightLife((c) => 0.05 + 0.3 * c.flow + 0.12 * smooth(0.5, 0.25, c.patch), [0xb8ff4a, 0x9aff4a, 0xd8ff7a, 0x2ae8c8], false, { floor: 0.12 }, { region: false }),
+    {
+      // Reed beds and glowcap hollows share the wet margin. Leave clear gaps even
+      // with glades disabled, and never plant the high strays of meadow swarms.
+      n: 80, spacing: 1.6, motes: true, geometry: motes(), pockets: true, clumps: false,
+      region: false,
+      grow(c, h, out) {
+        const wet = smooth(0.42, 0.85, c.flow)
+        if (!wet) return
+        const grove = Math.abs(c.patch - 0.5)
+        const pocket = smooth(0.48, 0.65, c.pocket + 0.45 * grove)
+        if (unit(h, 22) >= wet * pocket * (fireflyGlades.value ? 0.8 : 0.4)) return
+        out.scale = 0.6 + unit(h, 2)
+        out.lz = 0.65 + 1.8 * unit(h, 11) ** 2
+        setTint(out, MIRE_FLY_COLOURS[h & 3], 0.15, h)
+      },
+    },
   ]
 }
 
@@ -1900,17 +2008,32 @@ const BARE: Flora = { layers: () => [], shade: 0xffffff }
 
 /**
  * What grows on each planet, by its look (terrain.look: see the list in settings.ts). A
- * look missing here grows nothing.
+ * look missing here grows nothing. Consult `floraForLook(look)` so Biome Canon gates apply (#1296).
  */
+/** True where this look grows ground flora a scatter brush can thicken (#542): not ice, the moon or Mars. */
+export function hasGroundFlora(look: number): boolean {
+  const flora = FLORA[Math.round(look)]
+  return !!flora && flora !== BARE
+}
+
 export const FLORA: Record<number, Flora> = {
-  0: { layers: () => volcanicLayers(EMBERS), shade: 0x4a2a2a },
+  0: { layers: fireLayers, shade: volcanicInk.umber },
   1: { layers: () => desertLayers(true), shade: 0xa08a68 },
   2: { layers: alpineLayers, shade: 0x7a9060 },
   3: { layers: () => archipelagoLayers(), shade: 0x6a9058 },
   4: BARE,
-  5: { layers: () => volcanicLayers(SEAMS), shade: 0x605a70 },
+  5: { layers: volcanicLayers, shade: volcanicInk.umber },
   6: { layers: () => desertLayers(), shade: 0x8a6050 },
   7: BARE,
   8: { layers: () => swampLayers(), shade: 0x6a6a48 },
   9: BARE,
+}
+
+/** Resolve groundcover flora through Biome Canon (deny-by-default; unknown looks return BARE). */
+export function floraForLook(look: number): Flora {
+  const rounded = Math.round(look)
+  if (!isFeaturePermitted(resolveBiomeContext({ settings: { look: rounded } }), 'flora:ground-flora')) {
+    return BARE
+  }
+  return FLORA[rounded] ?? BARE
 }

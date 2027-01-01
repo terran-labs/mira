@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import { params } from '../../shared/params'
 import { ProceduralTerrain, configureWorldWater } from '../../src/world/terrain/ProceduralTerrain'
+import { terrainKey } from '../../src/world/terrain/bootTerrain'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
@@ -43,9 +44,9 @@ function shell(data: TerrainData, seed: number): Shell {
   const t = Object.create(ProceduralTerrain.prototype) as unknown as Shell
   Object.assign(t, {
     seed, data, sampler: new HeightSampler(data), look: quiet, game: { world }, collider: createTerrainCollider(world, data),
-    listeners: new Set(), prepared: new Map(), preparing: new Map(), building: 0, serial: 0, version: 0,
-    colliderX: 0, colliderZ: 0, ice: null, iceKey: '', iceTop: -Infinity, restSurface: 0, restGround: 0,
-    leads: new LeadKeeper(),
+    listeners: new Set(), pictures: new Set(), prepared: new Map(), preparing: new Map(), building: 0, serial: 0, version: 0,
+    trees: { *rebuildSteps() {} }, colliderX: 0, colliderZ: 0, ice: [], iceKey: '', iceTop: -Infinity, restSurface: 0, restGround: 0,
+    leads: new LeadKeeper(), bloomSkin: {},
     bodies: { sea: { kind: 'sea', liquid: 'water', frozen: false }, inland: { kind: 'inland', liquid: 'water', frozen: false } },
   })
   return t
@@ -80,9 +81,13 @@ describe('zorb skimming after entering a planet of another size', () => {
     // The worker's answer, as terrainWorker.ts makes it, copied as a transfer would.
     const made = generateTerrain(7, settings), seam = sealSeam(made)
     staged.seed = 7
-    staged.prepared.set(`7:${JSON.stringify(settings)}`, { data: structuredClone(made), seam, ms: 1 })
+    // Under the terrain's own key: a world is also the ground, paths and plants a player added
+    // in build mode, so a key written out here would go stale.
+    staged.prepared.set(terrainKey(7, settings), { data: structuredClone(made), seam, ms: 1 })
     staged.building = 1
-    staged.rebuildSteps(1).next()
+    // The new ground is compared with the old before it takes its place (#542): step until it has.
+    const steps = staged.rebuildSteps(1)
+    while (staged.size === before.size && !steps.next().done) { /* the next step */ }
     expect(before.size).toBe(2048)
     expect(staged.size).toBe(3072)
     expect(staged.prepared.size).toBe(0)

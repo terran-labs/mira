@@ -17,12 +17,13 @@
  *
  * Horizontal only: y is always 0.
  */
+import { windBaseHeading, windHash, windSeedAngle } from '../../../shared/cloudMotion'
 import { localizedThermals, thermalClimb, worldSeed } from '../../../shared/params'
 import { seaLevel } from '../seaLevel'
 import type { Terrain } from '../Terrain'
 import { addThermalWind, thermalColumns } from './thermals'
 import { thermalLift, thermals, STORMINESS_REFERENCE, atmosphereValue, gustiness, storminess, windDirection, windSpeed } from './params'
-import { roomSeconds } from '../../core/clock'
+import { registerWorldClock, roomSeconds } from '../../core/clock'
 
 /** Everything the field depends on, as plain numbers. */
 export interface WindFrame {
@@ -63,32 +64,29 @@ export const FULL_STRENGTH = 30
  * clock with `setWeatherClock(() => clock.now())`.
  */
 let clock: () => number = roomSeconds
+let frozenWeather: number | null = null
+registerWorldClock(() => clock(), (at) => {
+  const prev = frozenWeather
+  frozenWeather = at !== null && Number.isFinite(at) ? at : null
+  return prev
+})
 
 export function setWeatherClock(now: () => number): void {
   clock = now
 }
 
 export function weatherTime(): number {
-  return clock()
+  return frozenWeather ?? clock()
 }
 
 // ---------------------------------------------------------------------------------------
 // Noise
 // ---------------------------------------------------------------------------------------
 
-function hash(n: number, seed: number): number {
-  // n can be about 2e9 (wall clock seconds): fold it into 32 bits before mixing.
-  const lo = n - Math.floor(n / 4294967296) * 4294967296
-  let h = Math.imul((lo >>> 0) ^ Math.imul(seed | 0, 0x27d4eb2d), 0x9e3779b1)
-  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b)
-  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35)
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967295 * 2 - 1
-}
-
 /**
  * The last lattice cell each noise stream looked up. Callers in one frame (every vehicle,
  * every particle spawned) ask for nearly the same time, so the two hashes of a cell are
- * usually already here. Pure memo: the values are exactly what `hash` returns.
+ * usually already here. Pure memo: the values are exactly what `windHash` returns.
  */
 interface Cell { i: number; seed: number; a: number; b: number }
 const cell = (): Cell => ({ i: Number.NaN, seed: Number.NaN, a: 0, b: 0 })
@@ -99,8 +97,8 @@ function noise1(x: number, seed: number, memo?: Cell): number {
   const i = Math.floor(x)
   const f = x - i
   const u = f * f * (3 - 2 * f)
-  if (!memo) { const a = hash(i, seed); return a + (hash(i + 1, seed) - a) * u }
-  if (memo.i !== i || memo.seed !== seed) { memo.i = i; memo.seed = seed; memo.a = hash(i, seed); memo.b = hash(i + 1, seed) }
+  if (!memo) { const a = windHash(i, seed); return a + (windHash(i + 1, seed) - a) * u }
+  if (memo.i !== i || memo.seed !== seed) { memo.i = i; memo.seed = seed; memo.a = windHash(i, seed); memo.b = windHash(i + 1, seed) }
   return memo.a + (memo.b - memo.a) * u
 }
 
@@ -110,7 +108,7 @@ let anglesSeed = Number.NaN
 const angles = new Float64Array(ANGLES)
 function seedAngle(seed: number, k: number): number {
   if (seed !== anglesSeed) {
-    for (let j = 0; j < ANGLES; j++) angles[j] = (hash(j, seed) + 1) * Math.PI
+    for (let j = 0; j < ANGLES; j++) angles[j] = windSeedAngle(seed, j)
     anglesSeed = seed
   }
   return angles[k]
@@ -352,7 +350,7 @@ export function prevailingWindHeading(t: number = weatherTime()): number {
  */
 export function prevailingWindBaseHeading(): number {
   const f = currentWindFrame(driftTerrain, roomFrame)
-  return seedAngle(f.seed, 3) + (f.direction * Math.PI) / 180
+  return windBaseHeading(f.seed, f.direction)
 }
 
 /**

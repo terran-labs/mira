@@ -17,40 +17,91 @@
  * when the headlights go on or off.
  */
 import * as THREE from 'three/webgpu'
-import { BRDF_GGX, If, normalView, renderGroup, roughness, specularColorBlended, specularF90, uniform } from 'three/tsl'
+import {
+  BRDF_GGX, BRDF_Lambert, F_Schlick, If, diffuseColor, faceDirection, metalness, normalView,
+  positionViewDirection, renderGroup, roughness, specularColor, specularColorBlended, specularF90, uniform,
+} from 'three/tsl'
 import { waterHeadlightGlint } from './params'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type DirectInput = any
 
+export interface WaterLightingOptions {
+  /** World-space analytical LEAN directional-sun specular radiance (#1431). */
+  leanSunSpec?: THREE.Node<'vec3'>
+  /**
+   * Restores un-tilted grazing Fresnel on `indirectSpecular` after EnvironmentNode samples the sky
+   * along the tilted visible-facet reflection direction (matching Noniv/web-ocean's decoupled nV/nF).
+   */
+  fresnelComp?: THREE.Node<'float'>
+}
+
 const sharedGlint = uniform(waterHeadlightGlint.value).setGroup(renderGroup).onRenderUpdate(() => waterHeadlightGlint.value)
 
-/** The standard physical lighting, with spot lights reduced to their reflection. */
+/** The standard physical lighting, with spot lights reduced to their reflection and directional sun unified with LEAN specular. */
 export class WaterLightingModel extends THREE.PhysicalLightingModel {
+  private readonly leanSunSpec?: THREE.Node<'vec3'>
+  private readonly fresnelComp?: THREE.Node<'float'>
+
+  constructor(options?: WaterLightingOptions) {
+    super()
+    this.leanSunSpec = options?.leanSunSpec
+    this.fresnelComp = options?.fresnelComp
+  }
+
+  override indirect(builder: THREE.NodeBuilder): void {
+    super.indirect(builder)
+    if (this.fresnelComp) {
+      const { indirectSpecular } = (builder.context as { reflectedLight: { indirectSpecular: DirectInput } }).reflectedLight
+      If(faceDirection.greaterThan(0), () => {
+        indirectSpecular.mulAssign(this.fresnelComp!)
+      })
+    }
+  }
+
   override direct(input: DirectInput, builder: THREE.NodeBuilder): void {
-    if (input.lightNode?.light?.isSpotLight !== true) { super.direct(input, builder); return }
-    // Guard spot-light GGX specular BRDF behind non-zero scaled lightColor so daytime ocean/lakes
-    // and nighttime water outside the headlight cones skip full PBR specular evaluation twice per pixel.
-    // Evaluate specular BRDF directly instead of calling super.direct with a discarded diffuse var,
-    // eliminating 2x dead diffuse Fresnel (normalize + exp2 + Lambert) from the water fragment shader.
-    const scaled = input.lightColor.mul(sharedGlint).toVar()
-    If(scaled.r.add(scaled.g).add(scaled.b).greaterThan(1e-5), () => {
+    if (input.lightNode?.light?.isSpotLight === true) {
+      // Guard spot-light GGX specular BRDF behind front-facing water tops (faceDirection > 0) and
+      // non-zero scaled lightColor so daytime ocean/lakes, nighttime water outside the cones, and
+      // water undersides (where surface.ts pins roughness = 1.0, which otherwise turns GGX into a
+      // wide milky oval overhead, #1336) skip full PBR specular evaluation twice per pixel.
+      // Evaluate specular BRDF directly instead of calling super.direct with a discarded diffuse var,
+      // eliminating 2x dead diffuse Fresnel (normalize + exp2 + Lambert) from the water fragment shader.
+      const scaled = input.lightColor.mul(sharedGlint).toVar()
+      If(faceDirection.greaterThan(0).and(scaled.r.add(scaled.g).add(scaled.b).greaterThan(1e-5)), () => {
+        const dotNL = normalView.dot(input.lightDirection).clamp()
+        const irradiance = dotNL.mul(scaled).toVar()
+        const specularBRDF = BRDF_GGX({
+          lightDirection: input.lightDirection,
+          f0: specularColorBlended,
+          f90: specularF90,
+          roughness,
+        }) as DirectInput
+        input.reflectedLight.directSpecular.addAssign(
+          irradiance.mul(specularBRDF).mul((this as unknown as { multiScatteringCompensation: DirectInput }).multiScatteringCompensation),
+        )
+      })
+      return
+    }
+    if (this.leanSunSpec && input.lightNode?.light?.isDirectionalLight === true) {
+      // Preserve Three.js PhysicalLightingModel glTF fresnel_mix direct diffuse, while replacing
+      // isotropic GGX directional-sun specular with unified analytical LEAN specular (no double-counting).
       const dotNL = normalView.dot(input.lightDirection).clamp()
-      const irradiance = dotNL.mul(scaled).toVar()
-      const specularBRDF = BRDF_GGX({
-        lightDirection: input.lightDirection,
-        f0: specularColorBlended,
-        f90: specularF90,
-        roughness,
-      }) as DirectInput
-      input.reflectedLight.directSpecular.addAssign(
-        irradiance.mul(specularBRDF).mul((this as unknown as { multiScatteringCompensation: DirectInput }).multiScatteringCompensation),
-      )
-    })
+      const irradiance = dotNL.mul(input.lightColor).toVar()
+      const halfDir = input.lightDirection.add(positionViewDirection).normalize()
+      const dotVH = positionViewDirection.dot(halfDir).clamp()
+      const F = F_Schlick({ f0: specularColor, f90: specularF90, dotVH }) as DirectInput
+      const diffuseContribution = diffuseColor.rgb.mul(metalness.oneMinus())
+      const diffuseBRDF = BRDF_Lambert({ diffuseColor: diffuseContribution }) as DirectInput
+      input.reflectedLight.directDiffuse.addAssign(irradiance.mul(diffuseBRDF).mul(F.oneMinus()))
+      input.reflectedLight.directSpecular.addAssign(this.leanSunSpec)
+      return
+    }
+    super.direct(input, builder)
   }
 }
 
 /** Give a water material the lighting above. Call before its first build. */
-export function useWaterLighting(material: THREE.MeshStandardNodeMaterial): void {
-  material.setupLightingModel = () => new WaterLightingModel()
+export function useWaterLighting(material: THREE.MeshStandardNodeMaterial, options?: WaterLightingOptions): void {
+  material.setupLightingModel = () => new WaterLightingModel(options)
 }

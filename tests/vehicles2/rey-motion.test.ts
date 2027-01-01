@@ -1,7 +1,8 @@
 
 import { beforeAll, onTestFinished, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
-import { GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
+import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
+import { registerPartner, STRIKE, type ContactPartner } from '../../src/world/npcContact'
 import { Rey } from '../../src/vehicles/rey/Rey'
 import { ReyRig, type ReyPoseInput } from '../../src/vehicles/rey/ReyRig'
 import { REY_BOARD_CAMBER, REY_BOARD_Y } from '../../src/vehicles/rey/boardContact'
@@ -364,6 +365,23 @@ describe('Rey’s planted gait', () => {
     }
   })
 
+  it('keeps every joint finite through a running pivot, jump, landing and stop', () => {
+    const { rig, motion } = rigFixture()
+    for (let i = 0; i < 180; i++) {
+      const yaw = Math.PI * T.MathUtils.smoothstep(i, 40, 56)
+      const speed = i < 12 || i > 150 ? 0 : i < 36 ? 1.6 : reyRunSpeed.value
+      const jump = T.MathUtils.clamp((i - 74) / 50, 0, 1)
+      rig.object.rotation.y = yaw
+      rig.object.position.y = REY_REST_HEIGHT + 4 * jump * (1 - jump)
+      rig.object.translateZ(-speed * basePose.dt)
+      motion.update({ ...basePose, speed, forwardSpeed: speed, grounded: jump === 0 || jump === 1,
+        verticalSpeed: jump > 0 && jump < 1 ? 5 - 10 * jump : 0, reset: i === 0 }, rig)
+      rig.object.updateMatrixWorld(true)
+      expect(rig.transferJoints.every(joint => joint.matrixWorld.elements.every(Number.isFinite))).toBe(true)
+    }
+    for (const ankle of [rig.leftLeg.ankle, rig.rightLeg.ankle]) expect(Math.abs(sole(ankle).y)).toBeLessThan(.015)
+  })
+
   it('discards world plants during jumping and swimming and seats fresh contacts on landing', () => {
     for (const swimming of [false, true]) {
       const { rig, motion } = rigFixture()
@@ -466,6 +484,54 @@ describe('Rey’s upper body', () => {
   })
 })
 
+it.each([false, true])('walks upright on alternating planted boots into a Yeti hug (skipHighFive %s)', skipHighFive => {
+  const h = harness()
+  // The two sides of the path meet at a shallow ridge. The height field
+  // alone is flat, so a boot must use the actual collision surface here.
+  const ridge = .01
+  h.world.createCollider(RAPIER.ColliderDesc.cuboid(.15, .05, 4)
+    .setTranslation(-.25, ridge - .05, -2).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+  const rey = new Rey(h.game, h.terrain, new T.Vector3(0, REY_REST_HEIGHT, 0), 0)
+  const { rig } = rey
+  rey.isLocal = true
+  const root = new T.Group()
+  root.position.z = -3.5
+  root.rotation.y = -Math.PI / 2
+  h.game.scene.add(rey.object, root)
+  h.game.scene.userData.playerVehicleCache = { active: rey }
+  const host: ContactPartner = { root, shoulder: root, reach: 1.19, welcome: 'ready' }
+  const remove = registerPartner(h.game.scene, host)
+  onTestFinished(() => { remove(); rey.dispose(); h.world.free() })
+  const step = () => { h.step(rey); rey.update(FIXED_DT, 1) }
+  for (let i = 0; i < 15; i++) step()
+  rey.greetYeti(skipHighFive ? { skipHighFive } : undefined)
+  const boots = [rig.leftLeg.ankle, rig.rightLeg.ankle]
+  let previous = boots.map(sole)
+  const swings: number[] = []
+  const closingSupports = new Set<number>()
+  for (let i = 0; i < 6 / FIXED_DT; i++) {
+    step()
+    const state = rey.socialState
+    // The partner's palm solver is exercised in the full reunion test.
+    if (!skipHighFive && host.contact && state.contactSeconds >= STRIKE) host.contact.clapped = true
+    if (state.lift > 0) break
+    const up = new T.Vector3(0, 1, 0).applyQuaternion(rig.torso.getWorldQuaternion(new T.Quaternion()))
+    expect(up.y).toBeGreaterThan(Math.cos(10 * Math.PI / 180))
+    const feet = boots.map(sole)
+    for (const [side, foot] of feet.entries()) {
+      const floor = foot.x < -.1 ? ridge : 0
+      if (Math.abs(foot.y - floor) > .003 || foot.distanceTo(previous[side]) > .002) continue
+      if (feet[1 - side].y < ridge + .04) continue
+      if (state.hug > 0) closingSupports.add(side)
+      else if (state.mode === 'greet-walk' && swings.at(-1) !== side) swings.push(side)
+    }
+    previous = feet
+  }
+  expect(swings.length).toBeGreaterThanOrEqual(3)
+  expect(closingSupports.size).toBe(2)
+  expect(rey.socialState.lift).toBeGreaterThan(0)
+})
+
 describe('Rey’s board support', () => {
   it('hovers without thrust over a ledge whose centre projection has no supporting collider', () => {
     const h = harness(9.81, false)
@@ -479,7 +545,7 @@ describe('Rey’s board support', () => {
     try {
       rey.isLocal = false
       rey.input.special = true
-      rey.input.y = 1
+      // No stick: since #1753 the forward stick pushes the board along dry ground.
       h.step(rey, 120)
       const { x, y, z } = rey.body.translation()
       expect(y).toBeGreaterThan(-REY_BOARD_Y)

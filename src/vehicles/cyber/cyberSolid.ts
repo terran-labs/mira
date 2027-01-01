@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { ConvexHull } from 'three/addons/math/ConvexHull.js'
+import { drain, type SliceStep } from '../../core/sliced'
 
 /** Authoring-space planar facets. All normals point out of their solid. */
 export interface Facet {
@@ -136,10 +137,26 @@ export function outside(face: Facet, b: Solid): Solid {
 }
 /** Boundary of the parent convex solid minus convex dies. Skip cutters
  * outside a face before splitting it, preserving broad coplanar body panels. */
-export function carve(a: Solid, cutters: Solid[]): Solid {
+export const carve = (a: Solid, cutters: Solid[]): Solid => drain(carveSteps(a, cutters))
+
+/** The same as `flatMap`, with a pause after every face (#866). */
+export function* eachFace(faces: Solid, make: (face: Facet) => Solid): Generator<SliceStep, Solid> {
+  const out: Solid = []
+  for (const face of faces) {
+    out.push(...make(face))
+    yield
+  }
+  return out
+}
+
+/** `carve`, with a pause after every cut (#866). */
+export function* carveSteps(a: Solid, cutters: Solid[]): Generator<SliceStep, Solid> {
   const cuts = cutters.filter((s) => s.length)
   let shell = a
-  for (const cut of cuts) shell = shell.flatMap((f) => outside(f, cut))
+  for (const cut of cuts) {
+    shell = shell.flatMap((f) => outside(f, cut))
+    yield
+  }
   for (const [i, cut] of cuts.entries())
     for (const f of cut) {
       const pts = inside(f.pts, a)
@@ -148,6 +165,7 @@ export function carve(a: Solid, cutters: Solid[]): Solid {
       for (let j = 0; j < cuts.length && walls.length; j++)
         if (i !== j) walls = walls.flatMap((w) => outside(w, cuts[j]))
       shell.push(...walls)
+      yield
     }
   return shell
 }

@@ -20,6 +20,7 @@ import { resolve } from 'node:path'
 import * as THREE_CORE from 'three'
 import { renderGroup } from 'three/tsl'
 import { SEAM_SHIFT_LIMIT, carrySeamShift, resetSeamShift, seamShift } from '../../src/world/terrain/seamShift'
+import { meadow } from './meadow'
 
 /** Every plant drawn: (x + dx, z, scale). */
 function plants(scene: THREE.Scene, dx = 0): number[][] {
@@ -62,8 +63,7 @@ describe('the world seam (#784)', () => {
     const data = generateTerrain(7, settings)
     const sampler = new HeightSampler(data)
     const size = data.size
-    const pad = data.layout.spawns[0]
-    const start = { x: pad.x - pad.dirZ * 45, z: pad.z + pad.dirX * 45 }
+    const start = meadow(sampler)
     const camera = new THREE.PerspectiveCamera()
     camera.position.set(start.x, 0, start.z)
     const scene = new THREE.Scene()
@@ -133,7 +133,24 @@ describe('the world seam (#784)', () => {
       const lines = readFileSync(resolve(import.meta.dirname, '../..', file), 'utf8').split('\n')
       lines.forEach((line, i) => {
         if (/const slowNoise = /.test(lines[i - 1] ?? '') || /const slowNoise = /.test(lines[i - 2] ?? '')) return
-        if (/mx_noise_float\(\s*(?:vec3\(\s*)?(?:p|at)\.(?:mul|x|add)/.test(line)) offenders.push(`${file}:${i + 1}`)
+        if (/(?:mx_noise_float|fastNoise3)\(\s*(?:vec3\(\s*)?(?:p|at)\.(?:mul|x|add)/.test(line)) offenders.push(`${file}:${i + 1}`)
+      })
+    }
+    expect(offenders).toEqual([])
+  })
+
+  it("reads every pattern of a cave's stone and of its crystals at the shifted position too", () => {
+    // The bug: in a cave near the seam the stone's bands, veins, grain and frost, and the ribs of its crystals, all changed
+    // at the crossing, while the hill round the mouth held still. A coordinate or a multiple of the raw position is a
+    // pattern; distances and light take it whole.
+    const offenders: string[] = []
+    for (const [file, shifted] of [['rockMaterial.ts', 'const pN = shadeAt(p)'], ['caveFinds.ts', 'const pN = shadeAt(positionWorld)']]) {
+      const text = readFileSync(resolve(import.meta.dirname, '../../src/world/terrain/caves', file), 'utf8')
+      expect(text).toContain(shifted)
+      // Only the material reads the shader's position; the builders above it have points of their own called `p`.
+      const from = text.search(/export function (?:createCaveRock|createCaveFindMaterial)\(/)
+      text.slice(from, text.indexOf('\n}\n', from)).split('\n').forEach(line => {
+        if (/(?<![\w.])(?:p|positionWorld)\.(?:[xyz]\b|mul\()|(?:stoneLook|fastNoise3|mx_noise_float)\((?:p|positionWorld)\b/.test(line)) offenders.push(`${file}: ${line.trim().slice(0, 80)}`)
       })
     }
     expect(offenders).toEqual([])

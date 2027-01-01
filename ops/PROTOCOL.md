@@ -6,52 +6,7 @@ Roles attach to the job, not a specific thread: the **Coordinator** (Foreman) tr
 
 ## 1. Coordinator / Factory Foreman mode
 
-The coordinator is an unblocked factory floor foreman, never a solo investigator or sequential builder. Operate strictly in one of two modes (also pinned at the top of root `AGENTS.md` so it survives compactions and profile switches):
-
-- **Mode 1, Queued messages present (Fast Triage):** finish each turn in seconds.
-  1. Answer straightforward owner questions directly if known or solvable with one quick read.
-  2. Record owner feedback on an existing or new GitHub issue (`(AI Generated)`) so nothing is lost.
-  3. Immediately delegate code edits, deep investigations, repros, benchmarks, builds, tests, browser captures, and long release watches to parallel workers via `create_agent` / `send_agent_prompt` with `notifyOnFinish: true`.
-  4. Return to `idle` immediately with **zero active `schedule()` timers** and **zero blocking or polling background shells** so queued owner messages drain at once in Vorteo.
-- **Mode 2, Queue caught up (Orchestrator & Factory Manager):** once the incoming owner queue is empty, sweep unshipped branches (`node tools/unshipped-report.mjs`), review worker diffs and frames, accept verified tips, orchestrate beta and production releases, supervise parallel builders and reviewers across the 3 heavy slots (helpers default to the Claude profiles, `Fable` for look and craft and `Opus` for systems and checks; every model is built by a thread on the Expert Modeler profile, `#1065`; any thread may delegate other work to `Astra` that Astra is really good at; the owner, 24 December 2026, `ops/DECISIONS.md`), and pull high-value backlog continuously. Keep delegating all heavy execution, browser captures, and multi-file edits to workers so the foreman never blocks.
-  - **Same-Turn Blocker and Follow-Up Rule:** never leave a discovered tool blocker, promotion gate failure, or review follow-up solely in chat or journal prose; either immediately dispatch an idle worker or file a `factory:ready` GitHub issue in the same turn.
-- **Hard prohibition:** never run `vitest`, `tsc`, Vite builds, Playwright captures, multi-file edits, `schedule()` timers, or sleep-loop watchers inside the coordinator thread.
-- **Use global Question Cards (`update_questions`) for decisions.** Surface architectural proposals, design choices, and owner confirmations via Open Question cards so they remain answerable across clients. `update_questions` overrides any provider-native tool instruction to ask yes/no or quick confirmations in plain text; never end a turn asking the owner a question without filing a global Question Card.
-
-### Coordinator Continuous Concurrency and Backlog Pull Order
-
-When unpaused and open backlog exists, keep Factory builder capacity continuously filled rather than waiting for releases, manual prompts, or hourly wakeups:
-
-- **Continuous 2 to 3 parallel backlog builders:** keep 2 to 3 dedicated Factory backlog builders active in parallel at all times. Never count a running Release Operator or an external peer lane (Alpine, NPCs, Fleet, Video) as filling Factory builder slots.
-- **Immediate refill on completion:** as soon as a Factory builder completes, refill that slot immediately without waiting for an in-flight release to finish or for an hourly heartbeat tick. `/Users/vtn/dev/Syn3h/tools/heavy.sh` already serializes heavy jobs cleanly across the 3 heavy slots and 2 fast slots.
-- **Never pause builders during a beta deploy:** do not halt or drain Factory backlog builders while a beta train builds, deploys, or runs live verification checks (`tools/heavy.sh` priority and release gates handle contention automatically).
-- **Never hold back a beta deploy for active players:** per the owner's Dec 20, 2026 standing order, never delay or hold a beta deployment to `beta.mira.cc` because players are currently active on beta. Ship verified beta trains as soon as their gates pass.
-- **Full open-backlog pull order (never filter only by `factory:ready`):** when filling builder or reviewer capacity, pull across the full open GitHub backlog in this exact priority order:
-  1. Unreviewed `built-unshipped` branches ahead of live beta.
-  2. Open player-facing `bug` issues.
-  3. Open `performance`, `interface`, `graphics`, `physics`, and `feature` backlog.
-  4. `factory:ready` and tooling debt.
-- **Idle-Capacity Check (Mode 2 / hourly wake):** if fewer than 2 Factory backlog builders are active and no owner pause is in effect, never silently return to sleep after an empty beta check; immediately pull from the 4-tier order above to restore 2 to 3 active builders (or file a scoping Question Card if a large item needs owner input).
-
-### Proactive quota utilization and moonshots
-
-The owner's standing directive of 25 December 2026 (`ops/DECISIONS.md`): every connected subscription earns its keep.
-
-- **When.** Whenever the coordinator or the factory reads the connected accounts and one of these ends within **3 days** with meaningful capacity unused:
-  1. A weekly or longer quota window resets (`get_account_usage`). Five-hour windows never count.
-  2. A saved reset lapses. The usage screen warns the owner about these.
-  3. A subscription ends.
-
-  `get_account_usage` shows neither saved resets nor the end of a subscription, so those dates come from the owner. Never guess them.
-- **How often.** One card for each account and ending. Reading the usage again is no reason for another.
-- **Which capacity counts.** Only what can still be used before the end. An account marked `unknown` does not count. One marked `out` may be on a hold although most of its week is unused: check whether it still takes work, and name the hold on the card. Never work around a hold.
-- **What to do.** Reach out to the owner without being asked, on a global Question Card (`update_questions`, `audience: "owner"`), with realistic, high-leverage moonshot ideas that use the capacity before the window ends.
-- **What to pitch.** The owner welcomes three kinds:
-  1. High-caliber performance and visual breakthroughs, for example real-time atmospheric GI, volumetric cloud stability, and shader or GPU wins.
-  2. Delightful Easter eggs and world-building surprises.
-  3. Other high-leverage functionality or tooling that fits in the time left.
-- **Ground every pitch first.** Make a quick read-only audit of the codebase. State the real budgets and honest odds, and show that the work does not interfere with active release trains.
-- **Wait for the yes.** Launch no moonshot branch before the owner authorizes it on the card.
+Coordinator, Triage, Integrator and Release Operator must read the [Pico Factory skill](../.claude/skills/mira-pico-factory/SKILL.md) before acting and after handoff. It covers dispatch, planning, quota, review and release roles. Builders follow the shared rules below and their assigned scope.
 
 ## 2. Tell the development story on GitHub
 
@@ -73,11 +28,14 @@ Git and GitHub issues are the sole record of built work (never chat history or m
 1. **On the next beta train:** labelled `ready-to-merge`, accepted tip named.
 2. **Being worked or reviewed:** live worker named on the coordinator's checklist.
 3. **Waiting on the owner:** labelled `needs-owner`, with an open Question Card stating the decision needed.
-4. **Unfinished and parked:** labelled `built-unshipped`, with a comment listing what remains.
-5. **Dropped or superseded:** noted on the issue and branch deleted.
+4. **Unfinished and parked:** the issue is labelled `later`, or one line of a comment on it, open or closed, parks one branch at one exact tip: ``Parked: `<tip>` on `<branch>` (what is left, or why it is kept)``. The line ends when the branch gets a new commit, and turns amber on the ledger after 14 days so that somebody looks again. Labelled `built-unshipped`, a trailer on the branch tip says the same: `Left-behind: <branch> (what is left)`. A copy saved from a disk as `rescue/<issue>-<name>` needs no line once its issue is closed. A branch that is on one Mac only, on purpose, can be parked too (the coordinator, 24 December 2026), by a line that says why and names its bundle in the rescue folder on Nexus: ``Parked: `<tip>` on `<branch>` (local on purpose: <why>; bundle `<file>`)``. The ledger prints the line to fill in, asks Nexus whether that bundle holds that tip, and accepts no uncommitted files beside it. After 14 days the row is red again. This is no way round pushing ordinary work. Without one of these it is not parked, it is stopped.
+5. **Dropped or superseded:** noted on the issue and branch deleted. While its commits are still on this Mac the ledger wants that note as a line, on its issue, or on #1063 for a preview join that has none and for anything on the older list: ``Dropped: `<tip>` on `<branch>` (<reason>; bundle `<file>`)``. Bundle first, then delete: the file lies in a folder of its own under `mira-rescue/<date>/` on Nexus, with `{"sha256": "<sum>"}` in `<file>.json` beside it. Then ask the coordinator for the second copy on the Mac, under the same path in `~/mira-rescue`: until it is there, every backup reports the bundle as a problem. The line has no end date, and settles the row while it is among the last hundred comments of its issue, that bundle holds the tip and matches its sum, no uncommitted files are there and the branch is gone from GitHub. It never applies to `main` or a release branch. Then the local branch or worktree can go too, and the row with it.
 
 Operating rules:
-- **Builders:** push work branches the day they are created, name them with their issue number (`fix/586-polar-marker`), label tested revisions `built-unshipped`, remove `factory:ready`, and message the coordinator with the tip.
+- **Lost work stops new work** (the owner, 24 December 2026, #1063). `node tools/lost-work-ledger.mjs` rebuilds one private page from git, GitHub and Vorteo, and its first line says whether new work may start. While it shows a red row older than two hours, or nobody has read the worktrees for 24 hours, start no new work: give each such row a builder, ship it, park it or drop it first (`--triage` lists the red rows by the thread that last held them), and run the tool without flags to read the worktrees. A row is red when a branch has commits and no state, when nobody is on it and nothing is due to wake its thread, when an accepted tip is not on the newest beta, when a hold is past its end, when work is on one disk only, or when a Nexus job reported a pass although a test in it failed and no later pass covers that test (say why it was no fault with `--answer <job> "..."`; a browser check or probe that failed is cleared only that way, and so is a failure somebody answered with "real"; "passed" names the commit it passed on, and holds only for a branch that has it). Such a known fault stops nothing while its issue is labelled `built-unshipped` and a `Parked:` line for the branch's current tip, written after the failure, names the Nexus job or every test file that failed inside its brackets: the page counts it apart, for 14 days at most, and the branch still cannot be accepted. Triage, rescue, review of pushed tips, work on a red row and beta trains go on. The coordinator reads the page's first line at every sweep and before pulling backlog, and pulls none while it says stopped; the sweep's journal entry says which it was. Work that was on one disk only when the page was installed does not count for 48 hours, unless its worktree changes; the page's first screen says how much of it is left and until when. What nobody had touched for a week by then is listed and counted on its own line, and stops nothing until somebody decides about it. The page quotes private things: never commit it or post it.
+- **Accepted means the next beta.** The coordinator accepts a tip with `node tools/accepted.mjs accept <branch>`, which refuses a tip with such a hidden test failure in it, records it in git and prints the line for the issue. A tip changed after acceptance is accepted again; `withdraw <branch> "<why>"` takes one off the list. A beta stops when an accepted tip is not in the train or was reverted on it, unless an empty commit made on the train says `Left-behind: <branch> (why)`. The next train asks again.
+- **A pause has an end.** Hold a thread with a deadline on a blocked checklist item in that thread, never with a sentence: nothing can read a sentence. A thread waiting for a job sets itself a heartbeat.
+- **Builders:** push work branches the day they are created, name them with their issue number (`fix/586-polar-marker`), label the issue `built-unshipped` the moment the branch is pushed, tested or not, remove `factory:ready`, and message the coordinator with the tip.
 - **Coordinator sweeps:** run `node tools/unshipped-report.mjs` at session start, every handoff, and before every beta train; run the copy on the newest `release/beta-N` branch, because the main checkout's copy is only as new as the last production release (from the repository: `git show origin/release/beta-N:tools/unshipped-report.mjs > /tmp/unshipped-report.mjs`, then `node /tmp/unshipped-report.mjs`); resolve any unaccounted branch before pulling new backlog and log the sweep count in the journal.
 - **Handoffs rebuild from the record:** list every unmerged branch and open issue with a branch and reconcile the checklist before reporting status.
 - **Stopped workers leave a trail:** record on each issue what was pushed, what was not, and where uncommitted work lives the same day.
@@ -94,13 +52,13 @@ The release Mac has 12 cores (8 performance, 4 efficiency). It is also the Host:
 - **A release does not run its unit suite on the Mac.** Its typecheck, unit suite and tool tests run on Nexus on the exact commit, and the release reads the result back (`ops/RELEASE.md`, "Checks by stage").
 - **Keep your own shell light here too:** no polling loops, no repeated `git fetch` or status reads. Let a Nexus job's exit wake you.
 - **Never read a background task's output file from inside that task.** What the command prints goes into that same file, so a `cat` of it feeds itself. On 24 December 2026 one filled a processor core for a minute and left a 552 MB file.
-- **Create git worktrees on the Mac only under `/Users/vtn/dev/Syn3h-wt/`, never under `/tmp` or `/private/tmp`.** Every midnight macOS deletes each file there that nobody has touched for more than three days. A worktree loses its `.git` link or its sources that way, and a file that was never committed is gone. By 25 December 2026 five more folders there had lost their link (`#1063`).
+- **Create git worktrees on the Mac only under the persistent `Syn3h-wt` directory beside the trunk checkout, never under `/tmp` or `/private/tmp`.** Every midnight macOS deletes each file there that nobody has touched for more than three days. A worktree loses its `.git` link or its sources that way, and a file that was never committed is gone. By 25 December 2026 five more folders there had lost their link (`#1063`).
 - **Checks use Node 24**, as on Nexus (24.18.0) and in GitHub's own checks. The shells on the Mac differ: on 24 December 2026 a plain `zsh` found 24.14.1 and `zsh -l` found Homebrew's 26.9.0, so two builders could see different results from the same test. Run `node -v` before a check on the Mac, and when it does not begin with `v24` start the command with `PATH="$HOME/.nvm/versions/node/v24.14.1/bin:$PATH"`. A result from another version does not count.
 
 - **Check load before dispatching.** Run `uptime` once before waking a worker. When the Mac's 1-minute load exceeds 12, wake nobody: each live thread costs the Host processor time even when its jobs are on Nexus.
 - **One full suite at a time across the lane.** Builders run typecheck and affected tests while iterating, and the full suite once on the handoff tip.
 - **Owner deadlines and quiet measurements come first.** Hold other heavy jobs when the owner is waiting on a release or film cut, letting nearly finished jobs complete before clearing. Take frame-cost measurements only when load is below 12; otherwise report them as unmeasured. Give quiet-machine estimates and note queue contention explicitly.
-- **For what does run on the Mac, always invoke the trunk path `/Users/vtn/dev/Syn3h/tools/heavy.sh`** (never a worktree copy) so the refusal, timeouts, cleanup, and priority lanes stay consistent:
+- **For what does run on the Mac, always invoke `tools/heavy.sh` from the trunk checkout** (never a worktree copy) so the refusal, timeouts, cleanup, and priority lanes stay consistent:
   - Start any local server, run the check, and stop the server inside one job with time limits on every wait.
   - `MIRA_HEAVY_PRIORITY=1` is reserved for release-path jobs and owner-requested weekly video renders (either from the coordinator or weekly video thread, per request only, never default; release jobs still outrank film renders).
   - Default timeout is 30 minutes. Long production-tier suites or 30-cell performance matrices must raise `MIRA_HEAVY_TIMEOUT_S` (for example `3600` or `7200`).
@@ -130,6 +88,7 @@ The M5 carries load from outside this project. A load rule there only binds the 
 6. **During a release, browser captures wait for it.** A capture running beside the staging smoke yields when the release operator asks.
 7. **A run that must fail is marked, and no run hides its exit code.** `npx vitest run tests/x.test.ts; echo WANT_FAIL=$?` shows that a test catches its bug, with nothing between the run and the mark and neither through a pipe. A job with an unmarked failure counts as failed even when it ends 0, so do not end a check in `| tail` or `; echo done`: write `npx tsc --noEmit; echo TSC=$?`, or let the command end the job (`tools/nexus/README.md`, "A test that must fail"). The reason: in the 48 hours to 24 December 2026, 169 of our Nexus jobs ended 0 although something in them had failed (`#1063`).
 8. **Read a machine's load and queue before restricting or recommending it.** A rule from an earlier hour is not evidence. On 24 December 2026 Nexus read a load of 24 at 2:41 AM and 82 at 2:51 AM.
+9. **Nothing new starts while the disk is short, and nobody leaves things behind.** At the owner's direction, 24 December 2026: the disk of Nexus had hours left. The queue starts nothing while less than 30 GiB are free (15 percent of a smaller disk) or while our home folder on Nexus is over its limit, a release neither; `nexus-queue.py space` shows both. After every job it removes capture folders whose archive holds all of them, and old builds. An archive over 10 MB loses its pictures and clips after twelve hours and is then called `<id>.no-pictures.tar.gz`; logs, measurements and small archives stay. So read pictures from the archive, and in time, call `nexus-build.sh` instead of counting on a build, name the older results that a job unpacks with `add --needs`, and mark an only copy with `nexus-queue.py keep`, which also locks it. What you put on Nexus or the M5 by hand, checkouts, caches and test folders, counts too and nothing removes it: delete it yourself when the work is done, and only what is yours.
 
 **The Nexus queue.** `~/mira-runner/README.md` on Nexus carries the same list.
 
@@ -143,6 +102,9 @@ The M5 carries load from outside this project. A load rule there only binds the 
 | `list` | Every job in the order it will start, its state and its last line |
 | `wait <id>` | Returns when that job is done, with its last lines |
 | `drop <id> [why]` | Withdraws a job that has not started |
+| `keep --by <thread id> <file>... -- <why>` | A result, packed build or bundle that nobody removes or writes over until that thread releases it |
+| `add --needs <id>[,<id>...] ...`, `add --needs none ...` | The older results that a job unpacks: they keep their pictures until it has ended |
+| `space` | What is free, what our home folder holds, and whether that stops new jobs |
 | `next --by <thread id> <id> <whose word>`, `urgent`, `accept`, `operator` | Ordering, kept by the coordinator. `first <id>` is for the release operator: it takes only a job added with `--by` a thread on the list `operator`. A job that has waited 90 minutes counts as accepted by itself, and after three hours it goes right behind those marked `next`, so nobody has to ask |
 
 A job's result is `~/mira-queue/results/<id>.txt`. A cost run's result ends with a line such as `NEXUS COST LOAD before=12.0 after=14.5 cores=32: measured`, or says `UNMEASURED` when either load was above the core count.
@@ -184,14 +146,20 @@ Coordinator to Owner: short, plain update when something is playable, broken, or
 
 - **Never kill processes by name.** `pkill`, `killall`, and pattern-based kills are strictly forbidden. Stop only processes you started using the exact PID you recorded.
 - **Atomic `paseo.json` replacement.** Write a complete temporary sibling file, validate JSON parsing, then rename it over `paseo.json`. Never truncate the live file (the preview broker fails closed and drops HTTPS mappings). On recovery, run one scoped broker start/restart and verify both HTTPS response and rendered content.
-- **Single automatic M5 live preview (`#260`).** Maintain at most one automatic managed preview service on VortLab M5 for testable player-facing Factory work; keep M2 out of the preview path and never allocate extra automatic preview services.
-  - Default to the `factory-preview` service in `paseo.json` (`MIRA_NO_ROOM_SERVER=1`, local Vite binary, broker-assigned `$PASEO_PORT`, broker-origin WSS HMR) for solo player-facing verification; use `game` on that same single slot only when an issue explicitly requires multiplayer room testing.
-  - Reuse the running service and hot reload repeated edits on the active issue; skip preview requests for tooling or documentation-only changes; respect owner stops and pinned tests; preserve other projects' services; and release the unpinned Factory-owned service at handoff.
-  - Share only verified Tailscale HTTPS links from the managed preview broker (never invent a command or URL; report broker diagnostics plainly when a reservation cannot be verified).
+- **Single live preview.** Follow the [managed preview checks](../.claude/skills/mira-pico-factory/release.md#one-managed-live-preview). Keep the shared service through handoffs. Never allocate a preview per worker. Respect owner stops, pinned tests and other projects' services. Share only the verified broker HTTPS link.
 - **Never print anything that may hold a credential.**
   - Never run `strings`, `cat`, `head`, `tail`, `less`, `xxd`, or `grep` (without `-c` or `-l`) on crash dumps (`*.dmp`, Crashpad folders, core files), process environments (`env`, `ps e`, `/proc/*/environ`), or token files. Match only with `grep -c`/`grep -l` on short prefixes and redact in place without printing.
   - Pass Cloudflare credentials only via `cf <command>` (`tools/cloudflare-token.sh`) from unexported variables. Automated browsers must launch with `browserEnv()` (`tools/lib/safe-env.mjs`, verified by `tools/secret-env.test.mjs`).
   - Treat any credential reaching a transcript, log, dump, or commit as exposed: alert the Coordinator immediately by name (never value) for rotation.
+
+### Fast-Lane Roll-In
+
+Roll every reviewed, Phase 1 verified visual, UX or other player-visible tip into the single managed `mira-live` preview on port 32821 within 15 minutes of verification. The Coordinator checks for stale or missing tips against the served manifest at every completion, sweep and handoff. Track the deadline and assign each missing tip immediately. Use a dedicated Nexus `npm run build` job independent of Phase 2 suites and beta holds. Yield only during an active `--alone` GL probe. Preview clearance does not grant release acceptance.
+
+1. Assemble privately on the latest beta. Preserve both behaviors when resolving conflicts, review the combined diff, typecheck and run targeted tests for both sides. Never skip a conflicting branch. If incompatible, stop and escalate to the Coordinator with the conflicting tips and behaviors. Leave the current preview untouched.
+2. Save the currently served `/preview-manifest.json` without caching as `served.json`. Verify its commit against the served build. Record every merged issue in `rows.json`, a JSON array with one object per issue such as `{"issue":123,"title":"Short title","sha":"abcdef123"}`. Include separate rows for issues sharing a tip. Reconcile the rows against the assembly list. Never infer coverage from merge subjects.
+3. In the assembly checkout with a fresh private build, verify `dist/build.json` matches HEAD. Run `node tools/mira-live-manifest.mjs --base <beta-commit> --merged rows.json --prev served.json`. This verifies Git ancestry and writes the guarded `dist/preview-manifest.json` for local preview only. Never generate or ship it on beta or production. Retain previous `dist/assets/` files beside new hashes so open tabs can still load chunks.
+4. Serialize swaps. Immediately before **every** hot-swap, fetch the current manifest again and run `node tools/check-mira-live-manifest.mjs --prev served.json --next dist/preview-manifest.json`. For both commands use `--shipped-in-base 123,456` only with verified inclusion in the new beta base, or `--owner-dropped 789` only with explicit owner direction. Record the evidence. A missing or invalid manifest, failed check or unresolved conflict stops the swap. Keep the old preview and notify the Coordinator. Only after success switch the target atomically, then verify the served manifest, build, lobby and managed routes.
 
 ## 7. Weekly executive progress update
 
@@ -215,4 +183,4 @@ The suite is held to the testing principle in `AGENTS.md`: a test earns its plac
 4. **Act, safest first, in small commits.** Dead and duplicate files; then tuning and look pins (delete the file, or cut the pinned test and keep the rest, or derive the number from `shared/params.ts`); then slow files (keep one case of each kind blocking and move the sweep to a report script beside `tools/handling-report.ts`). For each deleted test the commit says what it claimed to catch and where that is still held, or that no player would notice. The coordinator reads each batch's diff before it is committed.
 5. **Prove it.** Typecheck and one full suite on the final tip. Report files, tests and wall time before and after from the result lines.
 
-Never weakened by an audit: the invariants `AGENTS.md` names (no reset, vehicle water effects, channel parity, the fleet tire standard, water draw order, living documents, the build size gate, field switches). Tests of tools that decide a release verdict stay. The filming tools' tests run with `npm run test:cinema`, outside a release.
+Never weakened by an audit: the invariants in the root and scoped guides (no reset, vehicle water effects, channel parity, the fleet tire standard, water draw order, living documents, the build size gate, field switches). Tests of tools that decide a release verdict stay. The filming tools' tests run with `npm run test:cinema`, outside a release.

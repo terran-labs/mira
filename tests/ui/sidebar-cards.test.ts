@@ -21,7 +21,7 @@ async function registerAll(): Promise<void> {
 describe('the in-play sidebar cards', () => {
   it('are Game, Players, World, Settings and Chat, in that order', () => {
     // Bug: a card missing, renamed back or out of order.
-    expect(CARD_ORDER).toEqual(['game', 'players', 'world', 'performance', 'chat'])
+    expect(CARD_ORDER).toEqual(['game', 'players', 'world', 'build', 'performance', 'chat'])
     expect(SECTIONS.map(s => [s.id, s.title])).toEqual([['game', 'Game'], ['world', 'World'], ['performance', SETTINGS_TITLE]])
     expect(SETTINGS_TITLE).toBe('Settings')
     // Registry cards follow the same order as the full list.
@@ -52,14 +52,10 @@ describe('the in-play sidebar cards', () => {
     expect(tree.flatMap(s => s.tree.flatMap(g => g.properties.map(p => p.id)))).toEqual(['gfx.kept'])
   })
 
-  it('opens the Me and Game sections for a new player', () => {
-    // Bug: a first visit finds the merged Game card with its two working sections folded shut.
+  it('shows vehicle and name controls even without registered settings', () => {
     const game = buildTree([])[0]
     expect(game.id).toBe('game')
-    const parts = SECTIONS[0].parts
-    expect(parts.slice(0, 2).map(p => [p.title, p.open])).toEqual([['Me', true], ['Game', true]])
-    // Me is there even with no registry rows: it holds the vehicle, colours and name.
-    expect(game.parts.map(p => p.title)).toContain('Me')
+    expect(game.parts.map(p => p.title)).toEqual(['Vehicle', 'Player & Audio'])
   })
 
   it('reads an old saved layout without error', () => {

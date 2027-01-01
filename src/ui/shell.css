@@ -24,6 +24,7 @@
 .mira-shell [hidden], .touch-controls[hidden], .mira-advanced[hidden] { display: none !important; }
 .has-game-shell { overscroll-behavior: none; }
 .has-game-shell #hud { display: none; }
+.mira-shell :is(.world-inspector, .world-finder, .finder-scroll, .lobby-settings, .wi-cards, .wi-body, .lobby-panels, .modal-card, .lobby-sheet, dialog, [role="dialog"]) { touch-action: pan-y; }
 .shell-overlay { position: fixed; inset: 0; z-index: 30; display: flex; padding: max(12px, env(safe-area-inset-top)) 24px max(12px, env(safe-area-inset-bottom)); background: var(--s3-space); overflow: hidden; touch-action: pan-y; perspective: 1500px; }
 /* Everything in the lobby hangs on one stage that leans a degree or two toward the pointer. */
 .lobby-stage { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; align-items: center; flex-direction: column; transform: rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg)); transition: transform .7s cubic-bezier(.2,.7,.2,1); }
@@ -48,6 +49,22 @@
    .liquid-glass class. This rule only sets what is Mira's: type, size and touch. */
 .mira-shell button:not(.mira-advanced *), .mira-shell select:not(.mira-advanced *), .touch-actions button { font: 500 18px/1.3 system-ui, sans-serif; padding: 11px 22px; cursor: pointer; min-height: 46px; touch-action: manipulation; }
 .mira-shell select:not(.mira-advanced *) { color: var(--s3-ink); background: rgb(255 255 255 / .06); border: 1px solid var(--s3-line); border-radius: var(--s3-radius-small); }
+/* Keep native text centering and each control's own grid or flex layout. Give
+   controls outside the panel themes a hover response without changing geometry. */
+:where(button, a[role="button"]) { align-items: center; }
+:where(button:enabled, a[role="button"]):where(:hover):where(:not(.pause-veil, .tap-gate, .flash-counter *, .mira-notice-action)) {
+  filter: brightness(1.18);
+}
+.mira-shell .pause-veil:hover .pause-how { text-shadow: 0 0 10px currentColor; }
+.mira-shell :is(.updates-retry, .updates-reload, .entry-wait-retry):is(:hover, :focus-visible) {
+  background-color: var(--btn-hover-bg, rgb(255 255 255 / .12));
+  box-shadow: var(--btn-hover-glow, 0 0 12px rgb(255 255 255 / .16));
+}
+.mira-shell :is(.room-notice-actions button, .entry-wait-retry, .update-banner-actions button, .updates-retry,
+    .updates-reload, .biome-banner-more, .biome-banner-entry-notice button, [data-performance="reload"]):not([hidden]) {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+}
+
 /* The glass button itself (.liquid-glass, its rim and its tokens) is glass.css. */
 /* Text links: the quiet row under the panel, and Back. Not glass. */
 .mira-shell button.link-button, .mira-shell .lobby-links button { background: none; border: 0; box-shadow: none; padding: 0 4px; min-height: 40px; font-size: 16px; font-weight: 400; color: var(--s3-dim); transition: color .18s; }
@@ -80,10 +97,29 @@ html[data-focus-by="pointer"] .mira-shell .lobby-gear-dock {
 .mira-shell input:not(.mira-advanced *)[type=radio], .mira-shell input:not(.mira-advanced *)[type=checkbox] { accent-color: var(--s3-accent); width: 20px; height: 20px; margin: 0; vertical-align: middle; }
 .mira-shell select:not(.mira-advanced *) { width: 100%; }
 .mira-shell output:not(.mira-advanced *) { float: right; color: var(--s3-accent); }
-.shell-form { max-width: 450px; margin: 0 auto; }
+.shell-form { max-width: 450px; margin: 0 auto; display: grid; gap: 10px; }
+.mira-shell .shell-pill-field.wi-pill-field { flex: 1 1 auto; min-width: 0; }
+.mira-shell .shell-pill-field > label.wi-pill-label { display: inline-flex; align-items: center; margin: 0; padding: 0 6px 0 16px; font-size: 11.5px; }
+.mira-shell .shell-pill-field > input.wi-pill-input { min-height: 0; height: 100%; padding: 0 14px 0 6px; border: 0; border-radius: 0; background: transparent; font-size: 16px; box-shadow: none; }
 .input-action { display: flex; align-items: stretch; gap: 8px; }
 .input-action input { min-width: 0; }
 .input-action button { flex-shrink: 0; font-size: 16px; }
+
+/* Outrank .galaxy-ui > * so only the moon buttons take input over the galaxy. */
+.galaxy-ui > .saved-moons { position: absolute; inset: 0; pointer-events: none; }
+.mira-shell.exploration-ui .saved-moons button.saved-world-moon:not([hidden]) {
+  position: absolute; display: grid; place-items: center; box-sizing: border-box;
+  width: 44px; height: 44px; min-height: 44px; padding: 0;
+  border: 0; border-radius: 50%; background: transparent; pointer-events: auto; cursor: pointer;
+}
+.saved-world-moon > span {
+  width: 20px; height: 20px; border-radius: 50%; border: 1px solid #dddddd88;
+  background: radial-gradient(circle at 30% 25%, #d5f5ff 0%, var(--moon-color) 35%, #07121d 85%);
+  box-shadow: 0 0 10px #ffffff33; pointer-events: none;
+}
+.saved-world-moon:is(:hover, :focus-visible) > span {
+  border-color: white; box-shadow: 0 0 12px var(--moon-color), 0 0 5px #ffffff99;
+}
 .shell-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 22px 0; text-align: left; font-size: 14px; }
 .shell-controls b { color: #e7e7e7; font-weight: 600; display: block; }
 .shell-touch-hint { display: none; font-size: 15px; }
@@ -122,6 +158,8 @@ html[data-focus-by="pointer"] .mira-shell .lobby-gear-dock {
 .shell-speed { display: flex; align-items: baseline; gap: 8px; padding-bottom: 6px; }
 .shell-speed strong { font: 600 44px/1 var(--font-condensed); }
 .shell-speed span { font-size: 13px; color: var(--s3-dim); }
+/* Launch mode (#922): the touch BRAKE button reads LAUNCH in amber while armed. */
+.touch-actions button.launch-armed { color: #edac73; }
 .hud-scoreboard { max-height: 180px; overflow: hidden; }
 .hud-scoreboard .score-row { font-size: 14px; padding: 4px; }
 .hud-scoreboard .score-detail { font-size: 10px; }
@@ -166,7 +204,7 @@ html[data-focus-by="pointer"] .mira-shell .lobby-gear-dock {
 .spawn-help small:empty { display: none; }
 /* Touch: one slim line between the vehicle and the thumb controls. */
 .has-touch .spawn-help { left: 50%; right: auto; bottom: calc(max(30px,env(safe-area-inset-bottom)) + 160px); transform: translateX(-50%); max-width: calc(100% - 24px); padding: 5px 12px; white-space: nowrap; }
-.mira-shell:not(.is-playing) .spawn-help { display: none; }
+.mira-shell:not(.is-playing, [data-hud-ready]) .spawn-help { display: none; }
 /* The loading veil is in index.html. LoadingScreen's polite live region: the plain loading phase, for screen readers only. */
 .mira-loading { position: fixed; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .mira-loading[hidden] { display: none; }
@@ -180,7 +218,7 @@ html[data-focus-by="pointer"] .mira-shell .lobby-gear-dock {
    ticks on .shell-minimap-ring), never as a property inherited from the map. */
 .shell-minimap canvas { will-change: transform; }
 .shell-minimap span { position: absolute; top: 0; left: 5px; color: white; font-size: 12px; text-shadow: 0 1px 2px black; }
-.mira-shell:not(.is-playing) .shell-minimap { display: none; }
+.mira-shell:not(.is-playing, [data-hud-ready]) .shell-minimap { display: none; }
 .shell-minimap[hidden] { display: none !important; }
 @media (max-width: 700px) { .shell-minimap { right: 12px; top: 190px; bottom: auto; width: 110px; height: 110px; } .mira-shell.is-playing .shell-toast { left: 12px; top: 112px; transform: none; width: calc(100% - 146px); font-size: 13px; padding: 6px 10px; text-align: left; } }
 
@@ -531,20 +569,6 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
 /* Reduced motion keeps the cross-fades: a fade is not movement. */
 .mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption):focus-visible { outline: 1px solid rgb(238 244 248 / .5); outline-offset: 3px; }
 .mira-shell button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption)[hidden] { display: none; }
-.lobby-unsupported { max-width: 420px; margin: 0 auto; font-size: 17px; line-height: 1.4; text-align: center; color: var(--s3-ink); }
-/* The galaxy would not start: its labels become a row of buttons above the help line. */
-.galaxy-flat .galaxy-labels { position: static; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 18px; margin-block: auto; align-self: center; pointer-events: auto; overflow: visible; }
-/* The reset of the caption's parked `translate: -200px -200px` is written as a length and in a
-   rule of its own: the build's CSS minifier dropped `translate: none` when it shared a block with
-   `transform: none`, which left five of the nine buttons off the left edge of a phone (#413). */
-.mira-shell.galaxy-flat button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption) { position: static; transform: none; will-change: auto; contain: none; opacity: .92; }
-.mira-shell.galaxy-flat .galaxy-labels button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption) { translate: 0px 0px; }
-.mira-shell.galaxy-flat button:is(.galaxy-label, .galaxy-private-caption) .galaxy-caption-text > small { opacity: .72; transition: opacity .35s ease-out; }
-.mira-shell.galaxy-flat button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption):is(.is-pointed, .is-chosen, :focus) { color: var(--caption-accent); opacity: 1; }
-.mira-shell.galaxy-flat button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption):is(.is-pointed, .is-chosen, :focus) .galaxy-caption-text > small { opacity: .85; }
-@media (prefers-reduced-motion: reduce) {
-  .mira-shell.galaxy-flat button:is(.galaxy-label, .galaxy-private-caption) .galaxy-caption-text > small { transition: none; }
-}
 .galaxy-open button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption):not(.is-suppressed) { pointer-events: auto; cursor: pointer; }
 /* The idle pulse normally bypasses opacity transitions. A reanchor still fades in via a real
    opacity transition (not @keyframes) so interrupting an arrival with is-reflowing or
@@ -574,35 +598,51 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
   opacity: 1;
 }
 .mira-shell.lobby-twins .galaxy-ui[inert] { visibility: hidden; }
-.mira-shell.lobby-twins.galaxy-flat .galaxy-ui {
-  inset: clamp(120px, 25vh, 255px) 0 0;
-  align-items: center;
-  justify-content: flex-start;
-  padding: 10px 16px max(12px, env(safe-area-inset-bottom));
+/* The lobby can still offer direct entry when the browser refuses its WebGL context. */
+.recovery-sky {
+  position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
+  background: radial-gradient(ellipse at 30% 15%, #162941, transparent 58%),
+    radial-gradient(ellipse at 78% 85%, #281b28, transparent 54%), #03060d;
 }
-.mira-shell.lobby-twins.galaxy-flat .galaxy-labels {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(72px, 1fr);
-  align-items: stretch;
-  width: min(100%, 460px);
-  min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: 5px 6px 52px;
-  margin: 0;
-  gap: 8px;
+.mira-shell.galaxy-flat.galaxy-open .shell-logo {
+  width: min(42vw, 300px); top: 12dvh; max-height: 12dvh; left: 50%; translate: -50% -50%;
 }
-.mira-shell.lobby-twins.galaxy-flat button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption) {
-  --caption-strength: 1;
-  font-size: 1.3px;
-  align-content: center;
-  min-height: 52px;
-  padding: 5px 9px;
-  border: 1px solid var(--s3-line-quiet);
-  border-radius: 8px;
-  background: var(--s3-panel);
-  touch-action: pan-y;
-  white-space: normal;
+.mira-shell.galaxy-flat .galaxy-labels {
+  inset: 25dvh 12px max(100px, env(safe-area-inset-bottom));
+  margin: auto; width: min(440px, 100% - 24px); height: fit-content; max-height: calc(75dvh - 100px);
+  box-sizing: border-box; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px; padding: clamp(14px, 3vw, 24px); overflow: auto; overscroll-behavior: contain;
+  pointer-events: auto; text-align: center;
+}
+.mira-shell.lobby-twins.galaxy-flat .galaxy-labels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.lobby-recovery { grid-column: 1 / -1; display: grid; justify-items: center; gap: 14px; margin-bottom: 6px; }
+.lobby-recovery p { margin: 0; font: 500 16px/1.4 system-ui, sans-serif; text-wrap: balance; }
+.lobby-recovery span { color: var(--s3-dim); font-size: 14px; }
+html[data-glass-material] .mira-shell.exploration-ui .lobby-recovery button.panel-action.is-primary {
+  height: 48px; width: 100%; border-radius: var(--glass-control-radius);
+  font-size: 15px; font-weight: 600; color: var(--s3-accent); background-color: var(--glass-body-on);
+  border-color: var(--holo-edge-active, var(--s3-line));
+}
+.mira-shell.galaxy-flat .galaxy-labels button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption) {
+  position: static; transform: none; will-change: auto; opacity: 1; align-content: center;
+  min-height: 44px; padding: 4px; border: 1px solid var(--s3-line-quiet); border-radius: var(--glass-control-radius);
+  background: var(--glass-body); touch-action: pan-y; white-space: normal;
+}
+.mira-shell.galaxy-flat.biome-banner-open .galaxy-labels,
+.mira-shell.galaxy-flat .saved-moons, .mira-shell.galaxy-flat .galaxy-world-focus-ring { display: none; }
+.mira-shell.galaxy-flat:not(.lobby-twins) .galaxy-label:nth-child(3n + 1 of .galaxy-label):nth-last-child(1 of .galaxy-label) { grid-column: 2; }
+/* Override even a previous frame's inline projection during a mid-session outage. */
+.mira-shell.galaxy-flat .galaxy-labels button[data-world] { translate: 0px 0px !important; }
+.mira-shell.galaxy-flat .galaxy-labels button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption):is(:hover, :focus-visible) {
+  background: var(--glass-body-hover); outline: var(--control-hover-outline);
+}
+.mira-shell.galaxy-flat .galaxy-caption-text > * { max-width: 100%; overflow-wrap: anywhere; }
+.mira-shell.galaxy-flat:not(.lobby-twins) .galaxy-caption-text > small { display: none; }
+@media (orientation: portrait) {
+  .mira-shell.galaxy-flat .galaxy-labels { bottom: 215px; max-height: calc(75dvh - 215px); }
+}
+@media (orientation: landscape) and (max-width: 850px) {
+  .mira-shell.galaxy-flat .galaxy-labels { right: 180px; width: min(440px, 100% - 204px); bottom: 82px; max-height: calc(75dvh - 82px); }
 }
 .galaxy-twin-chooser header { margin-bottom: 16px; }
 .mira-shell .galaxy-twin-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
@@ -633,11 +673,13 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
 .is-descending .lobby-stage, .is-descending .galaxy-ui { opacity: 0; transition: opacity .45s ease; pointer-events: none; }
 /* The galaxy blurs itself in its shader as it dives (Galaxy.ts, motion blur): no CSS filter here. */
 
-/* The Daydream status line (src/bots/Daydream.ts) while the bots drive for an idle player (#499):
-   anchored at top centre on both desktop and phones (since speed/altimeter/planet name hide in Daydream). */
-.daydream-pill { position: fixed; left: 50%; top: var(--edge-top, max(24px, env(safe-area-inset-top))); transform: translateX(-50%); z-index: 20; box-sizing: border-box; max-width: min(90vw, 440px); padding: 7px 16px; border-radius: 999px; background: rgb(8 12 20 / .55); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); color: #dff6ff; font: 500 13px/1.3 system-ui, sans-serif; letter-spacing: .02em; text-align: center; pointer-events: none; transition: opacity .25s ease-out; }
+/* The Daydream status line (src/bots/Daydream.ts) while the bots drive for an idle player. It is
+   read, not drawn: it began as a banner at the top centre (#499); the owner, 24 December 2026
+   (#1084), asked for simple text in the far upper left, which is the "Daydreaming" line of the
+   contextual help (ContextHelp.ts, hud-column.css). This element stays as the screen reader's
+   status line, with what the vehicle is doing and how to take over. */
+.daydream-pill { position: fixed; left: 0; top: 0; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; pointer-events: none; }
 .daydream-pill[hidden] { display: none; }
-body:has(.mira-shell:not(.has-touch) .shell-toast:not([hidden])) .daydream-pill { opacity: 0; }
 /* The Daydream slider in Settings (the control itself is src/bots/daydreamControl.ts). */
 .mira-shell .daydream-control { display: block; text-align: left; margin: 18px 0 4px; font-size: 17px; }
 .mira-shell .daydream-control output { float: right; color: var(--s3-accent-2); }
@@ -700,7 +742,6 @@ body:has(.mira-shell:not(.has-touch) .shell-toast:not([hidden])) .daydream-pill 
     justify-content: center; align-items: flex-end;
     padding: 0 max(12px, env(safe-area-inset-right)) 0 0;
   }
-  .mira-shell.lobby-twins.galaxy-flat .galaxy-ui { inset-block-start: min(124px, 35vh); }
   .mira-shell.exploration-ui.galaxy-open .galaxy-links {
     display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding: 4px 6px; border-radius: 22px;
   }
@@ -864,8 +905,9 @@ dialog.modal-card::backdrop { background: var(--dialog-dim, rgb(0 0 0 / .45)); }
 .modal-card h2 { margin: 0; font: 600 19px/1.2 system-ui, sans-serif; letter-spacing: .06em; text-transform: uppercase; }
 .modal-card header::after { position: absolute; content: ''; inset: auto 0 0; height: 1px; background: var(--rule); opacity: var(--scroll-rule-opacity, 0); transition: opacity 120ms ease-out; }
 @media (prefers-reduced-motion: reduce) { .modal-card header::after { transition: none; } }
-.play-help-dialog section { overflow-y: auto; max-height: 65dvh; }
-.play-help-dialog p { margin: 12px 0 22px; }
+.mira-shell dialog.play-help-dialog.modal-card { width: min(520px, calc(100vw - 32px)); }
+.play-help-dialog section { touch-action: pan-y; overflow-y: auto; max-height: 65dvh; }
+.play-help-dialog p { margin: 20px 0; }
 .play-help-dialog .wi-vehicle-picker { display: flex; flex-wrap: wrap; gap: 8px; }
 .play-help-dialog .wi-vehicle-option svg { width: 28px; height: 17px; fill: currentColor; flex: 0 0 auto; }
 @media (max-width: 520px) { .mira-shell dialog.modal-card { padding: 20px 20px 24px; } }

@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { Group, Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, error as rendererError } from 'three/webgpu'
+import { BoxGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, type Object3D, PerspectiveCamera, Scene, error as rendererError } from 'three/webgpu'
+import { applyShowroom, setRole } from '../../src/vehicles/skins/showroom'
 import { coverPose } from '../../src/core/coveredFleet'
 import { guardDevice } from '../../src/core/deviceLoss'
 import { params } from '../../shared/params'
@@ -9,6 +10,10 @@ import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdenti
 import { QualityController, vehicleShading } from '../../src/core/quality'
 import { Game, MANUAL_PREPARE_HARD_MS, MANUAL_PREPARE_SOFT_MS, type CoveredWarm, type System } from '../../src/core/Game'
 import { startupReportLines } from '../../src/core/diagnostics'
+import { defaultReportTransport, setReportTransport } from '../../src/net/analytics'
+import { ARCH_HOLD_SLICE_MS } from '../../src/world/arch/archTransit'
+import { HoldPipelines } from '../../src/world/arch/holdPipelines'
+import { WorldArch } from '../../src/world/arch/WorldArch'
 import { WaterfallMist } from '../../src/world/water/mist'
 import { worldName } from '../../src/world/worldName'
 import { Shell } from '../../src/ui/Shell'
@@ -37,7 +42,14 @@ function entry(systems: System[], gpuDone: () => Promise<void>) {
   return { shell, render, entering, progress }
 }
 
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+function entryReports() {
+  const sent: Record<string, unknown>[] = []
+  vi.stubGlobal('navigator', { webdriver: false, userAgent: 'Chrome', maxTouchPoints: 0 })
+  setReportTransport(body => { sent.push(JSON.parse(body)) })
+  return sent
+}
+
+afterEach(() => { setReportTransport(defaultReportTransport); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 function flight() {
   vi.useFakeTimers()
@@ -53,13 +65,69 @@ function flight() {
     startReturn: vi.fn(),
   })
   const shell = Object.assign(Object.create(Shell.prototype), {
-    game: { holdDraws: false }, ground: { staged: false }, overlay: { inert: false, style: { removeProperty: vi.fn() } },
+    roomInput: { value: 'party' },
+    game: { holdDraws: false }, ground: { staged: false }, overlay: Object.assign(new EventTarget(), { inert: false, style: { removeProperty: vi.fn() } }),
     audio: loadingAudio(), element: { classList: { add: vi.fn(), remove: vi.fn() } }, galaxy, abort: new AbortController(),
     descentPose: vi.fn(() => vi.fn()), waitForEntryWorld: vi.fn(async () => {}),
     warmEntryGraphics: vi.fn(async () => {}), releaseCursor: vi.fn(), closeMenu: vi.fn(), showHelp: vi.fn(),
   })
   return { shell, galaxy, page, input }
 }
+
+it.each([false, true])('warms the canyon flight over the same spot it reveals (connected %s)', async connected => {
+  const { shell, galaxy } = flight()
+  vi.spyOn(galaxy, 'descend').mockResolvedValue(true)
+  const camera = shell.game.camera = new PerspectiveCamera()
+  const start = { position: camera.position.clone().set(4, 125, -298), heading: 1 }
+  const x = start.position.x + (connected ? 8 : 0)
+  let placed = false
+  shell.canyonArrival = () => start
+  shell.sessionNet = () => ({ connected })
+  shell.waitForEntryWorld = async () => { placed = connected }
+  shell.onPrepareWorldArrival = () => { placed = true }
+  shell.arrivalVehicle = () => placed ? { x, z: -298, heading: 1, altitude: 1 } : { x: -340, z: -887, heading: 0, altitude: 1 }
+  shell.ground.heightAt = () => 124
+  shell.cinematic = { clearCinematicPose: vi.fn(), setCinematicPose: vi.fn() }
+  delete shell.descentPose
+  const covered = camera.position.clone()
+  shell.warmEntryGraphics = async () => {
+    covered.copy(camera.position)
+    expect(shell.game.arrivalView?.top).toEqual(covered)
+  }
+  const entering = shell.descent('ares', () => { shell.started = true })
+  await vi.runAllTimersAsync()
+  await entering
+  expect(covered).toEqual(camera.position)
+  expect(covered.x).toBeGreaterThan(x)
+  expect(shell.game.arrivalView).toBeUndefined()
+})
+
+it('launches one Fire dive after selection and keeps the player under cover until the first world is ready', async () => {
+  const { shell, galaxy } = flight()
+  vi.stubGlobal('window', {})
+  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  galaxy.options.worlds = [{ id: 'volcanic' }]
+  const dive = vi.spyOn(galaxy, 'descend').mockResolvedValue(true)
+  let resume!: () => void
+  const choose = vi.fn(), join = vi.fn()
+  Object.assign(shell, {
+    galaxyWorlds: galaxy.options.worlds, stopAttract: vi.fn(), unlockAudio: vi.fn(), requestEntryCursor: vi.fn(),
+    deferEntry: (enter: () => void) => { resume = enter; return true },
+    chooseFirstWorld: choose, firstFlight: vi.fn(), changesWorld: () => false, canSwitchPublicPlanet: () => false,
+    begin: () => { shell.started = true }, onPlay: join,
+  })
+  shell.tapWorld('volcanic')
+  expect(choose).toHaveBeenCalledBefore(dive)
+  expect(shell.firstFlight).toHaveBeenCalledWith(dive.mock.results[0].value)
+  await vi.runAllTimersAsync()
+  expect(join).not.toHaveBeenCalled()
+  expect(shell.game.holdDraws).toBe(true)
+  resume()
+  await vi.runAllTimersAsync()
+  expect(dive).toHaveBeenCalledOnce()
+  expect(join).toHaveBeenCalledOnce()
+  expect(shell.game.holdDraws).toBe(false)
+})
 
 it('gives a deferred cinematic flight the first loading hold for its warp', async () => {
   const { shell, galaxy } = flight()
@@ -161,12 +229,68 @@ it('returns a cancelled world switch to a usable lobby without preparing or reve
   expect(shell.audio.release).toHaveBeenCalledOnce()
 })
 
+it('stops drawing the galaxy once it has faded out over the world, and draws it again for the lobby (#904)', async () => {
+  const { shell, galaxy, page } = flight()
+  // As the real loop: one frame asks for the next while anything of it could be seen.
+  let frames = 0
+  galaxy.loop = () => { if (!galaxy.drawn) return; frames++; galaxy.frame = requestAnimationFrame(galaxy.loop) }
+  galaxy.present = { now: 600, resume: vi.fn() }
+  vi.spyOn(galaxy, 'descend').mockImplementation(async () => { galaxy.diving = true; return true })
+  const drawnIn = async (ms: number) => { const before = frames; await vi.advanceTimersByTimeAsync(ms); return frames - before }
+  const faded = (target: EventTarget, propertyName: string) => target.dispatchEvent(Object.assign(new Event('transitionend'), { propertyName }))
+  galaxy.loop()
+  // The fall is interrupted just after the fade.
+  let interrupted = false
+  shell.descentPose = vi.fn(() => () => { if (interrupted) throw new Error('interrupted') })
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  shell.say = vi.fn()
+  const arriving = shell.descent('desert', () => true)
+  await vi.advanceTimersByTimeAsync(300)
+  expect(shell.overlay.style.opacity).toBe('0')
+  expect(await drawnIn(160)).toBeGreaterThan(5)
+  faded(shell.overlay, 'filter')
+  expect(await drawnIn(160)).toBeGreaterThan(5)
+  faded(shell.overlay, 'opacity')
+  expect(await drawnIn(320)).toBe(0)
+  // Nothing else may start it while it cannot be seen: a resize or a return to the tab calls the loop itself.
+  galaxy.loop(); page.hidden = true; galaxy.loop(); page.hidden = false; galaxy.loop()
+  expect(await drawnIn(160)).toBe(0)
+  interrupted = true
+  await vi.advanceTimersByTimeAsync(16)
+  await arriving
+  // Shell called home(): the lobby is back, on one loop only, and its clocks do not jump.
+  expect(shell.overlay.inert).toBe(false)
+  expect(galaxy.present.resume).toHaveBeenCalledOnce()
+  const back = await drawnIn(160)
+  expect(back).toBeGreaterThan(5)
+  expect(back).toBeLessThanOrEqual(11)
+  // A late event of the old fade must not switch the lobby off.
+  faded(shell.overlay, 'opacity')
+  expect(await drawnIn(160)).toBeGreaterThan(5)
+})
+
+it('draws the galaxy again for the next flight, in or out (#904)', () => {
+  for (const go of ['descend', 'ascend', 'home'] as const) {
+    const { galaxy } = flight()
+    galaxy.present = { now: 600, resume: vi.fn() }
+    galaxy.loop = vi.fn(); galaxy.diving = true
+    galaxy.restUnseen()
+    expect(galaxy.drawn, go).toBe(false)
+    if (go === 'home') galaxy.home(); else galaxy[go]('no such world')
+    expect(galaxy.drawn, go).toBe(true)
+  }
+  // Only a galaxy that has flown down to a world rests: the lobby never does.
+  const { galaxy } = flight()
+  galaxy.restUnseen()
+  expect(galaxy.drawn).toBe(true)
+})
+
 it('takes gesture-only input immediately and joins from the lobby form once the flight is covered', () => {
   const { shell } = flight()
   vi.stubGlobal('matchMedia', () => ({ matches: false }))
   Object.assign(shell, { menuVisible: true, stopAttract: vi.fn(), requestEntryCursor: vi.fn(), unlockAudio: vi.fn(),
     begin: vi.fn(), onPlay: vi.fn(), descent: vi.fn() })
-  shell.play(true, false, 13, 'desert')
+  shell.play(true, false, 'desert')
   expect(shell.requestEntryCursor).toHaveBeenCalledOnce()
   expect(shell.unlockAudio).toHaveBeenCalledOnce()
   expect(shell.begin).not.toHaveBeenCalled()
@@ -175,7 +299,7 @@ it('takes gesture-only input immediately and joins from the lobby form once the 
   expect(destination).toBe('desert')
   covered()
   expect(shell.begin).toHaveBeenCalledOnce()
-  expect(shell.onPlay).toHaveBeenCalledWith({ timeOfDay: 13, automatic: false })
+  expect(shell.onPlay).toHaveBeenCalledWith({ automatic: false })
 })
 
 it('uses the covered entry when returning after Exit World', () => {
@@ -247,13 +371,13 @@ it('keeps the ejected notice up until the player is back to read it', () => {
 
 it('keeps the default Alpine row title after entering a generated room', () => {
   const alpine = { id: 'alpine', recipe: 'alpine', label: 'Alpine', seed: canonicalSeed('alpine'), nameSeed: canonicalNameSeed('alpine') }
-  const shell = { galaxyWorlds: [alpine] } as unknown as Shell
+  const shell = { galaxyWorlds: [alpine], previews: { get: () => ({ seed: 7456, nameSeed: 6789 }) } } as unknown as Shell
   const name = (room: PublicRoomRow) => Shell.prototype['publicPlanetName'].call(shell, room)
   const anchor: PublicRoomRow = {
     recipeId: 'alpine', room: 'public-alpine', slot: 1,
     players: 1, active: 1, held: 0, capacity: 12, joinable: true,
   }
-  const canonicalTitle = worldName(alpine.nameSeed, alpine.seed)
+  const canonicalTitle = worldName(6789, 7456)
   const generatedSeeds = { seed: 42318, nameSeed: 88432 }
   const generatedTitle = worldName(generatedSeeds.nameSeed, generatedSeeds.seed)
   const generated: PublicRoomRow = {
@@ -275,7 +399,7 @@ it.each([false, true])('keeps deferred direct entry muted and only cues a manual
   const sessionNet = vi.fn(() => ({ connected: true, arrivalPlacementPending: false, joinStatus: '' }))
   Object.assign(shell, {
     menuVisible: true, closeMenu: () => { shell.menuVisible = false },
-    stopAttract: vi.fn(), unlockAudio: vi.fn(), requestEntryCursor: vi.fn(), lobbySolarHour: () => 13,
+    stopAttract: vi.fn(), unlockAudio: vi.fn(), requestEntryCursor: vi.fn(),
     begin: () => { shell.started = true }, sessionNet,
     onPlay: () => {
       expect(holds).toBe(2)
@@ -285,7 +409,7 @@ it.each([false, true])('keeps deferred direct entry muted and only cues a manual
     onWorldArrival: vi.fn(() => expect.soft(holds).toBe(0)),
   })
   const releasePending = shell.audio.holdLoadingAudio()
-  shell.resumeDeferredEntry(() => shell.play(false, automatic, undefined, 'desert'), releasePending)
+  shell.resumeDeferredEntry(() => shell.play(false, automatic, 'desert'), releasePending)
   expect(holds).toBe(1)
   expect(shell.game.holdDraws).toBe(true)
   await vi.runAllTimersAsync()
@@ -344,6 +468,7 @@ it('holds input and stages a changed world until its destination draws are ready
 })
 
 it('opens play when GPU completion never arrives, even after a system fails', async () => {
+  const sent = entryReports()
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   const laterSystem = vi.fn(async () => {})
   const gpuDone = vi.fn(() => new Promise<void>(() => {}))
@@ -351,8 +476,10 @@ it('opens play when GPU completion never arrives, even after a system fails', as
     { warmCovered: async () => { throw new Error('broken effect') } },
     { warmCovered: laterSystem },
   ], gpuDone)
+  shell.game.backend = 'webgpu'
   await vi.advanceTimersByTimeAsync(2100)
   await entering
+  expect(sent).toEqual([expect.objectContaining({ kind: 'entry_giveup', backend: 'webgpu' })])
   expect(gpuDone).toHaveBeenCalledOnce()
   expect(laterSystem).toHaveBeenCalledOnce()
   expect(shell.game.holdDraws).toBe(false)
@@ -363,13 +490,20 @@ it('opens play when GPU completion never arrives, even after a system fails', as
 })
 
 it('opens play after preparation stalls and prevents a late system from drawing', async () => {
+  const sent = entryReports()
   let resume!: () => void
   const waiting = new Promise<void>(resolve => { resume = resolve })
   const { shell, render, entering } = entry([{
     async warmCovered(warm: CoveredWarm) { await waiting; warm.draw() },
   }], async () => {})
+  shell.game.backend = 'webgpu'
+  // The stall deadline restarts on progress. Elapsed time also includes the work before the stall.
+  const start = performance.now()
+  const elapsed = entering.then(() => performance.now() - start)
   await vi.advanceTimersByTimeAsync(16_000)
-  await entering
+  const duration = await elapsed
+  expect(duration).toBeGreaterThanOrEqual(15_000)
+  expect(sent).toEqual([expect.objectContaining({ kind: 'entry_giveup', attempt: Math.ceil(duration / 1000) })])
   expect(shell.game.holdDraws).toBe(false)
   expect(shell.closeMenu).toHaveBeenCalledOnce()
   const calls = render.mock.calls.length
@@ -427,16 +561,43 @@ it('draws distant waterfall mist through the main camera chain before a pinned e
   mist.clear()
 })
 
+it('builds the hidden mist of a world without falls together with the world, not in a draw before it (#1477)', async () => {
+  const mist: { made?: WaterfallMist } = {}
+  const { shell, entering } = entry([{
+    drawEntryMist: draw => mist.made!.drawCovered(draw),
+    precompileMeshes: () => [mist.made!.coveredMesh!],
+  }], async () => {})
+  const game = shell.game
+  game.camera = new PerspectiveCamera()
+  mist.made = new WaterfallMist(game.scene)
+  mist.made.set([], 2048)
+  mist.made.update(0, 0, 0)
+  const puff = mist.made.coveredMesh!, other = new Mesh()
+  game.scene.add(other)
+  const draws: { puff: boolean; world: boolean; covered: boolean }[] = []
+  game.postChain = { render: () => { draws.push({ puff: puff.visible, world: other.layers.mask !== 0, covered: !!game.holdDraws }) } }
+  await vi.advanceTimersByTimeAsync(16_000)
+  await entering
+  expect(draws.length).toBeGreaterThan(0)
+  expect(draws.every(draw => draw.world), 'no draw leaves the world out').toBe(true)
+  expect(draws.some(draw => draw.puff && draw.covered), 'its shaders are built under the cover').toBe(true)
+  expect(puff.visible).toBe(false)
+  mist.made.clear()
+})
+
 it('keeps a slow WebGL discovery and confirmation covered while both advance', async () => {
+  const sent = entryReports()
   vi.useFakeTimers()
   const pause = () => new Promise<void>(resolve => setTimeout(resolve, 8_000))
   const game = Object.assign(Object.create(Game.prototype), {
+    systems: [],
     backend: 'webgl', renderer: {}, quality: { governor: { level: 3 } },
     warmEntry: async (_signal: AbortSignal, _deadline: () => number, progress: (label: string) => void) => {
       for (let i = 0; i < 6; i++) {
         await pause()
         progress('Preparing vehicles')
       }
+      return true
     },
   })
   const finished = vi.fn()
@@ -446,6 +607,7 @@ it('keeps a slow WebGL discovery and confirmation covered while both advance', a
   await vi.runAllTimersAsync()
   await run
   expect(game.incompleteEntryLevel).toBeUndefined()
+  expect(sent).toEqual([expect.objectContaining({ kind: 'entry_done', attempt: 48, backend: 'webgl2' })])
 })
 
 it('finishes progressing vehicle poses before starting the separate scenery budget', async () => {
@@ -518,6 +680,7 @@ it('prepares the entry preset again before revealing a manual return to an unfin
   vi.useFakeTimers()
   const level = 2
   const game = Object.assign(Object.create(Game.prototype), {
+    systems: [],
     renderer: {},
     quality: { governor: { level }, getQualityState: () => ({ level, overrides: {}, rung: 0, easing: null }) },
     warmEntry: () => new Promise<void>(() => {}),
@@ -928,6 +1091,7 @@ it('paces confirmation draws with GPU drains and caps relief pre-warming at ther
     systems: [],
     scene,
     backend: 'webgpu',
+    camera: new PerspectiveCamera(), distantMeshes: new Map(),
     postChain,
     quality: {
       governor: { level: 3, auto: true, levelPinned: false },
@@ -985,6 +1149,7 @@ it('overlaps warmCpuDuringBatch with WebGPU batch.ready(), emits Compiling graph
     systems: [system],
     scene,
     backend: 'webgpu',
+    camera: new PerspectiveCamera(), distantMeshes: new Map(),
     postChain,
     quality: { governor: { level: 3, auto: false, levelPinned: true } },
     renderer: {
@@ -994,7 +1159,8 @@ it('overlaps warmCpuDuringBatch with WebGPU batch.ready(), emits Compiling graph
     },
   })
   let entryResolved = false
-  const entryRun = game.precompile((label?: string) => { if (label) labels.push(label) }).then(() => { entryResolved = true })
+  const settleHour = vi.fn()
+  const entryRun = game.precompile((label?: string) => { if (label) labels.push(label) }, settleHour).then(() => { entryResolved = true })
   await vi.advanceTimersByTimeAsync(20)
   // Both batch.ready() and warmCpuDuringBatch are running concurrently, and the label moved to Compiling graphics pipelines.
   expect(labels).toContain('Compiling graphics pipelines')
@@ -1005,11 +1171,13 @@ it('overlaps warmCpuDuringBatch with WebGPU batch.ready(), emits Compiling graph
   await vi.advanceTimersByTimeAsync(20)
   expect(cpuFinished).toBe(false)
   expect(entryResolved).toBe(false)
+  expect(settleHour).not.toHaveBeenCalled()
   releaseCpu()
   await vi.advanceTimersByTimeAsync(200)
   await entryRun
   expect(cpuFinished).toBe(true)
   expect(entryResolved).toBe(true)
+  expect(settleHour).toHaveBeenCalledOnce()
 })
 
 it('still completes warmCpuDuringBatch before entry resolves on WebGL2 with no CoveredPipelines batch', async () => {
@@ -1048,19 +1216,40 @@ it('kicks off prefetchEntryFleet when Play enters waitForEntryWorld', async () =
   await waiting
 })
 
-it('starts prefetchEntryFleet at descent start and hands straight to clearCinematicPose(0.9) without a 1.2 s settle stall (#151)', async () => {
+it('builds no shader and lifts no cover until the entered ground has its files (#926)', async () => {
+  let arrived!: () => void
+  const entryGround = vi.fn(() => new Promise<void>(resolve => { arrived = resolve }))
+  const precompile = vi.fn(async () => {})
+  const status = { setAttribute: vi.fn(), remove: vi.fn() }
+  vi.stubGlobal('document', { createElement: () => status })
+  const shell = Object.assign(Object.create(Shell.prototype), {
+    bottomStack: { isConnected: true, append: vi.fn() }, ground: { entryGround }, game: { precompile },
+  })
+  const warming = shell.warmEntryGraphics()
+  await Promise.resolve()
+  expect(entryGround).toHaveBeenCalledOnce()
+  expect(precompile).not.toHaveBeenCalled()
+  arrived()
+  await warming
+  expect(precompile).toHaveBeenCalledOnce()
+  expect(status.remove).toHaveBeenCalledOnce()
+})
+
+it('starts on the entry fleet\'s files and shapes at descent start, builds no vehicle in the dive (#866), and hands straight to clearCinematicPose(0.9) without a 1.2 s settle stall (#151)', async () => {
   const { shell, galaxy } = flight()
-  const prefetchEntryFleet = vi.fn()
+  const prefetchEntryFleet = vi.fn(), shapeEntryFleet = vi.fn()
   const clearCinematicPose = vi.fn()
   const camera = { position: { copy: vi.fn(), distanceTo: () => 50 } }
-  Object.assign(shell.game, { prefetchEntryFleet, camera })
+  Object.assign(shell.game, { prefetchEntryFleet, shapeEntryFleet, camera })
   Object.assign(shell, { cinematic: { setCinematicPose: vi.fn(), clearCinematicPose } })
   const build = vi.fn(() => { shell.started = true })
   const arriving = shell.descent('desert', build)
-  expect(prefetchEntryFleet).toHaveBeenCalledOnce()
+  expect(shapeEntryFleet).toHaveBeenCalledOnce()
   expect(build).not.toHaveBeenCalled()
   expect(galaxy.setSurfaceWorld).not.toHaveBeenCalled()
   expect(shell.descentPose).not.toHaveBeenCalled()
+  // Making the vehicles is under-cover work (waitForEntryWorld, replaced here): it held the dive for long frames.
+  expect(prefetchEntryFleet).not.toHaveBeenCalled()
   galaxy.flightDone = true
   galaxy.afterDiveDraw()
   await vi.advanceTimersByTimeAsync(16)
@@ -1101,6 +1290,7 @@ it('skips unused shade=0 Low fleet warming during Medium+ cold entry while keepi
       systems: [{ drawCoveredLowFleet }],
       scene,
       backend: 'webgpu',
+      camera: new PerspectiveCamera(), distantMeshes: new Map(),
       postChain,
       quality: {
         governor: { level: entryLevel, auto: true, levelPinned: false },
@@ -1132,6 +1322,104 @@ it('skips unused shade=0 Low fleet warming during Medium+ cold entry while keepi
     expect(low.warmedLevels).toContain(0)
     expect(low.markedShades).toContain(0)
   } finally {
+    params.set(vehicleShading.def.id, prevShade)
+  }
+})
+
+it('keeps Desktop High relief warming on entry shading so Auto High->Medium->Minimal never switches to unwarmed tier 1 (#962)', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
+  const prevShade = vehicleShading.value
+  const scene = new Scene()
+  const vehicle = new Group()
+  const body = new Mesh(new BoxGeometry(), setRole(new MeshStandardMaterial({ color: 0x3366aa }), 'paint'))
+  body.name = 'body'
+  const canopy = new Mesh(new BoxGeometry(), setRole(new MeshStandardMaterial({ color: 0x22ccff }), 'canopy'))
+  canopy.name = 'Canopy'
+  vehicle.add(body, canopy)
+  scene.add(vehicle)
+  params.set(vehicleShading.def.id, 2) // Desktop High entry shading
+  const disposeShowroom = applyShowroom(vehicle, () => {})
+  try {
+    const tier2BodyMat = body.material
+    const tier2CanopyMat = canopy.material
+    const warmedLevels: number[] = []
+    const markedShades: number[] = []
+    const materialsByLevel = new Map<number, { body: unknown; canopy: unknown }[]>()
+    let activePresetLevel: number | null = null
+    const backend = {
+      device: { queue: { onSubmittedWorkDone: async () => {} } },
+      createRenderPipeline(_obj: unknown, promises: Promise<unknown>[] | null) {
+        promises?.push(Promise.resolve())
+      },
+      draw: vi.fn(),
+    }
+    const postChain = {
+      render: vi.fn(() => {
+        if (activePresetLevel !== null && body.layers.mask !== 0) {
+          const seen = materialsByLevel.get(activePresetLevel) ?? []
+          seen.push({ body: body.material, canopy: canopy.material })
+          materialsByLevel.set(activePresetLevel, seen)
+        }
+        backend.createRenderPipeline({ object: body, scene, pipeline: {}, geometry: body.geometry }, null)
+      }),
+      coveredVariantKey: (preset: { level: number; shed?: boolean }) =>
+        preset.level === 0 ? 'off' : `${preset.level}:${preset.shed ? 's' : 'f'}`,
+      warmCovered: async (warm: CoveredWarm, preset: { level: number }) => {
+        warmedLevels.push(preset.level)
+        activePresetLevel = preset.level
+        try {
+          await warm.yieldFrame('Preparing relief')
+          warm.draw()
+        } finally {
+          activePresetLevel = null
+        }
+      },
+    }
+    const desktopShading = [0, 0, 1, 2, 3, 3]
+    const game = Object.assign(Object.create(Game.prototype), {
+      systems: [],
+      scene,
+      backend: 'webgpu',
+      camera: new PerspectiveCamera(), distantMeshes: new Map(),
+      postChain,
+      quality: {
+        governor: { level: 3, auto: true, levelPinned: false },
+        renderPreset: (level: number) => ({ level, value: () => desktopShading[level] }),
+        markVehicleShadingWarmed: (tier: number) => { markedShades.push(tier) },
+      },
+      renderer: {
+        render: vi.fn(),
+        _nodes: { nodeFrame: { frameId: 0 } },
+        backend,
+      },
+    })
+    const run = game.precompile()
+    await vi.runAllTimersAsync()
+    await run
+
+    // Relief PostChain and Minimal direct-to-canvas targets still warm.
+    expect(warmedLevels).toContain(2)
+    expect(warmedLevels).toContain(1)
+    expect(warmedLevels).toContain(0)
+    // Every relief level draw (Medium, Low, Minimal, both discovery and confirmation) uses the exact tier-2 entry materials.
+    for (const lvl of [2, 1, 0]) {
+      const seen = materialsByLevel.get(lvl) ?? []
+      expect(seen.length).toBeGreaterThan(0)
+      for (const entry of seen) {
+        expect(entry.body).toBe(tier2BodyMat)
+        expect(entry.canopy).toBe(tier2CanopyMat)
+      }
+    }
+    // Only entry shading (tier 2) is marked warmed; tier 1 (Medium) and tier 0 (Low/Minimal) are NOT
+    // marked warmed under Medium's unclouded graph so Auto drops never trigger tier-1 glass/paint rebuilds.
+    expect(markedShades).toContain(2)
+    expect(markedShades).not.toContain(1)
+    expect(markedShades).not.toContain(0)
+  } finally {
+    disposeShowroom()
+    body.geometry.dispose()
+    canopy.geometry.dispose()
     params.set(vehicleShading.def.id, prevShade)
   }
 })
@@ -1183,9 +1471,14 @@ it('dispatches WebGPU relief PostChain discovery ahead of small systems and dist
       warm.stage?.({ key: 'far:1', owner: farMesh, expose: draw => draw('buggy', farMesh, 'far:1') })
     },
   }
+  let staged = false
   const smallSystem = {
+    async stageLongestMeshes() {
+      await Promise.resolve()
+      staged = true
+    },
     *precompileLongestMeshes() {
-      yield slowMesh
+      if (staged) yield slowMesh
     },
     *precompileMeshes() {
       events.push('hiddenWorldFx')
@@ -1198,6 +1491,7 @@ it('dispatches WebGPU relief PostChain discovery ahead of small systems and dist
     systems: [fleetSystem, smallSystem],
     scene,
     backend: 'webgpu',
+    camera: new PerspectiveCamera(), distantMeshes: new Map(),
     postChain,
     confirmedVehicleLooks: () => new Set<string>(),
     drawVehicleLook: vi.fn(() => true),
@@ -1243,6 +1537,8 @@ it('dispatches WebGPU relief PostChain discovery ahead of small systems and dist
 
 it('pre-dispatches both shed and lower relief PostChain targets on unpinned Auto when keys are distinct (#151)', async () => {
   vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
+  const warn = vi.spyOn(console, 'warn')
   const events: string[] = []
   const scene = new Scene()
   const mesh = new Mesh()
@@ -1274,6 +1570,7 @@ it('pre-dispatches both shed and lower relief PostChain targets on unpinned Auto
     systems: [fleet],
     scene,
     backend: 'webgpu',
+    camera: new PerspectiveCamera(), distantMeshes: new Map(),
     postChain,
     confirmedVehicleLooks: () => new Set<string>(),
     drawVehicleLook: vi.fn(() => true),
@@ -1291,6 +1588,8 @@ it('pre-dispatches both shed and lower relief PostChain targets on unpinned Auto
   const run = game.precompile()
   await vi.runAllTimersAsync()
   await run
+  // The warm-up reports a failure only as a warning, so without this a run cut short would pass.
+  expect(warn).not.toHaveBeenCalledWith('Covered entry warm-up failed', expect.anything())
 
   const idxNear = events.indexOf('nearFleet')
   const preEvents = events.slice(0, idxNear)
@@ -1300,7 +1599,10 @@ it('pre-dispatches both shed and lower relief PostChain targets on unpinned Auto
 })
 
 it('routes WebGL 2 KHR_parallel_shader_compile through the single-batch LJF path with one ready() barrier (#151)', async () => {
+  const sent = entryReports()
   vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
+  const warn = vi.spyOn(console, 'warn')
   const events: string[] = []
   const scene = new Scene()
   const nearMesh = new Mesh()
@@ -1363,11 +1665,14 @@ it('routes WebGL 2 KHR_parallel_shader_compile through the single-batch LJF path
   const run = game.precompile((label: string) => { labels.push(label) })
   await vi.runAllTimersAsync()
   await run
+  // The warm-up reports a failure only as a warning, so without this a run cut short would pass.
+  expect(warn).not.toHaveBeenCalledWith('Covered entry warm-up failed', expect.anything())
 
   // Exactly ONE Compiling graphics pipelines barrier (single unified batch instead of 2 or 5 serial barriers).
   expect(labels.filter(l => l === 'Compiling graphics pipelines')).toHaveLength(1)
-  // Single discovery sweep + single confirmation pass (not 6 ENTRY_SHARES slices + 2 confirmation passes).
-  expect(labels.filter(l => l === 'Preparing world')).toHaveLength(2)
+  // The first draw, one discovery sweep, then one confirmation pass after the pipelines are built.
+  expect(labels.filter(l => l === 'Preparing world')).toHaveLength(3)
+  expect(sent).toEqual([expect.objectContaining({ kind: 'entry_done', backend: 'webgl2' })])
   // Both shed and lower relief post targets pre-dispatched before nearFleet; farFleet discovered before cpuWarm/ready().
   const idxNear = events.indexOf('nearFleet')
   const idxFar = events.indexOf('farFleet')
@@ -1377,3 +1682,206 @@ it('routes WebGL 2 KHR_parallel_shader_compile through the single-batch LJF path
   expect(idxFar).toBeGreaterThan(idxNear)
   expect(idxCpu).toBeGreaterThan(idxFar)
 })
+
+it('reports the first entry once, even across a second world, and never waits on reporting (#1134)', async () => {
+  vi.useFakeTimers()
+  const sent = entryReports()
+  const game = Object.assign(Object.create(Game.prototype), {
+    systems: [], backend: 'webgpu', renderer: {},
+    warmEntry: () => new Promise<boolean>(resolve => setTimeout(() => resolve(true), 4_000)),
+  })
+  const first = game.precompile()
+  await vi.advanceTimersByTimeAsync(3_999)
+  expect(sent).toHaveLength(0)
+  await vi.advanceTimersByTimeAsync(1)
+  await first
+  const second = game.precompile()
+  await vi.advanceTimersByTimeAsync(4_000)
+  await second
+  expect(sent).toEqual([expect.objectContaining({ kind: 'entry_done', attempt: 4, backend: 'webgpu' })])
+  setReportTransport(() => { throw new Error('transport down') })
+  const safe = game.precompile()
+  await vi.runAllTimersAsync()
+  await expect(safe).resolves.toBeUndefined()
+})
+
+it('skips full-fleet Minimal relief sweep when Minimal shares the base PostChain target (#1252)', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
+  const runCase = async (minimalKey: string) => {
+    const scene = new Scene()
+    const calls: Array<{ level: number; allLooks: boolean }> = []
+    let activeLevel = -1
+    const backend = {
+      device: { queue: { onSubmittedWorkDone: async () => {} } },
+      createRenderPipeline(_obj: unknown, promises: Promise<unknown>[] | null) {
+        promises?.push(Promise.resolve())
+      },
+      draw: vi.fn(),
+    }
+    const postChain = {
+      render: vi.fn(() => { backend.createRenderPipeline({ object: {}, scene, pipeline: {}, geometry: {} }, null) }),
+      coveredVariantKey: (preset: { level: number; shed?: boolean }) =>
+        preset.level === 0 ? minimalKey : preset.level === 1 ? 'base' : `${preset.level}:${preset.shed ? 's' : 'f'}`,
+      warmCovered: async (warm: CoveredWarm, preset: { level: number }) => {
+        activeLevel = preset.level
+        await warm.yieldFrame('Preparing relief')
+        warm.draw()
+      },
+    }
+    const game = Object.assign(Object.create(Game.prototype), {
+      systems: [{
+        drawReliefFleet(allLooks: boolean, submit: (roots: readonly unknown[]) => void) {
+          if (activeLevel >= 0) calls.push({ level: activeLevel, allLooks })
+          submit([])
+        },
+      }],
+      scene,
+      backend: 'webgpu',
+      camera: new PerspectiveCamera(), distantMeshes: new Map(),
+      postChain,
+      quality: {
+        governor: { level: 3, auto: true, levelPinned: false },
+        renderPreset: (level: number) => ({ level, value: () => (level <= 1 ? 0 : 2) }),
+        markVehicleShadingWarmed: vi.fn(),
+      },
+      renderer: {
+        render: vi.fn(),
+        _nodes: { nodeFrame: { frameId: 0 } },
+        backend,
+      },
+    })
+    const run = game.precompile()
+    await vi.runAllTimersAsync()
+    await run
+    return calls.filter(c => c.level === 0)
+  }
+
+  const sharedBase = await runCase('base')
+  expect(sharedBase.length).toBeGreaterThan(0)
+  expect(sharedBase.every(c => c.allLooks === false)).toBe(true)
+
+  const directOff = await runCase('off')
+  expect(directOff.length).toBeGreaterThan(0)
+  expect(directOff.every(c => c.allLooks === true)).toBe(true)
+})
+
+
+it('prepares what a system names for an entry while a crossing is held too, without showing it or waiting for its shader', async () => {
+  // Left out, a lead behind the next ridge stops the driver's frame when it first comes into sight (#993).
+  const scene = new Scene(), solid = () => new Mesh(new BoxGeometry(), new MeshBasicMaterial())
+  const ground = solid(), lead = solid(), beyond = new Group().add(lead)
+  beyond.visible = false
+  scene.add(ground, beyond)
+  const asked = new Set<object>(), drawn = new Set<object>()
+  const backend = {
+    device: {},
+    createRenderPipeline({ object }: { object: object }, promises: Promise<unknown>[] | null) {
+      asked.add(object)
+      promises?.push(object === lead ? new Promise(() => {}) : Promise.resolve())
+    },
+    draw({ object }: { object: object }) { drawn.add(object) },
+  }
+  const renderer = asRenderer(scene, backend, object => { if (!asked.has(object)) backend.createRenderPipeline({ object, scene } as { object: object }, null) })
+  const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const systems: System[] = [{ prepareCoveredDraw() { throw new Error('one that fails holds up nobody') } }, { precompileMeshes: () => [lead] }]
+  const terrain = { ready: false }
+  const { arch, frame: next } = heldCrossing({ scene, backend, renderer, terrain, systems })
+  // Added after the arch, as the water's effects are. It hides what is idle just before every draw.
+  systems.push({ prepareWorldDraw() { beyond.visible = false } })
+  const frame = async () => {
+    await next()
+    expect(beyond.visible).toBe(false)
+  }
+  for (let i = 0; i < 5; i++) await frame()
+  expect(arch.farDrawn).toBe(false)
+  terrain.ready = true
+  for (let i = 0; i < 20 && !arch.farDrawn; i++) await frame()
+  expect(arch.farDrawn).toBe(true)
+  expect(asked).toEqual(new Set([ground, lead]))
+  expect(drawn).toEqual(new Set([ground]))
+  expect(warned).toHaveBeenCalledOnce()
+  // In sight at last, it is drawn like anything else.
+  beyond.visible = true
+  scene.traverseVisible(object => backend.draw({ object }))
+  expect(drawn).toContain(lead)
+})
+
+it('asks for what nobody sees yet a little in each draw of a held crossing, and lets nobody go before all of it', async () => {
+  // Asked for in one draw, all that a world keeps hidden was one still picture in the ring for as long as it took (#993).
+  const scene = new Scene(), solid = () => new Mesh(new BoxGeometry(), new MeshBasicMaterial())
+  const hidden = Array.from({ length: 9 }, solid)
+  for (const mesh of hidden) mesh.visible = false
+  scene.add(solid(), ...hidden)
+  let time = 1000
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => time), asked: number[] = []
+  try {
+    const backend = { device: {}, createRenderPipeline() {}, draw({ object }: { object: object }) { expect(hidden).not.toContain(object) } }
+    let took = 0
+    // An object costs a quarter of what a draw may take. One, the fifth, costs three draws by itself.
+    const renderer = asRenderer(scene, backend, object => {
+      const at = hidden.indexOf(object as typeof hidden[number])
+      if (at >= 0) { asked.push(at); took += at === 4 ? 3 * ARCH_HOLD_SLICE_MS : ARCH_HOLD_SLICE_MS / 4; time = 1000 + took }
+    })
+    // Its own preparation takes a whole draw's time, so nothing is asked for in that draw.
+    const dear: System = { prepareCoveredDraw() { took += 2 * ARCH_HOLD_SLICE_MS; time = 1000 + took }, precompileMeshes: () => hidden.slice(6) }
+    const { arch, frame } = heldCrossing({ scene, backend, renderer, terrain: { ready: true }, systems: [{ precompileMeshes: () => hidden.slice(0, 6) }, dear] })
+    const draws: number[][] = []
+    for (let i = 0; i < 30 && !arch.farDrawn; i++) {
+      const before = took
+      await frame()
+      draws.push(asked.splice(0))
+      // Past its time by one object at the most, and what cannot be divided has the draw to itself.
+      const dearest = draws.at(-1)!.includes(4) ? 3 : took - before === 2 * ARCH_HOLD_SLICE_MS && !draws.at(-1)!.length ? 2 : 1
+      expect(took - before).toBeLessThan((dearest + 1) * ARCH_HOLD_SLICE_MS)
+    }
+    expect(arch.farDrawn).toBe(true)
+    // Each once and all of them, over more draws than one.
+    expect(draws.flat().sort()).toEqual(hidden.map((_, i) => i))
+    expect(draws.filter(list => list.length > 0).length).toBeGreaterThan(2)
+  } finally { clock.mockRestore() }
+})
+
+it('asks first for what takes longest to build, whoever names it and wherever the camera looks', async () => {
+  // The open leads' water is the largest shader on Ice, and out of sight at most arrivals (#1019). Asked for after
+  // the rest of the world it is ready after the rest, and a driver who has reached a lead by then sees it come in late.
+  const scene = new Scene(), [near, water, far] = Array.from({ length: 3 }, () => new Mesh(new BoxGeometry(), new MeshBasicMaterial()))
+  for (const mesh of [near, water, far]) mesh.visible = false
+  scene.add(near, water, far)
+  const asked: object[] = []
+  const backend = { device: {}, createRenderPipeline() {}, draw({ object }: { object: object }) { expect([near, water, far]).not.toContain(object) } }
+  const renderer = asRenderer(scene, backend, object => { asked.push(object) })
+  const systems: System[] = [{ precompileMeshes: () => [near] }, { precompileLongestMeshes: () => [water], precompileMeshes: () => [far] }]
+  const { arch, frame } = heldCrossing({ scene, backend, renderer, terrain: { ready: true }, systems })
+  for (let i = 0; i < 20 && !asked.length; i++) await frame()
+  expect(asked).toEqual([water])
+  for (let i = 0; i < 20 && !arch.farDrawn; i++) await frame()
+  expect(arch.farDrawn).toBe(true)
+  expect(asked).toEqual([water, near, far])
+})
+
+/** Three's own path for an object: made ready, then drawn. Whatever replaces `renderObject` for a draw is met by every object. */
+function asRenderer(scene: Scene, backend: { draw(drawn: { object: object }): void }, makeReady: (object: object) => void) {
+  return {
+    backend, _currentRenderContext: { id: 1 },
+    renderObject(object: Object3D, ..._rest: unknown[]) { makeReady(object); backend.draw({ object }) },
+    draw() { scene.traverseVisible((object: Object3D) => { if (object instanceof Mesh) this.renderObject(object, scene, null, object.geometry, object.material, null, null, null, null) }) },
+  }
+}
+
+/** A crossing held behind its picture, and the game's own way from its systems' last word to the draw. */
+function heldCrossing({ scene, backend, renderer, terrain, systems }: {
+  scene: Scene; backend: ConstructorParameters<typeof HoldPipelines>[0]; renderer: { draw(): void }; terrain: { ready: boolean }; systems: System[]
+}) {
+  const game = Object.assign(Object.create(Game.prototype), { systems, scene, renderer, beforeNextDraw: null })
+  const arch = Object.assign(Object.create(WorldArch.prototype), {
+    game, terrain, hold: new HoldPipelines(backend, scene, () => false), view: { apertureMesh: { visible: true } }, filling: true,
+  })
+  Object.defineProperty(game, 'prepareWorldDrawSystems', { get: () => [arch, ...systems.filter(system => system.prepareWorldDraw)] })
+  const frame = async () => {
+    game.prepareWorldDraws()
+    renderer.draw()
+    await new Promise(resolve => setTimeout(resolve))
+  }
+  return { arch, frame }
+}

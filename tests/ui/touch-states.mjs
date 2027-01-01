@@ -1,5 +1,5 @@
-// The thumb buttons' states on a phone (the owner, 26 November 2026), in Flat (the default style)
-// and Liquid, upright and sideways. Bugs it catches:
+// The thumb buttons' states on a phone (the owner, 26 November 2026), in Flat, Holodeck (the default
+// style) and Liquid, upright and sideways. Bugs it catches:
 // - a switched-on Zorb or Wings that looks like off (Flat painted both the same tint);
 // - an on look that fades after a while or when another button is pressed;
 // - in Flat, a button with no held look, or one that loses it before the finger lifts (the owner,
@@ -69,7 +69,7 @@ const tap = async (page, action) => {
 
 try {
   for (const [label, viewport] of [['portrait', { width: 390, height: 844 }], ['landscape', { width: 844, height: 390 }]]) {
-    for (const [style, value] of [['flat', 2], ['liquid', 0]]) {
+    for (const [style, value] of [['flat', 2], ['holodeck', 3], ['liquid', 0]]) {
       const context = await browser.newContext({ viewport, isMobile: true, hasTouch: true, deviceScaleFactor: 2 })
       const page = await context.newPage()
       page.on('pageerror', (e) => errors.push(e.message))

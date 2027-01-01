@@ -35,6 +35,8 @@ export function drawPlayerVehicleWarm(game: Game, player: Vehicle, vehicle: Vehi
   }
 
   const root = vehicle.object
+  // A parked car can still be visible beside the player after a dismount.
+  const parent = root.parent
   // Multiple parked vehicles can be attached around the same covered draw.
   const savedPos = root.position.clone(), savedQuat = root.quaternion.clone()
   const visible = root.visible
@@ -51,7 +53,8 @@ export function drawPlayerVehicleWarm(game: Game, player: Vehicle, vehicle: Vehi
     root.visible = true
     bodyDraw()
   } finally {
-    root.removeFromParent()
+    if (parent) parent.add(root)
+    else root.removeFromParent()
     root.position.copy(savedPos)
     root.quaternion.copy(savedQuat)
     root.visible = visible

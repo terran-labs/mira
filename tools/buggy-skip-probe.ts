@@ -13,6 +13,7 @@
  * - skips (the hull clear of the water by 0.2 m after touching), the distance to below planing
  *   speed, and the least `up` (1 upright, 0 on its side, -1 on its roof) over 12 s.
  */
+import { tmpdir } from 'node:os'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import * as THREE from 'three/webgpu'
@@ -26,7 +27,7 @@ import { pitchRoll } from '../tests/vehicles/liquidScenarios'
 import { coastFor, skipLaunch, skipsOf } from '../tests/vehicles2/waterSkipScenarios'
 
 const args = process.argv.slice(2)
-const out = args[0] && !args[0].startsWith('--') ? args[0] : '/tmp/syn3h-skip-3008/probe.json'
+const out = args[0] && !args[0].startsWith('--') ? args[0] : `${tmpdir()}/syn3h-skip-3008/probe.json`
 const speedArg = args.indexOf('--speed')
 const speeds = speedArg >= 0 ? args[speedArg + 1].split(',').map(Number) : [30]
 const sets = args.flatMap((a, i) => (a === '--set' ? [args[i + 1]] : [])).map((kv) => { const [id, v] = kv.split('='); return [id, Number(v)] as const })

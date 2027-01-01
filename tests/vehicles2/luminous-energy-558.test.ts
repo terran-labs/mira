@@ -53,30 +53,6 @@ function hueDiffDeg(a: number, b: number): number {
   return Math.min(d, 360 - d)
 }
 
-/** The shared builder reports no shader-f16, so it always builds full precision. This one reports it, as a phone does. */
-function buildHalfPrecision(mesh: THREE.Mesh): { vertex: string; fragment: string } {
-  const renderer = new THREE.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
-  Object.assign(renderer, { _bindings: undefined })
-  Object.assign(renderer.backend, { renderer })
-  renderer.hasFeature = (feature: string) => feature === 'shader-f16'
-  ;(renderer as unknown as { hasCompatibility: () => boolean }).hasCompatibility = () => false
-  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), sky = new THREE.HemisphereLight()
-  scene.add(mesh, sky)
-  const b = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as {
-    scene: THREE.Scene
-    camera: THREE.Camera
-    lightsNode: THREE.LightsNode
-    build(): void
-    vertexShader: string
-    fragmentShader: string
-  }
-  b.scene = scene
-  b.camera = camera
-  b.lightsNode = new THREE.LightsNode().setLights([sky])
-  b.build()
-  return { vertex: b.vertexShader, fragment: b.fragmentShader }
-}
-
 describe('luminous energy FX and force fields (#558)', () => {
   it('enables luminous energy by default (1) with exact #541 parity when turned off (0)', () => {
     expect(fxLuminousEnergy.def.default).toBe(1)
@@ -168,7 +144,7 @@ describe('luminous energy FX and force fields (#558)', () => {
     }
   })
 
-  it('compiles all touched force-field, Zorb, canopy, wing, and arrival shaders in WGSL and GLSL cleanly', async () => {
+  it('compiles all touched force-field, Zorb, canopy, wing, and arrival shaders in WGSL (f16 and f32) and GLSL cleanly', async () => {
     const h = harness()
     const builders: [string, typeof THREE.WGSLNodeBuilder | typeof THREE.GLSLNodeBuilder][] = [
       ['wgsl', THREE.WGSLNodeBuilder],
@@ -204,6 +180,8 @@ describe('luminous energy FX and force fields (#558)', () => {
       ]
 
       for (const [name, mesh] of meshes) {
+        const wgslF16 = buildStages(mesh, THREE.WGSLNodeBuilder, [], ['shader-f16'])
+        expect(shaderScopeErrors(wgslF16.vertex, wgslF16.fragment, 'wgsl'), `${name} (wgsl f16)`).toEqual([])
         for (const [lang, Builder] of builders) {
           const { vertex, fragment } = buildStages(mesh, Builder)
           expect(shaderScopeErrors(vertex, fragment, lang as 'wgsl' | 'glsl'), `${name} (${lang})`).toEqual([])
@@ -225,7 +203,7 @@ describe('luminous energy FX and force fields (#558)', () => {
       await skin.ready
       const wing = skin.coveredWingMeshes[0]
       expect(wing).toBeDefined()
-      const { vertex, fragment } = buildHalfPrecision(wing)
+      const { vertex, fragment } = buildStages(wing, THREE.WGSLNodeBuilder, [], ['shader-f16'])
       // Without this line a build that fell back to full precision would pass unseen.
       expect(fragment).toContain('enable f16;')
       expect(shaderScopeErrors(vertex, fragment, 'wgsl')).toEqual([])

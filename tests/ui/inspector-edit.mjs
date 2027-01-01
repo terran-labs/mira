@@ -21,7 +21,7 @@ async function reveal(page, id) {
   await row.evaluate(row => {
     const card = row.closest('.wi-card')
     if (!card.classList.contains('is-open')) card.querySelector('.wi-head').click()
-    row.closest('details').open = true
+    for (let fold = row.closest('details'); fold && card.contains(fold); fold = fold.parentElement?.closest('details')) fold.open = true
   })
   await settled(page)
   await row.scrollIntoViewIfNeeded()
@@ -56,12 +56,15 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     const minHead = touch ? 48 : 44, minRow = touch ? 44 : 40
     const gravity = await reveal(page, 'world.gravity')
     const presets = gravity.getByRole('group', { name: 'World gravity presets' })
+    const density = page.locator('aside.world-inspector .wi-row[data-id="world.atmosphere"]')
+    const airPresets = density.getByRole('group', { name: 'Atmospheric density presets' })
+    assert.deepEqual(await airPresets.getByRole('button').allTextContents(), ['Vacuum', 'Mars', 'Earth', 'Thick air'])
     const choices = presets.getByRole('button')
     assert.deepEqual((await choices.allTextContents()).map(label => label.split(' ')[0]), ['Earth', 'Mars', 'Moon'])
     assert.equal(await page.locator('aside.world-inspector .wi-card[data-section="performance"] .wi-gravity-presets, aside.world-inspector .wi-card[data-section="performance"] .wi-gravity-quick').count(), 0)
     // One centred line: all three share a top and a middle, and their span is centred on the World
     // row itself, not only on the group (#757: the group was centred while its buttons sat right).
-    const line = () => presets.evaluate(group => {
+    const line = (controls = presets) => controls.evaluate(group => {
       const row = group.closest('.wi-row').getBoundingClientRect(), card = group.closest('.wi-card').getBoundingClientRect()
       const buttons = [...group.children].map(button => button.getBoundingClientRect())
       return {
@@ -72,21 +75,23 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
       }
     })
     const oneLine = (l, label) => {
-      assert.ok(new Set(l.tops).size === 1 && new Set(l.middles).size === 1, `${label}: the gravity presets share one line ${JSON.stringify(l)}`)
-      assert.ok(Math.abs(l.offset) <= 1, `${label}: the gravity presets are centred in the World row ${JSON.stringify(l)}`)
-      assert.ok(l.inside, `${label}: the gravity presets stay inside the World card ${JSON.stringify(l)}`)
+      assert.ok(new Set(l.tops).size === 1 && new Set(l.middles).size === 1, `${label}: the presets share one line ${JSON.stringify(l)}`)
+      assert.ok(Math.abs(l.offset) <= 1, `${label}: the presets are centred in the World row ${JSON.stringify(l)}`)
+      assert.ok(l.inside, `${label}: the presets stay inside the World card ${JSON.stringify(l)}`)
     }
     oneLine(await line(), mode)
+    oneLine(await line(airPresets), mode + ' density')
     if (mode === 'phone') {
       // The narrowest phone the game supports.
       const size = page.viewportSize()
       await page.setViewportSize({ width: 320, height: 640 }); await page.waitForTimeout(400)
       await gravity.scrollIntoViewIfNeeded()
       oneLine(await line(), 'phone at 320 px')
+      oneLine(await line(airPresets), 'density at 320 px')
       // Bug caught (#757): at 320 px the World slider rows left their name a 2 px track, so
       // "Gravity (m/s²)" stacked one character per line. The name, its slider and number, and the
       // reset all keep room, here and in the rows above and below it.
-      for (const id of ['sun.timeOfDay', 'world.gravity', 'world.lavaAltitude']) {
+      for (const id of ['sun.timeOfDay', 'world.gravity', 'world.atmosphere', 'world.lavaAltitude']) {
         const row = page.locator(`aside.world-inspector .wi-row[data-id="${id}"]`)
         await row.scrollIntoViewIfNeeded()
         const r = await row.evaluate(row => {
@@ -108,7 +113,37 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
       }
       const spill = await page.evaluate(() => { const c = document.querySelector('aside.world-inspector .wi-cards'); return c.scrollWidth - c.clientWidth })
       assert.ok(spill <= 1, `phone at 320 px: no horizontal overflow (${spill})`)
+      // Bug caught (#1249): #757 only stacked sliders in World, leaving Performance/Settings
+      // sliders and switches squeezed to a few characters per line at 320 and 344 px.
+      for (const width of [320, 344]) {
+        await page.setViewportSize({ width, height: 640 }); await page.waitForTimeout(300)
+        for (const id of ['gfx.depthEffectsUnproven', 'post.bloom', 'audio.master']) {
+          const row = await reveal(page, id)
+          const r = await row.evaluate(row => {
+            const box = el => el?.getBoundingClientRect()
+            const label = row.querySelector('.wi-label'), range = document.createRange(); range.selectNodeContents(label)
+            const text = [...range.getClientRects()].filter(b => b.width > 0)
+            const card = box(row.closest('.wi-card')), slider = box(row.querySelector('input[type=range]'))
+            const number = box(row.querySelector('.wi-num, output')), sw = box(row.querySelector('.s3-switch'))
+            const reset = box(row.querySelector('.reset-control'))
+            const apart = (a, b) => !a || !b || a.right <= b.left + 0.5 || b.right <= a.left + 0.5 || a.bottom <= b.top + 0.5 || b.bottom <= a.top + 0.5
+            const controls = [slider, number, sw].filter(Boolean)
+            return {
+              labelWidth: Math.round(box(label).width), lines: new Set(text.map(b => Math.round(b.top))).size,
+              slider: slider ? Math.round(slider.width) : null,
+              inside: controls.every(b => b.left >= card.left - 0.5 && b.right <= card.right + 0.5),
+              resetClear: text.every(b => apart(b, reset)),
+            }
+          })
+          assert.ok(r.labelWidth >= 96, `phone at ${width} px: ${id} has room for its name ${JSON.stringify(r)}`)
+          assert.ok(r.inside && (r.slider === null || r.slider >= 100), `phone at ${width} px: ${id} keeps its control inside the card ${JSON.stringify(r)}`)
+          assert.ok(r.resetClear, `phone at ${width} px: ${id} reset clear of its name ${JSON.stringify(r)}`)
+        }
+        const perfSpill = await page.evaluate(() => { const c = document.querySelector('aside.world-inspector .wi-cards'); return c.scrollWidth - c.clientWidth })
+        assert.ok(perfSpill <= 1, `phone at ${width} px: Settings has no horizontal overflow (${perfSpill})`)
+      }
       await page.setViewportSize(size); await page.waitForTimeout(400)
+      await reveal(page, 'world.gravity')
       await gravity.scrollIntoViewIfNeeded()
     }
     const previousGravity = await value(page, 'world.gravity')

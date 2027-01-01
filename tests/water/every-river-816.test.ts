@@ -16,8 +16,8 @@ import { RIVER_WIDEN } from '../../src/world/water/falls'
 const built = vi.hoisted(() => [] as import('three/webgpu').BufferGeometry[])
 vi.mock('../../src/world/water/surface', async (original) => {
   const surface = await original<typeof import('../../src/world/water/surface')>()
-  return { ...surface, buildRiverSurface: (...args: Parameters<typeof surface.buildRiverSurface>) => {
-    const g = surface.buildRiverSurface(...args)
+  return { ...surface, riverSurfaceSteps: function* (...args: Parameters<typeof surface.riverSurfaceSteps>) {
+    const g = yield* surface.riverSurfaceSteps(...args)
     built.push(g.clone())
     return g
   } }
