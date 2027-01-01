@@ -165,8 +165,13 @@ it('offers the cushion from inside the circle and seats the gift bearer beside t
   const scene = new T.Scene(), walk = new CushionWalk(scene, new T.Group(), site, family.yeti, plans.harp!.player.index)
   onTestFinished(() => walk.dispose())
   // Replay the off-centre seat in the vacant harp aisle.
-  const seat = new T.Vector3(h.x + 1.466*a.z + 2.56*a.x, 0, h.z - 1.466*a.x + 2.56*a.z)
-  seat.y = sampler.heightAt(seat.x, seat.z)
+  const social = new ReySocial()
+  social.startHearth({ ...site, seatAngle: .52 })
+  social.step(1/24, true, false, h.x + a.x*8, h.y + .92, h.z + a.z*8, -a.x, -a.z,
+    new T.Quaternion(), scene, data.size, (x,z) => sampler.heightAt(x,z))
+  const seat = new T.Vector3().copy(social.snapshot.seatPoint!)
+  expect((seat.x-h.x)*a.z - (seat.z-h.z)*a.x).toBeCloseTo(1.466, 3)
+  expect((seat.x-h.x)*a.x + (seat.z-h.z)*a.z).toBeCloseTo(2.56, 3)
   const request: HearthDelivery = { seat, stage: 'requested' }
   const group = plans.yetiPlan.groups[0]
   let start = group.cycle + plans.campRest!.arrive - group.phase

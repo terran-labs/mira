@@ -33,6 +33,8 @@ export type ReyGreetingCue = (ReyHearthSpec | { hearth?: never }) & { skipHighFi
 export interface ReyHearthSpec {
   readonly hearth: Readonly<{ x: number; y: number; z: number }>
   readonly approach: Readonly<{ x: number; z: number }>
+  /** Optional reserved place in radians from the camp approach, toward camp right. */
+  readonly seatAngle?: number
 }
 
 export interface ReySocialControl {
@@ -480,8 +482,9 @@ export class ReySocial {
     let bestZ = hz + az * HEARTH_SEAT_RADIUS
     let found = false
 
-    for (let k = 0; k < angles.length; k++) {
-      const theta = angles[k]
+    const reserved = this.explicitCommand ? this.explicitHearth?.seatAngle : undefined
+    for (let k = Number.isFinite(reserved) ? -1 : 0; k < angles.length; k++) {
+      const theta = k < 0 ? reserved! : angles[k]
       const ct = Math.cos(theta), st = Math.sin(theta)
       // Camp frame: approach is forward (+Z in camp), (az, -ax) is right (+X in camp).
       const dirX = ax * ct + az * st
@@ -500,13 +503,20 @@ export class ReySocial {
         for (let i = 0; i < this.yetiCount; i++) {
           const y = this.yetis[i]
           const d = Math.hypot(cx - y.x, cz - y.z)
-          if (d < Math.max(YETI_MIN_CLEARANCE, y.radius + 1.05)) {
+          // The greeters move aside for a reserved seat. Exclude actual
+          // occupants but don't let a passing shield change the cue.
+          if (d < (k < 0 ? YETI_MIN_CLEARANCE : Math.max(YETI_MIN_CLEARANCE, y.radius + 1.05))) {
             blocked = true
             break
           }
           if (d < minYetiDist) minYetiDist = d
         }
         if (blocked) continue
+        if (k < 0) {
+          this.seatPos.set(cx, groundY, cz)
+          this.hasSeat = true
+          return true
+        }
 
         // Prefer cozy adjacency right beside a seated Yeti (1.9..2.9 m), front-arc framing,
         // and short walking distance from Rey's current spot.
@@ -837,7 +847,10 @@ export class ReySocial {
                 const y = this.yetis[i]
                 const ox = rx - y.x, oz = rz - y.z
                 const od = Math.hypot(ox, oz)
-                const keep = Math.max(YETI_AVOID_RADIUS, y.radius + 0.35)
+                // Leave room for a seated companion's coat. Its shield
+                // spans the walkable gap between the two neighbours.
+                const keep = this.cushion ? Math.max(YETI_AVOID_RADIUS, y.radius * .55 + .45)
+                  : Math.max(YETI_AVOID_RADIUS, y.radius + 0.35)
                 if (od < keep + 0.15 && od > 1e-4) {
                   const toward = -(moveX * ox + moveZ * oz) / od
                   if (toward > 0.05) {

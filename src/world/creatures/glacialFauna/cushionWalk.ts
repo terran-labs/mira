@@ -51,7 +51,7 @@ export class CushionWalk {
     if (g ? g.delivering || g.stage === 'return' || g.stage === 'sit' :
       !atFire(this.site, one.index, one.pose.x, one.pose.z) || one.pose.rest < .95) return
     this.companion = one.greeting = g ?? new Greeting(one, side, time + .42, this.site)
-    this.companion.deliver(this.seat.x, this.seat.z, side, time, true)
+    this.companion.deliver(this.seat.x, this.seat.z, side, time, true, this.walk?.one.index !== 6)
   }
 
   private holdGift(time: number, dx: number, dz: number) {
@@ -121,6 +121,7 @@ export class CushionWalk {
       if (!this.walk && time - this.started > 2) request.stage = 'unavailable'
     }
     const walk = this.walk
+    if (walk?.stage === 'welcome' || request.stage === 'unavailable') this.companion?.joinGuest(time)
     this.holdGift(time, dx, dz)
     if (walk && request.stage !== 'clear' &&
       (walk.one.greeting !== walk || time - this.started > 22 || time < this.started)) {

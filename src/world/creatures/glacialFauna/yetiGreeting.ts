@@ -77,9 +77,10 @@ export class Greeting {
   lead = false
   delivering = false
   presenting = false
+  private giftSeat?: Point
   private readonly landingMark = { x: 0, z: 0 }
 
-  deliver(x: number, z: number, side: number, t: number, presenting = false) {
+  deliver(x: number, z: number, side: number, t: number, presenting = false, waitForAisle = false) {
     this.delivering = true
     this.presenting = presenting
     this.lead = false
@@ -94,6 +95,12 @@ export class Greeting {
       const across = side * min(3.35, max(.95, side * u + 2.45))
       const along = max(2.95, Math.sqrt(3.62**2 - across**2))
       this.mark = { x: h.x + a.x*along + a.z*across, z: h.z + a.z*along - a.x*across }
+      if (waitForAisle) {
+        // A crossing carrier swings the full cushion through the aisle.
+        // Pause outside that arc until both hands start lowering it.
+        this.giftSeat = this.mark
+        this.mark = { x: h.x + a.x*3.75 + side*a.z*3.76, z: h.z + a.z*3.75 - side*a.x*3.76 }
+      }
     } else {
       // The smaller right aisle helper reaches outward from the far
       // quarter of the cushion. Larger coats need the outside arc.
@@ -102,6 +109,13 @@ export class Greeting {
       this.mark = { x: x + a.x*along + a.z*across, z: z + a.z*along - a.x*across }
     }
     this.gate = true
+    if (this.stage === 'welcome') this.change('approach', t)
+  }
+
+  joinGuest(t: number) {
+    if (!this.giftSeat) return
+    this.mark = this.giftSeat
+    this.giftSeat = undefined
     if (this.stage === 'welcome') this.change('approach', t)
   }
 
@@ -198,7 +212,7 @@ export class Greeting {
     // Lead the turn with the eyes. Step round on the spot for the large
     // angles, then roll onto the final heading over the last metre.
     if (goal !== door) yaw += angle(face - yaw) * (1 - smooth(d, .04, 1.18))
-    if (this.presenting && !back) {
+    if (this.presenting && !this.giftSeat && !back) {
       // Turn the parcel toward the guest as the last foot comes down.
       const toward = Math.sign(across(guest) - across(mark))
       const offer = atan2(a.z*.38 - a.x*toward, a.x*.38 + a.z*toward)
@@ -251,7 +265,7 @@ export class Greeting {
     pose.moving = this.stage === 'approach' || this.stage === 'return'
     pose.gait = pose.moving ? member.spec.species.walk : undefined
     pose.rest = this.stage === 'rise' ? 1 - smooth(t - start, .14, rise) :
-      this.stage === 'sit' || (this.presenting && this.stage === 'welcome') ? smooth(t - this.since, 0, rise) : 0
+      this.stage === 'sit' || (this.presenting && !this.giftSeat && this.stage === 'welcome') ? smooth(t - this.since, 0, rise) : 0
     pose.graze = pose.drink = pose.look = 0
     pose.sway.led = undefined
     for (let i = 0; i < 2; i++) {
