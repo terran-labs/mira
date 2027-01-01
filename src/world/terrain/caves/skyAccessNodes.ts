@@ -303,24 +303,30 @@ export function setSkyAccessShare(material: Material, share: N): void {
   skyAccessShare.set(material, share)
 }
 
-const hillSkyShare = new WeakMap<Material, N>()
+const hillSkyShare = new WeakMap<Material, { share: N; stony: () => boolean }>()
+/** What a mouth's own stone and earth throw back, at a light of 1. */
+const STONY_LIGHT = [1.1, 0.98, 0.87] as const
 
 /**
  * How far a surface takes the light from below as a hill does, 0 to 1 per pixel. The hemisphere light's ground colour knows
  * no hill's shade and hardly falls in the morning. Level land has next to nothing of it, but the steep rock of a cave's mouth
  * took half its light from there and stood twice as bright as its hill (#1842). With 1 it gets no more from below than the sky
  * gives the hill there, in its own colour: held channel by channel it lost its red, and shaded rock in a sunlit hill turned blue.
+ * Where `stony` says so the open land below is turf and its light green, and under a mouth lie stone and earth: with the turf's
+ * light and the sky's together, every shaded wall on the Archipelago was teal.
  */
-export function setHillSkyShare(material: Material, share: N): void {
-  hillSkyShare.set(material, share)
+export function setHillSkyShare(material: Material, share: N, stony: () => boolean = () => false): void {
+  hillSkyShare.set(material, { share, stony })
 }
 
 /** The light from below for `material`, of the light's own `ground` colour and its `sky` colour in the hill's shade. */
 export function groundLightFor(material: Material | null | undefined, ground: N, sky: N): N {
-  const share = material ? hillSkyShare.get(material) : undefined
-  if (!share) return ground
+  const own = material ? hillSkyShare.get(material) : undefined
+  if (!own) return ground
   const bright = (c: N) => dot(vec3(c), vec3(0.2126, 0.7152, 0.0722))
-  return vec3(ground).mul(mix(float(1), min(float(1), bright(sky).div(max(bright(ground), float(1e-5)))), share))
+  const held = own.stony() ? vec3(...STONY_LIGHT).mul(min(bright(sky), bright(ground)))
+    : vec3(ground).mul(min(float(1), bright(sky).div(max(bright(ground), float(1e-5)))))
+  return mix(vec3(ground), held, own.share)
 }
 
 /**

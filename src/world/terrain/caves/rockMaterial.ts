@@ -315,7 +315,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   if (!isArch) {
     setSkyAccessShare(material, float(1).sub(smoothstep(0, OUTER_ROCK_ISO, a0).mul(openLip)))
     // The lip in front of it is lit by its hill's sky (material.ts), and the stone goes on from that.
-    setHillSkyShare(material, float(1))
+    setHillSkyShare(material, float(1), () => Boolean(look.activeGroundBiomes?.green))
   }
   // Evaluate stone.gain at top level (stone.normal already requires stone's height unconditionally
   // for 2x2 quad derivatives) so Three.js r187 emits stoneLook strictly once across color,

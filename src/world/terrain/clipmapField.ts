@@ -3,6 +3,7 @@ import { deferTextureDispose } from '../../core/textureLifecycle'
 import { Fn, If, attribute, cameraViewMatrix, clamp, float, mix, modelWorldMatrix, positionGeometry, renderGroup, select, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { nearWeldedRock } from './caves/cavernLayout'
 import { CAVERN_REACH } from './caves/cavernShape'
+import { readMark } from './caves/mouthMarks'
 import { BICUBIC_DRIVABLE_CLAMP, BICUBIC_STEEP_CLAMP, BICUBIC_STEEP_FULL, BICUBIC_STEEP_START } from './bicubic'
 import type { TerrainData } from './generate'
 import type { GroundNode } from './material'
@@ -1090,7 +1091,13 @@ export class ClipmapField {
       return out
     })().toVarying('vClipNative')
     /** A lip's own normal, and the y of its uncut hill's. Emitted only for a material that paints by it. */
-    const lipFrame = vec4(insetFrame.xyz, shaded.y).toVarying('vClipOwn')
+    const lipFrame = vec4(insetFrame.xyz.div(insetFrame.xyz.length().max(1)), shaded.y).toVarying('vClipOwn')
+    const mouth = readMark(insetFrame).toVarying('vClipMouth')
+    /** `n` turned up or down until its y is `up`, the way it leans kept. */
+    const tilt = (n: GroundNode, up: GroundNode): GroundNode => {
+      const y = up.clamp(-0.9999, 0.9999).toVar(), flat = float(1).sub(y.mul(y)).div(float(1).sub(n.y.mul(n.y)).max(1e-5)).sqrt()
+      return vec3(n.x.mul(flat), y, n.z.mul(flat))
+    }
     // Sample the native heightfield at the fragment, without the ring's vertex spacing or morph.
     // The atlas stores the carved terrain, so this still reads the floor in a real excavation.
     const nativeHeight = (xz: GroundNode): GroundNode => {
@@ -1185,23 +1192,29 @@ export class ClipmapField {
        */
       paintNormal: (drawn: GroundNode): GroundNode => {
         const own = lipFrame.xyz
-        /** `n` turned up or down until its y is `up`, the way it leans kept. */
-        const tilt = (n: GroundNode, up: GroundNode) => {
-          const y = up.clamp(0.02, 0.9999).toVar(), flat = float(1).sub(y.mul(y)).div(float(1).sub(n.y.mul(n.y)).max(1e-5)).sqrt()
-          return vec3(n.x.mul(flat), y, n.z.mul(flat))
-        }
         const out = vec3(drawn).toVar()
         If(lip.x.lessThan(0.01), () => {
           If(own.dot(own).greaterThan(0.25), () => {
             const way = own.normalize().toVar()
             // Where the lip lies flatter than its hill it is a floor: turf and rock change over there by degrees, or they meet in a line.
             out.assign(way.y.greaterThan(lipFrame.w).select(
-              tilt(way, mix(lipFrame.w, way.y, smoothstep(0, 1.5, lip.w))),
+              tilt(way, mix(lipFrame.w, way.y, smoothstep(0, 1.5, lip.w)).max(0.02)),
               mix(out, way, smoothstep(0, 0.3, lip.w)).normalize()))
           })
-        }).ElseIf(lip.z.greaterThan(0.002), () => { out.assign(tilt(vec3(drawn), drawn.y.add(lip.z))) })
+        }).ElseIf(lip.z.greaterThan(0.002), () => { out.assign(tilt(vec3(drawn), drawn.y.add(lip.z).max(0.02))) })
         return out
       },
+      /**
+       * The face a photograph is laid on: `drawn`, but on a cave's lip the rock as it truly stands. The lip's own normals are
+       * smoothed for the light, and the land's stone hung over every outward bend in folds, laid on it from above (#1842).
+       */
+      face: (drawn: GroundNode): GroundNode => {
+        const out = vec3(drawn).toVar(), own = lipFrame.xyz
+        If(lip.x.lessThan(0.01).and(own.dot(own).greaterThan(0.25)), () => { out.assign(tilt(own.normalize().toVar(), mouth.z)) })
+        return out
+      },
+      /** At a cave's mouth on the green worlds (mouthMarks.ts): metres from the foot of its walls, below zero up the wall, and how near the middle of the way in, 0 to 1. Far off and 0 on all other land. */
+      mouth: mouth.xy,
       nativeHeight,
       // One minus the land's normal y at the fragment, blended across the native cell's four corners. The normal
       // the rings carry is mixed over their own triangles, which grow with distance: an edge drawn at a slope

@@ -4,7 +4,7 @@ import {
   PACK_ROLE_COVER, PACK_ROLE_LOOSE, PACK_ROLE_SHORE, PACK_ROLE_WALL, packAlbedoLayer, packNormalLayer,
   type LayeredGroundLook,
 } from './pbrTerrainPackRegistry'
-import { luma, sampleAlbedoGrad, sampleNormRoughGrad } from './pbrTerrainPacks'
+import { luma, sampleAlbedoGrad, sampleNormRoughGrad, type PbrMouth } from './pbrTerrainPacks'
 
 /**
  * Layered ground shading for a biome ground pack (#926): the pack's four roles laid over the
@@ -77,6 +77,8 @@ export interface LayeredGroundInputs {
   rich: boolean
   /** Left out, height and slope place the flat roles by the look's own bands. */
   zones?: LayeredGroundZones
+  /** The ground at a cave's mouth (#1842): bare earth is the look's loose ground, or its cover where no loose one is read, in the colour `generated` has there. */
+  mouth?: PbrMouth
 }
 
 export interface LayeredGroundResult {
@@ -146,7 +148,7 @@ const TURNED: Plane = {
 }
 
 export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroundLook, input: LayeredGroundInputs): LayeredGroundResult {
-  const { p, pN, dpx, dpy, normal, aboveWater, big, mid, fine, bed, bedFade, bedsDrawn, natural, wet, generated, generatedRoughness, rich, zones } = input
+  const { p, pN, dpx, dpy, normal, aboveWater, big, mid, fine, bed, bedFade, bedsDrawn, natural, wet, generated, generatedRoughness, rich, zones, mouth } = input
   /** The roles in the order they are laid, each over the ones before it. */
   const roles: readonly Role[] = look.coverToWater ? [PACK_ROLE_COVER, PACK_ROLE_WALL] : [PACK_ROLE_COVER, PACK_ROLE_SHORE, PACK_ROLE_LOOSE, PACK_ROLE_WALL]
 
@@ -155,6 +157,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
     const gen = vec3(generated).toVar()
     const genRough = float(generatedRoughness).toVar()
     const up = vec3(normal).normalize().toVar()
+    const face = mouth ? vec3(mouth.face).normalize().toVar() : up, cover = mouth ? vec2(mouth.cover).toVar() : null
     const slope = float(1).sub(up.y).toVar()
     const h = float(aboveWater).toVar()
     const camD = cameraPosition.sub(p).length().toVar()
@@ -167,6 +170,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
 
     // Where each role lies. Edges are broken by the shared fields, never straight contour lines.
     const wall = smoothstep(look.wallSlope[0], look.wallSlope[1], slope.add(fields.y.mul(0.03)).add(fields.z.mul(0.015))).toVar()
+    if (cover) wall.mulAssign(float(1).sub(cover.x))
     const zone = zones && !look.coverToWater ? vec4(zones.at(at, h, slope, mid)).toVar() : null
     const wetK = (zone ? max(float(wet), zone.z) : float(wet)).clamp(0, 1).toVar()
     /** How much of the photographs shows: all of it, unless the biome's bed is drowned in silt. */
@@ -180,6 +184,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
       const tideBand = smoothstep(look.tideRock[0], look.tideRock[0] + 0.8, h).mul(float(1).sub(smoothstep(look.tideRock[1] - 0.6, look.tideRock[1], h)))
       const tidePatch = smoothstep(0.05, 0.5, fields.x.mul(0.6).add(fields.y.mul(0.5)))
       const loose = (zone ? zone.x : max(scree, tideBand.mul(tidePatch).mul(look.tideRockStrength))).mul(float(1).sub(wall)).clamp(0, 1).toVar()
+      if (cover) loose.assign(max(loose, cover.x))
       // Loose rock is laid over the shore, so a mapped shore is its share of what the loose rock leaves.
       const shore = (zone
         ? zone.y.div(max(float(1).sub(zone.x), 1e-3)).clamp(0, 1)
@@ -219,7 +224,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
       // A wall is read from the sides it faces. Two sides averaged wash each other out, so the blend is
       // narrow (the normal's eighth power, less a quarter of the whole), and a side left with no weight is not
       // read. The largest of three shares is a third at least, so one side always stays.
-      const up2 = up.mul(up), up4 = up2.mul(up2), up8 = up4.mul(up4).toVar()
+      const up2 = face.mul(face), up4 = up2.mul(up2), up8 = up4.mul(up4).toVar()
       const cut = max(up8.div(dot(up8, vec3(1))).sub(0.25), vec3(0)).toVar()
       const facing: GroundNode = cut.div(max(dot(cut, vec3(1)), 1e-4)).toVar()
 
@@ -324,8 +329,12 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
           const grain: GroundNode = luma(detail).toConst()
 
           // The contrast over its average: a share of the layer's own colour, the rest the generated ground's.
-          const seenHue: GroundNode = (look.hue[role] < 1 ? mix(vec3(grain), detail, look.hue[role]) : detail).clamp(0, 3.2)
-          const under: GroundNode = look.share[role] > 0 ? mix(gen, wetOwn ? own.mul(wetOwn) : own, look.share[role]) : gen
+          const photo: GroundNode = (look.hue[role] < 1 ? mix(vec3(grain), detail, look.hue[role]) : detail).clamp(0, 3.2)
+          const own1: GroundNode = look.share[role] > 0 ? mix(gen, wetOwn ? own.mul(wetOwn) : own, look.share[role]) : gen
+          // A mouth's earth is in the generated colour already, and turf's photograph lends it only its light and dark.
+          const earthy = cover && role !== PACK_ROLE_WALL ? cover.x : null
+          const seenHue: GroundNode = earthy && role === PACK_ROLE_COVER ? mix(photo, vec3(grain).clamp(0, 2.2), earthy.mul(0.8)) : photo
+          const under: GroundNode = earthy ? mix(own1, gen, earthy) : own1
           const dressed: GroundNode = min(under.mul(clear ? mix(vec3(1), seenHue, clear) : seenHue), vec3(0.92))
           const fade: GroundNode = role === PACK_ROLE_WALL ? wallRelief : role === PACK_ROLE_LOOSE ? fades.z : fades.y
           const relief: GroundNode = vec4(tilted.xyz.mul(fade.mul(look.relief[role])), tilted.w)

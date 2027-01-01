@@ -36,7 +36,7 @@ import type { HeightSampler } from '../sampler'
 import { worldSpringCaveGlow } from '../springCaveLayout'
 import { perlin, smoothstep } from '../noise'
 import { shapeYetiVault } from './yetiVault'
-import { type CavernPlacement, floorAt, isVolcanoChamber, keepSpringSurface, samplePatch, toLocal } from './cavernShape'
+import { type CavernPlacement, floorAt, isVolcanoChamber, keepSpringSurface, mouthThroat, samplePatch, toLocal } from './cavernShape'
 import { terrainNormalAt } from './realHoles'
 import { isSubmergedCavern } from './seaCaveLayout'
 import { type CavernVolume, type CavernVolumeStepper, buildCavernVolume, cavernVolumeSteps, createCavernVolumeStepper, nearestCavern, nearVoxel } from './cavernVolume'
@@ -55,6 +55,8 @@ import { LAND_LIP, LIP_FADE, type CaveRock, caveRockGeometry, OUTER_ROCK_ISO, re
 import { cavernSunShare } from './sunReach'
 import { horizonSky, horizonToward } from '../../sky/horizonSky'
 import { caveBounce } from './caveBounce'
+import { greenLook } from './mouthGround'
+import { type MouthWay, markHill, mouthMarks, setMark } from './mouthMarks'
 
 /** The cave fill's sun share (#602) is measured only for caverns this near the camera (m). */
 const SUN_NEAR = 600
@@ -522,7 +524,7 @@ function* buildSplitRockGeometries(
   wz: number,
   useCavityAO: boolean,
   submerged: boolean,
-): Generator<void, { rockGeo: THREE.BufferGeometry; outerGeo: THREE.BufferGeometry | null; lipShadow?: number[]; paint?: THREE.BufferGeometry }> {
+): Generator<void, { rockGeo: THREE.BufferGeometry; outerGeo: THREE.BufferGeometry | null; lipShadow?: number[]; paint?: THREE.BufferGeometry; way?: MouthWay }> {
   const rk = v.rock
   const idx = rk.indices
   const baseCount = rk.skin.length
@@ -538,8 +540,7 @@ function* buildSplitRockGeometries(
   const stoneWall = wrap && !placement.realHole && (submerged || look === LOOK_GLACIAL || look === LOOK_ARCHIPELAGO)
   // Keep a stone interior even in short shelters. In a broad through
   // tunnel daylight reaches farther past the crown than in a tight bore.
-  const covered = (placement.exitPortal ?? placement.length) - placement.portal
-  const throat = Math.min(placement.tunnelHalf * 1.25, Math.max(1, covered * 0.22))
+  const throat = mouthThroat(placement)
   const local = { s: 0, t: 0 }, wayIn = new Float32Array(baseCount), wave = Math.max(FRONT_SPAN, FRONT_EVEN * throat)
   let anyOuter = false
   for (let i = 0; i < baseCount; i++) {
@@ -855,6 +856,8 @@ function* buildSplitRockGeometries(
   }
   const outerGeo = yield* insetGeometry('cavern-outer-rock', oPos, oNor, outerIdx, sampler, wx, wz, oAo, cover, oLight, wrap && Boolean(placement.realHole), oVol, oTurn)
   if (!wrap) return { rockGeo, outerGeo }
+  const mouth = greenLook(look) && !submerged ? yield* mouthMarks(placement, { positions, normals, lip: outer, stone: inner, painted: skinF }, v.ground.positions, wx, wz) : null
+  if (mouth) for (let i = 0; i < oCount; i++) setMark(outerGeo.getAttribute('insetFrame').array as Float32Array, i, mouth.marks[order[i]])
   // The hill's insets cast no shadow, so the arch lost its own when the hill's ground took it over (#1364). Its
   // walls and roof, all of the lip that is not the hill's old surface, stay in the rock's shadow.
   const casts = (v: number) => v >= baseCount || bSkin[v] * smoothstep(-0.28, 0.08, bNor[v * 3 + 1]) < OUTER_ROCK_ISO
@@ -877,7 +880,7 @@ function* buildSplitRockGeometries(
       paintIndex.push(compact[v])
     }
   }
-  if (!paintIndex.length) return { rockGeo, outerGeo, lipShadow }
+  if (!paintIndex.length) return { rockGeo, outerGeo, lipShadow, way: mouth?.way }
   const xyz = new Float32Array(corners.length * 3), frames = new Float32Array(corners.length * 4)
   const edgeFrame = outerGeo.getAttribute('insetFrame')
   const lampShare = new Float32Array(corners.length)
@@ -896,6 +899,7 @@ function* buildSplitRockGeometries(
     const light = 2 * Math.round(stoneLight.getY(v) * 255)
     frames[4 * i + 3] = edge >= 0 ? edgeFrame.getW(edge) : placement.realHole ? -light
       : light + 512 * Math.round(volcanicF[v] * 15) + 8192 * 7
+    if (mouth && edge < 0) setMark(frames, i, mouth.marks[v])
   }
   const paint = new THREE.BufferGeometry()
   paint.name = 'cavern-paint'
@@ -904,7 +908,7 @@ function* buildSplitRockGeometries(
   paint.setAttribute('insetFrame', new THREE.BufferAttribute(frames, 4))
   paint.setIndex(new THREE.BufferAttribute(new Uint32Array(paintIndex), 1))
   paint.computeBoundingSphere()
-  return { rockGeo, outerGeo, lipShadow, paint }
+  return { rockGeo, outerGeo, lipShadow, paint, way: mouth?.way }
 }
 
 /** A lip further than this from its hill's cut edge is not that edge's, metres. The far level's corners are 2 m apart. */
@@ -939,7 +943,7 @@ function* bendToLip(hill: THREE.BufferGeometry, rim: Uint32Array, lip: THREE.Buf
     t.a.fromArray(p, ix[face] * 3); t.b.fromArray(p, ix[face + 1] * 3); t.c.fromArray(p, ix[face + 2] * 3)
     if (!t.getBarycoord(hit, w)) continue
     q.set(0, 0, 0)
-    for (const [k, share] of [w.x, w.y, w.z].entries()) for (const [d, axis] of (['x', 'y', 'z'] as const).entries()) q[axis] += n[ix[face + k] * 4 + d] * share
+    for (const [k, share] of [w.x, w.y, w.z].entries()) q.addScaledVector(t.a.fromArray(n, ix[face + k] * 4).normalize(), share)
     if (q.lengthSq() < 1e-6) continue
     q.normalize()
     if (n[ix[face] * 4 + 3] < 0) {
@@ -1213,6 +1217,7 @@ export class Caverns implements System {
       paint = split.paint
       const g = placement.ground, { cell, size } = this.sampler.data
       if (outerGeo && volume.rim) yield* bendToLip(ground.geometry, volume.rim, outerGeo, (x, z) => samplePatch(g, g.heights, cell, size / 2, x + wx, z + wz, true))
+      if (split.way) yield* markHill(placement, split.way, volume.ground.positions, ground.geometry.getAttribute('insetFrame').array as Float32Array, wx, wz)
       lipShadow = split.lipShadow
     } else {
       rockGeo = rockGeometry(volume, useCavityAO, submerged)

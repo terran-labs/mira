@@ -1,7 +1,7 @@
 /**
  * The blend between a cave's mouth and its hill (#1842). On the green worlds the hill's lip and the cave's stone lay the same
- * bare floor, or the turf's end marks where the one mesh stops. No other world's ground changes, and no texture is read for it:
- * the cave's stone has no room for one.
+ * earth, or the turf's end marks where the one mesh stops, and no other world's ground changes. What a mouth tells the paint
+ * rides in the length of its normals, and has to come back out of a float as it went in.
  */
 import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -9,6 +9,7 @@ import { params } from '../../shared/params'
 import { presetFor, qualityLevel, qualityProfile, type QualityLevel } from '../../src/core/quality'
 import { greenLook } from '../../src/world/terrain/caves/mouthGround'
 import { caveRockGeometry, createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
+import { mouthMark, setMark } from '../../src/world/terrain/caves/mouthMarks'
 import { groundLightFor, setHillSkyShare } from '../../src/world/terrain/caves/skyAccessNodes'
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
@@ -23,7 +24,7 @@ const as = (profile: number, level: QualityLevel) => {
   for (const [id, v] of Object.entries(presetFor(level))) params.set(id, v)
 }
 
-it('lays the same bare floor on both sides of the seam, on the green worlds alone and with no texture', () => {
+it('lays the same earth on both sides of the seam, on the green worlds alone', () => {
   const three = new Float32Array(3)
   const stone = caveRockGeometry('stone', { positions: new Float32Array(9), normals: new Float32Array(9), volcanic: three, skin: three, light: three, glow: three, indices: new Uint32Array([0, 1, 2]) })
   const hill = new THREE.PlaneGeometry(), corners = hill.getAttribute('position').count
@@ -42,9 +43,9 @@ it('lays the same bare floor on both sides of the seam, on the green worlds alon
           for (const [name, geometry, material, lays] of [['hill', hill, ground.material, greenLook(look)], ['stone', stone, rock.material, greenLook(look)], ['arch', stone, arch.material, false]] as const) {
             const { vertex, fragment } = buildStages(new THREE.Mesh(geometry, material), THREE.WGSLNodeBuilder)
             expect(shaderScopeErrors(vertex, fragment, 'wgsl'), `${tag} ${name}`).toEqual([])
-            const body = /fn mouthStones[\s\S]*?\n}/.exec(fragment)?.[0]
-            expect(Boolean(body), `bare soil on the ${name} of ${tag}`).toBe(lays)
-            if (body) { green++; expect(body).not.toMatch(/texture/) }
+            const earth = /\bmouthEarth\b/.test(fragment)
+            expect(earth, `earth on the ${name} of ${tag}`).toBe(lays)
+            if (earth) green++
           }
         } finally { arch.dispose(); rock.dispose(); ground.dispose() }
       }
@@ -55,6 +56,18 @@ it('lays the same bare floor on both sides of the seam, on the green worlds alon
     for (const [id, v] of before) if (v !== undefined) params.set(id, v)
   }
 }, 240_000)
+
+it('reads a mark back out of a normal of any direction', () => {
+  for (let i = 0; i < 4000; i++) {
+    const a = i * 2.399, y = 1 - 2 * ((i + 0.5) / 4000), r = Math.sqrt(1 - y * y), frame = new Float32Array([r * Math.cos(a), y, r * Math.sin(a), -37])
+    const mark = mouthMark(-2.5 + (i % 90) / 10, (i % 31) / 30, y)
+    setMark(frame, 0, mark)
+    const long = Math.fround(Math.hypot(frame[0], frame[1], frame[2]))
+    // A phone's square root may be a few steps of a float off.
+    for (const off of [-8, 0, 8]) expect(Math.floor((long * (1 + off * 2 ** -24) - 1) * 32768 + 0.5)).toBe(mark)
+    expect(frame[3]).toBe(-37)
+  }
+})
 
 it('leaves the light from below as it is on everything but the hill at a mouth and its stone', () => {
   const below = vec3(1, 1, 1), sky = vec3(0.5, 0.5, 0.5), own = new THREE.MeshStandardNodeMaterial()

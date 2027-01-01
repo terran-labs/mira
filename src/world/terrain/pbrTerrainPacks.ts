@@ -13,6 +13,7 @@ import { setGroundReport } from '../../core/groundReport'
 import { grantedSampledTextures, lavaPackTextures } from '../../core/textureBudget'
 import type { GroundNode } from './material'
 import { shadeAt } from './seamShift'
+import { gravelShare, mouthGravel } from './caves/mouthGround'
 import { rockSnowColour, rockSnowCover } from './alpineRockSnow'
 import { fastNoise3 } from '../../core/shaderF16'
 import { createPackResidency } from './pbrPackResidency'
@@ -957,6 +958,19 @@ export function alpinePlantSoil(
   return bankAndCanopy(turfCol, turfVal, yW, mid, fine, canopy, float(0)).mul(hollowShade(hollow))
 }
 
+/** The ground at a cave's mouth (#1842, caves/mouthGround.ts). */
+export interface PbrMouth {
+  /** (bare ground, broken stone at a wall's foot), 0 to 1. */
+  cover: GroundNode
+  /** The earth's mean colour here. */
+  earth: GroundNode
+  /** The rock as it truly stands, for the photographs' projection: the lip's normals are smoothed for its light. */
+  face: GroundNode
+}
+/** Mean light of the boulder and the cobble photographs, linear, and the scales a mouth's earth and gravel are laid at, per metre. */
+const SOIL_MEAN = [0.399, 0.34, 0.271] as const, GRAVEL_MEAN = [0.229, 0.162, 0.099] as const
+const MOUTH_SOIL_SCALE = 0.42, MOUTH_GRAVEL_TURN = [0.79, -0.55] as const
+
 export interface PbrAlpineSurfaceResult {
   colour: GroundNode
   normalDelta: GroundNode
@@ -1002,6 +1016,7 @@ export function pbrAlpineSurface(
   meanTone = false,
   /** Lean mobile tiers (Minimal..High) use the pre-#1323 turf path to minimize mobile WGSL compile cost. */
   leanMobile = false,
+  mouth?: PbrMouth,
 ): PbrAlpineSurfaceResult {
   const albedo = meanTone ? sampleAlbedoMean : sampleAlbedoGrad
   const packNode = runtimeFor('alpine').node
@@ -1012,7 +1027,8 @@ export function pbrAlpineSurface(
   // at 0) or, inside an inland lake, height over that lake's surface (#762).
   const yW = inlandWater ? mix(y, vec2(inlandWater).y, vec2(inlandWater).x).toVar() : y
   const hollow = float(cavity).max(0).toVar()
-  const w = triWeights(up).toVar()
+  const facing = mouth ? vec3(mouth.face).normalize().toVar() : up
+  const w = triWeights(facing).toVar()
   const camD = cameraPosition.sub(p).length().toVar()
   const closeGroundFade = float(1).sub(smoothstep(16, 56, camD)).toVar()
   const detailFade = float(1).sub(smoothstep(120, 320, camD)).toVar()
@@ -1046,6 +1062,17 @@ export function pbrAlpineSurface(
     screeSlope.mul(highBand).mul(float(1).add(hollow.mul(TALUS.hollow))),
     alpineBand.mul(float(1).sub(smoothstep(TALUS.slopeLo, TALUS.slopeHi, slope))).mul(max(windScour, smoothstep(top.mul(TALUS.fellLo), top.mul(TALUS.fellHi), y))),
   ).mul(float(talusSetting)).mul(float(zoneTintSetting).mul(0.5).add(0.5)).mul(float(bareGround)).mul(float(1).sub(cliffExposure.mul(TALUS.cliff))).clamp(0, TALUS.max).toVar()
+  // A mouth's bare earth takes the talus's two reads, with the boulder photograph for packed earth and the cobble one for its
+  // gravel: no read is added, and no place has both. On the foot of a wall they are laid on its face.
+  const cover = mouth ? vec2(mouth.cover).toVar() : null
+  const looseAmt = cover ? max(talusAmt, cover.x).toVar() : talusAmt
+  const bareHere = cover ? cover.x.greaterThan(talusAmt).toVar() : null
+  const laid = (v: GroundNode): GroundNode => {
+    const flat = vec2(v.x, v.z)
+    return bareHere ? select(bareHere.and(facing.y.abs().lessThan(0.6)), vec2(select(facing.x.abs().greaterThan(facing.z.abs()), v.z, v.x), v.y), flat) : flat
+  }
+  const looseAt = cover ? laid(vec3(pN)).toVar() : xz, looseX = cover ? laid(gx).toVar() : dxzX, looseY = cover ? laid(gy).toVar() : dxzY
+  const either = (bare: GroundNode, talus: GroundNode): GroundNode => (bareHere ? select(bareHere, bare, talus) : talus)
   const bankPebble = smoothstep(0.12, 0.58, float(mid).mul(0.5).add(float(fine).mul(0.5)))
     .mul(float(0.26).add(slope.mul(1.3)).add(float(1).sub(smoothstep(0.0, 2.2, yW)).mul(0.45))).clamp(0, 0.72).toVar()
 
@@ -1059,6 +1086,7 @@ export function pbrAlpineSurface(
   const prepareMasks = () => {
     rockMask.toStack()
     talusAmt.toStack()
+    if (cover) { cover.toStack(); looseAmt.toStack() }
   }
   const colour = Fn(() => {
     const outCol = vec3(0.12, 0.19, 0.09).toVar()
@@ -1232,17 +1260,21 @@ export function pbrAlpineSurface(
 
     // 3. Layer 1: Talus & scree fans on mid-steep slopes and high alpine fell-field, with subtle
     // mossy pockets at lower elevations so rocky hillsides knit into woodland slopes.
-    If(talusAmt.greaterThan(0.005), () => {
-      const talusCs = vec2(0.21, -0.14)
-      const talusA = albedo(packNode, xz.mul(0.11).add(warp2.mul(0.4)), dxzX.mul(0.11), dxzY.mul(0.11), int(LAYER_BOULDER_ALBEDO))
-      const talusB = albedo(packNode, rot2Fn(xz, talusCs), rot2Fn(dxzX, talusCs), rot2Fn(dxzY, talusCs), int(LAYER_BOULDER_ALBEDO))
+    If(looseAmt.greaterThan(0.005), () => {
+      const talusCs = either(vec2(...MOUTH_GRAVEL_TURN), vec2(0.21, -0.14)), scaleA = either(float(MOUTH_SOIL_SCALE), float(0.11))
+      const talusA = albedo(packNode, looseAt.mul(scaleA).add(warp2.mul(0.4)), looseX.mul(scaleA), looseY.mul(scaleA), int(LAYER_BOULDER_ALBEDO))
+      const talusB = albedo(packNode, rot2Fn(looseAt, talusCs), rot2Fn(looseX, talusCs), rot2Fn(looseY, talusCs), either(int(LAYER_COBBLE_ALBEDO), int(LAYER_BOULDER_ALBEDO)))
       const talus = mix(talusA, talusB, smoothstep(-0.4, 0.4, float(mid)).mul(0.5).add(0.25))
       const talusCol = toGranite(alpineColour(LAYER_BOULDER_ALBEDO, talus))
         .mul(mix(vec3(0.70, 0.69, 0.65), vec3(1.16, 1.13, 1.07), smoothstep(-0.45, 0.45, float(broad).mul(0.6).add(float(mid).mul(0.4))))).toVar()
       const lowMoss = float(1).sub(smoothstep(top.mul(0.32), top.mul(0.50), y))
         .mul(smoothstep(0.10, 0.58, float(mid).mul(0.5).add(float(fine).mul(0.5))))
       talusCol.assign(mix(talusCol, talusCol.mul(vec3(0.55, 0.72, 0.48)), lowMoss.mul(0.42)))
-      outCol.assign(mix(outCol, talusCol, talusAmt))
+      if (mouth && cover) If(bareHere, () => {
+        const here = terrainPbrPackReady('alpine'), even = (c: GroundNode, mean: readonly [number, number, number]) => mix(vec3(1), vec3(c).div(vec3(...mean)), here)
+        talusCol.assign(mouthGravel(vec3(mouth.earth), even(talusA, SOIL_MEAN), even(talusB, GRAVEL_MEAN), cover.y, mid, fine))
+      })
+      outCol.assign(mix(outCol, talusCol, looseAmt))
     })
 
     // 4. Layer 2: Dark damp-earth waterline collar (y -0.4..+0.90 m) + shore pebble creep +
@@ -1366,11 +1398,11 @@ export function pbrAlpineSurface(
     If(rockMask.greaterThan(0.002).and(graniteWeight.lessThan(1)), () => {
       const pMacro = vec3(pN).mul(0.0135).add(vec3(warp2.x, warp2.y, warp2.x.negate()).mul(0.05)).toVar()
       const pMed = vec3(pN).mul(0.068).add(vec3(warp2.y, warp2.x.negate(), warp2.y).mul(0.12)).toVar()
-      const nMacro = triNormalRoughGradFn(packNode, pMacro, gx.mul(0.0135), gy.mul(0.0135), up, w, int(LAYER_CLIFF_NORM)).toVar()
-      const nMed = triNormalRoughGradFn(packNode, pMed, gx.mul(0.068), gy.mul(0.068), up, w, int(LAYER_CLIFF_NORM)).toVar()
+      const nMacro = triNormalRoughGradFn(packNode, pMacro, gx.mul(0.0135), gy.mul(0.0135), facing, w, int(LAYER_CLIFF_NORM)).toVar()
+      const nMed = triNormalRoughGradFn(packNode, pMed, gx.mul(0.068), gy.mul(0.068), facing, w, int(LAYER_CLIFF_NORM)).toVar()
       const cliffDelta = nMacro.xyz.mul(1.10).add(nMed.xyz.mul(1.15)).toVar()
       if (rich) {
-        const nClose = triNormalRoughGradFn(packNode, vec3(pN).mul(0.24), gx.mul(0.24), gy.mul(0.24), up, w, int(LAYER_BOULDER_NORM))
+        const nClose = triNormalRoughGradFn(packNode, vec3(pN).mul(0.24), gx.mul(0.24), gy.mul(0.24), facing, w, int(LAYER_BOULDER_NORM))
         cliffDelta.addAssign(nClose.xyz.mul(0.65).mul(detailFade))
       }
       const cliffRough = mix(nMacro.w, nMed.w, 0.55).clamp(0.72, 0.96)
@@ -1378,12 +1410,12 @@ export function pbrAlpineSurface(
       outRough.assign(mix(outRough, cliffRough, rockMask))
     })
 
-    If(talusAmt.greaterThan(0.005), () => {
-      const talusCs = vec2(0.21, -0.14)
-      const talusNR = sampleNormRoughGrad(packNode, rot2Fn(xz, talusCs), rot2Fn(dxzX, talusCs), rot2Fn(dxzY, talusCs), int(LAYER_BOULDER_NORM)).toVar()
-      const talusDelta = vec3(talusNR.x.mul(2).sub(1), 0, talusNR.y.mul(2).sub(1)).mul(0.85).mul(normalFade)
-      outNorm.assign(mix(outNorm, talusDelta, talusAmt))
-      outRough.assign(mix(outRough, talusNR.z, talusAmt))
+    If(looseAmt.greaterThan(0.005), () => {
+      const talusCs = either(vec2(...MOUTH_GRAVEL_TURN), vec2(0.21, -0.14))
+      const talusNR = sampleNormRoughGrad(packNode, rot2Fn(looseAt, talusCs), rot2Fn(looseX, talusCs), rot2Fn(looseY, talusCs), either(int(LAYER_COBBLE_NORM), int(LAYER_BOULDER_NORM))).toVar()
+      const talusDelta = vec3(talusNR.x.mul(2).sub(1), 0, talusNR.y.mul(2).sub(1)).mul(cover ? either(gravelShare(cover.y, mid, fine).mul(0.9), float(0.85)) : 0.85).mul(normalFade)
+      outNorm.assign(mix(outNorm, talusDelta, looseAmt))
+      outRough.assign(mix(outRough, cover ? either(talusNR.z.clamp(0.78, 0.95), talusNR.z) : talusNR.z, looseAmt))
     })
 
     If(yW.lessThan(0.95), () => {

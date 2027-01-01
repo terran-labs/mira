@@ -85,7 +85,7 @@ import {
 } from './macroRelief'
 import { caveAccessAt, daylightAt, setSunWall } from '../sky/terminatorNodes'
 import { caveInside, caveMinimumRadiance, setHillSkyShare, setTerrainSkyHeight } from './caves/skyAccessNodes'
-import { MOUTH_GROUND, greenLook, mouthFresh, mouthGround, mouthLean, mouthMoss, mouthSoil } from './caves/mouthGround'
+import { greenLook, mouthCover, mouthEarth, mouthEarthOf, mouthFresh, mouthMoss } from './caves/mouthGround'
 import { graniteSurfaceNodes, outdoorMinimum } from './alpineCliffs/surface'
 import { SNOW_SHARE, SNOW_TINT, subsurfaceU, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
 import { waterSeaFrozen } from '../water/params'
@@ -2824,8 +2824,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let biomeAlpine = false
   /** Turf, moss or meadow covers the open ground: a cave's mouth has bare soil instead (mouthGround.ts). */
   let biomeGreen = false
-  /** Settled once: the hill and the cave's stone are rebuilt at different times and must lay the same floor. */
-  const stonesOnly = resolvedQualityProfile() === 'mobile'
+  /** The earth of a mouth, one for the hill and the cave's stone. */
+  const uMouthEarth = uniform(new THREE.Vector3()).setName('mouthEarth')
   let biomeAscent = false
   let biomeSierra = false
   let biomeGranitic = false
@@ -3585,7 +3585,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   if (clipmap) {
     setTerrainSkyHeight(material, clipmap.nativeHeight)
     // 0 on all other land, and 1 where a cave's lip has turned in from its hill.
-    setHillSkyShare(material, clipmap.open.oneMinus())
+    setHillSkyShare(material, clipmap.open.oneMinus(), () => biomeGreen)
   }
   useAdaptiveRoughEnvironment(material, 0.84)
   const wrapPrePassOutputs = () => {
@@ -4500,13 +4500,24 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // A cave's lip wears its hill's rock at the edge, granite where the hill has it and weathered rock where turf lies, and turns to
       // fresh granite by its own slope only some metres under it.
       const fresh = clipmap ? max(clipmap.native, mouthFresh(clipmap.under, mid, fine)) : float(1)
-      const graniteWeight = smoothstep(GRANITE_FACE.lo, GRANITE_FACE.hi, clipmap ? mix(clipmap.hillSlope, terrainSlope, fresh) : terrainSlope).mul(bareGround).mul(zOn).toVar()
+      // What lies on a mouth's floor and at the foot of its walls. All other land has none of it and asks no more than that.
+      const mouthGround = biomeGreen && clipmap ? {
+        cover: Fn(() => {
+          const out = vec2(0).toVar()
+          If(clipmap.mouth.y.greaterThan(0.01).or(clipmap.under.greaterThan(0.05)), () => { out.assign(mouthCover(clipmap.mouth, clipmap.under, surfaceNormal.y, mid, fine)) })
+          return out.mul(natural)
+        })().toVar(),
+        earth: mouthEarth(uMouthEarth, mid, fine),
+        face: Fn(() => clipmap.face(surfaceNormal))().toVar(),
+      } : undefined
+      const graniteWeight = smoothstep(GRANITE_FACE.lo, GRANITE_FACE.hi, clipmap ? mix(clipmap.hillSlope, terrainSlope, fresh) : terrainSlope).mul(bareGround).mul(zOn)
+        .mul(mouthGround ? mouthGround.cover.x.oneMinus() : 1).toVar()
       if (usePbrAlpine) {
         const sunward = smoothstep(0.08, 0.83, surfaceNormal.dot(sunDir)).mul(sunDaylight)
         curPbrAlpine = pbrAlpineSurface(
           p, pN, pDx, pDy, surfaceNormal, summit, bakedCavity, big, mid, fine, bareGround, sunward,
           clipmap?.canopy, zTop, zOn, zTalusU, zTintU, curZoneSnow, richGranite, graniteWeight, inlandP,
-          false, leanMobile,
+          false, leanMobile, mouthGround,
         )
         curAscentGranite = null
         curGraniteGrain = null
@@ -4629,6 +4640,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         material.roughnessNode = mix(float(material.roughnessNode as GroundNode), rock.roughness, amount)
         material.normalNode = shadedNormal = mix(vec3(shadedNormal), rock.normal, amount).normalize()
       }
+      if (mouthGround && clipmap) {
+        // Moss on the rock of the edge. Then the earth itself, where no pack of the world's own lays it (`pbrAlpineSurface`).
+        const rock = mix(mouthMoss(material.colorNode as GroundNode, clipmap.under, surfaceNormal.y, mid, fine), vec3(material.colorNode as GroundNode), max(clipmap.native, natural.oneMinus()))
+        material.colorNode = mix(rock, usePbrAlpine ? vec3(material.colorNode as GroundNode) : mouthGround.earth.mul(mouthGround.cover.y.mul(0.3).oneMinus()), mouthGround.cover.x)
+        if (!usePbrAlpine) material.roughnessNode = mix(float(material.roughnessNode as GroundNode), float(0.88), mouthGround.cover.x)
+      }
       if (biomeLayeredPack) {
         // The world's ground pack laid over the generated ground (#926, pbrLayeredGround.ts), off roads and pads.
         const ground = TERRAIN_PBR_PACKS[biomeLayeredPack].ground
@@ -4659,6 +4676,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             generatedRoughness: skipInNormalsPrePass(material.roughnessNode as GroundNode, float(1)),
             rich: rich && !leanMobile,
             zones: ground.look.zones && LAYERED_ZONES[ground.look.zones],
+            mouth: mouthGround,
           })
           const nW = vec3(surfaceNormal).normalize()
           const lean = vec3(laid.normalDelta).mul(laid.weight)
@@ -4671,21 +4689,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             ? mix(float(0.55), float(0.32), curDesertAeolian.w.mul(curDesertAeolian.z))
             : float(0.55)
           material.normalNode = shadedNormal = vec3(shadedNormal).add(cameraViewMatrix.mul(vec4(tangent, 0)).xyz.mul(pbrNormalWeight)).normalize()
-        }
-      }
-      if (biomeGreen && clipmap) {
-        const soil = mouthSoil(clipmap.under, surfaceNormal.y, mid, fine).mul(clipmap.native.oneMinus()).mul(natural).toVar()
-        const floor = Fn(() => {
-          const out = vec4(0, 0, 0, 127.5).toVar()
-          If(soil.greaterThan(0.004), () => { out.assign(mouthGround(pN, worldFoot, mid, fine, pal.rockDark, pal.rockLight, { stonesOnly, leans: !leanMobile })) })
-          return out
-        })().toVar()
-        const rock = mix(mouthMoss(material.colorNode as GroundNode, clipmap.under, surfaceNormal.y, mid, fine), vec3(material.colorNode as GroundNode), max(clipmap.native, natural.oneMinus()))
-        material.colorNode = mix(rock, floor.xyz, soil)
-        material.roughnessNode = mix(float(material.roughnessNode as GroundNode), float(MOUTH_GROUND.roughness), soil)
-        if (!leanMobile) {
-          const lean = mouthLean(floor).mul(soil)
-          material.normalNode = shadedNormal = vec3(shadedNormal).add(cameraViewMatrix.mul(vec4(lean.x, 0, lean.y, 0)).xyz).normalize()
         }
       }
       applyBank()
@@ -4966,6 +4969,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       biomeSnow = nextSnow
       biomeAlpine = nextAlpine
       biomeGreen = nextGreen
+      uMouthEarth.value.set(...mouthEarthOf(look))
       biomeAscent = nextAscent
       biomeSierra = nextSierra
       biomeGranitic = nextGranitic
@@ -5030,7 +5034,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         })().toVar()
         : null
       const slope = float(1).sub(normalY).toVar()
-      const pixel = mouth && biomeGreen ? max(vec3(at.dFdx()).length(), vec3(at.dFdy()).length()).toVar() : null
       const grit = float(0).toVar()
       const snow = biomeSnow ? float(0).toVar() : null
       if (biomeSnow) {
@@ -5070,7 +5073,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         If(cliff.lessThan(0.999), () => {
           // The land's own ground, as it lies beside it: the plain soil drew a pale strip behind every sill (#1364).
           if (mouth && biomeGreen) {
-            soilCol.assign(mouthGround(atN, pixel!, mid, grit, pal.rockDark, pal.rockLight, { stonesOnly, leans: false }).xyz)
+            soilCol.assign(mouthEarth(uMouthEarth, mid, grit))
           } else if (plantTurf()) {
             const water = inlandWaterAt(at).toVar()
             soilCol.assign(alpinePlantSoil(at.y, mix(at.y, water.y, water.x).toVar(), mix(summit, zTop, zOn).toVar(), float(0), float(0), big, mid, grit,

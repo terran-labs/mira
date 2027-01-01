@@ -1,29 +1,35 @@
 /**
- * The floor of a cave's mouth on the green worlds (#1842): damp soil with gravel and stones in it, from the edge inwards.
- * The hill's turf used to run down into every cave as a bright lawn and stop there in a straight line.
+ * The ground of a cave's mouth on the green worlds (#1842): bare earth and gravel along the way in, turf in tongues beside it,
+ * and broken stone at the foot of the walls. The hill's turf used to run down into every cave as a bright lawn and stop there
+ * in a straight line.
  *
- * The hill's material draws it on a cave's lip (material.ts) and the cave's stone goes on with it (`groundColourPair`), both
- * from the same place on the ground, so nothing marks where the one mesh ends. It reads no texture: the packs are not bound
- * to the stone. One loop over the four stones nearest to a point, for stones and again for gravel, and only on a mouth's floor.
+ * This file says where each of them lies and how bright the earth is. What they look like is the hill's own: the earth and
+ * gravel of its ground pack (`pbrAlpineSurface`, `pbrLayeredGroundSurface`), so their colour and grain belong to the hill and no
+ * texture is read for a mouth alone. The cave's stone has no pack bound and goes on with the same earth in plain tones.
  */
-import { Fn, Loop, dot, float, floor, fract, int, max, mix, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
+import { dot, float, max, mix, select, smoothstep, vec2, vec3 } from 'three/tsl'
+import { LOOK_ARCHIPELAGO } from '../routeSurface'
 import { LOOK_ALPINE } from '../settings'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
-/** Worlds whose open ground is turf, moss or meadow: Alpine, the Archipelago and Mire. */
-const GREEN_LOOKS: readonly number[] = [LOOK_ALPINE, 3, 8]
-export const greenLook = (look: number): boolean => GREEN_LOOKS.includes(Math.round(look))
+/** Earth of each world whose open ground is turf, moss or meadow, linear: Alpine's lake bed fines, the Archipelago's pebble bank, Mire's mud. */
+const EARTH: Readonly<Record<number, readonly [number, number, number]>> = {
+  [LOOK_ALPINE]: [0.153, 0.124, 0.083],
+  [LOOK_ARCHIPELAGO]: [0.25, 0.215, 0.15],
+  8: [0.142, 0.1, 0.062],
+}
+export const greenLook = (look: number): boolean => Math.round(look) in EARTH
+export const mouthEarthOf = (look: number): readonly [number, number, number] => EARTH[Math.round(look)] ?? [0, 0, 0]
 
 export const MOUTH_GROUND = {
-  /** Metres under the hill at which turf begins to thin and at which none is left, and how far two fields of noise move that. */
-  from: 0.35, bare: 3.2, wander: 1.5, ragged: 0.7,
-  /** The floor's slope, as the normal's y: soil lies on it from `steep` up, and covers it from `level` up. */
+  /** The floor's slope, as the normal's y: earth lies on it from `steep` up, and covers it from `level` up. */
   steep: 0.6, level: 0.88,
-  /** Cells of stones and of gravel, metres. */
-  stone: 0.42, gravel: 0.12,
-  roughness: 0.84,
+  /** Bare ground: turf gives way by metres under the hill (`deep`) and along the way in (`way`), from `-from` on, over `span`. Two fields of noise break the edge. */
+  deep: 0.45, way: 1.5, from: 1.05, span: 0.55, wander: 0.55, ragged: 0.4,
+  /** Broken stone at a wall's foot: metres out from it, and how far it climbs the wall as a share of that. */
+  foot: 0.58, climb: 0.55,
   /** The rock of the edge: moss thins out over these metres under the hill, and the cave's own fresh stone comes in over those. */
   moss: [0.2, 2.6], fresh: [1.6, 4.2],
 } as const
@@ -40,63 +46,40 @@ export const mouthMoss = (rock: N, under: N, up: N, mid: N, fine: N): N => {
   return mix(vec3(rock), vec3(rock).mul(vec3(0.5, 0.62, 0.3)), share.mul(0.85))
 }
 
-/** How much of the ground is bare soil, 0 to 1, `under` metres below the uncut hill. `mid` and `fine` are the land's own noise. */
-export function mouthSoil(under: N, up: N, mid: N, fine: N): N {
+/**
+ * What covers a mouth's ground here: (bare ground of any kind, broken stone at a wall's foot), 0 to 1. `mark` is the vertex's own
+ * (mouthMarks.ts): metres from the foot of the wall, and how near the middle of the way in. `under` is metres below the uncut
+ * hill, `up` the slope as the normal's y, `mid` and `fine` the land's own noise.
+ */
+export function mouthCover(mark: N, under: N, up: N, mid: N, fine: N): N {
   const m = MOUTH_GROUND
-  return smoothstep(m.from, m.bare, float(under).add(float(mid).mul(m.wander)).add(float(fine).mul(m.ragged)))
-    .mul(smoothstep(0, m.from, under)).mul(smoothstep(m.steep, m.level, float(up).add(float(fine).mul(0.12))))
+  const bare = smoothstep(0, m.span, float(under).mul(m.deep).add(mark.y.mul(m.way)).sub(m.from).add(float(mid).mul(m.wander)).add(float(fine).mul(m.ragged)))
+    .mul(smoothstep(m.steep, m.level, float(up).add(float(fine).mul(0.12))))
+  const wide = float(fine).mul(0.34).add(float(mid).mul(0.24)).add(m.foot).clamp(0.24, 1).toVar()
+  const off = select(mark.x.greaterThan(0), mark.x.div(wide), mark.x.negate().div(wide.mul(m.climb)))
+  // Nothing at the hill's own edge, where no wall stands yet.
+  const broken = float(1).sub(smoothstep(0.4, 1.15, off)).mul(smoothstep(0.1, 0.7, under)).toVar()
+  return vec2(max(bare, broken), broken)
 }
 
-/** Stones in cells of 1: how high the nearest one stands here (1 its top, 0 its edge, below 0 bare soil), its tone, and its lean. */
-const stones = Fn(([at]: [N]) => {
-  const low = floor(at.sub(0.5)).toVar(), best = vec4(-1, 0.5, 0, 0).toVar()
-  Loop({ start: int(0), end: int(4), type: 'int', condition: '<' }, ({ i }: { i: N }) => {
-    const cell = low.add(vec2(i.mod(int(2)).toFloat(), i.div(int(2)).toFloat())).toVar()
-    const h = fract(vec3(cell.x, cell.y, cell.x).mul(vec3(0.1031, 0.103, 0.0973))).toVar()
-    h.addAssign(dot(h, h.yzx.add(33.33)))
-    const r = fract(h.xxy.add(h.yzz).mul(h.zyx)).toVar()
-    const d = at.sub(cell).sub(0.5).sub(r.xy.sub(0.5).mul(0.5)).div(r.z.mul(r.z).mul(0.34).add(0.14)).toVar()
-    // Broken stone, not marbles: six straight sides, askew, each stone turned and drawn out its own way.
-    const axis = r.xy.sub(0.497).normalize().toVar(), along = d.dot(axis).abs().toVar(), over = d.x.mul(axis.y).sub(d.y.mul(axis.x)).add(d.dot(axis).mul(0.22)).abs().toVar()
-    const k = float(1).sub(max(along.mul(0.95), along.mul(0.5).add(over.mul(r.y.mul(0.55).add(0.9))))).toVar()
-    best.assign(k.greaterThan(best.x).select(vec4(k, fract(r.x.mul(7.3).add(r.z.mul(3.1))), d), best))
-  })
-  return best
-}, { name: 'mouthStones', type: 'vec4', inputs: [{ name: 'at', type: 'vec2' }] } as never) as unknown as (at: N) => N
+/** Earth in the land's own broad and fine tones: damp and darker in the hollows, browner where it is fine. */
+export const mouthEarth = (earth: N, mid: N, fine: N): N =>
+  vec3(earth).mul(mix(float(0.74), float(1.1), smoothstep(-0.45, 0.4, mid))).mul(float(fine).mul(0.16).add(1))
+    .mul(mix(vec3(1.05, 1, 0.94), vec3(0.95, 1, 1.07), smoothstep(-0.4, 0.5, fine)))
+
+const bright = (c: N): N => dot(vec3(c), vec3(0.2126, 0.7152, 0.0722))
 
 /**
- * The bare floor at `at` (flat metres): its colour, and with `leans` in w how its stones lean (`mouthLean`).
- * `foot` is a pixel's width on the ground; stones finer than that give way to their mean tone.
- * A phone draws the stones alone, with the gravel's mean tone in the soil (`stonesOnly`), and only the mesh that lights the stones asks for `leans`.
+ * Earth with gravel and broken stone in it. `soil` and `stones` are photographs of packed ground and of broken stone, each as
+ * contrast round its own mean. The stones lie in patches, and close at a wall's foot (`broken`), where the earth is darkest.
  */
-export const mouthGround = (at: N, foot: N, mid: N, fine: N, rockDark: N, rockLight: N, { stonesOnly, leans }: { stonesOnly: boolean; leans: boolean }): N => {
-  const m = MOUTH_GROUND, dark = vec3(rockDark), light = vec3(rockLight)
-  // Earth is the rock worn fine, browner and, in here, damp: darkest in the hollows where water stands.
-  const dry = smoothstep(-0.45, 0.4, float(mid)).toVar()
-  const out = mix(vec3(dot(dark, vec3(0.2126, 0.7152, 0.0722))), dark, 0.5).mul(vec3(1.12, 0.9, 0.68))
-    .mul(mix(float(0.46), float(0.84), dry)).mul(float(fine).mul(0.42).add(1)).toVar()
-  const lean = leans ? vec2(0).toVar() : null
-  const lay = (size: number, share: N, strength: number, turn: number) => {
-    const s = stones(vec2(at.x.add(at.z.mul(turn)), at.z.sub(at.x.mul(turn))).mul(1 / size)).toVar()
-    const seen = float(1).sub(smoothstep(0.22, 0.7, float(foot).mul(1 / size))).toVar()
-    const lies = float(s.y).lessThan(share).select(float(1), float(0)).toVar()
-    // Some lie on the soil, some are sunk in it to the shoulders.
-    const sunk = fract(s.y.mul(5.3)).mul(0.45).toVar(), rise = s.x.sub(sunk).toVar(), on = smoothstep(0, 0.1, rise).mul(lies).toVar()
-    // Dusty and damp like the soil they lie in: with the rock's full tone they read as white crumbs from ten metres off.
-    const stone = mix(dark, light, fract(s.y.mul(13.7)).mul(0.45)).mul(mix(float(0.44), float(0.72), dry)).toVar()
-    // The soil is darkest right round a stone, where it holds the damp and no light comes.
-    const shade = mix(float(1), float(0.7), lies.mul(smoothstep(-0.3, 0, rise)).mul(float(1).sub(on)))
-    const close = mix(out.mul(shade), stone.mul(smoothstep(0, 0.35, rise).mul(0.24).add(0.8)), on)
-    out.assign(mix(mix(out, stone, float(share).mul(0.3)), close, seen))
-    lean?.addAssign(s.zw.mul(on).mul(float(1).sub(smoothstep(0.08, 0.4, rise).mul(0.8))).mul(seen).mul(strength))
-  }
-  if (stonesOnly) out.assign(mix(out, mix(dark, light, 0.22).mul(0.58), 0.16))
-  else lay(m.gravel, smoothstep(-0.5, 0.45, float(fine).mul(0.6).add(float(mid).mul(0.5))).mul(0.75).add(0.15).toVar(), 0.42, 0.37)
-  lay(m.stone, smoothstep(-0.2, 0.6, float(mid).add(float(fine).mul(0.3))).mul(0.5).add(0.1).toVar(), 0.6, -0.21)
-  if (!lean) return vec4(out, 0)
-  const l = lean.mul(0.25).add(0.5).clamp(0, 0.996)
-  return vec4(out, l.x.mul(255).floor().add(l.y))
+export const mouthGravel = (earth: N, soil: N, stones: N, broken: N, mid: N, fine: N): N => {
+  const grain = bright(stones).toVar()
+  const share = gravelShare(broken, mid, fine).add(grain.sub(1).clamp(-0.8, 0.9).mul(0.22))
+  const ground = vec3(earth).mul(mix(vec3(1), vec3(soil), 0.8)).mul(float(1).sub(float(broken).mul(0.34)))
+  const stone = mix(vec3(bright(earth)), vec3(earth), 0.6).mul(mix(vec3(grain), vec3(stones), 0.4).clamp(0.16, 2.1)).mul(float(1.06).sub(float(broken).mul(0.2)))
+  return mix(ground, stone, smoothstep(0.38, 0.62, share))
 }
-
-/** How the stones of `mouthGround` lean: what to add to the normal's x and z. */
-export const mouthLean = (ground: N): N => vec2(ground.w.floor().div(255), ground.w.fract()).sub(0.5).mul(4)
+/** How much of the ground is gravel, before its stones break the edge. */
+export const gravelShare = (broken: N, mid: N, fine: N): N =>
+  float(mid).mul(0.5).add(float(fine).mul(0.32)).add(0.3).clamp(0, 0.75).add(float(broken).mul(0.6)).clamp(0, 1)
