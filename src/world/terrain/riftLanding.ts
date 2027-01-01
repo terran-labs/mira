@@ -211,7 +211,7 @@ export function* surveyRift(data: TerrainData, sea: number) {
       }
       choices.sort((a,b) => b.score-a.score)
       let longDetour = false
-      const tried: Point[] = []
+      const tried: typeof choices = []
       for (const p of choices) {
         const { x,z,dx,dz } = p
         // Moving one cell rarely changes the pass the road must take.
