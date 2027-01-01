@@ -9,7 +9,7 @@ const { PI, sin, cos } = Math
 const { lerp, clamp } = THREE.MathUtils
 const { radius } = eye
 const pupil = color(0x100e16), umber = color(0x311c19), honey = color(0x80522e)
-const sclera = color(0xb7a995), wet = color(0xeafaff), ink = color(0x1b2532)
+const sclera = color(0xb7a995), ink = color(0x1b2532)
 
 class Surface {
   private points: number[] = []
@@ -17,10 +17,10 @@ class Surface {
   private reflections: number[] = []
   private triangles: number[] = []
 
-  point(x: number, y: number, z: number, shade: THREE.Color, glint = 0, amber = 0) {
+  point(x: number, y: number, z: number, shade: THREE.Color, amber = 0) {
     this.points.push(x, y, z)
     this.shades.push(shade.r, shade.g, shade.b)
-    this.reflections.push(glint, amber)
+    this.reflections.push(1, amber)
   }
 
   // A single pole, then rings running anticlockwise around local +Z.
@@ -50,16 +50,14 @@ class Surface {
 function globe(n: number, phase: number, near: boolean) {
   const lens = new Surface()
   lens.point(0, 0, radius, pupil)
-  // Centre a sample in the glint. Match the spacing across the pupil
-  // to the spacing round it so its reflection has a soft, round edge.
-  const start = near ? Math.atan2(.028, -.041) : 0
+  // Spend the rows on the iris. The reflected point is now drawn on
+  // the continuous cornea, even when it falls between two vertices.
   const rings = near
-    ? [.106, .15, .182, .208, .232, .254, .268, .28, .313, .39, .465, .502, .535, .56, .63, .78, .96, 1.16, 1.42, 1.78]
-    : [.245, .39, .54, .85, 1.32, 1.76]
+    ? [.11, .19, .255, .268, .28, .313, .39, .465, .502, .535, .56, .63, .78, .96, 1.32, 1.78]
+    : n > 7 ? [.18, .26, .30, .4, .47, .54, .6, .78, 1.32, 1.76] : [.245, .39, .54, .85, 1.32, 1.76]
   for (const angle of rings) {
     const r = radius * sin(angle)
     lens.ring(n, a => {
-      a += start
       const x = r * cos(a), y = r * sin(a)
       const ray = .58 + .22 * sin(17 * a + phase) + .18 * cos(29 * a - phase)
       const gold = ray * smooth(angle, .32, .44) * (1 - smooth(angle, .465, .51))
@@ -67,13 +65,10 @@ function globe(n: number, phase: number, near: boolean) {
       const white = mix(sclera, ink, .31 + .69 * smooth(angle, .67, .99))
       const shade = angle < .28 ? pupil.clone() : iris.lerp(white, smooth(angle, .56, .705))
       shade.multiplyScalar(1 - .43 * smooth(y, .017, .062))
-      const distance = Math.hypot(x + .041, y - .028)
-      const glint = near ? Math.exp(-((distance / .015) ** 2)) : n > 7 ? 1 - smooth(distance, .009, .042) : 0
-      shade.lerp(wet, glint)
       // Keep the black pupil. The warm reflection lies low on the iris.
       const rim = smooth(angle, .35, .455) * (1 - smooth(angle, .47, .53))
       const amber = (.036 + .45 * rim) * (.55 + .45 * ray) * (.65 - .35 * sin(a))
-      lens.point(x, y, radius * cos(angle), shade, glint, amber)
+      lens.point(x, y, radius * cos(angle), shade, amber)
     })
   }
   return lens.mesh()
@@ -93,7 +88,7 @@ export function whaleFace(ctx: Coat, root: THREE.Group, skull: THREE.Group, skul
     frame.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(tangent, up, normal))
     const iris = joint(frame, 'Iris', 0, 0, -eye.inset)
     batch.add(iris, true, batch.worn ? [] : [
-      globe(mobile ? 32 : 48, phase, true), globe(20, phase, false), globe(7, phase, false),
+      globe(mobile ? 48 : 64, phase, true), globe(32, phase, false), globe(7, phase, false),
     ])
     return { side, frame, iris }
   })

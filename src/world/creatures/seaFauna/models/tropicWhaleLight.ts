@@ -129,8 +129,12 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
   // A metre of slow undulation, a handspan of broken colour and finer
   // grain only at arm's length. The eye assemblies use local coordinates.
   const body = smoothstep(.34, .66, p.length())
+  // At grazing light the shortest normal variations on the pale throat
+  // catch the key in little dashes. Let the pleats carry its relief.
+  const throat = smoothstep(.15, .8, p.y.negate())
+  const jawRelief = throat.mul(smoothstep(3, 7, p.x))
   const dermal = makeSeaDermal(mobile, {
-    hideFreq: .24, grainFreq: .61, hideBump: .102, grainBump: .036, mask: body,
+    hideFreq: .24, grainFreq: .39, hideBump: .085, grainBump: .018, mask: body.mul(jawRelief.mul(.85).oneMinus()),
   })
   coat.normalNode = dermal.normal
   const warp = dermal.mottle, grain = dermal.leather
@@ -138,14 +142,14 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
   // Each cheek has a tapered old scrape behind the eye. A shorter,
   // partly healed mark crosses the shoulder. Keep the star centres clear.
   const run = p.x.sub(8.63)
-  const trace = p.y.sub(.48).add(run.mul(.23)).add(warp.mul(.084)).add(grain.mul(.044))
+  const trace = p.y.sub(.48).add(run.mul(.23)).add(warp.mul(.084)).add(grain.mul(.025))
   const shoulderX = uniform(3.6 + 1.7 * randomStream(seed)())
   const healed = p.x.sub(shoulderX).sub(p.y.mul(.65)).add(warp.mul(.12)).add(p.z.mul(.18))
   const weathered = uniform(age === 'calf' ? .08 : 1)
-  const scar = smoothstep(.012, .089, trace.abs()).oneMinus()
-    .mul(smoothstep(.18, 1.21, run.abs()).oneMinus())
-    .add(smoothstep(.016, .13, healed.abs()).oneMinus()
-      .mul(smoothstep(.12, 1.17, p.y.sub(.85).abs()).oneMinus()).mul(.7))
+  const scar = smoothstep(.01, .108, trace.abs()).oneMinus()
+    .mul(smoothstep(.28, 1.48, run.abs()).oneMinus())
+    .add(smoothstep(.014, .12, healed.abs()).oneMinus()
+      .mul(smoothstep(.09, .91, p.y.sub(.85).abs()).oneMinus()).mul(.7))
     .mul(smoothstep(1.28, 2.1, z)).mul(near).mul(weathered).mul(ink.oneMinus())
   const down = p.y.negate().max(.01)
   // The throat's sculpted meridians cast a soft shadow. Retire it
@@ -168,7 +172,7 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
   const folds = smoothstep(.014, .107, crease.abs()).oneMinus()
     .add(smoothstep(.01, .085, crease.add(.29).sub(run.mul(.055)).abs()).oneMinus().mul(.58))
     .mul(cheek)
-  const detail = grain.mul(.15).add(dermal.grain.mul(.042)).mul(near)
+  const detail = grain.mul(.13).add(dermal.grain.mul(.024).mul(jawRelief.oneMinus())).mul(near)
     .sub(shadow.mul(.28)).sub(folds.mul(.21)).add(1)
   // The level of the live swell sweeps the narrow reflections across the
   // curved cheek. The last hand's breadth above it carries a wet film.
@@ -216,16 +220,17 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
     const patch = grain.mul(.55).add(warp.mul(.45))
     const marking = smoothstep(.01, .34, stripe.add(grain.mul(.11)).abs()).oneMinus()
       .mul(smoothstep(-.52, .65, patch))
-    const cut = smoothstep(.28, .75, grain).mul(near)
+    // A narrow match on the vertical component painted a bright band
+    // across the back even without an environment map. Follow the whole
+    // reflection vector and let broad changes in roughness break it up.
+    const cut = smoothstep(-.6, .8, grain).mul(near)
     const view = cameraPosition.sub(positionWorld).normalize()
     const sky = view.add(water.sun).add(vec3(0, water.sun.y.min(0).negate().add(1.6), 0)).normalize()
     const bright = normalWorld.dot(water.sun).clamp()
-    const track = normalWorld.y.sub(sky.y).add(patch.mul(.022)).add(cut.mul(.024))
-      .add(sin(air.mul(3.5).add(warp)).mul(.018))
-    const gleam = smoothstep(.01, .105, track.abs()).oneMinus()
-      .mul(bright).mul(smoothstep(.05, .6, normalWorld.dot(view))).mul(cut.mul(.84).oneMinus())
+    const gleam = normalWorld.dot(sky).clamp().pow(8).mul(bright)
+      .mul(smoothstep(.05, .6, normalWorld.dot(view))).mul(cut.mul(.54).oneMinus())
     const blue = vec3(.008, .017, .036).mul(patch.mul(.53).add(1))
-    const slate = blue.add(vec3(.042, .061, .071).mul(marking)).add(vec3(.078, .09, .106).mul(gleam))
+    const slate = blue.add(vec3(.021, .032, .038).mul(marking)).add(vec3(.027, .036, .045).mul(gleam))
     // The water beside her reflects the horizon at a grazing angle and
     // goes dark from above. Fade the film with the sea's scattered light.
     // Only the wet curve along the ridge catches the last pink of the sky.
@@ -240,7 +245,6 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
     const sheet = smoothstep(.04, .92, front).mul(water.runoff)
     const damp = mix(float(1), sheet.mul(.42).add(.48), smoothstep(.025, .22, air))
     const above = night.mul(smoothstep(-.04, .06, air))
-    const throat = smoothstep(.15, .8, p.y.negate())
     // The wet throat faces the water. Keep it subdued through dusk
     // as the world light falls, including on the middle coat.
     const shade = film.mul(throat.mul(.66).oneMinus())
@@ -259,15 +263,20 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
     }
     // Only the film in air reflects a distinct sun. Underwater the
     // flippers and crown take the broad sky light across their surface.
-    const wetRoughness = dermal.roughness.sub(damp.mul(.108))
+    const wetRoughness = dermal.roughness.sub(damp.mul(.047)).add(jawRelief.mul(.045))
     const exposed = mix(wetRoughness, float(SEA_SKIN_ROUGHNESS), above.mul(mouth).max(slit))
     coat.roughnessNode = skipInNormalsPrePass(mix(dermal.roughness, exposed, smoothstep(-.12, .08, air)), float(1))
   }
-  const healedHide = mix(albedo, vec3(.48, .55, .54), scar.mul(.24))
+  const healedHide = mix(albedo, vec3(.48, .55, .54), scar.mul(.34))
   coat.colorNode = skipInNormalsPrePass(healedHide.mul(hide).mul(detail), materialColor.rgb)
-  // The eye joins the coat at middle distance. Its two reflection masks
-  // follow the iris through that switch and fold under the lid in a blink.
-  const reflected = vec3(.39, .53, .68).mul(uv().x).mul(night).mul(direct.mul(.45).add(.63))
+  // The eye joins the coat at middle distance. Its local coordinates
+  // stay with the iris, so a glint never spreads over a whole triangle.
+  const spot = p.xy.sub(vec2(-.041, .028))
+  const width = mix(float(.019), float(.03), smoothstep(6, 30, distance))
+  const glint = smoothstep(0, width.mul(width), spot.dot(spot)).oneMinus()
+    .mul(uv().x).mul(smoothstep(.2, .26, p.z)).mul(smoothstep(32, 62, distance).oneMinus())
+  gloss.roughness = .37
+  const reflected = vec3(.47, .58, .64).mul(glint).mul(direct.mul(.37).add(.68))
     .add(vec3(.16, .067, .021).mul(uv().y).mul(light))
   // Keep the established distant brightness. At arm's length suppress
   // the last few quantised mask values before they can outline the glow.
