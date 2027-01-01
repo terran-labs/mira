@@ -396,24 +396,14 @@ export class ReyDrape {
     this.groundNormalTorso.copy(this.ground.normal).transformDirection(this.invTorsoWorld).normalize()
 
     this.writeTail(speed, board, glide, safeTail, safeLift, bounded(flick, -1, 1), free)
-    const wound = p.transferring ? 0 : this.rig.capeReel?.retraction ?? 0
-    const { width, shoulder, drop } = this.detail
-    // Cloth and tail share one draw. At full take-up submit only the tail
-    // and let the first exposed fold start with fresh, stationary threads.
-    const first = wound === 1 ? width * (shoulder + drop) * 6 : 0
-    this.object.geometry.setDrawRange(first, this.object.geometry.index!.count - first)
-    if (wound === 1) this.clothInitialized = false
-    else {
-      this.prepareContacts(p, seat)
-      this.writeCape(
-        p, speed, forward, lateral, vertical, safeGather, loose, clearance,
-        dt, !!p.reset, grab, seat, hearth,
-      )
-      if (safeGather && safeLift > 1.15) this.drapeOverTail(safeGather, safeLift, safeTail)
-      if (seat || flight) this.foldIntoSeat(seat, flight)
-      if (wound > 0) reelCloth(this.position, width, shoulder, drop, wound)
-      this.clampRigBounds()
-    }
+    this.prepareContacts(p, seat)
+    this.writeCape(
+      p, speed, forward, lateral, vertical, safeGather, loose, clearance,
+      dt, !!p.reset, grab, seat, hearth,
+    )
+    if (safeGather && safeLift > 1.15) this.drapeOverTail(safeGather, safeLift, safeTail)
+    if (seat || flight) this.foldIntoSeat(seat, flight)
+    this.clampRigBounds()
     this.position.needsUpdate = true
     this.object.geometry.computeVertexNormals()
   }
@@ -779,6 +769,7 @@ export class ReyDrape {
   }
 
   private prepareContacts(p: ReyPoseInput, seat: number): void {
+    if (!p.transferring && this.rig.capeReel?.retraction === 1) return
     this.capsuleCount = 0
     this.capsule(this.point.set(0, .03, 0), this.cross.set(0, .27, 0), .195)
     this.capsule(this.point.set(-.09, -.04, 0).applyMatrix4(this.invTorsoLocal),
@@ -931,6 +922,15 @@ export class ReyDrape {
     const { width, shoulder, drop } = this.detail
     const columns = width + 1
     const { depth: foldDepth, hemRise } = this.capeFolds
+    const wound = p.transferring ? 0 : this.rig.capeReel?.retraction ?? 0
+    // Cloth and tail share one draw. At full take-up submit only the tail
+    // and let the first exposed fold start with fresh, stationary threads.
+    const first = wound === 1 ? width * (shoulder + drop) * 6 : 0
+    this.object.geometry.setDrawRange(first, this.object.geometry.index!.count - first)
+    if (wound === 1) {
+      this.clothInitialized = false
+      return
+    }
     // Keep a rearward minimum against the moving limbs, including reverse motion.
     const reach = 0.18 * this.tow + this.clearance
     const pitch = clamp(0.27 + this.lift + 0.38 * this.gravity.z + reach, 0.23 + reach, 1.24)
@@ -1024,6 +1024,7 @@ export class ReyDrape {
         this.write(index, this.torsoMatrix, v.x, v.y, v.z)
       }
     }
+    if (wound > 0) reelCloth(this.position, width, shoulder, drop, wound)
   }
 
   private armClearance(arm?: ReyRig['leftArm']): number {

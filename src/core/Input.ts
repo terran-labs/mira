@@ -96,10 +96,10 @@ export class Input {
   readonly state: InputState = emptyInput()
   /** Additive UI controls. Special and zorb remain toggles on state; see `toggleZorb`. */
   readonly external: Partial<Omit<InputState, 'special' | 'zorb'>> = {}
-  /** E/Q also drive vertical trim for the hovercraft's submarine mode. */
-  hoverSubTrim = false
   /** While swimming Rey shares submarine trim. R remains available to close portals. */
   reySwimming = false
+  /** E/Q also drive vertical trim for the hovercraft's submarine mode. */
+  hoverSubTrim = false
   private strafeEnabled = false
   /** The hovercraft uses these physical keys separately from gamepad yaw and throttle. */
   get hoverStrafeEnabled(): boolean { return this.strafeEnabled }
@@ -222,6 +222,7 @@ export class Input {
     this.throttlePresses.push({ source, direction, kind, at: atMs / 1000 })
   }
   private throttleDown(source: string, direction: number, timeMs: number): void {
+    if (this.reySwimming && source.startsWith('Key')) return
     if (this.throttleButtons.has(source)) return
     const overlap = this.throttleButtons.size > 0
     this.throttleButtons.add(source)
@@ -302,10 +303,8 @@ export class Input {
         this.throttleEdge('driveKeys', 0, 'cancel', e.timeStamp)
       }
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.cancelThrottle()
-      if (!this.reySwimming) {
-        if (e.code === 'KeyR' || (e.code === 'KeyE' && !this.strafeEnabled)) this.throttleDown(e.code, 1, e.timeStamp)
-        if (e.code === 'KeyF' || (e.code === 'KeyQ' && !this.strafeEnabled)) this.throttleDown(e.code, -1, e.timeStamp)
-      }
+      if (e.code === 'KeyR' || (e.code === 'KeyE' && !this.strafeEnabled)) this.throttleDown(e.code, 1, e.timeStamp)
+      if (e.code === 'KeyF' || (e.code === 'KeyQ' && !this.strafeEnabled)) this.throttleDown(e.code, -1, e.timeStamp)
       if (e.code === 'Space') {
         this.pressSpecial(true)
         e.preventDefault()
