@@ -485,13 +485,17 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
 
   // Face the first bowl through an open, dry route. Never turn the
   // starting grid into a wall or a base to advertise a raceway.
-  const bowl = data.mireCourse?.tracks[0]
+  const gate = data.mireCourse?.entrance
+  const bowl = gate ?? data.mireCourse?.tracks[0]
   if (bowl && !hemmed) {
     const dx = wrapDelta(x, bowl.x, size), dz = wrapDelta(z, bowl.z, size)
     const solids = data.spaceBases?.[0] ? spaceBaseSteerSolids(data.spaceBases[0]) : []
     let best = 0
     for (const [i, b] of ring.entries()) {
-      if (b.closed || b.waterNear || !b.drives || b.clearance < Math.min(room, 5)) continue
+      if (b.waterNear || !b.drives || b.clearance < Math.min(room, 5)) continue
+      // A rise beyond the gate can close the skyline. Only the surveyed
+      // line with two clear tips can take that bearing. Check solids below.
+      if (b.closed && (!gate || gate.dx * dxs[i] + gate.dz * dzs[i] < .999)) continue
       const ahead = dx * dxs[i] + dz * dzs[i]
       if (ahead <= best) continue
       // Check the physical width of the way out. A building's centre

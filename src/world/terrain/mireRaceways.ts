@@ -1,3 +1,4 @@
+import { CHASE_STAND } from '../../core/chaseStand'
 import { HeightSampler } from './sampler'
 import { laneDrives } from '../architecture/siteFootprint'
 import { spaceBaseBare, spaceBaseSolids } from '../architecture/baseFootprint'
@@ -9,7 +10,7 @@ type Point = { x: number; z: number }
 type Lane = Point & { dx: number; dz: number }
 export type Raceway = Lane & { radius: number; straight: number; floor: number; bend: number; crossing?: boolean }
 export type Shale = Lane & { length: number; width: number; rise: number; foot: number; variant: number }
-export type MireCourse = { tracks: Raceway[]; slabs: Shale[]; surface: Uint8Array }
+export type MireCourse = { tracks: Raceway[]; entrance?: Lane & {dist:number}; slabs: Shale[]; surface: Uint8Array }
 
 // Reserve crossed cells, including the space to land and drive around a jump.
 // Index the existing terrain once. No extra work goes into height queries.
@@ -45,7 +46,7 @@ export function meadow(data: TerrainData) {
     }
     for (const p of b.caveGround ?? []) reserve(p.x, p.z, p.r + 4)
     if (b.featured) {
-      reserve(b.featured.x, b.featured.z, 58)
+      reserve(b.featured.x, b.featured.z, 40)
       for (const p of b.featured.spots ?? []) reserve(p.x, p.z, 12)
     }
   }
@@ -63,7 +64,14 @@ export function meadow(data: TerrainData) {
       sum[i] = sum[i - n] + count
     }
   }
-  function open(x: number, z: number, rx: number, rz: number) {
+  const pad = data.spaceBases?.[0]?.featured
+  function open(x: number, z: number, rx: number, rz: number, nearPad = false) {
+    if (pad && !nearPad) {
+      const u = Math.abs(x-pad.x), v = Math.abs(z-pad.z)
+      const a = Math.max(0, Math.min(u,size-u)-rx-cell)
+      const b = Math.max(0, Math.min(v,size-v)-rz-cell)
+      if (a*a+b*b < (58+cell)*(58+cell)) return false
+    }
     const l = Math.floor((x + half - rx) / cell) - 1,
       r = Math.floor((x + half + rx) / cell) + 1
     const a = Math.floor((z + half - rz) / cell) - 1,
@@ -240,12 +248,68 @@ export function planMire(data: TerrainData): MireCourse {
   const crossing = tracks.find((t) => t.straight)
   if (crossing) crossing.crossing = true
 
+  // A pair of upright shale lips frames the drive out. Keep the gap
+  // clear, including the grass between the driver's eye and both tips.
+  const gate = (tight: boolean) => {
+
+    const eye = height(pad.x, pad.z) + CHASE_STAND.up
+    const bend = .75 * 1.772453850905516 / size // Default draw curvature, independent of client preferences.
+    const target = tracks[0] ?? home
+    if (!target) return
+    const vx = wrap(target.x-pad.x), vz = wrap(target.z-pad.z)
+    const mag = Math.max(1,length2D(vx,vz))
+    let dx = 0, dz = -1, best = -Infinity
+    let pick: {x:number;z:number;dx:number;dz:number;dist:number} | undefined
+    const spread=tight?8:11
+    for (let i=0; i<48; i++) {
+      // Advance by one bearing of the arrival survey.
+      const prev = dx
+      dx = dx*.9914448613738104 + dz*.13052619222005157
+      dz = dz*.9914448613738104 - prev*.13052619222005157
+      const line = (dx*vx+dz*vz)/mag
+      if (line*7+7 < best) continue
+      if (sight.some(b=>b.x*dx+b.z*dz>0 && Math.abs(b.x*dz-b.z*dx)<b.r+6)) continue
+      if (!laneDrives(height,pad,-dx,-dz,45)) continue
+      for(let dist=tight?54:72;dist<=(tight?220:164);dist+=tight?4:8){
+        const x=wrap(pad.x+dx*dist),z=wrap(pad.z+dz*dist)
+        const rx=20*Math.abs(dx)+21*Math.abs(dz),rz=20*Math.abs(dz)+21*Math.abs(dx)
+        if(tight ? !open(x-dx*6,z-dz*6,13,13,true) || used.some(q=>Math.abs(q.x-x)<q.rx+9 && Math.abs(q.z-z)<q.rz+9) : !free(x-dx*6,z-dz*6,rx,rz))continue
+        let margin=8
+        for(const side of [-spread,spread]){
+          const ex=x-dz*side,ez=z+dx*side
+          const t=height(ex,ez),toe=height(ex-dx*20,ez-dz*20)
+          if(Math.abs(t-toe)>(tight?6:3.5)){margin=-1; break}
+          const rise=Math.min(t+(tight?5.85:5.2),toe+8)-eye-(dist+CHASE_STAND.behind)*(dist+CHASE_STAND.behind)*bend
+          for(let a=-4;a<dist-14;a+=2){
+            const f=(a+CHASE_STAND.behind)/(dist+CHASE_STAND.behind)
+            const y=height(pad.x+dx*a-dz*f*side,pad.z+dz*a+dx*f*side)
+            if(y<.3){margin=-1;break}
+            margin=Math.min(margin,rise+(eye-y+(a+CHASE_STAND.behind)*(a+CHASE_STAND.behind)*bend)/f)
+          }
+          if(margin<.5)break
+        }
+        if(margin<.5)continue
+        const score=line*7+Math.min(5,margin)-dist*.035
+        if(score>best){best=score;pick={x,z,dx,dz,dist}}
+        if(margin>2)break
+      }
+    }
+    if(!pick)return
+    const p=pick
+    for(const side of [-spread,spread]){
+      slabs.push({x:p.x-p.dz*side,z:p.z+p.dx*side,dx:p.dx,dz:p.dz,
+        length:23,width:tight?9:11,rise:tight?6:side<0?5.4:6,variant:side<0?0:2,foot:0})
+    }
+    return p
+  }
+
+
   // A row reserves both verges, the run-up and the landing past the last lip.
-  for (let i = 0; i < 9000 && slabs.length < 30; i++) {
+  for (let i = 0; i < 9000 && slabs.length < 28; i++) {
     const key = hash2(i, 17, seed)
     const x = cell * ((key & 65535) % (n - 1)) - half,
       z = cell * ((key >>> 16) % (n - 1)) - half
-    const count = Math.min(30 - slabs.length, i < 600 ? 3 : i < 2200 ? 2 : 1)
+    const count = Math.min(28 - slabs.length, i < 600 ? 3 : i < 2200 ? 2 : 1)
     const turn = (key & 65536) !== 0,
       sign = key & 2 ? 1 : -1
     const dx = turn ? 0 : sign,
@@ -288,7 +352,9 @@ export function planMire(data: TerrainData): MireCourse {
     used.push({ x, z, rx, rz })
   }
   sharpen(data, open, used)
-  return { tracks, slabs, surface: new Uint8Array(n * n) }
+  const entrance=gate(false)??gate(true)
+  if(entrance) slabs.unshift(...slabs.splice(-2))
+  return { tracks, slabs, entrance, surface: new Uint8Array(n * n) }
 }
 
 /** Crossfall increases continuously from 8 to 39 degrees. The final
@@ -421,13 +487,28 @@ export function shapeMire(data: TerrainData, course: MireCourse) {
       heights[k] = hi-lo > 2*step ? (lo+hi)*0.5 : Math.max(hi-step, Math.min(lo+step, heights[k]))
     }
   }
+  const lane = course.entrance
+  if (lane) {
+    const {x,z,dx,dz,dist}=lane
+    for(let d=-dist+14;d<21;d+=cell*.5){
+      const span = 3 + 2*smoothstep(-dist+14,-dist+36,d) - 3*smoothstep(-4,20,d)
+      for(let u=-span;u<=span;u+=cell*.5){
+        const i = Math.floor((x+d*dx-u*dz+size/2)/cell+.5)
+        const j = Math.floor((z+d*dz+u*dx+size/2)/cell+.5)
+        const k = ((j+n-1)%(n-1))*n+(i+n-1)%(n-1)
+        if (data.roadDist[k]>ROAD_FLAT_HALF+cell && heights[k]>1)
+          course.surface[k] = Math.abs(u)<3?2:1
+      }
+    }
+  }
   const ground = new HeightSampler(data)
   for (const s of course.slabs) {
     const toe = ground.heightAt(s.x - s.length * s.dx, s.z - s.length * s.dz)
     const top = ground.heightAt(s.x, s.z)
     s.foot = toe - .26
     s.rise = Math.min(.42 * s.length, Math.max(.19 * s.length, top + s.rise - s.foot))
-    stamp(s, s.length + 8, shaleBed)
+    stamp(s, s.length + 8, (p,x,z,y,mask,k) =>
+      data.roadDist[k] <= ROAD_FLAT_HALF + cell || y < 2 ? y : shaleBed(p,x,z,y,mask,k))
   }
 }
 
