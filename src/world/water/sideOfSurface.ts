@@ -178,7 +178,7 @@ const splitSurfWorldVec = new THREE.Vector4(2048, 1 / 2048, 3.0, 1 / 4.5)
 /** Shared terrain bed height texture for surf-break shoaling inside the water-split shader (#599). */
 const splitBedMap: N = texture(NO_BED)
 const splitBedFrameVec = new THREE.Vector4(1 / 2048, 0, 0, 1)
-const splitBedFrame = uniform(splitBedFrameVec).setGroup(renderGroup).onRenderUpdate(() => splitBedFrameVec)
+export const splitBedFrame = uniform(splitBedFrameVec).setGroup(renderGroup).onRenderUpdate(() => splitBedFrameVec)
 
 /** Wire the active terrain bed texture into the water-split shader so surf breaks shoal identically to surface.ts. */
 export function setWaterSplitBed(bed: WaterBed | null): void {
@@ -382,7 +382,7 @@ const waterSplitSwellMarginNode = uniform(SWELL_CULL_MARGIN).setGroup(renderGrou
   syncSwell(frame)
   return swellMarginVal
 })
-const seaLevelDelta = uniform(0).setGroup(renderGroup).onRenderUpdate(() =>
+export const seaLevelDelta = uniform(0).setGroup(renderGroup).onRenderUpdate(() =>
   splitState.swell > 0.5 && Number.isFinite(waterField.seaLevel) ? splitState.level - waterField.seaLevel : 0,
 )
 

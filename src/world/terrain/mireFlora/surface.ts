@@ -1,14 +1,15 @@
 import * as T from 'three/webgpu'
 import {
-  Fn, attribute, float, mix, modelWorldMatrix, normalViewGeometry, positionLocal, positionPrevious, positionWorld, positionViewDirection,
+  Fn, attribute, float, mat4, mix, modelWorldMatrix, normalViewGeometry, positionLocal, positionPrevious, positionWorld, positionViewDirection,
   sin, smoothstep, texture, uniform, varying, vec3, vec4,
 } from 'three/tsl'
-import { applyCurve } from '../../curve'
+import { applyCurve, batchCurvePivot } from '../../curve'
 import { rootInGround } from '../vegBlend'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { lodDitherKeep } from '../../lod/lodFadeNode'
 import { MIRE_LOOK } from '../../water/mireGlow'
-import { drawnWaterLift } from '../../water/drawnWaterLift'
+import { drawnPadLift } from '../../water/drawnWaterLift'
+import { lensBlend } from '../../water/drawnSurface'
 import { BarkMaterial } from '../barkGround'
 import { rng } from '../noise'
 
@@ -132,7 +133,13 @@ export function surface(atlas: T.Texture, masked: boolean, land?: Clock, clock: 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     material.positionNode = Fn((_: unknown[], builder: any) => {
       const p = positionLocal.toVar()
-      p.y.addAssign(drawnWaterLift(modelWorldMatrix.mul(vec4(p, 1)).xz))
+      const above = lensBlend.oneMinus()
+      const lift = drawnPadLift(modelWorldMatrix.mul(vec4(p, 1)).xz, above).toVar()
+      // Keep a shallow curl against the wave. The whole plant eases down
+      // with the lens, but only the leaf (tissue.w = -1) uncurls.
+      const base = batchCurvePivot('instance', mat4()).y
+      const lip = p.y.sub(base).mul(pad).mul(.9)
+      p.y.addAssign(lift.x.sub(lensBlend.mul(lip.add(.18))).sub(lift.y.mul(lip.add(.015))))
       if (builder.needsPreviousData()) positionPrevious.addAssign(p.sub(positionLocal))
       return p
     })()
