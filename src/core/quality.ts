@@ -339,6 +339,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'post.cloudShape': [0, 0, 0, 0, D, D],
   // The see-through edge of a shaped cloud (#859): a row for the same reason, and read by nothing where there is no shape.
   'post.cloudSoftEdge': [D, D, D, D, D, D],
+  // The see-through rim of the plain cloud (#1053): High's look, and read by nothing where a cloud has a shape. One value for
+  // every level, for the same reason and because an automatic step down reads it live.
+  'post.cloudThinEdge': [D, D, D, D, D, D],
+  'post.cloudThinAir': [D, D, D, D, D, D],
   // Full-resolution high cloud layers inline +47 KB / +92 branches into the native fullscreen
   // composite shader; keep them in the sub-resolution cloud pass below Cinematic on desktop
   // and below Ultra on mobile (MOBILE_PRESET_OVERRIDES).
@@ -558,6 +562,9 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'post.cloudLightTaps': [2, 2, 2, 2, 2, 3],
   // No phone level takes the steps a cloud's shape needs (OUTLINE_STEPS).
   'post.cloudShape': [0, 0, 0, 0, 0, 0],
+  // The owner chose the soft rim for High on computers (#1053). Phones march plain clouds at Cinematic and Ultra and keep them as they were.
+  'post.cloudThinEdge': [0, 0, 0, 0, 0, 0],
+  'post.cloudThinAir': [0, 0, 0, 0, 0, 0],
   'post.cloudHighRes': [false, false, false, false, false, D],
   'post.cloudChromaClamp': [false, false, false, false, D, D],
   'post.cloudAdaptive': [false, false, false, false, D, D],
