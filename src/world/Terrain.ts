@@ -194,6 +194,14 @@ export interface RailLine {
   readonly closed: boolean
 }
 
+/** Fixed social sites whose centres are separate from map markers. */
+export interface GatheringSite {
+  kind: 'hearth' | 'town' | 'port' | 'choir'
+  x: number
+  y: number
+  z: number
+}
+
 export interface Terrain {
   /**
    * Candidates whose horizontal bounds overlap the search, in a reused read-only list. A rail
@@ -488,6 +496,7 @@ export interface Terrain {
   geography?(): readonly GeographyPlace[]
   prepareGeckoVisit?(): Promise<void>
   showGeckoVisit?(): void
+  gatheringSites?(): readonly GatheringSite[]
   readonly geckoRaves?: readonly { x: number; y: number; z: number; kind: 'reef' | 'cave' }[]
   /** Exact chamber landmark, queried only for a room-confirmed creator. */
   mapSanctum?(cave: CavernPlacement): { x: number; z: number } | null
