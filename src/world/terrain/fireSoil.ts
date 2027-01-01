@@ -1,0 +1,113 @@
+import { wrapCoord, wrapDelta } from '../../../shared/wrap'
+import { cachedCavity } from './cavity'
+import { nearWeldedRock } from './caves/cavernLayout'
+import type { TerrainData } from './generate'
+import { smoothstep } from './noise'
+import { kalraithObsidianZone, volcanicSoilShare } from './regionalGeology'
+import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
+
+// The landform pass supplies the unweathered deposit on the height lattice,
+// including its duplicate borders. Older generators supply only the bedrock.
+type Land = TerrainData & { fireSoil?: Float32Array }
+export const hasFireDeposit = (data: Land) => !!data.fireSoil
+
+// Legacy chunks have no atlas. Negative volcanic attributes carry both
+// values. Cave walls and launch meshes still supply ordinary rock in [0,1].
+export function packFireRock(rock: number, soil: number) {
+  return -1 - Math.round(rock * 4096) - .5 * soil
+}
+
+export function meanFireRock(a: number, b: number) {
+  if (a >= 0) return (a + b) * .5
+  const ra = Math.floor(-a), rb = Math.floor(-b)
+  return -Math.round((ra + rb) * .5) + ((a + ra) + (b + rb)) * .5
+}
+
+const grids = new WeakMap<Land, ReturnType<typeof makeGrid>>()
+
+export const FIRE_DRAWN_SOIL = .55
+export const ROOT_UP = .9396926207859084 // cos(20°)
+
+/** The same triangle feeds the road atlas, legacy terrain chunks, wheels and roots.
+ * A zero cache byte means unseen. Work only on visited vertices until the atlas
+ * visits the rest in strips. An edit replaces the height array. */
+export function fireSoilGrid(data: Land) {
+  let grid = grids.get(data)
+  if (!grid || grid.heights !== data.heights || grid.deposit !== data.fireSoil) {
+    grid = makeGrid(data)
+    grids.set(data, grid)
+  }
+  return grid
+}
+
+function makeGrid(data: Land) {
+  const { size, cell, resolution: row, heights, volcanic, roadDist, fireSoil: deposit } = data
+  const n = row - 1, half = size / 2
+  const cache = new Uint8Array(n * n)
+  const cavity = deposit ? null : cachedCavity(data).cavity
+
+  // Reserve the hot strip before planting. Only walk lattice points in
+  // each segment's bounds, including short reaches across the world seam.
+  function clear(a: { x: number; z: number }, radius: number, b = a) {
+    const x = (a.x + half) / cell, z = (a.z + half) / cell
+    const dx = wrapDelta(a.x, b.x, size) / cell, dz = wrapDelta(a.z, b.z, size) / cell
+    const r = radius / cell + .75, d2 = dx * dx + dz * dz
+    const x1 = x + Math.max(0, dx) + r, z1 = z + Math.max(0, dz) + r
+    for (let j = Math.ceil(z + Math.min(0, dz) - r); j <= z1; j++) {
+      for (let i = Math.ceil(x + Math.min(0, dx) - r); i <= x1; i++) {
+        const t = d2 ? Math.max(0, Math.min(1, ((i - x) * dx + (j - z) * dz) / d2)) : 0
+        const u = i - x - dx * t, v = j - z - dz * t
+        if (u * u + v * v <= r * r) cache[((j % n + n) % n) * n + (i % n + n) % n] = 1
+      }
+    }
+  }
+  for (const pad of data.layout?.spawns ?? []) clear(pad, PAD_SURFACE_RADIUS)
+  for (const river of data.lava?.rivers ?? []) {
+    if (river.source) clear(river.source, river.source.radius)
+    const p = river.points
+    for (let i = 1; i < p.length; i++) clear(p[i - 1], river.width * .5, p[i])
+  }
+  for (const pool of data.lava?.pools ?? []) clear(pool, pool.radius)
+  if (data.lava?.lake) clear(data.lava.lake, data.lava.lake.radius)
+
+  function soil(ix: number, iz: number, i: number, k: number) {
+    const y = heights[i]
+    if ((!data.settings.dry && y < 1) || roadDist?.[i] <= ROAD_WIDTH * .5 + .5 * cell) return 0
+    if (deposit ? !(deposit[i] > 0) : y > 46 || volcanic[i] > .36 || cavity![k] < -.05) return 0
+    const dx = heights[ix ? i - 1 : i + n - 1] - heights[i + 1]
+    const dz = heights[iz ? i - row : i + row * (n - 1)] - heights[i + row]
+    const up = 2 * cell / Math.sqrt(dx * dx + dz * dz + 4 * cell * cell)
+    const x = ix * cell - half, z = iz * cell - half
+    // Cut banks show earth up to 43°, then expose the glass by 57°.
+    // The planting limit is independent of the colour of these beds.
+    let cover: number
+    if (deposit) cover = smoothstep(.544639, .731354, up) * Math.min(1, deposit[i])
+    else {
+      if (up <= .91) return 0
+      const weathered = volcanicSoilShare(y, up, volcanic[i], kalraithObsidianZone(x, z, size))
+      cover = smoothstep(.77, .97, weathered) * smoothstep(-.05, .063, cavity![k])
+    }
+    return cover > 0 && !nearWeldedRock(data, x, z) ? cover : 0
+  }
+
+  function corner(ix: number, iz: number) {
+    if (ix === n) ix = 0
+    if (iz === n) iz = 0
+    const k = iz * n + ix
+    if (!cache[k]) cache[k] = 1 + Math.round(254 * soil(ix, iz, k + iz, k))
+    return (cache[k] - 1) / 254
+  }
+
+  function at(x: number, z: number) {
+    if (!Number.isFinite(x + z)) return 0
+    const u = (wrapCoord(x, size) + half) / cell, v = (wrapCoord(z, size) + half) / cell
+    const ix = Math.min(n - 1, Math.floor(u)), iz = Math.min(n - 1, Math.floor(v))
+    const a = u - ix, b = v - iz
+    const right = corner(ix + 1, iz), down = corner(ix, iz + 1)
+    return a + b <= 1
+      ? corner(ix, iz) * (1 - a - b) + right * a + down * b
+      : corner(ix + 1, iz + 1) * (a + b - 1) + right * (1 - b) + down * (1 - a)
+  }
+
+  return { corner, at, heights, deposit }
+}

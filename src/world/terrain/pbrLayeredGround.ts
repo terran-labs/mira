@@ -80,7 +80,7 @@ export interface LayeredGroundInputs {
   /** Left out, height and slope place the flat roles by the look's own bands. */
   zones?: LayeredGroundZones
   /** Authored flows carry roughness and relief together. The world decides where the rough surface breaks through. */
-  flow?: { broken: GroundNode; coverDetail: GroundNode; fold: GroundNode; polish: number; grainRough: number; foot: GroundNode }
+  flow?: { soil: GroundNode; broken: GroundNode; coverDetail: GroundNode; fold: GroundNode; polish: number; grainRough: number; foot: GroundNode }
 }
 
 export interface LayeredGroundResult {
@@ -156,7 +156,8 @@ const TURNED: Plane = {
 export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroundLook, input: LayeredGroundInputs): LayeredGroundResult {
   const { flow, p, pN, dpx, dpy, normal, aboveWater, big, mid, fine, bed, bedFade, bedsDrawn, natural, wet, generated, generatedRoughness, rich, zones } = input
   /** The roles in the order they are laid, each over the ones before it. */
-  const roles: readonly Role[] = look.coverToWater ? [PACK_ROLE_COVER, PACK_ROLE_WALL] : [PACK_ROLE_COVER, PACK_ROLE_SHORE, PACK_ROLE_LOOSE, PACK_ROLE_WALL]
+  const roles: readonly Role[] = flow ? [PACK_ROLE_COVER, PACK_ROLE_LOOSE, PACK_ROLE_WALL]
+    : look.coverToWater ? [PACK_ROLE_COVER, PACK_ROLE_WALL] : [PACK_ROLE_COVER, PACK_ROLE_SHORE, PACK_ROLE_LOOSE, PACK_ROLE_WALL]
 
   const ground: GroundNode = Fn((): GroundNode => {
     // The generated colour and roughness are large graphs: evaluate each once, however many roles read it.
@@ -190,7 +191,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
       const loose = flow ? select(wall.lessThan(1), flow.broken, float(0)).toVar()
         : (zone ? zone.x : max(scree, tideBand.mul(tidePatch).mul(look.tideRockStrength))).mul(float(1).sub(wall)).clamp(0, 1).toVar()
       // Loose rock is laid over the shore, so a mapped shore is its share of what the loose rock leaves.
-      const shore = (zone
+      const shore = flow ? float(0) : (zone
         ? zone.y.div(max(float(1).sub(zone.x), 1e-3)).clamp(0, 1)
         : float(1).sub(smoothstep(look.shoreTop[0], look.shoreTop[1], h.add(fields.y.mul(0.35)).add(fields.z.mul(0.12))))).toVar()
       // A fully exposed flow needs no underlying cover or shore taps.
@@ -280,7 +281,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
       // Steep cliffs keep the pack's three projections.
       const shell = flow ? vec4(0).toVar() : null
       const local = shell ? smoothstep(13, 18, camD).oneMinus().mul(wall.oneMinus()).toVar() : null
-      if (shell && flow && local) If(local.greaterThan(0), () => {
+      if (shell && flow && local) If(local.greaterThan(0).and(flow.soil.lessThan(1)), () => {
         const slope = (rich ? fireShells : phoneFireShells)(at.xz, flow.foot, flow.fold).toVar()
         rim?.assign(vec3(slope.zw.mul(local).mul(weight).mul(smoothstep(.018, .055, flow.foot).oneMinus()), 0))
         // The cover and loose glass both have median roughness 0.29.
@@ -289,7 +290,8 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
 
       for (const role of roles) {
         const mask: GroundNode = masks.get(role)
-        If(mask.greaterThan(0.002), () => {
+        const visible = mask.greaterThan(0.002)
+        If(flow ? visible.and(flow.soil.lessThan(1)) : visible, () => {
           const even = vec3(...look.mean[role].map(m => 1 / m) as [number, number, number]), own = vec3(...look.colour[role])
           const first: GroundNode = vec3(0).toVar(), second: GroundNode = vec3(0).toVar()
           const secondTilt: GroundNode = vec4(0).toVar()
@@ -393,23 +395,40 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
         })
       }
       if (flow) {
-        // The irregular beach fines break up the compression blocks at
+        // Fragments of broken flow break up compression blocks at
         // wheel height. A single tap covers all flat layers, even a blend.
         const grainWeight = smoothstep(7, 14, camD).oneMinus().mul(wall.oneMinus())
         const close = (local ? grainWeight.mul(local.oneMinus()) : grainWeight).toVar()
-        If(close.greaterThan(.001), () => {
+        If(close.greaterThan(.001).and(flow.soil.lessThan(1)), () => {
           const grain = vec4(0).toVar()
-          read(PACK_ROLE_SHORE, FLAT, 1 / 1.4, warp.mul(.18), { tilt: grain })
+          read(PACK_ROLE_LOOSE, FLAT, 1 / 1.4, warp.mul(.18), { tilt: grain })
           laidTilt.addAssign(vec4(grain.xyz.mul(.38), grain.w.sub(flow.grainRough).mul(.32)).mul(close))
         })
       }
       // Roads and pads keep the generated colour and roughness. Mixed here so those large graphs are read once.
-      colour.assign(mix(gen, laid, weight))
       const unflooded = float(1).sub(wetK.mul(WET_FLATTENS))
       const shape = flow ? fireFlowRelief(at, camD, fields, flow.foot, laidTilt.xyz, laidTilt.w) : null
-      if (shape && rim) rim.z.assign(shape.flash.mul(weight))
-      const rough = shape?.rough ?? photoRoughness<GroundNode>(laidTilt.w, genRough, wetK, min, max, mix)
-      tilt.assign(vec4((shape?.tilted ?? laidTilt.xyz).mul(clear ? unflooded.mul(clear) : unflooded), mix(genRough, rough, weight)))
+      if (flow && shape && rim) {
+        // The shore slot now holds humus. Apply it last so pressure ridges,
+        // polished shells and their glints all end at the same broken edge.
+        const glass = flow.soil.oneMinus()
+        rim.z.assign(shape.flash.mul(weight))
+        rim.mulAssign(glass)
+        laidTilt.assign(vec4(shape.tilted, shape.rough))
+        If(flow.soil.greaterThan(0), () => {
+          const slot = PACK_ROLE_SHORE
+          const duff = vec3(0).toVar(), clods = vec4(0).toVar()
+          read(slot, FLAT, 1 / look.tile[slot][1], warp.mul(.16), { colour: duff, tilt: clods })
+          const detail = duff.div(vec3(...look.mean[slot])).clamp(.18, 2.55)
+          const earth = vec3(...look.colour[slot]).mul(mix(vec3(luma(detail)), detail, look.hue[slot]))
+          laid.assign(mix(laid, earth, flow.soil))
+          const relief = clods.xyz.mul(look.relief[slot]).mul(fades.y)
+          laidTilt.assign(mix(laidTilt, vec4(relief, clods.w.max(.72)), flow.soil))
+        })
+      }
+      colour.assign(mix(gen, laid, weight))
+      const rough = flow ? laidTilt.w : photoRoughness<GroundNode>(laidTilt.w, genRough, wetK, min, max, mix)
+      tilt.assign(vec4(laidTilt.xyz.mul(clear ? unflooded.mul(clear) : unflooded), mix(genRough, rough, weight)))
     })
     return rim ? LaidGlass(colour, tilt, weight, rim) : LaidGround(colour, tilt, weight)
   })().toVar()

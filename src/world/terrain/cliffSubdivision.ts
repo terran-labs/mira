@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { meanFireRock } from './fireSoil'
 import { bicubicElevation } from './bicubic'
 import type { TerrainData } from './generate'
 import { nearWeldedRock } from './caves/cavernLayout'
@@ -106,7 +107,7 @@ export function refineCliffs(base: THREE.BufferGeometry, data: TerrainData, x0: 
     } else {
       extraNormals.push(0, 1, 0)
     }
-    extraVolcanic.push((volcArr[i0] + volcArr[i1]) * 0.5)
+    extraVolcanic.push(meanFireRock(volcArr[i0], volcArr[i1]))
     extraRoad.push((roadArr[i0] + roadArr[i1]) * 0.5)
     return index
   }
@@ -129,7 +130,9 @@ export function refineCliffs(base: THREE.BufferGeometry, data: TerrainData, x0: 
     } else {
       extraNormals.push(0, 1, 0)
     }
-    extraVolcanic.push((volcArr[i0] + volcArr[i1] + volcArr[i2] + volcArr[i3]) * 0.25)
+    extraVolcanic.push(volcArr[i0] < 0
+      ? meanFireRock(meanFireRock(volcArr[i0], volcArr[i1]), meanFireRock(volcArr[i2], volcArr[i3]))
+      : (volcArr[i0] + volcArr[i1] + volcArr[i2] + volcArr[i3]) * 0.25)
     extraRoad.push((roadArr[i0] + roadArr[i1] + roadArr[i2] + roadArr[i3]) * 0.25)
     return index
   }

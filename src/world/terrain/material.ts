@@ -3509,7 +3509,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           out.assign(ascentGraniteColour(out, stone))
         })
       }
-      if (clipmap?.canopy && !withMars && !pbrAlpine && !(sierra && ascentStone && granitic)) {
+      if (clipmap?.canopy && !biomeFire && !withMars && !pbrAlpine && !(sierra && ascentStone && granitic)) {
         // Core dappled forest-floor canopy shade on every forested planet (#762, zero extra
         // texture bindings: reads atlas channel B). Treeless worlds bake 0 and skip the branch.
         const can = float(clipmap.canopy).toVar()
@@ -4420,9 +4420,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // Both Fire and the old Obsidian look use the same deposits as the root planner.
       // (Read before the beds: a fault's throw fades with the glass, makeBedNodes.)
       const volcanicGround = biomeKalraith || biomeSeam
-      curKalraithObs = volcanicGround ? exposedGlass(p.y, surfaceNormal.y, volcanic, makeKalraithObsidian()) : float(0)
+      // In legacy chunks only, split the two fields before interpolation.
+      const chunks = biomeFire && !clipmap ? volcanicMask.negate() : null
+      const basalt = chunks ? select(chunks.greaterThan(0), chunks.floor().sub(1).mul(1 / 4096), volcanicMask).toVarying() : volcanic
+      const loam = chunks ? chunks.max(0).fract().mul(2).toVarying() : clipmap?.soil ?? float(0)
+      curKalraithObs = volcanicGround ? exposedGlass(p.y, surfaceNormal.y, basalt, makeKalraithObsidian()) : float(0)
       makeBedNodes()
-      base = ground(p, surfaceNormal.y, volcanic, false, {
+      base = ground(p, surfaceNormal.y, basalt, false, {
         beds: true, alpine: biomeAlpine, snow: biomeSnow, lava: biomeLava, mars: biomeMars,
         accent: biomeAccent, volcanicBands: biomeVolcanicBands, ascent: biomeAscent,
         roadWeather: roadWeather ?? undefined,
@@ -4587,7 +4591,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curGlassEdge = null
       const flow = biomeFire ? fireGround(terrainSlope, bakedCavity,
         clipmap ? clipmap.fold.mul(clipmap.native).mul(clipmap.open) : float(0),
-        big, mid, fine, curCloseGrain.y, smoothFootprint(.025)) : null
+        big, mid, fine, curCloseGrain.y, smoothFootprint(.025), loam) : null
       if (flow) {
         const rock = coverShade && !biomeLayeredPack ? coverShade(p, flow.colour) : flow.colour
         const made = includeBasalt ? compactFireAsh(material.colorNode, material.roughnessNode, curLookPat, curRoadPad.rut, curCloseGrain.y) : null
@@ -4610,7 +4614,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const fadeMetres = max(float(0.03), smoothFootprint().mul(2.6))
           const laid = pbrLayeredGroundSurface(terrainPbrPackNode(biomeLayeredPack), ground.look, {
             flow: flow?.flow,
-            p, pN, dpx: pDx, dpy: pDy, normal: surfaceNormal, aboveWater: aboveSea, big, mid, fine,
+            p, pN: flow && clipmap ? pN.add(vec3(clipmap.launchOffset.x, 0, clipmap.launchOffset.y)) : pN,
+            dpx: pDx, dpy: pDy, normal: surfaceNormal, aboveWater: aboveSea, big, mid, fine,
             bed: broken ? broken.x : bedHeight.add(sin(bedHeight.mul(uneven.k).add(uneven.p)).mul(uneven.a)),
             // A few centimetres either side of a bed's edge, two pixels at least, a quarter of the bed at most.
             bedFade: min(biomeMars ? fadeMetres.mul(MARS_BEDS.perMetre) : fadeMetres.div(broken ? geologyRock.x.mul(broken.y) : geologyRock.x), 0.25),

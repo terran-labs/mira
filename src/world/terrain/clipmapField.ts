@@ -11,6 +11,7 @@ import { curveInverseRadius, limbEaseUniform } from '../curve'
 import { iceLight } from '../sky/glacialOrbitNodes'
 import { AO_LEAST, CAVITY_UNPACK, type CavityField, cachedCavitySteps, cachedShade, packCavity, shadeSteps } from './cavity'
 import { wideSkyOn } from '../weather/skyReach'
+import { fireSoilGrid, hasFireDeposit } from './fireSoil'
 import { CANOPY_SCALE, ROAD_STEPS, canopyCoverSteps, packRoadCanopy } from './canopyCover'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefProfile, reliefHarmonics } from './clipmapMicro'
 import { realHoleState } from './caves/realHoles'
@@ -125,8 +126,12 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
   const isPow2 = (n & (n - 1)) === 0, mask = n - 1
   const rgba = new Float32Array(n * n * 4)
   const excluded = reliefExclusions(data)
-  // Sierra forest canopy, 0..1 per cell, carried in the road channel's fraction (null elsewhere: 0).
-  const canopy = yield* canopyCoverSteps(data)
+  // Fire's fracture pack uses this fraction for the permanent deposit.
+  // It replaces the generic forest floor, even while the pack is loading.
+  const fire = data.settings?.look === 0
+  if (fire && !hasFireDeposit(data)) yield* cachedCavitySteps(data)
+  const soil = fire ? fireSoilGrid(data) : null
+  const canopy = fire ? null : (yield* canopyCoverSteps(data))
   yield
   const heights = data.heights, volcanic = data.volcanic, roadDist = data.roadDist
   const cell = data.cell, twoCell = 2 * cell, halfSize = data.size * 0.5
@@ -317,8 +322,9 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
   yield
   let top = 0
   const nM1 = n - 1
+  const sliceMask = soil ? 3 : 31
   for (let z = 0; z < n; z++) {
-    if ((z & 31) === 31) yield
+    if ((z & sliceMask) === sliceMask) yield
     const zRow = z * row
     const zm = z === 0 ? nM1 : z - 1
     const zp = z === nM1 ? 0 : z + 1
@@ -336,7 +342,7 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
       rgba[k] = h
       rgba[k + 1] = volcanic[i]
       const rd = roadDist[i]
-      rgba[k + 2] = packRoadCanopy(rd, canopy ? canopy[zN] : 0)
+      rgba[k + 2] = packRoadCanopy(rd, soil ? soil.corner(x, z) : canopy ? canopy[zN] : 0)
       const nx = heights[zRow + xm] - heights[zRow + xp]
       const nz = heights[zmRow] - heights[zpRow]
       const norm = (nx < 0 ? -nx : nx) + twoCell + (nz < 0 ? -nz : nz)
@@ -356,7 +362,7 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
       rgba[k] = h
       rgba[k + 1] = volcanic[i]
       const rd = roadDist[i]
-      rgba[k + 2] = packRoadCanopy(rd, canopy ? canopy[cellIdx] : 0)
+      rgba[k + 2] = packRoadCanopy(rd, soil ? soil.corner(x, z) : canopy ? canopy[cellIdx] : 0)
       const nx = heights[i - 1] - heights[i + 1]
       const nz = heights[zmRow + x] - heights[zpRow + x]
       const norm = (nx < 0 ? -nx : nx) + twoCell + (nz < 0 ? -nz : nz)
@@ -379,7 +385,7 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
       rgba[k] = h
       rgba[k + 1] = volcanic[i]
       const rd = roadDist[i]
-      rgba[k + 2] = packRoadCanopy(rd, canopy ? canopy[cellIdx] : 0)
+      rgba[k + 2] = packRoadCanopy(rd, soil ? soil.corner(x, z) : canopy ? canopy[cellIdx] : 0)
       const nx = heights[i - 1] - heights[zRow]
       const nz = heights[zmRow + x] - heights[zpRow + x]
       const norm = (nx < 0 ? -nx : nx) + twoCell + (nz < 0 ? -nz : nz)
@@ -449,7 +455,7 @@ function packShade(data: TerrainData, shade: CavityField, i: number, rock: numbe
  * |----|-----------------------------------------------------|-----------------------------------|
  * | R  | height (metres, a plain float)                      |                                   |
  * | G  | cavity code (cavity.ts; 0 with `cavity` off)        | volcanic rock mask × 0.5, low bit for folds on baked Fire          |
- * | B  | road distance × 16 (1/16 m steps, capped at 64 m)   | forest canopy or exposed Rift cut × 0.999 |
+ * | B  | road distance × 16 (1/16 m steps, capped at 64 m)   | canopy, Fire soil or exposed Rift cut × 0.999 |
  * | A  | octahedral normal nx + 1024·nz (below 2^20), smooth 2^20, micro 2^21, hole level 2^22 and 2^23 (0 to 3); no spare bit | none |
  *
  * Every packed channel is decoded per triangle corner before interpolation. With `cavity` the
@@ -525,7 +531,7 @@ const heightGradient = (f: GroundNode, h: GroundNode, dx: GroundNode, dz: Ground
     alongZ.dot(z).add(sz.dot(dx.mul(vec4(t0.x, t1.x, t0.x, t1.x)))),
   )
 }
-/** Forest canopy or Rift cut cover in the fractional part of the road channel. */
+/** Forest canopy, Fire soil or Rift cut cover in the fractional part of the road channel. */
 const unpackCanopy = (p: GroundNode) => p.z.sub(p.z.floor()).mul(1 / CANOPY_SCALE)
 const foldBit = (p: GroundNode) => p.y.fract().mul(FOLD_SCALE).fract().mul(2)
 /** (volcanic share, occlusion, signed cavity) of one atlas texel, while the cavity bake is in it. */
@@ -801,10 +807,11 @@ export class ClipmapField {
     // values describe the pit, not the hill drawn over it) plus their own occlusion for that case. The rings carry a zero frame, so both
     // have one vertex layout and one pipeline. An inset vertex keeps its own position: no morph,
     // no clamp, no atlas height. Its world x and z read the atlas exactly as a ring vertex's do.
-    // 1: a cave's piece of its hill; 2: a far RTIN chunk (rtin/), which also sinks under the near rings; 3: a cave's lip.
+    // 1: a cave's hill; 2: a far RTIN chunk that sinks under the rings; 3: a cave's lip; 4: a Fire launch shelf.
     const inset = uniform(0).onObjectUpdate(({ object }) => Number(object?.userData.clipmapInset ?? 0))
     const insetFrame = attribute('insetFrame', 'vec4')
     const isInset = inset.greaterThan(0.5)
+    const launch = inset.greaterThan(3.5)
     const world: GroundNode = Fn(() => {
       const w = initial.toVar()
       If(step.lessThanEqual(this.maxMorphStep).and(deltaMax.greaterThan(this.morphBand.x)).and(isInset.not()), () => {
@@ -1007,7 +1014,12 @@ export class ClipmapField {
     }
     const normal = Fn(() => {
       const n = shaded.toVar()
-      If(isInset, () => { n.assign(insetNormal()) })
+      If(isInset, () => {
+        // Continue the ground tangent over the buried apron. Use the
+        // same atlas share for the shading normal and the ground colour.
+        const own = insetNormal()
+        n.assign(select(launch, mix(own, shaded, insetFrame.w.sub(8190)).normalize(), own))
+      })
       // In orbit the bend lowers distant RTIN and cave insets along with the
       // grid. Leaving their normals upright stamps a rectangle across a slope.
       const height = select(isInset, positionGeometry.y, raw)
@@ -1070,6 +1082,9 @@ export class ClipmapField {
           out.assign(float(0.12).mul(float(1).sub(smoothstep(float(0), float(8), inside.negate()))))
         })
       })
+      // Hide slivers of the launch under the last fraction of a metre
+      // of ground. Stay within the contact skin, with zero shift at the lip.
+      If(launch, () => { out.assign(insetFrame.w.sub(8190).mul(.025)) })
       return out
     })()
     /**
@@ -1086,6 +1101,13 @@ export class ClipmapField {
         // The cave's piece of hill too: its cut edge turns in behind the lip, and what shows of it holds the hill's snow.
         out.assign(select(insetFrame.w.lessThan(0), vec4(share.sub(1), float(1).sub(smoothstep(0.2, 1, under.mul(shaded.y))), steeper, under),
           vec4(share, float(1).sub(insetFrame.w.mul(1 / 8192).floor().mul(1 / 7)), inset.lessThan(1.5).select(steeper.mul(share), float(0)), under)))
+      })
+      // Launches stand above the hill. Reuse the two cave depth channels
+      // for extra distance along the climb, in world XZ. No new varying.
+      If(launch, () => {
+        const axis = insetFrame.xz
+        const extra = insetFrame.xyz.length().sub(1).max(0)
+        out.zw.assign(axis.mul(extra.negate().div(axis.length().max(.001))))
       })
       return out
     })().toVarying('vClipNative')
@@ -1119,6 +1141,10 @@ export class ClipmapField {
        * Forest canopy over the ground or exposed rock on Rift, 0..1. Its own
        * varying, emitted only by a material that reads it, so treeless shaders keep lean slots.
        */
+      // Cave skins and launch shelves keep the original glass. A far
+      // terrain chunk is another sample of the same outdoor surface.
+      soil: Fn(() => select(inset.lessThan(.5).or(inset.sub(2).abs().lessThan(.5)),
+        interpolateTri(unpackCanopy(corner), unpackCanopy(b), unpackCanopy(c)), float(0)))().toVarying('vClipSoil'),
       canopy: Fn(() => interpolateTri(unpackCanopy(corner), unpackCanopy(b), unpackCanopy(c)))().toVarying('vClipCanopy'),
       normal,
       // normal is already unit-length and cameraViewMatrix is orthonormal: skip transformDirection's normalize().
@@ -1198,7 +1224,9 @@ export class ClipmapField {
       /** On a land cave's lip and the cut edge of its hill: how much steeper they stand than the hill, one minus the normal's y. */
       steeper: lip.z,
       /** How far a cave's surface lies under its uncut hill, metres. */
-      under: lip.w,
+      under: select(launch, float(0), lip.w),
+      /** Extra surface metres on Fire's shelves. Only the pattern walks up the slope. */
+      launchOffset: select(launch, lip.zw, vec2(0)),
       hasMicro: () => this.hasMicro(),
       onMicroEnable: (listener: () => void) => this.onMicroEnable(listener),
     }

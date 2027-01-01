@@ -25,7 +25,7 @@ import { classifySurface, type SurfaceInput, type SurfaceKind } from '../../src/
 import { ZONE_BANDS } from '../../src/world/terrain/elevationZones'
 import { DUST_AMOUNTS, DUST_SURFACES, dustSourceAt, type DustTerrain } from '../../src/vehicles/effects/dustSource'
 import { dustGroundColour, luminance, tone, type RGB } from '../../src/vehicles/effects/groundTone'
-import type { TerrainData } from '../../src/world/terrain/generate'
+import { LOAM_COLOUR } from '../../src/world/terrain/pbrTerrainPackRegistry'
 import { DUSTS } from '../../src/vehicles/effects/treads'
 import { attachVehicleEffects } from '../../src/vehicles/effects'
 import type { ParticleBatch } from '../../src/vehicles/effects/ParticleBatch'
@@ -148,18 +148,14 @@ describe('dust amount restraint and ground-matched color (#794)', () => {
     expect(desertSrc.rgb[0]).toBeGreaterThan(desertSrc.rgb[1])
     expect(desertSrc.rgb[1]).toBeGreaterThan(desertSrc.rgb[2] * 1.4)
 
-    // At this dry shelf the hollow holds loam in Perlin and moss in the
-    // WebGPU noise field. The exposed crest stays charcoal in both.
-    const data = { size: 16, cell: 4, resolution: 5, heights: new Float32Array(25).fill(8),
-      volcanic: new Float32Array(25) } as TerrainData
-    for (const f16 of [false, true]) for (const cavity of [-.2, .2]) {
-      const terrain = { ...mockTerrain(0, 'dust'), data, size: data.size,
-        liquidKindAt: () => 'lava' as const, heightAt: () => 8, fireCavityAt: () => cavity }
-      const dust = dustSourceAt(terrain, 0, 8, 0, undefined, { hasFeature: name => f16 && name === 'shader-f16' })
-      const bed = cavity < 0 ? new T.Color(0x191816).lerp(new T.Color(0x2c2a29), .5) : new T.Color(f16 ? 0x243d2b : 0x241f20)
-      const expected = tone([bed.r, bed.g, bed.b], DUSTS.dust, [0, 0, 0])
+    // Both renderers must use the warm soil under the wheel, with no
+    // second, device-dependent recolouring of the dust green.
+    const expected = tone(LOAM_COLOUR, DUSTS.dust, [0, 0, 0])
+    for (const f16 of [false, true]) {
+      const dust = dustSourceAt(mockTerrain(0, 'dust'), 0, 3.1, 0, undefined, { hasFeature: name => f16 && name === 'shader-f16' })
       expect(dust.surface).toBe('dust')
-      for (let i = 0; i < 3; i++) expect(dust.rgb[i]).toBeCloseTo(expected[i], 6)
+      expect(dust.rgb).toEqual(expected)
+      expect(dust.rgb[0]).toBeGreaterThan(dust.rgb[1])
     }
 
     // Clean rock emits strictly 0 dust across all biomes.

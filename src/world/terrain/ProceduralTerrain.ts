@@ -377,6 +377,7 @@ export class ProceduralTerrain implements Terrain {
     this.clip = null
     this.meshes = this.makeMeshes()
     this.caverns?.refreshGroundMaterial()
+    this.obsidian?.refreshGround()
     this.refreshMarsGround()
     this.rtin?.refreshMaterial()
     if (this.lod) this.meshes.setLodDistances(...this.lod)
@@ -992,7 +993,9 @@ export class ProceduralTerrain implements Terrain {
       return
     }
     const { game, sampler } = this
-    const field = this.obsidian ??= game.add(new ObsidianField(game.scene, game.world, game.camera), 'Obsidian')
+    const field = this.obsidian ??= game.add(new ObsidianField(game.scene, game.world, game.camera, () => ({
+      material: this.clip?.look.material ?? this.look.material, clipmap: !!this.clip,
+    })), 'Obsidian')
     const sea = this.seaHere()
     yield* field.rebuildSteps(bladeClusters ?? [], fireShelves ?? [], (x, z) => sampler.heightAt(x, z), size, this.data.lava ? {
       cell: this.data.cell, lava: this.data.lava, rivers: this.waterRivers(sea), fissures: this.data.fireFissures, sea,
