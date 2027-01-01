@@ -222,7 +222,7 @@ def sides(steel, trim, windows, level):
         trim.sheet(SATIN, [(s*x, trailing(x)-0.002, z) for x, z in inset], (0, 0.004, 0))
 
 
-def top(steel, trim, windows, level):
+def top(steel, trim, windows, level, runtime=False):
     # Transverse edges of the windshield and roof are shared by both surfaces.
     def panel(dst, role, a, b, inset=0, offset=0):
         pts = [(s*(outer(y)-inset), y, roof(y)+offset) for s, y in ((1, a), (-1, a), (-1, b), (1, b))]
@@ -253,9 +253,12 @@ def top(steel, trim, windows, level):
         steel.sheet(STEEL, [(s*(outer(y)-w), y, roof(y)+0.0005) for y, w in
                             ((TAIL, 0), (TAIL, 0.159), (-0.86, 0.159), (-0.86, 0))], (0, 0, -0.021))
     if not level:
+        # The 4 mm ribs alias against the reflective cover at chase distance.
+        # Keep their relief but give both faces the same finish in the game.
+        rib = "CyberTonneau" if runtime else DARK
         for k in range(52):
             y = TAIL + 0.055 + 0.037*k
-            panel(trim, DARK, y, y+0.004, 0.162, -0.007)
+            panel(trim, rib, y, y+0.004, 0.162, -0.007)
         # Dark returns under the two transverse glass joints stop light leaks.
         trim.block(DARK, -0.840, 0.840, -0.892, -0.843, 1.569, 1.603)
         trim.block(DARK, -0.912, 0.912, 2.153, 2.210, 1.198, 1.223)
@@ -500,7 +503,7 @@ def dimensions(body, wheel_copies):
 def build(api, mats, runtime=False):
     steel, trim, glass, lights, tails = [Panels() for _ in range(5)]
     sides(steel, trim, glass, 0)
-    top(steel, trim, glass, 0)
+    top(steel, trim, glass, 0, runtime)
     front(steel, trim, lights, 0)
     rear(steel, trim, tails, 0)
     trim.block(DARK, -0.714, 0.714, -2.570, 2.530, 0.312, 0.439)

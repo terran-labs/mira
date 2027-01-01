@@ -98,9 +98,9 @@ describe('Zorb and Materialize shed-target prewarm & ghost disposal (#408)', () 
         'Inst|normal,position,trackScroll,uv',
         'Inst|normal,position,surfaceId,trackScroll,uv',
         'Mesh|color,normal,position',
-        'Mesh|color,normal,position,surfaceId,uv',
-        'Inst|color,normal,position,uv',
-        'Inst|color,normal,position,surfaceId,uv',
+        'Mesh|color,normal,position,surfaceId',
+        'Inst|color,normal,position',
+        'Inst|color,normal,position,surfaceId',
       ]
       for (const req of expected) {
         expect(layouts).toContain(req)
