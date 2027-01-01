@@ -7,8 +7,8 @@ import { studies, wardrobe } from './rey-suit-looks.mjs'
 
 const panels = [
   { title: 'Front', w: 660, yaw: 32, pitch: 5 },
-  { title: 'Rear', w: 700, yaw: 133, pitch: 7 },
-  { title: 'Collar and breastplate', w: 906, yaw: -7, pitch: 2, close: true },
+  { title: 'Rear', w: 802, yaw: 133, pitch: 7 },
+  { title: 'Collar and breastplate', w: 996, yaw: -7, pitch: 2, close: true },
 ]
 const h = 1080, pad = 32, gap = 10, top = 132
 const width = 2 * pad + panels.reduce((s, p) => s + p.w, 0) + 2 * gap
