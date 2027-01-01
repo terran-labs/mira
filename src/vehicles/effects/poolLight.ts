@@ -20,6 +20,7 @@ import {
   Fn, If, cameraViewMatrix, clamp, diffuseColor, dot, float, inverseSqrt, max, min, mix,
   normalView, positionWorld, renderGroup, select, smoothstep, uniform, vec3, vec4,
 } from 'three/tsl'
+import { BEAM_COLOUR } from './lamps'
 import { LAMP_DARK_GAIN_MAX, headlightDarkGround, lampGroundGain } from './lampDarkGround'
 import {
   RIDE_FAR_SPAN_MIN, RIDE_FAR_SPAN_MULT, RIDE_LAMP_OFF, rideDistanceEnvelope, rideGrazingIncidence,
@@ -28,8 +29,8 @@ import {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any // TSL node
 
-/** The beam's warm white, matching the player's real spot lights (lamps.ts BEAM_COLOUR). */
-export const POOL_BEAM_COLOUR = new T.Color(1, 0.9965517, 0.875)
+/** The beam's own colour, as the player's real spot lights have it. */
+export const POOL_BEAM_COLOUR = BEAM_COLOUR
 
 /**
  * Combined radiant intensity of the vehicle's headlight pair at pool strength 1:

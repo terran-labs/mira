@@ -186,8 +186,8 @@ export function lampWetness(depth: number): number {
 export const SPOT_PENUMBRA = 1, SPOT_DECAY = 1
 /** Old intensities were for decay 2: at 4 m they gave I / 16; decay 1 gives I / 4 there, so a quarter, then half again. */
 export const SPOT_MATCH = 1 / 8
-/** The beam's colour at the old full strength (the spot lights' and the cones'). */
-export const BEAM_COLOUR = new T.Color(1, .9965517, .875)
+/** The beam's colour (the spot lights' and the cones'): warm gold against the blue night, near white until #1844. */
+export const BEAM_COLOUR = new T.Color(1, .88, .62)
 const spotAxis = new T.Vector3()
 /**
  * Pose a spot light at lamp `x` (vehicle frame, already scaled) on a vehicle drawn at `size`.

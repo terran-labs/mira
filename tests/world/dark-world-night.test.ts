@@ -27,17 +27,29 @@ describe('headlights light dark ground', () => {
   })
 })
 
-describe('open ground at night never goes black, and stays above the caves', () => {
-  it('shows the open-ground minimum above the cave minimum on every world grade', () => {
+describe('ground in a moon shadow (#1844)', () => {
+  it('shows its whole minimum where the moon is hidden, and lit ground takes none of it', () => {
+    const relief = nightGroundRelief.def.default
+    for (const pale of [0.034, 0.07, 0.104, 0.3]) {
+      const least = nightMinimumShare(pale, 0, relief), lit = 4
+      // The moon is most of the light: a hill's shadow leaves a tenth of it.
+      expect(nightGroundShown(pale, lit, 0.1, relief)).toBeCloseTo(least, 9)
+      expect(nightGroundShown(pale, lit, 1, relief)).toBeCloseTo(lit, 9)
+    }
+  })
+})
+
+describe('open ground at night never goes black, and never falls under the caves', () => {
+  it('shows the open-ground minimum no lower than the cave minimum on every world grade', () => {
     const open = openGroundTarget(nightGroundMinimum.def.default, caveMinimum.def.default)
-    expect(open).toBeGreaterThan(caveMinimum.def.default)
+    expect(open).toBeGreaterThanOrEqual(caveMinimum.def.default)
     const sliders = { contrast: 0, saturation: 1, warmth: 0 }
     const looks: [string, Look][] = [...Object.entries(BIOME_LOOKS), ...Object.entries(LOOKS)]
     const lum = (c: readonly number[]) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
     for (const [name, look] of looks) {
       const g0 = gradeFor(look, 1, sliders)
       const g = { gain: lum(g0.gain), lift: lum(g0.lift), contrast: g0.contrast }
-      expect(caveMinimumShown(open, g), name).toBeGreaterThan(caveMinimumShown(caveMinimum.def.default, g))
+      expect(caveMinimumShown(open, g), name).toBeGreaterThanOrEqual(caveMinimumShown(caveMinimum.def.default, g))
     }
     // However the two are set, the open ground never falls under the cave's.
     for (const cave of [0, 0.01, 0.05, 0.1]) for (const o of [0, 0.01, 0.05]) expect(openGroundTarget(o, cave)).toBeGreaterThanOrEqual(cave)

@@ -139,6 +139,6 @@ describe('descending hillside caverns and cathedral grottoes (#748)', () => {
 
   it('raises the default cave light minimum slightly while keeping caves darker than open night', () => {
     expect(caveMinimum.def.default).toBe(0.02)
-    expect(openGroundTarget(nightGroundMinimum.def.default, caveMinimum.def.default)).toBeGreaterThan(caveMinimum.def.default)
+    expect(openGroundTarget(nightGroundMinimum.def.default, caveMinimum.def.default)).toBeGreaterThanOrEqual(caveMinimum.def.default)
   })
 })

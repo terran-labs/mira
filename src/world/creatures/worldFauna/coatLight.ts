@@ -64,12 +64,13 @@ export function evenSky(skyIn: N, paintIn: N, mostBlue: N, asItIs: N): N {
 /** 0 by day, 1 from the end of dusk to the start of dawn. */
 const nightU: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => skyAccessLight.night)
 
-/** All the night light level ground has, the fill included, as a share of its one low light. */
-const LEVEL = NIGHT_SKY_DIR_Y / STARLIGHT_KEY_SHARE
+/** All the night light level ground has, the fill included, as a share of its one low light: less of it is fill the stronger the moonlight (#1844). */
+const levelU: N = uniform(NIGHT_SKY_DIR_Y / STARLIGHT_KEY_SHARE).setGroup(renderGroup).onRenderUpdate(() =>
+  skyAccessLight.key > 1e-6 ? Math.min(NIGHT_SKY_DIR_Y / STARLIGHT_KEY_SHARE, skyAccessLight.groundLight / skyAccessLight.key) : NIGHT_SKY_DIR_Y / STARLIGHT_KEY_SHARE)
 /** The most of it that comes back to an upright surface, how much more to one that leans over the ground, and the share lost where it is turned right away. */
-// With the higher key (#1844), the back catches more direct light. Keep
-// reflected snow light on the downward-facing flank so the back stays dimmer than snow.
-const MOST = .8, BENEATH = .18, SHADOWED = .6
+const MOST = .84, BENEATH = .1, SHADOWED = .6
+/** And the share lost on a back, which faces the sky and not the ground. */
+const BACK = .3
 /** The level part of the direction that light comes from. */
 const LEVELWARD = Math.sqrt(1 - NIGHT_SKY_DIR_Y ** 2)
 
@@ -80,7 +81,7 @@ const LEVELWARD = Math.sqrt(1 - NIGHT_SKY_DIR_Y ** 2)
 export function groundLightAtNight(nl: N, up: N): N {
   // How far it is turned from the moon on the level: 1 right away, 0 side on, on top or underneath, -1 towards it.
   const away: N = up.mul(NIGHT_SKY_DIR_Y).sub(nl).div(LEVELWARD)
-  return up.mul(-BENEATH).add(MOST).mul(LEVEL).mul(smoothstep(-.05, .4, away)).mul(smoothstep(.3, 1, away).mul(-SHADOWED).add(1))
+  return up.mul(-BENEATH).sub(up.max(0).mul(BACK)).add(MOST).mul(levelU).mul(smoothstep(-.05, .4, away)).mul(smoothstep(.3, 1, away).mul(-SHADOWED).add(1))
 }
 
 /** Read when an animal's materials are made. A change makes the animals again behind the settings veil (ProceduralTerrain.ts). */

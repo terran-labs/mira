@@ -1,7 +1,8 @@
 /**
  * Issue #808 Phase 1 + Phase 2 invariants:
- * 1. A continuous moonlight direction and terrain shadows independent of cascades (#1844).
- * 2. Night CSM shutoff when shadow intensity drops to 0 (zero GPU shadow pass cost, zero
+ * 1. Night directional key (silver against indigo, smooth cross-lit nocturnal drift, damped snow
+ *    ground bounce). Since #1844 it is moonlight and casts shadows.
+ * 2. CSM shutoff when shadow intensity drops to 0 (zero GPU shadow pass cost, zero
  *    shader recompile by keeping light.castShadow intact).
  * 3. Airless Moon realism (zero meteors, zero auroras even under forced storm/slider).
  * 4. Constant-speed planet rotation (#1335 replacing #808's night warp): strictly linear,
@@ -19,7 +20,8 @@ import { applyPlanet, ORDINARY_BODY, PLANETS, planetById } from '../../src/world
 import * as orbit from '../../src/world/sky/ephemeris'
 import { celestialSystem, projectCelestials } from '../../src/world/sky/ephemeris'
 import {
-  NIGHT_KEY_AZIMUTH_OFFSET_DEG, NIGHT_KEY_DRIFT_HALF_DEG, NIGHT_SKY_DIR_Y,
+  NIGHT_KEY_AZIMUTH_OFFSET_DEG, NIGHT_KEY_DRIFT_HALF_DEG, NIGHT_KEY_ELEVATION_DEG,
+  MOONLIT_AMBIENT_TINT, NIGHT_SKY_DIR_Y, STARLIGHT_KEY_TINT,
   starlightKeyDirection,
 } from '../../src/world/sky/starlightNight'
 import {
@@ -36,10 +38,13 @@ afterEach(() => {
   setDayClock(() => Date.now() / 1000)
 })
 
-describe('night key, sleeping cascades and airless Moon realism (#808, #1844)', () => {
-  it('keeps a unit direction as the night key crosses midnight', () => {
-    expect(NIGHT_SKY_DIR_Y).toBeGreaterThan(0)
-    expect(NIGHT_SKY_DIR_Y).toBeLessThan(1)
+describe('#808 Phase 1: stylized shadowless night key, zero night CSM, and airless Moon realism', () => {
+  it('sculpts night relief with one light, bluer shade than light, and a smooth drift through the night', () => {
+    expect(NIGHT_SKY_DIR_Y).toBeCloseTo(Math.sin(NIGHT_KEY_ELEVATION_DEG * Math.PI / 180), 9)
+    // Shade is a deeper blue than the light beside it.
+    expect(STARLIGHT_KEY_TINT[0] / STARLIGHT_KEY_TINT[2]).toBeGreaterThan(MOONLIT_AMBIENT_TINT[0] / MOONLIT_AMBIENT_TINT[2] + 0.1)
+
+    // Cross-lit azimuth + smooth 24 h periodic ±17.5 deg nocturnal drift with zero midnight wrap jump.
     const dDusk = starlightKeyDirection(20, 18)
     const dBeforeMid = starlightKeyDirection(20, 23.99)
     const dAfterMid = starlightKeyDirection(20, 0.01)
@@ -57,7 +62,7 @@ describe('night key, sleeping cascades and airless Moon realism (#808, #1844)', 
     expect(normDiff(azOf(starlightKeyDirection(40, 0)), 40 + NIGHT_KEY_AZIMUTH_OFFSET_DEG)).toBeCloseTo(0, 6)
   })
 
-  it('casts the ridge shadow away from the night key while the cascades sleep', () => {
+  it('disables CSM shadow updates and shader sampling on a starlit night, draws them by moonlight, and restores cleanly at sunrise', () => {
     expect(shouldRenderSunShadows(false, 0.85)).toBe(false)
     expect(shouldRenderSunShadows(true, 0)).toBe(false)
     expect(shouldRenderSunShadows(true, 1e-5)).toBe(false)
@@ -66,6 +71,7 @@ describe('night key, sleeping cascades and airless Moon realism (#808, #1844)', 
     const saved = params.snapshot('all')
     applyPlanet('alpine', 894493, { timeOfDay: 1.5 })
     params.set('sun.dayLength', 0)
+    params.set('sky.moonlight', 1)
     params.set('gfx.shadowQuality', 2)
     params.set('light.landShadow', 1)
     const scene = new Scene()
@@ -86,6 +92,12 @@ describe('night key, sleeping cascades and airless Moon realism (#808, #1844)', 
       expect(dirLight.shadow.autoUpdate).toBe(false)
       for (const l of shNode.lights) expect(l.shadow?.autoUpdate).toBe(false)
 
+      // Moonlight casts them (#1844).
+      params.set('sky.moonlight', 7)
+      env.update!(1, 0)
+      expect(dirLight.shadow.intensity).toBeGreaterThan(0.5)
+      expect(shNode.enabled.value).toBe(true)
+      // The ridge shades the land behind it, and the sky still lights that shade.
       const key = env.lightDirection
       const flank = (distance: number) => {
         const scale = distance / Math.hypot(key.x, key.z)
@@ -94,21 +106,18 @@ describe('night key, sleeping cascades and airless Moon realism (#808, #1844)', 
       expect(flank(110).sun).toBe(1)
       expect(flank(-110).sun).toBeLessThan(1)
       expect(flank(-110).sky).toBeGreaterThan(0)
-      params.set('light.landShadow', 0)
+      params.set('sky.moonlight', 1)
       env.update!(1, 0)
-      expect(flank(-110)).toEqual({ sun: 1, sky: 1 })
+      expect(shNode.enabled.value).toBe(false)
 
-      // Only the cave roof needs the prepared maps at night. Crossing the
-      // threshold reuses the same light and shadow graph in both directions.
+      // A solid cave roof needs the maps even by plain starlight (#1857).
       underRoof = true
       env.update!(1, 0)
       expect(shNode.enabled.value).toBe(true)
       expect(dirLight.shadow.intensity).toBe(1)
-      expect(dirLight.shadow.autoUpdate).toBe(true)
       underRoof = false
       env.update!(1, 0)
       expect(shNode.enabled.value).toBe(false)
-      expect(dirLight.shadow.autoUpdate).toBe(false)
 
       // Sunrise / midday: CSM automatically re-enables with zero pipeline rebuild.
       orbitSpy.mockImplementation((_id, _t, _h, _lat, _az, sun) => { sun.splice(0, 3, 0.5, 0.7, 0.5); return [] })
@@ -127,6 +136,7 @@ describe('night key, sleeping cascades and airless Moon realism (#808, #1844)', 
     const saved = params.snapshot('all')
     applyPlanet('alpine', 894493, { timeOfDay: 1.5 })
     params.set('sun.dayLength', 0)
+    params.set('sky.moonlight', 1)
     params.set('gfx.shadowQuality', 2)
     const scene = new Scene()
     const game = { scene, camera: new PerspectiveCamera(), renderer: { toneMappingExposure: 1 }, worldDrawDue: () => false, preparingDraws: false }

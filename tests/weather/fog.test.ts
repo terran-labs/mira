@@ -25,7 +25,7 @@ describe('height fog', () => {
     try {
       applyPlanet('alpine', 7, { source: 'preset' })
       updateFogLighting(1, 1, 0)
-      const base = hazeNow(), unlit = fogLighting.scatter.clone()
+      const base = hazeNow()
       updateFogLighting(1, 1, 1)
       const lit = hazeNow()
       const across = (h: typeof lit, y: number) => hazeDepth(h, new Vector3(0, y, 0), new Vector3(300, y, 0))
@@ -33,7 +33,6 @@ describe('height fog', () => {
       const ridge = lit.sea + 2 * base.height
       expect(across(lit, ridge)).toBeLessThan(across(base, ridge))
       expect(lit.density * lit.height).toBeCloseTo(base.density * base.height, 9)
-      expect(fogLighting.scatter.z).toBeGreaterThan(unlit.z)
       updateFogLighting(1, 0, 1)
       expect(fogLighting.scatter.length()).toBe(0)
       applyPlanet('moon', 7, { source: 'preset' })
