@@ -18,6 +18,7 @@ import { skyDensity } from '../weather/planetWeather'
 import type { PlanetRecipe } from '../planetRecipes'
 import { ATMO_EYE_HEIGHT, FLAT_WORLD_RADIUS, atmoMarch, createAtmoState, planetarySkyRadiance, updateAtmoState, type AtmoState } from '../sky/planetaryAtmo'
 import { planetStarFrame } from '../sky/terminator'
+import { fireSoilGrid } from '../terrain/fireSoil'
 import { volcanicSky } from '../weather/volcanicSky'
 import { settingsForRecipe } from '../planetMap'
 import { generateTerrain, passesForWorld, terrainPassRunner, type TerrainData, type TerrainPass } from '../terrain/generate'
@@ -28,7 +29,7 @@ import { paletteFor, SEA_ICE } from '../terrain/palettes'
 import { ROAD_FLAT_HALF } from '../terrain/roadConstants'
 import {
   BADLANDS_PROVINCE_COLORS, KALRAITH_OBSIDIAN_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
-  badlandsProvinces, kalraithObsidianZone, type BadlandsProvinces,
+  badlandsProvinces, type BadlandsProvinces,
 } from '../terrain/regionalGeology'
 import { KIND_VOLCANIC } from '../terrain/settings'
 import { SKY_PRESETS } from '../sky/presets'
@@ -180,6 +181,7 @@ function mixInto(out: Rgb3, c: Rgb3, t: number): void {
   out[0] += (c[0] - out[0]) * t; out[1] += (c[1] - out[1]) * t; out[2] += (c[2] - out[2]) * t
 }
 
+const LOAM = rgb(0x4d3b2d) // Fire loam in the distant mesh's sRGB bytes
 const TREE = rgb(0x1d3a1a)
 const LAVA_HOT = rgb(0xff7a1a)
 const GLACIER = rgb(0xb8d3d7)
@@ -508,6 +510,9 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
   t = now()
   const n = data.resolution, size = data.size, half = size / 2, cell = data.cell, H = data.heights, last = n - 1
   const look = settings.look
+  // Sample the play world's deposit before reducing the mesh. Reduced
+  // heights would turn small glass ridges back into planting ground.
+  const soil = look === LOOK_KALRAITH ? fireSoilGrid(full) : null
   const pal = paletteFor(look)
   const glacial = recipe.id === 'ice' && look === LOOK_GLACIAL ? glacialFieldPhases(dest.seed) : null
   const groundPal = glacial ? paletteFor(7) : pal
@@ -577,12 +582,13 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
         rock[0] = C.ba[0] + (C.bb[0] - C.ba[0]) * v; rock[1] = C.ba[1] + (C.bb[1] - C.ba[1]) * v; rock[2] = C.ba[2] + (C.bb[2] - C.ba[2]) * v
         mixInto(col, rock, clamp01(vol * (0.45 + smooth(0.03, 0.2, slope) * 0.35)))
       }
-      if (look === LOOK_KALRAITH) {
-        const obs = laid[1] = clamp01(kalraithObsidianZone(wx, wz, size))
+      if (soil) {
+        const obs = laid[1] = 1 - soil.at(wx, wz)
         if (obs > 0.01) {
           rock[0] = C.obsDark[0] + (C.obsLight[0] - C.obsDark[0]) * v; rock[1] = C.obsDark[1] + (C.obsLight[1] - C.obsDark[1]) * v; rock[2] = C.obsDark[2] + (C.obsLight[2] - C.obsDark[2]) * v
-          mixInto(col, rock, obs * 0.92)
+          mixInto(col, rock, 1)
         }
+        cover(LOAM, 1 - obs)
       } else if (look === LOOK_BADLANDS) {
         badlandsProvinces(wx, wz, size, prov)
         if (prov.alkali > 0.02) mixInto(col, C.alkali, prov.alkali * (1 - cliff * 0.8) * 0.82)

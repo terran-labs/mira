@@ -24,6 +24,7 @@ import { longFrames } from '../../core/longFrames'
 import { defineParam } from '../../../shared/params'
 import { horizonState, markStaticCurveTree } from '../curve'
 import type { TerrainData } from './generate'
+import { fireSoilGrid, packFireRock } from './fireSoil'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import { INSET_SURFACE_ROAD_CLEAR } from './terrainInsets'
 import { refineCliffs, type CliffDetail } from './cliffSubdivision'
@@ -223,6 +224,7 @@ function fillChunk(
   const N = nor.array as Float32Array
   const V = vol.array as Float32Array
   const RD = road.array as Float32Array
+  const soil = data.settings?.look === 0 ? fireSoilGrid(data) : null
   const volcanicData = data.volcanic
   const roadDistData = data.roadDist
   const inv2c = 0.5 / c
@@ -274,7 +276,7 @@ function fillChunk(
       N[pOff] = -dx * inv
       N[pOff + 1] = inv
       N[pOff + 2] = -dz * inv
-      V[k] = volcanicData[i]
+      V[k] = soil ? packFireRock(volcanicData[i], soil.corner(ix, iz)) : volcanicData[i]
       const rd = roadDistData[i]
       RD[k] = rd
       if (rd < roadEdge) hasRoad = true

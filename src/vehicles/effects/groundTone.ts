@@ -14,6 +14,7 @@
  *
  * Plain numbers, linear RGB, no renderer imports, so tests can hold it to the rules.
  */
+import { LOAM_COLOUR } from '../../world/terrain/pbrTerrainPackRegistry'
 import { SURFACE_KINDS, type SurfaceKind } from '../../world/terrain/surface'
 import { PALETTES, paletteFor } from '../../world/terrain/palettes'
 import { applyMarsDustGlow } from '../../world/terrain/marsRegolith'
@@ -157,18 +158,8 @@ const ratiosFast: (RGB | undefined)[] = new Array(512)
 const marsDustFast: (RGB | undefined)[] = new Array(256)
 
 // Precomputed linear regional-province base colours for zero-allocation per-wheel dust matching (#684).
-// Fire's pavement and loose earth in material.ts. The moving grain averages out in a plume.
+// Dust follows the same linear albedo as the underlying deposit.
 const FIRE_GLASS = hexMix(0x191816, 0x2c2a29, .5, [0, 0, 0])
-const FIRE_EARTH = hexMix(0x241f20, 0x241f20, 0, [0, 0, 0])
-const FIRE_MOSS = hexMix(0x243d2b, 0x243d2b, 0, [0, 0, 0])
-
-export function fireDustGround(soil: number, moss: number, out: RGB): RGB {
-  for (let i = 0; i < 3; i++) {
-    const earth = FIRE_EARTH[i] + (FIRE_MOSS[i] - FIRE_EARTH[i]) * moss
-    out[i] = FIRE_GLASS[i] + (earth - FIRE_GLASS[i]) * soil
-  }
-  return out
-}
 const BADLANDS_ALKALI: Readonly<RGB> = hexMix(BADLANDS_PROVINCE_COLORS.alkaliRim, BADLANDS_PROVINCE_COLORS.alkaliFlat, 0.6, [0, 0, 0])
 const BADLANDS_BASALT: Readonly<RGB> = hexMix(BADLANDS_PROVINCE_COLORS.basaltDark, BADLANDS_PROVINCE_COLORS.basaltLight, 0.55, [0, 0, 0])
 const BADLANDS_HOODOO: Readonly<RGB> = hexMix(BADLANDS_PROVINCE_COLORS.hoodooOchre, BADLANDS_PROVINCE_COLORS.hoodooCream, 0.45, [0, 0, 0])
@@ -226,7 +217,9 @@ export function dustGroundColour(
   if (kind === 'snow' || kind === 'ice' || kind === 'road') return out
 
   if (look === LOOK_KALRAITH && (kind === 'dust' || kind === 'glass')) {
-    return fireDustGround(kind === 'dust' ? 1 : 0, 0, out)
+    const shade = kind === 'dust' ? LOAM_COLOUR : FIRE_GLASS
+    out[0] = shade[0]; out[1] = shade[1]; out[2] = shade[2]
+    return out
   }
 
   if (look === LOOK_BADLANDS && worldSize > 0 && (kind === 'dust' || kind === 'rock' || kind === 'track' || kind === 'sand')) {

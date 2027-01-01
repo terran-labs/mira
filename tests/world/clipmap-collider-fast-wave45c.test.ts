@@ -9,6 +9,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { alpineValleyActive } from '../../src/world/terrain/alpineValley'
 import { archPierPositions } from '../../src/world/terrain/archLayout'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
+import { fireSoilGrid } from '../../src/world/terrain/fireSoil'
 import { bakeCanopyCover, packRoadCanopy } from '../../src/world/terrain/canopyCover'
 import { ClipmapField, SMOOTH_FLAG, packClipmap } from '../../src/world/terrain/clipmapField'
 import { MICRO_FLAG, reliefExclusions } from '../../src/world/terrain/clipmapMicro'
@@ -86,6 +87,7 @@ function referencePackClipmapNoCavity(data: TerrainData): { rgba: Float32Array; 
   const excluded = referenceReliefExclusions(data)
   const heights = data.heights, volcanic = data.volcanic, roadDist = data.roadDist
   const canopy = bakeCanopyCover(data)
+  const soil = data.settings.look === 0 ? fireSoilGrid(data) : null
   const twoCell = 2 * data.cell, rangeM1 = 1023, halfOffset = 0.5 * rangeM1
   const cell = data.cell, halfSize = data.size * 0.5, invCell = 1 / cell
   const v = data.layout.volcano
@@ -145,7 +147,7 @@ function referencePackClipmapNoCavity(data: TerrainData): { rgba: Float32Array; 
       const i = zRow + x, k = 4 * (zN + x)
       rgba[k] = heights[i]
       rgba[k + 1] = volcanic[i]
-      rgba[k + 2] = packRoadCanopy(roadDist[i], canopy ? canopy[zN + x] : 0)
+      rgba[k + 2] = packRoadCanopy(roadDist[i], soil ? soil.corner(x, z) : canopy ? canopy[zN + x] : 0)
       const xm = x === 0 ? n - 1 : x - 1
       const xp = x === n - 1 ? 0 : x + 1
       const nx = heights[zRow + xm] - heights[zRow + xp]

@@ -20,7 +20,7 @@ export function compactFireAsh(colour: GroundNode, rough: GroundNode, pattern: G
  * without a spare binding. All inputs already belong to the ground.
  */
 export function fireGround(slope: GroundNode, hollow: GroundNode, fold: GroundNode,
-  big: GroundNode, mid: GroundNode, fine: GroundNode, grit: GroundNode, foot: GroundNode) {
+  big: GroundNode, mid: GroundNode, fine: GroundNode, grit: GroundNode, foot: GroundNode, deposit: GroundNode) {
   const swept = big.mul(.64).add(mid.mul(.53)).sub(hollow.mul(.83)).toVar()
   const lip = slope.add(fold.max(0).mul(.13)).add(fine.mul(.012))
   const broken = smoothstep(.037, .218, lip.add(swept.mul(.29)).add(.097))
@@ -28,13 +28,22 @@ export function fireGround(slope: GroundNode, hollow: GroundNode, fold: GroundNo
   const tone = swept.mul(.28).add(mid.mul(.16)).add(1).clamp(.72, 1.2).toVar()
   const base = mix(vec3(...fireGroundLook.colour[3]), vec3(...fireGroundLook.colour[1]), broken)
   const surface = fine.mul(.29).add(grit.mul(.52)).add(1).clamp(.56, 1.45)
-  const colour = base.mul(surface).mul(tone)
+  // First fill the low seams. Grit breaks a thin strip of exposed glass,
+  // and the raised edge throws a contact shadow into the loose crumbs.
+  // Keep every root (deposit >= .55) on solid earth on either backend.
+  const notch = grit.mul(.93).sub(fine.mul(.53)).add(hollow.mul(.42)).clamp(-.6, .6)
+  const bank = deposit.clamp(0, 1).toVar()
+  const cut = bank.sub(bank.mul(float(.55).sub(bank).max(0)).mul(notch).mul(3))
+  const soil = smoothstep(.19, .549, cut).toVar()
+  const shadow = soil.mul(soil.oneMinus()).mul(-1.26).add(1).toVar()
+  const earth = vec3(...fireGroundLook.colour[2]).mul(surface).mul(mid.mul(.34).add(1))
+  const colour = mix(base.mul(surface), earth, soil).mul(tone).mul(shadow)
   const polish = .32
   const rough = mix(float(polish), float(.29), broken)
   return {
-    colour, tone,
-    roughness: max(float(.26), rough.add(grit.mul(.19)).add(fine.mul(.06))),
-    flow: { fold, broken: broken.toVar(), coverDetail: coverDetail.toVar(), polish, grainRough: .459, foot },
+    colour, tone: tone.mul(shadow),
+    roughness: mix(max(float(.26), rough.add(grit.mul(.19)).add(fine.mul(.06))), float(.87), soil),
+    flow: { soil, fold, broken: broken.toVar(), coverDetail: coverDetail.toVar(), polish, grainRough: .32, foot },
   }
 }
 

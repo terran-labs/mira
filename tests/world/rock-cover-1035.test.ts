@@ -146,7 +146,7 @@ it.each([['volcanic', 805284], ['obsidian', 805284], ['volcanic', 853714], ['obs
           count += activeCount
           for (let i = 0; i < activeCount; i++) {
             const j = activeSlots[i] * 3
-            if (!(volcanicSoilShareAt(sampler, slotOrigin[j], slotOrigin[j + 2]) >= ROOT_SOIL)) bare++
+            if (!(volcanicSoilShareAt(sampler, slotOrigin[j], slotOrigin[j + 2]) >= (data.settings.look === 0 ? FIRE_DRAWN_SOIL : ROOT_SOIL))) bare++
           }
         }
       }

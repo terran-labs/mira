@@ -26,7 +26,7 @@ import {
   arrivalForward, obsidianPlantSites,
 } from '../../src/world/terrain/obsidianFlora/sites'
 import { ROOT_SOIL } from '../../src/world/terrain/regionalGeology'
-import { volcanicSoilShareAt } from '../../src/world/terrain/surface'
+import { FIRE_DRAWN_SOIL, volcanicSoilShareAt } from '../../src/world/terrain/surface'
 import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
 import { ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -178,7 +178,7 @@ describe.each(WORLDS)('%s, seed %i', (planet, seed) => {
       if (trees[i + 4] !== SPECIES.crystal) roots.push({ x: trees[i], z: trees[i + 2], radius: 0 })
     }
     expect(roots.length).toBeGreaterThan(0)
-    expect(roots.filter(p => !(volcanicSoilShareAt(sampler, p.x, p.z) >= ROOT_SOIL))).toEqual([])
+    expect(roots.filter(p => !(volcanicSoilShareAt(sampler, p.x, p.z) >= (sampler.data.settings.look === 0 ? FIRE_DRAWN_SOIL : ROOT_SOIL)))).toEqual([])
   })
 
   it('keeps the native plants in their province and clear of Fire trees and ferns', () => {

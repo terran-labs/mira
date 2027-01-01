@@ -118,11 +118,13 @@ export interface TerrainPbrPackSpec {
   readonly ground: TerrainPackGround
 }
 
-// Original volcanic maps, ordered as wall, broken flow, shore, cover.
+export const LOAM_COLOUR = [.075, .044, .026] as const
+
+// Original volcanic maps, ordered as wall, broken flow, loam, cover.
 // The source measurements are linear. The terrain supplies the broad tone.
 export const fireGroundLook: LayeredGroundLook = {
   share: [1, 1, 1, 1],
-  hue: [.24, .2, .1, .1],
+  hue: [.24, .2, .78, .1],
   shoreTop: [1.5, 4],
   wallSlope: [.17, .32],
   looseSlope: [.07, .17],
@@ -130,12 +132,12 @@ export const fireGroundLook: LayeredGroundLook = {
   tideRock: [-1, 2.5],
   tideRockStrength: 0,
   wetDarken: 0,
-  mean: [[0.013, 0.013, 0.013], [0.013, 0.013, 0.013], [0.016, 0.016, 0.016], [0.014, 0.014, 0.014]],
+  mean: [[0.013, 0.013, 0.013], [0.013, 0.013, 0.013], [.063, .039, .024], [0.014, 0.014, 0.014]],
   wallRoughness: 0.336,
   lean: [[0, 0], [0, 0], [0, 0], [0, 0]],
-  colour: [[.025, .025, .025], [.022, .022, .022], [.03, .03, .03], [.025, .025, .025]],
+  colour: [[.025, .025, .025], [.022, .022, .022], LOAM_COLOUR, [.025, .025, .025]],
   relief: [1.78, 2.02, 1.36, 1.8],
-  tile: [9, [26, 9], [25, 7], [31, 11]],
+  tile: [9, [26, 9], [10, 3.6], [31, 11]],
 }
 
 export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPackSpec>> = {
@@ -237,7 +239,7 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
   },
   volcanic: {
     id: 'volcanic',
-    layers: ['glass-wall', 'broken-flow', 'chilled-shore', 'folded-glass'],
+    layers: ['glass-wall', 'broken-flow', 'volcanic-loam', 'folded-glass'],
     world: { look: 0 },
     ground: { kind: 'layered', look: fireGroundLook },
   },
