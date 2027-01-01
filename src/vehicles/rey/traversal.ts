@@ -66,6 +66,14 @@ export class Traversal {
     this.detach()
   }
 
+  private climbOver(v: RAPIER.Vector) {
+    this.exit.copy(this.forward)
+    this.mantle = .35
+    this.delta.copy(this.forward).multiplyScalar(.4).sub(v)
+    this.delta.y = 8 - v.y
+    this.leave()
+  }
+
   step(rey: Rey, p: RAPIER.Vector, v: RAPIER.Vector, dt: number, g: number, fx: number, fz: number,
     clearance: number, pressed: boolean, eligible: boolean) {
     const { cliff, swing, delta, forward } = this
@@ -103,11 +111,7 @@ export class Traversal {
         this.jumped = true
         this.leave()
       } else if (ascent > .2 && under.canCross(body, p, cliff, forward)) {
-        this.exit.copy(forward)
-        this.mantle = .35
-        delta.copy(forward).multiplyScalar(.4).sub(v)
-        delta.y = 8 - v.y
-        this.leave()
+        this.climbOver(v)
       } else {
         cliff.drive(body, v, dt, input.y, across, false, delta)
         if (caught) {
@@ -123,7 +127,6 @@ export class Traversal {
       return true
     }
     const distance = this.direction.subVectors(swing.anchor, p).length()
-    forward.set(fx, 0, fz)
     if (tether && distance > .01) {
       this.direction.setY(0)
       if (this.direction.lengthSq() > .02) forward.copy(this.direction).normalize()
@@ -159,11 +162,7 @@ export class Traversal {
           this.jumped = true
           this.leave()
         } else if (move > .2 && cliff.lip(body, p)) {
-          this.exit.copy(forward)
-          this.mantle = .35
-          delta.copy(forward).multiplyScalar(.4).sub(v)
-          delta.y = 8 - v.y
-          this.leave()
+          this.climbOver(v)
         } else {
           // Across the slope the rope traces a circle. Turn the lateral
           // command up the arc as the boots move to either side of plumb.

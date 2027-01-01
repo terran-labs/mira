@@ -47,7 +47,8 @@ export class Cliff {
   }
 
   private cast(body: RAPIER.RigidBody, from: RAPIER.Vector, dir: Vector3, range: number) {
-    return this.ray.cast(this.world, from, dir, range, true, fixed, WALKER_WALL_GROUPS, body)
+    return this.ray.cast(this.world, from, dir, range, true, fixed,
+      this.underside.active ? gripGroups : WALKER_WALL_GROUPS, body)
   }
 
   // The capsule stays upright. Measure perpendicular clearance, including
@@ -139,8 +140,7 @@ export class Cliff {
       const q = this.origin.copy(this.face).addScaledVector(this.right, c.side * (c.hand ? .34 : .21))
         .addScaledVector(this.rise, c.hand ? .62 : rope ? -.2 : -.49)
         .addScaledVector(dir, stride * span / rate).addScaledVector(n, .84)
-      const hit = this.ray.cast(this.world, q, this.rayDir.copy(n).negate(), 1.3, true, fixed,
-        this.underside.active ? gripGroups : WALKER_WALL_GROUPS, body)
+      const hit = this.cast(body, q, this.rayDir.copy(n).negate(), 1.3)
       if (!hit || hit.timeOfImpact < .1 || n.dot(hit.normal) < .45) continue
       c.point.copy(q).addScaledVector(n, -hit.timeOfImpact)
       c.normal.copy(hit.normal).normalize()
