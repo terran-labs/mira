@@ -987,6 +987,8 @@ shared cone, glare and ground-pool batches. Switching the lamps or crossing the 
 must keep the same lights and materials in the scene, with no extra shadow map or render
 pass (issues #398 and #399, 6 December 2026).
 
+Rey's rebreather (#1849) uses one merged opaque mesh at close range. Breath puffs use the existing underwater bubble batch, which registers below the water surface and warms under cover.
+
 ## 6. Shaders, materials and assets
 
 Mire manatees and golden trout (#1790) each share two generated RGBA8 textures across the family and its levels of detail. The pigment and tangent normals add two filtered samplers to each coat. At construction, mobile and desktop through Medium use 256 by 128 pixels. Desktop with `fauna.detail` enabled uses 512 by 256. Including mip levels, a pair takes 349,528 or 1,398,104 bytes before driver padding. The coat releases both on disposal. Reference phone frame cost has not been measured.

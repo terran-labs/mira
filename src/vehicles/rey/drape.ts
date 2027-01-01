@@ -192,6 +192,7 @@ export class ReyDrape {
 
   private rest = 0
   private tailPhase = 0
+  private swimming = 0
   private phase = 0
   private lift = 0
   private drift = 0
@@ -378,7 +379,8 @@ export class ReyDrape {
       this.tailRise = clamp(this.tailRise * Math.exp(-7 * dt) + (speed - this.lastSpeed) * .034, -.16, .2)
       this.lastSpeed = speed
     }
-    this.tailPhase = (this.tailPhase + dt * (1.82 + Math.min(4, speed * .37))) % (2 * Math.PI)
+    this.swimming = lerp(this.swimming, Number(!!p.swimming), p.reset ? 1 : 1 - Math.exp(-10 * dt))
+    this.tailPhase = (this.tailPhase + dt * (1.82 + Math.min(4, speed * .37) + this.swimming * 3)) % (2 * Math.PI)
     this.phase = (this.phase + dt * (2.2 + Math.min(7, speed * 0.36))) % (2 * Math.PI)
     this.breezePhase = (this.breezePhase + dt * (1.45 + Math.min(2.6, speed * 0.18))) % (2 * Math.PI)
 
@@ -1089,6 +1091,12 @@ export class ReyDrape {
         + .15 * t * Math.cos(phase) - .24 * Math.abs(flick) * t
       const back = Math.cos(down)
       const link = this.spine[i].set(back * Math.sin(yaw), -Math.sin(down), back * Math.cos(yaw))
+      if (this.swimming > .001) {
+        // The pitched pelvis points local -Y down the wake. Pass a kick
+        // along the spine instead of curling the tip over the rider's back.
+        this.point.set(sway, -1, .19 + .15 * t * Math.cos(phase))
+        link.lerp(this.point, this.swimming).normalize()
+      }
       if (rest > .001) {
         // Bend sideways even on the vertical stretch. Yaw alone would
         // make the wave vanish as the tangent approaches straight down.
