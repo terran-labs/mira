@@ -12,7 +12,7 @@ const values = new Map<string, number | boolean>(DEFS.map(d => [d.id, d.default]
 
 it('opening Build closes Settings and leaves other cards alone', () => {
   const card = (section: string) => ({
-    dataset: { section }, style: { removeProperty() {} }, classList: { toggle() {} },
+    dataset: { section }, style: { removeProperty() {} }, classList: { toggle() {}, remove() {} },
     body: { hidden: false, inert: false, setAttribute() {} },
     querySelector() { return this.body },
   })
