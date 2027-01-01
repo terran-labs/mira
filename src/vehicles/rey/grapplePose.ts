@@ -70,12 +70,13 @@ export class GrapplePose {
     rig.object.worldToLocal(d.copy(target))
     d.y -= torso.position.y + rig.pelvis.position.y + rightArm.shoulder.position.y
     d.normalize()
-    this.lift = smoothstep(d.y, .32, .94)
+    const elevation = smoothstep(d.y, .32, .94)
     const central = 1 - smoothstep(Math.abs(d.x), .22, .68)
     const ahead = 1 - smoothstep(d.z, .05, .55)
     // A steep line supports body weight. A level one needs a harder tug.
-    const start = lerp(.42, .035, this.lift)
-    this.demand = central * ahead * smoothstep(this.load, start, lerp(1.25, .32, this.lift))
+    const start = lerp(.42, .035, elevation)
+    this.demand = central * ahead * smoothstep(this.load, start, lerp(1.25, .32, elevation))
+    if (this.demand || !this.weight) this.lift = elevation
 
     torso.worldToLocal(this.anchor.copy(target))
     const shoulder = rightArm.shoulder.position
@@ -101,7 +102,9 @@ export class GrapplePose {
       if (!left && !right) break
     }
     this.plant(rig, rightArm, RIGHT_CUFF, 1)
-    if (w) {
+    // Once the line goes slack, blend from the last grasp. Chasing a new
+    // lateral target during release would whip the hand across the visor.
+    if (w && this.demand) {
       this.plant(rig, leftArm, LEFT_CUFF, -1)
       this.heldUpper.copy(leftArm.shoulder.quaternion)
       this.heldLower.copy(leftArm.elbow.quaternion)
