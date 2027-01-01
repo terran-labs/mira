@@ -1,6 +1,6 @@
 /**
  * Every body of water describes itself (#762, water/waterBody.ts). What must stay true:
- *  - A sea world's main body is a marine ocean with the tropical scatter its water always had.
+ *  - Archipelago keeps tropical scatter and Mire keeps green water through the depth zones.
  *    (Every sea's underwater look changing.)
  *  - The glacial Alpine basin's main body is a fresh lake with the glacial scatter. (Beach
  *    turquoise under a mountain lake: the owner's complaint.)
@@ -13,7 +13,7 @@ import { applyPlanet } from '../../src/world/planets'
 import '../../src/world/terrain/settings'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { primaryWaterBody, waterBodiesOf, waterBodyAt, type WaterBody } from '../../src/world/water/waterBody'
-import { GLACIAL_SCATTER, TROPICAL_SCATTER } from '../../src/world/water/waterEffectsMath'
+import { GLACIAL_SCATTER, TROPICAL_SCATTER, UNDERWATER_DEFAULTS, underwaterLook } from '../../src/world/water/waterEffectsMath'
 
 afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 
@@ -29,6 +29,21 @@ describe('water bodies (#762)', () => {
     expect(sea.underwaterScatter).toBe(TROPICAL_SCATTER)
     expect(waterBodyAt(world, 10, 10, -5, 0, 1)).toBe(sea)
     expect(waterBodyAt(world, 10, 10, 5, 0, 1)).toBeNull()
+  })
+
+  it('keeps the Mire ocean green from the surface to the abyss (#1816)', () => {
+    applyPlanet('swamp', 83514, { nameSeed: 1, fresh: true })
+    const sea = primaryWaterBody({ settings: currentTerrainSettings(), lava: noLava }, 0, 1)!
+    const settings = {
+      ...UNDERWATER_DEFAULTS, shallow: sea.shallowColor, deep: sea.deepColor, scatter: sea.underwaterScatter,
+    }
+    for (const [r, g, b] of [settings.shallow, settings.deep]) expect(g).toBeGreaterThan(Math.max(r, b))
+    for (const zones of [0, 1]) {
+      for (const depth of [1, 17, 35]) {
+        const { red, green, blue } = underwaterLook(depth, settings, undefined, zones)
+        expect(green).toBeGreaterThan(Math.max(red, blue))
+      }
+    }
   })
 
   it('the glacial basin\'s water is a fresh lake', () => {
