@@ -36,6 +36,8 @@ export class Cliff {
   private readonly target = new Vector3()
   private readonly pole = new Vector3()
   private phase = 0
+  private weightShift = 0
+  private brace = 0
   private sprint = 0
   gap = 0
 
@@ -47,14 +49,15 @@ export class Cliff {
 
   // The capsule stays upright. Measure perpendicular clearance, including
   // the lower hemisphere on a sloping face, instead of steering into rock.
-  find(body: RAPIER.RigidBody, p: RAPIER.Vector, forward: Vector3, across: number, rope: boolean) {
+  find(body: RAPIER.RigidBody, p: RAPIER.Vector, forward: Vector3, across: number, rope: boolean, anchorNormal?: Vector3) {
     const dir = this.rayDir, q = this.origin
     const attached = !!this.mode
-    if (attached) dir.copy(this.normal).negate()
+    if (anchorNormal) dir.copy(anchorNormal).negate()
+    else if (attached) dir.copy(this.normal).negate()
     else dir.copy(forward)
     const reach = rope ? 1.5 : 1.09
     let hit = this.cast(body, p, dir, reach)
-    if (attached && Math.abs(across) > .1) {
+    if (attached && !anchorNormal && Math.abs(across) > .1 && this.normal.y >= -.15) {
       // Look ahead for an inside corner. At a convex edge reach from
       // beyond the shoulder so the ray can meet the adjoining face.
       const sign = Math.sign(across)
@@ -74,7 +77,8 @@ export class Cliff {
       }
       hit = this.cast(body, p, dir, reach)
     }
-    if (!hit || hit.timeOfImpact < .08 || hit.normal.y < -.15 || hit.normal.y > .706 ||
+    if (!hit || hit.timeOfImpact < .08 || hit.normal.y > .706 ||
+      (hit.normal.y < -.15 && !anchorNormal && !(attached && this.normal.y < -.15)) ||
       (!attached && dir.dot(hit.normal) > -.63)) return false
     this.face.copy(p).addScaledVector(dir, hit.timeOfImpact)
     const raw = this.motion.copy(hit.normal).normalize()
@@ -86,15 +90,21 @@ export class Cliff {
       const high = this.cast(body, q, dir.copy(raw).negate(), 1.65)
       if (!high || high.timeOfImpact < .1 || high.normal.y > .71) return false
     }
-    if (attached && raw.dot(this.normal) > -.1) this.normal.lerp(raw, .42).normalize()
+    if (attached && !anchorNormal && raw.dot(this.normal) > -.1) this.normal.lerp(raw, .42).normalize()
     else this.normal.copy(raw)
-    this.right.crossVectors(up, this.normal).normalize()
+    // At a ceiling world up cannot define a tangent. Keep the heading
+    // from the catch for as long as the underside supports the climber.
+    if (this.normal.y < -.999) {
+      if (!attached || anchorNormal) this.right.crossVectors(forward, up)
+      this.right.projectOnPlane(this.normal).normalize()
+    } else this.right.crossVectors(up, this.normal).normalize()
     this.rise.crossVectors(this.normal, this.right)
     return true
   }
 
   // A solid top and open headroom must both exist before the over step.
   lip(body: RAPIER.RigidBody, p: RAPIER.Vector) {
+    if (this.normal.y < -.15) return false
     const dir = this.rayDir.copy(this.normal).setY(0).normalize().negate()
     const q = this.origin.copy(this.face).addScaledVector(dir, .64)
     q.y = p.y + 1.5
@@ -117,21 +127,31 @@ export class Cliff {
     const scale = Math.max(1, Math.hypot(forward, across))
     const dir = this.motion.copy(this.rise).multiplyScalar(forward).addScaledVector(this.right, across).divideScalar(scale)
     const rate = reyRunSpeed.value * (rope ? .46 : this.mode === 'sprint' ? .87 : .18)
-    this.phase = (this.phase + dt * rate * dir.length() / (rope ? 1.6 : this.mode === 'sprint' ? 2 : .68)) % 1
-    const bound = Math.sin(this.phase * Math.PI * 2) ** 2 * dir.length()
-    const clearance = Math.max(.43 + .56 * Math.abs(n.y), rope ? .73 + .085 * bound : .48)
     out.copy(v).projectOnPlane(n).lerp(dir.multiplyScalar(rate), Math.min(1, dt * (rope ? 10 : 21)))
+    const lateral = rope ? Math.abs(out.dot(this.right)) / Math.max(rate, out.length()) : 0
+    const span = rope ? .12 + .16 * lateral : .17
+    const effort = Math.min(1, (rope ? out : dir).length() / rate)
+    const cycle = rope ? 1.6 : this.mode === 'sprint' ? 2 : .68
+    this.phase = (this.phase + dt * rate * effort / cycle) % 1
+    const bound = Math.sin(this.phase * Math.PI * 2) ** 2 * effort
+    this.weightShift = -.065 * Math.sin(this.phase * Math.PI * 2) * lateral
+    this.brace = lateral
+    const clearance = Math.max(.43 + .56 * Math.abs(n.y), rope ? .73 + .085 * bound : .48)
+    if (rope) dir.copy(out).normalize().multiplyScalar(effort * rate)
     out.addScaledVector(n, clamp((clearance - this.gap) * 18, -5, 8))
     // Sample each sole and palm independently. The planted half cycle
     // travels backwards at gait speed. Opposite hand and boot recover together.
-    const span = rope ? .12 : .17
     for (const c of this.contacts) {
       c.supported = false
       if (c.hand && this.mode !== 'crawl') continue
       const t = (this.phase + (c.hand === (c.side > 0) ? .5 : 0)) % 1
-      const stride = t < .5 ? 1 - 4 * t : -Math.cos(2 * Math.PI * (t - .5))
-      c.lift = t < .5 ? 0 : .085 * Math.sin(2 * Math.PI * (t - .5)) * dir.length() / rate
-      const q = this.origin.copy(this.face).addScaledVector(this.right, c.side * (c.hand ? .34 : .21))
+      // During a lateral plant, travel back exactly as far as the body
+      // travels forward. Both feet recover during the airborne part.
+      const stance = rope && lateral > 0 ? 2 * span / cycle : .5
+      const swing = Math.max(0, (t - stance) / (1 - stance))
+      const stride = t < stance ? 1 - 2 * t / stance : -Math.cos(Math.PI * swing)
+      c.lift = .085 * Math.sin(Math.PI * swing) * effort
+      const q = this.origin.copy(this.face).addScaledVector(this.right, c.side * (c.hand ? .34 : .21 + .045 * lateral))
         .addScaledVector(this.rise, c.hand ? .62 : rope ? -.2 : -.49)
         .addScaledVector(dir, stride * span / rate).addScaledVector(n, .84)
       const hit = this.cast(body, q, this.rayDir.copy(n).negate(), 1.3)
@@ -151,18 +171,21 @@ export class Cliff {
     // reach the surface even where a lower cap touches an inclined wall.
     const inv = rig.object.getWorldQuaternion(this.local).invert()
     pelvis.quaternion.copy(inv).multiply(frame)
-    pelvis.position.copy(this.normal).multiplyScalar((rappel ? .735 : sprint ? .47 : .39) - this.gap)
-      .addScaledVector(this.rise, -.04).applyQuaternion(inv)
-    torso.rotation.set(rappel ? .64 : sprint ? -.22 : -.1, 0, -.06 * Math.sin(this.phase * Math.PI * 2))
-    head.rotation.set(rappel ? -.32 : .28, 0, 0)
+    // Leave enough leg length for the wide step. The shoulders lean out
+    // independently of the hips so the boot soles can stay on the rock.
+    const hips = rappel ? .78 - .115 * this.brace : sprint ? .47 : .39
+    pelvis.position.copy(this.normal).multiplyScalar(hips - this.gap)
+      .addScaledVector(this.rise, -.04).addScaledVector(this.right, this.weightShift).applyQuaternion(inv)
+    torso.rotation.set(rappel ? .96 : sprint ? -.22 : -.1, 0, -.06 * Math.sin(this.phase * Math.PI * 2))
+    head.rotation.set(rappel ? -.57 : .28, 0, 0)
     for (const c of this.contacts) {
       const side = c.side
       if (c.hand && (rappel || sprint)) {
         const arm = side < 0 ? rig.leftArm : rig.rightArm
         if (rappel && anchor && side > 0) rig.getGrappleMuzzleWorld(this.target, anchor)
         else {
-          arm.shoulder.rotation.set(rappel ? .37 : side * Math.sin(this.phase * Math.PI * 2), 0, side * .42)
-          arm.elbow.rotation.set(rappel ? .92 : 1.35, 0, 0)
+          arm.shoulder.rotation.set(rappel ? -.55 : side * Math.sin(this.phase * Math.PI * 2), 0, side * .42)
+          arm.elbow.rotation.set(rappel ? .62 : 1.35, 0, 0)
         }
         continue
       }

@@ -413,6 +413,7 @@ export class Bungee implements System {
   private readonly sailRgb = [0, 0, 0]
 
   private fireWas = false
+  private stowed = false
   /**
    * The player's press, held (heldFire.ts): a launch refused while the Grapple recharges goes
    * as soon as it is ready. Once it has gone, holding reels in, as it always has.
@@ -576,6 +577,7 @@ export class Bungee implements System {
     }
     const vel = aim.d.clone().multiplyScalar(bungeeHookSpeed.value)
     this.startHook(this.hooks.self(), aim.o, vel)
+    this.stowed = false
     this.stats.launched++
     this.hooks.cue?.('bungeeLaunch', aim.o)
     this.hooks.send?.({ s: 'hook', o: this.canonical(aim.o), d: [vel.x, vel.y, vel.z], t: this.hooks.now() })
@@ -671,6 +673,7 @@ export class Bungee implements System {
    * this is not a release the player chose. Shared materials are kept (see warm.ts).
    */
   reset(): void {
+    this.stowed = false
     const had = this.mine !== undefined
     for (const id of [...this.cords.keys()]) this.remove(id)
     this.dropLoose()
@@ -871,7 +874,8 @@ export class Bungee implements System {
   update(dt: number, alpha = 1): void {
     const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
     this.alpha = Number.isFinite(alpha) ? Math.max(0, Math.min(1, alpha)) : 1
-    const needReticle = this.marker >= 0 && !this.hooks.control && bungeeAllowed.value && this.hooks.inHand() && !this.mine && !this.daydreaming()
+    if (this.stowed && !this.hooks.inHand()) this.stowed = false
+    const needReticle = !this.stowed && this.marker >= 0 && !this.hooks.control && bungeeAllowed.value && this.hooks.inHand() && !this.mine && !this.daydreaming()
     if (!this.hooks.control) {
       const me = this.hooks.vehicleOf(this.hooks.self())
       const rig = me?.kind === 'rey' && !me.zorbed && (needReticle || this.mine) ? me.rig : undefined
@@ -981,12 +985,13 @@ export class Bungee implements System {
       c.reelRate = mult * bungeeReelSpeed.value
       rest = Math.max(deepest, rest - reelSpeedAt(rest, bungeeReelSpeed.value, bungeeMinLength.value) * mult * dt)
     }
+    // Read the payout before clamping. A fully extended line still
+    // needs to cancel the climb when both buttons are held.
+    const wound = rest
     if (this.keepSlack && !fire) rest = Math.max(rest, length + 0.25)
-    if (!inputBlocked && inHand && (this.keys.has('KeyV') || padOut || this.reel > 0)) {
-      rest += bungeeReelSpeed.value * dt
-      c.reelRate = -bungeeReelSpeed.value
-    }
+    if (!inputBlocked && inHand && (this.keys.has('KeyV') || padOut || this.reel > 0)) rest += bungeeReelSpeed.value * dt
     c.rest = Math.min(bungeeLength.value, Math.max(bungeeMinLength.value, rest))
+    if (rest > wound) c.reelRate = -bungeeReelSpeed.value
 
     const timeout = bungeeTimeout.value
     if (timeout > 0 && this.game.time - c.since > timeout) this.letGo('timedOut')
@@ -1308,7 +1313,7 @@ export class Bungee implements System {
     const move = owner.traversal
     if (move && ownsA && c.owner === this.hooks.self() && !this.hooks.control && c.to === null &&
       !c.mover && c.floraHandle === undefined && !owner.zorbed && !owner.isHoverboarding && !owner.gliderDeployed) {
-      move.hook(owner.body.translation(), e.b, c.reelRate ?? 0, bungeeMinLength.value, bungeeLength.value, this.leaveAnchor)
+      move.hook(owner.body.translation(), e.b, c.reelRate ?? 0, bungeeMinLength.value, bungeeLength.value, this.leaveAnchor, c.normal)
       c.rest = THREE.MathUtils.clamp(move.swing.length, bungeeMinLength.value, bungeeLength.value)
       c.mass = e.ma
       c.pull = e.ma * move.swing.tension
@@ -1754,7 +1759,19 @@ export class Bungee implements System {
    */
   private daydreaming(): boolean { return this.hooks.vehicleOf(this.hooks.self())?.object?.userData?.autopilot === true }
 
-  private readonly leaveAnchor = () => this.letGo('unhooked')
+  private readonly leaveAnchor = (stow = false) => {
+    if (stow) {
+      // Spend this press without changing gear under a held trigger.
+      this.stowed = true
+      this.trigger.clear()
+      this.waiting = false
+      this.lastPress = -Infinity
+      this.reel = 0
+      this.equipped?.setGrappleEquipped(false)
+      this.equipped = undefined
+    }
+    this.letGo('unhooked')
+  }
   private readonly candidate = new THREE.Vector3()
   private readonly best = new THREE.Vector3()
 
@@ -1790,7 +1807,7 @@ export class Bungee implements System {
   private drawReticle(camPos: THREE.Vector3): void {
     if (this.marker < 0) return
     const me = this.hooks.vehicleOf(this.hooks.self())
-    const show = !this.hooks.control && bungeeAllowed.value && this.hooks.inHand() && !this.mine && me && !me.object.userData?.autopilot
+    const show = !this.stowed && !this.hooks.control && bungeeAllowed.value && this.hooks.inHand() && !this.mine && me && !me.object.userData?.autopilot
     if (!show) { this.look.showMarker(this.marker, false); return }
     const aim = aimFrom(this.game, me.body, bungeeLength.value, BUNGEE_MUZZLE_UP, BUNGEE_MUZZLE_AHEAD, LIFT, !this.hooks.control, noseWorld(me, this.noseAim))
     if (me.zorbed && me.zorb && me.zorb.radius > 0) {
