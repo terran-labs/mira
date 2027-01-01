@@ -186,11 +186,17 @@ function pool(c: Camp, lamp: ApproachLamp, centre: THREE.Vector3, base: THREE.Ve
   c.frame.panel(28, 12, (u, v) => {
     const x = centre.x + cos(tau * u) * v * radius
     const z = centre.z + sin(tau * u) * v * radius
-    return new V(x, c.ground(x, z) + .036, z)
+    const y = c.ground(x, z) + .036
+    // The height field climbs onto the roof at the cave mouth. Fade on
+    // the last stretch of snow so no lit triangles span the opening.
+    const approach = THREE.MathUtils.smoothstep(base.z - z - lamp.s, 2.5, 5.5)
+    const below = THREE.MathUtils.smoothstep(centre.y - y, .2, 1)
+    // Signed distance along the arm, in cairn radii. The front edge is +1.
+    const along = ((x - base.x) * dx + (z - base.z) * dz) / radius
+    facing.push(approach * below, along * projection)
+    return new V(x, y, z)
   }, (u, v) => {
     const x = cos(tau * u) * v, z = sin(tau * u) * v
-    // Signed distance along the arm, in cairn radii. The front edge is +1.
-    facing.push(((x + dx) * dx + (z + dz) * dz) * projection)
     // The wash sits above the ground and crosses the lowest stones. Carry
     // the linear part of |offset + delta|² so the pixel can exclude the
     // entire cairn even when its edge falls between two rings of the pool.
@@ -228,9 +234,10 @@ function lanternPaint(mobile: boolean) {
   const fade = rim.mul(rim).div(r2.mul(6).add(1))
   // Fade over a few centimetres on the lit side. Only the lee of the stones
   // casts a wider shadow. The unlit pool needs no surface normals.
-  const front = smoothstep(-.8, .05, attribute('facing', 'float'))
+  const facing = attribute('facing', 'vec2')
+  const front = smoothstep(-.8, .05, facing.y)
   const contact = smoothstep(0, mix(.00475, .000375, front), r2.add(patch.z))
-  wash.colorNode = vec3(26, 9, 1.6).mul(intensity).mul(fade).mul(contact)
+  wash.colorNode = vec3(26, 9, 1.6).mul(intensity).mul(fade).mul(contact).mul(facing.x)
   return { timber, wash, warmth, swing, breeze, intensity, dispose() { timber.dispose(); wash.dispose() } }
 }
 
@@ -308,7 +315,7 @@ function* makeApproachShapes(cave: CavernPlacement, seed: number, mobile: boolea
   yield
   const surface = pools.frame.geometry()
   surface.deleteAttribute('normal')
-  surface.setAttribute('facing', new THREE.Float32BufferAttribute(poolFacing, 1))
+  surface.setAttribute('facing', new THREE.Float32BufferAttribute(poolFacing, 2))
   return { posts: geometry, pools: surface, split }
 }
 
