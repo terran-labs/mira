@@ -5,7 +5,7 @@ import { keepsake } from '../keepsakes'
 import { padTurn } from '../rig'
 import type { Resident } from './residents'
 import { solsticeCushion } from './solsticeCushion'
-import { Greeting } from './yetiGreeting'
+import { GIFT_LIFT_SECONDS, Greeting } from './yetiGreeting'
 import { hold } from './yetiHands'
 import { atFire, type YetiGathering } from './yetiLife'
 import type { YetiSkeleton } from './yetiSkeleton'
@@ -14,6 +14,9 @@ const { smoothstep, lerp } = T.MathUtils
 const at = new T.Vector3(), pole = new T.Vector3(), normal = new T.Vector3()
 const turn = new T.Quaternion()
 const helpers = [8, 9, 7]
+// When the harp player vacates the right aisle, the smaller neighbour
+// can kneel between the fire and the guest without crossing the cushion.
+const sideHelpers = [6, 9, 7]
 
 /** Borrow a free aisle walker. The existing foot planner also takes it
  * home after the guest has been given room to step onto the cushion. */
@@ -48,7 +51,7 @@ export class CushionWalk {
     if (g ? g.delivering || g.stage === 'return' || g.stage === 'sit' :
       !atFire(this.site, one.index, one.pose.x, one.pose.z) || one.pose.rest < .95) return
     this.companion = one.greeting = g ?? new Greeting(one, side, time + .42, this.site)
-    this.companion.deliver(this.seat.x, this.seat.z, side, time, true)
+    this.companion.deliver(this.seat.x, this.seat.z, side, time, true, this.walk?.one.index !== 6)
   }
 
   private holdGift(time: number, dx: number, dz: number) {
@@ -61,13 +64,14 @@ export class CushionWalk {
     const { pose: p, member, ground } = g.one
     const scale = member.spec.scale, age = time - this.started
     this.giftGrip = smoothstep(age, .14, .76)
-    const lift = smoothstep(age, .52, 1.96)
+    const lift = smoothstep(age, .52, GIFT_LIFT_SECONDS)
     this.gift.visible = this.giftGrip > 0
     this.gift.scale.setScalar(scale * this.giftGrip)
     this.gift.rotation.y = Math.atan2(p.hx, p.hz)
-    const reach = 1.02 * scale
+    const lap = g.stage === 'welcome' ? p.rest : 0
+    const reach = lerp(1.02, .78, lap) * scale
     this.gift.position.set(p.x + dx + p.hx * reach,
-      ground(p.x, p.z) + scale * (.05 + lift * (1.08 + .025 * Math.sin(2 * Math.PI * p.stride))),
+      ground(p.x, p.z) + scale * lerp(.05 + lift * (1.08 + .025 * Math.sin(2 * Math.PI * p.stride)), .49, lap),
       p.z + dz + p.hz * reach)
   }
 
@@ -90,7 +94,10 @@ export class CushionWalk {
     this.seat.x -= dx
     this.seat.z -= dz
     if (request.stage === 'requested') {
-      for (const i of helpers) {
+      const { hearth: h, approach: a } = this.site
+      const across = (this.seat.x - h.x) * a.z - (this.seat.z - h.z) * a.x
+      const interior = this.harp === 8 && across > 1
+      for (const i of interior ? sideHelpers : helpers) {
         const one = this.family[i]
         if (!one || i === this.harp || one.trip || one.pending || one.yielding) continue
         const g = one.greeting
@@ -99,7 +106,6 @@ export class CushionWalk {
         // Joining the fire ends the greeting. With a musician away, the lead
         // can be the only adult in the front row. Let them carry and free
         // the other greeting mark, which can overlap the lowering stance.
-        const a = this.site.approach
         const home = this.site.seats[i]
         const side = (home.x - this.seat.x) * a.z - (home.z - this.seat.z) * a.x > 0 ? 1 : -1
         this.walk = one.greeting = g ?? new Greeting(one, side, time, this.site)
@@ -115,6 +121,7 @@ export class CushionWalk {
       if (!this.walk && time - this.started > 2) request.stage = 'unavailable'
     }
     const walk = this.walk
+    if (walk?.stage === 'welcome' || request.stage === 'unavailable') this.companion?.joinGuest(time)
     this.holdGift(time, dx, dz)
     if (walk && request.stage !== 'clear' &&
       (walk.one.greeting !== walk || time - this.started > 22 || time < this.started)) {

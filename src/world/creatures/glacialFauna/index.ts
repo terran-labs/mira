@@ -643,7 +643,9 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       const way = hello.face(one.index, look, turnTo(b, hello.x, hello.z))
       turn = THREE.MathUtils.lerp(turn, way, welcome)
     }
-    attend(look, turn, .7 + welcome * 1.6)
+    // The gift bearer cradles the parcel. A small glance toward Rey
+    // keeps the chin above the bow as he walks round to sit down.
+    attend(look, turn, walking?.presenting && walking.stage === 'welcome' ? .18 : .7 + welcome * 1.6)
     // A piece cut short, as by somebody who moves the sun, leaves the arms in the air. They come down from there.
     const eased = harp?.harp.player.index === one.index ? arms ??= new PoseFade(y.bones.arms.flatMap(a => [a.upper, a.lower, a.foot, a.fingers, a.thumb])) : undefined
     eased?.begin(now, tune && harp!.playing ? 'harp' : 'camp')

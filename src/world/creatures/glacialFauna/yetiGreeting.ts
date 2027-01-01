@@ -15,6 +15,7 @@ type Point = { x: number; z: number }
 type Mark = Point & { yaw: number }
 const gap = (a: Point, b: Point) => hypot(a.x - b.x, a.z - b.z)
 const rise = 1.55
+export const GIFT_LIFT_SECONDS = 1.96
 
 /** A vehicle may be parked across a lane. Check its oriented footprint:
  * the round traffic envelope is wider than both the truck and the aisle. */
@@ -77,9 +78,11 @@ export class Greeting {
   lead = false
   delivering = false
   presenting = false
+  private giftSeat?: Point
+  private depart = -Infinity
   private readonly landingMark = { x: 0, z: 0 }
 
-  deliver(x: number, z: number, side: number, t: number, presenting = false) {
+  deliver(x: number, z: number, side: number, t: number, presenting = false, waitForAisle = false) {
     this.delivering = true
     this.presenting = presenting
     this.lead = false
@@ -87,12 +90,37 @@ export class Greeting {
     this.guest.x = x
     this.guest.z = z
     const { approach: a, hearth: h } = this.site
-    // Leave room for the full swing of the cushion as its carrier turns
-    // toward the seat. The parcel projects another arm's length inward.
-    this.mark = presenting
-      ? { x: h.x + a.x * 3.75 + side * a.z * 3.76, z: h.z + a.z * 3.75 - side * a.x * 3.76 }
-      : { x: x + a.x * .99 + side * a.z * .48, z: z + a.z * .99 - side * a.x * .48 }
+    if (presenting) {
+      // A greeter may already be rising when the parcel is requested.
+      // Finish lifting the box before the first stride toward the guest.
+      if (!waitForAisle) this.depart = t + GIFT_LIFT_SECONDS
+      // Sit beside the guest, outside the fire stones. Keep the box
+      // clear of the lowering hands and the visitor's walk to the seat.
+      const u = (x - h.x)*a.z - (z - h.z)*a.x
+      const across = side * min(3.35, max(.95, side * u + 2.45))
+      const along = max(2.95, Math.sqrt(3.62**2 - across**2))
+      this.mark = { x: h.x + a.x*along + a.z*across, z: h.z + a.z*along - a.x*across }
+      if (waitForAisle) {
+        // A crossing carrier swings the full cushion through the aisle.
+        // Pause outside that arc until both hands start lowering it.
+        this.giftSeat = this.mark
+        this.mark = { x: h.x + a.x*3.75 + side*a.z*3.76, z: h.z + a.z*3.75 - side*a.x*3.76 }
+      }
+    } else {
+      // The smaller right aisle helper reaches outward from the far
+      // quarter of the cushion. Larger coats need the outside arc.
+      const inside = this.one.index === 6
+      const along = inside ? -.55 : .99, across = side * (inside ? 1.03 : .48)
+      this.mark = { x: x + a.x*along + a.z*across, z: z + a.z*along - a.x*across }
+    }
     this.gate = true
+    if (this.stage === 'welcome') this.change('approach', t)
+  }
+
+  joinGuest(t: number) {
+    if (!this.giftSeat) return
+    this.mark = this.giftSeat
+    this.giftSeat = undefined
     if (this.stage === 'welcome') this.change('approach', t)
   }
 
@@ -142,6 +170,12 @@ export class Greeting {
       }
       return clearOfCars(q, radius, obstacles, size, h.y)
     }
+    if (this.presenting && !back && !free(goal) && gap(p, goal) < .65 && free(p)) {
+      // A neighbouring coat can occupy the precise mark. Accept the
+      // last clear double support instead of circling it indefinitely.
+      goal.x = p.x
+      goal.z = p.z
+    }
     if (this.delivering && !this.presenting && !back) {
       // The two greeters can leave different gaps in the aisle. Pick a
       // reachable stance on the near arc of the seat at double support.
@@ -183,6 +217,16 @@ export class Greeting {
     // Lead the turn with the eyes. Step round on the spot for the large
     // angles, then roll onto the final heading over the last metre.
     if (goal !== door) yaw += angle(face - yaw) * (1 - smooth(d, .04, 1.18))
+    if (this.presenting && !this.giftSeat && !back) {
+      // Turn the parcel toward the guest as the last foot comes down.
+      const toward = Math.sign(across(guest) - across(mark))
+      const offer = atan2(a.z - a.x*toward, a.x + a.z*toward)
+      yaw += angle(offer - yaw) * (1 - smooth(d, 0, 1))
+    } else if (this.delivering && !this.presenting && one.index === 6) {
+      // Retrace the short side-step without turning away from the guest.
+      yaw = atan2(guest.z - mark.z, guest.x - mark.x)
+      if (back) yaw += angle(home.yaw - yaw) * (1 - smooth(d, 0, .95))
+    }
     const turn = angle(yaw - p.yaw)
     if (abs(turn) > .96) dx = dz = 0
     this.lastPace = this.pace
@@ -206,10 +250,11 @@ export class Greeting {
   pose(t: number, family: Resident[], obstacles: readonly WorldPerson[], size: number) {
     const { one, start } = this
     const { pose, ground, member } = one
-    if (this.stage === 'rise' && t >= start + rise) this.change('approach', start + rise)
+    const ready = max(start + rise, this.depart)
+    if (this.stage === 'rise' && t >= ready) this.change('approach', ready)
     if (this.stage !== 'return' && this.stage !== 'sit' && t >= this.leaving && t >= start + rise) {
       this.change('return', t)
-      this.gate = gap(this.to, this.home) < .05
+      this.gate = (this.delivering && !this.presenting && one.index === 6) || gap(this.to, this.home) < .05
     }
     if (this.stage === 'approach' || this.stage === 'return') {
       if (!this.duration) this.next(t, family, obstacles, size)
@@ -226,8 +271,10 @@ export class Greeting {
     pose.stride = (this.step + f) / 2 - .36
     pose.moving = this.stage === 'approach' || this.stage === 'return'
     pose.gait = pose.moving ? member.spec.species.walk : undefined
+    const atGuest = this.presenting && !this.giftSeat && this.stage === 'welcome'
     pose.rest = this.stage === 'rise' ? 1 - smooth(t - start, .14, rise) :
-      this.stage === 'sit' ? smooth(t - this.since, 0, rise) : 0
+      this.stage === 'sit' ? smooth(t - this.since, 0, rise) :
+      atGuest ? smooth(t - this.since, 0, 1.18) : 0
     pose.graze = pose.drink = pose.look = 0
     pose.sway.led = undefined
     for (let i = 0; i < 2; i++) {

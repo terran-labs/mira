@@ -158,6 +158,54 @@ it.each([false, true])('delivers to the hearth with walkers already in the aisle
   expect(walk.mesh.position.distanceTo(seat)).toBeLessThan(.01)
 })
 
+it('offers the cushion from inside the circle and seats the gift bearer beside the guest', () => {
+  const { data, plans, sampler } = harpWorld(2026)
+  const site = plans.gathering!, { hearth: h, approach: a } = site
+  const family = new Residents(plans, sampler, data.size)
+  const scene = new T.Scene(), walk = new CushionWalk(scene, new T.Group(), site, family.yeti, plans.harp!.player.index)
+  onTestFinished(() => walk.dispose())
+  // Replay the off-centre seat in the vacant harp aisle.
+  const social = new ReySocial()
+  const group = plans.yetiPlan.groups[0]
+  let start = group.cycle + plans.campRest!.arrive - group.phase
+  while (start < 2 * group.cycle && !harpStayAt(group, plans.harp!, start)) start++
+  const lap = new T.Vector3()
+  let lowered = false, still = 0
+  const advance = (i: number) => {
+    const t = start + 5 + i / 24
+    family.watch([], t, 1 / 24)
+    for (const one of family.yeti) family.advance(one, t, t, [], [])
+    walk.update(t, 0, 0)
+  }
+  for (let i = -24; i < 0; i++) advance(i)
+  social.startHearth({ ...site, seatAngle: .52 })
+  social.step(1 / 24, true, false, h.x + a.x*8, h.y + .92, h.z + a.z*8, -a.x, -a.z,
+    new T.Quaternion(), scene, data.size, (x, z) => sampler.heightAt(x, z))
+  const request = deliveries.get(scene)!, { seat } = request
+  expect((seat.x-h.x)*a.z - (seat.z-h.z)*a.x).toBeCloseTo(1.466, 3)
+  expect((seat.x-h.x)*a.x + (seat.z-h.z)*a.z).toBeCloseTo(2.56, 3)
+  for (let i = 0; i < 480; i++) {
+    advance(i)
+    if (request.stage === 'lower') {
+      const p = family.yeti.find(one => one.greeting?.delivering && !one.greeting.presenting)!.pose
+      expect((seat.x - p.x)*a.x + (seat.z - p.z)*a.z).toBeGreaterThan(0)
+      expect(p.hx*a.x + p.hz*a.z).toBeGreaterThan(0)
+      lowered = true
+    }
+    if (request.stage !== 'clear') continue
+    const p = family.yeti.find(one => one.greeting?.presenting)!.pose
+    if (!still && p.rest < 1) continue
+    if (!still) lap.copy(walk.gift.position)
+    still++
+    expect(walk.gift.visible && !p.moving && p.rest === 1).toBe(true)
+    expect(Math.hypot(p.x - seat.x, p.z - seat.z)).toBeLessThan(3)
+    expect(walk.gift.position.distanceTo(lap)).toBeLessThan(.001)
+  }
+  expect(lowered).toBe(true)
+  expect(still).toBeGreaterThan(120)
+  expect(walk.mesh.position.distanceTo(seat)).toBeLessThan(.0001)
+})
+
 // The two off-centre arrivals in the solstice film rotate the greeting pair
 // into the aisle just as Rey asks for a seat. Replay with either harp player.
 for (const seed of [2026, 526290, 1, 2, 5, 13, 17, 22, 28, 58, 91, 373048]) {
@@ -253,13 +301,15 @@ it('keeps a cushion at the seat even when no walker can leave the family', () =>
 })
 
 it('rests the suit on the centre tuft with crossed boots, open knees and the hem above the wool', () => {
-  const rig = new ReyRig(), cushion = new T.Vector3()
+  const rig = new ReyRig(), cushion = new T.Vector3(.07, 0, -.11)
   onTestFinished(() => rig.dispose())
   rig.object.position.y = .92
   const wind = { x: 4.5, y: .4, z: 5 }
   for (let i = 0; i < 180; i++) rig.update({ ...pose, hearth: Math.min(1, i / 60), cushion, wind })
   const pos = (part: T.Object3D) => part.getWorldPosition(new T.Vector3())
   expect(pos(rig.pelvis).y - .149).toBeCloseTo(CUSHION_TOP, 2)
+  expect(pos(rig.pelvis).x).toBeCloseTo(cushion.x, 5)
+  expect(pos(rig.pelvis).z).toBeCloseTo(cushion.z, 5)
   expect(pos(rig.leftLeg.knee).x).toBeLessThan(-.2)
   expect(pos(rig.rightLeg.knee).x).toBeGreaterThan(.2)
   expect(pos(rig.leftLeg.ankle).x).toBeGreaterThan(pos(rig.rightLeg.ankle).x)
@@ -268,7 +318,7 @@ it('rests the suit on the centre tuft with crossed boots, open knees and the hem
   let hem = Infinity
   for (let i = 0; i < 27 * 18; i++) {
     const v = cape.localToWorld(new T.Vector3().fromBufferAttribute(p, i))
-    expect(v.y).toBeGreaterThan(Math.hypot(v.x, v.z) < .55 ? .38 : .01)
+    expect(v.y).toBeGreaterThan(Math.hypot(v.x - cushion.x, v.z - cushion.z) < .55 ? .38 : .01)
     if (i >= 27 * 17) hem = Math.min(hem, v.y)
   }
   expect(hem).toBeLessThan(CUSHION_TOP + .14)

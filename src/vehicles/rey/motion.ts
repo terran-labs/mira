@@ -333,15 +333,18 @@ export class ReyMotion {
 
     const offset = this.seatOffset.set(0, 0, 0)
     if (hearth && p.cushion) {
-      offset.subVectors(p.cushion, this.rootPosition).applyQuaternion(this.inverseRoot)
+      // The centre tuft is the contact point, even on a tilted root.
+      offset.subVectors(p.cushion, this.rootPosition)
+      offset.y += CUSHION_TOP + .149
+      offset.applyQuaternion(this.inverseRoot)
     }
-    const seatY = p.cushion ? offset.y + CUSHION_TOP : -REY_REST_HEIGHT
+    const seatY = p.cushion ? offset.y - .149 : -REY_REST_HEIGHT
     if (hearth) {
       // The suit extends .149 m below the pelvis. Let the centre tuft
       // carry the weight while the ribs and head continue to breathe.
       rig.pelvis.position.y = mix(rig.pelvis.position.y, seatY + .149, hearth)
       rig.pelvis.position.x = mix(rig.pelvis.position.x, offset.x, hearth)
-      rig.pelvis.position.z = mix(rig.pelvis.position.z, offset.z + .044, hearth)
+      rig.pelvis.position.z = mix(rig.pelvis.position.z, p.cushion ? offset.z : .044, hearth)
     }
     this.solveLeg(rig, rig.leftLeg, this.gait.left, this.leftFoot, blend, glide, onFoot, hearth, seatY)
     this.solveLeg(rig, rig.rightLeg, this.gait.right, this.rightFoot, blend, glide, onFoot, hearth, seatY)
