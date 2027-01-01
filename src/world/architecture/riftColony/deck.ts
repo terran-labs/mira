@@ -62,8 +62,9 @@ export function deck(town:TownSite,roads:Streets, distant:boolean|'landing'=fals
     const spiral=line===roads.climb
     const crest=line.length-76
     for(let first=line===roads.loop?0:1;first<line.length-1;){
-      const stride=distant==='landing'&&spiral&&first<crest?3:1
-      const i=Math.min(stride===3?crest:line.length-1,first+stride)
+      const bend=spiral&&first<crest
+      const stride=distant!=='landing'?1:bend?3:spiral?15:line===roads.loop?4:1
+      const i=Math.min(bend?crest:line.length-1,first+stride)
       const a=line[first],b=line[i]
       first=i
       const mouth=line===roads.entry||line===roads.right||line===roads.runout

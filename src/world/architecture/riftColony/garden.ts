@@ -22,7 +22,17 @@ const radius=76, sill=23
 // One local frame for the shell, the green terraces and their collision
 // surfaces. The streets continue beneath the glass ring to the central court.
 function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:boolean,ground?:{heightAt(x:number,z:number):number},paintedLeaves=true,landing=false) {
-  const positions:number[]=[],paint:number[]=[],index:number[]=[],panes:number[]=[]
+  const panes:number[]=[]
+  const batch=()=>({positions:[] as number[],paint:[] as number[],index:[] as number[]})
+  const core=batch(), close=landing?batch():core
+  let {positions,paint,index}=core
+  // Keep the architecture in one stationary mesh. Only the understory,
+  // close palms and lamps need to draw during a handover.
+  function use(b:typeof core){
+    positions=b.positions
+    paint=b.paint
+    index=b.index
+  }
   const solid:number[]=[],triangles:number[]=[]
   const trees:Planting[]=[]
   const facade=roomWalls()
@@ -85,7 +95,7 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
         centre.divideScalar(edge.length)
         barrier(edge[0],edge[1],edge[2],edge[3])
         if(collisionOnly)continue
-        const inner=edge.map(p=>p.clone().lerp(centre,far&&!landing?.032:.045))
+        const inner=edge.map(p=>p.clone().lerp(centre,far?.032:.045))
         if(!far)for(let j=1;j<inner.length-1;j++){
           for(const q of [inner[0],inner[j],inner[j+1]]){
             panes.push(q.x,q.y,q.z)
@@ -101,7 +111,7 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
       }
     }finally{sphere.dispose()}
   }
-  yield* dome(V(0,sill,0),radius,88,far&&!landing?3:7)
+  yield* dome(V(0,sill,0),radius,88,far?3:7)
 
   const axis=town.axis??{x:1,z:0}
   const ring=[V(axis.z,0,-axis.x)]
@@ -121,7 +131,6 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
   function gallery(i:number,j:number,r:number,y:number,s:number,h:number){
     const corners=[point(i,r,y),point(j,r,y),point(j,s,h),point(i,s,h)] as const
     barrier(...corners)
-    if(landing)return
     if(far)face(liner,...corners)
     else if(!collisionOnly)facade.wall(...corners,i*7+Math.floor(y*11))
   }
@@ -171,7 +180,7 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
     }
   }
   yield
-  const stride=far&&!landing?4:2
+  const stride=far?4:2
   function post(p:Vector3,r:number,h:number,t:number,color:Paint,n=5){
     if(collisionOnly)return
     for(let k=0;k<n;k++){
@@ -181,19 +190,22 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
     }
   }
   function lantern(p:Vector3) {
+    use(close)
     post(p,.39,.26,.24,bronze)
     post(raised(p,.26),.21,.6,.22,cream)
     post(raised(p,.86),.41,.23,.035,bronze)
     post(raised(p,.82),.24,.04,.41,amber)
+    use(core)
   }
   function palm(p:Vector3,h:number,seed:number,small=false){
+    if(h<8||(small?seed%2!==0:seed%4!==1))use(close)
     post(p,h*.023,h,.14,bronze)
     const crown=raised(p,h)
-    for(let k=0;k<(far?6:small?7:9);k++){
+    for(let k=0;k<(small?7:9);k++){
       const a=ring[(k*49+seed*13)%128],side=V(-a.z,0,a.x)
       const radius=h*(.34+.044*(k%5)),rise=h*(.22-k*.025)
       let l=crown,r=crown
-      const segments=far?2:small?3:4
+      const segments=small?3:4
       for(let j=1;j<=segments;j++){
         const f=j/segments
         const q=raised(crown,f*rise+h*.68*f*(1-f)-h*.11*f*f).addScaledVector(a,radius*f)
@@ -205,11 +217,13 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
         l=u;r=v
       }
     }
+    use(core)
   }
 
   function rosette(p:Vector3,i:number,size:number){
     // A curl of leaves over the edge of the planter, lit from the centre.
     if(collisionOnly)return
+    use(close)
     for(let n=0;n<4;n++){
       const d=ring[(i*5+n*37)%128],side=V(-d.z,0,d.x)
       const h=size*(.47+.15*((i+n)%5))
@@ -230,6 +244,7 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
       vertex(1,0,sage)
       for(const j of [0,1,2,1,3,2,2,3,4,3,5,4,4,5,6,5,7,6])index.push(base+j)
     }
+    use(core)
   }
   // Complete rings above traffic. Even the lowest soffit clears the
   // spokes by eight metres. The hub stays open all the way to the sky.
@@ -294,9 +309,7 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
       if(i%3===0)yield
       const p=point(i,r-(r===31?9:13)+(i%3),y+.08)
       const h=(r===76?15:r===53?22:31)*(.72+.094*((i+2)%5))
-      if(landing){
-        if((i/step)%2===0)palm(p,h,i,true)
-      }else if(far){
+      if(far){
         post(p,h*.07,h*.58,h*.29,pine)
         post(raised(p,h*.58),h*.29,h*.36,.4,moss)
       }else{
@@ -314,6 +327,7 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
     const j=i+stride
     course(i,j,19,19.2,19,40,liner,true)
     for(const h of [20.5,25.25,30,34.75,39.5]){
+      use(close)
       course(i,j,19,h-1.3,17.4,h-.38,litStone,true)
       course(i,j,17.4,h-.38,17.4,h+.18,cream,true)
       course(i,j,17.4,h+.18,19,h+.18,moss,true)
@@ -323,6 +337,7 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
         if(i%4===0)rosette(point(i,18,h+.18),i+Math.floor(h),.85+(i%5)*.19)
       }
     }
+    use(core)
     // Vaulted soffit above the incoming lanes.
     course(i,j,19,19.95,52,19.95,liner,true)
     if(!far)for(const r of [24,36,47,62,72])course(i,j,r,19.9,r+.55,19.9,amber)
@@ -350,7 +365,6 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
       const panel=(a:Vector3,b:Vector3,c:Vector3,d:Vector3)=>{
         barrier(a,b,c,d)
         if(collisionOnly)return
-        if(landing&&rooms&&k!==7)return
         if(!rooms||far||k===7){face(rooms?liner:litStone,a,b,c,d);return}
         const floors=1+Math.floor((h-y-.01)/3)
         for(let n=0;n<floors;n++){
@@ -422,10 +436,10 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
           light.push(.12,.085,.045)
         }
       },
-    },far,collisionOnly,landing)
+    },far,collisionOnly)
   }
   yield
-  return {positions,paint,index,panes,light,lights,facade,trees,solid,triangles}
+  return {...core,close,panes,light,lights,facade,trees,solid,triangles}
 }
 
 // Even a remote driver standing on the roof needs the full collision
@@ -436,10 +450,11 @@ export function* gardenHull(town:TownSite,climb:Station[],ground:{heightAt(x:num
 }
 
 export function* garden(town:TownSite,far:boolean,climb:Station[],ground?:{heightAt(x:number,z:number):number},paintedLeaves=true,landing=false){
-  const {positions,paint,index,panes,light,lights,facade,trees}=yield* structure(town,far,climb,false,ground,paintedLeaves,landing)
+  const {positions,paint,index,close,panes,light,lights,facade,trees}=yield* structure(town,far,climb,false,ground,paintedLeaves,landing)
   const glass=new BufferGeometry()
   glass.setAttribute('position',new Float32BufferAttribute(panes,3))
   glass.setAttribute('color',new Float32BufferAttribute(light,3))
   glass.computeVertexNormals()
-  return {lights,windows:facade.geometry(),shell:painted(positions,paint,index).geometry,glass,trees}
+  const planting=landing?painted(close.positions,close.paint,close.index).geometry:undefined
+  return {planting,lights,windows:facade.geometry(),shell:painted(positions,paint,index).geometry,glass,trees}
 }
