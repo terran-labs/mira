@@ -48,20 +48,22 @@ export const SHAFT_LOOKS: readonly ShaftLook[] = [
 ]
 
 /**
- * Dedicated Fire cosmic shaft look (#1695): keeps open cloudless cosmic violet sky crisp and free of
- * grey-olive volumetric mist (low open-air share and fill) while carving strong dramatic volcano/ridge
- * shafts where terrain casts shadow. Strictly scoped to Fire (look === 0); Obsidian stays untouched.
+ * Dedicated Fire cosmic shaft look (#1695): keeps the open dark sky crisp and free of lit mist.
+ * `open` only reaches the older march (volumetricFog.ts). The lit volume of Cinematic and Ultra
+ * (froxelSun.ts) has no such share, so a glow above 1 there painted brown haze over half the midday
+ * sky (#1813): Fire's air is thin in `glow` and `mist` themselves, and cool.
+ * Strictly scoped to Fire (look === 0); Obsidian stays untouched.
  */
 export const FIRE_COSMIC_SHAFT_LOOK: ShaftLook = {
-  glow: 1.15,
+  glow: 0.12,
   forward: 0.08,
   phaseCap: 1.0,
   open: 0.04,
   rays: 0.95,
-  mist: 0.55,
+  mist: 0.1,
   trough: 2.2,
   troughMost: 0.88,
-  tint: [1.08, 0.76, 0.92],
+  tint: [0.62, 0.82, 1.2],
   fill: 0.12,
   land: 1.1,
 }

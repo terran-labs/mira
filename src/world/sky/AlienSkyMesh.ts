@@ -51,6 +51,7 @@ import { params, volcanicSkyRegime, worldSeed } from '../../../shared/params'
 import { volcanicSky, type VolcanicSky } from '../weather/volcanicSky'
 import { volcanicDeck } from './volcanicNodes'
 import { FIRE_COSMIC_VAULT } from '../weather/volcanicSky'
+import { fireGalaxyNode } from './fireGalaxy'
 import { seaLeadsWanted } from '../../../shared/seaLeadParams'
 import { autoQuality, qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
 import { enableF16, fastNoise2, useShaderF16 } from '../../core/shaderF16'
@@ -2131,9 +2132,16 @@ export class AlienSkyMesh extends Mesh {
               .mul(smoothstep(V.rimLo, V.rimHi, skyY))
             const cSpace = vec3(...V.spaceColor).mul(cUpper).mul(float(1).sub(cStorm.mul(V.spaceStormDamp)))
             const cAmt = (this.volcanicVent as N).w.mul(open).mul(float(1).sub(keep)).mul(cosmic.x).toVar()
-            const cVault = graded.mul(cTint).add(cRim).add(cSpace)
+            const cPlain = vec3(dot(graded, vec3(0.2126, 0.7152, 0.0722)))
+            const cVault = mix(cPlain, graded, cStorm).mul(cTint).add(cRim).add(cSpace).toVar() as N
+            // Violet galactic clouds over the dark dome, gone behind storm ash (#1813).
+            const cGalaxy = smoothstep(V.nebulaLo, V.nebulaHi, skyY).mul(float(1).sub(cStorm)).toVar() as N
+            If(cGalaxy.mul(cAmt).greaterThan(0.001), () => {
+              const late = mix(float(V.nebulaNight), float(1), smoothstep(-0.22, 0.1, sunDir.y))
+              cVault.addAssign(fireGalaxyNode(noise, direction, leanMilkyWay).mul(late).mul(cGalaxy))
+            })
             graded.assign(mix(graded, cVault, cAmt))
-            const cClear = mix(vec3(1), vec3(0.24, 0.10, 0.32), cAmt.mul(cUpper))
+            const cClear = mix(vec3(1), vec3(...V.sunClear), cAmt.mul(cUpper))
             night.mulAssign(mix(vec3(1), vec3(0.84, 0.56, 1.12), cAmt.mul(cUpper)))
             sundiscColor.mulAssign(cClear)
             sunItself.mulAssign(cClear)
@@ -2247,8 +2255,8 @@ export class AlienSkyMesh extends Mesh {
             const cStar = (this.volcanicCosmic as N).w
             If(cStar.greaterThan(0.001), () => {
               const sunMask = float(1).sub(smoothstep(0.96, 0.996, cosTheta))
-              // Start midday stars well above the bright rose-pink horizon and fade strictly with sky brightness.
-              const dayVaultDark = invHermite(skyLumG, 0.020, 1 / 0.26).mul(smoothstep(0.18, 0.44, skyY)).mul(sunMask).mul(cStar).mul(0.88)
+              // Midday stars start just above the blue horizon glow and fade strictly with the sky's brightness.
+              const dayVaultDark = invHermite(skyLumG, 0.020, 1 / 0.26).mul(smoothstep(FIRE_COSMIC_VAULT.starLo, FIRE_COSMIC_VAULT.starHi, skyY)).mul(sunMask).mul(cStar)
               dark.assign(max(dark, dayVaultDark))
             })
           }

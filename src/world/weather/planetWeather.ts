@@ -50,12 +50,13 @@ function air(rayleigh = 0.5, mie = 0.9): Record<string, ParamValue> {
 }
 
 export const PLANET_WEATHER: Record<string, Record<string, ParamValue>> = {
-  /** Thin, crystal-clear volcanic air with cosmic indigo-violet scattering, crisp low caldera haze, and zero wet fog banks over lava (#683, #1695). */
+  /** Thin, crystal-clear volcanic air under a near black, starry dome: a blue horizon glow, low cool haze, and zero wet fog banks over lava (#683, #1695, #1813). */
   volcanic: {
-    ...haze(0.00068, 36, [0.64, 0.36, 0.52], 0.38), ...banks(0, 25, 0, 0), ...air(0.24, 0.28),
+    ...haze(0.00068, 36, [0.22, 0.44, 0.85], 0.38), ...banks(0, 25, 0, 0), ...air(0.24, 0.28),
     'sky.rayleighR': 12.5, 'sky.rayleighG': 7.8, 'sky.rayleighB': 33.0, 'sky.rayleigh': 0.62,
     'sky.turbidity': 1.6, 'sky.mieCoefficient': 0.0036, 'sky.mieDirectionalG': 0.86,
     'sky.nightBrightness': 1.5, 'sky.blueSunset': 0, 'sky.aurora': 0.95, 'sky.meteors': 1.15,
+    'sky.stars': 3, 'sky.starSize': 2.2,
     'weather.cloudCoverage': 0.18, 'weather.fogDensity': 0.00009,
   },
   /** Warm dust, low and thick over the dunes. */
