@@ -8,7 +8,7 @@ import {
 import { defineParam, params } from '../../../shared/params'
 import { onFieldSwitches } from '../../core/fieldSwitches'
 import { flashSwitches } from '../../core/flashSwitches'
-import { qualityProfile, resolvedQualityProfile } from '../../core/quality'
+import { resolvedQualityProfile } from '../../core/quality'
 import { setGroundReport } from '../../core/groundReport'
 import { grantedSampledTextures, lavaPackTextures } from '../../core/textureBudget'
 import type { GroundNode } from './material'
@@ -226,13 +226,6 @@ onFieldSwitches(() => { notifyStateChange() })
 params.onChange((id) => {
   if (id === terrainPbrRocks.def.id) notifyStateChange()
   if (id === packAnisotropy.def.id) refilterPacks()
-  if (id === qualityProfile.def.id) {
-    const packId = coming?.packId ?? residency.resident()
-    if (packId && pbrRocksActive()) {
-      if (coming && !coming.job) packFile(packId, packTier())
-      else void ensureTerrainPbrPackLoaded(packId)
-    }
-  }
 })
 
 /** Give the pack in memory the filtering now asked for. three.js renews a sampler only with its texture, so the pack is uploaded again. */
@@ -278,7 +271,10 @@ export function setResidentTerrainPbrPack(packId: TerrainPbrPackId | null, withh
  * The game builds a world behind the lobby before anyone has chosen one (main.ts). Its pack is over a
  * megabyte and the player may well pick another world, so it is held until an entry begins.
  */
-export function holdTerrainPbrPacks(): void { residency.hold() }
+export function holdTerrainPbrPacks(): void {
+  dropPackFile()
+  residency.hold()
+}
 
 interface PackFile {
   readonly packId: TerrainPbrPackId

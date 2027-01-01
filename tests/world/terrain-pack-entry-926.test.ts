@@ -183,7 +183,21 @@ it('cancels a pending retry on departure and lets the new world take its own fil
   expect(packs.terrainPbrPackNode('mire').value).toBe(next)
 })
 
-it('disposes a decoded file that loses a race to a different profile', async () => {
+it('reopens the same world with a fresh request after going back on hold', async () => {
+  const first = packs.terrainPbrPackForEntry()
+  await settled()
+  packs.holdTerrainPbrPacks()
+  await first
+  const reopened = packs.terrainPbrPackForEntry()
+  await vi.waitFor(() => expect(asked).toHaveLength(2))
+  expect(asked[0].signal.aborted).toBe(true)
+  const photo = asked[1].arrive()
+  await reopened
+  expect(packs.terrainPbrPackNode('volcanic').value).toBe(photo)
+  expect(packs.terrainPbrPackReady('volcanic').value).toBe(1)
+})
+
+it('replaces a pending file for a different profile only on the next entry', async () => {
   const { params } = await import('../../shared/params')
   params.set('gfx.profile', 2)
   packs.fetchTerrainPbrPackAhead('volcanic')
@@ -191,9 +205,11 @@ it('disposes a decoded file that loses a race to a different profile', async () 
   const stale = asked[0].arrive()
   const dispose = vi.spyOn(stale, 'dispose')
   params.set('gfx.profile', 1)
+  expect(asked[0].signal.aborted).toBe(false)
+  const next = packs.terrainPbrPackForEntry()
   await vi.waitFor(() => expect(asked.map(a => a.tier)).toEqual(['desktop', 'mobile']))
   const phone = asked[1].arrive()
-  await packs.terrainPbrPackForEntry()
+  await next
   expect(dispose).toHaveBeenCalledOnce()
   expect(packs.terrainPbrPackNode('volcanic').value).toBe(phone)
 })
