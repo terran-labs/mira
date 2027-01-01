@@ -126,12 +126,20 @@ export function aerialHeightNow(): number {
 export const STORM_THICKEN = 0.6
 export const STORM_LIFT = 0.3
 
+// Pool the existing height haze lower at night. Scaling density and height
+// inversely keeps the vertical optical depth unchanged, with no second layer
+// or altitude cutoff. The sky, airAt and the arch all use this profile.
+export const valleyCompression = (moon: number): number => 1 + 0.32 * moon
+/** Silver-blue light scattered by the mist, relative to its brightest channel. */
+export const MOON_MIST = [0.26, 0.38, 0.68] as const
+
 /** Shared by the scene fog, sky, clouds, headlight cones and volumetric fog. */
-export const fogLighting = { densityScale: 1, scatter: new THREE.Vector3() }
+export const fogLighting = { densityScale: 1, compression: 1, scatter: new THREE.Vector3() }
 let lastNightTintR = NaN, lastNightTintG = NaN, lastNightTintB = NaN
 let cachedNightR = 0, cachedNightG = 0, cachedNightB = 0
 /** `nightLevel` (#715) scales the night mist's radiance with the rest of the night's ambient; 1 leaves it. */
-export function updateFogLighting(night: number, nightLevel = 1): void {
+export function updateFogLighting(night: number, nightLevel = 1, moon = 0): void {
+  fogLighting.compression = valleyCompression(moon)
   fogLighting.densityScale = fogDayDensity.value + (fogNightDensity.value - fogDayDensity.value) * night
   const rgb = fogLighting.scatter
   if (night <= 0) {
@@ -151,7 +159,12 @@ export function updateFogLighting(night: number, nightLevel = 1): void {
     cachedNightR = r4 * invMax; cachedNightG = g4 * invMax; cachedNightB = b4 * invMax
   }
   const scale = night * fogNightLight.value * Math.max(0, nightLevel)
-  rgb.set(cachedNightR * scale, cachedNightG * scale, cachedNightB * scale)
+  const silver = moon * Math.max(cachedNightR, cachedNightG, cachedNightB)
+  rgb.set(
+    (cachedNightR + silver * MOON_MIST[0]) * scale,
+    (cachedNightG + silver * MOON_MIST[1]) * scale,
+    (cachedNightB + silver * MOON_MIST[2]) * scale,
+  )
 }
 
 /** Height-banded Alpine valley mist (#762): analytic three-plane depth with zero extra texture reads. */
@@ -199,8 +212,8 @@ export function alpineValleyMistFactorCpu(
 export function hazeNow(out = { density: 0, height: 70, sea: 0 }): { density: number; height: number; sea: number } {
   const air = Math.max(0, atmosphereValue())
   const s = storminess.value
-  out.density = air > 0 ? hazeDensity.value * fogLighting.densityScale * air * (1 + STORM_THICKEN * s) : 0
-  out.height = hazeHeight.value * (1 + STORM_LIFT * s)
+  out.density = air > 0 ? hazeDensity.value * fogLighting.densityScale * fogLighting.compression * air * (1 + STORM_THICKEN * s) : 0
+  out.height = hazeHeight.value * (1 + STORM_LIFT * s) / fogLighting.compression
   out.sea = seaLevel()
   return out
 }

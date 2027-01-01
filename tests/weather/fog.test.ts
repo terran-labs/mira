@@ -21,6 +21,28 @@ afterEach(() => { applyPlanet('volcanic', 1, { source: 'preset' }); params.set(s
 const seen = (tau: number) => Math.exp(-tau)
 
 describe('height fog', () => {
+  it('pools moonlit haze below ridges without adding a second column of air (#1844)', () => {
+    try {
+      applyPlanet('alpine', 7, { source: 'preset' })
+      updateFogLighting(1, 1, 0)
+      const base = hazeNow(), unlit = fogLighting.scatter.clone()
+      updateFogLighting(1, 1, 1)
+      const lit = hazeNow()
+      const across = (h: typeof lit, y: number) => hazeDepth(h, new Vector3(0, y, 0), new Vector3(300, y, 0))
+      expect(across(lit, lit.sea)).toBeGreaterThan(across(base, base.sea))
+      const ridge = lit.sea + 2 * base.height
+      expect(across(lit, ridge)).toBeLessThan(across(base, ridge))
+      expect(lit.density * lit.height).toBeCloseTo(base.density * base.height, 9)
+      expect(fogLighting.scatter.z).toBeGreaterThan(unlit.z)
+      updateFogLighting(1, 0, 1)
+      expect(fogLighting.scatter.length()).toBe(0)
+      applyPlanet('moon', 7, { source: 'preset' })
+      expect(hazeNow().density).toBe(0)
+    } finally {
+      updateFogLighting(0)
+    }
+  })
+
   it('keeps volcanic nights calm with warm light (#683)', () => {
     applyPlanet('volcanic', 4, { source: 'preset' })
     try {

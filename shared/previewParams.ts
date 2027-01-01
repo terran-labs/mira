@@ -1124,7 +1124,7 @@ export const skyDuskSkyLift = defineParam<number>({
 /**
  * Issue 659 (owner direction locked 12 December 2026): uniform starlight at night with a smooth,
  * monotonic dusk and dawn handover. 0 restores the legacy variable moonlight and twilight handover;
- * 1 replaces moon-count variance with steady shadowless starlight from a gentle fixed key plus
+ * 1 replaces moon-count variance with a steady moonlight key and terrain shadows plus
  * smooth twilight-to-starlight hemisphere fill.
  */
 export const skyStarlightNight = defineParam<number>({
