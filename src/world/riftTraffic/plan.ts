@@ -311,6 +311,7 @@ function planTraffic(data: TerrainData, targets: Site): TrafficPlan | undefined 
     // lanes back together. Check their horizontal clearance before grading.
     const streets = townRoutes(town,ground,fixed ? 152 : 96)
     if (!separated(townCircuit(plan,streets,size).points,size)) continue
+    targets.graded = true
     const deepCuts = grade(data,ground,route.points,(x,z,fill)=>occupied(x,z,9)||blocked(x,z,1,false,fill),
       port,pad,targets.town,route.yaw,targets.valid)
     if (!deepCuts) continue

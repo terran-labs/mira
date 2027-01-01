@@ -141,6 +141,12 @@ export function* surveyRift(data: TerrainData, sea: number) {
   // Neighbouring exits often repeat a failed pass over the same ridge.
   // Try direct approaches in other valleys before grading all the bends.
   const reserved = (x: number,z: number,r: number) => blocked(x,z,r,true)
+  // Different grids can return nearly the same crossing. Once a cut
+  // fails at the wheels or the seats, survey a different corridor.
+  // The final fine search still considers every candidate.
+  const cuts: { start: Point; town: Point; port: Point }[] = []
+  const nearby = (a: Point, b: Point) =>
+    length2D(wrapDelta(a.x,b.x,size),wrapDelta(a.z,b.z,size)) < 64
   for (const step of [24,48,16,4]) {
     let attempts = 0
     for (const {town,ports,surveyed} of destinations(data,ground,reserved,step)) {
@@ -172,7 +178,8 @@ export function* surveyRift(data: TerrainData, sea: number) {
       for (const p of choices) {
         const { x,z,dx,dz } = p
         // Moving one cell rarely changes the pass the road must take.
-        if (tried.some(q => length2D(wrapDelta(x,q.x,size),wrapDelta(z,q.z,size)) < 64)) continue
+        if (tried.some(q => nearby(p,q))) continue
+        if (step!==4 && cuts.some(q => nearby(p,q.start) && nearby(town,q.town) && nearby(p.port,q.port))) continue
         let clear = true
         for (let l = -10; l <= 56; l += 2) {
           if (blocked(x+l*dx,z+l*dz,2)) { clear = false; break }
@@ -195,7 +202,9 @@ export function* surveyRift(data: TerrainData, sea: number) {
           return laneDrives(read,p,-dx,-dz,45) && opening(read,p,town) > 0 &&
             seats.every(q => read(q.x,q.z) === h(q.x,q.z) && level(read,q.x,q.z,h(q.x,q.z)))
         }
-        yield { start,dx,dz,town,port,rocks,blocked,valid,approaches,shortExit:step===48 }
+        const site = { start,dx,dz,town,port,rocks,blocked,valid,approaches,shortExit:step===48,graded:false }
+        yield site
+        if (site.graded && step!==4) cuts.push({start,town,port})
         attempts++
         tried.push(p)
         if (tried.length === approaches) break
