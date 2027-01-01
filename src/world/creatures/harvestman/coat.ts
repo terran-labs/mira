@@ -71,7 +71,8 @@ function shellPoint(a: number, b: number, extra = 0) {
 }
 
 function shell(skin: Skin, detail: Detail) {
-  skin.oval([48, 32, 16][detail], [15, 11, 8][detail], (a, b) => {
+  // Four samples across each rib in the close shape, through 25 m.
+  skin.oval([64, 32, 16][detail], [16, 11, 8][detail], (a, b) => {
     const y = sin(b), x = cos(a) * cos(b)
     const edge = y - x * .15 + .028 * cos(8 * a) * cos(b)
     const ribs = cos(16 * a - 3.5 * y) * cos(b) * (1 - smooth(x, .76, .96))
@@ -116,7 +117,7 @@ function eyes(skin: Skin, detail: Detail) {
     const right = new T.Vector3().crossVectors(normal, new T.Vector3(0, 1, 0)).normalize()
     const up = new T.Vector3().crossVectors(right, normal)
     function bead(centre: V, radius: number, depth: number, kind: 'eye' | 'light') {
-      const sides = kind === 'light' ? [5,4,4][detail] : [12,8,6][detail]
+      const sides = kind === 'light' ? [5,4,4][detail] : [16,8,6][detail]
       skin.oval(sides, Math.ceil(sides / 2), (a,b) => {
         const v = centre.clone().addScaledVector(normal, cos(b) * cos(a) * depth)
           .addScaledVector(right, cos(b) * sin(a) * radius).addScaledVector(up, sin(b) * radius)
@@ -183,7 +184,7 @@ function leg(skin: Skin, study: Study, i: number, frame: T.Matrix4, detail: Deta
   // The last point, not a cap below the ankle, lands on the sampled plane.
   add(toe, 0, 0x233629, base + 2)
 
-  const sides = [5, 4, 4][detail]
+  const sides = [6, 4, 4][detail]
   let prev: number[] = []
   const across = new T.Vector3().crossVectors(knee.clone().sub(hip), toe.clone().sub(knee)).normalize()
   for (const [j, s] of stations.entries()) {
