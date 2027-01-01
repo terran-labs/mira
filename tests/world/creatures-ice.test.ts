@@ -129,6 +129,10 @@ it('keeps both companions on foot through greeting, play, rest and the walk home
     for (let i=0;i<40;i++) pair.update(round,file,flat,t0+i/10,.1,rey)
     expect(records).toHaveLength(0)
     setCreatureRoom({...adapter,companions:()=>true})
+    pair.update(round,file,flat,t0,.1,{...rey,x:b.x+10})
+    expect(pair.inviting).toBe(false)
+    pair.update(round,file,flat,t0,.1,{...rey,x:b.x+2})
+    expect(pair.inviting).toBe(true)
     let curled = false, bowed = false, walked = false
     const last = [newBody(),newBody()]
     for (let i=0;i<1000;i++) {

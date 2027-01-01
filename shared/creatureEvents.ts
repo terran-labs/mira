@@ -32,7 +32,9 @@ import { cleanKind, type WireVehicleKind } from './protocol'
 export const CREATURE_VISIT = 1
 /** A vehicle is passing: the animal walks a few paces aside and back. Never fear. */
 export const CREATURE_ASIDE = 2
-/** One shared destination for a whole party. The tail is [cue, heading in degrees, previous start]. */
+/** Twelve numbers: the usual nine plus [cue, heading in degrees, previous start].
+ * Room.acceptCreature checks Rey, creatureWithin checks approach speed (up to 3 m/s).
+ * The client checks boots on the ground. Each family resolves height at the agreed x,z. */
 export const CREATURE_COMPANY = 4
 export const COMPANY = { greet: 0, follow: 1, play: 2, rest: 3, guide: 4, goodbye: 5 } as const
 export const COMPANY_HOPS = 120, COMPANY_SECONDS = 300

@@ -13,6 +13,9 @@ type Point = { x: number; z: number }
 type Walk = { from: IceBody; to: Point; home: IceBody; arrive: number; leave: number; stride: number; curled: number }
 type Hop = { event: CreatureEvent; walks: Walk[]; since: number; count: number }
 const plan = CREATURE_PLANS.glacialFoxes
+/** Patience reaches farther than a HUD prompt. Only count the actual body, never the next destination. */
+const beside = (rey: WorldPerson, b: IceBody, world: IceWorld) =>
+  Math.abs(rey.y-b.y) < 2.5 && gap(near(rey,b,world.size),b) <= 5
 const gap = (a: Point, b: Point) => Math.hypot(b.x-a.x, b.z-a.z)
 const yaw = (a: Point, b: Point) => Math.atan2(a.z-b.z, b.x-a.x)
 const ease = (u: number) => { const v = Math.max(0, Math.min(1,u)); return v*v*(3-2*v) }
@@ -109,6 +112,8 @@ export class FoxCompany {
   inviting = false
   private hop?: Hop
   private pending?: Hop
+  private here = newBody()
+  private nowPose = newFoxPose()
   private body = newBody()
   private pose = newFoxPose()
   private epoch = -1
@@ -162,8 +167,12 @@ export class FoxCompany {
     this.still = rey.onFoot && speed < .24 ? this.still+dt : 0
     const claim = this.pending ?? prior
     if (claim && claim.event.who !== rey.id) return
-    if (claim) this.inviting = !!rey.onFoot && speed < 3 && claim.event.cue !== COMPANY.goodbye &&
-      t < claim.walks[0].leave - 1.6 && gap(near(rey,claim.walks[0].to,world.size),claim.walks[0].to) < 14
+    if (claim && rey.onFoot && speed < 3 && claim.event.cue !== COMPANY.goodbye && t < claim.walks[0].leave-1.6) {
+      for (const which of [0,1] as const) {
+        if (!this.sample(which,world,t,this.body,this.pose)) foxAt(round,file,which,world,t,this.body,this.pose)
+        if (beside(rey,this.body,world)) { this.inviting = true; break }
+      }
+    }
     if (this.pending || (prior && t < this.next)) return
     if (!prior && (!rey.onFoot || speed > 3 || (this.lastWho === rey.id && t < this.restUntil))) {
       this.calm = 0
@@ -179,7 +188,10 @@ export class FoxCompany {
     const d = gap(pos,b)
     if (!prior) {
       if (d > 13 || Math.abs(rey.y-b.y) > 3 || Math.abs(rey.vy ?? 0) > 2) { this.calm = 0; return }
-      this.inviting = true
+      for (const which of [0,1] as const) {
+        foxAt(round,file,which,world,t,this.here,this.nowPose)
+        if (beside(rey,this.here,world)) { this.inviting = true; break }
+      }
       if (t < this.next) return
       this.calm += Math.min(dt,.25)
       if ((this.calm < 1.8 && !rey.waving && !rey.resting) || p.snow || p.pounce) return
