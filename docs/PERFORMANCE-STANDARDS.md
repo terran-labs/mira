@@ -829,7 +829,8 @@ During play, caverns prepare their far meshes with the world and build their nea
 colliders when the camera or a moving body approaches. Calls without a camera build eagerly
 (`#151`, 13 December 2026; `Caverns.ts`).
 
-Only the detailed 1 m rock casts sun shadows on desktop. If none is present at
+Only the near rock casts directional shadows on desktop. The Yeti vault uses a
+1.6 m mesh and ordinary caves use a 1 m mesh (#1857). If none is present at
 entry or a quality change, a hidden triangle in the same rock material prepares
 the sun depth graphs under cover. It has zero area and stays hidden during play (#1130).
 
