@@ -351,7 +351,7 @@ describe('#1646 Underwater integration, 2 s hold, Build Mode edits, and zero rec
     const underwater = new Underwater({ scene, camera, renderer } as unknown as Game, terrain)
     try {
       const initialFogNode = scene.fogNode
-      underwater.prepareCovered()
+      underwater.prepareCovered(true)
       const drawsAfterWarmup = underwater.causticMapDraws
       expect(drawsAfterWarmup).toBe(1)
 
