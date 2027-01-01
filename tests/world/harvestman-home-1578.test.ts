@@ -8,7 +8,7 @@ import { meetReply } from '../../src/world/creatures/meet'
 import { harvestmanSteps } from '../../src/world/creatures/harvestman'
 import { crossingClock } from '../../src/world/creatures/harvestman/day'
 import { coatSteps } from '../../src/world/creatures/harvestman/coat'
-import { PerspectiveCamera, Scene, MeshStandardMaterial, Vector3 } from 'three/webgpu'
+import { PerspectiveCamera, Scene, MeshStandardMaterial, SkinnedMesh, Vector3 } from 'three/webgpu'
 import { wrapDistance } from '../../shared/wrap'
 import { animalGround } from '../../tools/lib/plantGround'
 import { drain } from '../../src/core/sliced'
@@ -178,6 +178,14 @@ it('links to all three at noon, lists them in Search, and holds their feet in a 
     expect(searchFinds(list,'harvestman',home,size)).toHaveLength(1)
     expect(cast.bodies!.done).toBe(false)
     cast.bodies!.now()
+    const warm=scene.getObjectByName('Wildlife warm-up')
+    if (!(warm instanceof SkinnedMesh)) throw Error('No skin prepared for opening')
+    for (const {skins} of cast.family) for (const part of skins) {
+      expect(part.skeleton.bones.length).toEqual(warm.skeleton.bones.length)
+      expect(part.material).toBe(warm.material)
+      expect(part.receiveShadow).toBe(warm.receiveShadow)
+      expect(Object.keys(part.geometry.attributes)).toEqual(Object.keys(warm.geometry.attributes))
+    }
     const walker=cast.family[0].walk
     const collect=()=>walker.limbs.flatMap(l=>l.foot.matrixWorld.toArray())
     cast.update(1)

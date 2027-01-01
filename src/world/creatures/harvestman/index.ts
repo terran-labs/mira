@@ -39,6 +39,7 @@ export function* harvestmanSteps(ctx: WorldFaunaContext, others: OtherHomes = {}
   const family = bank.seats.map((seat,i) => {
     const {x,z,facing,scale} = seat
     const walk = walkingStudy(4,surface.forSeat(seat),undefined,i ? 'seat' : 'path')
+    walk.body.name = 'Harvestman'
     const group = new Group()
     group.position.set(x,0,z)
     group.rotation.y = -facing
@@ -54,11 +55,17 @@ export function* harvestmanSteps(ctx: WorldFaunaContext, others: OtherHomes = {}
   // Compile the same palette and the same bone array under cover even if
   // the bank is on the other side of the world. No coat exists in this copy.
   warm.standIn(top,material,material,true,1+family[0].walk.limbs.length*3)
+  // The shared stand-in has a texture coordinate for mapped coats. This
+  // skin samples the shell in 3D. Match its attribute layout even at warm-up.
+  for (const speck of warm.warmMeshes(camera)) speck.geometry.deleteAttribute('uv')
   const bodies = new LateJob((function* ():Generator<SliceStep,void> {
     for (const {walk,skins,group} of family) {
       // Bind in the walker's frame, before applying the seat's scale and yaw.
       for (const level of [0,1,2] as const) {
         const part = yield* coatSteps(walk,level,material,mobile)
+        // The lab follows the first bone beside the coat. Preserve the bind
+        // transform when placing the coat alongside it.
+        walk.root.attach(part)
         part.name = 'Harvestman '+level
         part.visible = false
         part.receiveShadow = true
@@ -114,7 +121,7 @@ export function* harvestmanSteps(ctx: WorldFaunaContext, others: OtherHomes = {}
     const sight = range(), distance = away(eye)
     if (!bodies.done && game.worldInView && sight>0) {
       if (!Number.isFinite(opened)) opened = seconds
-      if (distance<sight+8 || seconds-opened>=1) buildResident(bodies,game,away,eye,sight+8)
+      if (game.landingSettled===undefined || distance<sight+8 || seconds-opened>=1) buildResident(bodies,game,away,eye,sight+8)
     }
     top.visible = bodies.done && sight>0 && distance<sight+5
     if (!top.visible) return
@@ -126,6 +133,7 @@ export function* harvestmanSteps(ctx: WorldFaunaContext, others: OtherHomes = {}
       group.visible = d<sight
       if (!group.visible) continue
       const level = d<=near ? 0 : d<far ? 1 : 2
+      walk.body.userData.level = level
       for (let j=0;j<skins.length;j++) skins[j].visible = j===level
       // Sample the same room clock at every distance. A stationary companion
       // needs a fresh solve only while answering. No frame history in the IK.

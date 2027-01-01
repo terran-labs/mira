@@ -65,10 +65,10 @@ class Skin {
     const g = new T.BufferGeometry()
     g.setIndex(this.indices)
     g.setAttribute('position', new T.Float32BufferAttribute(this.positions, 3))
+    g.computeVertexNormals()
     g.setAttribute('color', new T.Float32BufferAttribute(this.colours, 3))
     g.setAttribute('skinIndex', new T.Uint16BufferAttribute(this.bones, 4))
     g.setAttribute('skinWeight', new T.Float32BufferAttribute(this.weights, 4))
-    g.computeVertexNormals()
     return g
   }
 }
