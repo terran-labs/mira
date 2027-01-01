@@ -3,7 +3,7 @@
  * apply it, so every lit opaque world surface follows it without knowing about it.
  */
 import { Vector2, type Material, type NodeBuilder } from 'three/webgpu'
-import { Fn, If, diffuseColor, dot, float, max, min, mix, normalView, positionViewDirection, pow, renderGroup, uniform, vec3 } from 'three/tsl'
+import { Fn, If, diffuseColor, dot, float, max, min, mix, normalView, positionViewDirection, pow, renderGroup, smoothstep, uniform, vec3 } from 'three/tsl'
 import { nightFaceLight, nightGroundLightU, openGroundMinimumRadiance, openGroundMinimumRise, standingMinimumRadiance } from '../terrain/caves/skyAccessNodes'
 import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
 import { DIM_GAIN_MAX, DIM_GAIN_MIN, DIM_GROUND_PART, DIM_LEAST, MOONLIT_MUTE_MOST, dimLight } from './dimLight'
@@ -63,12 +63,14 @@ export function dimGainHere(builder: NodeBuilder): N {
 }
 
 const muteU: N = (uniform(0) as N).setGroup(renderGroup).onRenderUpdate(() => dimLight.mute)
-/** The tint that takes colour out of the paint being shaded by moonlight, its luminance kept (dimLight.ts MOONLIT_PAINT_MUTE). 1 by day. */
+/** The tint that takes colour out of the green paint being shaded by moonlight, its luminance kept (dimLight.ts MOONLIT_PAINT_MUTE). 1 by day. */
 export const moonlitPaint = (): N => Fn(() => {
   const out = vec3(1).toVar()
   If(muteU.greaterThan(0.001), () => {
     const paint = diffuseColor.rgb
-    out.assign(mix(vec3(1), dot(paint, WEIGHTS).div(max(paint, vec3(DIM_LEAST))).min(MOONLIT_MUTE_MOST), muteU))
+    // Only what is really green: red rock and blue ice are their worlds' own night colours.
+    const green = smoothstep(1, 1.6, paint.g.div(max(paint.r, paint.b, DIM_LEAST)))
+    out.assign(mix(vec3(1), dot(paint, WEIGHTS).div(max(paint, vec3(DIM_LEAST))).min(MOONLIT_MUTE_MOST), muteU.mul(green)))
   })
   return out
 })()

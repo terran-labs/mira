@@ -111,7 +111,7 @@ export function dimShown(reflectance: number, light: number, minimum: number, re
 export const dimLight = { exponent: 0, reference: 0.1, mute: 0 }
 
 /**
- * How far strong moonlight takes the colour out of paint, its brightness kept: eyes see little colour by it, and
+ * How far strong moonlight takes the colour out of green paint, its brightness kept: eyes see little colour by it, and
  * a meadow kept its noon green (#1844). On the moonlight alone: lamps, lava and glowing plants show true colours.
  */
 export const MOONLIT_PAINT_MUTE = 0.55
