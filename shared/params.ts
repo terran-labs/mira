@@ -277,11 +277,17 @@ export const params = {
     }
     return out
   },
+  /** True while a whole set of values is being applied: none of them is a choice somebody makes by hand. */
+  snapshotting: false as boolean,
   applySnapshot(values: Record<string, unknown>, source: ParamSource = 'remote'): void {
     if (!values || typeof values !== 'object') return
-    for (const id in values) {
-      if (Object.prototype.hasOwnProperty.call(values, id)) this.set(id, values[id], source)
-    }
+    const outer = this.snapshotting
+    this.snapshotting = true
+    try {
+      for (const id in values) {
+        if (Object.prototype.hasOwnProperty.call(values, id)) this.set(id, values[id], source)
+      }
+    } finally { this.snapshotting = outer }
   },
 }
 

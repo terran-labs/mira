@@ -139,7 +139,7 @@ import { Spindrift } from './world/weather/Spindrift'
 import { SpaceCrabs, type CrabVehicleThreat } from './world/terrain/SpaceCrabs'
 import { ChimePlates } from './world/chime/ChimePlates'
 import { applyWordmarkQuery } from './ui/brand/wordmarkFlags'
-import { dayNow, effectiveDayLength, hourAt, setDayClock } from './world/sky/dayCycle'
+import { dayNow, effectiveDayLength, hourAt, setDayClock, setPadHours } from './world/sky/dayCycle'
 import { sunDayEpoch, sunTimeOfDay } from './world/sky/skyParams'
 import { screenEdgesLine } from './ui/screenEdges'
 import type { Color } from 'three/webgpu'
@@ -1052,6 +1052,7 @@ async function main(): Promise<void> {
     return (!room || room.connected === false || room.isHost) && canEditWorld() && roomHumans() === 0
   }, useCanyonStart)
   terrain.onRegenerate?.(() => { landingHour.grounded() })
+  setPadHours(() => landingHour.ahead())
   const join = (request?: { automatic?: boolean }) => {
     // Launch analytics: how this page ran, measured from the first entry into a world.
     if (!perfFrom) { perfFrom = { at: performance.now(), level: levelNumber(qualityLevel.value) }; installPerfReporting(() => perfFacts(game, perfFrom!.level, (performance.now() - perfFrom!.at) / 1000), () => (performance.now() - perfFrom!.at) / 1000) }

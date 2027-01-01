@@ -3,7 +3,7 @@ import { params, type ParamSource } from '../../../shared/params'
 import { currentPlanet, PLANETS } from '../planets'
 import { orbitalPaths, solarDeclination } from '../../ui/galaxy/Galaxy'
 import { sunDayEpoch, sunDayLength, sunTimeOfDay } from './skyParams'
-import { dayCompression, dayFloor, spreadDays, sunYearDays } from './dayParams'
+import { CLOCK_PLANET, CLOCK_REAL, sunClock, dayCompression, dayFloor, spreadDays, sunYearDays } from './dayParams'
 import { SUMMER_DECLINATION, wrapHour } from './skyMath'
 import { registerWorldClock, roomSeconds } from '../../core/clock'
 
@@ -136,7 +136,7 @@ export function seasonOrbitTime(now: number, path: SeasonPath, planetId: string 
   const yearDays = sunYearDays.value, rate = path.rate ?? 0
   if (!(yearDays > 0) || !(rate > 0)) return base
   const recipeDay = Math.max(1, planetDayLength(planetId))
-  const day = effectiveDayLength(sunDayLength.value, planetId)
+  const day = effectiveDayLength(undefined, planetId)
   const epoch = sunDayEpoch.value
   const sinceAnchor = day > 0 && Number.isFinite(now) ? (now - epoch) / day : 0
   // Whole years drop out before the sum so the share keeps its precision at Unix-sized clocks.
@@ -236,8 +236,20 @@ export function planetDayLength(id: string): number {
   return Math.round(dayFloor.value + dayCompression.value * weight)
 }
 
-/** Seconds per day in effect for a setting on a planet: 0 when the clock is stopped. */
-export function effectiveDayLength(setting: number = sunDayLength.value, planetId: string = currentPlanet().id): number {
+/** One day of Real time, in seconds. */
+export const REAL_DAY = 86400
+/** True while the world follows a real clock (#1002). */
+export function realTimeOn(): boolean { return sunClock.value === CLOCK_REAL }
+
+/**
+ * Seconds per day in effect: 0 when the clock is stopped. Without a setting, this world's as it runs
+ * now, Real time included; with one, what that planet time setting means on a planet.
+ */
+export function effectiveDayLength(setting?: number, planetId: string = currentPlanet().id): number {
+  if (setting === undefined) {
+    setting = sunDayLength.value
+    if (setting !== 0 && realTimeOn()) return REAL_DAY
+  }
   if (setting < 0) {
     let cached = orbitDayLengthCache.get(planetId)
     if (cached === undefined) {
@@ -320,33 +332,63 @@ export function followHour(shown: number | undefined, target: number, dt: number
   return wrapHour(shown + diff * lastFollowK)
 }
 
+/** Hours the landing's local time runs ahead of the planet's hour; main.ts supplies it. */
+let padHours: () => number = () => 0
+export function setPadHours(hours: () => number): void { padHours = hours }
+/** The hour at the landing now: what a real clock is set to, and what the World card shows. */
+export function padHour(): number { return wrapHour(currentHour() + padHours()) }
+
+/** True while this module moves the anchor itself, so its own changes are not taken for a player's. */
+let anchoring = false
+/** The planet's hour is `hour` from now on. */
+export function anchorHour(hour: number, source: ParamSource): void {
+  anchoring = true
+  try { params.set(sunTimeOfDay.def.id, hour, source); params.set(sunDayEpoch.def.id, dayNow(), source) } finally { anchoring = false }
+}
+
+/** The hour on this computer's own clock, 0 to 24. */
+export function wallHour(wall: Date = new Date()): number { return wall.getHours() + wall.getMinutes() / 60 + wall.getSeconds() / 3600 }
+/** Set the world to this computer's own clock: the landing stands at the hour it says (#1002). */
+export function anchorRealTime(source: ParamSource = 'local'): void { anchorHour(wrapHour(wallHour() - padHours()), source) }
+
 /**
  * Keep the anchor honest. Call once per page (the Environment does). When this client sets
  * the hour, it is anchored at now; when it changes the day length, or the planet changes the
  * orbit default, the anchor moves to the hour on screen first so only the pace changes; a new
- * planet starts at its recipe's hour. Settings arriving from the room are left as they are:
+ * planet starts at its recipe's hour. Switching to Real time, or resuming it after a pause, sets the hour to
+ * this player's clock; choosing an hour by hand goes back to planet time. Settings arriving from the room are left as they are:
  * the host who sent them anchored them. Returns the unsubscribe.
  */
 export function bindDayClock(): () => void {
-  let anchoring = false
   let recipeDay = planetDayLength(currentPlanet().id)
   if (sunDayLength.value < 0 && sunDayEpoch.value === 0) params.set(sunDayLength.def.id, recipeDay, 'preset')
   let length = effectiveDayLength()
-  const anchor = (hour: number, source: ParamSource) => {
-    anchoring = true
-    try { params.set(sunTimeOfDay.def.id, hour, source); params.set(sunDayEpoch.def.id, dayNow(), source) } finally { anchoring = false }
-  }
   // A page that has never anchored starts its first world's day now, at that world's hour.
-  if (sunDayEpoch.value === 0) anchor(sunTimeOfDay.value, 'preset')
+  if (sunDayEpoch.value === 0) anchorHour(sunTimeOfDay.value, 'preset')
+  /** The pace changed: keep the hour that was on screen, or take the real one. */
+  const repace = (source: ParamSource) => {
+    const before = length
+    length = effectiveDayLength()
+    if (source === 'remote' || before === length) return
+    if (length > 0 && realTimeOn()) anchorRealTime(source)
+    else anchorHour(hourAt(sunTimeOfDay.value, sunDayEpoch.value, before, dayNow()), source)
+  }
   return params.onChange((id, value, source) => {
     if (anchoring) return
     if (id === sunTimeOfDay.def.id) {
       if (source !== 'remote') { anchoring = true; try { params.set(sunDayEpoch.def.id, dayNow(), source) } finally { anchoring = false } }
+      // An hour chosen by hand ends Real time. One that came with a whole world's settings does not.
+      if (source === 'local' && realTimeOn() && !params.snapshotting) {
+        anchoring = true
+        try { params.set(sunClock.def.id, CLOCK_PLANET, source) } finally { anchoring = false }
+        length = effectiveDayLength()
+      }
     } else if (id === sunDayEpoch.def.id) {
       // A local reset puts the anchor back to 0: start the day again from now.
-      if (source !== 'remote' && value === 0) anchor(sunTimeOfDay.value, source)
+      if (source !== 'remote' && value === 0) anchorHour(sunTimeOfDay.value, source)
+    } else if (id === sunClock.def.id) {
+      repace(source)
     } else if (id === sunDayLength.def.id || id === 'terrain.look' || id === dayFloor.def.id || id === dayCompression.def.id || id === spreadDays.def.id) {
-      const before = length
       const previousRecipe = recipeDay
       recipeDay = planetDayLength(currentPlanet().id)
       if (source !== 'remote' && ((id === sunDayLength.def.id && value === ORBIT_DEFAULT)
@@ -354,10 +396,10 @@ export function bindDayClock(): () => void {
         anchoring = true
         try { params.set(sunDayLength.def.id, recipeDay, source) } finally { anchoring = false }
       }
-      length = effectiveDayLength()
-      if (source === 'remote') return
-      if (id === 'terrain.look') anchor(sunTimeOfDay.value, source)
-      else if (before !== length) anchor(hourAt(sunTimeOfDay.value, sunDayEpoch.value, before, dayNow()), source)
+      if (id === 'terrain.look' && source !== 'remote') {
+        length = effectiveDayLength()
+        anchorHour(sunTimeOfDay.value, source)
+      } else repace(source)
     }
   })
 }

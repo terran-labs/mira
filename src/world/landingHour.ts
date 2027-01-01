@@ -10,7 +10,7 @@ import { params } from '../../shared/params'
 import { linkHour, planetHourFor } from './linkStart'
 import { planetById } from './planetRecipes'
 import { currentPlanet } from './planets'
-import { currentHour, dayNow } from './sky/dayCycle'
+import { anchorHour, currentHour, dayNow, realTimeOn, wallHour } from './sky/dayCycle'
 import { sunDayEpoch } from './sky/dayParams'
 import { hourWhere } from './sky/hourWhere'
 import { sunTimeOfDay } from './sky/skyParams'
@@ -43,6 +43,8 @@ export type DiveHour = { readonly local: number } | { readonly planet: number }
  * picked. Undefined where only the world itself can say, as for most animals: the globe then stays on its own clock.
  */
 export function firstDiveHour(id: string, changed: boolean, first: FirstVisit): DiveHour | undefined {
+  // Real time (#1002) is the first player's own clock, from a link too.
+  if (!changed && realTimeOn()) return { local: wallHour() }
   if (!keepsHour(first)) return { local: openingHour(id, changed) }
   if (changed) return undefined
   // The first dive starts before the world is made. Its clock has no anchor yet and will start at the hour that is set.
@@ -54,6 +56,8 @@ export function firstDiveHour(id: string, changed: boolean, first: FirstVisit): 
 export class LandingHour {
   /** The hour by the sun at the landing, while this visit may still set it. */
   private wanted?: number
+  /** The world runs on Real time (#1002): the hour is this visitor's own clock, and nobody's choice to keep. */
+  private real = false
   /** The clock anchor this visit offers its room. A room that answers with another one was running already. */
   private anchor = NaN
   private answered = false
@@ -68,10 +72,12 @@ export class LandingHour {
   /** Before the room is asked, so that it takes the hour with the world. An hour somebody chose is left alone. */
   begin(first?: FirstVisit): void {
     // Page choices apply only to the first visit, never to a different planet chosen on return.
-    if (first && keepsHour(first)) return
+    const real = realTimeOn()
+    if (!real && first && keepsHour(first)) return
     this.answered = false
-    const hour = openingHour()
-    this.wanted = Math.abs(sunTimeOfDay.value - hour) < 1e-6 ? hour : undefined
+    this.real = real
+    const hour = real ? wallHour() : openingHour()
+    this.wanted = real || Math.abs(sunTimeOfDay.value - hour) < 1e-6 ? hour : undefined
     // Ground that is still being made has no landing yet: `grounded` sets the hour then.
     if (this.terrain.ready !== false) this.set('preset')
     this.anchor = sunDayEpoch.value
@@ -100,14 +106,27 @@ export class LandingHour {
 
   private set(source: 'preset' | 'local'): boolean {
     if (this.wanted === undefined) return false
-    const canyon = this.useCanyonStart() ? this.terrain.canyonStart?.() : undefined
-    const { x } = (canyon ?? this.terrain.materializationPoint?.() ?? this.terrain.spawnPoint(0)).position
-    const size = this.terrain.wrapSize ?? this.terrain.size
-    const off = (hourWhere(x, size) - this.wanted + 36) % 24 - 12
+    const { x, size } = this.landing(), wanted = this.real ? wallHour() : this.wanted
+    const off = (hourWhere(x, size) - wanted + 36) % 24 - 12
     if (Math.abs(off) < CLOSE) return false
     // Two decimals: a link to this world names the hour, and is short enough for its QR code.
     // Where the landing is the same the number is too, and only the moment it is counted from moves on.
-    if (!params.set(sunTimeOfDay.def.id, Number(planetHourFor(x, size, this.wanted).toFixed(2)), source)) params.set(sunDayEpoch.def.id, dayNow(), source)
+    const hour = Number(planetHourFor(x, size, wanted).toFixed(2))
+    if (this.real) anchorHour(hour, source)
+    else if (!params.set(sunTimeOfDay.def.id, hour, source)) params.set(sunDayEpoch.def.id, dayNow(), source)
     return true
+  }
+
+  private landing(): { x: number; size: number } {
+    const canyon = this.useCanyonStart() ? this.terrain.canyonStart?.() : undefined
+    const { x } = (canyon ?? this.terrain.materializationPoint?.() ?? this.terrain.spawnPoint(0)).position
+    return { x, size: this.terrain.wrapSize ?? this.terrain.size }
+  }
+
+  /** Hours the sun at the landing runs ahead of the planet's own. */
+  ahead(): number {
+    if (this.terrain.ready === false) return 0
+    const { x, size } = this.landing()
+    return hourWhere(x, size) - currentHour()
   }
 }

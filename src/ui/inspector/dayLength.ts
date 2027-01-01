@@ -9,7 +9,7 @@ import { formatDecimal, formatInt } from '../formatNumber'
  * The mapping is pure and tested; the row is plain DOM in the inspector's style.
  */
 import { params } from '../../../shared/params'
-import { ORBIT_DEFAULT, effectiveDayLength, planetDayLength } from '../../world/sky/dayCycle'
+import { ORBIT_DEFAULT, effectiveDayLength, padHour, planetDayLength, realTimeOn } from '../../world/sky/dayCycle'
 import { currentPlanet } from '../../world/planets'
 import { sunDayLength } from '../../world/sky/dayParams'
 import { canEditWorld, hostControls } from '../worldPermissions'
@@ -152,9 +152,9 @@ export function fillDayLengthRow(row: HTMLElement, id: string): () => void {
     if (document.activeElement !== input) input.value = String(dayToPosition(day))
     input.setAttribute('aria-valuetext', dayLabel)
     if (!number.hidden) { number.textContent = dayLabel; number.setAttribute('aria-label', `Day length: ${dayLabel}, edit`) }
-    const following = value === orbit
+    const following = value === orbit && !realTimeOn()
     row.classList.toggle('is-orbit', following)
-    text.textContent = value < 0 ? `Original room clock · ${planet}` : following ? `Planet default for ${planet}` : `Set by host · planet default ${showDay(orbit)}`
+    text.textContent = realTimeOn() ? 'Used in planet time' : value < 0 ? `Original room clock · ${planet}` : following ? `Planet default for ${planet}` : `Set by host · planet default ${showDay(orbit)}`
   }
   input.addEventListener('input', () => write(positionToSetting(Number(input.value), orbitDay())))
   input.addEventListener('change', () => { input.blur(); sync() })
@@ -168,7 +168,7 @@ export function fillDayLengthRow(row: HTMLElement, id: string): () => void {
   number.addEventListener('click', () => {
     if (number.disabled) return
     const field = document.createElement('input'); field.type = 'text'; field.className = 'wi-num-edit'; field.autocomplete = 'off'; field.spellcheck = false
-    field.setAttribute('aria-label', 'Day length in minutes'); field.value = String(+(effectiveDayLength() / 60).toFixed(2))
+    field.setAttribute('aria-label', 'Day length in minutes'); field.value = String(+(effectiveDayLength(setting()) / 60).toFixed(2))
     let done = false
     const finish = (commit: boolean) => {
       if (done) return; done = true
@@ -182,4 +182,11 @@ export function fillDayLengthRow(row: HTMLElement, id: string): () => void {
   })
   sync()
   return sync
+}
+
+/** The line under the clock choice: whose clock Real time follows, and what it says. */
+export function clockNote(): string {
+  if (!realTimeOn()) return 'A quick day at the length below'
+  const minutes = Math.floor(padHour() * 60), two = (n: number) => String(n).padStart(2, '0')
+  return `The first player’s clock: ${two(Math.floor(minutes / 60))}:${two(minutes % 60)} at the landing`
 }

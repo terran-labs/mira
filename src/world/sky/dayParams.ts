@@ -19,6 +19,15 @@ export const sunDayLength = defineParam({ id: 'sun.dayLength', label: 'Day lengt
  * Identical default on beta and production (#680).
  */
 export const sunNightShare = defineParam({ id: 'sun.nightShare', label: 'Night share of day', group: 'Sun', scope: w, default: 0.50, min: 0.15, max: 0.50, step: 0.01 })
+/** `sun.clock` values. */
+export const CLOCK_PLANET = 0, CLOCK_REAL = 1
+/**
+ * Which clock the sun follows (#1002). Planet time is the planet's own quick day, at the length above.
+ * Real time is one turn in 24 hours, set to the clock of the room's first player (dayCycle.ts,
+ * anchorRealTime); the length above is kept for the way back. The owner, 24 December 2026, on who
+ * shares it: "Shared per room". Off by default everywhere (#680).
+ */
+export const sunClock = defineParam({ id: 'sun.clock', label: 'Clock (0 planet time, 1 real time)', group: 'Sun', scope: w, default: CLOCK_PLANET, min: 0, max: 1, step: 1 })
 /**
  * Room clock seconds (Unix time on the room's server) at which the hour was `sun.timeOfDay`.
  * Set with the hour, never by hand; the inspector hides it.

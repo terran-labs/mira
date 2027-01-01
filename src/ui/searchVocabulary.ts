@@ -182,6 +182,7 @@ const settings: Record<string, string> = {
   'sky.aurora': 'aurora borealis northern lights southern lights polar lights',
   'sky.meteors': 'shooting stars shooting star meteor shower falling stars',
   'sun.timeOfDay': 'night day sunset sunrise noon clock dawn dusk midnight evening morning local time pause time',
+  'sun.clock': 'real time local time clock planet time day night',
   'sun.dayLength': 'time speed day cycle time lapse',
   'weather.storminess': 'weather rain snow storm thunder lightning blizzard rainfall downpour',
   'weather.fogDensity': 'fog mist haze visibility',

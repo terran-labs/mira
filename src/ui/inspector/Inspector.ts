@@ -25,11 +25,11 @@ import { applyPreset, matchPreset, presetsFor } from '../../../shared/presets'
 import { canEditWorld, resetRefusal, resetWorld } from '../worldPermissions'
 import { buildTree, migrateOpenCards, CARD_ORDER, INVERTED_SWITCH_IDS, RETIRED_CARDS, describe, shownDef, shownValue, storedValue, switchDisplayState, exportDefs, exportSection, exportWorld, fraction, limits, parseWorld, pasteSummary, show, type GroupNode, type PropertyDef, type SectionNode } from './model'
 import './params'
-import { createDayPause, dayToPosition, fillDayLengthRow, showDay } from './dayLength'
+import { clockNote, createDayPause, dayToPosition, fillDayLengthRow, showDay } from './dayLength'
 import { effectiveDayLength } from '../../world/sky/dayCycle'
 import { defaultOf, differs, NOT_RESET, type ResetTarget } from './defaults'
 import { resetAllButton, resetButton, type ResetAllButton, type ResetButton } from '../resetControl'
-import { sunDayLength, sunTimeOfDay } from '../../world/sky/skyParams'
+import { sunClock, sunDayLength, sunTimeOfDay } from '../../world/sky/skyParams'
 import { localHourOr } from '../../world/sky/localHour'
 import { currentHour } from '../../world/sky/dayCycle'
 import './inspector.css'
@@ -566,7 +566,7 @@ export class Inspector {
         if (glass) this.rows.get('hud.glass')?.sync(glass.value)
       }
       // The planet's default day length follows the biome and day-pace controls.
-      if (id === 'terrain.look' || id === 'sun.dayFloor' || id === 'sun.dayCompression' || id === 'sun.spreadDays') {
+      if (id === sunClock.def.id || id === 'terrain.look' || id === 'sun.dayFloor' || id === 'sun.dayCompression' || id === 'sun.spreadDays') {
         const day = params.get(sunDayLength.def.id)
         if (day) this.rows.get(sunDayLength.def.id)?.sync(day.value)
       }
@@ -847,7 +847,7 @@ export class Inspector {
       const local = this.localClock
       if (local) {
         const localQ = Math.round(localHourOr(currentHour()) * 100) / 100
-        if (localQ !== this.lastLocalHour) { this.lastLocalHour = localQ; const h = Math.floor(localQ) % 24, m = Math.floor((localQ % 1) * 60); setLiveText(local.out, `${local.format(localQ)} · ${h < 10 ? '0' : ''}${h}:${m < 10 ? '0' : ''}${m}`) }
+        if (localQ !== this.lastLocalHour) { this.lastLocalHour = localQ; this.rows.get(sunClock.def.id)?.sync(sunClock.value); const h = Math.floor(localQ) % 24, m = Math.floor((localQ % 1) * 60); setLiveText(local.out, `${local.format(localQ)} · ${h < 10 ? '0' : ''}${h}:${m < 10 ? '0' : ''}${m}`) }
       }
     }
     this.syncVehicles()
@@ -1630,7 +1630,13 @@ export class Inspector {
         return choices.options.find(option => option.value === selected)?.label ?? show(value, def)
       }
       row.classList.add('is-choice'); row.append(label, seg)
+      const clockLine = def.id === sunClock.def.id ? document.createElement('span') : null
+      if (clockLine) {
+        const note = document.createElement('small'); note.className = 'wi-day-note'; note.append(clockLine)
+        row.classList.add('wi-day'); row.append(note)
+      }
       sync = value => {
+        if (clockLine) setLiveText(clockLine, clockNote())
         const selected = choices.selected?.(Number(value)) ?? Math.round(Number(value))
         for (const button of seg.querySelectorAll<HTMLElement>('button')) {
           const on = Number(button.dataset.value) === selected
@@ -2012,14 +2018,15 @@ export class Inspector {
     head.append(name, scope, id); pane.append(head)
     const text = describe(def)
     if (text) { const p = document.createElement('p'); p.textContent = text; pane.append(p) }
-    if (at !== null) {
+    // A choice has names, not a place between two numbers.
+    const defaultChoice = choices?.options.find(option => option.value === activeDefault)
+    if (at !== null && !defaultChoice) {
       const bar = document.createElement('div'); bar.className = 'wi-guard'; bar.innerHTML = '<i></i><u></u><b></b>'
       bar.querySelector<HTMLElement>('i')!.style.width = `${at * 100}%`; bar.querySelector<HTMLElement>('b')!.style.left = `${at * 100}%`
       if (home !== null) bar.querySelector<HTMLElement>('u')!.style.left = `${home * 100}%`
       pane.append(bar)
     }
     const small = document.createElement('small')
-    const defaultChoice = explicitChoices?.options.find(option => option.value === activeDefault)
     const limitsDef = typeof activeDefault === typeof def.default && !def.limitsText ? { ...def, default: activeDefault } : def
     small.textContent = defaultChoice ? `Default: ${defaultChoice.label} · ${def.scope === 'world' ? 'shared with everyone in the room' : 'yours only'}` : limits(limitsDef)
     pane.append(small)

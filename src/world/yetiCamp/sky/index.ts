@@ -5,7 +5,7 @@ import { lobbyOrbitPlanets, ORDINARY_BODY, planetById } from '../../planetRecipe
 import { currentDeclination, effectiveDayLength, hourAt, seasonOrbitTime, seasonsOn } from '../../sky/dayCycle'
 import { NEIGHBOUR_WORLDS_MOST, spinForSolarHour } from '../../sky/ephemeris'
 import { solarCoordinates, sunDirection, wrapHour, type Vec3 } from '../../sky/skyMath'
-import { sunAzimuth, sunDayEpoch, sunDayLength, sunSpatialScale, sunTilt, sunTimeOfDay } from '../../sky/skyParams'
+import { sunAzimuth, sunDayEpoch, sunSpatialScale, sunTilt, sunTimeOfDay } from '../../sky/skyParams'
 import { starFrame } from '../../sky/terminator'
 import type { Terrain } from '../../Terrain'
 import { bendPoint, horizonAngle } from '../../ufo/motion/planet'
@@ -49,7 +49,7 @@ export function glacialSkyAt(roomSeconds: number) {
   const { ice, neighbours } = surfaceSystem()
   const orbitTime = seasonOrbitTime(roomSeconds, ice, 'ice')
   const position = ice.positionAt(roomSeconds, orbitTime)
-  const day = effectiveDayLength(sunDayLength.value, 'ice')
+  const day = effectiveDayLength(undefined, 'ice')
   const showNeighbours = lobbyCelestial.value > 0 && skyNeighbourWorlds.value > 0
   return {
     roomSeconds, hour: hourAt(sunTimeOfDay.value, sunDayEpoch.value, day, roomSeconds),

@@ -128,7 +128,7 @@ import { terrainKey } from '../world/terrain/bootTerrain'
 import type { HandWork } from '../world/terrain/handWork'
 import { TERRAIN_PARAMS, TERRAIN_PARAM_IDS, currentTerrainSettings, type TerrainSettings } from '../world/terrain/settings'
 import { nameSeedKeptAcross, randomNameSeed, worldName } from '../world/worldName'
-import { currentHour, formatDayLength, planetDayLength } from '../world/sky/dayCycle'
+import { currentHour, formatDayLength, planetDayLength, realTimeOn, wallHour } from '../world/sky/dayCycle'
 import { InviteView, inviteUrl } from './InviteView'
 import { Scoreboard, parseScoreRow, type PlayerRoster, type SessionPlayer } from './Scoreboard'
 import { markedText } from './playerMarks'
@@ -2637,7 +2637,7 @@ export class Shell implements System {
       // world just left, the globe already runs on its room's clock.
       const planet = galaxyId.split('~')[0], back = this.started && !setsWorld && exactSeed === undefined && planet === currentPlanet().id
       const hour = this.savedEntering ? 'saved' : back ? undefined
-        : this.started || !this.firstHour ? { local: openingHour(planet, setsWorld || freshAlpine) } : this.firstHour(planet, setsWorld || exactSeed !== undefined)
+        : this.started || !this.firstHour ? { local: realTimeOn() && exactSeed === undefined ? wallHour() : openingHour(planet, setsWorld || freshAlpine) } : this.firstHour(planet, setsWorld || exactSeed !== undefined)
       return galaxy.descend(galaxyId, seen > 0, hour)
     }
     let covered = false, entering = false, landed = false, revealed = false

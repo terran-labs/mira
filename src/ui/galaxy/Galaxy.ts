@@ -11,10 +11,10 @@
  */
 import { readGamepads } from '../../../shared/gamepad'
 import type { LobbyPopulationSnapshot } from '../../../shared/lobbyPopulation'
-import { currentHour, dayNow, effectiveDayLength, hourAt, planetDayLength, seasonOrbitTime, sunPath, surfaceObserver } from '../../world/sky/dayCycle'
+import { REAL_DAY, wallHour, currentHour, dayNow, effectiveDayLength, hourAt, planetDayLength, seasonOrbitTime, sunPath, surfaceObserver } from '../../world/sky/dayCycle'
 import { solarCoordinates } from '../../world/sky/skyMath'
 import { sunSpatialScale, sunTilt, sunTimeOfDay } from '../../world/sky/skyParams'
-import { lunarLock } from '../../world/sky/dayParams'
+import { CLOCK_REAL, lunarLock } from '../../world/sky/dayParams'
 import { enterCelestialSystem, spinForSolarHour } from '../../world/sky/ephemeris'
 import { liquidSelected } from '../glassMaterial'
 import { createGalaxyGlass, type GalaxyGlass } from './glassAdapter'
@@ -88,6 +88,8 @@ export interface GalaxyWorld {
   overrides?: Record<string, ParamValue>
   mapVariant?: string
 }
+/** A saved world that follows a real clock (#1002) takes the one of whoever enters it. */
+const onRealTime = (saved?: Record<string, ParamValue>): boolean => saved?.['sun.clock'] === CLOCK_REAL && saved['sun.dayLength'] !== 0
 export function siteObserver(site: readonly number[], scale: number, tilt: number) {
   const observer = { longitude: 0, latitude: 0 }
   solarCoordinates(Math.atan2(site[0], site[2]) / Math.PI, -Math.asin(site[1]) / Math.PI, 1, scale, tilt, observer)
@@ -3552,7 +3554,8 @@ export class Galaxy {
     // across the system to the world, round to its lit side, and down into its air.
     this.flightDone = false
     this.flight = { start: this.present.now, duration: quick ? 1700 : 2400, from: [...this.target], reach: this.reach, yaw: this.yaw, pitch: this.pitch, last: this.reach, at: this.present.now,
-      hour: !diveLandingHour.value ? undefined : hour === 'saved' ? { planet: Number(targetWorld.overrides?.['sun.timeOfDay'] ?? sunTimeOfDay.def.default) } : hour }
+      hour: !diveLandingHour.value ? undefined : hour !== 'saved' ? hour
+        : onRealTime(targetWorld.overrides) ? { local: wallHour() } : { planet: Number(targetWorld.overrides?.['sun.timeOfDay'] ?? sunTimeOfDay.def.default) } }
     return new Promise(resolve => { this.divePresentation = { resolve } })
   }
   /** Faded out over the game, by the shell: nothing of the galaxy is on screen until home() or the next flight. */
@@ -4311,7 +4314,7 @@ export class Galaxy {
     if (this.roomPlanet === world.id && currentPlanet().id === recipe) return currentHour(time)
     const saved = world.overrides
     if (saved && ('sun.dayLength' in saved || 'sun.dayEpoch' in saved || 'sun.timeOfDay' in saved)) {
-      const seconds = effectiveDayLength(Number(saved['sun.dayLength'] ?? -1), recipe)
+      const seconds = onRealTime(saved) ? REAL_DAY : effectiveDayLength(Number(saved['sun.dayLength'] ?? -1), recipe)
       return hourAt(Number(saved['sun.timeOfDay'] ?? sunTimeOfDay.def.default), Number(saved['sun.dayEpoch'] ?? 0), seconds, time)
     }
     return utcSolarHour(recipe, time)

@@ -2,6 +2,14 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Friday 1 January 2027 (about 12:07 PM PST): one day length slider and a Real time clock (`#1002`)
+
+**Decided** by the owner on question card `a6fb19e0`: "One length slider plus Real time". The owner had asked on 24 December for separate Day and Night sliders and a choice between planet time and real local time, "Shared per room".
+
+**Why.** Two lengths only work when the planet speeds up or slows down at night. Since 25 December planets turn at one steady speed (`#1335`), and the owner keeps that.
+
+**What it changes.** The World card shows Clock and Day length under the time of day. Day length is the slider of today and sets one full turn; the tilt decides how much of it is day. Real time (`sun.clock`) turns the planet once in 24 hours and keeps the landing on the clock of the first player in the room. It is off by default on both channels, everyone in the room shares it, and choosing an hour by hand ends it.
+
 ## Friday 1 January 2027. The dive from space shows the hour you land in (#1004)
 
 The owner asked on #1004 to arrive in daylight, and chose "Best light" for new worlds on 30 December (#1550, #1667). The Factory coordinator approved the matching dive on 24 December 2026: what you see on the way down is the hour you land in, and that cuts both ways. A new world turns to its opening hour, and a save or a link made at night stays over the night side with the lift of #1082.
