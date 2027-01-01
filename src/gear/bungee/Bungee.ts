@@ -986,13 +986,12 @@ export class Bungee implements System {
       c.reelRate = mult * bungeeReelSpeed.value
       rest = Math.max(deepest, rest - reelSpeedAt(rest, bungeeReelSpeed.value, bungeeMinLength.value) * mult * dt)
     }
-    // Read the payout before clamping. A fully extended line still
-    // needs to cancel the climb when both buttons are held.
-    const wound = rest
     if (this.keepSlack && !fire) rest = Math.max(rest, length + 0.25)
-    if (!inputBlocked && inHand && (this.keys.has('KeyV') || padOut || this.reel > 0)) rest += bungeeReelSpeed.value * dt
+    if (!inputBlocked && inHand && (this.keys.has('KeyV') || padOut || this.reel > 0)) {
+      rest += bungeeReelSpeed.value * dt
+      c.reelRate = -bungeeReelSpeed.value
+    }
     c.rest = Math.min(bungeeLength.value, Math.max(bungeeMinLength.value, rest))
-    if (rest > wound) c.reelRate = -bungeeReelSpeed.value
 
     const timeout = bungeeTimeout.value
     if (timeout > 0 && this.game.time - c.since > timeout) this.letGo('timedOut')
