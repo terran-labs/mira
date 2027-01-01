@@ -152,15 +152,14 @@ async function verifyWorldInput(view) {
         const { galaxy, biomeBanner } = window.mira.shell
         const input = window.__worldInput
         input.trace = null
-        if (firstTap) {
-          // Closing the card redraws immediately, then observers can wake the captions.
-          // Sample in the same turn that sees a fresh idle decision after the last draw.
-          const previous = input.previous
-          input.previous = { frames: galaxy.frames, idle: galaxy.idle }
-          if (!previous || previous.frames !== galaxy.frames || galaxy.idle <= previous.idle ||
-              !galaxy.live || !galaxy.controllable || galaxy.held || galaxy.opening || galaxy.selectedWorld || biomeBanner.open) return
-          input.previous = undefined
-        }
+        // Closing the card redraws immediately, then observers can wake the captions. Opening it
+        // reframes the sky. Sample in the same turn that sees a fresh idle decision after the last draw.
+        const previous = input.previous
+        input.previous = { frames: galaxy.frames, idle: galaxy.idle }
+        if (!previous || previous.frames !== galaxy.frames || galaxy.idle <= previous.idle ||
+            !galaxy.live || !galaxy.controllable || galaxy.held || galaxy.opening) return
+        if (firstTap ? galaxy.selectedWorld || biomeBanner.open : !biomeBanner.open) return
+        input.previous = undefined
         // A settled but covered world can still use the keyboard. Never poll for it to move.
         const canvas = document.querySelector('.galaxy-canvas'), host = canvas?.getBoundingClientRect()
         if (!canvas || !host || galaxy.opening) return { point: null }
@@ -179,12 +178,12 @@ async function verifyWorldInput(view) {
           const covered = [...galaxy.screen.filter(other => other.visible), galaxy.sunScreen]
             .some(other => other.depth < disc.depth && Math.hypot(x - other.x, y - other.y) < other.radius)
           if (covered || document.elementFromPoint(point.x, point.y) !== canvas) continue
-          if (firstTap) input.trace = { frames: galaxy.frames, events: [], release: null }
+          input.trace = { frames: galaxy.frames, events: [], release: null }
           return { point }
         }
         return { point: null }
       }, { id, firstTap }, { timeout: 5000 }).catch(cause => {
-        throw new Error(`${view.name} ${id} waiting for the ${firstTap ? 'settled first' : 'second'} tap point`, { cause })
+        throw new Error(`${view.name} ${id} waiting for the settled ${firstTap ? 'first' : 'second'} tap point`, { cause })
       })
       try { return (await sample.jsonValue()).point } finally { await sample.dispose() }
     }
@@ -192,29 +191,31 @@ async function verifyWorldInput(view) {
       const first = await pointForDisc(id, true)
       if (!first) return false
       const activate = ({ x, y }) => view.hasTouch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y)
-      try {
-        await activate(first)
-        await planetEntry(page).waitFor({ state: 'visible', timeout: 5000 })
-        assert.equal(await page.evaluate(() => window.mira.shell.biomeBanner?.destinationId ?? window.mira.shell.galaxy.selectedWorld), id)
-        assert.equal(await page.evaluate(() => window.mira.shell.transitioning), false)
-      } catch (cause) {
-        const state = await page.evaluate(() => {
-          const { galaxy, biomeBanner, transitioning } = window.mira.shell
-          return {
-            ...window.__worldInput.trace, currentFrame: galaxy.frames, transitioning,
-            banner: {
-              open: biomeBanner.open, shown: biomeBanner.element.classList.contains('is-shown'),
-              destination: biomeBanner.destinationId ?? null, selected: galaxy.selectedWorld ?? null,
-            },
-          }
-        }).catch(error => ({ diagnosticsError: error.message }))
-        throw new Error(`${view.name} ${id} first tap ${JSON.stringify({ point: first, ...state })}`, { cause })
+      const opensItsCard = async (point, which) => {
+        try {
+          await activate(point)
+          await planetEntry(page).waitFor({ state: 'visible', timeout: 5000 })
+          assert.equal(await page.evaluate(() => window.mira.shell.biomeBanner?.destinationId ?? window.mira.shell.galaxy.selectedWorld), id)
+          assert.equal(await page.evaluate(() => window.mira.shell.transitioning), false)
+        } catch (cause) {
+          const state = await page.evaluate(() => {
+            const { galaxy, biomeBanner, transitioning } = window.mira.shell
+            return {
+              ...window.__worldInput.trace, currentFrame: galaxy.frames, transitioning,
+              banner: {
+                open: biomeBanner.open, shown: biomeBanner.element.classList.contains('is-shown'),
+                destination: biomeBanner.destinationId ?? null, selected: galaxy.selectedWorld ?? null,
+              },
+            }
+          }).catch(error => ({ diagnosticsError: error.message }))
+          throw new Error(`${view.name} ${id} ${which} tap ${JSON.stringify({ point, ...state })}`, { cause })
+        }
       }
+      await opensItsCard(first, 'first')
       // Opening the card reframes the sky even with the orbit clock held.
       const second = await pointForDisc(id, false)
       assert.ok(second, `${view.name}: ${id} still has a reachable disc with its card open`)
-      await activate(second)
-      assert.equal(await page.evaluate(() => window.mira.shell.biomeBanner?.destinationId ?? window.mira.shell.galaxy.selectedWorld), id)
+      await opensItsCard(second, 'second')
       return true
     }
     await open('pointer')
@@ -670,16 +671,17 @@ async function verifyLobbySpotlight(view) {
     })
     await page.goto(base)
     await ready(page)
-    const trigger = page.getByRole('button', { name: 'Search Mira', exact: true })
-    const dialog = page.getByRole('dialog', { name: 'Search Mira', exact: true })
-    const input = dialog.getByRole('combobox', { name: 'Search Mira', exact: true })
+    const trigger = page.getByRole('button', { name: 'Find', exact: true })
+    const dialog = page.getByRole('dialog', { name: 'Find', exact: true })
+    const input = dialog.getByRole('combobox', { name: 'Find', exact: true })
     const open = () => view.hasTouch ? trigger.tap() : trigger.click()
     await open()
     await input.evaluate(el => { if (document.activeElement !== el) throw new Error('Search did not receive focus') })
     assert.equal(await input.getAttribute('maxlength'), '64')
-    // Found by its own name: the group around it is called Quick settings until something is typed.
+    // Quick settings keep Master + Music volume only; Frame rate cap is omitted until searched (#1706).
     const cap = dialog.getByRole('combobox', { name: 'Frame rate cap', exact: true })
-    await cap.waitFor()
+    assert.equal(await cap.count(), 0, 'Frame rate cap is omitted from empty-query Quick settings')
+    await dialog.locator('[data-id="audio.master"] input[type=range]').waitFor()
     const quickRows = await dialog.locator('.wi-row').evaluateAll(rows => {
       // Measure actual layout even for rows below the dialog's scrollport.
       const originalVisibility = rows.map(row => row.style.contentVisibility)
@@ -728,6 +730,9 @@ async function verifyLobbySpotlight(view) {
     assert.equal(await volume.inputValue(), initialVolume, 'Reset restores the fresh profile default')
     await dialog.getByRole('button', { name: 'Clear search' }).click()
     assert.equal(await input.inputValue(), '')
+    assert.equal(await cap.count(), 0, 'clearing search returns to Quick settings without Frame rate cap')
+    await input.fill('frame rate cap')
+    await cap.waitFor()
     assert.equal(await cap.inputValue(), newCap)
     assert.equal(await page.locator('#lobby-settings').count(), 0, 'editing leaves Settings closed')
     await page.keyboard.press('Escape')

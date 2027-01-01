@@ -8,6 +8,7 @@ import type { TerrainData } from './generate'
 import type { GroundNode } from './material'
 import { MORPH_START, MORPH_END } from './clipmapGrid'
 import { curveInverseRadius, limbEaseUniform } from '../curve'
+import { iceLight } from '../sky/glacialOrbitNodes'
 import { AO_LEAST, CAVITY_UNPACK, type CavityField, cachedCavitySteps, cachedShade, packCavity, shadeSteps } from './cavity'
 import { wideSkyOn } from '../weather/skyReach'
 import { CANOPY_SCALE, ROAD_STEPS, canopyCoverSteps, packRoadCanopy } from './canopyCover'
@@ -984,11 +985,14 @@ export class ClipmapField {
     const normal = Fn(() => {
       const n = shaded.toVar()
       If(isInset, () => { n.assign(insetNormal()) })
-      If(limbEaseUniform.x.greaterThan(0).and(raw.greaterThan(0)).and(isInset.not()), () => {
-        const t = clampedWorld.sub(this.eye).length().mul(curveInverseRadius)
+      // In orbit the bend lowers distant RTIN and cave insets along with the
+      // grid. Leaving their normals upright stamps a rectangle across a slope.
+      const height = select(isInset, positionGeometry.y, raw)
+      If(limbEaseUniform.x.greaterThan(0).and(height.greaterThan(0)).and(isInset.not().or(iceLight.x.greaterThan(0))), () => {
+        const t = select(isInset, initial, clampedWorld).sub(this.eye).length().mul(curveInverseRadius)
         const w = smoothstep(limbEaseUniform.y, limbEaseUniform.z, t).mul(limbEaseUniform.x)
-        const k = float(1).sub(w.mul(smoothstep(0, 2, raw))).toVar()
-        n.assign(vec3(shaded.x.mul(k), shaded.y, shaded.z.mul(k)).normalize())
+        const k = float(1).sub(w.mul(smoothstep(0, 2, height))).max(1e-5).toVar()
+        n.assign(vec3(n.x.mul(k), n.y, n.z.mul(k)).normalize())
       })
       return n
     })().toVarying('vClipNormal')

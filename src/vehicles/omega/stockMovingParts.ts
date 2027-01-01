@@ -3,8 +3,8 @@ import { drain, type SliceStep } from '../../core/sliced'
 import { hoodBase, stockSpec, type OmegaShapeSpec } from './stockShell'
 import { StockParts, type Point } from './stockGeometry'
 import { HEADLAMP_STRIP } from './stockHardware'
-import { REAR_GLASS_CROWN, REAR_GLASS_FOOT_Y, REAR_GLASS_FOOT_Z, REAR_GLASS_HEADER_Y, REAR_GLASS_HEADER_Z, ROOF_BAY_Z, SIDE_GLASS_FOOT_Y } from './omegaGlb'
-import { FRONT_ROOF_BAR_TIPS, glassX, ROOF_GUIDE_X, roofBarSection } from './stockTrim'
+import { REAR_GLASS_CROWN, REAR_GLASS_FOOT_Y, REAR_GLASS_FOOT_Z, REAR_GLASS_HEADER_Y, REAR_GLASS_HEADER_Z, ROOF_BAY_Z, ROOF_BOW_Z, SIDE_GLASS_FOOT_Y } from './omegaGlb'
+import { DOOR_HEADERS, FRONT_ROOF_BAR_TIPS, glassX, ROOF_GUIDE_X, roofBarSection, roofRail } from './stockTrim'
 import { TRACK_POD_HALF_WIDTH, TRACK_POD_LIFT, TRACK_POD_TARGET_LENGTH } from '../trackPod'
 import { OMEGA_BUILDS } from './omegaChassis'
 import { POD_RADIUS } from './omegaWheels'
@@ -21,7 +21,7 @@ function buildGlass() {
   const sides = new StockParts(),
     back = new StockParts(),
     roof = new StockParts()
-  // Clear the fixed cant rail and the B-post as the frameless door swings.
+  // Clear the closed roof and the B-post as the frameless door swings.
   const top = (y: number) => crown(y) - 0.098
   const roofZ = (x: number, y: number) => crown(y) - 0.02 * (x / 0.9) ** 2 - 0.004
   for (const side of [-1, 1]) {
@@ -67,8 +67,7 @@ function buildGlass() {
         face([b, a, a + 25, b + 25])
       })
       roof.surface('glass', verts, faces, 32)
-      // Only the flexible lip reaches into the channel. It withdraws before
-      // the rigid pane drops, leaving the rail and the top window seal fixed.
+      // The flexible lip withdraws as the header folds under the pane.
       roof.rings('glass', [0, 0.25, 0.5, 0.75, 1].map(t => {
         const y = mix(start, end, t)
         const inner = roofZ(0.730, y) - 0.002
@@ -134,11 +133,29 @@ function steering() {
   return g
 }
 
-function frontRoofBar() {
-  const parts = new StockParts()
+/** The two pairs of side headers and the removable front spine share one opaque draw. */
+function movingRoofFrame() {
+  const parts = new StockParts(true)
   parts.rings('gloss', [FRONT_ROOF_BAR_TIPS[0], 0.4, 0.05, FRONT_ROOF_BAR_TIPS[1]]
     .map(y => roofBarSection(y, crown(y), 0.025)), 38)
-  return group('omega-front-roof-bar', parts)
+  for (const side of [-1, 1]) {
+    for (const stations of DOOR_HEADERS) roofRail(parts, stockSpec, side, stations, true)
+  }
+  const frame = group('omega-roof-frame', parts)
+  for (const mesh of frame.children) {
+    if (!(mesh instanceof T.Mesh)) continue
+    const position = mesh.geometry.attributes.position
+    const uv = new Float32Array(position.count * 2)
+    for (let i = 0; i < position.count; i++) {
+      // Same bay markers as the distant panels. Store the folded height on
+      // the side headers only. The front spine slides as a rigid member.
+      const z = position.getZ(i)
+      uv[i * 2] = z > ROOF_BOW_Z ? 3 : 2
+      if (Math.abs(position.getX(i)) > 0.7) uv[i * 2 + 1] = crown(-z) - 0.042
+    }
+    mesh.geometry.setAttribute('uv', new T.BufferAttribute(uv, 2))
+  }
+  return frame
 }
 
 /** Revolve the authored wheel profiles about their X axle. Radius zero is a
@@ -471,17 +488,19 @@ function distant(name: string, stations: number, sides: number, spec: OmegaShape
   }
   wheel(true, 0, -2.55 - spec.stretch, 0.285)
   // The panes share the opaque trim slot. The feet follow the door belt
-  // while their tops follow the fixed rails above the two sliding roof bays.
+  // while their tops follow the roofline.
   const gate = -REAR_GLASS_FOOT_Z - spec.stretch
   const header = -REAR_GLASS_HEADER_Z - spec.stretch
   // Position of the foot and header, then the panel behind that station.
   const cabin: [number, number, string][] = [
     [1.12, 0.715, 'gloss'],
+    [0.8, 0.64, 'gloss'],
+    [-0.18, -0.18, 'matte'],
+    [-0.265, -0.265, 'gloss'],
     [-0.995, -0.983, 'paint'],
     [-1.473, -1.243, 'gloss'],
     [gate, header, 'gloss']
   ]
-  if (!silhouette) cabin.splice(1, 0, [0.8, 0.64, 'gloss'], [-0.18, -0.18, 'matte'], [-0.265, -0.265, 'gloss'])
   const roofEdge = (y: number) => y === 0.715 ? 0.915 : spec.crown(y) - 0.022
   const panes = cabin.map(([foot, top], i) => {
     const base = i === 0 ? 0.49 : beltHeight(foot) - 0.012
@@ -498,30 +517,20 @@ function distant(name: string, stations: number, sides: number, spec: OmegaShape
   const lip = spoiler - 0.055, ridge = spoiler + 0.04
   p.polygon('farbar', [[0.26, lip, z - 0.055], [0.26, ridge, z + 0.01], [-0.26, ridge, z + 0.01], [-0.26, lip, z - 0.055]])
   p.polygon('faramber', [[0.26, 0.746, 0.895], [-0.26, 0.746, 0.895], [-0.26, 0.69, 0.955], [0.26, 0.69, 0.955]])
+  const windows = new StockParts()
   for (let i = 1; i < panes.length; i++) {
     const a = panes[i - 1], b = panes[i], role = cabin[i - 1][2]
-    p.polygon(role, [a[0], a[1], b[1], b[0]])
-    p.polygon(role, [a[2], a[3], b[3], b[2]])
+    const part = i === 2 || i === 4 ? windows : p
+    part.polygon(role, [a[0], a[1], b[1], b[0]])
+    part.polygon(role, [a[2], a[3], b[3], b[2]])
   }
   const deck = (front: number, back: number, left: number, right: number) => {
     p.polygon('gloss', [[left, front, roofEdge(front)], [left, back, roofEdge(back)],
       [right, back, roofEdge(back)], [right, front, roofEdge(front)]])
   }
   const [forward, aft] = ROOF_BAY_Z.map(z => -z)
-  for (const side of [-1, 1]) {
-    // The cant rails stay in the silhouette when the four panes retract.
-    if (silhouette) {
-      const x = side * 0.745
-      deck(forward + 0.41, aft + 0.41, x - 0.015, x + 0.015)
-      deck(aft + 0.41, aft - 0.41, x - 0.015, x + 0.015)
-    } else {
-      const rail: Point[] = [0.71, -0.267, -1.154].flatMap(y => [
-        [side * 0.80, y, spec.crown(y) - 0.084] as Point,
-        [side * 0.79, y, spec.crown(y) - 0.012] as Point,
-        [side * 0.73, y, spec.crown(y) - 0.012] as Point,
-      ])
-      const faces = [[0, 1, 4, 3], [1, 2, 5, 4], [3, 4, 7, 6], [4, 5, 8, 7]]
-      p.surface('gloss', rail, [...faces, ...faces.map(f => [...f].reverse())], 30)
+  if (!silhouette) {
+    for (const side of [-1, 1]) {
       p.box('paint', [0.22, 0.135, 0.18], [side * 1.07, 0.67, 0.526])
       p.box('gloss', [0.16, 0.08, 0.08], [side * 0.96, 0.67, 0.46])
       for (const y of [-0.064, -0.82]) p.box('matte', [0.055, 0.185, 0.04], [side * 0.946, y, 0.302])
@@ -529,7 +538,9 @@ function distant(name: string, stations: number, sides: number, spec: OmegaShape
     }
   }
   deck(0.715, forward + 0.41, -0.76, 0.76)
-  deck(forward - 0.41, aft + 0.41, -0.73, 0.73)
+  deck(forward - 0.41, aft + 0.41, -0.76, 0.76)
+  // The rear spine bridges the bow and deck even in silhouette.
+  p.box('gloss', [0.08, 0.84, 0.034], [0, aft, spec.crown(aft) - 0.015])
   deck(aft - 0.41, -1.243, -0.76, 0.76)
   deck(-1.243, header, -0.76, 0.76)
   if (!silhouette) {
@@ -539,18 +550,22 @@ function distant(name: string, stations: number, sides: number, spec: OmegaShape
     p.box('accent', [1.91, 0.24, 0.34], [0, tail + 0.05, -0.189], 0.022)
   }
   const result = group(name, p)
-  for (const [bay, centre] of ROOF_BAY_Z.entries()) {
-    const cover = new StockParts()
-    cover.box('gloss', [1.46, 0.82, 0.018], [0, -centre, spec.crown(-centre) - 0.016], 0, [0, 0, 0], 0)
-    for (const child of [...cover.build().children]) {
+  const moving = (parts: StockParts, marker: number) => {
+    for (const child of [...parts.build().children]) {
       if (!(child instanceof T.Mesh)) continue
       // These untextured faces carry their bay marker through mergeStatic's UV
       // channel. The mounted LOD can animate them in its existing packed draw.
       const uv = new Float32Array(child.geometry.attributes.position.count * 2)
-      for (let i = 0; i < uv.length; i += 2) uv[i] = bay + 2
+      for (let i = 0; i < uv.length; i += 2) uv[i] = marker
       child.geometry.setAttribute('uv', new T.BufferAttribute(uv, 2))
       result.add(child)
     }
+  }
+  moving(windows, 4)
+  for (const [bay, centre] of ROOF_BAY_Z.entries()) {
+    const cover = new StockParts()
+    cover.box('gloss', [1.52, 0.82, 0.018], [0, -centre, spec.crown(-centre) - 0.016], 0, [0, 0, 0], 0)
+    moving(cover, bay + 2)
   }
   return result
 }
@@ -572,9 +587,9 @@ export function* omegaDistantSteps(spec: OmegaShapeSpec): Generator<SliceStep, T
 export function* stockMovingPartSteps(): Generator<SliceStep, T.Group[]> {
   const glass = buildGlass()
   yield
-  const bar = frontRoofBar()
+  const frame = movingRoofFrame()
   yield
   const wheel = steering()
   yield
-  return [...glass, bar, wheel, buildOmegaWheel()]
+  return [...glass, frame, wheel, buildOmegaWheel()]
 }

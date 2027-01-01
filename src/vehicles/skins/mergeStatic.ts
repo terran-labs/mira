@@ -29,11 +29,11 @@ export function mergedMaterial(materials:T.MeshStandardMaterial[]):T.MeshStandar
 }
 
 /** Merge only explicitly static leaves. Animated parents and mapped/physical materials stay intact. */
-export function mergeStatic(root:T.Object3D,flatten=false):void {
+export function mergeStatic(root:T.Object3D,flatten=false,vertexColors=false):void {
   root.updateWorldMatrix(true,true)
   const leaves:T.Mesh[]=[]
   if(flatten)root.traverse(o=>{if(o instanceof T.Mesh&&o.visible&&!o.children.length)leaves.push(o)})
-  else for(const o of [...root.children]){if(o instanceof T.Mesh&&!o.children.length&&o.visible)leaves.push(o);else if(!(o instanceof T.Mesh))mergeStatic(o)}
+  else for(const o of [...root.children]){if(o instanceof T.Mesh&&!o.children.length&&o.visible)leaves.push(o);else if(!(o instanceof T.Mesh))mergeStatic(o,false,vertexColors)}
   const buckets=new Map<string,{material:T.Material;parts:T.BufferGeometry[];sources:T.Mesh[]}>()
   const plain:{material:T.MeshStandardMaterial;geometry:T.BufferGeometry;source:T.Mesh}[]=[]
   const inverse=root.matrixWorld.clone().invert(),matrix=new T.Matrix4()
@@ -55,7 +55,20 @@ export function mergeStatic(root:T.Object3D,flatten=false):void {
     const materials:T.MeshStandardMaterial[]=[],materialIndex=new Map<T.MeshStandardMaterial,number>()
     for(let i=0;i<plain.length;i++){const mat=plain[i].material;if(!materialIndex.has(mat)){materialIndex.set(mat,materials.length);materials.push(mat)}}
     const material=mergedMaterial(materials)
-    const parts=plain.map(p=>{const g=p.geometry;for(const name of Object.keys(g.attributes))if(name!=='position'&&name!=='normal'&&name!=='uv')g.deleteAttribute(name);if(!g.attributes.normal)g.computeVertexNormals();const count=g.attributes.position.count;if(!g.attributes.uv)g.setAttribute('uv',new T.BufferAttribute(new Float32Array(count*2),2));g.setAttribute('surfaceId',new T.BufferAttribute(new Float32Array(count).fill(materialIndex.get(p.material)!),1));return g})
+    material.vertexColors = vertexColors
+    const parts = plain.map(p => {
+      const g = p.geometry
+      for (const name of Object.keys(g.attributes)) {
+        if (name !== 'position' && name !== 'normal' && name !== 'uv' && !(vertexColors && name === 'color')) g.deleteAttribute(name)
+      }
+      if (!g.attributes.normal) g.computeVertexNormals()
+      const count = g.attributes.position.count
+      if (!g.attributes.uv) g.setAttribute('uv', new T.BufferAttribute(new Float32Array(count * 2), 2))
+      // White is neutral for generated parts sharing a draw with baked micro-AO.
+      if (vertexColors && !g.attributes.color) g.setAttribute('color', new T.BufferAttribute(new Float32Array(count * 3).fill(1), 3))
+      g.setAttribute('surfaceId', new T.BufferAttribute(new Float32Array(count).fill(materialIndex.get(p.material)!), 1))
+      return g
+    })
     const geometry=mergeGeometries(parts);if(geometry){const mesh=new T.Mesh(geometry,material);mesh.name='Merged static surfaces';mesh.castShadow=plain.some(p=>p.source.castShadow);mesh.receiveShadow=plain.some(p=>p.source.receiveShadow);root.add(mesh);plain.forEach(p=>p.source.removeFromParent())}
     else material.dispose()
     parts.forEach(g=>g.dispose())

@@ -5,7 +5,7 @@
  * destination's own ground, and a phone never gets a tier that redraws every frame.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { DataUtils, DirectionalLight, GLSLNodeBuilder, HalfFloatType, Matrix3, Matrix4, Mesh, MeshBasicMaterial, NodeFrame, PerspectiveCamera, PlaneGeometry, RenderPipeline, RenderTarget, Scene, Vector3, Vector4, WGSLNodeBuilder, WebGPUCoordinateSystem, WebGPURenderer, type Material } from 'three/webgpu'
+import { DataUtils, DirectionalLight, GLSLNodeBuilder, HalfFloatType, Matrix3, Matrix4, Mesh, MeshBasicMaterial, NodeFrame, PerspectiveCamera, PlaneGeometry, RenderPipeline, RenderTarget, Scene, Vector2, Vector3, Vector4, WGSLNodeBuilder, WebGPUCoordinateSystem, WebGPURenderer, type Material } from 'three/webgpu'
 import { mrt, output, uniform, velocity } from 'three/tsl'
 import { tileSize } from '../../shared/protocol'
 import { roomSeconds } from '../../src/core/clock'
@@ -49,11 +49,11 @@ import { copyFarHour, emptyFarHour, readFarHour, slideAir, slideNumbers, slideSk
 import { FarPool } from '../../src/world/arch/farPool'
 import { farEyeOverSill } from '../../src/world/arch/farSight'
 import { groundReference } from '../../src/world/lightRig'
-import { DIM_FROM, DIM_GROUND_PART, dimAmount, dimGain, dimShown, lightDimContrast } from '../../src/world/sky/dimLight'
+import { DIM_FROM, DIM_GROUND_PART, dimAmount, dimGain, dimShown, lightDimContrast, moonlitDimShare } from '../../src/world/sky/dimLight'
 import { luminance, type RGB, type Vec3 } from '../../src/world/sky/skyMath'
 import { NIGHT_SKY_DIR_Y, STARLIGHT_EXPOSED_TARGET } from '../../src/world/sky/starlightNight'
 import { openGroundMinimumShape } from '../../src/world/terrain/caves/skyAccessNodes'
-import { CAVE_MIN_TINT, caveMinimum, exposedForShown, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, nightGroundShown, nightLightOnFace, nightReliefOnFace, openGroundTarget } from '../../src/world/terrain/caves/skyAccessParams'
+import { caveMinimum, exposedForShown, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, nightGroundShown, nightLightOnFace, nightReliefOnFace, openGroundTarget, openMinimumTint } from '../../src/world/terrain/caves/skyAccessParams'
 import { FAR_FINE_CELL, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, farPlanetRadius, farRecipe, farSky, farStarFrame, farWorldSteps, inOneGo, terrainSteps } from '../../src/world/arch/farWorld'
 import { archFarView, archShimmer, farViewTier } from '../../src/world/arch/farViewParams'
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
@@ -233,7 +233,7 @@ describe('world arch far world', () => {
 
   it('shows ground and trees at dusk and at night as the game shows its own, and by day leaves them alone: else woods and cliffs change as the driver comes out among them', () => {
     // The far land's own shader sums, worked out from their nodes, against the game's plain functions.
-    const paint = uniform(new Vector3()), lit = uniform(new Vector3()), n = uniform(new Vector3()), key = uniform(new Vector3()), sight = uniform(new Vector3()), sky = uniform(1)
+    const paint = uniform(new Vector3()), lit = uniform(new Vector3()), n = uniform(new Vector3()), key = uniform(new Vector3()), sight = uniform(new Vector3()), sky = uniform(new Vector2(1, 1))
     const dusk = new FarDim(key), ground = dusk.groundSum(lit, paint, n, sight, sky), solid = dusk.standingSum(lit, paint, n, sky), crown = dusk.standingSum(lit, paint, n, sky, uniform(1))
     const relief = Number(nightGroundRelief.value)
     openGroundMinimumShape.value.set(Number(nightGroundOwnColour.value), relief)
@@ -243,24 +243,24 @@ describe('world arch far world', () => {
       const { light, exposure } = farSky(far, { sun: [Math.sqrt(1 - height * height), height, 0] }).sky, amount = dimAmount(height)
       dusk.show(light); key.value.fromArray(light.key)
       // What the game sets for that world and that hour (Environment.ts, skyAccessNodes.ts).
-      const strength = amount * Number(lightDimContrast.value), reference = groundReference(look), target = openGroundTarget(Number(nightGroundMinimum.value), Number(caveMinimum.value))
-      const least = Math.max(amount * exposedForShown(target, greyGrade(worldGrade(kind, look)), shownTone()) / exposure, 1e-9), floor = least * luminance(CAVE_MIN_TINT as RGB)
+      const strength = amount * Number(lightDimContrast.value) * moonlitDimShare(light.sunUp ? 0 : light.casts), reference = groundReference(look), target = openGroundTarget(Number(nightGroundMinimum.value), Number(caveMinimum.value))
+      const least = Math.max(amount * exposedForShown(target, greyGrade(worldGrade(kind, look)), shownTone()) / exposure, 1e-9), tint = ([0, 1, 2] as const).map(c => openMinimumTint(c, light.sunUp ? 0 : light.casts)) as RGB, floor = least * luminance(tint)
       const above = luminance(light.fillSky) / Math.PI, below = luminance(light.fillGround) / Math.PI, star = light.sunUp ? 0 : luminance(light.keyLight) / Math.PI, level = above + star * NIGHT_SKY_DIR_Y
-      // Starlight casts no hill shadow; a low sun does.
-      const share = light.sunUp ? 0.4 : 1
-      sky.value = share
+      // A low sun's hill shadow, and the moon's.
+      const share = 0.4, moon = light.sunUp ? 1 : 1 - light.casts, shaded = above * share + star * moon * light.night[3] * NIGHT_SKY_DIR_Y
+      sky.value.set(moon, share)
       const flat = Math.hypot(light.key[0], light.key[2]) || 1, toward: Vec3 = [light.key[0] / flat, 0, light.key[2] / flat]
       for (const face of [[0, 1, 0], toward, [-toward[0], 0, -toward[2]], [-0.6 * toward[0], 0.8, -0.6 * toward[2]]] as Vec3[]) for (const [name, colour] of Object.entries(PAINTS)) {
         const toKey = face[0] * light.key[0] + face[1] * light.key[1] + face[2] * light.key[2], pale = luminance(colour), at = `${name} on ${recipe}, sun ${height}, face ${face.map(v => v.toFixed(2)).join()}`
-        const open = nightLightOnFace(face[1], toKey, above, below, star), there = nightLightOnFace(face[1], toKey, above * share, below * share, star)
+        const open = nightLightOnFace(face[1], toKey, above, below, star), there = nightLightOnFace(face[1], toKey, above * share, below * share, star * moon)
         paint.value.fromArray(colour); lit.value.fromArray(colour).multiplyScalar(there); n.value.fromArray(face); sight.value.set(-toward[2], 0, toward[0])
         const near = (got: number, want: number, what: string) => expect(Math.abs(got / want - 1), `${what}, ${at}: ${got} for ${want}`).toBeLessThan(1e-6)
         if (amount === 0) { for (const sum of [ground, solid, crown]) sumOf(sum).forEach((v, c) => near(v, colour[c] * there, 'by day')); continue }
         const shown = pale * dimGain(pale, reference, strength * DIM_GROUND_PART)
-        near(luminance(sumOf(ground) as RGB), floor * nightGroundShown(pale, shown * open / floor, share, relief, nightReliefOnFace(face[1], open, level)), 'ground')
+        near(luminance(sumOf(ground) as RGB), floor * nightGroundShown(pale, shown * open / floor, open > 0 ? there / open : 1, relief, nightReliefOnFace(face[1], open, level)), 'ground')
         const own = pale * dimGain(pale, reference, strength)
-        sumOf(solid).forEach((v, c) => near(v, colour[c] / pale * dimShown(pale, there, CAVE_MIN_TINT[c] * least, reference, strength), 'standing'))
-        sumOf(crown).forEach((v, c) => near(v, colour[c] / pale * (dimShown(pale, level * share, CAVE_MIN_TINT[c] * least, reference, strength) + own * (there - level * share)), 'a crown'))
+        sumOf(solid).forEach((v, c) => near(v, colour[c] / pale * dimShown(pale, there, tint[c] * least, reference, strength), 'standing'))
+        sumOf(crown).forEach((v, c) => near(v, colour[c] / pale * (dimShown(pale, shaded, tint[c] * least, reference, strength) + own * (there - shaded)), 'a crown'))
       }
     }
   })

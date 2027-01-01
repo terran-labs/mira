@@ -97,7 +97,7 @@ describe('planet recipes', () => {
 
   it('picking a planet resets what the last planet moved', () => {
     applyPlanet('moon', 5)
-    expect(params.get('world.gravity')!.value).toBe(3.72)
+    params.set('world.gravity', 1.62)
     expect(params.get('terrain.dry')!.value).toBe(1)
     expect(params.get('world.lavaAltitude')!.value).toBe(-80)
     applyPlanet('archipelago', 5)

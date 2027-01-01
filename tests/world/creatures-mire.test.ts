@@ -12,6 +12,7 @@ import * as curve from '../../src/world/curve'
 import { MIRE_CAST, type MireFamily } from '../../src/world/creatures/mireFauna'
 import { frogPads, planMire, rippleRest } from '../../src/world/creatures/mireFauna/bank'
 import { loafShift } from '../../src/world/creatures/mireFauna/models/capybara'
+import { capybaraRound } from '../../src/world/creatures/mireFauna/capybaraRound'
 import { ROUND } from '../../src/world/creatures/mireFauna/motion'
 import { disturbanceListeners, DISTURBANCE_LASER, emitDisturbance } from '../../src/world/disturbance'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -378,7 +379,7 @@ it.each(['first','second'])('grazes the mother and calf on even ground near the 
   const arrival = new Arrival(data,sampler)
   const family = drain(MIRE_CAST.create({sampler,data,arrival,game:{scene,camera,isPaused:false} as unknown as Game,liquidHeightAt:() => 0}))
   try {
-    const {bank,lawn} = family.plan!, [mother,host,calf] = family.roots
+    const {bank,lawn,offset} = family.plan!, [mother,host,calf] = family.roots
     expect(lawn,'a lawn in the first view').toBeDefined()
     expect(arrival.taken?.family).toBe('capybaras')
     const pair = [mother,calf], last = pair.map(() => new T.Vector3()), turn = pair.map(() => new T.Quaternion())
@@ -388,7 +389,8 @@ it.each(['first','second'])('grazes the mother and calf on even ground near the 
     // second of that, and a tenth more for a slope, is the most a paw that carries her may move. A walking step moves it many times as far.
     const tuck = 1.1*loafShift(true,1)*1.5/2.5/8
     for (let j=0;j<=ROUND*8;j++) {
-      now = 1800000000+j/8
+      // Sample a complete walking outing. Flight phases have their own gallop checks.
+      now = 1800000000-offset+j/8
       camera.position.copy(mother.position)
       family.update(j/8+1)
       scene.updateMatrixWorld(true)
@@ -457,4 +459,39 @@ it.each([90210,41])('stands the wading heron on the rise near the start, everybo
       for (const root of family.roots.slice(0,3)) expect(Math.hypot(root.position.x-bank.x,root.position.z-bank.z)).toBeLessThan(9)
     }
   } finally { family.dispose() }
+})
+
+it('keeps the rare dash inside the cleared bank and lawn, including the turn back into a walk', () => {
+  params.set(worldSeaKind.def.id,1)
+  const sampler = new HeightSampler(sharedTerrain(755146,settings)), {data} = sampler
+  const occupied = structuralOccupancy(data)
+  const ctx = {sampler,data,game:{} as Game,liquidHeightAt:()=>0,arrival:new Arrival(data,sampler)}
+  const plan = planMire(ctx)!
+  const at = new T.Vector3(), last = at.clone(), dir = new T.Vector3(), before = dir.clone()
+  for (const i of [0,1,2]) {
+    const route = capybaraRound(plan,i)
+    let peak = 0, bursts = 0, frames = 0
+    const hz = 60
+    for (let n=0;n<=2*ROUND*hz;n++) {
+      const running = route.run>0
+      const yaw = route.place(1800000000+n/hz,at)
+      dir.set(Math.cos(yaw),0,-Math.sin(yaw))
+      const speed = last.distanceTo(at)*hz
+      if (n && !(speed<6 && before.angleTo(dir)<.08)) throw Error('jump at '+n/hz)
+      if (route.run) {
+        if (!running) bursts++
+        frames++
+        peak = Math.max(peak,speed)
+        for (const along of [-.45,0,.45]) {
+          if (occupied.overlaps(at.x+along*dir.x,at.z+along*dir.z,.32)) throw Error('solid in gallop at '+n/hz)
+        }
+      }
+      last.copy(at)
+      before.copy(dir)
+    }
+    expect(bursts).toBe(1)
+    expect(frames/hz).toBeGreaterThan(.8)
+    expect(frames/hz).toBeLessThan(ROUND*.03)
+    expect(peak).toBeGreaterThan(2)
+  }
 })

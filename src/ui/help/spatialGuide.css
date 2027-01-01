@@ -42,6 +42,7 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after 
   text-shadow: 0 1px 8px #0009;
   color: inherit;
 }
+#lobby-spotlight[data-guide]:has(.guide-keyboard) h2 { font-size: clamp(10px, 3.08vw, 17px); }
 #lobby-spotlight[data-guide] header button {
   background: none;
   border: none;
@@ -77,16 +78,19 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after 
   text-shadow: 0 1px 8px #000a;
   font-size: 16px;
 }
-/* Only the movement area grows between the prompt and the cards. */
+/* On desktop the keys and the action row divide the free space into thirds.
+   Give each gap the same minimum, including the two edges. */
 .guide-keyboard, .guide-touch {
+  --guide-space: 24px;
   flex: 1 0 auto;
   display: flex;
   flex-direction: column;
-  justify-content: center;
   align-items: center;
-  padding: 24px 0;
+  padding: var(--guide-space) 0;
 }
-.guide-keyboard > strong { margin-top: 16px; font-size: 28px; font-weight: 600; }
+.guide-touch { justify-content: center; }
+.guide-keyboard { justify-content: space-evenly; gap: var(--guide-space); }
+.guide-keyboard h3 { margin: 16px 0 0; }
 .guide-movement, .guide-actions, .guide-actions > span, .guide-prompt, .guide-cards h3, .guide-cards section > div {
   display: flex;
   align-items: center;
@@ -118,7 +122,7 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after 
   font-size: clamp(16px, 4.5vw, 22px);
   letter-spacing: normal;
 }
-.guide-actions { flex-wrap: wrap; gap: 12px clamp(16px, 4vw, 38px); margin-top: 26px; }
+.guide-actions { flex-wrap: wrap; gap: 12px clamp(16px, 4vw, 38px); }
 .guide-actions > span { gap: 9px; font-size: 17px; font-weight: 500; }
 .guide-halves { width: min(100%, 920px); display: grid; grid-template-columns: 1fr 1fr; }
 .guide-half { display: grid; justify-items: center; gap: 5px; font-size: 18px; color: #e0e9f6; }
@@ -168,8 +172,8 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after 
   justify-content: flex-start;
   margin: 0 0 10px;
   gap: 10px;
-  font: 600 18px/1.3 system-ui, sans-serif;
 }
+#lobby-spotlight .spotlight-guide h3 { font: 600 18px/1.3 system-ui, sans-serif; }
 .guide-cards section > div {
   justify-content: space-between;
   min-height: 44px;
@@ -186,7 +190,8 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after 
   .guide-cards { gap: 12px; }
   .guide-cards section { padding: 14px 16px 9px; }
   .guide-cards section > div { font-size: 13px; min-height: 35px; }
-  #lobby-spotlight .guide-cards h3 { font-size: 16px; margin-bottom: 5px; }
+  #lobby-spotlight .spotlight-guide h3 { font-size: 16px; }
+  #lobby-spotlight .guide-cards h3 { margin-bottom: 5px; }
 }
 @media (max-width: 700px) {
   .guide-keyboard + .guide-cards { grid-template-columns: 1fr; max-width: 440px; }
@@ -197,7 +202,6 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after 
   .guide-actions b.glass-round { width: 54px; height: 54px; font-size: 11px; }
   .guide-touch .guide-actions { margin-top: 24px; }
   .guide-prompt { font-size: 15px; }
-  .guide-keyboard > strong { font-size: 22px; }
 }
 /* Keep the two sides together on phones. Stack each gesture under its action. */
 @media (min-width: 360px) and (max-width: 639px) {
@@ -224,9 +228,9 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after 
 }
 @media (max-height: 680px) {
   .spotlight-guide { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
-  .guide-keyboard, .guide-touch { padding: 10px 0; }
+  .guide-keyboard, .guide-touch { --guide-space: 10px; }
   .guide-half svg { width: 56px; height: 56px; margin-bottom: 0; }
-  .guide-touch .guide-actions, .guide-actions { margin-top: 12px; }
+  .guide-touch .guide-actions { margin-top: 12px; }
   .guide-prompt { margin-top: 0; }
 }
 @media (max-height: 500px) and (orientation: landscape) {
@@ -238,5 +242,5 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after 
   .guide-actions > span { flex-direction: row; }
   .guide-actions b.glass-round { width: 44px; height: 44px; font-size: 10px; }
   .guide-cluster kbd.keycap { width: 30px; font-size: 15px; }
-  .guide-keyboard > strong { font-size: 18px; margin-top: 5px; }
+  .guide-keyboard h3 { margin-top: 5px; }
 }

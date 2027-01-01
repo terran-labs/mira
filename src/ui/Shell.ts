@@ -156,6 +156,8 @@ import { PilotingHints } from './PilotingHints'
 import { PlayHints, type Hint } from './PlayHints'
 import type { VehicleKind } from '../vehicles'
 import { mountScrollBoundaryFades } from './scrollBoundaryFade'
+import { flashSwitches } from '../core/flashSwitches'
+import { loadPreviewBuild, previewEnabled } from './previewBuild'
 import './label-plate.css'
 import { CARD_MARGIN, PlanetTooltip, cardCovers } from './galaxy/PlanetTooltip'
 import { SkyPlanetTooltip, type SkyPlanetTooltipFrame } from './SkyPlanetTooltip'
@@ -975,7 +977,9 @@ export class Shell implements System {
       gameInspector: () => this.inspector.element,
       hostSummary: () => this.hostControls.querySelector('.host-note')!.textContent ?? '', inRoom: () => { const net = hostControls(); return net?.connected === true && (net.isHost || canEditWorld()) }, cue: () => this.audio.cue('click'),
     })
-    this.element.querySelector('.galaxy-ui')!.append(this.lobbySettings.dock, this.lobbySettings.versionDock)
+    const lobby = this.element.querySelector<HTMLElement>('.galaxy-ui')!
+    lobby.append(this.lobbySettings.dock, this.lobbySettings.versionDock)
+    if (previewEnabled(location.hostname, flashSwitches.capture)) void loadPreviewBuild(lobby, signal)
     this.lobbySpotlight = new LobbySpotlight(this.element, signal, {
       // A hybrid's fixed panel layout can outlast the last touch. Teach the input in use.
       touch: () => this.touch.inUse,
@@ -1008,6 +1012,7 @@ export class Shell implements System {
       actions: () => this.searchCommands(),
       placeholder: () => this.playing ? 'Actions, places, settings' : 'Settings, worlds, players',
       places: query => this.placeResults(query),
+      worldFinder: () => (this.playing ? this.guide?.source ?? null : null),
       controlsMounted: () => this.lobbySettings.syncSearchControls(),
       savedWorlds: () => {
         // Saved and public worlds can only be opened from the lobby.
@@ -3983,7 +3988,7 @@ export class Shell implements System {
     if (this.creationOpen) return
     // The rail handles navigation on its own buttons. This listener runs in capture
     // phase, before their Escape handler and before arrows can capture the cursor.
-    if (event.target instanceof Element && event.target.closest('.creator-portal, .wi-search-actions')) return
+    if (event.target instanceof Element && event.target.closest('.creator-portal, .wi-search-actions, .preview-issues')) return
     if (event.code === 'Escape' && event.target instanceof HTMLElement && this.guide.finder.element.contains(event.target)) {
       event.preventDefault(); event.stopImmediatePropagation()
       this.inspector.clearSearch()
@@ -6463,6 +6468,8 @@ export class Shell implements System {
     this.helpStateCache.init = false
     if (kind !== this.activeVehicleKind) this.game.input.hoverSubTrim = false
     this.activeVehicleKind = kind
+    // Rey jumps on Space and switches his board on Shift (Input.jumpOnSpace).
+    this.game.input.jumpOnSpace = kind === 'rey'
     this.game.input.hoverStrafeEnabled = kind === 'hovercraft' && hoverStrafeThrust.value > 0
     this.activeVehicleConfig = resolveVehicleConfig(kind, config)
     this.touch.setVehicleKind(kind, this.activeVehicleConfig)
@@ -7153,6 +7160,7 @@ export class Shell implements System {
     const inWorld = this.playing && !this.menuVisible && !this.transitioning
     if (!this.menuVisible) this.viewHeading = cameraHeading(this.game.camera.quaternion, this.viewHeading)
     this.guide.update(dt, this.self, this.viewHeading, inWorld, interfaceMode.value === 2 || (this.touch.layout && this.inspector.open), this.inspector.open)
+    if (this.lobbySpotlight.open) this.lobbySpotlight.update(dt)
     if (this.minimap) {
       const mapVisible = showMinimap.value && effectiveMapShow(hasCreatorAccess())
       this.minimap.setVisible(mapVisible)
