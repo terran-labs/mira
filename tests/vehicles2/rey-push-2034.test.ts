@@ -25,8 +25,9 @@ function scene(wall = true, yaw = 0) {
       world.step()
       buggy?.postPhysics(FIXED_DT)
       rey.postPhysics(FIXED_DT)
-      buggy?.update(FIXED_DT, 1)
+      // Players draw before the bots. The hands must meet this frame's paint.
       rey.update(FIXED_DT, 1)
+      buggy?.update(FIXED_DT, 1)
     }
   }
   onTestFinished(() => { buggy?.dispose(); rey.dispose(); world.free() })
@@ -38,7 +39,7 @@ function scene(wall = true, yaw = 0) {
     drive(60)
     return buggy
   }
-  return { rey, input: game.input.state, drive, car, terrain, normal, face }
+  return { rey, input: game.input.state, drive, car, terrain, normal, face, world }
 }
 
 const palms = (rey: Rey) => [rey.rig.leftArm, rey.rig.rightArm].map(arm => {
@@ -90,6 +91,15 @@ it('plants both boots at a standstill and releases when steering along the wall'
   expect(rey.pushBlend).toBe(0)
 })
 
+it('does not brace on a sensor or a post too narrow for two hands', () => {
+  const { rey, input, drive, world } = scene(false)
+  world.createCollider(RAPIER.ColliderDesc.cuboid(1, 2, .05).setTranslation(0, 1, -.3).setSensor(true))
+  world.createCollider(RAPIER.ColliderDesc.cuboid(.09, 2, .05).setTranslation(0, 1, -.47))
+  input.y = .4
+  drive(24)
+  expect(rey.pushBlend).toBe(0)
+})
+
 it.each(['airborne', 'swimming', 'board', 'crouching', 'grappling', 'brushing past'])('leaves the hands free while %s', mode => {
   const { rey, input, drive, terrain } = scene()
   input.y = .4
@@ -98,7 +108,7 @@ it.each(['airborne', 'swimming', 'board', 'crouching', 'grappling', 'brushing pa
   if (mode === 'board') input.special = true
   if (mode === 'crouching') input.z = -1
   if (mode === 'grappling') rey.rig.setGrappleEquipped(true)
-  if (mode === 'brushing past') { input.y = .07; input.w = .7 }
+  if (mode === 'brushing past') { input.y = .28; input.w = .42 }
   for (let i = 0; i < 14; i++) {
     drive(1)
     expect(rey.pushBlend).toBe(0)

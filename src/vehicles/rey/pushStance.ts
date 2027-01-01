@@ -22,12 +22,12 @@ class Palm {
   private readonly outward = new Vector3()
   private hull?: Object3D
 
-  follow(hull: Object3D, origin: Vector3) {
+  follow(hull: Object3D, frame: Matrix4, origin: Vector3, forward: Vector3) {
     if (this.hull !== hull) return false
-    this.point.copy(this.anchor).applyMatrix4(hull.matrixWorld)
-    this.normal.copy(this.outward).transformDirection(hull.matrixWorld)
+    this.point.copy(this.anchor).applyMatrix4(frame)
+    this.normal.copy(this.outward).transformDirection(frame)
     const dx = origin.x - this.point.x, dz = origin.z - this.point.z
-    return Math.abs(dx * this.normal.z - dz * this.normal.x) < .06 && Math.abs(this.point.y - origin.y) < .09
+    return Math.abs(dx * forward.z - dz * forward.x) < .06 && Math.abs(this.point.y - origin.y) < .09
   }
 
   pin(hull: Object3D, inverse: Matrix4) {
@@ -42,8 +42,8 @@ class Palm {
 /** A visual response to the ordinary walking motor. Never writes either rigid body. */
 export class PushStance {
   readonly move = new Vector3()
-  readonly left = new Palm()
-  readonly right = new Palm()
+  readonly left = { point: new Vector3(), normal: new Vector3() }
+  readonly right = { point: new Vector3(), normal: new Vector3() }
   readonly feet = new Vector3()
   readonly heading = new Quaternion()
   private readonly facing = new Vector3()
@@ -56,6 +56,8 @@ export class PushStance {
   private readonly hits: Intersection[] = []
   private readonly cast = new Raycaster()
   private readonly inverse = new Matrix4()
+  private readonly drawn = new Matrix4()
+  private readonly toMesh = new Matrix4()
   private readonly leftSample = new Palm()
   private readonly rightSample = new Palm()
   private pressure = 0
@@ -71,29 +73,40 @@ export class PushStance {
   /** Rapier's simplified chassis is for the capsule. Refine only the contacted vehicle,
    * on placement, to avoid solving against the empty space outside a recessed panel. */
   private panel(pad: Palm, hull: Object3D): boolean {
-    if (pad.follow(hull, this.origin)) return true
+    if (pad.follow(hull, this.drawn, this.origin, this.axis)) return true
     if (!this.meshes.length) {
-      hull.updateWorldMatrix(false, true)
+      hull.updateWorldMatrix(true, true)
       hull.traverseVisible(this.solidMesh)
+      // A bot can update after Rey. Cast in its last rendered frame, then carry
+      // the local contact to the same interpolated frame that the bot will draw.
+      this.inverse.copy(hull.matrixWorld).invert()
+      this.toMesh.copy(this.drawn).invert().premultiply(hull.matrixWorld)
     }
     this.cast.set(this.origin, this.axis)
+    this.cast.ray.applyMatrix4(this.toMesh)
     this.cast.far = .76
     this.hits.length = 0
     const hit = this.cast.intersectObjects(this.meshes, false, this.hits)[0]
     if (!hit?.face) return false
     pad.point.copy(hit.point)
     pad.normal.copy(hit.face.normal).transformDirection(hit.object.matrixWorld)
-    if (pad.normal.dot(this.axis) > 0) pad.normal.negate()
-    if (pad.normal.dot(this.axis) > -.25) return false
+    if (pad.normal.dot(this.cast.ray.direction) > 0) pad.normal.negate()
+    if (pad.normal.dot(this.cast.ray.direction) > -.25) return false
     pad.pin(hull, this.inverse)
-    return true
+    return pad.follow(hull, this.drawn, this.origin, this.axis)
   }
 
-  private sample(world: RAPIER.World, ray: RayCaster, rey: Rey): boolean {
+  private sample(world: RAPIER.World, ray: RayCaster, rey: Rey, alpha: number): boolean {
     const at = rey.object.position
     this.origin.copy(at)
     this.origin.y += .045
-    const hit = ray.cast(world, this.origin, this.move, .72, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, SOLIDS, rey.body)
+    const skip = RAPIER.QueryFilterFlags.EXCLUDE_SENSORS
+    let hit = ray.cast(world, this.origin, this.move, .72, true, skip, SOLIDS, rey.body)
+    // The lower probe can pass under a wing or the flared side of a craft.
+    if (!hit || Math.abs(hit.normal.y) > .7) {
+      this.origin.y = at.y + .25
+      hit = ray.cast(world, this.origin, this.move, .72, true, skip, SOLIDS, rey.body)
+    }
     if (!hit || Math.abs(hit.normal.y) > .7 || hit.timeOfImpact < .06) return false
     this.axis.set(-hit.normal.x, 0, -hit.normal.z).normalize()
     const alignment = this.move.dot(this.axis)
@@ -104,22 +117,21 @@ export class PushStance {
 
     const collider = hit.collider
     const body = collider.parent()
+    const height = Math.max(this.origin.y, at.y + .12)
     let hull: Object3D | undefined
     if (body) {
       for (const vehicle of activeVehicles) {
         if (vehicle.body !== body) continue
         if (vehicle.kind === 'rey' || vehicle.zorbed || !vehicle.object.visible) return false
         hull = vehicle.object
-        hull.updateWorldMatrix(true, false)
-        this.inverse.copy(hull.matrixWorld).invert()
+        this.drawn.compose(vehicle.drawnCentre(alpha, this.origin), vehicle.drawnQuaternion(alpha, this.turn), hull.scale)
         break
       }
     }
-    this.meshes.length = 0
     let far = 0, near = Infinity
     for (const side of [-1, 1]) {
       const pad = side < 0 ? this.leftSample : this.rightSample
-      this.origin.set(at.x - side * HALF_SPAN * this.axis.z, at.y + (hull ? .12 : .2), at.z + side * HALF_SPAN * this.axis.x)
+      this.origin.set(at.x - side * HALF_SPAN * this.axis.z, hull ? height : at.y + .2, at.z + side * HALF_SPAN * this.axis.x)
       if (hull) {
         if (!this.panel(pad, hull)) {
           // The lower edge of a sloping panel can be the only reachable part.
@@ -127,11 +139,11 @@ export class PushStance {
           if (!this.panel(pad, hull)) return false
         }
       } else {
-        const hand = ray.cast(world, this.origin, this.axis, .72, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, SOLIDS, rey.body)
+        const hand = ray.cast(world, this.origin, this.axis, .72, true, skip, SOLIDS, rey.body)
         if (!hand || (hand.collider !== collider && (!body || hand.collider.parent() !== body))) return false
         pad.point.copy(this.origin).addScaledVector(this.axis, hand.timeOfImpact)
         pad.normal.copy(hand.normal)
-        if (pad.normal.dot(this.axis) > -.5) return false
+        if (!(pad.normal.dot(this.axis) < -.5)) return false
       }
       const depth = (pad.point.x - at.x) * this.axis.x + (pad.point.z - at.z) * this.axis.z
       near = Math.min(near, depth)
@@ -148,18 +160,15 @@ export class PushStance {
     return true
   }
 
-  step(rey: Rey, p: ReyPoseInput, world: RAPIER.World, ray: RayCaster): void {
+  step(rey: Rey, p: ReyPoseInput, world: RAPIER.World, ray: RayCaster, alpha: number): void {
     const mode = parkourFor.get(rey)?.state
     const free = p.grounded && !p.swimming && !p.climb && !p.towed && !p.boardActive && !p.glider &&
       !p.waving && !p.greeting && !p.hearth && !rey.zorbed && !rey.rig.grappling &&
       !rey.input.brakes && Math.abs(rey.input.z) <= .25 && !rey.input.fire &&
       (!mode || mode === 'ground' || mode === 'sprint')
-    if (p.reset || !free) {
-      this.pressure = 0
-      this.leftSample.clear()
-      this.rightSample.clear()
-    }
-    const active = free && this.move.lengthSq() > .25 && this.sample(world, ray, rey)
+    if (p.reset || !free) this.pressure = 0
+    const active = free && !p.reset && this.move.lengthSq() > .25 && this.sample(world, ray, rey,
+      Number.isFinite(alpha) ? MathUtils.clamp(alpha, 0, 1) : 1)
     this.meshes.length = this.hits.length = 0
     if (!active) {
       this.leftSample.clear()

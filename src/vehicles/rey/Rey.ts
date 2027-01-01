@@ -1823,7 +1823,7 @@ export class Rey extends Vehicle {
       reset: this.resetMotion,
       overlay: this.poseOverlay,
     } satisfies ReyPoseInput
-    this.press.step(this, pose, this.game.world, this.ray)
+    this.press.step(this, pose, this.game.world, this.ray, alpha)
     // Balance into the bend and show the lean across the rail, independently of the steering input.
     if (grinding) pose.steer = Math.max(-1, Math.min(1, this.grindTurn + this.railLean * 0.8))
     // The fingers close as the palms arrive on the rails.

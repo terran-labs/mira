@@ -16,7 +16,6 @@ import { pickReyEnergyHex, REY_SHOULDER_Y } from './params'
 import { buildSculpt } from './sculpt'
 
 export interface ReyPoseInput extends ReyMotionInput {
-  readonly press?: PushStance
   readonly grab?: number
   readonly sweep?: number
   readonly climb?: Pick<LedgeCatch, 'lip' | 'forward' | 'time'>
@@ -28,6 +27,7 @@ export interface ReyPoseInput extends ReyMotionInput {
   /** Cabin choreography supplies its own cloth envelope and tail lift. */
   readonly transferring?: boolean
   readonly shield?: number
+  readonly press?: PushStance
   readonly dt: number
   /**
    * A pose laid over the finished locomotion pose (the overhead glider, a vault, a wall run).
@@ -395,6 +395,23 @@ export class ReyRig {
     this.leftArm.elbow.rotation.z += .84 * check
   }
 
+  get grappling(): boolean { return this.launcher.barrel.visible }
+
+  private pushHands(push: PushStance): void {
+    for (const side of [-1, 1]) {
+      const arm = side < 0 ? this.leftArm : this.rightArm
+      const { point, normal } = side < 0 ? push.left : push.right
+      // Open fingers run along local -Y. Place the centre of the sculpted pad,
+      // 27 mm below the cuff and 29 mm forward, exactly on its own tangent plane.
+      this.offset.set(0, -1, 0).projectOnPlane(normal).normalize()
+      this.aim.crossVectors(this.offset, normal)
+      this.turnHand.setFromRotationMatrix(this.palmBasis.makeBasis(this.aim, this.offset, normal))
+      this.contact.copy(point).addScaledVector(this.offset, .027).addScaledVector(normal, .029)
+      this.pole.set(side * .8, -.85, .4)
+      this.plant(arm, push.blend)
+    }
+  }
+
   // Solve to the cuff, then orient the palm independently of the bend of
   // the elbow. The offset from the cuff to the three pads is about 10 cm.
   private plant(arm: ReyRig['leftArm'], weight: number) {
@@ -431,23 +448,6 @@ export class ReyRig {
       this.pole.set(-f.z * side * .84 - f.x, -.32, f.x * side * .84 - f.z)
         .applyQuaternion(this.torso.getWorldQuaternion(this.frame).invert())
       this.plant(arm, time < .14 ? 1 : weight)
-    }
-  }
-
-  get grappling(): boolean { return this.launcher.barrel.visible }
-
-  private pushHands(push: PushStance): void {
-    for (const side of [-1, 1]) {
-      const arm = side < 0 ? this.leftArm : this.rightArm
-      const { point, normal } = side < 0 ? push.left : push.right
-      // Open fingers run along local -Y. Place the centre of the sculpted pad,
-      // 27 mm below the cuff and 29 mm forward, exactly on its own tangent plane.
-      this.offset.set(0, -1, 0).projectOnPlane(normal).normalize()
-      this.aim.crossVectors(this.offset, normal)
-      this.turnHand.setFromRotationMatrix(this.palmBasis.makeBasis(this.aim, this.offset, normal))
-      this.contact.copy(point).addScaledVector(this.offset, .027).addScaledVector(normal, .029)
-      this.pole.set(side * .8, -.85, .4)
-      this.plant(arm, push.blend)
     }
   }
 
@@ -555,8 +555,7 @@ export class ReyRig {
     else if (p.press?.blend) {
       p.press.liftHead(this.head)
       this.pushHands(p.press)
-    }
-    else if (p.grab && Number.isFinite(p.grab)) this.edgeGrab(T.MathUtils.clamp(p.grab, 0, 1))
+    } else if (p.grab && Number.isFinite(p.grab)) this.edgeGrab(T.MathUtils.clamp(p.grab, 0, 1))
     if (this.release) {
       const drop = this.release
       drop.age += Number.isFinite(p.dt) ? Math.max(0, p.dt) : 0
