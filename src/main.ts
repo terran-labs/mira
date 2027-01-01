@@ -59,6 +59,7 @@ import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/C
 import { linkCameraHold, type LinkCameraHold } from './core/linkCamera'
 import { readLinkStart, settleGeckoView, settleVisitLight } from './world/linkStart'
 import { firstDiveHour, LandingHour } from './world/landingHour'
+import { daySeat, sunIsUp, type DaySeat } from './world/terrain/daySeat'
 import { canEditWorld, hostControls } from './ui/worldPermissions'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
 import { recordBlankFrames } from './core/blankFrames'
@@ -113,7 +114,7 @@ import { VehicleShade } from './world/vehicleShade'
 import { PostChain } from './fx/post/PostChain'
 import { beginWorldAtStart, type createTerrain, terrainSteps } from './world'
 import { FirstWorld } from './world/terrain/firstWorld'
-import { EntryWorld } from './core/entryWorld'
+import { EntryWorld, invitedTo } from './core/entryWorld'
 import { FirstVisit } from './core/firstVisit'
 // World arch (#993): the crossing.
 import { archDestinationRoom, archHomeWorld, exitingArch, inArchDoorway } from './world/arch/archCrossing'
@@ -195,15 +196,27 @@ async function main(): Promise<void> {
     ? sessionNetwork?.room !== preparedRoom
     : !linkStart.asks && entry.freshLanding()
   const canyonArrival = () => useCanyonStart() ? terrain.canyonStart?.() : undefined
+  /** Where this arrival starts instead of a landing in night, until the world is revealed (#1004, terrain/daySeat.ts). */
+  let dayStart: DaySeat | undefined
+  /** For somebody who joins a public world. Not for a link that names its hour, nor for one that leads to people who are there. */
+  const startInDaylight = (others: readonly { x: number; z: number }[]): DaySeat | undefined => {
+    dayStart = undefined
+    if (sessionNetwork?.roomKind !== 'public' || terrain.ready === false || landingHour.pending) return
+    if (!preparedArrival && (query.has('time') || roomHumans() > 0 && invitedTo(query, currentPlanet().id))) return
+    const { x, z } = (canyonArrival() ?? terrain.materializationPoint?.() ?? terrain.spawnPoint(0)).position
+    if (!sunIsUp(x, z, terrain.wrapSize ?? terrain.size)) dayStart = daySeat(terrain, { x, z }, others)
+    return dayStart
+  }
   const arrivalStart = (others: readonly { x: number; y: number; z: number }[], again: boolean | 'lifting' = false) => {
     // Nobody is moved once they can see the world.
     if (again && game.worldInView) return undefined
     const start = linkStart[again ? 'again' : 'take'](linkWorld(others, again))
     // No room for one more beside it: the first answer's picture goes, and the visit begins as any other does.
-    if (start === null) { camera.releaseArm(); linkHold = linkFollows = undefined; bots.daydream.waitsForDriver = false; return null }
+    if (start === null) { camera.releaseArm(); linkHold = linkFollows = undefined; bots.daydream.waitsForDriver = false; return startInDaylight(others) ?? null }
     if (!start) {
-      if (again) return
-      return canyonArrival()
+      // Others are heard from, or the host set the hour, before this visitor sees the world: the place is chosen once more.
+      if (again) return dayStart && (startInDaylight(others) ?? canyonArrival() ?? null)
+      return startInDaylight(others) ?? canyonArrival()
     }
     const lens = start.pose
     const submerged = Boolean(lens && terrain.liquidKindAt?.(lens.x, lens.z) !== 'lava' &&
@@ -1308,7 +1321,7 @@ async function main(): Promise<void> {
     ufoSession?.cancel()
     archTransit?.cancel()
   }
-  shell.canyonArrival = canyonArrival
+  shell.canyonArrival = () => dayStart ?? canyonArrival()
   // The place it will ask for is looked for beforehand, in pieces, while the cover is still down.
   shell.onSettleWorldArrival = () => {
     const link = !preparedArrival && linkHold ? sessionNetwork?.settleAsCoverLifts() : undefined
@@ -1334,6 +1347,7 @@ async function main(): Promise<void> {
     // A warm-up without a pipeline batch, or one that timed out, can still settle here. lift() runs once.
     shell.onSettleLandingHour?.()
     preparedArrival = true
+    dayStart = undefined
     preparedRoom = sessionNetwork?.room
     const restored = first && linkStart.orSaved(() => sessionResume?.restoreOnEntry(true) === true)
     const arrival = slot.current.body.translation()

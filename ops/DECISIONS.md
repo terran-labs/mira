@@ -2,6 +2,12 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Friday 1 January 2027. Joining a public world at night starts on its day side (#1004)
+
+The owner was asked on 24 December 2026 where a player starts when a public world's landing is in night, and chose "Daylight in public worlds, with friends when invited". The sun belongs to the room, so nobody's hour moves. The newcomer starts on the road point nearest the landing where it is morning, or on level open ground where no road is lit.
+
+Somebody who follows a link to that planet while people are there starts at the landing with them, night or not. A public invite names only its planet, so an ordinary planet link counts as one. A link with its own hour, a saved world, a private room and a planet that is in night all over keep their usual start.
+
 ## Friday 1 January 2027. The dive from space shows the hour you land in (#1004)
 
 The owner asked on #1004 to arrive in daylight, and chose "Best light" for new worlds on 30 December (#1550, #1667). The Factory coordinator approved the matching dive on 24 December 2026: what you see on the way down is the hour you land in, and that cuts both ways. A new world turns to its opening hour, and a save or a link made at night stays over the night side with the lift of #1082.

@@ -65,6 +65,9 @@ export class LandingHour {
     private readonly useCanyonStart: () => boolean = () => false,
   ) {}
 
+  /** This visit sets the hour, now or as its cover lifts: its landing will not be in night. */
+  get pending(): boolean { return this.wanted !== undefined && this.opens() }
+
   /** Before the room is asked, so that it takes the hour with the world. An hour somebody chose is left alone. */
   begin(first?: FirstVisit): void {
     // Page choices apply only to the first visit, never to a different planet chosen on return.

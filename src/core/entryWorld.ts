@@ -30,6 +30,12 @@ export function freshLanding(query: URLSearchParams, saved: boolean): boolean {
     && !(query.has('planet') && !query.has('seed') && !query.has('autoplay'))
 }
 
+/** Whether a link asked its visitor to this planet's public world, where whoever sent it may be (#1004).
+ * A plain planet link reads the same: nothing in it tells the two apart. */
+export function invitedTo(query: URLSearchParams, planet: string): boolean {
+  return query.get('planet')?.trim().toLowerCase() === planet && !query.has('seed') && !query.has('autoplay')
+}
+
 export class EntryWorld {
   /** Until the first entry, on a plain first visit. */
   firstVisit?: FirstVisit
