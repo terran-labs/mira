@@ -4,7 +4,7 @@ import type { RayCaster } from '../rayCast'
 import type { Rey } from './Rey'
 import { Cliff } from './cliff'
 import { Swing } from './swing'
-import { reyJumpSpeed } from './params'
+import { REY_SHOULDER_Y, reyJumpSpeed } from './params'
 
 const { clamp } = MathUtils
 
@@ -127,6 +127,8 @@ export class Traversal {
         this.chain = 0
         forward.copy(cliff.normal).setY(0).normalize().negate()
         const move = input.y || (tether && this.reel > 0 ? 1 : 0)
+        // Use the shoulder at rest so the animated hand cannot move the stop.
+        const room = tether ? Math.max(0, swing.anchor.y - p.y - REY_SHOULDER_Y) : Infinity
         if (pressed) {
           this.lastWall.copy(cliff.normal)
           this.chain = .75
@@ -134,6 +136,8 @@ export class Traversal {
           forward.negate()
           delta.copy(forward).multiplyScalar(9).sub(v)
           delta.y = reyJumpSpeed.value + 1.5 - v.y
+          // Kick away freely, but limit the ballistic rise left under the hook.
+          if (tether) delta.y = Math.min(delta.y, Math.sqrt(2 * g * room) - v.y)
           this.jumped = true
           this.leave()
         } else if (move > .2 && cliff.lip(body, p)) {
@@ -149,10 +153,16 @@ export class Traversal {
           const offset = -this.direction.dot(cliff.right)
           const radius = Math.hypot(height, offset)
           const arc = tether && height > .5 && radius > 1
-          const rise = arc ? move + across * offset / radius : move
+          const rise = Math.min(arc ? move + across * offset / radius : move, room / REY_SHOULDER_Y)
           const side = arc ? across * height / radius : across
           cliff.drive(body, v, dt, rise, side, tether, delta, rey.sprinting)
           if (tether) {
+            // Brake residual speed along the incline, preserving wall clearance
+            // and sideways motion. A planted stance ends the airborne zip.
+            const excess = delta.y - room / dt
+            if (excess > 0) delta.addScaledVector(cliff.rise, -excess / cliff.rise.y)
+            swing.zip = false
+            swing.arrival = 0
             // The belay pays out as the boots descend and takes up slack
             // on ascent. Swinging off the wall starts at the actual span.
             swing.length = clamp(distance, this.min, this.max)
@@ -160,7 +170,7 @@ export class Traversal {
             swing.tension = g
           }
           delta.sub(v)
-          delta.y += g * dt
+          if (!tether) delta.y += g * dt
         }
       } else if (base && wasWall) {
         this.leave()
