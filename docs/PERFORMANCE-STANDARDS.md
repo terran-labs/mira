@@ -262,7 +262,7 @@ Cloud shadows (`weather.cloudShadows`, issue #386, 6 December 2026; graduated to
 
 The terrain binds one 512 by 512 RGBA8 texture for roads (`src/world/terrain/material.ts`). RGB holds distance and direction in a rolling window around the camera. Alpha holds the fixed 256 by 256 Alpine causeway mask. Both retain linear filtering at their own world scales.
 
-On Alpine clipmap rings with cliff geology enabled (#1839), four nearest reads of the existing height atlas supply the road distance beyond the rolling window and the height and slopes for a bicubic normal. The road fades out by 500 m. Lighting and rock cover return to the ring normals from 140 to 220 m. The geology uniform skips the reads when its detail drops to zero. Inset meshes retain their own shading.
+On Alpine clipmap rings with cliff geology enabled (#1839), four nearest reads of the existing height atlas supply the road distance beyond the rolling window and the height and slopes for a bicubic normal. At road shoulders, three more reads locate the road surface so the rock blend follows the height of the cut. The road fades out by 500 m. Lighting and rock cover return to the ring normals from 140 to 220 m. The geology uniform skips the reads when its detail drops to zero. Inset meshes retain their own shading.
 
 Lava banks (`lava.bankStyle`, issue #401, 6 December 2026; graduated to default 9 December 2026; `src/world/terrain/lavaBanks.ts`) are on volcanic worlds only, where a lava river, pool or lake is. Its three looks and every slider under it are uniforms: choosing a look builds nothing. What it adds:
 

@@ -1246,9 +1246,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   /** Cliff geology (issue 448, cliffGeology.ts): its tier (0 off), ledge relief, and the planet's rock: (bed metres, tone, parting, cast) and dust. */
   const uGeology = uniform(geologyTier(terrainCliffGeology.value, terrainCliffGeologyDetail.value))
   // Alpine's existing surface key chooses the graph at covered entry. The
-  // geology uniform can shed the four reads without a new shader in play.
+  // geology uniform can skip the reads without a new shader in play.
   const pixelSurface: GroundNode = clipmap && Fn(() => biomeAlpine
-    ? clipmap.pixelSurface(p.xz, camDist, uGeology)
+    ? clipmap.pixelSurface(p, camDist, uGeology)
     : vec4(clipmap.normal, clipmap.road))().toVar()
   const surfaceNormal = clipmap ? vec3(pixelSurface.xyz) : normalGeometry
   const surfaceViewNormal = clipmap ? cameraViewMatrix.mul(vec4(surfaceNormal, 0)).xyz : undefined

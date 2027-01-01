@@ -15,7 +15,7 @@ import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefPro
 import { realHoleState } from './caves/realHoles'
 import { insetHoleCellsSteps, insetSinkLevels } from './terrainInsets'
 import { ROAD_DIST_CAP } from './generate'
-import { MAX_GRADE, ROAD_WIDTH } from './roadConstants'
+import { MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER, ROAD_WIDTH } from './roadConstants'
 import { crownReach, hasGlassCrown } from './massif'
 import { drain, type SliceStep } from '../../core/sliced'
 import { snowDeformCompiled, snowDeformVertexDispNode } from './snowDeform'
@@ -1085,6 +1085,20 @@ export class ClipmapField {
       })
       return out
     })().toVarying('vClipNative')
+    // Sample the native heightfield at the fragment, without the ring's vertex spacing or morph.
+    // The atlas stores the carved terrain, so this still reads the floor in a real excavation.
+    const nativeHeight = (xz: GroundNode): GroundNode => {
+      const at = xz.mul(this.invCell).add(this.halfPeriod).toVar()
+      const ij = at.floor().toVar(), f = at.fract().toVar()
+      const low = f.x.add(f.y).lessThanEqual(1).toFloat().toVar()
+      const b = mix(float(1).sub(f.y), f.x, low).toVar()
+      const c = mix(float(1).sub(f.x), f.y, low).toVar()
+      const readHeight = (offset: GroundNode) =>
+        texture(this.atlas, ij.add(offset).add(0.5).mul(this.invPeriod)).level(float(0)).r
+      const corner = readHeight(float(1).sub(low))
+      return corner.mul(float(1).sub(b).sub(c))
+        .add(readHeight(vec2(1, 0)).mul(b)).add(readHeight(vec2(0, 1)).mul(c))
+    }
     return {
       position: select(isInset, positionGeometry.sub(vec3(0, farSink, 0)), vec3(local.x, fetchAnchor.add(raw), local.y)),
       volcanic: clipAttrs.x,
@@ -1107,17 +1121,20 @@ export class ClipmapField {
       viewNormal: cameraViewMatrix.mul(vec4(normal, 0)).xyz,
       // Shading only (#1839). Keep the position, cave supports and shadows on
       // the existing surface. Inset meshes have their own normals and roads.
-      pixelSurface: (xz: GroundNode, distance: GroundNode, detail: GroundNode): GroundNode => {
+      pixelSurface: (p: GroundNode, distance: GroundNode, detail: GroundNode): GroundNode => {
         const out = vec4(normal, clipAttrs.w).toVar()
         If(isInset.not().and(detail.greaterThan(0)).and(distance.lessThan(500)), () => {
-          const grid = xz.mul(this.invCell).add(this.halfPeriod).toVar()
+          const grid = p.xz.mul(this.invCell).add(this.halfPeriod).toVar()
           const cell = grid.floor().add(0.5).toVar(), f = grid.fract().toVar()
           const tap = (x: number, z: number) =>
             texture(this.atlas, cell.add(vec2(x, z)).mul(this.invPeriod)).level(float(0)).toVar()
           const a = tap(0, 0), b = tap(1, 0), c = tap(0, 1), d = tap(1, 1)
           // Strip canopy bits before filtering. The rolling road field takes
           // over up close, fading onto this same distance on both diagonals.
-          out.w.assign(mix(mix(unpackRoad(a), unpackRoad(b), f.x), mix(unpackRoad(c), unpackRoad(d), f.x), f.y))
+          const ra = unpackRoad(a).toVar(), rb = unpackRoad(b).toVar()
+          const rc = unpackRoad(c).toVar(), rd = unpackRoad(d).toVar()
+          const road = mix(mix(ra, rb, f.x), mix(rc, rd, f.x), f.y).toVar()
+          out.w.assign(road)
           If(distance.lessThan(220), () => {
             const slope = (texel: GroundNode) => {
               const n = unpackOct(unpackBits(texel)).toVar()
@@ -1126,6 +1143,25 @@ export class ClipmapField {
             const sa = slope(a), sb = slope(b), sc = slope(c), sd = slope(d)
             const heights = vec4(a.r, b.r, c.r, d.r).sub(a.r).mul(this.invCell)
             const grad = heightGradient(f, heights, vec4(sa.x, sb.x, sc.x, sd.x), vec4(sa.y, sb.y, sc.y, sd.y)).toVar()
+            // On a diagonal cut the same horizontal distance can fall on the
+            // flat verge or metres up the wall. Measure rise from the nearest
+            // point on the road so rock starts at a consistent height.
+            const edge = ROAD_WIDTH / 2
+            const width = ROAD_SHOULDER - ROAD_FLAT_HALF
+            If(road.greaterThan(edge).and(road.lessThan(ROAD_SHOULDER + width)), () => {
+              const across = vec2(mix(rb.sub(ra), rd.sub(rc), f.y), mix(rc.sub(ra), rd.sub(rb), f.x)).mul(this.invCell).toVar()
+              const scale = across.length().toVar()
+              const side = across.div(scale.max(0.001)).toVar()
+              const rise = p.y.sub(nativeHeight(p.xz.sub(side.mul(road)))).toVar()
+              // Ignore ambiguous directions at junctions. Return to the
+              // bicubic slope beyond the shoulder and higher up the cliff.
+              const weight = smoothstep(edge, edge + width, road)
+                .mul(float(1).sub(smoothstep(ROAD_SHOULDER, ROAD_SHOULDER + width, road)))
+                .mul(float(1).sub(smoothstep(width, 2 * width, rise.abs())))
+                .mul(float(1).sub(smoothstep(0.08, 0.35, scale.sub(1).abs())))
+              const grade = rise.div(road.sub(ROAD_FLAT_HALF).max(width * 0.65))
+              grad.assign(mix(grad, side.mul(grade), weight))
+            })
             if (this.microInGraph || this.microGain.value > 0) grad.addAssign(micro.yz.toVarying())
             const n = vec3(grad.x.negate(), 1, grad.y.negate()).normalize()
             out.xyz.assign(mix(n, normal, smoothstep(140, 220, distance)).normalize())
@@ -1133,20 +1169,7 @@ export class ClipmapField {
         })
         return out
       },
-      // Sample the native heightfield at the fragment, without the ring's vertex spacing or morph.
-      // The atlas stores the carved terrain, so this still reads the floor in a real excavation.
-      nativeHeight: (xz: GroundNode): GroundNode => {
-        const at = xz.mul(this.invCell).add(this.halfPeriod).toVar()
-        const ij = at.floor().toVar(), f = at.fract().toVar()
-        const low = f.x.add(f.y).lessThanEqual(1).toFloat().toVar()
-        const b = mix(float(1).sub(f.y), f.x, low).toVar()
-        const c = mix(float(1).sub(f.x), f.y, low).toVar()
-        const readHeight = (offset: GroundNode) =>
-          texture(this.atlas, ij.add(offset).add(0.5).mul(this.invPeriod)).level(float(0)).r
-        const corner = readHeight(float(1).sub(low))
-        return corner.mul(float(1).sub(b).sub(c))
-          .add(readHeight(vec2(1, 0)).mul(b)).add(readHeight(vec2(0, 1)).mul(c))
-      },
+      nativeHeight,
       // One minus the land's normal y at the fragment, blended across the native cell's four corners. The normal
       // the rings carry is mixed over their own triangles, which grow with distance: an edge drawn at a slope
       // follows them and comes out as a row of teeth along a cliff's foot (#1441).
