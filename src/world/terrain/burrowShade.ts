@@ -2,8 +2,11 @@ import { float, fwidth, mix, smoothstep, vec2 } from 'three/tsl'
 
 type N = any // Three's arithmetic nodes.
 
-/** The opening is cut across the slope. Keep the sand's own colour and grain
- * throughout by shading the beach already lit beneath the mark. */
+// Linear reflectance. The exposed bank carries more green than the damp shaft.
+export const BURROW_BANK = [.16, .135, .063] as const
+export const BURROW_EARTH = [.068, .036, .017] as const
+
+/** Relief across the opening, from the exposed lip to the shaded shaft. */
 export function burrowShade(p: N, light: N, seed: N): N {
   const q = vec2(p.x, p.y.mul(seed.mul(.09).add(1.04))).toVar()
   // Break the lip's outline slightly where the claw scooped away the sand.
@@ -21,8 +24,8 @@ export function burrowShade(p: N, light: N, seed: N): N {
   const drop = float(1).sub(r).max(0).toVar()
   const depth = drop.div(drop.add(throat.sub(.32).max(0)).max(.001)).toVar()
   const shadow = smoothstep(-.86, .78, facing)
-  const lip = shadow.mul(.97).add(.015)
-  const inside = mix(lip, 1.072, depth.mul(float(1.65).sub(depth.mul(.65))))
+  const lip = shadow.mul(.54).add(.05)
+  const inside = mix(lip, 1, depth.mul(float(1.65).sub(depth.mul(.65))))
 
   // A single crescent. Keep the crest at the underlying sand colour,
   // with a narrow contact shadow even under the high midday sun.

@@ -25,6 +25,8 @@ import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { defaultTerrainSettings } from '../../src/world/terrain/settings'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { CrabBurrows } from '../../src/world/terrain/CrabBurrows'
+import { BURROW_BANK, BURROW_EARTH } from '../../src/world/terrain/burrowShade'
 import { Grottos } from '../../src/world/terrain/Grottos'
 import { GroundCover } from '../../src/world/terrain/groundcover'
 import { MarsRocks } from '../../src/world/terrain/MarsRocks'
@@ -122,6 +124,8 @@ function buildWithFog(
       vertexShader: string
       fragmentShader: string
     }
+    // Instanced draws ask the backend for the minimum WebGPU binding size.
+    Object.assign(b, { getUniformBufferLimit: () => 65536 })
     b.scene = scene
     b.camera = camera
     b.lightsNode = new THREE.LightsNode().setLights([sky])
@@ -138,6 +142,25 @@ function buildWithFog(
 }
 
 describe('opt-in leanFog tiers in Underwater fogNode (#151)', () => {
+  it('keeps warm earth under the same bank fog as terrain on both burrow water halves', () => {
+    const holes = new CrabBurrows({ value: 1 }, 9)
+    try {
+      expect(Math.min(...BURROW_EARTH)).toBeGreaterThan(0)
+      expect(BURROW_EARTH[0]).toBeGreaterThan(BURROW_EARTH[2])
+      expect(BURROW_BANK[1]).toBeGreaterThan(BURROW_EARTH[1])
+      const mat = holes.mesh.material as THREE.MeshBasicNodeMaterial
+      expect(mat.fog).toBe(true)
+      expect(mat.userData.airVolume).toBe(false)
+      expect([mat.blending, mat.blendSrc, mat.blendDst]).toEqual([
+        THREE.CustomBlending, THREE.OneFactor, THREE.OneMinusSrcAlphaFactor,
+      ])
+      expect(holes.beyond.material).toBe(mat)
+      for (const builder of [THREE.WGSLNodeBuilder, THREE.GLSLNodeBuilder]) {
+        for (const f16 of [true, false]) expect(buildWithFog(holes.mesh, builder, f16).usesFogBankMap).toBe(true)
+      }
+    } finally { holes.dispose() }
+  })
+
   it('uses shared air with the existing liquid branches across WGSL f16/f32 and GLSL', () => {
     const geo = new THREE.BoxGeometry(1, 1, 1)
     const make = (tier?: 'fx' | 'underwater' | 'vehicle', physical = false) => {
