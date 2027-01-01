@@ -1,4 +1,5 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
+import { RoomDO } from '../../server/worker'
 import { TrailBook } from '../../server/driverTrails'
 import { Room, type Peer } from '../../server/room'
 import { readTrails, TRAIL_BUCKET_MS, TRAIL_DAY, TRAIL_LIMIT, TRAIL_POINTS } from '../../shared/driverTrails'
@@ -18,6 +19,36 @@ it('only restores bounded grid coordinates and coarse age, even from a contamina
   expect(book.snapshot(now + TRAIL_DAY * TRAIL_BUCKET_MS)).toEqual([])
   expect(readTrails(undefined, now)).toEqual([])
   expect(readTrails([null, {}, { ...route, xz: [0, 0, 3, 1, 6, NaN] }, { ...route, bucket: 201 }], now)).toEqual([])
+})
+
+it('removes only expired rows on a cold Worker wake and arms the next expiry', async () => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+  const young = { bucket: 199, xz: route.xz }
+  const stale = { bucket: 200 - TRAIL_DAY, xz: route.xz }
+  const store = new Map<string, unknown>([['driverTrails', [[route.world, [stale, young]]]]])
+  let alarm: number | null = null, ready: Promise<unknown> | undefined
+  const state = {
+    storage: {
+      get: async (k: string) => store.get(k),
+      put: async (k: string, v: unknown) => { store.set(k, v) },
+      delete: async (k: string) => store.delete(k),
+      getAlarm: async () => alarm,
+      setAlarm: async (at: number) => { alarm = at },
+    },
+    getWebSockets: () => [], waitUntil: () => {},
+    blockConcurrencyWhile: (fn: () => Promise<unknown>) => { ready = fn() },
+  }
+  try {
+    const obj = new RoomDO(state as never, {} as never)
+    await ready
+    expect(store.get('driverTrails')).toEqual([[route.world, [young]]])
+    const expiry = (young.bucket + TRAIL_DAY) * TRAIL_BUCKET_MS
+    expect(alarm).toBe(expiry)
+    clock.mockReturnValue(expiry)
+    alarm = null
+    await obj.alarm()
+    expect(store.has('driverTrails')).toBe(false)
+  } finally { clock.mockRestore() }
 })
 
 it('evicts the oldest run and fits a full ring in a normal message', () => {

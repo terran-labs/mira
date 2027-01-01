@@ -1141,9 +1141,15 @@ export class RoomDO {
   constructor(private readonly state: DurableObjectState, private readonly env: Env) {
     state.blockConcurrencyWhile(async () => {
       this.snapshot = await state.storage.get<RoomSnapshot>('room')
-      const saved = await state.storage.get<TrailStore>('driverTrails').catch(() => undefined)
-      this.trails = new TrailBook(saved)
-      if (saved?.length && this.trails.expires === Infinity) await state.storage.delete?.('driverTrails')
+      // An expiry alarm may wake a cold object. Filtering on read alone
+      // would leave expired rows in storage while younger ones still exist.
+      try {
+        const saved = await state.storage.get<TrailStore>('driverTrails')
+        this.trails = new TrailBook(saved)
+        if (saved && JSON.stringify(saved) !== JSON.stringify(this.trails.snapshot(Date.now()))) {
+          await this.storeTrails()
+        }
+      } catch { /* Missing optional history must never prevent joining. */ }
       // Banishes are kept apart from the snapshot (server/banish.ts): a world's reset never clears them.
       this.banishes = await state.storage.get('banishes')
       // The build is kept apart from the snapshot too (#542): a key for each half, written only when
