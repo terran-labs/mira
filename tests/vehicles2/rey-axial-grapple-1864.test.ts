@@ -87,6 +87,15 @@ it.each([[0, 18, 0, .6], [0, .4, -24, 2], [1, 12, -10, 1.6]])(
     expect(palm(-1).distanceTo(initial)).toBeLessThan(.06)
   })
 
+it('aims from the corrected palm throughout a short line brace', () => {
+  const { rig, tick } = rider()
+  for (const degrees of [0, 30, 60, 75, 90]) {
+    const a = degrees * Math.PI / 180
+    const at = rig.object.localToWorld(new Vector3(.15, .4 + 1.5 * Math.sin(a), -1.5 * Math.cos(a)))
+    for (let i = 0; i < 16; i++) tick(at, 2.1, { ...pose, reset: i === 0 })
+  }
+})
+
 it('keeps the support rail within reach while a moving board banks under the rider', () => {
   const { rig, tick } = rider()
   const target = rig.object.localToWorld(new Vector3(.2, 3, -25))
