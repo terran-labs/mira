@@ -321,9 +321,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     // A filmed timeline's height rule (DriveGoal.heightRule) sets the height to fly at outright.
     const rule = goal.heightRule
     const flightAltitude = rule ? rule.clearance : Math.max(altitude, goal.lowPass ? jetTerrainClearance.value : tune.flightAltitude) + (goal.tow ? jetTowClearance.value : 0)
-    // Reserve height to pull out of the nose-down acceleration phase before
-    // settling onto the low pass. A jet already flying level needs no run-up.
-    const launchHeight = flightAltitude + (goal.lowPass && forward.y < -.1 ? 14 : 0)
+    const launchHeight = flightAltitude + (goal.lowPass ? 5 : 0)
     const keepWings = Boolean(goal.keepWings && goal.stopWithin === undefined)
     const far = keepWings || dist > Math.max(tune.returnDistance, speedNow * 4)
     let noseClearanceCached = Number.NaN
@@ -360,12 +358,12 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
       const launchTurn = keepWings ? .55 : .3
       // A low tow must already clear the loaded flight floor before
       // opening the wings, or the crest scan immediately orders a climb.
-      const launchFloor = goal.lowPass ? launchHeight - 1 : flightAltitude * (keepWings ? .55 : .7)
+      const launchFloor = goal.lowPass ? flightAltitude - 1 : flightAltitude * (keepWings ? .55 : .7)
       const maxTurnDeg = keepWings ? 115 : tune.flightMaxTurn
       const minSpeed = keepWings ? 20 : 21
       const minHeight = rule ? Math.max(gearHeight * 2, rule.clearance * .5) : keepWings ? 8 : 10
       const minUp = keepWings ? .25 : .3
-      const takeoffSpeed = goal.lowPass ? minSpeed + 1 : 17
+      const takeoffSpeed = goal.lowPass ? (forward.y < -.12 ? Infinity : minSpeed) : 17
       if (mode === 'launch' && hs > takeoffSpeed && turn < launchTurn && height > launchFloor && up.y > .8) { mode = 'flight'; gammaIntegral = 0; trackHx = NaN; trackTurn = 0 }
       else if (mode === 'flight' && (speedNow < minSpeed || height < minHeight || up.y < minUp || turn > maxTurnDeg * DEG)) mode = 'launch'
     }
@@ -378,6 +376,9 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
       hoverGoal.heightRule = rule
       hoverGoal.lowPass = goal.lowPass
       hoverControl(hoverGoal, input, dt, dist, height, groundHere, true)
+      // Unload the forward tilt before transferring lift to the wings.
+      // Opening them nose down drives the loaded jet into its safety floor.
+      if (goal.lowPass && Math.hypot(vel.x, vel.z) > 21 && height >= flightAltitude - 1 && forward.y < -.12) input.y = -1
     } else if (escaping) {
       const edx = escapeGoal.x - pos.x, edz = escapeGoal.z - pos.z
       hoverControl(escapeGoal, input, dt, Math.sqrt(edx * edx + edz * edz), height, groundHere)
