@@ -120,6 +120,7 @@ export class BiomeBanner {
   private readonly more: HTMLButtonElement
   private readonly controls = new Map<string, RoomControl>()
   private readonly pointers = new Set<number>()
+  private openingClickPending = false
   private spaceHeld = false
   private frame = 0
   private request?: AbortController
@@ -237,7 +238,7 @@ export class BiomeBanner {
       if (this.request) return
       void this.load(this.cursor)
     }, listeners)
-    banner.addEventListener('pointerdown', event => this.pointers.add(event.pointerId), listeners)
+    this.bindCardClicks(signal)
     const release = (event: PointerEvent) => {
       if (this.pointers.delete(event.pointerId)) this.queueRender()
     }
@@ -273,7 +274,6 @@ export class BiomeBanner {
     // (.is-reveal-held). Keyboard or assistive input on it shows it whole at once; an activating key
     // or click is withheld so nothing unseen is acted on. Other keys (Tab, Escape) keep their meaning.
     // Programmatic focus does not count.
-    banner.addEventListener('click', event => this.heldInput(event, true), { ...listeners, capture: true })
     banner.addEventListener('keydown', event => this.heldInput(event, event.key === 'Enter' || event.key === ' '), { ...listeners, capture: true })
     this.reducedMotion.addEventListener('change', () => {
       if (this.reducedMotion.matches) this.clearFade()
@@ -356,7 +356,27 @@ export class BiomeBanner {
     }
   }
 
+  private bindCardClicks(signal: AbortSignal): void {
+    this.element.addEventListener('pointerdown', event => {
+      this.openingClickPending = false
+      this.pointers.add(event.pointerId)
+    }, { capture: true, signal })
+    this.element.addEventListener('click', event => {
+      // A globe's pointerup can put Close or Enter under the same finger (#1843).
+      // A fresh press on the card clears the guard. Keyboard clicks have zero detail.
+      if (this.openingClickPending && event.detail > 0) {
+        this.openingClickPending = false
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        return
+      }
+      this.heldInput(event, true)
+    }, { capture: true, signal })
+  }
+
   private revealOpen(first: boolean, holdReveal?: (release: () => void) => boolean): void {
+    // Only a globe pointer tap supplies holdReveal, even when reduced motion skips the hold.
+    this.openingClickPending = first && !!holdReveal
     this.element.hidden = false
     this.element.classList?.add('is-shown')
     this.scrollBody.scrollTop = 0
