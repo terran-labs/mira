@@ -134,11 +134,11 @@ export function createHoverboardMaterials(initialTint: T.ColorRepresentation = '
   const wireDistance = (cells: typeof edgeY) =>
     abs(cells.add(.5).fract().sub(.5)).div(cells.fwidth().clamp(.015, .5))
   const wires = wireDistance(coord.x.mul(6)).min(wireDistance(coord.y.mul(24)))
-  const grid = smoothstep(.25, 1.15, wires).oneMinus()
+  const grid = smoothstep(.36, 1.35, wires).oneMinus()
   const fringe = smoothstep(0, .18, distance).oneMinus().mul(smoothstep(-.06, 0, distance))
     .mul(smoothstep(.13, .18, deploy))
-  const energy = scan.max(fringe.mul(grid.mul(.72).add(.1)))
-  const plasma = mix(vec3(.015, .76, 1.35), vec3(.56, 1.85, 2.1), scan)
+  const energy = scan.max(fringe.mul(grid.mul(.86).add(.1)))
+  const plasma = mix(vec3(.025, 1.6, 3.4), vec3(1.35, 4.8, 5.8), scan)
 
   const deckMaterial = new T.MeshBasicNodeMaterial()
   deckMaterial.name = 'rey-hoverboard-deck'

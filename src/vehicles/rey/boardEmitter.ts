@@ -47,16 +47,17 @@ function transferArc() {
   const phase = uniform(0)
   const along = uv().y.mul(smoothstep(0, .14, phase))
   const target = vec3(0, REY_BOARD_CAMBER, 0)
-  const bend = vec3(port.x, 0, port.z).mul(1.25)
+  const bend = vec3(port.x, 0, port.z).mul(1.55)
   const path = mix(port, target, along).add(bend.mul(along.mul(along.oneMinus()).mul(4)))
   const tangent = target.sub(port).add(bend.mul(float(4).sub(along.mul(8))))
   const eye = modelWorldMatrixInverse.mul(vec4(cameraPosition, 1)).xyz
   const side = tangent.cross(eye.sub(path))
   const across = uv().x.mul(2).sub(1)
-  const strand = abs(across.sub(sin(uv().y.mul(17).sub(phase.mul(31))).mul(.13)))
-  const core = smoothstep(.025, .14, strand).oneMinus()
+  const twist = sin(uv().y.mul(17).sub(phase.mul(31))).mul(sin(uv().y.mul(Math.PI)))
+  const core = smoothstep(.04, .17, abs(across.sub(twist.mul(.17)))).oneMinus()
+  const filament = smoothstep(.01, .09, abs(across.add(twist.mul(.46)))).oneMinus()
   const halo = smoothstep(0, .98, abs(across)).oneMinus().pow(2)
-  const power = smoothstep(0, .06, phase).mul(smoothstep(.18, .72, phase).oneMinus())
+  const power = smoothstep(0, .06, phase).mul(smoothstep(.32, .72, phase).oneMinus())
 
   const material = new T.MeshBasicNodeMaterial()
   material.name = 'rey-board-arc'
@@ -65,9 +66,9 @@ function transferArc() {
   material.depthWrite = false
   material.side = T.DoubleSide
   material.forceSinglePass = true
-  material.positionNode = path.add(side.div(side.length().max(.0001)).mul(across.mul(.044)))
-  material.colorNode = mix(vec3(.01, .64, 1.4), vec3(.48, 1.7, 2), core)
-  material.opacityNode = core.add(halo.mul(.52)).mul(power).clamp(0, 1)
+  material.positionNode = path.add(side.div(side.length().max(.0001)).mul(across.mul(.059)))
+  material.colorNode = mix(vec3(.02, 1.8, 3.6), vec3(1.4, 5, 6), core)
+  material.opacityNode = core.add(filament.mul(.62)).add(halo.mul(.65)).mul(power).clamp(0, 1)
   fadeGlowWithWater(material, 'alpha')
   weighWaterHalf(material)
   const mesh = new T.Mesh(new T.PlaneGeometry(1, 1, 1, 20), material)
