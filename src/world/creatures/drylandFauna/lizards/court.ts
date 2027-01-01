@@ -10,6 +10,7 @@ import { LodField, registerLodKind } from '../../../lod/lodTransitions'
 import type { WorldFaunaContext } from '../../worldFauna'
 import { useHeadlightsOnly } from '../../worldFauna/coatLight'
 import { joint, scenery, type Ground } from '../../worldFauna/sculpt'
+import { DESERT } from '../plan'
 import { contact, restingPieces, square } from './board'
 import type { Match } from './games'
 import type { Site } from './habitat'
@@ -20,8 +21,6 @@ import { slabPlan } from './slabPlan'
 import { pebbleCount, riverStone, stones, type Cargo } from './stones'
 import type { Hull } from './traffic'
 
-/** The Desert's palette: the lizards live nowhere else. */
-const DESERT=1
 const sides=[-1,1]
 const rimCount=24, twigCount=10
 const levels=registerLodKind({

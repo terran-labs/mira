@@ -18,7 +18,7 @@ import type { TerrainData } from '../terrain/generate'
 import { NotingSampler, pieceTouches, sameValue, type GroundTiles } from '../terrain/groundTiles'
 import { CANON_CAST_FEATURES, isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 import { ALPINE_BIG_CAST, type createAlpineBig } from './alpineBig'
-import { ARES_CAST } from './aresFauna'
+import { ARES_CAST, type AresFaunaHandle } from './aresFauna'
 import { keepInView } from '../terrain/madeGround'
 import { Arrival } from './arrival'
 import { BIGFOOT_CAST } from './bigfootAlpine'
@@ -131,6 +131,8 @@ export interface CastHandle extends Omit<CastMember, 'round'> {
   readonly glacial?: GlacialResidentsHandle
   /** Alpine's mountain goats when they are mounted (#820): their bands wear the trails on the hillside. */
   readonly goats?: MountainGoatsHandle
+  /** The Rust tumblers of Mars when they are mounted: the prairie dog town keeps off their ground. */
+  readonly tumblers?: AresFaunaHandle
   /** The first view, and which family lives in it (#863), for tools and tests. */
   readonly arrival: Arrival
   /** The families, for `reshapeCast`: while it runs, those that are there at that moment. */
@@ -171,6 +173,13 @@ function reserve(ctx: WorldFaunaContext, free: NonNullable<WorldFaunaContext['cl
 /** The world as the families after the Yeti and the bears are given it: the ground those two live on, camp and all, is taken. */
 export function besideResidents(ctx: WorldFaunaContext, { plans }: GlacialResidentsHandle): WorldFaunaContext {
   const beside = [plans.yeti, ...plans.bears].flatMap(home => home ? [{ x: home.x, z: home.z, radius: home.spec.home.radius }] : [])
+  return { ...reserve(ctx, offGrounds(beside, ctx.data.size)), beside }
+}
+
+/** Mars as the prairie dogs are given it: the ground the tumblers roll over is taken, and a little round it (#1093). */
+export function besideTumblers(ctx: WorldFaunaContext, tumblers: AresFaunaHandle | undefined): WorldFaunaContext {
+  if (!tumblers?.plan) return ctx
+  const { x, z, radius } = tumblers.plan.site, beside = [{ x, z, radius: radius + 12 }]
   return { ...reserve(ctx, offGrounds(beside, ctx.data.size)), beside }
 }
 
@@ -224,7 +233,7 @@ function besideTheValley(world: WorldFaunaContext, family: CastFamily, alpine: W
  *
  * One of them lives in sight of the start (arrival.ts). Those that could are built first, the largest
  * animal leading, since it is the one seen best from there. The rest follow in mount order. The Yeti and the
- * bears come before them all: whoever else lives in Glacial is told what ground is theirs.
+ * bears come before them all, and so do the tumblers on Mars: whoever else lives there is told what ground is theirs.
  */
 export function createCast(ctx: WorldFaunaContext, cast: readonly CastFamily[] = CAST, keep?: Keepsakes): CastHandle | undefined {
   return drain(castSteps(ctx, cast, keep))
@@ -262,7 +271,8 @@ export function* reshapeCastSteps(old: CastHandle, ctx: WorldFaunaContext, asked
   ground?.settle()
   for (const one of old.living) {
     const { family, member } = one, here = () => !!one.asked && spared(one.asked)
-    const current = family === ICE_FAMILY && old.glacial ? besideResidents(world, old.glacial) : world
+    const current = family === ICE_FAMILY && old.glacial ? besideResidents(world, old.glacial)
+      : family === DRYLANDS_CAST ? besideTumblers(world, old.tumblers) : world
     // Asked inside the job: what one that answers at once asks of the ground is noted like the rest.
     const answer = function* () { return yield* finished(member.stays?.(besideTheValley(current, family, old.alpine, old.elk, seals), here, spared)) }
     const { made: stays, asked: now } = ground ? yield* ground.during(answer, true) : { made: yield* answer(), asked: undefined }
@@ -338,7 +348,7 @@ function* mount(ctx: WorldFaunaContext, suited: readonly CastFamily[], keep: Kee
     if (family === MONK_SEALS) return MONK_SEALS.create(habitat, mounted.get(TROPIC_SEA_FAMILY)?.member as SeaFamilyHandle<TropicSeaPlan> | undefined)
     return family.create(habitat)
   }
-  const turn = (family: CastFamily) => family === GLACIAL_RESIDENTS_RECIPE ? 1e9 : family.arrival ?? 0
+  const turn = (family: CastFamily) => family === GLACIAL_RESIDENTS_RECIPE || family === ARES_CAST ? 1e9 : family.arrival ?? 0
   try {
     for (const family of suited.slice().sort((a, b) => turn(b) - turn(a))) {
       // Those who live on walk about between two steps. What they ask of the ground is on nobody's list.
@@ -382,6 +392,7 @@ function* mount(ctx: WorldFaunaContext, suited: readonly CastFamily[], keep: Kee
         if (family === ALPINE_BIG_CAST) elk = one.member as CastHandle['elk']
         if (family === ALPINE_FAUNA_RECIPE) alpine = one.member as WorldFaunaHandle
         if (family === GLACIAL_RESIDENTS_RECIPE) world = besideResidents(world, glacial = one.member as GlacialResidentsHandle)
+        if (family === ARES_CAST) world = besideTumblers(world, one.member as AresFaunaHandle)
       } catch (error) {
         console.error(`[cast] ${family.id} failed to mount`, error)
         one?.member.dispose()
@@ -404,6 +415,7 @@ function* mount(ctx: WorldFaunaContext, suited: readonly CastFamily[], keep: Kee
     get alpine() { return member<WorldFaunaHandle>(ALPINE_FAUNA_RECIPE) },
     get elk() { return member<NonNullable<CastHandle['elk']>>(ALPINE_BIG_CAST) },
     get glacial() { return member<GlacialResidentsHandle>(GLACIAL_RESIDENTS_RECIPE) },
+    get tumblers() { return member<AresFaunaHandle>(ARES_CAST) },
     get goats() { return member<MountainGoatsHandle>(MOUNTAIN_GOATS_CAST) },
     get forest() { return member<NonNullable<CastHandle['forest']>>(BIGFOOT_CAST) },
     update(seconds) { for (let i = 0; i < living.length; i++) living[i].member.update(seconds) },

@@ -145,6 +145,14 @@ for (const biome of ['desert','badlands','ares']) describe.each([373048,1,4242,9
         const systems = new Set<{ precompileMeshes(): Iterable<T.Mesh> }>()
         const game = { scene, camera, isPaused: false, add: systems.add.bind(systems), remove: systems.delete.bind(systems) }
         const handle = drain(DRYLANDS_CAST.create({ data,sampler,arrival: arrival(),game: game as unknown as Game,liquidHeightAt: () => 0 }))
+        // On Mars nobody is made until somebody comes near.
+        if (handle.site!.barren) {
+          expect(handle.animals).toHaveLength(0)
+          const { site } = handle
+          Object.assign(game,{ worldInView: true })
+          camera.position.set(site!.x,site!.floor+1,site!.z)
+          handle.update(.5)
+        }
         function bones() {
           const matrices: number[] = []
           for (const a of handle.animals) a.root.traverse(o => {

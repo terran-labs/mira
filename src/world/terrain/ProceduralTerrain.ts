@@ -639,6 +639,8 @@ export class ProceduralTerrain implements Terrain {
     // Families outlive a stroke, so all they are given here answers for the world of the moment.
     const ground = this.faunaSampler ??= new NotingSampler(data)
     ground.data = data
+    // The prairie dogs' banks and burrows need ground without a stone (#1093). Nobody else on Mars asks for bare ground.
+    const mars = data.settings.look === LOOK_MARS
     /** The ground they are given, by what counts as solid: with the player's pieces, and without (WorldFaunaContext.unbuilt). */
     const solids = (solid: () => NonNullable<WorldFaunaContext['clear']>) => {
       const clear: NonNullable<WorldFaunaContext['clear']> = (x, z, r) => {
@@ -653,7 +655,7 @@ export class ProceduralTerrain implements Terrain {
         },
         bare: (x: number, z: number, r: number) => {
           ground.note(x, z)
-          return solid()(x, z, r) && !this.outcroppings?.drawnOver(x, z, r)
+          return solid()(x, z, r) && !this.outcroppings?.drawnOver(x, z, r) && !(mars && this.marsRocks.drawnOver(x, z, r))
         },
       }
     }
@@ -677,6 +679,10 @@ export class ProceduralTerrain implements Terrain {
       ...flora,
       asMade: {
         ...flora.asMade, clear,
+        ...(mars && {
+          bare: (x: number, z: number, r: number) => clear(x, z, r) && !this.marsRocks.drawnOver(x, z, r, true)
+            && !(this.outcroppings?.original ?? this.outcroppings)?.drawnOver(x, z, r),
+        }),
         ...(shapedAlpine && {
           open: (x: number, z: number, r: number) => clear(x, z, r) && !original?.rockOver(x, z, r),
           bare: (x: number, z: number, r: number) => clear(x, z, r) && !original?.drawnOver(x, z, r),

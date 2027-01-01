@@ -9,12 +9,23 @@ import type { HomeRecipe } from '../home'
 import type { WorldFaunaContext } from '../worldFauna'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 
+/** `terrain.look` of the Desert. */
+export const DESERT = 1
 export const PERCH = 2.55
 export const MOUND_HEIGHT = .16
 // All four paths, including the tips of wings and tails, stay inside this disc.
-const CLEARING = 4.5
+export const CLEARING = 4.5
 /** The steepest ground a site may have: rise over run. */
 const GENTLE = .12
+/**
+ * Mars shows its town to whoever drives there. It lies further from the start than it is drawn at the highest quality
+ * level (126 m, with the chase camera 10 m behind), and than it is begun to be made from (60 m more, residentBuild.ts),
+ * so that nothing of it is made during a landing. Metres.
+ */
+const OUT_OF_SIGHT = 205
+const MARS_RINGS = [215, 240, 270, 305, 345, 390, 440, 500, 570]
+/** Mars lies open. A town within this of a road is one that people come by, metres. */
+const BY_A_ROAD = 60
 /** A fennec from its nose to the end of its brush, metres: the longest of them. */
 export const DRYLAND_SIZE = .9
 
@@ -48,7 +59,7 @@ export function locate(site: DrylandPlan, u: number, v: number, out: Point) {
 export const mounds = [[-PERCH, 1.25], [PERCH, 1.25], [0, -1.1]] as const
 
 /** Use generated ground and still water. A passing wave must never choose the town. */
-export function planDrylands(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | 'clear' | 'arrival'>, sea: number): DrylandPlan | undefined {
+export function planDrylands(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | 'clear' | 'bare' | 'arrival'>, sea: number): DrylandPlan | undefined {
   const { data, sampler } = ctx
   const { seed, size, cell, resolution, layout } = data
   const pad = layout.spawns[0]
@@ -93,6 +104,31 @@ export function planDrylands(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | '
       if (grade > steep*steep) return
     }
     return { grade, floor }
+  }
+
+  if (barren) {
+    let found: DrylandPlan | undefined, least = Infinity
+    const start = ctx.arrival ?? pad
+    for (const radius of MARS_RINGS) {
+      for (let i=0; i<24; i++) {
+        const a = hash2(radius,i,seed)/2147483648-1, b = hash2(i,radius,seed)/2147483648-1
+        const norm = Math.sqrt(a*a+b*b)
+        if (norm < .1) continue
+        const dx = a/norm, dz = b/norm
+        const x = start.x+radius*dx, z = start.z+radius*dz
+        if (overlaps(x,z,pad,OUT_OF_SIGHT)) continue
+        const ground = lie(x,z)
+        if (!ground) continue
+        const road = data.roadDist[(((z+half)/cell+.5) | 0)*resolution+(((x+half)/cell+.5) | 0)]
+        const cost = ground.grade + radius*.00001 + (road > BY_A_ROAD ? .003 : 0)
+        if (cost >= least || (ctx.clear && !ctx.clear(x,z,CLEARING)) || (ctx.bare && !ctx.bare(x,z,CLEARING))) continue
+        found = { seed, town, barren, x, z, dx, dz, floor: ground.floor, phase: hash2(863,i,seed)/4294967296 }
+        least = cost
+      }
+      // No ring further out can be better than this by more than nobody would see.
+      if (least < radius*.00001+.0015) break
+    }
+    return found
   }
 
   // In the first view when it can be (#863): they are small, so as near as the pad's own ground allows.

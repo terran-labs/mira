@@ -511,6 +511,16 @@ export class MarsRocks implements System {
     for (const stone of asLaid(this.laid.stones)) if (stone.solid) yield { x: stone.x, z: stone.z, radius: stone.radius + .3 }
   }
 
+  /** Whether any rock reaches into a disc, the small ones a wheel rolls over too; `asMade`: before a player moved the ground. */
+  drawnOver(x: number, z: number, radius: number, asMade = false): boolean {
+    const { laid } = this
+    if (!laid) return false
+    for (const list of [laid.rocks, laid.stones] as readonly (readonly { x: number; z: number; radius: number }[])[]) for (const rock of asMade ? asLaid(list) : list) {
+      if ((rock.x - x) ** 2 + (rock.z - z) ** 2 < (rock.radius + radius) ** 2) return true
+    }
+    return false
+  }
+
   /** Large solid rocks for bot navigation and obstacle avoidance. */
   obstacles(): readonly TerrainStaticObstacle[] {
     return this.solidObstaclesList
