@@ -250,7 +250,7 @@ function checkView(s: HeightSampler, label: string) {
   // resting pitch and test the banked edges in camera space. A ray to
   // the hub alone misses the near turn that used to clip at the top.
   const pitch = Math.atan2(CHASE_STAND.up - BUGGY_REST, CHASE_STAND.behind)
-  const ceiling = (camFov.value / 2 - 2) * Math.PI / 180 - pitch
+  const ceiling = (camFov.value / 2 - 4) * Math.PI / 180 - pitch
   let highest = -Infinity
   for (const station of upper) for (const side of [-halfWidth,halfWidth]) {
     const rail = edge(station,side)
@@ -265,7 +265,7 @@ function checkView(s: HeightSampler, label: string) {
 }
 
 it('frames Spoketown on a clear drive out with parking for a full room (#1806)', () => {
-  const seeds = LONG_SWEEPS ? [...new Set([...landingSeeds,370907,805110,73073,609368,522585,983292,238933,34,42,47,1002,1063,1116,1153,1171])] : [370907,805110,102488,73073,1002,1116,1153]
+  const seeds = LONG_SWEEPS ? [...new Set([...landingSeeds,370907,805110,73073,609368,522585,983292,238933,34,42,47,1002,1063,1116,1153,1171,533653,863396,819410])] : [370907,805110,102488,73073,1002,1116,1153]
   for (const seed of seeds) {
     applyPlanet('ares', seed, { fresh: true, nameSeed: canonicalNameSeed('ares'), resetWorld: true })
     snapSeaLevel()

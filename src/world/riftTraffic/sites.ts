@@ -77,15 +77,12 @@ export function* destinations(data: TerrainData, ground: HeightSampler,
   }
   function fits(p: Point, town: boolean) {
     const r = town ? 108 : 76
-    let low = Infinity, high = -Infinity
-    // The ports are square. Four corners rule out most steep slopes.
-    if (!town) {
-      const a=height(p.x-r,p.z-r), b=height(p.x+r,p.z-r)
-      const c=height(p.x-r,p.z+r), d=height(p.x+r,p.z+r)
-      low = Math.min(a,b,c,d)
-      high = Math.max(a,b,c,d)
-      if (high-low > 20) return false
-    }
+    // Four corners of the port, also inside the town's circular survey.
+    // All are on the same eight metre lattice as the full footprint.
+    const a=height(p.x-76,p.z-76), b=height(p.x+76,p.z-76)
+    const c=height(p.x-76,p.z+76), d=height(p.x+76,p.z+76)
+    let low=Math.min(a,b,c,d), high=Math.max(a,b,c,d)
+    if (high-low > (town ? 36 : 20)) return false
     for (let i = -r; i <= r; i += 8) for (let j = -r; j <= r; j += 8) {
       if (town && i*i+j*j > r*r) continue
       const x = p.x+i, z = p.z+j

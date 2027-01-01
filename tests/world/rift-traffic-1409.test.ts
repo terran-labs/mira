@@ -170,6 +170,8 @@ it('borrows base stone before any base is built and follows the correct level of
       expect(visible.reduce((sum,m)=>sum+(m.geometry.index?.count??m.geometry.attributes.position.count)/3,0)).toBeLessThanOrEqual(105000)
       const changing=visible.filter(m=>m.name==='Spoketown')
       expect(changing).toHaveLength(2)
+      expect(changing[0].material).toBe(changing[1].material)
+      expect(changing[0].material).not.toBe(materials.solid)
       const masks=changing.map(m=>m.userData.lodFade).sort((a,b)=>a-b)
       expect(masks[0]).toBeLessThan(-1)
       expect(masks[0]+masks[1]).toBeCloseTo(-1)
@@ -181,12 +183,22 @@ it('borrows base stone before any base is built and follows the correct level of
       expect(pilot.translation().y).toBeLessThan(111)
       world.removeRigidBody(pilot)
       const used=[...town.meshes()].map(m=>m.material)
-      // The town owns its copy of the stone so the port never inherits its mask.
-      expect(used).not.toContain(materials.solid)
+      // At rest the deck borrows the unmasked finish. Only the two
+      // overlapping levels ever use the dither together.
+      expect(changing.find(m=>m.visible)?.material).toBe(materials.solid)
       expect(materials.solid.maskNode).toBeNull()
       expect(used).not.toContain(materials.glass)
-      // Stone, amber panes, planted crowns and one shared room shader.
-      expect(new Set(used).size).toBe(4)
+      // Count only submitted materials. The other deck is hidden.
+      expect(new Set(all.filter(m=>m.visible).map(m=>m.material)).size).toBeLessThanOrEqual(6)
+      for(const name of ['Lantern terraces','Lantern undergrowth']){
+        const shell=all.find(m=>m.name===name)!
+        expect(shell.castShadow).toBe(false)
+        if(name==='Lantern undergrowth'){
+          const folded=shell.geometry.getAttribute('folded')
+          expect(folded.count).toBe(shell.geometry.getAttribute('position').count)
+          expect(folded.array.every(Number.isFinite)).toBe(true)
+        }
+      }
       expect(all.find(m=>m.name==='Lantern glass')?.visible).toBe(true)
       const hill=new Lane(lane.plan,lookout(town.roads),2048)
       let previous=hill.pose(0,(x,z,y)=>town.roadHeight(x,z,y)??0)

@@ -37,7 +37,8 @@ export async function makeTown({game,ground,plan,materials,staged=false}:Site,ca
   const start=ground.data.riftStart
   const nearby=!!start&&wrapDistance(start.x,start.z,town.x,town.z,size)<=400
   const stone=nearby?fadingStone(materials.solid):materials.solid
-  mesh.material=stone
+  // Both decks have the same vertex layout. Stage one opaque finish and
+  // one dithered finish so either level can fade without compiling on approach.
   const roadLevel=handover()
   const crest=roads.climb[roads.climb.length-76]
   const far=new Mesh(deck(town,roads,nearby?'landing':true).geometry,stone)
@@ -64,6 +65,10 @@ export async function makeTown({game,ground,plan,materials,staged=false}:Site,ca
       const show=roadLevel(Math.sqrt(Math.min(near,closeEnd,bridge*6.25)),camera.fov,dt)
       show(mesh,0)
       show(far,1)
+      // Only overlapping levels need fragment discard. Keep the masked
+      // variant on the hidden level for subsequent warm-up passes.
+      mesh.material=mesh.visible && !far.visible ? materials.solid : stone
+      far.material=far.visible && !mesh.visible ? materials.solid : stone
     }else{
       mesh.visible=Math.min(near,closeEnd)<520*520
       far.visible=!mesh.visible

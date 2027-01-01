@@ -248,11 +248,19 @@ export function finishRift(data: TerrainData, sea: number, progress?: (stage: st
   data.timings.riftLanding = performance.now() - started
   progress?.('traffic')
   const began = performance.now()
+  const deferred:Site[]=[]
   while (!site.done) {
     data.riftStart = site.value.start
-    data.riftTraffic = planTraffic(data, site.value)
+    data.riftTraffic = planTraffic(data, site.value, deferred)
     if (data.riftTraffic) break
     site = survey.next()
+  }
+  // Grading can rescue a marginal shoulder. Never lose the only viable
+  // town to a prediction made on the original ground.
+  for(const target of deferred){
+    if(data.riftTraffic)break
+    data.riftStart=target.start
+    data.riftTraffic=planTraffic(data,target)
   }
   if (!data.riftStart) {
     const ground = new HeightSampler(data)
@@ -272,21 +280,21 @@ type Site = ReturnType<typeof surveyRift> extends Generator<infer T> ? T : never
 // return bend and lower turn on the finished collider before adopting
 // the grade. A safe centreline alone can put the outside rail in rock.
 function streetsClear(town: TrafficPlan['town'], check: HeightSampler, streets: ReturnType<typeof townRoutes>,
-  stones: readonly (Point & {radius:number;y:number;sy:number;topY?:number})[]) {
+  stones: readonly (Point & {radius:number;y:number;sy:number;topY?:number})[], preview=false) {
   const size=check.data.size
   const distance=(p:Point,q:Point)=>length2D(wrapCoord(p.x-q.x,size),wrapCoord(p.z-q.z,size))
   const near=stones.filter(r=>distance(town,r)<240+r.radius)
-  for(const line of [streets.runout,streets.left,streets.entry,streets.right,streets.climb]){
+  for(const line of preview?[streets.runout]:[streets.runout,streets.left,streets.entry,streets.right,streets.climb]){
     const mouth=line!==streets.left&&line!==streets.climb
     // Subsequent turns share the footprint and are higher.
-    const end=line===streets.climb?Math.min(line.length-1,256):line.length-1
+    const end=preview?10:line===streets.climb?Math.min(line.length-1,256):line.length-1
     for(let i=0;i<end;i++){
       const a=line[i],b=line[i+1], d=length2D(a.x-b.x,a.z-b.z)
       if(Math.abs(a.y-b.y)>d*maxStreetGrade)return false
       const n=1+Math.floor(d)
       for(let j=0;j<n;j++){
         const f=j/n, x=a.x+(b.x-a.x)*f, z=a.z+(b.z-a.z)*f, y=a.y+(b.y-a.y)*f
-        const left=end-i-f
+        const left=line.length-1-i-f
         const width=halfWidth*(mouth?mouthScale(left):1)
         for(const r of near){
           if(r.y-r.sy>y+4||(r.topY??r.y+r.sy)<y)continue
@@ -305,7 +313,7 @@ function streetsClear(town: TrafficPlan['town'], check: HeightSampler, streets: 
   return true
 }
 
-function planTraffic(data: TerrainData, targets: Site): TrafficPlan | undefined {
+function planTraffic(data: TerrainData, targets: Site, deferred?:Site[]): TrafficPlan | undefined {
   const { size }=data, ground=new HeightSampler(data)
   const {start,dx,dz,blocked,rocks}=targets
   const port=surface(data,targets.port,76)
@@ -356,16 +364,43 @@ function planTraffic(data: TerrainData, targets: Site): TrafficPlan | undefined 
       points:route.points,portStop:route.port,townStop:route.town,rocks}
     // Replacing the turnaround with the two town streets can bring the
     // lanes back together. Check their horizontal clearance before grading.
+    if(deferred && !fixed){
+      // Estimate the terrace centre using the same cut and fill bounds
+      // as terraces(). The first part of the bend lies beyond its rim.
+      let lo=Infinity,hi=-Infinity
+      for(let x=-108;x<=108;x+=4)for(let z=-108;z<=108;z+=4){
+        if(x*x+z*z>108*108)continue
+        const h=ground.heightAt(town.x+x,town.z+z)
+        lo=Math.min(lo,h)
+        hi=Math.max(hi,h)
+      }
+      town.y=Math.min(town.y+MAX_CUT_FILL,Math.max(town.y-MAX_CUT_FILL,(lo+hi)/2))
+    }
     const streets = townRoutes(town,ground,fixed ? 152 : 96)
     if (!separated(townCircuit(plan,streets,size).points,size)) continue
     targets.graded = true
+    if(deferred && !fixed && !streetsClear(town,ground,streets,[],true)){
+      if(deferred.at(-1)!==targets)deferred.push(targets)
+      continue
+    }
     const deepCuts = grade(data,ground,route.points,(x,z,fill)=>occupied(x,z,9)||blocked(x,z,1,false,fill),
       port,pad,targets.town,route.yaw,check=>{
         town.y=check.heightAt(town.x,town.z)
         const stones=[...rocks,...data.marsRocks??[]]
         if(!streetsClear(town,check,townRoutes(town,check,fixed?152:96),stones))return false
         plan.launch=surveyLaunch(town,check,stones,plan.townPad)
-        return targets.valid(check,plan.launch.height)
+        if(!targets.valid(check,plan.launch.height))return false
+        // The upper rail is off axis in the chase lens. Its actual
+        // projection, including the tall guard, decides tight views.
+        const {climb}=townRoutes(town,check,fixed?152:96,plan.launch)
+        for(const p of climb){
+          if((p.x-town.x)**2+(p.z-town.z)**2>110**2)continue
+          for(const w of [-halfWidth,halfWidth]){
+            const y=p.y+w*p.slope+.46+(w>0?2.78*p.slope:0)
+            if(!targets.inFrame(p.x+w*p.out.x,y,p.z+w*p.out.z))return false
+          }
+        }
+        return true
       })
     if (!deepCuts) continue
     plan.deepCuts = deepCuts

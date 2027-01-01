@@ -54,9 +54,24 @@ export function* surveyRift(data: TerrainData, sea: number) {
   const rocks = (data.settings.marsButtes ?? 1) > 0 ? drain(layMarsSites(data, ground)) : []
   const stones = [...rocks, ...data.marsRocks ?? []]
   for (const r of stones) busy.register({ category: 'stone', x: r.x, z: r.z, radius: r.radius, clearance: 0 })
+  // Alternative junctions share route cells and terrace vertices. Only
+  // the reservations on the original ground can be reused. The driver's
+  // seats and the temporary grade are checked separately on every pass.
+  const cells = size / 4
+  const tested = new Uint8Array(cells * cells)
   function blocked(x: number, z: number, r: number, site = false, fill = false) {
     x = wrapCoord(x, size)
     z = wrapCoord(z, size)
+    if (!site && size % 8 === 0 && x % 4 === 0 && z % 4 === 0 && (r===1 || r===9 || r===12)) {
+      const index = (x+size/2)/4 + (z+size/2)/4 * cells
+      // Two bits per query: blocked, free, or neither if untested.
+      const bit = r===1 ? (fill ? 4 : 1) : r===9 ? 16 : 64
+      if (!(tested[index] & (bit*3))) tested[index] |= probe(x,z,r,site,fill) ? bit : bit*2
+      return !!(tested[index] & bit)
+    }
+    return probe(x,z,r,site,fill)
+  }
+  function probe(x:number,z:number,r:number,site:boolean,fill:boolean) {
     return busy.overlaps(x,z,r,0,site) || nearCavern(data,x,z,r) ||
       h(x,z) < lavaSurfaceAt(data.lava,x,z,fill ? -Infinity : sea) + (site ? 5 : 1)
   }
@@ -176,11 +191,11 @@ export function* surveyRift(data: TerrainData, sea: number) {
     length2D(wrapDelta(a.x,b.x,size),wrapDelta(a.z,b.z,size)) < 64
   // A finer survey revisits many of the same footprints on unchanged ground.
   const clearance=new Uint8Array((Math.floor(size/4)+1)**2)
-  for (const step of [24,48,16,36,4]) {
-    // Shift the town survey by half a coarse grid step and try the
-    // remaining approaches at wheel resolution before the fine search.
-    const retry = step === 36
-    const thorough = retry || step === 4
+  for (const step of [24,48,16,20,28,36,4]) {
+    // Try independent shelves before probing every four metres. On
+    // both final grids the common eight metre stride can miss the only
+    // usable approach, even where the town and port already fit.
+    const thorough = step === 36 || step === 4
     let attempts = 0
     for (const destination of destinations(data,ground,reserved,step,clearance)) {
       const {town,ports,surveyed} = destination
@@ -188,7 +203,7 @@ export function* surveyRift(data: TerrainData, sea: number) {
       const choices: (View & {port:Point})[] = []
       const base=h(town.x,town.z)
       const reach=step===24 ? 336 : 376
-      const stride=retry ? 4 : 8
+      const stride=thorough ? 4 : 8
       const u = approach ? wrapDelta(approach.x,town.x,size) : undefined
       const v = approach ? wrapDelta(approach.z,town.z,size) : undefined
       for (let i = u ?? -reach; i <= (u ?? reach); i += stride) for (let j = v ?? -reach; j <= (v ?? reach); j += stride) {
@@ -225,7 +240,7 @@ export function* surveyRift(data: TerrainData, sea: number) {
       for (const p of choices) {
         const { x,z,dx,dz } = p
         // Moving one cell rarely changes the pass the road must take.
-        if (tried.some(q => retry ? length2D(p.x-q.x,p.z-q.z)<24 && nearby(p.port,q.port) : nearby(p,q))) continue
+        if (tried.some(q => thorough ? length2D(p.x-q.x,p.z-q.z)<24 && nearby(p.port,q.port) : nearby(p,q))) continue
         if (!thorough && cuts.some(q => nearby(p,q.start) && nearby(town,q.town) && nearby(p.port,q.port))) continue
         let clear = true
         for (let l = -10; l <= 56; l += 2) {
@@ -264,12 +279,20 @@ export function* surveyRift(data: TerrainData, sea: number) {
             laneDrives(read,p,-view.x,-view.z,45) && laneDrives(read,p,-dx,-dz,45) && opening(read,p,town) > 0 &&
             seats.every(q => read(q.x,q.z) === h(q.x,q.z) && level(read,q.x,q.z,h(q.x,q.z)))
         }
-        const site = { start,dx,dz,town,port,rocks,blocked,valid,approaches,shortExit:step===48,graded:false }
+        // Keep four degrees clear above the bank in the resting chase
+        // camera. Project onto the yawed view and compare with tan(25°).
+        const inFrame=(a:number,y:number,b:number)=>{
+          const u=wrapDelta(x,a,size)+view.x*CHASE_STAND.behind
+          const v=wrapDelta(z,b,size)+view.z*CHASE_STAND.behind
+          const distance=length2D(u,v)
+          return slope(h(x,z)+CHASE_STAND.up,distance,y)*distance < .46630765815*(view.x*u+view.z*v)
+        }
+        const site = { start,dx,dz,town,port,rocks,blocked,valid,inFrame,approaches,shortExit:step===48,graded:false }
         yield site
         if (site.graded && !thorough) cuts.push({start,town,port})
         attempts++
         tried.push(p)
-        if (tried.length === (retry ? 12 : approaches)) break
+        if (tried.length === (thorough ? 12 : approaches)) break
       }
       // If a long graded road spoils the view or seats, change valleys
       // before cutting another approach on the same pass.
