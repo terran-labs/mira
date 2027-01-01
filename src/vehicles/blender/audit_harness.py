@@ -30,6 +30,7 @@ import bpy
 import bmesh
 import numpy as np
 from mathutils import Vector
+from mathutils.bvhtree import BVHTree
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,48 @@ class TopologyReport:
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
+
+
+def coplanar_overlaps(objects, tolerance=1e-6):
+    """Find co-facing triangles sharing area, even with different tessellations.
+
+    Compare one assembled LOD at a time. A shared edge, point contact or back-to-back
+    interface between solids cannot fight for depth with backface culling.
+    """
+    vertices, faces, names = [], [], []
+    graph = bpy.context.evaluated_depsgraph_get()
+    for obj in objects:
+        evaluated = obj.evaluated_get(graph)
+        mesh = evaluated.to_mesh()
+        try:
+            start = len(vertices)
+            vertices.extend(evaluated.matrix_world @ v.co for v in mesh.vertices)
+            mesh.calc_loop_triangles()
+            for tri in mesh.loop_triangles:
+                faces.append(tuple(start + i for i in tri.vertices))
+                names.append((obj.name, tri.polygon_index))
+        finally:
+            evaluated.to_mesh_clear()
+    if not faces:
+        return []
+    tree = BVHTree.FromPolygons(vertices, faces, all_triangles=True, epsilon=tolerance)
+    triangles = [tuple(vertices[k] for k in face) for face in faces]
+    normals = [(b - a).cross(c - a).normalized() for a, b, c in triangles]
+    hits = []
+    for i, j in tree.overlap(tree):
+        if i >= j or normals[i].dot(normals[j]) < 0.999999:
+            continue
+        a, b, normal = triangles[i], triangles[j], normals[i]
+        if any(abs((v - a[0]).dot(normal)) > tolerance for v in b):
+            continue
+        # Separating axis test on the common plane. Ignore boundary contact.
+        for tri in (a, b):
+            if any(max((v - p).dot(normal.cross(q - p).normalized()) for v in (b if tri is a else a))
+                   <= tolerance for p, q in zip(tri, tri[1:] + tri[:1])):
+                break
+        else:
+            hits.append((names[i], names[j], tuple(round(x, 4) for x in sum(a, Vector()) / 3)))
+    return hits
 
 
 def audit_mesh_topology(
@@ -112,8 +155,24 @@ def audit_mesh_topology(
                 if l0.vert == l1.vert:
                     inconsistent_edges += 1
         flipped_faces = inconsistent_edges
-        if boundary_edges == 0 and face_count > 0 and signed_volume < -1e-6:
-            flipped_faces = face_count
+        # A large positive shell can hide a smaller inside-out one in a joined mesh.
+        if not non_manifold_edges and not boundary_edges and not inconsistent_edges:
+            remaining = set(bm.faces)
+            while remaining:
+                stack = [remaining.pop()]
+                component = []
+                while stack:
+                    face = stack.pop()
+                    component.append(face)
+                    for edge in face.edges:
+                        other = next(f for f in edge.link_faces if f != face)
+                        if other in remaining:
+                            remaining.remove(other)
+                            stack.append(other)
+                origin = component[0].verts[0].co
+                volume3 = sum((f.verts[0].co - origin).dot(f.normal) * f.calc_area() for f in component)
+                if volume3 <= 0:
+                    flipped_faces += len(component)
 
         violations: list[str] = []
         if non_manifold_edges > 0:

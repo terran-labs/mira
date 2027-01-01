@@ -2,6 +2,12 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Thursday 31 December 2026 at 5:24 PM PST. Cyber and the Class-A model budget (#1833)
+
+The owner approved Cyber alongside Omega under #1025. Meshopt GLBs may cost up to 250 KiB gzip and 400 KiB raw each. The fleet keeps its 1.2 MiB aggregate limit. Ask first with reasons for any higher ceiling. The owner puts rendering cost, triangle counts and draw calls ahead of file size. Keep discrete LODs and load only under cover, never on first load or in the lobby.
+
+Every Expert Modeler pass needs weighted face normals, two-segment bevels, 3 mm recessed shutlines, vertex-color micro-AO and automated Blender topology checks. Inspect orthographic views, eight angles and Studio close-ups of lights, pillars, roof rails, wheel wells and panel seams. Cyber stays unmounted for visual review (#1834).
+
 ## Monday 28 December 2026 (about 2:02 PM PST): four of the seven new animals may go to production (`#1065`)
 
 **Decided** by the owner on question card `ec6a200a`, "Which of the seven new animals may go to production?": "Black bears, Walruses, Monk seals, Flamingos". The owner accepted the animals lead's recommendation.

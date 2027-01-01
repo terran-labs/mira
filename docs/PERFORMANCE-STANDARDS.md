@@ -1077,9 +1077,11 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   Laboratory Tracks selection generates the shared mechanical pod on demand (#621). Earlier authored
   GLBs are archived in `tools/models/`. The runtime asset gate accepts only the model files listed
   next, and `tests/vehicles2/retired-kinds.test.ts` keeps model files out of `public/`.
-- **Model files: Omega's five, and no others (owner, 24 December 2026, "Keep Omega, tighten the
-  rule", #1025).** The build carries five GLB files, 476.1 KiB in all. None is in the startup files.
-  A new one needs the owner's approval naming it. The game requests the shared Omega file and one body
+- **Approved model files (#1025, #1833).** Omega and Cyber have approval by name. Only Omega's
+  five GLBs ship (476.1 KiB total). Cyber's review model stays outside the build. Load Meshopt
+  and geometry on demand under cover, never on first load or in the lobby. Keep the discrete
+  triangle and draw limits even when a file fits the byte limits. A higher limit needs the owner's
+  approval with reasons first. The game requests the shared Omega file and one body
   when it builds an Omega (`src/vehicles/omega/stockBase.ts`). Entry preparation covers the standard
   body and the body of every truck already in the room, waiting up to 8 seconds
   (`src/vehicles/unseenBody.ts`). A Behemoth or Leviathan first met later is fetched in play, and its
@@ -1399,7 +1401,8 @@ Enforced today, so a change need not re-prove it:
 | A model file that no deployed script names, or that an HTML page names | `0` | `MODEL_LOADERS`, #1025 |
 | The generated share card | `<= 320 KiB` | `LIMITS.maxShareCardBytes` |
 | Any other image | `<= 250 KiB` | `LIMITS.maxImageBytes` |
-| One vehicle GLB under `assets/vehicles/` | `<= 250 KiB` | `LIMITS.maxVehicleGlbBytes` |
+| One vehicle GLB under `assets/vehicles/`, raw | `<= 400 KiB` | `LIMITS.maxVehicleGlbBytes` |
+| One vehicle GLB under `assets/vehicles/`, gzip | `<= 250 KiB` | `LIMITS.maxVehicleGlbGzipBytes` |
 | All vehicle GLBs together | `<= 1.2 MiB` | `LIMITS.maxTotalVehicleGlbBytes` |
 | One mobile (512 px) terrain KTX2 pack (one world entry) | `<= 600 KiB` | `LIMITS.maxTerrainKtx2MobileBytes` |
 | One desktop (1024 px) terrain KTX2 pack (one world entry) | `<= 1.5 MiB` | `LIMITS.maxTerrainKtx2DesktopBytes` |

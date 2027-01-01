@@ -4,9 +4,9 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseSync, Visitor } from 'vite'
 
-// The five authored Omega models approved in #1025. No wildcard for other meshes.
-const omega = new Set(['base', 'standard', 'behemoth', 'leviathan', 'tracks']
-  .map(name => `src/vehicles/omega/meshes/omega-${name}.glb`))
+import { VEHICLE_MODELS } from './check-shipped-assets.mjs'
+
+const models = new Set(VEHICLE_MODELS.map(name => `src/vehicles/${name.split('-')[0]}/meshes/${name}.glb`))
 const guarded = /^(?:src\/core\/|tools\/lib\/|tests\/helpers\/|tools\/(?:bench-abba|check-rules)\.mjs$)/
 const binary = /^(?:src|public)\/.*\.(?:glb|fbx|blend|mp4|mov|webm|avi|gif)$/i
 // Match tests/core/agents-docs-hygiene.test.ts so both CI checks protect against truncation.
@@ -115,7 +115,7 @@ export function checkRules(root = fileURLToPath(new URL('../', import.meta.url))
 
   if (!tracked.has('AGENTS.md')) errors.push('Missing AGENTS.md')
   for (const file of files) {
-    if (binary.test(file) && !omega.has(file)) errors.push(`${file}: forbidden tracked asset`)
+    if (binary.test(file) && !models.has(file)) errors.push(`${file}: forbidden tracked asset`)
     if (/(^|\/)AGENTS\.md$/.test(file)) {
       const cap = file === 'AGENTS.md' ? GUIDE_BYTES.root : GUIDE_BYTES.scoped
       if (statSync(join(root, file)).size > cap) errors.push(`${file}: exceeds ${cap} bytes`)
