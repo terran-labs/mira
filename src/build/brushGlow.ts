@@ -11,7 +11,7 @@
  * as it lights it: that is what shows on snow in the sun, and dark rock keeps its own shape under it.
  *
  * It is made when the Build card is first opened and its shader is built out of sight; until then
- * nothing is shown.
+ * nothing is shown. There is one for as long as the page is open, in every world.
  */
 import * as THREE from 'three/webgpu'
 import { Fn, cameraPosition, float, positionGeometry, smoothstep, toneMappingExposure, uniform, vec2 } from 'three/tsl'
@@ -85,7 +85,8 @@ export class BrushGlow {
     this.mesh.frustumCulled = false
     this.mesh.visible = false
     this.mesh.renderOrder = 4
-    registerAcrossWater(this.mesh, 'origin')
+    // It lies on the water wherever there is any, and a brush reaches further than the water sorts by distance.
+    registerAcrossWater(this.mesh, 'above')
     game.scene.add(this.mesh)
     game.warmHiddenMeshes([this.mesh], () => { this.ready = true })
   }

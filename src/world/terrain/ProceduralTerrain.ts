@@ -1120,6 +1120,8 @@ export class ProceduralTerrain implements Terrain {
       // The ground only: a boot request carries no far chunks (bootTerrain.ts), so the far terrain
       // asks for them on its first rebuild, at the level the graphics level has set by then.
       this.builtKey = builtKey
+      // The key names the strokes too, so these are the ones it was made with.
+      this.strokesOf.set(ready.data, currentSculpt())
       this.adoptWorkerGround(ready, currentTerrainSettings(), groundKey(seed, currentTerrainSettings()))
     } else {
       this.data = this.generate()
@@ -2409,6 +2411,8 @@ export class ProceduralTerrain implements Terrain {
   }
 
   private rebuildEnded(): void {
+    // Strokes made or taken back meanwhile were not drawn, for want of knowing whose they are (drawStrokes).
+    this.clip?.field.drawStrokes()
     // A tide that settled between two pieces must not start another cast beside the first.
     if (this.spreadsSlowWork && this.ready && this.data.settings.look === LOOK_MIRE) this.replantShore()
     if (this.spreadsLast) this.spreadsLast = this.spreadsSlowWork = false

@@ -16,6 +16,7 @@ import { buildKnob } from '../../src/world/terrain/alpineCliffs/meadow'
 import { AO_LEAST, CAVITY_RADII, cachedCavity, cachedShade, shadeWithSky, unpackCavity } from '../../src/world/terrain/cavity'
 import { ClipmapField, packClipmap } from '../../src/world/terrain/clipmapField'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { SCULPT } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { SKY_NEAR_CELLS, finishWideSky, lightMap, lightMapFloor, lightMapOpen, mixShade, skyBend, skySteps, takeSkySettings, wideSky, withWideSkyAt } from '../../src/world/weather/skyReach'
 import { sharedTerrain } from '../world/sharedTerrain'
@@ -212,6 +213,24 @@ describe('in the shade the ground reads', () => {
     field.relight(data).next()
     ready(field.relight(data))!()
     expect(same(drawn(), shipped)).toBe(true)
+
+    // A hill drawn by a brush and taken back while the shade is worked out does not come back with it, and one drawn meanwhile stays (#1822).
+    const hill = [{ t: SCULPT.raise, x: 40, z: 60, r: 50, a: 12 }], lit = packClipmap(data, true)
+    on()
+    const shaded = packClipmap(data, true)
+    expect(same(shaded, lit)).toBe(false)
+    field.sketch(hill)
+    expect(drawn().some((v, i) => i % 4 === 0 && v > shipped[i] + 5), 'the hill is drawn').toBe(true)
+    const late = ready(field.relight(data))!
+    field.sketch([])
+    late()
+    expect(same(drawn(), shaded)).toBe(true)
+    put(lightMap.def.id, 0)
+    const back = ready(field.relight(data))!
+    field.sketch(hill)
+    const raised = drawn().filter((_, i) => i % 4 === 0)
+    back()
+    expect(drawn().filter((_, i) => i % 4 === 0)).toEqual(raised)
     field.atlas.dispose(); shell.dispose(); knob.dispose()
   }, 60_000)
 })

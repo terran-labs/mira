@@ -15,6 +15,7 @@ import { terrainKey, type BootGround } from '../../src/world/terrain/bootTerrain
 import { CaveGlowWorms } from '../../src/world/terrain/caves/glowWorms/CaveGlowWorms'
 import { FirstWorld } from '../../src/world/terrain/firstWorld'
 import { sealSeam } from '../../src/world/terrain/sampler'
+import { SCULPT, setSculptSource } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { LONG_SWEEPS, sweepName } from '../longSweeps'
 import { sharedTerrain } from './sharedTerrain'
@@ -372,6 +373,21 @@ describe('the world built in pieces', () => {
       try {
         wholeTerrain = useBoot ? new ProceduralTerrain(whole.game, worldSeed.value, bootOf(worldSeed.value)) : createTerrain(whole.game, worldSeed.value)
         const expected = contents(whole)
+        if (id === 'alpine') {
+          // The first stroke of a visit is drawn in its own frame on ground from the boot worker too (#1822).
+          const t = wholeTerrain as ProceduralTerrain, raised = () => {
+            let most = 0
+            for (let dx = -48; dx <= 48; dx += 8) for (let dz = -48; dz <= 48; dz += 8) most = Math.max(most, t.drawnHeightAt(210 + dx, dz - 340) - t.heightAt(210 + dx, dz - 340))
+            return most
+          }
+          try {
+            setSculptSource(() => [{ t: SCULPT.raise, x: 210, z: -340, r: 60, a: 14 }])
+            t.drawStrokes()
+            expect(raised()).toBeGreaterThan(5)
+          } finally { setSculptSource(null) }
+          t.drawStrokes()
+          expect(raised()).toBe(0)
+        }
 
         const job = terrainSteps(pieces.game, worldSeed.value, useBoot ? bootOf(worldSeed.value) : undefined)
         // The last system finished before each step.

@@ -37,7 +37,7 @@ describe('the light of a Land brush', () => {
     expect(light.mesh.visible).toBe(true)
     light.show(null, hills, CELL, SIZE)
     expect(light.mesh.visible).toBe(false)
-    expect(trackedAcrossWater().get(light.mesh)).toBe('origin')
+    expect(trackedAcrossWater().get(light.mesh)).toBe('above')
   })
 
   it('has every corner on a corner of the ground, as far as any brush reaches', () => {

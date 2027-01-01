@@ -740,26 +740,25 @@ export class ClipmapField {
   }
 
   /**
-   * Get the atlas ready with the shade of `data`, if that is no longer the one it holds (weather/skyReach.ts): a copy to
-   * one side, 16 rows a step. Nothing drawn changes until the returned commit puts it in. A texture upload, never a shader build.
+   * Work out the shade of `data` for the atlas, if that is no longer the one it holds (weather/skyReach.ts): to one side,
+   * 16 rows a step. Nothing drawn changes until the returned commit puts it in. A texture upload, never a shader build.
    */
   *relight(data: TerrainData): Generator<void, (() => void) | undefined> {
     const rev = this.revision
     if (this.disposed || this.data !== data || !this.shade) return
     const shade = cachedShade(data, true), { n } = shade
     if (shade === this.shade) return
-    const now = this.atlas.image.data as Float32Array, next = new Float32Array(now.length)
+    const shades = new Float32Array(n * n)
     for (let z = 0, o = 0; z < n; z++) {
       if (z && z % 16 === 0) yield
-      next.set(now.subarray(4 * o, 4 * (o + n)), 4 * o)
-      for (let x = 0; x < n; x++, o++) next[4 * o + 1] = packShade(data, shade, o, data.volcanic[z * data.resolution + x])
+      for (let x = 0; x < n; x++, o++) shades[o] = packShade(data, shade, o, data.volcanic[z * data.resolution + x])
     }
     return () => {
       // Packed whole meanwhile, for another reason: that took the same settings.
       if (this.disposed || this.revision !== rev) return
-      this.atlas.image.data = next
-      // Strokes drawn since their rows were copied.
-      if (this.drawn) for (const box of this.drawn.boxes) this.packHeights(box, this.drawn.heights)
+      // The shade alone, into the atlas as it now stands: strokes may have been drawn or taken back since (#1822).
+      const rgba = this.atlas.image.data as Float32Array
+      for (let o = 0; o < shades.length; o++) rgba[4 * o + 1] = shades[o]
       this.shade = shade
       this.atlas.needsUpdate = true
     }
