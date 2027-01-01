@@ -32,3 +32,13 @@ export function orbitalSea(sunHeight: number) {
 export function hearthVisibility(height: number, distance: number) {
   return smoothstep(40, 145, height) * smoothstep(0.20, 0.65, height / Math.max(distance, 1))
 }
+
+/** Reduce room seconds to a phase before sending a float to the shader. The
+ * slow swell and smaller shimmer drift independently, even on a replay. */
+export function hearthPulse(seconds: number, orbit: number): number {
+  if (!(orbit > 0.58) || !Number.isFinite(seconds)) return 1
+  const phase = (period: number) => 2 * Math.PI * ((seconds % period) / period)
+  const breath = Math.sin(phase(2.1) + 0.13 * Math.sin(phase(5.7)))
+  const shimmer = Math.sin(phase(0.63) + 0.37 * Math.sin(phase(1.4)))
+  return 1 + smoothstep(0.58, 1, orbit) * (0.17 * breath + 0.03 * shimmer)
+}

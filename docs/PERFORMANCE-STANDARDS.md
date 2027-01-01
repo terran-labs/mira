@@ -764,10 +764,13 @@ without another pass or texture. The sky projects ray derivatives onto the ring
 plane and filters each radial wave at its local frequency. The ice sheet, lead
 water, walls, shelves and floes share one coverage value based on flight clearance,
 so the sheet closes before orbital lighting takes over. Above the mountains the
-shaders sample a common field of
-pack ice. When clouds are active, two samples through the snow layer and one toward
+shaders sample a common field of pack ice. Orbital lighting uses the drawn
+radius throughout the climb so the change in ground twilight cannot move the
+limb. When clouds are active, two samples through the snow layer and one toward
 the sun give the bands depth and a displaced shadow. The terrain draw uses its own
 normals for the slopes. Light at the hearth follows its nearest wrapped position.
+The CPU computes one pulse from the room clock per frame in orbit. A single
+uniform controls the warmth and reach of the glow across surfaces.
 The climb uses height above the surface radius and the flight clearance gate, so
 the changing flight radius cannot reverse the blend. During that blend RTIN
 keeps the horizon and screen error tests but skips the flat frustum bounds,

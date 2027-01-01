@@ -44,8 +44,8 @@ import { VisualDayClock } from './sky/visualDayClock'
 import { bindDayClock, currentDeclination, currentHour, dayNow, planetDayLength, surfaceObserver } from './sky/dayCycle'
 import { setBodyDisc } from './sky/bodyDisc'
 import { MAX_CELESTIAL_BODIES, createSolarEclipseState, getConvergenceFramingAzimuth, getConvergenceFramingVersion, skyConvergence, skyConvergenceStyle, solarOccultation, sunAngularRadius, surfaceSky, updateSkyConvergenceLive, type CelestialKind } from './sky/ephemeris'
-import { orbitalShare, polarEmission, shoreVisibility } from './sky/glacialOrbit'
-import { iceLight, iceShore, iceWeather } from './sky/glacialOrbitNodes'
+import { hearthPulse, orbitalShare, polarEmission, shoreVisibility } from './sky/glacialOrbit'
+import { iceLight, icePulse, iceShore, iceWeather } from './sky/glacialOrbitNodes'
 import { glacialSkyRingState } from './sky/glacialSkyRing'
 import { ECLIPSE_AURORA_ACTIVITY, ECLIPSE_ZENITH_TINT, eclipseHorizonColor, eclipseLive, eclipseTwilightAmbientFill, evaluateSolarEclipse, resetEclipseLive, type EclipseResponse } from './sky/eclipse'
 import { currentPlanet } from './planets'
@@ -2103,6 +2103,7 @@ export function createEnvironment(
     sky.starExposure.value = liveExposure
     const highIce = Math.min(0.68, clouds.coverage * clouds.density * 8)
     iceLight.value.set(iceOrbit, liveExposure, polar, highIce)
+    icePulse.value = hearthPulse(now, iceOrbit)
     if (iceOrbit) {
       // Keep one broad system over the western basin and a smaller counterrotating one east.
       const driftX = 0.355 + 0.15 * (worldSeed.value % 101) / 101
@@ -2794,6 +2795,7 @@ export function createEnvironment(
       deferTextureDispose(sky.orbitMap)
       iceLight.value.set(0, 1, 0, 0)
       iceShore.value = 1
+      icePulse.value = 1
       atmoLive.on = 0
       atmoLive.local = 0
       atmoLive.daylightLift = 0
