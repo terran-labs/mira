@@ -141,10 +141,12 @@ export function planMire(data: TerrainData): MireCourse {
       for (let i = -reach; i <= reach; i += step) {
         const x = wrap(cell * Math.floor((origin.x + i) / cell + 0.5)),
           z = wrap(cell * Math.floor((origin.z + j) / cell + 0.5))
-        const dist = length2D(wrap(x - origin.x), wrap(z - origin.z))
+        const dist = first ? length2D(wrap(x - origin.x), wrap(z - origin.z)) : 0
         if (first && (dist < 150 || dist > 300)) continue
         const y = h(x, z)
-        if (!(y > 3)) continue
+        // Every layout needs its central square, including a capsule on
+        // either axis. Reject it before walking the two curved shoulders.
+        if (!(y > 3) || !open(x, z, r * 0.64, r * 0.64)) continue
         for (let axis = 0; axis <= (capsule ? 1 : 0); axis++) {
           const room = capsule ? straight / 2 + 4 : 0
           const u = r + (axis ? 0 : room),
@@ -464,6 +466,7 @@ function sharpen(
       const i = j * n + k,
         y = h[i]
       if (y < 3 || y > 32 || cut[i] < 0 || !open.room(i, 1)) continue
+      if (Math.abs(h[i - 1] - h[i + 1]) > ax || Math.abs(h[i - n] - h[i + n]) > ax) continue
       const lo = Math.min(
         h[i - 1],
         h[i + 1],

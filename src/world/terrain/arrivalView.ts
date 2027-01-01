@@ -46,7 +46,7 @@
 import { defineParam, worldLavaAltitude } from '../../../shared/params'
 import { wrapDelta } from '../../../shared/wrap'
 import { CHASE_STAND } from '../../core/chaseStand'
-import { spaceBaseTop } from '../architecture/baseFootprint'
+import { spaceBaseSteerSolids, spaceBaseTop } from '../architecture/baseFootprint'
 import { laneDrives, type Standing } from '../architecture/siteFootprint'
 import { curveParam } from '../curveParam'
 import { archPierPositions } from './archLayout'
@@ -488,11 +488,19 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
   const bowl = data.mireCourse?.tracks[0]
   if (bowl && !hemmed) {
     const dx = wrapDelta(x, bowl.x, size), dz = wrapDelta(z, bowl.z, size)
+    const solids = data.spaceBases?.[0] ? spaceBaseSteerSolids(data.spaceBases[0]) : []
     let best = 0
     for (const [i, b] of ring.entries()) {
-      if (b.closed || b.waterNear || !b.drives || b.clearance < Math.min(room, 10)) continue
+      if (b.closed || b.waterNear || !b.drives || b.clearance < Math.min(room, 5)) continue
       const ahead = dx * dxs[i] + dz * dzs[i]
       if (ahead <= best) continue
+      // Check the physical width of the way out. A building's centre
+      // alone says little about the gap between two columns.
+      if (solids.some(p => {
+        const u = wrapDelta(x,p.x,size), v = wrapDelta(z,p.z,size)
+        const along = u*dxs[i] + v*dzs[i]
+        return along > 0 && along < waterNear + p.r && Math.abs(u*dzs[i] - v*dxs[i]) < p.r + 2
+      })) continue
       heading = b.heading
       kept = heading === designed
       tier = b.coneOpen ? 1 : 3
