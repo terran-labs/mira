@@ -172,6 +172,7 @@ export interface CameraVehicle extends Vehicle {
   readonly onLoop?: boolean
   readonly onBank?: boolean
   readonly isHoverboarding?: boolean
+  readonly traversal?: { readonly cliff: { readonly mode?: string; readonly normal: THREE.Vector3 } }
   wingOpen?: boolean
   camSmooth?: boolean
   camOffset?: number
@@ -2801,6 +2802,8 @@ export class ChaseCamera implements System {
     // Following Rey's velocity turns a held sideways input into a spiral.
     // Keep the view independent of the feet, including in Ride.
     const onFoot = vehicle?.kind === 'rey' && !vehicle.isHoverboarding && !vehicle.zorbed
+    const cliff = onFoot && mode === CAMERA_MODE.orbit && !first ? vehicle.traversal?.cliff : undefined
+    const overhang = cliff?.mode ? THREE.MathUtils.smoothstep(-cliff.normal.y, 0, 1) : 0
     const autoFollow = !onFoot && (first || (mode === CAMERA_MODE.orbit && camAutoFollow.value))
     const autoDelay = this.director.active && mode === CAMERA_MODE.orbit && !first ? Math.max(camAutoDelay.value, DAYDREAM_ORBIT_HOLD_SECONDS) : camAutoDelay.value
     if (autoFollow && this.elapsed - this.lastManual > autoDelay && speed > 1 && (first || flight || this.velocity.x * this.velocity.x + this.velocity.z * this.velocity.z > 1)) {
@@ -2887,15 +2890,18 @@ export class ChaseCamera implements System {
     const wantedRoll = camGyro.value && (flight || first) ? this.euler.setFromQuaternion(target.quaternion, 'YXZ').z : 0
     const rate = first ? camRideRotation.value : THREE.MathUtils.lerp(camRotationClose.value, camRotationFar.value, clamp(distance * 0.04, 0, 1))
     const previousPitch = this.shownPitch
+    // Look up from the open side of the roof. Keep the player's yaw,
+    // horizon and stored orbit pitch intact, including through a kick.
+    const viewPitch = this.pitch + overhang * .95 * (1 - Math.abs(this.pitch) / (Math.PI * .49))
     if (reset || vehicle?.camSmooth === false) {
       this.shownYaw = this.yaw
-      this.shownPitch = this.pitch
+      this.shownPitch = viewPitch
       this.shownRoll = wantedRoll
     } else {
-      if (this.shownYaw !== this.yaw || this.shownPitch !== this.pitch) {
+      if (this.shownYaw !== this.yaw || this.shownPitch !== viewPitch) {
         const turnEase = ease(dt, rate)
         this.shownYaw = THREE.MathUtils.lerp(this.shownYaw, this.yaw, turnEase)
-        this.shownPitch = clamp(THREE.MathUtils.lerp(this.shownPitch, this.pitch, turnEase), -Math.PI * 0.49, Math.PI * 0.49)
+        this.shownPitch = clamp(THREE.MathUtils.lerp(this.shownPitch, viewPitch, turnEase), -Math.PI * 0.49, Math.PI * 0.49)
       }
       if (wantedRoll !== 0 || this.shownRoll !== 0) {
         const rollDiff = wantedRoll - this.shownRoll
@@ -2921,7 +2927,7 @@ export class ChaseCamera implements System {
       // Silhouette-aware reticle clearance (#516): keep the center aim reticle cleanly above the
       // vehicle roof or Zorb core from every horizontal and vertical orbit angle.
       if (this.aimClear > 0 && mode !== CAMERA_MODE.stationary && mode !== CAMERA_MODE.roam) {
-        const lift = Math.max(distance * camHeight.value, this.aimClear)
+        const lift = THREE.MathUtils.lerp(Math.max(distance * camHeight.value, this.aimClear), .36, overhang)
         const up = this.camUpScratch.set(0, 1, 0)
         if (!corridor || !this.lookingUp || this.shownPitch <= 0) up.applyQuaternion(this.rotation)
         this.pivot.set(target.position.x + up.x * lift, this.pivotY + up.y * lift, target.position.z + up.z * lift)

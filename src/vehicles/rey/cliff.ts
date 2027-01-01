@@ -10,18 +10,23 @@ const up = new Vector3(0, 1, 0)
 const fixed = RAPIER.QueryFilterFlags.EXCLUDE_SENSORS | RAPIER.QueryFilterFlags.ONLY_FIXED
 const toeUp = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2)
 const fingersUp = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), Math.PI)
+const clearance = (y: number) => Math.max(.48, .43 + .56 * Math.abs(y))
 
 class Contact {
   readonly point = new Vector3()
   readonly normal = new Vector3()
   lift = 0
   supported = false
+  planted = false
   constructor(readonly side: number, readonly hand: boolean) {}
 }
 
 export class Cliff {
   mode: 'crawl' | 'rappel' | 'sprint' | undefined
   readonly normal = new Vector3()
+  // Follow the actual support plane immediately for collision and kicks.
+  // The visible frame takes several steps to catch up at a sharp corner.
+  readonly support = new Vector3()
   readonly rise = new Vector3()
   readonly right = new Vector3()
   readonly face = new Vector3()
@@ -29,6 +34,7 @@ export class Cliff {
   private readonly rayDir = new Vector3()
   private readonly origin = new Vector3()
   private readonly motion = new Vector3()
+  private readonly centre = new Vector3()
   private readonly ik = new ContactIK()
   private readonly frame = new Matrix4()
   private readonly turn = new Quaternion()
@@ -36,7 +42,8 @@ export class Cliff {
   private readonly target = new Vector3()
   private readonly pole = new Vector3()
   private phase = 0
-  private sprint = 0
+  private burst = 0
+  private effort = 0
   gap = 0
 
   constructor(private readonly world: RAPIER.World, private readonly ray: RayCaster) {}
@@ -45,56 +52,80 @@ export class Cliff {
     return this.ray.cast(this.world, from, dir, range, true, fixed, WALKER_WALL_GROUPS, body)
   }
 
-  // The capsule stays upright. Measure perpendicular clearance, including
-  // the lower hemisphere on a sloping face, instead of steering into rock.
-  find(body: RAPIER.RigidBody, p: RAPIER.Vector, forward: Vector3, across: number, rope: boolean) {
+  find(body: RAPIER.RigidBody, p: RAPIER.Vector, forward: Vector3, across: number, rope: boolean,
+    along: number, dt: number) {
     const dir = this.rayDir, q = this.origin
     const attached = !!this.mode
-    if (attached) dir.copy(this.normal).negate()
-    else dir.copy(forward)
-    const reach = rope ? 1.5 : 1.09
-    let hit = this.cast(body, p, dir, reach)
-    if (attached && Math.abs(across) > .1) {
-      // Look ahead for an inside corner. At a convex edge reach from
-      // beyond the shoulder so the ray can meet the adjoining face.
-      const sign = Math.sign(across)
-      const inside = this.cast(body, p, this.motion.copy(this.right).multiplyScalar(sign), .58)
-      if (inside && Math.abs(inside.normal.y) < .68) dir.copy(this.motion)
-      else if (!hit) {
-        q.copy(p).addScaledVector(this.right, sign * .42)
-        dir.addScaledVector(this.right, -sign * .42).normalize()
-        hit = this.cast(body, q, dir, 1.55)
-        if (!hit || hit.timeOfImpact < .1 || Math.abs(hit.normal.y) > .7) return false
-        this.face.copy(q).addScaledVector(dir, hit.timeOfImpact)
-        this.normal.lerp(hit.normal, .36).normalize()
-        this.gap = q.copy(p).sub(this.face).dot(this.normal)
-        this.right.crossVectors(up, this.normal).normalize()
-        this.rise.crossVectors(this.normal, this.right)
-        return true
+    const plane = this.support
+    const travel = this.motion.copy(this.rise).multiplyScalar(along).addScaledVector(this.right, across)
+    const moving = attached && travel.lengthSq() > .01
+    // Probe in the direction of travel as well as into the rock. An upright
+    // capsule meets a roof a whole half-cylinder earlier than a side wall.
+    // Once selected, keep probing the new face even if input stops mid-turn.
+    q.copy(p)
+    let hit = null
+    if (moving) {
+      travel.normalize().applyQuaternion(this.turn.setFromUnitVectors(this.normal, plane))
+      // A tangent finds a square corner, a diagonal finds the next facet
+      // on a curve before the end of the capsule catches it.
+      for (let i = 0; i < 2; i++) {
+        dir.copy(travel).addScaledVector(plane, -1.6 * i).normalize()
+        const next = this.cast(body, q, dir, 1.55)
+        if (next && next.timeOfImpact > .08 && next.normal.y <= .706 &&
+          travel.dot(next.normal) < -.05 && plane.dot(next.normal) > -.15 &&
+          -dir.dot(next.normal) * next.timeOfImpact < clearance(next.normal.y) + .18) {
+          hit = next
+          break
+        }
       }
-      hit = this.cast(body, p, dir, reach)
     }
-    if (!hit || hit.timeOfImpact < .08 || hit.normal.y < -.15 || hit.normal.y > .706 ||
+    if (!hit) {
+      if (attached) {
+        dir.copy(plane).negate()
+        // Probe from the end cap nearest the stone. A centre ray can
+        // still see the previous facet after the head has rounded it.
+        q.y -= .56 * clamp(plane.y * 6, -1, 1)
+      } else dir.copy(forward)
+      hit = this.cast(body, q, dir, rope ? 1.5 : attached ? 1.32 : 1.09)
+    }
+    if (!hit && moving) {
+      // At a convex edge reach back from beyond the leading shoulder.
+      q.copy(p).addScaledVector(travel, .68)
+      dir.addScaledVector(travel, -.58).normalize()
+      hit = this.cast(body, q, dir, 1.55)
+    }
+    if (!hit || hit.timeOfImpact < .08 || hit.normal.y > .706 ||
+      (attached && plane.dot(hit.normal) < -.15) ||
       (!attached && dir.dot(hit.normal) > -.63)) return false
-    this.face.copy(p).addScaledVector(dir, hit.timeOfImpact)
-    const raw = this.motion.copy(hit.normal).normalize()
-    this.gap = q.copy(p).sub(this.face).dot(raw)
+    this.face.copy(q).addScaledVector(dir, hit.timeOfImpact)
+    plane.copy(hit.normal).normalize()
+    this.gap = q.copy(p).sub(this.face).dot(plane)
+    this.centre.copy(p)
     if (!attached && !rope) {
       // Leave knee obstacles and a jump to a thin lip to ordinary parkour.
-      q.copy(this.face).addScaledVector(raw, .7)
+      q.copy(this.face).addScaledVector(plane, .7)
       q.y += .82
-      const high = this.cast(body, q, dir.copy(raw).negate(), 1.65)
+      const high = this.cast(body, q, dir.copy(plane).negate(), 1.65)
       if (!high || high.timeOfImpact < .1 || high.normal.y > .71) return false
     }
-    if (attached && raw.dot(this.normal) > -.1) this.normal.lerp(raw, .42).normalize()
-    else this.normal.copy(raw)
-    this.right.crossVectors(up, this.normal).normalize()
-    this.rise.crossVectors(this.normal, this.right)
+    if (attached) {
+      // Carry the basis by the shortest rotation. Crossing world up with
+      // the normal loses both axes at the crown and flips them beyond it.
+      const next = q.copy(this.normal).lerp(plane, 1 - Math.exp(-17 * dt)).normalize()
+      this.right.applyQuaternion(this.turn.setFromUnitVectors(this.normal, next))
+      this.normal.copy(next)
+    } else {
+      this.normal.copy(plane)
+      this.right.crossVectors(up, plane).normalize()
+    }
+    this.rise.crossVectors(this.normal, this.right).normalize()
+    this.right.crossVectors(this.rise, this.normal).normalize()
     return true
   }
 
   // A solid top and open headroom must both exist before the over step.
   lip(body: RAPIER.RigidBody, p: RAPIER.Vector) {
+    if (this.support.y < -.15 || this.rise.y < .5) return false
     const dir = this.rayDir.copy(this.normal).setY(0).normalize().negate()
     const q = this.origin.copy(this.face).addScaledVector(dir, .64)
     q.y = p.y + 1.5
@@ -106,39 +137,68 @@ export class Cliff {
 
   drive(body: RAPIER.RigidBody, v: RAPIER.Vector, dt: number, forward: number, across: number,
     rope: boolean, out: Vector3, sprint = false) {
-    const n = this.normal, speed = Math.hypot(v.x, v.z)
+    const n = this.support
     if (!this.mode) {
-      this.sprint = !rope && (sprint || speed > 8) ? 1 : 0
-      this.phase = 0
+      this.burst = !rope && Math.hypot(v.x, v.z) > 8 ? .5 : 0
+      this.phase = this.effort = 0
+      for (const c of this.contacts) c.planted = false
     }
-    if (forward < .75) this.sprint = 0
-    else if (!rope && sprint) this.sprint = 1
-    this.mode = rope ? 'rappel' : this.sprint >= 1 ? 'sprint' : 'crawl'
+    if (forward < .75 || rope) this.burst = 0
+    this.mode = rope ? 'rappel' : forward >= .75 && (sprint || this.burst > 0) ? 'sprint' : 'crawl'
+    const fast = this.mode === 'sprint'
     const scale = Math.max(1, Math.hypot(forward, across))
     const dir = this.motion.copy(this.rise).multiplyScalar(forward).addScaledVector(this.right, across).divideScalar(scale)
-    const rate = reyRunSpeed.value * (rope ? .46 : this.mode === 'sprint' ? .87 : .18)
-    this.phase = (this.phase + dt * rate * dir.length() / (rope ? 1.6 : this.mode === 'sprint' ? 2 : .68)) % 1
-    const bound = Math.sin(this.phase * Math.PI * 2) ** 2 * dir.length()
-    const clearance = Math.max(.43 + .56 * Math.abs(n.y), rope ? .73 + .085 * bound : .48)
+    dir.applyQuaternion(this.turn.setFromUnitVectors(this.normal, n))
+    // Carry a running approach up the first wall. Settle into sustained
+    // pulls at a pace both hands can actually follow.
+    const rate = reyRunSpeed.value * (rope ? .46 : this.burst > 0 ? .87 : fast ? .36 : .18)
+    this.burst = Math.max(0, this.burst - dt)
     out.copy(v).projectOnPlane(n).lerp(dir.multiplyScalar(rate), Math.min(1, dt * (rope ? 10 : 21)))
-    out.addScaledVector(n, clamp((clearance - this.gap) * 18, -5, 8))
-    // Sample each sole and palm independently. The planted half cycle
-    // travels backwards at gait speed. Opposite hand and boot recover together.
-    const span = rope ? .12 : .17
+    const speed = out.length()
+    this.effort = Math.min(1, speed / (reyRunSpeed.value * .18))
+    const span = rope ? .12 : fast ? .38 : .31
+    // A plant covers twice the reach. Fast entries bound between grips
+    // instead of spinning the limbs faster than the sustained sprint.
+    const cycle = rope ? 1.6 : Math.max(span * 4, speed / 3.5)
+    this.phase = (this.phase + dt * speed / cycle) % 1
+    const bound = Math.sin(this.phase * Math.PI * 2) ** 2 * this.effort
+    const gap = Math.max(clearance(n.y), rope ? .73 + .085 * bound : 0)
+    dir.copy(out).normalize()
+    out.addScaledVector(n, clamp((gap - this.gap) * 18, -5, 8))
+    this.centre.addScaledVector(out, dt)
+    const stance = rope ? .5 : 2 * span / cycle
     for (const c of this.contacts) {
-      c.supported = false
-      if (c.hand && this.mode !== 'crawl') continue
+      if (c.hand && rope) {
+        c.supported = c.planted = false
+        continue
+      }
       const t = (this.phase + (c.hand === (c.side > 0) ? .5 : 0)) % 1
-      const stride = t < .5 ? 1 - 4 * t : -Math.cos(2 * Math.PI * (t - .5))
-      c.lift = t < .5 ? 0 : .085 * Math.sin(2 * Math.PI * (t - .5)) * dir.length() / rate
-      const q = this.origin.copy(this.face).addScaledVector(this.right, c.side * (c.hand ? .34 : .21))
-        .addScaledVector(this.rise, c.hand ? .62 : rope ? -.2 : -.49)
-        .addScaledVector(dir, stride * span / rate).addScaledVector(n, .84)
-      const hit = this.cast(body, q, this.rayDir.copy(n).negate(), 1.3)
-      if (!hit || hit.timeOfImpact < .1 || n.dot(hit.normal) < .45) continue
-      c.point.copy(q).addScaledVector(n, -hit.timeOfImpact)
+      const swing = Math.max(0, (t - stance) / (1 - stance))
+      const stride = t < stance ? 1 - 2 * t / stance : -Math.cos(Math.PI * swing)
+      c.lift = speed < .04 ? 0 : (fast ? .155 : .105) * Math.sin(Math.PI * swing) * this.effort
+      // Keep the diagonal pair fixed in world space through the pull.
+      // Release stale holds after a turn, a reversal or a world wrap.
+      const q = this.origin.copy(this.centre).addScaledVector(this.right, c.side * (c.hand ? .30 : .21))
+        .addScaledVector(this.rise, c.hand ? .455 : rope ? -.2 : -.35)
+        .addScaledVector(dir, stride * span * this.effort)
+      const plant = !rope && (t < stance || speed < .04)
+      if (plant && c.planted && c.normal.dot(n) > .9 &&
+        this.target.subVectors(q, c.point).projectOnPlane(n).lengthSq() < .08) continue
+      c.planted = c.supported = false
+      const ray = this.rayDir.copy(n).negate()
+      let hit = this.cast(body, q, ray, 1.6)
+      if (!hit || hit.timeOfImpact < .08) {
+        // A reach through an inside corner may start inside the other
+        // wall. Cast from the open capsule toward the intended hold.
+        ray.subVectors(q, this.centre).addScaledVector(n, -this.gap).normalize()
+        q.copy(this.centre)
+        hit = this.cast(body, q, ray, 1.6)
+      }
+      if (!hit || hit.timeOfImpact < .08 || this.normal.dot(hit.normal) < -.1) continue
+      c.point.copy(q).addScaledVector(ray, hit.timeOfImpact)
       c.normal.copy(hit.normal).normalize()
       c.supported = true
+      c.planted = plant
     }
   }
 
@@ -151,18 +211,26 @@ export class Cliff {
     // reach the surface even where a lower cap touches an inclined wall.
     const inv = rig.object.getWorldQuaternion(this.local).invert()
     pelvis.quaternion.copy(inv).multiply(frame)
-    pelvis.position.copy(this.normal).multiplyScalar((rappel ? .735 : sprint ? .47 : .39) - this.gap)
-      .addScaledVector(this.rise, -.04).applyQuaternion(inv)
-    torso.rotation.set(rappel ? .64 : sprint ? -.22 : -.1, 0, -.06 * Math.sin(this.phase * Math.PI * 2))
+    const angle = this.phase * Math.PI * 2
+    const lead = -Math.cos(angle) * this.effort
+    const pull = Math.sin(angle) ** 2 * this.effort
+    const depth = rappel ? .735 : .36 - (sprint ? .065 : .045) * pull
+    const align = Math.max(0, this.normal.dot(this.support))
+    const gap = this.target.subVectors(rig.object.getWorldPosition(this.origin), this.face).dot(this.support)
+    pelvis.position.copy(this.support).multiplyScalar((depth - gap) * align ** 3)
+      .addScaledVector(this.right, rappel ? 0 : -.035 * Math.sin(angle) * this.effort)
+      .addScaledVector(this.rise, -.04 + (rappel ? 0 : .028 * pull)).applyQuaternion(inv)
+    torso.rotation.set(rappel ? .64 : -.14 - .09 * pull, rappel ? 0 : .12 * lead,
+      (rappel ? .06 : sprint ? .22 : .16) * lead)
     head.rotation.set(rappel ? -.32 : .28, 0, 0)
     for (const c of this.contacts) {
       const side = c.side
-      if (c.hand && (rappel || sprint)) {
+      if (c.hand && rappel) {
         const arm = side < 0 ? rig.leftArm : rig.rightArm
-        if (rappel && anchor && side > 0) rig.getGrappleMuzzleWorld(this.target, anchor)
+        if (anchor && side > 0) rig.getGrappleMuzzleWorld(this.target, anchor)
         else {
-          arm.shoulder.rotation.set(rappel ? .37 : side * Math.sin(this.phase * Math.PI * 2), 0, side * .42)
-          arm.elbow.rotation.set(rappel ? .92 : 1.35, 0, 0)
+          arm.shoulder.rotation.set(.37, 0, side * .42)
+          arm.elbow.rotation.set(.92, 0, 0)
         }
         continue
       }

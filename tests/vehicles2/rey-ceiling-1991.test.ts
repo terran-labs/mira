@@ -1,0 +1,125 @@
+// Rey used to fall off the first overhang and take tiny steps even at a sprint.
+import { Quaternion, Vector3 } from 'three/webgpu'
+import { beforeAll, expect, it, onTestFinished, vi } from 'vitest'
+import { FIXED_DT as dt, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
+import { Rey } from '../../src/vehicles/rey/Rey'
+import { harness } from './harness'
+
+beforeAll(initPhysics)
+
+// Tangent slabs around a quarter circle. Radius zero gives a square inside
+// corner. Positive radius puts real seams between the wall and the roof.
+function cave(radius: number, height = 8) {
+  const h = harness()
+  const step = Math.PI / 12
+  const half = radius * Math.tan(step / 2)
+  function slab(y: number, z: number, tilt: number, length: number) {
+    const rot = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), tilt)
+    const centre = new Vector3(0, 0, -.5).applyQuaternion(rot)
+    h.world.createCollider(RAPIER.ColliderDesc.cuboid(12, length / 2, .5)
+      .setRotation(rot).setTranslation(0, y + centre.y, z + centre.z)
+      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+  }
+  slab((height + half) / 2, 0, 0, height + half)
+  if (radius) {
+    for (let i = 1; i < 6; i++) {
+      const a = step * i
+      slab(height + radius * Math.sin(a), radius * (1 - Math.cos(a)), a, 2 * half)
+    }
+  }
+  slab(height + radius, radius - half + 20, Math.PI / 2, 40)
+  const rey = new Rey(h.game, h.terrain, new Vector3(0, 4, .68))
+  h.world.step()
+  onTestFinished(() => { rey.dispose(); h.world.free() })
+  const translate = vi.spyOn(rey.body, 'setTranslation')
+  const tick = (frames = 1) => {
+    for (let i = 0; i < frames; i++) {
+      h.step(rey)
+      rey.update(dt, 1)
+    }
+    return new Vector3().copy(rey.body.translation())
+  }
+  return { tick, rey, input: h.game.input.state, cliff: rey.traversal.cliff, translate }
+}
+
+it.each([0, 3])('climbs around a %s m bend, holds the roof, traverses and kicks down', radius => {
+  const { tick, rey, input, cliff, translate } = cave(radius)
+  input.y = 1
+  input.sprint = radius > 0
+  let p = tick()
+  const previous = cliff.rise.clone()
+  for (let i = 0; i < 250 && p.z < radius + 2; i++) {
+    p = tick()
+    expect(cliff.mode).toBeDefined()
+    expect(cliff.rise.dot(previous)).toBeGreaterThan(0)
+    expect(cliff.right.x).toBeGreaterThan(0)
+    previous.copy(cliff.rise)
+  }
+  expect(p.z).toBeGreaterThanOrEqual(radius + 2)
+  expect(cliff.normal.y).toBeCloseTo(-1)
+  const roof = tick(25)
+  expect(roof.z).toBeGreaterThan(p.z)
+  expect(roof.y).toBeCloseTo(p.y, 2)
+  input.y = 0
+  const stopped = tick(25)
+  expect(tick(50).distanceTo(stopped)).toBeLessThan(.01)
+  expect(cliff.mode).toBe('crawl')
+  for (const c of cliff.contacts) {
+    expect(c.supported).toBe(true)
+    expect(c.point.y).toBeCloseTo(8 + radius)
+    expect(c.lift).toBe(0)
+  }
+  input.x = 1
+  expect(tick(12).x).toBeGreaterThan(stopped.x)
+  input.x = 0
+  input.brakes = true
+  tick()
+  expect(cliff.mode).toBeUndefined()
+  expect(rey.body.linvel().y).toBeLessThan(0)
+  expect(tick(5).y).toBeLessThan(stopped.y)
+  expect(translate).not.toHaveBeenCalled()
+})
+
+it('gains speed through longer pulls with planted palms and soles', () => {
+  function measure(sprint: boolean) {
+    const { tick, rey, input, cliff } = cave(0, 50)
+    input.y = 1
+    input.sprint = sprint
+    const start = tick(20)
+    const { leftLeg, rightLeg, leftArm, rightArm } = rey.rig
+    const joints = [leftLeg.ankle, rightLeg.ankle, leftArm.wrist, rightArm.wrist]
+    const limbs = joints.map(() => ({ low: Infinity, high: -Infinity, plants: 0, last: NaN }))
+    const point = new Vector3()
+    const frames = Math.round(2 / dt)
+    let end = start
+    for (let i = 0; i < frames; i++) {
+      end = tick()
+      for (const [j, c] of cliff.contacts.entries()) {
+        expect(c.supported).toBe(true)
+        const limb = limbs[j]
+        const y = joints[j].getWorldPosition(point).y - end.y
+        limb.low = Math.min(limb.low, y)
+        limb.high = Math.max(limb.high, y)
+        if (c.lift > 0) limb.last = NaN
+        else {
+          if (Number.isNaN(limb.last)) limb.plants++
+          else expect(c.point.y).toBeCloseTo(limb.last, 4)
+          limb.last = c.point.y
+        }
+      }
+    }
+    const travel = end.y - start.y
+    const reach = limbs.map(l => l.high - l.low)
+    const grips = limbs[2].plants
+    console.info('Rey wall climb', { sprint, reach, gripsPerSecond: grips / (frames * dt), metresPerGrip: travel / grips })
+    expect(grips).toBeGreaterThan(1)
+    return { reach, travel, grips }
+  }
+  const hold = measure(false), shift = measure(true)
+  expect(shift.travel).toBeGreaterThan(hold.travel)
+  expect(shift.travel / shift.grips).toBeGreaterThan(hold.travel / hold.grips)
+  for (const [i, reach] of hold.reach.entries()) {
+    expect(reach).toBeGreaterThan(0)
+    expect(shift.reach[i]).toBeGreaterThan(reach)
+  }
+})

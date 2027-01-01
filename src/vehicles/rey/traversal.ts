@@ -113,27 +113,32 @@ export class Traversal {
       delta.y = Math.max(0, (this.mantle > .19 ? 8 : 2) - v.y) + g * dt
     } else {
       const wasWall = !!cliff.mode
-      const base = clearance < .18 && input.y < -.25
+      const base = clearance < .18 && (wasWall ? input.y * cliff.rise.y + across * cliff.right.y : input.y) < -.25
       // The camera can still be looking at the launch face. Probe along the kick
       // while crossing the gap, including narrow shafts inside the cooldown.
       const crossing = !tether && !wasWall && this.chaining
       if (crossing) forward.copy(this.lastWall).setY(0).normalize()
       const seek = wasWall || tether || (input.y > .25 && !pressed && (!this.cooldown || crossing))
-      let found = seek && cliff.find(body, p, forward, across, tether)
+      const move = input.y || (tether && this.reel > 0 ? 1 : 0)
+      let found = seek && cliff.find(body, p, forward, across, tether, move, dt)
       if (found && crossing && cliff.normal.dot(this.lastWall) > .85) found = false
       // An overhead hook may be almost directly above the player.
-      if (!found && tether && !wasWall) found = cliff.find(body, p, forward.set(fx, 0, fz), across, true)
+      if (!found && tether && !wasWall) found = cliff.find(body, p, forward.set(fx, 0, fz), across, true, move, dt)
       if (found && !base) {
         this.chain = 0
-        forward.copy(cliff.normal).setY(0).normalize().negate()
-        const move = input.y || (tether && this.reel > 0 ? 1 : 0)
+        // Keep the capsule upright. Its yaw follows the transported right
+        // axis, which stays defined when the normal points straight down.
+        forward.set(cliff.right.z, 0, -cliff.right.x).normalize()
         if (pressed) {
-          this.lastWall.copy(cliff.normal)
-          this.chain = .75
+          const n = this.lastWall.copy(cliff.support)
+          this.chain = n.y < -.7 ? 0 : .75
           this.kicked = true
-          forward.negate()
-          delta.copy(forward).multiplyScalar(9).sub(v)
-          delta.y = reyJumpSpeed.value + 1.5 - v.y
+          // A wall kick has an upward component along the surface. Fade
+          // it out with the incline so a ceiling kick always clears rock.
+          forward.copy(n).setY(0).normalize()
+          delta.copy(n).multiplyScalar(9)
+          delta.y += (reyJumpSpeed.value + 1.5) * clamp(1 + 2 * n.y, 0, 1)
+          delta.sub(v)
           this.jumped = true
           this.leave()
         } else if (move > .2 && cliff.lip(body, p)) {
