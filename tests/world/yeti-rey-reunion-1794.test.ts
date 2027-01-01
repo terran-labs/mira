@@ -226,7 +226,8 @@ for (const seed of [2026, 526290, 1, 2, 5, 13, 17, 22, 28, 58, 91, 373048]) {
 
 it('keeps a cushion at the seat even when no walker can leave the family', () => {
   const scene = new T.Scene(), social = new ReySocial(), rotation = new T.Quaternion()
-  const site = { hearth: { x: 0, y: 0, z: 0 }, approach: { x: 0, z: 1 }, seed: 1, phase: 0, stop: 0, seats: [] }
+  const site = { hearth: { x: 0, y: 0, z: 0 }, approach: { x: 0, z: 1 }, parking: { x: 0, z: 12 },
+    seed: 1, phase: 0, stop: 0, seats: [] }
   const walk = new CushionWalk(scene, new T.Group(), site, [])
   onTestFinished(() => walk.dispose())
   social.startHearth(site)
