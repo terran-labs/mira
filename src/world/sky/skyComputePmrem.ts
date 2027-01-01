@@ -1,9 +1,10 @@
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, Loop, cubeTexture, float, globalId, max, mix, smoothstep,
+  Fn, If, Loop, cubeTexture, float, globalId, mix, 
   storageTexture, textureStore, uint, uniform, uniformArray, uvec2, vec3, vec4,
 } from 'three/tsl'
 import { deferTextureDispose } from '../../core/textureLifecycle'
+import { foldGround } from './skyGroundFold'
 
 const WORKGROUP_SIZE = 8
 const CUBE_FACES = 6
@@ -101,11 +102,7 @@ function buildSkyComputeNode(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const sampleEnv = (dir: any, mip: any) => {
       const skyCol = radiance.sample(dir).level(mip).rgb
-      const groundMask = float(1).sub(smoothstep(float(-0.22), float(0.16), dir.y))
-      const groundCol = groundBounce.mul(groundBounceGain)
-      const nadirShade = float(0.72).add(dir.y.negate().clamp(0, 1).mul(0.38))
-      const bounced = mix(max(skyCol, groundCol), groundCol.mul(nadirShade), groundBounceReplace)
-      return mix(skyCol, bounced, groundMask)
+      return foldGround(skyCol, dir.y, groundBounce, groundBounceGain, groundBounceReplace)
     }
 
     // Cloud-handover easing blends against the previous persistent target cubemap only when share < 1.

@@ -1,11 +1,12 @@
 import * as THREE from 'three/webgpu'
-import { Fn, If, Loop, cubeTexture, float, max, mix, positionWorldDirection, smoothstep, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
+import { Fn, If, Loop, cubeTexture, float, positionWorldDirection, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
 import { flashSwitches } from '../../core/flashSwitches'
 import { longFrames } from '../../core/longFrames'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { postCloudHandover } from '../../fx/post/params'
 import type { AlienSkyMesh } from './AlienSkyMesh'
 import { evenClouds, paintedCloudsHidden } from './evenClouds'
+import { foldGround } from './skyGroundFold'
 import { SkyComputePmrem, isWebGpuComputeCapable } from './skyComputePmrem'
 
 /** Lower-hemisphere terrain ground bounce gain folded into SkyEnvironmentMap IBL (#549 Option B, calibrated for #659). */
@@ -128,14 +129,7 @@ function skyFilter(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const sampleEnv = (dir: any, lod: any) => {
       const skyCol = radiance.sample(dir).level(lod).rgb
-      const groundMask = float(1).sub(smoothstep(float(-0.22), float(0.16), dir.y))
-      const groundCol = groundBounce.mul(groundBounceGain)
-      // At dusk/night `max` lifts dark shadow sides (#549); on sunlit Mars (`groundBounceReplace > 0`)
-      // the lower hemisphere blends directly toward warm sunlit rust terrain so stainless steel
-      // reflects a crisp rust ground vs dusty sky horizon line instead of pale below-horizon haze.
-      const nadirShade = float(0.72).add(dir.y.negate().clamp(0, 1).mul(0.38))
-      const bounced = mix(max(skyCol, groundCol), groundCol.mul(nadirShade), groundBounceReplace)
-      return mix(skyCol, bounced, groundMask)
+      return foldGround(skyCol, dir.y, groundBounce, groundBounceGain, groundBounceReplace)
     }
     If(sharp.greaterThan(0), () => {
       color.assign(sampleEnv(n, float(0)))
