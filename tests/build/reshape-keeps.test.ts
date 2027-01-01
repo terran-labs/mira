@@ -295,7 +295,7 @@ describe.each(['alpine', 'ares', 'volcanic'])('a stroke on %s', planet => {
     const out: string[] = []
     physics.forEachCollider(c => {
       const at = c.translation()
-      out.push(`${c.shapeType()} ${at.x} ${at.z} ${digest(c.vertices() ?? [])} ${digest(c.heightfieldHeights() ?? [])}`)
+      out.push(`${c.shapeType()} ${at.x} ${at.z} ${digest(c.vertices() ?? [])} ${digest(c.indices() ?? [])} ${digest(c.heightfieldHeights() ?? [])}`)
     })
     return out.sort()
   }
@@ -319,7 +319,12 @@ describe.each(['alpine', 'ares', 'volcanic'])('a stroke on %s', planet => {
     console.info(`${planet} read the ground ${all} times ahead, at most ${most} in one of ${steps.length} steps, and ${reads} times in the swap`)
     expect(most, 'read of the ground in one step').toBeLessThan(all / 8)
     expect(reads, 'read of the ground in the swap').toBeLessThan(all / 8)
-    shaped.free()
+    // What was worked out ahead leaves the same ground as making all of it from nothing.
+    next.heights = heights
+    const fresh = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    createTerrainColliders(fresh, next, 40, -60)
+    expect(chunks(shaped)).toEqual(chunks(fresh))
+    shaped.free(); fresh.free()
   })
 
   it('never keeps a chunk for looking like one that has gone since', () => {
