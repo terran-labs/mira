@@ -928,6 +928,14 @@ The Mire's tidal stage (#1581, 29 December 2026) uses the coastal cave survey an
 
 ## 5. Transparency
 
+Glacial tyre spray and moving hover cushions (`src/vehicles/effects/snowSpray.ts`) share
+the existing dust ring, its covered warmup and both water halves. Each contact emits at
+most 12 samples per update. Overlapping samples cost fill and can displace older dust
+sooner in a crowd. The existing birth size carries a sign bit for powder. Multi-octave
+dust adds one procedural value noise sample for nearby snow, fading the detail out by
+50 m. The effect adds no texture, material, draw batch or pass. Frame cost on desktop
+and phone has not been measured.
+
 Blowing snow on Glacial and snowy Alpine ground (#1291, `weather.spindrift`) uses one
 single-pass batch of ground strips and one instanced batch of ice crystals. Desktop High
 and above draw up to 49 strips and 960 crystals. Mobile Medium and above draw up to

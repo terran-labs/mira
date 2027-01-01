@@ -163,11 +163,11 @@ const scratch: DustSource = { surface: 'dust', kind: 'dust', amount: 0, rgb: [0,
  * the surface found under a hovering or landing craft. Writes into and returns `out`; allocates nothing.
  */
 export function dustSourceAt(terrain: DustTerrain, x: number, y: number, z: number, out: DustSource = scratch,
-  renderer?: { hasFeature?(name: string): boolean }): DustSource {
+  renderer?: { hasFeature?(name: string): boolean }, contactKind?: SurfaceKind): DustSource {
   const look = terrain.lookIndex?.() ?? 0
   const alpineRev = terrain.alpineRevision?.() ?? 0
   const marsReal = marsRealismActive(look, terrainMarsRealism.value)
-  const kind = (terrain.surfaceAt?.(x, z) ?? 'dust') as SurfaceKind
+  const kind = contactKind ?? terrain.surfaceAt?.(x, z) ?? 'dust'
   out.kind = kind
   const ground = terrain.heightAt(x, z)
   // Inside a cave, or standing on something that is not the ground: clean hard rock or a deck.
