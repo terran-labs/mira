@@ -2,9 +2,11 @@ import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { cachedCavity } from './cavity'
 import { nearWeldedRock } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
+import type { LavaPool } from './lava'
 import { smoothstep } from './noise'
 import { kalraithObsidianZone, volcanicSoilShare } from './regionalGeology'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
+import { isLandlocked } from './settings'
 
 // The landform pass supplies the unweathered deposit on the height lattice,
 // including its duplicate borders. Older generators supply only the bedrock.
@@ -45,34 +47,50 @@ function makeGrid(data: Land) {
   const n = row - 1, half = size / 2
   const cache = new Uint8Array(n * n)
   const cavity = deposit ? null : cachedCavity(data).cavity
+  const hasSea = !data.settings.dry && !isLandlocked(data.settings)
 
   // Reserve the hot strip before planting. Only walk lattice points in
   // each segment's bounds, including short reaches across the world seam.
-  function clear(a: { x: number; z: number }, radius: number, b = a) {
+  function clear(a: { x: number; z: number }, radius: number, b = a, water?: number) {
     const x = (a.x + half) / cell, z = (a.z + half) / cell
     const dx = wrapDelta(a.x, b.x, size) / cell, dz = wrapDelta(a.z, b.z, size) / cell
-    const r = radius / cell + .75, d2 = dx * dx + dz * dz
+    const r = radius / cell + (water === undefined ? .75 : 0), d2 = dx * dx + dz * dz
     const x1 = x + Math.max(0, dx) + r, z1 = z + Math.max(0, dz) + r
     for (let j = Math.ceil(z + Math.min(0, dz) - r); j <= z1; j++) {
       for (let i = Math.ceil(x + Math.min(0, dx) - r); i <= x1; i++) {
         const t = d2 ? Math.max(0, Math.min(1, ((i - x) * dx + (j - z) * dz) / d2)) : 0
         const u = i - x - dx * t, v = j - z - dz * t
-        if (u * u + v * v <= r * r) cache[((j % n + n) % n) * n + (i % n + n) % n] = 1
+        const distance2 = u * u + v * v
+        if (water === undefined ? distance2 > r * r : distance2 >= r * r) continue
+        const ix = (i % n + n) % n, iz = (j % n + n) % n, k = iz * n + ix
+        if (water === undefined || heights[k + iz] <= water) {
+          cache[k] = 1
+        } else if (heights[k + iz] < water + .4 && cache[k] !== 1) {
+          // Fade only the first 40 cm above water. In overlapping pools
+          // the higher surface wins, and a hot bank always stays bare.
+          const damp = smoothstep(0, .4, heights[k + iz] - water)
+          cache[k] = Math.min(cache[k] || 255, 1 + Math.round(254 * soil(ix, iz, k + iz, k) * damp))
+        }
       }
     }
   }
+  // A freshwater disc bounds the water mesh. Islands and headlands
+  // within it can be well above its surface. Untagged Fire pools are lava.
+  function basin(pool: LavaPool & { liquid?: 'water' | 'lava' }) {
+    clear(pool, pool.radius, pool, pool.liquid === 'water' ? pool.surface : undefined)
+  }
   for (const pad of data.layout?.spawns ?? []) clear(pad, PAD_SURFACE_RADIUS)
   for (const river of data.lava?.rivers ?? []) {
-    if (river.source) clear(river.source, river.source.radius)
+    if (river.source) basin(river.source)
     const p = river.points
     for (let i = 1; i < p.length; i++) clear(p[i - 1], river.width * .5, p[i])
   }
-  for (const pool of data.lava?.pools ?? []) clear(pool, pool.radius)
-  if (data.lava?.lake) clear(data.lava.lake, data.lava.lake.radius)
+  for (const pool of data.lava?.pools ?? []) basin(pool)
+  if (data.lava?.lake) basin(data.lava.lake)
 
   function soil(ix: number, iz: number, i: number, k: number) {
     const y = heights[i]
-    if ((!data.settings.dry && y < 1) || roadDist?.[i] <= ROAD_WIDTH * .5 + .5 * cell) return 0
+    if ((hasSea && y < 1) || roadDist?.[i] <= ROAD_WIDTH * .5 + .5 * cell) return 0
     if (deposit ? !(deposit[i] > 0) : y > 46 || volcanic[i] > .36 || cavity![k] < -.05) return 0
     const dx = heights[ix ? i - 1 : i + n - 1] - heights[i + 1]
     const dz = heights[iz ? i - row : i + row * (n - 1)] - heights[i + row]
