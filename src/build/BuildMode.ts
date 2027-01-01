@@ -1066,6 +1066,8 @@ export class BuildMode {
     this.shownShape = ''
     this.paths.close()
     this.host.setPreview(null)
+    // Here and not at the next frame: once the card is closed there is none.
+    this.light(null)
     this.tool = 'none'
     this.renderState()
   }
