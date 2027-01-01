@@ -91,6 +91,7 @@ it('reuses the one covered opaque draw and releases its geometry and material on
   rig.drawCoveredParts(() => barrel.traverseVisible(o => { if (o instanceof Mesh) draws.push(o) }))
   expect(draws).toHaveLength(1)
   const { geometry, material } = draws[0]
+  if (Array.isArray(material)) throw new Error('Grapple requires multiple draws')
   expect(material.transparent).toBe(false)
   let meshes = 0, materials = 0
   geometry.addEventListener('dispose', () => meshes++)
