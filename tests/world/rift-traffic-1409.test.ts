@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { PLANT_SHADOW_LAYER } from '../../src/world/terrain/plantShadows'
 import { Lane } from '../../src/world/riftTraffic/motion'
 import { circuit, separated } from '../../src/world/riftTraffic/tracks'
 import { PerspectiveCamera, Scene } from 'three/webgpu'
@@ -80,7 +81,8 @@ it('borrows base stone before any base is built and follows the correct level of
     if (!town) throw new Error('Town construction stopped on an active world')
     const removed=new Set<unknown>()
     const all=[...town.meshes()]
-    for(const m of all)m.geometry.addEventListener('dispose',()=>removed.add(m))
+    const geometries=new Set(all.map(m=>m.geometry))
+    for(const geometry of geometries)geometry.addEventListener('dispose',()=>removed.add(geometry))
     try {
       const active=()=>{
         let count=0
@@ -128,10 +130,23 @@ it('borrows base stone before any base is built and follows the correct level of
       expect(all.some(m=>m.visible)).toBe(true)
       // At either distance the visible meshes must be in the covered
       // preparation set, with room for the whole town on Medium.
+      const decks=all.filter(m=>m.name==='Spoketown')
+      const far=decks.reduce((a,b)=>a.geometry.getIndex()!.count<b.geometry.getIndex()!.count?a:b)
+      const visibleDecks=()=>{
+        const casters=all.filter(m=>m.visible&&m.castShadow)
+        expect(casters).toHaveLength(1)
+        const [shadow]=casters
+        expect(shadow.layers.isEnabled(PLANT_SHADOW_LAYER)).toBe(true)
+        expect(shadow.layers.test(camera.layers)).toBe(false)
+        expect(shadow.geometry).toBe(far.geometry)
+        expect(shadow.material).toBe(materials.solid)
+        expect(shadow.position.equals(far.position)).toBe(true)
+        return all.filter(m=>m.visible&&m.layers.test(camera.layers))
+      }
       const count=()=>{
         town.draw(0)
         town.draw(2)
-        const active=all.filter(m=>m.visible)
+        const active=visibleDecks()
         expect(active.length).toBeLessThanOrEqual(7)
         expect(active.filter(m=>m.name==='Lantern terraces')).toHaveLength(1)
         return active.reduce((sum,m)=>sum+(m.geometry.index?.count??m.geometry.attributes.position.count)/3,0)
@@ -165,7 +180,7 @@ it('borrows base stone before any base is built and follows the correct level of
       camera.position.set(0,0,0)
       town.draw(.01)
       town.draw(.08)
-      const visible=all.filter(m=>m.visible)
+      const visible=visibleDecks()
       expect(visible.length).toBeLessThanOrEqual(7)
       expect(visible.reduce((sum,m)=>sum+(m.geometry.index?.count??m.geometry.attributes.position.count)/3,0)).toBeLessThanOrEqual(105000)
       const changing=visible.filter(m=>m.name==='Spoketown')
@@ -210,7 +225,8 @@ it('borrows base stone before any base is built and follows the correct level of
         previous=vehicle
       }
     } finally { town.dispose() }
-    expect(removed.size).toBe(all.length)
+    expect(removed).toEqual(geometries)
+    expect(scene.getObjectByName('Spoketown deck shadow')).toBeUndefined()
     expect(world.colliders.len()).toBe(originalCount)
     expect(released).toEqual([])
     expect(scene.getObjectByName('Spoketown')).toBeUndefined()

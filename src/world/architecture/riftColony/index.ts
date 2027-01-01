@@ -5,6 +5,7 @@ import type { WorldPerson } from '../../people'
 import { nextTask } from '../../../core/sliced'
 import type { Game } from '../../../core/Game'
 import type { ColonySite } from '../../riftTraffic/colony'
+import { PLANT_SHADOW_LAYER } from '../../terrain/plantShadows'
 import { handover, fadingStone } from './finish'
 import { habitat } from './habitat'
 import { townAxis } from '../../riftTraffic/tracks'
@@ -44,6 +45,12 @@ export async function makeTown({game,ground,plan,materials,staged=false}:Site,ca
   const far=new Mesh(deck(town,roads,nearby?'landing':true).geometry,stone)
   far.name='Spoketown'
   far.receiveShadow=true
+  // The sun sees one continuous deck, including while the two visible
+  // levels cross-fade. Borrow both resources and never cast the dither.
+  const shadow=new Mesh(far.geometry,materials.solid)
+  shadow.name='Spoketown deck shadow'
+  shadow.layers.set(PLANT_SHADOW_LAYER)
+  shadow.castShadow=true
   const trail=seed===102488 && ground.data.riftStart?.x===4 && ground.data.riftStart.z===-298
     ? new Mesh(valleyLights(ground),materials.solid) : undefined
   let park:Awaited<ReturnType<typeof habitat>>
@@ -55,6 +62,7 @@ export async function makeTown({game,ground,plan,materials,staged=false}:Site,ca
     const closeEnd=(p.x-mesh.position.x+town.x-end.x)**2+(p.z-mesh.position.z+town.z-end.z)**2
     // Stay detailed on the viaduct, including halfway between the two ends.
     far.position.copy(mesh.position)
+    shadow.position.copy(mesh.position)
     if(nearby){
       // Measure to the actual elevated straight. Ground underneath
       // the bridge should not select the full road on the horizon.
@@ -90,6 +98,7 @@ export async function makeTown({game,ground,plan,materials,staged=false}:Site,ca
     park?.dispose()
     if(nearby)stone.dispose()
     mesh.removeFromParent()
+    shadow.removeFromParent()
     far.removeFromParent()
     built.geometry.dispose()
     far.geometry.dispose()
@@ -115,7 +124,7 @@ export async function makeTown({game,ground,plan,materials,staged=false}:Site,ca
     throw error
   }
   if(!park||cancelled()){dispose();return}
-  const prepared=[mesh,far]
+  const prepared=[mesh,far,shadow]
   if(trail)prepared.push(trail)
   const roadHeight=roadSampler(town,ground,size,built.floor)
   function occupied(v: WorldPerson){
@@ -133,13 +142,14 @@ export async function makeTown({game,ground,plan,materials,staged=false}:Site,ca
     return hits(park!.body,town)||colliders.some(c=>hits(c,{x,z}))
   }
   function stand(){
+    shadow.visible=true
     for(const collider of colliders)collider.setEnabled(true)
     park!.stand()
   }
   fixedUpdate()
   if(staged)for(const m of prepared)m.visible=false
   else draw()
-  scene.add(mesh,far)
+  scene.add(mesh,far,shadow)
   if(trail)scene.add(trail)
   return {roads,roadHeight,lights:park.lights,occupied,stand,fixedUpdate,draw,warm:park.warm,meshes:()=>[...prepared,...park!.meshes],dispose}
 }
