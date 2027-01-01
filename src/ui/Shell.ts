@@ -6680,6 +6680,7 @@ export class Shell implements System {
    * laptop leaves the column's rows up, so the help stays under them (#972).
    */
   private readonly helpStateCache: {
+    swimming?: boolean
     init: boolean; kind: string | null; touch: boolean; locked: boolean; zorbed: boolean; flight: boolean;
     nearPad: boolean; grappleAttached: boolean; tipsDisabled: boolean; canFlip: boolean; canLift: boolean; sunk: 'zorb' | 'wings' | null; wedged: boolean; liftOff: boolean; toFly: boolean; jetIntro: boolean
     subMode: 'dive' | 'sub' | null; whaleSharkInvite: boolean; daydream: boolean
@@ -6689,6 +6690,7 @@ export class Shell implements System {
     subMode: null, whaleSharkInvite: false, daydream: false,
   }
   private learnedCount = 0
+  private swimming = false
   private wasMaterializing = false
   private cachedHelpEntries: ReturnType<typeof helpEntries> = []
   private hoverSubMode: 'dive' | 'sub' | null = null
@@ -6727,9 +6729,10 @@ export class Shell implements System {
     const whaleSharkInvite = Boolean(on && !this.menuVisible && !grappleAttached && activeWhaleSharks?.inviteActive)
     // The one Daydream switch (#499): the class the rest of the Daydream HUD hides by.
     const daydream = on && this.element.classList.contains('is-daydream')
+    const swimming = this.swimming
     const c = this.helpStateCache
     if (
-      !c.init || this.learnedCount !== performed.size || c.kind !== kind || c.touch !== touch || c.locked !== locked || c.zorbed !== zorbed ||
+      !c.init || c.swimming !== swimming || this.learnedCount !== performed.size || c.kind !== kind || c.touch !== touch || c.locked !== locked || c.zorbed !== zorbed ||
       c.flight !== flight || c.nearPad !== nearPad || c.grappleAttached !== grappleAttached || c.tipsDisabled !== tipsDisabled || c.canFlip !== canFlip || c.canLift !== canLift ||
       c.sunk !== sunk || c.wedged !== wedged || c.liftOff !== liftOff || c.toFly !== toFly || c.jetIntro !== jetIntro || c.subMode !== subMode || c.whaleSharkInvite !== whaleSharkInvite || c.daydream !== daydream
     ) {
@@ -6737,6 +6740,7 @@ export class Shell implements System {
       c.flight = flight; c.nearPad = nearPad; c.grappleAttached = grappleAttached; c.tipsDisabled = tipsDisabled; c.canFlip = canFlip; c.canLift = canLift
       c.sunk = sunk; c.wedged = wedged; c.liftOff = liftOff; c.toFly = toFly; c.jetIntro = jetIntro
       c.subMode = subMode; c.whaleSharkInvite = whaleSharkInvite; c.daydream = daydream
+      c.swimming = swimming
       this.learnedCount = performed.size
       this.cachedHelpEntries = helpEntries({ ...c, performed })
     }
@@ -7144,6 +7148,8 @@ export class Shell implements System {
     this.hoverSubMode = subActive ? 'sub' : canDive ? 'dive' : null
     this.game.input.hoverSubTrim = subActive
     this.game.input.hoverStrafeEnabled = this.activeVehicleKind === 'hovercraft' && hoverStrafeThrust.value > 0
+    this.swimming = hover?.kind === 'rey' && !hover.zorbed && 'swimming' in hover && hover.swimming === true
+    this.touch.setSwimming(this.swimming)
     this.touch.setHoverSub(subEnabled, subActive, canDive)
     this.touch.setJetThrottleLatch(hover?.kind === 'jet' && !hover.zorbed ? hover.throttleLatchState : null)
     this.touch.update()
