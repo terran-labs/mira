@@ -18,7 +18,7 @@ const { sin, cos, floor, PI } = Math
 const trace = (): Trace => ({ x:0, z:0, angle:0 })
 const centre = trace(), last = trace(), next = trace()
 const up = new T.Vector3(), ahead = new T.Vector3()
-const sole = new T.Vector3(), socket = new T.Quaternion()
+const socket = new T.Quaternion(), shoulder = new T.Vector3()
 const goal = { at:new T.Vector3(), turn:new T.Quaternion(), pole:new T.Vector3() }
 const stride = .48, still = .59, feel = .022
 
@@ -34,8 +34,8 @@ function print(path: Journey, t: number, leg: Fan['legs'][number], scale: number
   // A foot planted wide cannot support a whole sidestep. Bring the
   // landing under its hip as the carrier moves aside. Count distance
   // since contact so reversing direction cannot undo this mid swing.
-  const side = (out.sidestep ?? 0) - (previous ?? 0)
-  const brace = previous===undefined ? 0 : .54*(1-tuck)*smooth(side,0,.095)
+  const side = previous===undefined ? 0 : out.sidestep-previous
+  const brace = .5*(1-tuck)*smooth(side,0,.036)
   const x = foot.x*(1-.16*tuck) + (pivot.x-foot.x)*brace
   const z = foot.z*(1-.29*tuck) + (pivot.z-foot.z)*brace
   out.x += x*c - z*s
@@ -97,15 +97,19 @@ export function poseFan(fan: Fan, ground: Ground, path: Journey, seconds: number
     padTurn(up,ahead,goal.turn)
     goal.at.set((px-x)*c+(pz-z)*s,ground(px,pz)+lift-y,(pz-z)*c-(px-x)*s).divideScalar(scale)
     goal.pole.set(l.fore ? -.36 : .36,.24+.46*rest,l.side)
-    // If a sidestep carries the shoulder past a straight leg's reach,
-    // let the shoulder follow the foot by just the shortfall. Both
-    // segments keep their length and the sole stays on its print.
+    // As the knee straightens, let its socket take up the last bit of
+    // travel. Ease into full reach so the knee never snaps straight.
+    // The first ring of the leg lies halfway down the upper bone.
     l.arm.position.copy(l.hip)
-    if (solveLimb(l.joints,frame,l.spec,goal)>1e-6) {
-      placeOf(l.paw,frame,sole)
-      socket.copy(hips.quaternion)
-      if (l.fore) socket.multiply(ribs.quaternion)
-      l.arm.position.add(sole.subVectors(goal.at,sole).applyQuaternion(socket.invert()))
+    placeOf(l.fore ? ribs : hips,frame,shoulder,socket)
+    up.normalize().multiplyScalar(l.spec.ankle).add(goal.at).sub(shoulder)
+      .applyQuaternion(socket.invert()).sub(l.hip)
+    const span = up.length(), ease = l.spec.upper*.25
+    const over = span-(l.spec.upper+l.spec.lower-1e-4)
+    if (over>-ease) {
+      const give = over>=ease ? over : (ease+over)**2/(4*ease)
+      l.arm.position.addScaledVector(up,Math.min(give,l.spec.upper*.5)/span)
     }
+    solveLimb(l.joints,frame,l.spec,goal)
   }
 }

@@ -34,7 +34,8 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
   let elapsed = 0, rate = 0, at = 0
   const { dx,dz,hand=1 } = site
   const crestHeight = ground(site.x,site.z)
-  // Compute a fixed detour once per parked hull.
+  // Compute a fixed detour once per parked hull. It is known for the
+  // entire step, including a visitor joining on the bend.
   const parked: {x:number; z:number; nx:number; nz:number; shift:number; radius:number}[] = []
   let count = 0
   function lanes(cars: readonly WorldPerson[]) {
@@ -144,7 +145,9 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
         const pace = dt>0 && k<1 ? k/dt : 0
         vx = mx*pace
         vz = mz*pace
-        if (pace) sidestep += hypot(mx,mz)*k
+        // Count the distance actually walked into the gap, including
+        // the last fraction of a step. A fixed detour is part of the path.
+        if (dt>0 && (k<1 || !(parkedX || parkedZ))) sidestep += hypot(mx,mz)*k
         member.raised = 1-smooth(travel(elapsed),start-6,start-3)
         // Two or three neighbours take their weight off their feet.
         // Everybody rises before the first one turns for the climb.
@@ -185,19 +188,13 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
       const since = elapsed+ahead*rate
       route(since,out)
       out.tuck = settle(time,since)
-      // A footprint can anticipate the known bend of the file. A visitor
-      // may steer or stop during the swing, so carry only the sidestep
-      // already taken. Projecting its velocity can reverse the entire
-      // lead in a single frame. The body still rocks with the actual pace.
-      if (footprint) {
-        out.sidestep = sidestep
-        out.x += shiftX
-        out.z += shiftZ
-        return
-      }
       bow(out)
-      out.x += shiftX+vx*ahead-parkedX
-      out.z += shiftZ+vz*ahead-parkedZ
+      // Only the body's weight shift needs instantaneous velocity.
+      // Projecting it into a footprint reverses the lead in one frame
+      // when a driver steers across the file or comes to a stop.
+      if (footprint) out.sidestep = sidestep
+      out.x += shiftX+(footprint ? 0 : vx*ahead)-parkedX
+      out.z += shiftZ+(footprint ? 0 : vz*ahead)-parkedZ
     }
     return member
   })
