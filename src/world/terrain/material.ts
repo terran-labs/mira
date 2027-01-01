@@ -1029,7 +1029,6 @@ export function inlandWaterFor(world: Parameters<typeof waterBodiesOf>[0], sea: 
 const LIP_SNOW = 0.13
 
 export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapField').ClipmapField['nodes']>, sharedRoadField?: RoadField): TerrainMaterial {
-  const surfaceNormal = clipmap?.normal ?? normalGeometry
   const summit = uniform(200)
   const sea = uniform(0)
   const lake = uniform(new THREE.Vector4(0, 0, 0, -1000))
@@ -1247,6 +1246,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const uFarRelief = uniform(terrainMacroNormalsAA.value > 0 ? 1 : 0)
   /** Cliff geology (issue 448, cliffGeology.ts): its tier (0 off), ledge relief, and the planet's rock: (bed metres, tone, parting, cast) and dust. */
   const uGeology = uniform(geologyTier(terrainCliffGeology.value, terrainCliffGeologyDetail.value))
+  // Alpine's existing surface key chooses the graph at covered entry. The
+  // geology uniform can skip the reads without a new shader in play.
+  const pixelSurface: GroundNode = clipmap && Fn(() => biomeAlpine
+    ? clipmap.pixelSurface(p, camDist, uGeology)
+    : vec4(clipmap.normal, clipmap.road))().toVar()
+  const surfaceNormal = clipmap ? vec3(pixelSurface.xyz) : normalGeometry
+  const surfaceViewNormal = clipmap ? cameraViewMatrix.mul(vec4(surfaceNormal, 0)).xyz : undefined
   const uGeologyRelief = uniform(terrainCliffGeologyRelief.value)
   const geologyRock = uniform(new THREE.Vector4(2.6, 0.42, 0.5, 0.08))
   // Bed breakup (issue 898, bedBreakup.ts): (dip slope, throw metres, joint darkness, seed). `bedBreakOn` is
@@ -1714,28 +1720,28 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let coverShade: ((at: any, col: any) => any) | null = null
 
   const roadAttr = attribute<'float'>('road', 'float')
-  const roadDistVtx = clipmap?.road ?? roadAttr
+  const roadBase = clipmap ? float(pixelSurface.w) : roadAttr
   const edge = ROAD_WIDTH / 2
   const track = uniform(0)
   const wear = uniform(1)
 
-  // High-resolution sub-metre RoadField lookup near camera, blending seamlessly into coarse vertex distance past 66..84 m.
+  // High-resolution sub-metre RoadField lookup near camera, blending into the base distance over 66..84 m.
   const roadSample = Fn(() => {
     // Past the road texture the direction is a fixed one, never (0.5, 0.5): that decodes to a zero
     // vector, atan(0, 0) is undefined, and on Apple GPUs it is NaN, which blackened all terrain
     // beyond 88 m. The direction's weight (alongValid) is 0 out there, so its value is never seen.
-    const out = vec4(roadDistVtx.mul(1 / ROAD_FIELD_MAX_DIST).min(1), 1.0, 0.5, 0).toVar()
+    const out = vec4(roadBase.mul(1 / ROAD_FIELD_MAX_DIST).min(1), 1.0, 0.5, 0).toVar()
     const dCam = camDist.toVar()
     const pxz = vec2(p.x, p.z).toVar()
     // RoadField covers distances <= 14 m; vertex roadDist >= 22 m guarantees the fragment is off-road
     // even across LOD1 diagonals, letting ~85% of near terrain skip the 1 MB RoadField texture fetch.
-    If(dCam.lessThan(88).and(roadTexActive.greaterThan(0.5)).and(roadDistVtx.lessThan(22)), () => {
+    If(dCam.lessThan(88).and(roadTexActive.greaterThan(0.5)).and(roadBase.lessThan(22)), () => {
       out.assign(texture(roadField.texture, pxz.mul(1 / ROAD_TEX_SPAN)).level(float(0)))
     })
     return out
   })().toVar()
   const roadDist = Fn(() => {
-    const d = roadDistVtx.toVar()
+    const d = roadBase.toVar()
     If(texBlend.greaterThan(0.001), () => {
       d.assign(mix(d, roadSample.r.mul(ROAD_FIELD_MAX_DIST), texBlend))
     })
@@ -3326,6 +3332,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // registers live across ground/cliff/snow evaluation.
       // Stack each dependency directly. A dummy sum times zero still emits every add.
       const anchor = (field: GroundNode) => field.isVarNode ? field.toStack() : field.toConst()
+      if (pixelSurface) anchor(pixelSurface)
       for (const field of [camDist, camFades, mid, fine, worldFootprintSq, worldFoot, roadSample,
         roadDist, padDist, padSignals, roadSignals, paved, roadAlongWave]) anchor(field)
       // Anchor the shared grain before the natural-ground branch so colour
@@ -3583,7 +3590,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // (retaining bright snow albedo + blue shadow tint via curSnowShadowAmt).
   const useSnowSss = () => biomeSnow && !leanMobile
   // The land's own smooth normal, before any relief: what the headlights (#1278) and the sun (#1489) ask first.
-  const baseHeadlightNormal: GroundNode = clipmap?.viewNormal ?? normalViewGeometry
+  const baseHeadlightNormal: GroundNode = surfaceViewNormal ?? normalViewGeometry
   const applyLightingModel = () => {
     if (useSnowSss()) {
       const snow = base.snow.mul(float(1).sub(curRoadPad.paved))
@@ -4140,7 +4147,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     }
     const sx = positionView.dFdx().toVar()
     const sy = positionView.dFdy().toVar()
-    const n = (clipmap?.viewNormal ?? normalView).toVar()
+    const n = (surfaceViewNormal ?? normalView).toVar()
     const out = vec3(0, 1, 0).toVar()
     out.assign(n)
     // Derivatives run unconditionally for uniform 2x2 quad evaluation; skip Mikkelsen cross/normalize on flat/distant ground.
@@ -4600,7 +4607,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         // At a steep contact both draws evaluate the same granite. Keep the
         // zoned ground on gentler slopes and preserve roads and pads.
         const amount = graniteWeight
-        const rock = graniteSurfaceNodes(shadeAt(p), surfaceNormal.y, clipmap?.viewNormal ?? normalView,
+        const rock = graniteSurfaceNodes(shadeAt(p), surfaceNormal.y, surfaceViewNormal ?? normalView,
           zTop, zLine, zSnowOn, resolvedQualityProfile() === 'mobile', amount, float(1))
         material.colorNode = mix(vec3(material.colorNode as GroundNode), rock.colour, amount)
         material.roughnessNode = mix(float(material.roughnessNode as GroundNode), rock.roughness, amount)
