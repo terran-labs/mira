@@ -69,7 +69,7 @@ function triangleBed(xz: N): N {
  * to the single sample before the inner ring starts to morph. Return the
  * same weight for the leaf curl so distant and inland plants stay put. */
 export const drawnPadLift: (xz: N, above: N) => N = Fn(([xz, above]: [N, N]) => {
-  const off = abs(xz.sub(cameraPosition.xz))
+  const off: N = abs(xz.sub(cameraPosition.xz))
   const near = smoothstep(.66, .75, max(off.x, off.y).mul(seaGrid.y)).oneMinus()
   const weight = above.mul(near).toVar(), level = float(0).toVar()
   If(weight.greaterThan(0), () => {
@@ -82,7 +82,7 @@ export const drawnPadLift: (xz: N, above: N) => N = Fn(([xz, above]: [N, N]) => 
   If(weight.greaterThan(0), () => {
     // Reflect odd cells of the checkerboard so the diagonal runs from
     // (0,0) to (1,1). The middle vertex lies along the longer component.
-    const g = xz.div(seaGrid.x).toVar(), i = floor(g).toVar()
+    const g = xz.div(seaGrid.x).toVar(), i: N = floor(g).toVar()
     const odd = fract(i.x.add(i.y).mul(.5)).greaterThan(.25)
     const flip = (p: N) => vec2(select(odd, p.x.oneMinus(), p.x), p.y)
     const f = flip(g.sub(i)).toVar()
@@ -90,7 +90,7 @@ export const drawnPadLift: (xz: N, above: N) => N = Fn(([xz, above]: [N, N]) => 
     Loop(3, ({ i: k }) => {
       const corner = select(k.equal(0), vec2(0), select(k.equal(1), middle, vec2(1)))
       const w = select(k.equal(0), f.x.max(f.y).oneMinus(), select(k.equal(1), abs(f.x.sub(f.y)), f.x.min(f.y)))
-      const at = i.add(flip(corner)).mul(seaGrid.x).toVar()
+      const at: THREE.Node<'vec2'> = i.add(flip(corner)).mul(seaGrid.x).toVar()
       const shoal = shoalNode(level.sub(triangleBed(at)), seaShoal)
       const swell = seaSurfaceNode(at, level).sub(level)
       const lift = swell.add(detailHeight(at, seaGrid.x)).add(rippleField.rippleLift(at))
