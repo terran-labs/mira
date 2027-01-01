@@ -7,7 +7,7 @@ import { ARCH_PALETTES } from '../../src/world/architecture/grammar'
 import { PeriluneMachinery } from '../../src/world/architecture/periluneMachinery'
 import { FIXED_DT, initPhysics, RAPIER } from '../../src/core/physics'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
-import { bridge, jumps, lunarCircuit, raceLanes, roadMesh, sweeper } from '../../src/world/architecture/lunarCircuit'
+import { offset, bridge, jumps, lunarCircuit, raceLanes, roadMesh, sweeper } from '../../src/world/architecture/lunarCircuit'
 import { harness } from '../vehicles2/harness'
 
 beforeAll(initPhysics)
@@ -21,24 +21,37 @@ it('separates the jump lanes and joins both banks to the moving crossing', () =>
     // The open ground between the decks fits another full lane.
     expect(Math.abs(a.x-b.x)-width).toBeGreaterThan(width)
   }
-  for (const [a,b] of [['return','weave-in'], ['weave-out','south'], ['land8','weave-west'],
-    ['weave-west','west'], ['west','jump16']]) {
-    const end = rows(a).at(-1)!, start = rows(b)[0]
-    for (let i = 0; i < 3; i++) {
-      expect(end.centre[i]).toBeCloseTo(start.centre[i])
-      expect(end.right[i]).toBeCloseTo(start.right[i])
-      expect(end.up[i]).toBeCloseTo(start.up[i])
+  // Walk every join once, including the last one back to the first.
+  // Only a paired flight or the moving bridge can interrupt the surface.
+  for (const [index, road] of roads.entries()) {
+    const next = roads[(index+1)%roads.length]
+    const end = road.rows.at(-1)!, start = next.rows[0]
+    const jump = jumps.find(j => road.id === 'jump'+j.degrees)
+    if (jump) {
+      expect(next.id).toBe('land'+jump.degrees)
+      expect(start.centre[2]-end.centre[2]).toBeCloseTo(jump.direction*jump.gap)
+      expect(start.centre[1]).toBeCloseTo(end.centre[1])
+      expect(start.up[2]).toBeCloseTo(-end.up[2])
+    } else if (road.id !== 'weave-in') {
+      for (const side of [-1,0,1]) for (let i=0; i<3; i++) {
+        expect(offset(end,side*end.half)[i],road.id).toBeCloseTo(offset(start,side*start.half)[i])
+        expect(end.right[i]).toBeCloseTo(start.right[i])
+        expect(end.up[i]).toBeCloseTo(start.up[i])
+      }
     }
   }
-  const approach = rows('weave-in').at(-1)!.centre, exit = rows('weave-out')[0].centre
+  const approach = rows('weave-in').at(-1)!.centre, exit = rows('access')[0].centre
   expect(approach[0]).toBeCloseTo(exit[0])
   expect(exit[2]-approach[2]).toBeCloseTo(bridge.count*bridge.length)
 })
 
-for (const jump of jumps) it.each([9.81, 1.62])('clears the open '+jump.degrees+' degree jump and lands on tyres at %f m/s²', gravity => {
+for (const jump of jumps) it.each([[9.81,1],[1.62,1],[9.81,-1],[1.62,-1]])('clears the '+jump.degrees+' degree gap at %f m/s² in direction %i', (gravity,sign) => {
   const h = harness(gravity, false)
   try {
-    const { x, start, lip, direction, degrees, gap } = jump
+    const { x, degrees, gap } = jump
+    const direction = jump.direction*sign
+    const lip = jump.lip + (sign > 0 ? 0 : jump.direction*gap)
+    const start = lip-direction*50
     const mesh = roadMesh(roads)
     h.world.createCollider(RAPIER.ColliderDesc.trimesh(mesh.vertices, mesh.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES))
     h.world.step()
@@ -55,7 +68,7 @@ for (const jump of jumps) it.each([9.81, 1.62])('clears the open '+jump.degrees+
     const seq = buggy.teleportSeq
     buggy.body.setLinvel({ x:0, y:0, z:direction*19 }, true)
     let flight = false
-    const end = rows('land'+degrees).at(-1)!.centre[2]
+    const end = (sign > 0 ? rows('land'+degrees).at(-1)! : rows('jump'+degrees)[0]).centre[2]
     for (let i = 0; i < 1200; i++) {
       const p = buggy.body.translation()
       if (direction*(p.z-end) > 0 || p.y < -2) break
@@ -183,7 +196,7 @@ it('moves the only wheel support across the bridge gap and bumps a stationary Bu
   } finally { dispose(); h.world.free() }
 })
 
-it('lets a Buggy cross both moving decks when they line up', () => {
+it.each([1,-1])('lets a Buggy cross both moving decks in direction %i', sign => {
   const h = harness(9.81,false)
   const { race, dispose } = machines(h.world)
   try {
@@ -192,12 +205,13 @@ it('lets a Buggy cross both moving decks when they line up', () => {
     h.world.createCollider(RAPIER.ColliderDesc.trimesh(mesh.vertices,mesh.indices,RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES))
     Object.assign(h.terrain, { heightAt: () => -45, liquidHeightAt: () => -Infinity, liquidKindAt: () => null })
     const speed = 22, lead = 6
-    const buggy = new MiraBuggy(h.game, h.terrain, new Vector3(crossing,1,bridge.start-lead))
+    const edge = bridge.start+(sign > 0 ? 0 : bridge.count*bridge.length)
+    const buggy = new MiraBuggy(h.game, h.terrain, new Vector3(crossing,1,edge-sign*lead))
     buggy.isLocal = false
-    buggy.body.setRotation({x:0,y:1,z:0,w:0},true)
+    if (sign > 0) buggy.body.setRotation({x:0,y:1,z:0,w:0},true)
     h.world.step()
     h.step(buggy, 80)
-    buggy.body.setLinvel({x:0,y:0,z:speed},true)
+    buggy.body.setLinvel({x:0,y:0,z:sign*speed},true)
     const seq = buggy.teleportSeq
     const length = bridge.count*bridge.length
     for (let i=0; i<200; i++) {
@@ -205,7 +219,7 @@ it('lets a Buggy cross both moving decks when they line up', () => {
       h.step(buggy)
       const p = buggy.body.translation()
       expect(p.y).toBeGreaterThan(0)
-      if (p.z > bridge.start+length+4 && buggy.wheelsGrounded >= 2) {
+      if ((p.z-edge)*sign > length+4 && buggy.wheelsGrounded >= 2) {
         expect(buggy.teleportSeq).toBe(seq)
         return
       }

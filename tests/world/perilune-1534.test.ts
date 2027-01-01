@@ -6,7 +6,7 @@ import { castWheelVolume, createWheelVolumeHit } from '../../src/vehicles/chassi
 import { tyreProbe } from '../../src/vehicles/chassis/WheelSuspension'
 import { initPhysics, loopSurfaces, RAPIER } from '../../src/core/physics'
 import { attachSpaceBaseCollider, buildSpaceBaseGeometry, removeSpaceBaseCollider } from '../../src/world/architecture/meshBuilder'
-import { lunarCircuit, offset } from '../../src/world/architecture/lunarCircuit'
+import { bowl, lunarCircuit, offset } from '../../src/world/architecture/lunarCircuit'
 import { periluneDetail, periluneSite } from '../../src/world/architecture/perilune'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS, planetById } from '../../src/world/planetRecipes'
@@ -48,7 +48,7 @@ it('keeps the same road under the wheels through both banks, the inversion and t
     // Every loop seam shares actual Rapier vertex indices. A single ray
     // exactly on the edge can round outside both triangles in float32.
     const loop = built.collider.loop!
-    const stride = 3 * 6
+    const stride = (bowl.length-1) * 6
     for (let i = 0; i < loop.indices.length; i += 6) {
       if (i >= stride) {
         expect(loop.indices[i]).toBe(loop.indices[i-stride+5])

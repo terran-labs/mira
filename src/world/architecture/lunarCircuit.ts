@@ -21,12 +21,12 @@ const RAD = Math.PI / 180
 const smooth = (t: number) => t * t * (3 - 2 * t)
 const Y: Point = [0, 1, 0], X: Point = [1, 0, 0]
 export const jumps = [
-  { x: -76, degrees: 8, radius: 60, start: 125, lip: 76, gap: 7, direction: -1 },
-  { x: -288, degrees: 16, radius: 60, start: -168, lip: -104, gap: 14, direction: 1 },
-  { x: -394, degrees: 26, radius: 90, start: 161, lip: 76, gap: 17, direction: -1 },
+  { x: -370, degrees: 7, start: 12, lip: -38, gap: 6, direction: -1 },
+  { x: -210, degrees: 9, start: 0, lip: 50, gap: 8, direction: 1 },
 ] as const
 const lane = 11
-export const flatFraction = .8
+export const flatFraction = .55
+export const bowl = [-1, -.85, -.7, -flatFraction, -.18, .18, flatFraction, .7, .85, 1]
 // Spread the descending lane into a runoff. Leave a clear slot between
 // the two feet even at full width.
 const runoff = 17
@@ -38,16 +38,14 @@ export function raceLanes(loop = loopRows()) {
   return { back, crossing: back-weave }
 }
 const bankHalf = 16
-export const landingEnd = -410
 export const bridge = { start: 56, length: 22, count: 2, half: 7, travel: 11 }
 export const sweeper = { z: -78, radius: 18, hub: 2.7 }
-export const recovery = { x: -350, z: 44, half: 14, radius: 86, turn: 332 }
 const ramp = 46, radius = 50
 export const loopLength = TAU*radius + ramp
 const steps = 640
 
 export function offset({ centre: p, right: r, up: u, shoulder, half }: Section, side: number, lift = 0): Point {
-  if (shoulder) lift += shoulder * Math.max(0, (Math.abs(side)/half - flatFraction)/(1-flatFraction))
+  if (shoulder) lift += shoulder * Math.max(0, (Math.abs(side)/half - flatFraction)/(1-flatFraction))**2
   return [p[0] + side*r[0] + lift*u[0], p[1] + side*r[1] + lift*u[1], p[2] + side*r[2] + lift*u[2]]
 }
 
@@ -99,10 +97,9 @@ export function loopRows(): Section[] {
 function bend(x: number, z: number, dir: number, radius: number): Section[] {
   return sample(192, t => {
     const c = Math.cos(Math.PI*t) * dir, s = Math.sin(Math.PI*t) * dir
-    // Roll in before the apex and release the camber over a longer
-    // distance on the faster departure.
+    // Equal run-in and release for racing either way.
     const arc = Math.PI * radius
-    const roll = RAD * 54 * smooth(Math.min(1, t*arc/78, (1-t)*arc/185))
+    const roll = RAD * 61 * smooth(Math.min(1, t*arc/126, (1-t)*arc/126))
     const a = Math.cos(roll), b = Math.sin(roll)
     return {
       centre: [x - radius*c, 0, z - radius*s], half: bankHalf + (dir > 0 ? 8*smooth(Math.min(1, 4*t)) : 0),
@@ -135,25 +132,6 @@ function outerLane(bend: Section[], straight: Section[]) {
   })
 }
 
-/** The last eight metres are tangent to the launch arc. The gap starts
- * at the lip itself. No triangles, piers or guard rails span it. */
-function takeoff({ x, degrees, radius, lip, direction }: typeof jumps[number]): Section[] {
-  const angle = degrees*RAD
-  const toe = lip - direction*(radius*Math.sin(angle) + 8*Math.cos(angle))
-  const from = direction < 0 ? 188 : -208
-  const rows = sample(16, t => row(x, 0, from + (toe-from)*t, 14))
-  for (let i = 1; i <= 48; i++) {
-    const p = angle * i/48
-    rows.push(row(x, radius*(1-Math.cos(p)), toe+direction*radius*Math.sin(p), 14, p))
-  }
-  rows.push(row(x, radius*(1-Math.cos(angle)) + 8*Math.sin(angle), lip, 14, angle))
-  if (direction > 0) for (const r of rows) {
-    r.right = [-1,0,0]
-    r.up = [0, r.up[1], -r.up[2]]
-  }
-  return rows
-}
-
 /** A pair of opposite turns. Both curvature and bank vanish at the
  * joins, so the bridge abutments and the landing zones are level. */
 function chicane(x: number, shift: number, z: number, run: number, half: number) {
@@ -172,111 +150,126 @@ function chicane(x: number, shift: number, z: number, run: number, half: number)
 }
 
 export type Ground = (x: number, z: number) => number
-// The entrance sweeps around the outside of the southern banking. Keep
-// the first straight long enough to line up on dust before the bend.
-export const entrance = { x: 296, z: 484, half: 18 }
-const apronX = -76, turnRadius = 130
-const lead = entrance.x - apronX - turnRadius
-const arc = turnRadius * Math.PI / 2
-const length = lead + arc + entrance.z - turnRadius - end
 
-export function entrancePath(t: number) {
-  const d = length*t
-  const angle = Math.max(0, Math.min(Math.PI/2, (d-lead)/turnRadius))
-  const c = Math.cos(angle), s = Math.sin(angle)
-  const x = entrance.x - Math.min(d, lead) - turnRadius*s
-  const z = entrance.z - turnRadius*(1-c) - Math.max(0, d-lead-arc)
-  return { x, z, c, s }
-}
-
-function driveUp(ground: Ground): Ribbon {
-  const { x, z, half } = entrance
-  let toe = Infinity
-  // Sink the full leading edge, including the two corners of the fascia.
-  for (let i = -10; i <= 10; i++) toe = Math.min(toe, ground(x, z + i*half/10) - .55)
-  // A short climb needs an earlier rise to clear nearby crater lips.
-  // Limit the starting slope on bigger climbs and ease into a flat crest.
-  const power = Math.min(5, Math.max(2, .18*length / -toe))
-  // For steeper sites reduce the entry grade, spreading the rise into
-  // the middle of the climb. Both profiles have zero slope on the apron.
-  const ease = Math.max(0, 2 - .18*length / -toe)
-  return { id: 'access', pier: 16, rows: sample(128, t => {
-    const { x, z, c, s } = entrancePath(t)
-    const y = toe * (1-t)**power * (1+ease*t)
-    const grade = -toe * (1-t)**(power-1) * (power*(1+ease*t) - ease*(1-t)) / length
-    const pitch = Math.atan(grade)
-    const h = Math.sin(pitch)
-    return { centre: [x, y, z], right: [s, 0, -c], up: [h*c, Math.cos(pitch), h*s], half }
-  }) }
-}
-
-/** From between the jumps, pass under the apron, turn back and
- * roll off the grade before joining the shared launch apron. */
-function returnRamp(ground: Ground): Ribbon {
-  const { x, z, half } = recovery
-  let toe = Infinity
-  for (let i = -half; i <= half; i++) toe = Math.min(toe, ground(x+i,z)-.6)
-  const { turn, radius } = recovery
-  const lead = turn-z, arc = Math.PI*radius
-  const run = lead+arc+turn-end
-  return { id: 'recovery', pier: 16, rows: sample(160, t => {
-    const d = run*t
-    const angle = Math.max(0, Math.min(Math.PI, (d-lead)/radius))
-    const c = Math.cos(angle), s = Math.sin(angle)
-    const grade = -toe/(run*.9)
-    const remaining = run-d, crest = .2*run
-    const y = remaining < crest ? -grade*remaining**2/(2*crest) : toe+grade*d
-    const pitch = Math.atan(grade*Math.min(1, remaining/crest))
-    const h = Math.sin(pitch)
-    return {
-      centre: [x+radius*(1-c), y, z+Math.min(lead,d)+radius*s-Math.max(0,d-lead-arc)],
-      half, right: [-c,0,s], up: [-s*h, Math.cos(pitch), -c*h],
+// Each end of the flight is the other direction's launch ramp. Keep the
+// last eight metres tangent to the arc so both axles leave at the same pitch.
+function flight({ x, degrees, gap, lip, direction }: typeof jumps[number], from: number, to: number): Ribbon[] {
+  const angle = degrees*RAD, radius = 75
+  const width = radius*Math.sin(angle) + 8*Math.cos(angle)
+  return [1, -1].map(sign => {
+    const edge = sign > 0 ? lip : lip + direction*gap
+    const toe = edge - sign*direction*width
+    const start = sign > 0 ? from : to
+    const rows = sample(48, t => row(x, 0, start+(toe-start)*t, bankHalf))
+    for (let i = 1; i <= 32; i++) {
+      const p = angle*i/32
+      rows.push(row(x, radius*(1-Math.cos(p)), toe+sign*direction*radius*Math.sin(p), bankHalf, sign*p))
     }
-  }) }
+    rows.push(row(x, radius*(1-Math.cos(angle))+8*Math.sin(angle), edge, bankHalf, sign*angle))
+    if (direction > 0) for (const r of rows) {
+      r.right = [-1,0,0]
+      r.up = [0,r.up[1],-r.up[2]]
+    }
+    if (sign < 0) rows.reverse()
+    return { id: (sign > 0 ? 'jump' : 'land') + degrees, rows, pier: 16 }
+  })
+}
+
+const west = -370
+const south = 416
+const turn = 124
+const crossingEnd = bridge.start + bridge.count*bridge.length
+export const entrance = { x: raceLanes().crossing, z: 348 }
+export const recovery = { x: west, z: 348 }
+export const gateHalfLength = 32
+export const gateHeight = .065
+
+/** A flat, open-sided stretch at the bottom of each dip. The ramps meet
+ * the regolith and the high road with zero pitch. Pitch and bank rotate
+ * about independent axes so the tyres see the same normal as the deck. */
+function basin(ground: Ground): Ribbon[] {
+  const back = entrance.x
+  const arc = turn*Math.PI/2
+  const span = back-west-2*turn
+  const start = south-entrance.z
+  const between = 2*(start+arc)+span
+  const gates = [entrance,recovery].map(p => ground(p.x,p.z)+gateHeight)
+  const decks: Ribbon[] = []
+  // Distance is measured from the east gate. The two gates are level
+  // with their own patch of dust even across a sloping crater floor.
+  function section(id: string, first: number, last: number, count: number) {
+    decks.push({ id, pier: 16, rows: sample(count, t => {
+      const d = first+(last-first)*t
+      const east = d <= between/2
+      const local = east ? d : between-d
+      const a = Math.max(0, Math.min(Math.PI/2, (local-start)/turn))
+      const corner = Math.min(local, start)
+      const c = Math.cos(a), s = Math.sin(a)
+      const x = (east ? back : west) + (east ? -1 : 1) *
+        (turn*(1-c)+Math.max(0,local-start-arc))
+      const z = entrance.z+corner+turn*s
+      const run = entrance.z-crossingEnd-gateHalfLength
+      const f = Math.max(0, Math.min(1, (Math.abs(local)-gateHalfLength)/run))
+      const low = gates[east ? 0 : 1]
+      const pitch = Math.atan(-low*6*f*(1-f)/run*Math.sign(local)*(east ? 1 : -1))
+      const roll = 38*RAD*Math.sin(2*a)**2
+      const b = Math.cos(roll), h = Math.sin(roll)
+      const nx = east ? -c : c, nz = -s
+      const px = s*Math.sin(pitch), pz = nx*Math.sin(pitch), py = Math.cos(pitch)
+      return {
+        centre: [x, low*(1-smooth(f)), z], half: bankHalf,
+        right: [b*nx-h*px, -h*py, b*nz-h*pz], up: [h*nx+b*px,b*py,h*nz+b*pz],
+        shoulder: 3*smooth(Math.min(1, f*3)),
+      }
+    }) })
+  }
+  const length = entrance.z-crossingEnd
+  section('access', -length, start, 128)
+  section('south', start, between-start, 272)
+  section('recovery', between-start, between+length, 128)
+  return decks
 }
 
 export function lunarCircuit(ground: Ground): Ribbon[] {
   const loop = loopRows()
   const [out, , exitZ] = loop[steps].centre
-  const { back, crossing } = raceLanes(loop)
-  const straight = (x: number, from: number, to: number, count: number, half = lane) =>
-    sample(count, t => row(x, 0, from + (to-from)*t, half))
+  const { back } = raceLanes(loop)
+  const north = bend((back+out)/2, -end, 1, northRadius)
+  const returning = sample(64, t => ({
+    ...row(back, 0, -end+(end-52)*t, bankHalf + 8*smooth(Math.max(0,1-t*1.6))),
+    right: [-1,0,0] as Point,
+  }))
+  const western = bend(west+105, -end, 1, 105)
+  for (const r of western) r.half = bankHalf
   const roads: Ribbon[] = [
-    { id: 'approach', rows: straight(0, end, -exitZ, 48).map((r, i) =>
-      ({ ...r, half: lane + (bankHalf-lane)*smooth(Math.max(0, Math.min(1, (22-i)/16))) })), pier: 12 },
+    { id: 'approach', rows: sample(64, t => row(0, 0, end-t*(end+exitZ),
+      lane+(bankHalf-lane)*smooth(1-t))), pier: 12 },
     { id: 'loop', rows: loop, pier: 0 },
-    { id: 'exit', rows: sample(48, t => row(out, 0, exitZ - t*(end+exitZ),
-      runoff - (runoff-bankHalf)*smooth(Math.max(0, (t-.3)/.7)))), pier: 12 },
-    { id: 'north', rows: bend((back+out)/2, -end, 1, (back-out)/2), pier: 32 },
-    { id: 'return', rows: straight(back, -end, -52, 64, bankHalf).map((r, i) =>
-      ({ ...r, half: bankHalf + 8*smooth(Math.max(0, 1-i/40)), right: [-1,0,0] })), pier: 12 },
+    { id: 'exit', rows: sample(64, t => row(out, 0, exitZ-t*(end+exitZ),
+      runoff-(runoff-bankHalf)*smooth(t))), pier: 12 },
+    { id: 'north', rows: north, pier: 32 },
+    { id: 'return', rows: returning, pier: 12 },
     { id: 'weave-in', rows: chicane(back, -weave, -52, bridge.start+52, bankHalf), pier: 12 },
-    { id: 'weave-out', rows: chicane(crossing, weave, bridge.start+bridge.count*bridge.length, end-bridge.start-bridge.count*bridge.length, bankHalf), pier: 12 },
-    { id: 'south', rows: bend(back/2, end, -1, back/2), pier: 24 },
+    ...basin(ground),
+    ...flight(jumps[0], crossingEnd, -end),
+    { id: 'west', rows: western, pier: 24 },
+    { id: 'weave-west', rows: chicane(west+210,-50,-end,120,bankHalf), pier: 12 },
+    ...flight(jumps[1], 120-end, end),
+    { id: 'hook', rows: bend(-105,end,-1,105), pier: 24 },
   ]
-  outerLane(roads.find(r => r.id === 'north')!.rows, roads.find(r => r.id === 'return')!.rows)
-  for (const jump of jumps) {
-    const { x, degrees, lip, direction, gap } = jump
-    roads.push({ id: 'jump' + degrees, rows: takeoff(jump), pier: 16 })
-    const to = degrees === 8 ? -52 : degrees === 16 ? 188 : landingEnd
-    const rows = straight(x, lip+direction*gap, to, degrees === 26 ? 128 : 80, 14)
-    if (direction > 0) for (const r of rows) r.right = [-1,0,0]
-    roads.push({ id: 'land' + degrees, rows, pier: 16 })
-  }
-  // The short flight leads into a second lap. Turn west to come back
-  // along the middle jump in the opposite direction. The high jump has
-  // its own long clear landing for low gravity.
-  roads.push({ id: 'weave-west', rows: chicane(-76, -46, -52, -156, 14), pier: 12 })
-  const west = bend(-205, -208, 1, 83)
-  for (const r of west) {
-    r.centre[0] = -410-r.centre[0]
-    r.right = [r.right[0], -r.right[1], -r.right[2]]
-    r.up[0] *= -1
-    r.half = 14
-  }
-  roads.push({ id: 'west', rows: west, pier: 24 })
-  roads.push({ id: 'apron', rows: straight(-212, end, 188, 8, 196), pier: 6 })
-  roads.push(driveUp(ground), returnRamp(ground))
+  for (const { id, rows } of roads) rows.forEach((r,i) => {
+    const t = i/(rows.length-1)
+    if (id === 'loop') return
+    let height = 3
+    if (id === 'approach') height *= 1-smooth(t)
+    if (id === 'exit') height *= smooth(t)
+    // Give the rotor tips clearance and flatten the two bridge seams.
+    if (id === 'return') height *= smooth(Math.max(0,1.6-2*t))
+    if (id === 'weave-in') height *= Math.sin(Math.PI*t)**2
+    if (id === 'access') r.shoulder! *= smooth(Math.min(1,t*6))
+    r.shoulder ??= height
+  })
+  outerLane(north,returning)
   return roads
 }
 
@@ -296,12 +289,8 @@ export function roadMesh(roads: readonly Ribbon[]) {
   }
   // Short facets across a twisting bank keep its triangle normals close
   // to the design roll, including on the flared departure.
-  const bank = Array.from({ length: 10 }, (_, j) => 2*j/9-1)
-  for (const { rows, id } of roads) {
-    // The centre is a single panel so a tyre following the stripe never
-    // tracks along a lengthwise seam. The two wings carry the shoulders.
-    const sides = id === 'loop' ? [-1, -flatFraction, flatFraction, 1]
-      : id.startsWith('weave') || ['north', 'south', 'west', 'return', 'approach', 'exit'].includes(id) ? bank : [-1, 1]
+  for (const { rows } of roads) {
+    const sides = bowl
     let prev: number[] = [], outer: number[] = []
     for (const r of rows) {
       const curr: number[] = []
