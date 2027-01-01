@@ -106,6 +106,8 @@ const VILLAGE_OUTFITS: readonly OutfitPlan[] = [
   { pieces: ['scarf', 'hat'], bodySlot: 'primary', accentSlot: 'accent', hatSlot: 'primary', scarfSide: 1 },
 ]
 
+const outfitOf = (target: YetiWardrobeTarget) => VILLAGE_OUTFITS[target.index % VILLAGE_OUTFITS.length]
+
 interface MeshBuilder {
   readonly positions: number[]
   readonly normals: number[]
@@ -120,11 +122,12 @@ interface MeshBuilder {
 }
 
 function makeHold(
-  b: YetiSkeleton,
+  target: YetiWardrobeTarget,
   profile: AgeProfile,
   g: number,
   restPos: ReadonlyMap<THREE.Object3D, THREE.Vector3>,
 ): { bones: THREE.Object3D[]; torso: Hold; armHolds: [Hold, Hold]; skullBone: THREE.Object3D } {
+  const b = target.bones
   const { root, height: y } = b
   const at = (bone: THREE.Object3D) => restPos.get(bone)!.clone()
   const up = new V(0, 1, 0), down = new V(0, -1, 0)
@@ -158,13 +161,17 @@ function makeHold(
       if (belly) shares.set(b.chest, (shares.get(b.chest) ?? 0) + trunk * belly * upper)
     },
   }
+  const short = outfitOf(target).pieces.includes('short-sweater')
   const armHolds = b.arms.map(arm => {
     const sh = at(arm.upper), el = at(arm.lower)
+    // The short cuff sits on the upper arm. Keep its original hold so the
+    // forearm cannot pull the hem across the skin when the child waves.
+    const drop = short ? .085 : .25
     return strand(root, torso, [
       // Carry the chest's white band on the same shoulder weights. Hand the
       // sleeve to the upper arm below the band, before the elbow bends.
-      link(arm.upper, sh.clone().add(new V(0, -.25 * profile.arm, 0)), down, .20 * profile.arm),
-      link(arm.lower, el, down, .25 * profile.arm),
+      link(arm.upper, sh.clone().add(new V(0, -drop * profile.arm, 0)), down, (short ? .185 : .20) * profile.arm),
+      link(arm.lower, el, down, (short ? .205 : .25) * profile.arm),
     ])
   }) as [Hold, Hold]
   // Unified 13-bone skeleton order across every Yeti so WebGPU compiles ONE single pipeline.
@@ -525,7 +532,7 @@ function* buildYetiOutfitGeometry(
   const g = profile.girth * 1.03
   const b = target.bones
   const { bones, torso, armHolds, skullBone } = hold
-  const outfit = VILLAGE_OUTFITS[target.index % VILLAGE_OUTFITS.length]
+  const outfit = outfitOf(target)
   const pick = (slot: OutfitPlan['bodySlot']) => new THREE.Color(cycle.palette[slot])
   const bodyColor = pick(outfit.bodySlot)
   const accentColor = pick(outfit.accentSlot)
@@ -590,8 +597,8 @@ function* buildYetiOutfitGeometry(
         // course on the hinge and spend the straight upper arm's rows here.
         const bend = (el.y - cuffY) / profile.arm
         const sleeve = short
-          ? mobile ? [0, .026, .22 * seam, .5 * seam, .78 * seam]
-            : [0, .011, .03, .075, .34 * seam, .5 * seam, .7 * seam, .87 * seam]
+          ? mobile ? [0, .026, .16 * span, .4 * span, .8 * seam]
+            : [0, .011, .03, .075, .24 * span, .55 * seam, .7 * seam, .87 * seam]
           : mobile ? [0, .028, bend - .148, bend, bend + .164]
             : [0, .009, .032, bend - .212, bend - .105, bend, bend + .105, bend + .212]
         const bands = mobile ? [...sleeve, seam, span - .084, span - .016]
@@ -605,7 +612,9 @@ function* buildYetiOutfitGeometry(
           const zCenter = sh.z * (1 + .08 * sin(PI * tArm))
           const rx = THREE.MathUtils.lerp(.26, .20, tArm) * g + furEase * .92
           const rz = THREE.MathUtils.lerp(.22, .18, tArm) * g + furEase * .92
-          const cuffFlare = .01 * (1 - smooth(h, .028, .15)) - .041 * Math.max(0, 1 - h / .032) ** 3
+          const cuffFlare = short
+            ? .016 * (1 - smooth(h, .03, .085)) - .034 * (1 - smooth(h, 0, .026))
+            : .01 * (1 - smooth(h, .028, .15)) - .041 * Math.max(0, 1 - h / .032) ** 3
           // The forearm folds toward +X. Give the opposite side enough
           // ease to keep a round bow as the two bone weights cross.
           const elbow = short ? 0 : .064 * profile.arm * (1 - smooth(Math.abs(h - bend), 0, .28))
@@ -772,7 +781,7 @@ export function createYetiCelebrationWardrobe(
   function atRest(target: YetiWardrobeTarget) {
     const profile = AGE_PROFILES[target.age]
     const restPos = captureRestPositions(target.bones)
-    const hold = makeHold(target.bones, profile, profile.girth * 1.03, restPos)
+    const hold = makeHold(target, profile, profile.girth * 1.03, restPos)
     const inverses = hold.bones.map(bone => restOf(bone, target.root).invert())
     const layers = coats.filter(m => m.skeleton.bones.some((bone: THREE.Object3D) => bone === target.bones.pelvis))
       .map(mesh => ({ mesh, bare: mesh.geometry, resting: mesh.geometry, tucked: undefined as TuckedCoat | undefined }))
