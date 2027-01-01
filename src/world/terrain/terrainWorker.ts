@@ -67,7 +67,7 @@ scope.onmessage = async event => {
   }
   if (event.data.kind === 'cavesFromPage') { caveJob.fromPage(event.data); return }
   if (event.data.kind === 'cavesOver') { caveJob.end(event.data.caves); return }
-  if (event.data.kind === 'caveFull') { caveJob.full(event.data.caves, event.data.index, event.data.hall); return }
+  if (event.data.kind === 'caveFull') { caveJob.full(event.data.caves, event.data.index, event.data.hall, event.data.phone); return }
   // Planet maps painted off the main thread for the lobby galaxy (#476: shares the terrain worker bundle) and for the sky (skyPlanetAtlas.ts).
   if (event.data.kind === 'planetMap') {
     const { key, id, seed, width, height, overrides, relief, resolution } = event.data

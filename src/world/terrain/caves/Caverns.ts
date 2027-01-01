@@ -32,6 +32,7 @@ import type { TerrainMaterial } from '../material'
 import type { GroundTiles } from '../groundTiles'
 import { cavernStands } from './cavernStands'
 import { nearOneCavern } from './cavernLayout'
+import { RockPart, cutRockSteps, openingsOf, showParts } from './deep/rockParts'
 import type { HeightSampler } from '../sampler'
 import { worldSpringCaveGlow } from '../springCaveLayout'
 import { perlin, smoothstep } from '../noise'
@@ -128,6 +129,8 @@ function hasMinerals(c: CavernPlacement): boolean {
 export const NEAR_LRU_CAP = 4
 
 export { nearVoxel }
+/** An eye or a vehicle this near a great cave's walls (m), and under the land, counts as in it: a chase camera stands back. */
+const UNDER_ROOF = 12
 /** Materialize near mesh + trimesh when any bot or remote vehicle is within clearRadius + this distance (m). */
 const MOVER_BUILD_MARGIN = 160
 /**
@@ -250,6 +253,8 @@ interface CavernLevel {
   rockProfile?: ReturnType<typeof rockProfile>
   ground: THREE.Mesh
   rock: THREE.Mesh
+  /** A great cave's rock in parts, each drawn where it can be seen (#1999). Children of `rock`, which is then not drawn itself. */
+  parts?: RockPart[]
 }
 
 interface CavernEntry {
@@ -298,6 +303,8 @@ export interface CavernStats {
   collider: number
   /** Milliseconds building the volumes, both levels. */
   ms: number
+  /** Great caves begun on the page, which has them only where no worker answers (#1999). */
+  onPage?: number
 }
 
 function groundGeometry(v: CavernVolume, useCaveRock: boolean, useCavityAO: boolean): THREE.BufferGeometry {
@@ -396,8 +403,14 @@ function lampSurface(outer: THREE.BufferGeometry, paint: THREE.BufferGeometry): 
 
 /** A level's outer rock mesh, if it has one. */
 function* outerOf(rock: THREE.Mesh): Iterable<THREE.Mesh> {
-  for (const c of rock.children) if ((c as THREE.Mesh).isMesh) yield c as THREE.Mesh
+  for (const c of rock.children) if ((c as THREE.Mesh).isMesh && !(c instanceof RockPart)) yield c as THREE.Mesh
 }
+
+/** The mesh that draws a level's rock: of a great cave, one part. */
+const drawnRock = (level: CavernLevel): THREE.Mesh => level.parts?.[0] ?? level.rock
+
+/** A cave's cell at full detail, on this page. */
+const cellOf = (c: CavernPlacement): number => nearVoxel(c, resolvedQualityProfile() === 'mobile')
 
 /**
  * A mesh as a clipmap inset (clipmapField.ts): its positions, and `insetFrame` = its geometric
@@ -1241,12 +1254,17 @@ export class Caverns implements System {
         rock.userData.mouthPaint = true
       }
     }
+    let parts: RockPart[] | undefined
     for (const mesh of [ground, rock]) {
       const usesClipmap = mesh === ground && Boolean(meshGround)
       // The hill casts through terrainShade. Keep local rock shadows for the desktop interior.
-      mesh.castShadow = mesh === rock ? receiveShadow && voxel === nearVoxel(placement) : !usesClipmap
+      mesh.castShadow = mesh === rock ? receiveShadow && voxel === cellOf(placement) : !usesClipmap
       if (mesh === rock && mesh.castShadow && lipShadow?.length) castAlso(rock, lipShadow)
       mesh.receiveShadow = usesClipmap ? true : receiveShadow
+      if (mesh === rock && placement.deep) {
+        parts = yield* cutRockSteps(rock, placement.x - placement.centreX, placement.z - placement.centreZ)
+        for (const part of parts) { freezeMatrix(part); rock.add(part) }
+      }
       mesh.visible = visible
       mesh.position.set(wx, 0, wz)
       mesh.updateMatrix()
@@ -1256,7 +1274,7 @@ export class Caverns implements System {
     }
     ground.name = `cavern-ground-${voxel}m`
     rock.name = `cavern-rock-${voxel}m`
-    return { ground, rock, rockProfile: placement.yetiSanctuary ? rockProfile(rockGeo, outerGeo) : undefined }
+    return { ground, rock, parts, rockProfile: placement.yetiSanctuary ? rockProfile(rockGeo, outerGeo) : undefined }
   }
 
   private evictNear(entry: CavernEntry): void {
@@ -1379,7 +1397,7 @@ export class Caverns implements System {
     const held = this.takeHeld(entry)
     const c = entry.placement
     const volume = held?.volume ?? this.fromWorker?.takeFull(this.sampler.data, c)
-      ?? (c.yetiSanctuary ? drain(cavernVolumeSteps(this.sampler.data, c, nearVoxel(c), 1.5)) : buildCavernVolume(this.sampler.data, c, nearVoxel(c)))
+      ?? (c.yetiSanctuary ? drain(cavernVolumeSteps(this.sampler.data, c, nearVoxel(c), 1.5)) : buildCavernVolume(this.sampler.data, c, cellOf(c)))
     const wondersPlan = planCavernWonders(this.sampler.data, c, volume)
     this.attachNear(entry, volume, wondersPlan, wx, wz, markCurve, movers, null, held?.surface)
   }
@@ -1402,7 +1420,7 @@ export class Caverns implements System {
     const c = pending.entry.placement
     const volume = pending.volume ?? this.fromWorker?.takeFull(this.sampler.data, c)
       ?? pending.stepper?.finish()
-      ?? (c.yetiSanctuary ? drain(cavernVolumeSteps(this.sampler.data, c, nearVoxel(c), 1.5)) : buildCavernVolume(this.sampler.data, c, nearVoxel(c)))
+      ?? (c.yetiSanctuary ? drain(cavernVolumeSteps(this.sampler.data, c, nearVoxel(c), 1.5)) : buildCavernVolume(this.sampler.data, c, cellOf(c)))
     const wondersPlan = pending.wondersPlan ?? planCavernWonders(this.sampler.data, pending.entry.placement, volume)
     const prepared = pending.preparing ? drain(pending.preparing) : pending.prepared
     this.attachNear(pending.entry, volume, wondersPlan, wx, wz, markCurve, movers, prepared, pending.surface)
@@ -1422,7 +1440,7 @@ export class Caverns implements System {
     const submerged = isSubmergedCavern(entry.placement), c = entry.placement
     // Before any mesh is made: given up between two of them, nothing is left behind.
     const finds = hasMinerals(c) ? yield* caveFindsSteps(this.sampler.data, c, volume) : []
-    const near = yield* this.buildLevelMeshes(volume, entry.placement, nearVoxel(entry.placement), wx, wz, !this.lazyNear, submerged, false, finds)
+    const near = yield* this.buildLevelMeshes(volume, entry.placement, cellOf(entry.placement), wx, wz, !this.lazyNear, submerged, false, finds)
     this.interiorFits.get(middleOf(entry.placement))?.(near.rock)
     const sunShare = entry.far.ground.userData.caveSunShare
     if (sunShare !== undefined) {
@@ -1560,7 +1578,13 @@ export class Caverns implements System {
   }
 
   private buildFarEntry(c: CavernPlacement): CavernEntry {
-    return this.addFarEntry(c, this.fromWorker?.take(this.sampler.data, c) ?? buildCavernVolume(this.sampler.data, c, 2))
+    return this.addFarEntry(c, this.fromWorker?.take(this.sampler.data, c) ?? buildCavernVolume(this.sampler.data, this.onPage(c), 2))
+  }
+
+  /** Count a great cave the page is about to mesh itself. */
+  private onPage(c: CavernPlacement): CavernPlacement {
+    if (c.deep) this.stats.onPage = (this.stats.onPage ?? 0) + 1
+    return c
   }
 
   private *farEntrySteps(c: CavernPlacement, eagerNear = false): Generator<SliceStep, void> {
@@ -1592,7 +1616,7 @@ export class Caverns implements System {
   fromWorker: WorkerCaves | null = null
 
   private *farVolumeSteps(c: CavernPlacement): Generator<SliceStep, CavernVolume> {
-    return this.fromWorker?.take(this.sampler.data, c) ?? (yield* cavernVolumeSteps(this.sampler.data, c, 2, c.yetiSanctuary ? 1.5 : undefined))
+    return this.fromWorker?.take(this.sampler.data, c) ?? (yield* cavernVolumeSteps(this.sampler.data, this.onPage(c), 2, c.yetiSanctuary ? 1.5 : undefined))
   }
 
   /** True while the worker is still at work on this cave. */
@@ -1655,11 +1679,12 @@ export class Caverns implements System {
   private *pendingFarSteps(): Generator<SliceStep, void> {
     while (this.pendingFar.length > 0) {
       // What has come from the worker first, and what it will not send; what is still coming last.
-      const next = this.farNow = this.pendingFar.find(c => !this.isComing(c)) ?? this.pendingFar[0]
+      // A great cave comes after the others even so: nothing makes the page do its work in one go (#1999).
+      const next = this.farNow = this.pendingFar.find(c => !c.deep && !this.isComing(c)) ?? this.pendingFar.find(c => !c.deep || !this.isComing(c)) ?? this.pendingFar[0]
       try {
         const volume = yield* this.farVolumeSteps(next)
         yield
-        this.addFarEntry(next, volume)
+        if (next.deep) yield* this.addFarSteps(next, volume); else this.addFarEntry(next, volume)
       } finally {
         // Also when it threw: one bad cave is not tried again, and does not keep the rest.
         this.pendingFar.splice(this.pendingFar.indexOf(next), 1)
@@ -1680,14 +1705,17 @@ export class Caverns implements System {
 
   /**
    * Go on with the caves still to build for about `budgetMs`. True once every cave stands. With a
-   * limit it leaves those the worker is still at work on; without one it builds them here.
+   * limit it leaves those the worker is still at work on; without one it builds them here. A great cave is
+   * ten of them: it waits for the worker either way, and without one it is made a few milliseconds a call (#1999).
    */
   private buildPendingFar(budgetMs: number): boolean {
     if (!this.pendingFar.length && !this.farWork) return true
     this.farWork ??= this.pendingFarSteps()
-    const until = performance.now() + budgetMs
+    let until = performance.now() + budgetMs
     do {
-      if (budgetMs < Infinity && this.onlyWaiting()) return false
+      const great = this.farNow ? Boolean(this.farNow.deep) : this.pendingFar.every(c => c.deep)
+      if (great) until = Math.min(until, performance.now() + NON_URGENT_SLICE_BUDGET_MS)
+      if ((great || budgetMs < Infinity) && this.onlyWaiting()) return false
       if (this.stepPendingFar()) return true
     } while (performance.now() < until)
     return false
@@ -1729,7 +1757,7 @@ export class Caverns implements System {
       const px = this.lastSyncX, pz = this.lastSyncZ
       this.lastSyncX = NaN
       this.lastSyncZ = NaN
-      this.syncColliders(px, pz)
+      this.syncColliders(px, pz, undefined, this.driverY)
     }
   }
 
@@ -1739,7 +1767,7 @@ export class Caverns implements System {
    * attaches one; beyond it a built cavern and a deferred one collide the same (not at all), and the
    * warm-up can build it in pieces.
    */
-  private buildPendingFarNear(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
+  private buildPendingFarNear(px: number, pz: number, movers?: readonly RAPIER.RigidBody[], py?: number): void {
     const size = this.sampler.data.size
     let built = false
     for (let i = this.pendingFar.length - 1; i >= 0; i--) {
@@ -1747,7 +1775,7 @@ export class Caverns implements System {
       const reach = c.clearRadius + URGENT_COLLIDER_MARGIN
       const reachSq = reach * reach
       let dx = wrapDelta(px, c.centreX, size), dz = wrapDelta(pz, c.centreZ, size)
-      let near = dx * dx + dz * dz <= reachSq
+      let near = dx * dx + dz * dz <= reachSq && (!c.deep || this.canEnter(c, px, pz, py))
       for (let j = 0; !near && movers && j < movers.length; j++) {
         const body = movers[j]
         if (!body.isValid()) continue
@@ -1755,7 +1783,7 @@ export class Caverns implements System {
         if (!Number.isFinite(t.x + t.z)) continue
         dx = wrapDelta(t.x, c.centreX, size)
         dz = wrapDelta(t.z, c.centreZ, size)
-        near = dx * dx + dz * dz <= reachSq
+        near = dx * dx + dz * dz <= reachSq && (!c.deep || this.canEnter(c, t.x, t.z, t.y))
       }
       if (!near) continue
       if (c === this.farNow) while (this.farNow === c) this.stepPendingFar()
@@ -1772,6 +1800,22 @@ export class Caverns implements System {
     // draw; the reset above makes its next call seat the new meshes.
     // Make this call walk the entries even if the player has not moved since the last one.
     this.hasDeferredNear = true
+  }
+
+  /**
+   * True where a vehicle could be on the rock of a great cave within a second or two: by an opening, or under its roof already
+   * (#1999). Whoever drives over it stands on the land, and can wait for the worker. An unknown height counts as under the roof.
+   */
+  private canEnter(c: CavernPlacement, x: number, z: number, y = -1e4): boolean {
+    const size = this.sampler.data.size
+    return openingsOf(c).some(o => Math.hypot(wrapDelta(x, o.x, size), wrapDelta(z, o.z, size)) < o.radius + URGENT_COLLIDER_MARGIN)
+      || nearOneCavern(this.sampler.data, c, x, z, UNDER_ROOF, y)
+  }
+
+  /** True when this cave's coarse surface is to be solid now, for a vehicle at (x, y, z) in its urgent ring. Of a great cave all
+   * tiles in one go are 40 ms: for a vehicle over it they are made a few a frame, as for one still on its way (#1999). */
+  private mustStand(entry: CavernEntry, x: number, z: number, y?: number): boolean {
+    return !entry.placement.deep || entry.coarse?.whole === true || this.canEnter(entry.placement, x, z, y)
   }
 
   /** Build the caves still to come while the entry's shaders compile, a piece at a time (#151, #904). */
@@ -1810,7 +1854,9 @@ export class Caverns implements System {
         return dx * dx + dz * dz <= r * r
       }
       const nearestIdx = nearestCavern(data)
-      yield* this.farEntrySteps(caverns[nearestIdx], Boolean(caverns[nearestIdx].yetiSanctuary && nearSpawn(caverns[nearestIdx])))
+      // A great cave is left to the worker, even the nearest (#1999).
+      if (caverns[nearestIdx].deep) this.pendingFar.push(caverns[nearestIdx])
+      else yield* this.farEntrySteps(caverns[nearestIdx], Boolean(caverns[nearestIdx].yetiSanctuary && nearSpawn(caverns[nearestIdx])))
       for (let i = 0; i < caverns.length; i++) {
         if (i === nearestIdx) continue
         const yetiNear = Boolean(caverns[i].yetiSanctuary && nearSpawn(caverns[i]))
@@ -1818,7 +1864,7 @@ export class Caverns implements System {
         else this.pendingFar.push(caverns[i])
       }
     } else {
-      for (const c of caverns) yield* this.farEntrySteps(c, Boolean(c.yetiSanctuary))
+      for (const c of caverns) if (this.deferFar && c.deep) this.pendingFar.push(c); else yield* this.farEntrySteps(c, Boolean(c.yetiSanctuary))
     }
     this.sunCursor = 0
     this.lastSyncX = NaN
@@ -1928,6 +1974,7 @@ export class Caverns implements System {
   private lastSyncZ = NaN
   // Collider streaming can skip six metres. A pending column needs the actual position.
   private driverX = NaN
+  private driverY: number | undefined
   private driverZ = NaN
   /** Where the vehicle is heading, as a unit vector: 0, 0 until it has moved. */
   private wayX = 0
@@ -1983,7 +2030,7 @@ export class Caverns implements System {
   }
 
   /** Prepare solid arrival colliders and finish a nearby Yeti sanctuary before cover lifts (#1424). */
-  prepareArrival(px: number, pz: number): void {
+  prepareArrival(px: number, pz: number, py?: number): void {
     if (!Number.isFinite(px + pz)) return
     const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size
     // Build any deferred Yeti sanctuary within near range before syncing colliders.
@@ -2000,7 +2047,7 @@ export class Caverns implements System {
       }
       markStaticCurveTree(this.group)
     }
-    this.syncColliders(px, pz)
+    this.syncColliders(px, pz, undefined, py)
     let builtYeti = false
     for (const entry of this.entries) {
       const c = entry.placement
@@ -2021,11 +2068,12 @@ export class Caverns implements System {
   }
 
   /** Shift each collider to the tile image nearest the player (`keepSeam()`), materializing lazy caverns for approaching players or movers. */
-  syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
+  syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[], py?: number): void {
     this.driverX = px
+    this.driverY = py
     this.driverZ = pz
     if (!this.entries.length || !Number.isFinite(px + pz)) return
-    if (this.pendingFar.length > 0) this.buildPendingFarNear(px, pz, movers)
+    if (this.pendingFar.length > 0) this.buildPendingFarNear(px, pz, movers, py)
     const sdx = px - this.lastSyncX, sdz = pz - this.lastSyncZ
     const moved = !(sdx * sdx + sdz * sdz < 36)
     const moverCount = movers?.length ?? 0
@@ -2066,8 +2114,9 @@ export class Caverns implements System {
         const urgentR = c.clearRadius + URGENT_COLLIDER_MARGIN
         const urgentRSq = urgentR * urgentR
         // Player already inside the cavern cavity (reload-in-cave or direct teleport inside):
-        // finish 1 m geometry and collider synchronously on this frame.
-        if (dSq <= insideRSq && this.canEvictFor(out, px, pz, movers)) {
+        // finish 1 m geometry and collider synchronously on this frame. A great cave never: that is a second's work, and
+        // the circle is mostly land over it. Its 2 m rock carries a vehicle until the finer one has come (#1999).
+        if (!c.deep && dSq <= insideRSq && this.canEvictFor(out, px, pz, movers)) {
           if (!spanStart) spanStart = longFrames.start()
           this.ensureNear(entry, wx, wz, true, movers)
           this.placedCamX = NaN
@@ -2103,7 +2152,7 @@ export class Caverns implements System {
         let nonUrgentWx = wx, nonUrgentWz = wz, nonUrgentDSq = dSq, playerRange = false, urgentApproach = false, eligible = false
         // Player in the urgent approach ring outside the cavity: the 2 m surface is switched on, so
         // roof and walls are solid at once, and the 1 m one goes on in slices (#408).
-        if (dSq <= urgentRSq) {
+        if (dSq <= urgentRSq && this.mustStand(entry, px, pz, py)) {
           if (!spanStart) spanStart = longFrames.start()
           if (this.showCoarse(entry, wx, wz, px, pz, movers)) {
             didUrgentBuild = true
@@ -2131,7 +2180,7 @@ export class Caverns implements System {
             const mwz = mRelZ >= -half && mRelZ < half ? c.centreZ : c.centreZ - size * Math.floor(mRelZ * invSize + 0.5)
             const mdx = mwx - t.x, mdz = mwz - t.z
             const mdSq = mdx * mdx + mdz * mdz
-            if (mdSq <= insideRSq && this.canEvictFor(Math.sqrt(mdSq) - c.clearRadius, px, pz, movers)) {
+            if (!c.deep && mdSq <= insideRSq && this.canEvictFor(Math.sqrt(mdSq) - c.clearRadius, px, pz, movers)) {
               if (!spanStart) spanStart = longFrames.start()
               this.ensureNear(entry, mwx, mwz, true, movers)
               this.placedCamX = NaN
@@ -2139,7 +2188,7 @@ export class Caverns implements System {
               triggeredInside = true
               break
             }
-            if (!urgentApproach && mdSq <= urgentRSq) {
+            if (!urgentApproach && mdSq <= urgentRSq && this.mustStand(entry, t.x, t.z, t.y)) {
               if (!spanStart) spanStart = longFrames.start()
               if (this.showCoarse(entry, mwx, mwz, px, pz, movers)) {
                 didUrgentBuild = true
@@ -2289,7 +2338,7 @@ export class Caverns implements System {
         if (!pending.volume && !pending.stepper) {
           const c = pending.entry.placement, data = this.sampler.data
           pending.volume = this.fromWorker?.takeFull(data, c) ?? null
-          if (!pending.volume && !this.fromWorker?.expectsFull(data, c)) pending.stepper = createCavernVolumeStepper(data, c, nearVoxel(c))
+          if (!pending.volume && !this.fromWorker?.expectsFull(data, c)) pending.stepper = createCavernVolumeStepper(data, this.onPage(c), cellOf(c))
         }
         if (pending.stepper || pending.volume) this.stageRan = true
         if (pending.stepper) {
@@ -2409,7 +2458,7 @@ export class Caverns implements System {
         }
         // Ground can extend past the collar. Cull it separately, leaving LRU and physics alone.
         level.ground.visible = useNear && this.view.sees(level.ground.geometry.boundingBox!, dx, dz)
-        const rockOn = useNear && rockInRange && this.view.seesRock(level, dx, dz)
+        const rockOn = useNear && rockInRange && this.view.seesRock(level, dx, dz) && this.showsParts(c, level, wx, wz)
         if (level.rock.visible !== rockOn) level.rock.visible = rockOn
         if (entry.wonders) {
           if (rockOn && (entry.wonders.position.x !== wx || entry.wonders.position.z !== wz)) {
@@ -2439,9 +2488,21 @@ export class Caverns implements System {
         }
       }
       entry.far.ground.visible = farOn && this.view.sees(entry.far.ground.geometry.boundingBox!, dx, dz)
-      const farRockOn = farOn && rockInRange && this.view.seesRock(entry.far, dx, dz)
+      const farRockOn = farOn && rockInRange && this.view.seesRock(entry.far, dx, dz) && this.showsParts(c, entry.far, wx, wz)
       if (entry.far.rock.visible !== farRockOn) entry.far.rock.visible = farRockOn
     }
+  }
+
+  private readonly openingBox = new THREE.Box3()
+  /** Of a great cave, choose the parts of this level to draw. False when nothing of it can be seen from here (#1999). */
+  private showsParts(c: CavernPlacement, level: CavernLevel, wx: number, wz: number): boolean {
+    if (!level.parts) return true
+    const eye = this.camera!.position, inside = nearOneCavern(this.sampler.data, c, eye.x, eye.z, UNDER_ROOF, eye.y)
+    return showParts(level.parts, openingsOf(c), eye, inside, wx, wz, wx - c.centreX, wz - c.centreZ, o => {
+      const { min, max } = this.openingBox
+      min.setScalar(-o.radius); max.setScalar(o.radius)
+      return this.view.sees(this.openingBox, o.x + wx - c.centreX - eye.x, o.z + wz - c.centreZ - eye.z)
+    })
   }
 
   /**
@@ -2450,14 +2511,14 @@ export class Caverns implements System {
    */
   *precompileLongestMeshes(): Iterable<THREE.Mesh> {
     const entry = this.entries.find(e => (e.far.rock.geometry.index?.count ?? 0) > 0)
-    if (entry) yield entry.far.rock
+    if (entry) yield drawnRock(entry.far)
   }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
     for (const entry of this.entries) {
-      if (entry.near) { yield entry.near.ground; yield entry.near.rock; yield* outerOf(entry.near.rock) }
+      if (entry.near) { yield entry.near.ground; yield drawnRock(entry.near); yield* outerOf(entry.near.rock) }
       yield entry.far.ground
-      yield entry.far.rock
+      yield drawnRock(entry.far)
       yield* outerOf(entry.far.rock)
     }
     // The near rock casts, including the coarser Yeti vault (#1857). A distant

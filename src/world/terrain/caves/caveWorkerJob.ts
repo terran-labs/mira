@@ -33,10 +33,12 @@ export interface CavesFromPage {
   caves: number
   ground: TerrainData
   holes?: SerializedRealHoleState
+  /** Caves to mesh at the far level: the great ones, which the page leaves to the worker (#1999). */
+  far?: number[]
 }
 
 /** A vehicle is on its way to this cave: mesh it at full detail. */
-export interface CaveFull { kind: 'caveFull'; caves: number; index: number; hall?: HallSettings }
+export interface CaveFull { kind: 'caveFull'; caves: number; index: number; hall?: HallSettings; phone?: boolean }
 
 /** Longest the worker stays deaf to other requests (ms). */
 const SLICE_MS = 16
@@ -63,7 +65,7 @@ interface World {
   world: string
   ground: TerrainData
   /** Caves still to mesh, by index: at full detail for a vehicle on its way, then all at the far level. */
-  full: { index: number; hall?: HallSettings }[]
+  full: { index: number; hall?: HallSettings; phone?: boolean }[]
   far: number[]
 }
 
@@ -75,31 +77,33 @@ export class CaveJob {
 
   constructor(private readonly post: (message: CaveMessage, transfer?: Transferable[]) => void) {}
 
-  fromPage({ caves, ground, holes }: CavesFromPage): void {
+  fromPage({ caves, ground, holes, far = [] }: CavesFromPage): void {
     this.end()
     if (holes) adoptRealHoleState(ground, holes)
     const world = 'reload:' + caves
-    // The page has the far level in hand. Wait for a vehicle to request the first close one.
-    this.now = { caves, world, ground, full: [], far: [] }
+    // The page has the far level in hand, but for a great cave. Wait for a vehicle to request the first close one.
+    this.now = { caves, world, ground, full: [], far }
     this.post({ caves, world, working: true })
+    if (far.length) this.run()
   }
 
-  /** Mesh every cave of `ground` at the far level, the one nearest the start first. */
+  /** Mesh every cave of `ground` at the far level: the one nearest the start first, then the great ones, which the page leaves to this. */
   start(caves: number, world: string, ground: TerrainData): void {
     this.end()
     const first = nearestCavern(ground)
-    const far = [...(ground.caverns ?? []).keys()].sort((a, b) => Number(b === first) - Number(a === first))
+    const turn = (i: number) => i === first ? 0 : ground.caverns![i].deep ? 1 : 2
+    const far = [...(ground.caverns ?? []).keys()].sort((a, b) => turn(a) - turn(b))
     this.now = { caves, world, ground, full: [], far }
     this.run()
   }
 
   /** Mesh this cave at full detail, before any other still waiting. */
-  full(caves: number, index: number, hall?: HallSettings): void {
+  full(caves: number, index: number, hall?: HallSettings, phone?: boolean): void {
     const world = this.now
     if (!world || world.caves !== caves || !world.ground.caverns?.[index]) return
     const queued = world.full.find(q => q.index === index)
     if (queued) queued.hall = hall
-    else world.full.push({ index, hall })
+    else world.full.push({ index, hall, phone })
     this.run()
   }
 
@@ -137,7 +141,7 @@ export class CaveJob {
       try {
         const cave = world.ground.caverns![index]
         // The queue uses 1 for full detail even when the hall needs a larger cell.
-        const volume: HallVolume = yield* cavernVolumeSteps(world.ground, cave, voxel === 1 ? nearVoxel(cave) : voxel, SLICE_MS)
+        const volume: HallVolume = yield* cavernVolumeSteps(world.ground, cave, voxel === 1 ? nearVoxel(cave, request?.phone) : voxel, SLICE_MS)
         const transfer = buffersOf(volume)
         if (request?.hall) {
           yield

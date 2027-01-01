@@ -200,7 +200,7 @@ it('keeps the same rooted stones when a driver changes detail on the way to a ha
   Object.assign(visit.game, { camera, time: 1 })
   const terrainMaterial = createTerrainMaterial(), rock = createCaveRock(terrainMaterial)
   const caves = new Caverns(visit.game.scene, visit.world, new HeightSampler(data), camera, terrainMaterial, rock)
-  const worker = new WorkerCaves(port, 2, data, false)
+  const worker = new WorkerCaves(port, 2, data, [])
   caves.fromWorker = worker
   visit.terrain.preparePortalCave = (x, y, z) => caves.preparePortalCave(x, y, z)
   const gun = new PortalGun(visit.game, {

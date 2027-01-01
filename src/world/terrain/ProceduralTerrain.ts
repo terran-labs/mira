@@ -1828,11 +1828,11 @@ export class ProceduralTerrain implements Terrain {
     this.seam = followers
   }
 
-  prepareArrivalColliders(x: number, z: number): void {
+  prepareArrivalColliders(x: number, z: number, y?: number): void {
     // If shader preparation timed out, finish the remaining slices before the cover lifts.
     this.goatTrails?.finishEntry()
     for (const { member } of this.fauna?.living ?? []) member.finishEntry?.()
-    this.caverns.prepareArrival(x, z)
+    this.caverns.prepareArrival(x, z, y)
   }
 
   preparePortalCave(x: number, y: number, z: number): void {
@@ -1963,7 +1963,7 @@ export class ProceduralTerrain implements Terrain {
     this.benthic.syncColliders(px, pz)
     this.sunken.syncColliders(px, pz)
     this.arches.syncColliders(px, pz)
-    this.caverns.syncColliders(px, pz, otherBodies)
+    this.caverns.syncColliders(px, pz, otherBodies, py)
     this.grottos.syncColliders(px, pz, otherBodies)
     this.tropicFlora.syncColliders(px, pz)
     this.mireFlora.syncColliders(px, pz)

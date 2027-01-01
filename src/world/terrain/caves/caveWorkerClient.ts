@@ -5,6 +5,7 @@
  * it. It promises nothing: a cave that has not come, failed, or was asked of a worker that went quiet
  * is built on the page.
  */
+import { resolvedQualityProfile } from '../../../core/quality'
 import type { TerrainData } from '../generate'
 import type { TerrainWorkerLike } from '../terrainWorkerClient'
 import type { CavernPlacement } from './cavernShape'
@@ -26,8 +27,9 @@ let requests = 0
 export function nextCaveRequest(): number { return ++requests }
 
 export class WorkerCaves {
-  /** Let the first picture paint before copying heights. Entry never waits for this callback. */
+  /** Let the first picture paint before copying heights. Entry never waits for this callback. A great cave is asked for at once: the page leaves it to the worker (#1999). */
   static afterReload(data: TerrainData, start: (ground: TerrainData) => void): void {
+    if (data.caverns?.some(c => c.deep)) { start(data); return }
     if (!data.caverns?.length || typeof requestAnimationFrame === 'undefined') return
     requestAnimationFrame(() => {
       if (typeof requestIdleCallback === 'function') requestIdleCallback(() => start(data), { timeout: 500 })
@@ -44,10 +46,10 @@ export class WorkerCaves {
       volcanic: empty, roadDist: empty, trees: empty, roads: [], vents: [], timings: {},
       lava: { lake: null, rivers: [], pools: [] },
     }
-    const holes = realHoleState(data), caves = nextCaveRequest()
-    const client = new WorkerCaves(worker, caves, data, false)
+    const holes = realHoleState(data), caves = nextCaveRequest(), far = [...(caverns ?? []).keys()].filter(i => caverns![i].deep)
+    const client = new WorkerCaves(worker, caves, data, far)
     try {
-      worker.postMessage({ kind: 'cavesFromPage', caves, ground,
+      worker.postMessage({ kind: 'cavesFromPage', caves, ground, far,
         holes: holes ? { ...serializeRealHoleState(holes), owned: new Uint8Array(0) } : undefined,
       } satisfies CavesFromPage)
       return client
@@ -70,8 +72,8 @@ export class WorkerCaves {
   private heard = performance.now()
   private open = true
 
-  constructor(private readonly worker: TerrainWorkerLike, private readonly caves: number, private readonly ground: TerrainData, expectFar = true) {
-    this.coming = new Set(expectFar ? ground.caverns?.keys() : undefined)
+  constructor(private readonly worker: TerrainWorkerLike, private readonly caves: number, private readonly ground: TerrainData, far: Iterable<number> = ground.caverns?.keys() ?? []) {
+    this.coming = new Set(far)
     worker.addEventListener('message', this.hear)
     worker.addEventListener('error', this.stop)
   }
@@ -127,7 +129,7 @@ export class WorkerCaves {
     // It may have been idle until now: its silence counts from here.
     if (!this.asked.size) this.heard = performance.now()
     this.asked.set(index, hall)
-    this.worker.postMessage({ kind: 'caveFull', caves: this.caves, index, hall } satisfies CaveFull)
+    this.worker.postMessage({ kind: 'caveFull', caves: this.caves, index, hall, phone: resolvedQualityProfile() === 'mobile' } satisfies CaveFull)
   }
 
   /** The cover may end before a reply. Keep the request for the driver's ordinary approach. */

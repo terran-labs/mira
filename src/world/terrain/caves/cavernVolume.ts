@@ -1049,9 +1049,10 @@ export function nearestCavern(data: TerrainData): number {
   return nearest
 }
 
-/** Keep the enlarged Yeti hall's rendered and solid surfaces identical on the worker and the page. */
-export function nearVoxel(c: CavernPlacement): number {
-  return c.yetiSanctuary ? 1.6 : 1
+/** Keep the enlarged Yeti hall's rendered and solid surfaces identical on the worker and the page. A great cave has four times an
+ * ordinary one's triangles, so a phone gets it in larger cells: 35,000 for all of it instead of 109,000 (#1999). */
+export function nearVoxel(c: CavernPlacement, phone = false): number {
+  return c.yetiSanctuary ? 1.6 : c.deep && phone ? 1.75 : 1
 }
 
 /** The same volume in pieces of about `sliceMs`. */

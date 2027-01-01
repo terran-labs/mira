@@ -263,7 +263,7 @@ export interface Terrain {
   /** Brightest active arrival on the deck, zero when the deck is idle. */
   setPadArrivalGlow?(strength: number): void
   /** Make the ground solid at the final link, save or pad position before revealing it. */
-  prepareArrivalColliders?(x: number, z: number): void
+  prepareArrivalColliders?(x: number, z: number, y?: number): void
   /** Prepare the cave behind a portal while the player is still at the other end. */
   preparePortalCave?(x: number, y: number, z: number): void
   /** Wait under cover only when the landing or current vehicle can see a great hall. */

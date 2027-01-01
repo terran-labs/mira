@@ -1336,7 +1336,7 @@ async function main(): Promise<void> {
     preparedRoom = sessionNetwork?.room
     const restored = first && linkStart.orSaved(() => sessionResume?.restoreOnEntry(true) === true)
     const arrival = slot.current.body.translation()
-    terrain.prepareArrivalColliders?.(arrival.x, arrival.z)
+    terrain.prepareArrivalColliders?.(arrival.x, arrival.z, arrival.y)
     if (restored) {
       shell.entryTint(saved?.colors)
       return
