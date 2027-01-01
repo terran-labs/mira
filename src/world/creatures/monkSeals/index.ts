@@ -144,6 +144,7 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
 
   const poses: ReturnType<typeof sealAt>[] = []
   const poseBufs = family.map(() => resting())
+  const sidesteps = family.map(() => ({u:0,v:0}))
   let posesFresh = false
   let hadFields = false
   function update(seconds:number) {
@@ -192,7 +193,8 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
         const solidClear = (wx: number, wz: number, r: number) =>
           b.clear(wx, wz, r) && (ctx.clear?.(wx, wz, r) ?? true)
         for (let i=0;i<seals.length;i++) {
-          const p = poses[i] = sealAt(b,i,frame.t,ground,frame.vehicles,trip,poseBufs[i],solidClear)
+          const p = poses[i] = sealAt(b,i,frame.t,ground,frame.vehicles,trip,poseBufs[i],solidClear,
+            sidesteps[i],hadFields ? frame.dt : undefined)
           fields.sync(shields[i],fits[i],x+p.x-b.x,p.y,z+p.z-b.z,p.yaw,frame,!visible)
         }
         posesFresh = true
@@ -207,7 +209,7 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
     if (!posesFresh) {
       const solidClear = (wx: number, wz: number, r: number) =>
         b.clear(wx, wz, r) && (ctx.clear?.(wx, wz, r) ?? true)
-      for (let i=0;i<seals.length;i++) poses[i] = sealAt(b,i,frame.t,ground,frame.vehicles,trip,poseBufs[i],solidClear)
+      for (let i=0;i<seals.length;i++) poses[i] = sealAt(b,i,frame.t,ground,frame.vehicles,trip,poseBufs[i],solidClear,sidesteps[i])
       posesFresh = true
     }
     top.visible = true

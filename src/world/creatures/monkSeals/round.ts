@@ -176,18 +176,46 @@ const bedU = (-1.08+.8)/2, bedV = (-.26+1.73)/2
 const halfU = .8-bedU, halfV = 1.73-bedV
 const sealRadius = 1.15
 const spareSand = bedU-halfU-elder.u-2*sealRadius
+const sidestepSpeed = 3.3 // m/s, about one and a half adult lengths each second
 
-// Move just far enough along the hull normal to put the whole bed
-// beyond its tangent. Neither axis crossing reverses a full sidestep.
-function clearHull(du:number, dv:number, radius:number, pair:boolean) {
+function clearance(d:number, radius:number, closing:number) {
+  const wanted = Math.max(0,radius-d)
+  // Don't race ahead of an oncoming Buggy farther than the seal can
+  // return before it crosses the bed. A parked visitor gets full room.
+  return closing>.3 ? Math.min(wanted,sidestepSpeed*d/closing) : wanted
+}
+
+// Move just far enough along the hull normal to put the whole bed beyond its tangent.
+function clearHull(du:number, dv:number, radius:number, pair:boolean, vu:number, vv:number) {
   const d = Math.hypot(du,dv)
   const nu = d ? du/d : 0, nv = d ? dv/d : 1
   const reach = pair ? halfU*Math.abs(nu)+halfV*Math.abs(nv) : 0
-  const shift = Math.max(0,radius+reach-d)
+  const shift = clearance(d,radius+reach,vu*nu+vv*nv)
   return {u:nu*shift,v:nv*shift}
 }
 
-export function sealAt(b:Beach, member:number, now:number, ground:Ground, cars:readonly WorldPerson[], trip?:Visit, outPose?:MonkPose, solidClear?:MonkObstacleCheck) {
+// A second visitor may park on the elder's walk. Choose the side from
+// the whole path so it stays the same as she draws level with the car.
+function clearWalk(trip:Visit, u:number, v:number, cu:number, cv:number, radius:number, vu:number, vv:number) {
+  const du = trip.u-elder.u, dv = trip.v-elder.v
+  const along = ((cu-elder.u)*du+(cv-elder.v)*dv)/(du*du+dv*dv || 1)
+  const at = Math.max(0,Math.min(1,along))
+  const x = elder.u+at*du, y = elder.v+at*dv
+  const near = 1-ease(Math.hypot(u-x,v-y),radius,radius+2)
+  let nu = x-cu, nv = y-cv
+  const d = Math.hypot(nu,nv)
+  // On the line itself use its perpendicular, away from the pair.
+  if (d<1e-6) { nu = -dv; nv = du }
+  const length = Math.hypot(nu,nv) || 1
+  const shift = near*clearance(d,radius,(vu*nu+vv*nv)/length)/length
+  return {u:nu*shift,v:nv*shift}
+}
+
+/** Only the sidestep has memory. A new observer starts at the current target. */
+interface Sidestep { u:number; v:number }
+
+export function sealAt(b:Beach, member:number, now:number, ground:Ground, cars:readonly WorldPerson[],
+  trip?:Visit, outPose?:MonkPose, solidClear?:MonkObstacleCheck, step?:Sidestep, dt?:number) {
   const pup = member===1, scale = pup?.51:1
   const t = cycle(now-(pup?.55:0),48)
   const pose = outPose ? resetPose(outPose) : resting()
@@ -203,6 +231,7 @@ export function sealAt(b:Beach, member:number, now:number, ground:Ground, cars:r
   }
 
   const startU = u, startV = v
+  let passing = false, roomToRoll = 1
   // A car parked across the swimmer's line bends the whole approach
   // round its hull. Begin the diversion before either flipper reaches it.
   for (const car of cars) {
@@ -212,15 +241,20 @@ export function sealAt(b:Beach, member:number, now:number, ground:Ground, cars:r
     if (member === 2 && trip && radius<4.1 && Math.hypot(c.u-trip.carU,c.v-trip.carV)<4.1-radius) continue
     if (!swim) {
       const cu = c.u-(u-startU), cv = c.v-(v-startV)
-      const pair = clearHull(bedU-cu,bedV-cv,radius,true)
-      const neighbour = clearHull(elder.u-cu,elder.v-cv,radius,false)
+      const vx = car.vx ?? 0, vz = car.vz ?? 0
+      const vu = b.ux*vx+b.uz*vz, vv = b.ux*vz-b.uz*vx
+      const bedDistance = Math.hypot(cu-bedU,cv-bedV)
+      if (vx*vx+vz*vz>.09 && bedDistance<radius+14) passing = true
+      if (member<2) roomToRoll = Math.min(roomToRoll,ease(bedDistance,radius,radius+2))
+      const pair = clearHull(bedU-cu,bedV-cv,radius,true,vu,vv)
+      const neighbour = clearHull(elder.u-cu,elder.v-cv,radius,false,vu,vv)
       // Once the sand between the beds runs out, carry the neighbour
       // along the strand too. A greeting still follows its own path.
       if (member<2) {
         u += neighbour.u>spareSand ? Math.max(pair.u,neighbour.u-spareSand) : pair.u
         v += pair.v
       } else {
-        const here = trip ? clearHull(u-c.u,v-c.v,radius,false) : neighbour
+        const here = trip ? clearWalk(trip,startU,startV,cu,cv,radius,vu,vv) : neighbour
         u += pair.u < -spareSand && here.u<=0 ? Math.min(here.u,pair.u+spareSand) : here.u
         v += here.v
       }
@@ -233,6 +267,41 @@ export function sealAt(b:Beach, member:number, now:number, ground:Ground, cars:r
       const amount = Math.max(0,radius-spare)*(1-smooth(Math.abs(v-c.v),radius,radius+3))
       u += side*amount*(1-smooth(Math.abs(spare),radius,radius+3))
     }
+  }
+
+  // Driving directly across a bed can reverse the hull normal. Let the
+  // shield handle contact while the seal catches up, even on the way back.
+  if (step && !swim) {
+    const du = u-startU-step.u, dv = v-startV-step.v
+    const distance = Math.hypot(du,dv)
+    // Walk back at a lower pace. If a car stops on the bed, the whole
+    // family can clear even the width of the pair's bed within a second.
+    const speed = u===startU && v===startV ? 1.9 : passing ? sidestepSpeed : 5
+    if (dt!==undefined && distance>speed*dt) {
+      const part = speed*dt/distance
+      u = startU+step.u+du*part
+      v = startV+step.v+dv*part
+    }
+    step.u = u-startU
+    step.v = v-startV
+  }
+
+  if (!swim && (roomToRoll<1 || u!==startU || v!==startV)) {
+    // Use distance along the sidestep for the same belly and flipper
+    // stroke as the haul. The pup keeps her seat through the whole turn.
+    const du = u-startU, dv = v-startV, away = Math.hypot(du,dv)
+    const upright = 1-roomToRoll*(1-ease(away,0,.64))
+    roll *= 1-upright
+    pose.fan *= 1-upright
+    const effort = upright*(1-ride)
+    const side = (du*Math.sin(heading)-dv*Math.cos(heading))/Math.max(1,away)
+    heading += 1.28*side
+    pose.humpPhase -= 2*pi*away/(pup?.81:1.16)
+    pose.hump += (.76-pose.hump)*effort
+    const lift = .11+.09*Math.sin(pose.humpPhase)
+    pose.foreL += (lift-pose.foreL)*effort
+    pose.foreR += (lift-pose.foreR)*effort
+    pose.blink *= 1-effort
   }
 
   if (solidClear) {

@@ -87,6 +87,54 @@ it('keeps the pair and the elder clear without swapping sides as the Buggy circl
   for (const other of [adult,pup]) expect(Math.hypot(other.x-elder.x,other.z-elder.z)).toBeGreaterThan(2)
 })
 
+it('limits the sidestep through either bed and agrees with a new arrival after a stop (#1148)', () => {
+  const beach = { ...b, ux:1, uz:0, x:0, z:0 }
+  const ground = () => beach.sea+1
+  const fps = 60
+  for (const member of [0,1,2]) for (const speed of [5,12]) {
+    const shift = {u:0,v:0}
+    const [x,z] = member===2 ? [-4,1] : [-.14,.735]
+    const car = {id:1,x,y:ground()+1,z,hull:2,vx:speed}
+    let last: ReturnType<typeof sealAt> | undefined
+    for (let k=-fps;k<=fps+1;k++) {
+      car.x = x+speed*Math.min(k,1)/fps
+      car.vx = k>1 ? 0 : speed
+      const t = 1_800_000_058+k/fps
+      const p = sealAt(beach,member,t,ground,[car],undefined,undefined,undefined,shift,last ? 1/fps : undefined)
+      if (last) expect(Math.hypot(p.x-last.x,p.z-last.z)).toBeLessThan(.15)
+      if (k===1) {
+        const held = sealAt(beach,member,t,ground,[car],undefined,undefined,undefined,shift,0)
+        expect(held.x).toBeCloseTo(p.x,8)
+        expect(held.z).toBeCloseTo(p.z,8)
+      }
+      if (k===fps+1) {
+        const late = sealAt(beach,member,t,ground,[car],undefined,undefined,undefined,{u:0,v:0})
+        expect(late).toEqual(sealAt(beach,member,t,ground,[car]))
+        expect(p).toEqual(late)
+      }
+      last = p
+    }
+  }
+
+  // A second visitor stops just ahead of the elder while she greets the first.
+  const parked = {id:1,x:-2,z:11,y:ground()+1,hull:2}
+  const now = 1_800_000_058
+  const trip = greeter(beach,ground)(now-8,[parked])!
+  const mid = sealAt(beach,2,now,ground,[parked],trip)
+  const second = {id:2,x:mid.x,z:mid.z,y:ground()+1,hull:2,vz:5}
+  const shift = {u:0,v:0}
+  let last: ReturnType<typeof sealAt> | undefined
+  for (let k=-fps;k<=fps;k++) {
+    second.z = mid.z+5*Math.min(k,0)/fps
+    second.vz = k<0 ? 5 : 0
+    const t = now+k/fps, cars = [parked,second]
+    const p = sealAt(beach,2,t,ground,cars,trip,undefined,undefined,shift,last ? 1/fps : undefined)
+    if (last) expect(Math.hypot(p.x-last.x,p.z-last.z)).toBeLessThan(.15)
+    if (k===fps) expect(p).toEqual(sealAt(beach,2,t,ground,cars,trip))
+    last = p
+  }
+})
+
 it.each([20,30,60])('keeps the same family on the strand and clear of a parked Buggy at %i fps', fps => {
   const parked = point(b,-2,11)
   const car = { ...parked,y:height(parked.x,parked.z)+.65,hull:2.25,id:1 }
