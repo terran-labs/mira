@@ -2,8 +2,8 @@ import * as T from 'three/webgpu'
 import { adaptiveTerrainDetail, terrainLodRadius, terrainLodBias, terrainLodMaxStep } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
 import { clipmapSpacing, microDisplacement, microDisplacementScale, terrainCavityAO, terrainLimbEase, terrainLimbEaseStart } from '../../../shared/previewParams'
-import { curveFactor, curveParam, curveRadius, flightProgress, setLimbEase } from '../curve'
-import { orbitalShare } from '../sky/glacialOrbit'
+import { curveFactor, flightProgress, setLimbEase } from '../curve'
+import { shoreVisibility } from '../sky/glacialOrbit'
 import { LOOK_GLACIAL } from './glacialFields'
 import { limbEase, type LimbEase } from './limbEase'
 import { seaLevel } from '../seaLevel'
@@ -120,8 +120,10 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     // or skimming within LIMB_EASE_AGL_START m of local terrain, so mountain roads & elevated lakes
     // never squash distant peaks. Broad footprint + exponential filter prevents cliff-edge snaps.
     const invR = curveFactor()
+    // Complete the Glacial silhouette with the ice sheet. Waiting for the
+    // distant lighting lets the far side of a ridge hang above the horizon.
     const iceOrbit = data.settings?.look === LOOK_GLACIAL && invR > 0
-      ? orbitalShare(camera.y, curveRadius(data.size, curveParam.value), flightProgress()) : 0
+      ? 1 - shoreVisibility(flightProgress()) : 0
     limbEase({
       radius: invR > 0 ? 1 / invR : Infinity, height: camera.y, halfTile: data.size * 0.5,
       relief: field.relief, strength: Number(terrainLimbEase.value) * (1 + iceOrbit), startDegrees: Number(terrainLimbEaseStart.value),

@@ -680,7 +680,8 @@ const leadEdge = Fn(([p]: [N]) => {
   const column = at.x.toInt().min(NEAR_CELLS - 1).toVar(), line = at.y.toInt().min(NEAR_CELLS - 1)
   const row = leadSlot(line, LEAD_CELLS).toVar()
   const word = select(column.lessThan(32), select(column.lessThan(16), row.x, row.y), select(column.lessThan(48), row.z, row.w))
-  If(word.toUint().shiftRight(column.toUint().bitAnd(uint(15))).bitAnd(uint(1)).equal(uint(1)), () => {
+  const occupied = word.toUint().shiftRight(column.toUint().bitAnd(uint(15))).bitAnd(uint(1)).equal(uint(1))
+  If(glacialShoreDetail().greaterThan(0).and(occupied), () => {
   const bestRaw = reachOut.toVar()
   const bestW = float(1).toVar()
   // Named counters (#775): nested TSL loops otherwise both declare `i` and the inner one corrupts the outer.
@@ -1097,7 +1098,8 @@ export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boole
     return out
   })().toVar()
   const burial = margin.x.max(margin.y).toVar()
-  const cracks = cracksAndGrain.x.mul(float(1).sub(burial).pow2())
+  // Blue fracture lines can survive the lead itself and outline the distant ocean.
+  const cracks = cracksAndGrain.x.mul(float(1).sub(burial).pow2()).mul(shoreDetail)
   const iceSurface = (Fn((_: unknown[], builder: THREE.NodeBuilder) => {
     if (useShaderF16(builder)) {
       enableF16(builder)

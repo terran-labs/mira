@@ -28,6 +28,8 @@ export const GLACIAL_SKY_RING_BASE_AZIMUTH_OFFSET_DEG = 180
  * the low, hazy end of the outer ring is above the horizon. */
 export const GLACIAL_SKY_RING_CONVERGENCE_OFFSET_DEG = -72
 const GROUND_COVERAGE = 0.17
+const ARCH_START = 1.12
+const ARCH_FULL = 2.5
 
 /** `terrain.look` index of Glacial (ice). */
 export const GLACIAL_TERRAIN_LOOK_INDEX = 4
@@ -152,8 +154,9 @@ export function sampleGlacialSkyRing(
   const rz = dir[2] * t
   const rNorm = Math.hypot(rx, ry, rz) / GLACIAL_RING_SCALE
   if (rNorm <= GLACIAL_SKY_RING_INNER || rNorm >= GLACIAL_SKY_RING_OUTER) return miss
-  // Approximate the footprint for a one milliradian ray cone in the CPU probe.
-  const width = Math.min(0.04, 0.001 * t / (GLACIAL_RING_SCALE * Math.abs(denom)))
+  // Project a one milliradian ray cone. The radial and plane normal are orthogonal.
+  const slope = (rx * dir[0] + ry * dir[1] + rz * dir[2]) / (rNorm * GLACIAL_RING_SCALE * denom)
+  const width = Math.min(0.04, 0.001 * t * Math.hypot(1, slope) / GLACIAL_RING_SCALE)
   const density = glacialSkyRingDensity(rNorm, width, Math.sin(rx * 8 + rz * 12) * Math.cos(ry * 17 + rz))
   const alongS = rx * sunDir[0] + ry * sunDir[1] + rz * sunDir[2]
   let shadow = 1
@@ -163,7 +166,7 @@ export function sampleGlacialSkyRing(
     const pz = rz - sunDir[2] * alongS
     shadow = smoothstepNum(0.72, 1.28, Math.hypot(px, py, pz))
   }
-  const coverage = GROUND_COVERAGE + (1 - GROUND_COVERAGE) * smoothstepNum(1.12, 2, eye)
+  const coverage = GROUND_COVERAGE + (1 - GROUND_COVERAGE) * smoothstepNum(ARCH_START, ARCH_FULL, eye)
   const alpha = density * ringAxis[3] * coverage
   return { hit: alpha > 0.001, rNorm, density, shadow, alpha }
 }
@@ -249,7 +252,7 @@ export function glacialSkyRingNode(
         const width = min(0.04, length(vec2(dot(radial, sx), dot(radial, sy)))).toVar()
         const clump = sin(rel.x.mul(8).add(rel.z.mul(12))).mul(cos(rel.y.mul(17).add(rel.z)))
         const density = ringOpacity(rNorm, width, clump).toVar()
-        const orbit = smoothstep(1.12, 2, eye).toVar()
+        const orbit = smoothstep(ARCH_START, ARCH_FULL, eye).toVar()
         const alpha = density.mul(ringStr).mul(mix(float(GROUND_COVERAGE), float(1), orbit)).toVar()
 
         // Sunward rays are lit. On the far arc the globe casts a soft cylindrical umbra.
@@ -262,9 +265,14 @@ export function glacialSkyRingNode(
         const ice = mix(vec3(0.35, 0.76, 1.22), vec3(0.84, 1.09, 1.33), density)
         const footprint = max(length(sx), length(sy))
         const glint = crystalGlint(rel, ringN, footprint, hash3)
-        const lit = ice.mul(incidence.mul(scattering)).add(vec3(1.7, 2.2, 2.6).mul(glint))
+        // Bias glancing light toward blue ice at the limb. The foreground
+        // atmosphere still attenuates the entire spectrum once below.
+        const impact = length(direction.xz).mul(eye)
+        const limb = smoothstep(1, 1.48, impact).oneMinus().mul(orbit)
+        const silver = ice.mul(mix(vec3(1), vec3(0.16, 0.39, 1.18), limb))
+        const lit = silver.mul(incidence.mul(scattering)).add(vec3(2.4, 3.3, 4.0).mul(glint))
         const ringLit = mix(vec3(0.008, 0.019, 0.046), lit, shadow)
-          .mul(mix(float(0.17), float(0.93), orbit)).div(max(exposure, 0.01))
+          .mul(mix(float(0.29), float(0.93), orbit)).div(max(exposure, 0.01))
         // Composite exactly once through the same atmospheric column as the stars.
         const front = bodyBg.add(bodyGlare)
         const throughAir = front.add(ringLit.sub(behind).mul(Fex.mul(max(0.94, bodyVis))))
