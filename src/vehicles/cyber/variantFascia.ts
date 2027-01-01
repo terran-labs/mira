@@ -4,6 +4,7 @@ import { offroadNoseAt as noseAt, OFFROAD_PROJECTOR, ROOF_BAR_HEIGHT, TRACK_LAMP
 import { LEVIATHAN_CARRY } from './leviathanCarry'
 
 const head = 'CyberHeadLamp',
+  running = 'CyberRunningLamp',
   rear = 'CyberTailLamp'
 
 const face = [-1, -0.67, 0, 0.67, 1]
@@ -97,7 +98,7 @@ export function fascia(
       0
     )
   const band = (role: string, x: number, w: number, z: number, h: number, depth: number, t: number) =>
-    (role === rear ? tails : kit).box(role, [w, t, h], [x, tail + depth + t / 2, z], 0, [0, 0, 0], 0)
+    (role === rear || role === running ? tails : kit).box(role, [w, t, h], [x, tail + depth + t / 2, z], 0, [0, 0, 0], 0)
   body.rings(
     steel,
     face.map(x => [
@@ -169,18 +170,19 @@ export function fascia(
     0
   )
 
-  // The corner lights stop at the tailgate joints. The centre blade has
-  // three optically separate lenses above the camera.
+  // Same apertures as Standard. The short centre stop sits just below
+  // the running blade. Only the fixed corners span the full lens height.
   band(satin, 0, 2, 1.349, 0.018, 0.001, 0.034)
   band(dark, 0, 1.99, 1.286, 0.112, 0.005, 0.072)
+  band(running, 0, 1.662, 1.313, 0.014, 0.0005, 0.014)
+  band(rear, 0, 0.41, 1.2885, 0.019, 0.001, 0.013)
+  for (const s of [-1, 1]) {
+    band(rear, s * 0.9205, 0.131, 1.293, 0.068, 0, 0.014)
+    if (!near) continue
+    band(trim, s * 0.844, 0.008, 1.289, 0.11, 0.002, 0.012)
+    for (const z of [1.253, 1.333]) band(running, s * 0.9205, 0.139, z, 0.006, 0.0015, 0.014)
+  }
   if (near) {
-    for (const s of [-1, 1]) {
-      band(rear, s * 0.5065, 0.649, 1.313, 0.022, 0, 0.014)
-      band(rear, s * 0.9205, 0.129, 1.313, 0.022, 0, 0.014)
-      band(trim, s * 0.844, 0.008, 1.289, 0.11, 0.002, 0.012)
-      band(trim, s * 0.92, 0.125, 1.268, 0.041, 0.003, 0.017)
-    }
-    for (const i of [-1, 0, 1]) band(rear, i * 0.12, 0.116, 1.313, 0.022, 0, 0.014)
     for (const [i, role] of [satin, dark].entries()) {
       kit.rings(
         role,
@@ -193,7 +195,7 @@ export function fascia(
         0
       )
     }
-  } else band(rear, 0, 1.97, 1.313, 0.022, 0, 0.014)
+  }
   body.rings(
     steel,
     [-1, 1].map(s => [

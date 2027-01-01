@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { CYBER_HEIGHT, OFFROAD_NOSE, OFFROAD_TAIL, OFFROAD_SHAPE } from './shape'
+import { beltHeight, CANTRAIL_SEAL, CANTRAIL_WIDTH, CYBER_HEIGHT, deckHeight, OFFROAD_NOSE, OFFROAD_TAIL, OFFROAD_SHAPE } from './shape'
 import { StockParts, type Point } from '../omega/stockGeometry'
 
 /** Class A stations (blender/standard.py), in the offroad drawing frame.
@@ -12,14 +12,8 @@ export const nose = OFFROAD_NOSE,
 const height = CYBER_HEIGHT
 const shoulder = 2.56
 export const roof = (y: number) =>
-  y < back
-    ? 1.358 + ((y - tail) * 0.267) / (back - tail)
-    : y < peak
-      ? 1.625 + ((y - back) * (height - 1.625)) / (peak - back)
-      : y < cowl
-        ? height - ((y - peak) * (height - 1.243)) / (cowl - peak)
-        : 1.243 - (y - cowl) * 0.35
-export const belt = (y: number) => 1.358 + ((y - tail) * (roof(shoulder) - 1.358)) / (shoulder - tail)
+  y < peak ? deckHeight(y) : y < cowl ? height - ((y - peak) * (height - 1.243)) / (cowl - peak) : 1.243 - (y - cowl) * 0.35
+export const belt = beltHeight
 const glassX = (y: number, z: number) => 1 - 0.395 * (z - belt(y))
 export const outer = (y: number) => glassX(y, roof(y))
 const rearCorner = back - 0.005
@@ -45,7 +39,7 @@ export function part(name: string, parts: StockParts) {
 
 /** The glass is a closed, recessed solid. The metal, seals and panes all use
  * the same perimeter, including the break at the peak and the quarter light. */
-export function greenhouse(body: StockParts, trimParts: StockParts, panes: StockParts, near: boolean, joints: Pair[]) {
+export function greenhouse(body: StockParts, trimParts: StockParts, panes: StockParts, near: boolean, joints: Pair[], scaleX: number) {
   for (const s of [-1, 1]) {
     const side = (role: string, yz: Pair[], depth = 0) =>
       sheet(
@@ -224,26 +218,31 @@ export function greenhouse(body: StockParts, trimParts: StockParts, panes: Stock
     [back, peak - 0.015],
     [peak + 0.015, cowl],
   ]) {
-    panel(panes, near ? glass : satin, a, b, 0.036, -0.001)
+    // Neither edge of the steel changes course at the rear glass.
+    // Compensate for the 6x6 carry so the finished strip stays 36 mm.
+    const start = a === back ? tail : a
+    const railWidth = CANTRAIL_WIDTH / scaleX
+    const gasket = railWidth + CANTRAIL_SEAL / scaleX
+    panel(panes, near ? glass : satin, a, b, railWidth, -0.001)
     for (const s of [-1, 1]) {
       const rail = (role: string, w: number, inset: number, lift: number) =>
         sheet(
           role === steel ? body : trimParts,
           role,
           [
-            [a, w],
-            [a, inset],
+            [start, w],
+            [start, inset],
             [b, inset],
             [b, w],
           ].map(([y, d]) => [s * (outer(y) - d), y, roof(y) + lift]),
-          [0, 0, -0.011]
+          [0, 0, role === steel ? -0.021 : -0.017]
         )
-      rail(steel, 0, 0.036, 0.0002)
-      if (near) rail(dark, 0.035, 0.061, 0.001)
+      rail(steel, 0, railWidth, 0.0002)
+      rail(dark, railWidth, gasket, -0.0002)
     }
     if (near) {
-      panel(trimParts, dark, a + 0.002, a + 0.045, 0.055, 0.0013)
-      panel(trimParts, dark, b - 0.056, b - 0.002, 0.055, 0.0013)
+      panel(trimParts, dark, a + 0.002, a + 0.045, gasket - 0.003, 0.0013)
+      panel(trimParts, dark, b - 0.056, b - 0.002, gasket - 0.003, 0.0013)
     }
   }
   body.rings(

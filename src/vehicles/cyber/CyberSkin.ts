@@ -349,6 +349,7 @@ export class CyberSkin implements BuggySkin {
   private readonly screen = setRole(new T.MeshStandardMaterial({ color: 0x07090c, emissive: 0x3a6c9a, emissiveIntensity: 0.35, roughness: 0.18, metalness: 0.1, name: 'cyber-screen' }), 'trim')
   private readonly head = setRole(new T.MeshStandardMaterial({ color: 0xf4f8ff, emissive: 0xeef6ff, emissiveIntensity: 1, roughness: 0.16, name: 'cyber-headlight' }), 'lamp')
   private readonly tail = setRole(new T.MeshStandardMaterial({ color: 0x3e0505, emissive: 0xff1608, emissiveIntensity: 1, roughness: 0.22, name: 'cyber-taillight' }), 'lamp')
+  private readonly running = setRole(new T.MeshStandardMaterial({ color: 0x390305, emissive: 0xff0208, roughness: 0.22, name: 'cyber-running' }), 'lamp')
   private readonly amber = setRole(new T.MeshStandardMaterial({ color: 0x562204, emissive: 0xff7808, emissiveIntensity: 5.5, roughness: 0.22, name: 'cyber-amber' }), 'lamp')
   private readonly tyre = setRole(new T.MeshStandardMaterial({ color: 0x0b0c0e, roughness: 0.93, metalness: 0.0, name: 'cyber-tyre' }), 'tyre')
   private readonly track = setRole(new T.MeshStandardMaterial({ color: 0x17191d, roughness: 0.90, metalness: 0.02, name: 'cyber-track' }), 'track')
@@ -362,7 +363,7 @@ export class CyberSkin implements BuggySkin {
   readonly tailGlow = this.tail.emissive
   readonly sources: readonly T.MeshStandardMaterial[] = [
     this.steel, this.frame, this.liner, this.darkAlloy, this.rotor, this.paint, this.accent, this.springMat,
-    this.canopy, this.trim, this.trimLight, this.seat, this.driverSeat, this.screen, this.head, this.tail, this.amber, this.tyre, this.track, this.solarCell,
+    this.canopy, this.trim, this.trimLight, this.seat, this.driverSeat, this.screen, this.head, this.tail, this.running, this.amber, this.tyre, this.track, this.solarCell,
   ]
   readonly coveredExtraMeshes: T.Mesh[] = []
 
@@ -491,6 +492,7 @@ export class CyberSkin implements BuggySkin {
       case 'CyberTrack': return this.track
       case 'CyberHeadLamp': return this.head
       case 'CyberTailLamp': return this.tail
+      case 'CyberRunningLamp': return this.running
       case 'CyberAmberLamp': return this.amber
       case 'CyberAccent': return this.accent
       case 'CyberInterior': return this.trim
@@ -595,7 +597,7 @@ export class CyberSkin implements BuggySkin {
         geo.applyMatrix4(mat4)
         const mesh = new T.Mesh(geo, mat)
         mesh.name = o.name
-        const unlit = mat === this.canopy || mat === this.head || mat === this.tail || mat === this.amber
+        const unlit = mat === this.canopy || mat === this.head || mat === this.tail || mat === this.running || mat === this.amber
         mesh.castShadow = !(far || unlit)
         mesh.receiveShadow = !unlit
         target.add(mesh)
@@ -1199,10 +1201,17 @@ export class CyberSkin implements BuggySkin {
     }
     const mode = braking ? 2 : headlights ? 1 : 0
     const tailDark = Math.round(Math.max(0, Math.min(1, dark)) * 100)
-    const tailKey = mode * 1000 + tailDark
+    const tailKey = mode * 1000 + tailDark + (headlights ? 200 : 0)
     if (tailKey !== this.lastTail) {
       this.lastTail = tailKey
-      this.tail.emissive.set(0xff1608).multiplyScalar(braking ? 16.0 : headlights ? 6.8 * (0.3 + 0.7 * dark) : 0.4)
+      if (this.config === CYBER_CONFIG.standard) {
+        this.tail.emissive.set(0xff1608).multiplyScalar(braking ? 16.0 : headlights ? 6.8 * (0.3 + 0.7 * dark) : 0.4)
+      } else {
+        // The tall stops and short centre lens flare together. The thin
+        // running blade and side markers stay below the bloom threshold.
+        this.tail.emissive.set(0xff0008).multiplyScalar(braking ? 12 : headlights ? 0.22 : 0.04)
+        this.running.emissive.set(0xff0208).multiplyScalar(headlights ? 0.4 + 0.4 * dark : 0.18)
+      }
       this.amber.emissive.set(0xff7808).multiplyScalar(headlights ? 1.0 * (0.35 + 0.65 * dark) : 0)
     }
   }

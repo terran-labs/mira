@@ -28,6 +28,7 @@ import * as T from 'three/webgpu'
 import { defineParam } from '../../../shared/params'
 import { LEVIATHAN_CARRY } from './leviathanCarry'
 import { StockParts, type Point } from '../omega/stockGeometry'
+import { coverHalf, deckHeight, OFFROAD_GLASS_END, OFFROAD_TAIL } from './shape'
 import { retire } from '../../core/retire'
 
 /** The Leviathan's unfolding solar array: 0 the plain tonneau, 1 the 3 x 3 book-fold array. */
@@ -62,13 +63,16 @@ export interface CoverFrame {
 }
 
 /** The standard truck's cover (Blender y -> game z = -y). */
-const STD_COVER: CoverFrame = { z0: 0.858, z1: 2.84, y0: 1.625, y1: 1.358, half0: 0.80, half1: 0.93 }
+const STD_COVER: CoverFrame = {
+  z0: -OFFROAD_GLASS_END, z1: OFFROAD_TAIL, y0: deckHeight(OFFROAD_GLASS_END), y1: deckHeight(-OFFROAD_TAIL),
+  half0: coverHalf(OFFROAD_GLASS_END, 1), half1: coverHalf(-OFFROAD_TAIL, 1),
+}
 /** The Leviathan's: the same carried by its affine (wide 1.23, tall 1.145, nose 3.02 / tail -4.00 over the standard's 2.80 / -2.84). */
 const carry = LEVIATHAN_CARRY.elements
 const LEVI_COVER: CoverFrame = {
   z0: STD_COVER.z0 * carry[10] + carry[14], z1: STD_COVER.z1 * carry[10] + carry[14],
   y0: STD_COVER.y0 * carry[5], y1: STD_COVER.y1 * carry[5],
-  half0: STD_COVER.half0 * carry[0], half1: STD_COVER.half1 * carry[0],
+  half0: coverHalf(OFFROAD_GLASS_END, carry[0]) * carry[0], half1: coverHalf(-OFFROAD_TAIL, carry[0]) * carry[0],
 }
 export function coverFrame(leviathan: boolean): CoverFrame { return leviathan ? LEVI_COVER : STD_COVER }
 

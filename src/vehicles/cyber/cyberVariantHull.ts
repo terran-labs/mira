@@ -3,12 +3,14 @@ import { StockParts, type Point } from '../omega/stockGeometry'
 import { CYBER_CONFIG } from './params'
 import {
   BAJA_WHEEL_OUTSET,
+  CANTRAIL_WIDTH,
   TRACK_WHEEL_OUTSET,
   LEVIATHAN_WHEEL_OUTSET,
   CYBER_BAJA_TYRE_HALF_WIDTH,
   OFFROAD_SHAPE,
   LEVIATHAN_SHAPE,
   cyberArches,
+  coverHalf,
 } from './shape'
 import { LEVIATHAN_CARRY } from './leviathanCarry'
 import { TRACK_POD_HALF_WIDTH } from '../trackPod'
@@ -188,7 +190,7 @@ function wings(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
       for (const y of [a + 0.035, b - 0.035]) {
         kit.box('CyberRotor', [0.005, 0.015, 0.015], [s * (lip + 0.001), y, z + 0.034], 0, [Math.PI / 4, 0, 0], 0)
       }
-      const marker = i ? 'CyberTailLamp' : 'CyberAmberLamp'
+      const marker = i ? 'CyberRunningLamp' : 'CyberAmberLamp'
       kit.box(marker, [0.007, 0.112, 0.014], [s * (lip + 0.002), a + span * (i ? 0.22 : 0.78), z + 0.033], 0.002)
     }
     const a = rear.at(-1)![0],
@@ -236,8 +238,9 @@ function wings(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
   }
 }
 
-function deck(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
-  const half = (y: number) => 0.8 + (0.13 * (back - y)) / (back - tail)
+function deck(kit: StockParts, f: Frame, near: boolean) {
+  const scaleX = f.carry.elements[0]
+  const half = (y: number) => coverHalf(y, scaleX)
   const slats: Pair[] = [[tail + 0.032, 0]]
   // A single folded surface, as on Standard. Separate vertical slat edges
   // alias to black stripes from the chase camera.
@@ -258,18 +261,6 @@ function deck(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
     0
   )
   for (const s of [-1, 1]) {
-    body.rings(
-      steel,
-      [tail, back].map(y => [
-        [s * outer(y), y, roof(y) - 0.001],
-        [s * (outer(y) - 0.002), y, roof(y) + 0.0005],
-        [s * half(y), y, roof(y) + 0.0005],
-        [s * (half(y) - 0.006), y, roof(y) - 0.006],
-        [s * (half(y) - 0.006), y, roof(y) - 0.031],
-        [s * (outer(y) - 0.017), y, roof(y) - 0.031],
-      ]),
-      0
-    )
     if (!near || !(f.six || f.tracks)) continue
     // Low tie-down channels outside the solar cassette. The arctic truck
     // has raised grab rails, the tandem has four recessed rack cleats.
@@ -277,7 +268,7 @@ function deck(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
       kit.rings(
         role,
         [a, b].map(y => {
-          const x = (outer(y) + half(y)) / 2,
+          const x = half(y) + 0.013 / scaleX,
             z = roof(y) + lift
           return [
             [s * (x - w), y, z],
@@ -290,11 +281,11 @@ function deck(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
         0
       )
     }
-    rail(tail + 0.081, back - 0.052, -0.006, 0.026, 0.014, dark)
-    if (f.tracks) rail(tail + 0.135, back - 0.113, 0.051, 0.016, 0.032, satin)
+    rail(tail + 0.081, back - 0.052, -0.006, 0.012 / scaleX, 0.014, dark)
+    if (f.tracks) rail(tail + 0.135, back - 0.113, 0.051, 0.01, 0.032, satin)
     for (const y of [tail + 0.171, back - 0.149]) {
-      rail(y - 0.034, y + 0.034, 0.002, 0.029, f.six ? 0.017 : 0.06, trim)
-      if (f.six) rail(y - 0.047, y + 0.047, 0.018, 0.025, 0.01, satin)
+      rail(y - 0.034, y + 0.034, 0.002, 0.012 / scaleX, f.six ? 0.017 : 0.06, trim)
+      if (f.six) rail(y - 0.047, y + 0.047, 0.018, 0.011 / scaleX, 0.01, satin)
     }
   }
 }
@@ -303,6 +294,7 @@ function deck(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
  * the cover become opaque so the whole truck can share one draw. */
 function distant(f: Frame) {
   const p = new StockParts()
+  const railWidth = CANTRAIL_WIDTH / f.carry.elements[0]
   const outline: Pair[] = [
     [tail, belt(tail)],
     [2.56, belt(2.56)],
@@ -323,7 +315,7 @@ function distant(f: Frame) {
       p,
       steel,
       [tail, peak, cowl, 2.56].map(y => [s * outer(y), y, roof(y)]),
-      [-s * 0.022, 0, 0]
+      [-s * railWidth, 0, 0]
     )
     sheet(
       p,
@@ -338,8 +330,7 @@ function distant(f: Frame) {
     )
   }
   for (const [a, b] of [
-    [tail, back],
-    [back, peak],
+    [tail, peak],
     [peak, cowl],
     [cowl, 2.56],
   ]) {
@@ -351,12 +342,20 @@ function distant(f: Frame) {
         [-1, a],
         [-1, b],
         [1, b],
-      ].map(([s, y]) => [s * (outer(y) - 0.021), y, roof(y) - 0.002]),
+      ].map(([s, y]) => [s * (outer(y) - railWidth), y, roof(y) - 0.002]),
       [0, 0, -0.018]
     )
   }
   p.box('CyberHeadLamp', [1.98, 0.03, 0.042], [0, nose - 0.013, roof(nose) - 0.025], 0, [0, 0, 0], 0)
-  p.box('CyberTailLamp', [1.97, 0.018, 0.029], [0, tail + 0.007, 1.312], 0, [0, 0, 0], 0)
+  // Closed triangular lenses keep all three stop regions visible at distance.
+  function lens(role: string, x: number, width: number, low: number, high: number) {
+    p.rings(role, [x - width / 2, x + width / 2].map(u => [
+      [u, tail - 0.003, low], [u, tail - 0.003, high], [u, tail + 0.019, (low + high) / 2],
+    ]), 0)
+  }
+  lens('CyberRunningLamp', 0, 1.662, 1.304, 1.326)
+  lens('CyberTailLamp', 0, 0.41, 1.268, 1.298)
+  for (const s of [-1, 1]) lens('CyberTailLamp', s * 0.92, 0.14, 1.25, 1.335)
   p.box(trim, [1.91, 0.153, 0.196], [0, nose - 0.088, 0.558], 0, [0, 0, 0], 0)
   p.box(trim, [1.98, 0.232, 0.213], [0, tail + 0.121, 0.559], 0, [0, 0, 0], 0)
   return part('LOD2', p)
@@ -370,15 +369,15 @@ export function buildCyberVariantHull(config: number, needShared: boolean) {
     front = new StockParts(),
     rear = new StockParts()
   const mid = new StockParts()
-  greenhouse(panels, kit, glass, true, joints)
+  greenhouse(panels, kit, glass, true, joints, f.carry.elements[0])
   fascia(panels, kit, front, rear, true, f.tracks, f.six)
   wings(panels, kit, f, true)
-  deck(panels, kit, f, true)
+  deck(kit, f, true)
   fitCyberCabin(config, kit)
-  greenhouse(mid, mid, mid, false, joints)
+  greenhouse(mid, mid, mid, false, joints, f.carry.elements[0])
   fascia(mid, mid, mid, mid, false, f.tracks, f.six)
   wings(mid, mid, f, false)
-  deck(mid, mid, f, false)
+  deck(mid, f, false)
 
   const skin = part('LOD0_Steel', panels),
     armour = part('LOD0_Cladding', kit)

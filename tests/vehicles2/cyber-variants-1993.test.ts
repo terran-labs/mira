@@ -4,6 +4,8 @@ import { countStats } from '../../src/dev/vehicleLab/logic'
 import { Cyber, cyberBuildFor } from '../../src/vehicles/cyber/Cyber'
 import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
+import { LEVIATHAN_CARRY } from '../../src/vehicles/cyber/leviathanCarry'
+import { CANTRAIL_WIDTH, deckEdge, OFFROAD_GLASS_END, OFFROAD_PEAK, OFFROAD_TAIL } from '../../src/vehicles/cyber/shape'
 import { loadCyberShape } from '../../src/vehicles/cyber/stockBase'
 import { lampPoseFor } from '../../src/vehicles/effects/lamps'
 import { detailDistances, mergedSurfaces, type VehicleDetail } from '../../src/vehicles/skins/mergeStatic'
@@ -53,6 +55,60 @@ it.each([knobby, tracks, leviathan])('keeps the cables and road beams on the act
     expect(skin.mapGlbMaterial('CyberGlass').side).toBe(T.FrontSide)
     expect(base.getObjectByName('Shared_Thruster')).toBeUndefined()
     expect(spec.hasThrusters).toBe(false)
+
+    // Sample the mounted metal on either side of the glass seam. Measuring
+    // across the finished truck catches accidental widening by the 6x6 carry.
+    const carry = config === leviathan ? LEVIATHAN_CARRY : new T.Matrix4()
+    for (const y of [OFFROAD_PEAK - 0.2, OFFROAD_GLASS_END + 0.04, OFFROAD_GLASS_END - 0.04, -OFFROAD_TAIL + 0.25]) {
+      for (const s of [-1, 1]) {
+        const edge = new T.Vector3(s * deckEdge(y), 4, -y).applyMatrix4(carry)
+        const steelAt = (inset: number) => {
+          const from = edge.clone().setX(edge.x - s * inset)
+          const [hit] = new T.Raycaster(from, new T.Vector3(0, -1, 0)).intersectObject(near, true)
+          const mesh = hit.object as T.Mesh<T.BufferGeometry, T.Material>
+          const id = mesh.geometry.attributes.surfaceId?.getX(hit.face!.a)
+          return mergedSurfaces.get(mesh.material)?.[id] === skin.mapGlbMaterial('CyberSteel')
+        }
+        expect(steelAt(0.001)).toBe(true)
+        expect(steelAt(CANTRAIL_WIDTH - 0.001)).toBe(true)
+        expect(steelAt(CANTRAIL_WIDTH + 0.001)).toBe(false)
+      }
+    }
+
+    // Both ends and the centre stop must brighten independently of the
+    // full-width strip, including when the headlights are already on.
+    const stop = skin.mapGlbMaterial('CyberTailLamp')
+    const running = skin.mapGlbMaterial('CyberRunningLamp')
+    const apertures = [new T.Box3(), new T.Box3(), new T.Box3()]
+    const blade = new T.Box3()
+    near.traverseVisible(mesh => {
+      if (!(mesh instanceof T.Mesh)) return
+      const slots = mergedSurfaces.get(mesh.material)
+      if (!slots?.includes(stop)) return
+      expect(slots).toContain(running)
+      const { position, surfaceId } = mesh.geometry.attributes
+      const v = new T.Vector3()
+      for (let i = 0; i < position.count; i++) {
+        const material = slots[surfaceId.getX(i)]
+        if (material !== stop && material !== running) continue
+        v.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld)
+        if (v.z < rear.z) continue
+        if (material === stop) apertures[Math.abs(v.x) < 0.5 ? 1 : v.x < 0 ? 0 : 2].expandByPoint(v)
+        else if (Math.abs(v.x) < 0.85 * carry.elements[0]) blade.expandByPoint(v)
+      }
+    })
+    expect(blade.isEmpty()).toBe(false)
+    expect(apertures[1].isEmpty()).toBe(false)
+    for (const corner of [apertures[0], apertures[2]]) {
+      expect(corner.max.y - corner.min.y).toBeGreaterThan(blade.max.y - blade.min.y)
+    }
+    for (const night of [false, true]) {
+      skin.setLights(false, night, Number(night))
+      const off = stop.emissive.r, strip = running.emissive.r
+      skin.setLights(true, night, Number(night))
+      expect(stop.emissive.r).toBeGreaterThan(Math.max(off, strip))
+      expect(running.emissive.r).toBeLessThanOrEqual(strip)
+    }
 
     // Exercise the actual distance switches, including the array at full span.
     const distances = detailDistances()
