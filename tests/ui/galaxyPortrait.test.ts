@@ -484,7 +484,8 @@ describe('lobby portrait framing and subtle orbital traces', () => {
       expect(box.y + box.height).toBeLessThan(195)
       expect(wordmarkGlobeWipe(box, rail)).toBe(1)
     }
-    // Then held in the world: the formation's turn and a small tilt do not solve it again.
+    // A manual turn and tilt hold the newly solved height in the world.
+    galaxy['selectionManual'] = true
     for (let frame = 0; frame < 30; frame++) { galaxy['yaw'] = 0.25 - 0.002 * frame; galaxy['pitch'] = 0.16 + 0.001 * frame; creep(); step() }
     expect(galaxy['overviewMarkRise']).toBe(solved)
   })

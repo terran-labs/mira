@@ -4955,11 +4955,9 @@ export class Galaxy {
       if (mark.placement) {
         const p = mark.placement
         gl.uniform3f(u.uMarkCentre, p.centre[0], p.centre[1], p.centre[2]); gl.uniform3f(u.uMarkRight, p.right[0], p.right[1], p.right[2]); gl.uniform3f(u.uMarkUp, p.up[0], p.up[1], p.up[2])
-        // Back from a world the name returns by its dissolve, not a plain fade (issue 446): the return's own
-        // 0 to 1 drives the wipe, and the opacity stays whole. The opening keeps its fade.
-        const backFromWorld = (this.returnTo !== null && !this.returnTo.framing) || this.returning !== null
-        gl.uniform1f(u.uMarkOpacity, mark.opacity * (backFromWorld ? 1 : reveal.mark) * (1 - this.dive)); gl.uniform1f(u.uMarkSun, p.sunDistance)
-        gl.uniform1f(u.uMarkWipe, (backFromWorld ? reveal.mark : 1) * visibleWipe)
+        // Automatic camera moves can fade the whole name, but only a drag sweeps through it.
+        gl.uniform1f(u.uMarkOpacity, mark.opacity * reveal.mark * (1 - this.dive)); gl.uniform1f(u.uMarkSun, p.sunDistance)
+        gl.uniform1f(u.uMarkWipe, visibleWipe)
         if (import.meta.env.DEV) {
           const pitch = p.pitch ?? 0
           gl.uniform2f(u.uMarkStudyPitch, Math.sin(pitch), Math.cos(pitch))
@@ -5436,13 +5434,9 @@ export class Galaxy {
     const lift = this.liftShown * this.liftShown * (3 - 2 * this.liftShown)
     const markView = poseView(this.markRig.pose!, VIEW_TAN)
     const correction = mode === 7 && outer ? this.restMarkRise(system, outer) : 0
-    // The name stands at its resting height whatever the view's side of the plane (issue 446): it no longer
-    // slides down to the plane and back up. It goes and comes by its dissolve alone (the wipe below).
     const base = raisePlacement(placeWordmark(mode, markView, screen, system), correction)
-    // The name stands at a height above the sun found at the overview's rest view, and keeps it
-    // in the world elsewhere (#747, the owner: "positioning the logo in actual world place relative
-    // to the central Sun"): tilting down carries it up and out with the planets, and a selected
-    // world's flatter view sees it where it stands. Only at rest is the height solved again.
+    // Follow the same eased midpoint through automatic selection and back. Hold the height
+    // in world space while the player moves the camera, so the name still has parallax.
     // Kept current while a sheet lifts the name too: frameName can change the tilt under a sheet,
     // and a rise left from before it made the name jump when the sheet closed (#758).
     // After a rotation with a world's card open, the height is solved once for the new layout, as at
@@ -5479,13 +5473,15 @@ export class Galaxy {
     }
     const atRest = !dragging && this.selectedBiome === undefined && !this.returnTo &&
       Math.abs(this.pitch - (this.overviewHome?.pitch ?? REST.pitch)) < 0.02
+    const automaticFrame = !dragging && !this.selectionManual && !this.markRiseLayoutStale &&
+      (this.returnTo?.framing || (this.selectedBiome !== undefined && this.landscapeLens < 1))
     const landscapeShifting = lensChanged && !dragging && !this.selectionManual && !this.markRiseLayoutStale
     if (overview && halfShort > 0) {
       if (this.returningHome) {
         // Solve the resting rise at the return destination pose rather than holding a stale
         // pre-exit rise, so the fading-in wordmark never snaps when returningHome settles (#791).
         this.overviewMarkRise = this.layoutRestRise(mode, layout.box, system, correction, usableTop, orbits, arrival, this.returnTo!.to)
-      } else if (atRest || landscapeShifting || this.overviewMarkRise === 0 || lift > 0) {
+      } else if (atRest || automaticFrame || landscapeShifting || this.overviewMarkRise === 0 || lift > 0) {
         const target = (frameY - anchor) / halfShort * view.tan
         this.overviewMarkRise = wordmarkRiseToViewY(base, view, target, ASPECT, this.markSamples)
       }
@@ -5501,16 +5497,16 @@ export class Galaxy {
     const projectedBox = mode >= 4 ? this.projectMarkBox(placement, view) : undefined
     // Unify tilt and full-box globe triggers into one monotonic eased sweep (#1320), with no
     // wordmarkDrawnShare feedback loop and no mid-descent rebound if a planet clears underneath.
-    const tiltWipe = projectedBox ? lobbyWordmarkWipe(placement, view, sunScreenY) : 1
-    const globeWipe = projectedBox ? wordmarkGlobeWipe(projectedBox, discs) : 1
+    const manualDrag = this.drag?.moved === true
+    const tiltWipe = manualDrag && projectedBox ? lobbyWordmarkWipe(placement, view, sunScreenY) : 1
+    const globeWipe = manualDrag && projectedBox ? wordmarkGlobeWipe(projectedBox, discs) : 1
     const eyeLen = Math.hypot(view.eye[0], view.eye[1], view.eye[2])
     const elevation = eyeLen > 1e-6 ? view.eye[1] / eyeLen : 1
     const prevWipeState = Number.isFinite(this.markWipe)
       ? (this.markWipeState ?? { shown: this.markWipe, prevElevation: elevation, lowElevation: elevation, downCeiling: 1, downLocked: false, stallSeconds: 0 })
       : undefined
-    const resetLock = Boolean(this.opening) || this.returning !== null || (this.returnTo !== null && !this.returnTo.framing)
     const wipeStep = stepWordmarkWipe(prevWipeState, {
-      tiltWipe, globeWipe, elevation, elapsed, dragging, snap: held, resetLock,
+      tiltWipe, globeWipe, elevation, elapsed, dragging: manualDrag, snap: held || !manualDrag, resetLock: !manualDrag,
     }, chaseWipe)
     this.markWipeState = wipeStep.state
     this.markWipe = wipeStep.wipe
