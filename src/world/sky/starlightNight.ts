@@ -17,17 +17,17 @@ export const NIGHT_KEY_ELEVATION_DEG = 25
 export const NIGHT_SKY_DIR_Y = Math.sin(NIGHT_KEY_ELEVATION_DEG * DEG_TO_RAD)
 const NIGHT_SKY_DIR_H = Math.cos(NIGHT_KEY_ELEVATION_DEG * DEG_TO_RAD)
 /** Cross-light azimuth offset relative to the world's solar azimuth, plus slow nocturnal sweep amplitude (deg). */
-export const NIGHT_KEY_AZIMUTH_OFFSET_DEG = 125
+export const NIGHT_KEY_AZIMUTH_OFFSET_DEG = 82
 export const NIGHT_KEY_DRIFT_HALF_DEG = 17.5
 
 const DEFAULT_AZIMUTH_RAD = NIGHT_KEY_AZIMUTH_OFFSET_DEG * DEG_TO_RAD
-/** Default unit starlight key direction (azimuth 125 deg at midnight). */
+/** Default unit starlight key direction at midnight for a zero solar azimuth. */
 export const NIGHT_SKY_DIR_X = Math.cos(DEFAULT_AZIMUTH_RAD) * NIGHT_SKY_DIR_H
 export const NIGHT_SKY_DIR_Z = Math.sin(DEFAULT_AZIMUTH_RAD) * NIGHT_SKY_DIR_H
 
 /**
  * Deterministic unit direction for the moonlight key.
- * Anchored 125 deg across from `sunAzimuthDeg` with a smooth, 24 h periodic ±17.5 deg
+ * Offset from `sunAzimuthDeg` with a smooth, 24 h periodic ±17.5 deg
  * (~35 deg total) drift from dusk (18 h) through midnight (0 h) to dawn (6 h).
  */
 export function starlightKeyDirection(sunAzimuthDeg: number, hour: number, out: Vec3 = [0, 0, 0]): Vec3 {

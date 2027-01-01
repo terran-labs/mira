@@ -2620,7 +2620,8 @@ export function createEnvironment(
     const shaded = !crossing ? 1 : crossing.held ? 0 : Math.max(crossing.shown, 1e-6)
     // Let terrain interrupt the night key as it rises. The land map is sampled
     // independently of the sleeping cascades in QualitySunShadow (#1844).
-    const castShare = starlightOn && moon > 0 ? moon : lightHandover(sun[1])
+    // Leave some reflected light on the lee slope under the dimmer night sky.
+    const castShare = starlightOn && moon > 0 ? moon * 0.68 : lightHandover(sun[1])
     terrainShade.cast(lightDirection, castShare * shaded * (moon <= 0 ? ecl.shadowScale : 1), snapLandShadow)
     snapLandShadow = false
     const stabilize = lowSunShadow.value && moon <= 0
