@@ -481,7 +481,8 @@ export class ReyRig {
     this.braced = !!p.climb && p.climb.time < 1.4
     this.lastPose = p
     this.seatLauncher(this.equipped)
-    this.motion.update(p, this)
+    const greeting = riderContact(this.object)
+    this.motion.update(p, this, greeting)
     const { sculpt, drape } = this.views[this.level]
     const boardBlend = Number.isFinite(p.boardBlend) ? p.boardBlend : 0
     this.grip = 0
@@ -497,7 +498,6 @@ export class ReyRig {
       this.rightArm.wrist.rotation.x += .26
     }
     let clapFlick = 0
-    const greeting = riderContact(this.object)
     if (greeting && greeting.partner) {
       this.pelvis.position.y += greeting.hop
       this.head.rotation.x -= greeting.nod

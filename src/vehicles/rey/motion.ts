@@ -1,7 +1,7 @@
 
 import { MathUtils, Matrix4, Object3D, Quaternion, Vector3 } from 'three/webgpu'
 import type { ReyPoseInput } from './ReyRig'
-import { CUSHION_TOP } from '../../world/npcContact'
+import { CUSHION_TOP, type NpcContact } from '../../world/npcContact'
 import { REY_BOARD_Y, REY_BOARD_CAMBER } from './boardContact'
 import { projectPole } from './contactIK'
 import { ReyFootGait, type ReyGaitFoot, type ReyTerrainProbe } from './footGait'
@@ -40,6 +40,8 @@ export interface ReyMotionInput {
   readonly cushion?: Readonly<Vector3>
   /** Blend into a cross-legged hearth seat. */
   readonly hearth?: number
+  /** Includes the walk and turn before the face-to-face gesture starts. */
+  readonly greeting?: boolean
   /** Smooth 0..1 face-to-face Yeti greeting gesture blend (#1672). */
   readonly greet?: number
   /** Monotonic seconds in social greeting/hearth state for rhythmic sway and warm gestures. */
@@ -163,7 +165,7 @@ export class ReyMotion {
   private readonly parentFrame = new Quaternion()
   private readonly riderToParent = new Quaternion()
 
-  update(p: ReyPoseInput & ReyMotionInput, rig: ReyMotionRig): Readonly<ReyMotionPose> {
+  update(p: ReyPoseInput & ReyMotionInput, rig: ReyMotionRig, contact?: NpcContact): Readonly<ReyMotionPose> {
     const dt = Number.isFinite(p.dt) ? Math.max(0, Math.min(p.dt, 0.1)) : 0
     const speed = Number.isFinite(p.speed) ? Math.max(0, p.speed) : 0
     const forwardSpeed = Number.isFinite(p.forwardSpeed) ? p.forwardSpeed : 0
@@ -186,7 +188,15 @@ export class ReyMotion {
     this.inverseRoot.copy(this.rootRotation).invert()
     if (p.reset) this.gait.reset()
     if (onFoot) {
-      this.gait.update(dt, speed, this.rootPosition, this.rootRotation, p.terrain, forwardSpeed, lateralSpeed)
+      // The capsule stops at arm's length. Solve the last two steps relative
+      // to the drawn hips. Only the vertical lift should carry both boots.
+      const hug = contact?.hug ?? 0
+      if (contact && hug) {
+        this.rootPosition.x += contact.embrace.x
+        this.rootPosition.z += contact.embrace.z
+      }
+      this.gait.update(dt, speed, this.rootPosition, this.rootRotation, p.terrain, forwardSpeed, lateralSpeed,
+        p.greeting, contact)
       this.groundWeight = 1
     } else {
       this.gait.reset()
@@ -225,7 +235,7 @@ export class ReyMotion {
     const hearthBreath = hearth * Math.sin(socialClock * 2.15)
     const breath = idle * Math.sin(2.32 * this.clock + .48 * Math.sin(.91 * this.clock))
     // Settle over a boot for several breaths before shifting to the other.
-    const balance = idle * (1 - hearth * 0.8) * Math.tanh(2.8 * Math.sin(.84 * this.clock + .55 * Math.cos(this.clock * .51)))
+    const balance = idle * (p.greeting || contact ? .25 : 1 - hearth * .8) * Math.tanh(2.8 * Math.sin(.84 * this.clock + .55 * Math.cos(this.clock * .51)))
     if (p.reset || !free) this.descent = this.landing = this.launch = 0
     if (grounded && this.descent > 0) this.landing = this.descent
     this.descent = grounded ? 0 : free * Math.min(1, Math.max(0, -verticalSpeed / 7))
@@ -263,6 +273,12 @@ export class ReyMotion {
     rig.torso.rotation.set(-walkLean * .88 - sprintLean - drive * .15 - crouch * free * .14
         - idle * .199 * (1 - hearth) + breath * .031 - absorb * .14 - air * .105 - hearth * .035 - greet * .075 + hearthBreath * .022,
       chest, -support * .115 - bank * .14 - balance * .205 + hearthSway * .042)
+    if (onFoot && (p.greeting || contact)) {
+      // Look up at the greeter without folding into the idle slouch as
+      // speed drops. Keep the shoulder counter-swing and weight transfer.
+      rig.pelvis.rotation.x = -walkLean * .3
+      rig.torso.rotation.x = -.035 - walkLean * .4 + breath * .015
+    }
     const shoulderY = REY_SHOULDER_Y - idle * .018 + breath * .004
     rig.leftArm.shoulder.position.y = shoulderY + balance * .007
     rig.rightArm.shoulder.position.y = shoulderY - balance * .007
