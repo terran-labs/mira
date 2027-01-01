@@ -1,5 +1,5 @@
-import { DoubleSide, Group } from 'three/webgpu'
-import { float, materialColor, mix, positionGeometry, smoothstep, uniform, uv, vec3 } from 'three/tsl'
+import { DoubleSide, Group, Int8BufferAttribute, SkinnedMesh } from 'three/webgpu'
+import { float, materialColor, mix, positionGeometry, smoothstep, tangentView, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { faunaRange } from '../../../../shared/faunaParams'
 import { worldLavaAltitude } from '../../../../shared/params'
 import { nearestImage, wrapDistance } from '../../../../shared/wrap'
@@ -25,8 +25,9 @@ import { Arrival } from '../arrival'
 import { homeSteps, livesAtSteps } from '../home'
 import { keepsakeSteps } from '../keepsakes'
 import { FaunaBatch } from '../worldFauna/batch'
+import { flankDetail, proceduralSkinMap } from '../worldFauna/proceduralSkinMap'
 import { BED_JOINTS, grazingBed } from './manateeBed'
-import { FAMILY_BONES, lengths, manateeBody, manateeSkeleton } from './manateeBody'
+import { CHEST, FAMILY_BONES, lengths, manateeBody, manateeSkeleton } from './manateeBody'
 import { animateManatee, NOTICE, poolTraffic, swim, swimmer, type Visit, type WaterObstacleCheck } from './manateeRound'
 import { manateeHome, nearAnyManateeCave, POOL_RADIUS } from './manateeSite'
 import { manateeVisitor } from './manateeVisitor'
@@ -38,7 +39,19 @@ export const MANATEE_NEAR_DESKTOP = 28
 export const MANATEE_NEAR_MOBILE = 26
 export const MANATEE_FAR_START = 44
 
-function manateeSkin(mobile: boolean) {
+// Three skins this axis alongside the normal. Supply it on both the stand-in
+// and the merged bodies so neither draw needs a derivative tangent frame.
+export function manateeTangents(top: Group) {
+  for (const mesh of top.children) {
+    if (!(mesh instanceof SkinnedMesh) || mesh.geometry.hasAttribute('tangent')) continue
+    const geometry = mesh.geometry
+    const axis = new Int8BufferAttribute(geometry.attributes.position.count * 4, 4, true)
+    for (let i = 0; i < axis.count; i++) axis.setXYZW(i, 1, 0, 0, 1)
+    geometry.setAttribute('tangent', axis)
+  }
+}
+
+export function manateeSkin(mobile: boolean) {
   const palette = frogSkin(mobile), night = uniform(0), skin = palette.fur
   skin.name = 'Manatee skin'
   skin.side = DoubleSide
@@ -55,7 +68,10 @@ function manateeSkin(mobile: boolean) {
     grainFreq: 1.0,
     mask: eyeMask.oneMinus(),
   })
-  skin.normalNode = dermal.normal
+  const maps = proceduralSkinMap('manatee', mobile)
+  const st = vec2(q.x.add(CHEST).div(lengths[0]), q.y.div(1.08).add(.5))
+  const hide = flankDetail(maps, st, uv().x.negate().clamp(), dermal.normal, tangentView)
+  skin.normalNode = hide.normal
 
   // Smooth anatomical neck fold AO confined strictly to the neck (exclude flippers at |q.z| >= 0.34).
   const crease = q.x.add(q.y.mul(.12)).sub(q.y.mul(q.y).mul(.36))
@@ -66,7 +82,7 @@ function manateeSkin(mobile: boolean) {
   const algaePatch = algaeBase.mul(float(.52).add(dermal.mottle.mul(.32)).add(dermal.leather.mul(.18))).clamp(0, 1)
   const creviceAO = neckDip.mul(.045).add(dermal.leather.negate().max(0).mul(.055))
   const hideMottle = dermal.mottle.mul(.055).add(dermal.leather.mul(.035)).add(dermal.grain.mul(.018))
-  const baseTone = materialColor.rgb.mul(float(1).sub(creviceAO).add(hideMottle))
+  const baseTone = materialColor.rgb.mul(hide.tint).mul(float(1).sub(creviceAO).add(hideMottle))
   const algaeTint = vec3(
     baseTone.r.add(algaePatch.mul(.014)),
     baseTone.g.add(algaePatch.mul(.068)),
@@ -78,7 +94,7 @@ function manateeSkin(mobile: boolean) {
   const hideRough = float(.80).add(algaePatch.mul(.09)).add(dermal.leather.mul(.04)).add(dermal.grain.mul(.02)).clamp(.76, .92)
   skin.roughnessNode = mix(hideRough, float(.16), eyeMask)
   skin.emissiveNode = vec3(.002, .008, .004).mul(algaePatch).mul(night)
-  return { skin, night, dispose() { palette.dispose() } }
+  return { skin, night, dispose() { maps.dispose(); palette.dispose() } }
 }
 
 /** Real-time underwater wall, cliff, boulder, and cavern clearance guard for Mire manatees (#1729). */
@@ -145,11 +161,13 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
   const bed = grazingBed(top, ground)
   if (home) bed.plant(home)
   batch.standIn(top, skin, skin, false, FAMILY_BONES + BED_JOINTS)
+  manateeTangents(top)
   const bodies = new LateJob(sculpt())
   function* sculpt(): Generator<SliceStep, void> {
     for (const m of animals) yield* manateeBody(batch, far, m, mobile)
     yield* bed.build(batch, roots[0], far, mobile)
     yield* batch.buildSteps(top, skin, skin, false)
+    manateeTangents(top)
     markStaticCurveTree(top)
   }
 
