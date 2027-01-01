@@ -211,6 +211,8 @@ export function stepPhysicsWorld(world: RAPIER.World): void {
 
 /** A normal frame through the production post chain, drawn with the entry overlay opaque. */
 export interface CoveredWarm {
+  /** Idle lobby passes can only prepare vehicles that need no model files. */
+  readonly lobby?: boolean
   draw(vehicleKind?: string, vehicleRoot?: THREE.Object3D, look?: string, parts?: readonly THREE.Object3D[]): void
   /** Covered entry can attach independent actual models together before a single draw. */
   stage?: StageCoveredPose

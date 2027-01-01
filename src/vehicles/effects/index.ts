@@ -952,7 +952,7 @@ class VehicleEffects {
     const s=this.size=jet?(vehicle as {size?:number}).size??1:1
     // Every view of the headlights reads this one pose (lamps.ts): the lamp glows, the real spot
     // lights, the beam in mist and the ground pool.
-    const pose=lampPoseFor(vehicle.kind)
+    const pose=lampPoseFor(vehicle.kind, vehicle.config)
     const width=pose.x*s,front=-pose.z*s,lampY=pose.y*s
     this.pool={object:vehicle.object,pose,size:s,strength:0,near0:0,near1:0,farRatio:1,graze:0,local:false,skipCaveFloor:false}
     this.lampAt.set(pose.x,pose.y,pose.z)
@@ -1032,7 +1032,7 @@ class VehicleEffects {
     if(this.vehicle.zorbed)return 0
     const night=headlightLevel(this.world.game.scene)
     if(night>=1)return 1
-    const pose=lampPoseFor(this.vehicle.kind),o=this.vehicle.object
+    const pose=lampPoseFor(this.vehicle.kind, this.vehicle.config),o=this.vehicle.object
     coneOrigin.set(0,pose.y*this.size,pose.z*this.size).applyQuaternion(o.quaternion).add(o.position)
     const {x,y,z}=coneOrigin
     if(this.terrain.isInsideEnclosureAt?this.terrain.isInsideEnclosureAt(x,y,z):this.terrain.isInsideCavernAt?.(x,y,z))return 1
@@ -1100,7 +1100,7 @@ class VehicleEffects {
     const lampsOn=headlightsEnabled.value||headlightCones.value>0
     light=!lampsOn?0:(this.coneFade.value===undefined?light:this.coneFade.value*headlightBrightness.value)
     if(!light||this.vehicle.zorbed||!hasCone(this.vehicle.kind))return
-    const pose=lampPoseFor(this.vehicle.kind)
+    const pose=lampPoseFor(this.vehicle.kind, this.vehicle.config)
     this.root.getWorldQuaternion(coneQuat)
     const gain=Math.min(1,light*(this.buggy?headlightScale().beam:1))
     for(let i=0;i<2&&2*i<this.lampPoints.length;i++){
@@ -1136,7 +1136,7 @@ class VehicleEffects {
   poolSource(night:number,allowLocal=false):PoolSource|null{
     if((this.local&&!allowLocal)||this.vehicle.zorbed||this.vehicle.object.userData.transferring===true)return null
     // Your own pool from the Ride camera takes the driver's lamp look (#858, #912); everyone else's is as built.
-    const basePose=lampPoseFor(this.vehicle.kind)
+    const basePose=lampPoseFor(this.vehicle.kind, this.vehicle.config)
     const isRide=this.local&&inRideCamera(this.world.game.camera)
     const ride=rideLampView(isRide,undefined,isRide?this.lampSubmergence(basePose):0)
     this.pool.strength=night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind)*ride.gain
@@ -1156,7 +1156,7 @@ class VehicleEffects {
     // The beam follows its lamp (the buggy's headlight setting; others' lamps are 1) times the
     // kind's beam-only factor (cones.ts beamFactorFor). The lamps themselves are untouched.
     const brightness=night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind)
-    const pose=lampPoseFor(this.vehicle.kind)
+    const pose=lampPoseFor(this.vehicle.kind, this.vehicle.config)
     // A hidden vehicle (culled behind the camera or over the horizon, or concealed) or a dark
     // beam draws no cone: writeVehicleCones blanks its slots and reads none of the lengths, water
     // or depths, so the ground march (up to 34 height and liquid samples per lamp) is skipped.
@@ -1203,7 +1203,7 @@ class VehicleEffects {
     const brightness=night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind)
     if(!(brightness>0))return false
     this.root.updateWorldMatrix(true,true)
-    const pose=lampPoseFor(this.vehicle.kind)
+    const pose=lampPoseFor(this.vehicle.kind, this.vehicle.config)
     let wet=false
     for(let i=0,k=0;i<this.lampPoints.length;i+=2,k++){
       this.lampPoints[i].getWorldPosition(coneOrigin)
@@ -1219,7 +1219,7 @@ class VehicleEffects {
   private mounts:HeadlampMount[]|null
   /** Follow a beam origin that moved: the front lamp points, and with them the cones and the lamps. */
   private syncLampPose(){
-    const pose=lampPoseFor(this.vehicle.kind)
+    const pose=lampPoseFor(this.vehicle.kind, this.vehicle.config)
     if(pose.x===this.lampAt.x&&pose.y===this.lampAt.y&&pose.z===this.lampAt.z)return
     this.lampAt.set(pose.x,pose.y,pose.z)
     const s=this.size
@@ -1248,7 +1248,7 @@ class VehicleEffects {
       return
     }
     this.root.updateWorldMatrix(true,false)
-    const pose=lampPoseFor(this.vehicle.kind),m=this.root.matrixWorld.elements
+    const pose=lampPoseFor(this.vehicle.kind, this.vehicle.config),m=this.root.matrixWorld.elements
     // The lamps' height: the vehicle's origin moved to the beam origin's height and reach.
     const depth=lampDepth(m[13]+m[5]*pose.y*this.size+m[9]*pose.z*this.size)
     const level=this.coneFade.value??(switched?Math.max(night,underwaterAmount(depth)):0)
@@ -1455,7 +1455,7 @@ class VehicleEffects {
       // The Jet's two spots share the same total intensity as its former single spot.
       // Rey on foot carries a restrained chest-core lantern rather than dual 1600-cd truck beams (#1613).
       // From the Ride camera the driver's own lamps take the look in rideLamp.ts (#858).
-      const basePose=lampPoseFor(v.kind)
+      const basePose=lampPoseFor(v.kind, v.config)
       const isRide=inRideCamera(w.game.camera)
       const ride=rideLampView(isRide,undefined,isRide?this.lampSubmergence(basePose):0)
       const baseCandela=v.kind==='rey'?240:v.kind==='jet'?600:1600

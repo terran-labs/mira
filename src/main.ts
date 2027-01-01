@@ -53,7 +53,7 @@ import { shareLocation } from './ui/players/shareLocation'
 import { pwaInstall } from './ui/pwa/install'
 import { BotManager } from './bots/BotManager'
 import { resolveVehicleConfig } from './vehicles/configs'
-import { resolveInitialVehicleKind } from './vehicles/available'
+import { needsVehicleModel, resolveInitialVehicleKind } from './vehicles/available'
 import { botCount, botsKeepCount } from './bots/params'
 import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
 import { linkCameraHold, type LinkCameraHold } from './core/linkCamera'
@@ -566,13 +566,14 @@ async function main(): Promise<void> {
         : linkStart.underwater && !SEABED_VEHICLES.has(choice.vehicleKind) ? 'buggy'
           : linkStart.afloat && choice.vehicleKind !== 'hovercraft' ? 'hovercraft' : undefined
     const requested = resolveInitialVehicleKind(query.get('vehicle') ?? linkVehicle, saved?.kind ?? choice.vehicleKind)
-    // Omega starts fetching its sculpt at construction. Keep the lobby on the procedural
-    // buggy until we know which planet the visitor actually entered under the cover.
-    if (linkStart.yetiVisit && !saved && (yetiRide || requested === 'omega')) {
-      deferredVehicle = { kind: requested, config: choice.vehicleConfigs?.[requested] ?? 0 }
+    // GLB-backed trucks start loading at construction. Keep the lobby procedural
+    // even for saved preferences and explicit links. Join swaps under the cloud.
+    const requestedConfig = resolveVehicleConfig(requested, direct ? direct.config : choice.vehicleConfigs?.[requested] ?? 0)
+    if (needsVehicleModel(requested) || (linkStart.yetiVisit && !saved && yetiRide)) {
+      deferredVehicle = { kind: requested, config: requestedConfig }
     }
     const kind = deferredVehicle ? 'buggy' : requested
-    const initialConfig = resolveVehicleConfig(kind, direct ? direct.config : choice.vehicleConfigs?.[kind] ?? 0)
+    const initialConfig = deferredVehicle ? 0 : requestedConfig
     if (kind === 'buggy' || kind === 'buggy-syn3h') await firstWorld.pieces(buggyTemplateSteps())
     player = createVehicle(game, terrain, kind, spawn.position, spawn.heading, initialConfig)
     player.isLocal = true

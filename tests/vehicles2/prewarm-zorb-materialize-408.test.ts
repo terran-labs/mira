@@ -85,6 +85,7 @@ describe('Zorb and Materialize shed-target prewarm & ghost disposal (#408)', () 
         return `${mesh instanceof T.InstancedMesh ? 'Inst' : 'Mesh'}|${attrs}`
       }
       const layouts = new Set(fullGhosts.map(layoutKey))
+      const qualityLayouts = new Set(qualityGhosts.map(layoutKey))
       const expected = [
         'Mesh|normal,position',
         'Inst|normal,position',
@@ -96,9 +97,14 @@ describe('Zorb and Materialize shed-target prewarm & ghost disposal (#408)', () 
         'Inst|normal,position,surfaceId,uv',
         'Inst|normal,position,trackScroll,uv',
         'Inst|normal,position,surfaceId,trackScroll,uv',
+        'Mesh|color,normal,position',
+        'Mesh|color,normal,position,surfaceId',
+        'Inst|color,normal,position',
+        'Inst|color,normal,position,surfaceId',
       ]
       for (const req of expected) {
-        expect(layouts.has(req)).toBe(true)
+        expect(layouts).toContain(req)
+        expect(qualityLayouts).toContain(req)
       }
     } finally {
       m.dispose()
