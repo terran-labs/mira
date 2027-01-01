@@ -584,8 +584,15 @@ export function coverPresetRows(): Record<string, (number | boolean)[]> {
 
 /** The share of each treadmill's reach that plants are drawn to, by graphics level. Read by the shaders. */
 const reachScale = uniform(1).setGroup(renderGroup)
-/** Where plants start to thin, as a share of the reach, and the span over which they go (coverLakeThin). */
+// A fixed 20 m fade can perforate even the nearest flowers on a phone.
 const PLANT_BAND = 20
+const PLANT_SOLID = 0.6
+
+export function plantCoverage(end: GroundNode, distance: GroundNode): GroundNode {
+  const start = end.mul(PLANT_SOLID).max(end.sub(PLANT_BAND))
+  return end.sub(distance).div(end.sub(start)).clamp()
+}
+
 const SHAPE_BAND = 3
 // Keep the inner 40% of even the shortest sward tuft at full width.
 const SWARD_BAND = 15
@@ -2026,7 +2033,8 @@ class Layer {
       const t = Math.min(1, Math.max(0, gap / band))
       return Math.min(age, shade ? t : t * (2 - t * (3 - 2 * t)))
     }
-    return age * Math.max(0, Math.min(1, gap / PLANT_BAND))
+    const start = Math.max(end * PLANT_SOLID, end - PLANT_BAND)
+    return age * Math.max(0, Math.min(1, gap / (end - start)))
   }
 
   updateMireFlies(eye: THREE.Vector3, clock: number, height: (x: number, z: number) => number, surface: (x: number, z: number) => number): void {
@@ -2937,7 +2945,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
         if (inputs.born && inputs.split && stands) {
           const { born, split } = inputs
           const broad = born.greaterThan(0).and(stands.greaterThan(-0.5)).and(stands.lessThan(STANDING.stone))
-          const edge = broad.select(goneAt.sub(d).div(PLANT_BAND).clamp(), float(1))
+          const edge = broad.select(plantCoverage(goneAt, d), float(1))
           const coverage = born.lessThan(0).select(float(1), cellAge.mul(edge))
           out.w.assign(coverage)
           If(split.notEqual(0), () => {
@@ -3287,7 +3295,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
   let currentBlendOn = Boolean(vegBlend.value)
   let currentBiomeKey = look?.groundBiomeKey ?? ''
   applyCoverGraph()
-  material.customProgramCacheKey = () => `groundcover:${vegBlend.value ? 'blend' : 'plain'}${look?.groundBiomeKey ?? ''}${ownName}`
+  material.customProgramCacheKey = () => `groundcover:${vegBlend.value ? 'blend' : 'plain'}${look?.groundBiomeKey ?? ''}${ownName}:solid60`
   const rebuildCoverGraph = () => {
     const nextBlendOn = Boolean(vegBlend.value)
     const nextBiomeKey = look?.groundBiomeKey ?? ''
