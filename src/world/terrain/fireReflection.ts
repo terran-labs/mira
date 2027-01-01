@@ -71,8 +71,8 @@ class FireGroundLighting extends PhysicalLightingModel {
     if (!input.lightNode?.light?.isDirectionalLight) { super.direct(input, builder); return }
     const flash = vec3(0).toVar()
     super.direct({ ...input, reflectedLight: { ...input.reflectedLight, directSpecular: flash } }, builder)
-    input.reflectedLight.directSpecular.addAssign(flash.mul(this.kept))
-    if (!this.rim) return
+    const spec = flash.mul(this.kept).toVar()
+    if (!this.rim) { input.reflectedLight.directSpecular.addAssign(spec); return }
 
     // The half vector must cross the ridge. Use the stable land normal
     // for incidence and the shadowed light colour for the available sun.
@@ -83,8 +83,12 @@ class FireGroundLighting extends PhysicalLightingModel {
     const offset = crest.dot(half).abs().div(coverage.max(.001))
     const alignment = smoothstep(.04, .32, offset).oneMinus().pow2()
     const spark = coverage.mul(SUN_FLASH_GAIN).mul(incidence.sqrt()).mul(alignment).mul(this.kept)
-    const key = input.lightColor.dot(vec3(.2126, .7152, .0722))
-    input.reflectedLight.directSpecular.addAssign(vec3(...SUN).mul(key).mul(spark))
+    // Distant crowns already carry the shadowed key through the neutral
+    // GGX lobe. Give just that share the same sunlight as the close cuts.
+    const weights = vec3(.2126, .7152, .0722)
+    const near = input.lightColor.dot(weights).mul(spark)
+    const far = spec.dot(weights).mul(this.rim.z)
+    input.reflectedLight.directSpecular.addAssign(spec.mul(this.rim.z.oneMinus()).add(vec3(...SUN).mul(near.add(far))))
   }
 
   override ambientOcclusion(builder: NodeBuilder): void {

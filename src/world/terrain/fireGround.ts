@@ -1,4 +1,4 @@
-import { cos, float, max, mix, sin, smoothstep, vec3 } from 'three/tsl'
+import { cos, float, max, mix, sin, smoothstep, vec2, vec3 } from 'three/tsl'
 import type { GroundNode } from './material'
 import { fireGroundLook } from './pbrTerrainPackRegistry'
 
@@ -67,10 +67,16 @@ export function fireFlowRelief(at: GroundNode, distance: GroundNode, fields: Gro
   // The sine tilts the normal furthest on the shoulder. Its upward
   // zero crossing marks the crest, where the cosine peaks. The smaller
   // folds can tilt the shoulder without polishing the whole slope.
-  const lipPolish = smoothstep(.8, 1, cos(curl)).mul(broken).mul(run.mul(.93)).toVar()
+  const crown = smoothstep(.8, 1, cos(curl)).mul(broken).mul(run.mul(.93)).toVar()
+  // Only short stretches of a distant crown face the sun together.
+  // Bend the intervals with the same swell and grain that turn the rock.
+  const far = smoothstep(18, 65, distance).toVar()
+  const facet = at.xz.mul(1 / 6.4).add(vec2(swell, fields.y).mul(.18)).fract().sub(.5).toVar()
+  const exposed = smoothstep(.04, .13, facet.dot(facet)).oneMinus()
+  const lipPolish = crown.mul(mix(float(1), exposed.mul(.92), far)).toVar()
   const scatter = lipPolish.mul(-.142).add(.176).mul(away)
   const slopeLoss = variance.mul(3.8)
   const lost = slopeLoss.mul(lipPolish.mul(.69).mul(away).oneMinus()).add(scatter)
   const alpha = rough.clamp(.16, .96).pow2()
-  return { tilted, rough: alpha.mul(alpha).add(lost).sqrt().sqrt().min(.96) }
+  return { tilted, rough: alpha.mul(alpha).add(lost).sqrt().sqrt().min(.96), flash: far.mul(lipPolish.mul(2).min(1)) }
 }
