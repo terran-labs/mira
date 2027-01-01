@@ -97,18 +97,22 @@ html:root .mira-shell.is-paused .pause-actions [data-shot-preview] {
 /* The bottom stack keeps notices above the fixed position of the pause actions. */
 html:root .mira-shell.mira-shell.is-paused > .bottom-stack.bottom-stack { bottom: var(--edge-bottom); }
 .mira-shell .pause-actions {
-  display: grid; gap: 12px; justify-items: center;
+  --pause-height: 46px;
+  --pause-gap: 8px;
+  display: grid; gap: var(--pause-gap);
+  grid-template-columns: repeat(3, max-content) [shot] 190px repeat(2, max-content);
   max-width: calc(100vw - var(--edge-left, 16px) - var(--edge-right, 16px));
 }
 .mira-shell .pause-actions[hidden] { display: none; }
-.mira-shell .pause-captures { display: grid; gap: 8px; justify-items: center; width: 100%; }
-.mira-shell .pause-utility { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+/* Both rows use the same track even when the surrounding labels collapse to icons. */
+.mira-shell .pause-captures { grid-column: shot; display: grid; grid-template-columns: 100%; gap: var(--pause-gap); }
+.mira-shell .pause-utility { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; }
+.mira-shell .pause-utility .pause-shot { grid-column: shot; }
 html .mira-shell .pause-actions button {
   position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 9px; box-sizing: border-box;
-  min-width: 0; min-height: 46px; height: 46px; padding: 0 20px; margin: 0;
+  min-width: 0; min-height: var(--pause-height); height: var(--pause-height); padding: 0 20px; margin: 0;
   font: 500 12px/1 system-ui, sans-serif; letter-spacing: .16em; text-transform: uppercase; white-space: nowrap;
 }
-html .mira-shell .pause-captures button { width: 190px; max-width: 100%; }
 .mira-shell .pause-actions .pause-icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 /* The vehicle is a filled silhouette, as in the vehicle picker, on its own 24 x 14 grid. */
 .mira-shell .pause-actions .pause-icon.pause-vehicle-icon { width: 24px; height: 14px; fill: currentColor; stroke: none; }
@@ -120,6 +124,7 @@ html .mira-shell .pause-captures button { width: 190px; max-width: 100%; }
 .mira-shell .pause-actions .pause-shot.is-saved .pause-icon { stroke: var(--s3-accent-2, currentColor); }
 /* Status and the key hint share a reserved slot above the captures so neither moves a button. */
 .mira-shell .pause-capture-status {
+  justify-self: center; width: max-content; max-width: min(410px, 75vw);
   order: -1; display: grid; grid-template-rows: 32px; place-items: center; text-align: center;
 }
 .mira-shell .pause-actions :is(.pause-shot-hint, .pause-shot-keys) {
@@ -130,8 +135,8 @@ html .mira-shell .pause-captures button { width: 190px; max-width: 100%; }
 /* The keys hint, on hover or keyboard focus, where there is a keyboard to press S on. A span of
    its own, so the glass class keeps both of the button's pseudo-elements. */
 .mira-shell .pause-actions .pause-shot-keys { opacity: 0; transition: opacity .15s ease; }
-@media (hover: hover) { .mira-shell .pause-shot:hover ~ .pause-capture-status .pause-shot-keys { opacity: 1; } }
-.mira-shell .pause-shot:focus-visible ~ .pause-capture-status .pause-shot-keys { opacity: 1; }
+@media (hover: hover) { .mira-shell .pause-actions:has(.pause-shot:hover) .pause-shot-keys { opacity: 1; } }
+.mira-shell .pause-actions:has(.pause-shot:focus-visible) .pause-shot-keys { opacity: 1; }
 .mira-shell .pause-actions:has(.pause-shot-hint:not([hidden])) .pause-shot-keys,
 .mira-shell.has-touch .pause-actions .pause-shot-keys { display: none; }
 
@@ -156,41 +161,47 @@ html .mira-shell .pause-captures button { width: 190px; max-width: 100%; }
 @media (max-height: 720px), (max-width: 520px) {
   .mira-shell.exploration-ui .pause-veil { padding-block-end: max(24px, calc(280px + var(--pause-chip, 0px) + var(--edge-bottom, 24px))); }
 }
-@media (max-width: 520px) {
-  .mira-shell.exploration-ui .pause-veil { padding-block-end: calc(330px + var(--pause-chip, 0px) + var(--edge-bottom, 24px)); }
-  .mira-shell .pause-actions { gap: 8px; }
-  .mira-shell .pause-utility { gap: 4px; }
-  html .mira-shell .pause-actions button {
-    height: 44px; min-height: 44px; padding-inline: 8px; gap: 5px; font-size: 11px; letter-spacing: .04em;
+@media (max-width: 1080px), (max-height: 480px) {
+  .mira-shell .pause-actions {
+    --pause-gap: 6px; --pause-height: 44px;
+    grid-template-columns: repeat(3, max-content) [shot] 158px repeat(2, max-content);
   }
+  html .mira-shell .pause-actions button {
+    padding-inline: 10px; gap: 5px; font-size: 11px; letter-spacing: .06em;
+  }
+}
+@media (max-width: 900px) {
   html .mira-shell .pause-utility :is(.pause-daydream, .pause-report) { width: 44px; padding: 0; }
   .mira-shell .pause-utility .pause-long { display: none; }
 }
-/* An upright phone in voice: while driving, the mic button stands above the thumb controls, and a
-   pause keeps it there. The four captures and status sit above the mic, the utilities below. */
+@media (max-width: 720px) {
+  .mira-shell .pause-actions {
+    --pause-gap: 4px;
+    width: min(100vw, 398px);
+    grid-template-columns: repeat(3, 1fr) [shot] clamp(114px, 31vw, 158px) repeat(2, 1fr);
+  }
+  html .mira-shell .pause-actions button { padding-inline: 0; letter-spacing: .02em; }
+  html .mira-shell .pause-utility :is(.pause-daydream, .pause-report) { width: auto; }
+  .mira-shell .pause-utility button:not(.pause-shot) span, .mira-shell .pause-actions kbd { display: none; }
+}
+/* On a phone in voice the mic stays at its driving position. Leave its slot between
+   the captures and the primary row, which hangs below the bottom stack. */
 @media (max-width: 800px) and (min-height: 501px) {
   html:root .mira-shell.mira-shell.has-touch.is-paused > .bottom-stack.bottom-stack:has(> .voice-chip:not([hidden])) {
     bottom: var(--notice-bottom);
-    & > .pause-actions { position: static; }
+    & > .pause-actions { row-gap: 0; }
     & .pause-utility {
-      position: absolute; top: calc(100% + 12px); left: 50%; translate: -50%;
-      width: max-content; max-width: calc(100vw - var(--edge-left) - var(--edge-right));
+      margin-top: calc(var(--pause-chip) + 12px);
+      margin-bottom: calc(-1 * var(--pause-height) - var(--pause-chip) - 12px);
     }
   }
-  html .mira-shell.exploration-ui.has-touch.is-paused:has(> .bottom-stack > .voice-chip:not([hidden])) .pause-veil { padding-block-end: calc(var(--notice-bottom) + 322px); }
+  html .mira-shell.exploration-ui.has-touch.is-paused:has(> .bottom-stack > .voice-chip:not([hidden])) .pause-veil { padding-block-end: calc(var(--notice-bottom) + 266px); }
 }
-/* Landscape phones (#714): keep the capture row and utilities compact
-   so PAUSED and Tap to resume stay cleanly centered above the action stack with zero overlap. */
-@media (max-height: 480px) and (min-width: 521px) {
-  .mira-shell.exploration-ui .pause-veil { padding-block-end: calc(184px + var(--pause-chip, 0px) + var(--edge-bottom, 16px)); }
-  .mira-shell .pause-actions { gap: 6px; }
-  .mira-shell .pause-capture-status { grid-template-rows: 20px; flex-basis: 100%; }
-  .mira-shell .pause-captures { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
-  .mira-shell .pause-utility { gap: 6px; }
-  html .mira-shell .pause-actions button {
-    height: 38px; min-height: 38px; padding: 0 12px; gap: 6px; font-size: 11px; letter-spacing: .08em;
-  }
-  html .mira-shell .pause-captures button { width: auto; }
+/* Keep the stack vertical even on a short landscape phone. */
+@media (max-height: 480px) {
+  .mira-shell.exploration-ui .pause-veil { padding-block-end: calc(196px + var(--pause-chip, 0px) + var(--edge-bottom, 16px)); }
+  .mira-shell .pause-actions { --pause-height: 38px; }
+  .mira-shell .pause-capture-status { grid-template-rows: 20px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
