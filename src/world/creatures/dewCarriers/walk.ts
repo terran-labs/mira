@@ -34,8 +34,8 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
   let elapsed = 0, rate = 0, at = 0
   const { dx,dz,hand=1 } = site
   const crestHeight = ground(site.x,site.z)
-  // Compute a fixed detour once per parked hull. Apply it to every
-  // footprint at its own time, including the next one round a bend.
+  // Compute a fixed detour once per parked hull. It is known for the
+  // entire step, including a visitor joining on the bend.
   const parked: {x:number; z:number; nx:number; nz:number; shift:number; radius:number}[] = []
   let count = 0
   function lanes(cars: readonly WorldPerson[]) {
@@ -91,7 +91,7 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
       return smooth(travel(since),87,94)*smooth(quiet,0,4)*(1-smooth(quiet,45,49))
     }
 
-    let shiftX = 0, shiftZ = 0, vx = 0, vz = 0
+    let shiftX = 0, shiftZ = 0, vx = 0, vz = 0, sidestep = 0
     let parkedX = 0, parkedZ = 0, distance = NOTICE, turn = 0
     const member = { x:0, y:0, z:0, angle:0, scale, phase, raised:0, look:0, lift:0, rest:0, path,
       update(dt: number, cars: readonly WorldPerson[]) {
@@ -145,6 +145,9 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
         const pace = dt>0 && k<1 ? k/dt : 0
         vx = mx*pace
         vz = mz*pace
+        // Count the distance actually walked into the gap, including
+        // the last fraction of a step. A fixed detour is part of the path.
+        if (dt>0 && (k<1 || !(parkedX || parkedZ))) sidestep += hypot(mx,mz)*k
         member.raised = 1-smooth(travel(elapsed),start-6,start-3)
         // Two or three neighbours take their weight off their feet.
         // Everybody rises before the first one turns for the climb.
@@ -180,14 +183,21 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
         member.look += (glance+(turn-glance)*attention-member.look)*ease
       },
     }
-    function path(time: number, out: Trace) {
+    function path(time: number, out: Trace, footprint = false) {
       const ahead = time-at
       const since = elapsed+ahead*rate
       route(since,out)
       out.tuck = settle(time,since)
       bow(out)
-      out.x += shiftX+vx*ahead-parkedX
-      out.z += shiftZ+vz*ahead-parkedZ
+      // Only the body's weight shift needs instantaneous velocity.
+      // Projecting it into a footprint reverses the lead in one frame
+      // when a driver steers across the file or comes to a stop.
+      if (footprint) {
+        out.sidestep = sidestep
+        out.offset = hypot(shiftX-parkedX,shiftZ-parkedZ)
+      }
+      out.x += shiftX+(footprint ? 0 : vx*ahead)-parkedX
+      out.z += shiftZ+(footprint ? 0 : vz*ahead)-parkedZ
     }
     return member
   })
