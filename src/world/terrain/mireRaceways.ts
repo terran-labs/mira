@@ -273,7 +273,7 @@ export function planMire(data: TerrainData): MireCourse {
       // Skip a bearing if it cannot win even at full tip clearance.
       if (line * 7 + 5 - first * .035 <= best) continue
       if (sight.some(b => b.x * dx + b.z * dz > 0 && Math.abs(b.x * dz - b.z * dx) < b.r + 6)) continue
-      if (!laneDrives(height, pad, -dx, -dz, 45)) continue
+      let checked = false
       for (let dist = first; dist <= last; dist += tight ? 4 : 8) {
         if (line * 7 + 5 - dist * .035 <= best) break
         const x = wrap(pad.x + dx * dist), z = wrap(pad.z + dz * dist)
@@ -282,6 +282,10 @@ export function planMire(data: TerrainData): MireCourse {
           if (!open(x - dx * 6, z - dz * 6, 13, 13, true)) continue
           if (used.some(q => Math.abs(q.x - x) < q.rx + 9 && Math.abs(q.z - z) < q.rz + 9)) continue
         } else if (!free(x - dx * 6, z - dz * 6, rx, rz)) continue
+        if (!checked) {
+          if (!laneDrives(height, pad, -dx, -dz, 45)) break
+          checked = true
+        }
         let margin = 8
         const reach = dist + CHASE_STAND.behind
         for (const side of [-spread, spread]) {
@@ -385,8 +389,7 @@ export function bankHeight(offset: number) {
 
 // A cut across the bank gives a stopped vehicle a shallow exit on either
 // side. The two launch lines run tangent to the turns beyond the straights.
-function cut(track: Raceway, x: number, z: number, ground: number, surface: Uint8Array, k: number,
-  back: number, front: number) {
+function cut(track: Raceway, x: number, z: number, ground: number, surface: Uint8Array, k: number) {
   const { radius, straight, floor } = track
   const a = x * track.dx + z * track.dz
   const b = z * track.dx - x * track.dz
@@ -406,30 +409,24 @@ function cut(track: Raceway, x: number, z: number, ground: number, surface: Uint
   const offset = round + shift
   const out = smoothstep(rim, rim + fade, round)
   let h = bankHeight(offset) * (1 + .12 * v0 - .06 * u0)
-  const exit = 1 - smoothstep(5, 19, Math.abs(b))
+  const exit = (1 - smoothstep(6, 24, Math.abs(b))) * smoothstep(11, 26, offset)
+  const lane = 6 * smoothstep(-10, rim + 4, end - radius)
+  h += exit * (lane - h)
   const fromLine = Math.abs((a < 0 ? -b : b) - (radius + 24))
   if (track.crossing) {
     // A shallow ford with a dry detour either side. The last 16 m
     // steepen into a lip facing a long runout on the other shore.
     const r = length2D(a, b)
     h -= 0.8 * (1 - smoothstep(8, 16, r))
-    if (a < -8 && a > -32 && Math.abs(b) < 12) {
-      const step = Math.min(1, (a + 32) / 16)
-      h += 3.6 * step * step * (1 - smoothstep(-16, -8, a)) * (1 - smoothstep(4, 12, Math.abs(b)))
+    if (a < -2 && a > -36 && Math.abs(b) < 12) {
+      const step = Math.min(1, (a + 36) / 16)
+      h += 3.6 * step * step * (1 - smoothstep(-20, -2, a)) * (1 - smoothstep(4, 12, Math.abs(b)))
     }
   }
   // Blend towards steep natural backs early, preserving the fast line.
   const a0 = smoothstep(18, rim + 5, offset)
   const delta = floor + h - ground
-  let bankY = ground + (delta + a0 * (Math.max(-5.5, Math.min(5.5, delta)) - delta)) * (1 - out)
-  // Climb to the actual height of the meadow. A fixed rise followed
-  // by a second climb can throw the nose into a slope at the crest.
-  if (exit > 0 && end > radius - 8) {
-    const u = end - radius
-    const shore = a < 0 ? back : front
-    const ramp = floor + (shore - floor) * smoothstep(-8, 42, u)
-    bankY += (ramp - bankY) * exit * smoothstep(-8, 2, u) * (1 - smoothstep(30, rim + fade, u))
-  }
+  const bankY = ground + (delta + a0 * (Math.max(-5.5, Math.min(5.5, delta)) - delta)) * (1 - out)
   // Decode these four discrete weights at the corners of the same triangles
   // the wheels follow. Worn lines run below the moss, through both exits.
   const rut = offset - 12 - 2.5 * u0 * v0
@@ -487,14 +484,10 @@ export function shapeMire(data: TerrainData, course: MireCourse) {
       }
     }
   }
-  const ground = new HeightSampler(data)
   const blend: number[] = []
   for (const p of course.tracks) {
-    const edge = p.straight / 2 + p.radius + 38
-    const back = ground.heightAt(p.x - edge * p.dx, p.z - edge * p.dz)
-    const front = ground.heightAt(p.x + edge * p.dx, p.z + edge * p.dz)
     stamp(p, p.straight / 2 + p.radius + bank + shoulder + fade + 12, (t, x, z, y, surface, k) => {
-      const next = cut(t, x, z, y, surface, k, back, front)
+      const next = cut(t, x, z, y, surface, k)
       if (surface[k] & 8) {
         surface[k] &= 7
         blend.push(k)
@@ -527,6 +520,7 @@ export function shapeMire(data: TerrainData, course: MireCourse) {
       }
     }
   }
+  const ground = new HeightSampler(data)
   for (const s of course.slabs) {
     const toe = ground.heightAt(s.x - s.length * s.dx, s.z - s.length * s.dz)
     const top = ground.heightAt(s.x, s.z)
@@ -647,6 +641,7 @@ function sharpen(
       const arc = u0 + fan.bend * v0 * v0
       const line = fan.solo ? 0 : Math.floor(arc / fan.period + 0.5)
       const t = Math.max(0, 1 - Math.abs(arc - line * fan.period) / 17)
+      if (t === 0) continue
       w *= 1 - smoothstep(84, 98, Math.max(Math.abs(rx), Math.abs(rz)))
       cut[i] = y + Math.min(5, w * 8.5 * t * t) * smoothstep(3, 6, y) * (1 - smoothstep(26, 32, y))
     }
