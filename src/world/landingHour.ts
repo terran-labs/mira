@@ -7,9 +7,10 @@
  */
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { params } from '../../shared/params'
-import { planetHourFor } from './linkStart'
+import { linkHour, planetHourFor } from './linkStart'
+import { planetById } from './planetRecipes'
 import { currentPlanet } from './planets'
-import { dayNow } from './sky/dayCycle'
+import { currentHour, dayNow } from './sky/dayCycle'
 import { sunDayEpoch } from './sky/dayParams'
 import { hourWhere } from './sky/hourWhere'
 import { sunTimeOfDay } from './sky/skyParams'
@@ -18,16 +19,36 @@ import type { Terrain } from './Terrain'
 /** Game hours a landing may be off before it is set again: under two seconds of the shortest day. */
 const CLOSE = 0.05
 
-/** The hour the current world was designed to open at. */
-export function openingHour(): number {
-  const planet = currentPlanet(), relief = 'terrain.alpineRelief'
+/** The hour a world was designed to open at: the current one, or one of the kind `id`, about to be made when `fresh`. */
+export function openingHour(id?: string, fresh = false): number {
+  const here = currentPlanet(), planet = planetById(id) ?? here, relief = 'terrain.alpineRelief'
   // An Alpine made today has a morning of its own. An older one keeps its recipe's hour.
-  const today = planet.id === 'alpine' && params.get(relief)?.value === ALPINE_SIERRA_SETTINGS[relief]
+  const today = planet.id === 'alpine' && (fresh || planet.id !== here.id || params.get(relief)?.value === ALPINE_SIERRA_SETTINGS[relief])
   return Number((today ? ALPINE_SIERRA_SETTINGS : planet.values)['sun.timeOfDay'] ?? sunTimeOfDay.def.default)
 }
 
 /** Whether a `?world=` code names the planet's hour itself: whoever shared it meant that one. */
 export const linkNamesHour = (world: string | null | undefined): boolean => /[~,]\s*sun\.timeOfDay\s*=/.test(world ?? '')
+
+/** What the page a visit began with says about its hour. */
+export interface FirstVisit { saved: boolean; animal: boolean; query: URLSearchParams }
+const keepsHour = ({ saved, animal, query }: FirstVisit): boolean =>
+  saved || animal || query.has('time') || linkNamesHour(query.get('world'))
+
+/** The hour a dive from space ends over (#1004): by the sun at the landing, or the whole planet's. */
+export type DiveHour = { readonly local: number } | { readonly planet: number }
+
+/**
+ * The hour the first visit lands in, for its dive to show on the way down. `changed`: another world than the page's was
+ * picked. Undefined where only the world itself can say, as for most animals: the globe then stays on its own clock.
+ */
+export function firstDiveHour(id: string, changed: boolean, first: FirstVisit): DiveHour | undefined {
+  if (!keepsHour(first)) return { local: openingHour(id, changed) }
+  if (changed) return undefined
+  if (!first.animal || first.saved) return { planet: currentHour() }
+  const local = linkHour(first.query.get('time'))
+  return local === undefined ? undefined : { local }
+}
 
 export class LandingHour {
   /** The hour by the sun at the landing, while this visit may still set it. */
@@ -44,9 +65,9 @@ export class LandingHour {
   ) {}
 
   /** Before the room is asked, so that it takes the hour with the world. An hour somebody chose is left alone. */
-  begin(first?: { saved: boolean; animal: boolean; query: URLSearchParams }): void {
+  begin(first?: FirstVisit): void {
     // Page choices apply only to the first visit, never to a different planet chosen on return.
-    if (first && (first.saved || first.animal || first.query.has('time') || linkNamesHour(first.query.get('world')))) return
+    if (first && keepsHour(first)) return
     this.answered = false
     const hour = openingHour()
     this.wanted = Math.abs(sunTimeOfDay.value - hour) < 1e-6 ? hour : undefined

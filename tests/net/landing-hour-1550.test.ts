@@ -16,10 +16,10 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { riftLanding } from '../../src/world/terrain/riftLanding'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { materializationPointOf } from '../../src/world/terrain/spawn'
-import { LandingHour, linkNamesHour, openingHour } from '../../src/world/landingHour'
+import { firstDiveHour, LandingHour, linkNamesHour, openingHour } from '../../src/world/landingHour'
 import { applyPlanet, applyWorldLink, encodeWorld, freshAlpineSettings } from '../../src/world/planets'
 import { lobbyOrbitPlanets, planetById } from '../../src/world/planetRecipes'
-import { bindDayClock, setDayClock } from '../../src/world/sky/dayCycle'
+import { bindDayClock, currentHour, setDayClock } from '../../src/world/sky/dayCycle'
 import { hourWhere } from '../../src/world/sky/hourWhere'
 import { knownParams } from './known-params'
 
@@ -240,5 +240,41 @@ describe('before anybody sees the world', () => {
     const old = openingHour()
     params.applySnapshot(freshAlpineSettings(), 'preset')
     expect(openingHour()).not.toBe(old)
+  })
+})
+
+// #1004: the globe shows morning on the way down and the player lands at night, or the other way round.
+describe('the hour the dive from space ends over', () => {
+  const page = (query: string, saved = false, animal = false) => ({ saved, animal, query: new URLSearchParams(query) })
+
+  it('is the opening hour of every planet a newcomer can pick, whichever one the page holds', () => {
+    applyPlanet('volcanic', 42, { source: 'preset' })
+    const shown = lobbyOrbitPlanets().map(({ id }) => [id, firstDiveHour(id, id !== 'volcanic', page(''))] as const)
+    for (const [id, hour] of shown) {
+      if (id === 'alpine') params.applySnapshot(freshAlpineSettings(), 'preset')
+      else applyPlanet(id, 42, { source: 'preset' })
+      expect(hour, id).toEqual({ local: openingHour() })
+    }
+  })
+
+  it('is today’s for a new Alpine picked from an older one', () => {
+    applyPlanet('alpine', 77, { source: 'preset' })
+    expect(firstDiveHour('alpine', false, page(''))).toEqual({ local: openingHour() })
+    const today = firstDiveHour('alpine', true, page(''))
+    params.applySnapshot(freshAlpineSettings(), 'preset')
+    expect(today).toEqual({ local: openingHour() })
+  })
+
+  it('stays at night for a save or a link that names a night hour', () => {
+    applyPlanet('volcanic', 42, { source: 'preset' })
+    params.set('sun.timeOfDay', 1, 'preset')
+    const link = 'world=' + encodeURIComponent(encodeWorld())
+    expect(linkNamesHour(new URLSearchParams(link).get('world'))).toBe(true)
+    for (const first of [page(link), page('', true)]) expect(firstDiveHour('volcanic', false, first)).toEqual({ planet: currentHour() })
+  })
+
+  it('takes an animal link’s own hour, and claims none when only the world can tell', () => {
+    expect(firstDiveHour('ice', false, page('meet=yeti&time=23', false, true))).toEqual({ local: 23 })
+    expect(firstDiveHour('ice', false, page('meet=yeti', false, true))).toBeUndefined()
   })
 })

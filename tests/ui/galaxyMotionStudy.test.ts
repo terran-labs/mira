@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { LobbyOrbitMotion, orbitalPaths, planetSolarHour } from '../../src/ui/galaxy/Galaxy'
 import {
-  getMotionStudy, lobbySpinSetting, lobbyWhimsySpinPeriod, LOBBY_MOON_PERIOD, motionArc, MotionStudyAngles,
+  diveGoal, getMotionStudy, lobbySpinSetting, lobbyWhimsySpinPeriod, LOBBY_MOON_PERIOD, motionArc, MotionStudyAngles,
   resetMotionStudy, setMotionStudyAxis, subscribeMotionStudy,
   type MotionStudySetting,
 } from '../../src/ui/galaxy/motionStudy'
 import { spinForSolarHour } from '../../src/world/sky/ephemeris'
 import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
+import { planetHourFor } from '../../src/world/linkStart'
+import { sunSpatialScale } from '../../src/world/sky/skyParams'
 
 const whimsy: MotionStudySetting = { mode: 'whimsy', rate: 2 }
 const clock: MotionStudySetting = { mode: 'world-clock', rate: 1 }
@@ -100,6 +102,37 @@ describe('development lobby motion comparison', () => {
     expect(display.sample('fire', whimsy, 0.3, 0.7, 0.2, 0, 0)).toBe(0.3)
     for (const position of [[2, 0.2, 1], [-4, 0.4, 2]] as const) {
       expect(planetSolarHour(position, spinForSolarHour(position, 16))).toBeCloseTo(16)
+    }
+  })
+
+  // #1004: a dive that ends over another hour than the player lands in, snaps to it, or spins the long way round.
+  it.each([['a turning world', whimsy], ['the Moon, which has no turn of its own', null]] as const)('ends a dive at the landing hour, eased and the short way round: %s', (_, setting) => {
+    const frames = 144, pace = 0.02, from = 0.3
+    for (let goal = -3; goal <= 9; goal += 0.5) {
+      const display = new MotionStudyAngles()
+      const start = display.sample('world', setting, from, from, pace, 0, 1, goal)
+      expect(start).toBeCloseTo(from)
+      let last = start, turned = 0, steepest = 0
+      for (let i = 1; i <= frames; i++) {
+        const t = i / frames, weight = 1 - t * t * t * (t * (t * 6 - 15) + 10)
+        const angle = display.sample('world', setting, from, from, pace, 1 / 60, weight, goal)
+        const step = motionArc(last, angle)
+        turned += step; steepest = Math.max(steepest, Math.abs(step)); last = angle
+      }
+      const whole = Math.abs(motionArc(from, goal)), own = pace * frames / 60 * 2
+      expect(Math.abs(motionArc(last, goal))).toBeLessThan(1e-6)
+      expect(Math.abs(turned)).toBeLessThanOrEqual(whole + own)
+      // The ease's own steepest step is 1.875 of an even one.
+      expect(steepest).toBeLessThan((whole + own) * 2 / frames + own / frames)
+    }
+  })
+
+  it('reads an hour at the landing and the planet’s own hour as the same moment', () => {
+    const size = 2048
+    for (const x of [-900, 0, 512]) for (const local of [1, 9.5, 20]) {
+      const longitude = Math.round(sunSpatialScale.value) * 2 * Math.PI * x / size
+      const there = diveGoal({ local }, longitude), planet = diveGoal({ planet: planetHourFor(x, size, local) }, longitude)
+      expect(Math.abs(motionArc(there, planet))).toBeLessThan(1e-6)
     }
   })
 

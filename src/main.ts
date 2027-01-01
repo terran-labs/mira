@@ -58,7 +58,7 @@ import { botCount, botsKeepCount } from './bots/params'
 import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
 import { linkCameraHold, type LinkCameraHold } from './core/linkCamera'
 import { readLinkStart, settleGeckoView, settleVisitLight } from './world/linkStart'
-import { LandingHour } from './world/landingHour'
+import { firstDiveHour, LandingHour } from './world/landingHour'
 import { canEditWorld, hostControls } from './ui/worldPermissions'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
 import { recordBlankFrames } from './core/blankFrames'
@@ -520,6 +520,7 @@ async function main(): Promise<void> {
       ? loadGlass().catch(error => { console.warn('Glass shader unavailable, using CSS', error) })
       : null
 
+    shell.firstHour = (planet, changed) => firstDiveHour(planet, changed, { saved: Boolean(saved), animal: linkStart.asks, query })
     // Another world is made with its own hills, roads and plants (#542).
     shell.handWorkOf = (planet, seed) => {
       const key = buildKey(planet, seed)

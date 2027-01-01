@@ -1,4 +1,6 @@
 /** Local controls for the development lobby. The absence of an override preserves ordinary motion. */
+import type { DiveHour } from '../../world/landingHour'
+
 export type MotionStudyAxis = 'spin' | 'orbit'
 export type MotionStudyMode = 'world-clock' | 'whimsy'
 export interface MotionStudySetting { readonly mode: MotionStudyMode; readonly rate: number }
@@ -79,6 +81,13 @@ const MAX_CLOCK_CORRECTION = 0.72
 /** Signed shortest arc, including when clocks cross the 0 / 2π meridian. */
 export const motionArc = (from: number, to: number): number => ((to - from + Math.PI) % TAU + TAU) % TAU - Math.PI
 
+/**
+ * The angle a dive turns its world to (#1004). An hour at the landing belongs over `longitude` (radians), where the camera
+ * comes down. The planet's own hour is the whole globe's, so it is right over every landing.
+ */
+export const diveGoal = (hour: DiveHour, longitude: number): number =>
+  'local' in hour ? hour.local * Math.PI / 12 - longitude : hour.planet * Math.PI / 12
+
 interface AngleState {
   phase: number
   goal: number
@@ -87,7 +96,7 @@ interface AngleState {
   flightOffset?: number
 }
 
-/** Display angles only. The caller owns clocks, the track geometry and the timestamp. */
+/** Display angles only. The caller owns clocks, the track geometry and the timestamp. A flight (`preview` 1 to 0) ends at `goal`. */
 export class MotionStudyAngles {
   private readonly tracks = new Map<string, AngleState>()
   get active(): boolean { return this.tracks.size > 0 }
@@ -98,15 +107,15 @@ export class MotionStudyAngles {
 
   sample(
     id: string, setting: MotionStudySetting | null, baseline: number, physical: number,
-    whimsyRate: number, dt: number, preview = 1,
+    whimsyRate: number, dt: number, preview = 1, goal = baseline,
   ): number {
     let state = this.tracks.get(id)
     if (!state) {
-      if (!setting) return baseline
-      // Changing preset starts at the phase that was already shown.
-      state = { phase: baseline, goal: setting.mode === 'world-clock' ? physical : baseline, mode: setting.mode, rate: 0 }
+      if (!setting && goal === baseline) return baseline
+      // Changing preset starts at the phase that was already shown. So does a dive to another hour.
+      state = { phase: baseline, goal: setting?.mode === 'world-clock' ? physical : baseline, mode: setting?.mode ?? null, rate: 0 }
       this.tracks.set(id, state)
-      return baseline
+      if (goal === baseline) return baseline
     }
     const mode = setting?.mode ?? null
     const target = mode === 'world-clock' ? physical : baseline
@@ -128,7 +137,7 @@ export class MotionStudyAngles {
         const adjustment = Math.min(bound, Math.max(-bound, correction * ease))
         state.phase = Math.abs(correction) < 0.0001 ? target : (start + adjustment) % TAU
         state.rate = carry / seconds
-        if (!mode && state.phase === baseline) {
+        if (!mode && state.phase === baseline && goal === baseline) {
           this.tracks.delete(id)
           return baseline
         }
@@ -138,12 +147,12 @@ export class MotionStudyAngles {
     }
     if (preview <= 0 || preview >= 1) {
       state.flightOffset = undefined
-      return preview <= 0 ? baseline : state.phase
+      return preview <= 0 ? goal : state.phase
     }
-    const offset = motionArc(baseline, state.phase)
+    const offset = motionArc(goal, state.phase)
     // Keep the same winding during a flight even if the two angles pass opposite one another.
     state.flightOffset = state.flightOffset === undefined ? offset
       : state.flightOffset + motionArc(state.flightOffset, offset)
-    return baseline + state.flightOffset * preview
+    return goal + state.flightOffset * preview
   }
 }

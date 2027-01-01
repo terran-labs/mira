@@ -43,7 +43,8 @@ import { diveNight, diveNightFade, diveNightShare, cameraEaseTime, lobbyDetailsP
 import { c2Omega, c2Redirect, c2Rest, c2Settled, c2SpringStep, type C2State } from './cameraEase'
 import { orbitGapTaper, orbitInnerRadius, orbitLineOpacity, orbitMinGap, orbitOuterTightness } from './orbitSpacing'
 import { PresentClock } from './presentClock'
-import { getMotionStudy, hasMotionStudy, lobbySpinSetting, lobbyWhimsySpinPeriod, LOBBY_MOON_PERIOD, LOBBY_ORBIT_PERIOD, MotionStudyAngles, subscribeMotionStudy } from './motionStudy'
+import type { DiveHour } from '../../world/landingHour'
+import { diveGoal, getMotionStudy, hasMotionStudy, lobbySpinSetting, lobbyWhimsySpinPeriod, LOBBY_MOON_PERIOD, LOBBY_ORBIT_PERIOD, MotionStudyAngles, subscribeMotionStudy } from './motionStudy'
 import { canWarm, flushWarmed, hasParallelCompile, linkProgram, programsReady, warmPrograms } from './programWarm'
 import { clearOpeningCue, introMode, LEAVING_SECONDS, openingCue, resolveOpeningCue, SPIRAL_TURN, leavingMark, openingState, RETURN_MARK_FROM, RETURN_SECONDS, RETURN_VIEW_SECONDS, returningMark, SETTLED, type OpeningMode, type OpeningState, wordmarkFade } from './opening'
 /** The opening plays once per page load: returning from a world goes straight to the lobby. */
@@ -479,6 +480,7 @@ const SCENE_BOTTOM_SAMPLES = 96
  * in the planet's light may be shaped by the sun angle apart from the sunlight itself.
  */
 const twilight = defineParam({ id: 'lobby.twilight', label: 'Lobby planets: twilight width (0 a hard line)', lobbyGroup: 'Planets', group: 'Graphics', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+const diveLandingHour = defineParam({ id: 'lobby.diveLandingHour', label: 'Lobby planets: dive ends at the hour you land in', lobbyGroup: 'Planets', group: 'Graphics', scope: 'client', default: true })
 const siteGlow = defineParam({ id: 'lobby.siteGlow', label: 'Lobby planets: arrival site glow', lobbyGroup: 'Planets', group: 'Graphics', scope: 'client', default: 0.33, min: 0, max: 1, step: 0.01 })
 const MAX = GALAXY_MAX
 const ZERO_VEC4 = new Float32Array(4)
@@ -3530,8 +3532,12 @@ export class Galaxy {
   setSurfaceWorld(id: string): void {
     enterCelestialSystem(this.surfaceBodies(), id)
   }
-  /** True after the full atmospheric frame has had a chance to paint. A cancelled flight never grants entry. */
-  descend(id: string, quick = false): Promise<boolean> {
+  /**
+   * True after the full atmospheric frame has had a chance to paint. A cancelled flight never grants entry.
+   * `hour`: the one the player lands in, which the turning world settles to on the way down (#1004). A saved
+   * world starts again at the hour it was saved with. Without one it stays on its own clock.
+   */
+  descend(id: string, quick = false, hour?: DiveHour | 'saved'): Promise<boolean> {
     this.drawAgain()
     this.finishDivePresentation(false)
     const targetWorld = this.options.worlds.find(w => w.id === id)
@@ -3545,7 +3551,8 @@ export class Galaxy {
     // One timed path from wherever the view is now, so a slow frame never makes it lurch:
     // across the system to the world, round to its lit side, and down into its air.
     this.flightDone = false
-    this.flight = { start: this.present.now, duration: quick ? 1700 : 2400, from: [...this.target], reach: this.reach, yaw: this.yaw, pitch: this.pitch, last: this.reach, at: this.present.now }
+    this.flight = { start: this.present.now, duration: quick ? 1700 : 2400, from: [...this.target], reach: this.reach, yaw: this.yaw, pitch: this.pitch, last: this.reach, at: this.present.now,
+      hour: !diveLandingHour.value ? undefined : hour === 'saved' ? { planet: Number(targetWorld.overrides?.['sun.timeOfDay'] ?? sunTimeOfDay.def.default) } : hour }
     return new Promise(resolve => { this.divePresentation = { resolve } })
   }
   /** Faded out over the game, by the shell: nothing of the galaxy is on screen until home() or the next flight. */
@@ -3641,7 +3648,7 @@ export class Galaxy {
   /** The drop in progress: where it started and when. `reverse` runs it backwards (ascend). */
   private flight?: {
     start: number; duration: number; from: Vec; reach: number; yaw: number; pitch: number; last: number; at: number; reverse?: boolean
-    observer?: typeof surfaceObserver; foundAt?: number; targetYaw?: number
+    observer?: typeof surfaceObserver; foundAt?: number; targetYaw?: number; hour?: DiveHour
   }
   private flightDone = false
   /** A frame of a held flight is on the canvas. */
@@ -4373,7 +4380,10 @@ export class Galaxy {
       const baseline = this.worldHour(world, this.spinClock) * radiansPerHour
       const expected = setting?.mode === 'world-clock' ? this.worldHour(world, this.clock) * radiansPerHour : baseline
       const rate = period === undefined ? PLANET_SPIN_RATE : 2 * Math.PI / period
-      const angle = spin.angles.sample(world.id, setting, baseline, expected, rate, elapsed, weight)
+      // A dive ends the same ease at the hour the player lands in, the short way round (#1004).
+      const hour = worlds[this.chosen] === world ? this.flight?.hour : undefined
+      const goal = hour ? diveGoal(hour, this.landingObserver(world).longitude) : baseline
+      const angle = spin.angles.sample(world.id, setting, baseline, expected, rate, elapsed, weight, goal)
       spin.hours.set(world.id, angle / radiansPerHour)
     }
   }

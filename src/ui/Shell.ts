@@ -73,6 +73,7 @@ import { extraPlanetName, publicPlanetIdentity } from '../../shared/publicPlanet
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
 import { lobbyTwinsEnabled } from '../core/twinPreview'
 import { wordmarkSvg } from './brand/logo'
+import { openingHour, type DiveHour } from '../world/landingHour'
 import { Galaxy, GALAXY_MAX, compactLandscapeSky, pickLobbyTarget, shortLandscapeLayout, type GalaxyOptions, type GalaxyWorld, type LobbyFailure } from './galaxy/Galaxy'
 import { lobbyQualityPolicy } from './galaxy/lobbyQuality'
 import { deviceClassSync } from '../core/device'
@@ -2244,6 +2245,8 @@ export class Shell implements System {
   deferEntry?: (enter: () => void, flying?: boolean) => boolean
   /** Available only while the first terrain is being built, after engine startup. */
   firstFlight?: (cover: Promise<boolean>) => void
+  /** The hour the first visit lands in, which its page's link or save may name (world/landingHour.ts, firstDiveHour). */
+  firstHour?: (planet: string, changed: boolean) => DiveHour | undefined
   /**
    * While an entry waits, the first world is still being built: `apply` sets the world this entry
    * is for, from the settings the page opened with, so that world is the one built (firstWorld.ts).
@@ -2624,7 +2627,12 @@ export class Shell implements System {
     const fly = () => {
       // Listen from the next frame, so the tap that started the drop does not also end it.
       requestAnimationFrame(() => { for (const type of ['pointerdown', 'keydown'] as const) addEventListener(type, () => { skip = true; galaxy.skipDescent(); this.audio.cutLoadingFade() }, { signal: skipping.signal, capture: true }) })
-      return galaxy.descend(galaxyId, seen > 0)
+      // What you see on the way down is the hour you land in, night included (#1004). Going back to the
+      // world just left, the globe already runs on its room's clock.
+      const planet = galaxyId.split('~')[0], back = this.started && !setsWorld && exactSeed === undefined && planet === currentPlanet().id
+      const hour = this.savedEntering ? 'saved' : back ? undefined
+        : this.started || !this.firstHour ? { local: openingHour(planet, setsWorld || freshAlpine) } : this.firstHour(planet, setsWorld)
+      return galaxy.descend(galaxyId, seen > 0, hour)
     }
     let covered = false, entering = false, landed = false, revealed = false
     let stopFollowingWorld: (() => void) | undefined

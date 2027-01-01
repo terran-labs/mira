@@ -2,6 +2,12 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Friday 1 January 2027. The dive from space shows the hour you land in (#1004)
+
+The owner asked on #1004 to arrive in daylight, and chose "Best light" for new worlds on 30 December (#1550, #1667). The Factory coordinator approved the matching dive on 24 December 2026: what you see on the way down is the hour you land in, and that cuts both ways. A new world turns to its opening hour, and a save or a link made at night stays over the night side with the lift of #1082.
+
+The turning globe's existing ease ends at that hour instead of the planet's own clock, the short way round and with no added motion. `lobby.diveLandingHour` turns it off. An animal link without `&time=` keeps the planet's clock, because only the finished world knows the animal's hour. Somebody who joins friends in a room where it is night still sees the opening hour on the way down, which is a known gap.
+
 ## Thursday 31 December 2026 at 5:24 PM PST. Cyber and the Class-A model budget (#1833)
 
 The owner approved Cyber alongside Omega under #1025. Meshopt GLBs may cost up to 250 KiB gzip and 400 KiB raw each. The fleet keeps its 1.2 MiB aggregate limit. Ask first with reasons for any higher ceiling. The owner puts rendering cost, triangle counts and draw calls ahead of file size. Keep discrete LODs and load only under cover, never on first load or in the lobby.
