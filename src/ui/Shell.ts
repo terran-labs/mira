@@ -2503,7 +2503,7 @@ export class Shell implements System {
     // bottom-centre stack (bottom-stack.css).
     ;(this.bottomStack?.isConnected ? this.bottomStack : this.element).append(progress)
     try {
-      // Before any shader is built, because the ground's own files decide its shader.
+      // Give the ground photographs their last second before covered shader preparation.
       await this.ground?.entryGround?.()
       recordEntryStep('ground files')
       await this.game.precompile(label => {

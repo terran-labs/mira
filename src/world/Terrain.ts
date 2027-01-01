@@ -456,10 +456,7 @@ export interface Terrain {
    * parameters), built or not: downloads kept out of the lobby start now, alongside the build.
    */
   beginEntry?(settings?: TerrainSettings): void
-  /**
-   * Resolves when nothing more will change the ground in view. The entry's cover asks last, once the
-   * world is built and the room has answered: a file still on its way gets a moment more, not a minute.
-   */
+  /** Let the photographs catch up for at most a second. A later file fades in during play. */
   entryGround?(): Promise<void>
   /**
    * Road centrelines of the current world, identical on every client. The arrays are

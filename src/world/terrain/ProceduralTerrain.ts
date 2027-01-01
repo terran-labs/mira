@@ -2376,12 +2376,7 @@ export class ProceduralTerrain implements Terrain {
     return job
   }
 
-  async entryGround(): Promise<void> {
-    await terrainPbrPackForEntry()
-    // Alpine's plants keep off its rock, which lies elsewhere without the photographs. Here, not at the next
-    // frame: the entry is about to build the shaders of what is planted.
-    this.cover.matchGround()
-  }
+  entryGround(): Promise<void> { return terrainPbrPackForEntry() }
 
   /** Worlds generated off the main thread, by seed and settings, and the requests in flight. */
   private readonly prepared = new Map<string, TerrainResult & { rtinFinest: number; sites?: PreparedSites }>()

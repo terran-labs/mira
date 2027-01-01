@@ -20,8 +20,8 @@
  * worlds. A world the lobby still refuses is opened on a fresh page instead, and the log says so.
  *
  * Expected: the lobby asks for no pack and not for the decoder that unpacks them, a world asks for its own pack and no other (none when it
- * has none), no return visit asks the server for one, and the ground a player sees when the cover
- * lifts does not change afterwards. A line slower than 2 Mbit/s is let in without the photographs, at
+ * has none), no return visit asks the server for one, and late photographs reach full strength
+ * without changing the ground shader in view. Even a slow line holds the cover at
  * most a second after its world is ready (ENTRY_WAIT_MS, pbrTerrainPacks.ts). Exits 1 when any of those is not so.
  */
 import { writeFile } from 'node:fs/promises'
@@ -168,15 +168,19 @@ try {
         await line.send('Network.enable')
         await line.send('Network.emulateNetworkConditions', { offline: false, latency: 40, downloadThroughput: mbit * 125000, uploadThroughput: mbit * 125000 })
       }
-      // Every frame from the tap on: when the pack was ready, when the cover began to lift, and each change of the ground's pack.
+      // Every frame from the tap on: when the pack was ready, when the cover began to lift, and whether the shader changes.
       await p.evaluate(() => {
         const log = window.__entryLog = { tap: performance.now(), ready: null, lift: null, changes: [] }
-        let version = null
+        let key = null
         const look = () => {
           const shell = window.mira.shell, state = window.__miraTerrainPbrState?.(), now = performance.now() - log.tap
           if (log.ready === null && state?.stats?.ready) log.ready = now
           if (log.lift === null && (shell.overlay.style.opacity === '0' || !shell.menuVisible)) log.lift = now
-          if (state && state.version !== version) { if (version !== null) log.changes.push(now); version = state.version }
+          const terrain = window.mira.terrain
+          const next = (terrain.clip?.look ?? terrain.look).material.customProgramCacheKey()
+          if (key !== null && key !== next) log.changes.push(now)
+          key = next
+          log.blend = state?.blend
           requestAnimationFrame(look)
         }
         look()
@@ -198,7 +202,7 @@ try {
       if (after.length) problems.push(`${name}: the ground changed ${after.length} times after the cover began to lift`)
       // The limit is one second; the other is for a busy machine.
       if (log.waited === null || log.waited > 2000) problems.push(`${name}: the cover waited ${log.waited === null ? 'an unknown time' : s(log.waited)} for the pack with all else ready, expected 1 s at most`)
-      if (!(mbit < 2) && log.ready === null) problems.push(`${name}: the pack was not shown`)
+      if (log.ready === null || log.blend !== 1) problems.push(`${name}: the pack never reached full strength`)
     } catch (error) { problems.push(`${name}: ${String(error).split('\n')[0]}`) } finally { await fresh.close() }
   }
 

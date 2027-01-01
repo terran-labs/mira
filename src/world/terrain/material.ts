@@ -53,7 +53,7 @@ import { sameValue } from './groundTiles'
 import { ascentGranite, ascentGraniteColour, ascentRoadWeather, ascentSnow } from './alpineAscentMaterial'
 import { graniteFace, graniteGrain, lakeBedMean, sierraJointInputs, sierraLandColour, sierraShelfSnow, sierraStone } from './graniteRock'
 import {
-  alpinePlantSoil, ensureTerrainPbrPackLoaded, onPbrRocksReady, onTerrainPbrStateChange, pbrAlpineSurface, pbrPackVersion, pbrRocksActive,
+  alpinePlantSoil, ensureTerrainPbrPackLoaded, onTerrainPbrStateChange, pbrAlpineSurface, pbrRocksActive,
   setResidentTerrainPbrPack, terrainPbrPackNode, terrainPbrPackReady,
   type PbrAlpineSurfaceResult,
 } from './pbrTerrainPacks'
@@ -4318,7 +4318,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const surfaceKey = () => switches().map(Number).join('') + (includeBasalt ? ':basalt' : '')
   /** Have three look at the material again, under the key of what it is built from now. */
   const redraw = () => {
-    programKey = `terrain:${surfaceKey()}${clipmap?.hasMicro?.() ? ':micro' : ''}${biomeGranitic && biomePbrRocks ? `:pbr${pbrPackVersion('alpine')}` : ''}${biomeLayeredPack ? `:${biomeLayeredPack}${pbrPackVersion(biomeLayeredPack)}` : ''}`
+    programKey = `terrain:${surfaceKey()}${clipmap?.hasMicro?.() ? ':micro' : ''}`
     material.needsUpdate = true
   }
   const snapshot = () => ({
@@ -4639,10 +4639,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const syncMarsRealism = () => {
     uMarsRealism.value = marsRealismActive(currentLook, terrainMarsRealism.value) ? 1 : 0
   }
-  const stopPbrReady = onPbrRocksReady((packId) => {
-    if (packId === 'alpine' && biomeGranitic && biomePbrRocks) redraw()
-    if (packId === biomeLayeredPack) redraw()
-  })
   const stopPbrState = onTerrainPbrStateChange(() => {
     const nextPbr = pbrRocksActive('alpine')
     if (nextPbr !== biomePbrRocks) {
@@ -5361,7 +5357,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     },
     dispose() {
       stopMaterialSettings()
-      stopPbrReady()
       stopPbrState()
       stopRoadStyle()
       stopMicroEnable?.()
