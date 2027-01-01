@@ -50,10 +50,9 @@ export interface ReyMotionInput {
 
 /**
  * The wave (#889). Arms hang along -Y and a positive roll lifts the right arm out to the side,
- * so WAVE_RAISE radians puts the hand above the shoulder. The arm sways WAVE_SWAY either side
- * of that, WAVE_RATE radians a second, with the elbow bent a little toward the front.
+ * so the bent elbow can lead the open hand up past the shoulder.
  */
-const WAVE_RAISE = 2.45, WAVE_SWAY = 0.3, WAVE_RATE = 15, WAVE_ELBOW = 0.4, WAVE_PITCH = -0.12
+const WAVE_RATE = 9
 
 interface Leg {
   readonly hip: Object3D
@@ -138,7 +137,9 @@ export class ReyMotion {
   private grab = 0
   private tucked = 0
   /** How far the right arm has gone from its own pose into the wave, 0 to 1, and the wave's clock. */
-  private waveWeight = 0
+  private lift = 0
+  get waveWeight() { return MathUtils.smoothstep(this.lift, 0, 1) }
+  get wristSway() { return Math.sin(this.waveClock * WAVE_RATE - .65) }
   private waveClock = 0
   private readonly rootPosition = new Vector3()
   private readonly seatOffset = new Vector3()
@@ -424,19 +425,17 @@ export class ReyMotion {
 
     // A wave eases the right arm from whatever it was doing up over the shoulder, sways it and
     // eases it back (#889). A towed rider keeps both hands on the line.
-    const waving = Boolean(p.waving) && !p.towed
-    this.waveWeight = mix(this.waveWeight, waving ? 1 : 0, 1 - Math.exp(-(waving ? 11 : 7) * dt))
-    if (this.waveWeight > 0.003) {
+    if (p.reset || p.towed || p.climb || p.swimming || p.glider || contact) this.lift = this.waveClock = 0
+    else this.lift = MathUtils.clamp(this.lift + (p.waving ? dt / .39 : -dt / .52), 0, 1)
+    if (this.lift > 0) {
       this.waveClock += dt
       const w = this.waveWeight
+      const sway = Math.sin(this.waveClock * WAVE_RATE)
       const shoulder = rig.rightArm.shoulder.rotation, elbowBend = rig.rightArm.elbow.rotation
-      shoulder.set(mix(shoulder.x, WAVE_PITCH, w), mix(shoulder.y, 0, w),
-        mix(shoulder.z, WAVE_RAISE + WAVE_SWAY * Math.sin(this.waveClock * WAVE_RATE), w))
-      elbowBend.set(mix(elbowBend.x, WAVE_ELBOW, w), mix(elbowBend.y, 0, w), mix(elbowBend.z, 0, w))
-    } else {
-      this.waveWeight = 0
-      this.waveClock = 0
-    }
+      shoulder.set(mix(shoulder.x, -.16, w), mix(shoulder.y, .12, w), mix(shoulder.z, 2.06 + .07 * sway, w))
+      const bend = ease(this.lift, 0, .82)
+      elbowBend.set(mix(elbowBend.x, .51, bend), mix(elbowBend.y, 0, bend), mix(elbowBend.z, .64 + .14 * sway, bend))
+    } else this.waveClock = 0
 
     this.headYaw = mix(this.headYaw, -stanceYaw * 0.86 - steer * 0.32, 1 - Math.exp(-9 * dt))
     const glance = Math.sin(this.clock * 1.6 - .22)

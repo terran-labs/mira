@@ -43,6 +43,7 @@ import { subSeed } from '../../terrain/noise'
 import type { HeightSampler } from '../../terrain/sampler'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
+import { registerInteraction } from '../../../core/interaction'
 import { createCreatureShieldState, createShieldBounce, stepCreatureShield, type CreatureShieldState, type ShieldActor } from '../shield'
 import { BREATH_BURST, breathLife, WhaleBreath } from '../seaFauna/whaleBreath'
 import { CreatureShieldVisual } from '../shieldVisual'
@@ -433,6 +434,17 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
 
   const eye = new THREE.Vector3()
   let shown = Number.NaN
+  // Only the fox actually greeted turns and tips its head. Use the same
+  // local clock as the rest of its pose so pausing freezes the reply.
+  const replies = foxes.map(() => ({ at: -Infinity, x: 0, z: 0 }))
+  const stopGreetings = foxes.map((fox, i) => registerInteraction(scene, {
+    root: fox.root, range: 4,
+    prompt: () => shown - replies[i].at > 2 && !fox.pose.curl ? 'Greet fox' : undefined,
+    use(driver) {
+      const { x, z } = driver.object.position
+      replies[i] = { at: shown, x, z }
+    },
+  }))
   /** The plan every animal was last placed by, or none while they are switched off. */
   let placedPlan: IcePlan | undefined
   let last = Number.NaN
@@ -696,7 +708,10 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       if (!place(a, FOX_LEVELS, reach, size)) continue
       const calm = a.body.act === 'rest' || a.body.act === 'shake' || a.body.act === 'listen' || a.body.act === 'trail' || a.body.act === 'wait'
       const who = calm ? slowVisitor(people, a.x, a.z) : undefined
-      glance(a.notice, who && lookYaw(a, who.x, who.z, 1.1), dt)
+      const reply = replies[i], age = shown - reply.at
+      const visitor = age >= 0 && age < 1.6 ? reply : who
+      glance(a.notice, visitor && lookYaw(a, visitor.x, visitor.z, 1.1), dt)
+      if (visitor === reply) a.pose.headRoll += .38 * Math.sin(Math.PI * age / 1.6) ** 2
       const interest = a.notice.interest
       a.pose.headYaw += (a.notice.yaw - a.pose.headYaw) * interest
       a.pose.ears = Math.max(a.pose.ears, interest)
@@ -896,6 +911,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       walruses.dispose()
       disposed = true
       unregisterWildlife()
+      for (const stop of stopGreetings) stop()
       unregisterMarks()
       if (typeof game.remove === 'function') game.remove(warmUp, false)
       for (const file of [...penguins, ...crossers]) for (const a of file) { a.field?.dispose(); a.field = undefined }

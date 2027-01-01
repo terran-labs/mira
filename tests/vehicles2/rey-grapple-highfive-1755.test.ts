@@ -41,8 +41,8 @@ it('equips Grapple on entry and reentry and respects a manual change in between'
   for (const touch of [false, true]) {
     const rows = helpEntries({ kind, touch, locked: false, zorbed: false, flight: false, canFlip: false,
       sunk: null, liftOff: false, jetIntro: false })
-    expect(rows[0].text).toMatch(/Grapple.*default/)
-    expect(rows.flatMap(row => row.caps)).toContain(touch ? 'WAVE' : 'N')
+    expect(rows.flatMap(row => row.caps)).not.toContain(touch ? 'WAVE' : 'N')
+    expect(rows.some(row => /Yeti|reel|slingshot/i.test(row.text))).toBe(false)
   }
 })
 

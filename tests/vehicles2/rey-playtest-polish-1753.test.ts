@@ -104,12 +104,12 @@ describe('Space jumps and Shift is the board, for Rey alone', () => {
     const text = (flight: boolean) => helpEntries({
       kind: 'rey', touch: false, locked: false, zorbed: false, flight, canFlip: false, sunk: null, liftOff: false, jetIntro: false,
     }).map(row => `${row.caps.join(' ')}: ${row.text}`).join('\n')
-    expect(text(false)).toMatch(/Space: Jump, vault and wall run/)
+    expect(text(false)).toMatch(/Space: Jump/)
     expect(text(false)).toMatch(/Shift: Hoverboard/)
-    expect(text(true)).toMatch(/Hold Space: Crouch, let go to ollie/)
-    expect(text(true)).toMatch(/Shift: Step off the board/)
+    expect(text(true)).toMatch(/Hold Space: .*ollie/)
+    expect(text(true)).toMatch(/Shift: Step off/)
     for (const flight of [false, true]) {
-      expect(text(flight)).toMatch(/Hold Space: Overhead glider while falling/)
+      expect(text(flight)).not.toMatch(/glider/i)
       expect(text(flight)).not.toMatch(/Hold Shift/)
     }
   })

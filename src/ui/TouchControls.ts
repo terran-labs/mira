@@ -315,7 +315,7 @@ export class TouchControls {
         else if (action === 'letOut') this.gear?.setReel(1)
         // Flip upright, the U key: offered in BRAKE's place only while it can act (setFlipReady).
         else if (action === 'flip') input.requestFlip()
-        else if (action === 'wave') input.requestWave()
+        else if (action === 'wave') input.greet()
         else { input.cancelThrottle(); input.external[action] = true }
         button.classList.add('held'); this.update()
       }, { signal })

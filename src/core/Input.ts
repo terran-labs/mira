@@ -321,8 +321,8 @@ export class Input {
       if (swapped && shift && !e.repeat) this.pressSpecial()
       if (e.code === 'KeyZ') this.toggleZorb()
       if (e.code === 'KeyU') this.requestFlip()
-      if (e.code === 'KeyH') this.pressHorn('key')
-      if (e.code === 'KeyN' && !e.repeat) this.requestWave()
+      if (e.code === 'KeyH' && !e.altKey) this.pressHorn('key')
+      if (e.code === 'KeyN' && !e.altKey) this.greet()
     })
     listen<GamepadEvent>(target as unknown as EventTarget, 'gamepaddisconnected', event => {
       this.padSpecialWasDown = false
@@ -497,7 +497,7 @@ export class Input {
     this.throttlePad = pad
     // West face button (X / Square). Only Rey consumes this one-shot.
     const waveDown = !!pad?.buttons[2]?.pressed
-    if (waveDown && !this.padWaveWasDown) this.requestWave()
+    if (waveDown && !this.padWaveWasDown) this.greet()
     this.padWaveWasDown = waveDown
     const rt = finiteTrigger(pad?.buttons[7]?.value), lt = finiteTrigger(pad?.buttons[6]?.value)
     const up = !!pad?.buttons[12]?.pressed, down = !!pad?.buttons[13]?.pressed
@@ -602,6 +602,12 @@ export class Input {
 
   /** The horn starts (`down`) or stops. The shell sets this to the audio's horn. It changes nothing about the drive. */
   onHorn?: (down: boolean) => void
+  onInteract?: () => boolean
+  /** Rey's alternate controls never sound a horn in another vehicle. */
+  greet(): void {
+    if (!this.onInteract) this.requestWave()
+    else if (this.jumpOnSpace) this.onInteract()
+  }
   private hornStarted = -Infinity
   private lastToot = -Infinity
   /** Keep even a short tap until the next wildlife observation. */
@@ -612,6 +618,7 @@ export class Input {
   pressHorn(by: HornHold): void {
     // Pressed twice with no release between: that release was lost, so this is a new horn.
     this.releaseHorn(by)
+    if (!this.hornHolds.size && this.onInteract?.()) return
     this.hornHolds.add(by)
     if (this.hornHolds.size === 1) {
       this.hornStarted = performance.now()

@@ -392,6 +392,10 @@
 }
 :root .mira-shell .hud-help.is-daydream-fade .hh-row { animation-duration: .22s; }
 .hud-help .hh-row.is-leaving { opacity: 0; }
+.hud-help .hh-row[data-slot="1"] { grid-row: 1; }
+.hud-help .hh-row[data-slot="2"] { grid-row: 2; }
+.hud-help .hh-row[data-slot="3"] { grid-row: 3; }
+.hud-help .hh-row[data-slot="4"] { grid-row: 4; }
 /* A row of words alone (Daydreaming): from the column's left edge, where the caps start. */
 .hud-help .hh-row.is-plain .hh-text { grid-column: 1 / -1; }
 :root .mira-shell .hud-help .hh-row.is-learned { opacity: 0; animation: none; }

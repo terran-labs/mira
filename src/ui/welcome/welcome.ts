@@ -95,7 +95,7 @@ const controls = `<h3>Controls</h3>
       <li><span>${k('1')}<i>to</i>${k('5')}</span>choose gear</li>
       <li><span>${k('Z')}</span>Zorb ball</li>
       <li><span>${k('U')}</span>flip upright, when nearly stopped</li>
-      <li><span>${k(keyFor('horn'))}</span>horn, for as long as you hold it</li>
+      <li><span>${k(keyFor('horn'))}</span>interact nearby, wave as Rey or hold to sound a vehicle’s horn</li>
       <li><span>${k('click')}</span>capture the mouse to look round</li>
       <li><span>${k('C')}</span>camera views</li>
       <li><span>${k('T')}</span>hold for Quick Ride Scope and scroll to zoom</li>

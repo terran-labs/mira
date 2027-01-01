@@ -28,13 +28,13 @@
  *
  * `update()` runs every frame and touches the DOM only when the rows or their anchor change.
  */
-import { bungeeAllowed } from '../gear/bungee/params'
+import { keyFor } from './help/bindings'
 import type { PilotingAction } from './PilotingHints'
 import { keycap } from './keycap'
 
 export type HelpKind = 'keys' | 'prompt'
 /** What tapping or clicking a row does. Rows without one are text. */
-export type HelpAction = 'zorb' | 'flip' | 'flight' | 'dismiss' | 'vehicles'
+export type HelpAction = 'zorb' | 'flip' | 'flight' | 'dismiss' | 'vehicles' | 'interact'
 export interface HelpEntry {
   /** Stable per row: the DOM row is kept while its id stays. */
   readonly id: string
@@ -77,6 +77,8 @@ export interface HelpState {
   readonly nearPad?: boolean
   /** Hide tow invitations while the player already has a Grapple attached. */
   readonly grappleAttached?: boolean
+  readonly movement?: 'ground' | 'air' | 'falling' | 'gliding'
+  readonly interaction?: string
   readonly tipsDisabled?: boolean
   readonly toFly?: boolean
   readonly subMode?: 'dive' | 'sub' | null
@@ -137,35 +139,26 @@ export function helpEntries(s: HelpState): HelpEntry[] {
   if (s.daydream) { out.push({ id: 'daydream', kind: 'keys', priority: 100, caps: CAPS_EMPTY, text: 'Daydreaming', quiet: true }); return out }
   if (s.nearPad) out.unshift({ id: 'vehicles', kind: 'keys', priority: 30, caps: s.touch ? CAPS_EMPTY : CAPS_V, text: 'Switch vehicle', action: 'vehicles' })
   if (!s.kind || s.tipsDisabled) return out
-  if (s.kind === 'rey' && !s.zorbed && s.touch) {
-    // A phone has room for five short rows between the gear drum and the minimap, and its buttons
-    // carry their own names, so the list keeps one row a button and leaves the reel, the let go
-    // and the stick to the buttons themselves (#1753).
-    if (bungeeAllowed.value) out.push({ id: 'rey.hook', kind: 'keys', priority: 10, caps: ['HOOK'], text: 'Grapple by default' })
-    out.push({ id: 'rey.board', kind: 'keys', priority: 13, caps: ['BOARD'], text: s.flight ? 'Step off' : 'Hoverboard' })
-    out.push({ id: 'rey.jump', kind: 'keys', priority: 14, caps: [s.flight ? 'Hold BRAKE' : 'BRAKE'], text: s.flight ? 'Ollie' : 'Jump, vault' })
-    out.push({ id: 'rey.glide', kind: 'keys', priority: 17, caps: ['Hold BRAKE'], text: 'Glider' })
-    if (!s.grappleAttached) out.push({ id: 'rey.greet', kind: 'keys', priority: 19, caps: ['WAVE'], text: 'High-five a Yeti' })
-  } else if (s.kind === 'rey' && !s.zorbed) {
-    if (bungeeAllowed.value) {
-      out.push({ id: 'rey.hook', kind: 'keys', priority: 10, caps: ['Click', 'L'], text: 'Grapple equipped by default' })
-      out.push({ id: 'rey.reel', kind: 'keys', priority: 11, caps: ['Hold L'], text: 'Tow fast uphill or on flats' })
-      out.push({ id: 'rey.release', kind: 'keys', priority: 12, caps: CAPS_G, text: 'Slingshot past the anchor' })
-    }
-    // `flight` is the board key's state: for Rey, riding the hoverboard (#1753). The rows name
-    // the controls as they are on the ride and on foot, so nothing listed does something else.
-    if (s.flight) {
-      out.push({ id: 'rey.board', kind: 'keys', priority: 13, caps: CAPS_SHIFT, text: 'Step off the board' })
-      out.push({ id: 'rey.jump', kind: 'keys', priority: 14, caps: ['Hold Space'], text: 'Crouch, let go to ollie' })
-      out.push({ id: 'rey.slide', kind: 'keys', priority: 15, caps: ['S', 'A', 'D'], text: 'Brake and turn to power slide' })
-      out.push({ id: 'rey.grab', kind: 'keys', priority: 16, caps: ['Q', 'E'], text: 'Grab in the air, switch stance on a rail' })
+  if (s.interaction && !s.zorbed && !s.grappleAttached) {
+    out.push({ id: 'interact', kind: 'prompt', priority: 24,
+      caps: [s.touch ? (s.kind === 'rey' ? 'WAVE' : 'Tap') : keyFor('horn')], text: s.interaction, action: 'interact' })
+  }
+  if (s.kind === 'rey' && !s.zorbed) {
+    if (s.grappleAttached) {
+      out.push({ id: 'rey.reel', kind: 'keys', priority: 10, caps: [s.touch ? 'REEL' : 'Hold L'], text: 'Tow fast' })
+      out.push({ id: 'rey.release', kind: 'keys', priority: 11, caps: s.touch ? ['LET GO'] : CAPS_G, text: 'Slingshot' })
+    } else if (s.movement === 'gliding') {
+      out.push({ id: 'rey.wing', kind: 'keys', priority: 10, caps: s.touch ? ['Stick'] : ['A', 'D', 'W', 'S'], text: 'Bank, dive, flare' })
+    } else if (s.movement === 'falling') {
+      out.push({ id: 'rey.glide', kind: 'keys', priority: 10, caps: [s.touch ? 'Hold BRAKE' : 'Hold Space'], text: 'Open glider' })
+    } else if (s.movement === 'air') {
+      if (s.flight && !s.touch) out.push({ id: 'rey.grab', kind: 'keys', priority: 10, caps: ['Q', 'E'], text: 'Grab board' })
     } else {
-      out.push({ id: 'rey.board', kind: 'keys', priority: 13, caps: CAPS_SHIFT, text: 'Hoverboard' })
-      out.push({ id: 'rey.jump', kind: 'keys', priority: 14, caps: CAPS_SPACE, text: 'Jump, vault and wall run' })
+      out.push({ id: 'rey.board', kind: 'keys', priority: 10, caps: s.touch ? ['BOARD'] : CAPS_SHIFT,
+        text: s.flight ? 'Step off' : 'Hoverboard' })
+      out.push({ id: 'rey.jump', kind: 'keys', priority: 11, caps: s.flight ? [s.touch ? 'Hold BRAKE' : 'Hold Space'] : s.touch ? ['BRAKE'] : CAPS_SPACE,
+        text: s.flight ? 'Release to ollie' : 'Jump' })
     }
-    out.push({ id: 'rey.glide', kind: 'keys', priority: 17, caps: ['Hold Space'], text: 'Overhead glider while falling' })
-    out.push({ id: 'rey.wing', kind: 'keys', priority: 18, caps: ['A', 'D', 'W', 'S'], text: 'Glider: bank, dive, flare' })
-    if (!s.grappleAttached) out.push({ id: 'rey.greet', kind: 'keys', priority: 19, caps: ['N'], text: 'High-five a nearby Yeti' })
   }
   const jet = s.kind === 'jet' && !s.zorbed, mode = s.flight ? 'flight' : 'hover'
   if (jet && (s.touch ? !s.jetIntro : s.locked)) {
@@ -221,6 +214,14 @@ export function helpEntries(s: HelpState): HelpEntry[] {
       if (action && s.performed.has(action)) out[i] = { ...row, learned: true }
     }
   }
+  // Trim learned and reference rows first. Keep recovery, interaction and
+  // Escape available even when several situations overlap.
+  if (out.length > 4) {
+    const rank = (r: HelpEntry) => r.learned ? 4 : r.id === 'unlock' || r.id === 'interact' ? 0
+      : r.kind === 'prompt' ? 1 : r.id === 'vehicles' ? 2 : 3
+    out.sort((a, b) => rank(a) - rank(b))
+    out.length = 4
+  }
   if (out.length > 1) out.sort((a, b) => a.priority - b.priority)
   return out
 }
@@ -267,7 +268,7 @@ function sameEntries(a: readonly HelpEntry[] | null, b: readonly HelpEntry[]): b
   return true
 }
 
-interface Row { entry: HelpEntry; el: HTMLElement; leaving: number }
+interface Row { entry: HelpEntry; el: HTMLElement; leaving: number; slot: number }
 
 export class ContextHelp {
   readonly element = document.createElement('div')
@@ -336,7 +337,17 @@ export class ContextHelp {
     this.lastEntries = entries
     const ids = new Set<string>()
     for (let i = 0; i < entries.length; i++) ids.add(entries[i].id)
-    for (const r of this.rows) if (!ids.has(r.entry.id) && !r.leaving) { r.leaving = t + HELP_FADE_MS; r.el.classList.add('is-leaving'); this.hasLeaving = true }
+    for (const r of this.rows) if (!ids.has(r.entry.id) && !r.leaving) {
+      // A departed animal or released tether must vanish immediately.
+      if (r.entry.id === 'interact' || r.entry.id.startsWith('rey.')) {
+        r.el.remove()
+        continue
+      }
+      r.leaving = t + HELP_FADE_MS
+      r.el.classList.add('is-leaving')
+      this.hasLeaving = true
+    }
+    this.rows = this.rows.filter(r => ids.has(r.entry.id) || r.leaving)
     let before: Row | undefined
     for (const entry of entries) {
       let row = this.rows.find(r => r.entry.id === entry.id)
@@ -346,7 +357,14 @@ export class ContextHelp {
         if (row.entry.learned !== entry.learned) this.setLearned(row.el, entry)
         row.entry = entry
       } else {
-        row = { entry, el: this.make(entry), leaving: 0 }
+        // Preserve the position of surviving rows. Reuse a vacated slot
+        // before growing the stack, even during a fade.
+        let slot = 1
+        while (this.rows.some(r => r.slot === slot && !r.leaving)) slot++
+        const old = this.rows.find(r => r.slot === slot)
+        if (old) { old.el.remove(); this.rows.splice(this.rows.indexOf(old), 1) }
+        row = { entry, el: this.make(entry), leaving: 0, slot }
+        row.el.dataset.slot = String(slot)
         // In priority order among the rows kept (leaving ones hold their place).
         const after = before ? before.el.nextSibling : this.element.firstChild
         this.element.insertBefore(row.el, after)

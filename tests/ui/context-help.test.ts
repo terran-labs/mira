@@ -40,9 +40,9 @@ describe('contextual help', () => {
   })
   it('keeps prompts whatever the cursor does, below the keys, in one order', () => {
     const all = { kind: 'jet', sunk: 'zorb', canFlip: true, liftOff: true } as const
-    expect(ids({ ...all, locked: true })).toEqual(['jet.throttle', 'jet.mode', 'liftoff', 'zorb', 'flip', 'unlock'])
+    expect(ids({ ...all, locked: true })).toEqual(['liftoff', 'zorb', 'flip', 'unlock'])
     // Free, the column's own Flip row offers it; the keys come first.
-    expect(ids(all)).toEqual(['jet.0', 'jet.1', 'jet.2', 'jet.3', 'liftoff', 'zorb'])
+    expect(ids(all)).toEqual(['jet.0', 'jet.1', 'liftoff', 'zorb'])
     expect(helpEntries({ ...base, kind: 'buggy', sunk: 'zorb', locked: true })[0]).toMatchObject({ caps: ['Z'], kind: 'prompt', action: 'zorb' })
     expect(helpEntries({ ...base, kind: 'buggy', sunk: 'wings', locked: true })[0].caps).toEqual(['Space'])
   })

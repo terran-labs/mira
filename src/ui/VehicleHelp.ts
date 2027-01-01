@@ -41,7 +41,15 @@ export function vehicleHelp(kind: VehicleKind, hoverSub = false, config?: number
   // The Omega truck has four-wheel crab steer (Q / E) and a removable 4-panel roof (Space).
   if (kind === 'omega') return ['W / S or arrows: drive · A / D: steer · Q / E: crab steer', 'Space: 4-panel roof · Shift: brake', 'Z: zorb ball (Space hops) · L or click: Plasma Tag', LAUNCH_KEYS]
   // Rey: playable Space Gecko on foot and on his glowing energy hoverboard (#459, admin-only).
-  if (kind === 'rey') return ['W / S or arrows: walk & run · A / D: turn & carve · Q / E: strafe', 'Space: energy hoverboard · Shift or R: jump, ollie & precipice glide', 'Grapple a Hovercraft on your hoverboard to wakeboard across its wake', 'Z: zorb ball (Space hops) · L or click: use gear']
+  if (kind === 'rey') return [
+    'W / S or arrows: walk and run · A / D: turn and carve · Q / E: strafe',
+    'Space: jump, vault and wall run · Shift: step on or off the hoverboard',
+    'On the board, hold Space and release to ollie · S and A / D: power slide',
+    'Q / E: grab in the air or switch stance on a rail',
+    'Hold Space while falling to glide · A / D: bank · W / S: dive and flare',
+    'Grapple a Hovercraft on your hoverboard to wakeboard across its wake',
+    'Z: zorb ball (Space hops) · L or click: use gear',
+  ]
   return ['W / S or arrows: drive · A / D: steer', 'Shift: brake · Space: force field wings', 'With wings: W / S pitch · A / D roll', 'L or click: Plasma Tag · Z: zorb ball (Space hops)']
 }
 /** Shown only while the host allows more than one kind of gear. Wording agreed with the Gear lane. */
@@ -104,7 +112,7 @@ export function quickHelp(kind: VehicleKind, touch = false, gear = false, config
     return ['WASD or arrows: drive · Shift: brake', 'Z: zorb ball (Space hops) · L or click: Plasma Tag', MOUSE_LOOK, KEYS_LINE(gear)]
   }
   if (kind === 'omega') return ['WASD or arrows: drive · Q / E: crab steer', 'Space: 4-panel roof · Shift: brake · Z: zorb ball (Space hops)', MOUSE_LOOK, KEYS_LINE(gear)]
-  if (kind === 'rey') return ['WASD: walk & carve · Q / E: strafe · Space: energy hoverboard', 'Shift: jump, ollie & cliff glide · Grapple a Hovercraft to wakeboard', MOUSE_LOOK, KEYS_LINE(gear)]
+  if (kind === 'rey') return ['WASD: walk and carve · Shift: hoverboard', 'Space: jump or ollie · Hold while falling to glide', MOUSE_LOOK, KEYS_LINE(gear)]
   return ['WASD or arrows: drive · Shift: brake', 'Space: wings · L or click: Plasma Tag', MOUSE_LOOK, KEYS_LINE(gear)]
 }
 /** Words a key name is made of: single keys, named keys and the joins between them. */
@@ -165,7 +173,11 @@ export function inlineKeys(text: string): Node[] {
   return out
 }
 export function renderHelp(element: HTMLElement, kind: VehicleKind, touch = false, quick = false, gear = false, hoverSub = false, config?: number): void {
-  const lines = quick ? quickHelp(kind, touch, gear, config) : touch ? [touchHelp(kind, hoverSub, config), ...(gear ? offeredGearHelp(gearTouchHelp) : [])] : [...vehicleHelp(kind, hoverSub, config), ...(gear ? offeredGearHelp(gearHelp) : []), `${keyFor('horn')}: hold to sound the horn`, chatHelp, ...cameraHelp]
+  const greeting = kind === 'rey' ? 'wave and chirp' : 'hold to sound the horn'
+  const lines = quick ? quickHelp(kind, touch, gear, config) : touch
+    ? [touchHelp(kind, hoverSub, config), `Tap ${kind === 'rey' ? 'Rey' : 'your vehicle'} to interact nearby. In open space, ${greeting}.`, ...(gear ? offeredGearHelp(gearTouchHelp) : [])]
+    : [...vehicleHelp(kind, hoverSub, config), `${keyFor('horn')}: interact nearby · In open space, ${greeting}`,
+      ...(gear ? offeredGearHelp(gearHelp) : []), chatHelp, ...cameraHelp]
   const frag = document.createDocumentFragment()
   for (let i = 0; i < lines.length; i++) {
     const text = lines[i]

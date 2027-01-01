@@ -150,6 +150,7 @@ import { BUILDER_PARAMS, buildEveryone } from '../../shared/buildState'
 
 /** The slice of GameAudio (src/audio) networking uses. */
 export interface NetAudio {
+  remoteReyHello?(position: { x: number; y: number; z: number }): void
   /** Set by networking: called as the local horn starts, with its pitch, and as it is let go, with how long it was held in ms (#847, #1039). */
   onHornDown?: (hz: number) => void
   onHornUp?: (ms: number) => void
@@ -1785,7 +1786,11 @@ export class NetClient implements System {
         r.iceSince = this.iceSince
         r.iceSeat = this.iceSeat
         r.iceShown = this.iceShown
+        const wasWaving = r.vehicle.waving
         r.steer(now - r.delay, maxEx, lp, radius, blend)
+        if (!wasWaving && r.vehicle.waving && r.vehicle.kind === 'rey' && this.shown(id) && !this.chat.muted.has(id)) {
+          this.ctx.audio?.remoteReyHello?.(r.vehicle.object.position)
+        }
         r.arriving = false
       }
     }
@@ -3738,7 +3743,8 @@ export class NetClient implements System {
 
   /** Where another player's horn is now, or nothing once it can no longer be heard: they left, we lost the room, or they were muted here. */
   private hornAt(id: number): { x: number; y: number; z: number } | undefined {
-    return this.connected && !this.chat.muted.has(id) ? this.remotes.get(id)?.vehicle.object.position : undefined
+    const vehicle = this.remotes.get(id)?.vehicle
+    return this.connected && !this.chat.muted.has(id) && vehicle?.kind !== 'rey' ? vehicle?.object.position : undefined
   }
 
   /**

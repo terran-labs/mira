@@ -137,9 +137,9 @@ export const FLIP: Accessory = {
   shown: vehicle => Boolean(vehicle.canFlip),
 }
 
-/** The horn (#847): a two-tone horn in the key of the music. Every vehicle has one. */
+/** Vehicles use the horn when there is nothing nearby to interact with. */
 export const HORN: Accessory = {
-  id: 'horn', name: 'Horn', cap: 'H', code: 'KeyH', quiet: true, title: 'Horn: two tones, in key with the music. It sounds while you hold H, or your finger on your vehicle.',
+  id: 'horn', name: 'Horn', cap: 'H', code: 'KeyH', quiet: true, title: 'H or touch your vehicle to interact nearby. Hold to sound the horn in open space.',
   read(_vehicle, _input, out) {
     out.on = false; out.value = 'Ready'; out.moving = -1; out.unavailable = ''
     return out
@@ -244,13 +244,10 @@ const REY_BOARD: Accessory = {
   toggle: flipSpecial,
 }
 
-/**
- * Rey's wave (N): an action, not a switch. It raises a hand for a moment and every player in
- * the room sees it (#889). It is only a pose: it never moves or slows the rider.
- */
+/** One greeting control in place of the vehicle horn. */
 const REY_WAVE: Accessory = {
-  id: 'wave', name: 'Wave', cap: 'N', code: 'KeyN',
-  title: 'Wave: raise a hand to say hello. Everyone nearby sees it. N waves.',
+  id: 'wave', name: 'Wave', cap: HORN.cap, code: HORN.code, quiet: true,
+  title: 'H or tap Rey to interact nearby. In open space he waves and chirps.',
   reasons: { 'In Zorb': 'There is no room to wave inside the Zorb.' },
   read(vehicle, input, out) {
     out.on = Boolean(vehicle.waving)
@@ -260,14 +257,14 @@ const REY_WAVE: Accessory = {
     out.unavailable = input.zorb ? 'In Zorb' : ''
     return out
   },
-  toggle(input) { input.requestWave() },
+  toggle(input) { input.greet() },
 }
 
 const DEFAULT_ACCESSORIES: readonly Accessory[] = [ZORB, HORN, FLIP, LIFT]
 const BUGGY_ACCESSORIES: readonly Accessory[] = [WINGS, ZORB, HORN, FLIP, LIFT]
 const CYBER_ACCESSORIES: readonly Accessory[] = [COLD_GAS, CYBER_CRAB, ZORB, HORN, FLIP, LIFT]
 const OMEGA_ACCESSORIES: readonly Accessory[] = [OMEGA_ROOF, OMEGA_CRAB, ZORB, HORN, FLIP, LIFT]
-const REY_ACCESSORIES: readonly Accessory[] = [REY_BOARD, REY_WAVE, ZORB, HORN, FLIP, LIFT]
+const REY_ACCESSORIES: readonly Accessory[] = [REY_BOARD, REY_WAVE, ZORB, FLIP, LIFT]
 
 /**
  * The registry: each vehicle kind's accessories, in the order the HUD lists them. Kinds not

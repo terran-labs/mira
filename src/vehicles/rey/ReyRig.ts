@@ -375,11 +375,20 @@ export class ReyRig {
     this.turn = lerp(this.turn, -right * headTrack * interest, follow)
     this.nod = lerp(this.nod, up * nodTrack * interest, follow)
     const check = this.check
-    const hang = free && !p.busy && !p.waving && hearth < .05 && Number.isFinite(p.boardBlend + p.speed)
+    const wave = this.motion.waveWeight
+    const hang = free && !p.busy && hearth < .05 && Number.isFinite(p.boardBlend + p.speed)
       ? (1 - p.boardBlend) * (1 - smoothstep(p.speed, 0, 2)) : 0
     this.leftArm.wrist.rotation.set(.15 * check - .28 * hang - .42 * hearth, -.46 * check + .21 * hang - .18 * hearth, -.18 * check + .11 * hang)
     this.rightArm.wrist.rotation.set(-.31 * hang - .42 * hearth, -.25 * hang + .18 * hearth, -.11 * hang)
     if (!free) return
+    if (wave > 0) {
+      const palm = this.rightArm.wrist.rotation
+      palm.set(lerp(palm.x, -.23, wave), lerp(palm.y, .12, wave),
+        lerp(palm.z, .23 + .39 * this.motion.wristSway, wave))
+      this.torso.rotation.z -= .055 * wave
+      this.head.rotation.z += .16 * wave
+      this.head.rotation.x += .075 * wave * (1 - wave)
+    }
     this.torso.rotation.y -= .38 * this.back - (social > .05 ? -right * .16 * social : 0)
     // A sideways board stance already turns the rider beneath the head.
     const straight = -this.pelvis.rotation.y - this.torso.rotation.y

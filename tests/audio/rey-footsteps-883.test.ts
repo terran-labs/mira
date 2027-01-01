@@ -96,6 +96,19 @@ describe('a slow climb still counts its steps', () => {
 describe('the audio engine plays a step when a boot comes down', () => {
   beforeEach(() => vi.clearAllMocks())
 
+  it('never starts a car horn as Rey and routes a remote chirp through the spatial bus', () => {
+    const { audio, vehicle } = fixture()
+    audio.onHornDown = vi.fn()
+    audio.hornDown()
+    expect(audio.onHornDown).not.toHaveBeenCalled()
+    const at = vehicle.object.position
+    audio.remoteReyHello(at)
+    expect(audio.cue).toHaveBeenCalledWith('reyHello', at, undefined, true)
+    audio.paused = true
+    audio.remoteReyHello(at)
+    expect(audio.cue).toHaveBeenCalledTimes(1)
+  })
+
   it('sounds a wave once and never plays back muted greetings or breaths', () => {
     const { vehicle, audio } = fixture()
     const rider = Object.assign(vehicle, { waving: false, jumps: 0, landings: 0, greetings: 0 })

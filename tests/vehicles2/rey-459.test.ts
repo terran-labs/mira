@@ -487,7 +487,9 @@ describe('Rey wave pose, controls, and network bit (#889)', () => {
     const wave = accessoriesOf('rey').find(a => a.id === 'wave')!
     expect(wave).toBeDefined()
     let asked = 0
-    wave.toggle({ requestWave: () => { asked++ } } as unknown as Input)
+    wave.toggle({ greet: () => { asked++ } } as unknown as Input)
+    expect(wave.code).toBe('KeyH')
+    expect(accessoriesOf('rey').some(a => a.id === 'horn')).toBe(false)
     expect(asked).toBe(1)
     const out = newAccessoryState()
     const state = { zorb: false } as Parameters<typeof wave.read>[1]
