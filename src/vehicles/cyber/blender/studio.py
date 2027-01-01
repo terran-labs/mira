@@ -36,7 +36,7 @@ def render(objects, folder, draft=False):
     scene.render.image_settings.file_format = "PNG"
     scene.render.image_settings.color_mode = "RGB"
     scene.render.film_transparent = False
-    scene.view_settings.exposure = -1.65
+    scene.view_settings.exposure = -1.30
     scene.view_settings.view_transform = "AgX"
     scene.view_settings.look = "AgX - Medium High Contrast"
     scene.world = bpy.data.worlds.new("Studio")
@@ -58,12 +58,31 @@ def render(objects, folder, draft=False):
         tint.inputs[1].default_value = bsdf.inputs["Base Color"].default_value
         tree.links.new(attr.outputs["Color"], tint.inputs[2])
         tree.links.new(tint.outputs[0], bsdf.inputs["Base Color"])
+        if material.name == "CyberSteel":
+            # Horizontal brushing on the sides, across the nose and on the gate.
+            # Vary only Studio roughness. The game uses the showroom steel shader.
+            coords = tree.nodes.new("ShaderNodeTexCoord")
+            grain = tree.nodes.new("ShaderNodeVectorMath")
+            grain.operation = "MULTIPLY"
+            grain.inputs[1].default_value = (5.0, 5.0, 580.0)
+            noise = tree.nodes.new("ShaderNodeTexNoise")
+            noise.inputs["Scale"].default_value = 1.0
+            noise.inputs["Detail"].default_value = 2.0
+            roughness = tree.nodes.new("ShaderNodeMapRange")
+            roughness.inputs["To Min"].default_value = 0.28
+            roughness.inputs["To Max"].default_value = 0.36
+            tree.links.new(coords.outputs["Object"], grain.inputs[0])
+            tree.links.new(grain.outputs["Vector"], noise.inputs["Vector"])
+            tree.links.new(noise.outputs["Fac"], roughness.inputs["Value"])
+            tree.links.new(roughness.outputs["Result"], bsdf.inputs["Roughness"])
 
     bpy.ops.mesh.primitive_plane_add(size=400, location=(0, 0, -0.001))
     ground = bpy.context.object
     floor = bpy.data.materials.new("Graphite stage")
-    floor.diffuse_color = (0.078, 0.091, 0.114, 1)
-    floor.roughness = 0.47
+    floor.use_nodes = True
+    stage = floor.node_tree.nodes.get("Principled BSDF")
+    stage.inputs["Base Color"].default_value = (0.065, 0.079, 0.096, 1)
+    stage.inputs["Roughness"].default_value = 0.52
     ground.data.materials.append(floor)
 
     def aim(obj, eye, center):
@@ -84,7 +103,10 @@ def render(objects, folder, draft=False):
     softbox((-4, 4, 2.8), 1, 5, 650, (0.97, 0.91, 0.87))
     softbox((0, -0.6, 7), 3, 8, 550, (1.0, 1.0, 1.0))
     # A low strip rakes across the shoulder and the turned rim edge.
-    softbox((4.3, 2.6, 0.96), 1.4, 0.45, 170, (0.82, 0.90, 1.0))
+    softbox((4.3, 2.6, 0.96), 1.4, 0.45, 195, (0.82, 0.90, 1.0))
+    softbox((-0.6, 5.4, 1.4), 2.4, 0.6, 115, (0.98, 0.90, 0.82))
+    softbox((2.25, 4.35, 0.7), 0.25, 1.45, 72, (0.79, 0.88, 1.0))
+    softbox((2.9, -1.1, 3.6), 0.48, 5, 185, (0.88, 0.93, 1.0))
     camera = bpy.data.cameras.new("Inspection")
     scene.camera = bpy.data.objects.new(camera.name, camera)
     scene.collection.objects.link(scene.camera)
@@ -100,7 +122,12 @@ def render(objects, folder, draft=False):
         aim(scene.camera, eye, center)
         scene.render.resolution_x, scene.render.resolution_y = size
         scene.render.filepath = str(path)
+        # The softbox highlights on two layers of tinted glass need more samples.
+        samples = scene.cycles.samples
+        if not draft and path.stem in ("front", "shutline"):
+            scene.cycles.samples = 96
         bpy.ops.render.render(write_still=True)
+        scene.cycles.samples = samples
         return path
 
     # +Y is forward in Blender. All four tires stand on the floor at z = 0.
@@ -108,10 +135,10 @@ def render(objects, folder, draft=False):
     size = (880, 550) if draft else (1600, 1000)
     shot(folder / "front.png", (7.1, 8.4, 3.45), center, 59, size)
     shot(folder / "rear.png", (7.5, -8.6, 3.6), center, 60, size)
-    shot(folder / "shutline.png", (3.75, 0.89, 1.74), (0.94, -0.08, 1.14), 53, size)
-    scene.view_settings.exposure += 0.85
-    shot(folder / "arch.png", (3.14, 2.57, 0.91), (0.96, 1.91, 0.54), 40, size)
-    scene.view_settings.exposure -= 0.85
+    shot(folder / "shutline.png", (4.97, 0.94, 1.44), (0.93, 0.43, 1.084), 42, size)
+    scene.view_settings.exposure += 1.12
+    shot(folder / "arch.png", (2.59, 3.335, 0.875), (0.96, 1.965, 0.555), 39, size)
+    scene.view_settings.exposure -= 1.12
     if draft:
         return
     scene.cycles.samples = 12

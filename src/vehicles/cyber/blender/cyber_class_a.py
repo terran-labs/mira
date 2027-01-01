@@ -11,7 +11,9 @@ modular texture-free authoring GLBs for all four Cyber builds, archived in tools
   - cyber-delta-tracks.glb    (Tracks chamfered-arch body/LODs; pairs with shared cyber-wheel-track.glb)
   - cyber-delta-leviathan.glb (Leviathan 6x6 stretched body/LODs; composes affine-carried base shared parts + hybrid wheel)
 
-Strict engineering invariants:
+The production review in standard.py uses real wheel stations, open mirrors and
+no thruster mounts. Keep that asset outside the application until its anchors
+and cabin have been integrated. The following invariants describe the controls:
   - Zero third-party reference files, paths, or trade names.
   - Watertight manifold topology gate via src/vehicles/blender/audit_harness.py
     (non_manifold == 0, boundary == 0, flipped == 0, positive signed volume).
@@ -83,17 +85,25 @@ def init_materials() -> dict[str, bpy.types.Material]:
                 m.surface_render_method = "BLENDED"
         return m
 
+    # Keep the original authoring controls unchanged for A/B comparisons.
+    review = "--review" in argv
     return {
-        "CyberSteel": make_mat("CyberSteel", (0.58, 0.60, 0.63), 0.26, 0.96),
-        "CyberGlass": make_mat("CyberGlass", (0.010, 0.013, 0.016), 0.04, 0.0, None, 0.0, 0.60),
+        "CyberSteel": (make_mat("CyberSteel", (0.47, 0.48, 0.49), 0.32, 0.94)
+                       if review else make_mat("CyberSteel", (0.58, 0.60, 0.63), 0.26, 0.96)),
+        "CyberGlass": (make_mat("CyberGlass", (0.011, 0.020, 0.031), 0.12, 0.2, None, 0.0, 0.74)
+                       if review else make_mat("CyberGlass", (0.010, 0.013, 0.016), 0.04, 0.0, None, 0.0, 0.60)),
         "CyberCladding": make_mat("CyberCladding", (0.012, 0.012, 0.013), 0.78, 0.05),
         "CyberLiner": make_mat("CyberLiner", (0.008, 0.008, 0.009), 0.92, 0.02),
         "CyberTonneau": make_mat("CyberTonneau", (0.035, 0.037, 0.040), 0.42, 0.55),
-        "CyberAlloy": make_mat("CyberAlloy", (0.055, 0.058, 0.064), 0.34, 0.80),
+        "CyberAlloy": (make_mat("CyberAlloy", (0.025, 0.026, 0.028), 0.39, 0.38)
+                       if review else make_mat("CyberAlloy", (0.055, 0.058, 0.064), 0.34, 0.80)),
         "CyberRotor": make_mat("CyberRotor", (0.36, 0.38, 0.40), 0.26, 0.92),
-        "CyberTyre": make_mat("CyberTyre", (0.016, 0.017, 0.019), 0.93, 0.0),
+        "CyberTyre": (make_mat("CyberTyre", (0.026, 0.027, 0.030), 0.81, 0.0)
+                      if review else make_mat("CyberTyre", (0.016, 0.017, 0.019), 0.93, 0.0)),
         "CyberHeadLamp": make_mat("CyberHeadLamp", (0.92, 0.96, 1.0), 0.16, 0.0, (0.92, 0.96, 1.0), 9.0),
-        "CyberTailLamp": make_mat("CyberTailLamp", (0.40, 0.01, 0.01), 0.22, 0.0, (1.0, 0.04, 0.02), 5.0),
+        "CyberTailLamp": (make_mat("CyberTailLamp", (0.40, 0.01, 0.01), 0.22, 0.0, (1.0, 0.006, 0.003), 2.8)
+                          if review else make_mat("CyberTailLamp", (0.40, 0.01, 0.01), 0.22, 0.0, (1.0, 0.04, 0.02), 5.0)),
+        "CyberAmberLamp": make_mat("CyberAmberLamp", (0.42, 0.102, 0.012), 0.30, 0.30),
         "CyberAccent": make_mat("CyberAccent", (0.55, 0.04, 0.04), 0.34, 0.38),
         "CyberInterior": make_mat("CyberInterior", (0.030, 0.031, 0.034), 0.80, 0.05),
         "CyberSeat": make_mat("CyberSeat", (0.032, 0.034, 0.038), 0.88, 0.0),
@@ -854,6 +864,34 @@ def build_shared_cabin_and_glass(base_hull: bpy.types.Object, mat_lib: dict[str,
 
     rear_lamps = [slice_of_hull("tailbar", 0.0045, (-0.99, TAIL_Y - 0.1, 1.286), (0.99, TAIL_Y + 0.08, 1.343), "CyberTailLamp")]
 
+    # Shared cold-gas thruster bells (4 rear diffuser + 4 flush belly lift nozzles, exact CYBER_THRUSTER_SPEC!)
+    thrusters: list[bpy.types.Object] = []
+    rear_face = TAIL_FOOT_Y - 0.005
+    up_from, up_to = rear_face + 0.425, rear_face
+    diffuser_z = lambda y: 0.355 + (up_from - y) / (up_from - up_to) * 0.145
+    d_rear = Vector((0.0, -math.cos(math.radians(20)), -math.sin(math.radians(20)))).normalized()
+    for k, x in enumerate((-0.60, -0.20, 0.20, 0.60)):
+        my = rear_face + 0.105
+        mouth = Vector((x, my, diffuser_z(my) - 0.010))
+        thrusters.append(bell_solid(f"bell{k}", mouth - d_rear * 0.114, d_rear, mat_lib, n=14))
+
+    down = Vector((0.0, 0.0, -1.0))
+    plate_lo = 0.395
+    for k, (x, yy) in enumerate(((-0.60, 0.997), (0.60, 0.997), (-0.60, -0.889), (0.60, -0.889))):
+        mouth = Vector((x, yy, plate_lo + 0.005))
+        thrusters.append(bell_solid(f"lift{k}", mouth - down * (0.119 * 0.80), down, mat_lib, n=16, k=1.35, kl=0.80))
+
+    shared = {
+        "Shared_Window": shade_beveled_fold(join_objs("Shared_Window", glass_panes), smooth=False),
+        "Shared_FrontLight": shade_beveled_fold(join_objs("Shared_FrontLight", front_lamps), smooth=False),
+        "Shared_RearLight": shade_beveled_fold(join_objs("Shared_RearLight", rear_lamps), smooth=False),
+        **cabin_furniture(mat_lib),
+        "Shared_Thruster": shade_beveled_fold(join_objs("Shared_Thruster", thrusters), smooth=False),
+    }
+    return cavity, shared
+
+
+def cabin_furniture(mat_lib):
     # Welded watertight interior cabin tub + crisp minimal furniture (no stray bars, clear driver eye!)
     interior: list[bpy.types.Object] = []
     trim_light: list[bpy.types.Object] = []
@@ -904,35 +942,13 @@ def build_shared_cabin_and_glass(base_hull: bpy.types.Object, mat_lib: dict[str,
     for x in (-0.50, 0.0, 0.50):
         seats.append(box(f"benchrest{x}", (0.24, 0.08, 0.14), (x, -0.785, 1.25), "CyberSeat", mat_lib, (-0.12, 0.0, 0.0)))
 
-    # Shared cold-gas thruster bells (4 rear diffuser + 4 flush belly lift nozzles, exact CYBER_THRUSTER_SPEC!)
-    thrusters: list[bpy.types.Object] = []
-    rear_face = TAIL_FOOT_Y - 0.005
-    up_from, up_to = rear_face + 0.425, rear_face
-    diffuser_z = lambda y: 0.355 + (up_from - y) / (up_from - up_to) * 0.145
-    d_rear = Vector((0.0, -math.cos(math.radians(20)), -math.sin(math.radians(20)))).normalized()
-    for k, x in enumerate((-0.60, -0.20, 0.20, 0.60)):
-        my = rear_face + 0.105
-        mouth = Vector((x, my, diffuser_z(my) - 0.010))
-        thrusters.append(bell_solid(f"bell{k}", mouth - d_rear * 0.114, d_rear, mat_lib, n=14))
-
-    down = Vector((0.0, 0.0, -1.0))
-    plate_lo = 0.395
-    for k, (x, yy) in enumerate(((-0.60, 0.997), (0.60, 0.997), (-0.60, -0.889), (0.60, -0.889))):
-        mouth = Vector((x, yy, plate_lo + 0.005))
-        thrusters.append(bell_solid(f"lift{k}", mouth - down * (0.119 * 0.80), down, mat_lib, n=16, k=1.35, kl=0.80))
-
-    shared = {
-        "Shared_Window": shade_beveled_fold(join_objs("Shared_Window", glass_panes), smooth=False),
-        "Shared_FrontLight": shade_beveled_fold(join_objs("Shared_FrontLight", front_lamps), smooth=False),
-        "Shared_RearLight": shade_beveled_fold(join_objs("Shared_RearLight", rear_lamps), smooth=False),
+    return {
         "Shared_Interior": shade_beveled_fold(join_objs("Shared_Interior", interior), smooth=False),
         "Shared_Trim": shade_beveled_fold(join_objs("Shared_Trim", trim_light), smooth=False),
         "Shared_Seats": shade_beveled_fold(join_objs("Shared_Seats", seats), smooth=False),
         "Shared_DriverSeat": shade_beveled_fold(join_objs("Shared_DriverSeat", driver_seat), smooth=False),
         "Shared_Screen": shade_beveled_fold(join_objs("Shared_Screen", screen_parts), smooth=False),
-        "Shared_Thruster": shade_beveled_fold(join_objs("Shared_Thruster", thrusters), smooth=False),
     }
-    return cavity, shared
 
 
 def standard_proxy(level, materials, shared, cladding):
@@ -1418,12 +1434,12 @@ def build_cyber_wheel(style: str, mat_lib: dict[str, bpy.types.Material]) -> lis
 
 
 # ---- 7. Main Export Pipeline & 6-Panel Zebra-Stripe Audit Sheet ---------------------------
-def export_review(shared, parts, wheel):
+def export_review(shared, parts, wheel, spec, measurements):
     """Validate and pack Standard separately from the original raw comparison exports."""
     import studio
 
     body = list(shared.values()) + parts[:2]
-    assembled = studio.assembled(body, wheel, BUILDS["standard"])
+    assembled = studio.assembled(body, wheel, spec)
     bundle = body + wheel + parts[2:]
     _, reports, errors = audit_harness.audit_objects(bundle)
     counts = {r.object_name: r.triangle_count for r in reports}
@@ -1439,7 +1455,10 @@ def export_review(shared, parts, wheel):
             errors.append(f"LOD{level} coplanar overlaps: {len(hits)}, examples {hits[:5]}")
         if totals[level] > limit:
             errors.append(f"LOD{level} {totals[level]} triangles exceeds {limit}")
-    report = dict(meshes=[r.to_dict() for r in reports], triangles=totals, coplanar=overlaps, errors=errors)
+    dimensions = measurements(body, assembled[len(body):])
+    print("CYBER DIMENSIONS (mm)", dimensions, flush=True)
+    report = dict(meshes=[r.to_dict() for r in reports], triangles=totals, coplanar=overlaps,
+                  dimensions_mm=dimensions, errors=errors)
     audit_path = OUT_DIR / "topology.json"
     audit_path.write_text(json.dumps(report, indent=2) + "\n")
     print("CYBER TOPOLOGY", totals, "coplanar", overlaps, "errors", errors, flush=True)
@@ -1465,6 +1484,10 @@ def export_review(shared, parts, wheel):
 def main() -> None:
     clear_scene()
     mat_lib = init_materials()
+    if "--review" in argv:
+        import standard
+        standard.build(sys.modules[__name__], mat_lib)
+        return
     audit_results: list[dict] = []
     stats: list[auto_cage.GlbExportStat] = []
 
@@ -1486,9 +1509,6 @@ def main() -> None:
 
         if cfg == "standard":
             aero_wheel = build_cyber_wheel("aero", mat_lib)
-            if "--review" in argv:
-                export_review(shared_nodes, cfg_objs, aero_wheel)
-                return
             base_bundle = list(shared_nodes.values()) + cfg_objs + aero_wheel
             stats.append(auto_cage.export_glb_bundle(base_bundle, OUT_DIR / "cyber-base.glb", name="cyber-base"))
 
