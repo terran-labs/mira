@@ -1078,7 +1078,7 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   GLBs are archived in `tools/models/`. The runtime asset gate accepts only the model files listed
   next, and `tests/vehicles2/retired-kinds.test.ts` keeps model files out of `public/`.
 - **Approved model files (#1025, #1833).** Omega and Cyber have approval by name. Only Omega's
-  five GLBs ship (476.1 KiB total). Cyber's review model stays outside the build. Load Meshopt
+  five GLBs ship (478.6 KiB raw total). Cyber's review model stays outside the build. Load Meshopt
   and geometry on demand under cover, never on first load or in the lobby. Keep the discrete
   triangle and draw limits even when a file fits the byte limits. A higher limit needs the owner's
   approval with reasons first. The game requests the shared Omega file and one body

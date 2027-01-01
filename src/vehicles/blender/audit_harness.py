@@ -30,7 +30,6 @@ import bpy
 import bmesh
 import numpy as np
 from mathutils import Vector
-from mathutils.bvhtree import BVHTree
 
 
 @dataclass(frozen=True)
@@ -50,6 +49,22 @@ class TopologyReport:
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
+
+
+def _overlap_candidates(triangles, tolerance):
+    """Sweep bounds along the longest axis. Blender's BVH can omit exactly coplanar pairs."""
+    coords = np.asarray(triangles, dtype=np.float64)
+    low, high = coords.min(axis=1), coords.max(axis=1) + tolerance
+    axis = np.argmax(high.max(axis=0) - low.min(axis=0))
+    order = low[:, axis].argsort()
+    low, high = low[order], high[order]
+    stops = np.searchsorted(low[:, axis], high[:, axis], side="right")
+    for i, stop in enumerate(stops):
+        # Only visit later triangles whose lower bound hasn't passed this one.
+        ahead = slice(i + 1, stop)
+        touches = (low[ahead] <= high[i]) & (high[ahead] >= low[i])
+        for j in np.flatnonzero(touches.all(axis=1)):
+            yield order[i], order[i + 1 + j]
 
 
 def coplanar_overlaps(objects, tolerance=1e-6):
@@ -74,12 +89,11 @@ def coplanar_overlaps(objects, tolerance=1e-6):
             evaluated.to_mesh_clear()
     if not faces:
         return []
-    tree = BVHTree.FromPolygons(vertices, faces, all_triangles=True, epsilon=tolerance)
     triangles = [tuple(vertices[k] for k in face) for face in faces]
     normals = [(b - a).cross(c - a).normalized() for a, b, c in triangles]
     hits = []
-    for i, j in tree.overlap(tree):
-        if i >= j or normals[i].dot(normals[j]) < 0.999999:
+    for i, j in _overlap_candidates(triangles, tolerance):
+        if normals[i].dot(normals[j]) < 0.999999:
             continue
         a, b, normal = triangles[i], triangles[j], normals[i]
         if any(abs((v - a[0]).dot(normal)) > tolerance for v in b):

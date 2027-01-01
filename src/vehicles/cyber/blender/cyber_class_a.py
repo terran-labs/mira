@@ -874,9 +874,10 @@ def build_shared_cabin_and_glass(base_hull: bpy.types.Object, mat_lib: dict[str,
     screen_parts.append(box("consolestripL", (0.008, 1.10, 0.008), (-0.152, 0.66, 0.705), "CyberScreen", mat_lib))
     interior.append(box("rearwindow", (1.10, 0.012, 0.30), (0.0, CAB_BACK + 0.012, 1.22), "CyberLiner", mat_lib))
     for zz, h in ((1.382, 0.024), (1.058, 0.024)):
-        trim_light.append(box(f"rearframe_h_{zz}", (1.14, 0.014, h), (0.0, CAB_BACK + 0.014, zz), "CyberInteriorLight", mat_lib))
-    for xx in (-0.57, 0.57):
-        trim_light.append(box(f"rearframe_v_{xx}", (0.024, 0.014, 0.33), (xx, CAB_BACK + 0.014, 1.22), "CyberInteriorLight", mat_lib))
+        trim_light.append(box(f"rearframe_h_{zz}", (1.148, 0.014, h), (0.0, CAB_BACK + 0.014, zz), "CyberInteriorLight", mat_lib))
+    # Butt the stiles against the rails instead of stacking their faces at the corners.
+    for xx in (-0.562, 0.562):
+        trim_light.append(box(f"rearframe_v_{xx}", (0.024, 0.014, 0.30), (xx, CAB_BACK + 0.014, 1.22), "CyberInteriorLight", mat_lib))
     for side in (-1, 1):
         trim_light.append(box(f"pillartrim{side}", (0.03, 0.10, 0.44), (side * 0.768, -0.075, 1.30), "CyberInteriorLight", mat_lib, (0.0, side * 0.36, 0.0)))
         interior.append(box(f"doorcard{side}", (0.03, 1.10, 0.40), (side * 0.90, 0.26, 0.83), "CyberInterior", mat_lib))
@@ -947,9 +948,10 @@ def standard_proxy(level, materials, shared, cladding):
                      for name in ("FrontLight", "RearLight"))
         parts.append(copy_obj(cladding, "midTrim"))
     else:
-        for side in (-1, 1):
-            parts.append(box("drl", (0.9, 0.09, 0.04), (0.45 * side, 2.729, 0.978),
-                             "CyberHeadLamp", materials, (0, 0, -side * FACE_V)))
+        # A single chevron keeps the lamp caps clear of each other at the nose.
+        bar = [(x, 2.760 + d - FACE_V * abs(x)) for d, xs in
+               ((-0.045, (-0.9, 0, 0.9)), (0.045, (0.9, 0, -0.9))) for x in xs]
+        parts.append(prism("drl", bar, "z", 0.958, 0.998, "CyberHeadLamp", materials))
         parts.append(box("tail", (1.95, 0.06, 0.066), (0, -2.81, 1.31), "CyberTailLamp", materials))
     # Keep the glass outside the uncut metal proxy and mark the dark tonneau.
     for y0, y1, height, normal, material in [
@@ -1145,7 +1147,9 @@ def build_config_body(
     diffuser_z = lambda y: (0.355 + (up_from - y) / (up_from - up_to) * 0.145) * H
     rear_b = prism("rearbumper", [(rear_face + 0.585, 0.355 * H), (up_from, 0.355 * H), (up_to, 0.50 * H), (up_to, 0.735 * H), (rear_face + 0.075, 0.765 * H), (rear_face + 0.585, 0.745 * H)], "x", -0.975 * W, 0.975 * W, "CyberCladding", mat_lib)
     for k, x in enumerate((-0.80 * W, -0.40 * W, 0.0, 0.40 * W, 0.80 * W)):
-        fin = [(up_from + 0.02, 0.36 * H), (rear_face + 0.035, 0.405 * H), (rear_face + 0.013, 0.43 * H), (rear_face + 0.013, diffuser_z(rear_face + 0.013) + 0.02), (up_from + 0.02, diffuser_z(up_from + 0.02) + 0.02)]
+        # End the outer strakes before the wheel cut, clear of its planar return.
+        end = up_from - 0.006 if k in (0, 4) else up_from + 0.02
+        fin = [(end, 0.36 * H), (rear_face + 0.035, 0.405 * H), (rear_face + 0.013, 0.43 * H), (rear_face + 0.013, diffuser_z(rear_face + 0.013) + 0.02), (end, diffuser_z(end) + 0.02)]
         cladding.append(prism(f"strake{k}", fin, "x", x - 0.011, x + 0.011, "CyberCladding", mat_lib))
     if spec["bells"]:
         d_r = Vector((0.0, -math.cos(math.radians(20)), -math.sin(math.radians(20)))).normalized()

@@ -6,6 +6,8 @@ This is the unmounted Standard model for #1834. The live truck still generates i
 
 Use Blender 5.3, gltfpack 1.3 and Node 24. Run this from the repository root in an ordinary Nexus job with Blender and gltfpack on the path. Set the output directory to a fresh folder outside the checkout.
 
+Report the gate's level 6 gzip count with the Nexus Node version. Different zlib builds can produce different byte counts for the same GLB.
+
 ```sh
 blender --background --factory-startup --disable-autoexec --python-exit-code 1 \
   --python src/vehicles/cyber/blender/cyber_class_a.py -- \
