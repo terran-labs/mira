@@ -8,7 +8,7 @@ import { gardenMaterial, orchard, startGardenPaint } from './alder'
 import { lodHysteresis, lodViewFactor, wantedLevel } from '../../lod/lodTransitions'
 import type { Station } from './roads'
 import { roomMaterial } from './rooms'
-import { daylightGlass, handover, screenMask, lanternStone } from './finish'
+import { daylightGlass, handover, screenMask, lanternStone, fadingStone } from './finish'
 import { garden, gardenHull } from './garden'
 
 type Game=ColonySite['game']
@@ -23,7 +23,8 @@ export async function habitat({game,ground,materials,plan,staged=false}:Site,cli
   const landingLevel=handover()
   const defer=Boolean(game.warmHiddenMeshes && riftStart && !townArrival)
   const far=await runBreathing(garden(town,!townArrival,climb,ground,true,townArrival),5)
-  const distant=new Mesh(far.shell,materials.solid)
+  const steady=townArrival?lanternStone(materials.solid):materials.solid
+  const distant=new Mesh(far.shell,steady)
   distant.name='Lantern terraces'
   distant.receiveShadow=true
   let reserved=far.planting?far:undefined
@@ -36,7 +37,12 @@ export async function habitat({game,ground,materials,plan,staged=false}:Site,cli
   if(!reserved)releaseExtras()
   const meshes:Mesh[]=[distant]
   const hull=await runBreathing(gardenHull(town,climb,ground),5)
-  if(cancelled()){if(reserved)releaseExtras();far.shell.dispose();return}
+  if(cancelled()){
+    if(reserved)releaseExtras()
+    if(townArrival)steady.dispose()
+    far.shell.dispose()
+    return
+  }
   // Like the enterable base domes, this surface must repel from either side.
   const body=world.createCollider(RAPIER.ColliderDesc.trimesh(hull.solid,hull.triangles)
     .setTranslation(town.x,town.y,town.z).setCollisionGroups(groups(GROUP_TERRAIN,GROUP_ALL)).setEnabled(!staged))
@@ -80,7 +86,7 @@ export async function habitat({game,ground,materials,plan,staged=false}:Site,cli
       // under the dome keep the actual sky without a second veil.
       amber.forceSinglePass=true
       daylightGlass(amber,materials.night)
-      const stone=townArrival?materials.solid:lanternStone(materials.solid)
+      const stone=near.planting?fadingStone(materials.solid,true):lanternStone(materials.solid)
       const shell=new Mesh(detailGeometry,stone)
       const rooms=new Mesh(near.windows,roomMaterial(materials.night))
       rooms.name='Lantern galleries'
@@ -106,7 +112,7 @@ export async function habitat({game,ground,materials,plan,staged=false}:Site,cli
       meshes.push(...hidden)
       release=()=>{
         unregisterAcrossWater(glass)
-        if(!townArrival)stone.dispose()
+        stone.dispose()
         leaves?.map?.dispose()
         leaves?.dispose()
         rooms.material.dispose()
@@ -182,6 +188,7 @@ export async function habitat({game,ground,materials,plan,staged=false}:Site,cli
     painter?.stop()
     withdraw?.()
     release?.()
+    if(townArrival)steady.dispose()
     if(reserved)releaseExtras()
     scene.remove(...meshes)
     world.removeCollider(body,true)

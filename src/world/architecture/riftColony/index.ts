@@ -5,7 +5,7 @@ import type { WorldPerson } from '../../people'
 import { nextTask } from '../../../core/sliced'
 import type { Game } from '../../../core/Game'
 import type { ColonySite } from '../../riftTraffic/colony'
-import { handover, lanternStone } from './finish'
+import { handover, fadingStone } from './finish'
 import { habitat } from './habitat'
 import { townAxis } from '../../riftTraffic/tracks'
 import { townRoutes } from './roads'
@@ -36,7 +36,7 @@ export async function makeTown({game,ground,plan,materials,staged=false}:Site,ca
   if(cancelled()){built.geometry.dispose();return}
   const start=ground.data.riftStart
   const nearby=!!start&&wrapDistance(start.x,start.z,town.x,town.z,size)<=400
-  const stone=nearby?lanternStone(materials.solid):materials.solid
+  const stone=nearby?fadingStone(materials.solid):materials.solid
   mesh.material=stone
   const roadLevel=handover()
   const crest=roads.climb[roads.climb.length-76]
@@ -104,7 +104,7 @@ export async function makeTown({game,ground,plan,materials,staged=false}:Site,ca
   await nextTask()
   if(cancelled()){dispose();return}
   try {
-    park=await habitat({game,ground,plan,materials:{...materials,solid:stone},staged},roads.climb,cancelled,nearby)
+    park=await habitat({game,ground,plan,materials,staged},roads.climb,cancelled,nearby)
   } catch(error) {
     dispose()
     throw error

@@ -73,6 +73,7 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
   // Clip each geodesic face against the equator before insetting the
   // pane. The ribs follow the actual pane edges even at the cut.
   const light:number[]=[]
+  const flanges:number[]=[]
   function* dome(origin:Vector3,width:number,height:number,detail:number){
     const sphere=new IcosahedronGeometry(1,detail)
     try{
@@ -106,7 +107,17 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
         }
         for(let j=0;j<edge.length;j++){
           const k=(j+1)%edge.length
-          face(ivory,edge[j],edge[k],inner[k],inner[j])
+          // Each shared seam has two flanges with opposite windings.
+          // Keep one in the skyline. Retract the other to the seam as
+          // the camera leaves, without touching a pane or its collider.
+          const a=edge[j],b=edge[k]
+          const extra=landing && (a.x-b.x || a.z-b.z || a.y-b.y)>0
+          if(extra){
+            use(close)
+            flanges.push(positions.length)
+          }
+          face(ivory,a,b,inner[k],inner[j])
+          if(extra)use(core)
         }
       }
     }finally{sphere.dispose()}
@@ -313,7 +324,7 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
         post(p,h*.07,h*.58,h*.29,pine)
         post(raised(p,h*.58),h*.29,h*.36,.4,moss)
       }else{
-        if(paintedLeaves&&(i/step)%4===0)trees.push({x:p.x,y:p.y,z:p.z,height:h})
+        if(paintedLeaves&&(i/step)%(r===31?4:6)===0)trees.push({x:p.x,y:p.y,z:p.z,height:h})
         else palm(p,h,i)
         if(i%2===0)palm(point(i+1,r-10.5,y+.08),3+i%6,i+1)
       }
@@ -439,7 +450,7 @@ function* structure(town:TownSite,far:boolean,climb:Station[],collisionOnly:bool
     },far,collisionOnly)
   }
   yield
-  return {...core,close,panes,light,lights,facade,trees,solid,triangles}
+  return {...core,close,flanges,panes,light,lights,facade,trees,solid,triangles}
 }
 
 // Even a remote driver standing on the roof needs the full collision
@@ -450,11 +461,19 @@ export function* gardenHull(town:TownSite,climb:Station[],ground:{heightAt(x:num
 }
 
 export function* garden(town:TownSite,far:boolean,climb:Station[],ground?:{heightAt(x:number,z:number):number},paintedLeaves=true,landing=false){
-  const {positions,paint,index,close,panes,light,lights,facade,trees}=yield* structure(town,far,climb,false,ground,paintedLeaves,landing)
+  const {positions,paint,index,close,flanges,panes,light,lights,facade,trees}=yield* structure(town,far,climb,false,ground,paintedLeaves,landing)
   const glass=new BufferGeometry()
   glass.setAttribute('position',new Float32BufferAttribute(panes,3))
   glass.setAttribute('color',new Float32BufferAttribute(light,3))
   glass.computeVertexNormals()
   const planting=landing?painted(close.positions,close.paint,close.index).geometry:undefined
+  if(planting){
+    const folded=new Float32Array(close.positions)
+    for(const i of flanges){
+      folded.copyWithin(i+6,i+3,i+6)
+      folded.copyWithin(i+9,i,i+3)
+    }
+    planting.setAttribute('folded',new Float32BufferAttribute(folded,3))
+  }
   return {planting,lights,windows:facade.geometry(),shell:painted(positions,paint,index).geometry,glass,trees}
 }
