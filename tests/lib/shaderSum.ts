@@ -44,7 +44,13 @@ export function sumOf(node: N, known: Known = new Map()): number[] {
   const sum = (part: N) => sumOf(part, known)
   if (node.isUniformNode) node.update?.(FRAME)
   if (node.isConstNode || node.isUniformNode) return typeof node.value === 'number' ? [node.value] : node.value.toArray()
-  if (node.node?.type === 'UniformArrayNode') { node.node.update?.(FRAME); const held = node.node.array[sum(node.indexNode)[0]]; return typeof held === 'number' ? [held] : held.toArray() }
+  if (node.node?.type === 'UniformArrayNode') {
+    const list = node.node
+    list.value ??= [] // its update copies into a buffer that only a built shader has
+    list.update(FRAME)
+    const one = list.array[sum(node.indexNode)[0]]
+    return typeof one === 'number' ? [one] : one.toArray()
+  }
   if (node.isVarNode) { const value = sum(node.node); known.set(node, value); return value }
   if (node.type === 'ConvertNode') return sum(node.node)
   if (node.isSplitNode || node.type === 'SplitNode') { const from = sum(node.node); return [...node.components as string].map(c => from['xyzwrgba'.indexOf(c) % 4]) }
