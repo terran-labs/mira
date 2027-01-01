@@ -2,6 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as T from 'three/webgpu'
 import { Fn, float, vec2, vec3, vec4 } from 'three/tsl'
 import { waterWakeCaustics } from '../../shared/params'
+import type { Game } from '../../src/core/Game'
+import type { Terrain } from '../../src/world/Terrain'
+import { Underwater } from '../../src/world/water/underwater'
 import { pinnedParams, readFlashSwitches } from '../../src/core/flashSwitches'
 import { fieldSwitchNames } from '../../src/core/fieldSwitches'
 import { presetCell, qualityLevel, qualityProfile } from '../../src/core/quality'
@@ -40,6 +43,30 @@ describe('wake and splash lighting', () => {
       expect(wakeTier(renderer)).toBe(profile === 2 && level >= 4)
       expect(wakeTier({ backend: { isWebGPUBackend: false } } as unknown as T.WebGPURenderer)).toBe(false)
     }
+  })
+
+  it('keeps the scene fog and materials warm when Auto drops from Cinematic to High (#1932)', () => {
+    const renderer = desktop(), scene = new T.Scene(), camera = new T.PerspectiveCamera()
+    const mesh = new T.Mesh(new T.BufferGeometry(), new T.MeshBasicMaterial())
+    scene.add(mesh)
+    const terrain = { liquidKindAt: () => 'water', liquidHeightAt: () => 0, heightAt: () => -20 } as unknown as Terrain
+    const effect = new Underwater({ renderer, scene, camera } as Game, terrain)
+    const wake = effect['wake']!
+    expect(wake).toBeDefined()
+    const dispose = vi.spyOn(wake, 'dispose')
+    try {
+      const fog = scene.fogNode, version = mesh.material.version
+      qualityLevel.value = 3
+      effect['ensureMediaInGraph'](true, false, false)
+      expect(scene.fogNode).toBe(fog)
+      expect(mesh.material.version).toBe(version)
+      expect(dispose).not.toHaveBeenCalled()
+    } finally {
+      effect.dispose()
+      mesh.geometry.dispose()
+      mesh.material.dispose()
+    }
+    expect(dispose).toHaveBeenCalledOnce()
   })
 
   it('compiles under cover, dispatches only on fresh lit ripples and sleeps again', async () => {
@@ -84,6 +111,12 @@ describe('wake and splash lighting', () => {
       expect(dispatch).toHaveBeenCalledTimes(1)
       source.active = true
       wake.update(renderer, true)
+      expect(dispatch).toHaveBeenCalledTimes(2)
+      expect(wake['patch'].value.z).toBeGreaterThan(0)
+      qualityLevel.value = 3
+      rippleField.stats.passes++
+      wake.update(renderer, true)
+      expect(wake['patch'].value.z).toBe(0)
       expect(dispatch).toHaveBeenCalledTimes(2)
     } finally { wake.dispose(); target.dispose() }
   })

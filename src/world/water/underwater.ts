@@ -1027,13 +1027,12 @@ export class Underwater {
     // Reinstall the scene fog and invalidate shared materials before covered draws.
     const marsh = this.look === MIRE_LOOK
     const nextMire = marsh && (this.mireInGraph || needMire)
-    const wantsWake = nextWater && wakeTier(this.game.renderer)
-    if (wantsWake === !!this.wake && marsh === this.marshMistInGraph && nextWater === this.waterInGraph && nextLava === this.lavaInGraph && nextMire === this.mireInGraph) return
-    if (wantsWake && !this.wake) this.wake = new WakeCaustics()
-    if (!wantsWake && this.wake) {
-      this.wake.dispose()
-      this.wake = undefined
-    }
+    // Removing the wake binding would replace scene fog and invalidate every
+    // material on a Cinematic to High drop (#1932). Keep it until disposal.
+    // WakeCaustics.update zeros the patch and skips dispatch below its tier.
+    const addWake = nextWater && !this.wake && wakeTier(this.game.renderer)
+    if (!addWake && marsh === this.marshMistInGraph && nextWater === this.waterInGraph && nextLava === this.lavaInGraph && nextMire === this.mireInGraph) return
+    if (addWake) this.wake = new WakeCaustics()
     this.marshMistInGraph = marsh
     this.waterInGraph = nextWater
     this.lavaInGraph = nextLava

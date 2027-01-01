@@ -670,6 +670,9 @@ and 128 m at Ultra. Ultra compensates for the wider
 spacing of its height samples. Both limit displacement to 1.5 m per axis.
 Two compute dispatches redistribute sunlight along rows and columns of one 32 KiB
 buffer of packed half floats. Sleeping and unchanged fields need no dispatch.
+When Auto drops below Cinematic, the scene keeps that binding until teardown
+so the fog shader stays warm. The lower levels skip both dispatches and the
+buffer read. A visit that starts and stays below Cinematic allocates no patch (#1932).
 The underwater shader reads the buffer before applying water and air. It adds no
 texture, sampler or draw. The link switch `?wakeCaustics=0` disables the effect
 and `?wakeCaustics=1` requests it within those same limits. Frame cost is unmeasured.
