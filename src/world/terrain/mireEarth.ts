@@ -1,4 +1,4 @@
-import { color, mix, sin, smoothstep, vec3 } from 'three/tsl'
+import { color, float, mix, sin, smoothstep, vec2, vec3 } from 'three/tsl'
 import type { GroundNode } from './material'
 
 /** The lane follows the bank survey. The grass cut uses that same edge
@@ -14,9 +14,11 @@ export function mireEarth(
 
   // Run water down the face. Across a north-facing bank a streak stays
   // near the same x, and along the return it stays near the same z.
-  const wash = sin(point.xz.mul(1.8).add(mid.mul(1.4)).add(fine.mul(.8)))
-    .add(sin(point.xz.mul(4.7).sub(mid)).mul(.38))
-  const slope = normal.zx.mul(normal.zx)
+  const ground = vec2(point.x, point.z)
+  const wash = sin(ground.mul(1.8).add(float(mid).mul(1.4)).add(float(fine).mul(.8)))
+    .add(sin(ground.mul(4.7).sub(float(mid))).mul(.38))
+  const down = vec2(normal.z, normal.x)
+  const slope = down.mul(down)
   const trickle = smoothstep(.08, .42, wash.dot(slope)).mul(.17)
   const damp = smoothstep(.22, .54, mid.add(fine.mul(.22))).mul(course.w).mul(.22)
   const bank = mix(color(0xb47345), color(0xc98a56), normal.y.oneMinus().mul(4).clamp())
