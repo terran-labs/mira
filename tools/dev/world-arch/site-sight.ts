@@ -24,6 +24,8 @@ import { generateTerrain, type TerrainData } from '../../../src/world/terrain/ge
 import { LeadKeeper } from '../../../src/world/terrain/leadKeeper'
 import { ALPINE_OUTCROP_RECIPE } from '../../../src/world/terrain/outcropRecipes'
 import { HeightSampler } from '../../../src/world/terrain/sampler'
+import { plantMarsRocks } from '../../../src/world/terrain/marsRockLayout'
+import { inArchClearing } from '../../../src/world/arch/archClearing'
 import { iceTopAt, LEAD_WATER_EPS } from '../../../src/world/terrain/seaLeads'
 import { outsideArchClearing } from '../../../src/world/terrain/TerrainOutcroppings'
 import { params, worldLavaAltitude } from '../../../shared/params'
@@ -240,6 +242,12 @@ async function survey(args: string[]) {
       data.worldArch = site
       const { finishRift } = await import('../../../src/world/riftTraffic/plan')
       finishRift(data, sea.level)
+      // Same graded road, with and without the clearing. Count the solid boulders
+      // that would have occupied the way, and any still in it after placement.
+      const [x, , z] = site.pose.p
+      const blocked = (d: TerrainData) => plantMarsRocks(d, new HeightSampler(d)).filter(r =>
+        r.solid && inArchClearing(site, wrapDelta(x, r.x, d.size), wrapDelta(z, r.z, d.size), r.radius)).length
+      console.log('RIFT', name, 'before=' + blocked({ ...data, worldArch: undefined }), 'after=' + blocked(data))
     }
     const played = data.riftStart ? { ...ground, landing: data.riftStart } : ground
     const current = describe(played, found), { turn } = current

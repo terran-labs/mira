@@ -47,7 +47,7 @@ const hook = registerHooks({
     return spec === virtual ? { url: virtual, shortCircuit: true } : next(spec, ctx)
   },
   load(url, ctx, next) {
-    return url === virtual ? { format: 'module', shortCircuit: true, source: stripTypeScriptTypes(code, { mode: 'transform' }) } : next(url, ctx)
+    return url === virtual ? { format: 'module', shortCircuit: true, source: stripTypeScriptTypes(code) } : next(url, ctx)
   },
 })
 export const probe: (g: ArchGround, recipe: string, seed: number, mode: 'forward' | 'next' | 'control',
