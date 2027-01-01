@@ -233,6 +233,9 @@ export function planWorldWhaleSharks(data: TerrainData, s: WhaleSharkSea, o: Wha
 
 /** Cached plans per TerrainData so mountWhaleSharks and Tropic sea meet links share one plan (#1259). */
 const worldPlanCache = new WeakMap<TerrainData, Map<string, WhaleSharkPlan>>()
+// A slow frame can leave the route unfinished when the reef asks for it. Both callers
+// advance the same iterator and either can finish it, including a covered entry.
+const planning = new WeakMap<TerrainData, { key: string; steps: Generator<SliceStep, WhaleSharkPlan> }>()
 const planKey = (data: TerrainData, s: WhaleSharkSea, o: WhaleSharkPlanOptions) =>
   `${s.sea}|${tropicWhaleLength.value}|${o.families}|${o.cycle}|${o.cruise}|${o.minDepth}|${o.adultLength}|${o.breaches}|${data.settings.look}|${data.settings.dry}`
 function keepPlan(data: TerrainData, key: string, plan: WhaleSharkPlan): void {
@@ -254,17 +257,37 @@ export function* planWorldWhaleSharkSteps(data: TerrainData, s: WhaleSharkSea, o
     return empty
   }
   const cacheKey = planKey(data, s, o)
-  const hit = worldPlanCache.get(data)?.get(cacheKey)
-  if (hit) return hit
+  let work = planning.get(data)
+  for (;;) {
+    const hit = worldPlanCache.get(data)?.get(cacheKey)
+    if (hit) { yield* chartPassages(data, hit); return hit }
+    if (!work || work.key !== cacheKey) {
+      work = { key: cacheKey, steps: makePlan(data, s, o, tropicWhaleLength.value) }
+      planning.set(data, work)
+    }
+    let step: IteratorResult<SliceStep, WhaleSharkPlan>
+    try { step = work.steps.next() } catch (error) {
+      if (planning.get(data) === work) planning.delete(data)
+      throw error
+    }
+    if (step.done) {
+      if (planning.get(data) === work) planning.delete(data)
+      keepPlan(data, cacheKey, step.value)
+      return step.value
+    }
+    yield step.value
+  }
+}
+
+function* makePlan(data: TerrainData, s: WhaleSharkSea, o: WhaleSharkPlanOptions, length: number): Generator<SliceStep, WhaleSharkPlan> {
   const world = yield* whaleSharkWorldSteps(data, s)
   const site = Math.round(data.settings.look) === RECIPE_IDS.indexOf('archipelago')
-    ? yield* findWhaleSiteSteps(data, world, tropicWhaleLength.value) : null
+    ? yield* findWhaleSiteSteps(data, world, length) : null
   const reserve = site ? { x: site.x, z: site.z, radius: WHALE_RADIUS * site.scale } : undefined
   const plan = yield* planWhaleSharkSteps(world, o, reserve)
   plan.watch = reserve
   yield* vetPlanSteps(plan)
   yield* chartPassages(data, plan)
-  keepPlan(data, cacheKey, plan)
   return plan
 }
 

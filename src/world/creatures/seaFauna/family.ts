@@ -23,6 +23,7 @@ import { drain, LateJob, orTakenBack, runSliced, type SliceStep } from '../../..
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { markStaticCurveTree } from '../../curve'
 import { dayNow } from '../../sky/dayCycle'
+import { seaSettled } from '../../seaLevel'
 import type { TerrainData } from '../../terrain/generate'
 import { sameValue } from '../../terrain/groundTiles'
 import type { TerrainMaterial } from '../../terrain/material'
@@ -262,18 +263,31 @@ function* mount<P extends SeaPlan>(
 
   // The plan follows the settled sea: a rising sea replans once, not every frame.
   let plan!: P
-  let key = ''
+  let key = '', kind = '', requested = ''
+  let groundChanged = false
   const seaNow = () => ({ sea: worldLavaAltitude.value, seaKind: worldSeaKind.value, frozen: seaFrozen() })
   const keyOf = (s: ReturnType<typeof seaNow>): string => `${s.sea}|${s.seaKind}|${s.frozen}`
   const planSteps = function* (): Generator<SliceStep, void> {
     const s = seaNow()
     plan = yield* planOf(data, s)
-    key = keyOf(s)
+    requested = key = keyOf(s)
+    kind = `${s.seaKind}|${s.frozen}`
+    groundChanged = false
   }
-  const current = (): P => {
-    if (keyOf(seaNow()) !== key) {
+  const current = (covered = false): P => {
+    const s = seaNow(), next = keyOf(s)
+    if (requested !== next) {
+      if (replanning) groundChanged = true
+      replanning = undefined
+      requested = next
+    }
+    if (key !== next && (covered || kind !== `${s.seaKind}|${s.frozen}`)) {
       replanning = undefined
       drain(planSteps())
+    } else if ((key !== next || groundChanged) && seaSettled()) {
+      // The reef also asks for shark routes for meet links. Let the shark planner get
+      // ahead during the glide, then survey the new homes in pieces instead of draining them.
+      replan()
     }
     return plan
   }
@@ -287,14 +301,16 @@ function* mount<P extends SeaPlan>(
     const job = function* (): Generator<SliceStep, void> {
       try {
         const making = planOf(on, s)
-        for (let step = making.next(); replanning === mine; step = making.next()) {
-          if (step.done) { plan = step.value; break }
+        while (replanning === mine) {
+          const step = making.next()
+          if (step.done) { plan = step.value; key = keyOf(s); break }
           yield step.value
         }
       } catch (error) { console.warn(`[cast] ${name}: its animals keep their old homes`, error) }
       if (replanning !== mine) return
       replanning = undefined
-      if (!holds(on)) replan()
+      groundChanged = on !== data && !holds(on)
+      if (groundChanged) replan()
     }
     const mine: Generator<SliceStep, void> = replanning = job()
     void runSliced(mine, 3)
@@ -378,6 +394,7 @@ function* mount<P extends SeaPlan>(
     farGroups: () => [...(skins.length ? [far] : []), ...cast.later?.map(one => one.far) ?? []],
     precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes, queueLateShaders: cast.queueLateShaders,
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
+      current(true)
       const unplaced = !camera.position.lengthSq() && !game.arrivalView
       const jobs = []
       if (!coats.done && (unplaced || nearCoat())) jobs.push(coats)
@@ -428,7 +445,7 @@ function* mount<P extends SeaPlan>(
     }
     frame.t = shown; frame.dt = dt; frame.now = last
     frame.view.x = eye.x; frame.view.y = eye.y; frame.view.z = eye.z; frame.view.reach = reach
-    if (!(reach > 0)) { cast.hide(); fields.gather(); batch.sync(); return }
+    if (!(reach > 0) || key !== requested) { cast.hide(); fields.gather(); batch.sync(); return }
     frame.vehicles = worldVehicles(); frame.people = worldPeople()
     bodies.length = 0
     for (const v of frame.vehicles) {
@@ -442,7 +459,7 @@ function* mount<P extends SeaPlan>(
   }
 
   const unregister = registerWildlifeSource(visit => {
-    if (!(faunaRange.value > 0)) return
+    if (!(faunaRange.value > 0) || key !== requested) return
     cast.visit?.(visit)
   })
 
@@ -450,20 +467,22 @@ function* mount<P extends SeaPlan>(
     palette, update,
     plan: current, ways,
     round() {
-      current()
+      current(true)
       while (replanning) drain(replanning)
       return plan
     },
     whereabouts: (animal, t) => {
-      const at = disposed ? undefined : cast.whereabouts?.(animal, t, current())
+      if (disposed) return undefined
+      const p = current()
+      const at = key === requested ? cast.whereabouts?.(animal, t, p) : undefined
       return at?.film && Number.isFinite(shown) ? { ...at, drawnAt: shown } : at
     },
     triangles: () => batch.triangles.map((n, i) => n + (cast.sceneryTriangles?.(i) ?? 0)),
     stays({ data: now }): true {
       const was = data
       data = now
+      if (!holds(was)) groundChanged = true
       current()
-      if (!holds(was)) replan()
       return true
     },
     dispose(): void {

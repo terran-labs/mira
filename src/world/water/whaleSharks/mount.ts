@@ -11,11 +11,13 @@
 import * as THREE from 'three/webgpu'
 import { tropicWhaleLength } from '../../../../shared/faunaParams'
 import { FarGroup } from '../../../core/farGroup'
+import { DragWait } from '../../../core/dragWait'
 import { drain, runSliced, type SliceStep } from '../../../core/sliced'
 import { worldLavaAltitude } from '../../../../shared/params'
 import { isBotId } from '../../../../shared/protocol'
 import type { Game, System } from '../../../core/Game'
 import type { TerrainData } from '../../terrain/generate'
+import { seaLevel } from '../../seaLevel'
 import { sameValue } from '../../terrain/groundTiles'
 import { seaFrozen } from '../../terrain/seaIce'
 import { worldSeaKind } from '../../terrain/settings'
@@ -46,43 +48,62 @@ export interface WhaleSharkGameHooks {
 
 export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System & { sharks: WhaleSharks } {
   let plan: WhaleSharkPlan = emptyPlan({ seed: 0, size: 2048, sea: 0 })
-  let key = ''
+  let key = '', kind = ''
+  const drag = new DragWait()
   let lastData: TerrainData | null = null
-  /** The replanning under way, or null: another key or world entered sets it aside. */
-  let replanning: object | null = null
+  /** A new target can interrupt even the pose warmup, after the navigation chart changed.
+   * Invalidate the key so a reset to the old plan also restores its chart. */
+  let replanning: Generator<SliceStep, void> | undefined
+  const cancel = () => {
+    if (!replanning) return
+    replanning.return()
+    replanning = undefined
+    key = ''
+  }
   const people: { id: number; x: number; y: number; z: number }[] = []
   const at = new THREE.Vector3()
   // The settled sea (the target of its glide), so a rising sea replans once, not every frame.
   const seaNow = () => ({ sea: worldLavaAltitude.value, seaKind: worldSeaKind.value, frozen: seaFrozen() })
-  const prepare = function* (): Generator<SliceStep, WhaleSharkPlan> {
+  const prepare = function* (covered = false): Generator<SliceStep, WhaleSharkPlan> {
     const data = hooks.data()
+    if (!data || hooks.awaitsGround?.()) { cancel(); return plan }
     const o = whaleSharkOptions()
     const sea = seaNow()
-    const k = `${sea.sea}|${sea.seaKind}|${sea.frozen}|${tropicWhaleLength.value}|${JSON.stringify(o)}`
-    if (!data || hooks.awaitsGround?.() || (data === lastData && k === key)) return plan
+    const k = `${sea.sea}|${tropicWhaleLength.value}|${JSON.stringify(o)}`
+    const nextKind = `${sea.seaKind}|${sea.frozen}`
+    const moving = drag.moving(k)
+    if (moving || covered) cancel()
+    if (data === lastData && k === key && nextKind === kind) return plan
     // A stroke, or the last one taken back: the same world, with somebody's work on it before or after.
     // Another planet under the same seed is another world, and the old one's routes are not swum on it.
-    if (lastData && k === key && (data.shaped || lastData.shaped) && data.seed === lastData.seed && data.size === lastData.size && sameValue(data.settings, lastData.settings)) {
+    const stroke = lastData && (data.shaped || lastData.shaped) && data.seed === lastData.seed &&
+      data.size === lastData.size && sameValue(data.settings, lastData.settings)
+    if (!covered && lastData && kind === nextKind && (data === lastData || stroke)) {
+      // A stroke during a drag belongs to the final sea too. Keep swimming until the new poses are ready.
+      if (moving) return plan
       // One at a time: strokes made meanwhile are taken together when it is done.
       if (replanning) return plan
-      const mine = replanning = {}, from = lastData
+      const from = lastData
       const job = function* () {
-        const next = yield* replanWhaleSharksSteps(plan, from, data, sea, o)
+        const next = yield* (k === key ? replanWhaleSharksSteps(plan, from, data, sea, o)
+          : planWorldWhaleSharkSteps(data, sea, o))
         // Their first pose works out where the pods pass each other: not in the frame that takes the plan up.
         if (next !== plan && next.families.length) yield* warmSharkPoses(next, waterTime())
-        if (replanning !== mine) return
         plan = next
+        key = k
         lastData = data
       }
-      void runSliced(job(), 3)
+      const mine = replanning = job()
+      void runSliced(mine, 3)
         .catch(error => { console.warn('Whale sharks keep their old route', error); if (replanning === mine) lastData = data })
-        .finally(() => { if (replanning === mine) replanning = null })
+        .finally(() => { if (replanning === mine) replanning = undefined })
       return plan
     }
-    replanning = null
+    cancel()
     plan = yield* planWorldWhaleSharkSteps(data, sea, o)
     lastData = data
     key = k
+    kind = nextKind
     return plan
   }
   const current = () => drain(prepare())
@@ -91,6 +112,7 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
   let traffic: readonly WorldPerson[] = []
   const sharks = new WhaleSharks(game.scene, {
     plan: current,
+    sea: seaLevel,
     vehicles: () => traffic,
     selfId: hooks.selfId,
     roomTime: () => waterTime(),
@@ -124,7 +146,7 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
     warmCpuDuringBatch: async (yieldFrame: (label: string) => Promise<void>) => {
       await yieldFrame('whale sharks')
       await sharks.shapeJob.covered(yieldFrame, 'whale shark bodies')
-      await runSliced(prepare())
+      await runSliced(prepare(true))
       if (plan.families.length) await runSliced(warmSharkPoses(plan, waterTime()))
     },
     fixedUpdate: (dt: number) => {
@@ -141,6 +163,7 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
       sharks.update(dt)
     },
     dispose: () => {
+      cancel()
       setActiveWhaleSharks(null)
       late.dispose()
       sharks.dispose()
