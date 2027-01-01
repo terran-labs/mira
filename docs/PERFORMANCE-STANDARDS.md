@@ -753,8 +753,10 @@ pack ice. When clouds are active, two samples through the snow layer and one tow
 the sun give the bands depth and a displaced shadow. The terrain draw uses its own
 normals for the slopes. Light at the hearth follows its nearest wrapped position.
 The climb uses height above the surface radius and the flight clearance gate, so
-the changing flight radius cannot reverse the blend. Frame cost, startup time
-and shipped bytes have yet to be measured.
+the changing flight radius cannot reverse the blend. During that blend RTIN
+keeps the horizon and screen error tests but skips the flat frustum bounds,
+which can drop a visible ridge as the planet curves into view. Frame cost,
+startup time and shipped bytes have yet to be measured.
 
 <!-- generated:terrainRings (from shared/terrainLod.ts; do not edit, run: node tools/living-docs.mjs sync) -->
 | Radius (cells) | Reach at 2 m spacing | Centre triangles | Triangles per surrounding ring |

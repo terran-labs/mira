@@ -5,7 +5,7 @@
  * GPURenderPipeline instead of two 126-132 KB PBR shaders, while keeping distinct node-builder
  * cache keys so Ocean and Inland water never alias each other's uniform bindings.
  */
-import { glacialSurface, iceLight } from '../sky/glacialOrbitNodes'
+import { glacialShoreDetail, glacialSurface } from '../sky/glacialOrbitNodes'
 import * as THREE from 'three/webgpu'
 import {
   abs, array, attribute, cameraNear, cameraPosition, color, cos, cubeTexture, dFdx, dFdy, dot, float, frontFacing,
@@ -725,7 +725,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
         If(glacialGravel.greaterThan(0.5), () => { foam.assign(foam.clamp(0, 1).mul(mix(float(calmLakeOptics.foamKeep), float(1), stream))) })
       }
 
-      foam.mulAssign(float(1).sub(smoothstep(0, 0.72, iceLight.x)))
+      foam.mulAssign(glacialShoreDetail())
       // Water body lagoon-to-deep palette.
       let aboveCol: N
       if (f16) {

@@ -19,7 +19,12 @@ export const iceWeather = uniform(new Vector4()).setGroup(renderGroup)
 
 /** Let small structures and slabs give way to the terrain and ice behind them.
  * The same pixels leave in every layer, including the inside of a glass dome. */
-export const glacialDetailMask = () => lodDitherKeep(smoothstep(0.12, 0.88, iceLight.x).oneMinus())
+export const glacialDetailMask = () => lodDitherKeep(smoothstep(0.04, 0.55, iceLight.x).oneMinus())
+
+/** Finish resolving the local shadows and lead lips before the full disc comes
+ * into view. Weather and atmospheric extinction continue over the longer climb. */
+const distantLight = () => smoothstep(0, 0.65, iceLight.x)
+export const glacialShoreDetail = () => smoothstep(0, 0.47, iceLight.x).oneMinus()
 
 /** Shear a broken patch of snow around a low, keeping the eye open. Noise in
  * Cartesian space avoids both an angle seam and the spokes of periodic arms. */
@@ -130,7 +135,7 @@ export function glacialLight(lit: N, worldXZ: N, relief?: { normal: N; height: N
   const exposure = max(iceLight.y, 0.01)
   const peak = max(lit.r, max(lit.g, lit.b)).mul(exposure)
   const local = lit.div(max(0, peak.sub(1.3)).mul(iceLight.x).add(1))
-  return mix(local, result.div(exposure), iceLight.x)
+  return mix(local, result.div(exposure), distantLight())
 }
 
 export function glacialSurface(output: N, waterGate?: N, relief?: { normal: N; height: N }): N {
@@ -139,7 +144,7 @@ export function glacialSurface(output: N, waterGate?: N, relief?: { normal: N; h
     const enabled = iceLight.x.greaterThan(0)
     If(waterGate ? enabled.and(waterGate) : enabled, () => {
       out.rgb.assign(glacialLight(out.rgb, positionWorld.xz, relief))
-      if (waterGate) out.a.assign(mix(out.a, float(1), iceLight.x))
+      if (waterGate) out.a.assign(mix(out.a, float(1), distantLight()))
     })
     // A grazing view foreshortens the pool of light along the line of sight.
     // Spread that axis only, anchored to the nearest real camp in the world.

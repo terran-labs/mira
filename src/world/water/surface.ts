@@ -19,7 +19,7 @@
  * cone of 48.6 degrees round straight up (the critical angle for water, asin(1 / 1.333)),
  * and dark total internal reflection outside it.
  */
-import { glacialSurface, iceLight } from '../sky/glacialOrbitNodes'
+import { glacialShoreDetail, glacialSurface } from '../sky/glacialOrbitNodes'
 import * as THREE from 'three/webgpu'
 import {
   abs, array, attribute, Break, cameraNear, cameraPosition, select, cameraViewMatrix, cameraWorldMatrix, color, cos, dFdx, dFdy, dot, exp, faceDirection, float, floor, pow, inverseSqrt, Loop, mat3, max, min, mix, modelWorldMatrix,
@@ -1868,7 +1868,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
     return vec3(outClear, outFoam, outRiverFade)
   })().toVar()
   const shoreClear = shoreFoamState.x
-  const foam: Sum = shoreFoamState.y.mul(float(1).sub(smoothstep(0, 0.72, iceLight.x)))
+  const foam: Sum = shoreFoamState.y.mul(glacialShoreDetail())
   const riverFade: THREE.Node<'float'> = shoreFoamState.z
   // A running stream, 0 at sea, in a lake and where a river has settled into one.
   const running: THREE.Node<'float'> = waterModeU.y.mul(settle.oneMinus())

@@ -17,7 +17,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, markTerrainFloor } from '../.
 import { markGround } from '../../core/restoredOverlap'
 import { COLLIDER_MARGIN, colliderMarginFor, createGridCollider } from './collider'
 import { LOOK_GLACIAL } from './glacialFields'
-import { glacialDetailMask, glacialSurface, iceLight } from '../sky/glacialOrbitNodes'
+import { glacialDetailMask, glacialShoreDetail, glacialSurface } from '../sky/glacialOrbitNodes'
 import type { TerrainData } from './generate'
 import { SEA_ICE } from './palettes'
 import { LEAD_WATER_EPS, NO_SEA_LEVEL, RAGGED_AMP, RAGGED_OCTAVES, raggedNoise, type LeadPlan, type LeadShelf, type WallTile } from './seaLeads'
@@ -1061,7 +1061,7 @@ export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boole
   const shore = attribute('iceShore', 'vec2')
   // The last participating sea ring fades out as it collapses onto the
   // offshore grid. Lose the narrow shore strokes before the orbital blend ends.
-  const shoreDetail = float(1).sub(smoothstep(0, 0.72, iceLight.x))
+  const shoreDetail = glacialShoreDetail()
   const strength = select(isClipmap.greaterThan(0.5),
     float(1).sub(smoothstep(4, 8, grid.fadeCell)), float(1)).toVarying('vIceShoreFade')
   const mobile = resolvedQualityProfile() === 'mobile'
