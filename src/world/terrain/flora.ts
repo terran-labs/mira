@@ -80,6 +80,8 @@ export interface Plant {
 export interface PlantShape {
   geometry: THREE.BufferGeometry
   far?: THREE.BufferGeometry
+  /** Centre of the change to the far shape in metres, before each plant's variation. Defaults to the preset. */
+  near?: number
 }
 
 export interface LayerSpec {
@@ -1561,7 +1563,8 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
       // Seed-head grasses standing above the turf where the grass is tall.
       n: 80, spacing: 1.6, stands: 'leaves', clumps: false, flow: false, maxRoll22: 0.55, maxHeight: treeLine85,
       ...(shore ? {
-        geometry: sierraBankSeedHeads(), far: sierraBankSeedHeads(true), forestFloor: 'sprig' as const,
+        // Sparse seed heads keep one shape, leaving a row pair for the heath mats.
+        geometry: sierraBankSeedHeads(), forestFloor: 'sprig' as const,
         patch: false, region: false, maxRoll22: 0.30,
       } : seedGrasses(4, 0.62, 0x8a8a4a, 0xd8d0a0)),
       grow(c, h, out) {

@@ -2,7 +2,8 @@ import * as THREE from 'three/webgpu'
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { FLORA } from '../../src/world/terrain/flora'
-import { GroundCover, coverRockBand, coverRockThreshold, MAX_COVER_ROWS, MAX_PLANT_HEIGHT, layerShapes, plantTop, zoneCoverField, zoneCoverShare, zoneTundraShare } from '../../src/world/terrain/groundcover'
+import { COVER_LEVELS, type CoverEntry, GroundCover, MergedCover, coverRockBand, coverRockThreshold, MAX_COVER_ROWS, MAX_PLANT_HEIGHT, layerShapes, plantTop, zoneCoverField, zoneCoverShare, zoneTundraShare } from '../../src/world/terrain/groundcover'
+import { sharedTerrain } from './sharedTerrain'
 import { ZONE_BANDS, zoneOf, zoneTop } from '../../src/world/terrain/elevationZones'
 import { sierraPlaytestURL } from '../../src/dev/theLab/alpine/entry'
 import { applyPlanet, applyWorldLink } from '../../src/world/planets'
@@ -171,8 +172,66 @@ describe('Alpine lake cover by height zone', () => {
 })
 
 describe('ferns by the Alpine lake (#1007)', () => {
-  const previous = params.snapshot('world')
+  const previous = params.snapshot('all')
   afterEach(() => params.applySnapshot(previous, 'preset'))
+
+  it('moves only the requested shape transition, keeping its neighbours and their variation', () => {
+    applyPlanet('alpine', 894493, { fresh: true })
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.set(-551.49, 0, -530.81)
+    const alpine = FLORA[2], original = alpine.layers
+    const cover = new GroundCover(new THREE.Scene(), new HeightSampler(sharedTerrain(894493, currentTerrainSettings())), camera)
+    const draw = () => {
+      cover.update()
+      const { layers } = cover as unknown as { layers: { name: string; allBatches: CoverEntry['batch'][] }[] }
+      return layers.find(l => l.name === 'under')!.allBatches.map(b => ({
+        roots: b.originArr.slice(0, b.drawn * 3), fades: b.fadeArr.slice(0, b.drawn * 2),
+      }))
+    }
+    try {
+      cover.sliceMs = Infinity
+      cover.setBudget(COVER_LEVELS[3])
+      const before = draw()
+      alpine.layers = (...args) => {
+        const specs = original(...args)
+        specs.find(s => s.forestFloor === 'under')!.shapes![1].near = 5
+        return specs
+      }
+      cover.rebuild()
+      const [fern, farFern, shrub, farShrub] = draw()
+      expect([fern, farFern]).toEqual(before.slice(0, 2))
+      const splits = shrub.fades.filter((v, i) => i % 2 === 1 && v > 0)
+      expect(new Set(splits).size).toBeGreaterThan(1)
+      expect(splits.every(v => v >= 4 && v <= 6)).toBe(true)
+      expect(farShrub.fades.filter((v, i) => i % 2 === 1 && v < 0)).toEqual(splits.map(v => -v))
+      alpine.layers = original
+      cover.rebuild()
+      expect(draw()).toEqual(before)
+    } finally {
+      alpine.layers = original
+      cover.dispose()
+    }
+  })
+
+  it('fits the High grove in one draw and rejects the first shape beyond capacity', () => {
+    applyPlanet('alpine', 894493, { fresh: true })
+    params.set('terrain.wildflowers', 1)
+    const camera = new THREE.PerspectiveCamera()
+    const cover = new GroundCover(new THREE.Scene(), new HeightSampler(sharedTerrain(894493, currentTerrainSettings())), camera)
+    try {
+      cover.setBudget(COVER_LEVELS[3])
+      const { layers } = cover as unknown as { layers: { name: string; kind: string; allBatches: CoverEntry['batch'][] }[] }
+      expect(layers.map(l => l.name)).toContain('sward')
+      const entries = layers.filter(l => l.kind !== 'motes').flatMap(l =>
+        l.allBatches.map(batch => ({ batch, shape: batch.shape, reach: 64 })))
+      // Fill any spare slots without pinning the number of plants in the recipe.
+      while (entries.length * 2 < MAX_COVER_ROWS) entries.push(entries[0])
+      const build = () => new MergedCover(entries, null, null, camera)
+      build().dispose()
+      entries.push(entries[0])
+      expect(build).toThrow(/one draw holds/)
+    } finally { cover.dispose() }
+  })
 
   // The bank and the waterline layer drew one fern shape, which held both layers' plant count and
   // plants: each time one was written the other's ferns vanished, or its old ones came back, so
