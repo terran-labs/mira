@@ -16,6 +16,7 @@ import { realHoleState } from './caves/realHoles'
 import { insetHoleCellsSteps, insetSinkLevels } from './terrainInsets'
 import { ROAD_DIST_CAP } from './generate'
 import { MAX_GRADE, ROAD_WIDTH } from './roadConstants'
+import { raceTracks } from '../riftTraffic/raceTracks'
 import { crownReach, hasGlassCrown } from './massif'
 import { drain, type SliceStep } from '../../core/sliced'
 import { snowDeformCompiled, snowDeformVertexDispNode } from './snowDeform'
@@ -127,7 +128,7 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
   // Sierra forest canopy, 0..1 per cell, carried in the road channel's fraction (null elsewhere: 0).
   const canopy = yield* canopyCoverSteps(data)
   yield
-  const heights = data.heights, volcanic = data.volcanic, roadDist = data.roadDist
+  const heights = data.heights, volcanic = data.volcanic, roadDist = raceTracks(data).roadDist
   const cell = data.cell, twoCell = 2 * cell, halfSize = data.size * 0.5
   const rangeM1 = NORMAL_RANGE - 1, halfOffset = 0.5 * rangeM1
   // Each Rift lane has its own distance field. Keep the 2.5 m packed half

@@ -28,6 +28,14 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
   const group = new T.Group()
   group.name = 'terrain-clipmap'
   const sampler = new HeightSampler(data)
+  // The near rings and far ground share one material. Keep the world
+  // coordinates with it, including when a new seed reuses these rings.
+  const bowl = new T.Vector4()
+  const setBowl = (world: TerrainData) => {
+    const c = world.raceCrater
+    material.userData.riftBowl = bowl.set(c?.x ?? 0, c?.z ?? 0, c?.radius ?? 0, world.size)
+  }
+  setBowl(data)
   const wantCavity = terrainCavityAO.value > 0.5
   if (options?.deferCavity && wantCavity) {
     field.update(data, { deferCavity: true })
@@ -186,6 +194,7 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
   updateLod(new T.Vector3())
   function* updateSteps(next: TerrainData) {
     field.update(next)
+    setBowl(next)
     data = sampler.data = next
     reserveMeshes()
     yield
