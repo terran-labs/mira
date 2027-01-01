@@ -905,6 +905,7 @@ export type TagEvent =
   | 'mode' | 'capture' | 'contest' | 'free' | 'stuck' | 'dunk' | 'win' | 'reset'
 
 export type ServerMessage =
+  | { type: 'driver-trails'; world: string; trails: import('./driverTrails').DriverTrail[] }
   /** Voice (shared/voice.ts): a session for this join, with its ICE servers. */
   | { type: 'voice-session'; gen: number; iceServers: VoiceIceServer[]; ttl: number; /** This room applies earshot and takes `voice-range` (#856). */ earshot?: true }
   | { type: 'voice-answer'; gen: number; sdp: string }

@@ -12,6 +12,8 @@ import {
   buildClearance, buildEveryone, buildGuestBrush, buildGuestShare, buildParts, cleanBuildKey, isBuildHalf, type BuildHalf, type BuildRefusal,
 } from '../shared/buildState'
 import { BUILDER_KEY, BuildBook, type EditDone } from './buildBook'
+import { trailWorld } from '../shared/driverTrails'
+import { sampleDrive, TrailBook, type Drive } from './driverTrails'
 import { PUBLIC_EMPTY_MS, publicRoomAddress, type CreatedPublicWorld } from '../shared/publicRooms'
 import { foldPublicSearch, PUBLIC_SEARCH_LIMIT, publicPlayerQuery } from '../shared/publicSearch'
 import {
@@ -149,6 +151,8 @@ export interface Peer {
 }
 
 export interface RoomOptions {
+  trailBook?: (room: string) => TrailBook
+  saveTrails?: (book: TrailBook) => void
   channel?: Channel
   createdWorld?: CreatedPublicWorld
   /** Milliseconds. Injected so tests can control time. */
@@ -286,6 +290,7 @@ export interface RoomSnapshot {
 }
 
 interface Player {
+  drive?: Drive
   alpineRelief4?: true
   /**
    * The highest terrain generation revision this client can build for its world's biome (hello.terrainRevision;
@@ -573,6 +578,32 @@ export const ATTACHMENT_PAUSE_MS = 1000
 export const ATTACHMENT_HEARD_MS = 15_000
 
 export class Room {
+  private readonly trails: TrailBook
+  private readonly saveTrails?: RoomOptions['saveTrails']
+  private trailsDirty = false
+  private savedTrailsAt = -Infinity
+
+  private trailKey(): string {
+    return trailWorld(Number(this.values.get('world.seed') ?? 1), Number(this.values.get('terrain.look') ?? 0))
+  }
+
+  private readonly finishDrive = (drive: Drive): void => {
+    if (this.trails.add(drive, this.now())) this.trailsDirty = true
+  }
+
+  private endDrive(player: Player): void {
+    if (player.drive) this.finishDrive(player.drive)
+    player.drive = undefined
+    this.flushTrails(this.connectionCount <= 1)
+  }
+
+  private flushTrails(force = false): void {
+    if (!this.trailsDirty || (!force && this.now() - this.savedTrailsAt < 60_000)) return
+    this.saveTrails?.(this.trails)
+    this.savedTrailsAt = this.now()
+    this.trailsDirty = false
+  }
+
   readonly name: string
   /** The room in log lines: never its name, which a person may have typed. See server/log.ts. */
   readonly tag: string
@@ -679,6 +710,8 @@ export class Room {
 
   constructor(name: string, opts: RoomOptions = {}) {
     this.name = name
+    this.trails = opts.trailBook?.(name) ?? new TrailBook()
+    this.saveTrails = opts.saveTrails
     this.createdWorld = opts.createdWorld
     this.publicPlanet = planetById(publicRecipeOf(name.split('#')[0]))
     this.tag = roomTag(name)
@@ -1179,6 +1212,7 @@ export class Room {
 
   /** Keep a dropped player's place. The map key is a stand-in peer that goes nowhere. */
   private hold(peer: Peer, player: Player, until = this.now() + REJOIN_GRACE * 1000): void {
+    this.endDrive(player)
     const wasActive = this.isActive(player, this.now())
     player.heldUntil = until
     player.droppedAt = this.now()
@@ -1290,6 +1324,7 @@ export class Room {
   }
 
   private leave(peer: Peer, player: Player): void {
+    this.endDrive(player)
     this.dropFloeClaims(player.info.id)
     this.endSession(player)
     this.voice.leave(player)
@@ -2136,6 +2171,9 @@ export class Room {
       if (sendRace) this.sendTo(peer, { type: 'race', race: race ?? null })
       for (const e of savedPortals) this.sendTo(peer, { type: 'portal', from: e.from, portal: { slot: e.slot, p: e.p, n: e.n, up: e.up } })
     }
+    const world = this.trailKey()
+    const trails = this.trails.get(world, this.now())
+    if (trails.length && largeWelcome) this.sendTo(peer, { type: 'driver-trails', world, trails })
     this.sendBuild(peer, player)
     this.voice.welcome(peer)
     // Show the newcomer where everyone already is, even players and bots standing still.
@@ -2234,6 +2272,13 @@ export class Room {
     const wasPaused = this.isPaused(player)
     player.lastState = state
     player.lastStateAt = this.now()
+    const kind = player.info.kind
+    if (state.paused || state.teleported || kind === 'jet' || kind === 'rey' || (kind === 'hovercraft' && state.hoverSub)) {
+      if (player.drive) this.endDrive(player)
+    } else {
+      player.drive = sampleDrive(player.drive, this.trailKey(), player.lastStateAt, state.p[0], state.p[2], this.finishDrive)
+      this.flushTrails()
+    }
     this.voice.moved()
     // Pausing or resuming is kept with the room's roster, so a rebuilt room counts this player
     // right before their next state (see pausedOf); written lazily, see PAUSE_PERSIST_MS.

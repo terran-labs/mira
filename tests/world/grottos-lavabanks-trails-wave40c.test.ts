@@ -13,6 +13,7 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { Grottos } from '../../src/world/terrain/Grottos'
 import { LavaBankRocks } from '../../src/world/terrain/LavaBankRocks'
+import { DriverTrails } from '../../src/world/DriverTrails'
 import { RibbonBatch } from '../../src/vehicles/effects/RibbonBatch'
 import { tyreMarkAlpha } from '../../src/vehicles/effects/sprites'
 import { heightFog, weatherFog } from '../../src/world/weather/fog'
@@ -24,6 +25,7 @@ function buildWithShadowFogEnv(
   mesh: THREE.Mesh,
   lang: 'wgsl' | 'glsl',
   f16: boolean,
+  scene = new THREE.Scene(),
 ): { vertex: string; fragment: string } {
   const renderer = new THREE.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
   Object.assign(renderer, { _bindings: undefined })
@@ -31,7 +33,6 @@ function buildWithShadowFogEnv(
   renderer.hasFeature = (feature: string) => f16 && feature === 'shader-f16'
   ;(renderer as unknown as { hasCompatibility: () => boolean }).hasCompatibility = () => false
   renderer.shadowMap.enabled = true
-  const scene = new THREE.Scene()
   const camera = new THREE.PerspectiveCamera()
   const sky = new THREE.HemisphereLight()
   const sun = new THREE.DirectionalLight()
@@ -149,6 +150,20 @@ describe('Mobile cave and lava-bank shadows and vehicle trail fog', () => {
       } finally {
         rocks.dispose()
       }
+    }
+  })
+
+  it('attenuates driver lights with the shared atmosphere on both backends', () => {
+    for (const [lang, f16] of [['wgsl', true], ['wgsl', false], ['glsl', false]] as const) {
+      const scene = new THREE.Scene()
+      const system = new DriverTrails(scene, { heightAt: () => 0 }, { x: 0, z: 0 })
+      const [mesh] = [...system.precompileMeshes()]
+      try {
+        const clear = buildWithShadowFogEnv(mesh, lang, f16)
+        const air = buildWithShadowFogEnv(mesh, lang, f16, scene)
+        expect(shaderScopeErrors(air.vertex, air.fragment, lang)).toEqual([])
+        expect(air.fragment.length).toBeGreaterThan(clear.fragment.length)
+      } finally { system.dispose() }
     }
   })
 

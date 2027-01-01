@@ -485,6 +485,14 @@ export const botFlipBoldness = defineParam({
   id: 'bots.flipBoldness', label: 'Flip boldness', group: 'Bots', scope: 'world', default: 1, min: 0, max: 1, step: 0.05,
 })
 
+export const driverTrails = defineParam({
+  id: 'hud.driverTrails', label: 'Driver trails', group: 'Interface', scope: 'client', default: true,
+})
+export const driverTrailReach = defineParam<number>({
+  id: 'gfx.driverTrailReach', label: 'Driver trail range (m)', group: 'Terrain', scope: 'client',
+  default: 110, min: 0, max: 160, step: 5,
+})
+
 /** Numeric IDs also appear in exported personal settings. ID 1 is reserved for legacy Frost. */
 export const GLASS_LIQUID = 0, GLASS_FLAT = 2, GLASS_HOLODECK = 3
 export const glassStyle = defineParam<number>({
