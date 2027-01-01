@@ -295,7 +295,8 @@ function planTraffic(data: TerrainData, targets: Site): TrafficPlan | undefined 
   // ramp needs a reverse approach when its toe points across the lane.
   const fixed = townAxis(targets.town) !== undefined
   const forward = [[64,0],[80,0],[72,24],[72,-24]]
-  const exits = direct ? [[80,0]] : fixed ? [[-72,-24],[-72,24],...forward] : forward.slice(0,targets.approaches)
+  const exits = targets.shortExit ? [[64,0]] : direct ? [[80,0]]
+    : fixed ? [[-72,-24],[-72,24],...forward] : forward.slice(0,targets.approaches)
   for (const [ahead,side] of exits) {
     const meet=canonical(offset(start,dx,dz,ahead,side),size)
     if (!clear(meet.x,meet.z,8)) continue

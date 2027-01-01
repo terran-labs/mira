@@ -120,6 +120,12 @@ export function* destinations(data: TerrainData, ground: HeightSampler,
   for (const town of find(true)) {
     const choices = ports.filter(p => distance(town,p) >= 360 && distance(town,p) <= 1520)
     if (!choices.length) continue
+    // A wider grid selects a different centre even on the same shelf.
+    // Try one independent approach before the expensive fine search.
+    if (step===48) {
+      yield { town, ports: choices, surveyed: true }
+      return
+    }
     pairs.push({ town, ports: choices, surveyed: false, span: Math.min(...choices.map(p => distance(town,p))) })
   }
   pairs.sort((a,b) => a.span-b.span)

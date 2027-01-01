@@ -141,7 +141,7 @@ export function* surveyRift(data: TerrainData, sea: number) {
   // Neighbouring exits often repeat a failed pass over the same ridge.
   // Try direct approaches in other valleys before grading all the bends.
   const reserved = (x: number,z: number,r: number) => blocked(x,z,r,true)
-  for (const step of [24,12,4]) {
+  for (const step of [24,48,16,4]) {
     let attempts = 0
     for (const {town,ports,surveyed} of destinations(data,ground,reserved,step)) {
       const choices: (View & {port:Point})[] = []
@@ -167,6 +167,7 @@ export function* surveyRift(data: TerrainData, sea: number) {
         }
       }
       choices.sort((a,b) => b.score-a.score)
+      let longDetour = false
       const tried: Point[] = []
       for (const p of choices) {
         const { x,z,dx,dz } = p
@@ -187,16 +188,21 @@ export function* surveyRift(data: TerrainData, sea: number) {
         const start: RiftStart = { x,z,y:h(x,z)+SPAWN_CLEARANCE,heading,axis:heading,beside }
         const seats = [p,...beside]
         const valid = (check: HeightSampler) => {
+          // Keep looking nearby on short dry passes. A deficit of three
+          // costs as much as 900 m of level road in the survey above.
+          longDetour = p.score < -3
           const read = (a: number,b: number) => check.heightAt(a,b)
           return laneDrives(read,p,-dx,-dz,45) && opening(read,p,town) > 0 &&
             seats.every(q => read(q.x,q.z) === h(q.x,q.z) && level(read,q.x,q.z,h(q.x,q.z)))
         }
-        yield { start,dx,dz,town,port,rocks,blocked,valid,approaches }
+        yield { start,dx,dz,town,port,rocks,blocked,valid,approaches,shortExit:step===48 }
         attempts++
         tried.push(p)
         if (tried.length === approaches) break
       }
-      if (step!==4 && attempts>=5) break
+      // If a long graded road spoils the view or seats, change valleys
+      // before cutting another approach on the same pass.
+      if ((step===24 && longDetour) || (step!==4 && attempts>=5)) break
     }
   }
 }
