@@ -51,7 +51,7 @@ export class CrabBurrows extends ScorchMarks {
   dive(owner: SpaceCrabAgent, x: number, z: number, size: number, terrain: SpaceCrabsTerrain, sea: number): void {
     const now = this.clock.value
     for (const hole of this.holes) {
-      if (hole.owner !== owner || Math.hypot(hole.siteX - x, hole.siteZ - z) > .05) continue
+      if (hole.owner !== owner || hole.siteX !== x || hole.siteZ !== z) continue
       // A parked vehicle may keep the crab down indefinitely.
       owner.marked = true
       if (now - hole.birth > this.lifetime * .5) {

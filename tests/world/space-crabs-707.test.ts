@@ -36,6 +36,12 @@ import {
   CRAB_FORAGE,
   CRAB_MIN_NORMAL_Y,
   CRAB_PEEK,
+  CRAB_PEEK_DURATION_S,
+  CRAB_PEEK_LIFT,
+  CRAB_HOLD_MIN_S,
+  CRAB_UNBURROW_RATE,
+  CRAB_SINK,
+  crabDrawYaw,
   type CrabGroundQuery,
   type CrabLaserThreat,
   type CrabVehicleThreat,
@@ -182,9 +188,9 @@ describe('Procedural beach space crabs (#707)', () => {
     const mouth = [crab.x, crab.z]
     let sawPeek = false
     let maxPeek = 0
-    for (let i = 0; i < 320; i++) {
+    for (let i = 0; i < 60 * (CRAB_HOLD_MIN_S + CRAB_PEEK_DURATION_S + 1 / CRAB_UNBURROW_RATE + 1); i++) {
       stepSpaceCrabAgent(crab, 1 / 60, 0, ground, [], [])
-      if (crab.burrowProgress > 0) expect([crab.x, crab.z]).toEqual(mouth)
+      expect([crab.x, crab.z]).toEqual(mouth)
       if (crab.state === CRAB_PEEK) {
         sawPeek = true
         if (crab.peekAmount > maxPeek) maxPeek = crab.peekAmount
@@ -195,6 +201,49 @@ describe('Procedural beach space crabs (#707)', () => {
     expect(maxPeek).toBeGreaterThan(0.5)
     expect(crab.state).toBe(CRAB_FORAGE)
     expect(crab.burrowProgress).toBe(0)
+  })
+
+  it('scans above the same rim after a second approach, then surfaces before chasing the route', () => {
+    const a = makeTestCrab(12.375, -7.25), beach = flatBeachGround()
+    const dt = 1 / 60
+    const plan = { x: 55, z: a.z, vx: 1, vz: 0, dance: 0, figure: -1, beat: 0, danceYaw: NaN }
+    const car = { x: a.x, y: 1, z: a.z + 3, vx: 0, vy: 0, vz: -5 }
+    const step = (close = false) => stepSpaceCrabAgent(a, dt, 0, beach, close ? [car] : [], [], plan)
+    const mouth = [a.x, a.z]
+    const limit = Math.ceil((CRAB_HOLD_MIN_S + CRAB_PEEK_DURATION_S + 1 / CRAB_UNBURROW_RATE + 1) / dt)
+    step(true)
+    for (let i = 0; i < limit && a.peekAmount < 1; i++) step()
+    expect(a.state).toBe(CRAB_PEEK)
+    step(true)
+    expect(a.state).toBe(CRAB_BURROW)
+    expect(a.peekAmount).toBe(0)
+
+    // Test against the lower edge of the actual eyeballs, even at the bottom of their bob.
+    const geo = buildSpaceCrabGeometry()
+    const { position, crabPart } = geo.attributes
+    let bottom = Infinity
+    for (let i = 0; i < position.count; i++) {
+      if (crabPart.getX(i) === 1 && crabPart.getW(i) > .85) bottom = Math.min(bottom, position.getY(i))
+    }
+    geo.dispose()
+    expect(Number.isFinite(bottom)).toBe(true)
+    let visible = 0, left = false, right = false
+    for (let i = 0; i < limit; i++) {
+      step()
+      expect([a.x, a.z]).toEqual(mouth)
+      expect([a.moveVx, a.moveVz]).toEqual([0, 0])
+      if (a.state === CRAB_PEEK && bottom + CRAB_PEEK_LIFT * a.peekAmount - CRAB_SINK * a.burrowProgress > .025) {
+        visible += dt
+        left ||= crabDrawYaw(a) < a.yaw
+        right ||= crabDrawYaw(a) > a.yaw
+      }
+      if (a.burrowProgress === 0) break
+    }
+    expect(visible).toBeGreaterThan(CRAB_PEEK_DURATION_S / 2)
+    expect(left && right).toBe(true)
+    expect([a.state, a.burrowProgress, a.peekAmount]).toEqual([CRAB_FORAGE, 0, 0])
+    step()
+    expect(a.x).toBeGreaterThan(mouth[0])
   })
 
   it('strict non-violence dodge: high-speed incoming vehicles (15, 45, 80 m/s) always cause full burrow strictly BEFORE arrival', () => {
