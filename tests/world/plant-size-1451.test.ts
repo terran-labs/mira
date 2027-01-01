@@ -110,11 +110,11 @@ function holds(p: Point, reach: number, update: (eye: T.Vector3, dt: number) => 
 
 it.each([...species, 'ripple', 'catcher'])('keeps a Mire %s at full size through the last screen pixels', kind => {
   const p = grove.sites.find(s => s.kind === kind) ?? grove.cups!.items.find(s => s.p.kind === kind)!.p
-  holds(p, MIRE_PHONE_REACH, eye => grove.update(.016, eye, 1))
+  holds(p, MIRE_PHONE_REACH, (eye, dt) => grove.update(dt, eye, 1), 0, true)
 })
 
 it('keeps the star bloom at full size', () => {
-  holds(blooms.sites[0], MIRE_PHONE_REACH, eye => blooms.update(.016, eye, undefined, 1))
+  holds(blooms.sites[0], MIRE_PHONE_REACH, (eye, dt) => blooms.update(dt, eye, undefined, 1), 0, true)
 })
 
 // A stroke used to drop the queued mesh or build a fresh graph in sight.
@@ -155,7 +155,10 @@ it('keeps the same Mire meshes through a flood during warmup and undo after it',
   try {
     flora.prepareCoveredDraw()
     await flora.warmCpuDuringBatch(async () => {})
+    const covered = new Set([...flora.precompileMeshes(), ...bed.precompileMeshes(eye)].map(m => m.material))
     frame()
+    // Confirmations in play must use materials already seen under cover.
+    for (const group of pending.values()) for (const mesh of group) expect(covered.has(mesh.material), mesh.name).toBe(true)
     const original = new Map(meshes().map(mesh => [mesh, mesh.material]))
     const sameDraws = () => {
       expect(meshes()).toHaveLength(original.size)

@@ -5,7 +5,7 @@ import { nearestImage, wrapDistance } from '../../../../shared/wrap'
 import { qualityBudget, qualityLevel, resolvedQualityProfile } from '../../../core/quality'
 import { LodRing } from '../../lod/lodRing'
 import { LOD_FADE_SHOWN, lodFadeValue } from '../../lod/lodFadeNode'
-import { LOD_REFERENCE_FOV, lodEdge, LodField, lodViewFactor, registerLodKind, solidMask } from '../../lod/lodTransitions'
+import { LOD_REFERENCE_FOV, lodEdge, LodField, lodViewFactor, plantHandover, registerLodKind } from '../../lod/lodTransitions'
 import type { WaterIn } from '../madeGround'
 import type { HeightSampler, Vec3Like } from '../sampler'
 import type { RAPIER } from '../../../core/physics'
@@ -99,7 +99,7 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
   const sites = mireBlooms(sampler, water, grottos)
   if (!sites.length) return null
   const size = sampler.data.size
-  const masked = solidMask(resolvedQualityProfile() === 'mobile')
+  const masked = plantHandover()
   const fresh = () => bloomSkin(paint(802), masked)
   if (kept?.skin && kept.skin.masked !== masked) { freeBloomSkin(kept.skin); kept.skin = undefined }
   const skin = kept ? kept.skin ??= fresh() : fresh()
