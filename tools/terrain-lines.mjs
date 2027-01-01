@@ -2,7 +2,81 @@
  * Run with node tools/terrain-lines.mjs <Vite URL> on the capture lane.
  */
 import assert from 'node:assert/strict'
+import sharp from 'sharp'
 import { chromium } from 'playwright-core'
+
+// Follow shallow slopes in the upper hillside, clear of the vehicle and grass.
+// Compare adjacent strips over a long enough run to reject isolated texture detail.
+function hillsideEdge(pixels, width) {
+  const length = 120
+  let strongest = 0
+  for (let rise = -32; rise <= 32; rise += 4) {
+    const offsets = Int32Array.from({ length }, (_, i) => Math.round((i - length / 2) * rise / length) * width + i)
+    for (let x = 10; x < width - length - 10; x += 20) {
+      for (let y = 26; y < 414; y++) {
+        let sum = 0
+        for (let j = 0; j < length; j++) {
+          const i = y * width + x + offsets[j]
+          sum += pixels[i + 2 * width] - pixels[i - 2 * width]
+        }
+        strongest = Math.max(strongest, Math.abs(sum) / length)
+      }
+    }
+  }
+  return strongest
+}
+
+// Run both the packed ground and its procedural fallback. The latter makes a
+// good control because a rock texture cannot hide the contours in this view.
+async function checkMire(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 1835, height: 1059 }, deviceScaleFactor: 2 })
+  await page.routeWebSocket(/\/ws(?:[/?]|$)/, socket => socket.close())
+  await page.goto(new URL('/?autoplay=1&world=swamp.83514&vehicle=hovercraft&gfx=4&bots=0&daydream=0&freeze=1', url).href, { waitUntil: 'domcontentloaded', timeout: 120000 })
+  await page.waitForFunction(() => window.mira?.shell.playing && !mira.shell.transitioning && mira.game.worldInView
+    && mira.terrain.ready && mira.player?.object.visible && !mira.player.object.userData.materializing, null, { timeout: 120000 })
+  await page.evaluate(async () => {
+    const { game, camera, player, params } = mira
+    if (!game.renderer.backend.isWebGPUBackend || params.get('world.seed').value !== 83514) throw Error('Expected WebGPU on Mire 83514')
+    game.quality.setAuto(false)
+    game.renderer.domElement.style.setProperty('visibility', 'visible', 'important')
+    game.quality.setResolution(0.5)
+    Object.defineProperty(game.quality, 'postBudget', { get: () => 0 })
+    params.set('sun.dayLength', 0)
+    params.set('sun.timeOfDay', 20.94)
+    for (let i = 0; i < 75; i++) await new Promise(resolve => requestAnimationFrame(resolve))
+    const c = game.camera
+    const pos = c.position.clone().set(-762.8, 11.3, -826.8)
+    player.teleport(pos, 0.54)
+    player.body.setBodyType(2, true)
+    player.body.setNextKinematicTranslation(pos)
+    const eye = c.position.clone().set(-766.7, 16.9, -818.5)
+    const aim = eye.clone().set(0, 0, -1).applyEuler(c.rotation.clone().set(-0.44, -0.41, 0)).add(eye)
+    const update = camera.update.bind(camera)
+    camera.update = (...args) => {
+      update(...args)
+      c.position.copy(eye)
+      c.lookAt(aim)
+      c.fov = 80
+      c.updateProjectionMatrix()
+      c.updateMatrixWorld(true)
+    }
+  })
+  await page.addStyleTag({ content: 'body * {visibility:hidden!important}' })
+  for (const pack of [1, 0]) {
+    await page.evaluate(value => mira.params.set('terrain.pbrRocks', value), pack)
+    await page.evaluate(async () => {
+      for (let i = 0; i < 150; i++) await new Promise(resolve => requestAnimationFrame(resolve))
+    })
+    await page.waitForFunction(() => !mira.shell.transitioning && !document.querySelector('.quality-change-veil'))
+    const frame = await page.screenshot({ scale: 'css' })
+    const { data, info } = await sharp(frame).greyscale().raw().toBuffer({ resolveWithObject: true })
+    const edge = hillsideEdge(data, info.width)
+    console.log('Mire 83514', pack ? 'pack' : 'procedural', 'strongest sustained change', edge)
+    // Four pixels straddled over 20 grey levels for an entire 120 px run
+    // on the original hill. Keep room for grain and softly lit contours.
+    assert.ok(edge > 0 && edge < 12, 'blank frame or horizontal stripe on Mire 83514')
+  }
+}
 
 const browser = await chromium.launch({
   channel: 'chrome', headless: true,
@@ -115,6 +189,8 @@ try {
     assert.ok(peak > 0 && Number.isFinite(peak), label + ' missing or invalid')
     assert.ok(fraction < 0.25, label + ' has a hard intersection')
   }
+  await page.close()
+  await checkMire(browser, process.argv[2] ?? process.env.NEXUS_URL)
 } finally {
   await browser.close()
 }
