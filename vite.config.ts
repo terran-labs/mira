@@ -15,25 +15,32 @@ import { devLabel } from './tools/build-label.mjs'
 import { installIcons } from './tools/brand/install-icons'
 import { archipelagoInviteAsset } from './tools/brand/archipelago-invite.mjs'
 import { shareCardAsset } from './tools/brand/share-card.mjs'
+import { isVanityAliasPath } from './shared/vanityAliases'
 
 // When launched by the preview broker, PASEO_PREVIEW_ORIGIN is the HTTPS origin the owner
 // opens. Hot reload has to connect back through it over WSS.
 const origin = process.env.PASEO_PREVIEW_ORIGIN ? new URL(process.env.PASEO_PREVIEW_ORIGIN) : null
 
 function forgeEntry(): Plugin {
+  const middleware = (forgeDoc: string) => (req: { url?: string; method?: string }, _res: unknown, next: () => void) => {
+    if (req.url && (req.method === 'GET' || req.method === 'HEAD')) {
+      const { pathname, search, searchParams } = new URL(req.url, 'http://vite.local')
+      const legacy = (pathname === '/' || pathname === '/index.html') && searchParams.has('forge')
+      if (legacy || pathname === '/forge' || pathname === '/forge/' || pathname === '/forge.html') {
+        req.url = forgeDoc + search
+      } else if (isVanityAliasPath(pathname)) {
+        req.url = '/index.html' + search
+      }
+    }
+    next()
+  }
   return {
     name: 'mira-forge-entry',
     configureServer(server) {
-      server.middlewares.use((req, _res, next) => {
-        if (req.url && (req.method === 'GET' || req.method === 'HEAD')) {
-          const { pathname, search, searchParams } = new URL(req.url, 'http://vite.local')
-          const legacy = (pathname === '/' || pathname === '/index.html') && searchParams.has('forge')
-          if (legacy || pathname === '/forge' || pathname === '/forge/' || pathname === '/forge.html') {
-            req.url = '/lab.html' + search
-          }
-        }
-        next()
-      })
+      server.middlewares.use(middleware('/lab.html'))
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(middleware('/forge.html'))
     },
   }
 }

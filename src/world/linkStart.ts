@@ -16,7 +16,8 @@
  * joining a room that already runs changes nothing: the hour is the room's.
  */
 import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
-import { directMeet, MEET, MEET_LINKS, meetAnimal, type MeetEntry } from './meetLinks'
+import type { ResolvedVanityAlias } from '../../shared/vanityAliases'
+import { CYBER_MEET, directMeet, MEET, MEET_LINKS, meetAnimal, type MeetEntry } from './meetLinks'
 import { runSliced, type SliceStep } from '../core/sliced'
 import { currentHour, dayNow } from './sky/dayCycle'
 import { hourWhere } from './sky/hourWhere'
@@ -92,11 +93,15 @@ export interface LinkStart {
   readonly underwater?: boolean
   /** True when this link's animal is met on the open sea, so the visit opens in a vehicle that floats. */
   readonly afloat?: boolean
+  /** Vehicle requested by a vanity destination that opens via the lobby card (e.g. `/cyber`). */
+  readonly vehicle?: 'cyber'
   /**
    * One line for a planet's card: who lives there. Only the link's planet, and only until its start is used. The card's button to them
    * leads to the planet's own public world, where they do live; a new world has a seed of its own, and may be without them.
    */
   says(planet: string): string | undefined
+  /** Optional themed CTA label for the planet card's primary arrival button. */
+  cta(planet: string): string | undefined
   /**
    * Whether the place this tab saved is restored at an arrival. `saved` does the restoring. On a page that opened a link that
    * names a start it is not even asked; on one that was reloaded it is, and once it has restored, the link's start is spent.
@@ -135,11 +140,22 @@ const FIRST_LOOK_MS = 48
 const LOOK_HOLDS = 3000
 
 /** Read the link once. `reloaded`: this page is a reload, and not a visit that has just opened the link. `log` is the console. */
-export function readLinkStart(query: URLSearchParams, log: (line: string) => void = line => console.info(line), reloaded = false, clock: () => number = () => performance.now()): LinkStart {
-  const raw = query.get('meet'), direct = directMeet(query), animal = meetAnimal(raw), asked = linkHour(query.get('time'))
+export function readLinkStart(
+  query: URLSearchParams,
+  log: (line: string) => void = line => console.info(line),
+  reloaded = false,
+  clock: () => number = () => performance.now(),
+  vanity: ResolvedVanityAlias | null = null,
+): LinkStart {
+  const raw = query.get('meet'), direct = directMeet(query), asked = linkHour(query.get('time'))
+  // A room, a seed or a world in the link is the world it means, whichever that is. Else it is its planet's public one.
+  const own = ['room', 'seed', 'world'].some(key => query.has(key))
+  const activeVanity = !raw && !direct && !own && !query.has('forge') ? vanity : null
+  const vanityCyber = activeVanity?.meet === CYBER_MEET.vehicle
+  const animal = meetAnimal(raw) ?? (activeVanity?.meet && !vanityCyber ? meetAnimal(activeVanity.meet) : undefined)
   // The aerodrome uses first-entry placement only. Reloads still restore the saved pose.
   const runway = query.get('planet') === 'moon' && raw && /^perilune(?:-low|-medium|-steep|-bank)?$/.test(raw)
-  const destination = animal ?? direct?.vehicle ?? (runway ? raw : undefined)
+  const destination = animal ?? direct?.vehicle ?? (vanityCyber ? CYBER_MEET.vehicle : undefined) ?? (runway ? raw : undefined)
   if (raw && !destination) log(`[meet] "${raw}" is not a destination this link knows (${MEET_LINKS.join(', ')}); starting at the pad`)
   let taken = false, restored = false, used = false, left = LINK_WAIT
   // A different ledge may be half a world away. Keep the requested local hour with the
@@ -150,13 +166,19 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
       world.setHour(planetHourFor(start.home, world.terrain.wrapSize ?? world.terrain.size, goatHour))
     }
   }
-  // A room, a seed or a world in the link is the world it means, whichever that is. Else it is its planet's public one.
-  const own = ['room', 'seed', 'world'].some(key => query.has(key)), its: MeetEntry | undefined = animal ? MEET[animal] : undefined
+  const its: MeetEntry | undefined = animal ? MEET[animal] : undefined
   const queriedPlanet = cleanRecipeId(query.get('planet')?.trim().toLowerCase())
-  const planet = direct?.planet ?? (own || !its ? undefined : queriedPlanet ?? its.planet)
-  const card = direct?.planet ?? (its && planet === its.planet ? planet : undefined)
+  const planet = direct?.planet ?? (own ? undefined : queriedPlanet ?? its?.planet ?? activeVanity?.planet)
+  const card = direct?.planet ?? (
+    its && planet === its.planet ? planet
+      : activeVanity && (!queriedPlanet || queriedPlanet === activeVanity.planet) ? activeVanity.planet
+        : undefined
+  )
   const underwater = its?.underwater && (!queriedPlanet || queriedPlanet === its.planet) ? true : undefined
   const afloat = its?.afloat && (!queriedPlanet || queriedPlanet === its.planet) ? true : undefined
+  const vehicle = vanityCyber && card === CYBER_MEET.planet ? CYBER_MEET.vehicle : undefined
+  const cardLine = activeVanity ? activeVanity.guestLine : its ? `${its.lives} here.` : undefined
+  const cardCta = activeVanity?.ctaLabel
   /** Null: no room for one more. Undefined: the pad, or the start as it is. */
   type Found = { start: MeetStart | null | undefined }
   // An approach starts on dust. Keep the default Perilune invitation at the loop.
@@ -307,8 +329,9 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
   return {
     asks: destination !== undefined,
     geckoVisit: destination === 'mire-gecko',
-    direct, card, underwater, afloat,
-    says: on => its && on === card && !taken ? `${its.lives} here.` : undefined,
+    direct, card, underwater, afloat, vehicle,
+    says: on => cardLine && on === card && !taken ? cardLine : undefined,
+    cta: on => cardCta && on === card && !taken ? cardCta : undefined,
     orSaved: saved => {
       // Restored already, the later of the two arrival paths asks again and is told the same.
       if (destination !== undefined && !restored && (taken || !reloaded)) return false
@@ -319,7 +342,10 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
     },
     take(world) {
       const found = finish('take', world)
-      if (!found) return undefined
+      if (!found) {
+        if (activeVanity && destination === undefined && !elsewhere(world)) taken = true
+        return undefined
+      }
       taken = true
       used = found.start !== undefined
       lightAtBand(world, found.start)
