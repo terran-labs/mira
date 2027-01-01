@@ -52,8 +52,20 @@ export function fitFireSpill(data: TerrainData, ground: HeightSampler, river: La
   // equally so the six metre minimum preserves the centre of the stream.
   const limit = (p: SpillRow, q: SpillRow) => {
     const step = length2D(p.x - q.x, p.z - q.z) / 6
-    if (p.left > q.left + step) p.left = q.left + step
-    if (p.right > q.right + step) p.right = q.right + step
+    // Spread quickly over a bench, slowly along a steep shoulder.
+    const follow = (t: number) => {
+      const h = ground.heightAt(p.x - p.dz * t, p.z + p.dx * t)
+      const rise = h - p.y + depth
+      return step * (.35 + .65 / (1 + rise * rise))
+    }
+    if (p.left > q.left) {
+      const left = q.left + follow(-q.left)
+      if (p.left > left) p.left = left
+    }
+    if (p.right > q.right) {
+      const right = q.right + follow(q.right)
+      if (p.right > right) p.right = right
+    }
   }
   for (let i = 1; i < rows.length; i++) limit(rows[i], rows[i - 1])
   for (let i = rows.length - 2; i >= 0; i--) limit(rows[i], rows[i + 1])
@@ -117,8 +129,13 @@ function clearBed(data: TerrainData, rows: SpillRow[], lip: number, foot: number
         const x = p.x - p.dz * off, z = p.z + p.dx * off
         correct(x, z, p.y - .36, cut)
         if (q) {
-          const next = t * (j < 0 ? q.left : q.right)
-          correct((x + q.x - q.dz * next) / 2, (z + q.z + q.dx * next) / 2, (p.y + q.y) / 2 - .36, cut)
+          // Odd samples cross a diagonal from the right vertex of
+          // this row to the left vertex of the following row.
+          const du = (j / 2 - Math.floor(j / 2)) / SPILL_STEPS
+          const start = (t + du) * (j < 0 ? p.left : p.right)
+          const next = (t - du) * (j < 0 ? q.left : q.right)
+          correct((p.x - p.dz * start + q.x - q.dz * next) / 2,
+            (p.z + p.dx * start + q.z + q.dx * next) / 2, (p.y + q.y) / 2 - .36, cut)
         }
       }
     }

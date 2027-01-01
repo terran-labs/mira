@@ -1839,11 +1839,11 @@ export class Volcanics implements System {
         const riverLine = lavaFeeders.get(lines[ri])?.ribbon
           ?? clipRiverAboveLevel(confluenceLine(lines[ri], stillAt), hotSeaLevel)
         const strip = { points: lines[ri], half: (r.width + 1.5) * 0.5, impacts: r.glassLips?.length ? fallImpacts(riverLine) : undefined }
-        const spill = r.spill
-        if (spill && lavaFeeders.get(lines[ri])?.spill) {
+        const spill = lavaFeeders.get(lines[ri])?.banks
+        if (spill) {
           // Keep the existing bank glow and crust beside the actual wet
           // edges. The route can sit off-centre between the two shoulders.
-          const at = (p: typeof spill[number]) => strip.points.findIndex(q => Math.abs(q.x - p.x) + Math.abs(q.z - p.z) < .001)
+          const at = (p: { x: number; z: number }) => strip.points.findIndex(q => Math.abs(q.x - p.x) + Math.abs(q.z - p.z) < .001)
           const bank = spill.map(p => {
             const side = (p.right - p.left) / 2
             return { x: p.x - p.dz * side, y: p.y, z: p.z + p.dx * side, width: p.left + p.right }

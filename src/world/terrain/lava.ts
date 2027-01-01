@@ -1650,6 +1650,7 @@ export const lavaFeeders = new WeakMap<readonly RiverPoint[], {
   ribbon: readonly RiverPoint[]
   surface?: (x: number, z: number) => number
   spill?: (x: number, z: number) => number | undefined
+  banks?: readonly SpillRow[]
 }>()
 
 export function* riverTriangleProbe(positions: Float32Array, indices: Uint16Array | Uint32Array) {
