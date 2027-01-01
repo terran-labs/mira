@@ -45,7 +45,7 @@ import type { DeerLook } from './deer'
 import { GOAT_MEMBERS, goatLedgesOf, goatPlanSteps, highLedgesOf, type GoatBands, type GoatTuning } from './goatHabitat'
 import { rankedHome } from '../returnHome'
 import { allOf, laidHomes, type Grounds, type HomeRecipe } from '../home'
-import { alpineLevel, ALPINE_FAUNA_RECIPE, type WorldFaunaContext } from './index'
+import { alpineMiddleLevel, ALPINE_FAUNA_RECIPE, type WorldFaunaContext } from './index'
 import { sculptGoat } from './mountainGoat'
 import { joint, materials, randomStream, type Ground } from './sculpt'
 
@@ -564,7 +564,8 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
 
       const distance = apart(eye.x, eye.z, pose.x, pose.z) ** 2 + (eye.y - pose.y) ** 2
       root.visible = distance < Math.min(bands.sight[band], range) ** 2 && !unseen
-      root.userData.level = alpineLevel(distance, near, mid)
+      // The fine fleece sparkles during a pan once the tufts are smaller than a pixel.
+      root.userData.level = alpineMiddleLevel(distance, near, mid)
       if (!root.visible) {
         if (!frozen) goat.quietSince = undefined
         for (const patch of goat.hooves) patch.visible = false

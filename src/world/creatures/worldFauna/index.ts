@@ -89,7 +89,8 @@ export function alpineLevel(distanceSq: number, nearMetres: number, farMetres: n
   return distanceSq <= near ** 2 ? 0 : distanceSq <= farStart(near, farMetres) ** 2 ? 1 : 2
 }
 
-export function otterLevel(distanceSq: number, nearMetres: number, farMetres: number): number {
+/** Goats and otters keep their usual close range. Only the coarse shape must wait until after 25 m. */
+export function alpineMiddleLevel(distanceSq: number, nearMetres: number, farMetres: number): number {
   return distanceSq <= nearMetres ** 2 ? 0 : distanceSq <= Math.max(HERO_NEAR, farMetres) ** 2 ? 1 : 2
 }
 
@@ -795,7 +796,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       actors.push({
         passage, clearance,
         // The smooth middle coat holds through 25 m. Near adds 16,920 desktop triangles per pair for no visible gain.
-        root, animate, furthest, phase: phaseOffset, level: otterLevel, range: mobile ? 46 : 82, swimmer: false, radius: 12,
+        root, animate, furthest, phase: phaseOffset, level: alpineMiddleLevel, range: mobile ? 46 : 82, swimmer: false, radius: 12,
         wildlifeId: 'alpine-river-otter', wildlifeLabel: 'river otters', wildlifeBuffer: 3.6,
         fallbackPos: { x: otterHome.x, y: lakeWaterY, z: otterHome.z },
         shieldState: createCreatureShieldState(),
