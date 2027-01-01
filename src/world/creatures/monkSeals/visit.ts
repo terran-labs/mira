@@ -41,6 +41,11 @@ export function restingPlace(b: Beach, x: number, z: number, start: number, grou
   return best
 }
 
+/** A coasting vehicle has let go of the throttle but hasn't parked yet. */
+export function parked(car: WorldPerson) {
+  return !car.driving && Math.hypot(car.vx??0,car.vz??0)<=.3
+}
+
 export function greeter(b: Beach, ground:(x:number,z:number)=>number) {
   let trip: Visit | undefined, retry = -Infinity, epoch = creatureRoomEpoch
   return (now: number, cars: readonly WorldPerson[]) => {
@@ -62,7 +67,7 @@ export function greeter(b: Beach, ground:(x:number,z:number)=>number) {
     let who = Infinity, x = 0, z = 0
     const start = now+CREATURE_EVENT_LEAD
     for (const car of cars) {
-      if (car.id >= who || isBotId(car.id) || car.driving || Math.hypot(car.vx??0,car.vz??0)>.3 ||
+      if (car.id >= who || isBotId(car.id) || !parked(car) ||
         Math.abs(car.y-ground(car.x,car.z))>2.7 || (car.hull ?? 2)>3) continue
       const p = local(b,car.x,car.z)
       const q = point(b,p.u,p.v)

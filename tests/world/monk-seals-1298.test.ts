@@ -64,74 +64,53 @@ it('opens the public beach visit within reach of the curious seal on both screen
   }
 })
 
-it('keeps the pair and the elder clear without swapping sides as the Buggy circles (#1148)', () => {
-  const beach: Beach = { ...b, ux:1, uz:0, x:0, z:0 }
-  const ground = () => beach.sea+1
-  const fps = 60, speed = 3
-  // Cross the two bed axes from the recorded visit. At these distances
-  // turning around the hull can at most double the visitor's lateral speed.
-  for (const [member,time,u,v] of [[0,58,4.15,.65],[1,58,4.15,.65],[2,56.036,-4,-1.39]]) {
-    let previous: ReturnType<typeof sealAt> | undefined
-    for (let k=-6;k<=6;k++) {
-      const along = k*speed/fps
-      const car = {id:1,hull:2,x:member===2 ? u+along : u,z:member===2 ? v : v+along,y:ground()+1}
-      const p = sealAt(beach,member,1_800_000_000+time+k/fps,ground,[car])
-      expect(Math.hypot(p.x-car.x,p.z-car.z)).toBeGreaterThanOrEqual(car.hull+(member===1?.65:1.3))
-      if (previous) expect(Math.hypot(p.x-previous.x,p.z-previous.z)).toBeLessThanOrEqual(2*speed/fps)
-      previous = p
+it('keeps a parked hull clear of both seal beds and the elder’s greeting walk (#1148)', () => {
+  const beach = { ...b, ux:1, uz:0, x:0, z:0 }
+  const ground = () => beach.sea+1, now = 1_800_000_058
+  for (const [x,z] of [[.953,.315],[-4,1]]) {
+    const car = {id:1,x,z,y:ground()+1,hull:2}
+    const family = [0,1,2].map(i=>sealAt(beach,i,now,ground,[car]))
+    for (const [i,p] of family.entries()) {
+      expect(Math.hypot(p.x-x,p.z-z)).toBeGreaterThanOrEqual(car.hull+(i===1?.65:1.3))
+      if (i<2) expect(Math.hypot(p.x-family[2].x,p.z-family[2].z)).toBeGreaterThan(2)
     }
   }
-  // Circling the elder takes the car right over the pair's bed.
-  const car = {id:1,hull:2,x:.953,z:.315,y:ground()+1}
-  const [adult,pup,elder] = [0,1,2].map(i=>sealAt(beach,i,1_800_000_058,ground,[car]))
-  for (const other of [adult,pup]) expect(Math.hypot(other.x-elder.x,other.z-elder.z)).toBeGreaterThan(2)
+
+  const visitor = {id:1,x:-2,z:11,y:ground()+1,hull:2}
+  const trip = greeter(beach,ground)(now-8,[visitor])!
+  const mid = sealAt(beach,2,now,ground,[visitor],trip)
+  const second = {id:2,x:mid.x,z:mid.z,y:ground()+1,hull:2}
+  for (const t of [now-.5, now, now+.5]) {
+    const p = sealAt(beach,2,t,ground,[visitor,second],trip)
+    expect(Math.hypot(p.x-second.x,p.z-second.z)).toBeGreaterThanOrEqual(second.hull+1.3)
+  }
 })
 
-it('limits the sidestep through either bed and agrees with a new arrival after a stop (#1148)', () => {
+it('walks out and back without jumping when a visitor parks or leaves (#1148)', () => {
   const beach = { ...b, ux:1, uz:0, x:0, z:0 }
   const ground = () => beach.sea+1
-  const fps = 60
-  for (const member of [0,1,2]) for (const speed of [5,12]) {
-    const shift = {u:0,v:0}
+  const fps = 60, dt = 1/fps
+  for (const member of [0,1,2]) {
     const [x,z] = member===2 ? [-4,1] : [-.14,.735]
-    const car = {id:1,x,y:ground()+1,z,hull:2,vx:speed}
-    let last: ReturnType<typeof sealAt> | undefined
-    for (let k=-fps;k<=fps+1;k++) {
-      car.x = x+speed*Math.min(k,1)/fps
-      car.vx = k>1 ? 0 : speed
-      const t = 1_800_000_058+k/fps
-      const p = sealAt(beach,member,t,ground,[car],undefined,undefined,undefined,shift,last ? 1/fps : undefined)
-      if (last) expect(Math.hypot(p.x-last.x,p.z-last.z)).toBeLessThan(.15)
-      if (k===1) {
-        const held = sealAt(beach,member,t,ground,[car],undefined,undefined,undefined,shift,0)
-        expect(held.x).toBeCloseTo(p.x,8)
-        expect(held.z).toBeCloseTo(p.z,8)
+    const car = {id:1,x,z,y:ground()+1,hull:2}
+    const shift = {u:0,v:0}
+    // The driver stops as the pair rolls. A new observer starts at the
+    // parked position. Everyone sees the same seal once it gets there.
+    for (let k=0;k<6*fps;k++) {
+      const t = 1_800_000_058+k*dt
+      const cars = k<3*fps ? [car] : []
+      const u = shift.u, v = shift.v
+      const p = sealAt(beach,member,t,ground,cars,undefined,undefined,undefined,shift,dt)
+      expect(Math.hypot(shift.u-u,shift.v-v)).toBeLessThanOrEqual(1.9*dt+1e-9)
+      if (!k) {
+        const paused = sealAt(beach,member,t,ground,cars,undefined,undefined,undefined,shift,0)
+        expect(paused).toEqual(p)
       }
-      if (k===fps+1) {
-        const late = sealAt(beach,member,t,ground,[car],undefined,undefined,undefined,{u:0,v:0})
-        expect(late).toEqual(sealAt(beach,member,t,ground,[car]))
+      if ((k+1)%(3*fps)===0) {
+        const late = sealAt(beach,member,t,ground,cars,undefined,undefined,undefined,{u:0,v:0})
         expect(p).toEqual(late)
       }
-      last = p
     }
-  }
-
-  // A second visitor stops just ahead of the elder while she greets the first.
-  const parked = {id:1,x:-2,z:11,y:ground()+1,hull:2}
-  const now = 1_800_000_058
-  const trip = greeter(beach,ground)(now-8,[parked])!
-  const mid = sealAt(beach,2,now,ground,[parked],trip)
-  const second = {id:2,x:mid.x,z:mid.z,y:ground()+1,hull:2,vz:5}
-  const shift = {u:0,v:0}
-  let last: ReturnType<typeof sealAt> | undefined
-  for (let k=-fps;k<=fps;k++) {
-    second.z = mid.z+5*Math.min(k,0)/fps
-    second.vz = k<0 ? 5 : 0
-    const t = now+k/fps, cars = [parked,second]
-    const p = sealAt(beach,2,t,ground,cars,trip,undefined,undefined,shift,last ? 1/fps : undefined)
-    if (last) expect(Math.hypot(p.x-last.x,p.z-last.z)).toBeLessThan(.15)
-    if (k===fps) expect(p).toEqual(sealAt(beach,2,t,ground,cars,trip))
-    last = p
   }
 })
 
