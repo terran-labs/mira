@@ -345,7 +345,7 @@ function routes(t: ProceduralTerrain, extent: number) {
 }
 
 // Same 20 consecutive seeds, public seed and additional lobby offer as the places survey.
-const extra: Record<string, number> = { volcanic: 309732, desert: 587483, alpine: 812874, archipelago: 993960, ice: 704822, moon: 753131, swamp: 296442 }
+const extra: Record<string, number> = { volcanic: 309732, desert: 587483, alpine: 812874, archipelago: 993960, ice: 704822, moon: 753131, swamp: 296442, ares: 232737 }
 const [recipe, seedText, fraction] = process.argv.slice(2)
 if (!Object.hasOwn(extra, recipe)) throw Error('Choose a recipe: ' + Object.keys(extra).join(', '))
 const [part, parts] = (fraction ?? '1/1').split('/').map(Number)
@@ -368,7 +368,11 @@ for (const seed of seeds) {
     add(s: System) { systems.push(s); return s },
     remove(s: System) { const i = systems.indexOf(s); if (i >= 0) systems.splice(i, 1); s.dispose?.() },
   } as unknown as Game
-  const terrain = new Terrain(game, seed)
+  // Rift's worker fallback also grades the colony road after reserving the ring.
+  const build = Terrain.build(game, seed)
+  let step = build.next()
+  while (!step.done) { await step.value; step = build.next() }
+  const terrain = step.value
   try {
     if (!terrain.worldArchSite()) throw Error('No ring on ' + recipe + ' ' + seed)
     if (gentle) {

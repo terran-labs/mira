@@ -7,7 +7,7 @@ if [ "${1:-}" = --gentle ]; then
   options=(--gentle)
   shift
 fi
-if [ "$#" -eq 0 ]; then set -- volcanic desert alpine archipelago ice moon swamp; fi
+if [ "$#" -eq 0 ]; then set -- volcanic desert alpine archipelago ice moon swamp ares; fi
 jobs=()
 for recipe in "$@"; do
   node --import tsx tools/dev/world-arch/way-round.ts "$recipe" ${options[@]+"${options[@]}"} > "way-993-$recipe.log" 2>&1 &

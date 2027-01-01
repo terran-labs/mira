@@ -135,3 +135,8 @@ for (const [label, heights] of Object.entries({ before, after })) {
 console.log('Banks exposed', banks.filter(d => d < 0).length, 'of', banks.length, 'on', exposed.size, 'worlds, least depth', Math.min(...banks), 'm')
 console.log('Loose patches', patches.length, 'on', loose.size, 'worlds, worst height', Math.max(0, ...patches), 'm')
 console.log('Ramps changed', changed, 'of', after.length, 'deepest foot including banks', deepest.toFixed(3), 'm below lowest ground at', where)
+  if (recipe === 'ares') {
+    data.worldArch = site
+    const { finishRift } = await import('../../../src/world/riftTraffic/plan')
+    finishRift(data, archWorldSea(world).level)
+  }

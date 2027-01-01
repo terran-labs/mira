@@ -21,7 +21,7 @@
  *   A phone's sky has maps from Cinematic up (AlienSkyMesh.syncCelestialMeta), so its first entry is judged there.
  *   Fire is also taken on a phone at High, where they are plain on purpose: a picture, not a check.
  *   Alpine's sky holds one body, its moon. Fire's holds four planets, and is the harder case.
- * pair: does anything in the sky jump, or change its face, as the picture of the next world gives way to that world? From Ice to the
+ * pair: does anything in the sky jump, or change its face, as the picture of the next world gives way to that world? From Alpine to the
  *   Moon, held as in the game, at night, at dusk and by day there and here, the eye held still by whichever ring stands, 3.5 to 9 m before it.
  *   pair-<size>-<when>-: `before`, the last frame that is all picture; `mid`, half way over, where a planet that jumps is seen twice; and
  *   `after`, the first with nothing left of the picture. `-both` has the first and the last side by side, `-discs` every planet of the three enlarged.
@@ -39,7 +39,7 @@
  *   where it stopped, and how the ground goes on from there. It fails if the wheels touch water or the car does not stand.
  *   Last through-<size>-: the same ring through Alpine's, by day. The far view gives every world the sea it opens with, so
  *   there the sea lies at 0 m, and the ring's place is handed in: by itself that world's arch stands somewhere dry.
- * drive: first-drive.mjs from Mire to Fire or Alpine to Tropic, `held` as in the game or let go behind the picture (`on`), with what the
+ * drive: first-drive.mjs from Glacial to Fire or Mire to Tropic, `held` as in the game or let go behind the picture (`on`), with what the
  *   game's trace noted in its page: whether a planet's map was painted in a frame, how often the map colours were baked,
  *   the slow pieces, and every frame over 50 ms.
  *   It also asks, at every frame drawn from control on, which planets of the sky have no map yet: the first crossing after a fresh
@@ -1062,9 +1062,9 @@ async function main() {
     const { buildArchShape, MARK_LETTER } = await tsImport('../../../src/world/arch/archShapes.ts', import.meta.url)
     const { WORLD_NAMES } = await tsImport('../../../shared/recipes.ts', import.meta.url)
     // Compare the actual lettering cut in the two shoes with the named planets, independently of the seat.
-    const lap = ['alpine', 'archipelago', 'ice', 'moon', 'swamp', 'volcanic', 'desert']
+    const lap = ['alpine', 'moon', 'ice', 'volcanic', 'desert', 'ares', 'swamp', 'archipelago']
     const neighbours = Object.fromEntries(lap.map((id, i) => [id, [lap[(i + 1) % lap.length], lap.at(i - 1)]]))
-    const seeds = { alpine: 373048, archipelago: 8526, ice: 526290, moon: 594610, swamp: 562949, volcanic: 982014, desert: 558900 }
+    const seeds = { alpine: 373048, archipelago: 8526, ice: 526290, moon: 594610, swamp: 562949, volcanic: 982014, desert: 558900, ares: 102488 }
     const letters = (position, mark, sign) => {
       const xy = []
       for (let i = 0; i < mark.length; i++) if (mark[i] === MARK_LETTER && position[i * 3 + 2] * sign > 0) xy.push(position[i * 3], position[i * 3 + 1])
@@ -1074,7 +1074,7 @@ async function main() {
       const name = circle ? `circle-${size}` : `ways-${size}-${around ? 'around' : 'return'}`
       const { page, room } = await enter(name, alpine, size, 3)
       const rooms = { alpine: room, archipelago: room + '__23', ice: room + '__24',
-        moon: room + '__27', swamp: room + '__28', volcanic: room + '__20', desert: room + '__21' }
+        moon: room + '__27', swamp: room + '__28', volcanic: room + '__20', desert: room + '__21', ares: room + '__29' }
       let saved = 0
       const verify = async world => {
         await ringUp(page)
@@ -1227,7 +1227,7 @@ async function main() {
         await verify('alpine')
         if (circle) {
           if (checks.includes(false)) throw Error('Wrong starting page')
-          // Start behind Alpine facing away, just as we emerge at each of the next six rings.
+          // Start behind Alpine facing away, just as we emerge at each of the next seven rings.
           await park(page, -30, 0, true)
           for (const world of lap) {
             console.log(`LEG ${name} ${world} to ${neighbours[world][0]}`)
@@ -1244,12 +1244,12 @@ async function main() {
         await pictures('alpine', -1)
         await park(page, 40, 0)
         await pictures('alpine', 1)
-        await cross('archipelago', true)
+        await cross('moon', true)
         await drive([[-18, 0], [-34, 0]])
-        await pictures('archipelago', -1)
+        await pictures('moon', -1)
         if (around) {
           await drive(await wayRound(), null, true)
-          await pictures('archipelago', 1)
+          await pictures('moon', 1)
           await cross('ice', true)
         } else await cross('alpine', false, [[-39, -6], [-35, -15], [-24, -16], [-16, -10], [-10, -3]])
       } catch (error) { check(false, `${name}: ${error.message}`) }
@@ -1299,7 +1299,7 @@ async function main() {
         arch.options.hour = () => 13
         if (old) {
           // Only the comparison build has floor plates.
-          for (let i = 0; i < 12 && arch.selection()?.recipe !== 'archipelago'; i++) arch.step(1)
+          for (let i = 0; i < 12 && arch.selection()?.recipe !== 'moon'; i++) arch.step(1)
           arch.farSun = null
           arch.sunLook = 0
         } else for (const light of [arch.light, arch.otherLight]) { light.sun = null; light.next = 0 }
@@ -1319,7 +1319,7 @@ async function main() {
             return { ...view.pictured, width: view.layers?.width, height: view.layers?.height, tier: view.tier, sun: view.uSun.value.toArray(), eye: mira.game.camera.position.toArray() }
           }, frame)
           console.log(`FACE ${frame} ${JSON.stringify(seen)}`)
-          check(whole && seen.recipe === (sign > 0 ? 'archipelago' : 'desert') && seen.seed === (sign > 0 ? 8526 : 558900), `${frame} shows the expected planet`)
+          check(whole && seen.recipe === (sign > 0 ? 'moon' : 'archipelago') && seen.seed === (sign > 0 ? 594610 : 8526), `${frame} shows the expected planet`)
           if (phone) check(seen.width === (old ? 1024 : 704) && seen.height === (old ? 1292 : 888), `${frame} uses the requested painting size`)
           if (phone && sign > 0) await page.evaluate(async name => {
             const { params } = window.mira, stage = window.__stage
@@ -1597,7 +1597,7 @@ async function main() {
       if (best) return { side, ...best }
       return null
     }
-    /** The back of Ice looks into Tropic. */
+    /** The back of Alpine looks into Tropic. */
     const lowSun = async (page, name) => {
       const world = 'archipelago'
       const best = await choose(page, { from: 2, to: 8, low: true, sunny: true, planets: false, places: EYE.places.slice(4) }, HOURS.filter(h => h % 1 === 0))
@@ -1619,7 +1619,7 @@ async function main() {
     for (const part of parts) {
       const name = `pair-${size}-${part}`, when = WHEN[part]
       try {
-        const { page } = await enter(name, 'ice.526290~world.arch=1', size, 3)
+        const { page } = await enter(name, alpine, size, 3)
         // The governor's `mobile` is resolvedQualityProfile() === 'mobile' and nothing else (quality.ts).
         const profile = await page.evaluate(() => (window.mira.game.quality.governor.mobile ? 'mobile' : 'desktop'))
         check(profile === (size === 'phone' ? 'mobile' : 'desktop'), `${name}: resolvedQualityProfile() is '${profile}'`)
@@ -1630,7 +1630,7 @@ async function main() {
         const best = await choose(page, when, HOURS)
         if (!best) throw new Error(`no hour with the Moon's sun between ${when.from} and ${when.to} deg up has a planet before the ring over open land`)
         const whole = await turnTo(page, best, false)
-        console.log(`HOUR ${name}: Ice's sun ${deg(here.up)} up; the Moon at ${best.hour} h, its sun ${deg(best.sun.up)} up${best.sunIn ? ' and in the frame' : ''}, with ${best.planets.join(', ')}; in by the ${best.side > 0 ? 'front' : 'back'}, the eye ${best.out} m before the ring, ${best.across} m to the right of its middle and turned ${best.round} deg and ${best.up} up`)
+        console.log(`HOUR ${name}: Alpine's sun ${deg(here.up)} up; the Moon at ${best.hour} h, its sun ${deg(best.sun.up)} up${best.sunIn ? ' and in the frame' : ''}, with ${best.planets.join(', ')}; in by the ${best.side > 0 ? 'front' : 'back'}, the eye ${best.out} m before the ring, ${best.across} m to the right of its middle and turned ${best.round} deg and ${best.up} up`)
         console.log(`LOAD ${name}: ${load().toFixed(1)}`)
         const round = await page.evaluate(() => window.mira.worldArch.view.farRadius), { before, after, held, late } = await page.evaluate(how => window.__stage.cross(how), { name, side: best.side, speed: 12, limit: 60000 })
         if (late || !before || !after) throw new Error(`the car did not get through in 60 s: ${JSON.stringify({ late, before: !!before, held })}`)
@@ -1717,7 +1717,7 @@ async function main() {
     await save(page, told)
 
     // The same ring through Alpine's: in at the front, out at the back, and so out over the longer causeway and the tarn.
-    const far = `through-${size}`, near = await enter(far, 'alpine.373048~v=1,terrain.alpineRevision=2,world.arch=1', size, 3)
+    const far = `through-${size}`, near = await enter(far, 'swamp.562949~world.arch=1', size, 3)
     await ringUp(near.page)
     const sun = await light(near.page, DAY)
     check(sun.up > 15, `${far}: by day, ${sun.hour} h with the sun ${sun.up.toFixed(0)} deg up`)
@@ -1726,7 +1726,7 @@ async function main() {
     await stand(near.page, first)
     const shown = await near.page.evaluate(async ({ site, destination, hours, limit }) => {
       const arch = window.mira.worldArch, view = arch.viewFor(true), end = performance.now() + limit
-      if (arch.destination(true)?.recipe !== destination.recipe) throw new Error('Expected Tropic at the front of Alpine')
+      if (arch.destination(true)?.recipe !== destination.recipe) throw new Error('Expected Tropic at the front of Mire')
       arch.other.setDestination(destination, site)
       view.setDestination(destination, site)
       view.prepare()
@@ -1765,7 +1765,7 @@ async function drive(base, out, [to, how, size = 'desktop'], film, check) {
   const before = load()
   console.log(`LOAD ${name}: ${before.toFixed(1)}`)
   const child = spawn(process.execPath, ['--import', import.meta.url, path.join(here, 'first-drive.mjs'), dir, ...(film ? ['--clip'] : []), ...(how === 'on' ? ['--drive-on'] : [])], {
-    env: { ...process.env, NEXUS_URL: base, ARCH_FROM: to === 'volcanic' ? 'swamp' : 'alpine', ARCH_TO: to, ARCH_WITNESS: '0', ARCH_ENTER_LIMIT_S: '240', ARCH_TRACE: '1', OWN_AFTER_RECORD: record, OWN_AFTER_SIZE: size }, stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, NEXUS_URL: base, ARCH_FROM: to === 'volcanic' ? 'ice' : 'swamp', ARCH_TO: to, ARCH_WITNESS: '0', ARCH_ENTER_LIMIT_S: '240', ARCH_TRACE: '1', OWN_AFTER_RECORD: record, OWN_AFTER_SIZE: size }, stdio: ['ignore', 'pipe', 'pipe'],
   })
   started.add(child)
   let log = ''

@@ -9,8 +9,8 @@
 #   nexus-queue.py add capture <commit> 993-own-worlds --server none --limit 2700 -- 'sh tools/dev/world-arch/own-after-job.sh worlds'
 #   nexus-queue.py add capture <commit> 993-shader-texts --server none --limit 3600 -- 'sh tools/dev/world-arch/own-after-job.sh shaders'
 #
-#   circle-desktop or circle-phone   seven front crossings from Alpine back to its own room
-#   ways    Alpine to Tropic, then back through the same face or round the ring and on to Ice
+#   circle-desktop or circle-phone   eight front crossings from Alpine back to its own room
+#   ways    Alpine to the Moon, then back through the same face or round the ring and on to Ice
 #   faces   both sides at 25 m, plus the old and new phone paintings at 25 and 9 m
 #   faces-phone   phone comparison only, including the front with shimmer off
 #   approach 12 seconds driving toward the ring with one picture and with two

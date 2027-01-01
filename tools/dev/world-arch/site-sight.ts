@@ -198,6 +198,7 @@ async function survey(args: string[]) {
   if (!only) for (const { id } of lobbyOrbitPlanets()) {
     for (let seed = 1; seed <= 20; seed++) names.add(id + ':' + seed)
     names.add(id + ':' + canonicalSeed(id))
+    if (id === 'ares') names.add('ares:' + canonicalSeed('ares:1'))
   }
   for (const name of args) {
     const [recipe, seed] = name.split(':')
@@ -228,6 +229,11 @@ async function survey(args: string[]) {
     const data = asPlayed(generateTerrain(seed, archWorldSettings(world))), sea = archWorldSea(world)
     const ground = archGroundOf(data, sea)
     const { result: found, ms: search } = time(() => archSiteSearch(ground, recipe, seed))
+    if (recipe === 'ares') {
+      data.worldArch = found.site
+      const { finishRift } = await import('../../../src/world/riftTraffic/plan')
+      finishRift(data, sea.level)
+    }
     const { site, distance, pass } = found, current = describe(ground, found), { turn } = current
     const control = probe(ground, recipe, seed, 'control')
     if (JSON.stringify(control?.site) !== JSON.stringify(site)) throw Error('Search control differs on ' + name)
