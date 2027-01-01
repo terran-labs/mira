@@ -251,8 +251,8 @@ describe('the hour the dive from space ends over', () => {
     applyPlanet('volcanic', 42, { source: 'preset' })
     const shown = lobbyOrbitPlanets().map(({ id }) => [id, firstDiveHour(id, id !== 'volcanic', page(''))] as const)
     for (const [id, hour] of shown) {
+      applyPlanet(id, 42, { source: 'preset' })
       if (id === 'alpine') params.applySnapshot(freshAlpineSettings(), 'preset')
-      else applyPlanet(id, 42, { source: 'preset' })
       expect(hour, id).toEqual({ local: openingHour() })
     }
   })
