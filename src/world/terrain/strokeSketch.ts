@@ -14,7 +14,7 @@ import { SCULPT, applyStamp, stampReach, type SculptStamp } from './sculpt'
 /** Lattice samples, unwrapped: `x0` may lie before the tile's edge and `x0 + w` past it. */
 export interface CellBox { x0: number; z0: number; w: number; h: number }
 
-const same = (a: SculptStamp, b: SculptStamp): boolean => a === b || (a.t === b.t && a.x === b.x && a.z === b.z && a.r === b.r && a.a === b.a)
+const same = (a: SculptStamp, b: SculptStamp): boolean => a === b || (a.t === b.t && a.x === b.x && a.z === b.z && a.r === b.r && a.a === b.a && (a.f ?? 0) === (b.f ?? 0) && (a.d ?? 0) === (b.d ?? 0))
 const begins = (long: readonly SculptStamp[], short: readonly SculptStamp[]): boolean => short.length <= long.length && short.every((s, i) => same(s, long[i]))
 
 /**

@@ -28,6 +28,7 @@ import { zoneTop } from './elevationZones'
 import { HELD, holdAt, riverHold, structureHold } from './heldGround'
 import { type InlandLake, carveLake, lakeGround } from './inlandLakes'
 import { isLandlocked } from './settings'
+import { STENCILS, stencilOf, turned } from './stencils'
 import { wrapCoord } from '../../../shared/wrap'
 import { PAD_VEGETATION_CLEAR } from './roadConstants'
 
@@ -43,7 +44,13 @@ export interface SculptStamp {
   readonly r: number
   /** Raise and carve: metres at the centre. Level: the height to level to. Smooth: strength 0..1. Pond: unused. */
   readonly a: number
+  /** Its shape (stencils.ts STENCILS), and how far that is turned, degrees. Neither: the round one. */
+  readonly f?: number
+  readonly d?: number
 }
+/** What a stroke of that shape keeps of it: nothing for the round one, and no turn where none shows. */
+export const shapeOf = (shape: number, degrees: number): Pick<SculptStamp, 'f' | 'd'> =>
+  !STENCILS[shape] || !shape ? {} : { f: shape, d: STENCILS[shape].round ? 0 : ((Math.round(degrees) % 360) + 360) % 360 }
 
 export const MAX_STAMPS = 1500
 export const MIN_BRUSH = 8
@@ -198,7 +205,7 @@ export function sculptKey(stamps: readonly SculptStamp[]): string {
   if (!stamps.length) return ''
   let h = 2166136261
   for (const s of stamps) {
-    for (const v of [s.t, s.x, s.z, s.r, s.a]) {
+    for (const v of s.f ? [s.t, s.x, s.z, s.r, s.a, s.f, s.d ?? 0] : [s.t, s.x, s.z, s.r, s.a]) {
       h ^= Math.round(v * 100) | 0
       h = Math.imul(h, 16777619)
     }
@@ -219,7 +226,7 @@ export function parseSculpt(raw: unknown, size = 0): SculptStamp[] {
   for (const item of raw) {
     if (out.length >= MAX_STAMPS) break
     if (!item || typeof item !== 'object') continue
-    const { t, x, z, r, a } = item as Record<string, unknown>
+    const { t, x, z, r, a, f, d } = item as Record<string, unknown>
     if (t !== 0 && t !== 1 && t !== 2 && t !== 3 && t !== 4) continue
     if (![x, z, r, a].every(v => typeof v === 'number' && Number.isFinite(v))) continue
     if (Math.abs(x as number) > MAX_STAMP_COORD || Math.abs(z as number) > MAX_STAMP_COORD) continue
@@ -227,16 +234,10 @@ export function parseSculpt(raw: unknown, size = 0): SculptStamp[] {
       t, x: size > 0 ? wrapCoord(x as number, size) : x as number, z: size > 0 ? wrapCoord(z as number, size) : z as number,
       r: Math.max(MIN_BRUSH, Math.min(MAX_BRUSH, r as number)),
       a: Math.max(-2000, Math.min(4000, a as number)),
+      ...(t !== SCULPT.pond && typeof f === 'number' ? shapeOf(f, typeof d === 'number' && Number.isFinite(d) ? d : 0) : {}),
     })
   }
   return out
-}
-
-/** Soft brush: full at the centre, level and smooth at the rim. */
-function falloff(t: number): number {
-  if (t >= 1) return 0
-  const u = 1 - t * t
-  return u * u
 }
 
 /** The lattice samples a stamp reaches, unwrapped: a brush over the tile's edge runs past it on both sides. */
@@ -261,6 +262,7 @@ export function applyStamp(
   const wrap = (i: number): number => ((i % m) + m) % m
   const cx = (wrapCoord(s.x, size) + half) / cell, cz = (wrapCoord(s.z, size) + half) / cell
   const { x0, x1, z0, z1 } = stampReach({ cell, size }, s)
+  const { weight } = stencilOf(s.f), yaw = (s.d ?? 0) * Math.PI / 180, cos = Math.cos(yaw), sin = Math.sin(yaw)
   let before: Float32Array | null = null
   if (s.t === SCULPT.smooth) {
     // Smoothing reads the ground as it was before this stamp: copy the cells it will read.
@@ -273,7 +275,7 @@ export function applyStamp(
   for (let iz = z0; iz <= z1; iz++) {
     const row = wrap(iz) * n
     for (let ix = x0; ix <= x1; ix++) {
-      const w = falloff(Math.hypot(ix - cx, iz - cz) * cell / s.r)
+      const w = weight(...turned((ix - cx) * cell / s.r, (iz - cz) * cell / s.r, cos, sin))
       if (w <= 0) continue
       const i = row + wrap(ix)
       let h = heights[i]

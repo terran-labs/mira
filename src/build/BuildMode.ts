@@ -33,7 +33,7 @@ import { defineParam, params } from '../../shared/params'
 import { ARCH_PALETTES } from '../world/architecture/grammar'
 import type { SpaceBasePlacement } from '../world/architecture/spaceBaseLayout'
 import type { BaseArrivalCue } from '../world/architecture/SpaceBaseSystem'
-import { MAX_BRUSH, MAX_STAMPS, MIN_BRUSH, MIN_POND, POND_NEAR, SCULPT, pondSearch, searchPond, sculptKey, type PondRefusal, type SculptKind, type SculptStamp } from '../world/terrain/sculpt'
+import { MAX_BRUSH, MAX_STAMPS, MIN_BRUSH, MIN_POND, POND_NEAR, SCULPT, pondSearch, searchPond, sculptKey, shapeOf, type PondRefusal, type SculptKind, type SculptStamp } from '../world/terrain/sculpt'
 import { landFor, saveLand } from './landStore'
 import { keepMakers, readMakers } from './makerStore'
 import { scatterFor, saveScatter } from './scatterStore'
@@ -45,6 +45,8 @@ import { CourseRun, courseTime, gatesOf, type Gate } from './course'
 import { pathsFor, savePaths } from './pathStore'
 import { itemText, pathItems, wireOf, type BuildItem, type Refused, type RoomBuild } from './roomBuild'
 import { buildShareLinks } from '../../shared/previewParams'
+import { shapeRow } from './brushShapes'
+import { stencilOf } from '../world/terrain/stencils'
 import { BUILD_HALVES, BUILD_SPAN_PER_PIECE, buildClearance, buildEveryone, buildGuestBrush, buildTypes, buildWeight, guestRefusal, pieceWeight, type BuildHalf, type BuildRefusal, type BuildType } from '../../shared/buildState'
 import { nearestImage, wrapCoord, wrapDelta } from '../../shared/wrap'
 import { groundUnder, levelUnder, type Spot } from './cursorRay'
@@ -312,6 +314,9 @@ export class BuildMode {
    * clear enough for one, so a player's first strokes there were refused. The wheel and + widen it. */
   private brushRadius = MIN_POND
   private brushStrength = 4
+  /** The brush's shape (stencils.ts), for every brush that has one (`shaped`). It turns as a piece in hand does. */
+  private brushShape = 0
+  private readonly shapes = shapeRow(shape => this.chooseShape(shape))
   private stroke: { x: number; z: number; level: number; set?: number; grown?: number; held?: SculptStamp | null } | null = null
   private reshapeTimer: ReturnType<typeof setTimeout> | undefined
   /** When the waiting remake is due, and when the world was last remade for a change to its ground. */
@@ -1710,6 +1715,7 @@ export class BuildMode {
     const sculpts = !this.brush.path && !('scatter' in this.brush)
     this.light({
       x: hit.x, z: hit.z, r: this.brush.path ? 6 : this.brushWidth, pressed: !!this.stroke,
+      ...(this.shaped ? { shape: this.brushShape, turn: this.yaw } : {}),
       refused: !!this.rule || !!aim.no || (sculpts && !!this.host.groundHeld?.(hit.x, hit.z)),
     })
   }
@@ -1781,7 +1787,7 @@ export class BuildMode {
       return
     }
     if (!stroke) return
-    if (Math.hypot(hit.x - stroke.x, hit.z - stroke.z) < this.brushWidth * 0.45) { this.grow(); return }
+    if (Math.hypot(hit.x - stroke.x, hit.z - stroke.z) < this.brushWidth * 0.45 || (stroke.set !== undefined && this.shaped && stencilOf(this.brushShape).once)) { this.grow(); return }
     this.keepHeld()
     const brush = this.brush
     if ('scatter' in brush) {
@@ -1796,7 +1802,7 @@ export class BuildMode {
     stroke.z = hit.z
     const t = brush.kind
     const a = t === SCULPT.level ? stroke.level : t === SCULPT.smooth ? 0.8 : t === SCULPT.pond ? 0 : this.brushStrength
-    if (this.put('s', [...this.now.s, { t, x: hit.x, z: hit.z, r: this.brushWidth, a }])) this.reshapeSoon()
+    if (this.put('s', [...this.now.s, { t, x: hit.x, z: hit.z, r: this.brushWidth, a, ...this.shapeNow() }])) this.reshapeSoon()
     stroke.set = stroke.grown = performance.now()
     // A pond is poured once per press, not smeared along a drag.
     if (t === SCULPT.pond) this.stroke = null
@@ -1811,7 +1817,7 @@ export class BuildMode {
     stroke.grown = now
     if (now - stroke.set < HOLD_AFTER || !(brushGrowth.value > 0)) return
     const a = Math.min(HOLD_MOST, (stroke.held?.a ?? 0) + this.brushStrength * brushGrowth.value * since)
-    stroke.held = { t, x: stroke.x, z: stroke.z, r: this.brushWidth, a }
+    stroke.held = { t, x: stroke.x, z: stroke.z, r: this.brushWidth, a, ...this.shapeNow() }
     this.reshapeSoon()
   }
 
@@ -1832,6 +1838,19 @@ export class BuildMode {
 
   /** The sculpt kind of the brush in hand, or -1 for a scatter brush. */
   private get sculptKind(): SculptKind | -1 { return 'kind' in this.brush ? this.brush.kind : -1 }
+
+  /** The brush in hand has a shape: it raises, carves, levels or smooths. */
+  private get shaped(): boolean { return this.tool === 'land' && !this.brush.path && 'kind' in this.brush && this.brush.kind !== SCULPT.pond }
+  /** That shape shows which way it is turned. */
+  private get turns(): boolean { return this.shaped && !stencilOf(this.brushShape).round }
+  private shapeNow(): Pick<SculptStamp, 'f' | 'd'> { return this.shaped ? shapeOf(this.brushShape, this.yaw * 180 / Math.PI) : {} }
+
+  /** Give the brush a shape. With no brush in hand that has one, hills are raised with it. */
+  private chooseShape(shape: number): void {
+    this.brushShape = shape
+    if (!this.shaped) { this.brush = BRUSHES[0]; this.paths.close(); this.pickUp('land') }
+    this.renderState()
+  }
 
   /** Take a brush in hand, or put it down when it is already there. */
   private chooseBrush(brush: Brush | ScatterBrush): void {
@@ -1951,8 +1970,9 @@ export class BuildMode {
     if (!this.onCanvas(e) || this.tool === 'erase' || this.tool === 'none' || e.ctrlKey) return
     e.preventDefault()
     e.stopImmediatePropagation()
-    const step = e.deltaY > 0 ? 1 : -1
-    if (this.tool === 'land') this.sizeBy(-step)
+    // With Shift held some systems turn the wheel sideways.
+    const step = (e.deltaY || e.deltaX) > 0 ? 1 : -1
+    if (this.tool === 'land') { if (e.shiftKey && this.turns) this.turnBy(step); else this.sizeBy(-step) }
     else if (e.shiftKey) this.sizeBy(-step); else this.turnBy(step)
   }
 
@@ -2072,6 +2092,7 @@ export class BuildMode {
     for (const group of PIECE_GROUPS) this.shelf(group, PIECE_KINDS.filter(k => k.group === group).map(k => this.pickOf(k, () => this.choose(k))), group === PIECE_GROUPS[0])
     if (this.host.reshape) {
       this.shelf(LAND, BRUSHES.map(b => this.pickOf(b, () => this.chooseBrush(b))))
+      this.shelves.get(LAND)!.element.append(this.shapes.element)
       this.shelf(PLANTS, [])
     }
 
@@ -2249,6 +2270,7 @@ export class BuildMode {
       ...(this.flying ? [row('W A S D', 'Pan'), row('Q E', 'Rotate view'), row('R F', 'Tilt view')] : [row('Right-drag', 'Look around')]),
       row('Ctrl Scroll', 'Zoom'),
       ...(this.tool === 'linked' || (this.tool === 'place' && this.kind.form !== 'span') ? [row('Scroll', 'Rotate piece')] : []),
+      ...(this.turns ? [row('Shift Scroll', 'Turn brush')] : []),
       row('Ctrl Z', 'Undo'), row('Ctrl Shift Z', 'Redo'),
     ]
     this.shortcuts.replaceChildren(...lines)
@@ -2264,8 +2286,9 @@ export class BuildMode {
     this.renderHelp()
     this.renderView()
     t.cam.disabled = !this.isActive
-    t.left.dataset.tip = this.flying ? 'Turn piece left' : 'Turn piece left (Shift R)'
-    t.right.dataset.tip = this.flying ? 'Turn piece right' : 'Turn piece right (R)'
+    const held = this.tool === 'land' ? 'brush' : 'piece'
+    t.left.dataset.tip = this.flying ? `Turn ${held} left` : `Turn ${held} left (Shift R)`
+    t.right.dataset.tip = this.flying ? `Turn ${held} right` : `Turn ${held} right (R)`
     this.cameraRow.inert = !this.flying
     this.cameraRow.classList.toggle('is-off', !this.flying)
     this.everyone.element.hidden = !this.live || !this.host.room!.isBuilder
@@ -2285,7 +2308,8 @@ export class BuildMode {
     t.lift.textContent = shaping ? `${this.brushStrength} m` : `${this.lift > 0 ? '+' : ''}${this.lift} m`
     for (const b of [t.smaller, t.size, t.bigger]) b.disabled = !sized
     for (const b of [t.lower, t.lift, t.raise]) b.disabled = !lifted
-    for (const b of [t.left, t.right]) b.disabled = this.tool !== 'linked' && (!placing || this.kind.form === 'span')
+    for (const b of [t.left, t.right]) b.disabled = this.tool !== 'linked' && !this.turns && (!placing || this.kind.form === 'span')
+    this.shapes.show(this.shaped ? this.brushShape : null)
     t.share.hidden = !buildShareLinks.value
     t.share.disabled = !this.now.p.length
     t.shuffle.disabled = !placing || this.kind.form !== 'base'

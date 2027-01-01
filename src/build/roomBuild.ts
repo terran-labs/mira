@@ -86,13 +86,13 @@ const perHalf = <T>(make: () => T): Record<BuildHalf, T> => ({ p: make(), s: mak
 
 function itemOf(half: BuildHalf, wire: unknown, id: number): BuildItem {
   if (half === 'p') return { ...(wire as WirePiece), id }
-  if (half === 's') { const [t, x, z, r, a] = wire as WireStamp; return { t, x, z, r, a } as SculptStamp }
+  if (half === 's') { const [t, x, z, r, a, f] = wire as WireStamp; return { t, x, z, r, a, ...(f ? { f: Math.floor(f / 360), d: f % 360 } : {}) } as SculptStamp }
   if (half === 'c') { const [k, x, z, r, d, s, ...v] = wire as WireScatter; return { k, x, z, r, d, s, ...(v.length ? { v } : {}) } as ScatterStamp }
   return wire as WirePath
 }
 /** An item as the room holds it, or undefined when it does not pass (shared/buildState.ts cleanBuildItem). */
 export function wireOf(half: BuildHalf, item: BuildItem): unknown {
-  if (half === 's') { const s = item as SculptStamp; return cleanBuildItem(half, [s.t, s.x, s.z, s.r, s.a]) }
+  if (half === 's') { const s = item as SculptStamp; return cleanBuildItem(half, [s.t, s.x, s.z, s.r, s.a, ...(s.f ? [360 * s.f + (s.d ?? 0)] : [])]) }
   if (half === 'c') { const s = item as ScatterStamp; return cleanBuildItem(half, [s.k, s.x, s.z, s.r, s.d, s.s, ...(s.v ?? [])]) }
   return cleanBuildItem(half, item)
 }

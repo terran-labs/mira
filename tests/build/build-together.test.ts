@@ -20,6 +20,7 @@ import { BuildMode, type BuildHost } from '../../src/build/BuildMode'
 import { MAX_PIECES, PIECE_KINDS, STOREY, pieceTops } from '../../src/build/playerBase'
 import { RoomBuild } from '../../src/build/roomBuild'
 import { decodeBase, encodeBase } from '../../src/build/shareBase'
+import { STENCILS } from '../../src/world/terrain/stencils'
 import { MAX_DRY_POCKETS } from '../../src/world/water/dryPocket'
 import { joinRoom } from './joinRoom'
 
@@ -703,6 +704,34 @@ describe('somebody else\'s ground', () => {
     expect(host.me.reshaped).toBe(made + 1)
     host.undo()
     expect(laid().length, 'one press, one undo').toBe(before)
+  })
+
+  // The bugs these catch (#1822): a shape chosen and a round hill made, a friend who sees another hill, and a ramp smeared along a drag.
+  it('raises a hill of the shape in hand, turned as it was, on every screen', () => {
+    const host = player('Host', HOST), sam = player('Sam', SAM)
+    play(500, host, sam); host.brush(-600, 600); play(500, host, sam)
+    const mode = host.dock as unknown as { chooseShape(i: number): void; turnBy(steps: number): void; beginStroke(hit: object): void; paint(hit: object): void; onPointerUp(e: object): void }
+    const land = (who: Player) => who.copy.land(KEY)!, ramp = STENCILS.findIndex(s => s.once), ridge = STENCILS.findIndex(s => s.name === 'Ridge')
+    const press = (...xs: number[]) => {
+      host.on(() => { mode.beginStroke({ x: xs[0], y: 30, z: 0 }); for (const x of xs.slice(1)) mode.paint({ x, y: 30, z: 0 }); mode.onPointerUp({ pointerType: 'mouse' }) })
+      play(600, host, sam)
+    }
+    expect(host.dock.toolButtons.right.disabled, 'a round brush has no way round').toBe(true)
+    host.on(() => mode.chooseShape(ridge)); play(50, host)
+    expect(host.dock.toolButtons.right.disabled).toBe(false)
+    host.on(() => mode.turnBy(2)); play(50, host)
+    expect(host.me.lit).toMatchObject({ shape: ridge, turn: Math.PI / 6 })
+    press(0, 40)
+    expect(land(host).slice(1).map(s => [s.x, s.f, s.d])).toEqual([[0, ridge, 30], [40, ridge, 30]])
+    host.on(() => mode.chooseShape(ramp))
+    press(200, 240, 280)
+    expect(land(host).slice(3).map(s => [s.x, s.f, s.d]), 'one ramp for one press').toEqual([[200, ramp, 30]])
+    expect(land(sam)).toEqual(land(host))
+    // A pond has no shape, and a shape chosen with one in hand takes up the brush that raises hills.
+    host.brush(500, 500, 4); play(500, host, sam)
+    expect(land(host).at(-1)).not.toHaveProperty('f')
+    host.on(() => mode.chooseShape(ridge)); press(-300)
+    expect(land(host).at(-1)).toMatchObject({ t: 0, x: -300, f: ridge })
   })
 
   it('carries a road on while somebody else lays theirs', () => {

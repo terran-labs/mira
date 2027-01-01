@@ -347,7 +347,7 @@ describe('a room carries its host\'s build', () => {
       id: 1e9 - i, k: 'span', x: -8191.99, y: -5999.99, z: -8191.99, r: -999.9999, s: 1.799, g: 0,
       x2: -8170.01, y2: -5999.99, z2: -8170.01, g2: 0, seed: 0xffffffff, c: 'volcanic',
     }))
-    const wide = Array.from({ length: MAX_BUILD_STAMPS }, () => [3, -8191.9, -8191.9, 159.9, -1999.9])
+    const wide = Array.from({ length: MAX_BUILD_STAMPS }, () => [3, -8191.9, -8191.9, 159.9, -1999.9, 2145])
     const thick = Array.from({ length: MAX_BUILD_SCATTER }, () => [0, -8191.9, -8191.9, 159.9, 0.5, 2147483646, -8191.9, -8191.9, -8191.9, -8191.9])
     const long = [...Array.from({ length: MAX_BUILD_ROADS }, () => Array.from({ length: MAX_BUILD_ROAD_POINTS * 2 }, () => -8191.9)), ...Array.from({ length: MAX_BUILD_RIVERS }, () => [-8191.9, -8191.9])]
     for (const [half, list] of [['p', cleanBuildPieces(full)], ['s', cleanBuildStamps(wide)], ['c', cleanBuildScatter(thick)], ['r', cleanBuildPaths(long)]] as const) {

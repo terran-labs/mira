@@ -65,7 +65,10 @@ export interface WirePiece {
   id: number; k: string; x: number; y: number; z: number; r: number; s: number; g: 0 | 1
   x2?: number; y2?: number; z2?: number; g2?: 0 | 1; seed?: number; c?: string
 }
-export type WireStamp = [t: number, x: number, z: number, r: number, a: number]
+export type WireStamp = [t: number, x: number, z: number, r: number, a: number, shape?: number]
+/** The shapes a brush may have (src/world/terrain/stencils.ts STENCILS). A stroke of the first, the round one, is sent without it;
+ *  for the others it is 360 times the shape and the degrees it is turned, one number so that a full part stays under the room's message limit. */
+export const BRUSH_SHAPES = 6
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const within = (v: unknown, limit: number): v is number => num(v) && Math.abs(v) <= limit
@@ -132,19 +135,20 @@ export function cleanBuildPieces(raw: unknown): WirePiece[] {
   return out
 }
 
-/** Stamps from untrusted JSON, as `[t, x, z, r, a]`; anything else is dropped. */
+/** Stamps from untrusted JSON, as `[t, x, z, r, a]` and the shape where it has one; anything else is dropped. */
 export function cleanBuildStamps(raw: unknown): WireStamp[] {
   if (!Array.isArray(raw)) return []
   const out: WireStamp[] = []
   let ponds = 0
   for (const item of raw) {
     if (out.length >= MAX_BUILD_STAMPS) break
-    if (!Array.isArray(item) || item.length !== 5) continue
-    const [t, x, z, r, a] = item as unknown[]
+    if (!Array.isArray(item) || (item.length !== 5 && item.length !== 6)) continue
+    const [t, x, z, r, a, shape] = item as unknown[]
     if (t !== 0 && t !== 1 && t !== 2 && t !== 3 && t !== 4) continue
+    if (item.length === 6 && (t === 4 || !Number.isInteger(shape) || (shape as number) < 360 || (shape as number) >= 360 * BRUSH_SHAPES)) continue
     if (t === 4 && ++ponds > MAX_BUILD_PONDS) continue
     if (!within(x, FAR) || !within(z, FAR) || !num(r) || !within(a, 4000)) continue
-    out.push([t, round(x, 1), round(z, 1), round(Math.max(8, Math.min(160, r)), 1), round(Math.max(-2000, a), 1)])
+    out.push([t, round(x, 1), round(z, 1), round(Math.max(8, Math.min(160, r)), 1), round(Math.max(-2000, a), 1), ...(item.length === 6 ? [shape as number] : []) as [number?]])
   }
   return out
 }
