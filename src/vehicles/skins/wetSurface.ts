@@ -209,9 +209,9 @@ export function addWetSurface(material: T.Material, owner: T.Object3D | null, da
   const { irradiance } = draw
   material.setupMaterialLightings = function (builder) {
     const lighting = original.call(this, builder)
-    // Three r187 supplies the render's lightsNode, currently absent from its TS declarations.
-    const { lightsNode } = builder as typeof builder & { lightsNode?: { getScope(): T.LightsNode } }
-    if (lightsNode?.getScope().getLights().some(light => light instanceof T.HemisphereLight)) lighting.push(irradiance)
+    // Three supplies the render's lightsNode, currently absent from its TS declarations.
+    const { lightsNode } = builder as typeof builder & { lightsNode?: T.LightsNode }
+    if (lightsNode?.getLights().some(light => light instanceof T.HemisphereLight)) lighting.push(irradiance)
     return lighting
   }
   coatings.add(material)

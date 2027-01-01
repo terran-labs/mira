@@ -21,8 +21,14 @@
  * key lists first, then prompts, so a prompt is added below what is already shown and nothing on
  * screen moves when it appears. Rows fade in and out where they stand; nothing slides.
  *
+ * Daydream (issue 1084): while the game drives, the gear list above is hidden (#499), so the stack
+ * stands at the top of the corner and holds two lines only: "Esc Unlock controls" while the cursor
+ * is captured, then "Daydreaming" directly under it. It fades there and back with the Daydream
+ * HUD's own timing.
+ *
  * `update()` runs every frame and touches the DOM only when the rows or their anchor change.
  */
+import { bungeeAllowed } from '../gear/bungee/params'
 import type { PilotingAction } from './PilotingHints'
 import { keycap } from './keycap'
 
@@ -40,6 +46,8 @@ export interface HelpEntry {
   readonly text: string
   readonly learned?: boolean
   readonly action?: HelpAction
+  /** Said to a screen reader by something else (Daydream's status line), so not read here too. */
+  readonly quiet?: boolean
 }
 
 /** What the stack reads about play, each frame. */
@@ -54,6 +62,8 @@ export interface HelpState {
   readonly flight: boolean
   /** Flip upright would act now (Vehicle.canFlip). */
   readonly canFlip: boolean
+  /** Lift me out would act now: there is no way to drive out (Vehicle.canLift). */
+  readonly canLift?: boolean
   /** Sunk in lava or water: what floats this vehicle out (PlayHints.sunk). */
   readonly sunk: 'zorb' | 'wings' | null
   /** Driven and going nowhere, where the Zorb would roll it clear (PlayHints.wedged). */
@@ -65,11 +75,15 @@ export interface HelpState {
   readonly jetIntro: boolean
   /** A jet hovering slowly near the ground, where Space (flight mode) is what gets it going. */
   readonly nearPad?: boolean
-  /** True while the Grapple cord is attached so V pays out the cord instead of switching vehicles (#735). */
+  /** Hide tow invitations while the player already has a Grapple attached. */
   readonly grappleAttached?: boolean
   readonly tipsDisabled?: boolean
   readonly toFly?: boolean
   readonly subMode?: 'dive' | 'sub' | null
+  /** True while a nearby whale shark has greeted the player and is inviting a grapple tow (#1150). */
+  readonly whaleSharkInvite?: boolean
+  /** The game is driving for an idle player (Daydream): the corner holds only the way out and the notice. */
+  readonly daydream?: boolean
 }
 
 /** E up and Q down, as Jet.ts JET_LIFT_KEYS (1) sets them; not imported, to keep the jet out of the HUD's bundle. */
@@ -83,6 +97,7 @@ const CAPS_THR = ['THR +', 'THR −'] as const
 const CAPS_DOWN_S = ['↓', 'S'] as const
 const CAPS_STICK_DOWN = ['Stick ↓'] as const
 const CAPS_SPACE = ['Space'] as const
+const CAPS_SHIFT = ['Shift'] as const
 const CAPS_SP = ['SP'] as const
 const CAPS_MODE = ['MODE'] as const
 const CAPS_UP = [UP] as const
@@ -92,6 +107,9 @@ const CAPS_ZORB = ['ZORB'] as const
 const CAPS_WINGS = ['WINGS'] as const
 const CAPS_U = ['U'] as const
 const CAPS_FLIP = ['FLIP'] as const
+const CAPS_LIFT = ['LIFT'] as const
+const CAPS_G = ['G'] as const
+const CAPS_GRAPPLE = ['GRAPPLE'] as const
 
 /** The jet's keys on a keyboard, in order. Pull back (S) is nose up in flight (Input.poll: y is W minus S). */
 export const JET_KEYS: readonly { caps: readonly string[]; hover: string; flight: string }[] = [
@@ -115,8 +133,40 @@ export const JET_TOUCH: readonly { caps: readonly string[]; hover: string; fligh
 export function helpEntries(s: HelpState): HelpEntry[] {
   const out: HelpEntry[] = []
   if (s.locked) out.push({ id: 'unlock', kind: 'keys', priority: 99, caps: CAPS_ESC, text: 'Unlock controls' })
-  if (s.nearPad && !s.grappleAttached) out.unshift({ id: 'vehicles', kind: 'keys', priority: 30, caps: s.touch ? CAPS_EMPTY : CAPS_V, text: 'Switch vehicle', action: 'vehicles' })
+  // Daydream: nobody is driving, so no key list or prompt applies. The notice is plain words, no cap.
+  if (s.daydream) { out.push({ id: 'daydream', kind: 'keys', priority: 100, caps: CAPS_EMPTY, text: 'Daydreaming', quiet: true }); return out }
+  if (s.nearPad) out.unshift({ id: 'vehicles', kind: 'keys', priority: 30, caps: s.touch ? CAPS_EMPTY : CAPS_V, text: 'Switch vehicle', action: 'vehicles' })
   if (!s.kind || s.tipsDisabled) return out
+  if (s.kind === 'rey' && !s.zorbed && s.touch) {
+    // A phone has room for five short rows between the gear drum and the minimap, and its buttons
+    // carry their own names, so the list keeps one row a button and leaves the reel, the let go
+    // and the stick to the buttons themselves (#1753).
+    if (bungeeAllowed.value) out.push({ id: 'rey.hook', kind: 'keys', priority: 10, caps: ['HOOK'], text: 'Grapple by default' })
+    out.push({ id: 'rey.board', kind: 'keys', priority: 13, caps: ['BOARD'], text: s.flight ? 'Step off' : 'Hoverboard' })
+    out.push({ id: 'rey.jump', kind: 'keys', priority: 14, caps: [s.flight ? 'Hold BRAKE' : 'BRAKE'], text: s.flight ? 'Ollie' : 'Jump, vault' })
+    out.push({ id: 'rey.glide', kind: 'keys', priority: 17, caps: ['Hold BRAKE'], text: 'Glider' })
+    if (!s.grappleAttached) out.push({ id: 'rey.greet', kind: 'keys', priority: 19, caps: ['WAVE'], text: 'High-five a Yeti' })
+  } else if (s.kind === 'rey' && !s.zorbed) {
+    if (bungeeAllowed.value) {
+      out.push({ id: 'rey.hook', kind: 'keys', priority: 10, caps: ['Click', 'L'], text: 'Grapple equipped by default' })
+      out.push({ id: 'rey.reel', kind: 'keys', priority: 11, caps: ['Hold L'], text: 'Tow fast uphill or on flats' })
+      out.push({ id: 'rey.release', kind: 'keys', priority: 12, caps: CAPS_G, text: 'Slingshot past the anchor' })
+    }
+    // `flight` is the board key's state: for Rey, riding the hoverboard (#1753). The rows name
+    // the controls as they are on the ride and on foot, so nothing listed does something else.
+    if (s.flight) {
+      out.push({ id: 'rey.board', kind: 'keys', priority: 13, caps: CAPS_SHIFT, text: 'Step off the board' })
+      out.push({ id: 'rey.jump', kind: 'keys', priority: 14, caps: ['Hold Space'], text: 'Crouch, let go to ollie' })
+      out.push({ id: 'rey.slide', kind: 'keys', priority: 15, caps: ['S', 'A', 'D'], text: 'Brake and turn to power slide' })
+      out.push({ id: 'rey.grab', kind: 'keys', priority: 16, caps: ['Q', 'E'], text: 'Grab in the air, switch stance on a rail' })
+    } else {
+      out.push({ id: 'rey.board', kind: 'keys', priority: 13, caps: CAPS_SHIFT, text: 'Hoverboard' })
+      out.push({ id: 'rey.jump', kind: 'keys', priority: 14, caps: CAPS_SPACE, text: 'Jump, vault and wall run' })
+    }
+    out.push({ id: 'rey.glide', kind: 'keys', priority: 17, caps: ['Hold Space'], text: 'Overhead glider while falling' })
+    out.push({ id: 'rey.wing', kind: 'keys', priority: 18, caps: ['A', 'D', 'W', 'S'], text: 'Glider: bank, dive, flare' })
+    if (!s.grappleAttached) out.push({ id: 'rey.greet', kind: 'keys', priority: 19, caps: ['N'], text: 'High-five a nearby Yeti' })
+  }
   const jet = s.kind === 'jet' && !s.zorbed, mode = s.flight ? 'flight' : 'hover'
   if (jet && (s.touch ? !s.jetIntro : s.locked)) {
     out.push({ id: 'jet.throttle', kind: 'keys', priority: 10, caps: s.touch ? CAPS_THR : CAPS_EQ, text: s.flight ? 'Tap twice: full / zero throttle' : 'Hold to climb / descend' })
@@ -146,8 +196,11 @@ export function helpEntries(s: HelpState): HelpEntry[] {
   }
   if (s.sunk === 'zorb') out.push({ id: 'zorb', kind: 'prompt', priority: 21, caps: s.touch ? CAPS_ZORB : CAPS_Z, text: s.touch ? 'Floats you out' : 'Zorb floats you out', action: 'zorb' })
   else if (s.sunk === 'wings') out.push({ id: 'wings', kind: 'prompt', priority: 21, caps: s.touch ? CAPS_WINGS : CAPS_SPACE, text: s.touch ? 'Lift you out' : 'Wings lift you out' })
-  else if (s.wedged) out.push({ id: 'zorb', kind: 'prompt', priority: 21, caps: s.touch ? CAPS_ZORB : CAPS_Z, text: s.touch ? 'Rolls you clear' : 'Zorb rolls you clear', action: 'zorb' })
+  // Shut in with no way to drive out (#542), Lift me out below is the answer: a ball may not clear the walls.
+  else if (s.wedged && !(s.canLift && (s.touch || s.locked))) out.push({ id: 'zorb', kind: 'prompt', priority: 21, caps: s.touch ? CAPS_ZORB : CAPS_Z, text: s.touch ? 'Rolls you clear' : 'Zorb rolls you clear', action: 'zorb' })
   if (s.canFlip && (s.touch || s.locked)) out.push({ id: 'flip', kind: 'prompt', priority: 22, caps: s.touch ? CAPS_FLIP : CAPS_U, text: s.touch ? 'Sets you upright' : 'Flip upright', action: 'flip' })
+  else if (s.canLift && (s.touch || s.locked)) out.push({ id: 'lift', kind: 'prompt', priority: 22, caps: s.touch ? CAPS_LIFT : CAPS_U, text: s.touch ? 'Lifts you out' : 'Lift me out', action: 'flip' })
+  if (s.whaleSharkInvite && !s.grappleAttached) out.push({ id: 'whale-shark-tow', kind: 'prompt', priority: 23, caps: s.touch ? CAPS_GRAPPLE : CAPS_G, text: 'Hook on for a tow' })
   if (s.kind === 'hovercraft' && !s.zorbed && s.subMode) {
     if (s.subMode === 'sub') out.push({ id: 'hovercraft.trim', kind: 'keys', priority: 31, caps: s.touch ? CAPS_ARROWS : CAPS_EQ, text: 'Surface / dive' })
     out.push({ id: 'hovercraft.mode', kind: 'prompt', priority: 32, caps: s.touch ? CAPS_MODE : CAPS_SP, text: s.subMode === 'sub' ? 'Switch to hover' : 'Switch to sub', action: 'flight' })
@@ -185,11 +238,16 @@ function pilotingAction(id: string, flight: boolean): PilotingAction | undefined
   }
 }
 
-/** Where the stack hangs: under the column's rows (desktop, cursor free) or under the gear drum. */
-export type HelpAnchor = 'column' | 'drum'
+/**
+ * Where the stack hangs: under the column's rows (desktop, cursor free), under the gear drum, or at
+ * the top of the corner, where the drum starts, while Daydream hides the drum.
+ */
+export type HelpAnchor = 'column' | 'drum' | 'corner'
 
 /** How long a row takes to fade in or out, and the stack to change anchor, ms (hud-column.css). */
 export const HELP_FADE_MS = 160
+/** The same for a move to or from the corner: the Daydream HUD's fade (hud-column.css, #499). */
+export const DAYDREAM_FADE_MS = 220
 
 function sameCaps(a: readonly string[], b: readonly string[]): boolean {
   if (a === b) return true
@@ -256,7 +314,10 @@ export class ContextHelp {
       // A change of anchor with rows on screen: fade the stack out where it is, then in at the new
       // place, rather than slide it.
       const shown = this.rows.length > 0 && !this.element.hidden
-      if (this.moveAt === 0 && shown && this.anchor) { this.moveAt = t + HELP_FADE_MS; this.element.classList.add('is-moving') }
+      // To or from the corner the stack keeps time with the gear list fading beside it.
+      const dreamy = anchor === 'corner' || this.anchor === 'corner'
+      if (this.moveAt === 0) { if (dreamy) this.element.classList.add('is-daydream-fade'); else this.element.classList.remove('is-daydream-fade') }
+      if (this.moveAt === 0 && shown && this.anchor) { this.moveAt = t + (dreamy ? DAYDREAM_FADE_MS : HELP_FADE_MS); this.element.classList.add('is-moving') }
       if (this.moveAt && t < this.moveAt) return
       this.moveAt = 0; this.anchor = anchor; this.element.dataset.anchor = anchor
       // The new place starts from what applies there, without the rows of the old one fading.
@@ -310,6 +371,7 @@ export class ContextHelp {
       el.addEventListener('click', () => { this.act(action); el.blur() })
     }
     el.className = 'hh-row'; el.dataset.id = entry.id; el.dataset.kind = entry.kind
+    if (entry.quiet) el.setAttribute('aria-hidden', 'true')
     this.fill(el, entry)
     if (entry.learned) this.setLearned(el, entry)
     return el
@@ -321,10 +383,13 @@ export class ContextHelp {
   }
 
   private fill(el: HTMLElement, entry: HelpEntry): void {
-    const caps = document.createElement('span'); caps.className = 'hh-caps'
-    caps.append(...entry.caps.map(keycap))
     const text = document.createElement('span'); text.className = 'hh-text'; text.textContent = entry.text
-    el.replaceChildren(caps, text)
+    // A row with no cap is words alone, from the column's left edge (hud-column.css, .is-plain).
+    if (entry.caps.length) {
+      const caps = document.createElement('span'); caps.className = 'hh-caps'
+      caps.append(...entry.caps.map(keycap))
+      el.classList.remove('is-plain'); el.replaceChildren(caps, text)
+    } else { el.classList.add('is-plain'); el.replaceChildren(text) }
     // A prompt's lit node on the column's spine (hud-column.css), as a switch that is on.
     if (entry.kind === 'prompt') { const pip = document.createElement('i'); pip.className = 'hh-pip'; pip.setAttribute('aria-hidden', 'true'); el.append(pip) }
   }

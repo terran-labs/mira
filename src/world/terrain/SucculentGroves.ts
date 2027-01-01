@@ -24,9 +24,11 @@ import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../core/quality'
+import { retire } from '../../core/retire'
 import { applyCurve, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import { stationaryHistory } from './chainSlots'
+import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 import { addPartingPlants, landPartKey, landPartPatch, landPartingPosition, type PartingPlant } from './landParting'
 import type { TerrainData } from './generate'
 import { buildGrottoLayout } from './Grottos'
@@ -38,7 +40,7 @@ import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 import { structuralOccupancy } from './sceneryOccupancy'
 import { materializationPointOf } from './spawn'
-import { useAdaptiveRoughEnvironment } from './vegBlend'
+import { rootInGround, useAdaptiveRoughEnvironment } from './vegBlend'
 
 /** Mire / swamp biome look index (`terrain.look === 8`). */
 export const LOOK_MIRE = 8
@@ -443,7 +445,7 @@ export function buildMixedSucculentLayout(
   wet: (x: number, z: number) => boolean,
   existingGrottos?: readonly { x: number; z: number; plants?: readonly unknown[] }[],
 ): MixedSucculentLayout {
-  if (Math.round(data.settings.look) !== LOOK_MIRE) {
+  if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'flora:mire-succulents')) {
     return { paddles: [], rosettes: [], groveCenters: [] }
   }
 
@@ -687,6 +689,7 @@ export class SucculentGroves implements System {
     // meshes carry no patch and are placed exactly as before: their trunks stop a hull under a
     // canopy it drives beneath (#568).
     this.material.positionNode = landPartingPosition()
+    rootInGround(this.material, { layers: { shore: true }, reach: 0.3 })
     Object.assign(this.material, { stationaryPositionHistory: stationaryHistory() })
     applyCurve(this.material)
 
@@ -819,7 +822,7 @@ export class SucculentGroves implements System {
         for (const mesh of [m0, m1]) {
           const patch = landPartPatch()
           mesh.userData.partPatch = patch
-          bucket.rosettes.forEach((r, i) => this.partList.push({ x: r.x, y: r.y, z: r.z, key: landPartKey(patch, i), reach: r.canopyRadius }))
+          bucket.rosettes.forEach((r, i) => this.partList.push({ x: r.x, y: r.y, z: r.z, keys: [landPartKey(patch, i)], reach: r.canopyRadius }))
         }
         m1.visible = false
         root.add(m0, m1)
@@ -1066,8 +1069,7 @@ export class SucculentGroves implements System {
     for (let i = 0; i < this.groves.length; i++) {
       const g = this.groves[i]
       this.group.remove(g.root)
-      for (const m of g.lod0) m.dispose()
-      for (const m of g.lod1) m.dispose()
+      retire(...g.lod0, ...g.lod1)
     }
     this.groves = []
     this.items = []

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { BOT_ID_BASE, encodeState } from '../../shared/protocol'
 import { NetClient } from '../../src/net'
+import { params } from '../../shared/params'
 
 // Exercise the real network entry points without constructing a renderer or opening sockets.
 function fixture() {
@@ -60,6 +61,58 @@ describe('materialize hold in networking', () => {
     expect(net.arrivalPlacementPending).toBe(false)
   })
 
+  it('uses a raised deck only for the visit that requested it (#1534)', () => {
+    const { net, player } = fixture()
+    const teleport = vi.fn(), pad = { position: { x: 2, y: 31, z: 3 }, heading: 0 }
+    Object.assign(player, { teleport, restHeight: () => 1.2 })
+    const terrain = { size: 2048, wrapSize: 2048, heightAt: () => -10 }
+    Object.assign(net, { kind: 'buggy', slot: 0, ctx: { ...net.ctx, terrain,
+      arrivalStart: () => ({ ...pad, deckY: 30, beside: [] }),
+    } })
+    net.placePlayerAtMaterialization(net.askedStart([]), [])
+    expect(teleport.mock.calls[0][0].y).toBeCloseTo(31.2)
+    expect(net.probePlayerMaterialization(3, 3).surfaceY).toEqual(-10)
+    net.ctx.arrivalStart = undefined
+    net.askedStart([])
+    expect(net.probePlayerMaterialization(2, 3).surfaceY).toEqual(-10)
+  })
+
+  it('starts a wheeled vehicle on an ice floe over deep water, and off the floe refuses that water (#1019)', () => {
+    // The bug: only the seabed and the sea were counted, so a start on a slab was moved to the shore or sunk.
+    const { net, player } = fixture()
+    const teleport = vi.fn()
+    Object.assign(player, { teleport, restHeight: () => 1.2 })
+    Object.assign(net, {
+      kind: 'buggy', slot: 0,
+      ctx: { ...net.ctx, terrain: {
+        size: 2048, wrapSize: 2048, heightAt: () => -20, liquidKindAt: () => 'water', liquidHeightAt: () => 0, normalAt: () => ({ y: 1 }),
+        floeTopAt: (x: number, z: number) => Math.hypot(x, z) < 40 ? 0.5 : -Infinity,
+        spawnPoint: () => ({ position: { x: 300, y: 4, z: 300 }, heading: 0 }),
+      } },
+    })
+    net.placePlayerAtMaterialization({ position: { x: 2, y: 0.5, z: 3 }, heading: 0.7 }, [])
+    const [at, heading] = teleport.mock.calls[0]
+    expect([at.x, at.y, at.z, heading]).toEqual([2, 1.7, 3, 0.7])
+    expect(net.probePlayerMaterialization(60, 0)).toBeNull()
+  })
+
+  it('leaves a start on the sea at the surface when a wave passes over it, and one on the bed on the bed (#1065)', () => {
+    // The bug: the crest was higher than the start chosen a moment before, and the Hovercraft was set on the bottom, 58 m down.
+    const start = (y: number, bed: number) => {
+      const { net, player } = fixture(), teleport = vi.fn()
+      Object.assign(player, { teleport, restHeight: () => 1.2 })
+      Object.assign(net, { kind: 'hovercraft', slot: 0, ctx: { ...net.ctx, terrain: {
+        size: 2048, wrapSize: 2048, heightAt: () => bed, liquidKindAt: () => 'water', liquidHeightAt: () => 0.6, normalAt: () => ({ y: 1 }),
+        spawnPoint: () => ({ position: { x: 300, y: 4, z: 300 }, heading: 0 }),
+      } } })
+      net.placePlayerAtMaterialization({ position: { x: 2, y, z: 3 }, heading: 0 }, [])
+      return teleport.mock.calls[0][0].y
+    }
+    expect(start(0, -58)).toBeGreaterThan(0)
+    expect(start(-57, -58)).toBeCloseTo(-56.8)
+    expect(start(-0.8, -2)).toBeCloseTo(-0.8)
+  })
+
   it('lands clear of a player and a bot it has heard from but does not draw yet (#1197)', () => {
     const { net } = fixture()
     const pad = { x: 100, y: 2, z: 100 }, place = vi.fn(() => pad)
@@ -108,6 +161,118 @@ describe('materialize hold in networking', () => {
     } finally { now.mockRestore() }
   })
 
+  it("asks a link's start again once it hears who stands there, and only the people (#1065)", () => {
+    const { net } = fixture()
+    const at = (x: number) => ({ position: { x, y: 2, z: 3, clone: () => ({ x, y: 2, z: 3 }) }, heading: 0, beside: [] }), alone = at(1), clear = at(20)
+    const place = vi.fn((_pad: unknown, _occupants: unknown[]) => ({ x: 1, y: 2, z: 3 })), arrivalStart = vi.fn((_others: readonly unknown[], again?: boolean) => again ? clear : alone)
+    Object.assign(net, {
+      arrivalSpawnNeeded: true, pendingPadStack: null, players: new Map([1, 2, BOT_ID_BASE].map(id => [id, { id }])),
+      ctx: { ...net.ctx, terrain: {}, restoreArrivalPose: () => false, onFreshArrival: () => {}, arrivalStart },
+      placePlayerAtMaterialization: place, spawnRemote: () => ({ push: () => {} }),
+    })
+    net.placeArrivalAfterWelcome()
+    const input = { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: false }
+    for (const id of [2, BOT_ID_BASE]) net.onState(encodeState({ id, bot: id === BOT_ID_BASE, t: 1, p: [id === 2 ? 1 : 9, 2, 3], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], input }).buffer)
+    expect(place.mock.calls.map(call => call[0])).toEqual([alone, clear])
+    expect(arrivalStart.mock.calls).toEqual([[[], false], [[{ x: 1, y: 2, z: 3, human: true }], true]])
+  })
+
+  it("puts a friend at the pad, among the pad's own places, when a link's animal has no room for one more (#1065)", () => {
+    const { net } = fixture(), at = (x: number) => ({ position: { x, y: 2, z: 3, clone: () => ({ x, y: 2, z: 3 }) }, heading: 0 }), pad = at(50)
+    const place = vi.fn((_pad: unknown, _occupants: unknown[]) => ({ x: 1, y: 2, z: 3 }))
+    Object.assign(net, {
+      arrivalSpawnNeeded: true, pendingPadStack: null, players: new Map([1, 2].map(id => [id, { id }])),
+      ctx: { ...net.ctx, terrain: { materializationPoint: () => pad }, restoreArrivalPose: () => false, onFreshArrival: () => {}, arrivalStart: (_others: unknown, again?: boolean) => again ? null : { ...at(1), beside: [{ x: 8, z: 3 }] } },
+      placePlayerAtMaterialization: place, spawnRemote: () => ({ push: () => {} }),
+    })
+    net.placeArrivalAfterWelcome()
+    const input = { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: false }
+    net.onState(encodeState({ id: 2, t: 1, p: [1, 2, 3], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], input }).buffer)
+    expect(place.mock.calls.at(-1)![0]).toBe(pad)
+    expect(net.besideStart).toBeUndefined()
+  })
+
+  it("chooses a link's start once more as the cover lifts, and never moves a visitor who has none (#1065)", () => {
+    const { net } = fixture(), at = (x: number) => ({ position: { x, y: 0, z: 3 }, heading: 0, beside: [{ x: x + 8, z: 3 }] })
+    const place = vi.fn(), arrivalStart = vi.fn((_others: readonly unknown[], again?: boolean | string) => again === 'lifting' ? at(20) : undefined)
+    Object.assign(net, { ctx: { ...net.ctx, terrain: {}, arrivalStart }, placePlayerAtMaterialization: place })
+    net.placeAsCoverLifts()
+    expect(arrivalStart).not.toHaveBeenCalled()
+    net.besideStart = []
+    net.placeAsCoverLifts()
+    expect(arrivalStart.mock.calls).toEqual([[[], 'lifting']])
+    expect(place.mock.calls[0][0].position.x).toBe(20)
+    expect(net.besideStart).toEqual([{ x: 28, z: 3 }])
+    // No better answer: they stay where they are.
+    arrivalStart.mockImplementation(() => undefined)
+    net.placeAsCoverLifts()
+    expect(place).toHaveBeenCalledTimes(1)
+  })
+
+  it("puts nobody anywhere while a link's start is looked for, and at once when the entry waits no longer (#1065)", async () => {
+    for (const hurry of [false, true]) {
+      const { net } = fixture(), at = (x: number) => ({ position: { x, y: 2, z: 3, clone: () => ({ x, y: 2, z: 3 }) }, heading: 0, beside: [] }), ends: (() => void)[] = []
+      const place = vi.fn((_pad: unknown, _occupants: unknown[]) => ({ x: 1, y: 2, z: 3 })), fresh = vi.fn(), look = vi.fn((_others: readonly unknown[], _again?: boolean | string) => new Promise<void>(done => { ends.push(done) }))
+      const alone = at(1), clear = at(20), input = { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: false }
+      Object.assign(net, {
+        conn: { state: 'open' }, arrivalSpawnNeeded: true, pendingPadStack: null, players: new Map([1, 2].map(id => [id, { id }])),
+        ctx: { ...net.ctx, terrain: {}, restoreArrivalPose: () => false, onFreshArrival: fresh, arrivalLook: look, arrivalStart: (_others: unknown, again?: boolean) => again ? clear : alone },
+        placePlayerAtMaterialization: place, spawnRemote: () => ({ push: () => {} }), sendState: () => {}, sendHeartbeat: () => {},
+      })
+      net.placeArrivalAfterWelcome()
+      net.placeArrivalAfterWelcome() // As every frame asks.
+      expect([place.mock.calls.length, fresh.mock.calls.length, look.mock.calls.length, net.arrivalPlacementPending]).toEqual([0, 1, 1, true])
+      if (!hurry) {
+        ends[0]()
+        await new Promise(done => setTimeout(done))
+        expect(place.mock.calls.map(call => call[0])).toEqual([alone])
+        // Somebody is heard from: looked for again, and no place is given out before that is over either.
+        net.onState(encodeState({ id: 2, t: 1, p: [1, 2, 3], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], input }).buffer)
+        expect([place.mock.calls.length, look.mock.calls.length, net.arrivalPlacementPending]).toEqual([1, 2, true])
+        ends[1]()
+        await new Promise(done => setTimeout(done))
+        expect(place.mock.calls.map(call => call[0])).toEqual([alone, clear])
+      } else {
+        net.finishArrivalPlacement()
+        expect(place.mock.calls[0][0]).toBe(alone)
+        const before = place.mock.calls.length
+        for (const end of ends) end()
+        await new Promise(done => setTimeout(done))
+        expect(place, 'the look ends after the car was put down').toHaveBeenCalledTimes(before)
+      }
+      expect(net.arrivalPlacementPending).toBe(false)
+    }
+  })
+
+  it("places a visitor of a link anew after a drop, and again where the host set the hour during the first look (#1065)", async () => {
+    const at = { position: { x: 1, y: 2, z: 3, clone: () => ({ x: 1, y: 2, z: 3 }) }, heading: 0, beside: [] }, hour = params.get('sun.timeOfDay')!.value
+    const looks = (more = {}) => {
+      const { net } = fixture(), ends: (() => void)[] = [], asked = vi.fn((_others: unknown, _again?: boolean) => at)
+      Object.assign(net, {
+        conn: { state: 'open' }, arrivalSpawnNeeded: true, pendingPadStack: null, players: new Map([[1, { id: 1 }]]), game: { host: 2 },
+        ctx: { ...net.ctx, terrain: {}, restoreArrivalPose: () => false, onFreshArrival: vi.fn(), arrivalLook: () => new Promise<void>(done => { ends.push(done) }), arrivalStart: asked },
+        placePlayerAtMaterialization: vi.fn(() => ({ x: 1, y: 2, z: 3 })), sendState: () => {}, sendHeartbeat: () => {}, ...more,
+      })
+      net.placeArrivalAfterWelcome()
+      return { net, ends, asked }
+    }
+    try {
+      const { net, ends, asked } = looks()
+      net.onMessage({ type: 'param', id: 'sun.timeOfDay', value: 9, from: 2 })
+      ends[0]()
+      await new Promise(done => setTimeout(done))
+      expect(asked.mock.calls.map(call => !!call[1])).toEqual([false])
+      net.finishArrivalPlacement()
+      expect(asked.mock.calls.map(call => !!call[1]), 'the place was looked for at the old hour').toEqual([false, true])
+    } finally { params.set('sun.timeOfDay', hour, 'remote') }
+    // The connection goes in the middle of it: nobody is put anywhere, and the next welcome looks for them again.
+    const { net, ends, asked } = looks({ clearPendingReports: () => {}, leaveVoiceRoom: () => {}, noteDrop: () => {}, clock: { now: () => 1, reset: () => {} }, botKinds: new Map() })
+    try { net.onDisconnect() } catch { /* The rest of what a drop clears is not in this fixture. */ }
+    ends[0]()
+    await new Promise(done => setTimeout(done))
+    expect([asked.mock.calls.length, net.arrivalSpawnNeeded, net.looking]).toEqual([0, true, undefined])
+  })
+
   it('stops waiting for someone who never says where they are', () => {
     const { net } = fixture()
     let clock = 1000
@@ -151,6 +316,36 @@ describe('materialize hold in networking', () => {
     expect(teleport.mock.calls[0][0].z).toBe(-8)
   })
 
+  it.each([
+    { ground: 8, liquid: 4, y: 9 },
+    { ground: 2, liquid: 12, y: 13 },
+    { ground: 2, liquid: 3, y: 6 },
+  ])('keeps the drive above new ground $ground and liquid $liquid on a late welcome', ({ ground, liquid, y }) => {
+    const { net, player } = fixture()
+    const rotation = { x: 0, y: 0.6, z: 0, w: 0.8 }
+    const snapPose = vi.fn(), teleport = vi.fn()
+    Object.assign(player.body, { translation: () => ({ x: 35, y: 6, z: -41 }), rotation: () => rotation })
+    Object.assign(player, { restHeight: () => 1, snapPose, teleport })
+    Object.assign(net, {
+      everWelcomed: true, offlineArrival: 'rebuilding', enteredWorld: () => true,
+      resetGear: vi.fn(), seat: { rescue: { release: vi.fn() } },
+      ctx: { ...net.ctx, terrain: {
+        heightAt: () => ground, liquidHeightAt: () => liquid,
+        spawnPoint: () => ({ position: { x: 0, z: 0 }, heading: 0 }),
+      } },
+    })
+    net.onTerrainRegenerated()
+    expect(teleport).not.toHaveBeenCalled()
+    if (y === 6) expect(snapPose).not.toHaveBeenCalled()
+    else {
+      expect(snapPose.mock.calls[0][0].toArray()).toEqual([35, y, -41])
+      expect(snapPose.mock.calls[0][1]).toMatchObject(rotation)
+    }
+    // The exception ends here. A subsequent deliberate world change still uses its pad.
+    net.onTerrainRegenerated()
+    expect(teleport.mock.calls[0][0].toArray()).toEqual([0, Math.max(ground, liquid) + 1, 0])
+  })
+
   it('re-opens the socket from localAfterFull only on a deliberate lobby revisit', () => {
     const { net } = fixture()
     const open = vi.fn()
@@ -178,7 +373,7 @@ describe('materialize hold in networking', () => {
   it('keeps existing pose across a transient disconnect without requesting a fresh spawn', () => {
     const { net } = fixture()
     Object.assign(net, {
-      welcomed: true, wasHost: false, sessionDrops: 0, hostThroughDrop: false,
+      welcomed: true, wasHost: false, sessionDrops: 0, hostThroughDrop: false, game: {},
       arrivalSpawnNeeded: false, pendingPadStack: null,
       botKinds: new Map(), helloSent: true,
       leaveVoiceRoom: vi.fn(), noteDrop: vi.fn(), resetGear: vi.fn(),

@@ -111,6 +111,29 @@ describe('navigator on synthetic terrain', () => {
     expect(createNavigator(cliff).route({ x: 0, z: 0 }, { x: 50, z: 0 }, GROUND)).toBeNull()
   })
 
+  // The bug this catches: a bot that grazed the edge of a rock or a base got a way that started on its far side, up to 49 m off.
+  it('starts on its own side for whoever stands just inside an edge', () => {
+    for (let k = 0; k < 12; k++) {
+      const x = k * 0.7 - 4, z = k * 1.3 - 8, t = Object.assign(synthetic(512, () => 0), { staticObstacles: () => [{ x, z, radius: 20, topY: 30 }] })
+      const r = createNavigator(t).route({ x, z: z + 19, y: 1 }, { x, z: z - 150 }, GROUND)!
+      expect(r.reached).toBe(true)
+      const first = r.points.find(p => Math.hypot(p.x - x, p.z - z) > 20)!
+      expect(first.z - z, `the first open point of its way, ${k}`).toBeGreaterThan(0)
+    }
+  })
+
+  // The bug this catches: a bot on a deck saw a way off it straight through a spire that stands on the same deck.
+  it('leaves a deck by its edge, round what stands on it', () => {
+    const t = Object.assign(synthetic(512, () => 0), { staticObstacles: () => [{ x: 0, z: 0, radius: 20, topY: 3 }, { x: 12, z: 0, radius: 3, topY: 30 }] })
+    const nav = createNavigator(t), from = { x: 4, y: 1, z: 0 }, out = (x: number, z: number, at = from) => nav.passable(x, z, GROUND, at)
+    expect(nav.passable(8, 6, GROUND), 'the deck, for somebody beside it').toBe(false)
+    expect(out(8, 6), 'outwards, beside the spire').toBe(true)
+    expect(out(-4, 0), 'across the middle').toBe(false)
+    expect(out(12, 0), 'through the spire').toBe(false)
+    // One that stands in its foot gets out of that first, though the deck is deeper there.
+    expect(out(6, 0, { x: 9.5, y: 1, z: 0 }), 'back from the spire').toBe(true)
+  })
+
   it('forgets the terrain when it regenerates, and survives a wrapping world', () => {
     let blocked = false
     const t = synthetic(512, (x, z) => (blocked && Math.abs(z) < 6 ? 20 : 0))

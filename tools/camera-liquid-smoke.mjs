@@ -2,6 +2,7 @@
  * Exact seed-1 shoreline repro from the Vehicles lane. One browser and owned Vite server.
  */
 import './lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
+import { tmpdir } from 'node:os'
 import { chromium } from 'playwright-core'
 import { createServer } from 'vite'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -9,7 +10,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { serveStable } from './serve-stable.mjs'
-const out = process.argv[2] ?? '/tmp/syn3h-camera-liquid'
+const out = process.argv[2] ?? `${tmpdir()}/syn3h-camera-liquid`
 await mkdir(out, { recursive: true })
 process.env.MIRA_NO_ROOM_SERVER = '1'
 const room = await serveStable({dir:process.cwd(),port:0})

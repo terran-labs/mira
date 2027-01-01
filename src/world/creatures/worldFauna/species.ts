@@ -92,7 +92,7 @@ export function homeIn(frame: FaunaFrame, spec: GroupSpec): GroupSpec {
 // The shoulder pivot sits inside the chest and the hip inside the haunch, so the long bones
 // fold in a Z as a deer's do and a stride never straightens them.
 const fore = { hipX: .36, hipY: .84, upper: .27, lower: .32, cannon: .26, ankle: .06, footX: .35, fore: true }
-const hind = { hipX: -.37, hipY: .86, upper: .27, lower: .31, cannon: .30, ankle: .06, footX: -.396, fore: false }
+const hind = { hipX: -.37, hipY: .949, upper: .296, lower: .336, cannon: .342, ankle: .06, footX: -.429, fore: false }
 
 export const MULE_DEER: SpeciesSpec = {
   legs: [
@@ -106,6 +106,9 @@ export const MULE_DEER: SpeciesSpec = {
   fast: { phases: [0, .5, .5, 0], duty: .46, stride: 1.22, speed: 2.2, lift: .13, bob: .018, bobRate: 2, rock: 0 },
   turnRadius: 1.1,
   hurryOver: 14,
+  // Land a quarter stride ahead before feeding. On flat grass the adult
+  // bite at .95 m falls about .4 m beyond this hoof.
+  shore: .195,
 }
 
 /**
@@ -120,7 +123,7 @@ export function padKeepOut(frame: FaunaFrame): { x: number; z: number; radius: n
 }
 
 /** The deer family. `home` is frame-local (and the world at revision 0): see `homeIn`. */
-export const SIERRA_DEER_FAMILY: GroupSpec = {
+export const SIERRA_DEER_FAMILY = {
   id: 1,
   home: { x: 18, z: -6, radius: 44 },
   // The doe leads. Her fawn sets off a moment late and trots to keep up; the buck follows.
@@ -131,9 +134,13 @@ export const SIERRA_DEER_FAMILY: GroupSpec = {
   ],
   stops: 5,
   drinks: true,
+  // At a tight grazing stop the buck may be standing in the fawn's way.
+  flexibleLag: true,
+  shallows: .91,
+  grazeStep: true,
   linger: [16, 32],
   cell: .5,
   reach: 22,
   maxSlope: .36,
   canopy: 5,
-}
+} satisfies GroupSpec

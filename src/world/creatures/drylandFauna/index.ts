@@ -4,6 +4,7 @@ import { defineParam, worldLavaAltitude } from '../../../../shared/params'
 import { nearestImage } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
+import { orTakenBack, type SliceStep } from '../../../core/sliced'
 import { markStaticCurveTree, overHorizon } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { deflectVehicle, worldPeople, worldVehicles } from '../../people'
@@ -24,7 +25,9 @@ import { jerboa } from './models/jerboa'
 import { prairieDog } from './models/prairieDog'
 import type { DrylandModel } from './models/types'
 import { buildMounds, moundGround } from './mounds'
-import { DRYLAND_SIZE, matchesDrylands, planDrylands, type DrylandPlan } from './plan'
+import { homeAhead, homeSteps, staysHome } from '../home'
+import { keepsake } from '../keepsakes'
+import { DRYLAND_HOME, DRYLAND_SIZE, matchesDrylands, type DrylandPlan } from './plan'
 import { CYCLE, drylandPose, newFrame, SAND, TOWN, type Frame, type Moment, type Role } from './pose'
 
 const watch = defineParam({
@@ -45,9 +48,11 @@ export interface DrylandsHandle {
   animals: readonly { role: Role; frame: Frame; root: T.Group; nose: T.Object3D }[]
   update(seconds: number): void
   dispose(): void
+  stays(ctx: WorldFaunaContext): true | undefined
+  round(): unknown
 }
 
-function build(role: Role, coat: Coat, root: T.Group): DrylandModel<Frame['look']> {
+function model(role: Role, coat: Coat, root: T.Group): DrylandModel<Frame['look']> {
   switch (role) {
     case 'fox': return fennecFox(coat,root)
     case 'jerboa': return jerboa(coat,root)
@@ -56,43 +61,61 @@ function build(role: Role, coat: Coat, root: T.Group): DrylandModel<Frame['look'
   }
 }
 
-function create(ctx: WorldFaunaContext): DrylandsHandle {
-  const plan = planDrylands(ctx,worldLavaAltitude.value)
-  if (!plan) return { animals: [], update() {}, dispose() {} }
+function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<SliceStep, DrylandsHandle> {
+  const living = yield* homeSteps(ctx,DRYLAND_HOME), { plan } = living, stays = (now: WorldFaunaContext) => staysHome(now,DRYLAND_HOME,living)
+  const round = () => plan
+  if (!plan) return { animals: [], update() {}, dispose() {}, stays, round }
   const site = plan
+  yield
 
   const { game, sampler } = ctx, firstSight = ctx.arrival?.firstSight('drylands') ?? 0
   const { scene, camera } = game
   const mobile = resolvedQualityProfile() === 'mobile'
   const top = joint(scene,'Drylands wildlife')
   const batch = new FaunaBatch()
-  const palette = materials(mobile, true)
+  const palette = keepsake('coat',() => materials(mobile, true))
   const moment: Moment = {
     ground: (x,z) => sampler.heightAt(x,z), size: ctx.data.size, reach: 0, watch: watch.value,
     seconds: 0, hour: 0, visitors: [],
   }
   const roles: readonly Role[] = site.town ? TOWN : SAND
-  const rigs = roles.map((role,i) => {
+  // Until `dispose` can take it all back.
+  let banks: ReturnType<typeof buildMounds> | undefined
+  const visuals: CreatureShieldVisual[] = []
+  made.drop = () => {
+    for (const visual of visuals) visual.dispose()
+    batch.dispose()
+    banks?.dispose()
+    palette.dispose()
+    top.removeFromParent()
+    retire(top)
+    top.clear()
+  }
+  const rigOf = (role: Role, i: number) => {
     const root = joint(top,names[role])
-    const model = build(role,{ palette, mobile, batch, random: randomStream(site.seed ^ (863+i*137)) },root)
+    const seed = site.seed ^ (863+i*137)
+    const figure = batch.alike(`${role} ${seed}`,() => model(role,{ palette, mobile, batch, random: randomStream(seed) },root))
     const frame = newFrame()
     // Calibrate contact against the actual muzzle, before moving the root.
     if (role === 'west') {
-      model.pose({ ...frame.look, greet: 1 })
-      moment.reach = model.nose.getWorldPosition(new T.Vector3()).x
+      figure.pose({ ...frame.look, greet: 1 })
+      moment.reach = figure.nose.getWorldPosition(new T.Vector3()).x
     }
     // Built standing, for the shade under it.
-    if (role !== 'owl') { model.pose(frame.look); root.userData.onLegs = true }
+    if (role !== 'owl') { figure.pose(frame.look); root.userData.onLegs = true }
     const head = role === 'owl' ? root.getObjectByName('crown') : undefined
-    return { role, root, model, frame, head, nose: model.nose }
-  })
-  const banks = site.town ? buildMounds(top,site,ctx.data,moment.ground,ctx.look) : undefined
-  batch.build(top,palette.fur,palette.polished,!mobile,site.town ? moundGround(site,moment.ground) : moment.ground)
+    return { role, root, model: figure, frame, head, nose: figure.nose }
+  }
+  const rigs: ReturnType<typeof rigOf>[] = []
+  for (const [i, role] of roles.entries()) { rigs.push(rigOf(role,i)); yield }
+  banks = site.town ? buildMounds(top,site,ctx.data,moment.ground,ctx.look) : undefined
+  yield
+  yield* batch.buildSteps(top,palette.fur,palette.polished,!mobile,site.town ? moundGround(site,moment.ground) : moment.ground)
   markStaticCurveTree(top)
 
   // Fit the shared shield to each rig over its range of motion. Its pulse is
   // independent of the animal, including for a visitor passing out of view.
-  const animals = rigs.map(rig => {
+  const fitted = (rig: typeof rigs[number]) => {
     const { root, role, frame, model } = rig
     type Look = Frame['look']
     const extended: Partial<Look>[] = role === 'owl' ? [{ bob: 1 }, { stretchLeft: 1 }, { stretchRight: 1 }]
@@ -110,8 +133,12 @@ function create(ctx: WorldFaunaContext): DrylandsHandle {
     root.userData.shieldBounds = bounds
     const actor = { x: 0, y: 0, z: 0, radius: bounds.radius, naturalEscape: false }
     const open = spread && (() => { shieldBetween(folded,spread,frame.look.open,bounds); actor.radius = bounds.radius })
-    return { ...rig, bounds, actor, open, shield: createCreatureShieldState(), visual: new CreatureShieldVisual(scene) }
-  })
+    const visual = new CreatureShieldVisual(scene)
+    visuals.push(visual)
+    return { ...rig, bounds, actor, open, shield: createCreatureShieldState(), visual }
+  }
+  const animals: ReturnType<typeof fitted>[] = []
+  for (const rig of rigs) { animals.push(fitted(rig)); yield }
   let disposed = false, warming = false
   function* warmMeshes() {
     if (disposed) return
@@ -228,9 +255,12 @@ function create(ctx: WorldFaunaContext): DrylandsHandle {
     animals.length = 0
   }
   update(0)
-  const handle = { site, animals, update, dispose }
+  const handle = { site, animals, update, dispose, stays, round }
   top.userData.fauna = handle
   return handle
 }
 
-export const DRYLANDS_CAST = { id: 'drylands-cast', matches: matchesDrylands, create, arrival: DRYLAND_SIZE } as const
+/** A piece at a time (#866). */
+const create = (ctx: WorldFaunaContext) => orTakenBack(made => build(made,ctx))
+
+export const DRYLANDS_CAST = { id: 'drylands-cast', matches: matchesDrylands, create, ahead: homeAhead(DRYLAND_HOME), arrival: DRYLAND_SIZE } as const

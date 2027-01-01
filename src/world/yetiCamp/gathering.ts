@@ -4,7 +4,7 @@ import type { YetiGathering } from '../creatures/glacialFauna/yetiLife'
 /** One family in seat order. Read the poses during the call, as the rig reuses them. */
 export interface LiveYetiGathering {
   readonly plan: YetiGathering
-  readonly walkers: readonly Readonly<Pick<Resident, 'pose' | 'trip'>>[]
+  readonly walkers: readonly Readonly<Pick<Resident, 'pose' | 'trip' | 'spareSeat'>>[]
   /** True during the evening and night while the family is in view. */
   readonly active: boolean
   /** Local gain at the drawing limit. The singers keep the room's timing. */

@@ -11,6 +11,7 @@ import {
   type FindTerrain, type WorldFind,
 } from '../../src/world/guide/worldIndex'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { LEAD_WATER_EPS, emptyLeadPlan, iceTopAt, iceTopGrid, planLeads } from '../../src/world/terrain/seaLeads'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import type { TerrainLandmark } from '../../src/world/Terrain'
 import { mapPlayers, mapShow } from '../../shared/mapParams'
@@ -18,6 +19,7 @@ import { BOT_ID_BASE } from '../../shared/protocol'
 import { NetClient } from '../../src/net'
 import { registerWildlifeSource, type WildlifeSource } from '../../src/world/wildlifeRegistry'
 import { CREATURE_SOURCES } from '../../src/world/guide/creatures'
+import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -27,6 +29,17 @@ const find = (over: Partial<WorldFind>): WorldFind => ({ id: 'a', name: 'Cave', 
 const flat = (over: Partial<FindTerrain> = {}): FindTerrain => ({ size: SIZE, heightAt: () => 5, ...over })
 
 describe('what Search finds', () => {
+  it.each(lobbyOrbitPlanets())('finds the main settlement on $label by its common names', ({ id }) => {
+    const site: TerrainLandmark = { x: 700, z: 20, kind: id === 'desert' ? 'sanctuary' : 'base' }
+    if (id === 'ares') site.baseKind = 'spoketown'
+    if (id === 'moon') site.baseKind = 'alien'
+    const finds = placeFinds(flat({ landmarks: () => [site] }))
+    const name = id === 'ares' ? 'Spoketown' : id === 'moon' ? 'Alien Base' : id === 'desert' ? 'Desert sanctuary' : 'Space base'
+    for (const query of ['space base', 'base', 'colony', 'settlement', 'spaceport']) {
+      expect(searchFinds(finds, query, { x: 0, z: 0 }, SIZE)[0], query).toMatchObject({ name, x: site.x, z: site.z })
+    }
+  })
+
   it('finds an animal by the name its own source gave it, with nothing listed by hand', () => {
     const finds = creatureFinds([herd('a narwhal', 'narwhal', [[100, -4, 0]])], { x: 0, z: 0 }, SIZE)
     expect(finds).toHaveLength(1)
@@ -170,6 +183,53 @@ describe('the words a player types', () => {
     const pad = (x: number) => placeFinds({ ...flat(), materializationPoint: () => ({ position: { x, y: 5, z: 5 }, heading: 0 }) as unknown as ReturnType<NonNullable<FindTerrain['materializationPoint']>> })[0].id
     expect(pad(100)).toBe(pad(100)); expect(pad(100)).not.toBe(pad(340))
   })
+  it('leads to firm ice beside Glacial\'s open water, and calls none of it floating (#1277, #1019)', () => {
+    applyPlanet('ice', 526290)
+    const data = sharedTerrain(526290, currentTerrainSettings())
+    const sampler = new HeightSampler(data)
+    const sea = 0
+    const leads = planLeads(data, sea, {
+      leads: 7, pools: 6, width: 18, length: 240, shelf: 10,
+      great: 2, greatLength: 1100, greatWidth: 58, basins: 3, basinSize: 420, ragged: 1,
+    })
+    const tops = iceTopGrid(data, leads)
+    const isSeaIceAt = (x: number, z: number, y?: number) => {
+      const top = iceTopAt(data, tops, x, z)
+      if (!(top >= sea - LEAD_WATER_EPS)) return false
+      if (y !== undefined && Math.abs(y - top) > 1.5) return false
+      return sampler.heightAt(x, z) < top
+    }
+    const glacialTerrain: FindTerrain = {
+      size: data.size,
+      wrapSize: data.size,
+      heightAt: (x, z) => Math.max(sampler.heightAt(x, z), iceTopAt(data, tops, x, z)),
+      seaLeads: () => leads,
+      isSeaIceAt,
+      liquidKindAt: (x, z) => (iceTopAt(data, tops, x, z) < sea - LEAD_WATER_EPS && sampler.heightAt(x, z) < sea ? 'water' : null),
+    }
+    const finds = placeFinds(glacialTerrain)
+    const firm = finds.filter(f => f.id.startsWith('sea-ice:'))
+    expect(firm.length).toBeGreaterThan(0)
+    for (const s of firm) {
+      expect(`${s.name} ${s.kind} ${s.words}`, 'the firm ice was "Floating ice sheet"').not.toMatch(/float|floe|slab|drift/i)
+      expect(isSeaIceAt(s.x, s.z, s.y), `${s.id} must land on firm sea ice`).toBe(true)
+      expect(glacialTerrain.liquidKindAt!(s.x, s.z), `${s.id} must not land in open water`).toBeNull()
+    }
+    for (const query of ['sea ice', 'frozen', 'crack', 'cracks', 'lead', 'basin', 'open water']) {
+      const hits = searchFinds(finds, query, HERE, data.size)
+      expect(hits.length, `query "${query}" should resolve on Glacial`).toBeGreaterThan(0)
+      expect(Number.isFinite(hits[0].x + hits[0].y + hits[0].z), query).toBe(true)
+      expect(isSeaIceAt(hits[0].x, hits[0].z, hits[0].y), `top hit for "${query}" must sit on solid sea ice`).toBe(true)
+    }
+    // With no open water the frozen sea is one sheet of ice, and is found as that.
+    const whole = placeFinds({ ...glacialTerrain, seaLeads: () => emptyLeadPlan(data.size, -1e6, 10) })
+    for (const query of ['sea ice', 'ice sheet', 'glacier']) expect(searchFinds(whole, query, HERE, data.size).map(f => f.name), query).toEqual(['Sea ice'])
+    expect(searchFinds(whole, 'floating ice', HERE, data.size)).toEqual([])
+    // Non-Glacial worlds with empty lead plans and isSeaIceAt=false have no sea ice at all.
+    const empty = placeFinds(flat({ seaLeads: () => emptyLeadPlan(SIZE, -1e6, 10), isSeaIceAt: () => false }))
+    expect(searchFinds(empty, 'ice sheet', HERE, SIZE)).toEqual([])
+    expect(searchFinds(empty, 'glacier', HERE, SIZE)).toEqual([])
+  }, 120_000)
   it('knows a word for an animal when none is here, and not a setting that starts like one', () => {
     for (const word of ['yeti', 'yetis', 'animals', 'npc', 'polar bear', 'wolves', 'jellyfish', 'octopus', 'walrus', 'prairie dog', 'prairie dogs']) expect(asksCreature(word), word).toBe(true)
     for (const word of ['bearing', 'volume', 'sea level', 'owlish', '']) expect(asksCreature(word), word).toBe(false)

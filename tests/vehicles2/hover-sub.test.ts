@@ -39,6 +39,11 @@ it('accepts a water-bound arc and rejects arcs stopped by dry land or lava', () 
     h.step(h.v)
     h.v.body.setLinvel({ x: 18, y: -5, z: 0 }, true)
     expect(h.v.canEnterSub).toBe(true)
+    // The same arc reaches water under a hill. Only the cave floor can stop it (#1474).
+    h.terrain.heightAt = () => 40
+    h.terrain.supportBelow = () => 0
+    expect(h.v.canEnterSub).toBe(true)
+    delete h.terrain.supportBelow
     h.terrain.heightAt = x => x < 0 ? 16 : 0
     expect(h.v.canEnterSub).toBe(false)
     h.terrain.heightAt = () => 0

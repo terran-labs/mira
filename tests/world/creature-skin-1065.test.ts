@@ -11,12 +11,13 @@ import type { CreatureMember, LegSpec, SpeciesSpec } from '../../src/world/creat
 import { newCreaturePose, type CreaturePose } from '../../src/world/creatures/pose'
 import { TREAD_LIMIT, applyCreatureLegs, applyCreaturePose, padTurn, solveLimb, standLeg, type CreatureRig, type LegJoints, type LimbSpec } from '../../src/world/creatures/rig'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
-import { evenSky, groundLightAtNight } from '../../src/world/creatures/worldFauna/coatLight'
+import { evenSky, groundLightAtNight, headlightAnimals, useWalnutLight } from '../../src/world/creatures/worldFauna/coatLight'
 import { Sculpt, joint, materials, randomStream, type Coat, type Socket } from '../../src/world/creatures/worldFauna/sculpt'
 import { fixed, skinPlacer, strand, type Link } from '../../src/world/creatures/worldFauna/skin'
 import { HeadlightSpot } from '../../src/vehicles/effects/headlightSpot'
 import { LAMP_DARK_GAIN_MAX, lampsAsPainted } from '../../src/vehicles/effects/lampDarkGround'
 import { NIGHT_SKY_DIR_Y, STARLIGHT_KEY_SHARE } from '../../src/world/sky/starlightNight'
+import { geckoPalette } from '../../src/world/terrain/mireFlora/geckoModel'
 import { shadeBlueNode } from '../../src/world/terrain/snowShade'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { sumOf } from '../lib/shaderSum'
@@ -243,6 +244,42 @@ describe('an animal in the light', () => {
       expect(raised(material)).toBe(true)
     }
     older.dispose()
+  })
+
+  // Bugs this catches: a goat, a deer, a gecko or Bigfoot black in the headlights of a phone, or lit twice; its pupils grey there;
+  // and an animal that no browser can draw, as the grass once was on Fire (#1179).
+  it('is lit once, as painted, where the headlights are a pool on the ground, and not at all with the setting off (#1233)', () => {
+    const sun = [new THREE.DirectionalLight()]
+    const pools = (fragment: string) => (fragment.match(/inverseSqrt\(/g) ?? []).length
+    const make = (on: boolean, mobile: boolean) => {
+      const was = headlightAnimals.value
+      headlightAnimals.value = on
+      try {
+        const own = materials(mobile, true), older = materials(mobile), gecko = geckoPalette(mobile), bigfoot = materials(mobile, true)
+        useWalnutLight(bigfoot.fur)
+        const plain = [older.fur, older.polished, gecko.fur, gecko.polished]
+        return { all: [own.fur, own.polished, bigfoot.fur, ...plain], plain, dispose() { for (const made of [own, older, gecko, bigfoot]) made.dispose() } }
+      } finally { headlightAnimals.value = was }
+    }
+    for (const mobile of [false, true]) {
+      const on = make(true, mobile), off = make(false, mobile)
+      on.all.forEach((material, i) => {
+        const what = `${material.name} ${i}, ${mobile ? 'phone' : 'desktop'}`
+        const before = buildStages(block(off.all[i]), THREE.WGSLNodeBuilder, sun).fragment
+        for (const features of [[], ['shader-f16']]) {
+          const { vertex, fragment } = buildStages(block(material), THREE.WGSLNodeBuilder, sun, features)
+          expect(shaderScopeErrors(vertex, fragment, 'wgsl'), `${what}, wgsl ${features}`).toEqual([])
+          expect(pools(fragment) - pools(before), what).toBe(1)
+          expect(fragment, `${what}: a pupil is raised as dark ground is`).not.toMatch(new RegExp(`1\\.0, ${LAMP_DARK_GAIN_MAX}\\.0 \\)`))
+          expect(fragment.match(/:\s*sampler\b/g)?.length, `${what}: samplers`).toBe(before.match(/:\s*sampler\b/g)?.length)
+        }
+        const { vertex, fragment } = buildStages(block(material), THREE.GLSLNodeBuilder, sun)
+        expect(shaderScopeErrors(vertex, fragment, 'glsl'), `${what}, glsl`).toEqual([])
+      })
+      // Off, an older animal and a gecko are on three's own lighting again: nothing of ours is in their key or shader.
+      for (const material of off.plain) expect(Object.keys(material)).not.toContain('setupLightingModel')
+      on.dispose(); off.dispose()
+    }
   })
 
   type RGB = [number, number, number]

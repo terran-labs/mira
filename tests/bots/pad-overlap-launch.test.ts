@@ -64,7 +64,7 @@ describe('spawn-pad bot clearance and anti-overlap invariants', () => {
         expect(arrived, label).toBeGreaterThan(0)
       } finally { w.free() }
     }
-  }, 30000)
+  })
 
   it('Hovercraft following a parked Buggy from the opposite side routes around it without ramming or overlapping', () => {
     const w = testWorld(() => 0, 800, 4)

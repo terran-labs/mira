@@ -35,6 +35,7 @@ function makeShellStub() {
   const leaveWorld = vi.fn()
   const shell: any = Object.assign(Object.create(Shell.prototype), {
     started: true,
+    roomInput: { value: '' },
     menuVisible: false,
     userPaused: false,
     inviteOpen: false,

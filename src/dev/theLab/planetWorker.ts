@@ -8,7 +8,7 @@ let base: ReturnType<typeof studyBase>
 let previousBiome = ''
 let biome: ReturnType<typeof spaceBaseBiome>
 
-self.onmessage = ({ data }: MessageEvent<Study | SpaceBaseSiteRequest>) => {
+export function buildLabTerrain(data: Study | SpaceBaseSiteRequest): void {
   if ('design' in data && 'biome' in data) {
     const { id, biome: recipe, seed, design } = data
     try {

@@ -279,6 +279,145 @@ export function wordmarkGlobeWipe(mark: WordmarkBox, discs: readonly WordmarkDis
   return hermiteJs(clearance, 0, 1 / Math.max(1, mark.height * 0.45))
 }
 
+/**
+ * Unified lobby wordmark wipe state (#1320): combines camera-tilt dissolve (`tiltWipe`) and
+ * planet-approach clearance (`globeWipe`) into one eased sweep (`uMarkWipe`) that stays strictly
+ * monotonic during a downward pan toward or through the galactic plane.
+ */
+export interface WordmarkWipeState {
+  shown: number
+  prevElevation: number
+  lowElevation: number
+  downCeiling: number
+  downLocked: boolean
+  stallSeconds: number
+}
+
+export interface WordmarkWipeInput {
+  tiltWipe: number
+  globeWipe: number
+  elevation: number
+  elapsed: number
+  dragging: boolean
+  snap: boolean
+  resetLock?: boolean
+}
+
+export interface WordmarkWipeResult {
+  wipe: number
+  target: number
+  pending: boolean
+  state: WordmarkWipeState
+}
+
+const WIPE_RISE_RELEASE = 0.008
+const WIPE_STOP_RELEASE_S = 0.22
+
+export function createWordmarkWipeState(shown = NaN, elevation = NaN): WordmarkWipeState {
+  const s = Number.isFinite(shown) ? Math.max(0, Math.min(1, shown)) : NaN
+  const e = Number.isFinite(elevation) ? elevation : NaN
+  return {
+    shown: s,
+    prevElevation: e,
+    lowElevation: e,
+    downCeiling: 1,
+    downLocked: false,
+    stallSeconds: 0,
+  }
+}
+
+/**
+ * Advance the unified lobby wordmark wipe by one frame (#1320).
+ *
+ * Tilt (`tiltWipe`) and full-box globe clearance (`globeWipe`, with no `wordmarkDrawnShare`
+ * feedback loop) feed one combined target `Math.min(tiltWipe, globeWipe)` into a single eased
+ * `chase` sweep. Once a downward pan lowers the wipe below 1 while camera elevation is falling
+ * (or below the plane approach band), `downCeiling` latches so the wipe cannot rebound upward
+ * mid-pan if a planet clears underneath while descending. It releases cleanly only when the
+ * camera pans back up past `lowElevation + WIPE_RISE_RELEASE`, or stops descending above the
+ * plane approach band with no active drag.
+ */
+export function stepWordmarkWipe(
+  prev: WordmarkWipeState | undefined,
+  input: WordmarkWipeInput,
+  chase: (shown: number, target: number, elapsed: number, snap?: boolean) => number,
+): WordmarkWipeResult {
+  const clamp01 = (v: number) => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 1))
+  const tiltWipe = clamp01(input.tiltWipe)
+  const globeWipe = clamp01(input.globeWipe)
+  const rawTarget = Math.min(tiltWipe, globeWipe)
+  const elev = Number.isFinite(input.elevation) ? input.elevation : 1
+  const dt = Number.isFinite(input.elapsed) && input.elapsed > 0 ? input.elapsed : 0
+
+  if (!prev || !Number.isFinite(prev.shown)) {
+    const shown = chase(NaN, rawTarget, dt, input.snap)
+    return {
+      wipe: shown,
+      target: rawTarget,
+      pending: false,
+      state: createWordmarkWipeState(shown, elev),
+    }
+  }
+
+  const prevElev = Number.isFinite(prev.prevElevation) ? prev.prevElevation : elev
+  const dElev = elev - prevElev
+  const dropEps = dt > 0 ? Math.min(1e-4, 0.002 * dt) : 1e-5
+  const falling = dElev < -dropEps
+  const inPlaneBand = tiltWipe < 1 - 1e-6
+
+  let downLocked = input.resetLock ? false : prev.downLocked
+  let lowElevation = Number.isFinite(prev.lowElevation) ? prev.lowElevation : elev
+  let downCeiling = input.resetLock ? 1 : prev.downCeiling
+  let stallSeconds = input.resetLock ? 0 : prev.stallSeconds
+
+  if (downLocked) {
+    if (falling) {
+      lowElevation = Math.min(lowElevation, elev)
+      stallSeconds = 0
+    } else if (elev > lowElevation + WIPE_RISE_RELEASE) {
+      downLocked = false
+      downCeiling = 1
+      stallSeconds = 0
+    } else if (!inPlaneBand && !input.dragging) {
+      stallSeconds += dt
+      if (stallSeconds >= WIPE_STOP_RELEASE_S) {
+        downLocked = false
+        downCeiling = 1
+        stallSeconds = 0
+      }
+    } else {
+      stallSeconds = 0
+    }
+  } else if (!input.resetLock && falling && (rawTarget < 1 - 1e-6 || prev.shown < 1 - 1e-6 || inPlaneBand)) {
+    downLocked = true
+    lowElevation = elev
+    downCeiling = Math.min(prev.shown, rawTarget)
+    stallSeconds = 0
+  }
+
+  if (downLocked) {
+    downCeiling = Math.min(downCeiling, prev.shown, rawTarget)
+  }
+
+  const target = downLocked ? Math.min(rawTarget, downCeiling) : rawTarget
+  const shown = chase(prev.shown, target, dt, input.snap)
+  const pending = shown !== target || (downLocked && !inPlaneBand && !input.dragging && rawTarget > shown)
+
+  return {
+    wipe: shown,
+    target,
+    pending,
+    state: {
+      shown,
+      prevElevation: elev,
+      lowElevation: downLocked ? lowElevation : elev,
+      downCeiling: downLocked ? downCeiling : 1,
+      downLocked,
+      stallSeconds,
+    },
+  }
+}
+
 /** Local Y of the original plane dissolve's frontier, including the field's outer glow. */
 export function wordmarkDissolveFront(wipe: number): number {
   return hologramFront(wipe, FIELD_BOUNDS[1], FIELD_BOUNDS[1] + FIELD_BOUNDS[3])

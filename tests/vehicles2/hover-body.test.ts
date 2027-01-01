@@ -196,7 +196,7 @@ describe('the generated hovercraft body', () => {
     // (the hard clearance clamp was retired in favor of physical repulsor pads).
     expect(min).toBeGreaterThanOrEqual(-0.16)
     v.dispose(); h.world.free()
-  }, 20000)
+  })
 })
 
 describe('shared hovercraft geometry', () => {

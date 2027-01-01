@@ -43,7 +43,8 @@ html[data-cutout-side="right"] { --safe-left: 0px; }
 .mira-shell.exploration-ui button:not(.liquid-glass)::before, .touch-controls button:not(.liquid-glass)::before { display: none; }
 .mira-shell.exploration-ui button:not(.liquid-glass):hover, .touch-controls button:not(.liquid-glass):active { background: rgb(95 95 95 / .17); border-color: rgb(222 222 222 / .65); box-shadow: 0 0 12px rgb(176 176 176 / .12); }
 .mira-shell.exploration-ui button:focus-visible, .mira-shell.exploration-ui input:focus-visible, .mira-shell.exploration-ui select:focus-visible { outline: 1px solid #dbdbdb; outline-offset: 3px; }
-.mira-shell.exploration-ui :is(input:not([type=range]):not([type=checkbox]):not([type=color]), select, textarea) { color: #efefef; background: rgb(14 14 14 / .58); border: 0; border-bottom: 1px solid rgb(214 214 214 / .4); border-radius: 0; box-shadow: none; }
+.mira-shell.exploration-ui :is(input:not([type=range]):not([type=checkbox]):not([type=color]), textarea) { color: #efefef; background: rgb(14 14 14 / .58); border: 0; border-bottom: 1px solid rgb(214 214 214 / .4); border-radius: 0; box-shadow: none; }
+.mira-shell.exploration-ui select { color: #efefef; background: rgb(14 14 14 / .58); border: 0; box-shadow: none; }
 .mira-shell.exploration-ui select option { background: #171717; }
 .mira-shell.exploration-ui input[type=range] { accent-color: #dbdbdb; }
 .mira-shell.exploration-ui .lobby-panels { border-radius: 5px; border-color: var(--s3-line); background: var(--s3-panel); box-shadow: 0 0 30px rgb(157 157 157 / .06); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); }
@@ -165,20 +166,20 @@ html[data-cutout-side="right"] { --safe-left: 0px; }
 .mira-shell.exploration-ui .shell-minimap canvas.shell-minimap-marks { opacity: 1; -webkit-mask-image: none; mask-image: none; }
 .mira-shell.exploration-ui .shell-minimap .shell-minimap-ring { position: absolute; inset: 11.5%; border: 1px solid rgb(175 225 250 / .2); border-radius: 50%; box-shadow: 0 0 14px rgb(100 200 250 / .06); }
 .mira-shell.exploration-ui .shell-minimap span { top: 13px; left: 50%; right: auto; color: #b1eaff; font: 10px system-ui, sans-serif; letter-spacing: .15em; text-shadow: 0 0 8px #6bc5f1; }
-/* The instruments (the crescents, the speed and altitude readouts, the world line, the reticle,
-   in every look) show only with the cursor captured (the owner, 25 November 2026: "show only
-   when the cursor is locked"). With it free they fade out (inspector.css's .55 s opacity
-   transition), and the panels show instead. .is-focus is the shell's driving view: the cursor
-   held by the canvas, or the Driving or Hidden interface chosen; losing the lock clears it.
-   Captured, they are at full strength: the readouts must read at a glance on the brightest
-   world (the owner, 22 November 2026); what should be quiet carries its own lower alpha.
-   Touch has no capture: there the instruments show in play, and hide while the panels are up
-   (below). */
-.mira-shell.exploration-ui.is-focus .focus-hud { opacity: 1; }
-/* :where keeps this rule's weight what it was, so the phone media rule below still dims it. */
-.mira-shell.exploration-ui.is-playing:where(.has-touch) .focus-hud { opacity: 1; }
+/* Driving instruments (crescents, speed/altitude readouts, reticle) show with the cursor captured
+   (.is-focus) or on touch; the world name and biome line (.fh-top, #1691) does the inverse on
+   desktop, hiding while cursor is locked and fading in on unlock alongside the panels (.45s ease).
+   Touch has no capture: there both show in play and hide together while the panels are open. */
+.mira-shell:where(.exploration-ui).is-focus .focus-hud > svg,
+.mira-shell:where(.exploration-ui).is-focus .focus-hud .fh-left,
+.mira-shell:where(.exploration-ui).is-focus .focus-hud .fh-right { opacity: 1; }
+/* :where keeps specificity below Daydream's .is-daydream hide rule and lets the phone media rule dim .focus-hud. */
+/* A finger driving on a laptop's desktop layout (data-touch-in-use, TouchControls.ts) has no capture either. */
+.mira-shell:where(.exploration-ui):is(.is-playing, [data-hud-ready]):where(.has-touch, [data-touch-in-use] :not(.has-inspector)) .focus-hud > svg,
+.mira-shell:where(.exploration-ui):is(.is-playing, [data-hud-ready]):where(.has-touch, [data-touch-in-use] :not(.has-inspector)) .focus-hud .fh-left,
+.mira-shell:where(.exploration-ui):is(.is-playing, [data-hud-ready]):where(.has-touch, [data-touch-in-use] :not(.has-inspector)) .focus-hud .fh-right { opacity: 1; }
 /* Touch draws the reticle only while TAG is held: see touch-stick.css. */
-.mira-shell.exploration-ui:not(.is-focus, .has-touch) .focus-hud [data-reticle] { display: none; }
+.mira-shell.exploration-ui:not(.is-focus, .has-touch, [data-touch-aim="on"] *) .focus-hud [data-reticle] { display: none; }
 .mira-shell.exploration-ui.is-focus .shell-minimap { opacity: .92; }
 .mira-shell.exploration-ui .spawn-help { left: 240px; bottom: 20px; background: none; border: 0; font-size: 12px; text-shadow: var(--float-under); }
 .mira-shell.exploration-ui :is(.shell-toast, .match-hud, .race-hud, .join-card) { border-radius: 3px; background: rgb(17 17 17 / .8); border: 1px solid var(--s3-line); box-shadow: 0 0 18px rgb(176 176 176 / .05); font-weight: 400; }
@@ -359,7 +360,7 @@ html[data-gfx="0"] .mira-shell.exploration-ui, .mira-shell.exploration-ui[data-u
 
 /* The gear drum and the accessory controls belong to play: hidden in the lobby, under the pause
    veil and while the exit question is up. Their place in the left column is hud-column.css. */
-.mira-shell:not(.is-playing) .gear-selector, .mira-shell:not(.is-playing) .gear-actions, .mira-shell:not(.is-playing) .hud-accessories, .mira-shell:not(.is-playing) .hud-chat, .mira-shell:not(.is-playing) .hud-help { display: none !important; }
+.mira-shell:not(.is-playing, [data-hud-ready]) .gear-selector, .mira-shell:not(.is-playing, [data-hud-ready]) .gear-actions, .mira-shell:not(.is-playing, [data-hud-ready]) .hud-accessories, .mira-shell:not(.is-playing, [data-hud-ready]) .hud-chat, .mira-shell:not(.is-playing, [data-hud-ready]) .hud-help { display: none !important; }
 
 /* The panel header is one line: the world's name, a search, Pause and the way back to
    driving. Leaving the world sits at the foot with the world actions. */
@@ -407,15 +408,6 @@ html[data-gfx="0"] .mira-shell.exploration-ui, .mira-shell.exploration-ui[data-u
 .mira-shell.exploration-ui .performance-recommendation { top: auto; bottom: max(20px, env(safe-area-inset-bottom)); left: 50%; width: min(360px, calc(100vw - 32px)); max-width: none; transform: translateX(-50%); box-sizing: border-box; }
 .mira-shell.exploration-ui .performance-recommendation button { min-height: 44px; padding: 5px 8px; font-size: 12px; }
 .mira-shell.exploration-ui .performance-unlock { display: block; margin-top: 4px; color: var(--s3-dim); }
-
-/* Room under the top row (search, pause, leave world) equal to the room above it, so those
-   controls read as their own group above the cards (the owner, 22 November 2026). The
-   sidebar's own gap is 7 px; the cards start a further --edge-top less 7 below, so the two
-   spaces stay equal if the inset changes. Only with height to spare: taller than 700 px and
-   not the phone layout (Shell.ts PHONE_SIDEBAR: 700 px wide or 500 px tall and below). */
-@media (min-height: 701px) and (min-width: 701px) {
-  .mira-shell.exploration-ui .world-inspector:not(.lobby-settings) > .wi-cards { margin-top: calc(var(--edge-top) - 7px); }
-}
 
 /* Performance, Diagnostics, Field switches (core/fieldSwitches.ts): the card's own switch rows,
    one per link switch, the link's name under its plain words in small type. */

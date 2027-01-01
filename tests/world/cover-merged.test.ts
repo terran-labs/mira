@@ -4,10 +4,14 @@
 // drawing twice; the merge changing what is planted.
 import * as THREE from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
+import { KEPT_SWEEP_FRAMES, RETIRE_FRAMES, type RetireRenderer, clearRetired, freeRetired, retiredCounts } from '../../src/core/retire'
 import { COVER_LEVELS, GroundCover, MergedCover } from '../../src/world/terrain/groundcover'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { SceneryOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { defaultTerrainSettings } from '../../src/world/terrain/settings'
+import { meadow } from './meadow'
+import { terrainBenchGround } from '../../shared/previewParams'
 
 interface BatchView { shown: boolean; drawn: number; room: number; originArr: Float32Array; paramArr: Float32Array; tintArr: Float32Array; groundArr: Float32Array; mesh: THREE.Mesh }
 interface LayerView { kind: string; allBatches: BatchView[]; visible: boolean }
@@ -17,11 +21,11 @@ const settings = defaultTerrainSettings()
 settings.look = 1
 const data = generateTerrain(7, settings)
 const sampler = new HeightSampler(data)
-const pad = data.layout.spawns[0]
+const start = meadow(sampler)
 
 function coverAt(merge: boolean) {
   const camera = new THREE.PerspectiveCamera()
-  camera.position.set(pad.x - pad.dirZ * 45, 0, pad.z + pad.dirX * 45)
+  camera.position.set(start.x, 0, start.z)
   const scene = new THREE.Scene()
   const cover = new GroundCover(scene, sampler, camera, () => 1, null, undefined, merge)
   cover.setLevel(2)
@@ -83,7 +87,71 @@ describe('merged ground cover draw', () => {
         } finally { fresh.dispose() }
       }
     } finally { cover.dispose() }
-  }, 30_000)
+  })
+
+  // On a planet with mushroom grottos each brush stroke in Build mode lays them out afresh, partway through
+  // the ground's rebuild. The cover answered at once with a new material, whose program was built in view, and
+  // the end of the rebuild planted everything a second time (#542).
+  it('waits for the ground when the grottos move, and keeps its mesh and material', () => {
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.set(start.x, 0, start.z)
+    let footprints = new SceneryOccupancy(data.size), rebuilding = false
+    const cover = new GroundCover(new THREE.Scene(), sampler, camera, () => 1, null, () => footprints, true)
+    try {
+      cover.replantComing = () => rebuilding
+      cover.sliceMs = Infinity
+      cover.update()
+      const { mesh } = cover.mergedDraw!, { material } = mesh
+      const planted = () => (cover as unknown as { layers: LayerView[] }).layers
+      const before = planted()
+      rebuilding = true
+      footprints = new SceneryOccupancy(data.size)
+      cover.update()
+      expect(planted()).toBe(before)
+      cover.rebuild(true)
+      rebuilding = false
+      const after = planted()
+      expect(after).not.toBe(before)
+      cover.update()
+      expect(planted()).toBe(after)
+      // Laid out afresh with the ground left alone, as when a player changes how many there are: replanted at once.
+      footprints = new SceneryOccupancy(data.size)
+      cover.update()
+      expect(planted()).not.toBe(after)
+      expect(cover.mergedDraw!.mesh).toBe(mesh)
+      expect(mesh.material).toBe(material)
+      expect(cover.mergedDraw!.mesh.parent).not.toBeNull()
+    } finally { cover.dispose() }
+  })
+  // #820: the shelf ground setting made the grass again with a new material, so its shader was built in view.
+  it('follows the shelf ground setting with the mesh and material it has, and ends as a fresh start would', () => {
+    const { x, z } = start, y = sampler.heightAt(x, z)
+    const path = new Float32Array([x - 30, z, y, 8, x, z, y, 8, x + 30, z, y, 8])
+    const onLedge = new HeightSampler({ ...data, goatLedges: [{ x, z, y, length: 60, width: 16, approachWidth: 0, path, approachStart: 3 }] })
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.set(x, 0, z)
+    const make = () => {
+      const cover = new GroundCover(new THREE.Scene(), onLedge, camera, () => 1, null, undefined, true)
+      cover.setLevel(2)
+      cover.sliceMs = Infinity
+      cover.update()
+      return cover
+    }
+    const plants = (cover: GroundCover) => plantsOf((cover as unknown as { layers: LayerView[] }).layers.filter((l) => l.kind !== 'motes').flatMap((l) => l.allBatches))
+    const was = terrainBenchGround.value, cover = make()
+    try {
+      const mesh = cover.mergedDraw!.mesh, material = mesh.material, painted = plants(cover)
+      for (const value of [0.95, 0, 1]) {
+        terrainBenchGround.value = value
+        cover.update()
+        expect(cover.mergedDraw!.mesh).toBe(mesh)
+        expect(mesh.material).toBe(material)
+        const fresh = make()
+        try { expect(plants(cover)).toEqual(plants(fresh)) } finally { fresh.dispose() }
+        if (value === 0) expect(plants(cover)).not.toEqual(painted)
+      }
+    } finally { terrainBenchGround.value = was; cover.dispose() }
+  })
 
   // Behind the Applying cover it is all planted there: spread out, it thickened in view once the
   // cover had lifted.
@@ -98,6 +166,32 @@ describe('merged ground cover draw', () => {
         expect(cover.stats().settled).toBe(true)
       }
     } finally { cover.dispose() }
+  })
+
+  // A crossing takes up the next world's settings before its ground is there. The cover was then planted whole in the
+  // driver's own frame, on the ground that was going, and once more in one frame when the new ground was in (#993).
+  it('leaves a world that is being rebuilt alone, and is then planted a piece at a time to the same plants', () => {
+    const once = coverAt(true)
+    let rebuilding = true
+    const cover = new GroundCover(new THREE.Scene(), sampler, once.camera, () => 1, null, undefined, true, undefined, undefined, () => rebuilding)
+    try {
+      const batches = () => (cover as unknown as { layers: LayerView[] }).layers.filter((l) => l.kind !== 'motes').flatMap((l) => l.allBatches)
+      const group = cover.mergedDraw!.mesh.parent!
+      cover.update()
+      expect(plantsOf(batches())).toEqual([])
+      expect(group.visible).toBe(false)
+      cover.rebuild()
+      cover.sliceMs = 0
+      let pieces = 0
+      for (const _ of cover.slowSteps()) pieces++
+      expect(pieces).toBeGreaterThan(1)
+      expect(cover.stats().settled).toBe(true)
+      rebuilding = false
+      cover.sliceMs = Infinity
+      cover.update()
+      expect(group.visible).toBe(true)
+      expect(plantsOf(batches())).toEqual(plantsOf(once.batches))
+    } finally { cover.dispose(); once.cover.dispose() }
   })
 
   // The camera jumps to the spawn pad behind the entry cover. Layers still empty at the covered draw
@@ -127,10 +221,10 @@ describe('merged ground cover draw', () => {
       const all = (cover as unknown as { layers: LayerView[] }).layers.flatMap((l) => l.allBatches)
       const absent = () => all.filter((b) => b.drawn === 0)
       const seen = () => all.map((b) => b.mesh.visible)
-      // The nearest place to the spawn where some kinds grow and others do not.
+      // The nearest place to there where some kinds grow and others do not.
       for (let step = 0; step < 80; step++) {
         const turn = step * 2.4, away = 30 * Math.sqrt(step)
-        camera.position.set(pad.x + Math.cos(turn) * away, 0, pad.z + Math.sin(turn) * away)
+        camera.position.set(start.x + Math.cos(turn) * away, 0, start.z + Math.sin(turn) * away)
         cover.update()
         if (absent().length > 0 && absent().length < all.length) break
       }
@@ -182,7 +276,7 @@ describe('merged ground cover draw', () => {
       })
       // Every drawn vertex lands on a plant of its row's batch and a vertex of that batch's shape.
       const camera = new THREE.PerspectiveCamera(60, 1.6, 0.1, 2000)
-      camera.position.set(pad.x - pad.dirZ * 45, 20, pad.z + pad.dirX * 45)
+      camera.position.set(start.x, 20, start.z)
       camera.lookAt(camera.position.x + 1, 18, camera.position.z)
       m.layOutFor(camera)
       expect(m.drawnVertices).toBeGreaterThan(0)
@@ -206,7 +300,7 @@ describe('merged ground cover draw', () => {
       let kept = 0, held = 0
       for (let pose = 0; pose < 60; pose++) {
         // Round where the cover was planted, at any height, heading, pitch and a little roll.
-        camera.position.set(pad.x - pad.dirZ * 45 + (rand() - 0.5) * 40, (rand() - 0.2) * 60, pad.z + pad.dirX * 45 + (rand() - 0.5) * 40)
+        camera.position.set(start.x + (rand() - 0.5) * 40, (rand() - 0.2) * 60, start.z + (rand() - 0.5) * 40)
         camera.rotation.set((rand() - 0.6) * 2.6, rand() * Math.PI * 2, (rand() - 0.5) * 0.4, 'YXZ')
         m.layOutFor(camera)
         const view = camera.matrixWorldInverse.elements
@@ -274,7 +368,7 @@ describe('merged ground cover draw', () => {
       const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 }
       let hidden = 0, shown = 0
       for (let pose = 0; pose < 200; pose++) {
-        camera.position.set(pad.x - pad.dirZ * 45 + (rand() - 0.5) * 120, (rand() - 0.2) * 80, pad.z + pad.dirX * 45 + (rand() - 0.5) * 120)
+        camera.position.set(start.x + (rand() - 0.5) * 120, (rand() - 0.2) * 80, start.z + (rand() - 0.5) * 120)
         camera.rotation.set((rand() - 0.6) * 2.6, rand() * Math.PI * 2, (rand() - 0.5) * 0.4, 'YXZ')
         camera.updateMatrixWorld()
         const view = camera.matrixWorldInverse.elements
@@ -292,12 +386,30 @@ describe('merged ground cover draw', () => {
     } finally { cover.dispose() }
   })
 
+  it('keeps its mesh and material through a brush stroke, and draws the new plants (#542)', () => {
+    const shaped = coverAt(true), fresh = coverAt(true)
+    try {
+      const m = shaped.cover.mergedDraw!, material = m.mesh.material
+      shaped.cover.rebuild(true)
+      shaped.cover.update()
+      expect(shaped.cover.mergedDraw, 'no program is built in play').toBe(m)
+      expect(m.mesh.material).toBe(material)
+      expect(m.mesh.parent).not.toBeNull()
+      const f = fresh.cover.mergedDraw!
+      fresh.batches.forEach((_, i) => expect(m.plantsOf(i)).toEqual(f.plantsOf(i)))
+      expect((m as unknown as { shapes: THREE.StorageBufferAttribute }).shapes.array).toEqual((f as unknown as { shapes: THREE.StorageBufferAttribute }).shapes.array)
+      // Another world starts again.
+      shaped.cover.rebuild()
+      expect(shaped.cover.mergedDraw).not.toBe(m)
+    } finally { shaped.cover.dispose(); fresh.cover.dispose() }
+  })
+
   it('leaves a hidden layer out of the draw, and draws it again when shown', () => {
     const { cover, layers, batches } = coverAt(true)
     try {
       const m = cover.mergedDraw!
       const camera = new THREE.PerspectiveCamera(60, 1.6, 0.1, 2000)
-      camera.position.set(pad.x - pad.dirZ * 45, 10, pad.z + pad.dirX * 45)
+      camera.position.set(start.x, 10, start.z)
       camera.lookAt(camera.position.x, 0, camera.position.z + 1)
       m.layOutFor(camera)
       const before = m.drawnVertices
@@ -398,5 +510,75 @@ describe('merged ground cover draw', () => {
       cover.uploadCover(renderer)
       assertExactMips()
     } finally { cover.dispose() }
+  })
+
+  // #1133: GroundCover.disposeLayers() retired the old merged mesh and then immediately called
+  // merged.dispose(), which disposed the merged material synchronously. Three's onMaterialDispose
+  // freed the render object and its pipeline before the replacement meadow could draw and reuse it.
+  it('holds the merged grass material until retire() frees the old mesh, then disposes every retired material (#1133)', () => {
+    clearRetired()
+    const { cover } = coverAt(true)
+    try {
+      const oldMesh = cover.mergedDraw!.mesh
+      const oldMaterial = oldMesh.material as THREE.Material
+      let meshDisposed = 0
+      let matDisposed = 0
+      oldMesh.addEventListener('dispose', () => { meshDisposed++ })
+      oldMaterial.addEventListener('dispose', () => { matDisposed++ })
+
+      // Simulate Three holding a RenderObject whose pipeline currently has only oldMesh as a user.
+      const pipeline = { usedTimes: 1 }
+      const ro = { object: oldMesh }
+      const renderObjects = new Set([ro])
+      const pipelines = new Map([[ro, { pipeline }]])
+      const renderer: RetireRenderer = {
+        _objects: { _renderObjects: renderObjects },
+        _pipelines: { has: (o: object) => pipelines.has(o as typeof ro), get: (o: object) => pipelines.get(o as typeof ro)! },
+      }
+
+      cover.rebuild()
+      expect(cover.mergedDraw!.mesh).not.toBe(oldMesh)
+      expect(oldMesh.parent).toBeNull()
+      // Neither the retired mesh nor its material may be disposed before the replacement has drawn.
+      expect(meshDisposed, 'retired merged mesh disposed synchronously on rebuild').toBe(0)
+      expect(matDisposed, 'retired merged material disposed synchronously on rebuild').toBe(0)
+
+      // While oldMesh is still the sole user of its pipeline, retire() keeps both mesh and material alive.
+      for (let i = 0; i < RETIRE_FRAMES; i++) freeRetired(renderer)
+      expect(retiredCounts().kept).toBe(1)
+      expect(meshDisposed).toBe(0)
+      expect(matDisposed).toBe(0)
+
+      // Once the replacement merged mesh draws and takes a reference to the shared pipeline,
+      // retire() frees the old mesh and its material on the next sweep.
+      pipeline.usedTimes = 2
+      for (let i = 0; i < KEPT_SWEEP_FRAMES; i++) freeRetired(renderer)
+      expect(meshDisposed).toBe(1)
+      expect(matDisposed).toBe(1)
+      expect(retiredCounts()).toEqual({ pending: 0, kept: 0 })
+
+      // Over several consecutive replantings with no exclusive pipeline holder, every retired
+      // mesh and material is freed after RETIRE_FRAMES with zero leaks.
+      let freedMats = 0
+      for (let step = 0; step < 5; step++) {
+        const prevMat = cover.mergedDraw!.mesh.material as THREE.Material
+        prevMat.addEventListener('dispose', () => { freedMats++ })
+        cover.rebuild()
+        expect(freedMats).toBe(step)
+        for (let f = 0; f < RETIRE_FRAMES; f++) freeRetired({})
+        expect(freedMats).toBe(step + 1)
+      }
+      expect(retiredCounts()).toEqual({ pending: 0, kept: 0 })
+
+      // Full GroundCover teardown disposes the live merged material immediately.
+      const finalMat = cover.mergedDraw!.mesh.material as THREE.Material
+      let finalDisposed = 0
+      finalMat.addEventListener('dispose', () => { finalDisposed++ })
+      cover.dispose()
+      expect(finalDisposed).toBe(1)
+    } finally {
+      cover.dispose()
+      clearRetired()
+    }
   })
 })

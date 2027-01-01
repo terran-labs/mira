@@ -48,6 +48,31 @@ export function groundReference(look: number): number {
   return dimReference(light, shade)
 }
 
+/** Fire's terrain look index (palettes.ts row 0). */
+const LOOK_FIRE = 0
+
+/**
+ * What the reflection map holds below the horizon by day on Fire (#1813): the light its black ground really sends
+ * back, its mean albedo times the sun and sky on it, over pi. The hemisphere light's ground colour is a fill tuned by
+ * eye and mostly half the horizon's own colour, so a mirror showed a bright violet floor under black glass.
+ *
+ * Writes the ground's colour to `out` and returns how far it replaces the map below the horizon: 1 by day, fading
+ * with `night` to the fill that lifts shadow sides at dusk (#549). Call it after `applyBounce`, whose `ground` it
+ * eases from. Every other world keeps `ground` as it is and gets 0.
+ */
+export function mirroredGround(out: THREE.Color, ground: THREE.Color, sunColor: THREE.Color, sunY: number, skyLight: THREE.Color, look: number, night: number): number {
+  out.copy(ground)
+  if (look !== LOOK_FIRE) return 0
+  const day = 1 - Math.min(1, Math.max(0, Number.isFinite(night) ? night : 1))
+  if (day <= 0) return 0
+  const pal = paletteFor(look), up = Number.isFinite(sunY) ? Math.min(1, Math.max(0, sunY)) : 0
+  albedo.setHex(pal.groundLight, THREE.SRGBColorSpace).lerp(dark.setHex(pal.groundDark, THREE.SRGBColorSpace), 0.5)
+  out.r += (albedo.r * (sunColor.r * up + skyLight.r) / Math.PI - out.r) * day
+  out.g += (albedo.g * (sunColor.g * up + skyLight.g) / Math.PI - out.g) * day
+  out.b += (albedo.b * (sunColor.b * up + skyLight.b) / Math.PI - out.b) * day
+  return day
+}
+
 /**
  * Sets `ground` (the hemisphere light's ground colour) from the old value `skyGround` and the
  * bounce off the terrain. `sunColor` is the direct light's linear colour times intensity and

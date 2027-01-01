@@ -21,12 +21,15 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  attribute, color, cos, float, mix, normalWorld, positionLocal, positionWorld, sin, smoothstep as nodeSmoothstep, time, vec3,
+  attribute, color, cos, float, Fn, fwidth, mix, normalWorld, positionGeometry, positionLocal, positionWorld, sin,
+  smoothstep as nodeSmoothstep, time, vec3,
 } from 'three/tsl'
 import type { System } from '../../core/Game'
+import { drain, type SliceStep } from '../../core/sliced'
 import { resolvedQualityProfile } from '../../core/quality'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
+import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { fastNoise3 } from '../../core/shaderF16'
 import { wrapDelta } from '../../../shared/wrap'
@@ -41,11 +44,14 @@ import {
 } from '../creatures/worldFauna/lakeHabitat'
 import { swimHome } from '../creatures/worldFauna/speciesSmall'
 import type { TerrainData } from './generate'
+import { sameValue, type GroundTiles } from './groundTiles'
 import { sierraBasinFrame } from './glacialBasinFrame'
+import { builtOn, keepPlants, laidOnceSteps, madeGround, roadCame } from './madeGround'
 import { hash2, smoothstep, subSeed } from './noise'
+import { ROAD_FLAT_HALF } from './roadConstants'
 import type { HeightSampler } from './sampler'
 import { alpineRevision, isLandlocked } from './settings'
-import { plantShoreBoulders } from './shoreBoulderLayout'
+import { shoreBoulderSteps } from './shoreBoulderLayout'
 import { waterBodiesOf } from '../water/waterBody'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 import { isFreshwaterWorld } from './worldTraits'
@@ -123,6 +129,7 @@ const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > 
 /** Resolve freshwater lake basins from terrain data (single glacial basin on rev 1; multi-lake waterBodies on rev >= 2). */
 export function resolveLakeBasins(data: TerrainData): readonly LakeBasinDescriptor[] {
   if (data.settings.dry > 0) return []
+  if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'geology:lake-floor-scenery')) return []
   if (!isFreshwaterWorld(data) || alpineRevision(data.settings) < 1) return []
   if (alpineRevision(data.settings) >= 2 && isLandlocked(data.settings)) {
     const pad = data.layout.spawns[0]
@@ -189,45 +196,58 @@ function distSq2(ax: number, az: number, bx: number, bz: number): number {
   return dx * dx + dz * dz
 }
 
+type Land = (x: number, z: number) => number
+
+/** Metres from a lodge's middle: its own radius, how far its dam reaches to each side. */
+const LODGE_RADIUS = 2.15, DAM_HALF = 5.6
+
+/**
+ * The ground a lodge at (x, z) facing the lake along `out` stands on, or null where it cannot stand: a
+ * bank at the waterline with water deepening in front of it. `deep`: metres of water it needs at its
+ * tunnel, beyond it and further out.
+ */
+function lodgeGround(land: Land, waterY: number, x: number, z: number, outX: number, outZ: number, deep: readonly [number, number, number]) {
+  const h = land(x, z)
+  if (!Number.isFinite(h) || h < waterY - 0.35 || h > waterY + 0.38) return null
+  // Lakeward water must deepen cleanly for the underwater plunge-tunnel entrance and swim exit.
+  const [ent, exit, far] = [0.65, 3.4, 5.8].map(d => land(x + outX * (LODGE_RADIUS + d), z + outZ * (LODGE_RADIUS + d)))
+  if (!(ent < waterY - deep[0] && exit < waterY - deep[1] && far < waterY - deep[2])) return null
+  // Back side should stay gently grounded (shallow bank or shore, not a vertical cliff or deep channel).
+  const back = land(x - outX * 2.8, z - outZ * 2.8)
+  if (!Number.isFinite(back) || back < waterY - 0.1 || back > waterY + 2.8) return null
+  // Check both dam wing tips sit in shallow water or shoreline (not hanging over an abyss).
+  const sideX = -outZ, sideZ = outX
+  const wingL = land(x - sideX * 5.2 + outX * 1.1, z - sideZ * 5.2 + outZ * 1.1)
+  const wingR = land(x + sideX * 5.2 + outX * 1.1, z + sideZ * 5.2 + outZ * 1.1)
+  if (wingL < waterY - 2.6 || wingR < waterY - 2.6) return null
+  return { h, ent, back }
+}
+/** Shallower valley lakes (3.5..6 m deep) can slope gently at the shore: the least a lodge's tunnel takes. */
+const SHALLOW_LODGE = [0.42, 0.62, 0.78] as const
+
 function findBeaverLodge(
   data: TerrainData,
   land: (x: number, z: number) => number,
   basin: LakeBasinDescriptor,
   preferredSwim: { x: number; z: number } | undefined,
+  lake: number,
   clearOf?: (x: number, z: number, minGap: number) => boolean,
 ): LakeFloorBeaverLodge | undefined {
   const waterY = basin.waterY
   const focus = preferredSwim ?? basin.inlet ?? basin.nearFocus ?? basin.centre
-  const lodgeRadius = 2.15
-  const domeHeight = 1.48
 
-  const runSearch = (minEntDepth: number, minExitDepth: number, minFarDepth: number) => {
+  const runSearch = (deep: readonly [number, number, number]) => {
     let best: {
-      x: number; y: number; z: number
+      x: number; z: number
       outX: number; outZ: number
       score: number
     } | undefined
 
     const evaluateCandidate = (cx: number, cz: number, outX: number, outZ: number, focusPenalty: number) => {
       if (insideKeepOut(cx, cz, basin, 6)) return
-      if (clearOf && !clearOf(cx, cz, lodgeRadius + 1.8)) return
-      const h = land(cx, cz)
-      if (!Number.isFinite(h) || h < waterY - 0.35 || h > waterY + 0.38) return
-      // Lakeward water must deepen cleanly for the underwater plunge-tunnel entrance and swim exit.
-      const entDist = lodgeRadius + 0.65
-      const exitDist = lodgeRadius + 3.4
-      const hEnt = land(cx + outX * entDist, cz + outZ * entDist)
-      const hExit = land(cx + outX * exitDist, cz + outZ * exitDist)
-      const hFar = land(cx + outX * (lodgeRadius + 5.8), cz + outZ * (lodgeRadius + 5.8))
-      if (!(hEnt < waterY - minEntDepth && hExit < waterY - minExitDepth && hFar < waterY - minFarDepth)) return
-      // Back side should stay gently grounded (shallow bank or shore, not a vertical cliff or deep channel).
-      const hBack = land(cx - outX * 2.8, cz - outZ * 2.8)
-      if (!Number.isFinite(hBack) || hBack < waterY - 0.1 || hBack > waterY + 2.8) return
-      // Check both dam wing tips sit in shallow water or shoreline (not hanging over an abyss).
-      const sideX = -outZ, sideZ = outX
-      const wingL = land(cx - sideX * 5.2 + outX * 1.1, cz - sideZ * 5.2 + outZ * 1.1)
-      const wingR = land(cx + sideX * 5.2 + outX * 1.1, cz + sideZ * 5.2 + outZ * 1.1)
-      if (wingL < waterY - 2.6 || wingR < waterY - 2.6) return
+      if (clearOf && !clearOf(cx, cz, LODGE_RADIUS + 1.8)) return
+      const ground = lodgeGround(land, waterY, cx, cz, outX, outZ, deep)
+      if (!ground) return
       // Keep clear of the immediate inlet centerline if present so the arrival sightline stays open.
       let inletBonus = 0
       if (basin.inlet) {
@@ -236,15 +256,15 @@ function findBeaverLodge(
         inletBonus = -Math.abs(id - 26) * 0.08
       }
       const idealH = waterY + 0.08
-      const slopeBack = Math.abs(hBack - h)
+      const slopeBack = Math.abs(ground.back - ground.h)
       const score =
-        -Math.abs(h - idealH) * 5.0
+        -Math.abs(ground.h - idealH) * 5.0
         - slopeBack * 1.2
-        - Math.abs(hEnt - (waterY - 1.15)) * 1.8
+        - Math.abs(ground.ent - (waterY - 1.15)) * 1.8
         - focusPenalty
         + inletBonus
       if (!best || score > best.score) {
-        best = { x: cx, y: Math.max(waterY + 0.04, h), z: cz, outX, outZ, score }
+        best = { x: cx, z: cz, outX, outZ, score }
       }
     }
 
@@ -299,57 +319,57 @@ function findBeaverLodge(
     return best
   }
 
-  let best = runSearch(0.65, 0.95, 1.15)
-  if (!best && !preferredSwim && !basin.inlet) {
-    // Shallower valley lakes (3.5..6 m deep) can slope gently at the shore: allow a slightly shallower tunnel bed.
-    best = runSearch(0.42, 0.62, 0.78)
-  }
-  if (!best) return undefined
+  let best = runSearch([0.65, 0.95, 1.15])
+  if (!best && !preferredSwim && !basin.inlet) best = runSearch(SHALLOW_LODGE)
+  // Keep lint happy on unused data param when custom basins are passed directly.
+  void data
+  return best && lodgeOn(land, waterY, best.x, best.z, best.outX, best.outZ, lake)
+}
 
-  const { x: lx, y: ly, z: lz, outX, outZ } = best
+/** A lodge and its dam at (lx, lz) in one of the lakes, facing it along `out`, at the heights the ground there gives it. */
+function lodgeOn(land: Land, waterY: number, lx: number, lz: number, outX: number, outZ: number, lake: number | undefined): LakeFloorBeaverLodge {
+  const ly = Math.max(waterY + 0.04, land(lx, lz))
   const sideX = -outZ, sideZ = outX
-  const entX = lx + outX * (lodgeRadius + 0.65)
-  const entZ = lz + outZ * (lodgeRadius + 0.65)
+  const entX = lx + outX * (LODGE_RADIUS + 0.65)
+  const entZ = lz + outZ * (LODGE_RADIUS + 0.65)
   const entFloor = land(entX, entZ)
   const entY = Number.isFinite(entFloor)
     ? clamp(entFloor + 0.34, waterY - 1.45, waterY - 0.45)
     : waterY - 0.85
-  const exitX = lx + outX * (lodgeRadius + 3.4)
-  const exitZ = lz + outZ * (lodgeRadius + 3.4)
+  const exitX = lx + outX * (LODGE_RADIUS + 3.4)
+  const exitZ = lz + outZ * (LODGE_RADIUS + 3.4)
   const interior: Vec3XYZ = {
     x: lx + outX * 0.28,
     y: Math.min(entY, waterY - 0.62),
     z: lz + outZ * 0.28,
   }
   // Curved dam line anchored beside the lodge and sweeping across the shallow cove flank.
-  const damHalf = 5.6
   const damA: Vec3XYZ = {
-    x: lx - sideX * damHalf + outX * 0.8,
+    x: lx - sideX * DAM_HALF + outX * 0.8,
     y: waterY + 0.08,
-    z: lz - sideZ * damHalf + outZ * 0.8,
+    z: lz - sideZ * DAM_HALF + outZ * 0.8,
   }
   const damB: Vec3XYZ = {
-    x: lx + sideX * damHalf + outX * 1.4,
+    x: lx + sideX * DAM_HALF + outX * 1.4,
     y: waterY + 0.08,
-    z: lz + sideZ * damHalf + outZ * 1.4,
+    z: lz + sideZ * DAM_HALF + outZ * 1.4,
   }
 
-  // Keep lint happy on unused data param when custom basins are passed directly.
-  void data
   return {
     anchor: {
       lodgeCenter: { x: lx, y: ly, z: lz },
-      lodgeRadius,
+      lodgeRadius: LODGE_RADIUS,
       damLine: [damA, damB],
       underwaterEntrance: { x: entX, y: entY, z: entZ },
       lodgeInterior: interior,
       surfaceExit: { x: exitX, y: waterY, z: exitZ },
+      lake,
     },
     waterY,
-    domeHeight,
+    domeHeight: 1.48,
     outX,
     outZ,
-    damRadius: damHalf,
+    damRadius: DAM_HALF,
   }
 }
 
@@ -360,17 +380,100 @@ function findBeaverLodge(
  * - 3 to 4 sunlit half-submerged shoreline logs with exact `baskSpot` perches for pond turtles
  * - 6 to 8 shallow/mid underwater logs + 10 to 12 deep drop-off logs
  * - 5 gentle rising spring bubble vents (lodge plunge tunnel + near/mid logs)
+ *
+ * In a world somebody has shaped it is laid once, on the ground as it was made, and what that ground
+ * still holds stands (madeGround.ts): each place depends on the ones before it, so laid afresh a hollow
+ * dug on one shore turned over the logs of the whole lake, and sent its beavers and otters home.
  */
-export function buildLakeFloorLayout(
-  data: TerrainData,
-  sampler: HeightSampler,
-  basins: readonly LakeBasinDescriptor[] = resolveLakeBasins(data),
-): LakeFloorLayout {
+export function buildLakeFloorLayout(data: TerrainData, sampler: HeightSampler, basins?: readonly LakeBasinDescriptor[]): LakeFloorLayout {
+  return drain(lakeFloorLayoutSteps(data, sampler, basins))
+}
+
+/** `buildLakeFloorLayout`, the shore's boulders and then one lake at a time (#866). */
+function* lakeFloorLayoutSteps(data: TerrainData, sampler: HeightSampler, basins?: readonly LakeBasinDescriptor[]): Generator<SliceStep, LakeFloorLayout> {
+  if (basins) return yield* layLakeFloor(data, sampler, basins)
+  const laid = yield* originalLakeFloor(sampler)
+  keepPlants(data, 'lake logs', laid.logs.map(middle), log => log.radius)
+  keepPlants(data, 'beaver lodges', laid.lodges.map(l => l.anchor.lodgeCenter), () => LODGE_RADIUS)
+  return data.made ? standingFloor(sampler, laid) : laid
+}
+
+/** The lodges that shaped the original herds' routes, even if a stroke removed one. */
+export function* originalLakeFloor(sampler: HeightSampler) {
+  const ground = madeGround(sampler), made = ground.data
+  return yield* laidOnceSteps(sampler, 'lake floor', () => layLakeFloor(made, ground, resolveLakeBasins(made)))
+}
+
+/** The middle of a log, and how far it reaches from there. */
+const middle = ({ start, end, length }: LakeFloorLog) => ({ x: (start.x + end.x) * 0.5, z: (start.z + end.z) * 0.5, radius: length * 0.5 })
+
+/** Whether the bed holds a log: its ground at the start, the middle and the end. */
+function rests(kind: LakeLogKind, waterY: number, start: number, mid: number, end: number): boolean {
+  if (!Number.isFinite(start + mid + end)) return false
+  // Check mid-span does not bridge high over air or burrow deep underground.
+  const bow = Math.abs((start + end) * 0.5 - mid)
+  // Butt end rests on dry/damp shoreline, crown slides gently into clear water.
+  if (kind === 'halfSubmerged') return bow <= 0.65 && start >= waterY + 0.04 && start <= waterY + 0.55 && end <= waterY - 0.55 && end >= waterY - 4.2
+  return bow <= 0.85 && Math.abs(start - end) <= 2.4 && waterY - Math.max(start, end) >= 0.85
+}
+
+/** A perch for a turtle: how far over the water its top may be. */
+const PERCH_LOW = 0.09, PERCH_HIGH = 0.36
+
+/** The made world's lake floor as shaped ground now holds it. What it no longer holds is gone; nothing else moves. */
+function standingFloor(now: HeightSampler, laid: LakeFloorLayout): LakeFloorLayout {
+  const made = madeGround(now)
+  const land: Land = (x, z) => now.heightAt(x, z), was: Land = (x, z) => made.heightAt(x, z)
+  const logs: LakeFloorLog[] = [], lodges: LakeFloorBeaverLodge[] = [], bubbles: LakeBubbleVent[] = []
+  for (const log of laid.logs) {
+    const { start, end, waterY, kind } = log
+    const { x: mx, z: mz, radius } = middle(log)
+    if (roadCame(now, mx, mz, ROAD_FLAT_HALF + radius) || builtOn(now.data, mx, mz, radius)) continue
+    const hStart = land(start.x, start.z), hMid = land(mx, mz), hEnd = land(end.x, end.z)
+    const riseStart = hStart - was(start.x, start.z), riseEnd = hEnd - was(end.x, end.z)
+    const moved = riseStart !== 0 || riseEnd !== 0
+    if ((moved || hMid !== was(mx, mz)) && !rests(kind, waterY, hStart, hMid, hEnd)) continue
+    let { baskSpot, baskYaw } = log.anchor
+    if (baskSpot) {
+      // The perch rides its log, and is one only while a turtle can still slide off it into the lake.
+      const span = Math.hypot(end.x - start.x, end.z - start.z), t = Math.hypot(baskSpot.x - start.x, baskSpot.z - start.z) / span
+      const gx = baskSpot.x + ((end.x - start.x) / span) * 4.5, gz = baskSpot.z + ((end.z - start.z) / span) * 4.5
+      const y = baskSpot.y + riseStart + (riseEnd - riseStart) * t, glide = land(gx, gz)
+      if ((moved && !(y >= waterY + PERCH_LOW && y <= waterY + PERCH_HIGH)) || (glide !== was(gx, gz) && glide >= waterY - 0.45)) baskSpot = baskYaw = undefined
+      else if (moved) baskSpot = { ...baskSpot, y }
+    }
+    if (!moved && baskSpot === log.anchor.baskSpot) { logs.push(log); continue }
+    const a = { ...start, y: start.y + riseStart }, b = { ...end, y: end.y + riseEnd }
+    logs.push({
+      ...log, start: a, end: b, length: Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z),
+      anchor: { start: a, end: b, radius: log.radius, lake: log.anchor.lake, ...(baskSpot ? { baskSpot, baskYaw } : {}) },
+    })
+  }
+  for (const lodge of laid.lodges) {
+    const { x, z } = lodge.anchor.lodgeCenter, { waterY, outX, outZ } = lodge
+    if (roadCame(now, x, z, ROAD_FLAT_HALF + DAM_HALF) || builtOn(now.data, x, z, LODGE_RADIUS) || !lodgeGround(land, waterY, x, z, outX, outZ, SHALLOW_LODGE)) continue
+    lodges.push(lodgeOn(land, waterY, x, z, outX, outZ, lodge.anchor.lake))
+  }
+  for (const vent of laid.bubbles) {
+    const bed = land(vent.x, vent.z), rise = bed - was(vent.x, vent.z)
+    if (rise === 0) bubbles.push(vent)
+    else if (bed < vent.waterY - 0.4) bubbles.push({ ...vent, y: vent.y + rise })
+  }
+  return floorOf(laid.waterY, logs, lodges, bubbles)
+}
+
+/** A lake floor with what its animals live by. `beaverLodge` is the one in the animals' own lake. */
+function floorOf(waterY: number, logs: LakeFloorLog[], lodges: LakeFloorBeaverLodge[], bubbles: LakeBubbleVent[]): LakeFloorLayout {
+  const beaverLodges: BeaverLodgeAnchor[] = lodges.map(l => l.anchor)
+  return { waterY, logs, lodges, bubbles, habitat: { waterY, beaverLodge: beaverLodges.find(l => !l.lake), beaverLodges, sunkenLogs: logs.map(l => l.anchor) } }
+}
+
+function* layLakeFloor(data: TerrainData, sampler: HeightSampler, basins: readonly LakeBasinDescriptor[]): Generator<SliceStep, LakeFloorLayout> {
   if (!basins.length) {
     return { waterY: 0, logs: [], lodges: [], bubbles: [], habitat: {} }
   }
 
-  const land = (x: number, z: number) => sampler.heightAt(x, z)
+  const land: Land = (x, z) => sampler.heightAt(x, z)
   const seedBase = subSeed(data.seed, 7621)
   const allLogs: LakeFloorLog[] = []
   const allLodges: LakeFloorBeaverLodge[] = []
@@ -382,11 +485,12 @@ export function buildLakeFloorLayout(
   const defaultSwim = defaultFrame ? swimHome(land, defaultFrame) : undefined
   const isMultiLake = basins.length > 1 || (alpineRevision(data.settings) >= 2 && isLandlocked(data.settings))
   const shoreBoulders = isMultiLake
-    ? plantShoreBoulders(data, sampler).filter(s => s.kind === 0 && s.radius >= 0.65)
+    ? (yield* shoreBoulderSteps(data, sampler)).filter(s => s.kind === 0 && s.radius >= 0.65)
     : []
   let globalOtterPlaced = false
 
   for (let bi = 0; bi < basins.length; bi++) {
+    yield
     const basin = basins[bi]
     const waterY = basin.waterY
     const bSeed = subSeed(seedBase, bi * 97 + 11)
@@ -410,7 +514,7 @@ export function buildLakeFloorLayout(
     // On multi-lake worlds, keep at most 2 lodges (primary lake + largest secondary lake) to stay <= 4 draws.
     const wantLodge = !isMultiLake || bi === 0 || (allLodges.length < 2 && basin.radius >= 60)
     const lodge = wantLodge
-      ? findBeaverLodge(data, land, basin, bi === 0 ? defaultSwim : undefined, isMultiLake ? farEnough : undefined)
+      ? findBeaverLodge(data, land, basin, bi === 0 ? defaultSwim : undefined, bi, isMultiLake ? farEnough : undefined)
       : undefined
     if (lodge) {
       allLodges.push(lodge)
@@ -441,6 +545,7 @@ export function buildLakeFloorLayout(
         start: { x: sx, y: sy, z: sz },
         end: { x: ex, y: ey, z: ez },
         radius,
+        lake: bi,
         ...(baskSpot ? { baskSpot, baskYaw } : {}),
       }
       const log: LakeFloorLog = { kind, start: anchor.start, end: anchor.end, radius, length, roll, tint, waterY, anchor }
@@ -451,7 +556,7 @@ export function buildLakeFloorLayout(
 
     const focus = basin.inlet ?? basin.nearFocus ?? basin.centre
 
-    // 2. Hero Otter Play Log (placed first so `sunkenLogs[0]` anchors `otterHome` with clear deep water).
+    // 2. Hero Otter Play Log (placed first, so the otters' home is the first log of their lake with clear deep water).
     let otterLogPlaced = isMultiLake && globalOtterPlaced
     const toCentreX = basin.centre.x - focus.x
     const toCentreZ = basin.centre.z - focus.z
@@ -562,29 +667,23 @@ export function buildLakeFloorLayout(
       const dirZ = c.outX * sn + c.outZ * cs
       const length = 6.2 + r1 * 2.8
       const radius = 0.28 + 0.11 * unit(hash2(ci, 23, bSeed))
-      // Butt end rests on dry/damp shoreline, crown slides gently into clear water.
       const sx = c.x - dirX * 1.1
       const sz = c.z - dirZ * 1.1
       const ex = sx + dirX * length
       const ez = sz + dirZ * length
       const hStart = land(sx, sz)
       const hEnd = land(ex, ez)
-      if (!Number.isFinite(hStart) || !Number.isFinite(hEnd)) continue
-      if (hStart < waterY + 0.04 || hStart > waterY + 0.55) continue
-      if (hEnd > waterY - 0.55 || hEnd < waterY - 4.2) continue
-      // Check mid-span does not bridge high over air or burrow deep underground.
-      const hMid = land((sx + ex) * 0.5, (sz + ez) * 0.5)
-      if (Math.abs((hStart + hEnd) * 0.5 - hMid) > 0.65) continue
+      if (!rests('halfSubmerged', waterY, hStart, land((sx + ex) * 0.5, (sz + ez) * 0.5), hEnd)) continue
       const sy = hStart + radius * 0.55
       const ey = hEnd + radius * 0.62
-      // Find a warm sunlit perch point along the upper exposed wood (`topY` in [waterY + 0.09, waterY + 0.36]).
+      // Find a warm sunlit perch point along the upper exposed wood.
       let baskSpot: Vec3XYZ | undefined
       let baskYaw: number | undefined
       for (const t of [0.22, 0.28, 0.34, 0.40, 0.16]) {
         const bx = sx + (ex - sx) * t
         const bz = sz + (ez - sz) * t
         const by = sy + (ey - sy) * t + radius + 0.02
-        if (by >= waterY + 0.09 && by <= waterY + 0.36) {
+        if (by >= waterY + PERCH_LOW && by <= waterY + PERCH_HIGH) {
           // Verify open shallow water 4.5 m lakeward for turtle glide.
           const gx = bx + c.outX * 4.5, gz = bz + c.outZ * 4.5
           if (land(gx, gz) < waterY - 0.45) {
@@ -651,15 +750,7 @@ export function buildLakeFloorLayout(
     for (let i = 0; i < basinLogs.length; i++) allLogs.push(basinLogs[i])
   }
 
-  const sunkenLogs: SunkenLogAnchor[] = allLogs.map(l => l.anchor)
-  const beaverLodges: BeaverLodgeAnchor[] = allLodges.map(l => l.anchor)
-  const habitat: FreshwaterHabitatAnchors = {
-    waterY: primaryWaterY,
-    beaverLodge: beaverLodges[0],
-    beaverLodges,
-    sunkenLogs,
-  }
-  return { waterY: primaryWaterY, logs: allLogs, lodges: allLodges, bubbles: allBubbles, habitat }
+  return floorOf(primaryWaterY, allLogs, allLodges, allBubbles)
 }
 
 interface BuilderBuffers {
@@ -795,7 +886,7 @@ export function buildFallenLogGeometry(mobile: boolean): THREE.BufferGeometry {
     rings, segs,
     0.024, 0.9,
     bark, heartwood,
-    0.54, 0.085,
+    0, 0.085, // The trunk's moss follows the water and the bark in the timber shader.
     true, true,
   )
 
@@ -1138,7 +1229,34 @@ export function buildBeaverLodgeGeometry(
   return g
 }
 
-/** Shared procedural wet timber, driftwood, moss, and underwater caustic material (zero extra textures). */
+// In the original trunk X runs along the log, even after it has rolled and
+// tilted into the lake. Stay in this small frame for the fine grain as well:
+// half precision loses centimetres at the world coordinates of the perch.
+function fallenBark(wood: THREE.Node<'vec3'>, dry: THREE.Node<'float'>, damp: THREE.Node<'float'>) {
+  const p = positionGeometry
+  const weather = fastNoise3(p.mul(10)).toVar()
+  const along = p.mul(vec3(13, 76, 76)).add(weather.mul(1.65))
+  const ridges = fastNoise3(along).toVar()
+  const flecks = fastNoise3(p.mul(227).add(ridges)).toVar()
+  const pixel = fwidth(p).length()
+  const close = nodeSmoothstep(.002, .012, pixel).oneMinus()
+  const relief = nodeSmoothstep(.009, .047, pixel).oneMinus()
+  const grit = flecks.mul(close)
+  const split = nodeSmoothstep(.13, .29, ridges.add(grit.mul(.18)))
+  const worn = ridges.mul(-.52).sub(split.mul(.34)).mul(relief).add(grit.mul(.48))
+  const bark = mix(wood, color(0xbab1a2), dry.mul(.42))
+    .mul(weather.mul(.32).add(.91).add(worn).max(.16)).mul(damp.mul(.22).oneMinus())
+
+  // Moss gathers on the damp upper face, breaking into small islands at
+  // the edge. Filter the fine torn edge before it shrinks below a pixel.
+  const fringe = weather.add(ridges.mul(relief).mul(.17)).add(grit.mul(.42))
+  const moss = nodeSmoothstep(.03, .13, fringe.add(damp.mul(.15)).sub(dry.mul(.055)))
+    .mul(nodeSmoothstep(.12, .84, normalWorld.y))
+  const velvet = mix(color(0x283e1d), color(0x8abc63), grit.mul(.87).add(weather).add(.32).clamp())
+  return mix(bark, velvet, moss.mul(.93))
+}
+
+/** Shared procedural wet timber, driftwood and moss material (zero extra textures). */
 export function createLakeWoodMaterial(waterY = 0): THREE.MeshStandardNodeMaterial {
   void waterY
   const mat = new THREE.MeshStandardNodeMaterial({
@@ -1163,27 +1281,22 @@ export function createLakeWoodMaterial(waterY = 0): THREE.MeshStandardNodeMateri
   const relY = p.y.sub(waterYNode)
   const dryTop = nodeSmoothstep(0.08, 0.34, relY).mul(nodeSmoothstep(0.35, 0.85, ny))
   const dampBand = float(1).sub(nodeSmoothstep(0.02, 0.34, relY))
-  const submerged = float(1).sub(nodeSmoothstep(-0.14, 0.02, relY))
 
   // Subtle emerald-olive aquatic moss on upward-facing submerged & damp timber.
   const mossNoise = nodeSmoothstep(0.36, 0.72, grain)
   const mossMask = mossNoise.mul(nodeSmoothstep(0.32, 0.82, ny)).mul(dampBand).mul(0.52)
 
-  // Gentle animated sunlit caustic bands dancing over shallow-to-mid submerged wood.
-  const depthFade = float(1).sub(nodeSmoothstep(1.8, 12.0, relY.negate()))
-  const causticWave = sin(p.x.mul(1.35).add(p.z.mul(0.65)).add(time.mul(1.25)))
-    .mul(sin(p.z.mul(1.55).sub(p.x.mul(0.55)).sub(time.mul(0.95))))
-    .mul(0.5).add(0.5)
-  const caustic = nodeSmoothstep(0.50, 0.94, causticWave).mul(submerged).mul(depthFade).mul(nodeSmoothstep(0.08, 0.72, ny)).mul(0.46)
-
   // Apply vertex color (bark / chewed tips / dark lodge throat / mud dome) with calibrated daylight/underwater brightness.
-  const baseCol = color(0xffffff)
   const vc = attribute('color', 'vec3')
   const textured = vc.mul(barkMod)
   const bleached = mix(textured, color(0xbab1a2), dryTop.mul(0.40))
   const wetWood = bleached.mul(float(1).sub(dampBand.mul(0.22)))
   const mossy = mix(wetWood, color(0x3a6434), mossMask)
-  const finalCol = mossy.add(color(0x9ce2d8).mul(caustic)).mul(baseCol)
+  // Logs and lodges already compile separately. Only the instanced trunks
+  // have a common grain direction. Leave the woven sticks and mud alone.
+  const finalCol = Fn((_: unknown[], builder: THREE.NodeBuilder) =>
+    builder.object instanceof THREE.InstancedMesh ? fallenBark(vc, dryTop, dampBand) : mossy
+  )()
 
   mat.colorNode = skipInNormalsPrePass(finalCol, vec3(0.5))
   mat.roughnessNode = skipInNormalsPrePass(
@@ -1230,6 +1343,8 @@ export class LakeFloorScenery implements System {
   private lodgeMeshes: Array<{ mesh: THREE.Mesh; x: number; y: number; z: number; radius: number }> = []
   private bubbleMat: THREE.MeshBasicNodeMaterial | null = null
   private bubbleMesh: THREE.Mesh | null = null
+  /** What stands, as laid out: compared before a reshape rebuilds any of it. */
+  private laid: { layout: LakeFloorLayout; basins: readonly LakeBasinDescriptor[]; mobile: boolean } | null = null
   private layout: LakeFloorLayout = { waterY: 0, logs: [], lodges: [], bubbles: [], habitat: {} }
   private obstacleList: LakeFloorObstacle[] = []
   private colliders: RAPIER.Collider[] = []
@@ -1248,11 +1363,12 @@ export class LakeFloorScenery implements System {
     private readonly world: RAPIER.World,
     private readonly sampler: HeightSampler,
     private readonly camera?: THREE.Camera,
+    deferBuild = false,
   ) {
     this.group.name = 'Lake floor scenery'
     freezeMatrix(this.group)
     this.scene.add(this.group)
-    this.rebuild()
+    if (!deferBuild) this.rebuild()
   }
 
   get active(): boolean {
@@ -1265,6 +1381,47 @@ export class LakeFloorScenery implements System {
 
   currentLayout(): LakeFloorLayout {
     return this.layout
+  }
+
+  /** A clearing can reach the bank after the lake is built. Keep the
+   * turtle's perch and submerged habitat. Only loose timber across the
+   * surface goes, with its colliders, until the clearing is released. */
+  clearShore(x: number, z: number, radius: number): () => void {
+    const mesh = this.logMesh, original = this.layout
+    if (!mesh) return () => {}
+    const perch = original.logs.find(l => l.anchor.baskSpot)
+    const size = this.sampler.data.size
+    const keep: number[] = []
+    const logs = original.logs.filter((log, i) => {
+      if (log.kind === 'halfSubmerged' && log !== perch) {
+        const dx = log.end.x-log.start.x, dz = log.end.z-log.start.z
+        const px = wrapDelta(log.start.x,x,size), pz = wrapDelta(log.start.z,z,size)
+        const t = clamp((px*dx+pz*dz)/Math.max(.001,dx*dx+dz*dz),0,1)
+        if (Math.hypot(px-t*dx,pz-t*dz) < radius+log.radius+.45) return false
+      }
+      keep.push(i)
+      return true
+    })
+    if (logs.length === original.logs.length) return () => {}
+    const cleared = { ...original, logs, habitat:{ ...original.habitat, sunkenLogs:logs.map(l => l.anchor) } }
+    // Reuse the warmed draw. Move all three instance attributes together
+    // so a neighbouring lake never borrows this one's water height.
+    const attributes = [mesh.instanceMatrix, mesh.instanceColor!,
+      mesh.geometry.getAttribute('aWaterY') as THREE.InstancedBufferAttribute]
+    const saved = attributes.map(a => a.clone())
+    const apply = (layout: LakeFloorLayout) => {
+      this.layout = layout
+      mesh.count = layout.logs.length
+      attributes.forEach((a,k) => {
+        for (let i=0;i<mesh.count;i++) a.copyAt(i,saved[k],layout === cleared ? keep[i] : i)
+        a.needsUpdate = true
+      })
+      const px = this.colliderSyncX
+      this.colliderSyncX = NaN
+      if (Number.isFinite(px)) this.syncColliders(px,this.colliderSyncZ)
+    }
+    apply(cleared)
+    return () => { if (this.layout === cleared && mesh === this.logMesh) apply(original) }
   }
 
   obstacles(): readonly LakeFloorObstacle[] {
@@ -1308,6 +1465,7 @@ export class LakeFloorScenery implements System {
   }
 
   private clear(): void {
+    this.laid = null
     for (const c of this.colliders) this.world.removeCollider(c, true)
     this.colliders = []
     this.colliderSyncX = NaN
@@ -1335,13 +1493,29 @@ export class LakeFloorScenery implements System {
     this.obstacleList = []
   }
 
-  rebuild(customBasins?: readonly LakeBasinDescriptor[]): void {
+  /** Lay out the made world's lakes, for the `rebuild` that follows a player's first stroke (#542). Later ones find them kept. */
+  *planSteps(): Generator<SliceStep, void> {
+    if (this.sampler.data.made && !this.disposed) yield* originalLakeFloor(this.sampler)
+  }
+
+  /** `changed`: where a reshape moved the ground (null: another world). The same logs and lodges on ground that did not move stay (#542). */
+  rebuild(customBasins?: readonly LakeBasinDescriptor[], changed: GroundTiles | null = null): void {
+    drain(this.rebuildSteps(customBasins, changed))
+  }
+
+  /** `rebuild`, a piece at a time (#866). */
+  *rebuildSteps(customBasins?: readonly LakeBasinDescriptor[], changed: GroundTiles | null = null): Generator<SliceStep, void> {
     if (this.disposed) return
-    this.clear()
     const data = this.sampler.data
     const mobile = resolvedQualityProfile() === 'mobile'
-    const resolvedBasins = customBasins ?? resolveLakeBasins(data)
-    this.layout = buildLakeFloorLayout(data, this.sampler, resolvedBasins)
+    const resolvedBasins = customBasins ?? resolveLakeBasins(data.made ?? data)
+    const layout = yield* lakeFloorLayoutSteps(data, this.sampler, customBasins)
+    yield
+    const laid = { layout, basins: resolvedBasins, mobile }
+    if (changed && sameValue(this.laid, laid) && !layout.lodges.some(l => changed.touches(l.anchor.lodgeCenter.x, l.anchor.lodgeCenter.z, l.damRadius + 16))) return
+    this.clear()
+    this.laid = laid
+    this.layout = layout
     if (!this.active) {
       this.group.visible = false
       return
@@ -1409,8 +1583,10 @@ export class LakeFloorScenery implements System {
     }
 
     // 2. Woven stick beaver lodge + curved dam (1 merged mesh per lodge sharing the exact same woodMat).
+    const obstacles: LakeFloorObstacle[] = []
     for (let i = 0; i < this.layout.lodges.length; i++) {
       const lodge = this.layout.lodges[i]
+      yield
       const geo = buildBeaverLodgeGeometry(lodge, this.sampler, mobile)
       const mesh = new THREE.Mesh(geo, this.woodMat)
       mesh.name = i === 0 ? 'Beaver lodge and dam' : `Beaver lodge and dam ${i + 1}`
@@ -1423,13 +1599,16 @@ export class LakeFloorScenery implements System {
       this.group.add(mesh)
       this.lodgeMeshes.push({ mesh, x: c.x, y: c.y, z: c.z, radius: lodge.damRadius + 3 })
       // Register solid lodge obstacle so bots and deer route cleanly around the beaver's dome.
-      this.obstacleList.push({
+      obstacles.push({
         x: c.x,
         z: c.z,
         radius: lodge.anchor.lodgeRadius + 0.6,
         topY: c.y + lodge.domeHeight + 0.4,
       })
     }
+
+    // A bot can ask between lodges. Publish the complete list in one step.
+    this.obstacleList = obstacles
 
     // 3. Subtle rising underwater bubble streams (1 lightweight GPU-animated draw).
     const vents = this.layout.bubbles

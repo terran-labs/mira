@@ -29,6 +29,35 @@
   pointer-events: none; white-space: nowrap; color: #fff; text-shadow: var(--hud-under);
   font: 600 12px/1.2 var(--font-condensed); letter-spacing: .12em; text-transform: uppercase;
 }
+/* Keep the launch cue above the roof. Only the lamp pulses while the motor winds up. */
+.mira-shell .launch-plate {
+  position: fixed; left: 50%; top: 30%; translate: -50% 0; z-index: 12;
+  display: flex; align-items: center; gap: 10px; padding: 9px 15px;
+  background: rgba(10, 14, 20, 0.72); backdrop-filter: blur(10px);
+  border: 1px solid rgb(255 184 112 / .72); border-radius: 999px;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .12), 0 0 14px rgb(255 157 67 / .16);
+  font: 700 15px/1 var(--font-condensed); letter-spacing: .13em; white-space: nowrap;
+  color: #fff7e9; pointer-events: none; opacity: 0; visibility: hidden;
+  transition: opacity 120ms ease-out, visibility 0s 120ms;
+}
+.mira-shell .launch-plate b { font: inherit; color: #ffbc78; }
+.mira-shell .launch-plate span { width: 4.6em; text-align: center; }
+.mira-shell .launch-plate::before {
+  content: ""; width: 6px; height: 6px; border-radius: 50%; background: #ffb363;
+  box-shadow: 0 0 7px #ff9d43;
+}
+.mira-shell .launch-plate:not([data-phase="0"]) { opacity: 1; visibility: visible; transition-delay: 0s; }
+.mira-shell .launch-plate[data-phase="3"] { border-color: #ffc080; box-shadow: 0 0 16px rgb(255 157 67 / .32); }
+@media (prefers-reduced-motion: no-preference) {
+  .mira-shell .launch-plate[data-phase="1"]::before { animation: launch-plate-pulse 1s ease-in-out infinite; }
+  .mira-shell .launch-plate[data-phase="2"]::before { animation: launch-plate-pulse .5s ease-in-out infinite; }
+}
+@keyframes launch-plate-pulse { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .mira-shell .launch-plate { transition: none; animation: none !important; } }
+/* Landscape phones: below the toast, which ends at about 99 px (touch-stick.css). */
+@media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+  .mira-shell .launch-plate { top: max(50% - 84px, 106px); }
+}
 .focus-hud .fh-left, .focus-hud .fh-right {
   --fh-u: max(100cqw / 1600, 100cqh / 900);
   --fh-out: calc(210 * var(--fh-u) + 12px);

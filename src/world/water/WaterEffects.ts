@@ -10,6 +10,8 @@ import { seaLevel } from '../seaLevel'
 import * as THREE from 'three/webgpu'
 import { Vector3 } from 'three/webgpu'
 import type { Game, System } from '../../core/Game'
+import { FarGroup } from '../../core/farGroup'
+import { wrapDistance } from '../../../shared/wrap'
 import type { Terrain } from '../Terrain'
 import { applyWaterQuery } from './params'
 import type { LiquidTransitionFx, Vehicle, VehicleObjectEvents } from '../../vehicles/Vehicle'
@@ -28,12 +30,12 @@ import { Waterline } from './waterline'
 import { UnderwaterBubbles } from './bubbles'
 import { lensWash, newLensState, stepLens } from './underwaterCamera'
 import { CAMERA_MODE, camMode, normalizeCameraMode } from '../../core/ChaseCamera'
-import { easeWake, submergedFraction, wakePresence } from './waterEffectsMath'
+import { easeWake, inlandClearance, submergedFraction, wakePresence } from './waterEffectsMath'
 import { AcrossSurface, cameraSubmergedInRiver, riverMeshCoversCamera, trackedAcrossWater, unsortedTransparent, type AcrossWaterMode } from './acrossSurface'
 import type { TerrainData } from '../terrain/generate'
 import { syncWaterHalves } from './sideOfSurface'
 import { submergedThrusters } from '../../vehicles/thrusterOutlets'
-import { lensCoverNow } from './drawnSurface'
+import { lensCoverNow, waterlineProbeNow } from './drawnSurface'
 import { AbyssalFauna, type FaunaStimulus, collectFaunaFlashes, decayFaunaFlashes, emitFaunaFlash } from './AbyssalFauna'
 import { activeAbyssalFauna, setActiveAbyssalFauna } from './activeAbyssalFauna'
 import { forEachActiveShot, onDisturbance } from '../disturbance'
@@ -101,9 +103,9 @@ export class WaterEffects implements System {
     })
     this.underwater=new Underwater(game,terrain);this.bubbles=new UnderwaterBubbles(game.scene,terrain,game.camera)
     this.motes=new Motes(game.scene);this.waterline=new Waterline(game.scene)
-    this.fauna=new AbyssalFauna(game.scene,terrain,game.camera)
+    this.fauna=new AbyssalFauna(game.scene,terrain,game.camera,true)
     setActiveAbyssalFauna(this.fauna)
-    this.unregen=terrain.onRegenerate?.(()=>this.resetForWorld())
+    this.unregen=terrain.onRegenerate?.(()=>this.resetForWorld(terrain.regeneratedByReshape?.()))
     this.hideUnusedLiquidMeshes()
     // A world seam moves the player a whole tile and the world is redrawn round it: spray left
     // behind moves the same way. (The ripple field wraps at the tile, so it needs nothing.)
@@ -113,12 +115,23 @@ export class WaterEffects implements System {
     // A shot hitting the surface splashes through the same sprays (splash.ts).
     setSplash(game,(at,kind,speed)=>(kind==='lava'?this.lavaSpray:this.spray).impact(at,speed))
     // A breaching whale shark (#717) splashes as a vehicle of its mass and beam would.
-    setBodySplash(game,(at,vel,beam,mass)=>this.spray.bodyEntry(at,vel,beam,mass))
+    setBodySplash(game,(at,vel,beam,mass)=>this.spray.bodyEntry(at,vel,beam,mass),
+      (at,radius,ring)=>this.spray.bodyFoam(at,radius,ring),
+      (at,yaw,side,ringOnly,speed=0)=>{
+        if (ringOnly) { this.ripples.splash(at.x,at.z,.15,.1); return }
+        if (at.distanceToSquared(game.camera.position)>40*40) return
+        this.ripples.splash(at.x,at.z,.26,.19)
+        this.spray.footfall(at,yaw,side,speed)
+        this.spray.bodyFoam(at,.21)
+      },
+      (at,yaw,strength)=>{
+        if (at.distanceToSquared(game.camera.position)<=40*40) this.spray.shed(at,yaw,strength)
+      })
     // Underwater laser/plasma entries and impacts excite both deep-sea fauna and seabed bioluminescence (#188).
     this.unwatchDisturbance=onDisturbance((x,y,z,radius)=>{
       if(!this.hasWaterNow())return
       if(this.terrain.liquidKindAt?.(x,z)!=='water')return
-      const surface=this.terrain.liquidHeightAt?.(x,z)??-Infinity
+      const surface=this.terrain.liquidHeightAt?.(x,z,y)??-Infinity
       if(!Number.isFinite(surface)||y>surface+4)return
       const strength=Math.min(1,Math.max(0.55,radius*0.45))
       emitFaunaFlash(x,y,z,strength)
@@ -166,6 +179,30 @@ export class WaterEffects implements System {
   }
   private lastHasW:boolean|null=null
   private lastHasL:boolean|null=null
+  private liquidEnvEpoch=0
+  private lastEnvSea=Number.NaN
+  private lastLiquidKindFn:Terrain['liquidKindAt']|undefined
+  private acrossEpoch=0
+  private lastCamDryX=Number.NaN
+  private lastCamDryZ=Number.NaN
+  private lastCamDryEpoch=-1
+  private readonly vehicleDry=new WeakMap<Vehicle,{x:number;y:number;z:number;dry:boolean;envEpoch:number;stillFrames:number;clearX:number;clearZ:number;clearEnvEpoch:number;clearOk:boolean;acrossEpoch:number}>()
+  private readonly objDry=new WeakMap<THREE.Object3D,{x:number;y:number;z:number;dry:boolean;envEpoch:number;stillFrames:number;clearX:number;clearZ:number;clearEnvEpoch:number;clearOk:boolean;acrossEpoch:number}>()
+  private readonly framePosMap=new Map<Vehicle,{x:number;y:number;z:number}>()
+  private readonly frameVelMap=new Map<Vehicle,{x:number;y:number;z:number}>()
+  private readonly framePosPool:{x:number;y:number;z:number}[]=[]
+  private readonly zeroVel={x:0,y:0,z:0}
+  private getDryState(v:Vehicle){
+    let st=this.vehicleDry.get(v)
+    if(!st){
+      st={x:Number.NaN,y:Number.NaN,z:Number.NaN,dry:false,envEpoch:-1,stillFrames:0,clearX:Number.NaN,clearZ:Number.NaN,clearEnvEpoch:-1,clearOk:false,acrossEpoch:-1}
+      this.vehicleDry.set(v,st)
+      this.objDry.set(v.object,st)
+    }else if(this.objDry.get(v.object)!==st){
+      this.objDry.set(v.object,st)
+    }
+    return st
+  }
   renderUpdate(dt:number){
     const safeDt=Number.isFinite(dt)&&dt>0?dt:0
     dt=safeDt
@@ -173,11 +210,20 @@ export class WaterEffects implements System {
     this.vehicleFx.time=this.time
     if(!this.queryApplied&&this.game.time>2){this.queryApplied=true;applyWaterQuery()}
     const {game,terrain}=this,size=terrain.wrapSize??terrain.size
-    if(size!==this.size){this.size=size;this.ripples.configure(size)}
     const hasW=this.hasWaterNow(),hasL=this.hasLavaNow()
-    if(hasW!==this.lastHasW||hasL!==this.lastHasL){
-      this.lastHasW=hasW;this.lastHasL=hasL
-      this.hideUnusedLiquidMeshes()
+    const seaNow=seaLevel()
+    if(
+      size!==this.size||hasW!==this.lastHasW||hasL!==this.lastHasL
+      ||seaNow!==this.lastEnvSea||terrain.liquidKindAt!==this.lastLiquidKindFn
+    ){
+      if(size!==this.size){this.size=size;this.ripples.configure(size)}
+      if(hasW!==this.lastHasW||hasL!==this.lastHasL){
+        this.lastHasW=hasW;this.lastHasL=hasL
+        this.hideUnusedLiquidMeshes()
+      }
+      this.lastEnvSea=seaNow
+      this.lastLiquidKindFn=terrain.liquidKindAt
+      this.liquidEnvEpoch++
     }
     if(hasW)this.spray.update(dt)
     if(hasL)this.lavaSpray.update(dt)
@@ -192,28 +238,52 @@ export class WaterEffects implements System {
     let playerVel:{x:number;y:number;z:number}|null=null
     const cachedSurf=this.vehicleWaterSurf
     if(cachedSurf.size>0)cachedSurf.clear()
+    const framePosMap=this.framePosMap
+    if(framePosMap.size>0)framePosMap.clear()
+    const frameVelMap=this.frameVelMap
+    if(frameVelMap.size>0)frameVelMap.clear()
     const camPos=game.camera.position,halfSize=size*0.5,invSize=size>0?1/size:0
     let vehicles:readonly Vehicle[]|null=null
     this.entryCrossings.clear()
     if(sprayOrRipples){
       vehicles=this.collectVehicles(activeVehicles)
       const player=this.player
+      const envEpoch=this.liquidEnvEpoch
       for(let vi=0;vi<vehicles.length;vi++){
         const v=vehicles[vi]
         if(v.detached||!game.world.getRigidBody(v.body.handle))continue
         const p=v.body.translation()
+        if(!Number.isFinite(p.x+p.y+p.z))continue
         const isPlayer=v===player
         if(isPlayer)playerPos=p
+        let fp=this.framePosPool[vi]
+        if(!fp){fp={x:0,y:0,z:0};this.framePosPool[vi]=fp}
+        fp.x=p.x;fp.y=p.y;fp.z=p.z
+        framePosMap.set(v,fp)
         const rawDx=p.x-camPos.x,rawDz=p.z-camPos.z
         const x=rawDx<=halfSize&&rawDx>=-halfSize||!(invSize>0)?p.x:p.x-Math.round(rawDx*invSize)*size
         const z=rawDz<=halfSize&&rawDz>=-halfSize||!(invSize>0)?p.z:p.z-Math.round(rawDz*invSize)*size
         const dxCam=x-camPos.x,dzCam=z-camPos.z
         const d2Cam=dxCam*dxCam+dzCam*dzCam
         if(d2Cam>22500)continue
+        const dryState=this.getDryState(v)
+        if(dryState.dry&&dryState.envEpoch===envEpoch&&dryState.x===x&&dryState.y===p.y&&dryState.z===z){
+          if(dt>0&&dryState.stillFrames<2)dryState.stillFrames++
+          if(dryState.stillFrames>=2){frameVelMap.set(v,this.zeroVel);if(isPlayer)playerVel=this.zeroVel}
+          cachedSurf.set(v.object,-Infinity)
+          if(isPlayer)playerWaterSurface=-Infinity
+          this.vehicleFx.markClear(v)
+          continue
+        }
+        dryState.stillFrames=0
         const kind=terrain.liquidKindAt?.(x,z)
         // On land the vehicle is clear of any liquid: an entry from here splashes (issue 498).
-        if(!kind){cachedSurf.set(v.object,-Infinity);if(isPlayer)playerWaterSurface=-Infinity;this.vehicleFx.markClear(v);continue}
-        const surface=terrain.liquidHeightAt?.(x,z)??-Infinity
+        if(!kind){
+          dryState.dry=true;dryState.x=x;dryState.y=p.y;dryState.z=z;dryState.envEpoch=envEpoch
+          cachedSurf.set(v.object,-Infinity);if(isPlayer)playerWaterSurface=-Infinity;this.vehicleFx.markClear(v);continue
+        }
+        dryState.dry=false;dryState.clearOk=false;dryState.acrossEpoch=-1
+        const surface=terrain.liquidHeightAt?.(x,z,p.y)??-Infinity
         const waterSurf=kind==='water'?surface:-Infinity
         cachedSurf.set(v.object,waterSurf)
         if(isPlayer)playerWaterSurface=waterSurf
@@ -224,7 +294,7 @@ export class WaterEffects implements System {
         // Its wheels this frame, its lowest point (body or tyre) and whether that just went in.
         const wheelCount=this.vehicleFx.place(v,p,x-p.x,z-p.z)
         const lowest=this.vehicleFx.lowestPoint(v,p,wheelCount)
-        velocity=v.body.linvel();if(isPlayer)playerVel=velocity
+        velocity=v.body.linvel();frameVelMap.set(v,velocity);if(isPlayer)playerVel=velocity
         const crossing=this.vehicleFx.entryCrossing(v,lowest,surface,velocity)
         if(crossing&&kind==='water')this.entryCrossings.set(v,Math.max(1,Math.max(0,-velocity.y)+Math.hypot(velocity.x,velocity.z)*.5))
         if(kind==='lava'){
@@ -234,8 +304,6 @@ export class WaterEffects implements System {
             let slot=this.lavaPool[lavaHitCount]
             if(!slot){slot={d2:0,c:{x:0,y:0,z:0,radius:0}};this.lavaPool[lavaHitCount]=slot}
             slot.d2=d2Cam;slot.c.x=x;slot.c.y=surface;slot.c.z=z;slot.c.radius=radius
-            velocity=v.body.linvel()
-            if(isPlayer)playerVel=velocity
             this.wakeInLava(v,dt,slot.c,velocity)
             lavaHits.push(slot)
             lavaHitCount++
@@ -252,12 +320,12 @@ export class WaterEffects implements System {
             const prev=this.wake.get(v)??1
             if(prev>0){presence=easeWake(prev,0,dt);this.wake.set(v,presence)}
           }
-          if(!velocity){velocity=v.body.linvel();if(isPlayer)playerVel=velocity}
+          if(!velocity){velocity=v.body.linvel();frameVelMap.set(v,velocity);if(isPlayer)playerVel=velocity}
           this.point.set(x,surface,z);this.velocity.set(velocity.x,velocity.y,velocity.z)
           this.shape.under=p.y>surface?surface-p.y:surface-p.y-2;this.shape.height=1;this.shape.ball=0;this.shape.air=null;this.shape.near=0;this.shape.beam=this.vehicleFx.halfBeam(v);this.shape.mass=v.mass;this.shape.transitionVent=0;this.shape.transitionPlunge=0;this.shape.transitionSeq=0
           let id=existingId;if(!id){id=`water-${++this.serial}`;this.ids.set(v,id)}
           if((kind==='lava'?this.lavaSpray:this.spray).vehicle(id,this.point,this.velocity,presence,dt,this.shape,false,crossing))this.vehicleFx.stats.entrySplashes++
-          if(kind==='water'){
+          if(kind==='water'&&!(p.y>surface+airMargin)){
             this.vehicleFx.wheelStrikes(v,dt,wheelCount,velocity)
             this.vehicleFx.tyreSpray(v,dt,wheelCount,surface,p,velocity,waterTyreSpray.value)
           }
@@ -354,8 +422,17 @@ export class WaterEffects implements System {
     }
     updateDirectWaterSubject(this.player, game.renderer, camPos, size, terrain, playerWaterSurface)
     this.ripples.update(dt,camPos.x,camPos.z)
-    const camKind=waterUnderwater.value?terrain.liquidKindAt?.(camPos.x,camPos.z)??null:null
-    const camSurface=camKind?terrain.liquidHeightAt?.(camPos.x,camPos.z)??-Infinity:-Infinity
+    let camKind:'lava'|'water'|null=null
+    if(waterUnderwater.value){
+      if(this.lastCamDryEpoch===this.liquidEnvEpoch&&camPos.x===this.lastCamDryX&&camPos.z===this.lastCamDryZ){
+        camKind=null
+      }else{
+        camKind=terrain.liquidKindAt?.(camPos.x,camPos.z)??null
+        if(!camKind){this.lastCamDryX=camPos.x;this.lastCamDryZ=camPos.z;this.lastCamDryEpoch=this.liquidEnvEpoch}
+        else this.lastCamDryEpoch=-1
+      }
+    }
+    const camSurface=camKind?terrain.liquidHeightAt?.(camPos.x,camPos.z,camPos.y)??-Infinity:-Infinity
     syncCutout()
     const camDryCockpit=isInsideActiveCockpit(camPos.x,camPos.y,camPos.z)
     this.applyLens(dt,camDryCockpit?-Infinity:(camKind==='water'?camSurface:-Infinity))
@@ -409,6 +486,7 @@ export class WaterEffects implements System {
         sz,
         cover,
       )
+      if(this.waterline.mesh.visible && this.lensGroup && !this.lensGroup.mayDraw(camPos))this.waterline.mesh.visible=false
       // At a surface the view is split per pixel (drawnSurface.ts): the motes hang below the line
       // as soon as any of the lens is in the liquid, and never above it.
       const medium=cameraMedium()
@@ -487,8 +565,12 @@ export class WaterEffects implements System {
     }
   }
   private sortedFrame=-1
-  discoverCoveredHelpers(){if(this.hasWaterNow())this.ripples.prepareCovered(true);this.prepareClimb();this.underwater.update(0,0);syncWaterHalves();this.sortedFrame=-1;this.prepareWorldDraw()}
-  prepareCoveredDraw(){if(this.hasWaterNow())this.ripples.prepareCovered(false);this.prepareClimb();this.underwater.update(0,0);syncWaterHalves();this.sortedFrame=-1}
+  warmCpuDuringBatch(yieldFrame:(label:string)=>Promise<void>){
+    return this.fauna.mantaRig.shapeJob.covered(yieldFrame,'manta wings')
+  }
+
+  discoverCoveredHelpers(){if(this.hasWaterNow())this.ripples.prepareCovered(true);this.prepareClimb();this.underwater.update(0,0);if(this.hasWaterNow())this.underwater.prepareCovered();syncWaterHalves();this.sortedFrame=-1;this.prepareWorldDraw()}
+  prepareCoveredDraw(){if(this.hasWaterNow())this.ripples.prepareCovered(false);this.prepareClimb();this.underwater.update(0,0);if(this.hasWaterNow())this.underwater.prepareCovered();syncWaterHalves();this.sortedFrame=-1}
   // Spray draws only what it has (Spray.settleDrawn), decided here after every system has emitted.
   prepareWorldDraw(){this.spray.settleDrawn();this.lavaSpray.settleDrawn();if(this.sortedFrame===this.game.frames)return;syncWaterHalves(this.game.camera.position.y);this.sortAcrossSurface()}
   private readonly stirrers:FaunaStimulus[]=Array.from({length:FAUNA_STIRRERS},()=>({x:0,y:0,z:0,vx:0,vy:0,vz:0,fx:0,fy:0,fz:-1,beam:0,radius:2.2}))
@@ -504,7 +586,7 @@ export class WaterEffects implements System {
   private lastShotBioGlow=-Infinity
   private readonly visitShot=(x:number,y:number,z:number,vx:number,vy:number,vz:number)=>{
     if(this.terrain.liquidKindAt?.(x,z)!=='water')return
-    const surface=this.terrain.liquidHeightAt?.(x,z)??-Infinity
+    const surface=this.terrain.liquidHeightAt?.(x,z,y)??-Infinity
     if(!Number.isFinite(surface)||y>surface+2)return
     const size=this.shotSize,half=size*0.5,invSize=size>0?1/size:0
     const rawDx=x-this.shotCamX,rawDz=z-this.shotCamZ
@@ -538,18 +620,26 @@ export class WaterEffects implements System {
     knownPos?:{x:number;y:number;z:number}|null,knownVel?:{x:number;y:number;z:number}|null,
   ):void {
     const out=this.stirring
-    if(out.length>=FAUNA_STIRRERS||(!knownPos&&!this.game.world.getRigidBody(v.body.handle)))return
-    const p=knownPos??v.body.translation(),half=size*0.5,invSize=size>0?1/size:0
+    if(out.length>=FAUNA_STIRRERS)return
+    const cachedPos=knownPos??this.framePosMap.get(v)
+    if(!cachedPos&&!this.game.world.getRigidBody(v.body.handle))return
+    const p=cachedPos??v.body.translation(),half=size*0.5,invSize=size>0?1/size:0
     const rawDx=p.x-camX,rawDz=p.z-camZ
     const x=rawDx<=half&&rawDx>=-half||!(invSize>0)?p.x:p.x-Math.round(rawDx*invSize)*size
     const z=rawDz<=half&&rawDz>=-half||!(invSize>0)?p.z:p.z-Math.round(rawDz*invSize)*size
     const dx=x-camX,dz=z-camZ
     if(dx*dx+dz*dz>FAUNA_STIR_REACH_SQ)return
-    const s=this.stirrers[out.length],l=knownVel??v.body.linvel(),r=v.body.rotation()
+    const s=this.stirrers[out.length],l=knownVel??this.frameVelMap.get(v)??v.body.linvel()
+    const beam=v.zorbed?0:sampleBodyHeadlight(v.object,dt)??night
     s.x=x;s.y=p.y;s.z=z;s.vx=l.x;s.vy=l.y;s.vz=l.z
-    // The body's forward, -z, turned by its rotation.
-    s.fx=-2*(r.x*r.z+r.w*r.y);s.fy=-2*(r.y*r.z-r.w*r.x);s.fz=-(1-2*(r.x*r.x+r.y*r.y))
-    s.beam=v.zorbed?0:sampleBodyHeadlight(v.object,dt)??night
+    s.beam=beam
+    // The body's forward, -z, turned by its rotation (only read by AbyssalFauna when beam > 0).
+    if(beam>0){
+      const r=v.body.rotation()
+      s.fx=-2*(r.x*r.z+r.w*r.y);s.fy=-2*(r.y*r.z-r.w*r.x);s.fz=-(1-2*(r.x*r.x+r.y*r.y))
+    }else{
+      s.fx=0;s.fy=0;s.fz=-1
+    }
     s.radius=v.zorbed?Math.max(1.8,v.zorb.radius*1.15):v.liquidAir()==='downwash'?2.9:2.2
     out.push(s)
   }
@@ -594,19 +684,47 @@ export class WaterEffects implements System {
     const p=obj.position
     const cached=this.vehicleWaterSurf.get(obj)
     const vSurf=cached!==undefined?cached:this.waterAt(p.x,p.z)
+    const dryState=this.objDry.get(obj)
     // When the vehicle sits well clear of the water surface (> 5 m above or below), or wholly on
     // dry land (no water within 4 m of its centre), every transparent part shares the same side;
     // skip updateWorldMatrix and per-mesh wave queries.
     if(Number.isFinite(vSurf)&&Math.abs(p.y-vSurf)>5){
+      if(dryState)dryState.acrossEpoch=-1
       this.across.treeFixed(obj,p.y,vSurf)
       return
     }
     if(!Number.isFinite(vSurf)){
-      const t=this.terrain
-      if(!t.liquidKindAt||(t.liquidKindAt(p.x+4,p.z)!=='water'&&t.liquidKindAt(p.x-4,p.z)!=='water'&&t.liquidKindAt(p.x,p.z+4)!=='water'&&t.liquidKindAt(p.x,p.z-4)!=='water')){
-        this.across.treeFixed(obj,p.y,-Infinity)
+      const envEpoch=this.liquidEnvEpoch
+      let clear=false
+      if(
+        dryState&&dryState.clearOk&&dryState.clearEnvEpoch===envEpoch
+        &&Math.abs(p.x-dryState.clearX)<=1&&Math.abs(p.z-dryState.clearZ)<=1
+      ){
+        clear=true
+      }else{
+        const t=this.terrain
+        clear=!t.liquidKindAt||(
+          t.liquidKindAt(p.x+5,p.z)!=='water'&&t.liquidKindAt(p.x-5,p.z)!=='water'
+          &&t.liquidKindAt(p.x,p.z+5)!=='water'&&t.liquidKindAt(p.x,p.z-5)!=='water'
+        )
+        if(dryState){
+          dryState.clearX=p.x;dryState.clearZ=p.z;dryState.clearEnvEpoch=envEpoch;dryState.clearOk=clear
+        }
+      }
+      if(clear){
+        // When camera is above water and this dry vehicle has already settled with far=false in this
+        // acrossEpoch, every transparent mesh under obj is already at its base order (new meshes start far=false).
+        if(!this.lastAcrossBelow&&dryState&&dryState.acrossEpoch===this.acrossEpoch)return
+        // On the one-time settle walk before caching above water, visit hidden children too so a
+        // child marked far=true while underwater and hidden before resurfacing cannot keep stale far=true.
+        const settleCache=!this.lastAcrossBelow&&Boolean(dryState)
+        this.across.treeFixed(obj,p.y,-Infinity,settleCache)
+        if(settleCache)dryState!.acrossEpoch=this.acrossEpoch
         return
       }
+      if(dryState)dryState.acrossEpoch=-1
+    }else if(dryState){
+      dryState.acrossEpoch=-1
     }
     obj.updateWorldMatrix(false,true)
     this.across.tree(obj)
@@ -620,6 +738,7 @@ export class WaterEffects implements System {
       this.lastAcrossBelow=camBelow
       this.lastAcrossInRiver=camInRiver
       this.syncedStaticAcross=new WeakSet()
+      this.acrossEpoch++
     }
     across.begin(camBelow,this.waterAt,camSurface)
     // Vehicles near enough to see; one further off keeps its last order until it comes back.
@@ -648,9 +767,12 @@ export class WaterEffects implements System {
         }else if(!syncedStatic.has(o)){
           across.place(o,1,0);syncedStatic.add(o)
         }
+      }else if(!this.lastAcrossBelow&&!camInRiver){
+        if(!syncedStatic.has(o)){o.traverse(this.placeAbove);syncedStatic.add(o)}
       }else o.traverseVisible(this.placeAbove)
     }else if(mode==='below'){
       if((o as THREE.Mesh).isMesh&&o.children.length===0){if(!syncedStatic.has(o)){across.place(o,-1,0);syncedStatic.add(o)}}
+      else if(this.lastAcrossBelow){if(!syncedStatic.has(o)){o.traverse(this.placeBelow);syncedStatic.add(o)}}
       else o.traverseVisible(this.placeBelow)
     }else if(mode==='origin'){if(this.near(o,camX,camZ,size,halfSize,invSize)){o.updateWorldMatrix(true,true);across.visitOrigin(o)}}
     else if(this.near(o,camX,camZ,size,halfSize,invSize)){o.updateWorldMatrix(true,true);across.tree(o)}
@@ -674,7 +796,7 @@ export class WaterEffects implements System {
     const mode=normalizeCameraMode(camMode.value)
     const firstPerson=mode===CAMERA_MODE.ride||this.game.camera.userData.firstPerson===true
     if(waterUnderwater.value&&mode!==CAMERA_MODE.roam&&!firstPerson){
-      surface=knownWaterSurface!==undefined?knownWaterSurface:(terrain.liquidKindAt?.(p.x,p.z)==='water'?terrain.liquidHeightAt?.(p.x,p.z)??-Infinity:-Infinity)
+      surface=knownWaterSurface!==undefined?knownWaterSurface:(terrain.liquidKindAt?.(p.x,p.z)==='water'?terrain.liquidHeightAt?.(p.x,p.z,p.y)??-Infinity:-Infinity)
     }
     p.y=stepLens(this.lens,p.y,surface,dt)
   }
@@ -759,7 +881,7 @@ export class WaterEffects implements System {
       const dx=x-eye.x,dy=rawP.y-eye.y,dz=z-eye.z
       if(dx*dx+dy*dy+dz*dz>784)continue
       if(terrain.liquidKindAt?.(x,z)!=='water')continue
-      const vSurf=terrain.liquidHeightAt?.(x,z)??-Infinity
+      const vSurf=terrain.liquidHeightAt?.(x,z,rawP.y)??-Infinity
       if(!Number.isFinite(vSurf))continue
       const wheelCount=this.vehicleFx.place(v,rawP,ox,oz)
       const lowest=this.vehicleFx.lowestPoint(v,rawP,wheelCount)
@@ -821,9 +943,27 @@ export class WaterEffects implements System {
     }
     if(!hasW&&!hasL)this.waterline.mesh.visible=false
   }
-  /** The meniscus, split view and droplets share this normally hidden lens mesh. */
+  private lensGroup?:FarGroup
+  /** A distant sea can be visible without touching the lens. Only defer
+   * the lens if the whole descent clears every liquid, including lava. */
+  farGroups(){
+    this.lensGroup?.dispose()
+    this.lensGroup=undefined
+    const path=this.game.arrivalView,data=(this.terrain as Terrain & {data?:TerrainData}).data
+    if(!path||!data?.riftTraffic||data.shaped||this.waterline.mesh.visible||waterlineProbeNow())return []
+    const {top,end}=path, radius=inlandClearance(data,end)
+    const clearance=(p:{x:number;y:number;z:number})=>Math.min(p.y-seaLevel(),radius-wrapDistance(p.x,p.z,end.x,end.z,data.size))
+    // Keep a full approach in hand beyond the wave and near-plane band.
+    if(Math.min(clearance(top),clearance(end))<100)return []
+    this.lensGroup=new FarGroup('Canyon waterline',()=>[this.waterline.mesh],clearance,
+      eye=>clearance(eye)<100,'hidden',20,{inSight:()=>false,sight:()=>20})
+    return [this.lensGroup]
+  }
   /** A climbed level: water and lava spray allocate for it before the preparation draw (spray.ts prepareClimb). */
   prepareClimb(){if(this.hasWaterNow())this.spray.prepareClimb();if(this.hasLavaNow())this.lavaSpray.prepareClimb()}
+  *precompileLongestMeshes(){
+    if(params.get('terrain.look')?.value===0&&(this.hasWaterNow()||this.hasLavaNow()))yield this.waterline.mesh
+  }
   *precompileMeshes(){
     const hasW=this.hasWaterNow(),hasL=this.hasLavaNow()
     if(hasW||hasL)yield this.waterline.mesh
@@ -839,7 +979,20 @@ export class WaterEffects implements System {
   private readonly unwarmSpray: () => void
   private readonly unregen: (() => void) | undefined
   /** Clear all per-world liquid effects on terrain regeneration so a new world never inherits stale spray, wakes, ripples, or underwater blend. */
-  private resetForWorld(){
+  /** `sameWorld`: a brush stroke moved some of its ground, and may have made or drained water. Whoever is in the water sees it go on (#1508). */
+  private resetForWorld(sameWorld=false){
+    if(!sameWorld){this.lensGroup?.dispose();this.lensGroup=undefined}
+    if(!sameWorld)this.clearDrawn()
+    this.lastHasW=null;this.lastHasL=null
+    this.lastAcrossBelow=null;this.lastAcrossInRiver=false
+    this.syncedStaticAcross=new WeakSet()
+    this.liquidEnvEpoch=(this.liquidEnvEpoch|0)+1
+    this.acrossEpoch=(this.acrossEpoch|0)+1
+    this.lastCamDryEpoch=-1
+    this.vehicleFx?.reset()
+    this.hideUnusedLiquidMeshes()
+  }
+  private clearDrawn(){
     this.underwater.reset()
     this.waterline.reset()
     this.motes.clear()
@@ -849,13 +1002,15 @@ export class WaterEffects implements System {
     this.lens.side=1;this.lens.t=-1;this.lens.offset=0;this.lens.y=NaN;this.lens.desired=NaN;this.lens.envelope=NaN;this.lens.moved=0
     this.entryCrossings.clear()
     this.vehicleWaterSurf.clear()
+    this.framePosMap?.clear()
+    this.frameVelMap?.clear()
+    this.vehicleFx?.reset()
+    this.lastCamDryEpoch=-1
+    this.liquidEnvEpoch=(this.liquidEnvEpoch|0)+1
+    this.acrossEpoch=(this.acrossEpoch|0)+1
     this.hadLavaContacts=false
     setLavaContacts(EMPTY_LAVA_CONTACTS)
-    this.lastHasW=null;this.lastHasL=null
-    this.lastAcrossBelow=null;this.lastAcrossInRiver=false
-    this.syncedStaticAcross=new WeakSet()
     this.surfMistAccum=0
-    this.hideUnusedLiquidMeshes()
   }
-  dispose(){this.unregen?.();this.unwatchDisturbance();shoalTraffic.vehicles=EMPTY_STIMULI;setSplash(this.game,null);setBodySplash(this.game,null);this.unfollow();this.listen(this.player,false);this.motes.dispose();if(activeAbyssalFauna===this.fauna)setActiveAbyssalFauna(null);this.fauna.dispose();this.waterline.dispose();this.underwater.dispose();this.bubbles.dispose();this.unwarmSpray();this.spray.dispose();this.lavaSpray.dispose();setLavaContacts(EMPTY_LAVA_CONTACTS);this.ripples.dispose()}
+  dispose(){this.lensGroup?.dispose();this.unregen?.();this.unwatchDisturbance();shoalTraffic.vehicles=EMPTY_STIMULI;setSplash(this.game,null);setBodySplash(this.game,null);this.unfollow();this.listen(this.player,false);this.motes.dispose();if(activeAbyssalFauna===this.fauna)setActiveAbyssalFauna(null);this.fauna.dispose();this.waterline.dispose();this.underwater.dispose();this.bubbles.dispose();this.unwarmSpray();this.spray.dispose();this.lavaSpray.dispose();setLavaContacts(EMPTY_LAVA_CONTACTS);this.ripples.dispose()}
 }

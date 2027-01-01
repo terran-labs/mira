@@ -52,10 +52,17 @@ export interface Route {
 }
 
 /** Plans a route for one profile. Returns null only when the start itself is unusable. */
+export type RoutePlan = Generator<void, Route | null, void>
+
 export interface Navigator {
+  /** Live navigators queue work for the next rendered frame. */
+  plan?(from: NavPoint, to: NavPoint, profile: NavProfile): RoutePlan
   route(from: NavPoint, to: NavPoint, profile: NavProfile): Route | null
-  /** True when this profile may stand at (x, z): inside the world, dry enough, not a cliff. */
-  passable(x: number, z: number, profile: NavProfile): boolean
+  /**
+   * True when this profile may stand at (x, z): inside the world, dry enough, not a cliff, clear of what is
+   * built. `from`: where the asker is. One that stands on a deck itself may go outwards, or it could never leave.
+   */
+  passable(x: number, z: number, profile: NavProfile, from?: NavPoint): boolean
   /** Forget everything cached. Call after the terrain regenerates. */
   invalidate(): void
 }
@@ -75,6 +82,9 @@ export interface SwimTarget {
   /** A live tow owns motion while the craft is tethered to the animal. */
   tethered?: boolean
 }
+
+/** Something standing on the ground, to an aircraft (`DriveGoal.standing`). `far`: big enough to begin the climb for from far off. */
+export interface StandingThing { x: number; z: number; r: number; topY: number; far: boolean }
 
 /** What the mind asks of the pilot each physics step. */
 export interface DriveGoal {
@@ -121,6 +131,16 @@ export interface DriveGoal {
   tow?: boolean
   /** Aircraft only: nearby airborne vehicle positions to keep clear of in flight. */
   avoidPeers?: readonly { x: number; y: number; z: number }[]
+  /**
+   * Aircraft only: what stands on the ground near the way (space bases, arches, the monument), each a
+   * disc `r` metres round and `topY` high. The pilot takes one for a hill of that height, and climbs
+   * over it or turns round it as it does a hill (#1208).
+   */
+  standing?: readonly StandingThing[]
+  /** Aircraft only: how far off the place it is really going to is, m. It climbs early for nothing that stands beyond. */
+  placeAt?: number
+  /** Aircraft only: it comes to rest at that place, so it need not clear what stands beyond at all. */
+  rests?: boolean
   /**
    * Hovercraft only (issue 455): 'dive' goes under where the water is deep enough and stays there, holding
    * `subDepth`; 'breach' drives up through the surface at full thrust and lets go of the planes in the air.

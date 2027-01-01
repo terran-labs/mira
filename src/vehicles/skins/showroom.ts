@@ -20,8 +20,8 @@
  * flakes and the flip switched off for the vehicle by a per-object uniform (`VehicleLook.flakes`): with
  * them off the shader computes exactly what tier 2's computes. So at a level that gives the
  * player tier 3, the remote vehicles' tier 2 and the step down to a tier 2 level do not build a
- * second set of every vehicle shader. A session that never reaches tier 3 (a phone below Ultra)
- * keeps tier 2's own materials, without the flake code.
+ * second set of every vehicle shader. A remote vehicle's tier 2 set built before that is made again (`use`).
+ * A session that never reaches tier 3 (a phone below Ultra) keeps tier 2's own materials, without the flake code.
  */
 import * as T from 'three/webgpu'
 import {
@@ -42,12 +42,18 @@ import { heatOwner } from './lavaGlow'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { addWetSurface, wetDarkening } from './wetSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
+import { skyAccessHere } from '../../world/terrain/caves/skyAccessNodes'
+import { caveSunShare } from '../../world/terrain/caves/skyAccessParams'
 import { applyInlineRideFade } from '../effects/rideVisibility'
+import { lampsAsPainted } from '../effects/lampDarkGround'
 import { attachFollowingWaterHalf, inheritWaterHalf, weighWaterHalf } from '../../world/water/sideOfSurface'
 import { eitherSideNormal, eitherSideOpaque, oneProgramBothSides, oneProgramEitherSide } from './bothSides'
 import { PALETTE_SLOTS, paletteSum, paletteWeights } from './palette'
 import { showroomLights } from './showroomLights'
+import { wearShadowFade } from '../shadowFade'
 import { DynamicMeshBatch } from './dynamicBatch'
+import { sampleDdgiNode } from '../../fx/gi/ddgiNodes'
+import { ddgiCompiledEnabled } from '../../fx/gi/ddgiParams'
 
 /**
  * Player-facing paint controls. Each drives a shader uniform, so a change shows on the next
@@ -192,33 +198,6 @@ export function drawCoveredShowroomVariant(root: T.Object3D, tier: 0 | 1 | 2, dr
   }
 }
 
-/** Per vehicle: stand-ins in each set the current level can put on it but it is not wearing (see climbShowroomStandIns). */
-const climbSets = new WeakMap<T.Object3D, () => T.Mesh[]>()
-
-/**
- * For a climb's one preparation render: stand-ins for every remote vehicle under `scene` (a bot,
- * live or parked, near or far) in each set the new level can put on it but it is not wearing now.
- * A remote vehicle wears the plain set beyond 30 m and the level's near tier inside it, and the
- * renderer draws the scene and each shadow map once per animation frame, so one render can show a
- * real mesh in one set only: the other sets need other objects. Each stand-in is a copy of a real
- * mesh in that set (the plain cockpit force field included) with the mesh's shadow casting. The
- * caller adds them to the scene, out of sight, for the one render. They are kept afterwards, out of
- * the scene, so their pipelines stay built (the renderer frees a pipeline with its last user), and
- * are let go at the next climb or when the vehicle is released.
- */
-export function climbShowroomStandIns(scene: T.Object3D, done?: WeakSet<T.Object3D>): T.Mesh[] {
-  const out: T.Mesh[] = []
-  // `done`: vehicles already given stand-ins in this climb. Making them again would release the
-  // first set, and with it pipelines nothing else holds (a jet's instanced batches), before play.
-  scene.traverse(object => {
-    const make = climbSets.get(object)
-    if (!make || done?.has(object)) return
-    done?.add(object)
-    out.push(...make())
-  })
-  return out
-}
-
 const reducedDetail = new WeakSet<T.Object3D>()
 
 /** Reduced models already drop to plain shading at their detail boundary. */
@@ -232,7 +211,11 @@ params.onChange(id => { if (id.startsWith('gfx.') || id.startsWith('post.')) cov
 /** Record the real close-up draws while preserving the renderer objects that performed them. */
 export function drawCoveredShowroom(root: T.Object3D, scene: T.Scene, camera: T.Camera, draw: () => void): void {
   const quality = effectiveQuality(), revision = coveredRevision, level = graphicsLevel.value, environment = scene.environment
-  const context = { quality, revision, level, environment }
+  const fogNode = (scene as T.Scene & { fogNode?: unknown }).fogNode ?? null
+  const context = { quality, revision, level, environment, fogNode }
+  // The walk gives new parts their shadow calls (Vehicle.meetPart). It has to come before the calls
+  // are wrapped here, or putting them back would take the new ones off again.
+  root.updateMatrixWorld(true)
   const restore: (() => void)[] = [], submitted = new Map<T.Mesh, { geometry: T.BufferGeometry; material: T.Material; shadowDrawn: boolean }>()
   root.traverseVisible(object => {
     if (!(object instanceof T.Mesh) || Array.isArray(object.material) || !paintOf.has(object)) return
@@ -331,8 +314,8 @@ export function addStatorGlow(material: T.MeshStandardNodeMaterial, tip: number)
 
 /** What a drawn mesh paints with: its own source materials (packed order) and its vehicle's accent. */
 interface Paint { sources: readonly Standard[]; accent: T.Color | null; look?: VehicleLook }
-/** One vehicle's live choices that its shared tier 3 materials read as each of its meshes draws. */
-interface VehicleLook { flakes: number }
+/** One vehicle's live choices, read as each mesh draws. */
+interface VehicleLook { flakes: number; skyVisibility: number }
 
 /** Set once tier 3 has been asked for in this session: from then on tier 2 is built as tier 3 (see the file note). */
 let flakeTierSeen = false
@@ -411,6 +394,7 @@ function showroomProxy(mesh: T.Mesh, material: T.Material, castShadow: boolean):
   proxy.visible = true
   proxy.frustumCulled = false
   proxy.castShadow = castShadow
+  wearShadowFade(proxy)
   return proxy
 }
 function paintFor(object: T.Object3D): Paint | undefined {
@@ -1238,6 +1222,40 @@ function canUseTyrePalette(sources: readonly Standard[], roles: readonly Surface
   return true
 }
 
+/** Scale only Three's environment contribution. A car under rock can share this material
+ * with one in daylight, so its sky share must follow the draw, not the pooled material. */
+export const showroomSkyVisibility = perObjectFloat(1, paint => paint.look?.skyVisibility)
+
+function shadeEnvironment(material: T.MeshStandardNodeMaterial, slotMetalMask?: N): void {
+  const baseSetupEnv = material.setupEnvironment.bind(material)
+  material.setupEnvironment = (builder: N) => {
+    const envLighting = baseSetupEnv(builder)
+    if (!envLighting) return null
+    const baseSetup = envLighting.setup.bind(envLighting)
+    envLighting.setup = (b: N) => {
+      // r188 shares irradiance with ambient lights. Keep their contribution separate.
+      const ambient = b.context.irradiance
+      const sky = vec3(0).toVar()
+      b.context.irradiance = sky
+      try { baseSetup(b) } finally { b.context.irradiance = ambient }
+      const envGain = slotMetalMask
+        ? float(1).add(slotMetalMask.mul(+(METALLIC_ENV_GAIN - 1).toFixed(4))).mul(showroomSkyVisibility)
+        : showroomSkyVisibility
+      b.context.radiance.mulAssign(envGain)
+      ambient.addAssign(sky.mul(envGain))
+      const cc = b.context.lightingModel?.clearcoatRadiance
+      if (cc) cc.mulAssign(envGain)
+    }
+    return envLighting
+  }
+}
+
+// A preset can change vehicle shading before DDGI. Glass drawn under cover must
+// keep the same pool key when a bot arrives after both settings have settled (#1846).
+function usesDdgi(source: Standard, roles: readonly SurfaceRole[]): boolean {
+  return !source.transparent && !roles.every(r => r === 'glow' || r === 'canopy' || r === 'glass') && ddgiCompiledEnabled()
+}
+
 /**
  * Build the material a mesh uses at a tier above 0. `sources` are the materials the mesh was
  * authored with: one, or several packed into a single draw by `mergeStatic`, selected per
@@ -1401,7 +1419,9 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     // Fixed 4-slot mat4 tyre+rim palette: slot 0 runs the unified procedural tyre tread bump shader
     // (tyreBumpScale = 1.0, Option A Hybrid #451), while slots 1..3 hold optional rim/chrome/frame
     // materials with zero-cost scaleField gating so Buggy [tyre, chrome] and Omega [tyre] share ONE pipeline (#151).
+    // Black rubber tyres are not dark terrain: skip dark-ground headlight lift so nearby beams never blow them white (#1613).
     material.userData.tyrePalette = true
+    lampsAsPainted(material)
     const crMat = new T.Matrix4()
     const emMat = new T.Matrix4()
     const scMat = new T.Matrix4()
@@ -1501,6 +1521,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       coatRoughness = coatRoughness.add(mask.mul(source instanceof T.MeshPhysicalMaterial ? source.clearcoatRoughness : LACQUER_ROUGHNESS))
     }
     if (role === 'tyre') {
+      lampsAsPainted(material)
       const key = 'tyre'
       if (!heights.has(key)) heights.set(key, tyreHeight(tyreMask))
       height = height.add(heights.get(key).mul(mask))
@@ -1583,6 +1604,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     roughness = roughnessAdd ? baseRoughness.add(roughnessAdd) : baseRoughness
   }
   }
+  shadeEnvironment(material, paletteMetalMask)
   // Multi-layer metallic (paint.metallicClearcoat): from the clear coat tier up, the masked paint
   // surfaces trade the etched lacquer's single response for a broad metallic base lobe under a
   // mirror-sharp coat, and deepen toward grazing angles. Any player colour: the flop squares it,
@@ -1594,23 +1616,6 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
     // paletteMetalMask inside setupEnvironment so matte trim, dark alloy, and rubber stay at 1.0x (#549/#551/#678).
     if (!paletteMetalMask && sources.every((s, i) => isMetallicPaint(s, roles[i]))) {
       material.userData.hasMetallicPaint = true
-    } else if (paletteMetalMask) {
-      const slotMetalMask = paletteMetalMask
-      const baseSetupEnv = material.setupEnvironment.bind(material)
-      material.setupEnvironment = (builder: N) => {
-        const envLighting = baseSetupEnv(builder)
-        if (!envLighting) return null
-        const baseSetup = envLighting.setup.bind(envLighting)
-        envLighting.setup = (b: N) => {
-          baseSetup(b)
-          const envGain = float(1).add(slotMetalMask.mul(+(METALLIC_ENV_GAIN - 1).toFixed(4)))
-          b.context.radiance.mulAssign(envGain)
-          b.context.iblIrradiance.mulAssign(envGain)
-          const cc = b.context.lightingModel?.clearcoatRadiance
-          if (cc) cc.mulAssign(envGain)
-        }
-        return envLighting
-      }
     }
     const m = metalMask.toVar()
     if (!paletteMetalMask) {
@@ -1691,7 +1696,8 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   // on metallic-clearcoat paint from tier >= 2 (High+). Zero extra textures or draw calls (#549/#551 Option B).
   let metallicSparkle: N | null = null
   if (metalMask) {
-    const mMask = metalMask.toVar()
+    // These glints emulate the outdoor sun and sky outside Three's environment pass.
+    const mMask = metalMask.mul(showroomSkyVisibility).toVar()
     const safeNorm = (v: N): N => safeNorm3(v)
     metallicSparkle = Fn(([baseCol, m]: [N, N]) => {
       const res = vec3(0).toVar()
@@ -1793,7 +1799,15 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   }
   material.colorNode = color
   const baseEmissive = stator ? emission.add(stator.glow) : authoredEmission ?? emission
-  material.emissiveNode = metallicSparkle ? baseEmissive.add(metallicSparkle) : baseEmissive
+  let finalEmissive = metallicSparkle ? baseEmissive.add(metallicSparkle) : baseEmissive
+  // 2-cascade toroidal DDGI diffuse bounce & undercarriage occlusion (#1339).
+  // Compile-time no-op when gfx.ddgi is off (Mobile Medium/Low/Minimal, ?ddgi=0) or on WebGL 2.
+  if (usesDdgi(first, roles)) {
+    const ddgi = sampleDdgiNode(positionWorld, normalWorld, true).toVar()
+    material.aoNode = material.aoNode ? (material.aoNode as N).mul(ddgi.w) : ddgi.w
+    finalEmissive = finalEmissive.add((color as N).mul(float(1).sub(metalness)).mul(ddgi.xyz))
+  }
+  material.emissiveNode = finalEmissive
   material.roughnessNode = clamp(roughness, .04, 1)
   material.metalnessNode = metalness
   if (heights.size || flaky) material.normalNode = normal
@@ -2097,6 +2111,7 @@ function buildGlass(source: Standard): T.Material {
   material.depthWrite = false
   // Glass mirrors the sky a little more strongly than paint (see `refresh`).
   material.userData.glass = true
+  shadeEnvironment(material)
   material.userData.cloudedTransparency = true
   material.userData.leanFog = 'fx'
   const facing = clamp(abs(dot(normalView, positionViewDirection)), 0, 1)
@@ -2200,6 +2215,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
     return [0, `packed${PLAIN_PALETTE_SLOTS}`, instanced ? 'instanced' : '', heated ? 'heat' : '', decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '', m?.side ?? 0, m?.transparent ? 't' : '', m?.opacity ?? 1, m?.flatShading ? 'flat' : ''].join('|')
   }
   const roles = sources.map(m => roleOf(m, meshName))
+  const ddgi = usesDdgi(sources[0], roles) ? 'ddgi' : ''
   if (merged && tier > 0 && canUseMergedPalette(sources, roles, accent)) {
     let hasCoat = false
     for (let i = 0; i < sources.length; i++) {
@@ -2217,6 +2233,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       instanced ? 'instanced' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '',
       decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '',
       m?.side ?? 0, m?.transparent ? 't' : '', m?.opacity ?? 1, m?.flatShading ? 'flat' : '',
+      ddgi,
     ].join('|') + (interpolatePackedColor ? '|interpolatedBase' : '')
   }
   if (merged && tier > 0 && canUseTyrePalette(sources, roles, accent)) {
@@ -2227,6 +2244,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       instanced ? 'instanced' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '',
       decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '',
       m?.side ?? 0, m?.transparent ? 't' : '', m?.opacity ?? 1, m?.flatShading ? 'flat' : '',
+      ddgi,
     ].join('|')
   }
   const surfaces = sources.map((m, i) => {
@@ -2254,7 +2272,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       m.userData.accentMask === true ? 'mask' : '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '', m.forceSinglePass ? '1p' : '',
     ].join(':')
   })
-  return [tier, merged ? 'merged' : '', instanced ? 'instanced' : '', accent ? 'accent' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '', decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '', ...surfaces].join('|')
+  return [tier, merged ? 'merged' : '', instanced ? 'instanced' : '', accent ? 'accent' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '', decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '', ddgi, ...surfaces].join('|')
 }
 
 /** Runs the shared night and lava passes over whatever materials the meshes currently hold. */
@@ -2283,7 +2301,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   // Lava glow coats a vehicle that can be heated; a model with no vehicle (a viewer) is left plain.
   const owner = heatOwner(root)
   const heated = Boolean(owner)
-  const look: VehicleLook = { flakes: 1 }
+  const look: VehicleLook = { flakes: 1, skyVisibility: 1 }
   for (const e of entries) {
     const sources = mergedSurfaces.get(e.source) ?? [e.source]
     const paint = { sources, accent, look }
@@ -2330,8 +2348,8 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   let current = -1, far = false, remote = false, distance = 0
   /** Whether a detail callback has given this model its distance yet, and whether it has a vehicle to give one. */
   let placed = false
-  let owned = false
-  for (let p: T.Object3D | null = root; p && !owned; p = p.parent) owned = typeof p.userData.registerVehicleDetail === 'function'
+  let vehicle: T.Object3D | null = root
+  while (vehicle && typeof vehicle.userData.registerVehicleDetail !== 'function') vehicle = vehicle.parent
   // Warming state (see the note beside WARM_FRAMES); declared here because `use` must know of the proxies.
   let warm: Warm | null = null, warmedTier = -1, warmedLevel = -1, lastWarmTier = -1, lastWarmLevel = -1, level = -1
   let warmQuality = effectiveQuality(), warmRevision = coveredRevision
@@ -2350,9 +2368,17 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   }
   /** Wear `tier`'s set from now: its flakes are drawn only when it is tier 3 itself (programTier). */
   const wearing = (tier: number): void => { current = tier; look.flakes = tier === 3 ? 1 : 0 }
+  /** The program tier 2's set was built with (programTier). */
+  let secondProgram = 0
   const use = (tier: ShadingTier): void => {
-    if (tier === current) return
-    let set = tiers[tier]
+    // A remote vehicle's set from before tier 3 was asked for is made again with tier 3's materials,
+    // as every bot made since has. The entry prepares each kind on a parked model, and one still in
+    // the old set would leave the new set's shaders to the first bot that arrives in play (#1217).
+    // It wears tier 2 as the level rises, so this runs under that cover. The player's own set stays:
+    // it is worn again only at a level drop, which may come in play.
+    const outdated = remote && tier === 2 && tiers[2] && secondProgram !== programTier(2) ? tiers[2] : undefined
+    if (tier === current && !outdated) return
+    let set = outdated ? undefined : tiers[tier]
     if (set) for (const e of entries) e.mesh.material = set.get(e.mesh)!
     else {
       // Keyed by source, and apart for meshes that scroll a track per instance (see `scrolls`)
@@ -2386,7 +2412,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         )
         if (singlePalette) ensureZeroSurfaceId(e.mesh.geometry)
         const shared = instanced ? instancedCache : singlePalette ? paletteCache : cache
-        const delegatedToSharedPalette = sharePlainPacked && !stator && Boolean(packedSource) && packedSource!.length <= PLAIN_PALETTE_SLOTS && !e.source.transparent && !e.source.flatShading
+        const delegatedToSharedPalette = sharePlainPacked && !e.source.vertexColors && !stator && Boolean(packedSource) && packedSource!.length <= PLAIN_PALETTE_SLOTS && !e.source.transparent && !e.source.flatShading
         const poolPlain = stator || (sharePlainPacked && !delegatedToSharedPalette && Boolean(packedSource) && standardEmission.has(own))
         const plainSplit = tier === 0 && e.source.transparent && splitParts.has(e.mesh)
         let variant = tier === 0 && !poolPlain && !plainSplit ? e.source : shared.get(e.source)
@@ -2410,13 +2436,17 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
           const useMerged = Boolean(packed) || singlePalette
           const program = tier === 0 ? 0 : programTier(tier as 1 | 2 | 3)
           const interpolatePackedColor = Boolean(packed) && e.source.userData.interpolatePackedColor === true
-          const key = signature(sources, useMerged, program, e.mesh.name, own, accent, instanced, decorate, heated, stator, interpolatePackedColor)
+          const graph = signature(sources, useMerged, program, e.mesh.name, own, accent, instanced, decorate, heated, stator, interpolatePackedColor)
+          // The packed palette key usually omits the vertex layout. A mesh with
+          // baked micro-AO needs Three's COLOR_0 multiply at every quality tier.
+          const key = graph !== null && e.source.vertexColors ? graph + '|vertexColors' : graph
           const found = key === null ? undefined : pool.get(key)
           if (found) { variant = found.material; if (!taken.has(variant)) { taken.add(variant); found.users++; showroomShare.users++; showroomShare.reused++ } }
           else {
             variant = tier === 0
               ? plainPacked(e.source, sources, stator)
               : build(sources, useMerged, program as 1 | 2 | 3, e.mesh.name, own && standardEmission.has(own) ? null : own, accent, instanced, stator, interpolatePackedColor)
+            if (e.source.vertexColors) (variant as Standard).vertexColors = true
             // Split at the waterline per pixel (issue 507): before it is first drawn or warmed.
             if (splitParts.has(e.mesh)) weighWaterHalf(variant)
             // Only initialize new showroom materials. Parked users must preserve a live sky binding.
@@ -2444,8 +2474,10 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         throw error
       }
       set = new Map(entries.map(e => [e.mesh, e.mesh.material as T.Material]))
+      if (outdated) { drop(outdated); lastBoundTier = -1 }
       for (const m of set.values()) built.add(m)
       tiers[tier] = set
+      if (tier === 2) secondProgram = programTier(2)
     }
     wearing(tier)
   }
@@ -2505,7 +2537,8 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         }
         const set = tiers[tier]!, group = new T.Group(), seen = new Set<string>()
         group.name = 'Showroom warm'; group.scale.setScalar(WARM_SCALE)
-        const context = { quality, revision: coveredRevision, level, environment: scene.environment }
+        const fogNode = (scene as T.Scene & { fogNode?: unknown }).fogNode ?? null
+        const context = { quality, revision: coveredRevision, level, environment: scene.environment, fogNode }
         const shadowsOn = params.get('gfx.shadowQuality')?.value !== 0
         for (const e of entries) {
           if (reducedDetail.has(e.mesh)) continue
@@ -2622,43 +2655,6 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     }
     return restore
   }
-  // Stand-ins for a climb's preparation render (see climbShowroomStandIns).
-  let climbKept: T.Mesh[] = []
-  const releaseClimbKept = (list: T.Mesh[]): void => { for (const proxy of list) (proxy as Partial<T.InstancedMesh>).dispose?.() }
-  const climbStandIns = (): T.Mesh[] => {
-    const scene = sceneOf()
-    if (!scene || !remote || reducedDetail.has(root)) return []
-    const shade = Math.max(0, Math.min(2, Math.round(vehicleShading.value))) as 0 | 1 | 2
-    const wanted = shade === current ? [] : [shade]
-    if (!wanted.length) return []
-    const displayed = entries.map(({ mesh }) => mesh.material), displayedTier = current
-    const made: T.Mesh[] = [], seen = new Set<string>()
-    try {
-      for (const tier of wanted) {
-        // Wear the set as refresh() would (bindLook gives the plain set its force-field canopy), copy, and move on.
-        use(tier)
-        bindLook(tier, scene)
-        // A remote vehicle wears its plain set far away, faced forward (faceForward).
-        if (tier === 0) faceForward(true)
-        for (const e of entries) {
-          if (reducedDetail.has(e.mesh)) continue
-          const material = e.mesh.material as T.Material
-          const pair = `${e.mesh.geometry.uuid}:${material.uuid}:${(e.mesh as Partial<T.InstancedMesh>).isInstancedMesh ? 'i' : 'm'}:${e.castShadow}:${e.mesh.receiveShadow}`
-          if (seen.has(pair)) continue
-          seen.add(pair)
-          made.push(showroomProxy(e.mesh, material, e.castShadow))
-        }
-      }
-    } finally {
-      entries.forEach(({ mesh }, i) => { mesh.material = displayed[i] })
-      wearing(displayedTier)
-    }
-    // The previous climb's stand-ins go once this render has drawn the new ones.
-    const previous = climbKept
-    climbKept = made
-    queueMicrotask(() => releaseClimbKept(previous))
-    return made
-  }
   // A remote vehicle past the plain-paint distance wears its plain set with every double-sided
   // opaque part faced forward: a front-faced copy of the part's authored material, dressed as the
   // plain set is. Seen from 35 m or more a nozzle's inner faces do not show (measured: the same
@@ -2724,7 +2720,7 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     // flakes off) when vehicleShading >= 1: scaleFadeFn already fades micro-patterns past ~15 m,
     // avoiding compiling separate tier-0 plain palette/canopy/glass tail pipelines (#151).
     if (remote) tier = Math.min(tier, 2) as ShadingTier
-    if (!placed && owned && reducedDetail.has(root)) tier = Math.min(tier, 2) as ShadingTier
+    if (!placed && vehicle && reducedDetail.has(root)) tier = Math.min(tier, 2) as ShadingTier
     use(tier)
     if (tier === 0) faceForward(remote && far)
     const scene = sceneOf()
@@ -2739,7 +2735,15 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     lastBoundCanopy = canopyOn
     bindLook(tier, scene)
   }
-  const detach = registerVehicleDetail(root, (d, isRemote, graphics) => { distance = d; remote = isRemote; level = graphics; placed = true; refresh(); stepWarm() })
+  const detach = registerVehicleDetail(root, (d, isRemote, graphics) => {
+    // Sample once at the vehicle root (a direct child of the scene), including frames
+    // where the material tier and sky map are unchanged. Standalone viewers keep full sky.
+    if (vehicle) {
+      const { x, y, z } = vehicle.position
+      look.skyVisibility = caveSunShare(skyAccessHere(x, y, z))
+    }
+    distance = d; remote = isRemote; level = graphics; placed = true; refresh(); stepWarm()
+  })
   const unsubscribe = params.onChange(id => {
     if (id === paintCanopy.def.id || id === paintMetallic.def.id) {
       // The switch changes which material a canopy or metallic paint gets, so the built tiers are stale.
@@ -2765,13 +2769,11 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   try { refresh() } catch (error) { releaseWaterHalves(); detach(); unsubscribe(); throw error }
   activeShowroomRefreshes.add(refresh)
   coveredShading.set(root, useCoveredVariant)
-  climbSets.set(root, climbStandIns)
   return () => {
     activeShowroomRefreshes.delete(refresh)
     releaseWaterHalves()
     for (const { mesh } of entries) forgetShowroomDraws(mesh)
     coveredShading.delete(root)
-    climbSets.delete(root); releaseClimbKept(climbKept); climbKept = []
     detach(); unsubscribe(); endWarm('cancelled'); releaseKept()
     // Shared materials go back to the pool, and the vehicle's own plain set goes back on its
     // meshes: the owner disposes whatever is attached, and must never dispose a material other

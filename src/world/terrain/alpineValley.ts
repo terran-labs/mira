@@ -12,6 +12,14 @@ export function alpineLandscapeEnabled(data: Pick<TerrainData, 'settings'>): boo
   return data.settings.kind === KIND_ALPINE && data.settings.alpineAscent === 1
 }
 
+/** Pre-Sierra saved Alpine worlds (relief < 3, revision < 2) must regenerate bit-identical ground
+ * so parked vehicles in legacy saved rooms never reload buried in rock (alpine-saved-versions.test.ts). */
+export function isLegacyAlpineSave(data: Pick<TerrainData, 'settings'>): boolean {
+  return alpineLandscapeEnabled(data)
+    && (data.settings.alpineRelief ?? 0) < 3
+    && (data.settings.alpineRevision ?? 0) < 2
+}
+
 /** Only the surveyed valley has the matching roads and arrival coordinates. */
 export function alpineAscentActive(data: Pick<TerrainData, 'seed' | 'settings'>): boolean {
   return (data.settings.alpineRelief ?? 0) < 3 && data.seed === ALPINE_VALLEY_SEED && alpineLandscapeEnabled(data)
@@ -50,7 +58,7 @@ function segment(road: Road, from: number, to: number): RoadPoint[] {
 
 /**
  * The pilot follows the existing graded valley approach, foot road and granite switchbacks.
- * Keep the road meshes, heightfield and the nearby spring outlet exactly where they meet today.
+ * Keep the road meshes, heightfield and the nearby spring exactly where they meet today.
  */
 export function alpineValleyApproach(data: TerrainData): RoadPoint[] {
   if (!alpineValleyActive(data)) return []

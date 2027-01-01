@@ -410,9 +410,10 @@ const timedBlock = (page, n, repeat = 0) => page.evaluate(async ([n, repeat]) =>
   const pool = timer && device ? device.createQuerySet({ type: 'timestamp', count: 512 }) : null
   const resolved = pool && device.createBuffer({ size: 4096, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC })
   const read = pool && device.createBuffer({ size: 4096, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ })
-  const original = game.frame, tracking = b.trackTimestamp, init = b.initTimestampQuery
+  const original = game.frame, init = b.initTimestampQuery
   let slots = 0
-  const stamp = (_type, _uid, descriptor) => {
+  const stamp = (...args) => {
+    const descriptor = args.at(-1) // r188 dropped the leading query type.
     if (slots >= pool.count) throw Error('too many passes for one timestamp sample')
     descriptor.timestampWrites = { querySet: pool, beginningOfPassWriteIndex: slots++, endOfPassWriteIndex: slots++ }
   }
@@ -434,7 +435,6 @@ const timedBlock = (page, n, repeat = 0) => page.evaluate(async ([n, repeat]) =>
     await drain()
     for (let i = 0; i < n; i++) {
       await frame()
-      b.trackTimestamp = false
       slots = 0
       if (pool) b.initTimestampQuery = stamp
       const query = timer && !device ? gl.createQuery() : null
@@ -465,7 +465,7 @@ const timedBlock = (page, n, repeat = 0) => page.evaluate(async ([n, repeat]) =>
       }
     }
   } finally {
-    game.frame = original; b.trackTimestamp = tracking; b.initTimestampQuery = init
+    game.frame = original; b.initTimestampQuery = init
     if (repeat && focusNode) delete focusNode.updateBefore
     pool?.destroy(); resolved?.destroy(); read?.destroy()
   }

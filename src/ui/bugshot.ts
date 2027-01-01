@@ -49,7 +49,7 @@ export function bugshotSections(snapshot: PerformanceSnapshot | null, world: str
       (live ?? p) ? fmtCount((live ?? p)!.drawCalls) + ' draws · ' + fmtCount((live ?? p)!.triangles) + ' triangles' : 'Draw counts unavailable',
       p ? p.stalls + ' stalls / ' + p.frames + ' frames' : 'Stalls unavailable',
       'Live pipelines: ' + (snapshot?.pipelines?.live ?? 'unavailable'),
-      `Builds in view after reveal: ${lateShaderWorkCount()} (${coveredShaderWorkCount()} under the veil)`],
+      `Builds in view after reveal: ${lateShaderWorkCount()} (${coveredShaderWorkCount()} behind cover)`],
     ['Renderer / device', pick('Renderer').split(';')[0], snapshot?.environment.adapter || pick('Adapter').split(';')[0], pick('Browser'), pick('OS').split(' (')[0],
       'Viewport ' + innerWidth + ' × ' + innerHeight + ' · DPR ' + dpr,
       q ? 'Scale ' + fmtFixed(q.pixelRatio / dpr, 2) + ' · shadows ' + q.shadows : 'Render settings unavailable',

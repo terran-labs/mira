@@ -10,9 +10,11 @@
  * point at ground distance d from the camera's ground point and height h above the sea:
  *
  *   angle round the planet   t = d / R
- *   along the ground         (R + h) * sin t
+ *   along the ground         (R + fan * h) * sin t
  *   up                       (R + h) * cos t - R
  *
+ * The flight adjustment leaves the sea and the 150 m chase ring at natural
+ * proportions (fan = 1). Elsewhere it reduces the spread of tall ridges.
  * So the horizon is where a real one would be (about sqrt(2 R eye) away), mountains rise
  * over it as you approach, and from high up the world is a ball. Points further than half
  * way round (t > pi) are gathered at the far pole, behind the planet. The wrapping tile
@@ -32,7 +34,10 @@
 import { InstancedBufferAttribute, Matrix4, StreamDrawUsage, Vector3, Vector4, type BufferGeometry, type Material, type Object3D } from 'three/webgpu'
 import { rigidCurve } from '../../shared/previewParams'
 import { Fn, If, attribute, cameraViewMatrix, cos, float, inverseSqrt, max, modelWorldMatrix, positionLocal, referenceAttribute, renderGroup, select, sin, smoothstep, sqrt, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { outsideShaderStack } from '../core/shaderStack'
 import { curveParam } from './curveParam'
+import { flightRadius, flightFanout } from '../../shared/params'
+import { flightBlend, fanWeight, FAN_START_SQ, FAN_END_SQ } from './terrain/limbEase'
 
 export { curveParam }
 
@@ -141,18 +146,18 @@ let cachedFinite = false
  * round the planet is drawn at y * (1 - w(t)). The land, a structure on it, rocks, plants and a
  * lake's surface at that place are all scaled alike, so they keep meeting. A rigid object (a
  * vehicle) is lowered as a whole by its pivot's share and keeps its shape. Drawn positions only:
- * physics and every queried height are the flat world's. With gain 0 (any camera below the floor,
- * and production) nothing is computed and the bend is exactly the shipped one.
+ * physics and every queried height are the flat world's. With gain 0 the outline is unchanged.
  * The clipmap's update sets it each frame (setLimbEase).
  */
-const limbState = new Vector3(0, 0, 1)
-/** (gain, angle where the ease begins, angle where it is full), radians round the planet. */
-export const limbEaseUniform = uniform(new Vector3(0, 0, 1)).setGroup(renderGroup).onRenderUpdate(() => limbState)
+const limbState = new Vector4(0, 0, 1, 0)
+/** Gain, start and end angles in radians, and the share of lateral spread removed. */
+export const limbEaseUniform = uniform(new Vector4()).setGroup(renderGroup).onRenderUpdate(() => limbState)
+export function copyLimbState(out: Vector4): Vector4 { return out.copy(limbState) }
 export function setLimbEase(gain: number, from: number, to: number): void {
   const safeGain = Number.isFinite(gain) && gain > 0 ? gain : 0
   const safeFrom = Number.isFinite(from) ? from : 0
   const safeTo = Number.isFinite(to) && to > safeFrom ? to : safeFrom + 1e-3
-  limbState.set(safeGain, safeFrom, safeTo)
+  limbState.set(safeGain, safeFrom, safeTo, limbState.w)
 }
 /**
  * A flat height above the sphere as the outline ease draws it, at angle `t` (radians) round the
@@ -172,21 +177,27 @@ export function limbEasedHeight(y: any, t: any) {
 }
 /** How far below its height a flat point (x, y, z) is drawn by the outline ease, metres; 0 below the sphere. */
 export function limbDrop(bend: Vector3, x: number, y: number, z: number): number {
-  const gain = limbState.x
+  const limb = projectionOf(bend)
+  const gain = limb.x
   if (!(gain > 0) || !(y > 0) || !(bend.z > 0)) return 0
   const dx = x - bend.x, dz = z - bend.y
   const t = Math.sqrt(dx * dx + dz * dz) * bend.z
-  const s = Math.min(1, Math.max(0, (t - limbState.y) / (limbState.z - limbState.y)))
+  const s = Math.min(1, Math.max(0, (t - limb.y) / (limb.z - limb.y)))
   return y * gain * s * s * (3 - 2 * s)
 }
 
 /** Call once per frame before rendering, with the camera's world position. */
-export function updateCurve(cameraPosition: Vector3, size: number): void {
-  const cv = curveParam.value
+export function updateCurve(cameraPosition: Vector3, size: number, groundHeight = 0): void {
+  const blend = flightBlend(cameraPosition.y, groundHeight)
+  currentFlight = blend
+  flightScale = 1 + (flightRadius.value - 1) * blend
+  limbState.w = (1 - flightFanout.value) * blend
+  const cv = curveParam.value / flightScale
   // The camera is taken at least a metre above the floor, as it always was above height 0.
   const floor = viewFloor(cameraPosition.y)
   const eyeLow = floor + 1
   const eye = cameraPosition.y > eyeLow ? cameraPosition.y : eyeLow
+  cameraHeight = cameraPosition.y
   if (size !== lastUpdSize || cv !== lastUpdCurve) {
     lastUpdSize = size
     lastUpdCurve = cv
@@ -229,11 +240,25 @@ export function floorEyeAngle(R: number, eye: number, floor: number): number {
   return Math.acos(Math.min(1, g / (R + eye))) + Math.acos(g / (R + 2)) - Math.acos(R / (R + 2))
 }
 
+let flightScale = 1
+let currentFlight = 0
+
+/** The same clearance gate as the current frame’s vertex bend, even on high roads. */
+export function flightProgress(): number {
+  return currentFlight
+}
+
+/** The chase arm is solved before terrain follows this frame's camera. Use
+ * the last rendered scale with the current world's size and roundness. */
+export function chaseRadius(size: number): number {
+  return curveRadius(size, curveParam.value / flightScale)
+}
 let curveR = 0
 let eyeAngle = 0
 let eyeAngleMargin = 0.02
 let eyeHorizonDist = 0
 let seaHorizonAngle = 0
+let cameraHeight = 0
 const dropScratch = { x: 0, y: 0, z: 0 }
 
 /**
@@ -266,6 +291,34 @@ export function overHorizon(x: number, z: number, radius: number, top: number): 
   return d * invR > eyeAngleMargin + Math.acos(R / (R + top + 2))
 }
 
+/**
+ * `overHorizon` for a camera that is not there yet, on a world that has not been drawn yet: nothing here is taken from the
+ * last frame, which may have shown another planet. `size` is that world's tile and `lowest` its lowestHeight. High up, where
+ * the planet is drawn larger with the height over the ground, that ground is taken as 0: it never hides what a frame shows.
+ */
+export function overHorizonFrom(eye: { readonly x: number; readonly y: number; readonly z: number }, size: number, lowest: number, x: number, z: number, radius: number, top: number): boolean {
+  const R = curveRadius(size, curveParam.value) * (1 + (flightRadius.value - 1) * flightBlend(eye.y, 0))
+  if (!Number.isFinite(R)) return false
+  const floor = viewFloor(eye.y, lowest)
+  return Math.hypot(x - eye.x, z - eye.z) - radius > (floorEyeAngle(R, Math.max(eye.y, floor + 1), floor) + 0.02 + Math.acos(R / (R + Math.max(0, top) + 2))) * R
+}
+
+/**
+ * How far off, in metres over the ground, the camera can still see what lies in the sea's own flat surface at
+ * height `level` and stands no more than `above` over it: Infinity on a flat world. For a frozen sea's cracks
+ * (#1019). overHorizon gives everything two metres more for waves and tops, which from a driver's seat keeps
+ * open water that lies flat in the ice for 55 metres after the ice has hidden it. The sheet hides it here, so
+ * the sheet's own sphere is the horizon. From under the surface it is overHorizon's reach: a crack is seen
+ * along its length from below.
+ */
+export function surfaceReach(level: number, above: number): number {
+  if (!(state.z > 0)) return Infinity
+  const R = curveR || 1 / state.z, top = level + above
+  if (!(cameraHeight > level)) return (top > 0 ? eyeAngleMargin + Math.acos(R / (R + top + 2)) : seaHorizonAngle) * R
+  const sheet = R + level, eye = Math.max(cameraHeight, level + 1)
+  return (Math.acos(sheet / (R + eye)) + Math.acos(sheet / (sheet + above)) + 0.02) * R
+}
+
 /** 1 / R in use, 0 when flat. For tests and tools. */
 export function curveFactor(): number {
   return state.z
@@ -283,8 +336,18 @@ export function horizonState(): { x: number; z: number; invR: number; R: number;
 }
 const horizonStateOut = { x: 0, z: 0, invR: 0, R: 0, eyeAngleMargin: 0, seaHorizonAngle: 0 }
 
-/** Snapshot the bend anchor and curvature before the next frame moves the camera. */
-export function copyCurveState(out: Vector3): Vector3 { return out.copy(state) }
+// A saved anchor also needs its frame's relief and lateral spread. Reuse
+// the snapshot for each caller's scratch vector, as for the bend itself.
+const projections = new WeakMap<Vector3, Vector4>()
+function projectionOf(bend: Vector3): Vector4 {
+  return bend === state ? limbState : projections.get(bend) ?? limbState
+}
+export function copyCurveState(out: Vector3): Vector3 {
+  const saved = projections.get(out)
+  if (saved) saved.copy(limbState)
+  else projections.set(out, limbState.clone())
+  return out.copy(state)
+}
 
 /**
  * Where a world point is drawn, relative to where it really is: the same mapping the
@@ -305,11 +368,16 @@ export function curveOffsetAt(bend: Vector3, x: number, y: number, z: number, ou
   const drop = limbDrop(bend, x, y, z)
   const t = Math.min(d * invR, Math.PI)
   const r = 1 / invR + y - drop
-  const k = r * Math.sin(t) / d - 1
+  const k = lateralRadius(bend, r, y - drop, d) * Math.sin(t) / d - 1
   out.x = dx * k
   out.z = dz * k
   out.y = r * (Math.cos(t) - 1) - drop
   return out
+}
+
+function lateralRadius(bend: Vector3, r: number, h: number, d: number): number {
+  const damping = projectionOf(bend).w
+  return damping && h > 0 ? r - h * damping * fanWeight(d * d) : r
 }
 
 /** How far below its true height a point on the sea surface at (x, z) is drawn, in metres. */
@@ -421,7 +489,7 @@ export function rigidCurveMatrix(bend: Vector3, pivot: Vector3, out: Matrix4): M
     // The outline ease lowers a rigid object as a whole by its pivot's share.
     const drop = limbDrop(bend, pivot.x, pivot.y, pivot.z)
     const r = 1 / invR + pivot.y - drop
-    const ok = r * s * invD - 1
+    const ok = lateralRadius(bend, r, pivot.y - drop, d) * s * invD - 1
     offsetPivot.set(dx * ok, r * k - drop, dz * ok)
   } else {
     offsetPivot.set(0, 0, 0)
@@ -480,7 +548,7 @@ const previousRigid = uniform(new Vector4()).onObjectUpdate(({ object, frameId }
 
 /** Shared GPU mapping for visible geometry and its previous-frame projection. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function curveWorldOffset(worldPoint: any, bend: typeof curveState, previous = false, pivot?: any) {
+export function curveWorldOffset(worldPoint: any, bend: typeof curveState, previous = false, pivot?: any, limb = limbEaseUniform) {
   return Fn(() => {
     const out = vec3(0, 0, 0).toVar()
     const invR = bend.z
@@ -494,21 +562,22 @@ export function curveWorldOffset(worldPoint: any, bend: typeof curveState, previ
       If(enabled, () => { center.assign(vec3(pivot ?? root.xyz)) })
       // The outline ease (#607): lower the point and its anchor alike, bend, then report the drop.
       const drop = float(0).toVar()
-      If(limbEaseUniform.x.greaterThan(0).and(center.y.greaterThan(0)), () => {
-        const angle = vec2(center.x, center.z).sub(bend.xy).length().mul(invR)
-        drop.assign(center.y.mul(smoothstep(limbEaseUniform.y, limbEaseUniform.z, angle)).mul(limbEaseUniform.x))
+      const delta = center.xz.sub(bend.xy).toVar()
+      const d2 = delta.dot(delta).toVar()
+      If(limb.x.greaterThan(0).and(center.y.greaterThan(0)), () => {
+        const angle = d2.sqrt().mul(invR)
+        drop.assign(center.y.mul(smoothstep(limb.y, limb.z, angle)).mul(limb.x))
         center.assign(center.sub(vec3(0, drop, 0)))
         wp.assign(wp.sub(vec3(0, drop, 0)))
       })
-      const delta = vec2(center.x, center.z).sub(bend.xy).toVar()
-      const d2 = delta.dot(delta).toVar()
       const t2 = d2.mul(invR.mul(invR)).toVar()
       const r = R.add(center.y).toVar()
+      const lateral = center.y.sub(center.y.max(0).mul(limb.w).mul(smoothstep(FAN_START_SQ, FAN_END_SQ, d2))).toVar()
       // Within 0.25 rad (~192 m on a 2 km planet), degree-6 Horner series matches sin(t)/t and cos(t)-1
       // to <4e-10 (below float32 precision), skipping inverseSqrt, sin, and cos on ~80% of terrain/grass/sea vertices.
       If(enabled.not().and(t2.lessThanEqual(0.0625)), () => {
         const sTail = t2.mul(float(1 / 6).sub(t2.mul(float(1 / 120).sub(t2.mul(1 / 5040))))).toVar()
-        const yInvR = center.y.mul(invR).toVar()
+        const yInvR = lateral.mul(invR).toVar()
         const scale = yInvR.sub(float(1).add(yInvR).mul(sTail)).toVar()
         const ctm1 = t2.mul(float(-0.5).add(t2.mul(float(1 / 24).sub(t2.mul(1 / 720)))))
         out.assign(vec3(delta.x.mul(scale), r.mul(ctm1), delta.y.mul(scale)))
@@ -528,7 +597,7 @@ export function curveWorldOffset(worldPoint: any, bend: typeof curveState, previ
           st.assign(sin(t))
           ctm1.assign(cos(t).sub(1))
         })
-        const scale = r.mul(st).sub(d).mul(invD).toVar()
+        const scale = R.add(lateral).mul(st).sub(d).mul(invD).toVar()
         // (R + y) * cos(t) - R - y === r * (cos(t) - 1), avoiding R - R cancellation near camera.
         out.assign(vec3(delta.x.mul(scale), r.mul(ctm1), delta.y.mul(scale)))
         If(enabled, () => {
@@ -615,18 +684,19 @@ export function applyCurve(material: Material, batch?: BatchPivot): void {
   m.curved = true
   m.curveBatch = batch
   m.setupPositionView = function curvedPositionView(this: Hooked, builder: unknown) {
-    const base = Object.getPrototypeOf(this).setupPositionView.call(this, builder)
-    if (this.isSpriteNodeMaterial) {
-      // Sprites return a vec4 in view space; the quad is built round the centre.
-      // Add the drop directly instead of calling base.toVar(): a top-level VarNode created in
-      // setupPositionView is hoisted into the fragment stage when fog resolves positionView,
-      // duplicating the entire sprite position/scale/rotation graph unread in every sprite fragment.
-      const centre = modelWorldMatrix.mul(vec4(this.positionNode ? vec3(this.positionNode as never) : vec3(0), float(1)))
-      return base.add(vec4(viewDrop(centre), 0))
-    }
-    // positionLocal already includes skinning, morphs, instancing and positionNode here.
-    const world = modelWorldMatrix.mul(vec4(positionLocal, 1))
-    return base.add(viewDrop(world, batchCurvePivot(this.curveBatch)))
+    // Fog requests the view varying during fragment setup. Keep sprite attributes and
+    // the planet bend on the vertex side of that varying.
+    return outsideShaderStack(() => {
+      const base = Object.getPrototypeOf(this).setupPositionView.call(this, builder)
+      if (this.isSpriteNodeMaterial) {
+        // Sprites return a vec4 in view space; the quad is built round the centre.
+        const centre = modelWorldMatrix.mul(vec4(this.positionNode ? vec3(this.positionNode as never) : vec3(0), float(1)))
+        return base.add(vec4(viewDrop(centre), 0))
+      }
+      // positionLocal already includes skinning, morphs, instancing and positionNode here.
+      const world = modelWorldMatrix.mul(vec4(positionLocal, 1))
+      return base.add(viewDrop(world, batchCurvePivot(this.curveBatch)))
+    })
   }
   m.needsUpdate = true
 }
@@ -644,6 +714,11 @@ export interface CurveNodeLike {
   frustumCulled?: boolean
   userData: Record<string, unknown>
   addEventListener?(type: string, listener: () => void): void
+}
+
+// A mesh that tests its own bent world-space bound can keep culling on a round planet.
+function usesFlatBounds(node: CurveNodeLike): boolean {
+  return node.frustumCulled === true && node.userData.curvedBounds !== true
 }
 
 /**
@@ -686,7 +761,7 @@ function watchSteady(w: CurveWatch, round: boolean): boolean {
       for (let k = 0; k < m.length; k++) if (m[k] !== was[k]) return false
     }
     // The walk turns culling off on a round world and back on a flat one; anything that undid it needs another.
-    if (round ? n.frustumCulled === true : n.userData.flatCulled === true) return false
+    if (round ? usesFlatBounds(n) : n.userData.flatCulled === true) return false
   }
   return true
 }
@@ -709,7 +784,7 @@ function walkWatched(node: CurveNodeLike, round: boolean, skip: ((node: unknown)
         applyCurve(m)
       }
     }
-    if (round && node.frustumCulled) { u.flatCulled = true; node.frustumCulled = false }
+    if (round && usesFlatBounds(node)) { u.flatCulled = true; node.frustumCulled = false }
     else if (!round && u.flatCulled) { u.flatCulled = false; node.frustumCulled = true }
     w.nodes.push(node)
     w.materials.push(Array.isArray(m) ? m.slice() : m)
@@ -754,7 +829,7 @@ function walkCurve(node: CurveNodeLike, round: boolean, skip?: (node: unknown) =
   const m = node.material
   if (m) {
     if (round) applyCurveMaterials(m)
-    if (round && node.frustumCulled) { u.flatCulled = true; node.frustumCulled = false }
+    if (round && usesFlatBounds(node)) { u.flatCulled = true; node.frustumCulled = false }
     else if (!round && u.flatCulled) { u.flatCulled = false; node.frustumCulled = true }
   }
   const children = node.children

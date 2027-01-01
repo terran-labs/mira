@@ -1,7 +1,13 @@
+import { lodRings, lodWarmers } from '../world/lod/lodWarm'
 import { CoveredPipelines } from './coveredPipelines'
+import type { FarGroup } from './farGroup'
+import { LateShaderList, type Reach } from './lateShaderList'
+import { gearAsked, gearAtWork, gearWearing, isLateGear, type GearPiece } from './lateGear'
+import { isLateVehiclePart, lateVehiclePartOwners, vehiclePartsAsked, vehiclesSeen, wantVehicle } from './lateVehicleParts'
+import { droppedShaders, noteUnseen, noteUnseenMesh, unseenShaders, wearsSame, type UnseenShader } from './unseenShaders'
+import { KeptPipelines, type KeptWorker } from './keptPipelines'
 import { drawLobbyLook, LobbyWarm } from './lobbyWarm'
 import { stageCoveredFleet, warmCoveredFleet, type StageCoveredPose, type StagedCoveredFleet } from './coveredFleet'
-import { CoveredClimbRun, SLICED_CLIMB_TOP, slicedClimbTo } from './coveredClimb'
 import { longFrames } from './longFrames'
 import { flashSwitches, rendererAntialias } from './flashSwitches'
 import { installPresentLate } from './presentLate'
@@ -13,6 +19,8 @@ import { refractionState } from '../world/water/refraction'
 import { curveParam } from '../world/curve'
 import { installLongFrameRenderer } from './longFrameRenderer'
 import { installShaderModuleCache } from './shaderModuleCache'
+import { skyOwnVariables } from './skyVariables'
+import { mobileSeaWgsl } from './mobileSeaWgsl'
 import { installRenderPipelineCache } from './renderPipelineCache'
 import { installOpaqueShadowStrip } from './shadowNodeStrip'
 import { installLightingSkip } from './lightingSkip'
@@ -20,31 +28,10 @@ import { installUniformBufferSkip } from './uniformBufferSkip'
 import { installEmptyDrawSkip } from './emptyDrawSkip'
 import { installWebGPUWriteCoalescer } from './writeBufferCoalesce'
 import type { Vehicle } from '../vehicles/Vehicle'
+import { captureWorldClocks, holdWorldClocks, type WorldClockSnapshot } from './clock'
+import { HiddenAsk } from './hiddenAsk'
+import { HiddenMeshes } from './hiddenMeshes'
 
-type SavedDrawRange = { geometry: THREE.BufferGeometry; start: number; count: number }
-
-/**
- * Temporarily expose a 1-triangle draw range on an empty pooled geometry during covered
- * precompilation so WebGPU confirms its pipeline without issuing a 0-count draw call (#408).
- */
-function exposePrecompileDrawRange(mesh: THREE.Object3D, saved: SavedDrawRange[], seen: Set<THREE.BufferGeometry>): void {
-  const geometry = (mesh as THREE.Mesh).geometry
-  if (!geometry || seen.has(geometry)) return
-  const { start, count } = geometry.drawRange
-  if (count !== 0) return
-  const avail = geometry.index ? geometry.index.count : (geometry.attributes.position?.count ?? 0)
-  if (!(avail > 0)) return
-  seen.add(geometry)
-  saved.push({ geometry, start, count })
-  geometry.setDrawRange(0, Math.min(3, avail))
-}
-
-function restorePrecompileDrawRanges(saved: SavedDrawRange[]): void {
-  for (let i = saved.length - 1; i >= 0; i--) {
-    const r = saved[i]
-    r.geometry.setDrawRange(r.start, r.count)
-  }
-}
 /**
  * Game: owns the renderer, scene, physics world and the fixed step loop.
  *
@@ -59,26 +46,40 @@ function restorePrecompileDrawRanges(saved: SavedDrawRange[]): void {
 import * as THREE from 'three/webgpu'
 import { canCreateWebGL2, NoGraphicsError, webgpuUsable } from './graphicsSupport'
 import { type EntryStep, installRenderDiagnostics, recordCoveredVehicleDraw, recordEntryStep, recordEntryWarmIssue, recordStartupGameDraw, recordStartupPhase, recordStartupPrecompile, showRendererLost, startupTiming, timeStartup } from './diagnostics'
+import { reportEntry } from '../net/analytics'
 import { shaderWorkCount } from './diagnosticShaders'
 import { guardDevice, runGuarded, type GuardedRenderer } from './deviceLoss'
 import { snapshotPixelRatio } from './snapshotScale'
 import { measureCanvasViewport, ViewFit, watchCanvasViewport } from './viewFit'
 import { coveredTickDue, drawFrame, gpuDeadlineMs, probeAdapter, startRenderer, viewState, withDeadline, type PostChain } from './renderOptions'
-import { noteGrantedSampledTextures, sampledTexturesToRequest } from './textureBudget'
+import { CAUSTIC_MAP_TEXTURES, noteGrantedSampledTextures, sampledTexturesToRequest } from './textureBudget'
 import { disposeSharedRideHullFallback, renderRideHullDirectFallback, warmRideHullDirectFallback } from '../fx/post/rideHullOverlay'
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
-import { QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
+import { qualityProfile, useLateShaders, entryTapPipelines, thermalGuard, GOVERNOR, QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
 import { deviceClassSync } from './device'
 import { clearRetired, freeRetired, type RetireRenderer } from './retire'
-import { deferTextureDispose } from './textureLifecycle'
-import { climbShowroomStandIns, drawCoveredShowroomVariant, syncShowroomEnvironment } from '../vehicles/skins/showroom'
+import { drawCoveredShowroomVariant, syncShowroomEnvironment } from '../vehicles/skins/showroom'
 import { PipelineCounter } from './performanceHistory'
 import { setNativeFrameRate, thermalStatus } from './thermal'
 import { FIXED_DT, RAPIER, createWorld, initPhysics } from './physics'
+import { restoredOverlapStep } from './restoredOverlap'
 import { advanceCaptureClock, beginCaptureClock, capturing, endCaptureClock, enterCaptureStep, leaveCaptureStep } from './clock'
 import type { CapturedFrame, CaptureLens, FrameGrabber, LensView, MatteFrame, MatteSubject, SubjectMatte } from './captureFrame'
+
+const warmObjectIds = new WeakMap<object, number>()
+let nextWarmObjectId = 1
+
+function warmObjectId(value: unknown): number {
+  if (!value || typeof value !== 'object') return 0
+  let id = warmObjectIds.get(value)
+  if (id === undefined) {
+    id = nextWarmObjectId++
+    warmObjectIds.set(value, id)
+  }
+  return id
+}
 
 const VSYNC_SNAP_RATES = [240, 165, 144, 120, 100, 90, 75, 72, 60, 50, 48, 30] as const
 function snapVsyncMs(ms: number): number {
@@ -195,19 +196,23 @@ type RapierWorldInternals = RAPIER.World & {
  */
 export function stepPhysicsWorld(world: RAPIER.World): void {
   const w = world as RapierWorldInternals
+  // Null in ordinary play: only a vehicle restored inside something needs contacts filtered (#830).
+  const passing = restoredOverlapStep(world)
   if (w.physicsPipeline && w.softBodies && w.softBodies.len() === 0 && w.bodies && w.colliders) {
     w.physicsPipeline.step(
       w.gravity, w.integrationParameters, w.islands, w.broadPhase, w.narrowPhase,
       w.bodies, w.colliders, w.softBodies, w.impulseJoints, w.multibodyJoints,
-      w.ccdSolver, undefined, undefined,
+      w.ccdSolver, passing?.events, passing?.hooks,
     )
     return
   }
-  world.step()
+  world.step(passing?.events, passing?.hooks)
 }
 
 /** A normal frame through the production post chain, drawn with the entry overlay opaque. */
 export interface CoveredWarm {
+  /** Idle lobby passes can only prepare vehicles that need no model files. */
+  readonly lobby?: boolean
   draw(vehicleKind?: string, vehicleRoot?: THREE.Object3D, look?: string, parts?: readonly THREE.Object3D[]): void
   /** Covered entry can attach independent actual models together before a single draw. */
   stage?: StageCoveredPose
@@ -219,14 +224,32 @@ export interface CoveredWarm {
 }
 
 export interface System {
-  /** Prepare the nearest real body of each available kind before the remaining distance poses. */
-  prefetchEntryFleet?(): void
+  /**
+   * What must be there before a covered entry draws anything of the new world, such as a file still on its way for
+   * something that stands in it. The cover stays up while this waits: bring your own time limit, and never reject.
+   */
+  beforeEntry?(): Promise<void>
+  /** Select world-specific materials under cover before gear checks its warm keys. */
+  prepareEntryMaterials?(): void
+  /** Fetch the entry fleet's files and make its shapes in the spare time of the dive's frames. No vehicle yet (#866). */
+  shapeEntryFleet?(): void
+  /** Fetch truck bodies during the join. The other parked vehicles can start after priority discovery. */
+  prefetchEntryFleet?(phase?: 'join' | 'world'): void
   /** Pure CPU warm-up (such as alternate tread convex hulls) that can overlap async GPU pipeline compilation. */
   warmCpuDuringBatch?(yieldFrame: (label: string) => Promise<void>): Promise<void>
+  /**
+   * Last of all behind a cover, before its final draw: wait for what another thread is still making for this system, or make it
+   * here, so that nothing arrives in view (#993). `turn` lets the page and that thread's answers through.
+   */
+  finishCovered?(turn: () => Promise<void>): Promise<void>
   warmEntryFleet?(warm: CoveredWarm): Promise<void>
   warmCovered?(warm: CoveredWarm): Promise<void>
+  /** Join a concurrent build after independent scenery and fleet discovery, before closing the batch. */
+  warmAfterScenery?(warm: CoveredWarm): Promise<void>
   /** This session retains the real vehicle or equipment that this system prepares. */
   readonly warmInLobby?: boolean
+  /** One visible piece of the ground, whose shader is the longest of an entry. It is asked for before everything else (#1477). */
+  entryGround?(): THREE.Object3D | undefined
   /** Submit the distance-hidden waterfall plume on the live scene target before the world sweep. */
   drawEntryMist?(draw: (root: THREE.Mesh) => void): void
   /** Submit the active Lowwing's hidden submarine variant before the fleet consumes the entry budget. */
@@ -249,21 +272,41 @@ export interface System {
   lobbyUpdate?(dt: number): void
   /** Once per drawn world frame (skipped while covered or between frame-cap draws). */
   renderUpdate?(dt: number, alpha: number): void
-  /** Existing hidden meshes that should participate in the covered precompile draw. */
+  /** Existing hidden meshes that should participate in the covered precompile draw, and in a crossing's behind its picture (#993). */
   precompileMeshes?(): Iterable<THREE.Mesh>
+  /** Use the same full sweep on a relief target without marking the main view ready. */
+  precompileReliefMeshes?(): Iterable<THREE.Mesh>
   /** Dormant local effects needed on both the initial and reduced entry targets. */
   precompileFirstMeshes?(): Iterable<THREE.Mesh>
+  /** Pending preparation of the first draw's hidden meshes, excluding any later site planning. */
+  stageLongestMeshes?(): Promise<void> | undefined
+  /**
+   * Hidden meshes whose shaders take the longest to build. They start with the very first covered draw, beside the
+   * visible world's: the wait at the end of entry is as long as the last build to finish (#1019).
+   */
+  precompileLongestMeshes?(): Iterable<THREE.Mesh>
+  /**
+   * Near the end of a covered entry: hand over hidden meshes nobody sees from the landing. Their shaders are asked for
+   * after all others and the entry does not wait for them (gfx.lateShaders, #1477).
+   */
+  queueLateShaders?(warm: (meshes: THREE.Mesh[], ready?: () => void, reach?: (eye: THREE.Vector3, mesh: THREE.Mesh) => number, afterLanding?: boolean) => () => void): void
+  /** Gear that somebody could use near the player now. Its shaders belong to what an entry waits for (#1477). */
+  nearGear?(): Iterable<GearPiece>
+  /** Things that stand together and can be prepared after the landing when nobody sees them from there (#1477). */
+  farGroups?(): Iterable<FarGroup>
+  /** A saved landing still to come after graphics preparation if no room answered. */
+  pendingResume?(): { p: number[]; v: number[] } | undefined
   /** World-space fixtures that depend on the vehicle currently being prepared. */
   precompileVehicleMeshes?(vehicleRoot?: THREE.Object3D): Iterable<THREE.Mesh>
   /** Already-planted scenery a live quality change can reveal at this camera. */
   precompileQualityMeshes?(): Iterable<THREE.Mesh>
   /**
-   * The level has just changed outside play: adopt its looks now, before its preparation draw.
-   * `behindVeil` when the player waits behind the Applying cover, so work otherwise spread over
+   * The level has just changed out of view: adopt its looks now, before its preparation draw.
+   * `behindVeil` when the player waits behind a cover, so work otherwise spread over
    * frames is finished there.
    */
   prepareClimb?(behindVeil?: boolean): void
-  /** Select or expose the draws the direct Minimal renderer will need, restoring them synchronously. */
+  /** Select or expose the draws Minimal will need, restoring them synchronously. */
   drawCoveredMinimal?(draw: () => void): void
   /** Submit registered equipment geometry on an alternate covered render target. */
   drawCoveredGear?(draw: () => void): void
@@ -271,8 +314,6 @@ export interface System {
   drawReliefEffects?(draw: () => void, destination?: QualityLevel): void
   /** Submit each synchronized pose with the real bot roots attached for that draw. */
   drawReliefFleet?(allLooks: boolean, draw: (roots: readonly THREE.Object3D[]) => void): void
-  /** After a climb outside play: draw every distance look of the parked bot models, unseen, around `draw`. */
-  drawClimbFleet?(draw: () => void): void
   /**
    * A manual quality change behind its veil: draw every model this system keeps off screen at the
    * new level (every look of every bot kind, BotRenderWarm.warm; the parked player vehicles,
@@ -308,10 +349,22 @@ export const MANUAL_PREPARE_SOFT_MS = 15_000, MANUAL_PREPARE_HARD_MS = 45_000
 // start to here is mostly module requests.
 recordStartupPhase('fetch and run modules up to Game.ts', 0)
 
-/** Draws a covered climb divides the scene into, one per frame (Game.climbShares). */
-const CLIMB_SHARES = 6
-/** Longest the Applying veil stands for a covered climb before the climb is abandoned (CoveredClimbRun). */
-const CLIMB_VEIL_MS = 8_000
+/** Draws an entry divides the scene into where pipelines cannot be requested in a batch, one per frame. */
+const ENTRY_SHARES = 6
+/** Milliseconds the end of an entry waits at most for a late shader that is still being built (#1477). */
+const LATE_FINISH_MS = 150
+// Gear usually finishes in 50 to 290 ms. On Rift the scorch mark took 313 to
+// 316 ms and crossed the reveal (#1647). Allow two more 60 Hz frames for a
+// short build without raising the 150 ms cap or waiting on long scenery builds.
+const SHORT_LATE_MS = 350
+/** Seconds in which a late shader is there, with those before it: what the driver covers in them at a landing cannot wait for it to settle (#1477). */
+const LATE_BUILD_SECONDS = 2
+/** #1477, m/s. From `entryFarAway`, 224 m, to where a solid far thing has to be drawn, 120 m, this takes two seconds: as long as their shaders may need. */
+const FAST_LANDING = 50
+/** Milliseconds in view after which a landing counts as settled, whatever is still being built. */
+const SETTLED_AT_LAST = 1500
+/** Milliseconds before a flight in ends from which no late shader starts: most take about this long on a phone, and would still be building at the wheel. */
+const BEFORE_CONTROLS = 600
 
 /**
  * The scene never moves, so its own matrix is not recomposed each frame. In three r187 a node that
@@ -350,6 +403,16 @@ export function createClampedSizedRenderer(
       renderer.setSize(w, h, updateStyle)
     },
   }
+}
+
+declare const __MIRA_COMMIT__: string | null | undefined
+declare const __MIRA_FREEZE_ID__: string | null | undefined
+declare const __MIRA_BUILD__: string | undefined
+/** What names this build to the kept pipeline requests; empty (keep nothing) in development, where one commit has many texts. */
+function keptBuild(): string {
+  if (import.meta.env?.DEV) return ''
+  const parts = [typeof __MIRA_FREEZE_ID__ === 'string' ? __MIRA_FREEZE_ID__ : '', typeof __MIRA_COMMIT__ === 'string' ? __MIRA_COMMIT__ : '', typeof __MIRA_BUILD__ === 'string' ? __MIRA_BUILD__ : '']
+  return parts.some(Boolean) ? parts.join(' ') : ''
 }
 
 export class Game {
@@ -414,11 +477,17 @@ export class Game {
   constructor(public canvas: HTMLCanvasElement) {
     // From Game.ts running to here: the rest of the modules main.ts imports run.
     recordStartupPhase('run remaining modules to main()', startupTiming.phases.at(-1)?.endMs ?? 0)
+    lodWarmers.set(this.scene, this)
     this.observeRenderer = installRenderDiagnostics(this)
     this.quality.onTerrain = terrain => {
       this.markTerrainBuilt()
-      // A world rebuilt mid-climb: stop the covered climb before it draws a disposed scene.
-      terrain.onRegenerate?.(() => { this.abortCoveredClimb(); this.endCapture('the world was rebuilt') })
+      terrain.onRegenerate?.(() => {
+        // A brush stroke leaves the player in the same world, with the same film and warmup.
+        if (terrain.regeneratedByReshape?.()) return
+        this.rebuiltUnplayed = true
+        this.distantVisibleMs = null
+        this.endCapture('the world was rebuilt')
+      })
     }
   }
 
@@ -453,7 +522,9 @@ export class Game {
     if (!forceWebGL && webgpuUsable(probe) && probe !== 'timeout' && !flashSwitches.textures16) {
       const gpu = (navigator as Navigator & { gpu?: { requestAdapter(o?: object): Promise<{ limits?: { maxSampledTexturesPerShaderStage?: number }; isFallbackAdapter?: boolean } | null> } }).gpu
       const { adapter } = await probeAdapter(gpu, { featureLevel: 'compatibility' }, gpuDeadlineMs(location.search))
-      sampledTextures = sampledTexturesToRequest(adapter?.limits?.maxSampledTexturesPerShaderStage)
+      // A desktop asks for one texture beyond the ground's own, for the traced caustic map (#1469,
+      // world/water/causticMap.ts). A phone never draws that map and asks for nothing more.
+      sampledTextures = sampledTexturesToRequest(adapter?.limits?.maxSampledTexturesPerShaderStage, false, deviceClassSync() === 'desktop' ? CAUSTIC_MAP_TEXTURES : 0)
     }
     const started = await timeStartup('renderer.init (adapter, device, context)', () => startRenderer((webgl, freshCanvas) => {
       if (freshCanvas) this.replaceCanvas()
@@ -496,8 +567,20 @@ export class Game {
     installWebGPUWriteCoalescer(this.renderer)
     installUniformBufferSkip(this.renderer)
     installEmptyDrawSkip(this.renderer)
-    installShaderModuleCache(this.renderer)
+    const skyRewrite = !flashSwitches.skyVars0
+    installShaderModuleCache(this.renderer, (code, stage, name) => {
+      if (stage !== 'fragment') return code
+      if (name === 'sky-dome') return skyRewrite ? skyOwnVariables(code, stage, name) : code
+      return mobileSeaWgsl(code)
+    })
     installRenderPipelineCache(this.renderer)
+    // Over the two caches: a request handed over at the tap and the entry's own are then one (#904).
+    if (flashSwitches.tapPipes === null ? entryTapPipelines.value : flashSwitches.tapPipes === 1) {
+      this.kept = KeptPipelines.install(this.renderer, keptBuild(), () => typeof Worker === 'undefined' ? null
+        : new Worker(new URL('./keptPipelines.worker.ts', import.meta.url), { type: 'module' }) as unknown as KeptWorker)
+      // After the lobby has settled, so its first seconds share the processor with nothing new.
+      if (this.kept) setTimeout(() => this.kept?.open(this.keptLevel()), 3000)
+    }
     installOpaqueShadowStrip(this.renderer)
     this.blankFrames = new BlankFrameRecorder(this.renderer as never, {
       level: () => this.quality.governor.level,
@@ -665,6 +748,7 @@ export class Game {
 
   private started = false
   private paused = false
+  private pausedClockSnapshot: WorldClockSnapshot | null = null
   private disposed = false
   private viewFit?: ViewFit
   private stopViewportWatch?: () => void
@@ -672,17 +756,15 @@ export class Game {
   /** True while the loop is stopped because nobody can see the page. */
   get isPaused(): boolean { return this.paused }
 
-  /** Stop the loop, cancel in-flight warm/climb jobs, release viewport/param listeners, and dispose systems. */
+  /** Stop the loop, cancel an in-flight warm, release viewport/param listeners, and dispose systems. */
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
     this.pause()
     this.lobbyWarm?.cancel()
-    this.abortCoveredClimb()
-    this.finishHeldClimb()
+    this.lateList.clear()
     this.stopViewportWatch?.(); this.stopViewportWatch = undefined
     this.unparam?.(); this.unparam = undefined
-    if (this.climbHold) { this.climbHold.dispose(); this.climbHold = null }
     this.probeSun = null
     this.presentedWorldSurface = null
     const snapshot = [...this.systems].reverse()
@@ -705,6 +787,7 @@ export class Game {
     if (this.paused) return
     longFrames.pause()
     this.paused = true
+    this.pausedClockSnapshot = captureWorldClocks()
     if (!this.started) return
     this.renderer.setAnimationLoop(null)
     // Clearing the callback is not enough: three keeps requesting animation frames for its own
@@ -721,6 +804,7 @@ export class Game {
   resume(resetRenderHistory = false): void {
     if (!this.paused || this.captureLoop) return
     this.paused = false
+    this.pausedClockSnapshot = null
     if (!this.started) return
     this.last = performance.now()
     this.lastDraw = 0
@@ -739,6 +823,18 @@ export class Game {
     this.postChain?.invalidateHistory?.()
   }
 
+  /**
+   * Keep temporal post-processing history across a crossing that carried the camera by one rigid
+   * turn while the picture stayed whole (a portal or Farcaster arch whose far side already filled
+   * the view, #1075, #993). Call it after the camera has been carried. When the picture is not
+   * continuous across the crossing, call `invalidatePostHistory` instead.
+   */
+  carryPostHistory(turn: THREE.Matrix4): void {
+    const chain = this.postChain
+    if (chain?.carryHistory) chain.carryHistory(turn)
+    else chain?.invalidateHistory?.()
+  }
+
   async ultrashot(): Promise<HTMLCanvasElement | null> {
     if (this.holdDraws || !this.paused || !this.started || (this.renderer as unknown as GuardedRenderer)._isDeviceLost) return null
     const ratio = this.renderer.getPixelRatio()
@@ -746,6 +842,8 @@ export class Game {
     try {
       return await this.quality.withUltraCapture(async () => {
         this.renderer.setPixelRatio(targetRatio)
+        // The picture is copied a few frames from here, too soon for a fade up to Ultra's clouds and mist (#824).
+        this.postChain?.skipHandovers?.()
         // WebGL links on the first visible draw. Batch WebGPU pipelines before settling.
         const batch = this.backend === 'webgpu' ? CoveredPipelines.forRenderer(this.renderer, this.scene) : null
         if (this.systems) for (const system of this.systems) system.prepareClimb?.()
@@ -767,6 +865,8 @@ export class Game {
         return this.copyFrame(2, true)
       }, targetRatio)
     } finally {
+      // First, so a throw below cannot leave a fade back from Ultra to play out in view (#824).
+      this.postChain?.skipHandovers?.()
       this.renderer.setPixelRatio(ratio)
       for (const system of this.systems) system.prepareClimb?.()
       this.redrawPaused()
@@ -782,29 +882,34 @@ export class Game {
    *
    * `full` draws at the device's own pixel ratio whatever Auto resolution chose for play, the
    * long side capped at `maxSide` so a phone is not asked for more memory than it has. The
-   * render scale goes back in a finally, and one frame is drawn at the old size so the paused
-   * view is not left blank. If the larger frame cannot be made, the frame is taken at the size
-   * play uses. Only for the pause screen, where the loop is stopped and nothing is on time.
+   * render scale goes back in a finally, and the view is drawn again at the old size so it is
+   * not left blank: from the picture play had gathered, which was set aside, so nothing in the
+   * view changes. If the larger frame cannot be made, the frame is taken at the size play uses.
+   * For the pause screen and the photo camera. A picture is kept, so the upscaler gathers its
+   * whole cycle of shifted samples for it (#1556).
    * Null before the first frame or with a lost device.
    */
   snapshot(options: { full?: boolean; maxSide?: number } = {}): HTMLCanvasElement | null {
     if (this.holdDraws || !this.started || (this.renderer as unknown as GuardedRenderer)._isDeviceLost) return null
     const before = this.renderer.getPixelRatio()
     const target = options.full ? snapshotPixelRatio(before, devicePixelRatio || 1, Math.max(innerWidth, innerHeight), options.maxSide ?? 3840) : before
-    if (target !== before) {
-      try {
-        this.renderer.setPixelRatio(target)
-        // Twice: anything that blends with the frame before it settles at the new size.
-        const copy = this.copyFrame(2, true)
-        if (copy) return copy
-      } catch (error) { console.warn('A full-size screenshot could not be made; taking it at the play size.', error) }
-      finally {
-        this.renderer.setPixelRatio(before)
-        // The resize cleared the canvas; the loop is stopped, so draw the paused view again.
-        try { this.drawWorldCapture(1) } catch { /* The copy below draws too. */ }
+    const cycle = () => this.postChain?.startCycle?.() ?? 1
+    const putBack = this.postChain?.setAside?.()
+    try {
+      if (target !== before) {
+        try {
+          this.renderer.setPixelRatio(target)
+          // Twice: anything that blends with the frame before it settles at the new size.
+          const copy = this.copyFrame(Math.max(2, cycle()), true)
+          if (copy) return copy
+        } catch (error) { console.warn('A full-size screenshot could not be made; taking it at the play size.', error) }
+        finally { this.renderer.setPixelRatio(before) }
       }
+      return this.copyFrame(cycle())
+    } finally {
+      putBack?.()
+      if (putBack || target !== before) try { this.drawWorldCapture(1) } catch { /* The next frame draws too. */ }
     }
-    return this.copyFrame(1)
   }
   /**
    * Draw `draws` frames and copy the last into a new 2D canvas, all in this task. `verify` reads
@@ -831,6 +936,8 @@ export class Game {
   redrawPaused(): void {
     if (this.holdDraws || !this.started || !this.paused || document.hidden) return
     this.viewFit?.fit()
+    // Frames come only when something changes, so a fade would stop part way: a paused view shows its end (#824).
+    this.postChain?.skipHandovers?.()
     this.drawWorldCapture(1)
   }
 
@@ -982,7 +1089,7 @@ export class Game {
     loop.lensView = lens
     const jitter = (loop.jitter || lens) && !camera.view?.enabled ? [(loop.jitter?.[0] ?? 0) + (lens?.offsetX ?? 0), (loop.jitter?.[1] ?? 0) + (lens?.offsetY ?? 0)] : null
     if (jitter) { const { width, height } = this.canvas; camera.setViewOffset(width, height, jitter[0], jitter[1], width, height) }
-    const draw = () => this.drawPresentedWorld(frameMs)
+    const draw = () => this.drawPresentedWorld(frameMs, this.worldInView ? frameMs : undefined)
     try {
       if (this.postChain?.withoutGlass) this.postChain.withoutGlass(draw)
       else draw()
@@ -1062,12 +1169,310 @@ export class Game {
     try { this.onCaptureEnded?.(reason) } catch (error) { console.error('Ending capture', error) }
   }
 
+  // Late-built scenery shares one queue across all systems.
+  // Each batch is owned by its system and can be withdrawn on a rebuild.
+  private readonly distantMeshes = new Map<THREE.Mesh, Set<() => void>>()
+  warmHiddenMeshes(meshes: THREE.Mesh[], ready?: () => void): () => void {
+    const unique = new Set(meshes)
+    let remaining = unique.size, cancelled = false
+    const complete = () => {
+      if (!cancelled && !this.disposed && --remaining === 0) ready?.()
+    }
+    if (!remaining && ready) queueMicrotask(() => { if (!cancelled && !this.disposed) ready() })
+    for (const mesh of unique) {
+      let listeners = this.distantMeshes.get(mesh)
+      if (!listeners) this.distantMeshes.set(mesh, listeners = new Set())
+      if (ready) listeners.add(complete)
+    }
+    return () => {
+      cancelled = true
+      for (const mesh of unique) {
+        const listeners = this.distantMeshes.get(mesh)
+        if (!listeners || (ready && !listeners.delete(complete))) continue
+        if (!listeners.size) this.distantMeshes.delete(mesh)
+      }
+    }
+  }
+
+  /** A link can choose its destination after the world sweep. While the cover still
+   * holds the draw loop, prepare just its queued meshes on the actual world targets.
+   * Keep the normal queue intact on cancellation, device loss or a missed deadline. */
+  async warmArrivalMeshes(meshes: readonly THREE.Mesh[]): Promise<void> {
+    if (!this.holdDraws || this.disposed) return
+    const queued = meshes.filter(m => m.parent && !m.visible && this.distantMeshes.has(m))
+    if (!queued.length) return
+    const hidden = new HiddenMeshes(this.scene)
+    const batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
+    const draw = () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)
+    let submitted = false
+    try {
+      this.postChain?.setCovered?.(true)
+      hidden.show(queued, true)
+      runGuarded(this.renderer as unknown as GuardedRenderer, () => {
+        if (batch) batch.run(true, draw)
+        else draw()
+        submitted = true
+      })
+    } finally {
+      hidden.restore()
+      this.postChain?.setCovered?.(false)
+    }
+    if (!submitted) return
+    if (batch) {
+      const shared = batch.sharedPipelines(queued)
+      if (shared.size) this.lateList.prioritizeShared(shared)
+      const ready = await withDeadline(Promise.all([batch.ready(), ...shared.values()]), MANUAL_PREPARE_HARD_MS)
+      if (!ready.ok || !ready.value[0]) return
+    }
+    if (this.disposed || !this.holdDraws || (this.renderer as unknown as GuardedRenderer)._isDeviceLost) return
+    for (const m of queued) {
+      const listeners = this.distantMeshes.get(m)
+      if (!listeners) continue
+      this.distantMeshes.delete(m)
+      for (const complete of listeners) complete()
+    }
+  }
+
+  private get lateShaders(): boolean { return this.backend === 'webgpu' && useLateShaders() }
+  /** For browser checks: what was asked for unseen, and whether it was. */
+  get unseenShaders(): readonly UnseenShader[] { return unseenShaders }
+  /** Held shaders whose wearers were replaced before they were asked for. Each name should be among those above as well. */
+  get droppedShaders(): readonly string[] { return droppedShaders }
+  /** The entry's batch while other vehicles' parts and gear may be held back in it. */
+  private holding: CoveredPipelines | null = null
+  private vehiclesSeen(within?: number): Set<string> {
+    const own = this.scene.userData.playerVehicleCache?.active as { object: THREE.Object3D; terrain?: { wrapSize?: number } } | undefined
+    return vehiclesSeen(this.scene, own?.object, own?.object.position ?? this.camera.position, own?.terrain?.wrapSize ?? 0, within)
+  }
+  /** Whether nobody can see this shader's wearer at the landing, by who and what is there now. */
+  private lateByName(): (material: string | undefined) => boolean {
+    const seen = this.vehiclesSeen(), near = new Set<GearPiece>()
+    for (const system of this.systems) for (const piece of system.nearGear?.() ?? []) near.add(piece)
+    gearAtWork(this.scene, near)
+    return material => isLateVehiclePart(material, seen) || isLateGear(material, near)
+  }
+  /** Leave the shaders of far things nobody sees from this landing for the end of the entry's list, the nearest first. Returns whose they are. */
+  private leaveFar(pending?: Set<System>, left = new Set<THREE.Object3D>()): Set<THREE.Object3D> {
+    // A concurrent build can finish between any two discovery draws. On a
+    // retry only inspect owners still building, leaving existing requests alone.
+    const systems = pending?.size ? [...pending] : this.systems
+    pending?.clear()
+    const eyes = this.eyes()
+    // Include any planned arrival lens/destination (e.g., ?meet= links or dive end) so nearby far groups warm under cover (#1738).
+    if (this.arrivalView) eyes.push(this.arrivalView.top, this.arrivalView.end)
+    // A reload gives a jet its speed back, and a new level can be prepared at full speed: far is then a second away. The entry waits for all of it.
+    if (this.ownSpeed() > FAST_LANDING) return left
+    // Offline, the vehicle still stands on the pad. Keep both possible landings
+    // covered until the room and the terrain have settled the restore.
+    for (const at of this.pendingResumes()) {
+      if (Math.hypot(...at.v) > FAST_LANDING) return left
+      eyes.push(new THREE.Vector3(...at.p))
+    }
+    const groups = systems.flatMap(system => {
+      const sites = [...system.farGroups?.() ?? []]
+      if (system.warmAfterScenery && system.farGroups && !sites.length) pending?.add(system)
+      return sites
+    }).filter(group => group.unseenFrom(eyes)).map(group => ({ group, metres: group.from(eyes) }))
+    for (const { group, metres } of groups.sort((a, b) => a.metres - b.metres)) {
+      const reach: Reach = () => group.reach(this.eyes())
+      if (group.resident) reach.afterLanding = true
+      for (const mesh of group.leave((meshes, ready) => this.warmHiddenMeshes(meshes, ready), metres === Number.MAX_VALUE)) {
+        left.add(mesh)
+        this.reaches.set(mesh, reach)
+      }
+    }
+    return left
+  }
+  /** Saved poses still to be restored: a second possible landing beside the one the vehicle stands on. */
+  *pendingResumes(): Iterable<{ p: number[]; v: number[] }> {
+    for (const system of this.systems) {
+      const at = system.pendingResume?.()
+      if (at) yield at
+    }
+  }
+  /** Metres a second of the own vehicle. */
+  private ownSpeed(): number {
+    const own = this.scene.userData.playerVehicleCache?.active as { body?: { linvel(): { x: number; y: number; z: number } } } | undefined
+    const speed = own?.body?.linvel()
+    return speed ? Math.hypot(speed.x, speed.y, speed.z) : 0
+  }
+  /** Where the player is: the camera and the own vehicle. */
+  private eyes(): THREE.Vector3[] {
+    const own = this.scene.userData.playerVehicleCache?.active as { object: THREE.Object3D } | undefined
+    return own ? [this.camera.position, own.object.position] : [this.camera.position]
+  }
+  /** How far the player is from needing a hidden thing. What is not in here was asked for in play, by an owner somebody came near to. */
+  private farReaches?: WeakMap<THREE.Object3D, Reach>
+  private get reaches() { return this.farReaches ??= new WeakMap<THREE.Object3D, Reach>() }
+  /** What entries left for later, until it is built. */
+  private leftForLater?: LateShaderList
+  private get lateList(): LateShaderList {
+    return this.leftForLater ??= new LateShaderList({
+      building: () => this.distantGoing ?? 0,
+      held: () => this.holdDraws,
+      due: () => this.distantMeshes?.size > 0 && !this.quietLanding,
+      within: () => this.quietLanding ? this.ownSpeed() * LATE_BUILD_SECONDS : Infinity,
+    })
+  }
+  /** Hand on what the entry held back and does not wait for. The list decides about whose turn it is. */
+  private leaveHeldBack(batch: CoveredPipelines, late: (material: string) => boolean = () => true): void {
+    batch.leaveHeld(part => {
+      const { material } = part, gear = gearWearing(material), vehicles = lateVehiclePartOwners(material)
+      const ready = this.lateList.add(gear.length ? 'gear' : 'vehicles', part, inPlay => noteUnseen({ name: material, material, owner: [...gear, ...vehicles].join(', '), hidden: true, inPlay }))
+      if (gear.length) gearAsked([{ material, ready }])
+      else vehiclePartsAsked([material], ready)
+      return ready
+    }, material => !late(material))
+    // One that stands out there already is without its panes for as long as this takes: first of all vehicles.
+    for (const kind of this.vehiclesSeen(Infinity)) wantVehicle(kind)
+  }
+
+  /**
+   * Build the graph of everything in that queue under the entry's cover, after all shaders the entry waits for (#1477),
+   * and hand its pipelines to the late list, which asks for them one after another. What joins the queue later is warmed
+   * in play, as below. Three writes a shader's text at once and the dive is on screen meanwhile, so each mesh gets a turn
+   * of its own, with those that wear the same shader. Only explicit graph groups still need discovery once the batch
+   * answers. Their GPU requests stay on the late list, spaced like the rest (#1130).
+   * `far` (leaveFar) is kept out of these draws as well: its owner may not have hidden it yet, and what a draw meets by
+   * itself counts as needed. That made Glacial wait two seconds for ice floes nobody could see.
+   */
+  private async askLateShaders(batch: CoveredPipelines, turn: () => Promise<void>, far: Iterable<THREE.Object3D> = []): Promise<void> {
+    // A vehicle that came near under the cover is seen after all, and so is gear somebody took up.
+    this.leaveHeldBack(batch, this.lateByName())
+    batch.onAnswer = () => this.lateList.pump()
+    this.lateList.cover(() => batch.waitedFor)
+    for (const ring of lodRings) ring.askEarly(this.scene)
+    for (const system of this.systems) system.queueLateShaders?.((meshes, ready, reach, afterLanding) => {
+      if (reach) for (const mesh of meshes) {
+        const distance: Reach = () => Math.min(...this.eyes().map(eye => reach(eye, mesh)))
+        distance.afterLanding = afterLanding
+        this.reaches.set(mesh, distance)
+      }
+      return this.warmHiddenMeshes(meshes, ready)
+    })
+    // Discovery can end on any turn. Give the closest graphs to the list
+    // first, or a distant shader already on it can hold up a nearer one.
+    const pending = [...this.distantMeshes.keys()].map(mesh => ({ mesh, metres: this.reaches.get(mesh)?.() ?? Infinity }))
+    pending.sort((a, b) => a.metres - b.metres)
+    for (const { mesh } of pending) {
+      if (!this.distantMeshes.has(mesh)) continue // Asked for with one before it: no turn is spent on it.
+      if (!batch.answered) await turn()
+      const group = mesh.userData.coveredGraphGroup
+      if (batch.answered && !group) continue
+      if (!this.distantMeshes.has(mesh)) continue // Let go of meanwhile.
+      const same = [...this.distantMeshes.keys()].filter(other => other === mesh || wearsSame(other, mesh) ||
+        (group && other.userData.coveredGraphGroup === group))
+      const leftOut = [...far].filter(o => o.visible)
+      this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)
+      try {
+        for (const o of leftOut) o.visible = false
+        const { meshes, ready } = batch.leaveMeshes(same, () => runGuarded(this.renderer as unknown as GuardedRenderer,
+          () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)),
+          (part, mesh) => this.lateList.add('far', part, inPlay => noteUnseenMesh(mesh as THREE.Mesh, this.scene, inPlay), this.reaches.get(mesh)))
+        this.lateList.pump()
+        for (const asked of meshes) {
+          const listeners = this.distantMeshes.get(asked)
+          this.distantMeshes.delete(asked)
+          if (listeners) void ready.then(() => { for (const complete of listeners) complete() })
+        }
+      } catch (error) {
+        // What failed stays in the queue for play. No single shader may end an entry.
+        recordEntryWarmIssue('Late shader request failed')
+        console.warn('Late shader request failed', mesh.name, error)
+      } finally {
+        for (const o of leftOut) o.visible = true
+        this.postChain?.setCovered?.(false)
+      }
+    }
+  }
+
+  // Leave the first second free. The late list spaces graph discovery after that.
+  private distantVisibleMs: number | null = null
+  private distantGoing = 0
+  /** When the flight in from the galaxy should give the player the controls. Null without a flight: a link gives picture and controls at once. */
+  private flightEnds: number | null = null
+  /**
+   * The picture is there, and the player gets the controls in `ms` (#1477). A flight has two moments that must stay smooth, so the
+   * quiet second counts once from the picture and once more from the controls. In between is the time to build in.
+   */
+  flyIn(ms: number): void { this.flightEnds = ms > 0 ? performance.now() + ms : null }
+  /** Whether shaders wait that nobody needs yet: for a second after the picture and after the controls, and just before the controls. */
+  private get quietLanding(): boolean {
+    return (this.distantVisibleMs ?? 0) < 1000 || (this.flightEnds != null && performance.now() > this.flightEnds - BEFORE_CONTROLS)
+  }
+  /**
+   * Whether the landing is over, for work that can wait but not for ever (#1477): building what nobody can see or reach yet.
+   * False for the first second in view, and for up to half a second more while a shader is being built. After a flight in from
+   * the galaxy it is false once more in the same way from the moment the player gets the controls. Never false behind
+   * the cover, where everything may be built, nor for a vehicle so fast that it could be there before the work is done.
+   */
+  get landingSettled(): boolean {
+    if (!this.worldInView) return true
+    const seen = this.distantVisibleMs ?? 0
+    if (seen >= SETTLED_AT_LAST || (seen >= 1000 && !this.lateList.building && !this.distantGoing)) return true
+    return this.ownSpeed() > FAST_LANDING
+  }
+  private nextDistantMesh(sinceDraw: number): THREE.Mesh | undefined {
+    // The first draw can include the entire time spent behind the cover.
+    if (this.distantVisibleMs == null) {
+      this.distantVisibleMs = 0
+      this.lateList.startLanding()
+      return
+    }
+    if (this.flightEnds != null && this.view() === 'playing') {
+      this.flightEnds = null
+      this.distantVisibleMs = 0
+    } else if (this.distantVisibleMs < SETTLED_AT_LAST) this.distantVisibleMs += sinceDraw
+    if (this.quietLanding) return
+    // One at a time: not beside another, and after what the entry left for later that stands nearer or that somebody waits for.
+    if (!this.distantMeshes?.size) return
+    if (!this.lateList.canDiscover || (this.lateShaders && this.lateList.ahead)) return
+    let next: THREE.Mesh | undefined, least = Infinity
+    const known = new Map<() => number, number>()
+    for (const mesh of this.distantMeshes.keys()) {
+      const reach = this.reaches.get(mesh)
+      if (reach && !known.has(reach)) known.set(reach, reach())
+      const metres = reach ? known.get(reach)! : 0
+      if (!next || metres < least) { next = mesh; least = metres }
+    }
+    return next
+  }
+
   // Only a presented world frame selects the diagnostic source. Covered preparation
   // may draw another graph, and switching chains can precede the next actual draw.
   private presentedWorldSurface: { readonly width: number; readonly height: number } | null = null
-  private drawPresentedWorld(frameMs: number): void {
-    drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
+  private drawPresentedWorld(frameMs: number, presentedMs?: number): void {
+    this.lateList.pump()
+    const hidden = presentedMs === undefined ? undefined : this.nextDistantMesh(presentedMs)
+    if (hidden) {
+      const listeners = this.distantMeshes.get(hidden)!
+      this.distantMeshes.delete(hidden)
+      const batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
+      const draw = () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
+      if (batch) {
+        noteUnseenMesh(hidden, this.scene, true)
+        const shared = batch.discoverHidden(hidden, draw)
+        // Only this draw's own requests occupy the lane. Counting the shared wait
+        // would keep the late list from starting the very pipeline we need.
+        const building = batch.waitedFor > 0
+        if (building) this.distantGoing++
+        else if (shared.size) this.lateList.prioritizeShared(shared)
+        void batch.ready().then(async ok => {
+          if (building) this.distantGoing--
+          if (shared.size) {
+            if (building) this.lateList.prioritizeShared(shared)
+            await Promise.all(shared.values())
+          }
+          if (ok) for (const complete of listeners) complete()
+        })
+      } else {
+        // No asynchronous pipeline API. This renderer links on first use.
+        draw()
+        for (const complete of listeners) complete()
+      }
+    } else drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
     if (!this.postChain) renderRideHullDirectFallback(this.renderer, this.scene, this.camera)
+    if (presentedMs !== undefined) this.lateList.presented(!!hidden)
     this.presentedWorldSurface = this.postChain?.drawnSceneTarget?.() ?? this.canvas
   }
 
@@ -1087,12 +1492,13 @@ export class Game {
   private drawWorldCapture(draws: number): boolean {
     let drawn = false
     runGuarded(this.renderer as unknown as GuardedRenderer, () => {
-      for (const system of this.systems) system.prepareWorldCapture?.()
-      // pause() stops Three's animation bookkeeping too. Invalidate per-frame
-      // pass caches without advancing shader time, physics or the camera (#796).
+      const releaseClocks = this.paused && this.pausedClockSnapshot ? holdWorldClocks(this.pausedClockSnapshot) : null
+      // pause() stops Three's animation bookkeeping too, and in the photo camera no animation frame
+      // passes between these draws. Invalidate per-frame pass caches, or the upscaler skips every
+      // draw (#1556), without advancing shader time, physics or the camera (#796).
       type NodeFrameClock = { frameId: number; time?: number; deltaTime?: number; lastTime?: number; update?: () => void }
       const clock = (this.renderer as unknown as { _nodes?: { nodeFrame?: NodeFrameClock } })._nodes?.nodeFrame
-      const freezeClock = Boolean(this.paused && clock)
+      const freezeClock = Boolean(clock)
       const savedTime = freezeClock ? clock!.time : undefined
       const savedDelta = freezeClock ? clock!.deltaTime : undefined
       const savedUpdate = freezeClock ? clock!.update : undefined
@@ -1105,11 +1511,13 @@ export class Game {
         }
       }
       try {
+        for (const system of this.systems) system.prepareWorldCapture?.()
         for (let i = 0; i < draws; i++) {
-          if (this.paused && clock) clock.frameId++
+          if (clock) clock.frameId++
           this.drawPresentedWorld(16)
         }
       } finally {
+        releaseClocks?.()
         if (this.paused) {
           // Three's render()/compute() unconditionally calls _animation.start(), which would leave
           // a 60 Hz rAF ticking nodeFrame.update() throughout pause and Ultra Shot (#796).
@@ -1122,6 +1530,8 @@ export class Game {
           if (savedDelta !== undefined) clock.deltaTime = savedDelta
           clock.lastTime = performance.now()
         }
+        // The world stood still meanwhile, so play goes on from here with no catch-up step.
+        if (!this.paused) this.last = performance.now()
       }
       drawn = true
     })
@@ -1152,14 +1562,23 @@ export class Game {
   }
 
   /**
+   * True while nobody has entered a world and the galaxy owns the picture: in the lobby, and on the
+   * dive from the tap until the cloud covers the view (every entry joins right after that, Shell.descent).
+   * The world does not step then. It used to on the dive, 5 times a second, so its first tick fell in the
+   * dive's first frame: on a phone about a second of planting, cave building and physics (#904), often
+   * for a world the tap was about to replace.
+   */
+  private worldAsleep(): boolean {
+    return !!this.isPreEntry?.() && (this.holdDraws || (this.view() === 'covered' && !lobbyWorldPreload.value))
+  }
+
+  /**
    * Run lightweight audio and lobby-UI ticks (~15 Hz) while pre-entry defers world physics and
    * WebGPU draws (#505), keeping the adaptive lobby score scheduled well inside its 0.35 s
    * lookahead without running Rapier or scene rendering.
    */
   private stepLobbyTick(): void {
-    if (this.paused) return
-    const deferLobby = this.view() === 'covered' && !!this.isPreEntry?.() && !lobbyWorldPreload.value
-    if (!deferLobby) return
+    if (this.paused || !this.worldAsleep()) return
     // coveredTickSkipped() bypasses step() throughout pre-entry deferLobby, so clear the startup
     // load flag and hide the unseen world canvas here just as 3a858055b intended (#745).
     if (this.quality?.isLoading) this.quality.finishLobbyLoad?.()
@@ -1185,17 +1604,15 @@ export class Game {
   isPreEntry?: () => boolean
 
   private coveredTickSkipped(rafTime?: DOMHighResTimeStamp): boolean {
+    // Nobody sees or shares this world yet: no tick at all, so neither the lobby nor the dive stalls on one.
+    if (this.worldAsleep()) return true
     // The galaxy owns the moving picture throughout a held flight, even though its
-    // descent class normally means the world is visible. Cold startup must also wait
-    // unless world shader compilation is deferred to first world entry.
-    const deferLobby = this.view() === 'covered' && !!this.isPreEntry?.() && !lobbyWorldPreload.value
-    if (!this.holdDraws && !deferLobby && (this.view() !== 'covered' || this.startupFrames < 3 || this.quality.isLoading || this.startupWarm)) return false
+    // descent class normally means the world is visible.
+    if (!this.holdDraws && (this.view() !== 'covered' || this.startupFrames < 3 || this.quality.isLoading || this.startupWarm)) return false
     const now = rafTime !== undefined && Number.isFinite(rafTime) && rafTime > 0 ? rafTime : performance.now()
     const elapsed = Math.max(0, now - this.last)
-    // Before first world entry nobody sees or shares this world: while the galaxy lobby covers
-    // the screen, skip simulation ticks completely so Rapier WASM never stalls lobby drag frames.
-    // During held flights (`holdDraws` with `view === 'lobby'`), keep 5 Hz pacing.
-    if (this.isPreEntry?.()) return deferLobby ? true : elapsed < 200
+    // The lobby with its world preloading (gfx.lobbyWorldPreload), once that has settled.
+    if (this.isPreEntry?.()) return elapsed < 200
     return !coveredTickDue(elapsed, flashSwitches.frameCap30 ? 30 : frameCapMs())
   }
 
@@ -1286,6 +1703,7 @@ export class Game {
     this.pendingPhysicsMs += afterPhysics - physicsStart
     const alpha = this.accumulator * INV_FIXED_DT
     const view = this.view()
+    if (view === 'playing' && !this.holdDraws) this.rebuiltUnplayed = false
     const capHz = flashSwitches.frameCap30 ? 30 : frameCapHz()
     setNativeFrameRate(capHz)
     const pacing = capHz > 0 && !this.captureLoop && (view === 'playing' || view === 'lobby')
@@ -1356,21 +1774,22 @@ export class Game {
       const watchingDraw = startupTiming.firstWorldFrameMs === undefined ||
         (view === 'playing' && startupTiming.playRequestMs !== undefined && startupTiming.firstPlayableFrameMs === undefined)
       const previousDraws = watchingDraw ? this.renderer.info.render.drawCalls : 0
-      const prepList = this.prepareWorldDrawSystems
-      if (longFrames.tracing) this.traceSystems(prepList, 'prepareWorldDraw', 0, 0, null)
-      else for (let i = 0; i < prepList.length; i++) prepList[i].prepareWorldDraw!()
+      this.prepareWorldDraws()
       const probing = view === 'playing' ? this.frameProbe : null
       probing?.beforeDraw()
+      // Count elapsed time between visible draws, including skipped refreshes
+      // under a frame cap. Covered draws and still captures leave the queue alone.
+      const presentedMs = view === 'covered' ? undefined : sinceDraw
       if (this.captureLoop) this.captureDraw(frameMs)
       else if (profile) {
         const gpu = profile.startGpu(this.renderer, now)
         const submit = performance.now()
-        try { this.drawPresentedWorld(frameMs) }
+        try { this.drawPresentedWorld(frameMs, presentedMs) }
         finally {
           profile.add(Phase.Render, performance.now() - submit)
           if (gpu) profile.finishGpu(this.renderer)
         }
-      } else this.drawPresentedWorld(frameMs)
+      } else this.drawPresentedWorld(frameMs, presentedMs)
       probing?.afterDraw()
       if (flashSwitches.presentHold) {
         const queue = (this.renderer.backend as { device?: GPUDevice }).device?.queue
@@ -1409,10 +1828,14 @@ export class Game {
     }
     metrics.draws = this.draws
     metrics.paced = pacing
-    // A pipeline request's frame drew nothing of the world (texture generators may have run): the
-    // load finishes, and the first frame is timed, at the first real draw.
-    metrics.drawCalls = requested ? 0 : this.renderer.info.render.drawCalls
-    metrics.triangles = this.renderer.info.render.triangles
+    // The renderer empties its counts at the start of every refresh. One skipped on purpose (the frame
+    // cap, ?presentHold=1) leaves the last drawn frame's in place, as it does the frame rate above (#1090).
+    if (!capped && !held) {
+      // A pipeline request's frame drew nothing of the world (texture generators may have run): the
+      // load finishes, and the first frame is timed, at the first real draw.
+      metrics.drawCalls = requested ? 0 : this.renderer.info.render.drawCalls
+      metrics.triangles = this.renderer.info.render.triangles
+    }
     // Read-only look at the renderer's own pipeline cache, as recordStartupFrame does once.
     const pipelines = this.pipelineCounter.scan((this.renderer as unknown as { _pipelines?: { caches?: Map<unknown, object> } })._pipelines?.caches)
     metrics.pipelinesLive = pipelines?.live ?? null
@@ -1425,341 +1848,56 @@ export class Game {
     if (metrics.firstFrameMs === null && metrics.drawCalls > 0) metrics.firstFrameMs = performance.now()
     // Frames in the lobby say how the lobby runs, not how the game will: only play is judged.
     if (!this.holdDraws && !this.applyingQuality && judged) {
-      // A pending climb to High or below is not applied on one covered frame: Game takes it as a job
-      // in slices (takeCoveredClimb). A climb to Cinematic or Ultra is applied on the covered frame
-      // by frame() and prepared in one draw just after, as in v26.11.2204 (see SLICED_CLIMB_TOP for
-      // why). The climb back in play to a level just dropped from (canClimbVisible) still happens
-      // inside frame(): its pipelines are alive.
-      const sliced = slicedClimbTo(this.quality.governor.pendingLevel)
-      const before = this.quality.governor.level
-      this.quality.holdPendingClimb = sliced
+      // Auto changes the level here only in play: down, or back up to a level just dropped from, whose
+      // pipelines are alive (canClimbVisible). A climb to a new level waits for takeEntryClimb.
       this.quality.deferPixelRatio = true
       this.quality.frame(metrics, view === 'playing')
-      const lost = (this.renderer as unknown as GuardedRenderer)._isDeviceLost
-      const phoneCoveredHold = view === 'covered' && deviceClassSync() === 'phone'
-      if (view !== 'playing' && !phoneCoveredHold && sliced && !this.climbJob && this.quality.pendingClimbReady() && !lost) this.climbJob = this.takeCoveredClimb()
-      else if (view !== 'playing' && !phoneCoveredHold && !this.climbJob && this.quality.governor.level > before && this.quality.governor.level > SLICED_CLIMB_TOP && !lost) {
-        // Cinematic or Ultra, just applied on this covered frame: its pipelines are built now, in
-        // this frame, with the render scale it brings (the frame's last draw).
-        this.quality.takePixelRatio(); this.viewFit?.fit()
-        this.prepareClimbedLevel({ systems: true, fleet: true }, draw => draw())
-      }
-    }
-    // Play asked for before the covered climb is done (Resume pressed early): the shell's veil
-    // stands until it is, so the wait is a wait and never a frozen frame in play.
-    if (!this.holdDraws && this.climbJob && view === 'playing' && !this.climbVeiled) {
-      this.climbVeiled = true
-      this.onCoveredClimb?.(this.climbLevel, this.climbJob)
-      this.climbRun?.veilShown()
     }
   }
+
+  /** The world was rebuilt and has not been played since: the next entry prepares all of it. */
+  private rebuiltUnplayed = false
 
   /**
-   * One extra draw of the scene at a level the governor has just climbed to, outside play. Meshes
-   * hidden until something happens in play (the waterline under a surface) are drawn too, as a
-   * manual change draws them under its veil: here there is no veil, so each is drawn shrunk to a
-   * micrometre and placed behind the camera. Every triangle is clipped and no pixel is written,
-   * while the pipeline is built for the real target (scale and position are not part of it; a
-   * positive scale keeps the face winding). A mesh whose ancestor is hidden is left alone, so no
-   * sibling is ever shown.
-   */
-  private prepareClimbedLevel(parts: {
-    systems: boolean; fleet: boolean; standIns?: THREE.Mesh[]; only?: Set<THREE.Object3D>; units?: THREE.Object3D[]
-    /** Vehicles already given stand-ins in this climb, and where newly made ones are collected. */
-    done?: WeakSet<THREE.Object3D>; collect?: THREE.Mesh[]
-  }, wrap: (draw: () => void) => void): void {
-    const start = longFrames.start()
-    longFrames.event('Climbed level preparation')
-    const camera = this.camera
-    const behind = camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(-1000).add(camera.position)
-    const moved: { mesh: THREE.Object3D; position: THREE.Vector3; scale: THREE.Vector3; culled: boolean }[] = []
-    const drawRanges: SavedDrawRange[] = []
-    const seenRanges = new Set<THREE.BufferGeometry>()
-    const culled: THREE.Object3D[] = []
-    // A share of the scene for this draw (see climbShares): the rest is hidden for its length.
-    const unshared: THREE.Object3D[] = []
-    if (parts.only) for (const unit of parts.units ?? this.scene.children) if (unit.visible && !parts.only.has(unit)) { unit.visible = false; unshared.push(unit) }
-    const preparing = this.preparingWorld
-    this.preparingWorld = true
-    try {
-      // Systems whose look depends on the level (particle octaves) switch now, not next update.
-      if (parts.systems) for (const system of this.systems) system.prepareClimb?.()
-      for (const system of this.systems) {
-        for (const mesh of system.precompileQualityMeshes?.() ?? []) {
-          exposePrecompileDrawRange(mesh, drawRanges, seenRanges)
-          if (mesh.visible) continue
-          let shown = true
-          for (let o = mesh.parent; o && o !== this.scene; o = o.parent) if (!o.visible) { shown = false; break }
-          if (!shown) continue
-          moved.push({ mesh, position: mesh.position.clone(), scale: mesh.scale.clone(), culled: mesh.frustumCulled })
-          mesh.visible = true; mesh.frustumCulled = false
-          mesh.scale.setScalar(1e-6)
-          if (mesh.parent) mesh.position.copy(mesh.parent.worldToLocal(behind.clone())); else mesh.position.copy(behind)
-        }
-      }
-      for (const system of this.systems) system.prepareWorldDraw?.()
-      // Culling off for this draw, as the covered entry draws: a caster outside every cascade (a bot
-      // far away) would otherwise get its shadow pipeline only when it moves into one, in play.
-      this.scene.traverse(o => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o) } })
-      // Every bot's other shading sets, as stand-ins in this one render: the scene and shadow passes
-      // draw once per animation frame, so a second draw for them would draw nothing new. Taken at
-      // draw time, so the parked fleet (in the scene only inside its own draw) is included.
-      const standIns = new THREE.Group()
-      standIns.position.copy(behind); standIns.scale.setScalar(1e-6)
-      const submit = () => {
-        const made = parts.standIns ?? climbShowroomStandIns(this.scene, parts.done)
-        if (!parts.standIns) parts.collect?.push(...made)
-        for (const proxy of made) standIns.add(proxy)
-        if (standIns.children.length) this.scene.add(standIns)
-        try { wrap(() => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)) }
-        finally { standIns.removeFromParent(); standIns.clear() }
-      }
-      const fleet = parts.fleet ? this.systems.find(system => system.drawClimbFleet) : undefined
-      if (fleet) fleet.drawClimbFleet!(submit); else submit()
-    } finally {
-      this.preparingWorld = preparing
-      for (const o of culled) o.frustumCulled = true
-      for (const m of moved) { m.mesh.visible = false; m.mesh.frustumCulled = m.culled; m.mesh.position.copy(m.position); m.mesh.scale.copy(m.scale) }
-      restorePrecompileDrawRanges(drawRanges)
-      for (const child of unshared) child.visible = true
-      longFrames.end('Climbed level preparation', start)
-    }
-  }
-
-  /** The covered climb in progress, if any (takeCoveredClimb). */
-  private climbJob: Promise<void> | null = null
-  /** The shell shows its "Applying <level>" veil when play resumes before a covered climb is done; set by the shell. */
-  onCoveredClimb?: (level: QualityLevel, job: Promise<void>) => void
-  private climbLevel: QualityLevel = 0
-  private climbVeiled = false
-  /** Where a covered climb's preparation draws its final composite, so the canvas keeps the last presented frame. */
-  private climbHold: THREE.RenderTarget | null = null
-  /** The veil's status line while a covered climb runs; set by the shell. */
-  climbStatus?: (phase: string) => void
-  /** Covered climbs taken and abandoned, the last one's time behind the veil and its longest slice (tools read these). */
-  readonly climbStats = { taken: 0, abandoned: 0, lastMs: 0, longestSliceMs: 0, slices: [] as number[] }
-
-  /**
-   * The scene in shares of about equal mesh count, for a covered climb's draws: one draw per share
-   * and frame spreads the node builds, object setup and pipeline requests. The units shared out are
-   * the top-level objects and, inside one that carries a light, its children without lights (lights
-   * are part of every material's build key, so whatever holds one is drawn in every share).
-   */
-  private climbShares(count: number): { units: THREE.Object3D[]; shares: Set<THREE.Object3D>[] } {
-    const holdsLight = (o: THREE.Object3D) => { let light = false; o.traverse(x => { light ||= (x as THREE.Light).isLight === true }); return light }
-    const meshes = (o: THREE.Object3D) => { let n = 0; o.traverse(x => { if ((x as THREE.Mesh).isMesh) n++ }); return n }
-    const units: { unit: THREE.Object3D; weight: number }[] = []
-    for (const child of this.scene.children) {
-      if (!holdsLight(child)) { units.push({ unit: child, weight: meshes(child) }); continue }
-      for (const inner of child.children) if (!holdsLight(inner)) units.push({ unit: inner, weight: meshes(inner) })
-    }
-    const total = units.reduce((n, u) => n + u.weight, 0), target = Math.max(1, total / count)
-    const shares: Set<THREE.Object3D>[] = []
-    let share = new Set<THREE.Object3D>(), weight = 0
-    for (const { unit, weight: w } of units) {
-      if (weight > 0 && weight + w > target && shares.length < count - 1) { shares.push(share); share = new Set(); weight = 0 }
-      share.add(unit); weight += w
-    }
-    shares.push(share)
-    return { units: units.map(u => u.unit), shares }
-  }
-
-  private climbRun: CoveredClimbRun | null = null
-  private heldClimbRollback?: () => void
-
-  private finishHeldClimb(): void {
-    const restore = this.heldClimbRollback
-    this.heldClimbRollback = undefined
-    restore?.()
-  }
-  /** Stop a covered climb in progress (the world is rebuilt or left); its level goes back. */
-  abortCoveredClimb(): void { this.climbRun?.abort() }
-
-  private takeCoveredClimb(): Promise<void> {
-    this.climbLevel = this.quality.governor.pendingLevel as QualityLevel
-    this.climbVeiled = false
-    return this.runCoveredClimb().catch(error => console.warn('Covered climb failed', error))
-      .finally(() => { this.climbJob = null; this.climbVeiled = false })
-  }
-
-  /**
-   * A level climb taken outside play (the menu open), in slices: the climb is applied, then the new
-   * level is prepared as a manual change prepares it, through covered draws whose pipelines are
-   * requested asynchronously (CoveredPipelines), one part per frame and, behind the menu, after
-   * input has had its turn, so no single frame carries all of it. It is done only when the
-   * pipelines are compiled (batch.ready()), a confirmation draw has submitted them, and the GPU has
-   * finished that work (finishWorldFrame: onSubmittedWorkDone, or a WebGL 2 sync object).
+   * Take a level climb Auto has earned in play, behind the cover of an entry into another world.
    *
-   * Where the world is visible behind the menu, the preparation composites off screen so the menu
-   * shows a still picture; where the galaxy covers it, the preparation draws to the canvas. Play
-   * asked for sooner waits behind the shell's "Applying" veil, and only then does a ceiling apply
-   * (CoveredClimbRun): a climb not done CLIMB_VEIL_MS after the veil went up goes back to the level
-   * it left and counts against that level (QualityGovernor.noteAbandon). A world rebuilt or left
-   * mid-job stops it at its next step. One climb taken on a single out-of-play frame used to cost a
-   * frame of up to half a second and, on WebGPU, a first frame in play of over a second.
+   * A climb needs the whole world prepared at the new level, and entering another world prepares all of
+   * it already. It is the cheapest place, not a free one: about 5 s more from Medium to High and 4 s more
+   * from High to Cinematic (Nexus, WebGPU, shaders new to the machine, load 31 to 43, 25 December 2026).
+   * Going back into the world just left does not climb: the player asked for the
+   * game, and gets it at the level they left (#932). The climb keeps until another world is entered.
+   *
+   * Nothing climbs in the lobby either. Prepared there, High stalled the galaxy nine to eleven times,
+   * for up to 1.2 s, and the return was still 3 s longer or more, because the entry prepares every
+   * level it enters at. Cinematic, whose pipelines were built in one draw, held one return for 57 s
+   * (Nexus, WebGPU, shaders new to the machine, 25 December 2026).
+   *
+   * Phones and tablets wait for a measurement on a real one: High is over the reference phone's budget
+   * in Chrome, and a browser on either reports no thermal status to hold a climb back. WebGL 2 stays out
+   * for its cost: Low to Medium added 8 to 9 s to an entry of 27 s, and such machines are often slower.
    */
-  private async runCoveredClimb(): Promise<void> {
-    const q = this.quality, from = q.governor.level, start = performance.now()
-    const run = this.climbRun = new CoveredClimbRun(CLIMB_VEIL_MS)
-    const check = () => run.check()
-    const frame = () => new Promise<void>((resolve, reject) => {
-      if (run.signal.aborted) { reject(run.signal.reason); return }
-      let rafId: number | undefined
-      const onAbort = () => {
-        if (rafId !== undefined && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId)
-        rafId = undefined
-        reject(run.signal.reason)
-      }
-      run.signal.addEventListener('abort', onAbort, { once: true })
-      rafId = requestAnimationFrame(() => {
-        rafId = undefined
-        run.signal.removeEventListener('abort', onAbort)
-        resolve()
-      })
-    })
-    // Between slices: behind an open menu, after input has had its turn (idle callback), then the
-    // next frame; behind the veil, the next frame.
-    const next = async () => {
-      if (!this.climbVeiled && typeof requestIdleCallback === 'function') {
-        await new Promise<void>((resolve, reject) => {
-          if (run.signal.aborted) { reject(run.signal.reason); return }
-          let idleId: number | undefined
-          const onAbort = () => {
-            if (idleId !== undefined && typeof cancelIdleCallback === 'function') cancelIdleCallback(idleId)
-            idleId = undefined
-            reject(run.signal.reason)
-          }
-          run.signal.addEventListener('abort', onAbort, { once: true })
-          idleId = requestIdleCallback(() => {
-            idleId = undefined
-            run.signal.removeEventListener('abort', onAbort)
-            resolve()
-          }, { timeout: 100 })
-        })
-        check()
-      }
-      await frame(); check()
+  private async takeEntryClimb(): Promise<void> {
+    if (!this.holdDraws || !this.rebuiltUnplayed || this.backend === 'webgl' || deviceClassSync() !== 'desktop') return
+    if (!this.quality.pendingClimbReady() || !this.quality.takePendingClimb()) return
+    // From here a crash is this level's: marked before anything is built for it (finishEntryLoad clears it).
+    this.quality.beginEntryLoad()
+    longFrames.event('Climb at entry')
+    this.quality.settleCoveredPostBudget()
+    // One system's failure must not cost the entry its preparation: it is built when drawn instead.
+    for (const system of this.systems) {
+      try { system.prepareClimb?.(true) } catch (error) { console.warn('System climb preparation failed', systemName(system), error) }
     }
-    const progress = (phase: string) => this.climbStatus?.(phase)
-    const slices: number[] = []
-    const slice = (work: () => void) => { const t = performance.now(); try { work() } finally { slices.push(performance.now() - t) } }
-    let climbed = false, to = from
-    const work = async () => {
-      await frame(); check()
-      if (!q.pendingClimbReady()) return
-      this.holdPresentedWorldSize()
-      this.applyingQuality = true
-      slice(() => { climbed = q.takePendingClimb() !== null })
-      if (!climbed) return
-      to = q.governor.level
-      longFrames.event('Covered climb')
-      progress('Updating graphics settings')
-      await frame(); await frame(); check() // systems adopt the new level in their own updates
-      const batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
-      // The hold target carries the renderer's own MSAA sample count: with a render target set, three
-      // takes the sample count from it (Renderer.currentSamples), so a target without samples made
-      // the climb prepare 1-sample pipelines for levels that draw with 4 (Cinematic, Ultra).
-      if (this.climbHold && this.climbHold.samples !== this.renderer.samples) { deferTextureDispose(this.climbHold); this.climbHold = null }
-      const holdTarget = this.climbHold ??= new THREE.RenderTarget(4, 4, { samples: this.renderer.samples })
-      // The last picture is held (the preparation draws composite off screen) only where the world
-      // is visible behind the menu. Where the galaxy covers it, or the veil does, the preparation
-      // draws to the canvas as a single-frame climb did, and the new render scale is applied now,
-      // so the preparation draws reach the resized targets and the job's last frame finds nothing
-      // new to set up (on WebGL 2 that last frame cost 1 to 2.5 s).
-      const holding = () => this.view() === 'lobby'
-      if (!holding()) { this.quality.takePixelRatio(); this.viewFit?.fit() }
-      const draws = (discover: boolean) => (draw: () => void) => runGuarded(this.renderer as unknown as GuardedRenderer, () => {
-        // Not marked covered: play draws through the glass graph at High and above, and a covered
-        // draw takes the plain one, whose scene pass has another sample count. The preparation must
-        // build the pipelines play will use.
-        const target = this.renderer.getRenderTarget(), hold = holding() ? holdTarget : null
-        if (hold) this.renderer.setRenderTarget(hold)
-        try { if (batch) batch.run(discover, draw); else draw() }
-        finally { if (hold) this.renderer.setRenderTarget(target) }
-      })
-      // One part per frame: the systems' own level changes, the bots' other shading sets (built
-      // as stand-ins), then the draw that requests every pipeline.
-      progress('Preparing visible surfaces')
-      slice(() => { for (const system of this.systems) system.prepareClimb?.() })
-      await next()
-      // Each vehicle's stand-ins are made once per climb and drawn again by the confirmation: made a
-      // second time, the first set would be released with pipelines nothing else holds.
-      const standInsDone = new WeakSet<THREE.Object3D>()
-      let standIns: THREE.Mesh[] = []
-      slice(() => { standIns = climbShowroomStandIns(this.scene, standInsDone) })
-      await next()
-      // The scene in shares, one draw per frame, then the stand-ins on their own.
-      const { units, shares } = this.climbShares(CLIMB_SHARES)
-      // First an empty share: the post chain builds the new level's graph on its first draw.
-      slice(() => this.prepareClimbedLevel({ systems: false, fleet: false, standIns: [], only: new Set(), units }, draws(true)))
-      await next()
-      for (const share of shares) {
-        slice(() => this.prepareClimbedLevel({ systems: false, fleet: false, standIns: [], only: share, units }, draws(true)))
-        await next()
-      }
-      // The stand-ins in groups too: a fleet's showroom sets are many new materials at once.
-      const groups = Math.max(1, Math.min(CLIMB_SHARES, Math.ceil(standIns.length / 12)))
-      for (let g = 0; g < groups; g++) {
-        const part = standIns.filter((_, i) => i % groups === g)
-        slice(() => this.prepareClimbedLevel({ systems: false, fleet: false, standIns: part, only: new Set(), units }, draws(true)))
-        await next()
-      }
-      progress('Preparing vehicles')
-      const fleetStandIns: THREE.Mesh[] = []
-      slice(() => this.prepareClimbedLevel({ systems: false, fleet: true, done: standInsDone, collect: fleetStandIns }, draws(true)))
-      await next()
-      progress('Compiling graphics pipelines')
-      if (batch && !await batch.ready()) console.warn('Covered climb: a graphics pipeline failed')
-      check()
-      progress('Drawing the new level')
-      if (batch) slice(() => this.prepareClimbedLevel({ systems: false, fleet: true, standIns: [...standIns, ...fleetStandIns] }, draws(false)))
-      await frame(); check()
-      // The first presented frame at the new level: its render scale is applied with it (deferPixelRatio).
-      slice(() => { this.quality.takePixelRatio(); this.viewFit?.fit(); this.drawPresentedWorld(16) })
-      await this.finishWorldFrame(run.signal, check, false)
-      check()
-      this.quality?.markVehicleShadingWarmed?.(vehicleShading.value)
-      // Ordinary frames behind the veil until no shader work is left, as a manual change ends.
-      // Keep isApplyingQuality true through the settle frames so #719 diagnostics classify any
-      // behind-the-veil shader work as covered rather than post-reveal.
-      this.settlingQuality = true
-      this.applyingQuality = false
-      let clean = 0
-      for (let i = 0; i < 12 && clean < 2; i++) {
-        const before = shaderWorkCount()
-        const beforeDraws = this.draws
-        await frame(); check()
-        if (!this.paused && this.draws === beforeDraws) continue
-        clean = shaderWorkCount() === before ? clean + 1 : 0
-      }
-      this.settlingQuality = false
-    }
-    try {
-      const outcome = await run.run(work)
-      if (outcome === 'done') { if (climbed) this.climbStats.taken++ }
-      else if (climbed) {
-        // Out of time behind the veil counts against the level (backoff, then no more tries this
-        // session); a world that went away, or a failure, only puts the level back.
-        if (outcome === 'aborted' && this.holdDraws) {
-          // Reapplying a preset runs terrain and vehicle listeners. Wait for the
-          // cloud, unless another quality choice has already superseded this climb.
-          this.heldClimbRollback = () => { if (q.governor.level === to) q.abandonClimb(from, to, false) }
-        } else q.abandonClimb(from, to, outcome === 'veil')
-        this.climbStats.abandoned++
-        longFrames.event('Covered climb abandoned')
-        console.warn('Covered climb abandoned:', outcome === 'veil' ? `not done ${CLIMB_VEIL_MS / 1000} s after the veil went up` : outcome === 'aborted' ? 'the world changed' : 'it failed')
-      }
-    } finally {
-      run.abort()
-      if (this.climbRun === run) this.climbRun = null
-      this.applyingQuality = false
-      this.settlingQuality = false
-      Object.assign(this.climbStats, { lastMs: Math.round(performance.now() - start), slices: slices.map(Math.round), longestSliceMs: Math.round(Math.max(0, ...slices)) })
-    }
+    // The systems take the new level up in their own updates. The covered loop does not tick every frame.
+    const from = this.frames
+    for (let i = 0; i < 60 && this.frames < from + 2; i++) await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
   }
 
   private drawsHeld = false
   private drawHoldGeneration = 0
+
+  /** Flight in preparation. The camera itself may still carry the lobby lens. */
+  arrivalView?: { top: THREE.Vector3; end: THREE.Vector3; startFov: number; endFov: number }
+
   /** The galaxy owns presentation until handoff. Only its explicit, covered precompile may draw. */
   get holdDraws(): boolean { return this.drawsHeld }
   set holdDraws(held: boolean) {
@@ -1769,14 +1907,13 @@ export class Game {
     if (held) {
       this.drawHoldGeneration++
       this.lobbyWarm?.cancel()
-      this.abortCoveredClimb()
-    } else this.finishHeldClimb()
+    }
   }
   private applyingQuality = false
   private settlingQuality = false
   private preparingWorld = false
   /**
-   * True while draws are made only to build shaders: a covered entry, a quality change behind its veil, a climb.
+   * True while draws are made only to build shaders: a covered entry or a quality change behind its veil.
    * Environment draws the sun's shadow maps for these even with the sun down. A dark entry otherwise left every
    * caster's shadow shader to be built in play, as the light came back (#1046).
    */
@@ -1811,7 +1948,7 @@ export class Game {
         Math.abs(level - current.level) > 1) return false
     const fromPreset = presetFor(current.level)
     const toPreset = presetFor(level)
-    for (const id of ['light.headlights', 'gfx.vehicleShading', 'light.landShadow', 'weather.cloudShadows', 'terrain.cliffGeologyDetail', 'sky.ionoLayers', 'sky.limbShafts'] as const) {
+    for (const id of ['light.headlights', 'gfx.vehicleShading', 'light.landShadow', 'weather.cloudShadows', 'terrain.cliffGeologyDetail', 'terrain.bedBreakup', 'sky.ionoLayers', 'sky.limbShafts'] as const) {
       if (fromPreset[id] !== toPreset[id]) return false
     }
     const actor = this.scene.userData.playerVehicleCache?.active
@@ -1889,6 +2026,33 @@ export class Game {
     }
   }
 
+  /**
+   * Make visible what the systems name as not yet in sight, until `restore`: for a covered entry's draws and a change
+   * of graphics level's. A crossing asks for what an entry does, over many draws (`askHidden`).
+   */
+  private showHidden(named: (system: System) => Iterable<THREE.Object3D> | undefined, systems: readonly System[] = this.systems, anywhere = false): HiddenMeshes {
+    const shown = new HiddenMeshes(this.scene)
+    try {
+      for (const system of systems) shown.show(named(system) ?? [], anywhere)
+    } catch (error) { shown.restore(); throw error }
+    return shown
+  }
+
+  /** The same for a world that is come to without a cover, behind a picture that fills the screen: a little in each draw (#993). */
+  askHidden(): HiddenAsk { return new HiddenAsk(this.systems, this.scene, this.renderer) }
+
+  /** Run once, between the last word of every system on a draw (`prepareWorldDraw`) and that draw, in the same task (#993). */
+  beforeNextDraw: (() => void) | null = null
+
+  private prepareWorldDraws(): void {
+    const list = this.prepareWorldDrawSystems
+    if (longFrames.tracing) this.traceSystems(list, 'prepareWorldDraw', 0, 0, null)
+    else for (let i = 0; i < list.length; i++) list[i].prepareWorldDraw!()
+    const last = this.beforeNextDraw
+    this.beforeNextDraw = null
+    last?.()
+  }
+
   private async warmVisibleQuality(signal: AbortSignal, progress: (phase: string) => void, prepareGlass: boolean,
     shadingOnly: boolean): Promise<void> {
     const frame = () => new Promise<void>((resolve, reject) => {
@@ -1908,19 +2072,8 @@ export class Game {
     })
     const submit = () => {
       signal.throwIfAborted()
-      const hidden: THREE.Object3D[] = []
-      const drawRanges: SavedDrawRange[] = []
-      const seenRanges = new Set<THREE.BufferGeometry>()
+      const shown = this.showHidden(system => system.precompileQualityMeshes?.())
       try {
-        for (const system of this.systems) {
-          if (!system.precompileQualityMeshes) continue
-          for (const mesh of system.precompileQualityMeshes()) {
-            exposePrecompileDrawRange(mesh, drawRanges, seenRanges)
-            for (let o: THREE.Object3D | null = mesh; o && o !== this.scene; o = o.parent) {
-              if (!o.visible) { hidden.push(o); o.visible = true }
-            }
-          }
-        }
         for (const system of this.systems) system.prepareWorldDraw?.()
         this.postChain?.setCovered?.(true)
         runGuarded(this.renderer as unknown as GuardedRenderer, () => {
@@ -1929,8 +2082,7 @@ export class Game {
         })
       } finally {
         this.postChain?.setCovered?.(false)
-        for (let i = hidden.length - 1; i >= 0; i--) hidden[i].visible = false
-        restorePrecompileDrawRanges(drawRanges)
+        shown.restore()
       }
     }
     progress('Preparing visible surfaces')
@@ -1993,6 +2145,7 @@ export class Game {
       if (batch) { await batch.ready(); signal.throwIfAborted() }
     }
     signal.throwIfAborted()
+    await this.finishCovered(() => signal.throwIfAborted())
     progress('Drawing the new level')
     await frame()
     signal.throwIfAborted()
@@ -2024,14 +2177,15 @@ export class Game {
    * too. three's compileAsync is not used: in r187 it built shared uniform bind groups for its
    * own render context, and materials it built read camera uniforms that never updated.
    */
-  async precompile(progress?: (label: string) => void): Promise<void> {
+  async precompile(progress?: (label: string) => void, beforeConfirmation?: () => void): Promise<void> {
     if (this.lobbyWarm?.pending) {
       this.lobbyWarm.cancel()
       await this.lobbyWarm.pending
     }
-    if (this.holdDraws && this.climbJob) await this.climbJob
-    this.finishHeldClimb()
+    for (const system of this.systems) system.prepareEntryMaterials?.()
     this.quality?.prepareForEntry?.()
+    await this.takeEntryClimb()
+    for (const system of this.systems) if (system.beforeEntry) await system.beforeEntry()
     // A rotation during the pan only measured the canvas. Warm the actual target
     // size behind the cloud before the first frame the player will see.
     this.quality?.takePixelRatio?.()
@@ -2053,11 +2207,12 @@ export class Game {
       if (label !== undefined) progress?.(label)
     }
     this.preparingWorld = true
+    let finished = false
     try {
       const work = this.warmEntry(stop.signal, () => deadline, phase, () => {
         hardDeadline = performance.now() + sceneryBudget
         phase()
-      })
+      }, beforeConfirmation)
       let result = await withDeadline(work, limit)
       while (!result.ok && result.reason === 'timeout' && performance.now() < deadline) {
         result = await withDeadline(work, Math.max(1, deadline - performance.now()))
@@ -2067,30 +2222,72 @@ export class Game {
       } else if (!result.ok) {
         recordEntryWarmIssue(result.reason === 'timeout' || performance.now() >= deadline ? 'Entry warm-up timed out' : 'Entry warm-up failed')
         if (result.reason === 'rejected') console.warn('Covered entry warm-up failed', result.error)
-      } else this.incompleteEntryLevel = undefined
+      } else {
+        this.incompleteEntryLevel = undefined
+        finished = result.value
+      }
     } finally {
       this.preparingWorld = false
+      // What the last draws held back, and all of it when the entry was cut short. From here on the late list builds one at a time.
+      const { holding } = this
+      this.holding = null
+      if (holding) {
+        this.leaveHeldBack(holding)
+        holding.hold = null // Nobody would come for what is held back from here on.
+      }
+      this.lateList.play()
       // A skin load or frame callback may settle after the overlay has gone.
       stop.abort()
       if (!(this.renderer as unknown as GuardedRenderer)._isDeviceLost) this.quality?.finishEntryLoad?.()
       const end = performance.now()
       recordEntryStep('precompile exit', end)
       recordStartupPrecompile(end - start)
+      reportEntry(finished ? 'done' : 'giveup', end - start, this.backend)
       try { performance.measure('mira:precompile', { start, end }) } catch { /* Older engines. */ }
     }
   }
 
-  /** Start non-GPU entry fleet downloads (Cyber/Omega GLBs and tread modules) after Play is clicked. */
-  prefetchEntryFleet(): void {
-    for (const system of this.systems) system.prefetchEntryFleet?.()
+  /** Pipeline requests kept from earlier visits (gfx.entryTapPipelines); null while that is off. */
+  private kept: KeptPipelines | null = null
+  /** What decides a text besides the planet: the level, and which profile's version of it. */
+  private keptLevel(): string { return `${this.quality.governor.level}-${qualityProfile.value}` }
+  /**
+   * The player is going to `planet`: hand the browser the pipelines it asked for last time, paced to the
+   * dive (keptPipelines.ts), or in short slices where a cover is already up.
+   */
+  requestTapPipelines(planet: string, seed: number | undefined, covered = false): void {
+    // A hot device enters a level lower (quality.prepareForEntry): what is asked for now would be thrown away.
+    if (!this.kept || (thermalGuard.value && (thermalStatus() ?? 0) >= GOVERNOR.thermalDropAt)) return
+    startupTiming.kept = this.kept.tap(this.keptLevel(), planet, String(seed), covered)
+  }
+  /** The cloud covers the view: hand over the rest. */
+  coverTapPipelines(): void { this.kept?.cover() }
+  /** The way in is over, however it ended: nothing more is handed over in view. */
+  stopTapPipelines(): void { this.kept?.stop() }
+  /** The entry's pipelines are all built. Keep its requests for the next one, unless it was cut short or changed level. */
+  keepEntryPipelines(planet: string, seed: number): void {
+    if (this.incompleteEntryLevel === undefined && this.entryQualityLevel === this.quality?.governor.level) this.kept?.entered(this.keptLevel(), planet, String(seed))
   }
 
-  private async warmEntry(signal: AbortSignal, deadline: () => number, progress?: (label?: string) => void, beginScenery?: () => void): Promise<void> {
+  /** At the tap: the files and shapes of the entry fleet, and no vehicle built while the dive is on screen (#866). */
+  shapeEntryFleet(): void {
+    for (const system of this.systems) system.shapeEntryFleet?.()
+  }
+
+  /** Both phases run under cover. Never put parked constructors in the dive. */
+  prefetchEntryFleet(phase: 'join' | 'world' = 'join'): void {
+    for (const system of this.systems) system.prefetchEntryFleet?.(phase)
+  }
+
+  private async warmEntry(signal: AbortSignal, deadline: () => number, progress?: (label?: string) => void, beginScenery?: () => void,
+    beforeConfirmation?: () => void): Promise<boolean> {
     // Traverse the game passes with the cover opaque. The first sweep issues pipelines
     // with the live light set, geometry, material side and render target. After they
     // settle the second sweep exercises the real draws for those same configurations.
     const touchProgress = () => progress?.()
     let batch = CoveredPipelines.forRenderer(this.renderer, this.scene, touchProgress)
+    // What the entry before this one left and play has not built yet: this world may show it, and three asks for it only once.
+    batch?.track(this.lateList.flush())
     const check = () => {
       signal.throwIfAborted()
       if ((this.renderer as unknown as GuardedRenderer)._isDeviceLost) throw new Error('GPU device lost during entry')
@@ -2101,6 +2298,9 @@ export class Game {
     let confirmSliceStart = sliceStart
     let lastShaderWork = shaderWorkCount()
     let discover = !!batch
+    /** Far things whose shaders this entry asks for last (leaveFar). */
+    const far = new Set<THREE.Object3D>()
+    const pendingFar = new Set<System>()
     let confirmationDraws = 0
     const yieldFrame = async (label: string, discovery = discover) => {
       check()
@@ -2133,7 +2333,7 @@ export class Game {
       check()
     }
     let helpersDiscovered = false
-    const draw = (vehicleKind?: string, view: 'all' | 'entry' | 'quality' | 'settled' = 'all', vehicleRoot?: THREE.Object3D, omit?: THREE.Object3D[]) => {
+    const draw = (vehicleKind?: string, view: 'all' | 'entry' | 'quality' | 'relief' | 'settled' = 'all', vehicleRoot?: THREE.Object3D, omit?: THREE.Object3D[]) => {
       check()
       const drawStart = longFrames.start()
       longFrames.event('Covered precompile')
@@ -2165,29 +2365,26 @@ export class Game {
         syncShowroomEnvironment()
       }
       const culled: THREE.Object3D[] = []
-      if (view === 'all' || view === 'entry') (vehicleRoot ?? this.scene).traverse(o => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o) } })
-      const hidden: THREE.Object3D[] = []
-      const drawRanges: SavedDrawRange[] = []
-      const seenRanges = new Set<THREE.BufferGeometry>()
+      if (view === 'all' || view === 'relief' || view === 'entry') (vehicleRoot ?? this.scene).traverse(o => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o) } })
+      let shown: HiddenMeshes | null = null
       const layerMasks: number[] = []
+      const leftOut: THREE.Object3D[] = []
       try {
-        const expose = (meshes?: Iterable<THREE.Object3D>) => {
-          if (!meshes) return
-          for (const mesh of meshes) {
-            exposePrecompileDrawRange(mesh, drawRanges, seenRanges)
-            for (let object: THREE.Object3D | null = mesh; object && object !== this.scene; object = object.parent) {
-              if (!object.visible) { hidden.push(object); object.visible = true }
-            }
-          }
-        }
-        const systemsWithHiddenMeshes = view === 'settled' ? [] : this.systems
-        for (const system of systemsWithHiddenMeshes) {
-          // The world sweep covers hidden scenery. Only vehicle-specific fixtures (such as
-          // the arrival silhouette registered when the buggy skin attaches) change with a pose.
-          expose(vehicleRoot ? system.precompileVehicleMeshes?.(vehicleRoot)
-            : view === 'quality' ? system.precompileQualityMeshes?.() : system.precompileMeshes?.())
-          if (view === 'entry') expose(system.precompileFirstMeshes?.())
-        }
+        // What is far from every landing is asked for last, and not in this draw (#1477).
+        if (pendingFar.size) this.leaveFar(pendingFar, far)
+        const near = function* (meshes?: Iterable<THREE.Object3D>) { for (const mesh of meshes ?? []) if (!far.has(mesh)) yield mesh }
+        // The world sweep covers hidden scenery. Only vehicle-specific fixtures (such as
+        // the arrival silhouette registered when the buggy skin attaches) change with a pose.
+        if (view !== 'settled') shown = this.showHidden(function* (system) {
+          yield* near(vehicleRoot ? system.precompileVehicleMeshes?.(vehicleRoot)
+            : view === 'quality' ? system.precompileQualityMeshes?.()
+            : view === 'relief' && system.precompileReliefMeshes ? system.precompileReliefMeshes() : system.precompileMeshes?.())
+          if (view === 'entry') yield* near(system.precompileFirstMeshes?.())
+        })
+        // The first draw of all, with only what the driver sees: the shaders that take longest start here, wherever the camera looks (#1019).
+        else if (discover && !vehicleRoot) shown = this.showHidden(system => [...near(system.precompileLongestMeshes?.())], this.systems, true)
+        // Something near can open the parent it shares with a far thing. That must not put the far thing in this draw (#1477).
+        for (const mesh of far) if (mesh.visible) { leftOut.push(mesh); mesh.visible = false }
         if (omit) for (const unit of omit) {
           layerMasks.push(unit.layers.mask)
           unit.layers.disableAll()
@@ -2208,8 +2405,8 @@ export class Game {
       } finally {
         this.postChain?.setCovered?.(false)
         if (omit) for (let i = 0; i < layerMasks.length; i++) omit[i].layers.mask = layerMasks[i]
-        for (let j = hidden.length - 1; j >= 0; j--) hidden[j].visible = false
-        restorePrecompileDrawRanges(drawRanges)
+        for (const mesh of leftOut) mesh.visible = true
+        shown?.restore()
         for (const o of culled) o.frustumCulled = true
         if (vehicleKind) recordCoveredVehicleDraw(vehicleKind, performance.now() - drawStart)
         longFrames.end('Covered precompile', drawStart)
@@ -2249,7 +2446,7 @@ export class Game {
         }
         // Share actual materials across the draws. A single scenery group can contain most
         // of the cold shaders. Layer masks leave child lights and transforms intact.
-        const groups = Array.from({ length: CLIMB_SHARES }, () => [] as THREE.Object3D[])
+        const groups = Array.from({ length: ENTRY_SHARES }, () => [] as THREE.Object3D[])
         const materials = new Map<THREE.Material | THREE.Material[], number>()
         withArrivals(() => this.scene.traverse(object => {
           const material = (object as THREE.Mesh).material
@@ -2315,9 +2512,10 @@ export class Game {
       }
       const warmReliefLevels = async () => {
         // Match the destination pass for the visible room, reserved bots and departures.
-        // Use exact destination targets, including the direct-to-canvas Minimal path.
+        // Use exact destination targets. Minimal shares Low's (#1252), so it asks only for its own simpler looks.
         if (!chain?.warmCovered || !governor?.auto || governor.levelPinned) return
         const entryLevel = governor.level
+        const entryShade = Math.max(0, Math.min(3, Math.round(vehicleShading.value)))
         // Cinematic and Ultra change cascade counts; phones/tablets and severely throttled devices
         // only pre-warm their immediate lower relief level to avoid long hot shader-compile boots.
         const mobile = deviceClassSync() !== 'desktop'
@@ -2328,21 +2526,25 @@ export class Game {
           const preset = this.quality.renderPreset(level, true)
           const shade = Number(preset.value(vehicleShading.def.id))
           // Uncovered Auto drops from Medium+ clamp gfx.vehicleShading to an already-warmed tier
-          // (QualityController.resolveVehicleShading, #408), and manual switches to Low run behind
-          // the quality veil. Skip compiling unused shade = 0 Low fleet pipelines during cold entry
-          // while still warming the lower level's PostChain (base/off) and world passes (#151).
-          const skipLowShade = entryLevel >= 2 && shade === 0
+          // (QualityController.resolveVehicleShading, #408), while manual switches run behind the
+          // quality veil. Skip compiling lower shading tiers (shade < entryShade) during Medium+
+          // cold entry so Desktop High Auto drops keep tier 2 under High's latched CloudBackdrop
+          // graph and Minimal's direct-to-canvas warm matches the exact tier kept at Minimal (#962, #151).
+          const skipLowerShade = entryLevel >= 2 && shade < entryShade
           const existingPreview = entryLevel > 3 || (entryLevel < 3 && lower === entryLevel - 1)
-          const drawView = () => draw(undefined, existingPreview ? 'all' : 'quality')
-          const drawVariants = () => (!skipLowShade && (shade === 0 || shade === 1 || shade === 2))
+          const drawView = () => draw(undefined, existingPreview ? 'relief' : 'quality')
+          const drawVariants = () => (!skipLowerShade && (shade === 0 || shade === 1 || shade === 2))
             ? drawCoveredShowroomVariant(this.scene, shade, drawView) : drawView()
           // Medium entry only warms parked Low models on WebGPU when shade = 0 is actually warmed.
-          const fleet = !skipLowShade && existingPreview && this.backend === 'webgpu' && level === 1 && shade === 0
+          const fleet = !skipLowerShade && existingPreview && this.backend === 'webgpu' && level === 1 && shade === 0
             ? this.systems.find(system => system.drawCoveredLowFleet) : undefined
           let submit = () => fleet?.drawCoveredLowFleet ? fleet.drawCoveredLowFleet(drawVariants) : drawVariants()
+          const targetKey = chain.coveredVariantKey?.(preset)
           if (entryLevel <= 3) {
             const playerDraw = submit
-            submit = () => drawFleet(level, level === 0 && this.backend === 'webgpu', playerDraw)
+            // Distant bot LODs only need a full-fleet sweep at Minimal when Minimal draws onto a separate
+            // direct-to-canvas target ('off'); on the shared base post path Low/High already compiled them (#1252).
+            submit = () => drawFleet(level, level === 0 && targetKey === 'off' && this.backend === 'webgpu', playerDraw)
           }
           if (level === 0) {
             for (const system of this.systems) {
@@ -2359,7 +2561,7 @@ export class Game {
             await chain.warmCovered({ yieldFrame, draw: level === 0 ? submit : () => withGear(submit) }, target)
           }
           preparedLevels.add(level)
-          if (!skipLowShade) preparedShades.add(shade)
+          if (!skipLowerShade) preparedShades.add(shade)
         }
       }
       // Longest-Job-First async discovery: dispatch heavy lower-level relief PostChain + world
@@ -2378,7 +2580,6 @@ export class Game {
     const submarine = this.systems.find(system => system.drawEntrySubmarine)
     let drewPriority = false
     const drawOnly = (root: THREE.Object3D, kind?: string) => {
-      drewPriority = true
       const keep = new Set<THREE.Object3D>()
       root.traverse(object => keep.add(object))
       const omit: THREE.Object3D[] = []
@@ -2390,10 +2591,12 @@ export class Game {
     }
     const drawPriority = () => {
       volcanics?.drawEntryMist?.(mesh => {
+        drewPriority = true
         progress?.('Preparing waterfall mist')
         drawOnly(mesh)
       })
       submarine?.drawEntrySubmarine?.(root => {
+        drewPriority = true
         progress?.('Preparing submarine fittings')
         drawOnly(root, 'hovercraft')
       })
@@ -2407,6 +2610,13 @@ export class Game {
     }
     let phaseAt = performance.now()
     recordEntryStep('precompile setup', phaseAt)
+    // A phone builds three shaders at a time, in the order they are asked for. The ground's takes longer than any other: on
+    // Alpine 38 stood before it, and the picture waited for it alone (#1477). Later draws find it asked for already.
+    const ground = batch && this.systems.find(system => system.entryGround)?.entryGround?.()
+    if (ground) {
+      drawOnly(ground)
+      await yieldFrame('Preparing world') // Its text alone takes a tenth of a second: a picture goes out before the next one.
+    }
     drawPriority()
     const fleet = this.systems.filter(system => system.warmInLobby)
     // A cold autoplay can arrive before there has been a live scene target. One
@@ -2424,6 +2634,14 @@ export class Game {
       signal.addEventListener('abort', abort, { once: true })
       work.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
     })
+    const warmAfterScenery = async () => {
+      for (const system of [...this.systems]) {
+        if (!system.warmAfterScenery) continue
+        check()
+        await system.warmAfterScenery({ draw: (kind, root) => draw(kind, 'all', root), yieldFrame, wait })
+        check()
+      }
+    }
     // Track poses staged during near-fleet discovery so the distant-fleet sweep skips duplicates
     // even when both sweeps overlap into one WebGPU async batch.
     const directNear = new Set<string>()
@@ -2521,7 +2739,7 @@ export class Game {
     // alternates, and distant fleet poses behind ONE batch.ready() barrier (#151).
     if (batch) {
       discover = true
-      this.prefetchEntryFleet()
+      this.prefetchEntryFleet('world')
       const worldStart = performance.now()
       recordEntryStep('fleet prefetch', worldStart)
       // Pre-dispatch every distinct shed and relief PostChain graph right after drawPriority()
@@ -2590,7 +2808,17 @@ export class Game {
       // then stageFleet(true) immediately so heavy vehicle pipelines (#85 Mid suspension, #86 glass)
       // compile in Dawn in parallel while warmCurrentWorld() exposes smaller hidden world FX (#151).
       await yieldFrame('Preparing world')
+      // Give outstanding imports at most one entry slice. A slow connection must
+      // still let terrain start, with late meshes picked up by warmCovered.
+      const staging = this.systems.map(system => system.stageLongestMeshes?.()).filter(Boolean)
+      if (staging.length) await withDeadline(Promise.all(staging), entrySliceMs.value)
+      if (this.lateShaders) this.leaveFar(pendingFar, far)
       draw(undefined, 'settled')
+      // From here on other vehicles and gear are asked for: the player's own parts and what is in sight were in the draw above.
+      if (this.lateShaders) {
+        batch.hold = this.lateByName()
+        this.holding = batch
+      }
       const nearStart = markPhase('worldPrimaryDiscovery', worldStart)
       const nearStaged = await stageFleet(true, batch)
       markPhase('nearStaging', nearStart)
@@ -2603,14 +2831,28 @@ export class Game {
       phaseAt = markPhase('alternatesDiscovery', phaseAt)
       const farStaged = await stageFleet(false, batch)
       phaseAt = markPhase('fleetFar', phaseAt)
-      progress?.('Compiling graphics pipelines')
-      const [batchOk] = await Promise.all([wait(batch.ready()), runCpuWarm(true)])
+      if (this.lateShaders) {
+        await yieldFrame('Preparing world')
+        await this.askLateShaders(batch, async () => { await nextFrame(); check() }, far)
+        phaseAt = markPhase('late shaders', phaseAt)
+      }
+      // CPU preparation can run while the last sites finish. Keep the batch open
+      // for their real materials, including when they missed the first sweep.
+      const closeBatch = async () => {
+        if (this.systems.some(system => system.warmAfterScenery)) await warmAfterScenery()
+        progress?.('Compiling graphics pipelines')
+        return wait(batch!.ready())
+      }
+      const [batchOk] = await Promise.all([closeBatch(), runCpuWarm(true)])
       if (!batchOk) recordEntryWarmIssue('Pipeline compilation failed')
       recordEntryStep('pipeline wait')
       check()
       const startup = this.startupWarm
       if (startup) await wait(startup)
       recordEntryStep('startup wait')
+      check()
+      // Count the landing hour after the wait, before the first real sky capture (#1667).
+      beforeConfirmation?.()
       discover = false
       if (drewPriority) drawPriority()
       recordEntryStep('priority confirmation')
@@ -2621,9 +2863,18 @@ export class Game {
       if (batch.needsConfirmation) await warmCurrentWorld()
       recordEntryStep('world confirmation')
       phaseAt = markPhase('world', phaseAt, true)
-      if (batch.needsConfirmation) await warmAlternates()
+      if (batch.needsConfirmation) {
+        await warmAlternates()
+        await warmAfterScenery()
+      }
       phaseAt = markPhase('alternates', phaseAt)
     } else {
+      // Ensure world liquid media (`scene.fogNode`) and sky reflections (`scene.environment`)
+      // settle for the incoming world before `warmFleet` checks `confirmedVehicleLooks()`.
+      if (!establish && !drewPriority) {
+        for (const system of this.systems) system.prepareCoveredDraw?.()
+        syncShowroomEnvironment()
+      }
       await warmFleet(true)
       phaseAt = markPhase('fleetNear', phaseAt)
       beginScenery?.()
@@ -2632,9 +2883,12 @@ export class Game {
       await warmFleet(false)
       phaseAt = markPhase('fleetFar', phaseAt)
       await runSweep(warmAlternates)
+      await warmAfterScenery()
       phaseAt = markPhase('alternates', phaseAt)
     }
     if (!cpuWarmDone) await runCpuWarm(false)
+    await this.finishCovered(() => { check(); progress?.() })
+    recordEntryStep('covered work wait')
     if (batch) {
       // The confirmation draws can leave partially filled world and shadow targets.
       // Refresh them from the settled scene before lifting cover.
@@ -2648,18 +2902,44 @@ export class Game {
     // world queue while the cover is still opaque, independently of the galaxy renderer.
     await yieldFrame('Finishing graphics')
     markPhase('final', phaseAt)
-    await this.finishWorldFrame(signal, check, true)
+    // This final wait can give up before the outer warm-up deadline. Keep the
+    // prepared levels either way, but report whether the GPU actually finished.
+    const finished = await this.finishWorldFrame(signal, check, true)
     this.quality?.markVehicleShadingWarmed?.(vehicleShading.value)
     recordEntryStep('queue drain')
+    // A late shader still building would be the first thing to stutter in the picture. None starts any more by now.
+    const lateMs = this.lateShaders ? Math.min(LATE_FINISH_MS, this.lateList.worthWaiting(SHORT_LATE_MS)) : 0
+    if (lateMs > 0) {
+      await withDeadline(this.lateList.finished(), lateMs)
+      recordEntryStep('late shader finish')
+    }
     for (const level of preparedLevels) this.rememberVehicleLevel(level)
     for (const shade of preparedShades) this.quality?.markVehicleShadingWarmed?.(shade)
+    return finished
   }
 
-  private async finishWorldFrame(signal: AbortSignal, check: () => void, entry: boolean): Promise<void> {
+  /** The cover's last wait, a system at a time (`System.finishCovered`). `check` throws when the cover is no longer to wait. */
+  private async finishCovered(check: () => void): Promise<void> {
+    const turn = async () => {
+      await new Promise<void>(resolve => setTimeout(resolve, 15))
+      check()
+    }
+    for (const system of this.systems) {
+      try {
+        await system.finishCovered?.(turn)
+      } catch (error) {
+        check()
+        console.warn('Covered work was not finished', systemName(system), error)
+      }
+    }
+  }
+
+  private async finishWorldFrame(signal: AbortSignal, check: () => void, entry: boolean): Promise<boolean> {
     const backend = this.renderer.backend as { device?: GPUDevice; gl?: WebGL2RenderingContext }
     if (backend.device) {
       const result = await withDeadline(backend.device.queue.onSubmittedWorkDone(), 2_000)
       if (entry && !signal.aborted && !result.ok) recordEntryWarmIssue(result.reason === 'timeout' ? 'GPU completion timed out' : 'GPU completion failed')
+      return result.ok
     } else if (backend.gl) {
       const gl = backend.gl
       const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
@@ -2667,17 +2947,23 @@ export class Game {
         try {
           gl.flush()
           const deadline = performance.now() + 2_000
-          while (!gl.isContextLost() && gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED) {
+          while (!gl.isContextLost()) {
+            const status = gl.clientWaitSync(fence, 0, 0)
+            if (status === gl.WAIT_FAILED) break
+            if (status !== gl.TIMEOUT_EXPIRED) return true
             if (performance.now() >= deadline) {
               if (entry) recordEntryWarmIssue('GPU completion timed out')
-              break
+              return false
             }
             check()
             await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
           }
         } finally { gl.deleteSync(fence) }
       }
+      if (entry) recordEntryWarmIssue('GPU completion failed')
+      return false
     }
+    return true
   }
 
   private postChain: (PostChain<THREE.WebGPURenderer, THREE.Scene, THREE.PerspectiveCamera> & {
@@ -2685,7 +2971,11 @@ export class Game {
     readonly drawnPostTier?: PostTier
     readonly vehicleWarmContext?: object | null
     invalidateHistory?(): void
+    carryHistory?(turn: THREE.Matrix4): void
     restartHistory?(): void
+    skipHandovers?(): void
+    startCycle?(): number
+    setAside?(): (() => void) | undefined
     drawCoveredVehicle?(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): boolean
     withoutGlass?<T>(draw: () => T): T
     warmCovered?(warm: CoveredWarm, preset: AdjacentRenderPreset): Promise<void>
@@ -2729,6 +3019,7 @@ export class Game {
   private setCanvasHidden(hidden: boolean): void {
     if (this.canvasHidden === hidden) return
     this.canvasHidden = hidden
+    if (hidden) this.distantVisibleMs = null
     this.canvas.style.visibility = hidden ? 'hidden' : ''
   }
   private shell: Element | null = null
@@ -2787,8 +3078,16 @@ export class Game {
   private confirmedVehicleLooks(): Set<string> {
     const lobby = this.lobbyWarm ??= new LobbyWarm()
     const context = this.postChain?.vehicleWarmContext ?? this.renderer
-    const settings = [this.quality?.governor?.level, vehicleShading.value, this.renderer.samples,
-      params.get('gfx.shadowQuality')?.value, curveParam.value > 0].join('/')
+    const scene = this.scene as THREE.Scene & { fogNode?: unknown }
+    const settings = [
+      this.quality?.governor?.level,
+      vehicleShading.value,
+      this.renderer.samples,
+      params.get('gfx.shadowQuality')?.value,
+      curveParam.value > 0,
+      warmObjectId(scene?.fogNode),
+      warmObjectId(scene?.environment),
+    ].join('/')
     return lobby.looks(context, settings)
   }
   /**

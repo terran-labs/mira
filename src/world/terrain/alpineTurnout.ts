@@ -8,7 +8,10 @@ export const alpineTurnout = {
   x: 217,
   z: -274,
   rise: 6.8,
-  outletGuard: 54,
+  /** The spring below it as surveyed, and how far off it may rise, metres. */
+  spring: { x: 228.6, y: 221, z: -191.2, reach: 20 },
+  /** The hill round that spring stays as it is. */
+  springGuard: { x: 214.86, z: -197.39, radius: 54 },
 }
 
 function waterClearance(data: TerrainData, x: number, z: number, margin: number): number {
@@ -28,15 +31,25 @@ function waterClearance(data: TerrainData, x: number, z: number, margin: number)
   return clearance
 }
 
+/** Whether a spring rises where the one below the lookout was surveyed, height and all. */
+export function isSurveyedSpring({ x, y, z }: { x: number; y: number; z: number }): boolean {
+  const { spring } = alpineTurnout
+  return Math.hypot(x - spring.x, y - spring.y, z - spring.z) < spring.reach
+}
+
+/**
+ * Whether this is the hill the lookout was surveyed on. Under other settings the same seed is another hill, its spring
+ * over a hundred metres lower: it has no lookout, and a car parked on it must not load inside one.
+ */
+export const onSurveyedHill = (data: TerrainData): boolean => data.lava.rivers.some(r => r.headwater && isSurveyedSpring(r.headwater.mouth))
+
 /** Raised bedrock lookout spur on the upper Alpine 373048 valley road (#572). Its long ramp follows
  * the road uphill; the outer face feathers back into the existing granite beyond the turning shoulder. */
 export const alpineTurnoutPass: TerrainPass = {
   name: 'alpineTurnout',
   run(data) {
-    if (!alpineValleyActive(data) || data.size !== 2048) return
-    const cave = data.caverns?.find(candidate => candidate.outletPilot)
-    if (!cave || data.roads.length === 0) return
-    const { x, z, rise, outletGuard } = alpineTurnout
+    if (!alpineValleyActive(data) || data.size !== 2048 || data.roads.length === 0 || !onSurveyedHill(data)) return
+    const { x, z, rise, springGuard } = alpineTurnout
     const { cell, heights, resolution, roadDist, size } = data
     const half = size * 0.5
     const centreHeight = new HeightSampler(data).heightAt(x, z)
@@ -60,9 +73,9 @@ export const alpineTurnoutPass: TerrainPass = {
         const lateral = wx - axis
         const crest = smoothstep(lateral > 0 ? 24 : 29, 11, Math.abs(lateral))
         const clearRoad = smoothstep(roadHalfWidth + margin, roadHalfWidth + margin + 7, roadDist[index])
-        const caveDistance = Math.hypot(wx - cave.centreX, wz - cave.centreZ)
-        const clearCave = smoothstep(outletGuard + margin, outletGuard + margin + 8, caveDistance)
-        const footprint = shoulder * crest * clearRoad * clearCave
+        const springDistance = Math.hypot(wx - springGuard.x, wz - springGuard.z)
+        const clearSpring = smoothstep(springGuard.radius + margin, springGuard.radius + margin + 8, springDistance)
+        const footprint = shoulder * crest * clearRoad * clearSpring
         if (footprint <= 0) continue
         const clearWater = smoothstep(waterMargin, waterMargin + 6, waterClearance(data, wx, wz, waterMargin + 6))
         const crown = centreHeight + rise + longitudinal * 0.065 - Math.abs(lateral) * 0.035

@@ -71,6 +71,34 @@ class HeavyCase(unittest.TestCase):
 
 
 class HeavyTests(HeavyCase):
+    def test_host_slots_and_release_hold_ignore_session_tmpdir(self):
+        scratch = self.root / 'temporary files'
+        scratch.mkdir()
+        env = {**self.env, 'TMPDIR': str(scratch) + '/'}
+        self.assertEqual(self.heavy('true', env=env).wait(timeout=LIMIT), 0)
+        self.assertTrue((self.slots / 'slot-1.lock').is_file())
+        del env['MIRA_HEAVY_ROOT']
+        # Keep the mkdir probe, environment and runpy's interpreter changes out of the
+        # other test threads (#1635). Stop before creating the real Host lock directory.
+        expected = Path('/tmp/syn3h-heavy-v2')
+        probe = '''
+import runpy, sys
+from pathlib import Path
+
+def observe(path, *args, **kwargs):
+    print(path)
+    raise SystemExit(0)
+
+Path.mkdir = observe
+runpy.run_path(sys.argv[1])
+'''
+        root = subprocess.check_output([_sys.executable, '-c', probe, str(SCRIPT.with_suffix('.py'))],
+                                       env=env, text=True, timeout=LIMIT)
+        self.assertEqual(root.strip(), str(expected))
+        hold = next(line for line in SHIP.read_text().splitlines() if line.startswith('HOLD_ROOT='))
+        result = subprocess.check_output(['sh', '-c', hold + '\necho "$HOLD"'], env=env, text=True, timeout=LIMIT)
+        self.assertEqual(result.strip(), str(expected / 'hold'))
+
     def test_a_job_over_its_time_limit_is_stopped_and_frees_its_slot(self):
         # A hung job held a slot for 84 minutes on 25 November.
         env = {**self.env, 'MIRA_HEAVY_SLOTS': '1', 'MIRA_HEAVY_TIMEOUT_S': '1'}
@@ -80,8 +108,27 @@ class HeavyTests(HeavyCase):
         logged = (self.root / 'slots' / 'heavy.log').read_text()
         self.assertIn(f'time.sleep({LONG})', logged)
         self.assertIn(f' in {os.getcwd()}:', logged, 'the log names the worktree the job ran in')
-        after = subprocess.run(['sh', str(SCRIPT), 'true'], env=env, timeout=LIMIT)
+        # The next job has all the time it needs: on a busy machine even `true` can take longer than a second.
+        after = subprocess.run(['sh', str(SCRIPT), 'true'], env={**env, 'MIRA_HEAVY_TIMEOUT_S': str(LIMIT)}, timeout=LIMIT)
         self.assertEqual(after.returncode, 0, 'the slot is free again')
+
+    def test_a_job_that_ends_as_its_limit_strikes_is_done_and_not_stopped(self):
+        # 27 December 2026, at a load above 40: a job ended while its runner looked at the processes for the last
+        # time. macOS refuses a signal to a group that has just ended, and the runner ended with 1 in its place.
+        # Here `ps` lets the job go at that very look, and answers once it has ended.
+        stub = self.root / 'bin'; stub.mkdir()
+        (stub / 'ps').write_text(f'''#!/bin/sh
+case "$*" in *time=*) mkdir "{self.root}/first" 2>/dev/null || {{ touch "{self.root}/look"
+  until [ -e "{self.root}/ending" ]; do sleep .05; done; sleep 1; }};; esac
+exec /bin/ps "$@"
+''')
+        (stub / 'ps').chmod(0o755)
+        job = f'until [ -e "{self.root}/look" ]; do sleep .05; done; touch "{self.root}/ending"; exit 7'
+        env = {**self.env, 'MIRA_HEAVY_TIMEOUT_S': '5', 'PATH': f'{stub}:{os.environ["PATH"]}'}
+        done = subprocess.run(['sh', str(SCRIPT), 'sh', '-c', job], env=env, capture_output=True, text=True, timeout=LIMIT)
+        self.assertTrue((self.root / 'ending').exists(), 'the job ended by itself')
+        self.assertEqual(done.returncode, 7, done.stderr)
+        self.assertNotIn('stopped pid', done.stderr)
 
     def test_a_job_is_told_when_it_will_be_stopped(self):
         # The fault: on 24 December 2026 a production tier believed it had 7,200 s while its runner
@@ -276,6 +323,44 @@ runpy.run_path({script!r}, run_name='__main__')
         result = subprocess.run(['python3', '-c', code], env=self.env, timeout=LIMIT)
         self.assertEqual(result.returncode, 143)
         self.assertEqual(self.run_job('pass').wait(timeout=LIMIT), 0)
+
+    def test_a_refused_signal_is_said_only_when_the_job_lives(self):
+        # macOS refuses a signal to a job that has just ended. To one that lives it is a real refusal: the
+        # runner says so and stays with the job. Both ways the job's own exit code comes through.
+        script = str(SCRIPT.with_suffix('.py'))
+        for ended in (True, False):
+            waits, go, said = (self.root / f'{name}-{ended}' for name in ('waits', 'go', 'said'))
+            code = f'''
+import os, runpy, subprocess, sys, time
+from pathlib import Path
+real, wait = os.killpg, subprocess.Popen.wait
+def waiting(self, timeout=None):  # from here on the runner does nothing but wait for its job
+    if self.args[0] == 'nice':
+        Path({str(waits)!r}).touch()
+    return wait(self, timeout)
+subprocess.Popen.wait = waiting
+def refuse(group, sig):
+    os.killpg = real
+    if {ended}:
+        Path({str(go)!r}).touch()
+        end = time.monotonic() + {LIMIT / 2}
+        while time.monotonic() < end and not subprocess.run(['ps', '-o', 'state=', '-p', str(group)], capture_output=True, text=True).stdout.startswith('Z'):
+            time.sleep(.05)
+    raise PermissionError(1, 'Operation not permitted')
+os.killpg = refuse
+sys.argv = [{script!r}, 'sh', '-c', 'while [ -d "{self.root}" ] && [ ! -e "{go}" ]; do sleep .05; done; exit 5']
+runpy.run_path({script!r}, run_name='__main__')
+'''
+            with self.subTest(ended=ended), open(said, 'w') as err:
+                wrapper = self.start(['python3', '-c', code], stderr=err)
+                self.until('the runner waiting for its job', waits.exists)
+                wrapper.terminate()
+                if not ended:
+                    self.until('the refusal said', lambda: 'did not reach pid' in said.read_text())
+                    self.assertIsNone(wrapper.poll(), 'the runner stays with its job')
+                    go.touch()
+                self.assertEqual(wrapper.wait(timeout=LIMIT), 5, said.read_text())
+                self.assertEqual('did not reach pid' in said.read_text(), not ended)
 
     def test_term_reaches_command_process_group(self):
         ready = self.root / 'ready'
@@ -787,6 +872,8 @@ class PhaseTests(HeavyCase):
         self.until('the job marked idle', lambda: list(self.slots.glob('slot-*.idle')))
         go.touch()
         self.until('the mark gone', lambda: not list(self.slots.glob('slot-*.idle')))
+        # The start of the grandchild already counts as work. On a busy machine it has not written its number by then.
+        self.until('the burner at work', lambda: pid.exists() and pid.read_text())
         self.stop(job)
         burner = pid.read_text()
         self.until('the burner ended', lambda: subprocess.run(['ps', '-p', burner], capture_output=True).returncode != 0)
@@ -844,7 +931,16 @@ class PhaseTests(HeavyCase):
         (root / 'history.tsv').write_text('')
         env = {**self.env, 'MIRA_RELEASE_NOTES_DIR': str(root)}
         version = version or subprocess.run(['node', str(NOTES_TOOL), 'next'], env=env, capture_output=True, text=True, check=True).stdout.strip()
-        (root / 'releases' / f'{version}.md').write_text(f'## Mira {version}\n\nDeck.\n\nhttps://mira.cc/?v={version[1:]}\n')
+        (root / 'releases' / f'{version}.md').write_text(
+            f'## Mira {version}\n\nDeck.\n\n'
+            '### The story so far\n\nStory.\n\n'
+            '### Features\n\n- Feature.\n\n'
+            '### Fixes\n\n- Fix.\n\n'
+            '### Handling\n\n- Unchanged.\n\n'
+            f'### Play\n\nhttps://mira.cc/?v={version[1:]}\n\n'
+            '### Performance\n\n- Steady.\n\n'
+            '### Known issues\n\n- None.\n'
+        )
         (root / 'player' / f'{version}.md').write_text('Deck\n\n- First change.\n- Second change.\n')
         return root
 
@@ -864,6 +960,16 @@ class PhaseTests(HeavyCase):
         path.write_text(f'#!/bin/sh\npython3 "{SCRIPT.with_suffix(".py")}" hold running $$ || exit 3\necho started >> {self.root}/release-ran\necho "$3" >> {self.root}/modes\n{body}\n')
         path.chmod(0o755)
         return path
+
+    def test_ship_writes_its_result_under_tmpdir_by_default(self):
+        scratch = self.root / 'temporary files'
+        scratch.mkdir()
+        env = {**self.env, 'TMPDIR': str(scratch), 'MIRA_SHIP_DRY': '1'}
+        env.pop('MIRA_SHIP_OUT', None)
+        # A dry promotion always stops before it can build or deploy.
+        result = subprocess.run(['sh', str(SHIP), '7', 'fixture', '--promote'], env=env, capture_output=True, text=True, timeout=LIMIT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('nothing released', (scratch / 'mira-ship-7.done').read_text())
 
     def test_ship_holds_fully_at_the_gate_then_shares_once_the_release_runs(self):
         load = self.root / 'load'; load.write_text('20.00')
@@ -959,25 +1065,25 @@ class PhaseTests(HeavyCase):
 def _run_parallel():
     """Run all isolated test methods concurrently when invoked without CLI filters (#706)."""
     from concurrent.futures import ThreadPoolExecutor
-    import io
     loader = unittest.defaultTestLoader
     suite = unittest.TestSuite([loader.loadTestsFromTestCase(HeavyTests), loader.loadTestsFromTestCase(PhaseTests)])
     cases = [t for group in suite for t in group]
     started = time.monotonic()
 
     def run_one(case):
-        buf = io.StringIO()
-        res = unittest.TextTestRunner(stream=buf, verbosity=0).run(case)
-        return case, res, buf.getvalue()
+        # TextTestRunner registers results globally and can change warning filters.
+        return case.run(unittest.TestResult())
 
     failures = []
     errors = []
+    skipped = 0
     dots = []
     with ThreadPoolExecutor(max_workers=min(8, len(cases) or 1)) as pool:
-        for case, res, _ in pool.map(run_one, cases):
+        for res in pool.map(run_one, cases):
             errors.extend(res.errors)
             failures.extend(res.failures)  # both: a failed cleanup must not hide why the test failed (#913)
-            dots.append('F' if res.failures else 'E' if res.errors else '.')
+            skipped += len(res.skipped)
+            dots.append('F' if res.failures else 'E' if res.errors else 's' if res.skipped else '.')
 
     elapsed = time.monotonic() - started
     out = _sys.stderr
@@ -997,7 +1103,7 @@ def _run_parallel():
         out.write(f'FAILED ({", ".join(parts)})\n')
         out.flush()
         _sys.exit(1)
-    out.write('OK\n')
+    out.write(f'OK (skipped={skipped})\n' if skipped else 'OK\n')
     out.flush()
     _sys.exit(0)
 

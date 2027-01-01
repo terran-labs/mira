@@ -29,7 +29,7 @@ if (BEAR_FAMILIES.some((family, g) => family.length !== BEAR_GROUPS[g]) || BEAR_
 
 /** The steepest ground a bear walks, rise over run. */
 const BEAR_MAX_SLOPE = .3
-const BEAR_HOME_RADIUS = 52
+export const BEAR_HOME_RADIUS = 52
 
 /** Bear group `g` at a home on the shore. `linger` scales how long it stays at each place. */
 export function bearGroup(g: number, home: { x: number; z: number }, linger: number): GroupSpec {

@@ -52,6 +52,13 @@ function upwardArea(a: RoadPoint, b: RoadPoint, c: RoadPoint): number {
   return (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2])
 }
 
+/** One column every so many points of a road's centreline, or 0 for a road without any. */
+export function columnEvery(p: { kind: 'ramp'; supportEvery?: number } | { kind: 'overpass' | 'skybridge'; pylons?: number }, points: number): number {
+  if (p.kind === 'ramp') return p.supportEvery ?? 4
+  if (p.kind === 'overpass') return p.pylons && p.pylons > 0 ? Math.max(2, Math.floor(points / p.pylons)) : 4
+  return p.pylons && p.pylons > 0 ? Math.max(2, Math.floor((points - 1) / (p.pylons + 1))) : 0
+}
+
 /** Split each section on the diagonal that leaves both driving faces forward wound. */
 export function ribbonTriangles(a: RoadVertex, b: RoadVertex, c: RoadVertex, d: RoadVertex): RoadVertex[][] {
   const ac = Math.min(upwardArea(a, b, c), upwardArea(a, c, d))

@@ -4,6 +4,8 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { runInNewContext } from 'node:vm'
+import { installShaderProbe, probeVerdict, shaderReport, waitForProbeEntry } from './lib/shader-probe.mjs'
 import { serveStable } from './serve-stable.mjs'
 import {
   MIN_PRODUCTION_TIMEOUT_S,
@@ -30,6 +32,7 @@ import {
   describeContentDifference,
   receiptTools,
   TIER_FILES,
+  lastCaveReport,
   parseCaveDriveReport,
   finishProductionTier,
   formatReportRow,
@@ -172,6 +175,12 @@ test('parseBrowserChecks catches truncated runs like 26/51 even on exit 0', () =
 
 test('parseGlErrorProbe requires both webgl and webgpu clean lines and marker', () => {
   const clean = [
+    'webgl-errors: GL errors by phase {}',
+    'webgl-errors: late builds 0, undrawn async pipelines 0, failed 0; frames error pass only {}',
+    'webgl-errors: built in play 0 {}',
+    'webgl-errors: page errors 0 []',
+    'webgl: late builds 0, undrawn async pipelines 0, failed 0; frames no late work {}',
+    'webgpu: late builds 0, undrawn async pipelines 0, failed 0; frames no late work {}',
     'webgl: entry at frame 42',
     'webgl: GL errors by phase {}',
     'webgl: built in play 0 {}',
@@ -184,10 +193,393 @@ test('parseGlErrorProbe requires both webgl and webgpu clean lines and marker', 
   ].join('\n')
   assert.deepEqual(parseGlErrorProbe(clean, 0), { ok: true, counted: '2/2 backends clean (0 GL errors, 0 built in play)', cleanBackends: 2 })
 
+  assert.equal(parseGlErrorProbe(clean.replaceAll('webgl-errors:', 'skipped:'), 0).ok, false)
+  assert.equal(parseGlErrorProbe(clean.replace('webgl-errors: GL errors by phase {}', 'webgl-errors: GL errors by phase {bad}'), 0).ok, false)
   const missingWebGpu = clean.split('\n').filter((l) => !l.startsWith('webgpu:')).join('\n')
   assert.equal(parseGlErrorProbe(missingWebGpu, 0).ok, false)
   assert.equal(parseGlErrorProbe(clean.replace('webgl: built in play 0 {}', 'webgl: built in play 1 {"play":["p"]}'), 0).ok, false)
   assert.equal(parseGlErrorProbe(clean.replace('webgl: GL errors by phase {}', 'webgl: GL errors by phase {\n "play: err": {}\n}'), 0).ok, false)
+})
+
+test('entry timeout reports state and snapshot errors without hiding the timeout', async t => {
+  const lines = [], timeout = new Error('entry timed out')
+  t.mock.method(console, 'error', line => lines.push(line))
+  const window = { mira: { shell: { playing: false, transitioning: true }, game: { frames: 7 } },
+    miraStartup: { phases: [{ name: 'first' }, { name: 'fleet' }] } }
+  const page = {
+    waitForFunction(_ready, _arg, options) { assert.equal(options.timeout, 240_000); throw timeout },
+    evaluate(fn) { return runInNewContext(`(${fn})()`, { window }) },
+  }
+  for (const snapshot of [() => ({ rows: ['late request'] }), () => { throw new Error('incompatible hook') }, null]) {
+    window.__shaderProbe = snapshot ? { snapshot } : undefined
+    await assert.rejects(waitForProbeEntry(page, 'test', ['page error']), e => e === timeout)
+  }
+  const reports = lines.map(line => JSON.parse(line.slice('test: entry failed '.length)))
+  assert.deepEqual(reports[0].snapshot.rows, ['late request'])
+  assert.equal(reports[1].snapshotError, 'incompatible hook')
+  assert.equal(reports[2].snapshot, 'not installed')
+  for (const report of reports) {
+    assert.deepEqual(report.state, { playing: false, transitioning: true, frames: 7, lastPhase: 'fleet' })
+    assert.deepEqual(report.errors, ['page error'])
+  }
+})
+
+// Use the same name for every case. A camera turn could expose a mounted mesh
+// before the first draw, and a different mesh can draw the pending pipeline.
+async function lateBuild(mode, load = 1) {
+  let tick, now = 0
+  const shell = { playing: false }, scene = {}, info = { render: { drawCalls: 0 } }
+  const object = { name: 'same mesh', traverse: visit => visit(object) }
+  const ro = { object, material: { name: 'material' }, pipeline: {} }
+  const gpu = Promise.withResolvers(), outer = Promise.withResolvers()
+  const backend = {
+    device: {}, draw() { info.render.drawCalls++ }, createNodeBuilder() { return { build() {} } },
+    createRenderPipeline(_ro, promises) {
+      if (mode === 'sync') page.__shaderProbe.native('createRenderPipeline')
+      else {
+        page.__shaderProbe.native('createRenderPipelineAsync', 'stage', gpu.promise)
+        promises.push(gpu.promise)
+      }
+    },
+  }
+  const renderer = {
+    backend, _nodes: { getForRender() { backend.createNodeBuilder().build() } },
+    _pipelines: { isReady: () => mode !== 'pending cache', getForRender(item) {
+      if (item !== ro) {
+        if (mode === 'cache plus module') page.__shaderProbe.native('createShaderModule')
+        return item.pipeline
+      }
+      page.__shaderProbe.native('createShaderModule')
+      backend.createRenderPipeline(item, [])
+    } },
+    compileAsync() {
+      this._nodes.getForRender(ro)
+      this._pipelines.getForRender(ro)
+      return outer.promise
+    },
+  }
+  const game = { renderer, scene, nextDistantMesh: o => o,
+    lateList: { add() {}, pump() {} }, askLateShaders() {}, leaveHeldBack() {} }
+  const page = { mira: { game, shell }, __phase: 'loading',
+    requestAnimationFrame(fn) { tick = fn }, performance: { now: () => now } }
+  installShaderProbe(page)
+  page.__shaderProbe.attach()
+  const frame = (ms = 16) => { now += ms; tick() }
+  frame(); frame(); frame()
+  shell.playing = !mode.includes('covered')
+  frame()
+  if (mode !== 'landing') frame()
+  if (mode === 'visible' || mode === 'covered visible') object.parent = scene
+  if (mode === 'second landing') {
+    page.__originLook = 1
+    page.mira.params = { get: () => ({ value: page.look }) }
+    page.look = 1
+    page.__phase = 'second world'
+    frame()
+    shell.playing = false
+    frame()
+    page.look = 2
+    shell.playing = true
+    frame()
+  }
+  const ready = renderer.compileAsync(object)
+  frame(mode === 'landing' || mode === 'request hitch' ? 48 : 16)
+  shell.playing = true
+  if (mode === 'rejected') gpu.reject(new Error('GPU compile failed'))
+  else gpu.resolve()
+  await gpu.promise.catch(() => { /* Rejection must appear in the report. */ })
+  if (mode.includes('cache')) {
+    const copy = { ...ro, object: { name: 'same mesh', visible: mode === 'visible cache', parent: scene } }
+    if (mode === 'unrelated cache') copy.pipeline = {}
+    page.mira.game.nextDistantMesh(copy.object)
+    renderer._nodes.getForRender(copy)
+    renderer._pipelines.getForRender(copy)
+    if (mode === 'draw cache') backend.draw(copy, info)
+  }
+  if (mode === 'draw') backend.draw(ro, info)
+  if (mode === 'shared') backend.draw({ object: {}, pipeline: ro.pipeline }, info)
+  if (mode === 'mount') object.parent = scene
+  frame(mode === 'adjacent' ? 34 : mode === 'cache hitch' ? 37 : mode === 'cache skips' ? 33.3 : 16)
+  if (mode !== 'unfinished') {
+    outer.resolve()
+    await ready
+    object.parent = scene
+    backend.draw(ro, info)
+  }
+  frame(mode === 'adjacent' ? 35 : mode === 'finish hitch' ? 37 : mode === 'cache skips' ? 33.3 : 16)
+  frame()
+  const sample = page.__shaderProbe.snapshot(), machine = { before: 1, after: load, cores: 8 }
+  const report = shaderReport(sample, machine)
+  const output = ['webgl-errors', 'webgl', 'webgpu'].flatMap(label => {
+    const pass = label === 'webgl-errors' ? shaderReport(sample, machine, true) : report
+    return ['GL errors by phase {}', ...pass.lines, 'page errors 0 []'].map(line => label + ': ' + line)
+  })
+  // Even an accidental success exit and clean marker cannot rescue a failed build.
+  const parsed = parseGlErrorProbe([...output, 'GL ERROR PROBE: clean'].join('\n'), 0)
+  return { ...report, ...parsed }
+}
+
+test('the production receipt accepts logged, undrawn async work only through its last promise', async () => {
+  for (const mode of ['hidden', 'covered', 'second landing']) {
+    const report = await lateBuild(mode)
+    assert.equal(report.ok, true, mode)
+    assert.equal(report.builds.length, 4)
+    assert.match(report.lines[0], /undrawn async pipelines 1/)
+    assert.match(report.lines[1], /undrawn async warm-up.*graph same mesh/)
+    assert.equal(report.builds[0].request.exposed, mode !== 'covered')
+    assert.equal(report.builds[0].finish.exposed, true)
+    assert.ok(report.builds[0].finish.ms > report.builds[0].request.ms)
+    if (mode === 'second landing') {
+      assert.ok(report.lines.includes('landing 2 opening frame 7: 16 ms, within late span true'))
+    }
+  }
+  for (const mode of ['visible', 'covered visible', 'draw', 'shared', 'mount', 'sync', 'unfinished', 'rejected']) {
+    assert.equal((await lateBuild(mode)).ok, false, mode)
+    assert.ok((await lateBuild(mode, 12)).failures.length, mode)
+  }
+  assert.ok(TIER_FILES.includes('tools/lib/shader-probe.mjs'))
+})
+
+// A hidden twin finds the pipeline before the original wearer asks for it.
+async function graphFirst(mode) {
+  let tick, now = 0
+  const scene = {}, shell = { playing: false }, info = { render: { drawCalls: 0 } }
+  const gpu = Promise.withResolvers()
+  const twin = { object: { parent: scene, visible: false }, pipeline: {}, material: {} }
+  const first = { object: { parent: scene, visible: false }, pipeline: twin.pipeline, material: {} }
+  const data = {}
+  const backend = {
+    get: pipeline => pipeline === first.pipeline ? data : undefined,
+    device: {}, draw() { info.render.drawCalls++ }, createNodeBuilder() { return { build() {} } },
+    createRenderPipeline(ro, requests) {
+      if (mode === 'sync') page.__shaderProbe.native('createRenderPipeline')
+      else {
+        page.__shaderProbe.native('createRenderPipelineAsync', 'stage', gpu.promise)
+        requests.push(gpu.promise)
+      }
+    },
+  }
+  const renderer = {
+    backend, _nodes: { getForRender() { backend.createNodeBuilder().build() } },
+    _pipelines: { isReady: () => false, getForRender: ro => ro.pipeline },
+    compileAsync() {},
+  }
+  const game = { renderer, scene, nextDistantMesh: o => o,
+    lateList: { add() {}, pump() {} }, askLateShaders() {}, leaveHeldBack() {} }
+  const page = { mira: { game, shell }, __phase: 'loading',
+    requestAnimationFrame(fn) { tick = fn }, performance: { now: () => now } }
+  installShaderProbe(page)
+  page.__shaderProbe.attach()
+  const frame = (ms = 16) => { now += ms; tick() }
+  frame(); frame()
+  shell.playing = true
+  frame()
+  game.nextDistantMesh(twin.object)
+  renderer._nodes.getForRender(twin)
+  renderer._pipelines.getForRender(twin)
+  await Promise.resolve()
+  if (mode === 'mount') twin.object.visible = true
+  if (mode === 'draw owner') backend.draw({ object: twin.object, pipeline: {} }, info)
+  if (mode === 'draw pipeline') backend.draw({ object: {}, pipeline: twin.pipeline }, info)
+  frame()
+  twin.object.visible = false
+  frame(mode === 'hitch' ? 37 : 16)
+  frame(); frame()
+  game.nextDistantMesh(first.object)
+  if (mode === 'other') first.pipeline = {}
+  if (mode !== 'missing') backend.createRenderPipeline(first, [])
+  frame()
+  if (mode === 'draw pending') backend.draw(twin, info)
+  if (mode === 'marked') data.error = true
+  if (mode === 'reject') gpu.reject(new Error('refused'))
+  else gpu.resolve()
+  await gpu.promise.catch(() => {})
+  if (mode === 'hidden') {
+    twin.object.visible = true
+    backend.draw(twin, info)
+  }
+  frame(); frame()
+  return shaderReport(page.__shaderProbe.snapshot(), { before: 1, after: 1, cores: 8 })
+}
+
+test('a withheld graph follows its exact later async request through completion', async () => {
+  const report = await graphFirst('hidden')
+  assert.deepEqual(report.failures, [])
+  const [graph, request] = report.builds
+  assert.equal(graph.kind, 'graph')
+  assert.equal(graph.pipelineId, request.pipelineId)
+  assert.ok(graph.request.frame < request.request.frame)
+  assert.deepEqual(graph.finish, request.finish)
+  assert.ok(graph.finish.frame > request.request.frame)
+  assert.equal((await graphFirst('mount')).builds[0].problem, 'mounted before finish')
+})
+
+test('a graph without a matching request fails even if another pipeline was built', async () => {
+  for (const mode of ['missing', 'other']) assert.ok((await graphFirst(mode)).builds[0].problem)
+})
+
+test('a later synchronous request cannot validate a graph', async () => {
+  assert.ok((await graphFirst('sync')).builds[0].problem)
+})
+
+test('a refused later request fails its graph', async () => {
+  for (const mode of ['reject', 'marked']) {
+    const [graph, request] = (await graphFirst(mode)).builds
+    assert.equal(graph.problem, 'compile rejected', mode)
+    assert.equal(request.problem, 'compile rejected', mode)
+  }
+})
+
+test('drawing the graph owner or a shared wearer before completion fails the graph', async () => {
+  for (const mode of ['draw owner', 'draw pipeline', 'draw pending']) {
+    assert.equal((await graphFirst(mode)).builds[0].problem, 'drawn before finish')
+  }
+})
+
+test('a hitch between graph discovery and the later request fails the span', async () => {
+  const report = await graphFirst('hitch')
+  assert.equal(report.builds[0].problem, 'frame hitch')
+  assert.equal(report.builds[1].problem, '')
+})
+
+test('a hidden graph can reuse only its exact async pipeline without a fresh native build', async () => {
+  const report = await lateBuild('cache')
+  assert.equal(report.ok, true)
+  assert.match(report.builds.at(-1).what, /async cache hit/)
+  for (const mode of ['unrelated cache', 'cache plus module', 'visible cache', 'draw cache']) {
+    assert.equal((await lateBuild(mode)).ok, false, mode)
+  }
+})
+
+test('graph_only requires a ready pipeline and no new GPU work, and never clears a safety failure', async () => {
+  const report = await lateBuild('cache')
+  assert.deepEqual(report.builds.map(b => b.kind), ['graph', 'createShaderModule', 'pipeline', 'createRenderPipelineAsync', 'graph_only'])
+  assert.ok(report.lines.includes('graph_only 1'))
+  assert.ok(report.builds[2].pipelineId)
+  assert.equal(report.builds[2].pipelineId, report.builds.at(-1).pipelineId)
+  assert.equal(report.counts.pipelines, 1)
+  for (const mode of ['cache plus module', 'pending cache']) {
+    assert.ok(!(await lateBuild(mode)).builds.some(b => b.kind === 'graph_only'), mode)
+  }
+  for (const mode of ['unrelated cache', 'visible cache', 'draw cache']) {
+    const failed = await lateBuild(mode)
+    if (mode === 'unrelated cache') assert.notEqual(failed.builds[2].pipelineId, failed.builds.at(-1).pipelineId)
+    assert.ok(failed.failures.some(b => b.kind === 'graph_only'), mode)
+    assert.equal(failed.ok, false)
+  }
+})
+
+test('graph_only keeps the frame cap, skipped refresh and load checks', async () => {
+  for (const mode of ['cache hitch', 'cache skips']) {
+    const report = await lateBuild(mode)
+    assert.ok(report.failures.some(b => b.kind === 'graph_only' && b.problem === 'frame hitch'), mode)
+  }
+  const busy = await lateBuild('cache', 9)
+  assert.equal(busy.unmeasured, true)
+  assert.equal(busy.ok, false)
+})
+
+test('a late request or finish fails on a quiet frame hitch, with overloaded samples labelled', async () => {
+  for (const mode of ['request hitch', 'finish hitch', 'adjacent', 'landing']) {
+    const quiet = await lateBuild(mode)
+    assert.equal(quiet.ok, false, mode)
+    assert.equal(quiet.failures[0].problem, 'frame hitch')
+    const busy = await lateBuild(mode, 9)
+    assert.equal(busy.ok, false)
+    assert.match(busy.reason, /run again on a quiet machine/)
+    const verdict = probeVerdict(false, busy.unmeasured)
+    assert.equal(verdict.code, 3)
+    assert.doesNotMatch(verdict.marker, /clean/)
+    assert.match(busy.lines[0], /UNMEASURED/)
+  }
+})
+
+test('WebGPU compares complete entry dwell intervals once across overlapping spans without changing the verdict', () => {
+  let tick, now = 0
+  const shell = { playing: false }, backend = { device: {} }
+  const page = { mira: { shell, game: { renderer: { backend } } }, __phase: 'loading',
+    requestAnimationFrame(fn) { tick = fn }, performance: { now: () => now } }
+  installShaderProbe(page)
+  const frame = ms => { now += ms; tick() }
+  frame(0)
+  shell.playing = true
+  page.__phase = 'entry dwell'
+  frame(50) // crosses into play
+  frame(45) // opening
+  for (const ms of [16, 26, 25, 16, 40, 16]) frame(ms)
+  page.__phase = 'second world'
+  shell.playing = false
+  frame(60)
+  const sample = page.__shaderProbe.snapshot()
+  sample.rows = [3, 4].map(frame => ({ request: { frame }, finish: { frame }, problem: '' }))
+  const machine = { before: 1, after: 1, cores: 8 }
+  const report = shaderReport(sample, machine)
+  assert.deepEqual(report.lines.filter(s => s.startsWith('entry dwell')), [
+    'entry dwell >25 ms inside late spans 1/4 (25.00%), outside 1/2 (50.00%)',
+  ])
+  assert.equal(report.failures.length, 0)
+  delete backend.device
+  assert.ok(!shaderReport(page.__shaderProbe.snapshot(), machine).lines.some(s => s.startsWith('entry dwell')))
+})
+
+test('late spans include both neighbours, every intermediate frame and adjacent pairs across builds', () => {
+  const row = (first, last) => ({ request: { frame: first }, finish: { frame: last }, problem: '' })
+  const sample = { rows: [row(1, 6)], frames: [16, 16, 16, 42, 16, 16, 16, 16] }
+  const quiet = { before: 1, after: 1, cores: 8 }
+  const span = shaderReport(sample, quiet).failures[0].span
+  assert.deepEqual(span.intervalsMs, sample.frames)
+  assert.equal(span.longestMs, 42)
+  assert.equal(span.over25, 1)
+  assert.equal(shaderReport(sample, quiet, true).failures.length, 0)
+  for (const i of [0, 7]) {
+    sample.frames.fill(16)
+    sample.frames[i] = 37
+    assert.equal(shaderReport(sample, quiet).failures.length, 1)
+  }
+  sample.frames = [16, 16, 34, 35, 16, 16]
+  sample.rows = [row(1, 1), row(4, 4)]
+  assert.equal(shaderReport(sample, quiet).failures.length, 2)
+  sample.frames[2] = sample.frames[3] = 33.3
+  assert.equal(shaderReport(sample, quiet).failures.length, 2)
+  sample.frames[2] = 16
+  sample.frames[3] = 36
+  assert.equal(shaderReport(sample, quiet).failures.length, 0)
+})
+
+test('one skipped refresh per item includes rounded double refreshes but excludes 25 ms', () => {
+  const rows = [{ request: { frame: 1 }, finish: { frame: 3 }, problem: '' }]
+  const check = frames => shaderReport({ rows, frames }, { before: 1, after: 1, cores: 8 })
+  for (const frames of [[16, 33.3, 33.3, 16, 16], [16, 33.3, 16.7, 33.3, 16]]) {
+    assert.equal(check(frames).failures[0].span.over25, 2)
+  }
+  const single = check([25, 25, 33.3, 25, 24.9])
+  assert.equal(single.failures.length, 0)
+  assert.equal(single.builds[0].span.over25, 1)
+  assert.equal(check([25, 25, 25, 25, 25]).builds[0].span.over25, 0)
+})
+
+test('WebGL timing must cover both the late build count and the undrawn async pipeline count', () => {
+  const machine = { before: 1, after: 1, cores: 8 }
+  const sample = kinds => ({
+    rows: kinds.map(kind => ({ kind, request: { frame: 1 }, finish: { frame: 1 }, problem: '' })),
+    frames: [16, 16, 16],
+  })
+  const full = sample(['pipeline', 'pipeline', 'pipeline', 'graph'])
+  const expected = shaderReport(full, machine, true).counts
+  for (const kinds of [['pipeline', 'graph', 'graph', 'graph'], ['pipeline', 'pipeline', 'pipeline'], []]) {
+    const report = shaderReport(sample(kinds), machine, false, expected)
+    assert.equal(probeVerdict(false, report.unmeasured).code, 3)
+    assert.match(report.lines[0], /UNMEASURED \(coverage\)/)
+    assert.deepEqual(JSON.parse(report.lines[1].slice('WebGL coverage '.length)), { errorPass: expected, timingPass: report.counts })
+  }
+  assert.equal(shaderReport(full, machine, false, expected).unmeasured, false)
+})
+
+test('a slow landing outside late work is informational, and empty work needs no quiet rerun', () => {
+  const report = shaderReport({ rows: [], frames: [47], openings: [0] }, { before: 12, after: 1, cores: 8 })
+  assert.match(report.lines[1], /landing 1 opening frame 0: 47 ms, within late span false/)
+  assert.equal(probeVerdict(false, report.unmeasured).code, 0)
+  assert.equal(probeVerdict(true, true).code, 1)
 })
 
 test('the extra probe runs name what they built, and never read an unfinished run as clean', () => {
@@ -638,6 +1030,20 @@ test('the long sweeps are one report line at promotion and never refuse it', asy
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('core browser checks report Chrome by default and the original engines with WebKit enabled', () => {
+  const names = JSON.parse(readFileSync(new URL('../ops/browser-core.json', import.meta.url), 'utf8'))
+  const chromeOnly = ['galaxy', 'cursor']
+  const webkitOnly = ['touch-stick', 'phone-panels']
+  for (const name of names) {
+    const source = readFileSync(new URL(`../tests/ui/${name}.mjs`, import.meta.url), 'utf8')
+    assert.deepEqual(browsersOfScript(source, {}), ['chrome'], name)
+    assert.deepEqual(browsersOfScript(source, { MIRA_CHECK_WEBKIT: '0' }), ['chrome'], name)
+    const optedIn = chromeOnly.includes(name) ? ['chrome'] : webkitOnly.includes(name) ? ['webkit'] : ['chrome', 'webkit']
+    assert.deepEqual(browsersOfScript(source, { MIRA_CHECK_WEBKIT: '1' }), optedIn, name)
+  }
+  assert.ok(TIER_FILES.includes('tools/lib/core-browser.mjs'))
 })
 
 test('the promotion reads the core browser result saved for its commit and refuses any other', () => {
@@ -1196,6 +1602,20 @@ test('the cave drive report is counted from its table and never decides the tier
   const faulty = table.replace('| 4 | 20 | 0 | 9 |', '| 4 | 20 | 3 | 9 |')
   assert.deepEqual(parseCaveDriveReport(faulty, 1), { ok: false, counted: '2 worlds, 80 drives, 3 stopped short' })
   assert.equal(parseCaveDriveReport('Error: Cannot find module', 1).ok, false)
+
+  // A world with fewer mouths than the report before it is worth a look, though every mouth left can be driven into.
+  const was = { commit: 'a'.repeat(40), output: table.replace('| alpine 7 | 9.81 | 12 |', '| alpine 7 | 9.81 | 14 |') }
+  assert.deepEqual(parseCaveDriveReport(table, 0, was), { ok: false, counted: '2 worlds, 80 drives, 0 stopped short, fewer cave mouths than aaaaaaaaa: alpine 7 12, was 14' })
+  assert.equal(parseCaveDriveReport(was.output, 0, { ...was, output: table }).ok, true)
+  const dir = mkdtempSync(join(tmpdir(), 'mira-cave-kept-'))
+  try {
+    const keep = (of, finished) => writeFileSync(join(dir, `cave-drive-report-${of.repeat(40)}.json`), JSON.stringify({ commit: of.repeat(40), finished, output: of }))
+    keep('a', '2026-12-26T02:00:00-0800'); keep('b', '2026-12-27T02:00:00-0800'); keep('c', '2026-12-28T02:00:00-0800')
+    assert.equal(lastCaveReport('c'.repeat(40), dir).output, 'b')
+    assert.equal(lastCaveReport('d'.repeat(40), join(dir, 'none')), null)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 
   const passing = { tier: 'production', passed: true, checks: [{ name: 'browser-core', ok: true, counted: '5/5' }] }
   const summary = formatSummary({ ...passing, reports: [{ name: 'cave-drive-report', ...parseCaveDriveReport(faulty, 1) }] })

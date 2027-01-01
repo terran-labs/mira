@@ -3,7 +3,7 @@ import { ASPECT } from '../../src/ui/brand/wordmarkMesh'
 import { WORDMARK_STUDY_REST } from '../../src/ui/brand/wordmarkStudy'
 import { describe, expect, it } from 'vitest'
 import { Galaxy, bodyOf, lobbyBannerFit, lobbyBannerFrame, lobbyDrawnPositions, lobbyFrameY, lobbyInkSunFloor, lobbyMarkInkAbove, lobbyOrbitExtent, lobbyOrbitTransform, lobbyWordmarkCenter, orbitalPaths, orbitLayout, overviewProjection, portraitBannerFitTop, restingSceneFit, sceneBottomKeyOf, shortLandscapeOrbitView, wordmarkInkTop } from '../../src/ui/galaxy/Galaxy'
-import { captionBlocked, captionKey, captionLayout, captionMove, captionOptions, captionRows, compactCaptionReturn, discClearance, preferPrevious, type CaptionOption } from '../../src/ui/galaxy/labels'
+import { captionBlocked, captionFadeHeld, captionKey, captionLayout, captionMove, captionOptions, captionRows, compactCaptionReturn, discClearance, preferPrevious, type CaptionOption } from '../../src/ui/galaxy/labels'
 import { orbitLineOpacity } from '../../src/ui/galaxy/orbitSpacing'
 
 describe('lobby portrait framing and subtle orbital traces', () => {
@@ -395,6 +395,18 @@ describe('lobby portrait framing and subtle orbital traces', () => {
     expect(captionMove(true, false, 100)).toBe('reanchor')
   })
 
+  it('lets a name finish a fade that slow frames drew late, and frees its place once it is gone', () => {
+    const held: { until: number; blockUntil: number; underHalf?: boolean } = { until: 400, blockUntil: 220 }
+    captionFadeHeld(held, 230, .7) // still over half: neighbours wait, and so does its own end
+    expect(held.blockUntil).toBeGreaterThan(230)
+    expect(held.until).toBe(400)
+    captionFadeHeld(held, 410, .3) // under half, still seen: it goes on fading, neighbours may come
+    expect(captionMove(true, true, held.until - 410)).toBe('fade')
+    expect(held.blockUntil).toBeLessThan(410)
+    captionFadeHeld(held, 470, 0)
+    expect(captionMove(true, true, held.until - 470)).toBe('reanchor')
+  })
+
   // #747: a world's card open across a rotation. The name's height above the Sun is found at the
   // overview's rest and held while a world is selected; carried over from the other layout it stood
   // the name off a landscape screen. The resize marks it stale and stepMark replaces it once: in
@@ -472,7 +484,8 @@ describe('lobby portrait framing and subtle orbital traces', () => {
       expect(box.y + box.height).toBeLessThan(195)
       expect(wordmarkGlobeWipe(box, rail)).toBe(1)
     }
-    // Then held in the world: the formation's turn and a small tilt do not solve it again.
+    // A manual turn and tilt hold the newly solved height in the world.
+    galaxy['selectionManual'] = true
     for (let frame = 0; frame < 30; frame++) { galaxy['yaw'] = 0.25 - 0.002 * frame; galaxy['pitch'] = 0.16 + 0.001 * frame; creep(); step() }
     expect(galaxy['overviewMarkRise']).toBe(solved)
   })
@@ -551,11 +564,11 @@ describe('lobby portrait framing and subtle orbital traces', () => {
     const rig = (drag: object) => Object.assign(Object.create(Galaxy.prototype), {
       options: { onTap: (id: string, pointer?: boolean) => { taps.push([id, pointer]); return true } },
       pointers: new Map([[1, { x: 100, y: 100 }]]), drag: { id: 1, x: 100, y: 100, moved: false, ...drag }, skipped: null,
-      reduced: { matches: false }, pointAt: () => {}, twinTarget: () => undefined, pointerTarget: () => 'ice',
+      reduced: { matches: false }, pointAt: () => {},
     }) as Galaxy
     const up = { pointerType: 'touch', pointerId: 1, clientX: 101, clientY: 101, timeStamp: 0 } as PointerEvent
     // A tap on the globe, and one that began on a caption: pointer picks.
-    rig({})['up'](up, true)
+    rig({ target: 'ice' })['up'](up, true)
     const canvas = {}
     const caption = Object.assign(rig({ caption: true, target: 'ice' }), { canvas })
     const doc = globalThis.document

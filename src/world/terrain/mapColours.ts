@@ -1,18 +1,21 @@
 /**
  * The world from straight above, for maps (Terrain.mapColourAt): a grid of 0xRRGGBB colours
  * baked once per world, sea and freeze. Its own ground palette by height and slope, snow
- * above the snow line, shore at the waterline, the sea as water or lava, ice when frozen,
+ * above the snow line (on Glacial, wherever the slope holds it), shore at the waterline, the sea as water or lava, ice when frozen,
  * and the lake, pools and rivers. No renderer imports, so tests read it directly.
  */
 import { Vector3 } from 'three/webgpu'
 import type { TerrainData } from './generate'
-import { lavaSurfaceAt } from './lava'
+import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from './glacialFields'
+import { glacialGroundColour, glacialTones, type RGB } from './glacialGround'
+import { lavaSurfaceAt, riverProfileAt } from './lava'
 import { paletteFor, SEA_ICE } from './palettes'
 import {
   BADLANDS_PROVINCE_COLORS, KALRAITH_OBSIDIAN_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
   badlandsProvinces, kalraithObsidianZone, type BadlandsProvinces,
 } from './regionalGeology'
 import { ROAD_WIDTH } from './roadConstants'
+import { obsidianMap } from './obsidianBlades/map'
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC } from './settings'
 import { sampleGrid } from './surface'
@@ -40,23 +43,36 @@ const mixHex = (a: number, b: number, t: number): number => {
   )
 }
 
-/**
- * Bake the grid, row by row from the north-west corner (x and z from -size/2). About 65,000
- * height, slope and liquid reads: 15 to 40 ms on a desktop, once per world and seed.
- */
-export function bakeMapColours(data: TerrainData, sampler: Pick<HeightSampler, 'heightAt' | 'normalAt'>, sea: { sea: number; lava: boolean; frozen: boolean; snow: number },
+const encode = (c: number): number => Math.round(255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055))
+const hexOf = (c: Readonly<RGB>): number => (encode(c[0]) << 16) | (encode(c[1]) << 8) | encode(c[2])
+
+/** A new world needs its first picture immediately. */
+export function bakeMapColours(...args: Parameters<typeof mapColourSteps>): Uint32Array {
+  const steps = mapColourSteps(...args)
+  for (;;) {
+    const row = steps.next()
+    if (row.done) return row.value
+  }
+}
+
+/** Yield between rows so a settled sea can be painted over several frames. */
+export function* mapColourSteps(data: TerrainData, sampler: Pick<HeightSampler, 'heightAt' | 'normalAt'>,
+  /** `open`: on a frozen sea, true where an open lead leaves water (#892). */
+  sea: { sea: number; lava: boolean; frozen: boolean; snow: number; open?: (x: number, z: number) => boolean },
   /** The river lines the water is drawn at (falls.ts waterRiverLines); planned lines if undefined. */
-  rivers?: readonly (readonly { x: number; y: number; z: number }[])[], layers?: MapSurface): Uint32Array {
+  rivers?: readonly (readonly { x: number; y: number; z: number }[])[], layers?: MapSurface): Generator<void, Uint32Array> {
   const n = MAP_GRID, invN = 1 / n, size = data.size, pal = paletteFor(data.settings.look), dry = data.settings.dry > 0
   const summit = Math.max(1, data.layout.summitHeight), invSummit = 1 / summit
   const out = new Uint32Array(n * n), normal = new Vector3()
   const seaLevel = sea.sea, seaLava = sea.lava, seaFrozen = sea.frozen, snowLine = sea.snow
-  const lakeColor = data.settings.kind === KIND_VOLCANIC ? 0xff7a1a : mixHex(pal.seaDeep, pal.seaShallow, 0.6)
   const frozenColor = mixHex(SEA_ICE.old, SEA_ICE.floe, 0.5)
+  const lakeColor = data.settings.kind === KIND_VOLCANIC ? 0xff7a1a
+    : seaFrozen && layers?.ice !== false ? frozenColor : mixHex(pal.seaDeep, pal.seaShallow, 0.6)
   const roadColor = mixHex(pal.roadLight, pal.roadLine, 0.35)
   const roadReach = ROAD_WIDTH * 0.65, invRoadReach = 1 / roadReach
   const hasRoad = data.roadDist.length > 0
   const shoreTop = seaLevel + 6
+  const glass = layers?.terrain === false ? undefined : obsidianMap(data.bladeClusters ?? [], data.fireShelves ?? [], size, n)
   const groundDark = pal.groundDark, groundLight = pal.groundLight
   const rockDark = pal.rockDark, shore = pal.shore, snow = pal.snow
   const seaDeep = pal.seaDeep, seaShallow = pal.seaShallow
@@ -71,11 +87,15 @@ export function bakeMapColours(data: TerrainData, sampler: Pick<HeightSampler, '
   const neutral = 0x28303c
   const isKalraith = data.settings.look === LOOK_KALRAITH
   const isBadlands = data.settings.look === LOOK_BADLANDS
+  // Glacial's three grounds are laid by slope and the glacier's field, as its shader lays them (#1441).
+  const glacial = data.settings.look === LOOK_GLACIAL ? glacialFieldPhases(data.seed) : null
+  const glacialRock = glacial ? hexOf(glacialTones().rock) : 0, glacialAt: RGB = [0, 0, 0]
   const badProv: BadlandsProvinces = { painted: 1, alkali: 0, basalt: 0, hoodoo: 0 }
   const caverns = data.caverns
   const hasCaverns = Boolean(caverns && caverns.length > 0)
   const cavLocal = { s: 0, t: 0 }
   for (let iz = 0; iz < n; iz++) {
+    if (iz > 0 && iz % (n / 4) === 0) yield
     const z = ((iz + 0.5) * invN - 0.5) * size
     const rowOffset = iz * n
     for (let ix = 0; ix < n; ix++) {
@@ -110,7 +130,7 @@ export function bakeMapColours(data: TerrainData, sampler: Pick<HeightSampler, '
         else if (seaLava) {
           const d = 1 + (h - seaLevel) / 30
           c = mixHex(0x2a0703, 0xff7a1a, 0.35 + 0.4 * (d > 0 ? d : 0))
-        } else if (seaFrozen && layers?.ice !== false) {
+        } else if (seaFrozen && layers?.ice !== false && !sea.open?.(x, z)) {
           c = frozenColor
         } else {
           c = mixHex(seaDeep, seaShallow, 1 + (h - seaLevel) / 40)
@@ -119,7 +139,9 @@ export function bakeMapColours(data: TerrainData, sampler: Pick<HeightSampler, '
         const slope = roofSlope >= 0 ? roofSlope : 1 - sampler.normalAt(x, z, normal).y
         c = mixHex(groundDark, groundLight, 0.3 + 0.6 * (h > 0 ? h : 0) * invSummit)
         if (slope > 0.12) c = mixHex(c, rockDark, (slope - 0.12) * 4)
-        if (isKalraith) {
+        if (glacial) {
+          c = layers?.snow === false ? glacialRock : hexOf(glacialGroundColour(sampleGlacialField(x, z, size, glacial), slope, glacialAt))
+        } else if (isKalraith) {
           const obs = kalraithObsidianZone(x, z, size)
           if (obs > 0.01) c = mixHex(c, slope > 0.16 ? KALRAITH_OBSIDIAN_COLORS.rockDark : KALRAITH_OBSIDIAN_COLORS.groundLight, obs * 0.9)
         } else if (isBadlands) {
@@ -130,12 +152,13 @@ export function bakeMapColours(data: TerrainData, sampler: Pick<HeightSampler, '
         }
         if (layers?.terrain === false) c = neutral
         if (layers?.shore !== false && !dry && h < shoreTop) c = mixHex(c, shore, (shoreTop - h) * 0.25)
-        if (layers?.snow !== false && h > snowLine && slope < 0.48) {
+        if (!glacial && layers?.snow !== false && h > snowLine && slope < 0.48) {
           const snowSlope = (0.48 - slope) / 0.26
           const sFactor = snowSlope < 1 ? snowSlope : 1
           const hFactor = (h - snowLine) / 30
           c = mixHex(c, snow, (hFactor < 1 ? hFactor : 1) * sFactor)
         }
+        if (glass?.[rowOffset + ix]) c = mixHex(c, 0x110f0e, 0.87)
         if (hasRoad && layers?.roads !== false) {
           const rd = sampleGrid(data, data.roadDist, x, z)
           if (rd < roadReach) {
@@ -143,10 +166,11 @@ export function bakeMapColours(data: TerrainData, sampler: Pick<HeightSampler, '
           }
         }
         // Lake, pools and rivers above the sea: lava on a volcano's world, else water.
-        if (inland && lavaSurfaceAt(lavaData, x, z, -Infinity, rivers) > h - 0.5) c = lakeColor
+        if (inland && lavaSurfaceAt(lavaData, x, z, -Infinity, rivers, undefined, riverProfileAt) > h - 0.5) c = lakeColor
       }
       out[rowOffset + ix] = c
     }
+    yield
   }
   return out
 }

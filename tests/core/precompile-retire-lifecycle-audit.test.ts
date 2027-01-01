@@ -223,7 +223,6 @@ describe('core precompile, retire, LobbyWarm, deviceLoss, and Game lifecycle', (
     const qualityDispose = vi.fn()
     const stopViewport = vi.fn()
     const unparam = vi.fn()
-    const climbHoldDispose = vi.fn()
     g.renderer = { setAnimationLoop: setLoop, _animation: { stop: stopAnim } }
     g.started = true
     g.paused = false
@@ -239,7 +238,6 @@ describe('core precompile, retire, LobbyWarm, deviceLoss, and Game lifecycle', (
     g.quality = { dispose: qualityDispose }
     g.stopViewportWatch = stopViewport
     g.unparam = unparam
-    g.climbHold = { dispose: climbHoldDispose }
 
     const order: string[] = []
     const sys1 = { dispose: () => { order.push('first') } }
@@ -259,7 +257,6 @@ describe('core precompile, retire, LobbyWarm, deviceLoss, and Game lifecycle', (
     expect(qualityDispose).toHaveBeenCalledTimes(1)
     expect(stopViewport).toHaveBeenCalledTimes(1)
     expect(unparam).toHaveBeenCalledTimes(1)
-    expect(climbHoldDispose).toHaveBeenCalledTimes(1)
     expect(onMeshDispose).toHaveBeenCalledTimes(1)
     expect(retiredCounts()).toEqual({ pending: 0, kept: 0 })
 

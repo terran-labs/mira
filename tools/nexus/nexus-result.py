@@ -79,14 +79,21 @@ def main(argv):
         print(__doc__)
         return 2
     commit, verdict, t, v, o, log, wall = argv
-    path = write('suite-reused' if os.environ.get('NEXUS_CHECKOUT') == 'reused' else 'suite', commit, wall, {
+    payload = {
         'kind': 'nexus-suite', 'verdict': verdict, 'vitestLog': f'{log}-vitest.log',  # whole, for the weekly test report (#1103)
         'checks': {
             'typecheck': {'exit': int(t), 'output': kept(f'{log}-typecheck.log')},
             'unit-suite': {'exit': int(v), 'output': kept(f'{log}-vitest.log')},
             'tool-tests': {'exit': int(o), 'output': kept(f'{log}-tools.log')},
         },
-    })
+    }
+    timeouts_path = Path(f'{log}-timeouts.json')
+    if timeouts_path.exists():
+        try:
+            payload['shortTimeouts'] = json.loads(timeouts_path.read_text(errors='replace'))
+        except ValueError:
+            pass
+    path = write('suite-reused' if os.environ.get('NEXUS_CHECKOUT') == 'reused' else 'suite', commit, wall, payload)
     print(f'NEXUS SUITE RESULT {path}')
     return 0
 

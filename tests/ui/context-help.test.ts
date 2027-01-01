@@ -22,11 +22,11 @@ describe('contextual help', () => {
       expect(ids(state)).toEqual(['vehicles'])
     }
   })
-  it('suppresses Switch vehicle while the Grapple cord is attached so V has one meaning (#735)', () => {
+  it('keeps Switch vehicle available while grappling (#1727)', () => {
     for (const touch of [false, true]) {
       expect(ids({ kind: 'buggy', touch, nearPad: true, grappleAttached: false })).toEqual(['vehicles'])
-      expect(ids({ kind: 'buggy', touch, nearPad: true, grappleAttached: true })).toEqual([])
-      expect(ids({ kind: 'buggy', touch, nearPad: true, grappleAttached: true, locked: true })).toEqual(['unlock'])
+      expect(ids({ kind: 'buggy', touch, nearPad: true, grappleAttached: true })).toEqual(['vehicles'])
+      expect(ids({ kind: 'buggy', touch, nearPad: true, grappleAttached: true, locked: true })).toEqual(['vehicles', 'unlock'])
     }
   })
   it.each([[false, false], [true, false], [true, true]])('names the next mode and flight controls for touch=%s intro=%s', (touch, jetIntro) => {
@@ -55,6 +55,11 @@ describe('contextual help', () => {
     expect(ids({ touch: true })).toEqual(['jet.throttle', 'jet.mode'])
     expect(helpEntries({ ...base, touch: true, jetIntro: true }).flatMap(e => e.caps)).toEqual(['THR +', 'THR −', 'MODE'])
     expect(helpEntries({ ...base, touch: true, kind: 'buggy', sunk: 'zorb', canFlip: true }).map(e => e.caps[0])).toEqual(['ZORB', 'FLIP'])
+    expect(helpEntries({ ...base, touch: true, kind: 'buggy', canLift: true })).toMatchObject([{ caps: ['LIFT'], action: 'flip' }])
+    expect(helpEntries({ ...base, locked: true, kind: 'buggy', canLift: true })[0]).toMatchObject({ caps: ['U'], text: 'Lift me out' })
+    // Walled in and pushing: one answer, the one that always works (#542, #1115).
+    expect(helpEntries({ ...base, locked: true, kind: 'buggy', canLift: true, wedged: true }).filter(e => e.kind === 'prompt').map(e => e.id)).toEqual(['lift'])
+    expect(helpEntries({ ...base, locked: true, kind: 'buggy', wedged: true }).filter(e => e.kind === 'prompt').map(e => e.id)).toEqual(['zorb'])
   })
 })
 

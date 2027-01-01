@@ -1,18 +1,6 @@
 import { frameTimestampOwners } from '../../core/frameProfiler'
-import type { Object3D, WebGPURenderer } from 'three/webgpu'
-
-// Three's timestamp API reports a query for each render context. Adjacent
-// passes share a context, so capture each query ID while that quad is drawn.
-interface TimestampBackend {
-  trackTimestamp: boolean
-  device?: { features: { has(feature: string): boolean } }
-  disjoint?: unknown
-  getTimestampUID(context: unknown): string
-  hasTimestampQuery(id: string): boolean
-  getTimestamp(id: string): number
-  resolveTimestampsAsync(type: 'render'): Promise<unknown>
-}
-interface TimedQuad { _quadMesh?: Object3D }
+import { timeRenderPasses } from '../../core/gpuTiming'
+import type { WebGPURenderer } from 'three/webgpu'
 
 export class GlassTiming {
   visible = false
@@ -22,9 +10,6 @@ export class GlassTiming {
   private next = 0
   private pending = false
   private generation = 0
-  private readonly ids = new Set<string>()
-  private readonly quads: Object3D[] = []
-  private readonly prevHandlers: Object3D['onAfterRender'][] = []
 
   reset(): void {
     this.generation++
@@ -33,7 +18,6 @@ export class GlassTiming {
     this.ms = null
     this.sampledAt = -Infinity
     this.next = 0
-    this.ids.clear()
   }
 
   draw(renderer: WebGPURenderer, pipeline: { render(): void }, blurPasses: readonly object[]) {
@@ -48,55 +32,31 @@ export class GlassTiming {
       return
     }
     this.next = started + 600
-    const backend = renderer.backend as unknown as TimestampBackend
-    if (!backend.trackTimestamp && !backend.device?.features.has('timestamp-query') && !backend.disjoint) {
-      pipeline.render()
-      return
+    // Both blur targets must draw. The final composite is shared with the game.
+    const targets = new Set<object>()
+    for (const pass of blurPasses) {
+      const target = (pass as { renderTarget?: object }).renderTarget
+      if (target) targets.add(target)
     }
-    // Only these draws disappear with glass. The game renders its final composite either way.
-    const quads = this.quads, prevHandlers = this.prevHandlers
-    quads.length = 0; prevHandlers.length = 0
-    for (let i = 0; i < count; i++) {
-      const quad = (blurPasses[i] as TimedQuad)._quadMesh
-      if (!quad) { quads.length = 0; pipeline.render(); return }
-      quads.push(quad)
-    }
-    const ids = this.ids
-    ids.clear()
-    const tracking = backend.trackTimestamp
+    const finish = targets.size === count && timeRenderPasses(renderer, targets)
+    if (!finish) { pipeline.render(); return }
+    this.pending = true
+    this.ms = null
+    const gen = this.generation
     try {
-      backend.trackTimestamp = true
-      for (let i = 0; i < count; i++) {
-        const quad = quads[i]
-        const previous = quad.onAfterRender
-        prevHandlers.push(previous)
-        quad.onAfterRender = function (...args) {
-          previous.apply(this, args)
-          const context = (renderer as unknown as { _currentRenderContext: unknown })._currentRenderContext
-          const uid = backend.getTimestampUID(context)
-          if (uid) ids.add(uid)
-        }
-      }
       pipeline.render()
-      this.pending = true
-      this.ms = null
-      const gen = this.generation
-      void backend.resolveTimestampsAsync('render').then(() => {
-        if (gen !== this.generation || ids.size !== count) return
+    } finally {
+      void finish().then(passes => {
+        if (gen !== this.generation || passes.length !== count) return
         let sum = 0
-        for (const id of ids) {
-          if (!backend.hasTimestampQuery(id)) return
-          const value = backend.getTimestamp(id)
-          if (!(value > 0) || !Number.isFinite(value)) return
-          sum += value
+        for (const pass of passes) {
+          if (!pass || !(pass.delta > 0) || !Number.isFinite(pass.delta)) return
+          sum += pass.delta
         }
         this.ms = sum
         this.sampledAt = started
-      }).catch(() => {}).finally(() => { if (gen === this.generation) this.pending = false })
-    } finally {
-      for (let i = 0; i < prevHandlers.length; i++) quads[i].onAfterRender = prevHandlers[i]
-      quads.length = 0; prevHandlers.length = 0
-      backend.trackTimestamp = tracking
+      }).catch(() => { /* An unavailable measurement leaves the sample empty. */ })
+        .finally(() => { if (gen === this.generation) this.pending = false })
     }
   }
 }

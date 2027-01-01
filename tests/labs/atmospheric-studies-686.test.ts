@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { DEFAULT_LATITUDE, SUMMER_DECLINATION, sunDirection } from '../../src/world/sky/skyMath'
 import { params } from '../../shared/params'
 import { RECIPE_IDS } from '../../shared/recipes'
+import { planetById } from '../../src/world/planetRecipes'
 import '../../shared/previewParams'
 import '../../src/world/planets'
 import {
@@ -82,6 +84,16 @@ describe('Solar Lab Atmospheric Studies (#686)', () => {
       hour: '5.75',
       seed: '7',
     })
+  })
+
+  it('keeps Dawn and Sunset near the horizon and opens the Mire baseline at its recipe hour', () => {
+    const height = (hour: number) => sunDirection(hour, DEFAULT_LATITUDE, 0, [0, 0, 0], SUMMER_DECLINATION)[1]
+    for (const preset of ATMOSPHERE_HOUR_PRESETS) {
+      if (preset.id === 'dawn' || preset.id === 'sunset') expect(Math.abs(height(preset.hour))).toBeLessThan(.15)
+    }
+    const mire = studiesForPlanet('swamp')[0].suggestedHour
+    expect(mire).toBe(planetById('swamp')!.values['sun.timeOfDay'])
+    expect(height(mire)).toBeGreaterThan(0)
   })
 
   it('provides curated finite presets for every biome with Karaith (Obsidian) highlighted by 5 styles', () => {

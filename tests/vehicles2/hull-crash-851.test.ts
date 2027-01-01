@@ -27,7 +27,7 @@ function fly(kind: VehicleKind, wall: boolean) {
   return null
 }
 
-/** Drop `kind` on its roof at 12 m/s onto rolling ground, the heightfield the game drives on, and report the first blow. */
+/** Drop `kind` upside down from about 6 m up, already falling at 12 m/s, onto rolling ground, the heightfield the game drives on, and report the first blow. */
 function fallOnRoof(kind: VehicleKind) {
   const h = harness(9.81, false), resolution = 65, cell = 4, size = (resolution - 1) * cell
   const heights = new Float32Array(resolution * resolution)
@@ -56,6 +56,10 @@ it.each(kinds.filter(kind => kind !== 'rey'))('%s hits a wall in the air and it 
 it.each(kinds)('%s is jerked by a tow in the open and it is not a crash', kind => {
   expect(fly(kind, false)).toEqual({ step: 20, crash: false })
 })
-it.each(kinds)('%s comes down on its roof on open ground and it is a crash', kind => {
+// Not Rey: his board turns him level before the ground (the owner, 31 December 2026, #1753).
+it.each(kinds.filter(kind => kind !== 'rey'))('%s comes down on its roof on open ground and it is a crash', kind => {
   expect(fallOnRoof(kind)).toEqual({ wheels: 0, crash: true })
+})
+it('rey, dropped upside down, is level before the ground and it is no crash', () => {
+  expect(fallOnRoof('rey')?.crash ?? false).toBe(false)
 })

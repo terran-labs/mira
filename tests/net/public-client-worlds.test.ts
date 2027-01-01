@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { roomWsUrl } from '../../src/net'
-import { clearPublicWorldClaim, createPublicWorld, lookupPublicWorld, publicWorldClaim } from '../../src/net/publicWorlds'
+import { CLOSE_EJECTED, CLOSE_ROOM_UNAVAILABLE } from '../../shared/protocol'
+import { worldSeed } from '../../shared/params'
+import { NetClient, roomWsUrl } from '../../src/net'
+import { defaultReportTransport, setReportTransport } from '../../src/net/analytics'
+import { clearPublicWorldClaim, createPublicWorld, lookupPublicWorld, publicWorldClaim, resolvePublicWorldLink } from '../../src/net/publicWorlds'
 import { LobbyAddress } from '../../src/ui/LobbyAddress'
 
 const room = 'public-alpine#1025~3dc0856d-e59d-4239-83c5-db296a418104'
@@ -11,6 +14,7 @@ const world = { room, recipeId: 'alpine', ...proposal }
 const worldCode = 'alpine.843~world.nameSeed=6482'
 
 beforeEach(() => {
+  setReportTransport(() => {})
   const store = new Map<string, string>()
   vi.stubGlobal('sessionStorage', {
     getItem: (key: string) => store.get(key) ?? null,
@@ -19,8 +23,113 @@ beforeEach(() => {
   })
 })
 afterEach(() => {
+  setReportTransport(defaultReportTransport)
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+})
+
+describe('retired public world links', () => {
+  const link = new URLSearchParams({ room, world: worldCode })
+  const missing = () => new Response(null, { status: 404 })
+  const reserve = (_url: string, init: RequestInit) => Response.json({
+    ...JSON.parse(String(init.body)), room: replacement, expiresAt: Date.now() + 30_000, ttlMs: 30_000,
+  })
+
+  it('reopens the linked seed pair under a new identity and never reuses the retired proof', async () => {
+    const request = vi.fn(reserve).mockImplementationOnce(missing)
+    vi.stubGlobal('fetch', request)
+    const result = await resolvePublicWorldLink(room, link)
+    expect(result).toMatchObject({ room: replacement, recovered: 'alpine', world: proposal })
+    expect(request).toHaveBeenCalledTimes(2)
+    const body = JSON.parse(String(request.mock.calls[1][1].body))
+    expect(body).toEqual({ ...proposal, recipeId: 'alpine', attempt: expect.any(String) })
+    expect(publicWorldClaim(replacement)).toBe(body.attempt)
+    expect(publicWorldClaim(room)).toBeUndefined()
+    await resolvePublicWorldLink(replacement, link)
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['', 'ice.843', 'alpine.0', 'alpine.1000000', 'alpine.123bad'])('uses ordinary assignment without creating a world for "%s"', async world => {
+    const request = vi.fn(missing)
+    vi.stubGlobal('fetch', request)
+    expect(await resolvePublicWorldLink(room, new URLSearchParams({ world }))).toMatchObject({ room: 'public-alpine' })
+    expect(request).toHaveBeenCalledOnce()
+  })
+
+  it.each(['capacity', 'proposal-conflict'])('does not retry a rejected reservation (%s)', async code => {
+    const request = vi.fn().mockReturnValueOnce(missing()).mockReturnValueOnce(Response.json({ code }, { status: 409 }))
+    vi.stubGlobal('fetch', request)
+    expect(await resolvePublicWorldLink(room, link)).toMatchObject({ room: 'public-alpine' })
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+
+  it('never creates on an offline lookup or trusts edited seeds over a live directory entry', async () => {
+    const request = vi.fn().mockRejectedValueOnce(new TypeError('offline')).mockReturnValueOnce(Response.json(world))
+    vi.stubGlobal('fetch', request)
+    await expect(resolvePublicWorldLink(room, link)).rejects.toMatchObject({ code: 'request-failed' })
+    expect(await resolvePublicWorldLink(room, new URLSearchParams({ world: 'alpine.123' }))).toEqual({ room, world })
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+
+  function connectedClient() {
+    return Object.assign(Object.create(NetClient.prototype), {
+      ctx: { room, onPublicRoomRecovery: vi.fn() }, assignedRoom: room, arrivalSpawnNeeded: false,
+      conn: { open: vi.fn(), close: vi.fn() }, unsentWorld: new Map(), onDisconnect: vi.fn(), stoppedHere: vi.fn(),
+    })
+  }
+
+  it('reconnects a driver on the same seed without a fresh spawn and bounds replacement attempts', async () => {
+    const reports: string[] = []
+    setReportTransport(body => reports.push(body))
+    const request = vi.fn(reserve)
+    vi.stubGlobal('fetch', request)
+    const net = connectedClient()
+    net.onRoomRefused(CLOSE_ROOM_UNAVAILABLE)
+    expect(net.conn.close).toHaveBeenCalledOnce()
+    await vi.waitFor(() => expect(net.conn.open).toHaveBeenCalledOnce())
+    expect(JSON.parse(String(request.mock.calls[0][1].body)).seed).toBe(worldSeed.value)
+    expect(net.ctx.onPublicRoomRecovery).toHaveBeenCalledWith(replacement)
+    expect(reports.map(body => JSON.parse(body))).toEqual([expect.objectContaining({ kind: 'room_move', code: CLOSE_ROOM_UNAVAILABLE })])
+    expect(reports.join('')).not.toContain(room)
+    expect(net.arrivalSpawnNeeded).toBe(false)
+    expect(net.offlineArrival).toBe('waiting')
+    net.onRoomRefused(CLOSE_ROOM_UNAVAILABLE)
+    await vi.waitFor(() => expect(net.conn.open).toHaveBeenCalledTimes(2))
+    expect(request).toHaveBeenCalledOnce()
+    expect(net.room).toBe('public-alpine')
+    expect(publicWorldClaim(replacement)).toBeUndefined()
+    expect(net.stoppedHere).not.toHaveBeenCalled()
+  })
+
+  it('stops on ejection and never lets a late reservation undo a banishment', async () => {
+    const request = vi.fn(reserve)
+    vi.stubGlobal('fetch', request)
+    const ejected = connectedClient()
+    ejected.onRoomRefused(CLOSE_EJECTED)
+    expect(request).not.toHaveBeenCalled()
+    expect(ejected.stoppedHere).toHaveBeenCalledOnce()
+    expect(ejected.conn.open).not.toHaveBeenCalled()
+    const net = connectedClient()
+    net.onRoomRefused(CLOSE_ROOM_UNAVAILABLE)
+    net.onEjected({ by: 0, banish: 'permanent', seconds: null })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(net.stoppedHere).toHaveBeenCalledOnce()
+    expect(net.conn.open).not.toHaveBeenCalled()
+    expect(publicWorldClaim(replacement)).toBeUndefined()
+  })
+
+  it('refuses the world of a mismatched welcome, and asks again for its own (#1443)', () => {
+    const request = vi.fn()
+    vi.stubGlobal('fetch', request)
+    const net = Object.assign(connectedClient(), { mics: new Map(), busyRetries: 0 })
+    net.conn.reconnectSoon = vi.fn()
+    for (let i = 0; i < 9; i++) net.onMessage({ type: 'welcome', room: replacement, params: {} })
+    expect(net.stoppedHere).not.toHaveBeenCalled()
+    expect(net.room).toBe(room)
+    expect(net.conn.reconnectSoon).toHaveBeenCalledTimes(9)
+    expect(net.conn.reconnectSoon).toHaveBeenLastCalledWith(5000)
+    expect(request).not.toHaveBeenCalled()
+  })
 })
 
 describe('generated public world identity', () => {

@@ -3,7 +3,7 @@ import { defineParam } from '../../../shared/params'
 /** The arrow over your own vehicle toward what you picked in Search (#1155). Yours only. */
 export const guideArrow = defineParam<boolean>({ id: 'hud.guideArrow', label: 'Guide arrow over my vehicle', group: 'Interface', scope: 'client', default: true })
 export const guideArrowSize = defineParam<number>({ id: 'hud.guideArrowSize', label: 'Guide arrow size', group: 'Interface', scope: 'client', default: 1, min: 0.5, max: 2, step: 0.05 })
-/** Hue in degrees, shared by the arrow, the minimap's marker and the chip. 38 is amber: Tag's gem is green. */
+/** Hue in degrees, shared by the arrow, the minimap's marker and the chip. 38 is amber: Tag's locator is emerald. */
 export const guideHue = defineParam<number>({ id: 'hud.guideHue', label: 'Guide marker colour', group: 'Interface', scope: 'client', default: 38, min: 0, max: 360, step: 1 })
 
 /** The guide's colour as '#rrggbb', bright enough to read over any world. */

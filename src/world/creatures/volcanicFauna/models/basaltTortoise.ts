@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { drain } from '../../../../core/sliced'
 import type { LegSpec } from '../../plan'
 import type { CreaturePose } from '../../pose'
 import { solveLimb, standLeg, type CreatureRig } from '../../rig'
@@ -45,9 +46,18 @@ function packHide(surface: THREE.BufferGeometry) {
 }
 
 export function basaltTortoise(ctx: Coat, root: THREE.Group, variant = 0) {
+  return drain(basaltTortoiseSteps(ctx, root, variant))
+}
+
+export function* basaltTortoiseSteps(ctx: Coat, root: THREE.Group, variant = 0) {
+  // Slow, heavy basalt carapace (<= 0.31 m/s) stays well inside Zero-MRT TAAU's variance
+  // clamp; dropping 92% of temporal history (#1307, meant for fast thin wings) strips AA
+  // off the emissive shell seams on High (#1318).
+  root.userData.steadyTemporal = true
   const trunk = joint(root,'Basalt trunk',0,.44)
   const torso = joint(trunk,'Shell bed',0,-.44)
   const shell = pillowBasalt(ctx,torso,variant)
+  yield
   const neck = joint(torso,'Neck',.536,.423)
   const throat = joint(neck,'Throat',.144,-.038)
   const nape = joint(throat,'Nape',.154,.011)
@@ -92,6 +102,7 @@ export function basaltTortoise(ctx: Coat, root: THREE.Group, variant = 0) {
   },{rings:13,nearRings:14,farRings:6,steps:2,grain:1.4,fixedUp:[0,1,0],sockets:legs.map(l=>l.socket)})
 
   const down = point(0,-1)
+  yield
   for (const {upper,lower,cannon,foot,spec,socket} of legs) {
     const {fore,footX:x,footZ:z,hipX,hipZ} = spec
     const s = Math.sign(z), knee = .57*lower.position.x+.43*x
@@ -118,7 +129,7 @@ export function basaltTortoise(ctx: Coat, root: THREE.Group, variant = 0) {
       (p,h)=>mix(clay,sand,.73+.18*h),{rings:5,steps:1,near:'only',fixedUp:[0,1,0]})
     }
   }
-  hide.finish(false,packHide)
+  yield* hide.finishSteps(false,packHide)
 
   const skull = fixed(root,head)
   const face = new Sculpt(ctx,head,'Beak and lids',false,skull)
@@ -137,9 +148,9 @@ export function basaltTortoise(ctx: Coat, root: THREE.Group, variant = 0) {
     (_p,h)=>mix(pupil,umber,.73*smooth(-h,.2,.97)),{rings:8,steps:2,near:true})
     gloss.oval([.008,.008,s*.146],[.004,.004,.002],0xf4e1bc,0,5,'only')
   }
-  face.finish()
-  gloss.finish()
-  const goal = {at:point(0),turn:new THREE.Quaternion(),pole:point(0)}
+  yield* face.finishSteps()
+  yield* gloss.finishSteps()
+  const goal = {at:point(0),turn:new THREE.Quaternion(),pole:point(0),walk:1}
   const pad = point(0), fold = new THREE.Quaternion(), up = point(0,1), across = point(0,0,1)
   shell.userData.volcanicLight = .21
   return {rig,nose,eyes,shellLength:1.68,
@@ -188,6 +199,7 @@ export function basaltTortoise(ctx: Coat, root: THREE.Group, variant = 0) {
           goal.turn.multiply(fold.setFromAxisAngle(up,side*(fore ? 1.26 : -.41)*foldIn))
         }
         goal.pole.set(fore ? -1 : 1,0,side*foldIn)
+        goal.walk = 1-foldIn // it takes over from the stride, and its bones would spin as it does
         solveLimb(leg,root,spec,goal)
       }
 

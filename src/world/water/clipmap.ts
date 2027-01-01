@@ -189,6 +189,10 @@ export class Clipmap {
   private _material: THREE.Material
   private _renderOrder = 0
   private lastMinGround: ((cx: number, cz: number, halfExtent: number) => number) | undefined
+  /** 1 where the ground buries a level (`update`). */
+  private readonly buried: Uint8Array
+  /** The levels that may be drawn, as bits (`show`). */
+  private shown = -1
   private lastInX = Number.NaN
   private lastInZ = Number.NaN
   private lastInY = Number.NaN
@@ -212,6 +216,18 @@ export class Clipmap {
       }
       if (Number.isFinite(this.lastSnapY[l])) this.bakeIceRing(l, this.lastSnapX[l], this.lastSnapZ[l], this.lastSnapY[l])
     }
+  }
+
+  /**
+   * The ground under it was shaped (#542). The next `update` asks again which rings lie buried: the sea in a pit dug through
+   * a hill stayed away until the camera had moved on. `shore`: the ice's edge moved too, and its rings read it again.
+   */
+  reground(shore: boolean): void {
+    this.lastMinGround = undefined
+    const ground = this.iceGround
+    if (!shore || !ground) return
+    this.setIceGround(undefined)
+    this.setIceGround(ground)
   }
 
   private bakeIceRing(level: number, cx: number, cz: number, y: number) {
@@ -238,6 +254,7 @@ export class Clipmap {
     this.lastSnapX = new Float64Array(layout.levels).fill(Number.NaN)
     this.lastSnapZ = new Float64Array(layout.levels).fill(Number.NaN)
     this.lastSnapY = new Float64Array(layout.levels).fill(Number.NaN)
+    this.buried = new Uint8Array(layout.levels)
     const positions = gridPositions(layout.cells)
     // Shared settled-water vertex attributes (~108 KB total across all clipmap rings and hole
     // variants) so Ocean, horizon apron, and Inland water share one vertex layout and one 166 KB
@@ -269,7 +286,10 @@ export class Clipmap {
         geometry.setAttribute('churn', churnZero)
         geometry.setAttribute('edge', far1)
         geometry.setAttribute('confluence', ones2)
-        geometry.setIndex(clipmapIndices(layout.cells, ((v / 3) | 0) - 1, (v % 3) - 1, l > 0))
+        // Only the centre is solid. Every outer ring has the same nine
+        // holes. Copy the typed indices and keep independent GPU buffers.
+        geometry.setIndex(l > 1 ? this.geometries[1][v].getIndex()!.clone()
+          : clipmapIndices(layout.cells, ((v / 3) | 0) - 1, (v % 3) - 1, l > 0))
         // Displacement is in the vertex shader: give culling a sphere round the whole level.
         geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), radius)
         variants.push(geometry)
@@ -294,6 +314,11 @@ export class Clipmap {
     if (order === this._renderOrder) return
     this._renderOrder = order
     for (let i = 0; i < this.meshes.length; i++) this.meshes[i].renderOrder = order
+  }
+
+  /** Whether the sun's shadows fall on it: on ice, never on water or lava (#1026). */
+  set receiveShadow(on: boolean) {
+    for (let i = 0; i < this.meshes.length; i++) this.meshes[i].receiveShadow = on
   }
 
   get material(): THREE.Material {
@@ -352,14 +377,10 @@ export class Clipmap {
         const geometry = this.geometries[l][(ox + 1) * 3 + (oz + 1)]
         if (mesh.geometry !== geometry) mesh.geometry = geometry
       }
-      if (minGround && l < levels - 1) {
-        if (moved || groundChanged) {
-          const want = minGround(cx, cz, halfCells * cell) <= y + 8
-          if (mesh.visible !== want) mesh.visible = want
-        }
-      } else if (!mesh.visible) {
-        mesh.visible = true
-      }
+      if (!minGround || l === levels - 1) this.buried[l] = 0
+      else if (moved || groundChanged) this.buried[l] = minGround(cx, cz, halfCells * cell) <= y + 8 ? 0 : 1
+      const want = this.buried[l] === 0 && (this.shown >> l & 1) === 1
+      if (mesh.visible !== want) mesh.visible = want
       fx = cx
       fz = cz
       prevMoved = moved
@@ -370,6 +391,30 @@ export class Clipmap {
     this.outerOut.z = fz
     this.outerOut.half = halfCells * (cell * 0.5)
     return this.outerOut
+  }
+
+  /** Draw only the levels whose bits are set in `levels` (`levelsBetween`), of those the ground does not bury. All of them to begin with. */
+  show(levels: number): void {
+    this.shown = levels
+    for (let l = 0; l < this.meshes.length; l++) {
+      const mesh = this.meshes[l], want = this.buried[l] === 0 && (levels >> l & 1) === 1
+      if (mesh.visible !== want) mesh.visible = want
+    }
+  }
+
+  /**
+   * The levels that cover any of the square ring from `near` to `far` metres from the point `update` centres on,
+   * as bits. A level's centre lies within one of its cells of that point, so each is taken a cell wider all round.
+   */
+  levelsBetween(near: number, far: number): number {
+    const half = this.layout.cells * 0.5
+    let bits = 0, inner = 0, cell = this.layout.base
+    for (let l = 0; l < this.layout.levels; l++) {
+      if (near <= (half + 1) * cell && far >= inner) bits |= 1 << l
+      inner = (half - 1) * cell
+      cell *= 2
+    }
+    return bits
   }
 
   get vertexCount(): number { return clipmapVertices(this.layout) }

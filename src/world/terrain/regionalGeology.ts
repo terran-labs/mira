@@ -20,19 +20,45 @@ const smooth = (lo: number, hi: number, x: number): number => {
   return t * t * (3 - 2 * t)
 }
 
+/** How much of the ground is glass at most: the soil under it shows through the rest, and its red is strong enough to see. */
+export const KALRAITH_GLASS_COVER = 0.95
+
+/** sRGB, from the cooling walls to the narrow pool at the bottom of a fracture. */
+export const RIFT = { ember: 0xa52203, molten: 0xff6904, core: 0xffbd35 } as const
+
 /** Palette colors for Kalraith's regional obsidian provinces (hex sRGB, matching #696 `palettes.ts`). */
 export const KALRAITH_OBSIDIAN_COLORS = {
-  groundDark: 0x262133,
-  groundLight: 0x453d56,
-  rockDark: 0x1d1927,
-  rockLight: 0x4d4460,
-  facetDeep: 0x13101c,
-  facetEdge: 0x5c5378,
+  groundDark: 0x252728,
+  groundLight: 0x454a4c,
+  rockDark: 0x171a1c,
+  rockLight: 0x484e52,
+  facetDeep: 0x101314,
+  facetEdge: 0x777f82,
+  seamGlow: RIFT.molten,
   /** Compacted dark crushed obsidian / slate-basalt gravel for roads crossing obsidian provinces (#690). */
   roadDark: 0x3b3449,
   roadLight: 0x564c68,
-  seamGlow: 0xff3278,
 } as const
+
+/** Ash settles on low, gentle ground. Inside a flow province only the lowest shelves
+ * retain it. The volcanic grid already includes lava banks and cone flanks (lava.ts).
+ * Build the same expression with numbers for roots and TSL nodes for the terrain. */
+export function soilClassifier<T>(
+  ramp: (low: number, high: number, value: T) => T,
+  mul: (a: T, b: T) => T,
+  invert: (a: T) => T,
+) {
+  return (y: T, up: T, volcanic: T, flow: T): T => {
+    const basin = invert(ramp(34, 62, y))
+    const deposit = ramp(0.91, 0.985, up)
+    const weathered = invert(ramp(0.16, 0.62, volcanic))
+    const exposedFlow = mul(flow, ramp(12, 21, y))
+    return mul(mul(basin, deposit), mul(weathered, invert(exposedFlow)))
+  }
+}
+
+export const volcanicSoilShare = soilClassifier<number>(smooth, (a, b) => a * b, a => 1 - a)
+export const ROOT_SOIL = 0.94
 
 /** Compacted dark volcanic earth / ash tones for roads across Kalraith's Martian-rust soil provinces (#690). */
 export const KALRAITH_SOIL_ROAD_COLORS = {
@@ -56,6 +82,13 @@ export const BADLANDS_PROVINCE_COLORS = {
 
 /** Surface roughness targets for Kalraith obsidian glass and Badlands regional geologies. */
 export const KALRAITH_OBSIDIAN_GLOSS = 0.34
+/**
+ * How upright ground stands (its normal's height) where bare glass counts as a sheared face, and where it lies open; and how
+ * much of the sun's own highlight each keeps. An open slope throws a low sun straight at the driver and burned white from edge
+ * to edge; the wall over a cave did the same at noon (#898). The sky's reflection stays: without it the slope is black.
+ */
+export const GLASS_OPEN: readonly [number, number] = [0.55, 0.8]
+export const GLASS_FLASH = { sheared: 0.33, open: 0.07 } as const
 export const BADLANDS_ALKALI_ROUGHNESS = 0.68
 export const BADLANDS_BASALT_ROUGHNESS = 0.60
 
@@ -119,6 +152,8 @@ export function kalraithObsidianGeology(
   z: number,
   size: number,
   out: KalraithObsidianGeology = { zone: 0, spine: 0, junction: 0, benchEdge: 0 },
+  // Residents use arithmetic waves so a close call cannot move a solid court.
+  sine = Math.sin, cosine = Math.cos,
 ): KalraithObsidianGeology {
   if (!Number.isFinite(x + z + size) || !(size > 0)) {
     out.zone = 0
@@ -132,26 +167,26 @@ export function kalraithObsidianGeology(
   const v = z * inv
 
   // Two-stage exact-periodic tectonic + sinuous meander warp.
-  const u1 = u + 0.64 * Math.sin(v + 0.6) + 0.36 * Math.cos(2 * u - v - 0.5)
-  const v1 = v + 0.64 * Math.cos(u - 0.9) + 0.36 * Math.sin(u + 2 * v + 0.7)
-  const wu = u1 + 0.32 * Math.sin(2 * v1 + u1 + 0.4) + 0.14 * Math.cos(3 * u1 - 2 * v1 - 1.2)
-  const wv = v1 + 0.32 * Math.cos(2 * u1 - v1 - 0.9) + 0.14 * Math.sin(2 * u1 + 3 * v1 + 0.6)
+  const u1 = u + 0.64 * sine(v + 0.6) + 0.36 * cosine(2 * u - v - 0.5)
+  const v1 = v + 0.64 * cosine(u - 0.9) + 0.36 * sine(u + 2 * v + 0.7)
+  const wu = u1 + 0.32 * sine(2 * v1 + u1 + 0.4) + 0.14 * cosine(3 * u1 - 2 * v1 - 1.2)
+  const wv = v1 + 0.32 * cosine(2 * u1 - v1 - 0.9) + 0.14 * sine(2 * u1 + 3 * v1 + 0.6)
 
   // Two oblique primary lava-flow conduits with gentle along-flow swell.
-  const rA = 1 - Math.abs(Math.sin(wu + 2 * wv + 0.15))
-  const rB = 1 - Math.abs(Math.sin(2 * wu - wv - 0.65))
-  const vA = rA * (0.84 + 0.16 * Math.sin(2 * wu - wv + 0.4))
-  const vB = rB * (0.84 + 0.16 * Math.cos(wu + 2 * wv - 0.7))
+  const rA = 1 - Math.abs(sine(wu + 2 * wv + 0.15))
+  const rB = 1 - Math.abs(sine(2 * wu - wv - 0.65))
+  const vA = rA * (0.84 + 0.16 * sine(2 * wu - wv + 0.4))
+  const vB = rB * (0.84 + 0.16 * cosine(wu + 2 * wv - 0.7))
   const trunk = vA > vB ? vA : vB
   const junction = vA * vB
 
   // Secondary braided tributary veins branching off primary trunks.
-  const rC = 1 - Math.abs(Math.sin(3 * wu + 2 * wv + 0.85 + 0.52 * Math.sin(2 * wu - 3 * wv)))
+  const rC = 1 - Math.abs(sine(3 * wu + 2 * wv + 0.85 + 0.52 * sine(2 * wu - 3 * wv)))
   const corridor = smooth(0.26, 0.72, trunk)
   const trib = smooth(0.68, 0.94, rC) * (0.28 + 0.72 * corridor)
 
   // Fine tapering flow tongues and cooled fracture splays along vein margins.
-  const splay = 0.55 * Math.sin(5 * wu - 4 * wv - 0.3) + 0.45 * Math.cos(4 * wu + 6 * wv + 1.1)
+  const splay = 0.55 * sine(5 * wu - 4 * wv - 0.3) + 0.45 * cosine(4 * wu + 6 * wv + 1.1)
 
   const mainVein = trunk > trib * 0.90 ? trunk : trib * 0.90
   const raw = mainVein + 0.25 * junction + 0.085 * splay * smooth(0.32, 0.86, trunk)
@@ -222,9 +257,9 @@ export const LOOK_OBSIDIAN = 5
  * First callers: the animal and plant casts of #863 (branch `feat/863-cast`), for this function,
  * `badlandsCountry` and `LOOK_OBSIDIAN` alike.
  */
-export function obsidianCountry(look: number, x: number, z: number, size: number): number {
+export function obsidianCountry(look: number, x: number, z: number, size: number, zone = kalraithObsidianZone): number {
   if (look === LOOK_OBSIDIAN) return 1
-  return look === LOOK_KALRAITH ? kalraithObsidianZone(x, z, size) : 0
+  return look === LOOK_KALRAITH ? zone(x, z, size) : 0
 }
 
 /**

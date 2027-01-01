@@ -123,16 +123,22 @@ export function farHalfWanted(extent: WaterHalfExtent): boolean {
   return !e.empty && !(liveSide.above && e.min > liveSide.hi) && !(liveSide.below && e.max < liveSide.lo)
 }
 
-/** Update the shared transparent-effect split plane for this frame's water surface. */
-export function setWaterSplitSurface(active: boolean, level: number, withSwell: boolean): void {
+/**
+ * Update the shared transparent-effect split plane for this frame's water surface. `whereDry`: with a
+ * water field, a fragment the field calls dry ground is weighed against `level` too, not left in the
+ * air. For a frozen sea with open leads (#1019): the field holds the lakes and knows no water in the sea,
+ * and below the sea's level the only thing in sight is what lies in a lead, since the ice hides the rest.
+ */
+export function setWaterSplitSurface(active: boolean, level: number, withSwell: boolean, whereDry = false): void {
   const nextActive = active && Number.isFinite(level) ? 1 : 0
   const nextLevel = Number.isFinite(level) ? level : -1e9
   const nextSwell = active && withSwell ? 1 : 0
+  const nextManaged = nextActive && whereDry ? 2 : 1
   if (
-    splitState.managed !== 1 || splitState.active !== nextActive
+    splitState.managed !== nextManaged || splitState.active !== nextActive
     || splitState.level !== nextLevel || splitState.swell !== nextSwell
   ) {
-    splitState.managed = 1
+    splitState.managed = nextManaged
     splitState.active = nextActive
     splitState.level = nextLevel
     splitState.swell = nextSwell
@@ -313,6 +319,11 @@ const evalSurfBreakSlotFn = Fn(([xz, surfWorld, geom, sPhase, sDir]: [N, N, N, N
   ],
 })
 
+/** Height of the terrain before planet curvature, including dry land. */
+export function splitBedHeightNode(xz: N): N {
+  return splitBedMap.sample(xz.mul(splitBedFrame.x).add(splitBedFrame.y.add(0.5))).level(float(0)).r.add(splitBedFrame.z)
+}
+
 function swellHeightNode(xz: N, baseLevel: N): N {
   let swellSum: N = evalSwellSlotFn(xz, swell[0])
   for (let i = 1; i < swell.length; i++) {
@@ -320,7 +331,7 @@ function swellHeightNode(xz: N, baseLevel: N): N {
   }
   const h: N = swellSum.toVar()
   If(splitSurfActive.greaterThan(0.5), () => {
-    const bedY = splitBedMap.sample(xz.mul(splitBedFrame.x).add(splitBedFrame.y.add(0.5))).level(float(0)).r.add(splitBedFrame.z)
+    const bedY = splitBedHeightNode(xz)
     const sShoal = smoothstep(0, 1, baseLevel.sub(bedY).sub(splitSurfWorld.z).mul(splitSurfWorld.w)).toVar()
     If(sShoal.greaterThan(0.0001), () => {
       let surfSum: N = evalSurfBreakSlotFn(xz, splitSurfWorld, splitSurfGeom[0], splitSurfPhase[0], splitSurfDir[0])
@@ -375,8 +386,15 @@ const seaLevelDelta = uniform(0).setGroup(renderGroup).onRenderUpdate(() =>
   splitState.swell > 0.5 && Number.isFinite(waterField.seaLevel) ? splitState.level - waterField.seaLevel : 0,
 )
 
-/** Run `body` with the live surface height over `pos`, only where a water surface is live this frame. */
-function withLiveSurface(pos: N, level: N | undefined, body: (surface: N, wet: N) => void): void {
+/**
+ * Run `body` with the live surface height over `pos`, only where a water surface is live this frame.
+ * `at` is what the surface was made of there: its rest level, its depth and the sea's share of it.
+ * `afloat`: `pos` belongs to something lying on the water, so its waves count however high that point of it stands;
+ * its y is not read.
+ */
+export function withLiveSurface(pos: N, level: N | undefined, body: (surface: N, wet: N, at: { rest: N; depth: N; seaShare: N }) => void, afloat = false): void {
+  // A node of its own for each use: one shared by two blocks is declared in the first and missing in the second.
+  const always = () => float(1).greaterThan(0.5)
   const managed = level !== undefined ? waterSplitParamsNode.w.greaterThan(0.5) : float(1).greaterThan(0.5)
   const active = level !== undefined ? select(managed, waterSplitParamsNode.x, float(1)) : waterSplitParamsNode.x
   const fieldLive = waterFieldParams.x.greaterThan(0.5).and(level !== undefined ? managed : float(1).greaterThan(0.5)).toVar()
@@ -392,20 +410,24 @@ function withLiveSurface(pos: N, level: N | undefined, body: (surface: N, wet: N
       // Above every water in the world the fragment is in the air: no loads.
       wet.assign(0)
       wantSwell.assign(1)
-      If(pos.y.lessThan(waterFieldParams.w.max(waterSplitParamsNode.y).add(waterSplitSwellMarginNode)), () => {
+      If(afloat ? always() : pos.y.lessThan(waterFieldParams.w.max(waterSplitParamsNode.y).add(waterSplitSwellMarginNode)), () => {
         const water = localWaterNode(vec2(pos.x, pos.z)).toVar()
         const rise = seaLevelDelta.mul(water.w)
         baseLevel.assign(water.y.add(rise))
         depth.assign(water.z.add(rise))
         wet.assign(depth.greaterThan(0).toFloat())
         seaShare.assign(water.w)
+        // Dry by the field, but the open leads of a frozen sea are here: flat water at the sea's level.
+        If(waterSplitParamsNode.w.greaterThan(1.5).and(wet.lessThan(0.5)), () => {
+          baseLevel.assign(waterSplitParamsNode.y); depth.assign(0); seaShare.assign(0); wet.assign(1)
+        })
       })
     })
     const surface = float(-1e6).toVar()
     If(wet.greaterThan(0.5), () => {
       const waveOffset = float(0).toVar()
       // Skip the waves where the fragment is clear of the band they could reach either way.
-      If(abs(pos.y.sub(baseLevel)).lessThan(waterSplitSwellMarginNode), () => {
+      If(afloat ? always() : abs(pos.y.sub(baseLevel)).lessThan(waterSplitSwellMarginNode), () => {
         const xz = vec2(pos.x, pos.z)
         const inland = float(0).toVar(), sea = float(0).toVar()
         If(fieldLive.and(seaShare.lessThan(0.9999)), () => {
@@ -419,7 +441,7 @@ function withLiveSurface(pos: N, level: N | undefined, body: (surface: N, wet: N
       })
       surface.assign(baseLevel.add(waveOffset))
     })
-    body(surface, wet)
+    body(surface, wet, { rest: baseLevel, depth, seaShare })
   })
 }
 

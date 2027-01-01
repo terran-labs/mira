@@ -394,6 +394,9 @@ export class SparkBatch {
     const mat = entry.material
     this.mesh = new T.Mesh(g, mat); this.mesh.name = name; this.mesh.frustumCulled = false; this.mesh.renderOrder = 4
     this.beyond = new T.Mesh(g, mat); this.beyond.name = `${name} beyond water`
+    // Asleep until the first emit(). Its owner's covered warm-up shows it (gear/warm.ts); left in the picture it would also
+    // count as gear at work, and its shader would never be left for later (#1477).
+    this.mesh.visible = false
     this.mesh.userData.sparkBatchState = this.sparkState
     this.beyond.userData.sparkBatchState = this.sparkState
     this.mesh.onBeforeRender = () => {
@@ -402,7 +405,7 @@ export class SparkBatch {
         this.mesh.geometry.instanceCount = Math.min(this.emitted, this.capacity)
       } else {
         this.mesh.geometry.instanceCount = 1
-        // Sleep idle spark batches after their first warmup draw until the next emit().
+        // The last spark is out: sleep until the next emit().
         this.mesh.visible = false
       }
     }

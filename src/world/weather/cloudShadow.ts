@@ -27,10 +27,12 @@
 import { Vector2, Vector3 } from 'three/webgpu'
 import { Fn, If, clamp, float, positionWorld, renderGroup, smoothstep, texture, texture3D, time, uniform, vec3, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
-import { COVER_FILL, COVER_MOST, LIFT_COVER, atlasTiles, coverNeed, localCover } from '../../fx/post/cloudLook'
+import { sampleThrough } from '../../core/sharedSampler'
+import { COVER_FILL, COVER_MOST, atlasTiles, coverNeed, liftScale, localCover } from '../../fx/post/cloudLook'
 import { bakedCloudAtlas, blankCloudVolume } from '../../fx/post/cloudAtlas'
+import { landMap } from './terrainShade'
 import { neutralWeatherTexture, sampleWeatherMap, type WeatherMapData, type WeatherSample } from './weatherMap'
-import type { DataTexture } from 'three/webgpu'
+import type { Texture } from 'three/webgpu'
 
 type N = any // TSL node
 
@@ -188,7 +190,7 @@ export function cloudShade(world: N = positionWorld): N {
       const rise: N = u.deckHeight.sub(placeInWorld.y).toVar()
       If(rise.greaterThan(0), () => {
         const place: N = placeInWorld.xz.add(u.reach.mul(rise)).toVar()
-        const weather: N = weatherNode.sample(place.mul(u.invSize).add(0.5)).level(float(0)).toVar()
+        const weather: N = sampleThrough(weatherNode, landMap, place.mul(u.invSize).add(0.5)).toVar()
         const uvNoise = place.mul(u.tileScale).add(u.drift)
         const noise = shapeNode.sample(vec3(
           uvNoise.x,
@@ -219,7 +221,7 @@ export function cloudShade(world: N = positionWorld): N {
 }
 
 /** The uniforms, for tests and tools. */
-export const cloudShadowUniforms = u
+export const cloudShadowUniforms = { ...u, turnRate: uSpeedRate, shade: uShade }
 
 export interface CloudShadowFrame extends CloudShadowState {
   light: { x: number; y: number; z: number }
@@ -233,14 +235,16 @@ export interface CloudShadowFrame extends CloudShadowState {
   driftZ: number
   /** clouds.speed. */
   speed: number
+  /** With weather.shared: how far the room's clock has turned the noise over (weatherState.ts). Absent, the page's own clock turns it. */
+  turn?: number
   planetCover: number
   /** post.cloudWeather. */
   weatherAmount: number
-  weatherTexture: DataTexture | null
+  weatherTexture: Texture | null
 }
 
 /** Keep the shared weather texture binding on a live texture (never a disposed WeatherMap). */
-export function syncCloudShadowTexture(weatherTexture: DataTexture | null): void {
+export function syncCloudShadowTexture(weatherTexture: Texture | null): void {
   if (!weatherNode) return
   const next = weatherTexture ?? neutralWeatherTexture()
   if (weatherNode.value !== next) weatherNode.value = next
@@ -253,8 +257,8 @@ export function resetCloudShadow(): void {
 }
 
 /** Currently bound weather map texture on the shared cloud-shadow node (for tests). */
-export function cloudShadowWeatherTexture(): DataTexture | null {
-  return (weatherNode?.value as DataTexture | null) ?? null
+export function cloudShadowWeatherTexture(): Texture | null {
+  return (weatherNode?.value as Texture | null) ?? null
 }
 
 /** Per frame, from Environment: the numbers the shade reads. No allocation. */
@@ -284,9 +288,11 @@ export function updateCloudShadow(f: CloudShadowFrame): void {
   u.tileScale.value = tileScale
   const perCell = tiles / Math.max(1, safeCells)
   ;(u.drift.value as Vector2).set(safeDriftX * perCell, safeDriftZ * perCell)
-  u.slice.value = safeThickness * SHADOW_DECK_SHARE * tileScale
+  // Which clock is a matter of numbers here and never of another shader: this one is in the sun's light, and so
+  // in every lit material and the water.
+  u.slice.value = safeThickness * SHADOW_DECK_SHARE * tileScale + (f.turn ?? 0) * 0.004
   u.speed.value = safeSpeed
-  uSpeedRate.value = safeSpeed * (300 * 0.004)
+  uSpeedRate.value = f.turn === undefined ? safeSpeed * (300 * 0.004) : 0
   const weatherAmount = Number.isFinite(f.weatherAmount) ? Math.max(0, Math.min(1, f.weatherAmount)) : 1
   u.cover.value = safeCover
   u.planetCover.value = safePlanetCover
@@ -294,7 +300,7 @@ export function updateCloudShadow(f: CloudShadowFrame): void {
   ;(uShade.value as Vector3).set(
     safeCover * (1 - 0.9 * weatherAmount),
     safeCover * 1.8 * weatherAmount,
-    weatherAmount * LIFT_COVER * Math.min(safePlanetCover, 1),
+    liftScale(weatherAmount, safePlanetCover, safeCover),
   )
   const atlas = bakedCloudAtlas()
   if (shapeNode && atlas && shapeNode.value !== atlas.shape) shapeNode.value = atlas.shape

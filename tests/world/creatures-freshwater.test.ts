@@ -16,7 +16,8 @@ import {
 import { applyPlanet } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { HeightSampler } from '../../src/world/terrain/sampler'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { SCULPT, type SculptStamp } from '../../src/world/terrain/sculpt'
 import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
 import { buildLakeFloorLayout } from '../../src/world/terrain/LakeFloorScenery'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
@@ -190,6 +191,31 @@ it('drives river otters (corkscrew, back-float, curious dive), pond turtles (bas
   expect(pose.visible).toBe(false)
 })
 
+it.each([false, true])('carries the visible beaver through a shallow lodge mouth without a drop or a turn in place (leaving %s)', leaving => {
+  const lodge: BeaverLodgeAnchor = {
+    lodgeCenter: { x: 0, y: .2, z: 0 }, lodgeRadius: 2,
+    damLine: [{ x: -4, y: .05, z: -1 }, { x: 4, y: .05, z: -1 }],
+    underwaterEntrance: { x: 0, y: -.9, z: -3 },
+    surfaceExit: { x: 0, y: 0, z: -6 },
+  }
+  const interior = { x: 0, y: -1, z: -.5 }
+  const start = { x: 5, z: -8, yaw: .3, leaving }
+  const bed = () => -.84
+  const at = (depth: number) => evaluateBeaverLodgePose(lodge, interior, start.x, start.z, start.yaw,
+    .4, bed, 0, 0, depth, newAquaticPose(), start)
+  const mouth = at(.55)
+  expect(mouth.visible).toBe(true)
+  expect(mouth.y).toBeGreaterThan(bed())
+  // Enter nose first and come back out nose first. Both sides must meet
+  // even when the bed is higher than the tunnel anchor.
+  expect(-Math.sin(mouth.yaw)).toBeCloseTo(leaving ? -1 : 1)
+  for (const p of [at(.55 - 1e-5), at(.55 + 1e-5)]) {
+    expect(Math.hypot(p.x - mouth.x, p.y - mouth.y, p.z - mouth.z)).toBeLessThan(1e-6)
+    expect(p.pitch).toBeCloseTo(mouth.pitch, 6)
+    expect(Math.cos(p.yaw - mouth.yaw)).toBeCloseTo(1, 6)
+  }
+})
+
 it('spawns all freshwater species across Sierra seeds with zero extra skinned-mesh shader pipelines', () => {
   for (const seed of SIERRA_SEEDS) {
     const { ground, frame, world } = sierraWorld(seed, 1)
@@ -235,7 +261,7 @@ it('draws the swimming otter and reports it to bots across a classic lake from t
     frame, undefined, habitat, terrain.size)
   try {
     const lake = fauna.freshwater!
-    const pose = evaluateRiverOtterPose(lake.otterHome!, lake.sunkenLogs[0], ground, water,
+    const pose = evaluateRiverOtterPose(lake.otterHome!, lake.otterLog, ground, water,
       30, 0, 1, undefined, newAquaticPose())
     camera.position.set(pose.x, pose.y + 1, pose.z + 2)
     fauna.update(1)
@@ -447,3 +473,72 @@ it('populates all land and freshwater wildlife at true elevated waterY on Alpine
     applyPlanet('volcanic', 1, { nameSeed: 0 })
   }
 }, 60_000)
+
+/**
+ * The bug this catches: with the lodge or the otters' log by the pad built over, the animals took the next
+ * in the world's list. It was another lake's, so a startled beaver swam overland to it, hundreds of metres,
+ * and the otters rolled about under a hillside. World 33's own list began with another lake's log, and its
+ * otters and turtles lived there with nothing built at all. World 16's lake is across the seam from its pad,
+ * and its animals were drawn a whole world away from the water.
+ */
+it.each([[6, true], [16, true], [33, false]] as const)('keeps the lake animals of world %i in the lake by the pad (building over their homes: %s)', (seed, buildOver) => {
+  const world = (sculpt?: SculptStamp[]) => {
+    applyPlanet('alpine', seed, { nameSeed: 1, resetWorld: true, fresh: true })
+    const data = generateTerrain(seed, currentTerrainSettings(), sculpt ? { sculpt, made: true } : {})
+    sealSeam(data)
+    if (data.made) sealSeam(data.made)
+    return data
+  }
+  const plain = world(), lake = freshwaterLakesOf(plain).find(l => l.primary)!
+  const fromLake = (p: { x: number; z: number }) => Math.hypot(p.x - lake.x, p.z - lake.z)
+  const before = buildLakeFloorLayout(plain, new HeightSampler(plain))
+  // Another lake has a lodge or logs to be sent to by mistake.
+  expect(before.lodges.length + before.logs.length).toBeGreaterThan(before.lodges.filter(l => fromLake(l.anchor.lodgeCenter) < 200).length + before.logs.filter(l => fromLake(l.start) < 200).length)
+  let data = plain
+  if (buildOver) {
+    const lodge = before.lodges[0].anchor.lodgeCenter, { start, end, length } = before.logs[0]
+    expect(fromLake(lodge)).toBeLessThan(lake.radius + 30)
+    expect(before.logs[0].kind).toBe('otterPlay')
+    // The lodge buried, and a mound at one end of the otters' loop: their log itself is still in the water.
+    const by = 9 / length
+    data = world([
+      { t: SCULPT.raise, x: lodge.x, z: lodge.z, r: 9, a: 5 },
+      { t: SCULPT.raise, x: (start.x + end.x) / 2 + (end.x - start.x) * by, z: (start.z + end.z) / 2 + (end.z - start.z) * by, r: 6, a: 12 },
+    ])
+  }
+  const sampler = new HeightSampler(data), floor = buildLakeFloorLayout(data, sampler)
+  if (buildOver) expect(floor.lodges.some(l => fromLake(l.anchor.lodgeCenter) < 200)).toBe(false)
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+  camera.position.set(lake.x, lake.elevation + 4, lake.z)
+  let clock = 1_800_000_000, seconds = 0
+  setDayClock(() => clock)
+  const fauna = createWorldFauna({
+    data, game: { scene, camera, isPaused: false } as unknown as Game, sampler,
+    liquidHeightAt: (x, z) => lavaSurfaceAt(data.lava, x, z, -80), lakeHabitat: floor.habitat,
+  })!
+  try {
+    const step = () => { clock += 0.25; seconds += 0.25; fauna.update(seconds) }
+    // Where it is drawn: the herd's group is carried to the player's side of the seam.
+    const seen = (name: string) => scene.getObjectByName(name)!.getWorldPosition(new THREE.Vector3())
+    // Once round the otters' loop and through a turtle's whole day.
+    for (let t = 0; t < 52; t += 0.25) {
+      step()
+      for (const name of ['River otter', 'Young river otter', 'Painted pond turtle', 'Pond turtle', 'Common loon', 'Swimming beaver']) {
+        const at = seen(name)
+        expect(fromLake(at), `${name} at ${t} s, metres from the middle of its lake`).toBeLessThan(lake.radius + 12)
+        // A turtle basks on the bank. The others stay over water deep enough to float in.
+        if (!name.includes('turtle')) expect(lake.elevation - sampler.heightAt(at.x, at.z), `water under ${name} at ${t} s`).toBeGreaterThan(0.4)
+      }
+    }
+    const beaver = seen('Swimming beaver')
+    emitDisturbance(beaver.x + 0.8, lake.elevation, beaver.z, 1.5, 4, DISTURBANCE_LASER)
+    for (let t = 0; t < 5; t += 0.25) {
+      step()
+      expect(fromLake(seen('Swimming beaver')), `a startled beaver after ${t} s`).toBeLessThan(lake.radius + 30)
+    }
+    expect(scene.getObjectByName('Swimming pose')!.visible, 'the beaver is home').toBe(false)
+  } finally {
+    fauna.dispose()
+    applyPlanet('volcanic', 1, { nameSeed: 0 })
+  }
+})

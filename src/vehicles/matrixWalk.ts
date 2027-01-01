@@ -6,7 +6,7 @@
  * vehicle is hundreds of parts, nearly all of them fixed to their parent: about 850 of the 1000
  * recompositions a walk with nine bots. Here a part's matrix is recomposed only when its
  * position, rotation or scale differs from the last time it was composed, so any write anywhere
- * (an animation, a covered climb moving a hidden detail model, a reset) is seen without anyone
+ * (an animation, a covered draw moving a hidden detail model, a reset) is seen without anyone
  * having to report it. Everything else follows three exactly: a part whose matrix is managed by
  * hand (matrixAutoUpdate false) is never composed and its cache is dropped, a part with a pivot
  * is always composed, world matrices are multiplied when flagged or forced and force passes
@@ -48,13 +48,14 @@ export class VehicleMatrixWalk {
   private stale = true
   private culled = false
   private readonly listening = new WeakSet<Object3D>()
-  private changes = 0
-  private readonly markStale = () => { this.stale = true; this.changes++ }
+  private readonly markStale = () => { this.stale = true }
 
-  /** Counts parts added or removed anywhere below the root (once walked): a model built and shown later changes it. */
-  get structureVersion(): number { return this.changes }
-
-  constructor(private readonly root: Object3D) {
+  /**
+   * `meet` is given every part before it is first drawn, whenever and however deep it was added:
+   * the renderer walks the scene before it draws anything, shadows included. It is called again
+   * for all of them when any part comes or goes.
+   */
+  constructor(private readonly root: Object3D, private readonly meet?: (part: Object3D) => void) {
     const walk = this
     root.updateMatrixWorld = function (this: Object3D, force?: boolean) { walk.update(force === true) }
   }
@@ -73,6 +74,7 @@ export class VehicleMatrixWalk {
     const visit = (o: Object3D, parent: number) => {
       const i = nodes.length
       nodes.push(o); parents.push(parent); ends.push(0)
+      this.meet?.(o)
       if (!this.listening.has(o)) {
         this.listening.add(o)
         o.addEventListener('childadded', this.markStale)

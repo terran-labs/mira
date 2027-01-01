@@ -24,10 +24,12 @@ export function graniteMaterial(instanced = true, readSnowLine: () => number = (
   const pixel = max(sx.length(), sy.length()).toVar()
   const near = float(1).sub(smoothstep(8, 47, distance))
   const ao = attribute('aStoneAo', 'float')
-  const lake = instanced ? attribute('aStoneWaterY', 'float') : float(0)
-  // Tangent plane of the terrain triangle under this stone, in world coordinates.
-  const ground = attribute('aStoneGround', 'vec4')
-  const clearance = instanced ? p.dot(ground.xyz).add(ground.w) : ao
+  // Its lake's level, and the tangent plane of the terrain triangle under it, in world coordinates (`ShoreBoulders`).
+  // The ground's normal is one long and points up, so its x and z give the rest.
+  const site = attribute<'vec4'>('aStoneSite', 'vec4')
+  const lake = instanced ? site.w : float(0)
+  const up = vec3(site.x, float(1).sub(site.xy.dot(site.xy)).max(0).sqrt(), site.y)
+  const clearance = instanced ? p.dot(up).add(site.z) : ao
   const contact = smoothstep(-0.025, 0.19, clearance)
   const cut = attribute('aStoneJoint', 'vec4')
   const broad = fastNoise3(p.mul(0.43)).toVar()
@@ -81,12 +83,19 @@ export function graniteMaterial(instanced = true, readSnowLine: () => number = (
   const ledge = smoothstep(0.59, 0.77, n.y.add(warp.mul(0.12)).add(chips.mul(0.13)))
   const snow = band.mul(ledge).mul(cavity).mul(float(1).sub(wet)).toVar()
   const cap = mix(color(0xdee6ef), color(0xfaf9f3), broad.add(0.5).clamp())
-  // Scree round a meadow outcrop (#1033) takes that outcrop's weathering, under the snow. Every
-  // other stone passes nothing and its shader is unchanged.
+  // Scree round a meadow outcrop (#1033) takes that outcrop's weathering, under the snow. The other instanced
+  // stones pass an amount of nothing, so that both wear one shader (#1477). Mars passes none and has no such line.
   const aged = weathering
     ? mix(stone, stone.mul(vec3(...weathering.tint)), uniform(weathering.amount()).setGroup(renderGroup).onRenderUpdate(weathering.amount))
     : stone
-  const surface = mix(aged, cap, snow)
+  // Elevated banks collect a dark, broken moss skirt just above the wet line.
+  // Reuse the mineral fields so it follows the joints even beyond the fine relief range.
+  const bank = smoothstep(0, 0.3, lake.abs()).mul(float(1).sub(smoothstep(5, 10, p.y.sub(lake))))
+  const stain = broad.add(wash.mul(0.78)).add(chips).toVar()
+  const moss = float(1).sub(smoothstep(0.08, 0.92, clearance.add(stain.mul(0.83))))
+  const patina = mix(vec3(0.43, 0.48, 0.54), vec3(0.11, 0.24, 0.09), moss)
+    .mul(stain.mul(0.85).add(0.94).clamp(0.28, 1.55))
+  const surface = mix(aged.mul(mix(vec3(1), patina, bank)), cap, snow)
   const roughness = float(0.84).sub(wet.mul(0.42)).sub(quartz.mul(0.49)).sub(mica.mul(0.22))
     .add(lichen.mul(0.11)).clamp(0.25, 1)
   material.colorNode = skipInNormalsPrePass(surface, vec3(0.5))

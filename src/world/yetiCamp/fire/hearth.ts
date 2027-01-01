@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { weatheredGranite, type GraniteForm } from '../../terrain/graniteBoulders/weathered'
 import { perlin, rng, smoothstep } from '../../terrain/noise'
 
@@ -6,8 +7,12 @@ export type Ground = (x: number, z: number) => number
 export type Detail = 0 | 1 | 2
 const turn = Math.PI * 2
 
-/** One solid draw. A separate stream for each craft keeps the same arrangement across LODs. */
-export function hearth(seed: number, ground: Ground, detail: Detail, mobile: boolean) {
+export function hearth(...args: Parameters<typeof hearthShapeSteps>): THREE.BufferGeometry {
+  return drain(hearthShapeSteps(...args))
+}
+
+/** One solid draw. A separate stream for each craft keeps the same arrangement across LODs. In pieces, for a fire lit in play (#1477). */
+export function* hearthShapeSteps(seed: number, ground: Ground, detail: Detail, mobile: boolean): Generator<SliceStep, THREE.BufferGeometry> {
   const positions: number[] = [], colors: number[] = [], heat: number[] = [], indices: number[] = []
   const p = new THREE.Vector3(), color = new THREE.Color()
   const close = detail === 2, fine = close && !mobile
@@ -55,14 +60,16 @@ export function hearth(seed: number, ground: Ground, detail: Detail, mobile: boo
   // Sweep unequal arcs, with heavier windbreak stones opposite the approach.
   const spans = Array.from({ length: 12 }, () => .77 + ring() * .47)
   const scale = turn / spans.reduce((sum, span) => sum + span)
-  let angle = ring() * .36
+  let angle = ring() * .36, laid = 0
   for (const span of spans) {
+    if (laid++ % 4 === 3) yield
     const arc = span * scale, mid = angle + arc * .5, r = .95 + .09 * ring()
     const x = Math.cos(mid) * r, z = Math.sin(mid) * r
     stone(Math.floor(ring() * 6) as GraniteForm, x, z, Math.min(.34, arc * .56),
       .145 + .105 * ring() + Math.max(0, -z) * .105, .19 + .082 * ring(),
       mid + Math.PI * .5 + (ring() - .5) * .45, .76 + ring() * .52)
     angle += arc
+    yield
   }
 
   // The char bed is a low mound with an irregular lip buried in the snow.
@@ -92,8 +99,10 @@ export function hearth(seed: number, ground: Ground, detail: Detail, mobile: boo
     const a = i * 2.4, r = .13 + bed() * .52, size = .079 + bed() * .079
     stone(i % 4 as GraniteForm, Math.cos(a) * r, Math.sin(a) * r, size, size * .8, size * .76,
       a, .42 + bed() * .83, true)
+    if (i % 8 === 7) yield
   }
   for (const template of templates.values()) template.dispose()
+  yield
 
   // Two half-burnt billets laid across two more. Warp the cross sections along
   // the grain and leave bright fissures in the bark and recessed, broken ends.
@@ -127,11 +136,13 @@ export function hearth(seed: number, ground: Ground, detail: Detail, mobile: boo
       indices.push(first, first + i, first + i + 1, last, last + i + 1, last + i)
     }
   }
+  yield
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
   geometry.setAttribute('coal', new THREE.Float32BufferAttribute(heat, 2))
   geometry.setIndex(indices)
+  yield
   geometry.computeVertexNormals()
   geometry.computeBoundingSphere()
   return geometry

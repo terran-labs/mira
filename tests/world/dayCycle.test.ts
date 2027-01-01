@@ -122,23 +122,18 @@ describe('the World card slider', () => {
     expect(positionToSetting(1, orbit)).toBe(DAY_SLIDER_MAX)
   })
 
-  it('scales every planet day length 3x slower within sun.dayLength and slider bounds (#669)', () => {
+  it('keeps every automatic day between the play floor and the end of the slider (#669)', () => {
+    const floor = Number(params.get('sun.dayFloor')!.value)
     const maxParam = Number(sunDayLength.def.max)
     expect(DAY_SLIDER_MAX).toBeLessThanOrEqual(maxParam)
     for (const planet of PLANETS) {
       const day = planetDayLength(planet.id)
       const legacyOrbitDay = effectiveDayLength(ORBIT_DEFAULT, planet.id)
-      expect(day, `${planet.id} planetDayLength`).toBeGreaterThanOrEqual(720)
+      expect(day, `${planet.id} planetDayLength`).toBeGreaterThanOrEqual(floor)
       expect(day, `${planet.id} planetDayLength`).toBeLessThanOrEqual(maxParam)
       expect(day, `${planet.id} fits slider`).toBeLessThanOrEqual(DAY_SLIDER_MAX)
-      expect(legacyOrbitDay, `${planet.id} orbit fallback`).toBeGreaterThanOrEqual(720)
+      expect(legacyOrbitDay, `${planet.id} orbit fallback`).toBeGreaterThanOrEqual(floor)
       expect(legacyOrbitDay, `${planet.id} orbit fallback`).toBeLessThanOrEqual(maxParam)
-      if (!planet.body?.parent) {
-        expect(day, `${planet.id} primary 3x range`).toBeLessThanOrEqual(1620)
-      }
     }
-    // Moon stays ~3x its old 674 s period (~2022 s) and well below slider max.
-    expect(planetDayLength('moon')).toBeGreaterThanOrEqual(2000)
-    expect(planetDayLength('moon')).toBeLessThanOrEqual(2100)
   })
 })

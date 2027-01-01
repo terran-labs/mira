@@ -409,23 +409,23 @@ describe('VoiceSession through the SFU', () => {
       const { voice } = setup()
       await voice.enable()
       await voice.receive(session(1))
-      const second = new Track(), handing = deferred<void>()
+      const second = new Track()
       getUserMedia.mockResolvedValueOnce(new Stream([second]))
-      Peer.instances[0].sender.replaceTrack.mockImplementationOnce(() => handing.promise)
+      Peer.instances[0].sender.replaceTrack.mockImplementationOnce(() => new Promise<void>(() => {}))
       const switching = voice.setInput('headset')
       for (let i = 0; i < 10; i++) await Promise.resolve() // let the switch reach the handover
-      if (gone === 'voice off') {
-        voice.disable()
-        expect(second.stop).toHaveBeenCalled()
-        expect(track.stop).toHaveBeenCalled()
-        continue
-      }
-      await voice.receive(session(2))
-      handing.resolve()
+      if (gone === 'voice off') voice.disable()
+      else await voice.receive(session(2))
+      // The browser never settles the handover of a closed connection: the switch ends all the same.
       expect(await switching).toBe(false)
       expect(second.stop).toHaveBeenCalled()
+      if (gone === 'voice off') { expect(track.stop).toHaveBeenCalled(); continue }
       expect(track.stop).not.toHaveBeenCalled()
       expect(Peer.instances.at(-1)!.addTransceiver).toHaveBeenCalledWith(track, expect.anything())
+      // Nor does it stay blind to the microphone in use: unplugged later, voice says so.
+      track.readyState = 'ended'
+      track.dispatchEvent(new Event('ended'))
+      expect(voice.state.status).toBe('error')
     }
   })
 
@@ -547,6 +547,19 @@ describe('VoiceSession through the SFU', () => {
     expect(peer.log).toEqual(['createOffer', 'local:offer', 'local:rollback', 'remote:offer', 'createAnswer', 'local:answer'])
     expect(voice.state.status).toBe('live')
     expect(sent.at(-1)).toEqual({ type: 'voice-answer', gen: 9, sdp: 'v=0\r\nlocal-answer' })
+  })
+
+  it('asks the browser to go quiet in silence in every description from the relay, unless told not to (#857)', async () => {
+    const opus = 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10'
+    for (const [dtx, flagged] of [[undefined, true], [false, false]] as const) {
+      const { voice } = setup({ dtx })
+      await voice.enable()
+      await voice.receive(session(9))
+      await voice.receive({ ...accepted(9), sdp: opus })
+      await voice.receive({ ...offer(9, [{ mid: '1', from: 11 }]), sdp: opus })
+      const read = Peer.instances.at(-1)!.setRemoteDescription.mock.calls.map(([d]) => [d.type, d.sdp!.includes('usedtx=1')])
+      expect(read).toEqual([['answer', flagged], ['offer', flagged]])
+    }
   })
 
   it('emits a single atomic error transition on ICE failure and skips voice-leave when disposed with notify=false', async () => {

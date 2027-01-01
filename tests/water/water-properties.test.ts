@@ -117,7 +117,7 @@ describe('water body properties (#563)', () => {
     const base = { heightAt: () => -30, liquidHeightAt: () => 0, liquidLevelAt: () => 0, liquidKindAt: () => 'water' as const, liquidBodyAt: () => sea }
     const props = (cls: 'ocean' | 'tarn' | null) => (_x: number, _z: number, out?: ReturnType<typeof newWaterProperties>) => {
       if (!cls) return null
-      const o = out ?? newWaterProperties(); o.class = cls; return o
+      const o = out ?? newWaterProperties(); o.class = cls; o.habitat.jellies = cls === 'ocean'; return o
     }
     expect(isOceanWaterAt(base as unknown as FaunaWater, 0, 0)).toBe(true)
     expect(isOceanWaterAt({ ...base, waterPropertiesAt: props('ocean') } as unknown as FaunaWater, 0, 0)).toBe(true)

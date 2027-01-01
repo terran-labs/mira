@@ -15,7 +15,7 @@ const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]
 
 const LATER = 'https://mira.test/assets/grove-LATER.js'
 const ANALYTICS = 'https://static.cloudflareinsights.com/beacon.min.js/v1'
-type Answer = number | 'none' | 'silence'
+type Answer = number | 'none' | 'silence' | 'html'
 interface Page { reloads: number; line(): string | null; button(): { textContent: string; click(): void } | undefined; startFileFails(): Promise<void>; analyticsFails(): Promise<void>; laterFileFails(): Promise<void> }
 
 /** One load of index.html as the live site sends it. `answer` is the server: a status for an address, no answer, or a request that never ends. `blocker`: the player's browser refuses the analytics script. */
@@ -29,7 +29,11 @@ function open(o: { store: Map<string, string> | null; answer: (url: string) => A
   const buttons: { textContent: string; click(): void }[] = []
   const element = () => {
     const pressed: (() => void)[] = []
-    return { textContent: '', type: '', className: '', focus() {}, addEventListener: (_: string, f: () => void) => { pressed.push(f) }, click: () => pressed.forEach(f => f()) }
+    return {
+      textContent: '', type: '', className: '', focus() {},
+      set innerHTML(markup: string) { this.textContent = markup.replace(/<[^>]*>/g, '') },
+      addEventListener: (_: string, f: () => void) => { pressed.push(f) }, click: () => pressed.forEach(f => f()),
+    }
   }
   const shell = { classList: { contains: (name: string) => name === 'is-playing' && Boolean(o.playing) } }
   let running = false
@@ -53,7 +57,13 @@ function open(o: { store: Map<string, string> | null; answer: (url: string) => A
       await vi.advanceTimersByTimeAsync(60_000)
     },
   }
-  const fetch = async (url: string) => { const status = url === ANALYTICS ? o.blocker ? 'none' : 200 : o.answer(url); if (status === 'silence') return new Promise(() => {}); if (status === 'none') throw new TypeError('Failed to fetch'); return { ok: status === 200 } }
+  const fetch = async (url: string) => {
+    const answer = url === ANALYTICS ? o.blocker ? 'none' : 200 : o.answer(url)
+    if (answer === 'silence') return new Promise(() => {})
+    if (answer === 'none') throw new TypeError('Failed to fetch')
+    const status = answer === 'html' ? 200 : answer
+    return { ok: status === 200, status, headers: new Headers({ 'Content-Type': answer === 'html' ? 'text/html; charset=utf-8' : 'text/javascript' }) }
+  }
   new Function('document', 'window', 'sessionStorage', 'location', 'fetch', script)(document, { addEventListener: on }, sessionStorage, { origin: 'https://mira.test', reload: () => { page.reloads++ } }, fetch)
   return page
 }
@@ -86,6 +96,16 @@ describe('a start file that does not arrive', () => {
     await page.startFileFails()
     expect(page.reloads).toBe(0); expect(page.button()?.textContent).toBe('Reload')
   })
+  it('stays and offers Reload when the server is in trouble, rather than leave for its error page', async () => {
+    const page = open({ store: new Map(), answer: () => 503 })
+    await page.startFileFails()
+    expect(page.reloads).toBe(0); expect(page.button()?.textContent).toBe('Reload')
+  })
+  it('counts a file the server says is gone, even when it never answers about another', async () => {
+    const page = open({ store: new Map(), answer: url => url.includes('three-A') ? 404 : 'silence' })
+    await page.startFileFails()
+    expect(page.reloads).toBe(1)
+  })
   it('still helps where an ad blocker refuses the analytics script', async () => {
     const page = open({ store: new Map(), answer: gone('three-A'), blocker: true })
     await page.startFileFails()
@@ -115,6 +135,15 @@ describe('a start file that does not arrive', () => {
 })
 
 describe('a file asked for later, on entering a world', () => {
+  it('recognises a successful HTML fallback for a missing module only before play', async () => {
+    const store = new Map<string, string>()
+    const answer = (url: string) => url === LATER ? 'html' as const : 200
+    for (const [playing, reloads] of [[true, 0], [false, 1], [false, 0]] as const) {
+      const page = open({ store, playing, answer })
+      await page.laterFileFails()
+      expect(page.reloads).toBe(reloads)
+    }
+  })
   it('loads the page again once when the server no longer has it, and then leaves it to the game', async () => {
     const store = new Map<string, string>()
     const first = open({ store, answer: gone('LATER') })

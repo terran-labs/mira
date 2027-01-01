@@ -83,6 +83,26 @@ describe('Hydrothermal vent fauna covered prewarm (#722)', () => {
     const eager = new SeabedLife(sceneB, sampler, cam, worldB, null, false)
     try {
       expect(eager.sites.length).toBeGreaterThan(0)
+      // Entry cannot assume an unbuilt vent field is empty. Once placed,
+      // check the nearest copy of every vent, including a saved position.
+      expect(deferred.farGroups()).toHaveLength(0)
+      const [vents] = eager.farGroups()
+      const { x, y, z } = eager.sites[0]
+      const across = { x: x + data.size, y, z }
+      expect(vents.unseenFrom([across])).toBe(false)
+      expect(vents.from([across])).toBeCloseTo(0)
+      const original = eager.sites
+      eager.sites = [original[0]]
+      const distant = { x: x + data.size / 2, y, z }
+      expect(vents.unseenFrom([distant])).toBe(true)
+      expect(vents.unseenFrom([distant, across])).toBe(false)
+      let ready!: () => void
+      const deferredMeshes = vents.leave((_, done) => { ready = done; return () => {} })
+      expect(deferredMeshes.map(mesh => mesh.name).sort()).toEqual([...VENT_FAUNA_NAMES].sort())
+      expect(vents.mayDraw(distant)).toBe(false)
+      ready()
+      expect(vents.mayDraw(across)).toBe(true)
+      eager.sites = original
       for (const seabed of [deferred, eager]) {
         const meshes = [...seabed.precompileMeshes()]
         const byName = new Map(meshes.map(m => [m.name, m]))

@@ -24,12 +24,14 @@
  *
  * Cost: two instanced draws, allocated once and kept in the scene with no live instances, so
  * their pipelines compile with everything else at load. Per frame the CPU moves only the few
- * dozen creatures within sight of the camera and uploads three small instance buffers per family.
+ * dozen creatures within sight of the camera and uploads three small instance buffers per family and one palette of manta poses.
  */
+import { MantaRig } from './mantaRig'
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import { registerMantaFocusDepth } from './mantaFocusDepth'
+import { strokeFraction } from './swimClearance'
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, cameraPosition, cos, float, inverseSqrt, positionLocal, positionWorld, renderGroup, sin, smoothstep, time, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, cos, float, fwidth, instanceIndex, inverseSqrt, mix, positionLocal, positionWorld, renderGroup, sin, smoothstep, time, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -117,11 +119,18 @@ fn mantaShineF16(
 import { defineParam } from '../../../shared/params'
 import { levelNumber, qualityLevel } from '../../core/quality'
 import type { Terrain } from '../Terrain'
+import type { TerrainData } from '../terrain/generate'
+import { waterTime } from './seaWaves'
+import { dayNow } from '../sky/dayCycle'
+import type { Whereabouts } from '../creatures/meet'
+import { passagesOf, SWIM_CELL as CELL } from './seaPassages'
+import { sameValue } from '../terrain/groundTiles'
 import { applyCurve } from '../curve'
 import { paletteFor } from '../terrain/palettes'
 import { hasMarsOceans, terrainMarsOceans } from '../terrain/settings'
 import { cameraInWaterNode, liquidDaylight } from './daylight'
-import { newWaterProperties } from './waterProperties'
+import { coldOceanLook, newWaterProperties } from './waterProperties'
+import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 
 /** How many creatures live in the deep: 0 none, 1 the default, 2 every one the world holds. */
 export const waterAbyssalFauna = defineParam({
@@ -133,8 +142,8 @@ export const waterAbyssalGlow = defineParam({
 })
 
 /** The terrain questions the fauna asks. A stand-in may leave the optional ones out. */
-export type FaunaWater = Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'liquidLevelAt' | 'liquidKindAt' | 'liquidBodyAt' | 'isInsideCavernAt' | 'isFreshwaterSea' | 'waterPropertiesAt'>
-export type FaunaTerrain = FaunaWater & Partial<Pick<Terrain, 'size' | 'wrapSize' | 'lookIndex' | 'mapColourKey' | 'onRegenerate'>>
+export type FaunaWater = Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'liquidLevelAt' | 'liquidKindAt' | 'liquidBodyAt' | 'isInsideCavernAt' | 'isFreshwaterSea' | 'waterPropertiesAt'> & { data?: TerrainData }
+export type FaunaTerrain = FaunaWater & Partial<Pick<Terrain, 'size' | 'wrapSize' | 'lookIndex' | 'mapColourKey' | 'onRegenerate' | 'regeneratedByReshape'>>
 
 /** A vehicle near the camera, in the camera's image of the world. `f` is its unit forward. */
 export interface FaunaStimulus {
@@ -166,8 +175,6 @@ const FAUNA_FADE = 62
 const FAUNA_REACH_SQ = FAUNA_REACH * FAUNA_REACH
 const FAUNA_FADE_SQ = FAUNA_FADE * FAUNA_FADE
 const INV_FAUNA_BAND = 1 / (FAUNA_REACH - FAUNA_FADE)
-/** Target edge of a layout cell, metres. The real edge divides the tile exactly. */
-const CELL = 44
 /** Water needed over the bed for a jelly and for a manta's whole circuit, metres. */
 export const JELLY_MIN_DEPTH = 8
 export const MANTA_MIN_DEPTH = 13
@@ -331,16 +338,39 @@ export function hueWeights(look: number): [number, number, number] {
 }
 
 interface Reactive { flare: number; ox: number; oy: number; oz: number }
-export interface Jelly extends Reactive { x: number; y: number; z: number; scale: number; phase: number; rank: number; hue: number; sway: number }
+export interface Jelly extends Reactive { x: number; y: number; z: number; scale: number; phase: number; rank: number; hue: number; sway: number; pulse?: number }
 export interface Manta extends Reactive {
   cx: number; cz: number; y: number
   /** The circuit: an ellipse of radii a and b, turned by `turn`, travelled at `rate` rad/s (signed). */
   a: number; b: number; turn: number; ct: number; st: number; rate: number
   /** How far it rises and falls along the circuit, metres. */
   heave: number
+  /** Last visible position relative to this cell's circuit centre. */
+  lastX?: number; lastY?: number; lastZ?: number; lastTime?: number
+  diving?: boolean; rejoin?: number
   scale: number; phase: number; rank: number; hue: number
 }
 export interface FaunaCell { jellies: Jelly[]; mantas: Manta[] }
+
+/** Those of `now` who were there before keep their glow and how far they drifted aside. Returns each with who it was. */
+function goOn<A extends Reactive & { phase: number }>(was: readonly A[], now: readonly A[]): [A, A][] {
+  return now.flatMap(it => {
+    const one = was.find(o => o.phase === it.phase)
+    if (one) { it.flare = one.flare; it.ox = one.ox; it.oy = one.oy; it.oz = one.oz }
+    return one ? [[one, it] as [A, A]] : []
+  })
+}
+
+/** The share of the mantas that Low draws, and so every level that draws any: a link names one of those. */
+const MANTA_MET = .3
+/** Where a manta is at a time of the water's clock while nobody is near it, and the way it swims, a unit vector over the ground. */
+export function mantaCourse(it: Manta, t: number): { x: number; y: number; z: number; hx: number; hz: number } {
+  const th = it.phase * Math.PI * 2 + t * it.rate, c = Math.cos(th), s = Math.sin(th), ex = c * it.a, ez = s * it.b, vx = -s * it.a * it.rate, vz = c * it.b * it.rate, v = Math.hypot(vx, vz) || 1
+  return {
+    x: it.cx + ex * it.ct - ez * it.st, y: it.y + Math.sin(t * 0.13 + it.phase * 40) * it.heave, z: it.cz + ex * it.st + ez * it.ct,
+    hx: (vx * it.ct - vz * it.st) / v, hz: (vx * it.st + vz * it.ct) / v,
+  }
+}
 
 /** Where a jelly's slow drift takes it round its home, metres. */
 const DRIFT_RING: readonly (readonly [number, number])[] = [[4, 0], [-4, 0], [0, 4], [0, -4]]
@@ -349,7 +379,7 @@ const MANTA_RING_SIN = Float64Array.from({ length: 10 }, (_, k) => Math.sin((k /
 const still = (water: FaunaWater, x: number, z: number) => water.liquidLevelAt?.(x, z) ?? water.liquidHeightAt?.(x, z) ?? -Infinity
 
 /**
- * True only in unfrozen open-ocean water (#689). Excludes inland alpine lakes, summit tarns,
+ * True only in open water suitable for jellies and mantas. Excludes inland alpine lakes, summit tarns,
  * oases, rivers, perched pools, and spring cavern pools when the terrain distinguishes bodies.
  */
 export function isOceanWaterAt(water: FaunaWater, x: number, z: number): boolean {
@@ -361,11 +391,10 @@ export function isOceanWaterAt(water: FaunaWater, x: number, z: number): boolean
   } else {
     ocean = water.liquidKindAt?.(x, z) === 'water'
   }
-  // #563: where the water's properties are known and say it is not the sea (water/waterProperties.ts), no
-  // sea life. An added exclusion only; while the properties are pending the test above stands alone.
+  // Open leads are sea too. Check the habitat once the local field has classified the water.
   if (ocean && water.waterPropertiesAt) {
     const props = water.waterPropertiesAt(x, z, FAUNA_WATER_PROPS)
-    if (props && props.class !== 'ocean') return false
+    if (props && (props.class !== 'ocean' || !props.habitat.jellies)) return false
   }
   return ocean
 }
@@ -382,7 +411,7 @@ export function waterDepthAt(water: FaunaWater, x: number, z: number): number {
  * Who lives in one cell: a pure function of the cell, the seed and the terrain. (x0, z0) is the
  * cell's corner in the canonical tile and `cell` its edge.
  */
-export function layoutCell(water: FaunaWater, x0: number, z0: number, cell: number, seed: number, weights: readonly number[] = [0.56, 0.22, 0.22]): FaunaCell {
+export function layoutCell(water: FaunaWater, x0: number, z0: number, cell: number, seed: number, weights: readonly number[] = [0.56, 0.22, 0.22], ceilingY = Infinity): FaunaCell {
   let s = (seed ^ 0x9e3779b9) >>> 0
   const next = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296)
   // The first draws of a generator seeded with nearby numbers are alike: run it in.
@@ -448,7 +477,92 @@ export function layoutCell(water: FaunaWater, x0: number, z0: number, cell: numb
       }
     }
   }
+  // Keep the seeded cast intact. Only after counting and sizing the residents
+  // do we fit their complete paths, independent of camera, quality and order.
+  const manta = mantas[0]
+  if (manta) fitCircuit(water, x0, z0, cell, ceilingY, manta)
+  if (jellies.length) spaceBells(water, x0, z0, cell, ceilingY, jellies, manta)
   return { jellies, mantas }
+}
+
+const inset = (x: number, start: number, width: number, room: number) =>
+  Math.max(start + room, Math.min(start + width - room, x))
+
+/** One ray per cell. Leave a wing's reach at the boundary, including across
+ * the wrap. Keep its swimming speed if the original ellipse needs shortening. */
+function fitCircuit(water: FaunaWater, x0: number, z0: number, cell: number, ceiling: number, m: Manta): void {
+  const wing = m.scale + .1
+  const rx = Math.hypot(m.a * m.ct, m.b * m.st), rz = Math.hypot(m.a * m.st, m.b * m.ct)
+  const fit = Math.min(1, (cell * .5 - wing) / Math.max(rx, rz))
+  circuit: for (let scale = fit; scale >= .2; scale *= .8) {
+    const cx = inset(m.cx, x0, cell, rx * scale + wing), cz = inset(m.cz, z0, cell, rz * scale + wing)
+    const a = m.a * scale, b = m.b * scale
+    let floor = -Infinity, top = Infinity
+    for (let k = 0; k < 16; k++) {
+      const u = k * Math.PI / 8, ex = a * Math.cos(u), ez = b * Math.sin(u)
+      const x = cx + ex * m.ct - ez * m.st, z = cz + ex * m.st + ez * m.ct
+      const depth = waterDepthAt(water, x, z)
+      if (depth < MANTA_MIN_DEPTH - 3) continue circuit
+      const sea = still(water, x, z)
+      floor = Math.max(floor, sea - depth + 3)
+      top = Math.min(top, sea - SURFACE_CLEAR - 1)
+    }
+    if (!(top - floor >= 1)) continue
+    const heave = Math.min(m.heave, .4 * (top - floor))
+    const y = Math.max(floor + heave, Math.min(m.y, top - heave, ceiling - heave - .5))
+    if (water.isInsideCavernAt?.(cx, y, cz)) continue
+    Object.assign(m, { cx, cz, a, b, heave, y, rate: m.rate / scale })
+    return
+  }
+}
+
+/** A swarm rides one current. Keep each bell's own pulse and a small phase
+ * difference in the drift. The largest difference in x,z is under 16 cm
+ * (the sum of the sine amplitudes times their phase differences). */
+function spaceBells(water: FaunaWater, x0: number, z0: number, cell: number, ceiling: number, swarm: Jelly[], m?: Manta): void {
+  const phase = swarm[0].phase
+  for (let i = 0; i < swarm.length; i++) {
+    const j = swarm[i], r = .8 * j.scale
+    j.pulse = j.phase
+    j.phase = phase + (j.phase - phase) * .0006
+    // The two currents can travel 3.5 m per axis. The neighbouring cell
+    // keeps the same margin, so its inhabitants need never be generated.
+    for (let k = 0; k < 64; k++) {
+      const a = k * 2.39996323, d = Math.sqrt(k) * 1.25
+      const x = inset(j.x + d * Math.cos(a), x0, cell, 3.5 + r)
+      const z = inset(j.z + d * Math.sin(a), z0, cell, 3.5 + r)
+      let blocked = false
+      for (let h = 0; h < i; h++) {
+        const other = swarm[h]
+        if (Math.hypot(x - other.x, z - other.z) < r + .8 * other.scale + .17) { blocked = true; break }
+      }
+      if (blocked) continue
+      if (x !== j.x || z !== j.z) {
+        if (waterDepthAt(water, x, z) < JELLY_MIN_DEPTH - 1 ||
+          DRIFT_RING.some(([dx, dz]) => waterDepthAt(water, x + dx, z + dz) < JELLY_MIN_DEPTH - 1)) continue
+      }
+      const floor = water.heightAt(x, z) + j.scale * 3 + 1
+      const top = still(water, x, z) - SURFACE_CLEAR - j.scale
+      if (floor > top) continue
+      const sway = Math.min(j.sway, (top - floor) * .5)
+      let y = Math.max(floor + sway, Math.min(j.y, ceiling - sway - r, top - sway))
+      if (m) {
+        // Transform into the ray's unit circle. The shorter radius times
+        // the radial gap is a lower bound on distance to the whole orbit.
+        const dx = x - m.cx, dz = z - m.cz
+        const orbit = Math.hypot((dx * m.ct + dz * m.st) / m.a, (dz * m.ct - dx * m.st) / m.b)
+        const gap = m.heave + sway + .5 + r
+        if (Math.abs(orbit - 1) * m.b < m.scale + Math.SQRT2 * 3.5 + r && Math.abs(y - m.y) < gap) {
+          if (m.y - gap >= floor + sway) y = m.y - gap
+          else if (m.y + gap <= top - sway) y = m.y + gap
+          else continue
+        }
+      }
+      if (water.isInsideCavernAt?.(x, y, z)) continue
+      Object.assign(j, { x, z, y, sway })
+      break
+    }
+  }
 }
 
 export interface FaunaResponse { flare: number; x: number; y: number; z: number }
@@ -533,7 +647,22 @@ export class AbyssalField {
   jellyCount = 0
   mantaCount = 0
   time = 0
-  private readonly cells = new Map<number, FaunaCell>()
+  private cells = new Map<number, FaunaCell>()
+  /** The cells as they were before a brush stroke, for those who live on in them (`shaped`). */
+  private was: Map<number, FaunaCell> | undefined
+  /** From a brush stroke until the big swimmers' routes are charted on its ground. The chart before it serves meanwhile. */
+  private chartDue = false
+  private passages: ReturnType<typeof passagesOf>
+
+  private readPassages(): void {
+    const next = passagesOf(this.water.data)
+    if (next === this.passages || !next && this.chartDue) return
+    const stroke = this.chartDue, same = stroke && sameValue(this.passages, next)
+    this.passages = next
+    if (!stroke) this.clear()
+    else if (!same) this.shaped()
+    this.chartDue = false
+  }
   private readonly response: FaunaResponse = { flare: 0, x: 0, y: 0, z: 0 }
   private readonly placed = { x: 0, y: 0, z: 0 }
   private stimCap = 0
@@ -564,17 +693,34 @@ export class AbyssalField {
   private emptyJ0 = NaN
   private emptyJ1 = NaN
 
-  constructor(private readonly water: FaunaWater, size: number, private look = 0) {
-    this.weights = hueWeights(look)
+  private look: number
+  private canonLook: number | undefined
+
+  constructor(private readonly water: FaunaWater, size: number, look?: number) {
+    this.look = look ?? 0
+    this.canonLook = look
+    this.weights = hueWeights(this.look)
     this.resize(size)
   }
 
   /** Forget every laid-out cell: the world, its sea or its look changed. */
-  clear(look = this.look): void {
-    this.look = look; this.weights = hueWeights(look)
-    this.cells.clear(); this.jellyCount = 0; this.mantaCount = 0
-    this.homes.mantas.length = 0; this.homes.swarms.length = 0; this.surveyed = 0
+  clear(look?: number): void {
+    if (look !== undefined) {
+      this.look = look
+      this.canonLook = look
+    }
+    this.weights = hueWeights(this.look)
+    this.cells = new Map(); this.jellyCount = 0; this.mantaCount = 0
+    this.was = undefined; this.chartDue = false
+    this.homes.mantas.length = 0; this.homes.swarms.length = 0; this.surveyed = 0; this.met = undefined
     this.emptyI0 = NaN; this.emptyI1 = NaN; this.emptyJ0 = NaN; this.emptyJ1 = NaN
+  }
+
+  /** A brush stroke moved some ground (#1508). They all get their places anew, as a newcomer sees them, and go on with what they were doing. */
+  shaped(): void {
+    const was = this.was ? new Map([...this.was, ...this.cells]) : this.cells
+    this.clear()
+    this.was = was; this.chartDue = true
   }
 
   /** True when the 5x5 cell window round `eye` is already cached as completely empty. */
@@ -610,6 +756,7 @@ export class AbyssalField {
    * camera, without touching the cells being drawn. Returns true once the world is covered.
    */
   survey(cells: number): boolean {
+    this.readPassages()
     const total = this.perSide * this.perSide
     for (const end = Math.min(total, this.surveyed + cells); this.surveyed < end; this.surveyed++) {
       const c = this.layOut(this.surveyed % this.perSide, Math.floor(this.surveyed / this.perSide))
@@ -617,6 +764,22 @@ export class AbyssalField {
       if (c.jellies.length) this.homes.swarms.push(c.jellies)
     }
     return this.surveyed >= total
+  }
+
+  /** The manta nearest the landing pad of those that every level draws, for a link (#1065): the cells are looked through from the pad outwards. */
+  private met: Manta | null | undefined
+  nearest(share: number): Manta | undefined {
+    this.readPassages()
+    if (this.met === undefined) {
+      const pad = this.water.data?.layout.spawns[0], half = this.size / 2, n = this.perSide, wrap = (v: number) => ((v % n) + n) % n
+      const i = Math.floor(((pad?.x ?? 0) + half) * this.invCell), j = Math.floor(((pad?.z ?? 0) + half) * this.invCell)
+      this.met = null
+      search: for (let r = 0; r <= n / 2; r++) for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di += Math.abs(dj) === r ? 1 : 2 * r) {
+        const one = this.layOut(wrap(i + di), wrap(j + dj)).mantas.find(manta => manta.rank < MANTA_MET)
+        if (one) { this.met = one; break search }
+      }
+    }
+    return this.met && this.met.rank < share ? this.met : undefined
   }
 
   /** Where each surveyed manta and jellyfish swarm is now on its own undisturbed course. */
@@ -634,18 +797,39 @@ export class AbyssalField {
   }
 
   private layOut(i: number, j: number): FaunaCell {
+    // Both Search and drawing can ask for cells while the water field is still pending.
+    // Synthetic water-only callers that omit `look` resolve as marine ocean (3); explicit world looks use their canon row.
+    const checkLook = this.canonLook ?? 3
+    if (
+      coldOceanLook(checkLook) ||
+      !isFeaturePermitted(resolveBiomeContext({ settings: { look: checkLook }, seaKind: 1, seaFrozen: false }), 'fauna:abyssal-fauna')
+    ) {
+      return { jellies: [], mantas: [] }
+    }
     const key = j * this.perSide + i
-    return layoutCell(this.water, -this.size / 2 + i * this.cell, -this.size / 2 + j * this.cell, this.cell, Math.imul(key + 1, 0x85ebca6b) ^ this.look, this.weights)
+    const ceiling = this.passages ? this.passages.sea - this.passages.depth[key] : Infinity
+    return layoutCell(this.water, -this.size / 2 + i * this.cell, -this.size / 2 + j * this.cell, this.cell, Math.imul(key + 1, 0x85ebca6b) ^ this.look, this.weights, ceiling)
   }
 
   /** The residents of canonical cell (i, j), laid out on first use. */
   cellAt(i: number, j: number): FaunaCell {
+    this.readPassages()
     const key = j * this.perSide + i
     let c = this.cells.get(key)
     if (!c) {
       // A long flight can visit every cell of a large world: keep only the recent ones.
       if (this.cells.size > 600) this.cells.clear()
       c = this.layOut(i, j)
+      const was = this.was?.get(key)
+      if (was) {
+        this.was!.delete(key)
+        goOn(was.jellies, c.jellies)
+        // A manta whose circuit had to move swims over to it from where it was seen last.
+        for (const [one, it] of goOn(was.mantas, c.mantas)) if (one.lastX !== undefined && one.lastZ !== undefined) {
+          const { lastY, lastTime, diving, rejoin } = one
+          Object.assign(it, { lastX: one.lastX + one.cx - it.cx, lastY, lastZ: one.lastZ + one.cz - it.cz, lastTime, diving, rejoin })
+        }
+      }
       this.cells.set(key, c)
     }
     return c
@@ -655,11 +839,12 @@ export class AbyssalField {
    * Advance by `dt` and fill the instance buffers with the creatures within reach of `eye`.
    * `share` (0..1) is how much of the population is shown; stimuli are in the eye's image.
    */
-  step(dt: number, eye: { x: number; y: number; z: number }, stimuli: readonly FaunaStimulus[], share: number, size = this.size): void {
+  step(dt: number, eye: { x: number; y: number; z: number }, stimuli: readonly FaunaStimulus[], share: number, size = this.size, roomTime?: number): void {
     if (!Number.isFinite(size) || !(size > 0)) return
     if (size !== this.size) this.resize(size)
     dt = Number.isFinite(dt) ? Math.max(0, Math.min(0.1, dt)) : 0
-    this.time += dt
+    const previous = this.time
+    this.time = roomTime ?? this.time + dt
     this.jellyCount = 0; this.mantaCount = 0
     if (!Number.isFinite(share) || !(share > 0) || !Number.isFinite(eye.x + eye.y + eye.z)) return
     const { cell, perSide, time: t } = this, half = size / 2
@@ -789,7 +974,7 @@ export class AbyssalField {
           }
           const o = this.jellyCount++ * 4, h = HUES[it.hue]
           this.jellyAt[o] = ax; this.jellyAt[o + 1] = ay; this.jellyAt[o + 2] = az; this.jellyAt[o + 3] = it.scale
-          this.jellyPose[o] = 0; this.jellyPose[o + 1] = 0; this.jellyPose[o + 2] = it.phase; this.jellyPose[o + 3] = it.flare
+          this.jellyPose[o] = 0; this.jellyPose[o + 1] = 0; this.jellyPose[o + 2] = it.pulse ?? it.phase; this.jellyPose[o + 3] = it.flare
           this.jellyTint[o] = h[0]; this.jellyTint[o + 1] = h[1]; this.jellyTint[o + 2] = h[2]; this.jellyTint[o + 3] = fade
         }
         for (let mi = 0; mi < mantas.length; mi++) {
@@ -809,12 +994,12 @@ export class AbyssalField {
           if (!(fade > 0)) { it.flare = 0; continue }
           // Forward is the model's -z: heading turns it to the direction of travel.
           const vx = tx * ct - tz * st, vz = tx * st + tz * ct, heading = Math.atan2(-vx, -vz)
-          let ax = x, ay = y, az = z
           const inStimBox = hasStim && x >= stimMinX && x <= stimMaxX && y >= stimMinY && y <= stimMaxY && z >= stimMinZ && z <= stimMaxZ
-          if (inStimBox || it.flare !== 0 || it.ox !== 0 || it.oy !== 0 || it.oz !== 0) {
-            const at = this.react(it, x, y, z, it.scale, stimuli, inStimBox, kFlareUp, kFlareDown, kDriftUp, kDriftDown)
-            ax = at.x; ay = at.y; az = at.z
+          if (inStimBox || it.flare !== 0) {
+            this.react(it, x, y, z, it.scale, stimuli, inStimBox, kFlareUp, kFlareDown, kDriftUp, kDriftDown, 0, true)
           }
+          this.pass(it, it.cx + sx, it.cz + sz, x, y, z, stimuli, previous)
+          const ax = x + it.ox, ay = y + it.oy, az = z + it.oz
           // Lean into the circuit's turn, and away from whatever it is drifting round.
           let bank: number
           const vLenSq = vx * vx + vz * vz
@@ -853,13 +1038,172 @@ export class AbyssalField {
     return (FAUNA_REACH - Math.sqrt(d2)) * INV_FAUNA_BAND
   }
 
+  private onCircuit(m: Manta, t: number) {
+    const a = m.phase * Math.PI * 2 + t * m.rate
+    const ex = Math.cos(a) * m.a, ez = Math.sin(a) * m.b
+    const p = this.placed
+    p.x = ex * m.ct - ez * m.st
+    p.y = m.y + Math.sin(t * .13 + m.phase * 40) * m.heave
+    p.z = ex * m.st + ez * m.ct
+    return p
+  }
+
+  /** Find the first reachable point once on departure. Since the circuit
+   * never outruns the ray, every later point is also reachable. */
+  private intercept(m: Manta, start: number, speed2: number): number {
+    const x = m.lastX!, y = m.lastY!, z = m.lastZ!
+    let lo = 0, hi = (Math.hypot(x, y - m.y, z) + Math.max(m.a, m.b) + m.heave) / Math.sqrt(speed2)
+    for (let i = 0; i < 18; i++) {
+      const dt = (lo + hi) * .5, p = this.onCircuit(m, start + dt)
+      if ((p.x - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2 <= speed2 * dt * dt) hi = dt
+      else lo = dt
+    }
+    return start + hi
+  }
+
+  /**
+   * Fold the occupied part of the ellipse into a dive. A stationary hull
+   * changes only this short arc, so different viewers can evaluate the
+   * whole pass from the same room time without remembering a turn.
+   */
+  private pass(m: Manta, cx: number, cz: number, x: number, y: number, z: number,
+    stimuli: readonly FaunaStimulus[], previous: number): void {
+    let px = x, py = y, pz = z
+    // Keep the camera out of the wings without treating a distant lens as a hull.
+    for (const s of stimuli) {
+      if (s.presence !== 0 || !(s.radius > 0) || !Number.isFinite(s.radius)) continue
+      const dx = x - s.x, dy = y - s.y, dz = z - s.z
+      const d2 = dx * dx + dy * dy + dz * dz, clear = s.radius + m.scale
+      if (!(d2 < clear * clear)) continue
+      if (d2 < 1e-6) { py -= clear; continue }
+      const k = clear / Math.sqrt(d2) - 1
+      px += k * dx; py += k * dy; pz += k * dz
+    }
+    let depth = 0, nx = 0, nz = 0, lift = 0
+    for (const s of stimuli) {
+      if (!(s.radius > 0) || s.presence === 0 || !Number.isFinite(s.x + s.y + s.z + s.radius + s.vx + s.vy + s.vz)) continue
+      const clear = s.radius + m.scale + 1
+      // Include the part of a landing or departure that crosses this arc,
+      // even when the vehicle has already lifted out of the wing's reach.
+      const margin = clear + AVOID_MARGIN
+      const lead = margin / Math.max(.1, Math.min(m.a, m.b) * Math.abs(m.rate))
+      const dy = s.y - m.y
+      if (Math.abs(dy) > clear + m.heave + Math.min(margin, Math.abs(s.vy) * lead)) continue
+      const hx = s.x - cx, hz = s.z - cz
+      // Use the ellipse gradient at the hull. Cutting radially across
+      // the tight end of the circuit can catch the tail.
+      const u = (hx * m.ct + hz * m.st) / (m.a * m.a), v = (hz * m.ct - hx * m.st) / (m.b * m.b)
+      const len = Math.hypot(u, v)
+      if (!len) continue
+      const dx = (u * m.ct - v * m.st) / len, dz = (u * m.st + v * m.ct) / len
+      const span = Math.hypot(u * m.a, v * m.b) / len
+      if (Math.abs(hx * dx + hz * dz - span) > clear + Math.min(margin, lead * Math.hypot(s.vx, s.vz))) continue
+      const amount = (px - cx) * dx + (pz - cz) * dz - (span - clear)
+      const sign = dy < -m.heave ? 1 : -1
+      // Resolve equal cuts geometrically, independent of vehicle order.
+      const first = dx !== nx ? dx > nx : dz !== nz ? dz > nz : sign < lift
+      if (amount > depth || (amount === depth && first)) {
+        depth = amount; nx = dx; nz = dz; lift = sign
+      }
+    }
+    const speed2 = (Math.max(m.a, m.b) * m.rate) ** 2 + (.13 * m.heave) ** 2
+    if (depth > 0) {
+      m.diving = true
+      m.rejoin = undefined
+      // Round the corner with slope between zero and one.
+      depth = depth < .5 ? depth * depth : depth - .25
+      px -= depth * nx; pz -= depth * nz; py += depth * lift
+    } else if (m.lastTime !== previous) {
+      m.diving = false
+      m.rejoin = undefined
+    } else if (m.diving || m.rejoin !== undefined) {
+      // A vehicle can disappear in mid-dive. Do not finish a needless
+      // dive or chase the free point for half a lap. Meet it ahead instead.
+      const dt = this.time - previous
+      if (m.diving && dt > 0) {
+        m.diving = false
+        const d2 = (px - cx - m.lastX!) ** 2 + (py - m.lastY!) ** 2 + (pz - cz - m.lastZ!) ** 2
+        if (d2 > speed2 * dt * dt && speed2 > 0) m.rejoin = this.intercept(m, previous, speed2)
+      }
+      if (m.rejoin !== undefined && this.time < m.rejoin) {
+        const end = this.onCircuit(m, m.rejoin), u = dt / (m.rejoin - previous)
+        px = cx + m.lastX! + (end.x - m.lastX!) * u
+        py = m.lastY! + (end.y - m.lastY!) * u
+        pz = cz + m.lastZ! + (end.z - m.lastZ!) * u
+      } else m.rejoin = undefined
+    }
+    if (px !== x || py !== y || pz !== z) {
+      if (!isOceanWaterAt(this.water, px, pz)) { px = x; pz = z }
+      const top = (this.water.liquidHeightAt?.(px, pz) ?? Infinity) - m.scale - .6
+      py = Math.min(top, Math.max(this.water.heightAt(px, pz) + m.scale + .4, py))
+    }
+
+    // At the proposed X,Z, every nearby hull excludes a vertical interval.
+    // Find both ends of their union at this point. Moving the ray clear of
+    // one hull must never put it back inside another, even off the free orbit.
+    let below = py, above = py
+    for (let cut = 0; cut < stimuli.length; cut++) {
+      const lo = below, hi = above
+      for (const s of stimuli) {
+        if (!(s.radius > 0) || s.presence === 0 || !Number.isFinite(s.radius)) continue
+        const dx = px - s.x, dz = pz - s.z
+        const reach2 = (s.radius + m.scale + .1) ** 2 - dx * dx - dz * dz
+        if (!(reach2 > 0)) continue
+        const height = Math.sqrt(reach2)
+        if (Math.abs(lo - s.y) < height) below = Math.min(below, s.y - height)
+        if (Math.abs(hi - s.y) < height) above = Math.max(above, s.y + height)
+      }
+      if (lo === below && hi === above) break
+    }
+    if (below < above) {
+      const top = (this.water.liquidHeightAt?.(px, pz) ?? Infinity) - m.scale - .6
+      const bed = this.water.heightAt(px, pz) + m.scale + .4
+      const down = above > top || (below >= bed && py - below <= above - py)
+      py = Math.min(top, Math.max(bed, down ? below : above))
+    }
+
+    // A moving or departing hull can change the chord faster than the ray
+    // swims. Limit actual travel in the orbit's frame, even across the wrap.
+    // On entry and after culling there is no previous visible step to bound.
+    if (m.lastTime === previous && m.lastX !== undefined && m.lastY !== undefined && m.lastZ !== undefined) {
+      const dx = px - cx - m.lastX, dy = py - m.lastY, dz = pz - cz - m.lastZ
+      // Differentiate the ellipse and its vertical heave. Use the same
+      // bound right through the return, including at room-clock precision.
+      const dt = this.time - previous, step2 = dx * dx + dy * dy + dz * dz
+      const k = strokeFraction(step2, speed2, dt)
+      if (k < 1) {
+        px = cx + m.lastX + k * dx; py = m.lastY + k * dy; pz = cz + m.lastZ + k * dz
+      }
+      // Bound the whole step by the separating plane at the previous
+      // point. Carry that plane with the hull. Only the ray's displacement
+      // can be shortened, since the vehicle still makes its full move.
+      let fraction = 1
+      const fromX = cx + m.lastX, fromZ = cz + m.lastZ
+      const sx = px - fromX, sy = py - m.lastY, sz = pz - fromZ
+      for (const s of stimuli) {
+        if (!(s.radius > 0) || s.presence === 0 || !Number.isFinite(s.radius)) continue
+        const qx = fromX - s.x + dt * s.vx, qy = m.lastY - s.y + dt * s.vy, qz = fromZ - s.z + dt * s.vz
+        const approach = -(qx * sx + qy * sy + qz * sz)
+        if (!(approach > 0)) continue
+        const distance = Math.sqrt(qx * qx + qy * qy + qz * qz)
+        const room = distance * (distance - s.radius - m.scale) - dt * (qx * s.vx + qy * s.vy + qz * s.vz)
+        fraction = Math.min(fraction, Math.max(0, room / approach))
+      }
+      if (fraction < 1) {
+        px = fromX + fraction * sx; py = m.lastY + fraction * sy; pz = fromZ + fraction * sz
+      }
+    }
+    m.lastX = px - cx; m.lastY = py; m.lastZ = pz - cz; m.lastTime = this.time
+    m.ox = px - x; m.oy = py - y; m.oz = pz - z
+  }
+
   /**
    * Ease a creature's flare and drift toward what the vehicles ask, and return where it is drawn.
    * Its body is a ball of `radius` centred `drop` metres under the point it is drawn from.
    */
   private react(
     it: Reactive, x: number, y: number, z: number, radius: number, stimuli: readonly FaunaStimulus[], inStimBox: boolean,
-    kFlareUp: number, kFlareDown: number, kDriftUp: number, kDriftDown: number, drop = 0,
+    kFlareUp: number, kFlareDown: number, kDriftUp: number, kDriftDown: number, drop = 0, flareOnly = false,
   ) {
     const cy = y - drop
     let flare = 0, tx = 0, ty = 0, tz = 0
@@ -900,7 +1244,7 @@ export class AbyssalField {
         const flash = s.flash ? s.flash * Math.max(0, 1 - d * INV_FLASH_REACH) : 0
         const fVal = Math.min(1, Math.max(wake, beam, touch, flash))
         if (fVal > flare) flare = fVal
-        if (s.radius > 0) {
+        if (!flareOnly && s.radius > 0) {
           const hx = x - sFx[i], hy = cy - sFy[i], hz = z - sFz[i]
           const keep = s.radius + radius + AVOID_MARGIN
           const r2 = hx * hx + hy * hy + hz * hz
@@ -920,6 +1264,7 @@ export class AbyssalField {
     // Quick to light and to give way, slow to settle: a startle and a long exhale.
     it.flare += (flare - it.flare) * (flare > it.flare ? kFlareUp : kFlareDown)
     if (flare === 0 && it.flare < 1e-4) it.flare = 0
+    if (flareOnly) return p
     const growing = tx * tx + ty * ty + tz * tz > it.ox * it.ox + it.oy * it.oy + it.oz * it.oz
     const k = growing ? kDriftUp : kDriftDown
     it.ox += (tx - it.ox) * k; it.oy += (ty - it.oy) * k; it.oz += (tz - it.oz) * k
@@ -995,59 +1340,67 @@ export function jellyShape(): Shape {
   return s
 }
 
-/** Where a manta's wing meets the water ahead of and behind it, at `a` of the way out to the tip. */
-const leading = (a: number) => -0.6 + 0.75 * a ** 1.5 - 0.11 * Math.exp(-(((a - 0.14) / 0.05) ** 2))
-const trailing = (a: number) => 0.5 - 0.3 * a - 0.05 * Math.sin(a * Math.PI)
-
-/**
- * One manta of half span 1, nose toward -z: a single sheet with a low hump along the spine,
- * two small lobes ahead of the mouth and a whip of a tail. Part: (0 spine to 1 wingtip, 0
- * leading to 1 trailing edge or tail root to tip, 0 wing or 1 tail, 0 at the outline to 1
- * well inside it).
- */
-export function mantaShape(): Shape {
-  const s = newShape(), SPANS = [0, 0.08, 0.14, 0.2, 0.35, 0.5, 0.65, 0.8, 0.92, 1], ROWS = 5
-  const columns = [...SPANS.slice(1).reverse().map(a => -a), ...SPANS]
-  const invRows = 1 / ROWS
-  for (let ci = 0; ci < columns.length; ci++) {
-    const xn = columns[ci], a = Math.abs(xn)
-    const lead = leading(a), spanZ = trailing(a) - lead
-    const hBase = 0.13 * (1 - a) ** 1.5, edgeA = (1 - a) * 3
-    for (let r = 0; r <= ROWS; r++) {
-      const c = r * invRows, z = lead + spanZ * c
-      s.position.push(xn, hBase * Math.sin(Math.PI * c) ** 0.8, z)
-      s.normal.push(0, 1, 0)
-      s.part.push(a, c, 0, Math.min(1, Math.min(c, 1 - c) * 2, edgeA))
-    }
-  }
-  for (let i = 0; i < columns.length - 1; i++) for (let r = 0; r < ROWS; r++) {
-    const a = i * (ROWS + 1) + r, b = a + ROWS + 1
-    s.index.push(a, a + 1, b, b, a + 1, b + 1)
-  }
-  const base = s.position.length / 3, STEPS = 6
-  for (let i = 0; i <= STEPS; i++) for (const side of [-1, 1]) {
-    const t = i / STEPS
-    s.position.push(side * (0.02 * (1 - t) + 0.003), 0.02 * (1 - t), 0.48 + t * 1.05)
-    s.normal.push(0, 1, 0)
-    s.part.push(0, t, 1, 0)
-  }
-  for (let i = 0; i < STEPS; i++) { const a = base + i * 2; s.index.push(a, a + 1, a + 2, a + 2, a + 1, a + 3) }
-  return s
+/** The back and belly belong to the skin. A rolling fin shows both at once.
+ * Only the centre of the disc pays for the eye, gill slits and belly spots. */
+function mantaCoat(uv: T.Node<'vec4'>) {
+  const span = uv.x.abs(), chord = uv.y, face = uv.w
+  return Fn(() => {
+    const out = vec3(.043, .072, .12).toVar()
+    const pixel = fwidth(uv.xy).length().toVar()
+    If(uv.z.lessThan(.5), () => {
+      const pale = smoothstep(-.03, .55, face.negate()).mul(float(1).sub(smoothstep(.44, .995, span).mul(.8))).toVar()
+      const shoulder = smoothstep(.102, .19, span).mul(float(1).sub(smoothstep(.22, .465, span)))
+        .mul(float(1).sub(smoothstep(.026, float(.134).sub(span.mul(.06)), chord.sub(.232).add(span.mul(.17)).abs())))
+      out.assign(vec3(.015, .044, .091).add(vec3(.57, .59, .51).mul(pale))
+        .add(vec3(.132, .207, .249).mul(shoulder).mul(float(1).sub(pale))))
+      If(span.lessThan(.205), () => {
+        const detail = float(1).sub(smoothstep(.012, .05, pixel))
+        If(chord.lessThan(.065), () => {
+          const mouth = float(1).sub(smoothstep(.004, .022, chord)).mul(float(1).sub(smoothstep(.113, .137, span)))
+          const eye = vec2(span.sub(.175), chord.sub(.031)).div(vec2(.018, .021)).length()
+          const iris = float(1).sub(smoothstep(.78, 1.04, eye)).mul(smoothstep(.02, .126, face))
+          const glint = vec2(span.sub(.18), chord.sub(.032)).div(vec2(.005, .003)).length()
+          const wet = float(1).sub(smoothstep(.4, 1, glint)).mul(detail).mul(.91).add(.0015)
+          out.assign(mix(mix(out, vec3(.005), mouth.mul(.96)), vec3(wet), iris))
+        }).ElseIf(face.lessThan(0), () => {
+          const g = chord.sub(.105).add(span.sub(.104).mul(span.sub(.104)).mul(7)).toVar()
+          const gill = float(1).sub(smoothstep(.06, .18, g.div(.058).fract().sub(.5).abs()))
+            .mul(smoothstep(.037, .074, span)).mul(float(1).sub(smoothstep(.114, .16, span)))
+            .mul(smoothstep(.005, .02, g)).mul(float(1).sub(smoothstep(.273, .293, g)))
+          // Offset the marks on one flank so the two halves do not mirror each other.
+          const side = uv.x.lessThan(0).select(1, 0)
+          const spot = (x: number, y: number, r: number) => {
+            const delta = vec2(span.sub(x).sub(side.mul(.016)), chord.sub(y).sub(side.mul(x * .81 - .049)))
+            return float(1).sub(smoothstep(.66 * r, r, delta.length()))
+          }
+          const spots = spot(.039, .485, .017).add(spot(.062, .521, .008)).add(spot(.018, .517, .01))
+            .add(spot(.105, .584, .021)).add(spot(.025, .665, .014)).add(spot(.127, .64, .009))
+          out.mulAssign(float(1).sub(gill.mul(.78).add(spots.mul(.86)).mul(pale).mul(detail).clamp()))
+        })
+      })
+    }).ElseIf(uv.z.greaterThan(1.5), () => {
+      const tone = smoothstep(-.39, .67, face.negate()).mul(.53).add(.11).add(smoothstep(.75, 1, chord).mul(.079))
+      out.assign(vec3(.45, .69, .8).mul(tone))
+    })
+    return out
+  })()
 }
 
 type Batch = T.Mesh<T.InstancedBufferGeometry, T.MeshBasicNodeMaterial>
 
 function batch(
-  shape: Shape,
+  shape: Shape | T.InstancedBufferGeometry,
   buffers: readonly [Float32Array, Float32Array, Float32Array],
   material: T.MeshBasicNodeMaterial,
   name: string,
 ): Batch {
-  const g = new T.InstancedBufferGeometry()
-  g.setAttribute('position', new T.Float32BufferAttribute(shape.position, 3))
-  g.setAttribute('normal', new T.Float32BufferAttribute(shape.normal, 3))
-  g.setAttribute('faunaPart', new T.Float32BufferAttribute(shape.part, 4))
-  g.setIndex(shape.index)
+  const g = shape instanceof T.InstancedBufferGeometry ? shape : new T.InstancedBufferGeometry()
+  if (!(shape instanceof T.InstancedBufferGeometry)) {
+    g.setAttribute('position', new T.Float32BufferAttribute(shape.position, 3))
+    g.setAttribute('normal', new T.Float32BufferAttribute(shape.normal, 3))
+    g.setAttribute('faunaPart', new T.Float32BufferAttribute(shape.part, 4))
+    g.setIndex(shape.index)
+  }
   g.setAttribute('faunaAt', new T.InstancedBufferAttribute(buffers[0], 4).setUsage(T.StreamDrawUsage))
   g.setAttribute('faunaPose', new T.InstancedBufferAttribute(buffers[1], 4).setUsage(T.StreamDrawUsage))
   g.setAttribute('faunaTint', new T.InstancedBufferAttribute(buffers[2], 4).setUsage(T.StreamDrawUsage))
@@ -1062,11 +1415,24 @@ function batch(
   return mesh
 }
 
+/** Where the manta a link meets is at room time `t`, the same one for everybody. The lens keeps out of the room she gives to whatever is near. */
+export function mantaWhereabouts(field: AbyssalField, share: number, t: number): Whereabouts | undefined {
+  const it = field.nearest(share)
+  if (!it) return undefined
+  const { cx, cz, scale } = it
+  return {
+    ...mantaCourse(it, waterTime() + t - dayNow()), tall: .4 * scale, long: 2 * scale,
+    film: { back: aspect => Math.max(LENS_CLEAR + AVOID_MARGIN + scale + .6, (aspect < 1 ? 4.4 : 2.6) * scale + 1), sides: [.9, -.9, .5, -.5, 1.4, -1.4, 2.2, -2.2], up: .35 * scale, shore: { x: cx, z: cz } },
+    about: () => ({ home: cx, hour: 12, way: [] }),
+  }
+}
+
 /** The two batches and their looks, fed each frame from an AbyssalField. */
 export class AbyssalFauna {
   readonly field: AbyssalField
   readonly jellies: Batch
   readonly mantas: Batch
+  readonly mantaRig = new MantaRig(MANTA_CAPACITY)
   private readonly unsubscribe: (() => void) | undefined
   private readonly unregisterFocusDepth: () => void
   /** The still water's height near the camera, kept from the last place it stood over water. */
@@ -1075,11 +1441,16 @@ export class AbyssalFauna {
   private readonly lens: FaunaStimulus = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, fx: 0, fy: 0, fz: -1, beam: 0, radius: LENS_CLEAR, presence: 0 }
   private sinceKey = 0
 
-  constructor(private readonly scene: T.Scene, private readonly terrain: FaunaTerrain, private readonly camera: T.Camera) {
-    this.field = new AbyssalField(terrain, terrain.wrapSize ?? terrain.size ?? 2048, terrain.lookIndex?.() ?? 0)
+  constructor(private readonly scene: T.Scene, private readonly terrain: FaunaTerrain, private readonly camera: T.Camera, covered = false) {
+    if (!covered) this.mantaRig.shapeJob.now()
+    this.field = new AbyssalField(terrain, terrain.wrapSize ?? terrain.size ?? 2048, terrain.lookIndex?.())
     this.lastMapKey = terrain.mapColourKey?.() ?? ''
     this.lastLookIdx = terrain.lookIndex?.() ?? 0
-    this.unsubscribe = terrain.onRegenerate?.(() => { clearFaunaFlashes(); this.field.clear(terrain.lookIndex?.() ?? 0) })
+    this.unsubscribe = terrain.onRegenerate?.(() => {
+      if (terrain.regeneratedByReshape?.()) return this.field.shaped()
+      clearFaunaFlashes()
+      this.field.clear(terrain.lookIndex?.())
+    })
 
     // Precompute frame-constant night smoothstep, base emission, -1/range, and daylight factor on CPU.
     const envVec = new T.Vector3(0.055, -1 / 14, 0.94)
@@ -1285,40 +1656,19 @@ export class AbyssalFauna {
       this.jellies = batch(jellyShape(), [this.field.jellyAt, this.field.jellyPose, this.field.jellyTint], m, 'abyssal-jellies')
     }
 
-    // Mantas. A wave runs out each wing from the spine, later and larger toward the tip, each
-    // manta at its own tempo.
+    // The manta's skeleton carries its bank. Turn the entire pose to the heading.
     {
-      const m = material(), span = part.x, chord = part.y, isTail = part.z, inside = part.w, beat = time.mul(own1.mul(0.5).add(1.45)).add(phase).toVar()
-      // Branch wing vs tail vertex deformation so wing vertices (~90%) skip tail whip sin()
-      // and tail vertices skip wing flap sin().
-      const mantaLocal = Fn(() => {
-        const lx = positionLocal.x.toVar()
-        const ly = positionLocal.y.add(sin(beat.add(1.2)).mul(0.04)).toVar()
-        If(isTail.lessThan(0.5), () => {
-          const flap = sin(beat.sub(span.mul(1.9)).add(chord.mul(0.6))).mul(span.mul(span)).mul(0.42).add(span.mul(0.05))
-          ly.addAssign(flap)
-        }).Else(() => {
-          const whip = sin(beat.mul(0.6).sub(chord.mul(2.5))).mul(chord).mul(0.12)
-          lx.addAssign(whip)
-        })
-        return vec3(lx.mul(at.w), ly.mul(at.w), positionLocal.z.mul(at.w))
-      })().toVar()
-      const lx = mantaLocal.x, ly = mantaLocal.y, lz = mantaLocal.z
-      // Bank about the spine, then turn to the heading.
-      const cb = cos(pose.y).toVar(), sb = sin(pose.y).toVar(), ch = cos(pose.x).toVar(), sh = sin(pose.x).toVar()
-      const bx = lx.mul(cb).sub(ly.mul(sb)).toVar(), by = lx.mul(sb).add(ly.mul(cb))
-      m.positionNode = vec3(at.x.add(bx.mul(ch)).add(lz.mul(sh)), at.y.add(by), at.z.sub(bx.mul(sh)).add(lz.mul(ch)))
-      // Seen from below it shows its pale belly, from above its dark back; hoist smooth vertex skin + close.
-      const belly = Fn(() => {
-        const dy = positionWorld.y.sub(cameraPosition.y).toVar()
-        const b = float(0).toVar()
-        If(dy.greaterThan(-0.3), () => {
-          If(dy.lessThan(0.3), () => { b.assign(hermite(dy, -0.3, 1 / 0.6)) }).Else(() => { b.assign(1) })
-        })
-        return b
-      })().toVar()
-      const skin = vec3(0.03, 0.055, 0.1).mul(float(1).sub(belly)).add(vec3(0.12, 0.17, 0.2).mul(belly)).mul(float(1).sub(span.mul(0.35))).mul(lit)
-      const vMantaSkinClose = vec4(skin.mul(wet), close).toVarying('vMantaSkinClose')
+      const m = material()
+      m.side = T.FrontSide
+      const skin = this.mantaRig.skin.nodes(float(instanceIndex))
+      const p = skin.position.mul(at.w).toVar()
+      const ch = cos(pose.x).toVar(), sh = sin(pose.x).toVar()
+      m.positionNode = at.xyz.add(vec3(p.x.mul(ch).add(p.z.mul(sh)), p.y, p.z.mul(ch).sub(p.x.mul(sh))))
+      const uv = part.toVarying('vMantaPart')
+      const span = uv.x.abs(), chord = uv.y, isTail = uv.z.min(1)
+      const inside = chord.min(float(1).sub(chord)).mul(2).min(float(1).sub(span).mul(3)).mul(float(1).sub(isTail))
+      const relief = skin.normal.y.mul(.36).add(.72).toVarying('vMantaRelief')
+      const shade = lit.mul(wet).mul(relief).mul(float(1).sub(span.mul(.35)))
       // Light along the outline and down five fin rays, pulsing from the spine to the tips.
       const edge = Fn(() => {
         const e = float(0).toVar()
@@ -1331,7 +1681,11 @@ export class AbyssalFauna {
       const tide2 = sin(time.mul(own1.mul(0.045).add(0.05)).add(pose.z.mul(31))).mul(0.5).add(0.5)
       const tide = tide1.mul(0.6).add(tide2.mul(0.4)).toVar()
       const swell = tide.mul(tide).max(flare).mul(1 - MANTA_REST_FLOOR).add(MANTA_REST_FLOOR)
-      const vMantaHueSeen = vec4(hue2, seen.mul(tint.w)).toVarying('vMantaHueSeen')
+      // Inside the translucent disc a second layer would leave a dark square
+      // at each root. Reach full coverage as the fin or tail clears the skin.
+      const emerge = part.z.greaterThan(1.5).select(.45, .17)
+      const coverage = part.z.lessThan(.5).select(1, smoothstep(emerge.mul(.6), emerge, part.y))
+      const vMantaHueSeen = vec4(hue2, seen.mul(tint.w).mul(coverage)).toVarying('vMantaHueSeen')
       const vMantaWave = vec3(
         emission,
         swell,
@@ -1374,10 +1728,10 @@ export class AbyssalFauna {
         })
         return out
       })().toVar()
-      m.colorNode = vMantaSkinClose.xyz.add(shine.min(1.1)).mul(vMantaSkinClose.w)
+      m.colorNode = mantaCoat(uv).mul(shade).add(shine.min(1.1)).mul(close)
       m.opacityNode = float(0.78).mul(wet).add(shine.dot(vec3(0.3, 0.45, 0.25))).clamp(0, 1).mul(vMantaHueSeen.w)
       applyCurve(m)
-      this.mantas = batch(mantaShape(), [this.field.mantaAt, this.field.mantaPose, this.field.mantaTint], m, 'abyssal-mantas')
+      this.mantas = batch(this.mantaRig.geometry, [this.field.mantaAt, this.field.mantaPose, this.field.mantaTint], m, 'abyssal-mantas')
     }
     // Preserve the relative order of the two submerged batches on either side of the lens.
     this.mantas.renderOrder = 2
@@ -1408,18 +1762,40 @@ export class AbyssalFauna {
   private lastMapKey = ''
   private lastLookIdx = -1
   private freshWater = false
+  private cachedCanonLook = -999
+  private cachedCanonAllowed = true
+
+  private isCanonAllowed(checkLook: number): boolean {
+    if (checkLook !== this.cachedCanonLook) {
+      this.cachedCanonLook = checkLook
+      this.cachedCanonAllowed = isFeaturePermitted(
+        resolveBiomeContext({ settings: { look: checkLook }, seaKind: 1, seaFrozen: false }),
+        'fauna:abyssal-fauna',
+      )
+    }
+    return this.cachedCanonAllowed
+  }
 
   get meshes(): readonly Batch[] { return this.meshList }
   /** How much of the population this device draws; none is drawn, and none is found, at 0. */
   private share = 0
   survey(cells: number): boolean { return this.share <= 0 || this.field.survey(cells) }
+  /** Where the manta a link meets is at room time `t` (creatures/meet.ts). */
+  whereabouts(animal: string, t: number): Whereabouts | undefined {
+    return animal === 'manta' ? mantaWhereabouts(this.field, Math.min(1, waterAbyssalFauna.value * .6 * FAUNA_QUALITY[levelNumber(qualityLevel.value)]), t) : undefined
+  }
   visitHomes(visit: Parameters<AbyssalField['visitHomes']>[1]): void { if (this.share > 0) this.field.visitHomes(this.share, visit) }
 
   /** True when deep-sea fauna will actually run this frame and need vehicle stimuli. */
   needsStimuli(): boolean {
-    if (this.terrain.isFreshwaterSea?.()) return false
+    const checkLook = this.terrain.lookIndex ? this.lastLookIdx : 3
+    if (
+      this.terrain.isFreshwaterSea?.() ||
+      coldOceanLook(checkLook) ||
+      !this.isCanonAllowed(checkLook)
+    ) return false
     if (!(this.sinceKey <= 0 && waterAbyssalFauna.value > 0 && FAUNA_QUALITY[levelNumber(qualityLevel.value)] > 0)) return false
-    if (hasMarsOceans({ look: this.lastLookIdx, marsOceans: terrainMarsOceans.value })) return false
+    if (hasMarsOceans({ look: checkLook, marsOceans: terrainMarsOceans.value })) return false
     return !this.field.isWindowKnownEmpty(this.camera.position, this.terrain.wrapSize ?? this.terrain.size ?? 2048)
   }
 
@@ -1427,14 +1803,21 @@ export class AbyssalFauna {
   update(dt: number, stimuli: readonly FaunaStimulus[], knownWaterLevel?: number): void {
     // A slider moving the sea changes the key every frame: lay out again once it has settled.
     const mapKey = this.terrain.mapColourKey?.() ?? ''
-    const lookIdx = this.terrain.lookIndex?.() ?? 0
+    const explicitLook = this.terrain.lookIndex?.()
+    const lookIdx = explicitLook ?? 0
+    const checkLook = explicitLook ?? 3
     const freshWater = !!this.terrain.isFreshwaterSea?.()
     if (mapKey !== this.lastMapKey || lookIdx !== this.lastLookIdx || freshWater !== this.freshWater) {
+      // A brush stroke changes the number of the ground alone, once all of it is in place. Nobody hides for that.
+      const besideGround = (key: string) => key.slice(key.indexOf(':'))
+      const stroke = !!this.terrain.regeneratedByReshape?.() && lookIdx === this.lastLookIdx && freshWater === this.freshWater && besideGround(mapKey) === besideGround(this.lastMapKey)
       this.lastMapKey = mapKey; this.lastLookIdx = lookIdx
-      this.sinceKey = 0.4; this.field.clear(lookIdx)
+      if (stroke) this.field.shaped()
+      else { this.sinceKey = 0.4; this.field.clear(explicitLook) }
       this.freshWater = freshWater
     }
-    if (freshWater) {
+    const canonAllowed = this.isCanonAllowed(checkLook)
+    if (freshWater || coldOceanLook(checkLook) || !canonAllowed) {
       this.share = 0
       for (const mesh of this.meshList) {
         mesh.geometry.instanceCount = 0
@@ -1464,7 +1847,7 @@ export class AbyssalFauna {
       this.mantas.geometry.instanceCount === 0 &&
       this.field.isWindowKnownEmpty(eye, tileSize)
     ) {
-      this.field.advanceEmpty(dt)
+      this.field.time = waterTime()
       if (this.jelliesWarmed) this.jellies.visible = false
       if (this.mantasWarmed) this.mantas.visible = false
       return
@@ -1482,9 +1865,20 @@ export class AbyssalFauna {
     for (let i = 0; i < stimuli.length; i++) all.push(stimuli[i])
     lens.x = eye.x; lens.y = eye.y; lens.z = eye.z
     all.push(lens)
-    this.field.step(dt, eye, all, Math.min(1, share), tileSize)
+    this.field.step(dt, eye, all, Math.min(1, share), tileSize, waterTime())
     this.upload(this.jellies, this.jellyAttrs, this.field.jellyCount, this.jelliesWarmed)
-    this.upload(this.mantas, this.mantaAttrs, this.field.mantaCount, this.mantasWarmed)
+    const job = this.mantaRig.shapeJob
+    if (!job.done) void job.sliced()
+    this.upload(this.mantas, this.mantaAttrs, job.done ? this.field.mantaCount : 0, this.mantasWarmed)
+    this.poseMantas(this.field.time)
+  }
+
+  /** Also used by the laboratory, where the population stays in place. */
+  poseMantas(seconds: number): void {
+    const count = this.mantas.geometry.instanceCount, pose = this.field.mantaPose
+    if (count === 0) return
+    for (let row = 0; row < count; row++) this.mantaRig.pose(row, seconds, pose[row * 4 + 2], pose[row * 4 + 1])
+    this.mantaRig.skin.upload()
   }
 
   private upload(
@@ -1516,6 +1910,7 @@ export class AbyssalFauna {
   dispose(): void {
     this.unsubscribe?.()
     this.unregisterFocusDepth()
+    this.mantaRig.dispose()
     this.field.clear()
     for (const mesh of this.meshes) { unregisterAcrossWater(mesh); this.scene.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose() }
   }

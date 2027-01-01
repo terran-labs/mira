@@ -6,7 +6,8 @@
 # its own folders, and sees no token, keychain or clipboard of the account; one that fails or takes too long comes back and is done here; what a run leaves behind is ended; no
 # capture goes; and the worker ends after the number of runs it was given.
 NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; REAL_HOME="$HOME"
-N="$(cd "$(mktemp -d)" && pwd -P)"; M="$(cd "$(mktemp -d)" && pwd -P)"; B="$(cd "$(mktemp -d)" && pwd -P)"
+. "$(dirname "$0")/own-folder.sh"
+N="$(mktemp -d)" && M="$(mktemp -d)" && B="$(mktemp -d)" || exit 1; N="$(cd "$N" && pwd -P)"; M="$(cd "$M" && pwd -P)"; B="$(cd "$B" && pwd -P)"
 unset NEXUS_BUSY_LIMIT NEXUS_LOAD_LIMIT NEXUS_QUEUE_JOB
 export NEXUS_FAST_SLOTS=0 NEXUS_LOAD_FOR_TEST=5 NEXUS_AWAY_LOAD_FOR_TEST="$B/load" NEXUS_AWAY_LOOK_S=1 NEXUS_AWAY_EMPTY_S=1 NEXUS_FAST_LIMIT_S=20 PATH="$B:$B/node/bin:$PATH"
 mkdir -p "$B/node/bin"; printf '#!/bin/bash\ntrue\n' > "$B/node/bin/node"
@@ -16,7 +17,7 @@ printf '#!/bin/bash\nfor i in 1 2 3; do echo "CPU usage: 1.0%% user, 1.0%% sys, 
 printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 %%s 1 1 1\\n" "$(cat "%s/cores")"\n' "$B" > "$B/iostat"
 printf '#!/bin/bash\necho "Now drawing from \x27$(cat "%s/power")\x27"\n' "$B" > "$B/pmset"; chmod +x "$B/ssh" "$B/top" "$B/iostat" "$B/pmset"
 echo 'AC Power' > "$B/power"; echo 45 > "$B/load"; echo 95 > "$B/idle"; echo 5 > "$B/cores"
-mkdir -p "$N/mira-runner" "$N/mira-queue/waiting" "$M/mira-runner" "$M/keep"; cp "$NEW" "$HERE/nexus_short.py" "$N/mira-runner/"; echo safe > "$M/keep/file"
+mkdir -p "$N/mira-runner" "$N/mira-queue/waiting" "$M/mira-runner" "$M/keep"; cp "$NEW" "$HERE"/nexus_*.py "$N/mira-runner/"; echo safe > "$M/keep/file"
 # Somebody else's process on that Mac: it listens on a socket in the home folder and is still there at the end.
 cat > "$B/other.py" <<'PY'
 import os, socket, sys, time
@@ -141,5 +142,7 @@ checks = {
 for k, ok in checks.items():
     print('ok  ' if ok else 'FAIL', k)
 print('SHORT TEST', 'PASS' if all(checks.values()) else 'FAIL', f'{sum(checks.values())}/{len(checks)}')
+sys.exit(not all(checks.values()))
 PY
-export HOME="$REAL_HOME"
+RC=$?; export HOME="$REAL_HOME"
+exit $RC

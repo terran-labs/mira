@@ -22,8 +22,9 @@
  * clear of roads, spawn pads, rivers, pools and the lake. `treeCover` scales how much grows.
  */
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
+import { CAVERN_REACH } from './caves/cavernShape'
 import { nearCavern } from './caves/cavernLayout'
-import { SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from './generate'
+import { SPAWN_BLEND_RADIUS, type TerrainData } from './generate'
 import { archPierPositions } from './archLayout'
 import { structuralOccupancy, SceneryOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
@@ -32,8 +33,11 @@ import { alpineAscentActive, alpineLandscapeEnabled, alpineValleyActive } from '
 import { ALPINE_CANOPY_SPACING, ALPINE_CROWN_RADIUS, alpineCanopyClear, alpineCanopyHabitat, alpineCanopyLine, alpineFloorTerrain, type AlpineForestFloor } from './alpineCanopy'
 import { distanceToPolylineCapped } from './raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from './roadConstants'
+import { baselineTerrainOf, type Road } from './roads'
 import { HeightSampler } from './sampler'
+import { permitsRoot } from './surface'
 import { alpineRevision, KIND_ALPINE, KIND_DESERT } from './settings'
+import { forestFamilyFor, resolveBiomeContext } from '../biomeCanon'
 
 import { ZONE_ASPECT, ZONE_BANDS, zoneTop } from './elevationZones'
 import {
@@ -95,6 +99,12 @@ export const SPECIES = {
   redwoodStump: 17,
 } as const
 export const SPECIES_COUNT = Object.keys(SPECIES).length
+/**
+ * How far along the ground a plant's solid reaches from where it is planted, metres, with room to spare: what
+ * a road or the world arch's way through (#993) keeps off. A fallen redwood lies across it, root plate and all.
+ */
+export const plantSpread = (species: number): number =>
+  species === SPECIES.redwoodLog ? (REDWOOD_LOG.rootRadius - REDWOOD_LOG.rootAt) * REDWOOD_LOG.scaleMax + 1 : species === SPECIES.redwood ? REDWOOD_FLARE_RADIUS * 1.4 + 1 : 3
 const BANK_SPECIES = { aspen: SPECIES.aspen, cottonwood: SPECIES.cottonwood, willow: SPECIES.willow } as const
 /** The zoned Sierra forest's tree kinds (sierraForest.ts SIERRA_ZONE_TREES) as species. */
 /**
@@ -312,7 +322,8 @@ export function alpineForestFloorSampler(sampler: HeightSampler) {
     if (species === SPECIES.redwoodLog || species === SPECIES.redwoodStump) continue
     const radius = data.trees[i + 3] * (species === SPECIES.redwood ? REDWOOD_CROWN_RADIUS : species === SPECIES.redwoodYoung ? REDWOOD_YOUNG_CROWN_RADIUS
       : species >= SPECIES.alpineFir ? ALPINE_CROWN_RADIUS : 3.3)
-    trees.register({ x: data.trees[i], z: data.trees[i + 2], radius, clearance: 10, category: 'crown' })
+    trees.register({ x: data.trees[i], z: data.trees[i + 2], radius, clearance: 10,
+      category: species === SPECIES.alpinePine ? 'pine' : 'crown' })
   }
   const cells = Math.max(1, Math.round(data.size / 8))
   const spacing = data.size / cells
@@ -346,7 +357,20 @@ export function alpineForestFloorSampler(sampler: HeightSampler) {
     return result
   }
 
-  return (x: number, z: number, out: AlpineForestFloor): void => {
+  // The eight metre shade grid misses the skirt of a solitary pine.
+  // Only the litter layer needs the exact distance to the planted trunk.
+  function pineLitter(x: number, z: number): number {
+    let weight = 0
+    for (const crown of trees.candidates(x, z)) {
+      if (crown.category !== 'pine') continue
+      const dx = wrapDelta(x, crown.x, data.size), dz = wrapDelta(z, crown.z, data.size)
+      const r = crown.radius / ALPINE_CROWN_RADIUS
+      weight = Math.max(weight, smoothstep(3.3 * r, 1.6 * r, Math.hypot(dx, dz)))
+    }
+    return weight
+  }
+
+  function sample(x: number, z: number, out: AlpineForestFloor): void {
     if (!Number.isFinite(x) || !Number.isFinite(z)) {
       out.shelter = 0; out.root = 0; out.dry = 0; out.meadow = 0; out.soil = 0; out.grove = 0
       return
@@ -363,6 +387,7 @@ export function alpineForestFloorSampler(sampler: HeightSampler) {
     out.soil = lerp(lerp(a.soil, b.soil, dx), lerp(c.soil, d.soil, dx), dz)
     out.grove = lerp(lerp(a.grove, b.grove, dx), lerp(c.grove, d.grove, dx), dz)
   }
+  return Object.assign(sample, { pineLitter })
 }
 
 /** Lowest plants must stand at least this far above the sea surface. */
@@ -375,7 +400,7 @@ const D = 0.7071067811865476
 const DIRS = [[1, 0], [D, D], [0, 1], [-D, D], [-1, 0], [-D, -D], [0, -1], [D, -D]] as const
 
 /** True if open liquid (ground below the sea surface) is within `r` metres. */
-function nearSea(s: HeightSampler, x: number, z: number, r: number, threshold = 0.5): boolean {
+export function nearSea(s: HeightSampler, x: number, z: number, r: number, threshold = 0.5): boolean {
   const halfR = r * 0.5
   for (let i = 0; i < DIRS.length; i++) {
     const dir = DIRS[i], dx = dir[0], dz = dir[1]
@@ -415,15 +440,23 @@ export function onCliffFace(heightAt: (x: number, z: number) => number, x: numbe
 /** Distance from (x, z) to the nearest lava river edge, or Infinity if none is near. */
 export function riverEdgeDistance(data: TerrainData, x: number, z: number, within: number): number {
   let best = Infinity
-  const rivers = data.lava.rivers
+  const rivers = data.lava.rivers, size = data.size, half = size / 2
   for (let i = 0; i < rivers.length; i++) {
     const r = rivers[i]
-    const b = r.bounds
-    if (x < b.minX - within || x > b.maxX + within || z < b.minZ - within || z > b.maxZ + within) continue
-    const halfW = r.width * 0.5
-    const cap = (best < within ? best : within) + halfW
-    const d = distanceToPolylineCapped(r.points, false, x, z, cap) - halfW
-    if (d < best) best = d
+    const b = r.bounds, halfW = r.width * 0.5
+    // The box holds the river's middle line, so its outermost bend reaches half a width past it, and a drawn river may
+    // run on past the tile's edge, where it is asked one tile over, as its water is (lavaSurfaceAt) (#542). The world's
+    // own rivers are asked as they always were: a tree that answer let grow stays in the worlds people already have.
+    const reach = r.player ? within + halfW : within
+    const overX = r.player && (b.minX - reach < -half || b.maxX + reach > half) ? 1 : 0
+    const overZ = r.player && (b.minZ - reach < -half || b.maxZ + reach > half) ? 1 : 0
+    for (let ix = -overX; ix <= overX; ix++) for (let iz = -overZ; iz <= overZ; iz++) {
+      const px = x + ix * size, pz = z + iz * size
+      if (px < b.minX - reach || px > b.maxX + reach || pz < b.minZ - reach || pz > b.maxZ + reach) continue
+      const cap = (best < within ? best : within) + halfW
+      const d = distanceToPolylineCapped(r.points, false, px, pz, cap) - halfW
+      if (d < best) best = d
+    }
   }
   return best
 }
@@ -454,18 +487,20 @@ export function desertCactusShare(data: TerrainData, x: number, z: number, half:
 /** Nothing is planted over a cavern's carved pit: its ground there is the cavern's floor, under the hill. */
 const CAVERN_PLANT_CLEAR = 17
 
-export const forestPass: TerrainPass = {
+export const forestPass = {
   name: 'forest',
-  run(data) {
-    if (data.treeOriginalSlots) delete data.treeOriginalSlots
-    if (data.treePlan) delete data.treePlan
+  run(data: TerrainData) {
+    forestPass.plant(data)
+  },
+  /** Plan on the original survey, then clear new cave openings on the finished terrain. */
+  plant(data: TerrainData, target = data) {
+    if (target.treeOriginalSlots) delete target.treeOriginalSlots
+    if (target.treePlan) delete target.treePlan
     const cover = data.settings.treeCover
-    // Airless Moon (look 7, #478) and barren Mars (look 9, #485): never spawn trees or land flora.
-    const look = Math.round(data.settings.look)
-    const ascent = alpineAscentActive(data)
-    const sierra = sierraForestActive(data)
-    if ((!ascent && alpineValleyActive(data)) || !(cover > 0) || look === 7 || look === 9) { data.trees = new Float32Array(0); return }
-    const kind = data.settings.kind
+    const forestFamily = forestFamilyFor(resolveBiomeContext({ settings: data.settings }))
+    const ascent = forestFamily === 'conifer' && alpineAscentActive(data)
+    const sierra = forestFamily === 'conifer' && sierraForestActive(data)
+    if ((!ascent && alpineValleyActive(data)) || !(cover > 0) || forestFamily === 'none') { target.trees = new Float32Array(0); return }
     const L = data.layout
     // The Sierra pad has its own surveyed footprint. Preserve the normal clearances at any other pads.
     // The basin's frame (#762): identity at revision 0, seeded lake, pad and islets from revision 1.
@@ -583,8 +618,8 @@ export const forestPass: TerrainPass = {
       return { x: p.x, z: p.z, r2: r * r }
     })
     const ascentPools = ascent || sierra ? [lake, ...data.lava.rivers.flatMap(river => [river.source, river.pool])] : []
-    const isAlpine = kind === KIND_ALPINE
-    const isDesert = kind === KIND_DESERT
+    const isAlpine = forestFamily === 'conifer'
+    const isDesert = forestFamily === 'desert'
     // The islet is outside the general scatter. Give the surveyed sites first
     // claim on the same total budget, preserving the hash of every lattice cell.
     const firstRow = shoreSites?.length ? -1 : 0
@@ -599,50 +634,70 @@ export const forestPass: TerrainPass = {
      * it, off roads, pads, caves, bases, piers, the monument, lakes and streams. `trunk` is its radius
      * at the soil and `crown` its crown's.
      */
-    const kindSiteClear = (x: number, y: number, z: number, trunk: number, crown: number, minUp: number, avenue = false): boolean => {
+    const kindSiteClearOn = (
+      d: TerrainData,
+      sampler: HeightSampler,
+      occ: SceneryOccupancy,
+      x: number, y: number, z: number, trunk: number, crown: number, minUp: number, avenue = false,
+    ): boolean => {
       if (y < SIERRA_PLANT_HEIGHT || y > treeLine) return false
       const near = (px: number, pz: number, r: number) => {
         const dx = wrapDelta(px, x, worldSize), dz = wrapDelta(pz, z, worldSize)
         return dx * dx + dz * dz < r * r
       }
       if (monument && near(monument.x, monument.z, monument.radius + 6 + crown)) return false
-      if (nearCavern(data, x, z, CAVERN_PLANT_CLEAR + crown)) return false
+      if (nearCavern(d, x, z, CAVERN_PLANT_CLEAR + crown)) return false
       for (const c of caves) if (near(c.x, c.z, Math.sqrt(c.r2) + crown)) return false
       for (const pier of archPiers) if (near(pier.x, pier.z, Math.sqrt(pier.pr2) + crown)) return false
-      if (s.normalAt(x, z, n).y < minUp) return false
-      const i = Math.round((wrapCoord(z, worldSize) + half) * invCell) * data.resolution + Math.round((wrapCoord(x, worldSize) + half) * invCell)
+      if (sampler.normalAt(x, z, n).y < minUp) return false
+      const i = Math.round((wrapCoord(z, worldSize) + half) * invCell) * d.resolution + Math.round((wrapCoord(x, worldSize) + half) * invCell)
       // A giant's lowest limb is far above a road, so only its foot has to clear one: 4 m off the verge,
       // its crown over the road (the owner's avenue). Every other tree keeps its crown out of the road's air.
-      if (!avenue && data.roadDist[i] < ROAD_CLEARANCE + trunk + 2) return false
-      if (data.volcanic[i] > 0.75) return false
+      if (!avenue && d.roadDist[i] < ROAD_CLEARANCE + trunk + 2) return false
+      if (d.volcanic[i] > 0.75) return false
       for (const p of spawns) if (near(p.x, p.z, padClear + crown)) return false
       const dryFoot = Math.max(1.2, trunk + 1.5)
       for (const fl of freshwaterLakes) {
         if (!near(fl.x, fl.z, fl.radius + dryFoot + 1)) continue
-        if (y < fl.elevation + SIERRA_PLANT_HEIGHT || nearSea(s, x, z, dryFoot, fl.elevation + SIERRA_ROOT_DRY_HEIGHT)) return false
+        if (y < fl.elevation + SIERRA_PLANT_HEIGHT || nearSea(sampler, x, z, dryFoot, fl.elevation + SIERRA_ROOT_DRY_HEIGHT)) return false
       }
-      if (riverEdgeDistance(data, x, z, trunk + 6) < trunk + 6) return false
+      if (riverEdgeDistance(d, x, z, trunk + 6) < trunk + 6) return false
       if (avenue) {
         // The shared canopy rule holds a crown 17 m off a road's centre line. A giant's foot stands at the
         // edge of the level strip instead (4 m off the paint), measured to the true centre line because
         // roadDist is sampled every 4 m. The launch strip keeps the crown rule.
-        if (data.alpineAscent || !sierraLaunchClear(x, z, crown, sierraBasinFrame(data))) return false
-        for (const road of data.roads) {
+        if (d.alpineAscent || !sierraLaunchClear(x, z, crown, sierraBasinFrame(d))) return false
+        for (const road of d.roads) {
           const clear = Math.max(road.width * 0.5 + 4, ROAD_FLAT_HALF) + trunk
           if (distanceToPolylineCapped(road.points, road.closed, x, z, clear) < clear) return false
         }
-      } else if (!alpineCanopyClear(data, x, z, crown, true)) return false
-      return !occupancy.overlaps(x, z, trunk, SceneryCatalog.tree.clearance)
+      } else if (!alpineCanopyClear(d, x, z, crown, true)) return false
+      return !occ.overlaps(x, z, trunk, SceneryCatalog.tree.clearance)
     }
+    const kindSiteClear = (x: number, y: number, z: number, trunk: number, crown: number, minUp: number, avenue = false): boolean =>
+      kindSiteClearOn(data, s, occupancy, x, y, z, trunk, crown, minUp, avenue)
     const redwoods: number[] = [], aspens: number[] = [], pines: number[] = [], logs: number[] = []
     // The clear ground round each park pine: no pine of the wood stands inside it.
     const parkGap = new SceneryOccupancy(worldSize)
     if (kinds && grove) {
+      // Plan redwood groves against the pre-finalization road/terrain snapshot so saved Alpine
+      // Sierra worlds keep every surviving redwood and grove selection bit-identical, then filter
+      // out only trees that clash with a newly connected final road or cut shoulder (#1325).
+      // When #1383 runs forestPass.plant(forestGround, target), forestGround already holds its own
+      // pre-finalization heights/roadDist/roads copy and the finished-terrain cull below handles
+      // final-road clearance across all species while preserving treeOriginalSlots.
+      const baseSnap = target === data ? baselineTerrainOf(data) : undefined
+      const rwData: TerrainData = baseSnap?.heights && baseSnap.roadDist
+        ? { ...data, heights: baseSnap.heights, roadDist: baseSnap.roadDist, roads: baseSnap.roads as Road[] }
+        : data
+      const rwS = rwData === data ? s : new HeightSampler(rwData)
+      const rwOccupancy = rwData === data ? occupancy : structuralOccupancy(spawns === L.spawns ? rwData : { ...rwData, layout: { ...L, spawns } })
+      const rwKinds = rwData === data ? kinds : forestKindsOf(rwData)
       // Start from every surveyed prospect, try real trees in each, and keep the sites that hold them.
-      kinds.groves = kinds.prospects.groves.slice()
+      rwKinds.groves = rwKinds.prospects.groves.slice()
       kinds.clones = kinds.prospects.clones.slice()
       kinds.parks = kinds.prospects.parks.slice()
-      for (const g of kinds.groves) { g.forest = false; g.radius = g.radius0 ?? g.radius; g.radius0 = g.radius }
+      for (const g of rwKinds.groves) { g.forest = false; g.radius = g.radius0 ?? g.radius; g.radius0 = g.radius }
       // A clone or a park may grow below: a second pass on the same world starts from the survey's radius.
       for (const p of [...kinds.clones, ...kinds.parks]) { p.radius = p.radius0 ?? p.radius; p.radius0 = p.radius }
       kinds.woods = []
@@ -673,10 +728,10 @@ export const forestPass: TerrainPass = {
           const dx = wrapDelta(stump.x, x, worldSize), dz = wrapDelta(stump.z, z, worldSize), gap = stump.radius + foot + STUMP_GAP
           if (dx * dx + dz * dz < gap * gap) return false
         }
-        const y = s.heightAt(x, z)
+        const y = rwS.heightAt(x, z)
         const crown = (tree.young ? REDWOOD_YOUNG_CROWN_RADIUS : REDWOOD_CROWN_RADIUS) * tree.scale
-        if (!kindSiteClear(x, y, z, foot, crown, 0.9, !tree.young)) return false
-        stood.push({ x, y, z, scale: tree.scale, foot, young: !!tree.young, site: nearest(kinds.groves, x, z) })
+        if (!kindSiteClearOn(rwData, rwS, rwOccupancy, x, y, z, foot, crown, 0.9, !tree.young)) return false
+        stood.push({ x, y, z, scale: tree.scale, foot, young: !!tree.young, site: nearest(rwKinds.groves, x, z) })
         return true
       }
       /**
@@ -685,30 +740,31 @@ export const forestPass: TerrainPass = {
        */
       const avenue = (): PlannedTree[] => {
         const trees: PlannedTree[] = []
-        const seedA = kinds.seed + 171
-        data.roads.forEach((road, r) => {
+        const seedA = rwKinds.seed + 171
+        rwData.roads.forEach((road, r) => {
+          const key = road.origIndex ?? r
           const pts = road.points, count = road.closed ? pts.length : pts.length - 1
           const off = Math.max(road.width * 0.5 + 4, ROAD_FLAT_HALF + SceneryCatalog.tree.clearance)
           for (const side of [1, -1]) {
             let k = 0, travelled = 0
-            let next = 4 + 18 * unit(hash2(r, side, seedA))
+            let next = 4 + 18 * unit(hash2(key, side, seedA))
             for (let i = 0; i < count; i++) {
               const a = pts[i], b = pts[(i + 1) % pts.length]
               const dx = wrapDelta(a.x, b.x, worldSize), dz = wrapDelta(a.z, b.z, worldSize)
               const len = Math.sqrt(dx * dx + dz * dz)
               if (!(len > 0)) continue
               while (next <= travelled + len) {
-                const t = (next - travelled) / len, h = hash2(r * 2 + (side > 0 ? 1 : 0), k++, seedA + 1)
+                const t = (next - travelled) / len, h = hash2(key * 2 + (side > 0 ? 1 : 0), k++, seedA + 1)
                 const scale = 0.84 + 0.36 * unit(h) * unit(h)
                 const out = off + REDWOOD_FLARE_RADIUS * scale + 0.4 + 2.6 * unit(h >>> 10)
                 const x = a.x + dx * t - dz / len * side * out, z = a.z + dz * t + dx / len * side * out
                 next += 18 + 9 * unit(h >>> 20)
                 let near = false
-                for (const g of kinds.groves) {
+                for (const g of rwKinds.groves) {
                   const ox = wrapDelta(g.x, x, worldSize), oz = wrapDelta(g.z, z, worldSize), far = g.radius * 2.2
                   if (ox * ox + oz * oz < far * far) { near = true; break }
                 }
-                if (near && forestKindWeights(kinds, x, z, tw).redwood > 0.3) trees.push({ x, z, scale, ring: -1 })
+                if (near && forestKindWeights(rwKinds, x, z, tw).redwood > 0.3) trees.push({ x, z, scale, ring: -1 })
               }
               travelled += len
             }
@@ -716,11 +772,11 @@ export const forestPass: TerrainPass = {
         })
         return trees
       }
-      /** Plan the redwoods of the groves in kinds.groves: the avenue, rings, giants, then young trees. */
+      /** Plan the redwoods of the groves in rwKinds.groves: the avenue, rings, giants, then young trees. */
       const plan = (young: boolean) => {
         stood.length = 0; stumps.length = 0
         for (const tree of avenue()) place(tree)
-        const giants = redwoodCandidates(kinds, 'giants')
+        const giants = redwoodCandidates(rwKinds, 'giants')
         const inRing = giants.rings.map(() => 0)
         for (const tree of giants.ringed) if (place(tree)) inRing[tree.ring]++
         giants.rings.forEach((ring, k) => {
@@ -731,24 +787,24 @@ export const forestPass: TerrainPass = {
             const dx = wrapDelta(other.x, x, worldSize), dz = wrapDelta(other.z, z, worldSize), gap = STUMP_RADIUS + other.foot + STUMP_GAP
             if (dx * dx + dz * dz < gap * gap) return
           }
-          if (kindSiteClear(x, s.heightAt(x, z), z, STUMP_RADIUS, STUMP_RADIUS, 0.9)) stumps.push({ x, z, radius: STUMP_RADIUS })
+          if (kindSiteClearOn(rwData, rwS, rwOccupancy, x, rwS.heightAt(x, z), z, STUMP_RADIUS, STUMP_RADIUS, 0.9)) stumps.push({ x, z, radius: STUMP_RADIUS })
         })
         for (const tree of giants.singles) place(tree)
-        if (young) for (const tree of redwoodCandidates(kinds, 'young').singles) place(tree)
+        if (young) for (const tree of redwoodCandidates(rwKinds, 'young').singles) place(tree)
       }
       // Giants, rings and the avenue in every prospect decide which groves the world keeps.
       plan(false)
-      const held = kinds.groves.map(() => 0)
+      const held = rwKinds.groves.map(() => 0)
       for (const tree of stood) held[tree.site]++
       const keep = new Set<number>()
       // The pad's grove: the fullest of the prospects round the pad.
       let padSite = -1
-      kinds.groves.forEach((g, k) => { if (g.pad && held[k] >= 5 && (padSite < 0 || held[k] > held[padSite])) padSite = k })
+      rwKinds.groves.forEach((g, k) => { if (g.pad && held[k] >= 5 && (padSite < 0 || held[k] > held[padSite])) padSite = k })
       if (padSite >= 0) keep.add(padSite)
-      const ranked = kinds.groves.map((_, k) => k).filter(k => !kinds.groves[k].pad).sort((a, b) => held[b] - held[a] || a - b)
+      const ranked = rwKinds.groves.map((_, k) => k).filter(k => !rwKinds.groves[k].pad).sort((a, b) => held[b] - held[a] || a - b)
       const spread = (k: number) => {
         for (const other of keep) {
-          const dx = wrapDelta(kinds.groves[other].x, kinds.groves[k].x, worldSize), dz = wrapDelta(kinds.groves[other].z, kinds.groves[k].z, worldSize)
+          const dx = wrapDelta(rwKinds.groves[other].x, rwKinds.groves[k].x, worldSize), dz = wrapDelta(rwKinds.groves[other].z, rwKinds.groves[k].z, worldSize)
           if (dx * dx + dz * dz < GROVE_SPREAD * GROVE_SPREAD) return false
         }
         return true
@@ -761,28 +817,54 @@ export const forestPass: TerrainPass = {
       // The fullest grows into the world's redwood forest.
       let forest = -1
       for (const k of keep) if (forest < 0 || held[k] > held[forest]) forest = k
-      kinds.groves = kinds.groves.filter((g, k) => {
+      rwKinds.groves = rwKinds.groves.filter((g, k) => {
         g.forced = held[k] < GROVE_LEAST_TREES
         if (k === forest) { g.forest = true; g.radius = Math.max(g.radius, FOREST_RADIUS) }
         return keep.has(k)
       })
       // Plan again in the groves that were kept, now with the forest at its size and the young trees.
       plan(true)
-      const count = () => { for (const g of kinds.groves) g.trees = 0; for (const tree of stood) kinds.groves[tree.site].trees = (kinds.groves[tree.site].trees ?? 0) + 1 }
-      count()
+      const countIn = (groves: KindPatch[]) => {
+        for (const g of groves) g.trees = 0
+        for (const tree of stood) groves[tree.site].trees = (groves[tree.site].trees ?? 0) + 1
+      }
+      countIn(rwKinds.groves)
       // The pad's grove is never a handful and the forest is never a grove: young trees fill each to
       // its least where the giants are few, as far as the ground has room.
       const fillTo = (g: KindPatch | undefined, least: number) => {
         if (!g || (g.trees ?? 0) >= least) return
         let need = least - (g.trees ?? 0)
-        for (const tree of redwoodCandidates(kinds, 'fill', g).singles) {
+        for (const tree of redwoodCandidates(rwKinds, 'fill', g).singles) {
           if (need <= 0) break
-          if (place(tree) && kinds.groves[stood[stood.length - 1].site] === g) need--
+          if (place(tree) && rwKinds.groves[stood[stood.length - 1].site] === g) need--
         }
-        count()
+        countIn(rwKinds.groves)
       }
-      fillTo(kinds.groves.find(g => g.pad), PAD_GROVE_LEAST_TREES)
-      fillTo(kinds.groves.find(g => g.forest), FOREST_LEAST_TREES)
+      fillTo(rwKinds.groves.find(g => g.pad), PAD_GROVE_LEAST_TREES)
+      fillTo(rwKinds.groves.find(g => g.forest), FOREST_LEAST_TREES)
+      if (rwData !== data) {
+        // Post-filter against final roads and re-seat roots onto final ground so zero surviving
+        // redwoods move and zero redwoods stand on newly connected roads or steep road cuts (#1325).
+        let w = 0
+        for (let i = 0; i < stood.length; i++) {
+          const tree = stood[i]
+          const fy = s.heightAt(tree.x, tree.z)
+          const crown = (tree.young ? REDWOOD_YOUNG_CROWN_RADIUS : REDWOOD_CROWN_RADIUS) * tree.scale
+          if (!kindSiteClear(tree.x, fy, tree.z, tree.foot, crown, 0.9, !tree.young)) continue
+          tree.y = fy
+          stood[w++] = tree
+        }
+        stood.length = w
+        let sw = 0
+        for (let i = 0; i < stumps.length; i++) {
+          const stump = stumps[i]
+          if (!kindSiteClear(stump.x, s.heightAt(stump.x, stump.z), stump.z, stump.radius, stump.radius, 0.9)) continue
+          stumps[sw++] = stump
+        }
+        stumps.length = sw
+        kinds.groves = rwKinds.groves.map(g => ({ ...g }))
+        countIn(kinds.groves)
+      }
       kinds.stumps = stumps.slice()
       // Fallen logs: one or two in each grove, lying level on the ground between the trunks in the
       // grove's full shade (REDWOOD_LOG_SITE): of the places tried, the most covered one that is clear
@@ -876,14 +958,21 @@ export const forestPass: TerrainPass = {
       }
       for (const stump of stumps) grove.register({ x: stump.x, z: stump.z, radius: stump.radius + 1, clearance: 0, category: 'tree' })
 
-      // Aspen clones: on gentle, even ground at the edge of a wood, with open ground beside them.
+      // Aspen clones: on water-side banks beside open water or meadow and conifer cover (#1324).
       const atWoodEdge = (clone: KindPatch): boolean => {
         if (!sierraStand) return false
         let wood = false, open = false
-        for (const reach of [clone.radius + 6, clone.radius + 15, clone.radius + 25]) {
+        for (const reach of [clone.radius + 6, clone.radius + 15, clone.radius + 25, clone.radius + 40]) {
           for (const dir of DIRS) {
-            const px = clone.x + dir[0] * reach, pz = clone.z + dir[1] * reach
-            const stand = sierraStand(px, s.heightAt(px, pz), pz)
+            const px = wrapCoord(clone.x + dir[0] * reach, worldSize), pz = wrapCoord(clone.z + dir[1] * reach, worldSize)
+            const py = s.heightAt(px, pz)
+            // Open lake or stream water itself provides the sunny canopy break along a bank.
+            const overWater = freshwaterLakes.some(fl => {
+              const dx = wrapDelta(fl.x, px, worldSize), dz = wrapDelta(fl.z, pz, worldSize)
+              return dx * dx + dz * dz < fl.radius * fl.radius && py < fl.elevation + SIERRA_PLANT_HEIGHT
+            }) || riverEdgeDistance(data, px, pz, 8) < 8
+            if (overWater) { open = true; continue }
+            const stand = sierraStand(px, py, pz)
             if (stand >= 0.2) wood = true
             if (stand < 0.1) open = true
           }
@@ -901,7 +990,7 @@ export const forestPass: TerrainPass = {
           const x = wrapCoord(tree.x, worldSize), z = wrapCoord(tree.z, worldSize)
           const y = s.heightAt(x, z)
           const trunkRadius = tree.scale * SceneryCatalog.tree.radius
-          if (!kindSiteClear(x, y, z, trunkRadius, ASPEN_CROWN_RADIUS * tree.scale, 0.9)) continue
+          if (!kindSiteClear(x, y, z, trunkRadius, ASPEN_CROWN_RADIUS * tree.scale, 0.88)) continue
           if (stems.overlaps(x, z, trunkRadius, SceneryCatalog.tree.clearance) || grove.overlaps(x, z, trunkRadius, SceneryCatalog.tree.clearance)) continue
           stems.register({ x, z, radius: trunkRadius, clearance: 0, category: 'tree' })
           tried.push({ x, y, z, scale: tree.scale, site: nearest(kinds.clones, x, z) })
@@ -920,6 +1009,15 @@ export const forestPass: TerrainPass = {
       let budget = 0
       for (const k of sites) budget += aspen.stemsIn[k]
       let staying = sites.filter(k => aspen.stemsIn[k] >= CLONE_LEAST_STEMS)
+      // Lakeside clones lose part of their initial disc to open water; let top bank sites
+      // (>= CLONE_SITE_STEMS) grow along the shore when fewer than 5 already hit CLONE_LEAST_STEMS.
+      if (staying.length < 5) {
+        const extra = sites.filter(k => aspen.stemsIn[k] < CLONE_LEAST_STEMS).sort((a, b) => aspen.stemsIn[b] - aspen.stemsIn[a] || a - b)
+        for (const k of extra) {
+          if (staying.length >= 5) break
+          staying.push(k)
+        }
+      }
       if (!staying.length) {
         // No site holds a clone as surveyed: the fullest grows into one, if its ground has the room.
         let best = -1
@@ -1313,6 +1411,7 @@ export const forestPass: TerrainPass = {
         const i = Math.round((z + half) * invCell) * data.resolution + Math.round((x + half) * invCell)
         if (data.roadDist[i] < ROAD_CLEARANCE) continue
         if (respectVolcanic && data.volcanic[i] > 0.75) continue
+        if (species !== SPECIES.crystal && !permitsRoot(s, x, z)) continue
         if (lake && y < lakeSurfacePad) {
           let ldx = x - lake.x; if (ldx > half) ldx -= worldSize; else if (ldx < -half) ldx += worldSize
           let ldz = z - lake.z; if (ldz > half) ldz -= worldSize; else if (ldz < -half) ldz += worldSize
@@ -1402,17 +1501,70 @@ export const forestPass: TerrainPass = {
     for (let i = 0; i < redwoods.length && out.length < MAX_TREES * TREE_STRIDE; i++) out.push(redwoods[i])
     for (let i = 0; i < logs.length && out.length < MAX_TREES * TREE_STRIDE; i++) out.push(logs[i])
     if (out.length && data.settings.alpineRelief === 2 && alpineLandscapeEnabled(data)) {
-      data.treeOriginalSlots = compactAlpineGroves(out, worldSize, L.islandRadius, seed)
+      target.treeOriginalSlots = compactAlpineGroves(out, worldSize, L.islandRadius, seed)
     }
     // #917: take trees off cliff faces after everything else is settled. Each tree's look and stem
     // come from a hash of its slot, and grove selection ranks by slot, so the survivors keep the
     // slot they had before the cull: every other tree stays exactly as it was.
-    const slots = data.treeOriginalSlots
+    const slots = target.treeOriginalSlots
+    const finished = target === data ? undefined : new HeightSampler(target)
+    const finishedAt = finished ? (px: number, pz: number) => finished.heightAt(px, pz) : undefined
+    const cellIdx = (px: number, pz: number) => {
+      const ix = Math.max(0, Math.min(target.resolution - 1, Math.round((wrapCoord(px, worldSize) + half) * invCell)))
+      const iz = Math.max(0, Math.min(target.resolution - 1, Math.round((wrapCoord(pz, worldSize) + half) * invCell)))
+      return iz * target.resolution + ix
+    }
+    const onNewRoad = (px: number, pz: number, scale: number, sp: number): boolean => {
+      if (sp === SPECIES.redwoodLog) {
+        const dir = LOG_HEADINGS[logHeading(px, pz, target.seed)]
+        const halfLen = REDWOOD_LOG.half * scale
+        for (let t = -1; t <= 1; t += 0.25) {
+          const lx = wrapCoord(px + dir[0] * halfLen * t, worldSize), lz = wrapCoord(pz + dir[1] * halfLen * t, worldSize)
+          const ci = cellIdx(lx, lz)
+          const r = (t < -0.7 ? REDWOOD_LOG.rootRadius : REDWOOD_LOG.radius) * scale
+          if (target.roadDist[ci] < data.roadDist[ci] - 1e-4 && target.roadDist[ci] < ROAD_CLEARANCE + r + 2) return true
+        }
+        return false
+      }
+      const ci = cellIdx(px, pz)
+      if (target.roadDist[ci] >= data.roadDist[ci] - 1e-4) return false
+      if (sp === SPECIES.redwood) {
+        const foot = REDWOOD_FLARE_RADIUS * scale
+        if (target.roadDist[ci] < ROAD_FLAT_HALF + foot + SceneryCatalog.tree.clearance) return true
+        for (const road of target.roads) {
+          const clear = Math.max(road.width * 0.5 + 4, ROAD_FLAT_HALF) + foot
+          if (distanceToPolylineCapped(road.points, road.closed, px, pz, clear) < clear) return true
+        }
+        return false
+      }
+      if (sp === SPECIES.redwoodYoung) return target.roadDist[ci] < ROAD_CLEARANCE + REDWOOD_YOUNG_FOOT_RADIUS * scale + 2
+      if (sp === SPECIES.redwoodStump) return target.roadDist[ci] < ROAD_CLEARANCE + STUMP_RADIUS + 2
+      if (sp === SPECIES.aspen || sp === SPECIES.alpinePine) return target.roadDist[ci] < ROAD_CLEARANCE + scale * SceneryCatalog.tree.radius + 2
+      return target.roadDist[ci] < Math.max(ROAD_CLEARANCE, ROAD_FLAT_HALF + scale * SceneryCatalog.tree.radius + SceneryCatalog.tree.clearance)
+    }
     const planned = new Float32Array(out)
     let kept = 0
     const keptSlots = new Uint16Array(out.length / TREE_STRIDE)
     for (let i = 0, at = 0; at < out.length; i++, at += TREE_STRIDE) {
       if (onCliffFace(groundAt, out[at], out[at + 1], out[at + 2])) continue
+      // The original planting ground predates the shelves. Cull on the finished map after
+      // assigning slots so trees elsewhere keep their position and species.
+      if (target.graniteShelfClear) {
+        const i = Math.round((out[at] + half) * invCell), j = Math.round((out[at + 2] + half) * invCell)
+        if (target.graniteShelfClear[j * target.resolution + i]) continue
+      }
+      if (finished) {
+        const x = out[at], z = out[at + 2], scale = out[at + 3], sp = out[at + 4]
+        if (nearCavern(target, planned[at], planned[at + 2], CAVERN_REACH)) continue
+        if (onNewRoad(x, z, scale, sp)) continue
+        // Sampling at rounded Float32 coordinates moves even trees on unchanged ground.
+        // Apply only the terrain change, preserving the original offset of fallen logs.
+        const dy = finished.heightAt(x, z) - groundAt(x, z)
+        out[at + 1] += dy
+        planned[at + 1] = out[at + 1]
+        if (Math.abs(dy) > 0.1 && (sp === SPECIES.redwood || sp === SPECIES.redwoodYoung || sp === SPECIES.redwoodStump) && finished.normalAt(x, z, n).y < 0.9) continue
+        if (onCliffFace(finishedAt!, x, out[at + 1], z)) continue
+      }
       const to = kept * TREE_STRIDE
       if (to !== at) for (let k = 0; k < TREE_STRIDE; k++) out[to + k] = out[at + k]
       keptSlots[kept++] = slots ? slots[i] : i
@@ -1420,10 +1572,10 @@ export const forestPass: TerrainPass = {
     if (kept * TREE_STRIDE < out.length) {
       // Planners that keep rocks, boulders, caves and animals clear of trees read the plan, so
       // nothing solid moves on a world made before the cull (forestOccupancy, outcropRecipes).
-      data.treePlan = planned
+      target.treePlan = planned
       out.length = kept * TREE_STRIDE
-      data.treeOriginalSlots = keptSlots.slice(0, kept)
+      target.treeOriginalSlots = keptSlots.slice(0, kept)
     }
-    data.trees = new Float32Array(out)
+    target.trees = new Float32Array(out)
   },
 }

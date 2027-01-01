@@ -2,6 +2,7 @@
 # age.sh <nexus-queue.py>: a job that has waited 90 minutes counts as one of an accepted issue, and after three hours it
 # goes right behind those marked next, so nobody has to ask for it by hand. `first` stands before all of them and is only
 # for a job of a thread on the list `operator`. In a throwaway home folder; nothing is started.
+. "$(dirname "$0")/own-folder.sh"
 NEW="$1"; H="$(mktemp -d)"; REAL_HOME="$HOME"; export HOME="$H"; mkdir -p "$H/mira-queue/waiting"; echo 5 > "$H/mira-queue/accept"
 N=$(date +%s)
 # J <id> <issue> <minutes ago> [<a mark>]
@@ -33,5 +34,7 @@ checks = {
 for k, ok in checks.items():
     print('ok  ' if ok else 'FAIL', k)
 print('AGE TEST', 'PASS' if all(checks.values()) else 'FAIL', f'{sum(checks.values())}/{len(checks)}')
+sys.exit(not all(checks.values()))
 PY
-export HOME="$REAL_HOME"
+RC=$?; export HOME="$REAL_HOME"
+exit $RC

@@ -1,4 +1,5 @@
 // Imported by the Performance button after a tap. All actors belong to this client.
+import { createNoticeAction } from '../core/noticeAction'
 import { Color, Vector3 } from 'three/webgpu'
 import { MODE_KOTH, MODE_TAG } from '../../shared/protocol'
 import type { Game } from '../core/Game'
@@ -52,9 +53,7 @@ export async function runInWorldCheck(ctx: Context, panel: AbortSignal): Promise
   const limit = setTimeout(() => stop.abort('Time limit'), 75_000)
   const banner = document.createElement('aside'), label = document.createElement('span')
   label.setAttribute('role', 'status')
-  const button = document.createElement('button')
-  button.type = 'button'; button.textContent = 'Cancel'
-  button.onclick = cancel
+  const button = createNoticeAction(document, { label: 'Cancel', icon: 'cancel', run: cancel })
   banner.style.cssText = 'position:fixed;z-index:2147483647;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);background:#182430;color:white;padding:8px 12px;border-radius:8px;display:flex;align-items:center;gap:12px;font:14px system-ui'
   banner.append(label, button); document.body.append(banner)
   const inspector = shell.element.querySelector<HTMLElement>('.world-inspector')

@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { REAR_GLASS_WIPER_Y } from './omegaGlb'
+import { REAR_GLASS_WIPER_Y, SIDE_GLASS_FOOT_Y } from './omegaGlb'
 
 function vertex() {
   return { p: new T.Vector3(), n: new T.Vector3(), uv: new T.Vector2() }
@@ -46,7 +46,7 @@ function paneIndices(geometry: T.BufferGeometry): number[][] {
   return [...panes.values()]
 }
 
-function paneSource(root: T.Group, source: T.Mesh, rear: boolean) {
+function paneSource(root: T.Group, source: T.Mesh, planeY?: number) {
   const geometry = source.geometry as T.BufferGeometry
   let normal = geometry.attributes.normal
   if (!normal) {
@@ -61,17 +61,20 @@ function paneSource(root: T.Group, source: T.Mesh, rear: boolean) {
   source.userData.omegaGlassProxy = true
   const chain: T.Object3D[] = []
   for (let part: T.Object3D | null = source; part && part !== root; part = part.parent) chain.unshift(part)
-  return paneIndices(geometry).map(corners => ({ geometry, normal, rear, chain, corners }))
+  return paneIndices(geometry).map(corners => ({ geometry, normal, planeY, chain, corners }))
 }
 
 /** Create the closed home-pose draw and the moving draw from the same pane boundaries. */
 export function createOmegaGlassBatches(
-  root: T.Group, groups: T.Group[], rear: T.Group, material: T.Material, allowClosed: boolean,
+  root: T.Group, glass: { left: T.Group; right: T.Group; back: T.Group }, panels: T.Group[], fixed: T.Group,
+  material: T.Material, allowClosed: boolean,
 ) {
   const sources: ReturnType<typeof paneSource> = []
-  for (const group of groups) group.traverse(o => {
+  for (const group of [glass.left, glass.right, glass.back, ...panels, fixed]) group.traverse(o => {
     if (o instanceof T.Mesh && o.material === material) {
-      for (const pane of paneSource(root, o, group === rear)) sources.push(pane)
+      const plane = group === glass.back ? REAR_GLASS_WIPER_Y
+        : group === glass.left || group === glass.right ? SIDE_GLASS_FOOT_Y : undefined
+      sources.push(...paneSource(root, o, plane))
     }
   })
   const closed = allowClosed && sources.length > 1 ? createBatch(sources, material, true) : null
@@ -84,10 +87,11 @@ export function createOmegaGlassBatches(
 
 function createBatch(sources: ReturnType<typeof paneSource>, material: T.Material, closed: boolean) {
   const panes = sources.map((source, id) => ({
-    ...source, clip: source.rear && !closed, id, start: 0, end: 0, depth: 0, centre: new T.Vector3(),
+    ...source, door: 0, plane: closed || source.planeY === undefined ? undefined : Math.fround(source.planeY),
+    id, start: 0, end: 0, depth: 0, centre: new T.Vector3(),
   }))
   // One extra output triangle is sufficient for each triangle split by the wiper.
-  const capacity = panes.reduce((sum, pane) => sum + pane.corners.length * (pane.clip ? 2 : 1), 0)
+  const capacity = panes.reduce((sum, pane) => sum + pane.corners.length * (pane.plane !== undefined ? 2 : 1), 0)
   const geometry = new T.BufferGeometry()
   const usage = closed ? T.StaticDrawUsage : T.StreamDrawUsage
   const position = new T.BufferAttribute(new Float32Array(capacity * 3), 3).setUsage(usage)
@@ -110,8 +114,6 @@ function createBatch(sources: ReturnType<typeof paneSource>, material: T.Materia
   const triangle = [vertex(), vertex(), vertex()]
   const crossings = [vertex(), vertex()]
   const polygon: ReturnType<typeof vertex>[] = []
-  // The authored foot is stored as float32, so the closed foot lies on this plane.
-  const plane = Math.fround(REAR_GLASS_WIPER_Y)
   const matrix = new T.Matrix4(), normalMatrix = new T.Matrix3()
   const paneBounds = new T.Box3()
   const order = [...panes], lastOrder = new Int32Array(panes.length).fill(-1)
@@ -149,7 +151,7 @@ function createBatch(sources: ReturnType<typeof paneSource>, material: T.Materia
     cursor++
   }
 
-  function update() {
+  function update(doors?: { left: T.Matrix4; right: T.Matrix4 }) {
     cursor = 0
     bounds.makeEmpty()
     for (const pane of panes) {
@@ -158,6 +160,10 @@ function createBatch(sources: ReturnType<typeof paneSource>, material: T.Materia
         if (part.matrixAutoUpdate) part.updateMatrix()
         matrix.multiply(part.matrix)
       }
+      // Rotate the descending pane and mirror indicator about the same
+      // vertical pin as the skin. The belt cut stays horizontal in both frames.
+      if (doors && pane.door) matrix.premultiply(pane.door < 0 ? doors.left : doors.right)
+      const plane = pane.plane
       normalMatrix.getNormalMatrix(matrix)
       const source = pane.geometry
       const { position: p, uv: u } = source.attributes
@@ -172,7 +178,7 @@ function createBatch(sources: ReturnType<typeof paneSource>, material: T.Materia
           if (u) v.uv.set(u.getX(j), u.getY(j))
           else v.uv.set(0, 0)
         }
-        if (!pane.clip) {
+        if (plane === undefined) {
           for (const v of triangle) write(v)
           continue
         }
@@ -197,6 +203,12 @@ function createBatch(sources: ReturnType<typeof paneSource>, material: T.Materia
       }
       pane.end = cursor
       paneBounds.getCenter(pane.centre)
+      if (!doors) {
+        const { x, y, z } = pane.centre
+        const window = pane.planeY === SIDE_GLASS_FOOT_Y && z < .16
+        const indicator = Math.abs(x) > .95 && y > .45 && y < .55 && z > -.8 && z < -.6
+        if (window || indicator) pane.door = Math.sign(x)
+      }
       bounds.union(paneBounds)
     }
     bounds.getBoundingSphere(sphere)

@@ -14,6 +14,8 @@ import './voice.css'
 import type { ClientMessage, ServerMessage } from '../../shared/protocol'
 import { params, voiceDuckHold } from '../../shared/params'
 import { DEFAULT_VOICE_CHANNEL, voiceOn, type VoiceChannel, type VoiceEndReason, VOICE_RENEW_COVER_MS, VOICE_RENEW_HARD_BYTES, VOICE_RENEW_MIN_AGE_MS, VOICE_RENEW_SOFT_BYTES, VOICE_ROSTER_GRACE_MS } from '../../shared/voice'
+import { voiceRange } from '../../shared/params'
+import { VOICE_REPEAT_MS, voiceReach } from '../../shared/voice'
 import type { GameAudio, Position } from '../audio'
 import { VoiceSession, type VoiceServerMessage } from './VoiceSession'
 import { describeFailure, failureName } from './captureFailure'
@@ -25,7 +27,7 @@ import { localStore } from '../core/safeStorage'
 export type { VoiceSwitches }
 
 function switchLine(s: VoiceSwitches): string {
-  return [s.elementVoice && 'voiceout=element', s.listenOnly && 'voicelisten=1', !s.echoCancellation && 'voiceec=0', s.relayOnly && 'voicerelay=1']
+  return [s.elementVoice && 'voiceout=element', s.listenOnly && 'voicelisten=1', !s.echoCancellation && 'voiceec=0', s.relayOnly && 'voicerelay=1', s.dtx === false && 'voicedtx=0']
     .filter(Boolean).join(', ')
 }
 
@@ -36,6 +38,8 @@ export interface VoiceHost {
   audio: Pick<GameAudio, 'attachSpeech' | 'voiceContext' | 'unlock'> & Partial<Pick<GameAudio, 'onLoadingAudioChange' | 'setSpeechPresence'>>
   send(message: ClientMessage): void
   position(id: number): Position | undefined
+  /** Metres from the camera, where the player listens, to their own vehicle (#856). */
+  listenerReach?(): number
   /** The shared per-player mute (chat's, src/net/chat.ts). */
   muted(id: number): boolean
   mutedIds(): number[]
@@ -105,13 +109,13 @@ const RETRY_DELAY_MS = 1_500
 /** Tries in a row before giving up; a session that stayed live this long starts the count again. */
 const RETRY_LIMIT = 4
 const RETRY_RESET_MS = 20_000
-/** The chip beside the game: what it shows, and what a screen reader says. */
+/** The chip beside the game: what it shows, and what a screen reader says. The M key stands in neither: voice.css and aria-keyshortcuts add it (#1160). */
 const CHIP = {
   away: ['Voice reconnecting', 'Voice reconnecting. The microphone is off'],
-  connecting: ['Voice connecting', 'Voice connecting. Mute (M)'],
-  muted: ['Mic muted · M', 'Microphone muted. Unmute (M)'],
-  speaking: ['Speaking · M', 'Microphone on. Mute (M)'],
-  on: ['Mic on · M', 'Microphone on. Mute (M)'],
+  connecting: ['Voice connecting', 'Voice connecting. Mute'],
+  muted: ['Mic muted', 'Microphone muted. Unmute'],
+  speaking: ['Speaking', 'Microphone on. Mute'],
+  on: ['Mic on', 'Microphone on. Mute'],
 } as const
 
 // The player's own pause keeps voice (#966), but it stops the game loop that drives this control.
@@ -130,7 +134,6 @@ export class VoiceControl {
   private readonly channelButtons: HTMLButtonElement[] = []
   private readonly roster = document.createElement('ul')
   private readonly inputRow = document.createElement('div')
-  private readonly inputLabel = document.createElement('span')
   private readonly inputPick = document.createElement('select')
   private readonly meter = document.createElement('progress')
   private inputsKey = ''
@@ -176,7 +179,15 @@ export class VoiceControl {
   private message = ''
   private lastKey = -1
   private lastRosterKey: string | null = null
-  private sentMutes = ''
+  /** The mutes the room last heard on this session, null to say them again whatever they are. */
+  private sentMutes: string | null = ''
+  /** This session has told the room of a mute: until then there is none to lift. */
+  private toldMutes = false
+  /** When to repeat the range and the mutes (VOICE_REPEAT_MS). */
+  private repeatAt = 0
+  /** The voice range the room last heard from this listener, and when it may hear the next (#856). */
+  private sentRange = NaN
+  private rangeAt = 0
   private readonly onVoiceChange?: () => void
   private readonly unsubscribe: () => void
   private readonly pageExit = () => this.stop(true, 'page')
@@ -245,14 +256,15 @@ export class VoiceControl {
       this.channels.append(button)
     }
     this.inputRow.className = 'voice-input'
-    this.inputLabel.textContent = 'Microphone'
+    const inputLabel = document.createElement('span')
+    inputLabel.textContent = 'Microphone' // names the level meter too, when there is nothing to pick
     this.inputPick.setAttribute('aria-label', 'Microphone')
     this.inputPick.onchange = () => { void this.chooseInput(this.inputPick.value) }
     this.meter.className = 'voice-meter'
     this.meter.max = 1
     this.meter.value = 0
     this.meter.setAttribute('aria-label', 'Microphone level')
-    this.inputRow.append(this.inputLabel, this.inputPick, this.meter)
+    this.inputRow.append(inputLabel, this.inputPick, this.meter)
     this.roster.className = 'voice-roster'
     this.roster.setAttribute('aria-label', 'In voice')
     const hostRow = document.createElement('div')
@@ -266,6 +278,7 @@ export class VoiceControl {
     }
     this.mic.onclick = () => this.toggleMute()
     this.chip.className = 'voice-chip'
+    this.chip.setAttribute('aria-keyshortcuts', 'M')
     this.chip.hidden = true
     this.chip.onclick = () => this.toggleMute()
     this.room.onclick = () => { if (host.isHost()) params.set(voiceOn.def.id, !voiceOn.value) }
@@ -326,6 +339,7 @@ export class VoiceControl {
         inputId: rememberedMic(),
         echoCancellation: this.host.switches.echoCancellation,
         relayOnly: this.host.switches.relayOnly,
+        dtx: this.host.switches.dtx,
         audioContext: this.host.audio.voiceContext,
         send: message => this.host.send(message),
         onRemoteAudio: (id, stream) => this.attachSpeaker(id, stream),
@@ -374,6 +388,8 @@ export class VoiceControl {
       this.applyMute()
       this.tellMic()
       this.sentMutes = ''
+      this.toldMutes = false
+      this.repeatAt = performance.now() + VOICE_REPEAT_MS
       this.sendMutes()
       // The room starts everyone on the default channel: ask for the one the player had.
       if (returning && this.keptChannel !== DEFAULT_VOICE_CHANNEL && !this.host.switches.listenOnly) this.host.send({ type: 'voice-channel', channel: this.keptChannel })
@@ -471,6 +487,31 @@ export class VoiceControl {
     this.positionSpeakers()
     this.readLevels(performance.now())
     if (this.lookKey !== this.lastKey) this.render()
+    this.repeat(performance.now())
+    this.sendRange(performance.now())
+  }
+
+  /**
+   * Tell the room how far from their own vehicle this listener hears Nearby speakers, so it stops
+   * sending the ones beyond (#856). Only to a room that said it takes the message, on a change,
+   * at most once a second while the slider or the camera moves.
+   */
+  private sendRange(now: number): void {
+    const session = this.session
+    if (!session || session.state.status !== 'live' || !session.earshot) { this.sentRange = NaN; return }
+    const metres = voiceReach(voiceRange.value, this.host.listenerReach?.() ?? 0)
+    if (metres === this.sentRange || !Number.isFinite(metres) || now < this.rangeAt) return
+    this.sentRange = metres
+    this.rangeAt = now + 1_000
+    this.host.send({ type: 'voice-range', m: metres })
+  }
+
+  /** The room drops what comes too fast. Say the range and the mutes again now and then: a repeat costs it nothing. */
+  private repeat(now: number): void {
+    if (now < this.repeatAt || !this.live) return
+    this.repeatAt = now + VOICE_REPEAT_MS
+    this.sentRange = NaN
+    if (this.toldMutes) { this.sentMutes = null; this.sendMutes() }
   }
 
   /**
@@ -700,6 +741,7 @@ export class VoiceControl {
     const key = ids.join(',')
     if (key === this.sentMutes) return
     this.sentMutes = key
+    this.toldMutes = true
     this.host.send({ type: 'voice-mutes', ids })
   }
 
@@ -775,7 +817,7 @@ export class VoiceControl {
     this.nameMic(s?.muted === true)
     this.channels.hidden = !live || listen
     this.inputRow.hidden = !live || listen
-    this.inputLabel.hidden = this.inputPick.hidden = this.inputCount < 2
+    this.inputPick.hidden = this.inputCount < 2
     for (let i = 0; i < this.channelButtons.length; i++) {
       const button = this.channelButtons[i]
       const on = button.dataset.channel === this.channel

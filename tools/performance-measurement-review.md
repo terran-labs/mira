@@ -59,9 +59,11 @@ The inspected runtime source has no scene.backgroundNode or scene.environmentNod
 
 ## Automatic quality drops
 
-For a quality change claim, record the world entry level, backend, active vehicle and each transition in order. Run the entire descent in one session from Medium, High, Cinematic and Ultra on each backend. Start the measurements after all four stock bots have materialised. Record the roster at each transition because the governor can shed bots. Repeat the Low to Minimal boundary with the world’s keep-bot-count setting on. Check both a governor drop and a manual choice on desktop and phone-sized viewports. The unshed replay requires all four original actors to remain and submit draws at Minimal. The optional empty-room control measures the same route with no bots. The check feeds slow samples to the governor at wall-clock pace and records actual node builds and pipeline requests. It fails on a missed level, a browser error or any build during a drop.
+For a quality change claim, record the world entry level, backend, active vehicle and each transition in order. Run the entire descent in one session from Medium, High, Cinematic and Ultra on each backend. Start the measurements after all four stock bots have materialised. Record the roster at each transition because the governor can shed bots. Repeat the Low to Minimal boundary with the world’s keep-bot-count setting on. Check both a governor drop and a manual choice on a desktop page and a phone page. The unshed replay requires all four original actors to remain and submit draws at Minimal. The optional empty-room control measures the same route with no bots. The check feeds slow samples to the governor at wall-clock pace and records actual node builds and pipeline requests. It fails on a missed level, a browser error or any build during a drop.
 
-Use a locally served production build with its room server. Run each cell through the shared heavy queue.
+Phone counts from before 24 December 2026 are the desktop game in a narrow window (#1135). Do not compare across that date. The same holds for phone results of `entry-timeline`, `alpine-road-shots` and `shaft-shots`.
+
+Use a locally served production build with its room server. On a machine with no screen, set `HIDDEN=1`; each result line then says the window was hidden. Run each cell through the shared heavy queue.
 
 ```sh
 tools/heavy.sh node tools/quality-drop-check.mjs "$origin" webgpu 3 high-webgpu.json

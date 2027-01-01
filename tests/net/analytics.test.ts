@@ -48,6 +48,33 @@ describe('what is written, and what never is', () => {
     for (const n of ['friends', 'lobby-2', 'p-short', 'public-', 'publicalpine', 'p-' + 'A'.repeat(22)]) expect(roomKind(n)).toBe('private')
   })
 
+  it('counts player-made worlds separately while preserving the room permissions sent in welcome', () => {
+    const name = 'public-alpine#1025~3dc0856d-e59d-4239-83c5-db296a418104'
+    const { room, rows } = analyticsRoom(name, { now: 1000 })
+    const guest = peer()
+    const sent: { type: string; roomKind?: string }[] = []
+    guest.send = data => { if (typeof data === 'string') sent.push(JSON.parse(data)) }
+    room.connect(guest)
+    room.receive(guest, hello('Visitor', { alpineRelief4: true }))
+    expect(sent.find(m => m.type === 'welcome')?.roomKind).toBe('private')
+    expect(by(rows, 'session_start')[0].blobs[4]).toBe('player-made')
+    expect(roomKind(name + 'x')).toBe('private')
+    expect(JSON.stringify(rows)).not.toContain(name)
+  })
+
+  it('preserves socket codes above the retry count limit and drops supplied identity and reason text', () => {
+    const post = (kind: string, code: unknown) => cleanClientPost({
+      type: 'event', kind, code, aid: AID, recipe: 'friends', reason: 'private text', room: 'private room',
+    }, AID, geoOf({}, 'beta'), 'beta')
+    for (const [kind, code] of [['room_move', 4007], ['room_stop', 4003], ['room_drop', 1006], ['room_stop', 0]] as const) {
+      const { event, common, extra } = post(kind, code)!.row
+      const point = dataPoint(event, common, extra)
+      expect(point.doubles[0]).toBe(code)
+      expect(point.blobs.filter(Boolean)).toEqual(['client', 'beta', kind])
+    }
+    for (const code of ['4007', -1, 999, 4007.1, 5000, undefined]) expect(post('room_stop', code)).toBeNull()
+  })
+
   // Bug: a hostile hello writing arbitrary text (a name, a URL) into the dataset.
   it('keeps only well-formed client facts and campaign tags', () => {
     expect(cleanFacts({ aid: AID, build: '26.11.2500', device: 'phone', backend: 'webgpu', quality: 3, ref: 'email' }))
@@ -356,6 +383,61 @@ describe('client posts and the Worker', () => {
     expect(rows[0].blobs[10]).toBe('arrive')
     expect(rows[0].blobs[15]).toBe('ep1-launch')
     expect(rows[0].blobs[9]).toBe(AID)
+  })
+
+  // Bug (#1134): entry_done / entry_giveup dropped, accepting malformed durations, or counting automated browsers.
+  it('POST /e stores valid entry_done and entry_giveup seconds, rejects malformed payloads, and drops automated browsers (#1134)', async () => {
+    const geo = geoOf({ country: 'US', continent: 'NA' }, 'production')
+    const done = cleanClientPost({
+      type: 'event', kind: 'entry_done', attempt: 17, device: 'phone', backend: 'webgl2', aid: AID, recipe: 'private', ref: 'invite',
+    }, AID, geo, 'production')
+    expect(done).not.toBeNull()
+    expect(done!.row.event).toBe('client')
+    expect(done!.row.common.device).toBe('phone')
+    expect(done!.row.common.backend).toBe('webgl2')
+    expect(done!.row.extra.vehicle).toBe('entry_done')
+    expect(done!.row.extra.seconds).toBe(17)
+    const donePt = dataPoint(done!.row.event, done!.row.common, done!.row.extra)
+    expect(donePt.blobs[5]).toBe('phone')
+    expect(donePt.blobs[6]).toBe('webgl2')
+    expect(donePt.blobs[10]).toBe('entry_done')
+    expect(donePt.blobs.filter(Boolean)).toEqual(['client', 'production', 'phone', 'webgl2', 'entry_done'])
+    expect(donePt.doubles[0]).toBe(17)
+
+    const giveup = cleanClientPost({
+      type: 'event', kind: 'entry_giveup', attempt: 30, device: 'desktop', backend: 'webgpu', aid: AID,
+    }, AID, geo, 'production')
+    expect(giveup).not.toBeNull()
+    expect(giveup!.row.extra.vehicle).toBe('entry_giveup')
+    expect(giveup!.row.extra.seconds).toBe(30)
+    for (const invalid of [{ backend: 'metal' }, { device: 'unknown' }, { device: undefined }, { backend: undefined }, { auto: '1' }]) {
+      expect(cleanClientPost({ type: 'event', kind: 'entry_done', attempt: 4, device: 'desktop', backend: 'webgpu', ...invalid }, AID, geo, 'production')).toBeNull()
+    }
+
+    // Automated browsers (auto: 1 from navigator.webdriver, #759) are excluded server-side too.
+    expect(cleanClientPost({ type: 'event', kind: 'entry_done', attempt: 5, auto: 1, device: 'desktop', backend: 'webgpu' }, AID, geo, 'production')).toBeNull()
+    expect(cleanClientPost({ type: 'event', kind: 'entry_giveup', attempt: 16, auto: true, device: 'desktop', backend: 'webgpu' }, AID, geo, 'production')).toBeNull()
+
+    // Malformed attempt values are rejected rather than coerced to 0 s.
+    for (const badAttempt of [undefined, null, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '12', 1000, {}]) {
+      expect(cleanClientPost({ type: 'event', kind: 'entry_done', attempt: badAttempt, device: 'phone', backend: 'webgpu' }, AID, geo, 'production')).toBeNull()
+      expect(cleanClientPost({ type: 'event', kind: 'entry_giveup', attempt: badAttempt, device: 'phone', backend: 'webgpu' }, AID, geo, 'production')).toBeNull()
+    }
+
+    // End-to-end through Worker POST /e: valid posts write one point each, malformed/automated write nothing, all return 204.
+    const { rows, sink } = recorder()
+    const post = (body: object, key: string) =>
+      worker.fetch(new Request(`https://mira.cc/e?k=${key}`, { method: 'POST', body: JSON.stringify(body) }), { ANALYTICS: sink } as never)
+    expect((await post({ type: 'event', kind: 'entry_done', attempt: 18, device: 'phone', backend: 'webgl2' }, 'abcdef0123456801')).status).toBe(204)
+    expect((await post({ type: 'event', kind: 'entry_giveup', attempt: 32, device: 'desktop', backend: 'webgpu' }, 'abcdef0123456802')).status).toBe(204)
+    expect((await post({ type: 'event', kind: 'entry_done', attempt: 5, auto: 1, device: 'desktop', backend: 'webgpu' }, 'abcdef0123456803')).status).toBe(204)
+    expect((await post({ type: 'event', kind: 'entry_done', attempt: -3, device: 'phone', backend: 'webgpu' }, 'abcdef0123456804')).status).toBe(204)
+    expect((await post({ type: 'event', kind: 'entry_giveup', device: 'phone', backend: 'webgpu' }, 'abcdef0123456805')).status).toBe(204)
+    expect(rows).toHaveLength(2)
+    expect(rows.map(r => [r.blobs[10], r.blobs[5], r.blobs[6], r.doubles[0]])).toEqual([
+      ['entry_done', 'phone', 'webgl2', 18],
+      ['entry_giveup', 'desktop', 'webgpu', 32],
+    ])
   })
 
   // Bug: a huge post buffered whole before any limit (memory on the Worker), with or without

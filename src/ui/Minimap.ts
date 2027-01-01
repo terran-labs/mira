@@ -3,7 +3,10 @@ import { LANDMARK_DEFAULT_COLORS, landmarkTier, type LandmarkKind, type Landmark
 import type { Terrain, TerrainLandmark } from '../world/Terrain'
 import type { MapSurface } from '../world/terrain/mapColours'
 import { params } from '../../shared/params'
+import { drain } from '../core/sliced'
+import { activeTropicWhales } from '../world/creatures/seaFauna/activeWhales'
 import { activeWhaleSharks } from '../world/water/whaleSharks/active'
+import { murmurMarkPath } from '../world/murmur/mark'
 import type { WildlifeMarkKind } from '../world/wildlifeMarks'
 import {
   mapBots, mapCutaway, mapFlares, mapGuide, mapHill, mapNorth, mapPlayers, mapPole, mapRim, mapRing, mapSelf, mapUnderground,
@@ -11,7 +14,9 @@ import {
 } from './minimapLayers'
 import { WhaleSharkMarks } from './whaleSharkMarks'
 import { WildlifeMarks } from './wildlifeMarks'
+import { BASE_STAR, MapBases } from './mapBases'
 import { MapCutaways } from './mapCutaways'
+import { MapOpenWater } from './mapOpenWater'
 
 import { guideColor, guideHue } from '../world/guide/params'
 
@@ -82,6 +87,10 @@ type MapTerrain = Pick<Terrain, 'size' | 'heightAt' | 'viewHeightAt' | 'mapColou
  * with water and lava where the terrain says they are.
  */
 export function heightPixels(terrain: MapTerrain, pixels: number, layers?: MapSurface): Uint8ClampedArray {
+  return drain(heightPixelSteps(terrain, pixels, layers))
+}
+/** The same a row at a time. */
+function* heightPixelSteps(terrain: MapTerrain, pixels: number, layers?: MapSurface): Generator<undefined, Uint8ClampedArray> {
   const total = pixels * pixels
   const heights = new Float32Array(total)
   const hasMapColour = typeof terrain.mapColourAt === 'function'
@@ -107,6 +116,7 @@ export function heightPixels(terrain: MapTerrain, pixels: number, layers?: MapSu
         liquids[row + x] = lk === 'water' ? 1 : lk === 'lava' ? 2 : 0
       }
     }
+    yield
   }
   const out = new Uint8ClampedArray(total * 4)
   const invSpan = 1 / Math.max(1, max - min), step = size * invPixels
@@ -169,6 +179,7 @@ export function heightPixels(terrain: MapTerrain, pixels: number, layers?: MapSu
       const o = i * 4
       out[o] = r; out[o + 1] = g; out[o + 2] = b; out[o + 3] = 255
     }
+    yield
   }
   return out
 }
@@ -412,6 +423,14 @@ const newSlot = (): Slot => ({ x: 0, z: 0, heading: 0, kind: 'person', it: false
 
 const GUIDE_EDGE = 'rgba(14, 9, 2, .8)'
 const IT = '#9dff8a', HAIRLINE = 'rgba(4, 10, 18, .55)'
+/** The sky floor's orbit, map units from the mark's centre: x, y pairs round an oval leaning up to the right. */
+const orbitAt = (a: number): [number, number] => {
+  const x = 9.2 * Math.cos(a), y = 4 * Math.sin(a), c = Math.cos(.49), s = Math.sin(.49)
+  return [x * c + y * s, y * c - x * s]
+}
+const ORBIT = Array.from({ length: 28 }, (_, i) => orbitAt(i / 28 * Math.PI * 2)).flat()
+/** x, y and radius of its stones: the centre, the larger world at the upper right and the smaller across from it. */
+const ORBIT_STONES = [0, 0, 2.7, ...orbitAt(-.35), 2.5, ...orbitAt(2.55), 1.6]
 /** The marks' tight shadow's opacity (Minimap.shadow), and the rim tick's dark edge's, of HAIRLINE. */
 const MARK_SHADOW = .3, RIM_EDGE = .8
 /** Mix steps from the paint toward black (negative) or white (positive): the facet shades. */
@@ -458,9 +477,15 @@ export class Minimap {
   private readonly sharkMarks = new WhaleSharkMarks()
   private readonly wildlifeMarks = new WildlifeMarks()
   private readonly cutaways = new MapCutaways()
-  private readonly sharkPlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }
+  private readonly openWater = new MapOpenWater()
+  private readonly bases = new MapBases()
+  private readonly seaPlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }
   private readonly wildlifePlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }
   // Build wildlife silhouettes once with the map, before play.
+  private readonly greatWhale = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-4.7 3.9Q-7 0 -6.4 -7.6Q-5 -3.2 -2.2 -2.1Q-5.3 -5.6 -5.1 -8.5Q-4.6 -10.5 -1.3 -9.2Q3 -7 5.8 3.6Q3 2.3 .2 3.9Q-1.3 5 -4.7 3.9ZM1.4 .1A1.25 1.25 0 1 0 -1.1 .1A1.25 1.25 0 1 0 1.4 .1Z' +
+    'M-10 7Q-7 4.2 -3.6 6Q-.9 7.6 1.8 5.9Q4.2 4.3 6.6 5.6L10 7Q7.8 8.9 4.8 7.8Q3.7 7.2 1.8 8.3Q-1 10 -4 8.4Q-6 7.3 -7.6 8Z' +
+    'M5.8 -10L6.8 -7.6L9.2 -6.6L6.8 -5.6L5.8 -3.2L4.8 -5.6L2.4 -6.6L4.8 -7.6Z')
   private readonly shark = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-7 0 Q-6 -2 -2 -2 L0 -4.8 L1 -2 Q3 -1.6 4 -.6 L7 -4 L6 0 L7 3.5 L4 .7 Q2 1.8 0 2 L-1 4 L-3 2 Q-7 2 -7 0Z')
   // Mule deer stag: sculpted head with flared ears plus crisp dichotomous Y-forked antlers.
@@ -469,21 +494,78 @@ export class Minimap {
   private readonly deerAntlers = typeof Path2D === 'undefined' ? null : new Path2D(
     'M1.5 -.4 Q2.9 -2.8 4.8 -4.4 M4.8 -4.4 Q4.4 -6.8 2.9 -8.6 M4.8 -4.4 Q6.8 -5.6 8.0 -7.9 ' +
     'M-1.5 -.4 Q-2.9 -2.8 -4.8 -4.4 M-4.8 -4.4 Q-4.4 -6.8 -2.9 -8.6 M-4.8 -4.4 Q-6.8 -5.6 -8.0 -7.9')
+  // Mountain goat (#820): a long narrow face with a beard, ears held level and two backswept horns.
+  private readonly goatHead = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M0 -1.6 Q1.7 -1.6 2.3 -.4 Q4.6 -1.0 6.2 .3 Q4.4 1.5 2.5 1.3 L1.7 5.0 Q1.3 6.5 .6 6.9 L0 9.4 L-.6 6.9 Q-1.3 6.5 -1.7 5.0 L-2.5 1.3 Q-4.4 1.5 -6.2 .3 Q-4.6 -1.0 -2.3 -.4 Q-1.7 -1.6 0 -1.6Z')
+  private readonly goatHorns = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M1.1 -1.5 Q1.6 -5.2 4.4 -7.6 M-1.1 -1.5 Q-1.6 -5.2 -4.4 -7.6')
   // Extensible silhouettes for future large biome fauna (elk, bear).
   private readonly elkAntlers = typeof Path2D === 'undefined' ? null : new Path2D(
     'M1.6 -.5 Q3.8 -2.8 6.4 -4.8 Q8.2 -6.2 9.2 -8.4 M4.4 -3.2 L3.4 -6.8 M6.4 -4.8 L6.2 -8.8 ' +
     'M-1.6 -.5 Q-3.8 -2.8 -6.4 -4.8 Q-8.2 -6.2 -9.2 -8.4 M-4.4 -3.2 L-3.4 -6.8 M-6.4 -4.8 L-6.2 -8.8')
+  // Long arms and a full stride distinguish him from both bear and Yeti heads.
+  private readonly bigfoot = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M.2 -7 Q1.4 -10.4 4.1 -8.6 L5.8 -5.8 L4 -4.8 L5.5 -2.8 L8.9 -.8 Q10.5 2.1 7.9 2 L4 -.3 L2 -2 ' +
+    'L1.9 .3 L4.7 2.8 L5.9 6.2 Q9.3 6.9 8.4 8.2 L3.6 8.2 L2 4.5 L-.7 2.7 L-3.8 6.6 Q-2.1 8.8 -4.2 8.6 L-8.5 7 ' +
+    'L-5.6 4.2 L-3.7 .8 L-2.6 -3.3 L-4.6 -1.7 L-7 2.5 Q-10 4 -9 .9 L-6.3 -4.1 Q-3.6 -7 .2 -7Z')
   private readonly bearHead = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-5.2 -3.6 A2.3 2.3 0 1 1 -1.8 -5.4 Q0 -6.0 1.8 -5.4 A2.3 2.3 0 1 1 5.2 -3.6 Q6.8 -.8 5.6 2.6 Q4.0 6.2 0 6.8 Q-4.0 6.2 -5.6 2.6 Q-6.8 -.8 -5.2 -3.6Z')
+  // A broad nose, one flipper and a single rounded paddle.
+  private readonly manatee = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-5 1 C-4 -4 2 -5 6 -3 Q9 -1 7.5 1.6 Q6.5 3 4 2 Q2 5 1 4 L1 2.4 Q-2 2 -4.4 2.5 C-9 6 -10 -1 -5 1 Z')
+  // A dolphin mid-leap, seen from the side: beak, swept dorsal fin, flukes (#863).
+  private readonly dolphin = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M7.5 2.6 L5.6 1.2 Q4.6 -2.2 1.2 -3.4 L.2 -6.2 Q-.6 -4.4 -1.6 -3.4 Q-4.8 -2.6 -6.2 1 L-8.4 2.2 L-6.6 3 L-7.2 5.2 L-5 2.6 Q-2.6 -.4 .4 .2 L.6 2.8 L2.4 .6 Q4.4 1.4 5.2 2.4Z')
+  private readonly walrus = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-6 0 Q-6 -6.8 0 -6.8 Q6 -6.8 6 0 Q7.7 4.5 0 3.7 Q-7.7 4.5 -6 0Z')
+  // Beluga lifting its rounded forehead to a bubble ring.
+  private readonly beluga = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-6 7 C-5 4 -6.8 1 -5.4 -3.4 C-4.1 -7.7 1.2 -7.6 2 -4.1 Q2.4 -2.9 3.7 -2.9 ' +
+    'Q5.2 -2.6 4.3 -1.2 Q3.3 .2 1.6 1.1 Q.2 2.3 .6 3.6 Q3.9 3 4.3 6 Q.9 5.1 .2 6.9Z')
+  // A seal lounging on the ice, seen from the side: round head lifted, plump body, hind flippers (#863).
+  private readonly seal = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M6.6 -2.4 A2.2 2 0 1 0 2.8 -1.2 Q1 -.4 -1.8 0 Q-5 .6 -6.4 2 L-8.4 1 L-7.8 3 L-8.6 4.6 L-6.2 3.6 Q-2 4.8 2.8 3.6 Q5.6 2.6 6.2 .2 Q7.2 -.8 6.6 -2.4Z')
+  private readonly gecko = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M0 -8 Q4 -6 2 -3 L5 -4 6 -6 7 -3 2 -1 2 1 6 2 6 5 4 3 1 3 Q-4 8 3 6 Q-5 11 -2 3 L-5 3 -6 5 -6 2 -2 1 -2 -1 -7 -3 -6 -6 -5 -4 -2 -3 Q-4 -6 0 -8Z')
   // A capybara standing, seen from the side: blunt square muzzle, small ear, barrel body, short legs (#863).
   private readonly capybara = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-7.6 -.6 Q-7 -3.2 -3 -3.4 L3 -3.6 L3.6 -4.8 L4.8 -4.6 L5 -3.6 Q7.8 -3.4 8.2 -1.6 L8.2 .4 Q7 1.6 5 1.6 L4.6 5 L3 5 L2.8 2.6 L-3.2 2.8 L-3.4 5 L-5 5 L-5.4 2.6 Q-7.8 2 -7.6 -.6Z')
+  // The shell owns the silhouette. A small drop hangs below its hinge.
+  private readonly dewFan = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-1.4 3 Q-7 0 -9 -4 Q-8 -8 -5 -7 Q0 -11 5 -7 Q8 -8 9 -4 Q7 0 1.4 3Z')
+  private readonly dewRibs = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-2 .3 L-5.8 -4.5 M0 .7 L0 -6 M2 .3 L5.8 -4.5')
+  private readonly dewDrop = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M0 4 C-7 11 7 11 0 4Z')
+  private readonly flamingos = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-8 0 Q-4 -2 1 0 C5 0 -2 -5 2 -8 Q6 -11 8 -6 L7 -4 L5 -6 C1 -7 5 -2 4 1 Q3 4 0 4 L0 9 L-1.5 9 L-1.5 4 Q-6 4 -8 0Z')
+  private readonly glasswing = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M0 -2 Q-3 -6 -10 -4 L-4 0 L-1 1 L0 5 L1 1 L4 0 L10 -4 Q3 -6 0 -2Z')
+  private readonly emberling = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-7 2 L-3 2 Q-3 -1 0 -1 Q1 -4 -1 -6 L2 -5 L3 -7 L4 -4 L7 -2 L4 -1 Q4 4 0 4 L-2 7 L-2 4Z')
+  // Chime in profile. The crest sweeps back to the flared mouth of the horn.
+  private readonly chime = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-8 8 C0 6 -5 -2 1 -4.8 Q-4 -5 -7 -3.8 Q-8.8 -5 -7.5 -9.4 Q-3.5 -7 2.3 -7 Q5 -7 6 -4.6 ' +
+    'Q12 -1.2 5.4 -2 C-.1 -3 3 11 -8 9Z M5 -4.6 A1.1 1.1 0 1 0 2.8 -4.6 A1.1 1.1 0 1 0 5 -4.6Z')
+  // Waft bellflower with a ruff above the eyes and a flared hem.
+  private readonly waft = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-1.95 -6 Q-3.9 -6.9 -4.3 -9 Q-2.3 -8.2 -1.4 -8.8 Q0 -10.3 1.4 -8.8 Q2.3 -8.2 4.3 -9 Q3.9 -6.9 1.95 -6 ' +
+    'C6 -4.4 4.6 1 7.2 3.6 Q8.7 5.7 5 5 Q1.8 4.3 1 5.4 Q-.6 6.7 -2.5 5.4 Q-3.4 4.5 -5 5 Q-8.7 5.7 -7.2 3.6 ' +
+    'C-4.6 1 -6 -4.4 -1.95 -6Z M-.5 -1.7 A1.67 1.4 0 1 0 -3.84 -1.7 A1.67 1.4 0 1 0 -.5 -1.7Z ' +
+    'M1.4 -1.6 A1.43 1.3 0 1 0 4.26 -1.6 A1.43 1.3 0 1 0 1.4 -1.6Z')
+  // Mars. The tumbler has a plated back and a short brush tail.
+  private readonly tumbler = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-9 3 L-7 1 Q-6 -4 -2 -4 Q2 -5 5 -2 L7 -2 L9 0 Q10 2 6 2 L4 5 L2 5 L1 3 L-3 3 L-4 5 L-6 5 L-6 3Z')
+  // The Murmur (#1094): one spiral of dots for the whole flock. Drawn by `murmurMarkPath` in world/murmur/mark.ts.
+  private readonly murmur = typeof Path2D === 'undefined' ? null : new Path2D(murmurMarkPath())
   // Yeti (#1012): a tall shaggy head, a tuft on the crown and at each cheek, round a bare face.
   private readonly yetiHead = typeof Path2D === 'undefined' ? null : new Path2D(
     'M0 -8.2 Q1.2 -6.9 2.6 -6.6 Q5.6 -5.6 5.9 -2.2 Q7.6 -.4 6.2 1.6 Q6.6 4.2 4.2 5.4 Q2.4 7.4 0 7.0 ' +
     'Q-2.4 7.4 -4.2 5.4 Q-6.6 4.2 -6.2 1.6 Q-7.6 -.4 -5.9 -2.2 Q-5.6 -5.6 -2.6 -6.6 Q-1.2 -6.9 0 -8.2Z')
   private readonly yetiFace = typeof Path2D === 'undefined' ? null : new Path2D(
-    'M0 -3.4 Q3.6 -3.6 3.8 -.2 Q3.6 3.6 0 4.0 Q-3.6 3.6 -3.8 -.2 Q-3.6 -3.6 0 -3.4Z')
+    'M0 -4.3 Q4.2 -4.3 4.3 -.6 Q4 3.8 0 4.1 Q-4 3.8 -4.3 -.6 Q-4.2 -4.3 0 -4.3Z')
+  private readonly yetiEyes = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-3.55 -.8 A1.45 1.65 0 1 0 -.65 -.8 A1.45 1.65 0 1 0 -3.55 -.8Z M.65 -.8 A1.45 1.65 0 1 0 3.55 -.8 A1.45 1.65 0 1 0 .65 -.8Z')
   /** Which form people and you are drawn in. 'dart' ships; 'kite' is the alternative shown to the owner. */
   static markStyle: 'dart' | 'kite' = 'dart'
   readonly element = document.createElement('aside')
@@ -602,14 +684,17 @@ export class Minimap {
     this.terrainDirty = true
     this.element.dataset.ring = mapRing.value ? 'on' : 'off'
     this.stopWatchingLayers = params.onChange(id => {
-      if (id === 'world.springCaves' && !this.terrainDirty) this.cutaways.prepare(this.terrain, this.width)
       if (!id.startsWith('hud.map')) return
       if (surfaceIds.has(id)) this.terrainDirty = true
       this.describe()
       if (id === mapRing.def.id) this.element.dataset.ring = mapRing.value ? 'on' : 'off'
       this.lastDraw = -Infinity
     })
-    this.unsubscribe = terrain.onRegenerate?.(() => { this.terrainDirty = true; this.lastDraw = -Infinity })
+    // A picture of the ground: after a brush stroke it waits its turn, and is made again while the old one still shows (#542).
+    this.unsubscribe = terrain.onRegenerate?.(() => {
+      if (terrain.regeneratedByReshape?.() && !this.terrainDirty) return this.bakeSteps()
+      this.terrainDirty = true; this.lastDraw = -Infinity
+    }, true)
   }
   private lastRx = NaN
   private lastRz = NaN
@@ -626,15 +711,21 @@ export class Minimap {
     if (!this.terrainDirty) return
     this.bakeTerrain()
   }
-  private bakeTerrain(): void {
+  private bakeTerrain(): void { drain(this.bakeSteps()) }
+  private bakes = 0
+  private *bakeSteps(): Generator<undefined> {
+    const bake = ++this.bakes
     this.terrainDirty = false
     this.bakedKey = this.colourKey(); this.baked = performance.now()
+    const picture = yield* heightPixelSteps(this.terrain, this.pixels, surfaceSelection())
+    // Another world, another sea or other layers meanwhile: the picture made for those stands.
+    if (this.terrainDirty || bake !== this.bakes) return
     // The lobby globe projects this same generated summit centre onto its north pole.
     this.pole = this.terrain.summit?.() ?? null
     this.cutaways.prepare(this.terrain, this.width)
     this.lastRx = NaN; this.lastRz = NaN
     const ctx = this.base.getContext('2d')!, data = ctx.createImageData(this.pixels, this.pixels)
-    data.data.set(heightPixels(this.terrain, this.pixels, surfaceSelection()))
+    data.data.set(picture)
     const n = this.pixels
     ctx.putImageData(data, 0, 0); ctx.putImageData(data, n, 0); ctx.putImageData(data, 0, n); ctx.putImageData(data, n, n)
     this.element.dataset.revision = String(Number(this.element.dataset.revision || 0) + 1)
@@ -720,6 +811,7 @@ export class Minimap {
     const labels = ['Minimap centred on your vehicle.', this.northUp ? 'North is up.' : 'The map turns with the camera.']
     if (mapSelf.value) labels.push('Your marker is white.')
     if (mapCutaway.value) labels.push('Dark channels trace underground passages.')
+    if (showLandmark('base') || showLandmark('sanctuary')) labels.push('Arrows beside a base mark the ways in.')
     if (mapZorb.value) labels.push('Circles mark vehicles in Zorb mode.')
     if (mapRim.value) labels.push('Indicators at the edge point to off-map players and bots.')
     if (mapNorth.value) labels.push('N on the ring marks north.')
@@ -741,8 +833,7 @@ export class Minimap {
     // a map that has moved MOVE_REDRAW_PX under the player is redrawn, both layers in one draw.
     if (this.scrolled() || (Math.abs(wrapAngle(this.turn - this.drawnTurn)) > REDRAW_TURN && now - this.lastDraw >= TURN_REDRAW_MS)) { this.lastDraw = now; this.draw(now) }
     else this.placeNorth()
-    // The map's colours follow the sea: a gliding sea level or a freezing sea changes the
-    // hook's key. Checked twice a second, rebaked at most once a second while it moves.
+    // Only a complete picture changes the key, so we can keep scrolling during a sea glide.
     if (now - this.keyChecked > 500) {
       this.keyChecked = now
       const key = this.colourKey()
@@ -762,7 +853,7 @@ export class Minimap {
     return dx * dx + dz * dz >= MOVE_REDRAW_PX * MOVE_REDRAW_PX
   }
   /** Changes whenever Terrain.mapColourAt would answer differently; cheap, never bakes. */
-  private colourKey(): string | undefined { return this.terrain.mapColourKey?.() }
+  private colourKey(): string | undefined { return this.terrain.mapPictureKey?.() ?? this.terrain.mapColourKey?.() }
   /**
    * The world wraps, so the map does too: the player is always at the centre, north is up,
    * and the terrain scrolls under them, repeating at the edges. Everything else is drawn at
@@ -858,7 +949,12 @@ export class Minimap {
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, this.marks.width, this.marks.height)
     ctx.setTransform(k, 0, 0, k, UNITS * 0.5 * k, UNITS * 0.5 * k)
     if (!this.marksStyled) { ctx.lineJoin = 'miter'; ctx.lineCap = 'butt'; this.marksStyled = true }
+    // Open water first, under the cave cutaways and every mark; same centre as the ground picture.
+    this.openWater.draw(ctx, this.terrain, cx, cz, size, this.turn, UNITS, RIM, this.width)
     this.cutaways.draw(ctx, cx, cz, size, this.turn, UNITS, RIM)
+    // Compares three numbers and a list, and makes paths only when somebody has built or the map changed size.
+    this.bases.prepare(this.terrain, this.width, BASE_STAR * this.markScale * this.width / UNITS)
+    this.bases.draw(ctx, cx, cz, size, this.turn, UNITS, RIM)
     const unitsPerMetre = UNITS / size, rimDistance = RIM_UNITS * (size * (1 / UNITS)), farthest = size * Math.SQRT1_2
     const halfSize = size * 0.5
     // Lay out, then order by priority (people, the hill, bots; nearer first) without allocating.
@@ -911,10 +1007,16 @@ export class Minimap {
       const p = this.sharkMarks.points[i]
       const dx = wrapDelta(cx, p.x, size), dz = wrapDelta(cz, p.z, size)
       // Fade the shark silhouette as it leaves the map.
-      const at = placeMark(dx * cosT - dz * sinT, dx * sinT + dz * cosT, unitsPerMetre, 0, this.sharkPlace)
-      if (at.distance <= rimDistance) this.drawShark(ctx, at, m)
+      const at = placeMark(dx * cosT - dz * sinT, dx * sinT + dz * cosT, unitsPerMetre, 0, this.seaPlace)
+      if (at.distance <= rimDistance) this.drawSeaMark(ctx, at, this.shark, .85 * m, '#87fff3')
     }
-    // World-agnostic large wildlife marks (Alpine deer today; future bears, elk, etc.).
+    const adult = mapWildlife.value && activeTropicWhales()?.nearestAdult(cx, cz)
+    if (adult) {
+      const dx = wrapDelta(cx, adult.x, size), dz = wrapDelta(cz, adult.z, size)
+      const at = placeMark(dx * cosT - dz * sinT, dx * sinT + dz * cosT, unitsPerMetre, 0, this.seaPlace)
+      if (at.distance <= rimDistance) this.drawSeaMark(ctx, at, this.greatWhale, .96 * m, '#ffebbd')
+    }
+    // Animals and peoples share the Wildlife switch.
     // Never emits rim edge arrows; fades out smoothly before the rim ring.
     this.wildlifeMarks.update(size, mapWildlife.value)
     const rimFadeBand = HANDOVER * (size * (1 / UNITS))
@@ -1209,7 +1311,7 @@ export class Minimap {
   /**
    * 3-tier procedural landmark icons inside the minimap (#557), strictly zero allocations:
    *   Tier 1 (`base`, `sanctuary`): ~1.35x architectural 8-point citadel / girih star beacon.
-   *   Tier 2 (`shipwreck`, `monument`, `grove`): medium subtype-specific exploration glyphs.
+   *   Tier 2 (`shipwreck`, `skyfloor`, `monument`, `grove`): medium subtype-specific exploration glyphs.
    *   Tier 3 (`spring`, `ramp`, `minor`): ~0.7x compact local pips (ripple ring, directional chevron, diamond).
    */
   private drawLandmarkIcon(ctx: CanvasRenderingContext2D, s: Slot, x: number, y: number, alpha: number, m: number): void {
@@ -1217,7 +1319,7 @@ export class Minimap {
     const kind = s.landmark
     if (kind === 'base' || kind === 'sanctuary') {
       // Tier 1: ~1.35x bright architectural 8-point citadel / diamond-star beacon with dark outline.
-      const R = (kind === 'sanctuary' ? 9.6 : 9.4) * m
+      const R = (kind === 'sanctuary' ? BASE_STAR : 9.4) * m
       const D = (kind === 'sanctuary' ? 7.2 : 6.9) * m * Math.SQRT1_2
       const v = (kind === 'sanctuary' ? 4.4 : 4.2) * m
       // cos(22.5 deg) and sin(22.5 deg) constants for the 8 inner star valleys (zero trig per frame).
@@ -1286,6 +1388,23 @@ export class Minimap {
       ctx.globalAlpha = 1
       return
     }
+    if (kind === 'skyfloor') {
+      // Tier 2: the whales' sky floor (#1089), worlds going round: a centre stone, a tilted orbit and
+      // two worlds on it. No ring with a dot: that is the guide marker, and a hot spring.
+      ctx.globalAlpha = alpha * .42; ctx.drawImage(this.glow(color), x - 10 * m, y - 10 * m, 20 * m, 20 * m)
+      ctx.beginPath()
+      for (let i = 0; i < ORBIT.length; i += 2) ctx.lineTo(x + ORBIT[i] * m, y + ORBIT[i + 1] * m)
+      ctx.closePath()
+      ctx.globalAlpha = alpha; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 3.2 * m; ctx.stroke()
+      ctx.strokeStyle = color; ctx.lineWidth = 1.5 * m; ctx.stroke()
+      for (let i = 0; i < ORBIT_STONES.length; i += 3) {
+        const px = x + ORBIT_STONES[i] * m, py = y + ORBIT_STONES[i + 1] * m, r = ORBIT_STONES[i + 2] * m
+        ctx.fillStyle = HAIRLINE; ctx.beginPath(); ctx.arc(px, py, r + .8 * m, 0, Math.PI * 2); ctx.fill()
+        ctx.fillStyle = color; ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill()
+      }
+      ctx.globalAlpha = 1
+      return
+    }
     if (kind === 'grove') {
       // Tier 2: Elder Grove organic dome-cap canopy glyph.
       ctx.globalAlpha = alpha * .42; ctx.drawImage(this.glow(color), x - 9 * m, y - 9 * m, 18 * m, 18 * m)
@@ -1306,6 +1425,23 @@ export class Minimap {
       ctx.globalAlpha = alpha * .88; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 1.15 * this.px; ctx.stroke()
       ctx.globalAlpha = alpha * .9; ctx.strokeStyle = '#e4ffef'; ctx.lineWidth = 1.1 * this.px
       ctx.beginPath(); ctx.arc(x, y + .3 * m, 3.8 * m, Math.PI * 1.18, Math.PI * 1.82); ctx.stroke()
+      ctx.globalAlpha = 1
+      return
+    }
+    if (kind === 'worldArch') {
+      // Tier 2: the world arch (#993), an upright arch outline with the far world's light in its opening.
+      const w = 4.6 * m, foot = y + 5.2 * m, spring = y - 1.4 * m
+      ctx.globalAlpha = alpha * .5; ctx.drawImage(this.glow(color), x - 10 * m, y - 10 * m, 20 * m, 20 * m)
+      // Dark underlay first, so the outline reads on pale ice and bright lava alike.
+      ctx.globalAlpha = alpha * .88; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 4.4 * this.px
+      ctx.beginPath(); ctx.moveTo(x - w, foot); ctx.lineTo(x - w, spring); ctx.arc(x, spring, w, Math.PI, Math.PI * 2); ctx.lineTo(x + w, foot); ctx.stroke()
+      ctx.globalAlpha = alpha; ctx.strokeStyle = color; ctx.lineWidth = 2.6 * this.px
+      ctx.beginPath(); ctx.moveTo(x - w, foot); ctx.lineTo(x - w, spring); ctx.arc(x, spring, w, Math.PI, Math.PI * 2); ctx.lineTo(x + w, foot); ctx.stroke()
+      // The sill, and the light in the opening.
+      ctx.globalAlpha = alpha * .9; ctx.strokeStyle = color; ctx.lineWidth = 1.2 * this.px
+      ctx.beginPath(); ctx.moveTo(x - w - 1.6 * m, foot); ctx.lineTo(x + w + 1.6 * m, foot); ctx.stroke()
+      ctx.globalAlpha = alpha; ctx.fillStyle = '#ffffff'
+      ctx.beginPath(); ctx.arc(x, y + .6 * m, 1.5 * m, 0, Math.PI * 2); ctx.fill()
       ctx.globalAlpha = 1
       return
     }
@@ -1371,19 +1507,19 @@ export class Minimap {
     ctx.globalAlpha = 1
   }
   /** Keep the silhouette upright as the map turns. */
-  private drawShark(ctx: CanvasRenderingContext2D, at: MarkPlace, m: number): void {
-    if (!this.shark) return
-    const scale = .85 * m
+  private drawSeaMark(ctx: CanvasRenderingContext2D, at: MarkPlace, path: Path2D | null, scale: number, fill: string): void {
+    if (!path) return
     ctx.save()
     ctx.translate(at.x, at.y)
     ctx.scale(scale, scale)
     ctx.globalAlpha = 1 - at.blend
     ctx.lineJoin = 'round'
-    ctx.strokeStyle = 'rgba(10, 49, 67, .78)'
-    ctx.lineWidth = 2
-    ctx.stroke(this.shark)
-    ctx.fillStyle = '#87fff3'
-    ctx.fill(this.shark)
+    const whale = path === this.greatWhale
+    ctx.strokeStyle = whale ? 'rgba(24, 14, 7, .88)' : 'rgba(10, 49, 67, .78)'
+    ctx.lineWidth = whale ? 2.2 : 2
+    ctx.stroke(path)
+    ctx.fillStyle = fill
+    ctx.fill(path)
     ctx.restore()
   }
 
@@ -1398,6 +1534,59 @@ export class Minimap {
     ctx.globalAlpha = fade
     ctx.lineJoin = 'round'
     ctx.lineCap = 'round'
+    if (kind === 'glow-shrimp' || kind === 'archerfish') {
+      ctx.scale(m, m)
+      ctx.strokeStyle = '#192f30'
+      ctx.lineWidth = 1.6
+      ctx.beginPath()
+      if (kind === 'glow-shrimp') {
+        ctx.fillStyle = '#ffb34c'
+        for (let i = -1; i <= 1; i++) {
+          const x = 3.4 * i, y = i ? 1 : -2
+          ctx.moveTo(x + 1.7, y)
+          ctx.arc(x, y, 1.7, 0, Math.PI * 2)
+        }
+      } else {
+        ctx.fillStyle = '#cce2e2'
+        ctx.moveTo(-5, -2)
+        ctx.lineTo(-2.8, 0)
+        ctx.quadraticCurveTo(.4, -5, 5, -1)
+        ctx.quadraticCurveTo(2, 4.7, -2.8, .5)
+        ctx.lineTo(-5, 2)
+        ctx.closePath()
+      }
+      ctx.stroke()
+      ctx.fill()
+      ctx.restore()
+      return
+    }
+    if (kind === 'dolphin' || kind === 'manatee') {
+      const icon = kind === 'manatee' ? this.manatee : this.dolphin
+      if (icon) {
+        const scale = .9 * m
+        ctx.scale(scale, scale)
+        ctx.strokeStyle = 'rgba(8, 38, 58, .86)'
+        ctx.lineWidth = 2.2
+        ctx.stroke(icon)
+        ctx.fillStyle = '#bfeeff'
+        ctx.fill(icon)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'bigfoot') {
+      if (this.bigfoot) {
+        const scale = .89 * m
+        ctx.scale(scale, scale)
+        ctx.strokeStyle = 'rgba(24, 14, 7, .88)'
+        ctx.lineWidth = 2.2
+        ctx.stroke(this.bigfoot)
+        ctx.fillStyle = '#dd955d'
+        ctx.fill(this.bigfoot)
+      }
+      ctx.restore()
+      return
+    }
     if (kind === 'bear') {
       if (this.bearHead) {
         const scale = .95 * m
@@ -1411,18 +1600,181 @@ export class Minimap {
       ctx.restore()
       return
     }
-    if (kind === 'yeti') {
-      if (this.yetiHead && this.yetiFace) {
-        const scale = .95 * m
+    if (kind === 'golden-trout') {
+      ctx.scale(m, m)
+      ctx.strokeStyle = '#253138'
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      ctx.moveTo(-7, 0)
+      ctx.quadraticCurveTo(-3, -6, 4, -.8)
+      ctx.lineTo(7, -3)
+      ctx.lineTo(7, 3)
+      ctx.lineTo(4, .8)
+      ctx.quadraticCurveTo(-3, 6, -7, 0)
+      ctx.stroke()
+      ctx.fillStyle = '#ffc445'
+      ctx.fill()
+      ctx.fillStyle = '#253138'
+      ctx.beginPath()
+      ctx.arc(-3.6, -.4, .85, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.restore()
+      return
+    }
+    if (kind === 'walrus') {
+      if (this.walrus) {
+        ctx.scale(m, m)
+        ctx.strokeStyle = '#352621'
+        ctx.lineWidth = 2
+        ctx.stroke(this.walrus)
+        ctx.fillStyle = '#c38e6e'
+        ctx.fill(this.walrus)
+        for (const side of [-1, 1]) {
+          ctx.beginPath()
+          ctx.arc(side * 2.9, -2.4, 1, 0, Math.PI * 2)
+          ctx.fillStyle = '#30221d'
+          ctx.fill()
+          ctx.beginPath()
+          ctx.moveTo(side * 4.4, 1)
+          ctx.quadraticCurveTo(side * 4.2, 6, side * 2.2, 7.3)
+          ctx.lineTo(side * 2.4, 1)
+          ctx.stroke()
+          ctx.fillStyle = '#fff4d9'
+          ctx.fill()
+        }
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'beluga') {
+      if (this.beluga) {
+        ctx.scale(m, m)
+        ctx.strokeStyle = '#163753'
+        ctx.lineWidth = 2.2
+        ctx.stroke(this.beluga)
+        ctx.fillStyle = '#f6fcff'
+        ctx.fill(this.beluga)
+        ctx.fillStyle = '#163753'
+        ctx.beginPath()
+        ctx.arc(-1.6, -1.45, 1.05, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.beginPath()
+        ctx.arc(6, -6.5, 1.8, 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.strokeStyle = '#adf9ff'
+        ctx.lineWidth = 1.1
+        ctx.stroke()
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'seal') {
+      if (this.seal) {
+        const scale = .9 * m
         ctx.scale(scale, scale)
-        // Pale fur with a dark outline that holds against snow, and the bare slate face inside it.
+        ctx.strokeStyle = 'rgba(14, 22, 34, .86)'
+        ctx.lineWidth = 2.2
+        ctx.stroke(this.seal)
+        ctx.fillStyle = '#d6dee8'
+        ctx.fill(this.seal)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'yeti') {
+      if (this.yetiHead && this.yetiFace && this.yetiEyes) {
+        // Keep the two eyes distinct even on a desktop with one device pixel per CSS pixel.
+        const scale = 1.2 * m
+        ctx.scale(scale, scale)
         ctx.strokeStyle = 'rgba(20, 28, 40, .9)'
         ctx.lineWidth = 2.4
         ctx.stroke(this.yetiHead)
         ctx.fillStyle = '#f4f1e8'
         ctx.fill(this.yetiHead)
-        ctx.fillStyle = '#56657a'
+        ctx.fillStyle = '#82a5ca'
         ctx.fill(this.yetiFace)
+        ctx.fillStyle = '#0b1726'
+        ctx.fill(this.yetiEyes)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'dew-carriers') {
+      if (this.dewFan && this.dewRibs && this.dewDrop) {
+        ctx.scale(m, m)
+        ctx.strokeStyle = '#201331'
+        ctx.lineWidth = 3.2
+        ctx.stroke(this.dewFan)
+        ctx.stroke(this.dewDrop)
+        ctx.fillStyle = '#ba9aff'
+        ctx.fill(this.dewFan)
+        ctx.lineWidth = 1.5
+        ctx.stroke(this.dewRibs)
+        ctx.strokeStyle = ctx.fillStyle = '#ffdf78'
+        ctx.lineWidth = 1
+        ctx.stroke(this.dewFan)
+        ctx.fill(this.dewDrop)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'glasswing' || kind === 'emberling' || kind === 'flamingos') {
+      const icon = this[kind]
+      if (icon) {
+        ctx.scale(m, m)
+        // The two flocks can share a bank. Leave room for the other silhouette.
+        if (kind !== 'flamingos') ctx.translate(0, kind === 'glasswing' ? -5 : 6)
+        ctx.lineWidth = 2.2
+        ctx.strokeStyle = 'rgba(33, 19, 32, .9)'
+        ctx.stroke(icon)
+        ctx.fillStyle = kind === 'flamingos' ? '#ff8094' : kind === 'glasswing' ? '#ffc6ee' : '#ff9e4a'
+        ctx.fill(icon)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'gecko' || kind === 'chime' || kind === 'waft' || kind === 'rust-tumbler') {
+      const icon = kind === 'gecko' ? this.gecko : kind === 'chime' ? this.chime : kind === 'waft' ? this.waft : this.tumbler
+      if (icon) {
+        ctx.scale(m, m)
+        ctx.strokeStyle = 'rgba(20, 28, 40, .9)'
+        ctx.lineWidth = 2.4
+        ctx.stroke(icon)
+        ctx.fillStyle = kind === 'gecko' ? '#64ffd7' : kind === 'chime' ? '#ffce68' : kind === 'waft' ? '#dff0c0' : '#ffbd75'
+        ctx.fill(icon)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'murmur') {
+      if (this.murmur) {
+        const scale = .95 * m
+        ctx.scale(scale, scale)
+        ctx.strokeStyle = 'rgba(24, 14, 7, .88)'
+        ctx.lineWidth = 2.2
+        ctx.stroke(this.murmur)
+        ctx.fillStyle = '#ffe9c8'
+        ctx.fill(this.murmur)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'goat') {
+      if (this.goatHead && this.goatHorns) {
+        const scale = .9 * m
+        ctx.scale(scale, scale)
+        // White wool under black horns, each with an outline that holds against snow and granite.
+        ctx.strokeStyle = 'rgba(255, 250, 238, .9)'
+        ctx.lineWidth = 3.4
+        ctx.stroke(this.goatHorns)
+        ctx.strokeStyle = '#1d1815'
+        ctx.lineWidth = 2
+        ctx.stroke(this.goatHorns)
+        ctx.strokeStyle = 'rgba(24, 14, 7, .88)'
+        ctx.lineWidth = 2.1
+        ctx.stroke(this.goatHead)
+        ctx.fillStyle = '#fbf6ea'
+        ctx.fill(this.goatHead)
       }
       ctx.restore()
       return
@@ -1492,7 +1844,10 @@ export class Minimap {
       return
     }
     if (s.kind === 'landmark') {
-      this.drawLandmarkIcon(ctx, s, x, y, 1, m)
+      // Under the guide marker only scraps of the orbit would show, so it steps aside while that is on it.
+      const g = s.landmark === 'skyfloor' && mapGuide.value ? this.guide : null
+      const aside = g && Math.abs(g.x - s.x) < 1 && Math.abs(g.z - s.z) < 1 ? Math.min(1, this.guideShown) : 0
+      if (aside < 1) this.drawLandmarkIcon(ctx, s, x, y, 1 - aside, m)
       return
     }
     if (s.kind === 'zone') {

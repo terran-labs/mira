@@ -12,6 +12,7 @@ import type { TerrainData } from './generate'
 import { LOOK_MARS, marsRealismActive } from './marsRegolith'
 import { alpineRevision } from './settings'
 import { isGlacialBasin, isGlacialLandform, isSierra } from './glacialBasin'
+import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 
 type WorldSettings = Pick<TerrainData, 'settings'>
 
@@ -76,7 +77,7 @@ export function usesGlacialBasinPasses(data: WorldSettings): boolean {
 
 /** The world hosts deterministic Alpine valley fauna herds and shore residents. */
 export function hasAlpineFaunaHabitat(data: WorldSettings): boolean {
-  return isSierra(data)
+  return isSierra(data) && isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:alpine-valley-fauna')
 }
 
 /** Alpine's airless grey moon: the one world with Alpine standing still in its sky (parentSky.ts). */

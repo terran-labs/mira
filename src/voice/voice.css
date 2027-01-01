@@ -49,4 +49,8 @@
 .voice-chip[hidden] { display: none; }
 html .mira-shell > .bottom-stack > .voice-chip[data-state="speaking"], .voice-chip[data-state="speaking"] { box-shadow: inset 0 0 0 1.5px rgb(120 230 160 / .9); }
 html .mira-shell > .bottom-stack > .voice-chip[data-state="muted"], .voice-chip[data-state="muted"] { color: #ffb3a8; }
+/* The key that does the same as a press (#1160). Only beside a mouse or a trackpad: a phone, and a tablet on its own, have no keys. */
+@media (any-pointer: fine) {
+  .voice-chip:is([data-state="on"], [data-state="speaking"], [data-state="muted"])::after { content: "\a0·\a0M"; }
+}
 @media (pointer: coarse) { .voice-chip { min-height: 44px; } }

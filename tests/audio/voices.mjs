@@ -8,7 +8,7 @@ try{
  const page=await browser.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message))
  await page.goto('http://127.0.0.1:5187/');await page.waitForFunction(()=>window.mira?.audio)
  assert.ok(['locked','running'].includes(await page.evaluate(()=>mira.audio.state))) // running where the browser allows sound without a gesture
- await page.keyboard.press('h');await page.evaluate(()=>mira.audio.ready())
+ await page.keyboard.press('Shift');await page.evaluate(()=>mira.audio.ready())
  const results=[]
  for(const kind of ['buggy-syn3h','buggy-classic','jet','hovercraft','tank']){
   const result=await page.evaluate(async kind=>{

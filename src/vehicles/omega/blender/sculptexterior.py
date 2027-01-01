@@ -252,6 +252,27 @@ def arch(size, front):
         # The two rear tyres share a single crown, with no post between them.
         crown = max(z for _, z in relieved)
         relieved[4:6] = [(relieved[4][0], crown), (relieved[5][0], crown)]
+
+    # Seat lifted rocker-side arch feet flush on ROCKER so the painted door edge and
+    # fender flare never hang above the rock slider (#1280).
+    if front and relieved[0][1] > ROCKER + 1e-4:
+        span_r = sqrt(max(0.0, turn_radius ** 2 - (ROCKER - size.front_bump) ** 2)) + .015
+        foot_y = min(relieved[0][0] - .015, FRONT_AXLE - span_r)
+        relieved.insert(0, (foot_y, ROCKER))
+    elif not front and relieved[-1][1] > ROCKER + 1e-4:
+        span_r = sqrt(max(0.0, turn_radius ** 2 - (ROCKER - size.rear_bump) ** 2)) + .015
+        foot_y = max(relieved[-1][0] + .015, REAR_AXLE + span_r)
+        relieved.append((foot_y, ROCKER))
+
+    # On lifted rear builds (Behemoth), sweep the rear arch foot back cleanly to meet
+    # the top front edge of the relieved rear bumper corner instead of leaving a gap (#1280).
+    if not front and size.radius > .60:
+        bumper_top_y = (size.last_axle + .50 * (.008 - size.rear_bump)
+                        - turn_radius * sqrt(1.25) - .023)
+        if bumper_top_y < relieved[0][0] - .016:
+            target_y = max(size.rear + .20, bumper_top_y + .012)
+            relieved[0] = (target_y, relieved[0][1])
+
     return relieved
 
 
@@ -491,19 +512,24 @@ def wheel_surround(size, trace, side, name, front):
         ny = (a[1] - b[1]) / length
         nz = (b[0] - a[0]) / length
         end_blend = clamp(min(y - visible[0][0], visible[-1][0] - y) / .13)
-        outer_x = mix(skin_width(size, y, z) + .025, size.lip, .32 + .68 * end_blend)
+        sx = skin_width(size, y, z)
+        # Taper flare ends smoothly into the rocker and rear bumper corner instead of jutting out (#1280).
+        outer_x = mix(sx + .025, size.lip, .12 + .88 * end_blend)
+        # Anchor the inner underside soffit solidly into the wheel-well liner on wide builds (Behemoth/Tracks/Leviathan)
+        # so zero floating hollow gap opens between the flare and the body tub (#1280).
+        inner_x = min(outer_x - .104, sx - .042)
         # The opening closes into a deep liner, with the steep visual breaks
         # concentrated in the black flange instead of the painted shoulder.
         width = mix(.045, .076, end_blend)
         rings.append([
             (side * x, y + ny * offset, z + nz * offset)
             for x, offset in (
-                (outer_x - .104, .001), (outer_x - .019, .002),
+                (inner_x, .002), (outer_x - .019, .002),
                 (outer_x - .005, .006), (outer_x, .014),
                 (outer_x - .005, .032), (outer_x - .017, width - .015),
-                (skin_width(size, y, z) + .004, width),
-                (skin_width(size, y, z) - .027, width - .003),
-                (outer_x - .105, .019),
+                (sx + .004, width),
+                (sx - .027, width - .003),
+                (inner_x, .022),
             )
         ])
     sweep("body", name + "_flare", rings,
@@ -912,16 +938,49 @@ def reflector(solid, outer, side):
 
 
 def mud_flap(size, trace, side, name):
-    y, z = trace[0]
+    """Bolt the rear mud flap directly into the solid underside of the rear bumper corner.
+
+    Top stations embed inside the bumper corner volume (x in [0.76, 1.02], z in [-0.24, -0.38])
+    and the lower flap drops cleanly behind the height-dependent full-bump 31-deg tire envelope
+    without sticking outboard of the bumper corner or floating behind the body (#1280).
+    """
+    lip = trace[0][0] + size.stretch
+    turn_radius = hypot(size.radius, size.half_width)
+    # Height-dependent worst-case rear tyre envelope across rest..full-bump and 31 deg rear steer.
+    cos_yaw, sin_yaw = .857167, .515038
+
+    def bumper_front_local(z):
+        clearance = (size.last_axle + size.stretch + .50 * (z - size.rear_bump)
+                     - turn_radius * sqrt(1.25))
+        return min(lip - .016, clearance - .023)
+
+    def tyre_back_local(z):
+        best = -1e9
+        for k in range(9):
+            hub = mix(size.hub, size.rear_bump, k / 8)
+            dz = abs(z - hub)
+            if dz < size.radius:
+                best = max(best, sqrt(size.radius ** 2 - dz ** 2) * cos_yaw + size.half_width * sin_yaw)
+        return (size.last_axle + size.stretch) - best if best > -1e8 else -1e9
+
+    # Top two stations bury cleanly inside the solid rear bumper corner (z in [-0.22, -0.39]);
+    # lower two stations hang cleanly below the bumper corner valance.
+    drop = .135 if size.radius > .60 else .095
     rings = []
-    for height, width, setback in ((0, .105, .027), (.051, .115, .045),
-                                    (.207, .111, .093), (.283, .094, .115)):
-        h = z - height
-        tyre_limit = (size.last_axle - hypot(size.radius, size.half_width) - .035)
-        station = min(y - setback, tyre_limit)
-        centre = size.lip - .135 - .049 * height / .283
-        rings.append([(side * (centre + x), station + fore + size.stretch, h)
-                      for x, fore in chamfered_rect(width, .014, .009)])
+    for z, half_w, thickness, inset_x in (
+        (-.235, .112, .018, .000),
+        (-.365, .118, .015, .002),
+        (-.365 - drop * .55, .114, .012, .008),
+        (-.365 - drop, .102, .010, .016),
+    ):
+        # Keep the mounting flange buried inside the bumper corner and strictly clear of the tire
+        # and behind/flush with the rear bumper outer face (REAR + 0.022).
+        front_edge = min(bumper_front_local(z) - .016, tyre_back_local(z) - .022)
+        station = max(REAR + .024, front_edge)
+        # Flush with the outer cheek of the rear bumper corner (x <= 1.022), centered well under it.
+        centre = .902 - inset_x
+        rings.append([(side * (centre + x), station + fore, z)
+                      for x, fore in chamfered_rect(half_w, thickness, .008)])
     sweep("rear", name + "_mud_flap", rings, ("matte",) * 8)
 
 

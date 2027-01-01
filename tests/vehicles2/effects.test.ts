@@ -4,7 +4,7 @@ import {RibbonBatch} from '../../src/vehicles/effects/RibbonBatch'
 import {ParticleBatch} from '../../src/vehicles/effects/ParticleBatch'
 import {dustSprite,glowSprite,plasmaSprite} from '../../src/vehicles/effects/sprites'
 import {flashSprite} from '../../src/gear/impact/flashSprite'
-import {DUST_WIND,EXHAUST_WIND,attachVehicleEffects,createGearEffects,effectNoise,hideUnusedLamps,writeVehicleLamps} from '../../src/vehicles/effects'
+import {attachVehicleEffects,createGearEffects,effectNoise,hideUnusedLamps,writeVehicleLamps} from '../../src/vehicles/effects'
 import {headlightCones} from '../../src/vehicles/effects/cones'
 import {headlightsEnabled} from '../../src/vehicles/effects/headlights'
 import {groundPools} from '../../src/vehicles/effects/pools'
@@ -99,6 +99,13 @@ describe('bounded vehicle effects',()=>{
      expect(prepared.has(mesh.children.find(child => child.userData.splitAcrossWater) as T.Mesh)).toBe(true)
     }
    }
+   // A climb taken outside play (a menu open) prepares the vehicles' lights too. The ground light comes on at
+   // Cinematic, and the cones, hidden there because the fog volume draws the beams, come back when the effects are
+   // next shed: one left out would build its shader in view (#860).
+   const climbed = new Set(effects!.precompileQualityMeshes!())
+   for (const name of ['headlight-cones', 'headlight-cones-beyond-water', 'headlamps', 'headlamp-glare', "Other vehicles' headlight pools", "Other vehicles' headlight pools beyond the water"]) {
+    expect(climbed.has(scene.getObjectByName(name) as T.Mesh), name).toBe(true)
+   }
    const medium = batches.map(mesh => mesh.geometry.instanceCount)
    let releasedGeometry = 0, releasedMaterials = 0
    for (const mesh of batches) {
@@ -186,7 +193,6 @@ describe('bounded vehicle effects',()=>{
   p.drift=(_x,_y,_z,out)=>{out.x=NaN;out.z=NaN};p.emit(at,v,1,1,0,c);expect(velocity().slice(9,12)).toEqual([1,3,0])
   p.dispose()
  })
- it('dust takes more of the wind than exhaust',()=>{expect(DUST_WIND).toBeCloseTo(.6);expect(EXHAUST_WIND).toBeCloseTo(.3)})
  it('collapses front lamp blobs without hiding tail lamps when headlights are off',({onTestFinished})=>{
   const initial=headlightsEnabled.value
   onTestFinished(()=>{headlightsEnabled.value=initial})
@@ -309,6 +315,7 @@ describe('bounded vehicle effects',()=>{
     colors:{body:'#1768b4',accent:'#49e6ff'},
     input:{x:0,y:1,z:1,w:0,brakes:false,special,fire:false,zorb:false},
     body:{linvel:()=>({x:0,y:0,z:vz})},
+    liquidAir:()=>kind==='hovercraft'?'cushion':kind==='jet'?'downwash':null,
     getWingTip:()=>false,
    } as unknown as Vehicle & {zorbed:boolean}
   }

@@ -1,7 +1,8 @@
-import { ShapeUtils, Vector2, Vector3 } from 'three/webgpu'
+import { ShapeUtils, Vector2, Vector3, type Group } from 'three/webgpu'
+import { drain, type SliceStep } from '../../core/sliced'
 import { StockParts, type Point } from './stockGeometry'
 import { dIn, hermite, quarterBulge, stockSpec, xPlan } from './stockShell'
-import { CARGO_SAIL_BELT_Y, fixedRoofZ, glassX, planSweep, stockCrown } from './stockTrim'
+import { CARGO_SAIL_BELT_Y, fixedRoofZ, glassX, planSweep, SCREEN_CORNER_Y, stockCrown } from './stockTrim'
 import { REAR_GLASS_CROWN, REAR_GLASS_FOOT_Z, REAR_GLASS_WIPER_Y } from './omegaGlb'
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
@@ -64,8 +65,10 @@ function grilleHousing(p: StockParts) {
   frontQuad(p, 'gloss', previous, 0.568, 0.108, 0.142, 2.418)
 }
 
+export const HEADLAMP_STRIP = { start: 2.195, height: 0.143, halfHeight: 0.026 } as const
+
 function lights(p: StockParts, hybrid: boolean, tracks: boolean) {
-  const bar = 0.143
+  const { height: bar, halfHeight } = HEADLAMP_STRIP
   // The front track at full bump and rock passes below the fog lens.
   const lowerBezelLift = tracks ? 0.017 : 0
   const flush = (side: number, y: number) => [side * (xPlan(y) - (xPlan(y) > 0.571 ? dIn(bar) : 0)), y]
@@ -95,7 +98,7 @@ function lights(p: StockParts, hybrid: boolean, tracks: boolean) {
   if (hybrid) grilleHousing(p)
   grilleWordmark(p, hybrid)
   for (const side of sides) {
-    const path = [2.195, 2.25, 2.3, 2.35, 2.385, 2.41].map((y) => flush(side, y))
+    const path = [HEADLAMP_STRIP.start, 2.25, 2.3, 2.35, 2.385, 2.41].map((y) => flush(side, y))
     planSweep(
       p,
       hybrid ? 'gloss' : 'silver',
@@ -113,10 +116,10 @@ function lights(p: StockParts, hybrid: boolean, tracks: boolean) {
       'head',
       path,
       [
-        [0.014, bar - 0.026],
-        [0.014, bar + 0.026],
-        [0.021, bar + 0.026],
-        [0.021, bar - 0.026],
+        [0.014, bar - halfHeight],
+        [0.014, bar + halfHeight],
+        [0.021, bar + halfHeight],
+        [0.021, bar - halfHeight],
       ],
       20,
     )
@@ -357,7 +360,7 @@ function greenhouse(p: StockParts, hybrid: boolean) {
     }
     p.rings(
       'gloss',
-      steps(7).map(t => frontPillarSection(t).map(([x, y, z]): Point => [side * x, y, z])),
+      [0, 0.85, 1].map(t => frontPillarSection(t).map(([x, y, z]): Point => [side * x, y, z])),
       40,
     )
     const slab = (outline: number[][]) =>
@@ -374,7 +377,7 @@ function greenhouse(p: StockParts, hybrid: boolean) {
     ])
     p.rings(
       'gloss',
-      steps(13).map((t) => {
+      [0, 1].map((t) => {
         const y = mix(0.82, CARGO_SAIL_BELT_Y, t), z = 0.465
         return [
           [0, -0.008],
@@ -403,15 +406,20 @@ function greenhouse(p: StockParts, hybrid: boolean) {
       0,
     ])
     if (!hybrid) {
-      for (const y of [0.05, -0.81]) p.box('paint', [0.014, 0.19, 0.034], [side * (1.025 - dIn(0.145)), y, 0.145], 0.004)
+      for (const [y, z] of [[.069, .335], [-.81, .145]]) {
+        p.box('paint', [.014, .19, .034], [side * (1.025 - dIn(z)), y, z], .004)
+      }
     }
   }
 }
 
 function frontPillarSection(t: number): Point[] {
-  const z = mix(0.455, 0.933, t)
-  const front = mix(1.12, 0.715, t), rear = mix(0.812, 0.652, t)
-  const outer = glassX(z) + 0.014, shoulder = mix(0.865, 0.76, t)
+  // Bury the last section inside the header, with the outboard arris
+  // following the rake of the side glass right into the fixed rail.
+  const z = mix(0.455, 0.912, t)
+  const front = mix(1.158, SCREEN_CORNER_Y - 0.018, t), rear = mix(0.8, 0.581, t)
+  const outer = glassX(z) + 0.014 - Math.max(0, t - 0.85) * 0.035
+  const shoulder = mix(0.865, 0.76, t)
   return [
     [outer, rear, z],
     [outer, front + 0.038 - 0.02 * t, z],
@@ -462,7 +470,6 @@ function interior(p: StockParts, dashboard: StockParts, structure: StockParts) {
   )
   // Keep the welded tub behind the trim when Ride fades the body.
   structure.rings('cabin', tub)
-  p.box('matte', [1.04, 1.32, 0.68], [0, 1.68, -0.14])
   // Bridge the dash to the underside of the windshield sill. The outer
   // sections reach back beside the dash, inboard of the door glass slot.
   const cowlHalf = [
@@ -554,14 +561,17 @@ function interior(p: StockParts, dashboard: StockParts, structure: StockParts) {
   }
 }
 
-function buildStockFront(hybrid: boolean, tracks: boolean) {
+function* stockFrontSteps(hybrid: boolean, tracks: boolean): Generator<SliceStep, Group[]> {
   const parts = new StockParts(true)
   const dashboard = new StockParts(true)
   const structure = new StockParts(true)
   lights(parts, hybrid, tracks)
+  yield
   greenhouse(parts, hybrid)
+  yield
   if (hybrid) interiorMirror(parts)
   else interior(parts, dashboard, structure)
+  yield
   const group = parts.build()
   group.name = 'omega-shared-front'
   if (hybrid) return [group]
@@ -573,7 +583,7 @@ function buildStockFront(hybrid: boolean, tracks: boolean) {
 }
 
 function buildStockRear(hybrid: boolean) {
-  const p = new StockParts()
+  const p = new StockParts(hybrid)
   const rear = -2.495,
     gate = rear + 0.105,
     spoiler = rear + 0.345,
@@ -601,8 +611,7 @@ function buildStockRear(hybrid: boolean) {
   }
 
   for (const side of sides) {
-    const browSeat = tailAssembly(hybrid ? null : p, side, gate, end)
-    rearPillar(p, side, gate, quarter, spoiler, browSeat)
+    rearPillar(p, side, gate, quarter, spoiler, hybrid ? undefined : tailAssembly(p, side, gate, end))
   }
   if (!hybrid) {
     p.roundedBox('accent', [1.14, 0.24, 0.3], [0, rear + 0.12, -0.33], 0.015)
@@ -635,10 +644,25 @@ function buildStockRear(hybrid: boolean) {
   return group
 }
 
+/** Corresponding plan stations around the sculpted lamp and D-post,
+ * from the quarter window to the tailgate. The level 490 mm lamp rim
+ * and the 530 mm painted belt must both land inside this same sweep. */
+const lampFoot = [
+  // Flange X, forward of gate, pillar X, forward of gate
+  [0.912, 0.344, 0.897, 0.305],
+  [0.912, 0.193, 0.897, 0.208],
+  [0.939, 0.087, 0.891, 0.171],
+  [0.939, 0.028, 0.875, 0.134],
+  [0.918, 0.006, 0.846, 0.104],
+  [0.870, -0.006, 0.807, 0.084],
+  [0.787, -0.006, 0.756, 0.078],
+  [0.700, -0.003, 0.700, 0.078],
+]
+
 function rearPillar(
-  p: StockParts, side: number, gate: number, quarter: number, spoiler: number, browSeat: (fraction: number) => Point,
+  p: StockParts, side: number, gate: number, quarter: number, spoiler: number, browSeat?: (fraction: number) => Point,
 ) {
-  const columns = 8
+  const columns = lampFoot.length
   const glassEdge = 0.70
   const ease = (t: number) => t * t * (3 - 2 * t)
   const turn = (j: number) => Math.max(0, j - 1) / (columns - 2)
@@ -652,39 +676,58 @@ function rearPillar(
     return [...outer, ...inner.reverse()]
   }
   const front = quarter + 0.015
-  const topSide = stockCrown(quarter) - 0.091, topBack = stockCrown(spoiler) - 0.045
-  const rings = steps(7).map(t => section((j, angle) => {
+  // Keep the whole upper bend below its flat cap, even at the spoiler
+  // where the deck falls away faster than the sides of the roof.
+  const capZ = fixedRoofZ(stockSpec, 0.74, spoiler) - 0.012
+  const topSide = stockCrown(quarter) - 0.091, topBack = capZ - 0.035
+  // On sculpted bodies the lip, bevel and post share vertices. A separate
+  // cap here leaves the quarter skin visible through the base of the post.
+  const rings = browSeat ? [] : [
+    // Height, roll into the post, reach along the window seat. The seat
+    // extends forward of the post on the six wheeler's longer quarter.
+    [0.445, 0.13, 0], [0.482, 0, 0], [0.489, 0.01, 0], [0.493, 0.05, 0.04],
+    [0.499, 0.19, 0.24], [0.525, 0.83, 1], [0.529, 0.91, 1],
+    [0.533, 0.97, 0.4], [0.538, 1, 0],
+  ].map(([z, t, reach]) => section((j, angle) => {
+    const [lipX, lipY, postX, postY] = lampFoot[j]
+    const toe = j === 0 ? reach : 0
+    const x = mix(mix(lipX, postX, t), 0.918, toe)
+    const y = gate + mix(mix(lipY, postY, t), 0.39, toe)
+    return [[x, y, z], [x - 0.045 * Math.cos(angle), y + 0.045 * Math.sin(angle), z]]
+  }))
+  rings.push(...steps(7).slice(browSeat ? 0 : 1).map(t => section((j, angle) => {
     const co = Math.cos(angle), si = Math.sin(angle)
-    const foot = (1 - t) ** 4
+    const foot = browSeat ? (1 - t) ** 4 : 0
     const z = mix(mix(0.53, 0.52, j / (columns - 1)) - 0.006, mix(topSide, topBack, ease(turn(j))), t)
       - 0.022 * foot
     const yBack = mix(gate + 0.085, spoiler + 0.012, Math.max(0, Math.min(1, (z - 0.525) / 0.315))) - 0.006
     const depth = mix(0.12, 0.034, ease(t)), width = glassX(z) + 0.014 - glassEdge
     const x = glassEdge + width * co - 0.022 * (1 - ease(turn(j))) * foot
     const y = j === 0 ? front : yBack + depth * (1 - si)
+    if (!browSeat) {
+      // A concentric return stays inside the tight bend at the spoiler.
+      return [[x, y, z], [x - 0.045 * co, y + depth * 0.375 * si, z]]
+    }
     // Keep the foot on the lamp datum, and ease that fit out of the visible sweep.
     const blend = ease(Math.min(1, turn(j) * 3)) * (1 - ease(Math.min(1, t / 0.44)))
     const seat = blend > 0 ? browSeat(turn(j)) : [x, y, z]
     const a: Point = [mix(x, seat[0], blend), mix(y, seat[1], blend), mix(z, seat[2], blend)]
     const nx = co / width, ny = -si / depth, thickness = 0.045 / Math.hypot(nx, ny)
     return [a, [a[0] - nx * thickness, a[1] - ny * thickness, a[2]]]
-  }))
+  })))
   // Turn the top into the fixed roof instead of hanging a separate block
   // beneath the spoiler. The end stops inside the roof skin on both lengths.
   const cap = section((j, angle) => {
     const co = Math.cos(angle), si = Math.sin(angle)
     const x = 0.711 + 0.055 * co
     const y = j === 0 ? front : mix(quarter - 0.012, spoiler + 0.003, si)
-    const z = fixedRoofZ(stockSpec, x, y) - 0.018
-    return [[x, y, z], [x - 0.024 * co, y + 0.016 * si, z - 0.005]]
+    return [[x, y, capZ], [x - 0.024 * co, y + 0.016 * si, capZ]]
   })
-  const top = rings[rings.length - 1]
-  rings.push(top.map(([x, y, z], j): Point => [
-    mix(x, cap[j][0], 0.5), mix(y, cap[j][1], 0.5), mix(z, cap[j][2], 0.5),
-  ]), cap)
+  rings.push(cap)
 
-  // Follow the outer surface tangents so the end caps and tight inner return
-  // cannot pull a second highlight across the face of the post.
+  // Keep the sculpted post's area-weighted normals and split the end caps.
+  // The generated curved brow instead follows the outer surface tangents.
+  if (!browSeat) return p.rings('gloss', rings, 52)
   const across = new Vector3(), up = new Vector3(), end = new Vector3()
   p.rings('gloss', rings, 180, 0, (normal, row, column) => {
     if (column >= columns) return
@@ -753,7 +796,7 @@ type LensPoint = readonly [u: number, z: number]
 type LensSurface = (u: number, z: number, depth: number) => Point
 
 /** Rounded housing contours across the rear face, corner and side reflector. */
-function tailAssembly(p: StockParts | null, side: number, gate: number, end: number) {
+function tailAssembly(p: StockParts, side: number, gate: number, end: number) {
   const bend = 0.856
   const cornerWidth = xPlan(end) + quarterBulge(end) - dIn(0.252)
   const radius = cornerWidth - bend
@@ -797,7 +840,6 @@ function tailAssembly(p: StockParts | null, side: number, gate: number, end: num
     // Keep the seal outboard of the .70 m dropping rear glass.
     return [Math.max(0.722, Math.abs(x)), y, z]
   }
-  if (!p) return browSeat
   // The outer moulding seats against the painted quarter and rolls into the
   // black pillar. The top and bottom of the optical pocket stay dark.
   const unit = (t: number) => Math.max(0, Math.min(1, t))
@@ -1002,5 +1044,12 @@ function rearReceiver(p: StockParts, rear: number, hybrid: boolean) {
 }
 
 export function buildStockHardware(hybrid = false, tracks = false) {
-  return [...buildStockFront(hybrid, hybrid && tracks), buildStockRear(hybrid)]
+  return drain(stockHardwareSteps(hybrid, tracks))
+}
+
+/** The front and the rear hardware, a piece at a time (#866). */
+export function* stockHardwareSteps(hybrid = false, tracks = false): Generator<SliceStep, Group[]> {
+  const front = yield* stockFrontSteps(hybrid, hybrid && tracks)
+  yield
+  return [...front, buildStockRear(hybrid)]
 }

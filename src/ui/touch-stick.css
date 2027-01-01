@@ -38,6 +38,10 @@
    tablets: the hint steps aside while the card is up and comes back when it goes. */
 body:has(.mira-shell.is-playing .spawn-help:not([hidden])) .touch-controls .touch-stick-hint { opacity: 0; visibility: hidden; transition: opacity .3s ease-out, visibility 0s linear .3s; }
 .touch-controls .touch-stick-hint[hidden] { display: none; }
+/* A laptop's desktop layout keeps its larger minimap in the lower left (exploration.css) when a finger
+   takes over: the hint, and a left-handed player's thumb grid, stand above it. */
+.mira-shell:not(.has-touch) ~ .touch-controls { --map-top: calc(var(--edge-bottom) + 210px * .885); }
+.mira-shell:not(.has-touch) ~ .touch-controls[data-hand="left"] .touch-actions { bottom: calc(var(--map-top) + 12px); }
 .touch-controls .touch-stick-ghost {
   position: relative; width: 84px; height: 84px; border-radius: 50%;
   border: 1px dashed color-mix(in srgb, var(--s3-accent) 35%, transparent);
@@ -109,21 +113,10 @@ html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .shell-minimap
   }
 }
 
-/* The Daydream status line on phones (#499): plain text with a soft shadow and no box, anchored at
-   top centre (clear of the planet name, speed, and gear drum, which hide during Daydream).
-   It steps aside while a chat line or a match announcement is on screen. */
+/* While the bots drive (Daydream), the first-run "Drag on the left to drive" hint says less than
+   the Daydreaming line in the corner: it steps aside. (.daydream-pill is Daydream's status line
+   for screen readers, shell.css; shown means Daydream is on.) */
 @media (max-width: 700px), (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
-  html[data-touch-hand] .daydream-pill {
-    top: var(--edge-top, max(24px, env(safe-area-inset-top))); bottom: auto;
-    left: 50%; right: auto; transform: translateX(-50%);
-    width: max-content; max-width: min(440px, calc(100% - 2 * max(var(--edge-left), var(--edge-right)))); padding: 0; text-wrap: balance;
-    border-radius: 0; background: none; -webkit-backdrop-filter: none; backdrop-filter: none;
-    color: var(--s3-ink, #f4f4f4); font: 500 14px/1.35 system-ui, sans-serif; letter-spacing: .03em;
-    text-shadow: var(--float-under, 0 1px 2px rgb(0 0 0 / .85), 0 0 12px rgb(0 0 0 / .6));
-  }
-  html[data-touch-hand] body:has(.chat-strip > .chat-line:not(.is-leaving), .match-announcement:not([hidden])) .daydream-pill { opacity: 0; }
-  /* While the bots drive, the first-run "Drag on the left to drive" hint shares this band and
-     says less than the status line ("Touch any control to take over"): it steps aside. */
   body:has(.daydream-pill:not([hidden])) .touch-controls .touch-stick-hint { opacity: 0; visibility: hidden; }
 }
 @media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
@@ -136,7 +129,6 @@ html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .shell-minimap
     --drive-left-clearance: var(--drive-side-clearance);
     --drive-right-clearance: var(--edge-right);
   }
-  html[data-touch-hand] body:has(.match-hud:not([hidden])) .daydream-pill { opacity: 0; }
 }
 
 /* ---------------------------------------------------------------------------------------
@@ -175,6 +167,9 @@ html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .shell-minimap
 @media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) { :root { --thumb-size: 56px; --thumb-gap: 8px; } }
 
 .touch-controls .touch-actions { grid-template-rows: repeat(2, var(--thumb-size)); grid-template-areas: "fire special" "zorb brakes"; }
+/* Reserve the inner slot even when Rey needs both hands. */
+.touch-controls[data-vehicle="rey"] .touch-actions { grid-template-areas: "wave fire special" ". zorb brakes"; }
+.touch-controls .touch-actions [data-action="wave"] { grid-area: wave; }
 .touch-controls[data-trim] .touch-actions { grid-template-areas: "throttleUp fire special" "throttleDown zorb brakes"; }
 /* Keep single-word gear verbs on one line; let two-word labels (PORTAL A / PORTAL B) wrap cleanly onto two centred lines. */
 .touch-controls .touch-actions .liquid-glass.glass-round.touch-fire {
@@ -187,10 +182,12 @@ html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .shell-minimap
   white-space: inherit; overflow-wrap: inherit;
 }
 .touch-controls .touch-actions [data-action="special"] { grid-area: special; }
-/* Keep 6-letter THRUST on one crisp line inside the 62 px / 56 px glass circle (#778). */
+/* Keep THRUST and LAUNCH on one line inside the 62 px / 56 px glass circles. */
+.touch-controls .touch-actions button[data-action="brakes"].launch-armed,
 .touch-controls[data-vehicle="cyber"] .touch-actions button[data-action="special"] {
   font-size: 11px; letter-spacing: .04em; white-space: nowrap; overflow-wrap: normal;
 }
+.touch-controls .touch-actions button[data-action="brakes"].launch-armed > .glass-press-label,
 .touch-controls[data-vehicle="cyber"] .touch-actions button[data-action="special"] > .glass-press-label {
   white-space: inherit; overflow-wrap: inherit;
 }
@@ -271,7 +268,7 @@ html[data-touch-aim="on"] .mira-shell.has-touch .focus-hud svg [data-reticle] { 
    the screen"). It stands on the thumb grid, one gap above TAG and WINGS and as wide as the two
    (the --thumb-* geometry above), a glass pill with its chevrons and the word Panels. While the
    panels show it fades out as they grow from it; the stack's own Close panels, at its foot,
-   brings play back (phone-panels.css). Touch is .has-touch (TouchControls.available), with no
+   brings play back (phone-panels.css). Touch is .has-touch (TouchControls.layout), with no
    size query, so no touch screen shows the rotated edge tab (exploration.css). A desktop
    without touch has no Panels control at all: its panels follow the cursor lock.
    Every rule starts with `html` to outrank the edge tab's and the themes' rules.
@@ -309,7 +306,7 @@ html .mira-shell.exploration-ui.has-touch .hud-navigation .nav-chevrons {
 html .mira-shell.exploration-ui.has-touch.is-playing.is-panels .hud-navigation { opacity: 0; visibility: hidden; z-index: 15; pointer-events: none; transition: opacity .12s ease-out, visibility 0s linear .12s; }
 html .mira-shell.exploration-ui.has-touch.is-panels .hud-navigation .nav-chevrons { translate: 0 -6px; }
 /* What else stacks above the grid (the portrait status line) stands clear of the trigger. */
-html:has(> body .mira-shell.exploration-ui.has-touch.is-playing:not(.is-panels) > .hud-navigation:not([hidden])) { --thumb-above: calc(var(--thumb-size) + var(--thumb-gap)); }
+html:has(> body .mira-shell.exploration-ui.has-touch:is(.is-playing, [data-hud-ready]):not(.is-panels) > .hud-navigation:not([hidden])) { --thumb-above: calc(var(--thumb-size) + var(--thumb-gap)); }
 @media (prefers-reduced-motion: reduce) {
   html .mira-shell.exploration-ui.has-touch .hud-navigation, html .mira-shell.exploration-ui.has-touch .hud-navigation .nav-chevrons { transition: none; }
 }

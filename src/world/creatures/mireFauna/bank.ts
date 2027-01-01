@@ -1,12 +1,17 @@
 import { Vector3 } from 'three/webgpu'
 import { worldLavaAltitude } from '../../../../shared/params'
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { buildGrottoLayout, worldGrottoDensity, worldGrottoSeed, worldGrottos } from '../../terrain/Grottos'
 import { lavaSurfaceAt } from '../../terrain/lava'
-import { mireSites, type Site } from '../../terrain/mireFlora/grove'
+import { mirePlants } from '../../terrain/mireFlora/planting'
+import type { Site } from '../../terrain/mireFlora/sites'
 import { hash2 } from '../../terrain/noise'
 import { structuralOccupancy } from '../../terrain/sceneryOccupancy'
 import { materializationPointOf } from '../../terrain/spawn'
+import type { Arrival } from '../arrival'
+import type { HomeRecipe } from '../home'
+import type { MireCup } from '../../terrain/mireFlora/MireFlora'
 import type { WorldFaunaContext } from '../worldFauna'
 
 export interface Bank extends Site {
@@ -39,6 +44,7 @@ export interface MirePlan {
   rise?: Bank
   water: number
   frogs: FrogPlant[]
+  padOrder?: Site[]
   offset: number
 }
 
@@ -49,6 +55,86 @@ export function bankPoint(bank: Bank, u: number, v: number, out: Site) {
 
 /** Eight ways round a stem. */
 const AROUND = [[1,0],[.707,.707],[0,1],[-.707,.707],[-1,0],[-.707,-.707],[0,-1],[.707,-.707]] as const
+
+export const FROG_SCALE = 1.6
+
+// The centre and height are in plant coordinates. Tilt is the outward normal.
+// The contact test checks this circle for the toes, in metres regardless of plant scale.
+function seat(x: number, height: number, z: number, nx: number, ny: number, nz: number) {
+  return { centre: { x, z }, height, radius: .05*FROG_SCALE, tilt: new Vector3(nx,ny,nz) }
+}
+
+// The two ends of each hop are surface vertices shared by the near and middle leaves.
+// Follow the lantern ribs six tenths down the bulb, below the curled
+// calyx. The crown frogs cross the keel on leaves 0, 2 and 3.
+export const frogSeats = {
+  lantern: [
+    [seat(2.321803,3.61776,.093585, .984245,.058293,.166927), seat(1.676415,3.61776,.551803, -.166927,.058293,.984245)],
+    [seat(-1.090729,2.72776,.446414, .984245,.058293,.166927), seat(-1.736117,2.72776,.904633, -.166927,.058293,.984245)],
+    [seat(.585071,1.75614,1.030375, .984245,.058293,.166927), seat(.082413,1.75614,1.387257, -.166927,.058293,.984245)],
+  ],
+  crown: [
+    [seat(2.0112,1.4164,.3393, .427,.902,-.06), seat(2.4469,1.2315,.4755, .198,.974,-.112)],
+    [seat(.4196,1.2613,-1.9135, -.017,.898,-.44), seat(.6082,1.047,-2.3727, -.071,.961,-.266)],
+    [seat(1.0528,1.4668,1.7243, .28,.929,.241), seat(1.1993,1.3321,2.1253, .183,.983,.016)],
+  ],
+  // Centres of the clear triangles on the facing lips of blades 2 and 3.
+  // Each is local to its own blade, before the spring bends the neck.
+  ripple: [
+    seat(2.806189,1.193394,-.975050, .031387,.962038,.271106),
+    seat(2.982025,1.353022,1.056673, .054366,.912458,-.405543),
+  ],
+} as const
+
+// The room chooses both landings at rest. Only the drawing and the local
+// measurement of a dip depend on a vehicle bending a leaf.
+export function rippleRest({ p, leaves }: MireCup, end: number, out: Vector3) {
+  const leaf = leaves[2+end], { centre, height } = frogSeats.ripple[end]
+  out.set(centre.x,height,centre.z).applyQuaternion(leaf.rest).multiplyScalar(leaf.scale)
+  out.x += p.x+leaf.x
+  out.y += p.y+leaf.y
+  out.z += p.z+leaf.z
+  return out
+}
+
+// Rank the original ripple plants once. Digging a new shore must not
+// reorder the frogs on the other side of the world.
+function padOrder({sampler, grove, data: {size}}: WorldFaunaContext, bank: Site, pads: readonly Site[]) {
+  function shore(p: Site) {
+    if (grove) for (const r of [8,16,32,64]) for (const [dx,dz] of AROUND) {
+      const x = wrapCoord(p.x+r*dx,size), z = wrapCoord(p.z+r*dz,size)
+      if (sampler.heightAt(x,z) < grove.waterAt(x,z,sampler.data)) return r
+    }
+    return Infinity
+  }
+  return pads.map(({x,z}) => ({x,z,water:shore({x,z}),distance:wrapDelta(bank.x,x,size)**2+wrapDelta(bank.z,z,size)**2}))
+    .sort((a,b) => a.water===b.water ? a.distance-b.distance : a.water-b.water)
+    .map(({x,z}) => ({x,z}))
+}
+
+export function frogPads(ctx: WorldFaunaContext, bank: Site, original?: readonly Site[]) {
+  const choices = new WeakMap<readonly MireCup[], number[]>()
+  const lip = new Vector3()
+  function dry(cup: MireCup, end: number) {
+    const { sampler, grove, data: { size } } = ctx
+    const { x, y, z } = rippleRest(cup,end,lip)
+    return grove && y > grove.waterAt(wrapCoord(x,size),wrapCoord(z,size),sampler.data)
+  }
+  return (cups: readonly MireCup[]) => {
+    const known = choices.get(cups)
+    if (known) return known
+    const dryPads = cups.flatMap((cup,index) => cup.p.kind === 'ripple' && dry(cup,0) && dry(cup,1) &&
+      ctx.clear?.(cup.p.x,cup.p.z,cup.p.radius) !== false ? [{ index, p:cup.p }] : [])
+    if (!original?.length) original = padOrder(ctx,bank,dryPads.map(item => item.p))
+    // Reserve each occupied seat first, even if an earlier one vanished.
+    const slots = original.map(({x,z}) => dryPads.find(item => item.p.x === x && item.p.z === z)?.index)
+    const spare = slots.slice(3).filter(i => i !== undefined)
+    const order = slots.slice(0,3).map(i => i ?? spare.shift() ?? -1)
+    choices.set(cups,order)
+    return order
+  }
+}
+
 export const lane = (i: number) => (i - 1) * 1.65
 export const edge = (i: number) => i ? 4.6 : -3.9
 
@@ -128,39 +214,60 @@ function firstRise({ data, sampler, clear, arrival }: WorldFaunaContext, water: 
 // own levels and grottos. Without them (tests, tools) the sea stands in for both,
 // never an animated wave, which must not decide what a late joiner finds here.
 function vegetation({data, sampler, grove}: WorldFaunaContext, water: number) {
-  if (grove) return { grottos: grove.grottos, plants: mireSites(sampler, grove.waterAt, grove.grottos) }
+  if (grove) {
+    // The game has them at hand. On their own they are planted afresh, by the same rule.
+    const { plants, lobes } = grove.plants && grove.lobes ? { plants: grove.plants, lobes: grove.lobes } : mirePlants(sampler, grove.waterAt, grove.grottos)
+    return { grottos: grove.grottos, plants, lobes }
+  }
   const normal = new Vector3()
   const height = (x: number, z: number) => sampler.heightAt(x,z)
   const level = () => water
   const grottos: readonly Site[] = buildGrottoLayout(data, height, (x,z) => 1 - sampler.normalAt(x,z,normal).y,
     level, (x,z) => height(x,z) <= water, Math.round(worldGrottos.value), worldGrottoSeed.value, worldGrottoDensity.value)
-  return { grottos, plants: mireSites(sampler, level, grottos) }
+  return { grottos, ...mirePlants(sampler, level, grottos) }
 }
 
 // Share the original bank and wild plant reservations for the lifetime of this cast.
-const homes = new WeakMap<WorldFaunaContext, ReturnType<typeof surveyMire>>()
-export function mireHome(ctx: WorldFaunaContext) {
-  const known = homes.get(ctx)
-  if (known) return known
-  const home = surveyMire(ctx)
-  if (ctx.arrival && ctx.garden) homes.set(ctx, home)
+interface MireHome {
+  free(x: number, z: number, r: number): boolean
+  pads: readonly (Site & { scale: number })[]
+  plan?: MirePlan
+}
+// A stroke can keep the arrival while replacing the ground or grove. A tide alone
+// leaves the mounted bank alone. Gardeners surveying a new shore have their own arrival.
+const homes = new WeakMap<Arrival, { data: WorldFaunaContext['data']; grove: WorldFaunaContext['grove']; home: MireHome }>()
+/** The home, a row of the ground at a time (#866). A survey closed early leaves nothing behind. */
+export function* mireHomeSteps(ctx: WorldFaunaContext): Generator<SliceStep, MireHome> {
+  const known = ctx.arrival && homes.get(ctx.arrival)
+  const { data, grove } = ctx
+  if (known && known.data === data && known.grove === grove) return known.home
+  const home = yield* surveyMire(ctx)
+  if (ctx.arrival && ctx.garden) homes.set(ctx.arrival, { data, grove, home })
   return home
 }
+export function mireHome(ctx: WorldFaunaContext): MireHome {
+  return drain(mireHomeSteps(ctx))
+}
 export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
-  return mireHome(ctx).plan
+  return drain(planMireSteps(ctx))
+}
+export function* planMireSteps(ctx: WorldFaunaContext): Generator<SliceStep, MirePlan | undefined> {
+  return (yield* mireHomeSteps(ctx)).plan
 }
 
-function surveyMire(ctx: WorldFaunaContext) {
+function* surveyMire(ctx: WorldFaunaContext): Generator<SliceStep, MireHome> {
   const { data, sampler, clear } = ctx
   const { seed, size } = data
   const water = worldLavaAltitude.value
   const ground = (x: number, z: number) => sampler.heightAt(x,z)
-  const { grottos, plants } = vegetation(ctx, water)
+  const { grottos, plants, lobes } = vegetation(ctx, water)
+  yield
   const reserved = structuralOccupancy(data)
   const start = materializationPointOf(sampler)
   for (const p of [start, ...data.layout.spawns]) reserved.register({ ...p, category:'pad', radius:42, clearance:0 })
   for (const p of grottos) reserved.register({ x:p.x, z:p.z, category:'grotto', radius:28, clearance:0 })
   for (const p of plants) reserved.register({ x:p.x, z:p.z, category:'flora', radius:(p.floating ? 1.6 : 2.7)*p.scale, clearance:0 })
+  for (const p of lobes) reserved.register({ x:p.x, z:p.z, category:'flora', radius:p.radius, clearance:0 })
   const free = (x: number, z: number, r: number) =>
     !reserved.overlaps(x,z,r) && (!clear || clear(x,z,r)) && lavaSurfaceAt(data.lava,x,z,-Infinity) < ground(x,z)
 
@@ -223,6 +330,7 @@ function surveyMire(ctx: WorldFaunaContext) {
   const stride = Math.max(1,Math.floor(4/cell))
   const first = hash2(1,2,seed) % (n-1)
   for (let j=0; j<n-1; j+=stride) {
+    yield
     const iz = (first+j) % (n-1)
     for (let ix=1; ix<n-stride; ix+=stride) {
       const k = iz*n+ix
@@ -242,34 +350,55 @@ function surveyMire(ctx: WorldFaunaContext) {
       if (fits(bank)) { best=bank; score=distance }
     }
   }
-  if (!best) return { free, plan: undefined }
+  // Any new shore nearer than the bank might be the better one: whoever notes what this plan read hears of all that ground (#542).
+  sampler.note(start.x,start.z,best ? Math.sqrt(score) : size)
+  const pads = plants.filter(p => p.floating)
+  if (!best) return { free, pads }
   const bank = best
   const distance = (p: Site) => wrapDelta(bank.x,p.x,size)**2 + wrapDelta(bank.z,p.z,size)**2
   // The lowest leaf a frog hops to is a little over a plant's own scale up, and no more than 2.5 of it out from the stem (motion.ts).
   // On a slope the hill can come up through that leaf, and a frog on it would sit in the ground.
+  // Under the water no less: the trees stand where they are when the level rises.
   const overGround = (p: typeof plants[number]) => {
+    if (water > p.y+.85*p.scale) return false
     for (const r of [1.4,1.9,2.5]) for (let j=0; j<8; j++) {
       const [x,z] = AROUND[j]
       if (ground(p.x+x*r*p.scale,p.z+z*r*p.scale) > p.y+.85*p.scale) return false
     }
     return true
   }
-  const choices = plants.filter(p => (p.kind==='lantern' || p.kind==='crown') && overGround(p) &&
-    (!clear || clear(p.x,p.z,1)) && lavaSurfaceAt(data.lava,p.x,p.z,-Infinity)<p.y)
+  const choices = plants.filter(p => p.kind==='lantern' || p.kind==='crown')
   choices.sort((a,b) => distance(a)-distance(b) || a.x-b.x || a.z-b.z)
   const frogs: FrogPlant[] = []
   for (const kind of ['lantern','crown'] as const) {
-    const p = choices.find(site => site.kind === kind)
+    // Nearest first, so that only the ground out to the one chosen is part of the plan.
+    const p = choices.find(site => site.kind === kind && overGround(site) &&
+      (!clear || clear(site.x,site.z,1)) && lavaSurfaceAt(data.lava,site.x,site.z,-Infinity)<site.y)
+    sampler.note(bank.x,bank.z,p ? Math.sqrt(distance(p)) : size)
     // On the bank's side of the world's seam: the family is moved to the viewer as one piece.
     if (p) frogs.push({ ...p, kind, x: bank.x+wrapDelta(bank.x,p.x,size), z: bank.z+wrapDelta(bank.z,p.z,size) })
   }
+  yield
   const lawn = firstLawn(ctx,water)
+  yield
   const rise = lawn ? undefined : firstRise(ctx,water)
   // On the bank's side of the seam, like the frogs.
   for (const p of [lawn,rise]) if (p) { p.x = bank.x+wrapDelta(bank.x,p.x,size); p.z = bank.z+wrapDelta(bank.z,p.z,size) }
   if (ctx.garden) for (const p of [bank,lawn,rise]) {
     if (p) reserved.register({ x:p.x, z:p.z, category:'wildlife', radius:9, clearance:0 })
   }
-  const plan = { bank, ...(lawn ? { lawn } : {}), ...(rise ? { rise } : {}), water, frogs, offset: hash2(863,8,seed) % 120 }
-  return { free, plan }
+  const plan = { bank, ...(lawn ? { lawn } : {}), ...(rise ? { rise } : {}), water, frogs, offset: hash2(863,8,seed) % 120,
+    padOrder: padOrder(ctx,bank,lobes.filter(p => p.kind === 'ripple')) }
+  return { free, pads, plan }
+}
+
+/** Where they live, in a world somebody may have shaped (home.ts). */
+export const MIRE_HOME: HomeRecipe<MirePlan> = {
+  family: 'mire',
+  plan: planMireSteps,
+  stands({ bank, lawn, rise, frogs }, untouched, { data, grove }) {
+    if (!untouched(bank.x,bank.z,9) || (lawn && !untouched(lawn.x,lawn.z,5.5)) || (rise && !untouched(rise.x,rise.z,7.5))) return false
+    const grown = grove?.plants, off = (a: number, b: number) => Math.abs(wrapDelta(a,b,data.size)) < .01
+    return frogs.every(f => untouched(f.x,f.z,3*f.scale) && (!grown || grown.some(p => p.kind===f.kind && p.y===f.y && off(p.x,f.x) && off(p.z,f.z))))
+  },
 }

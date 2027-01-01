@@ -3,7 +3,8 @@ import { headlightLevel } from '../world/headlightDaylight'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import type { Terrain } from '../world/Terrain'
-import { RAPIER } from '../core/physics'
+import { reactAt, supportingVehicle, vehicleLoad, wheelSupportFor } from './chassis/VehicleContact'
+import { RAPIER, WHEEL_ANY_GROUPS } from '../core/physics'
 import { defineParam } from '../../shared/params'
 import { defaultPreset, definePresets } from '../../shared/presets'
 import { Vehicle, type WaterWheel, createWaterWheels } from './Vehicle'
@@ -226,6 +227,7 @@ export class Tank extends Vehicle {
     const power=tankPower.value,maxSpeed=tankSpeed.value,invMaxSpeed=1/maxSpeed,gripHeight=tankGrip.value
     const mx=0.8*dt,motorDecay=1/(1+mx+.48*mx*mx+.235*mx*mx*mx)
     this.groundedTracks=0
+    const wheelSupport=wheelSupportFor(this.body)
     let sumFx=0,sumFy=0,sumFz=0,sumTx=0,sumTy=0,sumTz=0
     for(let i=0;i<6;i++){
       const lx=(i&1)?2:-2,lz=((i>>1)-1)*2.5
@@ -234,7 +236,8 @@ export class Tank extends Vehicle {
         position.y+r10*lx+r11*CAST_Y+r12*lz,
         position.z+r20*lx+r21*CAST_Y+r22*lz,
       )
-      const hit=this.game.world.castShape(origin,q,down,this.shape,0,SPRING_LENGTH,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,this.body)
+      // A track stands on anything solid but standing timber (physics.ts, `TIMBER_GROUPS`).
+      const hit=this.game.world.castShape(origin,q,down,this.shape,0,SPRING_LENGTH,true,undefined,WHEEL_ANY_GROUPS,undefined,this.body,wheelSupport)
       let nx=0,ny=0,nz=0,touching=false
       if(hit){
         const hn=hit.normal1
@@ -265,9 +268,12 @@ export class Tank extends Vehicle {
       }
       const w1=hit!.witness1,px=w1.x,py=w1.y,pz=w1.z
       const rx=f(f(px)-comX),ry=f(f(py)-comY),rz=f(f(pz)-comZ)
-      const pvX=f(vxF+f(f(wy*rz)-f(wz*ry)))
-      const pvY=f(vyF+f(f(wz*rx)-f(wx*rz)))
-      const pvZ=f(vzF+f(f(wx*ry)-f(wy*rx)))
+      const target = supportingVehicle(hit!.collider)
+      if (target) this.wheelSupportBody = target
+      const surface = target?.velocityAtPoint(w1)
+      const pvX=f(vxF+f(f(wy*rz)-f(wz*ry))) - (surface?.x ?? 0)
+      const pvY=f(vyF+f(f(wz*rx)-f(wx*rz))) - (surface?.y ?? 0)
+      const pvZ=f(vzF+f(f(wx*ry)-f(wy*rx))) - (surface?.z ?? 0)
       let lvx=r00*pvX+r10*pvY+r20*pvZ
       let lvy=r01*pvX+r11*pvY+r21*pvZ
       let lvz=r02*pvX+r12*pvY+r22*pvZ
@@ -277,17 +283,20 @@ export class Tank extends Vehicle {
       // held, never scrolls forward while reverse is held, and locks when braking.
       const groundSpeed=-lvz
       let beltSpeed=groundSpeed
-      if(parked||this.input.brakes)beltSpeed=0
+      if(parked||this.standHold||this.input.brakes)beltSpeed=0
       else if(this.input.y>0.05)beltSpeed=Math.max(groundSpeed,this.input.y*3)
       else if(this.input.y<-0.05)beltSpeed=Math.min(groundSpeed,this.input.y*3)
       this.podRun[i]+=beltSpeed*dt
       this.podBelt[i]=beltSpeed
       if(!driven)continue
       // Replaces joint/contact support with a damped spring. Force formula below stays original.
-      const support=Math.max(0,(SPRING_LENGTH-hit!.time_of_impact)*SPRING-(pvX*nx+pvY*ny+pvZ*nz)*DAMPER)
+      const speed = pvX*nx+pvY*ny+pvZ*nz
+      const load=Math.max(0,(SPRING_LENGTH-hit!.time_of_impact)*SPRING-speed*DAMPER)
+      const support=vehicleLoad(target, load, speed, this.bodyMass(), this.podBelt.length, dt, 9.81)
       if(support>0){
         const sfx=nx*support,sfy=ny*support,sfz=nz*support
         const srx=px-comRawX,sry=py-comRawY,srz=pz-comRawZ
+        reactAt(target,w1,sfx,sfy,sfz,dt)
         sumFx+=sfx;sumFy+=sfy;sumFz+=sfz
         sumTx+=sry*sfz-srz*sfy;sumTy+=srz*sfx-srx*sfz;sumTz+=srx*sfy-sry*sfx
       }
@@ -299,11 +308,20 @@ export class Tank extends Vehicle {
       const fLenSq=fx*fx+fy*fy+fz*fz
       if(fLenSq>0){const invF=1/Math.sqrt(fLenSq);fx*=invF;fy*=invF;fz*=invF}
       const sx=fy*nz-fz*ny,sy=fz*nx-fx*nz,sz=fx*ny-fy*nx
-      const lat=-lvx*150,fwd=Math.abs(motor)>.1?motor:lvz*50
+      let lat=-lvx*150,fwd=Math.abs(motor)>.1?motor:lvz*50
+      if(this.standHold){
+        const trackMass=this.bodyMass()/6,trackG=Math.max(0,-this.game.world.gravity.y)
+        const vAlongF=pvX*fx+pvY*fy+pvZ*fz,vAlongS=pvX*sx+pvY*sy+pvZ*sz
+        lat=-vAlongS*trackMass*12+trackMass*trackG*sy
+        fwd=-vAlongF*trackMass*12+trackMass*trackG*fy
+        const cap=1.5*trackMass*trackG,mag=Math.hypot(lat,fwd)
+        if(mag>cap){const s=cap/mag;lat*=s;fwd*=s}
+      }
       const forceX=sx*lat+nx*10+fx*fwd
       const forceY=sy*lat+ny*10+fy*fwd
       const forceZ=sz*lat+nz*10+fz*fwd
       const arx=px+r01*gripHeight-comRawX,ary=py+r11*gripHeight-comRawY,arz=pz+r21*gripHeight-comRawZ
+      reactAt(target,w1,forceX,forceY,forceZ,dt)
       sumFx+=forceX;sumFy+=forceY;sumFz+=forceZ
       sumTx+=ary*forceZ-arz*forceY;sumTy+=arz*forceX-arx*forceZ;sumTz+=arx*forceY-ary*forceX
     }

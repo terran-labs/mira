@@ -41,6 +41,16 @@ import { postBloomThreshold } from '../../src/fx/post/params'
 import { skyExposure } from '../../src/world/sky/skyParams'
 import { makeBed } from '../vehicles/harness'
 import { resetParams } from '../vehicles/miraScenarios'
+import {
+  CYBER_DRIFT_BUILDS,
+  DRIFT_CRUISE_SPEED,
+  DRIFT_HOLD_SEC,
+  HOVER_DRIFT_TAP_SEC,
+  OMEGA_DRIFT_BUILDS,
+  buggyDriftBuild,
+  hovercraftDriftBuild,
+  runDrift,
+} from './driftScenarios'
 
 beforeAll(initPhysics)
 afterEach(() => {
@@ -48,103 +58,28 @@ afterEach(() => {
   for (const p of params.all()) params.set(p.def.id, p.def.default)
 })
 
-function yawOf(q: { x: number; y: number; z: number; w: number }): number {
-  return Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.x * q.x))
-}
-
-function slipDegOf(v: { x: number; z: number }, q: { x: number; y: number; z: number; w: number }): number {
-  const spd = Math.hypot(v.x, v.z)
-  if (spd < 1) return 0
-  const x2 = q.x + q.x, y2 = q.y + q.y, z2 = q.z + q.z
-  const fx = -(q.x * z2 + q.w * y2)
-  const fz = -(1 - (q.x * x2 + q.y * y2))
-  const rx = 1 - (q.y * y2 + q.z * z2)
-  const rz = q.x * z2 - q.w * y2
-  const vf = v.x * fx + v.z * fz
-  const vs = v.x * rx + v.z * rz
-  return Math.atan2(Math.abs(vs), vf) * 180 / Math.PI
-}
-
-async function runDrift(
-  build: (bed: Awaited<ReturnType<typeof makeBed>>) => MiraBuggy | Cyber | Omega | Hovercraft,
-  cruiseSpeed: number,
-  holdSec: number,
-) {
-  const bed = await makeBed()
-  const v = bed.add(build(bed))
-  v.isLocal = false
-  bed.run(0.8)
-  v.input.y = 1
-  for (let i = 0; i < 600; i++) {
-    bed.run(1 / 60)
-    const lv = v.body.linvel()
-    if (Math.hypot(lv.x, lv.z) >= cruiseSpeed) break
-  }
-  let prevH = yawOf(v.body.rotation()), totalYaw = 0, maxSlip = 0, minUp = 1
-  const sample = () => {
-    const q = v.body.rotation(), lv = v.body.linvel()
-    const h = yawOf(q)
-    let dh = h - prevH
-    while (dh > Math.PI) dh -= 2 * Math.PI
-    while (dh < -Math.PI) dh += 2 * Math.PI
-    totalYaw += dh
-    prevH = h
-    const sl = slipDegOf(lv, q)
-    if (sl > maxSlip) maxSlip = sl
-    const up = 1 - 2 * (q.x * q.x + q.z * q.z)
-    if (up < minUp) minUp = up
-  }
-  v.input.brakes = true
-  v.input.x = 1
-  v.input.y = 1
-  bed.run(holdSec, sample)
-  const relYaw = Math.abs(totalYaw * 180 / Math.PI)
-  v.input.brakes = false
-  v.input.x = 0
-  v.input.y = 1
-  bed.run(1.5, sample)
-  const endYaw = Math.abs(totalYaw * 180 / Math.PI)
-  const endSlip = slipDegOf(v.body.linvel(), v.body.rotation())
-  const endSpeed = Math.hypot(v.body.linvel().x, v.body.linvel().z)
-  return { relYaw, endYaw, maxSlip, endSlip, endSpeed, minUp }
-}
-
 describe('high-speed e-brake drift stability across all vehicles (#473)', () => {
   it.each([
-    ['Buggy', (b: Awaited<ReturnType<typeof makeBed>>) => new MiraBuggy(b.game, b.terrain, new THREE.Vector3(0, 1.5, 0), 0)],
-    ['Cyber Standard', (b: Awaited<ReturnType<typeof makeBed>>) => new Cyber(b.game, b.terrain, new THREE.Vector3(0, 1.8, 0), 0, undefined, 0)],
-    ['Cyber Baja', (b: Awaited<ReturnType<typeof makeBed>>) => new Cyber(b.game, b.terrain, new THREE.Vector3(0, 1.8, 0), 0, undefined, 1)],
-    ['Cyber Tracks', (b: Awaited<ReturnType<typeof makeBed>>) => new Cyber(b.game, b.terrain, new THREE.Vector3(0, 1.8, 0), 0, undefined, 2)],
-    ['Cyber Leviathan 6x6', (b: Awaited<ReturnType<typeof makeBed>>) => new Cyber(b.game, b.terrain, new THREE.Vector3(0, 1.8, 0), 0, undefined, 3)],
-    ['Omega Stock', (b: Awaited<ReturnType<typeof makeBed>>) => new Omega(b.game, b.terrain, new THREE.Vector3(0, 1.8, 0), 0, 0)],
-    ['Omega Behemoth', (b: Awaited<ReturnType<typeof makeBed>>) => new Omega(b.game, b.terrain, new THREE.Vector3(0, 1.8, 0), 0, 1)],
-    ['Omega Tracks', (b: Awaited<ReturnType<typeof makeBed>>) => new Omega(b.game, b.terrain, new THREE.Vector3(0, 1.8, 0), 0, 2)],
-    ['Omega Leviathan 6x6', (b: Awaited<ReturnType<typeof makeBed>>) => new Omega(b.game, b.terrain, new THREE.Vector3(0, 1.8, 0), 0, 3)],
+    ['Buggy', buggyDriftBuild] as const,
+    ...CYBER_DRIFT_BUILDS.map((b) => [`Cyber ${b.name}`, b.build] as const),
+    ...OMEGA_DRIFT_BUILDS.map((b) => [`Omega ${b.name}`, b.build] as const),
   ])('%s carves a controllable drift at 28 m/s without snapping into a 180-230° spinout', async (_name, build) => {
-    const r = await runDrift(build, 28, 0.8)
+    const r = await runDrift(build, DRIFT_CRUISE_SPEED, DRIFT_HOLD_SEC)
     // No involuntary 180-230° spinout on release, and it stays on its wheels. How far it turns, how
-    // much it slips and how fast it leaves are tuning, which runDrift still measures and returns. No
-    // report prints them yet: the handling report has a handbrake turn for the Buggy only (#1145).
+    // much it slips and how fast it leaves are tuning, which runDrift measures and tools/handling-report.ts
+    // reports per vehicle and build (#1145).
     expect(r.endYaw).toBeLessThan(145)
     expect(r.minUp).toBeGreaterThan(0.95)
   })
 
   it('Hovercraft stays controllable on high-speed brake+throttle+turn taps and holds without spinning 180-230°', async () => {
-    const tap = await runDrift(
-      b => new Hovercraft(b.game, b.terrain, new THREE.Vector3(0, 1.5, 0), 0),
-      28,
-      0.4,
-    )
+    const tap = await runDrift(hovercraftDriftBuild, DRIFT_CRUISE_SPEED, HOVER_DRIFT_TAP_SEC)
     expect(tap.endYaw).toBeLessThan(95)
     // Graduated hover.maglevFeel (#570 Stage 3) banks expressively up to its 24 deg soft stop (~0.914) without rolling over.
     expect(tap.minUp).toBeGreaterThan(0.85)
 
     // Even a sustained 0.8 s brake+throttle+turn hold at 28 m/s never whips 180-230°.
-    const hold = await runDrift(
-      b => new Hovercraft(b.game, b.terrain, new THREE.Vector3(0, 1.5, 0), 0),
-      28,
-      0.8,
-    )
+    const hold = await runDrift(hovercraftDriftBuild, DRIFT_CRUISE_SPEED, DRIFT_HOLD_SEC)
     expect(hold.endYaw).toBeLessThan(145)
     expect(hold.minUp).toBeGreaterThan(0.85)
   })

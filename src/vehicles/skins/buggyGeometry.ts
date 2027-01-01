@@ -1,3 +1,6 @@
+import buggyCage from '../buggygen/cage/cage250'
+import { CANOPY_STATIONS, CANOPY_TAIL } from '../buggygen/parts/canopy'
+import { Mesh } from '../buggygen/parts/kit'
 import { WingTipAnchors } from './wingTips'
 import * as THREE from 'three/webgpu'
 import { markSharedGeometry, mergeStatic, mergedMaterial, mergedSurfaces } from './mergeStatic'
@@ -36,51 +39,28 @@ export function smoothBuggyWheel(segments = BUGGY_TYRE_SEGMENTS): THREE.Group {
   return group
 }
 
-/** Authored silhouette sections: z, half width, bottom and shoulder height.
- * Keeps the Box arm's broad fenders, pinched waist and raised tail at distance.
- */
-const BODY_SECTIONS = [
-  [-1.95, .38, .18, .4], [-1.65, .83, .02, .48], [-1.25, .94, -.06, .63],
-  [-.65, .7, .02, .7], [.35, .7, .02, .76], [1.3, .94, -.06, .66],
-  [1.8, .75, .18, .6], [2.05, .43, .35, .56],
-]
-
-/** A closed, bevelled loft. Section vertices deliberately describe the silhouette, not a
- * decimation of the close mesh. Broad fenders and lamps retain the defining features at distance.
- */
-function hull(sections: number[][]): THREE.BufferGeometry {
-  const positions: number[] = [], indices: number[] = []
-  for (let si = 0; si < sections.length; si++) {
-    const s = sections[si], z = s[0], width = s[1], bottom = s[2], top = s[3]
-    const bevel = Math.min(.1, (top - bottom) * .25)
-    const w72 = width * .72
-    positions.push(
-      -w72, bottom, z,
-      w72, bottom, z,
-      width, bottom + bevel, z,
-      width, top - bevel, z,
-      w72, top, z,
-      -w72, top, z,
-      -width, top - bevel, z,
-      -width, bottom + bevel, z,
-    )
+/** Four sections of the near canopy, sunk into the coarser deck. The crown
+ * and plan stay put even though the opaque body draw cannot show the cockpit. */
+function distantCanopy(): THREE.BufferGeometry {
+  const dome = new Mesh()
+  const sections = [4, 6, 8, 10].map(i => {
+    const [z, width, base, crown, p, q] = CANOPY_STATIONS[i]
+    const foot = base - .065
+    return [1, .7, 0, -.7, -1].map(t =>
+      dome.vert(width * t, foot + (crown - foot) * (1 - Math.abs(t) ** p) ** q, z))
+  })
+  const first = CANOPY_STATIONS[0], last = CANOPY_STATIONS[CANOPY_STATIONS.length - 1]
+  const nose = dome.vert(0, first[2] - .04, first[0])
+  const tail = dome.vert(0, last[2] - .04, CANOPY_TAIL.reach)
+  for (let k = 0; k < 4; k++) {
+    dome.tri(nose, sections[0][k + 1], sections[0][k])
+    dome.tri(tail, sections[3][k], sections[3][k + 1])
   }
-  for (let k = 0; k < sections.length - 1; k++) for (let j = 0; j < 8; j++) {
-    const a = k * 8 + j, b = k * 8 + (j + 1) % 8
-    indices.push(a, b, b + 8, a, b + 8, a + 8)
-  }
-  for (let j = 1; j < 7; j++) {
-    indices.push(0, j + 1, j)
-    const end = (sections.length - 1) * 8
-    indices.push(end, end + j, end + j + 1)
-  }
-  const g = new THREE.BufferGeometry()
-  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3)); g.setIndex(indices)
-  g.computeVertexNormals()
-  return g
+  for (let i = 1; i < sections.length; i++) dome.skin(sections[i - 1], sections[i], false)
+  return dome.geometry()
 }
 
-type DistantSurfaceKind = 'paint' | 'accent' | 'chrome' | 'lamp' | 'rubber' | 'wing'
+type DistantSurfaceKind = 'paint' | 'accent' | 'chrome' | 'dome' | 'lamp' | 'rubber' | 'wing'
 
 interface CachedDistantBodyTemplate {
   /** Shared pre-folded (`wingAmount = 0`) merged geometry; never disposed by a single skin. */
@@ -108,7 +88,17 @@ function createDistantSurfaceMaterial(kind: DistantSurfaceKind, body: THREE.Colo
     return m
   }
   if (kind === 'chrome') return setRole(new THREE.MeshStandardMaterial({ color: 0xc4ccd6 }), 'chrome')
-  if (kind === 'lamp') return setRole(new THREE.MeshStandardMaterial({ color: 0x660000, emissive: 0x990000 }), 'lamp')
+  if (kind === 'dome') {
+    // The near energy field stays luminous when the sky reflection turns dark.
+    // The packed draw reads this same accent on every repaint.
+    const m = setRole(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .6, emissiveIntensity: .16 }), 'trim')
+    m.emissive = accent
+    return m
+  }
+  // Match the resting tail light in MiraBuggySkin without importing the skin here.
+  if (kind === 'lamp') return setRole(new THREE.MeshStandardMaterial({
+    color: 0x400000, emissive: new THREE.Color(6.5, 0, 0)
+  }), 'lamp')
   if (kind === 'rubber') {
     // Distant LOD2 wheels (> 30-60 m away) where tyre tread bump is sub-pixel: tag as trim with
     // noScales so farBody merges into the shared merged16|p showroom pipeline instead of compiling
@@ -129,37 +119,52 @@ function getDistantBodyTemplate(far: boolean): CachedDistantBodyTemplate {
   if (cached) return cached
 
   const root = new THREE.Group()
-  const tag = (m: THREE.MeshStandardMaterial, kind: DistantSurfaceKind) => { m.userData.distantKind = kind; return m }
-  const paint = tag(setRole(new THREE.MeshStandardMaterial({ color: 0xffffff }), 'paint'), 'paint')
-  const stripe = tag(setRole(new THREE.MeshStandardMaterial({ color: 0xffffff }), 'accent'), 'accent')
-  const add = (geometry: THREE.BufferGeometry, material: THREE.MeshStandardMaterial) => {
-    const m = new THREE.Mesh(geometry, material); m.castShadow = m.receiveShadow = true; root.add(m); return m
+  const surfaces = new Map<DistantSurfaceKind, THREE.MeshStandardMaterial>()
+  const add = (geometry: THREE.BufferGeometry, kind: DistantSurfaceKind) => {
+    let material = surfaces.get(kind)
+    if (!material) {
+      material = createDistantSurfaceMaterial(kind, new THREE.Color(), new THREE.Color())
+      material.userData.distantKind = kind
+      surfaces.set(kind, material)
+    }
+    root.add(new THREE.Mesh(geometry, material))
   }
-  add(hull(BODY_SECTIONS), paint)
-  // The raised rear wing has daylight under it, rather than filling the gap with bodywork.
-  add(new THREE.BoxGeometry(1.5, .06, .38).translate(0, .98, 1.7), paint)
-  for (const x of [-.62, .62]) add(new THREE.BoxGeometry(.1, .38, .16).translate(x, .78, 1.78), paint)
-  // Centre stripe follows the hood and rear deck without a separate draw.
-  add(hull(BODY_SECTIONS.map(([z, width, bottom, top]) => [z, Math.min(.18, width * .35), top - .02, top + .006])), stripe)
-  // At distance the energy canopy is a solid accent silhouette, sharing the body's draw.
-  add(hull([[-.83, .16, .67, .75], [-.4, .48, .67, 1.03], [.5, .49, .7, 1.05], [.9, .22, .7, .78]]), stripe)
-  if (!far) {
-    const chrome = tag(setRole(new THREE.MeshStandardMaterial({ color: 0xc4ccd6 }), 'chrome'), 'chrome')
-    const lamp = tag(setRole(new THREE.MeshStandardMaterial({ color: 0x660000, emissive: 0x990000 }), 'lamp'), 'lamp')
-    for (const side of [-1, 1]) {
-      add(new THREE.BoxGeometry(.22, .18, .1).translate(side * .62, .35, -1.7), chrome)
-      add(new THREE.BoxGeometry(.34, .045, .035).translate(side * .48, .53, 1.88), lamp)
+
+  // The unsubdivided cages already carry the pinched waist, scoop, skid,
+  // swept fins and open rear loop. Keep the two painted regions independent.
+  const parts = buggyCage.build(far ? 2 : 1)
+  if (far) {
+    // Smoothing the very sparse cage pulls in both tips. Fit it back between
+    // the same nose and tail stations as the four metre near body.
+    const bounds = new THREE.Box3()
+    for (const { geometry } of parts) {
+      geometry.computeBoundingBox()
+      bounds.union(geometry.boundingBox!)
     }
-  } else {
-    const rubber = tag(setRole(new THREE.MeshStandardMaterial({ color: 0x171b20, roughness: 0.92 }), 'trim'), 'rubber')
-    rubber.userData.noScales = true
+    const length = bounds.max.z - bounds.min.z
+    for (const { geometry } of parts)
+      geometry.translate(0, 0, -bounds.min.z).scale(1, 1, 4 / length).translate(0, 0, -1.95)
+  }
+  for (const { geometry, role } of parts) {
+    // The generator emits the head and tail lenses as separate lamp pieces.
+    if (role === 'lamp') add(geometry, geometry.attributes.position.getZ(0) > 0 ? 'lamp' : 'chrome')
+    else if (role === 'paint' || role === 'accent' || role === 'chrome') add(geometry, role)
+    else add(geometry, 'rubber')
+  }
+  add(distantCanopy(), 'dome')
+  if (far) {
+    // Keep daylight through each hub even after the suspension drops away.
     for (const x of [-1.1, 1.1]) for (const z of [-1.3, 1.3]) {
-      add(new THREE.CylinderGeometry(.52, .52, .49, 6).rotateZ(Math.PI / 2).translate(x, -.2, z), rubber)
+      const wheel = (profile: number[][]) => new THREE.LatheGeometry(
+        profile.map(([r, h]) => new THREE.Vector2(r, h)), 6
+      ).rotateZ(Math.PI / 2).translate(x, -.2, z)
+      add(wheel([[.4, -.2], [.52, -.245], [.52, .245], [.4, .2]]), 'rubber')
+      add(wheel([[.4, .2], [.4, -.2]]), 'chrome')
     }
+    for (const side of [-1, 1])
+      add(new THREE.BoxGeometry(.34, .045, .035).translate(side * .48, .53, 1.88), 'lamp')
   }
   // Wings share the silhouette draw. Their vertices collapse when flight mode is off.
-  const wingMaterial = tag(setRole(new THREE.MeshStandardMaterial({ color: 0xffffff }), 'accent'), 'wing')
-  wingMaterial.name = 'Buggy flight wing'
   const wing = new THREE.BufferGeometry()
   // Convex outline of the original Wings mesh after the skin's X/Y rotations, metres.
   // Keeping the actual 15.95 m span avoids a silhouette jump at the detail boundaries.
@@ -172,7 +177,7 @@ function getDistantBodyTemplate(far: boolean): CachedDistantBodyTemplate {
     for (const j of order) vertices.push(side * outline[j][0], top ? .15 : .14, outline[j][1])
   }
   wing.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3)); wing.computeVertexNormals()
-  add(wing, wingMaterial)
+  add(wing, 'wing')
   mergeStatic(root, true)
 
   const mesh = root.children[0] as THREE.Mesh

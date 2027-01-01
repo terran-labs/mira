@@ -1,20 +1,31 @@
+import { bindSearchState, rankedActions, settingWords, type SearchAction } from '../searchVocabulary'
+import { spatialGuide, type GuideVehicle } from '../help/spatialGuide'
+import '../help/spatialGuide.css'
 import { CARD_CLOSE } from '../cardClose'
+import { appearModal, cancelModalDissolve, dissolveModalOut } from '../hudScan'
 import { SEARCH_TOOLS, bindSearchClear } from '../searchField'
 import { foldPublicSearch, PUBLIC_SEARCH_QUERY_MAX, publicPlayerQuery } from '../../../shared/publicSearch'
+import { WorldFinderBrowser, type FinderSource } from '../finder/WorldFinder'
 import './lobby-spotlight.css'
 
 export interface SpotlightResult {
-  kind: 'place' | 'setting' | 'saved' | 'world' | 'player'
+  action?: SearchAction
+  kind: 'action' | 'place' | 'setting' | 'saved' | 'world' | 'player'
   id: string
   label: string
   detail: string
   keywords?: string
+  match?(query: string): boolean
   control?: HTMLElement
-  activate(): void
+  activate(query?: string): void
   confirm?(signal: AbortSignal): Promise<(() => void) | undefined>
 }
 
 interface SpotlightOptions {
+  touch?(): boolean
+  guideVehicle?(): GuideVehicle
+  leftHanded?(): boolean
+  actions?(): readonly SearchAction[]
   settings(): readonly SpotlightResult[]
   controlsMounted?(): void
   /** What the field invites a search for (the lobby searches worlds and players too; a world, settings only). */
@@ -22,26 +33,31 @@ interface SpotlightOptions {
   savedWorlds(): readonly SpotlightResult[]
   /** In a world: its animals and places that answer to the query, already in order (#1155). */
   places?(query: string): readonly SpotlightResult[]
+  /** In a world: live finder source for the stylized "In this world" section below Help & Controls (#1706). */
+  worldFinder?(): FinderSource | null
   publicResults(query: string, signal: AbortSignal): Promise<readonly SpotlightResult[]>
   closed?(): void
 }
 
-const GROUPS = { place: 'In this world', setting: 'Settings', saved: 'Saved worlds', world: 'Worlds', player: 'Players' } as const
+const GROUPS = { action: 'Actions', place: 'In this world', setting: 'Settings', saved: 'Saved worlds', world: 'Worlds', player: 'Players' } as const
 
 /** Found on this device, so a public search's answer never redraws them. */
-const local = (kind: SpotlightResult['kind']) => kind === 'place' || kind === 'setting'
+const local = (kind: SpotlightResult['kind']) => kind === 'action' || kind === 'place' || kind === 'setting'
 
-export function rankSpotlightResults<T extends Pick<SpotlightResult, 'label' | 'detail' | 'keywords'>>(
+export function rankSpotlightResults<T extends Pick<SpotlightResult, 'label' | 'detail' | 'keywords' | 'match'> & { id?: string }>(
   items: readonly T[], query: string,
 ): T[] {
   const phrase = foldPublicSearch(query)
   const words = phrase.match(/[\p{L}\p{N}]+/gu)
   if (!words) return []
   const ranked = items.flatMap(item => {
+    if (item.match && !item.match(query)) return []
     const label = foldPublicSearch(item.label)
     const labelWords: string[] = label.match(/[\p{L}\p{N}]+/gu) ?? []
-    const text = foldPublicSearch(`${item.label} ${item.detail} ${item.keywords ?? ''}`)
+    const text = foldPublicSearch(`${item.label} ${item.detail} ${item.keywords ?? ''} ${settingWords(item.id ?? '')}`)
     if (phrase === label) return [{ item, rank: 0 }]
+    if (phrase.length < 3) return []
+    if (label.startsWith(phrase)) return [{ item, rank: 0.5 }]
     if (words.every(word => labelWords.includes(word))) return [{ item, rank: 1 }]
     if (words.every(word => label.includes(word))) return [{ item, rank: 2 }]
     if (words.every(word => text.includes(word))) return [{ item, rank: 3 }]
@@ -50,17 +66,27 @@ export function rankSpotlightResults<T extends Pick<SpotlightResult, 'label' | '
   return ranked.sort((a, b) => a.rank - b.rank).slice(0, 12).map(entry => entry.item)
 }
 
+function actionResult(action: SearchAction): SpotlightResult {
+  return { kind: 'action', action, id: action.id, label: action.label, detail: action.detail ?? '', activate: action.activate }
+}
+
 export class LobbySpotlight {
   readonly element = document.createElement('dialog')
   private readonly input: HTMLInputElement
   private readonly list: HTMLElement
+  private readonly worldSection: HTMLElement | null
   private readonly status: HTMLElement
   private readonly refresh: HTMLButtonElement
+  private readonly signal: AbortSignal
+  private worldBrowser: WorldFinderBrowser | null = null
+  private worldBrowserSource: FinderSource | null = null
   private savedWorlds: readonly SpotlightResult[] = []
+  private settings: readonly SpotlightResult[] = []
   private results: SpotlightResult[] = []
   private rows: HTMLElement[] = []
   private readonly borrowed = new Map<HTMLElement, Comment>()
   private selected = -1
+  private actionBindings?: AbortController
   private request?: AbortController
   private validation?: AbortController
   private delay?: ReturnType<typeof setTimeout>
@@ -73,27 +99,40 @@ export class LobbySpotlight {
     dialog.className = 'modal-card lobby-spotlight'
     dialog.setAttribute('aria-labelledby', 'lobby-spotlight-title')
     dialog.innerHTML = `<header data-scroll-header-rule>
-      <h2 id="lobby-spotlight-title">Search Mira</h2>
-      <button type="button" class="card-close" aria-label="Close search">${CARD_CLOSE}</button>
+      <h2 id="lobby-spotlight-title">Find</h2>
+      <button type="button" class="spotlight-back"><span aria-hidden="true">‹</span>Find</button>
+      <button type="button" class="card-close" aria-label="Close find">${CARD_CLOSE}</button>
       <div class="world-inspector spotlight-inspector"><div class="rail-command">
-        <input class="wi-search wi-glass" type="search" role="combobox" aria-label="Search Mira" aria-autocomplete="list"
+        <input class="wi-search wi-glass" type="search" role="combobox" aria-label="Find" aria-autocomplete="list"
           aria-controls="lobby-spotlight-results" aria-haspopup="grid" aria-expanded="false" placeholder="Settings, worlds, players"
           autocomplete="off" spellcheck="false" maxlength="${PUBLIC_SEARCH_QUERY_MAX}" autofocus>
         ${SEARCH_TOOLS}
       </div></div>
     </header>
     <div class="lobby-spotlight-scroll" data-scroll-header-body>
+      <div class="spotlight-guide" role="region" aria-label="Playing Mira"></div>
       <div id="lobby-spotlight-results" role="grid" aria-label="Search results" hidden></div>
+      <section class="spotlight-world-finder" aria-label="In this world" hidden></section>
       <p role="status" class="lobby-spotlight-status"></p>
       <button type="button" class="panel-action lobby-spotlight-refresh" hidden>Refresh results</button>
     </div>`
+    this.signal = signal
     this.input = dialog.querySelector('input')!
     bindSearchClear(dialog, this.input, signal)
     this.list = dialog.querySelector('[role=grid]')!
+    this.worldSection = dialog.querySelector('.spotlight-world-finder')
     this.status = dialog.querySelector('[role=status]')!
     this.refresh = dialog.querySelector('.lobby-spotlight-refresh')!
     this.refresh.addEventListener('click', () => { this.input.focus(); this.search() }, { signal })
     dialog.querySelector('.card-close')!.addEventListener('click', () => this.close(), { signal })
+    // Capture before the result button opens Help, so its opening tap cannot also close it.
+    dialog.addEventListener('click', event => {
+      if (dialog.dataset.guide && !(event.target as Element).closest('button')) this.close()
+    }, { signal, capture: true })
+    dialog.addEventListener('wheel', event => {
+      if (event.ctrlKey) event.preventDefault()
+    }, { passive: false, signal })
+    dialog.addEventListener('gesturestart', event => event.preventDefault(), { passive: false, signal })
     dialog.addEventListener('cancel', event => {
       event.preventDefault()
       if (!this.composing) this.close()
@@ -103,6 +142,7 @@ export class LobbySpotlight {
       if (event.key !== 'Escape' || event.defaultPrevented || this.isComposing(event)) return
       // A search input with text consumes native Escape to clear itself before dialog cancel.
       event.preventDefault()
+      if (this.worldBrowser?.exitCategory(true)) return
       this.close()
     }, { signal })
     this.input.addEventListener('input', event => {
@@ -134,11 +174,50 @@ export class LobbySpotlight {
     if (this.open) return
     this.opener = opener
     this.savedWorlds = this.options.savedWorlds()
+    // Take one snapshot per opening. Building the entire in-world settings index
+    // on every keystroke would also re-read controls temporarily lent to this dialog.
+    this.settings = this.options.settings()
     this.input.value = ''
     this.input.placeholder = this.options.placeholder?.() ?? 'Settings, worlds, players'
     this.element.showModal()
+    appearModal(this.element, { shell: this.element.closest?.<HTMLElement>('.mira-shell') ?? null, key: 'lobby-spotlight' })
     this.search()
     this.input.focus({ preventScroll: true })
+  }
+
+  /** Search keeps its live results underneath Help. Direct entry never focuses a search field. */
+  showHelp(source: 'search' | 'pause' | 'welcome' | 'rail' = 'search', opener?: HTMLElement): void {
+    const dialog = this.element
+    if (this.open !== (source === 'search') || dialog.dataset.guide) return
+    dialog.querySelector<HTMLElement>('.spotlight-guide')!.innerHTML = spatialGuide(
+      !!this.options.touch?.(), !!this.options.leftHanded?.(), this.options.guideVehicle?.(),
+    )
+    dialog.dataset.guide = source
+    dialog.querySelector('h2')!.textContent = 'Help & Controls'
+    const close = dialog.querySelector<HTMLButtonElement>('.card-close')!
+    close.setAttribute('aria-label', 'Close help')
+    dialog.querySelector('.lobby-spotlight-scroll')!.scrollTop = 0
+    if (source !== 'search') {
+      this.opener = opener
+      dialog.showModal()
+      appearModal(dialog, { shell: dialog.closest?.<HTMLElement>('.mira-shell') ?? null, key: 'lobby-spotlight' })
+      close.focus({ preventScroll: true })
+      return
+    }
+    const back = dialog.querySelector<HTMLButtonElement>('.spotlight-back')!
+    back.onclick = () => {
+      this.leaveGuide()
+      this.input.focus({ preventScroll: true })
+    }
+    back.focus({ preventScroll: true })
+  }
+
+  private leaveGuide(): void {
+    const dialog = this.element
+    delete dialog.dataset.guide
+    dialog.querySelector('h2')!.textContent = 'Find'
+    dialog.querySelector('.card-close')!.setAttribute('aria-label', 'Close find')
+    dialog.querySelector('.lobby-spotlight-scroll')!.scrollTop = 0
   }
 
   close(restoreFocus = true): void {
@@ -146,8 +225,15 @@ export class LobbySpotlight {
     this.cancelSearch()
     this.composing = false
     this.savedWorlds = []
+    this.settings = []
+    const shell = this.element.closest?.<HTMLElement>('.mira-shell') ?? null
+    if (restoreFocus) dissolveModalOut(this.element, { shell, key: 'lobby-spotlight' })
+    else cancelModalDissolve(this.element, 'lobby-spotlight')
     this.element.close()
+    if (this.element.dataset.guide) this.leaveGuide()
     this.restoreControls()
+    this.worldBrowser?.clearCategory()
+    if (this.worldSection) this.worldSection.hidden = true
     this.render([], '')
     this.options.closed?.()
     if (restoreFocus && this.opener && this.opener.isConnected !== false && !this.opener.closest?.('[hidden], [inert]')) {
@@ -172,13 +258,20 @@ export class LobbySpotlight {
     this.cancelSearch()
     const query = this.input.value.trim()
     this.restoreControls()
-    const settings = this.options.settings()
+    const settings = this.settings
+    const commands = this.options.actions?.() ?? []
     if (!query) {
-      const quick = ['audio.master', 'audio.music', 'frame-cap'].flatMap(id => settings.filter(item => item.id === id))
+      // Quick settings stay focused on volume; Frame rate cap remains searchable by name (#1706).
+      const quick = ['audio.master', 'audio.music'].flatMap(id => settings.filter(item => item.id === id))
+      const help = commands.find(action => action.id === 'help')
+      if (help) quick.push(actionResult(help))
       this.render(quick, '')
+      this.syncWorldFinder(true)
       return
     }
-    const matches = [...(this.options.places?.(query) ?? []), ...rankSpotlightResults(settings, query), ...rankSpotlightResults(this.savedWorlds, query)]
+    this.syncWorldFinder(false)
+    const actions = rankedActions(commands, query).map(actionResult)
+    const matches = [...actions, ...(this.options.places?.(query) ?? []), ...rankSpotlightResults(settings, query), ...rankSpotlightResults(this.savedWorlds, query)]
     const request = this.request = new AbortController()
     this.render(matches, 'Searching public worlds…')
     this.delay = setTimeout(async () => {
@@ -192,6 +285,39 @@ export class LobbySpotlight {
         if (this.request === request) this.render(matches, 'Public search is unavailable.', true, true)
       }
     }, 160)
+  }
+
+  private syncWorldFinder(show: boolean): void {
+    const worldSection = this.worldSection
+    if (!worldSection) return
+    const source = show ? (this.options.worldFinder?.() ?? null) : null
+    if (!source || !source.from()) {
+      worldSection.hidden = true
+      return
+    }
+    if (!this.worldBrowser || this.worldBrowserSource !== source) {
+      this.worldBrowserSource = source
+      const heading = document.createElement('h3')
+      heading.textContent = 'In this world'
+      this.worldBrowser = new WorldFinderBrowser(
+        source,
+        {
+          onPick: () => this.close(),
+          onFocusInput: () => this.input.focus(),
+          onStateChange: state => { heading.hidden = state.category !== null },
+        },
+        this.signal,
+      )
+      worldSection.replaceChildren(heading, this.worldBrowser.element)
+    }
+    this.worldBrowser.refresh('')
+    worldSection.hidden = false
+  }
+
+  /** Keep live distances and compass arrows fresh while Search Mira is open in play. */
+  update(dt: number): void {
+    if (!this.open || !this.worldSection || this.worldSection.hidden) return
+    this.worldBrowser?.tick(dt)
   }
 
   private restoreControls(): void {
@@ -209,11 +335,15 @@ export class LobbySpotlight {
       this.rows.length = count
       for (const group of this.list.querySelectorAll('[data-directory]')) group.remove()
     } else {
+      this.actionBindings?.abort()
+      this.actionBindings = new AbortController()
       this.results = []
       this.rows = []
       this.list.replaceChildren()
     }
-    for (const [kind, title] of Object.entries(GROUPS)) {
+    const empty = !this.input.value.trim()
+    const groups = empty ? { setting: 'Quick settings', action: 'Help' } : GROUPS
+    for (const [kind, title] of Object.entries(groups)) {
       if (keepSettings && local(kind as SpotlightResult['kind'])) continue
       const matches = items.filter(item => item.kind === kind)
       if (!matches.length) continue
@@ -223,9 +353,20 @@ export class LobbySpotlight {
       group.setAttribute('aria-label', title)
       if (!local(kind as SpotlightResult['kind'])) group.dataset.directory = ''
       const heading = document.createElement('h3')
-      heading.textContent = kind === 'setting' && !this.input.value.trim() ? 'Quick settings' : title
-      heading.setAttribute('aria-hidden', 'true')
-      group.append(heading)
+      if (kind === 'setting' && !empty && this.options.actions) {
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.textContent = title
+        button.onclick = () => {
+          const settings = this.options.actions?.().find(action => action.id === 'settings')
+          if (settings) this.navigate(settings)
+        }
+        heading.append(button)
+      } else {
+        heading.textContent = title
+        heading.setAttribute('aria-hidden', 'true')
+      }
+      if (!empty || kind !== 'action') group.append(heading)
       for (const item of matches) {
         const index = this.rows.length
         const row = document.createElement('div')
@@ -256,8 +397,10 @@ export class LobbySpotlight {
           const button = document.createElement('button')
           button.type = 'button'
           button.className = 'spotlight-destination'
+          if (item.action) button.dataset.searchAction = item.action.id
           const label = document.createElement('span')
-          label.textContent = item.label
+          if (item.action) bindSearchState(item.action, button, label, this.actionBindings!.signal)
+          else label.textContent = item.label
           const detail = document.createElement('small')
           detail.textContent = item.detail
           button.append(label, detail)
@@ -291,7 +434,8 @@ export class LobbySpotlight {
 
   private async activate(index: number): Promise<void> {
     const result = this.results[index]
-    if (!result) return
+    if (!result || result.action?.disabled?.()) return
+    if (result.action?.id === 'help' || result.action?.id === 'scope') { result.activate(); return }
     if (result.control) { result.activate(); return }
     if (result.confirm) {
       if (this.validation) return
@@ -319,7 +463,12 @@ export class LobbySpotlight {
       }
       return
     }
+    this.navigate(result)
+  }
+
+  private navigate(result: Pick<SpotlightResult, 'activate'>): void {
+    const query = this.input.value.trim()
     this.close()
-    result.activate()
+    result.activate(query)
   }
 }

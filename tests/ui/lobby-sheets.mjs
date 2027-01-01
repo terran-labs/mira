@@ -47,7 +47,7 @@ try {
   // A key reaches a control inside the card: Enter toggles mute.
   const sound = page.locator('#lobby-settings .wi-card[data-section=sound]')
   await sound.locator('.wi-head').click()
-  const mute = sound.getByRole('switch', { name: 'Mute audio' })
+  const mute = sound.getByRole('switch', { name: 'Audio' })
   await mute.waitFor({ state: 'visible', timeout: 10000 })
   const before = await page.evaluate(() => window.mira.params.get('audio.muted').value)
   await mute.focus(); await page.keyboard.press('Enter')

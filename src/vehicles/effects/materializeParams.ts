@@ -231,6 +231,14 @@ export function columnAspectScale(aspect:number,amount:number=Number(materialize
   return 1-k*(1-held)
 }
 
+/** Use the collider footprint, independent of camera distance and vehicle heading.
+ * A larger cloud can broaden the light, but never beyond the hull it belongs to. */
+export function columnRadius(planRadius:number,size:number,aspect?:number):number {
+  const hull=Number.isFinite(planRadius)&&planRadius>0?planRadius:1.5
+  const radius=Math.min(.45,Math.max(.28,hull*.20))*size
+  return Math.min(hull*.65,radius)*(aspect===undefined?1:columnAspectScale(aspect))
+}
+
 /** The pad motes share the arrival's hold duration. These tune only their path. */
 export const padMoteRadius = defineParam({
   id: 'materialize.padMoteRadius', label: 'Pad mote radius (m)', group: 'Vehicle looks', scope: 'world',

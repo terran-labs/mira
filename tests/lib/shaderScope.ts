@@ -50,14 +50,17 @@ export const WGSL_RESERVED_KEYWORDS: ReadonlySet<string> = new Set([
   'in', 'out',
 ])
 
-type Built = { scene: T.Scene; camera: T.Camera; lightsNode: T.LightsNode; build(): void; fragmentShader: string; vertexShader: string }
+type Built = { scene: T.Scene; camera: T.Camera; lightsNode: T.LightsNode; build(): void; getUniformBufferLimit(): number; fragmentShader: string; vertexShader: string }
 
-/** Vertex and fragment source for a mesh's current material, as the WebGPU or WebGL 2 backend would compile it. */
-export function buildStages(mesh: T.Mesh, Builder: typeof T.WGSLNodeBuilder | typeof T.GLSLNodeBuilder, lights: T.Light[] = []): { vertex: string; fragment: string } {
+/**
+ * Vertex and fragment source for a mesh's current material, as the WebGPU or WebGL 2 backend would compile it.
+ * `features` are the device's, for example `shader-f16`.
+ */
+export function buildStages(mesh: T.Mesh, Builder: typeof T.WGSLNodeBuilder | typeof T.GLSLNodeBuilder, lights: T.Light[] = [], features: readonly string[] = []): { vertex: string; fragment: string } {
   const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
   Object.assign(renderer, { _bindings: undefined })
   Object.assign(renderer.backend, { renderer })
-  renderer.hasFeature = () => false
+  renderer.hasFeature = (name: string) => features.includes(name)
   ;(renderer as unknown as { hasCompatibility: () => boolean }).hasCompatibility = () => false
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(), sky = new T.HemisphereLight()
   let top: T.Object3D = mesh
@@ -65,6 +68,8 @@ export function buildStages(mesh: T.Mesh, Builder: typeof T.WGSLNodeBuilder | ty
   scene.add(top, sky)
   try {
     const b = new Builder(mesh, renderer) as unknown as Built
+    // There is no device to ask, and an instanced mesh asks: the limit every WebGPU device grants.
+    b.getUniformBufferLimit = () => 65536
     b.scene = scene; b.camera = camera; b.lightsNode = new T.LightsNode().setLights([sky, ...lights])
     b.build()
     return { vertex: b.vertexShader, fragment: b.fragmentShader }
@@ -307,6 +312,8 @@ export interface ValidateShaderOptions {
   readonly maxVertexBuffers?: number
   /** Backends to validate (default: both WGSL and GLSL). */
   readonly backends?: readonly ('wgsl' | 'glsl')[]
+  /** Device features to report on WGSL builds, for example `['shader-f16']`. */
+  readonly features?: readonly string[]
 }
 
 /**
@@ -318,6 +325,7 @@ export interface ValidateShaderOptions {
 export function validateShaderMesh(mesh: T.Mesh, opts: ValidateShaderOptions = {}): string[] {
   const maxBuffers = opts.maxVertexBuffers ?? WEBGPU_MAX_VERTEX_BUFFERS
   const backends = opts.backends ?? (['wgsl', 'glsl'] as const)
+  const wgslFeatures = opts.features ?? []
   const errors: string[] = []
 
   const vb = countVertexBuffers(mesh)
@@ -327,7 +335,7 @@ export function validateShaderMesh(mesh: T.Mesh, opts: ValidateShaderOptions = {
 
   for (const lang of backends) {
     const Builder = lang === 'wgsl' ? T.WGSLNodeBuilder : T.GLSLNodeBuilder
-    const { vertex, fragment } = buildStages(mesh, Builder)
+    const { vertex, fragment } = buildStages(mesh, Builder, [], lang === 'wgsl' ? wgslFeatures : [])
     for (const err of shaderScopeErrors(vertex, fragment, lang)) {
       errors.push(`[${lang}] ${err}`)
     }

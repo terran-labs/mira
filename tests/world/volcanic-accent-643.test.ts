@@ -1,5 +1,4 @@
-// #643: Volcanic mineral accent (owner choice, 12 December 2026: Option A, violet mineral seams).
-// Production keeps Today (0); beta enables rock-bed violet seams (1) on Volcanic worlds only.
+// Broken mineral seams use the same setting on both channels.
 import { afterEach, describe, expect, it } from 'vitest'
 import { applyChannelDefaults, defaultForChannel, params } from '../../shared/params'
 import { DESCRIPTIONS } from '../../src/ui/inspector/descriptions'
@@ -27,7 +26,7 @@ describe('volcanic mineral accent (#643)', () => {
     expect(params.get('terrain.volcanicAccentStrength')).toBeUndefined()
   })
 
-  it('selects Option A (violet seams) across production and beta for Volcanic worlds only, and stays 0 when turned off', () => {
+  it('selects the rock-bed pattern across production and beta for Volcanic worlds only, and stays 0 when turned off', () => {
     applyChannelDefaults('production')
     expect(volcanicAccentBands.value).toBe(1)
     expect(volcanicAccentBandWeight(0, volcanicAccentBands.value)).toBe(1)

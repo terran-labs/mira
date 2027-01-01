@@ -1,44 +1,74 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { PerspectiveCamera, Vector2, Vector3 } from 'three/webgpu'
-import { applyChannelDefaults } from '../../shared/params'
-import { presetFor } from '../../src/core/quality'
+import { describe, expect, it } from 'vitest'
+import { Group, Matrix4, PerspectiveCamera, Vector2, Vector3, Vector4 } from 'three/webgpu'
+import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { TAAUNode } from '../../src/fx/post/TAAUNode'
-import { postAAMode, postCloudScale, postCloudSteps, postSharpen, postTaauPreset, postTaauScale } from '../../src/fx/post/params'
 
-afterEach(() => {
-  applyChannelDefaults('production')
-})
-
-describe('TAAU and cloud tuning parameters', () => {
-  it('registers AA, TAAU, sharpen, and cloud knobs with safe production defaults', () => {
-    expect(postTaauPreset.def.default).toBe(true)
-    expect(postAAMode.def.default).toBe(0)
-    expect(postTaauScale.def.default).toBe(0.75)
-    expect(postSharpen.def.default).toBe(0.45)
-    expect(postCloudScale.def.default).toBe(0.35)
-    expect(postCloudSteps.def.default).toBe(16)
+describe('TAAU', () => {
+  it.each([19.93, 80, 110])('keeps a rolled waterline on the same ray at %s degrees after scale rounding', fov => {
+    const cam = new PerspectiveCamera(fov, 2040 / 1153, .5, 20000)
+    cam.position.set(59.7, 49, -325.8)
+    cam.rotation.set(.2, .86, .35, 'YXZ')
+    cam.updateMatrixWorld()
+    const node = new TAAUNode({}, {}, null, cam, .65)
+    const offset = (node as unknown as { _sceneOffsetUv: { value: Vector2 } })._sceneOffsetUv
+    const ray = new Vector3(.91, -.4, 0).unproject(cam)
+    for (let i = 0; i < 8; i++) {
+      node.setViewOffset(Math.round(3060 * .65), Math.round(1729 * .65))
+      const p = ray.clone().project(cam)
+      expect(p.x - 2 * offset.value.x).toBeCloseTo(.91, 8)
+      expect(p.y + 2 * offset.value.y).toBeCloseTo(-.4, 8)
+      node.clearViewOffset()
+      expect(cam.aspect).toBeCloseTo(2040 / 1153, 12)
+    }
+    node.dispose()
   })
 
-  it('enables Zero-MRT TAAU 0.75x + RCAS 0.45 + lighter clouds on Medium and High on beta while preserving Cinematic and Ultra', () => {
-    applyChannelDefaults('beta')
-    expect(postTaauPreset.value).toBe(true)
-    expect(postSharpen.value).toBe(0.45)
-
-    for (const level of [2, 3] as const) {
-      const p = presetFor(level)
-      expect(p['post.temporal']).toBe(false)
-      expect(p['post.taauScale']).toBe(0.75)
-      expect(p['post.cloudScale']).toBe(0.35)
-      expect(p['post.cloudSteps']).toBe(16)
+  it('tracks a rigid turn, excludes the contact plane and drops history on reseats and swaps', () => {
+    const cam = new PerspectiveCamera(60, 1, .1, 100)
+    const node = new TAAUNode({}, {}, null, cam, .75)
+    const car = { object: new Group(), teleportSeq: 0, reseatSeq: 0, restHeight: () => .7,
+      standingPlan: () => ({ beam: 1, nose: 2, tail: 2, top: 1 }) }
+    node.playerVehicle = () => car as unknown as Vehicle
+    const state = node as unknown as {
+      _validHistory: boolean, clipToBody: { value: Matrix4 }, oldBodyToClip: { value: Matrix4 },
+      boxCenter: { value: Vector3 }, boxRadius: { value: Vector3 }
+      bodyRect: { value: Vector4 }
     }
-
-    for (const level of [4, 5] as const) {
-      const p = presetFor(level)
-      expect(p['post.temporal']).toBe(true)
-      expect(p['post.taauScale']).toBe(1)
-      expect(p['post.cloudScale']).toBe(0.5)
-      expect(p['post.cloudSteps']).toBe(24)
+    const draw = () => {
+      cam.updateMatrixWorld()
+      node.setViewOffset(600, 600)
+      node.clearViewOffset()
     }
+    car.object.position.z = -10
+    draw()
+    const corner = new Vector3(1, 1, 2)
+    const old = corner.clone().applyMatrix4(car.object.matrixWorld).project(cam)
+    state._validHistory = true
+    cam.position.x = 1
+    car.object.position.z = -12
+    car.object.rotation.y = .2
+    draw()
+    expect(state._validHistory).toBe(true)
+    const screen = corner.clone().applyMatrix4(car.object.matrixWorld).project(cam)
+    const rect = state.bodyRect.value
+    expect(rect.x).toBeLessThan(.5 + screen.x / 2)
+    expect(rect.z).toBeGreaterThan(.5 + screen.x / 2)
+    expect(rect.y).toBeLessThan(.5 - screen.y / 2)
+    expect(rect.w).toBeGreaterThan(.5 - screen.y / 2)
+    const local = screen.applyMatrix4(state.clipToBody.value)
+    expect(local.distanceTo(corner)).toBeLessThan(1e-8)
+    expect(local.applyMatrix4(state.oldBodyToClip.value).distanceTo(old)).toBeLessThan(1e-8)
+    expect(state.boxCenter.value.y - state.boxRadius.value.y).toBeGreaterThan(-car.restHeight())
+    car.object.visible = false
+    draw()
+    expect(rect.x).toBeGreaterThan(rect.z)
+    for (const change of [() => car.reseatSeq++, () => car.teleportSeq++, () => { car.object = new Group() }]) {
+      state._validHistory = true
+      change()
+      draw()
+      expect(state._validHistory).toBe(false)
+    }
+    node.dispose()
   })
 
   it('clamps TAAU render scale, resizes both ping-pong targets, and applies Halton view offsets', () => {

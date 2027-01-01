@@ -9,6 +9,7 @@ import { canonicalVehicleKind, createVehicle, isVehicleSelectable, VEHICLE_KINDS
 import { Jet } from '../vehicles/Jet'
 import { Hovercraft } from '../vehicles/Hovercraft'
 import { MiraBuggy } from '../vehicles/MiraBuggy'
+import { needsVehicleModel } from '../vehicles/available'
 import { Cyber } from '../vehicles/cyber/Cyber'
 import { Omega } from '../vehicles/omega/Omega'
 import { Vehicle, vehicleDetail } from '../vehicles/Vehicle'
@@ -71,8 +72,6 @@ export class BotRenderWarm {
   private readonly detailPosition = new Vector3()
   private readonly drawPosition = new Vector3()
   private generation = 0
-  /** Set while the climb fleet draws: each pose is drawn shrunk and behind the camera. */
-  private unseen = false
   private running = false
   /** The warm in flight, for a climb's warm to follow rather than share. */
   private inFlight: Promise<void> | null = null
@@ -86,12 +85,12 @@ export class BotRenderWarm {
     this.disposeParked()
   }
 
-  private takeParked(kind: VehicleKind): Vehicle | undefined {
+  private takeParked(kind: VehicleKind, config = 0): Vehicle | undefined {
     const entries = this.parked.get(kind)
     if (!entries) return
     for (let i = entries.length - 1; i >= 0; i--) {
       const { vehicle, afterFrame } = entries[i]
-      if (this.game.frames <= afterFrame) continue
+      if (this.game.frames <= afterFrame || (vehicle.config ?? 0) !== config) continue
       // Ghosts use the old actor's live meshes and instance matrices until the last fade.
       if (hasArrivalGhost(vehicle.object)) continue
       entries.splice(i, 1)
@@ -109,11 +108,11 @@ export class BotRenderWarm {
     this.parked.set(vehicle.kind, entries)
   }
 
-  acquire(kind: VehicleKind, position: Vector3, heading: number): Vehicle {
+  acquire(kind: VehicleKind, position: Vector3, heading: number, config = 0): Vehicle {
     const key = kind === 'buggy-syn3h' ? kind : canonicalVehicleKind(kind)
     const current = !this.disposed && typeof this.game.precompile === 'function'
-    const parked = current ? this.takeParked(key) : undefined
-    const vehicle = parked ?? createVehicle(this.game, this.terrain, kind, position, heading)
+    const parked = current ? this.takeParked(key, config) : undefined
+    const vehicle = parked ?? createVehicle(this.game, this.terrain, kind, position, heading, config)
     if (parked) {
       vehicle.teleport(position, heading)
       vehicle.object.position.copy(vehicle.body.translation())
@@ -194,7 +193,7 @@ export class BotRenderWarm {
       for (const { kind, poses } of fleet) {
         // Warm only kinds selectable in this session: Cyber and Omega for every player while the
         // truck setting is enabled (#450); admin-only Rey only for authenticated creators (#151).
-        if (!isVehicleSelectable(kind)) continue
+        if (!isVehicleSelectable(kind) || (warm.lobby && needsVehicleModel(kind))) continue
         const key = (look: Look) => `bot:${kind}:${look.name}`
         if (this.reserve.has(kind) && poses.every(look => warm.prepared?.(key(look)))) continue
         if (!current()) break
@@ -266,7 +265,6 @@ export class BotRenderWarm {
     Vehicle.prototype.teleport.call(vehicle, this.detailPosition, 0)
     const holdNear = vehicleDetail.holdNear
     const hiddenWings: Mesh[] = []
-    const unculled: Object3D[] = []
     try {
       if (look.gearDown) {
         // The real jet controller extends its visual gear even on a kinematic proxy.
@@ -290,13 +288,6 @@ export class BotRenderWarm {
 
       if (!vehicle.object.parent) this.game.scene.add(vehicle.object)
       vehicle.object.position.copy(this.drawPosition)
-      if (this.unseen) {
-        // No veil covers a climb: clip every triangle (a micrometre, a kilometre behind the
-        // camera) while the colour and shadow pipelines still build. Culling would skip it.
-        vehicle.object.position.copy(camera.position).addScaledVector(this.forward, -1000)
-        vehicle.object.scale.setScalar(1e-6)
-        vehicle.object.traverse(object => { if (object.frustumCulled) { object.frustumCulled = false; unculled.push(object) } })
-      }
       if (look === near && vehicle instanceof MiraBuggy) {
         vehicle.object.traverse(object => {
           if (object instanceof Mesh && object.geometry.hasAttribute('wingPlan') && !object.visible) {
@@ -320,7 +311,6 @@ export class BotRenderWarm {
       else draw()
     } finally {
       for (const mesh of hiddenWings) mesh.visible = false
-      for (const object of unculled) object.frustumCulled = true
       vehicle.object.scale.set(sx, sy, sz)
       vehicle.object.removeFromParent()
       vehicle.object.position.set(px, py, pz)
@@ -355,16 +345,6 @@ export class BotRenderWarm {
         drawPose(0, far, false)
       }
     } finally { for (const vehicle of actors) this.reset(vehicle) }
-  }
-
-  /**
-   * After a climb outside play: every distance look of the parked models at the new level, so a
-   * bot that later drives into another look (the merged mid-distance model casting its first
-   * shadow at Medium) builds nothing in play. Drawn unseen, since no veil covers a climb.
-   */
-  drawClimbFleet(submit: () => void): void {
-    this.unseen = true
-    try { this.drawReliefFleet(true, submit) } finally { this.unseen = false }
   }
 
   dispose(): void {

@@ -6,6 +6,11 @@
  */
 export interface WorldPerson {
   id: number
+  /** Local cues for proposing a shared wildlife encounter. */
+  honked?: boolean
+  headlights?: boolean
+  /** A local visit takes the kind once. Network visits use the room's record. */
+  vehicle?: import('../../shared/protocol').WireVehicleKind
   x: number
   y: number
   z: number
@@ -15,8 +20,22 @@ export interface WorldPerson {
   vz?: number
   /** Approximate horizontal envelope radius of the vehicle (m), including an active Zorb. */
   radius?: number
+  /** A driver, Daydream or a bot asking to steer or pull away, even from rest. */
+  driving?: boolean
+  /** Solid chassis for close contact. A vehicle in a Zorb keeps its spherical shield instead. */
+  chassis?: import('@dimforge/rapier3d-compat').RigidBody
   /** Radius of its solid hull seen from above (`Vehicle.hullPlanRadius`), or of an open Zorb round it (m). */
   hull?: number
+  /** Half its width over the hull, wheels and track pods (m). Zero in a Zorb, where only the ball counts. */
+  beam?: number
+  /** Front and rear extents from the body centre in metres. */
+  nose?: number
+  tail?: number
+  /** Height below the body centre to the ground and above it to the roof, in metres. */
+  under?: number
+  top?: number
+  /** And half its length (m), by whichever end is further from its middle, of its wheels or its hull. 0 for one in an open Zorb. */
+  long?: number
   /** The way its vehicle faces, radians about +Y with 0 facing -Z (a spawn heading), when known. */
   heading?: number
 }

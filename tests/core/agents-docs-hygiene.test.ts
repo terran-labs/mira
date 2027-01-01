@@ -11,9 +11,11 @@ import { dirname, join, relative, resolve } from 'node:path'
 
 const ROOT = resolve(dirname(new URL(import.meta.url).pathname), '../..')
 
-const ROOT_AGENTS_MAX_BYTES = 12 * 1024
+const ROOT_AGENTS_MAX_BYTES = 4 * 1024
 const FOREMAN_HEADING = '## Coordinator / Factory Foreman mode'
-const FOREMAN_HEADING_MAX_OFFSET_BYTES = 3072
+const FOREMAN_HEADING_MAX_OFFSET_BYTES = 512
+const PICO_DIR = '.claude/skills/mira-pico-factory'
+const PICO_SKILL = `${PICO_DIR}/SKILL.md`
 const SCOPED_AGENTS_MAX_BYTES = 8 * 1024
 const SKILL_MAX_BYTES = 8 * 1024
 
@@ -97,15 +99,23 @@ function skillRelPaths(): string[] {
     .sort()
 }
 
+// Scope the companion checks to Pico. Other skills have separate reference libraries.
+const picoReferences = readdirSync(join(ROOT, PICO_DIR), { withFileTypes: true })
+  .filter(entry => entry.isFile() && entry.name.endsWith('.md') && entry.name !== 'SKILL.md')
+  .map(entry => `${PICO_DIR}/${entry.name}`)
+const evergreenDocs = ['AGENTS.md', ...scopedAgentsRelPaths(), ...skillRelPaths(), ...picoReferences]
+const docsToCheck = [...evergreenDocs, 'ops/PROTOCOL.md']
+
 describe('agent instruction architecture and hygiene', () => {
-  it('keeps root AGENTS.md under 12 KiB with no duplicate root shims', () => {
+  it('keeps root AGENTS.md within 4 KiB with no duplicate root shims', () => {
     expect(existsSync(join(ROOT, 'AGENTS.md'))).toBe(true)
-    expect(byteSize('AGENTS.md'), 'AGENTS.md grew past 12 KiB; move details into scoped AGENTS.md, skills, or ops/DECISIONS.md').toBeLessThanOrEqual(ROOT_AGENTS_MAX_BYTES)
+    expect(byteSize('AGENTS.md'), 'Move details to scoped guides and skills to stay within 4 KiB').toBeLessThanOrEqual(ROOT_AGENTS_MAX_BYTES)
+    expect(readUtf8('AGENTS.md'), 'Keep factory operations in Pico').not.toMatch(/get_account_usage|unshipped-report/i)
     expect(existsSync(join(ROOT, 'CLAUDE.md')), 'CLAUDE.md shim risks double injection alongside AGENTS.md').toBe(false)
     expect(existsSync(join(ROOT, 'GEMINI.md')), 'GEMINI.md shim risks double injection alongside AGENTS.md').toBe(false)
   })
 
-  it('pins the Coordinator / Factory Foreman mode heading within the first 3 KiB of root AGENTS.md', () => {
+  it('pins the Coordinator / Factory Foreman mode heading within the first 512 bytes of root AGENTS.md', () => {
     const rootBuf = readFileSync(join(ROOT, 'AGENTS.md'))
     const offset = rootBuf.indexOf(Buffer.from(`\n${FOREMAN_HEADING}\n`, 'utf8'))
     expect(offset, `root AGENTS.md must contain "${FOREMAN_HEADING}"`).toBeGreaterThanOrEqual(0)
@@ -113,6 +123,8 @@ describe('agent instruction architecture and hygiene', () => {
       offset + 1,
       `"${FOREMAN_HEADING}" must start within the first ${FOREMAN_HEADING_MAX_OFFSET_BYTES} bytes of AGENTS.md so compactions and profile switches never bury or truncate it`,
     ).toBeLessThan(FOREMAN_HEADING_MAX_OFFSET_BYTES)
+    const section = rootBuf.subarray(offset + 1).toString('utf8').split(/\n#{1,2}\s/, 1)[0]
+    expect(section, 'The Foreman section must direct coordinators to Pico').toContain(PICO_SKILL)
   })
 
   it('keeps scoped src/**/AGENTS.md guides lean and indexed from root AGENTS.md', () => {
@@ -134,6 +146,7 @@ describe('agent instruction architecture and hygiene', () => {
       expect.arrayContaining([
         '.claude/skills/mira-art-style/SKILL.md',
         '.claude/skills/mira-performance/SKILL.md',
+        PICO_SKILL,
         '.claude/skills/mira-github-story/SKILL.md',
         '.claude/skills/mira-release-notes/SKILL.md',
       ]),
@@ -150,11 +163,16 @@ describe('agent instruction architecture and hygiene', () => {
     }
   })
 
-  it('enforces prose dash hygiene and prevents chronological war-story creep in evergreen instructions', () => {
-    const evergreenDocs = ['AGENTS.md', ...scopedAgentsRelPaths(), ...skillRelPaths()]
-    const allChecked = [...evergreenDocs, 'ops/PROTOCOL.md']
+  it('keeps the Pico entry and its companion guides small', () => {
+    expect(byteSize(PICO_SKILL)).toBeLessThan(4 * 1024)
+    for (const rel of picoReferences) {
+      expect(byteSize(rel), rel).toBeLessThan(SKILL_MAX_BYTES)
+      expect(stripCodeAndComments(readUtf8(rel)), rel).not.toMatch(/-{2}/)
+    }
+  })
 
-    for (const rel of allChecked) {
+  it('enforces prose dash hygiene and prevents chronological war-story creep in evergreen instructions', () => {
+    for (const rel of docsToCheck) {
       expect(findDashViolations(readUtf8(rel)), `${rel} has forbidden dashes`).toEqual([])
     }
 
@@ -163,12 +181,12 @@ describe('agent instruction architecture and hygiene', () => {
       expect(
         text,
         `${rel} should stay evergreen; move dated owner quotes and incident histories into ops/DECISIONS.md`,
-      ).not.toMatch(/^(?:Set by the owner on|Owner direction,\s+\d+|Set down on)\b/m)
+      ).not.toMatch(/^\s*(?:[-*]\s+)?(?:\*\*)?(?:Set by the owner on|Owner direction,\s+\d+|Set down on|\d{1,2} [A-Za-z]+ \d{4})\b/m)
     }
   })
 
   it('resolves all relative markdown links, anchors, and canonical doc references', () => {
-    const docsToCheck = ['AGENTS.md', ...scopedAgentsRelPaths(), ...skillRelPaths(), 'ops/PROTOCOL.md']
+    const unlinked = new Set(picoReferences)
     const slugCache = new Map<string, Set<string>>()
     const slugsOf = (absPath: string): Set<string> => {
       let cached = slugCache.get(absPath)
@@ -187,9 +205,10 @@ describe('agent instruction architecture and hygiene', () => {
       // 1. Markdown links [label](target)
       for (const m of cleaned.matchAll(/\[[^\]]+\]\(([^)\s]+)\)/g)) {
         const raw = m[1]
-        if (/^(?:https?:|mailto:|#)/.test(raw)) continue
+        if (/^(?:https?:|mailto:)/.test(raw)) continue
         const [targetPath, anchor] = raw.split('#')
-        const resolved = resolve(dirname(absSource), targetPath)
+        const resolved = targetPath ? resolve(dirname(absSource), targetPath) : absSource
+        if (rel === PICO_SKILL) unlinked.delete(relative(ROOT, resolved))
         expect(existsSync(resolved), `${rel} links to missing file ${raw}`).toBe(true)
         if (anchor) {
           expect(slugsOf(resolved).has(anchor), `${rel} links to missing anchor #${anchor} in ${targetPath}`).toBe(true)
@@ -208,6 +227,7 @@ describe('agent instruction architecture and hygiene', () => {
       }
     }
 
+    expect([...unlinked], `Link each Pico reference from ${PICO_SKILL}`).toEqual([])
     // Preserve anchor linked from docs/ART-STYLE.md
     expect(slugsOf(join(ROOT, 'AGENTS.md')).has('distance-fog-and-occlusion')).toBe(true)
   })

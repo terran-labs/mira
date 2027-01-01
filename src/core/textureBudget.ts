@@ -15,9 +15,16 @@
  *    fit beside the ground's other textures (world/Environment.ts). A device granted 16 draws
  *    Ultra with three cascades, as Cinematic does, and the ground keeps every texture of its own.
  *
+ * Samplers, which say how a texture is read, are a limit of their own, and that one stays at 16:
+ * every filtered texture brings one unless it reads through another's (core/sharedSampler.ts). At
+ * 17 the ground is not drawn either (#1262, #926).
+ *
  * The counts are held by tests/core/texture-budget-772.test.ts, which builds every ground variant
  * in the real lit scene and fails when the ground needs more than these numbers allow.
  */
+
+import type { DeviceClass } from '../../shared/device'
+import { deviceClassSync } from './device'
 
 /** Sampled textures per fragment stage every device grants without being asked. */
 export const BASELINE_SAMPLED_TEXTURES = 16
@@ -40,27 +47,82 @@ export const GROUND_TEXTURES_BESIDE_CASCADES = 13
  */
 export const LIVE_ONLY_TEXTURES = 4
 
+/**
+ * Samplers a fragment shader may bind (maxSamplersPerShaderStage). Every device grants this many.
+ * It is a fixed number here, never what the device at hand offers: a Pixel 11 Pro offers 16 and no
+ * more, beside 48 textures (Chrome 159, 25 December 2026, #1262).
+ */
+export const SAMPLERS_PER_SHADER = 16
+
+/** Every texture only a live renderer binds is a filtered one, with a sampler of its own. */
+export const LIVE_ONLY_SAMPLERS = LIVE_ONLY_TEXTURES
+
 /** The most sun shadow cascades any level compiles (world/Environment.ts QUALITY, desktop Ultra). */
 export const MAX_SUN_CASCADES = 4
 
+/** The most any phone or tablet level compiles (world/Environment.ts MOBILE_QUALITY, Medium to Ultra). */
+export const MAX_SUN_CASCADES_HANDHELD = 2
+
+/**
+ * A lava world's ground under a ground pack (#926): the lava field and the pack are an array texture
+ * each, so this one ground needs a texture more than any other. It is drawn only where it fits
+ * (`lavaPackFits`). On a phone that grants 16 it fits with nothing to spare: 14 and two cascades.
+ */
+export const LAVA_PACK_TEXTURES_BESIDE_CASCADES = GROUND_TEXTURES_BESIDE_CASCADES + 1
+
 /** What the ground needs at its richest: asked of the device where the adapter allows it. */
-export const GROUND_SAMPLED_TEXTURES = GROUND_TEXTURES_BESIDE_CASCADES + MAX_SUN_CASCADES
+export const GROUND_SAMPLED_TEXTURES = LAVA_PACK_TEXTURES_BESIDE_CASCADES + MAX_SUN_CASCADES
 
 /**
  * The limit to put in requiredLimits: what the ground needs, capped by what the adapter reports, or
  * undefined to leave the device at its default (no adapter limit known, it allows no more than the
  * default, or ?textures=16 holds the device at the default to show the fallback).
  */
-export function sampledTexturesToRequest(adapterLimit: number | undefined, holdAtBaseline = false): number | undefined {
+export function sampledTexturesToRequest(adapterLimit: number | undefined, holdAtBaseline = false, extra = 0): number | undefined {
   if (holdAtBaseline || adapterLimit === undefined || !(adapterLimit > BASELINE_SAMPLED_TEXTURES)) return undefined
-  return Math.min(adapterLimit, GROUND_SAMPLED_TEXTURES)
+  return Math.min(adapterLimit, GROUND_SAMPLED_TEXTURES + Math.max(0, extra))
+}
+
+/**
+ * The traced caustic map (world/water/causticMap.ts, #1469) is one more texture in every lit shader
+ * under water, the ground's among them. It is read texel by texel, so it brings no sampler. A
+ * desktop asks the device for this one beyond the ground's own; a device that does not grant it
+ * keeps every sun cascade and draws the per-pixel caustics instead.
+ */
+export const CAUSTIC_MAP_TEXTURES = 1
+
+/**
+ * Whether the granted limit has room for the caustic map beside the ground at its richest with
+ * every sun cascade. Never by taking a cascade: `sunCascadesWithin` does not know the map exists.
+ */
+export function causticMapFits(limit = granted): boolean {
+  return limit >= GROUND_SAMPLED_TEXTURES + CAUSTIC_MAP_TEXTURES
 }
 
 let granted = BASELINE_SAMPLED_TEXTURES
+/** The kind of device, held from the start of the renderer: a mouse plugged into a tablet must not move a limit in play. */
+let device: DeviceClass = 'desktop'
 
 /** What the started renderer may bind per fragment stage; BASELINE until noteGrantedSampledTextures runs. */
 export function grantedSampledTextures(): number {
   return granted
+}
+
+/**
+ * What a lava world's ground needs under its pack: 18 on a computer, 16 on a phone or tablet. Counted at the most
+ * cascades any level of that device compiles, so a change of level can never leave the ground undrawable.
+ */
+export function lavaPackTextures(on: DeviceClass = device): number {
+  // By the device, never by the quality profile: a profile can change in the middle of a visit, a device cannot.
+  return LAVA_PACK_TEXTURES_BESIDE_CASCADES + (on === 'desktop' ? MAX_SUN_CASCADES : MAX_SUN_CASCADES_HANDHELD)
+}
+
+/**
+ * Whether a lava world may lay its ground pack on a device granted `limit`. On a device with less
+ * the world keeps its generated ground and its pack is not downloaded.
+ */
+export function lavaPackFits(limit = granted, on: DeviceClass = device): boolean {
+  return limit >= lavaPackTextures(on)
 }
 
 interface BudgetRenderer {
@@ -77,7 +139,8 @@ interface BudgetRenderer {
  * device has, so the fallback can be seen on any machine. Call once the renderer is initialised and
  * before the sun's shadow is built.
  */
-export function noteGrantedSampledTextures(renderer: BudgetRenderer, holdAtBaseline = false): number {
+export function noteGrantedSampledTextures(renderer: BudgetRenderer, holdAtBaseline = false, on: DeviceClass = deviceClassSync()): number {
+  device = on
   const b = renderer.backend
   let limit: number | undefined
   if (b.isWebGPUBackend) limit = b.device?.limits?.maxSampledTexturesPerShaderStage
@@ -92,8 +155,11 @@ export function noteGrantedSampledTextures(renderer: BudgetRenderer, holdAtBasel
 
 /**
  * The sun shadow cascades a level may compile within `limit`: its own count, less one for each
- * texture the ground would need beyond the limit, and at least one.
+ * texture the ground would need beyond the limit, and at least one. A phone or tablet with room for
+ * a lava world's pack always leaves that room, so a shadow setting or a desktop profile forced on it
+ * gives up a third cascade, never Fire's ground. No level of its own compiles a third.
  */
-export function sunCascadesWithin(levelCascades: number, limit = granted): number {
-  return Math.max(1, Math.min(levelCascades, limit - GROUND_TEXTURES_BESIDE_CASCADES))
+export function sunCascadesWithin(levelCascades: number, limit = granted, on: DeviceClass = device): number {
+  const beside = on !== 'desktop' && lavaPackFits(limit, on) ? LAVA_PACK_TEXTURES_BESIDE_CASCADES : GROUND_TEXTURES_BESIDE_CASCADES
+  return Math.max(1, Math.min(levelCascades, limit - beside))
 }

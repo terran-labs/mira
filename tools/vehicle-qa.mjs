@@ -3,11 +3,12 @@
  * then drives for 20 seconds. No room traffic. Results retain actual quality and simulation
  * duration because automatic quality reduction and slow rendering must remain visible.
  */
+import { tmpdir } from 'node:os'
 import { chromium } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 const base = process.argv[2] ?? 'http://localhost:5186/'
-const output = process.argv[3] ?? '/tmp/syn3h-vehicle-qa'
+const output = process.argv[3] ?? `${tmpdir()}/syn3h-vehicle-qa`
 await mkdir(output, { recursive: true })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 const results = [], sheets = {}

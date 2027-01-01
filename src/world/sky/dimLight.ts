@@ -29,6 +29,21 @@ export const lightDimContrast = defineParam({
 /** Sun heights (sine) between which the rule fades in: none above about 11.5 degrees, all of it at sunset. */
 export const DIM_FROM = 0.2
 export const DIM_FULL = 0
+/**
+ * Sun heights (sine) over which the outdoor ground minimum arrives where there is air (#1151):
+ * 0 above ~20 degrees (noon and afternoon stay untouched and daytime shaders skip the floor branch),
+ * full strength by ~9.2 degrees so hill shadows never drop a dark meadow below its 21:00 night level.
+ */
+export const DUSK_FLOOR_FROM = 0.34
+export const DUSK_FLOOR_FULL = 0.16
+/**
+ * Gentle twilight carry above the 21:00 night floor while the sun is still near or above the horizon
+ * under a bright sky, easing smoothly to 1.0 by -4.6 deg (civil twilight) so 21:00 night stays
+ * bit-for-bit identical (#715, #1151).
+ */
+export const DUSK_FLOOR_SKY_CARRY = 0.16
+/** Sun height (sine) below which the twilight sky carry finishes easing back to 1.0 (-4.6 deg). */
+export const DUSK_FLOOR_CARRY_END = -0.08
 /** The most and least a surface's light is multiplied by, so black paint does not turn grey nor snow go dull. */
 export const DIM_GAIN_MAX = 3
 export const DIM_GAIN_MIN = 0.5
@@ -40,6 +55,22 @@ export const DIM_LEAST = 1 / 256
 /** How much of the dim-light rule applies at a sun height: 0 by day, 1 from sunset through the night. */
 export function dimAmount(sunY: number): number {
   return Number.isFinite(sunY) ? smoothstep(DIM_FROM, DIM_FULL, sunY) : 0
+}
+
+/**
+ * Multiplier for the outdoor dusk-to-night ground minimum (`openGroundMinimumRadiance` and
+ * `standingMinimumRadiance`, #1151). On airless worlds (`airVis = 0`), follows `dimAmount(sunY)` so
+ * daytime crater shadows stay crisp. Where air scatters sky light, arrives before hill shadows
+ * can crush dark turf below night and eases monotonically to 1.0 before the -2.6 deg handover.
+ */
+export function duskGroundFloor(sunY: number, airVis = 1): number {
+  const night = dimAmount(sunY)
+  if (!Number.isFinite(sunY) || !Number.isFinite(airVis)) return night
+  const air = smoothstep(0.05, 0.25, airVis)
+  if (!(air > 0)) return night
+  const arrive = smoothstep(DUSK_FLOOR_FROM, DUSK_FLOOR_FULL, sunY)
+  const carry = 1 + DUSK_FLOOR_SKY_CARRY * smoothstep(DUSK_FLOOR_CARRY_END, 0.12, sunY)
+  return Math.max(night, air * arrive * carry)
 }
 
 /** What the light on a surface of this reflectance is multiplied by. */
@@ -77,4 +108,18 @@ export function dimShown(reflectance: number, light: number, minimum: number, re
 }
 
 /** Set once a frame by Environment.ts; read by dimLightNodes.ts. */
-export const dimLight = { exponent: 0, reference: 0.1 }
+export const dimLight = { exponent: 0, reference: 0.1, mute: 0 }
+
+/**
+ * The share of the rule left once the moonlight is up (`moonUp`, 0 to 1, as it casts shadows): lit ground is out of the
+ * toe of the tone curve that stretched its paint, and the layers in rock and snow are its relief (#1844).
+ */
+export const moonlitDimShare = (moonUp: number): number => 1 - 0.6 * Math.min(1, Math.max(0, moonUp))
+
+/**
+ * How far strong moonlight takes the colour out of green paint, its brightness kept: eyes see little colour by it, and
+ * a meadow kept its noon green (#1844). On the moonlight alone: lamps, lava and glowing plants show true colours.
+ */
+export const MOONLIT_PAINT_MUTE = 0.55
+/** The most one channel of the light is raised by it, so pure green does not turn the glint on a leaf violet. */
+export const MOONLIT_MUTE_MOST = 2.5

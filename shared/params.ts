@@ -137,6 +137,16 @@ export function defineParam<T extends ParamValue>(def: ParamDef<T>): Param<T> {
   return param
 }
 
+export const waterRippleIsotropic = defineParam<boolean>({
+  id: 'water.rippleIsotropic', label: 'Round splash waves', group: 'Water', scope: 'client', default: false,
+})
+export const waterMeniscus = defineParam({
+  id: 'water.meniscus', label: 'Contact and spray highlights', group: 'Water', scope: 'client', default: 0, min: 0, max: 2, step: .05,
+})
+export const waterSplashSheets = defineParam<boolean>({
+  id: 'water.splashSheets', label: 'Vehicle splash curtains and tyre flicks', group: 'Water', scope: 'client', default: false,
+})
+
 export const voiceVolume = defineParam<number>({
   id: 'audio.voice', label: 'Voice volume', group: 'Audio', scope: 'client',
   default: 0.85, min: 0, max: 1, step: 0.01,
@@ -182,8 +192,24 @@ export const voiceRange = defineParam<number>({
   id: 'audio.voiceRange', label: 'Spatial voice range (m)', group: 'Audio', scope: 'client',
   default: 800, min: 100, max: 1600, step: 10,
 })
+/** Procedural surface-reactive tyre and ground micro-foley (snow crunch, sand hiss, volcanic gravel, wet shore squelch; #1355). */
+export const surfaceFoleyVolume = defineParam<number>({
+  id: 'audio.surfaceFoley', label: 'Surface micro-foley volume', group: 'Audio', scope: 'client',
+  default: 0, min: 0, max: 2, step: 0.05,
+})
+/** Seeded planetary ambient micro-beds: wind gusts, distant glacial ice creaks, and lava ember crackle (#1355). */
+export const planetaryAmbienceVolume = defineParam<number>({
+  id: 'audio.planetaryAmbience', label: 'Planetary micro-beds volume', group: 'Audio', scope: 'client',
+  default: 0.65, min: 0, max: 2, step: 0.05,
+})
+/** Event rate scale for procedural ice creaks and ember crackle inside planetary micro-beds (#1355). */
+export const planetaryAmbienceDensity = defineParam<number>({
+  id: 'audio.planetaryAmbienceDensity', label: 'Planetary micro-bed event density', group: 'Audio', scope: 'client',
+  default: 1, min: 0, max: 2, step: 0.05, hidden: true,
+})
+// Retain the old preference for saved settings. The Dimensional portal now controls access.
 export const sunPortal = defineParam({
-  id: 'lobby.sunPortal', label: 'SolarForge', group: 'Graphics', lobbyGroup: 'Sun',
+  id: 'lobby.sunPortal', label: 'SolarForge', hidden: true, group: 'Graphics', lobbyGroup: 'Sun',
   scope: 'client', default: true,
 })
 
@@ -192,6 +218,14 @@ export const adaptiveTerrainDetail = defineParam({
 })
 export const autoTerrainDetail = defineParam({
   id: 'terrain.autoDetail', label: 'Auto-optimize terrain detail', group: 'Terrain', scope: 'client', default: true,
+})
+export const flightRadius = defineParam<number>({
+  id: 'terrain.flightRadius', label: 'Planet radius in flight (multiplier)', group: 'Terrain', scope: 'client',
+  default: 1.95, min: 1, max: 2.6, step: 0.05,
+})
+export const flightFanout = defineParam<number>({
+  id: 'terrain.flightFanout', label: 'Mountain spread in flight (1 natural)', group: 'Terrain', scope: 'client',
+  default: 0.35, min: 0, max: 1, step: 0.05,
 })
 export const terrainLodRadius = defineParam<number>({
   id: 'terrain.lodRadius', label: 'Terrain ring radius (cells)', group: 'Terrain', scope: 'client',
@@ -270,6 +304,81 @@ export const worldGravity = defineParam({
   default: 9.81, min: 0.81, max: 18.81, step: 0.01,
 })
 
+export const MARS_GRAVITY = 3.72
+export const MARS_ATMOSPHERE = 0.32
+/** Flight density relative to Earth. The Moon keeps its clear sky at every setting. */
+export const worldAtmosphere = defineParam({
+  id: 'world.atmosphere', label: 'Atmospheric Density', group: 'World', scope: 'world',
+  default: 1, min: 0, max: 3, step: 0.01,
+})
+
+// Stable numeric wire values. Links may also name the weather directly.
+export const VOLCANIC_SKIES = ['auto', 'void-ion-ring', 'lenticular-anvil', 'pyrocumulus-lightning', 'laminar-strata-rays'] as const
+export const volcanicSkyRegime = defineParam<number>({
+  id: 'weather.volcanicSkyRegime', group: 'Weather', scope: 'world',
+  label: 'Volcanic sky (0 Auto, 1 Ion ring, 2 Lenticular anvil, 3 Dry lightning, 4 Ash rays)',
+  default: 0, min: 0, max: 4, step: 1, choices: [0, 1, 2, 3, 4], deferred: true,
+})
+/**
+ * The volcanic skies' own settings (#1373, second pass). All are uniforms: a change builds no shader.
+ * They belong to the world, so a room sees one sky, and reset with the recipe like the sky's choice.
+ */
+export const volcanicSkySeed = defineParam<number>({
+  id: 'weather.volcanicSkySeed', group: 'Weather', scope: 'world',
+  label: 'Volcanic sky seed (0 follows the world)', default: 0, min: 0, max: 9999, step: 1,
+})
+export const volcanicSkyLight = defineParam<number>({
+  id: 'weather.volcanicSkyLight', group: 'Weather', scope: 'world',
+  label: 'Volcanic sky: sun and moon light on cloud and ash', default: 1, min: 0, max: 3, step: 0.05,
+})
+export const volcanicSkyGlow = defineParam<number>({
+  id: 'weather.volcanicSkyGlow', group: 'Weather', scope: 'world',
+  label: 'Volcanic sky: vent glow and embers', default: 1, min: 0, max: 3, step: 0.05,
+})
+export const volcanicSkyDensity = defineParam<number>({
+  id: 'weather.volcanicSkyDensity', group: 'Weather', scope: 'world',
+  label: 'Volcanic sky: cloud, ash and plume density', default: 1, min: 0.25, max: 2, step: 0.05,
+})
+export const volcanicRingTilt = defineParam<number>({
+  id: 'weather.volcanicRingTilt', group: 'Weather', scope: 'world',
+  label: 'Ion ring: tilt (degrees)', default: 0, min: -35, max: 35, step: 1,
+})
+export const volcanicRingBrightness = defineParam<number>({
+  id: 'weather.volcanicRingBrightness', group: 'Weather', scope: 'world',
+  label: 'Ion ring: brightness', default: 1, min: 0, max: 3, step: 0.05,
+})
+export const volcanicLenticularCaps = defineParam<number>({
+  id: 'weather.volcanicLenticularCaps', group: 'Weather', scope: 'world',
+  label: 'Lenticular anvil: caps in the stack', default: 3, min: 1, max: 3, step: 1,
+})
+export const volcanicStormRate = defineParam<number>({
+  id: 'weather.volcanicStormRate', group: 'Weather', scope: 'world',
+  // No faster than 2: the thunder of a stroke must arrive inside its own window (WorldAudio.thunder).
+  label: 'Dry lightning: strokes (1 is one every 12 s)', default: 1, min: 0.25, max: 2, step: 0.05,
+})
+export const volcanicAshRays = defineParam<number>({
+  id: 'weather.volcanicAshRays', group: 'Weather', scope: 'world',
+  label: 'Ash layers: light shafts', default: 1, min: 0, max: 3, step: 0.05,
+})
+/** Every setting above, for the lists that reset or share a world's sky. */
+export const VOLCANIC_SKY_SETTINGS: readonly string[] = [
+  volcanicSkySeed, volcanicSkyLight, volcanicSkyGlow, volcanicSkyDensity, volcanicRingTilt,
+  volcanicRingBrightness, volcanicLenticularCaps, volcanicStormRate, volcanicAshRays,
+].map(p => p.def.id)
+
+export const spindrift = defineParam<number>({
+  id: 'weather.spindrift', label: 'Blowing snow and ice crystals (0 off, 1 light, 2 full)', group: 'Weather', scope: 'client',
+  default: 2, min: 0, max: 2, step: 1,
+})
+export const seaDrift = defineParam<number>({
+  id: 'weather.seaDrift', label: 'Low winding snow drift over a frozen sea (0 off, 1 on)', group: 'Weather', scope: 'client',
+  default: 1, min: 0, max: 1, step: 1,
+})
+export const sandGusts = defineParam<number>({
+  id: 'weather.sandGusts', label: 'Wind-transport sand gusts on Desert and Mars (0 off, 1 light, 2 full)', group: 'Weather', scope: 'client',
+  default: 2, min: 0, max: 2, step: 1,
+})
+
 export const localizedThermals = defineParam<number>({
   id: 'weather.localizedThermals', label: 'Localized thermals', group: 'Weather', scope: 'world',
   default: 1, min: 0, max: 1, step: 1,
@@ -283,16 +392,54 @@ export const thermalClimb = defineParam<number>({
   default: 5, min: 1, max: 8, step: 0.1,
 })
 
+export const waterWakeCaustics = defineParam<number>({
+  id: 'water.wakeCaustics', label: 'Wake and splash caustics', group: 'Water', scope: 'client',
+  default: 0, min: 0, max: 1, step: 1,
+})
+
+/** Strength of the vehicle contact patch when both real shadow paths are off. */
+export const vehicleGroundShade = defineParam({
+  id: 'vehicle.groundShade', label: 'Vehicle ground shade', group: 'Graphics', scope: 'client',
+  default: 0, min: 0, max: 1, step: 0.01,
+})
+
 /** Altitude of the lava or sea surface in metres. */
 export const worldLavaAltitude = defineParam({
   id: 'world.lavaAltitude', label: 'Sea level (m)', group: 'World', scope: 'world',
   default: 0, min: -80, max: 60, step: 0.5,
 })
 
+const snowFinish = { group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 0.01 } as const
+export const snowRidges = defineParam({ ...snowFinish, id: 'terrain.snowRidges', label: 'Snow ridge relief' })
+export const snowGlaze = defineParam({ ...snowFinish, id: 'terrain.snowGlaze', label: 'Snow glaze in hollows' })
+export const snowGlints = defineParam({ ...snowFinish, id: 'terrain.snowGlints', label: 'Snow crystal glints' })
+/**
+ * Sun-driven microfacet snow glints (#1473): 1 evaluates seeded crystal facets against the sun
+ * half-vector inside direct lighting so crystals flash with sun motion and vanish in shadows;
+ * 0 keeps the earlier view-only glints. A quality level sets it (src/core/quality.ts).
+ */
+export const snowSunGlints = defineParam({
+  id: 'terrain.snowSunGlints', label: 'Sunlit snow crystal glints', group: 'Terrain', scope: 'client',
+  default: 1, min: 0, max: 1, step: 1,
+})
+
+export const seaIceGlint = defineParam<number>({
+  id: 'terrain.seaIceGlint', label: 'Sea ice highlight facets', group: 'Terrain', scope: 'client',
+  default: 1, min: 0, max: 1, step: 1,
+})
+
 /** Shared terrain seed. A world is a seed plus a parameter set. */
 export const worldSeed = defineParam({
   id: 'world.seed', label: 'Seed', group: 'World', scope: 'world',
   default: 1, min: 1, max: 999999, step: 1, deferred: true,
+})
+
+/** Seconds from room time to the Desert families' timetable. A visitor
+ * opening a world on a ride sets it once. Later arrivals read the same
+ * value without moving the sun or any other animal's clock. */
+export const lizardOffset = defineParam<number>({
+  id: 'fauna.lizardOffset', label: 'Desert lizard clock (s)', group: 'World: Animals', scope: 'world',
+  default: 0, min: -288, max: 288, hidden: true,
 })
 
 /**
@@ -341,9 +488,9 @@ export const botFlipBoldness = defineParam({
 })
 
 /** Numeric IDs also appear in exported personal settings. ID 1 is reserved for legacy Frost. */
-export const GLASS_LIQUID = 0, GLASS_FLAT = 2
+export const GLASS_LIQUID = 0, GLASS_FLAT = 2, GLASS_HOLODECK = 3
 export const glassStyle = defineParam<number>({
-  id: 'hud.glass', label: 'Style', group: 'Interface', scope: 'client', default: GLASS_FLAT, min: GLASS_LIQUID, max: GLASS_FLAT, step: 1,
+  id: 'hud.glass', label: 'Style', group: 'Interface', scope: 'client', default: GLASS_HOLODECK, min: GLASS_LIQUID, max: GLASS_HOLODECK, step: 1,
 })
 export const surfaceCoverage = defineParam<number>({
   id: 'hud.surfaceCoverage', label: 'Tint', group: 'Interface', scope: 'client', default: 65, min: 0, max: 100, step: 1,
@@ -379,6 +526,26 @@ export const vehicleAirArmLanding = defineParam({
 export const vehicleEbrakeDriftTrial = defineParam<boolean>({
   id: 'vehicle.ebrakeDriftTrial', label: 'Longer e-brake drift (trial)', group: 'Vehicle', scope: 'world',
   default: false,
+})
+/**
+ * Omni-angle tire-to-terrain collision and rotational self-righting torque (#1270).
+ * Gives every wheeled vehicle physical omni-directional tire support when rolled, inverted, or
+ * scraping steep banks/cliffs, and applies real contact-plane tread traction at the contact lever
+ * arm (`r x F`) so spinning and steering tyres physically roll the vehicle back onto its wheels.
+ */
+export const vehicleOmniTireCollision = defineParam<number>({
+  id: 'vehicle.omniTireCollision', label: 'Omni-angle tyre collision', group: 'Vehicle', scope: 'world',
+  default: 1, min: 0, max: 1, step: 1,
+})
+/** Multiplier on omni-angle tyre rotational traction force during off-camber and side-lying contacts (#1270). */
+export const vehicleOmniTireTorque = defineParam<number>({
+  id: 'vehicle.omniTireTorque', label: 'Omni-angle tyre righting torque', group: 'Vehicle', scope: 'world',
+  default: 1, min: 0, max: 2.5, step: 0.05,
+})
+/** Pneumatic sidewall and omni-angle tyre contact stiffness scale (#1270). */
+export const vehicleOmniTireStiffness = defineParam<number>({
+  id: 'vehicle.omniTireStiffness', label: 'Omni-angle tyre stiffness', group: 'Vehicle', scope: 'world',
+  default: 1, min: 0.4, max: 2, step: 0.05,
 })
 /** Airborne gyroscopic roll authority (rad/s²) from steered spinning wheels (#513). */
 export const buggyAirGyroRoll = defineParam({
@@ -429,4 +596,80 @@ export const zorbMaglevLevel = defineParam({
 export const zorbMaglevBank = defineParam({
   id: 'zorb.maglevBank', label: 'Tethered Zorb turn bank', group: 'Zorb', scope: 'world',
   default: 0.45, min: 0, max: 1.2, step: 0.05,
+})
+
+/**
+ * Tyre grip multiplier on Glacial's snowy/opaline glacier land terrain and frozen inland lakes (#1277).
+ * Moderately increased from 0.35 to 0.55 so driving, turning, climbing, and braking on Glacial snow
+ * feel confident and responsive while keeping a pleasant wintry slide relative to dry ground (1.0).
+ */
+export const surfaceIceGrip = defineParam({
+  id: 'surface.grip.ice', label: 'Tyre grip on ice', group: 'Surfaces', scope: 'world',
+  default: 0.55, min: 0.05, max: 1.5, step: 0.05,
+})
+/** Floating slabs rock under the vehicle. The fixed sea around them is skating ice (#1403). */
+export const surfaceIceSlabGrip = defineParam({
+  id: 'surface.grip.iceSlab', label: 'Tyre grip on floating ice slabs', group: 'Surfaces', scope: 'world',
+  default: 0.9, min: 0.05, max: 1.5, step: 0.05,
+})
+export const surfaceIceSlabFriction = defineParam({
+  id: 'surface.friction.iceSlab', label: 'Collider friction on floating ice slabs', group: 'Surfaces', scope: 'world',
+  default: 0.45, min: 0.05, max: 1.0, step: 0.05,
+})
+export const surfaceSeaIceGrip = defineParam({
+  id: 'surface.grip.seaIce', label: 'Tyre grip on the frozen sea', group: 'Surfaces', scope: 'world',
+  default: 0.25, min: 0.05, max: 1.5, step: 0.05,
+})
+export const surfaceSeaIceFriction = defineParam({
+  id: 'surface.friction.seaIce', label: 'Collider friction on the frozen sea', group: 'Surfaces', scope: 'world',
+  default: 0.06, min: 0.05, max: 1.0, step: 0.01,
+})
+
+/**
+ * Organic asymmetric celestial convergence alignment (#1616, #1671).
+ * 0 is OFF (default, strictly zero-delta normal orbital ephemeris and identical channel parity).
+ * Values in (0, 1] smoothly gather 3 bodies in an asymmetric non-collinear composition above
+ * the horizon with varied sizes, altitudes, and coherent crescent-to-gibbous lighting.
+ */
+export const skyConvergence = defineParam({
+  id: 'sky.convergence',
+  label: 'Celestial convergence (0 off, 1 aligned)',
+  group: 'Sky',
+  scope: 'client',
+  default: 0,
+  min: 0,
+  max: 1,
+  step: 0.005,
+})
+
+/**
+ * Composition selector for celestial convergence when sky.convergence > 0 (#1671):
+ * 0 = organic-triad (asymmetric 3-body convergence with glacial moon, default),
+ * 1 = ringed-conjunction (close ice-ringed pair + distant high wanderer),
+ * 2 = glacial-moon-triad (prominent cratered glacial moon + two distant worlds).
+ */
+export const skyConvergenceStyle = defineParam({
+  id: 'sky.convergenceStyle',
+  label: 'Celestial convergence layout (0 triad, 1 ringed, 2 moon)',
+  group: 'Sky',
+  scope: 'client',
+  default: 0,
+  min: 0,
+  max: 2,
+  step: 1,
+})
+
+/**
+ * Canonical procedural overhead icy planetary ring arch on Glacial (Sylnathea) (#1671, #1678).
+ * 1 is full default strength; 0 suppresses the overhead arch cleanly (also serves as A/B GPU probe switch).
+ */
+export const skyGlacialRing = defineParam({
+  id: 'sky.glacialRing',
+  label: 'Glacial icy ring arch (0 off, 1 full)',
+  group: 'Sky',
+  scope: 'client',
+  default: 1,
+  min: 0,
+  max: 1,
+  step: 0.05,
 })

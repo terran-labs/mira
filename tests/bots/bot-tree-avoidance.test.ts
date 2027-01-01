@@ -7,15 +7,19 @@
  *     world-wrap seam accuracy, fast query latency).
  *  2. Dense synthetic tree-slalom corridor for BOTH `Mind` (roam/Daydream) and `BotBrain` ('chase'),
  *     including nose-against-trunk escape recovery.
- *  3. Real Alpine rev-1 forested groves on seeds 373048 and 1 (real `data.trees` + Rapier trunk
+ *  3. Real Alpine rev-1 forested groves on seeds 373048, 1 and 90210 (real `data.trees` + Rapier trunk
  *     colliders), comparing trunk impacts before vs after local avoidance.
  */
+import { writeFileSync } from 'node:fs'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { Scene, Vector3 } from 'three/webgpu'
 import { params } from '../../shared/params'
 import type { Game } from '../../src/core/Game'
 import { emptyInput } from '../../src/core/Input'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, createWorld, groups, initPhysics } from '../../src/core/physics'
+import { Hovercraft } from '../../src/vehicles/Hovercraft'
+import { createHovercraftPilot } from '../../src/bots/pilot/hovercraft'
+import { AstraFloraPhysics } from '../../src/world/terrain/astraFloraPhysics'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { BotBrain, type BotTerrain } from '../../src/bots/BotBrain'
 import { Mind } from '../../src/bots/mind/Mind'
@@ -25,6 +29,7 @@ import * as botParams from '../../src/bots/params'
 import { sierraPlaytestURL } from '../../src/dev/theLab/alpine/entry'
 import { applyWorldLink } from '../../src/world/planets'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
+import { forEachTreeSolidNear, treeCollider } from '../../src/world/terrain/trees'
 import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -65,8 +70,8 @@ function flatTrunkTerrain(world: RAPIER.World, trunks: readonly TrunkSpec[], inc
   }
 }
 
-const alpineCache = new Map<1 | 373048, TerrainData>()
-function alpineData(seed: 1 | 373048): TerrainData {
+const alpineCache = new Map<number, TerrainData>()
+function alpineData(seed: number): TerrainData {
   let d = alpineCache.get(seed)
   if (!d) {
     applyWorldLink(sierraPlaytestURL(new URL('https://example.test/lab.html'), seed).searchParams.get('world')!)
@@ -152,7 +157,7 @@ function hullContactsTrunk(
   return ex * ex + ez * ez < cr * cr
 }
 
-function runAlpineGroveDrive(seed: 1 | 373048, enableAvoidance: boolean) {
+function runAlpineGroveDrive(seed: number, enableAvoidance: boolean, hover = false) {
   const data = alpineData(seed)
   const sampler = new HeightSampler(data)
   const grid = buildSolidObstacleGrid(data, true)
@@ -161,16 +166,16 @@ function runAlpineGroveDrive(seed: 1 | 373048, enableAvoidance: boolean) {
   const world = createWorld(9.81)
   try {
     createTerrainCollider(world, data)
-    // Plant real Rapier capsule colliders for every solid trunk within 150 m of the corridor.
+    // Use the same colliders and probe masks as a drive. A capsule at the grid
+    // centre used to put the wheels on a trunk the real suspension ignores.
     const localTrunks: TrunkSpec[] = []
+    const stems = new Set<number>()
     const midX = (corridor.startX + corridor.goalX) * 0.5
     const midZ = (corridor.startZ + corridor.goalZ) * 0.5
-    grid.forEachNear(midX, midZ, 120, (ox, oz, r) => {
-      localTrunks.push({ x: ox, z: oz, r })
-      const ty = sampler.heightAt(ox, oz)
-      world.createCollider(
-        RAPIER.ColliderDesc.capsule(2.2, r).setTranslation(ox, ty + 2.2, oz).setFriction(0.25).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)),
-      )
+    forEachTreeSolidNear(data, true, midX, midZ, 120, solid => {
+      const collider = world.createCollider(treeCollider(solid, solid.shape === 'cylinder'))
+      stems.add(collider.handle)
+      localTrunks.push({ x: solid.x, z: solid.z, r: solid.radius })
     })
 
     const terrain: BotTerrain = {
@@ -187,19 +192,24 @@ function runAlpineGroveDrive(seed: 1 | 373048, enableAvoidance: boolean) {
     const game = { world, scene: new Scene(), tick: 0, input: { state: emptyInput() } } as unknown as Game
     const heading = Math.atan2(-(corridor.goalX - corridor.startX), -(corridor.goalZ - corridor.startZ))
     const startY = sampler.heightAt(corridor.startX, corridor.startZ) + 1.2
-    const buggy = new MiraBuggy(game, terrain, new Vector3(corridor.startX, startY, corridor.startZ), heading)
+    const start = new Vector3(corridor.startX, startY, corridor.startZ)
+    const buggy = hover ? new Hovercraft(game, terrain, start, heading) : new MiraBuggy(game, terrain, start, heading)
     buggy.id = `alpine-${seed}`
     buggy.isLocal = false
     buggy.botDriven = true
-    const pilot = createGroundPilot(buggy, terrain)
+    const pilot = hover ? createHovercraftPilot(buggy, terrain, world) : createGroundPilot(buggy, terrain)
     const mind = new Mind(buggy, terrain, pilot, { seed: `alpine-trees:${seed}`, navigator })
     mind.hold({ x: corridor.goalX, y: sampler.heightAt(corridor.goalX, corridor.goalZ), z: corridor.goalZ }, 8, 45)
 
     // Count distinct trunk impacts using the actual chassis hull (nose/center/tail) and monitor progress.
     const hitTrunks = new Set<number>()
+    const trace: number[][] = []
+    let fastestContact = 0, boxFrames = 0
     let contactFrames = 0
     let minGoalDist = Infinity
     for (let step = 0; step < 1300; step++) {
+      const v = buggy.body.linvel()
+      const speed = Math.hypot(v.x, v.z)
       mind.step(DT, buggy.input)
       buggy.fixedUpdate(DT)
       world.step()
@@ -208,18 +218,31 @@ function runAlpineGroveDrive(seed: 1 | 373048, enableAvoidance: boolean) {
       const q = buggy.body.rotation()
       const gd = Math.hypot(p.x - corridor.goalX, p.z - corridor.goalZ)
       if (gd < minGoalDist) minGoalDist = gd
-      for (let i = 0; i < localTrunks.length; i++) {
-        const t = localTrunks[i]
-        if (hullContactsTrunk(p, q, t.x, t.z, t.r)) {
-          hitTrunks.add(i)
-          contactFrames++
-        }
+      let touching = false
+      for (let i = 0; i < buggy.body.numColliders(); i++) {
+        const hull = buggy.body.collider(i)
+        if (hull.isSensor()) continue
+        world.contactPairsWith(hull, other => {
+          if (!stems.has(other.handle)) return
+          world.contactPair(hull, other, m => {
+            if (m.numSolverContacts() === 0) return
+            touching = true
+            hitTrunks.add(other.handle)
+          })
+        })
       }
+      if (touching) {
+        contactFrames++
+        fastestContact = Math.max(fastestContact, speed)
+      }
+      if (localTrunks.some(t => hullContactsTrunk(p, q, t.x, t.z, t.r))) boxFrames++
+      if (process.env.GROVE_TRACE && enableAvoidance) trace.push([p.x, p.z, speed, touching ? 1 : 0])
       if (gd < 10) break
     }
     const end = buggy.body.translation()
     const travelled = Math.hypot(end.x - corridor.startX, end.z - corridor.startZ)
-    return { hitCount: hitTrunks.size, contactFrames, minGoalDist, travelled, corridorTrunks: corridor.trunks }
+    if (trace.length) writeFileSync(process.env.GROVE_TRACE + '/grove-' + seed + (hover ? '-hover' : '') + '.json', JSON.stringify({ seed, corridor, localTrunks, trace }))
+    return { hitCount: hitTrunks.size, contactFrames, fastestContact, boxFrames, minGoalDist, travelled, corridorTrunks: corridor.trunks }
   } finally {
     world.free()
   }
@@ -267,6 +290,47 @@ describe('bot and Daydream tree-trunk avoidance (#762)', () => {
     const elapsedMs = performance.now() - t0
     expect(visited).toBeGreaterThan(0)
     expect(elapsedMs).toBeLessThan(250)
+  })
+
+  it('keeps cruising on clear ground beside a roadside trunk', () => {
+    const world = createWorld(9.81)
+    const stand = new AstraFloraPhysics(world, 1024)
+    try {
+      const terrain = flatTrunkTerrain(world, [], false)
+      const game = { world, scene: new Scene(), tick: 0, input: { state: emptyInput() } } as unknown as Game
+      const buggy = new MiraBuggy(game, terrain, new Vector3(0, 1, 0), 0)
+      const pilot = createGroundPilot(buggy, terrain)
+      let cruise = 0
+      const drive = pilot.drive.bind(pilot)
+      pilot.drive = (goal, input, dt) => {
+        cruise = goal.speed
+        return drive(goal, input, dt)
+      }
+      function speed() {
+        const mind = new Mind(buggy, terrain, pilot, { seed: 'roadside' })
+        mind.hold({ x: 0, y: 0, z: -92 }, 6, 40)
+        mind.step(DT, buggy.input)
+        return cruise
+      }
+      const open = speed()
+      expect(open).toBeGreaterThan(0)
+      for (const x of [3, 4, 6, 8.4]) {
+        for (const z of [-15, 0]) {
+          stand.setSites(1024, [{ x, z, y: 0, radius: 0.45, height: 8 }], [])
+          expect(speed()).toBe(open)
+        }
+      }
+      console.log('roadside cruise', open, cruise)
+    } finally {
+      stand.dispose()
+      world.free()
+    }
+  })
+
+  it('the Hovercraft can cross an Alpine grove with its own pilot', () => {
+    const drive = runAlpineGroveDrive(373048, true, true)
+    console.log('hovercraft grove', drive)
+    expect(drive.minGoalDist).toBeLessThan(15)
   })
 
   it('swerves Mind (roam / Daydream) cleanly through a dense synthetic tree slalom with zero trunk collisions', () => {
@@ -392,14 +456,15 @@ describe('bot and Daydream tree-trunk avoidance (#762)', () => {
     }
   })
 
-  it.each([373048, 1] as const)('threads real forested Alpine rev-1 groves cleanly on seed %i without ramming trunks', (seed) => {
+  it.each([373048, 1, 90210] as const)('threads real forested Alpine rev-1 groves cleanly on seed %i without ramming trunks', (seed) => {
     const before = runAlpineGroveDrive(seed, false)
     const after = runAlpineGroveDrive(seed, true)
-    console.log(`[bot-trees] seed=${seed} trunks=${after.corridorTrunks}: BEFORE hits=${before.hitCount} (frames=${before.contactFrames}, minDist=${before.minGoalDist.toFixed(1)} m) -> AFTER hits=${after.hitCount} (frames=${after.contactFrames}, minDist=${after.minGoalDist.toFixed(1)} m, travelled=${after.travelled.toFixed(1)} m)`)
+    console.log(`[bot-trees] seed=${seed} trunks=${after.corridorTrunks}: BEFORE hits=${before.hitCount} (frames=${before.contactFrames}, minDist=${before.minGoalDist.toFixed(1)} m) -> AFTER hits=${after.hitCount} (frames=${after.contactFrames}, minDist=${after.minGoalDist.toFixed(1)} m, travelled=${after.travelled.toFixed(1)} m, peak=${after.fastestContact.toFixed(2)} m/s, box=${after.boxFrames})`)
     // Before avoidance, bots slam into grove trunks and stall; after avoidance, they thread all
     // the way through the 110 m Alpine grove with dramatically fewer trunk contacts and zero pinning.
     expect(before.hitCount, `seed ${seed}: baseline should encounter grove trunks`).toBeGreaterThanOrEqual(1)
     expect(before.minGoalDist, `seed ${seed}: baseline should stall before reaching goal`).toBeGreaterThan(20)
+    expect(after.fastestContact, 'no impact above walking pace').toBeLessThanOrEqual(1.5)
     expect(after.contactFrames, `seed ${seed}: trunk contact frames should drop sharply`).toBeLessThan(before.contactFrames * 0.4)
     expect(after.minGoalDist, `seed ${seed}: bot should reach the far side of the Alpine grove`).toBeLessThan(15)
     expect(after.travelled, `seed ${seed}: bot should traverse the full grove without pinning`).toBeGreaterThan(90)

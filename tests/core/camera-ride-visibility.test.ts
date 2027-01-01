@@ -3,26 +3,27 @@ import { BoxGeometry, GLSLNodeBuilder, Group, InstancedMesh, type Material, Matr
 import { float, uv, vec3, vec4 } from 'three/tsl'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { params } from '../../shared/params'
-import { ChaseCamera, camMode, cockpitZoomDial, type CameraVehicle } from '../../src/core/ChaseCamera'
+import { ChaseCamera, camMode, type CameraVehicle } from '../../src/core/ChaseCamera'
 import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
-import { cameraModeToastText } from '../../src/ui/ToastStack'
-import { cameraHelp } from '../../src/ui/VehicleHelp'
-import { DESCRIPTIONS } from '../../src/ui/inspector/descriptions'
 import { RideHullOverlayPass, buildRideOverlayCompositeNode } from '../../src/fx/post/rideHullOverlay'
 import {
   RIDE_FADE_NONE,
   RIDE_HULL_LAYER,
+  RIDE_VIGNETTE_FEATHER,
+  RIDE_VIGNETTE_INNER_DEFAULT,
+  RIDE_VIGNETTE_OUTER_DEFAULT,
   RideVehicleLook,
   RideVisibilityPreference,
   applyInlineRideFade,
-  markRideInterior,
   resetRideOverlayState,
   rideCentreClear,
   rideEdgeClear,
   rideOverlayState,
   rideVehicleVisibility,
   rideVignetteClear,
+  rideVignetteOpacity,
+  rideVignetteSize,
   rideVisibilityMix,
 } from '../../src/vehicles/effects/rideVisibility'
 import { HoverBody } from '../../src/vehicles/hover/HoverBody'
@@ -43,54 +44,103 @@ afterEach(() => {
   vi.unstubAllGlobals()
   params.set(id, rideVehicleVisibility.def.default)
   params.set(camMode.def.id, 0)
-  params.set(rideCentreClear.def.id, 0)
-  params.set(rideEdgeClear.def.id, 0)
+  params.set(rideCentreClear.def.id, rideCentreClear.def.default)
+  params.set(rideEdgeClear.def.id, rideEdgeClear.def.default)
+  params.set(rideVignetteSize.def.id, rideVignetteSize.def.default)
   resetRideOverlayState()
 })
 
 describe('ride vehicle visibility and isolated outer contour (#653)', () => {
-  it('holds the 100% opaque, ~50% translucent ghost, and aggressive low-end contour curves', () => {
-    expect(rideVisibilityMix(100)).toEqual({ solid: 1, contour: 0 })
-    expect(rideVisibilityMix(0)).toEqual({ solid: 0, contour: 0 })
-    expect(Object.keys(rideVisibilityMix(25))).toEqual(['solid', 'contour'])
+  it('keeps the road clear and the rim visible, with a continuous fade from native paint (#1452)', () => {
+    const opacity = (percent: number) => {
+      const { solid } = rideVisibilityMix(percent)
+      const { centre, edge } = rideVignetteClear(percent)
+      return [solid * (1 - centre), solid * (1 - edge)]
+    }
+    const [centre, edge] = opacity(80)
+    expect(centre).toBeGreaterThanOrEqual(0.04)
+    expect(centre).toBeLessThanOrEqual(0.10)
+    expect(edge).toBeGreaterThanOrEqual(0.80)
+    expect(edge).toBeLessThanOrEqual(0.88)
+    expect(opacity(0)).toEqual([0, 0])
+    expect(opacity(100)).toEqual([1, 1])
+    expect(Math.min(...opacity(99))).toBeGreaterThan(0.98)
+    expect(rideVignetteClear(80, 25, 75)).toEqual({ centre: 0.25, edge: 0.75 })
+  })
 
-    // 99% drops immediately below 0.995 so HeadlampBatch physical lamp blobs hide the instant fade starts.
-    expect(rideVisibilityMix(99).solid).toBeLessThan(0.995)
+  it('doubles the central clear vignette radius to ~2x with smooth feathering and propagates camera.rideVignetteSize to hull and inline fade (#1689)', () => {
+    const inner = rideVignetteSize.def.default / 100
+    expect(inner).toBeCloseTo(RIDE_VIGNETTE_INNER_DEFAULT, 6)
+    expect(inner).toBeGreaterThanOrEqual(0.6)
+    expect(RIDE_VIGNETTE_OUTER_DEFAULT).toBeCloseTo(inner + RIDE_VIGNETTE_FEATHER, 6)
 
-    // ~50%: translucent single-layer ghost (~0.42 solid; ~0.13 centre / ~0.38 edge with beta 70/10 vignette).
-    const at50 = rideVisibilityMix(50)
-    expect(at50.solid).toBeCloseTo(0.42, 4)
-    const vig50 = rideVignetteClear(50, 70, 10)
-    expect(at50.solid * (1 - vig50.centre)).toBeCloseTo(0.126, 2)
-    expect(at50.solid * (1 - vig50.edge)).toBeCloseTo(0.378, 2)
+    const { solid } = rideVisibilityMix(80)
+    const { centre, edge } = rideVignetteClear(80)
 
-    // Solid reaches 0 cleanly by 18% and stays monotonic across 0..100%.
-    expect(rideVisibilityMix(18).solid).toBe(0)
-    let prevSolid = 1
-    for (let p = 100; p >= 0; p -= 1) {
-      const { solid } = rideVisibilityMix(p)
-      expect(solid, `monotonic solid at ${p}%`).toBeLessThanOrEqual(prevSolid + 1e-12)
-      prevSolid = solid
+    // Entire expanded central window (up to inner = 0.66) stays cleared at centreClear,
+    // doubling the prior 0.33 radius sightline while feathering smoothly out to outer = 1.32.
+    const atCentre = rideVignetteOpacity(0, solid, centre, edge, inner)
+    const atOldEdge = rideVignetteOpacity(0.58, solid, centre, edge, inner)
+    const atInner = rideVignetteOpacity(inner, solid, centre, edge, inner)
+    const atMidFeather = rideVignetteOpacity(inner + RIDE_VIGNETTE_FEATHER * 0.5, solid, centre, edge, inner)
+    const atOuter = rideVignetteOpacity(RIDE_VIGNETTE_OUTER_DEFAULT, solid, centre, edge, inner)
+    expect(atOldEdge).toBeCloseTo(atCentre, 6)
+    expect(atInner).toBeCloseTo(atCentre, 6)
+    expect(atMidFeather).toBeGreaterThan(atInner + 0.2)
+    expect(atMidFeather).toBeLessThan(atOuter - 0.2)
+    expect(atOuter).toBeCloseTo(solid * (1 - edge), 6)
+
+    // Monotonic, smooth feathering across the entire radial span with no hard step jump.
+    let prev = atCentre
+    for (let i = 1; i <= 140; i++) {
+      const r = i * 0.01
+      const cur = rideVignetteOpacity(r, solid, centre, edge, inner)
+      expect(cur).toBeGreaterThanOrEqual(prev - 1e-12)
+      expect(cur - prev).toBeLessThan(0.03)
+      prev = cur
     }
 
-    // Outer contour eases in below 72%, peaks near 38..42% (~0.85), and fades aggressively below 38%.
-    expect(rideVisibilityMix(72).contour).toBe(0)
-    expect(rideVisibilityMix(40).contour).toBeCloseTo(0.85, 2)
-    expect(rideVisibilityMix(20).contour).toBeLessThan(0.35)
-    expect(rideVisibilityMix(20).contour).toBeGreaterThan(0.15)
-    expect(rideVisibilityMix(10).contour).toBeLessThan(0.12)
-    expect(rideVisibilityMix(10).contour).toBeGreaterThan(0)
-    expect(rideVisibilityMix(0).contour).toBe(0)
+    // Live parameter propagates to both RIDE_HULL_LAYER overlay state and inline transparent rideFade.w.
+    const hull = new Mesh(new BoxGeometry(), new MeshStandardNodeMaterial({ color: 0x336699 }))
+    const glassMat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false })
+    applyInlineRideFade(glassMat, 'alpha')
+    const glass = new Mesh(new BoxGeometry(), glassMat)
+    const root = new Group().add(hull, glass)
+    const look = new RideVehicleLook()
+    look.select({ object: root, colors: { accent: 0x49e6ff, body: 0x112231 } })
+    try {
+      params.set(rideVignetteSize.def.id, 66)
+      look.apply(80)
+      expect(rideOverlayState.vignetteInner).toBeCloseTo(0.66, 6)
+      expect((glass.userData.rideFade as { w: number }).w).toBeCloseTo(0.66, 6)
 
-    // Smooth vignette ramp eases out from 0 at 100% to full strength at 55%.
+      params.set(rideVignetteSize.def.id, 50)
+      look.apply(80)
+      expect(rideOverlayState.vignetteInner).toBeCloseTo(0.5, 6)
+      expect((glass.userData.rideFade as { w: number }).w).toBeCloseTo(0.5, 6)
+    } finally {
+      look.dispose()
+      hull.geometry.dispose()
+      ;(hull.material as Material).dispose()
+      glass.geometry.dispose()
+      glassMat.dispose()
+    }
+  })
+
+  it('is solid at 100%, gone at 0% and only ever fades in between', () => {
+    expect(rideVisibilityMix(100)).toEqual({ solid: 1, contour: 0 })
+    expect(rideVisibilityMix(0)).toEqual({ solid: 0, contour: 0 })
+    // Lamp blobs are drawn until the hull is under 0.995 solid: the first step off 100% must hide them.
+    expect(rideVisibilityMix(99).solid).toBeLessThan(0.995)
+    let prevSolid = 1
+    for (let p = 100; p >= 0; p -= 1) {
+      const { solid, contour } = rideVisibilityMix(p)
+      expect(solid, `monotonic solid at ${p}%`).toBeLessThanOrEqual(prevSolid + 1e-12)
+      expect(contour, `contour at ${p}%`).toBeGreaterThanOrEqual(0)
+      prevSolid = solid
+    }
+    // At 100% nothing is cleared, whatever the two clear settings say.
     expect(rideVignetteClear(100, 70, 10)).toEqual({ centre: 0, edge: 0 })
-    expect(rideVignetteClear(99, 70, 10).centre).toBeLessThan(0.02)
-    expect(rideVignetteClear(55, 70, 10)).toEqual({ centre: 0.7, edge: 0.1 })
-
-    // Global Ride visibility default is 80% (#679) and calibrated ride vignette is unified across beta and production (#680).
-    expect(rideVehicleVisibility.def.default).toBe(80)
-    expect(rideCentreClear.def.default).toBe(70)
-    expect(rideEdgeClear.def.default).toBe(10)
   })
 
   it('restores 100% native opaque PBR with shadows at 100% even when rideCentreClear is 70', () => {
@@ -112,7 +162,7 @@ describe('ride vehicle visibility and isolated outer contour (#653)', () => {
       expect(hull.castShadow).toBe(false)
       expect(hull.receiveShadow).toBe(true)
       expect(hull.material).toBe(pbr)
-      expect(object.userData.rideSolid).toBeCloseTo(0.42, 4)
+      expect(object.userData.rideSolid).toBeCloseTo(rideVisibilityMix(50).solid, 6)
 
       look.apply(100)
       expect(rideOverlayState.active).toBe(false)
@@ -168,7 +218,7 @@ describe('ride vehicle visibility and isolated outer contour (#653)', () => {
     }
   })
 
-  it('shares ride visibility globally across all vehicles with an 80% default and persists across reload (#679)', () => {
+  it('shares ride visibility globally across all vehicles and persists across reload (#679)', () => {
     const entries = new Map<string, string>([
       // Legacy per-vehicle entries must not pin players back to 100% or cause per-vehicle resets.
       ['mira.camera.rideVehicleVisibility.buggy', '100'],
@@ -181,7 +231,7 @@ describe('ride vehicle visibility and isolated outer contour (#653)', () => {
     params.set(id, rideVehicleVisibility.def.default)
     const prefs = new RideVisibilityPreference()
     prefs.select('buggy')
-    expect(rideVehicleVisibility.value).toBe(80)
+    expect(rideVehicleVisibility.value).toBe(rideVehicleVisibility.def.default)
 
     params.set(id, 40)
     for (const kind of ['omega', 'cyber', 'hovercraft', 'jet', 'rey', 'buggy']) {
@@ -191,7 +241,7 @@ describe('ride vehicle visibility and isolated outer contour (#653)', () => {
     expect(entries.get('mira.camera.rideVehicleVisibility')).toBe('40')
     prefs.dispose()
 
-    // Simulate a fresh page load starting from the default 80%.
+    // Simulate a fresh page load starting from the default.
     params.set(id, rideVehicleVisibility.def.default)
     const reloaded = new RideVisibilityPreference()
     expect(rideVehicleVisibility.value).toBe(40)
@@ -263,7 +313,7 @@ describe('ride vehicle visibility and isolated outer contour (#653)', () => {
       expect(localMesh.layers.mask).toBe(1)
       expect(localMesh.material).toBe(sharedMat)
       expect(remoteMesh.material).toBe(sharedMat)
-      expect(localMesh.userData.rideFade).toMatchObject({ x: rideVisibilityMix(50).solid, y: 0.7, z: 0.1 })
+      expect(localMesh.userData.rideFade).toMatchObject({ x: rideVisibilityMix(50).solid, y: rideVignetteClear(50, 70, 10).centre, z: rideVignetteClear(50, 70, 10).edge })
       expect(remoteMesh.userData.rideFade).toBeUndefined()
       expect(RIDE_FADE_NONE).toMatchObject({ x: 1, y: 0, z: 0 })
 
@@ -372,19 +422,6 @@ describe('ride vehicle visibility and isolated outer contour (#653)', () => {
       geom.dispose()
       pass.dispose()
     }
-  })
-
-  it('uses "Ride" instead of "Cockpit" and unified "Orbit" in all player-facing camera labels and help text (#653, #777)', () => {
-    expect(camMode.def.label).toBe('0 orbit 1 ride 3 stationary 4 roam')
-    expect(cockpitZoomDial.def.label).toBe('Ride zoom dial')
-    expect(cameraModeToastText(0)).toBe('Switched camera to Orbit')
-    expect(cameraModeToastText(1)).toBe('Switched camera to Ride')
-    expect(cameraHelp.join(' ').toLowerCase()).not.toContain('cockpit')
-    expect(cameraHelp[1]).toContain('orbit, ride, stationary, roam')
-    expect(cameraHelp[1]).not.toContain('chase')
-    expect(DESCRIPTIONS['camera.mode'].toLowerCase()).not.toContain('cockpit')
-    expect(DESCRIPTIONS['camera.rideVehicleVisibility']).toContain('80%')
-    expect(DESCRIPTIONS['camera.rideVehicleVisibility']).toContain('100%')
   })
 
   it('hides seated GeckoDriver in local Ride view at 80% and 100%, survives LOD/remount, restores in Chase, and never hides remote drivers (#679)', () => {

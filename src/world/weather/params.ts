@@ -4,10 +4,12 @@
  *
  * `weather.storminess` is the master control, calm (0) to gale (1). It scales the wind speed
  * and the gustiness below, which stay available for people who want to tune them apart.
- * Air itself is Terrain Lab's `world.atmosphere` (0 vacuum to 1, set by each planet recipe),
+ * The shared density slider also drives weather on worlds with a sky,
  * read through `atmosphereValue`: 0 turns off wind, its sound and fog together.
  */
-import { defineParam, params } from '../../../shared/params'
+import { defineParam, params, worldAtmosphere } from '../../../shared/params'
+import { skyDensity } from './planetWeather'
+import { weatherShared, weatherSystemSpeed } from '../../../shared/previewParams'
 
 const w = 'world' as const
 const group = 'Weather'
@@ -59,6 +61,25 @@ export const weatherOrographic = defineParam({
   id: 'weather.orographic', label: 'Orographic clouds and rain shadows', group, scope: w,
   default: 1, min: 0, max: 1.5, step: 0.05,
 })
+
+/** The one weather's settings (#954), declared where the room loads them, so that it holds them to their ranges. */
+export { weatherCapCloud, weatherDrying, weatherPictureSteps, weatherShared, weatherStormCloud, weatherSystemSpeed, weatherWetting, weatherWindTerrain } from '../../../shared/previewParams'
+let sharedInPlay = weatherShared.value > 0
+/**
+ * weather.shared as the world in play has it. Shaders are built for the one or the other (weatherStateNodes.ts
+ * sharedTurn), and the setting itself moves the moment anyone in the room switches it. This follows only where a
+ * build is out of sight: as a world is made, and behind the settings veil (Environment.ts). Whatever answers to
+ * the setting reads this, so that shaders, drift and map all change together, and no build key reads the setting.
+ */
+export const sharedWeather = (): boolean => sharedInPlay
+export function adoptSharedWeather(): void { sharedInPlay = weatherShared.value > 0 }
+let speedInPlay = weatherSystemSpeed.value
+/**
+ * weather.systemSpeed as the world in play has it, for the same reason: weather that travels is drawn by a pass of
+ * its own (weatherPass.ts), so to start or stop it builds a shader or drops one.
+ */
+export const systemSpeed = (): number => speedInPlay
+export function adoptSystemSpeed(): void { speedInPlay = weatherSystemSpeed.value }
 
 /** Duration in seconds of each deterministic atmospheric aurora window. */
 export const AURORA_CYCLE_SECONDS = 240
@@ -163,11 +184,7 @@ export function sampleMeteorProfile(slot: number, lane: number): MeteorSample {
 /** Maximum atmosphere density multiplier supported by `world.atmosphere`. */
 export const MAX_ATMOSPHERE = 3
 
-/**
- * The planet's air, 0 vacuum to MAX_ATMOSPHERE dense (1 Earthlike). Terrain Lab
- * registers `world.atmosphere`; until that is on trunk this reads as 1, Earthlike.
- */
+/** Air for sky, fog, weather and sound. Vehicles use worldAtmosphere directly. */
 export function atmosphereValue(): number {
-  const v = params.get('world.atmosphere')?.value
-  return typeof v === 'number' ? v : 1
+  return skyDensity(params.get('terrain.look')?.value, worldAtmosphere.value)
 }

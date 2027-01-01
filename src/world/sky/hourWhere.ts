@@ -1,8 +1,23 @@
-import { currentHour, dayNow } from './dayCycle'
-import { solarCoordinates, wrapHour } from './skyMath'
+import { currentDeclination, currentHour, dayNow, effectiveDayLength, seasonsOn } from './dayCycle'
+import { sunTilt } from './skyParams'
+import { daylightWindow, solarCoordinates, wrapHour } from './skyMath'
 import { sunSpatialScale } from '../../../shared/params'
 
 const place = { longitude: 0, latitude: 0 }
+
+/** The sky's local horizon. Longitude is already accounted for by hourWhere. */
+export function daylightWhere(z: number, size: number, now = dayNow()) {
+  solarCoordinates(0, z, size, sunSpatialScale.value, sunTilt.value, place)
+  return daylightWindow(place.latitude * 180 / Math.PI, currentDeclination(now))
+}
+
+/** Keep the day's walking routes stable as the season advances. Every observer
+ * samples the same local noon, including one joining halfway through a walk. */
+export function dailyLightAt(home: { x: number; z: number }, size: number) {
+  const now = dayNow()
+  const noon = seasonsOn() ? now + (12 - hourWhere(home.x, size, now)) * effectiveDayLength() / 24 : now
+  return daylightWhere(home.z, size, Math.round(noon * 1000) / 1000)
+}
 
 /**
  * The local solar hour at a place on the world, at room time `now` (#863): the planet's hour moved

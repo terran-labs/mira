@@ -1,13 +1,11 @@
 /**
  * The lobby's planet card (src/ui/galaxy/PlanetTooltip.ts, issue #411). Bugs these catch: the
- * card showing in production, where the setting is off; lingering over a descent; covering the
- * planet it describes or hanging off the screen; and a card for a world that has none.
+ * card showing with its setting off; lingering over a descent; covering the planet it describes
+ * or hanging off the screen; and a card for a world that has none.
  */
-import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { lobbyPlanetCards } from '../../shared/previewParams'
 import {
-  CARD_DISSOLVE_IN_MS, CARD_DISSOLVE_OUT_MS, CARD_GAP, CARD_MARGIN, CROSSFADE_JUMP_PX, FACT_ICONS, PINNED_BODY_FADE, PINNED_MIN_HEIGHT, PlanetTooltip, SUN_CLEAR, TAIL_INSET, cardDissolve, cardScanGlow, pinnedBodyMask, placePinnedCard, placePlanetCard, planetCardShown, planetCardTail, tailBorderColor,
+  CARD_DISSOLVE_IN_MS, CARD_DISSOLVE_OUT_MS, CARD_GAP, CARD_MARGIN, CROSSFADE_JUMP_PX, FACT_ICONS, PlanetTooltip, SUN_CLEAR, TAIL_INSET, cardDissolve, cardScanGlow, placePlanetCard, planetCardShown, planetCardTail, tailBorderColor,
 } from '../../src/ui/galaxy/PlanetTooltip'
 import { biomeGlyph } from '../../src/ui/galaxy/biomeGlyphs'
 import { planetCardById } from '../../src/world/planetFacts'
@@ -16,11 +14,6 @@ import { PLANETS } from '../../src/world/planets'
 const place = { x: 400, y: 300, radius: 40, visible: true }
 
 describe('when the card shows', () => {
-  it('defaults on in production and beta, as the player\'s own setting', () => {
-    expect(lobbyPlanetCards.def.default).toBe(true)
-    expect(lobbyPlanetCards.def.scope).toBe('client')
-  })
-
   it('needs the setting, a planet with a card in view, and no descent', () => {
     const on = { enabled: true, hasCard: true, descending: false, place }
     expect(planetCardShown(on)).toBe(true)
@@ -91,54 +84,6 @@ describe('where the card stands', () => {
     expect(top.y).toBeGreaterThan(200 + 40 + 100)
     expect(bottom.y + box.height).toBeLessThan(640 - 40 - 100)
     for (const at of [top, bottom]) { expect(at.x).toBeGreaterThanOrEqual(CARD_MARGIN); expect(at.x + box.width).toBeLessThanOrEqual(host.width - CARD_MARGIN) }
-  })
-
-  it('held open on an upright phone, leaves the planet and the finger that pinned it uncovered (#747)', () => {
-    // The 390 x 844 held card, 336 x 446, over Fire at 205,432: placePlanetCard lays it over the
-    // planet, and a second tap where the first landed reached Enter World.
-    const host = { width: 390, height: 844 }, box = { width: 336, height: 446 }
-    const fire = { x: 205, y: 432, radius: 10, visible: true, caption: 30 }
-    const old = placePlanetCard(fire, host, box)
-    expect(old.y < fire.y && old.y + box.height > fire.y).toBe(true)
-    for (const size of [host, { width: 320, height: 568 }]) for (let y = 160; y < size.height - 160; y += 13) for (const radius of [3, 10, 18]) {
-      const p = { x: size.width / 2 + 17, y, radius, visible: true, caption: 30 }
-      const at = placePinnedCard(p, size, box)
-      const label = `${size.width}x${size.height} planet y ${y} r${radius}`
-      expect(at.height, label).toBeGreaterThanOrEqual(PINNED_MIN_HEIGHT)
-      expect(at.height, label).toBeLessThanOrEqual(box.height)
-      expect(at.y, label).toBeGreaterThanOrEqual(CARD_MARGIN)
-      expect(at.y + at.height, label).toBeLessThanOrEqual(size.height - CARD_MARGIN)
-      // Clear of the disc and its gap above, and of its name below.
-      if (at.side === 'above') expect(at.y + at.height, label).toBeLessThanOrEqual(y - radius - CARD_GAP)
-      else expect(at.y, label).toBeGreaterThanOrEqual(y + radius + CARD_GAP + 28)
-    }
-  })
-
-  it('held open where it fits whole beside the planet, stands where it always has, at full height', () => {
-    const host = { width: 1280, height: 800 }, box = { width: 336, height: 446 }
-    const p = { x: 676, y: 386, radius: 19, visible: true, caption: 40 }
-    expect(placePinnedCard(p, host, box)).toEqual({ ...placePlanetCard(p, host, box), height: box.height })
-  })
-
-  it('held open and fitted, stops short of the lobby\'s buttons below it', () => {
-    // Too tall to fit whole above or below; more room below, down to the buttons, than above.
-    const host = { width: 390, height: 700 }, box = { width: 336, height: 446 }
-    const dock = { x: 20, y: 600, width: 350, height: 90 }
-    const at = placePinnedCard({ x: 200, y: 270, radius: 10, visible: true, caption: 30 }, host, box, dock)
-    expect(at.side).toBe('below')
-    expect(at.y + at.height).toBeLessThanOrEqual(dock.y - CARD_MARGIN)
-  })
-
-  it('fades a fitted card\'s body only at an edge with more to scroll beyond it', () => {
-    // At rest nothing is above: no fade there. At the end the last fact is clear of any fade.
-    expect(pinnedBodyMask(0, 0)).toBeUndefined()
-    expect(pinnedBodyMask(0.3, 0.2)).toBeUndefined()
-    const top = pinnedBodyMask(0, PINNED_BODY_FADE)!
-    expect(top.startsWith('linear-gradient(to bottom, #000 0, #000 0px')).toBe(true)
-    expect(top.endsWith(`calc(100% - ${PINNED_BODY_FADE}px), transparent 100%)`)).toBe(true)
-    const end = pinnedBodyMask(PINNED_BODY_FADE, 0)!
-    expect(end.startsWith('linear-gradient(to bottom, transparent 0')).toBe(true)
-    expect(end.endsWith('calc(100% - 0px), #000 100%)')).toBe(true)
   })
 
   it('draws an icon for every fact, as a path and never a file', () => {
@@ -319,38 +264,11 @@ describe('the card in the lobby', () => {
     expect(card.element.dataset.tail).toBe('none')
   })
 
-  it('samples the exact 135 deg card border gradient at the tail anchor and avoids vertical wipe masks (issue #468)', () => {
+  it('draws the tail in its own world\'s colour, and in a real colour before the card has a size (#468)', () => {
     const box = { width: 336, height: 300 }
-    const volcanic = planetCardById('volcanic')!
-    const desert = planetCardById('desert')!
-    const alphaOf = (css: string) => Number(css.match(/\/\s*([0-9.]+)\)$/)?.[1] ?? NaN)
-    const leftVolcanic = tailBorderColor('left', 150, box, volcanic.swatch[0], volcanic.accent)
-    const rightVolcanic = tailBorderColor('right', 150, box, volcanic.swatch[0], volcanic.accent)
-    const leftDesert = tailBorderColor('left', 150, box, desert.swatch[0], desert.accent)
-    expect(alphaOf(leftVolcanic)).toBeGreaterThan(0.20)
-    expect(alphaOf(leftVolcanic)).toBeLessThan(0.42)
-    expect(alphaOf(rightVolcanic)).toBeGreaterThan(0.14)
-    expect(alphaOf(rightVolcanic)).toBeLessThan(0.28)
-    expect(leftVolcanic).not.toBe(leftDesert)
-    expect(alphaOf(tailBorderColor('top', 0, box, volcanic.swatch[0], volcanic.accent))).toBeCloseTo(1, 3)
-    expect(alphaOf(tailBorderColor('bottom', box.width, box, volcanic.swatch[0], volcanic.accent))).toBeCloseTo(1, 3)
+    const volcanic = planetCardById('volcanic')!, desert = planetCardById('desert')!
+    expect(tailBorderColor('left', 150, box, volcanic.swatch[0], volcanic.accent)).not.toBe(tailBorderColor('left', 150, box, desert.swatch[0], desert.accent))
     expect(tailBorderColor('left', NaN, { width: NaN, height: NaN }, volcanic.swatch[0], volcanic.accent)).toMatch(/^rgb\(\d+ \d+ \d+ \/ [01]\.\d{3}\)$/)
-
-    // Both tooltip stylesheets use calm opacity fades with zero snow-crash noise or scan-line overlays.
-    expect(CARD_DISSOLVE_IN_MS).toBeLessThanOrEqual(220)
-    expect(CARD_DISSOLVE_OUT_MS).toBeLessThanOrEqual(200)
-    const lobbyCss = readFileSync(new URL('../../src/ui/galaxy/planet-tooltip.css', import.meta.url), 'utf8')
-    const skyCss = readFileSync(new URL('../../src/ui/sky-planet-tooltip.css', import.meta.url), 'utf8')
-    for (const css of [lobbyCss, skyCss]) {
-      expect(css).not.toContain('feTurbulence')
-      expect(css).not.toContain('--pc-front-px')
-      expect(css).not.toContain('--sky-scan-y')
-      expect(css).not.toContain('pch-seam')
-      expect(css).not.toContain('pch-sparks')
-    }
-    for (const edge of ['left', 'right', 'top', 'bottom']) {
-      expect(lobbyCss).toContain(`.planet-card[data-tail='${edge}']::before`)
-    }
   })
 
   it('shows for the planet pointed at and goes when the pointer leaves', () => {
@@ -411,12 +329,10 @@ describe('the card in the lobby', () => {
     vi.stubGlobal('document', { createElement: dom.createElement })
     const shownLog: (string | undefined)[] = []
     const rectLog: ({ x: number; y: number; width: number; height: number } | undefined)[] = []
-    let pinnedName: string | undefined
     const state = { enabled: true, descending: false, now: 0 }
     const card = new PlanetTooltip(dom.host, {
       enabled: () => state.enabled,
       recipeOf: id => id.split('~')[0],
-      pinnedNameOf: () => pinnedName,
       onShown: id => shownLog.push(id),
       onCardRect: rect => rectLog.push(rect),
       descending: () => state.descending,
@@ -437,6 +353,8 @@ describe('the card in the lobby', () => {
     expect(nameEl.textContent).toBe('Desert')
     expect(glyphEl.innerHTML).toBe(biomeGlyph('desert'))
     expect(card.element.innerHTML).not.toContain('Planetary record')
+    expect(card.element.innerHTML).not.toContain('pc-enter')
+    expect(card.element.innerHTML).not.toContain('Enter World')
     expect(shownLog.at(-1)).toBe('desert')
 
     // Another world of the same biome keeps the heading and reports the new shown world.
@@ -453,17 +371,6 @@ describe('the card in the lobby', () => {
     card.point('moon'); card.layout(dualPlaces)
     expect(nameEl.textContent).toBe('Moon')
     expect(glyphEl.innerHTML).toBe(biomeGlyph('moon'))
-
-    // A card pinned for one named world carries that name as the small line; a hover never does.
-    expect(typeEl.textContent).toBe('')
-    pinnedName = 'Moririon Prime'
-    card.point(undefined); card.layout(dualPlaces)
-    card.point('desert'); card.layout(dualPlaces)
-    expect(nameEl.textContent).toBe('Desert')
-    expect(typeEl.textContent).toBe('Moririon Prime')
-    pinnedName = undefined
-    card.point(undefined); card.layout(dualPlaces)
-    card.point('desert'); card.layout(dualPlaces)
     expect(typeEl.textContent).toBe('')
 
     // Leaving or disabling clears onShown cleanly so the floating lobby label returns.
@@ -478,18 +385,9 @@ describe('the card in the lobby', () => {
     card.dispose()
     expect(shownLog.at(-1)).toBeUndefined()
 
-    // Shell styles and wiring keep duplicate lobby labels and overlapping footer links stepped aside while the card is open.
-    expect(rectLog.some(r => !!r && r.width === 336 && r.height === 300)).toBe(true)
+    // The lobby hears where the card stands while it is open, and that it has gone.
+    expect(rectLog.some(r => !!r)).toBe(true)
     expect(rectLog.at(-1)).toBeUndefined()
-    const shellCss = readFileSync(new URL('../../src/ui/shell.css', import.meta.url), 'utf8')
-    const tooltipCss = readFileSync(new URL('../../src/ui/galaxy/planet-tooltip.css', import.meta.url), 'utf8')
-    const shellTs = readFileSync(new URL('../../src/ui/Shell.ts', import.meta.url), 'utf8')
-    expect(shellCss).toContain('.is-card-open')
-    expect(tooltipCss).toContain('.mira-shell.card-over-version .lobby-version-dock { visibility: hidden; }')
-    expect(shellTs).not.toContain('Planetary record')
-    expect(shellTs).toContain("chip.classList.toggle('is-card-open'")
-    expect(shellTs).toContain("this.element.classList.toggle('card-over-version'")
-    expect(shellTs).not.toContain('captionHalf:')
   })
 
   it('simultaneously crossfades on planet switch, side flip, or large jump, while tracking minor motion smoothly', () => {

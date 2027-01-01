@@ -274,4 +274,84 @@ describe('Bot lifecycle, disposal, and host handoff', () => {
       params.applySnapshot(saved)
     }
   })
+
+  it('preserves bot-grab stop across world rebuilds and host handoffs in HostBanter (#978)', () => {
+    const world = createWorld(9.81)
+    const { game } = makeGame(world)
+    const regenListeners = new Set<() => void>()
+    const terrain = makeTerrain(regenListeners)
+    const player = new MiraBuggy(game, terrain, new Vector3(0, 1, 0))
+    player.id = 'player'
+    const bot = new MiraBuggy(game, terrain, new Vector3(12, 1, 0))
+    bot.id = 'bot-0'
+    const brain = new BotBrain(game, terrain, bot, player, 0)
+    const chatListeners = new Set<(line: { from: number; text: string; bot: boolean; system?: boolean }) => void>()
+    const roomPlay = new Map<number, import('../../shared/protocol').BotPlayState>()
+    const net: BanterNet & { hostTerm: number } = {
+      id: 1,
+      isHost: true,
+      hostTerm: 1,
+      connected: true,
+      mode: MODE_EXPLORE,
+      players: new Map([[1, { id: 1, kind: 'buggy' }]]),
+      chat: {
+        lines: [],
+        onHear(fn: unknown) { chatListeners.add(fn as never); return () => { chatListeners.delete(fn as never) } },
+        sendAsBot() {},
+      } as unknown as BanterNet['chat'],
+      vehicleOf: (id) => (id === 1 ? player : undefined),
+      displayName: () => 'Sam',
+      botGearHooks: {} as unknown as BanterNet['botGearHooks'],
+      botCord: () => null,
+      botPlayStates: () => roomPlay,
+      setBotPlayState: (id, state) => { roomPlay.set(id, state) },
+    }
+    const banter = new HostBanter(game, terrain, net, {
+      vehicles: [bot],
+      brainList: [brain],
+      setCreatureEncounterSpeaker() {},
+    })
+    try {
+      banter.update(0.6)
+      const rescueBefore = banter.rescue
+      expect(rescueBefore).not.toBeNull()
+      expect(banter.play?.stopped(1)).toBe(false)
+
+      // Player asks bots to stop; world rebuilds twice.
+      for (const listener of chatListeners) listener({ from: 1, text: 'leave me alone', bot: false })
+      expect(banter.play?.stopped(1)).toBe(true)
+      expect(roomPlay.get(1)?.stopped).toBe(true)
+
+      for (const listener of regenListeners) listener()
+      expect(banter.rescue).toBeNull()
+      banter.update(0.6)
+      expect(banter.rescue).not.toBeNull()
+      expect(banter.rescue).not.toBe(rescueBefore)
+      expect(banter.play?.stopped(1)).toBe(true)
+
+      // The preserved PlayDirector's tug hook must call the replacement HostRescue, not the disposed one.
+      const oldTug = vi.spyOn(rescueBefore!, 'tug')
+      const newTug = vi.spyOn(banter.rescue!, 'tug')
+      const playHooks = (banter.play as unknown as { hooks: { tug: (bot: number, target: unknown, pull: { x: number; z: number }, hold: number) => unknown } }).hooks
+      playHooks.tug(0xff00, player, { x: 1, z: 0 }, 5)
+      expect(oldTug).not.toHaveBeenCalled()
+      expect(newTug).toHaveBeenCalledTimes(1)
+
+      // Host term changes (reconnect or host transfer): replacement PlayDirector stays stopped.
+      net.hostTerm = 2
+      banter.update(0.6)
+      expect(banter.play?.stopped(1)).toBe(true)
+
+      // Re-inviting bots back updates the synced room state.
+      for (const listener of chatListeners) listener({ from: 1, text: 'you can play again', bot: false })
+      expect(banter.play?.stopped(1)).toBe(false)
+      expect(roomPlay.get(1)?.stopped).toBeUndefined()
+    } finally {
+      banter.dispose()
+      brain.dispose()
+      bot.dispose()
+      player.dispose()
+      world.free()
+    }
+  })
 })

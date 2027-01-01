@@ -228,6 +228,7 @@ export class WildlifeWatchDirector {
       }
       const directive: Extract<BrainDirective, { kind: 'control' }> = {
         kind: 'control',
+        purpose: 'wildlife',
         step: (dt, input) => this.stepWatch(watch, dt, input),
       }
       watch.directive = directive

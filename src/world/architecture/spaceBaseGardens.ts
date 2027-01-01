@@ -1,5 +1,5 @@
 import type { RecipeId } from '../../../shared/recipes'
-import { archRng, type ArchPalette, type DomeSpec, type SpaceBasePlan } from './grammar'
+import { ARCH_PALETTES, archRng, type ArchPalette, type DomeSpec, type SpaceBasePlan } from './grammar'
 import type { BaseDetail, SpaceBaseLod } from './meshBuilder'
 import { railheadDetail } from './aresRailhead'
 
@@ -56,7 +56,7 @@ const gardens: Partial<Record<RecipeId, Garden>> = {
   },
   moon: {
     name: 'Small Orrery',
-    palette: { shell: '#f2f0e9', deck: '#bcbfc7', trim: '#343448', accent: '#cb9349', glow: '#ffe3a3', glass: '#8f9bdf' },
+    palette: ARCH_PALETTES.moon,
     bays: 4, twist: 0.34,
     profile: t => [1 - 0.89 * t ** 2, 0.04 + 1.42 * t, 0.11 + 0.32 * t ** 3],
   },
@@ -154,9 +154,8 @@ function halo(m: Builder, d: DomeSpec, lod: SpaceBaseLod) {
   }
 }
 
-function orrery(m: Builder, d: DomeSpec, lod: SpaceBaseLod, phase: number) {
-  const r = d.radius
-  const y = d.y + r * 1.46
+function orrery(m: Builder, d: { x: number; y: number; z: number; height: number }, r: number, lod: SpaceBaseLod, phase: number) {
+  const y = d.y + d.height
   m.addTorusRing('accent', d.x, y, d.z, r * 0.11, r * 0.028, 16, 4)
   m.addCylinder('trim', d.x, y, d.z, r * 0.08, r * 0.025, r * 0.58, 8)
   const planet = (at: Point, size: number) => orb(m, at, size, lod)
@@ -216,7 +215,6 @@ function shell(m: Builder, d: DomeSpec, garden: Garden, biome: RecipeId, lod: Sp
       for (let j = 0; j < cols; j++) m.addBeam('glow', end[j], end[j + 1], 0.012 * r)
     }
   }
-  if (biome === 'moon') orrery(m, d, lod, phase)
   if (biome === 'ares') mast(m, d, lod, phase)
   if (biome === 'obsidian') halo(m, d, lod)
 }
@@ -265,6 +263,7 @@ export function gardenDesign(biome: RecipeId, source: SpaceBasePlan) {
             [d.x, y, d.z], ring.thickness * 0.45, true)
         }
       }
+      if (d.kind === 'spire' && d.orreryRadius) orrery(m, d, d.orreryRadius, lod, archRng(base.seed)() * tau)
       if (d.kind !== 'dome' || !canShade(base, d)) continue
       shell(m, d, garden, biome, lod)
     }

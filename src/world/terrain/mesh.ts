@@ -83,7 +83,7 @@ export interface TerrainMeshes {
   /** The same as `update`, one chunk per step, for a rebuild spread across frames. */
   updateSteps(data: TerrainData): Generator<void>
   /** Pick each chunk's level of detail for a camera position. */
-  updateLod(camera: THREE.Vector3): void
+  updateLod(camera: THREE.Vector3, groundHeight?: number): void
   /** Height of the currently drawn triangle, in the unbent periodic tile. */
   heightAt(x: number, z: number): number
   /** Distances at which chunks drop to half and quarter detail. Defaults LOD_NEAR, LOD_FAR. */
@@ -305,7 +305,7 @@ function fillChunk(
         && RD[cIdx] > CLIFF_ROAD_CLEAR
         && RD[e] > CLIFF_ROAD_CLEAR
       let flip = false
-      if (clearOfRoad) {
+      if (clearOfRoad && !data.fireShelves) {
         const h00 = P[a * 3 + 1]
         const h10 = P[b * 3 + 1]
         const h01 = P[cIdx * 3 + 1]
@@ -443,7 +443,7 @@ function buildTerrainMeshes(data: TerrainData, material: THREE.Material, holesFo
   let subdivide = cliffSubdiv.value >= 0.5
   const applyDetail = (ch: Chunk) => {
     ch.detail?.geometry.dispose()
-    ch.detail = subdivide ? refineCliffs(ch.base, ch.source, ch.x0, ch.z0, cells, CLIFF_ROAD_CLEAR, CLIFF_FLIP_NY) : undefined
+    ch.detail = subdivide && !ch.source.fireShelves ? refineCliffs(ch.base, ch.source, ch.x0, ch.z0, cells, CLIFF_ROAD_CLEAR, CLIFF_FLIP_NY) : undefined
     ch.detailPosArr = ch.detail ? (ch.detail.geometry.getAttribute('position').array as Float32Array) : undefined
     ch.detailIdxArr = ch.detail ? ch.detail.geometry.index!.array : undefined
     ch.levels[0].geometry = ch.detail?.geometry ?? ch.base

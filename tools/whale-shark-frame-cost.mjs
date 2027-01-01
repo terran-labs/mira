@@ -68,9 +68,9 @@ try {
     const pool = native ? device.createQuerySet({ type: 'timestamp', count: 256 }) : null
     const resBuf = pool && device.createBuffer({ size: 2048, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC })
     const read = pool && device.createBuffer({ size: 2048, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ })
-    const init = b.initTimestampQuery, tracking = b.trackTimestamp, original = game.frame
+    const init = b.initTimestampQuery, original = game.frame
     let slots = 0
-    const stamp = (type, uid, d) => { d.timestampWrites = { querySet: pool, beginningOfPassWriteIndex: slots++, endOfPassWriteIndex: slots++ } }
+    const stamp = (...args) => { args.at(-1).timestampWrites = { querySet: pool, beginningOfPassWriteIndex: slots++, endOfPassWriteIndex: slots++ } }
     const script = [], full = [], gpu = []
     game.frame = () => {}
     try {
@@ -78,7 +78,6 @@ try {
       for (let i = 0; i < 80; i++) {
         await frame()
         const timed = i % 4 === 3 && native
-        b.trackTimestamp = false
         slots = 0
         b.initTimestampQuery = timed ? stamp : init
         const start = performance.now()
@@ -100,7 +99,7 @@ try {
         } else if (!timed) { script.push(submitted - start); full.push(finished - start) }
       }
     } finally {
-      game.frame = original; b.trackTimestamp = tracking; b.initTimestampQuery = init
+      game.frame = original; b.initTimestampQuery = init
       pool?.destroy(); resBuf?.destroy(); read?.destroy()
     }
     const ws = window.mira.whaleSharks

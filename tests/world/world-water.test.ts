@@ -107,7 +107,7 @@ describe('ProceduralTerrain liquidBodyAt/liquidLevelAt ring cache and inland bou
         snapSeaLevel()
         const sea = seaLevel()
         const rivers = waterRiverLines(data, sampler, sea)
-        const seated = Boolean(data.settings.riverSeating)
+        const seated = Boolean(data.settings.riverSeating) && !data.settings.waterwaysV2
         const expectAt = (x: number, z: number) => {
           const wx = ((((x + half) % data.size) + data.size) % data.size) - half
           const wz = ((((z + half) % data.size) + data.size) % data.size) - half

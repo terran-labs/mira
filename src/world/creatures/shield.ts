@@ -4,8 +4,8 @@
  * before its dive completes). Contrast beach space crabs (`SpaceCrabs.ts`), which burrow in
  * under a fifth of a second and therefore never need a field.
  *
- * Pure physics and state logic: no renderer or Rapier imports, zero per-frame allocations in
- * the hot path, and strictly bounded finite outputs so nothing can ever produce a non-finite
+ * Physics and state logic with zero per-frame allocations in the hot path
+ * and strictly bounded finite outputs so nothing can ever produce a non-finite
  * vehicle velocity or fling a player violently across the map.
  *
  * Owner playtest tuning (19 December 2026):
@@ -18,12 +18,14 @@
  * - Rapid fade back to completely invisible immediately after the impact-localized pulse.
  */
 import type { WorldPerson } from '../people'
+import { FIXED_DT } from '../../core/physics'
+import { BUGGY_REACH, extendsBeyondBuggy, vehicleReach } from '../../vehicles/buggyHull'
 import { wrapDelta } from '../../../shared/wrap'
 
 /** Horizontal speed (m/s) above which an impact is classified as an active bouncy repulsion. */
 export const SHIELD_FAST_SPEED = 4.0
-/** Fallback horizontal clearance radius (m) matching a standard buggy's physical half-extents. */
-export const SHIELD_DEFAULT_VEHICLE_RADIUS = 1.5
+/** Fallback for a visitor without a vehicle footprint or radius. */
+export const SHIELD_DEFAULT_VEHICLE_RADIUS = BUGGY_REACH
 /** Minimum seconds between consecutive deflections of the same vehicle across adjacent animals. */
 export const SHIELD_BOUNCE_COOLDOWN = 0.35
 /** Brief peak pulse hold (s) before rapid fade back to completely invisible. */
@@ -42,6 +44,10 @@ export interface ShieldActor {
   z: number
   /** Tight horizontal contact radius (m), just beyond the animal's physical silhouette. */
   radius: number
+  /** Also test the incoming vehicle's path to the next contact check, in seconds. */
+  sweepSeconds?: number
+  /** Keep collision response but omit the flash and sound during friendly contact. */
+  suppressPulse?: boolean
   /**
    * True when the animal is currently protected by its own natural defensive state
    * (for example, a burrowed crab or a swimming beaver already safely underwater).
@@ -69,6 +75,8 @@ export interface ShieldBounce {
 }
 
 export interface CreatureShieldState {
+  /** Local simulation time of the previous vehicle check. */
+  checkedAt?: number
   /** World seconds until which the brief impact pulse holds before rapid fade-out. */
   activeUntil: number
   /** World seconds of the most recent physical contact or laser hit. */
@@ -114,11 +122,20 @@ export function createShieldBounce(): ShieldBounce {
 
 const clamp = (v: number, lo: number, hi: number): number => v < lo ? lo : v > hi ? hi : v
 
+// The vehicle faces -Z at zero heading. Project the direction to the animal
+// onto its side and length, using the same axes at the swept point.
+function reachAt(x: number, z: number, beam: number, nose: number, tail: number, fallback: number): number {
+  const square = x * x + z * z
+  if (!beam || !square) return fallback
+  const inv = 1 / Math.sqrt(square)
+  return vehicleReach(beam, nose, tail, Math.abs(x) * inv, z * inv)
+}
+
 /**
  * Check all nearby vehicles against one animal's tight physical Zorb shell.
  *
- * Strictly physical contact only: zero pre-activation and zero bounce while a vehicle is
- * outside `actor.radius + vehicleRadius`. When physical contact occurs, scales repulsion
+ * Slow vehicles in camp have already been checked against their hull.
+ * When physical contact occurs, scales repulsion
  * smoothly with incoming closing speed (kinetic danger) and writes the bounded rebound into `out`.
  */
 export function stepCreatureShield(
@@ -131,11 +148,18 @@ export function stepCreatureShield(
   fallbackSpeed?: (id: number) => number,
   sharedCooldowns?: Map<number, number>,
   wrapSize = 0,
+  // Only for a list already filtered by actual hull contact in a tight space.
+  hullCooldown?: number,
 ): boolean {
   if (actor.naturalEscape || !Number.isFinite(now) || !Number.isFinite(actor.x + actor.y + actor.z + actor.radius) || !(actor.radius >= 0)) return false
   const scale = Number.isFinite(bounceScale) ? clamp(bounceScale, 0.4, 2.0) : 1.0
   const cooldowns = sharedCooldowns ?? state.cooldowns
   const hasWrap = wrapSize > 0 && Number.isFinite(wrapSize)
+  // A 30 Hz picture can span two physics steps. Cover both, but never turn
+  // a long pause into a bounce several metres from the animal.
+  const elapsed = now - (state.checkedAt ?? now)
+  state.checkedAt = now
+  const slowFrame = elapsed > FIXED_DT + 1e-6
 
   for (let i = 0; i < vehicles.length; i++) {
     const v = vehicles[i]
@@ -149,17 +173,38 @@ export function stepCreatureShield(
     const vRad = Number.isFinite(v.radius) && (v.radius as number) > 0.4
       ? (v.radius as number)
       : SHIELD_DEFAULT_VEHICLE_RADIUS
-    const contactReach = actor.radius + vRad
-
-    // Strict physical contact only: never activate or rebound before touching the tight shell.
-    if (distSq > contactReach * contactReach) continue
-
+    const box = !!(v.beam && v.beam > 0 && v.long && v.long > 0 &&
+      Number.isFinite(v.beam + v.long) && Number.isFinite(v.heading))
+    const beam = box ? v.beam! : 0, long = box ? v.long! : 0
+    const onHull = hullCooldown !== undefined && !!v.chassis
     const hasVel = Number.isFinite(v.vx) && Number.isFinite(v.vz)
     const vx = hasVel ? (v.vx as number) : 0
     const vy = Number.isFinite(v.vy) ? (v.vy as number) : 0
     const vz = hasVel ? (v.vz as number) : 0
+    const nose = v.nose ?? long, tail = v.tail ?? long
+    // At full frame rate only a wide bow or a walker needs advance notice.
+    const sweep = box && slowFrame ? 2 * FIXED_DT
+      : actor.sweepSeconds ?? (box && extendsBeyondBuggy(beam, nose, tail) ? FIXED_DT : 0)
+    // Reject distant pairs before paying for the rotation.
+    const limit = actor.radius + vRad + beam + long + sweep * (Math.abs(vx) + Math.abs(vz))
+    if (!onHull && distSq > limit * limit) continue
+    const c = box ? Math.cos(v.heading!) : 1, s = box ? Math.sin(v.heading!) : 0
+    const x = dx * c - dz * s, z = dx * s + dz * c
+    const reach = reachAt(x, z, beam, nose, tail, vRad)
+    let contact = distSq <= (actor.radius + reach) ** 2
+    if (!contact && sweep > 0) {
+      const toward = -(dx * vx + dz * vz)
+      if (toward > 0) {
+        const t = Math.min(sweep, toward / (vx * vx + vz * vz))
+        const sx = x + t * (vx * c - vz * s), sz = z + t * (vx * s + vz * c)
+        contact = sx * sx + sz * sz <= (actor.radius + reachAt(sx, sz, beam, nose, tail, vRad)) ** 2
+      }
+    }
+    if (!contact && !onHull) continue
     const velSpeed = Math.hypot(vx, vz)
     const speed = hasVel ? velSpeed : (fallbackSpeed?.(v.id) ?? 0)
+    const cushion = onHull && speed < SHIELD_FAST_SPEED
+    if (!contact && !cushion) continue
 
     const dist = Math.sqrt(distSq)
     // Outward unit horizontal normal from animal toward vehicle.
@@ -177,11 +222,11 @@ export function stepCreatureShield(
     const closing = hasVel ? -(nx * vx + nz * vz) : speed
 
     // Only repel if moving into the shell or already physically overlapping inside the core.
-    const innerOverlap = actor.radius + vRad * 0.72
-    if (closing <= 0.08 && dist > innerOverlap) continue
+    // A walker can close the gap to a braked vehicle even with no input.
+    if (closing <= 0.08 && dist > actor.radius + reach * .72 && !(cushion && speed <= .08)) continue
 
     const last = cooldowns.get(v.id) ?? -Infinity
-    if (now - last < SHIELD_BOUNCE_COOLDOWN) continue
+    if (now - last < (cushion ? hullCooldown : SHIELD_BOUNCE_COOLDOWN)) continue
     cooldowns.set(v.id, now)
 
     const posClosing = Math.max(0, closing)
@@ -226,6 +271,9 @@ export function stepCreatureShield(
     out.strength = strength
     out.comical = active
 
+    // Keep one flash and sound for a sustained contact even when the
+    // chassis needs another physical correction before the pulse fades.
+    if (actor.suppressPulse || (cushion && now - state.impactTime < SHIELD_BOUNCE_COOLDOWN)) return true
     state.activeUntil = Math.max(state.activeUntil, now + SHIELD_HOLD_BOUNCE)
     state.impactTime = now
     state.impactX = hitX; state.impactY = hitY; state.impactZ = hitZ
@@ -259,6 +307,7 @@ export function absorbCreatureShieldLaser(
   const dz = hasWrap ? wrapDelta(actor.z, shotZ, wrapSize) : shotZ - actor.z
   const reach = actor.radius + Math.max(0, shotRadius) * 0.55 + 0.25
   if (dx * dx + dy * dy + dz * dz > reach * reach) return false
+  if (actor.suppressPulse) return true
 
   const len = Math.hypot(dx, dy, dz)
   const hitX = len > 1e-3 ? dx / len : 0
@@ -278,6 +327,8 @@ export function absorbCreatureShieldLaser(
 
 /** Minimum seconds between consecutive in-flight laser bolt pulses on the same animal. */
 const SHIELD_SHOT_COOLDOWN = 0.14
+/** A bolt goes on by whole physics steps (core/physics.ts FIXED_DT), and is looked for over as many as can have passed since the last picture: over less, it would skip an animal. */
+const SHOT_STEP = FIXED_DT
 
 /**
  * Intercept a live in-flight gear bolt whose last-frame segment intersects the animal's tight
@@ -297,7 +348,7 @@ export function absorbCreatureShieldShot(
   const hasWrap = wrapSize > 0 && Number.isFinite(wrapSize)
   const ux = hasWrap ? actor.x + wrapDelta(actor.x, x, wrapSize) : x
   const uz = hasWrap ? actor.z + wrapDelta(actor.z, z, wrapSize) : z
-  const step = dt > 0 ? Math.min(dt, 0.05) : 1 / 60
+  const step = Math.max(1, Math.ceil(Math.min(dt, 0.05) / SHOT_STEP - 1e-6)) * SHOT_STEP
   const sx = vx * step, sy = vy * step, sz = vz * step
   const p0x = ux - sx, p0y = y - sy, p0z = uz - sz
   const lenSq = sx * sx + sy * sy + sz * sz
@@ -311,6 +362,7 @@ export function absorbCreatureShieldShot(
   const reach = actor.radius + 0.35
   const dSq = cx * cx + cy * cy + cz * cz
   if (dSq > reach * reach) return false
+  if (actor.suppressPulse) return true
 
   // Point the luminous impact spot at the entry point on the tight shell facing the shooter.
   let ex = cx, ey = cy, ez = cz
