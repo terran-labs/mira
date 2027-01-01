@@ -16,6 +16,7 @@ import * as THREE from 'three/webgpu'
 import { params, volcanicSkyRegime } from '../../shared/params'
 import type { Game } from '../../src/core/Game'
 import { presetFor, qualityLevel, qualityProfile } from '../../src/core/quality'
+import { mirroredGround } from '../../src/world/lightRig'
 import type { Terrain } from '../../src/world/Terrain'
 import { createEnvironment, resolveMidHazeRgb } from '../../src/world/Environment'
 import { applyPlanet, planetById } from '../../src/world/planets'
@@ -81,6 +82,26 @@ describe('Fire cosmic violet volcanic sky & ambiance (#1695)', () => {
     updateFogLighting(1)
     expect(fogLighting.scatter.z).toBeGreaterThan(fogLighting.scatter.x)
     expect(fogLighting.scatter.x).toBeGreaterThan(0)
+  })
+
+  it('mirrors a dark ground under Fire by day, never a bright violet one, and leaves other worlds alone (#1813)', () => {
+    const fill = new THREE.Color(2.2, 1.35, 3.2), sun = new THREE.Color(3, 2.7, 2.4), sky = new THREE.Color(0.6, 0.4, 1.2), out = new THREE.Color()
+    expect(mirroredGround(out, fill, sun, 0.8, sky, 0, 0)).toBe(1)
+    // Black rock sends back less than a tenth of what falls on it, in close to its own grey.
+    for (const c of ['r', 'g', 'b'] as const) {
+      expect(out[c]).toBeGreaterThan(0)
+      expect(out[c]).toBeLessThan((sun[c] * 0.8 + sky[c]) * 0.1)
+    }
+    expect(out.b).toBeLessThan(out.g * 1.5)
+    // By night the fill that lifts shadow sides is back whole, and it comes in without a jump.
+    expect(mirroredGround(out, fill, sun, 0, sky, 0, 1)).toBe(0)
+    expect(out.toArray()).toEqual(fill.toArray())
+    mirroredGround(out, fill, sun, 0, sky, 0, 0.999)
+    expect(Math.abs(out.b - fill.b)).toBeLessThan(0.01)
+    for (const look of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+      expect(mirroredGround(out, fill, sun, 0.8, sky, look, 0), `look ${look}`).toBe(0)
+      expect(out.toArray(), `look ${look}`).toEqual(fill.toArray())
+    }
   })
 
   it('keeps cosmic state, storm escalation, vault tint, and shaftLook strictly scoped to Fire (zero Obsidian leakage)', () => {

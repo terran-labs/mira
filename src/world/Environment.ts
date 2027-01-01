@@ -77,7 +77,7 @@ import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { createFogCloudBridge } from './weather/fogBridge'
 import { type SkyShade, createSkyShade } from './weather/skyShade'
 import { type TerrainShade, createTerrainShade, landShadow, landSkylightHere, landSunlightHere } from './weather/terrainShade'
-import { applyBounce, groundReference, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
+import { applyBounce, groundReference, lightSkyReflection, mirroredGround, shadowSoftness, shadowStrength } from './lightRig'
 import { LightTurn, type Numbers } from './arch/crossingTurn'
 import { cascadeFar, cascadeNormalBias, casterHeight, lowSunShadow, shadowFloor, shadowLight, sunShadowFade } from './lowSunShadow'
 import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, updateFogLighting, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog, type FogLayers } from './weather/fog'
@@ -765,7 +765,7 @@ export function createEnvironment(
     scene.add(made)
     hemi = made
   }
-  const skyGround = new THREE.Color()
+  const skyGround = new THREE.Color(), mirrorGround = new THREE.Color()
   let reflectionSet = lightSkyReflection.value
 
   // Fog: coloured by the horizon in the direction you look ----------------------------------
@@ -2203,7 +2203,9 @@ export function createEnvironment(
     const bounceGain = twilightBoost > 0
       ? IBL_GROUND_BOUNCE_GAIN * twilightBoost * (1 + marsGroundReflect * 0.45)
       : (marsGroundReflect > 0 ? IBL_GROUND_BOUNCE_GAIN * marsGroundReflect : 0)
-    reflections.setGroundBounce(hemi.groundColor, bounceGain, marsGroundReflect)
+    // Fire's black glass mirrors its own dark ground by day, not the violet fill (#1813).
+    const fireMirror = mirroredGround(mirrorGround, hemi.groundColor, sunColor, moon <= 0 ? sunDirection.y : 0, hemi.color, lookIdx, night)
+    reflections.setGroundBounce(mirrorGround, fireMirror > 0 ? Math.max(bounceGain, IBL_GROUND_BOUNCE_GAIN * fireMirror) : bounceGain, Math.max(marsGroundReflect, fireMirror))
     updateShowroomLightUniforms(lightDirection, sunColor, hemi.color, Math.max(low, night))
     // Written only when the slider moves, so the underwater look can still set its own.
     if (lightSkyReflection.value !== reflectionSet) { reflectionSet = lightSkyReflection.value; scene.environmentIntensity = reflectionSet }
