@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { riderContact, STRIKE } from '../../world/npcContact'
+import { DUNE } from './suitColors'
 import { grappleLauncher, WRIST_Y } from './launcher'
 import { retire } from '../../core/retire'
 import { DEFAULT_SKIN, DEFAULT_TRIM } from '../../../shared/protocol'
@@ -230,8 +231,8 @@ export class ReyRig {
     const omega = SIGNATURE_TINTS.omega
     const standard = (body === '#1768b4' && accent === '#49e6ff')
       || (body === omega.body && accent === omega.accent)
-    const armor = standard ? '#f2e5cf' : body
-    const boot = !trim || trim === DEFAULT_TRIM ? '#b1a89a' : trim
+    const armor = standard ? `#${DUNE.ceramic.toString(16)}` : body
+    const boot = !trim || trim === DEFAULT_TRIM ? `#${DUNE.metal.toString(16)}` : trim
     for (const { sculpt, drape } of this.views) {
       sculpt.setColors(armor, skin, boot)
       drape?.setColors(armor, skin, boot)

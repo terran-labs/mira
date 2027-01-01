@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { mergeStatic } from '../skins/mergeStatic'
 import { setRole } from '../skins/showroom'
+import { DUNE } from './suitColors'
 import { loft, piping, type Section } from './sculptGeometry'
 
 // Wrist space. The grip crosses the palm along X. The fingers start on
@@ -44,14 +45,15 @@ export function grappleLauncher(wrist: T.Group, pelvis: T.Group) {
   wrist.add(palm)
   const dock = new T.Group()
   dock.name = 'rey-grapple-dock'
-  dock.position.set(.245, .035, .086)
+  // Seat the inner receiver rail against the hip seam when both hands are overhead.
+  dock.position.set(.201, .035, BORE)
   dock.rotation.y = Math.PI / 2
   pelvis.add(dock)
   palm.add(barrel)
 
-  const shell = setRole(new T.MeshStandardMaterial({ color: 0xf2e5cf, roughness: .32 }), 'trim')
-  const frame = setRole(new T.MeshStandardMaterial({ color: 0x202d3d, metalness: .56, roughness: .42 }), 'trim')
-  const trim = setRole(new T.MeshStandardMaterial({ color: 0xc5914f, metalness: .62, roughness: .32 }), 'trim')
+  const shell = setRole(new T.MeshStandardMaterial({ color: DUNE.ceramic, roughness: .52 }), 'trim')
+  const frame = setRole(new T.MeshStandardMaterial({ color: DUNE.metal, metalness: .19, roughness: .51 }), 'trim')
+  const trim = setRole(new T.MeshStandardMaterial({ color: DUNE.champagne, metalness: .24, roughness: .45 }), 'trim')
   const core = setRole(new T.MeshStandardMaterial({ color: 0x49e6ff, emissive: 0x49e6ff, emissiveIntensity: 1.8 }), 'glow')
   const add = (geometry: T.BufferGeometry, material: T.Material) => barrel.add(new T.Mesh(geometry, material))
   const handle = (material: T.Material, sections: Section[]) =>

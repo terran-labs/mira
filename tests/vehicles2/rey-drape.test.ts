@@ -76,7 +76,7 @@ it('holds the collar seam and moves the free cloth through walking, towing, and 
   expect(extended.y).toBeGreaterThan(rest.y)
 })
 
-it.each([0, 1] as const)('wraps both sides of the yoke and leaves the chest light open at LOD %i', level => {
+it.each([0, 1] as const)('pins both sides of the yoke behind the collar and leaves the chest open at LOD %i', level => {
   const { rig, drape, positions } = fixture(level)
   const position = new T.Vector3()
   for (const pose of [
@@ -89,9 +89,9 @@ it.each([0, 1] as const)('wraps both sides of the yoke and leaves the chest ligh
     for (let i = 0; i < positions.count; i++) {
       position.fromBufferAttribute(positions, i)
       rig.torso.worldToLocal(drape.object.localToWorld(position))
-      if (position.z >= -.075 || position.y < .30 || position.y > .455) continue
-      expect(Math.abs(position.x)).toBeGreaterThan(.06)
-      if (position.y > .39 && Math.abs(position.x) > .13) sides.add(Math.sign(position.x))
+      if (position.y < .30) continue
+      expect(position.z).toBeGreaterThan(0)
+      if (position.y > .44 && Math.abs(position.x) > .09) sides.add(Math.sign(position.x))
     }
     expect(sides).toEqual(new Set([-1, 1]))
   }
@@ -139,6 +139,7 @@ it('keeps the moving hem and tail continuous through both live detail switches',
 it('applies the cloth and skin palettes independently', () => {
   const { drape, geometry } = fixture(1)
   const color = geometry.getAttribute('color')
+  drape.setColors('#eee0c8', '#ef7719')
   const cloth = new T.Color().fromBufferAttribute(color, 0)
   const tip = color.count - 1
   drape.setColors('#eee0c8', '#3666cc')
