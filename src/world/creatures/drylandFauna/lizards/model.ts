@@ -136,7 +136,7 @@ export function basilisk(root: T.Group, rider=false) {
   }
   const fade=new PoseFade([hip,ribs,neck,head,...tail],[hip.position])
   const contact=rider ? boardPose(root,frame,head) : undefined
-  const shoulder=V()
+  const shoulder=V(), palm=V()
   function pose(p: Pose, handling?:Handling, t?:number) {
     onSand(frame,p)
     const {hold=0,ride=0,turn=0,grip=0,seated=0}=handling??{}
@@ -215,6 +215,20 @@ export function basilisk(root: T.Group, rider=false) {
           wrist+((hang ? -.89 : 0)-wrist)*curl,yaw+(l.side*(hang ? -1.53 : .47)-yaw)*curl,
           pole+(.86-pole)*curl,under+((hang ? -.84 : -.16)-under)*curl)
       } else if (l.fore) {
+        // A running palm can land beyond the plane fitted to the feet.
+        // Lift it vertically in world space before solving the elbow.
+        if (p.palmGround && !ride && !hold) {
+          const cm=frame.scale.x*root.scale.x, c=Math.cos(p.yaw), s=Math.sin(p.yaw)
+          palm.set(x,y,z).multiplyScalar(cm).applyQuaternion(frame.quaternion)
+          const h=p.palmGround(p.x+c*palm.x+s*palm.z,p.z-s*palm.x+c*palm.z)
+          const gap=h-p.y-palm.y
+          if (gap>0) {
+            const dy=gap/(cm*Math.hypot(1,p.slopeX,p.slopeZ))
+            x+=dy*p.slopeX
+            y+=dy
+            z+=dy*p.slopeZ
+          }
+        }
         // The grip starts while the arms are still balancing. Reach
         // from that pose, not from the feet of a walking lizard.
         if (ride) {

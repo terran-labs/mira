@@ -27,7 +27,7 @@ export function track(metres: number) {
 }
 
 export function newPose() {
-  return { x:0,y:0,z:0, yaw:0,slopeX:0,slopeZ:0, wet:false,phase:0,restPhase:0,run:0,
+  return { x:0,y:0,z:0, yaw:0,slopeX:0,slopeZ:0, wet:false,palmGround:undefined as Ground|undefined,phase:0,restPhase:0,run:0,
     rise:0,lean:0,pitch:0,bob:0,blink:1,tilt:0,glance:0,joy:0,speed:0,beat:-1, onStone:false,rest:0,stretch:0,scan:0,press:0,curl:0,flick:0,peek:0,climb:0,bed:0 }
 }
 export type Pose = ReturnType<typeof newPose>
@@ -49,8 +49,8 @@ export type Strike = (x:number,y:number,z:number,side:number,yaw:number,speed:nu
 // The spine stays on the same route even when the front feet arrive first.
 function acrossRamp(p:Pose,site:Site,m:Move,rock:SlabPlan,ground:Ground,size:number) {
   const {head,foot,width}=rock.ramp
-  if (m.u<head.u-.44 || m.u>foot.u+.52 || Math.abs(m.v)>width || m.h!==undefined || p.rise) return
-  const blend=ease((width-Math.abs(m.v))/(width*.5))*ease((foot.u+.52-m.u)/.16)
+  if (m.u<head.u-.44 || m.u>foot.u+.52 || Math.abs(m.v)>width || m.h!==undefined || p.rise===1) return
+  const blend=(1-p.rise)*ease((width-Math.abs(m.v))/(width*.5))*ease((foot.u+.52-m.u)/.16)
   const c=Math.cos(m.heading),s=Math.sin(m.heading)
   const grade=(foot.h-head.h)/(foot.u-head.u)
   function surface(x:number,z:number) {
@@ -58,9 +58,10 @@ function acrossRamp(p:Pose,site:Site,m:Move,rock:SlabPlan,ground:Ground,size:num
     const ramp=site.y+head.h+Math.max(0,u-head.u)*grade
     if (u<foot.u-.4) return ramp
     const at=world(site,u,v), sand=ground(at.x,at.z)
-    return u>foot.u ? sand : Math.max(ramp,sand)
+    // At the sides the sand and ramp need not meet at the same height.
+    return sand+Math.max(0,ramp-sand)*ease((foot.u+.16-u)/.16)
   }
-  const back=-.06*size, front=.2*size, side=.09*size
+  const back=-.10*size, front=.23*size, side=.09*size
   const a=surface(back,-side), b=surface(back,side)
   const l=surface(front,-side), r=surface(front,side)
   const x=(l+r-a-b)/(2*(front-back)), z=(b-a+r-l)/(4*side)
@@ -135,6 +136,7 @@ export function stand(p:Pose, site:Site, move:Move, t:number, ground:Ground, wat
     p.slopeZ=weight && weight*(ground(x-.14*dz,z+.14*dx)-ground(x+.14*dz,z-.14*dx))/.28
   }
   p.rise=rise
+  p.palmGround=rise<1 && (!p.onStone || (rock && move.u>rock.ramp.foot.u-.35)) ? ground : undefined
   if (rock) acrossRamp(p,site,move,rock,ground,size)
   const flat=.035+.082*move.nod+.06*p.run+.13*p.press-.294*p.stretch+.31*p.scan-.045*p.rest
   p.pitch=flat+(1.04-flat)*rise

@@ -114,7 +114,8 @@ it.each([373048,558900,907400])('keeps the head, chest and hands above the ramp 
   expect(sites).toHaveLength(2)
   const parts=['head','lower jaw','ribs','left fore paw','right fore paw'].map(n=>root.getObjectByName(n)!)
   parts.push(rig.jaw)
-  const worst=parts.map(()=>({depth:0,at:''}))
+  const worst=()=>parts.map(()=>({depth:-Infinity,at:''}))
+  const stone=worst(), sand=worst()
   const point=new T.Vector3(), p=newPose(), saved=sunDayLength.value
   let samples=0
   try {
@@ -134,9 +135,11 @@ it.each([373048,558900,907400])('keeps the head, chest and hands above the ramp 
         for(const [j,part] of parts.entries()) {
           point.setFromMatrixPosition(part.matrixWorld)
           const at=world(site,point.x,point.z)
-          const stone=rock.topAt(point.x,point.z)
-          const y=Math.max(ground(at.x,at.z),stone===undefined ? -Infinity : site.y+stone)
-          const depth=y-point.y
+          const h=rock.topAt(point.x,point.z)
+          const ramp=h===undefined ? -Infinity : site.y+h
+          const soil=ground(at.x,at.z)
+          const worst=ramp>=soil ? stone : sand
+          const depth=Math.max(soil,ramp)-point.y
           if (!Number.isFinite(depth)) throw Error(part.name)
           if (depth>worst[j].depth) worst[j]={depth,at:[site.slot,i,t.toFixed(3),m.stage,m.u.toFixed(2),m.v.toFixed(2)].join('/')}
         }
@@ -146,6 +149,8 @@ it.each([373048,558900,907400])('keeps the head, chest and hands above the ramp 
         const t=first+frame/4
         play(game,t).moves.forEach((m,i)=>check(m,i,t))
       }
+      const crossing=first+96.35
+      check(play(game,crossing).moves[1],1,crossing)
       const {head,foot}=rock.ramp
       for(const {id} of game.pack) for(const sign of [1,-1]) {
         const start=sign===1 ? head.u-.46 : foot.u+.46
@@ -162,7 +167,12 @@ it.each([373048,558900,907400])('keeps the head, chest and hands above the ramp 
     root.position.set(0,0,0)
     root.rotation.y=0
   }
-  console.info('Desert clearance',seed,samples,parts.map((b,i)=>
-    b.name+' '+(worst[i].depth*1000).toFixed(2)+' mm '+worst[i].at).join(', '))
-  expect(Math.max(...worst.map(w=>w.depth))).toBeLessThan(.001)
+  for (const [surface,probes] of [['stone',stone],['sand',sand]] as const) {
+    console.info('Desert clearance',seed,samples,surface,parts.map((b,i)=>
+      b.name+' '+(Math.max(0,probes[i].depth)*1000).toFixed(2)+' mm '+probes[i].at).join(', '))
+    // Stone permits one millimetre. On sand a paw must never go deeper
+    // than on the live build at the same pose. Require zero penetration
+    // apart from roundoff, so even a previously clear paw stays clear.
+    expect(Math.max(...probes.map(w=>w.depth))).toBeLessThan(surface==='stone' ? .001 : 1e-6)
+  }
 })
