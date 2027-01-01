@@ -576,7 +576,16 @@ describe('Cyber cold-gas thrusters (Space, 9-DOF)', () => {
     expect(far.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
     expect(near.renderOrder).toBeGreaterThan(WATER_RENDER_ORDER)
     let warmedStrength = 0
-    skin.drawCoveredParts(() => { warmedStrength = (near.userData.plume as THREE.Vector4).w })
+    expect(near.visible).toBe(false)
+    skin.drawCoveredParts(() => {
+      expect(near.visible).toBe(true)
+      warmedStrength = (near.userData.plume as THREE.Vector4).w
+    })
+    expect(near.visible).toBe(false)
+    skin.setThrusters({ boost: 1, pitch: 0, roll: 0, yaw: 0, belly: 0, retro: 0 }, 1 / 60)
+    expect(near.visible).toBe(true)
+    skin.setThrusters(null, 1 / 60)
+    expect(near.visible).toBe(false)
     expect(warmedStrength).toBeGreaterThan(0)
     expect((near.userData.plume as THREE.Vector4).w).toBe(0)
     skin.dispose()

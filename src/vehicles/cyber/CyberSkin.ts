@@ -416,6 +416,7 @@ export class CyberSkin implements BuggySkin {
     if (config === CYBER_CONFIG.standard) {
       const plume = new JetPlume(CYBER_THRUSTER_FITTINGS, cyberPlumeGeometry(), CYBER_THRUSTER_SHAPE)
       plume.mesh.name = 'cyber-cold-gas-plume'
+      plume.mesh.visible = false
       plume.setLook(CYBER_COLD_GAS_LOOK)
       plume.setLevels(0, 0, 0, 0, 0.6, 0.6)
       this.object.add(plume.mesh)
@@ -1144,6 +1145,9 @@ export class CyberSkin implements BuggySkin {
     const base = Math.max(belly, attitude * 0.78)
     const gain = belly ? 0.75 : 1
     const frontLeft = (pitch - roll) * gain, frontRight = (pitch + roll) * gain
+    // A zero-strength exhaust still submits both water halves and extends
+    // the Lab bounds below the tires. Keep it out of the idle draw entirely.
+    plume.mesh.visible = boost > 0 || base > 0
     plume.setPortPush(frontLeft, frontRight, -frontRight, -frontLeft, true)
     plume.setLevels(boost * 1.85, boost * 1.6, base * 1.65, base * 1.65, 0.95, 0.95)
     if (water) plume.setWater(water, dt)
@@ -1163,6 +1167,8 @@ export class CyberSkin implements BuggySkin {
     this.body.visible = true; this.lod1.visible = true; this.lod2.visible = true; this.wheelsGroup.visible = true
     const plume = this.plume
     const previous = plume?.levels
+    const wasFiring = plume?.mesh.visible
+    if (plume) plume.mesh.visible = true
     const active = this.bumperPlumes.map(jet => jet.mesh.visible)
     for (const jet of this.bumperPlumes) jet.mesh.visible = true
     if (plume) plume.setLevels(1, 1.2, 1.2, 1.4, 0.9, 0.95)
@@ -1181,7 +1187,10 @@ export class CyberSkin implements BuggySkin {
       detachSolar?.()
       if (tempSolar) this.solar.setEnabled(false)
       this.bumperPlumes.forEach((jet, i) => { jet.mesh.visible = active[i] })
-      if (previous) plume?.setLevels(...previous, 0.95, 0.95)
+      if (plume && previous) {
+        plume.mesh.visible = !!wasFiring
+        plume.setLevels(...previous, 0.95, 0.95)
+      }
       this.body.visible = prevBody; this.lod1.visible = prevL1; this.lod2.visible = prevL2; this.wheelsGroup.visible = prevW
     }
   }

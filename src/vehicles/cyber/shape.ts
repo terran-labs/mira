@@ -45,17 +45,17 @@ export const CYBER_HEIGHT = 1.7938
 export const CYBER_SHAPE: CyberShape = {
   sill: [0.79, 0.257],
   stations: [
-    // Keep the low-poly skid ramp inside the bumper. A vertical chin catches
-    // the bank before the front tires can take load on a 55 degree climb.
+    // Tuck the collision ramps inside the bumper skins. On a steep bank a
+    // low tail can prop the truck up and unload both driven rear tires.
     { z: -CYBER_HALF_LENGTH, belt: [0.67, 0.96], top: [0.67, 1.012], sill: 0.935 },
     { z: -2.57, belt: [1, 1.107], top: [1, 1.108], sill: 0.65 },
-    { z: -2.18, belt: [1.0158, 1.026], top: [0.954, 1.243], sill: 0.312 },
+    { z: -2.18, belt: [1.0158, 1.026], top: [0.954, 1.243], sill: 0.49 },
     { z: -1.42, belt: [1, 1.16], top: [0.868, 1.492] },
     { z: -0.50, belt: [1, 1.205], top: [0.768, CYBER_HEIGHT] },
     { z: 0.91, belt: [1, 1.272], top: [0.866, 1.612] },
     { z: 1.135, belt: [1.0158, 1.026], top: [0.88, 1.583] },
-    { z: 2.50, belt: [1, 1.32], top: [0.976, 1.407], sill: 0.318 },
-    { z: CYBER_HALF_LENGTH, belt: [0.99, 0.66], top: [1, 1.363], sill: 0.455 },
+    { z: 2.50, belt: [1, 1.32], top: [0.976, 1.407], sill: 0.42 },
+    { z: CYBER_HALF_LENGTH, belt: [0.99, 0.66], top: [1, 1.363], sill: 0.59 },
   ],
   cab: [2, 4, 5],
   wheelRadius: 0.254 + 0.285 * 0.65,

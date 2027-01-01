@@ -162,6 +162,10 @@ function exhibitFor(entry: { kind: VehicleKind; name: string }, index: number): 
       const beams = addHeadlightBeams(object, [-1, 1].map(s => pose
         ? new THREE.Vector3(s * pose.x, rest.y + pose.y, pose.z)
         : new THREE.Vector3(s * box.max.x * .55, box.min.y + (box.max.y - box.min.y) * .45, box.min.z + .15)))
+      // The studio key faces the driver's side. Bounce light off the floor
+      // to show the folded steel and the tread on the opposite side as well.
+      const fill = cyber ? new THREE.HemisphereLight(0xe6eefa, 0xc4d1de, 1.6) : undefined
+      if (fill) object.add(fill)
       const threeLevels = kind === 'buggy' || !!cyber
 
       // Detail: -1 lets the lab camera's distance decide, as in the game; 0 and 1 force it.
@@ -174,7 +178,9 @@ function exhibitFor(entry: { kind: VehicleKind; name: string }, index: number): 
 
       return {
         object,
-        groundY: box.min.y,
+        // The Cyber settles on the physical slab. Exhaust volumes and the
+        // rotated bounding boxes of suspension links can extend below it.
+        groundY: cyber ? 0 : box.min.y,
         lods: threeLevels ? ['Near', 'Mid', 'Far'] : ['Near', 'Far'],
         // The game's own distances at the current quality level (mergeStatic.ts detailDistances).
         lodDistances: threeLevels ? [detailDistances().near, detailDistances().far] : [detailDistances().near],
@@ -197,11 +203,13 @@ function exhibitFor(entry: { kind: VehicleKind; name: string }, index: number): 
           else object.worldToLocal(ctx.camera.getWorldPosition(eye.position))
           vehicle.update(dt, accumulator / FIXED_DT)
           cyber?.currentSkin?.setLights(state.braking, state.headlights, Number(state.night))
+          if (fill) fill.intensity = state.night ? 0.24 : 1.6
           beams.update(state)
         },
         cockpit: { eye: eyePoint, hide },
         controls,
         dispose() {
+          fill?.dispose()
           beams.dispose()
           vehicle.dispose()
           world.free()
