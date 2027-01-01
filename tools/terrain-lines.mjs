@@ -9,21 +9,26 @@ import { chromium } from 'playwright-core'
 // Compare adjacent strips over a long enough run to reject isolated texture detail.
 function hillsideEdge(pixels, width) {
   const length = 120
-  let strongest = 0
+  let edge = 0, crease = 0
   for (let rise = -32; rise <= 32; rise += 4) {
     const offsets = Int32Array.from({ length }, (_, i) => Math.round((i - length / 2) * rise / length) * width + i)
     for (let x = 10; x < width - length - 10; x += 20) {
-      for (let y = 26; y < 414; y++) {
-        let sum = 0
+      for (let y = 36; y < 414; y++) {
+        let sum = 0, above = 0, below = 0
         for (let j = 0; j < length; j++) {
           const i = y * width + x + offsets[j]
           sum += pixels[i + 2 * width] - pixels[i - 2 * width]
+          above += pixels[i - 16 * width] - pixels[i]
+          below += pixels[i + 16 * width] - pixels[i]
         }
-        strongest = Math.max(strongest, Math.abs(sum) / length)
+        edge = Math.max(edge, Math.abs(sum) / length)
+        // A broad dark joint can pass the four-pixel check. Both sides
+        // rise around a crease, while a slope is brighter on one side.
+        crease = Math.max(crease, Math.min(above, below) / length)
       }
     }
   }
-  return strongest
+  return { edge, crease }
 }
 
 // Run both the packed ground and its procedural fallback. The latter makes a
@@ -70,11 +75,13 @@ async function checkMire(browser, url) {
     await page.waitForFunction(() => !mira.shell.transitioning && !document.querySelector('.quality-change-veil'))
     const frame = await page.screenshot({ scale: 'css' })
     const { data, info } = await sharp(frame).greyscale().raw().toBuffer({ resolveWithObject: true })
-    const edge = hillsideEdge(data, info.width)
-    console.log('Mire 83514', pack ? 'pack' : 'procedural', 'strongest sustained change', edge)
+    const { edge, crease } = hillsideEdge(data, info.width)
+    console.log('Mire 83514', pack ? 'pack' : 'procedural', { edge, crease })
     // Four pixels straddled over 20 grey levels for an entire 120 px run
     // on the original hill. Keep room for grain and softly lit contours.
     assert.ok(edge > 0 && edge < 12, 'blank frame or horizontal stripe on Mire 83514')
+    // Without the pack, even a four-level trough is visible against the smooth moss.
+    if (!pack) assert.ok(crease < 4, 'visible joint across the moss on Mire 83514')
   }
 }
 

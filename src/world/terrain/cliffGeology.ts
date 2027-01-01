@@ -87,7 +87,7 @@ export const GEOLOGY_STYLES: readonly GeologyStyle[] = [
   { bed: 2.0, tone: 0.20, parting: 0.60, cast: 0.01, silt: 0.05, dip: 4, throw: 4, joints: 0.7, seam: 1, block: 40 }, // obsidian: dark glassy ledges
   { bed: 3.0, tone: 0.50, parting: 0.45, cast: 0.10, silt: 0.45, dip: 1, throw: 3, joints: 0.4, seam: 1, block: 40 }, // badlands: banded canyon walls
   { bed: 4.0, tone: 0.18, parting: 0.30, cast: 0.00, silt: 0.60, dip: 3, throw: 2, joints: 0.8, seam: 0, block: 14 }, // moon: dusty regolith over basalt
-  // On Mire even exposed faces are weathered blocks. Level beds cut stripes through the moss (#1684).
+  // On Mire moss covers even steep faces. Level beds cut stripes through it (#1684).
   { bed: 2.0, tone: 0.30, parting: 0.40, cast: 0.05, silt: 0.30, dip: 6, throw: 4, joints: 0.5, seam: 0, block: 40 }, // swamp
   { bed: 2.3, tone: 0.48, parting: 0.64, cast: 0.10, silt: 0.45, dip: 2, throw: 3, joints: 0.5, seam: 1, block: 40 }, // ares (Mars): Gale/Jezero layered sedimentary & fractured basalt
 ]
