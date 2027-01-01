@@ -386,7 +386,17 @@ describe('#570 Stage 4: Rey on shared WheelContact & ChassisStability speeder ma
         const p = rey.body.translation()
         expect([p.x, p.y, p.z].every(Number.isFinite)).toBe(true)
         expect(p.z).toBeLessThan(-3)
-        expect(p.y).toBeGreaterThan(4.5)
+        if (kind === 'water') {
+          // A forward stroke holds depth until the swimmer asks to rise.
+          expect(p.y).toBeCloseTo(3.5, 1)
+          rey.input.y = 0
+          rey.input.z = 1
+          h.step(rey, 120)
+          rey.input.z = 0
+          expect(rey.body.translation().y).toBeGreaterThan(4.5)
+        } else {
+          expect(p.y).toBeGreaterThan(4.5)
+        }
       }
     } finally {
       rey.dispose()
