@@ -544,6 +544,9 @@ export class CyberSkin implements BuggySkin {
     })
     if (!tread) throw new Error('Cyber is missing its running gear')
     this.clearGeometry()
+    // The packed panes are closed solids with outward normals. Draw their
+    // exterior only, and hide them from the ride camera as before.
+    this.canopy.side = baseScene.userData.classA === true ? T.FrontSide : T.DoubleSide
     const groundY = -this.shape.ground
     const six = this.config === CYBER_CONFIG.leviathan
     const bodySrc = deltaScene ?? baseScene

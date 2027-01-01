@@ -1,4 +1,5 @@
 /** Exercise the same decoder, source bake and draw cache as browser entry. */
+import { countStats } from '../../src/dev/vehicleLab/logic'
 import { cyberSource } from '../../src/vehicles/cyber/cyberAsset'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
 import { readFileSync } from 'node:fs'
@@ -109,19 +110,21 @@ it('decodes the shipped Standard Cyber with micro-AO and fits each assembled LOD
     // The articulated truck gets ten draws (PATTERN rule 4). Four are its
     // independent arm, spring, shaft and shock batches.
     for (const [level, maxTris, maxDraws] of [[0, 35000, 10], [1, 2500, 3], [2, 500, 1]]) {
-      let triangles = 0, draws = 0
-      const count = (o: T.Object3D) => {
-        if (!(o instanceof T.Mesh)) return
-        const g = o.geometry
-        triangles += (g.index?.count ?? g.attributes.position.count) / 3 * (o instanceof T.InstancedMesh ? o.count : 1)
-        draws += Array.isArray(o.material) ? g.groups.length : 1
+      // Include the glass back pass if the closed panes ever become double sided.
+      const body = skin.object.getObjectByName('cyber-lod' + level)!
+      body.visible = true
+      const stats = countStats(body)
+      if (level === 0) {
+        const wheels = skin.object.getObjectByName('cyber-wheels')!
+        wheels.visible = true
+        const runningGear = countStats(wheels)
+        stats.triangles += runningGear.triangles
+        stats.drawCalls += runningGear.drawCalls
       }
-      skin.object.getObjectByName('cyber-lod' + level)!.traverse(count)
-      if (level === 0) skin.object.getObjectByName('cyber-wheels')!.traverse(count)
-      console.info(`Cyber LOD${level}: ${triangles} triangles, ${draws} mesh draws`)
-      expect(triangles).toBeGreaterThan(0)
-      expect(triangles).toBeLessThanOrEqual(maxTris)
-      expect(draws).toBeLessThanOrEqual(maxDraws)
+      console.info(`Cyber LOD${level}: ${stats.triangles} triangles, ${stats.drawCalls} draws`)
+      expect(stats.triangles).toBeGreaterThan(0)
+      expect(stats.triangles).toBeLessThanOrEqual(maxTris)
+      expect(stats.drawCalls).toBeLessThanOrEqual(maxDraws)
     }
   } finally {
     skin.dispose()
