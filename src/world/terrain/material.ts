@@ -1265,7 +1265,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const uBandBreak = uniform(0)
   /** 1 while the switch is on. A ground compiled with broken beds draws whole ones at 0, so a level that sheds them builds nothing. */
   const uBedShow = uniform(1)
-  /** Rock without sediment (the Moon) is drawn in broken blocks, never in beds: compiled apart, so neither pays for the other. */
+  /** Rock without visible sediment (Moon and Mire) uses blocks instead of beds. */
   let bedBlocks = false
   /** The beds at this pixel, worked out once for every term that reads them (`bedMoveFn` or `rockBlocksFn`), or null where the breakup is compiled out. */
   let curBed: GroundNode | null = null
@@ -1296,13 +1296,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     : uBedBreak
   const makeBedNodes = (): void => {
     curBlock = curBed = curWide = curParting = null
-    if (!bedBreakOn) return
     if (bedBlocks) {
-      // Plain rock: no crack, middle tone, flat.
-      curBed = onSteepRock(() => vec4(0, 0, 0.5, 0), () => [bedWarp(), worldFoot], (wave, foot) => rockBlocksFn(p, vec3(uBedBreak.w, uBedSeam.y, foot), wave))
+      // Dropping block detail must leave plain rock. A null bed would restore
+      // the height stripes in both the near geology and the distant relief.
+      const plain = () => vec4(0, 0, 0.5, 0)
+      curBed = bedBreakOn ? onSteepRock(plain, () => [bedWarp(), worldFoot], (wave, foot) => rockBlocksFn(p, vec3(uBedBreak.w, uBedSeam.y, foot), wave)) : plain()
       curWide = vec4(curBed).zw
       return
     }
+    if (!bedBreakOn) return
     const block = curBlock = onSteepRock(() => vec4(0, 0, 1, 0), () => [], () => bedBlockFn(p.mul(float(BED_BREAK.cell).div(uBedSeam.y)), uBedBreak.w))
     // Always worked out: the near beds are counted from it. Without a dip or a throw it moves nothing.
     const bed = curBed = onSteepRock(() => vec4(0, 0, 0, 0.5), () => [vec4(block), bedWarp(), worldFoot, vec4(surfaceNormal, terrainCliff)],
@@ -4398,7 +4400,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   /** Choose the beds this ground is built with. What a level sheds later is a uniform (uBedShow), not a choice here. */
   const chooseBeds = (): void => {
     bedBreakOn = wantBedBreak()
-    bedBlocks = bedBreakOn && geologyStyle(bedLook).seam <= 0
+    bedBlocks = geologyStyle(bedLook).seam <= 0
     uBandBreak.value = bedBreakOn ? 1 : 0
   }
   const rebuild = () => {
@@ -4633,8 +4635,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             bed: broken ? broken.x : bedHeight.add(sin(bedHeight.mul(uneven.k).add(uneven.p)).mul(uneven.a)),
             // A few centimetres either side of a bed's edge, two pixels at least, a quarter of the bed at most.
             bedFade: min(biomeMars ? fadeMetres.mul(MARS_BEDS.perMetre) : fadeMetres.div(broken ? geologyRock.x.mul(broken.y) : geologyRock.x), 0.25),
-            // A level that sheds the cliff geology in play hides the beds by its uniform. Mars always paints its strata.
-            bedsDrawn: biomeMars || (geologyOn && uGeology.greaterThan(0.5)),
+            // Switching texture tiles at each bed would redraw the contours on unlayered rock.
+            bedsDrawn: biomeMars || (!bedBlocks && geologyOn && uGeology.greaterThan(0.5)),
             // Frost and snow lie over the pack as the generated ground painted them.
             natural: natural.mul(terrainPbrPackReady(biomeLayeredPack)).mul(biomeSnow ? float(1).sub(base.snow) : float(1)),
             // Nothing is wet beside lava or a frozen sea.

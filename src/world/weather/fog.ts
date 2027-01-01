@@ -1074,7 +1074,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         // sample outside the foreground bank and invert near-vs-far optical depth (#683).
         // Sample the surface first so perched upland valleys (`atPixel.g > 0`) raise the active
         // ceiling to their own top and skip any extra map lookup; only dry summits above the
-        // ceiling (`tActive < 0.999`) resample at the ceiling-exit point `pEndXZ`.
+        // ceiling resample at the ceiling-exit point `pEndXZ`.
         const atPixel = (open ? vec4(banks.atCamera, hereBridge) : mapAtXZ(pXZ)).toVar()
         let activeL: N = rayL
         let endY: N = y
@@ -1094,16 +1094,20 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
           activeL = rayL.mul(tActive).toVar() as N
           endY = cam.y.add(dyRay.mul(tActive)).toVar() as N
           pEndXZ = mix(camXZ, pXZ, tActive).toVar() as N
-          If(tActive.lessThan(0.999), () => {
+          If(tActive.lessThan(1), () => {
             atPixel.assign(mapAtXZ(pEndXZ))
           })
         }
+        // Dropping the midpoint on short rays changed the integral in a single
+        // pixel on slopes crossing 28 m. Only the quality setting chooses the
+        // sampling rule, as in bankDepthCpu. The sky still uses the camera tap.
+        const fullBank = banks.detail.greaterThan(1.5)
         if (useShaderF16(builder)) {
           enableF16(builder)
           const hasMid = float(0).toVar() as N
           const midVal = vec4(0, 0, 0, 0).toVar() as N
           if (!open) {
-            If(banks.detail.greaterThan(1.5).and(activeL.greaterThan(28)), () => {
+            If(fullBank, () => {
               hasMid.assign(1)
               midVal.assign(mapAtXZ(camXZ.add(pEndXZ).mul(0.5)))
             })
@@ -1155,7 +1159,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
         if (open) {
           evalTwoEnd()
         } else {
-          If(banks.detail.greaterThan(1.5).and(activeL.greaterThan(28)), () => {
+          If(fullBank, () => {
             const mid = mapAtXZ(camXZ.add(pEndXZ).mul(0.5)).toVar()
             const yMid = cam.y.add(endY).mul(0.5).toVar() as N
             const lo1 = min(cam.y, yMid).toVar() as N, hi1 = max(cam.y, yMid).toVar() as N

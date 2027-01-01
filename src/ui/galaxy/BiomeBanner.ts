@@ -877,18 +877,18 @@ export class BiomeBanner {
     } else scrollBox.scrollTop = oldTop
     const nextButton = this.nextFocus ? this.controls.get(this.nextFocus)?.button : undefined
     this.nextFocus = undefined
-    const fallback = this.newWorld.hidden ? this.meet : this.newWorld
     if (active === this.more || active === this.retry) {
       if (nextButton && !nextButton.disabled) {
         nextButton.focus({ preventScroll: true })
         nextButton.scrollIntoView({ block: 'nearest' })
       } else {
+        const fallback = this.newWorld.hidden ? this.meet : this.newWorld
         const action = this.failed ? this.retry : this.more.hidden ? fallback : this.more
         if (action !== active) action.focus({ preventScroll: action === fallback })
       }
     } else if (focusedRoom) {
       const button = this.controls.get(focusedRoom)?.button
-      const focus = button && !button.disabled ? button : fallback
+      const focus = button && !button.disabled ? button : this.newWorld.hidden ? this.meet : this.newWorld
       if (focus !== document.activeElement) focus.focus({ preventScroll: true })
     }
     if (this.revealEntryNotice && this.entryNotice) {
