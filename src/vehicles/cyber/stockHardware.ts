@@ -4,6 +4,7 @@ import { box, carve, intersect, offset, solidGroup, type Solid } from './cyberSo
 import { lightBarClip, stockCyberEnvelope } from './stockHull'
 import { buildCyberWindowCutters } from './stockGlassCuts'
 import { StockParts, type Point } from '../omega/stockGeometry'
+import { CYBER_CONFIG } from './params'
 import { CYBER_SHAPE, CYBER_THRUSTER_SPEC } from './shape'
 
 const tau = Math.PI * 2
@@ -17,7 +18,7 @@ function named(name: string, parts: StockParts) {
 
 // Blender's folded cabin panels have flat face normals. Building separate named groups keeps the
 // driver's seat hideable in cockpit view and the stationary caliper independent of wheel spin.
-function cabin() {
+export function cyberCabin(offroad = false) {
   const interior = new StockParts(),
     trim = new StockParts(),
     seats = new StockParts()
@@ -25,8 +26,8 @@ function cabin() {
     screen = new StockParts()
   const box = (parts: StockParts, role: string, size: Point, at: Point, turn: Point = [0, 0, 0]) =>
     parts.box(role, size, at, 0, turn, 0)
-  box(interior, 'CyberInterior', [1.76, 2.28, 0.06], [0, 0.3, 0.48])
-  dashboard(interior, screen)
+  if (!offroad) fitCyberCabin(CYBER_CONFIG.standard, interior, seats)
+  dashboard(interior, screen, offroad ? 0.721 : 0.63)
   box(interior, 'CyberInterior', [0.3, 1.3, 0.22], [0, 0.62, 0.61])
   box(seats, 'CyberSeat', [0.26, 0.42, 0.05], [0, 0.42, 0.745])
   box(interior, 'CyberLiner', [1.1, 0.012, 0.3], [0, -0.948, 1.22])
@@ -61,9 +62,6 @@ function cabin() {
   ] as [Point, Point][])
     box(interior, 'CyberInterior', size, at, [-0.35, 0, 0])
   box(interior, 'CyberInterior', [0.05, 0.22, 0.05], [-0.42, 1.17, 0.94], [0.35, 0, 0])
-  box(seats, 'CyberSeat', [1.5, 0.48, 0.13], [0, -0.46, 0.62])
-  box(seats, 'CyberSeat', [1.5, 0.12, 0.56], [0, -0.74, 0.93], [-0.12, 0, 0])
-  for (const x of [-0.5, 0, 0.5]) box(seats, 'CyberSeat', [0.24, 0.08, 0.14], [x, -0.785, 1.25], [-0.12, 0, 0])
   return [
     named('Shared_Interior', interior),
     named('Shared_Trim', trim),
@@ -71,6 +69,20 @@ function cabin() {
     named('Shared_DriverSeat', driver),
     named('Shared_Screen', screen),
   ]
+}
+
+/** End the footwell at the tub. The tandem rises under the bench and
+ * the articulated pods swing under the front floor. Only these parts
+ * need to travel with a particular body instead of the common cabin. */
+export function fitCyberCabin(config: number, interior: StockParts, seats = interior) {
+  const six = config === CYBER_CONFIG.leviathan, tracked = config === CYBER_CONFIG.tracks
+  const start = six ? -0.40 : tracked ? -0.72 : -0.84
+  const end = tracked ? 0.924 : config === CYBER_CONFIG.knobby ? 1.31 : 1.44
+  interior.box('CyberInterior', [1.76, end - start, 0.06], [0, (end + start) / 2, 0.48], 0, [0, 0, 0], 0)
+  const bench = six ? 1.06 : 1.5
+  seats.box('CyberSeat', [bench, 0.48, 0.13], [0, -0.46, 0.62], 0, [0, 0, 0], 0)
+  seats.box('CyberSeat', [bench, 0.12, 0.56], [0, -0.74, 0.93], 0, [-0.12, 0, 0], 0)
+  for (const x of [-bench / 3, 0, bench / 3]) seats.box('CyberSeat', [0.24, 0.08, 0.14], [x, -0.785, 1.25], 0, [-0.12, 0, 0], 0)
 }
 
 /** Where the inside of the body closes across a cabin trim section. */
@@ -81,7 +93,7 @@ function cabinWallX(y: number, z: number): number {
   })) + 0.003
 }
 
-function dashboard(interior: StockParts, screen: StockParts) {
+function dashboard(interior: StockParts, screen: StockParts, doorBase: number) {
   const matte = 'CyberInterior'
   const satin = 'CyberInteriorLight'
   // The strip sits on the back of a formed channel, with the top lip and lower
@@ -129,7 +141,7 @@ function dashboard(interior: StockParts, screen: StockParts) {
 
   const [topY, topZ] = profile[strip]
   const [bottomY, bottomZ] = profile[strip + 1]
-  doorCards(interior, matte, satin, stations.at(-1)!, [topY - endReturn, topZ], [bottomY - endReturn, bottomZ])
+  doorCards(interior, matte, satin, stations.at(-1)!, [topY - endReturn, topZ], [bottomY - endReturn, bottomZ], doorBase)
   interior.box(matte, [0.46, 0.036, 0.238], [0.02, 1.220, 1.124], 0.012, [-0.3, 0, 0], 0)
   // Sink the display into the chamfered housing. A taper flares into the shelf
   // behind it, leaving the offset display visibly supported when viewed sideways.
@@ -159,7 +171,7 @@ function displayFace(parts: StockParts, size: Point, at: Point, pitch: number) {
 
 /** The satin face is inset into the same door card that forms its cap and
  * lower return. Follow the height and rake of the brow at the A-pillar. */
-function doorCards(parts: StockParts, matte: string, satin: string, dashEdge: number, top: Pair, bottom: Pair) {
+function doorCards(parts: StockParts, matte: string, satin: string, dashEdge: number, top: Pair, bottom: Pair, doorBase: number) {
   for (const side of [-1, 1]) {
     const back = (y: number): Point[] => section(0.885, y, y)
     const points = [...back(-0.29), ...back(0.38), ...section(dashEdge - 0.002, top[0], bottom[0], 0.076)]
@@ -185,8 +197,8 @@ function doorCards(parts: StockParts, matte: string, satin: string, dashEdge: nu
       // extends under the brow, so the inset strip still meets its original end.
       const wallY0 = bottomY + overlap, wallY1 = topY + overlap
       return [
-        [side * x, bottomY, 0.63],
-        [side * cabinWallX(wallY0, 0.63), wallY0, 0.63],
+        [side * x, bottomY, doorBase],
+        [side * cabinWallX(wallY0, doorBase), wallY0, doorBase],
         [side * cabinWallX(wallY1, zTop + 0.016), wallY1, zTop + 0.016],
         [side * x, topY, zTop + 0.009],
         [side * (x + 0.002), topY, zTop],
@@ -454,7 +466,7 @@ export function* cyberSharedHardwareSteps(): Generator<SliceStep, T.Group[]> {
   yield
   const lights = lightsAndGlass()
   yield
-  const inside = cabin()
+  const inside = cyberCabin()
   yield
   return [...lights, ...inside, thrusters()]
 }

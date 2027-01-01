@@ -1,19 +1,27 @@
 import { Group } from 'three/webgpu'
+import { cyberCabin } from './stockHardware'
 import { cyberBajaWheel } from './behemothWheel'
 import { buildCyberVariantHull } from './cyberVariantHull'
 import { CYBER_CONFIG, type CyberConfigId } from './params'
 
 type Variant = Exclude<CyberConfigId, typeof CYBER_CONFIG.standard>
 const bodies = new Map<Variant, Group>()
+let shared: Group | undefined
 
-/** Behemoth and Leviathan mount the same wheel at their own axle positions and scales. */
-export function cyberVariant(config: Variant, hardware: readonly Group[]) {
+/** The dashboard and glazing use the same drawing. Keep the raised pod
+ * lamps and the floor over the tandem axle with their own configuration. */
+export function cyberVariant(config: Variant) {
   let body = bodies.get(config)
   if (!body) {
-    body = new Group()
-    body.add(...buildCyberVariantHull(config, hardware))
+    const built = buildCyberVariantHull(config, !shared)
+    if (!shared) {
+      shared = new Group()
+      shared.name = 'cyber-generated-cabin'
+      shared.userData.classA = true
+      shared.add(...cyberCabin(true), ...built.shared)
+    }
+    body = built.body
     bodies.set(config, body)
   }
-  if (config === CYBER_CONFIG.tracks) return { body, wheels: null }
-  return { body, wheels: cyberBajaWheel() }
+  return { base: shared!, body, wheels: config === CYBER_CONFIG.tracks ? null : cyberBajaWheel() }
 }
