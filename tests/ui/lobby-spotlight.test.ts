@@ -248,6 +248,20 @@ it('teaches parkour instead of the old board, camera and Zorb bindings when Rey 
   expect(touch).toContain('JUMP')
   expect(touch).toContain('BOARD')
   expect(touch).not.toMatch(/BRAKE|ZORB|<kbd|Space|Shift/)
+  for (const guide of [keyboard, touch]) {
+    expect(guide).toMatch(/Cartwheel.*Handspring/s)
+    expect(guide).toContain('Corkscrew')
+    expect(guide).toContain('High dive')
+  }
+  expect(touch).toContain('LEFT or RIGHT')
+  const water = { ...rey, swimming: true }
+  expect(spatialGuide(false, false, water)).toMatch(/Q<\/kbd> Dive.*E<\/kbd> Ascend/s)
+  const swim = spatialGuide(true, true, water)
+  expect(swim).toMatch(/DIVE.*RISE.*BOARD/s)
+  expect(swim).not.toMatch(/<kbd|TUCK|JUMP|Cartwheel/)
+  const board = spatialGuide(true, false, { ...rey, boarding: true })
+  expect(board).toContain('Ollie on release')
+  expect(board).not.toMatch(/Cartwheel|<kbd/)
 })
 
 it('keeps touch free of keyboard hints and only offers available vehicle actions', () => {

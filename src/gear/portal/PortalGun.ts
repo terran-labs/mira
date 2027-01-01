@@ -203,6 +203,8 @@ export class PortalGun implements System {
         if (this.game.input.suspended || this.game.input.typing || !this.hooks.inHand() || !portalAllowed.value) return
         if (isEditableTarget(e.target)) return
         if (e.code === 'KeyE') {
+          // Rey strafes or ascends with E. Right click still places cyan.
+          if (this.hooks.localVehicle()?.kind === 'rey') return
           e.preventDefault()
           this.placeFromAim(1)
         } else if (e.code === 'KeyR') {

@@ -8,6 +8,12 @@ const ids = (s: Partial<HelpState>) => helpEntries({ ...base, ...s }).map(e => e
 // screenshot), a way out of lava hidden while the cursor is captured, prompts stacking in a
 // different order each time, and keyboard keys shown to a touch player.
 describe('contextual help', () => {
+  it('shows Rey the swim controls for the active device', () => {
+    const swim = { ...base, kind: 'rey', swimming: true }
+    expect(helpEntries(swim).map(row => row.caps)).toEqual([['Q'], ['E']])
+    expect(helpEntries({ ...swim, touch: true }).map(row => row.caps)).toEqual([['DIVE'], ['RISE']])
+  })
+
   it('lists the jet keys when free and keeps the flight controls when locked', () => {
     expect(ids({})).toEqual(['jet.0', 'jet.1', 'jet.2', 'jet.3'])
     expect(ids({ locked: true })).toEqual(['jet.throttle', 'jet.mode', 'unlock'])

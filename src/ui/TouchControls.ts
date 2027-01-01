@@ -272,7 +272,7 @@ export class TouchControls {
     for (const button of this.element.querySelectorAll<HTMLButtonElement>('button:not([data-action="fire"])')) {
       const action = button.dataset.action as 'brakes' | 'special' | 'throttleUp' | 'throttleDown' | 'zorb' | 'letOut' | 'letGo' | 'flip' | 'wave'
       if (action === 'throttleUp' || action === 'throttleDown') {
-        const reset = bindThrottleButton(button, input, action === 'throttleUp' ? 1 : -1, () => this.active, down => {
+        const reset = bindThrottleButton(button, input, action === 'throttleUp' ? 1 : -1, () => this.active && !button.hidden, down => {
           if (down) this.thrust.add(action)
           else this.thrust.delete(action)
           this.syncThrust()
@@ -284,9 +284,12 @@ export class TouchControls {
       }
       const pointers = new Set<number>()
       let held = false
-      const release = () => {
+      const release = (lifted = false) => {
         const wasHeld = held
         held = false
+        if (!lifted && this.kind === 'rey' && (action === 'brakes' || action === 'special')) {
+          input.setReyTouchTap(action, false)
+        }
         // The Cyber's THRUST is held: letting go stops the thrusters (Space's own release does the same, Cyber.fixedUpdate).
         if (action === 'special' && this.kind === 'cyber' && wasHeld) input.state.special = false
         for (const id of pointers) {
@@ -301,13 +304,14 @@ export class TouchControls {
       this.resetters.push(release)
       this.buttonReleasers.set(button, release)
       button.addEventListener('pointerdown', (event) => {
-        if (!this.active || input.suspended || input.typing) return
+        if (!this.active || button.hidden || input.suspended || input.typing) return
         event.preventDefault()
         try { button.setPointerCapture(event.pointerId) } catch {}
         const first = pointers.size === 0
         pointers.add(event.pointerId)
         if (!first) return
         held = true
+        if (this.kind === 'rey' && (action === 'brakes' || action === 'special')) input.setReyTouchTap(action, true)
         if (action === 'special' && this.kind === 'rey') input.external.z = -1
         else if (action === 'special') input.pressSpecial()
         // The Z slot toggles the board for Rey and the ball for everyone else.
@@ -324,7 +328,7 @@ export class TouchControls {
       for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
         button.addEventListener(name, (event) => {
           if (!pointers.delete(event.pointerId)) return
-          if (!pointers.size) release()
+          if (!pointers.size) release(name === 'pointerup')
         }, { signal })
       }
     }
@@ -602,7 +606,7 @@ export class TouchControls {
     const left = touchLeftHanded.value
     this.element.dataset.hand = left ? 'left' : 'right'
     document.documentElement.dataset.touchHand = left ? 'left' : 'right'
-    if (this.stickLabel) this.stickLabel.textContent = `Drag on the ${left ? 'right' : 'left'} to ${this.steerTarget ? 'move the view' : this.kind === 'jet' ? 'fly' : 'drive'}`
+    if (this.stickLabel) this.stickLabel.textContent = `Drag on the ${left ? 'right' : 'left'} to ${this.steerTarget ? 'move the view' : this.kind === 'jet' ? 'fly' : this.kind === 'rey' ? 'move' : 'drive'}`
   }
 
   /** The first-run hint shows in play until this device has driven once. */
@@ -624,7 +628,11 @@ export class TouchControls {
 
   private syncThrust(): void {
     const val = Number(this.thrust.has('throttleUp')) - Number(this.thrust.has('throttleDown'))
-    if (this.kind === 'omega' || this.isCyberThrusters) {
+    if (this.kind === 'rey') {
+      // On land TUCK owns z independently, even when both strafe buttons lift.
+      if (this.swimming) this.input.external.z = val
+      else this.input.external.w = val
+    } else if (this.kind === 'omega' || this.isCyberThrusters) {
       this.input.external.z = 0
       this.input.external.w = val
     } else {
@@ -636,8 +644,11 @@ export class TouchControls {
 
   setSwimming(active: boolean): void {
     if (this.swimming === active) return
+    // Release on the old axis before relabelling. A sidestep must not become a dive.
+    for (const release of this.trimResetters) release()
+    if (this.specialButton) this.buttonReleasers.get(this.specialButton)?.()
+    if (this.brakesButton) this.buttonReleasers.get(this.brakesButton)?.()
     this.swimming = active
-    if (!active) for (const release of this.trimResetters) release()
     this.syncModeButtons()
   }
 
@@ -666,13 +677,13 @@ export class TouchControls {
     const kind = this.kind
     const isOmega = kind === 'omega'
     const isCyberYaw = this.isCyberThrusters
-    const hasTrim = kind === 'jet' || isOmega || isCyberYaw || this.hoverSubEnabled || this.swimming
+    const hasTrim = kind === 'jet' || isOmega || isCyberYaw || this.hoverSubEnabled || kind === 'rey'
     // The thumb grid's shape (touch-stick.css), and how many columns it has, so the gear's own
     // buttons (src/ui/gear/gear.css) line up as the next column out.
     this.element.dataset.vehicle = kind
     this.element.toggleAttribute('data-trim', hasTrim)
-    document.documentElement.style.setProperty('--thumb-columns', hasTrim || kind === 'rey' ? '3' : '2')
-    const hideThrottle = kind !== 'jet' && !isOmega && !isCyberYaw && !this.hoverSubActive && !this.swimming
+    document.documentElement.style.setProperty('--thumb-columns', hasTrim ? '3' : '2')
+    const hideThrottle = kind !== 'jet' && !isOmega && !isCyberYaw && !this.hoverSubActive && kind !== 'rey'
     const isHoverSub = kind === 'hovercraft' && this.hoverSubActive
     for (let i = 0; i < this.throttleButtons.length; i++) {
       const btn = this.throttleButtons[i]
@@ -684,7 +695,10 @@ export class TouchControls {
       else btn.removeAttribute('aria-pressed')
       if (this.swimming) {
         label.textContent = up ? 'RISE' : 'DIVE'
-        btn.setAttribute('aria-label', up ? 'Swim to the surface' : 'Dive')
+        btn.setAttribute('aria-label', up ? 'Rise to the surface' : 'Dive')
+      } else if (kind === 'rey') {
+        label.textContent = up ? 'RIGHT' : 'LEFT'
+        btn.setAttribute('aria-label', `Strafe ${up ? 'right' : 'left'}, hold Tuck to cartwheel`)
       } else if (isHoverSub) {
         label.textContent = up ? '↑' : '↓'
         btn.setAttribute('aria-label', up ? 'Surface' : 'Dive')
@@ -701,6 +715,7 @@ export class TouchControls {
     }
     this.labelSpecial()
     this.syncBrakesLabel()
+    if (this.brakesButton) this.brakesButton.hidden = this.swimming || this.flipReady !== null
   }
   /** Morph BRAKE to LIFT while Cyber Standard is airborne so touch matches Shift belly VTOL lift (#778). */
   private syncBrakesLabel(): void {
@@ -711,7 +726,7 @@ export class TouchControls {
     const launch = this.launchArmed && !airLift && !this.input.state.zorb
     label.textContent = this.kind === 'rey' ? 'JUMP' : airLift ? 'LIFT' : launch ? 'LAUNCH' : 'BRAKE'
     button.classList.toggle('launch-armed', launch)
-    if (this.kind === 'rey') button.setAttribute('aria-label', 'Jump, double jump or hold to glide')
+    if (this.kind === 'rey') button.setAttribute('aria-label', this.input.state.special ? 'Jump, hold and release to ollie' : 'Jump, tap again to flip or hold in the air to glide')
     else if (airLift) button.setAttribute('aria-label', 'Hold for belly VTOL lift')
     else if (launch) button.setAttribute('aria-label', 'Launch armed: touch the throttle, then let go to launch')
     else button.removeAttribute('aria-label')
@@ -719,12 +734,12 @@ export class TouchControls {
   /** The Space button's label: the vehicle's own mode, or HOP for every vehicle inside the Zorb (issue 527). */
   private labelSpecial(): void {
     const kind = this.kind, isOmega = kind === 'omega'
-    if (this.waveButton) this.waveButton.hidden = kind !== 'rey' || this.input.state.zorb || !!this.lastCord
+    if (this.waveButton) this.waveButton.hidden = kind !== 'rey' || this.input.state.zorb || this.swimming || !!this.lastCord
     const z = this.zorbButton
     if (z) {
       const label = z.querySelector('.glass-press-label') ?? z
       label.textContent = kind === 'rey' ? 'BOARD' : 'ZORB'
-      if (kind === 'rey') z.setAttribute('aria-label', 'Toggle energy hoverboard')
+      if (kind === 'rey') z.setAttribute('aria-label', 'Board or step off the hoverboard')
       else z.removeAttribute('aria-label')
     }
     const special = this.specialButton
@@ -743,10 +758,10 @@ export class TouchControls {
       if (subMode) special.setAttribute('aria-label', this.hoverSubActive ? 'Switch to hover' : 'Switch to sub')
       else if (isOmega) special.setAttribute('aria-label', 'Toggle 4-panel roof')
       else if (kind === 'cyber') special.setAttribute('aria-label', 'Hold to lift, push forward to boost or pull back to brake in flight')
-      else if (kind === 'rey') special.setAttribute('aria-label', 'Hold to crouch, slide or tuck in the air')
+      else if (kind === 'rey') special.setAttribute('aria-label', 'Tuck, tap while running to roll or hold to crouch or slide')
       else special.removeAttribute('aria-label')
       // Tank has nothing on Space; only Standard Cyber (config 0) carries cold-gas thrusters (#450).
-      const hideSpecial = kind === 'tank' || (kind === 'cyber' && this.config !== 0)
+      const hideSpecial = this.swimming || kind === 'tank' || (kind === 'cyber' && this.config !== 0)
       special.hidden = hideSpecial
       if (hideSpecial) this.buttonReleasers?.get(special)?.()
     }
@@ -808,7 +823,7 @@ export class TouchControls {
     }
     // Inside the Zorb the vehicle's Space mode is stowed, so the button shows it off; it is the ball's HOP (issue 527).
     const state = this.input.state
-    const specialOn = this.kind === 'rey' ? state.z < -.25 : (this.kind === 'hovercraft' ? this.hoverSubActive : state.special) && !state.zorb
+    const specialOn = this.kind === 'rey' ? !this.swimming && state.z < -.25 : (this.kind === 'hovercraft' ? this.hoverSubActive : state.special) && !state.zorb
     if (specialOn !== this.lastSpecialPressed) {
       this.lastSpecialPressed = specialOn
       pressed(this.specialButton, specialOn)
@@ -841,7 +856,7 @@ export class TouchControls {
       if (!ready) this.buttonReleasers?.get(this.flipButton)?.()
     }
     if (this.brakesButton) {
-      this.brakesButton.hidden = ready !== null
+      this.brakesButton.hidden = this.swimming || ready !== null
       if (ready) this.buttonReleasers?.get(this.brakesButton)?.()
     }
   }

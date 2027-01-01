@@ -51,6 +51,8 @@ export interface GuideVehicle {
   config?: number
   subMode?: 'dive' | 'sub' | null
   zorbed?: boolean
+  swimming?: boolean
+  boarding?: boolean
   /** Input.jumpOnSpace distinguishes Rey's parkour controls from the original board controls. */
   jumpOnSpace?: boolean
 }
@@ -70,11 +72,13 @@ function card(title: string, symbol: string, rows: Row[]): string {
 // Only show actions this vehicle actually has. Each pair names the key and its on-screen counterpart.
 type Action = [key: string, button: string, effect: string]
 
-function actions({ kind, config = 0, subMode, zorbed, jumpOnSpace }: GuideVehicle): Action[] {
+function actions({ kind, config = 0, subMode, zorbed, jumpOnSpace, swimming, boarding }: GuideVehicle): Action[] {
   const space = keyFor('special'), shift = keyFor('brake')
   if (zorbed) return [[space, 'HOP', 'Hop'], ['Z', 'ZORB', 'Leave the ball']]
+  if (kind === 'rey' && swimming) return [['Q', 'DIVE', 'Dive'], ['E', 'RISE', 'Ascend'], [jumpOnSpace ? 'Z' : space, 'BOARD', 'Hoverboard']]
+  if (kind === 'rey' && jumpOnSpace && boarding) return [[space, 'JUMP', 'Ollie on release'], ['Z', 'BOARD', 'Step off']]
   if (kind === 'rey') return jumpOnSpace
-    ? [[shift, '', 'Sprint'], [space, 'JUMP', 'Jump'], ['Z', 'BOARD', 'Hoverboard']]
+    ? [[shift, '', 'Sprint'], [space, 'JUMP', 'Jump'], ['C / F', 'TUCK', 'Crouch'], ['Z', 'BOARD', 'Hoverboard']]
     : [['Q E', '', 'Sidestep'], [shift, 'BRAKE', 'Jump'], [space, 'BOARD', 'Hoverboard']]
   if (kind === 'jet') return [[keyFor('jetUp'), 'THR +', 'Lift off'], [keyFor('jetDown'), 'THR −', 'Descend'], [space, 'MODE', 'Flight mode']]
   if (kind === 'hovercraft' && subMode === 'sub') return [['E', '↑', 'Surface'], ['Q', '↓', 'Dive'], [space, 'MODE', 'Hover']]
@@ -91,7 +95,7 @@ function actions({ kind, config = 0, subMode, zorbed, jumpOnSpace }: GuideVehicl
 
 function movement(vehicle: GuideVehicle): string {
   if (vehicle.zorbed) return 'Roll and steer'
-  if (vehicle.kind === 'rey') return 'Move Rey'
+  if (vehicle.kind === 'rey') return vehicle.swimming ? 'Swim' : vehicle.boarding ? 'Carve' : 'Move Rey'
   if (vehicle.kind === 'jet') return 'Pitch and bank'
   return 'Drive and steer'
 }
@@ -99,6 +103,47 @@ function movement(vehicle: GuideVehicle): string {
 function cluster(index: 0 | 1): string {
   const directions = [KEYS.forward, KEYS.left, KEYS.back, KEYS.right]
   return `<span class="guide-cluster">${directions.map(keys => keycapHtml(keyLabel(keys[index]))).join('')}</span>`
+}
+
+function reyCards(vehicle: GuideVehicle, touch: boolean): string {
+  const jump = touch ? 'JUMP' : keycapHtml('Space')
+  const tuck = touch ? 'TUCK' : keycapHtml('C')
+  const side = touch ? 'LEFT or RIGHT' : shortcutHtml('Q / E')
+  if (vehicle.swimming) return card('Swimming', bulb, [
+    ['Change depth', touch ? 'Hold DIVE or RISE' : shortcutHtml('Hold Q or E')],
+    ['Hold depth', 'Release underwater'],
+  ])
+  if (vehicle.boarding) return card('Hoverboard', bulb, [
+    ['Ollie', `Hold ${jump}, then release`],
+    ['Grab in the air', side],
+    ['Glide', `Hold ${jump} while falling`],
+  ])
+  const ground: Row[] = [
+    ['Strafe', side],
+    ['Cartwheel', `${tuck} + ${side}`],
+    ['Handspring', `${jump} after a cartwheel`],
+    ['Spring jump', `${jump} from a crouch`],
+    ['Roll', `Tap ${tuck} while running`],
+    ['Roll from crouch', touch ? 'Push fully forward' : shortcutHtml('Shift + W')],
+    ['Slide', `Hold ${tuck} while sprinting`],
+  ]
+  if (touch) ground.unshift(['Sprint', 'Push the stick fully'])
+  return card('On foot', bulb, ground) + card('Walls &amp; ledges', bulb, [
+    ['Climb to the ceiling', touch ? 'Push forward' : shortcutHtml('Hold W')],
+    ['Cling', 'Release direction'],
+    ['Kick off', jump],
+    ['Hang from a ledge', `Hold ${tuck}`],
+    ['Pull up', `Release ${tuck}`],
+    ['Glide', `Hold ${jump} while falling`],
+    ['High dive', 'Fall over deep water'],
+  ]) + card(`Tap ${jump} again in the air`, bulb, [
+    ['Layout', 'No other input'],
+    ['Front or back flip', touch ? 'Forward or back' : shortcutHtml('W / S')],
+    ['Side aerial', touch ? 'Stick sideways' : shortcutHtml('A / D')],
+    ['Corkscrew', side],
+    ['Tucked flip', tuck],
+    ['Pike', `${tuck} + ${touch ? 'forward' : keycapHtml('W')}`],
+  ])
 }
 
 function desktopGuide(vehicle: GuideVehicle): string {
@@ -112,9 +157,11 @@ function desktopGuide(vehicle: GuideVehicle): string {
   ]
   const tips: Row[] = [
     rey ? ['Glide', `Hold ${keycapHtml(parkour ? 'Space' : 'Shift')} in the air`] : ['Sound the horn', keycapHtml(keyFor('horn'))],
-    parkour ? ['Slide', `Hold ${keycapHtml('C')} as you run`] : ['Quick Ride Scope', `Hold ${keycapHtml('T')}`],
+    ['Quick Ride Scope', `Hold ${keycapHtml('T')}`],
     ['Switch vehicles', keycapHtml('V')],
   ]
+  const cameraCard = card('Camera', camera, view)
+  const cards = parkour ? reyCards(vehicle, false) + cameraCard : cameraCard + card('Tips &amp; Extras', bulb, tips)
   return `<div class="guide-keyboard">
     <div>
       <div class="guide-movement">${cluster(0)} or ${cluster(1)}</div>
@@ -122,7 +169,7 @@ function desktopGuide(vehicle: GuideVehicle): string {
     </div>
     <div class="guide-actions">${shortcuts}</div>
   </div>
-  <div class="guide-cards">${card('Camera', camera, view)}${card('Tips &amp; Extras', bulb, tips)}</div>`
+  <div class="guide-cards">${cards}</div>`
 }
 
 function touchGuide(vehicle: GuideVehicle, leftHanded: boolean): string {
@@ -138,16 +185,17 @@ function touchGuide(vehicle: GuideVehicle, leftHanded: boolean): string {
     ['Zoom out', 'Pinch two fingers'],
   ]
   const rey = vehicle.kind === 'rey' && !vehicle.zorbed
-  const tips: Row[] = rey && vehicle.jumpOnSpace
-    ? [['Sprint', 'Push the stick fully'], ['Glide', 'Hold JUMP in the air'], ['Slide', 'Hold TUCK as you run']]
-    : [rey ? ['Glide', 'Hold BRAKE in the air'] : ['Sound the horn', 'Tap your vehicle'],
-      ['Switch gear', 'Tap a gear in the rack'],
-      vehicle.zorbed ? ['Hop', 'Tap HOP'] : ['Use gear', 'Tap TAG']]
+  const tips: Row[] = [
+    rey ? ['Glide', 'Hold BRAKE in the air'] : ['Sound the horn', 'Tap your vehicle'],
+    ['Switch gear', 'Tap a gear in the rack'],
+    vehicle.zorbed ? ['Hop', 'Tap HOP'] : ['Use gear', 'Tap TAG'],
+  ]
+  const controls = rey && vehicle.jumpOnSpace ? reyCards(vehicle, true) : card('Tips &amp; Extras', bulb, tips)
   return `<div class="guide-touch">
     <div class="guide-halves">${leftHanded ? orbit + drive : drive + orbit}</div>
     <div class="guide-actions">${buttons}</div>
   </div>
-  <div class="guide-cards">${card('Tips &amp; Extras', bulb, tips)}${card(leftHanded ? 'Camera' : 'On the Right Side', camera, view)}</div>`
+  <div class="guide-cards">${controls}${card(leftHanded ? 'Camera' : 'On the Right Side', camera, view)}</div>`
 }
 
 export function spatialGuide(touch: boolean, leftHanded: boolean, vehicle: GuideVehicle = { kind: 'buggy' }): string {

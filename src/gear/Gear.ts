@@ -280,6 +280,7 @@ export class GearRack implements System {
     const rey = this.game.vehicleKind?.() === 'rey'
     if (this.ridingRey === rey) return
     this.ridingRey = rey
+    this.shown = null
     if (rey) this.select('bungee')
   }
 
@@ -333,7 +334,7 @@ export class GearRack implements System {
 
   /** Action lists, made once per gear and state and then reused. */
   private actionsFor(gear: GearId, state: string, sys: GearSystems, nextSlot = 0): readonly GearAction[] {
-    const key = gear === 'portal' ? `${gear}:${state}:${nextSlot}` : `${gear}:${state}`
+    const key = gear === 'portal' ? `${gear}:${state}:${nextSlot}:${this.ridingRey}` : `${gear}:${state}`
     const made = this.actions[key]
     if (made) return made
     const input = this.game.input
@@ -383,16 +384,13 @@ export class GearRack implements System {
         list = [act({ id: 'fire', label: 'Let go to send', keys: ['Let go of click'], hold: true, start: press, stop: unpress })]
         break
       case 'portal:idle':
-        list = [
-          act({ id: nextSlot === 1 ? 'placeB' : 'placeA', label: 'Place A/B', keys: ['Click', 'E'], hold: false, start: () => { sys.portals?.placeNext() } }),
-        ]
-        break
       case 'portal:one':
       case 'portal:linked':
-        list = [
-          act({ id: nextSlot === 1 ? 'placeB' : 'placeA', label: 'Place A/B', keys: ['Click', 'E'], hold: false, start: () => { sys.portals?.placeNext() } }),
-          act({ id: 'clear', label: 'Close pair', keys: ['R'], hold: false, start: () => { sys.portals?.clearOwn() } }),
-        ]
+        list = [act({
+          id: nextSlot === 1 ? 'placeB' : 'placeA', label: 'Place A/B',
+          keys: ['Click', this.ridingRey ? 'Right click' : 'E'], hold: false, start: () => { sys.portals?.placeNext() },
+        })]
+        if (state !== 'idle') list.push(act({ id: 'clear', label: 'Close pair', keys: ['R'], hold: false, start: () => { sys.portals?.clearOwn() } }))
         break
       default:
         list = []

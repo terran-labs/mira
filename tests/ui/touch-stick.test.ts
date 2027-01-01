@@ -40,6 +40,62 @@ it('keeps BOARD in the Zorb slot only for Rey and updates its pressed state', ()
   expect(zorbButton.getAttribute('aria-pressed')).toBe('false')
 })
 
+it('keeps Rey’s strafe, crouch and jump independent and reserves Q/E for swimming', () => {
+  const target = new EventTarget()
+  const input = new Input(target as Window)
+  input.jumpOnSpace = true
+  const key = (code: string, down = true) => target.dispatchEvent(Object.assign(new Event(down ? 'keydown' : 'keyup'), { code }))
+  key('KeyW'); key('ShiftLeft'); key('KeyQ'); key('KeyC')
+  expect(input.poll()).toMatchObject({ y: 1, sprint: true, w: -1, z: -1, brakes: false })
+  key('KeyF'); key('KeyC', false); key('Space')
+  expect(input.poll()).toMatchObject({ w: -1, z: -1, brakes: true, special: false })
+  key('Space', false); key('KeyQ', false); key('KeyE')
+  expect(input.poll()).toMatchObject({ w: 1, z: -1, brakes: false })
+  input.reySwimming = true
+  key('KeyC'); key('KeyR')
+  expect(input.poll()).toMatchObject({ y: 1, w: 0, z: 1 })
+  key('KeyQ')
+  expect(input.poll()).toMatchObject({ w: 0, z: 0 })
+  key('KeyE', false)
+  expect(input.poll()).toMatchObject({ w: 0, z: -1 })
+  input.releaseHeld()
+  input.reySwimming = false
+  key('KeyR')
+  expect(input.poll()).toMatchObject({ w: 0, z: 0, brakes: false })
+  key('KeyC'); key('KeyC', false); key('Space'); key('Space', false)
+  expect(input.poll()).toMatchObject({ z: -1, brakes: true })
+  expect(input.poll()).toMatchObject({ z: 0, brakes: false })
+  key('KeyF'); key('Space')
+  input.suspended = true
+  input.suspended = false
+  expect(input.poll()).toMatchObject({ z: 0, brakes: false })
+})
+
+it('lets Rey stop after repeated full stick strokes and crouch taps', () => {
+  const target = new EventTarget()
+  const input = new Input(target as Window)
+  input.jumpOnSpace = true
+  const latch = new ThrottleLatch()
+  const frame = () => {
+    const command = { ...input.poll() }
+    latch.apply(input, command, false, 1 / 60, true)
+    return command
+  }
+  for (const at of [10, 50]) {
+    input.sampleTouchDrive(1, at)
+    expect(frame().sprint).toBe(true)
+    input.sampleTouchDrive(0, at + 10)
+    expect(frame().y).toBe(0)
+  }
+  for (let i = 0; i < 2; i++) {
+    target.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyF' }))
+    expect(frame().z).toBe(-1)
+    target.dispatchEvent(Object.assign(new Event('keyup'), { code: 'KeyF' }))
+    expect(frame().z).toBe(0)
+  }
+  expect(latch.value).toBeNull()
+})
+
 it('marks only the latched Jet throttle button, including minimum throttle', () => {
   const makeButton = (action: string) => {
     const attrs = new Map<string, string>()
@@ -516,8 +572,8 @@ class FakeTouchElement extends EventTarget {
   }
 }
 
-describe('TouchControls held THRUST and LET OUT release invariants (#1143)', () => {
-  it('stops Cyber THRUST and stops LET OUT once on lift, cancel, multi-touch release, trailing lost capture, and blur/hide', () => {
+describe('TouchControls held button releases', () => {
+  function setup() {
     const win = Object.assign(new EventTarget(), {
       innerWidth: 844,
       innerHeight: 390,
@@ -535,8 +591,6 @@ describe('TouchControls held THRUST and LET OUT release invariants (#1143)', () 
       querySelectorAll: () => [],
     })
 
-    const reel: number[] = []
-
     vi.stubGlobal('window', win)
     vi.stubGlobal('document', doc)
     vi.stubGlobal('navigator', { maxTouchPoints: 5 })
@@ -550,13 +604,81 @@ describe('TouchControls held THRUST and LET OUT release invariants (#1143)', () 
 
     const input = new Input(win)
     const controls = new TouchControls(input, body as unknown as HTMLElement)
+    const root = controls.element as unknown as FakeTouchElement
+    const send = (btn: FakeTouchElement, type: string, pointerId: number) => {
+      btn.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { pointerId, pointerType: 'touch' }))
+    }
+    return { win, doc, input, controls, root, send }
+  }
+
+  it('combines TUCK, strafe and JUMP without losing a hold or carrying it into water', () => {
+    const { input, controls, root, send } = setup()
+    try {
+      input.jumpOnSpace = true
+      controls.setVehicleKind('rey')
+      controls.enabled = true
+      controls.update()
+      const button = (name: string) => root.querySelector(`[data-action="${name}"]`)!
+      const left = button('throttleDown'), right = button('throttleUp')
+      const tuck = button('special'), jump = button('brakes'), board = button('zorb')
+      expect([left, right, tuck, jump, board].filter(b => !b.hidden).map(b => b.textContent))
+        .toEqual(['LEFT', 'RIGHT', 'TUCK', 'JUMP', 'BOARD'])
+      send(tuck, 'pointerdown', 1)
+      send(left, 'pointerdown', 2)
+      send(left, 'pointerdown', 3)
+      send(left, 'pointerup', 2)
+      expect(input.poll()).toMatchObject({ w: -1, z: -1 })
+      send(right, 'pointerdown', 4)
+      expect(input.poll()).toMatchObject({ w: 0, z: -1 })
+      send(left, 'lostpointercapture', 3)
+      send(jump, 'pointerdown', 5)
+      expect(input.poll()).toMatchObject({ w: 1, z: -1, brakes: true })
+      send(right, 'pointercancel', 4)
+      expect(input.poll()).toMatchObject({ w: 0, z: -1, brakes: true })
+      send(left, 'pointerdown', 6)
+      input.reySwimming = true
+      controls.setSwimming(true)
+      expect(input.poll()).toMatchObject({ w: 0, z: 0, brakes: false })
+      expect([left.textContent, right.textContent]).toEqual(['DIVE', 'RISE'])
+      expect(tuck.hidden && jump.hidden).toBe(true)
+      send(left, 'pointerdown', 7)
+      send(tuck, 'pointerup', 1)
+      send(left, 'lostpointercapture', 6)
+      expect(input.poll()).toMatchObject({ w: 0, z: -1 })
+      send(left, 'pointerup', 7)
+      send(right, 'pointerdown', 8)
+      expect(input.poll()).toMatchObject({ w: 0, z: 1 })
+      input.reySwimming = false
+      controls.setSwimming(false)
+      expect(input.poll()).toMatchObject({ w: 0, z: 0 })
+      send(jump, 'pointerdown', 9)
+      send(jump, 'pointercancel', 9)
+      send(tuck, 'pointerdown', 10)
+      send(tuck, 'pointerup', 10)
+      expect(input.poll()).toMatchObject({ z: -1, brakes: false })
+      expect(input.poll().z).toBe(0)
+      send(board, 'pointerdown', 11)
+      send(board, 'pointerup', 11)
+      send(jump, 'pointerdown', 12)
+      expect(input.poll()).toMatchObject({ special: true, zorb: false, brakes: true })
+      controls.cancelActive()
+      expect(input.poll()).toMatchObject({ special: true, zorb: false, brakes: false })
+    } finally {
+      controls.dispose()
+      input.dispose()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('stops Cyber THRUST and stops LET OUT once on lift, cancel, multi-touch release, trailing lost capture, and blur/hide', () => {
+    const { win, doc, input, controls, root, send } = setup()
+    const reel: number[] = []
     try {
       controls.setVehicleKind('cyber', 0)
       controls.setGear({ attached: () => true, letGo: () => {}, setReel: direction => reel.push(direction) })
       controls.enabled = true
       controls.update()
 
-      const root = controls.element as unknown as FakeTouchElement
       const thrustBtn = root.querySelector('[data-action="special"]')!
       const letOutBtn = root.querySelector('[data-action="letOut"]')!
       expect(thrustBtn).toBeTruthy()
@@ -564,9 +686,6 @@ describe('TouchControls held THRUST and LET OUT release invariants (#1143)', () 
       expect(thrustBtn.textContent).toBe('THRUST')
       expect(letOutBtn.hidden).toBe(false)
 
-      const send = (btn: FakeTouchElement, type: string, pointerId: number) => {
-        btn.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { pointerId, pointerType: 'touch' }))
-      }
       // 1. Press then lift (+ trailing lostpointercapture changes nothing).
       send(thrustBtn, 'pointerdown', 1)
       expect(input.state.special).toBe(true)

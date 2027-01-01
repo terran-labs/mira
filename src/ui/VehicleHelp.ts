@@ -42,10 +42,16 @@ export function vehicleHelp(kind: VehicleKind, hoverSub = false, config?: number
   if (kind === 'omega') return ['W / S or arrows: drive · A / D: steer · Q / E: crab steer', 'Space: 4-panel roof · Shift: brake', 'Z: zorb ball (Space hops) · L or click: Plasma Tag', LAUNCH_KEYS]
   // Rey: playable Space Gecko on foot and on his glowing energy hoverboard (#459, admin-only).
   if (kind === 'rey') return [
-    'WASD or arrows to walk · Hold Shift to sprint, vault and run up walls',
-    'Space to jump or kick off a wall · Tap again to flip · Hold in the air to glide',
-    'Aim a flip with WASD or spin with Q or E',
-    'Hold C to crouch, slide or tuck in the air · Tap C at speed to roll',
+    'WASD or arrows to walk · Shift to sprint on ground or walls · Q / E to strafe',
+    'W to climb onto the ceiling · Release direction to cling · Space to jump or kick off',
+    'Hold C or F to crouch or hang from a ledge · Release to pull up',
+    'Tap C while running to roll · Hold while sprinting to slide',
+    'From crouch, Shift + W to roll or Space to spring up',
+    'C + Q / E to cartwheel · Then Space for a handspring',
+    'Tap Space again in the air for a layout · W / S for a front or back flip',
+    'A / D for a side aerial · Q / E for a corkscrew · C to tuck · C + W to pike',
+    'Hold Space in the air to glide · Fall over deep water to high dive',
+    'Q to dive · E to rise · Release underwater to hold depth',
     'Z to mount or stow the hoverboard, even in midair · Release Space to ollie',
     'Grapple a Hovercraft to wakeboard across its wake',
   ]
@@ -58,7 +64,7 @@ export const gearHelp = [
   'Yoink: aim at a vehicle and hold to grab; release to fling. With no target, press for a gust.',
   'Plasma Thunder: hold until fully charged, then release. Letting go early fizzles.',
   'Chaser: aim at a vehicle and press to send a Chaser after it.',
-  'Portals: click or L places amber doorway · E or right click places cyan doorway · R: close pair',
+  'Portals: click or L places amber doorway · Right click places cyan (E also works except for Rey) · R: close pair',
   'Gamepad: D-pad left and right: switch gear · LB: let out · RB: let go',
 ]
 export const gearTouchHelp = [
@@ -88,7 +94,7 @@ export function touchHelp(kind: VehicleKind, hoverSub = false, config?: number):
     return 'Left thumb: drive and steer. BRAKE: slow down. ZORB: ride in a ball (HOP bounces it).' + LAUNCH_TOUCH
   }
   if (kind === 'omega') return 'Left thumb: drive and steer. CRAB L / CRAB R: diagonal crab steer. ROOF: take off or put back the 4-panel roof. BRAKE: slow down. ZORB: ride in a ball (HOP bounces it).' + LAUNCH_TOUCH
-  if (kind === 'rey') return 'Drag to walk, push fully to sprint. Tap JUMP twice to flip or hold in the air to glide. Hold TUCK to crouch, slide or coil. Tap BOARD to ride or step off, even in midair. Release JUMP to ollie.'
+  if (kind === 'rey') return 'Push fully to sprint. Push forward to climb, let go to cling and tap JUMP to kick off. Hold TUCK to crouch, slide or hang from a ledge. Release to pull up. Tap TUCK while running to roll. Strafe with LEFT or RIGHT. Add TUCK to cartwheel, then JUMP to handspring. Tap JUMP again to flip or hold to glide. Tap BOARD to ride. Release JUMP to ollie. Hold DIVE or RISE to swim.'
   return kind === 'jet' ? 'Hold THR + to lift off, THR − to come down. Left thumb: pitch and bank. MODE: hover or flight. BRAKE: slow down. ZORB: ride in a ball (HOP bounces it).' : kind === 'hovercraft' ? 'Left thumb: thrust, reverse and turn. HOP: maglev jump. BRAKE: slow down. ZORB: ride in a ball (HOP bounces it).' : 'Left thumb: drive and steer. WINGS: deploy wings. BRAKE: slow down. TAG: use your gear (Plasma Tag to start). ZORB: ride in a ball (HOP bounces it).'
 }
 /**
@@ -101,7 +107,7 @@ const MOUSE_LOOK = 'Click, then move the mouse to look round · Esc: release'
 /** The last line on a keyboard: the number keys pick gear (when there is a choice) and Y opens Chat. */
 const KEYS_LINE = (gear: boolean) => gear ? 'Number keys: choose gear · Y: Chat' : 'Y: Chat'
 export function quickHelp(kind: VehicleKind, touch = false, gear = false, config?: number): string[] {
-  if (touch && kind === 'rey') return ['Drag to walk, push fully to sprint · JUMP twice to flip · Hold TUCK to slide · BOARD to ride']
+  if (touch && kind === 'rey') return ['Push fully to sprint · JUMP twice to flip · TUCK + LEFT or RIGHT to cartwheel · BOARD to ride · DIVE or RISE to swim']
   if (touch) return [kind === 'jet' ? 'Hold THR + to lift off' : kind === 'hovercraft' ? 'Left thumb: thrust, reverse and turn' : 'Left thumb: drive and steer']
   if (kind === 'jet') return ['Hold E to lift off · Q: come down', 'W / S: pitch · A / D: bank · Space: hover or cruise', MOUSE_LOOK, KEYS_LINE(gear)]
   if (kind === 'hovercraft') return [hoverDriveHelp() + ' · Space: hop · Shift: brake', MOUSE_LOOK, KEYS_LINE(gear)]
@@ -112,7 +118,7 @@ export function quickHelp(kind: VehicleKind, touch = false, gear = false, config
     return ['WASD or arrows: drive · Shift: brake', 'Z: zorb ball (Space hops) · L or click: Plasma Tag', MOUSE_LOOK, KEYS_LINE(gear)]
   }
   if (kind === 'omega') return ['WASD or arrows: drive · Q / E: crab steer', 'Space: 4-panel roof · Shift: brake · Z: zorb ball (Space hops)', MOUSE_LOOK, KEYS_LINE(gear)]
-  if (kind === 'rey') return ['WASD to walk · Shift to sprint · Z to toggle the hoverboard', 'Space to jump, tap twice to flip or hold to glide · C to slide or tuck', MOUSE_LOOK, KEYS_LINE(gear)]
+  if (kind === 'rey') return ['WASD to walk · Shift to sprint · Z to toggle the hoverboard', 'Space to jump · C to tuck · Q / E to strafe or dive and rise in water', MOUSE_LOOK, KEYS_LINE(gear)]
   return ['WASD or arrows: drive · Shift: brake', 'Space: wings · L or click: Plasma Tag', MOUSE_LOOK, KEYS_LINE(gear)]
 }
 /** Words a key name is made of: single keys, named keys and the joins between them. */

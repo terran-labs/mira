@@ -167,11 +167,21 @@ html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .shell-minimap
 @media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) { :root { --thumb-size: 56px; --thumb-gap: 8px; } }
 
 .touch-controls .touch-actions { grid-template-rows: repeat(2, var(--thumb-size)); grid-template-areas: "fire special" "zorb brakes"; }
-/* Reserve the inner slot even when Rey needs both hands. */
-.touch-controls[data-vehicle="rey"] .touch-actions { grid-template-areas: "wave fire special" ". zorb brakes"; }
-.touch-controls .touch-actions [data-action="wave"] { grid-area: wave; }
-.touch-controls[data-vehicle="rey"][data-trim] [data-action="wave"] { display: none; }
 .touch-controls[data-trim] .touch-actions { grid-template-areas: "throttleUp fire special" "throttleDown zorb brakes"; }
+/* LEFT and RIGHT stay in screen order even when the whole grid mirrors. In water
+   the same pair reads DIVE and RISE. Reserve the other slots during the switch. */
+.touch-controls[data-vehicle="rey"] .touch-actions { grid-template-areas: "zorb fire special" "throttleDown throttleUp brakes"; }
+.touch-controls[data-vehicle="rey"][data-hand="left"] .touch-actions { grid-template-areas: "zorb fire special" "throttleUp throttleDown brakes"; }
+.touch-controls[data-vehicle="rey"] .touch-actions button {
+  font-size: 11px; letter-spacing: .04em;
+}
+/* WAVE sits beside Panels. The gear column and the aim cancel ring have priority. */
+.touch-controls[data-vehicle="rey"] .touch-actions [data-action="wave"] {
+  position: absolute; bottom: calc(100% + var(--thumb-gap)); left: 0;
+}
+.touch-controls[data-vehicle="rey"][data-hand="left"] .touch-actions [data-action="wave"] { left: auto; right: 0; }
+html[data-touch-aim="on"] .touch-actions [data-action="wave"],
+body:has(.gear-actions.is-above:not([hidden])) .touch-actions [data-action="wave"] { display: none; }
 /* Keep single-word gear verbs on one line; let two-word labels (PORTAL A / PORTAL B) wrap cleanly onto two centred lines. */
 .touch-controls .touch-actions .liquid-glass.glass-round.touch-fire {
   grid-area: fire; font-size: 11px; letter-spacing: .06em; white-space: nowrap; overflow-wrap: normal;

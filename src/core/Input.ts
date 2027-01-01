@@ -100,9 +100,30 @@ export class Input {
   readonly external: Partial<Omit<InputState, 'special' | 'zorb'>> = {}
   /** E/Q also drive vertical trim for the hovercraft's submarine mode. */
   hoverSubTrim = false
+  /** Q/E change depth instead of strafing in the water. */
+  reySwimming = false
   private reyControls = false
+  // A tap can start and end between frames. Keep it for one poll, separately
+  // from the physical hold, so a cancelled touch cannot erase a keyboard tap.
+  private jumpTap = false
+  private tuckTap = false
+  private touchJumpTap = false
+  private touchTuckTap = false
+  private clearReyTaps(): void {
+    this.jumpTap = this.tuckTap = this.touchJumpTap = this.touchTuckTap = false
+  }
+  setReyTouchTap(action: 'brakes' | 'special', pending: boolean): void {
+    if (action === 'brakes') this.touchJumpTap = pending
+    else this.touchTuckTap = pending
+  }
   get jumpOnSpace() { return this.reyControls }
   set jumpOnSpace(on: boolean) {
+    if (on !== this.reyControls) {
+      this.clearReyTaps()
+      this.throttleButtons.clear()
+      this.cancelThrottle()
+      this.reySwimming = false
+    }
     this.reyControls = on
     if (on) this.state.zorb = false
     else delete this.state.sprint
@@ -141,6 +162,7 @@ export class Input {
   }
 
   private notifyClear(): void {
+    this.clearReyTaps()
     this.waveRequested = false
     this.padWaveWasDown = true // Require a release after a menu, where X selects a private room.
     this.crabTapUntil = 0
@@ -155,6 +177,11 @@ export class Input {
     const entering = value && !this.paused
     this.paused = value
     if (entering) {
+      if (this.jumpOnSpace) {
+        this.keys.delete('Space')
+        this.keys.delete('KeyC')
+        this.keys.delete('KeyF')
+      }
       this.throttleButtons.clear()
       this.cancelThrottle()
       this.mouseFire = false
@@ -222,6 +249,8 @@ export class Input {
     for (const axis of this.throttleAxes) axis.waitForNeutral = true
   }
   throttleEdge(source: string, direction: number, kind: ThrottleEdge['kind'], timeMs = performance.now()): void {
+    // A second stride, tuck or swim stroke must never latch forward motion.
+    if (this.jumpOnSpace || this.reySwimming) return
     if (this.suspended || this.typing || this.state.zorb || this.throttleBlocked) return
     if (!Number.isFinite(direction)) return
     const atMs = Number.isFinite(timeMs) ? timeMs : performance.now()
@@ -301,7 +330,7 @@ export class Input {
       if (e.ctrlKey || e.metaKey) return
       if (isEditableTarget(e.target)) return
       if (this.suspended) {
-        if (HELD_DRIVE_KEYS.has(e.code)) this.keys.add(e.code)
+        if (HELD_DRIVE_KEYS.has(e.code) && !(this.jumpOnSpace && e.code === 'KeyF')) this.keys.add(e.code)
         return
       }
       this.keys.add(e.code)
@@ -309,9 +338,15 @@ export class Input {
         this.throttleEdge('driveKeys', 0, 'cancel', e.timeStamp)
       }
       const shift = e.code === 'ShiftLeft' || e.code === 'ShiftRight', swapped = this.jumpOnSpace
+      if (swapped && !this.reySwimming) {
+        if (e.code === 'Space') this.jumpTap = true
+        if (e.code === 'KeyC' || e.code === 'KeyF') this.tuckTap = true
+      }
       if (swapped ? e.code === 'Space' : shift) this.cancelThrottle()
-      if (e.code === 'KeyR' || (e.code === 'KeyE' && !this.strafeEnabled)) this.throttleDown(e.code, 1, e.timeStamp)
-      if (e.code === 'KeyF' || (e.code === 'KeyQ' && !this.strafeEnabled)) this.throttleDown(e.code, -1, e.timeStamp)
+      if (!swapped && !this.reySwimming) {
+        if (e.code === 'KeyR' || (e.code === 'KeyE' && !this.strafeEnabled)) this.throttleDown(e.code, 1, e.timeStamp)
+        if (e.code === 'KeyF' || (e.code === 'KeyQ' && !this.strafeEnabled)) this.throttleDown(e.code, -1, e.timeStamp)
+      }
       if (e.code === 'Space') {
         if (!swapped) this.pressSpecial(true)
         e.preventDefault()
@@ -359,6 +394,7 @@ export class Input {
       this.releaseHeld()
       const s = this.state
       s.x = 0; s.y = 0; s.z = 0; s.w = 0; s.brakes = false; s.fire = false
+      if (this.jumpOnSpace) s.sprint = false
     }
     listen<Event>(target as unknown as EventTarget, 'blur', clearHeldAndAxes)
     const doc = (target as { document?: Document }).document
@@ -421,6 +457,7 @@ export class Input {
     if (this.jumpOnSpace) s.zorb = false
     if (this.locked) {
       s.x = 0; s.y = 0; s.z = 0; s.w = 0; s.fire = false
+      if (this.jumpOnSpace) s.sprint = false
       if (!s.brakes) { s.brakes = true; this.cancelThrottle() }
     }
     return s
@@ -463,23 +500,21 @@ export class Input {
       if (keys.has('ArrowUp')) vy += 1
       s.y = vy < -1 ? -1 : vy > 1 ? 1 : vy
 
-      if (this.hoverSubTrim) {
-        let vz = 0
-        if (keys.has('KeyF')) vz -= 1
-        if (keys.has('KeyQ')) vz -= 1
-        if (keys.has('KeyR')) vz += 1
-        if (keys.has('KeyE')) vz += 1
+      const qe = Number(keys.has('KeyE')) - Number(keys.has('KeyQ'))
+      if (this.hoverSubTrim || this.reySwimming) {
+        const vz = this.reySwimming ? qe + mouseW : qe + Number(keys.has('KeyR')) - Number(keys.has('KeyF'))
         s.z = vz < -1 ? -1 : vz > 1 ? 1 : vz
         s.w = 0
       } else {
-        s.z = (keys.has('KeyR') ? 1 : 0) - (keys.has('KeyF') ? 1 : 0)
-        const vw = (keys.has('KeyE') ? 1 : 0) - (keys.has('KeyQ') ? 1 : 0) + mouseW
+        // R closes portals for Rey and must not also trigger a jump.
+        s.z = this.jumpOnSpace ? 0 : Number(keys.has('KeyR')) - Number(keys.has('KeyF'))
+        const vw = qe + mouseW
         s.w = vw < -1 ? -1 : vw > 1 ? 1 : vw
       }
       s.brakes = this.jumpOnSpace ? keys.has('Space') : keys.has('ShiftLeft') || keys.has('ShiftRight')
       s.fire = keys.has('KeyL') || keys.has('Enter') || this.mouseFire
     } else {
-      s.x = 0; s.y = 0; s.z = 0; s.w = this.hoverSubTrim ? 0 : mouseW
+      s.x = 0; s.y = 0; s.z = this.reySwimming ? mouseW : 0; s.w = this.hoverSubTrim || this.reySwimming ? 0 : mouseW
       s.brakes = false
       s.fire = this.mouseFire
     }
@@ -552,8 +587,13 @@ export class Input {
       // Full stick travel sprints, leaving the other thumb free to jump.
       s.sprint = keys.has('ShiftLeft') || keys.has('ShiftRight') ||
         Math.hypot(ext.x ?? 0, ext.y ?? 0) > .86 || !!pad?.buttons[10]?.pressed
-      if (keys.has('KeyC')) s.z = -1
+      if (!this.reySwimming) {
+        if (keys.has('KeyC') || keys.has('KeyF') || this.tuckTap || this.touchTuckTap) s.z = -1
+        s.brakes ||= this.jumpTap || this.touchJumpTap
+      }
+      this.clearReyTaps()
     }
+    if (this.reySwimming) s.w = 0
     s.brakes ||= ext.brakes ?? false
     if (s.brakes && !this.brakeWasDown) this.cancelThrottle()
     this.brakeWasDown = s.brakes
