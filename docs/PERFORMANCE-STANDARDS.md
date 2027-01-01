@@ -996,7 +996,7 @@ Where the scene depth copy is disabled, each visible headlight cone fragment nea
 
 ## 6. Shaders, materials and assets
 
-Mire courses (#1817). The existing terrain atlas marks cells whose neighbours differ. The shader reads one cell on uniform ground and filters nine samples at resolved edges. Shale plates use one warped projection of the cliff layer. Neither change adds a texture binding.
+Mire courses (#1817). The existing terrain atlas marks cells whose neighbours differ. The shader reads one cell on uniform ground and filters nine samples at resolved edges. Plain turf skips the mud shading. Shale plates use one warped projection of the cliff layer, with the broad shift evaluated at vertices. Neither change adds a texture binding.
 
 Mire manatees and golden trout (#1790) each share two generated RGBA8 textures across the family and its levels of detail. The pigment and tangent normals add two filtered samplers to each coat. At construction, mobile and desktop through Medium use 256 by 128 pixels. Desktop with `fauna.detail` enabled uses 512 by 256. Including mip levels, a pair takes 349,528 or 1,398,104 bytes before driver padding. The coat releases both on disposal. Reference phone frame cost has not been measured.
 

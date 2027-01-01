@@ -8,10 +8,25 @@ export function mireEarth(
   base: GroundNode, course: GroundNode, sunward: GroundNode,
   mid: GroundNode, fine: GroundNode, point: GroundNode, normal: GroundNode,
 ) {
-  const soil = vec3(base).toVar()
+  return Fn(() => {
+    const soil = vec3(base).toVar()
+    const prints = course.z
+    const cover = course.x.add(prints.mul(.78)).toVar()
+    // At zero cover the grass is unchanged. Leave its shading outside
+    // the branch so its derivatives stay valid on both sides of the cut.
+    If(cover.greaterThan(0), () => {
+      soil.assign(paintCourse(soil, cover, course, sunward, mid, fine, point, normal))
+    })
+    return soil
+  })()
+}
+
+function paintCourse(
+  soil: GroundNode, cover: GroundNode, course: GroundNode, sunward: GroundNode,
+  mid: GroundNode, fine: GroundNode, point: GroundNode, normal: GroundNode,
+) {
   const grain = fine.mul(.08).add(1)
   const prints = course.z
-  const cover = course.x.add(prints.mul(.78)).toVar()
 
   // Run water down the face. Across a north-facing bank a streak stays
   // near the same x, and along the return it stays near the same z.

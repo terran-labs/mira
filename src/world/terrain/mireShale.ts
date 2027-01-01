@@ -129,6 +129,9 @@ function shaleMaterial() {
   const ground = TERRAIN_PBR_PACKS.mire.ground
   if (ground.kind !== 'layered') throw new Error('Mire shale requires the layered ground pack')
   const at = shadeAt(positionWorld).toVar()
+  // The broad field spans 83 m and shifts only the tile origin. Keep the
+  // fine grain and the stain on the pixel, where the driver sees them.
+  const broad = fastNoise3(shadeAt(positionWorld).mul(ROCK_NOISE.broad)).toVarying()
   const mid = fastNoise3(at.mul(ROCK_NOISE.mid)).toVar()
   const fine = fastNoise3(at.mul(ROCK_NOISE.fine)).toVar()
   // The buried toe and the bottom of each bed wick water from the meadow.
@@ -141,7 +144,7 @@ function shaleMaterial() {
   const up = normalWorldGeometry.normalize().toVar()
   const stone = pbrLayeredGroundSurface(terrainPbrPackNode('mire'), ground.look, {
     p: positionWorld, pN: at, dpx: dFdx(positionWorld), dpy: dFdy(positionWorld), normal: up,
-    aboveWater: float(0), big: fastNoise3(at.mul(ROCK_NOISE.broad)), mid, fine,
+    aboveWater: float(0), big: broad, mid, fine,
     bed: float(0), bedFade: float(0), bedsDrawn: false, wallOnly: true, rich: false,
     natural: terrainPbrPackReady('mire'), wet, generated: skipInNormalsPrePass(tint, vec3(.5)),
     generatedRoughness: mix(float(.88), float(.42), wet),
