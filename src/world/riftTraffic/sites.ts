@@ -1,7 +1,6 @@
 import type { TerrainData } from '../terrain/generate'
 import type { HeightSampler } from '../terrain/sampler'
 import type { Point } from './tracks'
-import { publicRift } from '../planetMapSite'
 import { length2D } from '../terrain/noise'
 import { wrapDelta } from '../../../shared/wrap'
 
@@ -39,7 +38,6 @@ const sites: Record<number, readonly [number, number, number, number]> = {
   47: [916, 772, 180, 884],
   45190: [-436, -856, 24, -876],
   76403: [608, -700, 372, -816],
-  102488: [...publicRift.town, -656, 564],
   238933: [916, -724, 900, -324],
   269215: [-412, -916, -900, -528],
   373048: [824, -304, 408, 552],

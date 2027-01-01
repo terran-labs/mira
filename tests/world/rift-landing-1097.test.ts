@@ -7,7 +7,8 @@ import { EntryWorld } from '../../src/core/entryWorld'
 import { wrapDelta } from '../../shared/wrap'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
-import { CHASE_STAND } from '../../src/core/chaseStand'
+import { camFov } from '../../src/core/ChaseCamera'
+import { BUGGY_REST, CHASE_STAND } from '../../src/core/chaseStand'
 import { PublicPreviews } from '../../src/core/publicWorlds'
 import { standsLevel, laneDrives } from '../../src/world/architecture/siteFootprint'
 import { PLANETS, planetById, lobbyOrbitPlanets } from '../../src/world/planetRecipes'
@@ -25,7 +26,7 @@ import { plantMarsButtes } from '../../src/world/terrain/marsButtes'
 import { finishRift } from '../../src/world/riftTraffic/plan'
 import { townCircuit } from '../../src/world/riftTraffic/tour'
 import { separated, townAxis } from '../../src/world/riftTraffic/tracks'
-import { townRoutes } from '../../src/world/architecture/riftColony/roads'
+import { edge, halfWidth, townRoutes } from '../../src/world/architecture/riftColony/roads'
 import { currentTerrainSettings, hasMarsOceans } from '../../src/world/terrain/settings'
 import { arrivalPlacesOf, flatDistXZ, HUMAN_CLEAR_RADIUS, materializationPointOf, resolveMaterializationSpot, type MaterializationOccupant } from '../../src/world/terrain/spawn'
 
@@ -228,11 +229,26 @@ function checkView(s: HeightSampler, label: string) {
   const streets = townRoutes(town,s,townAxis(town) === undefined ? 96 : 152,launch)
   const upper = streets.climb.filter(q => q.y > town.y+90 && Math.hypot(q.x-town.x,q.z-town.z) < 100)
   expect(upper.some(visible),label).toBe(true)
+  // Both screens use the same vertical field. Allow for the downward
+  // resting pitch and test the banked edges in camera space. A ray to
+  // the hub alone misses the near turn that used to clip at the top.
+  const pitch = Math.atan2(CHASE_STAND.up - BUGGY_REST, CHASE_STAND.behind)
+  const ceiling = (camFov.value / 2 - 2) * Math.PI / 180 - pitch
+  let highest = -Infinity
+  for (const station of upper) for (const side of [-halfWidth,halfWidth]) {
+    const rail = edge(station,side)
+    const u = wrapDelta(cx,rail.x,size), v = wrapDelta(cz,rail.z,size)
+    const d = Math.hypot(u,v)
+    const r = radius + rail.y + .46 + (side > 0 ? 2.78 * station.slope : 0)
+    const forward = r * Math.sin(d/radius) * (u*dx+v*dz)/d
+    highest = Math.max(highest,Math.atan2(r*Math.cos(d/radius)-eye,forward))
+  }
+  expect(highest,label).toBeLessThan(ceiling)
   return streets
 }
 
 it('frames Spoketown on a clear drive out with parking for a full room (#1806)', () => {
-  const seeds = LONG_SWEEPS ? [...new Set([...landingSeeds,370907,805110,73073,609368,522585,983292,238933,34,42,47])] : [370907,805110,102488,73073]
+  const seeds = LONG_SWEEPS ? [...new Set([...landingSeeds,370907,805110,73073,609368,522585,983292,238933,34,42,47,1002])] : [370907,805110,102488,73073,1002]
   for (const seed of seeds) {
     applyPlanet('ares', seed, { fresh: true, nameSeed: canonicalNameSeed('ares'), resetWorld: true })
     snapSeaLevel()
