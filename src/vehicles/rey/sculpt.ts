@@ -50,15 +50,16 @@ function makePalette(level: SculptLevel): Record<Exclude<Surface, 'jaw' | 'jawBl
     tread: craftMaterial('trim', 0x172432, { roughness: .83 }),
     gold: level !== 2 ? craftMaterial('trim', 0xd69b4d, { roughness: .32, metalness: .55 })
       : craftMaterial('trim', 0xb77b36, { roughness: .36, metalness: .63 }),
-    amber: lamp(0xffac31, 1.85),
-    core: lamp(0xe98412, 1.08),
-    cyan: lamp(0x68dfff, 1.75),
+    amber: lamp(0xffac31, 11),
+    core: lamp(0xe98412, 2.1),
+    cyan: lamp(0x68dfff, 3.6),
     skin: craftMaterial('trim', GECKO_COLOURS.skin, { roughness: .64 }),
     mouth: craftMaterial('trim', 0x6a2e10, { roughness: .57 }),
     sclera: craftMaterial('trim', 0xffefd7, { roughness: level === 2 ? .21 : .16 }),
     iris: craftMaterial('trim', 0xf79923, { roughness: eyeRoughness, metalness: .12 }),
     irisRim: craftMaterial('trim', 0x45200a, { roughness: level === 2 ? .29 : eyeRoughness }),
     pupil: craftMaterial('trim', 0x110906, { roughness: level === 2 ? .13 : .10 }),
+    enamel: craftMaterial('trim', 0xffcea3, { roughness: .31, metalness: .19 }),
   }
 }
 
@@ -215,10 +216,12 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
     for (const [i, [, material]] of jawSlots.entries()) material.color.copy(skin).lerp(cream, amount * (i + 1) / 2)
   }
   tintJaw()
-  // The head and middle boots never select tread. Reuse that slot for the
-  // feather color, with contiguous skin/jaw IDs and equal wet darkening.
+  // The head and middle mesh omit tread and limb ceramic. Put the
+  // enamel in the ceramic slot to keep all sixteen packed indices stable.
   const faceSlots = jawSlots.length === 0 ? baseSlots : baseSlots.flatMap(slot =>
-    slot[0] === 'tread' ? [] : slot[0] === 'skin' ? [slot, ...jawSlots] : [slot])
+    slot[0] === 'tread' || slot[0] === 'enamel' ? []
+      : slot[0] === 'ceramic' ? [['enamel', palette.enamel] as [Surface, T.MeshStandardMaterial]]
+        : slot[0] === 'skin' ? [slot, ...jawSlots] : [slot])
   const bodySlots = level === 1 ? faceSlots : baseSlots
   const bodySurfaces = bodySlots.map(([surface]) => surface)
   const headSurfaces = faceSlots.map(([surface]) => surface)
@@ -375,8 +378,11 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   }
 
   const colour = new T.Color(), ivory = new T.Color(0xf2e5cf), ceramicTint = new T.Color(0xaebfd0)
+  // The breastplate has a warm pearl finish, still tinted by custom paint.
+  const champagne = new T.Color(0xffcea3)
   const setColors = (bodyHex: string, skinHex: string, trim?: string) => {
     palette.ceramic.color.copy(colour.set(bodyHex)).lerp(ivory, .1)
+    palette.enamel.color.copy(palette.ceramic.color).multiply(champagne)
     // Keep the knitted pressure layer dark even with the factory ivory paint.
     palette.suit.color.set(0x273443).lerp(colour, .014)
     if (level === 2) palette.shell.color.copy(colour).lerp(ivory, .2)
