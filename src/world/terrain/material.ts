@@ -85,6 +85,7 @@ import {
 } from './macroRelief'
 import { caveAccessAt, daylightAt, setSunWall } from '../sky/terminatorNodes'
 import { caveInside, caveMinimumRadiance, setHillSkyShare, setTerrainSkyHeight } from './caves/skyAccessNodes'
+import { MOUTH_GROUND, greenLook, mouthGround, mouthLean, mouthSoil } from './caves/mouthGround'
 import { graniteSurfaceNodes, outdoorMinimum } from './alpineCliffs/surface'
 import { SNOW_SHARE, SNOW_TINT, subsurfaceU, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
 import { waterSeaFrozen } from '../water/params'
@@ -694,6 +695,8 @@ export interface TerrainMaterial {
     rockMaskB: GroundNode,
     wantRock: GroundNode,
     wantGround: GroundNode,
+    /** A cave's own stone: on the green worlds its floor has bare soil for turf (mouthGround.ts). */
+    mouth?: boolean,
   ): { rockBase: GroundNode; groundCol: GroundNode }
   /** Shared WGSL function variant for materials that sample both ground and rock modes (e.g. cave-rock). */
   groundColourShared(at: GroundNode, normalY: GroundNode, rockMask: GroundNode, rockOnly: boolean): GroundNode
@@ -739,7 +742,7 @@ export interface TerrainMaterial {
   /** Active biome flags for ground helpers (`''`, `'-snow'`, `'-alpine'`, `'-lava'`). */
   readonly groundBiomeKey: string
   /** Active ground-helper biome flags for subscribing consumers (GroundCover, cave-rock). */
-  readonly activeGroundBiomes: { readonly alpine: boolean; readonly snow: boolean; readonly lava: boolean; readonly turf?: boolean; readonly glacial?: boolean }
+  readonly activeGroundBiomes: { readonly alpine: boolean; readonly snow: boolean; readonly lava: boolean; readonly turf?: boolean; readonly glacial?: boolean; readonly green?: boolean }
   /** Subscribe to biome snow flag transitions (for dependent materials such as cave-rock). */
   onSnowChange(listener: () => void): () => void
   /** Subscribe to ground-helper biome flag transitions (snow, alpine, lava). */
@@ -1251,8 +1254,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const pixelSurface: GroundNode = clipmap && Fn(() => biomeAlpine
     ? clipmap.pixelSurface(p, camDist, uGeology)
     : vec4(clipmap.normal, clipmap.road))().toVar()
-  const surfaceNormal = clipmap ? vec3(pixelSurface.xyz) : normalGeometry
-  const surfaceViewNormal = clipmap ? cameraViewMatrix.mul(vec4(surfaceNormal, 0)).xyz : undefined
+  const drawnNormal = clipmap ? vec3(pixelSurface.xyz) : normalGeometry
+  // Glacial's snow and the lava worlds' glass ask the slope that is lit, on a cave's lip too.
+  const surfaceNormal: GroundNode = clipmap ? Fn(() => biomeGlacial || biomeLava || biomeKalraith || biomeSeam ? drawnNormal : clipmap.paintNormal(drawnNormal))().toVar() : drawnNormal
+  const surfaceViewNormal = clipmap ? cameraViewMatrix.mul(vec4(drawnNormal, 0)).xyz : undefined
   const uGeologyRelief = uniform(terrainCliffGeologyRelief.value)
   const geologyRock = uniform(new THREE.Vector4(2.6, 0.42, 0.5, 0.08))
   // Bed breakup (issue 898, bedBreakup.ts): (dip slope, throw metres, joint darkness, seed). `bedBreakOn` is
@@ -2817,6 +2822,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let biomeSeam = false
   let biomeFire = false
   let biomeAlpine = false
+  /** Turf, moss or meadow covers the open ground: a cave's mouth has bare soil instead (mouthGround.ts). */
+  let biomeGreen = false
   let biomeAscent = false
   let biomeSierra = false
   let biomeGranitic = false
@@ -3332,7 +3339,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // registers live across ground/cliff/snow evaluation.
       // Stack each dependency directly. A dummy sum times zero still emits every add.
       const anchor = (field: GroundNode) => field.isVarNode ? field.toStack() : field.toConst()
-      if (pixelSurface) anchor(pixelSurface)
+      if (pixelSurface) { anchor(pixelSurface); anchor(surfaceNormal) }
       for (const field of [camDist, camFades, mid, fine, worldFootprintSq, worldFoot, roadSample,
         roadDist, padDist, padSignals, roadSignals, paved, roadAlongWave]) anchor(field)
       // Anchor the shared grain before the natural-ground branch so colour
@@ -4229,7 +4236,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const applyDdgi = () => {
     if (!biomeDdgi) return
     // Five metres under its hill a cave's mouth has no outdoor light to throw back; its own stone further in has none either.
-    const ddgi = sampleDdgiNode(p, surfaceNormal, true, clipmap ? float(1).sub(smoothstep(1.5, 5, clipmap.under)) : null).toVar()
+    const ddgi = sampleDdgiNode(p, drawnNormal, true, clipmap ? float(1).sub(smoothstep(1.5, 5, clipmap.under)) : null).toVar()
     const baseAo = (material.aoNode ?? float(1)) as GroundNode
     material.aoNode = skipInNormalsPrePass(baseAo.mul(ddgi.w), float(1))
     const baseEm = (material.emissiveNode ?? vec3(0)) as GroundNode
@@ -4344,7 +4351,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     biomeSnow, biomeLava, biomeSeam, biomeFire, biomeAlpine, biomeAscent, biomeSierra, biomeGranitic, biomePbrRocks && biomeGranitic,
     biomeRouteLook, biomeSparkle, biomeMars, biomeDesert, biomeTrack, biomeAccent, biomeVolcanicBands, biomeWetShore,
     biomeKalraith, biomeBadlands, biomeGlacial, biomeGranitic && resolvedQualityProfile() === 'mobile', bedBreakOn, bedBlocks, biomeDdgi,
-    biomeLayeredPack ? 1 + TERRAIN_PBR_PACK_IDS.indexOf(biomeLayeredPack) : 0,
+    biomeLayeredPack ? 1 + TERRAIN_PBR_PACK_IDS.indexOf(biomeLayeredPack) : 0, biomeGreen,
   ]
   const surfaceKey = () => switches().map(Number).join('') + (includeBasalt ? ':basalt' : '')
   /** Have three look at the material again, under the key of what it is built from now. */
@@ -4488,7 +4495,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         base = { ...base, snow: mix(base.snow, mix(shelves, vec4(zoned).x, zSnowOn), bareGround).toVar() }
       }
       const richGranite = rich && geoTier2 && !leanMobile
-      const graniteWeight = smoothstep(GRANITE_FACE.lo, GRANITE_FACE.hi, terrainSlope).mul(bareGround).mul(zOn).toVar()
+      // A cave's lip keeps the weathered rock of its hill at the edge and turns to fresh granite over the first metres under it.
+      const fresh = clipmap ? max(clipmap.native, smoothstep(0.1, 2.4, clipmap.under.add(mid.mul(0.9)).add(fine.mul(0.5)))) : float(1)
+      const graniteWeight = smoothstep(GRANITE_FACE.lo, GRANITE_FACE.hi, terrainSlope).mul(bareGround).mul(zOn).mul(fresh).toVar()
       if (usePbrAlpine) {
         const sunward = smoothstep(0.08, 0.83, surfaceNormal.dot(sunDir)).mul(sunDaylight)
         curPbrAlpine = pbrAlpineSurface(
@@ -4659,6 +4668,20 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             ? mix(float(0.55), float(0.32), curDesertAeolian.w.mul(curDesertAeolian.z))
             : float(0.55)
           material.normalNode = shadedNormal = vec3(shadedNormal).add(cameraViewMatrix.mul(vec4(tangent, 0)).xyz.mul(pbrNormalWeight)).normalize()
+        }
+      }
+      if (biomeGreen && clipmap) {
+        const soil = mouthSoil(clipmap.under, surfaceNormal.y, mid, fine).mul(clipmap.native.oneMinus()).mul(natural).toVar()
+        const floor = Fn(() => {
+          const out = vec4(0, 0, 0, 127.5).toVar()
+          If(soil.greaterThan(0.004), () => { out.assign(mouthGround(pN, worldFoot, mid, fine, pal.rockDark, pal.rockLight)) })
+          return out
+        })().toVar()
+        material.colorNode = mix(vec3(material.colorNode as GroundNode), floor.xyz, soil)
+        material.roughnessNode = mix(float(material.roughnessNode as GroundNode), float(MOUTH_GROUND.roughness), soil)
+        if (!leanMobile) {
+          const lean = mouthLean(floor).mul(soil)
+          material.normalNode = shadedNormal = vec3(shadedNormal).add(cameraViewMatrix.mul(vec4(lean.x, 0, lean.y, 0)).xyz).normalize()
         }
       }
       applyBank()
@@ -4930,13 +4953,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const nextVolcanicBands = uVolcanicAccentBands.value > 0
       const nextWetShore = wantWetShore(nextLava)
       const snowChanged = nextSnow !== biomeSnow
-      const groundBiomeChanged = snowChanged || nextAlpine !== biomeAlpine || nextLava !== biomeLava || nextGlacial !== biomeGlacial
+      const nextGreen = greenLook(look)
+      const groundBiomeChanged = snowChanged || nextGreen !== biomeGreen || nextAlpine !== biomeAlpine || nextLava !== biomeLava || nextGlacial !== biomeGlacial
         || plantTurf() !== (nextAlpine && nextGranitic && biomePbrRocks)
       biomeLava = nextLava
       biomeSeam = nextSeam
       biomeFire = look === 0
       biomeSnow = nextSnow
       biomeAlpine = nextAlpine
+      biomeGreen = nextGreen
       biomeAscent = nextAscent
       biomeSierra = nextSierra
       biomeGranitic = nextGranitic
@@ -4982,7 +5007,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // Persistent non-subscribing consumers (SeabedLife, MarsPebbles) share one shader across world switches.
       return ground(at, normalY, rockMask, rockOnly).col
     },
-    groundColourPair(at, normalY, rockMaskA, rockMaskB, wantRock, wantGround) {
+    groundColourPair(at, normalY, rockMaskA, rockMaskB, wantRock, wantGround, mouth = false) {
       const atN = shadeAt(at)
       const slow = slowNoise(atN).toVarying()
       const huge = slow.x
@@ -5001,6 +5026,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         })().toVar()
         : null
       const slope = float(1).sub(normalY).toVar()
+      const pixel = mouth && biomeGreen ? max(vec3(at.dFdx()).length(), vec3(at.dFdy()).length()).toVar() : null
       const grit = float(0).toVar()
       const snow = biomeSnow ? float(0).toVar() : null
       if (biomeSnow) {
@@ -5038,8 +5064,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       If(wantGround, () => {
         const soilCol = vec3(0).toVar()
         If(cliff.lessThan(0.999), () => {
-          // The Alpine valley's own turf, as the land beside it wears: the plain soil drew a pale strip behind every sill (#1364).
-          if (plantTurf()) {
+          // The land's own ground, as it lies beside it: the plain soil drew a pale strip behind every sill (#1364).
+          if (mouth && biomeGreen) {
+            soilCol.assign(mouthGround(atN, pixel!, mid, grit, pal.rockDark, pal.rockLight).xyz)
+          } else if (plantTurf()) {
             const water = inlandWaterAt(at).toVar()
             soilCol.assign(alpinePlantSoil(at.y, mix(at.y, water.y, water.x).toVar(), mix(summit, zTop, zOn).toVar(), float(0), float(0), big, mid, grit,
               smoothstep(0.08, 0.83, sunDir.y).mul(sunDaylight).toVar())
@@ -5376,7 +5404,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       return `${biomeSnow ? '-snow' : ''}${biomeAlpine ? '-alpine' : ''}${biomeLava ? '-lava' : ''}${plantTurf() ? '-turf' : ''}`
     },
     get activeGroundBiomes() {
-      return { alpine: biomeAlpine, snow: biomeSnow, lava: biomeLava, turf: plantTurf(), glacial: biomeGlacial }
+      return { alpine: biomeAlpine, snow: biomeSnow, lava: biomeLava, turf: plantTurf(), glacial: biomeGlacial, green: biomeGreen }
     },
     onSnowChange(listener) {
       snowListeners.add(listener)

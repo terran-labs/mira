@@ -1175,6 +1175,20 @@ export class ClipmapField {
         })
         return out
       },
+      /**
+       * The slope the land's paint goes by: `drawn`, but on a land cave's lip the lip's own from a hand under its hill on. Its
+       * light turns from the hill's slope over the first metre, and paint laid by that slope fell straight down the steep rock:
+       * turf and granite stood round every mouth drawn out like fur (#1842).
+       */
+      paintNormal: (drawn: GroundNode): GroundNode => {
+        const own = insetFrame.xyz.toVarying('vClipOwn')
+        const out = vec3(drawn).toVar()
+        If(lip.x.lessThan(0.01), () => {
+          const way = own.normalize()
+          out.assign(mix(out, way, smoothstep(0, 0.3, lip.w).mul(own.dot(own).greaterThan(0.25).select(float(1), float(0)))).normalize())
+        })
+        return out
+      },
       nativeHeight,
       // One minus the land's normal y at the fragment, blended across the native cell's four corners. The normal
       // the rings carry is mixed over their own triangles, which grow with distance: an edge drawn at a slope

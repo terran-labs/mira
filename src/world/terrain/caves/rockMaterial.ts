@@ -361,7 +361,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     // On the green worlds the hill's turf climbs the rock beside a mouth in patches. The stone behind the lip is asked at the slope
     // where the two mix, so the same noise paints it; Alpine's has its granite.
     const mossy = isArch || look.activeGroundBiomes?.alpine ? null : biomeA.x.mul(landLip).mul(float(1).sub(inside))
-    const { rockBase, groundCol } = look.groundColourPair(p, mossy ? mix(ny, max(ny, LIP_MOSS), mossy) : ny, rockVol, volcanic, wantRock, wantGround)
+    const { rockBase, groundCol } = look.groundColourPair(p, mossy ? mix(ny, max(ny, LIP_MOSS), mossy) : ny, rockVol, volcanic, wantRock, wantGround, !isArch)
     If(archOn, () => {
       outCol.assign(rockBase.mul(stoneGain))
       If(a0.greaterThan(0.001), () => {
@@ -625,7 +625,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     addCaveHeadlight(out, p, normalWorldGeometry, archOn.not())
     return out
   })(), vec3(0))
-  material.customProgramCacheKey = () => `cave-rock${look.groundBiomeKey ?? (look.hasSnow ? '-snow' : '')}${iceCave() ? '-ice' : ''}`
+  material.customProgramCacheKey = () => `cave-rock${look.groundBiomeKey ?? (look.hasSnow ? '-snow' : '')}${look.activeGroundBiomes?.green && !look.activeGroundBiomes.alpine ? '-green' : ''}${iceCave() ? '-ice' : ''}`
   const refresh = () => {
     material.colorNode = buildColorNode()
     material.roughnessNode = buildRoughness()
