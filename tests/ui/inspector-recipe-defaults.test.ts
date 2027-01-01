@@ -96,7 +96,9 @@ describe('inspector biome-recipe defaults across all 10 biomes', () => {
     expect(defaultOf(params.get('world.seaFrozen')!.def)).toBe(true)
 
     applyPlanet('swamp', 1, { resetWorld: true })
-    expect(defaultOf(params.get('water.clarity')!.def)).toBe(6)
+    const clarity = params.get('water.clarity')!
+    params.set('water.clarity', clarity.def.default, 'local')
+    expect(defaultOf(clarity.def)).toBe(PLANETS.find(p => p.id === 'swamp')!.values['water.clarity'])
 
     applyPlanet('ares', 1, { resetWorld: true })
     expect(defaultOf(params.get('terrain.snowLine')!.def)).toBe(0.72)

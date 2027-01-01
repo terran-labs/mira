@@ -4,7 +4,6 @@ import { abs, faceDirection, float, Fn, If, max, mix, renderGroup, smoothstep, t
 import { defineParam } from '../../../shared/params'
 import { qualityLevel } from '../../core/quality'
 import { isLandlocked } from '../terrain/settings'
-import { seaWake, WAKE_CELL, WAKE_N } from '../terrain/seaWake'
 import type { WaterBed } from './bed'
 import type { CanopyWorld } from './canopyBed'
 import { currentSeaDetailSnapshot } from './seaDetail'
@@ -212,11 +211,6 @@ export class ShorelineTile {
     this.next = tmp
   }
 
-  // Remember the pressure at each world cell so a parked hull leaves no permanent froth.
-  private readonly pressure = new Float32Array(WAKE_N * WAKE_N)
-  // Per-cell cover-change seed bilinearly sampled onto the foam tile (no per-cell dot stamps).
-  private readonly hullSeed = new Float32Array(WAKE_N * WAKE_N)
-
   /** Seed the history through the same wet mask used for propagation. */
   wake(x: number, z: number, strength: number) {
     if (!(strength > 0) || !Number.isFinite(x + z + strength)) return
@@ -227,62 +221,6 @@ export class ShorelineTile {
         if (this.distance[k] <= 0) continue
         this.previous[k] = Math.max(this.previous[k], clamp(strength) * clamp(1 - (dx * dx + dz * dz) / 9))
         this.live = true
-      }
-    }
-  }
-
-  private hulls() {
-    if (!seaWake.hasActive) { this.pressure.fill(0); return }
-    const cxStart = Math.floor((this.x + 1.5 / RATE) / WAKE_CELL - .5)
-    const cxEnd = Math.floor((this.x + (N - 1.5) / RATE) / WAKE_CELL - .5) + 1
-    const czStart = Math.floor((this.z + 1.5 / RATE) / WAKE_CELL - .5)
-    const czEnd = Math.floor((this.z + (N - 1.5) / RATE) / WAKE_CELL - .5) + 1
-    let minCx = Infinity, maxCx = -Infinity, minCz = Infinity, maxCz = -Infinity
-    for (let cz = czStart; cz <= czEnd; cz++) {
-      const wz = (cz + .5) * WAKE_CELL
-      const row = wrap(cz, WAKE_N) * WAKE_N
-      for (let cx = cxStart; cx <= cxEnd; cx++) {
-        const wx = (cx + .5) * WAKE_CELL
-        const idx = row + wrap(cx, WAKE_N)
-        const cover = seaWake.coverAt(wx, wz)
-        const change = Math.abs(cover - this.pressure[idx])
-        this.pressure[idx] = cover
-        let strength = 0
-        if (change > .01 && Math.abs(seaWake.touchAt(wx, wz) - this.level) <= seaWake.spanAt(wx, wz) + .12) {
-          strength = Math.min(.8, change * 2.5)
-          if (cx < minCx) minCx = cx
-          if (cx > maxCx) maxCx = cx
-          if (cz < minCz) minCz = cz
-          if (cz > maxCz) maxCz = cz
-        }
-        this.hullSeed[idx] = strength
-      }
-    }
-    if (minCx > maxCx) return
-    const seed = this.hullSeed
-    const i0 = Math.max(1, Math.floor(((minCx - .5) * WAKE_CELL - this.x) * RATE))
-    const i1 = Math.min(N - 1, Math.ceil(((maxCx + 1.5) * WAKE_CELL - this.x) * RATE))
-    const j0 = Math.max(1, Math.floor(((minCz - .5) * WAKE_CELL - this.z) * RATE))
-    const j1 = Math.min(N - 1, Math.ceil(((maxCz + 1.5) * WAKE_CELL - this.z) * RATE))
-    for (let j = j0; j < j1; j++) {
-      const gz = (this.z + (j + .5) / RATE) / WAKE_CELL - .5
-      const cz0 = Math.floor(gz), fz = gz - cz0, mz = 1 - fz
-      const row0 = wrap(cz0, WAKE_N) * WAKE_N
-      const row1 = wrap(cz0 + 1, WAKE_N) * WAKE_N
-      const rowBase = j * N
-      for (let i = i0; i < i1; i++) {
-        const k = rowBase + i
-        if (this.distance[k] <= 0) continue
-        const gx = (this.x + (i + .5) / RATE) / WAKE_CELL - .5
-        const cx0 = Math.floor(gx), fx = gx - cx0
-        const col0 = wrap(cx0, WAKE_N), col1 = wrap(cx0 + 1, WAKE_N)
-        const s0 = seed[row0 + col0] + (seed[row0 + col1] - seed[row0 + col0]) * fx
-        const s1 = seed[row1 + col0] + (seed[row1 + col1] - seed[row1 + col0]) * fx
-        const strength = s0 * mz + s1 * fz
-        if (strength > 0) {
-          if (strength > this.previous[k]) this.previous[k] = strength
-          this.live = true
-        }
       }
     }
   }
@@ -330,7 +268,6 @@ export class ShorelineTile {
       this.tick = target - 1
     }
     this.tick = Math.max(this.tick, target - 4)
-    if (target > this.tick) this.hulls()
     const dirty = this.live || this.breaking
     if (dirty) {
       const wind = currentSeaDetailSnapshot()
@@ -382,8 +319,9 @@ export function createShoreFoam(level: { readonly value: number } | null) {
         If(faceDirection.greaterThan(0).and(window.z.greaterThan(0)).and(edge.lessThan(32)), () => {
           const data = sampler.sample(delta.div(SPAN).add(.5)).level(float(0)).rg.toVar()
           If(data.x.greaterThan(.01), () => {
-            // Tear openings in the advancing edge. The fine noise cannot light a dry texel.
-            const mask = smoothstep(.06, .36, data.x.sub(abs(lace()).mul(.54))).toVar()
+            // Vary density gently. Signed noise avoids tracing every zero crossing as a white ridge.
+            const density = data.x.mul(lace().mul(.35).add(1))
+            const mask = smoothstep(.02, .62, density).toVar()
             if (streak) {
               // Phase 1C (#1431): keep fresh dense breakers solid while breaking aged advected
               // foam trails into downwind Langmuir streaks. Zero cost when data.x <= 0.01.
