@@ -450,6 +450,8 @@ Mobile Medium, High and Cinematic use 2 m spacing for the terrain grid around th
 
 Measured on the built change (issue #1047) on a Pixel 11 Pro in Chrome 158, 24 December 2026, one fixed Alpine view, frame cap off, GPU at its full 1286 MHz: GPU time a frame was 38.67 and 38.54 ms on beta v26.12.2406 at the 1 m spacing (one load, thermal status 1) against 35.13 ms at 2 m (three loads, thermal status 2), and triangles went from 336,434 to 322,610. The Pixel is not the reference phone: the Galaxy Z Fold8 has not been measured. The spacing is a uniform and a mesh scale, so the change builds no material. The owner, 24 December 2026: "Yes: 2 m grid only".
 
+On every profile, a slow second that contains a shader build, or directly follows one, is no evidence for shedding (`GOVERNOR.buildEchoMs`, `GOVERNOR.buildExcuseMs`; #1835). At most 6 seconds in a row are excused, so a slow device eases later and never stays slow. On computers, a level picked by hand gives up its internal render scale before its post effects; an automatic level still fades the effects first.
+
 On the phone and tablet profile (issue #445, 8 December 2026; `src/core/quality.ts`):
 
 - The governor never sheds resolution below a pixel ratio of 0.8 (`MOBILE_RESOLUTION_FLOOR`), and Mobile Minimal starts there. Pixel ratios are in CSS pixels: the shared axis's floor of 0.6 is about a fifth of a phone panel each way. Below the floor a phone drops a level.
@@ -458,7 +460,7 @@ On the phone and tablet profile (issue #445, 8 December 2026; `src/core/quality.
 - A level drop the governor takes on frame times gives back up to two rungs of resolution (`LEVEL_DROP_RESTORE`), never the post budget. When the lower level starts at the terrain radius already reduced under pressure, only output resolution can recover on the second step. On high-DPR manual resolution with post effects shed, recovery restores internal TAAU sharpness before re-enabling post effects; while warm, mobile levels hold reduced terrain radius and continue recovering sharpness and resolution toward base. A thermal drop and a drop the player asks for keep what was shed, as before.
 - Under `MOBILE_RECOVERY`, 93% of frames must be on time for a window to count as headroom (95% on desktop). A borderline window reduces the accumulated time. A slow window clears it. A phone retries a resolution step after 6 s of headroom and waits at most four times that after repeated failures. A level climb keeps the shared rules.
 - Mobile High draws no shafts in the planet's air (`sky.limbShafts`), and Mobile Medium draws no land shadows (`light.landShadow`) and no sun rays (`post.shafts`), so each level down sheds real work.
-- Apart from the two Pixel 11 Pro measurements quoted above (#810), none of these has been measured on a phone. The desktop profile's ladder, timings and presets are unchanged.
+- Apart from the two Pixel 11 Pro measurements quoted above (#810), none of these has been measured on a phone. These phone rules left the desktop profile's ladder, timings and presets unchanged.
 
 A graph that draws no effects (tier `base`: Low, and a shed) leaves out the four neighbour depth reads of the unified fog's silhouette test (issue #445). A silhouette against mist keeps a one-pixel line there.
 
