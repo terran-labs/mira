@@ -73,14 +73,17 @@ describe('#808 Phase 1: stylized shadowless night key, zero night CSM, and airle
     params.set('sun.dayLength', 0)
     params.set('sky.moonlight', 1)
     params.set('gfx.shadowQuality', 2)
+    params.set('light.landShadow', 1)
     const scene = new Scene()
     const game = { scene, camera: new PerspectiveCamera(), renderer: { toneMappingExposure: 1 }, worldDrawDue: () => false }
-    const env = createEnvironment(game as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
+    let underRoof = false
+    const hill = { size: 2048, isInsideCavernAt: () => underRoof, heightAt: (x: number, z: number) => Math.hypot(x, z) < 50 ? 160 : 0 }
+    const env = createEnvironment(game as unknown as Game, hill as unknown as Terrain)
     const orbitSpy = vi.spyOn(orbit, 'surfaceSky')
     const dirLight = scene.children.find((o): o is DirectionalLight => o instanceof DirectionalLight)!
     const shNode = (dirLight.shadow as unknown as { shadowNode?: { enabled: { value: boolean }; lights: { shadow?: { autoUpdate: boolean } }[] } }).shadowNode!
     try {
-      // Midnight: shadows off, CSM disabled, cascade autoUpdate paused, castShadow preserved (#408).
+      // Keep the light and its bindings while the cascades sleep (#408).
       orbitSpy.mockImplementation((_id, _t, _h, _lat, _az, sun) => { sun.splice(0, 3, 0, -0.5, 0); return [] })
       env.update!(1, 0)
       expect(dirLight.castShadow).toBe(true)
@@ -94,7 +97,25 @@ describe('#808 Phase 1: stylized shadowless night key, zero night CSM, and airle
       env.update!(1, 0)
       expect(dirLight.shadow.intensity).toBeGreaterThan(0.5)
       expect(shNode.enabled.value).toBe(true)
+      // The ridge shades the land behind it, and the sky still lights that shade.
+      const key = env.lightDirection
+      const flank = (distance: number) => {
+        const scale = distance / Math.hypot(key.x, key.z)
+        return env.terrainShade.lightLeft({ x: key.x * scale, y: 0, z: key.z * scale })
+      }
+      expect(flank(110).sun).toBe(1)
+      expect(flank(-110).sun).toBeLessThan(1)
+      expect(flank(-110).sky).toBeGreaterThan(0)
       params.set('sky.moonlight', 1)
+      env.update!(1, 0)
+      expect(shNode.enabled.value).toBe(false)
+
+      // A solid cave roof needs the maps even by plain starlight (#1857).
+      underRoof = true
+      env.update!(1, 0)
+      expect(shNode.enabled.value).toBe(true)
+      expect(dirLight.shadow.intensity).toBe(1)
+      underRoof = false
       env.update!(1, 0)
       expect(shNode.enabled.value).toBe(false)
 

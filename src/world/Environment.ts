@@ -1577,7 +1577,7 @@ export function createEnvironment(
     skyAccessLight.workLight += (workLight - skyAccessLight.workLight) * Math.min(1, dt * 4)
     updateFogLighting(night, skyStarlightNight.value > 0
       ? nightLevelNow * moonlitHaze(moonlightHere(skyMoonlight.value, Math.min(1, Math.max(0, atmosphereValue()))), moonAmount(sun[1]), Math.round(Number(terrainLookParam?.value ?? 2)))
-      : nightLevelNow)
+      : nightLevelNow, skyStarlightNight.value > 0 ? moonAmount(sun[1]) : 0)
     fogState.density = P.fogDensity.value * fogLighting.densityScale
     const moon = moonAmount(sun[1])
     const diffuse = diffuseSkyLevel(sun[1], sp)
@@ -2650,7 +2650,12 @@ export function createEnvironment(
     if (sf !== lastShadowFloor) { lastShadowFloor = sf; cachedSinShadowFloor = Math.sin(THREE.MathUtils.degToRad(sf * 2)) }
     const grazing = stabilize ? 1 - smoothstep(0, cachedSinShadowFloor, sun[1]) : 0
     const shadowRad = shadowSoftness.value
-    const shadowInt = shadowStrength.value * horizonFade * (moon <= 0 ? ecl.shadowScale : 1)
+    // The land map has no ceiling above a carved floor. Inside a desktop cave
+    // the prewarmed cascades see the actual roof and its openings (#1857).
+    // A solid roof blocks the entire key, even when outdoor shadows are softer.
+    const roof = starlightOn && moon > 0 && shadowsPrefEnabled && resolvedQualityProfile() === 'desktop'
+      && _terrain.isInsideCavernAt?.(camPos.x, camPos.y, camPos.z)
+    const shadowInt = roof ? 1 : shadowStrength.value * horizonFade * (moon <= 0 ? ecl.shadowScale : 1)
     const wantShadows = shouldRenderSunShadows(shadowsPrefEnabled, shadowInt)
     light.shadow.radius = shadowRad
     light.shadow.intensity = shadowInt

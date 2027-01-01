@@ -25,7 +25,7 @@ import { aerialLive, aerialPerspective, createAerialResult, updateAerialLive, ty
 import { ATMO_EYE_HEIGHT, RAYLEIGH_SCALE_SHARE } from '../sky/planetaryAtmo'
 import { IBL_GROUND_BOUNCE_GAIN } from '../sky/SkyEnvironmentMap'
 import { lowSunGrade, luminance, moonAmount, nightAmount, type RGB, type Vec3 } from '../sky/skyMath'
-import { MOON_MIST, MOON_MIST_THICKER, alpineValleyMistFactorCpu, hazeDepth } from '../weather/fog'
+import { MOON_MIST, MOON_MIST_THICKER, alpineValleyMistFactorCpu, hazeDepth, valleyCompression } from '../weather/fog'
 import { moonlightHere, moonlitHaze } from '../sky/starlightNight'
 import { SKY_HAZE_TOP, skyHazeDepthCpu } from '../weather/haze'
 import { HORIZON_BALANCED_A, evalHorizonAerialVeil, horizonBlendWeight, veilGrazing } from '../weather/horizonBlend'
@@ -99,6 +99,7 @@ export function farAir(recipe: PlanetRecipe, sky: FarWorld['sky'], eye: number, 
   // And what the moon adds to a valley's mist (`fog.ts` `lightValleyMist`).
   const moonUp = light.sunUp ? 0 : light.casts, moonlit = MOON_MIST * moonUp
   const glow = night * std(fogNightLight) * Math.max(0, level) * clamp01(Math.max(...tint)) / top
+  const compression = valleyCompression(moonAmount(sun[1]))
   const misted = (c: RGB): RGB => [c[0] + fourth[0] * glow, c[1] + fourth[1] * glow, c[2] + fourth[2] * glow]
   const lum = Math.max(luminance(tint), 0.05)
   const round = farPlanetRadius(recipe), radius = Number.isFinite(round) ? round : Infinity
@@ -113,7 +114,7 @@ export function farAir(recipe: PlanetRecipe, sky: FarWorld['sky'], eye: number, 
   const flat = Math.hypot(sun[0], sun[2])
   return {
     on: air > 0, eye, sea, radius, aerial, rayleigh, strength: Math.max(0, strength),
-    haze: { density: num('weather.hazeDensity', 0.00075) * dense, height: Math.max(1, num('weather.hazeHeight', 80)), sea },
+    haze: { density: num('weather.hazeDensity', 0.00075) * dense * compression, height: Math.max(1, num('weather.hazeHeight', 80)) / compression, sea },
     // The even fog thins with the planet's air, a sixth of the shell's height to a third.
     even: { density: num('weather.fogDensity', 0.0002) * dense, height: atmo ? atmo.shape.height * RAYLEIGH_SCALE_SHARE : 1e9, sea },
     mist: num('weather.alpineValleyMist', 0) * (1 + MOON_MIST_THICKER * moonUp), moonMist: [light.keyLight[0] * moonlit, light.keyLight[1] * moonlit, light.keyLight[2] * moonlit],
