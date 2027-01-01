@@ -58,18 +58,28 @@ function raycastGround(world: RAPIER.World, x: number, z: number): number | null
 const bytes = (a: Float32Array) => Buffer.from(a.buffer, a.byteOffset, a.byteLength)
 
 describe('terrain.gridStep saved-world bit-exactness and tiering (#1352)', () => {
-  it.each(['ice', 'alpine'] as const)('keeps legacy omitted gridStep bit-identical to explicit 4 m on %s', recipe => {
+  describe.each(['ice', 'alpine'] as const)('%s saved terrain', recipe => {
     const seed = recipe === 'ice' ? 827566 : 373048
-    const legacy = generateTerrain(seed, settingsForRecipe(recipe))
-    const explicit4 = sharedTerrain(seed, settingsForRecipe(recipe, 4))
-    expect(legacy.resolution).toBe(513)
-    expect(legacy.cell).toBe(4)
-    expect(explicit4.resolution).toBe(513)
-    expect(explicit4.cell).toBe(4)
-    // Compare every bit without walking 513 x 513 properties per array in Vitest.
-    for (const field of ['heights', 'volcanic', 'roadDist'] as const) {
-      expect(bytes(legacy[field]).equals(bytes(explicit4[field])), field).toBe(true)
-    }
+    let explicit4: ReturnType<typeof sharedTerrain>
+
+    // One full world per cold build. The settings key distinguishes omitted
+    // gridStep from 4, and the summit check below reuses Alpine's 4 m world.
+    beforeAll(() => {
+      explicit4 = sharedTerrain(seed, settingsForRecipe(recipe, 4))
+    })
+
+    it('keeps legacy omitted gridStep bit-identical to explicit 4 m', () => {
+      const legacy = sharedTerrain(seed, settingsForRecipe(recipe))
+      expect(legacy.heights === explicit4.heights, 'independent heightfields').toBe(false)
+      expect(legacy.resolution).toBe(513)
+      expect(legacy.cell).toBe(4)
+      expect(explicit4.resolution).toBe(513)
+      expect(explicit4.cell).toBe(4)
+      // Compare every bit without walking 513 x 513 properties per array in Vitest.
+      for (const field of ['heights', 'volcanic', 'roadDist'] as const) {
+        expect(bytes(legacy[field]).equals(bytes(explicit4[field])), field).toBe(true)
+      }
+    })
   })
 
   it('guards phones, tablets, low-RAM, low/medium quality, 4 km worlds, and Node from auto 2 m', () => {
