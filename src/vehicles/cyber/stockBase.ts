@@ -45,6 +45,15 @@ function* stockCyberBaseSteps(): Generator<SliceStep, Group> {
 /** The same shape made in one go. */
 export const stockCyberBase = (): Group => drain(stockCyberBaseSteps())
 
+let sculpt: Promise<Group> | undefined
+
+async function loadStandard(): Promise<Group> {
+  const [{ default: url }, { loadMeshoptGlb }, { cyberSource }] = await Promise.all([
+    import('./meshes/cyber-base.glb?url'), import('../skins/meshoptGlb'), import('./cyberAsset'),
+  ])
+  return cyberSource((await loadMeshoptGlb(url)).scene)
+}
+
 /** Tracks takes its wheel scene from the separately loaded fleet pod. */
 export async function loadCyberShape(config: number): Promise<[base: Group, delta: Group | null, wheels: Group | null]> {
   if (config === CYBER_CONFIG.knobby || config === CYBER_CONFIG.tracks || config === CYBER_CONFIG.leviathan) {
@@ -52,7 +61,19 @@ export async function loadCyberShape(config: number): Promise<[base: Group, delt
     const { body, wheels } = cyberVariant(config, hardware)
     return [scene, body, wheels]
   }
-  // The dive begins it and the parked truck takes it over, wherever it stands (#866).
+  // The dive and all parked players share one decode. A later entry can retry
+  // a failed download. The generated truck still works with stale asset URLs.
+  if (typeof window !== 'undefined') {
+    try {
+      const base = await (sculpt ??= loadStandard().catch(error => {
+        sculpt = undefined
+        throw error
+      }))
+      return [base, null, base]
+    } catch (error) {
+      console.warn('Cyber model unavailable, using generated body', error)
+    }
+  }
   const stock = standard ?? await (making ??= runBreathing(stockCyberBaseSteps()).finally(() => { making = undefined }))
   return [stock, null, stock]
 }

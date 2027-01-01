@@ -202,7 +202,7 @@ function normalizeForMerge(source: T.BufferGeometry, local: T.Matrix4 | null, sl
     }
   }
   for (const attr of Object.keys(g.attributes)) {
-    if (attr !== 'position' && attr !== 'normal' && attr !== 'uv') g.deleteAttribute(attr)
+    if (attr !== 'position' && attr !== 'normal' && attr !== 'uv' && attr !== 'color') g.deleteAttribute(attr)
   }
   if (!g.attributes.normal) g.computeVertexNormals()
   const count = g.attributes.position.count
@@ -580,13 +580,14 @@ export class CyberSkin implements BuggySkin {
       const group = stockDraws(baseScene, bodySrc, cacheKey, palette, () => {
         const parts = new T.Group()
         build(parts)
-        mergeStatic(parts, true)
+        mergeStatic(parts, true, baseScene.userData.classA === true)
         return parts
       })
       for (const child of [...group.children]) target.add(child)
       target.traverse(o => {
         if (!(o instanceof T.Mesh)) return
         this.owned.push(o.geometry)
+        if (o.geometry.hasAttribute('color')) o.material.vertexColors = true
         if (!far && o.material === this.paint) {
           this.glbTonneau.push(o)
           o.visible = !this.solar.isEnabled
@@ -653,8 +654,9 @@ export class CyberSkin implements BuggySkin {
 
     // Mount 4 or 6 canonical wheel / track-pod corners from wheelScene.
     const wKind = cyberWheelKind(this.config)
-    const baseRadiusScale = this.shape.wheelRadius / WHEEL_GLB_BASE_RADIUS
-    const baseWidthScale = wKind === 'track'
+    const classA = wheelScene.userData.classA === true
+    const baseRadiusScale = classA ? 1 : this.shape.wheelRadius / WHEEL_GLB_BASE_RADIUS
+    const baseWidthScale = classA || wKind === 'track'
       ? 1
       : (this.config === CYBER_CONFIG.knobby ? CYBER_BAJA_TYRE_HALF_WIDTH : this.shape.tyreHalfWidth) / WHEEL_GLB_BASE_HALF_W[wKind]
     if (wKind === 'track') this.track.userData.trackWidth = TRACK_POD_HALF_WIDTH * 2
@@ -721,6 +723,7 @@ export class CyberSkin implements BuggySkin {
       const spinMats = template.spinRoles.map(role => this.mapGlbMaterial(role))
       const spinMat = spinMats.length > 1 ? mergedMaterial(spinMats) : spinMats[0]
       const spinGeo = retainVehicleGeometry(template.spinGeometry)
+      spinMat.vertexColors = spinGeo.hasAttribute('color')
       this.owned.push(spinGeo)
       const spinMesh = new T.InstancedMesh(spinGeo, spinMat, this.layout.length)
       spinMesh.name = 'cyber-wheel:spin'
@@ -737,6 +740,7 @@ export class CyberSkin implements BuggySkin {
         const calGeo = retainVehicleGeometry(template.caliperGeometry)
         this.owned.push(calGeo)
         const calMesh = new T.InstancedMesh(calGeo, this.mapGlbMaterial(template.caliperRole), this.layout.length)
+        calMesh.material.vertexColors = calGeo.hasAttribute('color')
         calMesh.name = 'Wheel_Caliper'
         calMesh.castShadow = false
         calMesh.receiveShadow = true
@@ -850,7 +854,7 @@ export class CyberSkin implements BuggySkin {
 
   /** The drawn hub's rest height over the drawing's ground (cyber_build.py BUILDS `hub`). */
   restHubY(): number {
-    return this.config === CYBER_CONFIG.leviathan ? 0.54 : this.config === CYBER_CONFIG.knobby ? 0.31 : this.config === CYBER_CONFIG.tracks ? 0.27 : 0.45
+    return this.config === CYBER_CONFIG.leviathan ? 0.54 : this.config === CYBER_CONFIG.knobby ? 0.31 : this.config === CYBER_CONFIG.tracks ? 0.27 : this.shape.wheelRadius
   }
 
   /** The running gear for every Cyber configuration (including Tracks, #1269), in the wheels' group so it shares their level of detail. */
@@ -863,8 +867,8 @@ export class CyberSkin implements BuggySkin {
       restHubY: this.restHubY(),
       ground: this.shape.ground,
       joint: tracks ? 0.21 : knobby ? 0.14 : six ? 0.13 : 0.11,
-      bellyY: six ? -0.285 : -0.23,
-      archTopY: six ? 0.50 : 0.40,
+      bellyY: this.config === CYBER_CONFIG.standard ? 0.32 - this.shape.ground : six ? -0.285 : -0.23,
+      archTopY: this.config === CYBER_CONFIG.standard ? 0.963 - this.shape.ground : six ? 0.50 : 0.40,
       hubInset: tracks ? 0.16 : 0.04,
       hubZ: this.shape.hub.z,
     }, {
@@ -1159,6 +1163,8 @@ export class CyberSkin implements BuggySkin {
     this.body.visible = true; this.lod1.visible = true; this.lod2.visible = true; this.wheelsGroup.visible = true
     const plume = this.plume
     const previous = plume?.levels
+    const active = this.bumperPlumes.map(jet => jet.mesh.visible)
+    for (const jet of this.bumperPlumes) jet.mesh.visible = true
     if (plume) plume.setLevels(1, 1.2, 1.2, 1.4, 0.9, 0.95)
     // Config 0 is the only Cyber variant warmed during covered boot, so temporarily mount the
     // procedural solar tonneau here too when enabled on this channel: swapping to Leviathan and
@@ -1174,6 +1180,7 @@ export class CyberSkin implements BuggySkin {
     } finally {
       detachSolar?.()
       if (tempSolar) this.solar.setEnabled(false)
+      this.bumperPlumes.forEach((jet, i) => { jet.mesh.visible = active[i] })
       if (previous) plume?.setLevels(...previous, 0.95, 0.95)
       this.body.visible = prevBody; this.lod1.visible = prevL1; this.lod2.visible = prevL2; this.wheelsGroup.visible = prevW
     }

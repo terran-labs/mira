@@ -1,7 +1,7 @@
 """
 Class-A Cyber builder (#450, #1834).
 
-Use --review with gltfpack 1.3 for the unmounted Standard review model.
+Use --runtime for gameplay or --review for Studio with gltfpack 1.3.
 The original authoring mode below keeps the modular comparison exports.
 
 Generates watertight continuous manifold press-brake folded stainless exoskeleton shells and
@@ -86,7 +86,7 @@ def init_materials() -> dict[str, bpy.types.Material]:
         return m
 
     # Keep the original authoring controls unchanged for A/B comparisons.
-    review = "--review" in argv
+    review = "--review" in argv or "--runtime" in argv
     return {
         "CyberSteel": (make_mat("CyberSteel", (0.47, 0.48, 0.49), 0.32, 0.94)
                        if review else make_mat("CyberSteel", (0.58, 0.60, 0.63), 0.26, 0.96)),
@@ -1434,7 +1434,7 @@ def build_cyber_wheel(style: str, mat_lib: dict[str, bpy.types.Material]) -> lis
 
 
 # ---- 7. Main Export Pipeline & 6-Panel Zebra-Stripe Audit Sheet ---------------------------
-def export_review(shared, parts, wheel, spec, measurements):
+def export_standard(shared, parts, wheel, spec, measurements):
     """Validate and pack Standard separately from the original raw comparison exports."""
     import studio
 
@@ -1484,9 +1484,12 @@ def export_review(shared, parts, wheel, spec, measurements):
 def main() -> None:
     clear_scene()
     mat_lib = init_materials()
-    if "--review" in argv:
+    if "--runtime" in argv or "--review" in argv:
         import standard
-        standard.build(sys.modules[__name__], mat_lib)
+        runtime = "--runtime" in argv
+        if runtime and ("--review" in argv or "--studio" in argv):
+            raise ValueError("Studio tread is for review only")
+        standard.build(sys.modules[__name__], mat_lib, runtime)
         return
     audit_results: list[dict] = []
     stats: list[auto_cage.GlbExportStat] = []

@@ -375,13 +375,13 @@ def rear(steel, trim, lamps, level):
                     for x in (-0.94, 0.94)])
 
 
-def wheels(api, mats):
+def wheels(api, mats, runtime):
     """20 inch seven-fin covers with a recessed hub and a relief jacket for Studio.
 
     Wheel_Spin carries the smooth shader carcass. Studio_Tread adds 10 mm of rubber
     for Cycles only. It is a sibling, never a child of either runtime wheel node.
     """
-    carcass = RADIUS - 0.010
+    carcass = RADIUS if runtime else RADIUS - 0.010
     prof = [(0.254, -0.106), (0.280, -0.130), (0.360, -0.1425), (0.408, -0.135),
             (carcass, -0.106), (carcass, 0.106), (0.418, 0.128), (0.397, 0.139),
             (0.373, 0.1425), (0.338, 0.140), (0.320, 0.135), (0.254, 0.106), (0.254, -0.106)]
@@ -436,6 +436,9 @@ def wheels(api, mats):
     spinner = api.join_objs("Wheel_Spin", [tire, cover.finish(api, mats, "aero"), ring, cap, drum])
     brake = api.box("Wheel_Caliper", (0.046, 0.135, 0.082), (-0.076, -0.158, 0.035),
                     "CyberAccent", mats, (0.22, 0, 0))
+
+    if runtime:
+        return [spinner, brake]
 
     # Offset left and right blocks half a pitch. The shoulder wraps down onto
     # the sidewall, leaving room for a row of buttresses on each cover facet.
@@ -494,7 +497,7 @@ def dimensions(body, wheel_copies):
                 clearance=round(1000*min(v.z for v in points), 2))
 
 
-def build(api, mats):
+def build(api, mats, runtime=False):
     steel, trim, glass, lights, tails = [Panels() for _ in range(5)]
     sides(steel, trim, glass, 0)
     top(steel, trim, glass, 0)
@@ -516,6 +519,10 @@ def build(api, mats):
                    (2.596, 0.268), (2.552, 0.266))], (-s*0.170, 0, 0))
         trim.sheet("CyberAmberLamp", [(s*1.0156, y, z) for y, z in ((2.552, 0.556),
                    (2.574, 0.566), (2.585, 0.533), (2.550, 0.527))], (-s*0.007, 0, 0))
+    if runtime:
+        # Hitch sleeve and insert. Put the cord on the exposed face of the insert.
+        trim.block(SATIN, -0.059, 0.059, TAIL+0.017, TAIL+0.243, 0.363, 0.461)
+        trim.block(DARK, -0.041, 0.041, TAIL+0.012, TAIL+0.021, 0.378, 0.447)
     body = steel.finish(api, mats, "LOD0_Steel", 0.0010)
     cladding = trim.finish(api, mats, "LOD0_Cladding")
     shared = api.cabin_furniture(mats)
@@ -530,4 +537,4 @@ def build(api, mats):
     rear(mid, mid, mid, 1)
     mid.block(TRIM, -0.725, 0.725, -2.5, 2.45, 0.32, 0.462)
     parts = [body, cladding, mid.finish(api, mats, "LOD1"), distant(api, mats)]
-    api.export_review(shared, parts, wheels(api, mats), STANDARD, dimensions)
+    api.export_standard(shared, parts, wheels(api, mats, runtime), STANDARD, dimensions)

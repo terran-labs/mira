@@ -1,4 +1,6 @@
-/** Offline only. No application import or request for the review model. */
+/** Exercise the same decoder, source bake and draw cache as browser entry. */
+import { cyberSource } from '../../src/vehicles/cyber/cyberAsset'
+import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { expect, it } from 'vitest'
@@ -8,31 +10,14 @@ import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
 import { CYBER_SHAPE } from '../../src/vehicles/cyber/shape'
 import { roleOf, tyreBumpScale } from '../../src/vehicles/skins/showroom'
-import { bakeMeshoptGeometry, parseMeshoptGlb } from '../../src/vehicles/skins/meshoptGlb'
+import { parseMeshoptGlb } from '../../src/vehicles/skins/meshoptGlb'
 
-it('decodes the staged Standard Cyber with micro-AO and fits each assembled LOD', async () => {
-  const path = resolve(import.meta.dirname, '../../tools/models/class-a/cyber-base.glb')
+it('decodes the shipped Standard Cyber with micro-AO and fits each assembled LOD', async () => {
+  const path = resolve(import.meta.dirname, '../../src/vehicles/cyber/meshes/cyber-base.glb')
   const { scene } = await parseMeshoptGlb(readFileSync(path))
-  scene.updateMatrixWorld(true)
-  // Bake quantized attributes before applying a skin's transforms, as Omega does.
-  const source = new T.Group()
-  let minAO = 1
-  for (const node of scene.children) {
-    const group = new T.Group()
-    group.name = node.name
-    source.add(group)
-    node.traverse(part => {
-      if (!(part instanceof T.Mesh)) return
-      const geometry = bakeMeshoptGeometry(part)
-      const { position, color } = geometry.attributes
-      expect(color?.count, part.name).toBe(position.count)
-      for (let i = 0; i < color.count; i++) minAO = Math.min(minAO, color.getX(i))
-      group.add(new T.Mesh(geometry, part.material))
-    })
-  }
-  expect(minAO).toBeLessThan(1)
-  expect(minAO).toBeGreaterThan(0)
-  for (const name of ['LOD0_Steel', 'LOD0_Cladding', 'LOD1', 'LOD2', 'Shared_Window', 'Wheel_Spin', 'Wheel_Caliper', 'Studio_Tread']) {
+  expect(scene.getObjectByName('Studio_Tread')).toBeUndefined()
+  const source = await cyberSource(scene)
+  for (const name of ['LOD0_Steel', 'LOD0_Cladding', 'LOD1', 'LOD2', 'Shared_Window', 'Wheel_Spin', 'Wheel_Caliper']) {
     expect(source.getObjectByName(name)?.children.length, name).toBeGreaterThan(0)
   }
   const box = (name: string) => new T.Box3().setFromObject(source.getObjectByName(name)!)
@@ -54,10 +39,8 @@ it('decodes the staged Standard Cyber with micro-AO and fits each assembled LOD'
     return { inner: Math.min(...radii), outer: Math.max(...radii) }
   }
   const casing = crown('Wheel_Spin')
-  const blocks = crown('Studio_Tread')
+  expect(casing.outer).toBeCloseTo(CYBER_SHAPE.wheelRadius, 4)
   expect(casing.outer - casing.inner).toBeLessThan(0.002)
-  expect(blocks.inner).toBeLessThan(casing.outer)
-  expect(blocks.outer).toBeGreaterThan(casing.outer)
   // A detached CPU fixture exercises the real batching, including four instances
   // near and the four procedural cylinders at both distance switches.
   const skin = new CyberSkin(CYBER_WHEELS, CYBER_SHAPE, CYBER_CONFIG.standard)
@@ -67,6 +50,30 @@ it('decodes the staged Standard Cyber with micro-AO and fits each assembled LOD'
     skin.attachGlbAssets(source, source)
     const spin = skin.object.getObjectByName('cyber-wheel:spin') as T.InstancedMesh
     expect(spin.isInstancedMesh).toBe(true)
+    expect(spin.geometry.attributes.color.count).toBe(spin.geometry.attributes.position.count)
+    const assertShading = (truck: CyberSkin) => {
+      for (const level of [0, 1, 2]) {
+        const body = truck.object.getObjectByName('cyber-lod' + level)!
+        const packed = body.children.find(o => o instanceof T.Mesh && mergedSurfaces.has(o.material)) as T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>
+        const { color, position } = packed.geometry.attributes
+        expect(color.count).toBe(position.count)
+        expect(packed.material.vertexColors).toBe(true)
+        let min = 1
+        for (let i = 0; i < color.count; i++) min = Math.min(min, color.getX(i))
+        expect(min).toBeGreaterThan(0)
+        if (!level) expect(min).toBeLessThan(1)
+      }
+    }
+    assertShading(skin)
+    const other = new CyberSkin(CYBER_WHEELS)
+    try {
+      other.attachGlbAssets(source, source)
+      assertShading(other)
+      other.setLights(true, true)
+      expect(other.tailGlow.r).toBeGreaterThan(skin.tailGlow.r)
+    } finally {
+      other.dispose()
+    }
     const elements = (g: T.BufferGeometry) => g.index?.count ?? g.attributes.position.count
     let expected = 0
     source.getObjectByName('Wheel_Spin')!.traverse(part => {

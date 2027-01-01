@@ -227,7 +227,11 @@ export function bumperJets() {
   return named('Standard_BumperJets', parts)
 }
 
-function thrusters() {
+export function standardThrusters() {
+  return thrusters(true)
+}
+
+function thrusters(standard = false) {
   const parts = new StockParts()
   const profile = [
     [0, 0.03],
@@ -271,6 +275,11 @@ function thrusters() {
       }
     }
     parts.surface(roles, points, faces, 0)
+  }
+  if (standard) {
+    for (const p of CYBER_THRUSTER_SPEC.rear) bell([p.x, -p.z, p.y + CYBER_SHAPE.ground], -1, 0, 14, 1, 1, 0.119)
+    for (const p of CYBER_THRUSTER_SPEC.lift) bell([p.x, -p.z, p.y + CYBER_SHAPE.ground], 0, -1, 16, 1.35, 0.8, 0.119 * 0.8)
+    return named('Shared_Thruster', parts)
   }
   const angle = (20 * Math.PI) / 180,
     diffuser = -2.745,

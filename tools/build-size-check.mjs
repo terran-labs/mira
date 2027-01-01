@@ -68,7 +68,7 @@ export const LIMITS = {
  */
 export const MODEL_LOADERS = [
   'src/vehicles/omega/stockBase.ts', // Omega, #783
-  'src/vehicles/cyber/stockBase.ts', // Cyber approved in #1833. No runtime import until visual review.
+  'src/vehicles/cyber/stockBase.ts', // Cyber Standard, #1834
 ]
 
 /** What each limit covers, in the order the documents list them. A limit with no entry here fails limitsTable(). */

@@ -396,6 +396,6 @@ describe('the stated limits are the enforced ones', () => {
     }
     visit('src')
     assert.deepEqual(found.filter(path => !MODEL_LOADERS.includes(path)), [])
-    assert.deepEqual(found, ['src/vehicles/omega/stockBase.ts'], 'Cyber is still staged for review')
+    assert.deepEqual(found.sort(), [...MODEL_LOADERS].sort())
   })
 })
