@@ -1,3 +1,5 @@
+import { flashSwitches } from '../../../core/flashSwitches'
+import { meetAnimal } from '../../meetLinks'
 import { FarGroup } from '../../../core/farGroup'
 import { buildResident, nearArrival } from '../residentBuild'
 import * as THREE from 'three/webgpu'
@@ -399,8 +401,11 @@ export function* greatWhales(stage: SeaStage, plan: TropicSeaPlan): Generator<Sl
     ? wrapDistance(family.site.x, family.site.z, p.x, p.z, stage.data.size) : Infinity
   const sight = () => 360 * faunaRange.value + WHALE_REACH * (family.site?.scale ?? 0)
   const meshes = () => family.warmMeshes(stage.game.camera)
+  // Offline the camera may still be at the pad when the entry asks.
+  // Keep the whale coats, eyes and breath in the covered batch on this link.
+  const inSight = () => meetAnimal(flashSwitches.meet) === 'great-whale' || nearArrival(stage.game, away, sight())
   const far = new FarGroup('Great whales', meshes, away, p => away(p) < sight(), 'there', undefined,
-    { inSight: () => nearArrival(stage.game, away, sight()), sight })
+    { inSight, sight })
   return {
     update({ t, dt, view, vehicles }, current) {
       eye.set(view.x, view.y, view.z)
