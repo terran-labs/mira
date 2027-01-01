@@ -27,7 +27,7 @@ import { whaleSharkTowPull, whaleSharkTowStiffness } from '../../../shared/whale
 import { reyVehicleAimAssist, worldGravity, zorbMaglevBank, zorbMaglevLevel } from '../../../shared/params'
 import { reyGrappleReelMult } from '../../vehicles/rey/params'
 import * as THREE from 'three/webgpu'
-import type { CordWire } from '../../../shared/protocol'
+import { isBotId, type CordWire } from '../../../shared/protocol'
 import { nearestImage, wrapDelta } from '../../../shared/wrap'
 import type { Game, System } from '../../core/Game'
 import { retire } from '../../core/retire'
@@ -551,7 +551,7 @@ export class Bungee implements System {
     const me = this.hooks.vehicleOf(this.hooks.self())
     if (!me || !bungeeAllowed.value || this.mine || this.game.time < this.readyAt) return false
     // From the nose tip (issue 452), or the outer Zorb shell facing the aim direction (#515).
-    const aim = aimFrom(this.game, me.body, bungeeLength.value, BUNGEE_MUZZLE_UP, BUNGEE_MUZZLE_AHEAD, LIFT, !this.hooks.control, noseWorld(me, this.noseAim))
+    const aim = this.shotAim(me)
     if (direction) {
       const dx = direction[0], dy = direction[1], dz = direction[2]
       const lenSq = dx * dx + dy * dy + dz * dz
@@ -869,6 +869,15 @@ export class Bungee implements System {
   private readonly bearing = new THREE.Vector3()
   private pointing = false
 
+  private shotAim(me: BungeeVehicle) {
+    return aimFrom(this.game, me.body, bungeeLength.value, BUNGEE_MUZZLE_UP, BUNGEE_MUZZLE_AHEAD, LIFT, !this.hooks.control, noseWorld(me, this.noseAim))
+  }
+
+  private track(me: BungeeVehicle, aim: ReturnType<typeof aimFrom>) {
+    this.pointing = !!me.rig && !!this.lockVehicle(me, aim)
+    if (this.pointing) me.rig!.getGrappleMuzzleWorld(aim.o, this.vehicleAim.hitch)
+  }
+
   private lockVehicle(me: BungeeVehicle, aim: ReturnType<typeof aimFrom>) {
     return this.vehicleAim.pick(this.hooks, me, aim, (dir, distance, handle) => {
       const first = this.castHook(aim.o, dir, distance, me.body)
@@ -892,13 +901,7 @@ export class Bungee implements System {
       this.equipped = rig
       rig?.setGrappleEquipped(true)
       this.pointing = false
-      if (aiming && rig && me && reyVehicleAimAssist.value && bungeeVehicles.value && this.hooks.vehicleIds) {
-        const aim = aimFrom(this.game, me.body, bungeeLength.value, BUNGEE_MUZZLE_UP, BUNGEE_MUZZLE_AHEAD, LIFT, true, noseWorld(me, this.noseAim))
-        if (this.lockVehicle(me, aim)) {
-          rig.getGrappleMuzzleWorld(aim.o, this.vehicleAim.hitch)
-          this.pointing = true
-        }
-      }
+      if (aiming && rig && me && this.game.capturing) this.track(me, this.shotAim(me))
     }
     if (this.cords.size === 0 && this.loose.length === 0 && !needReticle) {
       if (this.wasDrawing) {
@@ -1122,7 +1125,8 @@ export class Bungee implements System {
     c.to = victim
     c.targetVehicle = targetVehicle
     c.targetTeleportSeq = targetVehicle?.teleportSeq ?? 0
-    c.toEnd = targetVehicle && owner.kind !== 'rey' ? this.endFacing(targetVehicle, owner) : 'hitch'
+    const tow = owner.kind === 'rey' && victim !== null && (isBotId(victim) || c.guide?.target === targetVehicle)
+    c.toEnd = targetVehicle && !tow ? this.endFacing(targetVehicle, owner) : 'hitch'
     c.guide = undefined
     c.fromEnd = targetVehicle ? this.endFacing(owner, targetVehicle) : 'nose'
     c.at = victim === null ? this.canonical3(h.pos) : null
@@ -1792,6 +1796,7 @@ export class Bungee implements System {
     const me = show && this.hooks.vehicleOf(this.hooks.self())
     if (!me) { this.look.showMarker(this.marker, false); return }
     const aim = aimFrom(this.game, me.body, bungeeLength.value, BUNGEE_MUZZLE_UP, BUNGEE_MUZZLE_AHEAD, LIFT, !this.hooks.control, noseWorld(me, this.noseAim))
+    if (me.kind === 'rey' && !me.zorbed) this.track(me, aim)
     if (flashSwitches.capture) { this.look.showMarker(this.marker, false); return }
     if (this.pointing) {
       const at = this.vehicleAim.hitch
