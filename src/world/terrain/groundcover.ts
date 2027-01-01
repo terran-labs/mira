@@ -26,6 +26,8 @@
  * shade on the ground under a lone plant, and light through the tips. Off, the cover is drawn
  * as shipped: the same shader takes either path by a uniform, so the switch builds nothing.
  */
+import { lodDitherKeep, lodFadeNode } from '../lod/lodFadeNode'
+import { lodFadeSeconds } from '../lod/lodTransitions'
 import { RUT_HALF_TRACK } from './ruts'
 import { plateClearings, singerClearings } from '../chime/sites'
 import { captureGroundCoverReach, effectiveGroundCoverGridN } from '../../core/captureLimits'
@@ -578,6 +580,11 @@ export function coverPresetRows(): Record<string, (number | boolean)[]> {
 /** The share of each treadmill's reach that plants are drawn to, by graphics level. Read by the shaders. */
 const reachScale = uniform(1).setGroup(renderGroup)
 /** Where plants start to thin, as a share of the reach, and the span over which they go (coverLakeThin). */
+const PLANT_BAND = 20
+// A positive clock leaves 1 for plants already standing at entry, even at the longest fade.
+const TIME_OFFSET = 4
+const coverTime = uniform(TIME_OFFSET).setGroup(renderGroup)
+const cellRate = uniform(1).setGroup(renderGroup)
 const thinStart = uniform(0.5).setGroup(renderGroup)
 const thinSpan = uniform(0.45).setGroup(renderGroup)
 const invReachScale = uniform(1).setGroup(renderGroup)
@@ -678,6 +685,7 @@ class Batch {
   readonly paramArr: Float32Array
   readonly tintArr: Float32Array
   readonly groundArr: Float32Array
+  readonly fadeArr: Float32Array
   private readonly attrs: readonly THREE.InstancedBufferAttribute[]
   /** Plants written so far in this pass, and last uploaded count. */
   k = 0
@@ -705,7 +713,10 @@ class Batch {
     this.param = new THREE.InstancedBufferAttribute(this.paramArr, 4).setUsage(THREE.StreamDrawUsage)
     this.tint = new THREE.InstancedBufferAttribute(this.tintArr, 3).setUsage(THREE.StreamDrawUsage)
     this.ground = new THREE.InstancedBufferAttribute(this.groundArr, 4).setUsage(THREE.StreamDrawUsage)
-    this.attrs = [this.origin, this.param, this.tint, this.ground]
+    this.fadeArr = new Float32Array(count * 2)
+    const fade = new THREE.InstancedBufferAttribute(this.fadeArr, 2).setUsage(THREE.StreamDrawUsage)
+    this.attrs = [this.origin, this.param, this.tint, this.ground, fade]
+    g.setAttribute('aCoverFade', fade)
     g.setAttribute('aOrigin', this.origin)
     g.setAttribute('aParam', this.param)
     g.setAttribute('aPlantTint', this.tint)
@@ -722,10 +733,12 @@ class Batch {
   begin(): void { this.k = 0 }
 
   /** Add the plant in slot `s` of the layer's slot arrays. */
-  add(sO: Float32Array, sP: Float32Array, sT: Float32Array, sG: Float32Array, s: number): void {
+  add(sO: Float32Array, sP: Float32Array, sT: Float32Array, sG: Float32Array, s: number, born: number, split = 0): void {
     // A shape given a share of the layer's cells (LayerSpec.share) draws no more than that.
     if (this.k >= this.room) return
     const k = this.k++, k3 = k * 3, k4 = k * 4, s3 = s * 3, s4 = s * 4
+    this.fadeArr[k * 2] = born
+    this.fadeArr[k * 2 + 1] = split
     const O = this.originArr, P = this.paramArr, T = this.tintArr, G = this.groundArr
     O[k3] = sO[s3]; O[k3 + 1] = sO[s3 + 1]; O[k3 + 2] = sO[s3 + 2]
     P[k4] = sP[s4]; P[k4 + 1] = sP[s4 + 1]; P[k4 + 2] = sP[s4 + 2]; P[k4 + 3] = sP[s4 + 3]
@@ -952,6 +965,8 @@ export class MergedCover {
     const vertex = uint(rowData.w).add(rel.sub(plantInRow.mul(per))).mul(3).toVar()
     const reachRow = reachNode.element(found).toVar()
     const inputs: CoverInputs = {
+      born: plantNode.element(plant).w as unknown as CoverF,
+      split: plantNode.element(plant.add(2)).w as unknown as CoverF,
       origin: plantNode.element(plant).xyz as unknown as CoverV3,
       param: plantNode.element(plant.add(1)) as unknown as CoverV4,
       plantTint: plantNode.element(plant.add(2)).xyz as unknown as CoverV3,
@@ -1069,6 +1084,8 @@ export class MergedCover {
     const P = this.plants.array as Float32Array, at = this.plantAt[i]
     for (let k = 0; k < count; k++) {
       const o = (at + counts[keyOf[k]]++) * PLANT_FLOATS, k3 = k * 3, k4 = k * 4
+      // Reuse the spare components of the origin and tint rows.
+      P[o + 3] = batch.fadeArr[k * 2]; P[o + 11] = batch.fadeArr[k * 2 + 1]
       P[o] = O[k3]; P[o + 1] = O[k3 + 1]; P[o + 2] = O[k3 + 2]
       P[o + 4] = Q[k4]; P[o + 5] = Q[k4 + 1]; P[o + 6] = Q[k4 + 2]; P[o + 7] = Q[k4 + 3]
       P[o + 8] = T[k3]; P[o + 9] = T[k3 + 1]; P[o + 10] = T[k3 + 2]
@@ -1226,6 +1243,7 @@ class Layer {
    */
   private readonly batches: { near: Batch; far: Batch | null; maxScale: number; invMaxScale: number }[]
   /** Which shape each slot grows. */
+  private readonly slotBorn: Float32Array
   private readonly slotShape: Uint8Array
   private readonly hasFar: boolean
   private readonly sierra: boolean
@@ -1392,6 +1410,7 @@ class Layer {
       }
     })
     this.hasFar = this.batches.some((b) => b.far)
+    this.slotBorn = was?.slotBorn ?? new Float32Array(count).fill(1)
     this.slotShape = was?.slotShape ?? new Uint8Array(count)
     this.slotLodMul = was?.slotLodMul ?? new Float32Array(count)
     this.slotLod = glacial && this.hasFar ? was?.slotLod ?? new Uint8Array(count) : null
@@ -1641,7 +1660,7 @@ class Layer {
     // Keep wide-block layers (wildflowers, 12.8 m margin) stepping every 6.4 m for LOD swaps,
     // while aligning dense grass (6.4 m margin, 9.6 m randomized LOD transition band) with its
     // 6.4 m treadmill block so driving does not trigger an extra full buffer re-sort & upload every 3.2 m.
-    const step = this.hasFar ? Math.min(this.margin, Math.max(this.margin * 0.5, 6.4)) : this.margin
+    const step = this.compactStep
     if (!(done && this.dirty) && movedDx * movedDx + movedDz * movedDz < step * step) {
       if (done) this.lapDone()
       return false
@@ -1779,6 +1798,7 @@ class Layer {
   get settled(): boolean { return this.filled && this.due === 0 }
 
   /** Plants further than the drawn reach plus this, in metres, are not sent to the GPU. */
+  private get compactStep(): number { return this.hasFar ? Math.min(this.margin, Math.max(this.margin * 0.5, 6.4)) : this.margin }
   private get margin(): number { return BLOCK * this.spec.spacing }
 
   // A crab may dig under an existing tuft. Omit just the roots inside
@@ -1842,78 +1862,11 @@ class Layer {
     const far2 = far * far
     const sP = this.slotParam, sO = this.slotOrigin, sT = this.slotTint, sG = this.slotGround, sLod = this.slotLodMul
     const active = this.activeSlots
-    // One compaction can move the eye 6.4 m. Avoid swapping hundreds
-    // of plants twice when the camera turns back across the same strip.
+    const blades = this.spec.stands === 'blades'
+    const leaf = this.spec.stands && this.spec.stands !== 'stone'
+    const step = this.compactStep
+    const half = PLANT_BAND / 2
     const lod = this.slotLod
-    const margin = lod ? LOD_MARGIN : 0
-    const nearMin = Math.max(0, lodNear * LOD_MIN_FACTOR - margin)
-    const nearMax = lodNear * 1.2 + margin
-    const nearMin2 = nearMin * nearMin
-    // At short detail ranges only the shared blades are visible, even under the camera.
-    const nearMax2 = this.glacialGrass && detailEnd.value === 0 ? -1 : nearMax * nearMax
-    if (batches.length === 1) {
-      const { near, far: distant } = batches[0]
-      const nO = near.originArr, nP = near.paramArr, nT = near.tintArr, nG = near.groundArr, nRoom = near.room
-      let nk = 0
-      if (distant) {
-        const fO = distant.originArr, fP = distant.paramArr, fT = distant.tintArr, fG = distant.groundArr, fRoom = distant.room
-        let fk = 0
-        for (let idx = 0; idx < activeCount; idx++) {
-          const s = active[idx]
-          if (skip?.has(s)) continue
-          const s3 = s * 3
-          const dx = sO[s3] - camX, dz = sO[s3 + 2] - camZ
-          const d2 = dx * dx + dz * dz
-          if (d2 > far2) continue
-          const s4 = s * 4
-          let isFar = d2 > nearMax2
-          if (!isFar && d2 > nearMin2) {
-            const limit = lodNear * sLod[s] + (lod?.[s] === 1 ? margin : lod?.[s] === 2 ? -margin : 0)
-            isFar = limit <= 0 || d2 > limit * limit
-          }
-          if (lod) lod[s] = isFar ? 2 : 1
-          if (isFar) {
-            if (fk >= fRoom) continue
-            const k3 = fk * 3, k4 = fk * 4
-            fk++
-            fO[k3] = sO[s3]; fO[k3 + 1] = sO[s3 + 1]; fO[k3 + 2] = sO[s3 + 2]
-            fP[k4] = sP[s4]; fP[k4 + 1] = sP[s4 + 1]; fP[k4 + 2] = sP[s4 + 2]; fP[k4 + 3] = sP[s4 + 3]
-            fT[k3] = sT[s3]; fT[k3 + 1] = sT[s3 + 1]; fT[k3 + 2] = sT[s3 + 2]
-            fG[k4] = sG[s4]; fG[k4 + 1] = sG[s4 + 1]; fG[k4 + 2] = sG[s4 + 2]; fG[k4 + 3] = sG[s4 + 3]
-          } else {
-            if (nk >= nRoom) continue
-            const k3 = nk * 3, k4 = nk * 4
-            nk++
-            nO[k3] = sO[s3]; nO[k3 + 1] = sO[s3 + 1]; nO[k3 + 2] = sO[s3 + 2]
-            nP[k4] = sP[s4]; nP[k4 + 1] = sP[s4 + 1]; nP[k4 + 2] = sP[s4 + 2]; nP[k4 + 3] = sP[s4 + 3]
-            nT[k3] = sT[s3]; nT[k3 + 1] = sT[s3 + 1]; nT[k3 + 2] = sT[s3 + 2]
-            nG[k4] = sG[s4]; nG[k4 + 1] = sG[s4 + 1]; nG[k4 + 2] = sG[s4 + 2]; nG[k4 + 3] = sG[s4 + 3]
-          }
-        }
-        near.k = nk
-        distant.k = fk
-        near.end()
-        distant.end()
-      } else {
-        for (let idx = 0; idx < activeCount; idx++) {
-          const s = active[idx]
-          if (skip?.has(s)) continue
-          const s3 = s * 3
-          const dx = sO[s3] - camX, dz = sO[s3 + 2] - camZ
-          if (dx * dx + dz * dz > far2) continue
-          if (nk >= nRoom) break
-          const s4 = s * 4, k3 = nk * 3, k4 = nk * 4
-          nk++
-          nO[k3] = sO[s3]; nO[k3 + 1] = sO[s3 + 1]; nO[k3 + 2] = sO[s3 + 2]
-          nP[k4] = sP[s4]; nP[k4 + 1] = sP[s4 + 1]; nP[k4 + 2] = sP[s4 + 2]; nP[k4 + 3] = sP[s4 + 3]
-          nT[k3] = sT[s3]; nT[k3 + 1] = sT[s3 + 1]; nT[k3 + 2] = sT[s3 + 2]
-          nG[k4] = sG[s4]; nG[k4 + 1] = sG[s4 + 1]; nG[k4 + 2] = sG[s4 + 2]; nG[k4 + 3] = sG[s4 + 3]
-        }
-        near.k = nk
-        near.end()
-      }
-      return
-    }
     const shapeOf = this.slotShape
     for (let b = 0; b < batches.length; b++) { batches[b].near.begin(); batches[b].far?.begin() }
     for (let idx = 0; idx < activeCount; idx++) {
@@ -1923,17 +1876,37 @@ class Layer {
       const dx = sO[s3] - camX, dz = sO[s3 + 2] - camZ
       const d2 = dx * dx + dz * dz
       if (d2 > far2) continue
-      const { near, far: distant } = batches[shapeOf[s]]
-      if (distant) {
-        let isFar = d2 > nearMax2
-        if (!isFar && d2 > nearMin2) {
-          const limit = lodNear * sLod[s] + (lod?.[s] === 1 ? margin : lod?.[s] === 2 ? -margin : 0)
-          isFar = limit <= 0 || d2 > limit * limit
-        }
-        if (lod) lod[s] = isFar ? 2 : 1
-        if (isFar) { distant.add(sO, sP, sT, sG, s); continue }
+      const shape = shapeOf[s]
+      const { near, far: distant } = batches[shape]
+      if (leaf && this.slotBorn[s] < 0) {
+        this.slotBorn[s] = cellRate.value ? coverTime.value : 1
+        this.shadeUntil = coverTime.value + lodFadeSeconds.value
       }
-      near.add(sO, sP, sT, sG, s)
+      // The sign selects blade opening instead of the broad leaf screen mask.
+      const grass = this.spec.shade || (blades && shape === 0)
+      const born = !leaf ? 1 : grass ? -this.slotBorn[s] : this.slotBorn[s]
+      if (!distant) {
+        near.add(sO, sP, sT, sG, s, born)
+        continue
+      }
+      const centre = lodNear * sLod[s]
+      if (lod && grass) {
+        // Meadow and sward lose only detail blades. These have already
+        // narrowed to zero by this handover (grassDetailEnd).
+        const limit = centre + (lod[s] === 1 ? LOD_MARGIN : lod[s] === 2 ? -LOD_MARGIN : 0)
+        const useFar = detailEnd.value === 0 || limit <= 0 || d2 > limit * limit
+        lod[s] = useFar ? 2 : 1
+        const batch = useFar ? distant : near
+        batch.add(sO, sP, sT, sG, s, born)
+        continue
+      }
+      // Both batches include the camera's travel between compactions.
+      // Their opposite signed distances give complementary pixels, even when reversing.
+      const split = Math.max(half, centre)
+      const outer = split + half + step, inner = Math.max(0, split - half - step)
+      const both = d2 >= inner * inner && d2 < outer * outer
+      if (d2 < outer * outer) near.add(sO, sP, sT, sG, s, born, both ? split : 0)
+      if (d2 >= inner * inner) distant.add(sO, sP, sT, sG, s, born, both ? -split : 0)
     }
     for (let b = 0; b < batches.length; b++) { batches[b].near.end(); batches[b].far?.end() }
   }
@@ -1978,7 +1951,7 @@ class Layer {
           }
           const raw = covByte * invRange - floorOffset
           const t = raw <= 0 ? 0 : raw >= 1 ? 1 : raw
-          field.splat(x, z, P[s * 4 + 1], 1 - 0.8 * t * t * (3 - 2 * t))
+          field.splat(x, z, P[s * 4 + 1], this.contact(s, dx, dz) * (1 - 0.8 * t * t * (3 - 2 * t)))
         }
       }
       return
@@ -1991,8 +1964,26 @@ class Layer {
       const cj = wrapIndex(Math.floor(z * invSpacing) + this.coverOff.z, SHADE_N)
       const raw = cover[cj * SHADE_N + ci] * invRange - floorOffset
       const t = raw <= 0 ? 0 : raw >= 1 ? 1 : raw
-      field.splat(x, z, P[s * 4 + 1], 1 - 0.8 * t * t * (3 - 2 * t))
+      field.splat(x, z, P[s * 4 + 1], this.contact(s, dx, dz) * (1 - 0.8 * t * t * (3 - 2 * t)))
     }
+  }
+
+  shadeUntil = 0
+
+  private contact(s: number, dx: number, dz: number): number {
+    const { stands, n, spacing, shade } = this.spec
+    if (!stands || stands === 'stone') return 1
+    const born = this.slotBorn[s]
+    if (born < 0) return 0
+    const age = cellRate.value ? Math.min(1, (coverTime.value - born) * cellRate.value) : 1
+    const reach = n * spacing * 0.5 * reachScale.value
+    const pick = (this.slotParam[s * 4] * 1.37) % 1
+    const gap = (thinStart.value + pick * thinSpan.value) * reach - Math.sqrt(dx * dx + dz * dz)
+    if (shade || (stands === 'blades' && !this.slotShape[s])) {
+      const t = Math.max(0, Math.min(1, 3 * gap / reach))
+      return age * t * t * (3 - 2 * t)
+    }
+    return age * Math.max(0, Math.min(1, gap / PLANT_BAND))
   }
 
   updateMireFlies(eye: THREE.Vector3, clock: number, height: (x: number, z: number) => number, surface: (x: number, z: number) => number): void {
@@ -2595,6 +2586,10 @@ class Layer {
     if (apron) p.scale = Math.min(p.scale, 0.44)
     p.scale *= roadScale * rockScale
     const batch = this.batches[p.shape] ?? this.batches[0]
+    // A replant of the same cell keeps its clock. Start new cells only at compaction,
+    // since the time-sliced lap can end much later than the sampling of this cell.
+    if (this.filled && (this.activePos[s] < 0 || this.slotOrigin[s * 3] !== Math.fround(x)
+      || this.slotOrigin[s * 3 + 2] !== Math.fround(z) || this.slotShape[s] !== p.shape)) this.slotBorn[s] = -1
     this.slotShape[s] = batch === this.batches[p.shape] ? p.shape : 0
     // Write slot origin, yaw, LOD multiplier, and params only for surviving active cells.
     const O = this.slotOrigin
@@ -2759,6 +2754,8 @@ interface CoverInputs {
   drawnReach: CoverF; invBandReach: CoverF; invFarReach: CoverF
   /** How the plant leaves at the end of its reach (standing); absent where every plant shrinks. */
   stands?: CoverF
+  born?: CoverF
+  split?: CoverF
 }
 
 /** The last number in each reach row. Only litter shrinks to its root. */
@@ -2832,6 +2829,8 @@ export function narrows(come: GroundNode, stands: GroundNode): GroundNode {
 /** One layer's batches drawn by instancing: plant data per instance, the shape per vertex, the reach as constants. */
 function attributeInputs(reach: number, stands?: LayerSpec['stands']): CoverInputs {
   return {
+    born: attribute<'vec2'>('aCoverFade', 'vec2').x as unknown as CoverF,
+    split: attribute<'vec2'>('aCoverFade', 'vec2').y as unknown as CoverF,
     origin: attribute<'vec3'>('aOrigin', 'vec3'),
     param: attribute<'vec4'>('aParam', 'vec4'),
     plantTint: attribute<'vec3'>('aPlantTint', 'vec3'),
@@ -2873,7 +2872,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const sizeDist: any = Fn(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const out: any = stands ? vec3(0, 0, 0).toVar() : vec2(0, 0).toVar()
+    const out: any = vec4(0).toVar()
     const viewOrigin = cameraViewMatrix.mul(vec4(origin, 1)).toVar()
     const inView = viewOrigin.z.lessThanEqual(2.5).and(viewOrigin.x.abs().lessThanEqual(viewOrigin.z.negate().max(0).mul(1.85).add(5.0)))
     If(inView, () => {
@@ -2883,7 +2882,20 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
       If(d2.lessThan(goneAt.mul(goneAt)), () => {
         const d = d2.sqrt().toVar()
         const { size: sz, come } = plantSize({ full: param.y, d, goneAt, dReach, invBandReach, glow, stands })
-        out.assign(come ? vec3(sz, d, come) : vec2(sz, d))
+        out.assign(vec4(sz, d, come ?? ARRIVED, 1))
+        if (inputs.born && inputs.split && stands) {
+          const { born, split } = inputs
+          const age = coverTime.sub(born.abs()).mul(cellRate).clamp()
+          const broad = born.greaterThan(0).and(stands.greaterThan(-0.5)).and(stands.lessThan(STANDING.stone))
+          const edge = broad.select(goneAt.sub(d).div(PLANT_BAND).clamp(), float(1))
+          const coverage = cellRate.greaterThan(0).select(age, float(1)).mul(edge)
+          out.w.assign(coverage)
+          If(split.notEqual(0), () => {
+            const flat = origin.xz.sub(cameraPosition.xz).length()
+            const near = split.abs().sub(flat).div(PLANT_BAND).add(0.5).clamp()
+            out.w.assign(lodFadeNode(near, split.lessThan(0), coverage))
+          })
+        }
       })
     })
     return out
@@ -2898,6 +2910,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide })
   // Named so a pipeline built for it can be told from any other's (tools/veg-blend-shots.mjs).
   material.name = 'groundcover'
+  if (inputs.born && stands) material.maskNode = lodDitherKeep(varying(sizeDist.w))
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const wind = windDir as any
@@ -2913,10 +2926,16 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
       if (stands) {
         // Narrowed about its own axis at this height.
         at = vec3(local).toVar()
-        If(narrows(sizeDist.z, stands), () => {
+        // Widen the tuft's opening to a third of its reach. Keep the original
+        // colour and detail-blade clocks. Broad leaves keep their silhouette.
+        const width = inputs.born
+          ? inputs.born.lessThan(0).select(sizeDist.z.min(pick.mul(thinSpan).add(thinStart)
+            .mul(drawnReach).sub(dist).mul(invBandReach).mul(0.42)), float(ARRIVED))
+          : sizeDist.z
+        If(narrows(width, stands), () => {
           const foot = trackFootNode(trackFoot).toVar()
           const flat = vec2(local.x, local.z).toVar()
-          const thin = mix(plantAxis({ flat, foot, tint: tintMix, sway, stands }), flat, arrived(ARRIVE_WIDTH)).toVar()
+          const thin = mix(plantAxis({ flat, foot, tint: tintMix, sway, stands }), flat, hermite(width, 0, 1 / ARRIVE_WIDTH[1])).toVar()
           at.assign(vec3(thin.x, local.y, thin.y))
         })
       }
@@ -3671,7 +3690,7 @@ export class GroundCover implements System {
     detailEnd.value = grassDetailEnd(detailNear)
     this.group.visible = density > 0
     if (!bend) { for (const b of benders) b.value.w = 0; anyBender.value = 0; swishTop.value = 0; swishBend.value = 0 }
-    if (replant) { if (!this.replant()) this.rebuild() }
+    if (replant) { if (!this.replant()) this.rebuild(true) }
     else for (const l of this.layers) l.redraw()
   }
 
@@ -4196,7 +4215,7 @@ export class GroundCover implements System {
       : -1
     const cpuSpecs = gpuSpecIndex >= 0 ? specs.filter((_, idx) => idx !== gpuSpecIndex) : specs
     const cpuSeedOf = (i: number): number => seedOf(gpuSpecIndex >= 0 && i >= gpuSpecIndex ? i + 1 : i)
-    const goesOn = reshaped && moved !== null && was.length > 0 && was.length === cpuSpecs.length && was.every((layer, i) => layer.holds(cpuSpecs[i], cpuSeedOf(i)))
+    const goesOn = reshaped && moved !== null && was.length > 0 && was.length <= cpuSpecs.length && was.every((layer, i) => layer.holds(cpuSpecs[i], cpuSeedOf(i)))
     if (!goesOn) {
       // New layers start with their slots at the map's own grid.
       this.coverOff.x = 0; this.coverOff.z = 0
@@ -4811,7 +4830,8 @@ export class GroundCover implements System {
     if (goesOn) {
       const at = markPainted(new GroundTiles(data.size), before?.scatter, data.scatter), { x, z } = this.camera.position
       if (moved) at.add(moved)
-      for (const layer of this.layers) { layer.goOn(at); layer.refreshDrawn(x, z) }
+      // A higher preset can append a night layer. Only carry over layers that existed.
+      for (let i = 0; i < was.length; i++) { this.layers[i].goOn(at); this.layers[i].refreshDrawn(x, z) }
     }
     markStaticCurveTree(this.group)
     this.amount = groundCover.value
@@ -5086,6 +5106,8 @@ export class GroundCover implements System {
     // Kept within a turn so the shader's sine stays exact however long the game runs.
     gustPhase.value = (gustPhase.value + dt * (0.9 + 1.4 * strength)) % (Math.PI * 2)
     this.clock += dt
+    coverTime.value = TIME_OFFSET + this.clock
+    cellRate.value = lodFadeSeconds.value > 0 ? 1 / lodFadeSeconds.value : 0
     if (this.budget.bend) this.press(dt)
     // Night life: out from dusk, fewer in a strong wind or a storm, and parting round
     // whatever drives through. Embers ride the wind. Nothing is gathered while none is out.
@@ -5126,7 +5148,7 @@ export class GroundCover implements System {
       }
       // Only the shading grass layer writes to this.cover; skip coverTex upload + mipmap regen when only flowers/motes scrolled.
       if (kind === 'grass' && lChanged) shadeChanged = true
-      if (kind !== 'motes' && lChanged) plantsChanged = true
+      if (kind !== 'motes' && (lChanged || l.shadeUntil > this.puddlesAt + TIME_OFFSET)) plantsChanged = true
     }
     if (this.gpuGrass) {
       const gpuCoverChanged = this.gpuGrass.syncCoverMap(p.x, p.z, this.amount * this.budget.density, SHADE_N, this.cover, this.coverOff, this.coverDirtyTiles)

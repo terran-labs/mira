@@ -17,6 +17,7 @@
  * for an edge at every pixel by alphaToCoverage. At Minimal on desktop, with 4 samples, that alone
  * made a tree fern see-through halfway through its change (#1015).
  */
+import { float } from 'three/tsl'
 import type { Node } from 'three/webgpu'
 import { ditherThreshold } from './ditherThreshold'
 
@@ -32,6 +33,11 @@ export function lodFadeValue(progress: number, leaving: boolean, edge = 1): numb
   // A handover can overlap the outer fade. Take the two shares from opposite
   // ends of the threshold range so they never overlap and sum to edge.
   return leaving ? -1 - (1 - (1 - progress) * edge) : progress * edge
+}
+
+/** Vertex equivalent of lodFadeValue for levels selected by distance in the shader. */
+export function lodFadeNode(progress: Node<'float'>, far: Node<'bool'>, edge: Node<'float'>): Node<'float'> {
+  return far.select(float(-2).add(progress.oneMinus().mul(edge)), progress.mul(edge)) as Node<'float'>
 }
 
 /** For `maskNode`: true where this fragment's level keeps the pixel, false where the other level has it. */

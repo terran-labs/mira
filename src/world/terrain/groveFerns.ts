@@ -32,6 +32,8 @@ const fernFrom = (uniform(-1e9) as any).onObjectUpdate(({ object }: { object?: T
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const fernTo = (uniform(1e9) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => Number(object?.userData.fernTo ?? 1e9))
 
+const fernBand = uniform(4).onObjectUpdate(({ object }: { object?: THREE.Object3D | null }) => Number(object?.userData.fernBand ?? 4))
+
 /** The one material every form of the fern is drawn with. */
 export function groveFernMaterial(): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 1, metalness: 0 })
@@ -47,13 +49,12 @@ export function groveFernMaterial(): THREE.MeshStandardNodeMaterial {
   const root = batchCurvePivot('instance') as any
   const distance = length(root.sub(cameraPosition)).toVarying()
   const rise = distance.sub(fernFrom).div(FERN_FADE.band).add(0.5)
-  const fall = distance.sub(fernTo).div(FERN_FADE.band).add(0.5)
+  // Only the outside edge gets the long band. The two nearby handovers must stay disjoint.
+  const fall = distance.sub(fernTo).div(fernBand).add(0.5)
   const threshold = ditherThreshold()
   const { coverage, color } = fernSurface(distance)
   material.colorNode = color
-  const hidden = fall.greaterThan(threshold).or(rise.lessThan(threshold)).or(coverage.lessThan(threshold))
-  material.opacityNode = hidden.select(float(0), float(1))
-  material.alphaTest = 0.5
+  material.maskNode = threshold.lessThan(rise).and(threshold.greaterThanEqual(fall)).and(threshold.lessThan(coverage))
   applyCurve(material, 'instance')
   return material
 }
@@ -182,8 +183,9 @@ export class GroveFerns {
     FERN_FADE.band.value = band
     const { near, mid, far } = fernReaches(treeReach, qualityLevel.value === 2 && resolvedQualityProfile() === 'mobile')
     const halfBand = band / 2
-    const from = [-1e9, near, mid], to = [near, mid, far - halfBand]
-    this.meshes.forEach((mesh, k) => { mesh.userData.fernFrom = from[k]; mesh.userData.fernTo = to[k]; mesh.count = 0 })
+    const edge = Math.max(0.001, Math.min(20, far - mid - halfBand))
+    const from = [-1e9, near, mid], to = [near, mid, far - edge / 2]
+    this.meshes.forEach((mesh, k) => { mesh.userData.fernFrom = from[k]; mesh.userData.fernTo = to[k]; mesh.userData.fernBand = k === 2 ? edge : band; mesh.count = 0 })
     this.partList = []
     const cx0 = Math.floor((cam.x + size / 2 - far) / BUCKET), cx1 = Math.floor((cam.x + size / 2 + far) / BUCKET)
     const cz0 = Math.floor((cam.z + size / 2 - far) / BUCKET), cz1 = Math.floor((cam.z + size / 2 + far) / BUCKET)
@@ -209,7 +211,7 @@ export class GroveFerns {
         const tint = 0.86 + 0.28 * (((i * 2654435761) >>> 0) % 256) / 255
         this.c.setRGB(tint, tint, tint * 0.96)
         for (let k = 0; k < 3; k++) {
-          if (dist < from[k] - halfBand || dist >= to[k] + halfBand) continue
+          if (dist < from[k] - halfBand || dist >= (k === 2 ? far : to[k] + halfBand)) continue
           const mesh = this.meshes[k]
           if (mesh.count >= mesh.instanceMatrix.count) continue
           const slot = mesh.count++
