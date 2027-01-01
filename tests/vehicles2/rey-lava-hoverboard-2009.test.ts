@@ -146,10 +146,14 @@ it('keeps a solid crossing above lava walkable', () => {
 it('still enters water on foot, paddles and can stow a manually mounted board', () => {
   const { rey, input, step } = pool(1.5, 0, 'water')
   input.state.y = 1
-  step(rey, 100)
-  expect(rey.body.translation().y).toBeLessThan(surface)
-  expect(rey.body.translation().z).toBeLessThan(-1)
-  expect(rey.isHoverboarding).toBe(false)
+  let enteredAt: number | undefined
+  for (let i = 0; i < 100; i++) {
+    step(rey)
+    expect(rey.isHoverboarding).toBe(false)
+    if (rey.liquidState.wasImmersed) enteredAt ??= rey.body.translation().z
+  }
+  expect(enteredAt).toBeDefined()
+  expect(rey.body.translation().z).toBeLessThan(enteredAt! - 1)
   input.pressSpecial()
   step(rey)
   expect(rey.isHoverboarding).toBe(true)
