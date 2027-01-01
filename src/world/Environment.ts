@@ -53,7 +53,7 @@ import { skyAtmoSunPath, skyAuroraActivity, skyAuroraConfluence, lobbyCelestial,
 import { skyAccessHere, skyAccessLight } from './terrain/caves/skyAccessNodes'
 import { cavernDepthCue } from './terrain/caves/skyAccessParams'
 import { MOONLIT_PAINT_MUTE, dimAmount, dimLight, duskGroundFloor, moonlitDimShare, lightDimContrast } from './sky/dimLight'
-import { moonShadowShare, moonlightHere, moonlitHaze, moonlitLeafShare, moonlitLeast, moonlitShade, NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from './sky/starlightNight'
+import { moonShadowShare, moonlightHere, moonlitHaze, moonlitLeafShare, moonlitShade, NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from './sky/starlightNight'
 // The owner's glow settings (#607), on their own line so the sky lane's import above stays its own.
 import { skyNightGlow, skyNightGlowHue, skyNightGlowPlanetshine, skyOrbitGlow } from '../../shared/previewParams'
 import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } from './sky/ionosphere'
@@ -1866,7 +1866,6 @@ export function createEnvironment(
     dimLight.exponent = skyAccessLight.night * Math.max(0, lightDimContrast.value) * moonlitDimShare(moonUp)
     dimLight.mute = moonUp * MOONLIT_PAINT_MUTE
     skyAccessLight.moonUp = moonUp
-    skyAccessLight.least = moonlitLeast(moonUp)
     skyAccessLight.leafKey = moonUp > 0 ? moonlitLeafShare(moonlight) : 1
     if (lookIdx !== dimLook) {
       dimLook = lookIdx
@@ -2803,7 +2802,8 @@ export function createEnvironment(
       skyAccessLight.duskFloor = 0
       skyAccessLight.nightExposure = 0
       skyAccessLight.nightLevel = 1
-      skyAccessLight.workLight = skyAccessLight.least = 1
+      skyAccessLight.workLight = skyAccessLight.leafKey = 1
+      skyAccessLight.moonUp = 0
       delete scene.userData.headlightLevel
       scene.remove(sky, light, light.target, hemi)
       csm?.dispose()

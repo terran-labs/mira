@@ -407,7 +407,7 @@ const tintMinimum = (out: Vector3, k: number): Vector3 => out.set(openMinimumTin
 export const openGroundMinimumRadiance: N = uniform(openMinValue).setGroup(renderGroup).onRenderUpdate((frame) => {
   const rawExp = (frame.renderer as { toneMappingExposure?: number } | null)?.toneMappingExposure
   const exposure = Number.isFinite(rawExp) && rawExp! > 0.02 ? rawExp! : 0.02
-  const target = openGroundTarget(nightGroundMinimum.value, caveMinimum.value) * skyAccessLight.least * skyAccessLight.workLight
+  const target = openGroundTarget(nightGroundMinimum.value, caveMinimum.value) * skyAccessLight.workLight
   const night = Number.isFinite(skyAccessLight.night) ? Math.max(0, Math.min(1, skyAccessLight.night)) : 0
   const dusk = Number.isFinite(skyAccessLight.duskFloor) ? Math.max(0, skyAccessLight.duskFloor) : 0
   const floor = dusk > night ? dusk : night
@@ -432,7 +432,7 @@ export const standingMinimumRadiance: N = uniform(standingMinValue).setGroup(ren
   const night = Number.isFinite(skyAccessLight.night) ? Math.max(0, Math.min(1, skyAccessLight.night)) : 0
   const dusk = Number.isFinite(skyAccessLight.duskFloor) ? Math.max(0, skyAccessLight.duskFloor) : 0
   const floor = dusk > night ? dusk : night
-  const k = floor > 0 ? floor * exposedForShown(openGroundTarget(nightGroundMinimum.value, caveMinimum.value) * skyAccessLight.least * skyAccessLight.workLight, liveGrade, liveTone.map) / exposure : 0
+  const k = floor > 0 ? floor * exposedForShown(openGroundTarget(nightGroundMinimum.value, caveMinimum.value) * skyAccessLight.workLight, liveGrade, liveTone.map) / exposure : 0
   return tintMinimum(standingMinValue, k)
 })
 
@@ -447,11 +447,10 @@ export const caveInside = (access: N): N => float(1).sub(access).mul(10).clamp(0
  * than the sun (which keeps its own shadowing). Environment.ts sets it once a frame.
  * `nightExposure`: the exposure the picture settles at in full night, whatever the hour is now (#1028).
  * `workLight`: how many times its least brightness the night shows, for a player who is building (#542). 1 is the night as it is.
- * `least`: the share of that least brightness a moonlit night keeps (starlightNight.ts moonlitLeast, #1844).
  * `leafKey`: the share of the key that foliage is credited with (starlightNight.ts moonlitLeafShare, #1844).
  * `moonUp`: how far moonlight has come in, 0 by day and under plain starlight (#1844).
  */
-export const skyAccessLight = { keyIsSky: 0, night: 0, nightExposure: 0, duskFloor: 0, nightLevel: 1, workLight: 1, least: 1, leafKey: 1, moonUp: 0, groundLight: 0, sky: 0, bounce: 0, key: 0, keyDir: new Vector3(0, 1, 0), groundTint: new Vector3(...CAVE_MIN_TINT) }
+export const skyAccessLight = { keyIsSky: 0, night: 0, nightExposure: 0, duskFloor: 0, nightLevel: 1, workLight: 1, leafKey: 1, moonUp: 0, groundLight: 0, sky: 0, bounce: 0, key: 0, keyDir: new Vector3(0, 1, 0), groundTint: new Vector3(...CAVE_MIN_TINT) }
 /**
  * Night ambient level (`Environment.ts` `nightLevelNow`, 1 by day, `sky.starlightBrightness` at
  * full night) for diffuse environment `iblIrradiance` on terrain, rocks, and foliage (#1322).
