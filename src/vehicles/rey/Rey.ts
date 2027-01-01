@@ -875,6 +875,9 @@ export class Rey extends Vehicle {
       if (move.attached) this.towDir.subVectors(move.swing.anchor, p).normalize()
       const f = move.forward
       this.stabilizeUpright(dt, (fz * f.x - fx * f.z) * 9, 14)
+      // Spread the grip's support force over every solver substep. An
+      // up-front impulse leaves the same final speed but creeps uphill.
+      if (move.cliff.mode) this.writer.addForce(this.supportOffset.set(0, m * g, 0))
       this.writer.applyImpulse(move.delta.multiplyScalar(m), true)
       this.groundedNow = false
       this.wheelsGrounded = 0

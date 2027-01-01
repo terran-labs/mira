@@ -263,10 +263,14 @@ it('cartwheels off real rock, tucks above deep water and seats the rebreather be
 })
 
 it.each(['lava', 'shallow', 'bridge'])('leaves the automatic dive off over %s', kind => {
-  const { terrain, tick, rey, block } = track(12)
+  const { terrain, tick, rey, block, world } = track(12)
+  if (kind === 'bridge') {
+    block(7, 0, .5, 8)
+    // Register the deck in Rapier's query pipeline before the first fall sample.
+    world.step()
+  }
   terrain.liquidKindAt = () => kind === 'lava' ? 'lava' : 'water'
   terrain.liquidHeightAt = () => kind === 'shallow' ? 1 : 6
-  if (kind === 'bridge') block(7, 0, .5, 8)
   for (let i = 0; i < 45; i++) {
     tick()
     expect(rey.highDive.active).toBe(false)
