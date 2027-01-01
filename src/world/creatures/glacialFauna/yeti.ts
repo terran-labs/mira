@@ -83,6 +83,8 @@ export interface YetiLook {
   play: number
   /** A slow wave with one raised arm, 0 to 1. */
   wave: number
+  /** Local beat of a reply to a horn. */
+  replyBeat?: number
   /** Head tipped to one side, -1 to 1. */
   tilt: number
   /** Drawn in against the weather: head down, arms folded across the chest, 0 to 1. */

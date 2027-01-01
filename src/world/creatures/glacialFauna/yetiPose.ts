@@ -69,6 +69,8 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild)
   function animate(t: number, v: YetiLook) {
     const sit = clamp(v.sit, 0, 1), pace = clamp(v.pace, 0, 1)*(1-sit), carry = clamp(v.carry, 0, 1)
     const huddle = v.huddle*(1-carry), play = v.play*(1-sit)*(1-pace)*(1-carry), wave = v.wave*(1-pace)*(1-carry)
+    const beat = v.replyBeat ?? 0
+    const reply = v.replyBeat === undefined ? 0 : wave
     const step = 2*PI*v.stride, sway = sin(step+.43)*pace, twist = cos(step-.29)*pace
     const breath = sin(1.26*t+.26*sin(.54*t))
     const bounce = play * (.5+.5*sin(3.3*t)) ** 2
@@ -91,7 +93,7 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild)
     b.pelvis.position.set(0, -.125*bounce-(forest ? .045 : .012)*pace, (forest ? .059 : .038)*sway)
     b.pelvis.rotation.set(.036*sway, .062*twist, 0)
     b.spine.spread(-.28*lowerChild-.14*twist+(forest ? .39 : .17)*look('chest', .33)+.48*play*sin(t*1.25) + (cue?.twist ?? 0),
-      -.069*pace-.37*fold-.105*sit-.24*huddle-.08*build.stoop+.019*breath-.09*bounce-.19*press-.34*lowerChild - (cue?.lean ?? 0),
+      -.069*pace-.37*fold-.105*sit-.24*huddle-.08*build.stoop+.019*breath-.09*bounce-.19*press-.34*lowerChild - (cue?.lean ?? 0) - reply * (.105 + .024 * cos(beat)),
       .052*sway+.27*press+.25*lowerChild + (cue?.sway ?? 0) + (v.rock ?? 0))
     b.chest.position.set(0, (.34 + .011 * breath) * build.tall, 0)
     if (!forest) {
@@ -119,7 +121,7 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild)
       b.chest.quaternion.multiplyQuaternions(frame, chestTurn)
     }
     const pitch = -.04-.35*press+.46*glance-.17*fold-.14*huddle-.036*build.stoop+.075*v.alert+.031*pace*sin(2*step)-.57*meet - (cue?.nod ?? 0)
-    const roll = .28*v.tilt+.11*glance+.11*play*sin(2.1*t) + (cue?.tilt ?? 0)
+    const roll = reply * (.16 + .055 * sin(beat - .85)) + .28*v.tilt+.11*glance+.11*play*sin(2.1*t) + (cue?.tilt ?? 0)
     b.cervical.spread(.47*look('neck', .17), pitch-.12*huddle, -.05*sway+.3*roll)
     placeOf(b.chest, b.root, at, frame)
     wanted.setFromEuler(angles.set(roll, lerp(look('head', .065), -1.17*glance, Math.abs(glance)), pitch-.33*huddle,'YZX')).premultiply(frame.invert())
@@ -155,6 +157,17 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild)
       if (forest) foot.rotation.x = -.22*hello*sin(t*3.2-.56)
       fingers.rotation.z = .28+.49*lifting-.22*hello+.07*sin(t*1.38)
       thumb.rotation.x = -s*(.19+.32*lifting)
+      if (s > 0 && reply) {
+        // Two successive arcs bring the palm up beside the face. The
+        // wrist trails the elbow, with fingers uncurling on the upstroke.
+        clavicle.rotation.x = -.34 * reply
+        upper.rotation.set(-lerp(.19, 1.16 + .08 * sin(beat), reply), 0, lerp(fwd, .45, reply))
+        lower.rotation.set(-reply * (1.44 + .27 * sin(beat - .35)), .58 * sit * (1 - reply), lerp(bend, -.24, reply))
+        foot.rotation.set(-.43 * reply * sin(beat - .92), lerp(.46, .19 * cos(beat), reply),
+          lerp(.13 - .84 * sit, -.18 + .12 * sin(beat - .65), reply))
+        fingers.rotation.z = lerp(.28 + .07 * sin(t * 1.38), .04 + .05 * cos(beat - 1), reply)
+        thumb.rotation.x -= .45 * reply
+      }
     }
   }
   return { posture, animate }

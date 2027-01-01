@@ -31,6 +31,7 @@ import { yetiCampAhead, yetiCampSteps, type Camp } from '../../yetiCamp'
 import { campSolids } from '../../yetiCamp/solids'
 import { interiorVillageSolids } from '../../yetiCamp/cave/solids'
 import { findYetiHomeCavern } from '../../terrain/caves/yetiHomeCave'
+import { onWildlifeHorn } from '../../creatureSounds'
 import { planCaveVillagers, type CaveVillagerSpec } from './caveVillagers'
 import { dayNow } from '../../sky/dayCycle'
 import { daylightWhere, hourWhere } from '../../sky/hourWhere'
@@ -700,8 +701,21 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     bear.paws(pose, one.member)
   }
 
+  // Copy positions at the horn edge. The emitter can move away before
+  // a child or an elder answers. Repeated taps never restart a raised arm.
+  const horn = { x: 0, z: 0, at: -Infinity }
+  const stopHorn = cavePlan && onWildlifeHorn(at => {
+    if (!Number.isFinite(shown) || last - horn.at < 4.6) return
+    const x = wrapSize ? nearestImage(at.x, cavePlan.hearthX, wrapSize) : at.x
+    const z = wrapSize ? nearestImage(at.z, cavePlan.hearthZ, wrapSize) : at.z
+    if (Math.abs(at.y - cavePlan.hearthY) > 7 || Math.hypot(x - cavePlan.hearthX, z - cavePlan.hearthZ) > 29) return
+    horn.x = x
+    horn.z = z
+    horn.at = last
+  })
+
   /** Drive one active indoor Yeti villager inside the grand Glacial home cave (#1272). */
-  function driveCaveVillager(b: Body, t: number, people: readonly WorldPerson[], dt: number) {
+  function driveCaveVillager(b: Body, t: number, people: readonly WorldPerson[], dt: number, sample?: number) {
     const v = b.caveVillager!, y = b.yeti!, pose = b.pose, look = y.look
     // Shield fitting samples poses before the room clock starts. A hidden
     // village keeps that last sample until the first view through the mouth.
@@ -710,11 +724,18 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     const target = pose.moving ? 0 : guestOf(b, people, 28, guest)
     const warmth = greet(b, target, dt)
     const cruise = v.member.spec.species.walk.speed * v.scale
-    const turn = target > .02 ? turnTo(b, guest.x, guest.z) : 0
-    look.alert = Math.max(.35, warmth)
+    const child = v.age === 'young'
+    const variation = (v.salt * 37 % 101) / 101
+    const delay = (child ? .09 : v.age === 'elder' ? .52 : .24) + .57 * variation
+    const elapsed = sample ?? (live ? last - horn.at - delay : -Infinity)
+    const response = smooth(elapsed, 0, child ? .42 : .65) * (1 - smooth(elapsed, 2.42 + variation * .43, 3.48))
+    const turn = response ? turnTo(b, horn.x, horn.z) : target > .02 ? turnTo(b, guest.x, guest.z) : 0
+    look.alert = Math.max(.35, warmth, response)
     look.tilt = state.play * .45 * Math.sin(t * .7 + b.phase)
-    // A driver is near enough or gone from one frame to the next. The arm goes up and down with the eased greeting.
-    look.wave = v.age === 'young' ? 0 : .65 * smooth(warmth, .4, .7) * smooth(Math.sin(t * .8 + b.phase), .2, .9)
+    const idleWave = child || sample !== undefined ? 0 : .46 * smooth(warmth, .4, .7) * smooth(Math.sin(t * .8 + b.phase), .2, .9)
+    look.wave = Math.max(response, idleWave)
+    // A continuous local beat keeps a half-raised greeting smooth when a horn interrupts it.
+    look.replyBeat = (sample ?? last) * (child ? 8.8 : 5.4 + 1.45 * variation) + 6 * variation
     look.pace = Math.min(1, pose.speed / Math.max(.1, cruise))
     look.stride = pose.stride
     look.sit = state.sit
@@ -966,6 +987,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   function dispose() {
     if (disposed) return
     disposed = true
+    stopHorn?.()
     greetings.dispose()
     unregisterMarks(); unregisterWildlife(); unhear()
     group.removeFromParent()
@@ -1001,7 +1023,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   for (const b of bodies) {
     const one = b.one
     if (b.caveVillager) {
-      const samples = [0, 1, 3].map(t => () => driveCaveVillager(b, t, [], 0))
+      const samples = [0, .35, .86, 1.28, 1.65, 3].map(t => () => driveCaveVillager(b, t, [], 0, t))
       const fitted = batch.fitEllipsoid(b.root, samples)
       if (fitted) b.root.userData.shieldBounds = b.shield = fitted
       continue

@@ -110,13 +110,18 @@ export function snowPool(
 }
 
 /** The light itself, and every material lit by it: a copy each, made once for as long as the family keeps its things (keepsakes.ts). */
-function newLamp(worldSize: number) {
+function newLamp(worldSize: number, secondX: number) {
   const source = uniform(new THREE.Vector3())
   const tint = uniform(new THREE.Vector3())
   const span = uniform(worldSize > 0 ? worldSize : 1)
   const delta = source.sub(positionWorld)
   const near = worldSize > 0 ? delta.xz.sub(delta.xz.div(span).round().mul(span)) : delta.xz
-  const toLight = vec3(near.x, delta.y, near.y)
+  // The indoor fires straddle the lane. Shade from the nearer one so
+  // coats in the second circle use the same falloff and the same graph.
+  const offset = uniform(new THREE.Vector3())
+  const first = vec3(near.x, delta.y, near.y)
+  const other = first.add(offset)
+  const toLight = secondX ? other.dot(other).lessThan(first.dot(first)).select(other, first) : first
   const d2 = toLight.dot(toLight)
   const facing = normalWorld.dot(toLight).div(d2.max(.01).sqrt()).mul(.8).add(.2).clamp()
   const spills = new Map<number, THREE.Node<'vec3'>>()
@@ -129,14 +134,14 @@ function newLamp(worldSize: number) {
     return light
   }
   const copies = new Map<THREE.MeshStandardNodeMaterial, THREE.MeshStandardNodeMaterial>()
-  return { source, tint, spill, copies, dispose() { for (const copy of copies.values()) copy.dispose(); copies.clear() } }
+  return { source, offset, tint, spill, copies, dispose() { for (const copy of copies.values()) copy.dispose(); copies.clear() } }
 }
 
 /** Illuminate only the hearth and its chosen neighbours. No scene lights or shadow passes.
  * The fauna skin is already in world space, including the animal's copy at the map seam. `place`: whose fire it is, so the
  * camp's and the cave's keep a lamp each. */
-export function fireLight(root: THREE.Group, worldSize: number, place = 'camp') {
-  const lamp = keepsake(`${place} hearth light`, () => newLamp(worldSize), worldSize), { source, tint, spill, copies } = lamp
+export function fireLight(root: THREE.Group, worldSize: number, place = 'camp', secondX = 0) {
+  const lamp = keepsake(`${place} hearth light`, () => newLamp(worldSize, secondX), `${worldSize}/${secondX}`), { source, tint, spill, copies } = lamp
   const warmth = spill(reach)
 
   // One private copy per material, including the copies on the off-screen warm-up meshes.
@@ -190,6 +195,7 @@ export function fireLight(root: THREE.Group, worldSize: number, place = 'camp') 
     root, warm, warmth, tint, source,
     update(height: number, strength: number, green: number, blue: number) {
       source.value.set(0, height, 0).applyMatrix4(root.matrixWorld)
+      if (secondX) lamp.offset.value.set(secondX, height, 0).applyMatrix4(root.matrixWorld).sub(source.value)
       for (let obj: THREE.Object3D | null = root; obj; obj = obj.parent) {
         if (!obj.visible) { strength = 0; break }
       }
