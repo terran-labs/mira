@@ -105,7 +105,7 @@ describe('biome banner directory', () => {
         options: { name: (room: RankedPublicRoom) => room.room },
         landscapeRail: { matches: false }, availableUntil: new Map(), controls: new Map(),
         visibleRooms: new Set(),
-        list: { insertBefore: vi.fn() }, worldsTitle: {}, more: { setAttribute: vi.fn() }, status: {},
+        list: { insertBefore: vi.fn() }, worldsTitle: {}, more: { setAttribute: vi.fn() }, retry: {}, status: {},
         roomObserver: { observe: vi.fn() }, scheduleRefresh: vi.fn(),
         makeControl: () => ({
           item: {}, button: { setAttribute: vi.fn() }, name: {}, occupancy: {}, seats: {},
@@ -247,6 +247,31 @@ describe('biome banner directory', () => {
     expect(banner.open).toBe(true)
     expect(animate).toHaveBeenCalledTimes(3)
     expect(element.cloneNode).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the opening tap off the card controls without delaying a fresh press (#1843)', () => {
+    const element = Object.assign(new EventTarget(), paneSurface(), { hidden: true })
+    const banner: BiomeBanner = Object.assign(Object.create(BiomeBanner.prototype), {
+      element, pointers: new Set(), scrollBody: {}, facts: { parentElement: {} }, canDissolve: () => false,
+    })
+    banner['bindCardClicks'](new AbortController().signal)
+    const close = vi.fn()
+    element.addEventListener('click', close)
+    const click = (detail: number) => element.dispatchEvent(Object.assign(new Event('click', { cancelable: true }), { detail }))
+
+    banner['revealOpen'](true, () => false)
+    expect(click(1)).toBe(false)
+    expect(close).not.toHaveBeenCalled()
+
+    banner['revealOpen'](true, () => false)
+    expect(click(0)).toBe(true)
+    expect(close).toHaveBeenCalledOnce()
+
+    // Some browsers send the opening click to the canvas. The first real card tap must still work.
+    banner['revealOpen'](true, () => false)
+    element.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerId: 11 }))
+    expect(click(1)).toBe(true)
+    expect(close).toHaveBeenCalledTimes(2)
   })
 
   // #747 (7801815818): a first opening's reveal held while the selected globe crosses the card. Held means

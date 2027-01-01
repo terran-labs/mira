@@ -156,6 +156,8 @@ import { PilotingHints } from './PilotingHints'
 import { PlayHints, type Hint } from './PlayHints'
 import type { VehicleKind } from '../vehicles'
 import { mountScrollBoundaryFades } from './scrollBoundaryFade'
+import { flashSwitches } from '../core/flashSwitches'
+import { loadPreviewBuild, previewEnabled } from './previewBuild'
 import './label-plate.css'
 import { CARD_MARGIN, PlanetTooltip, cardCovers } from './galaxy/PlanetTooltip'
 import { SkyPlanetTooltip, type SkyPlanetTooltipFrame } from './SkyPlanetTooltip'
@@ -533,7 +535,7 @@ export class Shell implements System {
   /** Search is open over a world: driving is held until it closes (openSearch). */
   private searchInPlay = false
   private welcomePaused = false
-  private firstEntry?: 'automatic' | 'manual'
+  private welcomePending = true
   /** Dimensional portal is open over a world: driving and panels are held until it closes (#1367). */
   private portalInPlay = false
   private logoStudyEscape?: (event: KeyboardEvent) => boolean
@@ -975,9 +977,17 @@ export class Shell implements System {
       gameInspector: () => this.inspector.element,
       hostSummary: () => this.hostControls.querySelector('.host-note')!.textContent ?? '', inRoom: () => { const net = hostControls(); return net?.connected === true && (net.isHost || canEditWorld()) }, cue: () => this.audio.cue('click'),
     })
-    this.element.querySelector('.galaxy-ui')!.append(this.lobbySettings.dock, this.lobbySettings.versionDock)
+    const lobby = this.element.querySelector<HTMLElement>('.galaxy-ui')!
+    lobby.append(this.lobbySettings.dock, this.lobbySettings.versionDock)
+    if (previewEnabled(location.hostname, flashSwitches.capture)) void loadPreviewBuild(lobby, signal)
     this.lobbySpotlight = new LobbySpotlight(this.element, signal, {
-      touch: () => this.touch.layout || this.touch.inUse,
+      // A hybrid's fixed panel layout can outlast the last touch. Teach the input in use.
+      touch: () => this.touch.inUse,
+      guideVehicle: () => ({
+        kind: this.activeVehicleKind, config: this.activeVehicleConfig, subMode: this.hoverSubMode,
+        zorbed: this.drivenVehicle?.zorbed,
+        jumpOnSpace: 'jumpOnSpace' in game.input && game.input.jumpOnSpace === true,
+      }),
       leftHanded: () => Boolean(params.get('touch.leftHanded')?.value),
       closed: () => {
         if (this.galaxy?.backdrop === SHEET_BACKDROP) this.galaxy.backdrop = 1
@@ -1002,6 +1012,7 @@ export class Shell implements System {
       actions: () => this.searchCommands(),
       placeholder: () => this.playing ? 'Actions, places, settings' : 'Settings, worlds, players',
       places: query => this.placeResults(query),
+      worldFinder: () => (this.playing ? this.guide?.source ?? null : null),
       controlsMounted: () => this.lobbySettings.syncSearchControls(),
       savedWorlds: () => {
         // Saved and public worlds can only be opened from the lobby.
@@ -2294,7 +2305,6 @@ export class Shell implements System {
   }
   /** The session starts: the name is kept and the choices that cannot change in play are fixed. */
   private begin(automatic = false): void {
-    this.firstEntry = automatic ? 'automatic' : 'manual'
     longFrames.event('Join world')
     // A world the player chose replaces the link that could not be opened (#1036). One the tab resumed
     // by itself does not: Reload still takes them to what they asked for.
@@ -2967,10 +2977,9 @@ export class Shell implements System {
     this.sayApart()
     this.element.querySelector<HTMLElement>('.hud-navigation')!.hidden = false
     this.touchPanels = false; this.syncPanels()
-    if (this.firstEntry) {
-      const automatic = this.firstEntry === 'automatic'
-      this.firstEntry = undefined
-      welcomeOnEntry(this.touch.layout || this.touch.inUse, automatic, () => this.openSearch(this.element, 'welcome'))
+    if (this.welcomePending) {
+      this.welcomePending = false
+      welcomeOnEntry(() => this.openSearch(this.element, 'welcome'))
     }
   }
   get lobbyGlassContextLost() { return this.galaxy?.glassContextLost === true }
@@ -3979,7 +3988,7 @@ export class Shell implements System {
     if (this.creationOpen) return
     // The rail handles navigation on its own buttons. This listener runs in capture
     // phase, before their Escape handler and before arrows can capture the cursor.
-    if (event.target instanceof Element && event.target.closest('.creator-portal, .wi-search-actions')) return
+    if (event.target instanceof Element && event.target.closest('.creator-portal, .wi-search-actions, .preview-issues')) return
     if (event.code === 'Escape' && event.target instanceof HTMLElement && this.guide.finder.element.contains(event.target)) {
       event.preventDefault(); event.stopImmediatePropagation()
       this.inspector.clearSearch()
@@ -6459,6 +6468,8 @@ export class Shell implements System {
     this.helpStateCache.init = false
     if (kind !== this.activeVehicleKind) this.game.input.hoverSubTrim = false
     this.activeVehicleKind = kind
+    // Rey jumps on Space and switches his board on Shift (Input.jumpOnSpace).
+    this.game.input.jumpOnSpace = kind === 'rey'
     this.game.input.hoverStrafeEnabled = kind === 'hovercraft' && hoverStrafeThrust.value > 0
     this.activeVehicleConfig = resolveVehicleConfig(kind, config)
     this.touch.setVehicleKind(kind, this.activeVehicleConfig)
@@ -7149,6 +7160,7 @@ export class Shell implements System {
     const inWorld = this.playing && !this.menuVisible && !this.transitioning
     if (!this.menuVisible) this.viewHeading = cameraHeading(this.game.camera.quaternion, this.viewHeading)
     this.guide.update(dt, this.self, this.viewHeading, inWorld, interfaceMode.value === 2 || (this.touch.layout && this.inspector.open), this.inspector.open)
+    if (this.lobbySpotlight.open) this.lobbySpotlight.update(dt)
     if (this.minimap) {
       const mapVisible = showMinimap.value && effectiveMapShow(hasCreatorAccess())
       this.minimap.setVisible(mapVisible)

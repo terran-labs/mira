@@ -81,7 +81,10 @@ const STEEP = .5
 /** The furthest the shore line may be from the middle line, metres. */
 const FAR_SHORE = 45
 
-export interface NarwhalMember { scale: number; back: number; lane: number; calf: boolean; breathEvery: number; breathPhase: number; slot: number }
+export interface NarwhalMember {
+  scale: number; back: number; lane: number; calf: boolean; breathEvery: number; breathPhase: number; slot: number
+  tuskPitch: number; tuskYaw: number
+}
 
 interface SwimLine { line: Float64Array; at: Float64Array; length: number }
 /** The route along the chosen shore, measured from its own bends. */
@@ -208,6 +211,9 @@ export function* planNarwhalsSteps(world: IceWorld, leads: LeadPlan | null, cell
       back: calf ? .55 : m === 2 ? 9 + unit(hash2(m, 2, seed)) : 0,
       lane: calf ? 1.96 : m === 0 ? .48 : m === 1 ? -1.38 : .4 * unit(hash2(m, 3, seed)),
       calf, slot: m,
+      // Separate the four silhouettes even when the leading pair share a breath.
+      tuskPitch: (m - 1.5 + .5 * (unit(hash2(m, 6, seed)) - .5)) * .021,
+      tuskYaw: (m % 2 ? -1 : 1) * (.009 + .014 * unit(hash2(m, 7, seed))),
       breathEvery: m === 2 ? 50 + 40 * unit(hash2(m, 4, seed)) : familyBreath,
       breathPhase: m === 2 ? 200 * unit(hash2(m, 5, seed)) : familyPhase - (calf ? .8 : m * .22),
     })
@@ -722,7 +728,7 @@ export function narwhalVisit(pod: NarwhalPod, m: number, t: number, body: IceBod
   const side = Math.sign(notice.turn) * ease((Math.PI - want) / 1.2) * room
   const look = Math.min(want, tusk), turn = Math.min(look, tail)
   body.yaw += side * turn
-  pose.headYaw = -side * (look - turn)
+  pose.headYaw = pose.headYaw * (1 - notice.interest) - side * (look - turn)
   const rise = room * notice.interest
   body.y += (pod.sea - 1.1 - body.y) * rise
   body.pitch *= 1 - rise
@@ -734,7 +740,7 @@ export function narwhalVisit(pod: NarwhalPod, m: number, t: number, body: IceBod
 export function narwhalAt(pod: NarwhalPod, m: number, plan: LeadPlan, world: IceWorld, cell: number, t: number, body: IceBody, pose: WhalePose): void {
   const member = pod.members[m]
   const u = wrap(t + pod.offset, pod.period)
-  pose.headYaw = 0; pose.headPitch = 0; pose.headRoll = 0
+  pose.headRoll = 0
   const blink = wrap(t + member.breathPhase, member.breathEvery * .47)
   pose.blink = ease(blink / .12) * ease((.38 - blink) / .22)
   pose.bend = 0; pose.arch = 0; pose.flipperL = 0.2; pose.flipperR = 0.2; pose.melon = 0; pose.purse = 0; pose.blowhole = 0
@@ -742,6 +748,11 @@ export function narwhalAt(pod: NarwhalPod, m: number, plan: LeadPlan, world: Ice
   // Loop distance: out to the far end, a rest there, then on round the loop and home.
   const edge = pod.edge, inRest = Math.min(u - pod.out, pod.out + pod.rest - u)
   const resting = ease(inRest / 7)
+  // The tooth belongs to the skull. Settle the greeting pair onto their
+  // precise crossing lines before either turns in to meet the other.
+  const free = m < 2 ? 1 - resting : 1
+  pose.headPitch = member.tuskPitch * free
+  pose.headYaw = member.tuskYaw * free
   // How much of its cruising speed it has: a pod in the middle never stops but to greet.
   let moving = 1, since = Infinity
   if (edge) {

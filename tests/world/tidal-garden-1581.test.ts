@@ -107,9 +107,14 @@ test('the cave waits for both shader variants, switches rock and withdraws every
   const site={x:0,y:1,z:0,kind:'cave',ground:(_:number,z:number)=>z<9?1:-1,
     tidal:{centreX:0,centreZ:0,dirX:0,dirZ:-1,tidalHall:{floorY:.875,sea:0}}} as Circle
   let warmed:()=>void=()=>{}, changed:(m:Mesh)=>void=()=>{}
-  let stopped=false
+  let stopped=false, fallWarms=0
   const game={scene,input:{state:{x:0,w:0}},warmHiddenMeshes(meshes:Mesh[],done:()=>void){
     expect(meshes.every(m=>!m.visible)).toBe(true)
+    const drops=meshes.find(m=>m.geometry.hasAttribute('fallBallistics'))
+    if (drops) {
+      expect(drops.material).toMatchObject({curved:true})
+      fallWarms++
+    }
     warmed=done
     return ()=>{}
   }} as unknown as Game
@@ -123,6 +128,7 @@ test('the cave waits for both shader variants, switches rock and withdraws every
   try {
     await venue.cover(async()=>{})
     expect(venue.ready).toBe(false)
+    expect(fallWarms).toBe(1)
     expect(scene.children.length).toBeGreaterThan(0)
     const first=[...scene.children]
     const batches=first.filter(m=>m instanceof InstancedMesh)
@@ -136,6 +142,14 @@ test('the cave waits for both shader variants, switches rock and withdraws every
         expect(seen.get(mesh)).toBe('above')
         // A ceiling pipe alone can hide a missing organ on the left bank.
         const {position,response}=mesh.geometry.attributes
+        if (mesh.name==='Gecko spring falls') {
+          expect(mesh.geometry.attributes.fallBallistics.count).toBe(position.count)
+          continue
+        }
+        if (mesh.name==='waterfall-mist') {
+          expect(mesh.geometry.attributes.mistOrigin.count).toBeGreaterThan(0)
+          continue
+        }
         const heights=[]
         let lowest=Infinity
         for (let i=0;i<response.count;i++) {
@@ -147,6 +161,8 @@ test('the cave waits for both shader variants, switches rock and withdraws every
         expect(heights.some(y=>y>site.y)).toBe(true)
       }
     }
+    expect(first.some(m=>m.name==='Gecko spring falls')).toBe(true)
+    expect(first.some(m=>m.name==='waterfall-mist')).toBe(true)
     expect(seen.size).toBeGreaterThan(count)
     warmed()
     const t=roomSeconds(89), centre=new Vector3(0,1,0)
@@ -162,8 +178,18 @@ test('the cave waits for both shader variants, switches rock and withdraws every
     changed(rock.clone())
     await venue.cover(async()=>{})
     warmed()
-    expect(first.some(m=>seen.has(m) || m.parent)).toBe(false)
+    // Only the venue geometry is refitted. The warmed water meshes live
+    // until disposal so streaming a detailed rock cannot rebuild shaders.
+    for (const m of first) {
+      if (m.name==='Gecko spring falls' || m.name==='waterfall-mist') {
+        expect(m.parent).toBe(scene)
+        expect(seen.get(m)).toBe('above')
+      } else {
+        expect(seen.has(m) || !!m.parent).toBe(false)
+      }
+    }
     expect(retired.size).toBe(batches.length)
+    expect(fallWarms).toBe(1)
   } finally {
     venue.dispose()
     rock.geometry.dispose()

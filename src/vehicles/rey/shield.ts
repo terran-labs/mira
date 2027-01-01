@@ -217,7 +217,7 @@ export class PersonalShieldVisual {
   private elapsed = 0
   private readonly detachWaterHalf: () => void
 
-  constructor(initialTint: T.ColorRepresentation = '#49e6ff') {
+  constructor(initialTint: T.ColorRepresentation = '#49e6ff', private readonly suppressed?: () => boolean) {
     const geom = new T.SphereGeometry(1.12, 24, 18)
     this.bundle = createPersonalShieldMaterial(initialTint)
     this.mesh = new T.Mesh(geom, this.bundle.material)
@@ -235,6 +235,7 @@ export class PersonalShieldVisual {
 
   /** Trigger or sustain a directional shield contact flare in world space. */
   pulse(worldNormalX: number, worldNormalY: number, worldNormalZ: number, strength: number, bodyQuat: T.Quaternion, isWall = false): void {
+    if (this.suppressed?.()) return
     const s = Math.max(0, Math.min(1, Number.isFinite(strength) ? strength : 0))
     if (s <= 0.01) return
     if (!Number.isFinite(worldNormalX) || !Number.isFinite(worldNormalY) || !Number.isFinite(worldNormalZ)) return
@@ -260,6 +261,8 @@ export class PersonalShieldVisual {
   }
 
   update(dt: number, reachScale = 1): void {
+    // Discard the tail of a previous impact as soon as the greeting starts.
+    if (this.suppressed?.()) this.flareLevel = this.wallMix = 0
     const step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0
     this.elapsed += step
     this.flareLevel = Math.max(0, this.flareLevel - step * 3.1)

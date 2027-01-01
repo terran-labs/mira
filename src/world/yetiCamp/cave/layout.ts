@@ -1,7 +1,14 @@
 import {
   CLEAR_LANE_HALF, FLOOR_LIFT, type CavernPlacement,
-  centreline, clearLaneDistance, floorAt, toWorld,
+  centreline, floorAt, toWorld,
 } from '../../terrain/caves/cavernShape'
+
+// Dimensions before household scale. The clear rectangle excludes both jambs and the lintel.
+export const entry = { half: 1.32, height: 3.32, beam: .09 }
+export const lodge = {
+  dome: { half: 2.94, depth: 2.94, wall: 3.62, peak: 4.93, radius: 3.65 },
+  aframe: { half: 2.46, depth: 2, wall: 3.56, peak: 5.1, radius: 3.65 },
+}
 
 export interface InteriorHutPlan {
   /** Household number, stable across detail levels. */
@@ -46,6 +53,8 @@ export interface InteriorVillagePlan {
   /** Basis rotation matching cavern frame: local +Z = +dir, local +X = (dirZ, -dirX) = -t. */
   dirX: number
   dirZ: number
+  /** The smaller hearth sits across the road at the same floor elevation. */
+  second: { lx: number; worldX: number; worldZ: number }
   huts: InteriorHutPlan[]
   posts: InteriorPostPlan[]
 }
@@ -73,105 +82,59 @@ export function planInteriorVillage(cavern: CavernPlacement): InteriorVillagePla
   const w = { x: 0, z: 0 }
   const huts: InteriorHutPlan[] = []
 
-  // Elliptical interior check with 1.8 m wall-relief breathing room so huts never clip rock walls.
+  // Elliptical interior check with 1.25 m wall-relief breathing room so huts never clip rock walls.
   const fitsHall = (ps: number, pt: number, rad: number) => {
-    const rL = Math.max(6, hallLong - rad - 1.8)
-    const rW = Math.max(6, hallWide - rad - 1.8)
+    const rL = Math.max(6, hallLong - rad - 1.25)
+    const rW = Math.max(6, hallWide - rad - 1.25)
     const es = (ps - hallS) / rL
     const et = (pt - hallT) / rW
-    return es * es + et * et <= 0.94
+    return es * es + et * et <= 0.99
   }
 
-  const fitsClearances = (ps: number, pt: number, rad: number, minHearthDist: number) => {
-    // Keep strictly clear of the Cyber Leviathan driving lane along the cavern centreline.
-    const laneDist = Math.abs(pt - centreline(cavern, Math.max(0, Math.min(cavern.length, ps))))
-    if (laneDist < CLEAR_LANE_HALF + rad + 2.1) return false
-    if (clearLaneDistance(cavern, ps, pt) < CLEAR_LANE_HALF + rad + 0.8 && Math.hypot(ps - hallS, pt - hallT) < 6) return false
-    // Keep a spacious open plaza around the interior campfire hearth.
-    if (Math.hypot(ps - hearthS, pt - hearthT) < minHearthDist + rad) return false
-    // Keep huts separated from each other so Yetis and players can walk between them.
-    for (const other of huts) {
-      if (Math.hypot(ps - other.s, pt - other.t) < other.radius + rad + 2.2) return false
+  const acrossT = centreline(cavern, hallS) - side * 5.65
+  const { x: worldX, z: worldZ } = toWorld(cavern, hallS, acrossT, w)
+  const second = { lx: hearthT - acrossT, worldX, worldZ }
+  const clearFires = (ps: number, pt: number, radius: number) =>
+    Math.hypot(ps - hearthS, pt - hearthT) > 5.25 + radius &&
+    Math.hypot(ps - hallS, pt - acrossT) > 4.9 + radius
+
+  // Fan the doors toward their own hearth. Start at the back and fill
+  // both ends of the ellipse, skipping a site instead of shrinking a door.
+  const sites = [
+    ['dome', 0, 1.08], ['aframe', -.58, 1], ['dome', .58, 1.03],
+    ['aframe', -1.13, 1], ['dome', 1.13, 1],
+    ['dome', -.34, 1], ['aframe', .34, 1.03],
+    ['aframe', -.96, 1], ['dome', .96, 1],
+  ] as const
+  for (const [index, [kind, angle, scale]] of sites.entries()) {
+    const far = index >= 5
+    const radius = lodge[kind].radius * scale
+    const flank = far ? -side : side
+    const sign = Math.sign(angle) || 1
+    for (let step = 0; step <= 18; step++) {
+      const offset = Math.ceil(step / 2) * (step % 2 ? .06 : -.06)
+      const a = angle + sign * offset
+      const ps = hallS + Math.sin(a) * (hallLong - radius - 1.25) * .99
+      const pt = hallT + flank * Math.cos(a) * (hallWide - radius - 1.25) * .99
+      if (flank * (pt - centreline(cavern, ps)) < CLEAR_LANE_HALF + radius + 1.65) continue
+      if (!fitsHall(ps, pt, radius) || !clearFires(ps, pt, radius)) continue
+      if (huts.some(h => Math.hypot(ps - h.s, pt - h.t) < radius + h.radius + 1.25)) continue
+      toWorld(cavern, ps, pt, w)
+      const { lx, lz } = cavernOffsetToHearthLocal(ps - hearthS, pt - hearthT)
+      const yaw = Math.atan2((far ? second.lx : 0) - lx, -lz)
+      huts.push({ index, kind, s: ps, t: pt, lx, lz, worldX: w.x, worldZ: w.z,
+        worldY: floorAt(cavern, ps) + FLOOR_LIFT, radius, yaw, scale, ledge: 0 })
+      break
     }
-    return fitsHall(ps, pt, rad)
   }
 
-  // Smaller homes occupy gaps along the curved ends.
-  const hutTemplates: readonly {
-    kind: 'dome' | 'aframe'
-    /** Normalized offsets relative to hall radii, or directional anchor from hearth. */
-    ang: number
-    radialFrac: number
-    scale: number
-    radius: number
-    flank: 'hearth' | 'opposite'
-  }[] = [
-    // 0: Elder's Grand Round Wool-Dome Hut right behind the hearth
-    { kind: 'dome', ang: 0, radialFrac: 0.78, scale: 1.08, radius: 2.65, flank: 'hearth' },
-    // 1: Front-Flank Cozy Dome Hut greeting drivers entering the cavern
-    { kind: 'dome', ang: -0.78, radialFrac: 0.76, scale: 0.96, radius: 2.38, flank: 'hearth' },
-    // 2: Back-Flank Cozy Dome Hut toward the deeper cavern arch
-    { kind: 'dome', ang: 0.78, radialFrac: 0.76, scale: 0.94, radius: 2.35, flank: 'hearth' },
-    // 3: Weaver's Timber A-Frame Craft Hut across the drive lane (front)
-    { kind: 'aframe', ang: -0.52, radialFrac: 0.72, scale: 1.0, radius: 2.35, flank: 'opposite' },
-    // 4: Carver's Stone-Base Timber Hut across the drive lane (rear)
-    { kind: 'aframe', ang: 0.56, radialFrac: 0.72, scale: 0.95, radius: 2.25, flank: 'opposite' },
-    ...[-1, 1].flatMap(sign => [
-      { kind: 'aframe' as const, ang: sign * 1.17, radialFrac: .93, scale: .67, radius: 1.63, flank: 'hearth' as const },
-      { kind: 'dome' as const, ang: sign * .97, radialFrac: .95, scale: .68, radius: 1.7, flank: 'opposite' as const },
-    ]),
-    { kind: 'dome', ang: 0, radialFrac: .92, scale: .71, radius: 1.78, flank: 'opposite' },
-  ]
-
-  for (let i = 0; i < hutTemplates.length; i++) {
-    if (huts.length >= 9) break
-    const tpl = hutTemplates[i]
-    const fSide = tpl.flank === 'hearth' ? side : (-side as 1 | -1)
-    let placed: { ps: number; pt: number } | null = null
-    // Try preferred radial fraction first, then gently adjust radially/angularly to fit any hall size.
-    for (const rScale of [1.0, 0.92, 0.84, 0.76, 1.06]) {
-      for (const dAng of [0, 0.14, -0.14, 0.28, -0.28]) {
-        const a = tpl.ang + dAng
-        const spanS = (hallLong - tpl.radius - 2.0) * tpl.radialFrac * rScale
-        const spanT = (hallWide - tpl.radius - 2.0) * tpl.radialFrac * rScale
-        const ps = hallS + Math.sin(a) * spanS
-        const pt = hallT + fSide * Math.cos(a) * spanT
-        if (!fitsClearances(ps, pt, tpl.radius, 5.4)) continue
-        placed = { ps, pt }
-        break
-      }
-      if (placed) break
-    }
-    if (!placed) continue
-    toWorld(cavern, placed.ps, placed.pt, w)
-    const wy = floorAt(cavern, placed.ps) + FLOOR_LIFT
-    const { lx, lz } = cavernOffsetToHearthLocal(placed.ps - hearthS, placed.pt - hearthT)
-    // Doorway faces inward toward the central hearth (local +Z of hut points out the doorway).
-    const yaw = Math.atan2(-lx, -lz)
-    huts.push({
-      index: i,
-      kind: tpl.kind,
-      s: placed.ps,
-      t: placed.pt,
-      lx,
-      lz,
-      worldX: w.x,
-      worldY: wy,
-      worldZ: w.z,
-      radius: tpl.radius,
-      yaw,
-      scale: tpl.scale,
-      ledge: i < 5 ? 0 : .38 + (i % 2) * .18,
-    })
-  }
-
-  // Carved totem lantern posts: 2 flanking the grand cave entrance throat + 4 framing the village plaza.
   const posts: InteriorPostPlan[] = []
   const tryPost = (ps: number, pt: number, height: number, role: 'entrance' | 'plaza') => {
     const laneDist = Math.abs(pt - centreline(cavern, Math.max(0, Math.min(cavern.length, ps))))
     if (laneDist < CLEAR_LANE_HALF + 2.4) return
-    if (Math.hypot(ps - hearthS, pt - hearthT) < 5.2) return
-    for (const h of huts) if (Math.hypot(ps - h.s, pt - h.t) < h.radius + 1.4) return
+    if (!clearFires(ps, pt, .34)) return
+    if (posts.some(p => Math.hypot(ps - p.s, pt - p.t) < 3)) return
+    for (const h of huts) if (Math.hypot(ps - h.s, pt - h.t) < h.radius + 2.1) return
     toWorld(cavern, ps, pt, w)
     const wy = floorAt(cavern, ps) + FLOOR_LIFT
     const { lx, lz } = cavernOffsetToHearthLocal(ps - hearthS, pt - hearthT)
@@ -195,11 +158,9 @@ export function planInteriorVillage(cavern: CavernPlacement): InteriorVillagePla
   ]
   for (const [sSign, tSign] of plazaQuadrants) {
     const before = posts.length
-    for (const frac of [0.46, 0.36, 0.54, 0.28]) {
+    for (const frac of [.42, .36, .5, .31, .57, .64]) {
       const ps = hallS + sSign * Math.max(5.8, hallLong * frac)
-      const pt = tSign > 0
-        ? hearthT + side * (3.6 + 3.0 * frac)
-        : centreline(cavern, Math.max(0, Math.min(cavern.length, ps))) - side * Math.max(5.0, hallWide * (0.28 + 0.16 * frac))
+      const pt = centreline(cavern, ps) + tSign * side * 4.6
       if (!fitsHall(ps, pt, 1.0)) continue
       tryPost(ps, pt, 6.2, 'plaza')
       if (posts.length > before) break
@@ -212,6 +173,7 @@ export function planInteriorVillage(cavern: CavernPlacement): InteriorVillagePla
     hearthZ,
     dirX: cavern.dirX,
     dirZ: cavern.dirZ,
+    second,
     huts,
     posts,
   }

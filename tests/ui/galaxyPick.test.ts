@@ -1,10 +1,30 @@
 import { describe, expect, it } from 'vitest'
-import { pickLobbyTarget, pickWorld } from '../../src/ui/galaxy/Galaxy'
+import { Galaxy, pickLobbyTarget, pickWorld } from '../../src/ui/galaxy/Galaxy'
 import { defaultForChannel, sunPortal } from '../../shared/params'
 
 const world = (id: string, x: number, y: number, radius: number, depth: number) => ({ id, x, y, radius, visible: true, depth })
 
 describe('galaxy tap', () => {
+  it('keeps the foreground planet pressed while the view settles, unless the gesture is cancelled or dragged', () => {
+    const taps: string[] = []
+    const front = world('ice', 100, 100, 20, 5), behind = world('moon', 119, 100, 20, 20)
+    const galaxy: Galaxy = Object.assign(Object.create(Galaxy.prototype), {
+      canvas: { getBoundingClientRect: () => ({ left: 0, top: 0 }), setPointerCapture() {} },
+      screen: [behind, front], sunScreen: { x: 0, y: 0, radius: 10, depth: 1 },
+      pointers: new Map(), shown: {}, swingPitch: { view: 0 }, swingYaw: { view: 0 },
+      reduced: { matches: true }, options: { onTap: (id: string) => { taps.push(id); return true } },
+    })
+    const press = { pointerId: 1, pointerType: 'touch', clientX: 119, clientY: 100, timeStamp: 0 } as PointerEvent
+    for (const gesture of ['tap', 'cancel', 'drag']) {
+      front.x = 100
+      galaxy['down'](press)
+      front.x = 40
+      if (gesture === 'drag') galaxy['move']({ ...press, clientX: 140 })
+      galaxy['up'](press, gesture !== 'cancel')
+    }
+    expect(taps).toEqual(['ice'])
+  })
+
   it('takes the world in front when the tap is on two discs, even deeper inside the one behind', () => {
     // Far world B partly behind near world A. The tap is on A's visible disc but nearer B's centre.
     const a = world('a', 200, 300, 40, 8), b = world('b', 250, 300, 40, 20)

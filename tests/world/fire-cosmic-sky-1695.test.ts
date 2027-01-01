@@ -2,8 +2,7 @@
  * Fire world (Veslanis) cosmic plum-violet volcanic sky & full-cycle ambiance invariants (#1695).
  *
  * Verifies:
- *  - Fire's sky recipe replaces washed-out dusty mustard-ochre with cosmic plum-violet Rayleigh
- *    scattering, thin clear foreground air, warm rose-plum caldera haze, and warm sunsets.
+ *  - Fire's air is thin and clear: a blue horizon glow under a near black dome, and warm sunsets (#1813).
  *  - Shared CPU/GPU FIRE_COSMIC_VAULT constants and applyFireCosmicVault keep Environment's horizon
  *    fog (toward/side/away + horizonSky) and sky.haze.mid in strict parity with the tinted sky across
  *    noon, dusk, and storm, while leaving every other world (including Obsidian) bit-identical.
@@ -17,6 +16,7 @@ import * as THREE from 'three/webgpu'
 import { params, volcanicSkyRegime } from '../../shared/params'
 import type { Game } from '../../src/core/Game'
 import { presetFor, qualityLevel, qualityProfile } from '../../src/core/quality'
+import { mirroredGround } from '../../src/world/lightRig'
 import type { Terrain } from '../../src/world/Terrain'
 import { createEnvironment, resolveMidHazeRgb } from '../../src/world/Environment'
 import { applyPlanet, planetById } from '../../src/world/planets'
@@ -71,7 +71,7 @@ describe('Fire cosmic violet volcanic sky & ambiance (#1695)', () => {
     const glow = glowTint(sp)
     expect(glow[0]).toBeGreaterThan(glow[2])
 
-    // Crisp altitude-cleared air with warm plum-slate low caldera haze and zero wet fog banks.
+    // Crisp altitude-cleared air with cool low haze, the horizon glow's own blue, and zero wet fog banks.
     const w = PLANET_WEATHER.volcanic
     expect(w['weather.fogBanks']).toBe(0)
     expect(Number(w['weather.hazeHeight'])).toBeLessThanOrEqual(40)
@@ -80,8 +80,28 @@ describe('Fire cosmic violet volcanic sky & ambiance (#1695)', () => {
     updateFogLighting(0)
     expect(hazeNow().density).toBeGreaterThan(0)
     updateFogLighting(1)
-    expect(fogLighting.scatter.x).toBeGreaterThan(fogLighting.scatter.z)
-    expect(fogLighting.scatter.z).toBeGreaterThan(0)
+    expect(fogLighting.scatter.z).toBeGreaterThan(fogLighting.scatter.x)
+    expect(fogLighting.scatter.x).toBeGreaterThan(0)
+  })
+
+  it('mirrors a dark ground under Fire by day, never a bright violet one, and leaves other worlds alone (#1813)', () => {
+    const fill = new THREE.Color(2.2, 1.35, 3.2), sun = new THREE.Color(3, 2.7, 2.4), sky = new THREE.Color(0.6, 0.4, 1.2), out = new THREE.Color()
+    expect(mirroredGround(out, fill, sun, 0.8, sky, 0, 0)).toBe(1)
+    // Black rock sends back less than a tenth of what falls on it, in close to its own grey.
+    for (const c of ['r', 'g', 'b'] as const) {
+      expect(out[c]).toBeGreaterThan(0)
+      expect(out[c]).toBeLessThan((sun[c] * 0.8 + sky[c]) * 0.1)
+    }
+    expect(out.b).toBeLessThan(out.g * 1.5)
+    // By night the fill that lifts shadow sides is back whole, and it comes in without a jump.
+    expect(mirroredGround(out, fill, sun, 0, sky, 0, 1)).toBe(0)
+    expect(out.toArray()).toEqual(fill.toArray())
+    mirroredGround(out, fill, sun, 0, sky, 0, 0.999)
+    expect(Math.abs(out.b - fill.b)).toBeLessThan(0.01)
+    for (const look of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+      expect(mirroredGround(out, fill, sun, 0.8, sky, look, 0), `look ${look}`).toBe(0)
+      expect(out.toArray(), `look ${look}`).toEqual(fill.toArray())
+    }
   })
 
   it('keeps cosmic state, storm escalation, vault tint, and shaftLook strictly scoped to Fire (zero Obsidian leakage)', () => {
@@ -111,6 +131,19 @@ describe('Fire cosmic violet volcanic sky & ambiance (#1695)', () => {
     expect(shaftLook()).toBe(FIRE_COSMIC_SHAFT_LOOK)
     expect(FIRE_COSMIC_SHAFT_LOOK.open).toBeLessThan(0.08)
     expect(FIRE_COSMIC_SHAFT_LOOK.fill).toBeLessThan(0.2)
+    // The lit volume never reads `open`: its light is glow times mist, which painted brown haze over the midday sky (#1813).
+    expect(FIRE_COSMIC_SHAFT_LOOK.glow * FIRE_COSMIC_SHAFT_LOOK.mist).toBeLessThan(0.1)
+    // A storm's ash takes the sun's light again, and the air thickens with it without a step.
+    // Everyday weather keeps the thin air: the check above runs at the default storminess.
+    let last = 0
+    for (let s = 0.5; s <= 0.921; s += 0.02) {
+      params.set(storminess.def.id, s)
+      const look = shaftLook(), lit = look.glow * look.mist
+      expect(lit).toBeGreaterThanOrEqual(last - 1e-9)
+      if (last) expect(lit - last).toBeLessThan(0.09)
+      last = lit
+    }
+    expect(last).toBeGreaterThan(0.5)
 
     // Vacuum Fire stays neutral.
     fireCosmicState(vec, 0, 0.5, 0.5, 0)
@@ -134,11 +167,18 @@ describe('Fire cosmic violet volcanic sky & ambiance (#1695)', () => {
     expect(storm[1]).toBeGreaterThan(0.9)
     expect(storm[3]).toBe(0)
 
-    // Shared vault constants keep red balanced with blue at zenith (true cosmic violet, never navy)
-    // and transition monotonically from horizon to zenith with zero mid-sky red ridge.
-    expect(FIRE_COSMIC_VAULT.zTintClear[0]).toBeGreaterThan(FIRE_COSMIC_VAULT.zTintClear[1] * 3)
-    expect(FIRE_COSMIC_VAULT.zTintClear[0] / FIRE_COSMIC_VAULT.zTintClear[2]).toBeGreaterThan(0.65)
-    expect(FIRE_COSMIC_VAULT.midTint).toEqual([0, 0, 0])
+    // Clear midday: a blue horizon glow under a near black dome whose own light leans violet, not green (#1813).
+    const clear = { x: 1, y: 0, z: 0 }, rim: [number, number, number] = [0, 0, 0], top: [number, number, number] = [0, 0, 0]
+    applyFireCosmicVault([0.5, 0.35, 1], 0.02, clear, 0.84, 1, rim)
+    applyFireCosmicVault([0.5, 0.35, 1], 0.9, clear, 0.84, 1, top)
+    expect(rim[2]).toBeGreaterThan(rim[0] * 3)
+    expect(Math.max(...top)).toBeLessThan(Math.max(...rim) * 0.06)
+    expect(top[1]).toBeLessThan(Math.min(top[0], top[2]))
+    // In a full storm the ash keeps its own colours: the scattered light is tinted as it is, not as plain brightness.
+    const ash: [number, number, number] = [0, 0, 0]
+    applyFireCosmicVault([1, 0, 0], 0.9, { x: 1, y: 1, z: 0 }, 0.84, 1, ash)
+    expect(ash[0]).toBeGreaterThan(0.05)
+    expect(ash[1]).toBeLessThan(0.01)
     expect(fireVaultHorizonShare(0)).toBeGreaterThan(fireVaultHorizonShare(0.5))
     expect(fireVaultHorizonShare(0.5)).toBeGreaterThan(fireVaultHorizonShare(1))
     // Clear-weather Fire hemisphere fill boost raises midday/afternoon shade while leaving dusk, night, and non-Fire untouched.
@@ -267,7 +307,7 @@ describe('Fire cosmic violet volcanic sky & ambiance (#1695)', () => {
       expect(sky.volcanicCosmic.value.x).toBeGreaterThan(0.95)
       expect(sky.volcanicCosmic.value.y).toBe(0)
       expect(sky.daylightStarGain.value).toBeGreaterThan(0.5)
-      expect(sky.milkyWay.value).toBeGreaterThan(0.4)
+      expect(sky.milkyWay.value).toBeGreaterThan(0.1)
       const calmDensity = sky.volcanicFill.value.w
       const calmGlow = sky.volcanicKey.value.w
 
@@ -367,6 +407,13 @@ describe('Fire cosmic violet volcanic sky & ambiance (#1695)', () => {
           }
         }
       }
+      // A phone draws the leaner galactic clouds (#1813).
+      params.set(qualityProfile.def.id, 1)
+      params.set(qualityLevel.def.id, 2)
+      params.applySnapshot(presetFor(2, 'mobile'), 'preset')
+      sky.syncShaderFeatures()
+      const phone = buildStages(sky, THREE.WGSLNodeBuilder, [], ['shader-f16'])
+      expect(shaderScopeErrors(phone.vertex, phone.fragment, 'wgsl').filter(e => !e.includes("reserved keyword 'out'"))).toEqual([])
     } finally {
       sky.geometry.dispose()
       ;(sky.material as THREE.Material).dispose()

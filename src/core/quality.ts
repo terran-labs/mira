@@ -149,6 +149,9 @@ const off4: PresetRow = [0, 0, 0, 0, D, D]
  * parameters (tone map, grade, grain, radii, thresholds) stay with the player.
  */
 const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
+  // At desktop Cinematic and Ultra, late pipeline work can span many frames
+  // and stall the landing. Include it in the covered batch on every visit.
+  'gfx.lateShaders': [D, D, D, D, false, false],
   'gfx.shadowQuality': [0, 0, 1, 1, 2, 3],
   'gfx.vehicleShading': [0, 0, 1, 2, 3, 3],
   // 2-cascade toroidal DDGI outdoor global illumination (#1339): active on Desktop High/Cinematic/Ultra,
@@ -474,6 +477,7 @@ export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TA
  * raymarched clouds at Cinematic and Ultra.
  */
 const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
+  'gfx.lateShaders': [D, D, D, D, D, D],
   // A phone keeps the per-pixel caustics at every level: no extra pass, no extra texture (#1469).
   'water.causticMap': [0, 0, 0, 0, 0, 0],
   'water.wakeCaustics': [0, 0, 0, 0, 0, 0],
@@ -841,8 +845,8 @@ export const entryTapPipelines = defineParam<boolean>({
 export const LATE_SHADERS = true
 /**
  * #1477. Shaders of things nobody sees from the landing (finds and pools deep in caves, the thinning edge of far plants and
- * stones) are asked for last under the entry's cover, and the entry does not wait for them. Off, they are asked for during
- * play, one at a time. The owner allowed it on 28 December 2026 within these bounds: nothing visible is ever built in play, a
+ * stones) are asked for last under the entry's cover, and the entry does not wait for them. Off, the covered sweep
+ * includes distant scenery and parked vehicles. During play nothing visible may be built, a
  * warm-up costs at most one skipped refresh (36 ms), and never two in adjacent frames.
  * Read at each entry; ?lateShaders=0 and ?lateShaders=1 decide it for a visit.
  */
@@ -850,6 +854,9 @@ export const entryLateShaders = defineParam<boolean>({
   id: 'gfx.lateShaders', label: 'Build shaders nobody sees at the landing last, without waiting', group: 'Graphics',
   scope: 'client', default: LATE_SHADERS,
 })
+export function useLateShaders(): boolean {
+  return flashSwitches.lateShaders === null ? entryLateShaders.value : flashSwitches.lateShaders === 1
+}
 /** #1477. Metres: things that stand this far from the landing, and are not in the picture there, are prepared last too. Two seconds at the fastest vehicle's 112 m/s. */
 export const entryFarAway = defineParam({
   id: 'gfx.lateFar', label: 'Distance from which unseen things are prepared last (m)', group: 'Graphics',

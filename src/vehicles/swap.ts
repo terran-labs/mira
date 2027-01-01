@@ -7,6 +7,7 @@ import { breathe, hurry, workBesideMotion } from '../core/sliced'
 import type { CoveredWarm, Game } from '../core/Game'
 import { KEEP_SPECIAL_ON_EXIT } from '../core/Input'
 import { coverPose } from '../core/coveredFleet'
+import { needsVehicleModel } from './available'
 import { loadCyberShape } from './cyber/stockBase'
 import { downloadOmegaShape, loadOmegaShape } from './omega/stockBase'
 import { warmAlternateTreads } from './treadWarm'
@@ -325,7 +326,7 @@ export function createVehicleSwapper(
     warmStats.pending = true
     try {
       finishNow(slot.current)
-      const entries = entryWarmEntries()
+      const entries = entryWarmEntries().filter(({ kind }) => !warm.lobby || !needsVehicleModel(kind))
       // Kick off all missing entry vehicles up front so GLB-backed skins (cyber, omega) fetch and
       // parse concurrently rather than serializing one network request per loop iteration. Each takes a
       // turn of its own: made in one go they held the page, and the cloud over it, for all of them (#866).

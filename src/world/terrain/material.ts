@@ -24,6 +24,7 @@ import { shadeAt } from './seamShift'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { applyCurve } from '../curve'
 import { paletteFor } from './palettes'
+import { glacialSurface as orbitalSurface } from '../sky/glacialOrbitNodes'
 import { LOOK_GLACIAL, type GlacialFieldPhases } from './glacialFields'
 import { GLACIAL_ROCK_LOOK } from './glacialGround'
 import {
@@ -1258,7 +1259,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const uBandBreak = uniform(0)
   /** 1 while the switch is on. A ground compiled with broken beds draws whole ones at 0, so a level that sheds them builds nothing. */
   const uBedShow = uniform(1)
-  /** Rock without sediment (the Moon) is drawn in broken blocks, never in beds: compiled apart, so neither pays for the other. */
+  /** Rock without visible sediment (Moon and Mire) uses blocks instead of beds. */
   let bedBlocks = false
   /** The beds at this pixel, worked out once for every term that reads them (`bedMoveFn` or `rockBlocksFn`), or null where the breakup is compiled out. */
   let curBed: GroundNode | null = null
@@ -1289,13 +1290,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     : uBedBreak
   const makeBedNodes = (): void => {
     curBlock = curBed = curWide = curParting = null
-    if (!bedBreakOn) return
     if (bedBlocks) {
-      // Plain rock: no crack, middle tone, flat.
-      curBed = onSteepRock(() => vec4(0, 0, 0.5, 0), () => [bedWarp(), worldFoot], (wave, foot) => rockBlocksFn(p, vec3(uBedBreak.w, uBedSeam.y, foot), wave))
+      // Dropping block detail must leave plain rock. A null bed would restore
+      // the height stripes in both the near geology and the distant relief.
+      const plain = () => vec4(0, 0, 0.5, 0)
+      curBed = bedBreakOn ? onSteepRock(plain, () => [bedWarp(), worldFoot], (wave, foot) => rockBlocksFn(p, vec3(uBedBreak.w, uBedSeam.y, foot), wave)) : plain()
       curWide = vec4(curBed).zw
       return
     }
+    if (!bedBreakOn) return
     const block = curBlock = onSteepRock(() => vec4(0, 0, 1, 0), () => [], () => bedBlockFn(p.mul(float(BED_BREAK.cell).div(uBedSeam.y)), uBedBreak.w))
     // Always worked out: the near beds are counted from it. Without a dip or a throw it moves nothing.
     const bed = curBed = onSteepRock(() => vec4(0, 0, 0, 0.5), () => [vec4(block), bedWarp(), worldFoot, vec4(surfaceNormal, terrainCliff)],
@@ -3557,6 +3560,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   }
 
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0 })
+  const setupOutput = material.setupOutput
+  material.setupOutput = function (builder, output) {
+    return setupOutput.call(this, builder, biomeGlacial
+      ? orbitalSurface(output, undefined, { normal: surfaceNormal, height: p.y.sub(sea) })
+      : output)
+  }
   if (clipmap) setTerrainSkyHeight(material, clipmap.nativeHeight)
   useAdaptiveRoughEnvironment(material, 0.84)
   const wrapPrePassOutputs = () => {
@@ -3617,16 +3626,23 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const local = contact ? contact.y.greaterThan(0.001).and(hl!.lessThan(3.0)).toVar() : null
     If(glow.greaterThan(0.001).and(local ? h.lessThan(3.0).or(local) : h.lessThan(3.0)), () => {
       const cracks = float(0).toVar()
-      If(local ? h.lessThan(1.2).or(local.and(hl!.lessThan(1.2))) : h.lessThan(1.2), () => {
+      const nearBank = local?.and(hl!.lessThan(1.2))
+      const nearCracks = biomeFire ? nearBank : nearBank ? h.lessThan(1.2).or(nearBank) : h.lessThan(1.2)
+      if (nearCracks) If(nearCracks, () => {
         cracks.assign(hermite(mx_noise_float(vec3(pN.x.mul(0.55), pN.z.mul(0.55), time.mul(0.15))).mul(0.5).add(0.5), 0.62, 1 / 0.23))
       })
       const profile = (x: GroundNode) => {
         const shoreS = invHermite(x, -1.5, 1 / 4.5).toVar()
         return shoreS.mul(shoreS).mul(0.55).add(invHermite(x, -0.2, 1 / 1.4).mul(cracks).mul(1.4))
       }
-      const level: GroundNode = local
-        ? max(select(h.lessThan(3.0), profile(h), float(0)), select(local, profile(hl!).mul(float(contact!.y)), float(0)))
+      // A low beach can stay within a metre of the sea for a long way.
+      // Match the molten contact at zero, then let the dry plates show.
+      const beach = biomeFire
+        ? invHermite(h.mul(mid.mul(.9).add(1).clamp(.5, 1.5)), 0, 1 / .115).mul(0.3018)
         : profile(h)
+      const level: GroundNode = local
+        ? max(select(h.lessThan(3.0), beach, float(0)), select(local, profile(hl!).mul(float(contact!.y)), float(0)))
+        : beach
       out.assign(level.mul(sin(time.mul(0.9).add(pN.x.mul(0.13)).add(pN.z.mul(0.11))).mul(0.12).add(0.95)))
     })
     return out
@@ -4222,6 +4238,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     }
     const crack = crackDark(), hollow: GroundNode = crack ? float(bakedAo).mul(float(1).sub(crack.mul(FAULT_CRACK.shade))) : bakedAo
     // Restore the original graph only when leaving a glazed or a cracked variant.
+    let bankReturn: GroundNode | undefined
     let ownAo = crack ? skipInNormalsPrePass(hollow, float(1)) : groundAo
     curFireGlass = float(0)
     curFireNatural = float(0)
@@ -4253,6 +4270,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const contact = glass.mul(loam.w).toVar()
       material.roughnessNode = mix(float(material.roughnessNode as GroundNode), slab.rough, glass).add(contact.mul(1.6)).min(1)
       ownAo = skipInNormalsPrePass(hollow.mul(float(1).sub(glass.mul(slab.crack).mul(.87)).sub(contact.mul(1.2))), float(1))
+      // The bank bounce includes a constant return from black basalt.
+      // Let the exposed facets catch it, but keep it out of deep joints.
+      bankReturn = mix(float(1), slab.tone.clamp(.08, 1.8), glass)
       curFireGlass = glass.mul(curRift.w.min(1))
       curFireNatural = natural
     }
@@ -4295,7 +4315,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const contactGloss = biomeLava && rich
       ? (h: GroundNode, weight: GroundNode) => max(invHermite(h, 1, 1 / 11).mul(weight).sub(invHermite(aboveSea, 1, 1 / 11)), 0).mul(glow).mul(0.12)
       : undefined
-    const bank = bankGround(p, surfaceNormal, camDist, material.colorNode, material.roughnessNode, time, contactGloss, biomeFire)
+    const bank = bankGround(p, surfaceNormal, camDist, material.colorNode, material.roughnessNode, time, contactGloss, biomeFire, bankReturn)
     material.colorNode = bank.colour
     material.roughnessNode = bank.roughness
     material.emissiveNode = buildBaseEmissive(biomeLava, biomeSeam, biomeSnow, biomeRouteLook, includeDecking, biomeKalraith, bank.contact).add(bank.light)
@@ -4370,7 +4390,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   /** Choose the beds this ground is built with. What a level sheds later is a uniform (uBedShow), not a choice here. */
   const chooseBeds = (): void => {
     bedBreakOn = wantBedBreak()
-    bedBlocks = bedBreakOn && geologyStyle(bedLook).seam <= 0
+    bedBlocks = geologyStyle(bedLook).seam <= 0
     uBandBreak.value = bedBreakOn ? 1 : 0
   }
   const rebuild = () => {
@@ -4605,8 +4625,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             bed: broken ? broken.x : bedHeight.add(sin(bedHeight.mul(uneven.k).add(uneven.p)).mul(uneven.a)),
             // A few centimetres either side of a bed's edge, two pixels at least, a quarter of the bed at most.
             bedFade: min(biomeMars ? fadeMetres.mul(MARS_BEDS.perMetre) : fadeMetres.div(broken ? geologyRock.x.mul(broken.y) : geologyRock.x), 0.25),
-            // A level that sheds the cliff geology in play hides the beds by its uniform. Mars always paints its strata.
-            bedsDrawn: biomeMars || (geologyOn && uGeology.greaterThan(0.5)),
+            // Switching texture tiles at each bed would redraw the contours on unlayered rock.
+            bedsDrawn: biomeMars || (!bedBlocks && geologyOn && uGeology.greaterThan(0.5)),
             // Frost and snow lie over the pack as the generated ground painted them.
             natural: natural.mul(terrainPbrPackReady(biomeLayeredPack)).mul(biomeSnow ? float(1).sub(base.snow) : float(1)),
             // Nothing is wet beside lava or a frozen sea.

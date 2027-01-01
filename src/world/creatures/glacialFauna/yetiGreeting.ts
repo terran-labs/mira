@@ -15,6 +15,7 @@ type Point = { x: number; z: number }
 type Mark = Point & { yaw: number }
 const gap = (a: Point, b: Point) => hypot(a.x - b.x, a.z - b.z)
 const rise = 1.55
+export const GIFT_LIFT_SECONDS = 1.96
 
 /** A vehicle may be parked across a lane. Check its oriented footprint:
  * the round traffic envelope is wider than both the truck and the aisle. */
@@ -74,6 +75,54 @@ export class Greeting {
   readonly guest = { x: 0, z: 0 }
   mark: Point
   leaving = Infinity
+  lead = false
+  delivering = false
+  presenting = false
+  private giftSeat?: Point
+  private depart = -Infinity
+  private readonly landingMark = { x: 0, z: 0 }
+
+  deliver(x: number, z: number, side: number, t: number, presenting = false, waitForAisle = false) {
+    this.delivering = true
+    this.presenting = presenting
+    this.lead = false
+    this.leaving = Infinity
+    this.guest.x = x
+    this.guest.z = z
+    const { approach: a, hearth: h } = this.site
+    if (presenting) {
+      // A greeter may already be rising when the parcel is requested.
+      // Finish lifting the box before the first stride toward the guest.
+      if (!waitForAisle) this.depart = t + GIFT_LIFT_SECONDS
+      // Sit beside the guest, outside the fire stones. Keep the box
+      // clear of the lowering hands and the visitor's walk to the seat.
+      const u = (x - h.x)*a.z - (z - h.z)*a.x
+      const across = side * min(3.35, max(.95, side * u + 2.45))
+      const along = max(2.95, Math.sqrt(3.62**2 - across**2))
+      this.mark = { x: h.x + a.x*along + a.z*across, z: h.z + a.z*along - a.x*across }
+      if (waitForAisle) {
+        // A crossing carrier swings the full cushion through the aisle.
+        // Pause outside that arc until both hands start lowering it.
+        this.giftSeat = this.mark
+        this.mark = { x: h.x + a.x*3.75 + side*a.z*3.76, z: h.z + a.z*3.75 - side*a.x*3.76 }
+      }
+    } else {
+      // The smaller right aisle helper reaches outward from the far
+      // quarter of the cushion. Larger coats need the outside arc.
+      const inside = this.one.index === 6
+      const along = inside ? -.55 : .99, across = side * (inside ? 1.03 : .48)
+      this.mark = { x: x + a.x*along + a.z*across, z: z + a.z*along - a.x*across }
+    }
+    this.gate = true
+    if (this.stage === 'welcome') this.change('approach', t)
+  }
+
+  joinGuest(t: number) {
+    if (!this.giftSeat) return
+    this.mark = this.giftSeat
+    this.giftSeat = undefined
+    if (this.stage === 'welcome') this.change('approach', t)
+  }
 
   constructor(readonly one: Resident, readonly side: number, readonly start: number, readonly site: YetiGathering) {
     const seat = site.seats[one.index]
@@ -107,12 +156,9 @@ export class Greeting {
     const door = point(lane * 2.55, 4.18)
     if (!back && along(p) >= 3.9 || back && gap(p, door) < .42) this.gate = true
     const goal = !this.gate && along(home) < 3 ? door : back ? home : mark
-    const d = gap(p, goal)
     const face = back ? home.yaw : atan2(guest.z - p.z, guest.x - p.x)
-    const dir = atan2(goal.z - p.z, goal.x - p.x)
     const period = .54 * Math.sqrt(scale)
     const stride = min(.52 * scale, period * .97)
-    const reach = min(d, stride)
     const free = (q: Point) => {
       if (gap(q, h) < 2 + radius) return false
       const u = across(q), v = along(q)
@@ -124,6 +170,39 @@ export class Greeting {
       }
       return clearOfCars(q, radius, obstacles, size, h.y)
     }
+    if (this.presenting && !back && !free(goal) && gap(p, goal) < .65 && free(p)) {
+      // A neighbouring coat can occupy the precise mark. Accept the
+      // last clear double support instead of circling it indefinitely.
+      goal.x = p.x
+      goal.z = p.z
+    }
+    if (this.delivering && !this.presenting && !back) {
+      // The two greeters can leave different gaps in the aisle. Pick a
+      // reachable stance on the near arc of the seat at double support.
+      // Once in reach, finish turning in place instead of circling a coat.
+      const separation = gap(guest, p)
+      if (separation >= .92 && separation <= 1.2 && free(p)) {
+        goal.x = p.x
+        goal.z = p.z
+      } else if (!free(goal)) {
+        const q = this.landingMark
+        let best = Infinity
+        for (let k = -5; k <= 5; k++) {
+          const fwd = 1.07 * cos(k * .21), side = 1.07 * sin(k * .21)
+          q.x = guest.x + fwd * a.x + side * a.z
+          q.z = guest.z + fwd * a.z - side * a.x
+          const score = gap(q, p)
+          if (score < best && free(q)) {
+            best = score
+            goal.x = q.x
+            goal.z = q.z
+          }
+        }
+      }
+    }
+    const d = gap(p, goal)
+    const reach = min(d, stride)
+    const dir = atan2(goal.z - p.z, goal.x - p.x)
     let dx = 0, dz = 0, yaw = dir
     if (d > .001) {
       for (let k = 0; k <= 10; k++) {
@@ -138,6 +217,16 @@ export class Greeting {
     // Lead the turn with the eyes. Step round on the spot for the large
     // angles, then roll onto the final heading over the last metre.
     if (goal !== door) yaw += angle(face - yaw) * (1 - smooth(d, .04, 1.18))
+    if (this.presenting && !this.giftSeat && !back) {
+      // Turn the parcel toward the guest as the last foot comes down.
+      const toward = Math.sign(across(guest) - across(mark))
+      const offer = atan2(a.z - a.x*toward, a.x + a.z*toward)
+      yaw += angle(offer - yaw) * (1 - smooth(d, 0, 1))
+    } else if (this.delivering && !this.presenting && one.index === 6) {
+      // Retrace the short side-step without turning away from the guest.
+      yaw = atan2(guest.z - mark.z, guest.x - mark.x)
+      if (back) yaw += angle(home.yaw - yaw) * (1 - smooth(d, 0, .95))
+    }
     const turn = angle(yaw - p.yaw)
     if (abs(turn) > .96) dx = dz = 0
     this.lastPace = this.pace
@@ -161,10 +250,11 @@ export class Greeting {
   pose(t: number, family: Resident[], obstacles: readonly WorldPerson[], size: number) {
     const { one, start } = this
     const { pose, ground, member } = one
-    if (this.stage === 'rise' && t >= start + rise) this.change('approach', start + rise)
+    const ready = max(start + rise, this.depart)
+    if (this.stage === 'rise' && t >= ready) this.change('approach', ready)
     if (this.stage !== 'return' && this.stage !== 'sit' && t >= this.leaving && t >= start + rise) {
       this.change('return', t)
-      this.gate = gap(this.to, this.home) < .05
+      this.gate = (this.delivering && !this.presenting && one.index === 6) || gap(this.to, this.home) < .05
     }
     if (this.stage === 'approach' || this.stage === 'return') {
       if (!this.duration) this.next(t, family, obstacles, size)
@@ -181,8 +271,10 @@ export class Greeting {
     pose.stride = (this.step + f) / 2 - .36
     pose.moving = this.stage === 'approach' || this.stage === 'return'
     pose.gait = pose.moving ? member.spec.species.walk : undefined
+    const atGuest = this.presenting && !this.giftSeat && this.stage === 'welcome'
     pose.rest = this.stage === 'rise' ? 1 - smooth(t - start, .14, rise) :
-      this.stage === 'sit' ? smooth(t - this.since, 0, rise) : 0
+      this.stage === 'sit' ? smooth(t - this.since, 0, rise) :
+      atGuest ? smooth(t - this.since, 0, 1.18) : 0
     pose.graze = pose.drink = pose.look = 0
     pose.sway.led = undefined
     for (let i = 0; i < 2; i++) {
@@ -238,8 +330,14 @@ export function hearthWelcome(site: YetiGathering, family: Resident[], size: num
       here.z = h.z + delta(h.z, guest.z)
       lastSeen = t
     }
+    // A direct invitation to the fire may have no visitor in the aisle.
+    // Let its carrier finish returning even after Rey has walked away.
+    for (const one of family) {
+      const g = one.greeting
+      if (g?.delivering && g.stage === 'sit' && t > g.since + rise) one.greeting = undefined
+    }
     if (visitor === undefined) {
-      if (!guest) return
+      if (!guest || family.some(one => one.greeting?.delivering)) return
       const left = ready(family[9])
       const first = family[left ? 9 : 8]
       if (!ready(first)) return
@@ -253,6 +351,7 @@ export function hearthWelcome(site: YetiGathering, family: Resident[], size: num
       visitor = guest.id
       const side = left === (second === opposite) ? -1 : 1
       first.greeting = new Greeting(first, side, t + .38, site)
+      first.greeting.lead = true
       second.greeting = new Greeting(second, -side, t + (second === opposite ? .74 : 1.35), site)
     }
     if (guest && pair && gap(pair.origin, here) > .36) pair = places(site, here, vehicles, size) ?? pair
@@ -260,6 +359,7 @@ export function hearthWelcome(site: YetiGathering, family: Resident[], size: num
       const g = one.greeting
       if (!g) continue
       if (g.stage === 'sit' && t > g.since + rise) { one.greeting = undefined; continue }
+      if (g.delivering) continue
       if (guest && pair && g.leaving === Infinity) {
         g.mark = g.side < 0 ? pair.left : pair.right
         g.guest.x = here.x; g.guest.z = here.z
