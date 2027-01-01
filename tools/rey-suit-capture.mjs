@@ -1,4 +1,4 @@
-// Submit with nexus-queue.py add --here capture <commit> rey-study-2002 --limit 300 -- 'node tools/rey-suit-capture.mjs'
+// Submit with nexus-queue.py add --needs none --here capture <commit> rey-study-2002 --limit 300 -- 'node tools/rey-suit-capture.mjs'
 import { chromium } from 'playwright-core'
 import { execFileSync } from 'node:child_process'
 import { writeFile } from 'node:fs/promises'

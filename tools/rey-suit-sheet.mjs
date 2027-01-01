@@ -56,7 +56,8 @@ function settle(scene) {
   rig.setCollarLight(.7)
   const pose = { dt: 1 / 60, speed: 0, forwardSpeed: 0, lateralSpeed: 0, verticalSpeed: 0,
     steer: 0, grounded: true, boardBlend: 0, bankRad: 0, glideBlend: 0, towed: false,
-    crouch: 0, look: { right: .18, up: .02 }, wind: { x: .55, y: 0, z: .1 } }
+    // A quartering breeze lifts the hem clear of the articulated sleeve.
+    crouch: 0, look: { right: .18, up: .02 }, wind: { x: -3, y: 1, z: 3 } }
   const trace = []
   for (let i = 0; i < 120; i++) {
     rig.update({ ...pose, reset: i === 0 })
@@ -82,7 +83,10 @@ function cameras(rig) {
   const bounds = new T.Box3().setFromPoints(points)
   const framing = panels.map(p => {
     const camera = new T.PerspectiveCamera(20, p.w / h, .04, 85)
-    const pivot = new T.Vector3(0, p.close ? bounds.max.y - .435 : bounds.max.y * .5, p.close ? -.075 : 0)
+    // Rey rests on one hip. Track its lateral offset to keep both shoulders in the portrait.
+    const pivot = p.close
+      ? new T.Vector3(rig.pelvis.getWorldPosition(new T.Vector3()).x, bounds.max.y - .435, -.075)
+      : new T.Vector3(0, bounds.max.y * .5, 0)
     const d = p.close ? 3.4 : 5.4
     const angle = p.yaw * Math.PI / 180, tilt = p.pitch * Math.PI / 180
     camera.position.set(Math.sin(angle) * Math.cos(tilt), Math.sin(tilt), -Math.cos(angle) * Math.cos(tilt))
