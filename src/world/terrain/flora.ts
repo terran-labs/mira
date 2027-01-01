@@ -26,6 +26,7 @@ import { fireflyGlades, wildflowers } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import { volcanicBlooms, volcanicInk, volcanicLight } from './volcanicPalette'
 import { packTrackFoot } from './swish'
+import { frangipani, hibiscus, ixora, shoreBell, mireCaps, mireSedge } from './tropicMireShapes'
 import { sierraCushion, sierraFern, sierraHeathMat, sierraLitter, sierraMeadowClump, sierraRush, sierraShrub, sierraSward } from './elevationUndergrowth'
 import { seaLevel } from '../seaLevel'
 import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
@@ -1366,25 +1367,25 @@ function isleWildflowers(): FlowerKind[] {
   const stemCol = 0x2e6a1c
   return [
     {
-      name: 'frangipani', shape: withFar((far) => flowerTuft(0.36, 3, 5, 0.12, stemCol, 0xffd23a, far, { head: { cup: 1.3, fill: 1, broad: 0.62 }, turn: 1.1 })),
+      name: 'frangipani', shape: frangipani(withFar((far) => flowerTuft(0.36, 3, 5, 0.12, stemCol, 0xffd23a, far, { head: { cup: 1.3, fill: 1, broad: 0.62 }, turn: 1.1 }))),
       palette: [0xffffff, 0xfff0a0, 0xffffff, 0xff9ab0],
       weight: () => 1,
     },
     {
       // Hibiscus: two big deep cups, inland where the turf is lush.
-      name: 'hibiscus', shape: withFar((far) => flowerTuft(0.4, 2, 5, 0.15, stemCol, 0xffe27a, far, { head: { cup: 2.3, fill: 1.08, broad: 0.7 }, turn: 2.6 })),
+      name: 'hibiscus', shape: hibiscus(withFar((far) => flowerTuft(0.4, 2, 5, 0.15, stemCol, 0xffe27a, far, { head: { cup: 2.3, fill: 1.08, broad: 0.7 }, turn: 2.6 }))),
       palette: [0xff5a4a, 0xff3a7a, 0xffb02a, 0xff7a5a],
       weight: (c) => 0.5 + 1.2 * smooth(0.4, 0.7, c.region),
     },
     {
       // Ixora: tight domes of small stars.
-      name: 'ixora', shape: withFar((far) => umbel(0.38, 7, stemCol, far, 0.34)),
+      name: 'ixora', shape: ixora(withFar((far) => umbel(0.38, 7, stemCol, far, 0.34))),
       palette: [0xff4a3a, 0xffd23a, 0xffffff, 0xff7a2a],
       weight: (c) => 0.5 + smooth(0.5, 0.75, c.patch),
     },
     {
       // Shore bells, toward the sea.
-      name: 'shore bell', shape: withFar((far) => bellflower(0.36, stemCol, far)),
+      name: 'shore bell', shape: shoreBell(withFar((far) => bellflower(0.36, stemCol, far))),
       palette: [0xb060e0, 0xff8ad0, 0xffffff, 0x8a7af0],
       weight: (c) => 0.4 + 1.2 * c.flow,
     },
@@ -1949,7 +1950,7 @@ function swampLayers(): LayerSpec[] {
   return [
     {
       // Low olive sedge in clumps over the mud.
-      n: 176, spacing: 0.8, shade: true, region: false, stands: 'leaves', ...grass(6, 0.36, 0x262a10, 0x8a9440, { width: 0.026, curl: 0.1 }),
+      n: 176, spacing: 0.8, shade: true, region: false, stands: 'leaves', ...mireSedge(grass(6, 0.36, 0x262a10, 0x8a9440, { width: 0.026, curl: 0.1 })),
       grow(c, h, out) {
         const roll = unit(h, 2)
         if (roll > 0.6 + 0.4 * c.flow && roll > 0.6 + 0.4 * smooth(0.4, 0.7, c.patch)) return
@@ -1974,7 +1975,7 @@ function swampLayers(): LayerSpec[] {
     },
     {
       // Glowcaps in the damp hollows: teal, now and then a sickly green.
-      n: 80, spacing: 1.6, geometry: glowcaps(), clumps: false, region: false, stands: 'stalks',
+      n: 80, spacing: 1.6, geometry: mireCaps(glowcaps()), clumps: false, region: false, stands: 'stalks',
       grow(c, h, out) {
         const roll = unit(h, 22)
         const damp = 0.5 * (0.5 + 0.5 * c.flow)
