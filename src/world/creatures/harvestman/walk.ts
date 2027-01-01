@@ -128,10 +128,15 @@ export function walkingStudy(pairs: 3 | 4 = 4, ground: CreatureGround = bank, ca
       if (bankSide==='path') for (let j=0;j<pose.feet.length;j++) {
         const foot=pose.feet[j]
         if (!probes.includes(j)) foot.z=narrow(foot.x,foot.z)
-        else if (foot.z>0 && Math.abs(foot.x)<1.3 && Math.abs(pose.hz)<.001) {
-          // The second pair taps the crest before committing a supporting foot.
-          const feel=1-T.MathUtils.smoothstep(Math.abs(foot.x),.12,1.12)
+        else if (foot.z>0 && Math.abs(pose.hz)<.001) {
+          // Sweep the long pair sideways towards the crest on a circular
+          // arc. Lengthening the stroke here would leave the surveyed lane.
+          const span=Math.hypot(foot.x-pose.x,foot.z)
+          const along=Math.sqrt(span*span-1.05**2)
+          const feel=1-T.MathUtils.smoothstep(Math.abs(pose.x+along*pose.hx),.12,1.04)
+          if (!feel) continue
           foot.z+=(1.05-foot.z)*feel
+          foot.x=pose.x+pose.hx*Math.sqrt(span*span-foot.z*foot.z)
           foot.y=ground(foot.x,foot.z)+foot.lift
         }
       }

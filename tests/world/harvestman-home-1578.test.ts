@@ -36,7 +36,7 @@ function bank(seed:number) {
   const grove={waterAt:liquid,...mirePlants(sampler,liquid,grottos),grottos}
   const clear=animalGround(data),arrival=new Arrival(data,sampler,clear)
   const ctx={data,sampler,arrival,clear,liquidHeightAt:liquid,grove,asMade:{grove},
-    garden:{layout:()=>grottos,plantGarden:()=>true}} as WorldFaunaContext
+    game:{} as WorldFaunaContext['game'],garden:{layout:()=>grottos,tend(){},lantern(){},plantGarden:()=>true}} as WorldFaunaContext
   const garden=drain(laidBedSteps(ctx)),pool=drain(poolSteps(ctx,garden)),lilies=drain(lilyPools(ctx))
   const home=drain(crossingSteps(ctx,{garden,pool,lilies}))
   if (!home) throw Error('No dry harvestman bank beside the Mire')
