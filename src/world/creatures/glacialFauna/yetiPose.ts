@@ -69,6 +69,8 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild)
   function animate(t: number, v: YetiLook) {
     const sit = clamp(v.sit, 0, 1), pace = clamp(v.pace, 0, 1)*(1-sit), carry = clamp(v.carry, 0, 1)
     const huddle = v.huddle*(1-carry), play = v.play*(1-sit)*(1-pace)*(1-carry), wave = v.wave*(1-pace)*(1-carry)
+    const beat = v.replyBeat ?? 0
+    const reply = v.replyBeat === undefined ? 0 : wave
     const step = 2*PI*v.stride, sway = sin(step+.43)*pace, twist = cos(step-.29)*pace
     const breath = sin(1.26*t+.26*sin(.54*t))
     const bounce = play * (.5+.5*sin(3.3*t)) ** 2
@@ -157,6 +159,17 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild)
       if (forest) foot.rotation.x = -.22*hello*sin(t*3.2-.56)
       fingers.rotation.z = .28+.49*lifting-.22*hello+.07*sin(t*1.38)
       thumb.rotation.x = -s*(.19+.32*lifting)
+      if (s > 0 && reply) {
+        // Two successive arcs bring the palm up beside the face. The
+        // wrist trails the elbow, with fingers uncurling on the upstroke.
+        clavicle.rotation.x = -.34 * reply
+        upper.rotation.set(-lerp(.19, 1.16 + .08 * sin(beat), reply), 0, lerp(fwd, .45, reply))
+        lower.rotation.set(-reply * (1.44 + .27 * sin(beat - .35)), .58 * sit * (1 - reply), lerp(bend, -.24, reply))
+        foot.rotation.set(-.43 * reply * sin(beat - .92), lerp(.46, .19 * cos(beat), reply),
+          lerp(.13 - .84 * sit, -.18 + .12 * sin(beat - .65), reply))
+        fingers.rotation.z = lerp(.28 + .07 * sin(t * 1.38), .04 + .05 * cos(beat - 1), reply)
+        thumb.rotation.x -= .45 * reply
+      }
     }
   }
   return { posture, animate }
