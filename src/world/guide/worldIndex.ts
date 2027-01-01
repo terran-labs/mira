@@ -11,13 +11,13 @@
  * Pure: no renderer and no DOM.
  */
 import { wrapCoord, wrapDelta, wrapDistance } from '../../../shared/wrap'
-import type { Terrain, TerrainLandmark } from '../Terrain'
+import type { GatheringSite, Terrain, TerrainLandmark } from '../Terrain'
 import { floeInside } from '../terrain/floes/shape'
 import { LEAD_KIND, leadEdgeAt } from '../terrain/seaLeads'
 import type { FamilyMark, WildlifeSource } from '../wildlifeRegistry'
 import type { GeographyKind } from './geography'
 
-export type FindGroup = 'creature' | 'driver' | 'cave' | 'peak' | 'base' | 'water' | 'landmark' | 'exit'
+export type FindGroup = 'gathering' | 'creature' | 'driver' | 'cave' | 'peak' | 'base' | 'water' | 'landmark' | 'exit'
 
 export interface WorldFind {
   /** Stable while the world stands, so a pinned row knows itself. */
@@ -26,6 +26,8 @@ export interface WorldFind {
   /** What it is, when the name does not say: "Mountain", "Space base". */
   kind: string
   group: FindGroup
+  /** A meeting place that also belongs in its original map category. */
+  gathering?: boolean
   /** Everything it answers to, lower case, besides its name. */
   words: string
   x: number
@@ -49,6 +51,7 @@ export interface WorldFind {
 
 /** The quick filters under an empty Find. */
 export const FIND_CHIPS: readonly { id: string; label: string; groups: readonly FindGroup[] }[] = [
+  { id: 'gatherings', label: 'Gatherings', groups: ['gathering'] },
   { id: 'exit', label: 'Way out', groups: ['exit'] },
   { id: 'creatures', label: 'Creatures', groups: ['creature'] },
   { id: 'caves', label: 'Caves', groups: ['cave'] },
@@ -243,15 +246,27 @@ const SEA_ICE_WORDS = 'frozen ocean'
 /** What a slab adrift answers to besides its name: the owner looks for one by "sheet", "ice sheet" and "glacier" (#1277). */
 const SLAB_WORDS = 'sheet glacier pack drift drifting iceberg berg'
 
-export type FindTerrain = Pick<Terrain, 'size' | 'heightAt'> & Partial<Pick<Terrain, 'wrapSize' | 'landmarks' | 'yetiHarp' | 'geography' | 'liquidLevelAt' | 'liquidKindAt' | 'liquidBodyAt' | 'isInsideEnclosureAt' | 'materializationPoint' | 'seaLeads' | 'isSeaIceAt' | 'seaFloes' | 'floeTopAt'>>
+export type FindTerrain = Pick<Terrain, 'size' | 'heightAt'> & Partial<Pick<Terrain, 'wrapSize' | 'landmarks' | 'gatheringSites' | 'geckoRaves' | 'yetiHarp' | 'geography' | 'liquidLevelAt' | 'liquidKindAt' | 'liquidBodyAt' | 'isInsideEnclosureAt' | 'materializationPoint' | 'seaLeads' | 'isSeaIceAt' | 'seaFloes' | 'floeTopAt'>>
+
+const GATHERINGS: Record<GatheringSite['kind'], readonly [string, string, string, number]> = {
+  hearth: ['Yeti Campfire', 'Village hearth', 'yeti camp family fire', 12],
+  town: ['Town Plaza', 'Rift colony', 'town centre hub settlement', 24],
+  port: ['Spaceport', 'Rift colony', 'space port landing pad', 30],
+  choir: ['Chime Choir', 'Ash court', 'singers sanctuary music glass', 14],
+}
 
 /** The fixed places of a world. Call again when the terrain regenerates. */
-export function placeFinds(terrain: FindTerrain & Pick<Terrain, 'geckoRaves'>): WorldFind[] {
+export function placeFinds(terrain: FindTerrain): WorldFind[] {
   const out: WorldFind[] = []
   for (const { x, y, z, kind } of terrain.geckoRaves ?? []) {
-    if (kind !== 'cave') continue
+    if (kind !== 'cave' || !Number.isFinite(x + y + z)) continue
     out.push({ id: 'geckos:' + x + ':' + z, name: 'Gecko Rave', kind: 'Tidal Cathedral',
-      group: 'creature', words: CREATURE_WORDS + ' tidal cathedral geckos lizard music dj dancing beatbox moss cave rave', x, y, z, radius: 8 })
+      group: 'gathering', words: 'gathering tidal cathedral geckos lizard music dj dancing beatbox moss cave rave', x, y, z, radius: 8 })
+  }
+  for (const { kind: site, x, y, z } of terrain.gatheringSites?.() ?? []) {
+    if (!Number.isFinite(x + y + z)) continue
+    const [name, kind, words, radius] = GATHERINGS[site]
+    out.push({ id: `gathering:${site}:${x}:${z}`, name, kind, group: 'gathering', words: 'gathering ' + words, x, y, z, radius })
   }
   for (const g of terrain.geography?.() ?? []) {
     const [kind, group, words] = GEOGRAPHY[g.kind]
@@ -272,7 +287,9 @@ export function placeFinds(terrain: FindTerrain & Pick<Terrain, 'geckoRaves'>): 
       name = cave[0]; words = `${cave[1]} underground entrance`; group = 'cave'; radius = 14
     } else [name, group, words, radius] = l.built ? BUILT : LANDMARKS[l.kind ?? 'monument']
     if (group === 'base' && !l.built) words += ' space base spacebase settlement colony spaceport'
-    out.push({ id: `mark:${l.kind}:${Math.round(l.x)}:${Math.round(l.z)}`, name, kind: name, group, words, x: l.x, y, z: l.z, radius })
+    const gathering = !!l.redwoodHome || l.kind === 'skyfloor' || l.kind === 'sanctuary'
+    if (gathering) words += ' gathering'
+    out.push({ id: `mark:${l.kind}:${Math.round(l.x)}:${Math.round(l.z)}`, name, kind: name, group, gathering, words, x: l.x, y, z: l.z, radius })
   }
   const harp = terrain.yetiHarp?.()
   if (harp) out.push({ id: `harp:${Math.round(harp.x)}:${Math.round(harp.z)}`, name: 'Ice harp', kind: 'Yeti camp', group: 'landmark',
@@ -549,7 +566,9 @@ export function searchFinds(finds: readonly WorldFind[], query: string, from: { 
   // Preserve nearest-first category searches (including burrows among caves).
   // A species named directly beats a nearer animal sharing a nickname.
   const species = (e: typeof near[number]) => e.find.group === 'creature' && e.rank === 3 ? 1 : 0
-  return near.sort((a, b) => aside(a) - aside(b) || species(a) - species(b)).slice(0, limit).map(e => e.find)
+  // A crowd of nearby geckos must never push the named venue out of the modal's six results.
+  const venue = (e: typeof near[number]) => Number(e.find.group === 'gathering' && e.rank <= 1)
+  return near.sort((a, b) => venue(b) - venue(a) || aside(a) - aside(b) || species(a) - species(b)).slice(0, limit).map(e => e.find)
 }
 
 const POINTS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const
