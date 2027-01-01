@@ -174,13 +174,18 @@ export function* harvestmanSteps(ctx: WorldFaunaContext, others: OtherHomes = {}
     const x = game.isPaused || t===shown ? current.x : clock.predict(t)
     const at = family[0].cross ? along(bank,x,0) : familyMark()
     if (!at) return
-    const aim = along(bank,0,-1.1)
-    const lens = along(bank,0,-6.9)
+    // A narrow lens across the path can look straight between the three.
+    // Look down its length from the little one's end, keeping both turns
+    // and the two resting seats in view even when the walker is moving.
+    const aim = along(bank,0,-1.68)
+    const lens = along(bank,0,-Math.min(6.85,away(bank.parking)-3.2))
+    const portrait = along(bank,4.12,-1.68)
     const y = (p:{x:number;z:number}) => sampler.heightAt(p.x,p.z)
     const herd = family.slice(1).filter(a=>!a.absent).map(({actor,seat})=>({x:actor.x,z:actor.z,y:y(actor),tall:1.5*seat.scale}))
-    return { ...at,y:y(at),hx:bank.dz,hz:-bank.dx,tall:1.5,long:2*SPAN,keep:8,herd,
+    return { ...at,y:y(at),hx:bank.dz,hz:-bank.dx,tall:1.5,long:2*SPAN,keep:8,within:NOTICE,herd,
       about:()=>({home:bank.x,hour:12,way:[along(bank,-2.88,0),bank,along(bank,2.88,0)],wayRoom:SPAN,
-        view:{entry:bank.parking,eye:{...lens,y:y(lens)+1.65},aim:{...aim,y:y(aim)+.68},halfWidth:SPAN}}) }
+        view:{entry:bank.parking,eye:{...lens,y:y(lens)+2.35},portraitEye:{...portrait,y:y(portrait)+6.9},
+          aim:{...aim,y:y(aim)+.68},halfWidth:SPAN}}) }
   }
   function dispose() {
     if (disposed) return

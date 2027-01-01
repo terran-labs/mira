@@ -4,7 +4,7 @@ import { setDayClock } from '../../src/world/sky/dayCycle'
 import { setWorldPeople } from '../../src/world/people'
 import { forEachWildlife } from '../../src/world/wildlifeRegistry'
 import { creatureFinds, searchFinds } from '../../src/world/guide/worldIndex'
-import { meetReply } from '../../src/world/creatures/meet'
+import { meetReply, meetThrough } from '../../src/world/creatures/meet'
 import { harvestmanSteps } from '../../src/world/creatures/harvestman'
 import { crossingClock, openingPlaces } from '../../src/world/creatures/harvestman/day'
 import { coatSteps } from '../../src/world/creatures/harvestman/coat'
@@ -179,10 +179,21 @@ it('links to all three at noon, lists them in Search, and holds their feet in a 
     const normal=new Vector3()
     const ground={heightAt,liquidHeightAt:ctx.liquidHeightAt,clear:ctx.clear,size,lavaAt:()=>false,
       upAt:(a:number,b:number)=>sampler.normalAt(a,b,normal).y}
-    for(const aspect of [1.6,.5]){
+    for(const aspect of [1.6,390/844]){
       const visit=meetReply('harvestman',ask,now,ground,aspect)
       if(!visit?.position) throw Error('No dry meeting')
       expect(visit.pose).toBeDefined()
+      // As the cover lifts the game asks again with the parked vehicle.
+      // Frame actual bodies, since an aim between them can be empty.
+      const start=meetReply('harvestman',ask,now,ground,aspect,[],0,visit.position)
+      if(!start?.pose || !start.position) throw Error('Lost the lens after parking')
+      expect(wrapDistance(start.position.x,start.position.z,home.x,home.z,size)).toBeLessThan(ask(now)!.within!)
+      for(const pt of [along(home,-2.88),along(home,2.88),...home.seats.slice(1).map(s=>along(home,s.x,s.z))]){
+        const screen=meetThrough(start.pose,pt.x,heightAt(pt.x,pt.z)+.65,pt.z,aspect,size)
+        expect(screen.ahead).toBeGreaterThan(0)
+        expect(Math.abs(screen.at-.5)).toBeLessThan(.47)
+        expect(Math.abs(screen.up-.5)).toBeLessThan(.35)
+      }
       console.log('ARRIVAL',JSON.stringify({aspect,car:visit.position,eye:visit.pose}))
     }
     const list=creatureFinds([forEachWildlife],home,size)
