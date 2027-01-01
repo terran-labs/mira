@@ -61,6 +61,7 @@ function acrossRamp(p:Pose,site:Site,m:Move,rock:SlabPlan,ground:Ground,size:num
     // At the sides the sand and ramp need not meet at the same height.
     return sand+Math.max(0,ramp-sand)*ease((foot.u+.16-u)/.16)
   }
+  p.palmGround=surface
   const back=-.10*size, front=.23*size, side=.09*size
   const a=surface(back,-side), b=surface(back,side)
   const l=surface(front,-side), r=surface(front,side)
@@ -136,7 +137,8 @@ export function stand(p:Pose, site:Site, move:Move, t:number, ground:Ground, wat
     p.slopeZ=weight && weight*(ground(x-.14*dz,z+.14*dx)-ground(x+.14*dz,z-.14*dx))/.28
   }
   p.rise=rise
-  p.palmGround=rise<1 && (!p.onStone || (rock && move.u>rock.ramp.foot.u-.35)) ? ground : undefined
+  // The rig asks for the support below each palm in body axes, in metres.
+  p.palmGround=rise<1 && !p.onStone ? (u,v)=>ground(x+dx*u-dz*v,z+dz*u+dx*v) : undefined
   if (rock) acrossRamp(p,site,move,rock,ground,size)
   const flat=.035+.082*move.nod+.06*p.run+.13*p.press-.294*p.stretch+.31*p.scan-.045*p.rest
   p.pitch=flat+(1.04-flat)*rise

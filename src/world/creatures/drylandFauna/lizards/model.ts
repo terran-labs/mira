@@ -137,6 +137,10 @@ export function basilisk(root: T.Group, rider=false) {
   const fade=new PoseFade([hip,ribs,neck,head,...tail],[hip.position])
   const contact=rider ? boardPose(root,frame,head) : undefined
   const shoulder=V(), palm=V()
+  function beneath(floor:NonNullable<Pose['palmGround']>,cm:number,x:number,y:number,z:number) {
+    palm.set(x,y,z).multiplyScalar(cm).applyQuaternion(frame.quaternion)
+    return floor(palm.x,palm.z)-palm.y
+  }
   function pose(p: Pose, handling?:Handling, t?:number) {
     onSand(frame,p)
     const {hold=0,ride=0,turn=0,grip=0,seated=0}=handling??{}
@@ -217,11 +221,13 @@ export function basilisk(root: T.Group, rider=false) {
       } else if (l.fore) {
         // A running palm can land beyond the plane fitted to the feet.
         // Lift it vertically in world space before solving the elbow.
-        if (p.palmGround && !ride && !hold) {
-          const cm=frame.scale.x*root.scale.x, c=Math.cos(p.yaw), s=Math.sin(p.yaw)
-          palm.set(x,y,z).multiplyScalar(cm).applyQuaternion(frame.quaternion)
-          const h=p.palmGround(p.x+c*palm.x+s*palm.z,p.z-s*palm.x+c*palm.z)
-          const gap=h-p.y-palm.y
+        const floor=p.palmGround
+        if (floor && !ride && !hold) {
+          const cm=frame.scale.x*root.scale.x, c=Math.cos(wrist), s=Math.sin(wrist)
+          // The middle finger reaches 5 cm. The two outer fingers
+          // straddle a ridge even when the palm itself is clear.
+          const gap=Math.max(beneath(floor,cm,x,y,z),beneath(floor,cm,x+5*c,y+5*s,z),
+            beneath(floor,cm,x+2.72*c,y+2.72*s,z-3.08),beneath(floor,cm,x+2.72*c,y+2.72*s,z+3.08))-p.y
           if (gap>0) {
             const dy=gap/(cm*Math.hypot(1,p.slopeX,p.slopeZ))
             x+=dy*p.slopeX
