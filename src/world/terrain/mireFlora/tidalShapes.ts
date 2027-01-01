@@ -9,7 +9,7 @@ export type Floor = (x: number, z: number) => number
 
 // Packed with the colour of the tissue. The first component selects a sound
 // band or a moving surface, the second is the tip's freedom to bend.
-export const voice = { moss:0, bass:1, snap:2, hat:3, silk:4, water:5, fan:6, deck:7, mist:8, beam:9, stone:10 } as const
+export const voice = { moss:0, bass:1, snap:2, hat:3, silk:4, water:5, fan:6, deck:7, mist:8, beam:9, stone:10, wall:11, laser:12, current:13 } as const
 
 /** Shared rings, including the wrap from the last rib to the first. A whole
  * colony takes one pair of draws, for solid tissue and translucent membranes. */
@@ -28,6 +28,15 @@ export class Tissue {
     this.xyz.push(p.x,p.y,p.z)
     this.tint.setHex(colour).toArray(this.rgb,this.rgb.length)
     this.response.push(band,bend,light,alpha)
+  }
+  // The receiving patch uses the glass pass. Preserve the winding of the
+  // surveyed rock so the bounce cannot show through the back of a wall.
+  wall(a:Vector3,b:Vector3,c:Vector3) {
+    const k=this.xyz.length/3
+    this.vertex(a,0,0,voice.wall)
+    this.vertex(b,0,0,voice.wall)
+    this.vertex(c,0,0,voice.wall)
+    this.indices.push(k,k+1,k+2)
   }
   quad(a: Vector3,b: Vector3,c: Vector3,d: Vector3, colour: number, light: number, band: number) {
     const k=this.xyz.length/3

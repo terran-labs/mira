@@ -83,9 +83,10 @@ export function* circleSteps(sampler: HeightSampler, water: Water, _plants: read
     const inlet = toWorld(c, c.length, c.bend, { x: 0, z: 0 })
     if (!(sampler.heightAt(inlet.x,inlet.z) < water(inlet.x, inlet.z))) continue
     if (RINGS.some(([dx, dz]) => !(ground(x + dx, z + dz) > water(x + dx, z + dz) + .25))) continue
+    const probe = { x:0,z:0 }, sample = {value:0,skin:0}, coord = {s:0,t:0}
     const field = (u: number, v: number, h: number) => {
-      const p = toWorld(c, u, v, { x: 0, z: 0 })
-      return rockField(c, u, v, h, groundBefore(c, cell, size * .5, p.x, p.z), { value: 0, skin: 0 }).value
+      const p = toWorld(c, u, v, probe)
+      return rockField(c, u, v, h, groundBefore(c, cell, size * .5, p.x, p.z), sample).value
     }
     // Leave enough headroom for a hop, including at the edge of the moss.
     if ([0, 1, 2, 3, 4, 5, 6, 7].some(i => {
@@ -95,7 +96,7 @@ export function* circleSteps(sampler: HeightSampler, water: Water, _plants: read
     })) continue
     const site: Circle = { kind: 'cave', x, y, z, ground }
     site.canStand = (a,b,r) => {
-      const local = toLocal(c,a,b,{s:0,t:0})
+      const local = toLocal(c,a,b,coord)
       const h = ground(a,b)
       return h > water(a,b)+.25 && Math.abs(h-y) < .9 && field(local.s,local.t,h+.72) < -r
     }
