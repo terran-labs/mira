@@ -8,7 +8,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { curveOffset } from '../../../curve'
-import type { CavernPlacement } from '../cavernShape'
+import { floorAt, type CavernPlacement } from '../cavernShape'
 
 /** Width of a part, metres. Narrower parts hide more and cost more draws. */
 const PART = 40
@@ -35,12 +35,14 @@ export class RockPart extends THREE.Mesh {
 export interface Opening { x: number; y: number; z: number; radius: number; outX: number; outZ: number }
 
 const openings = new WeakMap<CavernPlacement, Opening[]>()
-/** The mouth and the shafts of a cave, in world metres. */
+/** The mouths and the shafts of a cave, in world metres, the mouths first. */
 export function openingsOf(c: CavernPlacement): readonly Opening[] {
   const known = openings.get(c)
   if (known) return known
+  const radius = Math.hypot(c.tunnelHalf, c.tunnelHeight / 2) + RIM, far = c.length
   const out = [
-    { x: c.x, y: c.y + c.tunnelHeight / 2, z: c.z, radius: Math.hypot(c.tunnelHalf, c.tunnelHeight / 2) + RIM, outX: -c.dirX, outZ: -c.dirZ },
+    { x: c.x, y: c.y + c.tunnelHeight / 2, z: c.z, radius, outX: -c.dirX, outZ: -c.dirZ },
+    ...(c.through ? [{ x: c.x + c.dirX * far, y: floorAt(c, far) + c.tunnelHeight / 2, z: c.z + c.dirZ * far, radius, outX: c.dirX, outZ: c.dirZ }] : []),
     ...(c.skylights ?? []).map(k => ({ x: k.worldX, y: k.rimY, z: k.worldZ, radius: k.radius + RIM, outX: 0, outZ: 0 })),
   ]
   openings.set(c, out)
@@ -48,10 +50,10 @@ export function openingsOf(c: CavernPlacement): readonly Opening[] {
 }
 
 /**
- * Cut `rock` into parts, its children from here on; the rock itself is no longer drawn. The part at the mouth, (x, z) in the
- * rock's own metres, comes last in the index, because the triangles that only cast follow there (`castAlso`).
+ * Cut `rock` into parts, its children from here on; the rock itself is no longer drawn. The triangles that only cast (`castAlso`)
+ * are those of the lips: they go with the part at the nearest of `mouths`, in the rock's own metres, and follow it in the index.
  */
-export function* cutRockSteps(rock: THREE.Mesh, x: number, z: number): Generator<void, RockPart[]> {
+export function* cutRockSteps(rock: THREE.Mesh, mouths: readonly { x: number; z: number }[]): Generator<void, RockPart[]> {
   const g = rock.geometry, index = g.getIndex()!, all = index.array as Uint32Array, P = g.getAttribute('position')
   const drawn = Math.min(g.drawRange.count, all.length), tiles = new Map<number, number[]>()
   const keyOf = (px: number, pz: number) => (Math.floor(pz / PART) + 512) * 1024 + Math.floor(px / PART) + 512
@@ -61,13 +63,18 @@ export function* cutRockSteps(rock: THREE.Mesh, x: number, z: number): Generator
     if (tile) tile.push(a, b, c); else tiles.set(key, [a, b, c])
     if (i % (3 * TURN) === 0) yield
   }
-  const last = keyOf(x, z), keys = [...tiles.keys()].sort((a, b) => Number(a === last) - Number(b === last))
+  const casts = new Map<number, number[]>(), homes = mouths.filter(m => tiles.has(keyOf(m.x, m.z)))
+  for (let i = drawn; i < all.length && homes.length; i += 3) {
+    const a = all[i], far = (m: { x: number; z: number }) => (P.getX(a) - m.x) ** 2 + (P.getZ(a) - m.z) ** 2
+    const home = homes.reduce((best, m) => far(m) < far(best) ? m : best), key = keyOf(home.x, home.z), list = casts.get(key)
+    if (list) list.push(a, all[i + 1], all[i + 2]); else casts.set(key, [a, all[i + 1], all[i + 2]])
+    if (i % (3 * TURN) === 0) yield
+  }
   const sorted = new Uint32Array(all.length), out: RockPart[] = [], box = new THREE.Box3(), v = new THREE.Vector3()
-  sorted.set(all.subarray(drawn), drawn)
   const shared = new THREE.BufferAttribute(sorted, 1)
   let at = 0
-  for (const key of keys) {
-    const tile = tiles.get(key)!, geometry = new THREE.BufferGeometry()
+  for (const [key, tile] of tiles) {
+    const geometry = new THREE.BufferGeometry()
     yield
     sorted.set(tile, at)
     geometry.name = g.name
@@ -84,13 +91,14 @@ export function* cutRockSteps(rock: THREE.Mesh, x: number, z: number): Generator
     part.castShadow = rock.castShadow
     part.receiveShadow = rock.receiveShadow
     part.visible = false
-    at += tile.length
+    const only = casts.get(key), start = at
+    if (only) {
+      sorted.set(only, at + tile.length)
+      part.onBeforeShadow = () => geometry.setDrawRange(start, tile.length + only.length)
+      part.onAfterShadow = () => geometry.setDrawRange(start, tile.length)
+    }
+    at += tile.length + (only?.length ?? 0)
     out.push(part)
-  }
-  if (all.length > drawn && tiles.has(last)) {
-    const mouth = out[out.length - 1].geometry, { start, count } = mouth.drawRange
-    out[out.length - 1].onBeforeShadow = () => mouth.setDrawRange(start, count + all.length - drawn)
-    out[out.length - 1].onAfterShadow = () => mouth.setDrawRange(start, count)
   }
   g.setIndex(shared)
   // Its bound moves with the bend, so the round planet leaves the culling on (curve.ts).

@@ -1267,7 +1267,7 @@ export class Caverns implements System {
       if (mesh === rock && mesh.castShadow && lipShadow?.length) castAlso(rock, lipShadow)
       mesh.receiveShadow = usesClipmap ? true : receiveShadow
       if (mesh === rock && placement.deep) {
-        parts = yield* cutRockSteps(rock, placement.x - placement.centreX, placement.z - placement.centreZ)
+        parts = yield* cutRockSteps(rock, openingsOf(placement).filter(o => o.outX || o.outZ).map(o => ({ x: o.x - placement.centreX, z: o.z - placement.centreZ })))
         for (const part of parts) { freezeMatrix(part); rock.add(part) }
       }
       mesh.visible = visible
