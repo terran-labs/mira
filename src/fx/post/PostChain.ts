@@ -2290,8 +2290,6 @@ export class PostChain {
 
   private buildGraph(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, spec: GraphSpec): Built {
     const { key, tier, glowOn, glowMarks, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoGtvbao, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudSkySun, cloudGroundLight, cloudBeforeTaau, cloudLightTaps, cloudShape, cloudSoftEdge, fogSteps, fogScale, froxelSlices, froxelSun, froxelMist, beamSum, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn } = spec
-    if (aoOn && !giOn) this.aoStubEverOn = true
-    if (light) this.contactStubEverOn = true
     if (velocityMrt) this.velocityMrtEverOn = true
     if (glowMarks) this.glowMarksEverOn = true
     const u = this.u as Record<keyof PostChain['u'], N>
@@ -2492,6 +2490,10 @@ export class PostChain {
       }
       const hasGiSlot = giOn || giStub, hasAoSlot = !hasGiSlot && (aoOn || aoStub)
       const contactLight = light ?? contactStubLight
+      // A covered climb can enter Cinematic with effects already shed. Its
+      // blank inputs still define the lit shader context on the drop (#1932).
+      if (hasAoSlot) this.aoStubEverOn = true
+      if (contactLight) this.contactStubEverOn = true
       const ctxKey = `${hasGiSlot ? 'gi' : hasAoSlot ? 1 : 0}|${contactLight ? contactLight.id : 'none'}`
       let cached = this.sharedSceneContextCache.get(ctxKey)
       if (!cached) {

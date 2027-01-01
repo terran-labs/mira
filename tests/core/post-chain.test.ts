@@ -302,6 +302,49 @@ describe('covered post graphs', () => {
     }
   })
 
+  it('keeps the scene context after a climb into Cinematic with effects already shed (#1932)', () => {
+    const renderer = new THREE.WebGPURenderer({ canvas: { width: 640, height: 360 } as HTMLCanvasElement })
+    Object.assign(renderer, { _nodes: { nodeFrame: new THREE.NodeFrame() }, getContext: () => null })
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const sun = new THREE.DirectionalLight()
+    sun.castShadow = true
+    scene.add(sun)
+    let level: QualityLevel = 4, postBudget = 0
+    const chain = new LivePostChain({ quality: {
+      get postTier() { return level === 4 ? 'full' as const : 'lite' as const },
+      get postBudget() { return postBudget },
+      getQualityState: () => ({ level }),
+    } }, { sunDirection: sun.position })
+    const pipeline = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const pairs: [Param<ParamValue>, ParamValue][] = [
+      [P.postOn, true], [P.postAO, 1], [P.postContact, 1], [P.postGI, 0],
+      [P.postTemporal, true], [P.postAAMode, 0], [P.postTaauPreset, false],
+    ]
+    const saved = pairs.map(([p]) => p.value)
+    try {
+      pairs.forEach(([p, v]) => params.set(p.def.id, v))
+      chain.render(renderer, scene, camera)
+      const pass = chain['built']!.scenePass
+      expect(pass.contextNode).toBeTruthy()
+      level = 3
+      params.set(P.postAO.def.id, 0)
+      params.set(P.postContact.def.id, 0)
+      params.set(P.postAAMode.def.id, 3)
+      for (postBudget of [0, 1]) {
+        chain.render(renderer, scene, camera)
+        const high = chain['built']!
+        expect(high.scenePass.contextNode).toBe(pass.contextNode)
+        expect(high.scenePass.getMRT()).toBe(pass.getMRT())
+        expect(high.aoNode).toBeNull()
+        expect(high.sssNode).toBeNull()
+      }
+    } finally {
+      chain.dispose()
+      pipeline.mockRestore()
+      pairs.forEach(([p], i) => params.set(p.def.id, saved[i]))
+    }
+  })
+
   it('latches aoStub, contactStubLight, and velocityMrt from Cinematic down through High/Medium/Low with identical ContextNode identity and resets on dispose (#408)', () => {
     const renderer = new THREE.WebGPURenderer({ canvas: { width: 640, height: 360 } as HTMLCanvasElement })
     Object.assign(renderer, { _nodes: { nodeFrame: new THREE.NodeFrame() }, getContext: () => null })
