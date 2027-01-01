@@ -5,6 +5,7 @@
 import { PerspectiveCamera, Vector3 } from 'three/webgpu'
 import { expect, it } from 'vitest'
 import { linkCameraHold, type LinkLensWorld } from '../../src/core/linkCamera'
+import { FIXED_DT } from '../../src/core/physics'
 import type { MeetPose } from '../../src/world/Terrain'
 
 /** An animal goes round a circle of 20 m at 2 m/s, and its lens 11 m outside that, abreast of it. */
@@ -41,25 +42,30 @@ it('keeps pace over a trunk and steers round it at head height', () => {
 
 it('keeps a passing eagle in the portrait picture at eight frames a second without moving closer', () => {
   const frame = 1 / 8, camera = new PerspectiveCamera(80, 390 / 844, .12, 1000)
-  const bird = (i: number) => ({ x: 14 * i * frame, y: 110, z: 0, hx: 1, hz: 0, span: 2.7 })
+  const bird = (time: number) => ({ x: 14 * time, y: 110, z: 0, hx: 1, hz: 0, span: 2.7 })
   const back = 8.6 * Math.cos(.73), up = 8.6 * Math.sin(.73)
   let lens: MeetPose = { x: 0, y: 110 + up, z: back, yaw: 0, pitch: -.73, near: .12, turn: { hx: 1, hz: 0 } }
   const hold = linkCameraHold({
     armHeld: true, holdArm() {}, holdLine() {}, releaseArm() {}, holdPose(p) { if (p) lens = { ...p } },
   }, () => 0, { ground: () => 0, frameSeconds: () => frame })
   hold.take({ heading: 0, pose: lens, animal: bird(0) }, 0)
+  // Game.step takes at most five physics steps. Alpine sky catches up with room time gradually.
+  const dt = Math.min(frame, 5 * FIXED_DT)
+  let shown = 0
   for (let i = 1; i <= 80; i++) {
     // The game puts the camera down, updates the link, then advances the animal.
     camera.position.set(lens.x, lens.y, lens.z)
     camera.rotation.set(lens.pitch, lens.yaw, 0, 'YXZ')
     camera.updateMatrixWorld()
-    hold.step(.1, 1, 0, 0, false, bird(i - 1))
-    const target = bird(i)
+    const previous = bird(shown)
+    hold.step(dt, 1, 0, 0, false, previous)
+    shown += dt * (1 + Math.max(-.5, Math.min(.5, (i * frame - shown - dt) * .5)))
+    const target = bird(shown)
     const p = new Vector3(target.x, target.y, target.z).project(camera)
-    expect(Math.max(Math.abs(p.x), Math.abs(p.y))).toBeLessThan(1)
+    expect(Math.max(Math.abs(p.x), Math.abs(p.y)), `portrait frame ${i}`).toBeLessThan(1)
     expect(lens.z).toBeCloseTo(back)
     expect(lens.y).toBeCloseTo(110 + up)
-    expect(lens.x).toBeCloseTo(bird(i - 1).x)
+    expect(lens.x).toBeCloseTo(previous.x)
   }
 })
 
