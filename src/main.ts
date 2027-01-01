@@ -212,6 +212,7 @@ async function main(): Promise<void> {
       ground: (x, z) => submerged ? terrain.heightAt(x, z) : Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity),
       ...(submerged ? { ceiling: (x: number, z: number) => (terrain.liquidHeightAt?.(x, z) ?? Infinity) - 0.3 } : {}),
       clear: (x, z, r) => terrain.meetClear?.(x, z, r) ?? true,
+      solids: terrain,
       still: () => matchMedia('(prefers-reduced-motion: reduce)').matches,
     })
     linkHold.take(start, slot.current.teleportSeq)
@@ -223,7 +224,7 @@ async function main(): Promise<void> {
     if (!linkHold?.held) return
     const p = slot.current.body.translation(), pad = game.input.state
     const touched = pad.x !== 0 || pad.y !== 0 || pad.z !== 0 || pad.w !== 0
-    linkHold.step(dt, slot.current.teleportSeq, p.x, p.z, touched, linkFollows ? terrain.meetWhere?.(linkFollows) : undefined)
+    linkHold.step(dt, slot.current.teleportSeq, p.x, p.z, touched, linkFollows ? terrain.meetWhere?.(linkFollows) : undefined, p.y)
   }
   // UFO Studies' "See on a world" (#630): a one-shot ?ufo= switch, taken out of this query and the
   // address now, before anything captures the URL, so no reload, saved session or shared link
