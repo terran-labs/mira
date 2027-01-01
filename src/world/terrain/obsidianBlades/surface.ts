@@ -13,14 +13,18 @@ import { skyAccessLight } from '../caves/skyAccessNodes'
 import { RIFT } from '../regionalGeology'
 import { bankGround } from '../lavaBanks'
 import { shadeAt } from '../seamShift'
-import { fireCut, fireGroundLighting } from '../fireReflection'
-import { fireGroundLooks } from '../pbrTerrainPackRegistry'
+import { FIRE_ROCK, fireCut, fireSpecular } from '../fireReflection'
 
-// Cleavage changes the polish, not the rock underneath.
-const glassColour = fireGroundLooks.a.colour
-const polished = vec3(...glassColour[1])
-const broken = vec3(...glassColour[0])
-const edge = vec3(.003)
+// Use the ground's basalt hues at the lower reflectance of fresh glass.
+// Scale once in linear space, leaving the sun glint and lava light alone.
+function glassTone(hex: number, luminance: number) {
+  const c = new Color(hex)
+  const scale = luminance / Math.max(0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b, 1e-6)
+  return vec3(c.r * scale, c.g * scale, c.b * scale)
+}
+const polished = glassTone(FIRE_ROCK[0], 0.00216)
+const broken = glassTone(FIRE_ROCK[1], 0.01614)
+const edge = glassTone(FIRE_ROCK[1], 0.011)
 
 // Interpolate the square root of reflected radiance. One multiply in
 // the fragment brings long, lit faces back to dark towards their tips.
@@ -34,7 +38,7 @@ const ember = uniform(tint).setGroup(renderGroup).onRenderUpdate(() => {
 export function bladeSurface(masked = false, baked = false) {
   const material = new MeshStandardNodeMaterial({ metalness: 0 })
   material.name = 'Obsidian fracture glass'
-  material.setupLightingModel = fireGroundLighting(float(1), float(1))
+  material.setupLightingModel = fireSpecular()
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'underwater'
   if (masked) material.maskNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
   const p = positionWorld, distance = cameraPosition.distance(p)
@@ -65,7 +69,7 @@ export function bladeSurface(masked = false, baked = false) {
   const tone = mix(polished, broken, fracture)
     .mul(bands.mul(0.12).add(grain.mul(0.3)).add(1)).add(edge.mul(rim))
   const cut = fireCut(normalView)
-  const rough = fracture.mul(.36).add(.21).add(bands.mul(.12)).sub(rim.mul(0.055)).add(cut.roughness).clamp(0.17, 0.93)
+  const rough = fracture.mul(0.74).add(0.19).add(bands.mul(0.19)).sub(rim.mul(0.055)).add(cut.roughness).clamp(0.17, 0.93)
   const bank = bankGround(p, normalWorld, distance, tone, rough, time)
   // Occlusion between closely packed fracture planes cuts the broad
   // reflection of the sky. Leave the fresh cutting edges fully exposed.
