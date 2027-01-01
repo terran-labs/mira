@@ -72,7 +72,7 @@ import {
 } from '../terrain/macroRelief'
 import { KALRAITH_OBSIDIAN_COLORS, KALRAITH_OBSIDIAN_GLOSS, LOOK_KALRAITH } from '../terrain/regionalGeology'
 import { galacticSkyNode } from '../sky/galacticSky'
-import { SUN_DISC_COS, SUN_DISC_EDGE } from '../sky/marsSky'
+import { SUN_DISC_COS, SUN_DISC_EDGE, marsSunsetDisc } from '../sky/marsSky'
 import { milkyWayLook } from '../sky/milkyWayParams'
 import { monumentColours } from '../terrain/monumentShapes'
 import { paletteFor } from '../terrain/palettes'
@@ -646,6 +646,8 @@ export class FarView {
   // The light as the opening shows it: its sky, that sky's sun and exposure, and the horizon to the sun's side.
   private readonly uOpenSun: N = uniform(new THREE.Vector3(0.3, 0.6, 0.2))
   private readonly uOpenDisc: N = uniform(new THREE.Vector3(1, 1, 1))
+  private readonly uDiscShape: N = uniform(new THREE.Vector3(SUN_DISC_COS, SUN_DISC_EDGE, 40))
+  private sunsetDepth = 0
   private readonly uOpenSide: N = uniform(new THREE.Vector3(1, 1, 1))
   private readonly uOpenExpose: N = uniform(0.3)
   /** For the painted land: the share of its light read from the spare, and how much of it shows. */
@@ -981,6 +983,8 @@ export class FarView {
     const turned = (sky: { sun: ArrayLike<number>; stars: readonly number[] }): void => {
       const f = sky.stars
       this.uOpenSun.value.fromArray(sky.sun)
+      // The disc moves between sky updates, so dim it for its height this frame.
+      this.uDiscShape.value.z = 40 * marsSunsetDisc(this.sunsetDepth > 0, sky.sun[1], this.sunsetDepth)
       this.uStarTurn.value.multiplyMatrices(this.starFrame.set(f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8]), this.turn)
     }
     if (!place) {
@@ -1749,6 +1753,8 @@ export class FarView {
     this.asked = shown.asked
     ;[this.dayWas, this.dayNow] = [this.dayNow, this.dayWas]
     readFarHour(day, this.dayNow)
+    this.uDiscShape.value.set(day.sky.disc[0], SUN_DISC_EDGE * day.sky.disc[1], 40)
+    this.sunsetDepth = day.sky.sunsetDepth
     this.shade.show(this.shadeLand?.heights ?? null, slide && this.dayWas.at.hill[0] > 0)
     const [x, , z] = shown.site.pose.p, recipe = farRecipe(shown.dest)
     this.sunPlace = shown.site === STAND_IN ? null : [x, z]
@@ -2298,7 +2304,7 @@ export class FarView {
   private skyLight(dir: N, planets: ReturnType<FarPlanets['over']>): N {
     const read: N = this.skyRead(dir, this.openSky).toVar()
     // The sun's disc, the game's own size (AlienSkyMesh.ts). Its glow is the sky model's own.
-    const disc = clamp(dot(dir, this.uOpenSun).sub(SUN_DISC_COS).mul(SUN_DISC_EDGE), 0, 1).mul(40)
+    const disc = clamp(dot(dir, this.uOpenSun).sub(this.uDiscShape.x).mul(this.uDiscShape.y), 0, 1).mul(this.uDiscShape.z)
     const sky: N = read.rgb.add(this.uOpenDisc.mul(disc).mul(planets.past))
     // High thin cloud from the recipe's cover: still, and lit as `farLight` says.
     const puff = texture(this.puffs.texture, vec2(atan(dir.z, dir.x).div(Math.PI * 2), sqrt(asin(clamp(dir.y, 0, 1)).div(Math.PI / 2))), float(0)).r

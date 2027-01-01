@@ -111,7 +111,7 @@ export function farAir(recipe: PlanetRecipe, sky: FarWorld['sky'], eye: number, 
   let aerial: AerialAir | null = null
   if (atmo) {
     aerial = { ...aerialLive, tauR: [0, 0, 0], tauM: [0, 0, 0], warm: [0, 0, 0], ambient: [0, 0, 0] }
-    updateAerialLive(atmo, farSkyParams(recipe), sun[1], eye, std(aerialScattering) > 0.5, rayleigh, std(aerialMie), true, aerial)
+    updateAerialLive({ ...atmo, dust: sky.dust }, farSkyParams(recipe), sun[1], eye, std(aerialScattering) > 0.5, rayleigh, std(aerialMie), true, aerial)
     if (!aerial.on) aerial = null
     else if (sky.vault.x > 0) {
       const { x, y, weight } = sky.vault, share = fireVaultHorizonShare(y)

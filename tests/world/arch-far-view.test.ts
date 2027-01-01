@@ -17,7 +17,9 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { curveOffsetAt, updateCurve } from '../../src/world/curve'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
-import '../../shared/previewParams'
+import { aerialMie, aerialRayleigh, aerialScattering, skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsDustWarmth, skyMarsSunSize, skyMarsSunsetDepth } from '../../shared/previewParams'
+import { marsDustOptics, marsSunScale, marsSunsetDisc, SUN_DISC_EDGE, sunDiscShape } from '../../src/world/sky/marsSky'
+import { aerialLive, updateAerialLive } from '../../src/world/sky/aerialPerspective'
 import { applyPlanet, currentPlanet } from '../../src/world/planets'
 import { hourAt, planetDayLength, setDayClock } from '../../src/world/sky/dayCycle'
 import { surfaceSky } from '../../src/world/sky/ephemeris'
@@ -49,7 +51,7 @@ import { unsortedTransparent } from '../../src/world/water/acrossSurface'
 import { shaftLook } from '../../src/world/weather/shaftLooks'
 import { createTerrainShade, landEdgeSpan, landShadow, landShadowAmount, landShadowSoftHeight, landShadowSoftness, landShadowStrength, landSunlightAt, sampleShadeGround } from '../../src/world/weather/terrainShade'
 import { FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, farDeckStone, farGroundRings, farRingIndices } from '../../src/world/arch/farMesh'
-import { FAR_DAY_SHARE, emptyFarDay, farDaySteps } from '../../src/world/arch/farAir'
+import { FAR_DAY_SHARE, emptyFarDay, farAir, farDaySteps } from '../../src/world/arch/farAir'
 import { FAR_LAYERS, FAR_PAINT_PIECES, farWorldRows } from '../../src/world/arch/farLayers'
 import { copyFarHour, emptyFarHour, readFarHour, slideAir, slideNumbers, slideSky } from '../../src/world/arch/farHour'
 import { FarPool } from '../../src/world/arch/farPool'
@@ -60,7 +62,7 @@ import { luminance, type RGB, type Vec3 } from '../../src/world/sky/skyMath'
 import { NIGHT_SKY_DIR_Y, STARLIGHT_EXPOSED_TARGET } from '../../src/world/sky/starlightNight'
 import { openGroundMinimumShape } from '../../src/world/terrain/caves/skyAccessNodes'
 import { caveMinimum, exposedForShown, gradeDisplay, liveGrade, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, nightGroundShown, nightLightOnFace, nightReliefOnFace, openGroundTarget, openMinimumTint } from '../../src/world/terrain/caves/skyAccessParams'
-import { FAR_FINE_CELL, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, farPlanetRadius, farRecipe, farSky, farStarFrame, farWorldSteps, inOneGo, terrainSteps } from '../../src/world/arch/farWorld'
+import { FAR_FINE_CELL, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farAtmo, farHeightAt, farPlanetRadius, farRecipe, farSky, farSkyParams, farStarFrame, farWorldSteps, inOneGo, terrainSteps } from '../../src/world/arch/farWorld'
 import { archFarView, archShimmer, farViewTier } from '../../src/world/arch/farViewParams'
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
 import { addFarPlants } from '../../src/world/arch/farPlants'
@@ -800,6 +802,40 @@ describe('world arch far sun, stars and planets', () => {
   let clock = 1_798_000_000
   beforeAll(() => { setDayClock(() => clock) })
   afterAll(() => { setDayClock(roomSeconds) })
+
+  it('shows the smaller sun and dims the setting disc only through the opening onto Rift', () => {
+    const camera = new PerspectiveCamera(60, 1.6, 0.1, 5000)
+    camera.position.set(0, 6.5, 25); camera.updateMatrixWorld()
+    for (const recipe of DESTINATIONS) {
+      const view = new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_PAINTED, queue: new FarWorldQueue(), worker: false, holdGround: true })
+      view.setDestination({ recipe, seed: 7 })
+      const mars = recipe === 'ares', [cos, edge] = sunDiscShape(marsSunScale(mars, skyMarsSunSize.def.default))
+      for (const y of [0.85, 0.03]) {
+        view.setSun([Math.sqrt(1 - y * y), y, 0])
+        view.update(camera, pose, 0.016)
+        const disc = (view as unknown as { uDiscShape: { value: Vector3 } }).uDiscShape.value
+        expect(disc.toArray(), recipe).toEqual([cos, edge * SUN_DISC_EDGE, 40 * marsSunsetDisc(mars, y, skyMarsSunsetDepth.def.default)])
+      }
+      view.dispose()
+    }
+  })
+
+  it('sees distant ground through the same dust as on arrival, high sun and low', () => {
+    for (const recipe of DESTINATIONS) for (const y of [0.85, 0.03]) {
+      const world = farRecipe({ recipe, seed: 7 }), { sky } = farSky(world, { sun: [Math.sqrt(1 - y * y), y, 0] })
+      const seen = farAir(world, sky, 15, 0).aerial
+      const air = farAtmo(world)
+      if (!air) { expect(seen).toBeNull(); continue }
+      applyPlanet(recipe, 7, { source: 'preset', fresh: true })
+      const dust = marsDustOptics(recipe === 'ares', sky.sun[1], {
+        warmth: skyMarsDustWarmth.value, blueNoon: skyMarsBlueNoon.value, blueLow: skyMarsBlueLow.value,
+        tightness: skyMarsBlueTightness.value, spread: skyMarsDustSpread.value,
+      })
+      const real = updateAerialLive({ ...air, dust }, farSkyParams(world), sky.sun[1], 15, aerialScattering.value > 0.5,
+        aerialRayleigh.value, aerialMie.value, true, structuredClone(aerialLive))
+      expect(seen?.tauM, recipe).toEqual(real.on ? real.tauM : undefined)
+    }
+  })
 
   // One that is missing, or in another place, jumps into the sky as the driver comes through.
   it('has the sun, the stars and every planet and moon over its horizon where the next world shows them, as large and as full', () => {

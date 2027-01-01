@@ -18,8 +18,8 @@ import { skyDensity } from '../weather/planetWeather'
 import type { PlanetRecipe } from '../planetRecipes'
 import { ATMO_EYE_HEIGHT, ATMO_MIN_ALTITUDE, FLAT_WORLD_RADIUS, aboveLimb, limbSine, atmoMarch, createAtmoState, planetarySkyRadiance, updateAtmoState, type AtmoState } from '../sky/planetaryAtmo'
 import { duskLiftAtSun, planetStarFrame } from '../sky/terminator'
-import { MARS_DUSK_TINT, marsDayStars, marsDustOptics, marsInsideAir, marsSkyActive } from '../sky/marsSky'
-import { skyMarsRealism, skyMarsDusk, skyMarsDustWarmth, skyMarsBlueNoon, skyMarsBlueLow, skyMarsBlueTightness, skyMarsDustSpread } from '../../../shared/previewParams'
+import { MARS_DUSK_TINT, marsDayStars, marsDustOptics, marsInsideAir, marsSkyActive, marsSunScale, sunDiscShape, type DustOptics } from '../sky/marsSky'
+import { skyMarsRealism, skyMarsDusk, skyMarsDustWarmth, skyMarsBlueNoon, skyMarsBlueLow, skyMarsBlueTightness, skyMarsDustSpread, skyMarsSunSize, skyMarsSunsetDepth } from '../../../shared/previewParams'
 import { applyFireCosmicVault, fireCosmicState, volcanicSky } from '../weather/volcanicSky'
 import { settingsForRecipe } from '../planetMap'
 import { generateTerrain, passesForWorld, terrainPassRunner, type TerrainData, type TerrainPass } from '../terrain/generate'
@@ -134,6 +134,9 @@ export interface FarWorld {
   sky: {
     /** Unit vector toward the sun, world axes (y up, -z north). */
     sun: Vec3
+    dust: DustOptics
+    disc: [number, number]
+    sunsetDepth: number
     /** The light on the ground at this hour, the sun's or the night's, as the game lights its own. */
     light: FarLight
     /**
@@ -421,7 +424,9 @@ export function* farSkySteps(recipe: PlanetRecipe, at?: number | FarSkyAt, dome:
   })
   return {
     sky: {
-      sun: [sun[0], sun[1], sun[2]], light, dome, limb, vault, zenith, toward, away: raw(h.away), side,
+      sun: [sun[0], sun[1], sun[2]], light, dome, limb, vault, zenith, toward, away: raw(h.away), side, dust,
+      disc: sunDiscShape(marsSunScale(!!dust.on, setting(recipe, skyMarsSunSize))),
+      sunsetDepth: dust.on ? setting(recipe, skyMarsSunsetDepth) : 0,
       fog: { toward: fogCap(raw(hs.toward)), away: fogCap(raw(hs.away)), side: fogCap(raw(hs.side)), mid: fogCap(raw(mid)) },
       exposure,
       // The seed and override choose which volcanic sky. All of them replace ordinary cloud.
