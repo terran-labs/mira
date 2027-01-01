@@ -4661,7 +4661,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         }
       }
       if (biomeLayeredPack === 'mire' && clipmap) {
-        material.colorNode = mireEarth(material.colorNode as GroundNode, clipmap.course, surfaceNormal.dot(sunDir), mid, fine, pN, surfaceNormal)
+        material.colorNode = mireEarth(material.colorNode as GroundNode, clipmap.course(p.xz), surfaceNormal.dot(sunDir), mid, fine, pN, surfaceNormal)
       }
       applyBank()
       surfaces.set(key, snapshot())

@@ -9,15 +9,20 @@ export function mireEarth(
 ) {
   const soil = vec3(base).toVar()
   const grain = fine.mul(.08).add(1)
-  // The exit centre falls from one to zero across a single grid cell.
+  // A single row of exit samples peaks at three quarters after filtering.
   // Two tyre paths disappear into grass towards the end of the cut.
-  const prints = smoothstep(.045, .2, course.z.sub(.67).abs()).oneMinus()
-  const cover = course.x.add(course.y).add(prints.mul(.58)).add(course.w).toVar()
-  const packed = course.y.add(prints.mul(.8)).add(fine.mul(.036)).toVar()
+  const prints = smoothstep(.045, .21, course.z.sub(.47).abs()).oneMinus()
+  const cover = course.x.add(prints.mul(.78)).toVar()
 
   // Run water down the face. Across a north-facing bank a streak stays
   // near the same x, and along the return it stays near the same z.
   const ground = vec2(point.x, point.z)
+  // Two oblique scales of erosion, about 2.5 m and 70 cm. Bend them
+  // with the meadow grain so the lip wanders by up to half a cell.
+  const waves = sin(vec2(ground.dot(vec2(2.1, 1.38)), ground.dot(vec2(-4.6, 7.72)))
+    .add(vec2(mid, fine).mul(4)).add(fine.mul(1.7))).toVar()
+  const erosion = waves.dot(vec2(.14, .063)).add(fine.mul(.17)).add(mid.mul(.1)).clamp(-.4, .4).toVar()
+  const packed = course.y.add(prints.mul(.8)).add(erosion.mul(.42)).toVar()
   const wash = sin(ground.mul(1.8).add(float(mid).mul(1.4)).add(float(fine).mul(.8)))
     .add(sin(ground.mul(4.7).sub(float(mid))).mul(.38))
   const down = vec2(normal.z, normal.x)
@@ -35,7 +40,7 @@ export function mireEarth(
   const earth = mix(bank, track, smoothstep(.12, .84, packed)).mul(clay)
 
   // About 30 cm of dark roots just inside the ragged grass lip.
-  const torn = cover.add(fine.mul(.065)).add(mid.mul(.055)).toVar()
+  const torn = cover.add(erosion.mul(cover.mul(4).mul(cover.oneMinus()).clamp())).toVar()
   const exposed = smoothstep(.012, .16, normal.y.oneMinus()).mul(mid.mul(.35).add(.85)).clamp()
   const root = smoothstep(.46, .54, torn)
     .mul(smoothstep(.53, exposed.mul(.14).add(.55), torn).oneMinus()).mul(exposed)

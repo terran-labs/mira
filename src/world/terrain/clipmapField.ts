@@ -538,19 +538,13 @@ const heightGradient = (f: GroundNode, h: GroundNode, dx: GroundNode, dz: Ground
 }
 /** Forest canopy or Rift cut cover in the fractional part of the road channel. */
 const unpackCanopy = (p: GroundNode) => p.z.sub(p.z.floor()).mul(1 / CANOPY_SCALE)
-// Decode each corner before interpolation so a moss edge cannot cross a
-// strip of shale. Only the Mire material requests this varying.
+// Decode before filtering. The codes themselves have no ordering.
 const courseWeights = (p: GroundNode) => {
-  const code = p.z.fract().mul(1024).fract().mul(8)
-  const type = vec4(1, 2, 3, 4).sub(code).abs().oneMinus().max(0)
-  // The three spare bits already distinguish seven kinds of ground.
-  // A soft verge (5) is half packed. A hollow (6) can collect runoff.
-  const verge = code.sub(5).abs().oneMinus().max(0).mul(.5)
-  const hollow = code.sub(6).abs().oneMinus().max(0)
-  // A single row at an exit gives a continuous distance across the
-  // two tracks. Keep the old grass weight on ordinary verge corners.
-  const tail = code.sub(7).abs().oneMinus().max(0)
-  return vec4(type.x.add(verge).add(type.w).add(type.z.mul(.56)), type.y.add(verge), tail, hollow)
+  const code = p.z.mul(1024).fract().mul(8).toVar()
+  const kind = vec4(2, 5, 7, 6).sub(code).abs().oneMinus().max(0).toVar()
+  // Total cover, packed line (half on its verge), exit tracks and low wet ground.
+  const cover = code.min(1).sub(kind.z).sub(code.sub(3).abs().oneMinus().max(0).mul(.44))
+  return vec4(cover, kind.x.add(kind.y.mul(.5)), kind.z, kind.w)
 }
 const foldBit = (p: GroundNode) => p.y.fract().mul(FOLD_SCALE).fract().mul(2)
 /** (volcanic share, occlusion, signed cavity) of one atlas texel, while the cavity bake is in it. */
@@ -1133,7 +1127,18 @@ export class ClipmapField {
     return {
       position: select(isInset, positionGeometry.sub(vec3(0, farSink, 0)), vec3(local.x, fetchAnchor.add(raw), local.y)),
       volcanic: clipAttrs.x,
-      course: Fn(() => interpolateTri(courseWeights(corner), courseWeights(b), courseWeights(c)).mul(this.courses))().toVarying('vMireCourse'),
+      // A quadratic B-spline centred on the nearest native sample. Both
+      // the value and the slope agree across cells, even on coarse rings.
+      course: (xz: GroundNode) => {
+        const at = xz.mul(this.invCell).add(this.halfPeriod).add(.5).toVar()
+        const cell = at.floor().add(.5).toVar(), t = at.fract().toVar()
+        const lo = t.oneMinus().pow2().mul(.5).toVar(), hi = t.pow2().mul(.5).toVar()
+        const mid = lo.add(hi).oneMinus().toVar()
+        const read = (x: number, z: number) =>
+          courseWeights(texture(this.atlas, cell.add(vec2(x, z)).mul(this.invPeriod)).level(float(0)))
+        const row = (z: number) => read(-1, z).mul(lo.x).add(read(0, z).mul(mid.x)).add(read(1, z).mul(hi.x))
+        return row(-1).mul(lo.y).add(row(0).mul(mid.y)).add(row(1).mul(hi.y)).mul(this.courses).toVar()
+      },
       /** Baked occlusion, AO_LEAST to 1; 1 with terrain.cavityAO off. */
       ao: clipAttrs.y,
       /** Baked signed cavity, -1 a crest to 1 a crevice; 0 with terrain.cavityAO off. */
