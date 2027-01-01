@@ -20,6 +20,7 @@ import { markReducedShowroomDetail, setRole } from '../skins/showroom'
 import { applySharedPlainShowroom } from '../skins/sharedPlain'
 import { stockDraws } from '../skins/stockDraws'
 import { retainVehicleGeometry, releaseVehicleGeometry } from '../skins/geometryLifetime'
+import { TrackBatches } from '../tracks/trackBatches'
 import { loadCyberShape } from './stockBase'
 import { detailLevel, mergedMaterial, mergedSurfaces, mergeStatic, registerVehicleDetail } from '../skins/mergeStatic'
 import type { WheelSpec } from '../MiraBuggy'
@@ -27,7 +28,7 @@ import { JetPlume, createPlumeGeometry, shareable, type PlumeFittings, type Plum
 import { params } from '../../../shared/params'
 import { headlightDrl } from '../effects/headlights'
 import { CYBER_CONFIG, cyberWrapTint } from './params'
-import { CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, CYBER_THRUSTER_SPEC, cyberArches, cyberMaxHubY, type ArchOutline, type CyberShape, type Station } from './shape'
+import { BAJA_WHEEL_OUTSET, TRACK_WHEEL_OUTSET, LEVIATHAN_WHEEL_OUTSET, CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, CYBER_THRUSTER_SPEC, cyberArches, cyberMaxHubY, type ArchOutline, type CyberShape, type Station } from './shape'
 import type { ThrusterOut } from '../chassis/ThrusterPack'
 import { LEVIATHAN_CARRY } from './leviathanCarry'
 import { CyberLinkages } from './cyberLinkages'
@@ -40,6 +41,21 @@ import {
   loadTrackPod, TRACK_POD_HALF_WIDTH, TRACK_POD_TARGET_LENGTH,
   mountTrackPodCorner, updateTrackPodScroll, type TrackPodHandle,
 } from '../trackPod'
+
+/** Preserve the long, low belt silhouette at both distance switches. */
+function distantPod(radius: number, halfWidth: number) {
+  const z = TRACK_POD_TARGET_LENGTH / 2
+  const shape = new T.Shape()
+  shape.moveTo(-z, -0.18)
+  shape.lineTo(-0.22, 0.29)
+  shape.lineTo(0.22, 0.29)
+  shape.lineTo(z, -0.18)
+  shape.lineTo(z - 0.17, -radius)
+  shape.lineTo(0.17 - z, -radius)
+  shape.closePath()
+  const geometry = new T.ExtrudeGeometry(shape, { depth: 2 * halfWidth, bevelEnabled: false })
+  return geometry.translate(0, 0, -halfWidth).rotateY(Math.PI / 2)
+}
 
 /** Reference dimensions of the authored road and off-road wheels. */
 const WHEEL_GLB_BASE_RADIUS = 0.45
@@ -354,6 +370,7 @@ export class CyberSkin implements BuggySkin {
   private lod2 = new T.Group()
   private readonly wheelsGroup = new T.Group()
   private readonly wheelHandles: GlbWheelHandle[] = []
+  private trackBatches: TrackBatches | null = null
   private batchedSpin: T.InstancedMesh | null = null
   private batchedCaliper: T.InstancedMesh | null = null
   private readonly batchedMat = new T.Matrix4()
@@ -365,6 +382,9 @@ export class CyberSkin implements BuggySkin {
   private plume: JetPlume | null = null
   /** Wishbones, subframe cradle, coilovers, knuckles, tie-rods and half shafts (all configs including Tracks, #1269). */
   private linkages: CyberLinkages | null = null
+  /** Contact and suspension queries read these poses even though rendering is instanced. */
+  trackPod(index: number): TrackPodHandle | undefined { return this.wheelHandles[index]?.trackPod }
+
   /** Live suspension linkages handle, exposed for geometric invariant tests. */
   get currentLinkages(): CyberLinkages | null { return this.linkages }
   /** The Leviathan's 3 x 3 book-fold photovoltaic tonneau (cyber.solarArray); unbuilt on the other configs. */
@@ -494,6 +514,8 @@ export class CyberSkin implements BuggySkin {
     this.detachDetail = () => {}
     this.detach?.()
     this.detach = undefined
+    this.trackBatches?.dispose()
+    this.trackBatches = null
     const dropped: T.Object3D[] = []
     for (const group of [this.body, this.lod1, this.lod2]) {
       group.traverse(o => {
@@ -547,6 +569,7 @@ export class CyberSkin implements BuggySkin {
     // The packed panes are closed solids with outward normals. Draw their
     // exterior only, and hide them from the ride camera as before.
     this.canopy.side = baseScene.userData.classA === true ? T.FrontSide : T.DoubleSide
+    this.paint.userData.separate = this.config === CYBER_CONFIG.standard || this.config === CYBER_CONFIG.leviathan
     const groundY = -this.shape.ground
     const six = this.config === CYBER_CONFIG.leviathan
     const bodySrc = deltaScene ?? baseScene
@@ -594,7 +617,7 @@ export class CyberSkin implements BuggySkin {
         if (o.geometry.hasAttribute('color')) o.material.vertexColors = true
         if (!far && o.material === this.paint) {
           this.glbTonneau.push(o)
-          o.visible = !this.solar.isEnabled
+          o.visible = this.solar.fold === 0
         }
         if (o.material === this.canopy || o.material === this.driverSeat) o.userData.hideInRide = true
       })
@@ -624,13 +647,14 @@ export class CyberSkin implements BuggySkin {
     })
 
     const appendPlainLodWheels = (target: T.Group, segments: number, far: boolean) => {
-      const halfW = this.config === CYBER_CONFIG.knobby ? CYBER_BAJA_TYRE_HALF_WIDTH : this.shape.tyreHalfWidth
-      const r = this.shape.wheelRadius
+      const baja = this.config === CYBER_CONFIG.knobby
+      const halfW = tracks ? TRACK_POD_HALF_WIDTH : baja ? CYBER_BAJA_TYRE_HALF_WIDTH : this.shape.tyreHalfWidth
+      const x = this.shape.hub.x + (baja ? BAJA_WHEEL_OUTSET : six ? LEVIATHAN_WHEEL_OUTSET : tracks ? TRACK_WHEEL_OUTSET : 0)
+      const r = this.shape.wheelRadius * (baja ? 1.17 : 1)
       const hubY = this.restHubY()
       for (const w of this.layout) {
-        const wg = new T.CylinderGeometry(r, r, halfW * 2, segments)
-        wg.rotateZ(Math.PI / 2)
-        wg.translate(w.side * this.shape.hub.x, hubY, -this.shape.hub.z * w.axle)
+        const wg = tracks ? distantPod(r, halfW) : new T.CylinderGeometry(r, r, halfW * 2, segments).rotateZ(Math.PI / 2)
+        wg.translate(w.side * x, hubY, -this.shape.hub.z * w.axle)
         const wm = new T.Mesh(wg, this.liner)
         wm.name = 'LOD_Wheel'
         wm.castShadow = !far
@@ -696,13 +720,16 @@ export class CyberSkin implements BuggySkin {
           owned: this.owned,
         })
         pod.rock.name = 'cyber-track-rock'
-        this.wheelsGroup.add(pod.root)
+        // The live transform hierarchy remains in chassis space for tread
+        // queries. Only the three batches are attached to the truck.
         this.wheelHandles.push({
           root: pod.root, scaleNode: pod.scaleNode, spinner: pod.sprocket, flipped: pod.flipped,
           baseRadiusScale: pod.baseRadiusScale, baseWidthScale: pod.baseWidthScale,
           trackRock: pod.rock, trackPod: pod, tyres: [...pod.belts],
         })
       }
+      this.trackBatches = new TrackBatches(this.wheelHandles[0].trackPod!, this.layout.length, 'cyber')
+      this.wheelsGroup.add(...this.trackBatches.meshes)
     } else if (template) {
       // Batch all 4 or 6 sculpted wheel spins into ONE InstancedMesh hitting the existing tyre4 pipeline
       // (tyre at slot 0, <= 4 surfaces) and all calipers into ONE non-shadow InstancedMesh (#445).
@@ -794,7 +821,7 @@ export class CyberSkin implements BuggySkin {
     this.mountLinkages()
     this.applyTyreScales()
     this.applyShowroomSafe()
-    this.solar.object.visible = this.detail < 2
+    this.syncCover()
     this.registerDetail()
   }
 
@@ -894,7 +921,7 @@ export class CyberSkin implements BuggySkin {
   private setSolarEnabled(on: boolean): void {
     const was = this.solar.isEnabled
     this.solar.setEnabled(on)
-    for (const m of this.glbTonneau) m.visible = !on
+    this.syncCover()
     if (on && !was && this.detach) {
       this.detach()
       this.applyShowroomSafe()
@@ -902,7 +929,19 @@ export class CyberSkin implements BuggySkin {
   }
 
   /** Fold the solar array out (true) or back (false), eased (SolarTonneau.update). */
-  setSolar(deploy: boolean, dt: number): void { this.solar.update(deploy, dt) }
+  // Closed, use the same continuous anti-shimmer cover as the other trucks.
+  // Replace it with moving slats only while the array is operating.
+  private syncCover(): void {
+    const moving = this.solar.isEnabled && this.solar.fold > 0
+    this.solar.object.visible = moving && this.detail === 0
+    for (const m of this.glbTonneau) m.visible = !moving
+  }
+
+  setSolar(deploy: boolean, dt: number): void {
+    const folded = this.solar.fold === 0
+    this.solar.update(deploy, dt)
+    if (folded !== (this.solar.fold === 0)) this.syncCover()
+  }
   /** Current solar canopy fold progress, 0 stowed .. 1 deployed. */
   get solarFold(): number { return this.solar.fold }
 
@@ -930,7 +969,7 @@ export class CyberSkin implements BuggySkin {
       this.lod1.visible = next === 1
       this.lod2.visible = next === 2
       this.wheelsGroup.visible = next === 0
-      this.solar.object.visible = next < 2
+      this.syncCover()
     })
   }
 
@@ -959,7 +998,9 @@ export class CyberSkin implements BuggySkin {
       const h = this.wheelHandles[i]
       h.scaleNode.scale.set(h.baseWidthScale * wScale, h.baseRadiusScale * rScale, h.baseRadiusScale * rScale)
       this.updateBatchedWheel(i)
+      if (h.trackPod) this.trackBatches?.set(i, h.trackPod)
     }
+    this.trackBatches?.commit()
   }
 
   /** Triangle count of the close-up LOD0 body + wheels. */
@@ -970,7 +1011,8 @@ export class CyberSkin implements BuggySkin {
         if (!(o instanceof T.Mesh)) return
         const g = o.geometry
         const tris = (g.index ? g.index.count : g.attributes.position.count) / 3
-        n += (o === this.batchedSpin || o === this.batchedCaliper) ? tris * (o as T.InstancedMesh).count : tris
+        const instancedGear = o === this.batchedSpin || o === this.batchedCaliper || this.trackBatches?.meshes.includes(o as T.InstancedMesh)
+        n += instancedGear ? tris * (o as T.InstancedMesh).count : tris
       })
     }
     countRoot(this.body)
@@ -1068,6 +1110,8 @@ export class CyberSkin implements BuggySkin {
       anim.cleats.instanceMatrix.needsUpdate = true
     } else if (h.trackPod) {
       updateTrackPodScroll(h.trackPod, -spinAngle * this.wheelRadius, this.wheelRadius)
+      this.trackBatches?.set(index, h.trackPod)
+      this.trackBatches?.commit()
     } else if (h.spinner) {
       h.spinner.rotation.x = h.flipped ? -spinAngle : spinAngle
       this.updateBatchedWheel(index)
@@ -1076,7 +1120,13 @@ export class CyberSkin implements BuggySkin {
 
   setPodRock(index: number, pitchAngle: number): void {
     const h = this.wheelHandles[index]
-    if (h?.trackRock && Number.isFinite(pitchAngle)) h.trackRock.rotation.x = pitchAngle
+    if (h?.trackRock && Number.isFinite(pitchAngle)) {
+      h.trackRock.rotation.x = pitchAngle
+      if (h.trackPod) {
+        this.trackBatches?.set(index, h.trackPod)
+        this.trackBatches?.commit()
+      }
+    }
   }
 
   setTyreScale(radiusScale: number, widthScale: number): void {

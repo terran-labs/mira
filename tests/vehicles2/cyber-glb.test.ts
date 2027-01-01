@@ -170,15 +170,17 @@ describe('Cyber procedural base and configuration meshes', () => {
     // Wheels/tracks animate and warm cleanly behind cover.
     const wheelsGroup = skin.object.getObjectByName('cyber-wheels')!
     // One corner per wheel, plus the running gear (cyber-linkages) on wheeled builds.
-    expect(wheelsGroup.children.filter(c => c.name.startsWith('cyber-wheel-'))).toHaveLength(layout.length)
+    const corners = cfg === CYBER_CONFIG.tracks ? layout.map((_, i) => skin.trackPod(i)!.root)
+      : wheelsGroup.children.filter(c => c.name.startsWith('cyber-wheel-'))
+    expect(corners).toHaveLength(layout.length)
     skin.setWheel(0, new THREE.Vector3(-1, 0, -2), 0.25, 1.4)
-    expect(wheelsGroup.children[0].position.z).toBe(-2)
-    expect(wheelsGroup.children[0].rotation.y).toBeCloseTo(0.25, 5)
+    expect(corners[0].position.z).toBe(-2)
+    expect(corners[0].rotation.y).toBeCloseTo(0.25, 5)
     if (cfg === CYBER_CONFIG.tracks) {
       skin.setPodRock(0, 0.22)
-      const rock = wheelsGroup.children[0].getObjectByName('cyber-track-rock')!
+      const rock = corners[0].getObjectByName('cyber-track-rock')!
       expect(rock.rotation.x).toBeCloseTo(0.22, 5)
-      const belt = wheelsGroup.children[0].getObjectByName('Track_Belt')!
+      const belt = corners[0].getObjectByName('Track_Belt')!
       expect(belt.userData.trackScroll).not.toBe(0)
     }
 

@@ -17,7 +17,7 @@ function named(name: string, parts: StockParts) {
 
 // Blender's folded cabin panels have flat face normals. Building separate named groups keeps the
 // driver's seat hideable in cockpit view and the stationary caliper independent of wheel spin.
-function cabin() {
+export function cyberCabin() {
   const interior = new StockParts(),
     trim = new StockParts(),
     seats = new StockParts()
@@ -454,7 +454,7 @@ export function* cyberSharedHardwareSteps(): Generator<SliceStep, T.Group[]> {
   yield
   const lights = lightsAndGlass()
   yield
-  const inside = cabin()
+  const inside = cyberCabin()
   yield
   return [...lights, ...inside, thrusters()]
 }

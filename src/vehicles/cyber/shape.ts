@@ -42,6 +42,14 @@ export const CYBER_HALF_LENGTH = 2.84145
 export const CYBER_FRONT = CYBER_HALF_LENGTH - 0.8783
 export const CYBER_REAR = CYBER_HALF_LENGTH - 1.1696
 export const CYBER_HEIGHT = 1.7938
+// Offroad datum at the bumper centre. The projector sits behind the two
+// swept corners of the light bar. Both the lens and the beam read this.
+export const OFFROAD_NOSE = 2.80
+export const offroadNoseAt = (x: number) =>
+  OFFROAD_NOSE - 0.069 * Math.min(0.67, Math.abs(x)) - 0.587 * Math.max(0, Math.abs(x) - 0.67)
+export const OFFROAD_PROJECTOR = { x: 0.785, h: 0.642, inset: 0.025 }
+export const TRACK_WHEEL_OUTSET = 0.05
+export const LEVIATHAN_WHEEL_OUTSET = 0.04
 export const CYBER_SHAPE: CyberShape = {
   sill: [0.79, 0.257],
   stations: [
@@ -84,9 +92,9 @@ export const OFFROAD_SHAPE: CyberShape = {
 }
 
 /**
- * Leviathan 6x6 mega-chassis (config 3) matching public/models/vehicles/cyber-leviathan.glb:
- * 7.20 m long (z = -3.20 to +4.00), 2.51 m arch outer width, 2.05 m roof peak, stretched rear
- * vault enclosing twin tandem rear axles cleanly inside carved twin trapezoidal wheel arches.
+ * Leviathan 6x6 mega-chassis (config 3), carried from the common cabin frame:
+ * 7.02 m long (z = -3.02 to +4.00), 2.51 m belt width, 2.05 m roof peak, stretched rear
+ * vault enclosing twin tandem rear axles cleanly inside a shared trapezoidal wheel well.
  */
 export const LEVIATHAN_SHAPE: CyberShape = {
   sill: [1.16, 0.40],
@@ -132,27 +140,28 @@ export const CYBER_THRUSTER_SPEC = {
   retro: [-0.60, 0.60].map(x => ({ x, y: 0.475 - CYBER_SHAPE.ground, z: -2.811, dir: [0, 0, 1] as const })),
 } as const
 
-const ARCH_FRONT = [[-0.627, 0.414], [-0.627, 0.587], [-0.321, 1.053], [0.376, 0.991], [0.518, 0.701], [0.518, 0.647]] as const
-const ARCH_REAR = [[-0.520, 0.705], [-0.287, 1.021], [0.320, 0.997], [0.587, 0.616], [0.587, 0.532], [0.587, 0.456]] as const
-const LEVIATHAN_SHARED = [[-3.46, 0.45], [-3.46, 0.80], [-3.18, 1.27], [-1.29, 1.27], [-0.99, 0.75], [-0.99, 0.45]] as const
-/** Blender (y ahead, z up) about an axle at Blender y `axle`, stretched `ky` and `tall` -> game (z, y). */
-const arch = (axle: number, pts: readonly (readonly [number, number])[], ky: number, tall: number): ArchOutline =>
-  ({ axleZ: [-axle], points: pts.map(([dy, z]) => [-(axle + dy * ky), z * tall] as const) })
-
+// The lip and the suspension stop read the same inside edge. The broad
+// shoulder has to clear the tire at steering lock, not just straight ahead.
 export function cyberArches(config: number): readonly ArchOutline[] {
-  if (config === CYBER_CONFIG.leviathan) {
-    return [
-      arch(2.061, ARCH_FRONT, 1.20, 1.145),
-      { axleZ: [1.6325, 2.8325], points: LEVIATHAN_SHARED.map(([y, z]) => [-y, z] as const) },
-    ]
+  function opening(axleZ: number[], foot: number, knee: number, crown: number, top: number, bottom: number, elbow: number): ArchOutline {
+    const rear = axleZ.at(-1)!, front = axleZ[0]
+    return { axleZ, points: [
+      [rear + foot, bottom], [rear + knee, elbow], [rear + crown, top],
+      [front - crown, top], [front - knee, elbow], [front - foot, bottom],
+    ] }
   }
   if (config === CYBER_CONFIG.standard) {
-    const opening = [[-0.561, 0.316], [-0.545, 0.554], [-0.305, 0.963],
-      [0.305, 0.963], [0.545, 0.554], [0.561, 0.316]] as const
-    return [arch(CYBER_FRONT, opening, 1, 1), arch(-CYBER_REAR, opening, 1, 1)]
+    return [-CYBER_FRONT, CYBER_REAR].map(z => opening([z], 0.561, 0.545, 0.305, 0.963, 0.316, 0.554))
   }
-  const ky = 1.06
-  return [arch(1.924, ARCH_FRONT, ky, 1), arch(-1.776, ARCH_REAR, ky, 1)]
+  if (config === CYBER_CONFIG.leviathan) {
+    return [
+      opening([-2.061], 0.659, 0.642, 0.335, 1.208, 0.436, 0.750),
+      opening([1.6325, 2.8325], 0.641, 0.625, 0.346, 1.27, 0.435, 0.782),
+    ]
+  }
+  return [-1.924, 1.776].map(z => config === CYBER_CONFIG.tracks
+    ? opening([z], 0.928, 0.825, 0.405, 0.982, 0.396, 0.686)
+    : opening([z], 0.612, 0.601, 0.335, 1.014, 0.384, 0.605))
 }
 
 /** Clearance the drawn tyre keeps from its arch's edge at full compression (metres). */

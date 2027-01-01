@@ -25,6 +25,7 @@
  */
 import * as T from 'three/webgpu'
 import { defineParam } from '../../../shared/params'
+import { LEVIATHAN_CARRY } from './leviathanCarry'
 import { retire } from '../../core/retire'
 
 /** The Leviathan's unfolding solar array: 0 the plain tonneau, 1 the 3 x 3 book-fold array. */
@@ -61,10 +62,11 @@ export interface CoverFrame {
 /** The standard truck's cover (Blender y -> game z = -y). */
 const STD_COVER: CoverFrame = { z0: 0.858, z1: 2.84, y0: 1.625, y1: 1.358, half0: 0.80, half1: 0.93 }
 /** The Leviathan's: the same carried by its affine (wide 1.23, tall 1.145, nose 3.02 / tail -4.00 over the standard's 2.80 / -2.84). */
-const KA = (3.02 + 4.0) / (2.80 + 2.84), KB = 3.02 - 2.80 * KA
+const carry = LEVIATHAN_CARRY.elements
 const LEVI_COVER: CoverFrame = {
-  z0: -(-0.858 * KA + KB), z1: -(-2.84 * KA + KB),
-  y0: 1.625 * 1.145, y1: 1.358 * 1.145, half0: 0.80 * 1.23, half1: 0.93 * 1.23,
+  z0: STD_COVER.z0 * carry[10] + carry[14], z1: STD_COVER.z1 * carry[10] + carry[14],
+  y0: STD_COVER.y0 * carry[5], y1: STD_COVER.y1 * carry[5],
+  half0: STD_COVER.half0 * carry[0], half1: STD_COVER.half1 * carry[0],
 }
 export function coverFrame(leviathan: boolean): CoverFrame { return leviathan ? LEVI_COVER : STD_COVER }
 
