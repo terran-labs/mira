@@ -48,7 +48,7 @@ import { buildShareLinks } from '../../shared/previewParams'
 import { shapeRow } from './brushShapes'
 import { stencilOf } from '../world/terrain/stencils'
 import { BUILD_HALVES, BUILD_SPAN_PER_PIECE, buildClearance, buildEveryone, buildGuestBrush, buildTypes, buildWeight, guestRefusal, pieceWeight, type BuildHalf, type BuildRefusal, type BuildType } from '../../shared/buildState'
-import { nearestImage, wrapCoord, wrapDelta } from '../../shared/wrap'
+import { nearestImage, wrapCoord, wrapDelta, wrapDistance } from '../../shared/wrap'
 import { groundUnder, levelUnder, type Spot } from './cursorRay'
 import { copyCurveState } from '../world/curve'
 import { ACCORDION_ARROW } from '../ui/accordionArrow'
@@ -350,8 +350,8 @@ export class BuildMode {
   private pointer: { x: number; y: number } | null = null
   /** How far along the cursor's ray the last pick met the ground, m. */
   private away = Infinity
-  /** Where the brush is, and that place as it was drawn when the cursor was last put on it (`aim`). `laid`: a stroke went down there. */
-  private aimed: { x: number; z: number; mark: THREE.Vector3; laid: boolean } | null = null
+  /** Where the brush is, that place as it was drawn when the cursor was last put on it, and the eye then (`aim`). `laid`: a stroke went down there. */
+  private aimed: { x: number; z: number; mark: THREE.Vector3; eye: THREE.Vector3; laid: boolean } | null = null
   private looking = false
   private tap: { id: number; x: number; y: number; t: number } | null = null
   private candidate: BuildPiece | null = null
@@ -1148,19 +1148,20 @@ export class BuildMode {
   /**
    * Where the brush in hand is. It moves with the hand and with the camera, and not because the ground did: on a
    * hill that rises under a still cursor the same place on the screen is the near side of it, so one click laid
-   * two hills, and a few in one place a row of them coming toward the camera.
+   * two hills, and a few in one place a row of them coming toward the camera. Only a brush that shapes the ground
+   * stays so: a road, a river and plants go where the cursor is seen to be, and not behind the hill just raised.
    */
   private aim(): Hit | null {
     const there = ({ x, z }: { x: number; z: number }): Hit => ({ x, y: this.surface(x, z, this.host.drawnHeightAt ?? this.host.heightAt), z })
     if (this.stroke && this.rests) return there(this.stroke)
-    const was = this.aimed, high = was ? this.sight() : 0, ray = this.ray.ray
+    const was = this.aimed, high = was && this.sculpts ? this.sight() : 0, ray = this.ray.ray
     if (was && high) {
       // How far the place now is from the cursor on the screen, px. A hand that has just pressed shakes a little.
-      const off = ray.distanceToPoint(was.mark) / ray.origin.distanceTo(was.mark) * this.host.camera.projectionMatrix.elements[5] * high / 2
-      if (off < (was.laid ? 6 : 1)) return there(was)
+      const far = ray.origin.distanceTo(was.mark), off = ray.distanceToPoint(was.mark) / far * this.host.camera.projectionMatrix.elements[5] * high / 2
+      if (off < (was.laid ? 6 : 1) && ray.origin.distanceTo(was.eye) < far * 0.01) return there(was)
     }
     const hit = this.pick(true)
-    this.aimed = hit && { x: hit.x, z: hit.z, mark: ray.at(this.away, new THREE.Vector3()), laid: false }
+    this.aimed = hit && { x: hit.x, z: hit.z, mark: ray.at(this.away, new THREE.Vector3()), eye: ray.origin.clone(), laid: false }
     return hit
   }
 
@@ -1741,11 +1742,10 @@ export class BuildMode {
       this.host.movePreview(at.x, at.y + 0.6, at.z, 0)
     }
     if (!hit) return
-    const sculpts = !this.brush.path && !('scatter' in this.brush)
     this.light({
       x: hit.x, z: hit.z, r: this.brush.path ? 6 : this.brushWidth, pressed: !!this.stroke,
       ...(this.shaped ? { shape: this.brushShape, turn: this.yaw } : {}),
-      refused: !!this.rule || !!aim.no || (sculpts && !!this.host.groundHeld?.(hit.x, hit.z)),
+      refused: !!this.rule || !!aim.no || (this.sculpts && !!this.host.groundHeld?.(hit.x, hit.z)),
     })
   }
 
@@ -1816,7 +1816,7 @@ export class BuildMode {
       return
     }
     if (!stroke) return
-    if (Math.hypot(hit.x - stroke.x, hit.z - stroke.z) < this.brushWidth * 0.45 || this.rests) { this.grow(); return }
+    if ((stroke.x !== Infinity && wrapDistance(hit.x, hit.z, stroke.x, stroke.z, this.size) < this.brushWidth * 0.45) || this.rests) { this.grow(); return }
     this.keepHeld()
     const brush = this.brush
     if ('scatter' in brush) {
@@ -1855,6 +1855,7 @@ export class BuildMode {
   private dropStroke(): void {
     if (this.stroke?.held) this.host.drawStrokes?.(null)
     this.stroke = null
+    this.aimed = null
   }
 
   /** What grew under a held brush becomes a stroke like any other. */
@@ -1866,11 +1867,13 @@ export class BuildMode {
     this.reshapeSoon()
   }
 
+  /** The brush in hand shapes the ground itself. */
+  private get sculpts(): boolean { return !this.brush.path && !('scatter' in this.brush) }
   /** The sculpt kind of the brush in hand, or -1 for a scatter brush. */
   private get sculptKind(): SculptKind | -1 { return 'kind' in this.brush ? this.brush.kind : -1 }
 
   /** The brush in hand has a shape: it raises, carves, levels or smooths. */
-  private get shaped(): boolean { return this.tool === 'land' && !this.brush.path && 'kind' in this.brush && this.brush.kind !== SCULPT.pond }
+  private get shaped(): boolean { return this.tool === 'land' && this.sculpts && this.sculptKind !== SCULPT.pond }
   /** What is being laid is laid once for each press: it grows where it is, wherever the hand goes. */
   private get rests(): boolean { return this.stroke?.set !== undefined && this.shaped && !!stencilOf(this.brushShape).once }
   /** That shape shows which way it is turned. */
