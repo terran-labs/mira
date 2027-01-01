@@ -123,6 +123,11 @@ export class Flight {
 
   get subject(): number { return this.drawing?.id ?? -1 }
 
+  // Only the next new control point can join a greeting. Never change a
+  // segment already in flight, or break up a portrait for a second visitor.
+  private answering = false
+  greet() { if (!this.drawing) this.answering = true }
+
   /** Only the oldest buffer is replaced. A clock correction affects the next
    * choice, never the segment being flown. No catch-up jump after a pause. */
   advance(dt: number, clock: number, observe: () => Visitor | undefined,
@@ -155,6 +160,7 @@ export class Flight {
         }
       }
       this.plan(next, visitor, changed)
+      this.answering = false
     }
     basis(this.knot, this.phase, this.weights, this.velocity)
     return changed
@@ -183,7 +189,7 @@ export class Flight {
       // neighbours answer the call. A few continue foraging through it.
       const call = beat - (root >> 1)
       let answers = 0
-      if (call >= 7 && call < 11) {
+      if (this.answering || (call >= 7 && call < 11)) {
         for (let i = first; i < end; i++) {
           if (traits[i * 4 + 3] < .72) answers++
         }

@@ -1595,13 +1595,14 @@ export class GameAudio implements System {
    */
   hornDown(): void {
     const running = this.context?.state === 'running'
-    if (this.paused || (!running && !this.silenced)) return
+    if (this.paused) return
+    if (this.local) wildlifeHorn(this.local.object.position)
+    if (!running && !this.silenced) return
     this.hornUp()
     const hz = this.score?.hornHz ?? HORN_HZ
     chimeStage.part?.choir?.horn(dayNow(), worldPeople()[0], hz)
     this.hornDownAt = performance.now()
     this.terrain?.geckoConcert?.honk()
-    if (this.local) wildlifeHorn(this.local.object.position)
     if (running) this.holdHorn(OWN_HORN, hz, this.hornVoice?.() ?? 0, HORN_LONGEST)
     this.terrain?.alienBase?.flight.honk(hz)
     this.onHornDown?.(hz)

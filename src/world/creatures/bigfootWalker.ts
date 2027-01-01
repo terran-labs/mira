@@ -1,4 +1,5 @@
 /** The forest walk and any short trips agreed by the room. */
+import { GreetingReply } from './greeting'
 import {
   CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT,
   GOAT_AHEAD_MAX, GOAT_ASIDE_MAX, GOAT_ASIDE_WALK, creatureTripFits, toQuarters, type CreatureEvent,
@@ -37,6 +38,7 @@ export function bigfootWalker(trail: BigfootTrail, size: number, day?: HomeDay) 
   const look = yetiLookAtRest(), state: CreatureTripState = {}
   const seat = { x: 0, z: 0, hx: 1, hz: 0 }
   const cue = look.cue = newYetiCue()
+  const reply = new GreetingReply('bigfoot')
   let activity = 'In the redwoods'
   let hiding: ReturnType<typeof peekAt>, lastTrip: CreatureTripState['trip']
   let nextHide = -Infinity
@@ -276,13 +278,16 @@ export function bigfootWalker(trail: BigfootTrail, size: number, day?: HomeDay) 
     // another reachable tree beyond this one.
     const duck = hiding ? smooth(best,5,10) : 1
     const peek = lean*duck
-    const wave = state.trip ? visitPlay(state.trip,t) : 0
+    const hello = reply.sample(t, pose, size, !!state.trip || !!hiding ||
+      !!day && (day.atLog >= 0 || day.atShelf >= 0 || !!(day.number%2 && day.site.hollow)))
+    const wave = state.trip ? visitPlay(state.trip,t) : hello
     look.wave = wave
     look.tilt = .84*peek + wave*(.48+.17*Math.sin(2.6*t-.9))
     look.rock = .43*peek + .07*wave*Math.sin(2.6*t-.6)
     look.sit = .36*forage + .15*(1-duck)*Math.abs(lean)
     cue.lean = .44*forage
     cue.nod = forage*(.48+.16*Math.sin(t*1.8)) + .13*wave*Math.sin(2.6*t) - .55*stars
+    if (pose.moving) cue.nod += .24 * hello
     look.alert = 1 - .74 * quiet
     const headingHome = purpose === 'rest' && pose.moving
     activity = wave ? 'Waving hello' : state.trip?.gaze ? 'Curious about a visitor'

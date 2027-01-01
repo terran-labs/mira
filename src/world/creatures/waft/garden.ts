@@ -1,3 +1,4 @@
+import { GreetingReply } from '../greeting'
 import { AdditiveBlending, Mesh, MeshBasicNodeMaterial, PlaneGeometry, Vector2, Vector3, type Object3D } from 'three/webgpu'
 import { positionGeometry, uniform } from 'three/tsl'
 import { VISIT_FAR, type CreatureEvent } from '../../../../shared/creatureEvents'
@@ -192,7 +193,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     registerAcrossWater(pool, 'above')
     markStaticCurveTree(body.root)
     scene.add(body.root, pool)
-    return { body, pool, follow, dispose, point: new Vector3(), patch: new Vector3(), light: 0 }
+    return { body, pool, follow, dispose, point: new Vector3(), patch: new Vector3(), light: 0, reply: new GreetingReply('waft', i) }
   })
   const gardenRange = 130
   const away = (eye: { x: number; z: number }) => {
@@ -257,8 +258,10 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
         task.dripSide = now.dripSide
         task.approach = now.approach
         task.turnLag = now.turnLag
-        task.greeting = now.greeting
-        task.wave = now.wave
+        const hello = resident.reply.sample(held, point, data.size, !!visit || !!now.greeting || !!now.waiting)
+        task.greeting = Math.max(now.greeting ?? 0, hello)
+        // Bow while tending. The working hand stays on its mushroom.
+        task.wave = Math.max(now.wave ?? 0, hello * (1 - now.tending))
         task.waiting = now.waiting
         root.rotation.y = now.yaw
       }
