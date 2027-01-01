@@ -112,6 +112,17 @@ describe('Fire cosmic violet volcanic sky & ambiance (#1695)', () => {
     expect(FIRE_COSMIC_SHAFT_LOOK.fill).toBeLessThan(0.2)
     // The lit volume never reads `open`: its light is glow times mist, which painted brown haze over the midday sky (#1813).
     expect(FIRE_COSMIC_SHAFT_LOOK.glow * FIRE_COSMIC_SHAFT_LOOK.mist).toBeLessThan(0.1)
+    // A storm's ash takes the sun's light again, and the air thickens with it without a step.
+    // Everyday weather keeps the thin air: the check above runs at the default storminess.
+    let last = 0
+    for (let s = 0.5; s <= 0.921; s += 0.02) {
+      params.set(storminess.def.id, s)
+      const look = shaftLook(), lit = look.glow * look.mist
+      expect(lit).toBeGreaterThanOrEqual(last - 1e-9)
+      if (last) expect(lit - last).toBeLessThan(0.09)
+      last = lit
+    }
+    expect(last).toBeGreaterThan(0.5)
 
     // Vacuum Fire stays neutral.
     fireCosmicState(vec, 0, 0.5, 0.5, 0)

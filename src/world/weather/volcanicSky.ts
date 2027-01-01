@@ -236,6 +236,9 @@ export function applyFireCosmicVault(
   return out
 }
 
+/** How far ash has filled Fire's air, 0 to 1. Above 0 only past the everyday weather (RECOMMENDED_STORMINESS, 0.5), whose sky stays clear of haze (#1813). */
+export const fireAshAir = (storminess: number): number => smooth(0.58, 0.9, Number.isFinite(storminess) ? storminess : 0)
+
 /**
  * Fire cosmic plum-violet vault, storm supercell escalation, dusk/caldera rim boost, and daytime
  * star/nebula visibility lift (#1695). Strictly zero outside Fire (look !== 0) or in vacuum.
