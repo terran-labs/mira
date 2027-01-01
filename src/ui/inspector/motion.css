@@ -23,6 +23,8 @@
    999,999, a world's name seed to 999,999,998, and two settings start at 0.000008 and 0.00035. The slider gives up the room, so names keep their width
    and every slider still starts on the same line. */
 .mira-shell.exploration-ui .world-inspector .wi-row[data-id="world.seed"] { --wi-num: 74px; --wi-slide: 76px; }
+/* "1.0 min" is two pixels wider than the usual number, and was cut to "1.0 …". */
+.mira-shell.exploration-ui .world-inspector .wi-row[data-id="sun.dayLength"] { --wi-num: 58px; --wi-slide: 92px; }
 .mira-shell.exploration-ui .world-inspector .wi-row:is([data-id="weather.cloudSpeed"], [data-id="post.volumetricFogDensity"]) { --wi-num: 88px; --wi-slide: 62px; }
 .mira-shell.exploration-ui .world-inspector .wi-row[data-id="world.nameSeed"] { --wi-num: 102px; --wi-slide: 48px; }
 /* A setting's name is never cut short (the owner): a long one wraps onto a second line, the
