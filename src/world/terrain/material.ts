@@ -4646,16 +4646,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           material.normalNode = shadedNormal = under.add(cameraViewMatrix.mul(vec4(tangent, 0)).xyz.mul(pbrNormalWeight)).normalize()
         }
       }
-      // Study #1992 only. No loam pack or new rock. Reuse the otherwise
-      // empty canopy fraction of this world's existing clipmap.
-      if (biomeFire && clipmap && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('finish1992') === 'matte') {
-        const loam = clipmap.canopy.mul(smoothstep(.27, .46, terrainSlope).oneMinus()).mul(natural)
-        const earth = vec3(.091, .037, .016).mul(float(.91).add(bakedCavity.mul(-.18)))
-        material.colorNode = mix(vec3(material.colorNode as GroundNode), earth, loam)
-        material.roughnessNode = mix(float(material.roughnessNode as GroundNode), float(.94), loam)
-        material.normalNode = shadedNormal = mix(vec3(shadedNormal), clipmap.viewNormal, loam).normalize()
-        if (curGlassEdge) curGlassEdge = curGlassEdge.mul(loam.oneMinus())
-      }
       applyBank()
       surfaces.set(key, snapshot())
     }
