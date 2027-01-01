@@ -71,6 +71,7 @@ it('borrows base stone before any base is built and follows the correct level of
     riftStart:{x:lane.plan.town.x+320,z:lane.plan.town.z}},heightAt:()=>0} as unknown as HeightSampler
   const bases=new SpaceBaseSystem(scene,world,ground,camera,false,true)
   const materials=bases.colonyMaterials
+  const baseMask=materials.solid.maskNode
   const released:string[]=[]
   for(const [name,material] of Object.entries(materials)){
     material.addEventListener('dispose',()=>released.push(name))
@@ -198,10 +199,10 @@ it('borrows base stone before any base is built and follows the correct level of
       expect(pilot.translation().y).toBeLessThan(111)
       world.removeRigidBody(pilot)
       const used=[...town.meshes()].map(m=>m.material)
-      // At rest the deck borrows the unmasked finish. Only the two
-      // overlapping levels ever use the dither together.
+      // At rest the deck must return the borrowed finish with its own
+      // orbital mask intact. Only overlapping levels use the town dither.
       expect(changing.find(m=>m.visible)?.material).toBe(materials.solid)
-      expect(materials.solid.maskNode).toBeNull()
+      expect(materials.solid.maskNode).toBe(baseMask)
       expect(used).not.toContain(materials.glass)
       // Count only submitted materials. The other deck is hidden.
       expect(new Set(all.filter(m=>m.visible).map(m=>m.material)).size).toBeLessThanOrEqual(6)
