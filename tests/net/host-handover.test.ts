@@ -132,6 +132,22 @@ describe('Room host handover while the host is away', () => {
     expect(c.peer.hosts()).toEqual([b.id])
   })
 
+  it('records why the first guest was skipped even if they resume immediately', () => {
+    const { a, b } = two()
+    const c = join('C')
+    run(5000, [[a, 'park'], [b, 'silent'], [c, 'play']])
+    run(1000, [[a, 'play'], [b, 'play'], [c, 'play']])
+    expect(a.peer.hosts()).toEqual([c.id])
+    const change = c.peer.all('game').find(m => m.event === 'host')!
+    expect(change).toMatchObject({ from: a.id, reason: 'away', actor: c.id, game: { host: c.id } })
+    const { guests, respondingMs } = change.handover!
+    expect(guests).toEqual([
+      { id: b.id, ageMs: expect.any(Number), paused: false, held: false, inLobby: false },
+      { id: c.id, ageMs: 0, paused: false, held: false, inLobby: false },
+    ])
+    expect(guests[0].ageMs).toBeGreaterThan(respondingMs)
+  })
+
   it('takes the old host\'s bots away, then accepts bots only from the new host', () => {
     const { a, b } = two()
     room.receive(a.peer, state({ bot: true, id: BOT_ID_BASE }))

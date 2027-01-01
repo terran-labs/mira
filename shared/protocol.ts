@@ -1039,7 +1039,9 @@ export type ServerMessage =
   | { type: 'build-no'; h: BuildHalf; q: number; why: BuildRefusal }
   | { type: 'game'; game: GameState; event?: TagEvent; actor?: number; target?: number
       /** event 'host': the previous host and why it changed. event 'mute': the new state. */
-      from?: number; reason?: 'left' | 'away' | 'ejected'; muted?: boolean }
+      from?: number; reason?: 'left' | 'away' | 'ejected'; muted?: boolean
+      /** On host away, the inputs at election time. A stalled guest may have resumed by delivery. */
+      handover?: { respondingMs: number; guests: { id: number; ageMs: number | null; paused: boolean; held: boolean; inLobby: boolean }[] } }
   /**
    * To an ejected player only, just before the room closes the socket with CLOSE_EJECTED, and to a
    * banished person who tries to come back. It concerns this one world. seconds: time left, null
