@@ -44,8 +44,10 @@ it('closes the Desert brow and keeps cave light off the shared terrain edge', ()
     // The lip starts with the slope its hill is drawn with. So must the hill's own cut edge: with the lip's raw slope there,
     // a strip of cliff with a dark crack ran round the mouth through level turf (#1842).
     const lipAt = geometry('cavern-outer-rock-').getAttribute('position'), lipFrame = geometry('cavern-outer-rock-').getAttribute('insetFrame'), cutFrame = ground.getAttribute('insetFrame'), cut = ground.getAttribute('position')
-    const g = c.ground!, hillY = (x: number, z: number) => samplePatch(g, g.heights, data.cell, data.size / 2, x + c.centreX, z + c.centreZ, false)
+    // On the terrain's own triangles, as it is drawn: on a creased brow a smoothed surface lies half a metre off them.
+    const g = c.ground!, hillY = (x: number, z: number) => samplePatch(g, g.heights, data.cell, data.size / 2, x + c.centreX, z + c.centreZ, true)
     let level = 0
+    const torn: string[] = []
     for (const v of new Set(skin.rimEdges)) {
       const x = cut.getX(v), y = cut.getY(v), z = cut.getZ(v), e = data.cell
       let under = Infinity, near = 1.5, sill = false
@@ -59,8 +61,9 @@ it('closes the Desert brow and keeps cave light off the shared terrain edge', ()
       const slope = new THREE.Vector3(hillY(x - e, z) - hillY(x + e, z), 2 * e, hillY(x, z - e) - hillY(x, z + e)).normalize()
       const turned = slope.angleTo(new THREE.Vector3(cutFrame.getX(v), cutFrame.getY(v), cutFrame.getZ(v))) * 180 / Math.PI
       level++
-      expect(turned, `the hill's edge at ${x.toFixed(1)}, ${z.toFixed(1)}`).toBeLessThan(20)
+      if (!(turned < 20)) torn.push(`${turned.toFixed(0)} degrees at ${x.toFixed(1)}, ${z.toFixed(1)}: lip ${near.toFixed(2)} m away, ${under.toFixed(2)} m under the hill, hill's slope ${slope.toArray().map(n => n.toFixed(2))}, edge ${[0, 1, 2].map(k => cutFrame.getComponent(v, k).toFixed(2))}`)
     }
+    expect(torn, `of ${level} edges the hill's slope is torn`).toEqual([])
     expect(level).toBeGreaterThan(5)
 
     const inner = geometry('cavern-rock-'), outer = geometry('cavern-outer-rock-')
