@@ -168,6 +168,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Other vehicles cast shadows within this many metres (src/vehicles/skins/mergeStatic.ts).
   'vehicle.shadowFar': [0, 0, 35, 45, 70, 110],
   'vehicle.groundShade': [0, 0, 0, 0, 0, 0],
+  'cyber.vapor': [0, 0, 16, 32, 48, 64],
   // Plants of every kind cast shadows within this many metres (src/world/terrain/plantShadows.ts).
   // Low and Minimal draw no sun shadows; their value is for a player who turns those on by hand.
   // High's 90 is the owner's choice (24 December 2026, #1007): a low sun's long shadows are there before you arrive.

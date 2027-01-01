@@ -123,6 +123,7 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `gfx.vehicleShading` | 0 | 0 | 1 | 2 | 3 | 3 |
 | `gfx.glassBlur` | false | false | false | default | default | default |
 | `vehicle.detailNear` | 30 | 30 | 45 | 70 | 90 | 110 |
+| `cyber.vapor` | 0 | 0 | 16 | 32 | 48 | 64 |
 | `lava.particleBudget` | 240 | 960 | 960 | 1600 | 2400 | 4800 |
 | `thunder.chargeDetail` | 0.35 | 0.5 | 0.7 | 0.85 | 1 | 1 |
 | `water.seabedLife` | 0 | 0 | 0.45 | 0.75 | default | default |
