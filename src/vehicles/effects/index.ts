@@ -5,7 +5,7 @@ import { fxLuminousEnergy, lightTwilightReadability, rigidCurve, underwaterReach
 import {hotExposureDim} from '../skins/hotExposure'
 import {HeadlightFade,headlightScale,headlightsEnabled,headlightBrightness,headlightDrl} from './headlights'
 import {beginFroxelLamps,froxelBeamKeep,froxelBeamShare,froxelBeamsCross,isFroxelVolumeEnabled} from '../../fx/post/froxelLamps'
-import {type ConeHaze,MAX_CONES,beamFactorFor,createConeBatch,createConeHaze,hasCone,headlightCones,hideUnusedCones,setConeHandoff,writeVehicleCones,writeVehicleFroxelLamps} from './cones'
+import {type ConeHaze,MAX_CONES,NO_CONE_FLOOR,beamFactorFor,createConeBatch,createConeHaze,hasCone,headlightCones,hideUnusedCones,setConeHandoff,writeVehicleCones,writeVehicleFroxelLamps} from './cones'
 import {MAX_SPREAD,SPOT_MATCH,caveLampPose,groundHit,lampAxis,lampDepth,lampPoseFor,lampRangeScale,lampWetness,poseSpot,underwaterAmount,underwaterBeam,type LampPose} from './lamps'
 import {HeadlightSpot} from './headlightSpot'
 import {rideLampPose,rideLampView} from './rideLamp'
@@ -408,6 +408,8 @@ class EffectWorld implements System {
       if(lampEye)uploadChanged(lampEye,n)
       const lampWater=this.cones.geometry.getAttribute('lampWater') as T.InstancedBufferAttribute | undefined
       if(lampWater)uploadChanged(lampWater,n)
+      const lampFloor=this.cones.geometry.getAttribute('lampFloor') as T.InstancedBufferAttribute | undefined
+      if(lampFloor)uploadChanged(lampFloor,n)
   }
   /** The heights the beams written last frame span, for their far half (sideOfSurface.ts farHalfWanted). */
   private readonly coneExtent={read:(out:{min:number;max:number;empty:boolean})=>readInstancedHeights(this.cones,this.cones.count,out)}
@@ -1148,6 +1150,7 @@ class VehicleEffects {
     // Each front lamp's cone runs along the pose's axis to where it meets the ground, or to the
     // reach (where it has faded out) when it misses: a jet high up points at nothing it lights.
     this.root.getWorldQuaternion(coneQuat)
+    const lampFloor=batch.geometry.getAttribute('lampFloor') as T.InstancedBufferAttribute | undefined
     for(let i=0,k=0;i<this.lampPoints.length;i+=2,k++){
       this.lampPoints[i].getWorldPosition(coneOrigin)
       // A beam from the air ends at the water; from under it, at the bed (#277). The end eases
@@ -1166,6 +1169,11 @@ class VehicleEffects {
       // craft misses the water, and the lower half of its shell still dips into it). An inland
       // high beam uses the level at its own lamp. Dry ground below sea level stays dry.
       const run=this.coneLengths[k]
+      if(lampFloor && index+k<lampFloor.count){
+        const x=coneOrigin.x,z=coneOrigin.z
+        lampFloor.setXY(index+k,cave?.floorAt(x,z)??NO_CONE_FLOOR,
+          cave?.floorAt(x+coneAxis.x*run,z+coneAxis.z*run)??NO_CONE_FLOOR)
+      }
       let sea=false
       if(waterSplit){
         for(let s=0;s<=2&&!sea;s++){const d=run*(s*0.5);sea=this.seaAt(coneOrigin.x+coneAxis.x*d,coneOrigin.z+coneAxis.z*d)}
