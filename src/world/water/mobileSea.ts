@@ -5,6 +5,7 @@
  * GPURenderPipeline instead of two 126-132 KB PBR shaders, while keeping distinct node-builder
  * cache keys so Ocean and Inland water never alias each other's uniform bindings.
  */
+import { glacialSurface } from '../sky/glacialOrbitNodes'
 import * as THREE from 'three/webgpu'
 import {
   abs, array, attribute, cameraNear, cameraPosition, color, cos, cubeTexture, dFdx, dFdy, dot, float, frontFacing,
@@ -939,7 +940,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
   const matOut = material as unknown as { setupOutput: OutputSetup }
   const prevOutput = matOut.setupOutput ?? Object.getPrototypeOf(material).setupOutput
   matOut.setupOutput = function probeOutput(builder, output) {
-    const colour = prevOutput.call(this, builder, output) as THREE.Node<'vec4'>
+    const colour = prevOutput.call(this, builder, glacialSurface(output, uIsSea.and(frontFacing))) as THREE.Node<'vec4'>
     const out = variant === 'singing-sea' || variant === 'singing-river' ? songLight(colour, uIsSea) : colour
     return cutCockpit(select(probeCut, vec4(0, 2.2, 0, 1), out), positionWorld)
   }

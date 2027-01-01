@@ -17,6 +17,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, markTerrainFloor } from '../.
 import { markGround } from '../../core/restoredOverlap'
 import { COLLIDER_MARGIN, colliderMarginFor, createGridCollider } from './collider'
 import { LOOK_GLACIAL } from './glacialFields'
+import { glacialSurface } from '../sky/glacialOrbitNodes'
 import type { TerrainData } from './generate'
 import { SEA_ICE } from './palettes'
 import { LEAD_WATER_EPS, NO_SEA_LEVEL, RAGGED_AMP, RAGGED_OCTAVES, raggedNoise, type LeadPlan, type LeadShelf, type WallTile } from './seaLeads'
@@ -942,6 +943,10 @@ fn seaIceBlendF16(floeMixIn: f32, scourIn: f32, ridgeIn: f32, cracksIn: f32, gra
 export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boolean } = {}): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.4, metalness: 0 })
   material.name = 'sea-ice'
+  const setupOutput = material.setupOutput
+  material.setupOutput = function (builder, output) {
+    return setupOutput.call(this, builder, glacialSurface(output))
+  }
   // The sheet floats on the sea and river ice lies above it: no light through water ever falls on either.
   material.userData.neverSubmerged = true
   const cut = options.leads !== false
