@@ -47,6 +47,26 @@ export class Patch implements Surface {
   }
 }
 
+// Copy only the inward faces around the dance hall into the existing local
+// translucent batch. A small inward offset prevents fighting the rock depth.
+export function* wallLight(site: Circle, rock: Mesh, glass: import('./tidalShapes').Tissue) {
+  const {index,attributes:{position,normal,cavernData}}=rock.geometry
+  const {dirX,dirZ,centreX,centreZ}=site.tidal!
+  const a=v(0,0,0), b=a.clone(), c=a.clone()
+  function point(p:Vector3,i:number) {
+    const j=index ? index.getX(i) : i
+    if (cavernData && cavernData.getX(j)>.05) return false
+    const x=position.getX(j)+centreX-site.x+.025*normal.getX(j)
+    const z=position.getZ(j)+centreZ-site.z+.025*normal.getZ(j)
+    p.set(-dirZ*x+dirX*z,position.getY(j)-site.y+.025*normal.getY(j),-dirX*x-dirZ*z)
+    return p.y>-.95 && p.y<10 && p.z<18 && p.z> -23 && Math.abs(p.x)<23
+  }
+  for(let i=0;i<(index?.count ?? position.count);i+=3){
+    if (i%3072===0) yield
+    if (point(a,i) && point(b,i+1) && point(c,i+2)) glass.wall(a,b,c)
+  }
+}
+
 const BIN_MIN_Z = -24
 const BIN_COUNT = 52 // z from -24 to +27
 

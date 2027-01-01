@@ -55,12 +55,19 @@ it.each([1, 326029, 517214])('keeps wide dry beach entrance, incoming ocean chan
     expect(floor(site.x, site.z, 0.08)).toBe(site.y)
     for (let i = 0; i < 12; ++i) {
       const angle = i * Math.PI / 6
-      const x = site.x + 4.4 * Math.cos(angle), z = site.z + 4.4 * Math.sin(angle)
+      // Sample in hall space. The old world-space ring sometimes passed
+      // straight through the DJ booth, which now has solid contact.
+      const radius = Math.sin(angle)<-.7 ? 3 : 4.4
+      const {x,z} = toWorld(c,hall.s-radius*Math.sin(angle),hall.t+radius*Math.cos(angle),{x:0,z:0})
       const y = floor(x, z)
       expect(y).toBeGreaterThan(sea + 0.4)
       const roof = world.castRay(new RAPIER.Ray({ x, y: y + 0.1, z }, { x: 0, y: 1, z: 0 }), hall.height + 4, true)
       expect(roof?.timeOfImpact).toBeGreaterThan(CLEAR_LANE_TOP)
     }
+
+    const booth=toWorld(c,hall.s+5.1,hall.t,{x:0,z:0})
+    const boothHit=world.castRay(new RAPIER.Ray({...booth,y:sea+5},{x:0,y:-1,z:0}),5,true)
+    expect(boothHit?.timeOfImpact).toBeLessThan(5-club.top-1)
 
     // 2. Wide DRY coastal beach entrance corridor (+x flank, z = 4..26) stays completely dry
     //    above sea level with solid sculpted stone collider and full cab headroom!
