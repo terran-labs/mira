@@ -373,7 +373,7 @@ async function main() {
       await waitFor(base, 30000)
     } else {
       const roomPort = await freePort(), webPort = await freePort()
-      start(tsx, ['server/dev.ts'], { PORT: String(roomPort) }, 'room')
+      start(tsx, ['server/dev.ts'], { PORT: String(roomPort), MIRA_DEV_MIRROR_PRESENCE: '0' }, 'room')
       // vite preview inherits server.proxy, which sends /ws and /presence to MIRA_ROOM_PORT.
       start(vite, ['preview', '--host', '127.0.0.1', '--port', String(webPort), '--strictPort'], { MIRA_ROOM_PORT: String(roomPort), MIRA_NO_ROOM_SERVER: '1' }, 'preview')
       base = `http://127.0.0.1:${webPort}/`
