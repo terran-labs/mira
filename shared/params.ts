@@ -296,7 +296,7 @@ export const worldGravity = defineParam({
 })
 
 // Shared periods in seconds. Keep them fixed across clients and quality levels.
-export const PERILUNE_PERIODS = { rotor: 8, bridge: 9 } as const
+export const PERILUNE_PERIODS = { rotor: 8, bridge: 15 } as const
 
 export const MARS_GRAVITY = 3.72
 export const MARS_ATMOSPHERE = 0.32

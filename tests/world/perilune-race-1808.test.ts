@@ -1,5 +1,6 @@
 import { beforeAll, expect, it, vi } from 'vitest'
 import { Group, MeshStandardMaterial, Vector3 } from 'three/webgpu'
+import { PERILUNE_PERIODS } from '../../shared/params'
 import { captureWorldClocks, holdWorldClocks } from '../../src/core/clock'
 import { setWaterClock } from '../../src/world/water/seaWaves'
 import { ARCH_PALETTES } from '../../src/world/architecture/grammar'
@@ -147,7 +148,7 @@ it('moves the only wheel support across the bridge gap and bumps a stationary Bu
     h.world.createCollider(RAPIER.ColliderDesc.trimesh(mesh.vertices,mesh.indices,RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES))
     Object.assign(h.terrain, { heightAt: () => -45, liquidHeightAt: () => -Infinity, liquidKindAt: () => null })
     const centre = new RAPIER.Ray({ x:crossing, y:2, z:bridge.start+bridge.length/2 }, { x:0,y:-1,z:0 })
-    race.step(0,0,0,0,2.25)
+    race.step(0,0,0,0,PERILUNE_PERIODS.bridge/4)
     h.world.step()
     expect(h.world.castRay(centre,3,true)).toBeNull()
     centre.origin.x = root.children[1].position.x
@@ -156,7 +157,7 @@ it('moves the only wheel support across the bridge gap and bumps a stationary Bu
     h.world.step()
     centre.origin.x = crossing
     expect(h.world.castRay(centre,3,true)?.timeOfImpact).toBeCloseTo(2)
-    const buggy = new MiraBuggy(h.game,h.terrain,new Vector3(back,1,sweeper.z-12))
+    const buggy = new MiraBuggy(h.game,h.terrain,new Vector3(back-12,1,sweeper.z-7))
     buggy.isLocal = false
     h.step(buggy,80)
     const seq = buggy.teleportSeq
@@ -171,7 +172,38 @@ it('moves the only wheel support across the bridge gap and bumps a stationary Bu
       }
     }
     expect(touched).toBe(true)
-    expect(Math.abs(buggy.body.translation().x-back)).toBeGreaterThan(1)
+    expect(Math.abs(buggy.body.translation().x-back)).toBeGreaterThan(rows('return').at(-1)!.half)
     expect(buggy.teleportSeq).toBe(seq)
+  } finally { dispose(); h.world.free() }
+})
+
+it('lets a Buggy cross both moving decks when they line up', () => {
+  const h = harness(9.81,false)
+  const { race, dispose } = machines(h.world)
+  try {
+    const { crossing } = raceLanes()
+    const mesh = roadMesh(roads)
+    h.world.createCollider(RAPIER.ColliderDesc.trimesh(mesh.vertices,mesh.indices,RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES))
+    Object.assign(h.terrain, { heightAt: () => -45, liquidHeightAt: () => -Infinity, liquidKindAt: () => null })
+    const speed = 22, lead = 6
+    const buggy = new MiraBuggy(h.game, h.terrain, new Vector3(crossing,1,bridge.start-lead))
+    buggy.isLocal = false
+    buggy.body.setRotation({x:0,y:1,z:0,w:0},true)
+    h.world.step()
+    h.step(buggy, 80)
+    buggy.body.setLinvel({x:0,y:0,z:speed},true)
+    const seq = buggy.teleportSeq
+    const length = bridge.count*bridge.length
+    for (let i=0; i<200; i++) {
+      race.step(0,0,0,0,i*FIXED_DT-(lead+length/2)/speed)
+      h.step(buggy)
+      const p = buggy.body.translation()
+      expect(p.y).toBeGreaterThan(0)
+      if (p.z > bridge.start+length+4 && buggy.wheelsGrounded >= 2) {
+        expect(buggy.teleportSeq).toBe(seq)
+        return
+      }
+    }
+    throw Error('Did not reach solid road after the moving bridge')
   } finally { dispose(); h.world.free() }
 })

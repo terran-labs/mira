@@ -51,9 +51,10 @@ async function run(line) {
   })
   try {
     const url = new URL(base)
-    const name = race ? 'perilune-access' : line === 'loop' || line === 'link' || phone ? 'perilune' : 'perilune-' + line
+    const name = race ? 'perilune' : line === 'loop' || line === 'link' || phone ? 'perilune' : 'perilune-' + line
     url.search = new URLSearchParams({ autoplay: 1, capture: 1, planet: 'moon', vehicle: 'buggy',
       seed: race ? 23956 : 42, meet: name, gfx: phone ? 2 : 4, daydream: 0, time: 10, room: 'perilune' + Date.now() })
+    if (race) url.searchParams.set('entry','access')
     await page.goto(url.href)
     if (race) {
       await page.waitForFunction(() => window.mira?.game?.renderer?._pipelines, null, {timeout:90000})
@@ -62,8 +63,12 @@ async function run(line) {
     await page.waitForFunction(() => window.mira?.game.tick > 30 && window.mira?.player?.object.visible &&
       !window.mira.shell.transitioning && !window.mira.materialize.isMaterializing(window.mira.player), null, { timeout: 150000 })
     await checkProfile(page,phone,line)
+    // Entry hands unused gear effects to a background queue. Retain
+    // every request, including those that finish after the cover lifts.
+    if (race) await page.waitForFunction(() => !window.mira.game.leftForLater?.busy,
+      null, { timeout:90000 })
     const setup = await page.evaluate(async ({ phone, line, race }) => {
-      window.__phase = 'perilune'
+      window.__phase = 'capture setup'
       const s = window.mira, g = s.game
       s.shell.play()
       document.activeElement?.blur()
@@ -144,6 +149,17 @@ async function run(line) {
     }
     if (race) {
       if (setup.level !== (phone ? 2 : 4) || setup.seed !== 23956) throw Error('Unexpected seed or quality')
+      // The first readback creates the recorder's own compute pipelines.
+      // Prime the recorder before taking a single measured frame.
+      const preparation = await page.evaluate(async () => {
+        const { capture, game } = window.mira
+        capture.step(0,{ grab:true })
+        await capture.frame()
+        await game.renderer.backend.device.queue.onSubmittedWorkDone()
+        const rows = window.__shaderProbe.snapshot().rows
+        window.__phase = 'perilune'
+        return rows
+      })
       const {x,z} = setup.human
       const midX = (Math.max(350,x)+Math.min(-430,x))/2
       const midZ = (Math.max(510,z)+Math.min(-420,z))/2
@@ -151,7 +167,7 @@ async function run(line) {
       await shot('overview', [midX, high, midZ+135], [midX,-70,midZ], 65)
       await shot('sweeper', [293,14,-57], [270,.8,-78], 46)
       await shot('sliders', [246,24,110], [216,-2,78], 54)
-      await shot('gap', [-421,14,54], [-394,4,67], 52)
+      await shot('gap', [-436,31,80], [-394,5,65], 54)
       const data = await page.evaluate(async () => {
         const { game, capture } = window.mira
         window.trace.length=0
@@ -169,11 +185,13 @@ async function run(line) {
       gpu.push(...checks.device)
       const entered = data.final.x < 250 && data.final.y > setup.initial.y+1 &&
         data.trace.some(p => p.x < 260 && p.wheels >= 2) && data.trace.every(p => p.sequence === setup.initial.sequence)
-      const report = {line, setup, frames, errors, gpu, entered, ...data, builds:checks.builds}
+      const builds = checks.builds.filter(row => row.request.phase === 'perilune' ||
+        row.finish?.phase === 'perilune' || row.nativeFinish?.phase === 'perilune')
+      const report = {line, setup, frames, errors, gpu, entered, ...data, preparation, builds}
       await writeFile(join(out,line+'.json'), JSON.stringify(report))
       console.log(JSON.stringify({line,level:setup.level,entered,initial:setup.initial,final:data.final,
-        errors,gpu,builds:checks.builds.length,first:checks.builds.slice(0,2),frames:frames.map(f=>f.id)}))
-      if (!entered || errors.length || gpu.length || checks.builds.length) failures++
+        errors,gpu,preparation:preparation.length,builds:builds.length,first:builds.slice(0,2),frames:frames.map(f=>f.id)}))
+      if (!entered || errors.length || gpu.length || builds.length || preparation.some(row => /perilune/i.test(row.what))) failures++
       await page.evaluate(() => window.mira.capture.end())
       return
     }

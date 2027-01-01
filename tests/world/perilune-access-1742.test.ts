@@ -3,7 +3,7 @@ import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { wrapDistance } from '../../shared/wrap'
 import { initPhysics } from '../../src/core/physics'
 import { MAX_DRIVABLE_RAMP_TAN } from '../../src/world/architecture/grammar'
-import { entrance, lunarCircuit, offset, type Point } from '../../src/world/architecture/lunarCircuit'
+import { entrance, lunarCircuit, recovery, offset, type Point } from '../../src/world/architecture/lunarCircuit'
 import { attachSpaceBaseCollider, buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
 import { coursePoint, periluneDetail, periluneSite } from '../../src/world/architecture/perilune'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -84,8 +84,11 @@ it.each([canonicalSeed('moon'), 23956, 42, 219, 553386, 333409])('keeps the entr
   expect(wrapDistance(foot.x, foot.z, x, z, data.size)).toBeGreaterThan(toe.half)
 })
 
-it.each([1.62, 3.72, 9.81])('drives the Buggy from dust onto the track apron at %f m/s²', gravity => {
-  const { sampler, site, ground, ramp, data } = course(canonicalSeed('moon'))
+it.each([
+  ['access',1.62], ['access',3.72], ['access',9.81], ['recovery',1.62], ['recovery',9.81],
+] as const)('drives the Buggy from dust up the %s ramp at %f m/s²', (id, gravity) => {
+  const { sampler, site, ground, roads, data } = course(canonicalSeed('moon'))
+  const ramp = roads.find(r => r.id === id)!.rows
   const h = harness(gravity, false)
   try {
     const { x, y, z } = site
@@ -101,7 +104,7 @@ it.each([1.62, 3.72, 9.81])('drives the Buggy from dust onto the track apron at 
       return [pos.x, y+v, pos.z]
     }
     const route = ramp.map(({ centre }): Point => point(...centre))
-    const start = point(entrance.x+15,0,entrance.z)
+    const start = id === 'access' ? point(entrance.x+15,0,entrance.z) : point(recovery.x,0,recovery.z-15)
     start[1] = sampler.heightAt(start[0],start[2])
     route.unshift(start)
     const [end, , apron] = ramp.at(-1)!.centre
@@ -109,7 +112,7 @@ it.each([1.62, 3.72, 9.81])('drives the Buggy from dust onto the track apron at 
     h.world.step()
     const buggy = new MiraBuggy(h.game, h.terrain, new Vector3(start[0], start[1]+1, start[2]))
     buggy.isLocal = false
-    const yaw = site.yaw + Math.PI/2
+    const yaw = site.yaw + (id === 'access' ? Math.PI/2 : Math.PI)
     buggy.body.setRotation({ x: 0, y: Math.sin(yaw/2), z: 0, w: Math.cos(yaw/2) }, true)
     h.step(buggy, 90)
     const direction = new Vector3()
