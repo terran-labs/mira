@@ -12,7 +12,7 @@
  */
 import { defineParam } from '../../../shared/params'
 import { atmosphereValue } from '../weather/params'
-import type { SkyParams } from './skyMath'
+import { DEFAULT_LATITUDE, type SkyParams } from './skyMath'
 import { MARS_DUSK_TINT, marsSkyActive } from './marsSky'
 import { terrainLook } from '../terrain/settings'
 import { skyMarsDusk, skyMarsRealism } from '../../../shared/previewParams'
@@ -71,6 +71,15 @@ export const skyPaintedDeckSoftness = defineParam({ id: 'sky.paintedDeckSoftness
  * takes a step for each one its ray crosses, on a night with an aurora only. 0 draws the
  * dome's auroras instead. Set per quality level.
  */
+/**
+ * How much of a volcanic sky a level draws (#1373, src/world/sky/volcanicNodes.ts): the plume's march
+ * steps. At 0 the plume is one flat layer with no 3D noise, the lightning has no forks, and the ring,
+ * the caps and the ash drop their fine noise and shafts. Above 6 each sky adds its finest detail. A
+ * uniform: a level change builds nothing. Set per quality level.
+ */
+export const skyVolcanicSteps = defineParam({ id: 'sky.volcanicSteps', label: 'Volcanic sky detail (0 flat, plume steps)', group: 'Graphics', scope: 'client', default: 8, min: 0, max: 12, step: 1 })
+/** Inspect a volcanic sky: 1 shows the sun, moon and sky light alone on grey cloud, 2 the vent glow, embers and strokes alone. */
+export const skyVolcanicInspect = defineParam({ id: 'sky.volcanicInspect', label: 'Volcanic sky inspect (0 off, 1 light only, 2 glow only)', group: 'Graphics', scope: 'client', default: 0, min: 0, max: 2, step: 1 })
 export const skyIonoLayers = defineParam({ id: 'sky.ionoLayers', label: 'Ionosphere aurora layers (0 dome aurora)', group: 'Graphics', scope: 'client', default: 6, min: 0, max: 8, step: 1 })
 
 // Sun ----------------------------------------------------------------------------------
@@ -82,8 +91,8 @@ export const sunTimeOfDay = defineParam({ id: 'sun.timeOfDay', label: 'Planet ti
 // Day length, night share, and the day clock's anchor live in dayParams.ts, which the room server imports.
 export { sunDayEpoch, sunDayLength, sunNightShare } from './dayParams'
 export { sunSpatialScale } from '../../../shared/params'
-/** Latitude style tilt: the noon sun stands at 90 minus this many degrees. */
-export const sunTilt = defineParam({ id: 'sun.tilt', label: 'Tilt (latitude, °)', group: 'Sun', scope: w, default: 30, min: 0, max: 80, step: 0.5 })
+/** Mid-latitude tilt (degrees): sets the world's base latitude (~50°N default for ~62/38 summer daylight, #1335). */
+export const sunTilt = defineParam({ id: 'sun.tilt', label: 'Tilt (latitude, °)', group: 'Sun', scope: w, default: DEFAULT_LATITUDE, min: 0, max: 80, step: 0.5 })
 export const sunAzimuth = defineParam({ id: 'sun.azimuth', label: 'Azimuth (°)', group: 'Sun', scope: w, default: 0, min: 0, max: 360, step: 1 })
 export const sunIntensity = defineParam({ id: 'sun.intensity', label: 'Sunlight', group: 'Sun', scope: w, default: 12, min: 0, max: 20, step: 0.05 })
 export const sunAmbient = defineParam({ id: 'sun.ambient', label: 'Sky ambient', group: 'Sun', scope: w, default: 0.6, min: 0, max: 4, step: 0.01 })

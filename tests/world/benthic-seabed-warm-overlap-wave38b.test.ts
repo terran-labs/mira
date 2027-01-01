@@ -111,7 +111,10 @@ describe('Wave 38B: BenthicReef + SeabedLife warmCpuDuringBatch overlap (#151)',
       const yields: string[] = []
       await deferredReef.warmCpuDuringBatch(async label => { yields.push(label) })
       await deferredSeabed.warmCpuDuringBatch(async label => { yields.push(label) })
-      expect(yields).toEqual(['Benthic reef', 'Seabed life'])
+      // Painting the reef can yield between strips on a slower device.
+      expect(yields[0]).toBe('Benthic reef')
+      expect(yields.at(-1)).toBe('Seabed life')
+      expect(yields.slice(1, -1).every(label => label === 'Reef fish')).toBe(true)
 
       expect(deferredReef.count).toBe(eagerReef.count)
       expect(deferredSeabed.cobbleCount).toBe(eagerSeabed.cobbleCount)

@@ -1,9 +1,9 @@
-// Issues #974 and #1131. Bug caught: somebody left a public planet they had made, went back, and was told it is
-// no longer available. It is retired once nobody is on it: at once when they were alone, or while they were in
-// the lobby when the others left after them.
+// Issues #974, #1131 and #1443. Bug caught: somebody left a public planet they had made, went back, and was told it
+// is no longer available. The room service keeps it for a week, so they go back to it, alone or not. Once the
+// service says it is gone, they are led to the standing planet instead of being told so.
 import { afterEach, expect, it, vi } from 'vitest'
-import { BOT_ID_BASE } from '../../shared/protocol'
 import { MAX_PUBLIC_ROOMS } from '../../shared/publicRooms'
+import { PublicPreviews } from '../../src/core/publicWorlds'
 import { Shell } from '../../src/ui/Shell'
 import { currentPlanet } from '../../src/world/planets'
 
@@ -24,8 +24,8 @@ function leaveAndPress(room: string, ids: number[]) {
   const tapWorld = vi.fn(() => true), enterWithoutFlight = vi.fn(async () => {}), leaveWorld = vi.fn()
   const net = { id: 1, room, players: new Map(ids.map(id => [id, {}])), leaveWorld }
   const shell = Object.assign(Object.create(Shell.prototype), {
-    started: true, exitAsking: true, game: { input: {} }, setExitAsking() {}, stopAttract() {}, ascent: async () => {},
-    sessionNet: () => net, onSwitchPublicWorld: () => true, tapWorld, enterWithoutFlight,
+    started: true, exitAsking: true, previews: new PublicPreviews(), game: { input: {} }, setExitAsking() {}, stopAttract() {}, ascent: async () => {},
+    roomInput: { value: room }, sessionNet: () => net, onSwitchPublicWorld: () => true, tapWorld, enterWithoutFlight,
   }) as { answerExit(leave: boolean): void; play(): void }
   shell.answerExit(true)
   expect(leaveWorld).toHaveBeenCalledOnce()
@@ -33,22 +33,16 @@ function leaveAndPress(room: string, ids: number[]) {
   return { tapWorld, enterWithoutFlight }
 }
 
-it('leads to the standing planet once the last person has left one they made', () => {
-  const { tapWorld, enterWithoutFlight } = leaveAndPress(MADE, [1, BOT_ID_BASE])
-  expect(tapWorld).toHaveBeenCalledWith(planet)
-  expect(enterWithoutFlight).not.toHaveBeenCalled()
-})
-
-it('still returns to a made planet somebody else is on, and to any other room', async () => {
+it('returns to a made planet, left empty or not, and to any other room', async () => {
   service('there')
-  for (const [room, ids] of [[MADE, [1, 2]], ['party', [1]], [`public-${planet}`, [1]]] as const) {
+  for (const [room, ids] of [[MADE, [1]], [MADE, [1, 2]], ['party', [1]], [`public-${planet}`, [1]]] as const) {
     const { tapWorld, enterWithoutFlight } = leaveAndPress(room, [...ids])
     await vi.waitFor(() => expect(enterWithoutFlight).toHaveBeenCalledOnce())
     expect(tapWorld).not.toHaveBeenCalled()
   }
 })
 
-it('leads to the standing planet when the others have left a made one since (#1131)', async () => {
+it('leads to the standing planet when the made one is gone (#1131)', async () => {
   service('retired')
   const { tapWorld, enterWithoutFlight } = leaveAndPress(MADE, [1, 2])
   await vi.waitFor(() => expect(tapWorld).toHaveBeenCalledWith(planet))

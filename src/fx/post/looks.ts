@@ -4,6 +4,7 @@
  */
 import { recipeIdForLook, type RecipeId } from '../../../shared/recipes'
 import { marsForwardShare, marsSkyActive } from '../../world/sky/marsSky'
+import { DUSK_FLOOR_FROM } from '../../world/sky/dimLight'
 
 export type RGB = [number, number, number]
 
@@ -34,7 +35,7 @@ export const BIOME_LOOKS: Record<RecipeId, Look> = {
   obsidian: { gain: [1.05, 0.98, 0.94], lift: [0.006, 0.002, 0.005], contrast: 0.26, saturation: 1.08 },
   badlands: { gain: [1.06, 0.985, 0.94], lift: [0.018, 0.007, 0.003], contrast: 0.19, saturation: 1.07 },
   moon: { gain: [1.01, 1.01, 1.01], lift: [0.012, 0.012, 0.012], contrast: 0.16, saturation: 0.95 },
-  swamp: { gain: [0.975, 1.04, 0.965], lift: [0.004, 0.017, 0.009], contrast: 0.16, saturation: 1.08 },
+  swamp: { gain: [0.88, 1.03, 1.01], lift: [-0.014, 0.004, 0.005], contrast: 0.38, saturation: 1.24 },
   // Ares IV: dusty shadow warmth on the regolith with neutral-cool highlight gain and restrained
   // contrast so the Martian blue sunset halo stays vividly blue through tone mapping (#493).
   ares: { gain: [1.015, 1.0, 1.02], lift: [0.014, 0.008, 0.004], contrast: 0.16, saturation: 1.1 },
@@ -89,6 +90,19 @@ export function preserveBlueHaloCpu(display: RGB, hdr: RGB, strength: number): R
     dg + (clamp01(hueG * scale) - dg) * w,
     db + (clamp01(hueB * scale) - db) * w,
   ]
+}
+
+/** Sun height (sine) from which post.shadowToe applies in full: 30 degrees. */
+export const TOE_FULL = 0.5
+/**
+ * post.shadowToe as it applies now (#1080). It is gone where the dusk floor begins (dimLight.ts, about 20 degrees),
+ * so dusk and the owner's night level (#715) stay as they are. It fades with the open sky at the camera, so deep
+ * caves stay as they are too. Under a skylight it is on, and rock that daylight reaches there gets slightly darker:
+ * the cave minimum added to it is sized through the eased curve (caves/skyAccessNodes.ts caveMinimumRadiance).
+ */
+export function shadowToeNow(setting: number, sunY: number, openSky = 1): number {
+  if (!(setting > 0) || !Number.isFinite(sunY) || !Number.isFinite(openSky)) return 0
+  return clamp01(setting) * smooth(DUSK_FLOOR_FROM, TOE_FULL, sunY) * clamp01(openSky)
 }
 
 /** terrain.kind: 0 volcanic, 1 desert, 2 alpine (src/world/planets.ts). */

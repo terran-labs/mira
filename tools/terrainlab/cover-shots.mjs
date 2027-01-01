@@ -22,7 +22,6 @@ for (const world of worlds) {
   const name = world.split('.')[0]
   await page.goto(`${base}?autoplay=1&world=${world}&room=cover${Date.now().toString(36)}`, { waitUntil: 'load' })
   await page.waitForFunction(() => window.mira?.game?.tick > 90, null, { timeout: 90000 })
-  await page.keyboard.press('KeyH').catch(() => {})
   // Park 45 m to the side of pad 2, off the road, facing the centre.
   await page.evaluate(([PAD, SIDE]) => {
     const s = window.mira, t = s.terrain, pad = t.data.layout.spawns[PAD]

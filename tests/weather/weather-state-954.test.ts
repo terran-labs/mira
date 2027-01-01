@@ -7,26 +7,28 @@
  *  - A mountain's wet side faces the wind, whichever way it blows. Flat land has neither side.
  *  - A build spread over frames gives the bytes of one done at once, and nobody reads it half done.
  *  - `version` says the weather jumped, and nothing else does: a history is dropped for that alone.
+ *  - Under cap cloud no rain falls that the cover over the place would not let fall. Turned off, cloud and rain are what they were.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { columnSpan } from '../../src/fx/post/cloudColumns'
-import { MOIST_TOP, localCover } from '../../src/fx/post/cloudLook'
+import { MOIST_TOP, liftShare, localCover, strataFor } from '../../src/fx/post/cloudLook'
 import { postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudDepth, postCloudFogBridge, postCloudWeather } from '../../src/fx/post/params'
+import { cloudCoverage } from '../../src/world/sky/skyParams'
 import type { Terrain } from '../../src/world/Terrain'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { createFogBanks } from '../../src/world/weather/fogBanks'
 import { createFogCloudBridge } from '../../src/world/weather/fogBridge'
 import { type FogMap, buildFogMap } from '../../src/world/weather/fogMap'
 import {
-  WEATHER_MAP_COARSE_CELLS, buildWeatherMap, computeWindTerrain, createWeatherMap, sampleWeatherMap, weatherMapSteps,
+  WEATHER_MAP_COARSE_CELLS, buildWeatherMap, computeWindTerrain, createWeatherMap, rainRule, sampleWeatherMap, weatherMapSteps,
 } from '../../src/world/weather/weatherMap'
 import {
-  type DriftLaw, type WeatherDeck, type WeatherFrame, type WeatherSource, cloudDriftAt, cloudTurnAt, createWeatherState, emptyWeather, weatherAt, weatherColumn,
+  type DriftLaw, NUMBERS, type WeatherDeck, type WeatherFrame, type WeatherSource, DOME_TURN_REPEAT, cloudDriftAt, cloudTurnAt, createWeatherState, emptyWeather, fallAllowed, mapRain, rainLet, weatherAt, weatherColumn,
 } from '../../src/world/weather/weatherState'
 import { sharedTurn, viewColumnNode, weatherColumnNode } from '../../src/world/weather/weatherStateNodes'
 import { createWorldWeather } from '../../src/world/weather/worldWeather'
-import { adoptSharedWeather, weatherOrographic, weatherShared, weatherWindTerrain } from '../../src/world/weather/params'
+import { adoptSharedWeather, atmosphereValue, weatherCapCloud, weatherOrographic, weatherShared, weatherWindTerrain } from '../../src/world/weather/params'
 import { workFor } from '../../src/world/weather/steps'
 
 const SIZE = 4000
@@ -39,7 +41,7 @@ const ridge = (heading: number) => ({
 /** Ground that meets itself at the edge, as a world's does. */
 const hills = { size: SIZE, heightAt: (x: number, z: number) => 60 + 120 * Math.sin(x * 2 * Math.PI / SIZE * 2) * Math.cos(z * 2 * Math.PI / SIZE * 3), liquidAt: () => null }
 
-const deck: WeatherDeck = { cover: 0.5, planetCover: 0.6, amount: 1, usualKind: 0.5, spread: 0.95, base: 300, thickness: 160 }
+const deck: WeatherDeck = { cover: 0.5, planetCover: 0.6, liftShare: 0.6, local: 0, amount: 1, usualKind: 0.5, spread: 0.95, base: 300, thickness: 160 }
 function frameFor(seed: number, look: number, heading = 0.7): WeatherFrame {
   return {
     map: buildWeatherMap(hills, seed, look, 0, 128, undefined, true, 1, heading), fog: buildFogMap(hills, 0, seed, 64, [], undefined, heading), deck, air: 1,
@@ -69,7 +71,7 @@ function world() {
 }
 
 const OWN = [postCloudWeather, postCloudBaseSpread, postCloudBase, postCloudDepth, postCloudBillow]
-afterEach(() => { vi.restoreAllMocks(); for (const p of [weatherShared, weatherWindTerrain, weatherOrographic, postCloudFogBridge, ...OWN]) p.value = p.def.default; adoptSharedWeather() })
+afterEach(() => { vi.restoreAllMocks(); for (const p of [weatherCapCloud, cloudCoverage, weatherShared, weatherWindTerrain, weatherOrographic, postCloudFogBridge, ...OWN]) p.value = p.def.default; adoptSharedWeather() })
 
 describe('the weather at a place and time', () => {
   it('is the same for everyone who works it out, and finite and in range on every world', () => {
@@ -141,6 +143,68 @@ describe('one formula for a column of cloud', () => {
   })
 })
 
+describe('cap cloud', () => {
+  const steps = [0, 0.25, 0.5, 0.75, 1], PLANETS = [0, 0.05, 0.12, 0.15, 0.3, 0.45, 0.7, 1], LOW = [0, 0.55, 0.9, 1, 1.1]
+  /** Every kind of place on every kind of planet, as worldWeather.ts lays its deck out. */
+  function everywhere(look: (d: WeatherDeck, s: { coverage: number; kind: number; moisture: number; lift: number }) => void) {
+    for (const planetCover of PLANETS) for (const low of LOW) {
+      const cover = Math.min(1, planetCover * low), d = { ...deck, cover, planetCover, liftShare: liftShare(planetCover, cover), local: weatherCapCloud.value > 0 ? 1 : 0 }
+      for (const coverage of steps) for (const kind of steps) for (const moisture of steps) for (const lift of steps) look(d, { coverage, kind, moisture, lift })
+    }
+  }
+
+  it('Rain and snow fall only from cloud the sky draws; diamond dust and ash have their own sources.', () => {
+    for (const cap of [0.05, 0.3, 0.6]) {
+      weatherCapCloud.value = cap
+      let over = 0, most = 0, bare = 0
+      everywhere((d, s) => {
+        const c = weatherColumn(s, d)
+        over = Math.max(over, c.rain - fallAllowed(NUMBERS, c.cover)); most = Math.max(most, c.rain)
+        if (c.cover <= 0.3) bare = Math.max(bare, c.rain)
+        // Nor does a player who has the sky drawn otherwise change where it rains.
+        expect(weatherColumn(s, { ...d, amount: 0 }).rain).toBe(c.rain)
+      })
+      expect(over, `cap ${cap}`).toBeLessThan(1e-12)
+      expect(bare, `cap ${cap}`).toBe(0)
+      expect(most, `cap ${cap}`).toBeGreaterThan(0.5)
+    }
+  })
+
+  it('turned off, leaves the cloud and the rain as they were, to the bit', () => {
+    everywhere((d, s) => {
+      expect(d.liftShare).toBe(Math.min(1, d.planetCover))
+      expect(weatherColumn(s, d).rain).toBe(mapRain(s.coverage, s.kind, s.moisture) * rainLet(NUMBERS, d.planetCover))
+    })
+  })
+
+  it('never takes cloud away, and does not come to a planet without low cloud', () => {
+    const planets = PLANETS.flatMap(planet => LOW.map(low => [planet, Math.min(1, planet * low)] as const))
+    const before = planets.map(([planet, cover]) => liftShare(planet, cover))
+    weatherCapCloud.value = 0.3
+    planets.forEach(([planet, cover], i) => {
+      const share = liftShare(planet, cover)
+      expect(share).toBeGreaterThanOrEqual(before[i])
+      if (cover === 0) expect(share).toBe(before[i])
+    })
+    expect(liftShare(0.15, 0.15)).toBeGreaterThan(liftShare(0.15, 0.15 * 0.55))
+  })
+
+  it('has the ground remember rain by the same deck the sky is drawn with, on every planet', () => {
+    const look = params.get('terrain.look')!, usual = look.value
+    weatherCapCloud.value = 0.3; cloudCoverage.value = 0.15
+    for (let l = 0; l < 10; l++) {
+      look.value = l
+      const wm = createWeatherMap({ size: SIZE, heightAt: hills.heightAt, onRegenerate: () => () => {} })
+      const clouds = { coverage: cloudCoverage.value, scale: 0.0002, elevation: 0.5, speed: 0.000008, atmosphere: atmosphereValue(), worldSize: SIZE, look: l }
+      const state = createWorldWeather({ terrain: { size: SIZE, heightAt: hills.heightAt }, clouds, weatherMap: wm, fog: { map: null } })
+      expect(state.frame.deck, `look ${l}`).toMatchObject(rainRule()!)
+      expect(state.frame.deck.cover, `look ${l}`).toBeCloseTo(0.15 * strataFor(l, 1).cumulus, 12)
+      state.dispose(); wm.dispose()
+    }
+    look.value = usual
+  })
+})
+
 describe('cloud drift', () => {
   it('leaves a shader built with weather.shared off exactly as it was', () => {
     const today = { today: true }
@@ -164,6 +228,34 @@ describe('cloud drift', () => {
       along -= dx * Math.cos(law.heading) + dz * Math.sin(law.heading)
     }
     expect(along / (rate * 4000)).toBeCloseTo(1, 2)
+  })
+
+  // The clouds of the lowest levels do not repeat over a world. Each time the drift came round, every one of them was another.
+  it('comes round seldom, and never runs so far out that a shader can no longer tell two wisps apart', () => {
+    let rounds = 0, before = { ...cloudDriftAt(law, 1.79e9) }
+    for (let t = 10; t <= 86400; t += 10) {
+      const now = { ...cloudDriftAt(law, 1.79e9 + t) }
+      if (Math.abs(now.x - before.x) > 1 || Math.abs(now.z - before.z) > 1) rounds++
+      // The sky takes it as a thousandth of itself, in single precision.
+      for (const v of [now.x, now.z]) expect(Math.abs(v - Math.fround(v / 1000) * 1000)).toBeLessThan(0.001)
+      before = now
+    }
+    // Once for each way at the very most in a day.
+    expect(rounds).toBeLessThan(3)
+  })
+
+  // The dome's noise repeats over no turn, so each time its turn comes round every cloud of the lowest levels is another (#871).
+  it('turns the dome\'s clouds as fast as the baked ones, and round no oftener than the drift', () => {
+    const at = (t: number) => cloudTurnAt(law.speed, 1.79e9 + t, DOME_TURN_REPEAT), rate = cloudTurnAt(law.speed, 1.79e9 + 100) - cloudTurnAt(law.speed, 1.79e9)
+    let turns = 0, drifts = 0, was = { ...cloudDriftAt(law, 1.79e9) }
+    expect(at(100) - at(0)).toBeCloseTo(rate, 6)
+    for (let t = 100; t <= 40 * 86400; t += 100) {
+      if (at(t) < at(t - 100)) turns++
+      const now = { ...cloudDriftAt(law, 1.79e9 + t) }
+      if (Math.abs(now.x - was.x) > law.cells || Math.abs(now.z - was.z) > law.cells) drifts++
+      was = now
+    }
+    expect(turns).toBeGreaterThan(0); expect(turns).toBeLessThan(drifts)
   })
 
   it('stays finite for any law, and still with no speed', () => {
@@ -251,6 +343,26 @@ describe('the map at run time', () => {
     const quick = slices(999, 0.1)
     for (let i = 0; i < 20; i++) frame(quick)
     expect(frame(quick)[0]).toBeGreaterThan(5)
+  })
+
+  // A Pixel that drew 24 frames a second waited 10 to 14 s for weather that a phone drawing 60 had in five.
+  it('takes about as long to lay weather out where few frames are drawn as where many are, and never holds a frame long', () => {
+    const wait = (fps: number, hitch = 0) => {
+      const { wm, state, tick } = world()
+      let now = 0, longest = 0
+      // Every slice takes a fifth of a millisecond by this clock.
+      vi.spyOn(performance, 'now').mockImplementation(() => now += 0.2)
+      set(weatherWindTerrain, weatherWindTerrain.value > 0 ? 0 : 1)
+      expect(wm.building).toBe(true)
+      const frames = until(() => { tick(hitch || 1 / fps); const from = now; state.update(); longest = Math.max(longest, now - from); return !wm.building })
+      vi.restoreAllMocks()
+      wm.dispose()
+      return { seconds: frames / fps, longest }
+    }
+    const many = wait(60), few = wait(24)
+    expect(few.seconds).toBeLessThan(many.seconds * 1.4)
+    // However long the frame before was.
+    expect(wait(24, 2).longest).toBeLessThan(5)
   })
 
   it('lays the fog out again under a turned wind a slice at a time, and both maps end as a world entered that way has them', () => {

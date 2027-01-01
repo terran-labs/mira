@@ -1,11 +1,15 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { Ray, Vector3 } from 'three'
 import { RAPIER, initPhysics, groups, GROUP_ALL, GROUP_TERRAIN } from '../../src/core/physics'
-import { wrapDelta } from '../../shared/wrap'
+import { wrapCoord, wrapDelta } from '../../shared/wrap'
+import { snapSeaLevel } from '../../src/world/seaLevel'
+import { spaceBaseDiscs } from '../../src/world/architecture/baseFootprint'
+import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import {
   type ArchitectureKind,
   type ArchitecturePlacement,
+  RAMP_LANDING_LIMIT,
   worldArchitecture,
 } from '../../src/world/terrain/architectureLayout'
 import { buildArchitectureShape } from '../../src/world/terrain/architectureShapes'
@@ -39,6 +43,56 @@ afterEach(() => {
 })
 
 describe('procedural secondary monolith architecture and ramps', () => {
+  it('keeps isolated jumps playable without painting stranded approach or landing strips (#1325)', () => {
+    for (const { id: recipe } of PLANETS) {
+      const seeds = recipe === 'alpine' ? [4, 7, 11, 17, 373048, 777777, 349433] : [4, 7, 11, 17]
+      for (const seed of seeds) {
+        applyPlanet(recipe, seed, { fresh: true, nameSeed: 1 })
+        snapSeaLevel()
+        const data = sharedTerrain(seed, currentTerrainSettings())
+        const label = `${recipe} seed ${seed}`
+        const ramps = data.architectures?.filter(a => a.kind === 'launch-ramp') ?? []
+        // The seven revised Alpine worlds had no launch sites before road finalization.
+        if (recipe !== 'alpine') expect(ramps.length, label).toBeGreaterThan(0)
+        const jumps = ramps.filter(a => a.freestanding)
+        if (recipe === 'ice' && seed === 7) expect(jumps.length, label).toBeGreaterThan(0)
+        for (const jump of jumps) {
+          const obstacles = [
+            ...data.layout.spawns.map(p => ({ ...p, r: SPAWN_BLEND_RADIUS })),
+            ...(data.spaceBases ?? []).flatMap(spaceBaseDiscs),
+            ...(data.caves ?? []).map(c => ({ ...c, r: c.clearRadius })),
+            ...data.lava.pools.map(p => ({ ...p, r: p.radius })),
+          ]
+          for (let d = -54; d <= RAMP_LANDING_LIMIT; d += 2) {
+            if (d > -12 && d < 32) continue
+            const x = jump.x + d * jump.dirX, z = jump.z + d * jump.dirZ
+            const at = `${label} jump ${jump.seed} at ${d} m`
+            const blocked = obstacles.some(p =>
+              Math.hypot(wrapDelta(x, p.x, data.size), wrapDelta(z, p.z, data.size)) < p.r + 6)
+              || nearCavern(data, x, z, 6)
+              || data.lava.rivers.some(r => distanceToPolyline(r.points, false, x, z) < r.width / 2 + 6)
+            expect.soft(blocked, at).toBe(false)
+            // A crossing road is fine. An orphaned strip leaves paint without a road.
+            const ix = Math.round((wrapCoord(x, data.size) + data.size / 2) / data.cell)
+            const iz = Math.round((wrapCoord(z, data.size) + data.size / 2) / data.cell)
+            if (data.roadDist[iz * data.resolution + ix] < ROAD_FLAT_HALF) {
+              expect.soft(data.roads.some(r => distanceToPolyline(r.points, r.closed, x, z)
+                <= ROAD_FLAT_HALF + data.cell), at).toBe(true)
+            }
+          }
+          for (const road of data.roads) {
+            if (road.kind !== 'ramp') continue
+            const p = road.points[0]
+            const dx = p.x - jump.x, dz = p.z - jump.z
+            const along = dx * jump.dirX + dz * jump.dirZ
+            const onAxis = Math.abs(dx * jump.dirZ - dz * jump.dirX) < 0.01
+            expect(onAxis && along >= -12.01 && along <= RAMP_LANDING_LIMIT, label).toBe(false)
+          }
+        }
+      }
+    }
+  }, 180000)
+
   it('matches the primary launch deck and both rideable guard banks to the drawn triangles', () => {
     const yaw = 0.81
     const site: ArchitecturePlacement = {
@@ -122,7 +176,9 @@ describe('procedural secondary monolith architecture and ramps', () => {
         // Volcanic 17 burrow).
         // What this holds is that the architecture pass itself touches nothing outside its footprints.
         const noCaves = { ...settings, caves: 0, spaceBases: 0 }
-        const withArch = generateTerrain(17, noCaves)
+        // Glass also chooses and grades its sites around structures. Keep it
+        // off on both sides, as with caves, to isolate the architecture pass.
+        const withArch = generateTerrain(17, noCaves, { passes: defaultPasses() })
         const without = generateTerrain(17, noCaves, {
           passes: defaultPasses().filter(p => p.name !== 'architecture'),
         })
@@ -309,12 +365,12 @@ describe('procedural secondary monolith architecture and ramps', () => {
           const rx = -arch.dirZ
           const rz = arch.dirX
 
-          // A driver following the painted road reaches the entrance on the ramp axis.
+          // Only connected jumps have a painted road leading to the entrance.
           const entryX = arch.x - arch.dirX * 17
           const entryZ = arch.z - arch.dirZ * 17
           expect(data.roads.some(road => road.kind === 'ramp' &&
             distanceToPolyline(road.points, false, entryX, entryZ) < 0.01),
-          `${planet.id} seed ${seed} road meets launch ramp`).toBe(true)
+          `${planet.id} seed ${seed} road meets launch ramp`).toBe(!arch.freestanding)
 
           // Straight approach runway behind the ramp (-10 to -54 m).
           let prevY = arch.y

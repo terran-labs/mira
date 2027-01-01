@@ -4,6 +4,18 @@
 // costing scheduling and audio work. Nothing here pins a melody.
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
+import { motorLevel, voiceProfile } from '../../src/audio/Engine'
+import { engineIdle } from '../../src/audio/params'
+import { VEHICLE_KINDS } from '../../shared/protocol'
+import { ChimeSong, harmony, vehicleName } from '../../src/audio/song/ChimeSong'
+import { duet, tunes, contactTime } from '../../src/audio/song/duet'
+import { drumImpulse, iceImpulse } from '../../src/audio/song/drumVoice'
+import { harpTuning } from '../../src/world/yetiCamp/life/harpTune'
+import { HarpVoice } from '../../src/audio/song/HarpVoice'
+import { drumStage, harpStage } from '../../src/audio/song/harpStage'
+import { chimeStage, ChimePart } from '../../src/audio/song/chimeStage'
+import { pitchOf, wordFor } from '../../src/world/chime/figure'
+import { chimeCue } from '../../src/world/creatures/obsidianFauna/chimeEncounter'
 import { PART_ANSWER, PART_CALL, PART_PULSE, PART_REFRAIN, callerOf, degreeHz, hashU, singerPose, sings, songNotes, sungNote, tribeOf, type SongNote } from '../../src/audio/song/compose'
 import { songMaxVoices, songRange, songVolume } from '../../src/audio/song/params'
 import { YETI, type SongPeople } from '../../src/audio/song/people'
@@ -17,6 +29,8 @@ const SEEDS = [0, 1, 7, 42, 1087, 123456, -99, 2 ** 31, 2 ** 40 + 3]
 const copy = (notes: SongNote[], n: number) => notes.slice(0, n).map(x => ({ ...x }))
 const byTime = (a: SongNote, b: SongNote) => a.time - b.time || a.part - b.part || a.degree - b.degree
 
+// Keep exercising the general vocal graph without enabling it for an actual Yeti camp.
+const VOCAL: SongPeople = { ...YETI, id: 'vocal-fixture' }
 /** A people with no pulse, long glides and long notes: the shape whale song will need (#1089). */
 const SLOW: SongPeople = { ...YETI, id: 'slow', pulse: null, glide: 1.5, longest: 12, step: [1.5, 2.5], form: ['call', 'rest', 'answer', 'rest'] }
 
@@ -46,6 +60,11 @@ function fakeContext(sampleRate = 48000) {
   const context = {
     sampleRate, currentTime: 0,
     createGain: () => node('gain', ['gain']),
+    createConstantSource: () => node('constant', ['offset']),
+    createBuffer: (_channels: number, length: number, rate: number) => {
+      const data = new Float32Array(length)
+      return { length, duration: length / rate, numberOfChannels: 1, sampleRate: rate, getChannelData: () => data }
+    },
     createOscillator: () => node('osc', ['frequency', 'detune']),
     createBiquadFilter: () => node('biquad', ['frequency', 'Q', 'gain']),
     createPanner: () => node('panner', ['positionX', 'positionY', 'positionZ']),
@@ -60,7 +79,7 @@ function circleOf(count: number, over: Partial<SongCircle> = {}): SongCircle {
     const a = (i / Math.max(1, count)) * Math.PI * 2
     return { x: Math.cos(a) * 5, y: 0, z: Math.sin(a) * 5, size: i % 3 === 2 ? 0.2 : 1, seated: true }
   })
-  return { id: 1, tribeSeed: 1087, phase: 0, fire: { x: 0, y: 0, z: 0 }, burning: true, singers, ...over }
+  return { id: 1, people: VOCAL, tribeSeed: 1087, phase: 0, fire: { x: 0, y: 0, z: 0 }, burning: true, singers, ...over }
 }
 
 /** Run the voice like a game would: `seconds` of frames at `fps`. */
@@ -264,10 +283,158 @@ describe('songs by rule: what is sung', () => {
   })
 })
 
+describe('Chime voice', () => {
+  it('recognises a vehicle by kind regardless of the listener’s tuning', () => {
+    const classic = vehicleName('buggy-classic')
+    try {
+      params.set(engineIdle.def.id, engineIdle.def.max!)
+      expect(vehicleName('buggy-classic')).toBe(classic)
+    } finally { params.set(engineIdle.def.id, engineIdle.def.default) }
+    for (const kind of VEHICLE_KINDS) {
+      const parked = { kind, speed: 0, throttle: 0, airborne: false }
+      if (!motorLevel(parked)) {
+        expect(vehicleName(kind)).toBe(vehicleName(undefined))
+        continue
+      }
+      const idle = voiceProfile(parked).pitch
+      const octaves = Math.log2(vehicleName(kind) / idle)
+      expect(Number.isInteger(octaves)).toBe(true)
+    }
+    expect(vehicleName('buggy')).not.toBe(vehicleName('hovercraft'))
+  })
+
+  it('gives every vehicle a true interval, even when the nearest glass pitch is out of tune', () => {
+    for (const kind of VEHICLE_KINDS) {
+      const root = vehicleName(kind)
+      expect([3/2, 4/3, 5/4, 6/5, 5/3, 8/5].some(r => root*r === harmony(kind))).toBe(true)
+    }
+    expect(harmony('buggy')).toBe(vehicleName('buggy') * 3/2)
+    expect(harmony('hovercraft')).toBe(vehicleName('hovercraft') * 3/2)
+  })
+
+  const listener = { x: 0, y: 0, z: 0 }
+  afterEach(() => chimeStage.part?.clear())
+
+  it('takes one breath for the four glass beats, then answers in harmony without building more nodes', () => {
+    const fake = fakeContext(), voice = new ChimeSong(fake.context, fake.output)
+    const part = new ChimePart(982014, 2)
+    const word = wordFor(982014, 2).map(pitchOf)
+    const made = fake.made
+    expect(voice.nodeCount).toBe(made - 1) // The output belongs to the mixer.
+    for (const beat of [0, 1, 2, 3, 4]) {
+      const at = 30 + beat * 4
+      const cue = chimeCue(at - 1.42, at, Math.min(3, beat), beat === 4 ? 7 : undefined)
+      part.publish(12, 0, 0, { ...cue, vehicle: 'buggy' })
+      const tick = () => voice.update(listener, true, beat*4, cue.breathAt)
+      fake.writes.length = 0
+      expect(tick()).toBe(true)
+      expect(tick()).toBe(false)
+      expect(voice.nodeCount).toBe(made - 1)
+      const pitches = fake.writes.filter(w => w.param === 'osc.frequency')
+      const name = vehicleName('buggy')
+      const wanted = beat === 4 ? [name, harmony('buggy')] : beat === 3 ? word : [word[beat]]
+      for (const hz of wanted) expect(pitches.map(w => w.value)).toContain(hz)
+      if (beat === 4) {
+        const first = pitches.find(w => w.value === name)!
+        const second = pitches.find(w => w.value === harmony('buggy'))!
+        expect(second.time - first.time).toBeCloseTo(.28)
+      }
+      const intakes = fake.writes.filter(w => w.param === 'biquad.frequency' && w.method === 'exponentialRampToValueAtTime')
+      expect(intakes.length).toBe(beat === 0 || beat === 4 ? 1 : 0)
+    }
+    expect(fake.made).toBe(made)
+    voice.dispose()
+    voice.dispose()
+    expect(voice.nodeCount).toBe(0)
+    expect(fake.connections.size).toBe(0)
+  })
+
+  it('sings the plain name for an older room and schedules the same note on two different audio clocks', () => {
+    const part = new ChimePart(4, 0)
+    const cue = chimeCue(17.3, 17.3, 3, 8)
+    for (const lag of [.016, .102]) {
+      const fake = fakeContext(), voice = new ChimeSong(fake.context, fake.output)
+      const local = lag * 1000
+      part.publish(0, 0, 10)
+      voice.update(listener, true, local - .1, cue.breathAt - .1)
+      part.publish(0, 0, 10, cue)
+      expect(voice.update(listener, true, local + lag, cue.breathAt + lag)).toBe(true)
+      const root = fake.writes.find(w => w.param === 'osc.frequency' && w.value === vehicleName(undefined))!
+      expect(root.time - local + cue.breathAt).toBeCloseTo(cue.noteAt, 7)
+      voice.dispose()
+    }
+  })
+
+  it('waits for a whole breath after a reload or unmute and goes silent off stage', () => {
+    const fake = fakeContext(8000), voice = new ChimeSong(fake.context, fake.output)
+    const part = new ChimePart(4, 0)
+    const tick = (t: number, enabled = true) => {
+      const beat = Math.floor((t % 30) / 4)
+      const cue = beat < 4 ? chimeCue(t - (t % 30) % 4, t, beat) : undefined
+      part.publish(12, 0, 0, cue)
+      return voice.update(listener, enabled, t, t)
+    }
+    expect(tick(2)).toBe(false)
+    expect(tick(4)).toBe(false)
+    expect(voice.plugged).toBe(false)
+    expect(tick(60)).toBe(true)
+    expect(tick(62, false)).toBe(false)
+    expect(voice.nearby).toBe(false)
+    expect(tick(62.1)).toBe(false)
+    expect(voice.plugged).toBe(false)
+    expect(tick(64)).toBe(false)
+    expect(tick(120)).toBe(true)
+    expect(tick(124)).toBe(true)
+    expect(tick(128)).toBe(true)
+    expect(tick(132)).toBe(true)
+    expect(tick(136)).toBe(false)
+    expect(voice.nearby).toBe(true)
+    expect(voice.plugged).toBe(false)
+    part.clear()
+    expect(voice.update(listener, true, 137, 137)).toBe(false)
+    expect(voice.nearby).toBe(false)
+    for (const w of fake.writes) {
+      expect(Number.isFinite(w.value)).toBe(true)
+      if (w.param.endsWith('.frequency')) expect(w.value).toBeLessThanOrEqual(fake.context.sampleRate / 2)
+    }
+    voice.dispose()
+    expect(tick(180)).toBe(false)
+  })
+
+  it('places the voice across the seam and eases a reply under either pedal without ducking a word', () => {
+    const fake = fakeContext(), voice = new ChimeSong(fake.context, fake.output)
+    const part = new ChimePart(4, 0)
+    const gains = (throttle: number, time: number) => {
+      fake.writes.length = 0
+      voice.update(listener, true, time, time, 1, 1, 2048, throttle)
+      return fake.writes.find(w => w.param === 'gain.gain' && w.method === 'setTargetAtTime')!.value
+    }
+    part.publish(2036, 0, 0, { ...chimeCue(18, 18, 3, 7), vehicle: 'hovercraft' })
+    const idle = gains(NaN, 18)
+    expect(voice.nearby).toBe(true)
+    expect(fake.writes.find(w => w.param === 'panner.positionX')?.value).toBe(-12)
+    expect(gains(-1, 18.1)).toBeLessThan(idle)
+    expect(gains(1, 18.2)).toBeCloseTo(gains(-1, 18.3))
+    part.publish(2036, 0, 0, { ...chimeCue(22, 22, 3, 8), vehicle: 'buggy' })
+    expect(gains(0, 22)).toBeCloseTo(idle)
+    expect(gains(1, 22.1)).toBeLessThan(idle)
+    expect(gains(-1, 22.2)).toBeCloseTo(gains(1, 22.3))
+    part.publish(2036, 0, 0, chimeCue(30-1.42, 30, 0))
+    expect(gains(1, 30-1.42)).toBeCloseTo(idle)
+    expect(voice.update(listener, true, NaN, 30)).toBe(false)
+    voice.update({ ...listener, x: Infinity }, true, 30, 30)
+    expect(voice.nearby).toBe(false)
+    part.publish(NaN, 0, 0, chimeCue(60-1.42, 60, 0))
+    expect(voice.update(listener, true, 60-1.42, 60-1.42, 1, 1, 2048)).toBe(false)
+    expect(voice.nearby).toBe(false)
+    voice.dispose()
+  })
+})
+
 describe('songs by rule: the live voice', () => {
   it('writes only finite values in range, whatever the listener, clock, circle and settings do', () => {
     const odd = [0, 1e-9, 3, 1e6, -1e6, Infinity, -Infinity, NaN]
-    for (const rate of [48000, 32000, 8000]) for (const people of [YETI, SLOW]) {
+    for (const rate of [48000, 32000, 8000]) for (const people of [VOCAL, SLOW]) {
       const { context, output, writes } = fakeContext(rate)
       const voice = new SongVoice(context, output, {} as AudioBuffer)
       const circle = circleOf(9, { people })
@@ -493,5 +660,113 @@ describe('songs by rule: the live voice', () => {
     c.currentTime += 1 / 60
     voice.update([circle], { x: 1, y: 1, z: 1 }, true, c.currentTime, 90000)
     expect(voice.written).toBeLessThan(20)
+  })
+})
+
+describe('the Yeti duet', () => {
+  const ear = { x: 3, y: 1, z: 4 }
+  afterEach(() => { harpStage.part = drumStage.part = undefined })
+
+  it('does not sing, hum or pulse even if another circle has already built the vocal graph', () => {
+    const { context, output } = fakeContext()
+    const voice = new SongVoice(context, output)
+    const camp = circleOf(6, { people: YETI })
+    run(voice, context, [camp], ear, 40)
+    expect(voice.singing).toBe(false)
+    expect(voice.plugged).toBe(false)
+    expect(voice.written).toBe(0)
+    run(voice, context, [camp, circleOf(2, { id: 2 })], ear, 2)
+    expect(voice.singing).toBe(true)
+    run(voice, context, [camp], ear, 4)
+    expect(voice.plugged).toBe(false)
+    expect(voice.written).toBe(0)
+    voice.dispose()
+  })
+
+  function trace(stage: typeof harpStage) {
+    const { context, output } = fakeContext()
+    const voice = new HarpVoice(context, output, stage)
+    const starts: { at: number; pcm: Float32Array }[] = []
+    const make = context.createBufferSource.bind(context)
+    context.createBufferSource = () => {
+      const source = make()
+      source.start = (at = 0) => { starts.push({ at, pcm: source.buffer!.getChannelData(0) }) }
+      return source
+    }
+    return { voice, starts }
+  }
+
+  it.each([20, 60])('makes exactly one pitched one shot per sampled contact at %i fps, including grace strokes', fps => {
+    const start = 1_800_000_000.017, { ice, drum } = duet(5, start, start + 72, 0)
+    const tuning = harpTuning(5).hz, bass = tuning[4] / 4
+    for (const [stage, notes, hz] of [[harpStage, ice, tuning], [drumStage, drum, [bass, bass * 1.5]]] as const) {
+      const { voice, starts } = trace(stage)
+      const part = stage.part = { ...ear, hz, notes, time: start - 1 }
+      const waves = hz.map((pitch, i) => stage === harpStage ? iceImpulse(pitch) : drumImpulse(pitch, i === 1))
+      let previous = part.time
+      for (let frame = 1; frame <= 73 * fps; frame++) {
+        const now = frame / fps, room = start - 1 + now
+        part.time = contactTime(notes, previous, room)
+        const n = starts.length
+        voice.update(ear, true, now)
+        voice.update(ear, true, now)
+        if (starts.length > n) {
+          expect(starts.length).toBe(n + 1)
+          expect(notes[n].time).toBe(part.time)
+          expect(starts[n].at).toBe(now)
+          const expected = waves[notes[n].blade], actual = starts[n].pcm
+          expect(actual.length === expected.length && actual.every((v, i) => v === expected[i])).toBe(true)
+        }
+        previous = room
+      }
+      expect(starts).toHaveLength(notes.length)
+      voice.dispose()
+      expect(voice.nodeCount).toBe(0)
+    }
+  })
+
+  it('never queues a future hit or catches up on entry, mute, loss of the player or a seek', () => {
+    const { voice, starts } = trace(drumStage)
+    const hit = { time: 1000, blade: 0, force: .6, hand: 'R' as const }
+    const part = drumStage.part = { ...ear, hz: [82], notes: [hit], time: 999.85 }
+    voice.update(ear, true, 0)
+    part.time = 1000
+    drumStage.part = undefined
+    voice.update(ear, true, .15)
+    drumStage.part = part
+    voice.update(ear, false, .16)
+    voice.update({ ...ear, x: 500 }, true, .17)
+    params.set(songVolume.def.id, 0)
+    voice.update(ear, true, .18)
+    params.set(songVolume.def.id, 1)
+    voice.update(ear, true, .19)
+    part.time = 1000.05
+    voice.update(ear, true, .20)
+    expect(starts).toEqual([])
+    drumStage.part = { ...part, time: 1001, notes: [{ ...hit, time: 1001 }, { ...hit, time: 1001, hand: 'L' }] }
+    voice.update(ear, true, 1)
+    voice.update(ear, true, 1)
+    expect(starts.map(s => s.at)).toEqual([1, 1])
+    voice.dispose()
+  })
+
+  it('answers each motif, breathes together and returns to the long blade', () => {
+    const calls = new Set<string>()
+    for (const [i, tune] of tunes.entries()) {
+      const span = 2 * tune.bar * tune.eighth
+      const { ice, drum } = duet(2, 0, 4 * span, i)
+      const lines = [0, 1, 2, 3].map(k => ice.filter(n => n.time >= k * span && n.time < (k + 1) * span).map(n => n.blade))
+      calls.add(lines[0].join())
+      expect(lines[1].slice(0, 3)).toEqual(lines[0].slice(0, 3))
+      expect(lines[2]).not.toEqual(lines[0])
+      expect(lines[3].at(-1)).toBe(4)
+      expect(new Set(ice.map(n => n.blade)).size).toBe(5)
+      expect(new Set(drum.map(n => n.blade)).size).toBe(2)
+      for (const notes of [ice, drum]) {
+        expect(notes.every((n, j) => n.force > 0 && n.force <= 1 && (!j || n.time > notes[j - 1].time))).toBe(true)
+        for (let k = 1; k <= 4; k++) expect(notes.some(n => n.time > k * span - 1.2 && n.time < k * span)).toBe(false)
+      }
+    }
+    expect(calls.size).toBe(tunes.length)
   })
 })

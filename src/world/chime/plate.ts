@@ -69,7 +69,7 @@ export interface PlateFrame {
 }
 
 export class AshPlate {
-  /** Stands on its own origin, leaning toward its own +z. Place and turn this. */
+  /** The ash lies in XZ. Only the yaw may change when placing a drum. */
   readonly group = new THREE.Group()
   readonly near: THREE.Mesh
   readonly far: THREE.Mesh
@@ -85,16 +85,13 @@ export class AshPlate {
   /** The grain count and figures the grain buffers were last filled for. */
   private filled = ''
 
-  /**
-   * `grainSeed` scatters this plate's loose ash its own way. `tilt` (radians) must be the lean the
-   * geometries were built with.
-   */
+  /** Each plate scatters its loose ash from its own seed. */
   constructor(
     private readonly look: ChimeLook,
     private readonly tuning: PlateTuning,
     geometries: { near: THREE.BufferGeometry; far: THREE.BufferGeometry },
-    tilt: number,
     private readonly grainSeed: number,
+    private readonly maxSpan = Infinity,
   ) {
     this.from = this.to = figureFor(tuning, [])
     this.near = new THREE.Mesh(geometries.near, look.plate)
@@ -104,12 +101,11 @@ export class AshPlate {
     this.far.name = 'chime-plate-far'
     this.grains.name = 'chime-ash-grains'
     this.near.castShadow = true
-    this.near.receiveShadow = true
+    // Both shapes alike: a shader that receives shadows and one that does not are two to build (#1477).
+    this.near.receiveShadow = this.far.receiveShadow = true
     this.far.visible = false
     this.grains.visible = false
-    // The grains lie in the plate's own leaning frame, above the ball joint.
     this.grains.position.set(0, PIVOT_HEIGHT, 0)
-    this.grains.rotation.x = Number.isFinite(tilt) ? tilt : 0
     // Over the glass in every sort: the plate is drawn, then its ash.
     this.near.renderOrder = this.far.renderOrder = 0
     this.grains.renderOrder = 1
@@ -152,7 +148,7 @@ export class AshPlate {
         this.pending = null
         // A note from long ago (a player who has just arrived) is already written.
         this.at = now - start > 30 ? now - 30 : start
-        this.span = this.to.count ? GATHER_SECONDS : LOOSEN_SECONDS
+        this.span = Math.min(this.maxSpan, this.to.count ? GATHER_SECONDS : LOOSEN_SECONDS)
         this.filled = ''
       }
     }
@@ -173,7 +169,9 @@ export class AshPlate {
     d.meta.x = t * t * (3 - 2 * t)
     d.meta.y = this.from.count ? 1 : 0
     d.meta.z = this.to.count ? 1 : 0
-    d.grain.x = since
+    // Grain delays are authored in seconds for the ordinary drums. Keep
+    // them in step with the faster face blend on the master.
+    d.grain.x = since * ((this.to.count ? GATHER_SECONDS : LOOSEN_SECONDS) / this.span)
     d.grain.y = this.from.count ? 0 : 1
     d.grain.z = this.to.count ? 0 : 1
   }

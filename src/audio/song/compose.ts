@@ -389,7 +389,7 @@ export interface SingerPose {
 }
 
 const poseNotes: SongNote[] = []
-const POSE_ATTACK = 0.09, POSE_RELEASE = 0.14
+export const POSE_ATTACK = 0.09, POSE_RELEASE = 0.14
 
 /**
  * What a singer's body should be doing at song time `t`, for mouths, chests and hands. A pure

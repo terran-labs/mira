@@ -21,9 +21,10 @@
  * What an animal does about a vehicle lives in `behave.ts`, and every response there is an
  * approach, a look, or a calm departure by a means the animal naturally has.
  */
+import { drain, type SliceStep } from '../../../core/sliced'
 import { wrapCoord } from '../../../../shared/wrap'
 import { hash2, subSeed } from '../../terrain/noise'
-import { buildWhaleSharkGrid, cellCentre, cellOf, routeBetween, type WhaleSharkGrid, type WhaleSharkWorld } from '../../water/whaleSharks/plan'
+import { gridSteps, cellCentre, cellOf, routeBetween, type WhaleSharkGrid, type WhaleSharkWorld } from '../../water/whaleSharks/plan'
 
 /**
  * What a planner may ask of a sea. The same view the whale sharks plan over, so one gate
@@ -220,8 +221,16 @@ export function emptyPod(sea: Pick<SwimSea, 'seed' | 'size' | 'sea'>, options: P
 
 /** Plan a pod's circuit, members and events. Empty when the sea has no safe water for it. */
 export function planPod(sea: SwimSea, options: PodOptions, restOk?: (x: number, z: number) => boolean): PodPlan {
+  return drain(planPodSteps(sea, options, restOk))
+}
+
+/** Pods needing the same depth in the same sea can share their chart, even on a sliced entry. */
+export function* planPodSteps(
+  sea: SwimSea, options: PodOptions, restOk?: (x: number, z: number) => boolean, chart?: WhaleSharkGrid,
+): Generator<SliceStep, PodPlan> {
   const seed = subSeed(sea.seed, 8630 + options.stream)
-  const grid = buildWhaleSharkGrid(sea, options.minDepth)
+  const grid = chart ?? (yield* gridSteps(sea, options.minDepth))
+  yield
   const empty = (): PodPlan => ({ ...emptyPod(sea, options), grid })
   if (!(options.members > 0) || !grid.n) return empty()
 
@@ -257,7 +266,9 @@ export function planPod(sea: SwimSea, options: PodOptions, restOk?: (x: number, 
       const dx = wrapCoord(p[0] - s[0], sea.size), dz = wrapCoord(p[1] - s[1], sea.size)
       if (dx * dx + dz * dz < apart * apart) near = true
     }
-    if (!near && routeBetween(grid, sea.size, stops[0][0], stops[0][1], p[0], p[1])) stops.push(p)
+    if (near) continue
+    yield
+    if (routeBetween(grid, sea.size, stops[0][0], stops[0][1], p[0], p[1])) stops.push(p)
   }
 
   // One closed circuit: mill an octagon at each stop, then travel to the next.
@@ -270,6 +281,7 @@ export function planPod(sea: SwimSea, options: PodOptions, restOk?: (x: number, 
   const routes: Float64Array[] = []
   for (let k = 0; k < stops.length && stops.length > 1; k++) {
     const here = stops[k], next = stops[(k + 1) % stops.length]
+    yield
     const route = routeBetween(grid, sea.size, here[0], here[1], next[0], next[1])
     if (!route || route.length < 4) return empty()
     routes.push(route)
@@ -521,6 +533,8 @@ export function planSchools(sea: SwimSea, options: SchoolOptions): SchoolPlan {
 // Bottom dwellers
 
 export interface DwellerOptions {
+  /** A garden eel or a circle builder never follows a foraging path. */
+  siteOnly?: boolean
   stream: number
   count: number
   /** Depth band the den's floor must sit in, metres of water over it. */
@@ -558,8 +572,24 @@ export interface DwellerPlan {
   dwellers: Dweller[]
 }
 
+interface FirstHomes {
+  /** A pause while looking for sand does not consume a candidate index. */
+  sites: Iterable<readonly [number, number] | undefined>
+  depth(x: number, z: number): number
+}
+
 /** Plan dens and their outings. */
-export function planDwellers(sea: SwimSea, options: DwellerOptions, ok?: (x: number, z: number, den: boolean) => boolean): DwellerPlan {
+export function planDwellers(
+  sea: SwimSea, options: DwellerOptions, ok?: (x: number, z: number, den: boolean) => boolean,
+  first?: FirstHomes,
+): DwellerPlan {
+  return drain(planDwellersSteps(sea, options, ok, first))
+}
+
+export function* planDwellersSteps(
+  sea: SwimSea, options: DwellerOptions, ok?: (x: number, z: number, den: boolean) => boolean,
+  first?: FirstHomes,
+): Generator<SliceStep, DwellerPlan> {
   const seed = subSeed(sea.seed, 8650 + options.stream)
   const plan: DwellerPlan = { seed, size: sea.size, sea: sea.sea, options, dwellers: [] }
   if (!(options.count > 0)) return plan
@@ -576,40 +606,43 @@ export function planDwellers(sea: SwimSea, options: DwellerOptions, ok?: (x: num
     })
   }
   for (let i = 0; i < 200; i++) spots.push([(draw(seed, i, 63) - 0.5) * sea.size, (draw(seed, i, 64) - 0.5) * sea.size])
-  for (let i = 0; i < spots.length && plan.dwellers.length < options.count; i++) {
-    let [x, z] = spots[i]
-    let d = sea.oceanDepthAt(x, z)
-    if (d > options.maxDepth) {
+  // Searching for the shelf can cross hundreds of metres of deep water.
+  // Sound the bare terrain there. Always check the actual sea at the home.
+  const depth = first?.depth ?? ((x: number, z: number) => sea.oceanDepthAt(x, z))
+  function tryHome(x: number, z: number, i: number) {
+    let d = depth(x, z)
+    if (i >= 0 && d > options.maxDepth) {
       // Too deep: walk one way until the bed rises into the band, then close in on it. A deep
       // sea has its shallows in narrow shelves that a hashed point seldom lands on.
       const [cx, cz] = OCT[hash2(i, 70, seed) & 7]
       let lx = x, lz = z
       for (let step = 0; step < 160; step++) {
-        const nx = lx + cx * 8, nz = lz + cz * 8, nd = sea.oceanDepthAt(nx, nz)
+        const nx = lx + cx * 8, nz = lz + cz * 8, nd = depth(nx, nz)
         if (nd > options.maxDepth) { lx = nx; lz = nz; continue }
         let hx = nx, hz = nz
         x = nx; z = nz; d = nd
         for (let b = 0; b < 8 && !(d >= options.minDepth && d <= options.maxDepth); b++) {
-          x = (lx + hx) / 2; z = (lz + hz) / 2; d = sea.oceanDepthAt(x, z)
+          x = (lx + hx) / 2; z = (lz + hz) / 2; d = depth(x, z)
           if (d > options.maxDepth) { lx = x; lz = z } else if (d < options.minDepth) { hx = x; hz = z }
         }
         break
       }
     }
-    if (!(d >= options.minDepth && d <= options.maxDepth)) continue
-    if (ok && !ok(x, z, true)) continue
+    if (!(d >= options.minDepth && d <= options.maxDepth)) return
+    if (first && !(sea.oceanDepthAt(x, z) > 0)) return
+    if (ok && !ok(x, z, true)) return
     let close = false
     for (const o of plan.dwellers) {
       const dx = wrapCoord(x - o.x, sea.size), dz = wrapCoord(z - o.z, sea.size)
       if (dx * dx + dz * dz < options.apart * options.apart) close = true
     }
-    if (close) continue
+    if (close) return
     const dseed = hash2(i, 65, seed)
     // The outing: a lopsided loop of five points to one side of the den, all over water as deep.
     const [ax, az] = OCT[dseed & 7]
     const points: number[] = [x, z], speeds: number[] = [options.speed]
     let fine = true
-    for (let v = 0; v < 4 && fine; v++) {
+    for (let v = 0; !options.siteOnly && v < 4 && fine; v++) {
       const [cx, cz] = OCT[((dseed & 7) + v * 2 + 7) % 8]
       const r = options.range * (0.35 + 0.3 * draw(dseed, v, 66))
       const px = x + ax * options.range * 0.5 + cx * r, pz = z + az * options.range * 0.5 + cz * r
@@ -618,21 +651,36 @@ export function planDwellers(sea: SwimSea, options: DwellerOptions, ok?: (x: num
       speeds.push(options.speed * (0.7 + 0.5 * draw(dseed, v, 67)))
     }
     // Between its corners too, the outing stays over open water that is clear.
-    for (let v = 0; v < points.length / 2 && fine; v++) {
+    for (let v = 0; !options.siteOnly && v < points.length / 2 && fine; v++) {
       const w = (v + 1) % (points.length / 2)
       for (const f of [0.25, 0.5, 0.75]) {
         const mx = points[v * 2] + (points[w * 2] - points[v * 2]) * f, mz = points[v * 2 + 1] + (points[w * 2 + 1] - points[v * 2 + 1]) * f
         if (!(sea.oceanDepthAt(mx, mz) >= options.minDepth * 0.5) || (ok && !ok(mx, mz, false))) fine = false
       }
     }
-    if (!fine) continue
+    if (!fine) return
     const path = closedPath(points, speeds)
     // An outing must leave time at home in every round.
-    if (!(path.period < options.cycle * 0.7)) continue
+    if (!(path.period < options.cycle * 0.7)) return
     plan.dwellers.push({
       seed: dseed, x, z, y: sea.sea - d, path,
       leaves: draw(dseed, 0, 68) * options.cycle, cycle: options.cycle, scale: 0.85 + 0.3 * draw(dseed, 0, 69),
     })
+  }
+  // Local candidates have their own indices. No number of attempts changes
+  // the hash, direction or timing of an existing offshore candidate.
+  if (first) {
+    let local = 0
+    for (const point of first.sites) {
+      if (!point) { yield; continue }
+      if (local % 16 === 0) yield
+      tryHome(point[0], point[1], --local)
+      if (plan.dwellers.length) break
+    }
+  }
+  for (let i = 0; i < spots.length && plan.dwellers.length < options.count; i++) {
+    if (i % 16 === 0) yield
+    tryHome(spots[i][0], spots[i][1], i)
   }
   return plan
 }

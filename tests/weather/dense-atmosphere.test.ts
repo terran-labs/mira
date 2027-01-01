@@ -3,10 +3,12 @@ import { params } from '../../shared/params'
 import { WIND_LOUD, windVoice } from '../../src/audio/weatherWind'
 import { lobbyLook } from '../../src/world/lobbyLook'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
+import { starRadiance } from '../../src/world/sky/airlessLighting'
+import { currentSkyParams, skyExposure, skyStars } from '../../src/world/sky/skyParams'
 import { EARTH_RAYLEIGH, betaM, betaR, type SkyParams } from '../../src/world/sky/skyMath'
 import { worldAtmosphere } from '../../src/world/terrain/settings'
 import { aerialDensityNow, hazeNow } from '../../src/world/weather/fog'
-import { MAX_ATMOSPHERE } from '../../src/world/weather/params'
+import { atmosphereValue, MAX_ATMOSPHERE } from '../../src/world/weather/params'
 
 afterEach(() => {
   applyPlanet('volcanic', 1, { source: 'preset' })
@@ -58,18 +60,28 @@ describe('dense atmosphere', () => {
     }
   })
 
-  it('gives dense atmospheres to Mire and Obsidian and thin air to Ares IV, while keeping baseline planets at 1 and Moon at 0', () => {
-    const denseIds = new Set(['swamp', 'obsidian'])
+  it('keeps the Moon sky clear and the other skies visible at Earth flight density', () => {
     for (const p of PLANETS) {
       applyPlanet(p.id, 1, { source: 'preset' })
-      const air = params.get('world.atmosphere')?.value
-      if (p.id === 'moon') expect(air, p.id).toBe(0)
-      else if (denseIds.has(p.id)) expect(air, p.id).toBeGreaterThan(1)
-      // Thin, not airless: sound, haze and a sky, at about a third of the usual.
-      else if (p.id === 'ares') { expect(air, p.id).toBeGreaterThan(0.2); expect(air, p.id).toBeLessThan(0.45) }
-      else expect(air, p.id).toBe(1)
+      expect(worldAtmosphere.value, p.id).toBe(worldAtmosphere.def.default)
+      if (p.id === 'moon') expect(atmosphereValue()).toBe(0)
+      else expect(atmosphereValue(), p.id).toBeGreaterThan(0)
     }
-    expect(lobbyLook('swamp').airDepth).toBeGreaterThan(lobbyLook('alpine').airDepth)
+    expect(lobbyLook('moon').airDepth).toBe(0)
+  })
+
+  it('keeps daytime stars and a haze-free lunar horizon as flight density changes', () => {
+    applyPlanet('moon', 1, { source: 'preset' })
+    for (const density of [worldAtmosphere.def.default, 0, 0.32, MAX_ATMOSPHERE]) {
+      params.set('world.atmosphere', density)
+      const sky = currentSkyParams()
+      expect(sky.atmosphere).toBe(0)
+      expect(starRadiance(skyStars.value, 0, sky.atmosphere!, skyExposure.value)).toBeGreaterThan(0)
+      expect(betaR(sky)).toEqual([0, 0, 0])
+      expect(betaM(sky)).toEqual([0, 0, 0])
+      expect(hazeNow().density).toBe(0)
+      expect(aerialDensityNow()).toBe(0)
+    }
   })
 
   it('deepens wind rumble without clipping loudness in dense atmospheres', () => {

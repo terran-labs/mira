@@ -26,6 +26,7 @@ describe('P0 #803: modal X close buttons and icon-only dismiss controls never sh
       setAttribute: (k: string, v: string) => void
       addEventListener: () => void
       append: (...nodes: StubNode[]) => void
+      replaceChildren: (...nodes: StubNode[]) => void
       focus: ReturnType<typeof vi.fn>
       onclick: () => void
     }
@@ -35,6 +36,7 @@ describe('P0 #803: modal X close buttons and icon-only dismiss controls never sh
         setAttribute(k, v) { n.attrs[k] = v },
         addEventListener() {},
         append(...nodes) { n.children.push(...nodes) },
+        replaceChildren(...nodes) { n.children = nodes },
         focus: vi.fn(),
         onclick: () => {},
       }

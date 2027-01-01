@@ -107,7 +107,7 @@ function readDriven(): boolean { try { return localStorage.getItem(DRIVEN_KEY) =
 function writeDriven(): void { try { localStorage.setItem(DRIVEN_KEY, '1') } catch { /* No storage: the hint returns next session. */ } }
 
 /** Each control owns its pointer so driving and tagging can happen simultaneously. */
-export interface TouchGear { attached(): boolean; letGo(): void }
+export interface TouchGear { attached(): boolean; letGo(): void; setReel(direction: 0 | 1): void }
 /** How the Tag button reaches the gear in hand (bound by the Shell; see src/ui/tagStick.ts). */
 export interface TouchTag {
   /** What a press does with the gear in hand now. */
@@ -142,6 +142,16 @@ const zoomableCamera = (): boolean => {
   const mode = normalizeCameraMode(Number(params.get('camera.mode')?.value ?? 0))
   return mode === CAMERA_MODE.orbit || mode === CAMERA_MODE.ride
 }
+/**
+ * One move of the drive stick, `x` right and `y` down in stick units: to the vehicle, or to
+ * `elsewhere` when set (build mode's camera, #542), in which case the vehicle gets nothing.
+ */
+export function routeStick(input: Pick<Input, 'external' | 'sampleTouchDrive'>, elsewhere: ((x: number, y: number) => void) | null, x: number, y: number, timeMs?: number): void {
+  if (elsewhere) { elsewhere(stickResponse(x), stickResponse(-y)); return }
+  input.external.x = stickResponse(x)
+  input.sampleTouchDrive(stickResponse(-y), timeMs)
+}
+
 export class TouchControls {
   readonly element = document.createElement('div')
   private readonly abort = new AbortController()
@@ -153,6 +163,22 @@ export class TouchControls {
   private hint?: HTMLElement
   private kind: VehicleKind = 'buggy'
   /** Camera look in CSS px of finger travel, from the aiming hand. ChaseCamera listens for mira:look. */
+  /**
+   * Where the drive stick goes instead of the vehicle, while set (build mode on a phone, #542: it
+   * moves the build camera). The vehicle then gets no drive input from the stick and stays parked;
+   * clearing it hands the stick back. `x` right, `y` forward, each -1 to 1; 0, 0 on release.
+   */
+  private steerTarget: ((x: number, y: number) => void) | null = null
+  steerElsewhere(target: ((x: number, y: number) => void) | null): void {
+    this.steerTarget?.(0, 0)
+    this.steerTarget = target
+    // Let go of any drive already held, so the vehicle stops taking it either way.
+    this.input.external.x = 0
+    this.input.sampleTouchDrive(0)
+    // A throttle latched by a full stroke would keep the vehicle going under nobody's thumb.
+    if (target) this.input.cancelThrottle()
+    this.syncHandedness()
+  }
   onLook = (dx: number, dy: number): void => { window.dispatchEvent(new CustomEvent('mira:look', { detail: { dx, dy } })) }
   /** Camera zoom in wheel pixels, positive out. ChaseCamera listens for mira:zoom. */
   onZoom = (deltaY: number): void => { window.dispatchEvent(new CustomEvent('mira:zoom', { detail: { deltaY } })) }
@@ -177,6 +203,7 @@ export class TouchControls {
   private throttleButtons: HTMLElement[] = []
   private allButtons: HTMLElement[] = []
   private specialButton?: HTMLElement
+  private waveButton?: HTMLElement
   private flipButton?: HTMLElement
   private brakesButton?: HTMLElement
   private readonly buttonReleasers = new Map<HTMLElement, () => void>()
@@ -211,7 +238,7 @@ export class TouchControls {
     this.setUsing(watchTouchInUse(window, device, () => input.typing, inUse => { this.setUsing(inUse); this.enabled = this.active }, this.abort.signal))
     // Every thumb button is the shared glass button (liquid-glass, shell.css), round; this file
     // and touch-stick.css set only its size, place and states.
-    this.element.innerHTML = `<div class="touch-stick touch-float" aria-hidden="true"><span class="touch-knob"></span></div><div class="touch-stick-hint" hidden><span class="touch-stick-ghost"><span></span></span><span class="touch-stick-label">Drag on the left to drive</span></div><div class="touch-actions"><button type="button" class="liquid-glass glass-round" data-action="throttleUp" hidden>THR +</button><button type="button" class="liquid-glass glass-round" data-action="throttleDown" hidden>THR −</button><button type="button" class="liquid-glass glass-round" data-action="special" aria-pressed="false">WINGS</button><button type="button" class="liquid-glass glass-round" data-action="brakes">BRAKE</button><button type="button" class="liquid-glass glass-round" data-action="flip" aria-label="Flip upright" hidden>FLIP</button><button type="button" class="liquid-glass glass-round" data-action="zorb" aria-pressed="false">ZORB</button><button type="button" class="liquid-glass glass-round" data-action="letOut" hidden>LET OUT</button><button type="button" class="liquid-glass glass-round" data-action="letGo" hidden>LET GO</button><button type="button" class="liquid-glass glass-round touch-fire" data-action="fire">TAG</button></div><div class="touch-cancel" aria-hidden="true"><span>Cancel</span></div>`
+    this.element.innerHTML = `<div class="touch-stick touch-float" aria-hidden="true"><span class="touch-knob"></span></div><div class="touch-stick-hint" hidden><span class="touch-stick-ghost"><span></span></span><span class="touch-stick-label">Drag on the left to drive</span></div><div class="touch-actions"><button type="button" class="liquid-glass glass-round" data-action="throttleUp" hidden>THR +</button><button type="button" class="liquid-glass glass-round" data-action="throttleDown" hidden>THR −</button><button type="button" class="liquid-glass glass-round" data-action="special" aria-pressed="false">WINGS</button><button type="button" class="liquid-glass glass-round" data-action="brakes">BRAKE</button><button type="button" class="liquid-glass glass-round" data-action="wave" hidden>WAVE</button><button type="button" class="liquid-glass glass-round" data-action="flip" aria-label="Flip upright" hidden>FLIP</button><button type="button" class="liquid-glass glass-round" data-action="zorb" aria-pressed="false">ZORB</button><button type="button" class="liquid-glass glass-round" data-action="letOut" hidden>LET OUT</button><button type="button" class="liquid-glass glass-round" data-action="letGo" hidden>LET GO</button><button type="button" class="liquid-glass glass-round touch-fire" data-action="fire">TAG</button></div><div class="touch-cancel" aria-hidden="true"><span>Cancel</span></div>`
     parent.append(this.element)
     // Read every frame by update(): held once, as the markup above is built once.
     this.cordButtons = [...this.element.querySelectorAll<HTMLElement>('[data-action="letOut"], [data-action="letGo"]')]
@@ -219,6 +246,7 @@ export class TouchControls {
     this.allButtons = [...this.element.querySelectorAll<HTMLElement>('button')]
     this.specialButton = this.element.querySelector<HTMLElement>('[data-action="special"]') ?? undefined
     this.zorbButton = this.element.querySelector<HTMLElement>('[data-action="zorb"]') ?? undefined
+    this.waveButton = this.element.querySelector<HTMLElement>('[data-action="wave"]') ?? undefined
     this.flipButton = this.element.querySelector<HTMLElement>('[data-action="flip"]') ?? undefined
     this.brakesButton = this.element.querySelector<HTMLElement>('[data-action="brakes"]') ?? undefined
     this.actionsEl = this.element.querySelector<HTMLElement>('.touch-actions') ?? undefined
@@ -242,7 +270,7 @@ export class TouchControls {
     this.aim(signal)
     this.tagButton(signal)
     for (const button of this.element.querySelectorAll<HTMLButtonElement>('button:not([data-action="fire"])')) {
-      const action = button.dataset.action as 'brakes' | 'special' | 'throttleUp' | 'throttleDown' | 'zorb' | 'letOut' | 'letGo' | 'flip'
+      const action = button.dataset.action as 'brakes' | 'special' | 'throttleUp' | 'throttleDown' | 'zorb' | 'letOut' | 'letGo' | 'flip' | 'wave'
       if (action === 'throttleUp' || action === 'throttleDown') {
         const reset = bindThrottleButton(button, input, action === 'throttleUp' ? 1 : -1, () => this.active, down => {
           if (down) this.thrust.add(action)
@@ -265,8 +293,8 @@ export class TouchControls {
           if (button.hasPointerCapture?.(id)) try { button.releasePointerCapture(id) } catch {}
         }
         pointers.clear()
-        if (action === 'letOut') { if (wasHeld) this.key('keyup') }
-        else if (action !== 'special' && action !== 'zorb' && action !== 'letGo' && action !== 'flip') input.external[action] = false
+        if (action === 'letOut') { if (wasHeld) this.gear?.setReel(0) }
+        else if (action === 'brakes') input.external[action] = false
         button.classList.remove('held')
       }
       this.resetters.push(release)
@@ -282,11 +310,12 @@ export class TouchControls {
         if (action === 'special') input.pressSpecial()
         // Zorb mode, the Z key: ride inside a ball. A toggle, like the wings.
         else if (action === 'zorb') input.toggleZorb()
-        // Bungee: LET GO drops the cord; LET OUT pays it out for as long as it is held (the V key).
+        // Drive the reel directly so a touch can never trigger a keyboard shortcut.
         else if (action === 'letGo') this.gear?.letGo()
-        else if (action === 'letOut') this.key('keydown')
+        else if (action === 'letOut') this.gear?.setReel(1)
         // Flip upright, the U key: offered in BRAKE's place only while it can act (setFlipReady).
         else if (action === 'flip') input.requestFlip()
+        else if (action === 'wave') input.requestWave()
         else { input.cancelThrottle(); input.external[action] = true }
         button.classList.add('held'); this.update()
       }, { signal })
@@ -349,6 +378,7 @@ export class TouchControls {
       if (captured !== null && base.hasPointerCapture?.(captured)) try { base.releasePointerCapture(captured) } catch { /* Already gone. */ }
       input.external.x = 0
       input.sampleTouchDrive(0, timeMs)
+      this.steerTarget?.(0, 0)
       base.classList.remove('is-active')
     }
     this.cancelDriveCandidate = () => { pending = null }
@@ -359,8 +389,7 @@ export class TouchControls {
     this.resetters.push(interrupt)
     const drive = (x: number, y: number, timeMs: number) => {
       stickVector(origin, x, y, radius, vector)
-      input.external.x = stickResponse(vector.x)
-      input.sampleTouchDrive(stickResponse(-vector.y), timeMs)
+      routeStick(input, this.steerTarget, vector.x, vector.y, timeMs)
       knob.style.transform = `translate3d(${vector.x * radius}px,${vector.y * radius}px,0)`
     }
     const start = (event: PointerEvent) => {
@@ -571,7 +600,7 @@ export class TouchControls {
     const left = touchLeftHanded.value
     this.element.dataset.hand = left ? 'left' : 'right'
     document.documentElement.dataset.touchHand = left ? 'left' : 'right'
-    if (this.stickLabel) this.stickLabel.textContent = `Drag on the ${left ? 'right' : 'left'} to ${this.kind === 'jet' ? 'fly' : 'drive'}`
+    if (this.stickLabel) this.stickLabel.textContent = `Drag on the ${left ? 'right' : 'left'} to ${this.steerTarget ? 'move the view' : this.kind === 'jet' ? 'fly' : 'drive'}`
   }
 
   /** The first-run hint shows in play until this device has driven once. */
@@ -603,6 +632,8 @@ export class TouchControls {
   }
   private config = 0
   private airLiftReady = false
+  /** A truck is armed to launch (#922): BRAKE reads LAUNCH while it is held. */
+  private launchArmed = false
   setVehicleKind(kind: VehicleKind, config = 0): void {
     this.reset(); this.kind = kind; this.config = config; this.syncHandedness()
     this.hoverSubEnabled = this.hoverSubActive = this.hoverCanDive = false
@@ -622,14 +653,14 @@ export class TouchControls {
   private syncModeButtons(): void {
     const kind = this.kind
     const isOmega = kind === 'omega'
-    const isCyberRoll = this.isCyberThrusters
-    const hasTrim = kind === 'jet' || isOmega || isCyberRoll || this.hoverSubEnabled
+    const isCyberYaw = this.isCyberThrusters
+    const hasTrim = kind === 'jet' || isOmega || isCyberYaw || this.hoverSubEnabled
     // The thumb grid's shape (touch-stick.css), and how many columns it has, so the gear's own
     // buttons (src/ui/gear/gear.css) line up as the next column out.
     this.element.dataset.vehicle = kind
     this.element.toggleAttribute('data-trim', hasTrim)
-    document.documentElement.style.setProperty('--thumb-columns', hasTrim ? '3' : '2')
-    const hideThrottle = kind !== 'jet' && !isOmega && !isCyberRoll && !this.hoverSubActive
+    document.documentElement.style.setProperty('--thumb-columns', hasTrim || kind === 'rey' ? '3' : '2')
+    const hideThrottle = kind !== 'jet' && !isOmega && !isCyberYaw && !this.hoverSubActive
     const isHoverSub = kind === 'hovercraft' && this.hoverSubActive
     for (let i = 0; i < this.throttleButtons.length; i++) {
       const btn = this.throttleButtons[i]
@@ -645,9 +676,9 @@ export class TouchControls {
       } else if (isOmega) {
         label.textContent = up ? 'CRAB R' : 'CRAB L'
         btn.setAttribute('aria-label', up ? 'Crab steer right' : 'Crab steer left')
-      } else if (isCyberRoll) {
-        label.textContent = up ? 'ROLL R' : 'ROLL L'
-        btn.setAttribute('aria-label', up ? 'Air barrel roll right' : 'Air barrel roll left')
+      } else if (isCyberYaw) {
+        label.textContent = up ? 'YAW R' : 'YAW L'
+        btn.setAttribute('aria-label', up ? 'Yaw right' : 'Yaw left')
       } else {
         label.textContent = up ? 'THR +' : 'THR −'
         btn.removeAttribute('aria-label')
@@ -662,13 +693,17 @@ export class TouchControls {
     if (!button) return
     const label = button.querySelector('.glass-press-label') ?? button
     const airLift = this.isCyberThrusters && this.airLiftReady && !this.input.state.zorb
-    label.textContent = airLift ? 'LIFT' : 'BRAKE'
+    const launch = this.launchArmed && !airLift && !this.input.state.zorb
+    label.textContent = airLift ? 'LIFT' : launch ? 'LAUNCH' : 'BRAKE'
+    button.classList.toggle('launch-armed', launch)
     if (airLift) button.setAttribute('aria-label', 'Hold for belly VTOL lift')
+    else if (launch) button.setAttribute('aria-label', 'Launch armed: touch the throttle, then let go to launch')
     else button.removeAttribute('aria-label')
   }
   /** The Space button's label: the vehicle's own mode, or HOP for every vehicle inside the Zorb (issue 527). */
   private labelSpecial(): void {
     const kind = this.kind, isOmega = kind === 'omega'
+    if (this.waveButton) this.waveButton.hidden = kind !== 'rey' || this.input.state.zorb || !!this.lastCord
     const special = this.specialButton
     if (special && this.input.state.zorb) {
       const label = special.querySelector('.glass-press-label') ?? special
@@ -684,7 +719,7 @@ export class TouchControls {
       label.textContent = kind === 'jet' || subMode ? 'MODE' : kind === 'hovercraft' ? 'HOP' : isOmega ? 'ROOF' : kind === 'cyber' ? 'THRUST' : kind === 'rey' ? 'BOARD' : 'WINGS'
       if (subMode) special.setAttribute('aria-label', this.hoverSubActive ? 'Switch to hover' : 'Switch to sub')
       else if (isOmega) special.setAttribute('aria-label', 'Toggle 4-panel roof')
-      else if (kind === 'cyber') special.setAttribute('aria-label', 'Hold for cold-gas boost or vertical pop')
+      else if (kind === 'cyber') special.setAttribute('aria-label', 'Hold to lift, push forward to boost or pull back to brake in flight')
       else if (kind === 'rey') special.setAttribute('aria-label', 'Toggle energy hoverboard')
       else special.removeAttribute('aria-label')
       // Tank has nothing on Space; only Standard Cyber (config 0) carries cold-gas thrusters (#450).
@@ -703,8 +738,6 @@ export class TouchControls {
   private gear?: TouchGear
   /** The Bungee, once networking exists. Its two buttons show only while a cord is attached. */
   setGear(gear: TouchGear): void { this.gear = gear }
-  /** The Bungee reads V from the keyboard; holding LET OUT is holding V. */
-  private key(type: 'keydown' | 'keyup'): void { window.dispatchEvent(new KeyboardEvent(type, { code: 'KeyV', key: 'v' })) }
   private syncGearButton(): void {
     const button = this.gearButton
     if (!button) return
@@ -743,6 +776,7 @@ export class TouchControls {
     const cord = Boolean(this.gear?.attached())
     if (cord !== this.lastCord) {
       this.lastCord = cord
+      this.labelSpecial()
       for (let i = 0; i < this.cordButtons.length; i++) {
         const btn = this.cordButtons[i]
         btn.hidden = !cord
@@ -764,24 +798,35 @@ export class TouchControls {
       this.syncBrakesLabel()
     }
   }
-  private flipReady = false
+  private flipReady: 'flip' | 'lift' | null = null
   private lastHighlight: string | null | undefined = undefined
   /**
    * Offer Flip upright: while the vehicle lies on its side or roof, nearly still
    * (Vehicle.canFlip), FLIP takes BRAKE's place in the thumb grid, where the thumb rests and
    * where braking does nothing for a vehicle that is not moving. The grid keeps its shape.
+   * Lift me out (Vehicle.canLift, #542) is the same button under another name.
    */
-  setFlipReady(ready: boolean): void {
+  setFlipReady(ready: 'flip' | 'lift' | null): void {
     if (ready === this.flipReady || !this.available) return
     this.flipReady = ready
     if (this.flipButton) {
       this.flipButton.hidden = !ready
+      if (ready) {
+        this.flipButton.textContent = ready === 'lift' ? 'LIFT' : 'FLIP'
+        this.flipButton.setAttribute('aria-label', ready === 'lift' ? 'Lift me out' : 'Flip upright')
+      }
       if (!ready) this.buttonReleasers?.get(this.flipButton)?.()
     }
     if (this.brakesButton) {
-      this.brakesButton.hidden = ready
+      this.brakesButton.hidden = ready !== null
       if (ready) this.buttonReleasers?.get(this.brakesButton)?.()
     }
+  }
+  /** BRAKE reads LAUNCH while a truck is armed by a double tap and hold (#922). The button does not move or resize. */
+  setLaunchArmed(armed: boolean): void {
+    if (armed === this.launchArmed || !this.available) return
+    this.launchArmed = armed
+    this.syncBrakesLabel()
   }
   /** Morph BRAKE into LIFT while Cyber Standard is airborne past its near-ground window (#778). */
   setAirLiftReady(ready: boolean): void {

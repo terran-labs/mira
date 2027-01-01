@@ -9,16 +9,17 @@
  * (`AlienSkyMesh.cloudDomeBlend`, through `Environment.setVolumetricCloudsActive`).
  */
 
-import { postCloudDetailFootprint, postCloudFarSmooth, postClouds, postCloudUpsample } from './params'
+import { postCloudDetailFootprint, postCloudFarSmooth, postCloudGround, postClouds, postCloudSun, postCloudUpsample } from './params'
 
 /**
  * The settings a graphics level sets that the march reads live each frame, and that are not part of the
- * post graph's key (those the kept graph already holds). A step below the march writes the lower level's
- * values on the step frame: `post.clouds` 0 would empty the volume in that frame, half a swap. For the
- * length of a fade out the march is drawn as the level it is leaving drew it, so each is held at the last
- * value it had while the level still asked for the march.
+ * post graph's key (those the kept graph already holds; of the clouds' two lights the key says only that they are
+ * built in, not how strong they are). A step below the march writes the lower level's values on the step
+ * frame: `post.clouds` 0 would empty the volume in that frame, half a swap. For the length of a fade out the
+ * march is drawn as the level it is leaving drew it, so each is held at the last value it had while the level
+ * still asked for the march.
  */
-const HELD_MARCH_SETTINGS = [postClouds, postCloudUpsample, postCloudDetailFootprint, postCloudFarSmooth] as const
+const HELD_MARCH_SETTINGS = [postClouds, postCloudUpsample, postCloudDetailFootprint, postCloudFarSmooth, postCloudSun, postCloudGround] as const
 const heldValues = new Map<object, number>()
 let marchLeaving = false
 

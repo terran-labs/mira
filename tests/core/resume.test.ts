@@ -1,10 +1,24 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { groundRoseOver, parseResume, safeResumePosition, prepareResume, resumesHere, ResumeSession, RESUME_MAX_AGE, type ResumeSnapshot } from '../../src/core/resume'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { planetById } from '../../src/world/planetRecipes'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { applyRealHoleOpenings, supportBelowAt } from '../../src/world/terrain/caves/realHoles'
+import { floorAt, FLOOR_LIFT, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { findYetiHomeCavern } from '../../src/world/terrain/caves/yetiHomeCave'
 import { LobbyAddress } from '../../src/ui/LobbyAddress'
 import { defineParam, params, worldSeed } from '../../shared/params'
 const saved = (): ResumeSnapshot => ({ version: 1, savedAt: Date.now(), room: 'lobby', seed: 1, wasHost: true, world: {}, kind: 'buggy', colors: {body:'#123456',accent:'#abcdef'}, p:[10,12,20], q:[0,0,0,1], v:[1,2,3], w:[0,0,0], wingsOpen:true,special:true,cameraMode:2,timeOfDay:10 })
 afterEach(() => { vi.unstubAllGlobals(); params.set('world.seed', 1) })
 describe('resume validation', () => {
+  it('keeps a saved skin tone and accepts older saves or malformed optional skin', () => {
+    const s = saved()
+    for (const skin of [undefined, 'broken', '#21bfad']) {
+      const parsed = parseResume(JSON.stringify({ ...s, colors: { ...s.colors, skin } }))
+      expect(parsed?.colors).toEqual(skin === '#21bfad' ? { ...s.colors, skin } : s.colors)
+    }
+  })
   it('skips the pad arrival for the saved vehicle in the same room and world', () => {
     const s = saved()
     params.set('world.seed', s.seed)
@@ -38,6 +52,50 @@ describe('resume validation', () => {
     expect(safeResumePosition({...s,p:[10,NaN,20]},terrain)).toBe(false)
     expect(safeResumePosition(s,{...terrain,heightAt:()=>NaN})).toBe(false)
   })
+  it('puts a buried hilltop save on the snow but keeps a save in the hall directly below (#1272)', () => {
+    vi.stubGlobal('window', new EventTarget())
+    vi.stubGlobal('document', new EventTarget())
+    const seed = 526290
+    params.set('world.seed', seed)
+    const data = generateTerrain(seed, settingsForRecipe(planetById('ice')!))
+    sealSeam(data)
+    applyRealHoleOpenings(data)
+    const sampler = new HeightSampler(data)
+    const terrain = {
+      data, size: data.size,
+      heightAt: (x: number, z: number) => sampler.heightAt(x, z),
+      supportBelow: (x: number, y: number, z: number) => supportBelowAt(data, x, y, z, sampler.heightAt(x, z)).y,
+    }
+    const cave = findYetiHomeCavern(data)!
+    const hall = cave.yetiSanctuary!
+    // Stay to one side of the chimney so the two layers have solid rock between them.
+    const { x, z } = toWorld(cave, hall.hallS, hall.hallT + hall.hallWide * .55, { x: 0, z: 0 })
+    const floor = floorAt(cave, hall.hallS) + FLOOR_LIFT
+    const snow = terrain.heightAt(x, z)
+    const buried = (floor + hall.hallHeight + snow) / 2
+    expect(buried).toBeLessThan(snow - 1)
+    expect(terrain.supportBelow(x, buried, z)).toBeCloseTo(floor)
+    const restore = (y: number) => {
+      const s = { ...saved(), seed, p: [x, y, z] }
+      const teleport = vi.fn()
+      const player = {
+        kind: s.kind, colors: s.colors, teleport, restHeight: () => .8, getState: () => s,
+        body: { setRotation: vi.fn(), setLinvel: vi.fn(), setAngvel: vi.fn() },
+        postPhysics: vi.fn(), input: {}, setColors: vi.fn(),
+      }
+      const session = new ResumeSession({
+        game: { input: { state: {} } }, player, terrain, room: 'lobby', saved: s,
+        storage: { setItem: vi.fn() }, toast: vi.fn(),
+      } as any)
+      try {
+        expect(session.restoreOnEntry(true)).toBe(true)
+        return teleport.mock.calls[0][0].toArray()
+      } finally { session.dispose() }
+    }
+    expect(restore(buried)).toEqual([x, snow + .8, z])
+    expect(restore(floor + .8)).toEqual([x, floor + .8, z])
+    expect(restore(floor - 1)[1]).toBeCloseTo(floor + .8)
+  })
   it('explicit navigation wins and only world settings can be restored', () => {
     defineParam({id:'resume.test.client',label:'test',group:'test',scope:'client',default:0})
     const s = {...saved(), seed:42,world:{'world.gravity':5,'resume.test.client':1}}
@@ -57,13 +115,69 @@ describe('resume validation', () => {
     const network={connected:false,isHost:true,setProfile:vi.fn()}
     const player={kind:'buggy',spawnSlot:0,colors:s.colors,teleport,body:{setRotation:rotation,setLinvel:linear,setAngvel:vi.fn()},postPhysics:vi.fn(),input:{special:false},setColors:vi.fn(),getState:()=>({...s,input:{}})}
     const game={input:{state:{special:false}}},toast=vi.fn()
-    const session=new ResumeSession({game,player,terrain:{size:100,heightAt:()=>10,spawnPoint:()=>({position:{},heading:0})},room:'lobby',saved:s,network,storage:{setItem:(_k:string,v:string)=>writes.push(v)},toast} as any)
+    // What the player built asks where the vehicle is once it is back, not before (#542).
+    let teleportCallsAtRestore = -1
+    const onRestored=vi.fn((_at:unknown)=>{ teleportCallsAtRestore = teleport.mock.calls.length })
+    const session=new ResumeSession({game,player,terrain:{size:100,heightAt:()=>10,spawnPoint:()=>({position:{},heading:0})},room:'lobby',saved:s,network,storage:{setItem:(_k:string,v:string)=>writes.push(v)},toast,onRestored} as any)
     session.update(2); expect(teleport).not.toHaveBeenCalled(); expect(writes).toHaveLength(0)
     network.connected=true; session.update(.1)
     expect(teleport).toHaveBeenCalledTimes(1); expect(linear.mock.calls[0][0].toArray()).toEqual(s.v)
     expect(game.input.state.special).toBe(true); expect(toast).toHaveBeenCalledOnce()
-    session.update(2); expect(teleport).toHaveBeenCalledTimes(1); expect(writes).toHaveLength(1)
+    session.update(2); expect(teleport).toHaveBeenCalledTimes(1); expect(teleportCallsAtRestore).toBe(1); expect(writes).toHaveLength(1); expect(onRestored.mock.calls).toEqual([[{x:s.p[0],y:s.p[1],z:s.p[2]}]])
     session.dispose()
+  })
+  // The bug: a player who reloads while parked on a drifting ice slab (#1019) resumes in open water, where the slab used to be.
+  it('resumes on the same spot of the ice slab it was saved on, and as saved when that slab is not there', () => {
+    vi.stubGlobal('window',new EventTarget()); vi.stubGlobal('document',new EventTarget())
+    const ice = { home: [100, 200] as [number, number], p: [1, 0.7, 2] as [number, number, number], q: [0, 0, 0, 1] as [number, number, number, number], v: [0, 0, 0] as [number, number, number], w: [0, 0, 0] as [number, number, number] }
+    const there = { p: [40, 12, 5], q: [0, 1, 0, 0], v: [0.2, 0, 0], w: [0, 0, 0] }
+    for (const [pose, wanted] of [[there, there.p], [null, saved().p]] as const) {
+      const s = { ...saved(), ice }, writes: string[] = [], teleport = vi.fn()
+      expect(parseResume(JSON.stringify(s))).toEqual(s)
+      const player = { kind: 'buggy', colors: s.colors, teleport, body: { setRotation: vi.fn(), setLinvel: vi.fn(), setAngvel: vi.fn() }, postPhysics: vi.fn(), input: { special: false }, setColors: vi.fn(), getState: () => ({ p: s.p, q: s.q, v: s.v, w: s.w }) }
+      const icePose = vi.fn(() => pose)
+      const session = new ResumeSession({ game: { input: { state: { special: false } } }, player, terrain: { size: 100, heightAt: () => 10, icePose, icePlace: () => ice }, room: 'lobby', saved: s, storage: { setItem: (_k: string, v: string) => writes.push(v) }, toast: vi.fn() } as never)
+      expect(session.pendingResume()?.p).toEqual(wanted)
+      expect(session.pendingResume()?.v).toEqual(pose?.v ?? s.v)
+      expect(teleport).not.toHaveBeenCalled()
+      session.update(2)
+      expect(session.pendingResume()).toBeUndefined()
+      expect(icePose).toHaveBeenCalledWith(ice)
+      expect(teleport.mock.calls[0][0].toArray()).toEqual(wanted)
+      expect(JSON.parse(writes[0]).ice).toEqual(ice)
+      session.dispose()
+    }
+    // A broken place costs the place, never the visit.
+    const broken = parseResume(JSON.stringify({ ...saved(), ice: { ...ice, q: [0, 0, 0, 0] } }))
+    expect(broken?.p).toEqual(saved().p); expect(broken?.ice).toBeUndefined()
+  })
+  // Bug caught (#963): a guest left alone by a departing host reloads, and the room becomes a
+  // default world for everyone, because the tab saved an empty world record as the host's.
+  it('a guest that becomes host saves the room world, not an empty one', () => {
+    vi.stubGlobal('window',new EventTarget()); vi.stubGlobal('document',new EventTarget())
+    const gravity = params.get('world.gravity')!
+    const before = gravity.value
+    const room = Number(gravity.def.default) + 2
+    try {
+      // The room's world, as welcome delivers it to a guest.
+      params.set('world.gravity', room, 'remote')
+      const s = saved(), writes: string[] = []
+      const network={connected:true,isHost:false,lastKnownHost:false}
+      const session=new ResumeSession({game:{input:{state:{special:false}}},player:{kind:'buggy',colors:s.colors,wingsOpen:false,getState:()=>s},terrain:{size:100,heightAt:()=>10},room:'friends',saved:null,network,storage:{setItem:(_k:string,v:string)=>writes.push(v)}} as any)
+      session.update(.016)                                   // settles as a guest
+      session.save()
+      expect(JSON.parse(writes.at(-1)!)).toMatchObject({ wasHost: false, world: {} })
+      network.isHost = true; network.lastKnownHost = true   // the host left; the seat is ours
+      session.save()
+      const snap = JSON.parse(writes.at(-1)!)
+      expect(snap.wasHost).toBe(true)
+      expect(snap.world['world.gravity']).toBe(room)
+      // A guest's edit in an unlocked room reaches the host as a remote change: saved as well.
+      params.set('world.gravity', room + 1, 'remote')
+      session.save()
+      expect(JSON.parse(writes.at(-1)!).world['world.gravity']).toBe(room + 1)
+      session.dispose()
+    } finally { params.set('world.gravity', before) }
   })
   it('keeps the entry seed when periodic and lifecycle saves run in the clean lobby', () => {
     const windowEvents = new EventTarget(), documentEvents = new EventTarget()
@@ -168,6 +282,7 @@ describe('resume validation', () => {
       expect(session.restoreOnEntry(true)).toBe(false)
       session.retire()
       expect(session.canRestore()).toBe(false)
+      expect(session.pendingResume()).toBeUndefined()
       terrain.ready = true
       network.connected = true
       expect(session.restoreOnEntry(false)).toBe(false)
@@ -203,6 +318,26 @@ describe('resume validation', () => {
       expect(teleport).toHaveBeenCalledTimes(1)
       expect(toast).toHaveBeenCalledOnce()
     } finally { session.dispose() }
+  })
+
+  it('saves the player\'s own camera while build mode has borrowed it (#542)', async () => {
+    vi.stubGlobal('window', new EventTarget()); vi.stubGlobal('document', new EventTarget())
+    const { camMode } = await import('../../src/core/ChaseCamera')
+    let borrowed: number | null = 1
+    const setItem = vi.fn(), s = saved()
+    const session = new ResumeSession({
+      game: { input: { state: { special: false } } }, terrain: {}, room: 'lobby', saved: null, storage: { setItem },
+      player: { kind: 'buggy', spawnSlot: 0, colors: s.colors, wingsOpen: false, getState: () => s }, cameraMode: () => borrowed,
+    } as any)
+    try {
+      session.restoreOnEntry(true) // Nothing is saved until the entry has settled.
+      params.set(camMode.def.id, 4)
+      session.save()
+      expect(JSON.parse(setItem.mock.calls.at(-1)![1]).cameraMode).toBe(1)
+      borrowed = null
+      session.save()
+      expect(JSON.parse(setItem.mock.calls.at(-1)![1]).cameraMode).toBe(4)
+    } finally { session.dispose(); params.set(camMode.def.id, 0) }
   })
 
   it('normalizes legacy saved cameraMode 2 into unified Orbit (0) while preserving Ride (1), Stationary (3), and Roam (4) (#777)', async () => {

@@ -34,7 +34,8 @@
  * module-private values in cloudStrata.ts. Once that file exports them, import them here.
  * tests/sky/painted-deck.test.ts fails if a mirrored number drifts in the meantime.
  */
-import { Vector2, Vector3 } from 'three/webgpu'
+import { iceLight } from './glacialOrbitNodes'
+import { Vector2, Vector3, Vector4 } from 'three/webgpu'
 import {
   Fn, If, Loop, abs, acos, clamp, dot, exp, float, int, inverseSqrt, length, max, min, mix, pow, renderGroup,
   select, sin, smoothstep, sqrt, texture, texture3D, time, uniform, vec2, vec3, vec4, wgslFn,
@@ -50,7 +51,7 @@ import {
   cloudStarlightViewShare, cloudZenith, deckThickness, fullNightMoonShare, layerLightShares, layerSunlight, nightAmbientShare, octaveShare,
   strataAltitudes, strataFor, sunriseGlowGain, type CloudPalette, type CloudSky,
 } from '../../fx/post/cloudLook'
-import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend, cloudVisibilityNode } from '../../fx/post/cloudOrbit'
+import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend, cloudPlanetRayLimitNode, cloudVisibilityNode } from '../../fx/post/cloudOrbit'
 import {
   postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrusHeight, postCloudDepth, postCloudFill, postCloudFromGround,
   postCloudFromSpace, postCloudLimbRing, postCloudMidHeight, postCloudMultiScatter, postCloudPowder, postCloudSilver, postCloudStarlight,
@@ -61,6 +62,7 @@ import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted } from '../weather/haze
 import { nightClouds, sharedWeather } from '../weather/params'
 import { sharedTurn, sharedTurnKey } from '../weather/weatherStateNodes'
 import { neutralWeatherTexture } from '../weather/weatherMap'
+import { MIRE_SPORE_VEIL, mireSporeVeilActive } from '../weather/mireSporeVeil'
 import { skyPaintedDeck, skyPaintedDeckSoftness } from './skyParams'
 import { drawnSunHeight, placeLight, terminatorOn } from './terminatorNodes'
 
@@ -103,7 +105,7 @@ export const PAINTED_HIGH_SUN = 0.6
 /**
  * Where the shape noise is read up and down for a cloud turn of `turn`, in tiles of a noise that repeats on
  * every axis (cloudAtlas.ts): the billows' churn. The one place this arithmetic lives. The shader's term is
- * built from it both ways (createPaintedDeck, evShape): the room's turn through it in a shared room, and the
+ * built from it both ways (createPaintedDeck, churn): the room's turn through it in a shared room, and the
  * page's own `time x speed x 300` through it otherwise. The room's turn repeats every 250 (weatherState.ts
  * cloudTurnAt), which this makes one whole tile, so its wrap reads the same texel.
  */
@@ -464,7 +466,7 @@ export function paintedDeckLook(): 0 | 1 | 2 | 3 {
  * which, by slice A's sharedTurnKey(). Never by weatherShared.value itself, which moves before the veil is up.
  */
 export function paintedDeckKey(): string { const look = paintedDeckLook(); return look ? `|pd${look}${sharedTurnKey()}` : '' }
-/** Whether painted graphs built now put the churn on the room's clock: the dome's build flag (bit 22). False at look 0, which calls no sharedTurn of the deck's. */
+/** Whether painted graphs built now put the churn on the room's clock. False at look 0, which calls no sharedTurn of the deck's. */
 export function paintedDeckShared(): boolean { return paintedDeckLook() > 0 && sharedWeather() }
 /** The look and the clock together as one number, for the post chain to compare a kept graph by. */
 export function paintedDeckBuildId(): number { return paintedDeckLook() + (paintedDeckShared() ? 4 : 0) }
@@ -481,7 +483,10 @@ export function createPaintedDeck(): PaintedDeck {
   type Frame = { renderId?: number; camera?: { isPerspectiveCamera?: boolean; parent?: { type?: string } | null; matrixWorld?: { elements: ArrayLike<number> }; position?: { y?: number } } | null }
   const p = {} as DeckPlacement
   const light = createDeckLight()
-  const s = { id: -1 as number | undefined, on: 0, invR: 0, radius: 1e6, invThickness: 1, cirrus: 0, speed: 0 }
+  const s = {
+    id: -1 as number | undefined, on: 0, invR: 0, radius: 1e6, invThickness: 1, cirrus: 0, speed: 0,
+    mireMorph: new Vector4(0, 0, 0, 0), mireRift: new Vector4(0, 0, 0, 0), mireExtras: new Vector4(0, 1, 1, 0),
+  }
   const altitude = { mid: 0, cirrus: 0 }
   const weatherNode: N = texture(neutralWeatherTexture())
   const shapeNode: N = texture3D(blankCloudVolume())
@@ -502,6 +507,16 @@ export function createPaintedDeck(): PaintedDeck {
     s.on = source && atlas ? mode : 0
     if (!source || !s.on) return s
     deckPlacement(source.clouds, undefined, p)
+    if (mireSporeVeilActive(source.clouds.look)) {
+      const cm = MIRE_SPORE_VEIL.cloudMorph
+      s.mireMorph.set(cm.flatten, cm.shear, cm.strataBands, cm.bellyContrast)
+      s.mireRift.set(cm.riftTint[0], cm.riftTint[1], cm.riftTint[2], cm.riftStrength)
+      s.mireExtras.set(cm.sheetForce, cm.hazeKeep, cm.stretch, 0)
+    } else {
+      s.mireMorph.set(0, 0, 0, 0)
+      s.mireRift.set(0, 0, 0, 0)
+      s.mireExtras.set(0, 1, 1, 0)
+    }
     s.invThickness = 1 / Math.max(1e-6, p.thickness)
     strataAltitudes(p.base + p.thickness, postCloudMidHeight.value, postCloudCirrusHeight.value, altitude)
     s.cirrus = altitude.cirrus
@@ -516,6 +531,10 @@ export function createPaintedDeck(): PaintedDeck {
   }
   const num = (read: () => number): N => uniform(0).setGroup(renderGroup).onRenderUpdate((frame: Frame) => { refresh(frame); return read() ?? 0 })
   const vec = (read: () => Vector3): N => uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate((frame: Frame, self: { value: Vector3 }) => { refresh(frame); self.value.copy(read()) })
+  const vec4u = (read: () => Vector4): N => uniform(new Vector4()).setGroup(renderGroup).onRenderUpdate((frame: Frame, self: { value: Vector4 }) => { refresh(frame); self.value.copy(read()) })
+  const mireMorph = vec4u(() => s.mireMorph)
+  const mireRift = vec4u(() => s.mireRift)
+  const mireExtras = vec4u(() => s.mireExtras)
   const live = (read: () => number): N => uniform(0).setGroup(renderGroup).onRenderUpdate(read)
 
   const mode = num(() => s.on)
@@ -553,7 +572,9 @@ export function createPaintedDeck(): PaintedDeck {
   // whole tile of a shape noise that repeats up and down as well (cloudAtlas.ts), so the wrap shows nothing.
   // deckChurn(300) is the number 300 * 0.004 this line has always held, so built with weather.shared off the
   // node is today's exactly; deckChurn(1) is what a unit of the room's turn moves the read.
-  const evShape: N = sharedTurn(time.mul(speed).mul(deckChurn(300)), deckChurn(1))
+  // Asked for by each graph as it is built, as the look is: the deck is made once, with the sky, and a clock chosen
+  // there stayed the page's for a player whose room shared its weather later (#871).
+  const paged: N = time.mul(speed).mul(deckChurn(300)), churn = (): N => sharedTurn(paged, deckChurn(1))
   const OCTAVE_WEIGHTS = vec3(0.625, 0.25, 0.125)
 
   /** TODO(954, merge): slice A's weather node replaces this read. coverage, kind, moisture, lift at a place (fractions of the world tile). */
@@ -565,7 +586,7 @@ export function createPaintedDeck(): PaintedDeck {
     return float(1 - g * g).mul(invSqrtD).mul(invSqrtD).mul(invSqrtD)
   }
 
-  const build = (direction: N, origin: N, haze: HazeNodes | undefined, lit: boolean, look = paintedDeckLook()): N => Fn((_: unknown[], builder: N) => {
+  const build = (direction: N, origin: N, haze: HazeNodes | undefined, lit: boolean, look = paintedDeckLook(), evShape = churn()): N => Fn((_: unknown[], builder: N) => {
     deck.prepare()
     // The look is fixed when the graph is built (paintedDeckLook): its taps are counted here in JavaScript.
     const taps = look === 3 ? PAINTED_TAPS_3 : look === 2 ? PAINTED_TAPS_2 : PAINTED_TAPS_1
@@ -611,9 +632,13 @@ export function createPaintedDeck(): PaintedDeck {
       })
       const place01 = horizontal.mul(invTileSize).toVar()
       // Look 1 hands in the column's reference read: no second look at the weather map.
-      const weather = known ?? deckWeather(place01).toVar()
+      const weather = (known ? vec4(known) : deckWeather(place01)).toVar()
+      If(mireExtras.x.greaterThan(0.001), () => {
+        weather.g.assign(mix(weather.g, float(0.14), mireExtras.x))
+        weather.r.assign(smoothstep(0.30, 0.78, weather.r))
+      })
       /** The shape noise's place for this column, as the march moves and stretches it. */
-      const shapeAt = (kind: N, sheet: N, tower: N, hb: N): N => {
+      const shapeAt = (kind: N, sheet: N, tower: N, hb: N, needMod?: N): N => {
         const moved = vec2(0, 0).toVar()
         If(warp.greaterThan(0.0001), () => {
           const turn = place01.yx.mul(Math.PI * 2).add(vec2(1.7, 0.4))
@@ -622,8 +647,21 @@ export function createPaintedDeck(): PaintedDeck {
         If(breakup.greaterThan(0.0001), () => {
           moved.addAssign(vec2(kind.sub(0.5), weather.b.sub(0.5)).mul(WEATHER_WARP).add(vec2(WIND_LEAN[0], WIND_LEAN[1]).mul(hb)).mul(breakup))
         })
-        const placeXZ = horizontal.mul(tileScale).add(driftTile).add(moved)
-        const upward = float(1).add(breakup.mul(sheet.mul(SHEET_FLATTEN).sub(tower.mul(TOWER_STRETCH))))
+        const placeXZ = horizontal.mul(tileScale).add(driftTile).add(moved).toVar()
+        const upward = float(1).add(breakup.mul(sheet.mul(SHEET_FLATTEN).sub(tower.mul(TOWER_STRETCH)))).toVar()
+        If(mireMorph.x.greaterThan(0.001), () => {
+          const invSt = float(1).div(mireExtras.z.max(0.5)).toVar()
+          const waveA = sin(placeXZ.y.mul(3.8).add(hb.mul(4.2))).mul(0.14).mul(mireMorph.y)
+          const waveB = sin(placeXZ.x.mul(2.9).sub(hb.mul(3.1))).mul(0.10).mul(mireMorph.y)
+          const sx = placeXZ.x.mul(invSt).add(hb.mul(mireMorph.y).mul(0.42)).add(waveA).toVar()
+          const sy = placeXZ.y.mul(mireExtras.z.mul(0.88)).add(waveB).toVar()
+          placeXZ.assign(vec2(sx, sy))
+          upward.mulAssign(mireMorph.x)
+          if (needMod) {
+            const bandWave = sin(hb.mul(Math.PI * 2).mul(mireMorph.z).add(sx.mul(1.8))).mul(0.5).add(0.5)
+            needMod.addAssign(float(1).sub(bandWave).mul(0.16))
+          }
+        })
         return shapeNode.sample(vec3(placeXZ.x, lift.mul(tileScale).mul(upward).add(evShape), placeXZ.y)).level(float(0))
       }
       if (useF16) {
@@ -634,10 +672,11 @@ export function createPaintedDeck(): PaintedDeck {
         within.assign(col.y)
         If(col.x.greaterThanEqual(0), () => {
           const kind = col.w, k2 = kind.mul(2)
-          const shape = shapeAt(kind, float(1).sub(clamp(k2, 0, 1)), clamp(k2.sub(1), 0, 1), col.z).toVar()
-          const dense = (paintedShapeF16({ shape, needIn: col.x, wIn: col.y, blur15: blur ? blur.mul(1.5) : float(0) }) as N).toVar()
+          const needUse = float(col.x).toVar()
+          const shape = shapeAt(kind, float(1).sub(clamp(k2, 0, 1)), clamp(k2.sub(1), 0, 1), col.z, needUse).toVar()
+          const dense = (paintedShapeF16({ shape, needIn: needUse, wIn: col.y, blur15: blur ? blur.mul(1.5) : float(0) }) as N).toVar()
           If(dense.greaterThan(0), () => {
-            if (depth) depth.assign(shape.r.sub(float(1).sub(dot(shape.gba, OCTAVE_WEIGHTS)).mul(CREASE_CUT)).add(CREASE_CUT * 0.5).sub(col.x))
+            if (depth) depth.assign(shape.r.sub(float(1).sub(dot(shape.gba, OCTAVE_WEIGHTS)).mul(CREASE_CUT)).add(CREASE_CUT * 0.5).sub(needUse))
             rho.assign(blur ? dense.mul(deckDensity).mul(col.z.min(1).mul(0.6).add(0.7)) : dense.mul(deckDensity))
           })
         })
@@ -670,14 +709,15 @@ export function createPaintedDeck(): PaintedDeck {
           const baseNeed = float(1).sub(local.mul(COVER_FILL)).add(float(1).sub(profile).mul(PROFILE_CUT))
           const need = (blur ? baseNeed.sub(blur.mul(0.5)) : baseNeed).toVar()
           If(need.lessThan(1 + CREASE_CUT * 0.5), () => {
-            const shape = shapeAt(kind, sheet, tower, hb).toVar()
-            If(shape.r.add(CREASE_CUT * 0.5).greaterThan(need), () => {
+            const needUse = float(need).toVar()
+            const shape = shapeAt(kind, sheet, tower, hb, needUse).toVar()
+            If(shape.r.add(CREASE_CUT * 0.5).greaterThan(needUse), () => {
               const cells3 = dot(shape.gba, OCTAVE_WEIGHTS)
               const body = shape.r.sub(float(1).sub(cells3).mul(CREASE_CUT)).add(CREASE_CUT * 0.5).toVar()
-              If(body.greaterThan(need), () => {
+              If(body.greaterThan(needUse), () => {
                 const edge = blur ? w.mul(0.03).add(0.025).add(blur.mul(1.5)) : w.mul(0.03).add(0.025)
-                const dense = smoothstep(need, need.add(edge), body)
-                if (depth) depth.assign(body.sub(need))
+                const dense = smoothstep(needUse, needUse.add(edge), body)
+                if (depth) depth.assign(body.sub(needUse))
                 rho.assign(blur ? dense.mul(deckDensity).mul(hb.min(1).mul(0.6).add(0.7)) : dense.mul(deckDensity))
               })
             })
@@ -693,15 +733,11 @@ export function createPaintedDeck(): PaintedDeck {
       const b = relY.mul(direction.y).toVar()
       const deckTop = base.add(thickness.mul(float(1).add(spread.mul(TOWER_RISE)))).toVar()
       const orbitBlend = cloudOrbitBlend(origin.y, deckTop, invR).toVar()
-      const visibility = float(cloudVisibilityNode(fromGround, fromSpace, origin.y, cirrusAltitude)).toVar()
+      const visibility = float(cloudVisibilityNode(fromGround, fromSpace, origin.y, cirrusAltitude).mul(iceLight.x.oneMinus())).toVar()
       // The march stops where the planet's body is in the way, and at its own reach (cloudOrbit.ts).
       const stop = cloudDeckRayLimit(float(1e9), origin.y, deckTop, invR).toVar()
       If(curved.and(direction.y.lessThan(0)), () => {
-        const disc = b.mul(b).sub(relSq.sub(radius.mul(radius)))
-        If(disc.greaterThanEqual(0), () => {
-          const near = b.negate().sub(sqrt(max(disc, 0)))
-          If(near.greaterThan(0), () => { stop.assign(min(stop, near)) })
-        })
+        stop.assign(cloudPlanetRayLimitNode(stop, origin.y, b, radius))
         If(orbitBlend.greaterThan(0), () => {
           visibility.mulAssign(cloudLimbVisibility(orbitBlend, relY.mul(invR), length(direction.xz), limbRing))
         })
@@ -863,7 +899,21 @@ export function createPaintedDeck(): PaintedDeck {
                 }
               })
               const starAdd = starTerm.mul(within.mul(0.55).add(0.45)).mul(albedo.mul(0.45).add(0.55))
-              radiance.addAssign(ambient.add(direct).mul(albedo).add(starAdd).mul(alpha).mul(transmission))
+              If(mireMorph.w.greaterThan(0.001), () => {
+                const thickCore = smoothstep(0.015, 0.14, rho).toVar()
+                const underSide = lower.mul(0.75).add(0.25)
+                const bellyDark = thickCore.mul(underSide).mul(mireMorph.w).mul(0.86).mul(float(1).sub(L.deckNight.mul(0.78))).toVar()
+                ambient.mulAssign(float(1).sub(bellyDark))
+                direct.mulAssign(float(1).sub(bellyDark.mul(0.85)))
+              })
+              const illum = ambient.add(direct).mul(albedo).add(starAdd).toVar()
+              If(mireRift.w.greaterThan(0.001), () => {
+                const thinEdge = smoothstep(0.008, 0.08, rho).mul(float(1).sub(smoothstep(0.08, 0.22, rho)))
+                const lowSky = invHermite(direction.y, 0.01, 1 / 0.52)
+                const riftLuma = max(dot(horizon, vec3(0.2126, 0.7152, 0.0722)).add(dot(L.deckSun, vec3(0.2126, 0.7152, 0.0722)).mul(0.08)), float(0.04))
+                illum.addAssign(mireRift.xyz.mul(mireRift.w).mul(thinEdge).mul(lowSky.mul(0.75).add(0.25)).mul(riftLuma).mul(0.88))
+              })
+              radiance.addAssign(illum.mul(alpha).mul(transmission))
               }
               transmission.mulAssign(float(1).sub(alpha))
             })
@@ -876,6 +926,11 @@ export function createPaintedDeck(): PaintedDeck {
         If(backlit.greaterThan(0.001), () => {
           const bellyShade = smoothstep(0.26, 0.62, float(1).sub(transmission.clamp(0, 1))).mul(backlit)
           radiance.mulAssign(float(1).sub(bellyShade.mul(0.55)))
+        })
+        If(mireMorph.w.greaterThan(0.001), () => {
+          const deckAlpha = float(1).sub(transmission.clamp(0, 1)).toVar()
+          const thickBelly = smoothstep(0.24, 0.78, deckAlpha).mul(mireMorph.w).mul(float(1).sub(deckNight.mul(0.82)))
+          radiance.mulAssign(float(1).sub(thickBelly.mul(0.66)))
         })
         If(glacialDaylight.greaterThan(0.001), () => {
           // Thin Alpine daylight cloud takes the sky round it, as the march's glacialFill does.

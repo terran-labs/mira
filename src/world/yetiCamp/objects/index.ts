@@ -1,6 +1,8 @@
 import * as THREE from 'three/webgpu'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { stoneX, stoneZ } from '../layout'
 import { wovenWool } from '../../creatures/glacialFauna/yetiWool'
+import { keepsake } from '../../creatures/keepsakes'
 import { randomStream, scenery, type Ground } from '../../creatures/worldFauna/sculpt'
 import { shelter, windbreak } from './shelter'
 import { sled } from './sled'
@@ -12,7 +14,10 @@ interface CampOptions {
   mobile: boolean
   ground: Ground
   glyph: VisitorGlyph
+  /** The timber and the wool at each distance, when they were made beforehand (`campObjectSteps`). */
+  shapes?: readonly CampObjectShape[]
 }
+export type CampObjectShape = readonly [timber: THREE.BufferGeometry, wool: THREE.BufferGeometry]
 
 /** The gap between two upright erratics frames a sliver of sky from the fire. */
 function sightStones(c: Camp) {
@@ -32,25 +37,38 @@ function sightStones(c: Camp) {
   }
 }
 
-export function createCampObjects({ seed, mobile, ground, glyph }: CampOptions) {
-  const root = new THREE.Group()
-  root.name = 'Yeti camp objects'
-  const phase = 2 * PI * randomStream(seed)()
-  const visitor = glyph('visitor', seed)
-  const timber = scenery(new THREE.MeshStandardNodeMaterial({
-    side: THREE.DoubleSide, vertexColors: true, roughness: .93,
-  }), mobile)
-  const wool = wovenWool(mobile, { band: .087 })
-  const levels = ([0, 1, 2] as const).map(detail => {
+/** What `createCampObjects` draws, a thing at a time. */
+export function* campObjectSteps({ seed, mobile, ground, glyph }: CampOptions): Generator<SliceStep, CampObjectShape[]> {
+  const phase = 2 * PI * randomStream(seed)(), visitor = glyph('visitor', seed)
+  const made: CampObjectShape[] = []
+  for (const detail of [0, 1, 2] as const) {
     const c = new Camp(ground, detail, mobile, phase)
     shelter(c)
+    yield
     windbreak(c)
     dryingRack(c)
+    yield
     sled(c, false)
     sled(c, true)
     visitorSign(c, visitor)
     sightStones(c)
-    const meshes = [new THREE.Mesh(c.frame.geometry(), timber), new THREE.Mesh(c.wool.geometry(), wool)]
+    yield
+    made.push([c.frame.geometry(), c.wool.geometry()])
+    yield
+  }
+  return made
+}
+
+export function createCampObjects(options: CampOptions) {
+  const { mobile } = options, shapes = options.shapes ?? drain(campObjectSteps(options))
+  const root = new THREE.Group()
+  root.name = 'Yeti camp objects'
+  const timber = keepsake('camp timber', () => scenery(new THREE.MeshStandardNodeMaterial({
+    side: THREE.DoubleSide, vertexColors: true, roughness: .93,
+  }), mobile))
+  const wool = keepsake('camp wool', () => wovenWool(mobile, { band: .087 }))
+  const levels = ([0, 1, 2] as const).map(detail => {
+    const meshes = [new THREE.Mesh(shapes[detail][0], timber), new THREE.Mesh(shapes[detail][1], wool)]
     for (const mesh of meshes) {
       mesh.name = `Yeti camp ${mesh.material === wool ? 'wool' : 'frame'} ${detail}`
       mesh.visible = detail === 0
@@ -63,6 +81,7 @@ export function createCampObjects({ seed, mobile, ground, glyph }: CampOptions) 
   let shown = 0
   return {
     root,
+    contactGeometry: levels[2].map(m => m.geometry),
     update(_seconds: number, _night: number, detail: 0 | 1 | 2, _look: 1 | 2 | 3) {
       if (shown === detail) return
       for (const mesh of levels[shown]) mesh.visible = false

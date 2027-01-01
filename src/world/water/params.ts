@@ -133,7 +133,7 @@ export const waterUnderTirAngle = defineParam({
 })
 /** The least half-width of the window's edge; a far or rippled edge is as soft as one pixel needs (#785). */
 export const waterUnderWindowSoftness = defineParam({
-  ...P, id: 'water.underWindowSoftness', label: 'Window edge softness (deg)', default: 0.8, min: 0.1, max: 12, step: 0.1,
+  ...P, id: 'water.underWindowSoftness', label: 'Window edge softness (deg)', default: 4, min: 0.1, max: 12, step: 0.1,
 })
 /** How far the sky through Snell's window bends with the underside's ripples (#785: 0.55 left it nearly straight). */
 export const waterUnderDistortion = defineParam({

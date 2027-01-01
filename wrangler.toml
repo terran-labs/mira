@@ -35,9 +35,8 @@ bucket_name = "syn3h-versions"
 name = "ROOMS"
 class_name = "RoomDO"
 
-# The shared Players today counter (#759, server/playersToday.ts): digests and expiries only, with
-# no public route. Release N binds it here for mira.cc alone. The beta Worker counts its own host
-# until a later release binds this class from wrangler.staging.toml with script_name = "syn3h".
+# Both public Workers bind this counter. Production owns the class and its v2 migration.
+# Only digests and expiries cross hosts. Rooms and online counts stay local.
 [[durable_objects.bindings]]
 name = "PLAYERS_TODAY"
 class_name = "PlayersTodayDO"
@@ -76,7 +75,8 @@ required = ["CREATOR_KEY_SHA256", "VOICE_SFU_APP_ID", "VOICE_SFU_APP_SECRET", "V
 # Names only the creator may take (server/creator.ts), comma separated; empty reserves none.
 # Applies only while the CREATOR_KEY_SHA256 secret is set (`wrangler secret put`, see
 # tools/creator-key.mjs). The owner: "I will be the only Aubrey" (25 Nov 2026).
-# Public room overflow (server/registry.ts PublicSeats): "runtime" lets the runtime flag decide;
+# Public room overflow (server/registry.ts PublicSeats): "runtime" starts overflow ON by default
+# on every deploy (#1274) while keeping POST /overflow {"on": false|true} as an emergency switch;
 # anything else ("off") keeps single-room behaviour without asking the registry.
 [vars]
 CREATOR_RESERVED_NAMES = "Aubrey"

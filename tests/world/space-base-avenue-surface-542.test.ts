@@ -3,7 +3,8 @@ import { beforeAll, expect, it } from 'vitest'
 import { RAPIER } from '../../src/core/physics'
 import { avenueNormalSampler } from '../../src/world/architecture/avenueSurface'
 import { ARCH_PALETTES, type SpaceBasePlan } from '../../src/world/architecture/grammar'
-import { buildMergedSolidBuffer, buildSpaceBaseGeometry, OPAQUE_ARCH_ROLES, SPACE_BASE_FINISH } from '../../src/world/architecture/meshBuilder'
+import { paintOf } from './basePaint'
+import { buildMergedSolidBuffer, buildSpaceBaseGeometry, FINISH_PIECE, mergedSolidBufferSteps, OPAQUE_ARCH_ROLES, SPACE_BASE_FINISH, spaceBaseGeometrySteps } from '../../src/world/architecture/meshBuilder'
 import { heightfieldDesc } from '../../src/world/terrain/collider'
 import { packClipmap, SMOOTH_FLAG } from '../../src/world/terrain/clipmapField'
 import { MICRO_FLAG } from '../../src/world/terrain/clipmapMicro'
@@ -38,9 +39,7 @@ it('keeps avenue paving above both facets of the rendered heightfield without ch
   const built = buildSpaceBaseGeometry(plan, 1, true, ground)
   expect(built.collider.indices).toHaveLength(0)
   const solid = buildMergedSolidBuffer(built)
-  const colors = solid.getAttribute('color')
-  const finishes = solid.getAttribute('aFinish')
-  const surfaces = solid.getAttribute('aSurface')
+  const paint = paintOf(solid)
   const concrete = new THREE.Color(plan.palette.deck)
   const vertexNormals = new Map<string, { role: string; normal: THREE.Vector3 }>()
   let offset = 0, sharedRoles = 0
@@ -51,7 +50,7 @@ it('keeps avenue paving above both facets of the rendered heightfield without ch
       if (role === 'accent' || role === 'glow') {
         expect(positions.length).toBeGreaterThan(0)
         for (let i = offset; i < offset + positions.length / 3; i++) {
-          expect(finishes.getX(i)).toBe(SPACE_BASE_FINISH.plain)
+          expect(paint(i).finish).toBe(SPACE_BASE_FINISH.plain)
         }
       }
       for (let i = 0; i < positions.length; i += 3) {
@@ -67,11 +66,12 @@ it('keeps avenue paving above both facets of the rendered heightfield without ch
       }
       for (const { start, end } of avenueRanges ?? []) {
         for (let i = offset + start; i < offset + end; i++) {
-          expect(surfaces.getX(i)).toBeGreaterThan(0.85)
-          expect(surfaces.getY(i)).toBeLessThan(0.05)
-          expect(finishes.getX(i)).toBe(SPACE_BASE_FINISH.asphalt)
-          expect(colors.getX(i) + colors.getY(i) + colors.getZ(i)).toBeLessThan(concrete.r + concrete.g + concrete.b)
-          const luminance = 0.2126 * colors.getX(i) + 0.7152 * colors.getY(i) + 0.0722 * colors.getZ(i)
+          const { r, g, b, surface: [roughness, metalness], finish } = paint(i)
+          expect(roughness).toBeGreaterThan(0.85)
+          expect(metalness).toBeLessThan(0.05)
+          expect(finish).toBe(SPACE_BASE_FINISH.asphalt)
+          expect(r + g + b).toBeLessThan(concrete.r + concrete.g + concrete.b)
+          const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
           if (role === 'trim') brightestLane = Math.max(brightestLane, luminance)
           if (role === 'deck') darkestShoulder = Math.min(darkestShoulder, luminance)
         }
@@ -149,6 +149,37 @@ it('keeps the same terrain normal on both sides of a rotated grid boundary', () 
   const expected = new THREE.Vector3(-0.37, 1, 0.23).normalize()
   for (const point of [[0, 0, 0], [2.1, 8, -3.2], [-8, -3, 6]] as const) {
     expect(new THREE.Vector3(...normalAt([...point])).distanceTo(expected)).toBeLessThan(1e-8)
+  }
+})
+
+it('makes a long avenue in small pieces, so a base made ahead of a driver never holds the picture (#1511)', () => {
+  let asked = 0
+  const ground = (x: number, z: number) => { asked++; return Math.sin(x * 0.05) + Math.cos(z * 0.07) }
+  const plan: SpaceBasePlan = {
+    archetype: 'geodesic-overpass',
+    title: 'Avenue', subtitle: '', seed: 42, palette: ARCH_PALETTES.utopian,
+    footprintRadius: 200, scaleVehiclePose: { x: 0, y: 0, z: 0, yaw: 0 },
+    avenueTerrainGrid: { baseX: 400, baseZ: 400, yaw: 0.72, cell: 4 },
+    primitives: [{ kind: 'avenue', halfWidth: 6, points: Array.from({ length: 201 }, (_, i) => [i * 2 - 200, 0, 0] as const) }],
+  }
+  const job = spaceBaseGeometrySteps(plan, 1, false, ground)
+  let most = 0, after = 0
+  for (;;) {
+    const before = asked, step = job.next()
+    most = Math.max(most, asked - before)
+    after = asked === before ? after + 1 : 0
+    if (!step.done) continue
+    // One piece reads the ground for a few metres of the road, not for all 400, and puts together a share of its triangles.
+    expect(most).toBeLessThan(asked / 50)
+    expect(step.value.triangleCount).toBeGreaterThan(5000)
+    expect(after).toBeGreaterThan(step.value.triangleCount / FINISH_PIECE)
+    const merging = mergedSolidBufferSteps(step.value)
+    let pieces = 0, merged = merging.next()
+    for (; !merged.done; pieces++) merged = merging.next()
+    merged.value.dispose()
+    // Its corners and its faces, each a share at a time.
+    expect(pieces).toBeGreaterThan(2 * step.value.triangleCount / FINISH_PIECE)
+    return
   }
 })
 

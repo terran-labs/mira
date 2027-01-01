@@ -6,8 +6,7 @@ import { limb, point, unit } from './limb'
 import type { MireBuilder, MireModel, TreeFrogPose } from './types'
 
 const fern = color(0x388646), lime = color(0x95ce48), cream = color(0xffefb0)
-const honey = color(0xf6ad42), moss = color(0x224937), black = color(0x101d21)
-const amber = color(0xffbf25)
+const honey = color(0xf6ad42), moss = color(0x224937)
 const stand = .019
 
 // The brow fades into the same green as the cheek beneath it.
@@ -53,7 +52,7 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
     const stripe = smooth(h,-.33,-.18)*(1-smooth(h,-.16,.08))*(1-cheek)
     const green = leafGreen(p.x,p.z,h)
     return mix(mix(green,moss,.76*stripe),cream,.92*pale)
-  },{rings:15,nearRings:24,steps:3,grain:.02,fixedUp:[0,1,0],sockets:legs.map(l=>l.socket)})
+  },{rings:15,nearRings:21,steps:3,grain:.02,fixedUp:[0,1,0],sockets:legs.map(l=>l.socket)})
 
   for (const {fore,s,hip,knee,pad,upper,lower,foot,socket} of legs) {
     // In a folded leg two points on the thigh and shin can sit almost on
@@ -80,7 +79,7 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
     ],(p,h,f,t)=>{
       along = t
       return mix(mix(fern,lime,.42+.34*h),honey,.54*smooth(t,.74,1))
-    },{rings:8,nearRings:fore ? 11 : 14,steps:2,axis:[0,1,0],grain:.02})
+    },{rings:8,nearRings:fore ? 10 : 12,steps:2,axis:[0,1,0],grain:.02})
     skin.over(fixed(root,foot))
     const x = 100*pad.x, z = 100*pad.z
     skin.loft([[x-.24,-1.67,z,.115,.16],[x+.16,-1.7,z,.17,.41],[x+.44,-1.73,z,.087,.33]],
@@ -92,8 +91,8 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
       const dx = len*Math.cos(a), dz = s*len*Math.sin(a)
       skin.loft([[x+.13,-1.68,z+dz*.14,.104],[x+dx*.59,-1.59,z+dz*.61,.088],
         [x+dx,-1.80,z+dz,.071]],(_p,h,f,t)=>mix(lime,honey,.92*t),{rings:5,steps:1,near:'only'})
-      skin.loft([[x+dx-.203,-1.78,z+dz,.044],[x+dx,-1.793,z+dz,.103,.193],
-        [x+dx+.206,-1.796,z+dz,.03]],honey,{rings:fore ? 6 : 5,steps:1,near:'only'})
+      skin.loft([[x+dx-.253,-1.78,z+dz,.044],[x+dx,-1.793,z+dz,.103,.242],
+        [x+dx+.256,-1.796,z+dz,.03]],honey,{rings:6,steps:1,near:'only'})
     }
   }
   skin.over(trunk)
@@ -105,18 +104,19 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
   skin.finish()
   const skull = fixed(root,head)
   const mask = new Sculpt(ctx,head,'Gold rim',false,skull)
-  const gaze = new Sculpt(ctx,head,'Sunlit eyes',true,skull)
+  const gaze = new Sculpt(ctx,head,'Sunlit eyes',false,skull)
   for (const s of sides) {
-    const slices = ctx.mobile ? 5 : 8
-    const brow = Array.from({length:slices+1},(_,i)=>{
-      const a = Math.PI*i/slices
-      return [.007-.0094*Math.cos(a),.006,.012*s,.0096*Math.sin(a),.0084*Math.sin(a)]
-    })
+    const round = (slices: number, x: number, y: number, z: number, w: number, h: number, d: number) =>
+      Array.from({length:slices+1},(_,i)=>{
+        const a = Math.PI*i/slices
+        return [x-w*Math.cos(a),y,z*s,h*Math.sin(a),d*Math.sin(a)]
+      })
+    const brow = round(10,.007,.006,.012,.0094,.0096,.0084)
     const eyeRim = (p: Vector3)=>{
       const cheek = leafGreen(1.1+100*p.x,100*p.z,(p.y-.0002)/.0116)
       return mix(cheek,fern,.85*smooth(p.z*s,.014,.020))
     }
-    mask.loft(brow,eyeRim,{rings:12,steps:1})
+    mask.loft(brow,eyeRim,{rings:17,nearRings:18,steps:1,middlePoints:brow.filter((_,i)=>!(i%2))})
     mask.oval([.018,.004,.005*s],[.0011,.0007,.001],moss,0,6)
     // Carry the crease around the widest part of the cheek, under the eye.
     const lip = [[.0026,-.0014,.01772*s,.00013],[.0054,-.00196,.01815*s,.00028],
@@ -124,36 +124,40 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
       [.0198,-.00048,.00974*s,.00033],[.0219,.00032,.00551*s,.00031],[.02254,.00046,0,.00031]]
     mask.tube(lip,moss,5,1)
     mask.tube(lip.map(([x,y,z,r])=>[x-.00011,y-.00051,z,r*1.32]),cream,5,1)
-    // Concentric rings turn from a round cornea into a horizontal pupil.
-    // Small dark flecks sit against the pupil, leaving the outer gold clear.
-    const iris = [
-      [13,4.6,4.9],[15.5,6.6,6.9],[17.1,6.94,7.12],[18.3,6.81,7.03],
-      [19.2,6.43,6.79],[20.1,5.82,6.39],[20.9,5.06,6.01],[21.52,4.18,5.63],
-      [21.96,3.23,5.25],[22.17,2.65,5.01],[22.28,2.28,4.88],[22.83,1.71,3.79],[23.06,.19,.39],
-    ]
-    gaze.loft(iris.map(([z,h,w])=>[.009+(z-17)*.00018,.009,z*s*.001,h*.001,w*.001]),
-    (p,h,f,t)=>{
-      if (t<.24) return eyeRim(p)
-      if (t>.79) return black
-      const a = Math.atan2(f,h)
-      const fleck = t>.65 ? smooth(Math.cos(5*a+21*t),.83,.998) : 0
-      return mix(amber,black,.54*fleck)
-    },{axis:[-s,0,0],rings:9,nearRings:24,steps:1,near:true})
-    gaze.oval([.012,.011,.02277*s],[.0008,.0008,.00054],0xfffbe4,0,5)
+    const lens = [[13,4.8],[15.5,6.6],[17.1,7],[18.8,6.8],[20.1,6.1],
+      [21.52,5],[22.28,3.65],[22.83,2.1],[23.06,.12]]
+      .map(([z,r])=>[.009+(z-17)*.00018,.009,z*s*.001,r*.001])
+    gaze.loft(lens,0xffffff,{axis:[-s,0,0],rings:23,nearRings:24,steps:1,near:true,
+      middlePoints:lens.filter((_,i)=>!(i%2))})
     // The translucent-looking rim rises from below, leaving the iris round.
     mask.over(fixed(root,lids))
-    mask.oval([.009,.002,.0148*s],[.0078,.00165,.0077],mix(fern,lime,.28),0,10)
+    const lid = round(8,.009,.002,.0148,.0078,.00165,.0077)
+    mask.loft(lid,mix(fern,lime,.28),{rings:16,nearRings:18,steps:1,middlePoints:lid.filter((_,i)=>!(i%2))})
     mask.over(skull)
   }
   mask.finish()
-  gaze.finish()
+  // Orthographic projection along the eye's tilted axis. The pupil and
+  // glint no longer inherit the number of sides in a ring of the loft.
+  gaze.finish(false,g=>{
+    const {position:p,uv,color} = g.attributes
+    for (let i=0;i<p.count;i++) {
+      const x = p.getX(i)-.009-.18*(Math.abs(p.getZ(i))-.017)
+      uv.setXY(i,-8+.5+x/.015,.5+(p.getY(i)-.009)/.015)
+      color.setXYZ(i,1,1,1)
+    }
+  })
   const sac = new Sculpt(ctx,throat,'Calling sac',false,strand(root,head,[
     {bone:throat,at:point(.018,-.004),way:point(0,-1),soft:.004},
   ]))
   sac.loft([[-.014,-.004,0,.003],[-.009,-.006,0,.009,.011],
     [0,-.007,0,.013,.014],[.009,-.006,0,.009,.011],[.014,-.004,0,.003]],
     (_p,h)=>mix(honey,cream,smooth(h,-.93,.56)),{rings:12,steps:2,grain:.04})
-  sac.finish()
+  // The throat has its own tile. Leave the cheeks and the pale belly dark.
+  sac.finish(false,({attributes:{position,uv}})=>{
+    for (let i=0;i<position.count;i++) {
+      uv.setXY(i,16,MathUtils.smoothstep(-position.getY(i),.0005,.019))
+    }
+  })
 
   const side = point(0,0,1), up = point(0,1), turn = new Quaternion(), reach = point()
   return {root,model:{
@@ -163,6 +167,7 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
       const crouch = unit(p.crouch)*(1-arch)
       const cling = unit(p.cling)*(1-arch)
       const voice = unit(p.call)*(1-arch)
+      throat.userData.voice = voice
       const breath = Math.sin(4.3*t+.39*Math.sin(t))
       body.position.set(-.007*crouch,-.0064*crouch+.00043*breath+.0017*voice,0)
       body.rotation.z = .31*Math.sin(2*Math.PI*phase)+.096*cling+.16*voice+.125*crouch

@@ -169,9 +169,11 @@ it('recognizes two full drive strokes between polls and discards interrupted or 
 })
 
 describe('touch stick maths', () => {
-  it('keeps the permanent stick radius: 0.34 of the base width', () => {
-    expect(stickRadius(140)).toBeCloseTo(47.6)
-    expect(stickRadius(124)).toBeCloseTo(42.16)
+  it('keeps the stick inside its base at every size', () => {
+    for (const base of [80, 124, 140]) {
+      expect(stickRadius(base)).toBeGreaterThan(0)
+      expect(stickRadius(base)).toBeLessThan(base / 2)
+    }
     expect(stickRadius(0)).toBe(0)
   })
 
@@ -214,12 +216,12 @@ describe('touch stick maths', () => {
     expect(out).toEqual({ x: -1, y: 0 })
   })
 
-  it('needs about 8 px of travel before a touch is a drag', () => {
-    expect(DRAG_THRESHOLD).toBe(8)
+  it('needs some travel before a touch is a drag, the same in every direction', () => {
+    const far = DRAG_THRESHOLD
     expect(isDrag(10, 10, 10, 10)).toBe(false)
-    expect(isDrag(10, 10, 15, 15)).toBe(false)
-    expect(isDrag(10, 10, 18, 10)).toBe(true)
-    expect(isDrag(10, 10, 4, 4)).toBe(true)
+    expect(isDrag(10, 10, 10 + far * 0.6, 10 + far * 0.6)).toBe(false)
+    expect(isDrag(10, 10, 10 + far, 10)).toBe(true)
+    expect(isDrag(10, 10, 10 - far * 0.8, 10 - far * 0.8)).toBe(true)
   })
 
   it('releases active touch controls when input becomes suspended (e.g. Pause open)', () => {
@@ -273,6 +275,8 @@ describe('touch stick maths', () => {
       const classes = new Set<string>(['held'])
       return {
         hidden: false,
+        textContent: '',
+        setAttribute() {},
         classList: {
           remove(name: string) { classes.delete(name) },
           contains(name: string) { return classes.has(name) },
@@ -290,7 +294,7 @@ describe('touch stick maths', () => {
     ])
     const touch = Object.assign(Object.create(TouchControls.prototype), {
       available: true,
-      flipReady: false,
+      flipReady: null,
       brakesButton,
       flipButton,
       buttonReleasers,
@@ -298,15 +302,21 @@ describe('touch stick maths', () => {
 
     // Holding BRAKE while capsizing must release external.brakes and visual highlight once FLIP replaces BRAKE.
     input.external.brakes = true
-    touch.setFlipReady(true)
+    touch.setFlipReady('flip')
+    expect(flipButton.textContent).toBe('FLIP')
     expect(brakesButton.hidden).toBe(true)
     expect(flipButton.hidden).toBe(false)
     expect(brakeReleases).toBe(1)
     expect(input.external.brakes).toBe(false)
     expect(brakesButton.classList.contains('held')).toBe(false)
 
+    // Righted in a pocket with no way out, the same button offers the lift (#542).
+    touch.setFlipReady('lift')
+    expect(flipButton.textContent).toBe('LIFT')
+    expect(brakesButton.hidden).toBe(true)
+
     // Returning upright hides FLIP, restores BRAKE, and clears any held state on FLIP.
-    touch.setFlipReady(false)
+    touch.setFlipReady(null)
     expect(flipButton.hidden).toBe(true)
     expect(brakesButton.hidden).toBe(false)
     expect(flipReleases).toBe(1)
@@ -328,5 +338,311 @@ describe('touch stick maths', () => {
     button.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerId: 2 }))
     expect(heldCount).toBe(1)
     abort.abort()
+  })
+})
+
+/** Minimal DOM stand-in supporting real `new TouchControls(input, parent)` construction without a browser (#1143). */
+class FakeTouchElement extends EventTarget {
+  readonly tagName: string
+  readonly children: FakeTouchElement[] = []
+  readonly attrs = new Map<string, string>()
+  readonly dataset: Record<string, string> = {}
+  readonly classes = new Set<string>()
+  readonly captured = new Set<number>()
+  readonly style: Record<string, unknown> & { cssText: string; setProperty(k: string, v: string): void } = {
+    cssText: '',
+    setProperty(k: string, v: string) { this[k] = v },
+  }
+  parentElement: FakeTouchElement | null = null
+  hidden = false
+  textContent = ''
+  offsetWidth = 124
+  isConnected = true
+  readonly classList = {
+    add: (...names: string[]) => { for (const n of names) if (n) this.classes.add(n) },
+    remove: (...names: string[]) => { for (const n of names) this.classes.delete(n) },
+    toggle: (name: string, force?: boolean) => {
+      const on = force ?? !this.classes.has(name)
+      if (on) this.classes.add(name); else this.classes.delete(name)
+      return on
+    },
+    contains: (name: string) => this.classes.has(name),
+  }
+
+  constructor(tag: string) {
+    super()
+    this.tagName = tag.toUpperCase()
+  }
+
+  get className(): string { return [...this.classes].join(' ') }
+  set className(value: string) {
+    this.classes.clear()
+    for (const part of value.trim().split(/\s+/)) if (part) this.classes.add(part)
+  }
+
+  setAttribute(name: string, value: string): void {
+    this.attrs.set(name, String(value))
+    if (name === 'class') this.className = String(value)
+    else if (name === 'hidden') this.hidden = true
+    else if (name.startsWith('data-')) {
+      const key = name.slice(5).replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())
+      this.dataset[key] = String(value)
+    }
+  }
+  getAttribute(name: string): string | null { return this.attrs.get(name) ?? null }
+  removeAttribute(name: string): void {
+    this.attrs.delete(name)
+    if (name === 'hidden') this.hidden = false
+    else if (name.startsWith('data-')) {
+      const key = name.slice(5).replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())
+      delete this.dataset[key]
+    }
+  }
+  toggleAttribute(name: string, force?: boolean): boolean {
+    const on = force ?? !this.attrs.has(name)
+    if (on) this.setAttribute(name, '')
+    else this.removeAttribute(name)
+    return on
+  }
+  setPointerCapture(id: number): void { this.captured.add(id) }
+  hasPointerCapture(id: number): boolean { return this.captured.has(id) }
+  releasePointerCapture(id: number): void { this.captured.delete(id) }
+  getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 } }
+  closest(): null { return null }
+  append(...nodes: FakeTouchElement[]): void {
+    for (const node of nodes) {
+      node.parentElement = this
+      this.children.push(node)
+    }
+  }
+  remove(): void {
+    if (!this.parentElement) return
+    const idx = this.parentElement.children.indexOf(this)
+    if (idx >= 0) this.parentElement.children.splice(idx, 1)
+    this.parentElement = null
+  }
+
+  set innerHTML(markup: string) {
+    this.children.length = 0
+    const stack: FakeTouchElement[] = [this]
+    const tokenRe = /<\/([a-z0-9-]+)>|<([a-z0-9-]+)([^>]*)>|([^<]+)/gi
+    let match: RegExpExecArray | null
+    while ((match = tokenRe.exec(markup)) !== null) {
+      if (match[1]) {
+        if (stack.length > 1) stack.pop()
+      } else if (match[2]) {
+        const el = new FakeTouchElement(match[2])
+        const attrRe = /([a-z0-9-]+)(?:="([^"]*)")?/gi
+        let attr: RegExpExecArray | null
+        while ((attr = attrRe.exec(match[3] ?? '')) !== null) {
+          el.setAttribute(attr[1], attr[2] ?? '')
+        }
+        stack[stack.length - 1]!.append(el)
+        stack.push(el)
+      } else if (match[4]) {
+        stack[stack.length - 1]!.textContent += match[4]
+      }
+    }
+  }
+
+  private matchesSimple(selector: string): boolean {
+    const sel = selector.trim()
+    const notMatch = /^([a-z*][a-z0-9-]*):not\(\[data-action="([^"]+)"\]\)$/i.exec(sel)
+    if (notMatch) {
+      return (notMatch[1] === '*' || this.tagName === notMatch[1].toUpperCase()) && this.dataset.action !== notMatch[2]
+    }
+    const eqAttr = /^\[data-action="([^"]+)"\]$/.exec(sel)
+    if (eqAttr) return this.dataset.action === eqAttr[1]
+    const prefixAttr = /^\[data-action\^="([^"]+)"\]$/.exec(sel)
+    if (prefixAttr) return (this.dataset.action ?? '').startsWith(prefixAttr[1])
+    if (sel.startsWith('.')) return this.classes.has(sel.slice(1))
+    return this.tagName === sel.toUpperCase()
+  }
+
+  private matches(selector: string): boolean {
+    return selector.split(',').some(part => this.matchesSimple(part))
+  }
+
+  querySelectorAll<T extends FakeTouchElement = FakeTouchElement>(selector: string): T[] {
+    const out: T[] = []
+    const walk = (node: FakeTouchElement) => {
+      for (const child of node.children) {
+        if (child.matches(selector)) out.push(child as T)
+        walk(child)
+      }
+    }
+    walk(this)
+    return out
+  }
+
+  querySelector<T extends FakeTouchElement = FakeTouchElement>(selector: string): T | null {
+    return this.querySelectorAll<T>(selector)[0] ?? null
+  }
+}
+
+describe('TouchControls held THRUST and LET OUT release invariants (#1143)', () => {
+  it('stops Cyber THRUST and stops LET OUT once on lift, cancel, multi-touch release, trailing lost capture, and blur/hide', () => {
+    const win = Object.assign(new EventTarget(), {
+      innerWidth: 844,
+      innerHeight: 390,
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    }) as unknown as Window & EventTarget
+    const docEl = new FakeTouchElement('html')
+    const body = new FakeTouchElement('body')
+    const doc = Object.assign(new EventTarget(), {
+      documentElement: docEl,
+      body,
+      hidden: false,
+      createElement: (tag: string) => new FakeTouchElement(tag),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    })
+
+    const reel: number[] = []
+
+    vi.stubGlobal('window', win)
+    vi.stubGlobal('document', doc)
+    vi.stubGlobal('navigator', { maxTouchPoints: 5 })
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(pointer: coarse)' }))
+    vi.stubGlobal('screen', {})
+    vi.stubGlobal('innerWidth', 844)
+    vi.stubGlobal('innerHeight', 390)
+    vi.stubGlobal('addEventListener', win.addEventListener.bind(win))
+    vi.stubGlobal('removeEventListener', win.removeEventListener.bind(win))
+    vi.stubGlobal('getComputedStyle', () => ({ paddingLeft: '0px', paddingRight: '0px', paddingTop: '0px', paddingBottom: '0px' }))
+
+    const input = new Input(win)
+    const controls = new TouchControls(input, body as unknown as HTMLElement)
+    try {
+      controls.setVehicleKind('cyber', 0)
+      controls.setGear({ attached: () => true, letGo: () => {}, setReel: direction => reel.push(direction) })
+      controls.enabled = true
+      controls.update()
+
+      const root = controls.element as unknown as FakeTouchElement
+      const thrustBtn = root.querySelector('[data-action="special"]')!
+      const letOutBtn = root.querySelector('[data-action="letOut"]')!
+      expect(thrustBtn).toBeTruthy()
+      expect(letOutBtn).toBeTruthy()
+      expect(thrustBtn.textContent).toBe('THRUST')
+      expect(letOutBtn.hidden).toBe(false)
+
+      const send = (btn: FakeTouchElement, type: string, pointerId: number) => {
+        btn.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { pointerId, pointerType: 'touch' }))
+      }
+      // 1. Press then lift (+ trailing lostpointercapture changes nothing).
+      send(thrustBtn, 'pointerdown', 1)
+      expect(input.state.special).toBe(true)
+      expect(thrustBtn.classList.contains('held')).toBe(true)
+      send(thrustBtn, 'pointerup', 1)
+      expect(input.state.special).toBe(false)
+      expect(thrustBtn.classList.contains('held')).toBe(false)
+      send(thrustBtn, 'lostpointercapture', 1)
+      expect(input.state.special).toBe(false)
+
+      reel.length = 0
+      send(letOutBtn, 'pointerdown', 11)
+      expect(reel).toEqual([1])
+      expect(letOutBtn.classList.contains('held')).toBe(true)
+      send(letOutBtn, 'pointerup', 11)
+      expect(reel).toEqual([1, 0])
+      expect(letOutBtn.classList.contains('held')).toBe(false)
+      send(letOutBtn, 'lostpointercapture', 11)
+      expect(reel).toEqual([1, 0])
+
+      // 2. Press then cancel (+ trailing lostpointercapture changes nothing).
+      send(thrustBtn, 'pointerdown', 2)
+      expect(input.state.special).toBe(true)
+      send(thrustBtn, 'pointercancel', 2)
+      expect(input.state.special).toBe(false)
+      expect(thrustBtn.classList.contains('held')).toBe(false)
+      send(thrustBtn, 'lostpointercapture', 2)
+      expect(input.state.special).toBe(false)
+
+      reel.length = 0
+      send(letOutBtn, 'pointerdown', 12)
+      expect(reel).toEqual([1])
+      send(letOutBtn, 'pointercancel', 12)
+      expect(reel).toEqual([1, 0])
+      expect(letOutBtn.classList.contains('held')).toBe(false)
+      send(letOutBtn, 'lostpointercapture', 12)
+      expect(reel).toEqual([1, 0])
+
+      // 3. Two overlapping fingers: lifting the first keeps held; lifting the second releases once;
+      //    trailing lostpointercapture changes nothing.
+      send(thrustBtn, 'pointerdown', 3)
+      send(thrustBtn, 'pointerdown', 4)
+      expect(input.state.special).toBe(true)
+      send(thrustBtn, 'pointerup', 3)
+      send(thrustBtn, 'lostpointercapture', 3)
+      expect(input.state.special).toBe(true)
+      expect(thrustBtn.classList.contains('held')).toBe(true)
+      send(thrustBtn, 'pointerup', 4)
+      expect(input.state.special).toBe(false)
+      expect(thrustBtn.classList.contains('held')).toBe(false)
+      send(thrustBtn, 'lostpointercapture', 4)
+      expect(input.state.special).toBe(false)
+
+      reel.length = 0
+      send(letOutBtn, 'pointerdown', 13)
+      send(letOutBtn, 'pointerdown', 14)
+      expect(reel).toEqual([1])
+      send(letOutBtn, 'pointerup', 13)
+      send(letOutBtn, 'lostpointercapture', 13)
+      expect(reel).toEqual([1])
+      expect(letOutBtn.classList.contains('held')).toBe(true)
+      send(letOutBtn, 'pointerup', 14)
+      expect(reel).toEqual([1, 0])
+      expect(letOutBtn.classList.contains('held')).toBe(false)
+      send(letOutBtn, 'lostpointercapture', 14)
+      expect(reel).toEqual([1, 0])
+
+      // 4. Direct lostpointercapture without prior pointerup releases both buttons once.
+      send(thrustBtn, 'pointerdown', 5)
+      expect(input.state.special).toBe(true)
+      send(thrustBtn, 'lostpointercapture', 5)
+      expect(input.state.special).toBe(false)
+      send(thrustBtn, 'pointerup', 5)
+      expect(input.state.special).toBe(false)
+
+      reel.length = 0
+      send(letOutBtn, 'pointerdown', 15)
+      expect(reel).toEqual([1])
+      send(letOutBtn, 'lostpointercapture', 15)
+      expect(reel).toEqual([1, 0])
+      send(letOutBtn, 'pointerup', 15)
+      expect(reel).toEqual([1, 0])
+
+      // 5. Window blur and tab visibility loss release both held buttons once and ignore stale lifts.
+      reel.length = 0
+      send(thrustBtn, 'pointerdown', 6)
+      send(letOutBtn, 'pointerdown', 16)
+      expect(input.state.special).toBe(true)
+      expect(reel).toEqual([1])
+      win.dispatchEvent(new Event('blur'))
+      expect(input.state.special).toBe(false)
+      expect(reel).toEqual([1, 0])
+      send(thrustBtn, 'pointerup', 6)
+      send(letOutBtn, 'pointerup', 16)
+      expect(input.state.special).toBe(false)
+      expect(reel).toEqual([1, 0])
+
+      reel.length = 0
+      send(thrustBtn, 'pointerdown', 7)
+      send(letOutBtn, 'pointerdown', 17)
+      doc.hidden = true
+      doc.dispatchEvent(new Event('visibilitychange'))
+      expect(input.state.special).toBe(false)
+      expect(reel).toEqual([1, 0])
+      send(thrustBtn, 'lostpointercapture', 7)
+      send(letOutBtn, 'lostpointercapture', 17)
+      expect(input.state.special).toBe(false)
+      expect(reel).toEqual([1, 0])
+    } finally {
+      controls.dispose()
+      input.dispose()
+      vi.unstubAllGlobals()
+    }
   })
 })

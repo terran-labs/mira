@@ -4,11 +4,24 @@
  * travel as ordinary shared sliders. No renderer imports.
  *
  * Every world with air gets plainly visible height fog; an airless world gets none (and,
- * through world.atmosphere, no wind or wind sound either). Densities are chosen so the main
+ * through atmosphereValue, no wind or wind sound either). Densities are chosen so the main
  * volcano stays visible from every spawn pad: tests/weather/fog.test.ts checks it on each
  * world that is generated on this branch.
  */
 import type { ParamValue } from '../../../shared/params'
+
+/** Keep each sky's optical depth at the new flight defaults. Rift needs thin
+ * dust for blue sunsets, Mire and Obsidian have heavier haze, and the Moon
+ * has no visible air. Slider changes still scale the sky down to vacuum. */
+export function skyDensity(look: unknown, density: number): number {
+  switch (look) {
+    case 5: return Math.min(3, density * 1.12)
+    case 7: return 0
+    case 8: return Math.min(3, density * 1.42)
+    case 9: return density * 0.32
+    default: return density
+  }
+}
 
 function haze(density: number, height: number, tint: [number, number, number], amount: number): Record<string, ParamValue> {
   return {
@@ -37,8 +50,17 @@ function air(rayleigh = 0.5, mie = 0.9): Record<string, ParamValue> {
 }
 
 export const PLANET_WEATHER: Record<string, Record<string, ParamValue>> = {
-  /** Dry volcanic ash haze, thin and tall, with no wet coastal or valley fog banks over lava (#683). */
-  volcanic: { ...haze(0.00075, 80, [0.72, 0.62, 0.56], 0.35), ...banks(0, 25, 0, 0), ...air() },
+  /** Thin, crystal-clear volcanic air under a near black, starry dome: a blue horizon glow, low cool haze, and zero wet fog banks over lava (#683, #1695, #1813). */
+  volcanic: {
+    ...haze(0.00068, 36, [0.22, 0.44, 0.85], 0.38), ...banks(0, 25, 0, 0), ...air(0.24, 0.28),
+    'sky.rayleighR': 12.5, 'sky.rayleighG': 7.8, 'sky.rayleighB': 33.0, 'sky.rayleigh': 0.62,
+    'sky.turbidity': 1.6, 'sky.mieCoefficient': 0.0036, 'sky.mieDirectionalG': 0.86,
+    'sky.nightBrightness': 1.5, 'sky.blueSunset': 0, 'sky.aurora': 0.95, 'sky.meteors': 1.15,
+    'sky.stars': 3, 'sky.starSize': 2.2,
+    // The violet overhead keeps under half its colour in shade, as Alpine's blue does: whole, it turned black glass lilac.
+    'sky.fillSaturation': 0.45,
+    'weather.cloudCoverage': 0.18, 'weather.fogDensity': 0.00009,
+  },
   /** Warm dust, low and thick over the dunes. */
   desert: { ...haze(0.0022, 35, [1, 0.8, 0.55], 0.45), ...banks(0.15, 20, 1, 0.4), ...air() },
   /** Cool valley mist that the peak rises out of. */
@@ -51,8 +73,8 @@ export const PLANET_WEATHER: Record<string, Record<string, ParamValue>> = {
   obsidian: { ...haze(0.00035, 55, [0.48, 0.36, 0.38], 0.45), ...banks(0, 18, 0, 0), ...air(0.14, 0.14) },
   /** Ochre dust. */
   badlands: { ...haze(0.002, 45, [1, 0.7, 0.45], 0.45), ...banks(0.15, 20, 0.5, 0.8), ...air() },
-  /** The Mire's warm green mist, thick and low over the water, there all day. */
-  swamp: { ...haze(0.00095, 30, [0.7, 0.9, 0.5], 0.5), ...banks(0.12, 15, 1, 1, 0.25), ...air(0.18, 0.9) },
+  /** The Mire's emerald-teal Bioluminescent Spore-Veil mist, low over the marshes and valleys all day (#1321). */
+  swamp: { ...haze(0.00082, 20, [0.16, 0.76, 0.62], 0.72), ...banks(0.28, 18, 1.0, 1.15, 0.72), ...air(0.22, 0.68) },
   /**
    * Ares IV: fine ochre dust hung high in thin air, so far ground is rust, not blue. Hardly any fog:
    * a little frost mist in the canyons before dawn.

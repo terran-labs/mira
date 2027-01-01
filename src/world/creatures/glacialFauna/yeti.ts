@@ -1,5 +1,6 @@
 /** Glacial family (#1012). Body-space lofts share their joints and one skin across all three distances. */
 import * as THREE from 'three/webgpu'
+import { drain, type SliceStep } from '../../../core/sliced'
 import type { CreatureMember, LegSpec } from '../plan'
 import type { Gaze } from '../gaze'
 import type { CreaturePose } from '../pose'
@@ -71,6 +72,7 @@ const BUILDS: Readonly<Record<YetiAge | 'baby', BipedBuild>> = {
 export interface YetiLook {
   /** Head up and turned to something, 0 to 1, and where, radians from straight ahead. */
   alert: number
+  welcome?: number
   turn: number
   gaze?: Gaze
   /** How fast it is going against its cruise, 0 to 1, and strides walked. */
@@ -82,6 +84,8 @@ export interface YetiLook {
   play: number
   /** A slow wave with one raised arm, 0 to 1. */
   wave: number
+  /** Local beat of a reply to a horn. */
+  replyBeat?: number
   /** Head tipped to one side, -1 to 1. */
   tilt: number
   /** Drawn in against the weather: head down, arms folded across the chest, 0 to 1. */
@@ -132,7 +136,7 @@ const link = (bone: THREE.Object3D, at: THREE.Vector3, way: THREE.Vector3, soft:
 type YetiCoat = Coat & { detail?: number; lockWidth?: number; shorn?: boolean; carries?: boolean }
 
 /** Near gets more sections around the silhouette. Never remove a hinge ring to pay for hair. */
-function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: BipedBuild, g: number) {
+function* sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: BipedBuild, g: number) {
   const { root, height: y } = b
   const origin = (bone: THREE.Object3D) => at(bone, root)
   const { x: hx, y: hy } = origin(b.skull)
@@ -311,21 +315,29 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
     }, { ...outline(forest ? 10 : 15, 20), direction: 1 })
     for (let k = 0; k < 4; k++) {
       const f = (k-1.5)*.062, end = -.368 + .014 * (k-1)**2
+      // Start inside the palm. Keep the knuckles touching and curl the blunt tips inward.
+      const middlePoints = forest ? [
+        palm(.029, -.204, f*.94, .036, .034), palm(.057, end+.052, f*1.06, .034, .032),
+        palm(.098, end+.004, f, .022, .023),
+      ] : undefined
       skin.loft([palm(.021, -.16, f, .032), palm(.029, -.236, f*1.06, .035),
         palm(.057, end+.052, f*1.07, .032), palm(.089, end+.014, f, .028), palm(.11, end, f, .014)],
-      (p, h, f, t) => mix(look.skin, look.skinLight, .25 + .75 * smooth(t, .34, .95)), { ...outline(6, 9), near: 'only' })
+      (p, h, f, t) => mix(look.skin, look.skinLight, .25 + .75 * smooth(t, .34, .95)),
+      { ...outline(6, 9), near: forest ? true : 'only', middlePoints })
     }
     skin.over(strand(root, sleeve, [link(thumb, origin(thumb), new V(.2, -1, -s), .058*arm)]))
     skin.loft([palm(.02, -.063, -.09, .041), palm(.065, -.13, -.143, .042),
       palm(.116, -.196, -.138, .03), palm(.119, -.211, -.13, .016)], look.skinLight, { ...outline(6, 10), near: true })
   }
-  const pack = ctx.carries ? makePack(b, g, ctx.mobile, detail) : undefined
+  const pack = ctx.carries ? makePack(b, g, ctx.mobile, detail, ctx.batch?.worn) : undefined
   const fit = {
     pack, detail, arm, seat: y(.825), chest: flank.bones.indexOf(b.chest), width: ctx.lockWidth ?? 1, length: build.shag * 1.94, shoulder: y(2.08),
     wrist: origin(b.arms[0].foot).y, head: origin(b.skull), size, girth: g, forest: !!forest, longReach: forest?.longReach,
   }
   const groom = ctx.shorn ? undefined : combYeti(ctx, fit)
-  skin.finish(true, (surface, level) => {
+  yield
+  yield* skin.finishSteps(true, function* (surface, level) {
+    yield
     if (level === 2 && !forest) {
       // The far loft skips the widest ring. Lower the next one at the
       // sides, keeping the wrists clear by following the pelvis weight.
@@ -341,13 +353,15 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
       }
     }
     pack?.fit(surface, level)
+    yield
     groom?.(surface, level)
   })
-  face(ctx, b, back, look, build, frost, ctx.shorn ? undefined : combYeti(ctx, fit, true))
+  yield
+  yield* face(ctx, b, back, look, build, frost, ctx.shorn ? undefined : combYeti(ctx, fit, true))
   return pack
 }
 
-function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: BipedPalette, build: BipedBuild, frost: THREE.Color,
+function* face(ctx: Coat, b: YetiSkeleton, back: Hold, look: BipedPalette, build: BipedBuild, frost: THREE.Color,
   fringe?: ReturnType<typeof combYeti>) {
   const { root, skull, jaw, gaze, lids } = b
   const jawSkin = strand(root, skull, [link(jaw, at(jaw, root).add(new V(0, -.033*build.head, 0)), down, .082*build.head)])
@@ -380,7 +394,7 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: BipedPalette, build:
     return tint
   },
   { rings: 16, nearRings: ctx.mobile ? 29 : 44, steps: ctx.mobile ? 3 : 2 })
-  cheeks.finish(true, (g, level) => {
+  yield* cheeks.finishSteps(true, (g, level) => {
     if (level === 0) shapeLids(g, b, eyes, look.face, look.faceLight)
   })
   const ruff = new Sculpt(ctx, skull, 'Hood', false, back)
@@ -422,7 +436,8 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: BipedPalette, build:
       const ring = smooth(t, .26, .56) * (1 - smooth(t, .7, .86))
       const shade = mix(pupil, iris, ring * (.7 - .28 * h))
       // The pale upper sky reflected across the cornea, under the sun glint.
-      if ((ctx.mobile || forest) && t > .8 && Math.hypot(p.y / e - .55, (p.z-z) / e - .29) < .165) return sky
+      const glint = forest ? .22 : .165
+      if ((ctx.mobile || forest) && t > .8 && Math.hypot(p.y / e - .55, (p.z-z) / e - .29) < glint) return sky
       const light = Math.hypot((p.y / e - .31), ((p.z - z) / e - .23))
       return mix(shade, sky, smooth(t, .78, .91) * (1 - smooth(light, .035, .18)))
     },
@@ -430,7 +445,9 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: BipedPalette, build:
     if (forest) wet.oval([.338, -.123, s*.047], [.009, .011, .019], 0x140d0e, 0, 6, 'only')
     else wet.oval([.337, -.101, s*.027], [.006, .008, .011], 0x100d0d, 0, 6, true)
   }
-  ruff.finish(true, fringe)
+  yield
+  yield* ruff.finishSteps(true, fringe)
+  yield
   skin.finish(true)
   wet.finish(true)
   glass.finish(true, (surface, level) => {
@@ -449,15 +466,21 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: BipedPalette, build:
 /** No world required. Use a batch to share one skeleton between the three skins. */
 export function yeti(ctx: YetiCoat, root: THREE.Group, age: YetiAge | 'baby', variant: number,
   legs: readonly LegSpec[], hipHeight: number): Yeti {
-  const look = LOOKS[Math.min(LOOKS.length - 1, Math.max(0, Math.round(variant)))]
-  return buildBiped(ctx, root, BUILDS[age], look, legs, hipHeight)
+  return drain(yetiSteps(ctx, root, age, variant, legs, hipHeight))
 }
 
-export function buildBiped(ctx: YetiCoat, root: THREE.Group, build: BipedBuild, look: BipedPalette,
-  legs: readonly LegSpec[], hipHeight: number): Yeti {
+/** `yeti`, a part and a level of detail at a time (#866). */
+export function* yetiSteps(ctx: YetiCoat, root: THREE.Group, age: YetiAge | 'baby', variant: number,
+  legs: readonly LegSpec[], hipHeight: number): Generator<SliceStep, Yeti> {
+  const look = LOOKS[Math.min(LOOKS.length - 1, Math.max(0, Math.round(variant)))]
+  return yield* buildBiped(ctx, root, BUILDS[age], look, legs, hipHeight)
+}
+
+export function* buildBiped(ctx: YetiCoat, root: THREE.Group, build: BipedBuild, look: BipedPalette,
+  legs: readonly LegSpec[], hipHeight: number): Generator<SliceStep, Yeti> {
   const width = build.girth * look.round
   const bones = yetiSkeleton(root, legs, hipHeight, build, width)
-  const pack = sculptBody(ctx, bones, look, build, width)
+  const pack = yield* sculptBody(ctx, bones, look, build, width)
   const rig: CreatureRig = { root, trunk: bones.trunk, legs: bones.limbs, fold: [0, .48] }
   const motion = yetiMotion(rig, bones, build)
   return { rig, bones, pack, seat: bones.seat, posture: motion.posture, animate(t, v) {

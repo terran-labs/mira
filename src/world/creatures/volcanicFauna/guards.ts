@@ -62,7 +62,7 @@ export function guardBodies(game: Game, residents: Pick<Resident, 'bounds' | 'ro
     if (faunaShield.value && dt > 0) forEachActiveShot(shot)
     for (const field of shields) {
       const { root, actor, bounds, state } = field
-      if (root.visible && faunaShield.value && dt > 0) {
+      if (root.visible && !actor.naturalEscape && faunaShield.value && dt > 0) {
         if (stepCreatureShield(state, actor, vehicles, now, faunaShieldBounce.value, bounce, undefined, cooldown, size)) {
           deflectVehicle(bounce.vehicleId, bounce.vx, bounce.vy, bounce.vz, bounce.wx, bounce.wy, bounce.wz)
         }
@@ -76,6 +76,7 @@ export function guardBodies(game: Game, residents: Pick<Resident, 'bounds' | 'ro
           bounds.rx, bounds.ry, bounds.rz, root.rotation.y, mobile)
         if (field.visual.mesh.visible) continue
       }
+      field.pulse = state.pulseSeq
       if (field.visual) {
         field.visual.resetForPool()
         pool.push(field.visual)

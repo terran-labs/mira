@@ -155,12 +155,10 @@ describe('the Omega\'s builds', () => {
 
   it.each(BUILDS)('%s is drawn in few draws, within the triangle budget, wheels and all', (_name, config) => {
     const { v } = truck(config)
-    // The body, two wheel draws (rubber and metal), and one linkage draw on wheeled builds.
+    // The body, two wheel draws (rubber and metal), and one linkage draw across every build (including Tracks, #1269).
     expect(shownDraws(v.object)).toBeLessThanOrEqual(16)
-    if (v.gear.gear === 'tracks') {
-      expect(v.linkage).toBeNull()
-    } else {
-      expect(v.linkage).not.toBeNull()
+    expect(v.linkage).not.toBeNull()
+    {
       const { object, mesh } = v.linkage!
       expect(shownDraws(object)).toBe(1)
       let packedDrawVisible = false

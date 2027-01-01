@@ -37,6 +37,11 @@ export function hasCreatorAccess(): boolean {
   return creatorKey() !== null
 }
 
+/** The same eligibility applies to tuning controls in every settings surface. */
+export function canShowProjectSetting(id: string): boolean {
+  return !id.startsWith('rey.') || hasCreatorAccess()
+}
+
 /** Whether the local player currently has admin access to early-access trucks in the switcher. */
 export function hasCreatorTruckAccess(): boolean {
   return hasCreatorAccess()
@@ -47,27 +52,30 @@ export function hasCreatorTruckAccess(): boolean {
  * shared room). Read live from the vehicles.newTrucks truck setting.
  */
 export function isVehicleAvailable(kind: string): boolean {
-  if (kind === 'cyber' || kind === 'omega' || kind === 'rey') return newTrucks.value > 0
+  // Rey is a character, independent of the public truck preference. Peers still render him.
+  if (kind === 'cyber' || kind === 'omega') return newTrucks.value > 0
   return kind !== 'tank' || TANK_AVAILABLE
+}
+
+/** Skip these kinds during idle lobby preparation, including parked bot bodies. */
+export function needsVehicleModel(kind: string): boolean {
+  return kind === 'cyber' || kind === 'omega'
 }
 
 /**
  * Whether the local player may pick this vehicle from the Vehicle Switcher or Game card.
  * Omega (#451, #482) and Cyber (#450) are open to all players together whenever the
  * vehicles.newTrucks truck setting is enabled. The owner opened Cyber on 16 December 2026: "Add it in
- * right next to the Omega for all players." Rey (#459) remains restricted to authenticated admins
- * while regular players still render an admin's remote Rey in shared rooms. Tracks stays lab-only
+ * right next to the Omega for all players." Rey is available with either truck setting. Tracks stays lab-only
  * through `labOnly` in ./configs, not here.
  */
 export function isVehicleSelectable(kind: string): boolean {
-  if (kind === 'rey') return isVehicleAvailable(kind) && hasCreatorTruckAccess()
   return isVehicleAvailable(kind)
 }
 
 /**
  * Resolve the initial local vehicle from `?vehicle=...` and saved choice while enforcing
- * `isVehicleSelectable` so non-admin players cannot spawn admin-only vehicles (e.g. `?vehicle=rey`)
- * while `vehicles.newTrucks` is enabled.
+ * `isVehicleSelectable` for hidden vehicles.
  */
 export function resolveInitialVehicleKind(requested: string | null | undefined, savedKind: string | null | undefined): VehicleKind {
   if (requested && isVehicleSelectable(requested)) return requested as VehicleKind

@@ -16,9 +16,9 @@
 # Start it in its own session so a tool runner cannot end it with a background task, and
 # watch the outcome files, not the process:
 #   nohup python3 -c 'import os,sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' \
-#     tools/ship.sh N "note" > /tmp/syn3h-ship-N.out 2>&1 &
-# Outcome files: /tmp/syn3h-ship-N-dry.log and .rc (dry run), /tmp/syn3h-ship-N-release.log
-# and .rc (the release); /tmp/syn3h-ship-N.done is written last with the final status.
+#     tools/ship.sh N "note" > "${TMPDIR:-/tmp}/mira-ship-N.out" 2>&1 &
+# Outcome files: $TMPDIR/mira-ship-N-dry.log and .rc (dry run), $TMPDIR/mira-ship-N-release.log
+# and .rc (the release); $TMPDIR/mira-ship-N.done is written last with the final status.
 #
 # Settings (environment; defaults are the Foreman's rules of 21 November 2026):
 #   MIRA_SHIP_GAP_S      900   seconds after the last recorded release before starting
@@ -28,7 +28,7 @@
 #   MIRA_GATE_POLL_S     10    how often to read the load
 #   MIRA_SHIP_DRY        1     0 skips the dry run; a beta decides by what changed (tools/ship-dry.mjs);
 #                              a promotion has no dry run and is refused when this asks for one
-#   MIRA_SHIP_RELEASE    tools/release.sh, MIRA_SHIP_OUT /tmp, MIRA_SHIP_STABLE ../Syn3h-stable: for tests
+#   MIRA_SHIP_RELEASE    tools/release.sh, MIRA_SHIP_OUT $TMPDIR, MIRA_SHIP_STABLE ../Syn3h-stable: for tests
 . "$(dirname "$0")/lib/legacy-env.sh" # legacy environment names, see docs/NAMES.md
 set -u
 cd "$(dirname "$0")/.."
@@ -40,7 +40,7 @@ shift 2
 MODE="${1:-}"
 GAP="${MIRA_SHIP_GAP_S:-900}"; LIMIT="${MIRA_GATE_LOAD:-12}"; HOLD_S="${MIRA_GATE_HOLD_S:-120}"
 TIMEOUT="${MIRA_GATE_TIMEOUT_S:-3600}"; POLL="${MIRA_GATE_POLL_S:-10}"
-RELEASE="${MIRA_SHIP_RELEASE:-tools/release.sh}"; OUT="${MIRA_SHIP_OUT:-/tmp}/mira-ship-$N"
+RELEASE="${MIRA_SHIP_RELEASE:-tools/release.sh}"; OUT="${MIRA_SHIP_OUT:-${TMPDIR:-/tmp}}/mira-ship-$N"
 STABLE="${MIRA_SHIP_STABLE:-../Syn3h-stable}"
 HOLD_ROOT="${MIRA_HEAVY_ROOT:-/tmp/syn3h-heavy-v2}"; HOLD="$HOLD_ROOT/hold"
 rm -f "$OUT-dry.rc" "$OUT-release.rc" "$OUT.done"
@@ -82,11 +82,17 @@ else
 fi
 echo "Version: $VERSION${MODE:+ ($MODE)}"
 node tools/release-notes.mjs check "$VERSION" || finish "the release notes are not for $VERSION; nothing released (see the fix above)"
-
-# A beta's unit suite ran on Nexus (#1050). Without a pass for this exact commit nothing below can end in a
-# release, so it is asked before the gap, the dry run and the gate; release.sh asks again before it freezes.
+# A beta's unit suite ran on Nexus (#1050). Check this local receipt before the network accepted-list
+# query, the gap, the dry run and the gate; release.sh asks again before it freezes.
 if [ "$MODE" = "--beta" ] && [ -z "${MIRA_BETA_SUITE_ON_MAC:-}${MIRA_SKIP_TIER:-}" ]; then
   node tools/release-tiers.mjs suite-result || finish "no passing Nexus suite result for this commit; nothing released (see above)"
+fi
+
+# A beta carries every accepted tip, or names the ones it leaves behind (tools/accepted.mjs, #1063).
+if [ "$MODE" = "--beta" ]; then
+  node tools/accepted.mjs check; rc=$?
+  [ "$rc" -ne 1 ] || finish "the train leaves accepted work behind; nothing released (see TRAIN CHECK above)"
+  [ "$rc" -eq 0 ] || finish "the accepted list could not be read; nothing released (see TRAIN CHECK above)"
 fi
 
 # The gap after the last release, so queued builder jobs can run between releases.

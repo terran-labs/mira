@@ -56,13 +56,24 @@ async function mount() {
   if (!section && (query.has('world') || query.has('variation') || query.has('state'))) section = 'Audio'
   section ??= 'In This Build'
   const nav = document.querySelector('nav')!
+  let here: HTMLElement | undefined
   for (const name of sections) {
     const link = document.createElement('a')
     link.href = sectionLink(name, query)
     link.textContent = name
-    if (section === name) link.setAttribute('aria-current', 'page')
+    if (section === name) {
+      link.setAttribute('aria-current', 'page')
+      here = link
+    }
     nav.append(link)
   }
+  // On a phone the row is longer than the screen. Go straight to where you are, and again once the letters have
+  // their own widths.
+  const showHere = () => {
+    if (here) nav.scrollLeft = here.offsetLeft - nav.offsetLeft - (nav.clientWidth - here.offsetWidth) / 2
+  }
+  showHere()
+  void document.fonts?.ready.then(showHere)
   document.addEventListener('click', event => {
     const link = (event.target as Element).closest<HTMLAnchorElement>('a[data-specimen], .mast nav a')
     if (!link || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -73,7 +84,23 @@ async function mount() {
     document.getElementById('showcase')!.hidden = false
     const { mountShowcase } = await import('./showcaseView')
     if (signal.aborted) return
-    mountShowcase(query, portal)
+    mountShowcase(query, portal, signal)
+  } else if (section === 'Hidden Gems') {
+    const { mountHiddenGems } = await import('./hiddenGems')
+    if (signal.aborted) return
+    mountHiddenGems(main, signal)
+  } else if (section === 'Shareable Links') {
+    const { mountShareableLinks } = await import('./shareableLinks')
+    if (signal.aborted) return
+    mountShareableLinks(main, signal)
+  } else if (section === 'Scenes') {
+    const panel = document.createElement('section')
+    panel.id = 'scene-panel'
+    panel.setAttribute('aria-labelledby', 'scene-title')
+    main.prepend(panel)
+    const { mountScene } = await import('./sceneView')
+    if (signal.aborted) return
+    await mountScene(panel, query, signal)
   } else if (section === 'Planets') {
     const panel = document.querySelector<HTMLElement>('#planet-panel')!
     panel.hidden = false
@@ -105,14 +132,6 @@ async function mount() {
     const { mountAudio } = await import('./audioWorkbench')
     if (signal.aborted) return
     await mountAudio(panel, query, signal, portal)
-  } else if (section === 'NPCs') {
-    const panel = document.createElement('section')
-    panel.id = 'npc-panel'
-    panel.setAttribute('aria-labelledby', 'npc-title')
-    main.prepend(panel)
-    const { mountNpcs } = await import('./npcs')
-    if (signal.aborted) return
-    await mountNpcs(panel, query, signal)
   } else if (section === 'Vehicles') {
     const panel = document.querySelector<HTMLElement>('#showroom')!
     panel.hidden = false

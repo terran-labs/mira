@@ -19,7 +19,7 @@ import { alpineAscentActive, alpineValleyActive } from '../../src/world/terrain/
 import { buildGrottoLayout } from '../../src/world/terrain/Grottos'
 import { buildSunkenLayout } from '../../src/world/terrain/sunkenStructures'
 import { buildSpaceCrabColonies } from '../../src/world/terrain/SpaceCrabs'
-import { createAlpineFauna } from '../../src/world/creatures/worldFauna'
+import { BEAVER_SWIM_BOB, createAlpineFauna } from '../../src/world/creatures/worldFauna'
 import { swimHome } from '../../src/world/creatures/worldFauna/speciesSmall'
 import type { Game } from '../../src/core/Game'
 import { qualityProfile } from '../../src/core/quality'
@@ -223,14 +223,26 @@ it.each([1,373048] as const)('uses the same Sierra basin for the room link, shor
   // the seeded basin may stand well away from.
   camera.position.set(frame.nearShore.x,frame.nearShore.y,frame.nearShore.z)
   // The animals are placed through the same frame as the lake they live by.
-  const animals=createAlpineFauna({scene,camera} as Game,(x,z)=>sampler.heightAt(x,z),()=>0.04,true,undefined,frame)
+  const land = (x: number, z: number) => sampler.heightAt(x,z)
+  const waterY = 0.04
+  const lane = swimHome(land,frame)
+  const animals=createAlpineFauna({scene,camera} as Game,land,()=>waterY,true,undefined,frame)
   try {
-    for (const seconds of [0,0.5,2,5]) animals.update(seconds)
+    for (const seconds of [0,0.5,2,5]) {
+      animals.update(seconds)
+      const beaver = scene.getObjectByName('Swimming beaver')
+      if (!lane) {
+        expect(beaver).toBeUndefined()
+        continue
+      }
+      // A deep lane must have a swimmer. Its wake stays on the water through the stroke.
+      expect(beaver).toBeDefined()
+      expect(beaver!.position.y).toBeGreaterThanOrEqual(waterY - BEAVER_SWIM_BOB)
+      expect(beaver!.position.y).toBeLessThanOrEqual(waterY + BEAVER_SWIM_BOB)
+      const wake = beaver!.getObjectByName('Water wake')
+      expect(wake?.getWorldPosition(new THREE.Vector3()).y).toBeCloseTo(waterY, 6)
+    }
     expect(scene.getObjectByName('Mule deer buck')?.position.y).toBeGreaterThan(0)
-    // The swimming beaver lives only where the lake by the inlet is deep enough to swim in;
-    // where it is not, there is no beaver at all, never one stranded on dry ground.
-    if (swimHome((x,z)=>sampler.heightAt(x,z),frame)) expect(scene.getObjectByName('Swimming beaver')?.position.y).toBeCloseTo(0.04)
-    else expect(scene.getObjectByName('Swimming beaver')).toBeUndefined()
     scene.updateMatrixWorld(true)
     scene.traverse(o=>{ if (!o.matrixWorld.elements.every(Number.isFinite)) throw Error('Invalid pose '+o.name) })
   } finally {

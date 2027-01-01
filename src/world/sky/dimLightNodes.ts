@@ -3,10 +3,11 @@
  * apply it, so every lit opaque world surface follows it without knowing about it.
  */
 import { Vector2, type Material, type NodeBuilder } from 'three/webgpu'
-import { Fn, If, diffuseColor, dot, float, max, min, normalView, pow, renderGroup, uniform, vec3 } from 'three/tsl'
-import { nightFaceLight, nightGroundLightU, openGroundMinimumRadiance, openGroundMinimumRise, standingMinimumRadiance } from '../terrain/caves/skyAccessNodes'
+import { Fn, If, diffuseColor, dot, float, max, min, mix, normalView, positionViewDirection, pow, renderGroup, smoothstep, uniform, vec3 } from 'three/tsl'
+import { nightFaceLight, nightLevelLight, openGroundMinimumRadiance, openGroundMinimumRise, standingMinimumRadiance } from '../terrain/caves/skyAccessNodes'
 import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
-import { DIM_GAIN_MAX, DIM_GAIN_MIN, DIM_GROUND_PART, DIM_LEAST, dimLight } from './dimLight'
+import { DIM_GAIN_MAX, DIM_GAIN_MIN, DIM_GROUND_PART, DIM_LEAST, MOONLIT_MUTE_MOST, dimLight } from './dimLight'
+import { isSelfLit } from './selfLit'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any // TSL node
@@ -17,13 +18,14 @@ const dimU: N = (uniform(value) as N).setGroup(renderGroup).onRenderUpdate(() =>
 
 /**
  * Whether a material takes the rule. Vehicles keep their showroom paint and their own night fill; see-through
- * surfaces are water, glass and effects. A vehicle's material says so with any of three marks: `ownNightLook`
+ * surfaces are water, glass and effects. Lava and anything else that makes its own light has no paint to even
+ * out: the rule halved lava's glow from sunset to dawn (#1138). A vehicle's material says so with any of three marks: `ownNightLook`
  * (nightReadability.ts), `nightReadable` (a copy handed a graph that already has the fill, sharedPlain.ts) or
  * `sharedShowroom` (pooled paint). three leaves userData out of its shader key, so a copy without the mark would
  * share one shader with the original, and whichever was built first would decide for both.
  */
 export function followsDimLight(material: Material | null | undefined): boolean {
-  if (!material || material.transparent) return false
+  if (!material || material.transparent || isSelfLit(material)) return false
   const marks = material.userData
   return !(marks?.ownNightLook || marks?.nightReadable || marks?.sharedShowroom)
 }
@@ -51,7 +53,7 @@ const dimGainOf = (rgb: N, part = 1, most = DIM_GAIN_MAX): N => Fn(() => {
 export const dimReflectance = (rgb: N): N => dot(rgb, WEIGHTS).mul(dimGainOf(rgb, DIM_GROUND_PART))
 
 const gains = new WeakMap<NodeBuilder, N>()
-/** The light's multiplier for the surface being shaded, worked out once per shader. */
+/** The light's multiplier for the surface being shaded, worked out once per shader. A trunk's foot assigns its ground's to the variable this returns (vegBlend.ts, rootInGround, #1067). */
 export function dimGainHere(builder: NodeBuilder): N {
   const cached = gains.get(builder)
   if (cached) return cached
@@ -60,6 +62,19 @@ export function dimGainHere(builder: NodeBuilder): N {
   return made
 }
 
+const muteU: N = (uniform(0) as N).setGroup(renderGroup).onRenderUpdate(() => dimLight.mute)
+/** The tint that takes colour out of the green paint being shaded by moonlight, its luminance kept (dimLight.ts MOONLIT_PAINT_MUTE). 1 by day. */
+export const moonlitPaint = (): N => Fn(() => {
+  const out = vec3(1).toVar()
+  If(muteU.greaterThan(0.001), () => {
+    const paint = diffuseColor.rgb
+    // Only what is really green: red rock and blue ice are their worlds' own night colours.
+    const green = smoothstep(1, 1.6, paint.g.div(max(paint.r, paint.b, DIM_LEAST)))
+    out.assign(mix(vec3(1), dot(paint, WEIGHTS).div(max(paint, vec3(DIM_LEAST))).min(MOONLIT_MUTE_MOST), muteU.mul(green)))
+  })
+  return out
+})()
+
 /**
  * The night's minimum as light, for everything that stands on the ground (irradiance): what the world's
  * ground, seen edge-on, would need to show its own minimum (#715), less what the night already gives it. As
@@ -67,7 +82,7 @@ export function dimGainHere(builder: NodeBuilder): N {
  * keeps its form; as the flat tone rock has, it turned a wood into grey cut-outs. Paint paler than the ground
  * needs less of it for the same tone and gets less: the ground's whole share made aspens glow.
  *
- * `skyShare` is the share of the sky's light a hill's shadow leaves here (weather/terrainShade.ts), or null:
+ * `skyShare` and `keyShare` are the shares of the sky's and of the moon's light a hill's shadow leaves here (weather/terrainShade.ts), or null:
  * the light that is really there is what the minimum is measured from, or shaded land dips before the night.
  * What the night gives is counted on the face itself: a boulder's side turned from the starlight, credited with
  * level ground's, stood black beside a cliff that did not. Foliage (`userData.foliage`) is counted as level
@@ -75,13 +90,14 @@ export function dimGainHere(builder: NodeBuilder): N {
  * Rock, ground and low cover (`ownNightMinimum`) emit their minimum as if in the open, so they get back only what
  * the shade took of it.
  */
-export function dimMinimumLight(material: Material, skyShare: N | null): N {
+export function dimMinimumLight(material: Material, skyShare: N | null, keyShare: N | null = null): N {
   if (!material.userData.ownNightMinimum) {
-    const here = !material.userData.foliage ? nightFaceLight(normalView, skyShare) : skyShare ? nightGroundLightU.mul(skyShare) : nightGroundLightU
+    const here = !material.userData.foliage ? nightFaceLight(normalView, skyShare, keyShare) : nightLevelLight(skyShare, keyShare)
     return standingMinimumRadiance.div(dot(diffuseColor.rgb, WEIGHTS).mul(dimGainOf(diffuseColor.rgb, 1, gainMax(material))).max(dimU.y)).sub(here).max(0).mul(Math.PI)
   }
   if (!skyShare) return null
   const open = nightFaceLight(normalView).toVar()
-  const need = dot(openGroundMinimumRadiance, WEIGHTS).mul(CAVE_MIN_EDGE).mul(openGroundMinimumRise(dot(diffuseColor.rgb, WEIGHTS), normalView, open)).div(dimReflectance(diffuseColor.rgb).max(DIM_LEAST)).toVar()
-  return min(open, need).sub(min(nightFaceLight(normalView, skyShare), need)).mul(Math.PI)
+  const form = normalView.dot(positionViewDirection).clamp(0, 1).mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE)
+  const need = dot(openGroundMinimumRadiance, WEIGHTS).mul(form).mul(openGroundMinimumRise(dot(diffuseColor.rgb, WEIGHTS), normalView, open)).div(dimReflectance(diffuseColor.rgb).max(DIM_LEAST)).toVar()
+  return min(open, need).sub(min(nightFaceLight(normalView, skyShare, keyShare), need)).mul(Math.PI)
 }

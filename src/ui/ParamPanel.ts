@@ -3,6 +3,7 @@
  * particular parameter: define one anywhere and it appears, grouped by `def.group`.
  */
 import { Pane, type FolderApi } from 'tweakpane'
+import { canShowProjectSetting } from '../vehicles/available'
 import { canEditWorld } from './worldPermissions'
 import { params, type ParamValue } from '../../shared/params'
 
@@ -84,7 +85,7 @@ export class ParamPanel {
     if (!this.built) return // pane builds and syncs everything at once
     for (const p of params.all()) {
       const { id, group, label, min, max, step, deferred } = p.def
-      if (this.known.has(id) || p.def.hidden) continue
+      if (this.known.has(id) || p.def.hidden || !canShowProjectSetting(id)) continue
       this.known.add(id)
       let folder = this.folders.get(group)
       if (!folder) {

@@ -4,7 +4,7 @@
  * skid plates front and rear, a full-size spare on the rear gate, recovery hooks, a lit bar
  * across the nose that spells O M E G A (five bays between six bars), and an open cabin with a dashboard, wheel, seats and
  * roll bars, so it reads from above with its sky roof off (omegaRoof.ts). The gecko drives
- * (drivers/GeckoDriver.ts).
+ * (drivers/ReyDriver.ts).
  *
  * No model, no texture, no shader of its own: plain materials tagged with showroom roles.
  * The sculpted body batches the opaque shell, cabin details and glass separately. The steering
@@ -15,12 +15,15 @@
  * are drawn by omegaWheels.ts and sprung, steered and driven by Omega.ts. The spare on the gate is the body's.
  */
 import * as T from 'three/webgpu'
+import { DEFAULT_SKIN } from '../../../shared/protocol'
 import { retire } from '../../core/retire'
+import { ReyDriver } from '../drivers/ReyDriver'
 import { GeckoDriver, addGeckoSilhouette } from '../drivers/GeckoDriver'
 import { headlightDrl } from '../effects/headlights'
 import { markRideInterior } from '../effects/rideVisibility'
 import { Batch, craftMaterial, disposeCraft, triangleCount } from './craftKit'
-import { distantRoofMotion, OmegaRoof, type RoofOpening } from './omegaRoof'
+import { packedRoofMotion, OmegaRoof, type RoofOpening } from './omegaRoof'
+import { cutFrontDoors, mountFrontDoors, type DoorSide } from './driverDoor'
 import { stockDraws } from '../skins/stockDraws'
 import { mergeStatic } from '../skins/mergeStatic'
 import { markReducedShowroomDetail } from '../skins/showroom'
@@ -89,6 +92,13 @@ const AMBER_MARKER = OMEGA_LAMP_EMISSIVE.amberMarker
 const TAIL_GUIDE_GLOW = 0xff160f
 const TAIL_GUIDE_IDLE = 3.2
 const TAIL_GUIDE_BRAKE = 7.2
+/**
+ * The two distant bodies draw their lamps as wide plain faces, so that a phone still hits them, and
+ * dimmer. Each number is the share of the near lamp's live light, so the brake brightens them too.
+ * Set by the redness on the screen beside the full truck at the first change (#1015, 27 December
+ * 2026). It is far below the ratio of the areas, because a bright lamp's light is clipped on screen.
+ */
+export const FAR_LAMPS = { lens: 0.06, bar: 0.07, amber: 0.08 } as const
 
 /** Where the axles are along the body, metres (-Z forward): two for the 4x4, three for the 6x6 (synced to omega-*.glb v4). */
 export function omegaAxles(is6x6 = false): number[] {
@@ -101,14 +111,13 @@ export interface OmegaSculptedParts {
   roof: T.Group
   panels: T.Group[]
   panelHomes: T.Vector3[]
-  retractSeals: (amount: number) => void
-  frontRoofBar?: T.Group
-  frontRoofBarHome?: T.Vector3
-  /** The drop glass: the group that drops, and each pane's pivot at its foot. */
+  retractSeals: (open: number) => void
+  poseFrame?: (open: number) => void
+  /** Panes share a vertical stroke, each with its own horizontal displacement. */
   drop: T.Group
   glass: { left: T.Group; right: T.Group; back: T.Group }
   glassBackHome: T.Vector3
-  /** Single glass draw sorted by the camera in the closed pose (`open <= 1e-4`). */
+  /** Single glass draw sorted by the camera in the closed pose with both doors shut. */
   closedGlass: T.Mesh | null
   closedGlassGate: T.Group
   movingGlass: ReturnType<typeof createOmegaGlassBatches>['movingGlass']
@@ -119,7 +128,9 @@ export interface OmegaSculptedParts {
 
 export class OmegaBody {
   readonly object = new T.Group()
-  readonly driver: GeckoDriver
+  driver: GeckoDriver | ReyDriver
+  private driverSkin = DEFAULT_SKIN
+  private distantSkin?: T.Color
   private transferDriverHidden = false
   readonly roof: OmegaRoof
   readonly is6x6: boolean
@@ -150,7 +161,7 @@ export class OmegaBody {
   private palette: (Record<OmegaGlbMaterial, T.MeshStandardMaterial> & { lodTyre: T.MeshStandardMaterial }) | null = null
   private trackBeltMat: T.MeshStandardMaterial | null = null
   private readonly panelPose: RoofPanelPose = { dy: 0, dz: 0, tilt: 0 }
-  private readonly glassPose: GlassPose = { drop: 0, side: 0, rearDz: 0 }
+  private readonly glassPose: GlassPose = { drop: 0, sideDx: 0, rearDz: 0 }
   private posedSculptedRoof: number | undefined
   private readonly farRoof = new T.Group()
   private poseDistantRoof: readonly [(open: number) => void, (open: number) => void] | null = null
@@ -315,7 +326,7 @@ export class OmegaBody {
     column.add(this.steering)
     this.object.add(column)
 
-    // The driver, seated behind the wheel.
+    // The inexpensive box stand-in has no sculpted cabin yet.
     this.driver = new GeckoDriver({ wheel: [OMEGA_WHEEL[0] - OMEGA_SEAT[0], OMEGA_WHEEL[1] - OMEGA_SEAT[1], OMEGA_WHEEL[2] - OMEGA_SEAT[2]], wheelRake: 0.42 })
     this.driver.object.position.set(...OMEGA_SEAT)
     this.object.add(this.driver.object)
@@ -379,7 +390,7 @@ export class OmegaBody {
     b.box(m.trim, [OMEGA.width - 0.42, 0.26, 0.34], [0, belt - 0.08, screenZ + 0.22])
     for (const x of [-0.45, 0.45]) b.box(m.seat, [0.48, 0.7, 0.16], [x, OMEGA_SEAT[1] + 0.2, OMEGA_SEAT[2] + 0.24])
     b.add(m.tyre, new T.CylinderGeometry(OMEGA.wheelRadius, OMEGA.wheelRadius, OMEGA.wheelWidth, 12), [0, 0.12, rear + OMEGA.wheelWidth / 2 + 0.02], [Math.PI / 2, 0, 0])
-    addGeckoSilhouette(b, OMEGA_SEAT)
+    this.distantSkin = addGeckoSilhouette(b, OMEGA_SEAT)
     // The glass: the screen, the rear window and one pane a side.
     b.box(m.glass, [OMEGA.width - 0.5, roofY - belt - 0.1, 0.02], [0, (roofY + belt) / 2, screenZ + 0.03], [-0.1, 0, 0])
     b.box(m.glass, [OMEGA.width - 0.5, roofY - belt - 0.14, 0.02], [0, (roofY + belt) / 2, cabinRear - 0.03])
@@ -408,6 +419,22 @@ export class OmegaBody {
     this.farRoof.visible = this.roof.open < 0.5
   }
   get level(): 0 | 1 | 2 { return this.current }
+
+  /** Replace the invisible loading proxy even if the shell could not be
+   * generated. Call while the showroom is detached, as for a body mount. */
+  mountDriver(): void {
+    if (this.driver instanceof ReyDriver) return
+    const proxy = this.driver
+    this.driver = new ReyDriver(OMEGA_SEAT)
+    this.driver.rig.setCollarLight(this.instrumentDarkness * .55)
+    this.syncDriverColors()
+    this.driver.object.userData.rideSuppressed = proxy.object.userData.rideSuppressed
+    this.near = this.near.map(part => part === proxy.object ? this.driver.object : part)
+    proxy.object.removeFromParent()
+    proxy.dispose()
+    this.object.add(this.driver.object)
+    this.setTransferDriverHidden(this.transferDriverHidden)
+  }
 
   setTransferDriverHidden(hidden: boolean): void {
     this.transferDriverHidden = hidden
@@ -439,12 +466,17 @@ export class OmegaBody {
       const ruby = craftMaterial('trim', 0x580b15, { roughness: 0.25, metalness: 0.12 }); ruby.name = 'ruby'
       const tailguide = craftMaterial('lamp', 0x33090e, { roughness: 0.24, glow: TAIL_GUIDE_GLOW, glowStrength: 1 }); tailguide.name = 'tailguide'
       tailguide.emissive.multiplyScalar(this.tailGuideLevel)
+      const farlens = craftMaterial('lamp', 0x3f0a11, { glow: OMEGA_COLOURS.tail, glowStrength: 1 }); farlens.name = 'farlens'
+      farlens.emissive.copy(this.tail.emissive).multiplyScalar(FAR_LAMPS.lens)
+      const farbar = craftMaterial('lamp', 0x3f0a11, { glow: OMEGA_COLOURS.tail, glowStrength: 1 }); farbar.name = 'farbar'
+      farbar.emissive.copy(this.tail.emissive).multiplyScalar(FAR_LAMPS.bar)
+      const faramber = craftMaterial('lamp', 0x562204, { glow: 0xff7808, glowStrength: AMBER_MARKER * FAR_LAMPS.amber }); faramber.name = 'faramber'
       // A door mirror's face: bright, reflective metal.
       const mirror = craftMaterial('frame', 0xc8d0d8, { roughness: 0.05, metalness: 1 }); mirror.name = 'mirror'
       this.palette = {
         paint: this.paint, accent: this.hook, gloss, matte, silver: this.steel, glass: this.glass,
         head: this.head, fog: this.head, amber, tail: this.tail, cabin, seat: this.seat, tyre: this.tyre, lodTyre: this.lodTyre, wheel,
-        trimlight, bronze, screen, mirror, ruby, tailguide,
+        trimlight, bronze, screen, mirror, ruby, tailguide, farlens, farbar, faramber,
       }
       this.applyTrim()
     }
@@ -481,7 +513,7 @@ export class OmegaBody {
   /**
    * Draw the sculpted meshes (generated base and optional configuration delta) in place of
    * the box build: the close build (composed Class-A exterior shell + shared cabin/hardware,
-   * drop glass, roof, steering wheel) and the two distant ones. The driver stays. The box build's
+   * drop glass, roof, steering wheel) and the two distant ones. The box build's
    * shapes are disposed; its materials the sculpted ones share are kept. Call with the showroom detached.
    */
   attachGlb(baseScene: T.Object3D, deltaScene?: T.Object3D | null): void {
@@ -499,7 +531,8 @@ export class OmegaBody {
       if (hybrid && name === 'accent') return this.glbMaterial('matte')!
       return map(name)
     }
-    const unlit = new Set<T.Material>([this.glass, this.head, this.tail, this.palette!.amber, this.palette!.tailguide])
+    const unlit = new Set<T.Material>([this.glass, this.head, this.tail, this.palette!.amber, this.palette!.tailguide,
+      this.palette!.farlens, this.palette!.farbar, this.palette!.faramber])
     const shade = (root: T.Object3D, on: boolean) => root.traverse(o => {
       if (o instanceof T.Mesh) {
         const lit = !unlit.has(o.material as T.Material)
@@ -552,8 +585,10 @@ export class OmegaBody {
       // Cached draws must retain the original fixed pane sources for sorting.
       const fixedPanes = [...detachGlass(parts), ...detachGlass(cabin)]
       mergeStatic(parts, true)
+      cutFrontDoors(parts, 'shell', nodes.body.userData.trackJamb)
       finishInstruments?.(parts)
       mergeStatic(cabin, true)
+      cutFrontDoors(cabin, 'lining', nodes.body.userData.trackJamb)
       for (const part of [...cabin.children]) {
         part.name = cabinBatchName
         parts.add(part)
@@ -563,12 +598,14 @@ export class OmegaBody {
     })
     body.name = 'omega-body'
     this.instruments = OmegaInstruments.mount(body)
+    this.doors = mountFrontDoors(body)
+    this.doors.swing(-1, this.doorAmount)
+    this.doors.swing(1, this.passengerAmount)
     // Cached stock draws restore mesh names and materials, so set the Ride flag
     // on both fresh and cached mounts.
     body.traverse(o => { if (o instanceof T.Mesh && o.name === cabinBatchName) o.userData.rideInterior = true })
 
-    // The side glass pivots at the foot. The rear pane translates in the same
-    // dropping group, with its pitch fixed and its aft travel set in body space.
+    // Travel in body space before applying the front door hinges.
     const dropBaked = new T.Group()
     dropBaked.name = 'omega-drop-glass-parts'
     if (nodes.dropGlass) {
@@ -582,18 +619,15 @@ export class OmegaBody {
     if (nodes.dropGlass && rearShiftZ) back.traverse(o => {
       if (o instanceof T.Mesh) o.geometry.translate(0, 0, rearShiftZ)
     })
-    const footOf = (g: T.Group, which: 'left' | 'right' | 'back') => {
-      const box = new T.Box3().setFromObject(g), c = box.getCenter(new T.Vector3())
-      if (box.isEmpty()) return new T.Vector3()
-      return which === 'back' ? new T.Vector3(c.x, box.min.y, box.max.z) : new T.Vector3(which === 'left' ? box.min.x : box.max.x, box.min.y, c.z)
-    }
-    const glass = { left: pivotAt(left, footOf(left, 'left'), 'omega-glass-left'), right: pivotAt(right, footOf(right, 'right'), 'omega-glass-right'), back: pivotAt(back, footOf(back, 'back'), 'omega-glass-back') }
+    left.name = 'omega-glass-left'
+    right.name = 'omega-glass-right'
+    back.name = 'omega-glass-back'
+    const glass = { left, right, back }
     const glassBackHome = glass.back.position.clone()
     const drop = new T.Group(); drop.name = 'omega-drop-glass'
     drop.add(glass.left, glass.right, glass.back)
-    // The four Sky Panels, each its own piece that slides back under the rear roof (omegaGlb.ts
-    // omegaRoofPanelPose): split from the file's one roof mesh by side and by the bow, the front
-    // spine going with the front pair, each hung from its own middle so it can tilt to the roof's curve.
+    // Split the Sky Panels by side and by the bow. Each tilts about its
+    // own middle to follow the roof as it slides beneath the rear deck.
     const roofBaked = bakeGlbNode(nodes.roof, map, 'omega-roof-parts')
     let allMovingGlass = true
     for (const group of [left, right, back, roofBaked]) group.traverse(o => {
@@ -621,7 +655,12 @@ export class OmegaBody {
           if (uv?.getX(i) !== 2) rigid.expandByPoint(point)
           else seal.push({ i, x: point.x, y: point.y, dx: Math.sign(point.x) * 0.727 - point.x, dy: uv.getY(i) - point.y })
         }
-        if (seal.length) sealEdits.push(amount => {
+        if (!seal.length) return
+        let retraction = 0
+        sealEdits.push(open => {
+          const amount = roofSealRetraction(open, index < 2 ? 0 : 1)
+          if (amount === retraction) return
+          retraction = amount
           for (const { i, x, y, dx, dy } of seal) {
             position.setX(i, x + dx * amount)
             position.setY(i, y + dy * amount)
@@ -632,23 +671,14 @@ export class OmegaBody {
       const home = rigid.getCenter(new T.Vector3())
       return pivotAt(part, home, `omega-roof-panel-${index}`)
     })
-    let sealRetraction = 0
-    const retractSeals = (amount: number) => {
-      if (amount === sealRetraction) return
-      sealRetraction = amount
-      for (const edit of sealEdits) edit(amount)
+    const retractSeals = (open: number) => {
+      for (const edit of sealEdits) edit(open)
     }
     const panelHomes = panels.map(panel => panel.position.clone())
     const roof = new T.Group(); roof.name = 'omega-roof'
     roof.add(...panels)
-    let frontRoofBar: T.Group | undefined
-    if (nodes.frontRoofBar) {
-      const part = bakeGlbNode(nodes.frontRoofBar, map, 'omega-front-roof-bar-parts')
-      shade(part, true)
-      mergeStatic(part, true)
-      const home = new T.Box3().setFromObject(part).getCenter(new T.Vector3())
-      frontRoofBar = pivotAt(part, home, 'omega-front-roof-bar')
-    }
+    const frame = nodes.roofFrame && bakeGlbNode(nodes.roofFrame, map, 'omega-roof-frame')
+    const poseFrame = frame && packedRoofMotion(frame, this.is6x6, panelHomes)
     // The steering wheel turns about its column: a pivot at the wheel's centre, the parts offset back.
     // Interior cabin steering wheel does not need to cast exterior sun shadows (#445).
     const steerParts = bakeGlbNode(nodes.steering, map, 'omega-steering-parts')
@@ -660,9 +690,9 @@ export class OmegaBody {
     const close = new T.Group(); close.name = `${this.object.name}-sculpted`
     close.userData.omegaHybrid = hybrid
     close.add(body, drop, roof, steer)
-    if (frontRoofBar) close.add(frontRoofBar)
+    if (frame) { shade(frame, true); close.add(frame) }
     const { closedGlass, movingGlass } = createOmegaGlassBatches(
-      close, [glass.left, glass.right, glass.back, ...panels, fixedGlass], glass.back, this.glass, allMovingGlass,
+      close, glass, panels, fixedGlass, this.glass, allMovingGlass,
     )
     const closedGlassGate = new T.Group()
     closedGlassGate.name = 'omega-closed-glass-gate'
@@ -693,8 +723,9 @@ export class OmegaBody {
     const lod1 = distant(nodes.lod1, 1), lod2 = distant(nodes.lod2, 2)
     markReducedShowroomDetail(lod1); markReducedShowroomDetail(lod2)
 
-    // Retire the box build, keeping the driver and every material the sculpted meshes still draw with.
+    // The stand-in is retired under cover, before the showroom binds the playable rig.
     const keep = new Set<T.Material>(Object.values(this.palette!))
+    this.mountDriver()
     const retired = [...this.near.filter(part => part !== this.driver.object), ...this.far]
     const geometries = new Set<T.BufferGeometry>(), materials = new Set<T.Material>()
     for (const part of retired) {
@@ -712,8 +743,8 @@ export class OmegaBody {
     this.object.add(close, lod1, lod2)
     this.near = [close, this.driver.object]
     this.far = [lod1, lod2]
-    this.poseDistantRoof = [distantRoofMotion(lod1, this.is6x6), distantRoofMotion(lod2, this.is6x6)]
-    this.glb = { roof, panels, panelHomes, retractSeals, frontRoofBar, frontRoofBarHome: frontRoofBar?.position.clone(), drop, glass, glassBackHome, closedGlass, closedGlassGate, movingGlass, movingGlassGate, fixedGlass, steer }
+    this.poseDistantRoof = [packedRoofMotion(lod1, this.is6x6), packedRoofMotion(lod2, this.is6x6)]
+    this.glb = { roof, panels, panelHomes, retractSeals, poseFrame, drop, glass, glassBackHome, closedGlass, closedGlassGate, movingGlass, movingGlassGate, fixedGlass, steer }
     this.posedSculptedRoof = undefined
     this.setLevel(this.current)
     this.setRoofOpen(this.roof.open)
@@ -723,32 +754,44 @@ export class OmegaBody {
     }
   }
 
+  private doors?: ReturnType<typeof mountFrontDoors>
+  private doorAmount = 0
+  private passengerAmount = 0
+  get driverDoorMatrix(): T.Matrix4 | undefined { return this.doors?.left }
+
+  setDriverDoor(amount: number): void { this.setFrontDoor(-1, amount) }
+
+  /** Fraction of the physical arc. The transfer controls acceleration and latch timing. */
+  setFrontDoor(side: DoorSide, amount: number): void {
+    amount = Number.isFinite(amount) ? T.MathUtils.clamp(amount, 0, 1) : 0
+    if (amount === (side < 0 ? this.doorAmount : this.passengerAmount)) return
+    if (side < 0) this.doorAmount = amount
+    else this.passengerAmount = amount
+    this.doors?.swing(side, amount)
+    this.posedSculptedRoof = NaN
+    this.poseGlbRoof(this.roof.open)
+  }
+
   /** The sculpted Sky Panels and door glass for an opening amount (omegaGlb.ts omegaRoofPanelPose, omegaGlassPose). */
   private poseGlbRoof(open: number): void {
     const glb = this.glb
     if (!glb || this.posedSculptedRoof === open) return
     this.posedSculptedRoof = open
-    glb.retractSeals(roofSealRetraction(open))
+    glb.retractSeals(open)
+    glb.poseFrame?.(open)
     for (let i = 0; i < glb.panels.length; i++) {
       const pose = omegaRoofPanelPose(i, open, this.is6x6, this.panelPose), home = glb.panelHomes[i], panel = glb.panels[i]
       panel.position.set(home.x, home.y + pose.dy, home.z + pose.dz)
       panel.rotation.set(pose.tilt, 0, 0)
     }
-    if (glb.frontRoofBar && glb.frontRoofBarHome) {
-      const bar = glb.frontRoofBar, home = glb.frontRoofBarHome
-      const left = glb.panels[0], leftHome = glb.panelHomes[0]
-      bar.position.copy(home).sub(leftHome).applyEuler(left.rotation).add(left.position)
-      bar.rotation.copy(left.rotation)
-    }
     const glass = omegaGlassPose(open, this.glassPose)
     glb.drop.position.y = 0 - glass.drop
-    // Upright is outward at the top: the left pane turns about +Z, the right the other way.
-    glb.glass.left.rotation.z = glass.side
-    glb.glass.right.rotation.z = -glass.side
+    glb.glass.left.position.x = -glass.sideDx
+    glb.glass.right.position.x = glass.sideDx
     glb.glass.back.position.z = glb.glassBackHome.z + glass.rearDz
-    const closed = glb.closedGlass !== null && open <= 1e-4
+    const closed = glb.closedGlass !== null && open === 0 && !this.doorAmount && !this.passengerAmount
     glb.movingGlassGate.visible = !closed
-    if (!closed) glb.movingGlass?.update()
+    if (!closed) glb.movingGlass?.update(this.doors)
     if (glb.closedGlass) {
       // Ride snapshots the glass leaves. Keep roof state on the parents so
       // restoring those leaves in Chase cannot select an old roof assembly.
@@ -765,10 +808,20 @@ export class OmegaBody {
    * top of the doors, the trim, and the spare's black outer rim. Inside, the trim's hue tints the
    * cabin, seats and the lighter trim, much more faintly (trimTint.ts).
    */
-  setColors(body: T.ColorRepresentation, accent: T.ColorRepresentation, trim?: T.ColorRepresentation): void {
+  setColors(body: T.ColorRepresentation, accent: T.ColorRepresentation, trim?: T.ColorRepresentation, skin = this.driverSkin): void {
+    this.driverSkin = skin
     this.paint.color.set(body)
     this.hook.color.set(accent)
     if (trim !== undefined) { this.trimColour.set(trim); this.applyTrim() }
+    this.syncDriverColors()
+  }
+
+  private syncDriverColors(): void {
+    this.distantSkin?.set(this.driverSkin)
+    if (this.driver instanceof ReyDriver) {
+      this.driver.rig.setColors('#' + this.paint.color.getHexString(), '#' + this.hook.color.getHexString(),
+        '#' + this.trimColour.getHexString(), this.driverSkin)
+    } else this.driver.skinColor.set(this.driverSkin)
   }
 
   /** The trim colour last given (gloss black until then), and the interior's own colours it tints. */
@@ -804,6 +857,7 @@ export class OmegaBody {
     this.head.emissive.setHex(OMEGA_COLOURS.lamp).multiplyScalar(k)
     const dark = Math.max(safeNight, safeHead)
     this.instrumentDarkness = dark
+    if (this.driver instanceof ReyDriver) this.driver.rig.setCollarLight(dark * .55)
     this.updateInstrumentLight()
     const tailScale = braking ? TAIL_BRAKE : headlights ? TAIL_IDLE * (0.25 + 0.75 * dark) : 0
     this.tail.emissive.setHex(OMEGA_COLOURS.tail).multiplyScalar(tailScale)
@@ -811,6 +865,9 @@ export class OmegaBody {
     if (this.palette) {
       this.palette.amber.emissive.setHex(0xff7808).multiplyScalar(headlights ? AMBER_MARKER * (0.3 + 0.7 * dark) : 0)
       this.palette.tailguide.emissive.setHex(TAIL_GUIDE_GLOW).multiplyScalar(this.tailGuideLevel)
+      this.palette.farlens.emissive.copy(this.tail.emissive).multiplyScalar(FAR_LAMPS.lens)
+      this.palette.farbar.emissive.copy(this.tail.emissive).multiplyScalar(FAR_LAMPS.bar)
+      this.palette.faramber.emissive.copy(this.palette.amber.emissive).multiplyScalar(FAR_LAMPS.amber)
     }
   }
 
@@ -877,7 +934,7 @@ export class OmegaBody {
     const glb = this.glb
     if (!glb) return this.near.reduce((count, part) => count + triangleCount(part), 0)
     let count = 0
-    for (const part of this.near) part.traverse(o => {
+    for (const part of this.near) part.traverseVisible(o => {
       if (!(o instanceof T.Mesh) || o.userData.omegaGlassProxy) return
       if (o === glb.closedGlass && !glb.closedGlassGate.visible) return
       if (o === glb.movingGlass?.mesh && !glb.movingGlassGate.visible) return
@@ -887,6 +944,7 @@ export class OmegaBody {
     return count
   }
   dispose(): { geometries: number; materials: number } {
+    if (this.driver instanceof ReyDriver) this.driver.rig.dispose()
     const counts = disposeCraft(this.object)
     // The sculpted meshes' own materials sit inside merged draws, which disposeCraft does not see.
     if (this.palette) for (const m of new Set(Object.values(this.palette))) m.dispose()

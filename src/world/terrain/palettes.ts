@@ -40,13 +40,12 @@ const PLAIN = { snow: 0xeef2f6, gloss: 0, seam: 0 }
 const NO_ACCENT = { sparkle: 0, accent: 0, accentShore: 0 }
 
 export const PALETTES: readonly Palette[] = [
-  // 0 Volcanic: saturated rust and basalt, the colour of Tholus and the Mars Explorer worlds.
+  // 0 Fire: volcanic loam in the hollows, fractured glass on the ridges.
   {
-    groundDark: 0xa5351a, groundLight: 0xd9602c, rockDark: 0x7a2a14, rockLight: 0xa8431f,
-    darkRockA: 0x241715, darkRockB: 0x3f241c, shore: 0xc28a5a,
-    // Pale trodden dust, so a track shows on rust plains and on black basalt alike.
-    roadDark: 0x8c5c44, roadLight: 0xa97a5e, roadLine: 0xc79670, ...PLAIN, ...WATER,
-    sparkle: 0, accent: 0x5a4fb0, accentShore: 0,
+    groundDark: 0x181714, groundLight: 0x302e25, rockDark: 0x121213, rockLight: 0x27272a,
+    darkRockA: 0x151516, darkRockB: 0x1c1c1f, shore: 0x21211e,
+    roadDark: 0x484c4e, roadLight: 0x757777, roadLine: 0xbcb7a9, ...PLAIN, ...WATER,
+    sparkle: 0, accent: 0x303029, accentShore: 0,
     track: 0.9,
   },
   // 1 Desert: gold sand, banded orange sandstone, a pale beach.
@@ -83,14 +82,14 @@ export const PALETTES: readonly Palette[] = [
     sparkle: 0.7, accent: 0x3fd0e0, accentShore: 0,
     track: 0.7,
   },
-  // 5 Obsidian: deep volcanic glass with magenta seams. Keeps physically realistic dark-charcoal
+  // 5 Obsidian: weathered tephra under fractured volcanic glass. Keeps physically realistic dark-charcoal
   // reflectance (~1.5-6.5% linear instead of sub-1% black) so twilight slopes, roads, and
   // headlights stay readable after night fog cleanup (#683, #696).
   {
-    groundDark: 0x262133, groundLight: 0x453d56, rockDark: 0x1d1927, rockLight: 0x4d4460,
-    darkRockA: 0x16131f, darkRockB: 0x362f46, shore: 0x221614,
+    groundDark: 0x3c2d24, groundLight: 0x77513a, rockDark: 0x171a1c, rockLight: 0x484e52,
+    darkRockA: 0x161718, darkRockB: 0x363535, shore: 0x221614,
     roadDark: 0x4c4258, roadLight: 0x665a74, roadLine: 0xc272b0,
-    snow: 0xeef2f6, gloss: 0.38, seam: 0xff2a9a, ...WATER,
+    snow: 0xeef2f6, gloss: 0, seam: 0xff6904, ...WATER,
     ...NO_ACCENT,
     track: 0.55,
   },

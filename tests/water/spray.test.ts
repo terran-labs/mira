@@ -24,6 +24,61 @@ const strips = (f: ReturnType<typeof foam>, kind: number) => {
 }
 
 describe('spray simulation', () => {
+  it('opens a running splash on both sides of the print and leaves no airborne trail', () => {
+    const mobile = sprayCapacity(0), sim = new SpraySim(mobile, { liquidHeightAt: () => 8 })
+    const a = new Float32Array(mobile.droplets * 4), b = new Float32Array(a.length)
+    sim.footfall(1, 8, 3, Math.PI / 2, -1, 4, 1)
+    const shape = new Float32Array(a.length)
+    let left = false, right = false, streaks = false
+    for (let frame = 1; frame <= 60; frame++) {
+      sim.step(1 / 60)
+      const count = sim.packDroplets(a, b, shape)
+      for (let i = 0; i < count * 4; i += 4) {
+        if (b[i + 3] <= 0) continue
+        expect(a[i + 1]).toBeGreaterThan(8)
+        // Facing down the negative Z axis, no water should run ahead of the toes.
+        expect(a[i + 2]).toBeGreaterThan(3 - 4 * frame / 60)
+        if (shape[i + 2] === 1) continue // Mist drifts free of the sheet.
+        if (shape[i + 3] > 1) {
+          // Only the connected sheet can be broader than a toe.
+          expect(2 * a[i + 3]).toBeLessThanOrEqual(.01)
+          streaks = true
+          continue
+        }
+        // The lip may rise and spread, but its base must stay on the print.
+        expect(a[i] - b[i]).toBeCloseTo(1, 4)
+        expect(a[i + 1] - b[i + 1]).toBeCloseTo(8, 4)
+        expect(a[i + 2] - b[i + 2]).toBeCloseTo(3, 4)
+        if (a[i] < 1) left = true
+        if (a[i] > 1) right = true
+      }
+    }
+    expect(left && right && streaks).toBe(true)
+    expect(sim.dropletCount).toBe(0)
+  })
+
+  it('keeps the floating foam on the swell while spray beside it still lands', () => {
+    let height = 2
+    const mobile = sprayCapacity(1)
+    const sim = new SpraySim(mobile, { liquidHeightAt: () => height })
+    for (let i = 0; i < mobile.ripplets; i++) sim.bodyFoam(5, 2, 0, .9)
+    const patches = foam(sim).m
+    expect(patches).toBeGreaterThan(0)
+    height = 2.2
+    // Fill the remaining pool and roll through it with real landing drops.
+    for (let i = 0; i < mobile.ripplets * 2; i++) sim.fling(i, 2.23, 1, 0, -3, 0, .12, 1)
+    sim.step(.05)
+    sim.fling(-3, 2.23, 1, 0, -3, 0, .12, 1)
+    sim.step(.05)
+    const f = foam(sim)
+    expect(f.m).toBeGreaterThan(patches)
+    expect(f.A[1]).toBeCloseTo(height + WAKE_LIFT)
+    expect(Array.from(f.B).filter((v, i) => i % 4 === 3 && v === 3)).toHaveLength(patches)
+    expect(Array.from(f.A).some((v, i) => i % 4 === 0 && v === -3)).toBe(true)
+    for (let i = 0; i < 100; i++) sim.step(.1)
+    expect(foam(sim).m).toBe(0)
+  })
+
   it('emits nothing while dry', () => {
     const sim = new SpraySim(cap, sea)
     drive(sim, 300, 20, 0)
@@ -124,7 +179,7 @@ describe('spray simulation', () => {
       }
       expect([sim.droplets.length, sim.points.length, sim.rings.length]).toEqual(sizes)
     }
-  }, 20000)
+  })
 
   it('thins every source evenly instead of overwriting when the pool is full', () => {
     const c = sprayCapacity(0), sim = new SpraySim(c, sea)

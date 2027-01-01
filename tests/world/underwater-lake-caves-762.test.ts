@@ -163,7 +163,7 @@ describe('Secret underwater lake caves (#762)', () => {
     expect(rev0.caverns ?? []).toEqual([])
   })
 
-  it('carves secret submerged lake caves and an above-water lakeside cliff shelter across elevated Alpine rev-2 lakes', () => {
+  it('carves secret submerged lake caves without empty cliff shelters across elevated Alpine rev-2 lakes', () => {
     for (const seed of [373048, 1, 4242, 680636]) {
       applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })
       const data = generateTerrain(seed, { ...currentTerrainSettings(), alpineRevision: 2, landlocked: 1, caves: 1 })
@@ -174,7 +174,7 @@ describe('Secret underwater lake caves (#762)', () => {
       const shelters = (data.caverns ?? []).filter(c => c.shelter)
       expect(lakeCaves.length, `seed ${seed} rev-2 submerged lake caves`).toBeGreaterThanOrEqual(1)
       expect(lakeCaves.length, `seed ${seed} rev-2 submerged lake cave cap`).toBeLessThanOrEqual(2)
-      expect(shelters.length, `seed ${seed} rev-2 lakeside cliff shelter`).toBe(1)
+      expect(shelters.length, `seed ${seed} rev-2 lakeside cliff shelter`).toBe(0)
 
       for (const c of lakeCaves) {
         const nearestLake = lakes.slice().sort((a, b) =>
@@ -195,10 +195,6 @@ describe('Secret underwater lake caves (#762)', () => {
         expect(maxGlow, `seed ${seed} cold granite cave zero glow`).toBe(0)
         expect(grottoEasterEggPlacement(c), `seed ${seed} underwater sanctum`).not.toBeNull()
       }
-
-      const sh = shelters[0]
-      expect(sh.profile).toBe('karst-ledge')
-      expect(sh.y, `seed ${seed} shelter above elevated primary lake`).toBeGreaterThan(10)
     }
   }, 90_000)
 })

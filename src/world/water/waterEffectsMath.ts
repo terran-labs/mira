@@ -1,3 +1,33 @@
+import { wrapDistance } from '../../../shared/wrap'
+import type { TerrainData } from '../terrain/generate'
+
+/** Dry radius around a landing, apart from the sea (checked by height).
+ * Bound every river segment, including the length between samples. */
+export function inlandClearance(data: Pick<TerrainData,'size'|'lava'|'caves'|'caverns'>, at: {x:number;z:number}) {
+  const {size,lava} = data
+  let distance = size/2
+  function include(p: {x:number;z:number}, radius:number) {
+    distance = Math.min(distance,wrapDistance(p.x,p.z,at.x,at.z,size)-radius)
+  }
+  if(lava.lake)include(lava.lake,lava.lake.radius)
+  for(const pool of lava.pools)include(pool,pool.radius)
+  for(const river of lava.rivers) {
+    if(river.source)include(river.source,river.source.radius)
+    include(river.pool,river.pool.radius)
+    let previous = river.points[0]
+    for(const point of river.points) {
+      include(point,river.width+Math.hypot(point.x-previous.x,point.z-previous.z))
+      previous = point
+    }
+  }
+  for(const cave of data.caves ?? [])if(cave.poolRadius>0)include({x:cave.poolX,z:cave.poolZ},cave.poolRadius)
+  for(const cave of data.caverns ?? []) {
+    const pool = cave.magmaPool ?? cave.mineralPool
+    if(pool)include(pool,2*pool.radius) // Includes the fan spreading out of a spring.
+  }
+  return distance
+}
+
 /** Fraction of a vertical body interval below the liquid surface. */
 export function submergedFraction(bottom:number,top:number,surface:number):number {
   if(!Number.isFinite(bottom)||!Number.isFinite(top)||!Number.isFinite(surface)||top<=bottom)return 0
@@ -41,15 +71,26 @@ export interface UnderwaterScatter {
 /** A tropical sea's: bright green-cyan in the sunlit shallows (the shipped look of every sea). */
 export const TROPICAL_SCATTER: UnderwaterScatter = { shallow: [.045, .76, .66], middle: [.016, .18, .66], abyss: [.025, .031, .17] }
 /**
- * A cold freshwater lake's (#762, the owner: "our current alpine lake water feels more like
- * turquoise beach water"): clear dark emerald to slate-teal, never glowing beach turquoise.
+ * A cold freshwater lake's (#762, #1328): clear sunlit glacial emerald-teal to slate-teal,
+ * distinctly cooler and more mineral than tropical reef cyan while staying brightly readable at
+ * high noon under Alpine's lower scene exposure.
  */
-// The first values (shallow .022/.14/.12) read near black above the bed at 1.8 m; half as much again
-// keeps the hue and reads as clear water.
-export const GLACIAL_SCATTER: UnderwaterScatter = { shallow: [.033, .21, .18], middle: [.015, .09, .12], abyss: [.006, .04, .08] }
+export const GLACIAL_SCATTER: UnderwaterScatter = { shallow: [.14, .58, .54], middle: [.055, .24, .30], abyss: [.02, .10, .16] }
 /** A cold freshwater lake's own water colours, linear (UnderwaterSettings shallow and deep). */
 export const GLACIAL_WATER: { shallow: readonly [number, number, number]; deep: readonly [number, number, number] } = {
-  shallow: [.022, .14, .12], deep: [.004, .028, .055],
+  shallow: [.10, .42, .39], deep: [.016, .085, .13],
+}
+
+/**
+ * Reference daytime tone-mapping exposure (Tropic noon ~0.21). Worlds with lower daytime
+ * `sky.exposure` (e.g. Alpine `0.2`, dropping to ~0.14 at noon under auto-exposure) lift
+ * underwater scatter and underside radiance so high-noon water never crushes to black, while
+ * Tropic (~0.21) and night (>0.21) remain unchanged at 1.
+ */
+export const UNDERWATER_REF_EXPOSURE = 0.21
+export function underwaterExposureScale(exposure: number | undefined): number {
+  if (typeof exposure !== 'number' || !Number.isFinite(exposure) || exposure <= 0) return 1
+  return Math.min(2.5, Math.max(1, UNDERWATER_REF_EXPOSURE / exposure))
 }
 
 /**
@@ -221,11 +262,6 @@ export function causticDepthRange(beachDepth: number) {
  * and all that faces below the horizontal take none, with no step between.
  */
 export const CAUSTIC_FACE_FROM = 0.12, CAUSTIC_FACE_TO = 0.55
-export function causticFacing(normalY: number): number {
-  if (!(normalY > CAUSTIC_FACE_FROM)) return 0
-  const t = Math.min(1, (normalY - CAUSTIC_FACE_FROM) / (CAUSTIC_FACE_TO - CAUSTIC_FACE_FROM))
-  return t * t * (3 - 2 * t)
-}
 
 /**
  * How far into a cave the network reaches (#1085), from the cave's sky access (caves/skyAccess.ts:
@@ -238,4 +274,64 @@ export function causticSkyReach(access: number): number {
   if (!(access > CAUSTIC_SKY_FROM)) return 0
   const t = Math.min(1, (access - CAUSTIC_SKY_FROM) / (CAUSTIC_SKY_TO - CAUSTIC_SKY_FROM))
   return t * t * (3 - 2 * t)
+}
+
+/** Max local elevated river capsule segments packed into shared renderGroup uniforms (#1315). */
+export const CAUSTIC_RIVER_SLOTS = 4
+/** River drop slope (|dy| / horizontal length) above which a segment is a plunging waterfall and casts no caustics (#1315). */
+export const CAUSTIC_WATERFALL_MAX_SLOPE = 0.55
+/** Sentinel water height when no water surface covers a point. */
+export const CAUSTIC_NO_LEVEL = -1e9
+
+export interface CausticDiscMask {
+  cx: number
+  cz: number
+  radiusSq: number
+  surface: number
+}
+
+export interface CausticRiverSegmentMask {
+  ax: number
+  ay: number
+  az: number
+  hwSq: number
+  dx: number
+  dy: number
+  dz: number
+  invLenSq: number
+}
+
+/**
+ * Water surface elevation directly above world (px, pz) for underwater bed caustics (#1315),
+ * mirroring the shader's sea level + elevated inland disc + local river capsule checks.
+ * Returns CAUSTIC_NO_LEVEL when no water body covers (px, pz).
+ */
+export function causticBedLevelAt(
+  px: number,
+  pz: number,
+  seaLevel: number,
+  disc: Readonly<CausticDiscMask> | null = null,
+  riverSegs: readonly Readonly<CausticRiverSegmentMask>[] = [],
+): number {
+  let level = seaLevel
+  if (disc && disc.radiusSq > 0) {
+    const dx = px - disc.cx
+    const dz = pz - disc.cz
+    if (dx * dx + dz * dz < disc.radiusSq && disc.surface > level) level = disc.surface
+  }
+  for (let i = 0; i < riverSegs.length; i++) {
+    const s = riverSegs[i]
+    if (!(s.hwSq > 0)) continue
+    const rx = px - s.ax
+    const rz = pz - s.az
+    const rawT = (rx * s.dx + rz * s.dz) * s.invLenSq
+    const t = rawT < 0 ? 0 : rawT > 1 ? 1 : rawT
+    const cx = rx - s.dx * t
+    const cz = rz - s.dz * t
+    if (cx * cx + cz * cz < s.hwSq) {
+      const sy = s.ay + s.dy * t
+      if (sy > level) level = sy
+    }
+  }
+  return level
 }

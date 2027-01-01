@@ -60,7 +60,7 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx,root) => {
     fur.loft([[18.2,20.84,s*4.18,.13],[19,21.29,s*3.26,.32],
       [19.69,21.24,s*2.29,.08]],milk,{ rings:6, steps:2, near:'only', grain })
   }
-  whiskers(fur,21.4,17.43,2,4.9)
+  whiskers(fur,21.4,17.43,2,4.9,true)
   const restDrop = 7.32
   fur.finish(false,coatDetail(ctx,950,p => {
     if (p.x < -38) return 2.8
@@ -101,7 +101,7 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx,root) => {
 
   const stride = prints()
   const target = new T.Quaternion(), angles = new T.Euler()
-  const muzzleAt = V(), brushAt = V(), parent = new T.Quaternion(), curl = new T.Quaternion(), backwards = V(-1)
+  const muzzleAt = V(), brushAt = V(), parent = new T.Quaternion(), curl = new T.Quaternion()
   return {
     nose, length:.68,
     pose(p) {
@@ -137,8 +137,6 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx,root) => {
           walk*ft.lift+stroke*5.19*scoop+(l.fore ? 6*push+8*tuck : 2*push+5*tuck+5*jump*land),
           l.foot.z+walk*(ft.z-l.foot.z)-l.side*1.46*rest,-.55*stroke*scoop-(l.fore ? .92 : .54)*tuck-.32*push,ft.yaw)
       }
-      // In a curl, the last length turns towards the actual nose, so
-      // settling the shoulders cannot leave daylight under the chin.
       tail.trail(p.stride,.63,(t,a) => {
         a.y = .24+.29*pace*Math.sin(t)
         a.z = .46-.37*jump-.11*rest+.062*pace*Math.cos(t)
@@ -151,24 +149,28 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx,root) => {
         parent.copy(pelvis.quaternion)
         const amount = sit+folded, sleep = folded/amount
         for (let i=0;i<3;i++) {
-          const yaw = i===0 ? 1.39-.13*sleep : i===1 ? 2.91 : 3.36+.16*(p.flick ?? 0)
-          const pitch = (1-sleep)*(i===0 ? .45 : i===1 ? .065 : -.03)
+          let yaw = i===0 ? 1.39-.13*sleep : i===1 ? 2.91 : 3.36+.16*(p.flick ?? 0)
+          let pitch = (1-sleep)*(i===0 ? .45 : i===1 ? .065 : -.03)
+          if (i===2 && c) {
+            // In a curl, the last length turns towards the actual nose, so
+            // settling the shoulders cannot leave daylight under the chin.
+            // It lies almost back to front there. The shortest turn would go
+            // over one flank or the other, so go round by the heading.
+            placeOf(nose,frame,muzzleAt)
+            placeOf(tip,frame,brushAt)
+            muzzleAt.sub(brushAt).normalize()
+            const round = Math.atan2(muzzleAt.z,-muzzleAt.x)
+            yaw += c*((round<0 ? round+2*Math.PI : round)-yaw)
+            pitch += c*(-Math.asin(muzzleAt.y)-pitch)
+          }
           target.setFromEuler(angles.set(0,yaw,pitch,'YXZ'))
           const relative = curl.copy(parent).invert().multiply(target)
           tail.joints[i].quaternion.slerp(relative,amount)
           parent.copy(target)
         }
       }
-      if (c) {
-        placeOf(nose,frame,muzzleAt)
-        placeOf(tip,frame,brushAt)
-        placeOf(midBrush,frame,atParent,parent)
-        curl.setFromUnitVectors(backwards,muzzleAt.sub(brushAt).normalize()).premultiply(parent.invert())
-        tip.quaternion.slerp(curl,c)
-      }
     },
   }
 }
 
 const tailShares = [.41,.34,.25]
-const atParent = V()

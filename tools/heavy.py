@@ -14,7 +14,8 @@ import sys
 import time
 import uuid
 
-root = Path(os.environ.get('MIRA_HEAVY_ROOT', '/tmp/syn3h-heavy-v2'))
+# Host sessions can have different TMPDIRs. All must see the same slots and release hold.
+root = Path(os.environ.get('MIRA_HEAVY_ROOT') or '/tmp/syn3h-heavy-v2')
 root.mkdir(parents=True, exist_ok=True)
 # One heavy slot and one fast slot (#1050). This machine is also the Host the owner talks to: on
 # 24 December 2026 three heavy and two fast slots, a release's own suite and thirty live threads held
@@ -1094,6 +1095,11 @@ while True:
                     os.killpg(child.pid, sig)
                 except ProcessLookupError:
                     pass
+                except PermissionError as refused:
+                    # macOS answers so for a job that has ended and was not collected yet, and that is no fault.
+                    # When the job lives it is a real refusal: said here, and the job stays ours until it ends.
+                    if child.poll() is None:
+                        os.write(2, f'heavy: signal {sig} did not reach pid {child.pid}, which runs on: {refused}\n'.encode())
 
         signal.signal(signal.SIGTERM, forward)
         signal.signal(signal.SIGINT, forward)
@@ -1126,6 +1132,8 @@ while True:
                     if watch:
                         watch.look()
             if code is None:
+                code = child.poll()  # it may have ended during the last look: then it is done, not stopped
+            if code is None:
                 # Over its limit: stop this job's own process group (never anything else),
                 # give it 15 s to end, then kill what is left; the slot frees when we exit.
                 line = (f'{time.strftime("%Y-%m-%d %H:%M:%S")} heavy: stopped pid {child.pid} after '
@@ -1137,6 +1145,11 @@ while True:
                     try:
                         os.killpg(child.pid, sig)
                     except ProcessLookupError:
+                        break
+                    except PermissionError:
+                        # macOS answers so when the job has ended and nobody has collected it yet.
+                        if child.poll() is None:
+                            raise
                         break
                     try:
                         child.wait(timeout=grace)

@@ -1,3 +1,4 @@
+import { landChainPosition } from '../chainSlots'
 import * as T from 'three/webgpu'
 import {
   attribute, cos, float, mix, normalGeometry, normalize, positionGeometry, positionLocal, positionViewDirection,
@@ -7,7 +8,9 @@ import { MIRE_LOOK } from '../../water/mireGlow'
 import { BarkMaterial } from '../barkGround'
 import { rng } from '../noise'
 import { applyCurve } from '../../curve'
+import { rootInGround } from '../vegBlend'
 import { resolvedQualityProfile } from '../../../core/quality'
+import { lodDitherKeep } from '../../lod/lodFadeNode'
 
 export const atlasSize = 512
 
@@ -74,7 +77,7 @@ export function paintVeins(seed: number): T.Texture {
   return atlas
 }
 
-export function bloomSurface(atlas: T.Texture) {
+export function bloomSurface(atlas: T.Texture, masked = false) {
   const seconds = uniform(0), daylight = uniform(1)
   const plant = attribute('bloomPose', 'vec4')
   const phase = plant.z
@@ -98,12 +101,16 @@ export function bloomSurface(atlas: T.Texture) {
   const turn = (v: T.Node<'vec3'>) => vec3(
     v.x.mul(cos(plant.x)).sub(v.z.mul(sin(plant.x))), v.y,
     v.z.mul(cos(plant.x)).add(v.x.mul(sin(plant.x))))
-  material.positionNode = positionLocal.sub(positionGeometry).add(turn(local).mul(plant.y))
+  // Open the petals in the plant's own frame, then bow the whole flower at its neck.
+  const placed = positionLocal.sub(positionGeometry).add(turn(local).mul(plant.y))
+  material.positionNode = landChainPosition(undefined, placed, local.y)
   const N = normalize(varying(transformNormalToView(turn(mix(normalGeometry, attribute('openNormal', 'vec3'), f)))))
   const facing = N.dot(positionViewDirection)
   material.normalNode = N.mul(facing.sign())
   const rim = facing.abs().saturate().oneMinus().pow(2.3)
-  const coord = attribute('vein', 'vec3')
+  // Carry the pulse phase beside vein UV and bark weight. Reading both source attributes
+  // in the fragment costs two more interstage locations on r188.
+  const coord = varying(vec4(attribute('vein', 'vec3'), phase.add(motion.w.mul(.24))))
   const leaf = coord.z.max(0), bark = coord.z.negate().max(0)
   // Petals are thin and people park under them: the whole flower takes some of the night's light on its far side.
   material.bark(bark, MIRE_LOOK, daylight.oneMinus(), { upright: bark.mul(.45).add(.55) })
@@ -114,7 +121,7 @@ export function bloomSurface(atlas: T.Texture) {
   const shimmer = sin(facing.abs().mul(9).add(coord.y.mul(5))).mul(.5).add(.5)
   const pearl = mix(vec3(.15, .92, 1), vec3(1, .34, .75), shimmer)
   const back = smoothstep(-.1, .4, facing.negate())
-  const pulse = sin(seconds.mul(2.8).add(phase).sub(coord.y.mul(5)).add(motion.w.mul(.24))).mul(.26).add(.8)
+  const pulse = sin(seconds.mul(2.8).add(coord.w).sub(coord.y.mul(5))).mul(.26).add(.8)
   // By day all of it glows a little, as it shipped. At night the mesh says what small part keeps its light.
   const own = attribute('pigment', 'vec3'), keep = attribute('night', 'vec2'), night = keep.y.max(0), dusk = daylight.oneMinus()
   const intensity = plant.w.mul(.3).add(1)
@@ -128,6 +135,8 @@ export function bloomSurface(atlas: T.Texture) {
   // A vein shines in its petal's own colour. The lit margin and the cells are the day's.
   const glow = lamp.xyz.add(vein.mul(pearl.mul(lamp.w).add(petal.xyz.mul(petal.w)))).add(vec3(.62, 1, .81).mul(edge.mul(lamp.w.mul(2.3684))))
   material.emissiveNode = glow.mul(pulse).add(scatter)
+  rootInGround(material, { layers: { shore: true }, wood: bark })
+  if (masked) material.maskNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
   applyCurve(material, 'instance')
   return { material, seconds, daylight }
 }

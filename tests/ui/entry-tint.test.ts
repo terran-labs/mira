@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { DEFAULT_TRIM } from '../../shared/protocol'
+import { DEFAULT_SKIN, DEFAULT_TRIM } from '../../shared/protocol'
 import type { VehicleKind } from '../../src/vehicles'
 import { TintTransition } from '../../src/vehicles/tints'
 import { Shell } from '../../src/ui/Shell'
@@ -19,6 +19,22 @@ function entry(activeVehicleKind: VehicleKind, choice = sanitizeVehicleChoice(nu
 }
 
 describe('entry tint', () => {
+  it('keeps one player skin across signature paints and restores the session tone', () => {
+    const choice = sanitizeVehicleChoice({ skinColor: '#21BFAD' })
+    const { shell } = entry('omega', choice)
+    shell.entryTint()
+    expect(shell.skinColor).toBe('#21bfad')
+    shell.entryTint(resume)
+    expect(shell.skinColor).toBe(DEFAULT_SKIN)
+    shell.entryTint({ ...resume, skin: '#123abc' })
+    expect(shell.skinColor).toBe('#123abc')
+    shell['setTint']('skin', '#aa79e6')
+    clearTimeout(shell['tintTimer'])
+    expect(shell['currentColors']()).toEqual({ ...resume, skin: '#aa79e6' })
+    expect(choice.vehicleTints).toBeUndefined()
+    expect(entry('buggy', sanitizeVehicleChoice(JSON.parse(JSON.stringify(choice)))).shell.skinColor).toBe('#aa79e6')
+  })
+
   it('uses the explicit Omega for entry swatches and retains the saved Buggy selection', () => {
     const { shell, choice, tintTransition } = entry('omega')
     expect(shell.entryTint()).toEqual(omega)
@@ -33,9 +49,9 @@ describe('entry tint', () => {
     const choice = sanitizeVehicleChoice({ vehicleTints: { omega: custom } })
     const { shell } = entry('omega', choice)
     expect(shell.entryTint()).toEqual(custom)
-    expect(shell['currentColors']()).toEqual(custom)
+    expect(shell['currentColors']()).toEqual({ ...custom, skin: DEFAULT_SKIN })
     expect(shell.entryTint(resume)).toEqual(resume)
-    expect(shell['currentColors']()).toEqual(resume)
+    expect(shell['currentColors']()).toEqual({ ...resume, skin: DEFAULT_SKIN })
     expect([shell.bodyColor, shell.accentColor, shell.trimColor]).toEqual([resume.body, resume.accent, resume.trim])
     expect(choice.vehicleTints?.omega).toEqual(custom)
     expect(shell.entryTint()).toEqual(custom)
@@ -45,7 +61,7 @@ describe('entry tint', () => {
     const { shell } = entry('omega', sanitizeVehicleChoice({ vehicleTints: { omega: custom } }))
     shell.entryTint()
     shell.entryTint({ body: resume.body, accent: resume.accent })
-    expect(shell['currentColors']()).toEqual({ body: resume.body, accent: resume.accent, trim: DEFAULT_TRIM })
+    expect(shell['currentColors']()).toEqual({ body: resume.body, accent: resume.accent, trim: DEFAULT_TRIM, skin: DEFAULT_SKIN })
   })
 
   it('reapplies custom trim when a cross-kind swap copies body and accent but leaves default trim', () => {
@@ -63,6 +79,16 @@ describe('entry tint', () => {
       [buggy.body, buggy.accent, false, custom.trim],
       [buggy.body, buggy.accent, true, custom.trim],
     ])
+  })
+
+  it.each(['buggy', 'omega'] as const)('keeps Rey in the room if the %s will not fit', kind => {
+    // Rey is already active. The menu would filter Rey from a non-creator's saved choices.
+    const { shell } = entry('rey', { ...sanitizeVehicleChoice(null), vehicleKind: 'rey' })
+    const toast = vi.fn()
+    Object.assign(shell, { vehicleSwap: () => ({ kind: 'rey' }), toast })
+    shell['switchVehicle'](kind, 0)
+    expect(shell.vehicleKind).toBe('rey')
+    expect(toast).toHaveBeenCalledOnce()
   })
 
   it('takes the vehicle a link named out of the address when the player changes to another (#1181)', () => {

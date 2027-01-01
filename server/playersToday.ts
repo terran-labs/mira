@@ -186,14 +186,16 @@ export const PLAYERS_TODAY_READ_MS = 20_000
 export const PLAYERS_TODAY_FRESH_MS = 3 * 60_000
 /** A send that has not answered in this long has failed, and is tried again later. */
 export const PLAYERS_TODAY_TIMEOUT_MS = 2000
+/** Maximum time a cold `/presence` request waits on the shared counter before omitting `today`. */
+export const PLAYERS_TODAY_PRESENCE_WAIT_MS = 500
 /** The most digests a registry holds waiting to be sent; the oldest give way. */
 const MAX_PENDING = 20_000
 
 /**
  * A registry's side of the shared count. It gathers the digests its rooms report as active, each
  * with its expiry. A browser it has not sent before goes at once, so the day's count does not lag
- * the live one; renewals wait for the next push. It never makes a room or the lobby wait: callers
- * run `flush` in the background and read `today` from the last answer.
+ * the live one; renewals wait for the next push. Rooms and `/report` never wait on it; `/presence`
+ * awaits a bounded coalesced read only when no fresh total is cached.
  */
 export class SharedPlayersToday {
   private pending = new Map<string, number>()

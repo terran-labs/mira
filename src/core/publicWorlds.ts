@@ -7,19 +7,82 @@
  * planet it happened to be on. The name is internal: addresses and invites leave it out
  * (roomAddress.ts isDefaultRoom), as they always left out "lobby".
  *
- * Each public world starts as one canonical world, the same for every visitor and every
- * session: its seed and name seed are a pure function of the recipe id (an FNV-1a hash, so no
- * table to keep in step as planets are added). The lobby shows that world, and the first player
- * into an empty public room brings it. Players in the room may still reshape it; people joining
- * an occupied room get the room's world, as before, and the lobby cannot know about the change.
+ * The address stays put. Its planet lasts until the room goes vacant.
  *
  * Older frozen clients still join "lobby" and never meet these rooms, nor do these clients ever
  * join "lobby".
  */
 import { canonicalRoom, isDefaultRoom } from './roomAddress'
 import { linkSeed } from './resume'
-import { exactPublicBase } from '../../shared/publicRooms'
+import { worldName } from '../world/worldName'
+import { randomPublicPlanet } from '../../shared/publicWorldIdentity'
+import { exactPublicBase, exactPublicRoom, type PublicPlanetSeeds, type PublicRoomSummary } from '../../shared/publicRooms'
 import { isParallelRoom } from '../net/parallel'
+
+/** One draw per empty room per lobby. A directory refresh never rerolls an unused preview. */
+export class PublicPreviews {
+  private readonly worlds = new Map<string, PublicPlanetSeeds>()
+  private readonly live = new Map<string, number>()
+
+  constructor(private readonly draw = randomPublicPlanet) {}
+
+  get(room: string, now = Date.now()): PublicPlanetSeeds {
+    const key = exactPublicRoom(room) ?? room
+    const until = this.live.get(key)
+    if (until !== undefined && until <= now) {
+      this.live.delete(key)
+      const prior = this.worlds.get(key)!
+      const fresh = this.draw()
+      if (fresh.seed === prior.seed) fresh.seed = fresh.seed % 999998 + 1
+      while (worldName(fresh.nameSeed, fresh.seed) === worldName(prior.nameSeed, prior.seed)) {
+        fresh.nameSeed = fresh.nameSeed % 999999998 + 1
+      }
+      this.worlds.set(key, fresh)
+    }
+    if (!this.worlds.has(key)) this.worlds.set(key, this.draw())
+    return this.worlds.get(key)!
+  }
+
+  offer(room: string, pair: PublicPlanetSeeds): void {
+    this.worlds.set(exactPublicRoom(room) ?? room, pair)
+  }
+
+  show(room: string, { seed, nameSeed }: PublicPlanetSeeds, until = Infinity): void {
+    const key = exactPublicRoom(room) ?? room
+    this.live.set(key, until)
+    this.worlds.set(key, { seed, nameSeed })
+  }
+
+  nextExpiry(): number {
+    let next = Infinity
+    const now = Date.now()
+    for (const [room, until] of this.live) {
+      if (until <= now) this.get(room, now)
+      else next = Math.min(next, until)
+    }
+    return next
+  }
+
+  update(summary: PublicRoomSummary): void {
+    const reported = new Set<string>()
+    for (const { recipeId, sample } of summary.byRecipe) {
+      if (!Array.isArray(sample)) continue
+      const room = publicRoomFor(recipeId)
+      const row = sample.find(r => r.room === room)
+      if (row?.seed !== undefined && row.nameSeed !== undefined && Number.isSafeInteger(row.seed) && Number.isSafeInteger(row.nameSeed)) {
+        this.show(room, { seed: row.seed, nameSeed: row.nameSeed })
+        reported.add(room)
+      }
+    }
+    for (const row of summary.returning ?? []) {
+      const room = publicRoomFor(row.recipeId)
+      if (!reported.has(room) && row.until > Date.now()) this.show(room, row, row.until)
+    }
+    for (const [room, until] of this.live) {
+      if (until === Infinity && !reported.has(room)) this.live.set(room, 0)
+    }
+  }
+}
 
 export const PUBLIC_PREFIX = 'public-'
 
@@ -31,7 +94,7 @@ import { publicRecipeOf } from '../../shared/publicWorldIdentity'
 /**
  * The room a join goes to. Any public request (no room, the old "lobby", or a public room's own
  * name typed into ?room=) goes to a planet's public room: the named planet's, else the current
- * one's. `recipe` is that planet, whose canonical world the join applies first; null for a
+ * one's. `recipe` identifies the public biome. It is null for a
  * private room, which keeps whatever world the page has.
  */
 /** The planet a world code names ("alpine.123~..."), or null. */
@@ -41,7 +104,7 @@ export const recipeOfWorld = (code: string | null | undefined): string | null =>
  * A link that names a world by its seed (?seed=, ?world=) with no room, while the world in hand is
  * still that seed: links shared before planets had public worlds of their own named their seed
  * that way, so such a link opens its world in a fresh parallel universe (net/parallel.ts), never a
- * planet's canonical public world. A planet alone (?planet=alpine) is its public world.
+ * planet's public world. A planet alone (?planet=alpine) is its public world.
  */
 export function namesItsOwnWorld(query: URLSearchParams, currentSeed: number): boolean {
   const seed = linkSeed(query)

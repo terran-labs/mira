@@ -1,0 +1,39 @@
+# Mira
+
+Read AGENTS.md and the scoped guide for the area you change. GitHub issues hold
+the backlog. See ops/PROTOCOL.md for coordination and ops/RELEASE.md for gates.
+Beta and production share defaults. Production requires approval of that version.
+
+## Entry points
+
+- index.html loads src/main.ts. src/core/Game.ts#Game owns the client loop.
+- server/dev.ts starts the development server. server/room.ts#Room owns room state.
+- src/net/ handles client networking. Register settings in shared/params.ts#defineParam.
+- src/ui/AGENTS.md covers overlays. src/vehicles/AGENTS.md covers meshes and anchors.
+- src/world/AGENTS.md covers terrain, water and atmosphere. Generate assets from
+  parameters. Keep original media out of ordinary play unless explicitly approved.
+- tests/ protects player invariants. Report handling changes without pinning tuning.
+  Never reset a player because they drove into water or lava.
+
+## Rendering
+
+- Use PRESET_TABLE in src/core/quality.ts. Compile under cover before play.
+- Keep world coordinates in f32. Gate local f16 math with src/core/shaderF16.ts#useShaderF16
+  and preserve the fallback. Respect the granted sampler count in src/core/textureBudget.ts.
+- Follow docs/PERFORMANCE-STANDARDS.md. Measure bytes, first frame and frame cost
+  under matched conditions. tools/build-size-check.mjs#LIMITS defines shipping caps.
+- src/core/vramLedger.ts#createVramLedger tracks explicit allocations until disposal.
+  Compare matched runs with tools/bench-abba.mjs#runABBA. Test triangle winding
+  with tests/helpers/signedArea.ts#signedArea3D.
+
+## Checks
+
+Run npm run check:rules to check this map, guide sizes, assets and empty catches.
+The pull request typecheck includes this check. Cite named exports as path#name.
+Queue builds and tests on Nexus. See tools/nexus/README.md for bundle transfer.
+Once the commit is on Nexus, run these there with the installed runner.
+
+    python3 ~/mira-runner/nexus-queue.py add --here run COMMIT rules -- 'npm run typecheck'
+    python3 ~/mira-runner/nexus-queue.py wait JOB_ID
+
+The runner source is tools/nexus/nexus-queue.py. Request a suite only when authorized.

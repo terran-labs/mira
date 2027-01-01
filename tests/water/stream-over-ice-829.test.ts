@@ -84,7 +84,7 @@ function streamOnLake(volcanics: Volcanics, ground: Ground) {
 
 describe('frozen streams at frozen lakes', () => {
   // 894493 is the reported tarn. On Alpine 4 a stream lies exactly level with its lake throughout.
-  it.each([['alpine', 894493], ['alpine', 4], ['ice', 1], ['ice', 4]] as const)('ends every stream at the lake it meets on %s %i', (planet, seed) => {
+  it.each([['alpine', 894493], ['alpine', 4], ['ice', 1]] as const)('ends every stream at the lake it meets on %s %i', (planet, seed) => {
     applyPlanet(planet, seed, { fresh: true, nameSeed: 1 })
     snapSeaLevel()
     const revision = planet === 'alpine' ? { alpineRevision: 2 } : {}
@@ -97,6 +97,31 @@ describe('frozen streams at frozen lakes', () => {
       expect(level).toBe(0)
       expect(buried).toBe(0)
       expect(bare).toBe(0)
+    } finally { volcanics.dispose() }
+  })
+
+  // The pool a stream starts in is no lake. Its ice and the stream's are one sheet (#1383): in a lake's ice, with the
+  // stream's cut away under it, the pool lay across its own stream as a white slab with straight sides.
+  it.each([4, 526290])('runs a frozen spring on into its stream as one sheet on ice %i', (seed) => {
+    applyPlanet('ice', seed, { fresh: true, nameSeed: 1 })
+    snapSeaLevel()
+    const data = sharedTerrain(seed, currentTerrainSettings()), ground = new HeightSampler(data)
+    const volcanics = new Volcanics(new THREE.Scene(), ground, () => 1, () => 1, new THREE.PerspectiveCamera())
+    try {
+      const view = volcanics as unknown as View, lakes = new AlpineIceGround(), ice = new AlpineIceGround()
+      for (const m of view.meshes) if (m.mesh.material === view.seaIce) lakes.add(m.mesh.geometry); else if (m.mesh.material === view.riverIce) ice.add(m.mesh.geometry)
+      let springs = 0
+      for (const { source, headwater } of data.lava.rivers) {
+        if (!source || !headwater || ice.heightAt(source.x, source.z) === -Infinity) continue
+        springs++
+        expect(lakes.heightAt(source.x, source.z)).toBe(-Infinity)
+        for (let k = 0; k < source.radius + 2; k += 0.5) {
+          const x = source.x + headwater.dirX * k, z = source.z + headwater.dirZ * k
+          expect(ice.heightAt(x, z), `${k} m from the pool's middle`).toBeCloseTo(source.surface, 1)
+          expect(ice.heightAt(x, z)).toBeGreaterThan(ground.heightAt(x, z))
+        }
+      }
+      expect(springs).toBeGreaterThan(0)
     } finally { volcanics.dispose() }
   })
 

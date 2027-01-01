@@ -143,6 +143,8 @@ export class WaterfallMist {
   /** The one mesh ever made: every world and level gives it new geometry and keeps its shader (#943). */
   private made: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicNodeMaterial> | null = null
   private falls: readonly Fall[] = []
+  /** No falls yet: the mesh is only there for the covered entry to build its shaders with. */
+  private idle = false
   private level = -1
   private gravity = 0
   private readonly clock = uniform(0)
@@ -157,9 +159,14 @@ export class WaterfallMist {
 
   get coveredMesh() { return waterfallMist.value > 0 ? this.mesh : null }
 
+  /**
+   * A draw of its own ahead of the world's, for falls that are there. The hidden puff of a world without any needs
+   * none: the covered world draw builds its shaders with the rest (Volcanics.precompileMeshes), and a whole extra
+   * draw at the front held everything else back by about 0.6 s on a phone (#1477).
+   */
   drawCovered(draw: (root: THREE.Mesh) => void): void {
     const mesh = this.coveredMesh
-    if (!mesh) return
+    if (!mesh || this.idle) return
     const visible = mesh.visible, side = mesh.material.side
     try {
       mesh.visible = true
@@ -171,7 +178,11 @@ export class WaterfallMist {
     }
   }
 
-  /** Replace the falls. `tileSize` is the world's wrap width. */
+  /**
+   * Replace the falls. `tileSize` is the world's wrap width. A world without any keeps one hidden
+   * puff: a river a player pours in build mode (#542) can fall at any moment, and the mist must not
+   * build its shaders while they watch.
+   */
   set(falls: readonly Fall[], tileSize: number, level = 3, gravity = 9.81): void {
     this.tile.value = tileSize
     this.invTile.value = tileSize > 0 ? 1 / tileSize : 0
@@ -204,8 +215,9 @@ export class WaterfallMist {
       const drops = Math.min(share - puffs - veil, [0, 0, 0, 28, 54, 84][tier])
       return { puffs, veil, count: puffs + veil + drops }
     })
-    const totalCount = batches.reduce((sum, b) => sum + b.count, 0)
-    if (!totalCount) { this.hide(); return }
+    const planned = batches.reduce((sum, b) => sum + b.count, 0)
+    this.idle = !planned
+    const totalCount = planned || 1
     // Droplets and veils move by this; plain puffs leave it at zero. Every level carries it, so
     // every level draws with the same shader.
     const motion = new Float32Array(totalCount * 3)
@@ -280,7 +292,7 @@ export class WaterfallMist {
     geometry.setAttribute('mistMotion', new THREE.InstancedBufferAttribute(motion, 3))
     const mesh = this.made ??= this.make(geometry)
     if (mesh.geometry !== geometry) { mesh.geometry.dispose(); mesh.geometry = geometry }
-    mesh.visible = waterfallMist.value > 0
+    mesh.visible = !this.idle && waterfallMist.value > 0
     if (this.mesh) return
     this.mesh = mesh
     registerAcrossWater(mesh, 'above')
@@ -502,7 +514,7 @@ export class WaterfallMist {
     if (Number.isFinite(dt) && dt > 0) this.clock.value += dt
     if (!this.mesh || !Number.isFinite(cameraX + cameraY + cameraZ)) return
     const str = waterfallMist.value
-    let show = str > 0
+    let show = str > 0 && !this.idle
     if (show && this.falls.length > 0 && this.tile.value > 0) {
       const tile = this.tile.value
       const halfTile = tile * 0.5

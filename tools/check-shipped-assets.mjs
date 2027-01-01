@@ -15,7 +15,8 @@
 // Exits 1 and lists every offending file with its size. `--allow` exists only so a release
 // can name a file another lane is still removing; it prints what it let through.
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { join, relative, sep } from 'node:path'
+import { gzipSync } from 'node:zlib'
+import { basename, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const GLB = /\.glb$/i
@@ -23,7 +24,13 @@ export const GLB = /\.glb$/i
  * Option C (#783): content-hashed, Vite-emitted, build-generated vehicle geometry GLBs.
  * Must live under assets/vehicles/<slug>.<hash>.glb so stray, unhashed, or public/ models fail.
  */
-export const VEHICLE_GLB = /^assets\/vehicles\/[a-z0-9-]+\.[A-Za-z0-9_-]{8,}\.glb$/
+// Approval is by name. A Cyber review export may pass validation without being in dist.
+export const VEHICLE_MODELS = ['omega-base', 'omega-standard', 'omega-behemoth', 'omega-leviathan', 'omega-tracks', 'cyber-base']
+export const VEHICLE_GLB = new RegExp('^assets/vehicles/(?:' + VEHICLE_MODELS.join('|') + ')\\.[A-Za-z0-9_-]{8,}\\.glb$')
+export const VEHICLE_LIMITS = {
+  maxVehicleGlbBytes: 400 * 1024,
+  maxVehicleGlbGzipBytes: 250 * 1024,
+}
 /**
  * Biome KTX2 PBR terrain packs (#762): content-hashed, Vite-emitted 8-layer compressed texture
  * arrays under assets/terrain/<slug>.<hash>.ktx2 (lazy-loaded per biome, 1 shader binding).
@@ -78,13 +85,13 @@ const GLB_JSON_CHUNK = 0x4e4f534a // "JSON"
  *   - compressed with `EXT_meshopt_compression` (and never `KHR_draco_mesh_compression`)
  * Returns an array of human-readable problem strings (empty when valid).
  */
-export function inspectVehicleGlb(buf) {
+export function inspectVehicleGlb(buf, limits = VEHICLE_LIMITS, gzipBytes) {
   if (!Buffer.isBuffer(buf) || buf.length < 20) return ['truncated or invalid GLB header']
   if (buf.readUInt32LE(0) !== GLB_MAGIC) return ['invalid GLB magic header']
   const version = buf.readUInt32LE(4)
   if (version !== 2) return [`unsupported GLB version ${version} (expected 2)`]
   const totalLen = buf.readUInt32LE(8)
-  if (totalLen < 20 || totalLen > buf.length) return ['GLB declared length exceeds buffer']
+  if (totalLen !== buf.length) return ['GLB length does not match buffer']
   const chunkLen = buf.readUInt32LE(12)
   const chunkType = buf.readUInt32LE(16)
   if (chunkType !== GLB_JSON_CHUNK || 20 + chunkLen > buf.length) return ['missing or truncated GLB JSON chunk']
@@ -98,6 +105,9 @@ export function inspectVehicleGlb(buf) {
   if (!gltf || typeof gltf !== 'object' || Array.isArray(gltf)) return ['GLB JSON root is not an object']
 
   const problems = []
+  if (buf.length > limits.maxVehicleGlbBytes) problems.push(`vehicle GLB exceeds raw ceiling (${buf.length} B)`)
+  gzipBytes ??= gzipSync(buf, { level: 6 }).length
+  if (gzipBytes > limits.maxVehicleGlbGzipBytes) problems.push(`vehicle GLB exceeds gzip ceiling (${gzipBytes} B)`)
   if (Array.isArray(gltf.images) && gltf.images.length > 0) {
     problems.push(`contains ${gltf.images.length} embedded image(s); vehicle GLBs must be texture-free`)
   }
@@ -111,8 +121,23 @@ export function inspectVehicleGlb(buf) {
   if (exts.includes('KHR_draco_mesh_compression')) {
     problems.push('uses forbidden KHR_draco_mesh_compression (use EXT_meshopt_compression)')
   }
-  if (!exts.includes('EXT_meshopt_compression')) {
-    problems.push('missing required EXT_meshopt_compression extension')
+  const required = Array.isArray(gltf.extensionsRequired) ? gltf.extensionsRequired : []
+  for (const ext of ['EXT_meshopt_compression', 'KHR_mesh_quantization']) {
+    if (!exts.includes(ext) || !required.includes(ext)) problems.push(`missing required ${ext} extension`)
+  }
+  // A declaration alone is not compression. Check the byte ranges in the binary payload too.
+  const bin = 20 + chunkLen
+  if (bin + 8 > totalLen || buf.readUInt32LE(bin + 4) !== 0x004e4942
+      || bin + 8 + buf.readUInt32LE(bin) !== totalLen) {
+    problems.push('missing or invalid GLB binary chunk')
+  } else if (!Array.isArray(gltf.bufferViews) || !gltf.bufferViews.length || gltf.bufferViews.some(view => {
+    const packed = view?.extensions?.EXT_meshopt_compression
+    const start = packed?.byteOffset ?? 0
+    return packed?.buffer !== 0 || !Number.isSafeInteger(start) || start < 0
+      || !Number.isSafeInteger(packed.byteLength) || packed.byteLength <= 0
+      || start + packed.byteLength > buf.readUInt32LE(bin)
+  })) {
+    problems.push('missing or invalid EXT_meshopt_compression buffer view')
   }
   return problems
 }
@@ -213,6 +238,20 @@ export function findForbidden(dir, allow = []) {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const args = process.argv.slice(2), allow = []
+  // Blender checks a packed file in staging before replacing any existing asset.
+  if (args[0] === '--vehicle') {
+    const file = args[1]
+    const bytes = readFileSync(file)
+    const gzip = gzipSync(bytes, { level: 6 }).length
+    const problems = inspectVehicleGlb(bytes, VEHICLE_LIMITS, gzip)
+    if (!VEHICLE_MODELS.includes(basename(file, '.glb'))) problems.push('unapproved model name')
+    if (problems.length) {
+      console.error(basename(file), problems.join(', '))
+      process.exit(1)
+    }
+    console.log(JSON.stringify({ model: basename(file), raw: bytes.length, gzip }))
+    process.exit(0)
+  }
   let dir = 'dist'
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--allow') allow.push(args[++i])

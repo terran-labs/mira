@@ -195,8 +195,8 @@ try {
       if (timing) {
         run.frameCost = await page.evaluate(() => new Promise(resolve => {
           const renderer = window.mira.game.renderer
-          const gpuTimer = renderer.hasFeature('timestamp-query')
-          renderer.backend.trackTimestamp = gpuTimer
+          const gpuTimer = window.mira.game.profiler.createGpuTimer(renderer)
+          let timing = false
           const intervals = []
           const draws = []
           const gpu = []
@@ -207,12 +207,15 @@ try {
               intervals.push(now - last)
               draws.push(window.mira.game.performance.drawCalls)
             }
-            if (gpuTimer && !resolving) {
+            if (timing) {
+              timing = false
               resolving = true
-              renderer.resolveTimestampsAsync().then(ms => {
+              gpuTimer.end().then(sample => {
+                const ms = sample?.delta
                 if (Number.isFinite(ms) && ms > 0) gpu.push(ms)
               }).catch(() => {}).finally(() => { resolving = false })
             }
+            if (gpuTimer && !resolving && intervals.length < 150) { gpuTimer.begin(); timing = true }
             last = now
             if (intervals.length < 150) requestAnimationFrame(sample)
             else {

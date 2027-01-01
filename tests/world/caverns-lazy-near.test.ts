@@ -25,9 +25,12 @@ import { Caverns } from '../../src/world/terrain/caves/Caverns'
 import { caveBounce } from '../../src/world/terrain/caves/caveBounce'
 import { horizonSky } from '../../src/world/sky/horizonSky'
 
-/** The cave level meshes precompileMeshes() yields, without the one-triangle crystal warm meshes (#724, #726). */
+/** One-triangle stand-ins that only prepare a shader: finds, crystals (#724, #726) and the near rock's sun shadow (#1130). */
+const STAND_INS = new Set(['cave-finds-warm', 'cave-crystals-warm', 'cave-shadow-warm'])
+
+/** The cave level meshes precompileMeshes() yields, without the stand-ins. */
 function caveLevelMeshes(caverns: { precompileMeshes(): Iterable<THREE.Mesh> }): THREE.Mesh[] {
-  return [...caverns.precompileMeshes()].filter(m => m.name !== 'cave-finds-warm' && m.name !== 'cave-crystals-warm')
+  return [...caverns.precompileMeshes()].filter(m => !STAND_INS.has(m.name))
 }
 
 beforeAll(initPhysics)
@@ -57,7 +60,7 @@ describe('Caverns lazy near-detail materialization (#151)', () => {
       expect(caverns.stats.near).toBeGreaterThan(0)
       expect(caverns.stats.far).toBeGreaterThan(0)
       expect(caverns.stats.collider).toBeGreaterThan(0)
-      expect(physics.colliders.len()).toBe(cavernCount)
+      expect(caverns.solidCaves).toBe(cavernCount)
       expect(caveLevelMeshes(caverns)).toHaveLength(cavernCount * 4)
       caverns.dispose()
       expect(physics.colliders.len()).toBe(0)
@@ -127,7 +130,7 @@ describe('Caverns lazy near-detail materialization (#151)', () => {
       caverns.syncColliders(wrappedX + 40, wrappedZ)
       cam.position.set(wrappedX + 40, 20, wrappedZ)
       caverns.update()
-      expect(physics.colliders.len()).toBe(1)
+      expect(caverns.solidCaves).toBe(1)
       expect(caverns.stats.near).toBeGreaterThan(0)
       expect(caverns.stats.collider).toBeGreaterThan(0)
 
@@ -164,7 +167,7 @@ describe('Caverns lazy near-detail materialization (#151)', () => {
       expect(caveLevelMeshes(caverns)).toHaveLength(2)
 
       caverns.syncColliders(c.centreX + 30, c.centreZ)
-      expect(physics.colliders.len()).toBe(1)
+      expect(caverns.solidCaves).toBe(1)
       expect(caveLevelMeshes(caverns)).toHaveLength(4)
 
       // Dispose leaves zero colliders and zero scene children.
@@ -217,7 +220,7 @@ describe('Caverns lazy near-detail materialization (#151)', () => {
       cam.position.set(c.centreX + 40, c.y + 10, c.centreZ)
       caverns.update()
       expect(caverns.stats.near).toBeGreaterThan(0)
-      expect(physics.colliders.len()).toBe(1)
+      expect(caverns.solidCaves).toBe(1)
 
       caverns.dispose()
       expect(physics.colliders.len()).toBe(0)
@@ -262,7 +265,7 @@ describe('Caverns lazy near-detail materialization (#151)', () => {
         caverns.syncColliders(spawnX, spawnZ, [mover])
       }
       // Urgent approach attaches the prebuilt 2 m fallback collider immediately on the poll tick (#408).
-      expect(physics.colliders.len()).toBe(1)
+      expect(caverns.solidCaves).toBe(1)
       let drain = 0
       while (caverns.hasPendingNearBuild && drain++ < 300) {
         caverns.syncColliders(spawnX, spawnZ, [mover])
@@ -270,7 +273,7 @@ describe('Caverns lazy near-detail materialization (#151)', () => {
       expect(caverns.hasPendingNearBuild).toBe(false)
       expect(caverns.stats.near).toBeGreaterThan(0)
       expect(caverns.stats.collider).toBeGreaterThan(0)
-      expect(physics.colliders.len()).toBe(1)
+      expect(caverns.solidCaves).toBe(1)
 
       let colX = NaN
       let colZ = NaN

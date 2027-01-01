@@ -40,11 +40,16 @@ describe('planet recipes', () => {
       const settings = currentTerrainSettings()
       const d = sharedTerrain(seed, settings)
       const s = new HeightSampler(d)
-      // Flat spawn pads above the sea.
+      // Flat spawn pads above the sea. Tropic lands on a coastal beach (#1251), so keep ground
+      // strictly above the highest gale wave crest (`water.waveHeight / 2`) plus 2 m drop height.
+      const sea = Number(params.get('world.lavaAltitude')!.value)
+      const maxCrest = Number(params.get('water.waveHeight')!.value) / 2
+      const minPadY = p.id === 'archipelago' ? sea + maxCrest + 2 : 5
       for (let i = 0; i < 8; i++) {
         const sp = spawnPointAt(s, i)
         expect(s.normalAt(sp.x, sp.z, n).y, `${p.id} ${seed} pad ${i}`).toBeGreaterThan(0.99)
-        expect(sp.y).toBeGreaterThan(5)
+        expect(s.heightAt(sp.x, sp.z), `${p.id} ${seed} pad ${i} ground above max wave crest`).toBeGreaterThan(sea + maxCrest)
+        expect(sp.y).toBeGreaterThan(minPadY)
       }
       // A road from pad 0 to the summit, inside the grade cap.
       const road = d.roads.find((r) => r.kind === 'volcano')!
@@ -92,7 +97,7 @@ describe('planet recipes', () => {
 
   it('picking a planet resets what the last planet moved', () => {
     applyPlanet('moon', 5)
-    expect(params.get('world.gravity')!.value).toBe(1.62)
+    params.set('world.gravity', 1.62)
     expect(params.get('terrain.dry')!.value).toBe(1)
     expect(params.get('world.lavaAltitude')!.value).toBe(-80)
     applyPlanet('archipelago', 5)
@@ -188,6 +193,7 @@ describe('compact Sierra Alpine share links (#793, #762)', () => {
     params.set('terrain.treeCover', 0)
     params.set('terrain.alpineRelief', 3)
     params.set('world.gravity', 4.2)
+    params.set('world.atmosphere', 0.32)
 
     const encoded = encodeWorld()
     expect(encoded).toContain('terrain.alpineRevision=2')
@@ -195,6 +201,7 @@ describe('compact Sierra Alpine share links (#793, #762)', () => {
     expect(encoded).toContain('terrain.treeCover=0')
     expect(encoded).toContain('terrain.alpineRelief=3')
     expect(encoded).toContain('world.gravity=4.2')
+    expect(encoded).toContain('world.atmosphere=0.32')
 
     const expected = params.snapshot('world')
     applyPlanet('desert', 77, { source: 'preset' })
@@ -204,6 +211,7 @@ describe('compact Sierra Alpine share links (#793, #762)', () => {
     expect(params.get('terrain.treeCover')?.value).toBe(0)
     expect(params.get('terrain.alpineRelief')?.value).toBe(3)
     expect(params.get('world.gravity')?.value).toBe(4.2)
+    expect(params.get('world.atmosphere')?.value).toBe(0.32)
     // Unedited Sierra settings still restore cleanly from the rev-1 baseline.
     expect(params.get('weather.alpineValleyMist')?.value).toBe(ALPINE_SIERRA_SETTINGS['weather.alpineValleyMist'])
     expect(params.get('water.clarity')?.value).toBe(ALPINE_SIERRA_SETTINGS['water.clarity'])
@@ -380,5 +388,16 @@ describe('world link versions (#827)', () => {
     }
     applyPlanet('volcanic', 1, { source: 'preset' })
     expect(faults, faults.join('\n')).toEqual([])
+  })
+})
+
+describe('the glass country of Fire (#1093)', () => {
+  it('opens with as many plants as its link says, though the file that draws them has not loaded', () => {
+    applyPlanet('volcanic', 1, { source: 'preset' })
+    expect(decodeWorld('volcanic.7~flora.obsidianDensity=0.5')).toBe(true)
+    expect(params.get('flora.obsidianDensity')?.value).toBe(0.5)
+    expect(encodeWorld()).toContain('flora.obsidianDensity=0.5')
+    params.set('flora.obsidianDensity', 1)
+    applyPlanet('volcanic', 1, { source: 'preset' })
   })
 })

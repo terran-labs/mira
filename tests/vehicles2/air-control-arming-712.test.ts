@@ -89,7 +89,7 @@ describe('air attitude arming (#712)', () => {
         v.input.brakes = false
         h.step(v)
         const pitch = v.airAttitude!.pitch
-        if (gyroFlies) expect(Math.sign(pitch), `${from} -> ${to}`).toBe(Math.sign(to))
+        if (gyroFlies) expect(Math.sign(pitch), `${from} -> ${to}`).toBe(-Math.sign(to))
         else expect(pitch).toBe(0)
       } finally { dispose() }
     }
@@ -101,7 +101,7 @@ describe('air attitude arming (#712)', () => {
       run(h, v, FIXED_DT, 0)
       v.input.y = 1
       h.step(v)
-      if (gyroFlies) expect(v.airAttitude!.pitch).toBeGreaterThan(0)
+      if (gyroFlies) expect(v.airAttitude!.pitch).toBeLessThan(0)
       else expect(v.airAttitude!.pitch).toBe(0)
     } finally { dispose() }
   })

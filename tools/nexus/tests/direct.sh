@@ -2,6 +2,7 @@
 # direct.sh <nexus-queue.py>: a runner script called by hand is refused and prints the `add` line to use; the
 # same script started by the queue runs; and a cost run treats a live job that took a lane slot beside the
 # queue as a job ahead of it. In a throwaway home folder.
+. "$(dirname "$0")/own-folder.sh"
 NEW="$1"; SRC="$(cd "$(dirname "$1")" && pwd)"; H="$(mktemp -d)"; REAL_HOME="$HOME"
 export NEXUS_FAST_SLOTS=0  # the fast lane has its own test
 export NEXUS_NIGHT=off  # the night has its own test (night.sh)
@@ -11,7 +12,7 @@ printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 85 1 1 1\\n"\n' > "$H/b
 git init -q "$H/mira"; git -C "$H/mira" -c user.name=t -c user.email=t@t commit -q --allow-empty -m a; A=$(git -C "$H/mira" rev-parse HEAD)
 
 # Part one: the real scripts, called by hand.
-cp "$NEW" "$SRC/nexus_short.py" "$H/"  # to ask it a question, further down
+cp "$NEW" "$SRC"/nexus_*.py "$H/"  # to ask it a question, further down
 cp "$SRC"/nexus-*.sh "$SRC"/heavy.py "$SRC"/legacy_env.py "$H/mira-runner/"
 R="$H/mira-runner"
 try() { local name="$1"; shift; "$@" > "$H/$name.out" 2>&1; echo "$?" > "$H/$name.rc"; }
@@ -104,5 +105,7 @@ checks = {
 for name, ok in checks.items():
     print('ok  ' if ok else 'FAIL', name)
 print('DIRECT TEST', 'PASS' if all(checks.values()) else 'FAIL', f'{sum(checks.values())}/{len(checks)}')
+sys.exit(not all(checks.values()))
 PY
-export HOME="$REAL_HOME"
+RC=$?; export HOME="$REAL_HOME"
+exit $RC

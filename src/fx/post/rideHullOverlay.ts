@@ -15,10 +15,10 @@
 import * as THREE from 'three/webgpu'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import {
-  Fn, If, abs, clamp, float, getViewPosition, length, max, min, mix, renderOutput,
-  smoothstep, step, texture, uniform, uv, vec2, vec3, vec4,
+  Fn, If, abs, clamp, float, getViewPosition, int, ivec2, max, min, renderOutput,
+  smoothstep, step, texture, textureSize, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
-import { RIDE_HULL_LAYER, rideOverlayState } from '../../vehicles/effects/rideOverlayState'
+import { RIDE_HULL_LAYER, RIDE_VIGNETTE_INNER_DEFAULT, rideOpacity, rideOverlayState } from '../../vehicles/effects/rideOverlayState'
 import { registerCoveredPassNode } from '../../core/coveredPipelines'
 
 type N = any // TSL node
@@ -37,7 +37,6 @@ function makeDummyColor(): THREE.DataTexture {
 function makeDummyDepthTarget(): { target: THREE.RenderTarget; depth: THREE.DepthTexture } {
   const depth = new THREE.DepthTexture(1, 1)
   depth.name = 'ride-hull-dummy-depth'
-  depth.isRenderTargetTexture = true
   depth.wrapS = THREE.ClampToEdgeWrapping
   depth.wrapT = THREE.ClampToEdgeWrapping
   // Attach to a 1x1 single-sample RenderTarget (samples: 0) so WebGPU never infers
@@ -92,10 +91,8 @@ const rideDepthJump = Fn(([zC, aNbr, pNbr, dNbr, projInv, curMax]: [N, N, N, N, 
 })
 
 /** Pure radial screen-space vignette hull alpha (`rideA * solid * (1 - vignetteClear)`). */
-const rideHullAlpha = Fn(([at, rideA, solid, centreClear, edgeClear]: [N, N, N, N, N]) => {
-  const r = length(at.sub(0.5).mul(vec2(2, 2))).min(1)
-  const vignetteClear = mix(centreClear, edgeClear, smoothstep(0, 1, r))
-  return rideA.mul(solid).mul(float(1).sub(vignetteClear))
+const rideHullAlpha = Fn(([at, rideA, solid, centreClear, edgeClear, vignetteInner]: [N, N, N, N, N, N]) => {
+  return rideA.mul(rideOpacity(at, solid, centreClear, edgeClear, vignetteInner))
 }).setLayout({
   name: 'rideHullAlpha',
   type: 'float',
@@ -105,6 +102,7 @@ const rideHullAlpha = Fn(([at, rideA, solid, centreClear, edgeClear]: [N, N, N, 
     { name: 'solid', type: 'float' },
     { name: 'centreClear', type: 'float' },
     { name: 'edgeClear', type: 'float' },
+    { name: 'vignetteInner', type: 'float' },
   ],
 })
 
@@ -115,6 +113,7 @@ function createRideOverlayUniforms(dummyColor: THREE.DataTexture, dummyDepth: TH
     contour: uniform(0),
     centreClear: uniform(0),
     edgeClear: uniform(0),
+    vignetteInner: uniform(RIDE_VIGNETTE_INNER_DEFAULT),
     contourColor: uniform(new THREE.Color(0xffffff)),
     dpr: uniform(1),
     invSize: uniform(new THREE.Vector2(1 / 1280, 1 / 720)),
@@ -125,6 +124,18 @@ function createRideOverlayUniforms(dummyColor: THREE.DataTexture, dummyDepth: TH
 }
 
 export type RideOverlayUniforms = ReturnType<typeof createRideOverlayUniforms>
+
+// Three r188 leaves the implicit dimensions of a depth sample inside a typed Fn
+// at zero in WGSL. Every pixel then reads the top-left texel, so turning past a
+// roof pillar switches the whole hull's occlusion. Read the live size here and
+// clamp the contour taps at the texture border, including after a resize (#1452).
+function rideDepthSampler(u: RideOverlayUniforms) {
+  return Fn(([at]: [N]) => {
+    const size = vec2(textureSize(u.depthTex, int(0))).toConst()
+    const pixel = ivec2(clamp(at.mul(size), vec2(0), size.sub(1)))
+    return u.depthTex.load(pixel).r
+  }, { at: 'vec2', return: 'float' })
+}
 
 export interface RideCompositeOptions {
   /** World scene depth sampler at UV (omitted in ?post=off direct fallback where no scene depth exists). */
@@ -169,8 +180,6 @@ export function buildRideOverlayLayerNode(
 ): N {
   const projInv = opts.projInv ?? u.projInv
   const invExposure = float(opts.invExposure ?? 1)
-  // Both ride-hull-color and ride-hull-depth use ClampToEdgeWrapping (and WebGPU depth textureLoad
-  // already clamps via tsl_coord_clampS_clampT_2d), so explicit clamp(at, 0, 1) is redundant (#151).
   const sampleCol = (at: N): N => (u.colorTex as N).sample(at).level(float(0))
   const atHull = (depth: N) => {
     if (!opts.cloudAtHull && !opts.waterAtHull) return { cloud: vec4(0), water: float(1) }
@@ -191,7 +200,7 @@ export function buildRideOverlayLayerNode(
     // never reuses a stale WGSL nodeUniform binding for u.depthTex or u.colorTex while still
     // emitting textureLoad + textureDimensions once per pipeline instead of 14x inline.
     const sampleColA = Fn(([at]: [N]) => (u.colorTex as N).sample(at).level(float(0)).a, { at: 'vec2', return: 'float' })
-    const sampleDep = Fn(([at]: [N]) => (u.depthTex as N).sample(at).level(float(0)).r, { at: 'vec2', return: 'float' })
+    const sampleDep = rideDepthSampler(u)
     const foldDepthIfHit = Fn(([curD, aNbr, pNbr]: [N, N, N]) => {
       const out = float(curD).toVar()
       If(aNbr.greaterThan(0.5), () => { out.assign(closerDepth(out, sampleDep(pNbr))) })
@@ -218,7 +227,7 @@ export function buildRideOverlayLayerNode(
               unoccluded.assign(step(rideD, sceneD.add(1e-4)))
             }
           }
-          const hullAlpha = rideHullAlpha(p, rideC.a, u.solid, u.centreClear, u.edgeClear).mul(unoccluded)
+          const hullAlpha = rideHullAlpha(p, rideC.a, u.solid, u.centreClear, u.edgeClear, u.vignetteInner).mul(unoccluded)
           If(hullAlpha.greaterThan(0.001), () => {
             const { cloud, water } = atHull(rideD)
             coverage.assign(hullAlpha.mul(float(water)))
@@ -334,7 +343,7 @@ export function buildRideOverlayLayerNode(
           }
 
           // Radial screen-space vignette clear (centreClear -> edgeClear).
-          const hullAlpha = rideHullAlpha(p, rideC.a, u.solid, u.centreClear, u.edgeClear).mul(unoccluded)
+          const hullAlpha = rideHullAlpha(p, rideC.a, u.solid, u.centreClear, u.edgeClear, u.vignetteInner).mul(unoccluded)
 
           If(unoccluded.greaterThan(0.001), () => {
             const { cloud, water } = atHull(hullD)
@@ -370,7 +379,7 @@ export function buildRideFallbackFragmentNode(
   const sampleCol = (at: N): N => (u.colorTex as N).sample(at).level(float(0))
   return Fn(() => {
     const sampleColA = Fn(([at]: [N]) => (u.colorTex as N).sample(at).level(float(0)).a, { at: 'vec2', return: 'float' })
-    const sampleDep = Fn(([at]: [N]) => (u.depthTex as N).sample(at).level(float(0)).r, { at: 'vec2', return: 'float' })
+    const sampleDep = rideDepthSampler(u)
     const res = vec4(0, 0, 0, 0).toVar()
     const p = uv().toVar()
     const rideC = sampleCol(p).toVar()
@@ -379,7 +388,7 @@ export function buildRideFallbackFragmentNode(
     // 1 texture fetch per pixel across both empty sky and solid hull.
     If(u.contour.lessThanEqual(0.001), () => {
       If(rideC.a.greaterThan(0.001), () => {
-        const hullA = rideHullAlpha(p, rideC.a, u.solid, u.centreClear, u.edgeClear)
+        const hullA = rideHullAlpha(p, rideC.a, u.solid, u.centreClear, u.edgeClear, u.vignetteInner)
         const mappedHull = renderOutput(vec4(rideC.rgb, 1), toneMap, colorSpace).rgb
         res.assign(vec4(mappedHull.mul(hullA), clamp(hullA, 0, 1)))
       })
@@ -433,7 +442,7 @@ export function buildRideFallbackFragmentNode(
         const contourMask = max(outerEdge, depthEdge).toVar()
         const haloMask = clamp(max(contourMask, farMaxA.sub(rideC.a).max(0).mul(0.85)), 0, 1)
 
-        const hullA = rideHullAlpha(p, rideC.a, u.solid, u.centreClear, u.edgeClear).toVar()
+        const hullA = rideHullAlpha(p, rideC.a, u.solid, u.centreClear, u.edgeClear, u.vignetteInner).toVar()
         const mappedHull = renderOutput(vec4(rideC.rgb, 1), toneMap, colorSpace).rgb
 
         const haloA = haloMask.mul(u.contour).mul(0.52).toVar()
@@ -547,7 +556,6 @@ export class RideHullOverlayPass {
       const depthTex = new THREE.DepthTexture(w, h)
       depthTex.name = 'ride-hull-depth'
       depthTex.type = depthType
-      depthTex.isRenderTargetTexture = true
       depthTex.wrapS = THREE.ClampToEdgeWrapping
       depthTex.wrapT = THREE.ClampToEdgeWrapping
       stampSwappableTexture(rt.texture, false)
@@ -589,6 +597,7 @@ export class RideHullOverlayPass {
     u.contour.value = rideOverlayState.contour
     u.centreClear.value = rideOverlayState.centreClear
     u.edgeClear.value = rideOverlayState.edgeClear
+    u.vignetteInner.value = rideOverlayState.vignetteInner
     u.contourColor.value.copy(rideOverlayState.contourColor)
     u.dpr.value = renderer.getPixelRatio()
     u.projInv.value.copy(camera.projectionMatrixInverse)
@@ -692,7 +701,7 @@ export class RideHullOverlayPass {
   }
 
   /**
-   * Warm the `?post=off` / Minimal direct-canvas fallback quad asynchronously behind cover at
+   * Warm the `?post=off` direct-canvas fallback quad asynchronously behind cover at
    * 1x1 viewport with dummy transparent textures (zero visible output, zero hull target allocation, #782).
    */
   warmFallback(renderer: THREE.WebGPURenderer): void {
@@ -725,7 +734,7 @@ export class RideHullOverlayPass {
   }
 
   /**
-   * Direct-canvas fallback composite when PostChain is off (?post=off, Minimal, or postChain === null).
+   * Direct-canvas fallback composite when PostChain is off (?post=off, or postChain === null).
    * Renders the isolated hull buffer, then blends a single fullscreen quad onto the canvas.
    */
   renderFallback(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera): void {

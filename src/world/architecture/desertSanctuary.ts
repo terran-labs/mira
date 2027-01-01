@@ -18,6 +18,7 @@
  *                                Buckminster Fuller oasis biosphere greenhouse domes + spiral ramp
  */
 import {
+  DOME_LANE,
   type ArchPalette,
   type ArchPrimitive,
   type BiosphereSpec,
@@ -616,11 +617,12 @@ function buildStarPavilionBiosphere(seed: number, palette: ArchPalette): SpaceBa
   const bioA0 = baseYaw + Math.PI * 0.5
   const bioA1 = baseYaw - Math.PI * 0.5
   const rampEndA = baseYaw + chirality * Math.PI * 0.82
+  const terraceThickness = 1.1
   primitives.push({
     kind: 'deck',
     x: 0, y: upperY, z: 0,
     radius: upperOuterR, innerRadius: upperInnerR,
-    sides: 24, thickness: 1.1, columns: 8, glowRim: true,
+    sides: 24, thickness: terraceThickness, columns: 8, glowRim: true,
     guardRails: true,
     railOpenings: [
       { angle: bioA0, halfArc: 0.30 },
@@ -629,21 +631,26 @@ function buildStarPavilionBiosphere(seed: number, palette: ArchPalette): SpaceBa
     ],
   })
 
-  // Twin monumental pointed ogee pishtaq gateways on the front & rear ground approaches
+  // Fit the curved crown under the ring. The rectangular pishtaq and its lantern
+  // need more headroom. Keep the same outer span so site selection stays put.
+  const gateY = 0.35
+  const frameWidth = 1.4
+  const crownRise = frameWidth * 0.75 // emitOgeeArch, unframed profile
+  const gateHeight = upperY - terraceThickness - gateY - crownRise - 0.15
   for (const end of [0, Math.PI]) {
     const a = baseYaw + end
     primitives.push({
       kind: 'ogee-arch',
       x: Math.cos(a) * (domeR + 6.4),
-      y: 0.35,
+      y: gateY,
       z: Math.sin(a) * (domeR + 6.4),
       yaw: -a + Math.PI * 0.5,
-      halfSpan: 5.8,
-      height: 9.8,
+      halfSpan: 8.3 - frameWidth,
+      height: gateHeight,
       depth: 3.0,
-      frameWidth: 2.5,
-      pishtaq: true,
-      lantern: true,
+      frameWidth,
+      pishtaq: false,
+      lantern: false,
       horseshoe: true,
     })
   }
@@ -695,7 +702,7 @@ function buildStarPavilionBiosphere(seed: number, palette: ArchPalette): SpaceBa
     primitives.push({
       kind: 'dome',
       x: bx, y: upperY + 0.1, z: bz,
-      radius: bioR,
+      radius: bioDeckR - DOME_LANE,
       subdivisions: bIdx === 0 ? 3 : 2,
       haloRing: true,
       biosphere: makeOasisBiosphere(next, seed ^ (0x5460 + bIdx * 331), bioR, palette.mist),

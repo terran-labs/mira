@@ -6,11 +6,14 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { seaLeadWidth } from '../../shared/seaLeadParams'
+import type { ArchSite } from '../../src/world/arch/contract'
 import { applyPlanet } from '../../src/world/planets'
 import { GLIDE_SECONDS, seaLevel, seaSettled, setSeaClock, snapSeaLevel } from '../../src/world/seaLevel'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { seaLeadEdgeFromSlots, updateSeaLeadSlots } from '../../src/world/terrain/seaIce'
-import { leadEdgeAt } from '../../src/world/terrain/seaLeads'
+import { generateTerrain, type GenerateOptions } from '../../src/world/terrain/generate'
+import { SCULPT } from '../../src/world/terrain/sculpt'
+import { iceTopGrid, leadEdgeAt } from '../../src/world/terrain/seaLeads'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -42,6 +45,23 @@ describe('the leads while the sea moves', () => {
     expect(keeper.lift).toBe(0)
   })
 
+  it('leave the same solid ice under a moved arch for a driver here and one arriving', () => {
+    const site = (x: number, z: number): ArchSite => ({ pose: { p: [x, 12, z], n: [0, 0, 1], up: [0, 1, 0] }, groundY: 0, wet: false })
+    const made = { ...sharedTerrain(SEED, currentTerrainSettings()), worldArch: site(0, 0) }
+    const here = new LeadKeeper(), arriving = new LeadKeeper()
+    here.sync({ ...made, made }, 1, true)
+    const [x, z] = here.plan.caps
+    expect(leadEdgeAt(here.plan, x, z)).toBeLessThan(0)
+    // The terrain reuses the unshaped ground and writes the new site onto it.
+    made.worldArch = site(x, z)
+    const next = { ...made, made }
+    here.sync(next, 2, true)
+    arriving.sync(next, 2, true)
+    expect(leadEdgeAt(here.plan, x, z)).toBeGreaterThan(0)
+    expect(here.plan.caps).toEqual(arriving.plan.caps)
+    expect(Buffer.from(here.tops!.buffer).equals(Buffer.from(arriving.tops!.buffer))).toBe(true)
+  })
+
   it('are planned at once for a new world or a new shape', () => {
     const data = sharedTerrain(SEED, currentTerrainSettings()), keeper = new LeadKeeper()
     keeper.sync(data, 1, true)
@@ -58,6 +78,39 @@ describe('the leads while the sea moves', () => {
     expect(keeper.plan.count).toBe(0)
     expect(Number.isFinite(keeper.plan.sea)).toBe(true)
     expect(keeper.lift).toBe(0)
+  })
+})
+
+describe('the leads while somebody shapes the world (#542)', () => {
+  // Bug caught: every stroke of a brush, anywhere on Glacial, laid the leads out again from the shaped ground. They moved
+  // under whoever stood on the ice, and the animals beside them with them.
+  it('stay where the world as it was made has them, and only the ice over shaped ground is cut again', () => {
+    const settings = currentTerrainSettings(), plain = sharedTerrain(SEED, settings), keeper = new LeadKeeper()
+    keeper.sync(plain, 1, true)
+    const { plan, tops } = keeper, cut = tops!, half = plain.size / 2
+    let open = { x: 0, z: 0, edge: Infinity }, solid = { x: 0, z: 0, edge: -Infinity }
+    for (let x = -half + 100; x < half - 100; x += 8) for (let z = -half + 100; z < half - 100; z += 8) {
+      const edge = leadEdgeAt(plan, x, z)
+      if (edge < open.edge) open = { x, z, edge }
+      if (edge > solid.edge) solid = { x, z, edge }
+    }
+    const raised = (at: { x: number; z: number }) => generateTerrain(SEED, settings, { made: true, sculpt: [{ t: SCULPT.raise, x: at.x, z: at.z, r: 24, a: 9 }] } as unknown as GenerateOptions)
+    expect(solid.edge, 'metres from the hill to the nearest lead').toBeGreaterThan(40)
+    const far = raised(solid)
+    expect(far.heights.some((h, i) => h !== plain.heights[i]), 'a hill to speak of').toBe(true)
+    expect(keeper.sync(far, 2, true), 'a hill far from every lead').toBe(false)
+    expect(keeper.plan).toBe(plan)
+    expect(keeper.tops).toBe(tops)
+    const near = raised(open)
+    expect(keeper.sync(near, 3, true), 'a hill in a lead').toBe(true)
+    expect(keeper.plan).toBe(plan)
+    expect(keeper.tops).not.toBe(tops)
+    expect(Buffer.from(keeper.tops!.buffer).equals(Buffer.from(iceTopGrid(near, plan).buffer)), 'the ice as a fresh cut has it').toBe(true)
+    expect(keeper.sync(near, 3, true)).toBe(false)
+    // Its last stroke taken back, a world is the one that was made, though a new copy of it.
+    expect(keeper.sync(structuredClone(plain), 4, true)).toBe(true)
+    expect(keeper.plan).toBe(plan)
+    expect(Buffer.from(keeper.tops!.buffer).equals(Buffer.from(cut.buffer)), 'the ice as it was').toBe(true)
   })
 })
 

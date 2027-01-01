@@ -73,8 +73,8 @@ describe('mode system detached and invalid Rapier body guards', () => {
 
   it('TagMarker hides when its target vehicle is detached', () => {
     const scene = new THREE.Scene()
-    const marker = new TagMarker({ scene } as never)
-    const target = { detached: false, object: new THREE.Object3D() }
+    const marker = new TagMarker({ scene, camera: new THREE.PerspectiveCamera() } as never)
+    const target = { detached: false, object: new THREE.Object3D(), zorb: { active: false } }
     target.object.position.set(10, 5, 20)
     marker.target = target as never
 

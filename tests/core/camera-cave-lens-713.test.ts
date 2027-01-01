@@ -1,8 +1,8 @@
 /**
  * Issue 713: the chase and orbit cameras saw through a cave's wall (Archipelago 8526, v26.12.1409).
  *
- * What must stay true: in every kind of cave (hillside caverns, through tunnels, spring outlets,
- * volcano chambers, lava tubes, submarine caves, coastal grottos and welded spring caves), with
+ * What must stay true: in every kind of cave (hillside caverns, through tunnels,
+ * volcano chambers, lava tubes, submarine caves and coastal grottos), with
  * the vehicle on the lane or in the chamber and the camera orbited through every yaw, a spread of
  * pitches and zooms, at desktop and phone aspect, the lens and all four corners of its near plane
  * are in the open cavity: reachable from the vehicle without crossing rock, and with no rock
@@ -28,7 +28,6 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
-import { SpringCaves } from '../../src/world/terrain/SpringCaves'
 import { Caverns } from '../../src/world/terrain/caves/Caverns'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
@@ -93,10 +92,9 @@ function buildWorld(planet: string, seed: number) {
   const look = createTerrainMaterial(), rock = createCaveRock(look)
   const scene = new THREE.Scene()
   const caverns = new Caverns(scene, physics, ground, undefined, look, rock)
-  const springs = new SpringCaves(scene, physics, ground, undefined, look, rock)
   createTerrainCollider(physics, data, 0, 0)
   physics.step()
-  const free = () => { caverns.dispose(); springs.dispose(); rock.dispose(); look.dispose(); physics.free() }
+  const free = () => { caverns.dispose(); rock.dispose(); look.dispose(); physics.free() }
   return { data, ground, physics, free }
 }
 
@@ -125,11 +123,6 @@ function spots(data: ReturnType<typeof generateTerrain>, ground: HeightSampler, 
       toWorld(c, s, centreline(c, s), w)
       add(kind, w.x, w.z)
     }
-  }
-  for (const sc of (data.caves ?? []).slice(0, 3)) {
-    const back = sc.poolCenterBack
-    add('spring-cave', sc.x - sc.dirX * back, sc.z - sc.dirZ * back)
-    add('spring-cave', sc.x - sc.dirX * back * 0.5, sc.z - sc.dirZ * back * 0.5)
   }
   return out
 }
@@ -214,7 +207,7 @@ describe('the chase and orbit lens stays in the open cavity in every cave (#713)
   // Every kind of enclosed space must actually have been visited, or the test proves nothing.
   it('the worlds that ran put the camera in a cave', () => { expect(kinds.size).toBeGreaterThan(0) })
   it.runIf(LONG_SWEEPS)(sweepName(true, 'the worlds above put the camera in every cave kind'), () => {
-    for (const kind of ['cavern', 'through-tunnel', 'spring-outlet', 'volcano-chamber', 'lava-tube', 'submarine', 'grotto', 'spring-cave']) {
+    for (const kind of ['cavern', 'through-tunnel', 'volcano-chamber', 'lava-tube', 'submarine', 'grotto']) {
       expect([...kinds], `no ${kind} visited`).toContain(kind)
     }
   })

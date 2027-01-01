@@ -57,7 +57,9 @@ function wheelSurfaces(node: T.Object3D, width: number, fitWidth: boolean): Whee
   if (cached) return cached
 
   const baked = bakeGlbNode(node, null, 'omega-wheel')
-  const radialScale = OMEGA.wheelRadius / outerRadius(baked)
+  const radius = outerRadius(baked)
+  if (!(radius > 0 && Number.isFinite(radius))) throw new Error('Omega wheel has no usable tread')
+  const radialScale = OMEGA.wheelRadius / radius
   let axialScale = 1 / width
   if (fitWidth) {
     const box = new T.Box3().setFromObject(baked)
@@ -76,6 +78,7 @@ function wheelSurfaces(node: T.Object3D, width: number, fitWidth: boolean): Whee
   const distinctRoles: string[] = []
   for (const entry of raw) if (!distinctRoles.includes(entry.role)) distinctRoles.push(entry.role)
   const tyreIdx = distinctRoles.indexOf('tyre')
+  if (!fitWidth && tyreIdx < 0) throw new Error('Omega wheel has no tyre')
   let surfaces: WheelSurface[] = []
   if (tyreIdx >= 0 && distinctRoles.length >= 2 && distinctRoles.length <= 4) {
     const orderedRoles = ['tyre', ...distinctRoles.filter(r => r !== 'tyre')]
@@ -194,6 +197,9 @@ export class OmegaWheels {
 
   /** True once the shared industrial track-pod GLB has replaced the headless fallback links. */
   get hasGlbPods(): boolean { return this.glbPods.length > 0 }
+  get mounted(): boolean {
+    return this.gear === 'tracks' ? this.glbPods.length === this.count : this.mirrored && this.meshes.length > 0
+  }
 
   /**
    * Find each wheel surface's contact points now, at mounting, not on the first seated frame. Only
@@ -295,9 +301,19 @@ export class OmegaWheels {
   private wheel(b: Batch, rubber: T.Material, steel: T.Material, knobbly: boolean): void {
     const r = OMEGA.wheelRadius, w = OMEGA.wheelWidth, side: [number, number, number] = [0, 0, Math.PI / 2]
     b.add(rubber, new T.CylinderGeometry(r, r, w, 24, 1, true), [0, 0, 0], side)
+    // Inward-facing inner rim barrel sealing the recess between the two sidewall rings (#1280).
+    const innerBarrel = new T.CylinderGeometry(r * 0.6, r * 0.6, w, 24, 1, true)
+    const idx = innerBarrel.index!
+    for (let i = 0; i < idx.count; i += 3) {
+      const b1 = idx.getX(i + 1)
+      idx.setX(i + 1, idx.getX(i + 2))
+      idx.setX(i + 2, b1)
+    }
+    innerBarrel.computeVertexNormals()
+    b.add(rubber, innerBarrel, [0, 0, 0], side)
     for (const end of [-1, 1]) {
       b.add(rubber, new T.RingGeometry(r * 0.6, r, 24), [end * w / 2, 0, 0], [0, end * Math.PI / 2, 0])
-      // The rim's dark barrel, set in from the sidewall.
+      // The rim's dark backing disc, set in from the sidewall.
       b.add(rubber, new T.CylinderGeometry(r * 0.6, r * 0.6, 0.02, 16), [end * (w / 2 - 0.05), 0, 0], side)
       b.add(steel, new T.CylinderGeometry(0.1, 0.1, 0.04, 10), [end * (w / 2 - 0.03), 0, 0], side)
       for (let s = 0; s < 5; s++) {

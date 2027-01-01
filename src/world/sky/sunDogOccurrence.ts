@@ -5,9 +5,9 @@
  * them into a memorable, physically grounded atmospheric event rather than an always-on effect:
  *
  *  - Per-world atmospheric ice-crystal affinity (`SUNDOG_WORLD_AFFINITY`, indexed by
- *    `terrain.look`): cold diamond-dust and alpine worlds have the highest chance, temperate/dry
- *    worlds see them rarely on cirrus days, and hot volcanic / obsidian / airless worlds stay 0
- *    unless explicitly overridden.
+ *    `terrain.look`): only the frozen Ice moon and cold Alpine have one of their own. Every other
+ *    world stays 0 unless explicitly overridden (the owner, 27 December 2026, #1467: "only shown
+ *    when physically atmospherically appropriate").
  *  - Deterministic per-day weather windows seeded by `(worldSeed, look, day)` so every player in
  *    a room sees the same event, with smooth Hermite fade-in and fade-out inside the sunlit part
  *    of the day (zero step popping across day boundaries).
@@ -38,15 +38,15 @@ export const SUNDOG_DEFAULT_FREQUENCY = 0.5
  */
 export const SUNDOG_WORLD_AFFINITY: readonly number[] = [
   0.00, // 0 Volcanic: hot ash and magma plumes; absent unless forced (frequency = 1)
-  0.10, // 1 Desert: dry warm air; rare high-altitude cirrus ice wisps
+  0.00, // 1 Desert: hot dry air (#1467)
   0.36, // 2 Alpine: cold mountain peaks and crisp high air
-  0.12, // 3 Archipelago: mild maritime air; occasional high trade-wind cirrus
+  0.00, // 3 Archipelago: warm maritime air (#1467)
   0.48, // 4 Ice moon: diamond-dust air; highest chance while still leaving clear days
   0.00, // 5 Obsidian: hot volcanic glass and dark ash smoke; absent unless forced
-  0.08, // 6 Badlands: dry warm canyon air; rare high cirrus
+  0.00, // 6 Badlands: warm dry canyon air (#1467)
   0.00, // 7 Moon: airless vacuum (also zeroed by air === 0)
-  0.06, // 8 Mire (Swamp): warm humid lowlands; very rare high cirrus
-  0.14, // 9 Mars (Ares IV): freezing thin air with faint high Martian ice wisps
+  0.00, // 8 Mire (Swamp): warm humid lowlands (#1467)
+  0.00, // 9 Mars (Ares IV): cold enough, but rovers have only photographed one ice halo there (Lemmon et al. 2022, #1467)
 ]
 
 /** Natural per-day Sun Dog affinity for a world `terrain.look` index (0 for unknown or ineligible). */
@@ -57,7 +57,7 @@ export function sunDogWorldAffinity(look: number): number {
 
 /**
  * Effective per-day occurrence chance (0..1) for a world at a given `weather.sunDogFrequency`.
- * Worlds with zero natural affinity (Volcanic, Obsidian, Moon) remain 0 across the natural slider
+ * Worlds with zero natural affinity (all but Ice and Alpine) remain 0 across the natural slider
  * range and only respond to explicit full-on override (`frequency` approaching 1).
  */
 export function sunDogDayChance(look: number, frequency: number): number {

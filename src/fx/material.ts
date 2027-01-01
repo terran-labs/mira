@@ -4,15 +4,17 @@ import {
   Break, Discard, Fn, If, Loop, abs, attribute, cameraPosition, dFdx, dFdy, exp, faceDirection, float, floor, fract, inverseSqrt, length, max, min, mix, modelWorldMatrix, positionGeometry, positionLocal, positionWorld, renderGroup, select, sin,
   smoothstep, texture, uniform, uniformArray, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
-import { enableF16, useShaderF16 } from '../core/shaderF16'
+import { compact, enableF16, useShaderF16 } from '../core/shaderF16'
 import { NO_BED } from '../world/water/bed'
 import { cameraInLavaNode } from '../world/water/daylight'
 import { lavaSurfaceMaterials } from '../world/water/underwater'
 import { cutCockpit } from '../world/water/vehicleCutout'
 import { fireNoise, fireRamp, valueNoiseGraph } from '../vehicles/effects/sprites'
+import { blackbodySootChromaticityNode, fireBlackbodyCurveNode } from './blackbody'
 import { clipmapNodes } from '../world/water/clipmap'
 import type { WaveSource } from '../world/water/surface'
 import * as p from './params'
+import { fallGrain, raftSurface } from './lavaRafts'
 import { qualityLevel } from '../core/quality'
 import { lavaCrustCracks, lavaFarTexture } from '../../shared/previewParams'
 import { BANK_CRUST_RGB, type BankLook, bankLightNow, bankLookNow } from '../world/terrain/lavaBanks'
@@ -23,7 +25,7 @@ const hash = (v: Node<'vec2'>) => fract(sin(v.dot(vec2(127.1, 311.7))).mul(43758
 // which says why each corner is hashed from its own coordinates: issue 362). On shader-f16 WebGPU
 // devices, keep exact f32 corner hashing for continuity and run smoothstep/bilinear interpolation in f16.
 const noiseFp32 = Fn(([v]: [Node<'vec2'>]) => valueNoiseGraph(v), { v: 'vec2', return: 'float' }) as (v: Node<'vec2'>) => Node<'float'>
-const lavaNoiseF16 = wgslFn(`
+const lavaNoiseF16 = wgslFn(compact(`
 fn lavaNoiseF16(v: vec2<f32>) -> f32 {
   let i = floor(v);
   let f = vec2<f16>(fract(v));
@@ -35,7 +37,7 @@ fn lavaNoiseF16(v: vec2<f32>) -> f32 {
   let hi = mix(h.z, h.w, u.x);
   return f32(mix(lo, hi, u.y));
 }
-`)
+`))
 const noise = (v: Node<'vec2'>): Node<'float'> => Fn((_: unknown[], builder: unknown) => {
   if (useShaderF16(builder)) {
     enableF16(builder)
@@ -44,13 +46,29 @@ const noise = (v: Node<'vec2'>): Node<'float'> => Fn((_: unknown[], builder: unk
   return noiseFp32(v)
 })() as unknown as Node<'float'>
 
-const lavaMeltRampF16 = wgslFn(`
+const lavaMeltRampF16 = wgslFn(compact(`
 fn lavaMeltRampF16(
   meltIn: f32, bubbleIn: f32, maxRimIn: f32, hullCoreIn: f32,
-  hotColIn: vec3<f32>, amberColIn: vec3<f32>, whiteColIn: vec3<f32>
+  hotColIn: vec3<f32>, amberColIn: vec3<f32>, whiteColIn: vec3<f32>,
+  bbCurveIn: vec4<f32>
 ) -> vec3<f32> {
   let heat = f16(clamp(max(max(meltIn, bubbleIn * 0.95), maxRimIn), 0.0, 1.0));
   let hotC = vec3<f16>(min(hotColIn, vec3<f32>(60000.0)));
+  if (bbCurveIn.w > 0.5) {
+    let hc = f16(clamp(hullCoreIn, 0.0, 1.0));
+    let hEff = clamp(max(heat, hc * 0.96h), 0.0h, 1.0h);
+    let kelvin = clamp(bbCurveIn.x + f32(hEff) * bbCurveIn.y, 600.0, 3600.0);
+    let ug = f16(clamp((kelvin - 740.0) * (1.0 / 2860.0), 0.0, 1.0));
+    let gRaw = clamp(0.005669h + ug * (0.620191h + ug * (0.359434h - 0.249942h * ug)), 0.0h, 1.0h);
+    let g = select(0.0h, gRaw, kelvin > 740.0);
+    let ub = f16(clamp((kelvin - 1760.0) * (1.0 / 1840.0), 0.0, 1.0));
+    let bRaw = clamp(0.002050h + ub * (0.169205h + ub * (0.395761h - 0.084872h * ub)), 0.0h, 1.0h);
+    let b = select(0.0h, bRaw, kelvin > 1760.0);
+    let baseGain = max(hotC.x, max(hotC.y, hotC.z));
+    let variantGain = f16(bbCurveIn.z * (1.0 / 3.45));
+    let rad = baseGain * variantGain * (0.10h + 1.15h * hEff * hEff);
+    return vec3<f32>(vec3<f16>(1.0h, g, b) * rad);
+  }
   let ambC = vec3<f16>(min(amberColIn, vec3<f32>(60000.0)));
   var lit = ambC;
   if (heat < 0.34h) {
@@ -75,9 +93,9 @@ fn lavaMeltRampF16(
   }
   return vec3<f32>(lit);
 }
-`)
+`))
 
-const lavaFarMacroColorF16 = wgslFn(`
+const lavaFarMacroColorF16 = wgslFn(compact(`
 fn lavaFarMacroColorF16(
   styleIn: f32, n1In: f32, n2In: f32, bendIn: vec2<f32>, footIn: f32,
   coverIn: f32, crustDimIn: f32, keepIn: f32,
@@ -236,7 +254,7 @@ fn lavaFarMacroColorF16(
   }
   return vec3<f32>(res);
 }
-`)
+`))
 const hermite = (x: Node<'float'>, lo: number | Node<'float'>, invSpan: number | Node<'float'>): Node<'float'> => {
   if (typeof lo === 'number' && typeof invSpan === 'number' && invSpan > 0) return smoothstep(lo, lo + 1 / invSpan, x)
   const shifted = lo === 0 ? x : x.sub(lo)
@@ -353,8 +371,8 @@ export function lavaShorelineChill(
 // per createLavaMaterial() so lavaSea and lavaRiver traverse lavaNoiseF16 in identical order
 // and emit raw byte-identical WGSL FS + VS modules (1 shared WebGPU render pipeline, #151).
 const makeLavaShoreChillFn = () => Fn(
-  ([baseCol, coolN, worldXZ, contactPulse, shelfPulse, qIn, withCracks, hotC, amberC, bankCrustC, crustFloorC, shoreEmberC]: [
-    Node<'vec3'>, Node<'float'>, Node<'vec2'>, Node<'float'>, Node<'float'>, Node<'vec2'>, Node<'float'>,
+  ([baseCol, coolN, worldXZ, contactPulse, shelfPulse, qIn, withCracks, seaContact, hotC, amberC, bankCrustC, crustFloorC, shoreEmberC]: [
+    Node<'vec3'>, Node<'float'>, Node<'vec2'>, Node<'float'>, Node<'float'>, Node<'vec2'>, Node<'float'>, Node<'float'>,
     Node<'vec3'>, Node<'vec3'>, Node<'vec3'>, Node<'vec3'>, Node<'vec3'>,
   ]) => {
     const out = vec3(baseCol).toVar()
@@ -376,10 +394,15 @@ const makeLavaShoreChillFn = () => Fn(
           crackEmber.assign(mix(hotC.mul(0.45), amberC.mul(0.85), cLine).mul(cLine))
         })
       })
-      const crustBase = max(bankCrustC, crustFloorC.mul(0.42)).mul(grain).toVar()
+      // On sea/pool shores (seaContact -> 1), match terrain shoreGlow(h = 0) (#685).
+      // On elevated flowing lava rivers (seaContact -> 0), cool smoothly into dark charred volcanic
+      // basalt crust matching bankGround (#160c0a) without an undimmed bright-orange seam (#1319).
+      const crustBase = max(bankCrustC, crustFloorC.mul(mix(float(0.18), float(0.42), seaContact))).mul(grain).toVar()
       const [ceR, ceG, ceB] = LAVA_SHORE_CHILL.contactEmber
-      const contactCol = crustBase.add(vec3(ceR, ceG, ceB).mul(contactPulse))
-      const crustShelf = crustBase.add(shoreEmberC.mul(shelfPulse).mul(sBroad.mul(0.35).add(0.55)))
+      const riverEmber = shoreEmberC.mul(0.06).mul(contactPulse)
+      const contactCol = crustBase.add(mix(riverEmber, vec3(ceR, ceG, ceB).mul(contactPulse), seaContact))
+      const shelfGain = mix(float(0.28), float(1.0), seaContact)
+      const crustShelf = crustBase.add(shoreEmberC.mul(shelfPulse).mul(shelfGain).mul(sBroad.mul(0.35).add(0.55)))
       const crustPatch = hermite(sBroad.mul(0.65).add(sFine.mul(0.35)), 0.28, 1 / 0.44).mul(float(1).sub(contactLock.mul(0.88)))
       const shoreCol = mix(contactCol, crustShelf, crustPatch).add(crackEmber)
       out.assign(mix(baseCol, shoreCol, shoreCrust))
@@ -397,6 +420,7 @@ const makeLavaShoreChillFn = () => Fn(
     { name: 'shelfPulse', type: 'float' },
     { name: 'qIn', type: 'vec2' },
     { name: 'withCracks', type: 'float' },
+    { name: 'seaContact', type: 'float' },
     { name: 'hotC', type: 'vec3' },
     { name: 'amberC', type: 'vec3' },
     { name: 'bankCrustC', type: 'vec3' },
@@ -514,6 +538,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const lavaModeU = unified ? lavaUniform(new Vector4(o.clipmap ? 1 : 0, o.far ? 1 : 0, o.shoreline ? 1 : 0, river ? 1 : 0)) : null
   const uIsClipmap = lavaModeU ? lavaModeU.x.greaterThan(0.5) : null
   const uHasFar = lavaModeU ? lavaModeU.y.greaterThan(0.5) : null
+  const fireLava = lavaUniform(0)
   const clock = lavaUniform(0), speed = lavaUniform(0), scale = lavaUniform(0), crust = lavaUniform(0), glow = lavaUniform(0)
   // 0..1: turns the glow down when the camera's exposure is turned up at night, so lava stays
   // orange instead of burning out to white, and drops cooled crust emission much further.
@@ -665,66 +690,82 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
 
   // Bubbles (Medium and up), in world metres: one possible bubble per 6 m cell, about a third of cells active.
   const cellSize = 6
-  const bubbles = Fn(() => {
+  // Use two grids but emit the complete bubble and burst code only once.
+  // Keep the grid calculation in the caller so the six metre lattice on
+  // existing surfaces keeps its original precision at cell boundaries.
+  const bubbleAt = Fn(([g, age]: [Node<'vec2'>, Node<'float'>]) => {
     const out = vec2(0, 0).toVar()
-    If(detail.greaterThan(0.5).and(distSq.lessThan(380 * 380)), () => {
-      const g = positionWorld.xz.mul(1 / cellSize).toVar()
-      const id = floor(g).toVar()
-      const h2 = hash(id.add(17.1)).toVar()
-      If(h2.greaterThan(0.62), () => {
-        const f = fract(g).toVar()
-        const h1 = hash(id).toVar()
-        const period = h1.mul(6).add(4)
-        const phase = fract(clock.div(period).add(h1.mul(3.7))).toVar()
-        const centre = vec2(hash(id.add(3.3)).mul(0.5).add(0.25), hash(id.add(9.1)).mul(0.5).add(0.25))
-        const df = f.sub(centre).toVar()
-        const radius = float(1.45).toVar()
-        If(phase.lessThan(0.85), () => { radius.assign(hermite(phase, 0, 1 / 0.85).mul(1.25).add(0.2)) })
-        const swelling = float(1).toVar()
-        If(phase.greaterThan(0.86), () => {
-          If(phase.lessThan(0.88), () => { swelling.assign(invHermite(phase, 0.86, 50)) }).Else(() => { swelling.assign(0) })
-        })
-        // During swelling (86% of cycle), ring == 0 and r >= rawDist * 0.83; compare squared
-        // cell-space distance first to skip sqrt + both bubble noises on ~70% of cell pixels.
-        const maxCellR = radius.mul(1.25 / (0.83 * cellSize)).toVar()
-        const dfSq = df.dot(df).toVar()
-        If(swelling.lessThan(0.999).or(dfSq.lessThan(maxCellR.mul(maxCellR))), () => {
-          const rawDist = dfSq.sqrt().mul(cellSize)
-          const r = rawDist.mul(noise(f.mul(5).add(id)).mul(0.35).add(0.83)).toVar()
-          const dome = float(0).toVar()
-          const rimDark = float(0).toVar()
-          If(swelling.greaterThan(0.001), () => {
-            const rn = r.div(radius).toVar()
-            If(rn.lessThan(1.0), () => {
-              If(rn.greaterThan(0.1), () => { dome.assign(invHermite(rn, 0.1, 1 / 0.9).mul(swelling)) })
-                .Else(() => { dome.assign(swelling) })
-            })
-            // Rise [0.7, 1.0] and fall [1.0, 1.25] are disjoint: skip outside (0.7, 1.25).
-            If(rn.greaterThan(0.7).and(rn.lessThan(1.25)), () => {
-              If(rn.lessThan(1.0), () => { rimDark.assign(hermite(rn, 0.7, 1 / 0.3).mul(swelling)) })
-                .Else(() => { rimDark.assign(invHermite(rn, 1, 4).mul(swelling)) })
-            })
-          })
-          const ringTerm = float(0).toVar()
-          // Burst ring is strictly zero while swelling == 1 (86% of cycle): skip burstT, ring Hermite, and ring noise.
-          If(swelling.lessThan(0.999), () => {
-            const burstT = float(0).toVar()
-            If(phase.greaterThan(0.88), () => { burstT.assign(hermite(phase, 0.88, 1 / 0.12)) })
-            const ringOff = r.sub(radius.add(burstT.mul(2.5))).abs().toVar()
-            If(ringOff.lessThan(0.35), () => {
-              const ring = invHermite(ringOff, 0, 1 / 0.35).mul(float(1).sub(burstT)).mul(float(1).sub(swelling)).toVar()
-              If(ring.greaterThan(0.001), () => {
-                ringTerm.assign(ring.mul(0.3).mul(noise(f.mul(9).add(id.mul(1.7)))))
-              })
-            })
-          })
-          const active = float(1).toVar()
-          If(h2.lessThan(0.66), () => { active.assign(hermite(h2, 0.62, 25)) })
-          // Soft and uneven: a swelling of brighter melt and a broken ripple, never a disc or a drawn ring.
-          const bubbleNow = active.mul(max(dome.mul(0.6), ringTerm))
-          out.assign(vec2(bubbleNow, rimDark.mul(active)))
-        })
+    const id = floor(g).toVar()
+    const h2 = hash(id.add(17.1)).toVar()
+    If(h2.greaterThan(0.62), () => {
+      const f = fract(g).toVar()
+      const h1 = hash(id).toVar()
+      const period = h1.mul(6).add(4)
+      const phase = fract(age.div(period).add(h1.mul(3.7))).toVar()
+      const centre = vec2(hash(id.add(3.3)).mul(0.5).add(0.25), hash(id.add(9.1)).mul(0.5).add(0.25))
+      const df = f.sub(centre).toVar()
+      const radius = float(1.45).toVar()
+      If(phase.lessThan(0.85), () => { radius.assign(hermite(phase, 0, 1 / 0.85).mul(1.25).add(0.2)) })
+      const swelling = float(1).toVar()
+      If(phase.greaterThan(0.86), () => {
+        If(phase.lessThan(0.88), () => { swelling.assign(invHermite(phase, 0.86, 50)) }).Else(() => { swelling.assign(0) })
       })
+      // During swelling (86% of cycle), ring == 0 and r >= rawDist * 0.83; compare squared
+      // cell-space distance first to skip sqrt + both bubble noises on ~70% of cell pixels.
+      const maxCellR = radius.mul(1.25 / (0.83 * cellSize)).toVar()
+      const dfSq = df.dot(df).toVar()
+      If(swelling.lessThan(0.999).or(dfSq.lessThan(maxCellR.mul(maxCellR))), () => {
+        const rawDist = dfSq.sqrt().mul(cellSize)
+        const r = rawDist.mul(noise(f.mul(5).add(id)).mul(0.35).add(0.83)).toVar()
+        const dome = float(0).toVar()
+        const rimDark = float(0).toVar()
+        If(swelling.greaterThan(0.001), () => {
+          const rn = r.div(radius).toVar()
+          If(rn.lessThan(1.0), () => {
+            If(rn.greaterThan(0.1), () => { dome.assign(invHermite(rn, 0.1, 1 / 0.9).mul(swelling)) })
+              .Else(() => { dome.assign(swelling) })
+          })
+          // Rise [0.7, 1.0] and fall [1.0, 1.25] are disjoint: skip outside (0.7, 1.25).
+          If(rn.greaterThan(0.7).and(rn.lessThan(1.25)), () => {
+            If(rn.lessThan(1.0), () => { rimDark.assign(hermite(rn, 0.7, 1 / 0.3).mul(swelling)) })
+              .Else(() => { rimDark.assign(invHermite(rn, 1, 4).mul(swelling)) })
+          })
+        })
+        const ringTerm = float(0).toVar()
+        // Burst ring is strictly zero while swelling == 1 (86% of cycle): skip burstT, ring Hermite, and ring noise.
+        If(swelling.lessThan(0.999), () => {
+          const burstT = float(0).toVar()
+          If(phase.greaterThan(0.88), () => { burstT.assign(hermite(phase, 0.88, 1 / 0.12)) })
+          const ringOff = r.sub(radius.add(burstT.mul(2.5))).abs().toVar()
+          If(ringOff.lessThan(0.35), () => {
+            const ring = invHermite(ringOff, 0, 1 / 0.35).mul(float(1).sub(burstT)).mul(float(1).sub(swelling)).toVar()
+            If(ring.greaterThan(0.001), () => {
+              ringTerm.assign(ring.mul(0.3).mul(noise(f.mul(9).add(id.mul(1.7)))))
+            })
+          })
+        })
+        const active = float(1).toVar()
+        If(h2.lessThan(0.66), () => { active.assign(hermite(h2, 0.62, 25)) })
+        // Soft and uneven: a swelling of brighter melt and a broken ripple, never a disc or a drawn ring.
+        const bubbleNow = active.mul(max(dome.mul(0.6), ringTerm))
+        out.assign(vec2(bubbleNow, rimDark.mul(active)))
+      })
+    })
+    return out
+  }).setLayout({
+    name: 'lavaBubble', type: 'vec2',
+    inputs: [{ name: 'grid', type: 'vec2' }, { name: 'age', type: 'float' }],
+  })
+  const bubbles = Fn(() => {
+    const out = vec2(0).toVar()
+    If(detail.greaterThan(0.5).and(distSq.lessThan(380 * 380)), () => {
+      const original = () => out.assign(bubbleAt(positionWorld.xz.mul(1 / cellSize), clock))
+      if (!unified) { original(); return }
+      const c = attribute<'vec2'>('confluence', 'vec2')
+      const wet = attribute<'float'>('edge', 'float').greaterThan(.4).or(c.x.greaterThan(.5))
+      If(fireLava.greaterThan(.5).and(c.x.greaterThanEqual(0).or(c.y.lessThan(0))).and(wet).and(faceDirection.greaterThan(0)), () => {
+        out.assign(bubbleAt(fract(positionWorld.xz.mul(bedFrame.x)).mul(256), clock))
+      }).Else(() => { original() })
     })
     return out
   })().toVar()
@@ -826,6 +867,21 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     : null
   const lavaShoreChillFn = shoreDepthNode ? makeLavaShoreChillFn() : null
 
+  // Share the distance gate across the two flow phases and still lava.
+  // Keep the other bands scalar and in their original order. Packing
+  // them into a vector changes rounding on wet surfaces in Kalraith.
+  const flowDetail = Fn(([q, off, rangeSq]: [Node<'vec2'>, Node<'vec2'>, Node<'float'>]) => {
+    const c = float(.5).toVar()
+    If(rangeSq.lessThan(19600), () => {
+      const n = noise(q.mul(6.3).sub(off.mul(1.7)))
+      c.assign(mix(float(.5), n, invHermite(rangeSq.sqrt(), 80, 1 / 60)))
+    })
+    return c
+  }).setLayout({
+    name: 'lavaFlowDetail', type: 'float',
+    inputs: [{ name: 'q', type: 'vec2' }, { name: 'off', type: 'vec2' }, { name: 'rangeSq', type: 'float' }],
+  })
+
   /**
    * The surface's colour for one pattern: `metres` are its coordinates and `dir` the way it
    * creeps in them. For confluence rivers (#212), `excessFlowArg = (excessX, excessZ, flowAmt)`
@@ -854,25 +910,8 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     const a = float(0).toVar(), b = float(0).toVar(), c = float(0.5).toVar(), broad = float(0.5).toVar(), ropes = float(0.5).toVar()
     const qFlow0 = vec2(q).toVar(), qFlow1 = vec2(q).toVar()
     const flowPhaseW = float(0).toVar(), flowVarGain = float(1).toVar()
-    const sampleDetailC = (qIn: Node<'vec2'>, offIn: Node<'vec2'>): Node<'float'> => {
-      if (unified || o.far) {
-        return Fn(() => {
-          const out = float(0.5).toVar()
-          const nearEnough = unified ? uHasFar!.not().or(distSqArg.lessThan(19600)) : distSqArg.lessThan(19600)
-          If(nearEnough, () => {
-            const n63 = noise(qIn.mul(6.3).sub(offIn.mul(1.7)))
-            const fullDetail = unified ? uHasFar!.not().or(distSqArg.lessThanEqual(6400)) : distSqArg.lessThanEqual(6400)
-            If(fullDetail, () => {
-              out.assign(n63)
-            }).Else(() => {
-              out.assign(mix(float(0.5), n63, invHermite(distSqArg.sqrt(), 80, 1 / 60)))
-            })
-          })
-          return out
-        })()
-      }
-      return noise(qIn.mul(6.3).sub(offIn.mul(1.7)))
-    }
+    const rangeSq = unified ? select(uHasFar!, distSqArg, float(0)) : (o.far ? distSqArg : float(0))
+    const sampleDetailC = (qIn: Node<'vec2'>, offIn: Node<'vec2'>) => flowDetail(qIn, offIn, rangeSq)
     If(flowAmt.greaterThan(0.001), () => {
       // 2-phase cyclic world-space flow-map advection (#212): both phases converge identically
       // to `q` as `flowAmt -> 0`, and variance-preserving blending keeps river veins crisp.
@@ -914,10 +953,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     const field = a.mul(0.6).add(b.mul(0.26)).add(c.mul(0.14)).toVar()
     // Temperature of the open melt: broad slow regions, hot where fresh lava wells up, with the
     // finer field riding on them so no patch is one flat colour.
-    const upwelling = float(0).toVar()
-    If(broad.greaterThan(0.3), () => {
-      If(broad.lessThan(0.78), () => { upwelling.assign(hermite(broad, 0.3, 1 / 0.48)) }).Else(() => { upwelling.assign(1) })
-    })
+    const upwelling = hermite(broad, .3, 1 / .48)
     // Bright threads along the seams where sheets of the flow meet; they come and go with `broad`.
     // Guard the seam noise behind gap < veinWidth so ~80% of open-melt lava pixels skip 4 sin hashes.
     const gap = field.sub(0.5).abs()
@@ -1018,32 +1054,44 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
     const crustMix = skin.mul(float(1).sub(maxRim))
 
     // The melt's colour by temperature: disjoint ramps [0,0.34], [0.34,0.62], [0.62,0.86], [0.88,1.0]
-    // evaluated in hardware f16 on shader-f16 WebGPU devices.
+    // evaluated in hardware f16 on shader-f16 WebGPU devices, or unified CIE 1931 Planck blackbody (#1577).
+    const bbCurve = fireBlackbodyCurveNode()
     const lit = (Fn((_: unknown[], builder: unknown) => {
       if (useShaderF16(builder)) {
         enableF16(builder)
         return lavaMeltRampF16({
           meltIn: melt, bubbleIn: bArg, maxRimIn: maxRim, hullCoreIn: hullCoreArg,
           hotColIn: hotCol, amberColIn: amberCol, whiteColIn: whiteCol,
+          bbCurveIn: bbCurve,
         })
       }
       const heat = max(max(melt, bArg.mul(0.95)), maxRim).clamp(0, 1).toVar()
-      const hStep = (lo: number, invSpan: number) => {
-        const t = (lo === 0 ? heat.mul(invSpan) : heat.sub(lo).mul(invSpan)).clamp(0, 1).toVar()
-        return t.mul(t).mul(float(3).sub(t.mul(2)))
-      }
       const cLit = vec3(amberCol).toVar()
-      If(heat.lessThan(0.34), () => {
-        cLit.assign(hotCol.mul(hStep(0, 1 / 0.34).mul(0.4).add(0.1)))
-      }).ElseIf(heat.lessThan(0.62), () => {
-        cLit.assign(hotCol.mul(hStep(0.34, 1 / 0.28).mul(0.5).add(0.5)))
-      }).ElseIf(heat.lessThan(0.86), () => {
-        cLit.assign(mix(hotCol, amberCol, hStep(0.62, 1 / 0.24)))
-      })
-      If(heat.greaterThan(0.88).or(hullCoreArg.greaterThan(0.001)), () => {
-        const wMix = float(0).toVar()
-        If(heat.greaterThan(0.88), () => { wMix.assign(hStep(0.88, 1 / 0.12).mul(0.8)) })
-        cLit.assign(mix(cLit, whiteCol, max(wMix, hullCoreArg.mul(0.9))))
+      If(bbCurve.w.greaterThan(0.5), () => {
+        const hEff = max(heat, hullCoreArg.clamp(0, 1).mul(0.96)).clamp(0, 1).toVar()
+        const kelvin = bbCurve.x.add(hEff.mul(bbCurve.y))
+        const chroma = blackbodySootChromaticityNode(kelvin)
+        const baseGain = max(hotCol.x, max(hotCol.y, hotCol.z))
+        const variantGain = bbCurve.z.mul(1 / 3.45)
+        const rad = baseGain.mul(variantGain).mul(float(0.10).add(hEff.mul(hEff).mul(1.15)))
+        cLit.assign(chroma.mul(rad))
+      }).Else(() => {
+        const hStep = (lo: number, invSpan: number) => {
+          const t = (lo === 0 ? heat.mul(invSpan) : heat.sub(lo).mul(invSpan)).clamp(0, 1).toVar()
+          return t.mul(t).mul(float(3).sub(t.mul(2)))
+        }
+        If(heat.lessThan(0.34), () => {
+          cLit.assign(hotCol.mul(hStep(0, 1 / 0.34).mul(0.4).add(0.1)))
+        }).ElseIf(heat.lessThan(0.62), () => {
+          cLit.assign(hotCol.mul(hStep(0.34, 1 / 0.28).mul(0.5).add(0.5)))
+        }).ElseIf(heat.lessThan(0.86), () => {
+          cLit.assign(mix(hotCol, amberCol, hStep(0.62, 1 / 0.24)))
+        })
+        If(heat.greaterThan(0.88).or(hullCoreArg.greaterThan(0.001)), () => {
+          const wMix = float(0).toVar()
+          If(heat.greaterThan(0.88), () => { wMix.assign(hStep(0.88, 1 / 0.12).mul(0.8)) })
+          cLit.assign(mix(cLit, whiteCol, max(wMix, hullCoreArg.mul(0.9))))
+        })
       })
       return cLit
     })() as unknown as Node<'vec3'>).toVar()
@@ -1071,7 +1119,8 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       const coolN = coolArg.div(sScale).toVar()
       If(faceDirection.greaterThan(0).and(coolN.lessThan(5.4)), () => {
         const pulse = sin(clock.mul(0.9).add(positionWorld.x.mul(0.13)).add(positionWorld.z.mul(0.11))).mul(0.12).add(0.95).toVar()
-        out.assign(lavaShoreChillFn(out, coolN, positionWorld.xz, pulse, pulse, q, float(1), hotCol, amberCol, bankCrustCol, crustFloorCol, shoreEmberCol) as unknown as Node<'vec3'>)
+        const seaContact = float(1).sub(flowAmt).clamp(0, 1)
+        out.assign(lavaShoreChillFn(out, coolN, positionWorld.xz, pulse, pulse, q, float(1), seaContact, hotCol, amberCol, bankCrustCol, crustFloorCol, shoreEmberCol) as unknown as Node<'vec3'>)
       })
     }
     return out
@@ -1084,7 +1133,12 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       // (blend, fade) from falls.ts confluenceLine; unified world-space flow-map (#212) fades
       // downstream advection smoothly to zero inside pools so flowing and still lava share one
       // continuous world-space UV field without any straight transition seam.
-      const rawSettle = attribute<'vec2'>('confluence', 'vec2').x.clamp(0, 1).toVar()
+      const confluence = attribute<'vec2'>('confluence', 'vec2')
+      // Only a fitted feeder has both coordinates negative. Accelerate
+      // its river pattern as the banks close in, without changing pools.
+      const falling = confluence.x.negate().toVar()
+      const feeder = min(falling, confluence.y.negate()).clamp(0, 1).toVar()
+      const rawSettle = confluence.x.clamp(0, 1).toVar()
       const settle = float(rawSettle).toVar()
       If(rawSettle.greaterThan(0.001).and(rawSettle.lessThan(0.999)), () => {
         const mouthWave = noise(positionWorld.xz.mul(0.14).add(vec2(-3.1, 5.7))).sub(0.5)
@@ -1092,7 +1146,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       })
       const flowAmt = float(1).sub(settle).toVar()
       const edgeAttr = attribute<'float'>('edge', 'float')
-      const cool = min(depthIn, edgeAttr.mul(0.26).add(settle.mul(6))).toVar()
+      const cool = min(depthIn, edgeAttr.mul(0.19).add(settle.mul(6))).toVar()
       const sScale = mix(float(LAVA_SHORE_CHILL.riverScale), float(1), settle).toVar()
       const flowDir = vec2(stillDirection).toVar()
       const excess = vec3(0, 0, 0).toVar()
@@ -1101,13 +1155,82 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
         const blendedDir = mix(stillDirection, rDir, flowAmt).toVar()
         const bLenSq = blendedDir.dot(blendedDir).toVar()
         If(bLenSq.greaterThan(1e-6), () => { flowDir.assign(blendedDir.mul(inverseSqrt(bLenSq))) })
-        const ex = rDir.mul(LAVA_RIVER_FLOW.speedBoost).sub(stillDirection).mul(flowAmt)
+        const speedUp = feeder.mul(.65).add(1).mul(LAVA_RIVER_FLOW.speedBoost)
+        const ex = rDir.mul(speedUp).sub(stillDirection).mul(flowAmt)
         excess.assign(vec3(ex.x, ex.y, flowAmt))
       })
-      return shade(positionWorld.xz, flowDir, stillFlowOffset, excess, depthIn, cool, sScale, bubble, hullRim, hullCore, crackBand)
+      // The upper channel and the fitted rows share a continuous distance UV.
+      // Keep the contact strip fixed to the shore and expose the original wake under wheels.
+      // Materialise once in the common scope. Otherwise the node builder
+      // inlines all the vehicle loops in both sides of the skin blend.
+      const wake = vec3(0).toVar()
+      wake.assign(vec3(hullGlow, crackBand))
+      const riverColour = vec3(0).toVar()
+      const cover = float(0).toVar()
+      // A negative second coordinate measures metres before the lip.
+      // Only the flying sheet uses the curtain alone. Its last row
+      // releases the pool pattern under the splash.
+      If(fireLava.greaterThan(.5).and(faceDirection.greaterThan(0)).and(falling.lessThan(.999).or(confluence.y.lessThan(0))), () => {
+        // A metre of depth can cover tens of metres of the shallow sea
+        // shelf. Keep the contact line fixed but bring the rafts inshore,
+        // using the same scale on both meshes at a river mouth.
+        // The draped feeder can skim the bed even at midstream. Its
+        // measured edge narrows with the lip and stays zero under rock.
+        const bank = max(cool.div(LAVA_SHORE_CHILL.riverScale), feeder.mul(edgeAttr)).toVar()
+        const contact = max(max(wake.x, wake.y), wake.z)
+        cover.assign(float(1).sub(smoothstep(0, .66, contact)))
+        If(cover.greaterThan(0), () => {
+          riverColour.assign(raftSurface(positionWorld.xz, uv(), bedFrame.x, stillDirection, speed.mul(clock), settle,
+            bank, distSq, bubble, bankCrustCol, crustFloorCol, hotCol, amberCol, whiteCol))
+        })
+      })
+      If(cover.lessThan(.999), () => {
+        const skin = shade(positionWorld.xz, flowDir, stillFlowOffset, excess, depthIn, cool, sScale, bubble, wake.x, wake.y, wake.z)
+        riverColour.assign(mix(skin, riverColour, cover))
+      })
+      // Stretch the core over the final reach of the feeder. Match the strand
+      // phase at the lip, then use flight time down the falling arc.
+      const lipRun = 12
+      If(falling.greaterThan(.001).and(confluence.y.greaterThan(-lipRun)), () => {
+        const stretch = hermite(confluence.y, -lipRun, 1 / lipRun).toVar()
+        const t = max(confluence.y, confluence.y.mul(1 / 6)).toVar()
+        const x = uv().x.toVar()
+        const travel = t.sub(clock.mul(.76)).toVar()
+        const bend = noise(vec2(x.mul(.85), travel.mul(3.2))).sub(.5).toVar()
+        const eddy = noise(vec2(x.mul(3.8), travel.mul(12))).sub(.5).toVar()
+        const strand = x.add(bend.mul(.38)).add(eddy.mul(.115)).toVar()
+        const folds = noise(vec2(strand.mul(1.62), travel.mul(2.3))).toVar()
+        const fibre = noise(vec2(strand.mul(6.7), travel.mul(5.1))).toVar()
+        // Fade out the thinnest detail before it can sparkle at range.
+        const detail = invHermite(distSq, 225, 1 / 1800).toVar()
+        const streak = mix(float(.5), noise(vec2(strand.mul(10.2), travel.mul(14))), detail).toVar()
+        const heat = hermite(folds.mul(.45).add(fibre.mul(.37)).add(streak.mul(.18)), .25, 2.18).toVar()
+        const tear = invHermite(t.add(bend.mul(.18)).abs(), .014, 6).toVar()
+        const splash = hermite(t.add(eddy.mul(.13)), .89, 10).toVar()
+        const hot = max(tear.mul(.72), splash).mul(streak.mul(.7).add(.56)).toVar()
+        const vein = hermite(fibre.add(eddy.mul(.31)), .6, 3.8).mul(detail).toVar()
+        const melt = mix(hotCol.mul(.15), amberCol.mul(.72), heat.mul(heat)).toVar()
+        const flame = mix(melt, whiteCol, vein.mul(.27).add(hot.mul(.49)).clamp(0, 1))
+        // Cool the outer threads and vary the point where spray meets
+        // the slower lava. The step must not leave a straight white bar.
+        const edge = hermite(edgeAttr.add(bend.mul(.82)), .14, .61)
+        const gain = edge.mul(.81).add(.09).mul(streak.mul(.7).add(.54))
+        const share = hermite(falling.add(eddy.mul(.45)), .06, 1.18).mul(stretch)
+        const curtain = flame.mul(gain).toVar()
+        // Add fine streams in flight using stable corner hashes on mobile GPUs.
+        If(t.greaterThan(0).and(fireLava.greaterThan(.5)), () => {
+          const streaks = fallGrain(vec2(x.mul(8.8), travel.mul(5.3))).toVar()
+          const threads = fallGrain(vec2(x.mul(19).add(streaks), travel.mul(7.5))).toVar()
+          const grain = streaks.mul(.68).add(threads.mul(.32))
+          const inFlight = smoothstep(0, .09, t).mul(detail).mul(float(1).sub(splash))
+          curtain.mulAssign(grain.sub(.5).mul(.85).mul(inFlight).add(1))
+        })
+        riverColour.assign(mix(riverColour, curtain, share))
+      })
+      return riverColour
     }
     const coolVal = shoreDepthNode
-      ? (river ? min(depthIn, attribute<'float'>('edge', 'float').mul(0.26)) : depthIn)
+      ? (river ? min(depthIn, attribute<'float'>('edge', 'float').mul(0.19)) : depthIn)
       : float(0)
     const sScaleVal = float(river ? LAVA_SHORE_CHILL.riverScale : 1)
     return shade(river ? uv() : positionWorld.xz, direction, flowOffset, vec3(0, 0, 0), depthIn, coolVal, sScaleVal, bubble, hullRim, hullCore, crackBand)
@@ -1291,14 +1414,17 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       const riverTangent = computeRiverTangentUniform()
       const depthHere = (shoreDepthNode ?? float(0)).toVar()
       const far = farColour.toVar()
-      const ff = float(farFade).toVar()
+      // The large rafts stay legible past the fine sea pattern. Only
+      // the very last octave fades to the horizon colour.
+      const rafts = fireLava.greaterThan(.5)
+      const ff = select(rafts, smoothstep(.24, 1, farFade), farFade).toVar()
       // How bright the distant pattern is here against the flat glow. The near pattern takes it on
       // early in the blend, so plates and rifts arrive as light and shade on the fine detail and
       // the detail then thins away inside them: no band where two unrelated patterns overlap.
       const shadeMul = float(1).toVar()
       // Only where the far colour shows at all, so the near band pays nothing for it.
       const showFarMacro = unified
-        ? uHasFar!.and(macroStyle.greaterThan(0.5)).and(ff.greaterThan(0.001))
+        ? uHasFar!.and(rafts.not()).and(macroStyle.greaterThan(0.5)).and(ff.greaterThan(0.001))
         : macroStyle.greaterThan(0.5).and(ff.greaterThan(0.001))
       If(showFarMacro, () => {
         far.assign(farMacro())
@@ -1316,13 +1442,16 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       // never show a bright-orange polygon seam from hills or flight altitude (#685).
       if (lavaShoreChillFn) {
         If(ff.greaterThan(0.001).and(faceDirection.greaterThan(0)).and(depthHere.lessThan(5.4)), () => {
-          far.assign(lavaShoreChillFn(far, depthHere, positionWorld.xz, float(0.95), float(1), vec2(0, 0), float(0), hotCol, amberCol, bankCrustCol, crustFloorCol, shoreEmberCol) as unknown as Node<'vec3'>)
+          far.assign(lavaShoreChillFn(far, depthHere, positionWorld.xz, float(0.95), float(1), vec2(0, 0), float(0), float(1), hotCol, amberCol, bankCrustCol, crustFloorCol, shoreEmberCol) as unknown as Node<'vec3'>)
         })
       }
       const out = vec3(far).toVar()
       If(ff.lessThan(0.999), () => {
+        // Both the skin and the rafts sample this same bubble.
+        const rim = float(0).toVar()
+        rim.assign(rimDarkNow.mul(.1))
         const nearCol = evalNear(depthHere, riverTangent)
-        out.assign(mix(nearCol.mul(shadeMul), far, ff).mul(float(1).sub(rimDarkNow.mul(0.1))))
+        out.assign(mix(nearCol.mul(shadeMul), far, ff).mul(float(1).sub(rim)))
       })
       return out
     })()
@@ -1352,7 +1481,8 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const lastSwellKx = new Float64Array(SWELL).fill(NaN)
   const lastSwellKz = new Float64Array(SWELL).fill(NaN)
   let lastWear: ReturnType<typeof p.surfaceLook> | null = null
-  const update = (dt: number, level = 0, exposureDim = 1, crustExposureDim = exposureDim) => {
+  const update = (dt: number, level = 0, exposureDim = 1, crustExposureDim = exposureDim, fire = false, seaAge?: number) => {
+    fireLava.value = fire ? 1 : 0
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
     const safeLevel = Number.isFinite(level) ? level : 0
     const safeDim = Number.isFinite(exposureDim) ? Math.max(0, exposureDim) : 1
@@ -1386,7 +1516,8 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
       lastWear = wear
       for (const k of lookKeys) look[k].value = wear[k]
     }
-    clock.value += safeDt; speed.value = p.flowSpeed.value; scale.value = p.noiseScale.value
+    clock.value = seaAge ?? (clock.value + safeDt)
+    speed.value = p.flowSpeed.value; scale.value = p.noiseScale.value
     crust.value = p.crustAmount.value; glow.value = p.glowIntensity.value; altitude.value = safeLevel
     invStretch.value = 1 / Math.max(1, wear.stretch)
     coordScale.value = scale.value / Math.max(0.25, fissureGap.value)
@@ -1521,7 +1652,7 @@ export function createLavaMaterial(options: LavaOptions | boolean = {}, legacySh
   const renderOrder = -10
   /** The numbers that decide what a contact draws, for tests: the shader reads nothing else. */
   const contactState = () => ({ halo: haloOn.value, cracks: crackOn.value, wakes: wakeData.map((w) => ({ wx: w.x, wz: w.y, motion: w.z })) })
-  return { material, update, setBed, setWaveSource, setSunk, setContacts, contactState, renderOrder }
+  return { material, update, setBed, setWaveSource, setSunk, setContacts, contactState, renderOrder, get age() { return clock.value } }
 }
 
 /**

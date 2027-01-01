@@ -201,14 +201,10 @@ for (const mode of ['desktop', 'phone']) {
     const settingsCard = rail.locator('.wi-card[data-section="performance"]')
     await press(settingsCard.locator(':scope > .wi-head'))
     await settled(page)
-    await checkCircularIconOnly('.wi-settings-actions [data-wi="copy-section"]', 'This device Copy')
-    await checkCircularIconOnly('.wi-settings-actions [data-wi="paste-section"]', 'This device Paste')
-    // Open Water group right above This device (just like the owner's screenshot!) to compare visually
-    const waterFold = settingsCard.locator('details[data-group="Water"]')
-    if (await waterFold.count()) {
-      await waterFold.locator('> summary').scrollIntoViewIfNeeded()
-      if (!(await waterFold.evaluate(d => d.open))) await press(waterFold.locator('> summary'))
-    }
+    await checkCircularIconOnly('.wi-settings-actions [data-wi="copy-section"]', 'Settings Copy')
+    await checkCircularIconOnly('.wi-settings-actions [data-wi="paste-section"]', 'Settings Paste')
+    assert.equal(await settingsCard.evaluate(card => /This device: how the game is drawn/i.test(card.textContent ?? '')), false, `${mode}: leftover mid-Settings blurb is gone`)
+    assert.equal(await settingsCard.evaluate(card => card.querySelector(':scope > .wi-body > :last-child')?.classList.contains('wi-settings-actions') ?? false), true, `${mode}: Settings JSON actions sit at the bottom of Settings`)
     await settingsCard.locator('.wi-settings-actions').scrollIntoViewIfNeeded()
     await page.screenshot({ path: `${out}/${mode}-settings-this-device.png`, animations: 'disabled' })
     if (touch) { await press(settingsCard.locator(':scope > .wi-head')); await settled(page) }

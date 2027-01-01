@@ -46,7 +46,7 @@ html .mira-shell.exploration-ui.has-touch.is-playing.is-panels .hud-navigation {
 html .mira-shell.exploration-ui.has-touch.is-panels .hud-navigation .nav-chevrons { translate: 0 -6px; }
 /* While the trigger stands on the grid, what else stacks above the grid (the portrait status
    line) stands clear of it by this much: its height and its gap. */
-html:has(> body .mira-shell.exploration-ui.has-touch.is-playing:not(.is-panels) > .hud-navigation:not([hidden])) { --thumb-above: calc(var(--thumb-size) + var(--thumb-gap)); }
+html:has(> body .mira-shell.exploration-ui.has-touch:is(.is-playing, [data-hud-ready]):not(.is-panels) > .hud-navigation:not([hidden])) { --thumb-above: calc(var(--thumb-size) + var(--thumb-gap)); }
 /* The thumb grid and the minimap step back while the panels show (inspector.css follows the
    stack's hidden attribute, which lands only when its close motion ends). They start back the
    moment Close panels is tapped, alongside the stack leaving. Taps reach them once it is hidden. */
@@ -81,11 +81,19 @@ html .mira-shell.exploration-ui.has-touch .world-inspector .panels-close .nav-ch
 /* ---- One panel: the open card alone, the whole height of the stack (touch and compact desktop). ---- */
 html .mira-shell.exploration-ui .world-inspector.is-single :is(.rail-command, .rail-foot),
 html .mira-shell.exploration-ui .world-inspector.is-single .wi-cards > :not(.is-open) { display: none; }
+/* Keep Search and the other headers reachable around Settings when there is room
+   for the command row, five headers and the quality controls. Only its body scrolls. */
+@media (min-height: 600px) {
+  html .mira-shell.exploration-ui > .world-inspector.is-single:has(> .wi-cards > [data-section="performance"].is-open) {
+    & > .rail-command, & > .wi-cards > .wi-card { display: flex; }
+    & > .wi-cards > .wi-card.is-open { flex: 1 1 0; height: auto; }
+  }
+}
 /* The open card fills the stack exactly and its body is the one scroller, below the title, so
    nothing ever passes under the title and it needs no fill of its own: it is the card's own
    glass, no darker (the owner, 21 November 2026: "much darker bars than they should"). The
    stack itself has nothing left to scroll, so there is still one scrolling box on screen. */
-html .mira-shell.exploration-ui .world-inspector.is-single .wi-cards { overflow: hidden; }
+html .mira-shell.exploration-ui .world-inspector.is-single .wi-cards { overflow: visible; }
 html .mira-shell.exploration-ui .world-inspector.is-single .wi-cards > .wi-card.is-open { min-height: 0; height: 100%; flex: 1 1 auto; display: flex; flex-direction: column; overflow: clip; }
 html .mira-shell.exploration-ui .world-inspector.is-single .wi-cards > .wi-card.is-open > .wi-body { flex: 1 1 auto; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
 html .mira-shell.exploration-ui .world-inspector.is-single .wi-cards > .wi-card.is-open > .wi-head { position: relative; background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; border-bottom: 0; }

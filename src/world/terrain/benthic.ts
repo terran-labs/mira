@@ -4,6 +4,7 @@
  */
 import { wrapDelta } from '../../../shared/wrap'
 import { waterChimneyContact, waterPlantWake } from '../../../shared/previewParams'
+import { drain, type SliceStep } from '../../core/sliced'
 import type { TerrainData } from './generate'
 import { fbm, hash2, smoothstep, subSeed } from './noise'
 import { REEF_KIND, REEF_KIND_COUNT, REEF_KIND_HEIGHT } from './reefShapes'
@@ -17,6 +18,8 @@ import { reefCatalog } from './sceneryCatalog'
 import { nearCavern } from './caves/cavernLayout'
 import { hasMarsOceans } from './settings'
 import { isFreshwaterWorld } from './worldTraits'
+import { keepRocks, settled } from './madeGround'
+import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 
 /** The formations, drawn by reefShapes.ts. Kinds below `tableCoral` are rock. */
 export const BENTHIC_KIND = REEF_KIND
@@ -26,6 +29,8 @@ export const MAX_BENTHIC_INSTANCES = 2600
 export const MIN_BENTHIC_DEPTH = 9
 /** Water kept over the top of every formation, metres. */
 export const BENTHIC_HEADROOM = 2
+/** Least upward part of the bed's normal a formation stands on, and an arch, which wants level ground under both feet. */
+const MIN_BENTHIC_UP = 0.72, MIN_ARCH_UP = 0.9
 
 /** A formation a vehicle cannot pass through: `index` is its place in `instances`. */
 export interface BenthicCollider {
@@ -49,17 +54,31 @@ export interface BenthicLayout {
   shapeSeed: number
   /** Biome palette index (`terrain.look` 0..8) used to build reef shapes and colors. */
   look: number
+  /** On shaped ground, each formation's place in the list the world was made with, which its colour is drawn from. */
+  from?: number[]
 }
 
-const worldReefs = new WeakMap<TerrainData, { sea: number; chimneyContact: boolean; layout: BenthicLayout }>()
+const worldReefs = new WeakMap<TerrainData, { sea: number; chimneyContact: boolean; seaFrozen: boolean; layout: BenthicLayout }>()
 
 /** Both visual passes use the same placements for this terrain generation and water level. */
-export function worldReefLayout(data: TerrainData, sea: number): BenthicLayout {
-  const prior = worldReefs.get(data)
+export function worldReefLayout(data: TerrainData, sea: number, seaFrozen = false): BenthicLayout {
+  return drain(worldReefLayoutSteps(data, sea, seaFrozen))
+}
+
+/** `worldReefLayout`, a few rows of the sea at a time. */
+export function* worldReefLayoutSteps(data: TerrainData, sea: number, seaFrozen = false): Generator<SliceStep, BenthicLayout> {
   const chimneyContact = waterChimneyContact.value > 0
-  if (prior?.sea === sea && prior.chimneyContact === chimneyContact) return prior.layout
-  const layout = buildBenthicLayout(data, sea)
-  worldReefs.set(data, { sea, chimneyContact, layout })
+  const known = () => {
+    const prior = worldReefs.get(data)
+    return prior?.sea === sea && prior.chimneyContact === chimneyContact && prior.seaFrozen === seaFrozen ? prior.layout : undefined
+  }
+  const prior = known()
+  if (prior) return prior
+  const layout = data.made ? standingReef(data, sea, yield* worldReefLayoutSteps(data.made, sea, seaFrozen)) : yield* buildBenthicLayoutSteps(data, sea, 1, seaFrozen)
+  // Somebody who could not wait may have made it meanwhile: there is one layout a world.
+  const meanwhile = known()
+  if (meanwhile) return meanwhile
+  worldReefs.set(data, { sea, chimneyContact, seaFrozen, layout })
   return layout
 }
 
@@ -169,6 +188,33 @@ function pickBiomeCoralKind(weights: readonly (readonly [number, number])[], rol
   return weights[weights.length - 1][0]
 }
 
+/** Each formation of a reef as one rock. */
+function formations(instances: Float32Array): { x: number; y: number; z: number; radius: number; at: number }[] {
+  return Array.from({ length: instances.length / BENTHIC_STRIDE }, (_, i) => {
+    const at = i * BENTHIC_STRIDE
+    return { x: instances[at], y: instances[at + 1], z: instances[at + 2], radius: reefCatalog[instances[at + 5]].radius * instances[at + 6], at }
+  })
+}
+
+/** The reef the world was made with, as a bed somebody has shaped now holds it: gone where it is too shallow or steep (#542). */
+function standingReef(data: TerrainData, sea: number, laid: BenthicLayout): BenthicLayout {
+  const now = new HeightSampler(data), n = { x: 0, y: 1, z: 0 }, was = laid.instances, rocks = formations(was)
+  const out: number[] = [], colliders: BenthicCollider[] = [], from: number[] = []
+  for (const rock of settled(now, 'reef', rocks, 0)) {
+    const { at, x, y, z } = rock
+    const scale = was[at + 3], yaw = was[at + 4], kind = was[at + 5], girth = was[at + 6]
+    // The same object comes back where the ground under it did not change.
+    if (rock !== rocks[at / BENTHIC_STRIDE]) {
+      if (sea - y < MIN_BENTHIC_DEPTH || scale * REEF_KIND_HEIGHT[kind] > sea - y - BENTHIC_HEADROOM) continue
+      if (now.normalAt(x, z, n).y < (kind === BENTHIC_KIND.coralArch ? MIN_ARCH_UP : MIN_BENTHIC_UP)) continue
+    }
+    const index = from.push(at / BENTHIC_STRIDE) - 1
+    out.push(x, y, z, scale, yaw, kind, girth)
+    if (benthicSolid(kind, scale)) colliders.push({ index, x, y, z, scale, girth, yaw, kind })
+  }
+  return { ...laid, instances: new Float32Array(out), colliders, from }
+}
+
 /**
  * Deterministic deep-ocean rock spire and coral formation layout for a world & sea level.
  * Strictly leaves shallow shores (`depth < 9 m`), dry worlds, and ice-world coral zones clear,
@@ -178,10 +224,19 @@ export function buildBenthicLayout(
   data: TerrainData,
   sea: number,
   densityScale = 1,
+  seaFrozen = false,
 ): BenthicLayout {
+  if (data.made) return standingReef(data, sea, densityScale === 1 ? worldReefLayout(data.made, sea, seaFrozen) : buildBenthicLayout(data.made, sea, densityScale, seaFrozen))
+  return drain(buildBenthicLayoutSteps(data, sea, densityScale, seaFrozen))
+}
+
+function* buildBenthicLayoutSteps(data: TerrainData, sea: number, densityScale = 1, seaFrozen = false): Generator<SliceStep, BenthicLayout> {
   const shapeSeed = subSeed(data.seed, 88)
   const look = Math.max(0, Math.min(8, Math.round(data.settings.look)))
-  if (data.settings.dry > 0 || hasMarsOceans(data.settings) || !(densityScale > 0) || !Number.isFinite(sea)) {
+  const ctx = resolveBiomeContext({ settings: data.settings, layout: data.layout, sea, seaKind: 1, seaFrozen })
+  const allowCoral = isFeaturePermitted(ctx, 'geology:benthic-coral')
+  const allowRock = isFeaturePermitted(ctx, 'geology:benthic-rock')
+  if ((!allowCoral && !allowRock) || data.settings.dry > 0 || hasMarsOceans(data.settings) || !(densityScale > 0) || !Number.isFinite(sea)) {
     return { instances: new Float32Array(0), colliders: [], shapeSeed, look }
   }
   const s = new HeightSampler(data)
@@ -192,7 +247,6 @@ export function buildBenthicLayout(
   const cells = Math.floor(data.size / spacing)
   const maxCount = Math.max(0, Math.min(MAX_BENTHIC_INSTANCES, Math.round(MAX_BENTHIC_INSTANCES * densityScale)))
   const freshWater = isFreshwaterWorld(data)
-  const iceBiome = look === 4
   const n = { x: 0, y: 0, z: 0 }
   const wrecks = buildSunkenLayout(data, sea)
   const occupancy = structuralOccupancy(data, wrecks)
@@ -207,7 +261,9 @@ export function buildBenthicLayout(
   const monumentR2 = monument ? (monument.radius + 6) * (monument.radius + 6) : 0
   const seed19 = seed + 19, seed31 = seed + 31, seed43 = seed + 43, seed57 = seed + 57, seed71 = seed + 71, seed7 = seed + 7
 
+  yield
   outer: for (let cz = 0; cz < cells; cz++) {
+    if (cz > 0 && cz % 8 === 0) yield
     for (let cx = 0; cx < cells; cx++) {
       if (out.length >= maxLen) break outer
       // One whole hash per roll. (Shifted bits of one hash, read as a 32-bit fraction, are all
@@ -223,7 +279,7 @@ export function buildBenthicLayout(
       if (inlandBodyClaims(waterBodiesForData(data, sea), x, z, sea)) continue
       if (nearCavern(data, x, z, 12)) continue
       const flat = s.normalAt(x, z, n).y
-      if (flat < 0.72) continue
+      if (flat < MIN_BENTHIC_UP) continue
 
       const rockNoise = fbm(x * 0.011 + 31, z * 0.011 - 17, reefSeed + 5, 2)
       const roll = unit(hash2(cx, cz, seed31))
@@ -231,12 +287,12 @@ export function buildBenthicLayout(
       const boulderPick = pick >= 0.44
       const sizeRoll = unit(hash2(cx, cz, seed57))
       const yaw = unit(hash2(cx, cz, seed71)) * Math.PI * 2
-      // An arch wants level ground under both feet and water over its crown.
-      const archFits = flat >= 0.9 && (depth - BENTHIC_HEADROOM) / archHeight >= 0.85
+      // An arch also wants water over its crown.
+      const archFits = flat >= MIN_ARCH_UP && (depth - BENTHIC_HEADROOM) / archHeight >= 0.85
 
       let kind = -1
       let scale = 1
-      if (!iceBiome && !freshWater) {
+      if (allowCoral) {
         // Groves are thickest in the lit shallows and thin out, but do not stop, in the deep.
         const reefNoise = fbm(x * 0.0085, z * 0.0085, reefSeed, 2)
         const groveChance = smoothstep(-0.08, 0.28, reefNoise) * 0.9 * densityScale * (1 - 0.5 * smoothstep(28, 58, depth))
@@ -250,12 +306,12 @@ export function buildBenthicLayout(
         }
       }
 
-      if (kind < 0 && depth >= 11) {
+      if (allowRock && kind < 0 && depth >= 11) {
         const rockChance = (0.2 + 0.6 * smoothstep(0.02, 0.42, rockNoise)) * densityScale * smoothstep(11, 20, depth)
         if (roll < rockChance && (!freshWater || boulderPick)) {
-          // Out in the deep, chimneys and crystal clusters dot rocky fissures; Ice seas keep strictly to rock.
-          kind = pick < 0.05 && archFits && !iceBiome ? BENTHIC_KIND.coralArch
-            : !iceBiome && pick < 0.14 ? (look === 2 || look === 5 ? BENTHIC_KIND.crystalCluster : BENTHIC_KIND.hydroChimney)
+          // Out in the deep, chimneys and crystal clusters dot rocky fissures; cold/frozen seas keep strictly to rock (#1296 P1).
+          kind = pick < 0.05 && archFits && allowCoral ? BENTHIC_KIND.coralArch
+            : allowCoral && pick < 0.14 ? (look === 2 || look === 5 ? BENTHIC_KIND.crystalCluster : BENTHIC_KIND.hydroChimney)
             : !boulderPick ? BENTHIC_KIND.rockSpire
             : BENTHIC_KIND.boulderCluster
           scale = kind === BENTHIC_KIND.coralArch ? 0.9 + sizeRoll * 0.6
@@ -296,5 +352,12 @@ export function buildBenthicLayout(
     }
   }
 
-  return { instances: new Float32Array(out), colliders, shapeSeed, look }
+  const instances = new Float32Array(out)
+  keepRocks(data, 'reef', formations(instances))
+  // The solids carry the digits of their formations, as on a shaped bed (standingReef): one reef, whoever lays it.
+  const solids = colliders.map(c => {
+    const at = c.index * BENTHIC_STRIDE
+    return { ...c, x: instances[at], y: instances[at + 1], z: instances[at + 2], scale: instances[at + 3], yaw: instances[at + 4], girth: instances[at + 6] }
+  })
+  return { instances, colliders: solids, shapeSeed, look }
 }

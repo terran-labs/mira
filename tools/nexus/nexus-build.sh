@@ -5,7 +5,8 @@
 set -eu
 SHA="$(git -C "$HOME/mira" rev-parse -q --verify "$1^{commit}")" || { echo "$1 is not on Nexus; ship it first" >&2; exit 2; }
 DEST="$HOME/mira-builds/${SHA:0:9}"
-[ ! -f "$DEST/dist/build.json" ] || { echo "$DEST"; exit 0; }
+# The touch says that it is wanted again: nexus-tidy.py removes a build two hours after it was made or last asked for.
+[ ! -f "$DEST/dist/build.json" ] || { touch "$DEST"; echo "$DEST"; exit 0; }
 if [ -z "${NEXUS_INNER:-}${NEXUS_NESTED:-}" ]; then
   . "$HOME/mira-runner/nexus-lanes.sh"
   queue_only run "$1" "build-${SHA:0:9}" -- "~/mira-runner/nexus-build.sh $1"
@@ -26,10 +27,14 @@ end() {
 trap end EXIT; trap 'exit 143' TERM INT
 make_tree "$SHA" >&2
 ID="nexus-${SHA:0:9}"; export MIRA_FREEZE_ID="$ID"
-limit 900 npm run build >"$HOME/mira-logs/build-${SHA:0:9}.log" 2>&1 || { tail -30 "$HOME/mira-logs/build-${SHA:0:9}.log" >&2; exit 1; }
+limit 900 npm run build >"$NEXUS_LOGS/build-${SHA:0:9}.log" 2>&1 || { tail -30 "$NEXUS_LOGS/build-${SHA:0:9}.log" >&2; exit 1; }
 NEW="$DEST.$$"; mkdir -p "$NEW"
 cp -R dist wrangler.toml wrangler.staging.toml server shared src package.json tsconfig.json "$NEW/"
 mv node_modules "$NEW/node_modules"
+# The upload list a release writes (tools/release.sh): no source maps. Without it the local Workers runtime takes them too, and once
+# one was over its 25 MiB on 26 December 2026 it answered nothing at all. It comes before build.json, because nexus-tidy.py takes
+# anything later for somebody's own and would keep the build for good.
+printf '*.map\n' > "$NEW/dist/.assetsignore"
 printf '{"id":"%s","commit":"%s","version":"%s"}\n' "$ID" "$SHA" "${SHA:0:9}" > "$NEW/dist/build.json"
 if [ -d "$DEST" ]; then rm -rf "$NEW"; else mv "$NEW" "$DEST"; fi
 FINISHED=1

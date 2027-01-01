@@ -15,7 +15,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { FIXED_DT, RAPIER, initPhysics } from '../../src/core/physics'
 import { VEHICLE_KINDS, createVehicle } from '../../src/vehicles'
-import type { MiraBuggy } from '../../src/vehicles/MiraBuggy'
+import { tyreGeometry, type MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { applyPlanet } from '../../src/world/planets'
 import { canonicalSeed } from '../../src/core/publicWorlds'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -27,7 +27,7 @@ import type { ArchitectureKind, ArchitecturePlacement } from '../../src/world/te
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
 import {
-  MONUMENT_VARIANT_COUNT, PAVING_LIFT, PAVING_RIM, buildMonumentShape, type GroundFn, type MonumentShape, type ShapeMesh,
+  MONUMENT_PAVING_RADIUS, MONUMENT_VARIANT_COUNT, PAVING_LIFT, PAVING_RIM, buildMonumentShape, type GroundFn, type MonumentShape, type ShapeMesh,
 } from '../../src/world/terrain/monumentShapes'
 import { buildArchitectureShape } from '../../src/world/terrain/architectureShapes'
 import { Monument, monumentColliderDesc } from '../../src/world/terrain/MonumentSystem'
@@ -233,6 +233,38 @@ const KINDS: readonly ArchitectureKind[] = ['launch-ramp', 'spine-ramp', 'sky-ov
 const worst = (m: Misfit[]) => m.sort((a, b) => b.gap - a.gap).slice(0, 5).map(f => `${f.where}: ${(f.gap * 100).toFixed(1)} cm, ${f.up.toFixed(2)} m up`)
 
 describe('every surface a landmark or structure draws matches its solid colliders at all heights (#484, #491)', () => {
+  it('keeps the Glacial core solid, the flutes open and the outer dial clear for driving (#1279)', () => {
+    const tyre = tyreGeometry(1)
+    const steeringWidth = 2 * (tyre.x + tyre.radius)
+    // Nymlineth's monument sub-seed, then other cuts of the crown. A hull across a flute
+    // would stop a probe in open air, while a triangle shell alone has a hollow centre.
+    for (const seed of [884562705, 3, 977, 40213]) {
+      const site = { x: 0, y: 0, z: 0, dirX: 0.6, dirZ: 0.8, kind: 4, radius: 15, scale: 1.04, seed }
+      const shape = buildMonumentShape(site, -1, (x, z) => 0.1 * x - 0.06 * z)
+      const drawn = buildDrawnWorld(shape, site)
+      const solid = new RAPIER.World({ x: 0, y: 0, z: 0 })
+      try {
+        const stone = placeColliders(solid, shape, site, 'stone')
+        solid.step()
+        const radius = MONUMENT_PAVING_RADIUS[site.kind] * site.scale
+        for (const y of [1, shape.height * 0.36, shape.height * 0.65]) {
+          expect(stone.some(c => c.containsPoint({ x: 0, y, z: 0 }))).toBe(true)
+          for (let i = 0; i < 48; i++) {
+            const a = i * Math.PI / 24, x = Math.cos(a), z = Math.sin(a)
+            const ray = new RAPIER.Ray({ x: x * radius, y, z: z * radius }, { x: -x, y: 0, z: -z })
+            const hit = solid.castRay(ray, radius, true)
+            expect(hit?.timeOfImpact).toBeGreaterThan(steeringWidth)
+            // Above the high side of the paving, compare to the first visible face.
+            if (y > 2) expect(hit!.timeOfImpact).toBeCloseTo(drawn.castRay(ray, radius, true)!.timeOfImpact, 3)
+          }
+        }
+      } finally {
+        drawn.free()
+        solid.free()
+      }
+    }
+  })
+
   it.each(Array.from({ length: MONUMENT_VARIANT_COUNT }, (_, k) => k))('landmark design %i on creased, sloping ground', kind => {
     let checked = 0, maxCount = 0
     const misfits: Misfit[] = []

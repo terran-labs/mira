@@ -14,7 +14,7 @@ fi
 trap drop_tree EXIT; trap 'exit 143' TERM INT
 START=$SECONDS
 make_tree "$1"
-LOG="$HOME/mira-logs/suite-${SHA:0:9}-$(date +%m%d-%H%M%S)"
+LOG="$NEXUS_LOGS/suite-${SHA:0:9}-$(date +%m%d-%H%M%S)"
 say "suite ${SHA:0:9} ($(git log -1 --format=%s | cut -c1-80)), ready after $((SECONDS - START)) s, $FREE cores idle so $WORKERS workers, load $(sysctl -n vm.loadavg)"
 step() { # <name> <seconds> <command...>
   local name="$1" max="$2" rc at=$SECONDS; shift 2
@@ -32,6 +32,10 @@ grep -E '^ *(Test Files|Tests|Duration) ' "$LOG-vitest.log"
 step tools 900 npm run test:tools; O=$?
 grep -E '^(ℹ (tests|pass|fail|skipped)|# (tests|pass|fail)|Ran |OK|FAILED)' "$LOG-tools.log"
 [ $O = 0 ] || grep -E '^(✖|not ok|FAIL:|ERROR:)' "$LOG-tools.log" | sort -u | head -40
+# Name every Vitest test/hook with a timeout below 60 s (#1627). Report only: never fails a suite.
+if [ -f tools/short-test-timeouts.mjs ]; then
+  node tools/short-test-timeouts.mjs --json-out "$LOG-timeouts.json" 2>/dev/null | tee "$LOG-timeouts.log" || true
+fi
 # tools/heavy.test.py left an endless loop behind on every run until ad3543780; branches cut before it still do.
 # Only loops of our user whose working folder is this job's own worktree are stopped (nexus-strays.py).
 echo "strays from this suite: $(python3 -I "$RUNNER/nexus-strays.py" "$WT" | tail -1 | cut -d" " -f2)"

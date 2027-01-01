@@ -20,7 +20,7 @@ it.each([-1, 1])('uses the Buggy pedal to arrest pitch in either direction (%s)'
     let opposedPitch = false
     for (let i = 0; i < 120 && airborne; i++) {
       const status = w.step(v, pilot, goal)
-      opposedPitch ||= status.airborne && v.input.y !== 0.3 && v.input.y * direction < 0
+      opposedPitch ||= status.airborne && v.input.y !== 0.3 && v.input.y * direction > 0
       expect(status.flipped).toBe(false)
       airborne = v.wheelsGrounded === 0
     }
@@ -69,7 +69,7 @@ it.each([false, true])('keeps countering pitch through rebound after a hard cont
     const pilot = createPilot(v, w.terrain)!
     const goal = { x: 0, z: -30, speed: 10 }
     // Feed the pilot the observations from descent, a brief wheel contact and the upward kick.
-    // The ordinary takeoff grace must not give the Buggy a positive pedal during that kick.
+    // The ordinary takeoff grace must not leave the Buggy coasting during that kick.
     v.body.setLinvel({ x: 0, y: -20, z: -10 }, true)
     for (let i = 0; i < 10; i++) pilot.drive(goal, v.input, FIXED_DT)
     v.wheelsGrounded = 4
@@ -82,7 +82,7 @@ it.each([false, true])('keeps countering pitch through rebound after a hard cont
     // The pilot obeys the arming rule (#712). A counter that differs from the pedal the vehicle
     // took off with is itself the change that arms it, so it goes straight through.
     pilot.drive(goal, v.input, FIXED_DT)
-    expect(v.input.y).toBeLessThan(0)
+    expect(v.input.y).toBeGreaterThan(0)
     // One that matches the takeoff pedal lets go for a step (the release arms), then counters.
     const arm = v.airAttitude!
     arm.heldThrottle = v.input.y
@@ -91,6 +91,6 @@ it.each([false, true])('keeps countering pitch through rebound after a hard cont
     expect(v.input.y).toBe(0)
     armAirControl(v)
     pilot.drive(goal, v.input, FIXED_DT)
-    expect(v.input.y).toBeLessThan(0)
+    expect(v.input.y).toBeGreaterThan(0)
   } finally { w.free() }
 })

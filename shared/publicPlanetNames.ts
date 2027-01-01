@@ -1,4 +1,6 @@
 import type { RecipeId } from './recipes'
+import { createdPublicRoom, exactPublicBase, publicSlot } from './publicRooms'
+import { canonicalNameSeed } from './publicWorldIdentity'
 
 export const PUBLIC_PLANET_NAME_MAX_SLOT = 4096
 
@@ -43,4 +45,16 @@ export function publicPlanetIdentity(recipeId: string, slot: number): { name: st
   // Both banks use the same syllable shape and the complete output is audited in tests.
   const name = OBJECTIONABLE.test(candidate) ? start + RESERVED_CODA[codaIndex] + second : candidate
   return { name, code: recipe.code + slot.toString(36).toUpperCase() }
+}
+
+/**
+ * The own name of the extra public planet `room` is (#747), while the world in it is still that planet:
+ * extra planets share the first one's seeds, so its name setting alone would call them all by the first
+ * one's name (#1447). Null for the first planet and for every other kind of room.
+ */
+export function extraPlanetName(room: string | null | undefined, recipeId: string, nameSeed: number): string | null {
+  const base = room && !createdPublicRoom(room) ? exactPublicBase(room) : null
+  if (!base || base !== `public-${recipeId}` || nameSeed !== canonicalNameSeed(recipeId)) return null
+  const slot = publicSlot(room!.slice(base.length + 1))
+  return slot ? publicPlanetIdentity(recipeId, slot)?.name ?? null : null
 }

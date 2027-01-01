@@ -10,8 +10,22 @@
 export const CREATURE_SOUND_HOOVES = 1
 /** The loon on the lake wailed. */
 export const CREATURE_SOUND_LOON = 2
+export const CREATURE_SOUND_SLAP = 3
+export const CREATURE_SOUND_GIGGLE = 4
+export const CREATURE_SOUND_CLATTER = 5
+export const CREATURE_SOUND_REDWOOD = 6
 
-export type CreatureSoundListener = (kind: number, x: number, y: number, z: number) => void
+type Horn = (at: { x:number; y:number; z:number }) => void
+const horns = new Set<Horn>()
+export function onWildlifeHorn(f: Horn) {
+  horns.add(f)
+  return () => { horns.delete(f) }
+}
+export function wildlifeHorn(at: Parameters<Horn>[0]) {
+  for (const f of horns) f(at)
+}
+
+export type CreatureSoundListener = (kind: number, x: number, y: number, z: number, knock?: Float32Array) => void
 
 const listeners: CreatureSoundListener[] = []
 
@@ -24,8 +38,11 @@ export function onCreatureSound(listener: CreatureSoundListener): () => void {
   }
 }
 
-export function emitCreatureSound(kind: number, x: number, y: number, z: number): void {
-  for (let i = 0; i < listeners.length; i++) listeners[i](kind, x, y, z)
+export function emitCreatureSound(kind: number, x: number, y: number, z: number, knock?: Float32Array): void {
+  for (const hear of listeners) {
+    if (knock) hear(kind, x, y, z, knock)
+    else hear(kind, x, y, z)
+  }
 }
 
 /** Room seconds in one loon slot: it may call at most once in each. */

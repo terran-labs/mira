@@ -335,7 +335,7 @@ export class HostRescue {
       this.stats.noticed++
       this.onEvent({ kind: 'stuck', stuck: id, clumsy: name === this.clumsyName, count: n })
       // The stuck bot drives with the cord while being pulled.
-      brain.directive = { kind: 'control', step: (dt: number, input: InputState) => this.assist(r, input) }
+      brain.directive = { kind: 'control', purpose: 'rescue', step: (dt: number, input: InputState) => this.assist(r, input) }
     }
   }
 
@@ -569,7 +569,7 @@ export class HostRescue {
     })
     r.rescuers.set(id, tow)
     this.onEvent({ kind: 'dispatch', bot: id, stuck: r.stuck })
-    brain.directive = { kind: 'control', step: (dt: number, input: InputState) => { tow.step(dt, input); return !tow.finished } }
+    brain.directive = { kind: 'control', purpose: 'rescue', step: (dt: number, input: InputState) => { tow.step(dt, input); return !tow.finished } }
     return true
   }
 
@@ -585,7 +585,7 @@ export class HostRescue {
     if (!pilot) return null
     const tow = new PlayTug(v, target, this.gearFor(id, v), pilot, pull, hold, this.terrain.wrapSize)
     let cancelled = false
-    const directive = { kind: 'control' as const, step: (dt: number, input: InputState) => { if (cancelled) return false; tow.step(dt, input); return !tow.finished } }
+    const directive = { kind: 'control' as const, purpose: 'rescue' as const, step: (dt: number, input: InputState) => { if (cancelled) return false; tow.step(dt, input); return !tow.finished } }
     brain.directive = directive
     return {
       get finished() { return cancelled || tow.finished },

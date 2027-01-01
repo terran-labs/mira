@@ -98,8 +98,11 @@ async function enterDuringOpening(page, kind, touch, reduced = false) {
     const probe = window.openingEntryProbe = {
       input: null, replayFrame: shell.galaxy.frames, joins: 0, preparations: [], flight: false,
     }
-    const play = shell.onPlay, precompile = game.precompile
-    shell.onPlay = function (...args) { probe.joins++; return play.apply(this, args) }
+    const precompile = game.precompile
+    // The page sets onPlay once the first world is built, which can be after this (#866).
+    let play = shell.onPlay
+    Object.defineProperty(shell, 'onPlay', { configurable: true, set(value) { play = value },
+      get: () => play && function (...args) { probe.joins++; return play.apply(this, args) } })
     game.precompile = async function (...args) {
       const prep = { covered: shell.overlay.inert && game.holdDraws && !shell.playing, finished: false }
       probe.preparations.push(prep)

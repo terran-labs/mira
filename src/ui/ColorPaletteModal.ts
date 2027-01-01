@@ -8,6 +8,7 @@
 import { DEFAULT_TRIM } from '../../shared/protocol'
 import './color-palette.css'
 import { CARD_CLOSE } from './cardClose'
+import { appearModal, cancelModalDissolve, dissolveModalOut } from './hudScan'
 import { SIGNATURE_TINTS } from '../vehicles/tints'
 import {
   MAX_PALETTE_LABEL,
@@ -95,7 +96,10 @@ export class ColorPaletteModal {
             <button type="button" class="cp-randomize" title="Pick a new pair of colors">${DICE_GLYPH}<span>Randomize</span></button>
           </div>
           <form class="cp-save-row" novalidate>
-            <input type="text" class="cp-label-input" maxlength="${MAX_PALETTE_LABEL}" placeholder="Optional name" aria-label="Palette name" autocomplete="off" spellcheck="false">
+            <div class="cp-label-field wi-pill-field">
+              <label class="wi-pill-label" for="cp-label-input">Name</label>
+              <input id="cp-label-input" type="text" class="cp-label-input wi-pill-input" maxlength="${MAX_PALETTE_LABEL}" placeholder="Optional" aria-label="Palette name" autocomplete="off" spellcheck="false">
+            </div>
             <button type="submit" class="cp-save-btn">+ Save current</button>
           </form>
           <p class="cp-status" role="status" aria-live="polite"></p>
@@ -206,11 +210,14 @@ export class ColorPaletteModal {
     if (typeof this.dialog.showModal === 'function') this.dialog.showModal()
     else this.dialog.setAttribute('open', '')
     this.dialog.focus?.({ preventScroll: true })
+    appearModal(this.dialog, { shell: this.options.host, key: 'color-palette' })
     this.options.onVisibilityChange?.(true)
   }
 
-  close(): void {
+  close(animate = true): void {
     if (!this.isOpen) return
+    if (animate) dissolveModalOut(this.dialog, { shell: this.options.host, key: 'color-palette' })
+    else cancelModalDissolve(this.dialog, 'color-palette')
     if (typeof this.dialog.close === 'function') {
       try {
         this.dialog.close()
@@ -403,7 +410,8 @@ export class ColorPaletteModal {
   }
 
   dispose(): void {
-    this.close()
+    this.close(false)
+    cancelModalDissolve(this.dialog, 'color-palette')
     this.abort.abort()
     this.dialog.remove()
   }

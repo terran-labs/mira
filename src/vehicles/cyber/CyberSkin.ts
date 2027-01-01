@@ -1,8 +1,8 @@
 /**
  * Photorealistic Cyber exoskeleton skin (issue 450):
- *   - Generates the stock body, cabin, lights, wheels and distant geometry from the authored
- *     dimensions. Behemoth, Tracks and Leviathan compose their configuration deltas over this
- *     base. Tracks also mounts the fleet's shared mechanical pod.
+ *   - Standard mounts the Blender body and wheel kit with procedural jets.
+ *     Behemoth, Tracks and Leviathan share generated cabin hardware.
+ *     Tracks also mounts the fleet's shared mechanical pod.
  *   - Applies 100% procedural showroom PBR materials at runtime: brushed 30X stainless steel, matte
  *     automotive cladding, deep dark wheel-well liners, slatted vault tonneau, dark-satin alloy
  *     wheels, ventilated steel rotors, procedural rubber tyres & scrolling chevron tracks, and
@@ -20,14 +20,15 @@ import { markReducedShowroomDetail, setRole } from '../skins/showroom'
 import { applySharedPlainShowroom } from '../skins/sharedPlain'
 import { stockDraws } from '../skins/stockDraws'
 import { retainVehicleGeometry, releaseVehicleGeometry } from '../skins/geometryLifetime'
+import { loadCyberShape } from './stockBase'
 import { detailLevel, mergedMaterial, mergedSurfaces, mergeStatic, registerVehicleDetail } from '../skins/mergeStatic'
 import type { WheelSpec } from '../MiraBuggy'
 import { JetPlume, createPlumeGeometry, shareable, type PlumeFittings, type PlumeShape, type PlumeWater, type ThrusterLook } from '../jetgen/JetPlume'
 import { params } from '../../../shared/params'
 import { headlightDrl } from '../effects/headlights'
 import { CYBER_CONFIG, cyberWrapTint } from './params'
-import { CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, cyberArches, cyberMaxHubY, type ArchOutline, type CyberShape, type Station } from './shape'
-import type { CyberThrusterMode } from './Cyber'
+import { CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, CYBER_THRUSTER_SPEC, cyberArches, cyberMaxHubY, type ArchOutline, type CyberShape, type Station } from './shape'
+import type { ThrusterOut } from '../chassis/ThrusterPack'
 import { LEVIATHAN_CARRY } from './leviathanCarry'
 import { CyberLinkages } from './cyberLinkages'
 import { SolarTonneau, coverFrame, cyberSolarArray } from './solarTonneau'
@@ -55,24 +56,15 @@ export function cyberWheelKind(config: number): 'aero' | 'baja' | 'track' {
   return 'aero'
 }
 
-/**
- * Cold-gas thruster outlets on Cyber configs 0..2 (omitted on 6x6 Leviathan),
- * synced to the 4 rear diffuser bells and 4 flush belly VTOL nozzles in cyber-*.glb v4.3.
- */
+type Jets = Pick<ThrusterOut, 'pitch' | 'roll' | 'yaw' | 'boost' | 'belly' | 'retro'>
 const CYBER_THRUSTER_FITTINGS: PlumeFittings = {
-  nozzles: [
-    { x: -0.60, y: 0.454 - CYBER_SHAPE.ground, z: 2.64, r: 0.075 },
-    { x: -0.20, y: 0.454 - CYBER_SHAPE.ground, z: 2.64, r: 0.075 },
-    { x: 0.20, y: 0.454 - CYBER_SHAPE.ground, z: 2.64, r: 0.075 },
-    { x: 0.60, y: 0.454 - CYBER_SHAPE.ground, z: 2.64, r: 0.075 },
-  ],
-  ports: [
-    { x: -0.60, y: 0.40 - CYBER_SHAPE.ground, z: -0.997, r: 0.115 },
-    { x: 0.60, y: 0.40 - CYBER_SHAPE.ground, z: -0.997, r: 0.115 },
-    { x: -0.60, y: 0.40 - CYBER_SHAPE.ground, z: 0.889, r: 0.115 },
-    { x: 0.60, y: 0.40 - CYBER_SHAPE.ground, z: 0.889, r: 0.115 },
-  ],
+  nozzles: CYBER_THRUSTER_SPEC.rear, ports: CYBER_THRUSTER_SPEC.lift,
 }
+const IDLE_JETS: Jets = { pitch: 0, roll: 0, yaw: 0, belly: 0, boost: 0, retro: 0 }
+const BUMPER_PORTS = [...CYBER_THRUSTER_SPEC.yaw, ...CYBER_THRUSTER_SPEC.retro]
+const BUMPER_FITTING: PlumeFittings = { nozzles: [{ x: 0, y: 0, z: 0, r: 0.065 }], ports: [] }
+const BUMPER_SHAPE: PlumeShape = { main: 19, port: 0, ports: 'cone' }
+let bumperGeometry: T.BufferGeometry | undefined
 const CYBER_THRUSTER_SHAPE: PlumeShape = { main: 9.2, port: 8.2, ports: 'cone' }
 const CYBER_COLD_GAS_LOOK: ThrusterLook = {
   hue: 196, length: 1.05, brightness: 1.35, heat: 0.72,
@@ -210,7 +202,7 @@ function normalizeForMerge(source: T.BufferGeometry, local: T.Matrix4 | null, sl
     }
   }
   for (const attr of Object.keys(g.attributes)) {
-    if (attr !== 'position' && attr !== 'normal' && attr !== 'uv') g.deleteAttribute(attr)
+    if (attr !== 'position' && attr !== 'normal' && attr !== 'uv' && attr !== 'color') g.deleteAttribute(attr)
   }
   if (!g.attributes.normal) g.computeVertexNormals()
   const count = g.attributes.position.count
@@ -371,12 +363,13 @@ export class CyberSkin implements BuggySkin {
   private readonly shape: CyberShape
   private readonly wheelRadius: number
   private plume: JetPlume | null = null
-  /** Wishbones, coilovers and half shafts (not on the track pods). */
+  /** Wishbones, subframe cradle, coilovers, knuckles, tie-rods and half shafts (all configs including Tracks, #1269). */
   private linkages: CyberLinkages | null = null
+  /** Live suspension linkages handle, exposed for geometric invariant tests. */
+  get currentLinkages(): CyberLinkages | null { return this.linkages }
   /** The Leviathan's 3 x 3 book-fold photovoltaic tonneau (cyber.solarArray); unbuilt on the other configs. */
   readonly solar: SolarTonneau
-  private lastThrustLevel = 0
-  private lastThrustMode: CyberThrusterMode = 'off'
+  private readonly bumperPlumes: JetPlume[] = []
   private lastTyreScale: [number, number] = [1, 1]
   private detach?: () => void
   private detachDetail: () => void = () => {}
@@ -420,22 +413,35 @@ export class CyberSkin implements BuggySkin {
     if (typeof window !== 'undefined') this.solar.object.visible = false
     this.object.add(this.solar.object)
 
-    // Cold-gas thruster plumes (configs 0..2; omitted on 6x6 Leviathan).
-    if (config !== CYBER_CONFIG.leviathan) {
+    if (config === CYBER_CONFIG.standard) {
       const plume = new JetPlume(CYBER_THRUSTER_FITTINGS, cyberPlumeGeometry(), CYBER_THRUSTER_SHAPE)
       plume.mesh.name = 'cyber-cold-gas-plume'
+      plume.mesh.visible = false
       plume.setLook(CYBER_COLD_GAS_LOOK)
       plume.setLevels(0, 0, 0, 0, 0.6, 0.6)
       this.object.add(plume.mesh)
       this.plume = plume
       this.coveredExtraMeshes.push(plume.mesh, plume.beyond)
+
+      bumperGeometry ??= createPlumeGeometry(BUMPER_FITTING, BUMPER_SHAPE)
+      shareable.add(bumperGeometry)
+      for (const port of BUMPER_PORTS) {
+        const jet = new JetPlume(BUMPER_FITTING, bumperGeometry, BUMPER_SHAPE)
+        jet.mesh.name = port.dir[0] ? 'cyber-yaw' : 'cyber-retro'
+        jet.mesh.position.set(port.x, port.y, port.z)
+        jet.mesh.rotation.y = Math.atan2(-port.dir[0], -port.dir[2])
+        jet.setLook(CYBER_COLD_GAS_LOOK)
+        jet.mesh.visible = false
+        this.bumperPlumes.push(jet)
+        this.object.add(jet.mesh)
+      }
     }
 
     this.setLights(false, false)
 
     if (typeof window !== 'undefined') {
       this.ready = Promise.all([
-        import('./stockBase').then(module => module.loadCyberShape(config)),
+        loadCyberShape(config),
         config === CYBER_CONFIG.tracks ? loadTrackPod() : null,
       ]).then(([[base, delta, wheels], pod]) => {
         if (this.disposed) return
@@ -525,7 +531,22 @@ export class CyberSkin implements BuggySkin {
    * showroom PBR materials, static per-LOD batching, and discrete LOD1/LOD2.
    */
   attachGlbAssets(baseScene: T.Object3D, wheelScene: T.Object3D, deltaScene?: T.Object3D | null): void {
+    // Validate the source before clearing a working rig, including on a lab remount.
+    const hull = deltaScene ?? baseScene
+    if (!hull.getObjectByName('LOD0') && !hull.getObjectByName('LOD0_Steel')) throw new Error('Cyber is missing its hull')
+    const tracks = this.config === CYBER_CONFIG.tracks
+    const wheel = wheelScene.getObjectByName('WheelRoot') ?? wheelScene.getObjectByName('Wheel_Spin') ?? wheelScene
+    let tread = false
+    wheel.traverse(part => {
+      if (!(part instanceof T.Mesh) || !part.geometry.attributes.position?.count) return
+      const material = Array.isArray(part.material) ? part.material[0] : part.material
+      if (tracks ? part.name === 'Track_Belt' : material?.name === 'CyberTyre') tread = true
+    })
+    if (!tread) throw new Error('Cyber is missing its running gear')
     this.clearGeometry()
+    // The packed panes are closed solids with outward normals. Draw their
+    // exterior only, and hide them from the ride camera as before.
+    this.canopy.side = baseScene.userData.classA === true ? T.FrontSide : T.DoubleSide
     const groundY = -this.shape.ground
     const six = this.config === CYBER_CONFIG.leviathan
     const bodySrc = deltaScene ?? baseScene
@@ -563,13 +584,14 @@ export class CyberSkin implements BuggySkin {
       const group = stockDraws(baseScene, bodySrc, cacheKey, palette, () => {
         const parts = new T.Group()
         build(parts)
-        mergeStatic(parts, true)
+        mergeStatic(parts, true, baseScene.userData.classA === true)
         return parts
       })
       for (const child of [...group.children]) target.add(child)
       target.traverse(o => {
         if (!(o instanceof T.Mesh)) return
         this.owned.push(o.geometry)
+        if (o.geometry.hasAttribute('color')) o.material.vertexColors = true
         if (!far && o.material === this.paint) {
           this.glbTonneau.push(o)
           o.visible = !this.solar.isEnabled
@@ -595,6 +617,7 @@ export class CyberSkin implements BuggySkin {
           'Shared_Window', 'Shared_FrontLight', 'Shared_RearLight',
           'Shared_Interior', 'Shared_Trim', 'Shared_Seats', 'Shared_DriverSeat', 'Shared_Screen',
           ...(six ? [] : ['Shared_Thruster']),
+          ...(this.config === CYBER_CONFIG.standard ? ['Standard_BumperJets'] : []),
         ]
         for (const name of sharedNames) appendNode(baseScene.getObjectByName(name), invBase, group, false, sharedCarry)
       }
@@ -635,8 +658,9 @@ export class CyberSkin implements BuggySkin {
 
     // Mount 4 or 6 canonical wheel / track-pod corners from wheelScene.
     const wKind = cyberWheelKind(this.config)
-    const baseRadiusScale = this.shape.wheelRadius / WHEEL_GLB_BASE_RADIUS
-    const baseWidthScale = wKind === 'track'
+    const classA = wheelScene.userData.classA === true
+    const baseRadiusScale = classA ? 1 : this.shape.wheelRadius / WHEEL_GLB_BASE_RADIUS
+    const baseWidthScale = classA || wKind === 'track'
       ? 1
       : (this.config === CYBER_CONFIG.knobby ? CYBER_BAJA_TYRE_HALF_WIDTH : this.shape.tyreHalfWidth) / WHEEL_GLB_BASE_HALF_W[wKind]
     if (wKind === 'track') this.track.userData.trackWidth = TRACK_POD_HALF_WIDTH * 2
@@ -703,6 +727,7 @@ export class CyberSkin implements BuggySkin {
       const spinMats = template.spinRoles.map(role => this.mapGlbMaterial(role))
       const spinMat = spinMats.length > 1 ? mergedMaterial(spinMats) : spinMats[0]
       const spinGeo = retainVehicleGeometry(template.spinGeometry)
+      spinMat.vertexColors = spinGeo.hasAttribute('color')
       this.owned.push(spinGeo)
       const spinMesh = new T.InstancedMesh(spinGeo, spinMat, this.layout.length)
       spinMesh.name = 'cyber-wheel:spin'
@@ -719,6 +744,7 @@ export class CyberSkin implements BuggySkin {
         const calGeo = retainVehicleGeometry(template.caliperGeometry)
         this.owned.push(calGeo)
         const calMesh = new T.InstancedMesh(calGeo, this.mapGlbMaterial(template.caliperRole), this.layout.length)
+        calMesh.material.vertexColors = calGeo.hasAttribute('color')
         calMesh.name = 'Wheel_Caliper'
         calMesh.castShadow = false
         calMesh.receiveShadow = true
@@ -832,17 +858,32 @@ export class CyberSkin implements BuggySkin {
 
   /** The drawn hub's rest height over the drawing's ground (cyber_build.py BUILDS `hub`). */
   restHubY(): number {
-    return this.config === CYBER_CONFIG.leviathan ? 0.54 : this.config === CYBER_CONFIG.knobby ? 0.31 : this.config === CYBER_CONFIG.tracks ? 0.27 : 0.45
+    return this.config === CYBER_CONFIG.leviathan ? 0.54 : this.config === CYBER_CONFIG.knobby ? 0.31 : this.config === CYBER_CONFIG.tracks ? 0.27 : this.shape.wheelRadius
   }
 
-  /** The running gear for wheeled builds, in the wheels' group so it shares their level of detail. */
+  /** The running gear for every Cyber configuration (including Tracks, #1269), in the wheels' group so it shares their level of detail. */
   private mountLinkages(): void {
-    if (this.config === CYBER_CONFIG.tracks) return
     const six = this.config === CYBER_CONFIG.leviathan
-    this.linkages = new CyberLinkages(this.layout, { wall: 0.54 * (six ? 1.23 : 1), restHubY: this.restHubY(), ground: this.shape.ground, joint: six ? 0.12 : 0.10 }, {
+    const tracks = this.config === CYBER_CONFIG.tracks
+    const knobby = this.config === CYBER_CONFIG.knobby
+    this.linkages = new CyberLinkages(this.layout, {
+      wall: 0.54 * (six ? 1.23 : 1),
+      restHubY: this.restHubY(),
+      ground: this.shape.ground,
+      joint: tracks ? 0.21 : knobby ? 0.14 : six ? 0.13 : 0.11,
+      bellyY: this.config === CYBER_CONFIG.standard ? 0.32 - this.shape.ground : six ? -0.285 : -0.23,
+      archTopY: this.config === CYBER_CONFIG.standard ? 0.963 - this.shape.ground : six ? 0.50 : 0.40,
+      hubInset: tracks ? 0.16 : 0.04,
+      hubZ: this.shape.hub.z,
+    }, {
       arm: this.darkAlloy, shock: this.rotor, spring: this.springMat, shaft: this.darkAlloy,
     })
     this.wheelsGroup.add(this.linkages.object)
+  }
+
+  /** Sync live suspension lift/rest height to the articulated linkages and subframe cradle. */
+  setSuspensionRestY(restY: number): void {
+    this.linkages?.setRestY(restY)
   }
 
   /**
@@ -870,11 +911,13 @@ export class CyberSkin implements BuggySkin {
     if (typeof window === 'undefined') return
     const plumeMesh = this.plume?.mesh
     if (plumeMesh) plumeMesh.removeFromParent()
+    for (const jet of this.bumperPlumes) jet.mesh.removeFromParent()
     try {
       // The merged bodies' shared palette shader (sharedPlain.ts), as the jet's and the hover's.
       this.detach = applySharedPlainShowroom(this.object)
     } finally {
       if (plumeMesh) this.object.add(plumeMesh)
+      for (const jet of this.bumperPlumes) this.object.add(jet.mesh)
     }
   }
 
@@ -1095,47 +1138,42 @@ export class CyberSkin implements BuggySkin {
     }
   }
 
-  setThrusters(level: number, mode: CyberThrusterMode, steerX: number, steerY: number, dt: number, water?: PlumeWater): void {
+  setThrusters(jets: Jets | null, dt: number, water?: PlumeWater): void {
     const plume = this.plume
     if (!plume) return
-    const safeLevel = Number.isFinite(level) ? Math.max(0, Math.min(2, level)) : 0
-    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
-    const safeSteerX = Number.isFinite(steerX) ? Math.max(-1, Math.min(1, steerX)) : 0
-    const safeSteerY = Number.isFinite(steerY) ? Math.max(-1, Math.min(1, steerY)) : 0
-    const eased = this.lastThrustLevel + (safeLevel - this.lastThrustLevel) * Math.min(1, safeDt * (safeLevel > this.lastThrustLevel ? 22 : 12))
-    this.lastThrustLevel = eased < 1e-3 && safeLevel === 0 ? 0 : eased
-    if (safeLevel > 0) this.lastThrustMode = mode
-    else if (this.lastThrustLevel === 0) this.lastThrustMode = 'off'
-    const active = this.lastThrustLevel
-    if (active <= 0) {
-      plume.setLevels(0, 0, 0, 0, 0.5, 0.5)
-      plume.setVector(0, 0, 0)
-    } else if (this.lastThrustMode === 'boost') {
-      // The rear bells alone push forward.
-      plume.setLevels(active * 1.1, active * 1.45, 0, 0, 0.9, 0.5)
-      plume.setVector(0, 0, 0)
-    } else if (this.lastThrustMode === 'both') {
-      // Both rear bells and belly VTOL nozzles fire together for diagonal vector thrust.
-      plume.setLevels(active * 1.1, active * 1.45, active * 1.25, active * 1.5, 0.9, 0.95)
-      plume.setVector(-safeSteerY * 0.25, -safeSteerX * 0.25, 0)
-    } else if (this.lastThrustMode === 'attitude') {
-      // Short puffs from the belly nozzles.
-      plume.setLevels(0, 0, active * 0.55, active * 0.75, 0.5, 0.55)
-      plume.setVector(-safeSteerY * 0.2, -safeSteerX * 0.2, 0)
-    } else {
-      // The belly nozzles lift.
-      plume.setLevels(0, 0, active * 1.25, active * 1.5, 0.6, 0.95)
-      plume.setVector(-safeSteerY * 0.25, -safeSteerX * 0.25, 0)
+    const { pitch, roll, yaw, belly, boost, retro } = jets ?? IDLE_JETS
+    // Positive torque about X lifts the nose, positive Z lifts the right side.
+    // The four existing per-port uniforms control both cone length and light.
+    const attitude = Math.max(Math.abs(pitch), Math.abs(roll))
+    const base = Math.max(belly, attitude * 0.78)
+    const gain = belly ? 0.75 : 1
+    const frontLeft = (pitch - roll) * gain, frontRight = (pitch + roll) * gain
+    // A zero-strength exhaust still submits both water halves and extends
+    // the Lab bounds below the tires. Keep it out of the idle draw entirely.
+    plume.mesh.visible = boost > 0 || base > 0
+    plume.setPortPush(frontLeft, frontRight, -frontRight, -frontLeft, true)
+    plume.setLevels(boost * 1.85, boost * 1.6, base * 1.65, base * 1.65, 0.95, 0.95)
+    if (water) plume.setWater(water, dt)
+    for (let i = 0; i < this.bumperPlumes.length; i++) {
+      const jet = this.bumperPlumes[i], port = BUMPER_PORTS[i]
+      // For left yaw, exhaust to the right at the front and left at the rear.
+      const power = port.dir[0] ? yaw * Math.sign(port.dir[0] * port.z) : retro
+      if (!(power > 0) && !jet.mesh.visible) continue
+      jet.mesh.visible = power > 0
+      jet.setLevels(power * 1.4, power * 1.85, 0, 0)
+      jet.setWater(water, dt)
     }
-    if (water && (active > 0 || safeDt > 0)) plume.setWater(water, safeDt)
   }
 
   drawCoveredParts(draw: () => void): void {
     const prevBody = this.body.visible, prevL1 = this.lod1.visible, prevL2 = this.lod2.visible, prevW = this.wheelsGroup.visible
     this.body.visible = true; this.lod1.visible = true; this.lod2.visible = true; this.wheelsGroup.visible = true
     const plume = this.plume
-    const prevLevel = this.lastThrustLevel
-    const prevMode = this.lastThrustMode
+    const previous = plume?.levels
+    const wasFiring = plume?.mesh.visible
+    if (plume) plume.mesh.visible = true
+    const active = this.bumperPlumes.map(jet => jet.mesh.visible)
+    for (const jet of this.bumperPlumes) jet.mesh.visible = true
     if (plume) plume.setLevels(1, 1.2, 1.2, 1.4, 0.9, 0.95)
     // Config 0 is the only Cyber variant warmed during covered boot, so temporarily mount the
     // procedural solar tonneau here too when enabled on this channel: swapping to Leviathan and
@@ -1151,9 +1189,10 @@ export class CyberSkin implements BuggySkin {
     } finally {
       detachSolar?.()
       if (tempSolar) this.solar.setEnabled(false)
-      if (plume) {
-        if (prevLevel <= 0) plume.setLevels(0, 0, 0, 0, 0.5, 0.5)
-        else this.setThrusters(prevLevel, prevMode, 0, 0, 0)
+      this.bumperPlumes.forEach((jet, i) => { jet.mesh.visible = active[i] })
+      if (plume && previous) {
+        plume.mesh.visible = !!wasFiring
+        plume.setLevels(...previous, 0.95, 0.95)
       }
       this.body.visible = prevBody; this.lod1.visible = prevL1; this.lod2.visible = prevL2; this.wheelsGroup.visible = prevW
     }
@@ -1164,6 +1203,8 @@ export class CyberSkin implements BuggySkin {
     this.disposed = true
     this.unlistenWrap()
     this.clearGeometry()
+    for (const jet of this.bumperPlumes) jet.dispose()
+    this.bumperPlumes.length = 0
     this.plume?.dispose()
     this.plume = null
     this.solar.dispose()

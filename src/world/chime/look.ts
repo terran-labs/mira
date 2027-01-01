@@ -1,9 +1,8 @@
 /**
  * The glass of a Chime ash plate and the ash on it (issue 1095): generated shapes.
  *
- * A plate is a square of blown glass with rounded corners and a rolled rim that keeps the ash on,
- * leaning on one thick foot of the same glass, matte, that spreads on the ground under its front
- * lip. Smooth everywhere: no facet, no loaded mesh, no texture. Plate and foot are one draw.
+ * A level pool of black glass in a rolled rim. A stepped basalt drum under it reaches
+ * below the lowest point of the footprint. Plate and drum are one draw.
  *
  * The ash is drawn twice over. The plate's own shader carries a fine floor of it, computed from
  * the figure (figure.ts) in every pixel, so the sign reads from any distance and at every quality
@@ -11,24 +10,20 @@
  * creeping from where it lay to where the new note leaves it still.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, attribute, clamp, cos, exp, float, mix, positionGeometry, pow, sin, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, attribute, clamp, cos, dot, exp, float, mix, positionGeometry, length, sin, smoothstep, step, texture, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
 import { applyCurve } from '../curve'
-import { ASH_REACH, PLATE_ROUNDING } from './figure'
+import { ASH_REACH } from './figure'
+import { GRID, drumModes } from './drum'
 import { GRAIN_MAX } from './params'
-import { PLATE_HALF } from './sites'
+import { PLATE_HALF, SKIRT_DEPTH, TABLE_HEIGHT } from './sites'
 
 type N = any // TSL node
 
 export { PLATE_HALF }
-/** Height above the ground of the point the plate leans about. */
-export const PIVOT_HEIGHT = 0.55
-/** Height of the plate's top face above the joint, along the plate's own up. */
+/** The ash mesh and glass share this height in the plinth's local coordinates. */
+export const PIVOT_HEIGHT = TABLE_HEIGHT - .22
 export const PLATE_RISE = 0.22
-/** Thickness of the glass at the plate's middle, for its collider. */
-export const PLATE_THICK = 0.12
-/** The foot as a cylinder, for its collider: radius, height, and how far forward it stands. */
-export const FOOT = { radius: 0.5, height: 0.42, forward: 0.4 } as const
 /**
  * The texture coordinate is the place on the ash face, and its radius goes on growing past the
  * face's edge (1), so the shader knows every part from one number and nothing crosses the ash:
@@ -37,6 +32,11 @@ export const FOOT = { radius: 0.5, height: 0.42, forward: 0.4 } as const
  */
 const RIM_RADII = { near: [1.2, 1.6, 2, 2.4], far: [1.6] } as const
 const RIM_CREST = 1.6, RIM_DARK = 2.2, UNDER = 4
+/**
+ * The texture coordinate of the court's stones and brass (stone.ts): beyond every part of a drum, whose foot ends at 5.7.
+ * They wear the drums' shader with a look of their own from `skin` and `shine`, so it is built once for all (#1477).
+ */
+export const STONE_UV = 12, STONE_FROM = 8
 /** Ash on a silent plate, as a share of a full line's cover. */
 const LOOSE_COVER = 0.3
 /** The drift clock wraps every CLOCK_WRAP seconds; every drift rate is a whole number of turns in that time, so the wrap is seamless. */
@@ -58,6 +58,9 @@ export interface PlateDraw {
   meta: THREE.Vector4
   /** Seconds since the note changed; how loose the grains were and are becoming; a grain's size in metres. */
   grain: THREE.Vector4
+  /** The court's stones only: colour and roughness, then their own light and metalness. A drum is glass and leaves them at 0. */
+  skin: THREE.Vector4
+  shine: THREE.Vector4
 }
 
 export function createPlateDraw(): PlateDraw {
@@ -65,12 +68,9 @@ export function createPlateDraw(): PlateDraw {
     figures: Array.from({ length: 16 }, () => new THREE.Vector4()),
     meta: new THREE.Vector4(1, 0, 0, 1),
     grain: new THREE.Vector4(100, 1, 1, 0.022),
+    skin: new THREE.Vector4(0, 0, 0, 0),
+    shine: new THREE.Vector4(0, 0, 0, 0),
   }
-}
-
-function outline(theta: number): number {
-  const c = Math.abs(Math.cos(theta)), s = Math.abs(Math.sin(theta))
-  return PLATE_HALF / Math.pow(Math.pow(c, PLATE_ROUNDING) + Math.pow(s, PLATE_ROUNDING), 1 / PLATE_ROUNDING)
 }
 
 /** The slab's section from its middle out over the rim and back underneath: share of the outline, metres above the top face. */
@@ -79,14 +79,14 @@ const SLAB_NEAR: readonly (readonly [number, number])[] = [
   [0.92, 0.003], [0.94, 0.01], [0.96, 0.018], [0.98, 0.022], [0.995, 0.014], [1, -0.004], [0.99, -0.028], [0.95, -0.046],
   [0.8, -0.072], [0.5, -0.1], [0.2, -0.114],
 ]
-const SLAB_FAR: readonly (readonly [number, number])[] = [[0.93, 0], [1, 0.006], [0.95, -0.046], [0.5, -0.1]]
+const SLAB_FAR: readonly (readonly [number, number])[] = [[0.9, 0], [1, 0.006], [0.95, -0.046], [0.5, -0.1]]
 /** Rings of the section that are the ash face. */
 const FACE_RINGS = { near: 7, far: 1 } as const
 
 interface Soup { position: number[]; normal: number[]; uv: number[]; index: number[] }
 
 /**
- * How far this plate's edge strays from the true rounded square at `theta`, as a share of its
+ * How far this plate's edge strays from a true circle at `theta`, as a share of its
  * size: poured by hand, no two alike. Only the rim strays; the ash face keeps its measure.
  */
 function pour(theta: number, variant: number): number {
@@ -94,15 +94,14 @@ function pour(theta: number, variant: number): number {
   return 0.014 * Math.sin(2 * theta + a) + 0.012 * Math.sin(3 * theta + b) + 0.007 * Math.sin(5 * theta + c)
 }
 
-function appendSlab(soup: Soup, detail: PlateDetail, variant: number, place: (v: THREE.Vector3, normal: boolean) => void): void {
+function appendSlab(soup: Soup, detail: PlateDetail, variant: number): void {
   const rings = detail === 'near' ? SLAB_NEAR : SLAB_FAR, segments = detail === 'near' ? 84 : 20
   const face = FACE_RINGS[detail]
   const last = rings.length - 1
   const pos: number[] = [0, 0, 0], uvs: number[] = [0, 0], idx: number[] = []
   for (let i = 0; i < rings.length; i++) {
     for (let j = 0; j < segments; j++) {
-      // Closer together round the corners, where the outline turns, so none shows a straight edge.
-      const t = (j / segments) * Math.PI * 2, theta = t + 0.15 * Math.sin(4 * t), size = outline(theta), share = rings[i][0]
+      const theta = (j / segments) * Math.PI * 2, size = PLATE_HALF, share = rings[i][0]
       const r = size * share, edge = i > last - 3 ? 0 : Math.max(0, (share - 0.9) / 0.1)
       const out = size * pour(theta, variant) * edge
       const x = Math.cos(theta) * r, z = Math.sin(theta) * r
@@ -136,74 +135,47 @@ function appendSlab(soup: Soup, detail: PlateDetail, variant: number, place: (v:
   slab.setIndex(idx)
   slab.computeVertexNormals()
   const normals = slab.getAttribute('normal')
-  const base = soup.position.length / 3, v = new THREE.Vector3()
+  const base = soup.position.length / 3
   for (let i = 0; i < pos.length / 3; i++) {
-    place(v.set(pos[i * 3], pos[i * 3 + 1] + PLATE_RISE, pos[i * 3 + 2]), false)
-    soup.position.push(v.x, v.y, v.z)
-    place(v.set(normals.getX(i), normals.getY(i), normals.getZ(i)), true)
-    soup.normal.push(v.x, v.y, v.z)
+    soup.position.push(pos[i * 3], pos[i * 3 + 1] + PLATE_RISE + PIVOT_HEIGHT, pos[i * 3 + 2])
+    soup.normal.push(normals.getX(i), normals.getY(i), normals.getZ(i))
     soup.uv.push(uvs[i * 2], uvs[i * 2 + 1])
   }
   for (const i of idx) soup.index.push(base + i)
   slab.dispose()
 }
 
-/**
- * The foot: one thick pour of the plate's glass. It spreads on the ground under the front lip,
- * where a driver sees it, gathers as it rises and meets the plate's underside on the plate's own
- * slope. A skirt goes on down below the ground, so no gap shows where the ground falls away.
- */
-function appendFoot(soup: Soup, detail: PlateDetail, lean: (v: THREE.Vector3, normal: boolean) => void): void {
-  const levels = detail === 'near' ? 12 : 4, segments = detail === 'near' ? 72 : 20
-  const pos: number[] = [], idx: number[] = [], top = new THREE.Vector3()
-  for (let i = 0; i <= levels; i++) {
-    // The first ring is the skirt's, straight below the second.
-    const t = Math.max(0, i - 1) / (levels - 1), gather = 1 - Math.pow(1 - t, 1.4), waist = 1 - 0.16 * Math.sin(Math.PI * gather)
-    for (let j = 0; j < segments; j++) {
-      const theta = (j / segments) * Math.PI * 2, c = Math.cos(theta), s = Math.sin(theta)
-      // Slow lumps, as thick glass sags while it cools; gone where it joins the plate.
-      const lump = 1 + (0.05 * Math.sin(2 * theta + 2.6 * t + 0.7) + 0.022 * Math.sin(3 * theta - 3.4 * t)) * (1 - t * t)
-      lean(top.set(0.52 * c, PLATE_RISE - 0.075, 0.08 + 0.46 * s), false)
-      const x = 0.74 * c + (top.x - 0.74 * c) * gather
-      const centre = 0.68 + (0.1 - 0.68) * gather, z = 0.68 + 0.74 * s + (top.z - 0.68 - 0.74 * s) * gather
-      pos.push(x * waist * lump, i === 0 ? -0.35 : top.y * t, centre + (z - centre) * waist * lump)
+// Pairs of bevels catch the light at the base and lip. Keep the shoulder
+// under the entire face, including the downhill side of the largest drum.
+function appendFoot(soup: Soup, detail: PlateDetail): void {
+  const profile = detail === 'near'
+    ? [[1, -SKIRT_DEPTH], [1, .08], [.96, .14], [.9, .16], [.87, .2], [.87, .49],
+      [.9, .53], [.98, .56], [1, .6], [1, .68], [.96, .722], [.76, .722]]
+    : [[1, -SKIRT_DEPTH], [1, .68], [.95, .722], [.7, .722]]
+  const sides = detail === 'near' ? 24 : 12
+  for (let i = 1; i < profile.length; i++) {
+    const [r, y] = profile[i - 1], [next, top] = profile[i]
+    for (let j = 0; j < sides; j++) {
+      const angle = (j + .5) * 2 * Math.PI / sides
+      const n = new THREE.Vector3(Math.cos(angle) * (top-y), (r-next) * PLATE_HALF, Math.sin(angle) * (top-y)).normalize()
+      const base = soup.position.length / 3
+      for (const k of [j, j + 1]) {
+        const a = k * 2 * Math.PI / sides
+        for (const [radius, h] of [profile[i - 1], profile[i]]) {
+          soup.position.push(PLATE_HALF * radius * Math.cos(a), h, PLATE_HALF * radius * Math.sin(a))
+          soup.normal.push(n.x, n.y, n.z)
+          soup.uv.push(UNDER, UNDER)
+        }
+      }
+      soup.index.push(base, base+1, base+2, base+2, base+1, base+3)
     }
   }
-  for (let i = 0; i < levels; i++) {
-    for (let j = 0; j < segments; j++) {
-      const a = i * segments + j, b = i * segments + (j + 1) % segments
-      idx.push(a, a + segments, b, b, a + segments, b + segments)
-    }
-  }
-  const foot = new THREE.BufferGeometry()
-  foot.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
-  foot.setIndex(idx)
-  foot.computeVertexNormals()
-  const normals = foot.getAttribute('normal'), base = soup.position.length / 3
-  for (let i = 0; i < pos.length / 3; i++) {
-    soup.position.push(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2])
-    soup.normal.push(normals.getX(i), normals.getY(i), normals.getZ(i))
-    soup.uv.push(UNDER, UNDER)
-  }
-  for (const i of idx) soup.index.push(base + i)
-  foot.dispose()
 }
 
-/**
- * A plate on its stand, standing on y = 0 and leaning `tilt` radians toward +z. `near` is the
- * full shape; `far` is a separate, plainer one for distance (a discrete level, not a thinning).
- * `variant` is any number: it gives the poured edge its own shape.
- */
-export function buildPlateGeometry(detail: PlateDetail, tilt: number, variant = 0): THREE.BufferGeometry {
-  const a = Number.isFinite(tilt) ? tilt : 0, ca = Math.cos(a), sa = Math.sin(a)
-  const leaning = (v: THREE.Vector3, normal: boolean): void => {
-    const y = v.y * ca - v.z * sa, z = v.y * sa + v.z * ca
-    v.y = normal ? y : y + PIVOT_HEIGHT
-    v.z = z
-  }
+export function buildPlateGeometry(detail: PlateDetail, variant = 0): THREE.BufferGeometry {
   const soup: Soup = { position: [], normal: [], uv: [], index: [] }
-  appendFoot(soup, detail, leaning)
-  appendSlab(soup, detail, variant, leaning)
+  appendFoot(soup, detail)
+  appendSlab(soup, detail, variant)
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(soup.position, 3))
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(soup.normal, 3))
@@ -240,7 +212,7 @@ const ASH = [0.46, 0.45, 0.43] as const
 /** The foot: the same glass left rough, a shade lighter so it is a shape and not a hole at dusk. */
 const FOOT_GLASS = [0.03, 0.029, 0.031] as const, FOOT_LIGHT = [0.0075, 0.0072, 0.0078] as const
 /** The ember in the crest of the rolled rim, and the light the ash itself holds, so a sign reads pale on dark glass by night as by day. */
-const RIM_EMBER = [0.085, 0.0255, 0.00425] as const, ASH_EMBER = [0.1, 0.062, 0.036] as const
+const RIM_EMBER = [.14, .042, .009] as const, ASH_EMBER = [.22, .13, .061] as const
 
 export interface ChimeLook {
   readonly plate: THREE.MeshStandardNodeMaterial
@@ -261,6 +233,16 @@ export function createChimeLook(curved: boolean): ChimeLook {
     uniform(new THREE.Vector4()).onObjectUpdate(({ object }: N) => draw(object)?.figures[i]))
   const meta: N = uniform(new THREE.Vector4(1, 0, 0, 1)).onObjectUpdate(({ object }: N) => draw(object)?.meta)
   const grain: N = uniform(new THREE.Vector4(100, 1, 1, 0.022)).onObjectUpdate(({ object }: N) => draw(object)?.grain)
+  const skin: N = uniform(new THREE.Vector4(0, 0, 0, 0)).onObjectUpdate(({ object }: N) => draw(object)?.skin)
+  const shine: N = uniform(new THREE.Vector4(0, 0, 0, 0)).onObjectUpdate(({ object }: N) => draw(object)?.shine)
+
+  const disk = new THREE.DataTexture(drumModes(), GRID + 1, GRID + 1)
+  disk.minFilter = disk.magFilter = THREE.LinearFilter
+  disk.needsUpdate = true
+  const p = uv() as N
+  // Centre each grid point on its texel. Interpolate displacement before squaring.
+  const coord = p.mul(.5).add(.5).mul(GRID).add(.5).div(GRID + 1)
+  const modes = texture(disk, coord).level(float(0)).mul(255).sub(128).div(127)
 
   // How much ash the figure starting at `base` leaves at q (the plate's unit square times pi).
   const cover = (q: N, base: number, has: N): N => {
@@ -271,13 +253,14 @@ export function createChimeLook(curved: boolean): ChimeLook {
       const second = cos(nm.z.mul(q.x)).mul(cos(nm.w.mul(q.y))).add(cw.w.mul(cos(nm.w.mul(q.x))).mul(cos(nm.z.mul(q.y))))
       moved = moved.add(cw.x.mul(first)).add(cw.y.mul(second))
     }
-    return mix(float(LOOSE_COVER), exp(moved.mul(moved).mul(-LINE_SHARPNESS)), has)
+    const motion = figures[base].x.lessThan(0).select(dot(modes, figures[base + 4]), moved)
+    return mix(float(LOOSE_COVER), exp(motion.mul(motion).mul(-LINE_SHARPNESS)), has)
   }
 
   const plate = new THREE.MeshStandardNodeMaterial({ roughness: GLASS_ROUGH, metalness: 0 })
   plate.name = 'Chime ash plate'
-  const p = uv() as N
-  const part = pow(pow(abs(p.x), PLATE_ROUNDING).add(pow(abs(p.y), PLATE_ROUNDING)), 1 / PLATE_ROUNDING).toVar()
+  const part = length(p).toVar()
+  const stone = step(STONE_FROM, part)
   const ash = Fn(() => {
     const amount = float(0).toVar()
     If(part.lessThan(0.96), () => {
@@ -297,18 +280,25 @@ export function createChimeLook(curved: boolean): ChimeLook {
   // The foot was never polished: two scales of pitting in its colour, its sheen and its little light.
   const pitted = Fn(() => {
     const rough = float(1).toVar()
-    If(part.greaterThan(2.4), () => {
+    If(part.greaterThan(2.4).and(part.lessThan(STONE_FROM)), () => {
       const at = positionGeometry as N
       rough.assign(fastNoise3(at.mul(7)).mul(0.35).add(fastNoise3(at.mul(38)).mul(0.45)).add(1))
     })
     return rough
   })().toVar()
   const glassColour = vec3(...GLASS), ashColour = vec3(...ASH), ember = vec3(...ASH_EMBER)
-  plate.colorNode = mix(mix(glassColour, vec3(...FOOT_GLASS).mul(pitted), under), ashColour, ash)
-  // A little ash already dulls the glass. Blended evenly, a loose plate comes out half polished and the
-  // sun's reflection spreads over the whole of it.
-  plate.roughnessNode = mix(mix(float(GLASS_ROUGH), clamp(pitted.mul(0.84), 0.6, 1), under), float(0.95), smoothstep(0, 0.22, ash))
-  plate.emissiveNode = mix(vec3(...RIM_EMBER).mul(rolled).add(vec3(...FOOT_LIGHT).mul(pitted).mul(under)), ember, ash).mul(glow)
+  const drum = {
+    colour: mix(mix(glassColour, vec3(...FOOT_GLASS).mul(pitted), under), ashColour, ash),
+    // A little ash already dulls the glass. Blended evenly, a loose plate comes out half polished and the
+    // sun's reflection spreads over the whole of it.
+    rough: mix(mix(float(GLASS_ROUGH), clamp(pitted.mul(0.84), 0.6, 1), under), float(0.95), smoothstep(0, 0.22, ash)),
+    light: mix(vec3(...RIM_EMBER).mul(rolled).add(vec3(...FOOT_LIGHT).mul(pitted).mul(under)), ember, ash).mul(glow),
+  }
+  // By 0 or 1, never between: a drum's own numbers come through untouched.
+  plate.colorNode = mix(drum.colour, skin.xyz, stone)
+  plate.roughnessNode = mix(drum.rough, skin.w, stone)
+  plate.metalnessNode = shine.w
+  plate.emissiveNode = mix(drum.light, shine.xyz, stone)
   if (curved) applyCurve(plate)
 
   const grains = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, transparent: true, depthWrite: false })
@@ -345,6 +335,6 @@ export function createChimeLook(curved: boolean): ChimeLook {
       // Wrapped so the shader's single precision keeps the drift smooth after hours in a room.
       clock.value = Number.isFinite(seconds) ? ((seconds % CLOCK_WRAP) + CLOCK_WRAP) % CLOCK_WRAP : 0
     },
-    dispose(): void { plate.dispose(); grains.dispose() },
+    dispose(): void { plate.dispose(); grains.dispose(); disk.dispose() },
   }
 }

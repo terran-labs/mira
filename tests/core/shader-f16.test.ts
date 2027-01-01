@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { float, positionLocal, positionWorld, vec2, vec3 } from 'three/tsl'
-import { fastFractalNoise3, fastGalacticNoise3, fastNoise2, fastNoise3, fastPeriodicNoise3, shaderF16Enabled } from '../../src/core/shaderF16'
+import { fastFractalNoise3, fastGalacticNoise3, fastNoise2, fastNoise3, fastPeriodicNoise3, nineDigits, shaderF16Enabled } from '../../src/core/shaderF16'
+import { CHOP, WARP } from '../../src/world/water/seaDetail'
 
 type Built = { camera: T.Camera; scene: T.Scene; build(): void; vertexShader: string; fragmentShader: string }
 
@@ -97,4 +98,19 @@ describe('WebGPU shader-f16 fragment noise (fastNoise3 & fastNoise2)', () => {
     expect(glsl).not.toContain('enable f16')
     expect(glsl).not.toContain('simplex3F16')
   })
+})
+
+it('shortens a number in a shader without changing its 32 bits (#1555)', () => {
+  const numbers = CHOP.flatMap(([length, offset], i) => {
+    const bend = Math.sqrt(CHOP[0]![0] / length)
+    return [(Math.PI * 2) / length, Math.cos(offset), Math.sin(offset), WARP[i]![0] * bend, WARP[i]![1] * bend]
+  })
+  // And neighbours one bit apart, over the sizes a shader's constants have.
+  const bits = new Uint32Array(1), real = new Float32Array(bits.buffer)
+  for (let e = -20; e <= 20; e++) { real[0] = 2 ** e * 1.2345678; for (let k = 0; k < 200; k++) { bits[0]!++; numbers.push(real[0]!, -real[0]!) } }
+  for (const x of numbers) {
+    const short = nineDigits(x)
+    expect(Math.fround(short)).toBe(Math.fround(x))
+    expect(String(short).replace(/e.*$|[^0-9]/g, '').replace(/^0+/, '').length).toBeLessThanOrEqual(9)
+  }
 })

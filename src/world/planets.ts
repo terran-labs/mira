@@ -9,10 +9,13 @@
  *
  * The server consumes the recipe data separately from client slider registration.
  */
+import { randomSeed } from '../../shared/publicWorldIdentity'
 import { recipeIdForLook } from '../../shared/recipes'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { LINK_VERSION_KEY, currentLinkVersion, linkRowsFor, linkVersionValues, matchingLinkVersion, parseLinkVersion } from '../../shared/worldLinkVersion'
-import { params, type ParamSource, type ParamValue, worldNameSeed, worldSeed } from '../../shared/params'
+import { params, type ParamSource, type ParamValue, VOLCANIC_SKY_SETTINGS, worldNameSeed, worldSeed } from '../../shared/params'
+import { terrainGridStep } from '../../shared/previewParams'
+import { flashSwitches } from '../core/flashSwitches'
 import { noteNewerWorld } from '../core/newerLink'
 import { randomNameSeed, seedName, worldName } from './worldName'
 import { wrapHour } from './sky/skyMath'
@@ -21,18 +24,20 @@ export * from './planetRecipes'
 // Imported for their side effect: they register the sliders the recipes set.
 import './sky/skyParams'
 import './curve'
-import { KIND_ALPINE } from './terrain/settings'
+import { KIND_ALPINE, TERRAIN_PARAM_IDS } from './terrain/settings'
 import './weather/fog'
 import './weather/fogMap'
 import './weather/params'
 // Registers the water's sliders, among them world.seaFrozen once the liquids work defines it.
 import './water/params'
 import '../fx/params'
+// Known from the start: a room or a link may say how many of these plants stand before the file that draws them has loaded.
+import '../../shared/obsidianFloraParams'
 
 const WORLD_LINK_RE = /^([a-z]+)\.(\d+)(?:~(.*))?$/
-// Space bases reset with the recipe: a saved world that has them off must not pass that on to the
-// next world picked in the same visit (#542).
-const RECIPE_KEYS: readonly string[] = [...recipeKeys, 'world.spaceBases']
+// Space bases, volcanic skies and heightfield spacing reset with the recipe: a previous world must not leak them
+// onto the next world picked in the same visit (#542, #1352).
+const RECIPE_KEYS: readonly string[] = [...recipeKeys, 'world.spaceBases', terrainGridStep.def.id, 'weather.volcanicSkyRegime', ...VOLCANIC_SKY_SETTINGS]
 const ALPINE_SIERRA_REVISION = ALPINE_SIERRA_SETTINGS['terrain.alpineRevision']
 /** Use the previous biome when selecting a recipe, including after relief slider edits. */
 export function hasAlpineWorldSettings(): boolean {
@@ -58,17 +63,16 @@ export function freshAlpineWorldCode(code: string): string {
   return stampLinkVersion(code)
 }
 
-/** A fresh seed for a newly picked planet. Not used for generation itself, so Math.random is fine. */
-export function randomSeed(): number {
-  return 1 + Math.floor(Math.random() * 999998)
-}
+export { randomSeed } from '../../shared/publicWorldIdentity'
 
 /**
  * Make the current world this planet: apply the recipe, then the seed, through the
  * registry, so sliders, the terrain and the network all see it. Returns the seed used.
+ * `fresh` makes a new Alpine; `currentGround` only orders the current Alpine ground, for a
+ * room known to stand on it, and leaves everything else to the room (#1481).
  */
 export function applyPlanet(
-  id: string, seed?: number, options: { size?: IslandSize; source?: ParamSource; nameSeed?: number; timeOfDay?: number; fresh?: boolean; resetWorld?: boolean } = {},
+  id: string, seed?: number, options: { size?: IslandSize; source?: ParamSource; nameSeed?: number; timeOfDay?: number; fresh?: boolean; currentGround?: boolean; resetWorld?: boolean } = {},
 ): number {
   // A newly rolled world gets a name of its own. A given seed (a link, a saved session)
   // keeps the name that seed has always given, unless the caller names it.
@@ -104,6 +108,16 @@ export function applyPlanet(
   Object.assign(values, recipe.values)
   const sierra = options.fresh && recipe.id === 'alpine'
   if (sierra) Object.assign(values, freshAlpineSettings())
+  else if (options.currentGround && recipe.id === 'alpine') {
+    // A public proposal has the mountains, so its opening hour must match them too.
+    Object.assign(values, currentAlpineGround())
+    values['sun.timeOfDay'] = ALPINE_SIERRA_SETTINGS['sun.timeOfDay']
+  }
+  // Only apply an explicit ?gridStep=2 or ?gridStep=4 visit switch here; fresh worlds and public
+  // rooms stay at 4 m by default so Desktop hosts never force 2 m onto joining phones (#1352).
+  if (flashSwitches.gridStep !== null) {
+    values[terrainGridStep.def.id] = flashSwitches.gridStep
+  }
   if ((!sierra || ALPINE_SIERRA_SETTINGS['sun.timeOfDay'] === undefined)
       && options.timeOfDay !== undefined && Number.isFinite(options.timeOfDay)) {
     values['sun.timeOfDay'] = wrapHour(options.timeOfDay)
@@ -118,6 +132,11 @@ export function applyPlanet(
 /** A new ordinary world runs its orbital day, including when entered from a frozen study. */
 export function freshAlpineSettings(): Record<string, ParamValue> {
   return { ...ALPINE_SIERRA_SETTINGS, 'sun.dayLength': params.get('sun.dayLength')!.def.default }
+}
+
+/** The settings of the current Alpine that shape its ground, without its light, weather or water. */
+export function currentAlpineGround(): Record<string, number> {
+  return Object.fromEntries(Object.entries(ALPINE_SIERRA_SETTINGS).filter(([id]) => TERRAIN_PARAM_IDS.has(id)))
 }
 
 let cachedPlanetLook: unknown = Symbol('uninit')

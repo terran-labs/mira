@@ -5,10 +5,10 @@
 import { CREATURE_SOURCES, surveyDeepSea, trackCreature } from '../../world/guide/creatures'
 import { guideColor, guideHue } from '../../world/guide/params'
 import { Waypoint, followFind, type CreatureTracker } from '../../world/guide/waypoint'
-import { botFinds, botKey, creatureFinds, nearestFirst, nearestSea, placeFinds, searchFinds, wayOut, type BotSource, type FindGroup, type WorldFind } from '../../world/guide/worldIndex'
+import { SLAB_KEY, botFinds, botKey, creatureFinds, eachLargeSlab, nearestFirst, nearestSea, placeFinds, searchFinds, slabFinds, wayOut, type BotSource, type FindGroup, type WorldFind } from '../../world/guide/worldIndex'
 import type { Terrain } from '../../world/Terrain'
 import { GuideChip } from './GuideChip'
-import { WorldFinder } from './WorldFinder'
+import { WorldFinder, type FinderSource } from './WorldFinder'
 
 /** Cells of the deep sea laid out per frame while the player is searching. */
 const SURVEY_CELLS = 24
@@ -22,9 +22,11 @@ export class WorldGuide {
   bots: BotSource = () => {}
   private readonly track: CreatureTracker = (key, visit) => {
     if (key.startsWith('bot:')) this.bots((id, _name, x, y, z) => { if (botKey(id) === key) visit(x, y, z) })
+    else if (key === SLAB_KEY) { if (this.terrain) eachLargeSlab(this.terrain, visit) }
     else trackCreature(key, visit)
   }
   readonly waypoint = new Waypoint(this.track)
+  readonly source: FinderSource
   readonly finder: WorldFinder
   readonly chip: GuideChip
   private terrain: Terrain | null = null
@@ -37,7 +39,7 @@ export class WorldGuide {
   private hue = NaN
 
   constructor(input: HTMLInputElement, private readonly shell: HTMLElement, private readonly actions: { picked(pinned: boolean): void }, signal: AbortSignal) {
-    this.finder = new WorldFinder(input, {
+    this.source = {
       find: (query, groups) => this.find(query, groups),
       from: () => this.here ? this.at : null,
       size: () => this.size,
@@ -46,8 +48,9 @@ export class WorldGuide {
       pinned: () => { const w = this.waypoint; return w.target && !w.arrived ? { ...w.target, x: w.at.x, y: w.at.y, z: w.at.z } : null },
       isPinned: find => this.waypoint.isPinned(find),
       pick: find => this.pick(find),
-      follow: find => followFind(find, this.track, this.size),
-    }, signal)
+      follow: find => followFind(find, this.track, this.size, this.at),
+    }
+    this.finder = new WorldFinder(input, this.source, signal)
     this.chip = new GuideChip(() => { this.waypoint.clear(); this.finder.refresh() }, signal)
     signal.addEventListener('abort', () => this.unregenerate?.(), { once: true })
   }
@@ -61,6 +64,13 @@ export class WorldGuide {
     this.places = null; this.surveyed = false
   }
   private stale = false
+  /** Landmarks or the frozen sea's open water came, went or moved, and nothing else did. */
+  private moved = false
+  /** The landmarks `places` was made from: another list when any of them has moved. */
+  private marks: ReturnType<NonNullable<Terrain['landmarks']>> | undefined
+  /** The open water `places` was made from (Terrain.seaLeadRevision). */
+  private leads: number | undefined
+  private raves?: Terrain['geckoRaves']
 
   pick(find: WorldFind): void {
     this.actions.picked(this.waypoint.toggle(find, this.size))
@@ -73,7 +83,7 @@ export class WorldGuide {
     const all = [...places]
     if (!groups || groups.includes('creature')) all.push(...creatureFinds(CREATURE_SOURCES, at, size))
     if (!groups || groups.includes('exit')) { const exit = wayOut(terrain, places, at); if (exit) all.push(exit) }
-    if (!groups || groups.includes('water')) { const sea = nearestSea(terrain, at); if (sea) all.push(sea) }
+    if (!groups || groups.includes('water')) { all.push(...slabFinds(terrain, at)); const sea = nearestSea(terrain, at); if (sea) all.push(sea) }
     if (!groups) return searchFinds([...all, ...botFinds(this.bots)], query, at, size)
     return nearestFirst(all.filter(find => groups.includes(find.group)), at, size).slice(0, CATEGORY_MOST)
   }
@@ -82,7 +92,17 @@ export class WorldGuide {
   update(dt: number, self: Place | undefined, heading: number, playing: boolean, quiet: boolean, open: boolean): void {
     this.here = playing && !!self && Number.isFinite(self.x + self.z) && !!this.terrain
     this.heading = heading
-    if (this.stale) { this.stale = false; this.keepIfStillThere(); this.finder.refresh() }
+    // A settled sea at another height, or a setting, moves landmarks in a world that is otherwise the same.
+    const marks = this.terrain?.landmarks?.(), leads = this.terrain?.seaLeadRevision?.()
+    const raves = this.terrain?.geckoRaves
+    if (marks !== this.marks || leads !== this.leads || raves !== this.raves) {
+      this.marks = marks; this.leads = leads; this.raves = raves; this.places = null; this.moved = true
+    }
+    if (this.stale || this.moved) {
+      this.keepIfStillThere(!this.stale)
+      this.stale = this.moved = false
+      this.finder.refresh()
+    }
     if (this.here) {
       this.at.x = self!.x; this.at.y = self!.y ?? 0; this.at.z = self!.z
       this.waypoint.update(dt, this.at, this.size)
@@ -96,10 +116,13 @@ export class WorldGuide {
     this.chip.update(this.waypoint, heading, this.here && !quiet)
   }
 
-  /** The world was made again. A place that is still there stays marked; anything else is let go. */
-  private keepIfStillThere(): void {
+  /**
+   * The world was made again. A place that is still there stays marked; anything else is let go.
+   * With `marksOnly` just its landmarks or its open water changed: only one of those can be gone, and an animal, a slab, a driver or the way out is followed on.
+   */
+  private keepIfStillThere(marksOnly: boolean): void {
     const { target } = this.waypoint
-    if (!target || !this.terrain) return
+    if (!target || !this.terrain || (marksOnly && !/^(mark|sea-ice):/.test(target.id))) return
     this.places ??= placeFinds(this.terrain)
     if (target.live || !this.places.some(place => place.id === target.id && place.name === target.name)) this.waypoint.clear()
   }

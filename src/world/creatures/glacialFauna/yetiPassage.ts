@@ -1,12 +1,45 @@
+import { DRUM } from '../../yetiCamp/drumSite'
 import { wrapDelta } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import { LEVIATHAN_ENVELOPE } from '../../architecture/grammar'
 import { chassisGap } from '../../terrain/sceneryContact'
-import { legOn, type CreatureMember, type CreaturePath } from '../plan'
+import { legOn, type CreatureGroup, type CreatureMember, type CreaturePath } from '../plan'
 import { pathSeat, settlePose, walkPose } from '../pose'
 import type { ShieldBounce } from '../shield'
+import { coatRadius } from './yetiCrowd'
 import type { Resident } from './residents'
 import type { YetiGathering } from './yetiLife'
+
+// Across and along the approach, in metres. Alternate small and large
+// shoulders, leaving the carrier a clear patch to lower the baby onto.
+// The last two coordinates are the same walker's place beside a vehicle.
+const places: readonly [number, number, number?, number?][] = [
+  [1.12, -4.12, 3.46, -4.23],
+  [DRUM.seatX, DRUM.seatZ, -4.84, -2.57],
+  [-3.47, -0.52],
+  [-1.12, -4, -3.46, -4.32],
+  [3.77, -0.58],
+  [3.15, -3.18, 4.94, -2.65],
+  [4.48, 2.21],
+  [-4.64, 1.64],
+  [2.23, 3.44, 3.43, 5.14],
+  [-2.65, 3.85, -3.45, 4.34],
+]
+
+export function seatFamily(site: YetiGathering, ground: (x: number, z: number) => number) {
+  const { hearth: h, approach: a } = site
+  site.seats.forEach((seat, i) => {
+    const [u, v] = places[i]
+    const dx = u * a.z + v * a.x, dz = v * a.z - u * a.x, d = Math.hypot(dx, dz)
+    seat.x = h.x + dx; seat.z = h.z + dz
+    seat.y = ground(seat.x, seat.z)
+    seat.hx = -dx / d; seat.hz = -dz / d
+    if (i === DRUM.player) {
+      const heading = Math.atan2(a.x, a.z) + DRUM.yaw
+      seat.hx = Math.sin(heading); seat.hz = Math.cos(heading)
+    }
+  })
+}
 
 /** The rear pair step out from the mouth. Their neighbours give them space,
  * and the front pair widen the way past the fire. Everyone faces the fire
@@ -14,25 +47,54 @@ import type { YetiGathering } from './yetiLife'
 function step(site: YetiGathering, member: CreatureMember, index: number) {
   const { approach: a, hearth: h } = site, seat = site.seats[index]
   const dx = seat.x - h.x, dz = seat.z - h.z
-  const across = dx * a.z - dz * a.x, along = dx * a.x + dz * a.z
-  if (Math.abs(across) > 3) return
+  const [across, along, u, v] = places[index]
+  if (u === undefined || v === undefined) return
   const side = Math.sign(across)
-  const [u, v] = along > 0 ? [3.55, 2.72] : Math.abs(across) < 2 ? [3.48, -3.26] : [4.34, -1.99]
-  const x = side * u * a.z + v * a.x - dx, z = v * a.z - side * u * a.x - dz
+  const x = u * a.z + v * a.x - dx, z = v * a.z - u * a.x - dz
   const length = Math.hypot(x, z), n = 1 + Math.ceil(length / .05)
   const path: CreaturePath = { n, length, ds: length / (n - 1), x: new Float64Array(n), z: new Float64Array(n),
     hx: new Float64Array(n), hz: new Float64Array(n), u: new Float64Array(n) }
   for (let i = 0; i < n; i++) {
     const t = i / (n - 1), px = dx + t * x, pz = dz + t * z, r = Math.hypot(px, pz)
     path.x[i] = h.x + px; path.z[i] = h.z + pz
-    path.hx[i] = -px / r; path.hz[i] = -pz / r
+    path.hx[i] = index === DRUM.player ? seat.hx : -px / r
+    path.hz[i] = index === DRUM.player ? seat.hz : -pz / r
   }
   const { species, scale } = member.spec
   const leg = legOn(path, species.walk, scale, species.walk.speed * scale, 0)
   const spare = { ...seat }
   pathSeat(path, true, spare)
-  return { leg, seat, spare, rear: along < 0, time: 0, duration: leg.pre + leg.move + leg.post,
+  return { leg, seat, spare, index, rear: along < 0, time: 0, duration: leg.pre + leg.move + leg.post,
     side, near: false, atSeat: false, arrived: false, until: 0, deadline: 0, detour: 0 }
+}
+
+/** The normal and outside places belong to the same family index for the
+ * whole round. Reserve both while someone greets a driver or steps away.
+ * Apply this to the trip grid after planning the round, so local trips and
+ * room proposals (including replays) all reject the same unsafe stops. */
+export function reserveSeats(site: YetiGathering, group: CreatureGroup) {
+  const grid = group.grid
+  if (!grid) return
+  const slots = group.members.map((member, i) => {
+    const seat = site.seats[i], spare = step(site, member, i)?.spare
+    return { seat, spare, radius: coatRadius(i) }
+  })
+  const even = grid.even
+  grid.even = (path, half) => {
+    if (even && !even(path, half)) return false
+    // sideTrip supplies the half-width of the footprint (0.3 body radii).
+    // A return leg ends exactly at its owner's original seat.
+    const last = path.n - 1, x = path.x[last], z = path.z[last]
+    const home = slots.find(({ seat }) => Math.hypot(path.x[0] - seat.x, path.z[0] - seat.z) < .001)
+    for (const slot of slots) {
+      const { seat, spare, radius } = slot
+      const d = Math.hypot(x - seat.x, z - seat.z)
+      if (!home && d < .001) continue
+      const reach = radius + (home?.radius ?? half / .3)
+      if (d < reach || (spare && Math.hypot(x - spare.x, z - spare.z) < reach)) return false
+    }
+    return true
+  }
 }
 
 // Bend the last few metres towards the spare seat. Use each footprint's
@@ -44,7 +106,9 @@ function bend(p: Step, point: { x: number; z: number; hx: number; hz: number }) 
   const x = point.x - seat.x, z = point.z - seat.z
   const d = Math.hypot(x, z)
   if (d >= 4.5) return
-  const t = Math.min(1, (4.5 - d) / 4)
+  // The drummer already walks outside the hoop. Start turning back sooner
+  // on the parked route to leave the festive hut its full sleeve clearance.
+  const t = p.index === DRUM.player ? Math.min(1, Math.max(0, (3.3 - d) / 3.2)) : Math.min(1, (4.5 - d) / 4)
   const w = t * t * (3 - 2 * t) * p.detour
   const angle = w * Math.atan2(seat.hx * spare.hz - seat.hz * spare.hx, seat.hx * spare.hx + seat.hz * spare.hz)
   const c = Math.cos(angle), s = Math.sin(angle)
@@ -78,8 +142,10 @@ export function outsideTrack(site: YetiGathering, member: CreatureMember, index:
       const along = Math.max(forward + MOUTH, -BACK - forward) - LEVIATHAN_ENVELOPE.length/2
       if (Math.hypot(Math.max(0, across), Math.max(0, along)) < radius + TYRES + path.ds) return
       if (point.x === path.x[i] && point.z === path.z[i]) continue
+      // The two rear rows spread into the gap between the arch and
+      // the sleds. Limit that excursion to the bent segment only.
       const distance = Math.hypot(u, v)
-      if (distance < 1.6 + radius + path.ds || distance > 5.6 - radius - path.ds) return
+      if (distance < 1.6 + radius + path.ds || distance > 5.85) return
       track.x[i] = point.x
       track.z[i] = point.z
     }

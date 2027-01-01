@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { params, worldSeed } from '../../shared/params'
-import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { LOSS_KEY, LossRecorder, parseLossRecord } from '../../src/core/lossRecord'
 import { snapshotPixelRatio } from '../../src/core/snapshotScale'
 import { parseResume, prepareResume, RESUME_KEY, ResumeSession, safeResumePosition, type ResumeSnapshot } from '../../src/core/resume'
@@ -201,10 +200,10 @@ describe('safeStorage, creatorKey, ResumeSession, and SavedWorldStore resilience
       expect(worldSeed.value, q).toBe(4242)
       expect(currentPlanet().id, q).toBe('volcanic')
     }
-    // ?planet=alpine&seed=NaN falls back to canonical Alpine seed cleanly
+    // ?planet=alpine&seed=NaN falls back to a fresh Alpine draw
     applyStartWorld(new URLSearchParams('planet=alpine&seed=NaN'), none, () => 4242)
     expect(currentPlanet().id).toBe('alpine')
-    expect(worldSeed.value).toBe(canonicalSeed('alpine'))
+    expect(worldSeed.value).toBe(4242)
 
     // Hostile composite query string never throws and yields finite, valid room/world state
     const hostile = new URLSearchParams('planet=bogus&seed=1e30&room=../../evil&vehicle=bogus&gfx=999&gfx=-5&name=<script>alert(1)</script>')

@@ -134,7 +134,7 @@ describe('Meadow outcrops (#1033)', () => {
       ...ALPINE_OUTCROP_RECIPE,
       createMaterial: mobile => ({
         ...ALPINE_OUTCROP_RECIPE.createMaterial(mobile),
-        bakeContacts: (land, items, shell, variant) => bakeContacts(land, seated = items, shell, table, variant),
+        *bakeContacts(land, items, shell, variant) { bakeContacts(land, seated = items, shell, table, variant) },
         bakeContactShade: (land, items, shell, variant) => bakeContactShade(land, items, shell, table, variant),
       }),
     }

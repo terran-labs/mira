@@ -69,31 +69,22 @@ function segmentDistance(x: number, z: number, a: Point, b: Point): number {
   return Math.hypot(x - a.x - t * dx, z - a.z - t * dz)
 }
 
-function reservedLand(data: TerrainData, launch: Point, reach: number) {
-  const discs: Disc[] = [], channels: Channel[] = []
-  // Use the nearest image of each site, even if the edit footprint is clipped
-  // at the edge to preserve the seam's original samples.
-  const image = (p: Point, centre: Point = launch) => ({
-    x: p.x - data.size * Math.round((p.x - centre.x) / data.size),
-    z: p.z - data.size * Math.round((p.z - centre.z) / data.size),
-  })
-  const reserve = (p: Point, radius: number) => {
-    const centre = image(p)
-    if (Math.hypot(centre.x - launch.x, centre.z - launch.z) < reach + radius + 32) discs.push({ ...centre, radius })
-  }
+/**
+ * Ground the Alpine carves leave alone: pads, lakes and pools, rivers and their banks, structures,
+ * caves and caverns, and the Ascent's crest and turnarounds. One list shared by the landform below and
+ * the granite shelves (alpineGeo/pass.ts, #820), so neither cuts where the other would not.
+ */
+export function alpineReservedSites(data: TerrainData): { discs: Disc[]; rivers: { points: readonly Point[]; radius: number }[] } {
+  const discs: Disc[] = [], rivers: { points: readonly Point[]; radius: number }[] = []
+  const reserve = (p: Point, radius: number) => discs.push({ x: p.x, z: p.z, radius })
   const padProtection = SPAWN_FLAT_RADIUS + ARRIVAL_TYRE_SUPPORT
-  reserve(launch, padProtection)
   for (const pad of data.layout.spawns) reserve(pad, padProtection)
   for (const pool of data.lava.pools) reserve(pool, pool.radius + 8)
   if (data.lava.lake) reserve(data.lava.lake, data.lava.lake.radius + 12)
   for (const river of data.lava.rivers) {
     reserve(river.pool, river.pool.radius + 8)
     if (river.source) reserve(river.source, river.source.radius + 8)
-    const radius = river.width * .5 + 10
-    for (let i = 1; i < river.points.length; i++) {
-      const a = image(river.points[i - 1]), b = image(river.points[i], a)
-      if (segmentDistance(launch.x, launch.z, a, b) < reach + radius + 32) channels.push({ a, b, radius })
-    }
+    rivers.push({ points: river.points, radius: river.width * .5 + 10 })
   }
   if (data.monument) reserve(data.monument, data.monument.radius * data.monument.scale + 14)
   for (const p of data.architectures ?? []) reserve(p, p.radius * p.scale + 18)
@@ -106,6 +97,30 @@ function reservedLand(data: TerrainData, launch: Point, reach: number) {
   if (ascent) {
     reserve(ascent.crest, ascent.crest.turnRadius + 12)
     for (const branch of ascent.branches) reserve(branch.turnaround, branch.turnaround.turnRadius + 12)
+  }
+  return { discs, rivers }
+}
+
+function reservedLand(data: TerrainData, launch: Point, reach: number) {
+  const discs: Disc[] = [], channels: Channel[] = []
+  // Use the nearest image of each site, even if the edit footprint is clipped
+  // at the edge to preserve the seam's original samples.
+  const image = (p: Point, centre: Point = launch) => ({
+    x: p.x - data.size * Math.round((p.x - centre.x) / data.size),
+    z: p.z - data.size * Math.round((p.z - centre.z) / data.size),
+  })
+  const reserve = (p: Point, radius: number) => {
+    const centre = image(p)
+    if (Math.hypot(centre.x - launch.x, centre.z - launch.z) < reach + radius + 32) discs.push({ ...centre, radius })
+  }
+  reserve(launch, SPAWN_FLAT_RADIUS + ARRIVAL_TYRE_SUPPORT)
+  const sites = alpineReservedSites(data)
+  for (const d of sites.discs) reserve(d, d.radius)
+  for (const river of sites.rivers) {
+    for (let i = 1; i < river.points.length; i++) {
+      const a = image(river.points[i - 1]), b = image(river.points[i], a)
+      if (segmentDistance(launch.x, launch.z, a, b) < reach + river.radius + 32) channels.push({ a, b, radius: river.radius })
+    }
   }
   return { discs, channels }
 }

@@ -3,16 +3,16 @@
  *
  * The owner, 16 November 2026: "put a little more work into the glowing cloud when vehicles
  * swap or materialize. It's pretty weak at the moment." Everything here is generated in the
- * shaders from a sphere, a quad, an open cylinder and the vehicle's own meshes: no textures.
+ * shaders from a sphere, a terrain patch, an open cylinder and the vehicle's own meshes: no textures.
  *
  *  - Volume. A sphere drawn as a thick glowing cloud: two layers of noise streaming inward
  *    toward the centre, densest where the line of sight through the sphere is longest, with a
  *    white-hot core that grows as it gathers. On release it flings out into a thin shell of
  *    light and thins away.
- *  - Ground. A quad on the surface under it: a pool of the cloud's light while it gathers, and
+ *  - Ground. A patch on the surface under it: a pool of the cloud's light while it gathers, and
  *    on release a bright ring that runs outward, the shock of the let-go.
- *  - Beam. A tall soft column of light, faint while gathering and flashing on release, so the
- *    arrival reads from far away.
+ *  - Beam. A narrow ripple of light travels down the column and across the hull. The
+ *    column grows taller from far away without widening.
  *  - Silhouette. The vehicle's own meshes, drawn again as a Prismatic White-Ice Grid hologram:
  *    a translucent ice-blue core with a drifting 3D world-space lattice and bright Fresnel edge
  *    that resolves into the real vehicle from the bottom up during the hold, edged by crisp scan lines.
@@ -26,7 +26,8 @@
  */
 import * as T from 'three/webgpu'
 import type {Terrain} from '../../world/Terrain'
-import {Fn,If,abs,clamp,dot,exp,float,fract,mix,normalView,normalViewGeometry,positionLocal,positionViewDirection,positionWorld,renderGroup,time,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
+import type { GroundPatch } from '../../world/terrain/groundPatch'
+import {Fn,If,abs,clamp,dot,exp,float,fract,fwidth,mix,modelScale,normalView,normalViewGeometry,positionLocal,positionViewDirection,positionWorld,renderGroup,sin,smoothstep,time,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
 import { fastFractal3 } from './fastFractal'
 import {hotExposureNode} from '../skins/hotExposure'
 import {luminousEnergyNode, pickEnergyTint} from './energyTint'
@@ -34,7 +35,7 @@ import {fxLuminousEnergy} from '../../../shared/previewParams'
 import {vehicleNightAmount} from '../skins/nightReadability'
 import {skyExposure} from '../../world/sky/skyParams'
 import { retire } from '../../core/retire'
-import { columnAspectScale, columnDayGain, materializeBeamDown, materializeColumnDay, materializeScanIn, materializeXray, materializeXrayGlow, materializeXrayGrid, solidifyProgress, xrayScanInProgress } from './materializeParams'
+import { columnRadius, columnDayGain, materializeBeamDown, materializeColumnDay, materializeScanIn, materializeXray, materializeXrayGlow, materializeXrayGrid, solidifyProgress, xrayScanInProgress } from './materializeParams'
 import { registerAcrossWater, unregisterAcrossWater } from '../../world/water/acrossSurface'
 
 // TSL nodes are dynamically typed; sprites.ts uses the same alias.
@@ -53,7 +54,7 @@ export const RELEASE_SECONDS = .9
 const DEPART_RELEASE = .3
 /** Seconds a cancelled arrival takes to fade. */
 const CANCEL_SECONDS = .25
-/** Beyond about 1 / FAR_SCALE metres (at size 1) the cloud and beam grow with distance. */
+/** Beyond about 1 / FAR_SCALE metres (at size 1) the cloud grows and the column gets taller. */
 const FAR_SCALE = 1 / 25
 /**
  * Metres outside the column's wall over which it clears for a lens coming close (#831). The column
@@ -72,6 +73,38 @@ export function columnShare(d: number, radius: number): number {
 /** At most this many of the vehicle's meshes are drawn again as the silhouette. */
 const MAX_GHOSTS = 32
 const FLASH_SEGMENTS = 12
+const STRIDE = FLASH_SEGMENTS + 1
+const lifts = new Float32Array(STRIDE * STRIDE)
+
+/** Both grids cut the same diagonal. The largest difference between their planes
+ * occurs at a fine vertex. Raise only the corners supporting a protruding point.
+ * Preserve the same small clearance above each crest as on level ground. */
+function fitGround(heights: Float32Array, terrain: Terrain, left: number, back: number,
+  pitch: number, rows: number, divisions: number): void {
+  const step = pitch / divisions
+  for (let j = 0; j <= rows; j++) for (let i = 0; i <= FLASH_SEGMENTS; i++) {
+    heights[j * STRIDE + i] = terrain.renderHeightAt!(left + i * pitch, back + j * pitch)
+  }
+  lifts.fill(0)
+  for (let j = 0; j <= rows * divisions; j++) {
+    const row = Math.min(rows - 1, Math.floor(j / divisions)), v = j / divisions - row
+    for (let i = 0; i <= FLASH_SEGMENTS * divisions; i++) {
+      const col = Math.min(FLASH_SEGMENTS - 1, Math.floor(i / divisions)), u = i / divisions - col
+      if ((u === 0 || u === 1) && (v === 0 || v === 1)) continue
+      const k = row * STRIDE + col
+      const low = u + v <= 1
+      const a = low ? k : k + STRIDE + 1, b = k + 1, c = k + STRIDE
+      const wa = Math.abs(1 - u - v), wb = low ? u : 1 - v, wc = low ? v : 1 - u
+      const plane = wa * heights[a] + wb * heights[b] + wc * heights[c]
+      const rise = terrain.renderHeightAt!(left + i * step, back + j * step) - plane
+      if (rise <= 0) continue
+      if (wa) lifts[a] = Math.max(lifts[a], rise)
+      if (wb) lifts[b] = Math.max(lifts[b], rise)
+      if (wc) lifts[c] = Math.max(lifts[c], rise)
+    }
+  }
+  for (let i = 0; i < (rows + 1) * STRIDE; i++) heights[i] += lifts[i]
+}
 const ghostBox = new T.Box3()
 const ghostPartBox = new T.Box3()
 const ghostOrigin = new T.Vector3()
@@ -122,6 +155,8 @@ interface Uniforms {
   far: N
   /** 1, easing to 0 as the camera enters the light column (columnShare). */
   column: N
+  /** World height of the ripple, its signed strength, hull bottom and top. */
+  scan: N
   flashStrength: N
   /** 1 octave on Medium/Mobile/Low/Minimal, 2 octaves + churn layer on Desktop High+. */
   octaves: N
@@ -136,12 +171,14 @@ export interface ArrivalState {
   xrayFront: T.Vector2
   far: number
   column: number
+  scan: T.Vector4
   flashStrength: number
   octaves: number
   accent: T.Color
   body: T.Color
 }
 
+const DEFAULT_SCAN = new T.Vector4(0, 0, 0, 0)
 const DEFAULT_ACCENT = new T.Color(.5, .85, 1)
 const DEFAULT_BODY = new T.Color(.2, .4, .8)
 const DEFAULT_XRAY_FRONT = new T.Vector2(0, 0)
@@ -187,6 +224,7 @@ export class ArrivalMaterials {
       front: uniform(0).onObjectUpdate(({ object }) => read(object)?.front ?? 0),
       xrayFront: uniform(DEFAULT_XRAY_FRONT).onObjectUpdate(({ object }) => read(object)?.xrayFront ?? DEFAULT_XRAY_FRONT),
       far: uniform(0).onObjectUpdate(({ object }) => read(object)?.far ?? 0),
+      scan: uniform(DEFAULT_SCAN).onObjectUpdate(({ object }) => read(object)?.scan ?? DEFAULT_SCAN),
       column: uniform(1).onObjectUpdate(({ object }) => read(object)?.column ?? 1),
       flashStrength: uniform(0).onObjectUpdate(({ object }) => read(object)?.flashStrength ?? 0),
       octaves: uniform(1).onObjectUpdate(({ object }) => read(object)?.octaves ?? 1),
@@ -321,7 +359,7 @@ function volumeMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
 function groundMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   const m = new T.MeshBasicNodeMaterial({name: 'arrival-ground', transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2})
   m.fog = false
-  const p = uv().mul(2).sub(1).toVar()
+  const p = uv().mul(2).sub(1).mul(10 / 7).toVar() // 7 m pool on the 10 m flash patch
   const rSq = p.lengthSq()
   const live = float(1).sub(u.release)
   const livePos = live.max(0).toVar(), liveSqrt = livePos.sqrt().toVar()
@@ -348,6 +386,10 @@ function groundMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
           ring.assign(exp(dr.mul(dr).negate()).mul(vGndA.y))
         })
       })
+      // A small moving contact ring hands the descending pulse off to the wider release wave.
+      const contact = r.sub(mix(float(.08), float(.32), u.progress)).mul(48).toVar()
+      const spread = vGndA.x.mul(u.motion.greaterThan(.5).select(1, 0)).mul(livePos)
+      ring.addAssign(exp(contact.mul(contact).negate()).mul(spread).mul(.74))
       const d = vGndA.w
       const edgeFade = float(1).toVar()
       If(r.greaterThan(.95), () => { edgeFade.assign(invHermite(r, .95, 20)) })
@@ -361,73 +403,55 @@ function groundMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   return m
 }
 
+/** A common world-space ripple keeps the cyan seam continuous across separate hull parts. */
+function rippleHeight(u: Uniforms): N {
+  const phase = positionWorld.x.mul(5).add(positionWorld.z.mul(3)).add(u.progress.mul(28))
+  return positionWorld.y.add(sin(phase).mul(.035).mul(u.scan.y.abs())).toVar()
+}
+
 function beamMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   const m = new T.MeshBasicNodeMaterial({name: 'arrival-beam', transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true})
   m.fog = false
-  const v = uv().y
-  const liveRel = float(1).sub(u.release).toVar()
-  const flash = u.release.greaterThan(0).select(liveRel.mul(liveRel).mul(1.6), 0)
-  // Hoist uniform-per-draw level, day factor, and exposure gain to vertex varying.
-  const vBeam: N = vec4(
-    u.progress.mul(.6).add(.15).add(flash).mul(u.column),
+  const live = float(1).sub(u.release)
+  const flash = u.release.greaterThan(0).select(live.mul(1.6), 0)
+  const gain = vec4(
+    u.column.mul(live).mul(u.progress.mul(.6).add(.15).add(flash)),
     daylight().mul(u.far),
-    u.strength.mul(hotExposureNode()).mul(float(1).add(luminousEnergyNode().mul(0.25))),
-    clamp(u.strength, 0, 1),
+    u.strength.mul(hotExposureNode()).mul(float(1).add(luminousEnergyNode().mul(.25)))
+      .mul(float(1).add(daylight().mul(sharedColumnDayGain.sub(1)))),
+    daylight().mul(sharedColumnDay),
   ).toVarying('vArrBeam')
-  const level = vBeam.x, day = vBeam.y
-  // By day the picture is exposed for the sun and the column's colours came out darker than the sky
-  // behind them (#1029): raise them above the daylight and whiten them a little. x the lift, y the
-  // whitening, z how far the distant column's face is filled with light.
-  const dayLift: N = daylight().mul(sharedColumnDay)
-  const vBeamDay: N = vec3(
-    float(1).add(daylight().mul(sharedColumnDayGain.sub(1))),
-    dayLift.mul(.25).min(.5),
-    dayLift.mul(2.4).add(.22),
-  ).toVarying('vArrBeamDay')
-  // Guard pow(1.2), view facing dot, and daytime/nighttime branches behind active strength/level and v < 0.999.
-  const beamOut: N = Fn(() => {
-    const out = vec4(0, 0, 0, 0).toVar()
-    If(v.lessThan(0.999).and(vBeam.w.greaterThan(0.001)).and(level.greaterThan(0.001)), () => {
-      const facing: N = abs(dot(normalView, positionViewDirection)).toVar()
-      const f2 = facing.mul(facing).toVar()
-      const fade = float(1).sub(v).clamp(1e-5, 1).pow(1.2)
-      const col = vec3(0).toVar()
-      const op = float(0).toVar()
-      const fadeLevel = fade.mul(level).toVar()
-      const lit = f2.mul(fadeLevel).toVar()
-      If(day.greaterThan(0.001), () => {
-        lit.assign(mix(f2, facing.max(1e-5).pow(.6), day).mul(fadeLevel))
-        // Rim rises [0.15, 0.45] and falls [0.45, 0.8] without overlapping; skip outside (0.15, 0.8).
-        const rim = float(0).toVar()
-        If(facing.greaterThan(0.15).and(facing.lessThan(0.8)), () => {
-          If(facing.lessThan(0.45), () => { rim.assign(hermite(facing, .15, 1 / .3)) })
-            .Else(() => { rim.assign(invHermite(facing, .45, 1 / .35)) })
-        })
-        const dayFace = float(0).toVar()
-        If(facing.greaterThan(.5), () => {
-          If(facing.lessThan(.9), () => { dayFace.assign(hermite(facing, .5, 2.5)) }).Else(() => { dayFace.assign(1) })
-        })
-        const daytime = mix(u.accent, vec3(1, 1, 1), vBeamDay.y).mul(vBeamDay.z).mul(dayFace).add(mix(u.accent, vec3(1, 1, 1), .4).mul(rim.mul(2.2)))
-        col.addAssign(daytime.mul(fadeLevel).mul(day))
-        const opFace = float(0).toVar()
-        If(facing.greaterThan(.1), () => {
-          If(facing.lessThan(.35), () => { opFace.assign(hermite(facing, .1, 4)) }).Else(() => { opFace.assign(1) })
-        })
-        op.assign(mix(lit.mul(.8), fadeLevel.mul(opFace).mul(1.6), day))
-      }).Else(() => {
-        op.assign(lit.mul(.8))
-      })
-      If(day.lessThan(0.999), () => {
-        const night = mix(u.accent, vec3(1, 1, 1), f2.mul(f2).mul(f2).mul(.5).add(vBeamDay.y).min(1)).mul(lit.mul(2.5))
-        col.addAssign(night.mul(float(1).sub(day)))
-      })
-      out.xyz.assign(col.mul(vBeam.z).mul(vBeamDay.x))
-      out.w.assign(clamp(op, 0, 1).mul(vBeam.w))
-    })
-    return out
-  })().toVar()
-  m.colorNode = beamOut.xyz
-  m.opacityNode = beamOut.w
+  // Mira's logo reveal has a hot seam, broken lines behind it and a soft outer glow.
+  // Filter out subpixel lines before the column becomes a distant beacon.
+  const y = rippleHeight(u)
+  const delta = y.sub(u.scan.x).mul(u.scan.y.sign()).toVar()
+  const pixel = fwidth(y).toVar()
+  const detail = float(1).sub(smoothstep(.025, .09, pixel))
+  const wake = smoothstep(-.05, .05, delta).mul(float(1).sub(smoothstep(.05, .85, delta)))
+  const bands = sin(delta.mul(43).add(positionWorld.x.mul(2))).mul(.5).add(.5)
+  const seam = float(1).sub(smoothstep(.015, pixel.add(.095), delta.abs()))
+  const pulse = seam.add(wake.mul(bands.mul(bands)).mul(.55)).mul(detail).mul(u.scan.y.abs()).toVar()
+  const face = abs(dot(normalView, positionViewDirection)).toVar()
+  const radial = face.mul(face).mul(mix(face, float(1), gain.y))
+  const foot = smoothstep(0, .48, uv().y.mul(modelScale.y))
+  const hull = smoothstep(u.scan.z.sub(.45), u.scan.z, y)
+    .mul(float(1).sub(smoothstep(u.scan.w, u.scan.w.add(.45), y)))
+  const fade = foot.mul(float(1).sub(uv().y)).mul(float(1).sub(hull.mul(.64)))
+  // Larger waves remain readable where the fine lines have fallen below a pixel.
+  const travel = u.motion.greaterThan(.5).select(u.progress, 1)
+  const reveal = smoothstep(0, .12, travel.add(uv().y.mul(.3)))
+  // Keep a faint connection to the sky as the leading edge reaches the roof.
+  // Ripples follow at metre intervals near the vehicle, coarser farther up.
+  const height = y.sub(u.scan.w).max(0)
+  const phase = height.mul(5).div(height.mul(.065).add(1)).add(travel.mul(32))
+  const wave = sin(phase).mul(.5).add(.5).toVar()
+  const crest = wave.mul(wave).mul(wave).mul(wave).mul(float(1).sub(smoothstep(.1, .6, pixel)))
+    .mul(u.motion.greaterThan(.5).select(1, 0)).toVar()
+  const sweep = crest.mul(.85).add(.56)
+  const light = radial.mul(fade).mul(gain.x.mul(sweep).mul(reveal).add(pulse.mul(1.6).mul(u.column))).toVar()
+  const tint = mix(u.accent, vec3(.76, .96, 1), gain.w.mul(.22).add(pulse).add(crest.mul(.55)).clamp(0, 1))
+  m.colorNode = tint.mul(gain.z).mul(float(1.3).add(gain.w).add(pulse.mul(2.4)))
+  m.opacityNode = light.mul(gain.y.mul(.6).add(.85)).clamp(0, 1).mul(u.strength.clamp(0, 1))
   return m
 }
 
@@ -435,7 +459,7 @@ function ghostMaterial(u: Uniforms): T.MeshBasicNodeMaterial {
   const m = new T.MeshBasicNodeMaterial({name: 'arrival-ghost', transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true})
   m.fog = false
   m.lights = false
-  const y = positionWorld.y
+  const y = rippleHeight(u)
   // Above the scan line the vehicle is still light; below, it has resolved. Reduced motion
   // cross-fades the whole body instead of sweeping it.
   const relBase = float(1).sub(u.release).toVar()
@@ -541,9 +565,17 @@ export class ArrivalLook {
   /** Where the cloud is (the hold point, or a moving remote copy's position). */
   readonly centre = new T.Vector3()
   /** The vehicle's lowest and highest points above its origin, for the silhouette sweep. */
+  private planRadius = 0
   private low = -1
   private high = 1
   private readonly flash: T.Mesh<T.PlaneGeometry, T.MeshBasicNodeMaterial>
+  private readonly patch: GroundPatch = { spacing: 0, relief: 0, morph: 0 }
+  private readonly fitted = new Float32Array(STRIDE * STRIDE)
+  private fitLeft = NaN
+  private fitBack = NaN
+  private fitPitch = 0
+  private fitRows = 0
+  private fitVersion?: number
   private sampledReach = 0
   private sampleAge = 0
   private releaseAge = -1
@@ -563,16 +595,16 @@ export class ArrivalLook {
     this.ownsMaterials = !shared
     const octaves = level < 2 ? 1 : 2
     this.state = {
-      progress: 0, release: 0, strength: 1, motion: 1, front: 0, xrayFront: new T.Vector2(0, 0), far: 0, column: 1, flashStrength: 0, octaves,
+      progress: 0, release: 0, strength: 1, motion: 1, front: 0, xrayFront: new T.Vector2(0, 0), far: 0, column: 1, scan: new T.Vector4(), flashStrength: 0, octaves,
       accent: new T.Color(.5, .85, 1), body: new T.Color(.2, .4, .8),
     }
     this.volume = new T.Mesh(new T.IcosahedronGeometry(1, level === 0 ? 2 : 4), this.materials.volumeFor(octaves))
     this.volume.renderOrder = 5
-    const quad = new T.PlaneGeometry(2, 2).rotateX(-Math.PI / 2)
-    this.ground = new T.Mesh(quad, this.materials.ground)
+    // One sample grid serves both the pool and optional flash, including on slopes.
+    const patch = new T.PlaneGeometry(2, 2, FLASH_SEGMENTS, FLASH_SEGMENTS).rotateX(-Math.PI / 2)
+    this.ground = new T.Mesh(patch, this.materials.ground)
     this.ground.renderOrder = 2
-    // The additive layer follows terrain and liquid. Lower tiers draw only the original decal.
-    this.flash = new T.Mesh(new T.PlaneGeometry(2, 2, FLASH_SEGMENTS, FLASH_SEGMENTS).rotateX(-Math.PI / 2), this.materials.flash)
+    this.flash = new T.Mesh(patch, this.materials.flash)
     this.flash.renderOrder = 3
     this.flash.visible = groundFlash
     const column = new T.CylinderGeometry(1, 1, 1, 16, 1, true).translate(0, .5, 0)
@@ -642,6 +674,15 @@ export class ArrivalLook {
       this.addSilhouetteWarmMesh(new T.Mesh(geometry, this.ghostMat))
       this.addSilhouetteWarmMesh(new T.InstancedMesh(geometry, this.ghostMat, 1))
     }
+    // Showroom strips unused UVs from Cyber before arrival. The ghost ignores
+    // vertex shading, but Three includes its RGB attribute in the geometry key.
+    for (const base of [plain, merged]) {
+      const geometry = own(base.clone())
+      const rgb = new Float32Array(geometry.attributes.position.count * 3).fill(1)
+      geometry.setAttribute('color', new T.BufferAttribute(rgb, 3))
+      this.addSilhouetteWarmMesh(new T.Mesh(geometry, this.ghostMat))
+      this.addSilhouetteWarmMesh(new T.InstancedMesh(geometry, this.ghostMat, 1))
+    }
     for (const geometry of [trackScrollUv, mergedTrackScrollUv]) {
       this.addSilhouetteWarmMesh(new T.InstancedMesh(geometry, this.ghostMat, 1))
     }
@@ -673,9 +714,10 @@ export class ArrivalLook {
     yield* this.silhouetteWarmMeshes
   }
 
-  start(vehicle: {object: T.Object3D; colors: {body: T.ColorRepresentation; accent: T.ColorRepresentation; trim?: T.ColorRepresentation}; energyTint?: () => string}, reducedMotion: boolean, departing = false, concealed = false): void {
+  start(vehicle: {hullPlanRadius?: () => number; object: T.Object3D; colors: {body: T.ColorRepresentation; accent: T.ColorRepresentation; trim?: T.ColorRepresentation}; energyTint?: () => string}, reducedMotion: boolean, departing = false, concealed = false): void {
     this.detachGhosts()
     this.sampledReach = 0
+    this.planRadius = vehicle.hullPlanRadius?.() ?? 0
     this.active = true
     this.departing = departing
     this.releaseAge = this.cancelAge = -1
@@ -721,29 +763,22 @@ export class ArrivalLook {
       this.gatheringBeforeScan = false
     }
     // Gathers in from wide to vehicle sized; on release flings out to three times that.
-    // Seen from far off (another player's arrival), the cloud and beam keep a minimum apparent
-    // size, so an arrival 100 m away still reads as one.
+    // Preserve the distant cloud and height cue. Width follows the hull even at long range.
     const far = Math.max(1, distance * FAR_SCALE / size)
     const sqrtFar = Math.sqrt(far)
     this.state.far = Math.min(1, Math.max(0, (distance / size - 35) / 25))
     const radius = size * (r > 0 ? 1.4 + 3.2 * ease(r) : 2.8 - 1.4 * ease(p)) * sqrtFar
     this.volume.position.copy(this.centre)
     this.volume.scale.set(radius, radius * .8, radius)
-    const reach = size * 7
-    this.ground.position.set(this.centre.x, surface + .12, this.centre.z)
-    this.ground.scale.set(reach, 1, reach)
+    const beamW = columnRadius(this.planRadius, size, aspect)
+    this.beam.position.set(this.centre.x, surface, this.centre.z)
+    this.state.column = eye ? columnShare(Math.hypot(eye.x - this.centre.x, eye.z - this.centre.z), beamW) : 1
+    this.beam.scale.set(beamW, (40 + 20 * this.state.far) * size * sqrtFar, beamW)
     if (this.flash.visible) {
       const rem = 1 - r
       this.state.flashStrength = strength * (r > 0 ? 1.8 * rem * rem : .35 + .65 * p)
-      this.placeFlash(size * 10, surface, dt)
     }
-    this.beam.position.set(this.centre.x, surface, this.centre.z)
-    const distant = this.state.far
-    // Sized in metres against a vertical field of view, the column took over three times the share
-    // of an upright phone's width that it takes of a landscape screen's (#1029).
-    const beamW = (.45 + .15 * distant) * size * far * (aspect === undefined ? 1 : columnAspectScale(aspect))
-    this.state.column = eye ? columnShare(Math.hypot(eye.x - this.centre.x, eye.z - this.centre.z), beamW) : 1
-    this.beam.scale.set(beamW, (40 + 20 * distant) * size * sqrtFar, beamW)
+    this.placePatch(size * 10, surface, dt)
     // Pass 1 (0..scanInShare): vertical X-ray beam-down scan-in; Beat: complete X-ray suspended;
     // Pass 2 (solidStart..1): hotter bottom-to-top solidification scan revealing the solid vehicle (#538).
     const bottom = this.centre.y + this.low - .2
@@ -761,7 +796,15 @@ export class ArrivalLook {
     } else {
       this.state.xrayFront.set(0, 0)
     }
-    this.state.front = bottom + span * ease(solidifyProgress(p, materializeXray.value, scanInShare))
+    const solid = solidifyProgress(p, materializeXray.value, scanInShare)
+    this.state.front = bottom + span * ease(solid)
+    // Keep the ripple on the very same plane as the hull seam. Fade it out
+    // between passes so reversing the scan never teleports a visible band.
+    const first = this.state.xrayFront.y !== 0
+    const phase = first ? xrayScanInProgress(p, scanInShare) : solid
+    const wave = this.state.motion > .5 ? ease(phase * 8) * ease((1 - phase) * 8) : 0
+    this.state.scan.set(first ? this.state.xrayFront.x : this.state.front,
+      wave * (first ? this.state.xrayFront.y : -1), bottom, top)
   }
 
   /** Current scan-front diagnostics for tests (#538). */
@@ -770,7 +813,7 @@ export class ArrivalLook {
   }
 
   /** Align the patch edges and diagonals with the visible terrain triangles, including coarser LODs. */
-  private placeFlash(reach: number, surface: number, dt: number): void {
+  private placePatch(reach: number, surface: number, dt: number): void {
     const {x, z} = this.centre
     const mesh = this.flash
     this.sampleAge += dt
@@ -779,11 +822,12 @@ export class ArrivalLook {
     this.sampleAge = 0
     this.sampledReach = reach
     mesh.position.set(x, surface, z)
+    this.ground.position.copy(mesh.position)
     const terrain = this.terrain
     const minPitch = 2 * reach / (FLASH_SEGMENTS - 1)
     const cell = terrain.renderCellSize ?? minPitch
     const pitch = cell / 2 ** Math.floor(Math.log2(cell / minPitch))
-    const origin = -terrain.size / 2
+    const origin = -(terrain.size ?? 0) / 2
     const left = origin + pitch * Math.floor((x - reach - origin) / pitch)
     const back = origin + pitch * Math.floor((z - reach - origin) / pitch)
     const {position, uv: coords} = mesh.geometry.attributes
@@ -797,22 +841,51 @@ export class ArrivalLook {
     // When arriving beneath a #705 cavern roof or stacked crossing, keep the ground flash ring
     // on the cavern floor (`surface`) instead of warping it up onto the mountain peak overhead.
     const underRoof = Number.isFinite(centerGround) && surface < centerGround - 2
+    const sample = (wx: number, wz: number, fitted?: number) => {
+      if (underRoof) return surface
+      const ground = fitted ?? (renderHeightAt ? renderHeightAt.call(terrain, wx, wz) : terrain.heightAt(wx, wz))
+      const liquid = liquidHeightAt ? liquidHeightAt.call(terrain, wx, wz) : -Infinity
+      const ice = liquid === -Infinity && surfaceAt?.call(terrain, wx, wz) === 'ice' ? terrain.heightAt(wx, wz) : -Infinity
+      return Math.max(ground, ice, liquid)
+    }
+    // Only the bottom row of the open cylinder moves. Its UV still starts at zero
+    // around the whole circumference, so the shader feathers from the local floor.
+    const base = this.beam.geometry.attributes.position
+    const scale = this.beam.scale
+    for (let i = base.count / 2; i < base.count; i++) {
+      const floor = sample(x + base.getX(i) * scale.x, z + base.getZ(i) * scale.z)
+      base.setY(i, (floor - surface) / scale.y)
+    }
+    base.needsUpdate = true
+    // The snapped grid can extend a full row or more past the flash. Neither light
+    // contributes there, so skip those height queries and triangles on both draws.
+    const rows = Math.min(FLASH_SEGMENTS, Math.ceil((z + reach - back) / pitch))
+    mesh.geometry.setDrawRange(0, rows * FLASH_SEGMENTS * 6)
+    // Cache the dry ground across a hold. Waves, ice and the beam still follow
+    // their live heights. In the moving LOD strip keep sampling the moving mesh.
+    const changed = terrain.updateGroundPatch?.(x, z, reach + pitch, this.patch)
+    const spacing = this.patch.spacing
+    const fit = !underRoof && renderHeightAt && spacing > 0 && spacing < pitch
+    if (!fit) this.fitPitch = 0
+    else if (changed || this.fitLeft !== left || this.fitBack !== back || this.fitPitch !== pitch ||
+      this.fitRows !== rows || this.fitVersion !== terrain.version) {
+      fitGround(this.fitted, terrain, left, back, pitch, rows, pitch / spacing)
+      this.fitLeft = left
+      this.fitBack = back
+      this.fitPitch = pitch
+      this.fitRows = rows
+      this.fitVersion = terrain.version
+    }
     let pOff = 0, uOff = 0
-    for (let row = 0; row <= FLASH_SEGMENTS; row++) {
+    for (let row = 0; row <= rows; row++) {
       const wz = back + row * pitch
       const dz = wz - z
       const vCoord = .5 + dz * inv2Reach
       for (let col = 0; col <= FLASH_SEGMENTS; col++) {
         const wx = left + col * pitch
         const dx = wx - x
-        let height = surface
-        if (!underRoof) {
-          const ground = renderHeightAt ? renderHeightAt.call(terrain, wx, wz) : terrain.heightAt(wx, wz)
-          const liquid = liquidHeightAt ? liquidHeightAt.call(terrain, wx, wz) : -Infinity
-          const ice = liquid === -Infinity && surfaceAt?.call(terrain, wx, wz) === 'ice' ? terrain.heightAt(wx, wz) : -Infinity
-          height = Math.max(ground, ice, liquid)
-        }
-        posArr[pOff++] = dx; posArr[pOff++] = height - surface + .12; posArr[pOff++] = dz
+        const height = sample(wx, wz, fit ? this.fitted[row * STRIDE + col] : undefined)
+        posArr[pOff++] = dx; posArr[pOff++] = height - surface + .035; posArr[pOff++] = dz
         uvArr[uOff++] = .5 + dx * inv2Reach; uvArr[uOff++] = vCoord
       }
     }
@@ -907,7 +980,7 @@ export class ArrivalLook {
     this.end()
     this.object.removeFromParent()
     this.volume.geometry.dispose()
-    for (const m of [this.ground, this.flash, this.beam]) m.geometry.dispose()
+    for (const m of [this.ground, this.beam]) m.geometry.dispose()
     for (const mesh of this.silhouetteWarmMeshes) {
       if (mesh instanceof T.InstancedMesh) mesh.dispose()
     }

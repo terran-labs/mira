@@ -14,11 +14,12 @@
  *    occlusion, the night's starlight key and the fog (terminatorNodes.ts), the cave rock's
  *    sunlight bounced in through the mouth (rockMaterial.ts), and hand-lit reflected or scattered
  *    light (water glint, spray, mist, smoke and dust). Anything that glows (crystals, magma, glowing
- *    life, headlights, lamps) never reads it, so it stays the light inside a dark cave.
+ *    life, headlights, lamps) never reads it, so it stays the light inside a dark cave. That
+ *    includes what the sky light itself hands on: three multiplies a basic material's own colour by
+ *    the occlusion, and plasma bolts deep in a cave had about a third of their light (#1138).
  */
 import { afterEach, describe, expect, it } from 'vitest'
-import { readFileSync, readdirSync, statSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { params } from '../../shared/params'
 import { terrainCaves } from '../../shared/previewParams'
 import '../../src/world/terrain/settings'
@@ -27,14 +28,18 @@ import { applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
-import { centreline, chamberCentreS, floorAt, hasChamber, isSpringOutlet, rockField, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { centreline, chamberCentreS, floorAt, hasChamber, rockField, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume, cavernRoofAt } from '../../src/world/terrain/caves/cavernVolume'
 import { buildAccessGrid, buildAccessGrids, skyAccess, skyAccessAt } from '../../src/world/terrain/caves/skyAccess'
-import { setSkyAccessGrids, skyAccessHere } from '../../src/world/terrain/caves/skyAccessNodes'
+import { caveSkyAccess, setSkyAccessGrids, skyAccessHere } from '../../src/world/terrain/caves/skyAccessNodes'
 import { postToneMap } from '../../src/fx/post/params'
-import { ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, caveMinimumShown, exposedForShown, gridDistanceAt, shownFor, type AccessGrid } from '../../src/world/terrain/caves/skyAccessParams'
+import { ROOF_SKIN, caveFalloff, caveFloor, caveFogAccess, caveMinimum, caveMinimumShown, caveSunShare, exposedForShown, gridDistanceAt, shownFor, type AccessGrid } from '../../src/world/terrain/caves/skyAccessParams'
 import { BIOME_LOOKS, LOOKS, gradeFor, type Look } from '../../src/fx/post/looks'
 import { caveToHeadlights } from '../../src/world/headlightDaylight'
+import { TerminatorSkyLight } from '../../src/world/sky/terminatorNodes'
+import { createLavaMaterial } from '../../src/fx/material'
+import * as THREE from 'three/webgpu'
+import { positionWorld, vec3 } from 'three/tsl'
 
 afterEach(() => { applyPlanet('volcanic', 1, { nameSeed: 0 }); params.set(terrainCaves.def.id, terrainCaves.def.default) })
 
@@ -46,6 +51,38 @@ function world(planet: string, seed: number) {
   const data = generateTerrain(seed, currentTerrainSettings()); sealSeam(data)
   return data
 }
+
+describe('air in front of a cave (#1360)', () => {
+  const access = (d: number) => skyAccess(d, caveFalloff.def.default, caveFloor.def.default)
+  const wall = access(75)
+
+  it('keeps the same column of sunlit haze across the distant opening and hillside', () => {
+    // The Desert portal on 645987 is about 187 m from the reported camera.
+    for (const metres of [187, 290]) {
+      const hillside = caveFogAccess(1, 1, metres, 0)
+      expect(caveFogAccess(1, access(10), metres + 10, 10)).toBeCloseTo(hillside)
+      expect(caveFogAccess(1, wall, metres + 75, 75)).toBeCloseTo(hillside)
+      expect(hillside).toBe(1)
+    }
+  })
+
+  it('retains the shadow close to the entrance', () => {
+    for (const d of [5, 10, 15]) expect(caveFogAccess(1, access(d), d, d)).toBe(access(d))
+  })
+
+  it('keeps a long tunnel dark when looking down it from just outside', () => {
+    // At the Desert entrance the right passage is visible far past the lip.
+    for (const outside of [5, 10, 15]) expect(caveFogAccess(1, wall, outside + 75, 75)).toBe(wall)
+  })
+
+  it('does not add outdoor sky to a deep view between two cave walls', () => {
+    for (const d of [30, 80, 300]) {
+      expect(caveFogAccess(access(55), wall, d, 75)).toBe(wall)
+      expect(caveFogAccess(0, 0, d, 75)).toBe(0)
+      expect(caveFogAccess(0, 1, d, 0)).toBe(1)
+    }
+  })
+})
 
 describe('the sky access curve', () => {
   it('does not darken a coarse exterior terrain triangle below the vault crown (#740)', () => {
@@ -83,6 +120,15 @@ describe('the sky access curve', () => {
       }
     }
   })
+
+  it('leaves the whole sun where a mouth still wears the outdoor ground, and none far in (#1028)', () => {
+    // Surfaces without the sun's shadow (cave rock on phones) had the sun through any depth of rock. A mouth's
+    // outdoor ground keeps its sun for up to 12.2 m; a share already falling there shows a line between the two.
+    const at = (d: number) => caveSunShare(skyAccess(d, caveFalloff.value, caveFloor.value))
+    for (let d = 0; d <= 12.5; d += 0.5) expect(at(d), `${d} m in`).toBe(1)
+    for (let d = 31; d <= 200; d += 1) expect(at(d), `${d} m in`).toBe(0)
+    for (let d = 0.5; d <= 40; d += 0.5) expect(at(d)).toBeLessThanOrEqual(at(d - 0.5))
+  })
 })
 
 describe('sky access in real caves', () => {
@@ -91,10 +137,9 @@ describe('sky access in real caves', () => {
     it(`on ${planet} ${seed}: 1 in open air, never brighter deeper in, dark at the back`, () => {
       const data = world(planet, seed)
       const caverns = data.caverns ?? []
-      if (caverns.length === 0 && (data.caves?.length ?? 0) === 0) return
+      if (!caverns.length) return
       const grids = buildAccessGrids(data)
-      // Every enclosed space has a grid: each cavern placement, then each welded spring hood.
-      expect(grids.length).toBe(caverns.length + (data.caves?.length ?? 0))
+      expect(grids.length).toBe(caverns.length)
       const w = { x: 0, z: 0 }
       let deepest = 1
       caverns.forEach((c, k) => {
@@ -140,23 +185,6 @@ describe('sky access in real caves', () => {
           walk(-c.apron, mid)
         }
       })
-      // Spring hoods: 1 well out in front of the mouth and above the hill, never brighter walking in.
-      ;(data.caves ?? []).forEach((c, k) => {
-        const g = grids[caverns.length + k]
-        const at = (lz: number) => ({ x: c.x + lz * c.dirX, z: c.z + lz * c.dirZ })
-        const out = at(c.depthFront + 12)
-        expect(skyAccessAt([g], out.x, c.y + 1, out.z, L, FLOOR)).toBe(1)
-        let last = 1
-        for (let lz = c.depthFront + 6; lz >= -c.poolCenterBack; lz -= 0.5) {
-          const p = at(lz)
-          const a = skyAccessAt([g], p.x, c.y + 1.5, p.z, L, FLOOR)
-          expect(a).toBeLessThanOrEqual(last + 0.02)
-          last = Math.min(last, a)
-          deepest = Math.min(deepest, a)
-        }
-        const over = at(-c.poolCenterBack)
-        expect(skyAccessAt([g], over.x, c.y + c.chamberHeight + 30, over.z, L, FLOOR)).toBe(1)
-      })
       // At least one cave on the world is genuinely dark inside.
       expect(deepest).toBeLessThan(0.5)
       // Deep in a cave the headlights come on at any hour, and at the mouth they do not: the game's own
@@ -182,9 +210,12 @@ describe('sky access in real caves', () => {
 })
 
 describe('the ground over and inside a cave', () => {
-  // Fire's steepest walls stand over its caverns: this world had 1300 square metres of open slope drawn black.
-  it('leaves the open mountainside over every cavern lit, and the carved floor inside dark', () => {
-    const data = world('volcanic', 3), ground = new HeightSampler(data), w = { x: 0, z: 0 }
+  // The roof grid mistook open slopes on Fire (#1202) and Badlands mesa creases (#1043) for cave interiors.
+  it.each([
+    ['volcanic', 3],
+    ['badlands', 373048],
+  ] as const)('keeps open rock lit and carved floors dark on %s seed %i', (planet, seed) => {
+    const data = world(planet, seed), ground = new HeightSampler(data), w = { x: 0, z: 0 }
     expect(data.caverns?.length ?? 0).toBeGreaterThan(0)
     for (const c of data.caverns!) {
       const grid = buildAccessGrid(data, c), name = `${c.kind} at ${c.centreX.toFixed(0)}, ${c.centreZ.toFixed(0)}`
@@ -210,65 +241,49 @@ describe('the ground over and inside a cave', () => {
   }, 60_000)
 })
 
-describe('the ground inside a spring outlet', () => {
-  // An outlet is cut tighter than other caves, so its ground climbs the foot of the walls: a rule that
-  // knew the floor only by its height would leave lit patches in the dark at the back.
-  it('is dark wherever the tunnel is, up the walls as well as on the floor', () => {
-    const data = world('alpine', 3), ground = new HeightSampler(data), w = { x: 0, z: 0 }, rock = { value: 0, skin: 0 }
-    const outlets = (data.caverns ?? []).filter(isSpringOutlet)
-    expect(outlets.length, 'spring outlets in this world').toBeGreaterThan(0)
-    for (const c of outlets) {
-      const grid = buildAccessGrid(data, c)
-      let seen = 0, climbing = 0, lit = 0
-      for (let t = grid.t0; t < grid.t0 + grid.nt; t += 0.5) {
-        for (let s = grid.s0; s < grid.s0 + grid.ns; s += 0.5) {
-          toWorld(c, s, t, w)
-          const y = ground.heightAt(w.x, w.z), hill = cavernRoofAt(data, c, w.x, w.z)
-          // Ground under the hill, with the tunnel's air over it, further in than daylight reaches.
-          if (y + ROOF_SKIN > hill || rockField(c, s, t, y + 0.3, hill, rock).value > 0) continue
-          if (skyAccess(gridDistanceAt(grid, w.x, y, w.z), L, FLOOR) > 0.5) continue
-          seen++
-          if (y > floorAt(c, s) + c.tunnelHeight * 0.5) climbing++
-          if (skyAccess(gridDistanceAt(grid, w.x, y, w.z, y), L, FLOOR) > 0.5) lit++
-        }
-      }
-      expect(seen, 'ground deep inside').toBeGreaterThan(0)
-      expect(climbing, 'ground up the walls').toBeGreaterThan(0)
-      expect(lit, `lit places deep inside, of ${seen}`).toBe(0)
-    }
-  }, 60_000)
-})
+/** The fragment shader a material is really drawn with under one sky light. */
+function shaderUnder(sky: THREE.Light, material: THREE.Material, Builder: typeof THREE.WGSLNodeBuilder | typeof THREE.GLSLNodeBuilder): string {
+  const renderer = new THREE.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+  Object.assign(renderer, { _bindings: undefined }); Object.assign(renderer.backend, { renderer })
+  renderer.hasFeature = () => false
+  ;(renderer as unknown as { hasCompatibility: () => boolean }).hasCompatibility = () => false
+  const scene = new THREE.Scene(), mesh = new THREE.Mesh(new THREE.PlaneGeometry(), material)
+  scene.add(mesh, sky)
+  const b = new Builder(mesh, renderer) as unknown as { scene: THREE.Scene; camera: THREE.Camera; lightsNode: THREE.LightsNode; build(): void; fragmentShader: string }
+  b.scene = scene; b.camera = new THREE.PerspectiveCamera(); b.lightsNode = new THREE.LightsNode().setLights([sky])
+  b.build()
+  return b.fragmentShader
+}
 
 describe('emissive output keeps its light', () => {
-  it('reads sky access only in the sky light, the starlight key, the fog and the rock bounce fill', () => {
-    const root = join(__dirname, '../../src')
-    const users: string[] = []
-    const walk = (dir: string) => {
-      for (const name of readdirSync(dir)) {
-        const p = join(dir, name)
-        if (statSync(p).isDirectory()) walk(p)
-        else if (p.endsWith('.ts') && /caveSkyAccess\s*\(|caveAccessHere\s*\(|caveAccessAt\s*\(/.test(readFileSync(p, 'utf8'))) users.push(relative(root, p))
-      }
+  it('is not darkened by the sky light, which darkens lit surfaces once (#1138)', () => {
+    const lookups = (shader: string) => (shader.match(/textureSampleLevel|textureLod/g) ?? []).length
+    const basic = (o = {}) => new THREE.MeshBasicNodeMaterial({ fog: false, ...o })
+    const byHand = basic({ transparent: true })
+    byHand.colorNode = vec3(1).mul(caveSkyAccess(positionWorld))
+    for (const Builder of [THREE.WGSLNodeBuilder, THREE.GLSLNodeBuilder]) {
+      // The lookups our sky light adds to a material's shader, over three's own.
+      const added = (material: THREE.Material) =>
+        lookups(shaderUnder(new TerminatorSkyLight(0xffffff, 0xffffff, 1), material, Builder)) - lookups(shaderUnder(new THREE.HemisphereLight(), material, Builder))
+      expect(added(basic()), 'opaque light').toBe(0)
+      expect(added(basic({ transparent: true, blending: THREE.AdditiveBlending })), 'see-through light').toBe(0)
+      expect(added(new THREE.MeshBasicMaterial({ fog: false })), 'light in a plain material').toBe(0)
+      expect(added(createLavaMaterial().material), 'lava').toBe(0)
+      // Spray and mist darken themselves; the sky light on top made it twice.
+      expect(added(byHand), 'darkened by hand').toBe(0)
+      expect(added(new THREE.MeshStandardNodeMaterial({ fog: false })), 'lit surface').toBeGreaterThan(0)
     }
-    walk(root)
-    // Adding a reader means checking it multiplies sky light only, never an emissive or a headlight.
-    // Water's glint and crest light, spray, mist and smoke/dust are reflected or scattered sky and sun
-    // light drawn by hand; each multiplies only those light terms. Under water it scales only the caustic
-    // network, which is sunlight focused by the waves: none of it reaches the back of a cave (#1085).
-    expect(users.sort()).toEqual([
-      'fx/softDepth.ts',
-      'world/sky/terminatorNodes.ts',
-      'world/terrain/caves/rockMaterial.ts',
-      'world/terrain/material.ts',
-      'world/water/mist.ts',
-      'world/water/mobileSea.ts',
-      'world/water/spray.ts',
-      'world/water/surface.ts',
-      'world/water/underwater.ts',
-    ])
-    // In the rock material it scales only the sunlight bounced in through the mouth, never the magma glow.
-    const rock = readFileSync(join(root, 'world/terrain/caves/rockMaterial.ts'), 'utf8')
-    const magma = rock.slice(rock.indexOf('const g = glow.mul(lavaGlow)'), rock.indexOf('// Sunlight bounced in through a dry cavern'))
+  })
+
+  it('never darkens the magma glow with the cave', () => {
+    // It scales only the sunlight bounced in through the mouth, never the magma glow.
+    const rock = readFileSync(new URL('../../src/world/terrain/caves/rockMaterial.ts', import.meta.url), 'utf8')
+    const emission = rock.indexOf('const buildEmission =')
+    const sunlight = rock.indexOf('// Sunlight bounced in through a dry cavern', emission)
+    expect(emission).toBeGreaterThanOrEqual(0)
+    expect(sunlight).toBeGreaterThan(emission)
+    const magma = rock.slice(emission, sunlight)
+    expect(magma).toContain('lavaGlow')
     expect(magma).not.toMatch(/reach|caveSkyAccess/)
   })
 })
@@ -317,7 +332,7 @@ describe('cave walls never go fully black (#715, the owner 15 December 2026)', (
       const grids = buildAccessGrids(data)
       const caverns = data.caverns ?? []
       grids.forEach((g, k) => {
-        kinds.add(k < caverns.length ? (caverns[k].kind ?? 'cavern') : 'spring hood')
+        kinds.add(caverns[k].kind ?? 'cavern')
         let deepest = 0
         for (let i = 0; i < g.d.length; i++) deepest = Math.max(deepest, g.d[i])
         const access = skyAccess(deepest, caveFalloff.def.default, caveFloor.def.default)

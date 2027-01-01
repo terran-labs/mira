@@ -10,19 +10,28 @@ import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import type { Terrain } from '../world/Terrain'
 import { RAPIER } from '../core/physics'
-import { defineParam, jetRepulsors, jetCatchDuration } from '../../shared/params'
+import { defineParam, jetRepulsors, jetCatchDuration, vehicleOmniTireCollision, worldAtmosphere } from '../../shared/params'
 import { defaultPreset, definePresets } from '../../shared/presets'
-import { atmosphereValue } from '../world/weather/params'
 import { Vehicle } from './Vehicle'
 import { GameJet } from './jetgen/GameJet'
 import { jetScale } from './jetgen/size'
 import { stepTailFold, tailFoldWanted, type TailFoldQuery } from './jetgen/tailFoldState'
 import { BodyWriter } from './bodyWrite'
 import { RayCaster } from './rayCast'
+import { addWheelSurface, reactAt, supportingVehicle, vehicleLoad } from './chassis/VehicleContact'
 import { castWheelGround } from './chassis/WheelContact'
 import { progressiveSuspensionLoad } from './chassis/WheelSuspension'
 import { frictionCircle } from './chassis/BrushDrivetrain'
 import { reliefArm } from './chassis/ChassisStability'
+import {
+  createOmniTireResult,
+  createOmniTireWheels,
+  createOmniWheelContacts,
+  solveOmniTireContacts,
+  type OmniTireContext,
+  type OmniTireWheel,
+  type OmniWheelContact,
+} from './chassis/OmniTireContact'
 
 export const jetHoverDrag = defineParam({id:'jet.hoverDrag',label:'Hover drag',group:'Jet',scope:'world',default:.01,min:.005,max:.015,step:.0001})
 /**
@@ -160,7 +169,9 @@ export function hoverRightingTorque(up: THREE.Vector3, mass: number, out = new T
     const d = rad * (180 / Math.PI)
     if (d > deg) deg = d
   }
-  const scale = deg * HOVER_RIGHTING_PER_MASS * mass
+  // Hover and low speed handover share this assist. Never overpower the
+  // fixed strength of the pilot's thrust controls, even in dense air.
+  const scale = deg * HOVER_RIGHTING_PER_MASS * mass * Math.min(1, worldAtmosphere.value)
   // up x (0, 1, 0) = (-up.z, 0, up.x)
   return out.set(-up.z * scale, 0, up.x * scale)
 }
@@ -247,11 +258,22 @@ const GEAR_STRUT_TRAVEL = 0.22
 const GEAR_STRUT_EXTRA = 0.08
 const GEAR_GRIP = 1.2
 const GEAR_ROLL_RELIEF = 0.55
+/** Design-scale tricycle landing-gear wheel dimensions and inset safety bump-stop clearances (#1365). */
+const GEAR_WHEEL_RADIUS = 0.24
+const GEAR_WHEEL_HALF_WIDTH = 0.14
+const GEAR_COLLIDER_OMNI_INSET_X = 1.35
+const GEAR_COLLIDER_OMNI_INSET_Z = 1.40
+const GEAR_COLLIDER_OMNI_CLEARANCE = 0.045
+const GEAR_OMNI_STIFFNESS = 0.78
+const GEAR_OMNI_GROUND_MIN = 0.35
 const GEAR_RAY_ORIGIN = { x: 0, y: 0, z: 0 }
 const GEAR_RAY_DIR = { x: 0, y: -1, z: 0 }
 const GEAR_ARM_SCRATCH = { x: 0, y: 0, z: 0 }
+const JET_OMNI_CTX = {} as OmniTireContext
+const JET_OMNI_OUT = createOmniTireResult()
 
 interface GearStrutSample {
+  target: RAPIER.RigidBody | null
   hit: boolean
   toi: number
   px: number; py: number; pz: number
@@ -292,8 +314,15 @@ export class Jet extends Vehicle {
   readonly ridePosition = new THREE.Object3D()
   private readonly model: GameJet
   private gearAmount = 0
-  /** The gear amount the collider was last synchronized to. It starts disabled. */
+  /** The gear amount and omni-mode the collider was last synchronized to. It starts disabled. */
   private colliderGear = 0
+  private colliderOmni = false
+  /** Active omni-angle landing-gear tire contacts and max penetration depth from the last fixed step (#1365). */
+  omniTireContacts = 0
+  omniTireDepth = 0
+  private readonly omniWheels: OmniTireWheel[] = createOmniTireWheels(GEAR_STRUTS.length)
+  private readonly omniWheelContacts: OmniWheelContact[] = createOmniWheelContacts(GEAR_STRUTS.length)
+  protected override hasTireSolidContact(): boolean { return this.omniTireContacts > 0 }
   /** Keep altitude hold off after materialization until gear contact or positive lift input. */
   private holdReleased = false
   private freshHoldRelease = false
@@ -311,10 +340,15 @@ export class Jet extends Vehicle {
     })
     return touching
   }
+  /** What the jet comes down on: the ground, or an ice slab adrift over it (#1019) that it is above. */
+  private readonly footing = { heightAt: (x: number, z: number): number => {
+    const ground = this.terrain.heightAt(x, z), slab = this.terrain.floeTopAt?.(x, z) ?? -Infinity
+    return slab > ground && slab < this.stepPos.y ? slab : ground
+  } }
   private gearHasContact():boolean { return this.colliderHasGroundContact(this.gearCollider) }
-  private readonly rays = new RayCaster(GEAR_STRUTS.length)
+  private readonly rays = new RayCaster(GEAR_STRUTS.length + 1)
   private readonly gearStruts: readonly GearStrutSample[] = GEAR_STRUTS.map(() => ({
-    hit: false, toi: 0, px: 0, py: 0, pz: 0, nx: 0, ny: 1, nz: 0,
+    target: null, hit: false, toi: 0, px: 0, py: 0, pz: 0, nx: 0, ny: 1, nz: 0,
   }))
   private rayDeckY = -Infinity
   /** Cast one landing-gear ground ray through shared WheelContact filters (`EXCLUDE_SENSORS`). */
@@ -343,6 +377,7 @@ export class Jet extends Vehicle {
       const oz = p.z + r20 * lx + r21 * ly + r22 * lz
       const hit = this.castGearRay(ox, oy, oz, dx, dy, dz, reach, k)
       const out = this.gearStruts[k]
+      out.target = hit ? supportingVehicle(hit.collider) : null
       if (hit && hit.normal.y > 0.35) {
         out.hit = true
         out.toi = hit.timeOfImpact
@@ -361,12 +396,17 @@ export class Jet extends Vehicle {
     this.rayDeckY = deckY
     return any
   }
+  private omniGroundContact(k: number): OmniWheelContact | null {
+    const wheel = this.omniWheelContacts[k]
+    return this.omniTireContacts > 0 && wheel.hit && wheel.ny > GEAR_OMNI_GROUND_MIN ? wheel : null
+  }
   /**
    * On-gear progressive oleo damping (`WheelSuspension.progressiveSuspensionLoad`) and true-surface-normal
    * taxi/landing rollout traction (`BrushDrivetrain.frictionCircle`) so sloped ramps and hillsides never
    * slide the Jet sideways while static rest height stays pinned to `REST_HEIGHT.jet`.
    */
   private applyGearRollout(
+    dt: number,
     velNow: RAPIER.Vector, rawW: RAPIER.Vector,
     r00: number, r10: number, r20: number,
     r01: number, r11: number, r21: number,
@@ -379,24 +419,47 @@ export class Jet extends Vehicle {
     const share = mass / GEAR_STRUTS.length
     const g = weight / mass
     const com = this.body.worldCom()
+    // During a standing drop one wheel can land well before the others.
+    // Share the parking brake among the struts that can actually apply it.
+    let brakeShare = share
+    if (this.standHold && this.omniTireContacts > 0) {
+      let supports = 0
+      for (let k = 0; k < GEAR_STRUTS.length; k++) {
+        if (this.gearStruts[k].hit || this.omniGroundContact(k)) supports++
+      }
+      if (supports) brakeShare = mass / supports
+    }
     let gfx = 0, gfy = 0, gfz = 0, gtx = 0, gty = 0, gtz = 0
     for (let k = 0; k < GEAR_STRUTS.length; k++) {
       const st = this.gearStruts[k]
-      if (!st.hit) continue
-      const nx = st.nx, ny = st.ny, nz = st.nz
-      const rx = st.px - com.x, ry = st.py - com.y, rz = st.pz - com.z
-      const pvx = velNow.x + rawW.y * rz - rawW.z * ry
-      const pvy = velNow.y + rawW.z * rx - rawW.x * rz
-      const pvz = velNow.z + rawW.x * ry - rawW.y * rx
+      const owc = this.omniGroundContact(k)
+      const useOmni = owc !== null
+      if (!useOmni && !st.hit) continue
+      const px = useOmni ? owc.px : st.px
+      const py = useOmni ? owc.py : st.py
+      const pz = useOmni ? owc.pz : st.pz
+      const nx = useOmni ? owc.nx : st.nx
+      const ny = useOmni ? owc.ny : st.ny
+      const nz = useOmni ? owc.nz : st.nz
+      const rx = px - com.x, ry = py - com.y, rz = pz - com.z
+      const target = useOmni ? owc.target : st.target
+      const point = { x: px, y: py, z: pz }
+      const surface = target?.velocityAtPoint(point)
+      const vx = velNow.x - (surface?.x ?? 0), vy = velNow.y - (surface?.y ?? 0), vz = velNow.z - (surface?.z ?? 0)
+      const pvx = vx + rawW.y * rz - rawW.z * ry
+      const pvy = vy + rawW.z * rx - rawW.x * rz
+      const pvz = vz + rawW.x * ry - rawW.y * rx
       const vN = pvx * nx + pvy * ny + pvz * nz
-      const comp = restLen - st.toi
-      // Pure one-way progressive touchdown compression damper: never adds static spring lift on top of gearCollider.
+      const comp = st.hit ? restLen - st.toi : 0
+      // Pure one-way progressive touchdown compression damper when omni-tire contact is inactive;
+      // when omni-tire contact owns this wheel, solveOmniTireContacts already applies overdamped normal arrest.
       let oleo = 0
-      if (vN < -0.25 && comp > -0.05 * s) {
+      if (!useOmni && vN < -0.25 && comp > -0.05 * s) {
         const damper = -vN * share * 3.8
         const bumpComp = Math.max(0, (comp - travel * 0.5) / (travel * 0.5))
         oleo = Math.min(share * g * 4, progressiveSuspensionLoad(0, damper, 0, bumpComp, 0, 1.5))
       }
+      oleo = vehicleLoad(target, oleo, vN, mass, GEAR_STRUTS.length, dt, g)
       // Project hull forward (-Z) into the true surface tangent plane to separate rollout from sideways slip.
       const fDotN = -r02 * nx - r12 * ny - r22 * nz
       let tfx = -r02 - fDotN * nx, tfy = -r12 - fDotN * ny, tfz = -r22 - fDotN * nz
@@ -407,16 +470,17 @@ export class Jet extends Vehicle {
       if (trLen > 1e-4) { trx /= trLen; try_ /= trLen; trz /= trLen } else { trx = r00; try_ = r10; trz = r20 }
 
       // Use translational velNow for tangent slip so on-pad hover yaw turning is never fought by strut yaw damping.
-      const vFwd = velNow.x * tfx + velNow.y * tfy + velNow.z * tfz
-      const vSide = velNow.x * trx + velNow.y * try_ + velNow.z * trz
-      const strutLoad = Math.max(oleo, share * g * ny * liftUnload)
+      const vFwd = vx * tfx + vy * tfy + vz * tfz
+      const vSide = vx * trx + vy * try_ + vz * trz
+      const normalSupport = useOmni ? owc.normalForce : oleo
+      const strutLoad = Math.max(normalSupport, share * g * ny * liftUnload)
       let side = 0, along = 0
       if (strutLoad > 0 && liftUnload > 0) {
         // Resist lateral velocity and cross-slope gravity projection (+g * try_ opposes -g * try_ downhill).
-        side = (-vSide * share * 9.0 + share * g * try_) * liftUnload
-        if (this.input.brakes || (!isThrusting && Math.abs(vFwd) < 2.5)) {
-          const brakeGain = this.input.brakes ? 4.5 : 3.0
-          along = (-vFwd * share * brakeGain + share * g * tfy) * liftUnload
+        side = (-vSide * brakeShare * 9.0 + brakeShare * g * try_) * liftUnload
+        if (this.standHold || this.input.brakes || (!isThrusting && Math.abs(vFwd) < 2.5)) {
+          const brakeGain = this.standHold || this.input.brakes ? 6.0 : 3.0
+          along = (-vFwd * brakeShare * brakeGain + brakeShare * g * tfy) * liftUnload
         } else {
           along = -vFwd * share * 0.15 * liftUnload
         }
@@ -428,6 +492,7 @@ export class Jet extends Vehicle {
       const tFx = trx * side + tfx * along
       const tFy = try_ * side + tfy * along
       const tFz = trz * side + tfz * along
+      reactAt(target, point, nFx + tFx, nFy + tFy, nFz + tFz, dt)
       gfx += nFx + tFx; gfy += nFy + tFy; gfz += nFz + tFz
       gtx += ry * nFz - rz * nFy; gty += rz * nFx - rx * nFz; gtz += rx * nFy - ry * nFx
       const arm = reliefArm(rx, ry, rz, r01, r11, r21, GEAR_ROLL_RELIEF, GEAR_ARM_SCRATCH)
@@ -561,6 +626,14 @@ export class Jet extends Vehicle {
     // shared frictionCircle provides directional tyre/skid traction and slope holding.
     this.gearCollider=this.game.world.createCollider(RAPIER.ColliderDesc.cuboid(1.75*size,.5*size,1.75*size).setTranslation(0,-.783*size,-.3*size).setDensity(0).setFriction(0.05).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min).setCollisionGroups(Vehicle.chassisGroups()),this.body)
     this.gearCollider.setEnabled(false)
+    // Mk2's raised cockpit, separate from the hull that slides under ice.
+    // Rapier takes the minimum CCD thickness across attached colliders, sensors included.
+    // Extend the probe into the hull so a thin canopy cannot change gear touchdown on slopes.
+    addWheelSurface(game.world, this.body, new Float32Array([
+      0, .25, -2.75, -.28, .42, -1.6, .28, .42, -1.6,
+      -.16, .71, -1.6, .16, .71, -1.6, 0, .48, -.7,
+      0, -.4, -1.6,
+    ]).map(v => v * size))
     this.model = new GameJet(this)
     this.object.add(this.model.object)
     this.ridePosition.position.copy(this.model.eye)
@@ -577,7 +650,7 @@ export class Jet extends Vehicle {
   private neutralThrottle(p: RAPIER.Vector, kinematic: boolean, getGroundY: () => number):void {
     if(!this.hoverMode&&this.input.z>0&&!this.object.userData.materializing)this.holdReleased=false
     // A latched idle (Q twice) is a real zero, not hands off.
-    if(!this.isLocal||this.hoverMode||this.zorbed||this.input.z!==0||this.input.brakes||this.throttleLatchState!==null||
+    if(!this.isLocal||this.hoverMode||this.zorbed||this.input.z!==0||this.input.brakes||this.standHold||this.throttleLatchState!==null||
       this.game.input.suspended||this.object.userData.autopilot||this.object.userData.materializing||
       kinematic||this.holdReleased)return
     // Opposing held throttle keys mean an intentional zero, not hands off.
@@ -603,7 +676,7 @@ export class Jet extends Vehicle {
     const kinematic=this.stepPreReady ? this.stepKinematic : this.body.isKinematic()
     const posNow=this.stepPreReady ? this.stepPos : this.body.translation()
     const surface=waterSinking.value && this.terrain.liquidKindAt?.(posNow.x,posNow.z)==='water'
-      ? this.terrain.liquidHeightAt?.(posNow.x,posNow.z)??-Infinity : -Infinity
+      ? this.terrain.liquidHeightAt?.(posNow.x,posNow.z,posNow.y)??-Infinity : -Infinity
     const submerged=surface>posNow.y+JET_WATERLINE
     // The float rule (issue 632): under water or lava, deeper than jet.liquid.depth, nothing the
     // engines do moves the Jet. It floats up and the player turns it; at the surface they work.
@@ -611,12 +684,12 @@ export class Jet extends Vehicle {
     let liquidTop=-Infinity
     if(floatRule){
       const kind=this.terrain.liquidKindAt?.(posNow.x,posNow.z)
-      if(kind==='lava'||(kind==='water'&&waterSinking.value))liquidTop=this.terrain.liquidHeightAt?.(posNow.x,posNow.z)??-Infinity
+      if(kind==='lava'||(kind==='water'&&waterSinking.value))liquidTop=this.terrain.liquidHeightAt?.(posNow.x,posNow.z,posNow.y)??-Infinity
     }
     const wasImmersed=this.immersed
     this.immersed=floatRule&&!this.zorbed&&liquidTop>posNow.y+jetLiquidDepth.value
     let cachedGroundY = NaN
-    const getGroundY = () => (Number.isNaN(cachedGroundY) ? (cachedGroundY = this.terrain.heightAt(posNow.x, posNow.z)) : cachedGroundY)
+    const getGroundY = () => (Number.isNaN(cachedGroundY) ? (cachedGroundY = this.footing.heightAt(posNow.x, posNow.z)) : cachedGroundY)
     if(!submerged&&!this.immersed)this.neutralThrottle(posNow, kinematic, getGroundY)
     this.catchRemaining = nextJetCatch(this.catchRemaining, this.wasFlying, this.hoverMode && !this.zorbed && !this.object.userData.materializing, dt)
     this.wingsOpen=!this.hoverMode&&!this.zorbed
@@ -627,31 +700,51 @@ export class Jet extends Vehicle {
     const vector=this.vectorBuf.copy(this.smoothed).multiplyScalar(jetVectorResponse.value)
     // Keep source force equations; scale digital control authority for demo keyboard use.
     if(!this.hoverMode){input.x*=jetControlResponse.value;input.y*=jetControlResponse.value;input.w*=jetControlResponse.value}
-    const velNow=this.stepPreReady ? this.liquidState.preV : this.body.linvel(),prevGearContact=this.gearAmount>0&&this.gearHasContact()
+    const velNow=this.stepPreReady ? this.liquidState.preV : this.body.linvel()
+    const prevGearContact=this.gearAmount>0&&(this.gearHasContact()||this.omniTireContacts>0)
     const gq=this.gearQuery
     gq.hoverMode=this.hoverMode;gq.zorbed=this.zorbed;gq.gearContact=prevGearContact;gq.deployed=this.gearAmount>=0.5
-    gq.size=this.size;gq.position=posNow;gq.velocity=velNow;gq.terrain=this.terrain
+    gq.size=this.size;gq.position=posNow;gq.velocity=velNow;gq.terrain=this.footing
     gq.groundY=!this.zorbed&&!prevGearContact?getGroundY():undefined
     const wantGear=shouldDeployJetGear(gq)
-    this.gearAmount=clamp(this.gearAmount+(wantGear?dt:-dt),0,1)
+    this.gearAmount=this.standHold&&wantGear?1:clamp(this.gearAmount+(wantGear?dt:-dt),0,1)
     // The materializer holds the body kinematically; observe its flag before returning.
     if(this.object.userData.materializing)this.releaseHoverHold()
-    // Reshape the gear collider only while the gear moves. Replacing the shape every step made
-    // Rapier rebuild a resting jet's ground contacts sixty times a second.
+    // Reshape the gear collider only while the gear moves or omni-tire mode toggles. Replacing the
+    // shape every step made Rapier rebuild a resting jet's ground contacts sixty times a second.
+    const omniEnabled = vehicleOmniTireCollision.value >= 0.5
     let gearChanged=false
-    if(this.gearAmount!==this.colliderGear){
+    if(this.gearAmount!==this.colliderGear||omniEnabled!==this.colliderOmni){
       gearChanged=true
       this.colliderGear=this.gearAmount
+      this.colliderOmni=omniEnabled
       this.gearCollider.setEnabled(this.gearAmount>0)
       if(this.gearAmount>0){
-        const s=this.size
-        this.gearCollider.setShape(new RAPIER.Cuboid(1.75*this.gearAmount*s,.5*this.gearAmount*s,1.75*s))
-        this.gearCollider.setTranslationWrtParent({x:0,y:(-.083-.7*this.gearAmount)*s,z:-.3*s})
+        const s=this.size, g=this.gearAmount
+        if (omniEnabled) {
+          // Inset rounded safety bump-stop inside the three omni-angle landing-gear wheels so
+          // angled dunes, ridges, and cross-slopes meet the compliant tires first (#1365).
+          const hx = GEAR_COLLIDER_OMNI_INSET_X * g * s
+          const hy = (0.5 - GEAR_COLLIDER_OMNI_CLEARANCE * 0.5) * g * s
+          const hz = GEAR_COLLIDER_OMNI_INSET_Z * s
+          const bevel = Math.min(0.20, 0.42 * g) * s
+          this.gearCollider.setShape(new RAPIER.RoundCuboid(
+            Math.max(0.02 * s, hx - bevel),
+            Math.max(0.02 * s, hy - bevel),
+            Math.max(0.02 * s, hz - bevel),
+            bevel,
+          ))
+          this.gearCollider.setTranslationWrtParent({ x: 0, y: (-0.083 - (0.7 - GEAR_COLLIDER_OMNI_CLEARANCE * 0.5) * g) * s, z: -0.3 * s })
+        } else {
+          this.gearCollider.setShape(new RAPIER.Cuboid(1.75*g*s,.5*g*s,1.75*s))
+          this.gearCollider.setTranslationWrtParent({x:0,y:(-.083-.7*g)*s,z:-.3*s})
+        }
       }
     }
     const gearContact=this.gearAmount>0?(gearChanged?this.gearHasContact():prevGearContact):false
     this.wheelsGrounded=!this.zorbed&&this.gearAmount>.5&&gearContact?1:0
     if(kinematic||this.zorbed){
+      this.omniTireContacts=0;this.omniTireDepth=0
       if(this.zorbed){this.stallFactor=0;this.smoothed.set(0,0,0,0)}
       return
     }
@@ -673,18 +766,84 @@ export class Jet extends Vehicle {
     const mass=this.cachedMass
     const weight=Math.max(0,-this.game.world.gravity.y)*mass
     if(this.immersed){
+      this.omniTireContacts=0;this.omniTireDepth=0
       this.applyImmersed(dt,!wasImmersed,velNow,rawW,r00,r10,r20,r01,r11,r21,r02,r12,r22)
       return
     }
     this.rayDeckY = -Infinity
+    this.omniTireContacts = 0
+    this.omniTireDepth = 0
     const rayGearHit = this.gearAmount >= 0.9 && !submerged && this.probeGearGround(posNow, r00, r10, r20, r01, r11, r21, r02, r12, r22)
-    if (!rayGearHit && this.gearAmount > 0.5 && !submerged) {
+    // Omni-angle 3D tire contact on the deployed tricycle landing gear (#1365).
+    if (omniEnabled && this.gearAmount >= 0.5 && !submerged && weight > 0) {
+      const s = this.size, g = this.gearAmount
+      const wheelR = GEAR_WHEEL_RADIUS * s
+      const wheelHW = GEAR_WHEEL_HALF_WIDTH * s
+      const footBottomY = (-0.083 - 1.2 * g) * s
+      const hubY = footBottomY + wheelR
+      for (let k = 0; k < GEAR_STRUTS.length; k++) {
+        const st = GEAR_STRUTS[k], ow = this.omniWheels[k]
+        ow.lx = st[0] * g * s
+        ow.ly = hubY
+        ow.lz = st[2] * s
+        ow.side = k === 1 ? -1 : 1
+        ow.steer = 0
+        ow.radius = wheelR
+        ow.halfWidth = wheelHW
+        ow.groundedBySuspension = false
+      }
+      const com = this.body.worldCom()
+      const inLiquid = submerged || liquidTop > posNow.y - 1.3 * s
+      JET_OMNI_CTX.world = this.game.world
+      JET_OMNI_CTX.body = this.body
+      JET_OMNI_CTX.rays = this.rays
+      JET_OMNI_CTX.terrain = this.terrain
+      JET_OMNI_CTX.px = posNow.x; JET_OMNI_CTX.py = posNow.y; JET_OMNI_CTX.pz = posNow.z
+      JET_OMNI_CTX.r00 = r00; JET_OMNI_CTX.r10 = r10; JET_OMNI_CTX.r20 = r20
+      JET_OMNI_CTX.r01 = r01; JET_OMNI_CTX.r11 = r11; JET_OMNI_CTX.r21 = r21
+      JET_OMNI_CTX.r02 = r02; JET_OMNI_CTX.r12 = r12; JET_OMNI_CTX.r22 = r22
+      JET_OMNI_CTX.comX = com.x; JET_OMNI_CTX.comY = com.y; JET_OMNI_CTX.comZ = com.z
+      JET_OMNI_CTX.vx = velNow.x; JET_OMNI_CTX.vy = velNow.y; JET_OMNI_CTX.vz = velNow.z
+      JET_OMNI_CTX.avx = rawW.x; JET_OMNI_CTX.avy = rawW.y; JET_OMNI_CTX.avz = rawW.z
+      JET_OMNI_CTX.mass = mass
+      JET_OMNI_CTX.ix = this.cachedInertia.x; JET_OMNI_CTX.iy = this.cachedInertia.y; JET_OMNI_CTX.iz = this.cachedInertia.z
+      JET_OMNI_CTX.gravity = Math.max(1, weight / mass)
+      JET_OMNI_CTX.grip = GEAR_GRIP
+      JET_OMNI_CTX.dt = dt
+      JET_OMNI_CTX.throttle = 0
+      JET_OMNI_CTX.brakes = this.input.brakes
+      JET_OMNI_CTX.botDriven = !this.isLocal && this.object.userData.autopilot === true
+      JET_OMNI_CTX.inLiquid = inLiquid
+      JET_OMNI_CTX.groundMin = GEAR_OMNI_GROUND_MIN
+      JET_OMNI_CTX.chassisSafeX = 0.55 * s
+      JET_OMNI_CTX.chassisSafeY = -0.58 * s
+      JET_OMNI_CTX.raySlot = GEAR_STRUTS.length
+      JET_OMNI_CTX.wheelCount = GEAR_STRUTS.length
+      JET_OMNI_CTX.wheels = this.omniWheels
+      JET_OMNI_CTX.fullFanWhenUpright = true
+      JET_OMNI_CTX.strutAnchorLiftY = Math.max(wheelR * 1.35, 0.34 * s)
+      JET_OMNI_CTX.freeRolling = true
+      JET_OMNI_CTX.stiffnessScale = GEAR_OMNI_STIFFNESS
+      JET_OMNI_OUT.wheelContacts = this.omniWheelContacts
+      const omni = solveOmniTireContacts(JET_OMNI_CTX, JET_OMNI_OUT)
+      this.omniTireContacts = omni.contacts
+      this.omniTireDepth = omni.maxDepth
+      if (omni.contacts > 0) {
+        this.writer.addForce(this.vBuf5.set(omni.fx, omni.fy, omni.fz))
+        this.writer.addTorque(this.torqueScratch.set(omni.tx, omni.ty, omni.tz))
+        for (let k = 0; k < GEAR_STRUTS.length; k++) {
+          const owc = this.omniWheelContacts[k]
+          if (owc.hit && owc.ny > GEAR_OMNI_GROUND_MIN && owc.py > this.rayDeckY) this.rayDeckY = owc.py
+        }
+      }
+    }
+    if (!rayGearHit && this.omniTireContacts === 0 && this.gearAmount > 0.5 && !submerged) {
       // Detect elevated bridges/ramps below the hull so near-ground hover hold releases cleanly on structures too.
       const deckHit = this.castGearRay(posNow.x, posNow.y, posNow.z, 0, -1, 0, 2.8 * this.size, 0)
       if (deckHit && deckHit.normal.y > 0.35) this.rayDeckY = posNow.y - deckHit.timeOfImpact
     }
-    const effectiveGearContact = gearContact || rayGearHit
-    if (rayGearHit) this.wheelsGrounded = 1
+    const effectiveGearContact = gearContact || rayGearHit || this.omniTireContacts > 0
+    if (rayGearHit || this.omniTireContacts > 0) this.wheelsGrounded = 1
     let liftUnload = 1
     let isThrusting = false
     let drag=0,angularDrag=3
@@ -699,7 +858,7 @@ export class Jet extends Vehicle {
       // Rapier contacts still describe the previous position on the first step after a teleport.
       if(this.holdReleased&&!this.object.userData.materializing&&(this.input.z>0||(!this.freshHoldRelease&&effectiveGearContact)))this.holdReleased=false
       this.freshHoldRelease=false
-      if(!submerged&&this.input.z===0&&!this.zorbed&&!this.holdReleased){
+      if(!submerged&&this.input.z===0&&!this.zorbed&&!this.holdReleased&&!this.standHold){
         // Half throttle balances weight (hoverThrustFactor 2), corrected for tilt, so hands-off
         // the jet keeps the vertical speed the thrusters gave it (owner, 30 Nov 2026: "It's more
         // fun if it continues moving up and down after I apply the thrusters"). jet.hoverHold
@@ -750,7 +909,7 @@ export class Jet extends Vehicle {
       angularDrag = this.input.brakes ? 10 : hoverAngularDrag
       let yaw = clamp(input.x + input.w, -1, 1) * mass * jetHoverYaw.value
       if (this.input.brakes && yaw !== 0 && jetHoverBrakeTurn.value > 0) {
-        const surface = this.terrain.liquidHeightAt?.(posNow.x, posNow.z) ?? -Infinity
+        const surface = this.terrain.liquidHeightAt?.(posNow.x, posNow.z, posNow.y) ?? -Infinity
         // Offset brake damping on the yaw command alone. An immersed hull keeps its liquid handling.
         if (posNow.y >= surface + 0.25) yaw *= angularDrag / hoverAngularDrag * jetHoverBrakeTurn.value
       }
@@ -762,13 +921,13 @@ export class Jet extends Vehicle {
         r20 * stx + r21 * sty + r22 * stz + righting.z,
       )
       this.writer.addTorque(steerWorld)
-      const hoverAir=Math.max(0,atmosphereValue())
+      const hoverAir=worldAtmosphere.value
       drag=jetHoverDrag.value*speed*(this.input.brakes?7:1)*(hoverAir>1?1+(hoverAir-1)*0.45:1)
     }else{
       // VhiclJet.cs 151-159 preserves the original clamped two-piece atmosphere and stall curves.
       // That curve is Earth's; the planet's own air (world.atmosphere, 0 vacuum to 1 Earthlike, >1 dense)
       // scales it, so lift, drag and control surfaces scale with air density across thin and dense worlds.
-      const air=Math.max(0,atmosphereValue())
+      const air=worldAtmosphere.value
       const stallVal=jetStall.value
       this.atmosDensity=(posNow.y<15240?lerp(1.225,.18756,posNow.y*(1/15240)):lerp(.18756,.017102,posNow.y*(1/30480)))*air
       if (air !== this.lastAir) { this.lastAir = air; this.cachedInvSqrtAir = air > 1 ? 1 / Math.sqrt(air) : 1 }
@@ -867,8 +1026,8 @@ export class Jet extends Vehicle {
         ),true)
       }
     }
-    if (rayGearHit && weight > 0) {
-      this.applyGearRollout(velNow, rawW, r00, r10, r20, r01, r11, r21, r02, r12, r22, mass, weight, liftUnload, isThrusting)
+    if ((rayGearHit || this.omniTireContacts > 0) && weight > 0) {
+      this.applyGearRollout(dt, velNow, rawW, r00, r10, r20, r01, r11, r21, r02, r12, r22, mass, weight, liftUnload, isThrusting)
     }
     if(drag>0){const s=Math.max(0,1-drag*dt);this.writer.setLinvel(this.vBuf5.set(velNow.x*s,velNow.y*s,velNow.z*s))}
     if(angularDrag>0){const s=Math.max(0,1-angularDrag*dt);this.writer.setAngvel(this.vBuf5.set(rawW.x*s,rawW.y*s,rawW.z*s))}
@@ -968,7 +1127,7 @@ export class Jet extends Vehicle {
       r02*lv.x+r12*lv.y+r22*lv.z,
     )
     const speed=local.length()
-    const air=Math.max(0,atmosphereValue())
+    const air=worldAtmosphere.value
     if (air !== this.lastAir) { this.lastAir = air; this.cachedInvSqrtAir = air > 1 ? 1 / Math.sqrt(air) : 1 }
     const effStall=jetStall.value*this.cachedInvSqrtAir
     const airAuthority=lerp(0,1,(speed/effStall)*.7)*this.atmosDensity
@@ -1031,7 +1190,7 @@ export class Jet extends Vehicle {
     const hoverOpen=this.hoverMode&&!this.zorbed
     const renderVisual=this.object.visible||this.isLocal
     const posNow=hoverOpen || (renderVisual && this.model.foldable) ? this.body.translation() : null
-    const groundY=hoverOpen && posNow ? this.terrain.heightAt(posNow.x,posNow.z) : 0
+    const groundY=hoverOpen && posNow ? this.footing.heightAt(posNow.x,posNow.z) : 0
     const grounded=this.wheelsGrounded>0||(hoverOpen&&!!posNow&&this.gearAmount>.5&&this.smoothed.z<=.01&&posNow.y-groundY<=1.65*this.size)
     const wash=this.washScratch
     if(still){wash.pitch=0;wash.rollYaw=0;wash.lift=0}
@@ -1042,7 +1201,7 @@ export class Jet extends Vehicle {
     let underLiquid = false
     if (posNow) {
       const kind = this.terrain.liquidKindAt?.(posNow.x, posNow.z)
-      const surface = kind || !this.terrain.liquidKindAt ? this.terrain.liquidHeightAt?.(posNow.x, posNow.z) ?? -Infinity : -Infinity
+      const surface = kind || !this.terrain.liquidKindAt ? this.terrain.liquidHeightAt?.(posNow.x, posNow.z, posNow.y) ?? -Infinity : -Infinity
       underLiquid = !!kind && posNow.y < surface
       wash.submerged = underLiquid && kind === 'water'
       if (hoverOpen && !still && wash.submerged) {
@@ -1125,6 +1284,8 @@ export class Jet extends Vehicle {
     this.tumblePhase = 0
     this.wasFlying = false
     this.catchRemaining = 0
+    this.omniTireContacts = 0
+    this.omniTireDepth = 0
     this.object.userData.repulsorBurst = 0
     this.object.userData.repulsorLoad = 0
   }
@@ -1144,6 +1305,7 @@ export class Jet extends Vehicle {
     this.gearAmount = 0
     this.gearCollider.setEnabled(false)
     this.colliderGear = 0
+    this.colliderOmni = false
     this.holdReleased = this.freshHoldRelease = false
     this.smoothed.set(0, 0, 0, 0)
     this.controls.set(0, 0, 0)

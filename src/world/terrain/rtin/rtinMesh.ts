@@ -19,18 +19,24 @@
  * Pure TypeScript: no three.js. Runs in a test or a worker.
  */
 import type { TerrainData } from '../generate'
+import { bicubicElevation } from '../bicubic'
 
 /** Cells a chunk side: a power of two. 64 cells is 256 m at 4 m cells. */
 export const CHUNK_CELLS = 64
 /** Vertical error bounds of the levels, metres, coarse to fine. */
 export const RTIN_LEVELS: readonly number[] = [8, 4, 2, 1]
-/**
- * Maximum triangle leg length (in grid cells) on the finest level: 4 cells (16 m at 4 m grid).
- * Keeping finest-level triangles within 16 m lets clipmapField.ts defer the deep 60 m hide sink
- * past 16 m inside the clipmap's exact boundary, so no exterior boundary-straddling cliff triangle
- * is ever pulled downward on approach (#762).
- */
+/** Maximum triangle leg length (in grid cells) on the finest level: 4 cells (16 m at 4 m grid). */
 export const MAX_FINEST_CELLS = 4
+
+/** RTIN chunk side in cells preserving a 256 m physical chunk across 4 m (64 cells) and 2 m (128 cells) grids. */
+export function chunkCellsFor(cell: number): number {
+  return Math.max(CHUNK_CELLS, Math.round((CHUNK_CELLS * 4) / (cell > 0 ? cell : 4)))
+}
+
+/** Finest-level max triangle leg in cells preserving a 16 m collar across 4 m (4 cells) and 2 m (8 cells) grids. */
+export function maxFinestCellsFor(cell: number): number {
+  return Math.max(MAX_FINEST_CELLS, Math.round((MAX_FINEST_CELLS * 4) / (cell > 0 ? cell : 4)))
+}
 /** `insetFrame.w` for every vertex: the atlas's full share (clipmapField.ts packs share + 2 * ao code). */
 const FULL_SHARE = 1 + 2 * 255
 
@@ -79,8 +85,10 @@ export function buildRtinChunks(data: Pick<TerrainData, 'heights' | 'resolution'
   const row = data.resolution, period = row - 1, cell = data.cell, half = data.size / 2
   const h = data.heights
   const at = (i: number, j: number) => h[(((j % period) + period) % period) * row + (((i % period) + period) % period)]
-  const per = Math.max(1, Math.round(period / CHUNK_CELLS))
+  const targetChunkCells = chunkCellsFor(cell)
+  const per = Math.max(1, Math.round(period / targetChunkCells))
   const cells = period / per
+  const finestMaxLeg = maxFinestCellsFor(cell)
   const size = cells + 1
   // The triangle hierarchy of one chunk (shared by all: it depends on size alone).
   const numSmallest = (size - 1) * (size - 1) * 2
@@ -104,8 +112,14 @@ export function buildRtinChunks(data: Pick<TerrainData, 'heights' | 'resolution'
   const holesIn = (x0: number, y0: number, x1: number, y1: number) =>
     holeSum[y1 * size + x1] - holeSum[y0 * size + x1] - holeSum[y1 * size + x0] + holeSum[y0 * size + x0] > 0
   const local = new Float32Array(size * size)
+  const weights = new Float32Array(size * size)
   const errors = new Float32Array(size * size)
   const index = new Int32Array(size * size)
+  const inv2Cell = 1 / (2 * cell)
+  const smooth01 = (t: number) => {
+    const c = t <= 0 ? 0 : t >= 1 ? 1 : t
+    return c * c * (3 - 2 * c)
+  }
   const chunks: RtinChunk[] = []
   let bytes = 0
   for (let cj = 0; cj < per; cj++) {
@@ -113,10 +127,20 @@ export function buildRtinChunks(data: Pick<TerrainData, 'heights' | 'resolution'
       const gi0 = ci * cells, gj0 = cj * cells
       let yMin = Infinity, yMax = -Infinity
       for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-        const v = at(gi0 + x, gj0 + y)
-        local[y * size + x] = v
+        const gi = gi0 + x, gj = gj0 + y
+        const v = at(gi, gj)
+        const k = y * size + x
+        local[k] = v
         if (v < yMin) yMin = v
         if (v > yMax) yMax = v
+        // Phase 2 (#1352): silhouette and ridge error weighting (~2x-2.5x finer on steep ridges
+        // and convex mountain peak skylines, 1.0x on flat valleys so triangle budgets stay tight).
+        const hL = at(gi - 1, gj), hR = at(gi + 1, gj), hD = at(gi, gj - 1), hU = at(gi, gj + 1)
+        const grad = Math.hypot((hR - hL) * inv2Cell, (hU - hD) * inv2Cell)
+        const convex = Math.max(0, v - 0.25 * (hL + hR + hD + hU))
+        const slopeW = smooth01((grad - 0.38) / (1.15 - 0.38))
+        const crestW = smooth01((convex - 0.12) / (0.90 - 0.12))
+        weights[k] = 1 + 0.90 * slopeW + 0.60 * crestW
       }
       // Summed hole cells over the chunk: holeSum at node (x, y) counts the cells left of and above it.
       chunkHoles = false
@@ -146,7 +170,7 @@ export function buildRtinChunks(data: Pick<TerrainData, 'heights' | 'resolution'
         const mid = my * size + mx
         // A triangle over a hole cell is refined to the grid's own cells, whatever the bound.
         const e = chunkHoles && holesIn(Math.min(ax, bx, cx), Math.min(ay, by, cy), Math.max(ax, bx, cx), Math.max(ay, by, cy))
-          ? Infinity : triangleError(local, size, ax, ay, bx, by, cx, cy)
+          ? Infinity : triangleError(data, gi0, gj0, local, weights, size, ax, ay, bx, by, cx, cy)
         if (e > errors[mid]) errors[mid] = e
         // Only triangles with i < numPropagateTri have splittable children whose midpoints land on
         // integer grid nodes; propagating from them keeps Martini's hierarchy monotonic (0 T-junctions).
@@ -157,7 +181,7 @@ export function buildRtinChunks(data: Pick<TerrainData, 'heights' | 'resolution'
       const chunk: RtinChunk = { ci, cj, x0: -half + gi0 * cell, z0: -half + gj0 * cell, yMin, yMax, levels: [] }
       for (let li = 0; li < levels.length; li++) {
         const bound = levels[li]
-        const maxLeg = li === levels.length - 1 ? MAX_FINEST_CELLS : 0
+        const maxLeg = li === levels.length - 1 ? finestMaxLeg : 0
         const level = meshChunk(local, errors, index, size, bound, cell, (x, y) => normalAt(at, gi0 + x, gj0 + y, cell),
           chunkHoles ? (x, y) => holesIn(x, y, x + 1, y + 1) : null, maxLeg)
         bytes += level.positions.byteLength + level.frame.byteLength + level.indices.byteLength
@@ -170,10 +194,20 @@ export function buildRtinChunks(data: Pick<TerrainData, 'heights' | 'resolution'
 }
 
 /**
- * The largest vertical distance of any grid node inside triangle (a, b, c) (grid coordinates, a right
- * isosceles triangle of the hierarchy) from the triangle's plane.
+ * The largest silhouette-weighted vertical distance of any grid node (plus sub-cell bicubic leg
+ * midpoints on steep leg-2 ridge triangles, #1352) inside triangle (a, b, c) from its plane.
+ * Since `weights[k] >= 1`, any mesh satisfying `errors <= bound` strictly holds the raw vertical
+ * bound everywhere and refines steep mountain skylines ~2x-2.5x finer than flat valleys.
  */
-function triangleError(local: Float32Array, size: number, ax: number, ay: number, bx: number, by: number, cx: number, cy: number): number {
+function triangleError(
+  data: Pick<TerrainData, 'heights' | 'resolution'>,
+  gi0: number,
+  gj0: number,
+  local: Float32Array,
+  weights: Float32Array,
+  size: number,
+  ax: number, ay: number, bx: number, by: number, cx: number, cy: number,
+): number {
   const ha = local[ay * size + ax], hb = local[by * size + bx], hc = local[cy * size + cx]
   const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
   if (det === 0) return 0
@@ -181,13 +215,27 @@ function triangleError(local: Float32Array, size: number, ax: number, ay: number
   let worst = 0
   const x0 = Math.min(ax, bx, cx), x1 = Math.max(ax, bx, cx), y0 = Math.min(ay, by, cy), y1 = Math.max(ay, by, cy)
   for (let y = y0; y <= y1; y++) {
+    const row = y * size
     for (let x = x0; x <= x1; x++) {
       const l1 = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) * inv
       const l2 = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) * inv
       const l3 = 1 - l1 - l2
       if (l1 < -1e-9 || l2 < -1e-9 || l3 < -1e-9) continue
-      const e = Math.abs(local[y * size + x] - (l1 * ha + l2 * hb + l3 * hc))
+      const e = Math.abs(local[row + x] - (l1 * ha + l2 * hb + l3 * hc)) * weights[row + x]
       if (e > worst) worst = e
+    }
+  }
+  // On finest splittable triangles (leg === 2) over steep/ridge terrain, also test the C1 bicubic
+  // surface at the two half-cell leg midpoints so curved ridge crests refine cleanly to 4 m cells.
+  const leg = Math.abs(ax - cx) + Math.abs(ay - cy)
+  if (leg === 2) {
+    const wa = weights[ay * size + ax], wb = weights[by * size + bx], wc = weights[cy * size + cx]
+    const maxW = wa > wb ? (wa > wc ? wa : wc) : (wb > wc ? wb : wc)
+    if (maxW > 1.35) {
+      const eAC = Math.abs(bicubicElevation(data, gi0 + 0.5 * (ax + cx), gj0 + 0.5 * (ay + cy)) - 0.5 * (ha + hc)) * maxW
+      const eBC = Math.abs(bicubicElevation(data, gi0 + 0.5 * (bx + cx), gj0 + 0.5 * (by + cy)) - 0.5 * (hb + hc)) * maxW
+      if (eAC > worst) worst = eAC
+      if (eBC > worst) worst = eBC
     }
   }
   return worst
@@ -199,6 +247,9 @@ function normalAt(at: (i: number, j: number) => number, i: number, j: number, ce
   const l = Math.hypot(nx, ny, nz)
   return [nx / l, ny / l, nz / l]
 }
+
+/** How far a skirt hangs: below the worst vertical step across an adjacent 2x-coarser chunk (bound + 2*bound). */
+export const skirtDepth = (bound: number): number => bound * 4 + 4
 
 /** One chunk at one bound: Martini's refinement, then a skirt under every border edge. */
 function meshChunk(local: Float32Array, errors: Float32Array, index: Int32Array, size: number, bound: number, cell: number,
@@ -246,8 +297,7 @@ function meshChunk(local: Float32Array, errors: Float32Array, index: Int32Array,
     positions[v * 3] = x * cell; positions[v * 3 + 1] = local[y * size + x]; positions[v * 3 + 2] = y * cell
     frame[v * 4] = n[0]; frame[v * 4 + 1] = n[1]; frame[v * 4 + 2] = n[2]; frame[v * 4 + 3] = FULL_SHARE
   }
-  // Drop skirts below the worst vertical step across an adjacent 2x-coarser chunk (bound + 2*bound).
-  const depth = bound * 4 + 4
+  const depth = skirtDepth(bound)
   const out = tris.slice()
   let s = baseCount
   for (const [a, b] of border) {

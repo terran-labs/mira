@@ -1,16 +1,16 @@
-/** Fire-song knobs on the parameter registry (#1087). Client scope; one default on every channel. */
+/** Singer controls for the Yetis and the Chime (#1087, #1095). One default on every channel. */
 import { defineParam } from '../../../shared/params'
 import { rememberSettings } from '../../core/rememberedSettings'
 import { deviceClassSync } from '../../core/device'
 
 const group = 'Audio'
 
-/** The songs against their designed level (1). 0 silences them and stops their scheduling. */
-export const songVolume = defineParam<number>({ id: 'audio.song', label: 'Campfire song volume', group, scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
-/** How far the score recedes for someone stopped at the fire. Zero leaves the music alone. */
+/** Volume for both the Yetis and the Chime. Zero silences them and stops scheduling notes. */
+export const songVolume = defineParam<number>({ id: 'audio.song', label: 'Singer volume', group, scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+/** How far the score recedes for someone stopped near either singer. Zero leaves the music alone. */
 export const songMusicDip = defineParam<number>({ id: 'audio.songMusicDip', label: 'Music reduction near singers (dB)', group, scope: 'client', default: 6, min: 0, max: 12, step: 1 })
-/** Metres from a fire where its song is first heard, as a drone and a pulse on the wind. */
-export const songRange = defineParam<number>({ id: 'audio.songRange', label: 'Campfire song range (m)', group, scope: 'client', default: 320, min: 60, max: 900, step: 10 })
+/** Hearing range in metres for the campfire and the Chime. The Chime falls silent beyond 240 m. */
+export const songRange = defineParam<number>({ id: 'audio.songRange', label: 'Singer range (m)', group, scope: 'client', default: 320, min: 60, max: 900, step: 10 })
 /**
  * Most singers voiced at once. Past it the group singers farthest from the listener go unvoiced;
  * the caller, the drone and the pulse always sound. Each voice uses ten nodes.

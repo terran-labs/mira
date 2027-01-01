@@ -86,13 +86,15 @@ for (const mode of process.env.MODES ? process.env.MODES.split(',') : ['desktop'
       // From the Paused veil: the guide opens over it, and closing leaves the world paused.
       await page.locator('.rail-pause').click()
       // If the pause does not take, say what the page was doing instead of timing out on the button.
-      const pauseState = () => page.evaluate(() => ({ paused: document.querySelector('.mira-shell').classList.contains('is-paused'), lock: !!document.pointerLockElement, guide: document.querySelector('.in-play-about').open, suspended: mira.game.input.suspended, focus: document.activeElement?.className, buttonHidden: document.querySelector('.pause-about').hidden }))
+      const pauseState = () => page.evaluate(() => ({ paused: document.querySelector('.mira-shell').classList.contains('is-paused'), lock: !!document.pointerLockElement, guide: document.querySelector('#lobby-spotlight').open, suspended: mira.game.input.suspended, focus: document.activeElement?.className, buttonHidden: document.querySelector('.pause-about').hidden }))
       await page.waitForFunction(() => document.querySelector('.mira-shell').classList.contains('is-paused'), null, { timeout: 5000 }).catch(async () => { throw new Error(`Pause did not take: ${JSON.stringify(await pauseState())}`) })
       await page.locator('.pause-about').click()
-      await guide.waitFor({ state: 'visible' })
+      const help = page.locator('#lobby-spotlight[data-guide="pause"]')
+      await help.waitFor({ state: 'visible' })
+      assert.equal(await help.locator('h2').textContent(), 'Help & Controls')
       await page.screenshot({ path: `${out}/desktop-paused.png` })
       await page.keyboard.press('Escape')
-      await guide.waitFor({ state: 'hidden' })
+      await help.waitFor({ state: 'hidden' })
       assert.ok(await page.evaluate(() => mira.game.input.suspended), 'still paused after the guide closes')
       await page.locator('.pause-veil').click()
       await page.waitForFunction(() => !mira.game.input.suspended)

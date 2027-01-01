@@ -7,6 +7,7 @@ import { RECIPE_IDS, type RecipeId } from '../../../shared/recipes'
 import type { SpaceBaseArchetypeId, SpaceBasePlan } from '../../world/architecture/grammar'
 import type { SpaceBaseLod } from '../../world/architecture/meshBuilder'
 import type { VehicleKind } from '../../vehicles'
+import { DEFAULT_DAYLIGHT } from '../../world/sky/skyMath'
 import { playtestURL } from './buildManifest'
 
 export type SpaceBaseDesignId = 'arrival-court' | SpaceBaseArchetypeId
@@ -150,7 +151,7 @@ export const SPACE_BASE_LIGHTING: Readonly<Record<SpaceBaseLightingId, SpaceBase
   dusk: {
     id: 'dusk',
     label: 'Dusk',
-    hour: 18.1,
+    hour: DEFAULT_DAYLIGHT.sunset + .1,
     daylight: 0.35,
     keyColor: 0xffa663,
     keyIntensity: 1.55,
@@ -334,6 +335,7 @@ export function spaceBaseWorldPlaytestURL(state: SpaceBaseWorkbenchState, entryU
         'world.spaceBases': 1,
         'world.arrivalCourt': 1,
         'sun.timeOfDay': lighting.hour,
+        ...(state.lighting === 'dusk' ? { 'sun.spatialScale': 0 } : {}),
         'sun.dayLength': 0,
       },
     },

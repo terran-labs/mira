@@ -1,4 +1,4 @@
-/* Control tips and the full controls sheet (H), right of the minimap (Shell.updateTips).
+/* Control tips and the full controls sheet (?), right of the minimap (Shell.updateTips).
    Both sit on the house panel (the system toast's and match card's fill, line and radius,
    theme-halo.css), with no shadow on the text inside: glass carries its own contrast. */
 .mira-shell.exploration-ui .spawn-help:is(.is-tips, .is-full) {

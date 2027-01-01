@@ -16,10 +16,10 @@
  *
  * It needs no clock and no hook in the game loop: a step is over when a mind that has
  * already stepped steps again. Same minds, same order, same budget: still deterministic.
- * Aircraft routes are straight lines with no search and are not budgeted. Callers that must
- * have a route at once (races) call the navigator directly and are not budgeted either.
+ * This limits starts only. The live navigator also limits work per rendered frame,
+ * including races and rescue, even when several physics steps run together.
  */
-import type { Navigator } from '../pilot/types'
+import type { Navigator, NavPoint, NavProfile, RoutePlan } from '../pilot/types'
 
 /** Ground route searches allowed per fixed step, shared by every mind on one navigator. */
 export const SEARCHES_PER_STEP = 1
@@ -51,4 +51,10 @@ export function planningBudget(navigator: Navigator): PlanningBudget {
   let budget = budgets.get(navigator)
   if (!budget) { budget = new PlanningBudget(); budgets.set(navigator, budget) }
   return budget
+}
+
+/** Simulations without a render loop and simple test navigators finish immediately. */
+export function* planRoute(nav: Navigator, from: NavPoint, to: NavPoint, profile: NavProfile): RoutePlan {
+  if (nav.plan) return yield* nav.plan(from, to, profile)
+  return nav.route(from, to, profile)
 }

@@ -56,6 +56,8 @@ function makeShellHarness(options: { touch?: boolean; ultraCapturing?: boolean }
     cinematic: { exitLivePhoto: vi.fn() },
     syncPanels: vi.fn(),
     game,
+    // The picture is named after the planet, which the game reads from the page's network session.
+    placeName: () => 'Test planet',
     captureShot: vi.fn(async () => new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' })),
   })
 

@@ -10,6 +10,7 @@ import { VEHICLE_GLYPHS } from '../VehicleChoice'
 import { WELCOME_SHOTS } from './shots.generated'
 import { ringHtml, wireRing, type RingShot } from './ring'
 import './welcome.css'
+import { keyFor } from '../help/bindings'
 import { keycapHtml } from '../keycap'
 
 export type WelcomeWhere = 'lobby' | 'play'
@@ -51,7 +52,7 @@ const gearList = (Object.keys(GEAR_LABELS) as (keyof typeof GEAR_LABELS)[]).map(
  * stick wherever the left thumb lands, the four buttons lower right and the Panels tab on the
  * right edge. Drawn in SVG at the phone's own 844 x 390 points, the buttons a little larger.
  */
-const touchDiagram = `<svg class="welcome-touch" viewBox="0 0 844 390" role="img" aria-labelledby="welcome-touch-title"><title id="welcome-touch-title">A phone on its side. Top left: the gear rack. Lower left: the minimap. Anywhere on the left half: put your thumb down to drive. Right half: drag to look round. Lower right: TAG and WINGS above ZORB and BRAKE. Right edge: the Panels tab.</title>
+const touchDiagram = `<svg class="welcome-touch" viewBox="0 0 844 390" role="img"><title>A phone on its side. Top left: the gear rack. Lower left: the minimap. Anywhere on the left half: put your thumb down to drive. Right half: drag to look round. Lower right: TAG and WINGS above ZORB and BRAKE. Right edge: the Panels tab.</title>
   <rect x="3" y="3" width="838" height="384" rx="48" class="wt-frame"/>
   <rect x="34" y="22" width="190" height="64" rx="14" class="wt-tab"/><text x="129" y="54" class="wt-name">GEAR RACK</text>
   <circle cx="82" cy="318" r="46" class="wt-tab"/><text x="82" y="318" class="wt-name">MAP</text>
@@ -63,18 +64,7 @@ const touchDiagram = `<svg class="welcome-touch" viewBox="0 0 844 390" role="img
   <rect x="800" y="120" width="26" height="100" rx="13" class="wt-tab"/>
 </svg>`
 
-/** The page. Every top-level element is one row (see the contract above). */
-function html(): string {
-  return `
-<p class="welcome-lede">Welcome to Mira, a sci-fi wonderland of tiny worlds to explore with your friends.</p>
-${ringHtml(RING_SHOTS.map(pic => {
-  const shot = shotById.get(pic.id)
-  const url = frozenResourceURL(shot?.files[0]?.url ?? `/welcome/${pic.id}-1280.webp`)
-  const colour = shot?.colour ?? 'rgb(255 255 255 / .06)'
-  const alt = escape(shot?.alt ?? pic.title)
-  return `<figure class="welcome-shot" style="--shot-colour:${colour}"><img width="1280" height="720" decoding="async" alt="${alt}" data-src="${url}"></figure>`
-}), RING_SHOTS)}
-<h3>Three machines</h3>
+const machinesAndModes = `<h3>Three machines</h3>
 <ul class="welcome-cards">
   <li>${machineGlyph('buggy-syn3h')}<strong>Buggy</strong><span>Grips rough ground and climbs anything sensible. At a crest, ${k('Space')} unfolds force-field wings and the drop becomes a glide.</span></li>
   <li>${machineGlyph('jet')}<strong>Jet</strong><span>Lifts off on its own thrust and climbs until the whole planet curls up beneath you. ${k('Space')} switches it between hover and cruise.</span></li>
@@ -91,10 +81,11 @@ ${ringHtml(RING_SHOTS.map(pic => {
   <div><dt><span aria-hidden="true">△</span>King of the Hill</dt><dd>Hold the marked zone alone to score. Share it and the clock stops until someone wins it back.</dd></div>
 </dl>
 <p class="welcome-note">Choose the mode in the Game panel. The whole room plays the same one.</p>
-<h3>Controls</h3>
+`
+const controls = `<h3>Controls</h3>
 <div class="welcome-controls">
-  <section aria-labelledby="welcome-keyboard">
-    <h4 class="welcome-kicker" id="welcome-keyboard">Keyboard and mouse</h4>
+  <section aria-label="Keyboard and mouse">
+    <h4 class="welcome-kicker">Keyboard and mouse</h4>
     <div class="welcome-drive"><div class="welcome-wasd"><span></span>${k('W')}<span></span>${k('A')}${k('S')}${k('D')}</div><p>Drive and steer. The arrow keys work too.</p></div>
     <ul class="welcome-keys">
       <li><span>${k('Shift')}</span>brake</li>
@@ -104,33 +95,38 @@ ${ringHtml(RING_SHOTS.map(pic => {
       <li><span>${k('1')}<i>to</i>${k('5')}</span>choose gear</li>
       <li><span>${k('Z')}</span>Zorb ball</li>
       <li><span>${k('U')}</span>flip upright, when nearly stopped</li>
-      <li><span>${k('T')}</span>horn, for as long as you hold it</li>
+      <li><span>${k(keyFor('horn'))}</span>horn, for as long as you hold it</li>
       <li><span>${k('click')}</span>capture the mouse to look round</li>
       <li><span>${k('C')}</span>camera views</li>
-      <li><span>${k('H')}</span>this vehicle’s controls</li>
+      <li><span>${k('T')}</span>hold for Quick Ride Scope and scroll to zoom</li>
+      <li><span>${k('/')}</span>search for settings, actions and help</li>
+      <li><span>${k('?')}</span>this vehicle’s controls</li>
       <li><span>${k('J')}</span>invite players</li>
       <li><span>${k('Y')}</span>chat</li>
       <li><span>${k('I')}</span>interface: full, driving, hidden</li>
-      <li><span>${k('X')}</span>pause and resume</li>
+      <li><span>${k('V')}</span>switch vehicle</li>
+      <li><span>${k('X')}</span>pause and resume, or hold to let out an attached Grapple</li>
       <li><span>${k('Esc')}</span>free the mouse, open the panels</li>
     </ul>
   </section>
-  <section aria-labelledby="welcome-touch-heading">
-    <h4 class="welcome-kicker" id="welcome-touch-heading">Touch</h4>
+  <section aria-label="Touch">
+    <h4 class="welcome-kicker">Touch</h4>
     ${touchDiagram}
     <ul class="welcome-keys">
       <li><span>Left half</span>drive: put your thumb down anywhere and push</li>
       <li><span>Right half</span>drag to look round</li>
       <li><span>Gear rack</span>tap a gear to choose it</li>
       <li><span><b class="welcome-pill">TAG</b></span>use it: hold, and drag to aim</li>
-      <li><span><b class="welcome-pill">WINGS</b></span>wings; in the jet it reads <b class="welcome-pill">MODE</b> and switches between hover and cruise</li>
+      <li><span><b class="welcome-pill">WINGS</b></span>open or fold the buggy’s wings</li>
+      <li><span><b class="welcome-pill">MODE</b></span>switch the jet between hover and cruise</li>
       <li><span><b class="welcome-pill">FLIP</b></span>on your side or roof: back onto your wheels</li>
       <li><span>Your vehicle</span>touch it to sound the horn, hold it to keep it sounding; from inside, the middle of the view</li>
       <li><span><b class="welcome-pill">Controls</b></span>vehicle, game mode, world and chat</li>
     </ul>
   </section>
 </div>
-<h3>Share a room</h3>
+`
+const playTips = `<h3>Share a room</h3>
 <p>Every room has its own link. ${k('J')} or <em>Invite players</em> in <em>Players</em> shows it with a QR code a phone can scan from across the sofa. Everyone in a room shares one world: the same terrain, the same weather, the same waves.</p>
 <h3>Settings worth knowing</h3>
 <ul class="welcome-settings">
@@ -139,6 +135,25 @@ ${ringHtml(RING_SHOTS.map(pic => {
   <li><strong>Quality.</strong> The game picks a level for your device and adjusts as you play. Set it yourself in Settings, then Graphics.</li>
   <li><strong>Left-handed touch.</strong> Swaps the driving thumb to the right. In a world: Panels, then Me, then Input.</li>
 </ul>
+`
+
+function syncGear(body: HTMLElement): void {
+  body.querySelector<HTMLElement>('[data-gear="portal"]')!.hidden = !gatewayGunOffered.value
+  body.querySelector('[data-gear-count]')!.textContent = gatewayGunOffered.value ? 'Six' : 'Five'
+}
+
+/** The page. Every top-level element is one row (see the contract above). */
+function html(): string {
+  return `
+<p class="welcome-lede">Welcome to Mira, a sci-fi wonderland of tiny worlds to explore with your friends.</p>
+${ringHtml(RING_SHOTS.map(pic => {
+  const shot = shotById.get(pic.id)
+  const url = frozenResourceURL(shot?.files[0]?.url ?? `/welcome/${pic.id}-1280.webp`)
+  const colour = shot?.colour ?? 'rgb(255 255 255 / .06)'
+  const alt = escape(shot?.alt ?? pic.title)
+  return `<figure class="welcome-shot" style="--shot-colour:${colour}"><img width="1280" height="720" decoding="async" alt="${alt}" data-src="${url}"></figure>`
+}), RING_SHOTS)}
+${machinesAndModes}${controls}${playTips}
 <h3>Synthesized, not shipped</h3>
 <p>Almost nothing you see or hear arrived as a file. Every world unfolds live from a single seed, its mountains, rivers, and ancient monuments grown in math and bent around a miniature horizon. Sunlight scatters through a simulated sky, storm fronts gather from wind and pressure, engines howl from live oscillators, and the score writes itself as you drive.</p>
 <p class="welcome-close">Drop onto an unfamiliar horizon, learn what your machine can do, and find your own reasons to stay.</p>
@@ -216,12 +231,8 @@ export function mountWelcome(body: HTMLElement, options: WelcomeOptions = {}): W
   }
   window.addEventListener('hashchange', () => { if (body.getClientRects().length) reveal() }, { signal: options.signal })
   // The portal pair is in the guide only while the player's own setting has it in the rack (#1038).
-  const syncGear = () => {
-    body.querySelector<HTMLElement>('[data-gear="portal"]')!.style.display = gatewayGunOffered.value ? '' : 'none'
-    body.querySelector('[data-gear-count]')!.textContent = gatewayGunOffered.value ? 'Six' : 'Five'
-  }
-  syncGear()
-  const unparam = params.onChange(id => { if (id === gatewayGunOffered.def.id) syncGear() })
+  syncGear(body)
+  const unparam = params.onChange(id => { if (id === gatewayGunOffered.def.id) syncGear(body) })
   options.signal?.addEventListener('abort', unparam, { once: true })
   const ring = wireRing(body.querySelector<HTMLElement>('.welcome-ring')!, RING_SHOTS, options.signal)
   return { opened: () => { loadShots(body); ring.measure(); reveal() } }
