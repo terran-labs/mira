@@ -5,7 +5,8 @@
 //
 //   node tests/ui/gear-wired.mjs      (game on MIRA_URL)
 import '../../tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
-import { chromium, webkit, devices } from 'playwright-core'
+import { chromium, devices } from 'playwright-core'
+import { launchCoreBrowser } from '../../tools/lib/core-browser.mjs'
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 const base = process.env.MIRA_URL ?? 'http://127.0.0.1:5198/'
@@ -91,7 +92,7 @@ for (const [name, device, viewport] of [
   ['phone', devices['iPhone 14'], { width: 390, height: 844 }],
   ['landscape', devices['iPhone 14 landscape'], { width: 844, height: 390 }],
 ]) {
-  const browser = await webkit.launch({ headless: true })
+  const browser = await launchCoreBrowser()
   try {
     const page = await browser.newPage({ ...device, viewport })
     const errors = watch(page)

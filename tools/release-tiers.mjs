@@ -31,6 +31,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { serveStable } from './serve-stable.mjs'
 import { substitutedBrowserNote } from './lib/browser-build.mjs'
+import { coreBrowserName } from './lib/core-browser.mjs'
 
 export const TIER_TIMEOUT_DEFAULTS = Object.freeze({
   branch: 1800,
@@ -618,9 +619,10 @@ export function validateProductionReceipt(receipt, { id, fingerprint = '', expec
 
 // --- What ran the checks, and what a later run may keep (#1103) -----------------------------
 
-/** The browsers a browser check starts, read from what it imports from Playwright. */
-export function browsersOfScript(source) {
+/** Direct Playwright launches stay fixed. The shared launcher follows MIRA_CHECK_WEBKIT. */
+export function browsersOfScript(source, env = process.env) {
   const names = new Set()
+  if (/from\s+['"]\.\.\/\.\.\/tools\/lib\/core-browser\.mjs['"]/.test(source)) names.add(coreBrowserName(env))
   for (const m of String(source).matchAll(/import\s*\{([^}]*)\}\s*from\s*'playwright(?:-core)?'/g)) {
     for (const word of m[1].split(',').map((w) => w.trim())) {
       if (word === 'chromium') names.add('chrome') // every check asks for channel 'chrome'
@@ -677,6 +679,7 @@ export function describeContentDifference(was, now) {
 export const TIER_FILES = Object.freeze([
   'tools/release-tiers.mjs',
   'tools/lib/browser-build.mjs',
+  'tools/lib/core-browser.mjs',
   'tools/serve-stable.mjs',
   'tools/browser-checks.mjs',
   'tools/nexus/nexus-serve.mjs',
@@ -1830,8 +1833,7 @@ async function runProductionTier(opts) {
  * The ten core browser checks for one commit, saved for the promotion to read (#1103). This is the
  * step that runs when a beta is cut. It runs from source on a dev server, wherever it is started;
  * it does not test the frozen copy. A result is saved only from a checkout with no changed tracked
- * files, and it records the browsers that ran it. A saved pass for the commit is not run again
- * without --force.
+ * files, and it records the browsers that ran it. Reuse a saved pass only for the same engines.
  */
 async function runBrowserCoreCommand(opts) {
   const usage = 'usage: node tools/release-tiers.mjs browser-core --commit <sha> --result <file> [--force]'
@@ -1842,7 +1844,7 @@ async function runBrowserCoreCommand(opts) {
   const resultPath = resolve(opts.result)
   if (!opts.force) {
     const saved = readBrowserCoreResult(readJson(resultPath), { commit })
-    if (saved.ok) {
+    if (saved.ok && Boolean(saved.ranBy.browsers.webkit) === (coreBrowserName() === 'webkit')) {
       console.log(formatSummary({ tier: 'browser-core', passed: true, checks: [saved] }))
       console.log(`Already passed for ${commit}: ${resultPath} (--force runs them again)`)
       return 0
