@@ -1250,7 +1250,7 @@ class Layer {
    * where it has one. Most layers have one shape; a meadow's flowers have several, and the
    * cell's `grow` picks between them (Plant.shape).
    */
-  private readonly batches: { near: Batch; far: Batch | null; distance?: number; maxScale: number; invMaxScale: number }[]
+  private readonly batches: { near: Batch; far: Batch | null; maxScale: number; invMaxScale: number }[]
   /** Which shape each slot grows. */
   private readonly slotBorn: Float32Array
   private readonly slotShape: Uint8Array
@@ -1413,7 +1413,6 @@ class Layer {
       return {
         near: new Batch(shape.geometry, room, material),
         far: shape.far ? new Batch(shape.far, room, material) : null,
-        distance: shape.near,
         // The largest scale the shape may take and stay under MAX_PLANT_HEIGHT.
         maxScale,
         invMaxScale: 1 / maxScale,
@@ -1823,10 +1822,7 @@ class Layer {
     // a rewrite is due, only missing rows closer than that take priority.
     if (this.hasFar) {
       const left = this.compactStep - Math.hypot(x - this.drawnX, z - this.drawnZ)
-      if (left <= 0) {
-        // One write updates every shape. Give it the nearest handover's priority.
-        for (const b of this.batches) if (b.far) this.edgeDistance = Math.min(this.edgeDistance, (b.distance ?? lodNear) + left)
-      }
+      if (left <= 0) this.edgeDistance = Math.min(this.edgeDistance, lodNear + left)
     }
   }
 
@@ -1916,7 +1912,7 @@ class Layer {
       const d2 = dx * dx + dz * dz
       if (d2 > far2) continue
       const shape = shapeOf[s]
-      const { near, far: distant, distance } = batches[shape]
+      const { near, far: distant } = batches[shape]
       if (leaf && this.slotBorn[s] < 0) {
         this.slotBorn[s] = cellRate.value ? coverTime.value : 1
         this.shadeUntil = coverTime.value + lodFadeSeconds.value
@@ -1928,8 +1924,8 @@ class Layer {
         near.add(sO, sP, sT, sG, s, born)
         continue
       }
-      const centre = (distance ?? lodNear) * sLod[s]
-      if (lod && grass && distance === undefined) {
+      const centre = lodNear * sLod[s]
+      if (lod && grass) {
         // Meadow and sward lose only detail blades. These have already
         // narrowed to zero by this handover (grassDetailEnd).
         const limit = centre + (lod[s] === 1 ? LOD_MARGIN : lod[s] === 2 ? -LOD_MARGIN : 0)
@@ -1942,9 +1938,7 @@ class Layer {
       // Start opening at the old approach threshold. Keep the cheaper far
       // leaves through one extra half band on either side in case the layer
       // misses its turn. Opposite signs give complementary pixels in reverse too.
-      // The preset includes the old approach margin. An explicit distance
-      // locates the middle of the band itself, even on a small plant.
-      const split = Math.max(half, centre - (lod && distance === undefined ? LOD_MARGIN + half : 0))
+      const split = Math.max(half, centre - (lod ? LOD_MARGIN + half : 0))
       const guard = step + (lod ? SHAPE_BAND : half)
       const outer = split + guard, inner = Math.max(0, split - guard)
       const both = d2 >= inner * inner && d2 < outer * outer
