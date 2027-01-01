@@ -15,6 +15,7 @@
  * mist. They are stepped on the main thread and drawn in one instanced draw; switching look
  * reseeds them and builds nothing.
  */
+import { softenParticle } from '../../../fx/softDepth'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, attribute, cameraFar, cameraNear, cameraPosition, clamp, color, dot, exp, float, ivec2, mix,
@@ -83,6 +84,7 @@ function mistMaterial(opaqueDepth?: THREE.DepthTexture): THREE.SpriteNodeMateria
     })()
   } else {
     m.opacityNode = opacity
+    softenParticle(m, .45)
     material = m
   }
   m.name = 'ufo-hull-mist'

@@ -184,7 +184,6 @@ export function sceneAlongRay(depthTex: N, toFragment: N): THREE.Node<'float'> {
 function plasmaMaterial(): THREE.MeshBasicNodeMaterial {
   const m = new THREE.MeshBasicNodeMaterial({ name: 'gear plasma', transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true })
   applyFireBlend(m)
-  m.fog = false
   const tailR: N = attribute('plasmaTail', 'vec4'), headK: N = attribute('plasmaHead', 'vec4')
   m.positionNode = boundSegment(tailR.xyz, headK.xyz, tailR.w)
   const vTail: N = varying(tailR), vHead: N = varying(headK), vTint: N = varying(attribute('plasmaTint', 'vec4')), vLife: N = varying(attribute('plasmaLife', 'vec4'))
@@ -260,7 +259,7 @@ function plasmaMaterial(): THREE.MeshBasicNodeMaterial {
         cover.assign(gasSum.mul(cool).add(heat))
       })
       // Sinking softly into the ground, the bodywork, the water's far side.
-      const depthSoft = smoothstep(0, 1, sceneAlongRay(depthTex, toFragment).sub(t).div(R.mul(0.9).add(0.08)).add(0.25))
+      const depthSoft = smoothstep(0, 1, sceneAlongRay(depthTex, toFragment).sub(t).div(R.mul(0.9).add(0.08)))
       const floorSoft = smoothstep(-0.2, 0.55, near.y.sub(vLife.w).div(R))
       const lens = smoothstep(0.15, 0.9, t)
       const seen = depthSoft.mul(floorSoft).mul(lens).mul(waterHalfWeight(near, 'auto')).toVar()

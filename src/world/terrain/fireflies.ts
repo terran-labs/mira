@@ -24,6 +24,7 @@
  * material but keep their own character: they rise on the heat and drift downwind as they
  * cool, flicker instead of blinking, and never fall into step.
  */
+import { softenParticle } from '../../fx/softDepth'
 import * as THREE from 'three/webgpu'
 import { Fn, If, attribute, cameraPosition, cos, float, fract, inverseSqrt, mix, renderGroup, sin, smoothstep, time, uniform, uv, varying, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
@@ -299,6 +300,7 @@ export function fireflyMaterial(reach: number, reachScale: Node): THREE.SpriteNo
   })().toVar()
   material.colorNode = shaded.xyz
   material.opacityNode = shaded.w
+  softenParticle(material, .08)
   material.name = 'fireflies'
   applyCurve(material)
   return material

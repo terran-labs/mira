@@ -8,6 +8,7 @@
  * material pair and never rebuilds geometry. Colours that differ per craft (a glow, an aura)
  * travel in a vertex colour attribute so their materials can be shared too.
  */
+import { softenParticle } from '../../../fx/softDepth'
 import * as THREE from 'three/webgpu'
 import {
   abs, attribute, clamp, color, dot, exp, float, mix, mx_fractal_noise_float, mx_noise_float,
@@ -328,7 +329,7 @@ export function sharedMaterials(): SharedMaterials {
   const core = exp(r2.mul(reach).mul(reach).mul(-2.2))
   const soft = pow(clamp(float(1).sub(r2), 0, 1), float(3)).mul(0.28)
   halo.colorNode = tint.mul(softLight(core.mul(1.2).add(soft).mul(pulse).mul(ufoParams.glowIntensity.uniform)))
-  halo.fog = false
+  softenParticle(halo, .12)
   halo.name = 'ufo-halo'
 
   // An aura: brightest where it faces the camera, nothing at its silhouette.
@@ -367,6 +368,7 @@ export function sharedMaterials(): SharedMaterials {
   const cloudTint = attribute('color', 'vec3').toVarying('vCloudTint')
   cloud.colorNode = vec4(mix(color(0xd8d4cc), cloudTint.mul(1.6), under.mul(0.6)), 1)
   cloud.opacityNode = clamp(fall.mul(density).mul(density), 0, 1).mul(0.5).mul(ufoParams.cloudDensity.uniform).mul(presenceNodes().presence)
+  softenParticle(cloud, .7)
   cloud.name = 'ufo-cloud'
 
   shared = { glow, halo, aura, disc, cloud }

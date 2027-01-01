@@ -29,6 +29,7 @@
  * A graphics level change moves uniforms and rewrites the index buffer; it compiles nothing.
  * The pipelines compile while the world appears (../warm.ts).
  */
+import { softenParticle } from '../../fx/softDepth'
 import * as THREE from 'three/webgpu'
 import { Fn, If, attribute, cameraPosition, float, max, mix, positionWorld, sin, uniform, uv, vec2, vec4 } from 'three/tsl'
 import type { Game } from '../../core/Game'
@@ -117,8 +118,6 @@ function tintAndLight(m: THREE.MeshBasicNodeMaterial): void {
   m.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
   m.side = THREE.DoubleSide
   m.forceSinglePass = true
-  // Fog would mix its colour into pixels the falloff leaves at zero, and show the quad.
-  m.fog = false
 }
 
 const CORD_STRIDE = 12
@@ -310,6 +309,7 @@ export class TetherLook {
     })(w).toVar()
     m.colorNode = evalCord.xyz
     m.opacityNode = evalCord.w
+    softenParticle(m, .055)
     return m
   }
 
@@ -385,6 +385,7 @@ export class TetherLook {
     const shape = evalSpark.x, tintA = evalSpark.y
     m.colorNode = vCol.mul(shape.mul(vMeta.y).add(tintA.mul(TINT)))
     m.opacityNode = tintA
+    softenParticle(m, .09)
     return m
   }
 

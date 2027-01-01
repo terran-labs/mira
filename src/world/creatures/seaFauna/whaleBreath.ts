@@ -5,6 +5,7 @@
  * stand dark before a sky and look like smoke (#1019: three tries at a colour did, each before another sky).
  * Each parcel has a birth time in the exhale, so a pause, a camera cut
  * or two clients with different frame rates see the same cloud. */
+import { softenParticle } from '../../../fx/softDepth'
 import * as THREE from 'three/webgpu'
 import { attribute, mix, sin, smoothstep, uv } from 'three/tsl'
 import { horizonColors, luminance, sunlightColor, type HorizonColors, type Vec3 } from '../../sky/skyMath'
@@ -81,6 +82,7 @@ export class WhaleBreath {
     }
     const edge = smoothstep(0, 1, out).oneMinus()
     material.opacityNode = edge.mul(edge)
+    softenParticle(material, .32)
     const mesh = this.mesh = new THREE.Mesh(g, material)
     mesh.name = 'Whale breath'
     mesh.visible = mesh.frustumCulled = false

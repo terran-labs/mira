@@ -154,6 +154,10 @@ describe('Wave 43A: Monument main geometry warmCpuDuringBatch deferral (#151)', 
         const glsl = compileMesh(warm, THREE.GLSLNodeBuilder, false)
         expect(shaderScopeErrors(wgsl.vertex, wgsl.fragment, 'wgsl'), `${warm.name} WGSL`).toEqual([])
         expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl'), `${warm.name} GLSL`).toEqual([])
+        if (warm === warmFx) {
+          expect(wgsl.fragment).toMatch(/textureLoad|textureSample/)
+          expect(glsl.fragment).toMatch(/texelFetch|texture\(/)
+        }
       }
 
       // 3. warmCpuDuringBatch builds bit-identical geometry and retires all warm placeholders.

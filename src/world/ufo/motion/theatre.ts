@@ -56,6 +56,7 @@ const tmp = { x: 0, y: 0, z: 0 }
 
 /** A soft round beacon, drawn over everything, for the whole-planet view. */
 function makeMarker(tint: number): THREE.Sprite {
+  // soft-particle-exempt: The planet locator is a diagram overlay with depth testing disabled.
   const m = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false, depthTest: false })
   const p = uv().sub(0.5).mul(2)
   const r2 = p.dot(p)

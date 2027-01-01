@@ -7,7 +7,7 @@
  *    instanced via `instanceCount` (`0` off, `480` light, `1280` full); every particle's position,
  *    wind-aligned saltation hop, gust front surge, and grain/veil shape is reconstructed purely on
  *    the GPU from `instanceIndex`.
- *  - Zero fragment textures and zero fragment samplers; vertex-stage terrain hugging reads a
+ *  - Only shared opaque depth in the fragment shader. Vertex-stage terrain hugging reads a
  *    lazily baked `256x256` `R32F` world heightfield (`textureLoad`, zero samplers) allocated ONLY
  *    when Desert or Mars is active with `weather.sandGusts > 0` (`0 B` VRAM on all other biomes
  *    and on Mobile Minimal..Medium).
@@ -15,6 +15,7 @@
  *    atmosphere fog (`material.fog = true`), round-planet curvature (`applyCurve`), and water
  *    transparency draw order (`registerAcrossWater(mesh, 'above')`, `#736`).
  */
+import { softenParticle } from '../../fx/softDepth'
 import * as T from 'three/webgpu'
 import {
   Fn, cameraPosition, cameraWorldMatrix, clamp, float, floor, fract, instanceIndex, int, ivec2,
@@ -409,7 +410,7 @@ export class SandGusts implements System {
   }
 
   private buildMaterial(): void {
-    // 4-tap toroidal bilinear heightfield lookup using `load` (0 samplers in vertex AND fragment).
+    // 4-tap toroidal bilinear heightfield lookup using `load` (0 vertex samplers).
     const sampleGroundY = (wx: N, wz: N): N => Fn(() => {
       const res = this.uWorld.w
       const u = wx.mul(this.uWorld.y).add(0.5).mul(res).sub(0.5)
@@ -554,7 +555,7 @@ export class SandGusts implements System {
 
     this.material.colorNode = vColor.xyz
 
-    // Fragment shader: ZERO textures, ZERO samplers. Pure analytical soft organic wind-streaked plume.
+    // The plume shape is analytical. Only contact fading samples scene depth.
     this.material.opacityNode = Fn(() => {
       const q = uv().sub(0.5).mul(2.0)
       // Smoothly transition q.x to C-infinity-even q.x^2 when viewing straight downwind (qDir -> 0)
@@ -579,6 +580,7 @@ export class SandGusts implements System {
       const shape = mix(grainSoft, veilSoft.mul(wisp), vMeta.y)
       return shape.mul(baseAlpha).mul(vMeta.x).mul(this.uOpacity).clamp(0, 0.55)
     })()
+    softenParticle(this.material, .32)
   }
 
   private releaseHeightfield(): void {
