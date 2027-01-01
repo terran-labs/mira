@@ -93,9 +93,10 @@ for (const mode of ['desktop', 'phone']) {
     const guide = page.getByRole('dialog', { name: 'Help & Controls' })
     await guide.waitFor({ state: 'visible' })
     const prompt = guide.locator('.guide-prompt')
-    assert.match(await prompt.innerText(), touch ? /Tap anywhere to return/ : /Click anywhere to return/)
+    assert.equal(await prompt.innerText(), touch ? 'Tap anywhere to play' : 'Click anywhere to play')
     assert.ok(await prompt.evaluate(el => el.getBoundingClientRect().bottom <= el.parentElement.querySelector('.guide-cards').getBoundingClientRect().top))
     if (touch) {
+      assert.deepEqual(await guide.locator('.guide-cards h3').allTextContents(), ['Tips & Extras', 'On the Right Side'])
       assert.equal(await guide.locator('kbd').count(), 0)
       assert.doesNotMatch(await guide.innerText(), /W\s*A\s*S\s*D|arrow keys|mouse/i)
       await guide.locator('.guide-halves').tap()

@@ -28,8 +28,9 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::before
 html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after { content: none; }
 .mira-shell:has(> #lobby-spotlight[open][data-guide]) :is(.pause-veil, .pause-actions) { display: none; }
 #lobby-spotlight[data-guide] > header {
-  padding: max(14px, env(safe-area-inset-top)) var(--edge) 0;
-  grid-template-columns: 1fr auto 1fr;
+  --header-inset: max(24px, var(--edge), env(safe-area-inset-top));
+  padding: var(--header-inset) var(--header-inset) 0;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   gap: 0;
 }
 #lobby-spotlight[data-guide] h2 {
@@ -41,7 +42,6 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after 
   text-shadow: 0 1px 8px #0009;
   color: inherit;
 }
-#lobby-spotlight[data-guide="welcome"] h2 { font-size: 12.5px; letter-spacing: .22em; }
 #lobby-spotlight[data-guide] header button {
   background: none;
   border: none;
@@ -52,7 +52,7 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after 
   color: #ffffffd6;
   min-height: 48px;
 }
-#lobby-spotlight[data-guide] header .card-close { margin: 0 -6px 0 0; }
+#lobby-spotlight[data-guide] header .card-close { margin: 0; }
 #lobby-spotlight[data-guide] header .card-close svg { width: 24px; height: 24px; }
 #lobby-spotlight[data-guide] header .card-close path { stroke-width: 1.85; }
 #lobby-spotlight[data-guide="search"] header .spotlight-back {
@@ -77,7 +77,7 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after 
   text-shadow: 0 1px 8px #000a;
   font-size: 16px;
 }
-/* Only the movement area grows. The return hint and both cards stay together at the bottom. */
+/* Only the movement area grows between the prompt and the cards. */
 .guide-keyboard, .guide-touch {
   flex: 1 0 auto;
   display: flex;
@@ -134,7 +134,7 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after 
   letter-spacing: .04em;
   pointer-events: none;
 }
-.guide-prompt { gap: 8px; font-weight: 500; margin-bottom: 24px; letter-spacing: .015em; }
+.guide-prompt { gap: 8px; font-weight: 500; margin-top: 8px; letter-spacing: .015em; }
 .guide-prompt svg, .guide-cards h3 svg {
   width: 21px;
   height: 21px;
@@ -147,7 +147,7 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after 
 }
 .guide-cards {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 24px;
   align-self: center;
   width: min(100%, 920px);
@@ -189,15 +189,33 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after 
   #lobby-spotlight .guide-cards h3 { font-size: 16px; margin-bottom: 5px; }
 }
 @media (max-width: 700px) {
-  .guide-cards { grid-template-columns: 1fr; max-width: 440px; }
+  .guide-keyboard + .guide-cards { grid-template-columns: 1fr; max-width: 440px; }
   .guide-actions > span { flex-direction: column; gap: 6px; font-size: 14px; }
   .guide-half strong { font-size: 16px; }
   .guide-half { font-size: 14px; }
   .guide-half svg { width: 80px; height: 80px; }
   .guide-actions b.glass-round { width: 54px; height: 54px; font-size: 11px; }
   .guide-touch .guide-actions { margin-top: 24px; }
-  .guide-prompt { font-size: 15px; margin-bottom: 16px; }
+  .guide-prompt { font-size: 15px; }
   .guide-keyboard > strong { font-size: 22px; }
+}
+/* Keep the two sides together on phones. Stack each gesture under its action. */
+@media (min-width: 360px) and (max-width: 639px) {
+  .guide-touch + .guide-cards section { padding: 14px 10px 8px; }
+  #lobby-spotlight .guide-touch + .guide-cards h3 { gap: 5px; font-size: clamp(12px, 3.4vw, 16px); }
+  .guide-touch + .guide-cards h3 svg { width: 16px; height: 16px; }
+  .guide-touch + .guide-cards section > div {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 3px;
+    min-height: 56px;
+    font-size: clamp(12px, 3.2vw, 14px);
+  }
+  .guide-touch + .guide-cards strong { text-align: left; }
+}
+@media (max-width: 359px) {
+  .guide-cards { grid-template-columns: 1fr; }
 }
 @media (max-width: 360px) {
   #lobby-spotlight[data-guide="search"] header .spotlight-back { font-size: 12px; }
@@ -205,15 +223,14 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after 
   .guide-half strong { font-size: 14px; }
 }
 @media (max-height: 680px) {
-  #lobby-spotlight[data-guide] > header { padding-top: env(safe-area-inset-top); }
   .spotlight-guide { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
   .guide-keyboard, .guide-touch { padding: 10px 0; }
   .guide-half svg { width: 56px; height: 56px; margin-bottom: 0; }
   .guide-touch .guide-actions, .guide-actions { margin-top: 12px; }
-  .guide-prompt { margin-bottom: 10px; }
+  .guide-prompt { margin-top: 0; }
 }
 @media (max-height: 500px) and (orientation: landscape) {
-  .guide-cards { grid-template-columns: 1fr 1fr; max-width: 780px; }
+  .guide-keyboard + .guide-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 780px; }
   .guide-cards section { padding: 8px 12px; }
   .guide-cards section > div { min-height: 26px; font-size: 12px; }
   .guide-half { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; }

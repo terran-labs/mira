@@ -178,15 +178,13 @@ export class LobbySpotlight {
   showHelp(source: 'search' | 'pause' | 'welcome' | 'rail' = 'search', opener?: HTMLElement): void {
     const dialog = this.element
     if (this.open !== (source === 'search') || dialog.dataset.guide) return
-    const welcome = source === 'welcome'
-    const touch = welcome || !!this.options.touch?.()
     dialog.querySelector<HTMLElement>('.spotlight-guide')!.innerHTML = spatialGuide(
-      touch, !!this.options.leftHanded?.(), welcome, this.options.guideVehicle?.(),
+      !!this.options.touch?.(), !!this.options.leftHanded?.(), this.options.guideVehicle?.(),
     )
     dialog.dataset.guide = source
-    dialog.querySelector('h2')!.textContent = welcome ? 'Welcome to Mira' : 'Help & Controls'
+    dialog.querySelector('h2')!.textContent = 'Help & Controls'
     const close = dialog.querySelector<HTMLButtonElement>('.card-close')!
-    close.setAttribute('aria-label', welcome ? 'Close welcome' : 'Close help')
+    close.setAttribute('aria-label', 'Close help')
     dialog.querySelector('.lobby-spotlight-scroll')!.scrollTop = 0
     if (source !== 'search') {
       this.opener = opener

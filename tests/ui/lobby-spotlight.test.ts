@@ -195,14 +195,16 @@ it.each([false, true])('maps both touch views to the driving hand (left-handed %
     expect(guide.innerHTML).toContain(look)
     expect(guide.innerHTML.indexOf(look) < guide.innerHTML.indexOf(drive)).toBe(left)
     expect(guide.innerHTML).toContain(left ? 'Tap twice on the left' : 'Tap twice on the right')
-    for (const word of ['Pinch', 'Tap anywhere to return']) expect(guide.innerHTML).toContain(word)
+    for (const word of ['Pinch', 'Tap anywhere to play']) expect(guide.innerHTML).toContain(word)
+    const headings = [...guide.innerHTML.matchAll(/<h3>.*?<\/svg>(.*?)<\/h3>/g)].map(match => match[1])
+    expect(headings).toEqual(['Tips &amp; Extras', left ? 'Camera' : 'On the Right Side'])
     expect(guide.innerHTML).not.toContain('About Mira')
     const help = guide.innerHTML
     f.dialog.dispatchEvent(new Event('click'))
     expect(f.spotlight.open).toBe(false)
     f.spotlight.showHelp('welcome')
-    expect(f.dialog.querySelector('h2').textContent).toBe('Welcome to Mira')
-    expect(guide.innerHTML).toBe(help.replace('Tap anywhere to return', 'Tap anywhere to start driving'))
+    expect(f.dialog.querySelector('h2').textContent).toBe('Help & Controls')
+    expect(guide.innerHTML).toBe(help)
     f.dialog.querySelector('.card-close').dispatchEvent(new Event('click'))
     expect(f.spotlight.open).toBe(false)
   } finally { f.abort.abort() }
@@ -222,7 +224,9 @@ it('reads the current vehicle on every opening and keeps both movement clusters 
     for (const key of 'WASD↑←↓→') expect(guide.innerHTML).toContain('>' + key + '</kbd>')
     f.spotlight.close(false)
     vehicle = { kind: 'omega' }
-    f.spotlight.showHelp('rail')
+    f.spotlight.showHelp('welcome')
+    expect(guide.innerHTML).toContain('Click anywhere to play')
+    expect(guide.innerHTML).not.toContain('guide-halves')
     expect(guide.innerHTML).toContain('Drive and steer')
     expect(guide.innerHTML).toContain('>Space</kbd> Toggle roof')
     expect(guide.innerHTML).not.toContain('Move Rey')
@@ -231,10 +235,10 @@ it('reads the current vehicle on every opening and keeps both movement clusters 
 
 it('teaches parkour instead of the old board, camera and Zorb bindings when Rey jumps on Space', () => {
   const rey: GuideVehicle = { kind: 'rey', jumpOnSpace: true }
-  const keyboard = spatialGuide(false, false, false, rey)
+  const keyboard = spatialGuide(false, false, rey)
   for (const action of ['Shift</kbd> Sprint', 'Space</kbd> Jump', 'Z</kbd> Hoverboard']) expect(keyboard).toContain(action)
   expect(keyboard).not.toMatch(/Zorb|Cycle cameras|guide-halves/)
-  const touch = spatialGuide(true, false, false, rey)
+  const touch = spatialGuide(true, false, rey)
   expect(touch).toContain('JUMP')
   expect(touch).toContain('BOARD')
   expect(touch).not.toMatch(/BRAKE|ZORB|<kbd|Space|Shift/)
@@ -242,7 +246,7 @@ it('teaches parkour instead of the old board, camera and Zorb bindings when Rey 
 
 it('keeps touch free of keyboard hints and only offers available vehicle actions', () => {
   const vehicles: GuideVehicle[] = [{ kind: 'buggy' }, { kind: 'rey' }, { kind: 'cyber', config: 2 }, { kind: 'jet' }, { kind: 'hovercraft', subMode: 'sub' }]
-  const views = vehicles.map(vehicle => spatialGuide(true, false, false, vehicle))
+  const views = vehicles.map(vehicle => spatialGuide(true, false, vehicle))
   for (const guide of views) {
     expect(guide).toContain('guide-halves')
     expect(guide).not.toMatch(/<kbd|W\s*A\s*S\s*D|arrow keys|mouse|keyboard|guide-cluster/i)
@@ -254,20 +258,21 @@ it('keeps touch free of keyboard hints and only offers available vehicle actions
   expect(views[4]).toContain('Surface')
 })
 
-it('offers Welcome once on manual touch entry and only remembers a successful opening', () => {
+it('offers Help once on first world entry and only remembers a successful opening', () => {
   const storage = new Map<string, string>()
   vi.stubGlobal('localStorage', { getItem: (key: string) => storage.get(key), setItem: (key: string, value: string) => storage.set(key, value) })
   vi.stubGlobal('navigator', { webdriver: true })
   const open = vi.fn(() => true)
-  welcomeOnEntry(true, false, open)
+  welcomeOnEntry(open)
   vi.stubGlobal('navigator', { webdriver: false })
-  welcomeOnEntry(false, false, open)
-  welcomeOnEntry(true, true, open)
+  storage.set('mira.touch.driven', '1')
+  welcomeOnEntry(open)
   expect(open).not.toHaveBeenCalled()
-  welcomeOnEntry(true, false, () => false)
+  storage.clear()
+  welcomeOnEntry(() => false)
   expect(storage.size).toBe(0)
-  welcomeOnEntry(true, false, open)
-  welcomeOnEntry(true, false, open)
+  welcomeOnEntry(open)
+  welcomeOnEntry(open)
   expect(open).toHaveBeenCalledOnce()
   expect(storage.size).toBe(1)
 })

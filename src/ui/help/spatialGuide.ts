@@ -2,11 +2,12 @@ import type { VehicleKind } from '../../vehicles'
 import { keycapHtml, shortcutHtml } from '../keycap'
 import { KEYS, keyFor, keyLabel } from './bindings'
 
+// Keep the original key so returning touch players don't see the guide a second time.
 const WELCOME_KEY = 'mira.touch.welcome'
 
-/** Called once, after the first world reveal. Don't spend the first visit on autoplay. */
-export function welcomeOnEntry(touch: boolean, automatic: boolean, open: () => boolean): void {
-  if (!touch || automatic || navigator.webdriver) return
+/** A direct link can enter automatically. Only automated browsers skip the first reveal. */
+export function welcomeOnEntry(open: () => boolean): void {
+  if (navigator.webdriver) return
   try {
     if (localStorage.getItem(WELCOME_KEY) || localStorage.getItem('mira.touch.driven')) return
   } catch { /* Private browsing may deny storage. */ }
@@ -66,11 +67,6 @@ function card(title: string, symbol: string, rows: Row[]): string {
     `<div><span>${label}</span><strong>${control}</strong></div>`).join('')}</section>`
 }
 
-function footer(prompt: string, welcome: boolean, view: Row[], tips: Row[]): string {
-  return `<div class="guide-prompt">${prompt} anywhere to ${welcome ? 'start driving' : 'return'}</div>
-    <div class="guide-cards">${card('Camera', camera, view)}${card('Tips and extras', bulb, tips)}</div>`
-}
-
 // Only show actions this vehicle actually has. Each pair names the key and its on-screen counterpart.
 type Action = [key: string, button: string, effect: string]
 
@@ -105,7 +101,7 @@ function cluster(index: 0 | 1): string {
   return `<span class="guide-cluster">${directions.map(keys => keycapHtml(keyLabel(keys[index]))).join('')}</span>`
 }
 
-function desktopGuide(vehicle: GuideVehicle, welcome: boolean): string {
+function desktopGuide(vehicle: GuideVehicle): string {
   const rey = vehicle.kind === 'rey' && !vehicle.zorbed
   const parkour = rey && vehicle.jumpOnSpace
   const shortcuts = actions(vehicle).map(([key, , effect]) => `<span>${shortcutHtml(key)} ${effect}</span>`).join('')
@@ -123,10 +119,11 @@ function desktopGuide(vehicle: GuideVehicle, welcome: boolean): string {
     <div class="guide-movement">${cluster(0)} or ${cluster(1)}</div>
     <strong>${movement(vehicle)}</strong>
     <div class="guide-actions">${shortcuts}</div>
-  </div>${footer(icon(mouse) + 'Click', welcome, view, tips)}`
+  </div>
+  <div class="guide-cards">${card('Camera', camera, view)}${card('Tips &amp; Extras', bulb, tips)}</div>`
 }
 
-function touchGuide(vehicle: GuideVehicle, leftHanded: boolean, welcome: boolean): string {
+function touchGuide(vehicle: GuideVehicle, leftHanded: boolean): string {
   const driveSide = leftHanded ? 'right' : 'left'
   const lookSide = leftHanded ? 'left' : 'right'
   const drive = half(stick, `Drag on the ${driveSide}`, movement(vehicle))
@@ -147,9 +144,11 @@ function touchGuide(vehicle: GuideVehicle, leftHanded: boolean, welcome: boolean
   return `<div class="guide-touch">
     <div class="guide-halves">${leftHanded ? orbit + drive : drive + orbit}</div>
     <div class="guide-actions">${buttons}</div>
-  </div>${footer(tap + 'Tap', welcome, view, tips)}`
+  </div>
+  <div class="guide-cards">${card('Tips &amp; Extras', bulb, tips)}${card(leftHanded ? 'Camera' : 'On the Right Side', camera, view)}</div>`
 }
 
-export function spatialGuide(touch: boolean, leftHanded: boolean, welcome: boolean, vehicle: GuideVehicle = { kind: 'buggy' }): string {
-  return touch ? touchGuide(vehicle, leftHanded, welcome) : desktopGuide(vehicle, welcome)
+export function spatialGuide(touch: boolean, leftHanded: boolean, vehicle: GuideVehicle = { kind: 'buggy' }): string {
+  return `<div class="guide-prompt">${touch ? tap + 'Tap' : icon(mouse) + 'Click'} anywhere to play</div>
+    ${touch ? touchGuide(vehicle, leftHanded) : desktopGuide(vehicle)}`
 }
