@@ -7,7 +7,7 @@ import { solveLimb, type CreatureRig } from '../rig'
 import { groom } from './groom'
 import { fixed, strand } from './skin'
 import { cut, foldLeg, smallLegs } from './smallSkeleton'
-import { valleyHopper } from './rabbitChipmunk'
+import { valleyHopper, valleyHopperSteps } from './rabbitChipmunk'
 import type { Coat } from './sculpt'
 import { Sculpt, color, joint, mix, sides, smooth } from './sculpt'
 import { BEAVER, BEAVER_RISE, sitUp, waddle } from './speciesSmall'
@@ -79,8 +79,16 @@ export function cottontail(ctx: Coat, root: THREE.Group, kit: boolean, legs: rea
   return valleyHopper(ctx, root, kit ? 'kit' : 'cottontail', legs, hipHeight)
 }
 
+export function cottontailSteps(ctx: Coat, root: THREE.Group, kit: boolean, legs: readonly LegSpec[], hipHeight: number): Generator<SliceStep, SmallAnimal> {
+  return valleyHopperSteps(ctx, root, kit ? 'kit' : 'cottontail', legs, hipHeight)
+}
+
 export function chipmunk(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[], hipHeight: number): SmallAnimal {
   return valleyHopper(ctx, root, 'chipmunk', legs, hipHeight)
+}
+
+export function chipmunkSteps(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[], hipHeight: number): Generator<SliceStep, SmallAnimal> {
+  return valleyHopperSteps(ctx, root, 'chipmunk', legs, hipHeight)
 }
 
 function willow(face: Sculpt) {
@@ -149,6 +157,7 @@ export function* beaverBody(ctx: Coat, root: THREE.Group, swimming: boolean):
         : [[x+.12,.012,z+k*.016,.007],[x+.15,.006,z+k*.02,.005],
           [x+.162-.004*Math.abs(k),.002,z+k*.022,.001]],hand,{rings:5,near:'only'})
     }
+    yield
   }
   const comb = groom(ctx,{
     hairs: swimming ? [340,80,0,0] : [740,160,0,0], length: swimming ? .005 : .013, root:.94, tip:1.08,

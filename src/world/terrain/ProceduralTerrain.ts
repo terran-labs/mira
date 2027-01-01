@@ -433,6 +433,7 @@ export class ProceduralTerrain implements Terrain {
     this.colony?.draw(this.colonyFrame)
     this.colonyFrame = 0
     this.goatTrails?.update(this.fauna?.goats?.bands(), this.game.camera, this.game.worldInView)
+    this.goatTrails?.wearSeams?.(this.fauna?.goats)
   }
   private fauna?: CastHandle
   private snowFamily?: CastHandle['glacial']
@@ -1850,7 +1851,13 @@ export class ProceduralTerrain implements Terrain {
 
   prepareArrivalColliders(x: number, z: number): void {
     // If shader preparation timed out, finish the remaining slices before the cover lifts.
-    this.goatTrails?.finishEntry()
+    const goats = this.fauna?.goats
+    if (this.goatTrails) goats?.prepareSeam(x, z)
+    this.goatTrails?.finishEntry({ x, z }, goats)
+    if (goats && this.goatTrails) {
+      this.goatTrails.wearSeams(goats)
+      if (goats.seams.size && this.goatTrails.map) this.cover.clearTread(this.goatTrails.map)
+    }
     for (const { member } of this.fauna?.living ?? []) member.finishEntry?.()
     this.caverns.prepareArrival(x, z)
   }

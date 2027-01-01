@@ -12,6 +12,7 @@
  */
 import { wrapCoord, wrapDelta, wrapDistance } from '../../../shared/wrap'
 import type { GatheringSite, Terrain, TerrainLandmark } from '../Terrain'
+import { HELD } from '../terrain/floes/plan'
 import { floeInside } from '../terrain/floes/shape'
 import { LEAD_KIND, leadEdgeAt } from '../terrain/seaLeads'
 import type { FamilyMark, WildlifeSource } from '../wildlifeRegistry'
@@ -450,33 +451,37 @@ export function nearestSea(terrain: FindTerrain, from: { x: number; z: number })
   return null
 }
 
-/** What the marker follows a slab by: the large one nearest where it last was, which is the same one, since they never touch and drift at a walk. */
+/** What the marker follows a slab by: the one nearest where it last was, which is the same one, since they never touch and drift at a walk. */
 export const SLAB_KEY = 'ice-slab'
 /** A slab is a large one from this share of the widest in its world: the giants (floes/plan.ts), with room for a car to stop near the middle and stay. */
 const SLAB_LARGE = 0.6
 
-/** Visits the middle of the top of each large slab adrift in the frozen sea (#1019), as it lies now, and how far from there it is ice every way, metres. */
+/**
+ * Visits the slabs in the frozen sea (#1019) that Search leads to: a place on the top of each, as it lies now, and how far
+ * from there its ice counts as reached, metres. Those moored to the shore, by the middle of the tongue that anything can
+ * drive out on; on a world with none, the large ones adrift, by their own middle.
+ */
 export function eachLargeSlab(terrain: FindTerrain, visit: (x: number, y: number, z: number, reach: number) => void): void {
   const slabs = terrain.seaFloes?.()
   if (!slabs) return
   const size = terrain.wrapSize ?? terrain.size
-  let widest = 0
-  for (let i = 0; i < slabs.count; i++) widest = Math.max(widest, slabs.radius[i])
+  let widest = 0, tongues = false
+  for (let i = 0; i < slabs.count; i++) { widest = Math.max(widest, slabs.radius[i]); tongues ||= slabs.held[i] === HELD.tongue }
   for (let i = 0; i < slabs.count; i++) {
-    if (slabs.radius[i] < SLAB_LARGE * widest) continue
+    if (tongues ? slabs.held[i] !== HELD.tongue : slabs.radius[i] < SLAB_LARGE * widest) continue
     const x = wrapCoord(slabs.x[i], size), z = wrapCoord(slabs.z[i], size), y = terrain.floeTopAt?.(x, z) ?? NaN
-    if (Number.isFinite(x + y + z)) visit(x, y, z, slabs.radius[i] * floeInside(slabs.shape[i], 0, 0))
+    if (Number.isFinite(x + y + z)) visit(x, y, z, slabs.radius[i] * (tongues ? 1 : floeInside(slabs.shape[i], 0, 0)))
   }
 }
 
 /** A driver this far under a slab's top is below the ice, metres: one on it is above its top, even on its roof, and one beneath it is lower by the ice's own 2.2 m. */
 const SLAB_UNDER = 1
 
-/** The nearest large ice slabs. They drift, so ask again for each search; the marker follows one by SLAB_KEY. */
+/** The nearest of those slabs. They may drift, so ask again for each search; the marker follows one by SLAB_KEY. */
 export function slabFinds(terrain: FindTerrain, from: { x: number; z: number }): WorldFind[] {
   const out: WorldFind[] = []
   // Asked of the ice where the driver is: a leaning slab has its low side metres under its middle.
-  const there: WorldFind['there'] = at => at.y > (terrain.floeTopAt?.(at.x, at.z) ?? -Infinity) - SLAB_UNDER
+  const there: WorldFind['there'] = at => { const top = terrain.floeTopAt?.(at.x, at.z) ?? -Infinity; return top > -Infinity && at.y > top - SLAB_UNDER }
   eachLargeSlab(terrain, (x, y, z, reach) => out.push({
     id: '', name: 'Floating ice slab', kind: 'Ice floe', group: 'water', words: SLAB_WORDS,
     x, y, z, radius: reach, over: true, there, live: SLAB_KEY, leaves: true,

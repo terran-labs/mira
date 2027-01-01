@@ -28,6 +28,7 @@ import {
   whaleSharkMid, whaleSharkNear, whaleSharkSpots,
 } from '../../../../shared/whaleSharkParams'
 import { wrapDelta } from '../../../../shared/wrap'
+import type { Game } from '../../../core/Game'
 import type { RAPIER } from '../../../core/physics'
 import { applyCurve } from '../../curve'
 import type { WorldPerson } from '../../people'
@@ -155,6 +156,7 @@ export class WhaleSharks {
   /** Hooked adults and when the hook took, for the single glow ripple that acknowledges it. */
   private readonly hooked = new Map<string, number>()
   private lastPlan: WhaleSharkPlan = emptyPlan({ seed: 0, size: 2048, sea: 0 })
+  private disposed = false
 
   constructor(private readonly scene: THREE.Scene, private readonly hooks: WhaleSharkHooks, world: RAPIER.World | null, covered = false) {
     if (hooks.vehicles) this.traffic = new SharkTraffic(hooks.vehicles, hooks.selfId)
@@ -439,12 +441,34 @@ export class WhaleSharks {
     return this.held ?? (Number.isFinite(this.bodyT) ? this.bodyT : this.clock.t)
   }
 
+  private nearShark(plan: WhaleSharkPlan, t: number, eye: THREE.Vector3, margin = 0): boolean {
+    if (this.hooks.quiet?.()) return true
+    if (!plan.families.length || !Number.isFinite(t)) return false
+    const limit = whaleSharkFar.value + margin
+    const game = this.hooks.game as Partial<Game> | undefined
+    const resumes = [...(game?.pendingResumes?.() ?? [])]
+    const eyePlaced = Number.isFinite(eye.x + eye.y + eye.z) && (eye.x !== 0 || eye.y !== 0 || eye.z !== 0)
+    const people = this.hooks.people()
+    const nearPos = (x: number, y: number, z: number, px: number, py: number, pz: number) =>
+      Math.hypot(wrapDelta(x, px, plan.size), py - y, wrapDelta(z, pz, plan.size)) <= limit
+    for (let fi = 0; fi < plan.families.length; fi++) {
+      whaleSharkPose(plan, fi, 0, t, this.pose, null)
+      if (eyePlaced && nearPos(eye.x, eye.y, eye.z, this.pose.x, this.pose.y, this.pose.z)) return true
+      for (const person of people) {
+        if (Number.isFinite(person.x + person.y + person.z) && nearPos(person.x, person.y, person.z, this.pose.x, this.pose.y, this.pose.z)) return true
+      }
+      for (const { p } of resumes) {
+        if (nearPos(p[0], p[1], p[2], this.pose.x, this.pose.y, this.pose.z)) return true
+      }
+    }
+    return false
+  }
+
   /** Each frame: clock, levels of detail, gaze, curious visits, bubbles, breach splashes. */
   update(dt: number): void {
-    if ((this.hooks.game as { isPaused?: boolean })?.isPaused) return
+    const game = this.hooks.game as Partial<Game> | undefined
+    if (game?.isPaused) return
     const plan = this.hooks.plan()
-    if (!this.shapeJob.done) void this.shapeJob.sliced()
-    if (this.shapeJob.done) this.selectShape()
     if (plan !== this.lastPlan) {
       this.lastPlan = plan
       this.bodyT = NaN
@@ -463,6 +487,13 @@ export class WhaleSharks {
     const t = this.physicsTime()
     // Drawing follows the camera (photo mode, a spectator, a film), bodies follow the vehicle.
     const eye = this.hooks.view ? this.hooks.view(this.eyeAt) : this.hooks.eye(this.eyeAt)
+    if (!this.shapeJob.done) {
+      if (this.nearShark(plan, t, eye, 60)) this.shapeJob.now()
+      else if (game?.worldInView !== false && game?.landingSettled !== false) {
+        void this.shapeJob.queued(2, () => !this.disposed && game?.worldInView !== false && game?.landingSettled !== false)
+      }
+    }
+    if (this.shapeJob.done) this.selectShape()
     const families = Math.min(plan.families.length, Math.round(whaleSharkDrawn.value))
     for (const m of this.lods) m.geometry.instanceCount = 0
     this.bubbles.geometry.instanceCount = 0
@@ -779,6 +810,7 @@ export class WhaleSharks {
   }
 
   dispose(): void {
+    this.disposed = true
     this.shapeJob.drop()
     this.skin.dispose()
     unregisterAcrossWater(this.bubbles)
