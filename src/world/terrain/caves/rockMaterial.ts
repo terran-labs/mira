@@ -14,7 +14,7 @@
 import * as THREE from 'three/webgpu'
 import { output, vec4 } from 'three/tsl'
 import { glacialSurface } from '../../sky/glacialOrbitNodes'
-import { abs, attribute, cameraPosition, cameraViewMatrix, clamp, color, cos, diffuseColor, dot, float, Fn, fract, If, max, min, mix, normalGeometry, normalView, normalViewGeometry, normalWorldGeometry, positionLocal, positionViewDirection, positionWorld, renderGroup, select, sin, smoothstep, step, time, uniform, varying, vec2, vec3 } from 'three/tsl'
+import { abs, attribute, cameraPosition, clamp, color, cos, diffuseColor, dot, float, Fn, fract, If, max, min, mix, normalGeometry, normalView, normalViewGeometry, normalWorldGeometry, positionLocal, positionViewDirection, positionWorld, renderGroup, select, sin, smoothstep, step, time, uniform, varying, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve } from '../../curve'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
@@ -241,12 +241,12 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const pN = shadeAt(p)
   // Pack per-vertex rock attributes into one vec4:
   //   cave: (skin, light, glow, volcanic)
-  //   arch: (iceLook, ao, metres over the ground, volcanic)
+  //   arch: (iceLook, ao, 0, volcanic)
   const cavernData = attribute('cavernData', 'vec4')
   // Negative cavernData.x means wet dripstone, always interior. Rock and collars use 0..1.
   const a0 = cavernData.x
   const light = cavernData.y
-  const glow = isArch ? float(0) : cavernData.z
+  const glow = cavernData.z
   // Only the Yeti hall writes negative volcanic weights. Attenuate
   // the outside light without changing the colour of the fire at night.
   // LAND_LIP more on the stone behind a land cave's lip, twice that on all of the Yeti hall's.
@@ -351,10 +351,6 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     return min(d.x, d.y.add(pinch))
   }
   const surfaceGap = gap(joint)
-  // An arch stands in its ground (#1842): the land's own colour climbs its foot along a broken edge, and its light turns to the
-  // ground's over the last half metre, where a clean line used to cut the stone off.
-  const broken = isArch ? fastNoise3(pN.mul(1.15)).add(fastNoise3(pN.mul(4.3)).mul(0.4)) : null
-  const footing = broken ? float(1).sub(smoothstep(0.05, 1.35, cavernData.z.add(broken.mul(0.75)))).mul(float(1).sub(a0)) : null
   const buildColorNode = () => skipInNormalsPrePass(Fn(() => {
     const ny = normalGeometry.y.toVar()
     const stoneGain = stone.gain.toVar()
@@ -365,11 +361,11 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     // On the green worlds the bare soil of the mouth goes on over the cave's own level floor (#1842), and thins out where no day comes.
     const earth = !isArch && look.activeGroundBiomes?.green ? smoothstep(MOUTH_GROUND.steep, MOUTH_GROUND.level, ny).mul(smoothstep(0.12, 0.45, light)).mul(inside).toVar() : null
     const outside = inside.lessThan(0.999)
-    const wantGround = footing ? footing.greaterThan(0.003) : archOn.not().and(earth ? outside.or(earth.greaterThan(0.004)) : outside).and(overHill.not())
+    const wantGround = archOn.not().and(earth ? outside.or(earth.greaterThan(0.004)) : outside).and(overHill.not())
     // On the green worlds the hill's turf climbs the rock beside a mouth in patches. The stone behind the lip is asked at the slope
     // where the two mix, so the same noise paints it; Alpine's has its granite.
     const mossy = isArch || look.activeGroundBiomes?.alpine ? null : biomeA.x.mul(landLip).mul(float(1).sub(inside))
-    const { rockBase, groundCol } = look.groundColourPair(p, footing ? float(1) : mossy ? mix(ny, max(ny, LIP_MOSS), mossy) : ny, rockVol, volcanic, wantRock, wantGround, !isArch)
+    const { rockBase, groundCol } = look.groundColourPair(p, mossy ? mix(ny, max(ny, LIP_MOSS), mossy) : ny, rockVol, volcanic, wantRock, wantGround, !isArch)
     If(archOn, () => {
       outCol.assign(rockBase.mul(stoneGain))
       If(a0.greaterThan(0.001), () => {
@@ -381,7 +377,6 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         })
         outCol.assign(tinted.mul(mix(vec3(1), stoneGain, inside)))
       })
-      if (footing) outCol.assign(mix(outCol, groundCol, footing))
       outCol.mulAssign(light)
     }).Else(() => {
       // Fade exterior stone-grain relief smoothly to 0 at the split so outer cavern collar
@@ -494,10 +489,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     }
     return baseRough
   })(), float(1))
-  const ownNormal = stone.normal(select(archOn, inside, max(inside, float(1).sub(smoothstep(0.52, 0.84, normalGeometry.y)).mul(0.5).mul(exteriorStoneFade))))
-  material.normalNode = footing
-    ? mix(vec3(ownNormal), cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz, footing.mul(float(1).sub(smoothstep(0, 0.6, cavernData.z))).mul(0.75)).normalize()
-    : ownNormal
+  material.normalNode = stone.normal(select(archOn, inside, max(inside, float(1).sub(smoothstep(0.52, 0.84, normalGeometry.y)).mul(0.5).mul(exteriorStoneFade))))
   const buildEmission = () => skipInNormalsPrePass(Fn(() => {
     const out = vec3(0).toVar()
     // Interpolate intensity separately from the signed colour. A triangle

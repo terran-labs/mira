@@ -56,8 +56,7 @@ export function createGranite(mobile: boolean): OutcropMaterialBundle {
   const up = mix(ground.y, normalWorldGeometry.y, wall)
   const tone = uniform(meadowRockTone.value).setGroup(renderGroup).onRenderUpdate(() => meadowRockTone.value)
   // A meadow outcrop has stood in the weather: greyer and darker than a fresh wall, lichen on its
-  // back, and soil and turf lapping its foot along a broken edge. Of all that a wall takes the foot alone, and less of it, over its
-  // lowest metre (#1842): it used to end in the meadow along one clean line.
+  // back, and soil and turf lapping its foot along a broken edge. No wall takes any of it.
   const dress = (rock: GroundNode, f: { macro: GroundNode; fault: GroundNode; grain: GroundNode }): GroundNode => {
     // A bed top lies open to the sky and weathers more than a riser: it is never one pale sheet.
     const top = smoothstep(0.55, 0.9, up)
@@ -68,13 +67,11 @@ export function createGranite(mobile: boolean): OutcropMaterialBundle {
     const aged = mix(weathered.mul(float(1).sub(crust.mul(0.42))), color(0x7d8468), map.mul(0.22))
     // Turf grows in the hollows of a bed top and laps over its low edge; soil shows at its margin.
     const hollow = smoothstep(0.18, 0.5, f.macro.mul(0.7).sub(f.fault)).mul(smoothstep(0.75, 0.93, up))
-    const edge = height.div(select(meadow, lap, float(0.95))).add(f.fault.mul(0.38)).add(f.grain.mul(0.22))
+    const edge = height.div(lap).add(f.fault.mul(0.38)).add(f.grain.mul(0.22))
     const soil = float(1).sub(smoothstep(0.05, 0.95, edge))
-    const turf = soil.mul(smoothstep(0.4, 0.8, up))
-    const lapped = (stone: GroundNode, held: GroundNode, green: GroundNode) => mix(mix(stone, color(0x4a4032), held.mul(0.85)), color(0x35501f), green.mul(0.8))
-    // No turf grows at the foot of a wall above the meadows, where the ground is scree and heath.
-    return select(meadow, lapped(aged, soil.max(hollow.mul(0.6)), turf.max(hollow.mul(0.85))),
-      lapped(rock, soil.mul(0.7), turf.mul(0.4).mul(float(1).sub(smoothstep(0.3, 0.4, p.y.div(summit))))))
+    const turf = soil.mul(smoothstep(0.4, 0.8, up)).max(hollow.mul(0.85))
+    const dressed = mix(mix(aged, color(0x4a4032), soil.max(hollow.mul(0.6)).mul(0.85)), color(0x35501f), turf.mul(0.8))
+    return select(meadow, dressed, rock)
   }
   const surface = graniteSurfaceNodes(shadeAt(positionWorld), up, n, summit, line, snowOn, mobile, float(1), mix(float(1), cavity, wall), dress)
   const cavityOn = uniform(0).setGroup(renderGroup).onRenderUpdate(() => Number(terrainCavityAO.value > 0.5))
