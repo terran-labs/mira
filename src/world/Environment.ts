@@ -2357,6 +2357,7 @@ export function createEnvironment(
     skyAccessLight.sky = (0.2126 * hemi.color.r + 0.7152 * hemi.color.g + 0.0722 * hemi.color.b) / Math.PI
     skyAccessLight.bounce = (0.2126 * hemi.groundColor.r + 0.7152 * hemi.groundColor.g + 0.0722 * hemi.groundColor.b) / Math.PI
     skyAccessLight.key = skyAccessLight.keyIsSky * (0.2126 * sunColor.r + 0.7152 * sunColor.g + 0.0722 * sunColor.b) / Math.PI
+    skyAccessLight.keyCasts = moonUp
     skyAccessLight.keyDir.copy(lightDirection)
     skyAccessLight.groundLight = skyAccessLight.sky + skyAccessLight.key * NIGHT_SKY_DIR_Y
     const bounceTint = starlightGroundTint(lookIdx)

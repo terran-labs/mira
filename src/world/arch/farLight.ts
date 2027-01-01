@@ -147,6 +147,6 @@ export function farLight(sun: Vec3, p: SkyParams, sky: FarLightSky, world: FarLi
     cloud, key, keyLight, sunUp: moon > 0 ? 0 : 1, casts: moon > 0 ? moon * moonShadowShare(moonlight) : 1, fillSky: fill, fillGround: under,
     least: [CAVE_MIN_TINT[0] * least, CAVE_MIN_TINT[1] * least, CAVE_MIN_TINT[2] * least],
     dim: [dusk * Math.max(0, Number(lightDimContrast.value)) * moonlitDimShare(moon > 0 ? moon * moonShadowShare(moonlight) : 0), dimReference(linear(pal.groundLight), linear(pal.groundDark))],
-    night: [luminance(fill) / Math.PI, luminance(under) / Math.PI, moon > 0 ? luminance(keyLight) / Math.PI : 0],
+    night: [luminance(fill) / Math.PI, luminance(under) / Math.PI, moon > 0 ? luminance(keyLight) / Math.PI * (1 - moon * moonShadowShare(moonlight)) : 0],
   }
 }

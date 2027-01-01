@@ -245,7 +245,7 @@ describe('world arch far world', () => {
       // What the game sets for that world and that hour (Environment.ts, skyAccessNodes.ts).
       const strength = amount * Number(lightDimContrast.value) * moonlitDimShare(light.sunUp ? 0 : light.casts), reference = groundReference(look), target = openGroundTarget(Number(nightGroundMinimum.value), Number(caveMinimum.value))
       const least = Math.max(amount * exposedForShown(target, greyGrade(worldGrade(kind, look)), shownTone()) / exposure, 1e-9), floor = least * luminance(CAVE_MIN_TINT as RGB)
-      const above = luminance(light.fillSky) / Math.PI, below = luminance(light.fillGround) / Math.PI, star = light.sunUp ? 0 : luminance(light.keyLight) / Math.PI, level = above + star * NIGHT_SKY_DIR_Y
+      const above = luminance(light.fillSky) / Math.PI, below = luminance(light.fillGround) / Math.PI, star = light.sunUp ? 0 : luminance(light.keyLight) / Math.PI * (1 - light.casts), level = above + star * NIGHT_SKY_DIR_Y
       // Starlight casts no hill shadow; a low sun does.
       const share = light.sunUp ? 0.4 : 1
       sky.value = share

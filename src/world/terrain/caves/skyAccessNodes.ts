@@ -19,6 +19,7 @@ import { Fn, If, bool, dot, exp, float, max, min, mix, renderGroup, smoothstep, 
 import { useShaderF16 } from '../../../core/shaderF16'
 import { deferTextureDispose, stampSwappableTexture } from '../../../core/textureLifecycle'
 import { wrapDelta } from '../../../../shared/wrap'
+import { NIGHT_SKY_DIR_Y } from '../../sky/starlightNight'
 import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, NIGHT_RELIEF_FACE_MAX, NIGHT_RELIEF_FROM, NIGHT_RELIEF_LEAST, NIGHT_RELIEF_TO, NIGHT_RELIEF_UP_FROM, NIGHT_RELIEF_UP_TO, ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, exposedForShown, liveGrade, liveTone, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, openGroundTarget, type AccessGrid } from './skyAccessParams'
 import type { GridFrame } from './skyAccess'
 import { gridDistanceAt, skyAccess } from './skyAccessParams'
@@ -446,7 +447,9 @@ export const caveInside = (access: N): N => float(1).sub(access).mul(10).clamp(0
  * `nightExposure`: the exposure the picture settles at in full night, whatever the hour is now (#1028).
  * `workLight`: how many times its least brightness the night shows, for a player who is building (#542). 1 is the night as it is.
  */
-export const skyAccessLight = { keyIsSky: 0, night: 0, nightExposure: 0, duskFloor: 0, nightLevel: 1, workLight: 1, groundLight: 0, sky: 0, bounce: 0, key: 0, keyDir: new Vector3(0, 1, 0), groundTint: new Vector3(...CAVE_MIN_TINT) }
+export const skyAccessLight = { keyIsSky: 0, night: 0, nightExposure: 0, duskFloor: 0, nightLevel: 1, workLight: 1, groundLight: 0, sky: 0, bounce: 0, key: 0, keyCasts: 0, keyDir: new Vector3(0, 1, 0), groundTint: new Vector3(...CAVE_MIN_TINT) }
+/** The night key's light a face can count on for its minimum: none of it once the key casts shadows (#1844), or the ground in a hill's shadow, taken for lit, went black. */
+export const keyCounted = (): number => skyAccessLight.key * (1 - Math.min(1, Math.max(0, skyAccessLight.keyCasts)))
 /**
  * Night ambient level (`Environment.ts` `nightLevelNow`, 1 by day, `sky.starlightBrightness` at
  * full night) for diffuse environment `iblIrradiance` on terrain, rocks, and foliage (#1322).
@@ -462,12 +465,12 @@ export const nightIblLevelU: N = uniform(1).setGroup(renderGroup).onRenderUpdate
  * its height, over pi), before exposure (#715): a surface's albedo times this is roughly what the night
  * already shows it, so the open ground's minimum can fill only the shortfall and leave lit ground alone.
  */
-export const nightGroundLightU: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => skyAccessLight.groundLight)
+export const nightGroundLightU: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => skyAccessLight.groundLight - (skyAccessLight.key - keyCounted()) * NIGHT_SKY_DIR_Y)
 const nightKeyValue = new Vector3(), nightSkyValue = new Vector4(), nightUpScratch = new Vector3()
 const nightKeyU: N = uniform(nightKeyValue).setGroup(renderGroup).onRenderUpdate((frame) => {
   nightKeyValue.copy(skyAccessLight.keyDir)
   if (frame.camera) nightKeyValue.transformDirection(frame.camera.matrixWorldInverse)
-  return nightKeyValue.multiplyScalar(skyAccessLight.key)
+  return nightKeyValue.multiplyScalar(keyCounted())
 })
 const nightSkyU: N = uniform(nightSkyValue).setGroup(renderGroup).onRenderUpdate((frame) => {
   const { sky, bounce } = skyAccessLight, up = nightUpScratch.set(0, 1, 0)
