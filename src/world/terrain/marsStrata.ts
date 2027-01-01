@@ -155,7 +155,11 @@ export function marsWallColour(out: GroundNode, wall: GroundNode, camDist: Groun
       // contrast instead of painting a second set of ruts over them.
       const grit = big.mul(0.1).add(mid.mul(0.08)).add(fine.mul(0.13))
       const sand = color(MARS_COLORS.dustMantle).mul(grit.add(0.97))
-      out.assign(mix(out, sand, packedSand(r).mul(0.4)))
+      // Keep the track field's tyre marks. Scuff the whole bank from
+      // the lower fast line to the outside shoulder above the marks.
+      const offset = r.sub(bowl.z).add(big.mul(1.3)).add(mid.mul(0.3))
+      const wear = smoothstep(-44, -36, offset).mul(invHermite(offset, -19, 1 / 10))
+      out.assign(mix(out, sand, packedSand(r).mul(0.4)).mul(float(1).sub(wear.mul(0.2))))
     })
   })
 }

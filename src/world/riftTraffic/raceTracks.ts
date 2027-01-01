@@ -5,11 +5,16 @@ import { HeightSampler } from '../terrain/sampler'
 import type { RaceCrater } from './raceCrater'
 import { roadPieces } from './roadPieces'
 
+const RUN_X = 63,
+  RUN_Z = 122
+export const LAUNCH_LENGTH = Math.sqrt(RUN_X * RUN_X + RUN_Z * RUN_Z)
+export const LAUNCH_FADE = 10
+
 // Release at the tangent taken by the buggy. Both the tyre marks and the
 // guide lights follow that straight until the roll over the lip.
 export function launchPoint(c: RaceCrater, t: number, side = 0) {
-  const u = 80 + 63 * t - 0.888 * side,
-    v = -49 + 122 * t + 0.459 * side
+  const u = 80 + RUN_X * t - (RUN_Z / LAUNCH_LENGTH) * side,
+    v = -49 + RUN_Z * t + (RUN_X / LAUNCH_LENGTH) * side
   return { x: c.x + c.dx * u - c.hand * c.dz * v, z: c.z + c.dz * u + c.hand * c.dx * v }
 }
 
@@ -51,14 +56,15 @@ function lines(c: RaceCrater, ground: HeightSampler) {
       )
     }
   }
-  return [ring, exit, approach]
+  return { ring, exit, approach }
 }
 
 // The distant road field lives on the terrain grid. Stamp only segments'
 // neighbourhoods, using the same continuous coordinates across tile seams.
-function stamp(data: TerrainData, dist: Float32Array, points: RoadPoint[]) {
+function stamp(data: TerrainData, dist: Float32Array, points: RoadPoint[], fade = false) {
   const { size, cell, resolution: n } = data,
     m = n - 1
+  const end = points[points.length - 1]
   for (let k = 1; k < points.length; k++) {
     const a = points[k - 1],
       b = points[k],
@@ -68,13 +74,22 @@ function stamp(data: TerrainData, dist: Float32Array, points: RoadPoint[]) {
       z = (wrapCoord(a.z, size) + size / 2) / cell
     const den = dx * dx + dz * dz
     if (!den) continue
-    const span = (22 + Math.sqrt(den)) / cell
+    const segment = Math.sqrt(den)
+    const span = (22 + segment) / cell
+    const toLip = fade ? ((end.x - a.x) * dx + (end.z - a.z) * dz) / segment : Infinity
     for (let j = Math.floor(z - span); j <= z + span; j++)
       for (let i = Math.floor(x - span); i <= x + span; i++) {
         const u = (i - x) * cell,
           v = (j - z) * cell
         const t = Math.min(1, Math.max(0, (u * dx + v * dz) / den))
-        const d = (u - dx * t) ** 2 + (v - dz * t) ** 2
+        let d = (u - dx * t) ** 2 + (v - dz * t) ** 2
+        // Let the track mask feather back to sand over the final ten
+        // metres. Use projected distance so the two verges fade together.
+        if (fade) {
+          const remaining = toLip - (u * dx + v * dz) / segment
+          const fadeDistance = Math.max(0, LAUNCH_FADE - remaining) * 0.65
+          d += fadeDistance * fadeDistance
+        }
         const idx = ((j + m) % m) * n + ((i + m) % m)
         if (d < dist[idx] * dist[idx]) dist[idx] = Math.sqrt(d)
       }
@@ -91,10 +106,20 @@ export function raceTracks(data: TerrainData) {
   if (!result) {
     const roads = data.roads.slice(),
       roadDist = data.roadDist.slice()
-    for (const path of lines(data.raceCrater, new HeightSampler(data))) {
+    const ground = new HeightSampler(data)
+    const { ring, exit, approach } = lines(data.raceCrater, ground)
+    for (const path of [ring, exit, approach]) {
       if (!path.length) continue
+      const launch = path === exit
+      stamp(data, roadDist, path, launch)
+      // The close field already feathers the surface around a path end.
+      // Put its last tyre imprint halfway through the distant fade.
+      if (launch) {
+        const t = 1 - (LAUNCH_FADE * 0.5) / LAUNCH_LENGTH
+        const p = launchPoint(data.raceCrater, t)
+        path.splice(Math.floor(t * (path.length - 1)) + 1, path.length, { ...p, y: ground.heightAt(p.x, p.z) })
+      }
       roads.push(...roadPieces(path, data.size))
-      stamp(data, roadDist, path)
     }
     const n = data.resolution
     for (let i = 0; i < n; i++) roadDist[i * n + n - 1] = roadDist[i * n]
