@@ -1,5 +1,8 @@
 import * as THREE from 'three/webgpu'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { drumStage, harpStage } from '../../src/audio/song/harpStage'
+import { createYetiCamp } from '../../src/world/yetiCamp'
+import { DRUM } from '../../src/world/yetiCamp/drumSite'
 import { roomSeconds } from '../../src/core/clock'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { entryFarAway } from '../../src/core/quality'
@@ -61,6 +64,46 @@ describe.each([[526290, 8], [5, 9]])('playing the ice harp on %i', (seed, index)
       expect(d).toBeGreaterThan(-.01)
       expect(d).toBeLessThan(.01)
     }
+  })
+
+  it('publishes only drawn contacts, using the struck blade and the centre or rim under the felt', () => {
+    const camp = createYetiCamp({ game, data, sampler, plants, liquidHeightAt: () => 0 }, family)
+    const drum = family.drum!, harp = family.harp!
+    const sample = (time: number) => {
+      now = time
+      family.update(frame += 100)
+      camp.update(frame)
+    }
+    try {
+      sample(stay.from + 1)
+      expect(harpStage.part).toBeUndefined()
+      expect(drumStage.part).toBeUndefined()
+      sample(stay.from + 4)
+      const turn = harp.turn
+      expect(turn.drums.length).toBeGreaterThan(0)
+      const events = [...turn.notes, ...turn.drums].sort((a, b) => a.time - b.time)
+      for (const note of events) {
+        sample(note.time)
+        const ice = 'until' in note
+        const part = (ice ? harpStage : drumStage).part!
+        expect(part.time).toBe(note.time)
+        expect(part.notes).toBe(ice ? turn.notes : turn.drums)
+        const hand = (ice ? harp : drum).hands[note.hand]
+        const head = hand.at.clone().addScaledVector(hand.along, ice ? HARP_REACH.shaft : DRUM.shaft)
+        expect(hand.lift).toBe(0)
+        if (ice) {
+          const target = HARP_REACH.strikes[note.blade]
+          expect(head.distanceTo(target)).toBeCloseTo(HARP_REACH.felt, 2)
+          expect(Math.abs(head.x - target.x)).toBeLessThan(.01)
+        } else {
+          expect(head.y - DRUM.felt).toBeCloseTo(DRUM.head, 2)
+          expect(Math.hypot(head.x, head.z) > DRUM.headRadius / 2).toBe(note.blade === 1)
+        }
+      }
+      sample(stay.to + 1)
+      expect(harpStage.part).toBeUndefined()
+      expect(drumStage.part).toBeUndefined()
+    } finally { camp.dispose() }
   })
 
   it('takes the mallet from its rest and lays it back without a jump', () => {

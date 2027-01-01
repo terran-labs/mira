@@ -114,8 +114,9 @@ export interface IceHarp {
   readonly triangles: { harp: number; patch: number }
   /** Live emission/frost readout for verification and tests (#1670). */
   readonly glow: IceHarpGlowState
-  /** `answers` are ignored for visual lighting when no Yeti is actively playing (#1670). */
-  update(seconds: number, eye: THREE.Vector3, held: Readonly<HarpHeld>, answers?: readonly HarpNote[]): void
+  /** Both the player and the pair of mallets are drawn. */
+  readonly playing: boolean
+  update(seconds: number, eye: THREE.Vector3, held: Readonly<HarpHeld>): void
   dispose(): void
 }
 
@@ -211,7 +212,7 @@ export function createIceHarp({ harp, seed, mobile, size, cell, drawnGround, hei
   registerAcrossWater(patch, 'above')
   const X = new THREE.Vector3(1, 0, 0), near = mobile ? 7 : 11, far = mobile ? 26 : 42
   const transform = new THREE.Matrix4(), rotation = new THREE.Quaternion()
-  let shown = -1, x = NaN, z = NaN
+  let shown = -1, x = NaN, z = NaN, playing = false
   // The figure that lies on the ice, how far it has gathered and how much of it there is.
   let figure: HarpNote | undefined, grown = 0, lies = 0, before = NaN
   const light: [number, number, number, number, number] = [0, 0, 0, 0, 0]
@@ -227,7 +228,8 @@ export function createIceHarp({ harp, seed, mobile, size, cell, drawnGround, hei
         frost: swept.figure.value.w,
       }
     },
-    update(seconds, eye, held, _answers) {
+    get playing() { return playing },
+    update(seconds, eye, held) {
       const nextX = nearestImage(harp.x, eye.x, size), nextZ = nearestImage(harp.z, eye.z, size)
       const moved = nextX !== x || nextZ !== z
       x = nextX; z = nextZ
@@ -241,14 +243,14 @@ export function createIceHarp({ harp, seed, mobile, size, cell, drawnGround, hei
       swept.fade.value = 1 - smooth(distance, FADE[0], FADE[1])
 
       // Gate ALL crystal blade lighting, resonance glow, and frost shimmer strictly on an active Yeti player (#1670).
-      const activeYeti = Boolean(held.turn.playing && held.held)
+      const activeYeti = playing = Boolean(held.turn.playing && held.held && levels[detail][2]?.visible)
       light.fill(0)
       let note: HarpNote | undefined
       if (activeYeti) {
         for (const one of held.turn.notes) {
           if (one.time > seconds) break
           const flash = one.force * Math.exp((one.time - seconds) / RING)
-          light[one.blade] = held.turn.scheduled ? flash : Math.max(light[one.blade], flash)
+          light[one.blade] = flash
           if (!note || one.time >= note.time) note = one
         }
       }

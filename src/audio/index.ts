@@ -132,7 +132,7 @@ import { HarpVoice } from './song/HarpVoice'
 import { drumStage, harpStage } from './song/harpStage'
 import { SongVoice } from './song/SongVoice'
 import { songMusicDip, songVolume } from './song/params'
-import { songStage } from './song/stage'
+import { songStage, vocalCircle } from './song/stage'
 // Seats the camp's family round its song as soon as this loads, whether or not sound is on.
 import './song/yetiCircle'
 import { dayNow } from '../world/sky/dayCycle'
@@ -292,7 +292,7 @@ export class GameAudio implements System {
   /** The space bases' machine hum (BaseHum.ts) and where it was last sampled. */
   private baseHum?: BaseHumVoice
   private baseHumSample?: BaseHumSample
-  /** The Yetis' song at their fire (song/SongVoice.ts, #1087), built the first time a family gathers to sing. */
+  /** Vocal circles only. The Yeti instruments share the ambient bus below. */
   private song?: SongVoice
   /** The Chime's voice (song/ChimeSong.ts, #1095), built the first time one stands in the world. */
   private chime?: ChimeSong
@@ -405,6 +405,7 @@ export class GameAudio implements System {
   private fadeToBackground(): void {
     if (this.disposed || this.backgrounded) return
     this.backgrounded = true
+    this.stopDuet()
     this.offResumeState?.(); this.offResumeState = undefined
     this.rollingSample = undefined
     this.stopRoomArrival?.()
@@ -750,8 +751,7 @@ export class GameAudio implements System {
       this.portVoice?.update(portSound, this.position, this.rotation, false, now)
       this.song?.update(songStage.circles, this.position, false, now, dayNow())
       this.chime?.update(this.position, false, now, dayNow())
-      this.harp?.update(this.position, false, now, dayNow())
-      this.drum?.update(this.position, false, now, dayNow())
+      this.stopDuet()
       if (this.baseHumSample) this.baseHum?.update(this.baseHumSample, this.position, this.rotation, false, now, 0, 1)
       this.cavernAcoustics?.update(0, 0, 0, false, 0, now)
     }
@@ -911,6 +911,7 @@ export class GameAudio implements System {
   pause(seconds = AUDIO_BG_FADE_OUT): void {
     if (this.paused || this.disposed) return
     this.paused = true
+    this.stopDuet()
     this.fireMixAt = undefined
     this.endHorns()
     this.offResumeState?.(); this.offResumeState = undefined
@@ -978,6 +979,7 @@ export class GameAudio implements System {
       return
     }
     if (this.silenced) {
+      this.stopDuet()
       this.endHorns()
       this.hushTimer = setTimeout(() => { if (this.silenced && !this.paused && !this.disposed) { this.hushed = true; void context.suspend()?.catch(() => {}) } }, 200)
     } else if (this.hushed || context.state !== 'running') {
@@ -1078,13 +1080,18 @@ export class GameAudio implements System {
     this.mixedFor = this.enabled
   }
 
+  private stopDuet(): void {
+    this.harp?.silence()
+    this.drum?.silence()
+  }
+
   /** Once per frame: the Yetis at their fire and the Chime, and the one dip in the score for either. */
   private updateSingers(now: number, submerged: number, transmission: number): void {
     const hear = this.enabled && submerged <= 0 && songVolume.value > 0 && worldVolume.value > 0
     if (hear && this.context && this.ambientBus) {
       // The first singer can arrive well after the fire lights. Wait for a seat
       // before building the voices, even if the listener arrived at dusk.
-      if (!this.song && songStage.circles.some(c => c.burning && c.singers.some(s => s.seated))) {
+      if (!this.song && songStage.circles.some(vocalCircle)) {
         this.song = new SongVoice(this.context, this.ambientBus, this.engine?.noise)
       }
       if (!this.chime && chimeStage.present) this.chime = new ChimeSong(this.context, this.ambientBus)
@@ -1095,8 +1102,9 @@ export class GameAudio implements System {
     const room = dayNow(), size = this.worldSize()
     this.song?.update(songStage.circles, this.position, hear, now, room, worldVolume.value, transmission, size)
     this.chime?.update(this.position, hear && !this.silenced, now, room, worldVolume.value, transmission, size, this.motion.throttle)
-    this.harp?.update(this.position, hear && !this.silenced, now, room, worldVolume.value, transmission, size)
-    this.drum?.update(this.position, hear && !this.silenced, now, room, worldVolume.value, transmission, size)
+    const play = hear && !this.silenced && !this.backgrounded && !this.paused && this.context?.state === 'running'
+    this.harp?.update(this.position, play, now, worldVolume.value, transmission, size)
+    this.drum?.update(this.position, play, now, worldVolume.value, transmission, size)
     this.followFireSong(now, !!this.song?.nearby || !!this.chime?.nearby || !!this.harp?.nearby || !!this.drum?.nearby)
   }
 

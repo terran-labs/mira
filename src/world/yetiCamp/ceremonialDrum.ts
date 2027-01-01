@@ -128,7 +128,6 @@ export function createDrum(play: DrumPlay, mobile: boolean, shapes: ReturnType<t
   let last = NaN
   const quiet = () => {
     if (drumStage.part !== play.part) return
-    drumStage.cancelPending?.()
     drumStage.part = undefined
   }
   return {
@@ -155,7 +154,7 @@ export function createDrum(play: DrumPlay, mobile: boolean, shapes: ReturnType<t
         }
         striker.instanceMatrix.needsUpdate = true
       }
-      if (playing && play.gesture.held) drumStage.part = play.part
+      if (playing && striker.visible && play.raised) drumStage.part = play.part
       else quiet()
     },
     dispose() {
