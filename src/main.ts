@@ -57,7 +57,7 @@ import { needsVehicleModel, resolveInitialVehicleKind } from './vehicles/availab
 import { botCount, botsKeepCount } from './bots/params'
 import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
 import { linkCameraHold, type LinkCameraHold } from './core/linkCamera'
-import { readLinkStart, settleGeckoView, settleVisitLight } from './world/linkStart'
+import { prepareLinkVisit, readLinkStart, settleGeckoView, settleVisitLight } from './world/linkStart'
 import { activeTropicWhales } from './world/creatures/seaFauna/activeWhales'
 import { LandingHour } from './world/landingHour'
 import { canEditWorld, hostControls } from './ui/worldPermissions'
@@ -1316,11 +1316,7 @@ async function main(): Promise<void> {
     const p = !preparedArrival && !linkHold && saved && sessionResume?.canRestore() ? saved.p : undefined
     const hall = terrain.settleHalls?.(p ? { x: p[0], z: p[2] } : undefined)
     const placed = link && hall ? Promise.all([link, hall]).then(() => {}) : link ?? hall
-    if (!preparedArrival && linkHold && linkStart.afloat) {
-      return Promise.resolve(placed).then(() => activeTropicWhales()?.prepareVisit())
-    }
-    if (preparedArrival || !linkStart.geckoVisit) return placed
-    return Promise.resolve(placed).then(() => terrain.prepareGeckoVisit?.())
+    return preparedArrival ? placed : prepareLinkVisit(linkStart, terrain, placed)
   }
   shell.onSettleLandingHour = () => {
     if (landingHour.lift()) settleVisitLight(camera, environment)

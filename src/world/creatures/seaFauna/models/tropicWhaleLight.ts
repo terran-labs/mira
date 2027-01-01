@@ -9,6 +9,7 @@ import {
 import { tropicWhaleGlow, tropicWhaleGlowBreath } from '../../../../../shared/faunaParams'
 import { skipInNormalsPrePass } from '../../../../core/prePassSkip'
 import { deferTextureDispose } from '../../../../core/textureLifecycle'
+import { lampsAsPainted } from '../../../../vehicles/effects/lampDarkGround'
 import { liquidDaylightNode } from '../../../water/daylight'
 import { randomStream, smooth } from '../../worldFauna/sculpt'
 import { strokePhase } from '../swimBody'
@@ -274,6 +275,10 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
   coat.colorNode = skipInNormalsPrePass(albedo.mul(hide).mul(shadow.mul(.21).oneMinus()), materialColor.rgb)
   // The eye joins the coat at middle distance. Its two reflection masks
   // follow the iris through that switch and fold under the lid in a blink.
+  // The headlamps lift dark ground. On a pupil that gain washes out the
+  // iris. Both materials carry the eye, on opposite sides of the LOD cut.
+  lampsAsPainted(gloss)
+  lampsAsPainted(coat)
   const reflected = vec3(.39, .53, .68).mul(uv().x).mul(night).mul(direct.mul(.45).add(.63))
     .add(vec3(.16, .067, .021).mul(uv().y).mul(light))
   // Keep the established distant brightness. At arm's length suppress
