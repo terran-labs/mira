@@ -71,7 +71,10 @@ import {
   STRATA_BIG, STRATA_FREQUENCY, STRATA_HEIGHT, STRATA_MID, STRATA_RATE,
 } from '../terrain/macroRelief'
 import { KALRAITH_OBSIDIAN_COLORS, KALRAITH_OBSIDIAN_GLOSS, LOOK_KALRAITH } from '../terrain/regionalGeology'
+import { skyNoise } from '../sky/AlienSkyMesh'
+import { fireGalaxyNode } from '../sky/fireGalaxy'
 import { galacticSkyNode } from '../sky/galacticSky'
+import { FIRE_COSMIC_VAULT } from '../weather/volcanicSky'
 import { SUN_DISC_COS, SUN_DISC_EDGE } from '../sky/marsSky'
 import { milkyWayLook } from '../sky/milkyWayParams'
 import { MONUMENT_ACCENT_HEX, mixc, monumentColours } from '../terrain/monumentShapes'
@@ -552,6 +555,8 @@ export class FarView {
   private readonly starFrame = new THREE.Matrix3()
   /** Gain, size in its cell, twinkle, clearness of the air; and size in pixels, Milky Way, boost. */
   private readonly uStars: N = uniform(new THREE.Vector4(0, 0.12, 0, 0))
+  /** How strongly Fire's violet galactic clouds stand in the far sky: 0 on every other world. */
+  private readonly uGalaxy: N = uniform(0)
   private readonly uStarLook: N = uniform(new THREE.Vector3(1.8, 0.4, 2.2))
   private readonly uFill: N = uniform(0)
   /** The light of a vehicle's passing: where in the opening it began, how far on it is (0 to 1), and its strength (0: none). */
@@ -1689,7 +1694,7 @@ export class FarView {
     this.farExposure = this.uOpenExpose.value = at.exposure[0]
     this.uClouds.value = at.clouds[0]
     this.uCloudLight.value.fromArray(at.cloudLight); this.uCloudSky.value.fromArray(at.cloudSky)
-    this.uStars.value.fromArray(at.stars); this.uStarLook.value.fromArray(at.starLook)
+    this.uStars.value.fromArray(at.stars); this.uStarLook.value.fromArray(at.starLook); this.uGalaxy.value = at.galaxy[0]
   }
 
   /** The light goes on from the last day shown toward the newest: the sky and all else in the opening, and the land with them. One not begun waits while a crossing is close. */
@@ -2178,7 +2183,10 @@ export class FarView {
     const read: N = this.skyRead(dir, this.openSky).toVar()
     // The sun's disc, the game's own size (AlienSkyMesh.ts). Its glow is the sky model's own.
     const disc = clamp(dot(dir, this.uOpenSun).sub(SUN_DISC_COS).mul(SUN_DISC_EDGE), 0, 1).mul(40)
-    const sky: N = read.rgb.add(this.uOpenDisc.mul(disc).mul(planets.past))
+    const sky: N = read.rgb.add(this.uOpenDisc.mul(disc).mul(planets.past)).toVar()
+    // Fire's violet galactic clouds, the game's own (#1813): too fine for the sky's table, so they are worked out here, and only for Fire.
+    const gas: N = smoothstep(FIRE_COSMIC_VAULT.nebulaLo, FIRE_COSMIC_VAULT.nebulaHi, dir.y).mul(this.uGalaxy).toVar()
+    If(gas.greaterThan(0.001), () => { sky.addAssign(fireGalaxyNode(skyNoise, dir, resolvedQualityProfile() === 'mobile').mul(gas).mul(planets.past)) })
     // High thin cloud from the recipe's cover: still, and lit as `farLight` says.
     const puff = texture(this.puffs.texture, vec2(atan(dir.z, dir.x).div(Math.PI * 2), sqrt(asin(clamp(dir.y, 0, 1)).div(Math.PI / 2))), float(0)).r
     const cover = smoothstep(float(1.02).sub(this.uClouds.mul(0.75)), float(1.32).sub(this.uClouds.mul(0.75)), puff.add(0.25))

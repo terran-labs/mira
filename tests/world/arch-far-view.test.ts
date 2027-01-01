@@ -398,7 +398,8 @@ describe('world arch far colours', () => {
     for (const recipe of DESTINATIONS) for (const hour of [0, 12]) {
       const world = farRecipe({ recipe, seed: 7 }), { sun, stars, light } = farSky(world, { hour, place: [120, -80] }).sky
       const airless = world.id === 'moon' || Number(world.values['world.atmosphere'] ?? 1) <= 0
-      if (hour === 0 || airless) expect(stars.gain, `${recipe} at ${hour}`).toBeGreaterThan(0)
+      // Fire's dark sky shows its stars by day too (#1695).
+      if (hour === 0 || airless || recipe === 'volcanic') expect(stars.gain, `${recipe} at ${hour}`).toBeGreaterThan(0)
       else expect(stars.gain, `${recipe} at ${hour}`).toBe(0)
       // Turned as the game turns them at that hour: out of step with it, the sky would turn at the hand-back.
       planetStarFrame(hour, Number(world.values['sun.tilt'] ?? sunTilt.def.default), Number(world.values['sun.azimuth'] ?? sunAzimuth.def.default)).forEach((v, i) => expect(stars.frame[i]).toBeCloseTo(v, 5))
@@ -408,6 +409,20 @@ describe('world arch far colours', () => {
     }
   })
 
+  // #1813: through an arch Fire still had the pale violet sky of its air alone, under a world whose own sky is black with a blue horizon.
+  it('gives Fire the dark sky, blue horizon and violet clouds the world itself has, and no other world any of it', () => {
+    for (const recipe of DESTINATIONS) {
+      const world = farRecipe({ recipe, seed: 7 }), day = farSky(world, { hour: 12 }).sky
+      if (recipe !== 'volcanic') { expect(day.galaxy, recipe).toBe(0); continue }
+      expect(day.galaxy).toBeGreaterThan(0.5)
+      // Without the vault the sky overhead is the air's own light, which the exposure is still metered from.
+      const top = (FAR_SKY_EL - 1) * FAR_SKY_AZ * 3, overhead = day.dome.slice(top, top + 3)
+      for (let c = 0; c < 3; c++) expect(overhead[c]).toBeLessThan(day.zenith[c] * 0.2)
+      expect(day.fog.side[2]).toBeGreaterThan(day.fog.side[0] * 2)
+      const gale = farSky({ ...world, values: { ...world.values, 'weather.storminess': 1 } }, { hour: 12 }).sky
+      expect(gale.galaxy).toBe(0)
+    }
+  })
   it('shows the far world in its own colours through this world\'s grade, and changes nothing once the two are one', () => {
     const grades = DESTINATIONS.map(recipe => { const { values } = farRecipe({ recipe, seed: 7 }); return worldGrade(Number(values['terrain.kind'] ?? 0), Number(values['terrain.look'])) })
     // As the picture's shader reads the cube: straight lines between its samples.

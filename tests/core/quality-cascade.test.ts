@@ -190,6 +190,40 @@ describe('quality governor', () => {
     expect(slow.log.every(c => c.level === 3 && c.reason === 'shed')).toBe(true)
     expect(g.rung).toBe(g.ladder.length - 1)
   })
+  // #1835: about 100 shaders built in view took every effect away for ten seconds or more on a fast computer.
+  it('sheds nothing for slow seconds that a shader build explains, and still eases a slow device that keeps building', () => {
+    const play = (buildsAt: (t: number) => boolean, slowAt: (t: number) => boolean, ms: number) => {
+      const g = new QualityGovernor({ level: 4, levelPinned: true, devicePixelRatio: 2, taauAuto: true })
+      g.setPostActive(true)
+      const shed: number[] = []
+      for (let t = 0; t < ms;) { const f = slowAt(t) ? 40 : VSYNC; t += f; if (g.sample(f, true, 0, buildsAt(t) ? 3 : 0)?.reason === 'shed') shed.push(t) }
+      return shed
+    }
+    const burst = (t: number) => t > 20000 && t < 24000
+    expect(play(burst, burst, 60000)).toEqual([])
+    // The same slow seconds with no build in them are evidence.
+    expect(play(() => false, burst, 60000).length).toBeGreaterThan(0)
+    // Slow all the time, building all the time: eased, only later.
+    const plain = play(() => false, () => true, 60000)[0], building = play(() => true, () => true, 60000)[0]
+    expect(building).toBeGreaterThan(plain); expect(building - plain).toBeLessThanOrEqual(GOVERNOR.buildExcuseMs + 2 * GOVERNOR.windowMs)
+  })
+  it('gives up sharpness before the effects at a level picked by hand on a computer, and brings them back first', () => {
+    const g = new QualityGovernor({ level: 4, levelPinned: true, devicePixelRatio: 2, taauAuto: true })
+    g.setPostActive(true)
+    const base = g.ladder[g.startRung()]
+    const { log } = run(g, 120000, () => 40)
+    const firstWithout = log.findIndex(c => c.settings.post === 0)
+    expect(firstWithout).toBeGreaterThan(0)
+    for (const c of log.slice(0, firstWithout)) { expect(c.settings.pixelRatio).toBe(base.pixelRatio); expect(c.settings.taauScale!).toBeLessThan(base.taauScale!) }
+    // Automatic levels keep their order: the effects fade first.
+    const auto = new QualityGovernor({ level: 4, ceiling: 4, devicePixelRatio: 2, taauAuto: true })
+    auto.setPostActive(true)
+    expect(run(auto, 20000, () => 40).log[0].settings.post).toBe(0)
+    // Releasing the level swaps the order without making anything drawn richer.
+    const before = g.settings
+    g.levelPinned = false
+    expect(g.settings.pixelRatio).toBeLessThanOrEqual(before.pixelRatio); expect(g.settings.post).toBeLessThanOrEqual(before.post)
+  })
   it('changes nothing with automation off and returns to the full budget when switched off', () => {
     expect(autoQuality.value).toBe(true)
     const off = gov({ level: 4, devicePixelRatio: 2, auto: false })

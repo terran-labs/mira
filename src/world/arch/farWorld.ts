@@ -18,7 +18,8 @@ import { skyDensity } from '../weather/planetWeather'
 import type { PlanetRecipe } from '../planetRecipes'
 import { ATMO_EYE_HEIGHT, FLAT_WORLD_RADIUS, atmoMarch, createAtmoState, planetarySkyRadiance, updateAtmoState, type AtmoState } from '../sky/planetaryAtmo'
 import { planetStarFrame } from '../sky/terminator'
-import { volcanicSky } from '../weather/volcanicSky'
+import { FIRE_COSMIC_VAULT, applyFireCosmicVault, fireCosmicState, volcanicSky } from '../weather/volcanicSky'
+import { RECOMMENDED_STORMINESS } from '../weather/params'
 import { settingsForRecipe } from '../planetMap'
 import { generateTerrain, passesForWorld, terrainPassRunner, type TerrainData, type TerrainPass } from '../terrain/generate'
 import { TREE_STRIDE } from '../terrain/forest'
@@ -156,6 +157,8 @@ export interface FarWorld {
     /** Cloud cover, 0 to 1, from the recipe's weather. */
     clouds: number
     stars: FarStars
+    /** How strongly Fire's violet galactic clouds stand in the sky (`sky/fireGalaxy.ts`, #1813): 0 on every other world. */
+    galaxy: number
   }
   /**
    * Where this world's arch stands: the site the caller knows, or the one found by the search the
@@ -281,15 +284,16 @@ export function farStarFrame(recipe: PlanetRecipe, sun: readonly [number, number
 const starsTurned = (recipe: PlanetRecipe, planetHour: number): number[] => planetStarFrame(wrapHour(planetHour), num(recipe, 'sun.tilt', DEFAULT_LATITUDE), num(recipe, 'sun.azimuth', 0))
 
 /** The stars at the planet's own hour, by the sums the game's sky takes them from (`Environment.ts`). `clear`: what the air lets through, by row. */
-function starsAt(recipe: PlanetRecipe, sun: Vec3, planetHour: number, clear: Float32Array): FarStars {
+/** `byDay` and `band`: what Fire's dark sky shows of the stars and of their band under the sun, 0 elsewhere. */
+function starsAt(recipe: PlanetRecipe, sun: Vec3, planetHour: number, clear: Float32Array, fireStars: number, fireBand: number): FarStars {
   const air = clamp01(skyDensity(recipe.values['terrain.look'], num(recipe, 'world.atmosphere', 1))), night = nightAmount(sun[1])
   const byDay = own('sky.milkyWayByDay', 0.1), shown = own('sky.orbitalStars', 1) > 0 ? num(recipe, 'sky.stars', 1) : 0
   return {
     frame: starsTurned(recipe, planetHour),
     // Without air they are out by day too.
-    gain: shown * Math.max(night, smooth(0.5, 1, 1 - air)),
+    gain: shown * Math.max(night, smooth(0.5, 1, 1 - air), fireStars),
     size: num(recipe, 'sky.starSize', 1.8), radius: 0.24 - 0.12 * air, twinkle: num(recipe, 'sky.starTwinkle', 0.25) * air, clarity: 1 - air,
-    milkyWay: own('sky.milkyWay', 0.4) * (byDay + (1 - byDay) * night), boost: own('sky.orbitalStarBoost', 2.2), clear,
+    milkyWay: own('sky.milkyWay', 0.4) * Math.max(byDay + (1 - byDay) * night, fireBand), boost: own('sky.orbitalStarBoost', 2.2), clear,
   }
 }
 
@@ -353,7 +357,13 @@ export function* farSkySteps(recipe: PlanetRecipe, at?: number | FarSkyAt, dome:
     }
   }
   const hs = horizonColors(sun, p, undefined, seen)
-  const airless = !(p.atmosphere! > 0.01)
+  const airless = !(p.atmosphere! > 0.01), look = Math.round(num(recipe, 'terrain.look', 0))
+  // Fire's dark vault with its blue horizon glow, by the game's own sums (`Environment.ts`, `AlienSkyMesh.ts`; #1695, #1813).
+  // All of it is 0 on every other world, and its colours come back as they went in.
+  const fire = { x: 0, y: 0, z: 0, w: 0, set(x: number, y: number, z: number, w: number) { this.x = x; this.y = y; this.z = z; this.w = w } }
+  const air = airless ? 0 : clamp01(p.atmosphere!)
+  if (volcanicSky(look, 0, 0)) fireCosmicState(fire, look, num(recipe, 'weather.storminess', RECOMMENDED_STORMINESS), sun[1], air)
+  const vault = (v: RGB, rise: number): RGB => applyFireCosmicVault(v, rise, fire, sun[1], air, v)
   const dir: Vec3 = [0, 0, 0], c: RGB = [0, 0, 0]
   for (let j = 0; j < FAR_SKY_EL; j++) {
     if (j % FAR_SKY_STEP_ROWS === 0) yield* rest()
@@ -362,7 +372,7 @@ export function* farSkySteps(recipe: PlanetRecipe, at?: number | FarSkyAt, dome:
     for (let i = 0; i < FAR_SKY_AZ; i++) {
       const az = (i / FAR_SKY_AZ) * Math.PI * 2
       dir[0] = Math.cos(az) * ce; dir[2] = Math.sin(az) * ce
-      seen(dir, sun, p, c)
+      seen(dir, sun, p, c); vault(c, dir[1])
       const o = (j * FAR_SKY_AZ + i) * 3
       for (let ch = 0; ch < 3; ch++) dome[o + ch] = airless ? 0 : cap(c[ch], 64)
     }
@@ -381,7 +391,6 @@ export function* farSkySteps(recipe: PlanetRecipe, at?: number | FarSkyAt, dome:
   const starlit = moonAmount(sun[1]) * (1 - clamp01(p.atmosphere!)) * num(recipe, 'sun.starlight', 0.38)
   const settled = num(recipe, 'sky.exposure', 0.3) * autoExposure(luminance(metered), num(recipe, 'sky.autoExposure', 0.8)) * (1 + 5 * starlit)
   const exposure = Number.isFinite(settled) && settled > 0 ? settled : 0.3
-  const look = Math.round(num(recipe, 'terrain.look', 0))
   const light = farLight(sun, p, { zenith, mean, exposure }, {
     kind: num(recipe, 'terrain.kind', 0), look, plain: when.plain === true, intensity: num(recipe, 'sun.intensity', 12), ambient: num(recipe, 'sun.ambient', 0.6),
     azimuth: num(recipe, 'sun.azimuth', 0), latitude: from.latitude, nightFill: num(recipe, 'sun.nightSkyFill', 0.38), fillSaturation: num(recipe, 'sky.fillSaturation', 1),
@@ -389,11 +398,13 @@ export function* farSkySteps(recipe: PlanetRecipe, at?: number | FarSkyAt, dome:
   return {
     sky: {
       sun: [sun[0], sun[1], sun[2]], light, dome, zenith, toward, away: raw(h.away), side,
-      fog: { toward: fogCap(raw(hs.toward)), away: fogCap(raw(hs.away)), side: fogCap(raw(hs.side)), mid: fogCap(raw(mid)) },
+      fog: { toward: fogCap(vault(raw(hs.toward), 0)), away: fogCap(vault(raw(hs.away), 0)), side: fogCap(vault(raw(hs.side), 0)), mid: fogCap(vault(raw(mid), MID_RISE)) },
       exposure,
       // The seed and override choose which volcanic sky. All of them replace ordinary cloud.
       clouds: airless || volcanicSky(look, 0, 0) ? 0 : clamp01(num(recipe, 'weather.cloudCoverage', 0.15)),
-      stars: starsAt(recipe, sun, (known ? farHourOf(sun, num(recipe, 'sun.azimuth', 0), from.latitude) : from.hour) - from.east, clear),
+      stars: starsAt(recipe, sun, (known ? farHourOf(sun, num(recipe, 'sun.azimuth', 0), from.latitude) : from.hour) - from.east, clear, 0.86 * fire.w * air,
+        Math.min(4.2, FIRE_COSMIC_VAULT.bandDay / Math.max(0.22, exposure)) * fire.w * air),
+      galaxy: fire.x * air * (1 - fire.y) * (FIRE_COSMIC_VAULT.nebulaNight + (1 - FIRE_COSMIC_VAULT.nebulaNight) * smooth(-0.22, 0.1, sun[1])),
     },
   }
 }
