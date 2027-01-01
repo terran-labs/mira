@@ -1237,7 +1237,7 @@ export class Caverns implements System {
     for (const mesh of [ground, rock]) {
       const usesClipmap = mesh === ground && Boolean(meshGround)
       // The hill casts through terrainShade. Keep local rock shadows for the desktop interior.
-      mesh.castShadow = mesh === rock ? receiveShadow && voxel === 1 : !usesClipmap
+      mesh.castShadow = mesh === rock ? receiveShadow && voxel === nearVoxel(placement) : !usesClipmap
       if (mesh === rock && mesh.castShadow && lipShadow?.length) castAlso(rock, lipShadow)
       mesh.receiveShadow = usesClipmap ? true : receiveShadow
       mesh.visible = visible
@@ -2453,9 +2453,9 @@ export class Caverns implements System {
       yield entry.far.rock
       yield* outerOf(entry.far.rock)
     }
-    // Only the 1 m rock casts a shadow. A distant landing has just the 2 m rock,
-    // so the first cave on the drive would build both sun depth graphs in view.
-    if (resolvedQualityProfile() === 'desktop' && this.sampler.data.caverns?.some(c => nearVoxel(c) === 1)
+    // The near rock casts, including the coarser Yeti vault (#1857). A distant
+    // landing has only the far rock, so prepare the near depth draws under cover.
+    if (resolvedQualityProfile() === 'desktop' && this.sampler.data.caverns?.length
       && !this.entries.some(e => e.near?.rock.castShadow)) yield this.shadowWarmMesh()
     // The caller has new targets to draw on: what it is not given here has to be asked for again.
     this.lateOwed = true

@@ -2633,12 +2633,17 @@ export function createEnvironment(
     if (sf !== lastShadowFloor) { lastShadowFloor = sf; cachedSinShadowFloor = Math.sin(THREE.MathUtils.degToRad(sf * 2)) }
     const grazing = stabilize ? 1 - smoothstep(0, cachedSinShadowFloor, sun[1]) : 0
     const shadowRad = shadowSoftness.value
-    const shadowInt = shadowStrength.value * horizonFade * (moon <= 0 ? ecl.shadowScale : 1)
+    // The land map has no ceiling above a carved floor. Inside a desktop cave
+    // the prewarmed cascades see the actual roof and its openings (#1857).
+    // A solid roof blocks the entire key, even when outdoor shadows are softer.
+    const roof = starlightOn && moon > 0 && shadowsPrefEnabled && resolvedQualityProfile() === 'desktop'
+      && _terrain.isInsideCavernAt?.(camPos.x, camPos.y, camPos.z)
+    const shadowInt = roof ? 1 : shadowStrength.value * horizonFade * (moon <= 0 ? ecl.shadowScale : 1)
     const wantShadows = shouldRenderSunShadows(shadowsPrefEnabled, shadowInt)
     light.shadow.radius = shadowRad
     light.shadow.intensity = shadowInt
     if (csm) {
-      // Skip all CSM depth-pass renders and fragment PCF lookups at night when shadows are off
+      // Skip CSM depth draws and filtered lookups outdoors under starlight
       // (zero shader recompiles, #408, #808). Restores cleanly on sunrise via resetCadence().
       // A draw that only builds shaders still makes them (castForPreparation).
       drawShadowMaps(wantShadows || preparingShadows())

@@ -70,7 +70,8 @@ describe('night key, sleeping cascades and airless Moon realism (#808, #1844)', 
     params.set('light.landShadow', 1)
     const scene = new Scene()
     const game = { scene, camera: new PerspectiveCamera(), renderer: { toneMappingExposure: 1 }, worldDrawDue: () => false }
-    const hill = { size: 2048, heightAt: (x: number, z: number) => Math.hypot(x, z) < 50 ? 160 : 0 }
+    let underRoof = false
+    const hill = { size: 2048, isInsideCavernAt: () => underRoof, heightAt: (x: number, z: number) => Math.hypot(x, z) < 50 ? 160 : 0 }
     const env = createEnvironment(game as unknown as Game, hill as unknown as Terrain)
     const orbitSpy = vi.spyOn(orbit, 'surfaceSky')
     const dirLight = scene.children.find((o): o is DirectionalLight => o instanceof DirectionalLight)!
@@ -96,6 +97,18 @@ describe('night key, sleeping cascades and airless Moon realism (#808, #1844)', 
       params.set('light.landShadow', 0)
       env.update!(1, 0)
       expect(flank(-110)).toEqual({ sun: 1, sky: 1 })
+
+      // Only the cave roof needs the prepared maps at night. Crossing the
+      // threshold reuses the same light and shadow graph in both directions.
+      underRoof = true
+      env.update!(1, 0)
+      expect(shNode.enabled.value).toBe(true)
+      expect(dirLight.shadow.intensity).toBe(1)
+      expect(dirLight.shadow.autoUpdate).toBe(true)
+      underRoof = false
+      env.update!(1, 0)
+      expect(shNode.enabled.value).toBe(false)
+      expect(dirLight.shadow.autoUpdate).toBe(false)
 
       // Sunrise / midday: CSM automatically re-enables with zero pipeline rebuild.
       orbitSpy.mockImplementation((_id, _t, _h, _lat, _az, sun) => { sun.splice(0, 3, 0.5, 0.7, 0.5); return [] })
