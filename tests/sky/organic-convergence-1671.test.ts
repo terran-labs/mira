@@ -187,32 +187,32 @@ describe('organic asymmetric planetary convergence and canonical Glacial ice rin
     expect(axis[3]).toBe(1)
     expect(Math.hypot(axis[0], axis[1], axis[2])).toBeCloseTo(1, 6)
 
-    // Radial bands mirror #1678: bright B-ring, crisp Cassini gap dip at 1.91, Encke dip at 2.15, zero outside bounds.
-    expect(glacialSkyRingDensity(1.20)).toBe(0)
-    expect(glacialSkyRingDensity(2.35)).toBe(0)
-    const bRing = glacialSkyRingDensity(1.72)
+    // Radial bands mirror #1678/#1726: wide Roche gap, bright B-ring, crisp Cassini gap at 2.28, Encke at 2.53, zero outside bounds.
+    expect(glacialSkyRingDensity(1.50)).toBe(0)
+    expect(glacialSkyRingDensity(2.75)).toBe(0)
+    const bRing = glacialSkyRingDensity(2.05)
     const cassini = glacialSkyRingDensity(GLACIAL_SKY_RING_CASSINI)
-    const aRing = glacialSkyRingDensity(2.04)
+    const aRing = glacialSkyRingDensity(2.42)
     const encke = glacialSkyRingDensity(GLACIAL_SKY_RING_ENCKE)
     expect(bRing).toBeGreaterThan(0.55)
     expect(cassini).toBeLessThan(bRing * 0.25)
     expect(aRing).toBeGreaterThan(cassini * 3.0)
     expect(encke).toBeLessThan(aRing * 0.85)
 
-    // Peak arch direction (azimuth 22 deg): hits bright B-ring near ~19 deg elevation and stays zero below horizon.
-    const midHit = sampleGlacialSkyRing(makeDir(19), sunDay, axis)
+    // Peak arch direction (azimuth 22 deg): hits bright B-ring near ~27 deg elevation and stays zero below horizon.
+    const midHit = sampleGlacialSkyRing(makeDir(27), sunDay, axis)
     expect(midHit.hit).toBe(true)
-    expect(midHit.rNorm).toBeGreaterThan(1.50)
-    expect(midHit.rNorm).toBeLessThan(1.90)
+    expect(midHit.rNorm).toBeGreaterThan(1.85)
+    expect(midHit.rNorm).toBeLessThan(2.25)
     expect(midHit.alpha).toBeGreaterThan(0.08)
     expect(midHit.alpha).toBeLessThanOrEqual(0.26)
     expect(midHit.shadow).toBeCloseTo(1, 5)
 
     // Anti-solar geometry casts Glacial's real 3D planet shadow onto the ring arch, including at normal-play midnight.
-    const antiSun: Vec3 = [-Math.sin(azRad) * Math.cos(19 * Math.PI / 180), -0.62, Math.cos(azRad) * Math.cos(19 * Math.PI / 180)]
+    const antiSun: Vec3 = [-Math.sin(azRad) * Math.cos(27 * Math.PI / 180), -0.62, Math.cos(azRad) * Math.cos(27 * Math.PI / 180)]
     const antiLen = Math.hypot(antiSun[0], antiSun[1], antiSun[2])
     const antiUnit: Vec3 = [antiSun[0] / antiLen, antiSun[1] / antiLen, antiSun[2] / antiLen]
-    const shadowed = sampleGlacialSkyRing(makeDir(19), antiUnit, axis)
+    const shadowed = sampleGlacialSkyRing(makeDir(27), antiUnit, axis)
     expect(shadowed.hit).toBe(true)
     expect(shadowed.shadow).toBeLessThan(0.35)
 
@@ -222,14 +222,14 @@ describe('organic asymmetric planetary convergence and canonical Glacial ice rin
     const normalPeakRad = (140 * Math.PI) / 180
     const midnightSunRad = (320 * Math.PI) / 180
     const midnightSun: Vec3 = [
-      Math.sin(midnightSunRad) * Math.cos(-23 * Math.PI / 180),
-      Math.sin(-23 * Math.PI / 180),
-      -Math.cos(midnightSunRad) * Math.cos(-23 * Math.PI / 180),
+      Math.sin(midnightSunRad) * Math.cos(-28 * Math.PI / 180),
+      Math.sin(-28 * Math.PI / 180),
+      -Math.cos(midnightSunRad) * Math.cos(-28 * Math.PI / 180),
     ]
     const normalPeakDir: Vec3 = [
-      Math.sin(normalPeakRad) * Math.cos(18 * Math.PI / 180),
-      Math.sin(18 * Math.PI / 180),
-      -Math.cos(normalPeakRad) * Math.cos(18 * Math.PI / 180),
+      Math.sin(normalPeakRad) * Math.cos(27 * Math.PI / 180),
+      Math.sin(27 * Math.PI / 180),
+      -Math.cos(normalPeakRad) * Math.cos(27 * Math.PI / 180),
     ]
     const midnightHit = sampleGlacialSkyRing(normalPeakDir, midnightSun, normalAxis)
     expect(midnightHit.hit).toBe(true)
