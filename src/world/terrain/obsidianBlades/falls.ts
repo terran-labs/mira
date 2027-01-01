@@ -5,6 +5,7 @@ import { worldGravity } from '../../../../shared/params'
 import { buildFallSheet } from '../../water/falls'
 import { waterRiverMaxSpeed } from '../../water/params'
 import type { LavaRiver, LavaRiverPoint } from '../lava'
+import { SPILL_STEPS, type SpillRow } from '../fireSpill'
 import { length2D, rng } from '../noise'
 import { glassWave } from './direction'
 import type { Shard } from './shape'
@@ -16,6 +17,8 @@ export interface FallSection {
   t: number; split: number; gap: number
   /** Blend from the continuous upstream river to the two streams. */
   feeder?: number
+  /** A seated crater stream has two independent shores and no flying sheet. */
+  spill?: { left: number; right: number; squeeze: number }
   vertices?: ReturnType<typeof fittedSection>
 }
 type Row = LavaRiverPoint & { fall: FallSection }
@@ -180,11 +183,88 @@ function fittedSection(ground: Ground, row: Row, cols: number, sea: number) {
   return { xyz, offsets, cut }
 }
 
+/** Seat the stream between the two measured banks. Keep a submerged
+ * skirt on either side so the cooled margin can roll down into the bed. */
+export function spillRibbon(ground: Ground, line: ReturnType<typeof lavaFallLine>, spill: readonly SpillRow[], width: number) {
+  const first = spill[0], last = spill[spill.length - 1]
+  const at = (p: SpillRow) => line.findIndex(r => length2D(r.x - p.x, r.z - p.z) < .001)
+  const lo = at(first), hi = at(last)
+  if (lo < 0 || hi <= lo || line.slice(lo, hi + 1).some(p => 'fall' in p)) return
+  // Widen back to the river on its inclined surface. Index these rows
+  // too, otherwise a wheel could float on the old width of the approach.
+  const approach = (index: number, dir: number, inner: SpillRow) => {
+    const extension: SpillRow[] = []
+    for (let j = index + dir; j > 0 && j + 1 < line.length; j += dir) {
+      const p = line[j], a = line[j - 1], b = line[j + 1]
+      if ('fall' in p || 'fall' in a || 'fall' in b) break
+      const length = length2D(b.x - a.x, b.z - a.z)
+      if (length < .001) break
+      const dx = (b.x - a.x) / length, dz = (b.z - a.z) / length
+      const run = length2D(p.x - inner.x, p.z - inner.z)
+      const step = length2D(run, p.y - inner.y) / 6
+      const extend = (sign: number, side: number) => {
+        const rise = ground.heightAt(p.x - dz * side * sign, p.z + dx * side * sign) - p.y
+        const next = side + step * (rise > 0 ? .7 + .3 / (1 + rise) : 1)
+        return next < width / 2 ? next : width / 2
+      }
+      const left = extend(-1, inner.left), right = extend(1, inner.right)
+      if (left + right >= width) break
+      inner = { ...p, dx, dz, left, right }
+      extension.push(inner)
+    }
+    return extension
+  }
+  const before = approach(lo, -1, first).reverse(), after = approach(hi, 1, last)
+  const banks = [...before, ...spill, ...after]
+  const cols = 2 * SPILL_STEPS + 3
+  const rows: Row[] = banks.map((p, row) => {
+    const { left, right, dx, dz } = p
+    const offsets = new Float32Array(cols), xyz = new Float32Array(cols * 3)
+    for (let i = 0; i < cols; i++) {
+      const k = i - SPILL_STEPS - 1
+      const skirt = !i || i === cols - 1
+      const off = !i ? -left - 1.25 : i === cols - 1 ? right + 1.25 : k * (k < 0 ? left : right) / SPILL_STEPS
+      offsets[i] = off
+      xyz[3 * i] = p.x - dz * off
+      xyz[3 * i + 2] = p.z + dx * off
+      const bed = ground.heightAt(xyz[3 * i], xyz[3 * i + 2])
+      const atBank = k / SPILL_STEPS
+      const roll = atBank * atBank * atBank * atBank
+      const shoulder = p.y - (p.y - bed - .16) * roll
+      const onApproach = row < before.length || row >= before.length + spill.length
+      xyz[3 * i + 1] = skirt ? Math.min(p.y, bed - .45)
+        : onApproach ? Math.min(p.y, bed + RIVER_DRAPE_DEPTH, shoulder) : p.y
+    }
+    const half = (left + right) / 2
+    return { ...p, fall: {
+      dx, dz, half, t: -1, split: 0, gap: 0,
+      spill: { left, right, squeeze: 1 - 2 * half / width },
+      vertices: { xyz, offsets, cut: -1 },
+    } }
+  })
+  const ribbon = [...line.slice(0, lo - before.length), ...rows, ...line.slice(hi + 1 + after.length)]
+  const read = sectionProbe(rows)
+  // Within the reach a miss means dry rock, even inside the old full
+  // width. Outside it, leave the original upstream and downstream tests.
+  const start = banks[0], end = banks[banks.length - 1]
+  const reach = length2D(end.x - start.x, end.z - start.z) + width
+  function surface(x: number, z: number) {
+    const u = x - start.x, v = z - start.z
+    if (u * u + v * v > reach * reach) return
+    if (u * start.dx + v * start.dz < -.001 || (x - end.x) * end.dx + (z - end.z) * end.dz > .001) return
+    return read(x, z)
+  }
+  return { ribbon, surface, banks }
+}
+
 /** Index only the short approach. Do not change the ordinary river's
  * sampling density, the bank setback or the water below the fall. */
 export function feederSurface(ribbon: ReturnType<typeof lavaFallLine>) {
-  const rows = ribbon.filter((p): p is Row => 'fall' in p && p.fall.t <= 0)
-  if (!rows.length) return
+  const rows = ribbon.filter((p): p is Row => 'fall' in p && !p.fall.spill && p.fall.t <= 0)
+  if (rows.length) return sectionProbe(rows)
+}
+
+function sectionProbe(rows: Row[]) {
   const cols = rows[0].fall.vertices!.offsets.length
   const pos = new Float32Array(rows.length * cols * 3)
   const ix = new Uint32Array((rows.length - 1) * (cols - 1) * 6)
