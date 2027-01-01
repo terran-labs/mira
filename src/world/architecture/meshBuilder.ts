@@ -14,7 +14,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { emitSail } from './sail'
-import { GROUP_ALL, GROUP_TERRAIN, RAPIER, bankedSurfaces, groups, loopSurfaces } from '../../core/physics'
+import { GROUP_ALL, GROUP_BASE_GUARD, GROUP_TERRAIN, RAPIER, bankedSurfaces, groups, loopSurfaces } from '../../core/physics'
 import { drain, type SliceStep } from '../../core/sliced'
 import { RouteGuards } from './routeJoins'
 import { guardChains, type GuardChain } from './guardChains'
@@ -892,14 +892,20 @@ function emitDeck(
     const oB0: V3 = [x + c0 * (radius * 0.96), yBot, z + s0 * (radius * 0.96)]
     const oB1: V3 = [x + c1 * (radius * 0.96), yBot, z + s1 * (radius * 0.96)]
     m.addQuad('shell', oB0, oT0, oT1, oB1, !isGroundPlaza)
+    // The road already reserves the slab thickness for placement.
+    // Registering its bottom again would reject its own support columns.
+    const collect = m.collectFaces
     if (innerRadius > 0.2) {
       const iT0: V3 = [x + c0 * innerRadius, yTop, z + s0 * innerRadius]
       const iT1: V3 = [x + c1 * innerRadius, yTop, z + s1 * innerRadius]
       const iB0: V3 = [x + c0 * innerRadius, yBot, z + s0 * innerRadius]
       const iB1: V3 = [x + c1 * innerRadius, yBot, z + s1 * innerRadius]
-      // Upward-facing ring deck top (+Y normal) and downward-facing underside (-Y, non-colliding).
+      // The road trimesh pushes toward its front face, even from below.
+      // Close the slab with the downward winding of the visible underside.
       m.addQuad('deck', iT0, iT1, oT1, oT0, true)
-      m.addQuad('shell', oB0, oB1, iB1, iB0, false)
+      m.collectFaces = false
+      m.addQuad('shell', oB0, oB1, iB1, iB0, true)
+      m.collectFaces = collect
       m.addQuad('shell', iT0, iB0, iB1, iT1, true)
     } else {
       // A deck fused with a level neighbour gets its cut top below; the rails still see the whole
@@ -908,7 +914,9 @@ function emitDeck(
         m.addRouteFloor([x, yTop, z], oT1, oT0)
         if (!fuseDrawn) m.addTri('deck', [x, yTop, z], oT1, oT0, false)
       } else m.addTri('deck', [x, yTop, z], oT1, oT0, true)
-      m.addTri('shell', [x, yBot, z], oB0, oB1, false)
+      m.collectFaces = false
+      m.addTri('shell', [x, yBot, z], oB0, oB1, !isGroundPlaza)
+      m.collectFaces = collect
       // Gentle drivable perimeter bevel apron on ground plazas so low-clearance vehicles roll onto the plaza smoothly.
       if (isGroundPlaza) {
         const ax0 = x + c0 * apronR, az0 = z + s0 * apronR
@@ -2678,8 +2686,6 @@ export function buildSpaceBaseThreeGroup(built: BuiltSpaceBase): THREE.Group {
   return group
 }
 
-// Guard surfaces collide with chassis but do not supply ground to suspension rays.
-const GROUP_BASE_GUARD = 0x0010
 /** A face whose normal rises less than this (45 degrees) is a wall, or a ceiling: nobody drives on it. */
 const WALL_NORMAL_Y = Math.SQRT1_2
 /** The other solids of a base, moved and removed with its road surface. */

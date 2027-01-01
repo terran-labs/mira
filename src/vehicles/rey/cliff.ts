@@ -1,6 +1,7 @@
 import { MathUtils, Matrix4, Quaternion, Vector3 } from 'three/webgpu'
 import { RAPIER, WALKER_WALL_GROUPS } from '../../core/physics'
 import type { RayCaster } from '../rayCast'
+import { gripGroups, Underside } from './underside'
 import { ContactIK } from './contactIK'
 import type { ReyRig } from './ReyRig'
 import { reyRunSpeed } from './params'
@@ -39,7 +40,11 @@ export class Cliff {
   private sprint = 0
   gap = 0
 
-  constructor(private readonly world: RAPIER.World, private readonly ray: RayCaster) {}
+  readonly underside: Underside
+
+  constructor(private readonly world: RAPIER.World, private readonly ray: RayCaster) {
+    this.underside = new Underside(world, ray)
+  }
 
   private cast(body: RAPIER.RigidBody, from: RAPIER.Vector, dir: Vector3, range: number) {
     return this.ray.cast(this.world, from, dir, range, true, fixed, WALKER_WALL_GROUPS, body)
@@ -111,7 +116,7 @@ export class Cliff {
       this.sprint = !rope && speed > 8 ? 1 : 0
       this.phase = 0
     }
-    if (forward < .75) this.sprint = 0
+    if (forward < .75 || this.underside.active) this.sprint = 0
     else if (!rope) this.sprint = Math.min(1, this.sprint + dt * .67)
     this.mode = rope ? 'rappel' : this.sprint >= 1 ? 'sprint' : 'crawl'
     const scale = Math.max(1, Math.hypot(forward, across))
@@ -134,7 +139,8 @@ export class Cliff {
       const q = this.origin.copy(this.face).addScaledVector(this.right, c.side * (c.hand ? .34 : .21))
         .addScaledVector(this.rise, c.hand ? .62 : rope ? -.2 : -.49)
         .addScaledVector(dir, stride * span / rate).addScaledVector(n, .84)
-      const hit = this.cast(body, q, this.rayDir.copy(n).negate(), 1.3)
+      const hit = this.ray.cast(this.world, q, this.rayDir.copy(n).negate(), 1.3, true, fixed,
+        this.underside.active ? gripGroups : WALKER_WALL_GROUPS, body)
       if (!hit || hit.timeOfImpact < .1 || n.dot(hit.normal) < .45) continue
       c.point.copy(q).addScaledVector(n, -hit.timeOfImpact)
       c.normal.copy(hit.normal).normalize()

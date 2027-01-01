@@ -50,6 +50,7 @@ export class Traversal {
   }
 
   reset() {
+    this.cliff.underside.active = false
     this.detach()
     this.cliff.mode = undefined
     this.active = false
@@ -57,6 +58,7 @@ export class Traversal {
   }
 
   private leave() {
+    this.cliff.underside.active = false
     this.cliff.mode = undefined
     this.cooldown = .34
     this.swing.arrival = 0
@@ -82,6 +84,43 @@ export class Traversal {
     if (tether && this.firstStep) {
       swing.attach(p, swing.anchor)
       this.firstStep = false
+    }
+    // Catch the actual ceiling before the generic zip exit can launch
+    // Rey into it. Leave the rope only after the crawl owns this tick.
+    const under = cliff.underside
+    if (tether) under.active = false
+    forward.set(fx, 0, fz)
+    const caught = tether && this.reel > 0 && !pressed && under.catch(body, p, swing.anchor, forward, cliff)
+    if (under.active) {
+      if (!caught && !under.follow(body, p, cliff)) {
+        this.leave()
+        return false
+      }
+      if (cliff.normal.y > -.99) forward.copy(cliff.normal).setY(0).normalize().negate()
+      const ascent = input.y * cliff.rise.y + across * cliff.right.y
+      if (pressed) {
+        delta.copy(cliff.normal).multiplyScalar(9).sub(v)
+        this.jumped = true
+        this.leave()
+      } else if (ascent > .2 && under.canCross(body, p, cliff, forward)) {
+        this.exit.copy(forward)
+        this.mantle = .35
+        delta.copy(forward).multiplyScalar(.4).sub(v)
+        delta.y = 8 - v.y
+        this.leave()
+      } else {
+        cliff.drive(body, v, dt, input.y, across, false, delta)
+        if (caught) {
+          swing.zip = swing.taut = false
+          swing.arrival = swing.tension = 0
+          this.unhook?.()
+          this.detach()
+        }
+        delta.sub(v)
+        delta.y += g * dt
+      }
+      this.active = true
+      return true
     }
     const distance = this.direction.subVectors(swing.anchor, p).length()
     forward.set(fx, 0, fz)
