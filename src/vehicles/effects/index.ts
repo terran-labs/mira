@@ -807,9 +807,10 @@ export function samplePlanktonSources(game:Game, slots:readonly PlanktonSource[]
 /** Keep the existing road lights in the scene when ride view hides their vehicle.
  * Sample the final drawn pose and visibility after the vehicle and camera have updated. */
 class HeadlightRig extends T.Group {
+  barHalfWidth=0
   private readonly beamDirection = new T.Vector3()
   beamIntensity=0
-  constructor(private readonly anchor:T.Object3D, private readonly barHalfWidth=0){
+  constructor(private readonly anchor:T.Object3D){
     super()
     this.matrixWorldAutoUpdate=false
   }
@@ -820,15 +821,19 @@ class HeadlightRig extends T.Group {
     while(parent && parent!==this.parent && parent.visible)parent=parent.parent
     const intensity=parent===this.parent ? this.beamIntensity : 0
     // Swaps move the same emitters to the next rig. Only their current owner writes them.
-    for(const child of this.children)if(child instanceof T.SpotLight){
-      const bar=this.barHalfWidth
-      child.intensity=bar && child!==this.children[0] ? 0 : intensity
-      // Shared lights move between rigs. Reset the strip on every non-bar vehicle too.
-      if(child instanceof HeadlightSpot)child.bar.setFromMatrixColumn(this.matrixWorld,0).multiplyScalar(bar)
-    }
+    for(const child of this.children)if(child instanceof T.SpotLight)child.intensity=intensity
     super.updateMatrixWorld(force)
     const spot = this.children[0]
     if (spot instanceof T.SpotLight) {
+      // Consolidate the pair's power after the normal per-lamp update. The
+      // shared slots stay attached and the next vehicle clears the strip.
+      if(spot instanceof HeadlightSpot)spot.bar.setFromMatrixColumn(this.matrixWorld,0).multiplyScalar(this.barHalfWidth)
+      if(this.barHalfWidth)for(const other of this.children){
+        if(other instanceof T.SpotLight && other!==spot){
+          spot.intensity+=other.intensity
+          other.intensity=0
+        }
+      }
       const d = this.beamDirection.subVectors(spot.target.position, spot.position).transformDirection(this.matrixWorld)
       fishLamp.set(d.x, d.y, d.z, Math.min(1, intensity / 100))
     }
@@ -968,7 +973,7 @@ class VehicleEffects {
       const tail=new T.Object3D();tail.scale.set(1.7,.6,.5);tail.position.set(sign*width,(hover?.35:.12)*s,(jet?2.7:1.7)*s);this.root.add(tail);this.lampPoints.push(tail)
     }
     if(local){
-      this.headlightRig=new HeadlightRig(this.root,(pose.barHalfWidth??0)*s)
+      this.headlightRig=new HeadlightRig(this.root)
       // Attach real-time SpotLights to the scene only once light.headlights has been enabled
       // in this session so lower quality levels never compile 2x SpotLight code at cold entry.
       // Once attached in a session, keep the rig attached across vehicle swaps and Auto drops (#408).
@@ -976,6 +981,7 @@ class VehicleEffects {
         world.headlightEverAttached=true
         world.game.scene.add(this.headlightRig)
       }
+      this.headlightRig.barHalfWidth=(pose.barHalfWidth??0)*s
       // Syn3h prefab range50, cone60 degrees. Unity intensity is not candela.
       // Aim farther down the road and use candela suitable for inverse-square falloff.
       // Each buggy lamp casts its own beam. Split the old total intensity between them
@@ -1465,7 +1471,7 @@ class VehicleEffects {
       const isRide=inRideCamera(w.game.camera)
       const ride=rideLampView(isRide,undefined,isRide?this.lampSubmergence(basePose):0)
       const baseCandela=v.kind==='rey'?240:v.kind==='jet'?600:1600
-      const intensity=level*baseCandela/(basePose.barHalfWidth?1:this.spots.length)*(this.buggy?headlightScale().beam:1)*SPOT_MATCH*ride.gain
+      const intensity=level*baseCandela/this.spots.length*(this.buggy?headlightScale().beam:1)*SPOT_MATCH*ride.gain
       for(const spot of this.spots)if(spot instanceof HeadlightSpot){
         spot.rideNear.set(ride.near0,ride.near1)
         spot.rideFar.set(ride.farRatio,ride.graze)

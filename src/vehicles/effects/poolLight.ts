@@ -95,8 +95,9 @@ export interface PoolLightSample {
   dirZ: number
 }
 
+const activeBar = new T.Vector3()
 const activeState: PoolLightState = {
-  bar: new T.Vector3(),
+  bar: activeBar,
   lampX: 0,
   lampY: 0,
   lampZ: 0,
@@ -142,8 +143,8 @@ export function setActivePoolLight(
     clearActivePoolLight()
     return
   }
-  if (bar) activeState.bar!.copy(bar)
-  else activeState.bar!.setScalar(0)
+  if (bar) activeBar.copy(bar)
+  else activeBar.setScalar(0)
   activeState.lampX = lampX
   activeState.lampY = lampY
   activeState.lampZ = lampZ
@@ -176,7 +177,7 @@ const lampVec = new T.Vector4(0, 0, 0, 1)
 const axisVec = new T.Vector4(0, 0, -1, 0)
 const paramsVec = new T.Vector4(0, 1, RIDE_LAMP_OFF.near0, RIDE_LAMP_OFF.near1)
 
-export const uPoolBar = uniform(activeState.bar!).setGroup(renderGroup)
+export const uPoolBar = uniform(activeBar).setGroup(renderGroup)
 const uPoolLamp: N = uniform(lampVec).setGroup(renderGroup).onRenderUpdate(() =>
   lampVec.set(activeState.lampX, activeState.lampY, activeState.lampZ, activeState.cosSpread))
 const uPoolAxis: N = uniform(axisVec).setGroup(renderGroup).onRenderUpdate(() =>

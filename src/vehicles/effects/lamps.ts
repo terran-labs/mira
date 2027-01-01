@@ -64,21 +64,33 @@ const SPREAD = Math.PI / 6
  *   - tank: the middle pair of the Sherpa's six nose lamps (tank/kit.ts panelHull headlamps),
  *     raised by the model's offset (Tank.ts GROUND). It had borrowed the buggy's point,
  *     2 m inside the hull.
- *   - Cyber and Omega: the centre of the front strip, including its full emitting width.
+ *   - omega: the squared lamp each side of the lit bar on its nose (omega/omegaBody.ts
+ *     headlamps), on the standard build's 0.95 m stance. A lifted build's lamps sit higher by
+ *     its lift, and its beam lands that much further out.
  *   - rey: the glowing hexagonal chest core on Rey's breastplate (rey/ReyRig.ts core at
  *     y 0.40, front z -0.171, snout tip -0.201, shoulders ±0.315), with ownLamps = true and
  *     hasCone('rey') === false so local night spots and remote ground pools originate on
  *     Rey's torso rather than inheriting Buggy's z -1.74 (#663).
  */
-export const LAMP_POSES: Readonly<Record<'buggy' | 'hovercraft' | 'jet' | 'tank' | 'cyber' | 'omega' | 'rey', LampPose>> = {
-  // Centre of the upper ribbon in cyber/blender/standard.py, just clear of the nose.
-  cyber: { x: 0, barHalfWidth: .994, y: .985 - CYBER_DRAWING_GROUND, z: -2.842, restHeight: .985, landing: 7, spread: SPREAD, reach: 55 },
+const LENS_POSES: Readonly<Record<'buggy' | 'hovercraft' | 'jet' | 'tank' | 'cyber' | 'omega' | 'rey', LampPose>> = {
+  // Lower projector row, just ahead of the lens in blender/standard.py.
+  cyber: { x: .785, y: .642 - CYBER_DRAWING_GROUND, z: -2.699, restHeight: .642, landing: 7, spread: SPREAD, reach: 55 },
   buggy: { x: NACELLE.x, y: NACELLE.y, z: NACELLE.z, restHeight: 1.05, landing: 6, spread: SPREAD, reach: 50 },
   hovercraft: { x: .6, y: .216, z: -1.84, restHeight: 1.09, landing: 14, spread: SPREAD, reach: 50 },
   jet: { x: 1, y: -.423, z: -3.2756, restHeight: .92, landing: 9, spread: SPREAD, reach: 60 },
   tank: { x: .575, y: .735, z: -3.84, restHeight: 1.43, landing: 8, spread: SPREAD, reach: 50 },
-  omega: { x: 0, barHalfWidth: .90, y: .143, z: -2.42, restHeight: 1.153, landing: 9, spread: SPREAD, reach: 55 },
+  omega: { x: .84, y: .14, z: -2.42, restHeight: 1.15, landing: 9, spread: SPREAD, reach: 55 },
   rey: { x: .08, y: .40, z: -.20, restHeight: 1.32, landing: 7, spread: SPREAD, reach: 40 },
+}
+
+/** The trucks throw light from their upper strips. Keep the individual lens
+ * mounts separate from the beam origins and preserve the existing aim and range. */
+export const LAMP_POSES: typeof LENS_POSES = {
+  ...LENS_POSES,
+  // Centre of the upper ribbon in cyber/blender/standard.py, just clear of the nose.
+  cyber: { ...LENS_POSES.cyber, x: 0, barHalfWidth: .994, y: .985 - CYBER_DRAWING_GROUND, z: -2.842, restHeight: .985 },
+  // Omega's strip wraps around the front corners at the height of the side lenses.
+  omega: { ...LENS_POSES.omega, x: 0, barHalfWidth: .90, y: .143, restHeight: 1.153 },
 }
 
 /** Former nose mounts retained for the Forge comparison. */
