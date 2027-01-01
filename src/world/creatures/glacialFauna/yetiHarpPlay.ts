@@ -159,6 +159,12 @@ export class HarpTurn {
     return this.playing && t >= this.hushFrom && t < this.hushTo
   }
 
+  /** Spoken and silent lessons run on different clocks. Return the hands to
+   * the fire and the child's gaze to rest where the clocks change over. */
+  signWeight(t: number): number {
+    return this.playing ? smooth(Math.min(Math.abs(t - this.hushFrom), Math.abs(t - this.hushTo)), 0, .6) : 1
+  }
+
   /** How far the others attend to the evening's piece, 0 to 1. One hears it a little `late`, seconds. */
   heard(t: number, late: number): number {
     return this.playing ? smooth(t, this.hushFrom + 1 + late, this.hushFrom + 3 + late) * (1 - smooth(t, this.hushTo - 3, this.hushTo - 1)) : 0
@@ -352,8 +358,11 @@ export function harpHand(b: YetiSkeleton, harp: Pick<HarpSite, 'x' | 'y' | 'z' |
   padTurn(fingers.negate(), palm, turnTo)
   at.addScaledVector(palm, -THICK / scale)
   const short = hold(b, arm, at, turnTo, pole.set(0, -.35, side * .9), g.arm)
-  arm.fingers.rotation.z = lerp(arm.fingers.rotation.z, g.held ? 1.12 : .5, g.arm)
-  arm.thumb.rotation.x = lerp(arm.thumb.rotation.x, side * (g.held ? -.5 : -.2), g.arm)
+  // Close the fingers over the last part of the reach so the hand
+  // is already closed when the mallet starts following the palm.
+  const curl = smooth(g.arm, .8, 1)
+  arm.fingers.rotation.z = lerp(arm.fingers.rotation.z, lerp(.5, 1.12, curl), g.arm)
+  arm.thumb.rotation.x = lerp(arm.thumb.rotation.x, side * lerp(-.2, -.5, curl), g.arm)
   if (g.held) {
     placeOf(arm.foot, root, at, wrist)
     at.add(palmPad(b, pad).applyQuaternion(wrist)).add(palm.set(THICK / scale, 0, 0).applyQuaternion(wrist))

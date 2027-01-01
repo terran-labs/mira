@@ -652,7 +652,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     if (one.index === DRUM.player && drum && (drum.scheduled || (seated && !one.trip))) {
       // Film frames sample the exact room clock, independent of the family's eased walk clock.
       drum.prepare(drum.scheduled ? voiceTime : shown, pose, look, one.member.legs.length > 0,
-        harp?.playing && !harp.scheduled ? harp.drums : undefined)
+        harp?.playing && !harp.scheduled ? harp.drums : undefined, one.seatUntil)
     }
     y.posture(pose, one.member, look, one.ground)
     if (tune && look.cue) {
@@ -896,6 +896,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     if (!frozen && offset[0].near) delivery?.update(shown, offset[0].x, offset[0].z)
     // Nobody talks over the harp. Asked once its player has been placed, or a paused redraw would shut a mouth that was open.
     if (harp?.hush(shown)) context.speech = undefined
+    context.signWeight = harp?.signWeight(shown)
     if (offset[0].near) singing?.sample(voiceTime, residents.yeti, gatheringWeight(context.hour, context.sunset) > 0 && !harp?.hush(shown))
     drum?.reset()
     mallet?.reset()
