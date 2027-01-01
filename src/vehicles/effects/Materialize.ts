@@ -392,10 +392,11 @@ export class Materialize implements System {
       for (const mesh of qualityLook.getPrecompileMeshes()) yield mesh
     }
   }
-  // Fire's two long arrival programs can compile alongside the trees, before fleet staging.
+  // Request the cloud with the beam even if no other effect has used its sprite program yet.
   *precompileLongestMeshes(): Iterable<T.Mesh> {
     if (params.get('terrain.look')?.value !== 0) return
     this.build()
+    yield this.cloud.mesh
     const primary = this.looks[0]
     if (primary) {
       yield primary.volume
