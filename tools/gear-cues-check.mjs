@@ -8,7 +8,7 @@ import {writeFile} from 'node:fs/promises'
 import assert from 'node:assert/strict'
 process.env.MIRA_NO_ROOM_SERVER='1'
 process.env.MIRA_ROOM_PORT='18951'
-const room=spawn(process.execPath,['node_modules/tsx/dist/cli.mjs','server/dev.ts'],{env:{...process.env,PORT:'18951'},stdio:'ignore'})
+const room=spawn(process.execPath,['node_modules/tsx/dist/cli.mjs','server/dev.ts'],{env:{...process.env,PORT:'18951',MIRA_DEV_MIRROR_PRESENCE:'0'},stdio:'ignore'})
 const vite=await createServer({server:{host:'127.0.0.1',port:0}})
 const report={errors:[]};let browser
 try{
