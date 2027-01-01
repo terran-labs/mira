@@ -46,7 +46,10 @@ function sample(hop: Hop, which: number, world: IceWorld, t: number, b: IceBody,
   b.x = a.x+(goal.x-a.x)*u
   b.z = a.z+(goal.z-a.z)*u
   b.y = world.ground(b.x,b.z)
-  const face = yaw(to, { x:e.x/4, z:e.z/4 })
+  // At the end of an invitation look back down the trail toward Rey.
+  const lookBack = e.cue === COMPANY.guide ? 5 : e.cue === COMPANY.follow && distance > 2 ? 2 : 0
+  const angle = e.heading! * Math.PI/180
+  const face = yaw(to, { x:e.x/4+Math.sin(angle)*lookBack, z:e.z/4+Math.cos(angle)*lookBack })
   const along = distance > .01 ? yaw(a,goal) : face
   b.yaw = turn(back ? face : from.yaw, along, (t-start)*3)
   b.yaw = turn(b.yaw, back ? home.yaw : face, back ? 1-(end-t)*2 : (t-end)*2)
@@ -151,7 +154,8 @@ export class FoxCompany {
       this.hop = undefined
     }
     this.inviting = false
-    if (!rey || !companyEnabled() || (room && !room.speaksFor(rey.id))) return
+    if (!rey || !companyEnabled() || (room && !room.speaksFor(rey.id)) ||
+        !Number.isFinite(rey.x+rey.y+rey.z+(rey.vx ?? 0)+(rey.vz ?? 0)+(rey.heading ?? 0)+t)) return
     const speed = Math.hypot(rey.vx ?? 0,rey.vz ?? 0)
     const prior = this.hop
     const start = t + CREATURE_EVENT_LEAD
@@ -178,7 +182,7 @@ export class FoxCompany {
       this.inviting = true
       if (t < this.next) return
       this.calm += Math.min(dt,.25)
-      if (this.calm < 1.8 && !rey.waving && !rey.resting || p.snow || p.pounce) return
+      if ((this.calm < 1.8 && !rey.waving && !rey.resting) || p.snow || p.pounce) return
     }
     const leaving = !rey.onFoot || speed > 7 || d > 16 || Math.abs(rey.y-b.y) > 5
     let cue: number = !prior ? COMPANY.greet : leaving ? COMPANY.goodbye :
@@ -204,8 +208,8 @@ export class FoxCompany {
         heading = prior.event.heading! * Math.PI/180
       }
       const age = start-prior.event.start
-      if (age < 4 && (cue === prior.event.cue && speed < .45 ||
-        (prior.event.cue === COMPANY.greet || prior.event.cue === COMPANY.guide || prior.event.cue === COMPANY.play) && cue === COMPANY.follow)) return
+      if (age < 4 && ((cue === prior.event.cue && speed < .45) ||
+        (prior.event.cue === COMPANY.greet || prior.event.cue === COMPANY.guide || prior.event.cue === COMPANY.play) && cue === COMPANY.follow && speed < .45)) return
       if (age < 1.5 && cue === COMPANY.follow) return
     }
     this.next = t+1

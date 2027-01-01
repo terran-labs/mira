@@ -973,8 +973,9 @@ export type ServerMessage =
        * Animal trips still playing (shared/creatureEvents.ts), so a newcomer sees what everyone
        * else sees. Present, even empty, only from a room that accepts `creature` records.
        */
-      companions?: true
       creatures?: CreatureEventWire[]
+      /** Understands companion hops in addition to visits and detours. */
+      companions?: true
       /** Only one Chime visit can be active. Older rooms omit its vehicle. */
       chimeVehicle?: WireVehicleKind
       /** This room relays shared Portal Gun pairs (`portal`, #37). Absent from older rooms. */

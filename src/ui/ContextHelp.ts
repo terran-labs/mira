@@ -80,8 +80,8 @@ export interface HelpState {
   readonly tipsDisabled?: boolean
   readonly toFly?: boolean
   readonly subMode?: 'dive' | 'sub' | null
-  /** True while a nearby whale shark has greeted the player and is inviting a grapple tow (#1150). */
   readonly foxInvite?: boolean
+  /** True while a nearby whale shark has greeted the player and is inviting a grapple tow (#1150). */
   readonly whaleSharkInvite?: boolean
   /** The game is driving for an idle player (Daydream): the corner holds only the way out and the notice. */
   readonly daydream?: boolean
