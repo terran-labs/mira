@@ -9,8 +9,11 @@
  */
 import { OUTLINE_STEPS } from './cloudRelief'
 
-/** The share of the picture's width and height a computer's kept clouds are drawn at. */
-export const KEPT_SCALE = 0.35
+/**
+ * The share of the picture's width and height a computer's kept clouds are drawn at. The steps hold the clouds'
+ * shape, so they stay; side by side 0.28 looks the same as 0.35, which costs nearly twice as much over the old, quarter-size volume.
+ */
+export const KEPT_SCALE = 0.28
 
 /** Never more than the level draws with its effects on, so a shed can only make the clouds cheaper. */
 export function keptClouds(phone: boolean, levelScale: number, levelSteps: number): { scale: number; steps: number } {
