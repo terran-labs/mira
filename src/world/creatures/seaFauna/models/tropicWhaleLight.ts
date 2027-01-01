@@ -133,9 +133,10 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
   // At grazing light the shortest normal variations on the pale throat
   // catch the key in little dashes. Let the pleats carry its relief.
   const throat = smoothstep(.15, .8, p.y.negate())
-  const jawRelief = throat.mul(smoothstep(3, 7, p.x))
+  const jawRelief = throat.mul(smoothstep(-3.4, 1.3, p.x)).mul(smoothstep(2.94, 3.36, z).oneMinus())
+  const hideDetail = body.mul(jawRelief.oneMinus())
   const dermal = makeSeaDermal(mobile, {
-    hideFreq: .24, grainFreq: .39, hideBump: .085, grainBump: .018, mask: body.mul(jawRelief.mul(.85).oneMinus()),
+    hideFreq: .24, grainFreq: .39, hideBump: .085, grainBump: .018, mask: hideDetail,
   })
   coat.normalNode = dermal.normal
   const warp = dermal.mottle, grain = dermal.leather
@@ -147,9 +148,12 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
   const shoulderX = uniform(3.6 + 1.7 * randomStream(seed)())
   const healed = p.x.sub(shoulderX).sub(p.y.mul(.65)).add(warp.mul(.12)).add(p.z.mul(.18))
   const weathered = uniform(age === 'calf' ? .08 : 1)
-  const scar = smoothstep(.01, .108, trace.abs()).oneMinus()
+  // A fine cut on one side, a longer return to the unmarked skin on the other.
+  const seam = (line: THREE.Node<'float'>) => smoothstep(-.012, .001, line)
+    .mul(smoothstep(.003, .044, line).oneMinus())
+  const scar = seam(trace)
     .mul(smoothstep(.28, 1.48, run.abs()).oneMinus())
-    .add(smoothstep(.014, .12, healed.abs()).oneMinus()
+    .add(seam(healed)
       .mul(smoothstep(.09, .91, p.y.sub(.85).abs()).oneMinus()).mul(.7))
     .mul(smoothstep(1.28, 2.1, z)).mul(near).mul(weathered).mul(ink.oneMinus())
   const down = p.y.negate().max(.01)
@@ -158,23 +162,30 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
   const angle = atan(z.mul(.86), down)
   const phase = angle.mul(42)
   const lengthScale = uniform(age === 'calf' ? .25 : 1)
-  const resolved = smoothstep(19, 39, distance.div(lengthScale)).oneMinus()
+  const metres = distance.div(lengthScale)
+  const resolved = smoothstep(32, 48, metres).oneMinus()
   const valley = cosine(phase).mul(.5).add(.5)
   const chin = smoothstep(.48, 1.04, down).mul(smoothstep(1.03, 1.17, angle).oneMinus())
     .mul(smoothstep(-3.4, 1.3, p.x)).mul(smoothstep(12.6, 13.76, p.x).oneMinus())
     .mul(smoothstep(2.81, 3.1, z).oneMinus())
-  const grooves = chin.mul(valley.pow(3))
-  const shadow = grooves.mul(resolved)
+  // A narrow dark bottom within each broader groove. Only take light
+  // away, so the pleats have no bright rim when a lamp sweeps across.
+  const shadow = chin.mul(resolved).mul(valley.pow(2).mul(.26).add(valley.pow(6).mul(.58)))
   // Two soft folds trailing away from the eye. Vary their spacing
   // and let the lower one disappear into the pale throat first.
   const cheek = smoothstep(4.8, 8, p.x).mul(smoothstep(8.7, 9.54, p.x).oneMinus())
     .mul(smoothstep(1.26, 2.06, z)).mul(near)
   const crease = p.y.add(.14).add(run.mul(.1)).add(warp.mul(.076)).add(grain.mul(.05))
-  const folds = smoothstep(.014, .107, crease.abs()).oneMinus()
-    .add(smoothstep(.01, .085, crease.add(.29).sub(run.mul(.055)).abs()).oneMinus().mul(.58))
+  const folds = seam(crease)
+    .add(seam(crease.add(.29).sub(run.mul(.055))).mul(.58))
     .mul(cheek)
-  const detail = grain.mul(.13).add(dermal.grain.mul(.024).mul(jawRelief.oneMinus())).mul(near)
-    .sub(shadow.mul(.28)).sub(folds.mul(.21)).add(1)
+  // Let the small lines drift with the long cheek folds, breaking up
+  // where the grain changes. They affect colour only and retire up close.
+  const fibres = crease.add(dermal.grain.mul(.009)).mul(31).fract().sub(.5).abs()
+  const lines = smoothstep(.015, .23, fibres).oneMinus().mul(smoothstep(-.6, .44, dermal.grain))
+    .mul(smoothstep(1.9, 3.6, metres).oneMinus()).mul(smoothstep(1.4, 2.1, z))
+  const detail = grain.mul(.13).add(dermal.grain.mul(.024)).sub(lines.mul(.17))
+    .mul(near).mul(hideDetail).sub(shadow).sub(folds.mul(.32)).add(1)
   // The level of the live swell sweeps the narrow reflections across the
   // curved cheek. The last hand's breadth above it carries a wet film.
   const turn = normalView.x.add(warp.mul(.056)).add(sin(air.mul(1.62).add(p.y.mul(3))).mul(.023))
@@ -189,14 +200,15 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
     .sub(smoothstep(9.26, 10.48, p.x).oneMinus().mul(.065))
   const mouth = smoothstep(.012, .058, jaw.abs()).oneMinus().mul(smoothstep(9.25, 9.54, p.x))
   const marks = vec3(.007, .01, .012).mul(scar)
-    .add(vec3(.004, .008, .011).mul(grain.mul(.31).add(.31)).mul(near))
+    .add(vec3(.004, .008, .011).mul(grain.mul(.31).add(.31)).mul(near).mul(hideDetail))
   const film = contact.mul(.53).add(mouth.mul(.76)).mul(close).oneMinus().max(.15)
   let fill = bounce.add(wet).add(marks).mul(detail).mul(film).mul(night)
     .mul(smoothstep(.31, .48, p.length())).mul(smoothstep(-.14, .02, air))
   // Like the other sea mammals, keep a satin surface between wet patches.
-  const base = mix(materialColor.rgb, dermal.color, body)
+  const base = mix(materialColor.rgb, dermal.color, hideDetail)
+  const roughness = mix(dermal.roughness, float(SEA_SKIN_ROUGHNESS), jawRelief)
   let albedo = base
-  coat.roughnessNode = dermal.roughness
+  coat.roughnessNode = roughness
   if (water) {
     // At water level the horizontal foam is nearly edge on. A broken
     // meniscus catches light on the skin just above that same wave.
@@ -241,7 +253,7 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
       .add(vec3(.095, .034, .029).mul(ridge)).mul(liquidDaylightNode)
     const back = mix(twilight, slate, day).mul(sunlit)
     fill = fill.add(reflection).add(froth).add(back)
-    const tracks = grain.add(dermal.grain.mul(.18))
+    const tracks = grain.add(dermal.grain.mul(.18)).mul(jawRelief.oneMinus())
     const front = water.runoff.mul(1.5).sub(p.x.sub(8).mul(.085)).add(tracks.mul(.12))
     const sheet = smoothstep(.04, .92, front).mul(water.runoff)
     const damp = mix(float(1), sheet.mul(.42).add(.48), smoothstep(.025, .22, air))
@@ -264,9 +276,9 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
     }
     // Only the film in air reflects a distinct sun. Underwater the
     // flippers and crown take the broad sky light across their surface.
-    const wetRoughness = dermal.roughness.sub(damp.mul(.047)).add(jawRelief.mul(.045))
+    const wetRoughness = roughness.sub(damp.mul(.047)).add(jawRelief.mul(.045))
     const exposed = mix(wetRoughness, float(SEA_SKIN_ROUGHNESS), above.mul(mouth).max(slit))
-    coat.roughnessNode = skipInNormalsPrePass(mix(dermal.roughness, exposed, smoothstep(-.12, .08, air)), float(1))
+    coat.roughnessNode = skipInNormalsPrePass(mix(roughness, exposed, smoothstep(-.12, .08, air)), float(1))
   }
   const healedHide = mix(albedo, vec3(.48, .55, .54), scar.mul(.34))
   coat.colorNode = skipInNormalsPrePass(healedHide.mul(hide).mul(detail), materialColor.rgb)

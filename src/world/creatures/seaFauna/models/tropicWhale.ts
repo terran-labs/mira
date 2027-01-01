@@ -146,14 +146,16 @@ export function* tropicWhaleSteps(ctx: Coat, seed: number, age: WhaleAge, water?
   const flukes = [-1, 1].map(s => ({ s, ...swimArm(stock, 0, .06, s * .46, -.32, -.17, s * 2.42) }))
   function pectoral({ s, arm, tip }: typeof hands[number]): Fin {
     return {
-      from: 17, to: 21, angle: s * 1.94, spread: .209, arm, tip, paint: blade,
+      from: 17, to: 21, angle: s * 1.94, spread: .209, nearRadius: 4, arm, tip, paint: blade,
+      // Spend the last three spans turning through the tip. The chord
+      // closes faster than the centre moves, so both edges round the pole.
       sections: [
-        [5.67, -1.012, s * 3.012, 1.68, .607], [5.54, -1.265, s * 3.548, 1.52, .484],
-        [5.13, -1.585, s * 3.98, 1.419, .429], [4.48, -2.065, s * 4.72, 1.492, .381],
-        [3.55, -2.606, s * 5.54, 1.56, .319], [2.4, -3.106, s * 6.31, 1.36, .244],
-        [1.65, -3.403, s * 6.77, 1.14, .191], [.91, -3.786, s * 7.19, 1.195, .207],
-        [.19, -4.2, s * 7.6, 1.164, .177], [-.62, -4.464, s * 8.06, .774, .131],
-        [-1.235, -4.478, s * 8.31, .418, .076], [-1.61, -4.437, s * 8.43, 0, 0],
+        [5.67, -1.012, s * 3.012, 1.68, .607], [5.54, -1.265, s * 3.548, 1.55, .495],
+        [5.05, -1.65, s * 4.08, 1.46, .431], [4.17, -2.27, s * 5.02, 1.52, .364],
+        [2.78, -2.948, s * 6.08, 1.429, .269], [1.39, -3.548, s * 6.928, 1.251, .215],
+        [.34, -4.09, s * 7.515, 1.101, .179], [-.446, -4.387, s * 7.96, .84, .146],
+        [-.991, -4.462, s * 8.223, .586, .111], [-1.338, -4.456, s * 8.357, .37, .078],
+        [-1.513, -4.442, s * 8.414, .177, .041], [-1.56, -4.437, s * 8.43, 0, 0],
       ],
     }
   }
@@ -183,6 +185,10 @@ export function* tropicWhaleSteps(ctx: Coat, seed: number, age: WhaleAge, water?
     keepRow(level, row, steps) {
       if (level || row % steps === 0) return true
       const x = profile[Math.floor(row / steps)][0]
+      // Pay for the rounder shoulder from the smooth spans either side of the eye.
+      if (x >= 7.34 && (x <= 8.94 || x === 10.45) && row % steps === 1) {
+        return ctx.mobile && x === 8.12
+      }
       return x >= 3.9 && (x < 11.04 || row % steps === 1)
     },
     detail: [ctx.mobile ? [72, 2, 18] : [72, 3, 22], [32, 1, 15], [12, 1, 5]],
