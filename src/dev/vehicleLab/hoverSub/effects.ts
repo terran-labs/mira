@@ -10,6 +10,7 @@
  * Every particle is a pure function of its seed and the study's clock, so nothing is simulated,
  * a still frame is repeatable and a spray costs one draw.
  */
+import { softenParticle } from '../../../fx/softDepth'
 import * as THREE from 'three/webgpu'
 import { abs, attribute, clamp, cos, dot, float, fract, mix, normalView, positionViewDirection, sin, uniform, uv, vec2, vec3 } from 'three/tsl'
 import type { HoverSubMaterials } from './materials'
@@ -137,6 +138,7 @@ export function hoverSubEffects(m: HoverSubMaterials) {
       mat.colorNode = vec3(.72, .95, 1)
       mat.opacityNode = rim.add(soft.mul(.22)).mul(hermite(life, 0, 1 / .06)).mul(float(1).sub(hermite(life, .75, 4))).mul(wet).mul(.8)
     }
+    softenParticle(mat, kind === 'dust' ? .5 : .08)
     const o = mesh(g, mat, kind === 'dust' ? 'Dust' : kind === 'sparks' ? 'Sparks' : 'Bubbles')
     return o
   }

@@ -1,3 +1,4 @@
+import { softenParticle } from '../../fx/softDepth'
 import {applyCurve} from '../../world/curve'
 import {hotExposureNode} from '../skins/hotExposure'
 import * as T from 'three/webgpu'
@@ -367,6 +368,7 @@ export class RibbonBatch {
           })
           return out
         })()
+        softenParticle(m, .12)
       }
       return m
     }

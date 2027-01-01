@@ -20,6 +20,7 @@
  * are do not change: only what is drawn in its quad. `look` blends from the flat streak (0) to
  * that (1), so the look is a switch and never a rebuild.
  */
+import { softenParticle } from '../../fx/softDepth'
 import * as T from 'three/webgpu'
 import { Fn, If, attribute, cameraPosition, cross, dot, exp, float, floor, fract, instanceIndex, inverseSqrt, max, mix, normalize, positionGeometry, sin, uniform, varying, vec3, vec4 } from 'three/tsl'
 import { whiteHot as heated } from '../plasma/heat'
@@ -299,7 +300,7 @@ function buildPooledSparkMaterial(solid: boolean): T.MeshBasicNodeMaterial {
   })(pin, halo, bloom).toVar()
   m.colorNode = shaded.xyz
   m.opacityNode = shaded.w.mul(varying(halfWeight))
-  m.fog = false
+  softenParticle(m, .11)
   return m
 }
 

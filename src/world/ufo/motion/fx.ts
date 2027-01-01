@@ -11,6 +11,7 @@
  * Every effect is one mesh with one material built at construction and driven by uniforms
  * afterwards, so a study builds everything before it plays (build nothing in view).
  */
+import { softenParticle } from '../../../fx/softDepth'
 import * as THREE from 'three/webgpu'
 import { abs, attribute, cameraPosition, color, cos, exp, float, fract, mix, mx_noise_float, normalWorld, positionLocal, positionWorld, pow, sin, smoothstep, time, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { stream } from './rng'
@@ -56,6 +57,7 @@ export class Seam {
     const flicker = mx_noise_float(vec2(p.y.mul(6), time.mul(3))).mul(0.25).add(0.85)
     m.colorNode = color(tint).mul(across.mul(along).mul(flicker).mul(this.level).mul(1.6))
     m.opacityNode = float(1)
+    softenParticle(m, .16)
     this.sprite = new THREE.Sprite(m)
     this.sprite.renderOrder = 4
   }
@@ -99,6 +101,7 @@ export class Motes {
     const twinkle = sin(time.mul(s.z.mul(6).add(3)).add(s.x.mul(40))).mul(0.3).add(0.7)
     m.colorNode = color(tint).mul(disc.mul(twinkle).mul(this.level).mul(float(1).sub(smoothstep(0.86, 1, c))).mul(3))
     m.opacityNode = float(1)
+    softenParticle(m, .16)
     this.mesh = new THREE.Mesh(g, m)
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 4
@@ -162,13 +165,14 @@ export class Wisps {
     const p = uv().sub(0.5).mul(2)
     // A soft lump, its edge broken by noise so it never reads as a disc.
     const n = mx_noise_float(vec3(p.mul(2.2), s.x.mul(20).add(time.mul(0.1)))).mul(0.35)
-    const body = exp(p.dot(p).mul(-3.2)).mul(float(1).add(n)).max(0)
+    const body = exp(p.dot(p).mul(-3.2)).sub(.041).max(0).mul(float(1).add(n)).max(0)
     m.colorNode = this.tint
     m.opacityNode = body.mul(fade).mul(this.level).mul(mode === 'column' ? 1 : 0.55)
     if (additive) {
       m.colorNode = this.tint.mul(body.mul(fade).mul(this.level))
       m.opacityNode = float(1)
     }
+    softenParticle(m, .52)
     this.mesh = new THREE.Mesh(g, m)
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 3
@@ -195,6 +199,7 @@ export class Streak {
     const along = pow(p.y.max(0), 0.6).mul(smoothstep(1, 0.92, p.y).mul(0.6).add(0.4))
     m.colorNode = color(tint).mul(across.mul(along).mul(this.level))
     m.opacityNode = float(1)
+    softenParticle(m, .16)
     this.mesh = new THREE.Mesh(g, m)
     this.mesh.frustumCulled = false
     this.mesh.renderOrder = 5
@@ -248,6 +253,7 @@ export class BeamLight {
     const ends = smoothstep(0, 0.06, along).mul(float(0.55).add(along.mul(0.45))).mul(float(1).sub(smoothstep(0.96, 1, along)).mul(0.6).add(0.4))
     m.colorNode = color(tint).mul(depth.mul(bands).mul(grain).mul(ends).mul(this.level).mul(0.55))
     m.opacityNode = float(1)
+    softenParticle(m, .16)
     this.cone = new THREE.Mesh(geo, m)
     this.cone.renderOrder = 4
     const poolMat = addedLight(new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }))

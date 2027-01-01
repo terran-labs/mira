@@ -1,3 +1,4 @@
+import { softenParticle } from '../../fx/softDepth'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, attribute, cameraPosition, cameraWorldMatrix, float, modelWorldMatrixInverse,
@@ -17,7 +18,7 @@ import type { Ground } from './fire/hearth'
 /** The glow in the cold air. A family made again after a brush stroke keeps it (keepsakes.ts). */
 function airPaint() {
   const material = new THREE.MeshBasicNodeMaterial({
-    name: 'Cold air', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
+    name: 'Cold air', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   })
   applyCurve(material)
   const strength = uniform(0), clock = uniform(0)
@@ -53,6 +54,7 @@ function airPaint() {
     })
     return light
   })()
+  softenParticle(material, .48)
   return { material, strength, clock, dispose() { material.dispose() } }
 }
 

@@ -1,3 +1,4 @@
+import { softenParticle } from '../../../fx/softDepth'
 import * as THREE from 'three/webgpu'
 import { materialOpacity, normalView, normalWorld, positionViewDirection, smoothstep, vec3 } from 'three/tsl'
 import { nearestImage } from '../../../../shared/wrap'
@@ -41,6 +42,7 @@ export class BelugaRings {
       const silver = smoothstep(.14, .91, normalWorld.y)
       material.colorNode = vec3(.73, .91, 1).add(silver.mul(.64))
       material.opacityNode = materialOpacity.mul(rim.mul(.55).add(silver.mul(.34)).add(.055))
+      softenParticle(material, .08)
       const mesh = new THREE.Mesh(this.geometry, material)
       mesh.name = 'Beluga bubble ring'
       mesh.visible = false

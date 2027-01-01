@@ -2,6 +2,7 @@
  * All chargers share one instanced field and its refracted water half. The driver
  * sees a translucent centre, while an observer sees a short tip along the aim.
  */
+import { softenParticle } from '../fx/softDepth'
 import * as T from 'three/webgpu'
 import { Fn, If, attribute, cameraPosition, cameraViewMatrix, cameraWorldMatrix, cos, cross, dot, exp, float, floor, fract, inverseSqrt, max, mix, normalize, positionGeometry, positionWorld, sin, uniform, uniformArray, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../shared/params'
@@ -400,7 +401,7 @@ export class ChargeField {
       const res = evalChargeFor(half).toVar()
       m.colorNode = res.xyz
       m.opacityNode = res.w
-      m.fog = false
+      softenParticle(m, .24)
       return m
     }
     const mat = material('auto')

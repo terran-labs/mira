@@ -1,3 +1,4 @@
+import { softenParticle } from '../../fx/softDepth'
 import * as THREE from 'three/webgpu'
 import { Fn, If, attribute, clamp, float, materialColor, max, mix, positionView, select, sin, smoothstep, time, uv, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
@@ -879,5 +880,6 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
   const baseDensity = clamp(localThin.mul(0.34).add(foam.mul(0.66)).add(lipGlassy.mul(0.24)), 0, 0.97).mul(veilGap)
   const sheetDensity = mix(baseDensity, float(0.88), lipJoin.mul(topFeather).mul(0.55))
   material.opacityNode = edge.mul(sheetDensity)
+  softenParticle(material, .13)
   return material
 }

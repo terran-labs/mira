@@ -9,6 +9,7 @@
  * Strictly open-ocean gated via the ThermalVent sites placed by `thermalVents.ts` (#689).
  * WGSL f16/f32 and GLSL clean, <= 6 vertex buffers per mesh, mobile shadow-free for steady 60 FPS.
  */
+import { softenParticle } from '../../fx/softDepth'
 import * as T from 'three/webgpu'
 import {
   Fn,
@@ -783,6 +784,7 @@ export class VentFauna {
       .mul(float(1.0).sub(smoothstep(float(0.86), float(1.0), bLifeV)))
     this.bubbleMat.colorNode = bCol
     this.bubbleMat.opacityNode = bAlpha
+    softenParticle(this.bubbleMat, .065)
     applyCurve(this.bubbleMat)
 
     this.bubbleMesh = new T.Mesh(this.bubbleGeom, this.bubbleMat)

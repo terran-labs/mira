@@ -1,4 +1,5 @@
 /** The draft carries smoke and embers from the hearth through the natural vent in one draw. */
+import { softenParticle } from '../../../fx/softDepth'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, attribute, cameraWorldMatrix, cos, float, mix, modelWorldMatrixInverse,
@@ -130,6 +131,7 @@ function plumePaint() {
 
   material.colorNode = out.xyz
   material.opacityNode = out.w
+  softenParticle(material, .45)
   return { material, clock, nightU, shaftH, shafts, dispose() { material.dispose() } }
 }
 

@@ -7,6 +7,7 @@
  * - `WaterAmbience` is the water itself as the eye reads it: a backdrop that is bright toward
  *   the surface and deep below, and silt hanging in the volume, which shows depth and scale.
  */
+import { softenParticle } from '../../fx/softDepth'
 import * as THREE from 'three/webgpu'
 import { abs, attribute, clamp, cos, float, fract, length, mix, positionLocal, pow, sin, time, uv, vec2, vec3 } from 'three/tsl'
 
@@ -95,6 +96,7 @@ export class WaterAmbience {
     const twinkle = sin(time.mul(1.1).add(seed.y.mul(40))).mul(.3).add(.7)
     speck.colorNode = vec3(.62, .95, .92)
     speck.opacityNode = disc.mul(wrap).mul(twinkle).mul(.5)
+    softenParticle(speck, .09)
     this.motes = new THREE.Mesh(g, speck)
     this.motes.name = 'Silt'
     this.motes.frustumCulled = false

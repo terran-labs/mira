@@ -569,6 +569,15 @@ Daytime haze should leave mid-distance terrain readable. At night, mist is warm 
 
 ## 7. Photorealistic FX, Fire, Smoke, Energy, and Geometry-Matched Glows
 
+### Particle intersections
+
+- Give the entire visible particle room to move. Fit a spiral to the actual pillar faces, crossbeams and aperture at the generated scale. Allow for drift and the largest halo. Check the whole cycle from the side and through the opening.
+- Give embers a small hot centre, a coloured falloff and a faint outer glow that reaches zero inside the card. Fade both birth and death. A soft rim alone still leaves a straight cut where a wall crosses the card.
+- Finish every free sprite, point or quad with `softenParticle(material, metres)` after setting its blend and opacity. For a packed shader use `softParticleDepthFactor` from `src/fx/softDepth.ts` inside its visible branch. Fade to zero at contact. Fade ordinary coverage or additive light once. Fade premultiplied light and coverage together.
+- Use shared air once per segment and keep depth testing on. Register transparent world draws with `registerAcrossWater`, split mixed batches with `attachWaterHalf`, or document `waterSortExempt`. Clean up on disposal. Water writes no depth. Fade crossings against its local height or end the trajectory clear of the surface.
+- Use the shared opaque depth copy on WebGPU and WebGL at every preset. Preserve device safety gates, physical clearance and geometric feathering. Warm the final shader under cover. Inspect motion against foreground geometry and water on both backends.
+- A surface decal or diagram overlay can require contact or visibility through walls. Put `// soft-particle-exempt: <specific reason>` immediately above its material. A water sort exception does not exempt a particle from depth fading. See the [particle audit](PARTICLE-AUDIT.md) and `tests/fx/particle-intersections-2011.test.ts`.
+
 **A vehicle arrives as light, and stays light a while (owner, 8 December 2026, `#423`; `materialize.arrivalLead` and `materialize.xrayShare`).** "Also have the player's vehicle start materializing sooner while the camera is still transitioning towards the launch site, and have the vehicle be in an X-ray state longer while it is materializing. It looks super cool, and I want to play into it."
 
 - On entering a world the vehicle's arrival starts while the camera is still on its way down, `materialize.arrivalLead` seconds before it lands, so the glowing silhouette forms in the world as the camera glides in.

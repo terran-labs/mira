@@ -1,3 +1,4 @@
+import { softenParticle } from '../../fx/softDepth'
 import {applyInlineRideFade} from '../effects/rideVisibility'
 import {hotExposureNode} from './hotExposure'
 import * as T from 'three/webgpu'
@@ -17,7 +18,6 @@ function makeMaterial(): T.SpriteNodeMaterial {
   const rawAge=clock.sub(info.x).toVar(),age=rawAge.max(0).toVar(),unit=age.div(info.y).clamp(0,1).toVar()
   const alive=halo.max(rawAge.greaterThanEqual(0).and(age.lessThan(info.y)).select(1,0)).toVar()
   const m=new T.SpriteNodeMaterial({name:'Motor sparks',transparent:true,depthWrite:false,blending:T.AdditiveBlending})
-  m.fog=false
   // Halos stay put; sparks fly out along their launch velocity and fall in the vehicle frame.
   m.positionNode=attribute('sparkOrigin','vec3').add(attribute('sparkVelocity','vec3').mul(age).add(vec3(0,-GRAVITY*.5,0).mul(age.mul(age))).mul(spark))
   // Degenerate expired spark slots to 0x0 at the vertex stage so they rasterize zero fragments.
@@ -53,6 +53,7 @@ function makeMaterial(): T.SpriteNodeMaterial {
   })(vSparkMeta)
   m.colorNode=vSparkCol
   m.opacityNode=opacity
+  softenParticle(m, .045)
   return applyInlineRideFade(m,'additive')
 }
 

@@ -14,6 +14,7 @@
  * Zero bitmap textures, zero DynamicDrawUsage, zero WGSL reserved keywords, and every
  * transparent mesh registers cleanly with `WATER_RENDER_ORDER` via `registerAcrossWater`.
  */
+import { softenParticle } from '../../fx/softDepth'
 import * as THREE from 'three/webgpu'
 import {
   abs,
@@ -223,6 +224,7 @@ export function createBiosphereMistMaterial(clock: UniformFloat): THREE.MeshBasi
 
   mat.colorNode = mix(mistHue.mul(0.95), vec3(1.0, 1.0, 1.0), swirl.mul(0.35))
   mat.opacityNode = clamp(swirl.mul(bandMask).mul(edgeSoft).mul(0.26), 0.0, 0.30)
+  softenParticle(mat, .48)
   return mat
 }
 

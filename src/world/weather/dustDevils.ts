@@ -22,6 +22,7 @@
  * columns' screen area. Count by level is `weather.dustDevilCount` (PRESET_TABLE).
  * No collider and no force: nothing here touches a vehicle.
  */
+import { softenParticle } from '../../fx/softDepth'
 import * as THREE from 'three/webgpu'
 import {
   Fn, abs, atan, bufferAttribute, cameraPosition, clamp, cos, dot, exp, float, max, mix, normalize, positionGeometry,
@@ -364,6 +365,7 @@ export class DustDevils implements System {
       return clamp(u.mood.z.mul(through).mul(rise).mul(collar).mul(top).mul(body).mul(low).mul(rim).mul(dust).mul(alpha).mul(night), 0, DEVIL_SHADE.maxOpacity)
     })()
 
+    softenParticle(this.material, .9)
     this.material.colorNode = Fn(() => {
       const n = normalize(vNormal)
       const L = u.sunDir

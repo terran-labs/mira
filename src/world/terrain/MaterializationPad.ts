@@ -2,6 +2,7 @@
  * Arrival shimmer at the world's designated start. Graded sites also have a beveled
  * deck with procedural rings and a direction chevron. Rift lands on bare sand.
  */
+import { softenParticle } from '../../fx/softDepth'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, attribute, float, fract, smoothstep, uniform, uv, vec2, vec3,
@@ -186,6 +187,7 @@ export class MaterializationPad implements System {
     })()
     const moteColor = new THREE.Color(0x5ae8ff).lerp(new THREE.Color(1, 1, 1), 0.25)
     fxMat.colorNode = vec3(moteColor.r, moteColor.g, moteColor.b)
+    softenParticle(fxMat, .18)
     applyCurve(fxMat)
     this.fxMaterial = fxMat
 
