@@ -13,9 +13,9 @@ Runs inside `npm run test:tools`:
        - flipped_faces == 0
        - passed == True
   3. Verifies modular Base + Config-Delta GLB export (valid glTF binary magic, raw <= 1.0 MiB,
-     exact raw + gzip byte sizes) strictly in `/private/tmp/`.
+     exact raw + gzip byte sizes) in a temporary directory.
   4. Verifies the Zebra-Stripe reflection audit shader + 6-panel contact sheet renderer produces
-     a valid non-empty PNG strictly in `/private/tmp/` (cleaned up after verification).
+     a valid non-empty PNG in the same directory, cleaned up after verification.
 """
 from __future__ import annotations
 
@@ -211,8 +211,11 @@ class ClassAToolkitTests(unittest.TestCase):
             tmp_path = Path(tmp)
             driver = tmp_path / "smoke.py"
             driver.write_text(SMOKE_DRIVER, encoding="utf-8")
+            # Keep the tiny smoke render independent of GPU availability and cold Metal compilation.
             proc = subprocess.run(
-                [blender, "--background", "--factory-startup", "--python-exit-code", "1", "--python", str(driver), "--", str(BLENDER_DIR), str(tmp_path)],
+                [blender, "--background", "--factory-startup", "--threads", "4",
+                 "--python-exit-code", "1", "--python", str(driver), "--",
+                 str(BLENDER_DIR), str(tmp_path), "--cycles-device", "CPU"],
                 capture_output=True,
                 text=True,
                 timeout=120,
