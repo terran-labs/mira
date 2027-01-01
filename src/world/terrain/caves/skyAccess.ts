@@ -26,6 +26,7 @@
 import type { TerrainData } from '../generate'
 import { wrapDelta } from '../../../../shared/wrap'
 import { type CavernPlacement, centreline, chamberCentreS, floorAt, hasChamber, planDistance, tunnelEndS } from './cavernShape'
+import { deepHallShare, deepReachBoxes } from './deep/deepPlan'
 import { cavernRoofAt } from './cavernVolume'
 import { ACCESS_CELL, ACCESS_SEALED, MAX_SIDE, ROCK_MARGIN, gridDistanceAt, skyAccess, type AccessGrid } from './skyAccessParams'
 export * from './skyAccessParams'
@@ -58,7 +59,8 @@ export interface Enclosure {
    */
   column(s: number, t: number, wx: number, wz: number, out: ColumnSample): void
 }
-export interface ColumnSample { kind: ColumnKind; roof: number; crown?: number }
+/** `pace`: how many metres a metre of the way counts there for the daylight, 1 without it. A high hall carries light further than a passage. */
+export interface ColumnSample { kind: ColumnKind; roof: number; crown?: number; pace?: number }
 export const enum ColumnKind { Open = 0, Passage = 1, Rock = 2 }
 
 /** Where a grid sits and how big it is, known before it is built (for packing the texture up front). */
@@ -96,17 +98,17 @@ export function* buildEnclosureGridSteps(e: Enclosure, out: { grid?: AccessGrid 
   const n = ns * nt
   const d = new Float32Array(n), roof = new Float32Array(n)
   const terrain = { crown: new Float32Array(n), passage: new Uint8Array(n) }
-  const kind = new Uint8Array(n)
+  const kind = new Uint8Array(n), pace = new Float32Array(n).fill(1)
   const col: ColumnSample = { kind: ColumnKind.Open, roof: 0 }
   for (let j = 0; j < nt; j++) {
     const t = t0 + j * ACCESS_CELL
     for (let i = 0; i < ns; i++) {
       const s = s0 + i * ACCESS_CELL
       const wx = e.x + s * e.dirX - t * e.dirZ, wz = e.z + s * e.dirZ + t * e.dirX
-      col.crown = undefined
+      col.crown = undefined; col.pace = 1
       e.column(s, t, wx, wz, col)
       const k = j * ns + i
-      kind[k] = col.kind
+      kind[k] = col.kind; pace[k] = col.pace ?? 1
       roof[k] = col.roof - e.baseY
       if (col.crown !== undefined) {
         terrain.crown[k] = col.crown - e.baseY
@@ -136,7 +138,7 @@ export function* buildEnclosureGridSteps(e: Enclosure, out: { grid?: AccessGrid 
         if (ii < 0 || ii >= ns) continue
         const q = jj * ns + ii
         if (kind[q] !== ColumnKind.Passage) continue
-        const nd = dk + (di !== 0 && dj !== 0 ? DIAG : ACCESS_CELL)
+        const nd = dk + (di !== 0 && dj !== 0 ? DIAG : ACCESS_CELL) * (pace[k] + pace[q]) / 2
         if (nd < d[q]) { d[q] = nd; heap.push(q, nd) }
       }
     }
@@ -229,6 +231,9 @@ export function hasSkylightAt(c: CavernPlacement, s: number, t: number, wx: numb
 /** How far past a cavern's plan outline its walls' relief can leave the carved floor showing (m). */
 const FLOOR_PAST_PLAN = 2
 
+/** In a great hall daylight falls off over four times the way: a hall sixty metres across was black but for the least light, and read flat. */
+const HALL_PACE = 0.25
+
 /** A cavern placement (data.caverns: hillside caverns, through tunnels, sea caves and tide grottos, volcano chambers, lava tubes). */
 export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosure {
   const endS = Math.max(tunnelEndS(c), hasChamber(c) ? chamberCentreS(c) + c.chamberLong : 0)
@@ -284,6 +289,10 @@ export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosur
       tMin = Math.min(tMin, sk.t! - sk.radius); tMax = Math.max(tMax, sk.t! + sk.radius)
     }
   }
+  if (c.deep) {
+    const boxes = deepReachBoxes(c.deep, 0)
+    for (let i = 0; i < boxes.length; i += 4) { sMin = Math.min(sMin, boxes[i] - ROCK_MARGIN); tMin = Math.min(tMin, boxes[i + 1]); sMax = Math.max(sMax, boxes[i + 2] + ROCK_MARGIN); tMax = Math.max(tMax, boxes[i + 3]) }
+  }
   tMin -= ROCK_MARGIN; tMax += ROCK_MARGIN
   return {
     x: c.x, z: c.z, dirX: c.dirX, dirZ: c.dirZ, sMin, sMax, tMin, tMax, baseY: c.y,
@@ -293,7 +302,7 @@ export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosur
       const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
       // The hill covers a column when it stands a crown's height over the floor there: the same rule
       // that places the portal ("where the hill first covers the tunnel's crown").
-      const floor = floorAt(c, sc)
+      const floor = floorAt(c, sc, t)
       const covered = top - floor > c.tunnelHeight * 0.85
       const plan = planDistance(c, s, t)
       const inPlan = plan < 0.5
@@ -302,6 +311,7 @@ export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosur
       const skylight = covered && plan < 1.5 && hasSkylightAt(c, s, t, wx, wz, data.size)
       out.kind = !covered || skylight ? ColumnKind.Open : inPlan ? ColumnKind.Passage : ColumnKind.Rock
       out.roof = top
+      if (c.deep && inPlan) out.pace = 1 - (1 - HALL_PACE) * deepHallShare(c.deep, s, t)
       // The carved floor runs a little way under the walls. Halfway up
       // to the hill is well clear of that: the ground inside stays under it, the hill over it.
       if (out.kind !== ColumnKind.Open && plan < FLOOR_PAST_PLAN) out.crown = (floor + top) / 2

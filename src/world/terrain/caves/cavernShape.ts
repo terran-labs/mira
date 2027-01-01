@@ -11,6 +11,8 @@
 import { smoothstep } from '../noise'
 import { fanBed, poolFloor, springSurface, springSurfaces } from './springBed'
 import { wrapDelta } from '../../../../shared/wrap'
+import { type DeepPlan, deepFloorAt, deepLaneDistance, deepMiddle, deepPlanDistance, deepReachBoxes } from './deep/deepPlan'
+import { deepCavity } from './deep/deepRock'
 import { fbm3, noise3, smoothMax, smoothMin } from './field'
 
 /** A rectangle of the height grid as it was before the cavern was carved into it. */
@@ -313,6 +315,8 @@ export interface CavernPlacement {
   skylights?: CavernSkylight[]
   /** Grand Glacial Yeti home cave sanctuary & natural rock convection chimney metadata (#1272). */
   yetiSanctuary?: YetiCaveSanctuary
+  /** A great cave (#1999): passages, halls, ledges and pools as one plan with a floor of its own at every place. All its shape comes from here. */
+  deep?: DeepPlan
   /** Rear extension of a single-mouth cave, sharing one heightfield floor with the original route (#748). */
   descent?: {
     startS: number
@@ -478,6 +482,7 @@ export const CLEAR_LANE_TOP = 3.15
  * whole turnaround room counts as lane; and each side gallery from its fork to its pocket's centre.
  */
 export function clearLaneDistance(c: CavernPlacement, s: number, t: number): number {
+  if (c.deep) return deepLaneDistance(c.deep, s, t, CLEAR_LANE_HALF)
   const end = c.through || c.descent ? tunnelEndS(c) : hasChamber(c) ? chamberCentreS(c) : c.length
   const sc = s < -c.apron ? -c.apron : s > end ? end : s
   let d = Math.hypot(s - sc, t - centreline(c, sc))
@@ -680,6 +685,7 @@ export function toWorld(c: CavernPlacement, s: number, t: number, out: { x: numb
 
 /** Sideways position of the tunnel's centreline at `s`. */
 export function centreline(c: CavernPlacement, s: number): number {
+  if (c.deep) return deepMiddle(c.deep, s)
   if (c.through) {
     if (s <= 0 || s >= c.length) return 0
     const bell = Math.sin((s / Math.max(1, c.length)) * Math.PI)
@@ -700,8 +706,12 @@ function roundedRise(distance: number): number {
   return (distance + halfBlend) ** 2 / (4 * halfBlend)
 }
 
-/** Shared floor profile for the heightfield, rock mesh and collider. */
-export function floorAt(c: CavernPlacement, s: number): number {
+/**
+ * Shared floor profile for the heightfield, rock mesh and collider. A great cave (`deep`) has a floor of its own at every place, so it
+ * needs `t` too; without it the caller gets the middle of its first passage.
+ */
+export function floorAt(c: CavernPlacement, s: number, t?: number): number {
+  if (c.deep) return deepFloorAt(c.deep, s, t ?? deepMiddle(c.deep, s))
   const descent = c.descent
   const originalEnd = descent ? chamberCentreS(c) : c.length
   const along = roundedRise(s) - roundedRise(s - originalEnd)
@@ -792,6 +802,7 @@ export function cavernTotalLength(c: CavernPlacement): number {
  * rock's relief, so it is cheap and smooth.
  */
 export function planDistance(c: CavernPlacement, s: number, t: number): number {
+  if (c.deep) return deepPlanDistance(c.deep, s, t)
   const endS = tunnelEndS(c)
   const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
   const ds = s - sc
@@ -856,6 +867,7 @@ export function setPlanReachFilter(on: boolean): void { planReachFilter = on }
  */
 export function planReachBoxes(c: CavernPlacement, reach: number): number[] {
   const r = reach + PLAN_REACH_PAD
+  if (c.deep) return deepReachBoxes(c.deep, r)
   const out: number[] = []
   const everything = () => { out.push(-Infinity, -Infinity, Infinity, Infinity) }
   // The bore: within tunnelHalfAt's widest flare of a centreline that stays between 0 and its bends.
@@ -953,7 +965,7 @@ export function planReachSpan(
   out[1] = -Infinity
   if (!planReachFilter) { out[0] = -Infinity; out[1] = Infinity; return out }
   let first = 0
-  if (c) {
+  if (c && !c.deep) {
     first = 4
     const endS = tunnelEndS(c)
     const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
@@ -1182,6 +1194,12 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
   const hill = ground - y
   // High in the air nothing below can reach the surface.
   if (hill < -6) { out.value = hill; out.skin = 0; return out }
+  if (c.deep) {
+    const cavity = deepCavity(c.deep, c.seed, s, t, y - FLOOR_LIFT)
+    out.value = smoothMin(hill, cavity, 1.4)
+    out.skin = smoothstep(0.4, 2.2, cavity - hill)
+    return out
+  }
 
   // Tunnel: profiled opening on the floor, with upright walls below floor level and round ends.
   const endS = tunnelEndS(c)
@@ -1411,6 +1429,13 @@ export function rockFieldColumn(
   c: CavernPlacement, s: number, t: number, y0: number, voxel: number, ny: number,
   ground: number, out: Float32Array, start: number, stride: number,
 ): void {
+  if (c.deep) {
+    for (let j = 0, fi = start; j < ny; j++, fi += stride) {
+      const y = y0 + j * voxel, hill = ground - y
+      out[fi] = hill < -6 ? hill : smoothMin(hill, deepCavity(c.deep, c.seed, s, t, y - FLOOR_LIFT), 1.4)
+    }
+    return
+  }
   const endS = tunnelEndS(c)
   const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
   const ds = s - sc

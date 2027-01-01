@@ -84,7 +84,7 @@ export function cavernSunShare(data: TerrainData, c: CavernPlacement, sun: { x: 
   let total = 0
   const traceOpen = (s: number, t: number): boolean => {
     toWorld(c, s, t, _w)
-    const x0 = _w.x, z0 = _w.z, y0 = floorAt(c, s) + LIFT
+    const x0 = _w.x, z0 = _w.z, y0 = floorAt(c, s, t) + LIFT
     for (let d = STEP; d <= REACH; d += STEP) {
       const x = x0 + dx * d, y = y0 + dy * d, z = z0 + dz * d
       const ground = cavernRoofAt(data, c, x, z)

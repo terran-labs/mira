@@ -28,6 +28,7 @@ import {
   CAVERN_REACH, FLOOR_LIFT, VOLUME_HEADROOM, type CavernPlacement, type RockSample,
   centreline, floorAt, hasChamber, hasLiftedRockFloor, isVolcanoChamber, magmaBasinDrop, springProfile as springBed, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld, tunnelEndS,
 } from './cavernShape'
+import { deepHeights, deepReachBoxes } from './deep/deepPlan'
 import { noise3 } from './field'
 import { wrapDelta } from '../../../../shared/wrap'
 import { createSurfaceNetsStepper, fieldGradient, type NetMesh, type SurfaceNetsStepper } from './surfaceNets'
@@ -284,7 +285,14 @@ export function cavernGroundPlan(data: TerrainData, c: CavernPlacement): CavernG
     if (sk.t - pad < t0) t0 = sk.t - pad
     if (sk.t + pad > t1) t1 = sk.t + pad
   }
-  const minFloorY = c.through && c.exitY !== undefined ? Math.min(c.y, c.exitY) : floorAt(c, c.length)
+  const heights = c.deep ? deepHeights(c.deep) : null
+  if (c.deep) {
+    const boxes = deepReachBoxes(c.deep, VOLUME_MARGIN)
+    s0 = t0 = Infinity; s1 = t1 = -Infinity
+    for (let i = 0; i < boxes.length; i += 4) { s0 = Math.min(s0, boxes[i]); t0 = Math.min(t0, boxes[i + 1]); s1 = Math.max(s1, boxes[i + 2]); t1 = Math.max(t1, boxes[i + 3]) }
+    maxCavityH = Math.max(maxCavityH, heights!.high - c.y)
+  }
+  const minFloorY = heights ? heights.low : c.through && c.exitY !== undefined ? Math.min(c.y, c.exitY) : floorAt(c, c.length)
   const maxFloorY = c.through && c.exitY !== undefined ? Math.max(c.y, c.exitY) : c.y
   const y0 = minFloorY - 2.5
   // Extra vertical headroom on through-tunnels ensures steep mountain cliff cells straddling
@@ -613,7 +621,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           let skin = hillSkin
           let onFloor = false, underFloor = false
           const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
-          const floorY = floorAt(c, sc)
+          const floorY = floorAt(c, sc, t)
           if (hillSkin < 0.5) {
             const nearFloor = y < floorY + 0.3 && y > floorY - 0.3
             const belowFloor = y < floorY - 0.45

@@ -41,7 +41,7 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
     const p = toWorld(c, s, t, { x: 0, z: 0 })
     if (pool && Math.hypot(p.x - pool.x, p.z - pool.z) < pool.radius + radius + 0.45) return
     const x = p.x - c.centreX, z = p.z - c.centreZ
-    const floor = sample(x, z, floorAt(c, s), true, 1.15)
+    const floor = sample(x, z, floorAt(c, s, t), true, 1.15)
     if (!floor) return
     const y = floor.y + height * Math.sqrt(Math.max(0, 1 - ((s - hall.s) / a) ** 2 - ((t - hall.t) / b) ** 2))
     const roof = sample(x, z, y, false, 0.34 * height)

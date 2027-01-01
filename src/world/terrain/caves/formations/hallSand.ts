@@ -44,7 +44,7 @@ export function hallSand(c: CavernPlacement, rock: CavernRockMesh, room: Room, r
     const { s, t } = toLocal(c, p[3 * i] + c.centreX, p[3 * i + 2] + c.centreZ, local)
     const x = s - room.s, y = t - room.t
     if (Math.abs(x) > a + 2 || Math.abs(y) > b + 2) continue
-    const h = p[3 * i + 1] - floorAt(c, s)
+    const h = p[3 * i + 1] - floorAt(c, s, t)
     if (h < -2 || h > 2.2) continue
     const bin = Math.floor(x + a + 4) + stride * Math.floor(y + b + 4)
     if (n[3 * i + 1] < 0.48) {

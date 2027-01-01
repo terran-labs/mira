@@ -230,7 +230,7 @@ export function* planGlowWormSteps(
       const knot = noise(s0 / 1.6, t0 / 1.6, seed + 7)
       toWorld(c, s0, t0, _w)
       const sc = s0 < -c.apron ? -c.apron : s0 > endS ? endS : s0
-      const floor = floorAt(c, sc)
+      const floor = floorAt(c, sc, t0)
       const level = waterAt(_w.x, _w.z)
       const wet = level > floor + 0.05
       const want = perCell * shelter * drift * (0.12 + 0.88 * knot * knot) * (wet ? 1.7 : 1)
@@ -288,7 +288,7 @@ export function* planGlowWormSteps(
       const shelter = glowWormShelter(c, s, t)
       if (shelter <= 0 || planDistance(c, s, t) > -0.4) continue
       const { x, z } = toWorld(c, s, t, _w)
-      const floor = floorAt(c, Math.min(endS, Math.max(-c.apron, s)))
+      const floor = floorAt(c, Math.min(endS, Math.max(-c.apron, s)), t)
       const level = waterAt(x, z), wet = level > floor + 0.05
       const tile = yield* drawn.over(s, t)
       if (!tile.roofOver(s, t, wet ? Math.max(floor + 1.2, level + OVER_WATER) : floor + 1.2, _roof)) continue

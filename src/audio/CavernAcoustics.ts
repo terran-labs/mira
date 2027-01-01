@@ -24,6 +24,7 @@ import {
   planDistance,
   toLocal,
 } from '../world/terrain/caves/cavernShape'
+import { deepRoofAt } from '../world/terrain/caves/deep/deepPlan'
 import { isSeaCavern, isSubmergedCavern } from '../world/terrain/caves/seaCaveLayout'
 import { IdlePlug, unit } from './Engine'
 import { kRate } from './kRate'
@@ -113,8 +114,8 @@ export function cavernAcousticsAt(
     const planFactor = smoothstep(3.5, -1.5, planDist)
     if (planFactor <= 0) continue
 
-    const floor = floorAt(c, s)
-    let crown = floor + c.tunnelHeight
+    const floor = floorAt(c, s, t)
+    let crown = c.deep ? Math.max(floor + 3, deepRoofAt(c.deep, s, t)) : floor + c.tunnelHeight
     let chamberProx = 0
     const withChamber = hasChamber(c)
     if (withChamber) {
@@ -309,8 +310,8 @@ export function seaCaveEnclosureAt(
     const planFactor = smoothstep(3.0, -1.5, planDist)
     if (planFactor <= best) continue
 
-    const floor = floorAt(c, s)
-    let crown = floor + c.tunnelHeight
+    const floor = floorAt(c, s, t)
+    let crown = c.deep ? Math.max(floor + 3, deepRoofAt(c.deep, s, t)) : floor + c.tunnelHeight
     const withChamber = hasChamber(c)
     if (withChamber) {
       const cs = chamberCentreS(c)

@@ -463,7 +463,7 @@ function reachesLane(c: CavernPlacement, f: CaveFind, g: FindGeometryData): bool
     toLocal(c, wx, wz, laneLocal)
     if ((laneLocal.s - anchor.s) ** 2 + (laneLocal.t - anchor.t) ** 2 < safe * safe &&
       Math.abs(laneLocal.t - centreline(c, Math.max(-c.apron, Math.min(end, laneLocal.s)))) >= CLEAR_LANE_HALF) return false
-    return clearLaneDistance(c, laneLocal.s, laneLocal.t) < CLEAR_LANE_HALF && wy - floorAt(c, laneLocal.s) < CLEAR_LANE_TOP
+    return clearLaneDistance(c, laneLocal.s, laneLocal.t) < CLEAR_LANE_HALF && wy - floorAt(c, laneLocal.s, laneLocal.t) < CLEAR_LANE_TOP
   }
   const P = g.positions
   for (let i = 0; i < P.length; i += 3) if (inside(P[i], P[i + 1], P[i + 2])) return true
@@ -619,7 +619,7 @@ function reserveFinds(data: TerrainData, c: CavernPlacement, order: FindFamily[]
         const gallery = branches.findIndex(p => branchPlanDistance(p, s, t) <= 1)
         const seed = hash2(i, j, c.seed)
         const hall = hasChamber(c) && ((s - s0) / c.chamberLong) ** 2 + ((t - t0) / c.chamberWide) ** 2 < 1.25
-        cells.push({ s, t, x: point.x - c.centreX, z: point.z - c.centreZ, seed, gallery, floor: floorAt(c, Math.min(s, c.length)),
+        cells.push({ s, t, x: point.x - c.centreX, z: point.z - c.centreZ, seed, gallery, floor: floorAt(c, Math.min(s, c.length), t),
           rank: hash2(i, j, c.seed ^ 0x724) / 0x100000000 + (wall - 0.5) ** 2 - (hall ? 1 : 0) })
       }
     }
@@ -679,7 +679,7 @@ function attachments(c: CavernPlacement, rock: CavernVolume['rock'], site: FindC
     nx /= nl; ny /= nl; nz /= nl
     toLocal(c, x + c.centreX, z + c.centreZ, local)
     if (local.s < c.portal + 6 || (c.through && c.exitPortal !== undefined && local.s > c.exitPortal - 6)) continue
-    const h = y - floorAt(c, Math.max(0, Math.min(c.length, local.s)))
+    const h = y - floorAt(c, Math.max(0, Math.min(c.length, local.s)), local.t)
     const deepPocket = c.descent?.cathedral ? c.branches?.at(-1) : undefined
     const inCathedral = Boolean(deepPocket && branchPlanDistance(deepPocket, local.s, local.t) <= 3)
     // Where each family is seen best: geodes and slabs on walls at headlight height, clusters

@@ -110,7 +110,7 @@ function candidateCells(c: CavernPlacement, allBranches: readonly CavernBranch[]
         const salt = pockets[gallery] ?? c.seed
         const lane = clearLaneDistance(c, s, t)
         const x = world.x - c.centreX, z = world.z - c.centreZ
-        const floor = floorAt(c, Math.min(s, end))
+        const floor = floorAt(c, Math.min(s, end), t)
         const overLane = lane < CLEAR_LANE_HALF + 0.9
         if (d > -3 && lane >= CLEAR_LANE_HALF + 1.25) {
           const seed = hash2(i, j, salt ^ 0x6c8e9cf5)

@@ -19,7 +19,7 @@ export function buildHallFloor(
   function ground(s: number, t: number) {
     if (clearLaneDistance(c, s, t) < CLEAR_LANE_HALF + 0.65) return
     toWorld(c, s, t, point)
-    return sample(point.x - c.centreX, point.z - c.centreZ, floorAt(c, s), true, 1.25)
+    return sample(point.x - c.centreX, point.z - c.centreZ, floorAt(c, s, t), true, 1.25)
   }
   function vertex(hit: RockHit, lift: number) {
     if (lift < 0) bd.roots.push(bd.pos.length, hit.nx, hit.ny, hit.nz, 1)

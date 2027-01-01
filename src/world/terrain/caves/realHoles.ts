@@ -27,6 +27,7 @@
 import type { TerrainData } from '../generate'
 import { wrapDelta } from '../../../../shared/wrap'
 import { CAVERN_REACH, FLOOR_LIFT, type CavernPlacement, type RockSample, springBed, floorAt, outsidePlanReach, planDistance, planReachBoxes, rockField, toLocal } from './cavernShape'
+import { deepFloorUnder, deepRoofAt } from './deep/deepPlan'
 import { isSeaCavern } from './seaCaveLayout'
 import type { InsetCells } from './cavernVolume'
 
@@ -160,7 +161,7 @@ export function surfaceField(data: TerrainData, c: CavernPlacement, x: number, z
   // Ground at or below the tunnel's floor is ground, not an opening: in front of a mouth the hill falls
   // away under the floor's height, the tunnel's profile is air over it, and cutting it would leave
   // nothing under a wheel (measured: Mire 944053 cavern 2, 2 to 6 m before its east mouth).
-  if (dy <= 0 && h + dy <= floorAt(c, fieldLocal.s) + FLOOR_LIFT) return v > FLOOR_FIELD ? v : FLOOR_FIELD
+  if (dy <= 0 && h + dy <= floorAt(c, fieldLocal.s, fieldLocal.t) + FLOOR_LIFT) return v > FLOOR_FIELD ? v : FLOOR_FIELD
   return v
 }
 
@@ -219,7 +220,7 @@ function cellChanged(
     // at or below the floor surfaceField clamps both tests to solid ground.
     toLocal(c, x, z, local)
     const h = terrainSurfaceAt(data, x, z)
-    const floor = floorAt(c, local.s) + FLOOR_LIFT
+    const floor = floorAt(c, local.s, local.t) + FLOOR_LIFT
     if (h <= floor) continue
     const under = h - PROBE <= floor ? FLOOR_FIELD : rockField(c, local.s, local.t, h - PROBE, h, sample).value
     if (under < 0) return true // air under the surface: an opening
@@ -357,7 +358,7 @@ function assembleSkinForCells(
     const h = terrainSurfaceAt(data, x, z)
     for (const c of cutCaverns) {
       toLocal(c, x, z, fieldLocal)
-      const grade = floorAt(c, fieldLocal.s) + FLOOR_LIFT
+      const grade = floorAt(c, fieldLocal.s, fieldLocal.t) + FLOOR_LIFT
       if (Math.abs(h - grade) < 0.08 && planDistance(c, fieldLocal.s, fieldLocal.t) < 0) {
         pos[v * 3 + 1] = grade - 0.32
         break
@@ -856,10 +857,10 @@ export function supportBelowAt(data: TerrainData, x: number, y: number, z: numbe
     }
     const pd = planDistance(c, supportLocal.s, supportLocal.t)
     if (pd > c.clearRadius) continue
-    const floor = springBed(c, wx, wz, floorAt(c, supportLocal.s) + FLOOR_LIFT)
+    const floor = springBed(c, wx, wz, (c.deep ? deepFloorUnder(c.deep, supportLocal.s, supportLocal.t, y) : floorAt(c, supportLocal.s)) + FLOOR_LIFT)
     let inCavity = pd <= 0
     if (!inCavity && pd <= CAVITY_WALL_REACH && floor <= h + 0.15) {
-      const maxCrown = floor + Math.max(c.tunnelHeight, c.chamberHeight) + 2.5
+      const maxCrown = (c.deep ? Math.max(floor + c.tunnelHeight, deepRoofAt(c.deep, supportLocal.s, supportLocal.t)) : floor + Math.max(c.tunnelHeight, c.chamberHeight)) + 2.5
       if (y >= floor - 2.0 && y <= maxCrown) {
         const probeY = y > floor + 0.4 ? y : floor + 0.4
         // Pass ground >= probeY + 6 so hill = ground - probeY stays deep inside rock and

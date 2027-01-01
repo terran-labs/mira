@@ -154,6 +154,8 @@ const SOFT = 3
 /** A hall's floor goes on this far into the passages that open from it, metres. */
 const DOOR = 6
 
+/** The heap of broken rock at the foot of a ledge: how far it runs out and how high it stands against the wall, metres. */
+const FOOT = 4.5, FOOT_UP = 3
 /** The floor comes down to a pool's shore over this many metres. */
 const SHORE = 5
 
@@ -212,6 +214,8 @@ export function deepPlace(plan: DeepPlan, s: number, t: number, out: DeepPlace):
     const shore = y + (p.surface + 0.12 - y) * smooth(-SHORE, 0, at.shore)
     y = shore - (at.shore > 0 ? poolDepth(p, s, t) + 0.12 * smooth(0, 1, at.shore) : 0)
   }
+  // Broken rock lies at the foot of a ledge and of a ramp: a car that misses its jump slides off it, where a square corner held it.
+  if (out.rockEdge > 0 && out.rockEdge < FOOT && out.rock > y + 1) { const k = 1 - out.rockEdge / FOOT; y += Math.min(FOOT_UP, 0.45 * (out.rock - y)) * k * k }
   out.base = y
   return out
 }
@@ -239,6 +243,44 @@ export function deepLaneDistance(plan: DeepPlan, s: number, t: number, lane: num
   }
   for (const l of plan.ledges) best = Math.min(best, boxDistance(l, s, t, 2) + lane)
   return best
+}
+
+/** Where the floor lies for a body at height `y`: under a ledge's brow, where the rock stands back from its edge, that is the floor below and not the ledge above. */
+export function deepFloorUnder(plan: DeepPlan, s: number, t: number, y: number): number {
+  deepPlace(plan, s, t, place)
+  return place.rockEdge < 0 && place.rock > place.base && !(place.rockEdge > -2.5 && y < place.rock - 0.6) ? place.rock : place.base
+}
+/** The roof over a place, without its relief; -Infinity where there is no room. */
+export function deepRoofAt(plan: DeepPlan, s: number, t: number): number {
+  deepPlace(plan, s, t, place)
+  let roof = -Infinity
+  for (const h of plan.halls) for (const v of h.vaults) roof = Math.max(roof, vaultRoof(v, s, t))
+  for (let i = 0; i < place.tubes; i++) { const u = place.tube[4 * i] / place.tube[4 * i + 1]; if (u < 1) roof = Math.max(roof, place.tube[4 * i + 3] + place.tube[4 * i + 2] * Math.sqrt(1 - u * u)) }
+  return roof
+}
+/** How much a place belongs to a hall, 0 in a passage and 1 inside. */
+export function deepHallShare(plan: DeepPlan, s: number, t: number): number { return smooth(4, -4, deepPlace(plan, s, t, place).hall) }
+/** The middle of the first passage at `s`: what a caller gets that knows only the metre along the cave. */
+export function deepMiddle(plan: DeepPlan, s: number): number {
+  const n = plan.ways[0].nodes
+  for (let i = 1; i < n.length; i++) if (n[i].s >= s) { const a = n[i - 1], k = (s - a.s) / (n[i].s - a.s || 1); return a.t + (n[i].t - a.t) * Math.max(0, k) }
+  return n[n.length - 1].t
+}
+/** The lowest floor and the highest roof of a plan. */
+export function deepHeights(plan: DeepPlan): { low: number; high: number } {
+  let low = Infinity, high = -Infinity
+  for (const w of plan.ways) for (const n of w.nodes) { low = Math.min(low, n.y); if (w.kind === 'tube') high = Math.max(high, n.y + n.height) }
+  for (const h of plan.halls) { low = Math.min(low, h.floor); for (const v of h.vaults) high = Math.max(high, v.top) }
+  for (const p of plan.pools) low = Math.min(low, p.surface - p.depth)
+  return { low, high }
+}
+/** The plan with every height moved by `up`. */
+export function raisePlan(plan: DeepPlan, up: number): DeepPlan {
+  return {
+    ways: plan.ways.map(w => ({ ...w, nodes: w.nodes.map(n => ({ ...n, y: n.y + up })) })), ledges: plan.ledges.map(l => ({ ...l, y: l.y + up })),
+    halls: plan.halls.map(h => ({ ...h, floor: h.floor + up, vaults: h.vaults.map(v => ({ ...v, base: v.base + up, top: v.top + up })), levels: h.levels.map(l => ({ ...l, y: l.y + up })) })),
+    pools: plan.pools.map(p => ({ ...p, surface: p.surface + up })), falls: plan.falls.map(f => ({ ...f, lip: f.lip + up, foot: f.foot + up })), shafts: plan.shafts.map(s => ({ ...s, from: s.from + up })),
+  }
 }
 
 /** Boxes [s0, t0, s1, t1] that hold every place whose plan distance is under `reach`. */

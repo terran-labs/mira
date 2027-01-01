@@ -255,7 +255,7 @@ function laneScale(
     }
     toLocal(c, wx, wz, _loc)
     const sc = _loc.s < -c.apron ? -c.apron : _loc.s > endS ? endS : _loc.s
-    const planned = floorAt(c, sc)
+    const planned = floorAt(c, sc, _loc.t)
     if (!anchorY && wy < planned + 0.32) continue
     // The original 45 cm allowance already covers the rock floor's lift.
     // A carved shoulder can rise farther into the lane (#1383, Alpine 7).
