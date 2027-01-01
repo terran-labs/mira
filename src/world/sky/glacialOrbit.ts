@@ -1,15 +1,22 @@
 /** Glacial's distant light and high ice clouds. All lengths here are in drawn planet radii. */
 import { smoothstep } from './skyMath'
 
-export const TWILIGHT_START = -0.47
-export const TWILIGHT_END = 0.52
-export const SEA_NIGHT = [0.013, 0.037, 0.096] as const
-export const SEA_DAY = [0.052, 0.119, 0.205] as const
-export const AURORA_TOP = 1.085
+export const TWILIGHT_START = -0.72
+export const TWILIGHT_END = 0.57
+export const SEA_NIGHT = [0.004, 0.012, 0.048] as const
+export const SEA_DAY = [0.018, 0.068, 0.17] as const
+export const AURORA_TOP = 1.055
 
-/** Start above tall terrain. Flight changes the drawn radius as the camera climbs. */
-export function orbitalShare(height: number, radius: number): number {
-  return radius > 0 ? smoothstep(0.35, 1.35, height / radius) : 0
+/** Measure height against the surface radius. The drawn flight radius can grow
+ * faster than altitude while climbing. Keep local shading on high roads. */
+export function orbitalShare(height: number, surfaceRadius: number, flight = 1): number {
+  return surfaceRadius > 0 ? smoothstep(0, 0.20, flight) * smoothstep(0.22, 2.13, height / surfaceRadius) : 0
+}
+
+/** The lead lips stop resolving during initial ascent, well before orbital light.
+ * Flight progress includes clearance above local ground, even on a high road. */
+export function shoreVisibility(flight: number): number {
+  return 1 - smoothstep(0.003, 0.075, flight)
 }
 
 export function polarEmission(activity: number, strength: number, orbit: number): number {

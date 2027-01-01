@@ -13,6 +13,7 @@ import {
   CONVERGENCE_STYLES,
   angularSeparation,
   convergenceAlignment,
+  getConvergenceFramingAzimuth,
   miraSkyApi,
   resetSkyConvergence,
   resolveConvergenceStyle,
@@ -23,6 +24,7 @@ import {
   GLACIAL_RING_SCALE,
   GLACIAL_SKY_RING_ARCH_LAT_DEG,
   GLACIAL_SKY_RING_CASSINI,
+  GLACIAL_SKY_RING_CONVERGENCE_OFFSET_DEG,
   GLACIAL_SKY_RING_ENCKE,
   GLACIAL_SKY_RING_INNER,
   GLACIAL_SKY_RING_OUTER,
@@ -79,6 +81,35 @@ describe('organic asymmetric planetary convergence and canonical Glacial ice rin
         radius: b.radius,
         ringStrength: b.ringStrength ?? 0,
       })))
+    }
+  })
+
+  it.each([82.59, null])('keeps the arch off all three discs at convergence bearing %s', azimuthDeg => {
+    const settings = { azimuthDeg, elevationDeg: 30, tiltDeg: 14, spanScale: 0.72, sizeScale: 1.06 }
+    const sun: Vec3 = [0, 0, 0]
+    const scale = params.get('sky.celestialScale')!.value
+    try {
+      params.set('sky.celestialScale', 0.24)
+      miraSkyApi.setConvergence(1, settings)
+      const worlds = surfaceSky('ice', 2400, 23.5, 50, 0, sun, 0)
+      const axis = glacialSkyRingState(GLACIAL_TERRAIN_LOOK_INDEX, 0, 1, getConvergenceFramingAzimuth(sun))
+      expect(worlds).toHaveLength(3)
+      for (const body of worlds) {
+        const [x, y, z] = body.direction
+        const h = Math.hypot(x, z)
+        // Test the centre and points on the apparent limb in its own tangent plane.
+        for (let i = -1; i < 32; i++) {
+          const a = i * Math.PI / 16
+          const r = i < 0 ? 0 : body.radius
+          const side = Math.sin(r) * Math.cos(a) / h
+          const up = Math.sin(r) * Math.sin(a) / h
+          const forward = Math.cos(r) - up * y
+          const dir: Vec3 = [x * forward - z * side, y * Math.cos(r) + h * h * up, z * forward + x * side]
+          expect(sampleGlacialSkyRing(dir, sun, axis).hit, body.id).toBe(false)
+        }
+      }
+    } finally {
+      params.set('sky.celestialScale', scale)
     }
   })
 
@@ -176,7 +207,7 @@ describe('organic asymmetric planetary convergence and canonical Glacial ice rin
     // sky.glacialRing = 0 suppresses Glacial's overhead arch cleanly (kill-switch & Pixel GPU off arm).
     const suppressed = glacialSkyRingState(GLACIAL_TERRAIN_LOOK_INDEX, 0, 1, 0, 0)
     expect(suppressed[3]).toBe(0)
-    const azRad = (22 * Math.PI) / 180
+    const azRad = GLACIAL_SKY_RING_CONVERGENCE_OFFSET_DEG * Math.PI / 180
     const sunDay: Vec3 = [0, 0.7, 0.714]
     const makeDir = (elevDeg: number): Vec3 => {
       const e = (elevDeg * Math.PI) / 180

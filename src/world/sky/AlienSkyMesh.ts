@@ -2173,7 +2173,7 @@ export class AlienSkyMesh extends Mesh {
           const blend = atmoU.derived3.w as N
           const ground = mix(atmoU.ground, surface.mul(daylight), blend).toVar()
           If(iceLight.x.greaterThan(0), () => {
-            ground.assign(glacialLight(ground, surface, dot(normal, sunDir), tile.xy.add(offset), false))
+            ground.assign(glacialLight(ground, tile.xy.add(offset)))
           })
           texColor.addAssign(ground.mul(Fex))
         })
@@ -2362,7 +2362,7 @@ export class AlienSkyMesh extends Mesh {
         })
         // Glacial's own canonical translucent icy planetary ring arch sweeps above Glacial's air
         // and sun glare, in front of stars and distant neighbour planets (uniform + skyNeed guarded).
-        glacialSkyRingNode(texColor, direction, sunDir, this.glacialRingAxis, Fex, bodyBg, bodyGlare, night, open, bodyVis, skyNeed)
+        glacialSkyRingNode(texColor, direction, sunDir, this.glacialRingAxis, Fex, bodyBg, bodyGlare, night, open, bodyVis, skyNeed, this.starExposure, hash3)
       })
 
       const celestial = texColor.sub(beforeBodies).toVar()

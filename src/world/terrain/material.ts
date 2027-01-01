@@ -3563,7 +3563,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0 })
   const setupOutput = material.setupOutput
   material.setupOutput = function (builder, output) {
-    return setupOutput.call(this, builder, biomeGlacial ? orbitalSurface(output) : output)
+    return setupOutput.call(this, builder, biomeGlacial
+      ? orbitalSurface(output, undefined, { normal: surfaceNormal, height: p.y.sub(sea) })
+      : output)
   }
   if (clipmap) setTerrainSkyHeight(material, clipmap.nativeHeight)
   useAdaptiveRoughEnvironment(material, 0.84)

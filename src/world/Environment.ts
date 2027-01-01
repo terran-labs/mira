@@ -44,8 +44,8 @@ import { VisualDayClock } from './sky/visualDayClock'
 import { bindDayClock, currentDeclination, currentHour, dayNow, planetDayLength, surfaceObserver } from './sky/dayCycle'
 import { setBodyDisc } from './sky/bodyDisc'
 import { MAX_CELESTIAL_BODIES, createSolarEclipseState, getConvergenceFramingAzimuth, getConvergenceFramingVersion, skyConvergence, skyConvergenceStyle, solarOccultation, sunAngularRadius, surfaceSky, updateSkyConvergenceLive, type CelestialKind } from './sky/ephemeris'
-import { orbitalShare, polarEmission } from './sky/glacialOrbit'
-import { iceLight, iceWeather } from './sky/glacialOrbitNodes'
+import { orbitalShare, polarEmission, shoreVisibility } from './sky/glacialOrbit'
+import { iceLight, iceShore, iceWeather } from './sky/glacialOrbitNodes'
 import { glacialSkyRingState } from './sky/glacialSkyRing'
 import { ECLIPSE_AURORA_ACTIVITY, ECLIPSE_ZENITH_TINT, eclipseHorizonColor, eclipseLive, eclipseTwilightAmbientFill, evaluateSolarEclipse, resetEclipseLive, type EclipseResponse } from './sky/eclipse'
 import { currentPlanet } from './planets'
@@ -84,7 +84,7 @@ import { LightTurn, type Numbers } from './arch/crossingTurn'
 import { cascadeFar, cascadeNormalBias, casterHeight, lowSunShadow, shadowFloor, shadowLight, sunShadowFade } from './lowSunShadow'
 import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, updateFogLighting, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog, type FogLayers } from './weather/fog'
 import { horizonHaze } from './weather/haze'
-import { curveFactor, curveOffset, getWorldLowest, lowestHeight, setWorldLowest } from './curve'
+import { curveFactor, curveOffset, curveParam, curveRadius, flightProgress, getWorldLowest, lowestHeight, setWorldLowest } from './curve'
 import { wrapDelta } from '../../shared/wrap'
 import { applyFireCosmicVault, FIRE_COSMIC_VAULT, fireClearFillBoost, fireCosmicState, fireLowSunFillScale, fireStormCharge, fireVaultHorizonShare, fireVolcanicDeckMultipliers, GLOW_REFERENCE_EXPOSURE, ringAxis, seedShift, skySeed, volcanicLight, volcanicSky } from './weather/volcanicSky'
 import { seaLevel } from './seaLevel'
@@ -1375,7 +1375,8 @@ export function createEnvironment(
     // Everywhere else the optics are off and the disc, the wisps and every tint are as shipped.
     if (!terrainLookForSky) terrainLookForSky = params.get('terrain.look')
     const lookForRing = Number(terrainLookForSky?.value ?? 2)
-    const glacialRing = glacialSkyRingState(lookForRing, P.sunAzimuth.value, convNow, getConvergenceFramingAzimuth(), skyGlacialRing.value)
+    const bearing = convNow > 0 ? getConvergenceFramingAzimuth(sun) : null
+    const glacialRing = glacialSkyRingState(lookForRing, P.sunAzimuth.value, convNow, bearing, skyGlacialRing.value)
     sky.glacialRingAxis.value.set(glacialRing[0], glacialRing[1], glacialRing[2], glacialRing[3])
     marsSky = marsSkyActive(lookForRing, skyMarsRealism.value)
     marsSettings.warmth = skyMarsDustWarmth.value; marsSettings.blueNoon = skyMarsBlueNoon.value
@@ -1401,8 +1402,10 @@ export function createEnvironment(
     // The planet's shell of air. Off, `atmoLive.on` is 0 and nothing else of it is read.
     const planetary = skyPlanetaryAtmo.value > 0
     const terminator = planetary && skyOrbitalTerminator.value > 0
-    const iceOrbit = terminator && lookForRing === 4 && curveFactor() > 0
-      ? orbitalShare(camera.y, 1 / curveFactor()) : 0
+    const iceFlight = lookForRing === 4 && curveFactor() > 0 ? flightProgress() : 0
+    iceShore.value = shoreVisibility(iceFlight)
+    const iceOrbit = terminator && iceFlight > 0
+      ? orbitalShare(camera.y, curveRadius(_terrain.size, curveParam.value), iceFlight) : 0
     atmo.local = atmoLive.local = terminator ? 1 : 0
     groundFar ??= game.camera.far
     setFar(orbitFar(groundFar, camera.y, P.skyAtmoHeight.value, planetary))
@@ -2782,6 +2785,7 @@ export function createEnvironment(
       if (groundFar !== undefined) setFar(groundFar)
       deferTextureDispose(sky.orbitMap)
       iceLight.value.set(0, 1, 0, 0)
+      iceShore.value = 1
       atmoLive.on = 0
       atmoLive.local = 0
       atmoLive.daylightLift = 0
