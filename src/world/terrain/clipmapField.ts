@@ -1159,7 +1159,9 @@ export class ClipmapField {
                 .mul(float(1).sub(smoothstep(ROAD_SHOULDER, ROAD_SHOULDER + width, road)))
                 .mul(float(1).sub(smoothstep(width, 2 * width, rise.abs())))
                 .mul(float(1).sub(smoothstep(0.08, 0.35, scale.sub(1).abs())))
-              const grade = rise.div(road.sub(ROAD_FLAT_HALF).max(width * 0.65))
+              // A fixed run keeps a falling bank from turning grassy again
+              // when the horizontal distance grows faster than its drop.
+              const grade = rise.mul(1 / (width * 0.65))
               grad.assign(mix(grad, side.mul(grade), weight))
             })
             if (this.microInGraph || this.microGain.value > 0) grad.addAssign(micro.yz.toVarying())
