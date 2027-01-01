@@ -13,8 +13,12 @@ import { ReyDrape } from './drape'
 import { ReyMotion, type ReyMotionInput } from './motion'
 import { pickReyEnergyHex, REY_SHOULDER_Y } from './params'
 import { buildSculpt } from './sculpt'
+import { Rebreather } from './rebreather'
+import { SwimPose } from './swimPose'
 
 export interface ReyPoseInput extends ReyMotionInput {
+  readonly diving?: boolean
+  readonly waterDepth?: number
   readonly grab?: number
   readonly sweep?: number
   readonly climb?: Pick<LedgeCatch, 'lip' | 'forward' | 'time'>
@@ -136,6 +140,8 @@ export class ReyRig {
     this.leftArm.shoulder, this.leftArm.elbow, this.leftArm.wrist,
     this.rightArm.shoulder, this.rightArm.elbow, this.rightArm.wrist]
 
+  readonly rebreather = new Rebreather(this.pelvis)
+  readonly swimPose = new SwimPose()
   private readonly motion = new ReyMotion()
   private braced = false
   private release?: { age: number; angles: T.Quaternion[]; hips: T.Vector3; eye: T.Vector3 }
@@ -233,6 +239,7 @@ export class ReyRig {
 
   private show(index: number, visible: boolean): void {
     const { sculpt, drape } = this.views[index]
+    if (index === 0) this.rebreather.object.visible = visible
     sculpt.setVisible(visible)
     if (drape) drape.object.visible = visible
   }
@@ -268,6 +275,8 @@ export class ReyRig {
     this.launcher.shell.color.set(armor)
     this.launcher.core.color.set(energy)
     this.launcher.core.emissive.set(energy)
+    this.rebreather.light.color.set(energy)
+    this.rebreather.light.emissive.set(energy)
     return energy
   }
 
@@ -484,6 +493,7 @@ export class ReyRig {
     const { sculpt, drape } = this.views[this.level]
     const boardBlend = Number.isFinite(p.boardBlend) ? p.boardBlend : 0
     this.grip = 0
+    this.swimPose.apply(p, this)
     // Keep the camera on the locomotion pose, before the cosmetic offsets.
     this.rideEye.set(0, .255, -.14)
       .applyQuaternion(this.head.quaternion).add(this.head.position)
@@ -518,6 +528,15 @@ export class ReyRig {
       if (!w) this.release = undefined
     }
     p.overlay?.()
+    const grip = this.rebreather.update(p, this)
+    if (grip) {
+      const unit = this.rebreather.object
+      unit.localToWorld(this.contact.set(-.082, -.032, -.012))
+      unit.getWorldQuaternion(this.turnHand)
+      this.pole.set(-1, -.65, .2)
+      this.plant(this.leftArm, grip)
+      this.gripLeft = Math.max(this.gripLeft, .8 * grip)
+    }
     this.setCollarLight(p.shield ?? 0)
     this.skin(sculpt, boardBlend)
     if (this.transferGather > 0 || this.transferTail !== 0 || this.transferLift > 0) {
@@ -575,6 +594,7 @@ export class ReyRig {
 
   dispose(): void {
     this.lastPose = undefined
+    this.rebreather.dispose()
     this.launcher.barrel.traverse(part => {
       if (part instanceof T.Mesh) { part.geometry.dispose(); part.material.dispose() }
     })

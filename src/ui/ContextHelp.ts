@@ -52,6 +52,7 @@ export interface HelpEntry {
 
 /** What the stack reads about play, each frame. */
 export interface HelpState {
+  readonly swimming?: boolean
   /** The driven vehicle's kind; null when none is driven. */
   readonly kind: string | null
   readonly touch: boolean
@@ -136,7 +137,10 @@ export function helpEntries(s: HelpState): HelpEntry[] {
   if (s.daydream) { out.push({ id: 'daydream', kind: 'keys', priority: 100, caps: CAPS_EMPTY, text: 'Daydreaming', quiet: true }); return out }
   if (s.nearPad) out.unshift({ id: 'vehicles', kind: 'keys', priority: 30, caps: s.touch ? CAPS_EMPTY : CAPS_V, text: 'Switch vehicle', action: 'vehicles' })
   if (!s.kind || s.tipsDisabled) return out
-  if (s.kind === 'rey' && !s.zorbed && s.touch) {
+  if (s.kind === 'rey' && !s.zorbed && s.swimming) {
+    out.push({ id: 'rey.dive', kind: 'keys', priority: 10, caps: [s.touch ? 'DIVE' : 'F'], text: 'Dive' })
+    out.push({ id: 'rey.rise', kind: 'keys', priority: 11, caps: [s.touch ? 'RISE' : 'R'], text: 'Swim up' })
+  } else if (s.kind === 'rey' && !s.zorbed && s.touch) {
     // A phone has room for five short rows between the gear drum and the minimap, and its buttons
     // carry their own names, so the list keeps one row a button and leaves the reel, the let go
     // and the stick to the buttons themselves (#1753).

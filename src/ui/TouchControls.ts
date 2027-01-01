@@ -630,12 +630,22 @@ export class TouchControls {
       this.input.external.w = 0
     }
   }
+  private swimming = false
+
+  setSwimming(active: boolean): void {
+    if (this.swimming === active) return
+    this.swimming = active
+    if (!active) for (const release of this.trimResetters) release()
+    this.syncModeButtons()
+  }
+
   private config = 0
   private airLiftReady = false
   /** A truck is armed to launch (#922): BRAKE reads LAUNCH while it is held. */
   private launchArmed = false
   setVehicleKind(kind: VehicleKind, config = 0): void {
     this.reset(); this.kind = kind; this.config = config; this.syncHandedness()
+    this.swimming = false
     this.hoverSubEnabled = this.hoverSubActive = this.hoverCanDive = false
     this.airLiftReady = false
     this.syncModeButtons()
@@ -654,13 +664,13 @@ export class TouchControls {
     const kind = this.kind
     const isOmega = kind === 'omega'
     const isCyberYaw = this.isCyberThrusters
-    const hasTrim = kind === 'jet' || isOmega || isCyberYaw || this.hoverSubEnabled
+    const hasTrim = kind === 'jet' || isOmega || isCyberYaw || this.hoverSubEnabled || this.swimming
     // The thumb grid's shape (touch-stick.css), and how many columns it has, so the gear's own
     // buttons (src/ui/gear/gear.css) line up as the next column out.
     this.element.dataset.vehicle = kind
     this.element.toggleAttribute('data-trim', hasTrim)
     document.documentElement.style.setProperty('--thumb-columns', hasTrim || kind === 'rey' ? '3' : '2')
-    const hideThrottle = kind !== 'jet' && !isOmega && !isCyberYaw && !this.hoverSubActive
+    const hideThrottle = kind !== 'jet' && !isOmega && !isCyberYaw && !this.hoverSubActive && !this.swimming
     const isHoverSub = kind === 'hovercraft' && this.hoverSubActive
     for (let i = 0; i < this.throttleButtons.length; i++) {
       const btn = this.throttleButtons[i]
@@ -670,7 +680,10 @@ export class TouchControls {
       btn.classList.toggle('is-sub-arrow', isHoverSub)
       if (kind === 'jet') pressed(btn, this.jetThrottleLatch === (up ? 1 : 0))
       else btn.removeAttribute('aria-pressed')
-      if (isHoverSub) {
+      if (this.swimming) {
+        label.textContent = up ? 'RISE' : 'DIVE'
+        btn.setAttribute('aria-label', up ? 'Swim to the surface' : 'Dive')
+      } else if (isHoverSub) {
         label.textContent = up ? '↑' : '↓'
         btn.setAttribute('aria-label', up ? 'Surface' : 'Dive')
       } else if (isOmega) {

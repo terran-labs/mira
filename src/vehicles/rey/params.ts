@@ -40,6 +40,8 @@ export function pickReyEnergyHex(preferred: string, fallbacks: readonly (string 
 }
 
 // --- On-foot movement ---
+export const swimSpeed = defineParam({ id: 'rey.swimSpeed', label: 'Swim speed (m/s)', group: 'Rey', scope: 'world', default: 4.8, min: 1, max: 12, step: .1 })
+export const diveSpeed = defineParam({ id: 'rey.diveSpeed', label: 'Dive speed (m/s)', group: 'Rey', scope: 'world', default: 3, min: 1, max: 8, step: .1 })
 export const reyWalkSpeed = defineParam({ id: 'rey.walkSpeed', label: 'Walk speed (m/s)', group: 'Rey', scope: 'world', default: 7.5, min: 2, max: 20, step: 0.5 })
 export const reyRunSpeed = defineParam({ id: 'rey.runSpeed', label: 'Run speed (m/s)', group: 'Rey', scope: 'world', default: 14, min: 4, max: 35, step: 0.5 })
 export const reyStrafeSpeed = defineParam({ id: 'rey.strafeSpeed', label: 'Strafe speed (m/s)', group: 'Rey', scope: 'world', default: 7, min: 2, max: 20, step: 0.5 })
