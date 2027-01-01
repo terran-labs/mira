@@ -159,7 +159,7 @@ describe('uniform starlight night and monotonic twilight handover (issue #659)',
         // Calibrated moody starry night in ~0.45..0.55 range.
         expect(night15.exposed, `${planet} night exposed`).toBeGreaterThanOrEqual(0.45)
         expect(night15.exposed, `${planet} night exposed`).toBeLessThanOrEqual(0.56)
-        // The key lights open ground while the shadow cascades sleep.
+        // Non-zero directional key for 3D terrain relief (~50% of night budget) with zero night shadows.
         const nightDirectShare = (night15.exposure * night15.directGround) / night15.exposed
         expect(nightDirectShare, `${planet} 3D key share`).toBeGreaterThan(STARLIGHT_KEY_SHARE * 0.75)
         expect(nightDirectShare, `${planet} 3D key share`).toBeLessThan(STARLIGHT_KEY_SHARE * 1.25)

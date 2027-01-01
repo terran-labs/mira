@@ -20,7 +20,7 @@ export const NIGHT_KEY_ELEVATION_DEG = 30
 export const NIGHT_SKY_DIR_Y = Math.sin(NIGHT_KEY_ELEVATION_DEG * DEG_TO_RAD)
 const NIGHT_SKY_DIR_H = Math.cos(NIGHT_KEY_ELEVATION_DEG * DEG_TO_RAD)
 /** Cross-light azimuth offset relative to the world's solar azimuth, plus slow nocturnal sweep amplitude (deg). */
-export const NIGHT_KEY_AZIMUTH_OFFSET_DEG = 82
+export const NIGHT_KEY_AZIMUTH_OFFSET_DEG = 125
 export const NIGHT_KEY_DRIFT_HALF_DEG = 17.5
 
 const DEFAULT_AZIMUTH_RAD = NIGHT_KEY_AZIMUTH_OFFSET_DEG * DEG_TO_RAD
@@ -79,6 +79,7 @@ export const STARLIGHT_KEY_LUM = luminance(STARLIGHT_KEY_TINT as RGB)
  * irradiance to the directional key before `sky.moonlight` multiplies it.
  */
 export const STARLIGHT_EXPOSED_TARGET = 0.50
+/** Dominant directional key share (78% key / 22% indigo sky fill) for strong 3D nocturnal relief (#808). */
 export const STARLIGHT_KEY_SHARE = 0.78
 /** Reference `sun.nightSkyFill` on ordinary worlds (Obsidian raises it for black glass). */
 const DEFAULT_NIGHT_SKY_FILL = 0.38
@@ -198,7 +199,7 @@ export function starlightAmbientFill(
   const targetExposed = baseTarget * sunsetLift
   const gap = targetExposed - Math.max(0, naturalExposed)
   // Scale the C-infinity smoothing knee with brightness so moody low night levels (0.25) do not
-  // inflate ambient fill and flatten the key-to-fill contrast.
+  // inflate ambient fill and flatten the 78/22 key-to-fill contrast ratio (#808).
   const knee = TWILIGHT_KNEE * Math.min(1, Math.max(0.15, brightness))
   const deficit = 0.5 * (gap + Math.sqrt(gap * gap + knee * knee))
   const addedExposed = deficit * twilight
