@@ -1,7 +1,7 @@
 // Renders the chorus at the landmark (#939, src/audio/landmarkVoice.ts) offline for listening:
-// one, two, three and four people gathered, eight seconds each with the real fades between, then
-// back to one to hear the voices let go. A capture for review, not a check. Generated audio only:
-// the real voice and the real chorus state (src/world/terrain/landmarkResonance.ts) run in real
+// one person for a verse, two for all four verses of the tune, three for two, four for all four, then
+// one again to hear the notes stop. A capture for review, not a check. Generated audio only: the real
+// voice, chorus state and tune (src/world/terrain/landmarkResonance.ts, landmarkTune.ts) run in real
 // Chromium on an OfflineAudioContext, stepped every 1024 samples (about 23 ms).
 //
 //   (a dev server of this worktree)  node tools/landmark-chorus-render.mjs http://127.0.0.1:<port>/ <out dir>
@@ -18,8 +18,8 @@ const out = process.argv[3] ?? '/tmp/mira-939/listening'
 await mkdir(out, { recursive: true })
 setTimeout(() => { console.log('landmark-chorus-render: deadline reached, giving up'); process.exit(2) }, 8 * 60 * 1000).unref()
 
-/** People gathered in each eight second section. */
-const PEOPLE = [1, 2, 3, 4, 1]
+/** People gathered in each eight second section, a verse of the tune. */
+const PEOPLE = [1, 2, 2, 2, 2, 3, 3, 4, 4, 4, 4, 1]
 const SECTION = 8
 const RUNS = [
   { label: 'alpine', kind: 2, seed: 2203, distance: 10 },
@@ -49,6 +49,7 @@ try {
     const r = await page.evaluate(async ({ run, PEOPLE, SECTION }) => {
       const { LandmarkVoice, landmarkChord } = await import('/src/audio/landmarkVoice.ts')
       const { landmarkResonance, stepResonance, stepChorus } = await import('/src/world/terrain/landmarkResonance.ts')
+      const { landmarkTune, stepTune } = await import('/src/world/terrain/landmarkTune.ts')
       const RATE = 44100, BLOCK = 1024, dt = BLOCK / RATE
       const seconds = PEOPLE.length * SECTION
       const frames = Math.ceil(seconds * RATE / BLOCK) * BLOCK
@@ -72,6 +73,8 @@ try {
       const tick = t => {
         stepResonance(s, dt, pos.x, pos.y, pos.z, last)
         stepChorus(s, dt, PEOPLE[Math.min(PEOPLE.length - 1, Math.floor(t / SECTION))])
+        // The second person arrives as the melody begins.
+        stepTune(landmarkTune, s, dt, 32 * 40 + t - SECTION)
         voice.update(s, pos, rotation, true)
         trace.push(s.chorus)
       }
@@ -110,17 +113,17 @@ try {
       return {
         seconds, invalid, rows, biggestStep, cutoff: Math.round(voice.last.cutoff),
         peakDb: +(20 * Math.log10(peak[0] + 1e-20)).toFixed(1), phonePeakDb: +(20 * Math.log10(peak[1] + 1e-20)).toFixed(1),
-        tones: chord.tones.map(Math.round), chorusHz: chord.chorus.map(Math.round),
+        tones: chord.tones.map(Math.round), tuneHz: chord.tune.map(Math.round),
         mix: pack(ch[0], ch[1]), phone: pack(ch[2], ch[3]),
       }
     }, { run, PEOPLE, SECTION })
     const mixPath = `${out}/chorus-${run.label}.wav`, phonePath = `${out}/chorus-${run.label}-phone-300hz.wav`
     await writeFile(mixPath, wav(r.mix, 2, 44100))
     await writeFile(phonePath, wav(r.phone, 2, 44100))
-    summary[run.label] = { wav: mixPath, phoneWav: phonePath, seconds: r.seconds, peakDb: r.peakDb, phonePeakDb: r.phonePeakDb, invalidSamples: r.invalid, biggestSampleStep: r.biggestStep, tonesHz: r.tones, chorusHz: r.chorusHz, cutoffHz: r.cutoff, rows: r.rows }
+    summary[run.label] = { wav: mixPath, phoneWav: phonePath, seconds: r.seconds, peakDb: r.peakDb, phonePeakDb: r.phonePeakDb, invalidSamples: r.invalid, biggestSampleStep: r.biggestStep, tonesHz: r.tones, tuneHz: r.tuneHz, cutoffHz: r.cutoff, rows: r.rows }
     console.log(`\n${run.label}: ${mixPath}\n  phone stand-in: ${phonePath}`)
     console.log(`  ${r.seconds} s  peak ${r.peakDb} dBFS (phone ${r.phonePeakDb})  invalid samples ${r.invalid}  biggest sample step ${r.biggestStep.toExponential(2)}`)
-    console.log(`  chord ${r.tones.join(', ')} Hz; chorus voices ${r.chorusHz.join(', ')} Hz; lowpass at ${r.cutoff} Hz`)
+    console.log(`  chord ${r.tones.join(', ')} Hz; tune ${r.tuneHz.join(', ')} Hz; lowpass at ${r.cutoff} Hz`)
     console.log('  section  people  chorus  rms dBFS  phone rms dBFS')
     for (const row of r.rows) console.log(`  ${String(row.section).padStart(7)} ${String(row.people).padStart(7)} ${String(row.chorus).padStart(7)} ${String(row.rmsDb).padStart(9)} ${String(row.phoneRmsDb).padStart(15)}`)
   }

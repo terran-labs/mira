@@ -17,6 +17,7 @@ import { retire } from '../../core/retire'
 import { drain, type SliceStep } from '../../core/sliced'
 import { params } from '../../../shared/params'
 import { worldArch } from '../arch/params'
+import { dayNow } from '../sky/dayCycle'
 import { glacialDetailMask } from '../sky/glacialOrbitNodes'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
@@ -29,6 +30,7 @@ import { type ArchitecturePlacement, worldArchitecture } from './architectureLay
 import { architectureFinish, structureDetail, structureInlay, structurePolish } from './architectureFinish'
 import { buildArchitectureShape } from './architectureShapes'
 import { CHORUS_MAX, chorusLight, countGathered, landmarkResonance, stepChorus, stepResonance } from './landmarkResonance'
+import { clearTune, landmarkTune, stepTune } from './landmarkTune'
 import { clearSanctuary, sanctuaryVisit } from './sanctuaryVisit'
 import { landmarkChorus, monumentPhenomena } from '../../../shared/previewParams'
 import { worldPeople } from '../people'
@@ -569,6 +571,8 @@ export function monumentColliderDesc(
 const MOTE_COUNT = 28
 /** The motes each person after the first brings to a gathering (#939), up to four people. */
 const MOTES_EACH = 14
+/** How much brighter the accent is at the top of a struck note (landmarkTune.ts), as a share of itself. */
+const NOTE_LIGHT = 0.9
 const BOLT_STEP = 100 / MOTE_COUNT
 
 const hermite = (x: THREE.Node<'float'>, lo: number | THREE.Node<'float'>, invSpan: number): THREE.Node<'float'> => {
@@ -1152,6 +1156,7 @@ export class Monument implements System {
     landmarkResonance.swell = 0
     landmarkResonance.gathered = 0
     landmarkResonance.chorus = 1
+    clearTune(landmarkTune)
     this.lastPlaceX = NaN
   }
 
@@ -1947,9 +1952,11 @@ export class Monument implements System {
     // person's vehicle and not this camera. Off, the count is 0 and the chorus rests on 1.
     const chorusOn = landmarkChorus.value > 0 && eff > 0
     stepChorus(r, dt, chorusOn ? countGathered(r, worldPeople(), this.sampler.data.size) : 0)
+    // What the company plays (landmarkTune.ts): every note is a pulse of this same light.
+    stepTune(landmarkTune, r, dt, dayNow())
     const lift = r.swell * Math.max(0, Math.min(2, landmarkAnswer.value)) * Math.min(1, eff) * 0.9
     // The private swell answers this player; the chorus is shared, whatever the camera's distance.
-    this.fxColor.value.copy(this.accent).multiplyScalar(1 + lift + chorusLight(r.chorus) * Math.min(1, eff))
+    this.fxColor.value.copy(this.accent).multiplyScalar(1 + lift + (chorusLight(r.chorus) + NOTE_LIGHT * landmarkTune.glow) * Math.min(1, eff))
     const visit = sanctuaryVisit
     this.pillar.value = monumentPhenomena.value && visit.effect === 5 ? visit.strength : 0
     this.bolt.value = monumentPhenomena.value && visit.effect === 3 ? Math.max(0, 1 - visit.elapsed * 2) : 0

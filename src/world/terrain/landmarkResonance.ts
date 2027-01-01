@@ -8,7 +8,7 @@
  * started; the voice only reads it.
  *
  * The chorus (#939, `world.landmarkChorus`): each extra person gathered at the landmark adds a
- * voice and a step of light. Every client counts the same people from positions it already
+ * part to its tune (landmarkTune.ts) and a step of light. Every client counts the same people from positions it already
  * holds (src/world/people.ts), so the room agrees with no message. `gathered` and `chorus` live
  * here beside the swell so the light and the voice read one number.
  *
@@ -41,7 +41,7 @@ export interface LandmarkResonance {
   effect: number
   /** People gathered here right now; one near the ring's outer edge counts in part. 0 with `world.landmarkChorus` off. */
   gathered: number
-  /** The chorus, 1..4, smoothed: 1 is today's solo chord, each whole step above it one more voice. */
+  /** The chorus, 1..4, smoothed: 1 is today's solo chord, each whole step above it one more part of the tune. */
   chorus: number
 }
 
@@ -86,17 +86,12 @@ export function resonanceDrive(distance: number, speed: number, radius: number):
 export const GATHER_FULL = 2.6
 /** Beyond the ring a person's share eases away, to nothing here, so somebody on the edge is never a step in the sound. */
 export const GATHER_NONE = 3
-/** Voices the chorus can reach. A fifth to twelfth person adds nothing louder. */
+/** Parts the chorus can reach, with the landmark's own. A fifth to twelfth person adds nothing louder. */
 export const CHORUS_MAX = 4
-/**
- * Seconds (time constants) the chorus takes to rise to a new arrival and to let one go. The second
- * and third person's voices are in within about 0.8 s: any slower and, over a world's score, they
- * pass for one of the score's own swells. The fourth person's overtone opens slowly.
- */
+/** Seconds (time constants) the chorus takes to rise to a new arrival and to let one go. */
 const CHORUS_RISE = 0.25
-const CHORUS_RISE_TOP = 0.85
 const CHORUS_FALL = 1.7
-/** Inlay brightening per added voice, as a share of the accent colour. */
+/** Inlay brightening per added person, as a share of the accent colour. */
 const CHORUS_LIGHT_STEP = 0.2
 
 /** Somebody with a place in the world: `WorldPerson` without importing the game. */
@@ -137,13 +132,13 @@ export function stepChorus(s: LandmarkResonance, dt: number, gathered: number): 
   s.gathered = n > 0 ? n : 0
   const want = s.active && s.effect > 0 ? Math.max(1, Math.min(CHORUS_MAX, s.gathered)) : 1
   const now = finite(s.chorus, 1)
-  const tau = want <= now ? CHORUS_FALL : now < CHORUS_MAX - 1 ? CHORUS_RISE : CHORUS_RISE_TOP
+  const tau = want <= now ? CHORUS_FALL : CHORUS_RISE
   let next = now + (want - now) * (1 - Math.exp(-step / tau))
   if (Math.abs(want - next) < 1e-3) next = want
   s.chorus = next < 1 ? 1 : next > CHORUS_MAX ? CHORUS_MAX : finite(next, 1)
 }
 
-/** How present voice `k` (2, 3 or 4) is, 0..1, so voices cross in and out without a step. */
+/** How present part `k` (2, 3 or 4) is, 0..1, so a part comes and goes without a step. */
 export function chorusVoice(chorus: number, k: number): number {
   return smoothstep(0, 1, finite(chorus, 1) - (k - 1))
 }

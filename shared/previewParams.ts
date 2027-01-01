@@ -159,13 +159,14 @@ export const monumentPhenomena = defineParam<number>({
   scope: 'world', default: 1, min: 0, max: 1, step: 1,
 })
 /**
- * Chorus at the landmark (#939). On: each extra person gathered at the world's landmark adds a
- * voice to its chord and a step of light to its inlay, the same for everyone in the room, worked
- * out on each client from positions it already holds. Off: the landmark is exactly as before.
+ * Chorus at the landmark (#939). On: each extra person gathered at the world's landmark adds
+ * struck notes to one shared tune and a step of light to its inlay, which pulses with every note,
+ * the same for everyone in the room, worked out on each client from positions it already holds and
+ * the room's clock. Off: the landmark is exactly as before.
  * World scoped so a whole room has it or does not.
  */
 export const landmarkChorus = defineParam<number>({
-  id: 'world.landmarkChorus', label: 'Landmark chorus: more people, more voices and light', group: 'World',
+  id: 'world.landmarkChorus', label: 'Landmark chorus: more people, more notes and light', group: 'World',
   scope: 'world', default: 0, min: 0, max: 1, step: 1,
 })
 export const phenomenaDelay = defineParam<number>({
