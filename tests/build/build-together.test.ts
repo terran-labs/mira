@@ -13,7 +13,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { Room } from '../../server/room'
-import { buildEveryone } from '../../shared/buildState'
+import { BUILD_SPAN_MOST, buildEveryone } from '../../shared/buildState'
 import { params } from '../../shared/params'
 import { BuildMode, type BuildHost } from '../../src/build/BuildMode'
 import { MAX_PIECES, PIECE_KINDS, STOREY, pieceTops } from '../../src/build/playerBase'
@@ -456,6 +456,39 @@ describe('the Build card', () => {
     expect(me.mode.pieces).toHaveLength(0)
     me.build(60, 0, ramp)
     expect(me.mode.pieces).toMatchObject([{ x: 30, x2: 60 }])
+  })
+
+  it('draws a ramp that reaches too far only as long as one may be, and says what is wrong with it', () => {
+    const me = player('Me', HOST, undefined, false)
+    const ramp = PIECE_KINDS.find(k => k.id === 'span')!
+    play(100, me)
+    me.build(0, 0, ramp)
+    /** The far end is pointed at. What is drawn: its length, and how far its two ends differ in height. */
+    const aim = (x: number, y = 30) => {
+      me.dock.pick = () => ({ x, y, z: 0 })
+      play(150, me)
+      const drawn = me.me.preview!.plan!.primitives.find(p => p.kind === 'ramp' || p.kind === 'skybridge')!
+      const [a, b] = drawn.kind === 'ramp' ? [drawn.points[0], drawn.points.at(-1)!] : drawn.kind === 'skybridge' ? [drawn.from, drawn.to] : []
+      return { long: Math.hypot(b![0] - a![0], b![2] - a![2]), rise: Math.abs(b![1] - a![1]), says: me.dock.hint.textContent }
+    }
+    for (const x of [600, -600]) {
+      const far = aim(x, 60)
+      expect(far.long).toBeCloseTo(BUILD_SPAN_MOST, 3)
+      // At the slope the player asked for, not with its far end pulled down or up.
+      expect(far.rise).toBeCloseTo(30 * BUILD_SPAN_MOST / 600, 0)
+      expect(far.says).toMatch(/^Too long/)
+    }
+    me.on(() => me.mode.act())
+    expect(me.mode.pieces).toHaveLength(0)
+    expect(aim(4).says).toMatch(/^Too short/)
+    expect(aim(60, 90).says).toMatch(/^Too steep/)
+    expect(aim(60, 32)).toMatchObject({ says: expect.stringMatching(/second end/) })
+    // A vehicle stands where it would go: that is what the line says, not that the ramp is wrong.
+    me.me.vehicle = { x: 30, y: 31, z: 0 }
+    expect(aim(60, 31).says).toMatch(/vehicle is in the way/)
+    me.me.vehicle = { x: 900, y: 31, z: 900 }
+    play(150, me); me.on(() => me.mode.act())
+    expect(me.mode.pieces).toMatchObject([{ x: 0, x2: 60 }])
   })
 
   it('leaves the camera alone for a player who turned it off, and lets go of it when they change camera', () => {

@@ -507,10 +507,28 @@ export function pieceTops(p: BuildPiece): { x: number; y: number; z: number; r: 
   return kind.tops.map(t => ({ x: p.x, y: p.y + t.y, z: p.z, r: t.r * s, inner: (t.inner ?? 0) * s }))
 }
 
-/** Whether a span between two points is gentle enough to drive. */
-export function spanAllowed(x: number, y: number, z: number, x2: number, y2: number, z2: number): boolean {
+/** Why a span between two points cannot be built, in the card's words, or null when it can. */
+export function spanRefusal(x: number, y: number, z: number, x2: number, y2: number, z2: number): string | null {
   const run = Math.hypot(x2 - x, z2 - z)
-  return run >= BUILD_SPAN_LEAST && run <= BUILD_SPAN_MOST && Math.abs(y2 - y) <= run * BUILD_RAMP_TAN
+  // Asked so that an end that is no number is refused too.
+  return !(run >= BUILD_SPAN_LEAST) ? `Too short. A ramp is at least ${BUILD_SPAN_LEAST} m long.`
+    : run > BUILD_SPAN_MOST ? `Too long. A ramp reaches ${BUILD_SPAN_MOST} m at most.`
+    : !(Math.abs(y2 - y) <= run * BUILD_RAMP_TAN) ? 'Too steep to drive. Move the far end out, or nearer this height.'
+    : null
+}
+
+/** Whether a span between two points is long enough, short enough and gentle enough to drive. */
+export const spanAllowed = (...ends: Parameters<typeof spanRefusal>): boolean => spanRefusal(...ends) === null
+
+/**
+ * A span as far as one may reach. The cursor points up to 700 m away, and a red preview that long
+ * took up to 57 ms to make, ten times a second, where the longest ramp takes 12 (#1821). The cut
+ * end hangs in the air, so nothing is made to stand it on the ground.
+ */
+export function spanWithinReach(p: BuildPiece): BuildPiece {
+  if (p.x2 === undefined) return p
+  const dx = p.x2 - p.x, dz = p.z2! - p.z, part = BUILD_SPAN_MOST / Math.hypot(dx, dz)
+  return part < 1 ? { ...p, x2: p.x + dx * part, y2: p.y + (p.y2! - p.y) * part, z2: p.z + dz * part, g2: 0 } : p
 }
 
 /**

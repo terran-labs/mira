@@ -62,7 +62,7 @@ import { MAX_DRY_POCKETS, setDryPockets } from '../world/water/dryPocket'
 import { waterWaveHeight } from '../world/water/params'
 import {
   MAX_PIECES, PIECE_GROUPS, PIECE_KINDS, PlacementCache, buildFuse, clampScale, parseSave, pieceAsSaved, pieceCenter, pieceFootprint, pieceKind, pieceRadius, pieceTops,
-  piecesCount, previewPlan, serializeSave, spanAllowed, SEABED, seabedDepthNeeded, seabedDome, seabedOpen, seabedPockets,
+  piecesCount, previewPlan, serializeSave, spanRefusal, spanWithinReach, SEABED, seabedDepthNeeded, seabedDome, seabedOpen, seabedPockets,
   type BuildPiece, type BuildWorld, type FinishId, type PieceGroup, type PieceKind,
 } from './playerBase'
 
@@ -309,6 +309,8 @@ export class BuildMode {
   private opened = false
   private enabled = false
   private rejected: BuildPiece | null = null
+  /** Why the ramp in hand cannot end where the cursor is. */
+  private spanWhy: string | null = null
   /** What is in hand. Nothing, until the player picks something from the card. */
   private tool: 'none' | 'place' | 'erase' | 'land' | 'linked' = 'none'
   /** The base that came in this page's link, to be set down (#877). */
@@ -1172,12 +1174,13 @@ export class BuildMode {
   private propose(hit: Hit | null): BuildPiece | null {
     const arch = this.host.arch?.(), proposed = this.proposeAt(hit)
     // Keep the drawing separate from the candidate. Only a valid candidate can be committed.
-    this.rejected = proposed
+    this.rejected = proposed && spanWithinReach(proposed)
     if (!proposed && hit && this.kind.seabed) {
       this.rejected = { id: this.nextId, k: this.kind.id, x: hit.x, y: hit.y, z: hit.z, r: this.yaw, s: 1, g: 1 }
     }
     let piece = arch && proposed ? pieceAsSaved(proposed) : proposed
-    if (piece && piece.x2 !== undefined && !spanAllowed(piece.x, piece.y, piece.z, piece.x2, piece.y2!, piece.z2!)) piece = null
+    this.spanWhy = piece && piece.x2 !== undefined ? spanRefusal(piece.x, piece.y, piece.z, piece.x2, piece.y2!, piece.z2!) : null
+    if (this.spanWhy) piece = null
     // Someone just joined and has not said where they are: no solid appears until they have, or
     // it could be set down around them (the guard below can only count vehicles it knows of).
     this.awaitingGuest = !!piece && this.host.arriving?.() === true
@@ -2233,6 +2236,12 @@ export class BuildMode {
     this.summary = used || !this.canEdit ? `${used} of ${most}` : this.now.p.length ? 'Add to the base' : 'Start a base'
   }
 
+  /** What a piece in hand that fits here still waits for, or null. */
+  private get waits(): string | null {
+    return this.awaitingGuest ? 'Someone is just arriving. One moment.'
+      : this.parkedUnder ? 'A vehicle is in the way. Build beside it, or wait until it is clear.' : null
+  }
+
   private lastHint = ''
   private renderHint(hit: Hit | null): void {
     const touch = this.host.touch()
@@ -2279,15 +2288,15 @@ export class BuildMode {
     } else if (this.kind.form === 'span') {
       action = 'Set end'
       can = !!this.candidate
-      text = this.candidate ? `${touch ? 'Press Set end' : 'Click'} to place the second end.` : hit ? 'Move the far end to change the length or slope.' : 'Point at where it ends.'
+      text = this.candidate ? `${touch ? 'Press Set end' : 'Click'} to place the second end.`
+        : this.spanWhy ?? this.waits ?? 'Point at where it ends.'
     } else {
       can = !!this.candidate
       text = this.candidate
         ? this.above ? this.above === 'waves' ? 'Waves reach higher here. Lower it, or it stands above the floor beside it.'
           : 'The ground is higher here. Level it, or this stands above the floor beside it.'
           : touch ? 'Press Place to build it here.' : 'Click to build. Wheel turns it. Right drag looks around.'
-        : this.awaitingGuest ? 'Someone is just arriving. One moment.'
-        : this.parkedUnder ? 'A vehicle is in the way. Build beside it, or wait until it is clear.'
+        : this.waits ? this.waits
           : this.kind.seabed ? `${touch ? 'Tap' : 'Point at'} open sea at least ${Math.ceil(seabedDepthNeeded(waterWaveHeight.value))} m deep, clear of caves and arches.`
           : touch ? 'Tap the ground, a deck or a roof.' : 'Point at the ground, a deck or a roof.'
     }
