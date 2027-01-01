@@ -158,9 +158,11 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity
   margin-inline: -6px;
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity-presets > button {
-  flex: 1 0 auto;
+  flex: 1 0 0;
+  min-width: max-content;
   min-height: 34px;
   padding: 0 4px;
+  text-align: center;
 }
 /* Hide all four captions together based on the actual space inside the group. */
 @container (width < 390px) {
