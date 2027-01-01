@@ -83,5 +83,5 @@ test('real Git checks ancestry and all stable patches within a single target', a
   assert.equal(result.get(first), copy)
   assert.equal(result.has(second), false)
   const both = commit('first', 'both now')
-  assert.equal((await coverage([second], [both])).get(second), both)
+  assert.equal((await coverage([second], [copy, both])).get(second), both)
 })

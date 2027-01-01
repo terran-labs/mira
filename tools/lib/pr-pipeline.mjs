@@ -78,9 +78,8 @@ export function branches() {
 
 // Batch history walks and diff only commits that could be copies of a branch patch.
 // Stable patch IDs ignore whitespace and file order, so the path filter does too.
-async function patchIndex(own, targets) {
-  const idsToRead = [...new Set([...own, ...targets])]
-  const paths = new Map()
+async function patchIndex(own, targets, paths, keys) {
+  const idsToRead = [...new Set([...own, ...targets])].filter(id => !paths.has(id))
   const log = ['log', '--no-walk=unsorted', '--stdin', '--no-merges', '--no-renames', '--no-ext-diff',
     '--no-textconv', '--format=commit %H']
   const chunk = Math.max(1, Math.ceil(idsToRead.length / 8)) // Bound parallel reads of loose Git objects.
@@ -100,17 +99,16 @@ async function patchIndex(own, targets) {
   }
   const wanted = new Set([...own].map(id => paths.get(id)).filter(Boolean))
   const matches = [...targets].filter(id => wanted.has(paths.get(id)))
-  const keys = new Map()
   if (matches.length) {
     const possible = new Set(matches.map(id => paths.get(id)))
-    const ids = [...matches, ...[...own].filter(id => possible.has(paths.get(id)))]
+    const ids = [...matches, ...[...own].filter(id => possible.has(paths.get(id)))].filter(id => !keys.has(id))
+    if (!ids.length) return
     const diff = execFileSync('git', [...log, '--binary', '-p'], { input: ids.join('\n'), maxBuffer: options.maxBuffer })
     for (const line of execFileSync('git', ['patch-id', '--stable'], { ...options, input: diff }).split('\n')) {
       const [key, sha] = line.split(' ')
       if (sha) keys.set(sha, key)
     }
   }
-  return keys
 }
 
 export async function history(tips = ['--remotes=origin']) {
@@ -136,7 +134,8 @@ export function ancestors(parents, tip, stop = new Set()) {
 // prove that a later reapplication of the same change shipped.
 export async function coverage(heads, destinations, parents) {
   parents ??= await history([...new Set([...heads, ...destinations])])
-  const result = new Map()
+  // Beta and main often share most commits. Reuse immutable Git data within this run.
+  const paths = new Map(), keys = new Map(), result = new Map()
   if (!heads.length) return result
   for (const target of new Set(destinations)) {
     const held = ancestors(parents, target), missing = new Map(), own = new Set()
@@ -161,7 +160,7 @@ export async function coverage(heads, destinations, parents) {
       if (bits !== all && held.has(id) && from.length < 2) candidates.push(id)
       for (const parent of from) mask.set(parent, (mask.get(parent) ?? 0n) | bits)
     }
-    const keys = await patchIndex(own, candidates)
+    await patchIndex(own, candidates, paths, keys)
     const copies = new Map()
     for (const id of held) {
       const key = keys.get(id)
