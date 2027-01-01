@@ -3112,7 +3112,7 @@ export class Galaxy {
   private shownScale = 0
   private arriving = 0
   private arrived = false
-  private drag: { id: number; x: number; y: number; moved: boolean; caption?: string; target?: string } | null = null
+  private drag: { id: number; x: number; y: number; moved: boolean; caption?: string; target?: string; action?: TwinAction } | null = null
   private readonly pointers = new Map<number, { x: number; y: number }>()
   private pinch = 0
   private readonly abort = new AbortController()
@@ -6064,7 +6064,7 @@ export class Galaxy {
     // A mouse hovers; a finger only points while it is down. A drag is not pointing.
     if (event.pointerType !== 'mouse' && event.type !== 'pointerdown' && !this.pointers.has(event.pointerId)) return
     if (this.drag?.moved) { this.pointAt(undefined); return }
-    if (this.drag?.caption) { this.pointAt(this.drag.target); return }
+    if (this.drag) { this.pointAt(this.drag.target); return }
     const margin = event.pointerType === 'mouse' ? 6 : 16
     this.pointAt((caption ? undefined : this.twinTarget(event, margin))?.id ?? this.pointerTarget(event, margin, caption))
   }
@@ -6091,12 +6091,17 @@ export class Galaxy {
   activate(id: string, pointer = false): void { if (!this.options.onTap?.(id, pointer)) this.choose(id) }
   private down(event: PointerEvent, caption?: string): void {
     this.handled = performance.now()
-    this.point(event, caption)
     try { this.canvas.setPointerCapture(event.pointerId) } catch {}
     this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
     if (this.pointers.size === 1) {
+      // The view can keep settling under a still finger. Pick the visible target and
+      // its public/private action together, but wait for a confirmed tap to open it.
+      const twin = caption ? undefined : this.twinTarget(event, 22)
+      const target = twin?.id ?? this.pointerTarget(event, caption ? 0 : 22, caption)
+      this.drag = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false, caption, target, action: twin?.action }
+      this.pointAt(target)
       // A finger stops a coast where it is, and picks up a stretched tilt where it shows.
-      this.drag = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false, caption, target: caption ? this.pointerTarget(event, 0, caption) : undefined }; this.adopt()
+      this.adopt()
       const pitch = this.swingPitch; pitch.aim = pitch.view; pitch.aimSpeed = 0; this.swingYaw.aim = this.swingYaw.view; this.swingYaw.aimSpeed = 0
       const edge = pitch.aim > PITCH_HIGH ? PITCH_HIGH : pitch.aim < PITCH_LOW ? PITCH_LOW : pitch.aim
       this.pull = { pitch: edge + rubberPull(pitch.aim - edge), yaw: 0 }
@@ -6150,15 +6155,14 @@ export class Galaxy {
       this.skipped = null
       return
     }
-    const twin = drag.caption ? undefined : this.twinTarget(event, 22)
-    const found = drag.caption ? drag.target : twin?.id ?? this.pointerTarget(event, 22)
+    const found = drag.target
     this.skipped = null
     if (drag.caption) {
       const hit = document.elementFromPoint(event.clientX, event.clientY)
       if (hit !== this.canvas && !hit?.closest('.galaxy-label')) return
     }
     if (found) {
-      if (twin && twin.action !== 'public') this.options.onTwinAction?.(found, twin.action)
+      if (drag.action && drag.action !== 'public') this.options.onTwinAction?.(found, drag.action)
       else this.activate(found, true)
     }
     else if (!drag.caption) {
