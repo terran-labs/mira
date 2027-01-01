@@ -1233,6 +1233,8 @@ export class Game {
     }
   }
 
+  /** Whether this browser can build a shader without stopping the game. Where it cannot, nothing may wait until after the entry. */
+  get buildsAside(): boolean { return CoveredPipelines.forRenderer(this.renderer, this.scene) !== null }
   private get lateShaders(): boolean { return this.backend === 'webgpu' && useLateShaders() }
   /** For browser checks: what was asked for unseen, and whether it was. */
   get unseenShaders(): readonly UnseenShader[] { return unseenShaders }

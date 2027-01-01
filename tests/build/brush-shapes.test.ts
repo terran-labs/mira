@@ -73,7 +73,8 @@ describe('brush shapes', () => {
 
   it('are what the light paints', () => {
     let ready = () => {}
-    const light = new BrushGlow({ scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), warmHiddenMeshes: (_: unknown, done: () => void) => { ready = done } } as never)
+    const light = new BrushGlow({ scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), buildsAside: true, warmHiddenMeshes: (_: unknown, done: () => void) => { ready = done } } as never)
+    void light.mesh
     ready()
     const { image } = (light as unknown as { picture: THREE.DataTexture }).picture, n = image.width
     for (const [name, i] of all) {

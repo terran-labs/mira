@@ -15,7 +15,9 @@ function glow(eye = [0, 200, 0]) {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
   camera.position.fromArray(eye)
   let ready = () => {}
-  const light = new BrushGlow({ scene, camera, warmHiddenMeshes: (_: THREE.Mesh[], done?: () => void) => { ready = done!; return () => {} } } as never)
+  const light = new BrushGlow({ scene, camera, buildsAside: true, warmHiddenMeshes: (_: THREE.Mesh[], done?: () => void) => { ready = done!; return () => {} } } as never)
+  // Made, as it is the first time the Build card asks for it.
+  void light.mesh
   /** Every corner that is drawn, in the world. */
   const corners = () => {
     const { geometry, position } = light.mesh, at = geometry.getAttribute('position'), index = geometry.index!
@@ -38,6 +40,19 @@ describe('the light of a Land brush', () => {
     light.show(null, hills, CELL, SIZE)
     expect(light.mesh.visible).toBe(false)
     expect(trackedAcrossWater().get(light.mesh)).toBe('above')
+  })
+
+  it('is built under the entry\'s cover where a browser cannot build it beside the game, and elsewhere only once a brush is taken up', () => {
+    for (const buildsAside of [true, false]) {
+      const scene = new THREE.Scene(), light = new BrushGlow({ scene, camera: new THREE.PerspectiveCamera(), buildsAside, warmHiddenMeshes: () => () => {} } as never)
+      const covered = light.precompileMeshes()
+      expect(covered.map(m => [m.name, m.parent === scene, m.visible])).toEqual(buildsAside ? [] : [['build-brush-glow', true, false]])
+      expect(light.precompileQualityMeshes()).toEqual(covered)
+      light.show({ x: 0, z: 0, r: 30 }, hills, CELL, SIZE)
+      // Once it is there, the next world and another graphics level prepare it again.
+      expect([light.precompileMeshes(), light.precompileQualityMeshes()]).toEqual([[light.mesh], [light.mesh]])
+      expect(scene.children).toEqual([light.mesh])
+    }
   })
 
   it('has every corner on a corner of the ground, as far as any brush reaches', () => {
