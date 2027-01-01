@@ -279,15 +279,16 @@ export function bigfootWalker(trail: BigfootTrail, size: number, day?: HomeDay) 
     const duck = hiding ? smooth(best,5,10) : 1
     const peek = lean*duck
     const hello = reply.sample(t, pose, size, !!state.trip || !!hiding ||
-      !!day && (day.atLog >= 0 || day.atShelf >= 0 || !!(day.number%2 && day.site.hollow)))
-    const wave = state.trip ? visitPlay(state.trip,t) : hello
+      !!day && (day.atLog >= 0 || day.atShelf >= 0))
+    const nod = pose.moving || !!(day && day.number%2 && day.site.hollow)
+    const wave = state.trip ? visitPlay(state.trip,t) : nod ? 0 : hello
     look.wave = wave
     look.tilt = .84*peek + wave*(.48+.17*Math.sin(2.6*t-.9))
     look.rock = .43*peek + .07*wave*Math.sin(2.6*t-.6)
     look.sit = .36*forage + .15*(1-duck)*Math.abs(lean)
     cue.lean = .44*forage
     cue.nod = forage*(.48+.16*Math.sin(t*1.8)) + .13*wave*Math.sin(2.6*t) - .55*stars
-    if (pose.moving) cue.nod += .24 * hello
+    if (nod) cue.nod += .24 * hello
     look.alert = 1 - .74 * quiet
     const headingHome = purpose === 'rest' && pose.moving
     activity = wave ? 'Waving hello' : state.trip?.gaze ? 'Curious about a visitor'

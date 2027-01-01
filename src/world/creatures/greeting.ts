@@ -5,7 +5,7 @@ type Point = { x: number; y: number; z: number }
 // Radius in metres, then seconds for one gesture. A flock high above
 // the Rift and a submerged whale need more reach than a bank animal.
 export const greetingProfiles = {
-  yeti: [30, 3.1],
+  yeti: [34, 3.1],
   bigfoot: [35, 3.4],
   waft: [27, 3],
   dewCarrier: [26, 2.7],

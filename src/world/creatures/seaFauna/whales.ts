@@ -247,7 +247,7 @@ export class GreatWhales {
           aim.copy(watch.look).sub(p)
           aim.y -= lift
           const bend = .39 * watch.lift
-          const fin = a.reply.sample(t, p, size, !!guest || this.song?.singer === watch.index)
+          const fin = a.reply.sample(t, p, size, watch.lift > 0 || this.song?.singer === watch.index)
           model.pose(t, aim, bend, 1 - sky.dark, 0, sky.target, fin)
           a.posedAt = t
           if (nearFx || breathActive) {

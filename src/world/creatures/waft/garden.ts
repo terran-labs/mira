@@ -260,8 +260,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
         task.turnLag = now.turnLag
         const hello = resident.reply.sample(held, point, data.size, !!visit || !!now.greeting || !!now.waiting)
         task.greeting = Math.max(now.greeting ?? 0, hello)
-        // Bow while tending. The working hand stays on its mushroom.
-        task.wave = Math.max(now.wave ?? 0, hello * (1 - now.tending))
+        task.wave = Math.max(now.wave ?? 0, hello)
         task.waiting = now.waiting
         root.rotation.y = now.yaw
       }
