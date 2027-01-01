@@ -1,7 +1,7 @@
 import {hotExposureNode} from '../skins/hotExposure'
 import * as T from 'three/webgpu'
 import {Fn,If,atan,attribute,cameraViewMatrix,dot,float,instanceIndex,inverseSqrt,max,mix,positionView,positionWorld,sin,smoothstep,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
-import {applyFireBlend,particleSeed,type PooledSpriteMeta,type Sprite} from './sprites'
+import {applyFireBlend,fireNoise,particleSeed,type PooledSpriteMeta,type Sprite} from './sprites'
 import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
 import {cutCockpit,outsideCockpit} from '../../world/water/vehicleCutout'
 import {HeightEnvelope} from '../../world/water/heightEnvelope'
@@ -163,7 +163,9 @@ function buildPooledParticleMaterial(
   const t = age.max(0).toVar(), birthVelocity = attribute('fxVelocity', 'vec3')
   // Dust clouds expand progressively via smooth finite-slope billow `dustGrowthProgress(unit)` and obey live fx.dustScale (#684).
   const growTime = isDust ? mix(unit, unit.mul(float(2).sub(unit)), DUST_GROW_EASE).mul(cfg.y) : t
-  const rawSize = cfg.z.add(cfg.w.mul(growTime)).max(0)
+  // A birth size is nonnegative. Store the snow bit in its sign to keep the same ring layout,
+  // shared pipeline and varying count for snow, dust and submerged silt.
+  const rawSize = (isDust ? cfg.z.abs() : cfg.z).add(cfg.w.mul(growTime)).max(0)
   const scaledSize = isDust ? rawSize.mul(dustScaleNode()) : rawSize
   const size = scaledSize.mul(aliveBool.select(1, 0)).toVar()
   // Motion is solved in closed form from the birth record, so nothing uploads after emission:
@@ -276,7 +278,8 @@ function buildPooledParticleMaterial(
   // per-pixel particleSeed hashing, clock subtraction, and lifetime division.
   const vPartMeta = vec4(seedVert.x, seedVert.y, t, unit).toVarying('vPartMeta')
   // Carry computed world billboard size into fragment for depth-aware soft fading without forwarding fxSettings.
-  const vPartSize = visibleSize.toVarying('vPartSize')
+  const signedSize = isDust && count > 1 ? cfg.z.lessThan(0).select(visibleSize.negate(), visibleSize) : visibleSize
+  const vPartSize = signedSize.toVarying('vPartSize')
   const depthTex = midPassCopyAllowed() ? createSoftDepthTexture() : undefined
   const dustLight = isDust ? particleLightingNodes() : null
   m.scaleNode = vertexStageOnly(streakMetrics ? vec2(visibleSize.mul(streakMetrics.x), visibleSize.mul(streakMetrics.y)) : vec2(visibleSize, visibleSize.mul(aspectU)), vec2(0))
@@ -300,7 +303,7 @@ function buildPooledParticleMaterial(
         round.assign(invHermite(pLen, 1, 1 / 0.16))
       })
       const s = activeSprite(p, vPartMeta.xy, vPartMeta.z, count, vPartMeta.w, pLen)
-      const soft = softParticleDepthFactor(vPartSize.mul(fire ? 0.5 : isDust ? 0.55 : 0.4), {
+      const soft = softParticleDepthFactor(vPartSize.abs().mul(fire ? 0.5 : isDust ? 0.55 : 0.4), {
         depthTex,
         nearFade: true,
         nearStart: isDust ? 0.6 : 0.45,
@@ -328,7 +331,16 @@ function buildPooledParticleMaterial(
         const hemiIrrad = mix(dustLight!.groundRad, dustLight!.skyRad, hemi).mul(0.88)
         const directWeight = wrapDiff.mul(0.58).add(fwdScatter.mul(edgeRim).mul(0.28)).add(0.08)
         const volLight = hemiIrrad.add(dustLight!.sunRad.mul(directWeight))
-        out.assign(vec4(s.rgb.mul(volLight), s.alpha.mul(round).mul(vPart.w).mul(soft)))
+        const coverage = s.alpha.mul(round).mul(vPart.w).mul(soft).toVar()
+        // Fine crystals roll through the soft body. Ease out the detail before it shimmers
+        // at distance and leave the single-octave fallback on the coarse billow alone.
+        if (count > 1) If(vPartSize.lessThan(0).and(positionView.z.greaterThan(-50)), () => {
+          const coord = p.mul(22).add(vPartMeta.xy.mul(83)).sub(vec2(0, vPartMeta.z.mul(6)))
+          const grain = fireNoise(coord).sub(.5)
+          const near = smoothstep(-50, -12, positionView.z)
+          coverage.mulAssign(grain.mul(2.1).mul(near).add(1).max(0))
+        })
+        out.assign(vec4(s.rgb.mul(volLight), coverage))
       } else {
         // AdditiveBlending: scale RGB color directly by soft factor so depth/near feathering always applies.
         out.assign(vec4(s.rgb.mul(soft), s.alpha.mul(round).mul(vPart.w)))
@@ -499,7 +511,7 @@ export class ParticleBatch {
     previous.dispose()
   }
   /** `delay`: born that many seconds from now (nothing drawn until then). */
-  emit(position:T.Vector3,velocity:T.Vector3,life:number,size:number,grow:number,color:T.Color,delay=0){
+  emit(position:T.Vector3,velocity:T.Vector3,life:number,size:number,grow:number,color:T.Color,delay=0,snow=false){
     if(!Number.isFinite(position.x+position.y+position.z+velocity.x+velocity.y+velocity.z+life+size+grow+color.r+color.g+color.b+delay)||!(life>0)||!(size>=0))return
     const cap=this.capacity
     const i=this.next;const next=i+1;this.next=next>=cap?0:next;this.emitted++
@@ -521,7 +533,7 @@ export class ParticleBatch {
     const r = i * RECORD, a = records.array as Float32Array
     a[r + ORIGIN] = position.x; a[r + ORIGIN + 1] = position.y; a[r + ORIGIN + 2] = position.z
     a[r + VELOCITY] = vx; a[r + VELOCITY + 1] = velocity.y; a[r + VELOCITY + 2] = vz
-    a[r + SETTINGS] = this.clock.value + delay; a[r + SETTINGS + 1] = life; a[r + SETTINGS + 2] = size; a[r + SETTINGS + 3] = grow
+    a[r + SETTINGS] = this.clock.value + delay; a[r + SETTINGS + 1] = life; a[r + SETTINGS + 2] = snow ? -size : size; a[r + SETTINGS + 3] = grow
     a[r + TINT] = color.r; a[r + TINT + 1] = color.g; a[r + TINT + 2] = color.b
     // Neighbouring births share one range, so a frame's births are one upload (fx/updateRanges.ts).
     markRange(records, r, RECORD); records.needsUpdate = true

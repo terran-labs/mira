@@ -51,7 +51,7 @@ export class SnowSpray {
     // Cap the work of a hitch and spend the samples evenly along the entire segment.
     const samples = Math.min(12, distance * density * (rear ? 2.8 + slide : 1.7 + slide * .6))
     const total = this.fraction + samples
-    const size = (.34 + .68 * power) * Math.min(1.25, Math.sqrt(load)) / Math.sqrt(rate)
+    const size = (.48 + .61 * power) * Math.min(1.25, Math.pow(load, .35)) / Math.sqrt(rate)
     const x = motion.x / speed, z = motion.z / speed
     for (let i = 1; i <= total; i++) {
       const u = (i - this.fraction) / samples
@@ -59,17 +59,20 @@ export class SnowSpray {
       this.phase += .29 + .19 * world.noise()
       const spread = side * (rear ? .55 + slide : 1.7 + slide) + roll * .75
       const back = (1 + power * 4) * (.85 + world.noise() * .3)
-      const rise = (rear ? 1 + 3.2 * power : .6 + power) * (1 + .24 * roll)
+      const rise = (rear ? 1 + 3.4 * power : .6 + power) * (1 + .34 * roll)
       const life = (rear ? .54 + .38 * power : .28) * (.9 + world.noise() * .2)
-      const width = size * (rear ? 1.14 : .68) * (.9 + world.noise() * .2)
+      const width = size * (rear ? 1.14 : .68) * (.87 + world.noise() * .26 + .12 * roll)
       birth.lerpVectors(this.previous, point, u)
       birth.y += width * .12
       kick.set(-x * back - z * spread, rise, -z * back + x * spread)
-      tint.fromArray(source.rgb).multiplyScalar(.96 + .18 * world.noise())
+      // Cool skylight in lifted powder counters the warm soil bounce built into dust lighting.
+      tint.fromArray(source.rgb).multiplyScalar(1.32 + .32 * world.noise() + .15 * roll)
+      tint.g *= 1.11
+      tint.b *= 1.29
       // Start on the rising shoulder of the dust shader's fade, close to the tread. Wind,
       // drag, two scales of rotating noise, soft depth, shared air and both water halves
       // are already in the covered dust batch.
-      world.dust.emit(birth, kick, life, width, width * 2.4 / life, tint, -dt * (1 - u) - .08 * life)
+      world.dust.emit(birth, kick, life, width, width * 2.15 / life, tint, -dt * (1 - u) - .08 * life, true)
     }
     this.fraction = total - Math.floor(total)
     this.previous.copy(point)
