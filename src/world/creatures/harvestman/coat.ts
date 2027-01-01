@@ -27,7 +27,7 @@ class Skin {
     this.positions.push(p.x, p.y, p.z)
     this.colours.push(this.mobile && radius ? thinRed(c.r,radius) : c.r, c.g, c.b)
     // Match the shared warm-up mesh. UV holds translucency and the grain
-    // mask, keeping the high-frequency surface off eyes and glints.
+    // mask. Values above one mark the folds. Keep grain off the eyes.
     this.light.push(transmission, grain)
     this.bones.push(bone, other, 0, 0)
     this.weights.push(1 - weight, weight, 0, 0)
@@ -36,6 +36,10 @@ class Skin {
 
   smoothAt(id: number, normal: V) {
     this.normals.set(id, normal)
+  }
+
+  stem(foot: number[], tip: number[]) {
+    this.indices.push(foot[0], tip[0], foot[1], foot[1], tip[0], tip[1])
   }
 
   /** Share the seam and poles so each has a single normal. */
@@ -84,68 +88,82 @@ class Skin {
   }
 }
 
-// Each pleat follows a curved meridian. Run the mesh down the fold so the
-// ridge and the light underneath it stay registered on both close shapes.
+// Sixteen curved meridians meet the cream underside. Keep a smooth patch
+// just around the eyes, then continue the creases below the chin.
 const sweep = (y: number) => .28 * y + .07 * y * y
 function pleat(a: number, b: number) {
-  const y = sin(b), side = cos(b)
-  const flank = side * (1 - smooth(cos(a) * side, .78, .945)) * (1 - smooth(y, .07, .56))
-  const phase = 16 * (a - sweep(y))
-  return flank * (.86 * cos(phase) + .14 * sin(2 * phase))
+  const y = sin(b), x = cos(a) * cos(b)
+  const face = smooth(x, .81, .954) * smooth(y, -.23, .054)
+  const depth = (1 - face) * smooth(y, -.963, -.54) * (1 - smooth(y, .22, .57))
+  return depth * (.5 - .5 * cos(16 * (a - sweep(y))))
 }
 
 function shellPoint(a: number, b: number, extra = 0, relief = 1) {
   const y = sin(b), side = cos(b)
-  const r = side * (1 + .023 * relief * pleat(a, b) + extra)
+  const r = side * (1 - .021 * relief * pleat(a, b) ** 6 + extra)
   // Broad hindquarters, a shallow chin and a gently flattened underside.
   return new T.Vector3(.339 * r * cos(a), .203 * y * (1 + .12 * Math.min(0, y) + extra),
     .265 * r * sin(a) * (1 - .125 * side * cos(a)))
 }
 
-function amber(a: number, b: number, rib: number) {
+function amber(a: number, b: number, crease: number) {
   const y = sin(b), x = cos(a) * cos(b)
   const edge = y - .076 * x + (.044 * cos(5 * a) + .024 * sin(9 * a)) * cos(b)
-  const c = colour(0xffd49c).lerp(colour(0xfe7110), smooth(y, -.98, -.25))
-    .lerp(colour(0xff861c), smooth(y, -.26, .35))
-    .multiplyScalar(1.22 + .22 * rib + .14 * smooth(-y, .24, .94))
+  const c = colour(0xffebc9).lerp(colour(0xefa243), smooth(y, -.84, -.16))
+    .lerp(colour(0xe99a36), smooth(y, -.12, .35))
+    .multiplyScalar(1.04 + .27 * smooth(-y, .25, .87))
   c.lerp(colour(0xaea033), smooth(edge, .32, .53))
     .lerp(colour(0x536232), smooth(edge, .46, .64))
     .lerp(colour(0x81883b), smooth(edge, .73, 1))
-  const honey = (.65 - .35 * rib) * smooth(y, -.91, -.29) * (1 - smooth(edge, .2, .55))
+  const flank = smooth(y, -.8, -.1) * (1 - smooth(edge, .06, .53))
+  const honey = (.22 + .78 * sin(a) ** 2) * flank * (1 - .65 * crease ** 3)
   return { c, honey }
 }
 
 function shell(skin: Skin, detail: Detail) {
   const relief = detail === 0 ? 1 : 0
   skin.oval(skin.full ? 128 : [64,32,16][detail], skin.full ? 30 : [19,11,8][detail], (angle, b) => {
-    const a = angle + sweep(sin(b))
-    const { c, honey } = amber(a, b, relief * pleat(a, b))
-    return skin.point(shellPoint(a, b, 0, relief), c, 0, 0, 0, 0, honey)
+    // Put a vertex on each crease and close neighbours on each shoulder.
+    const a = angle + PI / 16 + sweep(sin(b)) - relief * .018 * sin(16 * angle)
+    const crease = relief * pleat(a, b)
+    const { c, honey } = amber(a, b, crease)
+    return skin.point(shellPoint(a, b, 0, relief), c, 0, 0, 0, 0, honey, 1 + crease)
   })
-  // Little pale shoots follow the curve of the green saddle. At distance
-  // the same seed heads remain, but their stems vanish into the colour.
-  const ink = colour(0xffea9e)
-  const lift = skin.full ? .004 : [.009, .019, .055][detail]
-  const rays = skin.full ? 8 : [5,4,3][detail]
-  function seed(a: number, b: number, width: number, height: number, slant: number) {
-    const centre = [skin.point(shellPoint(a, b, lift + .002), ink)]
-    const rim = Array.from({length:rays}, (_, j) => {
-      const t = j * 2 * PI / rays
-      return skin.point(shellPoint(a + slant * cos(t) + width * sin(t), b + height * cos(t), lift), ink)
-    })
-    skin.join(centre, rim)
+  sprigs(skin, detail)
+}
+
+function sprigs(skin: Skin, detail: Detail) {
+  const ink = colour(0xefd198)
+  const lift = skin.full ? .006 : [.012, .023, .055][detail]
+  const rays = skin.full ? 8 : [6,4,4][detail]
+  const mark = (a:number, b:number) => skin.point(shellPoint(a, b, lift), ink)
+  function bead(a: number, b: number) {
+    const centre = skin.point(shellPoint(a, b, lift + .004), ink)
+    skin.join([centre], Array.from({length:rays}, (_,j) => {
+      const t = 2 * PI * j / rays
+      return mark(a + .021 * sin(t) / cos(b), b + .029 * cos(t))
+    }))
   }
-  for (let j = 0; j < 14; j++) {
-    const a = j * PI / 7 + .12, b = .525 + .087 * cos(a) + .060 * sin(j * 2.7)
-    const d = j % 2 ? 1 : -1
-    if (detail < 2) {
-      seed(a, b + .092, .009, .136, d * .052)
-      seed(a - d * .045, b + .112, .01, .055, -d * .056)
-      seed(a - d * .113, b + .18, .018, .043, -d * .02)
+  function stem(a: number, b: number, da: number, db: number) {
+    const w = .012 / Math.hypot(da * cos(b), db)
+    const cross = (u:number,v:number) => [-1,1].map(d =>
+      mark(u + d * w * db / cos(b), v - d * w * da * cos(b)))
+    skin.stem(cross(a,b), cross(a+da,b+db))
+    bead(a + da, b + db)
+  }
+  // Alternate the slant and stagger the two rows so they read as separate
+  // shoots. Angular widths increase towards the crown to keep the beads round.
+  for (const n of [12,8]) for (let j = 0; j < n; j++) {
+    const a = (j + (n === 12 ? .18 : .45)) * 2 * PI / n
+    const b = (n === 12 ? .45 : .86) + .09 * cos(a) + .034 * sin(2.7 * j)
+    if (detail === 2) {
+      bead(a, b + .17)
+      continue
     }
-    seed(a + d * .066, b + .245, .022, .038, d * .01)
-    seed(a + .20, b + .07, .023, .023, 0)
-    if (detail === 0) seed(a + .23, b + .44 + .1 * sin(j), .035, .023, 0)
+    const slant = (j % 2 ? .065 : -.065) / cos(b)
+    stem(a, b, slant, .218)
+    stem(a + slant * .35, b + .076, -.081 / cos(b), .061)
+    if (!detail) stem(a + slant * .55, b + .12, .074 / cos(b), .054)
   }
 }
 
@@ -176,9 +194,9 @@ function eyes(skin: Skin, detail: Detail) {
     if (detail === 0) ring(.0105, .009, 0x1c110d, true)
     ring(.0156, .0052, 0x301a0b, true)
     if (detail < 2) ring(.0164, .002, 0x592304)
-    ring(.0183, .0039, 0xe47415, false, .28)
-    if (detail === 0) ring(.021, .004, 0xffae45, false, .48)
-    ring(.032, -.006, 0xff8020, false, .6)
+    ring(.0183, .0039, 0xc37021, false, .28)
+    if (detail === 0) ring(.021, .004, 0xffbe5c, false, .48)
+    ring(.032, -.006, 0xefa243, false, .6)
     const n = skin.full ? 16 : [12, 6, 4][detail]
     const gleam = colour(0xfffee5).multiplyScalar(1.65)
     const dot = (x:number, y:number) => point(.004 + x, .006 + y, .0108 - .15 * x - .22 * y, gleam)
@@ -212,7 +230,7 @@ function leg(skin: Skin, study: Study, i: number, frame: T.Matrix4, detail: Deta
   const local = (bone: T.Bone) => new T.Vector3().setFromMatrixPosition(bone.matrixWorld).applyMatrix4(frame)
   const hip = local(bones.upper), knee = local(bones.lower), toe = local(bones.foot)
   const stations: Station[] = []
-  const amber = 0xd56916, sun = 0xee902b, milk = 0xffdf94, green = 0x46552b
+  const cane = 0xd56916, sun = 0xee902b, milk = 0xffdf94, green = 0x46552b
   const size = study.probes.includes(i) ? .90 : 1
   const socket = skin.full ? 18 : [12,7,4][detail]
   const shaft = skin.full ? 10 : [6,5,4][detail]
@@ -221,21 +239,22 @@ function leg(skin: Skin, study: Study, i: number, frame: T.Matrix4, detail: Deta
     stations.push({ at, radius:r * size, ink, bone, other, mix, sides })
   }
 
-  // The cuff begins below the pleats and narrows away from the shell.
-  // Leave the broadest two rings on the body as the femur turns inside.
-  const a = Math.atan2(hip.z / .265, hip.x / .339)
-  const root = shellPoint(a, -.048, 0, detail ? 0 : 1)
-  const outward = new T.Vector3(cos(a) / .339, 0, sin(a) / .265).normalize()
-  const cuff = (d: number) => root.clone().addScaledVector(outward, d)
-  add(cuff(-.014), .062, 0xfa791b, 0, 0, 0, socket)
-  if (detail < 2) add(cuff(.001), .049, 0xff8825, 0, 0, 0, socket)
-  if (!detail) add(cuff(.012), .036, 0xfda13f, 0, base, .12, socket)
-  add(cuff(.026), .026, 0xe7781a, 0, base, .42, socket)
-  const cuffEnd = stations.length
+  // Follow the surface below the socket. Turn onto the axis of the leg
+  // within the flare so the first exposed span leaves along the same arc.
+  const a = Math.atan2(hip.z / .265, hip.x / .339), b = -.048
+  const flank = (u:number, v:number) => shellPoint(u, v, 0, detail ? 0 : 1)
+  const root = flank(a,b)
+  const tangent = flank(a+.08,b).sub(flank(a-.08,b)).normalize()
+  const outward = new T.Vector3(tangent.z, 0, -tangent.x)
   const thigh = bow(root, knee, .034), shin = bow(knee, toe, .044)
-  if (!detail) add(thigh(.132), .022, amber, base)
+  add(root.clone().addScaledVector(outward,-.008), .061, 0xf8ab51, 0, 0, 0, socket)
+  if (detail < 2) add(root.clone().addScaledVector(outward,.005), .047, 0xffbb64, 0, 0, 0, socket)
+  if (!detail) add(thigh(.033), .032, 0xf7ac55, 0, base, .16, socket)
+  add(thigh(.064), .024, 0xe88b30, 0, base, .51, socket)
+  const cuffEnd = stations.length
+  if (!detail) add(thigh(.16), .021, cane, base)
   add(thigh(.38), .019, sun, base)
-  if (detail < 2) add(thigh(.69), .017, amber, base)
+  if (detail < 2) add(thigh(.69), .017, cane, base)
   add(thigh(.816), .016, sun, base)
   if (!detail) add(thigh(.836), .018, milk, base)
 
@@ -251,17 +270,17 @@ function leg(skin: Skin, study: Study, i: number, frame: T.Matrix4, detail: Deta
   function lower(u: number, radius: number, ink: number) {
     add(shin(u), radius, ink, base + 1)
   }
-  if (detail < 2) lower(.114, .016, amber)
+  if (detail < 2) lower(.114, .016, cane)
   if (!detail) lower(.206, .015, sun)
-  lower(.271, .0145, amber)
+  lower(.271, .0145, cane)
   if (detail < 2) lower(.285, .0165, milk)
   lower(.336, .016, milk)
   if (detail < 2) lower(.348, .014, sun)
-  if (!detail) lower(.429, .0135, amber)
+  if (!detail) lower(.429, .0135, cane)
   lower(.516, .013, sun)
   if (detail < 2) lower(.529, .015, milk)
   lower(.589, .014, milk)
-  if (detail < 2) lower(.602, .012, amber)
+  if (detail < 2) lower(.602, .012, cane)
   if (!detail) lower(.69, .011, 0xb9691b)
   lower(.78, .009, green)
   if (!detail) lower(.902, .0075, green)
@@ -273,18 +292,31 @@ function leg(skin: Skin, study: Study, i: number, frame: T.Matrix4, detail: Deta
   const across = new T.Vector3().crossVectors(knee.clone().sub(hip), toe.clone().sub(knee)).normalize()
   for (const [j, s] of stations.entries()) {
     const next = stations[Math.min(j + 1, stations.length - 1)].at
-    const axis = next.clone().sub(stations[Math.max(j - 1, 0)].at).normalize()
+    const axis = j < cuffEnd - 2 ? outward : next.clone().sub(stations[Math.max(j - 1, 0)].at).normalize()
     across.addScaledVector(axis, -axis.dot(across)).normalize()
     const along = new T.Vector3().crossVectors(across, axis)
     const ring = Array.from({length:s.radius ? s.sides : 1}, (_, k) => {
       const t = 2 * PI * k / s.sides
       const n = across.clone().multiplyScalar(cos(t)).addScaledVector(along, sin(t))
       const v = s.at.clone().addScaledVector(n, s.radius)
-      const blend = 1 - smooth(j, 0, cuffEnd - 1)
-      const id = skin.point(v, colour(s.ink), s.bone, s.other, s.mix, s.radius, .55 * blend)
-      // A round cross section even where different ring sizes meet. At
-      // the flare its tangent eases out of the flank, not a flat end cap.
-      if (s.radius) skin.smoothAt(id, n.lerp(outward, blend).normalize())
+      if (j < cuffEnd - 1) {
+        const edge = j < cuffEnd - 2 || j === 0
+        const u = a + n.dot(tangent) * s.radius / Math.hypot(.339 * sin(a), .265 * cos(a))
+        const h = b + n.y * s.radius / .203
+        const rim = flank(u,h)
+        const alongB = flank(u,h+.025).sub(flank(u,h-.025))
+        const normal = alongB.cross(flank(u+.025,h).sub(flank(u-.025,h))).normalize()
+        if (edge) v.copy(rim).addScaledVector(normal, j === 0 ? -.008 : .005)
+        const crease = detail ? 0 : pleat(u,h)
+        const { c, honey } = amber(u,h,crease)
+        const match = edge ? (j === 0 ? 1 : .87) : .24
+        const id = skin.point(v, colour(s.ink).lerp(c, match), s.bone, s.other, s.mix,
+          s.radius, honey * match, 1 + crease * match)
+        skin.smoothAt(id, n.lerp(normal, match).normalize())
+        return id
+      }
+      const id = skin.point(v, colour(s.ink), s.bone, s.other, s.mix, s.radius)
+      if (s.radius) skin.smoothAt(id, n)
       return id
     })
     if (prev.length) skin.join(prev, ring)
