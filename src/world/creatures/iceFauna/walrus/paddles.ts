@@ -22,11 +22,15 @@ function foreflipper({ root, ids, index }: Walrus, side: number) {
   const out = new Vector3()
   const heading = new Euler(0, 0, 0, 'YXZ')
   const outside = (index === 0 && side < 0) || (index === 3 && side > 0)
+  const betweenAdults = index === 1 || (index === 0 && side > 0) || (index === 2 && side < 0)
   return (p: WalrusPlace, h: HaulOut, now: number, at: Vector3, axis: Vector3, lift: number) => {
     const t = p.phase
     const high = (h.sea - p.y) / scale
     elbow.position.copy(pivot)
-    elbow.position.z += side * 0.086
+    // The palm already rests under the chin. Draw the buried elbow in
+    // with it, or the web bows out past the ribs into the next sleeper.
+    const tuck = betweenAdults ? p.rest : 0
+    elbow.position.z += side * 0.086 * (1 - tuck)
     placeOf(elbow, root, base)
     placeOf(ids.chest, root, centre, parent)
     const pull = index === 1 ? 0 : ease(72, 74, t) * ease(92, 90, t)
@@ -68,9 +72,9 @@ function foreflipper({ root, ids, index }: Walrus, side: number) {
       pitch += (-0.07 - pitch) * swim
     }
     const d = to.copy(at).sub(base)
-    // Sixty degrees of sweep at the web. The palm can still turn
-    // towards the chin when tucked beside another sleeper.
-    const sweep = max(-48, min(12, Math.atan2(d.x, side * d.z) * 180 / Math.PI)) * Math.PI / 180
+    // Keep the swimming stroke. Only in the pile can the web fold
+    // almost parallel to the belly, following the planted palm.
+    const sweep = max(-48 - 36 * tuck, min(12, Math.atan2(d.x, side * d.z) * 180 / Math.PI)) * Math.PI / 180
     const slope = Math.atan2(d.y, Math.hypot(d.x, d.z))
     q.setFromEuler(heading.set(-side * slope, side * sweep, 0))
     elbow.scale.z = max(0.78, min(1.2, d.length() / (PALM - 0.086)))

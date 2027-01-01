@@ -270,6 +270,48 @@ it('slides until the shelf drops away and finds its feet again in the shallows',
   }
 })
 
+it.each([false, true])('rests flank to flank without burying the front webs in a neighbour (mobile %s)', mobile => {
+  // On this bank the three adults lie parallel to X. Bound the actual
+  // posed skin along Z, including the web between the elbow and wrist.
+  const material = new MeshStandardMaterial(), point = new Vector3()
+  const naps = [115, 124, 134, 248, 260, 269]
+  try {
+    const pile = [0, 1, 2].map(i => {
+      const group = new Group(), batch = new FaunaBatch(), m = walrusSkeleton(i)
+      group.add(m.root)
+      try {
+        drain(walrusBody(batch, m, mobile))
+        const animate = drain(walrusMotion(m))
+        batch.build(group, material, material, false)
+        const skin = group.children.find((c): c is SkinnedMesh => c instanceof SkinnedMesh && c.name.endsWith('near coat'))!
+        return naps.map(t => {
+          const p = walrusAt(bank, i, t, place())
+          m.root.position.set(p.x, p.y, p.z)
+          m.root.rotation.y = p.yaw
+          animate(p, t, 0, bank)
+          m.root.updateMatrixWorld(true)
+          let low = Infinity, high = -Infinity
+          for (let j = 0; j < skin.geometry.attributes.position.count; j++) {
+            skin.getVertexPosition(j, point)
+            low = Math.min(low, point.z)
+            high = Math.max(high, point.z)
+          }
+          return { low, high }
+        })
+      } finally {
+        batch.dispose()
+      }
+    })
+    for (const [k, t] of naps.entries()) for (const i of [0, 1]) {
+      const overlap = pile[i][k].high - pile[i + 1][k].low
+      expect(overlap, `adults ${i} and ${i + 1} at ${t}s`).toBeLessThanOrEqual(0.05)
+      expect(overlap).toBeGreaterThanOrEqual(0)
+    }
+  } finally {
+    material.dispose()
+  }
+})
+
 it('makes room for a returning swimmer, keeps the calf above its mother and rests shoulder to shoulder', () => {
   const group = sizes.map(() => place())
   const rest = sizes.map(() => 0)
