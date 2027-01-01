@@ -2,6 +2,14 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Wednesday 31 December 2026 (4:28 PM PST): visual mockups mandatory on every UI, UX, or visual Question Card
+
+**Decided** by the owner verbatim: "Asking me which UX design to build without showing me mock-ups is ridiculous. Ask me this question again with visual mock-ups to approve update agent instruction so you stop making these mistakes."
+
+**Why.** Text-only Question Cards force the owner to imagine visual, layout, and interaction tradeoffs blind, causing wasted rounds and avoidable UX mistakes.
+
+**What it changes.** Codified in `AGENTS.md`, `src/ui/AGENTS.md`, `ops/PROTOCOL.md` section 6, and `.claude/skills/mira-pico-factory/SKILL.md`: never open a Question Card asking the owner to choose between UI, UX, layout, visual, or aesthetic design options using text descriptions alone. Every option MUST attach crisp visual mockups (2x Retina HTML and Chrome renders matching Mira's real chrome via `vorteo-drawing`) or real in-engine WebGPU screenshots directly on each option's `media` field.
+
 ## Wednesday 31 December 2026: single primary local preview (`mira-live`) and live playtest before approval Question Cards
 
 **Decided** by the owner as two standing rules for every future session and worker:

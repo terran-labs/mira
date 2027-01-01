@@ -9,6 +9,7 @@ Domain rules for panels, dialogs, lobby chrome, controls, and overlays. Root inv
 - Reuse existing domain controls and SVG icons (for example the Game card's single-row vehicle picker).
 - Opening any blocking modal hides the right inspector, tooltip, and FPS meter with the normal rail transition (opacity `0`, `24 px` rightward shift, pointer events disabled; respect `prefers-reduced-motion: reduce`).
 - Capture and inspect desktop and phone screenshots with any new or changed dialog open before acceptance.
+- **Visual mockups mandatory on every UI, UX, or visual Question Card:** never open a Question Card asking the owner to choose between UI, UX, layout, visual, or aesthetic design options using text descriptions alone. Every option on a UI, UX, or visual Question Card MUST attach crisp visual mockups (2x Retina HTML and Chrome renders matching Mira's real chrome via `vorteo-drawing`) or real in-engine WebGPU screenshots directly on each option's `media` field.
 
 ## Scroll-revealed header rules
 
