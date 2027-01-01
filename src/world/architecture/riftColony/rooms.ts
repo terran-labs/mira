@@ -1,11 +1,12 @@
-import { BufferGeometry, DoubleSide, Float32BufferAttribute, MeshBasicNodeMaterial, type Vector3 } from 'three/webgpu'
-import { attribute, cameraPosition, float, max, min, mix, positionWorld, smoothstep, vec2, vec3 } from 'three/tsl'
+import { BufferAttribute, BufferGeometry, Float32BufferAttribute, type Vector3 } from 'three/webgpu'
+import { attribute, cameraPosition, float, max, min, mix, positionWorld, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
+import { packedNormals } from '../meshBuilder'
 import type { ColonySite } from '../../riftTraffic/colony'
 
 // These are the wall faces themselves. A bay has its own tangent,
 // width in storey heights, and stable lamp and furnishing choices.
 export function roomWalls(){
-  const xyz:number[]=[], bays:number[]=[], indices:number[]=[]
+  const xyz:number[]=[], paint:number[]=[], indices:number[]=[]
   function wall(a:Vector3,b:Vector3,c:Vector3,d:Vector3,seed:number){
     const n=xyz.length/3
     const tangent=b.clone().sub(a).normalize()
@@ -13,8 +14,10 @@ export function roomWalls(){
     const id=(seed*73+19)%101
     for(const [j,p] of [a,b,c,d].entries()){
       xyz.push(p.x,p.y,p.z)
-      bays.push(j===1||j===2?1:0,j>1?1:0,aspect,id)
-      axes.push(tangent.x,tangent.z)
+      // The four corners and the lamp id (0..100) fit exactly in paint.
+      // The same three floats that fold a dome rib hold the room frame.
+      paint.push(j===1||j===2?255:0,j>1?255:0,id,0)
+      axes.push(tangent.x,tangent.z,aspect)
     }
     indices.push(n,n+1,n+2,n,n+2,n+3)
   }
@@ -22,20 +25,21 @@ export function roomWalls(){
   function geometry(){
     const g=new BufferGeometry()
     g.setAttribute('position',new Float32BufferAttribute(xyz,3))
-    g.setAttribute('bay',new Float32BufferAttribute(bays,4))
-    g.setAttribute('axisXZ',new Float32BufferAttribute(axes,2))
+    g.setAttribute('aPaint',new BufferAttribute(new Uint8Array(paint),4,true))
+    g.setAttribute('folded',new Float32BufferAttribute(axes,3))
     g.setIndex(indices)
     g.computeVertexNormals()
+    g.setAttribute('normal',new BufferAttribute(packedNormals(g.getAttribute('normal').array as Float32Array),4,true))
     return g
   }
   return {wall,geometry}
 }
 
-export function roomMaterial(night:ColonySite['materials']['night']){
-  const m=new MeshBasicNodeMaterial({side:DoubleSide})
-  m.name='Lantern galleries'
-  const bay=attribute('bay','vec4')
-  const axis=attribute('axisXZ','vec2')
+export function roomColour(night:ColonySite['materials']['night']){
+  const paint=attribute('aPaint','vec4')
+  const frameData=attribute('folded','vec3')
+  const bay=vec4(paint.xy,frameData.z,paint.z.mul(255))
+  const axis=frameData.xy
   const id=bay.w.round()
   const dark=night??float(0)
   const door=id.mod(4).equal(0)
@@ -77,6 +81,5 @@ export function roomMaterial(night:ColonySite['materials']['night']){
   const warm=mix(vec3(1,.34,.072),vec3(1,.68,.29),id.mod(7).div(6))
   const room=warm.mul(inside).mul(id.lessThan(24).select(.018,dark.mul(2.3).add(.14)))
   const reflection=vec3(.075,.118,.14).mul(view.y.abs().add(.4)).mul(float(1).sub(dark.mul(.87)))
-  m.colorNode=mix(room.add(reflection),frame,reveal)
-  return m
+  return mix(room.add(reflection),frame,reveal)
 }

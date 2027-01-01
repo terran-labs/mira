@@ -1372,6 +1372,11 @@ when the world comes into view, or when a muted player turns sound on.
 Buttes keep the original normals for the standalone material. While wearing the
 clipmap material they use the packed inset normals and the ring's vertex layout.
 Rift keeps the truck lanes on the physics grid. The road texture rounds the bends independently.
+Rift's decks, terraces, gallery walls and launch lights share the base solid material and
+vertex layout. The gallery stores its wall tangent and aspect in the three floats used
+for folding dome ribs. Keep the shadow receiver flag and layout aligned during fades.
+Apply the planet curve to Rift's shared materials before the first covered draw.
+Hidden stand-ins can arrive after the scene walk and otherwise compile twice.
 Beyond the packed strip and shoulder, steep banks can use the existing bicubic terrain surface.
 Triangles under arrival seats retain their original smoothing, including across the map seam.
 The near-road exclusion for fine displacement stays in place.

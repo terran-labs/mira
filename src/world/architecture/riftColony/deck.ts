@@ -1,4 +1,5 @@
 import { BufferAttribute, BufferGeometry } from 'three/webgpu'
+import { riftLayout } from './solid'
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, bankedSurfaces, groups } from '../../../core/physics'
 import { GROUP_BASE_GUARD, packedNormals, SPACE_BASE_FINISH, SPACE_BASE_PARTS } from '../meshBuilder'
@@ -227,7 +228,7 @@ export function painted(positions:number[],colors:number[],faces:number[]) {
   geometry.computeVertexNormals()
   const normals=geometry.getAttribute('normal').array as Float32Array
   geometry.setAttribute('normal',new BufferAttribute(packedNormals(normals),4,true))
-  return {geometry,vertices}
+  return {geometry:riftLayout(geometry),vertices}
 }
 
 // On the surveyed return, pass the bluff to the east before turning

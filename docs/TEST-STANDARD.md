@@ -96,6 +96,9 @@ What the code enforces about these (`tools/release-tiers.mjs`, read 24 December 
   of the beta's commit (`release-tiers.mjs browser-core`). The production tier only reads their saved
   result, and refuses when it is missing, failed or for another commit. The six other production
   checks run on the frozen copy that ships.
+- The Rift traffic test compares opaque town surfaces and launch lights with the base
+  warm-up mesh. Count actual pipeline requests before reveal on both entry routes,
+  since a matching vertex layout alone cannot catch a second pass.
 - The production `gl-error-probe` rejects page and graphics errors, synchronous builds in play
   and builds for visible or previously drawn objects. An async warm-up can pass only when the
   object stays excluded and undrawn until the promise resolves. A draw before completion fails.

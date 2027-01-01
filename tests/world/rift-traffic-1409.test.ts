@@ -4,12 +4,14 @@ import { Lane } from '../../src/world/riftTraffic/motion'
 import { circuit, separated } from '../../src/world/riftTraffic/tracks'
 import { PerspectiveCamera, Scene } from 'three/webgpu'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
+import { raceLights } from '../../src/world/riftTraffic/raceLights'
 import { together } from '../../src/world/riftTraffic/colony'
 import { setWorldVehicles, type WorldPerson } from '../../src/world/people'
 import { portCollision } from '../../src/world/spaceport/collision'
 import { canonical, portSite } from '../../src/world/spaceport/site'
 import { Mesh } from 'three/webgpu'
 import { SpaceBaseSystem } from '../../src/world/architecture/SpaceBaseSystem'
+import { curveParam, syncCurveObject } from '../../src/world/curve'
 import { makeTown } from '../../src/world/architecture/riftColony'
 import { lookout, townCircuit } from '../../src/world/riftTraffic/tour'
 import { townRoutes } from '../../src/world/architecture/riftColony/roads'
@@ -67,10 +69,17 @@ describe('Rift roads',()=>{
 it('borrows base stone before any base is built and follows the correct level of the spiral',async()=>{
   await initPhysics()
   const world=createWorld(0), scene=new Scene(), camera=new PerspectiveCamera()
-  const ground={data:{seed:1,size:2048,cell:4,settings:{look:LOOK_MARS},spaceBases:[],
+  const settings={look:LOOK_MARS,marsOceans:0}
+  const ground={data:{seed:1,size:2048,cell:4,settings,spaceBases:[],
     riftStart:{x:lane.plan.town.x+320,z:lane.plan.town.z}},heightAt:()=>0} as unknown as HeightSampler
   const bases=new SpaceBaseSystem(scene,world,ground,camera,false,true)
+  // A page can already have warmed a different world before entering Rift.
+  const [first]=bases.precompileMeshes()
+  const ordinary=first.material
+  expect(first.geometry.hasAttribute('folded')).toBe(false)
+  settings.marsOceans=1
   const materials=bases.colonyMaterials
+  expect(materials.solid).not.toBe(ordinary)
   const baseMask=materials.solid.maskNode
   const released:string[]=[]
   for(const [name,material] of Object.entries(materials)){
@@ -155,12 +164,36 @@ it('borrows base stone before any base is built and follows the correct level of
       const near=count()
       expect(near).toBeLessThanOrEqual(105000)
       expect(town.lights).toHaveLength(8)
-      const bays=all.find(m=>m.name==='Lantern galleries')!.geometry
-      for(const name of ['axisXZ','bay']){
-        const attribute=bays.getAttribute(name)
-        expect(attribute.count).toBe(bays.getAttribute('position').count)
-        expect(attribute.array.every(Number.isFinite)).toBe(true)
-      }
+      // Every opaque town surface and the crater inlays must match the
+      // base's covered draw, including the steady and moving decks.
+      const lights=raceLights({game:{camera,scene},ground,materials,staged:true},
+        {x:0,z:0,dx:1,dz:0,hand:1,radius:120,floor:0,natural:true})
+      try{
+        const savedCurve=curveParam.value
+        let prepared:Mesh[]
+        try{
+          curveParam.value=1
+          prepared=[...bases.precompileMeshes()]
+          const layers=prepared.flatMap(m=>m.material)
+          const firstDraw=layers.map(m=>m.version)
+          syncCurveObject(scene,true)
+          expect(layers.map(m=>m.version)).toEqual(firstDraw)
+        }finally{curveParam.value=savedCurve}
+        const [base]=prepared
+        const layout=(m:Mesh)=>Object.fromEntries(Object.entries(m.geometry.attributes).map(([name,a])=>
+          [name,[a.array.constructor.name,a.itemSize,a.normalized]]))
+        const opaque=all.filter(m=>['Spoketown','Lantern terraces','Lantern galleries','Lantern undergrowth'].includes(m.name))
+        expect(opaque).toHaveLength(5)
+        for(const m of [...opaque,...lights.meshes()]){
+          expect(m.material).toBe(base.material)
+          expect(m.receiveShadow).toBe(base.receiveShadow)
+          expect(layout(m)).toEqual(layout(base))
+          for(const a of Object.values(m.geometry.attributes)){
+            expect(a.count).toBe(m.geometry.attributes.position.count)
+            expect(a.array.every(Number.isFinite)).toBe(true)
+          }
+        }
+      }finally{lights.dispose()}
       // Approach from the far level as the flight does. A wide portrait
       // lens must not leave the arrival looking at the unplanted shell.
       for(const [aspect,fov] of [[16/9,65],[9/16,100]]){
@@ -187,7 +220,7 @@ it('borrows base stone before any base is built and follows the correct level of
       const changing=visible.filter(m=>m.name==='Spoketown')
       expect(changing).toHaveLength(2)
       expect(changing[0].material).toBe(changing[1].material)
-      expect(changing[0].material).not.toBe(materials.solid)
+      expect(changing[0].material).toBe(materials.solid)
       const masks=changing.map(m=>m.userData.lodFade).sort((a,b)=>a-b)
       expect(masks[0]).toBeLessThan(-1)
       expect(masks[0]+masks[1]).toBeCloseTo(-1)
@@ -199,8 +232,7 @@ it('borrows base stone before any base is built and follows the correct level of
       expect(pilot.translation().y).toBeLessThan(111)
       world.removeRigidBody(pilot)
       const used=[...town.meshes()].map(m=>m.material)
-      // At rest the deck must return the borrowed finish with its own
-      // orbital mask intact. Only overlapping levels use the town dither.
+      // A handover changes per-object fade values, never the shared mask.
       expect(changing.find(m=>m.visible)?.material).toBe(materials.solid)
       expect(materials.solid.maskNode).toBe(baseMask)
       expect(used).not.toContain(materials.glass)
@@ -230,6 +262,9 @@ it('borrows base stone before any base is built and follows the correct level of
     expect(scene.getObjectByName('Spoketown deck shadow')).toBeUndefined()
     expect(world.colliders.len()).toBe(originalCount)
     expect(released).toEqual([])
+    settings.marsOceans=0
+    const [back]=bases.precompileMeshes()
+    expect(back.material).toBe(ordinary)
     expect(scene.getObjectByName('Spoketown')).toBeUndefined()
   } finally {
     bases.dispose()

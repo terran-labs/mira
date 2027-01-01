@@ -7,8 +7,7 @@ import type { ColonySite } from '../../riftTraffic/colony'
 import { gardenMaterial, orchard, startGardenPaint } from './alder'
 import { lodHysteresis, lodViewFactor, wantedLevel } from '../../lod/lodTransitions'
 import type { Station } from './roads'
-import { roomMaterial } from './rooms'
-import { daylightGlass, handover, screenMask, lanternStone, fadingStone } from './finish'
+import { daylightGlass, handover, screenMask } from './finish'
 import { garden, gardenHull } from './garden'
 
 type Game=ColonySite['game']
@@ -23,9 +22,9 @@ export async function habitat({game,ground,materials,plan,staged=false}:Site,cli
   const landingLevel=handover()
   const defer=Boolean(game.warmHiddenMeshes && riftStart && !townArrival)
   const far=await runBreathing(garden(town,!townArrival,climb,ground,true,townArrival),5)
-  const steady=townArrival?lanternStone(materials.solid):materials.solid
-  const distant=new Mesh(far.shell,steady)
+  const distant=new Mesh(far.shell,materials.solid)
   distant.name='Lantern terraces'
+  distant.userData.gardenBed=townArrival
   distant.receiveShadow=true
   let reserved=far.planting?far:undefined
   function releaseExtras(){
@@ -39,7 +38,6 @@ export async function habitat({game,ground,materials,plan,staged=false}:Site,cli
   const hull=await runBreathing(gardenHull(town,climb,ground),5)
   if(cancelled()){
     if(reserved)releaseExtras()
-    if(townArrival)steady.dispose()
     far.shell.dispose()
     return
   }
@@ -86,9 +84,11 @@ export async function habitat({game,ground,materials,plan,staged=false}:Site,cli
       // under the dome keep the actual sky without a second veil.
       amber.forceSinglePass=true
       daylightGlass(amber,materials.night)
-      const stone=near.planting?fadingStone(materials.solid,true):lanternStone(materials.solid)
-      const shell=new Mesh(detailGeometry,stone)
-      const rooms=new Mesh(near.windows,roomMaterial(materials.night))
+      const shell=new Mesh(detailGeometry,materials.solid)
+      shell.userData.gardenBed=!near.planting
+      const rooms=new Mesh(near.windows,materials.solid)
+      rooms.receiveShadow=true
+      rooms.userData.gallery=true
       rooms.name='Lantern galleries'
       const glass=new Mesh(near.glass,amber)
       const trees=grove&&leaves?new Mesh(grove,leaves):undefined
@@ -112,10 +112,8 @@ export async function habitat({game,ground,materials,plan,staged=false}:Site,cli
       meshes.push(...hidden)
       release=()=>{
         unregisterAcrossWater(glass)
-        stone.dispose()
         leaves?.map?.dispose()
         leaves?.dispose()
-        rooms.material.dispose()
         amber.dispose()
       }
       adopted=true
@@ -188,7 +186,6 @@ export async function habitat({game,ground,materials,plan,staged=false}:Site,cli
     painter?.stop()
     withdraw?.()
     release?.()
-    if(townArrival)steady.dispose()
     if(reserved)releaseExtras()
     scene.remove(...meshes)
     world.removeCollider(body,true)

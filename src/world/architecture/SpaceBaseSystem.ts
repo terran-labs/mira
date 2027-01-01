@@ -7,8 +7,8 @@
  *  3. Gently swirling procedural interior biosphere atmosphere mist (1 transparent draw, WATER_RENDER_ORDER)
  *  4. GPU-instanced fluttering glowing butterflies (1 transparent instanced draw, WATER_RENDER_ORDER)
  *
- * Zero mid-play GPU shader builds (#408): all 4 shared materials are built once in the constructor,
- * and each is drawn once in the covered entry preparation whatever the world holds. A world shows
+ * Zero mid-play GPU shader builds (#408): the four shared materials for the current world
+ * are drawn in the covered entry preparation whatever the world holds. A world shows
  * its own bases for that where it has them. For any of the four it does not show (a world with no
  * bases, or none with a garden) a hidden stand-in of a few triangles is drawn instead
  * (`warmStandIns`), because a player can place a deck, a dome or a garden in build mode on any
@@ -25,7 +25,7 @@ import { retire } from '../../core/retire'
 import { wrapDelta } from '../../../shared/wrap'
 import { builtSolidAt } from '../../build/builtSolid'
 import { faunaCelebration } from '../../../shared/faunaParams'
-import { horizonState, markStaticCurveTree } from '../curve'
+import { applyCurve, curveParam, horizonState, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import { sameValue, type GroundTiles } from '../terrain/groundTiles'
 import { resolveActiveCelebration, type CelebrationCycle, type CelebrationId } from '../creatures/celebrations'
@@ -41,6 +41,7 @@ import { gardenDesign } from './spaceBaseGardens'
 import { periluneDetail, periluneSite } from './perilune'
 import { LodField, lodViewFactor, registerLodKind } from '../lod/lodTransitions'
 import { lodDitherKeep, lodFadeValue } from '../lod/lodFadeNode'
+import { riftFinish, riftLayout } from './riftColony/solid'
 import { glacialDetailMask } from '../sky/glacialOrbitNodes'
 import {
   applySpaceBaseHolidayPalette,
@@ -252,8 +253,23 @@ export class SpaceBaseSystem implements System {
   private lastCelebrationMode = Number.NaN
   private lastCelebrationMinute = -1
   private cachedCelebration: CelebrationCycle | null = null
-  private readonly solidMaterial: THREE.MeshStandardNodeMaterial
+  private readonly arrival = { clock: this.clock, look: this.arrivalLook, seconds: this.arrivalSeconds, gain: this.arrivalGain, tint: this.glassTint }
+  private readonly solids = new Map<boolean, THREE.MeshStandardNodeMaterial>()
   private readonly glassMaterial: THREE.MeshStandardNodeMaterial
+
+  // A crossing replaces the sampler's data before the new colony asks
+  // for its finish. The same base system can warm both worlds in one visit.
+  private get solidMaterial(): THREE.MeshStandardNodeMaterial {
+    const rift = hasMarsOceans(this.sampler.data.settings)
+    let solid = this.solids.get(rift)
+    if (!solid) {
+      solid = createSpaceBaseSolidMaterial(this.clock, this.glowGain, this.night, this.holiday, this.arrival)
+      solid.maskNode = glacialDetailMask()
+      if (rift) riftFinish(solid, this.night)
+      this.solids.set(rift, solid)
+    }
+    return solid
+  }
 
   /** Borrowed by Spoketown. This system owns and releases both materials. */
   get colonyMaterials() {
@@ -318,9 +334,7 @@ export class SpaceBaseSystem implements System {
     deferBuild = false,
   ) {
     this.group.name = 'space-bases'
-    const arrival = { clock: this.clock, look: this.arrivalLook, seconds: this.arrivalSeconds, gain: this.arrivalGain, tint: this.glassTint }
-    this.solidMaterial = createSpaceBaseSolidMaterial(this.clock, this.glowGain, this.night, this.holiday, arrival)
-    this.glassMaterial = createGeodesicGlassMaterial(this.glassTint, this.clock, this.night, this.holiday, arrival)
+    this.glassMaterial = createGeodesicGlassMaterial(this.glassTint, this.clock, this.night, this.holiday, this.arrival)
     this.mistMaterial = createBiosphereMistMaterial(this.clock)
     this.butterflyMaterial = createBiosphereButterflyMaterial(this.clock)
     for (const layer of [this.solidMaterial, this.glassMaterial, this.mistMaterial, this.butterflyMaterial]) {
@@ -685,7 +699,7 @@ export class SpaceBaseSystem implements System {
     const built = buildSpaceBaseGeometry(placement.plan, 2, false, ground)
     const root = new THREE.Group()
     root.name = 'player-base-preview'
-    const solid = new THREE.Mesh(buildMergedSolidBuffer(built), this.solidMaterial)
+    const solid = new THREE.Mesh(this.solidLayout(buildMergedSolidBuffer(built)), this.solidMaterial)
     solid.castShadow = false
     solid.receiveShadow = true
     root.add(solid)
@@ -827,13 +841,17 @@ export class SpaceBaseSystem implements System {
     if (entry.butterflyMesh) entry.butterflyMesh.visible = lod <= 1
   }
 
+  private solidLayout(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+    return hasMarsOceans(this.sampler.data.settings) ? riftLayout(geometry) : geometry
+  }
+
   /** One shape of a base, or the one made ahead. */
   private *shapeSteps(m: Omit<PendingBaseBuild, 'acrossMode'>, lod: SpaceBaseLod, collider: boolean): Generator<SliceStep, BaseShape> {
     const ready = m.shapes.get(lod)
     if (ready) { m.shapes.delete(lod); return ready }
     const built = yield* spaceBaseGeometrySteps(m.plan, lod, collider, m.localGroundY, m.detail)
     yield
-    return { built, solid: yield* mergedSolidBufferSteps(built) }
+    return { built, solid: this.solidLayout(yield* mergedSolidBufferSteps(built)) }
   }
 
   /**
@@ -1485,6 +1503,11 @@ export class SpaceBaseSystem implements System {
    * player places on a world without bases builds no pipeline in view (#542).
    */
   *precompileMeshes(): Iterable<THREE.Mesh> {
+    // Rift may create the stand-ins here, after the scene's curve walk.
+    // Warm the actual planet shaders on the first draw, including the glass.
+    if (hasMarsOceans(this.sampler.data.settings) && curveParam.value > 0) {
+      for (const material of [this.solidMaterial, this.glassMaterial, this.mistMaterial, this.butterflyMaterial]) applyCurve(material)
+    }
     const first = this.entries[0]
     const solid = first ? (first.solidMeshes[first.currentLod] ?? first.solidMeshes[3]) : null
     const glassEntry = this.entries.find(e => e.glassMeshes[e.currentLod] ?? e.glassMeshes[3])
@@ -1505,7 +1528,16 @@ export class SpaceBaseSystem implements System {
    * preparation draw shows it. One small open dome is meshed at the lightest level of detail.
    */
   private warmStandIns(): NonNullable<SpaceBaseSystem['warm']> {
-    if (this.warm) return this.warm
+    if (this.warm) {
+      const { solid } = this.warm
+      if (solid.material !== this.solidMaterial) {
+        // Only the opaque stand-in needs the extra vertex slot on Rift.
+        // Outside Rift the standard material doesn't read it.
+        if (!solid.geometry.hasAttribute('folded')) this.solidLayout(solid.geometry)
+        solid.material = this.solidMaterial
+      }
+      return this.warm
+    }
     const plan: SpaceBasePlan = {
       archetype: 'geodesic-overpass', title: 'Warm-up', subtitle: '', seed: 1,
       palette: paletteForLook(this.sampler.data.settings.look),
@@ -1528,7 +1560,7 @@ export class SpaceBaseSystem implements System {
       return m
     }
     // The same shadow flags and draw order as buildEntry gives the real meshes.
-    const solid = mesh(buildMergedSolidBuffer(built), this.solidMaterial, 0, true)
+    const solid = mesh(this.solidLayout(buildMergedSolidBuffer(built)), this.solidMaterial, 0, true)
     solid.castShadow = true
     this.warm = {
       group,
@@ -1616,7 +1648,8 @@ export class SpaceBaseSystem implements System {
       this.warm = null
     }
     this.lunarMaterial?.dispose()
-    this.solidMaterial.dispose()
+    for (const solid of this.solids.values()) solid.dispose()
+    this.solids.clear()
     this.glassMaterial.dispose()
     this.mistMaterial.dispose()
     this.butterflyMaterial.dispose()

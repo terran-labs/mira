@@ -7,7 +7,7 @@ import { LAUNCH_LENGTH, launchPoint } from './raceTracks'
 
 // Low inlaid pairs in the Garden's steady lane material. Amber marks the
 // last two pairs before the lip. The driving surface stays unobstructed.
-export function raceLights({ game, materials, ground, staged }: ColonySite, c: RaceCrater): ColonyPart {
+export function raceLights({ game, materials, ground, staged }: Pick<ColonySite, 'materials' | 'ground' | 'staged'> & { game: Pick<ColonySite['game'], 'camera' | 'scene'> }, c: RaceCrater): ColonyPart {
   const positions: number[] = [],
     colors: number[] = [],
     faces: number[] = []
@@ -48,6 +48,7 @@ export function raceLights({ game, materials, ground, staged }: ColonySite, c: R
   }
   const mesh = new Mesh(painted(positions, colors, faces).geometry, materials.solid)
   mesh.name = 'Rift launch lights'
+  mesh.receiveShadow = true
   const draw = () => {
     const p = game.camera.position
     mesh.position.set(nearestImage(centre.x, p.x, size), 0, nearestImage(centre.z, p.z, size))

@@ -6,7 +6,7 @@ import { nextTask } from '../../../core/sliced'
 import type { Game } from '../../../core/Game'
 import type { ColonySite } from '../../riftTraffic/colony'
 import { PLANT_SHADOW_LAYER } from '../../terrain/plantShadows'
-import { handover, fadingStone } from './finish'
+import { handover } from './finish'
 import { habitat } from './habitat'
 import { townAxis } from '../../riftTraffic/tracks'
 import { townRoutes } from './roads'
@@ -37,12 +37,9 @@ export async function makeTown({game,ground,plan,materials,staged=false}:Site,ca
   if(cancelled()){built.geometry.dispose();return}
   const start=ground.data.riftStart
   const nearby=!!start&&wrapDistance(start.x,start.z,town.x,town.z,size)<=400
-  const stone=nearby?fadingStone(materials.solid):materials.solid
-  // Both decks have the same vertex layout. Stage one opaque finish and
-  // one dithered finish so either level can fade without compiling on approach.
   const roadLevel=handover()
   const crest=roads.climb[roads.climb.length-76]
-  const far=new Mesh(deck(town,roads,nearby?'landing':true).geometry,stone)
+  const far=new Mesh(deck(town,roads,nearby?'landing':true).geometry,materials.solid)
   far.name='Spoketown'
   far.receiveShadow=true
   // The sun sees one continuous deck, including while the two visible
@@ -53,6 +50,7 @@ export async function makeTown({game,ground,plan,materials,staged=false}:Site,ca
   shadow.castShadow=true
   const trail=seed===102488 && ground.data.riftStart?.x===4 && ground.data.riftStart.z===-298
     ? new Mesh(valleyLights(ground),materials.solid) : undefined
+  if(trail)trail.receiveShadow=true
   let park:Awaited<ReturnType<typeof habitat>>
   const draw=(dt=0)=>{
     park?.draw(dt)
@@ -73,10 +71,6 @@ export async function makeTown({game,ground,plan,materials,staged=false}:Site,ca
       const show=roadLevel(Math.sqrt(Math.min(near,closeEnd,bridge*6.25)),camera.fov,dt)
       show(mesh,0)
       show(far,1)
-      // Only overlapping levels need fragment discard. Keep the masked
-      // variant on the hidden level for subsequent warm-up passes.
-      mesh.material=mesh.visible && !far.visible ? materials.solid : stone
-      far.material=far.visible && !mesh.visible ? materials.solid : stone
     }else{
       mesh.visible=Math.min(near,closeEnd)<520*520
       far.visible=!mesh.visible
@@ -89,14 +83,12 @@ export async function makeTown({game,ground,plan,materials,staged=false}:Site,ca
   await nextTask()
   if(cancelled()){
     built.geometry.dispose();far.geometry.dispose();trail?.geometry.dispose()
-    if(nearby)stone.dispose()
     return
   }
   const colliders=attachDeck(world,town,built)
   if(staged)for(const collider of colliders)collider.setEnabled(false)
   const dispose=()=>{
     park?.dispose()
-    if(nearby)stone.dispose()
     mesh.removeFromParent()
     shadow.removeFromParent()
     far.removeFromParent()
