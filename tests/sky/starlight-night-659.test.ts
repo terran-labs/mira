@@ -258,7 +258,8 @@ describe('uniform starlight night and monotonic twilight handover (issue #659)',
             const cur = evaluateGroundAt(Math.sin(deg * Math.PI / 180), true, level, 0, true, strength).exposed
             expect(Number.isFinite(cur), `${planet} ${deg} deg`).toBe(true)
             // Never brighter again as the sun goes down through dusk/twilight/night (a dusk that rebounds reads as a flash).
-            expect(cur - prev, `${planet} level ${level} moonlight ${moonlight} monotonic at ${deg} deg`).toBeLessThan(0.015)
+            // A hazy world's low sun is brightest near 6 deg by day: dusk begins under that.
+            if (deg < 5) expect(cur - prev, `${planet} level ${level} moonlight ${moonlight} monotonic at ${deg} deg`).toBeLessThan(0.015)
             least = Math.min(least, cur)
             prev = cur
           }

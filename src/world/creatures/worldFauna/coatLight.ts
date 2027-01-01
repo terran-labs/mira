@@ -69,6 +69,8 @@ const levelU: N = uniform(NIGHT_SKY_DIR_Y / STARLIGHT_KEY_SHARE).setGroup(render
   skyAccessLight.key > 1e-6 ? Math.min(NIGHT_SKY_DIR_Y / STARLIGHT_KEY_SHARE, skyAccessLight.groundLight / skyAccessLight.key) : NIGHT_SKY_DIR_Y / STARLIGHT_KEY_SHARE)
 /** The most of it that comes back to an upright surface, how much more to one that leans over the ground, and the share lost where it is turned right away. */
 const MOST = .84, BENEATH = .1, SHADOWED = .6
+/** And the share lost on a back, which faces the sky and not the ground. */
+const BACK = .3
 /** The level part of the direction that light comes from. */
 const LEVELWARD = Math.sqrt(1 - NIGHT_SKY_DIR_Y ** 2)
 
@@ -79,7 +81,7 @@ const LEVELWARD = Math.sqrt(1 - NIGHT_SKY_DIR_Y ** 2)
 export function groundLightAtNight(nl: N, up: N): N {
   // How far it is turned from the moon on the level: 1 right away, 0 side on, on top or underneath, -1 towards it.
   const away: N = up.mul(NIGHT_SKY_DIR_Y).sub(nl).div(LEVELWARD)
-  return up.mul(-BENEATH).add(MOST).mul(levelU).mul(smoothstep(-.05, .4, away)).mul(smoothstep(.3, 1, away).mul(-SHADOWED).add(1))
+  return up.mul(-BENEATH).sub(up.max(0).mul(BACK)).add(MOST).mul(levelU).mul(smoothstep(-.05, .4, away)).mul(smoothstep(.3, 1, away).mul(-SHADOWED).add(1))
 }
 
 /** Read when an animal's materials are made. A change makes the animals again behind the settings veil (ProceduralTerrain.ts). */

@@ -47,11 +47,7 @@ export interface LampPose {
  */
 export const buggyBeamLanding = defineParam({ id: 'light.buggyBeamLanding', label: 'Buggy beam lands (m ahead)', group: 'Vehicle looks', scope: 'world', default: 6, min: 3, max: 25, step: .5 })
 
-/**
- * Half angle of the beams, and how far they reach against the lamps of before #1844: the owner asked for "a wider and
- * longer ground throw" once the moonlight made the night's ground brighter.
- */
-const SPREAD = 38 * Math.PI / 180, THROW = 1.3
+const SPREAD = Math.PI / 6
 /**
  * Each lamp point is the centre of the lens on the body as built, so the beam leaves the lamp
  * a player sees (the owner, 2 December 2026: the buggy's beam came out below its headlights).
@@ -74,17 +70,17 @@ const SPREAD = 38 * Math.PI / 180, THROW = 1.3
  */
 export const LAMP_POSES: Readonly<Record<'buggy' | 'hovercraft' | 'jet' | 'tank' | 'cyber' | 'omega' | 'rey', LampPose>> = {
   // The Cyber truck's front lamps (cyber/CyberSkin.ts, v4.3): beams leave the bumper face.
-  cyber: { x: .7, y: .12, z: -2.76, restHeight: .93, landing: 7, spread: SPREAD, reach: 55 * THROW },
-  buggy: { x: NACELLE.x, y: NACELLE.y, z: NACELLE.z, restHeight: 1.05, landing: 6, spread: SPREAD, reach: 50 * THROW },
-  hovercraft: { x: .6, y: .216, z: -1.84, restHeight: 1.09, landing: 14, spread: SPREAD, reach: 50 * THROW },
-  jet: { x: 1, y: -.423, z: -3.2756, restHeight: .92, landing: 9, spread: SPREAD, reach: 60 * THROW },
-  tank: { x: .575, y: .735, z: -3.84, restHeight: 1.43, landing: 8, spread: SPREAD, reach: 50 * THROW },
-  omega: { x: .84, y: .14, z: -2.42, restHeight: 1.15, landing: 9, spread: SPREAD, reach: 55 * THROW },
-  rey: { x: .08, y: .40, z: -.20, restHeight: 1.32, landing: 7, spread: SPREAD, reach: 40 * THROW },
+  cyber: { x: .7, y: .12, z: -2.76, restHeight: .93, landing: 7, spread: SPREAD, reach: 55 },
+  buggy: { x: NACELLE.x, y: NACELLE.y, z: NACELLE.z, restHeight: 1.05, landing: 6, spread: SPREAD, reach: 50 },
+  hovercraft: { x: .6, y: .216, z: -1.84, restHeight: 1.09, landing: 14, spread: SPREAD, reach: 50 },
+  jet: { x: 1, y: -.423, z: -3.2756, restHeight: .92, landing: 9, spread: SPREAD, reach: 60 },
+  tank: { x: .575, y: .735, z: -3.84, restHeight: 1.43, landing: 8, spread: SPREAD, reach: 50 },
+  omega: { x: .84, y: .14, z: -2.42, restHeight: 1.15, landing: 9, spread: SPREAD, reach: 55 },
+  rey: { x: .08, y: .40, z: -.20, restHeight: 1.32, landing: 7, spread: SPREAD, reach: 40 },
 }
 
 /** Former nose mounts retained for the Forge comparison. */
-export const JET_POD_POSE: LampPose = { x: .345, y: -.03, z: -2.75, restHeight: 1.26, landing: 9, spread: SPREAD, reach: 60 * THROW }
+export const JET_POD_POSE: LampPose = { x: .345, y: -.03, z: -2.75, restHeight: 1.26, landing: 9, spread: SPREAD, reach: 60 }
 
 /** The approved ribbon opens on the plane of the inner wing's swept leading edge. */
 export const JET_RIBBON_POSE: LampPose = {
