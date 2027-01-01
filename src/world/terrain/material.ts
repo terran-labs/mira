@@ -85,7 +85,7 @@ import {
 } from './macroRelief'
 import { caveAccessAt, daylightAt, setSunWall } from '../sky/terminatorNodes'
 import { caveInside, caveMinimumRadiance, setHillSkyShare, setTerrainSkyHeight } from './caves/skyAccessNodes'
-import { MOUTH_GROUND, greenLook, mouthGround, mouthLean, mouthSoil } from './caves/mouthGround'
+import { MOUTH_GROUND, greenLook, mouthFresh, mouthGround, mouthLean, mouthMoss, mouthSoil } from './caves/mouthGround'
 import { graniteSurfaceNodes, outdoorMinimum } from './alpineCliffs/surface'
 import { SNOW_SHARE, SNOW_TINT, subsurfaceU, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
 import { waterSeaFrozen } from '../water/params'
@@ -4497,8 +4497,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         base = { ...base, snow: mix(base.snow, mix(shelves, vec4(zoned).x, zSnowOn), bareGround).toVar() }
       }
       const richGranite = rich && geoTier2 && !leanMobile
-      // A cave's lip keeps the weathered rock of its hill at the edge and turns to fresh granite over the first metres under it.
-      const fresh = clipmap ? max(clipmap.native, smoothstep(0.1, 2.4, clipmap.under.add(mid.mul(0.9)).add(fine.mul(0.5)))) : float(1)
+      // A cave's lip wears the weathered rock of its hill at the edge and turns to fresh granite only some metres under it.
+      const fresh = clipmap ? max(clipmap.native, mouthFresh(clipmap.under, mid, fine)) : float(1)
       const graniteWeight = smoothstep(GRANITE_FACE.lo, GRANITE_FACE.hi, terrainSlope).mul(bareGround).mul(zOn).mul(fresh).toVar()
       if (usePbrAlpine) {
         const sunward = smoothstep(0.08, 0.83, surfaceNormal.dot(sunDir)).mul(sunDaylight)
@@ -4679,7 +4679,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           If(soil.greaterThan(0.004), () => { out.assign(mouthGround(pN, worldFoot, mid, fine, pal.rockDark, pal.rockLight, { stonesOnly, leans: !leanMobile })) })
           return out
         })().toVar()
-        material.colorNode = mix(vec3(material.colorNode as GroundNode), floor.xyz, soil)
+        const rock = mix(mouthMoss(material.colorNode as GroundNode, clipmap.under, surfaceNormal.y, mid, fine), vec3(material.colorNode as GroundNode), max(clipmap.native, natural.oneMinus()))
+        material.colorNode = mix(rock, floor.xyz, soil)
         material.roughnessNode = mix(float(material.roughnessNode as GroundNode), float(MOUTH_GROUND.roughness), soil)
         if (!leanMobile) {
           const lean = mouthLean(floor).mul(soil)

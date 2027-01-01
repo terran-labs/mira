@@ -24,7 +24,20 @@ export const MOUTH_GROUND = {
   /** Cells of stones and of gravel, metres. */
   stone: 0.42, gravel: 0.12,
   roughness: 0.84,
+  /** The rock of the edge: moss thins out over these metres under the hill, and the cave's own fresh stone comes in over those. */
+  moss: [0.2, 2.6], fresh: [1.6, 4.2],
 } as const
+
+/** How far a mouth's rock has turned from its hill's weathered rock into fresh stone, `under` metres below the uncut hill. */
+export const mouthFresh = (under: N, mid: N, fine: N): N =>
+  smoothstep(MOUTH_GROUND.fresh[0], MOUTH_GROUND.fresh[1], float(under).add(float(mid).mul(0.9)).add(float(fine).mul(0.5)))
+
+/** The steep rock of a mouth's edge, `rock`, with the moss that creeps over it from the turf. `up` is its slope, as the normal's y. */
+export const mouthMoss = (rock: N, under: N, up: N, mid: N, fine: N): N => {
+  const share = float(1).sub(smoothstep(MOUTH_GROUND.moss[0], MOUTH_GROUND.moss[1], float(under).add(float(mid).mul(1.3)).add(float(fine).mul(0.8))))
+    .mul(float(1).sub(smoothstep(0.55, 0.8, up)))
+  return mix(vec3(rock), vec3(0.03, 0.047, 0.016).mul(float(fine).mul(0.4).add(1)).add(vec3(rock).mul(0.18)), share.mul(0.8))
+}
 
 /** How much of the ground is bare soil, 0 to 1, `under` metres below the uncut hill. `mid` and `fine` are the land's own noise. */
 export function mouthSoil(under: N, up: N, mid: N, fine: N): N {

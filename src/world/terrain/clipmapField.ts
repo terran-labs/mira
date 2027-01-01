@@ -1178,7 +1178,8 @@ export class ClipmapField {
       /**
        * The slope the land's paint goes by: `drawn`, but on a land cave's lip the lip's own from a hand under its hill on. Its
        * light turns from the hill's slope over the first metre, and paint laid by that slope fell straight down the steep rock:
-       * turf and granite stood round every mouth drawn out like fur (#1842).
+       * turf and granite stood round every mouth drawn out like fur (#1842). The hill's own cut edge turns down to meet the lip,
+       * for the light alone: painted by that turn it was a strip of bare rock through level turf.
        */
       paintNormal: (drawn: GroundNode): GroundNode => {
         const own = insetFrame.xyz.toVarying('vClipOwn')
@@ -1186,6 +1187,10 @@ export class ClipmapField {
         If(lip.x.lessThan(0.01), () => {
           const way = own.normalize()
           out.assign(mix(out, way, smoothstep(0, 0.3, lip.w).mul(own.dot(own).greaterThan(0.25).select(float(1), float(0)))).normalize())
+        }).ElseIf(lip.z.greaterThan(0.002), () => {
+          const up = drawn.y.add(lip.z).min(0.9999).toVar()
+          const flat = float(1).sub(up.mul(up)).div(float(1).sub(drawn.y.mul(drawn.y)).max(1e-5)).sqrt()
+          out.assign(vec3(drawn.x.mul(flat), up, drawn.z.mul(flat)))
         })
         return out
       },

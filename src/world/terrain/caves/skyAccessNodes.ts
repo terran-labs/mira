@@ -15,7 +15,7 @@
  * fog (terminatorNodes.ts caches it per shader build).
  */
 import { DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector2, Vector3, Vector4, ClampToEdgeWrapping, type Material, type NodeBuilder } from 'three/webgpu'
-import { Fn, If, bool, dot, exp, float, max, min, mix, renderGroup, smoothstep, texture, uniform, vec2, wgslFn } from 'three/tsl'
+import { Fn, If, bool, dot, exp, float, max, min, mix, renderGroup, smoothstep, texture, uniform, vec2, vec3, wgslFn } from 'three/tsl'
 import { useShaderF16 } from '../../../core/shaderF16'
 import { deferTextureDispose, stampSwappableTexture } from '../../../core/textureLifecycle'
 import { wrapDelta } from '../../../../shared/wrap'

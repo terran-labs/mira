@@ -627,6 +627,7 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
   }
   override setup(builder: NodeBuilder) {
     // three reads both colours off the node, which every material shares: put this one's ground colour there for the call only.
+    // The `groundLightFor` line is all of #1842's limit at cave mouths: take it out once the sky light itself shades its ground colour.
     const colours = this as unknown as { groundColorNode: N; colorNode: N }, ground = colours.groundColorNode
     colours.groundColorNode = groundLightFor(builder.material, ground, colours.colorNode)
     try {
