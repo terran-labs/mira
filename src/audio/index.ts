@@ -900,11 +900,12 @@ export class GameAudio implements System {
   /** Speech streams attached now (attachSpeech). */
   private speechCount = 0
   /**
-   * Send Nearby speech straight to the speech bus (the default), or with audio.voiceWorld through
-   * the world: a lowpass that closes with the listener's own depth under a liquid (sinkSpeech), and the
-   * cavern's reverberation (#868). It has its own lowpass, beside the world's, because the world's
-   * output ends at master, which a pause fades to silence while voice goes on (#966). The cave's
-   * reverberation does end there, so a paused player hears the voice without the ring.
+   * Send Nearby speech through the world (audio.voiceWorld, the default), or straight to the speech
+   * bus when the player switched that off. Through the world means a lowpass that closes with the
+   * listener's own depth under a liquid (sinkSpeech), and the cavern's reverberation (#868). It has
+   * its own lowpass, beside the world's, because the world's output ends at master, which a pause
+   * fades to silence while voice goes on (#966). The cave's reverberation does end there, so a
+   * paused player hears the voice without the ring.
    */
   private routeSpeech(): void {
     const near = this.speechNear, bus = this.speechBus

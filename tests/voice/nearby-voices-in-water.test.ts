@@ -1,8 +1,8 @@
 /**
- * Nearby voices follow water and caves, when the player asks for it (#868). The bugs: the Everyone
- * channel muffled with them, a voice that a pause silences because it now passes through the
- * game's own output, a voice that stays muffled after the setting is switched off, and any change
- * at all for a player who never touched the setting.
+ * Nearby voices follow water and caves, unless the player switches that off (#868). The bugs: the
+ * Everyone channel muffled with them, a voice that a pause silences because it now passes through
+ * the game's own output, a voice that stays muffled after the setting is switched off, and any
+ * change at all for a player who keeps it off.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { params, voiceWorld } from '../../shared/params'
@@ -49,8 +49,7 @@ function rig() {
 afterEach(() => { params.set(voiceWorld.def.id, voiceWorld.def.default); vi.unstubAllGlobals() })
 
 describe('Nearby voices in water and caves', () => {
-  it('leaves every voice alone until the player asks', () => {
-    expect(voiceWorld.def.default).toBe(false)
+  it('leaves every voice alone for a player who keeps it off', () => {
     const { way, sink } = rig()
     sink(1)
     for (const channel of ['spatial', 'global'] as const) expect(way(channel)).toEqual({ heard: true, cave: false, water: undefined })
