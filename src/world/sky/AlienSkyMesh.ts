@@ -52,6 +52,7 @@ import { volcanicSky, type VolcanicSky } from '../weather/volcanicSky'
 import { volcanicDeck } from './volcanicNodes'
 import { FIRE_COSMIC_VAULT } from '../weather/volcanicSky'
 import { fireGalaxyNode } from './fireGalaxy'
+import { fireSunKeep, fireSunNode } from './fireSun'
 import { seaLeadsWanted } from '../../../shared/seaLeadParams'
 import { autoQuality, qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
 import { enableF16, fastNoise2, useShaderF16 } from '../../core/shaderF16'
@@ -2100,7 +2101,7 @@ export class AlienSkyMesh extends Mesh {
           // The broad solar corona lives in sundiscColor, outside the daylight
           // and twilight terms. Clear it above the rim but preserve the core.
           const upper = smoothstep(-0.12, 0.27, direction.y)
-          const keep = smoothstep(0.994, 1, cosTheta)
+          const keep = fireSunKeep(cosTheta)
           const tint = mix(vec3(0.68, 0.34, 0.23), vec3(0.018, 0.065, 0.25), upper)
           const bounce = vec3(0.105, 0.026, 0.012).mul(exp(abs(direction.y).mul(-11)))
           const strength = volcanic === 1 ? float(1) : (this.volcanicObsidian as N).mul(volcanic === 4 ? 0.76 : 1)
@@ -2147,6 +2148,10 @@ export class AlienSkyMesh extends Mesh {
             night.mulAssign(mix(vec3(1), vec3(0.84, 0.56, 1.12), cAmt.mul(cUpper)))
             sundiscColor.mulAssign(cClear)
             sunItself.mulAssign(cClear)
+            // TRIAL (#1994)
+            const own = sundiscColor.toVar()
+            fireSunNode(noise, time, direction, cosTheta, terminatorU.sunRight, terminatorU.sunUp, own)
+            sundiscColor.assign(mix(sundiscColor, own, cosmic.x.mul(open).mul(float(1).sub(cStorm))))
           })
         }
         texColor.assign(graded.add(sundiscColor.mul(airOnly)).add(night))
