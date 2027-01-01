@@ -230,6 +230,7 @@ it.each([[9.81,1],[9.81,-1],[1.62,1],[1.62,-1]])('crosses both moving decks at g
       race.step(0,0,0,0,i*FIXED_DT-(lead+length/2)/speed)
       h.step(buggy)
       const p = buggy.body.translation()
+      if(i%20===0) console.log('cross',gravity,sign,i,p.x,p.y,p.z,buggy.wheelsGrounded)
       expect(p.y,JSON.stringify(p)).toBeGreaterThan(0)
       if ((p.z-edge)*sign > length+4 && buggy.wheelsGrounded >= 2) {
         expect(buggy.teleportSeq).toBe(seq)
