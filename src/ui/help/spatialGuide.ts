@@ -116,8 +116,10 @@ function desktopGuide(vehicle: GuideVehicle): string {
     ['Switch vehicles', keycapHtml('V')],
   ]
   return `<div class="guide-keyboard">
-    <div class="guide-movement">${cluster(0)} or ${cluster(1)}</div>
-    <strong>${movement(vehicle)}</strong>
+    <div>
+      <div class="guide-movement">${cluster(0)} or ${cluster(1)}</div>
+      <h3>${movement(vehicle)}</h3>
+    </div>
     <div class="guide-actions">${shortcuts}</div>
   </div>
   <div class="guide-cards">${card('Camera', camera, view)}${card('Tips &amp; Extras', bulb, tips)}</div>`
