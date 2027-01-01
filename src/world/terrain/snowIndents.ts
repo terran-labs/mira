@@ -2,20 +2,15 @@
  * Compact WebGPU snow-indentation normal field (extending #1286).
  *
  * Keeps the nearest snow footprints (Yeti camp trails, Rey boots) and dynamic vehicle tire ruts
- * in one bounded 12 KiB read-only StorageBufferAttribute (16x16 coarse spatial grid + up to 128
- * analytic capsule records). Evaluated inline inside the snowy terrain normalNode and camp hearth
- * snow pool strictly on WebGPU (`builder.isAvailable('storageBuffer')`):
- *
- *  - ZERO extra fragment texture samplers or sampled textures (safe on 16/16 Fire Ultra).
- *  - ZERO extra render passes or draw calls.
- *  - ZERO WGSL loops (8 unrolled calls to one shared slot helper, immediate empty-cell early-out).
+ * in one bounded read-only buffer. Each bin contains a count and up to 31 capsule indices.
+ * The shader visits only occupied slots. No render pass, texture or sampler is required.
  *  - ZERO cost on WebGL 2 (compile-time constant vec3(0) / float(1) fallback).
  *  - Analytic C1 bowl + pushed-up snow rim gradients so headlights, firelight and moonlight
  *    physically rake across footprint rims and tire ruts without dFdx/dFdy zebra streaks (#1278).
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, clamp, cos, dot, float, floor, max, min, mix, positionWorld, renderGroup,
+  Fn, If, Loop, clamp, dot, float, floor, max, min, mix, positionWorld, renderGroup,
   round, select, smoothstep, storage, uint, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { wrapDelta } from '../../../shared/wrap'
@@ -29,13 +24,12 @@ export const SNOW_INDENT_GRID = 20
 export const SNOW_INDENT_CELL = 2.0
 /** Half-width of the active camera-centered snow-indent window, metres (20 m). */
 export const SNOW_INDENT_HALF_SPAN = SNOW_INDENT_GRID * SNOW_INDENT_CELL * 0.5
-/** Maximum indent indices stored per 2.0 m x 2.0 m spatial cell (2 vec4s). */
-export const SNOW_INDENT_SLOTS_PER_CELL = 8
-/** Leading vec4 count occupied by the 20x20x2 spatial grid table (800 vec4s = 12.5 KiB). */
-export const SNOW_INDENT_HEADER_VEC4S = SNOW_INDENT_GRID * SNOW_INDENT_GRID * 2
-/** Maximum nearest snow indentations packed into the GPU buffer at once (128 * 2 vec4s = 4 KiB). */
-export const SNOW_INDENT_MAX = 128
-/** Total vec4 elements in the single compact StorageBufferAttribute (1056 vec4s = 16.5 KiB). */
+/** Eight vec4s per cell, including a leading count. */
+const CELL_WORDS = 32
+export const SNOW_INDENT_SLOTS_PER_CELL = CELL_WORDS - 1
+export const SNOW_INDENT_HEADER_VEC4S = SNOW_INDENT_GRID * SNOW_INDENT_GRID * CELL_WORDS / 4
+/** Keep up to one ribbon ring of wheel history. Each capsule takes two vec4s. */
+export const SNOW_INDENT_MAX = 1024
 export const SNOW_INDENT_BUFFER_VEC4S = SNOW_INDENT_HEADER_VEC4S + SNOW_INDENT_MAX * 2
 /** Normalized support radius (multiple of half-width) where the raised rim returns to zero. */
 export const SNOW_INDENT_SUPPORT = 1.38
@@ -85,8 +79,8 @@ export function snowTrackRefillRate(windStrength: number, storm: number, setting
   return 1 + Math.min(5, w * 2.4 + s * 2.6)
 }
 
-const MAX_DYNAMIC_RUTS = 256
-const RECENTER_STEP = SNOW_INDENT_CELL * 0.5 // 1.75 m hysteresis avoids unnecessary CPU rebuilds
+const MAX_DYNAMIC_RUTS = SNOW_INDENT_MAX
+const RECENTER_STEP = SNOW_INDENT_CELL // Keep cell boundaries fixed in world space.
 const FADE_TICK_S = 0.25
 
 /** Static or dynamic snow indentation segment in world XZ coordinates. */
@@ -119,22 +113,9 @@ interface DynamicIndent {
   serial: number
 }
 
-interface Candidate {
-  ax: number
-  az: number
-  bx: number
-  bz: number
-  halfWidth: number
-  depth: number
-  rim: number
-  kind: number
-  distSq: number
-}
-
-// Single shared 12 KiB read-only storage buffer for snowy terrain + camp fire snow pool.
+// Single shared 82 KiB read-only storage buffer for snowy terrain + camp fire snow pool.
 // Never disposed per-material so sibling terrain materials or planet swaps stay valid.
 const bufferData = new Float32Array(SNOW_INDENT_BUFFER_VEC4S * 4)
-bufferData.fill(-1, 0, SNOW_INDENT_HEADER_VEC4S * 4)
 const sharedBuffer = new THREE.StorageBufferAttribute(bufferData, 4)
 const sharedStorage = storage(sharedBuffer, 'vec4').toReadOnly()
 
@@ -154,9 +135,13 @@ let originZ = NaN
 let activeCount = 0
 let dirty = true
 
-// Reusable scratch buffers for zero-GC packing.
-const candidates: Candidate[] = []
-const cellCounts = new Uint8Array(SNOW_INDENT_GRID * SNOW_INDENT_GRID)
+// Updated on registration, so the per-frame pass requires no iterator or temporary arrays.
+const footprints: SnowIndentInput[] = []
+function collectPrints(): void {
+  footprints.length = 0
+  for (const group of staticGroups.values()) for (const item of group) footprints.push(item)
+  dirty = true
+}
 
 /** Uniform packed as (originX, originZ, activeCount, invWorldSize) in renderGroup. */
 const uIndentOrigin = uniform(new THREE.Vector4(0, 0, 0, 0)).setGroup(renderGroup)
@@ -180,7 +165,7 @@ export function setSnowIndentWorldSize(size: number): void {
 /** Register static snow footprints (such as Yeti camp foraging trails) owned by `owner`. */
 export function registerSnowFootprints(owner: object, items: readonly SnowIndentInput[]): void {
   if (!items.length) {
-    if (staticGroups.delete(owner)) dirty = true
+    if (staticGroups.delete(owner)) collectPrints()
     return
   }
   const clean: SnowIndentInput[] = []
@@ -203,12 +188,12 @@ export function registerSnowFootprints(owner: object, items: readonly SnowIndent
   }
   if (clean.length) staticGroups.set(owner, clean)
   else staticGroups.delete(owner)
-  dirty = true
+  collectPrints()
 }
 
 /** Unregister all static footprints previously registered under `owner`. */
 export function unregisterSnowFootprints(owner: object): void {
-  if (staticGroups.delete(owner)) dirty = true
+  if (staticGroups.delete(owner)) collectPrints()
 }
 
 /** Advance the fade/refill clock for dynamic tire ruts and bootprints. */
@@ -311,7 +296,7 @@ export function clearDynamicSnowIndents(gone?: (x: number, z: number) => boolean
     dynamicRing[i].life = 0
     dynamicRing[i].serial = 0
   }
-  dynamicCursor = 0
+  dynamicCursor = dynamicSerial % MAX_DYNAMIC_RUTS
   dynamicCount = 0
   dirty = true
 }
@@ -319,6 +304,7 @@ export function clearDynamicSnowIndents(gone?: (x: number, z: number) => boolean
 /** Reset both static footprints and dynamic ruts (primarily for isolated unit tests). */
 export function resetSnowIndents(): void {
   staticGroups.clear()
+  footprints.length = 0
   clearDynamicSnowIndents()
   currentClock = 0
   refillEnabled = true
@@ -326,8 +312,7 @@ export function resetSnowIndents(): void {
   originX = NaN
   originZ = NaN
   activeCount = 0
-  bufferData.fill(-1, 0, SNOW_INDENT_HEADER_VEC4S * 4)
-  bufferData.fill(0, SNOW_INDENT_HEADER_VEC4S * 4)
+  bufferData.fill(0)
   uIndentOrigin.value.set(0, 0, 0, 0)
   sharedBuffer.needsUpdate = true
   dirty = false
@@ -344,24 +329,55 @@ export function snowIndentDebugState(): {
   return { activeCount, originX, originZ, buffer: sharedBuffer, data: bufferData }
 }
 
-/** Fade factors over a dynamic snow rut's lifetime: rim slumps first, then trough fills in lockstep with RibbonBatch. */
-function dynamicFade(born: number, life: number, clock: number): { depth: number; rim: number } {
-  const age = (clock - born) / life
-  if (age >= 1) return { depth: 0, rim: 0 }
-  return {
-    depth: snowTrackTroughKeep(age),
-    rim: snowTrackRimKeep(age, refillEnabled),
+/**
+ * A capsule must fit every cell it touches. Partial insertion used to slice off the
+ * side of an older rut at exactly the edge of a crowded bin. Newest wheels go first.
+ */
+function packIndent(
+  ax: number, az: number, bx: number, bz: number, halfWidth: number,
+  depth: number, rim: number, kind: number, size: number,
+): void {
+  if (activeCount === SNOW_INDENT_MAX) return
+  const hx = (size > 0 ? wrapDelta(ax, bx, size) : bx - ax) * 0.5
+  const hz = (size > 0 ? wrapDelta(az, bz, size) : bz - az) * 0.5
+  const x = size > 0 ? wrapDelta(originX, ax + hx, size) : ax + hx - originX
+  const z = size > 0 ? wrapDelta(originZ, az + hz, size) : az + hz - originZ
+  const pad = halfWidth * SNOW_INDENT_SUPPORT * (kind > 0.5 ? 1.15 : 1)
+  const ex = Math.abs(hx) + pad, ez = Math.abs(hz) + pad
+  const half = SNOW_INDENT_HALF_SPAN
+  if (Math.abs(x) - ex > half || Math.abs(z) - ez > half) return
+  const x0 = Math.max(0, Math.floor((x - ex + half) / SNOW_INDENT_CELL))
+  const x1 = Math.min(SNOW_INDENT_GRID - 1, Math.floor((x + ex + half) / SNOW_INDENT_CELL))
+  const z0 = Math.max(0, Math.floor((z - ez + half) / SNOW_INDENT_CELL))
+  const z1 = Math.min(SNOW_INDENT_GRID - 1, Math.floor((z + ez + half) / SNOW_INDENT_CELL))
+  for (let j = z0; j <= z1; j++) for (let i = x0; i <= x1; i++) {
+    if (bufferData[(j * SNOW_INDENT_GRID + i) * CELL_WORDS] >= SNOW_INDENT_SLOTS_PER_CELL) return
   }
+  for (let j = z0; j <= z1; j++) for (let i = x0; i <= x1; i++) {
+    const cell = (j * SNOW_INDENT_GRID + i) * CELL_WORDS
+    const slot = ++bufferData[cell]
+    bufferData[cell + slot] = activeCount
+  }
+  const off = (SNOW_INDENT_HEADER_VEC4S + activeCount * 2) * 4
+  bufferData[off] = x - hx
+  bufferData[off + 1] = z - hz
+  bufferData[off + 2] = x + hx
+  bufferData[off + 3] = z + hz
+  bufferData[off + 4] = halfWidth
+  bufferData[off + 5] = depth
+  bufferData[off + 6] = rim
+  bufferData[off + 7] = kind
+  activeCount++
 }
 
 /**
- * Rebuild the 12 KiB spatial grid + nearest-indent storage buffer around `(camX, camZ)` when the
+ * Rebuild the 82 KiB spatial grid + nearest-indent storage buffer around `(camX, camZ)` when the
  * camera moves beyond hysteresis or indent data changed. Zero GPU upload when unchanged.
  */
 export function syncSnowIndents(camX: number, camZ: number, worldSize = currentWorldSize): number {
   if (!Number.isFinite(camX + camZ)) return activeCount
   const size = Number.isFinite(worldSize) && worldSize > 0 ? worldSize : 0
-  const hasAny = staticGroups.size > 0 || dynamicCount > 0
+  const hasAny = footprints.length > 0 || dynamicCount > 0
   if (!hasAny) {
     if (activeCount !== 0 || dirty) {
       activeCount = 0
@@ -381,117 +397,33 @@ export function syncSnowIndents(camX: number, camZ: number, worldSize = currentW
   originZ = qz
   dirty = false
 
-  let count = 0
-  const half = SNOW_INDENT_HALF_SPAN
-  const pushCandidate = (
-    ax: number, az: number, bx: number, bz: number,
-    halfWidth: number, depth: number, rim: number, kind: number,
-  ) => {
-    const hdx = (size > 0 ? wrapDelta(ax, bx, size) : bx - ax) * 0.5
-    const hdz = (size > 0 ? wrapDelta(az, bz, size) : bz - az) * 0.5
-    const midX = ax + hdx
-    const midZ = az + hdz
-    const dx = size > 0 ? wrapDelta(qx, midX, size) : midX - qx
-    const dz = size > 0 ? wrapDelta(qz, midZ, size) : midZ - qz
-    const segHx = Math.abs(hdx)
-    const segHz = Math.abs(hdz)
-    const pad = halfWidth * SNOW_INDENT_SUPPORT * (kind > 0.5 ? 1.15 : 1.0)
-    if (Math.abs(dx) - segHx - pad > half || Math.abs(dz) - segHz - pad > half) return
-    let c = candidates[count]
-    if (!c) {
-      c = { ax: 0, az: 0, bx: 0, bz: 0, halfWidth: 0, depth: 0, rim: 1, kind: 0, distSq: 0 }
-      candidates[count] = c
-    }
-    c.ax = dx - hdx
-    c.az = dz - hdz
-    c.bx = dx + hdx
-    c.bz = dz + hdz
-    c.halfWidth = halfWidth
-    c.depth = depth
-    c.rim = rim
-    c.kind = kind
-    c.distSq = dx * dx + dz * dz
-    count++
-  }
-
-  for (const list of staticGroups.values()) {
-    for (let i = 0; i < list.length; i++) {
-      const it = list[i]
-      pushCandidate(it.ax, it.az, it.bx, it.bz, it.halfWidth, it.depth, it.rim ?? 1, it.kind ?? SNOW_INDENT_KIND_PRINT)
-    }
-  }
-
+  activeCount = 0
+  for (let i = 0; i < SNOW_INDENT_HEADER_VEC4S * 4; i += CELL_WORDS) bufferData[i] = 0
   if (dynamicCount > 0) {
-    let liveDynamic = 0
-    for (let i = 0; i < MAX_DYNAMIC_RUTS; i++) {
-      const slot = dynamicRing[i]
+    let live = 0
+    for (let i = 1; i <= MAX_DYNAMIC_RUTS; i++) {
+      const slot = dynamicRing[(dynamicCursor + MAX_DYNAMIC_RUTS - i) % MAX_DYNAMIC_RUTS]
       if (slot.life <= 0) continue
-      const fade = dynamicFade(slot.born, slot.life, currentClock)
-      if (fade.depth <= 0.02) {
+      const age = (currentClock - slot.born) / slot.life
+      const keep = snowTrackTroughKeep(age)
+      if (keep <= 0) {
         slot.life = 0
         slot.serial = 0
         continue
       }
-      liveDynamic++
-      pushCandidate(slot.ax, slot.az, slot.bx, slot.bz, slot.halfWidth, slot.depth * fade.depth, slot.rim * fade.rim, slot.kind)
+      live++
+      packIndent(slot.ax, slot.az, slot.bx, slot.bz, slot.halfWidth, slot.depth * keep,
+        slot.rim * snowTrackRimKeep(age, refillEnabled), slot.kind, size)
     }
-    dynamicCount = liveDynamic
+    dynamicCount = live
   }
-
-  if (count === 0) {
-    activeCount = 0
-    uIndentOrigin.value.set(qx, qz, 0, size > 0 ? 1 / size : 0)
-    return 0
+  for (let i = 0; i < footprints.length; i++) {
+    const it = footprints[i]
+    packIndent(it.ax, it.az, it.bx, it.bz, it.halfWidth, it.depth, it.rim ?? 1, it.kind ?? SNOW_INDENT_KIND_PRINT, size)
   }
-
-  // Keep nearest SNOW_INDENT_MAX indents so nearby footprints/ruts always win cell slots.
-  candidates.length = count
-  candidates.sort((a, b) => a.distSq - b.distSq)
-  const packed = Math.min(count, SNOW_INDENT_MAX)
-
-  // Clear spatial header to -1 sentinel and reset per-cell counters.
-  bufferData.fill(-1, 0, SNOW_INDENT_HEADER_VEC4S * 4)
-  cellCounts.fill(0)
-
-  const invCell = 1 / SNOW_INDENT_CELL
-  for (let i = 0; i < packed; i++) {
-    const c = candidates[i]
-    const recOff = (SNOW_INDENT_HEADER_VEC4S + i * 2) * 4
-    bufferData[recOff] = c.ax
-    bufferData[recOff + 1] = c.az
-    bufferData[recOff + 2] = c.bx
-    bufferData[recOff + 3] = c.bz
-    bufferData[recOff + 4] = c.halfWidth
-    bufferData[recOff + 5] = c.depth
-    bufferData[recOff + 6] = c.rim
-    bufferData[recOff + 7] = c.kind
-
-    const pad = c.halfWidth * SNOW_INDENT_SUPPORT * (c.kind > 0.5 ? 1.15 : 1.0)
-    const minX = Math.min(c.ax, c.bx) - pad + half
-    const maxX = Math.max(c.ax, c.bx) + pad + half
-    const minZ = Math.min(c.az, c.bz) - pad + half
-    const maxZ = Math.max(c.az, c.bz) + pad + half
-    const cx0 = Math.max(0, Math.min(SNOW_INDENT_GRID - 1, Math.floor(minX * invCell)))
-    const cx1 = Math.max(0, Math.min(SNOW_INDENT_GRID - 1, Math.floor(maxX * invCell)))
-    const cz0 = Math.max(0, Math.min(SNOW_INDENT_GRID - 1, Math.floor(minZ * invCell)))
-    const cz1 = Math.max(0, Math.min(SNOW_INDENT_GRID - 1, Math.floor(maxZ * invCell)))
-
-    for (let cz = cz0; cz <= cz1; cz++) {
-      const row = cz * SNOW_INDENT_GRID
-      for (let cx = cx0; cx <= cx1; cx++) {
-        const cell = row + cx
-        const slotIdx = cellCounts[cell]
-        if (slotIdx >= SNOW_INDENT_SLOTS_PER_CELL) continue
-        cellCounts[cell] = slotIdx + 1
-        bufferData[cell * 8 + slotIdx] = i
-      }
-    }
-  }
-
-  activeCount = packed
-  uIndentOrigin.value.set(qx, qz, packed, size > 0 ? 1 / size : 0)
-  sharedBuffer.needsUpdate = true
-  return packed
+  uIndentOrigin.value.set(qx, qz, activeCount, size > 0 ? 1 / size : 0)
+  if (activeCount) sharedBuffer.needsUpdate = true
+  return activeCount
 }
 
 // ---------------------------------------------------------------------------
@@ -546,9 +478,10 @@ export function sampleSnowIndentAt(
     return { dhdx: 0, dhdz: 0, bowl: 0 }
   }
   const cell = Math.floor(gz) * SNOW_INDENT_GRID + Math.floor(gx)
-  const cellBase = cell * 8
-  if (data[cellBase] < 0) return { dhdx: 0, dhdz: 0, bowl: 0 }
+  const cellBase = cell * CELL_WORDS
+  if (!data[cellBase]) return { dhdx: 0, dhdz: 0, bowl: 0 }
 
+  let depression = 0
   let bestS = 10.0
   let bestCmp = 10.0
   let bestGx = 0
@@ -556,7 +489,7 @@ export function sampleSnowIndentAt(
   let bestDepth = 0
   let bestRim = 1
 
-  for (let slot = 0; slot < SNOW_INDENT_SLOTS_PER_CELL; slot++) {
+  for (let slot = 1; slot <= data[cellBase]; slot++) {
     const idx = data[cellBase + slot]
     if (idx < 0) break
     const off = (SNOW_INDENT_HEADER_VEC4S + idx * 2) * 4
@@ -573,7 +506,9 @@ export function sampleSnowIndentAt(
     if (s >= SNOW_INDENT_SUPPORT) continue
     const invD = 1 / Math.max(dist, 1e-4)
     const nx = rx * invD, nz = rz * invD
-    const cmp = s + (1 - Math.min(1, depth)) * 0.45
+    const bowl = 1 - smooth01(0, 1, s)
+    depression = Math.max(depression, bowl * depth)
+    const cmp = s + (1 - Math.min(1, depth)) * (SNOW_INDENT_SUPPORT - s)
     if (bestS >= 9.0) {
       bestS = s
       bestCmp = cmp
@@ -595,25 +530,20 @@ export function sampleSnowIndentAt(
   if (bestS >= SNOW_INDENT_SUPPORT) return { dhdx: 0, dhdz: 0, bowl: 0 }
   const prof = snowIndentProfile(bestS, bestRim)
   const edge = Math.max(Math.abs(lx), Math.abs(lz))
-  const winT = Math.max(0, Math.min(1, (edge - (half - 4.0)) / 3.5))
+  const winT = Math.max(0, Math.min(1, (edge - (half - 1.0)) / 1.0))
   const winFade = 1 - winT * winT * (3 - 2 * winT)
   const amp = bestDepth * SNOW_INDENT_SLOPE_AMP * winFade
   return {
     dhdx: bestGx * prof.slope * amp,
     dhdz: bestGz * prof.slope * amp,
-    bowl: prof.bowl * bestDepth * winFade,
+    bowl: depression * winFade,
   }
 }
 
 // ---------------------------------------------------------------------------
-// TSL WebGPU shader nodes (0 texture samplers, 0 WGSL loops, WebGL 2 no-op)
+// TSL WebGPU shader nodes (0 texture samplers, a bounded bin loop, WebGL 2 no-op)
 // ---------------------------------------------------------------------------
 
-/**
- * Evaluate one capsule/footprint record against local XZ position `lp`.
- * Returns vec4(s, nx, nz, alongPhase) where s >= 2.0 signals outside support.
- * Emitted once as a shared WGSL function and called per non-empty cell slot.
- */
 /**
  * Evaluate one capsule/footprint record (`d0`, `d1`) against origin-local XZ `lp`.
  * Returns vec4(s, nx, nz, depth) where s >= 2.0 signals outside support.
@@ -645,7 +575,7 @@ const evalSnowIndentSlotFn = Fn(([lp, d0, d1]: [N, N, N]) => {
  * Core WebGPU storage-buffer lookup at origin-local XZ `lp` and world XZ `wp`.
  * Returns vec3(dhdx, dhdz, bowlDepression). Call strictly inside a `builder.isAvailable('storageBuffer')` guard.
  */
-function sampleStorageSlope(lp: N, wp: N, worldFoot: N): N {
+function sampleStorageSlope(lp: N): N {
   return Fn(() => {
     const out = vec3(0, 0, 0).toVar()
     const half = float(SNOW_INDENT_HALF_SPAN)
@@ -654,75 +584,54 @@ function sampleStorageSlope(lp: N, wp: N, worldFoot: N): N {
       g.x.greaterThanEqual(0).and(g.x.lessThan(SNOW_INDENT_GRID))
         .and(g.y.greaterThanEqual(0)).and(g.y.lessThan(SNOW_INDENT_GRID)),
       () => {
-        const cell = uint(floor(g.y)).mul(SNOW_INDENT_GRID).add(uint(floor(g.x))).mul(2).toVar()
-        const cellA = sharedStorage.element(cell).toVar()
-        If(cellA.x.greaterThanEqual(0), () => {
+        const cell = uint(floor(g.y)).mul(SNOW_INDENT_GRID).add(uint(floor(g.x))).mul(CELL_WORDS / 4).toVar()
+        const count = sharedStorage.element(cell).x.toVar()
+        If(count.greaterThan(0), () => {
           const bestS = float(10).toVar()
           const bestCmp = float(10).toVar()
           const bestGrad = vec2(0, 0).toVar()
           const bestDepth = float(0).toVar()
-          const bestIdx = float(-1).toVar()
-
-          const visitSlot = (idxNode: N) => {
-            If(idxNode.greaterThanEqual(0), () => {
-              const recBase = uint(idxNode).mul(2).add(SNOW_INDENT_HEADER_VEC4S).toVar()
-              const ev = evalSnowIndentSlotFn(lp, sharedStorage.element(recBase), sharedStorage.element(recBase.add(1))).toVar()
-              If(ev.x.lessThan(SNOW_INDENT_SUPPORT), () => {
-                const cmp = ev.x.add(float(1).sub(min(ev.w, float(1))).mul(0.45)).toVar()
-                const first = bestS.greaterThan(9)
-                const h = select(first, float(1), clamp(float(0.5).add(bestCmp.sub(cmp).mul(0.5 / 0.14)), float(0), float(1))).toVar()
-                bestS.assign(mix(bestS, ev.x, h))
-                bestCmp.assign(select(first, cmp, mix(bestCmp, cmp, h).sub(h.mul(float(1).sub(h)).mul(0.07))))
-                bestGrad.assign(mix(bestGrad, ev.yz, h))
-                bestDepth.assign(mix(bestDepth, ev.w, h))
-                bestIdx.assign(select(h.greaterThan(0.5), idxNode, bestIdx))
-              })
+          const bestRim = float(0).toVar()
+          const depression = float(0).toVar()
+          Loop({ start: uint(1), end: uint(count), type: 'uint', condition: '<=' }, ({ i }) => {
+            const row = sharedStorage.element(cell.add(i.shiftRight(uint(2)))).toVar()
+            const pair = select(i.bitAnd(uint(2)).equal(uint(0)), row.xy, row.zw).toVar()
+            const index = select(i.bitAnd(uint(1)).equal(uint(0)), pair.x, pair.y)
+            const recBase = uint(index).mul(2).add(SNOW_INDENT_HEADER_VEC4S).toVar()
+            const meta = sharedStorage.element(recBase.add(1)).toVar()
+            const ev = evalSnowIndentSlotFn(lp, sharedStorage.element(recBase), meta).toVar()
+            If(ev.x.lessThan(SNOW_INDENT_SUPPORT), () => {
+              // Max compaction is idempotent. Blend the wall directions through ties,
+              // including the rim, so crossing a segment bisector cannot flip a highlight.
+              depression.assign(max(depression, float(1).sub(smoothstep(0, 1, ev.x)).mul(ev.w)))
+              const cmp = mix(float(SNOW_INDENT_SUPPORT), ev.x, min(ev.w, float(1))).toVar()
+              const h = clamp(float(0.5).add(bestCmp.sub(cmp).mul(0.5 / 0.14)), float(0), float(1)).toVar()
+              bestS.assign(mix(bestS, ev.x, h))
+              bestCmp.assign(mix(bestCmp, cmp, h).sub(h.mul(float(1).sub(h)).mul(0.07)))
+              bestGrad.assign(mix(bestGrad, ev.yz, h))
+              bestDepth.assign(mix(bestDepth, ev.w, h))
+              bestRim.assign(mix(bestRim, meta.z, h))
             })
-          }
-
-          visitSlot(cellA.x)
-          visitSlot(cellA.y)
-          visitSlot(cellA.z)
-          visitSlot(cellA.w)
-          If(cellA.w.greaterThanEqual(0), () => {
-            const cellB = sharedStorage.element(cell.add(1)).toVar()
-            visitSlot(cellB.x)
-            visitSlot(cellB.y)
-            visitSlot(cellB.z)
-            visitSlot(cellB.w)
           })
-
           If(bestS.lessThan(SNOW_INDENT_SUPPORT), () => {
-            // Read winning record metadata once for rim multiplier and subtle close-up tire-rut tread ribs.
-            const winBase = uint(bestIdx.max(0)).mul(2).add(SNOW_INDENT_HEADER_VEC4S).toVar()
-            const wd0 = sharedStorage.element(winBase).toVar()
-            const wd1 = sharedStorage.element(winBase.add(1)).toVar()
-
             // Concave bowl in [0, 1.0]
             const ub = clamp(bestS, float(0), float(1)).toVar()
-            const bowl = float(1).sub(ub.mul(ub).mul(float(3).sub(ub.mul(2)))).toVar()
             const bowlSlope = ub.mul(float(1).sub(ub)).mul(6.0)
 
             // Delicate pushed-up snow lip in [0.78, 1.38] (peak at 1.08, span 0.60)
             const ur = clamp(bestS.sub(0.78).mul(1 / 0.60), float(0), float(1)).toVar()
             const ur1 = float(1).sub(ur)
             const rimSlope = ur.mul(ur1).mul(float(1).sub(ur.mul(2))).mul(32 / 0.60)
-            const slope = bowlSlope.add(rimSlope.mul(wd1.z.mul(SNOW_INDENT_RIM_RATIO)))
+            const slope = bowlSlope.add(rimSlope.mul(bestRim.mul(SNOW_INDENT_RIM_RATIO)))
 
             // Smooth window-edge fade so prints never clip at the 40 m grid boundary.
             const edge = max(lp.x.abs(), lp.y.abs())
-            const winFade = float(1).sub(smoothstep(SNOW_INDENT_HALF_SPAN - 4.0, SNOW_INDENT_HALF_SPAN - 0.5, edge))
+            const winFade = float(1).sub(smoothstep(SNOW_INDENT_HALF_SPAN - 1, SNOW_INDENT_HALF_SPAN, edge))
             const amp = bestDepth.mul(SNOW_INDENT_SLOPE_AMP).mul(winFade).toVar()
 
-            // Close-up anti-aliased transverse tire-tread ribs inside pressed tire ruts (kind == 0).
-            const vSeg = wd0.zw.sub(wd0.xy)
-            const vDir = vSeg.div(max(vSeg.length(), float(1e-3))).toVar()
-            const isRut = select(wd1.w.lessThan(0.5), float(1), float(0))
-            const ribRes = float(1).sub(smoothstep(0.014, 0.048, worldFoot))
-            const ribMask = bowl.mul(ribRes).mul(bestDepth).mul(winFade).mul(isRut)
-            const ribSlope = vDir.mul(cos(dot(wp, vDir).mul(24.0)).mul(0.14).mul(ribMask))
-            const finalSlope = bestGrad.mul(slope.mul(amp)).add(ribSlope)
-            out.assign(vec3(finalSlope.x, finalSlope.y, bowl.mul(bestDepth).mul(winFade)))
+            // The ribbon already carries the tread. A second cosine in world coordinates
+            // changed phase abruptly wherever a different capsule won the pixel.
+            out.assign(vec3(bestGrad.mul(slope.mul(amp)), depression.mul(winFade)))
           })
         })
       },
@@ -735,7 +644,7 @@ function sampleStorageSlope(lp: N, wp: N, worldFoot: N): N {
  * WebGPU-only snow-indentation terrain perturbation node: returns `vec3(dhdx, dhdz, bowlDepression)`.
  *
  * Strictly zero-cost constant `vec3(0)` on WebGL 2 (`!builder.isAvailable('storageBuffer')`).
- * Uses 0 fragment texture samplers and 0 WGSL loops.
+ * Uses 0 fragment texture samplers and a bounded bin loop.
  */
 export function snowIndentSlopeNode(
   worldPos: N,
@@ -752,7 +661,7 @@ export function snowIndentSlopeNode(
     If(orig.z.greaterThan(0.5).and(camDist.lessThan(SNOW_INDENT_HALF_SPAN + 2)), () => {
       const weight = cover
         .mul(smoothstep(0.72, 0.92, upNormalY))
-        .mul(float(1).sub(smoothstep(14, SNOW_INDENT_HALF_SPAN - 1, camDist)))
+        .mul(float(1).sub(smoothstep(13, SNOW_INDENT_HALF_SPAN - 2, camDist)))
         .mul(float(1).sub(smoothstep(0.055, 0.20, worldFoot)))
         .toVar()
       If(weight.greaterThan(0.002), () => {
@@ -760,7 +669,7 @@ export function snowIndentSlopeNode(
         If(orig.w.greaterThan(0), () => {
           lp.subAssign(round(lp.mul(orig.w)).mul(worldSize))
         })
-        const res = sampleStorageSlope(lp, worldPos.xz, worldFoot)
+        const res = sampleStorageSlope(lp)
         out.assign(res.mul(weight))
       })
     })
@@ -784,7 +693,7 @@ export function snowIndentFireRake(fireSource: N, worldSize: number): N {
       if (worldSize > 0) {
         lp.subAssign(round(lp.mul(1 / worldSize)).mul(worldSize))
       }
-      const res = sampleStorageSlope(lp, positionWorld.xz, float(0.02)).toVar()
+      const res = sampleStorageSlope(lp).toVar()
       const mag = res.x.abs().add(res.y.abs()).add(res.z)
       If(mag.greaterThan(0.002), () => {
         const delta = fireSource.sub(positionWorld).toVar()

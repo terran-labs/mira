@@ -4526,8 +4526,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curSnowGlint = compileSunGlints && glintCover
         ? snowSunGlint(pN.xz, glintCover, surfaceNormal, cameraPosition.sub(p), sunDir, camDist, worldFoot)
         : null
-      // Skip 8-slot unrolled snow-indent storage shader on lean mobile tiers (Minimal..High)
-      // to avoid ~17 KB / +50 branch WGSL bloat that regresses mobile cold-load compile time (#1286).
+      // Skip the snow-indent storage shader on lean mobile tiers (Minimal..High)
+      // to preserve mobile cold-load compile time (#1286).
       curSnowIndent = cover && !leanMobile ? snowIndentSlopeNode(p, cover, surfaceNormal.y, camDist, worldFoot, uWorldSize) : null
       // Field-switched 512x512 toroidal snow deformation (#1576): compiled only when ?snowDeform=1
       // on non-lean Glacial and Alpine tiers (zero samplers via textureLoad, 0 B when off).

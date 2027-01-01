@@ -11,7 +11,7 @@ import { vehicleConfigs } from '../../src/vehicles/configs'
 import { LOOK_COUNT, groundColour, luminance, markRatio } from '../../src/vehicles/effects/groundTone'
 import { lowSunShare } from '../../src/vehicles/effects/RibbonBatch'
 import { MAX_MARK_ALPHA, PATCH_PRINT, PATCH_SCUFF, markBreakup, markOpacity, numberOps } from '../../src/vehicles/effects/sprites'
-import { PRESSED_SNOW, REF_TYRE_LOAD, TREADS, markVariant, rutWidth, treadStyleFor, wheelMark, type TreadStyle, type WheelMark } from '../../src/vehicles/effects/treads'
+import { PRESSED_SNOW, REF_TYRE_LOAD, TREADS, markVariant, rutWidth, snowContactWidth, treadStyleFor, wheelMark, type TreadStyle, type WheelMark } from '../../src/vehicles/effects/treads'
 import { tyreMarkPressedSnow, tyreMarkStrength } from '../../src/vehicles/effects/markParams'
 import { SURFACE_KINDS } from '../../src/world/terrain/surface'
 import { harness } from './harness'
@@ -92,7 +92,17 @@ describe('pressed snow ruts (issue 511)', () => {
     for (const b of builds) {
       const h = harness()
       const v = createVehicle(h.game, h.terrain, b.kind, new THREE.Vector3(0, 2, 0), 0, b.config)
+      const patches = v.getWaterWheels()
       const wheels = v.getWheelEffects?.()
+      if (wheels?.length || b.kind === 'tank') {
+        expect(patches.length, b.name).toBeGreaterThan(0)
+        const load = v.mass / (wheels?.length || 2)
+        for (const patch of patches) {
+          const pressed = snowContactWidth(patch.width, load)
+          expect(pressed, b.name).toBeLessThanOrEqual(patch.width)
+          expect(pressed, b.name).toBeGreaterThan(patch.width * 0.85)
+        }
+      }
       if (!wheels?.length) continue
       const load = (v.mass ?? 0) / wheels.length
       for (const e of wheels) seen.push({ name: b.name, width: e.width ?? 1, load, rut: rutWidth(style, e.width ?? 1, load) })

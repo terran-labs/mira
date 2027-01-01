@@ -78,8 +78,10 @@ export function wheelFootprints(
   wheels: readonly PrintWheel[], groundAt: (x: number, z: number) => number,
   travelX: number, travelZ: number, trail: WheelTrail, out: Footprint[], at: number, turnRate: number,
   patch = coverWheelPatch.value,
+  // Snow resolves the tyre itself. Grass needs a larger minimum to reach a cell centre.
+  minHalf = WHEEL_PATCH_MIN_HALF,
 ): number {
-  const patchHalf = Math.max(WHEEL_PATCH_MIN_HALF, patch * 0.5)
+  const patchHalf = Math.max(minHalf, patch * 0.5)
   const qx = quat.x, qy = quat.y, qz = quat.z, qw = quat.w
   if (!Number.isFinite(pos.x + pos.y + pos.z + qx + qy + qz + qw + travelX + travelZ)) return 0
   // Heading on the ground: the body's forward (-z), flattened.
