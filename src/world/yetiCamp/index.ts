@@ -37,6 +37,7 @@ import { campObjectSteps, createCampObjects } from './objects'
 import { campCelebrationSteps, createCampCelebration } from './celebration'
 import { createCampAir } from './coldAir'
 import { keystoneCelebrationFor } from '../creatures/celebrations'
+import { planInteriorVillage } from './cave/layout'
 import { caveVillageAhead, caveVillageReach, caveVillageSteps, type YetiCaveVillageHandle } from './cave'
 import type { YetiCaveSanctuary } from '../terrain/caves/cavernShape'
 import { findYetiHomeCavern } from '../terrain/caves/yetiHomeCave'
@@ -122,7 +123,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   const homeCavern = findYetiHomeCavern(data)
   const sanctuary = homeCavern?.yetiSanctuary
   let leftToCaves = 0
-  const caveLight = sanctuary ? fireLight(new THREE.Group(), size, 'cave') : undefined
+  const caveLight = sanctuary ? fireLight(new THREE.Group(), size, 'cave', planInteriorVillage(homeCavern!)!.second.lx) : undefined
   // Built in play, the village keeps its things for the next making as if it had been built with the rest.
   const later = holding()
   let caveVillageWork = sanctuary ? caveVillageSteps(ctx, caveLight) : null
