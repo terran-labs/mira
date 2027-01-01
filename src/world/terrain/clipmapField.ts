@@ -1182,16 +1182,22 @@ export class ClipmapField {
        * for the light alone: painted by that turn it was a strip of bare rock through level turf.
        */
       paintNormal: (drawn: GroundNode): GroundNode => {
-        const own = insetFrame.xyz.toVarying('vClipOwn')
+        const frame = vec4(insetFrame.xyz, shaded.y).toVarying('vClipOwn'), own = frame.xyz
+        /** `n` turned up or down until its y is `up`, the way it leans kept. */
+        const tilt = (n: GroundNode, up: GroundNode) => {
+          const y = up.clamp(0.02, 0.9999).toVar(), flat = float(1).sub(y.mul(y)).div(float(1).sub(n.y.mul(n.y)).max(1e-5)).sqrt()
+          return vec3(n.x.mul(flat), y, n.z.mul(flat))
+        }
         const out = vec3(drawn).toVar()
         If(lip.x.lessThan(0.01), () => {
-          const way = own.normalize()
-          out.assign(mix(out, way, smoothstep(0, 0.3, lip.w).mul(own.dot(own).greaterThan(0.25).select(float(1), float(0)))).normalize())
-        }).ElseIf(lip.z.greaterThan(0.002), () => {
-          const up = drawn.y.add(lip.z).min(0.9999).toVar()
-          const flat = float(1).sub(up.mul(up)).div(float(1).sub(drawn.y.mul(drawn.y)).max(1e-5)).sqrt()
-          out.assign(vec3(drawn.x.mul(flat), up, drawn.z.mul(flat)))
-        })
+          If(own.dot(own).greaterThan(0.25), () => {
+            const way = own.normalize().toVar()
+            // Where the lip lies flatter than its hill it is a floor: turf and rock change over there by degrees, or they meet in a line.
+            out.assign(way.y.greaterThan(frame.w).select(
+              tilt(way, mix(frame.w, way.y, smoothstep(0, 1.5, lip.w))),
+              mix(out, way, smoothstep(0, 0.3, lip.w)).normalize()))
+          })
+        }).ElseIf(lip.z.greaterThan(0.002), () => { out.assign(tilt(vec3(drawn), drawn.y.add(lip.z))) })
         return out
       },
       nativeHeight,
