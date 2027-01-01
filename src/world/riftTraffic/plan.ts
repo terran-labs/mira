@@ -238,7 +238,8 @@ export function finishRift(data: TerrainData, sea: number, progress?: (stage: st
     return
   }
   const started = performance.now()
-  const survey = surveyRift(data, sea)
+  // The landing chose the ring. Only the roads and town should see its reservation.
+  const survey = surveyRift(data.worldArch ? { ...data, worldArch: undefined } : data, sea)
   data.riftStart = survey?.start
   // If the canyon cannot fit a full room, retain the surveyed open
   // ground by the road, independently of the buildings on either end.

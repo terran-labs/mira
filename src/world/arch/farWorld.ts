@@ -41,6 +41,7 @@ import { farHourOf, farLight, own, type FarLight } from './farLight'
 import { sightLane } from './archForest'
 import { addFarPlants } from './farPlants'
 import { FarStandingBuilder, addFarBases, type FarStanding } from './farStanding'
+import { finishRift } from '../riftTraffic/plan'
 import { archGroundOf, archSiteSteps } from './archLayout'
 import type { ArchDestination, ArchSite } from './contract'
 
@@ -508,6 +509,11 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
   yield 'site'
 
   t = now()
+  if (recipe.id === 'ares') {
+    full.worldArch = site
+    finishRift(full, archWorldSea(dest).level)
+    yield 'site'
+  }
   const ground = { resolution: full.resolution, size: full.size, cell: full.cell, heights: full.heights }
   const data = {
     resolution, size: full.size, cell: full.size / (resolution - 1), layout: full.layout, lava: full.lava, trees: full.trees,

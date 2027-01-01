@@ -44,7 +44,8 @@ import { plannedTrees } from '../terrain/forest'
 import { lavaSurfaceAt } from '../terrain/lava'
 import { ROAD_FLAT_HALF } from '../terrain/roadConstants'
 import { HeightSampler } from '../terrain/sampler'
-import { isLandlocked } from '../terrain/settings'
+import { hasMarsOceans, isLandlocked } from '../terrain/settings'
+import { riftLanding } from '../terrain/riftLanding'
 import { materializationPointOf } from '../terrain/spawn'
 import { ARCH_APPROACH, ARCH_FOOTPRINT_RADIUS, ARCH_RUNOUT, archFootprintRadiusFor } from './archClearing'
 import { archGrade, wayRoundSteps } from './archWayRound'
@@ -363,7 +364,11 @@ export function archGroundOf(data: TerrainData, sea: ArchSea): ArchGround {
   const seaLevel = noSea || ice ? -Infinity : sea.level
   const iceTop = ice ? sea.level : -Infinity
 
-  const spot = materializationPointOf(sampler)
+  // Rift retires the old bases and seats drivers in a canyon. Search from that landing
+  // before the traffic planner routes its roads around the ring, including in the picture.
+  const rift = hasMarsOceans(data.settings)
+  const canyon = rift && (data.riftStart ?? riftLanding(data, Number(planetById('ares')!.values['world.lavaAltitude'])))
+  const spot = canyon || materializationPointOf(sampler)
   const landing = { x: spot.x, z: spot.z, heading: spot.heading }
 
   // Everything built or carved that the arch must not stand on, as discs: those the farthest site,
@@ -380,7 +385,7 @@ export function archGroundOf(data: TerrainData, sea: ArchSea): ArchGround {
   if (m) disc(m.x, m.z, m.radius * Math.max(1, m.scale) + 12)
   // What stands there, not the graded apron round it nor the open land between a district's
   // streets: that is smooth ground, the best there is.
-  const bases = (data.spaceBases ?? []).flatMap(b => {
+  const bases = (rift ? [] : data.spaceBases ?? []).flatMap(b => {
     if (b.plan) return [baseGround(b, b.plan, size)]
     disc(b.x, b.z, Math.max(b.footprintRadius, b.plinthRadius) + 12)
     return []

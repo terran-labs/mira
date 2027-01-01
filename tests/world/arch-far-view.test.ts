@@ -9,6 +9,7 @@ import { DataUtils, DirectionalLight, GLSLNodeBuilder, HalfFloatType, Matrix3, M
 import { mrt, output, uniform, velocity } from 'three/tsl'
 import { tileSize } from '../../shared/protocol'
 import { roomSeconds } from '../../src/core/clock'
+import { finishRift } from '../../src/world/riftTraffic/plan'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { curveOffsetAt, updateCurve } from '../../src/world/curve'
 import { params, worldLavaAltitude } from '../../shared/params'
@@ -73,7 +74,7 @@ vi.setConfig({ testTimeout: 180_000 })
 
 /** How far a hill's outline in the picture may lie from the world's own, degrees: a peak that lands between the picture's samples, and no more. */
 const OUTLINE_LEEWAY = 3
-const DESTINATIONS = ['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'moon', 'swamp']
+const DESTINATIONS = ['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'moon', 'swamp', 'ares']
 /**
  * The outline of the land against the sky, seen from `eye` metres up at the middle of `heightAt`:
  * degrees above level for each of `count` bearings round the circle, on a planet of `radius`, out to
@@ -467,6 +468,12 @@ describe('world arch far world', () => {
       snapSeaLevel()
       const full = asPlayed(generateTerrain(dest.seed, currentTerrainSettings()))
       const real = archSite(archGroundOf(full, { level: worldLavaAltitude.value as number, frozen: params.get('world.seaFrozen')?.value === true }), recipe, dest.seed)
+      if (recipe === 'ares') {
+        const landing = archGroundOf(full, { level: Number(worldLavaAltitude.value), frozen: false }).landing
+        full.worldArch = real
+        finishRift(full, Number(worldLavaAltitude.value))
+        expect(full.riftStart).toMatchObject({ x: landing.x, z: landing.z })
+      }
       const dx = wrapCoord(real.pose.p[0] - x, w.size), dz = wrapCoord(real.pose.p[2] - z, w.size)
       const turn = Math.acos(Math.max(-1, Math.min(1, real.pose.n[0] * w.site.pose.n[0] + real.pose.n[2] * w.site.pose.n[2]))) * 180 / Math.PI
       if (Math.hypot(dx, dz) > 1) faults.push(`${recipe}: the picture is ${Math.hypot(dx, dz).toFixed(1)} m from the world's own arch`)
