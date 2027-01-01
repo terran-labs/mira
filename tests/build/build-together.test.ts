@@ -721,11 +721,13 @@ describe('somebody else\'s ground', () => {
     expect(host.dock.toolButtons.right.disabled).toBe(false)
     host.on(() => mode.turnBy(2)); play(50, host)
     expect(host.me.lit).toMatchObject({ shape: ridge, turn: Math.PI / 6 })
+    // The land other tests shaped here is still there.
+    const before = land(host).length
     press(0, 40)
-    expect(land(host).slice(1).map(s => [s.x, s.f, s.d])).toEqual([[0, ridge, 30], [40, ridge, 30]])
+    expect(land(host).slice(before).map(s => [s.x, s.f, s.d])).toEqual([[0, ridge, 30], [40, ridge, 30]])
     host.on(() => mode.chooseShape(ramp))
     press(200, 240, 280)
-    expect(land(host).slice(3).map(s => [s.x, s.f, s.d]), 'one ramp for one press').toEqual([[200, ramp, 30]])
+    expect(land(host).slice(before + 2).map(s => [s.x, s.f, s.d]), 'one ramp for one press').toEqual([[200, ramp, 30]])
     expect(land(sam)).toEqual(land(host))
     // A pond has no shape, and a shape chosen with one in hand takes up the brush that raises hills.
     host.brush(500, 500, 4); play(500, host, sam)
