@@ -979,6 +979,9 @@ export class ReyDrape {
       // Round the shoulder before drawing the edges inward. The seam is
       // tucked into the suit, but the first loose row must clear its shell.
       const shoulderControl = rootX + (.066 + .087 * tension) * u
+      // A grab tensions the two open edges first. Turn their tangent
+      // behind the neck while leaving the stitched row and dry drape alone.
+      const seamDepth = rootZ + .025 + (.03 + .04 * edge) * tension
       const shoulderX = (.30 - .065 * tension) * u
       const shoulderY = .37 - .064 * tension - (.026 + .022 * rest) * edge
       // Carry the yoke over a retreating elbow. Keep the central folds
@@ -995,10 +998,11 @@ export class ReyDrape {
         // The back of the collar hangs rearward from its first row.
         const sx = cubic(rootX, shoulderControl, shoulderX + .012 * u, shoulderX, t)
         const sy = cubic(COLLAR.y, .446 - .014 * wrap, shoulderY + .079 - .04 * tension, shoulderY, t) + crest + .55 * pleat
-        const sz = cubic(rootZ, lerp(rootZ + .025 + .03 * tension, -.145, wrap), lerp(shoulderZ - .009, -.072, wrap), shoulderZ, t)
+        const sz = cubic(rootZ, lerp(seamDepth, -.145, wrap), lerp(shoulderZ - .009, -.072, wrap), shoulderZ, t)
           + pleat * (1 - 1.45 * wrap * roll)
         const v = this.point.set(sx, sy, sz)
         if (row > 0 && !seat && gather < .2) this.project(v, true)
+        if (row > 0 && tension) v.z = Math.max(v.z, lerp(-.15, -.02, tension))
         this.write(index, this.torsoMatrix, v.x, v.y, v.z)
       }
       for (let row = 1; row <= drop; row++) {
@@ -1020,7 +1024,7 @@ export class ReyDrape {
         }
         const v = this.point.set(x, y, z)
         if (!seat && gather < .2) this.project(v)
-        if (grab) v.z = Math.max(v.z, -.02 * tension)
+        if (tension) v.z = Math.max(v.z, lerp(-.15, -.02, tension))
         this.write(index, this.torsoMatrix, v.x, v.y, v.z)
       }
     }
