@@ -144,6 +144,56 @@ it('rounds a convex corner without sticking to empty space', () => {
   expect(p.z).toBeLessThan(0)
 })
 
+it.each(['pause', 'up', 'across'])('keeps continuous four-point contact at a convex edge (%s)', path => {
+  const { input, tick, cliff, rey } = scene()
+  rey.teleport(new Vector3(9.45, 5, .52))
+  input.y = 1
+  tick(3)
+  input.y = 0
+  input.x = .2
+  if (path !== 'across') {
+    tick(92)
+    input.x = 0
+    input.y = path === 'up' ? .3 : 0
+    tick(30)
+  }
+  const { pelvis, torso, head, leftArm, rightArm, leftLeg, rightLeg } = rey.rig
+  const joints = [pelvis, torso, head, leftArm.wrist, rightArm.wrist, leftLeg.ankle, rightLeg.ankle]
+  const last = joints.map(j => j.getWorldPosition(new Vector3()))
+  const normal = cliff.normal.clone(), point = new Vector3()
+  const start = rey.body.translation()
+  let mode = cliff.mode, changes = 0, misses = 0, turn = 0, motion = 0, travel = 0
+  for (let i = 0; i < 180; i++) {
+    tick()
+    if (cliff.mode !== mode) changes++
+    mode = cliff.mode
+    if (mode !== 'crawl' || cliff.contacts.some(c => !c.supported)) misses++
+    const angle = normal.angleTo(cliff.normal)
+    turn = Math.max(turn, angle)
+    travel += angle
+    normal.copy(cliff.normal)
+    joints.forEach((joint, index) => {
+      joint.getWorldPosition(point)
+      motion = Math.max(motion, last[index].distanceTo(point))
+      last[index].copy(point)
+    })
+  }
+  const end = rey.body.translation()
+  console.log({ path, changes, misses, turn, travel, motion, start, end, normal })
+  expect(changes).toBe(0)
+  expect(misses).toBe(0)
+  expect(turn).toBeLessThan(path === 'across' ? .08 : .001)
+  expect(motion).toBeLessThan(path === 'pause' ? .001 : .1)
+  if (path === 'across') {
+    expect(travel).toBeCloseTo(Math.PI / 2, 1)
+    expect(end.z).toBeLessThan(0)
+    expect(normal.x).toBeGreaterThan(.99)
+  } else {
+    expect(Math.min(normal.x, normal.z)).toBeGreaterThan(.4)
+    if (path === 'up') expect(end.y).toBeGreaterThan(start.y)
+  }
+})
+
 it('releases at the base and lets Rey back away on foot', () => {
   const { input, tick, cliff } = scene(1.25)
   input.y = 1
