@@ -59,6 +59,8 @@ export const CREATURE_PLANS = {
   monkSeals: 26,
   goldenTrout: 27, // Room clock only. No visit record to transmit.
 } as const
+/** Plans accepting the same companion tuple. A pair travels on one reservation. */
+export const COMPANY_PLANS: readonly number[] = [CREATURE_PLANS.glacialFoxes]
 /** Glacial's residents (#1012): the Yeti who walk in the family's file, and the bears of each group. */
 export const YETI_WALKERS = 10
 export const BEAR_GROUPS: readonly number[] = [3, 1]
@@ -193,9 +195,9 @@ const REACH_SLACK = 3
  * as the animal returns, within the driver's rolling budget.
  */
 export const CREATURE_TRIP_LIMITS: Readonly<Record<number, { least: number; most: number; cooldown: number; reach: number; reachSeconds: number }>> = {
+  [CREATURE_COMPANY]: { least: 4, most: 60, cooldown: 45, reach: 12, reachSeconds: 0 },
   // A visitor stands at most VISIT_FAR from the animal, which walks toward them and stops short:
   // the target is within VISIT_FAR of where they stand.
-  [CREATURE_COMPANY]: { least: 4, most: 60, cooldown: 45, reach: 12, reachSeconds: 0 },
   [CREATURE_VISIT]: { least: 2.5, most: CREATURE_TRIP_MAX, cooldown: 45, reach: VISIT_FAR + REACH_SLACK, reachSeconds: 0 },
   // Honest steps aside measured 24.5 to 32.5 s (fawn, Sierra seed 373048, 160 of them: about
   // 12.5 s each way at its walk, a 5 s stand and a turn), so 40 s leaves room and no more. The
@@ -255,9 +257,10 @@ export interface CreatureEvent {
   who: number
   /** For a Chime, the vehicle the room saw at acceptance. Never part of a proposal. */
   chimeVehicle?: WireVehicleKind
-  /** Course of a Mars vehicle at the start of a pass, in centimetres per second. */
+  /** Companion cue and heading in whole degrees. */
   cue?: number
   heading?: number
+  /** Course of a Mars vehicle at the start of a pass, in centimetres per second. */
   course?: readonly [number, number]
   /** Where a moving animal sets off from in whole quarter metres and the start of the trip it breaks off, or 0. */
   from?: readonly [number, number]
@@ -306,7 +309,7 @@ export function decodeCreatureEvent(raw: unknown): CreatureEvent | null {
   if (!Number.isInteger(who) || (who as number) <= 0 || (who as number) > 0xffff) return null
   const e: CreatureEvent = { plan, group, member, kind, start, end, x: x as number, z: z as number, who: who as number }
   if (kind === CREATURE_COMPANY) {
-    if (plan !== CREATURE_PLANS.glacialFoxes || raw.length !== 12 || !byte(fromX) || fromX > COMPANY.goodbye ||
+    if (!COMPANY_PLANS.includes(plan) || raw.length !== 12 || !byte(fromX) || fromX > COMPANY.goodbye ||
       typeof fromZ !== 'number' || !Number.isInteger(fromZ) || fromZ < 0 || fromZ >= 360 ||
       typeof after !== 'number' || !(after >= 0 && after < start) || (after === 0) !== (fromX === COMPANY.greet)) return null
     return { ...e, cue: fromX, heading: fromZ, after }

@@ -10,7 +10,7 @@ import { FOX_TROT, type FoxRound, type IceWorld, type PenguinFile } from './plan
 import { foxAt, newBody, newFoxPose, type IceBody } from './pose'
 
 type Point = { x: number; z: number }
-type Walk = { from: IceBody; to: Point; home: IceBody; arrive: number; leave: number; stride: number }
+type Walk = { from: IceBody; to: Point; home: IceBody; arrive: number; leave: number; stride: number; curled: number }
 type Hop = { event: CreatureEvent; walks: Walk[]; since: number; count: number }
 const plan = CREATURE_PLANS.glacialFoxes
 const gap = (a: Point, b: Point) => Math.hypot(b.x-a.x, b.z-a.z)
@@ -59,7 +59,8 @@ function sample(hop: Hop, which: number, world: IceWorld, t: number, b: IceBody,
   const bow = goodbye || e.cue === COMPANY.play || e.cue === COMPANY.greet
   const beat = t-(goodbye ? leave-1.6 : arrive)-which*.18
   p.playBow = !moving && bow ? ease(beat*3)*ease((1.25-beat)*3) : 0
-  p.curl = !back && e.cue === COMPANY.rest ? ease(t-arrive)*ease(leave-1.5-t) : 0
+  const settle = !back && e.cue === COMPANY.rest ? ease(t-arrive)*ease(leave-1.5-t) : 0
+  p.curl = Math.max(settle, walks[which].curled*(1-ease((t-e.start)*2)))
   p.crouch = p.curl*.55
   p.gait = moving ? fast ? 1 : .5 : 0
   p.stride = stride + (back ? gap(from,to)/.6 : 0) + u*distance/.6
@@ -84,7 +85,7 @@ function build(round: FoxRound, file: PenguinFile, world: IceWorld, e: CreatureE
     const from = newBody(), home = newBody(), p = newFoxPose()
     if (prior) sample(prior,which,world,e.start,from,p)
     else foxAt(round,file,which,world,e.start,from,p)
-    const stride = p.stride
+    const stride = p.stride, curled = p.curl
     foxAt(round,file,which,world,e.end,home,p)
     if (which === 0 && (from.x-target.x)*side.x+(from.z-target.z)*side.z < 0) {
       side.x *= -1; side.z *= -1
@@ -96,7 +97,7 @@ function build(round: FoxRound, file: PenguinFile, world: IceWorld, e: CreatureE
     const arrive = e.start + d / (d > 3 ? 4.8-which*.25 : FOX_TROT)
     const leave = e.cue === COMPANY.goodbye ? e.start+1.6 : arrive+7
     if (leave >= e.end || gap(to,home) > (e.end-leave)*3.2) return
-    walks.push({ from, home, to, arrive, leave, stride })
+    walks.push({ from, home, to, arrive, leave, stride, curled })
   }
   return {event:e, walks, since:prior?.since ?? e.start, count:(prior?.count ?? 0)+1}
 }
@@ -104,6 +105,8 @@ function build(round: FoxRound, file: PenguinFile, world: IceWorld, e: CreatureE
 export class FoxCompany {
   private hop?: Hop
   private pending?: Hop
+  private body = newBody()
+  private pose = newFoxPose()
   private epoch = -1
   private calm = 0
   private still = 0
@@ -150,13 +153,13 @@ export class FoxCompany {
     const speed = Math.hypot(rey.vx ?? 0,rey.vz ?? 0)
     const prior = this.hop
     const start = t + CREATURE_EVENT_LEAD
-    this.still = speed < .24 ? this.still+dt : 0
+    this.still = rey.onFoot && speed < .24 ? this.still+dt : 0
     if (this.pending || t < this.next || (prior && prior.event.who !== rey.id)) return
     if (!prior && (!rey.onFoot || speed > 3 || (this.lastWho === rey.id && t < this.restUntil))) {
       this.calm = 0
       return
     }
-    const b = newBody(), p = newFoxPose()
+    const b = this.body, p = this.pose
     if (prior) {
       if (prior.event.cue === COMPANY.goodbye || start < prior.event.start+1 ||
         start >= prior.walks[0].leave-1.6 || prior.count >= COMPANY_HOPS) return
@@ -166,7 +169,7 @@ export class FoxCompany {
     const d = gap(pos,b)
     if (!prior) {
       if (d > 13 || Math.abs(rey.y-b.y) > 3 || Math.abs(rey.vy ?? 0) > 2) { this.calm = 0; return }
-      this.calm += dt
+      this.calm += Math.min(dt,.25)
       if (this.calm < 1.8 && !rey.waving && !rey.resting || p.snow || p.pounce) return
     }
     const leaving = !rey.onFoot || speed > 7 || d > 16 || Math.abs(rey.y-b.y) > 5
@@ -189,6 +192,9 @@ export class FoxCompany {
       }
     }
     if (prior && cue !== COMPANY.goodbye) {
+      if (cue === COMPANY.rest && prior.event.cue === cue) {
+        heading = prior.event.heading! * Math.PI/180
+      }
       const age = start-prior.event.start
       if (age < 4 && (cue === prior.event.cue && speed < .45 ||
         (prior.event.cue === COMPANY.greet || prior.event.cue === COMPANY.guide || prior.event.cue === COMPANY.play) && cue === COMPANY.follow)) return

@@ -238,9 +238,9 @@ describe('In this world stylized card, SVG silhouettes, touch scroll, and Search
     const { root } = installStubDom()
     const from = {x:0, y:0, z:0}
     const finds = creatureFinds([visit => {
-      visit(5,0,0,.45,3,'arctic-foxes','an arctic fox')
-      visit(6,0,0,.45,3,'arctic-foxes','an arctic fox')
-      visit(4,0,0,1,3,'seals','a seal')
+      visit(5,0,0,.45,3,'arctic-foxes','an arctic fox',true,10)
+      visit(6,0,0,.45,3,'arctic-foxes','an arctic fox',true,10)
+      visit(4,0,0,1,3,'seals','a seal',true,10)
     }], from, 2048)
     expect(searchFinds(finds,'friends',from,2048).map(f => f.live)).toEqual(['arctic-foxes'])
     const input = new FakeEl('input'), abort = new AbortController()
