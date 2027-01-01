@@ -101,9 +101,9 @@ class Canvas {
   readonly g: Float32Array
   readonly b: Float32Array
   readonly a: Float32Array
-  constructor(readonly res = 1) {
-    this.W = ATLAS_W * res
-    const n = this.W * ATLAS_H * res
+  constructor(readonly res = 1, size = ATLAS_W) {
+    this.W = size * res
+    const n = this.W * this.W
     this.r = new Float32Array(n); this.g = new Float32Array(n); this.b = new Float32Array(n); this.a = new Float32Array(n)
   }
 
@@ -421,7 +421,7 @@ const srgb = (hex: number): RGB => [((hex >> 16) & 255) / 255, ((hex >> 8) & 255
 /** Raw atlas levels: level 0 plus coverage-preserving mips, RGBA8 sRGB. Pure, for tests. */
 export function coniferAtlasLevels(res = 1): { data: Uint8Array; width: number; height: number }[] {
   const c = new Canvas(res)
-  const AW = ATLAS_W * res, AH = ATLAS_H * res
+  const AW = c.W
   const fir = { dark: srgb(0x2d5133), mid: srgb(0x467c46), light: srgb(0x67a055), wood: srgb(0x5b4636) }
   drawFlatSpray(c, SPRAY.fir, 7621, {
     // Finer needles for close-ups (Track 1): thinner strokes packed closer along each shoot and
@@ -461,16 +461,34 @@ export function coniferAtlasLevels(res = 1): { data: Uint8Array; width: number; 
   drawBark(c, BARK.pine, 7625, srgb(0x9c8775), srgb(0x382c24), 5)
   // Bank shrubs: narrow willow leaves, silvery beneath; rounder alder leaves, darker and glossier.
   drawLeafSpray(c, SPRAY.willow, 7626, { leaf: 20, width: 4.2, step: 5.5, dark: srgb(0x3e5a2c), light: srgb(0x8aa457), under: srgb(0x9fae8a), wood: srgb(0x7a6a48) })
-  drawLeafSpray(c, SPRAY.alder, 7627, { leaf: 15, width: 8.5, step: 7, dark: srgb(0x2f4f24), light: srgb(0x6f9a45), under: srgb(0x7f9563), wood: srgb(0x5d5444) })
-  drawBark(c, BARK.alder, 7628, srgb(0x8d8a80), srgb(0x4a463e), 3)
+  drawAlder(c, SPRAY.alder, BARK.alder)
   // Riparian aspens (Track 1): small round leaves, bright yellow-green in the sun and silvery
   // beneath, on pale chalky bark with dark eyes where old branches fell.
   drawLeafSpray(c, SPRAY.aspen, 7629, { leaf: 12, width: 9, step: 6.5, dark: srgb(0x5d8c2c), light: srgb(0xbfd45e), under: srgb(0xc3cfa6), wood: srgb(0x8c8466) })
   drawAspenBark(c, BARK.aspen, 7630)
 
+  return mipLevels(c, Object.values(SPRAY))
+}
+
+function drawAlder(c: Canvas, leaves: Rect, bark: Rect) {
+  drawLeafSpray(c, leaves, 7627, { leaf: 15, width: 8.5, step: 7, dark: srgb(0x2f4f24), light: srgb(0x6f9a45), under: srgb(0x7f9563), wood: srgb(0x5d5444) })
+  drawBark(c, bark, 7628, srgb(0x8d8a80), srgb(0x4a463e), 3)
+}
+
+/** One garden grows only alders. Keep their full texel density and
+ * save the paint and upload of all the other trees. */
+export function alderAtlasLevels() {
+  const c = new Canvas(1, SPRAY.alder.w)
+  const leaves = { ...SPRAY.alder, x: 0, y: 0 }
+  drawAlder(c, leaves, { ...BARK.alder, x: 0, y: leaves.h })
+  return mipLevels(c, [leaves])
+}
+
+function mipLevels(c: Canvas, sprays: Rect[]) {
+  const AW = c.W, AH = c.W, res = c.res
   // Unpremultiply the composited strokes, then give clear texels the mean foliage colour
   // of their tile so filtering never pulls black into an edge.
-  const tiles = Object.values(SPRAY).map(t => ({
+  const tiles = sprays.map(t => ({
     sapling: t === SPRAY.young, x: t.x * res, y: t.y * res, w: t.w * res, h: t.h * res,
   }))
   for (const tile of tiles) {

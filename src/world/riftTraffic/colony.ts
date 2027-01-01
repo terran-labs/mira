@@ -9,6 +9,9 @@ import { makeSpaceport } from '../spaceport/index'
 import { makeTown } from '../architecture/riftColony/index'
 import type { TrafficPlan } from './plan'
 import type { Streets } from './tour'
+import { raceLights } from './raceLights'
+
+type Materials = SpaceBaseSystem['colonyMaterials']
 
 export interface ColonySite {
   /** Keep both settlements hidden and their colliders disabled until the page has warmed them. */
@@ -16,10 +19,11 @@ export interface ColonySite {
   game: Game
   ground: HeightSampler
   plan: TrafficPlan
-  materials: SpaceBaseSystem['colonyMaterials']
+  materials: Pick<Materials,'solid'|'glass'> & Partial<Pick<Materials,'night'>>
 }
 
 export interface ColonyPart {
+  lights?: readonly {x:number;z:number;r:number}[]
   occupied?(vehicle: WorldPerson): boolean
   readonly waiting?: boolean
   stand?(late?: boolean): void
@@ -40,10 +44,15 @@ export type ColonyBuilder = (site: ColonySite, cancelled: () => boolean) =>
 const builders: readonly ColonyBuilder[] = [makeSpaceport, makeTown]
 
 export function together(parts: readonly ColonyPart[]): ColonyPart {
+  const streets = parts.find(part => part.roads)
   // A late port and town share their shader wait, but a car parked on
   // one site must not hold the other hostage. Keep each site intact.
   let standing: ColonyPart[] | undefined
+  const town = () => streets && (!standing || standing.includes(streets)) ? streets : undefined
   return {
+    get roads() { return town()?.roads },
+    get roadHeight() { return town()?.roadHeight },
+    get lights() { return town()?.lights },
     get waiting() { return !!standing && standing.length < parts.length },
     stand(late) {
       standing ??= []
@@ -80,6 +89,8 @@ export async function makeColony(site: ColonySite, cancelled: () => boolean) {
       await nextTask()
     }
     if (cancelled()) return
+    const crater = site.ground.data.raceCrater
+    if (crater) parts.push(raceLights(site, crater))
     complete = true
     return together(parts)
   } finally {

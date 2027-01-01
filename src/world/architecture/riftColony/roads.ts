@@ -1,147 +1,262 @@
-import { wrapDelta } from '../../../../shared/wrap'
-import { landingSurfaces, resolveRoads } from '../roadLanding'
-import { MAX_DRIVABLE_RAMP_TAN, type ArchPrimitive, type RampSpec } from '../grammar'
+import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
+import { length2D, smoothstep } from '../../terrain/noise'
+import type { HeightSampler } from '../../terrain/sampler'
+import type { Point } from '../../riftTraffic/tracks'
+import type { SitePoint } from '../../spaceport/schedule'
+import type { Launch } from '../../spaceport/site'
 
-export type Ground = (x: number, z: number) => number
-export type Point = [number, number, number]
+export interface TownSite extends SitePoint { yaw: number; axis?: Point }
+export type Station = SitePoint & { out: Point; slope: number }
+export const halfWidth = 9
+export const hub = 17
 export const roadY = 12
-export const halfWidth = 8.5
-const tau = Math.PI * 2
+const radius = 94
+export const towerFoot = (side:number) => ({x:side*32,y:0,z:12})
+export const straight = 745
+const turn = 256
+const rise = 126
+const preferred = 608
+type Terrain = Pick<HeightSampler,'heightAt'>
 
-function road(points: Point[]): RampSpec {
-  return {
-    kind: 'ramp', points, halfWidth, thickness: 1.1, supportEvery: 0,
-    guardRails: true, glowRails: true, railHeight: 1.3, terrainSeated: true,
-  }
+export function shift(p: SitePoint, axis: Point, d: number, dy = 0) {
+  return { x:p.x+d*axis.x, y:p.y+dy, z:p.z+d*axis.z }
+}
+export const left = (p: Point) => ({x:p.z,z:-p.x})
+export const reverse = (p: Point) => ({x:-p.x,z:-p.z})
+const unit = (x:number,z:number) => {
+  const d=length2D(x,z)
+  return {x:x/d,z:z/d}
+}
+const station = (p: SitePoint, out: Point, slope=0): Station => ({...p,out,slope})
+export const edge = (s: Station,w:number) => shift(s,s.out,w,w*s.slope)
+export function frame(town: TownSite) {
+  const forward=town.axis ?? {x:1,z:0}
+  const right=left(forward)
+  return {forward,right,centre:shift(town,forward,0,roadY)}
 }
 
-// Approach from below grade, then stay above both tracks. Limit the grade in
-// both directions so the outer edge of a dip cannot form a second launch ramp.
-function approach(ground: Ground, x: number, z: number, run: number) {
-  const samples: Point[] = []
-  const grade = MAX_DRIVABLE_RAMP_TAN * 0.77
-  for (let r = 16; r <= run; r += 4) {
-    const height = (offset: number) => ground(r*x + z*offset, r*z - x*offset)
-    const shoulders = [-9,-6,-3,0,3,6,9].map(height)
-    const min = Math.min(...shoulders), max = Math.max(...shoulders)
-    const y = r === run ? min-0.25 : r < 40 ? roadY : max+0.42
-    samples.push([r*x, y, r*z])
+// Fixed 1/256 turn. Close every lap on the same sample, even on another JS engine.
+function circle(start:Point) {
+  const directions=[start]
+  const c=.9996988186962042, s=.024541228522912288
+  for(let i=1;i<turn;i++){
+    const {x,z}=directions[i-1]
+    directions.push({x:c*x-s*z,z:s*x+c*z})
   }
-  const step = grade*4
-  for (let i = samples.length-2; i >= 0; i--) {
-    samples[i][1] = Math.max(samples[i][1], samples[i+1][1]-step)
+  return directions
+}
+// A linear change of curvature over 64 panels allows the driver to
+// unwind the wheel. A circular bend directly into the straight throws
+// the buggy across the road at full speed.
+const blend=64
+function ease(town:TownSite,ring:Point[],n:number,height:number,panels:number,sign:number,road?:Station[]) {
+  const i0=n-sign*panels/2
+  let dir=ring[i0%turn]
+  let crest=shift(frame(town).centre,dir,radius,height)
+  for(let i=1;i<=panels;i++){
+    const at=i0+sign*(i-i*i/(2*panels))
+    const k=Math.floor(at), f=at-k
+    const a=ring[k%turn],b=ring[(k+1)%turn]
+    const next=unit(a.x+f*(b.x-a.x),a.z+f*(b.z-a.z))
+    const tangent=unit(-dir.z-next.z,dir.x+next.x)
+    crest=shift(crest,tangent,sign*2.3071071049800046)
+    road?.push(station(crest,next))
+    dir=next
   }
-  for (let i = 1; i < samples.length; i++) {
-    samples[i][1] = Math.max(samples[i][1], samples[i-1][1]-step)
-  }
-  // Carry the toe just under the terrain using the grade still available.
-  const last = samples[samples.length-1]
-  for (let r = run + 4; r <= run + 8; r += 4) {
-    const y = last[1] - (r-run)*grade
-    samples.push([x*r,y,z*r])
-    if ([-9,0,9].every(w => ground(x*r+z*w,z*r-x*w) >= y+0.1)) break
-  }
-  return road(samples.reverse())
+  return crest
+}
+function exit(town:TownSite,ring:Point[],n:number,height:number,road?:Station[]){
+  const crest=ease(town,ring,n,height,blend,1,road)
+  const forward=reverse(left(ring[n%turn]))
+  const end=shift(crest,forward,straight)
+  return {forward,crest,end}
 }
 
-// A 14 m inside turn leads tangentially to a larger circle about the mast.
-// A full turn gains enough height to clear the previous lap and its rails.
-export function spiralRoad() {
-  const points: Point[] = [[0,roadY,-15],[0,roadY,-20]]
-  const radius = 14 + Math.hypot(14,20), join = Math.atan2(20,-14)
-  for (let i = 1; i <= 14; i++) {
-    const a = join*i/14
-    points.push([14*Math.cos(a)-14,roadY+6*i/14,-20-14*Math.sin(a)])
-  }
-  const count = 120
-  for (let i = 1; i <= count; i++) {
-    const a = join + tau*2.125*i/count
-    points.push([radius*Math.cos(a),roadY+6+100*i/count,-radius*Math.sin(a)])
-  }
-  const [x,y,z] = points[points.length-1]
-  const beyond = (d: number): Point => [x+d*z/radius,y,z-d*x/radius]
-  points.push(beyond(6),beyond(13))
-  const [u,,v] = beyond(22)
-  return { climb: road(points), top: {x:u,y,z:v} }
-}
-
-export function colonyRoads(ground: Ground, entryRun = 96) {
-  const pieces: ArchPrimitive[] = [
-    { kind:'deck', x:0, y:roadY, z:0, radius:21, yaw:Math.PI/48, sides:48, thickness:1.5, guardRails:true, glowRim:true },
-    approach(ground,0,1,entryRun), approach(ground,-1,0,92), approach(ground,1,0,96),
-  ]
-  const { climb, top } = spiralRoad()
-  pieces.push(climb, { kind:'deck', ...top, radius:16, yaw:Math.PI/36, sides:36, thickness:1.7, guardRails:true, glowRim:true })
-  return pieces
-}
-export interface TownSite { x: number; y: number; z: number; yaw: number }
-type Terrain = { heightAt(x: number, z: number): number }
-
-export function localGround(town: TownSite, ground: Terrain): Ground {
-  const c = Math.cos(town.yaw), s = Math.sin(town.yaw)
-  return (x,z) => ground.heightAt(town.x+c*x+s*z,town.z+c*z-s*x)-town.y
-}
-
-export function townRoutes(town: TownSite, ground: Terrain, entryRun = 96) {
-  const pieces = colonyRoads(localGround(town,ground),entryRun)
-  return routesFromPaths(town,resolveRoads(pieces,1))
-}
-
-export function routesFromPaths(town: TownSite, paths: ReturnType<typeof resolveRoads>) {
-  const c = Math.cos(town.yaw), s = Math.sin(town.yaw)
-  const world = ([x,y,z]: readonly number[]) =>
-    ({x:town.x+c*x+s*z, y:town.y+y, z:town.z+c*z-s*x})
-  const hub = world([0,roadY,0])
-  const approach = (index: number) => [hub,...paths.get(index)!.points.map(world).reverse()]
-  const {top} = spiralRoad()
-  return {
-    entry: approach(1), left: approach(2), right: approach(3),
-    climb: [hub,...paths.get(4)!.points.map(world),world([top.x,top.y,top.z])],
-  }
-}
-
-// Traffic on the spiral crosses the same patch of ground several times.
-// Interpolate on the very triangles used to build the road collider, keeping
-// every level in each cell so a wheel follows its own turn of the road.
-export function roadSampler(town: TownSite, ground: Terrain, size: number, pieces: ArchPrimitive[], paths = resolveRoads(pieces,1)) {
-  const cell = 12, pad = 1e-5
-  const cells = new Map<number, Point[][]>()
-  const bin = (u: number) => Math.floor(u/cell)
-  const key = (x: number, z: number) => x*128+z
-  function add(face: Point[]) {
-    const [a,b,c] = face
-    // After wrapping and undoing yaw, the -96 m toe can land a fraction
-    // of a micron across its cell boundary. Index both cells at an edge.
-    const iz = bin(Math.min(a[2],b[2],c[2])-pad), jz = bin(Math.max(a[2],b[2],c[2])+pad)
-    const ix = bin(Math.min(a[0],b[0],c[0])-pad), jx = bin(Math.max(a[0],b[0],c[0])+pad)
-    for (let x=ix;x<=jx;x++) for (let z=iz;z<=jz;z++) {
-      const id = key(x,z), list = cells.get(id)
-      if (list) list.push(face)
-      else cells.set(id,[face])
+/** Inspect only tangents, in order of closeness to the study's 2.4 turns.
+ * Keep clear of the landing, the town shuttle, rock crowns and map seams
+ * at the launch pad. No earthworks on either end of the viaduct. */
+export function surveyLaunch(town:TownSite,ground:HeightSampler,rocks: readonly (SitePoint & {radius:number;sy:number;topY?:number})[], pad:Point):Launch {
+  const {size,riftStart}=ground.data
+  const ring=circle(frame(town).right)
+  let best=Infinity, turns=preferred, height=rise
+  for(let k=0;k<32;k++){
+    const n=preferred+(k%2 ? (k+1)*4 : -k*4)
+    const extra=Math.abs(n-preferred)*.2
+    // Successive turns deviate further. Even a level crossing can no
+    // longer beat the best one, and the first equal cost wins.
+    if(extra>=best)break
+    const out=ring[n%turn]
+    const {forward,crest,end}=exit(town,ring,n,rise)
+    const origin=shift(end,forward,64)
+    if(Math.abs(wrapCoord(origin.x,size))+145>size/2 || Math.abs(wrapCoord(origin.z,size))+145>size/2) continue
+    let deficit=0
+    const below=(p:Point,w:number)=>{
+      const x=wrapDelta(crest.x,p.x,size),z=wrapDelta(crest.z,p.z,size)
+      const along=x*forward.x+z*forward.z, side=Math.abs(x*out.x+z*out.z)
+      return along>=-w && along<=straight+180+w && side<(along<straight-w?12:82)+w
     }
-  }
-  for (const road of paths.values()) {
-    for (const faces of road.sections) for (const face of faces) add(face)
-  }
-  for (const {outer} of landingSurfaces(pieces,1)) {
-    for (let i=2;i<outer.length;i++) add([outer[0],outer[i-1],outer[i]])
-  }
-  const cos = Math.cos(town.yaw), sin = Math.sin(town.yaw)
-  return (x: number, z: number, referenceY = town.y+roadY) => {
-    const dx = wrapDelta(town.x,x,size), dz = wrapDelta(town.z,z,size)
-    const u = cos*dx-sin*dz, v = sin*dx+cos*dz
-    const faces = cells.get(key(bin(u),bin(v)))
-    if (!faces) return
-    let y: number | undefined
-    for (const [a,b,c] of faces) {
-      const bx = b[0]-a[0], bz = b[2]-a[2], cx = c[0]-a[0], cz = c[2]-a[2]
-      const det = bx*cz-bz*cx
-      if (Math.abs(det)<1e-10) continue
-      const s = ((u-a[0])*cz-(v-a[2])*cx)/det, t = ((v-a[2])*bx-(u-a[0])*bz)/det
-      if (s < -1e-7 || t < -1e-7 || s+t > 1.0000001) continue
-      const hit = town.y+a[1]+s*(b[1]-a[1])+t*(c[1]-a[1])
-      if (y===undefined || Math.abs(hit-referenceY)<Math.abs(y-referenceY)) y = hit
+    if((riftStart && below(riftStart,120)) || below(pad,30)) continue
+    for(const rock of rocks) if(below(rock,rock.radius)) deficit=Math.max(deficit,(rock.topY??rock.y+rock.sy)+10-end.y)
+    for(let d=0;d<=straight+180&&deficit+extra<best;d+=4){
+      const p=shift(crest,forward,d)
+      const span=d<straight-6?14:86
+      for(let i=-span;i<=span;i+=4){
+        deficit=Math.max(deficit,ground.heightAt(p.x+out.x*i,p.z+out.z*i)+14-end.y)
+      }
     }
-    if (y!==undefined) return Math.max(y,ground.heightAt(x,z))
+    const cost=deficit+extra
+    if(cost<best){best=cost;turns=n;height=rise+deficit}
+    if(!deficit) break
+  }
+  const {forward,end}=exit(town,ring,turns,height)
+  const origin=shift(end,forward,64)
+  const mount=(side:number)=>{
+    const {x,z}=towerFoot(side)
+    return shift(shift(origin,forward,-z),left(forward),-x)
+  }
+  return {turns,height,forward,origin,end,parking:shift(shift(end,forward,24),left(forward),17),
+    mounts:[mount(-1),mount(1)]}
+}
+
+function climb(town:TownSite,n:number,height:number) {
+  const {centre,right}=frame(town)
+  const ring=circle(right)
+  // Run the crest easing backwards into the takeoff square. Unwind the
+  // steering before the bank vanishes. Leave a flat throat at the gate.
+  const bearing=142, panels=32, out=ring[bearing]
+  const arc:Station[]=[]
+  const foot=ease(town,ring,bearing,0,panels,-1,arc)
+  const throat=shift(foot,left(out),4)
+  arc.reverse()
+  arc.unshift(station(shift(throat,left(out),hub),out),station(throat,out))
+  for(let i=bearing+panels/2;i<=turn+n-blend/2;i++){
+    const out=ring[i%turn]
+    arc.push(station(shift(centre,out,radius),out))
+  }
+  exit(town,ring,n,0,arc)
+  const last=arc.length-1
+  for(let i=0;i<=last;i++){
+    const p=arc[i]
+    // Ease out of the bank ahead of the straight. A parabolic vertical
+    // transition at either end avoids a kink in the tyre path at the crest.
+    const t=Math.min(Math.max(0,i-2),last-i), roll=smoothstep(0,48,i-2)*smoothstep(0,75,last-i)
+    p.slope=.7002075382097097*roll
+    const eased=t<60?t*t/120:t-30
+    const y=height*eased/(last-62)
+    p.y+=i>(last+2)/2?height-y:y
+  }
+  const crest=arc[last]
+  const tangent=reverse(left(crest.out))
+  for(let i=1;i<=75;i++)arc.push(station(shift(crest,tangent,straight*i/75),crest.out))
+  return arc
+}
+
+// The last eight panels spread into the sand. Survey the whole mouth,
+// including the two wings beyond the normal tyre lanes.
+export const mouthPanels=8
+export const mouthScale=(remaining:number)=>1+.36*Math.max(0,1-remaining/mouthPanels)**2
+
+export const maxStreetGrade=.55
+const panelLength=3
+
+function mouthHeight(toe:Station,ground:Terrain){
+  const reach=halfWidth*mouthScale(0)
+  let low=Infinity
+  for(let j=-36;j<=36;j++){
+    const w=reach*j/36
+    low=Math.min(low,ground.heightAt(toe.x+w*toe.out.x,toe.z+w*toe.out.z))
+  }
+  return Math.min(toe.y,low-.3)
+}
+
+function seatMouth(line:Station[],ground:Terrain,straight=false){
+  const last=line.length-1
+  const end=mouthHeight(line[last],ground)
+  let from=last-mouthPanels
+  // If the valley falls away under a straight street, start descending
+  // further back on the bridge. Keep the full turn and the sand flare.
+  // The site check still rejects a lowered lane that touches the hill.
+  if(straight && line[from].y-end>maxStreetGrade*panelLength*mouthPanels){
+    while(from>0 && line[from].y-end>.36*panelLength*(last-from))from--
+  }
+  for(let i=from+1;i<=last;i++){
+    line[i].y=line[from].y+(end-line[from].y)*(i-from)/(last-from)
+  }
+}
+
+function approach(start:SitePoint,axis:Point,ground:Terrain,run:number) {
+  const out=left(axis)
+  const road:Station[]=[]
+  for(let d=hub;d<=run+8;d+=panelLength){
+    const p=shift(start,axis,d)
+    let low=Infinity,high=-Infinity
+    for(let i=-9;i<=9;i+=3){
+      const y=ground.heightAt(p.x+out.x*i,p.z+out.z*i)
+      low=Math.min(low,y); high=Math.max(high,y)
+    }
+    if(d>hub)p.y=d>=run?low-.3:Math.max(start.y-(d-hub)*.2,high+.35)
+    road.push(station(p,out))
+  }
+  for(let i=road.length-2;i>0;i--) road[i].y=Math.max(road[i].y,road[i+1].y-.65)
+  for(let i=1;i<road.length;i++)road[i].y=Math.max(road[i].y,road[i-1].y-.65)
+  seatMouth(road,ground,true)
+  return road
+}
+
+// Cubic between two lanes with a tangent at either end.
+function bend(a:SitePoint,u:Point,b:SitePoint,v:Point,length:number) {
+  const c=shift(a,u,length),d=shift(b,v,-length)
+  const rows:Station[]=[]
+  for(let i=0;i<=32;i++){
+    const t=i/32,s=1-t
+    const at=(k:'x'|'z')=>s*s*s*a[k]+3*s*s*t*c[k]+3*s*t*t*d[k]+t*t*t*b[k]
+    const dir=(k:'x'|'z')=>s*s*(c[k]-a[k])+2*s*t*(d[k]-c[k])+t*t*(b[k]-d[k])
+    rows.push(station({x:at('x'),z:at('z'),y:a.y},unit(dir('z'),-dir('x'))))
+  }
+  return rows
+}
+
+export function townRoutes(town:TownSite,ground:Terrain,run=96,launch?:Launch) {
+  const {centre,forward,right}=frame(town)
+  const spoke=(d:Point,length:number)=>[station(centre,left(d)),...approach(centre,d,ground,length)]
+  const road=climb(town,launch?.turns??preferred,launch?.height??rise)
+  const end=road[road.length-1]
+  const axis=reverse(left(end.out))
+  const loop:Station[]=[]
+  // Fan the lanes out beyond the two towers. The loop stays on the
+  // same level as the shuttle apron and rejoins the opposite lane.
+  const directions=circle(end.out)
+  for(let i=0;i<=128;i++){
+    const out=directions[i]
+    loop.push(station(shift(shift(end,axis,116),out,30),out))
+  }
+  const gate=road[0],ahead=left(gate.out)
+  const link=reverse(right)
+  // Return to the graded plain inside the canyon wall. The valley
+  // closes immediately beyond the takeoff square on the west side.
+  const toe=shift(shift(centre,forward,56),right,-31)
+  const runout=bend(shift(gate,ahead,hub),ahead,toe,right,34)
+  for(const [i,p] of runout.entries()){
+    let low=Infinity,high=-Infinity
+    for(let w=-halfWidth;w<=halfWidth;w++){
+      const q=edge(p,w)
+      const h=ground.heightAt(q.x,q.z)
+      low=Math.min(low,h)
+      high=Math.max(high,h)
+    }
+    p.y+=(low-.3-p.y)*smoothstep(0,32,i)
+    // Keep the outside tyre above the uphill shoulder until the flare.
+    if(i>0&&i<=32-mouthPanels)p.y=Math.max(p.y,high+.4)
+  }
+  // Carry a high shoulder back to the previous panel instead of leaving
+  // a single steep step. The first panel belongs to the gate.
+  for(let i=runout.length-2-mouthPanels;i>0;i--){
+    runout[i].y=Math.max(runout[i].y,runout[i+1].y-.75)
+  }
+  seatMouth(runout,ground)
+  return {
+    entry:spoke(forward,run),left:[station(centre,forward),...bend(shift(centre,link,hub),link,shift(gate,gate.out,-hub),gate.out,28)],
+    right:spoke(right,96),gate,runout:[station(gate,gate.out),...runout],
+    climb:road,loop,
   }
 }

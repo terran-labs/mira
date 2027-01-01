@@ -27,8 +27,7 @@ function sideOf(line: Guide[], side: number): Guide[] {
 export function lookout(streets: Streets): Course {
   const centre=streets.climb.slice(1)
   const points=sideOf(centre,lane)
-  // Turn within the clear radius on the lookout. At the bottom, stay
-  // in the rear sector of the hub, clear of both through lanes.
+  // Use the launch loop above and turn on the takeoff square below.
   function turn(end:typeof centre[number], from:Point, reach:number) {
     const len=distance(end,from), dx=(end.x-from.x)/len, dz=(end.z-from.z)/len
     for(let i=1;i<24;i++){
@@ -36,7 +35,18 @@ export function lookout(streets: Streets): Course {
       points.push({...offset(end,dx,dz,reach*s,Math.cos(t)*(lane+5*s*s)),y:end.y})
     }
   }
-  turn(centre[centre.length-1],centre[centre.length-2],10)
+  const end=centre[centre.length-1]
+  const before=centre[centre.length-2]
+  const d=distance(end,before)
+  const x=(end.x-before.x)/d,z=(end.z-before.z)/d
+  for(const sign of [1,-1]){
+    if(sign<0)points.push(...streets.loop.slice().reverse())
+    for(let i=1;i<29;i++){
+      const along=sign>0?i*4:116-i*4
+      const t=Math.max(0,(along-76)/40)
+      points.push({...offset(end,x,z,along,sign*(lane+(30-lane)*t*t*(3-2*t))),y:end.y})
+    }
+  }
   points.push(...sideOf(centre,-lane).reverse())
   turn(centre[0],centre[1],6)
   return {points,townStop:0,portStop:0}

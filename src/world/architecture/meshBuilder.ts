@@ -2545,7 +2545,7 @@ const ROLE_PARTS = partsOf(ROLE_SURFACE), MOON_PARTS = partsOf(MOON_SURFACE)
 const VOLCANIC_GLASS_PART = partAt(VOLCANIC_GLASS_SURFACE, SPACE_BASE_FINISH.volcanicGlass)
 
 /** Normals to within half a degree, in four bytes instead of twelve. */
-function packedNormals(normals: Float32Array, out = new Int8Array(normals.length / 3 * 4), at = 0): Int8Array {
+export function packedNormals(normals: Float32Array, out = new Int8Array(normals.length / 3 * 4), at = 0): Int8Array {
   for (let i = 0, k = at * 4; i < normals.length; i += 3, k += 4) {
     out[k] = Math.round(normals[i] * 127)
     out[k + 1] = Math.round(normals[i + 1] * 127)
@@ -2679,7 +2679,7 @@ export function buildSpaceBaseThreeGroup(built: BuiltSpaceBase): THREE.Group {
 }
 
 // Guard surfaces collide with chassis but do not supply ground to suspension rays.
-const GROUP_BASE_GUARD = 0x0010
+export const GROUP_BASE_GUARD = 0x0010
 /** A face whose normal rises less than this (45 degrees) is a wall, or a ceiling: nobody drives on it. */
 const WALL_NORMAL_Y = Math.SQRT1_2
 /** The other solids of a base, moved and removed with its road surface. */
