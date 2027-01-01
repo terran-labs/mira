@@ -116,6 +116,13 @@ it.each([373048,558900,907400])('keeps the head, chest and hands above the ramp 
   parts.push(rig.jaw)
   const worst=()=>parts.map(()=>({depth:-Infinity,at:''}))
   const stone=worst(), sand=worst()
+  const tail=Array.from({length:7},(_,i)=>root.getObjectByName('whip '+i)!)
+  const tip=new T.Group()
+  tip.position.x=-8.4
+  tip.name='tail tip'
+  rig.tailTip.add(tip)
+  tail.push(tip)
+  let lowest=Infinity, joint=''
   const point=new T.Vector3(), p=newPose(), saved=sunDayLength.value
   let samples=0
   try {
@@ -130,7 +137,7 @@ it.each([373048,558900,907400])('keeps the head, chest and hands above the ramp 
         root.position.set(m.u,p.y,m.v)
         root.rotation.y=-m.heading
         root.scale.setScalar(size)
-        rig.pose(p)
+        rig.pose(p,undefined,undefined,ground)
         root.updateMatrixWorld(true)
         for(const [j,part] of parts.entries()) {
           point.setFromMatrixPosition(part.matrixWorld)
@@ -142,6 +149,15 @@ it.each([373048,558900,907400])('keeps the head, chest and hands above the ramp 
           const depth=Math.max(soil,ramp)-point.y
           if (!Number.isFinite(depth)) throw Error(part.name)
           if (depth>worst[j].depth) worst[j]={depth,at:[site.slot,i,t.toFixed(3),m.stage,m.u.toFixed(2),m.v.toFixed(2)].join('/')}
+        }
+        for (const bone of tail) {
+          point.setFromMatrixPosition(bone.matrixWorld)
+          const at=world(site,point.x,point.z)
+          const gap=point.y-ground(at.x,at.z)
+          if (gap<lowest) {
+            lowest=gap
+            joint=[site.slot,i,t.toFixed(3),bone.name].join('/')
+          }
         }
         samples++
       }
@@ -163,10 +179,13 @@ it.each([373048,558900,907400])('keeps the head, chest and hands above the ramp 
     }
   } finally {
     sunDayLength.value=saved
+    tip.removeFromParent()
     root.scale.setScalar(1)
     root.position.set(0,0,0)
     root.rotation.y=0
   }
+  console.info('Lowest tail over sand',seed,(lowest*1000).toFixed(3),'mm',joint)
+  expect(lowest).toBeGreaterThanOrEqual(0)
   for (const [surface,probes] of [['stone',stone],['sand',sand]] as const) {
     console.info('Desert clearance',seed,samples,surface,parts.map((b,i)=>
       b.name+' '+(Math.max(0,probes[i].depth)*1000).toFixed(2)+' mm '+probes[i].at).join(', '))
