@@ -247,7 +247,7 @@ describe('world arch far world', () => {
       const least = Math.max(amount * exposedForShown(target, greyGrade(worldGrade(kind, look)), shownTone()) / exposure, 1e-9), floor = least * luminance(CAVE_MIN_TINT as RGB)
       const above = luminance(light.fillSky) / Math.PI, below = luminance(light.fillGround) / Math.PI, star = light.sunUp ? 0 : luminance(light.keyLight) / Math.PI, level = above + star * NIGHT_SKY_DIR_Y
       // A low sun's hill shadow, and the moon's.
-      const share = 0.4, moon = light.sunUp ? 1 : 1 - light.casts, shaded = above * share + star * moon * NIGHT_SKY_DIR_Y
+      const share = 0.4, moon = light.sunUp ? 1 : 1 - light.casts, shaded = above * share + star * moon * light.night[3] * NIGHT_SKY_DIR_Y
       sky.value.set(moon, share)
       const flat = Math.hypot(light.key[0], light.key[2]) || 1, toward: Vec3 = [light.key[0] / flat, 0, light.key[2] / flat]
       for (const face of [[0, 1, 0], toward, [-toward[0], 0, -toward[2]], [-0.6 * toward[0], 0.8, -0.6 * toward[2]]] as Vec3[]) for (const [name, colour] of Object.entries(PAINTS)) {

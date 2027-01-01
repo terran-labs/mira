@@ -447,8 +447,9 @@ export const caveInside = (access: N): N => float(1).sub(access).mul(10).clamp(0
  * `nightExposure`: the exposure the picture settles at in full night, whatever the hour is now (#1028).
  * `workLight`: how many times its least brightness the night shows, for a player who is building (#542). 1 is the night as it is.
  * `least`: the share of that least brightness a moonlit night keeps (starlightNight.ts moonlitLeast, #1844).
+ * `leafKey`: the share of the key that foliage is credited with (starlightNight.ts moonlitLeafShare, #1844).
  */
-export const skyAccessLight = { keyIsSky: 0, night: 0, nightExposure: 0, duskFloor: 0, nightLevel: 1, workLight: 1, least: 1, groundLight: 0, sky: 0, bounce: 0, key: 0, keyDir: new Vector3(0, 1, 0), groundTint: new Vector3(...CAVE_MIN_TINT) }
+export const skyAccessLight = { keyIsSky: 0, night: 0, nightExposure: 0, duskFloor: 0, nightLevel: 1, workLight: 1, least: 1, leafKey: 1, groundLight: 0, sky: 0, bounce: 0, key: 0, keyDir: new Vector3(0, 1, 0), groundTint: new Vector3(...CAVE_MIN_TINT) }
 /**
  * Night ambient level (`Environment.ts` `nightLevelNow`, 1 by day, `sky.starlightBrightness` at
  * full night) for diffuse environment `iblIrradiance` on terrain, rocks, and foliage (#1322).
@@ -465,10 +466,14 @@ export const nightIblLevelU: N = uniform(1).setGroup(renderGroup).onRenderUpdate
  * already shows it, so the open ground's minimum can fill only the shortfall and leave lit ground alone.
  */
 export const nightGroundLightU: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => skyAccessLight.groundLight)
-/** The night key's part of it. */
-const nightGroundKeyU: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => skyAccessLight.key * NIGHT_SKY_DIR_Y)
-/** Level ground's light with the shares a hill's shadow leaves of the sky's and of the moon's (`nightFaceLight`). */
-export const nightLevelLight = (skyShare: N | null, keyShare: N | null): N => skyShare ? nightGroundLightU.sub(nightGroundKeyU).mul(skyShare).add(keyShare ? nightGroundKeyU.mul(keyShare) : nightGroundKeyU) : nightGroundLightU
+/** Level ground's light as foliage is credited with it: (the sky's part, the key's). */
+const nightLeafValue = new Vector2()
+const nightLeafLightU: N = uniform(nightLeafValue).setGroup(renderGroup).onRenderUpdate(() => {
+  const key = skyAccessLight.key * NIGHT_SKY_DIR_Y
+  return nightLeafValue.set(skyAccessLight.groundLight - key, key * skyAccessLight.leafKey)
+})
+/** That light with the shares a hill's shadow leaves of the sky's and of the moon's (`nightFaceLight`). */
+export const nightLevelLight = (skyShare: N | null, keyShare: N | null): N => (skyShare ? nightLeafLightU.x.mul(skyShare) : nightLeafLightU.x).add(keyShare ? nightLeafLightU.y.mul(keyShare) : nightLeafLightU.y)
 const nightKeyValue = new Vector3(), nightSkyValue = new Vector4(), nightUpScratch = new Vector3()
 const nightKeyU: N = uniform(nightKeyValue).setGroup(renderGroup).onRenderUpdate((frame) => {
   nightKeyValue.copy(skyAccessLight.keyDir)
