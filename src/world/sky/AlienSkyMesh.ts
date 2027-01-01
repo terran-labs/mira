@@ -134,6 +134,8 @@ const noiseFp32 = Fn(([p]: [N]) => {
   return mix(mix(a, b, u.x), mix(cc, d, u.x), u.y).mul(1.6)
 }, { p: 'vec2', return: 'float' }) as (p: N) => N
 const noise = (p: N): N => fastNoise2(p, noiseFp32)
+/** The sky's own pattern, for what shows this sky somewhere else (`arch/FarView.ts`). */
+export const skyNoise = noise
 const hash3 = Fn(([q]: [N]) => {
   const p = fract(q.mul(vec3(0.1031, 0.103, 0.0973))).toVar() as N
   p.addAssign(dot(p, p.yxz.add(33.33)))
