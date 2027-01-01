@@ -202,7 +202,7 @@ const MORPH_MIN_SHARE = 0.3
 const CARRY_REST = 0.3
 /** Steepest support (its normal's vertical part) the fast morph's carry divides by. */
 const CARRY_MIN_UP = 0.5
-/** An opening ball's centre is put back this far off a rock face it was pushed through, metres. */
+/** A guarded ball's centre stands at least this far off a rock face in front of it, metres: far more than the engine's rounding, 0.06 mm at 600 m. */
 const FACE_MARGIN = 0.02
 /** Faces one step's movement may meet, sliding along each in turn, before the ball stays where it is. */
 const FACE_ROUNDS = 4
@@ -472,6 +472,7 @@ export class ZorbBall {
   private readonly guardLeft = new THREE.Vector3()
   private readonly guardNext = new THREE.Vector3()
   private readonly guardStep = new THREE.Vector3()
+  private readonly guardOff = new THREE.Vector3()
   private readonly guardLoan = new THREE.Vector3()
   private readonly guardRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 })
   /**
@@ -666,6 +667,15 @@ export class ZorbBall {
         left.multiplyScalar(1 - share)
         left.addScaledVector(n, -left.dot(n))
       }
+      // No face was passed, but a step that ends a hair in front of one is next asked from a point the engine rounds onto the face, and the ray misses it.
+      for (let round = 0; round < FACE_ROUNDS; round++) {
+        const off = this.tooNear(at, from)
+        if (!off || this.faceAhead(at, off)) break
+        met = true
+        at.add(off); off.normalize()
+        const into = velocity.dot(off)
+        if (into < 0) { velocity.addScaledVector(off, -into); loan.addScaledVector(off, -loan.dot(off)) }
+      }
       if (met) {
         const p = this.body.translation(), v = this.body.linvel()
         // Not a collision: keep it out of the impact flare (`observe`), as a hop's lift is.
@@ -789,6 +799,29 @@ export class ZorbBall {
       else for (const end of [-1, 1]) far(0, end * (shape.halfHeight ?? 0), 0, shape.radius ?? 0)
     }
     return reach
+  }
+
+  /** The move that takes the centre at `at` off the nearest rock face it stands in front of, to `FACE_MARGIN`; null when none is nearer. `from` is where its step began. */
+  private tooNear(at: THREE.Vector3, from: THREE.Vector3): THREE.Vector3 | null {
+    const off = this.guardOff, probe = this.openingProbe
+    let least = FACE_MARGIN - 1e-3
+    probe.radius = FACE_MARGIN
+    this.world.intersectionsWithShape(at, ZERO_ROTATION, probe, collider => {
+      const face = collider.shapeType() === RAPIER.ShapeType.HeightField ? null : collider.projectPoint(at, false)
+      if (!face || (face.isInside && collider.shapeType() !== RAPIER.ShapeType.TriMesh)) return true
+      const distance = Math.hypot(at.x - face.point.x, at.y - face.point.y, at.z - face.point.z)
+      if (distance < least) { least = distance; off.copy(at).sub(face.point as THREE.Vector3) }
+      return true
+    }, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, CARRY_GROUPS, undefined, this.body)
+    if (least >= FACE_MARGIN - 1e-3) return null
+    // Too close for the difference to have a direction: back the way it came.
+    if (least < 1e-3) off.copy(from).sub(at)
+    if (!(off.lengthSq() > 1e-12)) return null
+    off.normalize()
+    // Asked from clear of the face: a centre behind it, in the rock or leaving a hollow cliff, is left alone.
+    const clear = this.guardNext.copy(at).addScaledVector(off, FACE_MARGIN)
+    if (!this.faceAhead(clear, this.guardStep.copy(off).multiplyScalar(-2 * FACE_MARGIN))) return null
+    return off.multiplyScalar(FACE_MARGIN - least)
   }
 
   /** The first rock face met from the front on the way from `at` along `move`, with its distance; none is null. */

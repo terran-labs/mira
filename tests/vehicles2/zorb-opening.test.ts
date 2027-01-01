@@ -322,6 +322,22 @@ for (const lively of [false, true]) describe(`constant Zorb opening${lively ? ',
       }
     } finally { v.dispose(); h.world.free() }
   })
+  it('a centre that creeps up to a rock face far out is held off it, and never slips through on the next step (#1176)', () => {
+    params.set('zorb.morph', 1)
+    // 600 m out the engine's own numbers are 0.06 mm apart: a ray that starts nearer than that to a face does not see it.
+    const X = -600
+    for (const short of [3e-3, 4e-6]) {
+      const h = harness(0), v = createVehicle(h.game, h.terrain, 'buggy', new Vector3(X + 3, 30, 0))
+      wall(h, X, 1)
+      try {
+        v.isLocal = false; h.step(v, 5); v.input.zorb = true; h.step(v, 5)
+        const shift = (x: number) => { const c = v.zorb.centre(new Vector3()), p = v.body.translation(); v.body.setTranslation({ x: p.x + x - c.x, y: p.y, z: p.z }, true); v.body.setLinvel({ x: -1, y: 0, z: 2 }, true); v.postPhysics(FIXED_DT); return v.zorb.centre(new Vector3()).x }
+        expect(shift(X + short), 'held off the face').toBeGreaterThan(X + 0.015)
+        expect(v.body.linvel().x).toBeCloseTo(0, 3); expect(v.body.linvel().z).toBeCloseTo(2, 3)
+        expect(shift(X - 0.08), 'and still in front of it after the next step').toBeGreaterThan(X + 0.015)
+      } finally { v.dispose(); h.world.free() }
+    }
+  })
   it.each([['put back when it met the front', 1], ['let through when it met the back', -1]] as const)('a centre thrown through a rock face is %s (#1176)', (_, facing) => {
     params.set('zorb.morph', 1)
     const h = harness(0), v = createVehicle(h.game, h.terrain, 'buggy', new Vector3(0, 30, 0))
