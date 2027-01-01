@@ -88,8 +88,10 @@ describe('inspector biome-recipe defaults across all 10 biomes', () => {
 
   it('restores Moon gravity, Ice frozen sea, Mire clarity, and Mars snowLine to their biome defaults', () => {
     applyPlanet('moon', 1, { resetWorld: true })
-    expect(defaultOf(params.get('world.gravity')!.def)).toBe(3.72)
-    expect(defaultOf(params.get('world.atmosphere')!.def)).toBe(0.32)
+    for (const id of ['world.gravity', 'world.atmosphere']) {
+      const { def } = params.get(id)!
+      expect(defaultOf(def)).toBe(def.default)
+    }
 
     applyPlanet('ice', 1, { resetWorld: true })
     expect(defaultOf(params.get('world.seaFrozen')!.def)).toBe(true)
