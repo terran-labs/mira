@@ -9,12 +9,14 @@ import type { ReyDetail } from './detail'
 import { REY_BOARD_WIDTH, boardWidthAt } from './boardContact'
 import { ContactIK } from './contactIK'
 import type { LedgeCatch } from './ledge'
+import type { PushStance } from './pushStance'
 import { ReyDrape } from './drape'
 import { ReyMotion, type ReyMotionInput } from './motion'
 import { pickReyEnergyHex, REY_SHOULDER_Y } from './params'
 import { buildSculpt } from './sculpt'
 
 export interface ReyPoseInput extends ReyMotionInput {
+  readonly press?: PushStance
   readonly grab?: number
   readonly sweep?: number
   readonly climb?: Pick<LedgeCatch, 'lip' | 'forward' | 'time'>
@@ -146,6 +148,7 @@ export class ReyRig {
   private readonly lower = new T.Quaternion()
   private readonly frame = new T.Quaternion()
   private readonly turnHand = new T.Quaternion()
+  private readonly palmBasis = new T.Matrix4()
   private readonly views: { sculpt: ReturnType<typeof buildSculpt>; drape?: ReyDrape }[]
   private level: ReyDetail = 0
   private lastPose?: ReyPoseInput
@@ -431,6 +434,23 @@ export class ReyRig {
     }
   }
 
+  get grappling(): boolean { return this.launcher.barrel.visible }
+
+  private pushHands(push: PushStance): void {
+    for (const side of [-1, 1]) {
+      const arm = side < 0 ? this.leftArm : this.rightArm
+      const { point, normal } = side < 0 ? push.left : push.right
+      // Open fingers run along local -Y. Place the centre of the sculpted pad,
+      // 27 mm below the cuff and 29 mm forward, exactly on its own tangent plane.
+      this.offset.set(0, -1, 0).projectOnPlane(normal).normalize()
+      this.aim.crossVectors(this.offset, normal)
+      this.turnHand.setFromRotationMatrix(this.palmBasis.makeBasis(this.aim, this.offset, normal))
+      this.contact.copy(point).addScaledVector(this.offset, .027).addScaledVector(normal, .029)
+      this.pole.set(side * .8, -.85, .4)
+      this.plant(arm, push.blend)
+    }
+  }
+
   setGrappleEquipped(on: boolean): void {
     const p = this.lastPose
     this.launcher.barrel.visible = on && this.level !== 2 && !p?.climb && !p?.waving && !(p?.greet || p?.hearth) && !riderContact(this.object)
@@ -532,6 +552,10 @@ export class ReyRig {
       const impact = (greeting.elapsed - STRIKE) * 10
       if (!greeting.skipHighFive && impact > 0) clapFlick = .65 * Math.sin(impact * 2) * Math.exp(-impact)
     } else if (p.climb) this.palms(p.climb)
+    else if (p.press?.blend) {
+      p.press.liftHead(this.head)
+      this.pushHands(p.press)
+    }
     else if (p.grab && Number.isFinite(p.grab)) this.edgeGrab(T.MathUtils.clamp(p.grab, 0, 1))
     if (this.release) {
       const drop = this.release

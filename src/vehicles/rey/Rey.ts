@@ -50,6 +50,7 @@ import { REY_BOARD_Y, REY_BOARD_SUPPORTS, REY_BOARD_PAD_Z, REY_BOARD_PAD_X } fro
 import type { ReyGroundContact } from './motion'
 import { LedgeCatch } from './ledge'
 import { ReyAttention } from './attention'
+import { PushStance } from './pushStance'
 import { ReySocial, type ReyGreetingCue, type ReyHearthSpec, type ReySocialSnapshot } from './social'
 import { reyDetailLevel } from './detail'
 import { EnergyHoverboard } from './hoverboard'
@@ -168,6 +169,9 @@ export class Rey extends Vehicle {
   override readonly ridePosition = new THREE.Object3D()
 
   private readonly collider: RAPIER.Collider
+  private readonly press = new PushStance()
+  /** Hand pressure on foot, independent of the hoverboard's kick stroke. */
+  get pushBlend(): number { return this.press.blend }
   private readonly ray = new RayCaster(2)
   private readonly ledge: LedgeCatch
   get climbing(): boolean { return this.ledge.active }
@@ -661,6 +665,7 @@ export class Rey extends Vehicle {
   }
 
   protected override applyForces(dt: number): void {
+    this.press.move.set(0, 0, 0)
     const kinematic = this.stepPreReady ? this.stepKinematic : this.body.isKinematic()
     // Consume even a blocked press. Neither the gesture nor the wire bit
     // should spring back when the rope goes slack or the Zorb opens.
@@ -1006,6 +1011,10 @@ export class Rey extends Vehicle {
       : Math.abs(moveFwd) > .65 ? reyRunSpeed.value : reyWalkSpeed.value
     const wantFwd = moveFwd * baseSpeed
     const wantLat = strafe * (camera ? baseSpeed : reyStrafeSpeed.value)
+    // Use the motor's world-space command. Actual velocity vanishes at a wall.
+    if (this.groundedNow && this.lastClearance < .08 && !jumpPressed && effort > .1) {
+      this.press.move.set(fx * wantFwd + rx * wantLat, 0, fz * wantFwd + rz * wantLat).normalize()
+    }
     // Preserve ballistic horizontal momentum in mid-air when hands are off; brake smoothly on touchdown.
     const coastingFast = !camera && Math.abs(moveFwd) < 0.05 && Math.abs(strafe) < 0.05 && Math.abs(forwardVel) > 4.5
     const accelGain = coastingFast ? 1.8 : walkGain
@@ -1782,6 +1791,7 @@ export class Rey extends Vehicle {
       busy: this.zorbed || this.input.brakes || this.input.fire ||
         Math.max(Math.abs(this.input.x), Math.abs(this.input.y), Math.abs(this.input.z), Math.abs(this.input.w)) > .01,
       shield: this.shieldIntensity,
+      press: this.press,
       dt,
       speed: horizSpd,
       forwardSpeed: fwdSpd,
@@ -1813,6 +1823,7 @@ export class Rey extends Vehicle {
       reset: this.resetMotion,
       overlay: this.poseOverlay,
     } satisfies ReyPoseInput
+    this.press.step(this, pose, this.game.world, this.ray)
     // Balance into the bend and show the lean across the rail, independently of the steering input.
     if (grinding) pose.steer = Math.max(-1, Math.min(1, this.grindTurn + this.railLean * 0.8))
     // The fingers close as the palms arrive on the rails.

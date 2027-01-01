@@ -195,8 +195,10 @@ export class ReyMotion {
         this.rootPosition.x += contact.embrace.x
         this.rootPosition.z += contact.embrace.z
       }
-      this.gait.update(dt, speed, this.rootPosition, this.rootRotation, p.terrain, forwardSpeed, lateralSpeed,
-        p.greeting, contact)
+      const press = p.press?.blend ? p.press : undefined
+      press?.stance(this.rootPosition, this.rootRotation)
+      this.gait.update(dt, speed, press?.feet ?? this.rootPosition, press?.heading ?? this.rootRotation,
+        p.terrain, forwardSpeed, lateralSpeed, p.greeting, contact, press?.blend)
       this.groundWeight = 1
     } else {
       this.gait.reset()
@@ -311,6 +313,7 @@ export class ReyMotion {
       rig.torso.rotation.set(mix(rig.torso.rotation.x, -.17 - 1.02 * tuck * ease(t, .39, .85), weight),
         mix(rig.torso.rotation.y, -.18 * tuck, weight), mix(rig.torso.rotation.z, -.08 * tuck, weight))
     }
+    if (onFoot && p.press?.blend) p.press.brace(rig, this.inverseRoot, support)
     this.inversePelvis.copy(rig.pelvis.quaternion).invert()
     // Follow the lower support gradually. The exact reach check below
     // still catches an abrupt drop before the smoothing can catch up.
