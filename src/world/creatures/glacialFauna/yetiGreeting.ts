@@ -15,6 +15,7 @@ type Point = { x: number; z: number }
 type Mark = Point & { yaw: number }
 const gap = (a: Point, b: Point) => hypot(a.x - b.x, a.z - b.z)
 const rise = 1.55
+export const GIFT_LIFT_SECONDS = 1.96
 
 /** A vehicle may be parked across a lane. Check its oriented footprint:
  * the round traffic envelope is wider than both the truck and the aisle. */
@@ -78,6 +79,7 @@ export class Greeting {
   delivering = false
   presenting = false
   private giftSeat?: Point
+  private depart = -Infinity
   private readonly landingMark = { x: 0, z: 0 }
 
   deliver(x: number, z: number, side: number, t: number, presenting = false, waitForAisle = false) {
@@ -89,6 +91,9 @@ export class Greeting {
     this.guest.z = z
     const { approach: a, hearth: h } = this.site
     if (presenting) {
+      // A greeter may already be rising when the parcel is requested.
+      // Finish lifting the box before the first stride toward the guest.
+      if (!waitForAisle) this.depart = t + GIFT_LIFT_SECONDS
       // Sit beside the guest, outside the fire stones. Keep the box
       // clear of the lowering hands and the visitor's walk to the seat.
       const u = (x - h.x)*a.z - (z - h.z)*a.x
@@ -245,7 +250,8 @@ export class Greeting {
   pose(t: number, family: Resident[], obstacles: readonly WorldPerson[], size: number) {
     const { one, start } = this
     const { pose, ground, member } = one
-    if (this.stage === 'rise' && t >= start + rise) this.change('approach', start + rise)
+    const ready = max(start + rise, this.depart)
+    if (this.stage === 'rise' && t >= ready) this.change('approach', ready)
     if (this.stage !== 'return' && this.stage !== 'sit' && t >= this.leaving && t >= start + rise) {
       this.change('return', t)
       this.gate = (this.delivering && !this.presenting && one.index === 6) || gap(this.to, this.home) < .05
@@ -265,8 +271,10 @@ export class Greeting {
     pose.stride = (this.step + f) / 2 - .36
     pose.moving = this.stage === 'approach' || this.stage === 'return'
     pose.gait = pose.moving ? member.spec.species.walk : undefined
+    const atGuest = this.presenting && !this.giftSeat && this.stage === 'welcome'
     pose.rest = this.stage === 'rise' ? 1 - smooth(t - start, .14, rise) :
-      this.stage === 'sit' || (this.presenting && !this.giftSeat && this.stage === 'welcome') ? smooth(t - this.since, 0, rise) : 0
+      this.stage === 'sit' ? smooth(t - this.since, 0, rise) :
+      atGuest ? smooth(t - this.since, 0, 1.18) : 0
     pose.graze = pose.drink = pose.look = 0
     pose.sway.led = undefined
     for (let i = 0; i < 2; i++) {

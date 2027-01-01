@@ -5,7 +5,7 @@ import { keepsake } from '../keepsakes'
 import { padTurn } from '../rig'
 import type { Resident } from './residents'
 import { solsticeCushion } from './solsticeCushion'
-import { Greeting } from './yetiGreeting'
+import { GIFT_LIFT_SECONDS, Greeting } from './yetiGreeting'
 import { hold } from './yetiHands'
 import { atFire, type YetiGathering } from './yetiLife'
 import type { YetiSkeleton } from './yetiSkeleton'
@@ -64,7 +64,7 @@ export class CushionWalk {
     const { pose: p, member, ground } = g.one
     const scale = member.spec.scale, age = time - this.started
     this.giftGrip = smoothstep(age, .14, .76)
-    const lift = smoothstep(age, .52, 1.96)
+    const lift = smoothstep(age, .52, GIFT_LIFT_SECONDS)
     this.gift.visible = this.giftGrip > 0
     this.gift.scale.setScalar(scale * this.giftGrip)
     this.gift.rotation.y = Math.atan2(p.hx, p.hz)
