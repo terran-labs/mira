@@ -84,6 +84,18 @@ for (const jump of jumps) it.each([[9.81,1],[1.62,1],[9.81,-1],[1.62,-1]])('clea
   } finally { h.world.free() }
 })
 
+it('turns an outward roll uphill on both shoulders', () => {
+  for (const id of ['west','hook','north','approach','jump7','land9']) {
+    const r = rows(id)[Math.floor(rows(id).length/2)]
+    for (const side of [-1,1]) {
+      const rise = (f: number) => offset(r,side*r.half*f)
+        .reduce((sum,p,j) => sum + (p-r.centre[j])*r.up[j],0)
+      expect(rise(.85)).toBeGreaterThan(rise(.7))
+      expect(rise(1)-rise(.85)).toBeGreaterThan(rise(.85)-rise(.7))
+    }
+  }
+})
+
 function machines(world: RAPIER.World) {
   const root = new Group()
   const material = new MeshStandardMaterial()
@@ -225,5 +237,36 @@ it.each([1,-1])('lets a Buggy cross both moving decks in direction %i', sign => 
       }
     }
     throw Error('Did not reach solid road after the moving bridge')
+  } finally { dispose(); h.world.free() }
+})
+
+it.each([[9.81,1],[9.81,-1],[1.62,1],[1.62,-1]])('passes the turning arm at gravity %f in direction %i', (gravity, sign) => {
+  const h = harness(gravity,false)
+  const {race,dispose} = machines(h.world)
+  try {
+    const { back } = raceLanes()
+    const mesh = roadMesh(roads)
+    h.world.createCollider(RAPIER.ColliderDesc.trimesh(mesh.vertices,mesh.indices,RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES))
+    Object.assign(h.terrain,{heightAt: () => -45, liquidHeightAt: () => -Infinity, liquidKindAt: () => null})
+    const speed = 24, run = sweeper.radius+3
+    const buggy = new MiraBuggy(h.game,h.terrain,new Vector3(back+sign*8,1,sweeper.z-sign*run))
+    buggy.isLocal = false
+    if (sign>0) buggy.body.setRotation({x:0,y:1,z:0,w:0},true)
+    h.world.step()
+    h.step(buggy,90)
+    buggy.body.setLinvel({x:0,y:0,z:sign*speed},true)
+    const seq = buggy.teleportSeq
+    for (let i=0; i<180; i++) {
+      // Reach the hub as the arm lines up with the road.
+      race.step(0,0,0,0,PERILUNE_PERIODS.rotor/4-run/speed+i*FIXED_DT)
+      h.step(buggy)
+      const p = buggy.body.translation()
+      if (sign*(p.z-sweeper.z)>run && buggy.wheelsGrounded>=2) {
+        expect(buggy.teleportSeq).toBe(seq)
+        expect(Math.abs(p.x-back)).toBeLessThan(rows('return').at(-1)!.half)
+        return
+      }
+    }
+    throw Error('Failed to pass rotor at '+JSON.stringify(buggy.body.translation()))
   } finally { dispose(); h.world.free() }
 })
