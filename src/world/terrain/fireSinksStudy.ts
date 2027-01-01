@@ -1,9 +1,12 @@
 /** Oceanless Fire, study #1999. Plan against the original world, then
  * replace the seabed. No new random draws in the existing pass sequence. */
 import type { TerrainData, TerrainPass } from './generate'
+import { findDrops } from './lava'
+import { HeightSampler } from './sampler'
+import { launchCorridor, touchesLaunch, type LaunchCorridor } from './launchCorridor'
 import { KIND_VOLCANIC, massifArchetype, type TerrainSettings } from './settings'
 import { length2D, perlin, pperlin, smoothstep as ease, subSeed } from './noise'
-import { makeCountry, reserves, runUp, type Mix } from './fireCountryStudy'
+import { fanHeight, makeCountry, reserves, runUp, type Mix, type Site } from './fireCountryStudy'
 
 type XZ = { x: number; z: number }
 type Axis = { dx: number; dz: number }
@@ -17,6 +20,7 @@ type Deep = {
   b: Mouth
   roof: XZ & Axis & { width: number; length: number; low: number; high: number }
   shaft: XZ & { radius: number }
+  root: XZ & { radius: number }
 }
 type Basin = XZ & { radius: number; surface: number; floor: number; shelfX: number; shelfZ: number }
 type Stream = { basin: number; halfWidth: number; points: Point[] }
@@ -25,6 +29,7 @@ export interface Country {
   deeps: Deep[]
   basins: Basin[]
   streams: Stream[]
+  corridors: LaunchCorridor[]
 }
 const sq = (v: number) => v * v
 const dist = (v: number, size: number) => v - size * Math.floor(v / size + 0.5)
@@ -99,7 +104,7 @@ export function newLand(d: TerrainData, mix: Mix) {
   }
   const space = clearance(stop, n, cell)
   const sea = clearance(shore, n, cell)
-  const country: Country = { sinks: [], deeps: [], basins: [], streams: [] }
+  const country: Country = { sinks: [], deeps: [], basins: [], streams: [], corridors: [] }
   const protectedLand = new Uint8Array(N)
   const noise = subSeed(seed, 1999)
   const bound = (p: XZ, r: number, write: (k: number, x: number, z: number) => void) => {
@@ -151,12 +156,14 @@ export function newLand(d: TerrainData, mix: Mix) {
     const b = { ...off(site, SPAN / 2, 0), dx: -site.dx, dz: -site.dz, y: 6 }
     const roof = { ...site, width: WIDTH, length: SPAN, low: 52, high: 52 }
     const shaft = { ...off(a, 213, -38), radius: 8 }
-    country.deeps.push({ from: 0, to: 1, a, b, roof, shaft })
+    const root = { ...off(a, 318, -58), radius: 17 }
+    country.deeps.push({ from: 0, to: 1, a, b, roof, shaft, root })
     return { best, a, b }
   }
   const plan = pair()
   if (!plan) throw new Error('No sheltered roof on this study world')
   const deep = country.deeps[0]
+  const pressure = new Float32Array(N)
   // The lower old lava channel and its hottest banks keep their bed.
   // Periodic pressure benches rise well beyond the original shoreline.
   for (let j = 0; j < m; j++)
@@ -165,6 +172,11 @@ export function newLand(d: TerrainData, mix: Mix) {
       if (old[k] >= 0 || free[k] === 0 || road[k] < 11) continue
       const a = pperlin((i * 6) / m, (j * 6) / m, noise, 6, 6)
       const b = pperlin((i * 15) / m, (j * 15) / m, noise + 1, 15, 15)
+      // Folds in a cooling tongue follow its flow. Use whole cycles
+      // across both axes, with curled fronts 48 m apart on average.
+      const phase = (i * 36 + j * 23) / m + 0.86 * a + 0.44 * b
+      const back = 48 * Math.abs(phase - Math.floor(phase + 0.5))
+      pressure[k] = (fanHeight(back) - 1.6) * (1.14 + 0.32 * b) * ease(5, 25, Math.min(space[k], sea[k]))
       const f = a + 0.26 * b
       const shelf = ease(-0.47, -0.17, f) + ease(0.07, 0.42, f)
       const y = 24 + 22 * shelf + 16 * f + 5 * b
@@ -392,7 +404,7 @@ export function newLand(d: TerrainData, mix: Mix) {
       const y = surface + (shore > 0 ? rim : -depth * t)
       h[k] += (y - h[k]) * ease(47, 3, shore) * free[k] * ease(12, 21, road[k])
       protectedLand[k] = 1
-      if (shore <= 2) wet[k] = 1
+      if (shore <= cell * 0.8) wet[k] = 1
     })
     return basin
   }
@@ -422,7 +434,7 @@ export function newLand(d: TerrainData, mix: Mix) {
       const bed = u < b.radius ? Math.min(h[k], y) : y
       h[k] += (bed - h[k]) * blend
       if (blend) protectedLand[k] = 1
-      if (r <= halfWidth + 3) wet[k] = 1
+      if (r <= halfWidth + cell) wet[k] = 1
     })
   }
   const clearAt = (p: XZ) => {
@@ -503,6 +515,12 @@ export function newLand(d: TerrainData, mix: Mix) {
   bound(deep.shaft, 25, (k, x, z) => {
     ground[k] *= ease(18, 25, length2D(x, z))
   })
+  const apron = clearance(protectedLand, n, cell)
+  for (let k = 0; k < N; k++) {
+    const ramp = ease(0, 22, apron[k])
+    if (pressure[k]) h[k] += pressure[k] * ramp
+    free[k] *= ramp
+  }
   const primary = country.sinks[2]
   d.fireCountry = country
   return { country, space, sea, free, ground, plan, protectedLand, old, at, off, bound, primary, wet }
@@ -517,9 +535,9 @@ export function districts(d: TerrainData, mix: Mix, land: ReturnType<typeof newL
   const { heights: h, roadDist: road, size, cell, resolution: n } = d
   const m = n - 1,
     N = h.length
-  const site = country.deeps[0].a
+  const root = country.deeps[0].root
   const start = d.spaceBases?.[0]?.featured ?? d.layout.spawns[0]
-  const nuclei = [off(site, 318, -58), ...country.basins, start]
+  const nuclei = [root, ...country.basins, start]
   const edge = new Float32Array(N).fill(600)
   for (let i = 0; i < nuclei.length; i++) {
     const p = nuclei[i]
@@ -553,7 +571,7 @@ export function districts(d: TerrainData, mix: Mix, land: ReturnType<typeof newL
     const margin = radius - edge[k]
     deposit[k] = ground[k] * ease(-2, 2, margin)
     ground[k] *= ease(-32, 2, margin)
-    free[k] *= protectedLand[k] || wet[k] ? 0 : ease(-20, 16, margin)
+    free[k] *= protectedLand[k] || wet[k] || road[k] < 12 ? 0 : ease(-20, 16, margin)
   }
   const sites = makeCountry(d, mix, { ground, free })
   // Resolve fragmented old ground against the same 43 to 57 degree
@@ -563,11 +581,13 @@ export function districts(d: TerrainData, mix: Mix, land: ReturnType<typeof newL
   for (let j = 0; j < m; j++)
     for (let i = 0; i < m; i++) {
       const k = j * n + i
-      if (deposit[k] < 0.55) continue
+      if (deposit[k] * 254 < 139.5) continue
       const dx = h[k + 1] - h[i ? k - 1 : k + m - 1],
         dz = h[k + n] - h[j ? k - n : k + (m - 1) * n]
       const up = (2 * cell) / Math.sqrt(dx * dx + dz * dz + 4 * cell * cell)
-      if (deposit[k] * ease(0.544639, 0.731354, up) >= 0.55) seen[k] = -1
+      // Match quantization to the sampler's cache byte before
+      // identifying any free-standing flecks.
+      if (Math.floor(254 * deposit[k] * ease(0.544639, 0.731354, up) + 0.5) >= 140) seen[k] = -1
     }
   const parts: { id: number; count: number }[] = []
   let tail = 0,
@@ -604,6 +624,64 @@ export function districts(d: TerrainData, mix: Mix, land: ReturnType<typeof newL
   return { parts, radius, sites }
 }
 
+/** Survey the actual crest after all height changes. Reject approaches
+ * with objects, water or a second drop in the run. Keep trees out of
+ * both the uphill run and the rollout using the shared shelf profile. */
+function openings(d: TerrainData, land: ReturnType<typeof newLand>, sites: Site[]) {
+  const { country, at, off, wet } = land
+  const height = new HeightSampler(d)
+  const gravity = (d.settings as { gravity?: number }).gravity ?? 9.81
+  function fit(p: XZ & Axis, distance: number, gap: number, delta: number) {
+    const guide = (r: number) => height.heightAt(p.x + p.dx * r, p.z + p.dz * r)
+    let best = 0,
+      crest = 0
+    for (let r = distance - delta; r <= distance + delta; r += 2) {
+      const top = guide(r),
+        grade = (top - guide(r - 8)) / 8
+      if (grade < 0.22 || grade > 0.72 || top < guide(r + 3) || top < guide(r + gap) + 1) continue
+      const score = grade - Math.abs(grade - 0.42) * 0.8 - Math.abs(r - distance) * 0.006
+      if (score > best) {
+        best = score
+        crest = r
+      }
+    }
+    if (!best) return
+    const lip = { ...off(p, crest, 0), dirX: p.dx, dirZ: p.dz, width: 8 }
+    const c = launchCorridor(lip, gap, (guide(crest) - guide(crest - 8)) / 8, gravity, (t) => guide(crest + t))
+    if (!c) return
+    const { size } = d
+    if (
+      d.bladeClusters?.some((a) => touchesLaunch(c, a.x, a.z, a.radius, size)) ||
+      d.fireShelves?.some((a) => touchesLaunch(c, a.x, a.z, a.width / 2, size)) ||
+      d.vents.some((a) => touchesLaunch(c, a.x, a.z, a.size, size)) ||
+      d.spaceBases?.some((a) => touchesLaunch(c, a.x, a.z, a.plinthRadius, size)) ||
+      d.caverns?.some((a) => touchesLaunch(c, a.centreX, a.centreZ, a.clearRadius, size)) ||
+      country.deeps.some((a) => touchesLaunch(c, a.shaft.x, a.shaft.z, 25, size))
+    )
+      return
+    for (let r = -c.run; r < c.end; r += 4) {
+      for (let w = -10; w <= 10; w += 4) {
+        const q = off(p, crest + r, w)
+        if (wet[at(q.x, q.z)]) return
+      }
+    }
+    country.corridors.push(c)
+  }
+  for (const s of country.sinks) {
+    const { dx, dz } = s.mouth
+    for (const sign of [-1, 1]) {
+      const axis = { dx: dz * sign, dz: -dx * sign }
+      fit({ ...s, ...axis }, -22 - (s.radius + 24) / 1.15, 35, 12)
+    }
+  }
+  for (const s of sites)
+    for (const sign of [-1, 1]) {
+      const axis = { x: s.x, z: s.z, dx: s.dx * sign, dz: s.dz * sign }
+      if (s.form === 'fan') fit(axis, 24, 19, 10)
+      if (s.form === 'bench' || s.form === 'ring') fit(axis, s.a, 20, 22)
+    }
+}
+
 export function oceanlessStudy(s: TerrainSettings) {
   const name = (s as { study1999?: Mix }).study1999
   return s.kind === KIND_VOLCANIC &&
@@ -615,13 +693,28 @@ export function oceanlessStudy(s: TerrainSettings) {
     : undefined
 }
 
+// Study adapter only. The liquid pass owns the final indexing order.
+function fillStudyWater(d: TerrainData, country: Country) {
+  const liquid = 'water' as const
+  const pools = country.basins.map(({ x, z, radius, surface }) => ({ x, z, radius, surface, liquid }))
+  d.lava.pools.push(...pools)
+  for (const { basin, points, halfWidth } of country.streams) {
+    const xs = points.map((p) => p.x),
+      zs = points.map((p) => p.z)
+    const bounds = { minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) }
+    d.lava.rivers.push({ points, bounds, pool: pools[basin], width: 2 * halfWidth, drops: findDrops(points), liquid })
+  }
+}
+
 export const fireSinksStudy: TerrainPass = {
   name: 'fireSinksStudy',
   run(d) {
     const mix = oceanlessStudy(d.settings)
     if (!mix) return
     const land = newLand(d, mix)
-    districts(d, mix, land)
+    const { sites } = districts(d, mix, land)
+    openings(d, land, sites)
+    fillStudyWater(d, land.country)
     d.settings.landlocked = 1
   },
 }

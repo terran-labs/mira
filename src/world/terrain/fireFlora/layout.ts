@@ -9,14 +9,15 @@ import { SEA_LEVEL, type TerrainData } from '../generate'
 import { lavaSurfaceAt } from '../lava'
 import { bankAt, bankMarginNow, clearOfBanks, type BankSources } from '../lavaBanks'
 import { keepPlants, laidOnceSteps, madeGround, roundStands, standing } from '../madeGround'
-import { rng, subSeed } from '../noise'
+import { hash2, length2D, rng, smoothstep, subSeed } from '../noise'
 import { ROAD_FLAT_HALF } from '../roadConstants'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { HeightSampler } from '../sampler'
-import { permitsRoot } from '../surface'
+import { permitsRoot, sampleGrid } from '../surface'
 import { materializationPointOf } from '../spawn'
 import { springCavePoolSurfaceAt } from '../springCaveLayout'
 import { fireFootprint } from './plantFootprints'
+import { touchesLaunch } from '../launchCorridor'
 import type { GrottoSite } from '../Grottos'
 import { kindProfile, landKinds, plantStack, PlantSpace, seatSteps, stemSpacing, type Slide } from '../plantSpace'
 import { reserveMushrooms } from '../plantOrder'
@@ -348,21 +349,38 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   // while glass plains stay sparse (lone trees and occasional cycad groups).
   const sentinelIndices = new Set<number>()
   const groveSpace = new SceneryOccupancy(size)
-  const reach = Math.min(size * 0.48, layout.islandRadius * 1.25)
+  // The old coast is still used to plan the road loops. It no longer
+  // limits where groves can grow on the new land, even at tile corners.
+  const country = data.fireCountry
+  const reach = country ? size / 2 : Math.min(size * 0.48, layout.islandRadius * 1.25)
   const gridStep = 10
   const beltAnchors: { x: number; z: number }[] = []
   const plainsAnchors: { x: number; z: number }[] = []
   const maxR2 = reach * reach
+  // Thin whole pockets first on the far sides of the new districts.
+  // A grove a driver passes keeps the original spacing between trunks.
+  function nearDrive(x: number, z: number) {
+    let distance = sampleGrid(data, data.roadDist, x, z)
+    for (const s of country!.sinks) {
+      const r = length2D(wrapCoord(x - s.x, size), wrapCoord(z - s.z, size))
+      distance = Math.min(distance, Math.abs(r - s.radius))
+    }
+    return 1 - smoothstep(20, 42, distance)
+  }
   for (let gz = -reach; gz <= reach; gz += gridStep) {
     yield
     for (let gx = -reach; gx <= reach; gx += gridStep) {
-      if (gx * gx + gz * gz > maxR2) continue
+      if (country ? gx >= reach || gz >= reach : gx * gx + gz * gz > maxR2) continue
       const x = wrapCoord(gx + (random() - 0.5) * 5, size)
       const z = wrapCoord(gz + (random() - 0.5) * 5, size)
       if (!permitsRoot(sampler, x, z)) continue
       const y = sampler.heightAt(x, z)
       if (!Number.isFinite(y) || y - baseLiquid(x, z) < FIRE_SEA_CLEARANCE) continue
       if (sampler.normalAt(x, z, normal).y < 0.85) continue
+      if (country) {
+        const keep = .09 + .91 * nearDrive(x, z)
+        if (hash2(gx, gz, data.seed) >= keep * 4294967296) continue
+      }
       const wCell = fireRegionWeightsAt(data, x, z)
       if (wCell.plains < 0.35) beltAnchors.push({ x, z })
       else plainsAnchors.push({ x, z })
@@ -394,6 +412,15 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     return tallPlaced
   }
 
+  // A deep has a designated patch of thin rock over its chamber of
+  // roots. The ordinary footprint, soil and occupancy tests still apply.
+  for (const { root } of country?.deeps ?? []) {
+    for (const [x, z] of [[0, 0], [-6, 3], [4, 6], [-5, -6], [7, -3], [1, -10], [-9, -1], [9, 5]]) {
+      plant(root.x + x, root.z + z, 'araucaria')
+    }
+    groveSpace.register({ x: root.x, z: root.z, radius: 10.5, category: 'belt', clearance: 0 })
+  }
+
   // Pass 1: Joined 60 to 150 m grove belts along ridge hollows and canyon moss, with 15 to 25 m driving gaps.
   for (let i = 0; i < beltAnchors.length; i++) {
     if (i % 16 === 0) yield
@@ -417,7 +444,7 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
         const candH = heading + offsetAngle
         const nx = wrapCoord(gx + Math.cos(candH) * stepDist, size)
         const nz = wrapCoord(gz + Math.sin(candH) * stepDist, size)
-        if (nx * nx + nz * nz > maxR2) continue
+        if (country ? nearDrive(nx, nz) < .3 : nx * nx + nz * nz > maxR2) continue
         if (fireRegionWeightsAt(data, nx, nz).plains >= 0.35) continue
         if (groveSpace.overlaps(nx, nz, 10.5)) continue
         if (permitsRoot(sampler, nx, nz)) {
@@ -531,9 +558,13 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   const paths = singerClearings(data)
   function besidePaths(p: FireSite) {
     const { reach } = fireFootprint(p)
+    // A shifted stem can clear the run while the crown still reaches it.
+    if (country) for (const c of country.corridors) {
+      if (touchesLaunch(c, p.x, p.z, reach, size)) return false
+    }
     return paths.every(c => (p.x-c.x)**2 + (p.z-c.z)**2 >= (c.radius+reach)**2)
   }
-  const wild = paths.length ? clear.filter(besidePaths) : clear
+  const wild = paths.length || country ? clear.filter(besidePaths) : clear
   if (options.unfiltered) return wild
 
   const space = new PlantSpace(size)
