@@ -165,27 +165,22 @@ function mouthHeight(toe:Station,ground:Terrain){
   return Math.min(toe.y,low-.3)
 }
 
-function seatMouth(line:Station[],ground:Terrain,sideStreet=false){
-  let last=line.length-1
-  let end=mouthHeight(line[last],ground)
-  // On the side street the ground can fall away beyond the turning
-  // circle. Keep the whole turn (78 m plus its 5 m radius), but stop
-  // the flare on the last usable shoulder instead of diving off a cliff.
-  if(sideStreet){
-    while(hub+(last-1)*panelLength>=83 && line[last-mouthPanels].y-end>maxStreetGrade*panelLength*mouthPanels){
-      line.pop()
-      end=mouthHeight(line[--last],ground)
-    }
+function seatMouth(line:Station[],ground:Terrain,straight=false){
+  const last=line.length-1
+  const end=mouthHeight(line[last],ground)
+  let from=last-mouthPanels
+  // If the valley falls away under a straight street, start descending
+  // further back on the bridge. Keep the full turn and the sand flare.
+  // The site check still rejects a lowered lane that touches the hill.
+  if(straight && line[from].y-end>maxStreetGrade*panelLength*mouthPanels){
+    while(from>0 && line[from].y-end>.36*panelLength*(last-from))from--
   }
-  // Preserve the surveyed street before the flare. Finish the descent
-  // smoothly rather than stepping down at the last panel.
-  const from=last-mouthPanels
   for(let i=from+1;i<=last;i++){
-    line[i].y=line[from].y+(end-line[from].y)*(i-from)/mouthPanels
+    line[i].y=line[from].y+(end-line[from].y)*(i-from)/(last-from)
   }
 }
 
-function approach(start:SitePoint,axis:Point,ground:Terrain,run:number,sideStreet:boolean) {
+function approach(start:SitePoint,axis:Point,ground:Terrain,run:number) {
   const out=left(axis)
   const road:Station[]=[]
   for(let d=hub;d<=run+8;d+=panelLength){
@@ -200,7 +195,7 @@ function approach(start:SitePoint,axis:Point,ground:Terrain,run:number,sideStree
   }
   for(let i=road.length-2;i>0;i--) road[i].y=Math.max(road[i].y,road[i+1].y-.65)
   for(let i=1;i<road.length;i++)road[i].y=Math.max(road[i].y,road[i-1].y-.65)
-  seatMouth(road,ground,sideStreet)
+  seatMouth(road,ground,true)
   return road
 }
 
@@ -219,7 +214,7 @@ function bend(a:SitePoint,u:Point,b:SitePoint,v:Point,length:number) {
 
 export function townRoutes(town:TownSite,ground:Terrain,run=96,launch?:Launch) {
   const {centre,forward,right}=frame(town)
-  const spoke=(d:Point,length:number,side=false)=>[station(centre,left(d)),...approach(centre,d,ground,length,side)]
+  const spoke=(d:Point,length:number)=>[station(centre,left(d)),...approach(centre,d,ground,length)]
   const road=climb(town,launch?.turns??preferred,launch?.height??rise)
   const end=road[road.length-1]
   const axis=reverse(left(end.out))
@@ -257,7 +252,7 @@ export function townRoutes(town:TownSite,ground:Terrain,run=96,launch?:Launch) {
   seatMouth(runout,ground)
   return {
     entry:spoke(forward,run),left:[station(centre,forward),...bend(shift(centre,link,hub),link,shift(gate,gate.out,-hub),gate.out,28)],
-    right:spoke(right,96,true),gate,runout:[station(gate,gate.out),...runout],
+    right:spoke(right,96),gate,runout:[station(gate,gate.out),...runout],
     climb:road,loop,
   }
 }
