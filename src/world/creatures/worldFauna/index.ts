@@ -18,6 +18,7 @@ import { creatureRoom, followCreatureTrip, proposeCreatureTrip, sendChosenTrip, 
 import { ASIDE_NEAR, ASIDE_SPEED, CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT } from '../../../../shared/creatureEvents'
 import { PoseFade } from '../fade'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
+import { farStart, nearEnd } from '../nearFloor'
 import {
   absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
   type CreatureShieldState, type ShieldActor,
@@ -81,6 +82,12 @@ export {
 // The deer family and the small residents (cottontails, a chipmunk, the beaver on the bank)
 // walk planned rounds (species.ts, speciesSmall.ts, world/creatures). The swimming beaver's
 // round is planned on the lake and rides its surface.
+
+/** Distances in metres after quality scaling. All three levels are already in the batch. */
+export function alpineLevel(distanceSq: number, nearMetres: number, farMetres: number): number {
+  const near = nearEnd(nearMetres)
+  return distanceSq <= near ** 2 ? 0 : distanceSq <= farStart(near, farMetres) ** 2 ? 1 : 2
+}
 
 /** Maximum rise or fall from the waterline during the surface stroke, in metres. */
 export const BEAVER_SWIM_BOB = .007
@@ -245,6 +252,7 @@ interface Actor extends Traveller {
   furthest?: readonly (() => void)[]
   phase: number
   range: number
+  hero?: boolean
   radius: number
   swimmer?: boolean
   resume?: number
@@ -782,7 +790,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       })
       actors.push({
         passage, clearance,
-        root, animate, furthest, phase: phaseOffset, range: mobile ? 46 : 82, swimmer: false, radius: 12,
+        // Match the loon's phone range so Medium can draw the far shape beyond 31 m.
+        root, animate, furthest, phase: phaseOffset, hero: true, range: mobile ? 55 : 82, swimmer: false, radius: 12,
         wildlifeId: 'alpine-river-otter', wildlifeLabel: 'river otters', wildlifeBuffer: 3.6,
         fallbackPos: { x: otterHome.x, y: lakeWaterY, z: otterHome.z },
         shieldState: createCreatureShieldState(),
@@ -871,7 +880,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     }
     actors.push({
       passage:new ValleyPassage(dxW), clearance:1.05,
-      root, animate, phase: 7.5, roomVisit: true, range: mobile ? 55 : 95, swimmer: true, radius: 12,
+      root, animate, phase: 7.5, roomVisit: true, hero: true, range: mobile ? 55 : 95, swimmer: true, radius: 12,
       // Survey both ends of the wingbeat as well as the longest underwater reach.
       furthest: [46.52, 46.98, 28].map(t => () => {
         shown = t - 7.5
@@ -1258,7 +1267,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const distance = dist2W(eye.x, eye.z, pose.x, pose.z) + (eye.y - pose.y) ** 2
       root.visible = distance < (deerRange*reach)**2
       // Far enough off, the plain version of the animal is indistinguishable and far cheaper.
-      root.userData.level = distance > (deerMid*reach)**2 ? 2 : distance > (deerNear*reach)**2 ? 1 : 0
+      root.userData.level = alpineLevel(distance, deerNear * reach, deerMid * reach)
       if (!root.visible) {
         if (!frozen) unwatch(deer)
         for (const patch of deer.hooves) patch.visible = false
@@ -1273,8 +1282,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         patch.visible = close && foot.stance === 1 && distance < 45*45
         if (patch.visible) patch.position.set(foot.x,foot.y+.014,foot.z)
       }
-      // The soft shade under an animal is lost in the grass by the far level: one draw fewer.
-      deer.shade.visible = root.userData.level < 2
+      // Keep the ground shade's own range when the near coat extends farther.
+      deer.shade.visible = distance <= (deerMid * reach) ** 2
       deer.shade.rotation.set(pose.roll,0,pose.pitch)
       // A deer looks up only while it is standing; one on the move keeps its own counsel.
       let curiosity = pose.moving ? 0 : (frozen ? attentionAt(deer,simTime) : attention(deer,simTime,gentle,distance,13,phase))
@@ -1445,17 +1454,18 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const { root, radius, range, phase, animate } = actor
       const distance = dist2W(eye.x, eye.z, root.position.x, root.position.z) + (eye.y - root.position.y) ** 2
       const inRange = distance < (range*reach)**2
+      root.userData.level = actor.hero
+        ? alpineLevel(distance, 2 * smallNear * reach, 2 * smallMid * reach)
+        : distance > 4*(smallMid*reach)**2 ? 2 : distance > 4*(smallNear*reach)**2 ? 1 : 0
       // While frozen (paused / Ultra Shot), never pop an unposed culled actor into frame at a
       // stale anchor and never re-run animate(), which samples live wall-clock waterTime() waves
       // through surface(x, z) and would bob aquatic wildlife between capture frames (#796).
       if (frozen) {
         root.visible = Boolean(actor.posed) && inRange && !actor.patrol?.inside()
         if (actor.shieldVisual) actor.shieldVisual.mesh.visible=root.visible
-        root.userData.level = distance > 4*(smallMid*reach)**2 ? 2 : distance > 4*(smallNear*reach)**2 ? 1 : 0
         continue
       }
       root.visible = inRange
-      root.userData.level = distance > 4*(smallMid*reach)**2 ? 2 : distance > 4*(smallNear*reach)**2 ? 1 : 0
       if (!root.visible) {
         if (!actor.roomVisit) unwatch(actor)
         if (!actor.swimmer) continue
