@@ -250,6 +250,10 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // LAND_LIP more on the stone behind a land cave's lip, twice that on all of the Yeti hall's.
   const hall = step(LAND_LIP * 1.5, cavernData.w)
   const landLip = step(LAND_LIP / 2, cavernData.w).sub(hall)
+  // The Yeti hall's floor runs out over the snow before its mouth, and only that lies in the open: with the cave's share of
+  // the moon and the daylight it was a grey slab with a hard edge. Its arch keeps the cave's light, or the torn edge of the
+  // cliff round it stands out like broken glass (#1844).
+  const openLip = landLip.add(hall.mul(smoothstep(0.6, 0.9, normalGeometry.y)))
   const weight = cavernData.w.sub(landLip.add(hall.mul(2)).mul(LAND_LIP))
   const volcanic = weight.max(0)
   const dayCover = float(1).add(weight.min(0).mul(smoothstep(.001, .055, sunOnGround.g)))
@@ -274,7 +278,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // Behind a land cave's lip its walls keep their grain and relief up to the hill, which has both. Without them the first metres
   // of Tropic's stone stood round the mouth as one smooth pale crescent (#1364).
   // Glacial's have snow there instead.
-  const lipSnow = biomeA.y.mul(landLip)
+  const lipSnow = biomeA.y.mul(openLip)
   const exteriorStoneFade = max(inside, landLip.sub(lipSnow))
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.92, metalness: 0 })
   material.name = 'cave-rock'
@@ -302,10 +306,6 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // A cave's walls span the air they are seen through: they keep the per-pixel air (#771).
   material.userData.airVolume = false
   useAdaptiveRoughEnvironment(material, 0.84)
-  // The Yeti hall's floor runs out over the snow before its mouth, and only that lies in the open: with the cave's share of
-  // the moon and the daylight it was a grey slab with a hard edge. Its arch keeps the cave's light, or the torn edge of the
-  // cliff round it stands out like broken glass (#1844).
-  const openLip = landLip.add(hall.mul(smoothstep(0.6, 0.9, normalGeometry.y)))
   if (!isArch) setSkyAccessShare(material, float(1).sub(smoothstep(0, OUTER_ROCK_ISO, a0).mul(openLip)))
   // Evaluate stone.gain at top level (stone.normal already requires stone's height unconditionally
   // for 2x2 quad derivatives) so Three.js r187 emits stoneLook strictly once across color,
@@ -370,7 +370,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       // lips match surrounding stratified cliffs and grassy hillsides 1:1 (#662, #705).
       const cliffW = float(1).sub(smoothstep(0.52, 0.84, ny)).mul(landLip.mul(0.35).add(0.45)).mul(exteriorStoneFade)
       const groundShaded = groundCol.mul(mix(vec3(1), stoneGain, cliffW)).toVar()
-      if (iceCave()) If(lipSnow.greaterThan(0.5), () => { groundShaded.assign(vec3(.64, .71, .77).mul(fastNoise3(pN.mul(2.6)).mul(.12).add(.94))) })
+      if (iceCave()) If(lipSnow.greaterThan(0.01), () => { groundShaded.assign(mix(groundShaded, vec3(.64, .71, .77).mul(fastNoise3(pN.mul(2.6)).mul(.12).add(.94)), lipSnow.clamp(0, 1))) })
       const rockCol = rockBase.mul(mix(vec3(1), stoneGain, inside)).toVar()
       // Procedural rock stratification, canyon banding, damp moss, mineral veins, and glacial frost (#805).
       If(inside.greaterThan(0.001), () => {
