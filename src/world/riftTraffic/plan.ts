@@ -9,6 +9,7 @@ import { flattenRoads, MAX_GRADE, ROAD_WIDTH, type Road, type RoadPoint } from '
 import { HeightSampler, sealSeam } from '../terrain/sampler'
 import { hasMarsOceans } from '../terrain/settings'
 import { surveyRift } from '../terrain/riftLanding'
+import { shapeRaceCrater } from './raceCrater'
 import { arrivalPlacesOf, materializationPointOf } from '../terrain/spawn'
 import type { TerrainOutcropping } from '../terrain/TerrainOutcroppings'
 import { fallenRock } from './talus'
@@ -276,6 +277,10 @@ export function finishRift(data: TerrainData, sea: number, progress?: (stage: st
   }
   data.spaceBases = []
   data.timings.riftTraffic = performance.now() - began
+  // Only after the town and every approach have their final grade.
+  const craterStart = performance.now()
+  data.raceCrater = shapeRaceCrater(data, sea)
+  data.timings.raceCrater = performance.now() - craterStart
 }
 
 type Site = ReturnType<typeof surveyRift> extends Generator<infer T> ? T : never
