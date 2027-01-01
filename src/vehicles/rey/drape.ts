@@ -13,13 +13,16 @@ const COLLAR = { y: 0.451, z: 0.005, radiusX: 0.119, radiusZ: 0.113, halfArc: 2.
 // of that same loop, so there are no independent pieces to part or clash.
 // Stations are fractions of the posed centreline, including in the carve.
 type Station = readonly [distance: number, build: number, finish: 'seal' | 'shell' | 'lip' | 'skin']
+// Keep the entire return on the body side of halfway, even when the
+// coarse tip spans a bend with a shorter chord than the collision spine.
+const CUFF_END = .485
 const sleeve: Station[] = [
-  [0, 0, 'seal'], [.041, .010, 'lip'], [.060, .012, 'shell'], [.135, .010, 'shell'],
-  [.147, .003, 'seal'], [.162, .010, 'shell'], [.248, .010, 'shell'],
-  [.260, .002, 'seal'], [.275, .009, 'shell'], [.355, .009, 'shell'],
-  [.368, .002, 'seal'], [.384, .008, 'shell'], [.458, .008, 'shell'],
-  [.471, .002, 'seal'], [.486, .008, 'lip'], [.507, .008, 'lip'],
-  [.519, 0, 'skin'], [.62, 0, 'skin'], [.72, 0, 'skin'], [.82, 0, 'skin'], [.92, 0, 'skin'],
+  [0, 0, 'seal'], [.041, .010, 'lip'], [.060, .012, 'shell'], [.127, .010, 'shell'],
+  [.139, .003, 'seal'], [.154, .010, 'shell'], [.232, .010, 'shell'],
+  [.244, .002, 'seal'], [.259, .009, 'shell'], [.331, .009, 'shell'],
+  [.344, .002, 'seal'], [.360, .008, 'shell'], [.424, .008, 'shell'],
+  [.437, .002, 'seal'], [.452, .008, 'lip'], [.473, .008, 'lip'],
+  [CUFF_END, 0, 'skin'], [.60, 0, 'skin'], [.72, 0, 'skin'], [.82, 0, 'skin'], [.92, 0, 'skin'],
 ]
 const midSleeve = [0, 2, 7, 15, 16, 18, 19].map(i => sleeve[i])
 const DETAIL = [
@@ -35,6 +38,8 @@ const GRAVITY_ACCEL = 9.81
 const MAX_LOCAL_RADIUS = 1.66
 
 const { clamp, lerp, smoothstep } = T.MathUtils
+// Ease the taper through the cuff so the exposed half keeps its volume.
+const tailRadius = (t: number) => .065 * (1 - t) ** (1.18 - .18 * smoothstep(t, .32, .72))
 const dropProgress = (row: number, drop: number) => row === drop ? 1 : .974 * row / (drop - 1)
 const CAPE_FOLDS = DETAIL.map(({ width, shoulder, drop }) => {
   const columns = width + 1
@@ -815,8 +820,8 @@ export class ReyDrape {
     if (!seat) {
       for (let i = 0; i < LINKS; i++) {
         // Leave the same linen clearance over the raised shell as over bare skin.
-        const jacket = this.arcLength[i] <= .52 * this.arcLength[LINKS] ? .012 : 0
-        this.capsule(this.spineTorso[i], this.spineTorso[i + 1], .065 * (1 - i / LINKS) ** 1.18 + jacket + .052)
+        const jacket = this.arcLength[i] <= CUFF_END * this.arcLength[LINKS] ? .012 : 0
+        this.capsule(this.spineTorso[i], this.spineTorso[i + 1], tailRadius(i / LINKS) + jacket + .052)
       }
     }
     const board = p.clothBoard ?? this.rig.boardAnchor
@@ -1170,7 +1175,7 @@ export class ReyDrape {
       this.cross.addScaledVector(this.tangent, -this.tangent.dot(this.cross)).normalize()
       this.up.crossVectors(this.tangent, this.cross)
       const { x, y, z } = this.point.lerpVectors(a, b, f)
-      const radius = .065 * (1 - t) ** 1.18
+      const radius = tailRadius(t)
       for (let side = 0; side < sides; side++) {
         const angle = side * Math.PI * 2 / sides
         const dorsal = Math.sin(angle)
@@ -1178,7 +1183,7 @@ export class ReyDrape {
         const across = outer * Math.cos(angle), above = .89 * outer * dorsal
         // Sweep the overlapping lips back over the dorsal ridge, leaving
         // the underside free to compress. Both edges of each flexure sweep together.
-        const lip = .012 * dorsal * smoothstep(t, .06, .14) * (1 - smoothstep(t, .38, .48))
+        const lip = .012 * dorsal * smoothstep(t, .06, .14) * (1 - smoothstep(t, .36, .452))
         this.write(this.tailStart + ring * sides + side, this.torsoMatrix,
           x + this.cross.x * across + this.up.x * above + this.tangent.x * lip,
           y + this.cross.y * across + this.up.y * above + this.tangent.y * lip,

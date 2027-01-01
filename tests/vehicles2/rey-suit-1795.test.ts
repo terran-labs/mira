@@ -1,6 +1,8 @@
 import { expect, it, onTestFinished } from 'vitest'
-import { Mesh, SkinnedMesh, Vector3 } from 'three/webgpu'
+import { type BufferGeometry, Mesh, SkinnedMesh, Vector3 } from 'three/webgpu'
 import { ReyRig, type ReyPoseInput } from '../../src/vehicles/rey/ReyRig'
+import { plateDepth } from '../../src/vehicles/rey/sculptGeometry'
+import { farTail, torsoForms } from '../../src/vehicles/rey/sculptForms'
 import { GliderPose, gliderGrip } from '../../src/vehicles/rey/boardGlider'
 
 const idle: ReyPoseInput = {
@@ -72,7 +74,61 @@ it('has one smooth convex rear skull from the nape over the crown', () => {
   expect(gradient).toBeLessThan(0)
 })
 
-it.each([0, 1] as const)('keeps the cuff halfway round the moving curve and every seam closed at detail %i', level => {
+it.each([0, 1] as const)('keeps the chest lights visible after packing at detail %i', level => {
+  const { rig } = rider()
+  const plates: BufferGeometry[] = [], lights: BufferGeometry[] = []
+  // The packer moves vertices into the bind pose as soon as it receives
+  // them. A second projection against a moved plate buries the light.
+  rig.torso.updateMatrix()
+  torsoForms((surface, g) => {
+    g.applyMatrix4(rig.torso.matrix)
+    if (surface === 'enamel') plates.push(g)
+    if (surface === 'amber' || surface === 'cyan') lights.push(g)
+    onTestFinished(() => g.dispose())
+  }, level)
+  const sides = new Set<number>()
+  const center = new Vector3(), vertex = new Vector3()
+  for (const light of lights) {
+    const p = light.attributes.position, index = light.index!
+    for (let i = 0; i < index.count; i += 3) {
+      center.set(0, 0, 0)
+      for (let j = 0; j < 3; j++) center.add(vertex.fromBufferAttribute(p, index.getX(i + j)))
+      const { x, y, z } = center.divideScalar(3)
+      // Exclude the cylindrical neck ring and the recessed central lens.
+      if (Math.abs(x) < .06 || y > rig.torso.position.y + .40) continue
+      const depth = Math.min(...plates.map(plate => plateDepth(plate, x, y) ?? Infinity))
+      expect(Number.isFinite(depth)).toBe(true)
+      expect(z).toBeLessThan(depth)
+      sides.add(Math.sign(x))
+    }
+  }
+  expect(sides.size).toBe(2)
+})
+
+it('keeps the far tail sleeve on the body side of the midpoint', () => {
+  const lengths: number[] = []
+  const rims: Vector3[] = []
+  farTail((surface, geometry) => {
+    const p = geometry.attributes.position
+    const sides = geometry.userData.reyRingSize
+    const centres: Vector3[] = []
+    for (let i = 0; i < p.count; i += sides) {
+      const center = new Vector3()
+      for (let j = 0; j < sides; j++) center.add(new Vector3().fromBufferAttribute(p, i + j))
+      centres.push(center.divideScalar(sides))
+    }
+    // The pole hidden inside the pelvis precedes the actual root.
+    if (surface === 'ceramic') centres.shift()
+    rims.push(surface === 'ceramic' ? centres[centres.length - 1] : centres[0])
+    lengths.push(centres.slice(1).reduce((sum, c, i) => sum + c.distanceTo(centres[i]), 0))
+    geometry.dispose()
+  })
+  expect(rims[0].distanceTo(rims[1])).toBeLessThan(1e-6)
+  expect(lengths[0]).toBeLessThanOrEqual(lengths[1])
+  expect(lengths[0] / (lengths[0] + lengths[1])).toBeGreaterThanOrEqual(.48)
+})
+
+it.each([0, 1] as const)('keeps the moving cuff inside the first half and every seam closed at detail %i', level => {
   const { rig } = rider()
   rig.setDetail(level)
   rig.setColors('#fffaff', '#49e6ff', '#68757a', '#16fc19')
@@ -83,6 +139,7 @@ it.each([0, 1] as const)('keeps the cuff halfway round the moving curve and ever
   const rings = (p.count - 1 - start) / sides
   const cuff = Array.from({ length: rings }, (_, i) => i).find(i => color.getY(start + i * sides) > 2 * color.getX(start + i * sides))!
   expect(cuff).toBeGreaterThan(1)
+  for (let i = start + cuff * sides; i < p.count; i++) expect(color.getY(i)).toBeGreaterThan(2 * color.getX(i))
   // Every tail edge including the skin transition must have two incident
   // triangles. Testing coordinates alone would miss two coincident open rims.
   const edges = new Map<number, number>()
@@ -123,7 +180,7 @@ it.each([0, 1] as const)('keeps the cuff halfway round the moving curve and ever
         }
       }
       expect(covered / length).toBeGreaterThanOrEqual(.48)
-      expect(covered / length).toBeLessThanOrEqual(.55)
+      expect(covered / length).toBeLessThanOrEqual(.50)
       const relative = point.subVectors(centres[cuff], centres[0])
       rest ??= relative.clone()
       movement = Math.max(movement, relative.distanceTo(rest))

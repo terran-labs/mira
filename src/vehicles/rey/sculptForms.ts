@@ -4,7 +4,7 @@ import * as T from 'three/webgpu'
 import { frontOf, frontPatch, inlay, loft, oval, piping, plate, plateDepth, splitPlate, type Point, type Section } from './sculptGeometry'
 
 export type SculptLevel = 0 | 1 | 2
-export type Surface = 'ceramic' | 'suit' | 'shell' | 'metal' | 'tread' | 'gold' | 'amber'
+export type Surface = 'ceramic' | 'enamel' | 'suit' | 'shell' | 'metal' | 'tread' | 'gold' | 'amber'
   | 'core' | 'cyan' | 'skin' | 'mouth' | 'sclera' | 'iris' | 'irisRim' | 'pupil' | 'jawBlend' | 'jaw'
 export type AddForm = (surface: Surface, geometry: T.BufferGeometry, localFrame?: T.Matrix4,
   shade?: (vertex: number) => Surface, held?: T.BufferGeometry) => void
@@ -56,7 +56,7 @@ export function pelvisForms(add: AddForm, level: SculptLevel): void {
   const front = (x: number) => -.128 + 1.52 * x * x
   armor(add, [[-.047, .066], [.047, .066], [.057, .043], [.038, .009], [0, .001],
     [-.038, .009], [-.057, .043]], front, .009, 'suit', 'gold')
-  add('amber', frontPatch([0, .036], [[.017, .017, .013], [0, 0, .014]], front, 6, Math.PI / 6))
+  add('core', frontPatch([0, .036], [[.017, .017, .013], [0, 0, .014]], front, 6, Math.PI / 6))
   for (const side of [-1, 1]) {
     // Belt cartridges cant around the obliques and leave the hip crease free.
     const pouch = loft([[-.002, .03, .014], [.006, .041, .024], [.055, .041, .024],
@@ -88,72 +88,95 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
     [.435, .126, .119, .005], [.451, .12, .114, .005], [.477, .115, .109, .005],
     [.501, .112, .105, .005], [.504, .103, .095, .005],
   ]
-  add('ceramic', loft(collar, start))
+  add('enamel', loft(collar, start))
   add('cyan', loft([[.497, .112, .105, .005], [.505, .114, .108, .005],
     [.511, .109, .103, .005], [.508, .101, .095, .005]], start))
 
   const chestFront = (x: number, y: number) => frontOf(profile, x, y)
-  // The amber lens follows the breast. Only the gold lip rises above the inset.
-  const hex = (rings: readonly (readonly [number, number, number])[]) =>
-    frontPatch([0, .345], rings, chestFront, 6, Math.PI / 6)
-  add('gold', hex([[.057, .057, .001], [.053, .053, .006], [.049, .049, .004]]))
-  add('amber', hex([[.049, .049, .004], [.039, .039, .0035]]))
-  add('core', hex([[.039, .039, .0035], [0, 0, .003]]))
+  const seat = (x: number, y: number) => chestFront(x, y) + .001
+  // Packing transforms each mesh into the skeleton's bind pose in place.
+  // Keep faces in torso space until every light has sampled its triangles.
+  const faces: T.BufferGeometry[] = []
+  const panel = (points: [number, number][], lift: number, bevel = .93) => {
+    const face = plate(points, seat, lift, bevel)
+    add('gold', splitPlate(face))
+    faces.push(face)
+    return face
+  }
+  type Path = [number, number][]
+  const trace = (surface: Surface, path: Path, width: number, under: (x: number, y: number) => number) =>
+    add(surface, inlay(path, width, under))
+  const inset = (face: T.BufferGeometry) => (x: number, y: number) =>
+    (plateDepth(face, x, y) ?? chestFront(x, y)) - .0022
+
+  // A raised ivory socket with a narrow gold reveal and a light set
+  // down inside the bevel. The amber glass recedes toward the centre.
+  const hex = (surface: Surface, rings: readonly (readonly [number, number, number])[]) =>
+    add(surface, frontPatch([0, .366], rings, chestFront, 6, Math.PI / 6))
+  hex('gold', [[.064, .064, .002], [.061, .061, .016]])
+  hex('enamel', [[.061, .061, .016], [.052, .052, .020]])
+  hex('gold', [[.052, .052, .020], [.048, .048, .016]])
+  hex('amber', [[.048, .048, .016], [.038, .038, .016]])
+  hex('core', [[.038, .038, .016], [0, 0, .011]])
+
+  // The collar step continues through the central keystone into the lens.
+  panel([[-.092, .446], [.092, .446], [.075, .413], [.036, .402],
+    [0, .422], [-.036, .402], [-.075, .413]], .012)
+  const collarFront = (x: number, y: number) => frontOf(collar, x, y) - .002
+  trace('gold', [[-.099, .487], [-.089, .486], [-.074, .485], [-.052, .484], [-.040, .474],
+    [-.02, .473], [0, .473], [.02, .473], [.040, .474], [.052, .484], [.074, .485],
+    [.089, .486], [.099, .487]], .004, collarFront)
+  const keel = panel([[-.03, .318], [0, .302], [.03, .318], [.023, .259], [-.023, .259]], .014)
+  for (const side of [-1, 1]) {
+    const mirror = (path: Path): Path => side === 1 ? path
+      : path.map(([x, y]): [number, number] => [-x, y]).reverse()
+    trace('amber', mirror([[.098, .473], [.081, .468], [.071, .464], [.065, .447]]), .0065, collarFront)
+    trace('amber', mirror([[.016, .285], [.015, .278], [.014, .267]]), .0048, inset(keel))
+    panel(mirror([[.064, .439], [.1, .448], [.149, .434], [.185, .401],
+      [.129, .397], [.058, .394], [.046, .403]]), .015)
+    const breast = panel(mirror([[.057, .392], [.139, .395], [.179, .386], [.194, .353],
+      [.18, .314], [.126, .274], [.053, .243], [.026, .259], [.031, .313],
+      [.057, .334]]), .019, .94)
+    const lower = panel(mirror([[.057, .242], [.128, .272], [.18, .312],
+      [.165, .256], [.128, .211]]), .013)
+    const front = inset(breast)
+    // The hot center of each strip follows a wider amber channel.
+    const upper = mirror([[.17, .367], [.16, .364], [.15, .361], [.128, .355], [.107, .349], [.104, .339]])
+    const arc = mirror([[.169, .336], [.159, .332], [.147, .328], [.139, .324], [.127, .302],
+      [.112, .289], [.097, .279], [.088, .277]])
+    for (const path of [upper, arc]) {
+      trace('core', path, .012, front)
+      trace('amber', path, .0068, (x, y) => front(x, y) - .0014)
+    }
+    trace('cyan', mirror([[.104, .339], [.103, .333], [.102, .325]]), .008, front)
+    trace('cyan', mirror([[.158, .275], [.151, .271], [.145, .269]]), .006, inset(lower))
+    if (level === 0) {
+      add('gold', frontPatch([side * .119, .420], [[.017, .016, .012], [.013, .012, .021], [0, 0, .019]],
+        chestFront, 6, Math.PI / 6))
+      // Side ribs turn onto the oblique and taper into the belt line.
+      for (let i = 0; i < 3; i++) {
+        const y = .206 - i * .060, w = .135 - .008 * i
+        armor(add, mirror([[w, y], [w + .029, y + .022], [w + .023, y - .032],
+          [w - .018, y - .056]]), seat, .012, 'shell')
+      }
+    }
+  }
+  // The first flex plate slots between the turned lower breastplate edges.
+  const bridge = panel([[-.128, .208], [-.026, .256], [.026, .256], [.128, .208],
+    [.108, .188], [0, .176], [-.108, .188]], .015)
+  for (const side of [-1, 1]) {
+    trace('cyan', [[side * .079, .217], [side * .072, .22], [side * .064, .222]], .005, inset(bridge))
+  }
+  for (const face of faces) add('enamel', face)
   if (level === 1) return
-  // Small rising sun set inside the main solstice lens.
-  add('amber', frontPatch([0, .345], [[.019, .019, .005], [0, 0, .007]], chestFront, 10))
   // The shallow back housing fits in the space under the pinned linen yoke.
   add('shell', loft([[.18, .066, .024], [.209, .095, .042], [.368, .104, .047],
     [.412, .078, .032], [.424, 0, 0]], 8, undefined, .52).translate(0, 0, .128))
-  const seat = (x: number, y: number) => chestFront(x, y) + .0015
-  const panel = (points: [number, number][], lift: number, bevel = .9) => {
-    const face = plate(points, seat, lift, bevel)
-    const edge = splitPlate(face)
-    add('ceramic', face)
-    add('gold', edge)
-    return { face, edge }
-  }
-  // The gorget leads down from the collar into the core surround.
-  panel([[-.104, .439], [-.057, .451], [.057, .451], [.104, .439], [.083, .404], [.047, .381],
-    [0, .400], [-.047, .381], [-.083, .404]], .008)
-  const collarFront = (x: number, y: number) => frontOf(collar, x, y) - .0025
-  add('gold', inlay([[-.09, .487], [-.055, .484], [-.041, .475], [0, .473],
-    [.041, .475], [.055, .484], [.09, .487]], .0045, collarFront))
-  // Three overlapping scutes repeat the angle of the hex across the abdomen.
-  for (let i = 0; i < 3; i++) {
+  for (let i = 1; i < 3; i++) {
     const y = .244 - i * .073, w = .126 - .010 * i
     armor(add, [[-w, y + .001], [0, y + .019], [w, y + .001], [.88 * w, y - .039],
       [.52 * w, y - .054], [0, y - .065], [-.52 * w, y - .054], [-.88 * w, y - .039]],
     seat, .013, 'ceramic', 'metal', .9)
-  }
-  for (const side of [-1, 1]) {
-    const wing: [number, number][] = [[.055, .443], [.087, .452], [.123, .445], [.158, .429],
-      [.180, .409], [.191, .392], [.175, .378], [.146, .377], [.101, .387], [.064, .401]]
-    const mirrored = (points: [number, number][]) => side === 1 ? points
-      : points.map(([x, y]): [number, number] => [-x, y]).reverse()
-    panel(mirrored(wing), .008)
-    // Side ribs turn onto the oblique and taper into the belt line.
-    for (let i = 0; i < 3; i++) {
-      const y = .227 - i * .070, w = .135 - .008 * i
-      armor(add, mirrored([[w, y], [w + .029, y + .022], [w + .023, y - .032],
-        [w - .018, y - .056]]), seat, .012, 'shell')
-    }
-    const breast: [number, number][] = [[.054, .373], [.111, .377], [.155, .368], [.178, .344],
-      [.167, .302], [.149, .268], [.112, .246], [.078, .263], [.046, .288], [.055, .318]]
-    const { face, edge } = panel(mirrored(breast), .010, .90)
-    const clasp = frontPatch([side * .122, .413], [[.022, .021, .014], [.016, .015, .021], [0, 0, .019]],
-      chestFront, 6, Math.PI / 6)
-    add('gold', clasp)
-    const line = (color: Surface, points: readonly (readonly [number, number])[], width: number,
-      surface: (x: number, y: number) => number) =>
-      add(color, inlay(points.map(([x, y]) => [side * x, y]), width, surface))
-
-    // Seat the traces against the curved facet they cross, including the inner bevel at the hex.
-    const inset = (x: number, y: number) =>
-      (plateDepth(face, x, y) ?? plateDepth(edge, x, y) ?? chestFront(x, y)) - .0011
-    line('amber', [[.053, .354], [.062, .354], [.074, .352], [.086, .347], [.098, .347], [.110, .347]], .0065, inset)
-    line('cyan', [[.116, .344], [.125, .340], [.129, .334]], .0042, inset)
-    line('amber', [[.052, .313], [.062, .313], [.075, .313], [.087, .304], [.099, .300], [.113, .297]], .006, inset)
   }
 }
 
@@ -384,7 +407,7 @@ export function bootForms(add: AddForm, level: SculptLevel, side: number): void 
   // Recess the outsole between the lugs. Keep the centre pivot at sole height.
   add('tread', loft([boot[0], [-.103, .060, .103, -.04], boot[2], boot[3]],
     12, angle => .0025 * Math.cos(6 * angle), .73))
-  add('amber', loft([[-.086, .0675, .1056, -.04], [-.081, .068, .107, -.04],
+  add('core', loft([[-.086, .0675, .1056, -.04], [-.081, .068, .107, -.04],
     [-.077, .0665, .105, -.04]], 12, undefined, .73))
   add('ceramic', loft([[.044, .061, .064, .002], [.054, .071, .074, .002],
     [.105, .072, .076, .004], [.118, .063, .066, .005]], 12))
@@ -412,10 +435,10 @@ export function farCape(add: AddForm): void {
 
 export function farTail(add: AddForm): void {
   // Match the drape's resting pelvis-space tip after rotating loft Y into local +Z.
-  const rim: Section = [.229, .036, .032, .347]
+  const rim: Section = [.224, .036, .032, .337]
   add('ceramic', loft([[.06, 0, 0, .02], [.115, .070, .062, .043], [.16, .055, .05, .189], rim], 5)
     .rotateX(Math.PI / 2))
-  add('skin', loft([rim, [.326, .016, .014, .483], [.455, 0, 0, .565]], 5).rotateX(Math.PI / 2))
+  add('skin', loft([rim, [.326, .018, .016, .483], [.455, 0, 0, .565]], 5).rotateX(Math.PI / 2))
 }
 
 export function farBoard(add: AddForm): void {
