@@ -5,6 +5,7 @@ import {
   type LayeredGroundLook,
 } from './pbrTerrainPackRegistry'
 import { luma, sampleAlbedoGrad, sampleNormRoughGrad, type PbrMouth } from './pbrTerrainPacks'
+import { mouthSide } from './caves/mouthGround'
 
 /**
  * Layered ground shading for a biome ground pack (#926): the pack's four roles laid over the
@@ -233,19 +234,21 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
       // The three low layers turn the same coordinates and gradients. Their scales
       // differ, but the rotation and the broad tile's shift are common to all three.
       const broadStart = () => warp.mul(0.3).add(sin(copies.x.mul(vec2(3, 7)).add(vec2(1, 2))).mul(0.5))
+      // The low layers lie flat, but at a mouth what lies on a wall's foot is read from the side.
+      const aside = cover && mouthSide(gx, gy, cover.x.greaterThan(0.01)), low = aside ? [at, gx, gy].map(v => aside(v).toVar()) : [at, gx, gy]
       const turned = !look.coverToWater ? [at, gx, gy].map(() => vec2(0).toVar()) : null
       const flatStart = turned && !rich ? vec2(0).toVar() : null
       if (turned) If(wall.lessThan(1), () => {
-        turned[0].assign(TURNED.on(at))
-        turned[1].assign(TURNED.on(gx))
-        turned[2].assign(TURNED.on(gy))
+        turned[0].assign(TURNED.on(low[0]))
+        turned[1].assign(TURNED.on(low[1]))
+        turned[2].assign(TURNED.on(low[2]))
         if (flatStart) If(near.lessThan(1), () => { flatStart.assign(broadStart()) })
       })
 
       /** One read of a role on a plane: its colour added to `colour` where `seen`, its tilt and roughness to `tilt` where `tilts`, each times `share`. */
       const read = (role: Role, plane: Plane, scale: number, start: GroundNode, to: { colour: GroundNode; seen?: GroundNode; tilt?: GroundNode; share?: GroundNode; tilts?: GroundNode }) => {
         const part = (v: GroundNode): GroundNode => (to.share ? v.mul(to.share) : v)
-        const [point, x, y] = plane === TURNED && turned ? turned : [plane.on(at), plane.on(gx), plane.on(gy)]
+        const [point, x, y] = plane === TURNED && turned ? turned : (plane === FLAT || plane === TURNED ? low : [at, gx, gy]).map(v => plane.on(v))
         const site = point.mul(scale)
         const uv = (plane.start[0] || plane.start[1] ? site.add(vec2(...plane.start)) : site).add(start).toConst()
         const dx = x.mul(scale).toConst(), dy = y.mul(scale).toConst()

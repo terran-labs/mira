@@ -695,8 +695,8 @@ export interface TerrainMaterial {
     rockMaskB: GroundNode,
     wantRock: GroundNode,
     wantGround: GroundNode,
-    /** A cave's own stone: on the green worlds its floor has bare soil for turf (mouthGround.ts). */
-    mouth?: boolean,
+    /** A cave's own stone on a green world: how far the bare soil of its mouth covers it here, however steep (mouthGround.ts). It has that soil for turf too. */
+    earth?: GroundNode | null,
   ): { rockBase: GroundNode; groundCol: GroundNode }
   /** Shared WGSL function variant for materials that sample both ground and rock modes (e.g. cave-rock). */
   groundColourShared(at: GroundNode, normalY: GroundNode, rockMask: GroundNode, rockOnly: boolean): GroundNode
@@ -4642,7 +4642,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       }
       if (mouthGround && clipmap) {
         // Moss on the rock of the edge. Then the earth itself, where no pack of the world's own lays it (`pbrAlpineSurface`).
-        const rock = mix(mouthMoss(material.colorNode as GroundNode, clipmap.under, surfaceNormal.y, mid, fine), vec3(material.colorNode as GroundNode), max(clipmap.native, natural.oneMinus()))
+        const rock = mix(mouthMoss(material.colorNode as GroundNode, clipmap.under, surfaceNormal.y, mid, fine), vec3(material.colorNode as GroundNode), natural.oneMinus())
         material.colorNode = mix(rock, usePbrAlpine ? vec3(material.colorNode as GroundNode) : mouthGround.earth.mul(mouthGround.cover.y.mul(0.3).oneMinus()), mouthGround.cover.x)
         if (!usePbrAlpine) material.roughnessNode = mix(float(material.roughnessNode as GroundNode), float(0.88), mouthGround.cover.x)
       }
@@ -5015,7 +5015,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // Persistent non-subscribing consumers (SeabedLife, MarsPebbles) share one shader across world switches.
       return ground(at, normalY, rockMask, rockOnly).col
     },
-    groundColourPair(at, normalY, rockMaskA, rockMaskB, wantRock, wantGround, mouth = false) {
+    groundColourPair(at, normalY, rockMaskA, rockMaskB, wantRock, wantGround, earth = null) {
       const atN = shadeAt(at)
       const slow = slowNoise(atN).toVarying()
       const huge = slow.x
@@ -5062,6 +5062,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const wSlope = huge.mul(CLIFF.huge).add(big.mul(CLIFF.broad)).add(grit.mul(CLIFF.fine)).mul(uBlend).mul(sh)
         const x = slope.add(mid.mul(uBlend.mul(CLIFF.midBlend).add(CLIFF.mid))).add(wSlope)
         cliff.assign(smoothstep(uBlendParams.x, uBlendHi.x, x))
+        if (earth && biomeGreen) cliff.mulAssign(earth.oneMinus())
         If(cliff.greaterThan(0.001), () => { needRockStrata.assign(1) })
       })
       If(needRockStrata.greaterThan(0.5), () => {
@@ -5072,7 +5073,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const soilCol = vec3(0).toVar()
         If(cliff.lessThan(0.999), () => {
           // The land's own ground, as it lies beside it: the plain soil drew a pale strip behind every sill (#1364).
-          if (mouth && biomeGreen) {
+          if (earth && biomeGreen) {
             soilCol.assign(mouthEarth(uMouthEarth, mid, grit))
           } else if (plantTurf()) {
             const water = inlandWaterAt(at).toVar()

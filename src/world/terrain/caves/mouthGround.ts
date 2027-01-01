@@ -39,10 +39,11 @@ export const mouthFresh = (under: N, mid: N, fine: N): N =>
   smoothstep(MOUTH_GROUND.fresh[0], MOUTH_GROUND.fresh[1], float(under).add(float(mid).mul(0.9)).add(float(fine).mul(0.5)))
 
 /** The steep rock of a mouth's edge, `rock`, with the moss that creeps over it from the turf. `up` is its slope, as the normal's y.
- * It starts from nothing at the edge itself, where the hill's own mesh ends, and only darkens the rock: a colour of its own drew that edge. */
+ * It starts from nothing where the rock leaves the hill, and only darkens the rock: a colour of its own drew that edge. Nothing at all
+ * lies `under` other land. */
 export const mouthMoss = (rock: N, under: N, up: N, mid: N, fine: N): N => {
   const share = float(1).sub(smoothstep(MOUTH_GROUND.moss[0], MOUTH_GROUND.moss[1], float(under).add(float(mid).mul(1.3)).add(float(fine).mul(0.8))))
-    .mul(float(1).sub(smoothstep(MOUTH_GROUND.steep, MOUTH_GROUND.level, up))).mul(smoothstep(0, 0.9, float(under).add(float(fine).mul(0.3))))
+    .mul(float(1).sub(smoothstep(MOUTH_GROUND.steep, MOUTH_GROUND.level, up))).mul(smoothstep(0, 0.9, float(under).mul(float(fine).mul(0.5).add(1))))
   return mix(vec3(rock), vec3(rock).mul(vec3(0.5, 0.62, 0.3)), share.mul(0.85))
 }
 
@@ -62,6 +63,17 @@ export function mouthCover(mark: N, under: N, up: N, mid: N, fine: N): N {
   return vec2(max(bare, broken), broken)
 }
 
+/**
+ * Whether loose ground lies on so steep a face that it is read from the side, and from which: `v` as (along the face, 0, up it)
+ * there, and as it is elsewhere. By the drawn triangle itself, of the position's own change across a pixel (`gx`, `gy`): corners
+ * say floor at a wall's foot and wall a metre up, and all between was laid from above and drawn out into spikes.
+ */
+export const mouthSide = (gx: N, gy: N, bare: N): ((v: N) => N) => {
+  const face = vec3(gx).cross(vec3(gy)).abs().toVar()
+  const steep = bare.and(face.y.lessThan(max(face.x, face.z))).toVar(), along = face.x.greaterThan(face.z).toVar()
+  return (v: N) => select(steep, vec3(select(along, v.z, v.x), 0, v.y), vec3(v))
+}
+
 /** Earth in the land's own broad and fine tones: damp and darker in the hollows, browner where it is fine. */
 export const mouthEarth = (earth: N, mid: N, fine: N): N =>
   vec3(earth).mul(mix(float(0.74), float(1.1), smoothstep(-0.45, 0.4, mid))).mul(float(fine).mul(0.16).add(1))
@@ -76,7 +88,7 @@ const bright = (c: N): N => dot(vec3(c), vec3(0.2126, 0.7152, 0.0722))
 export const mouthGravel = (earth: N, soil: N, stones: N, broken: N, mid: N, fine: N): N => {
   const grain = bright(stones).toVar()
   const share = gravelShare(broken, mid, fine).add(grain.sub(1).clamp(-0.8, 0.9).mul(0.22))
-  const ground = vec3(earth).mul(mix(vec3(1), vec3(soil), 0.8)).mul(float(1).sub(float(broken).mul(0.34)))
+  const ground = vec3(earth).mul(mix(vec3(1), vec3(soil), 0.8)).mul(float(1).sub(float(broken).mul(0.24)))
   const stone = mix(vec3(bright(earth)), vec3(earth), 0.6).mul(mix(vec3(grain), vec3(stones), 0.4).clamp(0.16, 2.1)).mul(float(1.06).sub(float(broken).mul(0.2)))
   return mix(ground, stone, smoothstep(0.38, 0.62, share))
 }

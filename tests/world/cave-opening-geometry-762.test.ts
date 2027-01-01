@@ -138,8 +138,9 @@ describe('core cave opening geometry and floor seam (#762)', () => {
             for (let i = 0; i < pos.count; i++) {
               expect(Number.isFinite(pos.getX(i)) && Number.isFinite(pos.getY(i)) && Number.isFinite(pos.getZ(i))).toBe(true)
               const nl = Math.hypot(frame.getX(i), frame.getY(i), frame.getZ(i))
+              // A mouth's marks ride in the length, up to one more (mouthMarks.ts).
               expect(nl).toBeGreaterThan(0.95)
-              expect(nl).toBeLessThan(1.05)
+              expect(nl).toBeLessThan(2.05)
             }
           }
           if (mesh.name.startsWith('cavern-rock-')) {

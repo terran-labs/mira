@@ -32,7 +32,6 @@ import { outdoorMinimum } from '../alpineCliffs/surface'
 import { CAVE_SUN_FULL, CAVE_SUN_GONE, caveFillFollowsAccess, ICE_HALL_BASE_RGB } from './skyAccessParams'
 import { caveInside, caveMinimumRadiance, setHillSkyShare, setSkyAccessShare, skyAccessHere, skyAccessLight } from './skyAccessNodes'
 import { addCaveHeadlight } from './caveHeadlight'
-import { MOUTH_GROUND } from './mouthGround'
 
 /** Skin weight where the clipmap takes over the entire surface. */
 export const OUTER_ROCK_ISO = 0.14
@@ -358,14 +357,15 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     const outCol = vec3(stone.anchor, stone.anchor, stone.anchor).toVar()
     const overHill = painted.greaterThan(0.5).and(lipSnow.lessThan(0.5))
     const wantRock = archOn.or(inside.greaterThan(0.001)).or(overHill)
-    // On the green worlds the bare soil of the mouth goes on over the cave's own level floor (#1842), and thins out where no day comes.
-    const earth = !isArch && look.activeGroundBiomes?.green ? smoothstep(MOUTH_GROUND.steep, MOUTH_GROUND.level, ny).mul(smoothstep(0.12, 0.45, light)).mul(inside).toVar() : null
+    // On the green worlds the bare soil of the mouth goes on over the cave's own level floor and up the foot of its walls (#1842), and
+    // thins out where no day comes. Ended with the level floor, it left each foot standing as a bright green wedge of moss.
+    const earth = !isArch && look.activeGroundBiomes?.green ? smoothstep(0.18, 0.55, ny.add(fastNoise3(pN.mul(1.3)).mul(0.16))).mul(smoothstep(0.12, 0.45, light)).mul(inside).toVar() : null
     const outside = inside.lessThan(0.999)
     const wantGround = archOn.not().and(earth ? outside.or(earth.greaterThan(0.004)) : outside).and(overHill.not())
     // On the green worlds the hill's turf climbs the rock beside a mouth in patches. The stone behind the lip is asked at the slope
     // where the two mix, so the same noise paints it; Alpine's has its granite.
     const mossy = isArch || look.activeGroundBiomes?.alpine ? null : biomeA.x.mul(landLip).mul(float(1).sub(inside))
-    const { rockBase, groundCol } = look.groundColourPair(p, mossy ? mix(ny, max(ny, LIP_MOSS), mossy) : ny, rockVol, volcanic, wantRock, wantGround, !isArch)
+    const { rockBase, groundCol } = look.groundColourPair(p, mossy ? mix(ny, max(ny, LIP_MOSS), mossy) : ny, rockVol, volcanic, wantRock, wantGround, earth)
     If(archOn, () => {
       outCol.assign(rockBase.mul(stoneGain))
       If(a0.greaterThan(0.001), () => {

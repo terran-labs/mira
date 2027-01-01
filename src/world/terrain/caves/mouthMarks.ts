@@ -18,6 +18,8 @@ const SPAN = 32768
 const FAR = 5.9
 /** The foot of a wall lies where the rock turns through this slope (the normal's y), no more than this many metres from the floor's own height. */
 const FOOT_UP = 0.62, FOOT_NEAR = 1.4
+/** Level rock further than this over the floor is the top of the wall, metres. Called floor, it drew a second foot of rubble along the brow. */
+const FLOOR_NEAR = 0.8
 /** The bare ground of the way in runs out onto the hill over this many metres, where the cave's piece of it reaches that far. */
 const RUN_OUT = 5
 
@@ -102,9 +104,9 @@ export function* mouthMarks(c: CavernPlacement, rock: MouthRock, hill: Float32Ar
   for (let v = 0, done = 0; v < count; v++) {
     if (!near[v]) continue
     if (++done % 400 === 0) yield
-    const i = v * 3, floorUp = n[i + 1] > FOOT_UP
+    const i = v * 3, high = overFloor(v), floorUp = n[i + 1] > FOOT_UP && high < FLOOR_NEAR
     let d2 = Infinity
-    if (Math.abs(overFloor(v)) < 3) for (let k = 0; k < feet.length; k += 3) d2 = Math.min(d2, (p[i] - feet[k]) ** 2 + (p[i + 1] - feet[k + 1]) ** 2 + (p[i + 2] - feet[k + 2]) ** 2)
+    if (Math.abs(high) < 3) for (let k = 0; k < feet.length; k += 3) d2 = Math.min(d2, (p[i] - feet[k]) ** 2 + (p[i + 1] - feet[k + 1]) ** 2 + (p[i + 2] - feet[k + 2]) ** 2)
     const l = Math.hypot(true_[i], true_[i + 1], true_[i + 2])
     toLocal(c, p[i] + wx, p[i + 2] + wz, local)
     marks[v] = mouthMark(floorUp ? Math.sqrt(d2) : -Math.sqrt(d2), wayAt(c, way, local.s, local.t), l > 1e-9 ? true_[i + 1] / l : n[i + 1])

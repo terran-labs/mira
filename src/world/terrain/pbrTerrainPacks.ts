@@ -13,7 +13,7 @@ import { setGroundReport } from '../../core/groundReport'
 import { grantedSampledTextures, lavaPackTextures } from '../../core/textureBudget'
 import type { GroundNode } from './material'
 import { shadeAt } from './seamShift'
-import { gravelShare, mouthGravel } from './caves/mouthGround'
+import { gravelShare, mouthGravel, mouthSide } from './caves/mouthGround'
 import { rockSnowColour, rockSnowCover } from './alpineRockSnow'
 import { fastNoise3 } from '../../core/shaderF16'
 import { createPackResidency } from './pbrPackResidency'
@@ -1067,11 +1067,8 @@ export function pbrAlpineSurface(
   const cover = mouth ? vec2(mouth.cover).toVar() : null
   const looseAmt = cover ? max(talusAmt, cover.x).toVar() : talusAmt
   const bareHere = cover ? cover.x.greaterThan(talusAmt).toVar() : null
-  const laid = (v: GroundNode): GroundNode => {
-    const flat = vec2(v.x, v.z)
-    return bareHere ? select(bareHere.and(facing.y.abs().lessThan(0.6)), vec2(select(facing.x.abs().greaterThan(facing.z.abs()), v.z, v.x), v.y), flat) : flat
-  }
-  const looseAt = cover ? laid(vec3(pN)).toVar() : xz, looseX = cover ? laid(gx).toVar() : dxzX, looseY = cover ? laid(gy).toVar() : dxzY
+  const side = bareHere && mouthSide(gx, gy, bareHere), laid = (v: GroundNode): GroundNode => { const at = side!(v); return vec2(at.x, at.z).toVar() }
+  const looseAt = side ? laid(vec3(pN)) : xz, looseX = side ? laid(gx) : dxzX, looseY = side ? laid(gy) : dxzY
   const either = (bare: GroundNode, talus: GroundNode): GroundNode => (bareHere ? select(bareHere, bare, talus) : talus)
   const bankPebble = smoothstep(0.12, 0.58, float(mid).mul(0.5).add(float(fine).mul(0.5)))
     .mul(float(0.26).add(slope.mul(1.3)).add(float(1).sub(smoothstep(0.0, 2.2, yW)).mul(0.45))).clamp(0, 0.72).toVar()

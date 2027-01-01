@@ -1093,9 +1093,12 @@ export class ClipmapField {
     /** A lip's own normal, and the y of its uncut hill's. Emitted only for a material that paints by it. */
     const lipFrame = vec4(insetFrame.xyz.div(insetFrame.xyz.length().max(1)), shaded.y).toVarying('vClipOwn')
     const mouth = readMark(insetFrame).toVarying('vClipMouth')
-    /** `n` turned up or down until its y is `up`, the way it leans kept. */
+    /**
+     * `n` turned up or down until its y is `up`, the way it leans kept. Its sideways part is measured, not reckoned from a length
+     * of 1: halfway between a hill and a lip that lean opposite ways nearly nothing of it is left, and rock there passed for level turf.
+     */
     const tilt = (n: GroundNode, up: GroundNode): GroundNode => {
-      const y = up.clamp(-0.9999, 0.9999).toVar(), flat = float(1).sub(y.mul(y)).div(float(1).sub(n.y.mul(n.y)).max(1e-5)).sqrt()
+      const y = up.clamp(-0.9999, 0.9999).toVar(), flat = float(1).sub(y.mul(y)).sqrt().div(vec2(n.x, n.z).length().max(1e-4))
       return vec3(n.x.mul(flat), y, n.z.mul(flat))
     }
     // Sample the native heightfield at the fragment, without the ring's vertex spacing or morph.
@@ -1188,7 +1191,8 @@ export class ClipmapField {
        * The slope the land's paint goes by: `drawn`, but on a land cave's lip the lip's own from a hand under its hill on. Its
        * light turns from the hill's slope over the first metre, and paint laid by that slope fell straight down the steep rock:
        * turf and granite stood round every mouth drawn out like fur (#1842). The hill's own cut edge turns down to meet the lip,
-       * for the light alone: painted by that turn it was a strip of bare rock through level turf.
+       * for the light alone: painted by that turn it was a strip of bare rock through level turf. Where the way in was dug under
+       * the hill the two meet deep, and both go by their own slope.
        */
       paintNormal: (drawn: GroundNode): GroundNode => {
         const own = lipFrame.xyz
@@ -1201,7 +1205,7 @@ export class ClipmapField {
               tilt(way, mix(lipFrame.w, way.y, smoothstep(0, 1.5, lip.w)).max(0.02)),
               mix(out, way, smoothstep(0, 0.3, lip.w)).normalize()))
           })
-        }).ElseIf(lip.z.greaterThan(0.002), () => { out.assign(tilt(vec3(drawn), drawn.y.add(lip.z).max(0.02))) })
+        }).ElseIf(lip.z.greaterThan(0.002), () => { out.assign(tilt(vec3(drawn), drawn.y.add(lip.z.mul(float(1).sub(smoothstep(0, 0.3, lip.w)))).max(0.02))) })
         return out
       },
       /**

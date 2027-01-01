@@ -72,7 +72,7 @@ it('reads a mark back out of a normal of any direction', () => {
 
 it('knows the way in of a cave with one mouth as of one with two', () => {
   // With no far end its distance was infinity less infinity: every such mouth on the green worlds drew broken normals.
-  const cave = { tunnelHalf: 5, length: 60, bendAmp: 0, bendPhase: 0 } as unknown as CavernPlacement
+  const cave = { tunnelHalf: 5, length: 60, bend: 0 } as unknown as CavernPlacement
   for (const back of [Infinity, 60]) {
     const way = { front: 2, back, out: 4, outBack: 5 }
     expect(wayAt(cave, way, 30, centreline(cave, 30)), `far end at ${back}`).toBe(1)
