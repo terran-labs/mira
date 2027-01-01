@@ -1,4 +1,4 @@
-import { SOUNDSCAPE_CATALOG, type SoundscapeProfile, type SoundscapeTarget } from './soundscapes'
+import { SOUNDSCAPE_CATALOG, type SoundscapeLayer, type SoundscapeProfile, type SoundscapeTarget } from './soundscapes'
 import { WORLD_ARRANGEMENTS, WORLD_OPENINGS, WORLD_REPRISES, type TravelBar } from './WorldArrangements'
 
 /** Sixteenth-note offset, scale degree above the tonic (motif) or current root (bass), and gate. */
@@ -27,6 +27,8 @@ export interface WorldTheme {
   readonly weight: number
   readonly tine: Tine
   readonly pulse?: 'road' | 'orbit'
+  /** At rest the plucked notes lead and the held layers drop back (`restMix`). Left out: the held chord leads. */
+  readonly rest?: 'notes'
   readonly arrangement: readonly TravelBar[]
   readonly opening: readonly [TravelBar, TravelBar]
   readonly reprise: Readonly<Partial<Record<number, TravelBar>>>
@@ -34,7 +36,7 @@ export interface WorldTheme {
 
 const THEMES = {
   volcanic: {
-    title: 'Under the Caldera', restBpm: 64, cruiseBpm: 102,
+    title: 'Under the Caldera', restBpm: 64, cruiseBpm: 102, rest: 'notes',
     harmony: [[0, 1, 5, 0], [0, 3, 1, 4]],
     phrases: [
       [[0, 0, 7], [7, 1, 3], [12, 4, 7], [23, 3, 4]],
@@ -167,6 +169,24 @@ for (const target of Object.keys(THEMES) as (keyof typeof THEMES)[]) {
     opening: WORLD_OPENINGS[target], reprise: WORLD_REPRISES[target],
   }
   for (const profile of SOUNDSCAPE_CATALOG[target]) themeByProfile.set(profile.id, theme)
+}
+
+/** Layers whose level differs while a `rest: 'notes'` world is at rest, as the owner chose by ear (#1973). */
+const REST_NOTES: Partial<Record<SoundscapeLayer, number>> = {
+  pad: 0.35, drone: 0.35, choir: 0.35, organ: 0.35, strings: 0.35, pluck: 1.4,
+}
+/** Travel by which the full arrangement is back: where the travelling bars begin (Composer.ts). */
+const REST_GONE = 0.23
+
+/**
+ * A layer's level at rest, as a multiplier: 1 wherever the world has no arrangement of its own for
+ * rest. It eases back to 1 as the vehicle gets under way, and for a release, which wants every layer.
+ */
+export function restMix(world: WorldTheme | null, layer: SoundscapeLayer, travel: number, release: number): number {
+  const at = world?.rest === 'notes' ? REST_NOTES[layer] : undefined
+  if (at === undefined) return 1
+  const under = Math.max(0, Math.min(1, travel / REST_GONE)) || 0, peak = Math.max(0, Math.min(1, release)) || 0
+  return 1 + (at - 1) * (1 - under * under * (3 - 2 * under)) * (1 - peak)
 }
 
 /** The four soundscape profiles of a world share its composition and keep their own arrangements. */

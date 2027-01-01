@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { RECIPE_IDS } from '../../shared/recipes'
 import { Composer, STEPS_PER_BAR, STEPS_PER_CHORD, STEPS_PER_SECTION, type Mood } from '../../src/audio/score/Composer'
-import { SOUNDSCAPE_CATALOG, type SoundscapeProfile } from '../../src/audio/score/soundscapes'
-import { worldThemeFor } from '../../src/audio/score/WorldThemes'
+import { SOUNDSCAPE_CATALOG, type SoundscapeLayer, type SoundscapeProfile } from '../../src/audio/score/soundscapes'
+import { restMix, worldThemeFor } from '../../src/audio/score/WorldThemes'
 import { Score, type ScoreInput } from '../../src/audio/score/Score'
 
 vi.mock('../../src/audio/score/ScoreSynth', () => ({
@@ -14,6 +14,7 @@ vi.mock('../../src/audio/score/ScoreSynth', () => ({
   },
 }))
 
+const LAYERS: readonly SoundscapeLayer[] = ['pad', 'drone', 'choir', 'organ', 'sequencer', 'pluck', 'strings', 'bass', 'drums', 'theremin', 'brass', 'bells', 'shimmer', 'air', 'tags', 'weather']
 const calm: Mood = { intensity: .06, lift: 0, darkness: .1, triumph: 0, travel: 0 }
 const cruise: Mood = { ...calm, travel: 1 }
 
@@ -28,6 +29,35 @@ function still(profile: SoundscapeProfile | null, seed = 1234): Composer {
 function render(score: Composer, mood: Mood, steps = STEPS_PER_SECTION) {
   return Array.from({ length: steps }, () => score.step(mood))
 }
+
+describe('a world at rest', () => {
+  // Bugs these catch: a world losing its held layers for good once under way, a step in the mix as
+  // the vehicle sets off, and one world's resting mix reaching another.
+  it('gives every layer back on the road and at a release, without a step', () => {
+    for (const id of RECIPE_IDS) for (const profile of SOUNDSCAPE_CATALOG[id]) {
+      const world = worldThemeFor(profile)
+      for (const layer of LAYERS) {
+        expect(restMix(world, layer, 1, 0)).toBe(1)
+        expect(restMix(world, layer, 0, 1)).toBe(1)
+        if (!world?.rest) expect(restMix(world, layer, 0, 0)).toBe(1)
+        for (let travel = 0; travel < 1; travel += 0.01) {
+          expect(Math.abs(restMix(world, layer, travel + 0.01, 0) - restMix(world, layer, travel, 0))).toBeLessThan(0.05)
+        }
+        for (const odd of [NaN, -1, 5, Infinity]) {
+          const level = restMix(world, layer, odd, odd)
+          expect(level > 0 && level < 2, `${id}/${layer}/${odd}: ${level}`).toBe(true)
+        }
+      }
+    }
+    expect(restMix(null, 'pad', 0, 0)).toBe(1)
+  })
+
+  it('leaves the tune louder than the held chord where the notes lead', () => {
+    const fire = worldThemeFor(SOUNDSCAPE_CATALOG.volcanic[0])
+    expect(restMix(fire, 'pluck', 0, 0)).toBeGreaterThan(1)
+    for (const held of ['pad', 'drone', 'choir', 'organ', 'strings'] as const) expect(restMix(fire, held, 0, 0)).toBeLessThan(1)
+  })
+})
 
 describe('world composition', () => {
   it('repeats the audition opening after a release and identifies written travel breaks and the second pass', () => {
