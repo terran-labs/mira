@@ -192,11 +192,16 @@ describe('organic asymmetric planetary convergence and canonical Glacial ice rin
     }
   })
 
-  it('matches #1678 lobby ring bounds, honours sky.glacialRing=0 suppression, and gates skyNeed/bodyGlare cleanly', () => {
-    expect(GLACIAL_SKY_RING_INNER).toBe(GLACIAL_RING_INNER)
-    expect(GLACIAL_SKY_RING_OUTER).toBe(GLACIAL_RING_OUTER)
-    expect(GLACIAL_SKY_RING_CASSINI).toBe(GLACIAL_RING_CASSINI)
-    expect(GLACIAL_SKY_RING_ENCKE).toBe(GLACIAL_RING_ENCKE)
+  it('shows the same rings as the lobby, honours sky.glacialRing=0 suppression, and gates skyNeed/bodyGlare cleanly', () => {
+    // Two pictures of one planet. The driving sky draws the rings farther out (#1800) and the lobby
+    // has moved its own bands (#1726), so compare the layout: each dark gap sits at the same share
+    // of the rings' width, and the sky leaves at least the lobby's wide gap around the planet.
+    const share = (r: number, inner: number, outer: number) => (r - inner) / (outer - inner)
+    const inSky = (r: number) => share(r, GLACIAL_SKY_RING_INNER, GLACIAL_SKY_RING_OUTER)
+    const inLobby = (r: number) => share(r, GLACIAL_RING_INNER, GLACIAL_RING_OUTER)
+    expect(Math.abs(inSky(GLACIAL_SKY_RING_CASSINI) - inLobby(GLACIAL_RING_CASSINI))).toBeLessThan(0.02)
+    expect(Math.abs(inSky(GLACIAL_SKY_RING_ENCKE) - inLobby(GLACIAL_RING_ENCKE))).toBeLessThan(0.02)
+    expect(glacialRingRadius(GLACIAL_SKY_RING_INNER)).toBeGreaterThanOrEqual(GLACIAL_RING_INNER)
 
     // Strictly inactive on every non-Glacial biome.
     for (const look of [0, 1, 2, 3, 5, 6, 7]) {

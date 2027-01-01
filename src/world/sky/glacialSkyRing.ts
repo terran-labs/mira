@@ -1,7 +1,8 @@
 /**
  * Glacial's ice rings (#1800). The band coordinates are those of the first lobby rings (#1678),
  * scaled out beyond the atmosphere, which also keeps the wide gap #1726 asked for: the inner
- * edge stands at 1.815 planet radii. The lobby's own bands live in glacialRings.ts. The eye is on +Y at (R + altitude) / R in curve.ts's camera-centred frame.
+ * edge stands at 1.815 planet radii. The lobby's own bands live in glacialRings.ts. The eye is
+ * on +Y at (R + altitude) / R in curve.ts's camera-centred frame.
  * Only the solid globe hides a downward ray. The sky supplies its actual air column.
  */
 import { If, abs, cos, dFdx, dFdy, dot, exp, float, floor, fract, length, max, min, mix, select, sin, smoothstep, time, vec2, vec3 } from 'three/tsl'
@@ -12,7 +13,7 @@ import type { Vec3 } from './skyMath'
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
-/** Canonical radial ring bounds in multiples of Glacial's planet radius (matches #1678 lobby rings). */
+/** Band coordinates of the first lobby rings (#1678). glacialRingRadius gives the radius drawn. */
 export const GLACIAL_SKY_RING_INNER = 1.28
 export const GLACIAL_SKY_RING_OUTER = 2.28
 export const GLACIAL_SKY_RING_CASSINI = 1.91
