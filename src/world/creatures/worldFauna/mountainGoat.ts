@@ -3,6 +3,7 @@
  * All ages wear the same skeleton and the same continuous loft over the back and neck.
  */
 import * as THREE from 'three/webgpu'
+import { goatMineral } from '../../../../shared/faunaParams'
 import { drain } from '../../../core/sliced'
 import type { Coat } from './sculpt'
 import type { LegSpec } from '../plan'
@@ -343,20 +344,21 @@ export function* sculptGoat(ctx: Coat, root: THREE.Group, kind: GoatKind, legs: 
   yield* goatBody(ctx, root, bones, build, legs)
   yield
   const lips = goatHead(ctx, root, bones, build)
+  head.userData.lips = lips
   const neck = new Chain([base, middle, upper], head, limits.neck, [.5, .31, .19])
   const flag = new Chain([tail, tip], new THREE.Group(), limits.tail, [.65, .35])
   const place = V(0, 0), turn = new THREE.Quaternion(), wanted = new THREE.Quaternion(), aim = new THREE.Euler()
   const down = V(0, -1), fall = V(0, -1)
   const glance = (t: number) => Math.tanh(2.8 * Math.sin(t * .47 + .7 * Math.sin(t * .72)))
   const watch = (t: number) => .29 * glance(t) + .13 * Math.sin(t * .36)
-  function animate(t: number, look: DeerLook) {
+  function animate(t: number, look: DeerLook, lick?: number) {
     const { alert, pace } = look
     const dip = look.feed * (1 - alert), easy = look.rest * (1 - alert)
     const play = (look.play ?? 0) * (1 - pace), still = (1 - pace) * (1 - alert)
     const cycle = Math.PI * 2 * look.stride
     const breath = Math.sin(t * (young ? 2.25 : 1.54) + .31 * Math.sin(t * .52))
     const bite = t * (young ? 8.7 : 6.6) + .35 * Math.sin(t)
-    const chew = Math.sin(bite)
+    const chew = lick === undefined ? Math.sin(bite) : 2 * lick - 1
     // The game supplies four stages of a glance. The stand-alone model can
     // also sample the same idle scan at four offsets on its own clock.
     const lookAt = look.gaze
@@ -397,10 +399,12 @@ export function* sculptGoat(ctx: Coat, root: THREE.Group, kind: GoatKind, legs: 
     neck.spread((1 - dip) * reach, (carry - .2 * slope) * (1 - dip) - (1.69 - Math.abs(slope)) * dip)
     placeOf(chest, root, place, turn)
     aim.set((.22 * play * Math.sin(t * 2) + still * .045 * glance(t)) * (1 - dip),
-      gaze + dip * .083 * Math.sin(2.2 * t),
+      gaze + dip * (lick === undefined ? .083 * Math.sin(2.2 * t) : goatMineral.lick * chew),
       (.44 * carry + .02 * Math.sin(t * .93)) * (1 - dip) - dip * (.72 - .024 * chew - slope), 'YZX')
     wanted.copy(turn).invert().multiply(turn.setFromEuler(aim))
-    mouthToGround(neck, head, lips, wanted, limits.poll, land, smooth(dip, .66, 1))
+    // Two separate strokes, touching the rubbed surface at the bottom of each one.
+    const clear = lick === undefined ? .012 : .003 + goatMineral.bob * (1 - lick)
+    mouthToGround(neck, head, lips, wanted, limits.poll, land, smooth(dip, .66, 1), clear)
     const eating = dip + .55 * easy
     jaw.rotation.set(.033 * eating * Math.cos(bite), .024 * eating * Math.sin(bite - .57),
       -limits.jaw * .41 * (1 + chew) * eating)

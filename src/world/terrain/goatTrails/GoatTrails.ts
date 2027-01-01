@@ -14,6 +14,10 @@
  */
 import * as T from 'three/webgpu'
 import { attribute, cameraPosition, cameraViewMatrix, float, hash, length, mix, normalWorld, normalize, positionWorld, smoothstep, step, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { goatMineral as mineral } from '../../../../shared/faunaParams'
+import type { SaltVisit } from '../../creatures/worldFauna/goatSalt'
+import type { MountainGoatsHandle } from '../../creatures/worldFauna/goats'
 import { defineParam } from '../../../../shared/params'
 import { nearestImage } from '../../../../shared/wrap'
 import { LateJob } from '../../../core/sliced'
@@ -25,7 +29,8 @@ import { zoneSnowColour } from '../elevationZonesShader'
 import type { HeightSampler } from '../sampler'
 import { PALETTES } from '../palettes'
 import { pbrRocksActive } from '../pbrTerrainPacks'
-import { seamShift } from '../seamShift'
+import { ROCK_NOISE } from '../rockCover'
+import { seamShift, shadeAt } from '../seamShift'
 import { hardGround } from './hardGround'
 import { TRAIL_EDGE, TrailMap, goatTrailLines, trailLedges, type TrailLine } from './lines'
 
@@ -68,7 +73,34 @@ export interface TrailSnow {
   readonly sun: T.Vector3
 }
 
+/** Run a broken tread around the buried foot, with faint threads back to each
+ * animal's actual place on the circuit. The centre is beneath the granite. */
+export function mineralLines(site: SaltVisit, width: number): TrailLine[] {
+  const { x, z, hx, hz } = site
+  const rim: number[] = [], along: number[] = []
+  for (let i = 0; i <= 40; i++) {
+    const t = i * Math.PI / 20
+    const a = Math.cos(t), b = Math.sin(t), irregular = 1 + .06 * Math.sin(5 * t) + .035 * Math.cos(9 * t)
+    const u = mineral.halfLength * a * (1 + .22 * b * b) * irregular
+    const v = mineral.halfWidth * b * (1 + .25 * a * a) * irregular
+    rim.push(x + hx * u - hz * v, z + hz * u + hx * v)
+    along.push(.74 + .16 * Math.cos(7 * t) + .09 * Math.sin(3 * t) + .1 * Math.sin(11 * t))
+  }
+  const lines: TrailLine[] = [{ centre: { x, z }, pts: new Float32Array(rim), wear: mineral.soilWear, half: mineral.soilWidth, along: new Float32Array(along) }]
+  for (const { from, at } of site.walks) {
+    const pts = new Float32Array(16)
+    // Include the last half step to the forefeet, even when the billy only turns.
+    for (let i = 0; i < 8; i++) {
+      pts[2 * i] = from.x + (at.x + .35 * at.hx - from.x) * i / 7
+      pts[2 * i + 1] = from.z + (at.z + .35 * at.hz - from.z) * i / 7
+    }
+    lines.push({ pts, wear: mineral.threadWear, half: width * .78 })
+  }
+  return lines
+}
+
 export class GoatTrails {
+  private readonly worn = new Set<SaltVisit>()
   readonly group = new T.Group()
   /** The lines as a lookup for the grass, or undefined while there are none to draw. */
   map: TrailMap | undefined
@@ -107,12 +139,12 @@ export class GoatTrails {
     })
     const t: N = attribute('trail', 'vec3') // across (m, signed), wear, half width
     const side: N = attribute('side', 'vec2') // the direction across the trail, x and z
-    const lies: N = attribute('lies', 'vec3') // share of snow drawn here, metres along the line, how hard the ground is
+    const lies: N = attribute('lies', 'vec3') // snow share, metres along the line, hardness (negative for the packed edge)
     // Asked for once a metre, so the soil is gone before the snow is full: none may lie on the white.
     const snow: N = smoothstep(0, 0.6, lies.x).toVar()
     const p: N = positionWorld
     // At the scale the ground's own snow is mottled by, so a hoof mark carries the same pattern.
-    const coarse: N = fastNoise3(p.mul(0.7)).toVar()
+    const coarse: N = fastNoise3(p.mul(ROCK_NOISE.fine)).toVar()
     const fine: N = fastNoise3(p.mul(3.1)).toVar()
     // Grass-blade scale (about 5 cm): the worn edge frays into the turf instead of a painted line.
     const blade: N = fastNoise3(p.mul(21)).toVar()
@@ -124,9 +156,23 @@ export class GoatTrails {
     const core: N = float(1).sub(smoothstep(t.z.mul(0.2), t.z.mul(0.9), across))
     const toEye: N = p.sub(cameraPosition).length()
     const near: N = float(1).sub(smoothstep(this.reach.mul(0.7), this.reach, toEye))
-    const wear: N = t.y.min(1)
+    // Only closed treads carry the extra two in the wear channel. Their
+    // inner edge is under the rib, with bare earth out to the ragged verge.
+    const ring: N = step(1.5, t.y)
+    const wear: N = t.y.sub(ring.mul(2)).min(1)
+    // On the closed tread the negative hardness channel measures the
+    // packed verge from this row. Threshold the meadow's fine field and
+    // smaller clumps so the gaps show the actual turf beneath the ribbon.
+    const verge: N = lies.z.add(1).sub(t.x).div(mineral.turfBlend).clamp(0, 1).toVar()
+    const grass: N = coarse.mul(.24).add(fine.mul(.34)).add(pebble.mul(.62)).add(blade.mul(.52))
+    const cell: N = shadeAt(p).xz.mul(112).floor().mod(4093).add(4093)
+    const grit: N = hash(cell.x.add(cell.y.mul(257))).sub(.5)
+      .mul(float(1).sub(smoothstep(8, 22, toEye))).toVar()
+    const patch: N = grass.add(grit.mul(.42)).add(.49).clamp(.04, .96)
+    const packed: N = smoothstep(-.04, .04, patch.sub(verge))
     const rock: N = smoothstep(0.35, 0.8, lies.z.add(fine.mul(0.15))).toVar()
-    const worn: N = tread.mul(wear.mul(0.8).add(0.12).min(0.92)).mul(smoothstep(-0.55, -0.2, fine.add(wear.mul(0.6))))
+    const track: N = tread.mul(wear.mul(0.8).add(0.12).min(0.92)).mul(smoothstep(-0.55, -0.2, fine.add(wear.mul(0.6))))
+    const worn: N = mix(track, packed, ring)
       .mul(float(1).sub(snow)).mul(float(1).sub(rock)).toVar()
     const long: N = fastNoise3(p.mul(0.11)).toVar()
     // On rock: a rubbed streak with no edge of its own, in broken stretches a few metres long.
@@ -151,8 +197,12 @@ export class GoatTrails {
     const dish: N = length(vec2(dx.div(0.06), dz.div(0.07))).toVar()
     const dent: N = float(1).sub(smoothstep(0.4, 1.2, dish))
     // The followers leave fewer than the leader, and none is seen from far off.
-    const print: N = toes.max(dent.mul(0.4)).mul(step(odds.mul(7.3).fract(), wear.mul(0.9).add(0.3)))
-      .mul(float(1).sub(smoothstep(16, 34, toEye))).mul(snow).toVar()
+    const imprint: N = toes.max(dent.mul(0.4)).mul(step(odds.mul(7.3).fract(), wear.mul(0.9).add(0.3)))
+      .mul(float(1).sub(smoothstep(16, 34, toEye))).toVar()
+    const print: N = imprint.mul(snow).toVar()
+    const earth: N = mix(bare, this.soilLight, .55).mul(vec3(...mineral.drySoil))
+      .mul(float(1).sub(wear.mul(.12)).add(pebble.mul(.23)).add(blade.mul(.28)).add(grit.mul(.7))
+        .add(verge.mul(.53)).sub(imprint.mul(.42)).max(.12))
     // Its walls lean in toward its middle, so it is lit as a hollow in the snow.
     const inward: N = vec3(side.x, 0, side.y).mul(dx).add(vec3(side.y, 0, side.x.negate()).mul(dz)).negate().div(length(vec2(dx, dz)).max(0.004))
     const normal: N = normalize(mix(normalWorld, inward, print.mul(smoothstep(0.2, 0.8, dish)).mul(0.4))).toVar()
@@ -161,10 +211,54 @@ export class GoatTrails {
     const mark: N = print.mul(0.8)
     const polish: N = rubbed.div(worn.add(rubbed).max(0.001)).toVar(), shown: N = worn.add(rubbed).add(mark).toVar()
     m.opacityNode = shown.mul(this.strength).mul(near)
-    m.colorNode = mix(mix(bare, this.rubbedRock, polish), pressed, mark.div(shown.max(0.001)))
+    m.colorNode = mix(mix(mix(bare, earth, ring), this.rubbedRock, polish), pressed, mark.div(shown.max(0.001)))
     m.roughnessNode = mix(float(0.96).sub(stones.mul(0.08)), float(0.7), polish)
     m.metalnessNode = float(0)
     return m
+  }
+
+  /** Called after the ordinary trails and each late seam are both ready.
+   * Use the nearest ribbon's draw and the same map the grass already reads.
+   * The treads carry soil even on a rocky shelf, hence no hardGround mask. */
+  wearSeams(goats?: MountainGoatsHandle) {
+    if (!this.map || !goats || this.worn.size === goats.seams.size || !this.bands || (this.ribbons && !this.ribbons.done)) return
+    for (const group of this.bands.plan.groups) {
+      const site = goats.mineral(group)
+      if (!site || this.worn.has(site)) continue
+      const lines = mineralLines(site, goatTrailWidth.value)
+      this.map.append(lines)
+      this.worn.add(site)
+      const ground = (x: number, z: number) => this.sampler.heightAt(x, z)
+      // The closed line is outside the visible toe of the rock. Measure
+      // that inset along each radius and allow more wear by the forefeet.
+      const packedEdge = (x: number, z: number) => {
+        const dx = x - site.x, dz = z - site.z, r = Math.hypot(dx, dz) || 1
+        let inset = 0
+        while (inset < .46) {
+          const px = x - inset * dx / r, pz = z - inset * dz / r
+          if (site.rock.height(px, pz) > ground(px, pz) + .014) break
+          inset += .035
+        }
+        let nearest = Infinity
+        for (const { at } of site.walks) {
+          nearest = Math.min(nearest, Math.hypot(x - at.x - .35 * at.hx, z - at.z - .35 * at.hz))
+        }
+        const reach = mineral.hoofReach * (1 - T.MathUtils.smoothstep(nearest, .16, .92))
+        return -(1 + mineral.bareEdge + reach - inset)
+      }
+      const patch = ribbon(lines, ground, undefined, .014, true, this.snow.at, () => 0, packedEdge)
+      let nearest: Chunk | undefined, best = CHUNK * 1.25
+      for (const c of this.chunks) {
+        const d = Math.hypot(c.cx - site.x, c.cz - site.z)
+        if (d < best) { nearest = c; best = d }
+      }
+      if (nearest) {
+        const old = nearest.mesh.geometry
+        nearest.mesh.geometry = mergeGeometries([old, patch])
+        old.dispose()
+        patch.dispose()
+      } else this.addChunk(patch, site.x, site.z)
+    }
   }
 
   /** The snow lies somewhere else: the trails ask again where they cross it. */
@@ -223,7 +317,6 @@ export class GoatTrails {
     if (!this.bands || !(goatTrailStrength.value > 0)) return
     const ground = (x: number, z: number) => this.sampler.heightAt(x, z)
     const lines = goatTrailLines(this.bands, trailLedges(data), ground, data.size, { half: goatTrailWidth.value, trees: data.trees })
-    if (!lines.length) return
     // Grass reads this map at planting. Only the drawing can wait for the shaders.
     this.map = new TrailMap(lines, data.size)
     this.ribbons = new LateJob(this.draw(lines, ground, camera))
@@ -243,22 +336,27 @@ export class GoatTrails {
     for (const [k, list] of byChunk) {
       const [cx, cz] = k.split(',').map(Number)
       const geometry = ribbon(list, ground, undefined, undefined, true, this.snow.at, hard)
-      const mesh = this.spare.pop() ?? new T.Mesh(geometry, this.material)
-      mesh.geometry = geometry
-      mesh.name = 'goat trail'
-      mesh.visible = false
-      mesh.receiveShadow = true
-      mesh.castShadow = false
-      mesh.frustumCulled = true
-      registerAcrossWater(mesh, 'above')
-      this.group.add(mesh)
-      this.chunks.push({ mesh, cx: (cx + 0.5) * CHUNK, cz: (cz + 0.5) * CHUNK })
+      this.addChunk(geometry, (cx + 0.5) * CHUNK, (cz + 0.5) * CHUNK)
       yield
     }
     this.place(camera)
   }
 
+  private addChunk(geometry: T.BufferGeometry, cx: number, cz: number) {
+    const mesh = this.spare.pop() ?? new T.Mesh(geometry, this.material)
+    mesh.geometry = geometry
+    mesh.name = 'goat trail'
+    mesh.visible = false
+    mesh.receiveShadow = true
+    mesh.castShadow = false
+    mesh.frustumCulled = true
+    registerAcrossWater(mesh, 'above')
+    this.group.add(mesh)
+    this.chunks.push({ mesh, cx, cz })
+  }
+
   private clear(): void {
+    this.worn.clear()
     this.ribbons?.drop()
     this.ribbons = undefined
     for (const c of this.chunks) {
@@ -314,7 +412,8 @@ export function ribbon(lines: readonly TrailLine[], ground: (x: number, z: numbe
   /** Also store the share of snow drawn at each point of a line, and how far along it the point is, for hoof marks. */
   snowAt?: (x: number, z: number) => number,
   /** And how hard the ground is there, stored with it. */
-  hardAt: (x: number, z: number) => number = () => 0): T.BufferGeometry {
+  hardAt: (x: number, z: number) => number = () => 0,
+  packedEdge?: (x: number, z: number) => number): T.BufferGeometry {
   const pos: number[] = [], nrm: number[] = [], trail: number[] = [], index: number[] = [], side: number[] = [], lies: number[] = []
   const e = 0.75
   for (const line of lines) {
@@ -325,11 +424,18 @@ export function ribbon(lines: readonly TrailLine[], ground: (x: number, z: numbe
     for (let i = 0; i < count; i++) {
       const a = Math.max(0, i - 1), b = Math.min(count - 1, i + 1)
       let tx = p[2 * b] - p[2 * a], tz = p[2 * b + 1] - p[2 * a + 1]
+      // On a tight, uneven rim the normals to adjacent segments can cross
+      // inside the strip. Radii keep both edges in the same angular order.
+      if (line.centre) {
+        tx = line.centre.z - p[2 * i + 1]
+        tz = p[2 * i] - line.centre.x
+      }
       const inv = 1 / (Math.hypot(tx, tz) || 1)
       tx *= inv; tz *= inv
       if (snowAt) {
         if (i) run += Math.hypot(p[2 * i] - p[2 * i - 2], p[2 * i + 1] - p[2 * i - 1])
-        const share = snowAt(p[2 * i], p[2 * i + 1]), hard = hardAt(p[2 * i], p[2 * i + 1])
+        const share = snowAt(p[2 * i], p[2 * i + 1])
+        const hard = (line.centre && packedEdge ? packedEdge : hardAt)(p[2 * i], p[2 * i + 1])
         lies.push(share, run, hard, share, run, hard, share, run, hard)
       }
       for (let s = -1; s <= 1; s++) {
@@ -339,8 +445,8 @@ export function ribbon(lines: readonly TrailLine[], ground: (x: number, z: numbe
         const ni = 1 / Math.sqrt(gx * gx + 1 + gz * gz)
         nrm.push(-gx * ni, ni, -gz * ni)
         // Ends taper so a line that stops does not end in a square cut.
-        const end = Math.min(1, Math.min(i, count - 1 - i) / 3 + 0.25)
-        trail.push(reach * s, line.wear * end * (line.along?.[i] ?? 1), line.half)
+        const end = line.centre ? 1 : Math.min(1, Math.min(i, count - 1 - i) / 3 + 0.25)
+        trail.push(reach * s, (line.centre ? 2 : 0) + line.wear * end * (line.along?.[i] ?? 1), line.half)
         if (withSide) side.push(-tz, tx)
       }
       if (i) {
