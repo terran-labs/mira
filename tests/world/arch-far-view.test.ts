@@ -10,6 +10,9 @@ import { mrt, output, uniform, velocity } from 'three/tsl'
 import { tileSize } from '../../shared/protocol'
 import { roomSeconds } from '../../src/core/clock'
 import { finishRift } from '../../src/world/riftTraffic/plan'
+import { inArchClearing } from '../../src/world/arch/archClearing'
+import { plantMarsRocks } from '../../src/world/terrain/marsRockLayout'
+import { HeightSampler } from '../../src/world/terrain/sampler'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { curveOffsetAt, updateCurve } from '../../src/world/curve'
 import { params, worldLavaAltitude } from '../../shared/params'
@@ -473,6 +476,8 @@ describe('world arch far world', () => {
         full.worldArch = real
         finishRift(full, Number(worldLavaAltitude.value))
         expect(full.riftStart).toMatchObject({ x: landing.x, z: landing.z })
+        const rocks = plantMarsRocks(full, new HeightSampler(full))
+        expect(rocks.some(r => r.solid && inArchClearing(real, wrapCoord(r.x - x, full.size), wrapCoord(r.z - z, full.size), r.radius))).toBe(false)
       }
       const dx = wrapCoord(real.pose.p[0] - x, w.size), dz = wrapCoord(real.pose.p[2] - z, w.size)
       const turn = Math.acos(Math.max(-1, Math.min(1, real.pose.n[0] * w.site.pose.n[0] + real.pose.n[2] * w.site.pose.n[2]))) * 180 / Math.PI

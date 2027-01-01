@@ -229,20 +229,22 @@ async function survey(args: string[]) {
     const data = asPlayed(generateTerrain(seed, archWorldSettings(world))), sea = archWorldSea(world)
     const ground = archGroundOf(data, sea)
     const { result: found, ms: search } = time(() => archSiteSearch(ground, recipe, seed))
-    if (recipe === 'ares') {
-      data.worldArch = found.site
-      const { finishRift } = await import('../../../src/world/riftTraffic/plan')
-      finishRift(data, sea.level)
-    }
-    const { site, distance, pass } = found, current = describe(ground, found), { turn } = current
+    const { site, distance, pass } = found
     const control = probe(ground, recipe, seed, 'control')
     if (JSON.stringify(control?.site) !== JSON.stringify(site)) throw Error('Search control differs on ' + name)
     // Measure the same trial everywhere to identify unintended moves if the recipe guard were omitted.
     const { result: ahead, ms: forward } = time(() => probe(ground, recipe, seed, 'forward'))
     const next = cases.has(name) ? time(() => probe(ground, recipe, seed, 'next', site.pose.p)) : null
     const moved = !!ahead && JSON.stringify(ahead.site.pose) !== JSON.stringify(site.pose)
+    if (recipe === 'ares') {
+      data.worldArch = site
+      const { finishRift } = await import('../../../src/world/riftTraffic/plan')
+      finishRift(data, sea.level)
+    }
+    const played = data.riftStart ? { ...ground, landing: data.riftStart } : ground
+    const current = describe(played, found), { turn } = current
     function check(site: ArchSite, original = false) {
-      const local = { ...data, worldArch: site }, g = { ...ground }
+      const local = { ...data, worldArch: site }, g = { ...played }
       if (sea.frozen) {
         const leads = new LeadKeeper()
         leads.sync(local, 1, true)

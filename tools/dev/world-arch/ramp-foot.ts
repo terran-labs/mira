@@ -71,6 +71,11 @@ for (const name of worlds) {
   const settings = archWorldSettings(world), data = asPlayed(generateTerrain(world.seed, settings))
   const land = archGroundOf(data, flood ? { level: 30, frozen: false } : archWorldSea(world))
   const site = archSite(land, recipe, world.seed), { p, n } = site.pose
+  if (recipe === 'ares') {
+    data.worldArch = site
+    const { finishRift } = await import('../../../src/world/riftTraffic/plan')
+    finishRift(data, archWorldSea(world).level)
+  }
   if (flood && !site.wet) throw Error('The flooded coast must exercise both causeways')
   const ground = (x: number, z: number) => land.heightAt(p[0] + x * n[2] + z * n[0], p[2] - x * n[0] + z * n[2]) - archSillY(site)
   const shape = buildArchShape(0, { look: settings.look, designation: 'MIRA', wet: site.wet, ground })
@@ -135,8 +140,3 @@ for (const [label, heights] of Object.entries({ before, after })) {
 console.log('Banks exposed', banks.filter(d => d < 0).length, 'of', banks.length, 'on', exposed.size, 'worlds, least depth', Math.min(...banks), 'm')
 console.log('Loose patches', patches.length, 'on', loose.size, 'worlds, worst height', Math.max(0, ...patches), 'm')
 console.log('Ramps changed', changed, 'of', after.length, 'deepest foot including banks', deepest.toFixed(3), 'm below lowest ground at', where)
-  if (recipe === 'ares') {
-    data.worldArch = site
-    const { finishRift } = await import('../../../src/world/riftTraffic/plan')
-    finishRift(data, archWorldSea(world).level)
-  }

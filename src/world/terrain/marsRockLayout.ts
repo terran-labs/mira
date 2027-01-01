@@ -12,7 +12,8 @@ import { clearsWater } from './rockWater'
 import { wrapCoord } from '../../../shared/wrap'
 import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
-import { laidOnce, madeGround, settled } from './madeGround'
+import { inArchClearing } from '../arch/archClearing'
+import { laidOnce, madeGround, settled, someOf } from './madeGround'
 import { fbm, hash2, subSeed } from './noise'
 import { PAD_SURFACE_RADIUS, ROAD_FLAT_HALF } from './roadConstants'
 import { baselineTerrainOf } from './roads'
@@ -96,7 +97,13 @@ function filterMarsRocksForFinalRoads(
 /** A Mars world's loose rocks, on its ground as it now is (madeGround.ts). `unfiltered` keeps those a finished road runs into. */
 export function plantMarsRocks(data: TerrainData, now: HeightSampler, options?: { unfiltered?: boolean }): MarsRock[] {
   const laid = laidOnce(now, options?.unfiltered ? 'mars rocks, all' : 'mars rocks', () => layMarsRocks(data.made ?? data, madeGround(now), options))
-  return settled(now, 'mars rocks', laid, MARS_ROCK_ROAD_CLEAR)
+  const rocks = settled(now, 'mars rocks', laid, MARS_ROCK_ROAD_CLEAR)
+  // The cave pass can have planted these before the ring had a site. Clear them
+  // here so the solids and the visible rocks follow a ring that moves as well.
+  const site = data.worldArch
+  if (!site) return rocks
+  const [x, , z] = site.pose.p
+  return someOf(rocks, r => !inArchClearing(site, wrapCoord(r.x - x, data.size), wrapCoord(r.z - z, data.size), r.radius))
 }
 
 /**
