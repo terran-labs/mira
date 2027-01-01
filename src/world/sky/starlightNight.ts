@@ -41,7 +41,7 @@ export function starlightKeyDirection(sunAzimuthDeg: number, hour: number, out: 
   return out
 }
 
-/** Crisp silver-white directional starlight key tint for sunlit-style nocturnal relief (#808). */
+/** Silver-blue cross-light on the ridges (#1844). */
 export const STARLIGHT_KEY_TINT: Readonly<RGB> = [0.69, 0.82, 1.0]
 /** Deep nocturnal indigo hemisphere fill tint for cool shadow separation (#808). */
 export const STARLIGHT_AMBIENT_TINT: Readonly<RGB> = [0.26, 0.36, 0.62]
@@ -75,7 +75,7 @@ export const STARLIGHT_AMBIENT_LUM = luminance(STARLIGHT_AMBIENT_TINT as RGB)
  * the key and the fill on open, level ground. A ridge can interrupt the key.
  */
 export const STARLIGHT_EXPOSED_TARGET = 0.50
-export const STARLIGHT_KEY_SHARE = 0.84
+export const STARLIGHT_KEY_SHARE = 0.78
 /** Reference `sun.nightSkyFill` on ordinary worlds (Obsidian raises it for black glass). */
 const DEFAULT_NIGHT_SKY_FILL = 0.38
 /** Smooth knee width (in exposed ground units at brightness = 1) when the twilight fill engages. */
