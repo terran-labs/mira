@@ -234,12 +234,32 @@ function setupPanel(opts: {
   }
   const panel = new PlayerPanel(host as never, () => sidebar as never, actions)
   panel.setRoster(() => roster)
-  return { panel, anchor, roster }
+  return { panel, anchor, roster, actions }
 }
 
 afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+it.each([2, 0xff00])('offers personal Unmute for player %i without host privileges', id => {
+  const { panel, anchor, roster, actions } = setupPanel({ canReport: false })
+  const player = roster.find(p => p.id === id)!
+  player.muted = true
+  actions.muteForMe = vi.fn()
+  actions.muteForAll = vi.fn()
+  panel.pick(id, anchor as never)
+  const root = panel.element as unknown as FakeElement
+  const button = root.querySelector('[data-mute="me"]')!
+  expect(button.textContent).toBe('Unmute')
+  button.click()
+  expect(actions.muteForMe).toHaveBeenCalledWith(id, false)
+  expect(actions.muteForAll).not.toHaveBeenCalled()
+  player.muted = false
+  panel.update(roster, () => anchor as never)
+  expect(button.getAttribute('aria-pressed')).toBe('false')
+  expect(button.textContent).not.toBe('Unmute')
+  panel.close(false)
 })
 
 describe('PlayerPanel dark-gated Report UI (#249 Part 2)', () => {

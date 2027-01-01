@@ -26,6 +26,7 @@ import { chatLink } from './chatLink'
 import { params } from '../../../shared/params'
 import { touchLeftHanded as leftHanded } from '../TouchPreferences'
 import { keycap } from '../keycap'
+import { SPEAKER_ICON, SPEAKER_MUTED_ICON } from '../muteToggle'
 import './chat.css'
 
 /** What the card needs from the shell: a place in the stack, and the panels. */
@@ -42,6 +43,8 @@ export interface ChatHost {
   drive(): void
   /** True while the sidebar is showing. */
   panelsOpen(): boolean
+  /** Show or clear this player's personal mute confirmation. */
+  muteNotice(id: number, message?: string): void
 }
 
 export interface ChatCardOptions {
@@ -165,6 +168,7 @@ export class ChatCard {
     this.status = q('.chat-status')
     this.strip.className = 'chat-strip'; this.strip.setAttribute('aria-hidden', 'true')
     this.menu.className = 'chat-menu'; this.menu.setAttribute('role', 'menu'); this.menu.hidden = true
+    this.menu.dataset.glassSurface = 'scroll'
     this.live.className = 'chat-live'; this.live.setAttribute('aria-live', 'polite'); this.live.setAttribute('aria-atomic', 'false')
     // Its own place, apart from the controls help (chat.css): upper right on a desktop while
     // driving (the owner, 25 November 2026), where nothing else is drawn then.
@@ -279,12 +283,11 @@ export class ChatCard {
     window.addEventListener('keydown', (e) => this.onKey(e), { signal, capture: true })
     // The speaker's vehicle label (src/ui/nameplates) lights up for a moment with a speech mark.
     window.addEventListener(CHAT_SPEAK_EVENT, (e) => this.markSpeaker((e as CustomEvent<{ id: number }>).detail.id), { signal })
-    window.addEventListener('pointerdown', (e) => {
-      if (!this.menu.hidden && !this.menu.contains(e.target as Node)) {
-        this.menu.hidden = true
-        this.menuAnchor = null
-      }
-    }, { signal })
+    const closeOutside = (e: Event) => {
+      if (!this.menu.hidden && !this.menu.contains(e.target as Node)) this.closeMenu(false)
+    }
+    window.addEventListener('pointerdown', closeOutside, { signal, capture: true })
+    window.addEventListener('focusin', closeOutside, { signal })
     // The card opening, closing or coming into view: draw the log, and the lines count as read.
     const watch = new MutationObserver(() => this.onShown())
     watch.observe(this.card, { attributes: true, attributeFilter: ['class'] })
@@ -440,6 +443,7 @@ export class ChatCard {
     this.menu.hidden = true
     const anchor = this.menuAnchor
     this.menuAnchor = null
+    anchor?.setAttribute('aria-expanded', 'false')
     if (restoreFocus && anchor?.isConnected) anchor.focus()
   }
 
@@ -787,11 +791,9 @@ export class ChatCard {
     row.className = `chat-line${line.system ? ' is-system' : ''}${line.bot ? ' is-bot' : ''}${line.mine ? ' is-mine' : ''}${fresh ? ' is-new' : ''}`
     row.dataset.seq = String(line.seq)
     const inLog = tag === 'li'
-    const content = inLog ? row : document.createElement('div')
-    if (!inLog) {
-      content.className = 'chat-bubble-content'
-      row.append(content)
-    }
+    const content = document.createElement('div')
+    content.className = inLog ? 'chat-message' : 'chat-bubble-content'
+    row.append(content)
     if (line.system) { content.textContent = line.text; return row }
     // In the log the name opens the mute menu; over the game (the strip) it is plain text, as
     // the strip takes no touches.
@@ -799,6 +801,7 @@ export class ChatCard {
     if (name instanceof HTMLButtonElement) {
       name.type = 'button'; name.title = line.mine ? '' : `Options for ${line.name}`
       if (line.mine) name.disabled = true
+      else { name.setAttribute('aria-haspopup', 'menu'); name.setAttribute('aria-expanded', 'false') }
     }
     name.className = 'chat-name'; name.dataset.from = String(line.from); name.dataset.name = line.name
     name.style.color = legibleTint(line.color)
@@ -807,14 +810,15 @@ export class ChatCard {
     name.append(...markedName({ name: line.name, bot: line.bot, color: line.color, role: line.role }, line.mine ? 'You' : line.name))
     content.append(name)
     const text = document.createElement('span'); text.className = 'chat-text'; text.textContent = line.text
+    content.append(text)
+    if (!inLog) return row
     const safeDate = Number.isFinite(line.wall) ? new Date(line.wall) : new Date(0)
     const validWall = !Number.isNaN(safeDate.getTime())
     const formattedTime = validWall ? timeOf(safeDate.getTime()) : ''
     const time = document.createElement('time'); time.className = 'chat-time'
     if (validWall) time.dateTime = safeDate.toISOString()
     time.textContent = formattedTime
-    content.append(text, time)
-    row.title = formattedTime
+    row.append(time)
     return row
   }
 
@@ -828,12 +832,25 @@ export class ChatCard {
 
   /** Mute or unmute one player's lines, on this screen only, for this visit. */
   private showMenu(id: number, anchor: HTMLElement, label: string): void {
+    this.closeMenu(false)
     const muted = this.options.channel.muted.has(id)
     const item = document.createElement('button'); item.type = 'button'; item.setAttribute('role', 'menuitem')
-    item.textContent = muted ? `Unmute ${label}` : `Mute ${label}`
-    item.addEventListener('click', () => { this.options.channel.mute(id, !muted); this.closeMenu(true) })
+    item.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${muted ? SPEAKER_ICON : SPEAKER_MUTED_ICON}"/></svg>`
+    const action = document.createElement('span')
+    action.textContent = muted ? `Unmute ${label}` : `Mute ${label}`
+    item.append(action)
+    item.addEventListener('click', () => {
+      this.closeMenu(false)
+      this.options.channel.mute(id, !muted)
+      this.host.muteNotice(id, muted ? undefined : `${label} muted. You can unmute them in the Players card.`)
+      // Muting rebuilds the log and removes the name that opened the menu.
+      const target = anchor.isConnected ? anchor : this.log
+      target.focus({ preventScroll: true })
+    })
     this.menu.replaceChildren(item)
     this.menuAnchor = anchor
+    anchor.setAttribute('aria-expanded', 'true')
+    this.menu.setAttribute('aria-label', `Options for ${label}`)
     const box = anchor.getBoundingClientRect()
     this.menu.hidden = false
     const menuBox = this.menu.getBoundingClientRect()
@@ -849,7 +866,7 @@ export class ChatCard {
       : Math.max(pad, Math.min(vh - menuH - pad, box.top - menuH - 4))
     this.menu.style.left = `${Math.round(left)}px`
     this.menu.style.top = `${Math.round(top)}px`
-    item.focus()
+    item.focus({ preventScroll: true })
   }
 
   private syncSend(): void {

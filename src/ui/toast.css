@@ -33,6 +33,16 @@
   opacity: 1;
 }
 
+/* Chat stays open after a mute. Let its confirmation through the phone panel's toast suppression. */
+html .mira-shell.exploration-ui.has-touch.has-inspector > .shell-toast.toast-stack:has(> [data-toast-key^="chat-mute-"]:last-child) {
+  opacity: 1;
+  top: var(--edge-top, max(20px, env(safe-area-inset-top)));
+  bottom: auto;
+  width: min(calc(100vw - 32px), 380px);
+  max-width: none;
+}
+.toast-stack .toast-line[data-toast-key^="chat-mute-"] .toast-content { display: block; white-space: normal; overflow-wrap: anywhere; }
+
 /* Desktop in play: sit below the centred world and heading line (.fh-top, y 34..46), matching shell.css. */
 .mira-shell.exploration-ui.is-playing:not(.has-touch, .has-match, .has-landmark-race) > .shell-toast.toast-stack {
   top: max(72px, env(safe-area-inset-top));
