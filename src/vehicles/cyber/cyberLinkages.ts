@@ -38,6 +38,8 @@ export interface LinkageFrame {
   readonly hubInset?: number
   /** Reference half-wheelbase for deterministic constructor placement before first setWheel(). */
   readonly hubZ?: number
+  /** Long-travel hardware on the mounted Behemoth. */
+  readonly bajaHardware?: boolean
 }
 
 /**
@@ -83,6 +85,39 @@ function unitAlongY(geo: T.BufferGeometry): T.BufferGeometry {
   geo.translate(0, 0.5, 0)
   geo.deleteAttribute('uv')
   return geo
+}
+
+/** Turn a part between the two joint planes. Shoulders at each end
+ * distinguish the collars from the moving piston and the narrower rod. */
+function turned(profile: [number, number][], sides = 8) {
+  const g = new T.LatheGeometry(profile.map(([r, y]) => new T.Vector2(r, y)), sides)
+  // Each end ring collapses onto its centre. Keep one triangle per sector there.
+  const indices = g.index!.array, keep: number[] = []
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = indices[i], b = indices[i + 1], c = indices[i + 2]
+    if (profile[a % profile.length][0] > 0) keep.push(a, b, c)
+  }
+  g.setIndex(keep)
+  g.deleteAttribute('uv')
+  return g
+}
+
+/** A continuous winding with its ends buried in the two spring seats.
+ * Build at the damper's normal aspect ratio so the wire is round at rest. */
+function bajaSpring() {
+  const path = []
+  for (let i = 0; i <= 84; i++) {
+    const t = i / 84, angle = t * Math.PI * 12
+    path.push(new T.Vector3(0.84 * Math.cos(angle), 6 * t, 0.84 * Math.sin(angle)))
+  }
+  const g = new T.TubeGeometry(new T.CatmullRomCurve3(path), 84, 0.15, 6)
+  const ends = Array.from(g.index!.array)
+  const tip = 84 * 7
+  for (let i = 1; i < 5; i++) ends.push(0, i, i + 1, tip, tip + i + 1, tip + i)
+  g.setIndex(ends)
+  g.scale(1, 1 / 6, 1)
+  g.deleteAttribute('uv')
+  return g
 }
 
 /** Closed multi-turn ribbed coil spring along +Y from 0 to 1, radius ~1 (scaled per instance). */
@@ -189,19 +224,20 @@ export function cyberWheelLinkPoints(
   const upperInAft: [number, number, number] = [wX, axle.upperInY, hub.z + ARM_SPLAY * 0.8]
   const upperOut: [number, number, number] = [kx, upperOutY, hub.z]
 
-  const lerp3 = (a: readonly [number, number, number], b: readonly [number, number, number]): [number, number, number] => [
-    a[0] + (b[0] - a[0]) * SHOCK_ON_ARM,
-    a[1] + (b[1] - a[1]) * SHOCK_ON_ARM,
-    a[2] + (b[2] - a[2]) * SHOCK_ON_ARM,
+  const lerp3 = (a: readonly [number, number, number], b: readonly [number, number, number], t: number): [number, number, number] => [
+    a[0] + (b[0] - a[0]) * t,
+    a[1] + (b[1] - a[1]) * t,
+    a[2] + (b[2] - a[2]) * t,
   ]
-  const shockBarFore = lerp3(lowerInFore, lowerOut)
-  const shockBarAft = lerp3(lowerInAft, lowerOut)
+  // Skew the Baja bridge forward so the damper passes ahead of the drive shaft.
+  const shockBarFore = lerp3(lowerInFore, lowerOut, frame.bajaHardware ? 0.31 : SHOCK_ON_ARM)
+  const shockBarAft = lerp3(lowerInAft, lowerOut, frame.bajaHardware ? 0.91 : SHOCK_ON_ARM)
   const shockFoot: [number, number, number] = [
     (shockBarFore[0] + shockBarAft[0]) * 0.5,
     (shockBarFore[1] + shockBarAft[1]) * 0.5,
     (shockBarFore[2] + shockBarAft[2]) * 0.5,
   ]
-  const shockTop: [number, number, number] = [wX, axle.shockTopY, hub.z - 0.04]
+  const shockTop: [number, number, number] = [wX, axle.shockTopY, hub.z - (frame.bajaHardware ? 0.23 : 0.04)]
   const shaftIn: [number, number, number] = [s * axle.diffHalfX, axle.diffY, hub.z]
   const shaftOut: [number, number, number] = [kx, hub.y, hub.z]
   const spindleOut: [number, number, number] = [hub.x - s * hubInset, hub.y, hub.z]
@@ -259,16 +295,23 @@ export class CyberLinkages {
       this.object.add(mesh)
       return mesh
     }
+    const baja = frame.bajaHardware
     this.arms = make(
-      unitAlongY(new T.BoxGeometry(1, 1, 1)),
+      baja ? turned([[0, 0], [0.62, 0], [0.64, 0.09], [0.5, 0.16], [0.5, 0.84], [0.64, 0.91], [0.62, 1], [0, 1]], 6)
+        : unitAlongY(new T.BoxGeometry(1, 1, 1)),
       mats.arm,
-      n * CYBER_ARMS_PER_WHEEL + this.axleCount * CYBER_SUBFRAME_ARMS_PER_AXLE,
+      n * CYBER_ARMS_PER_WHEEL + this.axleCount * CYBER_SUBFRAME_ARMS_PER_AXLE + (baja ? n * 2 : 0),
       'cyber-arms',
     )
-    this.shocks = make(unitAlongY(new T.CylinderGeometry(1, 1, 1, 8, 1)), mats.shock, n, 'cyber-shocks')
-    this.springs = make(buildCoilSpringGeometry(), mats.spring, n, 'cyber-springs')
+    const damper = baja ? turned([
+      [0, 0], [0.94, 0], [0.94, 0.08], [0.54, 0.09], [0.54, 0.19],
+      [2, 0.20], [2, 0.235], [1, 0.245], [1, 0.91], [2, 0.92], [2, 0.96], [1, 1], [0, 1],
+    ], 10) : unitAlongY(new T.CylinderGeometry(1, 1, 1, 8, 1))
+    this.shocks = make(damper, mats.shock, baja ? n * 2 : n, 'cyber-shocks')
+    this.springs = make(baja ? bajaSpring() : buildCoilSpringGeometry(), mats.spring, n, 'cyber-springs')
     this.shafts = make(
-      unitAlongY(new T.CylinderGeometry(1, 1, 1, 8, 1)),
+      baja ? turned([[0, 0], [1.33, 0], [1.33, 0.08], [0.91, 0.19], [0.91, 0.81], [1.33, 0.92], [1.33, 1], [0, 1]], 6)
+        : unitAlongY(new T.CylinderGeometry(1, 1, 1, 8, 1)),
       mats.shaft,
       n * CYBER_SHAFTS_PER_WHEEL + this.axleCount * CYBER_SUBFRAME_SHAFTS_PER_AXLE,
       'cyber-shafts',
@@ -342,15 +385,16 @@ export class CyberLinkages {
     const pts = cyberWheelLinkPoints(this.frame, w.side, hub, steer, this.restOverride)
     const k = index * CYBER_ARMS_PER_WHEEL
     // 0, 1: Lower wishbone legs (subframe clevises -> lower ball joint).
-    this.placePts(this.arms, k + 0, pts.lowerInFore, pts.lowerOut, 0.048, 0.032)
-    this.placePts(this.arms, k + 1, pts.lowerInAft, pts.lowerOut, 0.048, 0.032)
+    const baja = this.frame.bajaHardware
+    this.placePts(this.arms, k + 0, pts.lowerInFore, pts.lowerOut, baja ? 0.061 : 0.048, baja ? 0.051 : 0.032)
+    this.placePts(this.arms, k + 1, pts.lowerInAft, pts.lowerOut, baja ? 0.061 : 0.048, baja ? 0.051 : 0.032)
     // 2: Lower wishbone shock crossbar (bridges both lower legs directly under the coilover eye).
     this.placePts(this.arms, k + 2, pts.shockBarFore, pts.shockBarAft, 0.042, 0.030)
     // 3, 4: Upper wishbone legs (inner well wall -> upper ball joint).
     this.placePts(this.arms, k + 3, pts.upperInFore, pts.upperOut, 0.038, 0.026)
     this.placePts(this.arms, k + 4, pts.upperInAft, pts.upperOut, 0.038, 0.026)
     // 5: Vertical steering knuckle / upright (lower ball joint -> hub -> upper ball joint).
-    this.placePts(this.arms, k + 5, pts.lowerOut, pts.upperOut, 0.064, 0.068)
+    this.placePts(this.arms, k + 5, pts.lowerOut, pts.upperOut, baja ? 0.083 : 0.064, baja ? 0.088 : 0.068)
     // 6: Steered knuckle arm (rotates with `steer` around kingpin).
     this.placePts(this.arms, k + 6, pts.steerArmRoot, pts.tieOut, 0.036, 0.030)
 
@@ -362,13 +406,25 @@ export class CyberLinkages {
     // 2: Steering tie-rod (rack output -> steered knuckle arm tip).
     this.placePts(this.shafts, s + 2, pts.rackIn, pts.tieOut, 0.017)
 
-    // Coilover damper & ribbed spring from the lower shock crossbar midpoint up into the inner well wall.
+    // Coilover from the lower shock crossbar midpoint into the inner well wall.
     this.placePts(this.shocks, index, pts.shockFoot, pts.shockTop, 0.028)
     this.a.set(pts.shockFoot[0], pts.shockFoot[1], pts.shockFoot[2])
     this.b.set(pts.shockTop[0], pts.shockTop[1], pts.shockTop[2])
     this.c.lerpVectors(this.a, this.b, 0.22)
     this.e.lerpVectors(this.a, this.b, 0.94)
     this.place(this.springs, index, this.c, this.e, 0.054)
+    if (baja) {
+      // Two saddle brackets carry the remote canister just forward of
+      // the damper. Keep its axis parallel as the suspension strokes.
+      const base = this.arms.count - this.layout.length * 2 + index * 2
+      this.c.lerpVectors(this.a, this.b, 0.46)
+      this.e.copy(this.c).z -= 0.098
+      this.place(this.arms, base, this.c, this.e, 0.021, 0.026)
+      this.a.lerp(this.b, 0.79)
+      this.b.copy(this.a).z -= 0.098
+      this.place(this.arms, base + 1, this.a, this.b, 0.021, 0.026)
+      this.place(this.shocks, this.layout.length + index, this.e, this.b, 0.019)
+    }
 
     const axleIndex = Math.min(this.axleCount - 1, index >> 1)
     this.setAxleSubframe(axleIndex, hub.z, pts.axle)

@@ -59,7 +59,7 @@ export function buildCyberBehemothWheel() {
         [rim - 0.016, face + 0.012],
         [rim - 0.016, face + 0.008],
       ],
-      32
+      24
     )
     for (let k = 0; k < 6; k++) {
       const a = (k * tau) / 6

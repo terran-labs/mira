@@ -6,7 +6,7 @@ import { CyberSkin } from '../../src/vehicles/cyber/CyberSkin'
 import { CYBER_CONFIG } from '../../src/vehicles/cyber/params'
 import { loadCyberShape } from '../../src/vehicles/cyber/stockBase'
 import { lampPoseFor } from '../../src/vehicles/effects/lamps'
-import { detailDistances, type VehicleDetail } from '../../src/vehicles/skins/mergeStatic'
+import { detailDistances, mergedSurfaces, type VehicleDetail } from '../../src/vehicles/skins/mergeStatic'
 import { loadTrackPod } from '../../src/vehicles/trackPod'
 
 const { knobby, tracks, leviathan } = CYBER_CONFIG
@@ -35,7 +35,13 @@ it.each([knobby, tracks, leviathan])('keeps the cables and road beams on the act
     const truck = { config } as Cyber
     const front = Cyber.prototype.noseLocal.call(truck, new T.Vector3())
     const rear = Cyber.prototype.towHitchLocal.call(truck, new T.Vector3())
-    expect(hit(front.x, front.y, -1)).toBeCloseTo(front.z, 3)
+    const face = new T.Raycaster(new T.Vector3(0, front.y, -5), new T.Vector3(0, 0, 1))
+    const [nose] = face.intersectObject(near, true)
+    expect(nose.point.z).toBeCloseTo(front.z, 3)
+    // The grapple exits through flush steel, with no projecting plate.
+    const panel = nose.object as T.Mesh<T.BufferGeometry, T.Material>
+    const slot = panel.geometry.attributes.surfaceId.getX(nose.face!.a)
+    expect(mergedSurfaces.get(panel.material)?.[slot]).toBe(skin.mapGlbMaterial('CyberSteel'))
     expect(hit(rear.x, rear.y, 1)).toBeCloseTo(rear.z, 3)
     const pose = lampPoseFor('cyber', config)
     expect(pose.restHeight).toBeCloseTo(spec.baseRest + pose.y, 5)

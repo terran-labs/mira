@@ -1,12 +1,72 @@
 import { StockParts, type Point } from '../omega/stockGeometry'
-import { cowl, dark, nose, outer, roof, satin, steel, tail, trim, type Pair } from './variantPanels'
-import { offroadNoseAt as noseAt, OFFROAD_PROJECTOR, TRACK_LAMP_RISE } from './shape'
+import { cowl, dark, outer, peak, roof, satin, steel, tail, trim, type Pair } from './variantPanels'
+import { offroadNoseAt as noseAt, OFFROAD_PROJECTOR, ROOF_BAR_HEIGHT, TRACK_LAMP_RISE } from './shape'
 import { LEVIATHAN_CARRY } from './leviathanCarry'
 
 const head = 'CyberHeadLamp',
   rear = 'CyberTailLamp'
 
 const face = [-1, -0.67, 0, 0.67, 1]
+
+/** A low wedge bedded into the roof seam. The cap sweeps back at the
+ * pillars. The white optics share the headlight draw and its dimmer. */
+function roofBar(kit: StockParts, near: boolean) {
+  const h = roof(peak)
+  const lip = (x: number) => peak + 0.046 - Math.max(0, Math.abs(x) - 0.57) * 0.19
+  const xs = near ? [-0.744, -0.711, -0.57, 0.57, 0.711, 0.744] : [-0.72, 0.72]
+  kit.rings(
+    trim,
+    xs.map(x => {
+      const y = lip(x)
+      const top = h + ROOF_BAR_HEIGHT - (Math.abs(x) > 0.72 ? 0.012 : 0)
+      return [
+        [x, peak - 0.073, h - 0.012],
+        [x, y - 0.006, h - 0.009],
+        [x, y, h + 0.003],
+        [x, y, top - 0.006],
+        [x, y - 0.009, top],
+        [x, peak - 0.038, top - 0.004],
+        [x, peak - 0.071, h + 0.013],
+      ]
+    }),
+    0
+  )
+  const lens = (a: number, b: number) =>
+    kit.rings(head, [a, b].map(x => [
+      [x, lip(x) - 0.004, h + 0.008],
+      [x, lip(x) + 0.003, h + 0.008],
+      [x, lip(x) + 0.002, h + 0.035],
+      [x, lip(x) - 0.004, h + 0.035],
+    ]), 0)
+  if (!near) {
+    lens(-0.57, 0.57)
+    return
+  }
+  for (let i = -5; i < 5; i++) lens(i * 0.114 + 0.001, (i + 1) * 0.114 - 0.001)
+  lens(-0.699, -0.571)
+  lens(0.571, 0.699)
+}
+
+/** Forged bow shackle and horizontal pivot seated in a bumper pocket. */
+function rearShackle(kit: StockParts, x: number) {
+  const pin = 0.601, radius = 0.043
+  const bow: Point[][] = []
+  for (let i = -1; i <= 7; i++) {
+    const a = Math.max(0, Math.min(6, i)) * Math.PI / 6
+    const z = i < 0 || i > 6 ? pin : 0.552
+    bow.push(Array.from({ length: 6 }, (_, k): Point => {
+      const t = k * Math.PI / 3
+      const r = radius + 0.011 * Math.cos(t)
+      return [x + r * Math.cos(a), tail + 0.017 + 0.011 * Math.sin(t), z - r * Math.sin(a)]
+    }))
+  }
+  kit.rings('CyberRotor', bow, 70)
+  kit.rings(satin, [-0.066, 0.066].map(dx =>
+    Array.from({ length: 8 }, (_, k): Point => [
+      x + dx, tail + 0.017 + 0.015 * Math.cos(k * Math.PI / 4), pin + 0.015 * Math.sin(k * Math.PI / 4),
+    ])), 50)
+  kit.box(trim, [0.048, 0.076, 0.05], [x, tail + 0.047, pin], 0, [0, 0, 0], 0)
+}
 
 /** Sweep the optics, recesses and armour around the same two front corner
  * folds. End the skid inboard of the steered running gear. */
@@ -19,6 +79,7 @@ export function fascia(
   tracks: boolean,
   six: boolean
 ) {
+  roofBar(kit, near)
   // Keep the central winch at the same height. Pull the sides of the
   // bumper above the idler at simultaneous full rock, bump and lock.
   const rise = tracks ? TRACK_LAMP_RISE : 0
@@ -59,11 +120,12 @@ export function fascia(
     [0.017, h - 0.042 - 0.009 * Math.abs(x)],
     [0.014, h - 0.01],
   ])
-  ribbon(body, steel, face, h => [
-    [0.002, h - 0.058],
-    [0.015, 0.681 + rise],
-    [0.018, 0.669 + rise],
-    [0.05, 0.669 + rise],
+  // The grapple sits flush on the unbroken centre fold at noseAt(0).
+  ribbon(body, steel, face, (h, x) => [
+    [x ? 0.002 : 0, h - 0.058],
+    [x ? 0.015 : 0, x ? 0.681 + rise : 0.681],
+    [0.018, x ? 0.669 + rise : 0.669],
+    [0.05, x ? 0.669 + rise : 0.669],
     [0.043, h - 0.058],
   ])
   ribbon(kit, dark, face, () => [
@@ -149,13 +211,14 @@ export function fascia(
   for (const s of [-1, 1]) {
     kit.rings(
       trim,
-      (tracks ? [0.228, 0.475, 0.99] : [0.228, 0.677, 0.99]).map(x => {
+      [0.228, ...(near ? [0.342, 0.36, 0.51, 0.528] : []), 0.677, 0.99].map(x => {
         const cut = tracks ? 0 : Math.max(0, x - 0.677) * 0.34
+        const pocket = x === 0.36 || x === 0.51
         const depth = tracks ? 0.087 : 0.212
         return [
           [s * x, tail + 0.018 + cut, 0.664],
-          [s * x, tail + 0.005 + cut, 0.623],
-          [s * x, tail + 0.043 + cut, 0.521 + cut * 0.48],
+          [s * x, tail + (pocket ? 0.064 : 0.005) + cut, 0.623],
+          [s * x, tail + (pocket ? 0.074 : 0.043) + cut, 0.521 + cut * 0.48],
           [s * x, tail + depth, 0.525 + cut * 0.48],
           [s * x, tail + depth + 0.007, 0.661],
         ]
@@ -183,19 +246,11 @@ export function fascia(
         [0.048, 0.653 + rise],
       ])
     }
-    // Skid ribs follow its leading fold. The tow loops stay inside the
-    // approach angle and have open eyes even at an oblique camera angle.
+    // Skid ribs follow its leading fold. Keep the approach face clear.
     for (const x of [0.122, 0.236, 0.35]) {
       kit.box(dark, [0.039, 0.153, 0.011], [s * x, 2.574, 0.365], 0.003, [0.302, 0, 0], 0)
     }
-    for (const y of [2.722, tail + 0.047]) {
-      const role = tracks ? 'CyberRotor' : 'CyberAccent'
-      const x = s * (tracks ? 0.399 : 0.453),
-        z = y > 0 ? 0.482 : 0.556
-      for (const dx of [-0.049, 0.049]) kit.box(role, [0.022, 0.079, 0.092], [x + dx, y, z], 0.005)
-      kit.box(role, [0.118, 0.035, 0.024], [x, y, z - 0.046], 0.006)
-      kit.box(satin, [0.153, 0.054, 0.039], [x, y, z + 0.037], 0.007)
-    }
+    rearShackle(kit, s * 0.435)
   }
   for (const h of [0.439, 0.474, 0.509])
     ribbon(kit, trim, [-width, 0, width], () => [
@@ -207,11 +262,9 @@ export function fascia(
   for (let k = -4; k <= 4; k++)
     kit.box(trim, [0.007, 0.054, 0.088], [k * 0.103, noseAt(k * 0.103) - 0.097, 0.475], 0, [0, 0, 0], 0)
 
-  // Socket mouths are the actual cord origins, after the 6x6 carry.
+  // Tow hitch mouth at the actual cord origin after the 6x6 carry.
   const hitch = six ? 0.12 / LEVIATHAN_CARRY.elements[10] : 0.09
   const z = six ? 0.71 / LEVIATHAN_CARRY.elements[5] : 0.62
   band(satin, 0, 0.202, z, 0.113, hitch + 0.006, 0.171)
   band(dark, 0, 0.142, z, 0.066, hitch, 0.023)
-  kit.box(satin, [0.267, 0.045, 0.095], [0, nose - 0.027, 0.785], 0.012)
-  kit.box(dark, [0.213, 0.014, 0.049], [0, nose - 0.007, 0.785], 0.005)
 }

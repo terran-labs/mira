@@ -47,6 +47,7 @@ export const CYBER_HEIGHT = 1.7938
 // swept corners of the light bar. Both the lens and the beam read this.
 export const OFFROAD_NOSE = 2.80
 export const OFFROAD_TAIL = 2.84
+export const ROOF_BAR_HEIGHT = 0.048
 export const BAJA_TYRE_SCALE = 1.17
 export const BAJA_LIFT = 0.14
 export const TRACK_CHASSIS_LIFT = 0.125
@@ -87,7 +88,7 @@ export const OFFROAD_SHAPE: CyberShape = {
     { z: -OFFROAD_NOSE, belt: [0.67, 0.90], top: [0.67, 1.026], sill: 0.88 },
     { z: -2.56, belt: [1.00, 1.10], top: [1.00, 1.11], sill: 0.76 },
     { z: -2.18, belt: [1.06, 0.99], top: [0.954, 1.243] },
-    { z: -0.50, belt: [1.00, 1.03], top: [0.768, CYBER_HEIGHT] },
+    { z: -0.50, belt: [1.00, 1.03], top: [0.768, CYBER_HEIGHT + ROOF_BAR_HEIGHT] },
     { z: 0.858, belt: [1.00, 1.05], top: [0.866, 1.625] },
     { z: 2.38, belt: [1.05, 1.06], top: [0.976, 1.42] },
     { z: OFFROAD_TAIL, belt: [0.99, 1.06], top: [1, 1.358], sill: 0.74 },

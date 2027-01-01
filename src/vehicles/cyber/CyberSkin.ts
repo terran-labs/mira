@@ -820,7 +820,7 @@ export class CyberSkin implements BuggySkin {
     }
 
     this.warmTread()
-    this.mountLinkages()
+    this.mountLinkages(this.config === CYBER_CONFIG.knobby)
     this.applyTyreScales()
     this.mountSolarDraws()
     this.applyShowroomSafe()
@@ -894,7 +894,7 @@ export class CyberSkin implements BuggySkin {
   }
 
   /** The running gear for every Cyber configuration (including Tracks, #1269), in the wheels' group so it shares their level of detail. */
-  private mountLinkages(): void {
+  private mountLinkages(bajaHardware = false): void {
     const six = this.config === CYBER_CONFIG.leviathan
     const tracks = this.config === CYBER_CONFIG.tracks
     const knobby = this.config === CYBER_CONFIG.knobby
@@ -907,8 +907,9 @@ export class CyberSkin implements BuggySkin {
       archTopY: this.config === CYBER_CONFIG.standard ? 0.963 - this.shape.ground : six ? 0.50 : 0.40,
       hubInset: tracks ? 0.16 : 0.04,
       hubZ: this.shape.hub.z,
+      bajaHardware,
     }, {
-      arm: this.darkAlloy, shock: this.rotor, spring: this.springMat, shaft: this.darkAlloy,
+      arm: bajaHardware ? this.steel : this.darkAlloy, shock: this.rotor, spring: this.springMat, shaft: this.darkAlloy,
     })
     this.wheelsGroup.add(this.linkages.object)
   }

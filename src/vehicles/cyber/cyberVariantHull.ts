@@ -49,12 +49,13 @@ function frame(config: number) {
   const m = carry.elements
   const arch = cyberArches(config).map(({ points }, i) => {
     const path = points.map(([z, h]): Pair => [(m[14] - z) / m[10], h / m[5]])
-    // The forward run of the belt is exposed. Stop its wing at the bumper
-    // corner instead of extending a free-standing tab ahead of the pod.
-    if (tracks && !i) {
+    // End the front flare at the bumper, leaving the tire or idler exposed
+    // below it. The rear wheel openings keep their vertical mud guards.
+    if (!i) {
       const [y, h] = path[3],
         [end, low] = path[4]
-      path.splice(4, 2, [2.554, h + ((low - h) * (2.554 - y)) / (end - y)])
+      const tip = Math.min(end, 2.546)
+      path.splice(4, 2, [tip, h + ((low - h) * (tip - y)) / (end - y)])
     }
     return path
   })
@@ -138,6 +139,12 @@ function wings(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
         const a = path[Math.max(0, j - 1)],
           b = path[Math.min(path.length - 1, j + 1)]
         const angle = Math.atan2(b[1] - a[1], b[0] - a[0])
+        // Run both the rolled edge and its highlight in to the same
+        // narrow return. A full-width end cap reads as a hanging block.
+        if (i === 0 && j === path.length - 1) {
+          x = Math.min(x, 1.011) + Math.max(0, x - 1.011) * 0.12
+          d *= 0.25
+        }
         return [s * x, y - Math.sin(angle) * d, h + Math.cos(angle) * d]
       }
       const width = f.tracks ? 0.088 : f.six ? 0.078 : 0.085
@@ -221,7 +228,8 @@ function wings(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
   kit.box(dark, [f.tracks ? 0.996 : 1.1, 5.12, 0.108], [0, -0.028, 0.397], 0, [0, 0, 0], 0)
   // Inboard walls close the wheel tubs on the linkage seat line.
   for (const [a, b, h] of [
-    [-2.71, -0.892, 1.218],
+    // The tandem wheel tub sits below the aft end of the solar cassette.
+    [-2.71, -0.892, f.six ? 1.108 : 1.218],
     [1.36, 2.65, 0.992],
   ]) {
     kit.box(dark, [f.tracks ? 0.996 : 1.09, b - a, h - 0.438], [0, (a + b) / 2, (h + 0.438) / 2], 0, [0, 0, 0], 0)
@@ -234,8 +242,8 @@ function deck(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
   // A single folded surface, as on Standard. Separate vertical slat edges
   // alias to black stripes from the chase camera.
   if (near)
-    for (let i = 0; i < 52; i++) {
-      const y = tail + 0.057 + i * 0.037
+    for (let i = 0; i < 40; i++) {
+      const y = tail + 0.057 + i * 0.048
       slats.push([y - 0.009, 0], [y, 0.00018], [y + 0.009, 0])
     }
   slats.push([back - 0.004, 0])

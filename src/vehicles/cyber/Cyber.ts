@@ -570,7 +570,7 @@ export class Cyber extends Vehicle {
     return Math.max(-stations[0].z, stations[stations.length - 1].z)
   }
 
-  /** Physical front bumper nose tip (issue 474), at the centre of the front socket. */
+  /** Front cord origin on the centre crease of the flush stainless nose. */
   override noseLocal(out: THREE.Vector3): THREE.Vector3 {
     const is6x6 = this.build?.is6x6 ?? this.config === CYBER_CONFIG.leviathan
     if (this.config === CYBER_CONFIG.standard) return out.set(0, 0.535 - CYBER_SHAPE.ground, -CYBER_HALF_LENGTH)

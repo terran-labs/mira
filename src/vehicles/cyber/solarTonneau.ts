@@ -27,6 +27,7 @@
 import * as T from 'three/webgpu'
 import { defineParam } from '../../../shared/params'
 import { LEVIATHAN_CARRY } from './leviathanCarry'
+import { StockParts, type Point } from '../omega/stockGeometry'
 import { retire } from '../../core/retire'
 
 /** The Leviathan's unfolding solar array: 0 the plain tonneau, 1 the 3 x 3 book-fold array. */
@@ -112,6 +113,38 @@ const VAULT_DEPTH = 0.26
 const HOUSING = 0.18
 /** Slats in the roll-up cover. */
 const SLATS = 24
+
+/** The seat lands on the bed floor. Flip a smaller copy under the central
+ * page so the two boxed sections telescope between opposing flanges. */
+function liftPedestal() {
+  const parts = new StockParts(true)
+  const role = 'post'
+  const section = (w: number, l: number, h: number): Point[] => [
+    [-w, l - 0.023, h], [0.023 - w, l, h], [w - 0.023, l, h], [w, l - 0.023, h],
+    [w, 0.023 - l, h], [w - 0.023, -l, h], [0.023 - w, -l, h], [-w, 0.023 - l, h],
+  ]
+  parts.rings(role, [
+    section(0.238, 0.33, 0), section(0.238, 0.33, 0.09), section(0.23, 0.322, 0.12),
+    section(0.113, 0.172, 0.12), section(0.113, 0.172, 0.91),
+    section(0.124, 0.184, 0.93), section(0.124, 0.184, 1),
+  ], 0)
+  for (const side of [-1, 1]) {
+    // A triangular web on each outboard face carries lateral loads from the wings.
+    parts.rings(role, [-0.024, 0.024].map(z => [
+      [side * 0.11, z, 0.118], [side * 0.214, z, 0.118], [side * 0.11, z, 0.82],
+    ]), 0)
+    for (const end of [-1, 1]) {
+      parts.rings(role, [0.119, 0.176].map(h =>
+        Array.from({ length: 6 }, (_, i): Point => [
+          side * 0.183 + Math.cos(i * Math.PI / 3) * 0.021,
+          end * 0.258 + Math.sin(i * Math.PI / 3) * 0.021, h,
+        ])), 0)
+    }
+  }
+  const post = parts.build().children[0] as T.Mesh<T.BufferGeometry, T.Material>
+  post.material.dispose()
+  return post.geometry
+}
 
 /**
  * The page's geometry in its own frame: from x = 0 to w, z = 0 to l, top face at y = 0 and back at
@@ -279,10 +312,8 @@ export class SolarTonneau {
     tubGeo.computeVertexNormals()
     const tubMesh = new T.Mesh(tubGeo, this.mats.liner)
     tubMesh.name = 'cyber-solar-vault'
-    // Twin two-stage telescoping struts: an outer tube and an inner one each, instanced.
-    const cyl = new T.CylinderGeometry(1, 1, 1, 14, 1)
-    cyl.translate(0, 0.5, 0); cyl.deleteAttribute('uv')
-    this.struts = new T.InstancedMesh(cyl, this.mats.strut, 4)
+    const pedestal = liftPedestal()
+    this.struts = new T.InstancedMesh(pedestal, this.mats.strut, 4)
     this.struts.name = 'cyber-solar-struts'
     // The cover's slats: one unit-wide slat, ribbed by the gaps between them, scaled to the cover's width.
     const pitch = (this.len - 0.03 - PAGE_FRONT) / SLATS
@@ -296,9 +327,9 @@ export class SolarTonneau {
     const lipMesh = new T.Mesh(lip, this.mats.tonneau)
     lipMesh.scale.x = 2 * this.cover.half0 + 0.01
     lipMesh.name = 'cyber-solar-housing'
-    this.owned.push(tubGeo, cyl, slat, lip)
+    this.owned.push(tubGeo, pedestal, slat, lip)
     // Cast shadows ONLY from the unfolded 3x3 canopy backing; cells are coplanar with backing,
-    // slats/lip sit flush on the solid bed, tub is recessed inside, and struts are thin rods (#445).
+    // slats and lip sit flush on the bed, the lift sits under the panels (#445).
     for (const m of [this.backing, this.cells, this.struts, this.slats, tubMesh, lipMesh]) {
       m.castShadow = m === this.backing
       m.receiveShadow = true
@@ -375,15 +406,15 @@ export class SolarTonneau {
       this.m.compose(this.v.set(0, 0, z), this.q.identity(), this.s.set(hidden ? 0 : 2 * this.halfAt(z) + 0.01, hidden ? 0 : 1, hidden ? 0 : 1))
       this.slats.setMatrixAt(k, this.m)
     }
-    // The struts: from the vault's floor to the bottom page, under its two quarter lines; each an
-    // outer tube carrying the lower half and a slimmer inner one the upper.
-    const top = this.baseY(safeT) - THICK, span = Math.max(0, top + VAULT_DEPTH)
+    // The floor and the underside of the centre panel set both ends of
+    // the lift. Keep the upper section engaged as the stack rises.
+    const top = this.baseY(safeT) - THICK - 0.0008, span = Math.max(0, top + VAULT_DEPTH)
     let k = 0
     for (const x of [-w4(this.w), w4(this.w)]) {
       const z = PAGE_FRONT + this.l / 2
-      this.m.compose(this.v.set(x, -VAULT_DEPTH, z), this.q.identity(), this.s.set(0.04, Math.max(1e-4, span * 0.55), 0.04))
+      this.m.compose(this.v.set(x, -VAULT_DEPTH, z), this.q.identity(), this.s.set(1, Math.max(1e-4, span * 0.54), 1))
       this.struts.setMatrixAt(k++, this.m)
-      this.m.compose(this.v.set(x, -VAULT_DEPTH + span * 0.5, z), this.q.identity(), this.s.set(0.026, Math.max(1e-4, span * 0.5), 0.026))
+      this.m.compose(this.v.set(x, top, z), this.q.set(1, 0, 0, 0), this.s.set(0.78, Math.max(1e-4, span * 0.52), 0.78))
       this.struts.setMatrixAt(k++, this.m)
     }
     this.struts.visible = span > 0.02

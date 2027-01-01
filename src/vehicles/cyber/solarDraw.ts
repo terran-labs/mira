@@ -26,7 +26,7 @@ export function solarDraw(
     let source = part.geometry
     if (reduced) {
       if (part.name === 'cyber-solar-frame') source = new T.BoxGeometry(w, 0.005, l).translate(w / 2, 0, l / 2)
-      else if (part.name === 'cyber-solar-struts') source = new T.CylinderGeometry(1, 1, 1, 3, 1, true).translate(0, 0.5, 0)
+      else if (part.name === 'cyber-solar-struts') source = new T.CylinderGeometry(0.18, 0.24, 1, 4, 1, true).translate(0, 0.5, 0)
       else return
     }
     if (source.index) source = source.toNonIndexed()
