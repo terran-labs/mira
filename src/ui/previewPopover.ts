@@ -1,11 +1,11 @@
 import { CARD_CLOSE } from './cardClose'
-import { parsePreviewManifest } from './previewManifest'
+import { parseServedManifest } from './previewManifest'
 import './previewPopover.css'
 
 declare const __MIRA_COMMIT__: string | null
 
 export function mountPreviewBuild(lobby: HTMLElement, data: unknown): void {
-  const { commit, builtAt, features } = parsePreviewManifest(data)
+  const { commit, builtAt, features } = parseServedManifest(data)
   // A tab might have loaded its scripts just before the preview changed.
   if (__MIRA_COMMIT__ && !__MIRA_COMMIT__.startsWith(commit)) return
   const stamp = new Date(builtAt).toLocaleString('en-US', {

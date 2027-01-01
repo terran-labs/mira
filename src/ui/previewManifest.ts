@@ -7,6 +7,20 @@ function revision(value: unknown, field: string): string {
   return value
 }
 
+/** Legacy builds index all issues by number. merged[].issue only named the first issue on each tip. */
+export function parseServedManifest(value: unknown): PreviewManifest {
+  if (value && typeof value === 'object' && !('features' in value) && 'issues' in value && 'titles' in value) {
+    const { issues, titles } = value
+    if (issues && typeof issues === 'object' && !Array.isArray(issues) && titles && typeof titles === 'object') {
+      const features = Object.entries(issues).map(([id, sha]) => ({
+        issue: /^[1-9]\d*$/.test(id) ? Number(id) : NaN, title: (titles as Record<string, unknown>)[id], sha,
+      }))
+      return parsePreviewManifest({ ...value, features })
+    }
+  }
+  return parsePreviewManifest(value)
+}
+
 export function parsePreviewManifest(value: unknown): PreviewManifest {
   if (!value || typeof value !== 'object') throw Error('Expected a preview manifest object')
   const data = value as Partial<PreviewManifest>
@@ -26,5 +40,12 @@ export function parsePreviewManifest(value: unknown): PreviewManifest {
     if (typeof row.title !== 'string' || !row.title.trim()) throw Error(`Missing title for #${row.issue}`)
     return { issue: row.issue, title: row.title.trim(), sha: revision(row.sha, `#${row.issue}`) }
   })
+  if ('issues' in data) {
+    const map = data.issues
+    if (!map || typeof map !== 'object' || Array.isArray(map) || Object.keys(map).length !== seen.size
+      || features.some(f => (map as Record<number, unknown>)[f.issue] !== f.sha)) {
+      throw Error('The issues map and features disagree')
+    }
+  }
   return { base, commit, builtAt, features }
 }

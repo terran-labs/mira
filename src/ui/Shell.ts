@@ -3987,7 +3987,7 @@ export class Shell implements System {
     if (this.creationOpen) return
     // The rail handles navigation on its own buttons. This listener runs in capture
     // phase, before their Escape handler and before arrows can capture the cursor.
-    if (event.target instanceof Element && event.target.closest('.creator-portal, .wi-search-actions')) return
+    if (event.target instanceof Element && event.target.closest('.creator-portal, .wi-search-actions, .preview-issues')) return
     if (event.code === 'Escape' && event.target instanceof HTMLElement && this.guide.finder.element.contains(event.target)) {
       event.preventDefault(); event.stopImmediatePropagation()
       this.inspector.clearSearch()

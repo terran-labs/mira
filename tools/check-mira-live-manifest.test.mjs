@@ -50,6 +50,7 @@ test('uses every legacy issue as the baseline but requires features on new build
   assert.match(check(old, build).stderr, /#4/)
   assert.equal(check(old, build, '--shipped-in-base', '4').status, 0)
   assert.match(check(build, old).stderr, /features/)
+  assert.match(check({ ...old, features: [feature(1)] }, build).stderr, /disagree/)
 })
 
 test('generates a guarded candidate from merged revisions and rejects a tip outside the build', t => {

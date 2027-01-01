@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
-import { parsePreviewManifest } from '../src/ui/previewManifest.ts'
+import { parsePreviewManifest, parseServedManifest } from '../src/ui/previewManifest.ts'
 
 function issueIds(list) {
   if (list === undefined) return []
@@ -15,13 +15,7 @@ function issueIds(list) {
 function read(file, previous) {
   try {
     const data = JSON.parse(readFileSync(file, 'utf8'))
-    // The original preview indexed *all* issues by number. merged[].issue only held the first on each tip.
-    if (previous && data && !('features' in data) && data.issues && !Array.isArray(data.issues) && data.titles) {
-      data.features = Object.entries(data.issues).map(([id, sha]) => ({
-        issue: /^[1-9]\d*$/.test(id) ? Number(id) : NaN, title: data.titles[id], sha,
-      }))
-    }
-    return parsePreviewManifest(data)
+    return previous ? parseServedManifest(data) : parsePreviewManifest(data)
   } catch (e) { throw Error(`${file}: ${e.message}`) }
 }
 
