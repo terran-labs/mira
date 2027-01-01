@@ -1,5 +1,6 @@
 /** Private field survey for #1999. One seed per invocation. */
 import { writeFileSync } from 'node:fs'
+import { serialize } from 'node:v8'
 import { applyPlanet } from '../src/world/planets'
 import { snapSeaLevel } from '../src/world/seaLevel'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
@@ -51,6 +52,8 @@ for (const mix of process.env.MIX ? [process.env.MIX] : ['forest', 'garden', 'sw
   const roof = { x: wrap(x + 318 * dx + 58 * dz), z: wrap(z + 318 * dz - 58 * dx) }
   const sites = fireSites(s, liquid, banks, undefined, { grottos })
   const plantMs = round(performance.now() - time)
+
+  const packedKiB = Math.round(serialize(sites).length / 1024)
   const trees = sites.filter((p) => p.kind === 'araucaria' || p.kind === 'fern')
   const wrong = trees.filter(
     (t) => Math.min(fireSoilAt(s, t.x, t.z, false), fireSoilAt(s, t.x, t.z, true)) < FIRE_DRAWN_SOIL,
@@ -77,19 +80,22 @@ for (const mix of process.env.MIX ? [process.env.MIX] : ['forest', 'garden', 'sw
     const depth = (p: XZ) => b.surface - s.heightAt(p.x, p.z)
     const normal = { x: 0, y: 0, z: 0 }
     let maxDepth = 0,
+      wet = 0,
       band = 0
-    for (let a = -r; a <= r; a += cell)
-      for (let v = -r; v <= r; v += cell)
+    const limit = Math.floor(r / cell) * cell
+    for (let a = -limit; a <= limit; a += cell)
+      for (let v = -limit; v <= limit; v += cell)
         if (a * a + v * v <= r * r) {
           const t = depth(pos(a, v))
           maxDepth = Math.max(maxDepth, t)
+          if (t > 0) wet += cell * cell
           if (t >= 3 && t <= 8) band += cell * cell
         }
     // Measure one metre lanes across the gentle bank. A lane qualifies
     // only if every sampled face is shallow to and including 12 m depth.
     function transect(v: number) {
       let shore = Math.sqrt(r * r - v * v)
-      while (shore > 0 && depth(pos(shore, v)) < 0) shore -= .25
+      while (shore > 0 && depth(pos(shore, v)) < 0) shore -= 0.25
       let steep = 0,
         run = 0,
         reached = false
@@ -143,6 +149,7 @@ for (const mix of process.env.MIX ? [process.env.MIX] : ['forest', 'garden', 'sw
       x: b.x,
       z: b.z,
       radius: r,
+      wetRadius: round(Math.sqrt(wet / Math.PI)),
       depth: round(maxDepth),
       entry: pos(b.entry, 0),
       maxSlope: round(middle.steep),
@@ -161,6 +168,7 @@ for (const mix of process.env.MIX ? [process.env.MIX] : ['forest', 'garden', 'sw
     sites: sites.length,
     trees: trees.length,
     plantMs,
+    packedKiB,
     wrong: wrong.length,
     blocked: blocked.length,
     corridors: fireCountry.corridors.length,

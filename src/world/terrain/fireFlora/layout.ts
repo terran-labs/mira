@@ -378,7 +378,7 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
       if (!Number.isFinite(y) || y - baseLiquid(x, z) < FIRE_SEA_CLEARANCE) continue
       if (sampler.normalAt(x, z, normal).y < 0.85) continue
       if (country) {
-        const keep = .09 + .91 * nearDrive(x, z)
+        const keep = .057 + .943 * nearDrive(x, z)
         if (hash2(gx, gz, data.seed) >= keep * 4294967296) continue
       }
       const wCell = fireRegionWeightsAt(data, x, z)
@@ -414,9 +414,9 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
 
   // A deep has a designated patch of thin rock over its chamber of
   // roots. The ordinary footprint, soil and occupancy tests still apply.
-  for (const { root } of country?.deeps ?? []) {
+  for (const { root, a } of country?.deeps ?? []) {
     for (const [x, z] of [[0, 0], [-6, 3], [4, 6], [-5, -6], [7, -3], [1, -10], [-9, -1], [9, 5]]) {
-      plant(root.x + x, root.z + z, 'araucaria')
+      plant(root.x + z * a.dx + x * a.dz, root.z + z * a.dz - x * a.dx, 'araucaria')
     }
     groveSpace.register({ x: root.x, z: root.z, radius: 10.5, category: 'belt', clearance: 0 })
   }
