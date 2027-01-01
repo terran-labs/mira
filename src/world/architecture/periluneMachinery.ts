@@ -88,11 +88,13 @@ export class PeriluneMachinery {
   private attach(isDeck: boolean) {
     const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased())
     if (isDeck) {
-      // Round the vertical end face below the rolling surface. A
-      // compressed suspension should slide over the joint, not snag it.
-      const bevel = .18
-      this.world.createCollider(RAPIER.ColliderDesc.roundCuboid(bridge.half-bevel, .64-bevel, deckLength-bevel, bevel)
-        .setTranslation(0,-.64,0).setFriction(.95).setCollisionGroups(groups(GROUP_TERRAIN,GROUP_ALL)), body)
+      // Match the static road's welded top. A cuboid's end face can
+      // catch a compressed chassis and punt it upward at a flat seam.
+      const w = bridge.half, d = bridge.length/2
+      const vertices = new Float32Array([-w,0,d, w,0,d, w,0,-d, -w,0,-d])
+      const indices = new Uint32Array([0,1,2,0,2,3])
+      this.world.createCollider(RAPIER.ColliderDesc.trimesh(vertices,indices,RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+        .setFriction(.95).setCollisionGroups(groups(GROUP_TERRAIN,GROUP_ALL)), body)
     } else {
       // Like a tree trunk the arm pushes the chassis, never the suspension.
       this.world.createCollider(RAPIER.ColliderDesc.cuboid(sweeper.radius, .7, armHalf)
