@@ -105,6 +105,7 @@ import {
   TREE_GROUND, currentFootGround, plantFootColour, puddles, rootMixNode, seatDropNode, syncVegBlend, useMattePlantLighting, useRoughPlantLighting,
 } from './vegBlend'
 import { setSunWall } from '../sky/terminatorNodes'
+import { landSunlightHere } from '../weather/terrainShade'
 import { MIRE_LOOK } from '../weather/mireSporeVeil'
 import { aboveLiquid, flyReeds, mireFlyMaterial } from './mireFireflies'
 import { FireflyScare, applyFireflyParams, fireflies, fireflyMaterial } from './fireflies'
@@ -3174,15 +3175,19 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
       const blade = vSoil.w.lessThan(0)
       const upper = vMine.w.mul(2).sub(1).max(0).mul(vPack.z)
       const surface = field ? Fn(() => {
+        // A hill already blocks the sun that would cast the tuft's shadow.
+        const direct = landSunlightHere.toVar()
         const out = vec4(0).toVar()
         If(blade, () => {
-          const shade = clumpShadeNode(vPack.y, vPack.w)
-          const tint = mix(vSoil.xyz, vMine.xyz, vPack.x).mul(shade)
-          out.assign(vec4(mix(vSoil.xyz, tint, upper), vSoil.w.negate()))
+          // Start the clump shade at the bend too. In absolute height its
+          // darkest part would be buried in the lower half of a long blade.
+          const shade = clumpShadeNode(vPack.y.mul(upper), vPack.w.mul(vPack.z).mul(direct))
+          const col = mix(vSoil.xyz, vMine.xyz, upper.mul(vPack.x)).mul(shade)
+          out.assign(vec4(col, vSoil.w.negate()))
         }).Else(() => { out.assign(coverSurface) })
         return out
       })().toVar() : coverSurface
-      const tip = field ? blade.select(upper, vMine.w) : vMine.w
+      const tip = field ? blade.select(upper.mul(upper), vMine.w) : vMine.w
       material.colorNode = surface.xyz
       material.roughnessNode = surface.w
       if (deviceClassSync() !== 'desktop') useMattePlantLighting(material, tip)
