@@ -341,6 +341,34 @@ it('leaves the live whale alone during a forecast and forgets a site lost at the
   }
 })
 
+it('reveals the eye on the first night frame even if the warm draw saw noon at the same tick', () => {
+  const top = new THREE.Group(), family = new GreatWhales(data, top, true, sea)
+  const site = family.site!, time = 1080 + 37 - site.bearing * 13
+  const hour = sunTimeOfDay.value, length = sunDayLength.value
+  try {
+    sunDayLength.value = 0
+    sunTimeOfDay.value = (36 + hour - hourWhere(site.x, data.size, time)) % 24
+    const camera = new THREE.Vector3(site.x, 2, site.z)
+    family.update(sea, time, 0, camera, 1, [])
+    const adult = top.getObjectByName('Tropic whale 0')!
+    const eyeHeight = () => adult.getObjectByName('Far eye')!.getWorldPosition(new THREE.Vector3()).y
+    expect(eyeHeight()).toBeLessThan(sea.sea)
+    sunTimeOfDay.value = (sunTimeOfDay.value + 11) % 24
+    const seat = family.whereabouts('great-whale', time, sea)!.about!().seat!(time)
+    expect(seat.who).toBe(0)
+    camera.set(seat.places[0].x, 2, seat.places[0].z)
+    family.showVisit(camera, time)
+    expect(adult.visible).toBe(true)
+    expect(eyeHeight()).toBeGreaterThan(sea.sea)
+    family.update(sea, time, 0, camera, 1, [])
+    expect(eyeHeight()).toBeGreaterThan(sea.sea)
+  } finally {
+    sunDayLength.value = length
+    sunTimeOfDay.value = hour
+    family.dispose()
+  }
+})
+
 it('keeps foam during a hold without replaying an entry or frothing on pause', () => {
   const game = {}, splash = vi.fn(), foam = vi.fn(), top = new THREE.Group()
   const family = new GreatWhales(data, top, true, sea, game)
