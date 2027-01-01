@@ -7,6 +7,8 @@ const fixed = RAPIER.QueryFilterFlags.ONLY_FIXED | RAPIER.QueryFilterFlags.EXCLU
 export const gripGroups = groups(GROUP_WALKER, GROUP_TERRAIN | GROUP_BASE_GUARD)
 const up = new Vector3(0, 1, 0)
 const down = new Vector3(0, -1, 0)
+const reach = 1.55
+const capHeight = .56
 
 /** The capsule stays upright while the grip frame rotates beneath it. */
 export class Underside {
@@ -18,8 +20,8 @@ export class Underside {
   constructor(private readonly world: RAPIER.World, private readonly ray: RayCaster) {}
 
   catch(body: RAPIER.RigidBody, p: RAPIER.Vector, anchor: Vector3, heading: Vector3, cliff: Cliff) {
-    if (anchor.y <= p.y || anchor.distanceToSquared(p) > 1.56 ** 2) return false
-    const hit = this.ray.cast(this.world, p, up, 1.56, true, fixed, gripGroups, body)
+    if (anchor.y <= p.y || anchor.distanceToSquared(p) > reach ** 2) return false
+    const hit = this.ray.cast(this.world, p, up, reach, true, fixed, gripGroups, body)
     if (!hit || hit.normal.y > -.5 || Math.abs(p.y + hit.timeOfImpact - anchor.y) > .2) return false
     cliff.normal.copy(hit.normal).normalize()
     cliff.rise.copy(heading).projectOnPlane(cliff.normal).normalize()
@@ -33,13 +35,14 @@ export class Underside {
     // point to the upper cap traces an arc continuously onto the bevel.
     // Once above the rim, use the straight part of the capsule instead.
     const q = this.probe.copy(p)
-    q.y += .56
+    q.y += capHeight
     const closest = this.world.projectPoint(q, false, fixed, gripGroups, undefined, body)
     if (!closest) return false
     q.y = Math.max(p.y, Math.min(q.y, closest.point.y))
     const n = this.radial.subVectors(q, closest.point)
     const gap = n.length()
-    if (gap < .08 || gap > (this.active ? .85 : 1.02)) return false
+    // Retain the full catch range as the winch hands off to the grip.
+    if (gap < .08 || gap > reach - capHeight) return false
     n.divideScalar(gap)
     if (n.y > .45 || n.dot(cliff.normal) < .35) return false
     // Transport the input axes through vertical. World up crossed with

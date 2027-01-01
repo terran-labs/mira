@@ -40,7 +40,7 @@ function grapple(innerRadius: number) {
     rey.update(FIXED_DT, 1)
     return rey.body.translation()
   }
-  return { tick, anchor, crown, input: h.game.input.state, move, cliff: move.cliff, rescue, translate }
+  return { rey, tick, anchor, crown, input: h.game.input.state, move, cliff: move.cliff, rescue, translate }
 }
 
 it.each([0, 8])('stops a reeled grapple below the solid deck (inner radius %s)', inner => {
@@ -58,7 +58,7 @@ it.each([0, 8])('stops a reeled grapple below the solid deck (inner radius %s)',
 })
 
 it('crawls below the deck, rounds its rim once and clears the guard before landing', () => {
-  const { tick, crown, input, cliff, translate, rescue } = grapple(0)
+  const { rey, tick, crown, input, cliff, translate, rescue } = grapple(0)
   for (let i = 0; i < 80; i++) tick()
   const start = tick()
   input.x = 1
@@ -80,8 +80,9 @@ it('crawls below the deck, rounds its rim once and clears the guard before landi
     if (!over && -p.z < edge * .96) expect(p.y).toBeLessThan(bottom)
     if (over && -p.z < edge - 1 && p.y > deck.y) {
       input.y = 0
-      for (let j = 0; j < 60; j++) tick()
-      landed = tick().y > deck.y && !cliff.mode
+      for (let j = 0; j < 150 && !rey.wheelsGrounded; j++) tick()
+      const feet = tick()
+      landed = rey.wheelsGrounded > 0 && feet.y > deck.y && -feet.z < edge - 1 && !cliff.mode
       break
     }
   }
