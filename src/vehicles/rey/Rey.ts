@@ -308,8 +308,7 @@ export class Rey extends Vehicle {
    */
   private readonly poseOverlay = (): void => {
     this.gliderPose.apply(this.rig, this.gliderPitch)
-    if (this.movingExit) this.movingExit.layer()
-    else parkourFor.get(this)?.layer(this)
+    parkourFor.get(this)?.layer(this)
   }
   /** The wing as the cape sees it. One object, rewritten each frame. */
   private readonly gliderCloth = { deployed: false, swing: 0, bankRad: 0, pitchRad: 0 }
@@ -710,6 +709,14 @@ export class Rey extends Vehicle {
     const g = Math.max(0.5, Number.isFinite(rawG) && rawG > 0 ? rawG : worldGravity.value)
     const m = REY_MASS
 
+    const exit = this.movingExit
+    const diving = exit?.step(dt, g, this.groundedNow, v, this.game.input.state)
+    if (exit && this.movingExit) {
+      this.writer.applyImpulse(exit.impulse.multiplyScalar(m), true)
+      // Deploying underfoot is not a fresh request for the overhead wing.
+      this.gliderDeploy.special = this.input.special
+    }
+
     if (this.jumpCooldown > 0) this.jumpCooldown = Math.max(0, this.jumpCooldown - dt)
     if (this.towTimer > 0) this.towTimer = Math.max(0, this.towTimer - dt)
     if (this.autoBoardTimer > 0) this.autoBoardTimer = Math.max(0, this.autoBoardTimer - dt)
@@ -718,14 +725,6 @@ export class Rey extends Vehicle {
     if (this.gliderRecent > 0) this.gliderRecent = Math.max(0, this.gliderRecent - dt)
     if (this.wobble > 0) this.wobble = Math.max(0, this.wobble - dt / 0.7)
 
-    // The launch owns the foot impulses until touchdown or the ordinary board takes over.
-    const exit = this.movingExit
-    const diving = exit?.step(dt, g, this.groundedNow, v, this.game.input.state)
-    if (exit && this.movingExit) {
-      this.writer.applyImpulse(exit.impulse.multiplyScalar(m), true)
-      // Deploying underfoot is not a fresh request for the overhead wing.
-      this.gliderDeploy.special = this.input.special
-    }
     // Manual toggle (`Space` -> input.special) OR temporary auto-deploy for maglev cliff landings.
     // A board held overhead carries nothing: its pads and the rail guide wait until it comes down.
     const wantBoard = this.input.special || this.autoBoardTimer > 0
@@ -774,6 +773,14 @@ export class Rey extends Vehicle {
     this.wheelsGrounded = this.boardActive ? Math.min(2, supportCount) : this.groundedNow ? 2 : 0
     this.grab.step(dt, this.isWakeboarding && !this.groundedNow && this.tmpUp.y > .45,
       clearance - reyHoverHeight.value - .55, v.y - surfaceVy, g)
+    // Keep live contact probes, but do not apply walking brakes in flight.
+    if (diving && !isLiquid) {
+      this.ledge.reset()
+      this.stabilizeUpright(dt, 0, 14)
+      this.updateWaterWheelContract(Math.hypot(v.x, v.z))
+      return
+    }
+    if (diving) exit?.cancel()
     // A press on foot is the jump (and the vault, the wall run). Held on through the air it
     // stays that jump: the glider wants a press made in the air. Otherwise holding the key at
     // rest, the way every vehicle holds its brake, would hop him up and fly him away (#1019).
@@ -783,12 +790,6 @@ export class Rey extends Vehicle {
     // heading and turn the body to the wall underneath it.
     const cancel = this.boardActive || this.gliderOpen || this.towTimer > 0 || this.rig.object.parent !== this.object ||
       this.input.y < -.25 || this.tmpUp.y < .8 || jumpPressed || isLiquid
-    if (diving) {
-      this.ledge.reset()
-      this.stabilizeUpright(dt, 0, 14)
-      this.updateWaterWheelContract(Math.hypot(v.x, v.z))
-      return
-    }
     if (this.ledge.step(dt, this.body, p, v, fx, fz, g, m, cancel, this.groundedNow)) {
       const f = this.ledge.forward
       this.stabilizeUpright(dt, (fz * f.x - fx * f.z) * 9, 14)
@@ -1824,7 +1825,7 @@ export class Rey extends Vehicle {
       terrain: near ? this.footProbe : undefined,
       swimming: near && !showBoard && (this.terrain.liquidHeightAt?.(x, z, y) ?? -Infinity) > y - 0.55,
       reset: this.resetMotion,
-      overlay: this.poseOverlay,
+      overlay: this.movingExit?.layer ?? this.poseOverlay,
     } satisfies ReyPoseInput
     // Balance into the bend and show the lean across the rail, independently of the steering input.
     if (grinding) pose.steer = Math.max(-1, Math.min(1, this.grindTurn + this.railLean * 0.8))

@@ -58,10 +58,12 @@ async function drive(speed: number, ceiling = false) {
 const fast = ROOF_SPEED * 1.5
 const cruise = (ROOF_SPEED + MOVING_SPEED) / 2
 describe('moving Omega handoff', () => {
-  it('still parks an empty, solid truck at rest', async () => {
-    const d = await drive(0)
+  it.each([0, MOVING_SPEED * .85])('parks an empty, solid truck at %s m/s', async speed => {
+    const d = await drive(speed)
     try {
       const rey = d.swap('rey') as Rey
+      for (let i = 0; i < .8 / FIXED_DT; i++) d.tick()
+      expect(rey.rig.object.parent).toBe(d.game.scene)
       expect(rey.parkedSupport?.length).toBeGreaterThan(0)
       expect(d.omega.object.parent).toBe(d.game.scene)
       expect(d.omega.craft.driver.object.visible).toBe(false)
@@ -74,6 +76,8 @@ describe('moving Omega handoff', () => {
     try {
       const rey = d.swap('rey') as Rey
       expect(rey.parkedSupport).toBeUndefined()
+      const head = rey.rig.object.getObjectByName('rey-sculpt-head')!
+      const bounds = new T.Box3()
       let opened = false, inverted = false, dissolved = false, launch = 0
       for (let i = 0; i < 2 / FIXED_DT; i++) {
         d.tick()
@@ -83,6 +87,8 @@ describe('moving Omega handoff', () => {
         inverted ||= new T.Vector3(0, 1, 0).applyQuaternion(rey.rig.pelvis.quaternion).y < -.6
         dissolved ||= d.materialize.isMaterializing(d.omega)
         expect(d.omega.craft.roof.open).toBe(0)
+        rey.object.updateMatrixWorld(true)
+        expect(bounds.setFromObject(head, true).min.y).toBeGreaterThanOrEqual(0)
       }
       console.info({ speed, ceiling, opened, inverted, dissolved, launch, end: rey.body.linvel() })
       expect(launch).toBeGreaterThan(speed * .75)

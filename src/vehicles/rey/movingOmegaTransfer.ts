@@ -27,14 +27,14 @@ export function movingMove(world: RAPIER.World, terrain: Terrain, pose: PlayerSw
   rey: Rey, omega: Omega, entering: boolean): Move | null {
   const source = entering ? rey : omega
   const { position: p, linvel: v, rotation: q } = pose
-  if (!movingSpeed(pose) || !source.isLocal || source.zorbed || source.body.isKinematic()
+  if (!movingSpeed(pose) || !source.isLocal || source.zorbed || source.lifting || source.body.isKinematic()
     || !omega.craft.sculpted || omega.craft.level !== 0 || omega.underwaterSeal
     || (entering && rey.isGliding) || !Number.isFinite(p.x + p.y + p.z + v.x + v.y + v.z + q.x + q.y + q.z + q.w)
     || 1 - 2 * (q.x ** 2 + q.z ** 2) < .83
     || (terrain.liquidHeightAt?.(p.x, p.z, p.y) ?? -Infinity) > p.y - .55) return null
 
   if (!entering && Math.hypot(v.x, v.z) < ROOF_SPEED) return 'door'
-  const g = Math.max(1, -world.gravity.y)
+  const g = Math.max(.5, -world.gravity.y)
   const rise = entering ? 1.9 : ROOF_RISE
   const time = OPEN + Math.sqrt(2 * rise / g)
   const top = rise + 1.25 + Math.max(0, v.y) * time
@@ -106,7 +106,11 @@ export class MovingOmegaTransfer {
     this.time += dt
     const air = this.time - OPEN
     this.impulse.set(0, 0, 0)
-    if (air >= 0 && !this.launched) {
+    if (air < 0 && grounded) {
+      // Carry the weight through the seat until the feet push off. This keeps
+      // floor friction from braking the capsule while the panels are moving.
+      this.impulse.y = gravity * dt
+    } else if (air >= 0 && !this.launched) {
       this.launched = true
       if (this.move === 'door') {
         this.impulse.set(-6.4, 0, 0).applyQuaternion(this.omega.object.quaternion)
@@ -119,8 +123,9 @@ export class MovingOmegaTransfer {
         this.boarded = input.special = controls.special = true
       }
       // Offset only passive damping, never replace velocity lost to a collision.
-      this.impulse.x = v.x * .08 * dt
-      this.impulse.z = v.z * .08 * dt
+      const drag = this.rey.body.linearDamping() * dt
+      this.impulse.x = v.x * drag
+      this.impulse.z = v.z * drag
       return !this.boarded
     }
     if (this.touchdown >= 0) {
@@ -131,7 +136,7 @@ export class MovingOmegaTransfer {
   }
 
   /** Blend into the live gait before skinning. The camera and collider never somersault. */
-  layer(): void {
+  readonly layer = (): void => {
     const rig = this.rey.rig
     const air = this.time - OPEN
     const roof = this.move === 'roof'
@@ -143,28 +148,35 @@ export class MovingOmegaTransfer {
     const tuck = roof ? ease(air, .14, .42) : ease(air, .22, .44)
     const reach = spring * (1 - tuck)
     const offset = rig.object.position.set(...OMEGA_SEAT).multiplyScalar(1 - clear)
-    if (!roof) offset.x -= .36 * reach * (1 - clear)
-    offset.y -= .09 * reach
-    rig.object.rotation.set(0, roof ? TAU * ease(air, .15, .94) : 0, 0)
-    rig.pelvis.position.lerp(this.impulsePose.set(0, -.02 - (roof ? 0 : .31 * tuck), 0), weight)
+    // Lead with the shoulder through the door, or tuck forward of the fixed roof bow.
+    offset.z -= (roof ? .34 : .055) * reach
+    if (!roof) offset.x -= .26 * reach * (1 - clear)
+    const yaw = roof ? TAU * ease(air, .15, .94) : 1.32 * reach
+    rig.object.rotation.set(0, yaw, 0)
+    // Roll over the back of the shoulders. The head needs the full capsule height
+    // while inverted, then drop the hips as the feet come back under him.
+    const shoulder = ease(roll, 0, .15) * (1 - ease(roll, .27, .43))
+    const drop = roof ? 0 : .31 * tuck - .32 * shoulder + .23 * ease(roll, .37, .54)
+    rig.pelvis.position.lerp(this.hipTarget.set(0, -.02 - drop, 0), weight)
     // Pitch into the shoulder before ground contact, complete the turn on the ground.
     const pitch = roof ? -.18 * reach : -1.12 * spring - (TAU - 1.12) * roll
     const pelvis = rig.pelvis.rotation
-    pelvis.set(pitch + release * pelvis.x, (roof ? -.47 : .86) * reach + release * pelvis.y,
-      -.32 * reach + release * pelvis.z)
+    pelvis.set(pitch + release * pelvis.x, -.15 * reach + release * pelvis.y,
+      (roof ? -.16 : -.32) * reach + release * pelvis.z)
     this.bend(rig.torso, -.11 - .77 * tuck, .26 * reach, .38 * tuck, weight)
     this.bend(rig.head, .34 * reach - .54 * tuck, -.26 * reach, 0, weight)
+    const kick = ease(air, -.02, .14)
     for (const side of [-1, 1]) {
       const arm = side < 0 ? rig.leftArm : rig.rightArm
       const leg = side < 0 ? rig.leftLeg : rig.rightLeg
-      this.bend(leg.hip, 1.54 * (1 - spring) + (.31 - side * .46) * reach + (1.94 + side * .21) * tuck, 0, side * .18, weight)
-      this.bend(leg.knee, -1.58 + .84 * reach - .72 * tuck, 0, 0, weight)
-      this.bend(arm.shoulder, .82 + (side < 0 ? 1.68 : -.98) * reach, 0, side * (.17 + .51 * reach), weight)
+      this.bend(leg.hip, lerp(1.54, .31 - side * .46, kick) * (1 - tuck) + (1.94 + side * .21) * tuck, 0, side * .18, weight)
+      this.bend(leg.knee, -1.58 + .84 * kick * reach - .72 * tuck, 0, 0, weight)
+      this.bend(arm.shoulder, .82 + (side < 0 ? 1.68 : -.98) * reach * (roof ? kick : 1), 0, side * (.17 + .51 * reach), weight)
       this.bend(arm.elbow, .72 - .53 * reach + .61 * tuck, 0, 0, weight)
     }
   }
 
-  private readonly impulsePose = new T.Vector3()
+  private readonly hipTarget = new T.Vector3()
 
   private bend(joint: T.Object3D, x: number, y: number, z: number, weight: number) {
     joint.quaternion.slerp(this.target.setFromEuler(this.angles.set(x, y, z)), weight)
@@ -178,11 +190,12 @@ export class MovingOmegaTransfer {
     const root = rig.object
     root.position.set(...OMEGA_SEAT).multiplyScalar(ease(t, 0, .64))
     root.position.y += 1.96 * jump
+    root.position.z -= .34 * jump
     root.position.applyQuaternion(this.omega.object.quaternion).add(this.omega.object.position)
     root.quaternion.copy(this.omega.object.quaternion)
     root.rotateY(-.64 * jump)
     hoverboard.update(dt, false, 0, 0, 0)
-    rig.pelvis.position.copy(this.hips).lerp(this.impulsePose.set(0, -.02, 0), ease(t, 0, .3))
+    rig.pelvis.position.copy(this.hips).lerp(this.hipTarget.set(0, -.02, 0), ease(t, 0, .3))
     rig.transferJoints.forEach((joint, i) => joint.quaternion.copy(this.startAngles[i]))
     const w = ease(t, 0, .32)
     this.bend(rig.pelvis, 0, 0, 0, w)

@@ -28,7 +28,7 @@ import { MiraBuggy } from './MiraBuggy'
 import { Cyber, cyberBuildFor } from './cyber/Cyber'
 import { Omega } from './omega/Omega'
 import { Rey } from './rey/Rey'
-import { MovingOmegaTransfer, movingMove, movingSpeed } from './rey/movingOmegaTransfer'
+import { MOVING_SPEED, MovingOmegaTransfer, movingMove, movingSpeed } from './rey/movingOmegaTransfer'
 import { canTransfer, OmegaTransfer, ParkedOmega } from './rey/omegaTransfer'
 import { vehicleSpace } from './rey/vehicleSpace'
 import { seabedFloor, type Materialize } from './effects/Materialize'
@@ -424,8 +424,9 @@ export function createVehicleSwapper(
         pose ??= capturePlayerSwap(previous, game.world)
         const wasStanding = shouldHoldStandingSwap(previous, pose, Boolean(presentation?.wasHeld), false)
         const transferPair = (previous instanceof Rey && baseKind === 'omega') || (previous instanceof Omega && baseKind === 'rey')
-        let animateTransfer = transferPair && presentation?.permitted()
-          && canTransfer(pose, previous, terrain, presentation.wasHeld)
+        const coastLimit = previous instanceof Omega ? MOVING_SPEED : undefined
+        const calm = transferPair && presentation && canTransfer(pose, previous, terrain, presentation.wasHeld, coastLimit)
+        let animateTransfer = calm && presentation?.permitted()
         // The regular placement rule still supplies the floor and heading for the resting scan.
         const place = swapPlacement(pose, baseKind, terrain, cfg)
         const position = place.position
@@ -465,8 +466,7 @@ export function createVehicleSwapper(
           rotation.copy(mark.facing)
           if (effect) animateTransfer = mark.climb
         } else if (previous instanceof Omega && next instanceof Rey && presentation && !previous.underwaterSeal) {
-          const canExitParked = canTransfer(pose, previous, terrain, presentation.wasHeld)
-          const mark = canExitParked
+          const mark = calm
             ? vehicleSpace(game.world, terrain, previous, next, pose, position, rotation, true) : null
           if (mark?.climb) {
             position.copy(mark.at)
