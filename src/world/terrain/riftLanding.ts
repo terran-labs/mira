@@ -94,7 +94,7 @@ export function* surveyRift(data: TerrainData, sea: number) {
     return slope(eye, d + CHASE_STAND.behind - 105, base + 12 + rise + 8) < .48773258856586144
   }
 
-  function opening(read: Height, p: View, town: Point) {
+  function opening(read: Height, p: View, town: Point, surveyStride = 0) {
     const {x,z,dx,dz,d} = p
     const eye = read(x,z) + CHASE_STAND.up, run = d + CHASE_STAND.behind
     const offset = p.turn * CHASE_STAND.behind
@@ -107,11 +107,14 @@ export function* surveyRift(data: TerrainData, sea: number) {
       const across = side + offset
       const len = length2D(run, across), u = (run*dx - across*dz)/len, v = (run*dz + across*dx)/len
       const target = slope(eye,len,top)
-      for (let i = 2; i < len; i += 2) {
+      for (let i = 2; i < len; i += surveyStride || 2) {
         const wall = slope(eye,i,read(cx+u*i,cz+v*i))
         if (wall >= target) return 0
         gap = Math.min(gap,target-wall)
       }
+      // Rock occlusion is a veto, never part of the score. Only trace
+      // those rays once this landing has risen to the top of the list.
+      if (surveyStride) continue
       for (const rock of stones) {
         const a = wrapDelta(cx,rock.x,size), b = wrapDelta(cz,rock.z,size), along = a*u+b*v
         if (along <= 0 || along >= len || Math.abs(a*v-b*u) > rock.radius) continue
@@ -191,12 +194,13 @@ export function* surveyRift(data: TerrainData, sea: number) {
     length2D(wrapDelta(a.x,b.x,size),wrapDelta(a.z,b.z,size)) < 64
   // A finer survey revisits many of the same footprints on unchanged ground.
   const clearance=new Uint8Array((Math.floor(size/4)+1)**2)
-  for (const step of [24,48,16,20,28,36,4]) {
+  for (const step of [24,48,16,40,28,20,36,4]) {
     // Try independent shelves before probing every four metres. On
     // both final grids the common eight metre stride can miss the only
     // usable approach, even where the town and port already fit.
     const thorough = step === 36 || step === 4
     let attempts = 0
+    const surveyStride = step === 24 || step === 48 || step === 16 ? 2 : 8
     for (const destination of destinations(data,ground,reserved,step,clearance)) {
       const {town,ports,surveyed} = destination
       const approach = 'approach' in destination ? destination.approach : undefined
@@ -217,7 +221,7 @@ export function* surveyRift(data: TerrainData, sea: number) {
         // skyline with both residential shoulders behind the ground.
         const homesInView = homes(p,base)
         if (step === 24 && !surveyed && !homesInView) continue
-        const gap = opening(h,p,town)
+        const gap = opening(h,p,town,surveyStride)
         if (!gap) continue
         const left = flank(p,-1), right = flank(p,1)
         // One multiplayer heading for both screens. Keep the road and
@@ -246,7 +250,9 @@ export function* surveyRift(data: TerrainData, sea: number) {
         for (let l = -10; l <= 56; l += 2) {
           if (blocked(x+l*dx,z+l*dz,2)) { clear = false; break }
         }
-        if (!clear) continue
+        // Recheck the same axis used for ranking. The final heading is
+        // checked separately against the graded ground in valid().
+        if (!clear || !opening(h,{...p,turn:0},town)) continue
         const port = p.port
         const beside = places(p)
         if (!beside) continue

@@ -249,9 +249,13 @@ export function finishRift(data: TerrainData, sea: number, progress?: (stage: st
   progress?.('traffic')
   const began = performance.now()
   const deferred:Site[]=[]
+  let first = true
   while (!site.done) {
     data.riftStart = site.value.start
-    data.riftTraffic = planTraffic(data, site.value, deferred)
+    // Try the preferred junction on the finished grade. Predicting a
+    // failure here can send a good first choice to the back of the queue.
+    data.riftTraffic = planTraffic(data, site.value, first ? undefined : deferred)
+    first = false
     if (data.riftTraffic) break
     site = survey.next()
   }
