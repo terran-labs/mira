@@ -68,8 +68,10 @@ export interface UnderwaterScatter {
   middle: readonly [number, number, number]
   abyss: readonly [number, number, number]
 }
-/** A tropical sea's: bright green-cyan in the sunlit shallows (the shipped look of every sea). */
+/** A tropical sea's: bright green-cyan in the sunlit shallows. */
 export const TROPICAL_SCATTER: UnderwaterScatter = { shallow: [.045, .76, .66], middle: [.016, .18, .66], abyss: [.025, .031, .17] }
+/** Mire's green shallows deepen through jade into dark teal (#1816). */
+export const MIRE_SCATTER: UnderwaterScatter = { shallow: [.105, .57, .34], middle: [.026, .255, .18], abyss: [.009, .073, .065] }
 /**
  * A cold freshwater lake's (#762, #1328): clear sunlit glacial emerald-teal to slate-teal,
  * distinctly cooler and more mineral than tropical reef cyan while staying brightly readable at

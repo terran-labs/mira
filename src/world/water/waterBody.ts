@@ -13,11 +13,15 @@
 import { wrapDelta } from '../../../shared/wrap'
 import type { TerrainData } from '../terrain/generate'
 import type { LavaFeatures, LavaPool, LavaRiver } from '../terrain/lava'
-import { paletteFor } from '../terrain/palettes'
+import { LOOK_NAMES, paletteFor } from '../terrain/palettes'
 import { isLandlocked } from '../terrain/settings'
 import { isFreshwaterWorld } from '../terrain/worldTraits'
 import { inlandBodySalinity, resolveBiomeContext } from '../biomeCanon'
-import { GLACIAL_SCATTER, GLACIAL_WATER, TROPICAL_SCATTER, type UnderwaterScatter } from './waterEffectsMath'
+import { GLACIAL_SCATTER, GLACIAL_WATER, MIRE_SCATTER, TROPICAL_SCATTER, type UnderwaterScatter } from './waterEffectsMath'
+
+export function marineScatter(look: number): UnderwaterScatter {
+  return LOOK_NAMES[look] === 'swamp' ? MIRE_SCATTER : TROPICAL_SCATTER
+}
 
 export type WaterBodyKind = 'ocean' | 'lake' | 'tarn' | 'river' | 'pond' | 'lava'
 export type Rgb = readonly [number, number, number]
@@ -69,7 +73,7 @@ export function describeWaterBodies(data: WaterBodyWorld, sea: number, seaKind: 
   const fresh = isFreshwaterWorld(data)
   const marine = (): Pick<WaterBody, 'salinity' | 'shallowColor' | 'deepColor' | 'underwaterScatter' | 'calmness'> => ({
     salinity: 1, shallowColor: srgbToLinear(palette.seaShallow), deepColor: srgbToLinear(palette.seaDeep),
-    underwaterScatter: TROPICAL_SCATTER, calmness: 0,
+    underwaterScatter: marineScatter(s.look), calmness: 0,
   })
   const glacial = (): Pick<WaterBody, 'salinity' | 'shallowColor' | 'deepColor' | 'underwaterScatter' | 'calmness'> => ({
     salinity: 0, shallowColor: GLACIAL_WATER.shallow, deepColor: GLACIAL_WATER.deep, underwaterScatter: GLACIAL_SCATTER, calmness: 1,

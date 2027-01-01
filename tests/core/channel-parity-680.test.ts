@@ -24,6 +24,7 @@ import '../../src/world/sky/milkyWayParams'
 import '../../src/world/sky/skyPlanetAtlas'
 import '../../src/world/seabed/keelBend'
 import '../../src/world/murmur/params'
+import '../../src/world/water/params'
 import '../../src/world/water/spray'
 import '../../src/world/flora/wheelPrints'
 import '../../src/world/terrain/caves/caveBounce'
@@ -61,6 +62,16 @@ describe('beta and production channel default parity (#680)', () => {
       expect('betaDefault' in def, `${def.id} must not declare betaDefault`).toBe(false)
       expect(defaultForChannel(def, 'production'), def.id).toBe(def.default)
       expect(defaultForChannel(def, 'beta'), def.id).toBe(def.default)
+    }
+  })
+
+  it('registers a lit underwater view with a usable focus range on both channels (#1819)', () => {
+    for (const channel of ['production', 'beta'] as const) {
+      const value = (id: string) => Number(defaultForChannel(params.get(id)!.def, channel))
+      expect(value('water.nightLight')).toBeGreaterThan(0)
+      expect(value('post.underwaterFocus')).toBeGreaterThan(0)
+      expect(value('post.underwaterFocusWidth')).toBeGreaterThan(0)
+      expect(value('post.underwaterFocusFar')).toBeGreaterThan(value('post.underwaterFocusNear'))
     }
   })
 
