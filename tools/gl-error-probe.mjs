@@ -1,4 +1,5 @@
 // Run from a checkout with dependencies: tools/heavy.sh node tools/gl-error-probe.mjs [snapshot] [production|beta] [desktop|phone] [from-lobby]
+// Report only on Nexus: node tools/gl-error-probe.mjs SNAPSHOT beta desktop --ledger FILE [--backend webgl] [--smoke]
 //
 // GL errors and shaders built in play, which no other check sees. On WebGL 2 every GL call is
 // followed by getError, through loading, play, a quality change down and back up, four bots
@@ -25,6 +26,8 @@ import { chromium } from 'playwright-core'
 import { serveStable } from './serve-stable.mjs'
 import { checkProfile, PHONE } from './lib/phone-page.mjs'
 const dir = process.argv[2] ?? '.'
+const ledger = process.argv.includes('--ledger')
+  ? await (await import('./shader-ledger.mjs')).openLedger(process.argv.slice(2)) : null
 const host = process.argv[3] === "beta" ? "beta.localhost" : "127.0.0.1"
 if (process.argv[4] && !['desktop', 'phone'].includes(process.argv[4])) throw new Error(`the page is desktop or phone, not ${process.argv[4]}`)
 const phone = process.argv[4] === 'phone'
@@ -43,14 +46,16 @@ const LIMIT_MIN = process.env.MIRA_PROBE_AUTO ? 6 : 40
 setTimeout(() => { console.log(`GL ERROR PROBE: gave up after ${LIMIT_MIN} minutes`); process.exit(2) }, LIMIT_MIN * 60 * 1000).unref()
 let failed = false, unmeasured = false
 const app = await serveStable({ dir, port: 0 })
-const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
+let browser
+try {
+browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 if (process.env.MIRA_PROBE_AUTO) await autoPass()
-else for (const planet of planets) {
-for (const backend of backends) {
+else for (const planet of ledger?.planets ?? planets) {
+for (const backend of ledger ? [ledger.backend] : backends) {
 // GL error polling serializes the driver. Repeat the same route on a fresh
 // page with only the build hooks for pacing. Both passes enforce draw safety.
 let errorCounts
-for (const errorPass of backend === 'webgl' ? [true, false] : [false]) {
+for (const errorPass of !ledger && backend === 'webgl' ? [true, false] : [false]) {
 const label = (planets.length > 1 ? `${planet}/${backend}` : backend) + (errorPass ? '-errors' : '')
 const page = await browser.newPage(phone ? PHONE : { viewport: { width: 1440, height: 900 } })
 const before = loadavg()[0]
@@ -100,7 +105,8 @@ await page.addInitScript((pollGL) => {
 const errors = []
 page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
 page.on('pageerror', (e) => errors.push(e.message))
-await page.goto(`http://${host}:${app.server.address().port}/?planet=${planet}&seed=${seed}${fromLobby ? '' : '&autoplay=1'}&vehicle=${vehicle}&daydream=0${graphics}&room=glp2-${planet}-${backend}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
+const start = ledger?.start(planet) ?? { seed, vehicle }
+await page.goto(`http://${host}:${app.server.address().port}/?planet=${planet}&seed=${start.seed}${fromLobby ? '' : '&autoplay=1'}&vehicle=${start.vehicle}&daydream=0${graphics}&room=glp2-${planet}-${backend}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
 // window.mira exists before game.renderer does: without the `?.` this wait threw in its first second about
 // two runs in three ("Cannot read properties of undefined (reading 'backend')"), on a probe that gates production.
 await page.waitForFunction(() => window.mira?.game?.renderer?._pipelines, null, { timeout: 90000 })
@@ -134,6 +140,11 @@ console.log(`${label}: covered entry ${JSON.stringify({ route: fromLobby ? 'lobb
 const actualBackend = await page.evaluate(() => window.mira.game.renderer.backend.device ? 'webgpu' : 'webgl')
 if (actualBackend !== backend) throw new Error(`Expected ${backend}, got ${actualBackend}`)
 await checkProfile(page, phone, label)
+if (ledger) {
+  await ledger.visit(page, planet, errors)
+  await page.close()
+  continue
+}
 await page.evaluate(() => { window.__phase = 'entry dwell' })
 await page.waitForTimeout(26000)
 // Keep observing through all interactions. A dwell request may finish in a later phase.
@@ -241,8 +252,10 @@ await page.close()
 }
 }
 }
-await browser.close()
-await app.close?.()
+} finally {
+  try { await browser?.close() } finally { await app.close() }
+}
+if (ledger) { await ledger.save(); process.exit(0) }
 if (process.env.MIRA_PROBE_AUTO) { console.log('AUTO PASS: finished'); process.exit(0) }
 const verdict = probeVerdict(failed, unmeasured)
 console.log(verdict.marker)
