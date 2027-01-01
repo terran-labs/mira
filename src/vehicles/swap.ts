@@ -28,6 +28,7 @@ import { MiraBuggy } from './MiraBuggy'
 import { Cyber, cyberBuildFor } from './cyber/Cyber'
 import { Omega } from './omega/Omega'
 import { Rey } from './rey/Rey'
+import { MovingOmegaTransfer, movingMove, movingSpeed } from './rey/movingOmegaTransfer'
 import { canTransfer, OmegaTransfer, ParkedOmega } from './rey/omegaTransfer'
 import { vehicleSpace } from './rey/vehicleSpace'
 import { seabedFloor, type Materialize } from './effects/Materialize'
@@ -234,7 +235,7 @@ export function createVehicleSwapper(
   const cache = new Map<string, Vehicle>([[cacheKey(slot.current.kind, slot.current.config), slot.current]])
   let detach = attachEffects(slot.current)
   let disposed = false
-  let transfer: { look: OmegaTransfer; presentation: SwapPresentation } | null = null
+  let transfer: { look: OmegaTransfer | MovingOmegaTransfer; presentation: SwapPresentation } | null = null
   let parkedOmega: ParkedOmega | null = null
   let parkedOwner: Rey | Omega | null = null
   const cancelTransfer = () => {
@@ -439,7 +440,11 @@ export function createVehicleSwapper(
         const effect = presentation?.materialize
         let reenter: 'climb' | 'instant' | null = null
         let leaveParkedOmega = false
-        if (previous instanceof Rey && next instanceof Omega && parkedOmega && next === parkedOmega.omega && presentation) {
+        const pair = previous instanceof Rey && next instanceof Omega ? { rey: previous, omega: next, entering: true }
+          : previous instanceof Omega && next instanceof Rey ? { rey: next, omega: previous, entering: false } : null
+        const move = pair && presentation?.permitted() && !presentation.wasHeld
+          ? movingMove(game.world, terrain, pose, pair.rey, pair.omega, pair.entering) : null
+        if (previous instanceof Rey && next instanceof Omega && parkedOmega && next === parkedOmega.omega && presentation && !movingSpeed(pose)) {
           reenter = parkedOmega.canReenter(pose, terrain.wrapSize ?? 0)
         }
         if (reenter !== null && previous instanceof Rey && next instanceof Omega) {
@@ -451,7 +456,8 @@ export function createVehicleSwapper(
           const climb = !!(animateTransfer && effect && next instanceof Omega && next.craft.sculpted
             && next.craft.level === 0 && !next.underwaterSeal && !previous.isGliding && !previous.isHoverboarding)
           const mark = vehicleSpace(game.world, terrain, previous, next, pose, position, rotation, climb)
-          if (!mark) {
+          // A vault can only summon the truck on the rider's actual path.
+          if (!mark || (move && mark.at !== position)) {
             if (next !== parkedOmega?.omega) next.setParked(true)
             return previous
           }
@@ -487,7 +493,8 @@ export function createVehicleSwapper(
         } else {
           clearParkedOmega()
           if (previous instanceof Rey && next.getWaterWheels().length > 0) alignWheelSwap(previous, pose, terrain, position, rotation)
-          next.teleport(position, place.heading)
+          // Moving transfers initialise the cached body once at the outgoing pose.
+          if (!move) next.teleport(position, place.heading)
           next.setParked(false)
           next.snapPose(position, rotation)
           next.object.position.copy(position)
@@ -537,7 +544,12 @@ export function createVehicleSwapper(
           game.remove(previous, false)
           previous.setParked(true)
         }
-        if (leaveParkedOmega && previous instanceof Omega && next instanceof Rey) {
+        if (move && pair && presentation) {
+          const look = new MovingOmegaTransfer(game.scene, move, pair.rey, pair.omega, effect, pose)
+          transfer = { look, presentation }
+          parkedOwner = look.entering ? pair.omega : pair.rey
+          parkedOwner.onBoardingReset = clearAllParked
+        } else if (leaveParkedOmega && previous instanceof Omega && next instanceof Rey) {
           parkedOmega = new ParkedOmega(previous, game.world, game.scene, next, terrain)
           parkedOwner = next
           next.onBoardingReset = clearAllParked
@@ -572,9 +584,9 @@ export function createVehicleSwapper(
             next.onBoardingReset = clearAllParked
           }
         }
-        next.standHold = wasStanding || Boolean(transfer?.look.entering) || reenter !== null
+        next.standHold = !move && (wasStanding || Boolean(transfer?.look.entering) || reenter !== null)
         // A dismount already has a visible rider, and re-entering a parked Omega reuses it in place.
-        if (effect && !leaveParkedOmega && reenter === null && (!transfer || transfer.look.entering)) {
+        if (effect && !move && !leaveParkedOmega && reenter === null && (!transfer || transfer.look.entering)) {
           void effect.begin(next, { swap: transfer || pose.atRest ? 'resting' : 'moving' })
         }
         return next

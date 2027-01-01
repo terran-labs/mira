@@ -25,6 +25,7 @@
  *      landings and balanced rail grinds. See `boardPhysics.ts`, `railGrind.ts`, `boardGlider.ts`.
  */
 import * as THREE from 'three/webgpu'
+import type { MovingOmegaTransfer } from './movingOmegaTransfer'
 import { parkourFor } from './parkour'
 import { worldGravity } from '../../../shared/params'
 import { wrapDelta } from '../../../shared/wrap'
@@ -173,6 +174,16 @@ export class Rey extends Vehicle {
   get climbing(): boolean { return this.ledge.active }
   parkedSupport?: readonly RAPIER.Collider[]
   onBoardingReset?: () => void
+  movingExit?: MovingOmegaTransfer
+
+  beginMovingExit(exit: MovingOmegaTransfer): void {
+    this.movingExit = exit
+    this.resetRideFeel()
+    this.gliderPose.reset()
+    this.autoBoardTimer = this.maglevFlare = this.glideBlend = this.towTimer = 0
+    this.boardActive = this.groundedNow = false
+    this.resetMotion = true
+  }
   onParkedShift?: (dx: number, dz: number) => void
   private bodyWriter: BodyWriter | null = null
   private get writer(): BodyWriter {
@@ -297,7 +308,8 @@ export class Rey extends Vehicle {
    */
   private readonly poseOverlay = (): void => {
     this.gliderPose.apply(this.rig, this.gliderPitch)
-    parkourFor.get(this)?.layer(this)
+    if (this.movingExit) this.movingExit.layer()
+    else parkourFor.get(this)?.layer(this)
   }
   /** The wing as the cape sees it. One object, rewritten each frame. */
   private readonly gliderCloth = { deployed: false, swing: 0, bankRad: 0, pitchRad: 0 }
@@ -706,6 +718,14 @@ export class Rey extends Vehicle {
     if (this.gliderRecent > 0) this.gliderRecent = Math.max(0, this.gliderRecent - dt)
     if (this.wobble > 0) this.wobble = Math.max(0, this.wobble - dt / 0.7)
 
+    // The launch owns the foot impulses until touchdown or the ordinary board takes over.
+    const exit = this.movingExit
+    const diving = exit?.step(dt, g, this.groundedNow, v, this.game.input.state)
+    if (exit && this.movingExit) {
+      this.writer.applyImpulse(exit.impulse.multiplyScalar(m), true)
+      // Deploying underfoot is not a fresh request for the overhead wing.
+      this.gliderDeploy.special = this.input.special
+    }
     // Manual toggle (`Space` -> input.special) OR temporary auto-deploy for maglev cliff landings.
     // A board held overhead carries nothing: its pads and the rail guide wait until it comes down.
     const wantBoard = this.input.special || this.autoBoardTimer > 0
@@ -763,6 +783,12 @@ export class Rey extends Vehicle {
     // heading and turn the body to the wall underneath it.
     const cancel = this.boardActive || this.gliderOpen || this.towTimer > 0 || this.rig.object.parent !== this.object ||
       this.input.y < -.25 || this.tmpUp.y < .8 || jumpPressed || isLiquid
+    if (diving) {
+      this.ledge.reset()
+      this.stabilizeUpright(dt, 0, 14)
+      this.updateWaterWheelContract(Math.hypot(v.x, v.z))
+      return
+    }
     if (this.ledge.step(dt, this.body, p, v, fx, fz, g, m, cancel, this.groundedNow)) {
       const f = this.ledge.forward
       this.stabilizeUpright(dt, (fz * f.x - fx * f.z) * 9, 14)
