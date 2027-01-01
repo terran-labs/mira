@@ -48,6 +48,7 @@ export interface BiomeBannerOptions {
   guest?(recipe: RecipeId): string | undefined
   /** Optional custom CTA label for the primary arrival button (defaults to `'Start Beside Them'`). */
   meetLabel?(recipe: RecipeId): string | undefined
+  meetOnly?(): boolean
   /** The button to them, shown with that line: into the planet's own public world, whichever of its rooms has a seat. */
   meet?(recipe: RecipeId): void
   /** The name of that world, by the rooms the card knows to be full. */
@@ -216,7 +217,7 @@ export class BiomeBanner {
     this.dismissEntryStatus.addEventListener('click', () => {
       const button = this.entryNotice && this.controls.get(this.entryNotice.room)?.button
       this.clearEntryNotice()
-      const target = button && !button.disabled ? button : this.newWorld
+      const target = button && !button.disabled ? button : this.newWorld.hidden ? this.meet : this.newWorld
       target.focus()
     }, listeners)
     banner.addEventListener('keydown', event => {
@@ -394,7 +395,6 @@ export class BiomeBanner {
     this.meet.classList?.add('pc-enter')
     this.village.classList?.add('pc-enter')
     this.newWorld.classList?.add('pc-enter')
-    this.newWorld.hidden = false
     this.suggestion.textContent = suggestedName ?? ''
     this.resetDirectory()
     this.recipe = recipe
@@ -402,12 +402,13 @@ export class BiomeBanner {
     const guest = this.options.guest?.(recipe)
     this.populateBiome(recipe, guest)
     this.meet.hidden = !guest
+    this.newWorld.hidden = !!guest && !!this.options.meetOnly?.()
     if (guest) {
       const label = this.meet.querySelector('strong')
       if (label) label.textContent = this.options.meetLabel?.(recipe) ?? 'Start Beside Them'
     }
     this.nameMeet()
-    const village = this.options.villageName?.(recipe)
+    const village = this.newWorld.hidden ? undefined : this.options.villageName?.(recipe)
     this.village.hidden = !village
     if (village) this.village.querySelector('small')!.textContent = village
     this.revealOpen(first, holdReveal)
@@ -858,7 +859,7 @@ export class BiomeBanner {
       nextButton.scrollIntoView({ block: 'nearest' })
     } else if (focusedRoom || active === this.more && this.more.hidden) {
       const button = focusedRoom ? this.controls.get(focusedRoom)?.button : undefined
-      const focus = button && !button.disabled ? button : this.newWorld
+      const focus = button && !button.disabled ? button : this.newWorld.hidden ? this.meet : this.newWorld
       if (focus !== document.activeElement) focus.focus({ preventScroll: true })
     }
     if (this.revealEntryNotice && this.entryNotice) {

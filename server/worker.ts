@@ -14,7 +14,7 @@ import { legalPage } from './legalPages'
  *
  * The Workers runtime types are declared minimally below rather than adding a dependency.
  */
-import { CLOSE_BUSY, CLOSE_RELEASE, CLOSE_ROOM_UNAVAILABLE, MAX_ROOM_PLAYERS, PROTOCOL_VERSION, parseJson, releaseOf, type PlayerInfo } from '../shared/protocol'
+import { CLOSE_BUSY, CLOSE_RELEASE, CLOSE_ROOM_UNAVAILABLE, MAX_ROOM_PLAYERS, PROTOCOL_VERSION, cleanKind, parseJson, releaseOf, type PlayerInfo } from '../shared/protocol'
 import {
   ASSIGN_PATIENCE_MS, ASSIGN_SLOW_MS, type AssignRequest, FLAG_TRUST_MS,
   isAnyPublicRoom, isPublicBase, isPublicRoom, OFF_CACHE_MS, plainRoomName, PUBLIC_BASE, PUBLIC_ROOM_HEADER, RELEASE_HEADER, releaseRoomId, UNNAMED_RELEASE,
@@ -459,6 +459,16 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     return asset
   }
   const vanity = (req.method === 'GET' || req.method === 'HEAD') ? resolveVanityAlias(url.pathname) : null
+  // Only a single vehicle name on a Yeti invitation abbreviates ?vehicle=. Keep version pins intact.
+  if ((vanity || url.pathname === '/' || url.pathname === '/index.html') &&
+      (url.searchParams.get('meet') || vanity?.meet) === 'yeti' && url.searchParams.getAll('v').length === 1) {
+    const vehicle = cleanKind(url.searchParams.get('v'))
+    if (vehicle) {
+      url.searchParams.delete('v')
+      if (!url.searchParams.has('vehicle')) url.searchParams.set('vehicle', vehicle)
+      return Response.redirect(url.href, 302)
+    }
+  }
   const result = vanity
     ? await (() => {
         const docUrl = new URL(url.href)

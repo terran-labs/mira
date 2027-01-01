@@ -16,6 +16,8 @@
  * joining a room that already runs changes nothing: the hour is the room's.
  */
 import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
+import { cleanKind } from '../../shared/protocol'
+import { SIGNATURE_TINTS } from '../vehicles/tints'
 import type { ResolvedVanityAlias } from '../../shared/vanityAliases'
 import { CYBER_MEET, directMeet, MEET, MEET_LINKS, meetAnimal, type MeetEntry } from './meetLinks'
 import { runSliced, type SliceStep } from '../core/sliced'
@@ -85,6 +87,9 @@ export interface LinkStart {
   /** The link names a start of its own. */
   readonly asks: boolean
   readonly geckoVisit: boolean
+  /** Yeti invitations use the family’s public world and a visit-only Behemoth. */
+  readonly yetiVisit: boolean
+  readonly yetiRide?: typeof YETI_RIDE
   /** A vehicle invitation enters without opening a lobby card. */
   readonly direct?: ReturnType<typeof directMeet>
   /** The planet whose card the lobby opens by itself. Undefined for a link that names a room or a world of its own, or no animal of its planet. */
@@ -122,6 +127,8 @@ export interface LinkStart {
    */
   look(world: LinkWorld, again: boolean): Promise<void> | undefined
 }
+
+const YETI_RIDE = { kind: 'omega', config: 1, tint: SIGNATURE_TINTS.omega } as const
 
 /** Those who stand somewhere, to the metre, since they settle on their wheels meanwhile. */
 const whom = (others: LinkWorld['others'] = []): string => others.map(one => `${Math.round(one.x)} ${Math.round(one.z)}`).sort().join()
@@ -176,6 +183,10 @@ export function readLinkStart(
   )
   const underwater = its?.underwater && (!queriedPlanet || queriedPlanet === its.planet) ? true : undefined
   const afloat = its?.afloat && (!queriedPlanet || queriedPlanet === its.planet) ? true : undefined
+  const yetiVisit = animal === 'yeti' && (!queriedPlanet || queriedPlanet === its?.planet)
+  // The Worker normalizes the short vehicle spelling. Dev links can arrive directly.
+  const shortVehicle = yetiVisit && query.getAll('v').length === 1 && cleanKind(query.get('v'))
+  if (shortVehicle && !query.has('vehicle')) query.set('vehicle', shortVehicle)
   const vehicle = vanityCyber && card === CYBER_MEET.planet ? CYBER_MEET.vehicle : undefined
   const cardLine = activeVanity ? activeVanity.guestLine : its ? `${its.lives} here.` : undefined
   const cardCta = activeVanity?.ctaLabel
@@ -327,6 +338,7 @@ export function readLinkStart(
   return {
     asks: destination !== undefined,
     geckoVisit: destination === 'mire-gecko',
+    yetiVisit, yetiRide: yetiVisit && !query.has('vehicle') ? YETI_RIDE : undefined,
     direct, card, underwater, afloat, vehicle,
     says: on => cardLine && on === card && !taken ? cardLine : undefined,
     cta: on => cardCta && on === card && !taken ? cardCta : undefined,

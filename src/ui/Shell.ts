@@ -4794,6 +4794,7 @@ export class Shell implements System {
 
   /** What a visitor's link says about a planet, for its card (`?meet=`, world/linkStart.ts). Set by main.ts; absent, nothing is said. */
   linkGuest?: (recipe: RecipeId) => string | undefined
+  linkYeti = false
   /** Optional custom CTA label for the planet card's primary arrival button. */
   linkCta?: (recipe: RecipeId) => string | undefined
   /** The planet of such a link: its card opens by itself, once, when the lobby stands complete. Never over anything the visitor has opened. */
@@ -5247,6 +5248,7 @@ export class Shell implements System {
       markHeight: () => this.galaxy?.markShown ? this.galaxy.wordmarkScreenBox()?.height : undefined,
       name: row => this.publicPlanetName(row),
       guest: recipe => this.linkGuest?.(recipe),
+      meetOnly: () => this.linkYeti,
       meetLabel: recipe => this.linkCta?.(recipe),
       meetName: (recipe, rows) => {
         const base = publicRoomFor(recipe), slot = linkedPublicSlot(base, rows, MEET_ROOM_SOFT_CAP)

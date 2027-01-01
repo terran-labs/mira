@@ -63,7 +63,7 @@ describe("the button to a visitor's animals", () => {
     vi.stubGlobal('document', { createElement: () => ({ dataset: {}, querySelector: () => ({ textContent: '' }) }) })
     try {
       const read = () => ({ textContent: '', hidden: false }), small = read(), guest = read()
-      const meet = { hidden: false, focus: vi.fn(), querySelector: () => small }, newWorld = { focus: vi.fn() }
+      const meet = { hidden: false, focus: vi.fn(), querySelector: () => small }, newWorld = { hidden: false, focus: vi.fn() }
       const called = read(), village = { hidden: true, focus: vi.fn(), querySelector: () => called }
       const banner: BiomeBanner = Object.assign(Object.create(BiomeBanner.prototype), {
         element: { ...paneSurface('biome-banner'), hidden: true }, facts: { replaceChildren: vi.fn(), append: vi.fn(), parentElement: { scrollTop: 0 } }, story: read(), guest, title: read(), suggestion: read(),
@@ -81,6 +81,11 @@ describe("the button to a visitor's animals", () => {
       expect([village.hidden, called.textContent, village.focus.mock.calls.length, newWorld.focus.mock.calls.length]).toEqual([false, 'Quiet Harbour', 1, 1])
       banner.show('desert')
       expect(village.hidden).toBe(true)
+      Object.assign(banner['options'], { guest: (id: string) => id === 'ice' ? 'A Yeti family lives here.' : undefined, meetOnly: () => true })
+      banner.show('ice')
+      expect([meet.hidden, newWorld.hidden]).toEqual([false, true])
+      banner.show('alpine')
+      expect([meet.hidden, newWorld.hidden]).toEqual([true, false])
     } finally { vi.unstubAllGlobals() }
   })
 })

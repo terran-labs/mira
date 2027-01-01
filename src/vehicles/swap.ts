@@ -226,6 +226,7 @@ export function createVehicleSwapper(
   slot: PlayerSlot,
   attach?: (vehicle: Vehicle) => () => void,
   drawParkedRide?: (root: THREE.Object3D, draw: () => void) => void,
+  deferOmegaUntilCovered = false,
 ): VehicleSwapper {
   const lights = [0,1].map(() => new HeadlightSpot(new THREE.Color(1,.9965517,.875),0,50,Math.PI/6,.45,2))
   const attachEffects = attach ?? ((vehicle: Vehicle) => attachVehicleEffects(game, terrain, vehicle, { local: true, spots: lights }))
@@ -262,7 +263,8 @@ export function createVehicleSwapper(
   // Read live from isVehicleSelectable so cold entry warms Cyber and Omega for every player while the
   // truck setting is enabled (#450), skips admin-only Rey for non-admins, and still warms it for
   // authenticated creator sessions; a remote admin's Rey renders via isVehicleAvailable (#151).
-  const entryWarmKinds = () => (['jet', 'hovercraft', 'tank', 'cyber', 'omega', 'rey', 'buggy'] as const).filter(isVehicleSelectable)
+  const entryWarmKinds = () => (['jet', 'hovercraft', 'tank', 'cyber', 'omega', 'rey', 'buggy'] as const)
+    .filter(kind => !(deferOmegaUntilCovered && kind === 'omega') && isVehicleSelectable(kind))
   const warmStats = {
     pending: true, current: null as string | null, get active() { return slot.current },
   }
@@ -650,6 +652,7 @@ export function createVehicleSwapper(
     },
     prefetchEntryFleet(phase) {
       if (disposed) return
+      deferOmegaUntilCovered = false
       workBesideMotion(false)
       const kinds = entryWarmKinds()
       // Only the trucks need a head start for their bodies to load. Let the
