@@ -8,6 +8,21 @@ import { bungeeLength, bungeeVehicles } from './params'
 
 const cone = Math.cos(16 * Math.PI / 180)
 
+/** Recompute the low arc toward the live hitch. Steering straight at it
+ * every tick would cancel the hook's ballistic drop. Keep the current
+ * velocity when a receding hitch moves beyond ballistic reach. */
+export function guideHook(delta: Vector3, speed: number, gravity: number, velocity: Vector3): boolean {
+  const r2 = delta.lengthSq()
+  if (r2 < .0001) return true
+  const k = speed * speed - gravity * delta.y
+  const disc = k * k - gravity * gravity * r2
+  if (!(k > 0 && disc >= 0)) return false
+  const flight = Math.sqrt(2 * r2 / (k + Math.sqrt(disc)))
+  velocity.copy(delta).divideScalar(flight)
+  velocity.y += gravity * flight * .5
+  return true
+}
+
 export function hitchNear(target: BungeeVehicle, origin: Vector3, size: number, out: Vector3) {
   towHitchWorld(target, out)
   if (size > 0) {

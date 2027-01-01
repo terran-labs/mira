@@ -133,7 +133,7 @@ export class HostBanter implements System {
   rescue: HostRescue | null = null
   /** Bots playing with people in Explore (src/bots/play): a grab for fun, and stop means stop. */
   play: PlayDirector | null = null
-  /** Bots giving players a wild ride when grappled in a hovercraft or jet. */
+  /** Active player grapples on locally simulated bots. */
   private readonly grappleTargets = new Map<number, number>()
   grappleRide: GrappleRideDirector | null = null
   /** Feisty bot jets occasionally hoisting fellow bots into the sky with Grapple. */
@@ -261,8 +261,8 @@ export class HostBanter implements System {
     if (!Number.isFinite(dt) || dt < 0) return
     const host = this.syncHost()
     if (!host) {
-      if (this.net.offlineSolo && !this.bots.remote) {
-        if (this.grappleRide || this.net.bungee?.cordOf(this.net.id)) this.updateRides()
+      if (this.net.offlineSolo && !this.bots.remote && this.net.bungee?.cordOf(this.net.id)) {
+        this.updateRides()
       } else if (this.grappleRide) {
         this.grappleRide.dispose()
         this.grappleRide = null

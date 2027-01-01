@@ -15,10 +15,14 @@ export class TowRun {
   private readonly goal: DriveGoal = { x: 0, z: 0, speed: 0 }
   private until = 0
   private heading = NaN
+  private elapsed = 0
+  private initialYaw = 0
 
   constructor(private readonly terrain: BotTerrain, private readonly kind: Vehicle['kind']) {}
 
   next(dt: number, p: { x: number; z: number }, yaw: number): DriveGoal {
+    if (!this.elapsed) this.initialYaw = yaw
+    this.elapsed += dt
     this.until -= dt
     if (this.until > 0) return this.goal
     this.until = .2
@@ -40,6 +44,9 @@ export class TowRun {
     }
     let best = -Infinity, line = yaw, room = 0
     const here = Math.max(t.heightAt(p.x, p.z), t.liquidHeightAt?.(p.x, p.z) ?? -Infinity)
+    // On a plain, draw long shallow S bends. Ease back into them after a
+    // detour instead of steering across a road or away from open water.
+    const bend = this.initialYaw + .32 * Math.sin(this.elapsed * .43)
     for (const turn of angles) {
       const angle = yaw + turn, ux = Math.cos(angle), uz = Math.sin(angle)
       let limit = jet ? Infinity : this.solids.arcHit(fx, fz, ux, uz, reach)
@@ -48,7 +55,9 @@ export class TowRun {
         const along = dx * ux + dz * uz, side = dx * uz - dz * ux
         if (along > 0 && Math.abs(side) < o.r) limit = Math.min(limit, along - Math.sqrt(o.r * o.r - side * side))
       }
-      let score = -Math.abs(turn) * 5
+      const sweep = !jet && Math.cos(yaw - bend) > .75
+      const error = sweep ? Math.atan2(Math.sin(angle - bend), Math.cos(angle - bend)) : turn
+      let score = -Math.abs(error) * 5
       if (Number.isFinite(this.heading)) score -= 6 * (1 - Math.cos(angle - this.heading))
       let prev = here, grade = 0, clear = 0
       for (let i = 1; i <= 12; i++) {

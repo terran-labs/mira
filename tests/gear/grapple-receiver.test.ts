@@ -286,6 +286,24 @@ it('tracks a moving hitch with the wrist, hides the ring for filming and catches
   expect(grapple.mine?.toEnd).toBe('hitch')
 })
 
+it('does not lock through a solid wall or pull the hook through one that enters the line', () => {
+  const f = setup('rey', 'hovercraft')
+  try {
+    f.target.body.setTranslation({ x: 3, y: 5, z: -30 }, true)
+    f.world.step()
+    expect(f.grapple.launch()).toBe(true)
+    expect(f.grapple.mine?.hook?.vel.x).toBeGreaterThan(0)
+    f.world.createCollider(RAPIER.ColliderDesc.cuboid(8, 8, 1).setTranslation(0, 5, -14))
+    f.world.step()
+    for (let i = 0; i < 20 && !f.grapple.attached; i++) f.step()
+    expect(f.grapple.attached).toBe(true)
+    expect(f.grapple.mine?.to).toBeNull()
+    f.grapple.reset()
+    expect(f.grapple.launch()).toBe(true)
+    expect(f.grapple.mine?.hook?.vel.x).toBeCloseTo(0)
+  } finally { f.close() }
+})
+
 it('puts the default-on switch in personal Controls and keeps manual, out of cone and distant shots raw', ({ onTestFinished }) => {
   const id = 'rey.vehicleAimAssist'
   const control = params.get(id)!

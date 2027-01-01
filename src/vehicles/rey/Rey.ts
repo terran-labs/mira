@@ -696,7 +696,7 @@ export class Rey extends Vehicle {
     const tow = this.towCraftPos
     if (this.isWakeboarding && gnd.isLiquid && this.terrain.liquidKindAt?.(p.x, p.z) !== 'lava'
       && Math.abs(tow.y - (this.terrain.liquidHeightAt?.(tow.x, tow.z, tow.y) ?? -Infinity)) < 3
-      && this.terrain.liquidKindAt?.(tow.x, tow.z) !== 'lava') {
+      && (!this.terrain.liquidKindAt || this.terrain.liquidKindAt(tow.x, tow.z) === 'water')) {
       wake = sampleCraftWake(
         p.x, p.z, v.x, v.z,
         this.towCraftPos.x, this.towCraftPos.z,

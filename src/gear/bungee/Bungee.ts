@@ -21,7 +21,7 @@
  * another player pulls both vehicles: each client pulls the end it simulates.
  */
 import { flashSwitches } from '../../core/flashSwitches'
-import { VehicleAim, hitchNear } from './vehicleAim'
+import { VehicleAim, guideHook, hitchNear } from './vehicleAim'
 import { readGamepads } from '../../../shared/gamepad'
 import { whaleSharkTowPull, whaleSharkTowStiffness } from '../../../shared/whaleSharkParams'
 import { reyVehicleAimAssist, worldGravity, zorbMaglevBank, zorbMaglevLevel } from '../../../shared/params'
@@ -1084,7 +1084,8 @@ export class Bungee implements System {
         // decides first contact, so an intervening wall catches the hook.
         hitchNear(target, h.pos, this.hooks.wrapSize(), this.receiver)
         this.bearing.subVectors(this.receiver, h.pos)
-        if (this.bearing.lengthSq() > .0001) h.vel.copy(this.bearing).setLength(bungeeHookSpeed.value)
+        const gravity = Math.max(0, -(this.game.world.gravity?.y ?? -worldGravity.value))
+        if (!guideHook(this.bearing, bungeeHookSpeed.value, gravity, h.vel)) c.guide = undefined
       }
     }
     const ref = this.ownerEnd(owner, this.ctrlCom)
