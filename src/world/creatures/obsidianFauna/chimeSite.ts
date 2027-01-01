@@ -26,10 +26,20 @@ import type { CastFamily } from '../cast'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import { fireLightFor } from '../fireLight'
 import type { Whereabouts } from '../meet'
+import { farStart, HERO_NEAR } from '../nearFloor'
 import { guardBodies } from '../volcanicFauna/guards'
 import type { WorldFaunaContext } from '../worldFauna'
 import { chimeSteps, type Chime } from './chime'
 import { CHIME_NOTICE, chimeEncounter, type ChimeCue, type ChimeVisitor } from './chimeEncounter'
+
+/** The caller and each member of the choir use their own distance from the eye. */
+export function chimeLevel(distanceSq: number, mobile: boolean, range: number, detail: number) {
+  const near = (mobile ? 4 : 6)*range
+  // The middle crest keeps its flared opening, even on phones that used to skip it.
+  const middle = detail >= 1 ? (mobile ? 12 : 20)*range : 0
+  const far = Math.max(HERO_NEAR, farStart(near, middle))
+  return distanceSq < near*near ? 0 : distanceSq <= far*far ? 1 : 2
+}
 
 /** Cue times are absolute seconds on the same clock as the writing. */
 export interface SingerHooks {
@@ -247,8 +257,7 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
       guard?.update(dt,seconds,vehicles,tile)
       return
     }
-    const level = distance < ((mobile ? 4 : 6)*range)**2 ? 0
-      : faunaDetail.value >= 1 && distance < ((mobile ? 12 : 20)*range)**2 ? 1 : 2
+    const level = chimeLevel(distance, mobile, range, faunaDetail.value)
     light(dt,field.position)
     const active = (i: number) => !choir || !cue || cue.plate === 3 || i === choir.seatFor(cue.plate,cue.noteAt)
     singer.pose('listen',level,room,ground,choir ? { ...motion, cue: active(0) ? cue : undefined } : motion,distance)
@@ -260,8 +269,7 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
       actor.object.visible = true
       member.light(dt,at)
       const d = actor.object.position.distanceToSquared(eye)
-      const detail = d < ((mobile ? 4 : 6)*range)**2 ? 0
-        : faunaDetail.value >= 1 && d < ((mobile ? 12 : 20)*range)**2 ? 1 : 2
+      const detail = chimeLevel(d, mobile, range, faunaDetail.value)
       actor.pose('listen', detail, room, member.ground, {
         cue: active(i+1) ? cue : undefined, strides: 0, pace: 0, sideways: false,
         listening: motion.listening, look: .2*Math.sin(room*(1+i*.17)+i),
