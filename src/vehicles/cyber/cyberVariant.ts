@@ -5,20 +5,23 @@ import { buildCyberVariantHull } from './cyberVariantHull'
 import { CYBER_CONFIG, type CyberConfigId } from './params'
 
 type Variant = Exclude<CyberConfigId, typeof CYBER_CONFIG.standard>
-const bodies = new Map<Variant, { base: Group; body: Group }>()
+const bodies = new Map<Variant, Group>()
+let shared: Group | undefined
 
 /** The dashboard and glazing use the same drawing. Keep the raised pod
  * lamps and the floor over the tandem axle with their own configuration. */
 export function cyberVariant(config: Variant) {
-  let source = bodies.get(config)
-  if (!source) {
-    const { body, shared } = buildCyberVariantHull(config)
-    const base = new Group()
-    base.name = 'cyber-generated-cabin'
-    base.userData.classA = true
-    base.add(...cyberCabin(config), ...shared)
-    source = { base, body }
-    bodies.set(config, source)
+  let body = bodies.get(config)
+  if (!body) {
+    const built = buildCyberVariantHull(config, !shared)
+    if (!shared) {
+      shared = new Group()
+      shared.name = 'cyber-generated-cabin'
+      shared.userData.classA = true
+      shared.add(...cyberCabin(true), ...built.shared)
+    }
+    body = built.body
+    bodies.set(config, body)
   }
-  return { ...source, wheels: config === CYBER_CONFIG.tracks ? null : cyberBajaWheel() }
+  return { base: shared!, body, wheels: config === CYBER_CONFIG.tracks ? null : cyberBajaWheel() }
 }

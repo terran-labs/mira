@@ -12,6 +12,7 @@ import {
 } from './shape'
 import { LEVIATHAN_CARRY } from './leviathanCarry'
 import { TRACK_POD_HALF_WIDTH } from '../trackPod'
+import { fitCyberCabin } from './stockHardware'
 import { fascia } from './variantFascia'
 import {
   back,
@@ -68,7 +69,13 @@ type Frame = ReturnType<typeof frame>
 
 function wings(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
   const [front, rear] = f.arch
-  const line: Pair[] = [[tail + 0.012, 0.69], ...rear, ...front, [2.56, f.tracks ? 0.835 : 0.62]]
+  // The liner laps the leading and trailing returns. Keep the steel
+  // behind the lip and leave room for the fold into the vertical legs.
+  const wing = (path: Pair[]): Pair[] => path.map(([y, h], i) => {
+    const spread = i === 0 ? -0.042 : i === path.length - 1 ? 0.042 : 0
+    return [y + spread, h]
+  })
+  const line: Pair[] = [[tail + 0.012, 0.69], ...wing(rear), ...wing(front).slice(0, -1), [2.56, f.tracks ? 0.835 : 0.62]]
   // A continuous folded side, parted at the door gaps. Interpolate across
   // the well so the rear door can wrap over the first axle on the 6x6.
   function bottom(y: number) {
@@ -85,7 +92,7 @@ function wings(body: StockParts, kit: StockParts, f: Frame, near: boolean) {
   for (const s of [-1, 1]) {
     function cross(y: number, tuck: number): Point[] {
       const lo = bottom(y),
-        fold = Math.max(0.622, lo + 0.019),
+        fold = Math.max(0.622, lo + 0.04),
         top = belt(y)
       const path = near
         ? [
@@ -347,7 +354,7 @@ function distant(f: Frame) {
   return part('LOD2', p)
 }
 
-export function buildCyberVariantHull(config: number) {
+export function buildCyberVariantHull(config: number, needShared: boolean) {
   const f = frame(config)
   const panels = new StockParts(true),
     kit = new StockParts(true)
@@ -359,6 +366,7 @@ export function buildCyberVariantHull(config: number) {
   fascia(panels, kit, front, rear, true, f.tracks, f.six)
   wings(panels, kit, f, true)
   deck(panels, kit, f, true)
+  fitCyberCabin(config, kit)
   greenhouse(mid, mid, mid, false, joints)
   fascia(mid, mid, mid, mid, false, f.tracks, f.six)
   wings(mid, mid, f, false)
@@ -374,6 +382,6 @@ export function buildCyberVariantHull(config: number) {
     node.applyMatrix4(f.carry)
     body.add(node)
   }
-  const shared = [part('Shared_Window', glass), part('Shared_FrontLight', front), part('Shared_RearLight', rear)]
+  const shared = needShared ? [part('Shared_Window', glass), part('Shared_FrontLight', front), part('Shared_RearLight', rear)] : []
   return { body, shared }
 }

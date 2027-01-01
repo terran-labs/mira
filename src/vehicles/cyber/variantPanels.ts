@@ -22,6 +22,7 @@ export const roof = (y: number) =>
 export const belt = (y: number) => 1.358 + ((y - tail) * (roof(shoulder) - 1.358)) / (shoulder - tail)
 const glassX = (y: number, z: number) => 1 - 0.395 * (z - belt(y))
 export const outer = (y: number) => glassX(y, roof(y))
+const rearCorner = back - 0.005
 const high = (y: number) => roof(y) - 0.062
 const low = (y: number) => belt(y) + 0.084
 const tip = peak + (high(peak) - low(peak)) / ((height - 1.243) / (cowl - peak) + belt(1) - belt(0))
@@ -82,7 +83,7 @@ export function greenhouse(body: StockParts, trimParts: StockParts, panes: Stock
     side(steel, [
       [tail, belt(tail)],
       [-0.9, low(-0.9)],
-      [-0.87, high(-0.87)],
+      [rearCorner, high(rearCorner)],
       [back, roof(back)],
     ])
     side(steel, [
@@ -92,12 +93,12 @@ export function greenhouse(body: StockParts, trimParts: StockParts, panes: Stock
       [shoulder, belt(shoulder)],
       [tip, low(tip)],
       [peak, high(peak)],
-      [-0.87, high(-0.87)],
+      [rearCorner, high(rearCorner)],
     ])
     if (!near) {
       side(satin, [
         [-0.9, low(-0.9)],
-        [-0.87, high(-0.87)],
+        [rearCorner, high(rearCorner)],
         [peak, high(peak)],
         [tip, low(tip)],
       ])
@@ -112,7 +113,7 @@ export function greenhouse(body: StockParts, trimParts: StockParts, panes: Stock
       path.push([d, high(d)], [c, low(c)])
       side(role, path, role === glass ? -0.001 : 0.001)
     }
-    pane(trim, -0.9, -0.87, -0.806, -0.798)
+    pane(trim, -0.9, rearCorner, -0.806, -0.798)
     pane(glass, -0.806, -0.798, 0.062, 0.03)
     pane(trim, 0.062, 0.03, 0.215, 0.165)
     pane(glass, 0.215, 0.165, 1.327, 1.254)
@@ -127,7 +128,7 @@ export function greenhouse(body: StockParts, trimParts: StockParts, panes: Stock
       -0.001
     )
     for (const [a, b] of [
-      [-0.87, peak],
+      [rearCorner, peak],
       [peak, tip],
     ]) {
       side(

@@ -1025,7 +1025,7 @@ export class CyberSkin implements BuggySkin {
     let n = 0
     const countRoot = (root: T.Object3D) => {
       root.traverse(o => {
-        if (!(o instanceof T.Mesh)) return
+        if (!(o instanceof T.Mesh) || !o.visible) return
         const g = o.geometry
         const tris = (g.index ? g.index.count : g.attributes.position.count) / 3
         const instancedGear = o === this.batchedSpin || o === this.batchedCaliper || this.trackBatches?.meshes.includes(o as T.InstancedMesh)
@@ -1137,7 +1137,7 @@ export class CyberSkin implements BuggySkin {
 
   setPodRock(index: number, pitchAngle: number): void {
     const h = this.wheelHandles[index]
-    if (h?.trackRock && Number.isFinite(pitchAngle)) {
+    if (h?.trackRock && Number.isFinite(pitchAngle) && h.trackRock.rotation.x !== pitchAngle) {
       h.trackRock.rotation.x = pitchAngle
       if (h.trackPod) {
         this.trackBatches?.set(index, h.trackPod)

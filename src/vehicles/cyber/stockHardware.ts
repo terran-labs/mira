@@ -18,8 +18,7 @@ function named(name: string, parts: StockParts) {
 
 // Blender's folded cabin panels have flat face normals. Building separate named groups keeps the
 // driver's seat hideable in cockpit view and the stationary caliper independent of wheel spin.
-export function cyberCabin(config: number = CYBER_CONFIG.standard) {
-  const six = config === CYBER_CONFIG.leviathan, tracked = config === CYBER_CONFIG.tracks
+export function cyberCabin(offroad = false) {
   const interior = new StockParts(),
     trim = new StockParts(),
     seats = new StockParts()
@@ -27,12 +26,8 @@ export function cyberCabin(config: number = CYBER_CONFIG.standard) {
     screen = new StockParts()
   const box = (parts: StockParts, role: string, size: Point, at: Point, turn: Point = [0, 0, 0]) =>
     parts.box(role, size, at, 0, turn, 0)
-  // End the footwell at the tub. The first tandem tire rises under
-  // the rear bench and the articulated pods swing under the front floor.
-  const start = six ? -0.40 : tracked ? -0.72 : -0.84
-  const end = tracked ? 0.924 : config === CYBER_CONFIG.knobby ? 1.31 : 1.44
-  box(interior, 'CyberInterior', [1.76, end - start, 0.06], [0, (end + start) / 2, 0.48])
-  dashboard(interior, screen, tracked ? 0.721 : 0.63)
+  if (!offroad) fitCyberCabin(CYBER_CONFIG.standard, interior, seats)
+  dashboard(interior, screen, offroad ? 0.721 : 0.63)
   box(interior, 'CyberInterior', [0.3, 1.3, 0.22], [0, 0.62, 0.61])
   box(seats, 'CyberSeat', [0.26, 0.42, 0.05], [0, 0.42, 0.745])
   box(interior, 'CyberLiner', [1.1, 0.012, 0.3], [0, -0.948, 1.22])
@@ -67,10 +62,6 @@ export function cyberCabin(config: number = CYBER_CONFIG.standard) {
   ] as [Point, Point][])
     box(interior, 'CyberInterior', size, at, [-0.35, 0, 0])
   box(interior, 'CyberInterior', [0.05, 0.22, 0.05], [-0.42, 1.17, 0.94], [0.35, 0, 0])
-  const bench = six ? 1.06 : 1.5
-  box(seats, 'CyberSeat', [bench, 0.48, 0.13], [0, -0.46, 0.62])
-  box(seats, 'CyberSeat', [bench, 0.12, 0.56], [0, -0.74, 0.93], [-0.12, 0, 0])
-  for (const x of [-bench / 3, 0, bench / 3]) box(seats, 'CyberSeat', [0.24, 0.08, 0.14], [x, -0.785, 1.25], [-0.12, 0, 0])
   return [
     named('Shared_Interior', interior),
     named('Shared_Trim', trim),
@@ -78,6 +69,20 @@ export function cyberCabin(config: number = CYBER_CONFIG.standard) {
     named('Shared_DriverSeat', driver),
     named('Shared_Screen', screen),
   ]
+}
+
+/** End the footwell at the tub. The tandem rises under the bench and
+ * the articulated pods swing under the front floor. Only these parts
+ * need to travel with a particular body instead of the common cabin. */
+export function fitCyberCabin(config: number, interior: StockParts, seats = interior) {
+  const six = config === CYBER_CONFIG.leviathan, tracked = config === CYBER_CONFIG.tracks
+  const start = six ? -0.40 : tracked ? -0.72 : -0.84
+  const end = tracked ? 0.924 : config === CYBER_CONFIG.knobby ? 1.31 : 1.44
+  interior.box('CyberInterior', [1.76, end - start, 0.06], [0, (end + start) / 2, 0.48], 0, [0, 0, 0], 0)
+  const bench = six ? 1.06 : 1.5
+  seats.box('CyberSeat', [bench, 0.48, 0.13], [0, -0.46, 0.62], 0, [0, 0, 0], 0)
+  seats.box('CyberSeat', [bench, 0.12, 0.56], [0, -0.74, 0.93], 0, [-0.12, 0, 0], 0)
+  for (const x of [-bench / 3, 0, bench / 3]) seats.box('CyberSeat', [0.24, 0.08, 0.14], [x, -0.785, 1.25], 0, [-0.12, 0, 0], 0)
 }
 
 /** Where the inside of the body closes across a cabin trim section. */

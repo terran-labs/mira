@@ -168,7 +168,7 @@ export function fascia(
   for (const s of [-1, 1]) {
     const { x, inset } = OFFROAD_PROJECTOR
     const h = OFFROAD_PROJECTOR.h + rise
-    ribbon(lights, head, [s * (x - 0.106), s * (x + 0.106)], () => [
+    ribbon(kit, head, [s * (x - 0.106), s * (x + 0.106)], () => [
       [inset, h + 0.01],
       [inset + 0.001, h - 0.01],
       [inset + 0.022, h - 0.01],
@@ -176,7 +176,7 @@ export function fascia(
     ])
     for (let i = 0; i < 6; i++) {
       const x = 0.422 + 0.041 * i
-      ribbon(i < 2 ? kit : lights, i < 2 ? satin : head, [s * x, s * (x + 0.034)], () => [
+      ribbon(kit, i < 2 ? satin : head, [s * x, s * (x + 0.034)], () => [
         [0.028, 0.653 + rise],
         [0.03, 0.626 + rise],
         [0.05, 0.626 + rise],

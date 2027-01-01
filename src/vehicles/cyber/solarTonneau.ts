@@ -18,7 +18,8 @@
  * same cell grid) as two instanced meshes, the aluminium backing with its bevelled frame and the
  * cells inset in it on both faces, the backing's bright metal showing between them as busbars;
  * the cover's slats as one instanced mesh, the vault's tub and the struts. All posed from one fold
- * value, 0 (closed) .. 1 (deployed). The GLB's own tonneau is hidden while this one is built.
+ * value from closed (0) to deployed (1). CyberSkin reads these part transforms into one draw
+ * while the cover is moving or open. The continuous deck takes its place when shut.
  *
  * The cover's frame: the deck plane from the roof glass's back edge to the tailgate
  * (cyber_build.py ROOF_END, TAIL_Y, deck_z, COVER_HALF), carried to the Leviathan's size.
