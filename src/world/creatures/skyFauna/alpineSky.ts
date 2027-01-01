@@ -59,7 +59,7 @@ const EAGLE_SIZE = { span: 2.7, length: 1.1 }, EAGLE_OVER = .73
 export const ALPINE_SKY_RANGE = 460
 
 export function skyBirdLevel(distance: number, style: FlightSpec['style']) {
-  const near = style === 'raven' ? distance < 16 : distance <= HERO_NEAR
+  const near = style === 'eagle' ? distance <= HERO_NEAR : distance < 16
   return near ? 0 : distance < 110 ? 1 : 2
 }
 
@@ -452,7 +452,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       if (!bird.root.visible) continue
       bird.root.rotation.set(f.roll, f.yaw, f.pitch * f.level)
       const style = bird.kind.spec.style
-      const distance = f.perched && style !== 'raven'
+      const distance = f.perched && style === 'eagle'
         ? Math.hypot(f.x + group.position.x - eye.x, bird.root.position.y - eye.y, f.z + group.position.z - eye.z) : d
       bird.root.userData.level = skyBirdLevel(distance, style)
       bird.model.pose(pose, shown)

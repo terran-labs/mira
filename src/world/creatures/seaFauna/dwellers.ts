@@ -50,13 +50,18 @@ export const EEL_COLONIES = 3
 export const EELS_IN_COLONY = 36
 
 /** Distances (metres, before fauna.range) each is drawn near, middle, and at all (#1738). */
-export const OCTOPUS_NEAR = HERO_NEAR
+export const OCTOPUS_NEAR = 18
 const OCTOPUS_MID = 34
-export const octopusLevel = (frame: SeaFrame, d2: number) => levelAt(frame, d2, OCTOPUS_NEAR, OCTOPUS_MID)
 export const OCTOPUS_FAR = 70
 export const EEL_NEAR = 16
 const EEL_MID = 34
 export const EEL_FAR = 60
+
+/** The den sets the near switch. Neither shape may go far while either is close. */
+export function octopusLevel(frame: SeaFrame, den2: number, animal2: number) {
+  const level = levelAt(frame, den2, OCTOPUS_NEAR, OCTOPUS_MID)
+  return level === 2 && Math.min(den2, animal2) <= HERO_NEAR ** 2 ? 1 : level
+}
 
 /** How far off the bed an octopus carries itself on its round. */
 const OCTOPUS_HOVER = 0.06
@@ -443,9 +448,8 @@ export class ReefDwellers {
         }
       }
       poseOctopus(o.root, o.joints, pose, d, t, o.x, o.z, 1 - away, bed, o.visitor)
-      // Keep the two shapes together even when the octopus walks closer than its den.
       const p = o.root.position
-      const level = octopusLevel(frame, Math.min(d2, fromEye2(frame, p.x, p.y, p.z)))
+      const level = octopusLevel(frame, d2, fromEye2(frame, p.x, p.y, p.z))
       o.root.userData.level = o.den.userData.level = level
       this.layShade(i, o)
       // Dens and routes are on clear sand. A nearby shelf and exposed rock

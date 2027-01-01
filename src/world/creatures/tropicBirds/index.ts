@@ -24,6 +24,7 @@ import { keepsake } from '../keepsakes'
 import { FaunaBatch, type ShieldEllipsoid } from '../worldFauna/batch'
 import { materials, randomStream } from '../worldFauna/sculpt'
 import { memberOf } from '../meet'
+import { farStart, HERO_NEAR } from '../nearFloor'
 import { entryHeight, gliders, lean, skySweep } from './flight'
 import { beside, dancer, glider, notices, tern, type Resident } from './motion'
 import { circuit, couples, findShore, type Shore } from './shore'
@@ -31,6 +32,14 @@ import { circuit, couples, findShore, type Shore } from './shore'
 /** The bones of the bird that has the most, for the shader all of them share. */
 export const BIRD_BONES = 23
 type Bird = ReturnType<typeof dancer | typeof tern | typeof glider>
+
+/** On a short canvas the middle wing still needs to read at 25 m. */
+export function shoreBirdLevel(distance: number, scale: number, kind: Bird['kind'], model: Pick<Bird['model'], 'near' | 'mid'>) {
+  const near = model.near * scale, mid = model.mid * scale
+  if (distance < near) return 0
+  if (kind === 'lagoon-tern') return distance < mid ? 1 : 2
+  return distance <= Math.max(HERO_NEAR, farStart(near, mid)) ? 1 : 2
+}
 
 function feathers(mobile: boolean) {
   const palette = materials(mobile, true)
@@ -370,8 +379,7 @@ function create(ctx: WorldFaunaContext) {
       const d = at.distanceTo(eye)
       const maxD = b.sails ? b.sails * sailFactor : standReach
       root.visible = d < maxD
-      const level = 'levelAt' in model ? model.levelAt(d, scale)
-        : d < model.near * scale ? 0 : d < model.mid * scale ? 1 : 2
+      const level = shoreBirdLevel(d, scale, b.kind, model)
       root.userData.level = level
       if (root.visible && b.posed !== frame.t) {
         // Near and middle birds pose every frame. Far silhouettes pose at 30 Hz.
