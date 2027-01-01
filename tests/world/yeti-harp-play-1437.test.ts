@@ -47,11 +47,13 @@ describe.each([[526290, 8], [5, 9]])('playing the ice harp on %i', (seed, index)
     expect(harp!.turn.playing).toBe(true)
     const notes = harp!.turn.notes.map(n => ({ ...n }))
     expect(notes.length).toBeGreaterThan(4)
-    const off = notes.map(note => {
+    const off = notes.map((note, i) => {
       now = note.time
       family.update(frame += 100)
       expect(harp!.held).toBe(true)
-      head.copy(harp!.at).addScaledVector(harp!.along, HARP_REACH.shaft)
+      if (i) expect(note.hand).not.toBe(notes[i - 1].hand)
+      const hand = harp!.hands[note.hand]
+      head.copy(hand.at).addScaledVector(hand.along, HARP_REACH.shaft)
       return head.distanceTo(HARP_REACH.strikes[note.blade]) - HARP_REACH.felt
     })
     console.info(`player ${index}: felt to ice at ${notes.length} strokes, cm: ${off.map(d => (d * 100).toFixed(1)).join(' ')}`)
@@ -88,6 +90,62 @@ describe.each([[526290, 8], [5, 9]])('playing the ice harp on %i', (seed, index)
     // The arm is given over to the harp and taken back over many frames, from the first on.
     expect(jump).toBeGreaterThan(0)
     expect(jump).toBeLessThan(.05)
+  })
+
+  it('shows only the scheduled harp taps and frost, even on a retake or a silent take', () => {
+    const player = family.harp!
+    const harp = createIceHarp({ harp: site, seed: family.plans.gathering!.seed, mobile: false, size: data.size,
+      cell: data.cell, heightAt: (x, z) => sampler.heightAt(x, z) })
+    const first = stay.from - 12
+    const notes = [
+      { time: first, hand: 'L', blade: 4, force: .65 },
+      { time: first + .09, hand: 'R', blade: 0, force: .9 },
+      { time: first + .18, hand: 'L', blade: 1, force: .55 },
+      { time: first + .26, hand: 'R', blade: 3, force: .7 },
+    ] as const
+    const sample = (t: number) => {
+      now = t
+      family.update(frame += 100)
+      harp.update(now, camera.position, player)
+      return harp.glow
+    }
+    try {
+      player.setSchedule([...notes].reverse())
+      expect(sample(first - .01).active).toBe(0)
+      expect(harp.glow.frost).toBe(0)
+      expect(player.turn.notes).toMatchObject(notes)
+      for (const { time, hand, blade, force } of [...notes, notes[0]]) {
+        sample(time - .01)
+        expect(player.hands[hand].lift).toBeGreaterThan(0)
+        const glow = sample(time)
+        expect(player.held).toBe(true)
+        expect(player.hands[hand].lift).toBe(0)
+        expect(player.hands[hand === 'L' ? 'R' : 'L'].lift).toBeGreaterThan(0)
+        expect(glow.blades[blade]).toBeCloseTo(force)
+        expect(glow.frost).toBeCloseTo(force)
+        const pair = harp.meshes.find(m => m.visible && m instanceof THREE.InstancedMesh) as THREE.InstancedMesh
+        expect(pair.count).toBe(2)
+        const matrix = new THREE.Matrix4()
+        pair.getMatrixAt(hand === 'L' ? 0 : 1, matrix)
+        const tip = new THREE.Vector3(HARP_REACH.shaft, 0, 0).applyMatrix4(matrix)
+        expect(tip.distanceTo(HARP_REACH.strikes[blade])).toBeCloseTo(HARP_REACH.felt, 5)
+        sample(time + .01)
+        expect(player.hands[hand].lift).toBeGreaterThan(0)
+      }
+      player.setSchedule([])
+      const silent = sample(stay.from + 4)
+      expect(silent.active).toBe(0)
+      expect(silent.frost).toBe(0)
+      expect(player.turn.notes).toEqual([])
+      expect(player.held).toBe(false)
+      player.clearSchedule()
+      sample(stay.from + 4)
+      expect(player.turn.playing).toBe(true)
+      expect(new Set(player.turn.notes.map(n => n.hand))).toEqual(new Set(['L', 'R']))
+    } finally {
+      player.clearSchedule()
+      harp.dispose()
+    }
   })
 
   it('is one wall to a vehicle, and nothing before it is solid', () => {

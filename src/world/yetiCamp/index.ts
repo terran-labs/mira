@@ -306,14 +306,16 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
 
     const shown = family.shownSeconds
     const state = family.gatheringState
-    drum?.update(seconds, game.camera, !game.isPaused && state === 'present' && family.group.visible)
+    drum?.update(seconds, game.camera, !game.isPaused && family.group.visible && (state === 'present' || !!family.drum?.scheduled))
     if (harp && family.harp) {
       harp.root.visible = true
-      const clock = Number.isFinite(shown) ? shown : room, { turn } = family.harp
-      if (!game.isPaused) answer!.update(clock, worldVehicles(), turn.playing)
+      const { turn } = family.harp
+      const clock = turn.scheduled || !Number.isFinite(shown) ? room : shown
+      const taken = turn.scheduled || turn.playing
+      if (!game.isPaused) answer!.update(clock, worldVehicles(), taken)
       // Visual blade lighting and frost shimmer are strictly gated on an active Yeti player (#1670).
       harp.update(clock, eye, family.harp)
-      tune!.notes = game.isPaused ? silence : turn.playing ? turn.notes : answer!.notes
+      tune!.notes = game.isPaused ? silence : taken ? turn.notes : answer!.notes
       harpStage.part = tune
     }
     if (game.isPaused || !Number.isFinite(shown) || !family.group.visible || state === 'hidden') {

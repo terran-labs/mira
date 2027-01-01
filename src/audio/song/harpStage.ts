@@ -11,6 +11,7 @@ export interface HarpPart {
 /** Seconds in which a blade's own note falls by 60 dB. */
 export const BLADE_RINGS = 3.6
 
-export const harpStage = { part: undefined as HarpPart | undefined }
+interface Stage { part?: HarpPart; cancelPending?: () => void }
+export const harpStage: Stage = {}
 /** Separate location and schedule. The drum uses one pitch from the same tuning. */
-export const drumStage: typeof harpStage = { part: undefined }
+export const drumStage: Stage = {}

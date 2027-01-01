@@ -78,7 +78,7 @@ import { campHands, foldKnees, restHands } from './yetiHands'
 import { PoseFade } from '../fade'
 import { DrumPlay } from './yetiDrumPlay'
 import { DRUM } from '../../yetiCamp/drumSite'
-import { HARP_REACH, harpBody, harpGaze, harpGesture, harpHand, newHarpGesture, type HarpHeld } from './yetiHarpPlay'
+import { harpBody, harpGaze, HarpHeld } from './yetiHarpPlay'
 import { FROST_AHEAD, harpPoint } from './yetiHarpWalk'
 import { atFire, cueFor, gatheringWeight, newYetiCue, type YetiContext } from './yetiLife'
 import { welcomeCue } from './yetiGreeting'
@@ -241,10 +241,10 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   const gathering = plans.gathering
   const exchange = gathering ? createYetiSpeechCue() : undefined
   const singing = gathering && createSingingPose(gathering)
-  const harp = residents.harp, gesture = newHarpGesture()
+  const harp = residents.harp
   const drum = gathering && new DrumPlay(gathering, land)
   let arms: PoseFade | undefined
-  const mallet: HarpHeld | undefined = harp && { turn: harp, held: false, at: new THREE.Vector3(), along: new THREE.Vector3() }
+  const mallet = harp && new HarpHeld(harp)
   const context: YetiContext = { gathering, hour: 0, settled: 0 }
   const group = joint(scene, 'Glacial residents')
   freezeMatrix(group)
@@ -520,7 +520,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     const cruise = one.member.spec.species.walk.speed * one.member.spec.scale
     // By day even a family staying at its seats greets a parked driver.
     // During the evening lesson only a closer visitor interrupts the sign.
-    const tune = harp?.player === one.index ? harpGesture(harp, HARP_REACH, shown, gesture) : undefined, busy = tune?.arm ?? 0
+    const tune = harp?.player === one.index ? mallet!.prepare(harp.scheduled ? voiceTime : shown) : undefined, busy = tune?.arm ?? 0
     const lesson = seated && gatheringWeight(context.hour, context.sunset) > 0
     let target = pose.moving ? 0 : guestOf(b, people, lesson ? 8 : 40, guest)
     // Give each sitter a beat of its own before looking up from the fire.
@@ -555,7 +555,8 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     if (tune) {
       // Both hands and the eyes belong to the harp until the mallet lies in its rest again.
       turn = THREE.MathUtils.lerp(turn, harpGaze(tune), busy)
-      alert *= 1 - busy; tilt *= 1 - busy; wave *= 1 - busy
+      sit *= 1 - busy; huddle *= 1 - busy
+      alert = THREE.MathUtils.lerp(alert, 1, busy); tilt *= 1 - busy; wave *= 1 - busy
     }
     look.alert = alert; look.tilt = tilt; look.wave = wave
     look.pace = Math.min(1, pose.speed / cruise); look.stride = pose.stride
@@ -620,9 +621,15 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     // A piece cut short, as by somebody who moves the sun, leaves the arms in the air. They come down from there.
     const eased = harp?.harp.player.index === one.index ? arms ??= new PoseFade(y.bones.arms.flatMap(a => [a.upper, a.lower, a.foot, a.fingers, a.thumb])) : undefined
     eased?.begin(now, tune && harp!.playing ? 'harp' : 'camp')
-    if (seated && one.index === DRUM.player && !one.trip) drum?.prepare(shown, pose, look, one.member.legs.length > 0)
+    if (one.index === DRUM.player && drum && (drum.scheduled || (seated && !one.trip))) {
+      // Film frames sample the exact room clock, independent of the family's eased walk clock.
+      drum.prepare(drum.scheduled ? voiceTime : shown, pose, look, one.member.legs.length > 0)
+    }
     y.posture(pose, one.member, look, one.ground)
-    if (tune && look.cue) harpBody(tune, look.cue, pose, one.member.spec.scale)
+    if (tune && look.cue) {
+      if (look.gaze) look.gaze.chest *= 1 - busy
+      harpBody(tune, look.cue, pose, one.member.spec.scale)
+    }
     b.shade.position.y = .014 + (one.ground(pose.x, pose.z) - pose.y) / one.member.spec.scale
     applyCreaturePose(b.rig, one.member, pose)
     y.animate(t, look)
@@ -630,11 +637,6 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     foldKnees(y.bones, one.member.spec.species.legs, look.sit)
     restHands(y.bones, look, pose, t, one.ground)
     if (look.cue) campHands(y.bones, look.cue)
-    if (one.index === DRUM.player) drum?.grip(y.bones)
-    if (tune && mallet && harp) {
-      harpHand(y.bones, harp.harp, tune, mallet)
-      mallet.held = tune.held
-    }
     eased?.carry()
   }
 
@@ -822,7 +824,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     if (harp?.hush(shown)) context.speech = undefined
     if (offset[0].near) singing?.sample(voiceTime, residents.yeti, gatheringWeight(context.hour, context.sunset) > 0 && !harp?.hush(shown))
     drum?.reset()
-    if (mallet) mallet.held = false
+    mallet?.reset()
     const selected = offset[0].near ? fullCoats(camera, offset[0], near2, coatSlots(profile, qualityBudget(profile))) : undefined
     for (const b of bodies) {
       const o = offset[b.home], one = b.one
@@ -830,14 +832,29 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       b.pose = one.pose
       if (!b.yeti) residents.advance(one, shown, now, people, vehicles, frozen)
       const pose = one.pose
+      // The director owns the drummer's mark for the take, even during a planned walk.
+      const drummer = b.yeti && one.index === DRUM.player ? drum : undefined
+      if (drummer?.scheduled && drummer.part.notes.length && gathering) {
+        standPose(one.member, gathering.seats[DRUM.player], one.ground, pose)
+        settlePose(one.member, one.ground, pose)
+      }
+      const harpist = b.yeti && harp?.player === one.index ? mallet : undefined
+      if (harpist?.turn.scheduled) {
+        standPose(one.member, harpist.mark, one.ground, pose)
+        settlePose(one.member, one.ground, pose)
+      }
       const distance = (pose.x + o.x - eye.x) ** 2 + (pose.y - eye.y) ** 2 + (pose.z + o.z - eye.z) ** 2
       b.root.visible = distance < drawn * drawn
       b.root.userData.dist2 = distance
       b.root.userData.level = distance > mid2 ? 2 : distance > near2 ? 1 : 0
       if (b.yeti && b.root.userData.level === 0 && !selected?.includes(b)) b.root.userData.level = 1
       if (!b.root.visible) { if (!frozen) hideShield(b); continue }
-      if (b.yeti) driveYeti(b, t + b.phase, people, now, huddle, dt)
-      else driveBear(b, t + b.phase, people, previousTime, frozen)
+      if (b.yeti) {
+        driveYeti(b, t + b.phase, people, now, huddle, dt)
+        // A greeting must not pull a hand off its shaft. Solve before world wrapping.
+        drummer?.grip(b.yeti.bones)
+        harpist?.grip(b.yeti.bones)
+      } else driveBear(b, t + b.phase, people, previousTime, frozen)
       b.root.position.x += o.x; b.root.position.z += o.z
       b.shade.visible = b.root.userData.level < 2
       if (b.shade.visible) layShade(b.shade, pose, one.ground)
