@@ -744,7 +744,10 @@ export abstract class Vehicle implements System {
     // Take hook (issue 619, core/captureTake.ts): a capture records these controls, or a replay sets them.
     this.game.captureTake?.input(this)
     // Legacy replays and remote riders can still carry the old marble bit.
-    if (this.kind === 'rey') this.input.zorb = false
+    if (this.kind === 'rey') {
+      this.input.zorb = false
+      if (this.isLocal) this.game.input.state.zorb = false
+    }
     // Sanitize numeric axes so a non-finite remote/bot/gamepad input can never poison vehicle forces.
     const inp = this.input
     if (!Number.isFinite(inp.x)) inp.x = 0
