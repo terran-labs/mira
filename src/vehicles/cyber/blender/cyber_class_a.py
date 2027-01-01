@@ -11,9 +11,9 @@ modular texture-free authoring GLBs for all four Cyber builds, archived in tools
   - cyber-delta-tracks.glb    (Tracks chamfered-arch body/LODs; pairs with shared cyber-wheel-track.glb)
   - cyber-delta-leviathan.glb (Leviathan 6x6 stretched body/LODs; composes affine-carried base shared parts + hybrid wheel)
 
-The production review in standard.py uses real wheel stations, open mirrors and
-no thruster mounts. Keep that asset outside the application until its anchors
-and cabin have been integrated. The following invariants describe the controls:
+The Rocketman body in standard.py includes the bumper nozzles and separate
+stop and running lenses. Only Studio adds physical tread. The following
+invariants describe the original comparison controls:
   - Zero third-party reference files, paths, or trade names.
   - Watertight manifold topology gate via src/vehicles/blender/audit_harness.py
     (non_manifold == 0, boundary == 0, flipped == 0, positive signed volume).
@@ -101,6 +101,7 @@ def init_materials() -> dict[str, bpy.types.Material]:
         "CyberTyre": (make_mat("CyberTyre", (0.026, 0.027, 0.030), 0.81, 0.0)
                       if review else make_mat("CyberTyre", (0.016, 0.017, 0.019), 0.93, 0.0)),
         "CyberHeadLamp": make_mat("CyberHeadLamp", (0.92, 0.96, 1.0), 0.16, 0.0, (0.92, 0.96, 1.0), 9.0),
+        "CyberRunningLamp": make_mat("CyberRunningLamp", (0.35, 0.004, 0.002), 0.20, 0.0, (1.0, 0.003, 0.001), 1.4),
         "CyberTailLamp": (make_mat("CyberTailLamp", (0.40, 0.01, 0.01), 0.22, 0.0, (1.0, 0.006, 0.003), 2.8)
                           if review else make_mat("CyberTailLamp", (0.40, 0.01, 0.01), 0.22, 0.0, (1.0, 0.04, 0.02), 5.0)),
         "CyberAmberLamp": make_mat("CyberAmberLamp", (0.42, 0.102, 0.012), 0.30, 0.30),

@@ -4,7 +4,9 @@ Tesla's exterior table gives the overhangs, wheelbase, track and ride height.
 The folded-mirror dimension is not the sheet width. Glass cuts and panel stations
 are estimates from production side, plan and end views, not factory CAD.
 """
+import json
 import math
+from pathlib import Path
 
 import bmesh
 from mathutils import Vector
@@ -12,11 +14,18 @@ from mathutils import Vector
 NOSE, TAIL = 2.84145, -2.84145
 FRONT, REAR = NOSE - 0.8783, TAIL + 1.1696
 PEAK, HEIGHT = 0.50, 1.7938
+# One constant-width cantrail, measured in plan. The outer fold already
+# follows a straight taper from the crown to the tailgate.
+RAIL, SEAL = 0.036, 0.026
 RADIUS = 0.254 + 0.285 * 0.65
 STANDARD = dict(axles=[(FRONT, "front", 1), (REAR, "rear", 1)], hub_x=0.886, hub=RADIUS)
 STEEL, RUBBER, TRIM = "CyberSteel", "CyberTyre", "CyberCladding"
 DARK, SATIN, GLASS = "CyberLiner", "CyberAlloy", "CyberGlass"
 HEAD, TAILLIGHT = "CyberHeadLamp", "CyberTailLamp"
+BRIGHT, RUNNING = "CyberRotor", "CyberRunningLamp"
+# Shared with shape.ts. The drawing is in metres above ground, with game
+# +Z pointing aft. Convert to Blender coordinates only at the port.
+PORTS = json.loads((Path(__file__).parent.parent / "bumperPorts.json").read_text())
 
 
 class Panels:
@@ -25,19 +34,23 @@ class Panels:
         self.bm = bmesh.new()
         self.roles = []
 
-    def loft(self, role, sections):
+    def material(self, role):
         if role not in self.roles:
             self.roles.append(role)
-        index = self.roles.index(role)
+        return self.roles.index(role)
+
+    def loft(self, role, sections, bands=None):
+        index = self.material(role)
         prev = None
-        for section in sections:
+        for i, section in enumerate(sections):
             ring = [self.bm.verts.new(pt) for pt in section]
             if prev is None:
                 self.bm.faces.new(ring).material_index = index
             else:
                 assert len(ring) == len(prev)
+                band = self.material(bands[i-1]) if bands else index
                 for k in range(len(ring)):
-                    self.bm.faces.new((prev[k-1], ring[k-1], ring[k], prev[k])).material_index = index
+                    self.bm.faces.new((prev[k-1], ring[k-1], ring[k], prev[k])).material_index = band
             prev = ring
         self.bm.faces.new(list(reversed(prev))).material_index = index
 
@@ -229,18 +242,21 @@ def top(steel, trim, windows, level, runtime=False):
         dst.sheet(role, pts, (0, 0, -0.012))
 
     for a, b in ((-0.86, PEAK-0.015), (PEAK+0.015, 2.18)):
-        panel(windows if not level else trim, GLASS if not level else SATIN, a, b, 0.036)
+        panel(windows if not level else trim, GLASS if not level else SATIN, a, b, RAIL)
+        # Carry both edges past the rear window in one sheet. Only the
+        # surface inside the black seal changes from glass to folded slats.
+        start = TAIL if a < PEAK else a
         for s in (-1, 1):
-            def rail(dst, role, w0, w1, dz):
-                start, end = (a+0.001, b-0.001) if role == DARK else (a, b)
+            def rail(dst, role, w0, w1, dz, depth):
+                lo, hi = (start+0.001, b-0.001) if role == DARK else (start, b)
                 dst.sheet(role, [(s*(outer(y)-w), y, roof(y)+dz)
-                                 for y, w in ((start, w0), (start, w1), (end, w1), (end, w0))], (0, 0, -0.011))
-            rail(steel, STEEL, 0, 0.036, 0.0002)
+                                 for y, w in ((lo, w0), (lo, w1), (hi, w1), (hi, w0))], (0, 0, -depth))
+            rail(steel, STEEL, 0, RAIL, 0.0002, 0.021)
             if not level:
-                rail(trim, DARK, 0.035, 0.061, 0.001)
+                rail(trim, DARK, RAIL-0.001, RAIL+SEAL, 0.001, 0.017)
         if not level:
-            panel(trim, DARK, a+0.002, a+0.045, 0.055, 0.0013)
-            panel(trim, DARK, b-0.056, b-0.002, 0.055, 0.0013)
+            panel(trim, DARK, a+0.002, a+0.045, RAIL+SEAL-0.003, 0.0013)
+            panel(trim, DARK, b-0.056, b-0.002, RAIL+SEAL-0.003, 0.0013)
     # End the crown at the inner edge of the 10 mm side returns. Compensate
     # for the material removed when beveling the ridgeline.
     steel.loft(STEEL, [[(s*(outer(y)-0.010), y, roof(y)+0.00013-d) for s, d in
@@ -258,19 +274,17 @@ def top(steel, trim, windows, level, runtime=False):
             rows.extend([(y-0.009, 0), (y, 0.00018), (y+0.009, 0)])
         rows.append((-0.862, 0))
         trim.loft("CyberTonneau", [
-            [(s*(outer(y)-0.159), y, roof(y)+z) for s, z in
+            [(s*(outer(y)-RAIL-SEAL+0.003), y, roof(y)+z) for s, z in
              ((1, h-0.009), (-1, h-0.009), (-1, -0.021), (1, -0.021))]
             for y, h in rows])
     else:
-        panel(trim, "CyberTonneau" if not level else SATIN, TAIL+0.032, -0.862, 0.159, -0.009)
-    for s in (-1, 1):
-        steel.sheet(STEEL, [(s*(outer(y)-w), y, roof(y)+0.0005) for y, w in
-                            ((TAIL, 0), (TAIL, 0.159), (-0.86, 0.159), (-0.86, 0))], (0, 0, -0.021))
+        panel(trim, "CyberTonneau" if not level else SATIN, TAIL+0.032, -0.862,
+              RAIL if level else RAIL+SEAL-0.003, -0.009)
     if not level:
         if not runtime:
             for k in range(52):
                 y = TAIL + 0.055 + 0.037*k
-                panel(trim, DARK, y, y+0.004, 0.162, -0.007)
+                panel(trim, DARK, y, y+0.004, RAIL+SEAL, -0.007)
         # Dark returns under the two transverse glass joints stop light leaks.
         trim.block(DARK, -0.840, 0.840, -0.892, -0.843, 1.569, 1.603)
         trim.block(DARK, -0.912, 0.912, 2.153, 2.210, 1.198, 1.223)
@@ -279,6 +293,66 @@ def top(steel, trim, windows, level, runtime=False):
                          ((0.066, 0.004), (0.099, 0.004), (0.094, 0.019), (0.074, 0.021))]
                          for y in (0.574, 1.860, 2.103)])
         trim.block(TRIM, -0.872, -0.828, 2.082, 2.147, 1.252, 1.290)
+
+
+def port(dst, kind, side, x, z, width, height, level):
+    """Sweep the bumper skin down into the well and back up the gimbal.
+
+    The collar, expansion bell and throat share edges. No hidden face crosses
+    the exit plane. The cooling slots are alternating recessed folds around
+    the bell, with the same clean circular opening at the plume root.
+    """
+    spec = PORTS[kind]
+    r, h = spec["radius"], spec["height"]
+    n = 8 if level else {"rear": 20, "retro": 16, "yaw": 12}[kind]
+    circle = [(math.cos(math.tau*i/n), math.sin(math.tau*i/n)) for i in range(n)]
+
+    def at(u, v, depth):
+        if kind == "yaw":
+            return (side*(x+depth), -z+u, h+v)
+        return (side*(x+u), -z+(-depth if z > 0 else depth), h+v)
+
+    def pocket(w, t, depth, corner):
+        # Clip the rectangle's four corners and sweep the front cheeks back.
+        points = []
+        for a, b in circle:
+            k = max(abs(a), abs(b), (abs(a)+abs(b))/corner)
+            u, v = w*a/k, t*b/k
+            rake = -0.155*u if kind == "retro" else 0
+            points.append(at(u, v, depth+rake+0.045*v))
+        return points
+
+    def ring(scale, depth, flute=0):
+        return [at(a*r*(scale+flute*(i%2)), b*r*(scale+flute*(i%2)), r*depth)
+                for i, (a, b) in enumerate(circle)]
+
+    # Taper the rear wall away from the neighbouring bucket. Two small
+    # facets catch the light at the reveal, a dark return separates the ring.
+    sections = [pocket(width*0.94, height*0.94, -1.65*r, 1.72),
+                pocket(width, height, 0.32*r, 1.76)]
+    bands = [TRIM]
+    if level:
+        sections.extend([ring(1.36, 0.19), ring(0.95, 0)])
+        bands.extend([TRIM, SATIN])
+    else:
+        sections.extend([pocket(width-0.004, height-0.004, 0.39*r, 1.72),
+                         pocket(width-0.010, height-0.010, 0.41*r, 1.68),
+                         pocket(width-0.022, height-0.019, 0.22*r, 1.60)])
+        bands.extend([TRIM, SATIN, TRIM])
+        # Radius and axial depth in mouth radii. Form the two chamfers of
+        # the polished lip explicitly so the throat keeps its full depth.
+        for role, radius, depth, flute in [
+                (DARK, 1.45, -0.35, 0), (SATIN, 1.35, -0.16, 0),
+                (BRIGHT, 1.30, -0.12, 0), (DARK, 1.22, -0.19, 0),
+                (SATIN, 1.17, 0.02, 0), (BRIGHT, 1.12, 0.06, 0),
+                (BRIGHT, 1.04, 0.05, 0), (SATIN, 1, 0, 0),
+                (SATIN, 0.77, -0.40, 0.085), (DARK, 0.52, -0.78, 0.045),
+                (BRIGHT, 0.43, -0.82, 0), (DARK, 0.39, -1.22, 0)]:
+            if kind == "yaw" and radius in (1.30, 1.22):
+                continue
+            sections.append(ring(radius, depth, flute))
+            bands.append(role)
+    dst.loft(DARK, sections, bands)
 
 
 def front(steel, trim, lamps, level):
@@ -321,22 +395,28 @@ def front(steel, trim, lamps, level):
             trim.sheet(TRIM, [(s*(side_x(y, z)-0.005), y, z) for y, z in
                        ((2.496, 0.544), (2.562, 0.55), (2.569, 1.082), (2.530, 1.02))], (-s*0.022, 0, 0))
 
-    ribbon(trim, TRIM, stations, lambda z, x: [(0, 0.605), (0.013, 0.518), (0.121, 0.507), (0.128, 0.605)])
-    for s in (-1, 1):
-        ribbon(trim, TRIM, (s*0.673, s*0.999), lambda z, x: [(0.014, 0.519), (0.042, 0.397),
-                                                        (0.146, 0.341), (0.164, 0.514)])
-    ribbon(trim, TRIM, stations, lambda z, x: [(0.041, 0.399), (0.095, 0.315),
-                                              (0.335, 0.285), (0.322, 0.397)])
-    ribbon(trim, DARK, (-0.675, 0, 0.675), lambda z, x: [(0.108, 0.523), (0.124, 0.386), (0.156, 0.383), (0.155, 0.522)])
+    # A single folded beam through the grapple point. The two outboard
+    # recesses start below the projectors, clear of the chin and wheel liners.
+    ribbon(trim, TRIM, stations, lambda z, x: [(0, 0.605), (0.003, 0.592),
+                                              (0.163, 0.573), (0.166, 0.603)])
+    ribbon(trim, TRIM, (-0.385, 0, 0.385), lambda z, x: [(0.002, 0.599), (0, 0.535),
+                         (0.019, 0.509), (0.138, 0.501), (0.136, 0.597)])
+    ribbon(trim, DARK, (-0.398, 0, 0.398), lambda z, x: [(0.105, 0.516), (0.119, 0.354),
+                                                       (0.204, 0.347), (0.196, 0.515)])
     if not level:
         for k in range(4):
-            h = 0.410+k*0.030
-            ribbon(trim, TRIM, (-0.670, 0, 0.670), lambda z, x: [(0.059, h), (0.062, h-0.006), (0.122, h-0.007), (0.123, h)])
-        for k in range(-5, 6):
-            x = k*0.108
-            trim.block(TRIM, x-0.003, x+0.003, nose(x)-0.131, nose(x)-0.070, 0.397, 0.520)
-        trim.block(TRIM, -0.164, 0.164, 2.810, 2.8411, 0.486, 0.579)
-        trim.block(DARK, -0.157, 0.157, 2.837, 2.84145, 0.495, 0.570)
+            h = 0.390+k*0.032
+            ribbon(trim, SATIN, (-0.371, 0, 0.371), lambda z, x: [
+                (0.051, h), (0.062, h-0.007), (0.127, h-0.010), (0.126, h+0.005)])
+    ribbon(trim, TRIM, stations, lambda z, x: [(0.058, 0.371), (0.096, 0.315),
+                                              (0.335, 0.285), (0.322, 0.374)])
+    retro, yaw = PORTS["retro"], PORTS["yaw"]
+    for side in (-1, 1):
+        port(trim, "retro", side, retro["x"], retro["z"], 0.192, 0.115, level)
+        port(trim, "yaw", side, yaw["x"], yaw["z"][0], 0.091, 0.095, level)
+        trim.loft(TRIM, [[(side*x, y, h) for y, h in profile] for x, profile in [
+            (0.758, [(2.743, 0.590), (2.736, 0.365), (2.535, 0.349), (2.541, 0.593)]),
+            (0.898, [(2.738, 0.582), (2.699, 0.351), (2.550, 0.340), (2.554, 0.598)])]])
 
 
 def rear(steel, trim, lamps, level):
@@ -346,17 +426,19 @@ def rear(steel, trim, lamps, level):
 
     band(trim, SATIN, -1, 1, 1.345, 1.363, 0.001, 0.034)
     band(trim, DARK, -0.9935, 0.9935, 1.232, 1.345, 0.005, 0.072)
-    if level:
-        band(lamps, TAILLIGHT, -0.991, 0.991, 1.303, 1.328, 0, 0.013)
-    else:
-        for s in (-1, 1):
-            band(lamps, TAILLIGHT, s*0.182, s*0.831, 1.302, 1.324, 0, 0.014)
-            band(lamps, TAILLIGHT, s*0.856, s*0.985, 1.302, 1.324, 0, 0.014)
+    # The moving tailgate carries the thin running bar and short center
+    # stop lamp. Keep both tall stop lenses on the fixed corners, separated
+    # from the gate by the black vertical shutlines.
+    band(lamps, RUNNING, -0.831, 0.831, 1.306, 1.320, 0.0005, 0.014)
+    band(lamps, TAILLIGHT, -0.205, 0.205, 1.279, 1.298, 0.001, 0.013)
+    for s in (-1, 1):
+        band(lamps, TAILLIGHT, s*0.855, s*0.986, 1.259, 1.327, 0, 0.014)
+        if not level:
             band(trim, TRIM, s*0.840, s*0.848, 1.234, 1.344, 0.002, 0.012)
-            band(trim, TRIM, s*0.858, s*0.983, 1.247, 1.288, 0.003, 0.017)
-        for k in (-1, 0, 1):
-            x = 0.120*k
-            band(lamps, TAILLIGHT, x-0.058, x+0.058, 1.302, 1.324, 0, 0.014)
+            # A thin red perimeter outside the stop lens remains on at night.
+            for h in (1.250, 1.330):
+                band(lamps, RUNNING, s*0.851, s*0.990, h, h+0.006, 0.0015, 0.014)
+    if not level:
         def socket(role, x, z, depth, r):
             trim.loft(role, [[(x+w*math.cos(k*math.pi/4), TAIL+d, z+w*math.sin(k*math.pi/4))
                               for k in range(8)] for w, d in ((r, depth), (1.24*r, depth+0.013))])
@@ -373,20 +455,31 @@ def rear(steel, trim, lamps, level):
                        ((0.015, 1.232), (0.011, 1.211), (0.054, 0.712), (0.099, 0.712), (0.074, 1.232))]
                       for x in (-1, 1)])
     band(trim, DARK, -0.952, 0.952, 0.631, 0.715, 0.084, 0.114)
-    band(trim, TRIM, -0.995, 0.995, 0.455, 0.510, 0.028, 0.276)
+    # The upper shelf bridges both twin wells. Keep the center clear for
+    # the recessed rear plate, receiver and the tow cable below it.
+    band(trim, TRIM, -0.995, 0.995, 0.648, 0.663, 0.008, 0.295)
+    band(trim, TRIM, -0.306, 0.306, 0.454, 0.510, 0.028, 0.276)
+    main, yaw = PORTS["rear"], PORTS["yaw"]
     for s in (-1, 1):
-        trim.loft(TRIM, [[(s*x, TAIL+d, h) for x, d, h in corners] for corners in (
-            [(0.317, 0.006, 0.657), (0.341, 0.027, 0.509), (0.295, 0.302, 0.505), (0.279, 0.297, 0.651)],
-            [(0.996, 0.006, 0.657), (0.989, 0.027, 0.509), (0.971, 0.303, 0.505), (0.98, 0.297, 0.651)])])
+        for x in main["x"]:
+            port(trim, "rear", s, x, main["z"], 0.144, 0.126, level)
+        port(trim, "yaw", s, yaw["x"], yaw["z"][1], 0.130, 0.104, level)
+        band(trim, TRIM, s*0.865, s*0.986, 0.599, 0.650, 0.009, 0.345)
+        band(trim, TRIM, s*0.864, s*0.973, 0.388, 0.409, 0.046, 0.316)
+        band(trim, DARK, s*0.277, s*0.901, 0.390, 0.653, 0.159, 0.118)
         trim.loft(TRIM, [[(s*x, TAIL+d, h) for x, h in
                          ((0.799, 0.441), (0.949, 0.452), (0.982, 0.664), (0.806, 0.675))]
-                        for d in (0.291, 0.598)])
+                        for d in (0.303, 0.598)])
         if not level:
             band(trim, "CyberAccent", s*0.777, s*0.924, 0.666, 0.690, 0.076, 0.024)
             band(trim, SATIN, s*0.133, s*0.201, 0.630, 0.641, 0.073, 0.035)
+            for x in (0.294, 0.580, 0.866):
+                trim.sheet(SATIN, [(s*x, TAIL+y, h) for y, h in
+                           ((0.038, 0.403), (0.156, 0.324), (0.478, 0.310), (0.301, 0.402))],
+                           (s*0.010, 0, 0))
     band(trim, DARK, -0.318, 0.318, 0.508, 0.654, 0.153, 0.05)
     trim.loft(TRIM, [[(x, TAIL+y, z) for y, z in
-                     ((0.142, 0.459), (0.259, 0.338), (0.538, 0.308), (0.461, 0.460))]
+                     ((0.053, 0.405), (0.259, 0.338), (0.538, 0.308), (0.461, 0.408))]
                     for x in (-0.94, 0.94)])
 
 
@@ -458,8 +551,9 @@ def wheels(api, mats, runtime):
     # Offset left and right blocks half a pitch. The shoulder wraps down onto
     # the sidewall, leaving room for a row of buttresses on each cover facet.
     tread = Panels()
-    step = math.tau/42
-    for k in range(42):
+    # Four pitches per cover facet in the inspection-only jacket.
+    step = math.tau/28
+    for k in range(28):
         for s in (-1, 1):
             a = math.pi + step*(k+0.25*s)
             def section(x, phase, lo, hi, width):
@@ -470,7 +564,7 @@ def wheels(api, mats, runtime):
             tread.loft(RUBBER, [section(0.086, 0.29*s, 0.422, RADIUS, 0.393),
                                 section(0.116, 0.13*s, 0.414, RADIUS-0.002, 0.421),
                                 section(0.138, 0.09*s, 0.392, 0.422, 0.380)])
-        r = 0.378 if k % 6 in (0, 1, 5) else 0.352
+        r = 0.378 if k % 4 in (0, 3) else 0.352
         a = math.pi + step*(k+0.25)
         tread.loft(RUBBER, [rib(a-0.016, r, 0.016, 0.145, 0.003),
                            rib(a+0.012, 0.405, 0.024, 0.147, 0.003)])
@@ -491,11 +585,14 @@ def distant(api, mats):
         body.sheet(SATIN, [(s*(glass_x(y, z)+0.002), y, z) for y, z in
                           ((-0.898, 1.35), (-0.875, 1.55), (PEAK, 1.716), (2.066, 1.19))], (-s*0.012, 0, 0))
     for a, b, role in [(TAIL, -0.86, TRIM), (-0.86, PEAK, SATIN), (PEAK, 2.18, SATIN), (2.18, 2.57, STEEL)]:
-        body.sheet(role, [(s*(outer(y)-0.021), y, roof(y)-0.002)
+        body.sheet(role, [(s*(outer(y)-RAIL), y, roof(y)-0.002)
                           for s, y in ((1, a), (-1, a), (-1, b), (1, b))], (0, 0, -0.018))
     body.block(HEAD, -0.996, 0.996, NOSE-0.031, NOSE, 0.956, 1.000)
     body.block(TRIM, -0.994, 0.994, 2.53, NOSE, 0.374, 0.611)
-    body.block(TAILLIGHT, -0.988, 0.988, TAIL-0.001, TAIL+0.014, 1.295, 1.32)
+    body.block(RUNNING, -0.830, 0.830, TAIL-0.001, TAIL+0.014, 1.301, 1.323)
+    body.block(TAILLIGHT, -0.205, 0.205, TAIL-0.002, TAIL+0.012, 1.268, 1.295)
+    for s in (-1, 1):
+        body.block(TAILLIGHT, s*0.849, s*0.988, TAIL-0.003, TAIL+0.015, 1.254, 1.33)
     body.block(TRIM, -0.996, 0.996, TAIL-0.002, TAIL+0.318, 0.428, 0.664)
     return body.finish(api, mats, "LOD2")
 
@@ -530,7 +627,7 @@ def build(api, mats, runtime=False):
     for s in (-1, 1):
         trim.block(DARK, s*0.913, s*0.932, -1.025, 1.382, 0.437, 0.481)
         # The air deflector and amber marker occupy the front lower edge of the flare.
-        trim.sheet(TRIM, [(s*1.010, y, z) for y, z in ((2.532, 0.528), (2.657, 0.513),
+        trim.sheet(TRIM, [(s*1.010, y, z) for y, z in ((2.532, 0.421), (2.657, 0.411),
                    (2.596, 0.268), (2.552, 0.266))], (-s*0.170, 0, 0))
         trim.sheet("CyberAmberLamp", [(s*1.0156, y, z) for y, z in ((2.552, 0.556),
                    (2.574, 0.566), (2.585, 0.533), (2.550, 0.527))], (-s*0.007, 0, 0))
