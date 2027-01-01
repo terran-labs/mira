@@ -65,8 +65,8 @@ import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
 import { type BaseDisc, spaceBaseOverhangs, spaceBaseSolids, spaceBaseSteerSolids, spaceBaseTop } from '../architecture/baseFootprint'
 import { SpaceBaseSystem, type BaseArrivalCue, type Occupant } from '../architecture/SpaceBaseSystem'
-import { jumps, loopRows } from '../architecture/lunarCircuit'
-import { periluneSite } from '../architecture/perilune'
+import { entrance, gateHeight, jumps, loopRows } from '../architecture/lunarCircuit'
+import { coursePoint, periluneSite } from '../architecture/perilune'
 import { builtSolidAt } from '../../build/builtSolid'
 import { builtPassage, type Passage } from '../../build/builtPassage'
 import type { SpaceBasePlacement } from '../architecture/spaceBaseLayout'
@@ -4135,30 +4135,50 @@ export class ProceduralTerrain implements Terrain {
 
   /** A link can resolve before the cover has finished building the meshes.
    * Use the same site selection in that case and on the fast arrival path. */
-  private runwayStart(animal: string, others?: readonly { x: number; z: number }[]): MeetStart | undefined {
+  private runwayStart(animal: string, others?: readonly { x: number; z: number }[], slot = 0): MeetStart | undefined {
     const site = this.spaceBases?.lunarSite ?? (this.sampler && periluneSite(this.sampler))
     if (!site) return
     const line = animal.split('-')[1]
-    const jump = jumps[['low', 'medium', 'steep'].indexOf(line)]
-    const entry = line === 'bank' ? loopRows().at(-1)! : loopRows()[0]
-    const x = site.x + (jump?.x ?? entry.centre[0])
-    const z = site.z + (jump?.start ?? (line === 'bank' ? -194 : entry.centre[2] + 8))
-    const position = new THREE.Vector3(x, site.y + 1.15, z)
-    if (others?.some(p => Math.hypot(wrapDelta(x, p.x, this.wrapSize), wrapDelta(z, p.z, this.wrapSize)) < 8)) return
-    return { position, deckY: site.y, heading: 0, look: 0, animal: { x: site.x, y: site.y, z: site.z },
+    const jump = jumps[line === 'steep' ? 1 : ['low', 'medium'].indexOf(line)]
+    const clear = ({x,z}: { x: number; z: number }) => !others?.some(p =>
+      Math.hypot(wrapDelta(x,p.x,this.wrapSize),wrapDelta(z,p.z,this.wrapSize)) < 8)
+    let start, deckY = site.y
+    if (line === 'access') {
+      // The server assigns a slot before other drivers' positions
+      // arrive. If that spot is occupied, try the remaining grid.
+      const columns = [0,-10,10], rows = [0,12,-12,24,-24]
+      const count = rows.length*columns.length
+      for (let i=0; i<count; i++) {
+        const index = (slot+i)%count
+        const p = coursePoint(site, entrance.x+columns[index%columns.length],
+          entrance.z+rows[Math.floor(index/columns.length)])
+        if (clear(p)) { start = p; break }
+      }
+      if (!start) return
+      const verge = coursePoint(site,entrance.x+20,entrance.z)
+      deckY = this.sampler.heightAt(verge.x,verge.z)+gateHeight
+    } else {
+      const entry = line === 'bank' ? loopRows().at(-1)! : loopRows()[0]
+      start = coursePoint(site, jump?.x ?? entry.centre[0], jump?.start ?? (line === 'bank' ? -194 : entry.centre[2] + 8))
+      if (!clear(start)) return
+    }
+    const { x,z } = start
+    const heading = site.yaw + (jump?.direction === 1 ? Math.PI : 0)
+    const position = new THREE.Vector3(x, deckY + 1.15, z)
+    return { position, deckY, heading, look: 0, animal: { x: site.x, y: site.y, z: site.z },
       home: site.x, hour: 10, beside: [], note: 'Perilune ' + (line ?? 'loop') }
   }
 
   /** A start beside a Yeti or a polar bear, for `?meet=` (creatures/meet.ts). They are met where they are; nothing is moved. */
   meetStart(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }): MeetReply | undefined {
-    if (animal.startsWith('perilune')) return this.runwayStart(animal, others)
+    if (animal.startsWith('perilune')) return this.runwayStart(animal, others, slot)
     this.fireRefresh?.now()
     return meetReply(animal, (t, name = animal) => this.whereabouts(name, t), dayNow(), this.meetGround(), aspect, others, slot, mine)
   }
 
   /** The same, a view at a time: for a look that no frame waits for. One that the land changes under begins again on the new. */
   *meetSteps(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }, soFar?: (one: MeetSoFar) => void): Generator<SliceStep, MeetReply | undefined> {
-    if (animal.startsWith('perilune')) return this.runwayStart(animal, others)
+    if (animal.startsWith('perilune')) return this.runwayStart(animal, others, slot)
     for (;;) {
       // Fire's animals can be planned anew a piece at a time. Meanwhile there are none to ask, and a link would end at the pad.
       if (this.fireRefresh) yield* this.fireRefresh.steps()
@@ -4170,7 +4190,7 @@ export class ProceduralTerrain implements Terrain {
   }
 
   meetPlain(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number): MeetStart | undefined {
-    if (animal.startsWith('perilune')) return this.runwayStart(animal, others)
+    if (animal.startsWith('perilune')) return this.runwayStart(animal, others, slot)
     this.fireRefresh?.now()
     return meetPlain(animal, (t, name = animal) => this.whereabouts(name, t), dayNow(), this.meetGround(), aspect, others, slot)
   }

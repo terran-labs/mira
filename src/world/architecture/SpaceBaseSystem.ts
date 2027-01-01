@@ -38,6 +38,7 @@ import { onSeaSettled, seaLevel } from '../seaLevel'
 import { planCover } from './planCover'
 import { generateWorldSpaceBase } from './archetypes'
 import { gardenDesign } from './spaceBaseGardens'
+import { PeriluneMachinery } from './periluneMachinery'
 import { periluneDetail, periluneSite } from './perilune'
 import { LodField, lodViewFactor, registerLodKind } from '../lod/lodTransitions'
 import { lodDitherKeep, lodFadeValue } from '../lod/lodFadeNode'
@@ -160,6 +161,7 @@ const reducedMotion = (): boolean =>
   typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
 interface BaseEntry {
+  readonly machinery?: PeriluneMachinery
   placement: SpaceBasePlacement
   /** Every reading of the ground its shape was made from: x, z and the height found there, one after another. */
   readonly footing: number[]
@@ -229,6 +231,7 @@ const lunarKind = registerLodKind({
 
 export class SpaceBaseSystem implements System {
   private lunarMaterial?: THREE.MeshStandardNodeMaterial
+  private race?: BaseEntry
   private lunarLod?: LodField
   private readonly lunarReach = lunarKind.reaches().slice()
   private lastLunarFov = 0
@@ -471,6 +474,8 @@ export class SpaceBaseSystem implements System {
   }
 
   private disposeEntry(entry: BaseEntry): void {
+    if (this.race === entry) this.race = undefined
+    entry.machinery?.dispose()
     const arriving = this.arriving.indexOf(entry.root)
     if (arriving >= 0) this.arriving.splice(arriving, 1)
     if (this.making?.entry === entry) this.making = null
@@ -952,6 +957,7 @@ export class SpaceBaseSystem implements System {
     // What `place` is about to ask for, in pieces.
     for (const entry of [...this.entries]) {
       if (entry.plan.perilune) {
+        this.race = entry
         for (const level of [1, 2, 0] as const) yield* this.ensureLodSteps(entry, level)
         for (const mesh of entry.solidMeshes) if (mesh) mesh.material = this.lunarMaterial!
       }
@@ -1146,6 +1152,7 @@ export class SpaceBaseSystem implements System {
     const hum = baseHumSite(p, plan)
     this.entries.push({
       placement: p,
+      machinery: plan.perilune ? new PeriluneMachinery(this.world, root, plan, this.lunarMaterial!) : undefined,
       footing,
       glass: plan.palette.glass,
       isArrival,
@@ -1585,6 +1592,11 @@ export class SpaceBaseSystem implements System {
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> {
     return this.precompileMeshes()
+  }
+
+  fixedUpdate(): void {
+    const entry = this.race
+    if (entry) entry.machinery?.step(entry.colTileX, entry.placement.y, entry.colTileZ, entry.placement.yaw)
   }
 
   update(dt: number): void {
