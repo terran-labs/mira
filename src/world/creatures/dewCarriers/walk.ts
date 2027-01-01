@@ -90,7 +90,7 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
       return smooth(travel(since),87,94)*smooth(quiet,0,4)*(1-smooth(quiet,45,49))
     }
 
-    let shiftX = 0, shiftZ = 0, vx = 0, vz = 0
+    let shiftX = 0, shiftZ = 0, vx = 0, vz = 0, sidestep = 0
     let parkedX = 0, parkedZ = 0, distance = NOTICE, turn = 0
     const member = { x:0, y:0, z:0, angle:0, scale, phase, raised:0, look:0, lift:0, rest:0, path,
       update(dt: number, cars: readonly WorldPerson[]) {
@@ -144,6 +144,7 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
         const pace = dt>0 && k<1 ? k/dt : 0
         vx = mx*pace
         vz = mz*pace
+        if (pace) sidestep += hypot(mx,mz)*k
         member.raised = 1-smooth(travel(elapsed),start-6,start-3)
         // Two or three neighbours take their weight off their feet.
         // Everybody rises before the first one turns for the climb.
@@ -189,6 +190,7 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
       // already taken. Projecting its velocity can reverse the entire
       // lead in a single frame. The body still rocks with the actual pace.
       if (footprint) {
+        out.sidestep = sidestep
         out.x += shiftX
         out.z += shiftZ
         return

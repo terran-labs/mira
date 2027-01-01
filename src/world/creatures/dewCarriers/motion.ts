@@ -10,6 +10,7 @@ export interface Trace {
   /** Positive turns take the nose from +X towards +Z. */
   angle: number
   tuck?: number
+  sidestep?: number
 }
 export type Journey = (seconds: number, out: Trace, footprint?: boolean) => void
 
@@ -21,14 +22,22 @@ const sole = new T.Vector3(), socket = new T.Quaternion()
 const goal = { at:new T.Vector3(), turn:new T.Quaternion(), pole:new T.Vector3() }
 const stride = .48, still = .59, feel = .022
 
-function print(path: Journey, t: number, foot: T.Vector3, scale: number, out: Trace) {
+function print(path: Journey, t: number, leg: Fan['legs'][number], scale: number, out: Trace, previous?: number) {
+  const { foot, pivot } = leg
   out.tuck = 0
+  out.sidestep = 0
   path(t,out,true)
   const c = cos(out.angle)*scale, s = sin(out.angle)*scale
   // Step under the hips as the knees fold. Sample at plant time
   // so lowering the belly never slides a loaded foot over the sand.
   const tuck = out.tuck ?? 0
-  const x = foot.x*(1-.16*tuck), z = foot.z*(1-.29*tuck)
+  // A foot planted wide cannot support a whole sidestep. Bring the
+  // landing under its hip as the carrier moves aside. Count distance
+  // since contact so reversing direction cannot undo this mid swing.
+  const side = (out.sidestep ?? 0) - (previous ?? 0)
+  const brace = previous===undefined ? 0 : .54*(1-tuck)*smooth(side,0,.095)
+  const x = foot.x*(1-.16*tuck) + (pivot.x-foot.x)*brace
+  const z = foot.z*(1-.29*tuck) + (pivot.z-foot.z)*brace
   out.x += x*c - z*s
   out.z += x*s + z*c
 }
@@ -70,16 +79,17 @@ export function poseFan(fan: Fan, ground: Ground, path: Journey, seconds: number
     const u = t-floor(t), start = seconds - u*stride
     // A driver can steer after a foot has landed. Hold that footprint
     // until lift, even as the route of the next step bends round the car.
-    const last = l.print
+    const last: Trace = l.print
     if (floor(t)!==l.plantBeat || Math.hypot(last.x-x,last.z-z)>.58) {
-      print(path,start + still*.5*stride,l.foot,scale,last)
+      print(path,start + still*.5*stride,l,scale,last,floor(t)===l.plantBeat+1 ? last.sidestep : undefined)
       l.plantBeat = floor(t)
     }
-    print(path,start + (1+still*.5)*stride,l.foot,scale,next)
+    print(path,start + (1+still*.5)*stride,l,scale,next,last.sidestep)
     const f = smooth(u,still,1)
     const px = last.x + (next.x-last.x)*f, pz = last.z + (next.z-last.z)*f
     const yaw = last.angle + Math.atan2(sin(next.angle-last.angle),cos(next.angle-last.angle))*f - angle
-    const lift = Math.min(.046,.46*Math.hypot(next.x-last.x,next.z-last.z))*sin(PI*f)
+    // A folding leg has much less room under the belly for its arc.
+    const lift = Math.min(.046*(1-.8*rest),.46*Math.hypot(next.x-last.x,next.z-last.z))*sin(PI*f)
     const sx = (ground(px+feel,pz)-ground(px-feel,pz))/(2*feel)
     const sz = (ground(px,pz+feel)-ground(px,pz-feel))/(2*feel)
     up.set(-sx*c-sz*s,1,sx*s-sz*c)
