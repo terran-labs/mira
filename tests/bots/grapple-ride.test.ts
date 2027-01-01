@@ -67,6 +67,7 @@ function setupHarness(kind: 'hovercraft' | 'jet' | 'buggy', rey = false) {
   }
 
   return {
+    terrain: w.terrain,
     director,
     brain,
     botVehicle,
@@ -107,13 +108,14 @@ describe('GrappleRideDirector', () => {
     } finally { r.dispose() }
   })
 
-  it('holds winged flight on a flat Rey run below the landmark tour altitude', () => {
+  it('holds winged flight below the landmark tour altitude between valley walls', () => {
     const r = setupHarness('jet', true), tour = setupHarness('jet')
     try {
       r.setCord({ flying: false, to: r.botId })
       tour.setCord({ flying: false, to: tour.botId })
-      r.stepFor(11)
-      tour.stepFor(11)
+      r.terrain.heightAt = (x, z) => Math.abs(x) > 85 && z < -80 ? 135 : 0
+      r.stepFor(16)
+      tour.stepFor(16)
       const jet = r.botVehicle as Jet
       expect(jet.hoverMode).toBe(false)
       expect(jet.body.translation().y).toBeGreaterThan(0)

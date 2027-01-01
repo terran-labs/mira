@@ -650,7 +650,9 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
         break
       }
     }
-    const ground = Math.max(centerPeak, leftPeak, rightPeak)
+    // A valley wall on an unused escape heading is not a ridge across the
+    // tow path. Keep the climb and turn guards above, follow the actual bank.
+    const ground = goal.lowPass ? centerPeak : Math.max(centerPeak, leftPeak, rightPeak)
     // Hold the heading while the side it would turn toward is too high: climb first, turn after.
     if (turnBlocked) { ux = hx; uz = hz }
     if (!below && centerPeak - Math.min(leftPeak, rightPeak) > 8 && centerPeak - pos.y > -10) {

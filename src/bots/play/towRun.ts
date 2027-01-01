@@ -43,7 +43,9 @@ export class TowRun {
       this.structures.push({ x, z, r, topY: o.topY, far: true })
     }
     let best = -Infinity, line = yaw, room = 0
-    const here = Math.max(t.heightAt(p.x, p.z), t.liquidHeightAt?.(p.x, p.z) ?? -Infinity)
+    // Follow the shoreline, not each passing wave. The pads and board
+    // still sample the moving surface for support and wake impulses.
+    const here = Math.max(t.heightAt(p.x, p.z), t.liquidLevelAt?.(p.x, p.z) ?? t.liquidHeightAt?.(p.x, p.z) ?? -Infinity)
     // On a plain, draw long shallow S bends. Ease back into them after a
     // detour instead of steering across a road or away from open water.
     const bend = this.initialYaw + .32 * Math.sin(this.elapsed * .43)
@@ -65,7 +67,7 @@ export class TowRun {
         if (d >= limit) break
         const x = p.x + d * ux, z = p.z + d * uz
         if (!wrap && Math.max(Math.abs(x), Math.abs(z)) > t.size / 2 - 8) break
-        const y = t.heightAt(x, z), water = t.liquidHeightAt?.(x, z) ?? -Infinity
+        const y = t.heightAt(x, z), water = t.liquidLevelAt?.(x, z) ?? t.liquidHeightAt?.(x, z) ?? -Infinity
         const wet = water > y
         if (!jet && wet && (!skim || t.liquidKindAt?.(x, z) === 'lava')) break
         const h = Math.max(y, water), slope = (h - prev) / stride
