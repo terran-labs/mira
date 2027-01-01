@@ -15,6 +15,8 @@ import { defaultTerrainSettings, KIND_VOLCANIC, terrainKind, worldSeaKind } from
 import { bakeMapColours, MAP_GRID } from '../../src/world/terrain/mapColours'
 import type { CavernPlacement } from '../../src/world/terrain/caves/cavernShape'
 import { fireBaseGround } from '../../src/world/terrain/fireFlora/layout'
+import { flowAt } from '../../src/world/terrain/groundcover'
+import { faunaGround } from '../../src/world/terrain/faunaGround'
 import { describeWaterBodies } from '../../src/world/water/waterBody'
 import { WaterEffects } from '../../src/world/water/WaterEffects'
 import { Underwater, cameraMediumFor } from '../../src/world/water/underwater'
@@ -136,6 +138,12 @@ describe('Fire with a freshwater and a molten catchment', () => {
     expect(fireLightAt(sampler, ground.banks, 264, 34, -200, false, new Vector4()).w).toBeGreaterThan(0)
     expect(ground.molten(0, 200)).toBe(-Infinity)
     expect(ground.molten(0, -200)).toBeGreaterThan(14)
+    expect(flowAt(sampler, 260, 200, -1)).toBe(0)
+    expect(flowAt(sampler, 0, 200, -1)).toBe(0)
+    expect(flowAt(sampler, 0, -200, -1)).toBe(1)
+    const survey = faunaGround(sampler, 50)
+    expect(survey.stillWater(0, 0)).toBe(-Infinity)
+    expect(survey.stillWater(200, 200)).toBe(32)
   })
 
   it('keeps cascades audible and dry sinks dark with the sea slider set to lava', () => {
