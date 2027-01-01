@@ -1838,6 +1838,7 @@ async function main(): Promise<void> {
       return [{ x, y, z, rest: slot.current.restHeight() }, ...botsNow().map(at => ({ ...at, rest: 0 }))]
     }),
     basesWait: () => terrain.basesWait?.() ?? false,
+    hud: shell.element,
     setPreview: placement => terrain.setBasePreview?.(placement),
     movePreview: (x, y, z, yaw) => terrain.moveBasePreview?.(x, y, z, yaw),
     onWorldRebuilt: listener => terrain.onRegenerate?.(listener) ?? (() => {}),
@@ -1909,8 +1910,10 @@ async function main(): Promise<void> {
     },
     buildCameraHolds: () => normalizeCameraMode(camMode.value) === CAMERA_MODE.roam,
     moveCamera: (turn, zoom) => camera.buildCameraMove(turn, zoom),
-    aimCamera: at => { if (at === 'above') camera.buildCameraAbove(); else overVehicle() },
+    aimCamera: at => { if (at === 'vehicle') overVehicle(); else camera.buildCameraAbove(at === 'above') },
+    lookingDown: () => camera.buildLookingDown,
   })
+  shell.cancelBuildPlacement = () => build.cancelPlacement()
   shell.worldInUse = () => build.isActive
   isBuilding = () => build.isActive
   cameBackToBuild = at => build.cameBack(at)

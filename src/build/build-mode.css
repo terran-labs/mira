@@ -1,10 +1,11 @@
-/* Build mode (#542): the inside of the Build card. The card itself, its header, folds, switches, small action
-   buttons and the lit state of what is chosen (.is-on) are the side panel's own (Inspector.ts, card-chrome.css,
-   switch.css), and every colour here is one of its tokens.
-   Three parts from top to bottom: the build camera, what there is to build with, which alone scrolls, and the
-   tools for what is in hand. The first and last keep their size whatever is chosen, so nothing moves under the cursor. */
+/* The tiles and tools stay put while the palette scrolls. */
+html:root .mira-shell.exploration-ui .world-inspector:not(.is-single) .wi-cards > .wi-card.is-open[data-section="build"] {
+  min-height: min(430px, 76dvh);
+}
 html:root .mira-shell.exploration-ui .world-inspector .wi-cards > .wi-card.is-open > .build-body.build-body {
   display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden;
+  container: build / inline-size;
+  --mint: #a2ffe1; --lit: rgb(105 255 209 / .17);
 }
 /* Every button in the card but the panel's own small ones. A choice looks as it does in every other card
    (card-chrome.css, segmented choices): no fill and no edge at rest, one outline under the pointer and on what is
@@ -24,11 +25,50 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .build-body button:di
 .mira-shell .build-body svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .build-body .mb-tool { display: inline-flex; align-items: center; justify-content: center; height: 34px; }
 
-/* The build camera, on one line. Its buttons stay in place, dimmed and inert, while it is off. */
-.build-body .mb-camera { position: relative; flex: none; display: flex; align-items: center; gap: 8px; padding-bottom: 4px; }
-.mira-shell .build-body label.mb-camera-switch.s3-switch-field { flex: none; gap: 8px; padding: 0 0 0 2px; white-space: nowrap; }
-.build-body .mb-camera-row { flex: 1; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); transition: opacity 120ms ease-out; }
+/* The two rows share a track so the view switch always sits under Build Cam. */
+.build-body .mb-camera { flex: none; position: relative; padding-bottom: 6px; }
+.build-body .mb-tiles, .build-body .mb-camera-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.build-body .mb-tile {
+  --mb-edge: var(--s3-line-quiet); --mb-fill: var(--glass-body); --mb-pad: 0 10px;
+  height: 46px; gap: 6px; white-space: nowrap;
+}
+.build-body .mb-tile strong { font-size: 13px; font-weight: 600; }
+.build-body .mb-status {
+  margin-left: auto; padding: 4px 7px; border-radius: 20px; border: 1px solid var(--s3-line-quiet);
+  color: var(--s3-soft); background: var(--s3-panel); font-size: 10px; font-weight: 600; letter-spacing: .09em;
+}
+.build-body .mb-status::before { content: "OFF"; }
+.build-body .is-on .mb-status::before { content: "● ON"; }
+.build-body .is-on :is(.mb-status, svg) { color: var(--mint); }
+.build-body .is-on .mb-status { border-color: rgb(98 255 201 / .54); }
+.build-body .mb-tile.is-on { --mb-fill: linear-gradient(165deg, rgb(101 245 196 / .32), rgb(30 183 142 / .09)); }
+html .mira-shell.exploration-ui .world-inspector .wi-cards .build-body button.is-on:not(.panel-action, :hover) { outline-color: rgb(123 255 209 / .65); }
+.build-body .mb-camera-row { margin: 7px 0; align-items: center; transition: opacity 120ms ease-out; }
+.build-body .mb-controls { display: grid; grid-template-columns: 1.2fr 1.2fr repeat(3, 1fr); }
+.build-body .mb-controls kbd { margin-left: 2px; font: 10px system-ui; color: var(--s3-soft); }
+.build-body .mb-view { border: 1px solid var(--s3-line); border-radius: 24px; display: flex; padding: 2px; }
+.build-body .mb-view button { --mb-round: 20px; flex: 1 0 auto; height: 30px; }
+.build-body .mb-view svg { margin-right: 4px; }
+.build-body :is(.mb-view, .mb-tools, .mb-grid) .is-on { --mb-fill: var(--lit); }
 .build-body .mb-camera-row.is-off { opacity: .35; }
+@container build (max-width: 345px) {
+  .build-body .mb-view button { --mb-type: 11px; }
+  .build-body .mb-tile { --mb-pad: 0 7px; gap: 4px; }
+  .build-body .mb-status { padding: 3px 5px; }
+  .build-body .mb-finishes { gap: 7px; }
+}
+@container build (max-width: 316px) {
+  .build-body .mb-long, .build-body .mb-controls kbd { display: none; }
+  .build-body .mb-controls { grid-template-columns: repeat(5, 1fr); }
+  .build-body .mb-tile { --mb-pad: 0 6px; gap: 4px; }
+  .build-body .mb-tile strong { font-size: 12px; }
+  .build-body .mb-status { font-size: 9px; padding: 3px 4px; }
+  .mira-shell .build-body .mb-camera svg { width: 16px; }
+}
+@container build (max-width: 285px) {
+  .mira-shell .build-body .mb-tile svg { display: none; }
+  .build-body .mb-view button { --mb-type: 10px; }
+}
 .build-body .mb-camera::after {
   content: ""; position: absolute; inset: auto 0 0; height: 1px; background: var(--rule); pointer-events: none;
   opacity: var(--scroll-rule-opacity, 0); transition: opacity 120ms ease-out;
@@ -48,11 +88,14 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .build-body button:di
 .build-body .mb-share { width: 100%; margin: 8px 0; }
 .mira-shell .build-body label.mb-everyone.s3-switch-field:not([hidden]) { display: flex; width: 100%; padding: 0 2px; }
 
-/* What is in hand: its name, what a press does with it (two lines, always there), and its tools. */
-.build-body .mb-foot { flex: none; padding-top: 8px; border-top: 1px solid transparent; border-image: var(--rule) 1; }
-.build-body .mb-say { margin: 0; height: 48px; padding: 0 2px; overflow: hidden; font: 400 12px/16px system-ui, sans-serif; color: var(--s3-dim); }
-.build-body .mb-in-hand { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--s3-ink); }
-.build-body .mb-tools { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); margin-top: 4px; }
+/* Keep paired rotation targets and a common label. */
+.build-body .mb-tools { display: grid; grid-template-columns: 1fr 1fr 1fr 1.35fr 1fr; margin-bottom: 5px; }
+.build-body .mb-tools .mb-tool { --mb-type: 11px; height: 41px; flex-direction: column; gap: 3px; }
+.build-body .mb-rotate { position: relative; display: grid; grid-template-columns: 1fr 1fr; }
+.build-body .mb-rotate button { --mb-pad: 0 0 16px; }
+.build-body .mb-rotate span { position: absolute; bottom: 3px; width: 100%; text-align: center; font: 11px/1.2 system-ui; pointer-events: none; }
+.build-body .mb-rotate:has(:disabled) span { opacity: .35; }
+.build-body .mb-stepper { border-radius: 24px; outline: 1px solid var(--s3-line-quiet); outline-offset: -1px; }
 .build-body .mb-measures { display: flex; gap: 8px; margin-top: 2px; }
 .build-body .mb-stepper { flex: 1; min-width: 0; display: grid; grid-template-columns: 34px minmax(0, 1fr) 34px; align-items: center; }
 .build-body .mb-stepper > div { min-width: 0; display: grid; justify-items: center; }
@@ -62,25 +105,56 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .build-body button:di
 .build-body .mb-fold { display: none; }
 /* With a mouse the click on the world is the action. The button is for touch. */
 .build-body .mb-primary { display: none; }
-.build-body.is-view-only :is(.mb-scroll, .mb-tools, .mb-measures) { opacity: .35; }
+.build-body.is-view-only :is(.mb-scroll, .mb-edit) { opacity: .35; filter: grayscale(1); }
+.build-body.is-view-only .mb-camera-row { filter: grayscale(1); }
+.build-body .mb-finishes .mb-tool { width: 30px; }
+.build-body .mb-finishes .mb-tool:disabled { visibility: hidden; }
+@container build (max-width: 320px) {
+  .build-body .mb-finishes { gap: 5px; }
+  .build-body .mb-finishes > span { display: none; }
+}
+
+html.mira-building .mira-shell :is(.gear-selector, .gear-actions, .hud-accessories, .hud-help, .spawn-help) { display: none !important; }
+.mira-shell .mb-help {
+  --glass-radius: 18px; --glass-body: rgb(10 20 19 / .78);
+  position: fixed; z-index: 40; left: max(14px, env(safe-area-inset-left)); top: max(14px, env(safe-area-inset-top));
+  width: 254px; box-sizing: border-box; padding: 14px 16px; pointer-events: none;
+  font: 400 13px/1.4 system-ui, sans-serif; color: var(--s3-ink); outline: 1px solid var(--s3-line-quiet);
+}
+.mira-shell .mb-help[hidden] { display: none; }
+.mb-heading { color: #a2ffe1; font-size: 12px; text-transform: uppercase; letter-spacing: .19em; }
+.mb-heading::before { content: "●"; margin-right: 8px; }
+.mb-shortcuts > div, .mb-cancel:not([hidden]) { display: grid; grid-template-columns: 108px 1fr; align-items: center; margin-top: 8px; }
+.mb-help kbd { display: inline-block; justify-self: start; padding: 2px 5px; margin-right: 3px; border: 1px solid var(--s3-line); border-radius: 5px; font: 500 11px/1.35 system-ui; background: rgb(255 255 255 / .08); }
+.mb-help .mb-say { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--s3-line-quiet); }
+.mb-help .mb-in-hand { display: block; margin-bottom: 5px; font-weight: 600; }
+.mb-help .mb-cancel { color: #a2ffe1; }
+@media (max-height: 480px), (pointer: coarse) {
+  .mira-shell .mb-help { padding: 10px 12px; font-size: 12px; }
+  .mb-help .mb-say { margin-top: 4px; padding-top: 4px; }
+  .mb-help .mb-shortcuts { display: none; }
+}
 
 /* A finger: every target at least 44 px tall, and the pieces in lower rows. */
 @media (pointer: coarse) {
-  .build-body .mb-tool { height: 44px; }
+  .build-body .mb-tool, .build-body .mb-tools .mb-tool { height: 44px; }
+  .build-body .mb-view button { height: 40px; }
+  .build-body .mb-measures { flex-wrap: wrap; }
+  .build-body .mb-measures .mb-stepper { flex: 1 1 125px; }
+  .build-body .mb-measures .mb-primary { flex: 1 1 80px; }
   .build-body .mb-stepper { grid-template-columns: 38px minmax(0, 1fr) 38px; }
   .build-body .mb-stepper > div > button { height: 28px; }
   .build-body .mb-finish { width: 26px; height: 26px; }
   .build-body .mb-primary { --mb-fill: rgb(255 255 255 / .12); --mb-edge: var(--s3-line); --mb-round: 22px; --mb-type: 13px; display: block; flex: none; width: 88px; height: 44px; }
 }
 @media (pointer: coarse) and (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
-  .build-body .mb-camera { gap: 4px; padding-bottom: 0; }
-  .mira-shell .build-body label.mb-camera-switch.s3-switch-field { width: 96px; gap: 6px; font-size: 12px; line-height: 14px; white-space: normal; }
-  .build-body .mb-finishes { gap: 8px; }
+  .build-body .mb-camera { padding-bottom: 2px; }
+  .build-body .mb-camera-row { margin: 3px 0; }
+  .build-body .mb-finishes { gap: 6px; }
   .build-body .mb-pick { --mb-pad: 4px 6px; flex-direction: row; justify-content: flex-start; gap: 6px; }
   .build-body .mb-grid { grid-auto-rows: minmax(44px, auto); }
   .mira-shell .build-body .mb-pick svg { width: 20px; height: 20px; }
-  .build-body .mb-pick span { text-align: left; overflow-wrap: normal; }
-  .build-body .mb-foot { padding-top: 5px; }
+  .build-body .mb-pick span { text-align: left; }
   .build-body .mb-tools, .build-body .mb-measures { margin-top: 0; }
   .build-body .mb-measures { gap: 4px; }
 }
@@ -94,10 +168,16 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .build-body button:di
 @media (max-width: 700px) and (orientation: portrait) {
   html:root .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-cards > .wi-card.is-open[data-section="build"] { flex: 0 1 auto; height: auto; max-height: 54dvh; }
   /* The list can be put away while one thing is in hand, and the ground it covered is in view. */
-  .build-body .mb-foot { position: relative; }
-  .build-body .mb-say { padding-right: 46px; }
-  .build-body .mb-fold { position: absolute; top: 5px; right: 0; display: inline-flex; width: 44px; }
+  .mira-shell .mb-help { top: 56dvh; width: min(268px, 85vw); }
+  .build-body .mb-fold { display: inline-flex; width: 44px; }
+  .build-body .mb-measures .mb-primary { flex-basis: calc(100% - 50px); }
   .build-body.is-folded .mb-scroll { display: none; }
+}
+
+/* Short screens can scroll the whole card if there is no space for a palette row. */
+@media (max-height: 650px) {
+  html:root .mira-shell.exploration-ui .world-inspector .wi-cards > .wi-card.is-open > .build-body.build-body { overflow-y: auto; }
+  .build-body .mb-scroll { min-height: 118px; }
 }
 
 /* While building, a phone's screen beside the card is the world's: the drive stick, a finger that looks round and

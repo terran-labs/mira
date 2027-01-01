@@ -56,7 +56,7 @@ const [PAD, GATE, TERRACE] = ['pad', 'gate', 'terrace'].map(id => PIECE_KINDS.fi
 const REST = 0.9
 
 interface Fold { grid: El }
-interface Dock { toolButtons: Record<string, El>; hint: El; summary: string; shelves: Map<string, Fold>; everyone: { element: El; checked: boolean }; tool: string; kind: unknown; brushRadius: number; choose(k: unknown): void; chooseBrush(b: unknown): void; pick: () => unknown; stroke: unknown }
+interface Dock { resting: El[]; cameraRow: El; cancelHint: El; toolButtons: Record<string, El>; hint: El; summary: string; shelves: Map<string, Fold>; everyone: { element: El; checked: boolean }; tool: string; kind: unknown; brushRadius: number; choose(k: unknown): void; chooseBrush(b: unknown): void; pick: () => unknown; stroke: unknown }
 
 function player(name: string, token: string, store = new Map<string, string>(), online = true, ground = 30, sea = -Infinity) {
   const mine = { store, frames: [] as (() => void)[] }
@@ -68,7 +68,7 @@ function player(name: string, token: string, store = new Map<string, string>(), 
     /** How high every floor of it is. */
     floors: [] as number[],
     /** The Build card in the side panel, whether it is open, and whether its camera flies. */
-    card: false, open: false, flying: false, holds: true,
+    card: false, open: false, flying: false, holds: true, preview: null as Parameters<BuildHost['setPreview']>[0],
     /** A base of this world waits for a vehicle (#1507). */
     waits: false,
     /** How high the ground is, for this player's version of the game, and whether it has caught up with their brush. */
@@ -87,7 +87,7 @@ function player(name: string, token: string, store = new Map<string, string>(), 
     setPlayerBases: placements => {
       me.standing = placements.map(p => p.y)
       me.floors = placements.flatMap(p => p.plan!.primitives.flatMap(q => q.kind === 'deck' ? Math.round((p.y + q.y) * 100) / 100 : [])).sort((a, b) => a - b)
-    }, setPreview: () => {}, movePreview: () => {},
+    }, setPreview: p => { me.preview = p }, movePreview: () => {},
     onWorldRebuilt: run => { rebuilt.push(run); return () => {} }, basesWait: () => me.waits,
     card: body => { me.card = body !== null; if (!body) me.open = false }, cardOpen: () => me.open,
     buildCamera: reach => { me.flying = reach !== null }, buildCameraHolds: () => me.holds, moveCamera: () => {}, aimCamera: () => {},
@@ -100,7 +100,10 @@ function player(name: string, token: string, store = new Map<string, string>(), 
   const join = () => { net = joinRoom(room, name, true, token, copy, token.slice(0, 1).repeat(32)) }
   if (online) on(join)
   /** The card is opened by its header and seen open a frame later. */
-  const openCard = () => { if (me.open) return; me.open = true; for (const run of mine.frames.splice(0)) run() }
+  const openCard = () => {
+    if (!me.open) { me.open = true; for (const run of mine.frames.splice(0)) run() }
+    if (!mode.isActive) dock.toolButtons.mode.click()
+  }
   const at = (x: number, z: number) => { dock.pick = () => ({ x, y: 30, z }) }
   return {
     mode, dock, copy, me, store, on, rebuilt,
@@ -411,11 +414,18 @@ describe('the Build card', () => {
   const pad = (who: Player) => who.dock.shelves.get('Foundations')!.grid.children[0]
   const open = (who: Player) => { who.me.open = true; play(100, who) }
 
-  it('changes nothing until something is picked from it, and gives everything back when it closes', () => {
+  it('disables the camera and palette until Build Mode is on, and gives everything back on close', () => {
     const me = player('Me', HOST, undefined, false)
     play(100, me); open(me)
     expect([me.mode.isActive, me.me.flying]).toEqual([false, false])
-    me.on(() => { me.mode.act(); pad(me).click() })
+    const tools = me.dock.toolButtons
+    expect(tools.cam.disabled && me.dock.cameraRow.inert && me.dock.resting.every(part => part.inert)).toBe(true)
+    me.on(() => { pad(me).click(); me.mode.act() })
+    expect(me.dock.tool).toBe('none')
+    me.on(() => tools.mode.click())
+    expect(me.dock.resting.some(part => part.inert)).toBe(false)
+    expect(me.dock.cameraRow.inert).toBe(false)
+    me.on(() => pad(me).click())
     expect([me.mode.isActive, me.me.flying, me.dock.tool]).toEqual([true, true, 'place'])
     // Pressed again it is put down. The camera stays until its own switch or the card says otherwise.
     me.on(() => pad(me).click())
@@ -427,10 +437,31 @@ describe('the Build card', () => {
     expect([me.mode.isActive, me.me.flying]).toEqual([false, false])
   })
 
+  it('shows a rejected ramp in red, never places it and lets Escape start a fresh span', () => {
+    const me = player('Me', HOST, undefined, false)
+    const ramp = PIECE_KINDS.find(k => k.id === 'span')!
+    play(100, me)
+    me.build(0, 0, ramp)
+    me.dock.pick = () => ({ x: 4, y: 30, z: 0 })
+    me.frame()
+    expect(me.dock.cancelHint.hidden).toBe(false)
+    expect(me.me.preview?.plan?.palette.deck).toMatch(/^#ff[0-4][0-9a-f][0-4][0-9a-f]$/i)
+    me.on(() => me.mode.act())
+    expect(me.mode.pieces).toHaveLength(0)
+    expect(me.mode.cancelPlacement()).toBe(true)
+    expect(me.me.preview).toBeNull()
+    expect(me.dock.cancelHint.hidden).toBe(true)
+    expect(me.mode.isActive).toBe(true)
+    me.build(30, 0, ramp)
+    expect(me.mode.pieces).toHaveLength(0)
+    me.build(60, 0, ramp)
+    expect(me.mode.pieces).toMatchObject([{ x: 30, x2: 60 }])
+  })
+
   it('leaves the camera alone for a player who turned it off, and lets go of it when they change camera', () => {
     const me = player('Me', HOST, undefined, false)
     play(100, me); open(me)
-    me.on(() => pad(me).click())
+    me.on(() => { me.dock.toolButtons.mode.click(); pad(me).click() })
     // C, or the Camera setting: theirs now, with the piece still in hand.
     me.me.holds = false; play(100, me)
     expect([me.me.flying, me.dock.tool]).toEqual([false, 'place'])
@@ -438,7 +469,7 @@ describe('the Build card', () => {
     params.set('build.camera', false)
     try {
       me.me.open = false; play(100, me); open(me)
-      me.on(() => pad(me).click())
+      me.on(() => { me.dock.toolButtons.mode.click(); pad(me).click() })
       expect([me.me.flying, me.mode.isActive]).toEqual([false, true])
     } finally { params.set('build.camera', true) }
   })
