@@ -8,6 +8,7 @@ import { params } from '../../shared/params'
 import { GameAudio } from '../../src/audio'
 import { songVolume } from '../../src/audio/song/params'
 import { chimeStage, ChimePart } from '../../src/audio/song/chimeStage'
+import { YETI } from '../../src/audio/song/people'
 import { songStage } from '../../src/audio/song/stage'
 
 const built = vi.hoisted(() => ({ chime: [] as any[], yeti: [] as any[] }))
@@ -80,10 +81,20 @@ describe('singers in the mix', () => {
     expect(built.chime[0].update.mock.lastCall[1]).toBe(false)
   })
 
+  it('keeps the Yeti fire available to the crackle without ever building the humming, drone or pulse graph', () => {
+    const { audio, frame } = game()
+    songStage.setCircles([{ ...fire, people: YETI }])
+    frame()
+    expect(songStage.circles[0].burning).toBe(true)
+    expect(built.yeti).toHaveLength(0)
+    expect(audio['harp']).toBeUndefined()
+    expect(audio['drum']).toBeUndefined()
+  })
+
   it('dips the music once a frame when either singer is near', () => {
     const { dip, frame } = game()
     part.publish(4, 0, 0)
-    songStage.setCircles([fire])
+    songStage.setCircles([{ ...fire, people: { ...YETI, id: 'vocal-fixture' } }])
     frame()
     for (const [chime, yeti] of [[true, false], [false, true], [true, true], [false, false]]) {
       built.chime[0].nearby = chime
