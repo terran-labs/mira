@@ -27,6 +27,7 @@ import { createContactShadows } from './contactShadows'
 import { harpStage, type HarpPart } from '../../audio/song/harpStage'
 import { createDrum, drumSteps } from './ceremonialDrum'
 import { createIceHarp } from './iceHarp'
+import { HARP_STRIKES } from './iceHarpShape'
 import { harpTuning } from './life/harpTune'
 import { hideGathering, showGathering } from './gathering'
 import { createYetiSpeechCue, createYetiSpeechEmitter, yetiGlyph } from './language'
@@ -201,7 +202,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
 
   const quiet = createYetiSpeechCue()
   const tune: HarpPart | undefined = harpSite && {
-    x: harpSite.x, y: harpSite.y + 1.34, z: harpSite.z, hz: harpTuning(seed).hz, notes: [], time: NaN,
+    x: harpSite.x, y: harpSite.y + HARP_STRIKES[2].y, z: harpSite.z, hz: harpTuning(seed).hz, notes: [], time: NaN,
   }
   const hideHarp = () => {
     drum?.quiet()
@@ -321,8 +322,9 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
     }
     // A quiet or hidden speaker does not make the other seats empty.
     const weight = gatheringWeight(hourWhere(home.x, size, shown))
-    // While the harp is played nobody sings, and the mixer hears the same rest that the mouths keep.
-    frame.active = weight > 0 && state === 'present' && !family.harp?.turn.hush(shown)
+    // The fire still crackles while the family listens to the duet. The
+    // resident rig has already put speech and singing poses on hold.
+    frame.active = weight > 0 && state === 'present'
     // The family can disappear before the fire, or the reverse when flying overhead.
     frame.level = THREE.MathUtils.smoothstep(Math.min(family.gatheringMargin, campMargin), 0, 40)
     showGathering(frame)

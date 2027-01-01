@@ -29,8 +29,9 @@ const SEEDS = [0, 1, 7, 42, 1087, 123456, -99, 2 ** 31, 2 ** 40 + 3]
 const copy = (notes: SongNote[], n: number) => notes.slice(0, n).map(x => ({ ...x }))
 const byTime = (a: SongNote, b: SongNote) => a.time - b.time || a.part - b.part || a.degree - b.degree
 
-/** A people with no pulse, long glides and long notes: the shape whale song will need (#1089). */
+// Keep exercising the general vocal graph without enabling it for an actual Yeti camp.
 const VOCAL: SongPeople = { ...YETI, id: 'vocal-fixture' }
+/** A people with no pulse, long glides and long notes: the shape whale song will need (#1089). */
 const SLOW: SongPeople = { ...YETI, id: 'slow', pulse: null, glide: 1.5, longest: 12, step: [1.5, 2.5], form: ['call', 'rest', 'answer', 'rest'] }
 
 /** Records every AudioParam write so a test can check each value and time. */
@@ -738,6 +739,7 @@ describe('the Yeti duet', () => {
     params.set(songVolume.def.id, 0)
     voice.update(ear, true, .18)
     params.set(songVolume.def.id, 1)
+    voice.update(ear, true, .19)
     part.time = 1000.05
     voice.update(ear, true, .20)
     expect(starts).toEqual([])

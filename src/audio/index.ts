@@ -749,8 +749,7 @@ export class GameAudio implements System {
       this.portVoice?.update(portSound, this.position, this.rotation, false, now)
       this.song?.update(songStage.circles, this.position, false, now, dayNow())
       this.chime?.update(this.position, false, now, dayNow())
-      this.harp?.silence()
-      this.drum?.silence()
+      this.stopDuet()
       if (this.baseHumSample) this.baseHum?.update(this.baseHumSample, this.position, this.rotation, false, now, 0, 1)
       this.cavernAcoustics?.update(0, 0, 0, false, 0, now)
     }
@@ -1101,8 +1100,9 @@ export class GameAudio implements System {
     const room = dayNow(), size = this.worldSize()
     this.song?.update(songStage.circles, this.position, hear, now, room, worldVolume.value, transmission, size)
     this.chime?.update(this.position, hear && !this.silenced, now, room, worldVolume.value, transmission, size, this.motion.throttle)
-    this.harp?.update(this.position, hear && !this.silenced && !this.backgrounded && !this.paused, now, worldVolume.value, transmission, size)
-    this.drum?.update(this.position, hear && !this.silenced && !this.backgrounded && !this.paused, now, worldVolume.value, transmission, size)
+    const play = hear && !this.silenced && !this.backgrounded && !this.paused && this.context?.state === 'running'
+    this.harp?.update(this.position, play, now, worldVolume.value, transmission, size)
+    this.drum?.update(this.position, play, now, worldVolume.value, transmission, size)
     this.followFireSong(now, !!this.song?.nearby || !!this.chime?.nearby || !!this.harp?.nearby || !!this.drum?.nearby)
   }
 

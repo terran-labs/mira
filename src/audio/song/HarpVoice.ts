@@ -69,33 +69,32 @@ export class HarpVoice {
     this.plug.step(now)
     const { part } = this.stage
     const level = worldLevel * transmission * songVolume.value
-    if (!enabled || !part?.notes.length || !(level > 0) ||
-      !Number.isFinite(level + part.time + listener.x + listener.y + listener.z)) return this.silence()
+    if (!part?.notes.length || !Number.isFinite(part.time)) return this.silence()
+    const { time, notes, hz } = part
+    const fresh = this.notes !== notes || this.last !== time
+    if (this.notes !== notes || time < this.last) this.silence()
+    // Consume muted contacts too, so unmuting on a frozen pose is silent.
+    this.notes = notes
+    this.last = time
+    if (!enabled || !(level > 0) || !Number.isFinite(level + listener.x + listener.y + listener.z)) return this.silence()
     const x = worldSize > 0 ? nearestImage(part.x, listener.x, worldSize) : part.x
     const z = worldSize > 0 ? nearestImage(part.z, listener.z, worldSize) : part.z
     const distance = Math.hypot(x - listener.x, part.y - listener.y, z - listener.z), open = songLevel(distance, RANGE)
     if (!(open > 0)) return this.silence()
-    const { time, notes, hz } = part
     if (this.tuning !== hz) {
       this.samples.length = 0
       this.tuning = hz
-    }
-    if (this.notes !== notes) {
-      this.silence()
-      this.notes = notes
-      this.last = NaN
     }
     this.close = distance < 32 && time > notes[0].time - 1 && time < notes[notes.length - 1].time + 1
     this.pan.positionX.value = x; this.pan.positionY.value = part.y; this.pan.positionZ.value = z
     const gain = BASE * Math.min(2, worldLevel) * Math.min(2, transmission) * songVolume.value * open
     this.air.frequency.setTargetAtTime(clampAudioHz(this.ctx, Math.max(1500, songCutoff(open))), now, .05)
     if (this.ringing.size) this.mix.gain.setTargetAtTime(gain, now, .06)
-    if (this.last === time) return
-    this.last = time
+    if (!fresh) return
     const end = upcoming(notes, time)
     // Prepare one pitch on the way up, even though nothing can sound yet.
     const next = notes[end]
-    if (next && time < next.time && hz[next.blade] > 0) this.sample(next.blade, hz[next.blade])
+    if (next && notes[end - 1]?.time !== time && hz[next.blade] > 0) this.sample(next.blade, hz[next.blade])
     for (let i = end - 1; i >= 0 && notes[i].time === time; i--) {
       const { blade, force } = notes[i]
       if (!(force > 0 && hz[blade] > 0)) continue

@@ -13,6 +13,7 @@ import type { YetiSkeleton } from './yetiSkeleton'
 
 export interface DrumHit { time: number; hand: 'L' | 'R'; force?: number }
 const READY = .28
+const RAISED = 2.44
 const LAID = new Vector3(0, .101, -1).normalize()
 
 function mallet(side: -1 | 1) {
@@ -38,7 +39,7 @@ function swing(m: Mallet, t: number, window: number) {
   const lift = m.lift = rise * fall * (READY + (peak - READY) * (1 - smooth(until, .17, .49)))
   g.arm = smooth(window, .8, 1.7)
   g.held = window >= 1.75
-  const up = smooth(window, 1.75, 2.44)
+  const up = smooth(window, 1.75, RAISED)
   // Target the felt centre, then work back along the shaft to the palm.
   g.along.set(-side * .68, -.52 + 1.32 * lift, -1).normalize()
   // Carry a rim stroke out toward the stitching while the felt is up.
@@ -59,6 +60,7 @@ export class DrumPlay {
   private film?: number
   private directed = false
   private lead = this.hands.R
+  raised = false
   age = Infinity
   strength = 0
 
@@ -124,6 +126,7 @@ export class DrumPlay {
       m.along.copy(LAID)
     }
     this.lead = this.hands.R
+    this.raised = false
     this.age = Infinity
     this.strength = 0
   }
@@ -152,6 +155,7 @@ export class DrumPlay {
     const window = Math.min(t - notes[0].time + 3, notes[notes.length - 1].time + 3 - t,
       walks && !this.directed ? Math.min(pose.since, pose.until) : Infinity)
     if (!(window > 0)) return
+    this.raised = window >= RAISED
     const stand = smooth(window, 0, 1.05)
     swing(L, t, window)
     swing(R, t, window)
@@ -169,7 +173,7 @@ export class DrumPlay {
     look.alert += stand * (1 - look.alert)
     if (look.gaze) look.gaze.chest *= 1 - stand
     else look.turn *= 1 - stand
-    const reach = stand * (1 - smooth(window, 1.75, 2.44))
+    const reach = stand * (1 - smooth(window, 1.75, RAISED))
     const slope = Math.min(.16, Math.max(0, pose.y - site.y))
     pose.y -= (.21 + slope) * reach
     if (look.cue) {

@@ -7,7 +7,7 @@ import { FROST_AHEAD, FROST_HALF, harpPoint, harpStayAt } from '../../src/world/
 import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { sunDayLength, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
-import { HARP_BLADES, harpTuning } from '../../src/world/yetiCamp/life/harpTune'
+import { HARP_BLADES, HARP_LEAD, harpTuning } from '../../src/world/yetiCamp/life/harpTune'
 import { harpWorld } from './harpWorld'
 
 // The bugs this file would catch: a Yeti that walks through the harp, a plant or a neighbour, or over
@@ -184,13 +184,17 @@ describe.each([526290, 5, 17])('the ice harp of the family on %i', seed => {
       for (; came < stay.to && !there(); came += .1) run(came)
       expect(came, 'the player never came').toBeLessThan(stay.to)
       run(came + .2)
-      const starts = whole.findIndex((note, i) => note.time > came + 2.8 && (!i || note.time - whole[i - 1].until > .1))
+      // The arrival probe above advances by tenths. Use the actual arrival
+      // frame and require both clients to resume on the same complete line.
+      const ready = friends[0].family.harp!.came + 2.8 + HARP_LEAD
+      const starts = whole.findIndex(note => note.time >= ready && note.phraseStart)
       const left = starts < 0 ? [] : whole.slice(starts)
       console.log(`[late player] world ${seed}: ${(came - stay.from).toFixed(1)} s late, plays ${friends[0].family.harp!.notes.length} of ${whole.length}`)
       if (seed === 526290) expect(left.length).toBeGreaterThanOrEqual(4)
       for (const { family } of friends) {
         expect(family.harp!.playing).toBe(left.length > 0)
         expect(family.harp!.notes.map(note => note.time)).toEqual(left.map(note => note.time))
+        expect(family.harp!.drums[0]?.time).toBe(left[0]?.time)
       }
       // And back to noon.
       const end = came + 20

@@ -68,7 +68,7 @@ export interface Contact {
   blade: number
   force: number
 }
-export type IceStroke = Contact & { until: number }
+export type IceStroke = Contact & { until: number; phraseStart?: boolean }
 export type DrumStroke = Contact & { blade: 0 | 1 }
 export interface Duet { ice: IceStroke[]; drum: DrumStroke[] }
 
@@ -93,7 +93,7 @@ export function duet(seed: number, start: number, end: number, first = Math.floo
         const accent = beat % 1 ? .4 : beat % bar === 0 ? .86 : beat === last ? .74 : beat % 2 ? .54 : .69
         const time = at(beat)
         const until = Math.min(time + 1.05, i + 1 < melody.length ? at(melody[i + 1][0]) : Infinity)
-        ice.push({ time, hand: ice.length % 2 ? 'L' : 'R', blade: 4 - degree, force: accent * touch(beat), until })
+        ice.push({ time, hand: ice.length % 2 ? 'L' : 'R', blade: 4 - degree, force: accent * touch(beat), until, phraseStart: i === 0 })
       }
       for (const [beat, blade] of tune.drum) {
         // A soft anticipation before the second downbeat of the lifted line.

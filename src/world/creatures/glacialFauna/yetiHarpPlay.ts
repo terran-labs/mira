@@ -142,8 +142,10 @@ export class HarpTurn {
     this.begun = this.late ? t : Math.min(t, stay.from + LATEST)
     this.came = this.late ? t : stay.from
     if (this.late) {
-      const { notes } = this, ready = t + GRASP + RAISE
-      const next = notes.findIndex((note, i) => note.time > ready && (!i || note.time - notes[i - 1].until > .1))
+      // Give both players the full windup. A late pickup cannot cut into a
+      // downstroke, and the frost's fade duration cannot change a phrase.
+      const { notes } = this, ready = t + GRASP + RAISE + HARP_LEAD
+      const next = notes.findIndex(note => note.phraseStart && note.time >= ready)
       notes.splice(0, next < 0 ? notes.length : next)
       if (notes.length < WORTH) notes.length = 0
       else this.hushFrom = Math.max(this.hushFrom, notes[0].time - HARP_LEAD)
@@ -266,8 +268,8 @@ export class HarpHeld {
     this.reset()
   }
   /** Absolute room seconds. Omitted blades use the centre, and [] reserves a silent take. */
-  setSchedule(hits: readonly HarpHit[]) { this.turn.setSchedule(hits); this.reset() }
-  clearSchedule() { this.turn.clearSchedule(); this.reset() }
+  setSchedule(hits: readonly HarpHit[]) { this.turn.setSchedule(hits); this.previous = NaN; this.reset() }
+  clearSchedule() { this.turn.clearSchedule(); this.previous = NaN; this.reset() }
 
   reset() {
     this.held = false

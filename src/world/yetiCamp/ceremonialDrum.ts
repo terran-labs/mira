@@ -154,7 +154,7 @@ export function createDrum(play: DrumPlay, mobile: boolean, shapes: ReturnType<t
         }
         striker.instanceMatrix.needsUpdate = true
       }
-      if (playing && striker.visible && play.gesture.held && play.gesture.arm === 1) drumStage.part = play.part
+      if (playing && striker.visible && play.raised) drumStage.part = play.part
       else quiet()
     },
     dispose() {
