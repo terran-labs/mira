@@ -776,7 +776,7 @@ describe('somebody else\'s ground', () => {
     expect(places(), 'and the next ones on top of it, by a hand that shakes a little').toEqual([[300, 300], [300, 300], [300, 300]])
     click(500, 2000)
     expect(places().slice(3), 'held, it grows where it is').toEqual([[300, 300], [300, 300]])
-    me.on(() => me.mode.act())
+    me.on(() => me.mode.act()); play(500, me)
     expect(places().slice(5), 'a phone\'s button for the place once tapped').toEqual([[300, 300]])
     expect(light()).toMatchObject({ x: expect.closeTo(300, 0), z: expect.closeTo(300, 0) })
   })
@@ -794,8 +794,13 @@ describe('somebody else\'s ground', () => {
     change(at)
     const { x, z } = at.light()
     expect(Math.hypot(x - 300, z - 300)).toBeGreaterThan(10)
-    at.me.on(() => at.me.mode.act())
-    expect(at.light(), 'and the phone\'s button acts there').toMatchObject({ x: expect.closeTo(x, 0), z: expect.closeTo(z, 0) })
+    const hills = at.places().length, press = () => { at.me.on(() => at.me.mode.act()); play(500, at.me) }
+    press()
+    expect(at.light(), 'the light stays where the phone\'s button was pressed').toMatchObject({ x: expect.closeTo(x, 0), z: expect.closeTo(z, 0) })
+    // A road is kept once it has an end as well.
+    if (at.places().length === hills) { at.move(700); at.light(); press() }
+    const [X, Z] = at.places()[hills] ?? at.me.copy.paths(KEY)!.r.at(-1)!
+    expect(Math.hypot(X - x, Z - z), 'and that is where the next hill, or the road, begins').toBeLessThan(2)
   })
 
   it('takes two places on either side of the world\'s edge for neighbours', () => {

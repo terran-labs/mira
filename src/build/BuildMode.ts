@@ -1158,7 +1158,7 @@ export class BuildMode {
     if (was && high) {
       // How far the place now is from the cursor on the screen, px. A hand that has just pressed shakes a little.
       const far = ray.origin.distanceTo(was.mark), off = ray.distanceToPoint(was.mark) / far * this.host.camera.projectionMatrix.elements[5] * high / 2
-      if (off < (was.laid ? 6 : 1) && ray.origin.distanceTo(was.eye) < far * 0.01) return there(was)
+      if (off < (was.laid ? 6 : 1) && far <= REACH && ray.origin.distanceTo(was.eye) < far * 0.01) return there(was)
     }
     const hit = this.pick(true)
     this.aimed = hit && { x: hit.x, z: hit.z, mark: ray.at(this.away, new THREE.Vector3()), eye: ray.origin.clone(), laid: false }
