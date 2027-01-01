@@ -64,7 +64,9 @@ for (const gravity of [1.62, 9.81, 18.81]) {
           game.time += .02
         }
         expect(b.attached).toBe(true)
-        if (slack) b.mine!.rest += 5
+        // A small payout is easily lost if rigid attachment projection
+        // changes the length used to decide whether the cord is taut.
+        if (slack) b.mine!.rest += .1
         // Measure where the shader draws the cord. A straight world-space
         // line alone bows several metres above the chord on this planet.
         let age = 0

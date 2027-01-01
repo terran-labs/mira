@@ -1665,15 +1665,15 @@ export class Bungee implements System {
       if (size > 0) { b.x = nearestImage(b.x, refA.x, size); b.z = nearestImage(b.z, refA.z, size) }
     } else { look.hideCord(c.slot); return }
 
-    const a = ownerZorbed
-      ? curveAttachment(owner.object.position, this.hitchOwner(owner, this.drawA, c.to !== null, b, c.fromEnd))
-      : curveAttachment(owner.object.position, refA)
-    if (other) curveAttachment(other.object.position, b)
-
-    if (!ownerZorbed && owner.kind === 'rey' && owner.rig) owner.rig.getGrappleMuzzleWorld(a, b)
+    const a = ownerZorbed ? this.hitchOwner(owner, this.drawA, c.to !== null, b, c.fromEnd) : refA
+    // Measure slack in the same flat space as the winch. Projecting the
+    // two rigid hitches first can swallow a short payout on a long tow.
     const span = a.distanceTo(b)
     const sag = c.hook ? 0 : cordSag(span, c.rest)
     c.twang = Math.max(0, c.twang - dt * 2.5)
+    if (other) curveAttachment(other.object.position, b)
+    if (!ownerZorbed && owner.kind === 'rey' && owner.rig) owner.rig.getGrappleMuzzleWorld(a, b)
+    else curveAttachment(owner.object.position, a)
     const glow = c.hook ? 0.2 : cordGlow(c.pull, c.mass, t)
     const time = this.game.time
     // Beads run the way the pull goes, a stroll when slack and a rush when taut. Reduced
