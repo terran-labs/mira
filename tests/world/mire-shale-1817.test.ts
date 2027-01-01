@@ -9,8 +9,10 @@ it('keeps the driving face under the wheels at both drawing distances', async ()
   const material = new MeshBasicMaterial()
   const down = new Vector3(0,-1,0)
   try {
-    for (const variant of [0,1,2]) {
-      const s = { x:40*variant, z:-10, dx:.6, dz:.8, rise:5, length:20, width:12, foot:3, variant }
+    // Include the near-vertical face of a gate stone.
+    for (const [index, variant] of [0,1,2,2].entries()) {
+      const s = { x:40*index, z:-10, dx:.6, dz:.8, rise:index === 3 ? 15 : 5,
+        length:index === 3 ? 3 : 20, width:12, foot:3, variant }
       const far = shaleShape(variant,false)
       const near = shaleShape(variant,true)
       world.createCollider(shaleContact(s,far))

@@ -205,6 +205,10 @@ export function structuralOccupancy(data: TerrainData, wrecks: readonly { x: num
     }
     // Leave a run up, a landing and a dry bypass even for the last slab in a row.
     for (const s of data.mireCourse.slabs) {
+      if (s.standing) {
+        reserve(s, 12, 'shale')
+        continue
+      }
       for (let a = -36; a <= 36; a += 18) {
         reserve({ x: s.x + s.dx * a, z: s.z + s.dz * a }, 19, 'shale')
       }

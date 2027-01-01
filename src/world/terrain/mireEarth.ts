@@ -9,8 +9,11 @@ export function mireEarth(
 ) {
   const soil = vec3(base).toVar()
   const grain = fine.mul(.08).add(1)
-  const cover = course.x.add(course.y).add(course.z.mul(.56)).add(course.w).toVar()
-  const packed = course.y.add(fine.mul(.036)).toVar()
+  // The exit centre falls from one to zero across a single grid cell.
+  // Two tyre paths disappear into grass towards the end of the cut.
+  const prints = smoothstep(.045, .2, course.z.sub(.67).abs()).oneMinus()
+  const cover = course.x.add(course.y).add(prints.mul(.58)).add(course.w).toVar()
+  const packed = course.y.add(prints.mul(.8)).add(fine.mul(.036)).toVar()
 
   // Run water down the face. Across a north-facing bank a streak stays
   // near the same x, and along the return it stays near the same z.
@@ -32,7 +35,9 @@ export function mireEarth(
   const earth = mix(bank, track, smoothstep(.12, .84, packed)).mul(clay)
 
   // About 30 cm of dark roots just inside the ragged grass lip.
-  const torn = cover.add(fine.mul(.16)).add(mid.mul(.09)).toVar()
-  const root = smoothstep(.46, .54, torn).mul(smoothstep(.55, .62, torn).oneMinus())
+  const torn = cover.add(fine.mul(.065)).add(mid.mul(.055)).toVar()
+  const exposed = smoothstep(.012, .16, normal.y.oneMinus()).mul(mid.mul(.35).add(.85)).clamp()
+  const root = smoothstep(.46, .54, torn)
+    .mul(smoothstep(.53, exposed.mul(.14).add(.55), torn).oneMinus()).mul(exposed)
   return mix(soil, earth.mul(root.mul(-.51).add(1)), smoothstep(.44, .52, torn))
 }

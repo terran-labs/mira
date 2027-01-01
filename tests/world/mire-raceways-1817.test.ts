@@ -35,6 +35,18 @@ it('keeps the roads, shores and seam intact and reserves the driving surfaces', 
   for (const p of [...tracks, ...slabs]) expect(occupied.overlaps(p.x, p.z, 1)).toBe(true)
   const crossing = tracks.find(t => t.crossing)!
   const ground = new HeightSampler(data)
+  const gate = data.mireCourse!.entrance!
+  const posts = slabs.filter(s => s.standing)
+  expect(posts).toHaveLength(2)
+  for (const post of posts) {
+    const toeX = post.x - post.dx * post.length, toeZ = post.z - post.dz * post.length
+    expect(post.foot).toBeLessThan(ground.heightAt(toeX, toeZ))
+    expect(post.foot + post.rise).toBeGreaterThan(ground.heightAt(post.x, post.z))
+    // A standing stone must lean into the opening, never across its centre.
+    const side = (post.x - gate.x) * gate.dz - (post.z - gate.z) * gate.dx
+    expect(side * (post.dx * gate.dz - post.dz * gate.dx)).toBeLessThan(0)
+    expect(Math.abs(side) - post.width / 2).toBeGreaterThan(ROAD_FLAT_HALF / 2)
+  }
   const depth = (along: number, side: number) => {
     const x = crossing.x + along * crossing.dx - side * crossing.dz
     const z = crossing.z + along * crossing.dz + side * crossing.dx

@@ -9,7 +9,7 @@ import { ROAD_FLAT_HALF } from './roadConstants'
 type Point = { x: number; z: number }
 type Lane = Point & { dx: number; dz: number }
 export type Raceway = Lane & { radius: number; straight: number; floor: number; bend: number; crossing?: boolean }
-export type Shale = Lane & { length: number; width: number; rise: number; foot: number; variant: number }
+export type Shale = Lane & { length: number; width: number; rise: number; foot: number; variant: number; standing?: boolean }
 export type MireCourse = { tracks: Raceway[]; entrance?: Lane & {dist:number}; slabs: Shale[]; surface: Uint8Array }
 
 // Reserve crossed cells, including the space to land and drive around a jump.
@@ -249,10 +249,8 @@ export function planMire(data: TerrainData): MireCourse {
   const crossing = tracks.find((t) => t.straight)
   if (crossing) crossing.crossing = true
 
-  // A pair of upright shale lips frames the drive out. Keep the gap
-  // clear, including the grass between the driver's eye and both tips.
-  // Prefer a full approach beyond the first 40 m of animal habitat.
-  // Each stone reserves 36 m for takeoff and another 19 m for clearance.
+  // The gate uses the same fractured plate as a jump, set on end.
+  // Survey the tips for visibility and reserve the wider buried feet.
   const gate = (tight: boolean, first = 100) => {
     const eye = height(pad.x, pad.z) + CHASE_STAND.up
     const bend = .75 * 1.772453850905516 / size // Default draw curvature, independent of client preferences.
@@ -262,7 +260,7 @@ export function planMire(data: TerrainData): MireCourse {
     const mag = Math.max(1, length2D(vx, vz))
     let dx = 0, dz = -1, best = -Infinity
     let pick: MireCourse['entrance']
-    const spread = tight ? 8 : 11
+    const spread = 10
     const last = first < 100 ? 98 : tight ? 220 : 164
     for (let i = 0; i < 48; i++) {
       // Advance by one bearing of the arrival survey.
@@ -277,22 +275,19 @@ export function planMire(data: TerrainData): MireCourse {
       for (let dist = first; dist <= last; dist += tight ? 4 : 8) {
         if (line * 7 + 5 - dist * .035 <= best) break
         const x = wrap(pad.x + dx * dist), z = wrap(pad.z + dz * dist)
-        const rx = 20 * Math.abs(dx) + 21 * Math.abs(dz), rz = 20 * Math.abs(dz) + 21 * Math.abs(dx)
-        if (tight) {
-          if (!open(x - dx * 6, z - dz * 6, 13, 13, true)) continue
-          if (used.some(q => Math.abs(q.x - x) < q.rx + 9 && Math.abs(q.z - z) < q.rz + 9)) continue
-        } else if (!free(x - dx * 6, z - dz * 6, rx, rz)) continue
+        const rx = 6 * Math.abs(dx) + 19 * Math.abs(dz), rz = 6 * Math.abs(dz) + 19 * Math.abs(dx)
+        if (!open(x, z, rx, rz, tight)) continue
+        if (used.some(q => Math.abs(q.x - x) < q.rx + rx && Math.abs(q.z - z) < q.rz + rz)) continue
         if (!checked) {
           if (!laneDrives(height, pad, -dx, -dz, 45)) break
           checked = true
         }
-        let margin = 8, runout = 0
+        let margin = 14
         const reach = dist + CHASE_STAND.behind
         for (const side of [-spread, spread]) {
           const ex = x - dz * side, ez = z + dx * side
-          const t = height(ex, ez), toe = height(ex - dx * 20, ez - dz * 20)
-          if (Math.abs(t - toe) > (tight ? 6 : 3.5)) { margin = -1; break }
-          const rise = Math.min(t + (tight ? 5.85 : 5.2), toe + 8) - eye - reach * reach * bend
+          const base = height(ex - dx * 1.2 - dz * side * .3, ez - dz * 1.2 + dx * side * .3)
+          const rise = base + (side < 0 ? 12 : 13.5) - eye - reach * reach * bend
           for (let a = -4; a < dist - 14; a += 2) {
             const ahead = a + CHASE_STAND.behind
             const f = ahead / reach
@@ -301,30 +296,27 @@ export function planMire(data: TerrainData): MireCourse {
             margin = Math.min(margin, rise + (eye - y + ahead * ahead * bend) / f)
           }
           if (margin < .5) break
-          // A lip seen over a roll can still point into the next hillside.
-          // Prefer an even landing and room to roll out on either side.
-          const sx = ex + dx * 32, sz = ez + dz * 32
-          const sideSlope = Math.abs(height(sx + dz * 4, sz - dx * 4) - height(sx - dz * 4, sz + dx * 4))
-          const grade = Math.abs(height(ex + dx * 24, ez + dz * 24) - height(ex + dx * 40, ez + dz * 40))
-          const approach = height(sx + 12 * dx, sz + 12 * dz) - t
-          runout = Math.max(runout, sideSlope - 1.5, grade * .5 - 1.5, Math.abs(t - toe) - 2, approach - 3)
         }
         if (margin < .5) continue
-        const score = line * 7 + Math.min(5, margin) - dist * .035 - 2 * runout
+        const score = line * 7 + Math.min(5, margin) - dist * .035
         if (score > best) {
           best = score
           pick = { x, z, dx, dz, dist }
         }
-        if (margin > 2 && runout === 0) break
+        if (margin >= 5) break
       }
     }
     if (!pick) return
     const p = pick
     for (const side of [-spread, spread]) {
+      // Lean inward with a slight turn so the driver sees both the
+      // broad face and the beds. Local X points from the foot to the tip.
+      const inward = side < 0 ? 1 : -1
       slabs.push({
-        x: p.x - p.dz * side, z: p.z + p.dx * side, dx: p.dx, dz: p.dz,
-        length: 26, width: tight ? 9 : 11, rise: side < 0 ? 7.8 : 8.6,
-        variant: side < 0 ? 0 : 2, foot: 0,
+        x: p.x - p.dz * side, z: p.z + p.dx * side,
+        dx: .352 * p.dx - inward * .936 * p.dz, dz: .352 * p.dz + inward * .936 * p.dx,
+        length: side < 0 ? 2.6 : 3.7, width: 7, rise: side < 0 ? 14 : 15.5,
+        standing: true, variant: side < 0 ? 0 : 2, foot: 0,
       })
     }
     return p
@@ -437,13 +429,19 @@ function cut(track: Raceway, x: number, z: number, ground: number, surface: Uint
   // Decode these four discrete weights at the corners of the same triangles
   // the wheels follow. Worn lines run below the moss, through both exits.
   const rut = offset - 12 - 2.5 * u0 * v0
-  const outer = rim + 1 + (hash2(k, 12, 51) % 5) - 2
-  const throat = Math.abs(b) + smoothstep(rim, rim + fade, round) * 4
-  if (offset < outer || (round < rim + fade && throat < 9)) {
+  // Leave stretches of grass intact. A few wider bites break the edge
+  // without cutting a notch at every sample around the course.
+  const bite = hash2(Math.floor(x / 11), Math.floor(z / 9), 51)
+  const outer = rim + 1 - ((bite & 7) === 0 ? 1 + ((bite >>> 5) & 3) : 0)
+  const tail = end - radius - rim
+  const taper = smoothstep(-3, fade, tail)
+  const throat = Math.abs(b)
+  if (tail >= 2 && tail < fade && throat < 2) surface[k] = 7
+  else if (offset < outer || (tail < fade && throat < 9 * (1 - taper))) {
     // A half worn sample either side keeps the line continuous even
     // where the grid runs diagonally across a turn.
     const across = Math.abs(rut) / (1 + .22 * v0)
-    surface[k] = exit > .4 && throat < 8 ? 2 : offset >= outer - 1 ? 3 :
+    surface[k] = exit > .4 && throat < 8 ? (tail > 0 ? 5 : 2) : offset >= outer - 1 ? 3 :
       across < 2.5 ? 2 : across < 6 ? 5 : offset < -3 ? 6 : 1
   }
   // Mark just the return to untouched ground for slope limiting. Never
@@ -533,6 +531,10 @@ export function shapeMire(data: TerrainData, course: MireCourse) {
   const ground = new HeightSampler(data)
   for (const s of course.slabs) {
     const toe = ground.heightAt(s.x - s.length * s.dx, s.z - s.length * s.dz)
+    if (s.standing) {
+      s.foot = toe - 2
+      continue
+    }
     const top = ground.heightAt(s.x, s.z)
     s.foot = toe - .26
     s.rise = Math.min(.42 * s.length, Math.max(.19 * s.length, top + s.rise - s.foot))

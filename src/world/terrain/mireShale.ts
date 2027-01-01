@@ -97,7 +97,11 @@ function shaleMaterial() {
   const split = x.mul(5.8).add(z.mul(.73)).add(chip).add(sin(z.mul(13)).mul(.043)).toVar()
   const joint = split.fract().sub(.5).abs().toVar()
   const step = smoothstep(.022, .055, joint).oneMinus()
-  const lip = smoothstep(-.09, -.015, x.add(chip)).mul(sin(z.mul(235)).mul(.5).add(.5))
+  // Short flakes stop at separate bedding fractures along the rim.
+  const vein = z.mul(19).add(x.mul(3).mul(sin(z.mul(26)))).add(chip.mul(4))
+  const exposed = smoothstep(-.35, .6, sin(z.mul(41).add(x.mul(8))).add(sin(z.mul(79)).mul(.43)))
+  const lip = smoothstep(-.105, -.01, x.add(chip).add(exposed.mul(.044)))
+    .mul(exposed).mul(smoothstep(.21, .46, vein.fract().sub(.5).abs()))
   const worn = smoothstep(.018, .086, z.abs().sub(.093).abs()).oneMinus()
   const crack = smoothstep(.004, .018, joint).oneMinus().mul(smoothstep(-.45, .22, sin(z.mul(14).add(x.mul(17)))))
   const relief = step.mul(-.034).sub(lip.mul(.046)).mul(reach).toVar()

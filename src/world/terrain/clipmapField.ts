@@ -522,7 +522,10 @@ const courseWeights = (p: GroundNode) => {
   // A soft verge (5) is half packed. A hollow (6) can collect runoff.
   const verge = code.sub(5).abs().oneMinus().max(0).mul(.5)
   const hollow = code.sub(6).abs().oneMinus().max(0)
-  return vec4(type.x.add(verge).add(type.w), type.y.add(verge), type.z, hollow)
+  // A single row at an exit gives a continuous distance across the
+  // two tracks. Keep the old grass weight on ordinary verge corners.
+  const tail = code.sub(7).abs().oneMinus().max(0)
+  return vec4(type.x.add(verge).add(type.w).add(type.z.mul(.56)), type.y.add(verge), tail, hollow)
 }
 const foldBit = (p: GroundNode) => p.y.fract().mul(FOLD_SCALE).fract().mul(2)
 /** (volcanic share, occlusion, signed cavity) of one atlas texel, while the cavity bake is in it. */
