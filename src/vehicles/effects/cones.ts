@@ -35,6 +35,7 @@ import { waterClarity } from '../../world/water/params'
 import { toneMappingExposure } from 'three/tsl'
 import { addFroxelLamp, froxelLampsActive } from '../../fx/post/froxelLamps'
 import { FROXEL_NO_WATER_CEIL, LAMP_REACH_SCALE } from '../../fx/post/froxelGrid'
+import { keepVelocity } from '../../fx/post/keepVelocity'
 
 /**
  * How much of each dry-air beam the froxel volume draws, 0 to 1 (effects/index.ts): each cone then
@@ -456,6 +457,9 @@ function buildConeMaterial(haze: ConeHaze): T.MeshBasicNodeMaterial {
   applyCurve(material, 'vehicle')
   // Unfogged (additive): the beam seen from afar dims with the water between, as the hull does (issue 501).
   fadeGlowWithWater(material, 'additive')
+  // A turning beam adds light over the road. TAAU and motion blur still need
+  // the road's velocity, even at the cone's fully faded edges (#2007).
+  keepVelocity(material)
   return material
 }
 

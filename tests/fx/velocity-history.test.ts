@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { mrt, nodeObject, output } from 'three/tsl'
 import { CurvedVelocity } from '../../src/fx/post/CurvedVelocity'
+import { createConeBatch, createConeHaze } from '../../src/vehicles/effects/cones'
 
 /**
  * Motion blur and antialiasing ask each object where it was a frame ago, and three only keeps that up while it draws
@@ -43,6 +44,45 @@ it('gives an object that moved unseen no motion on its first frame back, and its
   expect(frame(true)).toBe(900)
   at(object, 901)
   expect(frame(true)).toBe(900)
+})
+
+it('keeps surface velocity when headlights sweep across either side of water on WebGPU (#2007)', () => {
+  const haze = createConeHaze(), near = createConeBatch(haze), far = createConeBatch(haze, 'far', near)
+  const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+  const target = new T.RenderTarget(8, 8, { count: 2, type: T.HalfFloatType })
+  target.textures[0].name = 'output'
+  target.textures[1].name = 'velocity'
+  const pass = mrt({ output, velocity: nodeObject(new CurvedVelocity()) })
+  // Three takes the blend from the pass while describing the pipeline. Zero
+  // alone would replace the road's motion with a stationary pixel.
+  const pipelineUtils = {
+    createRenderPipeline(_object: unknown, _promises: null) {
+      expect(pass.getBlendMode('velocity').blending).toBe(T.MaterialBlending)
+    },
+  }
+  Object.assign(renderer, { _bindings: undefined, hasCompatibility: () => false })
+  Object.assign(renderer.backend, { renderer, pipelineUtils })
+  renderer.hasFeature = () => false
+  renderer.setRenderTarget(target)
+  renderer.setMRT(pass)
+  try {
+    expect(far.material).toBe(near.material)
+    const material = near.material as T.MeshBasicNodeMaterial
+    expect(material.blending).toBe(T.AdditiveBlending)
+    const builder = new T.WGSLNodeBuilder(near, renderer) as unknown as {
+      camera: T.Camera; scene: T.Scene; build(): void; fragmentShader: string
+    }
+    builder.camera = new T.PerspectiveCamera()
+    builder.scene = new T.Scene()
+    builder.build()
+    expect(builder.fragmentShader).toMatch(/\bm1\s*=\s*vec4<f32>\(\s*0\.0(?:,\s*0\.0){0,3}\s*\)/)
+    pipelineUtils.createRenderPipeline({ material, context: { mrt: pass } }, null)
+    expect(pass.getBlendMode('velocity').blending).toBe(T.NoBlending)
+  } finally {
+    near.dispose(); far.dispose(); near.geometry.dispose()
+    ;(near.material as T.Material).dispose()
+    target.dispose()
+  }
 })
 
 it.each([['WGSL', T.WGSLNodeBuilder], ['GLSL', T.GLSLNodeBuilder]] as const)('%s leaves out the old places of instances with no history', (_name, Builder) => {
