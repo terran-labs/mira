@@ -202,8 +202,15 @@ function exhibitFor(entry: { kind: VehicleKind; name: string }, index: number): 
           else if (forced > 0) eye.position.copy(vehicle.object.position).setX(threeLevels && forced === 1 ? (detailDistances().near + detailDistances().far) / 2 : FAR)
           else object.worldToLocal(ctx.camera.getWorldPosition(eye.position))
           vehicle.update(dt, accumulator / FIXED_DT)
-          cyber?.currentSkin?.setLights(state.braking, state.headlights, Number(state.night))
-          if (fill) fill.intensity = state.night ? 0.24 : 1.6
+          const skin = cyber?.currentSkin
+          if (skin) {
+            skin.setLights(state.braking, state.headlights, Number(state.night))
+            // The Lab tone maps the game's HDR brake lights to yellow. Limit
+            // only the exhibit's peak, preserving the red lens and brake step.
+            const peak = state.braking ? 1.6 : state.night && state.headlights ? 0.85 : 0.4
+            if (skin.tailGlow.r > peak) skin.tailGlow.multiplyScalar(peak / skin.tailGlow.r)
+          }
+          if (fill) fill.intensity = state.night ? 0.4 : 1.6
           beams.update(state)
         },
         cockpit: { eye: eyePoint, hide },

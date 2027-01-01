@@ -660,6 +660,18 @@ export class ArrivalLook {
     // Merged static bodies, sculpted Omega wheels, and track hardware carry both uv and surfaceId.
     const mergedWithUv = own(withUv.clone())
     mergedWithUv.setAttribute('surfaceId', new T.Float32BufferAttribute(new Float32Array(withUv.attributes.position.count), 1))
+    // Cyber's vertex shading changes the geometry key even though the ghost
+    // ignores color. Cover the loose panels, static batch, calipers and wheels.
+    const shaded = (base: T.BufferGeometry): T.BufferGeometry => {
+      const geometry = own(base.clone())
+      const rgb = new Float32Array(geometry.attributes.position.count * 3).fill(1)
+      return geometry.setAttribute('color', new T.Float32BufferAttribute(rgb, 3))
+    }
+    const shadedBatch = shaded(mergedWithUv)
+    this.addSilhouetteWarmMesh(new T.Mesh(shaded(plain), this.ghostMat))
+    this.addSilhouetteWarmMesh(new T.Mesh(shadedBatch, this.ghostMat))
+    this.addSilhouetteWarmMesh(new T.InstancedMesh(shaded(withUv), this.ghostMat, 1))
+    this.addSilhouetteWarmMesh(new T.InstancedMesh(shadedBatch, this.ghostMat, 1))
     // Omega track belts and tank track pods carry an instanced trackScroll attribute (with or without surfaceId).
     const trackScrollUv = own(withUv.clone())
     trackScrollUv.setAttribute('trackScroll', new T.InstancedBufferAttribute(new Float32Array(1), 1))
