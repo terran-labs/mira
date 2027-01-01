@@ -15,6 +15,7 @@ import { atmosphereValue, weatherCapCloud } from './params'
 import type { WeatherMap } from './weatherMap'
 import { type DriftLaw, type WeatherDeck, type WeatherFrame, type WeatherState, createWeatherState } from './weatherState'
 import { cloudMotion } from './roomClouds'
+import { MIRE_LOOK } from './mireSporeVeil'
 import { showWeather } from './weatherStateNodes'
 import { type WindFrame, currentWindFrame, prevailingWindBaseHeading, weatherTime } from './wind'
 
@@ -37,7 +38,7 @@ export function createWorldWeather({ terrain, clouds, weatherMap, fog }: Weather
   const wind = {} as WindFrame, place = { longitude: 0, latitude: 0 }
   const deck: WeatherDeck = { cover: 0, planetCover: 0, liftShare: 0, local: 0, amount: 1, usualKind: 0.5, spread: 0, base: 0, thickness: 0 }
   const own: OwnDeck = { amount: 1, spread: 0, base: 0, thickness: 0 }
-  const banks = { strength: 0, coast: 0, valley: 0, allDay: 0 }
+  const banks = { strength: 0, coast: 0, valley: 0, allDay: 0, mire: false }
   const law: DriftLaw = { speed: 0, storminess: 0, heading: 0, seed: 0, cells: 1 }
   /** The five settings at their live values, or at the registry's defaults, which are the same for everyone. */
   const lay = (out: OwnDeck, strata: ReturnType<typeof strataFor>, live: boolean) => {
@@ -70,6 +71,7 @@ export function createWorldWeather({ terrain, clouds, weatherMap, fog }: Weather
       deck.usualKind = clamp01(0.1 + 0.42 * Math.min(1, strata.billow) + 0.4 * strata.anvil)
       lay(deck, strata, false); lay(own, strata, true)
       banks.strength = fogBanks.value; banks.coast = fogCoast.value; banks.valley = fogValley.value; banks.allDay = fogAllDay.value
+      banks.mire = clouds.look === MIRE_LOOK
       currentWindFrame(terrain, wind)
       return frame
     },
