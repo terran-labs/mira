@@ -599,7 +599,8 @@ distance: plants, vehicles, creatures, structures, terrain and effects.
   of this band. The smaller of cell age and distance coverage
   sets blade width. Both retire their detail blades before changing
   meshes, so the blades common to both are drawn once.
-  When driving, plant the nearest missing rows first. Spread a new strip over
+  When driving, plant the nearest missing rows first. A due shape change takes
+  priority over gaps beyond the near model's range. Spread a new strip over
   several frames and budget for elapsed time and travel. Stop starting groups
   of cells after 1.35 ms. Dense contact shade can span frames too. The previous
   complete map remains visible until all layers finish.

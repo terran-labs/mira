@@ -1818,6 +1818,12 @@ class Layer {
     const dx = x - (this.lowX + this.halfN) * spacing
     const dz = z - (this.lowZ + this.halfN) * spacing
     this.edgeDistance = (this.halfN - this.qCount / n) * spacing - Math.max(Math.abs(dx), Math.abs(dz))
+    // A shape change is a second edge, at the near model's range. Once
+    // a rewrite is due, only missing rows closer than that take priority.
+    if (this.hasFar) {
+      const left = this.compactStep - Math.hypot(x - this.drawnX, z - this.drawnZ)
+      if (left <= 0) this.edgeDistance = Math.min(this.edgeDistance, lodNear + left)
+    }
   }
 
   /** Distance between writes, also the safety margin on each side of a shape change. */
