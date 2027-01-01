@@ -70,7 +70,8 @@ export function vehicleSpace(world: RAPIER.World, terrain: Terrain, previous: Ve
     // A tree can stand right outside the door. The space the truck is
     // vacating stays available even if Rey cannot perform the climb down.
     const at = boardingPosition(pose, rotation, false, height, terrain)
-    return at && clear(at, rotation, at.y - height) ? { at, facing: rotation, climb: true } : ordinary
+    // Test Rey's upright capsule, independent of heading, even when the truck leans.
+    return at && clear(at, new Quaternion(), at.y - height) ? { at, facing: rotation, climb: true } : ordinary
   }
 
   if (climb) {

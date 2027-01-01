@@ -30,6 +30,7 @@ type Beat = {
 export const OMEGA_TRANSFER_SECONDS = 2.82
 const DURATION = OMEGA_TRANSFER_SECONDS
 const MIN_TRANSFER_UP = .94
+const MIN_PARKED_UP = .96
 // Stand behind the latch's arc, then step into the wedge between door and seat.
 const STEP_X = -1.71, STEP_Z = .36
 const LEFT_MARK = [-1.64, .215], RIGHT_MARK = [-1.702, .462]
@@ -113,11 +114,16 @@ export function boardingPosition(pose: PlayerSwapPose, rotation: T.Quaternion, e
   const target = origin.clone().addScaledVector(step, entering ? -1 : 1)
   const ground = boardingGround(terrain, target.x, origin.y, target.z)
   const start = boardingGround(terrain, origin.x, origin.y, origin.z)
-  if (!Number.isFinite(start + ground) || Math.abs(ground - start) > .28) return null
+  if (!Number.isFinite(start + ground)) return null
   const truck = entering ? target : origin
-  // The door can be level with Rey even when the truck points straight uphill.
-  // Don't offset the truck for a climb its aligned pose would immediately cancel.
-  if (entering && terrain.normalAt && !(terrain.normalAt(truck.x, truck.z, new T.Vector3()).y > MIN_TRANSFER_UP)) return null
+  // On exit the door already tilts with the chassis. On entry Rey is upright,
+  // so predict the rise to the door on the plane the truck will align to.
+  const up = entering && terrain.normalAt?.(truck.x, truck.z, new T.Vector3())
+  if (up && !(up.y > MIN_TRANSFER_UP)) return null
+  // Only compensate for a cross-slope when the parked truck would allow an exit.
+  const rise = up && up.y > MIN_PARKED_UP ? -(step.x * up.x + step.z * up.z) / up.y : step.y
+  const toDoor = entering ? start - ground : ground - start
+  if (!(Math.abs(toDoor - rise) <= .28)) return null
   const sole = new T.Vector3()
   let last = entering ? start : ground
   for (const [x, z] of [LEFT_MARK, RIGHT_MARK, APPROACH, SUPPORT]) {
@@ -140,7 +146,7 @@ export function canTransfer(pose: PlayerSwapPose, vehicle: Vehicle, terrain: Ter
     && (pose.atRest || vehicle.wheelsGrounded > 0)
     && Math.abs(linvel.y) < .16 && Math.hypot(linvel.x, linvel.y, linvel.z) < coastLimit
     && Math.hypot(angvel.x, angvel.y, angvel.z) < .15
-    && Number.isFinite(y) && Number.isFinite(w) && 1 - 2 * (x * x + z * z) > .96
+    && Number.isFinite(y) && Number.isFinite(w) && 1 - 2 * (x * x + z * z) > MIN_PARKED_UP
     && Math.abs(position.y - vehicle.restHeight() - boardingGround(terrain, position.x, position.y, position.z)) <= .5
 }
 
