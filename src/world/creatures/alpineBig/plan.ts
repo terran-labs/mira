@@ -1,10 +1,11 @@
+import { drain, type SliceStep } from '../../../core/sliced'
 import { hash2 } from '../../terrain/noise'
 import { forestOccupancy } from '../../terrain/forest'
 import { buildGrid, legOn, turnOnSpot, type CreatureLeg, type CreatureMember, type CreaturePath, type CreaturePlan,
   type GaitSpec, type SpeciesSpec } from '../plan'
 import { MULE_DEER } from '../worldFauna/species'
 import { bearLegs, bearScale, elkLegs, elkScale } from './models'
-import { at, circle, cubLane, lane, meadowStart, valley, type Grove, type Point, type Site, type Habitat } from './habitat'
+import { at, circle, cubLane, lane, meadowStart, valleySteps, type Grove, type Point, type Site, type Habitat, type ValleySites } from './habitat'
 import { RIDE } from './ride'
 
 const bear: SpeciesSpec = {
@@ -145,8 +146,14 @@ function herd(site: Site & { shore: number[]; browse: boolean }, seed: number) {
     stops: [{ ...at(site, 16), activity: 'graze' as const }, { ...at(site, 0), activity: site.browse ? 'graze' as const : 'drink' as const }] }
 }
 
-export function planValley(ctx: Habitat, includeBears = false) {
-  const sites = valley(ctx, includeBears), seed = ctx.data.seed
+export const planValley = (ctx: Habitat, includeBears = false): ValleyPlan => drain(planValleySteps(ctx, includeBears))
+
+export interface ValleyPlan { sites: ValleySites; plan: CreaturePlan; bears: number; elk: number }
+
+/** `planValley`, a piece at a time (#1580). */
+export function* planValleySteps(ctx: Habitat, includeBears = false): Generator<SliceStep, ValleyPlan> {
+  const sites = yield* valleySteps(ctx, includeBears), seed = ctx.data.seed
+  yield
   const plan: CreaturePlan = { groups: [] }
   const bears = sites.bears ? plan.groups.push(family(sites.bears, seed)) - 1 : -1
   const elk = sites.elk ? plan.groups.push(herd(sites.elk, seed)) - 1 : -1
@@ -162,5 +169,3 @@ export function planValley(ctx: Habitat, includeBears = false) {
   }
   return { sites, plan, bears, elk }
 }
-
-export type ValleyPlan = ReturnType<typeof planValley>
