@@ -1,3 +1,4 @@
+import { windPosition } from '../plantWind'
 import { landChainPosition } from '../chainSlots'
 import * as T from 'three/webgpu'
 import {
@@ -103,7 +104,7 @@ export function bloomSurface(atlas: T.Texture, masked = false) {
     v.z.mul(cos(plant.x)).add(v.x.mul(sin(plant.x))))
   // Open the petals in the plant's own frame, then bow the whole flower at its neck.
   const placed = positionLocal.sub(positionGeometry).add(turn(local).mul(plant.y))
-  material.positionNode = landChainPosition(undefined, placed, local.y)
+  material.positionNode = windPosition(landChainPosition(undefined, placed, local.y), f, local.y)
   const N = normalize(varying(transformNormalToView(turn(mix(normalGeometry, attribute('openNormal', 'vec3'), f)))))
   const facing = N.dot(positionViewDirection)
   material.normalNode = N.mul(facing.sign())

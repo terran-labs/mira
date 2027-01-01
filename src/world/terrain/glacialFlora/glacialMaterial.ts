@@ -1,3 +1,4 @@
+import { windPosition } from '../plantWind'
 import * as T from 'three/webgpu'
 import {
   attribute,
@@ -348,6 +349,7 @@ export function createGlacialFloraMaterial(atlas: T.Texture) {
   const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide })
   material.userData.foliage = true
   const s = surface(atlas)
+  material.positionNode = windPosition(undefined, s.leaf)
   // Bark is a closed skin, so its outline must not turn a normal over: only a true back face does.
   material.normalNode = s.normal.mul(mix(s.facing.sign(), faceDirection, s.bark))
   const close = smoothstep(BARK_SHADE_NEAR, BARK_SHADE_FAR, positionView.z.negate()).oneMinus()

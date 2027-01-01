@@ -1,3 +1,4 @@
+import { windPosition } from './plantWind'
 import * as THREE from 'three/webgpu'
 import { attribute } from 'three/tsl'
 import type { System } from '../../core/Game'
@@ -164,7 +165,7 @@ export class ArchipelagoFerns implements System {
     if (mobile) material.userData.leanFog = 'fx'
     useAdaptiveRoughEnvironment(material, 0.78)
     // Fronds are laid down under a hull, as grass is, instead of standing in its bodywork (issue 710).
-    material.positionNode = landPartingPosition('press')
+    material.positionNode = windPosition(landPartingPosition('press'))
     rootInGround(material, { layers: { shore: true }, reach: 0.15 })
     Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
     material.maskShadowNode = plantShadowMask(FERN_SHADOWS)

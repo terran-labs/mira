@@ -7,11 +7,11 @@
  * wind too light to move a branch. The clocks move only with the game's time step, so everything
  * stops dead when the game is paused.
  */
+import { createPlantWind } from '../plantWind'
 import * as THREE from 'three/webgpu'
-import { Fn, attribute, cross, dFdx, dFdy, float, mix, modelWorldMatrix, normalViewGeometry, normalize, positionLocal, positionPrevious, positionView, renderGroup, sin, smoothstep, texture, uniform, uv, vec4 } from 'three/tsl'
+import { Fn, attribute, cross, dFdx, dFdy, float, mix, modelWorldMatrix, normalViewGeometry, normalize, positionLocal, positionPrevious, positionView, positionGeometry, sin, smoothstep, texture, uv, vec4 } from 'three/tsl'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { applyCurve } from '../../curve'
-import { prevailingWindHeading, prevailingWindStrength } from '../../weather/wind'
 import { holdPlantAtNight } from '../barkGround'
 import { stationaryHistory } from '../chainSlots'
 import { LEAF_TINT, useSubsurfaceLighting } from '../surfaceLook'
@@ -20,12 +20,9 @@ import { LEAF_CUTOFF } from './atlas'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
-/** The leaf clock wraps after a whole number of turns of every frequency below (all multiples of 0.1). */
-const CLOCK_WRAP = Math.PI * 20
-
-export function createSurface(atlas: THREE.Texture) {
-  const wind = uniform(new THREE.Vector2(1, 0)).setGroup(renderGroup)
-  const strength = uniform(.35).setGroup(renderGroup), gust = uniform(0).setGroup(renderGroup), clock = uniform(0).setGroup(renderGroup)
+export function createSurface(atlas: THREE.Texture, size: number) {
+  const field = createPlantWind()
+  const { clock } = field
   const material = new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide, roughness: .92, metalness: 0, alphaTest: LEAF_CUTOFF })
   material.name = 'Badlands flora'
   material.userData.foliage = true
@@ -39,16 +36,12 @@ export function createSurface(atlas: THREE.Texture) {
   material.positionNode = Fn((_: unknown[], builder: N) => {
     const p = (positionLocal as N).toVar()
     const at = (modelWorldMatrix as N).mul(vec4(p, 1)).xz.toVar()
-    const dir = wind as N, amp = strength as N
-    const front = sin(at.dot(dir).mul(.08).sub(gust as N)).mul(.5).add(.5).toVar()
-    const own = at.x.mul(.13).add(at.y.mul(.11))
-    const down = flora.y.mul(amp).mul(front.mul(.65).add(.35).add(sin((clock as N).mul(1.1).add(own)).mul(.4)))
-    const side = flora.y.mul(amp).mul(.3).mul(sin((clock as N).mul(.7).add(own.mul(1.7))))
-    // A light air already shakes the leaves, so their strength is held near full at every wind.
-    const shake = flora.z.mul(amp.mul(1.6).min(1.3)).mul(front.mul(.5).add(.5)).toVar()
-    p.x.addAssign(dir.x.mul(down).sub(dir.y.mul(side)).add(shake.mul(flutter(5.3))))
-    p.z.addAssign(dir.y.mul(down).add(dir.x.mul(side)).add(shake.mul(flutter(4.1))))
-    p.y.addAssign(shake.mul(flutter(6.7)).mul(.7).sub(down.abs().mul(.2)))
+    const d = field.offset(at.x, at.y, positionGeometry.y, flora.x, flora.y, flora.w)
+    // Preserve the painted tremble of individual leaves on long stalks.
+    const shake = flora.z.mul(field.amplitude).mul(positionGeometry.y.mul(10).clamp(0, 1)).toVar()
+    p.x.addAssign(d.x.add(shake.mul(flutter(5.3))))
+    p.z.addAssign(d.z.add(shake.mul(flutter(4.1))))
+    p.y.addAssign(d.y.add(shake.mul(flutter(6.7)).mul(.7)))
     // Motion vectors see the plant where it is drawn now, as chainSlots.ts does.
     if (builder.needsPreviousData()) (positionPrevious as N).addAssign(p.sub(positionLocal))
     return p
@@ -75,14 +68,7 @@ export function createSurface(atlas: THREE.Texture) {
   return {
     material,
     /** Advance the wind by one game step; `dt` is 0 while paused, and then nothing moves. */
-    step(dt: number) {
-      if (!(dt > 0)) return
-      const heading = prevailingWindHeading(), force = prevailingWindStrength()
-      wind.value.set(Math.cos(heading), Math.sin(heading))
-      strength.value = .35 + 1.25 * force
-      gust.value = (gust.value + dt * (.9 + 1.4 * force)) % (Math.PI * 2)
-      clock.value = (clock.value + dt * (.8 + .5 * force)) % CLOCK_WRAP
-    },
-    clocks: () => [gust.value, clock.value] as const,
+    step: (dt: number) => field.step(dt, size),
+    clocks: () => [field.waves.value.x, clock.value] as const,
   }
 }

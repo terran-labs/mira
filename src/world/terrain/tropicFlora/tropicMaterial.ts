@@ -1,3 +1,4 @@
+import { windPosition } from '../plantWind'
 import { drawnWaterLift } from '../../water/drawnWaterLift'
 import * as THREE from 'three/webgpu'
 import {
@@ -15,7 +16,6 @@ import {
   normalView,
   normalViewGeometry,
   normalWorld,
-  positionLocal,
   positionGeometry,
   positionPrevious,
   positionViewDirection,
@@ -172,7 +172,6 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
   // Its ground is grass: moss at the foot, and brown wood above. A fig's trunk is short and wide, and its mesh ends the moss sooner.
   material.bark(woodAt, ARCHIPELAGO_LOOK, TROPIC_UNIFORMS.dusk, { upright: wood, top: 0.15, fade: botanics.x.min(0).add(BARK_FADE) })
   material.emissiveNode = diffuseColor.rgb.mul(seen.y).mul(TROPIC_UNIFORMS.dusk.mul(0.9).add(0.2))
-  const t = TROPIC_UNIFORMS.time
 
   // The far fig's limbs and roots are flat strips, seen from either side. Bark turns its normal to
   // the viewer, or a strip seen from its back is lit from its far side and takes the haze meant for
@@ -187,29 +186,7 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
   }
 
   const frondTip = leafAt.mul(smoothstep(2.0, 6.0, positionGeometry.xz.length()))
-  const bowed = landChainPosition(frondTip)
-  // Gentle trade-wind sway derived analytically from height, radial frond reach, and `leaf`
-  // (zero extra vertex buffers: keeps InstancedMesh strictly at 7 buffers <= WebGPU limit of 8!)
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  material.positionNode = Fn((_: unknown[], builder: any) => {
-    const p = bowed.toVar()
-    const wp = modelWorldMatrix.mul(vec4(p, 1.0)).xyz
-    const hWeight = smoothstep(0.5, 6.2, positionGeometry.y)
-    const frondReach = smoothstep(0.25, 3.6, positionGeometry.xz.length())
-    const sway = hWeight.mul(mix(float(0.16), float(0.28).add(frondReach.mul(0.85)), leafAt))
-    const phase = wp.x.mul(0.23).add(wp.z.mul(0.19)).add(wp.y.mul(0.32))
-    const gustX = sin(t.mul(1.35).add(phase))
-      .mul(0.1)
-      .add(sin(t.mul(2.6).add(phase.mul(1.6))).mul(0.03))
-    const gustZ = cos(t.mul(1.12).add(phase.mul(1.15))).mul(0.07)
-    const amp = sway
-    p.x.addAssign(gustX.mul(amp))
-    p.z.addAssign(gustZ.mul(amp))
-    p.y.addAssign(sin(t.mul(1.95).add(phase)).mul(0.024).mul(amp))
-    // Keep TAA motion vectors aligned with the displaced vertex (matches chainSlots.ts & landParting.ts)
-    if (builder.needsPreviousData()) positionPrevious.addAssign(p.sub(bowed))
-    return p
-  })()
+  material.positionNode = windPosition(landChainPosition(frondTip), leafAt)
 
   // Dissolve the outermost fronds into the air
   const coverage = texture(atlas, uv()).bias(float(0.1)).a
@@ -257,17 +234,18 @@ export function createTropicLagoonMaterial(atlas: THREE.Texture, mobile: boolean
   const glow = botanics.y
   const t = TROPIC_UNIFORMS.time
 
+  const blown = windPosition(undefined, leaf)
   // Every point of a leaf rides the water drawn under it, wakes and chop included, so none closes over it (#1011).
   // Over that, a gentle breathing float: never lower than the water.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   material.positionNode = Fn((_: unknown[], builder: any) => {
-    const p = positionLocal.toVar()
+    const p = blown.toVar()
     const wp = modelWorldMatrix.mul(vec4(p, 1.0)).xyz
     const bob = sin(t.mul(1.25).add(wp.x.mul(0.42)).add(wp.z.mul(0.36))).mul(0.009).add(FREEBOARD).add(drawnWaterLift(wp.xz))
     const rock = cos(t.mul(1.05).add(wp.x.mul(0.52))).mul(0.014)
     p.y.addAssign(bob)
     p.x.addAssign(rock)
-    if (builder.needsPreviousData()) positionPrevious.addAssign(p.sub(positionLocal))
+    if (builder.needsPreviousData()) positionPrevious.addAssign(p.sub(blown))
     return p
   })()
 

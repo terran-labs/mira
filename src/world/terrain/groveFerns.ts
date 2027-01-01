@@ -9,6 +9,7 @@
  * No shadows of their own (a grove's floor is in its giants' shade), no collider: a fern leans away
  * from a hull beside it and lies down under one, as a whole plant (landParting.ts, fernLean.ts).
  */
+import { windPosition } from './plantWind'
 import * as THREE from 'three/webgpu'
 import { cameraPosition, float, length, uniform } from 'three/tsl'
 import { wrapDelta } from '../../../shared/wrap'
@@ -40,7 +41,7 @@ export function groveFernMaterial(): THREE.MeshStandardNodeMaterial {
   useSubsurfaceLighting(material, float(1), LEAF_TINT, false)
   useRoughEnvironment(material)
   if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
-  material.positionNode = landPartingPosition('lean')
+  material.positionNode = windPosition(landPartingPosition('lean'))
   Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
   // Measured to the fern's root, so a whole plant changes form together.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

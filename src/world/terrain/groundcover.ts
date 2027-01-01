@@ -26,6 +26,7 @@
  * shade on the ground under a lone plant, and light through the tips. Off, the cover is drawn
  * as shipped: the same shader takes either path by a uniform, so the switch builds nothing.
  */
+import { plantWind } from './plantWind'
 import { RUT_HALF_TRACK } from './ruts'
 import { plateClearings, singerClearings } from '../chime/sites'
 import { captureGroundCoverReach, effectiveGroundCoverGridN } from '../../core/captureLimits'
@@ -90,7 +91,7 @@ import { permitsRoot } from './surface'
 // the server can set it without loading this file.
 import { paletteFor } from './palettes'
 import { terrainFloraHue, terrainFloraSeed, terrainFlowers, terrainGroundCover, terrainNightLife, terrainRoadStyle } from './settings'
-import { prevailingWindHeading, prevailingWindStrength } from '../weather/wind'
+import { prevailingWindStrength } from '../weather/wind'
 import { storminess } from '../weather/params'
 import { SWISH_CELL, SWISH_N, SwishField, coverSwishBend, coverSwishRise, trackFootNode, type Footprint } from './swish'
 import { coverTrackTurn, coverWheelPrints, wheelFootprints, wheelTrail, type PrintWheel, type WheelTrail } from '../flora/wheelPrints'
@@ -588,14 +589,7 @@ const hermite = (x: GroundNode, e0: number | GroundNode, invSpan: number | Groun
 const invHermite = (x: GroundNode, e1: number | GroundNode, invSpan: number | GroundNode): THREE.Node<'float'> =>
   float(1).sub(hermite(x, e1, invSpan))
 
-/**
- * The wind the grass leans in: the room's prevailing wind from the weather (its heading,
- * and its strength as 0.35 in a calm to 1.6 in a gale), so gusts cross a meadow the way
- * the clouds and the sea are going. `gustPhase` advances faster in a stronger wind.
- */
-const windDir = uniform(new THREE.Vector2(0.86, 0.51)).setGroup(renderGroup)
-const windAmp = uniform(1).setGroup(renderGroup)
-const gustPhase = uniform(0).setGroup(renderGroup)
+const { direction: windDir, amplitude: windAmp, clock: windTime } = plantWind
 
 /** Turns plant colours round the colour wheel (terrain.floraHue). */
 const hueTurn = uniform(new THREE.Matrix3()).setGroup(renderGroup)
@@ -2942,10 +2936,9 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
       const bend = float(0).toVar()
       const tip = tipness.toVar()
       If(tip.greaterThan(0.001), () => {
-        const along = origin.x.mul(windDir.x).add(origin.z.mul(windDir.y))
-        const gust = sin(along.mul(0.08).sub(gustPhase)).mul(0.5).add(0.5)
-        const flutter = sin(time.mul(2.6).add(origin.x.mul(1.7)).add(origin.z.mul(2.3)))
-        bend.assign(tip.mul(tip).mul(sz).mul(gust.mul(0.16).mul(windAmp).add(flutter.mul(0.035))))
+        const gust = plantWind.front(origin.x, origin.z).mul(.62).add(.5)
+        const flutter = sin(windTime.mul(2.6).add(origin.x.mul(21).add(origin.z.mul(29)).mul(plantWind.waves.z)))
+        bend.assign(tip.mul(tip).mul(sz).mul(windAmp).mul(gust.mul(.16).add(flutter.mul(.035))))
       })
       // Vehicles & tyre tracks: skip all 12 benders and swish texture fetch on root vertices (up == 0),
       // and pre-reject each bender by squared radius so >99% of vertices skip sqrt/smoothstep/div.
@@ -3002,7 +2995,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
       const shove = vec3(push.x.mul(0.85), press.mul(-0.72), push.y.mul(0.85)).mul(up).add(laid)
       const shiver = float(0).toVar()
       If(press.greaterThan(0.001), () => {
-        shiver.assign(sin(time.mul(23).add(origin.x.mul(5.1)).add(origin.z.mul(3.7))).mul(0.03).mul(press).mul(tip).mul(sz))
+        shiver.assign(sin(windTime.mul(23).add(origin.x.mul(5.1)).add(origin.z.mul(3.7))).mul(0.03).mul(press).mul(tip).mul(sz))
       })
       // A plant lying in a track sways less, and takes the wind back as it rises.
       const bendCalm = bend.mul(float(1).sub(lying.mul(0.75))).toVar()
@@ -3376,7 +3369,6 @@ export class GroundCover implements System {
    */
   private readonly stopCaptureReset = onCaptureClock(on => {
     if (!on) return
-    gustPhase.value = 0
     this.clock = 0
     while (this.trail.length) this.trailPool.push(this.trail.pop()!)
     this.trailOf = null
@@ -4941,9 +4933,6 @@ export class GroundCover implements System {
       || (this.plantedSierraSea !== undefined && this.plantedSierraSea !== worldLavaAltitude.value && seaSettled())
   }
 
-  private lastHeading = NaN
-  private lastCosH = 1
-  private lastSinH = 0
   private lastFootDt = -1
   private lastFootBlend = 0
   private readonly compactBudget = { used: false, replantUsed: false, strokeFirst: false }
@@ -5073,18 +5062,8 @@ export class GroundCover implements System {
       hueOn.value = Math.abs(hue) > 1e-4 ? 1 : 0
       hueMatrix(hue, hueTurn.value)
     }
-    // The room's wind: its heading, and its strength from a calm to a gale.
-    const heading = prevailingWindHeading(), strength = prevailingWindStrength()
-    if (heading !== this.lastHeading) {
-      this.lastHeading = heading
-      this.lastCosH = Math.cos(heading)
-      this.lastSinH = Math.sin(heading)
-      windDir.value.set(this.lastCosH, this.lastSinH)
-    }
-    const cosH = this.lastCosH, sinH = this.lastSinH
-    windAmp.value = 0.35 + 1.25 * strength
-    // Kept within a turn so the shader's sine stays exact however long the game runs.
-    gustPhase.value = (gustPhase.value + dt * (0.9 + 1.4 * strength)) % (Math.PI * 2)
+    const strength = prevailingWindStrength()
+    const { x: cosH, y: sinH } = windDir.value
     this.clock += dt
     if (this.budget.bend) this.press(dt)
     // Night life: out from dusk, fewer in a strong wind or a storm, and parting round

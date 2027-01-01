@@ -12,6 +12,7 @@
  * Near the mid level's reach the impostor dissolves in with a screen-door dither that the
  * mid mesh mirrors, so the hand-over has no pop and no sorting.
  */
+import { windPicture } from '../plantWind'
 import * as THREE from 'three/webgpu'
 import { CoveredPipelines } from '../../../core/coveredPipelines'
 import { drain } from '../../../core/sliced'
@@ -811,7 +812,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     // Inside the mesh reach and past the draw distance nothing of the quad shows: collapse it to
     // its centre so it costs no fragments (it used to cover the screen near the camera, all discarded).
     const shown = dist.greaterThan(meshReach).and(dist.lessThan(far)).select(float(1), float(0))
-    const world = center.add(right.mul(corner.x.mul(halfWidth).mul(girth).mul(shown))).add(up.mul(corner.y.mul(radius).mul(height).mul(shown)))
+    const picture = center.add(right.mul(corner.x.mul(halfWidth).mul(girth).mul(shown))).add(up.mul(corner.y.mul(radius).mul(height).mul(shown)))
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const frameUV = (cell: any) => {
       const xy = vec2(col, row).mul(n).add(cell).add(corner.mul(0.5).add(0.5)).div(vec2(atlas.cols * n, atlas.rows * n))
@@ -878,6 +879,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     }
     // The motion vectors see the quad where it is drawn now. A billboard turns with the
     // camera, but slowly at the distances impostors are drawn, so this keeps its history.
+    const world = windPicture(picture, base, centerY.mul(height).mul(2))
     if (builder.needsPreviousData()) positionPrevious.assign(world)
     return world
   })()

@@ -2,6 +2,7 @@
  * The procedural world as a `Terrain`: generation, the Rapier heightfield, the chunked
  * mesh, and in-place regeneration when the seed or a terrain parameter changes.
  */
+import { plantWind } from './plantWind'
 import { DRY_POCKETS, dryPockets, onDryPockets, pocketSurface, type DryPocket } from '../water/dryPocket'
 import { zoneTop } from './elevationZones'
 import { zoneSnowAspect, zoneSnowHold, zoneSnowLine, zoneSnowOn, zoneSnowSoftness, zoneWindScour } from './elevationZonesShader'
@@ -1279,6 +1280,7 @@ export class ProceduralTerrain implements Terrain {
       fixedUpdate: dt => { this.keepSeam(dt); this.syncIce(); this.followBuilt(); this.colony?.fixedUpdate(dt) },
       // Until something calls afterCamera() itself, do the camera-dependent work here.
       update: dt => {
+        plantWind.step(dt, this.data.size)
         this.colonyFrame = dt
         if (!isCoveredIdle()) this.clip?.field.ensureCavityBuilt()
         // No veil to wait for, or it was given up before the terrain's turn: the change is still taken, a little a frame.

@@ -46,7 +46,7 @@ export interface WindFrame {
 export interface Vec3Like { x: number; y: number; z: number }
 
 /** Share of the summit wind left at sea level. */
-export const SEA_LEVEL_SHARE = 0.1
+export const SEA_LEVEL_SHARE = 0.12
 /** Above the rim the wind keeps growing up to this many times the summit value. */
 export const ALTITUDE_CAP = 1.4
 /** Exponent of the height profile: above 1 keeps the lower slopes and roads calm. */
@@ -143,7 +143,7 @@ function meanSpeed(f: WindFrame): number {
 function gustAmount(f: WindFrame): number {
   if (!(f.gustiness > 0) || !Number.isFinite(f.gustiness)) return 0
   const st = Number.isFinite(f.storminess) && f.storminess > 0 ? f.storminess : 0
-  return f.gustiness * (0.6 + 0.8 * st)
+  return f.gustiness * (0.66 + 0.8 * st)
 }
 
 /** Scaled height at which the wind stops growing: ALTITUDE_CAP times the summit value. */

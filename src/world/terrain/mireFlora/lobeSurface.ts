@@ -1,3 +1,4 @@
+import { windPosition } from '../plantWind'
 import * as T from 'three/webgpu'
 import { attribute, float, mix, smoothstep, texture, vec3 } from 'three/tsl'
 import { resolvedQualityProfile } from '../../../core/quality'
@@ -17,6 +18,9 @@ export function lobeSurface(atlas: T.Texture, { daylight }: ReturnType<typeof su
   const skin = attribute<'vec4'>('tissue', 'vec4'), pigment = attribute<'vec3'>('pigment', 'vec3')
   const wood = skin.z.oneMinus().max(0), seed = skin.z.sub(1).max(0)
   const blade = wood.add(seed).oneMinus()
+  // Cups are separate instances on rigid forks. Pin the attachment and leave the wood
+  // and seed in place so a moving rim cannot detach from its support.
+  material.positionNode = windPosition(undefined, blade, skin.y.mul(blade))
   const map = texture(atlas, skin.xy)
   const fibre = map.b.sub(.5)
   const bowl = smoothstep(1.1, 1.9, skin.w)

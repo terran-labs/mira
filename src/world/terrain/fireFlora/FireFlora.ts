@@ -1,3 +1,4 @@
+import { windPosition } from '../plantWind'
 import { timberSite, timberOf, growTimber } from '../timber'
 import * as T from 'three/webgpu'
 import { attribute, positionGeometry, smoothstep } from 'three/tsl'
@@ -217,7 +218,7 @@ function claimKit(renderer: T.WebGPURenderer, mobile: boolean, sun: T.Vector3, s
     const map = atlas(802, mobile)
     const surface = fireSurface(map, mobile, sun)
     // Fronds droop below the crown. Use reach so each leaflet trails with its stalk.
-    surface.material.positionNode = landChainPosition(smoothstep(2, 4.5, positionGeometry.xz.length()))
+    surface.material.positionNode = windPosition(landChainPosition(smoothstep(2, 4.5, positionGeometry.xz.length())), surface.wood.oneMinus())
     rootInGround(surface.material, { layers: { fire: true }, wood: surface.wood })
     prepare(surface.material, 'instance')
     const crowns: T.Sphere[] = []

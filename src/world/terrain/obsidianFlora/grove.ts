@@ -8,7 +8,6 @@ import { plantsLeaveBareSteps } from '../../creatures/volcanicFauna/leaveBare'
 import { shadowQuality } from '../../sky/skyParams'
 import { terminatorLive } from '../../sky/terminator'
 import { seaLevel } from '../../seaLevel'
-import { prevailingWindHeading, prevailingWindStrength } from '../../weather/wind'
 import { fireBaseGround, fireLaidSteps, fireRadius } from '../fireFlora/layout'
 import { fireFootprint } from '../fireFlora/plantFootprints'
 import { SEA_LEVEL } from '../generate'
@@ -247,10 +246,7 @@ function* build(made: { drop: () => void }, ...[scene, sampler, grottos, ground,
     update(dt: number, camera: T.PerspectiveCamera) {
       // A paused game passes no time: the wind and the light hold exactly where they were.
       if (dt > 0) {
-        const heading = prevailingWindHeading(), strength = prevailingWindStrength()
-        skin.windDir.value.set(Math.cos(heading), Math.sin(heading))
-        skin.windBend.value = 0.3 + 1.1 * strength
-        skin.windPhase.value = (skin.windPhase.value + dt * (0.8 + 0.9 * strength)) % (Math.PI * 2)
+        skin.stepWind(dt)
         skin.night.value = 1 - smooth(-0.08, 0.16, terminatorLive.sun[1])
       }
       const eye = camera.position, reach = obsidianFloraReach.value, share = obsidianFloraDensity.value, sea = seaLevel()

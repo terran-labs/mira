@@ -1,3 +1,4 @@
+import { windPosition } from '../plantWind'
 import * as T from 'three/webgpu'
 import {
   attribute, float, mix, normalView, positionViewDirection, step, texture, uniform, uv, varying, vec3, vec4,
@@ -45,6 +46,7 @@ export function desertSurface(atlas: T.Texture, mobile: boolean) {
   const glow = varying(vec4(sap.xyz.mul(mix(own, float(.51), daylight)), mix(leafy.oneMinus(), float(1), daylight)))
   const light = detail.g.mul(.87).add(detail.b.mul(.93).add(.16).add(rim.mul(.38)).mul(glow.w))
   mat.emissiveNode = glow.xyz.mul(light).add(scatter)
+  mat.positionNode = windPosition(undefined, sap.w.max(0))
   mat.name = 'Desert flora'
   if (mobile) mat.userData.leanFog = 'fx'
   usePlantIrradiance(mat)

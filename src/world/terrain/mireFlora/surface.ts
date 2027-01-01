@@ -1,6 +1,7 @@
+import { windPosition } from '../plantWind'
 import * as T from 'three/webgpu'
 import {
-  Fn, attribute, float, mix, modelWorldMatrix, normalViewGeometry, positionLocal, positionPrevious, positionWorld, positionViewDirection,
+  Fn, attribute, float, mix, modelWorldMatrix, normalViewGeometry, positionPrevious, positionWorld, positionViewDirection,
   sin, smoothstep, texture, uniform, varying, vec3, vec4,
 } from 'three/tsl'
 import { applyCurve } from '../../curve'
@@ -129,16 +130,18 @@ export function surface(atlas: T.Texture, masked: boolean, land?: Clock, clock: 
   material.emissiveNode = glow.mul(pulse).add(scatter)
   if (land) {
     // A pad or lotus rides the water drawn under each point of it, wakes and chop included (#1011).
+    const blown = windPosition(undefined, leaf)
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     material.positionNode = Fn((_: unknown[], builder: any) => {
-      const p = positionLocal.toVar()
+      const p = blown.toVar()
       p.y.addAssign(drawnWaterLift(modelWorldMatrix.mul(vec4(p, 1)).xz))
-      if (builder.needsPreviousData()) positionPrevious.addAssign(p.sub(positionLocal))
+      if (builder.needsPreviousData()) positionPrevious.addAssign(p.sub(blown))
       return p
     })()
     if (masked) material.maskNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
     // No foot in the ground: the bed is at least .35 m down (poolFits), and a leaf takes its colour from the lowest 3 cm.
   } else {
+    material.positionNode = windPosition(undefined, leaf)
     // With the foot's share of the sky, in one input: a pixel shader has sixteen, and one stays free.
     if (masked) material.maskNode = lodDitherKeep(material.sharedInput(vec3(attribute<'float'>('lodFade', 'float'), 0, 0)).x)
     rootInGround(material, { layers: { shore: true }, wood })

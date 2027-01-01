@@ -1,3 +1,4 @@
+import { windPosition } from './plantWind'
 import { volcanicInk } from './volcanicPalette'
 import { stems, FOOT_SINK, stemCircle, krumHalfYaw, flare } from './forestWood'
 import { TreeFlex, treeFlex } from './treeFlex'
@@ -733,8 +734,8 @@ export class Trees implements System {
     this.group.matrixAutoUpdate = false
     this.group.matrixWorldAutoUpdate = false
     // Bushes and small cacti bend on their springs (issue 710): only meshes with a chain patch look
-    // their instances up; every other tree is placed as before and keeps its temporal history.
-    this.material.positionNode = landChainPosition()
+    // their instances up; ambient wind is applied after the spring and shares its temporal history.
+    this.material.positionNode = windPosition(landChainPosition())
     rootInGround(this.material, { layers: TREE_GROUND })
     Object.assign(this.material, { stationaryPositionHistory: stationaryHistory() })
     applyCurve(this.material, 'instance')
@@ -777,7 +778,7 @@ export class Trees implements System {
       useSubsurfaceLighting(material, leaf.g.sub(leaf.r).mul(CANOPY_GREEN).clamp().mul(CANOPY_SHARE), LEAF_TINT, false)
       useRoughEnvironment(material)
       if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
-      material.positionNode = landChainPosition()
+      material.positionNode = windPosition(landChainPosition())
       rootInGround(material, { layers: TREE_GROUND })
       material.maskShadowNode = plantShadowMask(PATCH_SHADOWS)
       Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
@@ -1106,6 +1107,7 @@ export class Trees implements System {
     // their pixel size it is invisible and it adds three texture reads.
     if (!this.coniferMaterial) {
       const material = coniferMaterial(this.coniferAtlasTexture, { fade: true, relief: resolvedQualityProfile() === 'mobile' ? 0 : BARK_RELIEF })
+      material.positionNode = windPosition(undefined, coniferLeaf())
       rootInGround(material, { layers: TREE_GROUND, wood: coniferLeaf().oneMinus(), trunk: trunkFoot })
       prepare(material)
       this.coniferMaterial = material
@@ -1160,7 +1162,7 @@ export class Trees implements System {
       material.name = 'Bank shrub leaves'
       if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
       usePlantIrradiance(material)
-      material.positionNode = landChainPosition()
+      material.positionNode = windPosition(landChainPosition(), attribute('leaf', 'float'))
       rootInGround(material, { layers: TREE_GROUND, wood: attribute('leaf', 'float').oneMinus() })
       material.maskShadowNode = plantShadowMask(PATCH_SHADOWS)
       Object.assign(material, { stationaryPositionHistory: stationaryHistory() })

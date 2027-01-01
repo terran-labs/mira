@@ -8,6 +8,7 @@
  * - premultiplied coverage division so filtered edges keep the plant's own colour and night lamps
  * - matched leaf lighting (`useLeafLighting`) and night hold (`holdPlantAtNight`)
  */
+import { windPicture } from '../plantWind'
 import * as THREE from 'three/webgpu'
 import { recordStartupPhase } from '../../../core/diagnostics'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
@@ -301,7 +302,7 @@ export function fireImpostorMaterial(
     const { right, up } = impostorBasis(toCam)
     const corner = positionLocal.xy
     const shown = dist.greaterThan(near).and(dist.lessThan(far)).select(float(1), float(0))
-    const world = center.add(right.mul(corner.x.mul(halfWidth).mul(girth).mul(shown))).add(up.mul(corner.y.mul(radius).mul(height).mul(shown)))
+    const picture = center.add(right.mul(corner.x.mul(halfWidth).mul(girth).mul(shown))).add(up.mul(corner.y.mul(radius).mul(height).mul(shown)))
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const frameUV = (cell: any) => {
       const xy = vec2(col, row).mul(n).add(cell).add(corner.mul(0.5).add(0.5)).div(vec2(atlas.cols * n, atlas.rows * n))
@@ -335,6 +336,7 @@ export function fireImpostorMaterial(
     const pixels = radius.mul(height).mul(2).div(dist).mul(400)
     const level = max(float(0), log2(float(atlas.frame).div(max(pixels, 1))))
     coverageGain.assign(level.mul(0.15).add(1))
+    const world = windPicture(picture, base, centerY.mul(height).mul(2))
     if (builder.needsPreviousData()) positionPrevious.assign(world)
     return world
   })()

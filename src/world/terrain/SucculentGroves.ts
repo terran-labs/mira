@@ -15,6 +15,7 @@
  *    The canopy cap starts at the paddle's clear height, keeping drive-under clearance open.
  *  - Active strictly on Mire (`terrain.look === 8`); builds zero meshes and zero colliders elsewhere.
  */
+import { windPosition } from './plantWind'
 import * as THREE from 'three/webgpu'
 import { attribute, vec3 } from 'three/tsl'
 import { scenerySpringPhysics } from '../../../shared/previewParams'
@@ -688,7 +689,7 @@ export class SucculentGroves implements System {
     // Rosette leaves part round a hull instead of standing in its bodywork (issue 710). Paddle
     // meshes carry no patch and are placed exactly as before: their trunks stop a hull under a
     // canopy it drives beneath (#568).
-    this.material.positionNode = landPartingPosition()
+    this.material.positionNode = windPosition(landPartingPosition())
     rootInGround(this.material, { layers: { shore: true }, reach: 0.3 })
     Object.assign(this.material, { stationaryPositionHistory: stationaryHistory() })
     applyCurve(this.material)

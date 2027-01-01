@@ -27,7 +27,7 @@ const mixHex = (a: number, b: number, t: number) => hex(a).lerp(hex(b), Math.max
 const smooth = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 
 /** Metres each species' top sways in a wind of strength 1. */
-const GIVE: Readonly<Record<Kind, number>> = { cottonwood: .17, juniper: .02, sage: .045, soapweed: .06, pear: 0 }
+const GIVE: Readonly<Record<Kind, number>> = { cottonwood: .17, juniper: .02, sage: .045, soapweed: .06, pear: .018 }
 
 /** The Badlands' clay, from the ground's own palette. Every foot takes it, so nothing looks set down on the ground. */
 const CLAY = groundTones(LOOK_BADLANDS).soil.getHex()
