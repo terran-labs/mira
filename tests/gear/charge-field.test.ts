@@ -51,6 +51,22 @@ describe('charge funnel shape', () => {
 })
 
 describe('charge field', () => {
+  it('hides an active aim preview while filming even with world markers enabled', () => {
+    const game = fakeGame(), field = new ChargeField(game)
+    try {
+      const slot = field.claim(true)!
+      slot.set({ x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: -1 }, .5, 1)
+      for (const capturing of [false, true, false]) {
+        Object.assign(game, { capturing, captureHidesMarkers: false })
+        field.update()
+        expect(field.active).toBe(1)
+        expect(field.mesh.visible).toBe(!capturing)
+      }
+    } finally {
+      field.dispose()
+    }
+  })
+
   it('draws a slot along its aim, as a unit vector, with finite numbers only', () => {
     const game = fakeGame(), field = new ChargeField(game)
     const slot = field.claim()!
