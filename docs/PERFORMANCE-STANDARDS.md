@@ -747,10 +747,12 @@ The orbital outline ease (#607) lowers relief on distant land toward the sphere 
 existing terrain draw. Static scenery and the terrain shadow ceiling follow the same
 drawn height. Local ground and physics retain their own heights.
 
-On Glacial (#1800) the default outline reaches full strength in orbit. The sky, land
-and water shaders draw the ice rings, twilight and storm bands without another pass
-or texture. The distant hearth lights the snow in the terrain draw. Frame cost,
-startup time and shipped bytes have yet to be measured.
+On Glacial (#1800) the sky, land and water shaders draw the rings and twilight
+without another pass or texture. Above the mountains they sample a common field of
+pack ice. When clouds are active, two samples through the snow layer and one toward
+the sun give the bands depth and a displaced shadow. The terrain draw uses its own
+normals for the slopes and lights the snow at the hearth. Frame cost, startup time
+and shipped bytes have yet to be measured.
 
 <!-- generated:terrainRings (from shared/terrainLod.ts; do not edit, run: node tools/living-docs.mjs sync) -->
 | Radius (cells) | Reach at 2 m spacing | Centre triangles | Triangles per surrounding ring |

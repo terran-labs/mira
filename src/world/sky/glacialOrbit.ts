@@ -1,15 +1,15 @@
 /** Glacial's distant light and high ice clouds. All lengths here are in drawn planet radii. */
 import { smoothstep } from './skyMath'
 
-export const TWILIGHT_START = -0.47
-export const TWILIGHT_END = 0.52
-export const SEA_NIGHT = [0.013, 0.037, 0.096] as const
-export const SEA_DAY = [0.052, 0.119, 0.205] as const
-export const AURORA_TOP = 1.085
+export const TWILIGHT_START = -0.62
+export const TWILIGHT_END = 0.68
+export const SEA_NIGHT = [0.004, 0.012, 0.048] as const
+export const SEA_DAY = [0.018, 0.068, 0.17] as const
+export const AURORA_TOP = 1.055
 
 /** Start above tall terrain. Flight changes the drawn radius as the camera climbs. */
 export function orbitalShare(height: number, radius: number): number {
-  return radius > 0 ? smoothstep(0.35, 1.35, height / radius) : 0
+  return radius > 0 ? smoothstep(0.22, 1.16, height / radius) : 0
 }
 
 export function polarEmission(activity: number, strength: number, orbit: number): number {

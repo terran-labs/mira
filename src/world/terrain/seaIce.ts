@@ -17,7 +17,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, markTerrainFloor } from '../.
 import { markGround } from '../../core/restoredOverlap'
 import { COLLIDER_MARGIN, colliderMarginFor, createGridCollider } from './collider'
 import { LOOK_GLACIAL } from './glacialFields'
-import { glacialSurface } from '../sky/glacialOrbitNodes'
+import { glacialSurface, iceLight } from '../sky/glacialOrbitNodes'
 import type { TerrainData } from './generate'
 import { SEA_ICE } from './palettes'
 import { LEAD_WATER_EPS, NO_SEA_LEVEL, RAGGED_AMP, RAGGED_OCTAVES, raggedNoise, type LeadPlan, type LeadShelf, type WallTile } from './seaLeads'
@@ -787,6 +787,10 @@ export const LEAD_SHELF_MESH = 'leadShelf'
 export function createLeadEdgeMaterial(): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.3, metalness: 0, side: THREE.DoubleSide })
   material.name = 'sea-lead-edge'
+  const setupOutput = material.setupOutput
+  material.setupOutput = function (builder, output) {
+    return setupOutput.call(this, builder, glacialSurface(output))
+  }
   const shelf = uniform(0).onObjectUpdate(({ object }) => object?.userData[LEAD_SHELF_MESH] ? 1 : 0)
   const h = positionWorld.y.sub(leadSea)
   const face = mix(color(0x1f5c86), color(SEA_ICE.scour), smoothstep(-0.6, 0.05, h))
@@ -1059,7 +1063,8 @@ export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boole
   const grain = cracksAndGrain.y
   const shore = attribute('iceShore', 'vec2')
   // The last participating sea ring fades out as it collapses onto the
-  // offshore grid. Inland shores stay visible in the high orbit camera.
+  // offshore grid. Lose the narrow shore strokes before the orbital blend ends.
+  const shoreDetail = float(1).sub(smoothstep(0, 0.72, iceLight.x))
   const strength = select(isClipmap.greaterThan(0.5),
     float(1).sub(smoothstep(4, 8, grid.fadeCell)), float(1)).toVarying('vIceShoreFade')
   const mobile = resolvedQualityProfile() === 'mobile'
@@ -1090,7 +1095,7 @@ export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boole
       const frostWidth = gust.mul(2.3).add(fleck).add(1.45).add(tongue.mul(2.3)).clamp(0.32, 4.9)
       const frost = float(1).sub(smoothstep(0.08, frostWidth, d))
       const contact = float(1).sub(smoothstep(0.06, 0.62, d))
-      out.assign(vec3(frost, powder.max(contact), fleck.mul(float(1).sub(contact))).mul(strength))
+      out.assign(vec3(frost, powder.max(contact), fleck.mul(float(1).sub(contact))).mul(strength).mul(shoreDetail))
     })
     return out
   })().toVar()
@@ -1137,8 +1142,8 @@ export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boole
   const sdRaw = leadEdge(positionWorld.xz).toVar()
   material.maskNode = sdRaw.greaterThanEqual(0)
   const sd = sdRaw.add(grain.mul(18)).max(0).toVar()
-  const wetLine = float(1).sub(smoothstep(0.1, 0.9, sd))
-  const lip = smoothstep(0.4, 1.4, sd).mul(float(1).sub(smoothstep(2.5, 6, sd)))
+  const wetLine = float(1).sub(smoothstep(0.1, 0.9, sd)).mul(shoreDetail)
+  const lip = smoothstep(0.4, 1.4, sd).mul(float(1).sub(smoothstep(2.5, 6, sd))).mul(shoreDetail)
   material.colorNode = mix(mix(iceColour, vec3(...SHORE_SNOW).mul(1.04), lip.mul(0.75)), vec3(0.3, 0.38, 0.44), wetLine.mul(0.8))
   // Polished blue ice is smooth and catches the sun; ridges and cracks are rough.
   material.roughnessNode = mix(iceRough, float(0.62), lip.mul(0.6))

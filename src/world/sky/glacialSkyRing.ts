@@ -3,7 +3,7 @@
  * atmosphere. The eye is on +Y at (R + altitude) / R in curve.ts's camera-centred frame.
  * Only the solid globe hides a downward ray. The sky supplies its actual air column.
  */
-import { If, abs, clamp, dot, exp, float, length, max, min, mix, pow, select, sin, cos, smoothstep, vec3 } from 'three/tsl'
+import { If, abs, clamp, dot, exp, float, fract, length, max, min, mix, pow, select, sin, cos, smoothstep, time, vec3 } from 'three/tsl'
 import { atmoU } from './atmoNodes'
 import type { Vec3 } from './skyMath'
 
@@ -18,14 +18,16 @@ export const GLACIAL_SKY_RING_CASSINI = 1.91
 export const GLACIAL_SKY_RING_ENCKE = 2.15
 
 /** The near arc clears the limb even at infinity (inner radius times sin(latitude) > 1). */
-export const GLACIAL_RING_SCALE = 1.66
-export const GLACIAL_SKY_RING_ARCH_LAT_DEG = 30
+export const GLACIAL_RING_SCALE = 1.5
+export const GLACIAL_SKY_RING_ARCH_LAT_DEG = 34
 
 /** Equatorial south meridian (180 deg - sunAzimuth) matching `sunDirection()` so the ring arch sits in Glacial's true equatorial plane. */
 export const GLACIAL_SKY_RING_BASE_AZIMUTH_OFFSET_DEG = 180
 
-/** Diagonal framing offset (degrees) applied when an explicit convergence azimuth is pinned. */
-export const GLACIAL_SKY_RING_CONVERGENCE_OFFSET_DEG = 22
+/** Put the high arc on the left of the gathering. At the centre of the triad only
+ * the low, hazy end of the outer ring is above the horizon. */
+export const GLACIAL_SKY_RING_CONVERGENCE_OFFSET_DEG = -72
+const GROUND_TRANSMISSION = 0.64
 
 /** `terrain.look` index of Glacial (ice). */
 export const GLACIAL_TERRAIN_LOOK_INDEX = 4
@@ -91,7 +93,8 @@ export function glacialSkyRingDensity(rNorm: number, detailFade = 1, clump = 0):
   const phase = rNorm + 0.008 * Math.sin(37 * rNorm) + 0.003 * clump
   const fine = 0.69 + 0.15 * Math.sin(26 * phase + Math.sin(13 * phase)) + 0.055 * clump
     + (0.11 * Math.cos(88 * phase) + 0.08 * Math.sin(153 * phase + clump)) * detailFade
-  const bBand = 0.22 + 0.66 * innerVeil * fine
+  const strands = (0.14 * Math.cos(249 * phase + clump) + 0.10 * Math.sin(407 * phase - clump)) * detailFade ** 2
+  const bBand = 0.08 + 0.84 * innerVeil * (fine + strands)
   const aFade = 1 - 0.34 * smoothstepNum(1.94, GLACIAL_SKY_RING_OUTER, rNorm)
   const cassiniD = (rNorm - GLACIAL_SKY_RING_CASSINI) / 0.032
   const cassini = 1 - 0.90 * Math.exp(-Math.min(cassiniD * cassiniD, 16))
@@ -139,9 +142,10 @@ export function sampleGlacialSkyRing(
     const px = rx - sunDir[0] * alongS
     const py = ry - sunDir[1] * alongS
     const pz = rz - sunDir[2] * alongS
-    shadow = smoothstepNum(0.91, 1.09, Math.hypot(px, py, pz))
+    shadow = smoothstepNum(0.72, 1.28, Math.hypot(px, py, pz))
   }
-  const alpha = edgeMask * density * ringAxis[3] * 0.87
+  const coverage = GROUND_TRANSMISSION + (1 - GROUND_TRANSMISSION) * smoothstepNum(1.12, 2, eye)
+  const alpha = edgeMask * density * ringAxis[3] * 0.87 * coverage
   return { hit: alpha > 0.001, rNorm, density, shadow, alpha }
 }
 
@@ -182,7 +186,9 @@ export function glacialSkyRingNode(
           const phase = rNorm.add(sin(rNorm.mul(37)).mul(0.008)).add(clump.mul(0.003)).toVar()
           const fine = float(0.69).add(sin(phase.mul(26).add(sin(phase.mul(13)))).mul(0.15)).add(clump.mul(0.055))
             .add(cos(phase.mul(88)).mul(0.11).add(sin(phase.mul(153).add(clump)).mul(0.08)).mul(detailFade))
-          const bBand = float(0.22).add(innerVeil.mul(0.66).mul(fine))
+          const strands = cos(phase.mul(249).add(clump)).mul(0.14)
+            .add(sin(phase.mul(407).sub(clump)).mul(0.10)).mul(detailFade.mul(detailFade))
+          const bBand = float(0.08).add(innerVeil.mul(0.84).mul(fine.add(strands)))
           const aFade = float(1.0).sub(smoothstep(1.94, GLACIAL_SKY_RING_OUTER, rNorm).mul(0.34))
           const cassiniD = rNorm.sub(GLACIAL_SKY_RING_CASSINI).mul(1 / 0.032).toVar()
           const cassini = float(1.0).sub(exp(min(cassiniD.mul(cassiniD), 16.0).negate()).mul(0.90))
@@ -192,16 +198,22 @@ export function glacialSkyRingNode(
           // Real 3D planet shadow cast by Glacial's own globe onto the anti-solar portion of the ring arch.
           const alongS = dot(rel, sunDir).toVar()
           const perpS = length(rel.sub(sunDir.mul(alongS)))
-          const shadow = select(alongS.lessThan(0.0), smoothstep(0.91, 1.09, perpS), float(1.0)).toVar()
+          const shadow = select(alongS.lessThan(0.0), smoothstep(0.72, 1.28, perpS), float(1.0)).toVar()
           const sunAngle = float(0.52).add(float(0.40).add(abs(dot(ringN, sunDir)).mul(0.60)).mul(0.48))
           const forwardScatter = pow(max(dot(direction, sunDir), 0.0), 3.0).mul(0.22)
           const phaseTint = smoothstep(GLACIAL_SKY_RING_INNER, GLACIAL_SKY_RING_OUTER, rNorm)
           const iceCol = mix(vec3(0.84, 0.92, 1.00), vec3(0.54, 0.69, 0.85), phaseTint).toVar()
           // Bright ice still catches direct light through the same atmospheric column as the sky.
-          const litCol = iceCol.mul(sunAngle.add(forwardScatter)).mul(clump.mul(0.08).add(0.88))
+          // Sparkles stay on the plane. Vary brightness slowly so a stationary camera
+          // sees a glint travel through the ice instead of a new scatter each frame.
+          const dust = fract(rel.mul(vec3(47.17, 81.31, 63.23))).toVar()
+          const glint = smoothstep(0.79, 0.98, dot(dust, vec3(0.38, 0.33, 0.29)))
+            .mul(sin(time.mul(1.6).add(clump.mul(11))).mul(0.32).add(0.54)).mul(detailFade)
+          const litCol = iceCol.mul(sunAngle.add(forwardScatter)).mul(clump.mul(0.08).add(0.88).add(glint))
           const umbraCol = iceCol.mul(vec3(0.40, 0.58, 0.82)).mul(0.025)
           const ringLit = mix(umbraCol, litCol, shadow)
-          const alpha = edgeMask.mul(density).mul(ringStr).mul(0.87).toVar()
+          const coverage = mix(float(GROUND_TRANSMISSION), float(1), smoothstep(1.12, 2, eye))
+          const alpha = edgeMask.mul(density).mul(ringStr).mul(0.87).mul(coverage).toVar()
           // Single shared-air composition: foreground air + sun glare (without the sun's own disc),
           // aurora, clouds, and horizon haze remain in front of the space-side ring arch (#1061, #1671).
           const front = bodyBg.add(bodyGlare)

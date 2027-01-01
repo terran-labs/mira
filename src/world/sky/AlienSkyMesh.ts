@@ -2165,7 +2165,7 @@ export class AlienSkyMesh extends Mesh {
           const blend = atmoU.derived3.w as N
           const ground = mix(atmoU.ground, surface.mul(daylight), blend).toVar()
           If(iceLight.x.greaterThan(0), () => {
-            ground.assign(glacialLight(ground, surface, dot(normal, sunDir), tile.xy.add(offset), false))
+            ground.assign(glacialLight(ground, tile.xy.add(offset)))
           })
           texColor.addAssign(ground.mul(Fex))
         })
