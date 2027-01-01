@@ -57,6 +57,17 @@ it('turns both bands on the fixed axle, holds on pause and rebuilds at the same 
   try {
     const base = stone().matrix.clone(), start = pose()
     expect(start).toHaveLength(2)
+    // A phase wrap must not make either band jump for one frame.
+    now.mockReturnValue(1_800_000_000 - 1 / 60)
+    monument.update(1 / 60)
+    pose().forEach((matrix, i) => {
+      const step = new THREE.Quaternion().setFromRotationMatrix(matrix)
+        .angleTo(new THREE.Quaternion().setFromRotationMatrix(start[i]))
+      expect(step).toBeGreaterThan(0)
+      expect(step).toBeLessThan(0.05)
+    })
+    now.mockReturnValue(1_800_000_000)
+    monument.update(1 / 60)
     const centre = new THREE.Vector3(...buildMonumentShape(site, -1).aperture!.c)
     const colliders = world.colliders.len()
     now.mockReturnValue(1_800_000_001)
