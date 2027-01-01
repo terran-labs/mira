@@ -192,6 +192,10 @@ export function* surveyRift(data: TerrainData, sea: number) {
         if (y <= sea+.5 || !framed(y+CHASE_STAND.up,d,base) || !level(h,x,z,y) || blocked(x,z,8,true)) continue
         const dx = i/d, dz = j/d, p = { x,z,dx,dz,d,score:0,turn:0 }
         if (!laneDrives(h,p,-dx,-dz,56)) continue
+        // On the coarse pass try the next valley before accepting a
+        // skyline with both residential shoulders behind the ground.
+        const homesInView = homes(p,base)
+        if (step === 24 && !surveyed && !homesInView) continue
         const gap = opening(h,p,town)
         if (!gap) continue
         const left = flank(p,-1), right = flank(p,1)
@@ -201,7 +205,7 @@ export function* surveyRift(data: TerrainData, sea: number) {
         // The opening clock is local afternoon. Favour a view away from
         // the western sun when the walls and clearance are comparable.
         const glare = Math.max(0,-dx-.85)
-        p.score = 2*Math.min(left,right) + Math.max(left,right) + 3*Math.min(gap,.16) + .34*homes(p,base) - Math.abs(d-300)*.002 - glare
+        p.score = 2*Math.min(left,right) + Math.max(left,right) + 3*Math.min(gap,.16) + .34*homesInView - Math.abs(d-300)*.002 - glare
         for (const port of ports) {
           const a=wrapDelta(x,port.x,size), b=wrapDelta(z,port.z,size), span=length2D(a,b)
           if (span<400 || span>1200) continue
