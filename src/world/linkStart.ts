@@ -64,7 +64,7 @@ export function planetHourFor(x: number, size: number, wanted: number, now: numb
 
 /** What the start asks of the game at the moment of the first arrival. */
 export interface LinkWorld {
-  terrain: Pick<Terrain, 'meetStart' | 'meetSteps' | 'meetPlain' | 'meetAsked' | 'wrapSize' | 'size'>
+  terrain: Pick<Terrain, 'meetStart' | 'meetSteps' | 'meetPlain' | 'meetWhere' | 'meetAsked' | 'wrapSize' | 'size'>
   /** This visitor opened the room, or plays alone, and may set its hour. */
   opens: boolean
   /** Set the planet's hour, as the sky card's slider does. */
@@ -112,6 +112,11 @@ export interface LinkStart {
    * names a start it is not even asked; on one that was reloaded it is, and once it has restored, the link's start is spent.
    */
   orSaved(saved: () => boolean): boolean
+  /**
+   * Where the visit will begin, as far as it is known before `take`: where the animal is now. With no room to answer, the start
+   * is taken only as the cover lifts, when what stands there has to be prepared already (#1477). Undefined once it is taken.
+   */
+  coming(world: Pick<LinkWorld, 'terrain' | 'planet'>): { x: number; y: number; z: number } | undefined
   /** The link's start, at the first arrival. Undefined then when the pad is to be used, and always afterwards. */
   take(world: LinkWorld): MeetStart | undefined
   /**
@@ -198,7 +203,7 @@ export function readLinkStart(
     if (!steps) return terrain.meetStart?.(destination!, aspect, others, slot, mine)
     for (;;) { const step = steps.next(); if (step.done) return step.value; yield step.value }
   }
-  const elsewhere = ({ planet: at }: LinkWorld): boolean => planet !== undefined && at !== undefined && at !== planet
+  const elsewhere = ({ planet: at }: Pick<LinkWorld, 'planet'>): boolean => planet !== undefined && at !== undefined && at !== planet
   const lightFor = ({ terrain, setHour }: LinkWorld, { home, hour }: { home: number; hour?: number }): void =>
     setHour(planetHourFor(home, terrain.wrapSize ?? terrain.size, asked ?? hour ?? LINK_HOUR))
   /** `soFar` is told of every start that would do, should there be no time for a better one. */
@@ -350,6 +355,7 @@ export function readLinkStart(
       if (back) restored = taken = true
       return back
     },
+    coming: world => destination === undefined || taken || elsewhere(world) ? undefined : world.terrain.meetWhere?.(destination),
     take(world) {
       const found = finish('take', world)
       if (!found) {

@@ -7,6 +7,7 @@ import { FarGroup } from '../../src/core/farGroup'
 import { Game, type System } from '../../src/core/Game'
 import { entryFarAway, qualityProfile } from '../../src/core/quality'
 import type { GlacialResidentsHandle } from '../../src/world/creatures/glacialFauna'
+import { readLinkStart } from '../../src/world/linkStart'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { LOOK_GLACIAL } from '../../src/world/terrain/glacialFields'
 import { HARP_RADII } from '../../src/world/creatures/glacialFauna/yetiHarpWalk'
@@ -154,6 +155,23 @@ it('covers the pad, camera and pending reload together before offline placement'
   expect(left([0, 0, 0])).toEqual(['1200'])
   expect(left([0, 0, 0], false)).toEqual(['800', '1200'])
   expect(left([40, 0, 40])).toEqual([])
+})
+
+it('prepares what stands at a link\'s animal when no room has answered, and only until the link\'s start is taken', () => {
+  const scene = new THREE.Scene(), pad = new THREE.Object3D()
+  scene.userData.playerVehicleCache = { active: { object: pad } }
+  const terrain = { size: 4096, wrapSize: 4096, meetWhere: (animal: string) => animal === 'polar-bear' ? { x: 1000, y: 0, z: 0 } : undefined, meetStart: () => undefined }
+  const left = (query: string, planet: string, arrived = false) => {
+    const link = readLinkStart(new URLSearchParams(query), () => {})
+    if (arrived) link.take({ terrain, planet, opens: false, setHour() {} })
+    const holes = new FarGroup('Fishing holes', () => [new THREE.Mesh()], eye => Math.abs(eye.x - 1030), () => false, 'there')
+    const systems: System[] = [{ farGroups: () => [holes] }, { pendingResume: () => { const at = link.coming({ terrain, planet }); return at && { p: [at.x, at.y, at.z], v: [0, 0, 0] } } }]
+    return Object.assign(Object.create(Game.prototype), { scene, camera: new THREE.PerspectiveCamera(), systems, distantMeshes: new Map() }).leaveFar().size
+  }
+  expect(left('planet=ice&meet=polar-bear', 'ice'), 'offline, the vehicle still on the pad').toBe(0)
+  expect(left('planet=ice&meet=polar-bear', 'ice', true), 'the start is taken: the vehicle itself says where').toBe(1)
+  expect(left('planet=ice&meet=polar-bear', 'alpine'), 'another planet').toBe(1)
+  expect(left('planet=ice', 'ice'), 'an ordinary visit').toBe(1)
 })
 
 it('leaves nothing for later when the player comes back at speed: a jet is there before the shaders', () => {
