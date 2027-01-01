@@ -7,7 +7,6 @@ import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { createFans } from '../../src/world/creatures/dewCarriers'
 import { FAN_SCALE } from '../../src/world/creatures/dewCarriers/body'
 import { poseFan, type Journey } from '../../src/world/creatures/dewCarriers/motion'
-import { walkingLine } from '../../src/world/creatures/dewCarriers/walk'
 
 const ground = (x: number,z: number) => 2 + .17*x - .075*z
 
