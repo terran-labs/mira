@@ -35,7 +35,7 @@ export class GrapplePose {
   private weight = 0
   load = 0
 
-  get supporting() { return this.weight > .92 }
+  get supportGrip() { return MathUtils.smoothstep(this.weight, .55, .98) }
 
   /** Advance once per animation frame. The reticle, traversal and cord may all
    * query the muzzle in that frame. If the cord vanishes, finish the release. */
@@ -75,7 +75,10 @@ export class GrapplePose {
     const ahead = 1 - smoothstep(d.z, .05, .55)
     // A steep line supports body weight. A level one needs a harder tug.
     const start = lerp(.42, .035, elevation)
-    this.demand = central * ahead * smoothstep(this.load, start, lerp(1.25, .32, elevation))
+    const effort = central * ahead * smoothstep(this.load, start, lerp(1.25, .32, elevation))
+    // Commit to the grasp to avoid hovering halfway there under steady
+    // moderate load. A lower release threshold filters spring oscillations.
+    this.demand = effort > (this.progress > .5 ? .24 : .62) ? 1 : 0
     if (this.demand || !this.weight) this.lift = elevation
 
     torso.worldToLocal(this.anchor.copy(target))

@@ -98,6 +98,7 @@ export class ReyRig {
   private readonly launcher = axialGrapple(this.rightArm.wrist, this.pelvis)
   private equipped = false
   private holding = false
+  private canBrace = false
   private readonly grapple = new GrapplePose()
   private readonly aim = new T.Vector3()
   private readonly offset = new T.Vector3()
@@ -264,7 +265,7 @@ export class ReyRig {
   /** Hand the joints, the eyes and both hands' curl to the drawn skin. */
   private skin(sculpt: ReturnType<typeof buildSculpt>, boardBlend = 0): void {
     sculpt.update(boardBlend, this.blink, this.gaze, Math.max(this.grip, this.gripLeft), this.elevation, Math.max(this.grip, this.gripRight),
-      this.holding, this.holding && this.grapple.supporting)
+      this.holding, this.holding ? this.grapple.supportGrip : 0)
   }
 
   /**
@@ -409,7 +410,8 @@ export class ReyRig {
     const overhead = p?.glider ? p.glider.swing > 0 : (p?.glideBlend ?? 0) > 0
     const busy = p?.climb || p?.waving || p?.greet || p?.hearth || p?.transferring || riderContact(this.object)
     barrel.visible = on && this.level !== 2 && !busy
-    this.holding = barrel.visible && !overhead
+    this.canBrace = this.level !== 2 && !busy && !overhead
+    this.holding = on && this.canBrace
     const socket = overhead ? dock : palm
     if (barrel.parent !== socket) socket.add(barrel)
   }
@@ -504,7 +506,7 @@ export class ReyRig {
       this.transferJoints.forEach((joint, i) => joint.quaternion.slerp(drop.angles[i], w))
       if (!w) this.release = undefined
     }
-    this.grapple.advance(this, p, this.holding)
+    this.grapple.advance(this, p, this.canBrace)
     p.overlay?.()
     this.setCollarLight(p.shield ?? 0)
     this.skin(sculpt, boardBlend)
