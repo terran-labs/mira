@@ -65,8 +65,12 @@ function buildSnowboardFieldGeometry(length = 1.72, width = 0.48, segL = 24, seg
   return geom
 }
 
-/** The glow lies this far above the surface it is cast on (m). */
-export const GLOW_GROUND_MARGIN = 0.05
+/**
+ * The glow lies this far above the surface it is cast on (m). The land as drawn is made of flat
+ * triangles, coarser on a phone, and on a curved slope they stand a few centimetres proud of the
+ * land's own heights: at 0.05 a triangle of the glow was hidden there.
+ */
+export const GLOW_GROUND_MARGIN = 0.08
 /** The glow is whole with the board up to this high above the surface, and gone at the second height (m). */
 export const GLOW_FULL_HEIGHT = 0.9
 export const GLOW_FADE_HEIGHT = 3.2
@@ -202,8 +206,8 @@ export function createHoverboardMaterials(initialTint: T.ColorRepresentation = '
   waveMaterial.forceSinglePass = true
   // It lies a hand's width above the land's own heights: drawn land may differ by a little.
   waveMaterial.polygonOffset = true
-  waveMaterial.polygonOffsetFactor = -2
-  waveMaterial.polygonOffsetUnits = -2
+  waveMaterial.polygonOffsetFactor = -4
+  waveMaterial.polygonOffsetUnits = -4
   fadeGlowWithWater(waveMaterial, 'additive')
   weighWaterHalf(waveMaterial)
 
