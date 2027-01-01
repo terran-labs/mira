@@ -21,6 +21,7 @@ import { sunAzimuth, sunTilt } from '../sky/skyParams'
 import { holding } from '../creatures/keepsakes'
 import { addFootprints, footprintSteps } from './footprints'
 import { createCampFire, hearthSteps } from './fire'
+import { distantEmber } from './fire/distantEmber'
 import { fireLight } from './fire/warmth'
 import { SIDE, paintCampSteps } from './contactMap'
 import { createContactShadows } from './contactShadows'
@@ -169,7 +170,8 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   const prints = addFootprints(camp, ctx, plan, home.group?.members ?? [],
     game.backend === 'webgpu', fire.warmth, family.plans, shapes.tracks)
   markStaticCurveTree(camp)
-  game.scene.add(camp)
+  const ember = distantEmber()
+  game.scene.add(camp, ember.mesh)
   const harpSite = family.plans.harp
   const harp = harpSite && createIceHarp({
     harp: harpSite, seed, mobile, size, cell: data.cell, drawnGround, heightAt: (x, z) => sampler.heightAt(x, z),
@@ -183,7 +185,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
 
   // Include hidden distance shapes in both covered draws. Swapping looks at
   // the hearth only changes uniforms on materials prepared at entry.
-  const meshes: THREE.Mesh[] = []
+  const meshes: THREE.Mesh[] = [ember.mesh]
   camp.traverse(node => { if (node instanceof THREE.Mesh) meshes.push(node) })
   if (harp) meshes.push(...harp.meshes)
   if (caveVillage) {
@@ -223,6 +225,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
     if (disposed) return
     const eye = game.camera.position
     if (!Number.isFinite(seconds) || !Number.isFinite(eye.x + eye.y + eye.z)) {
+      ember.mesh.visible = false
       hideGathering(frame)
       hideHarp()
       emit(quiet, null, 0)
@@ -236,6 +239,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       camp.updateMatrixWorld(true)
       placed = true
     }
+    ember.update(camp.position, game.camera, game.renderer.toneMappingExposure, residentsOn.value > 0)
     if (caveVillageWork && residentsOn.value > 0) {
       // Handle a close arrival immediately. Otherwise build one slice per update in play, once the landing has settled and
       // in frames without cave work (#1477), then discover hidden surfaces across frames.
@@ -365,6 +369,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       prints?.dispose()
       if (harp) { harp.root.removeFromParent(); retire(harp.root); harp.dispose() }
       shade.dispose()
+      ember.dispose()
       fire.dispose()
       drum?.dispose()
       air.dispose()

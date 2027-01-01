@@ -24,6 +24,7 @@ import { shadeAt } from './seamShift'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { applyCurve } from '../curve'
 import { paletteFor } from './palettes'
+import { glacialSurface } from '../sky/glacialOrbitNodes'
 import { LOOK_GLACIAL, type GlacialFieldPhases } from './glacialFields'
 import { GLACIAL_ROCK_LOOK } from './glacialGround'
 import {
@@ -3557,6 +3558,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   }
 
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0 })
+  const setupOutput = material.setupOutput
+  material.setupOutput = function (builder, output) {
+    return setupOutput.call(this, builder, biomeGlacial ? glacialSurface(output) : output)
+  }
   if (clipmap) setTerrainSkyHeight(material, clipmap.nativeHeight)
   useAdaptiveRoughEnvironment(material, 0.84)
   const wrapPrePassOutputs = () => {

@@ -26,6 +26,7 @@ import { DataTexture, LinearFilter, RepeatWrapping, SRGBColorSpace } from 'three
 import { texture } from 'three/tsl'
 import type { Terrain } from '../Terrain'
 import { MAX_CELESTIAL_BODIES } from './ephemeris'
+import { glacialLight, iceLight, polarRibbon } from './glacialOrbitNodes'
 import { glacialSkyRingNode } from './glacialSkyRing'
 import { SKY_ATLAS_COLS, SKY_ATLAS_ROWS, SkyPlanetAtlas, skyBodyStyleForId, skyPlanetMapsDrawn, skyTexturedPlanets, skyTexturedPlanetsActive } from './skyPlanetAtlas'
 import {
@@ -2162,7 +2163,11 @@ export class AlienSkyMesh extends Mesh {
           const surface = orbitTexture.sample(uv).level(float(0)).rgb
           const daylight = max(0, dot(normal, sunDir)).mul(0.96).add(0.04)
           const blend = atmoU.derived3.w as N
-          texColor.addAssign(mix(atmoU.ground, surface.mul(daylight), blend).mul(Fex))
+          const ground = mix(atmoU.ground, surface.mul(daylight), blend).toVar()
+          If(iceLight.x.greaterThan(0), () => {
+            ground.assign(glacialLight(ground, surface, dot(normal, sunDir), tile.xy.add(offset), false))
+          })
+          texColor.addAssign(ground.mul(Fex))
         })
 
         // Cheap sun rays, before the clouds so a cloud covers them. With no march toward the sun,
@@ -2679,7 +2684,10 @@ export class AlienSkyMesh extends Mesh {
         })
 
         // The ionosphere's near stretch: above the clouds and the haze band, so over them.
-        if (auroraFront) texColor.addAssign(auroraFront)
+        if (auroraFront) {
+          texColor.addAssign(auroraFront)
+          polarRibbon(direction, atmoU.derived.y.mul(atmoU.derived3.z), this.glacialRingAxis.xyz, sunDir, texColor)
+        }
 
         // Distant open-sky fog banks painted in the sky pass before transparents (headlight beams,
         // flames, sparks) so near beams crossing open sky are never dimmed by a 1200 m post pass (#1048).

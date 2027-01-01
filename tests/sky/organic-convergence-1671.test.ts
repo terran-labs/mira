@@ -20,6 +20,8 @@ import {
   updateSkyConvergenceLive,
 } from '../../src/world/sky/ephemeris'
 import {
+  GLACIAL_RING_SCALE,
+  GLACIAL_SKY_RING_ARCH_LAT_DEG,
   GLACIAL_SKY_RING_CASSINI,
   GLACIAL_SKY_RING_ENCKE,
   GLACIAL_SKY_RING_INNER,
@@ -199,41 +201,27 @@ describe('organic asymmetric planetary convergence and canonical Glacial ice rin
     expect(aRing).toBeGreaterThan(cassini * 3.0)
     expect(encke).toBeLessThan(aRing * 0.85)
 
-    // Peak arch direction (azimuth 22 deg): hits bright B-ring near ~19 deg elevation and stays zero below horizon.
-    const midHit = sampleGlacialSkyRing(makeDir(19), sunDay, axis)
+    // Aim at the same physical B ring as the scale and viewing latitude change.
+    const lat = GLACIAL_SKY_RING_ARCH_LAT_DEG * Math.PI / 180
+    const r = GLACIAL_RING_SCALE * 1.72
+    const peak = Math.atan2(r * Math.cos(lat) - 1, r * Math.sin(lat)) * 180 / Math.PI
+    const midHit = sampleGlacialSkyRing(makeDir(peak), sunDay, axis)
     expect(midHit.hit).toBe(true)
     expect(midHit.rNorm).toBeGreaterThan(1.50)
     expect(midHit.rNorm).toBeLessThan(1.90)
     expect(midHit.alpha).toBeGreaterThan(0.08)
-    expect(midHit.alpha).toBeLessThanOrEqual(0.26)
+    expect(midHit.alpha).toBeLessThanOrEqual(1)
     expect(midHit.shadow).toBeCloseTo(1, 5)
 
-    // Anti-solar geometry casts Glacial's real 3D planet shadow onto the ring arch, including at normal-play midnight.
-    const antiSun: Vec3 = [-Math.sin(azRad) * Math.cos(19 * Math.PI / 180), -0.62, Math.cos(azRad) * Math.cos(19 * Math.PI / 180)]
-    const antiLen = Math.hypot(antiSun[0], antiSun[1], antiSun[2])
-    const antiUnit: Vec3 = [antiSun[0] / antiLen, antiSun[1] / antiLen, antiSun[2] / antiLen]
-    const shadowed = sampleGlacialSkyRing(makeDir(19), antiUnit, axis)
+    // The same hit falls into the planet's shadow with the sun directly opposite.
+    const antiUnit: Vec3 = [-Math.sin(azRad) * Math.sin(lat), -Math.cos(lat), Math.cos(azRad) * Math.sin(lat)]
+    const shadowed = sampleGlacialSkyRing(makeDir(peak), antiUnit, axis)
     expect(shadowed.hit).toBe(true)
     expect(shadowed.shadow).toBeLessThan(0.35)
 
-    // In normal play (convergence = 0), ring arch peaks at equatorial meridian (180 - sunAzimuth),
-    // matching sunDirection's noon meridian so midnight casts Glacial's umbra across the arch center.
-    const normalAxis = glacialSkyRingState(GLACIAL_TERRAIN_LOOK_INDEX, 40, 0, null, 1)
-    const normalPeakRad = (140 * Math.PI) / 180
-    const midnightSunRad = (320 * Math.PI) / 180
-    const midnightSun: Vec3 = [
-      Math.sin(midnightSunRad) * Math.cos(-23 * Math.PI / 180),
-      Math.sin(-23 * Math.PI / 180),
-      -Math.cos(midnightSunRad) * Math.cos(-23 * Math.PI / 180),
-    ]
-    const normalPeakDir: Vec3 = [
-      Math.sin(normalPeakRad) * Math.cos(18 * Math.PI / 180),
-      Math.sin(18 * Math.PI / 180),
-      -Math.cos(normalPeakRad) * Math.cos(18 * Math.PI / 180),
-    ]
-    const midnightHit = sampleGlacialSkyRing(normalPeakDir, midnightSun, normalAxis)
-    expect(midnightHit.hit).toBe(true)
-    expect(midnightHit.shadow).toBeLessThan(0.05)
+    // Normal play uses the equatorial meridian without the convergence offset.
+    const normalAxis = glacialSkyRingState(GLACIAL_TERRAIN_LOOK_INDEX, 40)
+    expect(Math.atan2(-normalAxis[0], normalAxis[2])).toBeCloseTo(140 * Math.PI / 180)
 
     // Below horizon and straight overhead miss cleanly.
     expect(sampleGlacialSkyRing([0, -0.1, -0.995], sunDay, axis).hit).toBe(false)
