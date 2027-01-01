@@ -5,6 +5,8 @@ import { Metalwork, PortLighting, type Detail, type Ground, type Point } from '.
 import { HINGE_X, HINGE_Z, STAND, portPose } from './flight'
 import { landingPad } from './shuttle'
 import { buildShip } from './ship'
+import { gangway } from './boarding'
+import { gate } from './departures'
 
 const sides = [-1, 1]
 const rear = -23.5, front = -15.5, crown = 76
@@ -160,18 +162,22 @@ function arm(detail: Detail, side: number, lighting: PortLighting) {
 
 /** One fixed batch and three moving ones. The caller owns the geometries,
  * the palette material stays in the fleet pool. */
-export function buildPort(detail: Detail, ground: Ground = () => 0, padSide = 1) {
-  return drain(portSteps(detail, ground, padSide))
+export function buildPort(detail: Detail, ground: Ground = () => 0, padSide = 1, boarding = false) {
+  return drain(portSteps(detail, ground, padSide, undefined, boarding))
 }
 
-export function* portSteps(detail: Detail, ground: Ground, padSide: number, partial?: Set<Object3D>) {
+export function* portSteps(detail: Detail, ground: Ground, padSide: number, partial?: Set<Object3D>, boarding = false) {
   const root = new Group()
   const lighting = new PortLighting()
-  const tower = frame(detail, ground, padSide).mesh('Lift tower and launch mount', lighting, 'mast')
+  const base = frame(detail, ground, padSide)
+  if (boarding) gangway(base, detail, padSide)
+  // One sign across the centre lane. Keep it in the left tower batch.
+  const board = boarding && padSide < 0 && detail !== 'far' ? gate(base) : null
+  const tower = base.mesh('Lift tower and launch mount', lighting, 'mast')
   root.add(tower)
   partial?.add(root)
   yield
-  const ship = buildShip(detail, lighting)
+  const { ship, showBay } = buildShip(detail, lighting, boarding)
   const arms = sides.map(side => arm(detail, side, lighting))
   root.add(ship, ...arms)
   function pose(t: number, daylight = 1) {
@@ -188,5 +194,5 @@ export function* portSteps(detail: Detail, ground: Ground, padSide: number, part
     })
   }
   pose(.48)
-  return { root, tower, ship, arms, pose, applyPose }
+  return { root, tower, ship, arms, pose, applyPose, board, showBay }
 }

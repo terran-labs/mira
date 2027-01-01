@@ -17,6 +17,7 @@ import type { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import type { SitePoint } from './schedule'
 import { PAD_Y, townLandingPad } from './shuttle'
 import { canonical, canyonCrossing, portSite, type Launch, type PortSite } from './site'
+import { sill, lintel } from './boarding'
 import { buildWatch, watchSteps } from './watch'
 
 export { portSite, type PortSite } from './site'
@@ -112,8 +113,17 @@ export function createSpaceport(game: Pick<Game, 'camera' | 'scene' | 'world'>, 
         const sun = daylight()
         const metres = eye.distanceTo(port.position)
         effects.ships(clock, ships, metres)
-        levels.show(0, metres * lodViewFactor(camera.fov), dt)
-        for (const w of watches) if (w.root.visible) w.fly(ships, sun)
+        // The nearest object during ascent is the cabin, even several
+        // hundred metres above the stand. Use the same eye for free cameras.
+        let passenger = -1
+        for (const i of [0, 1] as const) {
+          const flight = ships[i], mount = mounts[i]
+          const h = eye.y - mount.y - flight.y
+          if (flight.present && flight.age >= 17 && h >= sill && h < lintel &&
+              Math.hypot(wrapDelta(mount.x,eye.x,size),wrapDelta(mount.z,eye.z,size)) < 4.5) passenger = i
+        }
+        levels.show(0, passenger < 0 ? metres * lodViewFactor(camera.fov) : 0, dt)
+        for (const w of watches) if (w.root.visible) w.fly(ships, sun, passenger)
         if (watches[2].root.visible) writeArms()
       }
     }
@@ -198,7 +208,7 @@ export async function makeSpaceport({ game, ground, plan, staged = false }: {
   let start = performance.now()
   try {
     for (const detail of details) {
-      const steps = watchSteps(site, detail, apron, partial)
+      const steps = watchSteps(site, detail, apron, partial, !!launch)
       for (;;) {
         const step = steps.next()
         if (step.done) { watches.push(step.value); break }

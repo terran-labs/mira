@@ -15,12 +15,12 @@ export function buildWatch(site: PortSite, detail: Detail, ground: Ground) {
   return drain(watchSteps(site, detail, ground))
 }
 
-export function* watchSteps(site: PortSite, detail: Detail, ground: Ground, partial?: Set<Object3D>) {
+export function* watchSteps(site: PortSite, detail: Detail, ground: Ground, partial?: Set<Object3D>, boarding = false) {
   const root = new Group()
   const rigs: ReturnType<typeof buildPort>[] = []
   for (const i of towers) {
     const { x, y, z } = site.mounts[i]
-    const rig = yield* portSteps(detail, (u, v) => ground(u + x, v + z) - y, i ? 1 : -1, partial)
+    const rig = yield* portSteps(detail, (u, v) => ground(u + x, v + z) - y, i ? 1 : -1, partial, boarding)
     rig.root.position.set(x, y, z)
     root.add(rig.root)
     rigs.push(rig)
@@ -31,8 +31,11 @@ export function* watchSteps(site: PortSite, detail: Detail, ground: Ground, part
   yield
   return {
     root, rigs, hopper,
-    fly(ships: readonly Flight[], daylight: number) {
+    fly(ships: readonly Flight[], daylight: number, passenger = -1) {
+      const next = ships[0].age < 300 && (ships[1].age >= 300 || ships[0].age > ships[1].age) ? 0 : 1
+      rigs[0].board?.(rigs[0].tower, next, Math.ceil(300 - ships[next].age))
       for (const i of towers) {
+        rigs[i].showBay(i, ships[i].age, i === passenger)
         rigs[i].ship.visible = ships[i].present
         rigs[i].applyPose(ships[i], daylight)
         rigs[i].ship.position.x=ships[i].x

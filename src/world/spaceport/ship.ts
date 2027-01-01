@@ -1,7 +1,9 @@
 import { Metalwork, PortLighting, tau, type Detail } from './metalwork'
 import { PIN } from './flight'
+import { cabin, hatch, lintel, opening, sill } from './boarding'
+import type { Tower } from './schedule'
 
-export function buildShip(detail: Detail, lighting: PortLighting) {
+export function buildShip(detail: Detail, lighting: PortLighting, boarding: boolean) {
   const m = new Metalwork()
   const near = detail === 'near', far = detail === 'far'
   const n = near ? 80 : far ? 16 : 40
@@ -9,19 +11,33 @@ export function buildShip(detail: Detail, lighting: PortLighting) {
     ? [[4.5, 33], [4.12, 40], [2.72, 46], [1.16, 49], [0, 50]]
     : [[4.5, 33], [4.46, 36], [4.29, 39], [3.98, 41.5], [3.46, 43.9],
       [2.82, 46], [2.15, 47.55], [1.42, 48.8], [.78, 49.6], [.4, 49.9], [0, 50]]
+  const door = boarding && !far ? hatch(m) : undefined
   const edge = tau * .3125
   m.turn(near ? 'coal' : 'tile', [[4.5, 1], ...nose], n * 3 / 8, edge, tau - 2 * edge)
   // Interpolate the warm bounce along long courses, independently of weld density.
   // Otherwise the tightly spaced edges turn the light into a series of stripes.
   const barrel: [number, number][] = [[4.5, 1], [4.5, 7], [4.5, 13], [4.5, 21], [4.5, 29]]
-  m.turn('steel', [...barrel, ...nose], n * 5 / 8, -edge, 2 * edge)
+  const steps = n * 5 / 8
+  const jamb = Math.round(n * (edge-opening) / tau)
+  if (door) {
+    m.turn('steel', [[4.5,1],[4.5,sill]], steps, -edge, 2*edge)
+    for (const a of [-edge, opening]) {
+      m.turn('steel', [[4.5,sill],[4.5,lintel]], jamb, a, edge-opening)
+    }
+    m.turn('steel', [[4.5,lintel], ...barrel.slice(2), ...nose], steps, -edge, 2*edge)
+  } else m.turn('steel', [...barrel, ...nose], steps, -edge, 2*edge)
   if (!far) {
     for (let i = 1; i < 18; i++) {
+      // The middle shell keeps the heavier seams between barrel sections.
+      if (door && !near && i % 3 !== 0) continue
       const y = 1 + 1.8 * i + .048 * Math.sin(2.6 * i)
       const bead = 4.505 + .0012 * Math.sin(i * 1.74)
       const half = .023 + .006 * Math.sin(i * 1.37)
-      m.turn(i % 3 ? 'weld' : 'satin', [[4.499, y - half], [bead, y], [4.499, y + half]],
-        n * 5 / 8, -edge, 2 * edge)
+      const seam: [number, number][] = [[4.499, y-half], [bead, y], [4.499, y+half]]
+      const paint = i % 3 ? 'weld' : 'satin'
+      if (door && y > sill && y < lintel) {
+        for (const a of [-edge, opening]) m.turn(paint, seam, jamb, a, edge-opening)
+      } else m.turn(paint, seam, steps, -edge, 2*edge)
     }
   }
   if (near) {
@@ -85,5 +101,17 @@ export function buildShip(detail: Detail, lighting: PortLighting) {
     m.turn('iron', [[r, lip], [r * .62, 1.4]], sides, 0, tau, x, z)
     m.turn('coal', [[0, 1.31], [r * .57, 1.31], [r * .92, lip], [r, lip]], sides, 0, tau, x, z)
   }
-  return m.mesh('Orbital ferry', lighting, 'hull')
+  const exterior = m.indexCount
+  const display = door && cabin(m, detail)
+  const total = m.indexCount
+  const ship = m.mesh('Orbital ferry', lighting, 'hull')
+  function showBay(tower: Tower, age: number, inside: boolean) {
+    if (!door || !display) return
+    const open = age >= 17 && age < 300
+    const start = open ? door.open : inside ? door.inside : 0
+    ship.geometry.setDrawRange(start, (open || inside ? total : exterior) - start)
+    if (open || inside) display(ship, tower, Math.max(0, Math.ceil(300-age)))
+  }
+  showBay(0, 0, false)
+  return {ship, showBay}
 }

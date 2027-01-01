@@ -11,7 +11,7 @@ const budgets = { near: 35_000, middle: 12_000, far: 5_000 }
 
 for (const detail of ['near', 'middle', 'far'] as const) {
   describe(detail, () => {
-    const { tower, ship, arms, pose } = buildPort(detail)
+    const { tower, ship, arms, pose } = buildPort(detail, () => 0, -1, true)
     const meshes = [tower, ship, ...arms, buildShuttle(detail)]
 
     it('draws complete indexed surfaces within the per-port budget', () => {

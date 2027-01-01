@@ -73,6 +73,9 @@ export class Metalwork {
   private indices: number[] = []
   private surface: number[] = []
 
+  get indexCount() { return this.indices.length }
+  get vertexCount() { return this.surface.length }
+
   private vertex(p: T.Vector3, n: T.Vector3, paint: Paint) {
     this.positions.push(p.x, p.y, p.z)
     this.normals.push(n.x, n.y, n.z)
