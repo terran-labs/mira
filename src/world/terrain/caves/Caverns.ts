@@ -1243,7 +1243,8 @@ export class Caverns implements System {
     }
     for (const mesh of [ground, rock]) {
       const usesClipmap = mesh === ground && Boolean(meshGround)
-      // The hill casts through terrainShade. Keep local rock shadows for the desktop interior.
+      // The hill casts through terrainShade. Keep local rock shadows for the desktop interior. On phones the rock casts
+      // none, and the sun fades with the distance from an opening instead (terminatorNodes.ts, #1551).
       mesh.castShadow = mesh === rock ? receiveShadow && voxel === nearVoxel(placement) : !usesClipmap
       if (mesh === rock && mesh.castShadow && lipShadow?.length) castAlso(rock, lipShadow)
       mesh.receiveShadow = usesClipmap ? true : receiveShadow

@@ -14,7 +14,7 @@ import { LOWWING_SPEC } from '../../src/vehicles/hover/lowwing'
 import { sherpa } from '../../src/vehicles/tank/shipped'
 import { REST_HEIGHT } from '../../src/vehicles/Vehicle'
 import { jetScale } from '../../src/vehicles/jetgen/size'
-import { LAMP_POSES, beamWater, lampPoseFor, poseSpot, underwaterBeam } from '../../src/vehicles/effects/lamps'
+import { LAMP_POSES, beamWater, lampPoseFor, lampHere, poseSpot } from '../../src/vehicles/effects/lamps'
 import { createConeBatch, createConeHaze, writeVehicleCones } from '../../src/vehicles/effects/cones'
 import { headlightsEnabled } from '../../src/vehicles/effects/headlights'
 import { presetCell, type QualityLevel } from '../../src/core/quality'
@@ -85,14 +85,15 @@ describe('underwater high beams', () => {
   const sea = () => { beamWater.depthAt = y => -y }
 
   it('leave a beam in air unchanged', () => {
-    expect({ ...underwaterBeam(-Infinity) }).toEqual({ spread: 1, reach: 1, gain: 1 })
-    expect({ ...underwaterBeam(-2) }).toEqual({ spread: 1, reach: 1, gain: 1 })
+    const pose = LAMP_POSES.buggy, air = { spread: pose.spread, reach: pose.reach, gain: 1, aim: 1 }
+    expect({ ...lampHere(pose, -Infinity) }).toEqual(air)
+    expect({ ...lampHere(pose, -2) }).toEqual(air)
   })
 
   it('make a deep beam wider, longer and at least twice as bright, easing in from the surface', () => {
-    const deep = { ...underwaterBeam(50) }, shallow = { ...underwaterBeam(.3) }
+    const pose = LAMP_POSES.buggy, deep = { ...lampHere(pose, 50) }, shallow = { ...lampHere(pose, .3) }
     expect(deep.gain).toBeGreaterThanOrEqual(2)
-    expect(deep.spread).toBeGreaterThan(1); expect(deep.reach).toBeGreaterThan(1)
+    expect(deep.spread).toBeGreaterThan(pose.spread); expect(deep.reach).toBeGreaterThan(pose.reach)
     expect(shallow.gain).toBeGreaterThan(1); expect(shallow.gain).toBeLessThan(deep.gain)
   })
 
