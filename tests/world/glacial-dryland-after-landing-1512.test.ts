@@ -44,6 +44,15 @@ const waitTicks = (n = 5) => new Promise<void>(resolve => {
   step()
 })
 
+/**
+ * Let the sliced builder take its frames until `ready`. Counted in frames and not in seconds: a busy
+ * computer makes a frame slower, and every frame still does at least one piece of the work (#1949).
+ */
+const framesUntil = async (ready: () => boolean, most = 10_000) => {
+  for (let f = 0; f < most && !ready(); f++) await new Promise<void>(resolve => setTimeout(resolve, 0))
+  return ready()
+}
+
 function makeMockGame() {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
   const systems: System[] = []
@@ -148,7 +157,7 @@ describe('Glacial walruses and small life (#1512)', () => {
       s.game.worldInView = true
       s.fauna.update(.1)
       expect(mesh.geometry === before).toBe(true)
-      await expect.poll(() => mesh.geometry !== before).toBe(true)
+      expect(await framesUntil(() => mesh.geometry !== before)).toBe(true)
       s.camera.position.x = outer.x
       s.fauna.update(.2)
       expect(mesh.geometry === before).toBe(false)
@@ -294,7 +303,7 @@ describe('Sea fauna (reef and great whales) (#1512)', () => {
       nearMock.game.worldInView = true
       sea2.update(.05)
       expect(builtAnimalSkins(nearMock.scene).length).toBe(0)
-      await expect.poll(() => builtAnimalSkins(nearMock.scene).length).toBeGreaterThan(0)
+      expect(await framesUntil(() => builtAnimalSkins(nearMock.scene).length > 0)).toBe(true)
     } finally {
       sea2.dispose()
     }
@@ -338,7 +347,7 @@ describe('Desert lizards (#1512)', () => {
       expect(bodies.done).toBe(false)
       camera.fov = 80
       system.update(.03)
-      await expect.poll(() => bodies.done).toBe(true)
+      expect(await framesUntil(() => bodies.done)).toBe(true)
       expect(groups[1].bodies.done).toBe(false)
     } finally { system.dispose() }
   })
@@ -450,7 +459,7 @@ describe('Mars Ares fauna (#1512)', () => {
           approach.game.worldInView = true
           fauna3.update(.15)
           expect(builtAnimalSkins(approach.scene).length).toBe(0)
-          await expect.poll(() => builtAnimalSkins(approach.scene).length).toBeGreaterThan(0)
+          expect(await framesUntil(() => builtAnimalSkins(approach.scene).length > 0)).toBe(true)
         }
         approach.camera.position.set(site.x + 100, 10, site.z)
         fauna3.update(0.2)
