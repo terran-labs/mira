@@ -215,11 +215,12 @@ export class Greeting {
     if (this.presenting && !this.giftSeat && !back) {
       // Turn the parcel toward the guest as the last foot comes down.
       const toward = Math.sign(across(guest) - across(mark))
-      const offer = atan2(a.z*.38 - a.x*toward, a.x*.38 + a.z*toward)
+      const offer = atan2(a.z - a.x*toward, a.x + a.z*toward)
       yaw += angle(offer - yaw) * (1 - smooth(d, 0, 1))
-    } else if (this.delivering && one.index === 6 && !back) {
-      // Side-step with the cushion facing the aisle through the turn.
+    } else if (this.delivering && !this.presenting && one.index === 6) {
+      // Retrace the short side-step without turning away from the guest.
       yaw = atan2(guest.z - mark.z, guest.x - mark.x)
+      if (back) yaw += angle(home.yaw - yaw) * (1 - smooth(d, 0, .95))
     }
     const turn = angle(yaw - p.yaw)
     if (abs(turn) > .96) dx = dz = 0
@@ -247,7 +248,7 @@ export class Greeting {
     if (this.stage === 'rise' && t >= start + rise) this.change('approach', start + rise)
     if (this.stage !== 'return' && this.stage !== 'sit' && t >= this.leaving && t >= start + rise) {
       this.change('return', t)
-      this.gate = gap(this.to, this.home) < .05
+      this.gate = (this.delivering && !this.presenting && one.index === 6) || gap(this.to, this.home) < .05
     }
     if (this.stage === 'approach' || this.stage === 'return') {
       if (!this.duration) this.next(t, family, obstacles, size)

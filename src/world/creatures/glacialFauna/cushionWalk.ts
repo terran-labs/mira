@@ -71,7 +71,7 @@ export class CushionWalk {
     const lap = g.stage === 'welcome' ? p.rest : 0
     const reach = lerp(1.02, .78, lap) * scale
     this.gift.position.set(p.x + dx + p.hx * reach,
-      ground(p.x, p.z) + scale * lerp(.05 + lift * (1.08 + .025 * Math.sin(2 * Math.PI * p.stride)), .62, lap),
+      ground(p.x, p.z) + scale * lerp(.05 + lift * (1.08 + .025 * Math.sin(2 * Math.PI * p.stride)), .49, lap),
       p.z + dz + p.hz * reach)
   }
 

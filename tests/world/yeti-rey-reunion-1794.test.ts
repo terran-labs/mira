@@ -166,24 +166,26 @@ it('offers the cushion from inside the circle and seats the gift bearer beside t
   onTestFinished(() => walk.dispose())
   // Replay the off-centre seat in the vacant harp aisle.
   const social = new ReySocial()
-  social.startHearth({ ...site, seatAngle: .52 })
-  social.step(1/24, true, false, h.x + a.x*8, h.y + .92, h.z + a.z*8, -a.x, -a.z,
-    new T.Quaternion(), scene, data.size, (x,z) => sampler.heightAt(x,z))
-  const seat = new T.Vector3().copy(social.snapshot.seatPoint!)
-  expect((seat.x-h.x)*a.z - (seat.z-h.z)*a.x).toBeCloseTo(1.466, 3)
-  expect((seat.x-h.x)*a.x + (seat.z-h.z)*a.z).toBeCloseTo(2.56, 3)
-  const request: HearthDelivery = { seat, stage: 'requested' }
   const group = plans.yetiPlan.groups[0]
   let start = group.cycle + plans.campRest!.arrive - group.phase
   while (start < 2 * group.cycle && !harpStayAt(group, plans.harp!, start)) start++
   const lap = new T.Vector3()
   let lowered = false, still = 0
-  for (let i = -24; i < 480; i++) {
+  const advance = (i: number) => {
     const t = start + 5 + i / 24
-    if (!i) deliveries.set(scene, request)
-    family.watch([], t, 1/24)
+    family.watch([], t, 1 / 24)
     for (const one of family.yeti) family.advance(one, t, t, [], [])
     walk.update(t, 0, 0)
+  }
+  for (let i = -24; i < 0; i++) advance(i)
+  social.startHearth({ ...site, seatAngle: .52 })
+  social.step(1 / 24, true, false, h.x + a.x*8, h.y + .92, h.z + a.z*8, -a.x, -a.z,
+    new T.Quaternion(), scene, data.size, (x, z) => sampler.heightAt(x, z))
+  const request = deliveries.get(scene)!, { seat } = request
+  expect((seat.x-h.x)*a.z - (seat.z-h.z)*a.x).toBeCloseTo(1.466, 3)
+  expect((seat.x-h.x)*a.x + (seat.z-h.z)*a.z).toBeCloseTo(2.56, 3)
+  for (let i = 0; i < 480; i++) {
+    advance(i)
     if (request.stage === 'lower') {
       const p = family.yeti.find(one => one.greeting?.delivering && !one.greeting.presenting)!.pose
       expect((seat.x - p.x)*a.x + (seat.z - p.z)*a.z).toBeGreaterThan(0)
@@ -193,7 +195,8 @@ it('offers the cushion from inside the circle and seats the gift bearer beside t
     if (request.stage !== 'clear') continue
     const p = family.yeti.find(one => one.greeting?.presenting)!.pose
     if (!still && p.rest < 1) continue
-    if (!still++) lap.copy(walk.gift.position)
+    if (!still) lap.copy(walk.gift.position)
+    still++
     expect(walk.gift.visible && !p.moving && p.rest === 1).toBe(true)
     expect(Math.hypot(p.x - seat.x, p.z - seat.z)).toBeLessThan(3)
     expect(walk.gift.position.distanceTo(lap)).toBeLessThan(.001)
