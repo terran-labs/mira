@@ -19,6 +19,9 @@ export const GLACIAL_SKY_RING_ENCKE = 2.15
 
 /** The near arc clears the limb even at infinity (inner radius times sin(latitude) > 1). */
 export const GLACIAL_RING_SCALE = 1.5
+// Translate the whole profile inward so every band and gap keeps its width.
+const RING_INSET = 0.105
+export const glacialRingRadius = (band: number) => band * GLACIAL_RING_SCALE - RING_INSET
 export const GLACIAL_SKY_RING_ARCH_LAT_DEG = 34
 
 /** Equatorial south meridian (180 deg - sunAzimuth) matching `sunDirection()` so the ring arch sits in Glacial's true equatorial plane. */
@@ -26,8 +29,9 @@ export const GLACIAL_SKY_RING_BASE_AZIMUTH_OFFSET_DEG = 180
 
 /** Put the high arc on the left of the gathering. At the centre of the triad only
  * the low, hazy end of the outer ring is above the horizon. */
-export const GLACIAL_SKY_RING_CONVERGENCE_OFFSET_DEG = -72
+export const GLACIAL_SKY_RING_CONVERGENCE_OFFSET_DEG = -78
 const GROUND_COVERAGE = 0.17
+const ORBIT_COVERAGE = 0.80
 const ARCH_START = 1.12
 const ARCH_FULL = 2.5
 
@@ -152,10 +156,11 @@ export function sampleGlacialSkyRing(
   const rx = dir[0] * t
   const ry = dir[1] * t + eye
   const rz = dir[2] * t
-  const rNorm = Math.hypot(rx, ry, rz) / GLACIAL_RING_SCALE
+  const radius = Math.hypot(rx, ry, rz)
+  const rNorm = (radius + RING_INSET) / GLACIAL_RING_SCALE
   if (rNorm <= GLACIAL_SKY_RING_INNER || rNorm >= GLACIAL_SKY_RING_OUTER) return miss
   // Project a one milliradian ray cone. The radial and plane normal are orthogonal.
-  const slope = (rx * dir[0] + ry * dir[1] + rz * dir[2]) / (rNorm * GLACIAL_RING_SCALE * denom)
+  const slope = (rx * dir[0] + ry * dir[1] + rz * dir[2]) / (radius * denom)
   const width = Math.min(0.04, 0.001 * t * Math.hypot(1, slope) / GLACIAL_RING_SCALE)
   const density = glacialSkyRingDensity(rNorm, width, Math.sin(rx * 8 + rz * 12) * Math.cos(ry * 17 + rz))
   const alongS = rx * sunDir[0] + ry * sunDir[1] + rz * sunDir[2]
@@ -166,7 +171,7 @@ export function sampleGlacialSkyRing(
     const pz = rz - sunDir[2] * alongS
     shadow = smoothstepNum(0.72, 1.28, Math.hypot(px, py, pz))
   }
-  const coverage = GROUND_COVERAGE + (1 - GROUND_COVERAGE) * smoothstepNum(ARCH_START, ARCH_FULL, eye)
+  const coverage = GROUND_COVERAGE + (ORBIT_COVERAGE - GROUND_COVERAGE) * smoothstepNum(ARCH_START, ARCH_FULL, eye)
   const alpha = density * ringAxis[3] * coverage
   return { hit: alpha > 0.001, rNorm, density, shadow, alpha }
 }
@@ -244,16 +249,17 @@ export function glacialSkyRingNode(
       const eye = select(atmoU.shape.w.greaterThan(0), max(float(atmoU.shape.z), 0).mul(float(atmoU.derived3.z)).add(1), float(1)).toVar()
       const t = ringN.y.negate().mul(eye).div(denom).toVar()
       const rel = direction.mul(t).add(vec3(0, eye, 0)).toVar()
-      const rNorm = length(rel).div(GLACIAL_RING_SCALE).toVar()
+      const radius = length(rel).toVar()
+      const rNorm = radius.add(RING_INSET).div(GLACIAL_RING_SCALE).toVar()
       If(rNorm.greaterThan(GLACIAL_SKY_RING_INNER).and(rNorm.lessThan(GLACIAL_SKY_RING_OUTER)), () => {
         const hitStep = (d: N) => d.sub(direction.mul(dot(d, ringN).div(denom))).mul(t).toVar()
         const sx = hitStep(dx), sy = hitStep(dy)
-        const radial = rel.div(rNorm.mul(GLACIAL_RING_SCALE * GLACIAL_RING_SCALE)).toVar()
+        const radial = rel.div(radius.mul(GLACIAL_RING_SCALE)).toVar()
         const width = min(0.04, length(vec2(dot(radial, sx), dot(radial, sy)))).toVar()
         const clump = sin(rel.x.mul(8).add(rel.z.mul(12))).mul(cos(rel.y.mul(17).add(rel.z)))
         const density = ringOpacity(rNorm, width, clump).toVar()
         const orbit = smoothstep(ARCH_START, ARCH_FULL, eye).toVar()
-        const alpha = density.mul(ringStr).mul(mix(float(GROUND_COVERAGE), float(1), orbit)).toVar()
+        const alpha = density.mul(ringStr).mul(mix(float(GROUND_COVERAGE), float(ORBIT_COVERAGE), orbit)).toVar()
 
         // Sunward rays are lit. On the far arc the globe casts a soft cylindrical umbra.
         const alongS = dot(rel, sunDir).toVar()

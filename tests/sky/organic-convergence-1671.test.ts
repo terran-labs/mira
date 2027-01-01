@@ -21,7 +21,7 @@ import {
   updateSkyConvergenceLive,
 } from '../../src/world/sky/ephemeris'
 import {
-  GLACIAL_RING_SCALE,
+  glacialRingRadius,
   GLACIAL_SKY_RING_ARCH_LAT_DEG,
   GLACIAL_SKY_RING_CASSINI,
   GLACIAL_SKY_RING_CONVERGENCE_OFFSET_DEG,
@@ -234,7 +234,7 @@ describe('organic asymmetric planetary convergence and canonical Glacial ice rin
 
     // Aim at the same physical B ring as the scale and viewing latitude change.
     const lat = GLACIAL_SKY_RING_ARCH_LAT_DEG * Math.PI / 180
-    const r = GLACIAL_RING_SCALE * 1.72
+    const r = glacialRingRadius(1.72)
     const peak = Math.atan2(r * Math.cos(lat) - 1, r * Math.sin(lat)) * 180 / Math.PI
     const midHit = sampleGlacialSkyRing(makeDir(peak), sunDay, axis)
     expect(midHit.hit).toBe(true)

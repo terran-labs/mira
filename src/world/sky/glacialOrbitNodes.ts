@@ -3,7 +3,7 @@ import {
   Fn, If, abs, asin, cameraWorldMatrix, clamp, cos, dot, exp, float, fract, length, max, min, mix, mx_noise_float,
   positionViewDirection, positionWorld, renderGroup, sin, smoothstep, sqrt, vec2, vec3, vec4, uniform,
 } from 'three/tsl'
-import { directionIn, flatFrame, terminatorU } from './terminatorNodes'
+import { directionIn, orbitalFrame, terminatorU } from './terminatorNodes'
 import { atmoU } from './atmoNodes'
 import { lodDitherKeep } from '../lod/lodFadeNode'
 import { AURORA_TOP, SEA_DAY, SEA_NIGHT, TWILIGHT_END, TWILIGHT_START } from './glacialOrbit'
@@ -14,6 +14,8 @@ type N = any
 export const iceLight = uniform(new Vector4(0, 1, 0, 0)).setGroup(renderGroup)
 /** Nearest wrapped hearth x,z, inverse footprint and coverage. */
 export const iceHearth = uniform(new Vector4(0, 0, 1, 0)).setGroup(renderGroup)
+/** Shared by the terrain and water at the hearth. */
+export const icePulse = uniform(1).setGroup(renderGroup)
 /** Inverse tile size, slow rotation, seed offsets. */
 export const iceWeather = uniform(new Vector4()).setGroup(renderGroup)
 
@@ -94,7 +96,9 @@ function packIce(tile: N): N {
 }
 
 export function glacialLight(lit: N, worldXZ: N, relief?: { normal: N; height: N }): N {
-  const frame = flatFrame(vec3(worldXZ.x, 0, worldXZ.y)).toVar()
+  // The ground terminator narrows during ascent. Using it to compute the limb
+  // as well would sweep a second front of light across the distant ice.
+  const frame = orbitalFrame(worldXZ, atmoU.derived3.z).toVar()
   const sun = directionIn(frame, terminatorU.sun).toVar()
   const day = smoothstep(TWILIGHT_START, TWILIGHT_END, sun.y).toVar()
   const eye = atmoU.derived.y.mul(atmoU.derived3.z).toVar()
@@ -160,10 +164,11 @@ export function glacialSurface(output: N, waterGate?: N, relief?: { normal: N; h
       const spread = smoothstep(0.34, 1.08, distance.mul(atmoU.derived3.z)).mul(0.91)
       const d2 = max(0, dot(delta, delta).sub(along.mul(along).mul(spread))).toVar()
       If(d2.lessThan(0.8), () => {
-        const centre = exp(d2.mul(-75))
-        const halo = exp(d2.mul(-12))
+        const falloff = d2.div(icePulse).toVar()
+        const centre = exp(falloff.mul(-75))
+        const halo = exp(falloff.mul(-12))
         const coverage = min(1, centre.add(halo.mul(1.08))).mul(iceHearth.w)
-        const amber = vec3(2.7, 0.14, 0.002).add(vec3(5, 1.38, 0.034).mul(centre))
+        const amber = vec3(2.7, 0.14, 0.002).add(vec3(5, 1.38, 0.034).mul(centre)).mul(icePulse)
         out.rgb.assign(mix(out.rgb, amber.div(max(iceLight.y, 0.01)), coverage))
       })
     })
