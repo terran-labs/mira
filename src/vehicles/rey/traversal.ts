@@ -2,7 +2,7 @@ import { MathUtils, Quaternion, Vector3 } from 'three/webgpu'
 import type { RAPIER } from '../../core/physics'
 import type { RayCaster } from '../rayCast'
 import type { Rey } from './Rey'
-import { Cliff } from './cliff'
+import { Cliff, clingReach } from './cliff'
 import { Swing } from './swing'
 import { reyJumpSpeed } from './params'
 
@@ -105,7 +105,8 @@ export class Traversal {
     const distance = this.direction.subVectors(swing.anchor, p).length()
     const height = this.direction.y
     // A long minimum cord is not permission to grab a distant wall.
-    const close = tether && this.reel > 0 && distance <= Math.min(this.min, 1.1) + .08
+    const remaining = tether && this.reel > 0 ? distance - Math.min(this.min + .08, clingReach) : Infinity
+    const close = remaining <= 0
     const floor = this.anchorNormal && this.anchorNormal.y > .706
     if (close && floor && clearance <= .24 && !pressed) {
       this.stow()
@@ -145,8 +146,10 @@ export class Traversal {
         // Measure the actual 3D line, including lateral offset. Never
         // mistake a level swing through open air for a planted rappel.
         const sameFace = !this.anchorNormal || cliff.normal.dot(this.anchorNormal) > .5
-        const level = cliff.mode === 'rappel' && move > 0 && height <= distance * levelLine && height >= -distance * levelLine
-        if (tether && !pressed && !floor && sameFace && (close || level)) {
+        const climbing = cliff.mode === 'rappel' && (move > 0 || v.y > .1)
+        const toLevel = climbing ? Math.abs(height) - distance * levelLine : Infinity
+        const toHold = tether && !floor && sameFace ? Math.min(remaining, toLevel) : Infinity
+        if (!pressed && toHold <= 0 && cliff.gap <= clingReach) {
           cliff.drive(body, v, dt, 0, 0, false, delta)
           if (cliff.contacts.every(c => c.supported)) {
             this.stow()
@@ -176,7 +179,10 @@ export class Traversal {
           this.mantle = .35
           delta.copy(forward).multiplyScalar(.4).sub(v)
           delta.y = 8 - v.y
-          this.leave()
+          if (tether && floor) {
+            this.stow()
+            cliff.mode = undefined
+          } else this.leave()
         } else {
           // Across the slope the rope traces a circle. Turn the lateral
           // command up the arc as the boots move to either side of plumb.
@@ -186,7 +192,8 @@ export class Traversal {
           const arc = tether && height > .5 && radius > 1
           const rise = arc ? move + across * offset / radius : move
           const side = arc ? across * height / radius : across
-          cliff.drive(body, v, dt, rise, side, tether, delta)
+          const approach = 1 - MathUtils.smoothstep(toHold, 0, 1.25)
+          cliff.drive(body, v, dt, rise, side, tether, delta, approach)
           if (tether) {
             // The belay pays out as the boots descend and takes up slack
             // on ascent. Swinging off the wall starts at the actual span.

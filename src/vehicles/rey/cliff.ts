@@ -7,6 +7,7 @@ import { reyRunSpeed } from './params'
 
 const { clamp } = MathUtils
 const up = new Vector3(0, 1, 0)
+export const clingReach = 1.09
 const fixed = RAPIER.QueryFilterFlags.EXCLUDE_SENSORS | RAPIER.QueryFilterFlags.ONLY_FIXED
 const toeUp = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2)
 const fingersUp = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), Math.PI)
@@ -38,6 +39,7 @@ export class Cliff {
   private phase = 0
   private weightShift = 0
   private brace = 0
+  private lean = 0
   private sprint = 0
   gap = 0
 
@@ -55,7 +57,7 @@ export class Cliff {
     if (anchorNormal) dir.copy(anchorNormal).negate()
     else if (attached) dir.copy(this.normal).negate()
     else dir.copy(forward)
-    const reach = rope ? 1.5 : 1.09
+    const reach = rope ? 1.5 : clingReach
     let hit = this.cast(body, p, dir, reach)
     if (attached && !anchorNormal && Math.abs(across) > .1 && this.normal.y >= -.15) {
       // Look ahead for an inside corner. At a convex edge reach from
@@ -115,7 +117,7 @@ export class Cliff {
   }
 
   drive(body: RAPIER.RigidBody, v: RAPIER.Vector, dt: number, forward: number, across: number,
-    rope: boolean, out: Vector3) {
+    rope: boolean, out: Vector3, approach = 0) {
     const n = this.normal, speed = Math.hypot(v.x, v.z)
     if (!this.mode) {
       this.sprint = !rope && speed > 8 ? 1 : 0
@@ -126,17 +128,20 @@ export class Cliff {
     this.mode = rope ? 'rappel' : this.sprint >= 1 ? 'sprint' : 'crawl'
     const scale = Math.max(1, Math.hypot(forward, across))
     const dir = this.motion.copy(this.rise).multiplyScalar(forward).addScaledVector(this.right, across).divideScalar(scale)
-    const rate = reyRunSpeed.value * (rope ? .46 : this.mode === 'sprint' ? .87 : .18)
+    // Close the gap before the hands land, leaving a little speed to
+    // finish the last step instead of stopping just shy of the trigger.
+    const lean = this.lean = rope ? 1 - approach : 0
+    const rate = reyRunSpeed.value * (rope ? .18 + .28 * lean : this.mode === 'sprint' ? .87 : .18)
     out.copy(v).projectOnPlane(n).lerp(dir.multiplyScalar(rate), Math.min(1, dt * (rope ? 10 : 21)))
     const lateral = rope ? Math.abs(out.dot(this.right)) / Math.max(rate, out.length()) : 0
     const span = rope ? .12 + .16 * lateral : .17
     const effort = Math.min(1, (rope ? out : dir).length() / rate)
-    const cycle = rope ? 1.6 : this.mode === 'sprint' ? 2 : .68
+    const cycle = rope ? .96 + .64 * lateral : this.mode === 'sprint' ? 2 : .68
     this.phase = (this.phase + dt * rate * effort / cycle) % 1
     const bound = Math.sin(this.phase * Math.PI * 2) ** 2 * effort
     this.weightShift = -.065 * Math.sin(this.phase * Math.PI * 2) * lateral
     this.brace = lateral
-    const clearance = Math.max(.43 + .56 * Math.abs(n.y), rope ? .73 + .085 * bound : .48)
+    const clearance = Math.max(.43 + .56 * Math.abs(n.y), .48 + (.25 + .085 * bound) * lean)
     if (rope) dir.copy(out).normalize().multiplyScalar(effort * rate)
     out.addScaledVector(n, clamp((clearance - this.gap) * 18, -5, 8))
     // Sample each sole and palm independently. The planted half cycle
@@ -147,12 +152,12 @@ export class Cliff {
       const t = (this.phase + (c.hand === (c.side > 0) ? .5 : 0)) % 1
       // During a lateral plant, travel back exactly as far as the body
       // travels forward. Both feet recover during the airborne part.
-      const stance = rope && lateral > 0 ? 2 * span / cycle : .5
+      const stance = rope ? 2 * span / cycle : .5
       const swing = Math.max(0, (t - stance) / (1 - stance))
       const stride = t < stance ? 1 - 2 * t / stance : -Math.cos(Math.PI * swing)
       c.lift = .085 * Math.sin(Math.PI * swing) * effort
       const q = this.origin.copy(this.face).addScaledVector(this.right, c.side * (c.hand ? .34 : .21 + .045 * lateral))
-        .addScaledVector(this.rise, c.hand ? .62 : rope ? -.2 : -.49)
+        .addScaledVector(this.rise, c.hand ? .62 : -.49 + .29 * lean)
         .addScaledVector(dir, stride * span / rate).addScaledVector(n, .84)
       const hit = this.cast(body, q, this.rayDir.copy(n).negate(), 1.3)
       if (!hit || hit.timeOfImpact < .1 || n.dot(hit.normal) < .45) continue
@@ -173,11 +178,11 @@ export class Cliff {
     pelvis.quaternion.copy(inv).multiply(frame)
     // Leave enough leg length for the wide step. The shoulders lean out
     // independently of the hips so the boot soles can stay on the rock.
-    const hips = rappel ? .78 - .115 * this.brace : sprint ? .47 : .39
+    const hips = sprint ? .47 : .39 + (.39 - .115 * this.brace) * this.lean
     pelvis.position.copy(this.normal).multiplyScalar(hips - this.gap)
       .addScaledVector(this.rise, -.04).addScaledVector(this.right, this.weightShift).applyQuaternion(inv)
-    torso.rotation.set(rappel ? .96 : sprint ? -.22 : -.1, 0, -.06 * Math.sin(this.phase * Math.PI * 2))
-    head.rotation.set(rappel ? -.57 : .28, 0, 0)
+    torso.rotation.set(sprint ? -.22 : -.1 + 1.06 * this.lean, 0, -.06 * Math.sin(this.phase * Math.PI * 2))
+    head.rotation.set(.28 - .85 * this.lean, 0, 0)
     for (const c of this.contacts) {
       const side = c.side
       if (c.hand && (rappel || sprint)) {

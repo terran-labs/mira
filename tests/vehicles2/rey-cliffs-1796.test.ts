@@ -139,6 +139,21 @@ it.each([0, .42, -.55, -Math.PI / 2])('stows on a fixed face at tilt %s without 
   expect(translate).not.toHaveBeenCalled()
 })
 
+it('lets a held winch swing clear after a kick even inside the zip launch window', () => {
+  const { rey, move, tick, input, cliff, normal } = scene()
+  const release = vi.fn()
+  move.hook(rey.body.translation(), new Vector3(0, 8, 0), 30, 1, 100, release, normal)
+  tick()
+  expect(cliff.mode).toBe('rappel')
+  move.swing.arrival = dt
+  input.brakes = true
+  const kick = tick()
+  expect(cliff.mode).toBeUndefined()
+  expect(tick(6).z).toBeGreaterThan(kick.z)
+  expect(move.attached).toBe(true)
+  expect(release).not.toHaveBeenCalled()
+})
+
 it('takes all four holds as a lateral rappel reaches the hook height without reeling', () => {
   const { rey, tick, move, cliff, input, normal } = scene()
   const anchor = new Vector3(5, 10, 0)
@@ -179,7 +194,7 @@ it.each(['structure', 'creature', 'vehicle'])('only a fixed grapple stows under 
   const { rey, game, world, tick, input, move, cliff } = scene(9)
   vi.stubGlobal('window', { performance })
   vi.stubGlobal('document', { pointerLockElement: null })
-  onTestFinished(() => vi.unstubAllGlobals())
+  onTestFinished(() => { vi.unstubAllGlobals() })
   Object.assign(game, { time: 0, camera: new PerspectiveCamera(), canvas: {} })
   const desc = target === 'structure' ? RAPIER.RigidBodyDesc.fixed() : RAPIER.RigidBodyDesc.kinematicVelocityBased()
   const body = world.createRigidBody(desc.setTranslation(0, 9, 4))
@@ -224,6 +239,8 @@ it.each(['structure', 'creature', 'vehicle'])('only a fixed grapple stows under 
   input.fire = true
   step()
   expect(gun.stats.launched).toBe(2)
+  gun.letGo()
+  expect(gun.mine).toBeUndefined()
 })
 
 it.each([0, .65])('extends the legs and flies head first along a rapid zip at pitch %s', pitch => {
@@ -234,6 +251,8 @@ it.each([0, .65])('extends the legs and flies head first along a rapid zip at pi
   rey.body.setLinvel(pull.clone().multiplyScalar(35), true)
   move.hook(start, start.clone().addScaledVector(pull, 75), 40, 1, 100, vi.fn())
   tick(20)
+  expect(move.attached).toBe(true)
+  expect(move.cliff.mode).toBeUndefined()
   const { head, pelvis, leftLeg, rightLeg } = rey.rig
   const axis = head.getWorldPosition(new Vector3()).sub(pelvis.getWorldPosition(new Vector3()))
   expect(axis.normalize().dot(pull)).toBeGreaterThan(.95)
