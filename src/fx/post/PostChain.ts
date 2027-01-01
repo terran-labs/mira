@@ -1305,7 +1305,9 @@ export class PostChain {
     // Murk focus: water's own, as far as the lens is in it. With the lens at a surface the
     // composite decides per pixel (screenMedium), so the whole-lens share is all or nothing.
     // The lens's liquid is remembered through the eased crossing, when its kind is already null.
-    const inWater = this.lensInLava ? 0 : submergedNow
+    // Ease out the partial lens blend so shallow dives pick up the distance blur sooner.
+    // A split lens still gets the full effect only on its underwater pixels.
+    const inWater = this.lensInLava ? 0 : submergedNow * (2 - submergedNow)
     const focusAmount = effects && spec.focusOn ? P.postUnderwaterFocus.value * fade * inWater : 0
     u.optics.value = effects ? submergedOptics(lens?.kind, lens?.depth ?? 0) * underwaterOptics.value * fade : 0
     u.focus.value = focusAmount

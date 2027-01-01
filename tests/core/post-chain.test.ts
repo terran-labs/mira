@@ -869,6 +869,12 @@ describe('covered post graphs', () => {
       expect(chain['built']!.focusHorizontal).toBe(focusH)
       expect(chain['built']!.focusTex).toBe(focusV)
 
+      // Shallow water still softens distant detail on the same graph (#1819).
+      step(-0.6, 'water')
+      expect(chain['u'].focus.value).toBeCloseTo(P.postUnderwaterFocus.value, 6)
+      expect(chain['u'].focusParams.value.x).toBe(P.postUnderwaterFocusNear.value)
+      expect(chain.builds).toBe(1)
+
       // Crossing back to air: parks blur again with no graph rebuild.
       step(5, 'water')
       expect(chain.needsLiveBuild()).toBe(false)

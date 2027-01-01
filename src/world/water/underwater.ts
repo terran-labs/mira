@@ -63,7 +63,7 @@ import { riverCaustics, riverCausticScale, waterCausticRefine, waterCausticSky, 
 import { wetShare } from './projectedLight'
 import {
   CAUSTIC_FOCUS_REACH, CAUSTIC_LOOP_SECONDS, CAUSTIC_PEAK, CAUSTIC_PIXEL_BLUR, CAUSTIC_PIXEL_SOFT, CAUSTIC_PIXEL_WAVES, WATER_BEND,
-  causticSunPath, causticSunShare,
+  causticSunPath, causticSunShare, moonCausticShare,
 } from './causticOptics'
 import { WakeCaustics, wakeTier } from './wakeCaustics'
 import {
@@ -123,7 +123,17 @@ const medium: CameraMedium = { kind: null, depth: 0, amount: 0 }
 export function cameraMedium(): Readonly<CameraMedium> { return medium }
 
 /** Narrow seam on AlienSkyMesh: see src/world/sky/AlienSkyMesh.ts. */
-interface SkySeam { underwaterCamera: T.Camera | null; underwaterAmount: number; underwaterExtinction?: number; underwaterTint: { value: T.Vector3 }; underwaterShaftState?: { value: T.Vector2 }; sunDirection?: { value: T.Vector3 }; ensureLiquidMedia?: (needWater: boolean, needLava: boolean) => void }
+interface SkySeam {
+  underwaterCamera: T.Camera | null
+  underwaterAmount: number
+  underwaterExtinction?: number
+  underwaterTint: { value: T.Vector3 }
+  underwaterShaftState?: { value: T.Vector2 }
+  sunDirection?: { value: T.Vector3 }
+  moonDirection?: { value: T.Vector3 }
+  celestialEnabled?: { value: number }
+  ensureLiquidMedia?: (needWater: boolean, needLava: boolean) => void
+}
 interface LightState {
   light: T.Light
   before: number
@@ -520,14 +530,15 @@ export class Underwater {
   private causticSunShift = uniform(new T.Vector2(0, 0))
   /** Metres of water along the sun's ray for each metre of depth. */
   private causticPath = uniform(1)
-  /** The sun's own share of the bed's light, the part the waves can focus (causticSunShare). */
-  private causticShare = uniform(1)
+  /** Bed light includes moonlight. Shafts and the traced map remain solar. */
+  private bedGain = uniform(1)
   /** 1 where each pixel steps once back along its ray (water.causticRefine). */
   private causticRefine = uniform(1)
   /** Seconds into the waves' loop, wrapped at CAUSTIC_LOOP_SECONDS so phases keep their precision. */
   private causticClock = uniform(0)
   private readonly causticMap = new CausticMap()
   private wake?: WakeCaustics
+  private readonly moonRay = new T.Vector3()
   private readonly sunPath = { x: 0, z: 0, length: 1 }
   /** Strength and bounded phase offset for the current. Never scale world coordinates by flow. */
   private ripple = new T.Vector2()
@@ -566,7 +577,7 @@ export class Underwater {
     for (const u of [
       this.pocket, this.inPocket, this.tint, this.tintHue, this.extinction, this.blend, this.lava, this.causticLevel, this.bedSeaLevel,
       this.causticDisc, this.riverSegCount, ...this.riverSegA, ...this.riverSegD, this.causticGain,
-      this.sunDirection, this.causticSunShift, this.causticPath, this.causticShare, this.causticRefine, this.causticClock, this.seaHue, this.columnLoss,
+      this.sunDirection, this.causticSunShift, this.causticPath, this.bedGain, this.causticRefine, this.causticClock, this.seaHue, this.columnLoss,
       this.columnAbsorbRate, this.pixelTransmission, this.farGlow,
     ]) {
       (u as unknown as { setGroup(g: unknown): { onRenderUpdate(f: () => unknown): void } }).setGroup(renderGroup).onRenderUpdate(() => u.value)
@@ -575,7 +586,7 @@ export class Underwater {
     const air = (this.savedFog ?? output) as T.Node<'vec4'>
     const {
       pocket, inPocket, tint, tintHue, extinction, blend, lava, causticLevel, bedSeaLevel, causticDisc, riverSegCount,
-      riverSegA, riverSegD, causticGain, sunDirection, causticSunShift, causticPath, causticShare, causticRefine, causticClock, currentLight,
+      riverSegA, riverSegD, causticGain, sunDirection, causticSunShift, causticPath, bedGain, causticRefine, causticClock, currentLight,
       columnAbsorbRate, pixelTransmission,
     } = this
     // The Mire's night glow (mireGlow.ts): 0 everywhere else, so every branch below is skipped.
@@ -690,8 +701,8 @@ export class Underwater {
         // (terminatorNodes.ts, one lookup a shader), 1 in open water and fading a few metres past a
         // mouth. Read here, outside the branches below, so its value is declared for all of them.
         const reach = smoothstep(CAUSTIC_SKY_FROM, CAUSTIC_SKY_TO, caveAccessAt(p)).toVar()
-        // Uniform guard skips all caustic derivative and trig work on lava worlds and at night.
-        If(causticGain.greaterThan(0.002), () => {
+        // Skip derivatives and wave math when neither sun nor moon lights the bed.
+        If(bedGain.greaterThan(0.002), () => {
           // Keep derivatives in uniform control flow so shaders compile cleanly on WebGPU and WebGL 2.
           const dpx = p.dFdx()
           const dpy = p.dFdy()
@@ -700,8 +711,7 @@ export class Underwater {
           If(below.greaterThan(0.05).and(below.lessThan(CAUSTIC_FADE_TO)).and(distSq.lessThan(25600)).and(outside.greaterThan(0.5)), () => {
             // The shade of anything solid between here and the sun (sunCover.ts): nothing registered, no work.
             reach.mulAssign(sunCoverLight(p))
-            // Only the sun's own share of the bed's light can be focused (causticSunShare).
-            const gain = causticGain.mul(causticShare).mul(mix(float(1), currentLight.x, running))
+            const gain = bedGain.mul(mix(float(1), currentLight.x, running))
             // The focus is lost with depth (waterEffectsMath.ts causticDepthFade): exactly none by CAUSTIC_FADE_TO.
             const depthTop = mix(causticDepth.x, causticDepth.y, here)
             const near = exp(below.mul(-0.07))
@@ -1308,7 +1318,11 @@ export class Underwater {
     const sunY = sky?.sunDirection?.value?.y ?? 1
     const lighting = underwaterLighting(sunY, waterNightLight.value, this.lightingOut)
     if (sky?.sunDirection?.value) this.sunDirection.value.copy(sky.sunDirection.value)
-    const sd = this.sunDirection.value
+    // Project through the same surface point for the wave pattern and the shadow of a deck.
+    // Use the sky's opposite-sun moon when there is no visible orbital moon.
+    const sun = this.sunDirection.value
+    const moon = sky?.celestialEnabled?.value ? sky.moonDirection?.value : undefined
+    const sd = sunY >= 0 ? sun : moon && moon.y > 0 ? moon : this.moonRay.copy(sun).negate()
     if (sd.x !== this.lastSunX || sd.y !== this.lastSunY || sd.z !== this.lastSunZ) {
       this.lastSunX = sd.x; this.lastSunY = sd.y; this.lastSunZ = sd.z
       // The refracted ray, the same bend as the shade of decks and ice (sunCover.ts), so the two line up.
@@ -1385,15 +1399,16 @@ export class Underwater {
     } else {
       setWaterSplitSurface(false, -1e9, false)
     }
-    // Zero causticGain when no water surface exists so Volcanic/Desert/Ice Moon/dry landlocked skip dFdx/dFdy.
     const hasWaterCaustics = this.bedSeaLevel.value > -1e8 || this.causticDisc.value.z > 0 || this.riverSegCount.value > 0.5 || this.causticLevel.value > -1e8
-    this.causticGain.value = hasWaterCaustics ? waterCaustics.value * lighting.direct : 0
-    // A low sun gives the bed little light of its own to focus: the pattern quietens and never glares.
-    this.causticShare.value = causticSunShare(sd.y, waterCausticSky.value)
+    const strength = hasWaterCaustics ? waterCaustics.value : 0
+    this.causticGain.value = strength * lighting.direct
+    const solarGain = this.causticGain.value * causticSunShare(sunY, waterCausticSky.value)
+    // At night the existing per-pixel waves run without waking the traced map or wake pass.
+    this.bedGain.value = solarGain + strength * moonCausticShare(sunY, waterNightLight.value)
     this.causticRefine.value = waterCausticRefine.value
     this.causticClock.value = (this.causticClock.value + Math.max(0, dt) * waterCausticSpeed.value) % CAUSTIC_LOOP_SECONDS
     // The traced map is drawn only while some sunlit water bed is in (or within 2 s of) the padded frustum (#1646).
-    const sunLightsBed = this.causticGain.value * this.causticShare.value > 0.002 && this.lava.value < 0.5
+    const sunLightsBed = solarGain > 0.002 && this.lava.value < 0.5
     let bedLit = false
     if (!sunLightsBed) {
       this.causticHoldLeft = 0
@@ -1418,7 +1433,7 @@ export class Underwater {
     }
     this.wake?.update(this.game.renderer, bedLit)
     this.causticMap.draw(this.game.renderer, this.causticClock.value, bedLit)
-    syncSunCover(this.game.renderer, dt, p.x, p.z, this.causticGain.value > 0.002 ? this.causticLevel.value : -1e9, sd, wrap)
+    syncSunCover(this.game.renderer, dt, p.x, p.z, this.bedGain.value > 0.002 ? this.causticLevel.value : -1e9, sd, wrap)
     sky?.underwaterShaftState?.value.set(this.causticLevel.value, this.lava.value ? 0 : this.causticGain.value)
     const [r, g, b] = this.settings.shallow
     const clarity = waterClarity.value

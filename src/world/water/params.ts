@@ -153,7 +153,7 @@ export function applyWaterQuery(search: string = typeof location === 'undefined'
 }
 
 export const waterNightLight = defineParam({
-  ...P, id: 'water.nightLight', label: 'Underwater night ambient', default: 0.025, min: 0, max: 0.3, step: 0.005,
+  ...P, id: 'water.nightLight', label: 'Underwater night ambient', default: 0.14, min: 0, max: 0.3, step: 0.005,
 })
 export const waterShaftGain = defineParam({
   ...P, id: 'water.shaftGain', label: 'Underwater sun shafts', default: 3.5, min: 0, max: 8, step: 0.1,
