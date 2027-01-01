@@ -9,6 +9,7 @@ import {
 import { tropicWhaleGlow, tropicWhaleGlowBreath } from '../../../../../shared/faunaParams'
 import { skipInNormalsPrePass } from '../../../../core/prePassSkip'
 import { deferTextureDispose } from '../../../../core/textureLifecycle'
+import { lampsAsPainted } from '../../../../vehicles/effects/lampDarkGround'
 import { liquidDaylightNode } from '../../../water/daylight'
 import { randomStream, smooth } from '../../worldFauna/sculpt'
 import { strokePhase } from '../swimBody'
@@ -275,7 +276,11 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
   const width = mix(float(.019), float(.03), smoothstep(6, 30, distance))
   const glint = smoothstep(0, width.mul(width), spot.dot(spot)).oneMinus()
     .mul(uv().x).mul(smoothstep(.2, .26, p.z)).mul(smoothstep(32, 62, distance).oneMinus())
-  gloss.roughness = .37
+  // The headlamps lift dark ground. On a pupil that gain washes out the
+  // iris. Both materials carry the eye, on opposite sides of the LOD cut.
+  lampsAsPainted(gloss)
+  lampsAsPainted(coat)
+  gloss.roughness = .47
   const reflected = vec3(.47, .58, .64).mul(glint).mul(direct.mul(.37).add(.68))
     .add(vec3(.16, .067, .021).mul(uv().y).mul(light))
   // Keep the established distant brightness. At arm's length suppress
