@@ -7,8 +7,8 @@ import { ROAD_FLAT_HALF } from './roadConstants'
 
 type Point = { x: number; z: number }
 type Lane = Point & { dx: number; dz: number }
-export type Raceway = Lane & { radius: number; straight: number; floor: number; crossing?: boolean }
-export type Shale = Lane & { length: number; width: number; rise: number }
+export type Raceway = Lane & { radius: number; straight: number; floor: number; bend: number; crossing?: boolean }
+export type Shale = Lane & { length: number; width: number; rise: number; foot: number; variant: number }
 export type MireCourse = { tracks: Raceway[]; slabs: Shale[]; surface: Uint8Array }
 
 // Reserve crossed cells, including the space to land and drive around a jump.
@@ -222,7 +222,7 @@ export function planMire(data: TerrainData): MireCourse {
             if (score >= best) continue
           }
           best = score
-          chosen = { x, z, dx: 1 - axis, dz: axis, radius, straight, floor: Math.max(1.5, (hi + lo) * 0.5 - 6) }
+          chosen = { x, z, dx: 1 - axis, dz: axis, radius, straight, bend: tracks.length % 3, floor: Math.max(1.5, (hi + lo) * 0.5 - 6) }
           rx = u
           rz = v
         }
@@ -280,7 +280,9 @@ export function planMire(data: TerrainData): MireCourse {
         dz: (dz - dx * skew) / len,
         width: 10 + ((variation >>> 16) % 5),
         length,
-        rise: length * 0.245,
+        rise: length * (0.21 + ((variation >>> 22) % 5) * .01),
+        foot: 0,
+        variant: (variation >>> 12) % 3,
       })
     }
     used.push({ x, z, rx, rz })
@@ -307,11 +309,21 @@ function cut(track: Raceway, x: number, z: number, ground: number, surface: Uint
   const a = x * track.dx + z * track.dz
   const b = z * track.dx - x * track.dz
   const end = Math.abs(a) - straight / 2
-  const offset = length2D(Math.max(0, end), b) - radius
+  const round = length2D(Math.max(0, end), b) - radius
   const rim = bank + shoulder
-  if (offset >= rim + fade && (straight === 0 || end >= 76)) return ground
-  const out = smoothstep(rim, rim + fade, offset)
-  let h = bankHeight(offset)
+  if (round >= rim + fade && (straight === 0 || end >= 76)) return ground
+  // Distort the inner line while keeping its surveyed outer envelope.
+  // A pinched waist, a long taper and a tighter return use different arcs.
+  const u0 = Math.max(-1, Math.min(1, a / (straight / 2 + radius + 16)))
+  const v0 = Math.max(-1, Math.min(1, b / (radius + 16)))
+  const waist = (1 - u0 * u0) * (1 - u0 * u0)
+  const pull = track.bend === 0 ? 9 * waist * v0 + 3 * u0 * v0
+    : track.bend === 1 ? 6 * u0 * v0 * v0 + 4 * waist * v0
+    : 7 * u0 * u0 * (1 + v0) - 4 * v0
+  const shift = (pull + 1.8 * u0) * (1 - smoothstep(17, rim + fade, round))
+  const offset = round + shift
+  const out = smoothstep(rim, rim + fade, round)
+  let h = bankHeight(offset) * (1 + .12 * v0 - .06 * u0)
   const exit = (1 - smoothstep(6, 24, Math.abs(b))) * smoothstep(11, 26, offset)
   const lane = 6 * smoothstep(-10, rim + 4, end - radius)
   h += exit * (lane - h)
@@ -327,12 +339,18 @@ function cut(track: Raceway, x: number, z: number, ground: number, surface: Uint
     }
   }
   // Blend towards steep natural backs early, preserving the fast line.
-  const a0 = smoothstep(16, rim, offset)
+  const a0 = smoothstep(18, rim + 5, offset)
   const delta = floor + h - ground
   const bankY = ground + (delta + a0 * (Math.max(-5.5, Math.min(5.5, delta)) - delta)) * (1 - out)
   // Decode these four discrete weights at the corners of the same triangles
   // the wheels follow. Worn lines run below the moss, through both exits.
-  if (offset < rim + 4) surface[k] = exit > 0.55 ? 2 : offset > 21 ? 3 : offset > 9 && offset < 17 ? 2 : 1
+  const rut = offset - 12 - 2.5 * u0 * v0
+  const outer = rim + 1 + (hash2(k, 12, 51) % 5) - 2
+  const throat = Math.abs(b) + smoothstep(rim, rim + fade, round) * 4
+  if (offset < outer || (round < rim + fade && throat < 9)) {
+    surface[k] = exit > .4 && throat < 8 ? 2 : offset >= outer - 1 ? 3 :
+      Math.abs(rut) < 4.5 + 1.5 * v0 ? 2 : 1
+  }
   // Mark just the return to untouched ground for slope limiting. Never
   // spread a cut into a reserved cell or smooth out the racing line.
   if (offset > bank && offset < rim + fade) surface[k] |= 8
@@ -340,20 +358,27 @@ function cut(track: Raceway, x: number, z: number, ground: number, surface: Uint
   const u = Math.min(1, end / 32)
   const lift = bankHeight(24) + 3.5 * u * u
   const jump = floor + lift - 7.1 * smoothstep(32, 76, end)
-  if (end > 12 && end < 68 && fromLine < 10) surface[k] = fromLine < 6 ? 2 : 1
+  const worn = 10 * smoothstep(10, 26, end) * (1 - smoothstep(39, 72, end))
+  if (fromLine < worn) surface[k] = fromLine < worn * .52 ? 2 : 1
   const reach = smoothstep(0, 22, end) * (1 - smoothstep(54, 76, end))
   if (reach > 0 && fromLine > 3 && offset > bank) surface[k] |= 8
   return bankY + (jump - bankY) * reach * (1 - smoothstep(1, 16, fromLine)) * smoothstep(18, 24, offset)
 }
 
-function shaleLift(s: Shale, x: number, z: number) {
-  const along = x * s.dx + z * s.dz,
-    side = Math.abs(x * s.dz - z * s.dx)
+// The visible plate sits on an earthen backing. Start below the grass
+// and let the support recede beneath the lip, well inside the stone.
+function shaleBed(s: Shale, x: number, z: number, y: number, surface: Uint8Array, k: number) {
+  const along = x * s.dx + z * s.dz
+  const side = Math.abs(x * s.dz - z * s.dx)
   const half = s.width / 2
-  if (along <= -s.length || along >= 12 || side >= half + 7) return 0
-  const u = 1 + along / s.length
-  const profile = along < 0 ? u * u * (1.3 - 0.3 * u) : 1 - smoothstep(0, 12, along)
-  return s.rise * profile * (1 - smoothstep(half - 1, half + 7, side))
+  if (along < -s.length - 6 || along > 12 || side > half + 7) return y
+  const u = 1 + Math.min(0, along) / s.length
+  const skin = .26 - .62 * smoothstep(.02, .46, u) - 1.32 * smoothstep(.52, 1, u)
+  const bed = s.foot + s.rise * u + skin
+  const blend = smoothstep(-s.length - 6, -s.length, along)
+    * (1 - smoothstep(0, 12, along)) * (1 - smoothstep(half - 3, half + 7, side))
+  if (side < half && u > .04 && along < 1) surface[k] = 4
+  return y + (bed - y) * blend
 }
 
 export function shapeMire(data: TerrainData, course: MireCourse) {
@@ -396,12 +421,14 @@ export function shapeMire(data: TerrainData, course: MireCourse) {
       heights[k] = hi-lo > 2*step ? (lo+hi)*0.5 : Math.max(hi-step, Math.min(lo+step, heights[k]))
     }
   }
-  for (const p of course.slabs)
-    stamp(p, p.length + 4, (s, x, z, y, surface, k) => {
-      const lift = shaleLift(s, x, z)
-      if (lift > 0.04) surface[k] = 4
-      return y + lift
-    })
+  const ground = new HeightSampler(data)
+  for (const s of course.slabs) {
+    const toe = ground.heightAt(s.x - s.length * s.dx, s.z - s.length * s.dz)
+    const top = ground.heightAt(s.x, s.z)
+    s.foot = toe - .26
+    s.rise = Math.min(.42 * s.length, Math.max(.19 * s.length, top + s.rise - s.foot))
+    stamp(s, s.length + 8, shaleBed)
+  }
 }
 
 export const mireCoursePass: TerrainPass = {
