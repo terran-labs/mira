@@ -1362,6 +1362,18 @@ async function main(): Promise<void> {
   }
   shell.onCancelPreconnect = () => { closePreconnectedSocket() }
   shell.onNewWorld = () => landingHour.begin()
+  shell.onSwitchSavedWorld = (room, restore) => {
+    if (!joined || !sessionNetwork) return false
+    ufoSession?.cancel()
+    archTransit?.cancel()
+    joinedRoom = room
+    sessionNetwork.switchRoom(room, () => {
+      restore()
+      lobbyAddress.showPlay(room, encodeWorld())
+    })
+    sessionResume?.resetForWorldSwitch(() => lobbyAddress.playURL().search)
+    return true
+  }
   shell.onSwitchPublicWorld = (recipe, address, preset, currentGround): boolean => {
     if (!joined || !sessionNetwork || !joinedRoom) return false
     // Directory entries and claims supply a preset. A bare planet edit in a private room stays there.
