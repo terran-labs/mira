@@ -220,7 +220,6 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     await page.goto(`${base}?autoplay=1&room=section-json-${mode}-${Date.now()}`)
     await page.waitForFunction(() => window.mira?.game.tick > 30 && mira.shell.playing && !mira.shell.transitioning, null, { timeout: 120000 })
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
-    await page.evaluate(() => mira.params.set('daydream.seconds', 0, 'local'))
     if (touch && await page.locator('aside.world-inspector').isHidden()) await press(page.locator('.inspector-toggle'))
     else if (!touch && await page.evaluate(() => !!document.pointerLockElement)) await page.keyboard.press('Escape')
     const rail = page.locator('.mira-shell > .world-inspector:not(.lobby-settings)')
@@ -235,6 +234,8 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     await openCard(gameCard)
     const foot = gameCard.locator(':scope > .wi-body > .wi-foot')
     const copy = foot.locator('[data-wi-json="copy"]')
+    // A parameter change itself refreshes the footer. Check it before making any edits.
+    await copy.waitFor({ state: 'visible' })
     await copy.scrollIntoViewIfNeeded()
     const ids = ['bots.playWithMe', 'audio.musicMuted']
     const original = await page.evaluate(ids => ids.map(id => mira.params.get(id).value), ids)
@@ -246,6 +247,7 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
       assert.deepEqual(ids.map(id => game.values[id]), original, 'Game copies both Player and Audio')
       assert.ok(!('world.gravity' in game.values))
     }
+    await page.evaluate(() => mira.params.set('daydream.seconds', 0, 'local'))
     await page.evaluate(ids => ids.forEach(id => mira.params.set(id, !mira.params.get(id).value, 'local')), ids)
     await foot.locator('button.reset-all:enabled').waitFor({ state: 'visible' })
     const gameGeom = await checkFootersGeometry(page, '.mira-shell > .world-inspector:not(.lobby-settings) .wi-card[data-section="game"]', touch)

@@ -746,7 +746,12 @@ export class Inspector {
    */
   private park(out: boolean): void {
     if (out) { if (this.element.isConnected) this.element.replaceWith(this.placeholder) }
-    else if (this.placeholder.isConnected) this.placeholder.replaceWith(this.element)
+    else if (this.placeholder.isConnected) {
+      this.placeholder.replaceWith(this.element)
+      // A parked build skips disconnected rows. Initialize their reset state and
+      // JSON footers on attachment, before the first edit or keyboard navigation.
+      if (this.resetsDeferred) this.refreshResets()
+    }
   }
   /** The open cards saved by an earlier visit, newest last; only the newest where one is open at a time. */
   private recall(): string[] {
@@ -1793,6 +1798,7 @@ export class Inspector {
     field.focus({ preventScroll: true }); field.select()
   }
   private resetQueued = false
+  private resetsDeferred = false
   /** Refresh every reset once, after the current change settles and before the next paint. */
   private queueResets(): void {
     if (this.resetQueued) return
@@ -1804,6 +1810,7 @@ export class Inspector {
    * and card's count. Builders that change a row's default target (the quality level) call it.
    */
   refreshResets(): void {
+    this.resetsDeferred = !this.element.isConnected
     for (const [row, entry] of this.resets) {
       if (!row.isConnected) {
         // Search Mira returns borrowed rows to the detached Settings panel.

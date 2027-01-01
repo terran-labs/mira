@@ -35,6 +35,7 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
   const browser = await (touch ? webkit.launch() : chromium.launch({ channel: 'chrome', headless: true }))
   try {
     const page = await browser.newPage(touch ? { ...devices['iPhone 14'] } : { viewport: { width: 1280, height: 800 } })
+    page.setDefaultNavigationTimeout(120000)
     const errors = []
     page.on('pageerror', error => errors.push(error.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
     // The lobby first: settings that shape only the lobby live in its Settings, in the Lobby scene
@@ -88,7 +89,9 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     // Only the declared exceptions (src/ui/inspector/defaults.ts NOT_RESET) opt out, each with its reason.
     const optOut = await page.evaluate(() => [...new Set([...document.querySelectorAll('.reset-control[data-no-reset]')].map(b => b.closest('[data-id]').dataset.id))])
     assert.deepEqual(optOut.sort(), ['sky.preset', 'terrain.look', 'world.nameSeed', 'world.seed'], 'only the declared exceptions have no reset')
-    assert.equal(await page.locator('.wi-row[data-id] > .reset-control:not(.is-live)').first().evaluate(b => b.inert && b.tabIndex === -1), true, 'an inactive reset is inert')
+    const focusable = await rail.locator('.wi-row[data-id] > .reset-control:not(.is-live)').evaluateAll(buttons =>
+      buttons.filter(b => !b.inert || b.tabIndex !== -1).map(b => b.closest('.wi-row').dataset.id))
+    assert.deepEqual(focusable, [], 'inactive resets are inert before the first edit')
 
     // ---- 2. Every row's reset restores its true default. Each setting is moved and reset in
     // one task, so no frame ever draws the moved value. ----
@@ -153,16 +156,16 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
         if (net && prevSend) net.send = prevSend
         if (quality && prevPreparePost) quality.preparePostChange = prevPreparePost
       }
+      // The single task can outlast the idle timer. Keep the Inspector open for the remaining clicks.
+      mira.params.set('daydream.seconds', 0, 'local')
       return bad
     })
+    assert.deepEqual(failures, [], 'every reset restores its true default')
     if (openedPerf) {
-      await page.evaluate(() => {
-        const card = document.querySelector('aside.world-inspector .wi-card[data-section="performance"]')
-        if (card?.classList.contains('is-open')) card.querySelector(':scope > .wi-head')?.click()
-      })
+      const card = rail.locator('.wi-card[data-section="performance"]')
+      if (await card.evaluate(c => c.classList.contains('is-open'))) await card.locator(':scope > .wi-head').click()
       await page.waitForFunction(() => !document.querySelector('aside.world-inspector .wi-card[data-section="performance"]')?.classList.contains('is-open'), null, { timeout: 10000 })
     }
-    assert.deepEqual(failures, [], 'every reset restores its true default')
     await page.waitForTimeout(3000)
     const walked = await page.evaluate(() => ({ same: window.resetWalk === true, last: sessionStorage.getItem('resetWalk') })).catch(error => ({ same: false, last: String(error) }))
     assert.ok(walked.same, `moving and resetting a setting reloaded the page (last: ${walked.last})`)
