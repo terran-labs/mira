@@ -22,6 +22,8 @@ import type { Game, System } from '../../../src/core/Game'
 import { createWorld, initPhysics } from '../../../src/core/physics'
 import { planetById } from '../../../src/world/planetRecipes'
 import { archGrade } from '../../../src/world/arch/archWayRound'
+import { asPlayed } from '../../../src/world/arch/archGround'
+import { generateTerrain } from '../../../src/world/terrain/generate'
 import { archSeaNow } from '../../../src/world/terrain/handWork'
 import { archGroundOf, archSiteSearch, archSillY } from '../../../src/world/arch/archLayout'
 import { buildArchShape } from '../../../src/world/arch/archShapes'
@@ -214,9 +216,9 @@ function routes(t: ProceduralTerrain, extent: number) {
   function find(radius: number, startAt = start, endAt = goal, need?: Float32Array, cap = Infinity) {
     const start = startAt, goal = endAt
     const blocked = (why: string) => ({ blocked: why, path: [] as Point[] })
-    if (need && (need[start] > cap || need[goal] > cap)) return blocked('slope at a ramp')
     if (space[start] < radius) return blocked('back approach: ' + cause[start])
     if (space[goal] < radius) return blocked('front approach: ' + cause[goal])
+    if (need && (need[start] > cap || need[goal] > cap)) return blocked('slope at a ramp')
     const open = new NodeHeap(), cost = new Float64Array(count).fill(Infinity), parent = new Int32Array(count)
     const closed = new Uint8Array(count), barriers = new Set<string>()
     cost[start] = 0
@@ -319,7 +321,10 @@ function routes(t: ProceduralTerrain, extent: number) {
   }
   if (gentle) {
     const checked: boolean[] = []
-    const ground = archGroundOf(t.data, archSeaNow())
+    // Rift grades the colony roads around the chosen ring. Replay the search before
+    // those cuts, but measure the route on the finished ground and solids above.
+    const planet = recipe === 'ares' ? asPlayed(generateTerrain(t.data.seed, t.data.settings)) : t.data
+    const ground = archGroundOf(planet, archSeaNow())
     const start = performance.now()
     const found = archSiteSearch(ground, recipe, t.data.seed, { around: {}, routes: checked })
     const ms = round(performance.now() - start)
