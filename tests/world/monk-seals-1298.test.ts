@@ -64,6 +64,29 @@ it('opens the public beach visit within reach of the curious seal on both screen
   }
 })
 
+it('keeps the pair and the elder clear without swapping sides as the Buggy circles (#1148)', () => {
+  const beach: Beach = { ...b, ux:1, uz:0, x:0, z:0 }
+  const ground = () => beach.sea+1
+  const fps = 60, speed = 3
+  // Cross the two bed axes from the recorded visit. At these distances
+  // turning around the hull can at most double the visitor's lateral speed.
+  for (const [member,time,u,v] of [[0,58,4.15,.65],[1,58,4.15,.65],[2,56.036,-4,-1.39]]) {
+    let previous: ReturnType<typeof sealAt> | undefined
+    for (let k=-6;k<=6;k++) {
+      const along = k*speed/fps
+      const car = {id:1,hull:2,x:member===2 ? u+along : u,z:member===2 ? v : v+along,y:ground()+1}
+      const p = sealAt(beach,member,1_800_000_000+time+k/fps,ground,[car])
+      expect(Math.hypot(p.x-car.x,p.z-car.z)).toBeGreaterThanOrEqual(car.hull+(member===1?.65:1.3))
+      if (previous) expect(Math.hypot(p.x-previous.x,p.z-previous.z)).toBeLessThanOrEqual(2*speed/fps)
+      previous = p
+    }
+  }
+  // Circling the elder takes the car right over the pair's bed.
+  const car = {id:1,hull:2,x:.953,z:.315,y:ground()+1}
+  const [adult,pup,elder] = [0,1,2].map(i=>sealAt(beach,i,1_800_000_058,ground,[car]))
+  for (const other of [adult,pup]) expect(Math.hypot(other.x-elder.x,other.z-elder.z)).toBeGreaterThan(2)
+})
+
 it.each([20,30,60])('keeps the same family on the strand and clear of a parked Buggy at %i fps', fps => {
   const parked = point(b,-2,11)
   const car = { ...parked,y:height(parked.x,parked.z)+.65,hull:2.25,id:1 }

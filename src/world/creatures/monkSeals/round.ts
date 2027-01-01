@@ -170,6 +170,23 @@ function clearObstacle(
   return { u, v }
 }
 
+// The pair shares a bed even when the pup rides. Their rolls and hauls
+// span [-1.08, .8] along the beach and [-.26, 1.73] inland.
+const bedU = (-1.08+.8)/2, bedV = (-.26+1.73)/2
+const halfU = .8-bedU, halfV = 1.73-bedV
+const sealRadius = 1.15
+const spareSand = bedU-halfU-elder.u-2*sealRadius
+
+// Move just far enough along the hull normal to put the whole bed
+// beyond its tangent. Neither axis crossing reverses a full sidestep.
+function clearHull(du:number, dv:number, radius:number, pair:boolean) {
+  const d = Math.hypot(du,dv)
+  const nu = d ? du/d : 0, nv = d ? dv/d : 1
+  const reach = pair ? halfU*Math.abs(nu)+halfV*Math.abs(nv) : 0
+  const shift = Math.max(0,radius+reach-d)
+  return {u:nu*shift,v:nv*shift}
+}
+
 export function sealAt(b:Beach, member:number, now:number, ground:Ground, cars:readonly WorldPerson[], trip?:Visit, outPose?:MonkPose, solidClear?:MonkObstacleCheck) {
   const pup = member===1, scale = pup?.51:1
   const t = cycle(now-(pup?.55:0),48)
@@ -185,6 +202,7 @@ export function sealAt(b:Beach, member:number, now:number, ground:Ground, cars:r
     pose.headPitch -= 1.65*climb*(1-climb)
   }
 
+  const startU = u, startV = v
   // A car parked across the swimmer's line bends the whole approach
   // round its hull. Begin the diversion before either flipper reaches it.
   for (const car of cars) {
@@ -192,17 +210,25 @@ export function sealAt(b:Beach, member:number, now:number, ground:Ground, cars:r
     const c = local(b,car.x,car.z)
     const radius = (car.hull ?? car.radius ?? 2.2)+1.4
     if (member === 2 && trip && radius<4.1 && Math.hypot(c.u-trip.carU,c.v-trip.carV)<4.1-radius) continue
-    // Keep the pair together even while the pup is astride its mother.
-    // Choose the side from the bed, not from the current swing of the roll.
-    if (member<2) {
-      const side = c.v>.65 ? -1 : 1
-      const spare = side>0 ? -.26-c.v : c.v-1.73
-      v += side*Math.max(0,radius-spare)*(1-smooth(Math.abs(c.u),radius+1,radius+4))
-    } else if (swim && c.v < -b.offshore+5) {
+    if (!swim) {
+      const cu = c.u-(u-startU), cv = c.v-(v-startV)
+      const pair = clearHull(bedU-cu,bedV-cv,radius,true)
+      const neighbour = clearHull(elder.u-cu,elder.v-cv,radius,false)
+      // Once the sand between the beds runs out, carry the neighbour
+      // along the strand too. A greeting still follows its own path.
+      if (member<2) {
+        u += neighbour.u>spareSand ? Math.max(pair.u,neighbour.u-spareSand) : pair.u
+        v += pair.v
+      } else {
+        const here = trip ? clearHull(u-c.u,v-c.v,radius,false) : neighbour
+        u += pair.u < -spareSand && here.u<=0 ? Math.min(here.u,pair.u+spareSand) : here.u
+        v += here.v
+      }
+    } else if (c.v < -b.offshore+5) {
       v -= Math.max(0,radius+v-c.v)*(1-smooth(Math.abs(u-c.u),radius,radius+3))*
         (1-smooth(Math.abs(v-c.v),radius,radius+3))
     } else {
-      const side = swim ? (c.u<8?1:-1) : (elder.u>=c.u?1:-1)
+      const side = c.u<8 ? 1 : -1
       const spare = (u-c.u)*side
       const amount = Math.max(0,radius-spare)*(1-smooth(Math.abs(v-c.v),radius,radius+3))
       u += side*amount*(1-smooth(Math.abs(spare),radius,radius+3))
@@ -210,7 +236,7 @@ export function sealAt(b:Beach, member:number, now:number, ground:Ground, cars:r
   }
 
   if (solidClear) {
-    const nudged = clearObstacle(b, u, v, heading, scale * 1.15, solidClear)
+    const nudged = clearObstacle(b, u, v, heading, scale * sealRadius, solidClear)
     u = nudged.u
     v = nudged.v
   }
