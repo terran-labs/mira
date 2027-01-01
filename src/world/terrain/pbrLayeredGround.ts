@@ -79,7 +79,7 @@ export interface LayeredGroundInputs {
   /** Left out, height and slope place the flat roles by the look's own bands. */
   zones?: LayeredGroundZones
   /** Authored flows carry roughness and relief together. The world decides where the rough surface breaks through. */
-  flow?: { broken: GroundNode; coverDetail: GroundNode; incline: number; ash: boolean; glass: boolean; polish: number; grainRough: number; foot: GroundNode }
+  flow?: { broken: GroundNode; coverDetail: GroundNode; incline: number; ash: boolean; glass: boolean; polish: number; grainRough: number; grit: GroundNode; foot: GroundNode }
 }
 
 export interface LayeredGroundResult {
@@ -267,7 +267,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
           // the separate 1.4 m grain and the angle of the footprint intact.
           const smoothFace = flow?.glass && !rich && (role === PACK_ROLE_LOOSE || role === PACK_ROLE_COVER)
           const widen = smoothFace
-            ? float((1.8 / 512) ** 2).div(min(dot(dx, dx), dot(dy, dy)).max(1e-10)).max(1).sqrt().toVar()
+            ? float((1.28 / 512) ** 2).div(min(dot(dx, dx), dot(dy, dy)).max(1e-10)).max(1).sqrt().toVar()
             : null
           const nr: GroundNode = vec3(sampleNormRoughGrad(packNode, uv,
             widen ? dx.mul(widen) : dx, widen ? dy.mul(widen) : dy, int(packNormalLayer(role)))).toConst()
@@ -281,6 +281,18 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
         if (to.tilts) If(to.tilts, lean)
         else lean()
       }
+
+      // Reuse the footprint-filtered fines to break up the long straight
+      // edges of compressed faces on the phone. The offset stays attached
+      // to the surface, even while moving between the pack's mip levels.
+      const close = flow ? smoothstep(7, rich ? 14 : 16, camD).oneMinus().mul(wall.oneMinus()).toVar() : null
+      const grain = flow ? vec4(0).toVar() : null
+      if (grain && close) If(close.greaterThan(.001), () => {
+        read(PACK_ROLE_SHORE, FLAT, 1 / 1.4, warp.mul(.18), { tilt: grain })
+      })
+      const fracture = grain && close && !rich && flow?.glass
+        ? grain.xz.mul(.008).add(vec2(.011, -.008).mul(flow.grit)).mul(close).toVar()
+        : null
 
       for (const role of roles) {
         const mask: GroundNode = masks.get(role)
@@ -341,7 +353,8 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
               // Offset the short fractures against the long cuts. The
               // relief and its gradients turn together with their axes.
               const looseGlass = flow.glass && role === PACK_ROLE_LOOSE
-              read(role, looseGlass ? FLAT : TURNED, close, warp.mul(looseGlass ? .62 : .41), {
+              const start = warp.mul(looseGlass ? .62 : .41)
+              read(role, looseGlass ? FLAT : TURNED, close, fracture ? start.add(fracture) : start, {
                 colour: rich ? second : undefined, seen: near.greaterThan(0), tilt: secondTilt,
               })
               const skin = rich ? second.mul(even) : vec3(secondTilt.w.sub(flow.polish).mul(2.3).add(1).clamp(.46, 1.8))
@@ -386,15 +399,8 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
           laidTilt.assign(mix(laidTilt, relief, smoothstep(0.2, 0.8, mask)))
         })
       }
-      if (flow) {
-        // The irregular beach fines break up the compression blocks at
-        // wheel height. A single tap covers all flat layers, even a blend.
-        const close = smoothstep(7, 14, camD).oneMinus().mul(wall.oneMinus()).toVar()
-        If(close.greaterThan(.001), () => {
-          const grain = vec4(0).toVar()
-          read(PACK_ROLE_SHORE, FLAT, 1 / 1.4, warp.mul(.18), { tilt: grain })
-          laidTilt.addAssign(vec4(grain.xyz.mul(.38), grain.w.sub(flow.grainRough).mul(.32)).mul(close))
-        })
+      if (flow && grain && close) {
+        laidTilt.addAssign(vec4(grain.xyz.mul(rich ? .38 : .67), grain.w.sub(flow.grainRough).mul(.32)).mul(close))
       }
       // Roads and pads keep the generated colour and roughness. Mixed here so those large graphs are read once.
       colour.assign(mix(gen, laid, weight))
