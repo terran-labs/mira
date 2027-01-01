@@ -65,6 +65,8 @@ import {contactWispSprite,wispCentre,wispQuad} from '../../fx/contactWisp'
 import {DEFAULT_TREAD,DUSTS,SILT,TREADS,markChannel,markVariant,rutWidth,siltChance,treadStyleFor,wheelMark,type WheelMark} from './treads'
 import {groundColour,markRatio,terrainDustColour,type RGB} from './groundTone'
 import {deckBelow,dustSourceAt,type DustTerrain} from './dustSource'
+import {SnowSpray,snowLoad} from './snowSpray'
+import {LOOK_GLACIAL} from '../../world/terrain/glacialFields'
 import {terrainMarsRealism} from '../../../shared/previewParams'
 import {marsRealismActive} from '../../world/terrain/marsRegolith'
 import {clearDynamicSnowIndents,recordSnowIndent,setSnowIndentClock,shiftDynamicSnowIndents,SNOW_INDENT_KIND_PRINT,SNOW_INDENT_KIND_RUT,snowTrackRefillRate} from '../../world/terrain/snowIndents'
@@ -898,6 +900,7 @@ class VehicleEffects {
   /** Reports per-wheel contacts (Vehicle.getWheelEffects), and how many wheels' worth of marks it lays. */
   private readonly wheeled:boolean
   private readonly wheelSlots:number
+  private readonly snow:SnowSpray[]
   private hullBoxCache:LavaHullBox|null=null
   private hullBoxColliders=-1
   private hullBoxWheelKey=-1
@@ -925,6 +928,7 @@ class VehicleEffects {
     // effects, for as many wheels as it has (issue 450), not only a kind named buggy.
     this.wheelSlots=Math.min(MARK_WHEELS,(vehicle as EffectsVehicle).getWheelEffects?.().length??0)
     this.wheeled=this.wheelSlots>0
+    this.snow=Array.from({length:Math.max(2,this.wheelSlots)},()=>new SnowSpray())
     this.fade=new HeadlightFade(()=>world.game.frames??-1,()=>headlightsEnabled.value?this.headlightDarkness():0)
     this.coneFade=new HeadlightFade(()=>world.game.frames??-1,()=>(headlightsEnabled.value||headlightCones.value>0||lightTwilightReadability.value>0)?this.headlightDarkness():0)
     vehicle.object.userData.headlightFade=this.coneFade
@@ -988,6 +992,7 @@ class VehicleEffects {
       if(local){
         world.shift(dx,dz,this)
         for(const q of this.previousMarks){q.x+=dx;q.z+=dz}
+        for(const stream of this.snow){stream.previous.x+=dx;stream.previous.z+=dz}
         for(const q of this.previousTips){q.x+=dx;q.z+=dz}
         this.lastPosition.x+=dx;this.lastPosition.z+=dz
       }else{this.reset();this.lastPosition.copy(vehicle.object.position)}
@@ -1254,6 +1259,7 @@ class VehicleEffects {
     this.inLava=false
     this.fireDue=this.emberDue=this.sparkDue=this.sootDue=0
     this.slide.fill(0)
+    for(const stream of this.snow)stream.reset()
   }
   /** Sample the drawn terrain height at `(x, z)` once bound per vehicle, for zero-allocation curved-world mark anchoring. */
   private readonly terrainSurfaceY=(x:number,z:number)=>this.terrain.renderHeightAt?this.terrain.renderHeightAt(x,z):this.terrain.heightAt(x,z)
@@ -1369,8 +1375,8 @@ class VehicleEffects {
     if(t.liquidKindAt&&!t.liquidKindAt(p.x,p.z))return false
     return (t.liquidHeightAt?.(p.x,p.z)??-Infinity)>ground-.6
   }
-  private dustSource(x:number,y:number,z:number) {
-    return dustSourceAt(this.terrain as unknown as DustTerrain,x,y,z,undefined,this.world.game.renderer)
+  private dustSource(x:number,y:number,z:number,contactKind?:SurfaceKind) {
+    return dustSourceAt(this.terrain as unknown as DustTerrain,x,y,z,undefined,this.world.game.renderer,contactKind)
   }
   /**
    * The dust the ground gives off where it rises from (x, y, z), its colour into `out`: the one
@@ -1594,7 +1600,7 @@ class VehicleEffects {
           const stepSq=hasMark?prev.distanceToSquared(markWp):0
           const needsMark=strength>0&&(!hasMark||stepSq>=.0025)
           if(strength<=0)this.endMark(i)
-          if(!needsMark&&!dustDue)continue
+          if(!needsMark&&!dustDue&&look!==LOOK_GLACIAL)continue
           // One lookup per wheel per frame decides the mark and the dust (treads.ts, groundTone.ts).
           // Inside a cave the floor is rock whatever the hill over it is (terrain.groundAt, #724).
           const kind=(this.terrain.groundAt?.(wp.x,wp.y,wp.z)??this.terrain.surfaceAt?.(wp.x,wp.z)??'dust') as SurfaceKind
@@ -1660,6 +1666,18 @@ class VehicleEffects {
               }
             }
           }
+          if(!submerged&&look===LOOK_GLACIAL&&(kind==='snow'||kind==='ice')){
+            const source=this.dustSource(wp.x,wp.y,wp.z,kind)
+            const load=snowLoad(look,source)
+            if(load>0){
+              // Derive left and rear from the actual contact, including six-wheel and tracked rigs.
+              const local=temp.subVectors(wp,anchorPivot).applyQuaternion(inverse)
+              const direction=this.localVelocity.z>0?-1:1
+              this.snow[i].sweep(w,dt,wp,rawVelocity,Math.sign(local.x)*direction,
+                tank||local.z*direction>=0,slip,load,rateScale,source)
+              continue
+            }
+          }
           if(dustDue&&submerged){
             // Silt stirred from a soft bed: a slow bed coloured cloud left hanging where the wheel
             // was, spreading sideways a little (treads.ts SILT). Drawn by the dust batch, so it
@@ -1708,6 +1726,7 @@ class VehicleEffects {
     if(needsHoverWash&&height>0&&isDry){
       const maxDust=air==='cushion'?hoverPadRange.value:20
       if(height<maxDust){
+        const elapsed=this.dustTimer
         this.dustTimer=0
         const strength=clamp(1-height/maxDust,0,1)*(air==='downwash'?this.throttle:1)
         if(strength>.02){
@@ -1718,8 +1737,19 @@ class VehicleEffects {
           // dust and says how much of it there is (#725).
           const under=this.surfaceUnder(p,ground,maxDust+1)
           at.set(p.x+Math.cos(a)*r,under+.45,p.z+Math.sin(a)*r)
-          const amount=this.dustAt(at.x,under,at.z,groundDust)
-          if(w.noise()<Math.min(.75,amount*.75)){
+          const movingOverIce=air==='cushion'&&speed>2.5&&this.terrain.lookIndex?.()===LOOK_GLACIAL
+          const source=movingOverIce?this.dustSource(p.x,under,p.z):this.dustSource(at.x,under,at.z)
+          const load=movingOverIce?snowLoad(LOOK_GLACIAL,source):0
+          if(load>0){
+            // A moving cushion sweeps the snow out from the skirt. A stationary one keeps its radial wash.
+            for(let i=0;i<2;i++){
+              const sign=i?1:-1
+              this.point(sign*box.halfW*.75,0,box.halfL*.6,at)
+              at.y=under+.09
+              this.snow[i].sweep(w,elapsed,at,rawVelocity,sign,true,0,load*strength,rateScale,source)
+            }
+          }else if(w.noise()<Math.min(.75,source.amount*.75)){
+            groundDust.fromArray(source.rgb)
             const life=2.0+w.noise()*.8
             const birth=.48+strength*.52
             const grow=(birth*1.9)/life
