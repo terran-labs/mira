@@ -86,7 +86,7 @@ import {
 import { caveAccessAt, daylightAt, setSunWall } from '../sky/terminatorNodes'
 import { caveInside, caveMinimumRadiance, setTerrainSkyHeight } from './caves/skyAccessNodes'
 import { graniteSurfaceNodes, outdoorMinimum } from './alpineCliffs/surface'
-import { SNOW_SHARE, SNOW_TINT, subsurfaceU, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
+import { swashWetness, SNOW_SHARE, SNOW_TINT, subsurfaceU, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
 import { waterSeaFrozen } from '../water/params'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 import { levelNumber, presetCell, qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
@@ -1691,7 +1691,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     })
     return out
   })()
-  const shoreWet: GroundNode = shoreWetAt(aboveSea, pN, big, mid).toVar()
+  const runup = swashWetness().mul(wetOn).mul(smoothstep(0, .14, aboveSea))
+    .mul(smoothstep(1.2, WET_REACH, aboveSea).oneMinus()).toVar()
+  const settledWet = shoreWetAt(aboveSea, pN, big, mid).toVar()
+  const shoreWet: GroundNode = max(settledWet, runup).toVar()
   /** Ground `col` as dark and saturated as `wet` of it is soaked. */
   const wetGround = (col: GroundNode, wet: GroundNode): GroundNode => Fn((_: unknown[], builder: GroundNode) => {
     if (useShaderF16(builder)) {
@@ -3512,9 +3515,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       if (withWetShore) {
         // Sierra's natural bank already darkens toward the water. Keep the
         // shared wet colour where the underlying pad and road still show.
-        const wetColour = granitic ? shoreWet.mul(max(paved, max(padMask, padShoulder))).toVar() : shoreWet
+        const wetColour = granitic ? max(shoreWet.mul(max(paved, max(padMask, padShoulder))), runup.mul(.78)).toVar() : shoreWet
         If(wetColour.greaterThan(0.001), () => {
-          out.assign(wetGround(out, wetColour))
+          out.assign(wetGround(out, wetColour).mul(float(1).sub(runup.mul(.22))))
         })
       }
       if (glacial) {
@@ -3816,7 +3819,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // than about 25 degrees, so the band reads as damp soil and stone (about 0.55 at its wettest).
     const sheenWet = biomeGranitic
       ? shoreWet.mul(float(1).sub(smoothstep(0.04, 0.1, float(1).sub(vec3(surfaceNormal).y)))).mul(0.5).toVar()
-      : shoreWet
+      : max(settledWet, runup.mul(.72))
     const wetted = (r: GroundNode): GroundNode => withWetShore ? wetGroundRoughness(r, mid, sheenWet) : r
     // Volcanic glass: narrow polished bands catch grazing light. Tracks and pads are left alone. It goes in ahead of
     // `steadyHighlight`: taken off afterwards it undid that guard on every ledge a pixel wide, which then mirrored the

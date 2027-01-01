@@ -113,7 +113,7 @@ import type { SurfaceKind } from '../world/terrain/surface'
 import { synthHoverJump, synthHoverLanding } from './VehicleCues'
 import {
   WorldAudio, lavaProximity, sampleAlpineAscentAmbience,
-  type AlpineAscentAmbience, type AudioTerrain, type WorldAudioMix,
+  coastProximity, type AlpineAscentAmbience, type AudioTerrain, type WorldAudioMix,
 } from './WorldAudio'
 import type { Vehicle } from '../vehicles/Vehicle'
 import type { Cyber } from '../vehicles/cyber/Cyber'
@@ -332,6 +332,7 @@ export class GameAudio implements System {
   private rollingSample?: Position & { surface?: SurfaceKind }
   private stopRollingTerrainWatch?: () => void
   private lavaNear = 0
+  private shoreNear = 0
   private waterfallNear = 0
   private match: MatchMood | null = null
   private readonly voices = new Set<AudioBufferSourceNode>()
@@ -719,6 +720,7 @@ export class GameAudio implements System {
     this.terrain?.alienBase?.silence()
     this.submergeDepth = 0
     this.lavaNear = 0
+    this.shoreNear = 0
     this.waterfallNear = 0
     this.nextSpatial = 0
     if (this.ascentAmbience) this.ascentAmbience.active = false
@@ -1514,6 +1516,7 @@ export class GameAudio implements System {
   setPlayer(vehicle:Vehicle,terrain:AudioTerrain):void {
     if (terrain !== this.terrain) {
       this.terrain?.alienBase?.silence()
+      this.shoreNear = 0
       this.ambience?.dispose(); this.ambience = undefined; this.marineAt = -Infinity
       this.lavaNear = 0; this.waterfallNear = 0; this.nextSpatial = 0; if (this.baseHumSample) this.baseHumSample.near = 0
       if (this.ascentAmbience) this.ascentAmbience.active = false
@@ -1522,6 +1525,7 @@ export class GameAudio implements System {
         this.rollingSample = undefined
         // A brush stroke (#1508) may have moved water: it is listened for again at once, and nothing playing stops.
         if (terrain.regeneratedByReshape?.()) { this.nextSpatial = 0; return }
+        this.shoreNear = 0
         this.lavaNear = 0; this.waterfallNear = 0; this.nextSpatial = 0; if (this.baseHumSample) this.baseHumSample.near = 0
         if (this.ascentAmbience) this.ascentAmbience.active = false
         this.ambience?.dispose(); this.ambience = undefined; this.marineAt = -Infinity
@@ -2316,6 +2320,7 @@ export class GameAudio implements System {
         const panner=this.context.createPanner();panner.panningModel=model;panner.distanceModel='inverse';panner.refDistance=7;panner.rolloffFactor=1.5;panner.connect(this.remoteBus!);this.remote.set(v,{panner,engine:new Engine(this.context,panner,this.engine!.noise,false),px:NaN,py:NaN,pz:NaN})
       }
       this.lavaNear=this.terrain?lavaProximity(this.terrain,this.position):0
+      this.shoreNear = this.enabled && biomeSoundscapes.value ? coastProximity(this.terrain, this.position) : 0
       this.waterfallNear=this.terrain?.waterfallProximity?.(this.position)??0
       const hum=this.baseHumSample??=newBaseHumSample()
       if(this.terrain?.spaceBaseHum)this.terrain.spaceBaseHum(this.position,hum);else hum.near=0
@@ -2425,6 +2430,9 @@ export class GameAudio implements System {
     const wind=this.weatherWind!.update(this.position,this.rotation,now,this.enabled&&submerged<=0,density,cav.enclosure,worldExtras.ascent,this.worldSize())
     const biome = recipeIdForLook(params.get('terrain.look')?.value) ?? undefined
     const biomeBedGain = this.score?.soundscape?.ambienceGain ?? 0.7
+    this.biomeAmbience?.updateSurf?.(this.master!, now, this.position.x, this.position.z,
+      this.enabled && biomeSoundscapes.value && biome ? this.shoreNear * (1 - cav.enclosure) : 0,
+      submerged, worldVolume.value * this.duck() * transmission, underwaterAmbience.value)
     this.biomeAmbience?.update(this.enabled && biomeSoundscapes.value && biome ? biome : 'lobby', m.altitude ?? 0, submerged, wind, this.enabled && biomeSoundscapes.value, biomeBedGain, now)
     if (this.planetaryBeds) {
       const pi = this.planetaryBedInput
