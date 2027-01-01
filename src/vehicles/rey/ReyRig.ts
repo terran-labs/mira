@@ -253,6 +253,10 @@ export class ReyRig {
     return energy
   }
 
+  setFlashlight(strength: number): void {
+    for (const { sculpt } of this.views) sculpt.setFlashlight(strength)
+  }
+
   setCollarLight(value: number): void {
     const strength = Number.isFinite(value) ? T.MathUtils.clamp(value, 0, 1) : 0
     if (strength === this.light) return

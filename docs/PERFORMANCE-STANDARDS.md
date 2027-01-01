@@ -1025,6 +1025,10 @@ pass (issues #398 and #399, 6 December 2026).
 
 Rey's rebreather (#1849) uses one merged opaque mesh at close range. Breath puffs use the existing underwater bubble batch, which registers below the water surface and warms under cover.
 
+Rey shares one forward walker ray between his spotlight and fallback pool when it is
+dark and he is clear of climbing contact (#2015). Daylight and climbing skip the ray.
+The lens uses the existing material. Frame cost has not been measured.
+
 Headlights in a cave (#1227, 25 December 2026; `src/vehicles/effects/pools.ts`,
 `src/world/terrain/caves/lampCave.ts`): where the level draws a ground pool in place of real
 lamps, the pool in a cave lies on the cave's floor, in the same mesh, material and draw as every

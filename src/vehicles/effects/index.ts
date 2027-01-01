@@ -1,4 +1,5 @@
-import { headlightLevel } from '../../world/headlightDaylight'
+import { caveToHeadlights, headlightLevel } from '../../world/headlightDaylight'
+import type { Rey } from '../rey/Rey'
 import { hourWhere } from '../../world/sky/hourWhere'
 import { coldLampGain } from '../../world/coldAir'
 import { params } from '../../../shared/params'
@@ -669,8 +670,7 @@ class EffectWorld implements System {
     const list=this.vehicleList
     this.maxConeLevel=0
     for(let i=0;i<list.length;i++){
-      list[i].fade.sample(lightDt)
-      list[i].coneFade.sample(lightDt)
+      list[i].sampleLights(lightDt)
       list[i].update(dt, drawDistSq, rateScale, lavaRateScale, nightRamp)
       this.maxConeLevel=Math.max(this.maxConeLevel,list[i].coneLevel)
     }
@@ -849,6 +849,8 @@ class VehicleEffects {
   private readonly headlightRig?:HeadlightRig
   readonly fade:HeadlightFade
   readonly coneFade:HeadlightFade
+  private readonly rey?: Rey & { readonly headlightAnchor?: T.Object3D }
+  private reyLevel = 0
   coneLevel=0
   private readonly ownsSpots:boolean
   // Last tyre mark and wing tip positions, kept in place; the flags say which are live.
@@ -941,8 +943,10 @@ class VehicleEffects {
     this.wheelSlots=Math.min(MARK_WHEELS,(vehicle as EffectsVehicle).getWheelEffects?.().length??0)
     this.wheeled=this.wheelSlots>0
     this.snow=Array.from({length:Math.max(2,this.wheelSlots)},()=>new SnowSpray())
+    if(vehicle.kind==='rey' && 'flashlightClearance' in vehicle)this.rey=vehicle as Rey
     this.fade=new HeadlightFade(()=>world.game.frames??-1,()=>headlightsEnabled.value?this.headlightDarkness():0)
-    this.coneFade=new HeadlightFade(()=>world.game.frames??-1,()=>(headlightsEnabled.value||headlightCones.value>0||lightTwilightReadability.value>0)?this.headlightDarkness():0)
+    this.coneFade=new HeadlightFade(()=>world.game.frames??-1,()=>this.rey?this.reyLevel:
+      (headlightsEnabled.value||headlightCones.value>0||lightTwilightReadability.value>0)?this.headlightDarkness():0)
     vehicle.object.userData.headlightFade=this.coneFade
     this.root.name='Vehicle effects';vehicle.object.add(this.root);this.lastPosition.copy(vehicle.object.position);this.lastTeleportSeq=vehicle.teleportSeq??0
     // Hovercraft points are for the generated Lowwing body (hovergen h4-low), from its lead: lamps
@@ -1011,8 +1015,37 @@ class VehicleEffects {
     }
     this.events.addEventListener('tileshift',this.onTileShift)
   }
+  /** Sample once for both the real lamp and the low quality ground pool. */
+  sampleLights(dt:number){
+    if(this.rey)this.reyLevel=this.flashlightTarget()
+    this.fade.sample(dt)
+    this.coneFade.sample(dt)
+    if(this.rey){
+      // If both fade durations are zero, keep the cutoff instead of falling back to scene night.
+      this.fade.value??=headlightsEnabled.value?this.reyLevel:0
+      this.coneFade.value??=this.reyLevel
+      this.rey.rig.setFlashlight(headlightBrightness.value>0?this.coneFade.value:0)
+    }
+  }
+  private flashlightTarget():number {
+    const rey=this.rey
+    if(!rey||rey.zorbed||rey.object.userData.transferring===true)return 0
+    if(!headlightsEnabled.value&&lightTwilightReadability.value<=0)return 0
+    const scene=this.world.game.scene
+    const pose=lampPoseFor(rey.kind)
+    const origin=rey.headlightAnchor?.getWorldPosition(coneOrigin) ??
+      coneOrigin.set(0,pose.y,pose.z).applyQuaternion(rey.object.quaternion).add(rey.object.position)
+    const {x,y,z}=origin
+    let dark=scene.userData.outdoorHeadlightLevel??headlightLevel(scene)
+    if(dark<1){
+      const inside=this.terrain.isInsideEnclosureAt?.(x,y,z)??this.terrain.isInsideCavernAt?.(x,y,z)
+      dark=inside?1:Math.max(dark,caveToHeadlights(skyAccessHere(x,y,z)),underwaterAmount(this.lampWaterDepth(x,y,z)))
+    }
+    return dark>0?dark*rey.flashlightClearance(origin):0
+  }
   /** Snap SpotLight attachment and fade behind a covered quality veil so lights attach before pipeline discovery. */
   syncHeadlightAttachmentImmediate(){
+    if(this.rey)this.reyLevel=this.flashlightTarget()
     const on = headlightsEnabled.value
     const level = on ? this.headlightDarkness() : 0
     this.fade.snap(level)
@@ -1029,6 +1062,7 @@ class VehicleEffects {
   }
   /** Darkness at the lamps, not at the spectator's camera. */
   private headlightDarkness():number {
+    if(this.rey)return this.reyLevel
     if(this.vehicle.zorbed)return 0
     const night=headlightLevel(this.world.game.scene)
     if(night>=1)return 1
