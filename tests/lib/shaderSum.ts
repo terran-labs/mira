@@ -15,7 +15,7 @@ const OPERATORS: Record<string, (a: number, b: number) => number> = {
   '<': (a, b) => +(a < b), '>': (a, b) => +(a > b), '<=': (a, b) => +(a <= b), '>=': (a, b) => +(a >= b), '&&': (a, b) => a && b, '||': (a, b) => a || b,
 }
 const METHODS: Record<string, (...v: number[]) => number> = {
-  max: Math.max, min: Math.min, sqrt: Math.sqrt, abs: Math.abs, sin: Math.sin, cos: Math.cos,
+  max: Math.max, min: Math.min, sqrt: Math.sqrt, abs: Math.abs, floor: Math.floor, sin: Math.sin, cos: Math.cos,
   pow: Math.pow, negate: v => -v, oneMinus: v => 1 - v, clamp: (v, low = 0, high = 1) => Math.min(high, Math.max(low, v)),
   mix: (a, b, t) => a + (b - a) * t,
   smoothstep: (low, high, x) => { const t = clamp((x - low) / (high - low)); return t * t * (3 - 2 * t) },
@@ -44,6 +44,13 @@ export function sumOf(node: N, known: Known = new Map()): number[] {
   const sum = (part: N) => sumOf(part, known)
   if (node.isUniformNode) node.update?.(FRAME)
   if (node.isConstNode || node.isUniformNode) return typeof node.value === 'number' ? [node.value] : node.value.toArray()
+  if (node.node?.type === 'UniformArrayNode') {
+    const list = node.node
+    list.value ??= [] // its update copies into a buffer that only a built shader has
+    list.update(FRAME)
+    const one = list.array[sum(node.indexNode)[0]]
+    return typeof one === 'number' ? [one] : one.toArray()
+  }
   if (node.isVarNode) { const value = sum(node.node); known.set(node, value); return value }
   if (node.type === 'ConvertNode') return sum(node.node)
   if (node.isSplitNode || node.type === 'SplitNode') { const from = sum(node.node); return [...node.components as string].map(c => from['xyzwrgba'.indexOf(c) % 4]) }

@@ -67,6 +67,10 @@ interface Route {
 }
 const routes: Record<string, Route> = {
   'the public world on offer': { world: ['volcanic', pub('volcanic'), 2, 'public'] },
+  'the public room replaced the first preview before the tap': {
+    lobby: l => l.previews.show('public-volcanic', { seed: 982014, nameSeed: 982014 }),
+    world: ['volcanic', 982014, 2, 'public'],
+  },
   'a planet card': { tap: card('ice'), world: ['ice', pub('ice'), 2, 'public'] },
   'the Alpine card': { tap: card('alpine'), world: ['alpine', pub('alpine'), 2, 'public'] },
   'an Alpine that is not the public one': { tap: card('alpine', 9001, 9002), world: ['alpine', 9001, 2, 'own'] },

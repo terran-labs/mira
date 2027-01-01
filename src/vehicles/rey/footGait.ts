@@ -1,4 +1,5 @@
 import { Quaternion, Vector3 } from 'three/webgpu'
+import type { NpcContact } from '../../world/npcContact'
 import { REY_REST_HEIGHT, reyGaitLift, reyGaitStep, reyWalkSpeed } from './params'
 
 export interface ReyGroundContact {
@@ -97,6 +98,9 @@ export class ReyFootGait {
   private readonly heel = contact()
   private readonly toe = contact()
   private readonly turnout = new Vector3()
+  private closingFirst?: ReyGaitFoot
+  private steppingBack = false
+  private readonly closingRoot = new Vector3()
   private pivotFoot?: ReyGaitFoot
   private pivotTime = 0
   private readonly pivotFacing = new Vector3()
@@ -114,6 +118,7 @@ export class ReyFootGait {
   get handingOffUphill(): boolean { return this.uphillSwing !== undefined }
 
   reset(): void {
+    this.closingFirst = undefined
     this.left.pitch = this.right.pitch = 0
     this.pivotFoot = undefined
     this.ready = false
@@ -506,8 +511,32 @@ export class ReyFootGait {
     this.phase = this.cycle * TAU
   }
 
+  /** The embrace has a fixed deadline. Finish one boot at a time, starting
+   * with the free or trailing one. Keep each landing until the step back. */
+  private closeStep(foot: ReyGaitFoot, u: number, rotation: Quaternion, probe?: ReyTerrainProbe) {
+    const progress = Math.max(0, Math.min(1, u))
+    if (!progress || (progress === 1 && foot.planted)) return
+    // Keep the takeoff inside the leg's reach as the weight transfers.
+    // Dropping that constraint at toe-off pops the hips up in one frame.
+    if (foot.takeoffPhase === undefined) foot.beginSwing()
+    const hit = this.sample(foot, this.closingRoot, rotation, 0, probe)
+    foot.sole.point.lerpVectors(foot.takeoff, this.terrain.point, smooth(progress))
+    foot.sole.point.y += reyGaitLift.value * Math.sin(Math.PI * progress)
+    foot.sole.normal.lerp(this.terrain.normal, progress).normalize()
+    foot.facing.lerp(this.forward, progress).normalize()
+    foot.pitch *= 1 - progress
+    foot.planted = hit && progress === 1
+    if (foot.planted) {
+      foot.resetTakeoff()
+      this.footfalls++
+      this.footfall.side = foot.side
+      this.footfall.point.copy(foot.sole.point)
+      this.footfall.facing.copy(foot.facing)
+    }
+  }
+
   update(dt: number, speed: number, root: Vector3, rotation: Quaternion, probe: ReyTerrainProbe | undefined,
-    forwardSpeed: number, lateralSpeed: number): void {
+    forwardSpeed: number, lateralSpeed: number, greeting = false, contact?: NpcContact): void {
     this.forward.set(0, 0, -1).applyQuaternion(rotation).setY(0).normalize()
     this.rootStep.subVectors(root, this.previous)
     const translation = Math.hypot(this.rootStep.x, this.rootStep.z)
@@ -535,6 +564,35 @@ export class ReyFootGait {
     }
     this.hadTerrainProbe = probe !== undefined
 
+    const hug = contact?.hug ?? 0
+    if (contact && hug && !reseat) {
+      // Plan fresh steps back to the capsule on set-down. The approach
+      // can end mid-swing, so replaying its takeoff could leave a foot up.
+      if (!this.closingFirst || (!this.steppingBack && contact.lift > 0)) {
+        this.steppingBack = contact.lift > 0
+        const support = this.closingFirst ?? this.leadingPlant()
+        this.closingFirst = support === this.left ? this.right : this.left
+        // A render frame can cross touchdown and lift together.
+        if (this.steppingBack && this.closingFirst.takeoffPhase !== undefined) {
+          this.closeStep(this.closingFirst, 1, rotation, probe)
+        }
+        this.closingRoot.copy(root).addScaledVector(contact.embrace, this.steppingBack ? -1 : 1 / hug - 1).setY(root.y)
+        for (const foot of [this.left, this.right]) {
+          foot.resetTakeoff()
+          foot.stance = foot.swung = false
+        }
+        this.moving = false
+        this.uphillSwing = this.pivotFoot = undefined
+      }
+      const second = this.closingFirst === this.left ? this.right : this.left
+      const phase = 2 * (this.steppingBack ? 1 - hug : hug)
+      // Leave a brief double support at each handoff, including set-down.
+      this.closeStep(this.closingFirst, phase / .95, rotation, probe)
+      this.closeStep(second, (phase - 1) / .95, rotation, probe)
+      return
+    }
+    this.closingFirst = undefined
+
     const effort = smooth(Math.max(0, Math.min(1, (speed - reyWalkSpeed.value) / 4.6)))
     this.runBlend += (effort - this.runBlend) * (reseat ? 1 : 1 - Math.exp(-10 * dt))
     if (speed < 0.22 && (reseat || translation <= dt * 0.22)) {
@@ -552,7 +610,10 @@ export class ReyFootGait {
     // at a jog. Lengthen the airborne part instead of speeding up the feet.
     const climbing = this.climbGrade(this.leadingPlant()) > .25
     const maxCadence = climbing ? 5.8 - run * 1.5 : 1.68 + Math.min(2.64, .30 * speed + .62 * this.runBlend)
-    const cycleLength = 2 * Math.max(reyGaitStep.value, speed / maxCadence)
+    // Shorten steps on the slow approach instead of hanging a foot in
+    // the air for a full second as the walker brakes to a stop.
+    const step = greeting ? Math.min(reyGaitStep.value, Math.max(.22, speed * .5)) : reyGaitStep.value
+    const cycleLength = 2 * Math.max(step, speed / maxCadence)
     this.sideways = Math.min(1, Math.abs(this.forward.x * this.direction.z - this.forward.z * this.direction.x))
     const span = Math.min(SUPPORT_TRAVEL - this.sideways * 0.08, cycleLength * 0.54)
     const duty = span / cycleLength

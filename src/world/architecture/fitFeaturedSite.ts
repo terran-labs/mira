@@ -1,3 +1,4 @@
+import { fireRegionAt } from '../terrain/fireRegions'
 import { buildArrivalCourtPlan, type CourtPart } from './arrivalCourt'
 import { fitHarbourSite } from './harbourSite'
 import { generateWorldSpaceBase } from './archetypes'
@@ -145,6 +146,19 @@ function worldShelves(sampler: HeightSampler, clear: (x: number, z: number) => b
         if (!clear(u, v)) score += 16
         score += Math.min(15, Math.abs(sampler.heightAt(u, v) - y))
       }
+      // On Fire prefer a ridge facing a reachable crossing. A level
+      // coastal table would otherwise beat almost every inland site.
+      if (sampler.data.fireRegions) {
+        const { ridge } = fireRegionAt(sampler.data, x, z)
+        let nearest = size * size
+        for (const river of sampler.data.lava.rivers) {
+          for (let i = 0; i < river.points.length; i += 4) {
+            const p = river.points[i]
+            nearest = Math.min(nearest, (p.x - x) ** 2 + (p.z - z) ** 2)
+          }
+        }
+        score += 115 * (1 - ridge) + .55 * Math.max(0, Math.sqrt(nearest) - 260)
+      }
       sites.push({ x, z, score: toMillimetre(score) })
     }
   }
@@ -194,21 +208,33 @@ function broadPoses(
     if (i % 64 === 0) working?.()
     if (!reach(x, z)) continue
     const y = sampler.heightAt(x, z), here: typeof poses = []
-    for (const { yaw, lanes, roads } of turned) {
+    heading: for (const { yaw, lanes, roads } of turned) {
       let over = 0, under = 0
-      const level = (p: Turned, most: number, least: number) => {
+      // Neither extreme can shrink. Leave a millimetre for rounding ties.
+      const limit = here.length === 4 ? here[3].score + .001 - Math.max(0, -y) : Infinity
+      // Test heights first. A pose outside the best four on this shelf
+      // cannot win a tie, so it needs no road and liquid checks.
+      for (const points of [lanes, roads]) for (const p of points) {
         const rise = sampler.heightAt(x + p[0] + p[1], z - p[2] + p[3]) - y
+        if (points === lanes ? Math.abs(rise) > LANE_RISE : rise > ROAD_RISE) continue heading
         over = Math.max(over, rise)
         under = Math.max(under, -rise)
-        return rise <= most && rise >= least
+        if (over + under * .5 > limit) continue heading
       }
-      // Heights first: asking about roads and liquids costs far more.
-      if (!lanes.every(p => level(p, LANE_RISE, -LANE_RISE)) || !roads.every(p => level(p, ROAD_RISE, -Infinity))) continue
+      const score = toMillimetre(over + under * 0.5 + Math.max(0, -y))
+      if (here.length === 4 && score >= here[3].score) continue
       const free = (p: Turned) => clear(x + p[0] + p[1], z - p[2] + p[3])
-      if (lanes.every(free) && roads.every(free)) here.push({ x, z, yaw, score: toMillimetre(over + under * 0.5 + Math.max(0, -y)) })
+      if (!lanes.every(free) || !roads.every(free)) continue
+      here.push({ x, z, yaw, score })
+      here.sort((a, b) => a.score - b.score)
+      if (here.length > 4) here.pop()
     }
     // A few from each place, or a hundred turns of one good shelf would crowd out the next.
-    poses.push(...here.sort((a, b) => a.score - b.score).slice(0, 4))
+    if (sampler.data.fireRegions) {
+      const { ridge } = fireRegionAt(sampler.data, x, z)
+      for (const p of here) p.score = toMillimetre(p.score + 12 * (1 - ridge))
+    }
+    poses.push(...here)
   }
   return poses.sort((a, b) => a.score - b.score).slice(0, BROAD_POSES)
 }
@@ -273,8 +299,9 @@ export function fitFeaturedSite(
   const shelvesHere = () => shelved ??= worldShelves(sampler, clear, line)
   const reachHere = () => reached ??= groundFromPad(data, sea)
   const levelDistrict = regularCore && layDistrict(regularCore, design)
+  const finish = new WeakMap<SpaceBasePlan, () => SpaceBasePlan>()
   const expand = (base: SpaceBasePlan, groundY: (x: number, z: number) => number) =>
-    fitSpaceBaseDistrict(base, design, groundY, base === regularCore && levelDistrict || undefined)
+    fitSpaceBaseDistrict(base, design, groundY, base === regularCore && levelDistrict || undefined, finish)
   // Asked of the ground as the base would leave it: its own banks can close the only way to its landing.
   const joins = ({ grade, at = grade.landing }: { grade: SiteGrade; at?: { x: number; z: number } }): boolean => {
     const graded = { ...data, heights: data.heights.slice() }
@@ -289,7 +316,7 @@ export function fitFeaturedSite(
     const { cx: x, cz: z, y } = placed.grade
     applySiteGrade(data, placed.grade)
     const plan: SpaceBasePlan = {
-      ...placed.plan,
+      ...(finish.get(placed.plan)?.() ?? placed.plan),
       avenueTerrainGrid: { baseX: x + data.size / 2, baseZ: z + data.size / 2, yaw, cell: data.cell },
     }
     return { data, sampler, core, plan, x, y, z, yaw, grade: placed.grade, spots: placed.spots, joined, instead, terrace: undefined as { x: number; z: number; r: number } | undefined }

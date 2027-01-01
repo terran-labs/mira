@@ -37,7 +37,7 @@ import { panningModel } from '../params'
 import { PART_CALL, PART_PULSE, callerOf, degreeHz, hashU, sings, songNotes, sungNote, tribeOf, type SongNote, type SungNote, type Tribe } from './compose'
 import { songCircle, songDrone, songMaxVoices, songPulse, songRange, songVolume } from './params'
 import { YETI } from './people'
-import type { SongCircle } from './stage'
+import { vocalCircle, type SongCircle } from './stage'
 
 /** Voices built. `audio.songVoices` chooses how many of them are used. */
 export const POOL = 12
@@ -334,14 +334,11 @@ export class SongVoice {
     let circle: SongCircle | undefined, best = range * range, bx = 0, bz = 0
     for (let i = 0; i < circles.length; i++) {
       const c = circles[i]
-      if (!c.burning || !c.singers.length) continue
+      if (!vocalCircle(c)) continue
       const x = worldSize > 0 ? nearestImage(c.fire.x, lx, worldSize) : c.fire.x
       const z = worldSize > 0 ? nearestImage(c.fire.z, lz, worldSize) : c.fire.z
       const dx = x - lx, dy = c.fire.y - ly, dz = z - lz, d2 = dx * dx + dy * dy + dz * dz
       if (!(d2 < best)) continue
-      let seated = false
-      for (let k = 0; k < c.singers.length; k++) if (c.singers[k].seated) { seated = true; break }
-      if (!seated) continue
       circle = c; best = d2; bx = x; bz = z
     }
     if (!circle) return this.quiet(now)

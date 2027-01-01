@@ -18,11 +18,11 @@ import { planetLabelText } from '../../src/ui/Shell'
 import { glowColour } from '../../src/ui/galaxy/hoverGlow'
 
 describe('#698 / #1097 Rift (formerly Mars) as primary orbiting planet in the lobby', () => {
-  it('shows Rift on the sixth orbit with warm terracotta accent, invented name, and accurate orbit copy', () => {
+  it('shows Rift on the third orbit with warm terracotta accent, invented name, and accurate orbit copy', () => {
     const orbit = lobbyOrbitPlanets()
     expect(orbit.some(p => p.id === 'ares')).toBe(true)
     const primaries = orbit.filter(p => !p.body?.parent).sort((a, b) => (b.body?.heat ?? 0.5) - (a.body?.heat ?? 0.5))
-    expect(primaries.findIndex(p => p.id === 'ares')).toBe(5)
+    expect(primaries.findIndex(p => p.id === 'ares')).toBe(2)
 
     const rift = planetById('ares')!
     expect(rift.label).toBe('Rift')
@@ -36,7 +36,7 @@ describe('#698 / #1097 Rift (formerly Mars) as primary orbiting planet in the lo
     const card = planetCardById('ares')!
     expect(card.name).toBe('Rift')
     expect(card.accent).toBe(rift.accent)
-    expect(card.history).toMatch(/sixth world out/i)
+    expect(card.history).toMatch(/third world out/i)
     expect(card.history).not.toMatch(/fourth world out/i)
 
     // Lobby glow reads warm terracotta/ochre (red > green > blue, brightly lifted).

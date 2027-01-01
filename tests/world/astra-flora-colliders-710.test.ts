@@ -271,16 +271,6 @@ describe('Astra biome flora colliders and jointed springs (#710, #802)', () => {
       expect(body.translation().x, 'vehicle must not ghost through Fire Araucaria trunk').toBeLessThan(pine!.x + 1.5)
       world.removeRigidBody(body)
 
-      // A bumper should feel the tree fern before it reaches the rigid core.
-      const fern = records.find(r => r.p.kind === 'fern')!
-      const f = fern.p
-      const bumper = makeDynamicVehicle(world, f.x, f.y + 1, f.z + 1.9 + 0.55 * f.scale, 0, 0)
-      world.step()
-      physics.stepSprings(bumper, 1 / 60)
-      expect(bumper.linvel().z).toBeGreaterThan(0)
-      expect(fern.tilt.w).toBeLessThan(1)
-      world.removeRigidBody(bumper)
-
       const cycadBody = makeDynamicVehicle(world, cycad!.x - 3.0, cycad!.y + 1.0, cycad!.z, 10, 0)
       for (let i = 0; i < 30; i++) {
         physics.stepSprings(cycadBody, 1 / 60)
@@ -295,6 +285,24 @@ describe('Astra biome flora colliders and jointed springs (#710, #802)', () => {
       world.removeRigidBody(cycadBody)
     } finally {
       physics.dispose()
+    }
+    expect(world.colliders.len()).toBe(0)
+    expect(world.bodies.len()).toBe(0)
+
+    // Measure one fern's push on the front bumper. In the full stand a
+    // second stem can press on the rear bumper at the same time.
+    const fern = { p: sites.find(s => s.kind === 'fern')!, tilt: new THREE.Quaternion() }
+    const single = buildFireFloraPhysics([fern], geos, world, data.size)
+    try {
+      const f = fern.p
+      const bumper = makeDynamicVehicle(world, f.x, f.y + 1, f.z + 1.9 + 0.55 * f.scale, 0, 0)
+      world.step()
+      single.stepSprings(bumper, 1 / 60)
+      expect(bumper.linvel().z).toBeGreaterThan(0)
+      expect(fern.tilt.w).toBeLessThan(1)
+      world.removeRigidBody(bumper)
+    } finally {
+      single.dispose()
       for (const g of geos) g.dispose()
     }
     expect(world.colliders.len()).toBe(0)

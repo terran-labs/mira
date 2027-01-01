@@ -8,6 +8,7 @@ import * as THREE from 'three/webgpu'
 import type RAPIER from '@dimforge/rapier3d-compat'
 import type { System } from '../../src/core/Game'
 import { roomSeconds } from '../../src/core/clock'
+import { hashString } from '../../src/bots/random'
 import { LINK_POSE_CLEAR, LINK_POSE_FAR, LINK_POSE_HULL, linkCameraHold } from '../../src/core/linkCamera'
 import { CROWD_LENS, MEET, MEET_ANIMALS, MEET_BERTH, MEET_CAMERA_BACK, MEET_CAMERA_UP, MEET_LATER, MEET_LEAST, MEET_LENS, MEET_NEAREST, MEET_SMALL, MEET_STAY, meetFind, memberOf, meetPlain, meetReply, meetSteps, meetThrough, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
 import { createCast } from '../../src/world/creatures/cast'
@@ -751,7 +752,13 @@ describe('a link to an animal', () => {
 
   // Twelve who opened one link in the same second and had all heard of each other looked once more as their covers lifted, and all
   // twelve were given one place. So were two who had heard of a third and not of each other (25 December 2026, #1274).
-  // Only those who open the same link can meet, so each animal is asked about once, at a moment of its own, on its own planet.
+  // Keep each link's moment and screen order stable when another animal enters or leaves the registry.
+  // The two Elk cases straddle the removal of Dust Skimmers, which exposed three missing views.
+  const visits = MEET_ANIMALS.flatMap(name => {
+    const moments = new Set(name === 'elk' ? [0, 1] : [])
+    moments.add(hashString(name) % 6)
+    return [...moments].map(i => [name, 10, i] as const)
+  })
   const moved = { lost: 0, asked: 0 }
   it.each([...new Set(MEET_ANIMALS.map(name => MEET[name].planet))])('gives no two who open one link within a second the same place, whoever has heard of whom, on %s', planet => {
     const hour = sunTimeOfDay.value, epoch = sunDayEpoch.value, wrong: string[] = []
@@ -759,7 +766,7 @@ describe('a link to an animal', () => {
     const shapes = [1.6, 390 / 844]
     try {
       const { fauna, ground, size } = worldOf(planet)
-      for (const [name, at, i] of [['yeti', undefined, 0], ...MEET_ANIMALS.map((one, which) => [one, 10, which % 6] as const)] as const) {
+      for (const [name, at, i] of [['yeti', undefined, 0], ...visits] as const) {
         if (MEET[name].planet !== planet) continue
         const ask = (t: number, who: string = name) => fauna!.whereabouts(who, t)
         sunTimeOfDay.value = planetHourFor(ask(T)!.x, size, at ?? ask(T)!.about!().hour!, T); sunDayEpoch.value = T
@@ -780,6 +787,7 @@ describe('a link to an animal', () => {
         apart(cars, 'nobody heard from')
         // Nor is the animal's picture the price of it.
         const blind = cars[0]?.pose ? cars.filter(car => car && !car.pose).length : 0
+        if (name === 'elk') cars.forEach((car, slot) => { if (!car?.pose) wrong.push(`${say}: no picture for visitor ${slot}`) })
         if (blind > (LONG_SWEEPS ? 2 : 1)) wrong.push(`${say}: ${blind} of ${slotCount} without the picture the first one has`)
         const there = (but: number) => cars.filter((car, other): car is NonNullable<typeof car> => !!car && other !== but)
         // Eleven seconds on every cover lifts in one instant, with word of where everybody is.

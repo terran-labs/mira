@@ -7,6 +7,7 @@ import { breathe, hurry, workBesideMotion } from '../core/sliced'
 import type { CoveredWarm, Game } from '../core/Game'
 import { KEEP_SPECIAL_ON_EXIT } from '../core/Input'
 import { coverPose } from '../core/coveredFleet'
+import { needsVehicleModel } from './available'
 import { loadCyberShape } from './cyber/stockBase'
 import { downloadOmegaShape, loadOmegaShape } from './omega/stockBase'
 import { warmAlternateTreads } from './treadWarm'
@@ -226,6 +227,7 @@ export function createVehicleSwapper(
   slot: PlayerSlot,
   attach?: (vehicle: Vehicle) => () => void,
   drawParkedRide?: (root: THREE.Object3D, draw: () => void) => void,
+  deferOmegaUntilCovered = false,
 ): VehicleSwapper {
   const lights = [0,1].map(() => new HeadlightSpot(new THREE.Color(1,.9965517,.875),0,50,Math.PI/6,.45,2))
   const attachEffects = attach ?? ((vehicle: Vehicle) => attachVehicleEffects(game, terrain, vehicle, { local: true, spots: lights }))
@@ -262,13 +264,14 @@ export function createVehicleSwapper(
   // Read live from isVehicleSelectable so cold entry warms Cyber and Omega for every player while the
   // truck setting is enabled (#450), skips admin-only Rey for non-admins, and still warms it for
   // authenticated creator sessions; a remote admin's Rey renders via isVehicleAvailable (#151).
-  const entryWarmKinds = () => (['jet', 'hovercraft', 'tank', 'cyber', 'omega', 'rey', 'buggy'] as const).filter(isVehicleSelectable)
+  const entryWarmKinds = () => (['jet', 'hovercraft', 'tank', 'cyber', 'omega', 'rey', 'buggy'] as const)
+    .filter(kind => !(deferOmegaUntilCovered && kind === 'omega') && isVehicleSelectable(kind))
   const warmStats = {
     pending: true, current: null as string | null, get active() { return slot.current },
   }
   game.scene.userData.playerVehicleCache = warmStats
   let warming: Promise<void> | null = null
-  /** The parked trucks being made under the cover, one a turn (prefetchEntryFleet). */
+  /** The parked fleet being made under the cover, one vehicle per turn. */
   let building: Promise<void> | null = null
   let treadsWarmed = false
 
@@ -323,7 +326,7 @@ export function createVehicleSwapper(
     warmStats.pending = true
     try {
       finishNow(slot.current)
-      const entries = entryWarmEntries()
+      const entries = entryWarmEntries().filter(({ kind }) => !warm.lobby || !needsVehicleModel(kind))
       // Kick off all missing entry vehicles up front so GLB-backed skins (cyber, omega) fetch and
       // parse concurrently rather than serializing one network request per loop iteration. Each takes a
       // turn of its own: made in one go they held the page, and the cloud over it, for all of them (#866).
@@ -648,18 +651,22 @@ export function createVehicleSwapper(
       // the truck's own load, which asks again.
       if (wanted('omega')) void downloadOmegaShape(0).then(() => loadOmegaShape(0)).then(() => whole('omega')).catch(() => {})
     },
-    prefetchEntryFleet() {
+    prefetchEntryFleet(phase) {
       if (disposed) return
+      deferOmegaUntilCovered = false
       workBesideMotion(false)
       const kinds = entryWarmKinds()
-      // Prepare both selectable trucks while entry warms the rest of the fleet. Only under the cover: a vehicle's
-      // constructor cannot pause, so the dive makes no more than the shapes (#866).
+      // Only the trucks need a head start for their bodies to load. Let the
+      // room join and the ground request go first, then use the turns between
+      // world draws for the other constructors. Staging fills any gaps (#1647).
       building ??= (async () => {
-        for (const kind of ['cyber', 'omega'] as const) {
+        const trucks = ['cyber', 'omega'] as const
+        const order = phase === 'world' ? new Set([...trucks, ...kinds]) : trucks
+        for (const kind of order) {
           if (!kinds.includes(kind) || cache.has(cacheKey(kind, 0))) continue
           await breathe()
-          if (disposed) return
-          ensureParkedVehicle(kind, 0)
+          if (disposed || warming) return
+          if (isVehicleSelectable(kind)) ensureParkedVehicle(kind, 0)
         }
       })().finally(() => { building = null })
     },

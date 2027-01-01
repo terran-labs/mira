@@ -9,6 +9,8 @@ export interface ContactPartner {
   shoulder: T.Object3D
   reach: number
   contact?: NpcContact
+  welcome?: 'walking' | 'ready'
+  seated?: boolean
 }
 
 export function registerPartner(scene: T.Object3D, partner: ContactPartner) {
@@ -19,6 +21,15 @@ export function registerPartner(scene: T.Object3D, partner: ContactPartner) {
     approaches.delete(partner.root)
     partner.contact?.end()
     all.delete(partner)
+  }
+}
+
+/** The aisle walker keeps the invitation even when a child comes closer. */
+export function greeter(scene: T.Object3D | null, x: number, z: number) {
+  const all = scene && residents.get(scene)
+  if (all) for (const p of all) {
+    if (p.welcome && p.root.visible && p.root.parent?.visible &&
+      (x - p.root.position.x) ** 2 + (z - p.root.position.z) ** 2 < 15 ** 2) return p
   }
 }
 
@@ -43,8 +54,18 @@ export function greetingClearance(resident: T.Object3D, rig: T.Object3D, speedSq
 
 export function riderContact(rig: T.Object3D) { return riders.get(rig) }
 
+export const CUSHION_TOP = .355
+export interface HearthDelivery {
+  readonly seat: T.Vector3
+  stage: 'requested' | 'carry' | 'lower' | 'placed' | 'clear' | 'unavailable'
+}
+export const camps = new WeakSet<T.Object3D>()
+export const deliveries = new WeakMap<T.Object3D, HearthDelivery>()
+
 export const STRIKE = .46
-const END = 1.15
+const RECOIL = 1.15
+const HUG_START = .62
+export const REUNION_END = 3.85
 const smooth = T.MathUtils.smoothstep
 export class NpcContact {
   readonly meetPoint = new T.Vector3()
@@ -58,9 +79,22 @@ export class NpcContact {
   partner?: ContactPartner
   elapsed = 0
   clapped = false
-  get phase() { return this.elapsed / END }
-  get weight() { return smooth(this.elapsed, 0, .27) * (1 - smooth(this.elapsed, .62, END)) }
-  get hop() { return .14 * smooth(this.elapsed, .32, STRIKE) * (1 - smooth(this.elapsed, .5, .73)) }
+  skipHighFive = false
+  get contactSeconds() { return this.elapsed - (this.skipHighFive ? HUG_START : 0) }
+  get embraces() { return (this.skipHighFive || this.clapped) && this.partner && !this.partner.seated && this.partner.reach >= .95 }
+  get duration() { return this.embraces ? REUNION_END : RECOIL }
+  get phase() { return this.elapsed / this.duration }
+  get weight() { return this.skipHighFive ? 0 : smooth(this.elapsed, 0, .27) * (1 - smooth(this.elapsed, .62, RECOIL)) }
+  get hug() {
+    return this.embraces ? smooth(this.elapsed, HUG_START, 1.31) * (1 - smooth(this.elapsed, 3.16, REUNION_END)) : 0
+  }
+  get lift() {
+    return this.embraces ? .42 * smooth(this.elapsed, 1.31, 1.66) * (1 - smooth(this.elapsed, 2.86, 3.16)) : 0
+  }
+  // Close the last part of the gap in the render pose. Keep the pedestrian
+  // capsule grounded so input can interrupt the gesture at any time.
+  readonly embrace = new T.Vector3()
+  get hop() { return this.skipHighFive ? 0 : .14 * smooth(this.elapsed, .32, STRIKE) * (1 - smooth(this.elapsed, .5, .73)) }
   get nod() { return .19 * Math.sin(Math.PI * smooth(this.elapsed, .63, 1.06)) }
   get pullback() {
     const strike = T.MathUtils.clamp((this.elapsed - .32) / .14, 0, 1)
@@ -75,14 +109,15 @@ export class NpcContact {
     if (rig && this.visitorAt) approaches.set(this.visitorAt, rig)
   }
 
-  begin(rig: T.Object3D, partner: ContactPartner) {
+  begin(rig: T.Object3D, partner: ContactPartner, skipHighFive = false) {
     this.end()
     this.approach(rig, partner)
     this.rig = rig
     riders.set(rig, this)
     this.partner = partner
     partner.contact = this
-    this.elapsed = 0
+    this.skipHighFive = skipHighFive
+    this.elapsed = skipHighFive ? HUG_START : 0
     this.clapped = false
   }
 
@@ -99,16 +134,23 @@ export class NpcContact {
   step(dt: number, shoulder: T.Object3D) {
     const p = this.partner
     if (!p || !this.rig) return
-    this.elapsed = Math.min(END, this.elapsed + dt)
+    this.elapsed = Math.min(this.duration, this.elapsed + dt)
     this.rig.getWorldPosition(this.rider)
     p.root.getWorldPosition(this.other)
     const n = this.meetNormal.subVectors(this.other, this.rider)
     n.y = 0
-    if (!p.root.visible || this.elapsed >= END || n.lengthSq() > 2.1 ** 2 || n.lengthSq() < .01) {
+    if (!p.root.visible || this.elapsed >= this.duration || n.lengthSq() > 2.1 ** 2 || n.lengthSq() < .01) {
       this.end()
       return
     }
+    const gap = n.length()
     n.normalize()
+    this.embrace.copy(n).multiplyScalar(this.hug * Math.max(0, gap - .90))
+    // Put Rey's cheek beside the muzzle, leaving the scarf and chin free.
+    this.embrace.x -= n.z * .155 * this.hug
+    this.embrace.z += n.x * .155 * this.hug
+    this.embrace.y = this.lift
+    if (this.skipHighFive || this.elapsed >= RECOIL) return
     const a = shoulder.getWorldPosition(this.shoulder).addScaledVector(n, .029)
     const b = p.shoulder.getWorldPosition(this.other).addScaledVector(n, -.101 * p.reach / 1.19)
     a.y += .027

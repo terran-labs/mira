@@ -3,16 +3,20 @@ import { PAD_BURY, PAD_DECK, PAD_EDGE, PAD_Y } from './shuttle'
 import { CATCH, STAND } from './flight'
 import { parkedHeight, parkedPad, type SitePoint } from './schedule'
 import { canonical, towers, type PortSite } from './site'
+import { wrapDistance } from '../../../shared/wrap'
+import type { WorldPerson } from '../people'
 
 /** Fixed shapes only. Never sweep an arriving hull through a vehicle. */
-export function portCollision(world: RAPIER.World, site: PortSite) {
+export function portCollision(world: RAPIER.World, site: PortSite, staged = false) {
   const all: RAPIER.Collider[] = []
+  const permanent: RAPIER.Collider[] = []
   const berths: { shapes: RAPIER.Collider[]; occupied(clock: number): boolean }[] = []
   const yaw = { x: 0, y: Math.sin(site.yaw / 2), z: 0, w: Math.cos(site.yaw / 2) }
   function place(p: SitePoint, desc: RAPIER.ColliderDesc, x: number, y: number, z: number, fixed = false) {
     const q = canonical(site, { x: p.x + x, y: p.y + y, z: p.z + z })
     const shape = world.createCollider(desc.setTranslation(q.x, q.y, q.z).setRotation(yaw)
-      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setEnabled(fixed))
+      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setEnabled(fixed && !staged))
+    if (fixed && staged) permanent.push(shape)
     all.push(shape)
     return shape
   }
@@ -48,7 +52,17 @@ export function portCollision(world: RAPIER.World, site: PortSite) {
     })
   }
   let last = -1
+  const decks = [...site.pads, site.town].map(p => canonical(site, p))
+  const mounts = site.mounts.map(p => canonical(site, p))
   return {
+    occupied(v: WorldPerson) {
+      const r = v.radius ?? 0
+      // The catch arms reach 36.5 m behind the mount. Include both
+      // fixed tower feet and the shuttle deck on the town side.
+      return mounts.some(p => v.y-r <= p.y+80 && wrapDistance(v.x,v.z,p.x,p.z,site.size) <= 39+r)
+        || decks.some(p => v.y-r <= p.y+1 && wrapDistance(v.x,v.z,p.x,p.z,site.size) <= PAD_EDGE+r)
+    },
+    stand() { for (const c of permanent) c.setEnabled(true) },
     // Call before physics, independent of camera visibility. Every hold
     // starts and ends at a whole second, including across a corrected clock.
     update(clock: number) {

@@ -107,7 +107,7 @@ function readDriven(): boolean { try { return localStorage.getItem(DRIVEN_KEY) =
 function writeDriven(): void { try { localStorage.setItem(DRIVEN_KEY, '1') } catch { /* No storage: the hint returns next session. */ } }
 
 /** Each control owns its pointer so driving and tagging can happen simultaneously. */
-export interface TouchGear { attached(): boolean; letGo(): void }
+export interface TouchGear { attached(): boolean; letGo(): void; setReel(direction: 0 | 1): void }
 /** How the Tag button reaches the gear in hand (bound by the Shell; see src/ui/tagStick.ts). */
 export interface TouchTag {
   /** What a press does with the gear in hand now. */
@@ -294,7 +294,7 @@ export class TouchControls {
         }
         pointers.clear()
         if (action === 'special' && this.kind === 'rey' && wasHeld) input.external.z = 0
-        if (action === 'letOut') { if (wasHeld) this.key('keyup') }
+        if (action === 'letOut') { if (wasHeld) this.gear?.setReel(0) }
         else if (action === 'brakes') input.external[action] = false
         button.classList.remove('held')
       }
@@ -312,9 +312,9 @@ export class TouchControls {
         else if (action === 'special') input.pressSpecial()
         // The Z slot toggles the board for Rey and the ball for everyone else.
         else if (action === 'zorb') input.toggleZorb()
-        // Bungee: LET GO drops the cord; LET OUT pays it out for as long as it is held (the V key).
+        // Drive the reel directly so a touch can never trigger a keyboard shortcut.
         else if (action === 'letGo') this.gear?.letGo()
-        else if (action === 'letOut') this.key('keydown')
+        else if (action === 'letOut') this.gear?.setReel(1)
         // Flip upright, the U key: offered in BRAKE's place only while it can act (setFlipReady).
         else if (action === 'flip') input.requestFlip()
         else if (action === 'wave') input.requestWave()
@@ -748,8 +748,6 @@ export class TouchControls {
   private gear?: TouchGear
   /** The Bungee, once networking exists. Its two buttons show only while a cord is attached. */
   setGear(gear: TouchGear): void { this.gear = gear }
-  /** The Bungee reads V from the keyboard; holding LET OUT is holding V. */
-  private key(type: 'keydown' | 'keyup'): void { window.dispatchEvent(new KeyboardEvent(type, { code: 'KeyV', key: 'v' })) }
   private syncGearButton(): void {
     const button = this.gearButton
     if (!button) return

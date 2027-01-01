@@ -44,7 +44,7 @@ export interface TerrainLandmark {
   /** Personal map layer for places sharing a host category and icon. */
   feature?: 'arch' | 'inland' | 'sea' | 'grotto' | Exclude<CavernKind, 'cavern'>
   /** Search distinguishes the alien court while both bases share the map layer. */
-  baseKind?: 'alien'
+  baseKind?: 'alien' | 'spoketown'
   /** The home shares the grove icon, but has a name of its own in Search. */
   redwoodHome?: boolean
   /** Local references only. The map reads the same plans that carved these entrances. */
@@ -354,6 +354,8 @@ export interface Terrain {
    * summit tarns, oases, rivers, and spring pools ('inland'), or null on dry ground.
    */
   liquidBodyAt?(x: number, z: number): LiquidBody | null
+  /** Visible inland sheets in their current wrapped image, for the near-plane cut. */
+  visitLensWater?(visit: (mesh: THREE.Mesh, iceLine: number) => void): void
   /** A lake can use the ocean wave surface without supporting marine life. */
   isFreshwaterSea?(): boolean
   /**
@@ -454,10 +456,7 @@ export interface Terrain {
    * parameters), built or not: downloads kept out of the lobby start now, alongside the build.
    */
   beginEntry?(settings?: TerrainSettings): void
-  /**
-   * Resolves when nothing more will change the ground in view. The entry's cover asks last, once the
-   * world is built and the room has answered: a file still on its way gets a moment more, not a minute.
-   */
+  /** Let the photographs catch up for at most a second. A later file fades in during play. */
   entryGround?(): Promise<void>
   /**
    * Road centrelines of the current world, identical on every client. The arrays are

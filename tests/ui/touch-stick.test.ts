@@ -516,18 +516,8 @@ class FakeTouchElement extends EventTarget {
   }
 }
 
-class FakeKeyboardEvent extends Event {
-  readonly code: string
-  readonly key: string
-  constructor(type: string, init: { code?: string; key?: string } = {}) {
-    super(type)
-    this.code = init.code ?? ''
-    this.key = init.key ?? ''
-  }
-}
-
 describe('TouchControls held THRUST and LET OUT release invariants (#1143)', () => {
-  it('stops Cyber THRUST and sends LET OUT keyup once on lift, cancel, multi-touch release, trailing lost capture, and blur/hide', () => {
+  it('stops Cyber THRUST and stops LET OUT once on lift, cancel, multi-touch release, trailing lost capture, and blur/hide', () => {
     const win = Object.assign(new EventTarget(), {
       innerWidth: 844,
       innerHeight: 390,
@@ -545,15 +535,7 @@ describe('TouchControls held THRUST and LET OUT release invariants (#1143)', () 
       querySelectorAll: () => [],
     })
 
-    const vKeys: { type: string; code: string; key: string }[] = []
-    win.addEventListener('keydown', (e) => {
-      const k = e as KeyboardEvent
-      if (k.code === 'KeyV') vKeys.push({ type: 'keydown', code: k.code, key: k.key })
-    })
-    win.addEventListener('keyup', (e) => {
-      const k = e as KeyboardEvent
-      if (k.code === 'KeyV') vKeys.push({ type: 'keyup', code: k.code, key: k.key })
-    })
+    const reel: number[] = []
 
     vi.stubGlobal('window', win)
     vi.stubGlobal('document', doc)
@@ -565,13 +547,12 @@ describe('TouchControls held THRUST and LET OUT release invariants (#1143)', () 
     vi.stubGlobal('addEventListener', win.addEventListener.bind(win))
     vi.stubGlobal('removeEventListener', win.removeEventListener.bind(win))
     vi.stubGlobal('getComputedStyle', () => ({ paddingLeft: '0px', paddingRight: '0px', paddingTop: '0px', paddingBottom: '0px' }))
-    vi.stubGlobal('KeyboardEvent', FakeKeyboardEvent)
 
     const input = new Input(win)
     const controls = new TouchControls(input, body as unknown as HTMLElement)
     try {
       controls.setVehicleKind('cyber', 0)
-      controls.setGear({ attached: () => true, letGo: () => {} })
+      controls.setGear({ attached: () => true, letGo: () => {}, setReel: direction => reel.push(direction) })
       controls.enabled = true
       controls.update()
 
@@ -586,11 +567,6 @@ describe('TouchControls held THRUST and LET OUT release invariants (#1143)', () 
       const send = (btn: FakeTouchElement, type: string, pointerId: number) => {
         btn.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { pointerId, pointerType: 'touch' }))
       }
-      const keyCounts = () => ({
-        down: vKeys.filter(k => k.type === 'keydown').length,
-        up: vKeys.filter(k => k.type === 'keyup').length,
-      })
-
       // 1. Press then lift (+ trailing lostpointercapture changes nothing).
       send(thrustBtn, 'pointerdown', 1)
       expect(input.state.special).toBe(true)
@@ -601,15 +577,15 @@ describe('TouchControls held THRUST and LET OUT release invariants (#1143)', () 
       send(thrustBtn, 'lostpointercapture', 1)
       expect(input.state.special).toBe(false)
 
-      vKeys.length = 0
+      reel.length = 0
       send(letOutBtn, 'pointerdown', 11)
-      expect(keyCounts()).toEqual({ down: 1, up: 0 })
+      expect(reel).toEqual([1])
       expect(letOutBtn.classList.contains('held')).toBe(true)
       send(letOutBtn, 'pointerup', 11)
-      expect(keyCounts()).toEqual({ down: 1, up: 1 })
+      expect(reel).toEqual([1, 0])
       expect(letOutBtn.classList.contains('held')).toBe(false)
       send(letOutBtn, 'lostpointercapture', 11)
-      expect(keyCounts()).toEqual({ down: 1, up: 1 })
+      expect(reel).toEqual([1, 0])
 
       // 2. Press then cancel (+ trailing lostpointercapture changes nothing).
       send(thrustBtn, 'pointerdown', 2)
@@ -620,14 +596,14 @@ describe('TouchControls held THRUST and LET OUT release invariants (#1143)', () 
       send(thrustBtn, 'lostpointercapture', 2)
       expect(input.state.special).toBe(false)
 
-      vKeys.length = 0
+      reel.length = 0
       send(letOutBtn, 'pointerdown', 12)
-      expect(keyCounts()).toEqual({ down: 1, up: 0 })
+      expect(reel).toEqual([1])
       send(letOutBtn, 'pointercancel', 12)
-      expect(keyCounts()).toEqual({ down: 1, up: 1 })
+      expect(reel).toEqual([1, 0])
       expect(letOutBtn.classList.contains('held')).toBe(false)
       send(letOutBtn, 'lostpointercapture', 12)
-      expect(keyCounts()).toEqual({ down: 1, up: 1 })
+      expect(reel).toEqual([1, 0])
 
       // 3. Two overlapping fingers: lifting the first keeps held; lifting the second releases once;
       //    trailing lostpointercapture changes nothing.
@@ -644,19 +620,19 @@ describe('TouchControls held THRUST and LET OUT release invariants (#1143)', () 
       send(thrustBtn, 'lostpointercapture', 4)
       expect(input.state.special).toBe(false)
 
-      vKeys.length = 0
+      reel.length = 0
       send(letOutBtn, 'pointerdown', 13)
       send(letOutBtn, 'pointerdown', 14)
-      expect(keyCounts()).toEqual({ down: 1, up: 0 })
+      expect(reel).toEqual([1])
       send(letOutBtn, 'pointerup', 13)
       send(letOutBtn, 'lostpointercapture', 13)
-      expect(keyCounts()).toEqual({ down: 1, up: 0 })
+      expect(reel).toEqual([1])
       expect(letOutBtn.classList.contains('held')).toBe(true)
       send(letOutBtn, 'pointerup', 14)
-      expect(keyCounts()).toEqual({ down: 1, up: 1 })
+      expect(reel).toEqual([1, 0])
       expect(letOutBtn.classList.contains('held')).toBe(false)
       send(letOutBtn, 'lostpointercapture', 14)
-      expect(keyCounts()).toEqual({ down: 1, up: 1 })
+      expect(reel).toEqual([1, 0])
 
       // 4. Direct lostpointercapture without prior pointerup releases both buttons once.
       send(thrustBtn, 'pointerdown', 5)
@@ -666,39 +642,39 @@ describe('TouchControls held THRUST and LET OUT release invariants (#1143)', () 
       send(thrustBtn, 'pointerup', 5)
       expect(input.state.special).toBe(false)
 
-      vKeys.length = 0
+      reel.length = 0
       send(letOutBtn, 'pointerdown', 15)
-      expect(keyCounts()).toEqual({ down: 1, up: 0 })
+      expect(reel).toEqual([1])
       send(letOutBtn, 'lostpointercapture', 15)
-      expect(keyCounts()).toEqual({ down: 1, up: 1 })
+      expect(reel).toEqual([1, 0])
       send(letOutBtn, 'pointerup', 15)
-      expect(keyCounts()).toEqual({ down: 1, up: 1 })
+      expect(reel).toEqual([1, 0])
 
       // 5. Window blur and tab visibility loss release both held buttons once and ignore stale lifts.
-      vKeys.length = 0
+      reel.length = 0
       send(thrustBtn, 'pointerdown', 6)
       send(letOutBtn, 'pointerdown', 16)
       expect(input.state.special).toBe(true)
-      expect(keyCounts()).toEqual({ down: 1, up: 0 })
+      expect(reel).toEqual([1])
       win.dispatchEvent(new Event('blur'))
       expect(input.state.special).toBe(false)
-      expect(keyCounts()).toEqual({ down: 1, up: 1 })
+      expect(reel).toEqual([1, 0])
       send(thrustBtn, 'pointerup', 6)
       send(letOutBtn, 'pointerup', 16)
       expect(input.state.special).toBe(false)
-      expect(keyCounts()).toEqual({ down: 1, up: 1 })
+      expect(reel).toEqual([1, 0])
 
-      vKeys.length = 0
+      reel.length = 0
       send(thrustBtn, 'pointerdown', 7)
       send(letOutBtn, 'pointerdown', 17)
       doc.hidden = true
       doc.dispatchEvent(new Event('visibilitychange'))
       expect(input.state.special).toBe(false)
-      expect(keyCounts()).toEqual({ down: 1, up: 1 })
+      expect(reel).toEqual([1, 0])
       send(thrustBtn, 'lostpointercapture', 7)
       send(letOutBtn, 'lostpointercapture', 17)
       expect(input.state.special).toBe(false)
-      expect(keyCounts()).toEqual({ down: 1, up: 1 })
+      expect(reel).toEqual([1, 0])
     } finally {
       controls.dispose()
       input.dispose()

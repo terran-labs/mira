@@ -317,8 +317,8 @@ html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialo
    leftward from it, over the field's end, and showing or hiding it moves nothing. */
 .mira-shell.exploration-ui .world-inspector .rail-command > .rail-search-end { position: relative; z-index: 1; flex: 0 0 0; width: 0; min-width: 0; margin: 0 0 0 -7px; pointer-events: none; }
 .mira-shell.exploration-ui .world-inspector .rail-search-end > .rail-search-clear { position: absolute; inset: 0 0 0 auto; }
-/* The row's gap is 3 px on short screens (theme-halo.css), and the anchor follows it. */
-@media (max-height: 500px) { .mira-shell.exploration-ui .world-inspector .rail-command > .rail-search-end { margin-left: -3px; } }
+/* Follow the smaller command gap on short or narrow screens (theme-halo.css). */
+@media (max-height: 500px), (max-width: 340px) { .mira-shell.exploration-ui .world-inspector .rail-command > .rail-search-end { margin-left: -3px; } }
 /* The button is the tap target (36 px wide, the field's height; wider on touch, still inside
    the field's end), the cross is drawn exactly as the magnifier: 18 px, 1.6 stroke, its colour,
    15 px in from the edge. */

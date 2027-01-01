@@ -13,9 +13,9 @@ Runs inside `npm run test:tools`:
        - flipped_faces == 0
        - passed == True
   3. Verifies modular Base + Config-Delta GLB export (valid glTF binary magic, raw <= 1.0 MiB,
-     exact raw + gzip byte sizes) strictly in `/private/tmp/`.
+     exact raw + gzip byte sizes) in a temporary directory.
   4. Verifies the Zebra-Stripe reflection audit shader + 6-panel contact sheet renderer produces
-     a valid non-empty PNG strictly in `/private/tmp/` (cleaned up after verification).
+     a valid non-empty PNG in the same directory, cleaned up after verification.
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ BLENDER_DIR = REPO_ROOT / "src" / "vehicles" / "blender"
 
 
 def find_blender() -> str | None:
-    for candidate in (shutil.which("blender"), "/opt/homebrew/bin/blender", "/usr/local/bin/blender"):
+    for candidate in (os.environ.get("BLENDER_BIN"), shutil.which("blender"), "/opt/homebrew/bin/blender", "/usr/local/bin/blender"):
         if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
             return candidate
     return None
@@ -56,6 +56,25 @@ import auto_cage
 import audit_harness
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
+
+# A shared edge is legal. A partial overlap on another object fights for depth.
+bpy.ops.mesh.primitive_cube_add(size=2)
+large = bpy.context.object
+bpy.ops.mesh.primitive_cube_add(size=1, location=(1.5, 0, 0.5))
+small = bpy.context.object
+assert not audit_harness.coplanar_overlaps([large, small])
+small.location.x = 1.1
+bpy.context.view_layer.update()
+assert audit_harness.coplanar_overlaps([large, small])
+# A reversed small component must fail even though the combined volume is positive.
+small.location.x = 2
+small.data.flip_normals()
+large.select_set(True)
+bpy.context.view_layer.objects.active = large
+bpy.ops.object.join()
+flipped = audit_harness.audit_mesh_topology(large)
+assert flipped.signed_volume > 0 and flipped.flipped_faces == 6 and not flipped.passed
+bpy.ops.object.delete()
 
 # 1. Build a continuous manifold automotive hood + fender test shell via AutoCage.
 cage = auto_cage.AutoCage("TestHoodFender")
@@ -188,12 +207,15 @@ class ClassAToolkitTests(unittest.TestCase):
         if blender is None:
             self.skipTest("Blender binary not installed in this environment")
 
-        with tempfile.TemporaryDirectory(prefix="mira-class-a-test-", dir="/private/tmp") as tmp:
+        with tempfile.TemporaryDirectory(prefix="mira-class-a-test-", dir=os.environ.get("NEXUS_OUT")) as tmp:
             tmp_path = Path(tmp)
             driver = tmp_path / "smoke.py"
             driver.write_text(SMOKE_DRIVER, encoding="utf-8")
+            # Keep the tiny smoke render independent of GPU availability and cold Metal compilation.
             proc = subprocess.run(
-                [blender, "--background", "--factory-startup", "--python", str(driver), "--", str(BLENDER_DIR), str(tmp_path)],
+                [blender, "--background", "--factory-startup", "--threads", "4",
+                 "--python-exit-code", "1", "--python", str(driver), "--",
+                 str(BLENDER_DIR), str(tmp_path), "--cycles-device", "CPU"],
                 capture_output=True,
                 text=True,
                 timeout=120,

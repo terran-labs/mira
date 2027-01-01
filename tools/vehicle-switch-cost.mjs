@@ -28,7 +28,7 @@ const out = arg('out', '')
 const ORDER = ['jet', 'hovercraft', 'buggy', 'hovercraft', 'jet', 'buggy']
 
 const rows = [], failures = []
-const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist'] })
+const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 try {
   for (const backend of backends) for (const level of levels) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })

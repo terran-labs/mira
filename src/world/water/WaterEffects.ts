@@ -961,6 +961,9 @@ export class WaterEffects implements System {
   }
   /** A climbed level: water and lava spray allocate for it before the preparation draw (spray.ts prepareClimb). */
   prepareClimb(){if(this.hasWaterNow())this.spray.prepareClimb();if(this.hasLavaNow())this.lavaSpray.prepareClimb()}
+  *precompileLongestMeshes(){
+    if(params.get('terrain.look')?.value===0&&(this.hasWaterNow()||this.hasLavaNow()))yield this.waterline.mesh
+  }
   *precompileMeshes(){
     const hasW=this.hasWaterNow(),hasL=this.hasLavaNow()
     if(hasW||hasL)yield this.waterline.mesh

@@ -9,7 +9,7 @@ export type Floor = (x: number, z: number) => number
 
 // Packed with the colour of the tissue. The first component selects a sound
 // band or a moving surface, the second is the tip's freedom to bend.
-export const voice = { moss:0, bass:1, snap:2, hat:3, silk:4, water:5, fan:6, deck:7, mist:8, beam:9, stone:10 } as const
+export const voice = { moss:0, bass:1, snap:2, hat:3, silk:4, water:5, fan:6, deck:7, mist:8, beam:9, stone:10, wall:11, laser:12, current:13 } as const
 
 /** Shared rings, including the wrap from the last rib to the first. A whole
  * colony takes one pair of draws, for solid tissue and translucent membranes. */
@@ -29,11 +29,41 @@ export class Tissue {
     this.tint.setHex(colour).toArray(this.rgb,this.rgb.length)
     this.response.push(band,bend,light,alpha)
   }
+  // The receiving patch uses the glass pass. Preserve the winding of the
+  // surveyed rock so the bounce cannot show through the back of a wall.
+  wall(a:Vector3,b:Vector3,c:Vector3) {
+    const k=this.xyz.length/3
+    this.vertex(a,0,0,voice.wall)
+    this.vertex(b,0,0,voice.wall)
+    this.vertex(c,0,0,voice.wall)
+    this.indices.push(k,k+1,k+2)
+  }
   quad(a: Vector3,b: Vector3,c: Vector3,d: Vector3, colour: number, light: number, band: number) {
     const k=this.xyz.length/3
     for (const p of [a,b,c,d]) this.vertex(p,colour,light,band)
     if (!a.equals(b)) this.indices.push(k,k+2,k+1)
     this.indices.push(k,k+3,k+2)
+  }
+  /** Append a pre-indexed smooth-welded mesh so Tissue.geometry() computes continuous
+   * averaged vertex normals across the entire organic rock sculpture (zero flat facets). */
+  addIndexed(
+    vertices: Float32Array,
+    indices: Uint32Array,
+    colors: Uint32Array,
+    glow: Float32Array,
+    voiceKind: Uint8Array,
+    yOffset: number,
+  ) {
+    const base = this.xyz.length / 3
+    const n = vertices.length / 3
+    for (let i = 0; i < n; i++) {
+      this.xyz.push(vertices[i * 3], vertices[i * 3 + 1] + yOffset, vertices[i * 3 + 2])
+      this.tint.setHex(colors[i]).toArray(this.rgb, this.rgb.length)
+      this.response.push(voiceKind[i], 0, glow[i], 1)
+    }
+    for (let i = 0; i < indices.length; i++) {
+      this.indices.push(base + indices[i])
+    }
   }
   /** Rings go from foot to crown, clockwise as seen from above. */
   rings(sides: number, rows: number, emit: (row: number, a: number) => void, poles=false) {

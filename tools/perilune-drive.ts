@@ -1,20 +1,26 @@
 /** A tuning report. Each run starts at rest with the standard lunar buggy.
  * Use the Nexus run lane. Speeds and launch distances are observations. */
 import { Vector3 } from 'three/webgpu'
-import { params } from '../shared/params'
+import { params, worldGravity } from '../shared/params'
+import { planetById } from '../src/world/planetRecipes'
 import { FIXED_DT, GROUP_TERRAIN, GROUP_ALL, groups, RAPIER, loopSurfaces } from '../src/core/physics'
 import { MiraBuggy } from '../src/vehicles/MiraBuggy'
-import { lunarCircuit, roadMesh, jumps } from '../src/world/architecture/lunarCircuit'
+import { lunarCircuit, loopRows, roadMesh, jumps } from '../src/world/architecture/lunarCircuit'
 import { makeBed } from '../tests/vehicles/harness'
 
 async function drive(x: number, z: number, throttle: number) {
   const bed = await makeBed()
   const world = bed.game.world
-  params.set('world.gravity', 1.62)
-  params.set('world.atmosphere', 0)
-  world.gravity = { x: 0, y: -1.62, z: 0 }
+  const moon = planetById('moon')!.values
+  params.set('world.gravity', moon['world.gravity'])
+  params.set('world.atmosphere', moon['world.atmosphere'])
+  world.gravity = { x: 0, y: -worldGravity.value, z: 0 }
   const height = 30
   const roads = lunarCircuit(() => -height)
+  // The shallow and middle landings slope below the launch deck. Let the
+  // Buggy reach those runways before counting a fall.
+  const landing = roads.find(r => r.id.startsWith('land') && r.rows[0].centre[0] === x)
+  const floor = height + (landing ? Math.min(...landing.rows.map(r => r.centre[1])) : 0)
   for (const loop of [true, false]) {
     const { vertices, indices } = roadMesh(roads.filter(r => (r.id === 'loop') === loop))
     const col = world.createCollider(RAPIER.ColliderDesc.trimesh(vertices, indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
@@ -37,7 +43,7 @@ async function drive(x: number, z: number, throttle: number) {
   for (; tick < 40/FIXED_DT; tick++) {
     bed.run(FIXED_DT)
     const p = b.body.translation(), q = b.body.rotation(), up = 1-2*(q.x*q.x+q.z*q.z)
-    if (p.y < height-1) { mark('fell'); break }
+    if (p.y < floor-1) { mark('fell'); break }
     if (p.y-height > highest) { highest = p.y-height; highestZ = p.z }
     if (x === 0 && p.z < 32 && last !== 'down') {
       let dist = Infinity
@@ -70,8 +76,8 @@ async function drive(x: number, z: number, throttle: number) {
 async function run() {
   console.log('seconds x y z speed upY wheels')
   for (const throttle of [1, 0.75, 0.55, 0.4, 0.3]) {
-    for (const z of [70, 86, 98, 110, 125, 145, 175, 200]) await drive(0, z, throttle)
-    for (const j of jumps) await drive(j.x, 156, throttle)
+    for (const z of [loopRows()[0].centre[2] + 8, 70, 86, 98, 110, 125, 145, 175, 200]) await drive(0, z, throttle)
+    for (const j of jumps) await drive(j.x, j.start, throttle)
   }
 }
 run().catch(e => { console.error(e); process.exitCode = 1 })

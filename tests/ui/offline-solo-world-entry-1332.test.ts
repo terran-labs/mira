@@ -21,7 +21,8 @@ describe('BiomeBanner offline public-rooms UX (#1332)', () => {
     vi.stubGlobal('HTMLButtonElement', class {})
     const emptyHint = { hidden: true }
     const scroller = { hidden: true, scrollTop: 0, getBoundingClientRect: () => ({ top: 0 }) }
-    const more = { hidden: true, textContent: '', innerHTML: '', setAttribute: vi.fn() }
+    const more = { hidden: true, textContent: '', setAttribute: vi.fn() }
+    const retry = { hidden: true, focus: vi.fn() }
     const status = { textContent: '' }
     const newWorld = { disabled: false, focus: vi.fn() }
     const banner: BiomeBanner = Object.assign(Object.create(BiomeBanner.prototype), {
@@ -46,6 +47,7 @@ describe('BiomeBanner offline public-rooms UX (#1332)', () => {
       list: { firstElementChild: null, insertBefore: vi.fn(), contains: () => false },
       worldsTitle: { hidden: true },
       more,
+      retry,
       status,
       roomObserver: { observe: vi.fn(), unobserve: vi.fn() },
       scheduleRefresh: vi.fn(),
@@ -86,15 +88,22 @@ describe('BiomeBanner offline public-rooms UX (#1332)', () => {
     await banner['load'](null)
     expect(status.textContent).toBe('Offline · solo play available')
     expect(status.textContent).not.toContain('Could not refresh')
-    expect(more.hidden).toBe(false)
-    expect(more.innerHTML).toMatch(/<svg\b.*<\/svg>Try again$/)
+    // A failed first page needs a reachable retry even with the room scroller hidden (#1785).
+    expect(scroller.hidden).toBe(true)
+    expect(more.hidden).toBe(true)
+    expect(retry.hidden).toBe(false)
     expect(newWorld.disabled).toBe(false)
 
     await banner['load'](null)
     expect(status.textContent).toBe('Offline · solo play available')
+    expect(retry.hidden).toBe(false)
 
+    vi.stubGlobal('document', { hidden: false, activeElement: retry })
     await banner['load'](null)
     expect(status.textContent).toBe('')
+    expect(retry.hidden).toBe(true)
+    expect(scroller.hidden).toBe(false)
+    expect(newWorld.focus).toHaveBeenCalled()
     expect(banner['rows']).toHaveLength(1)
   })
 })

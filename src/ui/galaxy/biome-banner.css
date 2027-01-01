@@ -13,71 +13,9 @@
   overflow: hidden;
   pointer-events: auto;
 }
-.mira-shell .biome-pane.planet-card.is-retiring:not([hidden]) { z-index: 8; }
+.mira-shell .biome-pane.planet-card.is-retiring:not([hidden]) { z-index: 8; pointer-events: none !important; }
 /* A first reveal held while the selected globe crosses the card (#747): undrawn, so it takes no taps. */
 .mira-shell .biome-pane.planet-card.is-reveal-held, .mira-shell .biome-pane.planet-card.is-reveal-held * { pointer-events: none !important; }
-
-@property --biome-hologram-position {
-  syntax: '<percentage>';
-  inherits: true;
-  initial-value: 0%;
-}
-
-.biome-pane.is-hologram-revealing {
-  mask-image: var(--biome-hologram-mask);
-  mask-mode: alpha;
-  mask-repeat: no-repeat;
-  mask-size: 100% 300%;
-  mask-position: 50% var(--biome-hologram-position);
-}
-
-.biome-hologram-seam { display: none; }
-.biome-pane.is-hologram-revealing > .biome-hologram-seam {
-  display: block;
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  background: var(--biome-hologram-light) 50% var(--biome-hologram-position) / 100% 300% no-repeat;
-  mix-blend-mode: screen;
-  pointer-events: none;
-}
-
-/* The logo's own moving hologram on the card (#747): a band of frames one logo height tall
-   (--biome-hologram-unit), tiled across the card (--biome-hologram-tile) and centred on the frontier
-   (--biome-hologram-front, px from the card's top), stepped through by --biome-hologram-frame. Three
-   mask layers: shown above the band, the current band frame, cut off below the band. The light strip
-   rides the same frontier and shows the same frame: the cyan tint and the added seam and sparks. */
-@property --biome-hologram-frame {
-  syntax: '<number>';
-  inherits: true;
-  initial-value: 0;
-}
-@property --biome-hologram-front {
-  syntax: '<length>';
-  inherits: true;
-  initial-value: 0px;
-}
-.biome-pane.is-hologram-revealing.is-hologram-animated {
-  --hb: var(--biome-hologram-unit);
-  mask-image: linear-gradient(#000, #000), var(--biome-hologram-mask), linear-gradient(#000, #000);
-  mask-size:
-    100% max(0px, calc(var(--biome-hologram-front) - var(--hb) / 2)),
-    var(--biome-hologram-tile) calc(var(--hb) * var(--biome-hologram-frames)),
-    100% max(0px, calc(var(--biome-hologram-front) + var(--hb) / 2));
-  mask-position:
-    0 0,
-    0 calc(var(--biome-hologram-front) - var(--hb) / 2 - var(--biome-hologram-frame) * var(--hb)),
-    0 0;
-  mask-repeat: no-repeat, repeat-x, no-repeat;
-  mask-composite: add, intersect, add;
-}
-.biome-pane.is-hologram-revealing.is-hologram-animated > .biome-hologram-seam {
-  inset: 0 0 auto;
-  height: var(--hb);
-  transform: translateY(calc(var(--biome-hologram-front) - var(--hb) / 2));
-  background: var(--biome-hologram-light) 0 calc(-1 * var(--biome-hologram-frame) * var(--hb)) / var(--biome-hologram-tile) calc(var(--hb) * var(--biome-hologram-frames)) repeat-x;
-  mix-blend-mode: normal;
-}
 
 .biome-pane-content {
   display: grid;
@@ -122,15 +60,24 @@
   border: 0;
   text-align: start;
   white-space: normal;
-  text-shadow: 0 1px 2px rgb(0 0 0 / .6), 0 0 8px rgb(0 0 0 / .55);
+  color: var(--pc-cta-ink, #fff);
+  text-shadow: var(--pc-cta-shadow, 0 1px 2px rgb(0 0 0 / .48));
 }
 :root .mira-shell .biome-pane.planet-card.is-pinned button:is(.biome-banner-new, .biome-banner-meet, .biome-banner-village, .biome-banner-enter) { min-height: 54px; }
-:is(.biome-banner-meet, .biome-banner-village) > svg { flex: none; width: 19px; height: 19px; fill: currentColor; filter: drop-shadow(0 1px 2px rgb(0 0 0 / .6)); }
-/* Under the button to a visitor's animals (?meet=) or to the player's own village (#542), the others are the quieter choice. */
+:is(.biome-banner-meet, .biome-banner-village) > svg { flex: none; width: 19px; height: 19px; fill: currentColor; filter: var(--pc-cta-icon-filter, drop-shadow(0 1px 2px rgb(0 0 0 / .48))); }
+/* Under the button to a visitor's animals (?meet=) or to the player's own village (#542), the others are the quieter dark-glass choice (#1698: restore light ink on dark glass). */
 :root .mira-shell .biome-pane.planet-card.is-pinned :is(.biome-banner-meet, .biome-banner-village):not([hidden]) ~ button:is(.biome-banner-village, .biome-banner-new) {
   margin-top: 8px;
+  color: rgb(236 240 244 / .94);
+  text-shadow: none;
   background: rgb(255 255 255 / .06);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / .12);
+}
+:root .mira-shell .biome-pane.planet-card.is-pinned :is(.biome-banner-meet, .biome-banner-village):not([hidden]) ~ button:is(.biome-banner-village, .biome-banner-new) small {
+  color: rgb(214 221 228 / .76);
+}
+:root .mira-shell .biome-pane.planet-card.is-pinned :is(.biome-banner-meet, .biome-banner-village):not([hidden]) ~ button:is(.biome-banner-village, .biome-banner-new) > svg {
+  filter: none;
 }
 :root .mira-shell .biome-pane.planet-card.is-pinned :is(.biome-banner-meet, .biome-banner-village):not([hidden]) ~ button:is(.biome-banner-village, .biome-banner-new):hover { background: rgb(255 255 255 / .11); }
 :root .mira-shell .biome-pane.planet-card.is-pinned :is(.biome-banner-meet, .biome-banner-village):not([hidden]) ~ button:is(.biome-banner-village, .biome-banner-new)::after { content: none; }
@@ -139,16 +86,22 @@
   text-transform: none;
 }
 :root .mira-shell .biome-pane.planet-card.is-pinned button.biome-banner-room:disabled {
+  color: rgb(236 240 244 / .94);
+  text-shadow: none;
   background: rgb(255 255 255 / .045);
   box-shadow: none;
   filter: none;
   cursor: default;
   opacity: .65;
 }
+:root .mira-shell .biome-pane.planet-card.is-pinned button.biome-banner-room:disabled small {
+  color: rgb(214 221 228 / .76);
+}
 :root .mira-shell .biome-pane.planet-card.is-pinned button.biome-banner-room:disabled::after { content: none; }
 .biome-banner-new > span:first-child { font-size: 21px; line-height: 1; }
 .biome-banner-new small, .biome-banner-meet small, .biome-banner-village small, .biome-banner-room small, .biome-banner-enter small {
   display: block;
+  color: var(--pc-cta-sub-ink, rgb(255 255 255 / .9));
   font: 400 11.5px/1.35 system-ui, sans-serif;
   letter-spacing: .02em;
   text-transform: none;
@@ -164,8 +117,8 @@
 .biome-banner-room > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .biome-banner-seats { margin-inline-start: auto; white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; }
 
-html[data-glass-material] .mira-shell.exploration-ui .biome-pane button.panel-action:is(.biome-banner-more, .biome-banner-entry-notice button):not([hidden]),
-.mira-shell .biome-pane button:is(.biome-banner-more, .biome-banner-entry-notice button) {
+html[data-glass-material] .mira-shell.exploration-ui .biome-pane button.panel-action:not([hidden]),
+.mira-shell .biome-pane button.panel-action {
   min-height: 46px;
   height: auto;
   padding: 7px 12px;
@@ -175,6 +128,15 @@ html[data-glass-material] .mira-shell.exploration-ui .biome-pane button.panel-ac
   background: rgb(255 255 255 / .06);
 }
 .mira-shell .biome-pane .biome-banner-more { width: 100%; margin: 3px 0 2px; text-align: center; }
+/* Retry lives outside the room scroller so the glass glow has room on all sides. */
+.mira-shell .biome-pane .biome-banner-status:has(+ .biome-banner-retry:not([hidden])) { margin: 20px 0 8px; }
+html[data-glass-material] .mira-shell.exploration-ui .biome-pane button.panel-action.biome-banner-retry:not([hidden]) {
+  align-self: flex-start;
+  width: fit-content;
+  min-height: 44px;
+  padding-inline: 8px;
+  gap: 6px;
+}
 html[data-glass-material] .mira-shell.exploration-ui.has-touch .biome-pane button.panel-action:not([hidden])::after { content: none; }
 @media (hover: hover) {
   html .mira-shell.exploration-ui .biome-pane button.panel-action:not([hidden]):hover { background: rgb(255 255 255 / .11); }
@@ -264,14 +226,14 @@ html[data-focus-by="pointer"] .mira-shell .biome-pane.planet-card button:not(.ca
   .biome-banner-worlds > .biome-banner-scroll { flex: 1 1 auto; min-height: 0; max-height: none; }
   /* Text running past the facts' edge fades out rather than being sliced through a line. */
   .biome-pane .biome-banner-facts { mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent); }
-  /* No rooms to list (an error, or still loading): the list's box sizes to Try again instead of
-     being squeezed to a sliver under the status line, so the error and its action read together
-     inside the same fixed area and New World for Me does not move. A real list keeps scrolling. */
-  .biome-banner-worlds > .biome-banner-scroll:has(> ul:empty) { flex: none; }
+  /* Keep one room reachable if a refresh fails with a list already on screen. */
+  .biome-banner-worlds:has(> .biome-banner-retry:not([hidden])) > .biome-banner-scroll { min-height: 52px; }
   .biome-banner-worlds > .biome-banner-status:not(:empty) { margin: 2px 0 0; font-size: 12px; line-height: 1.3; }
 }
 @media (max-width: 650px) and (max-height: 740px) and (orientation: portrait) {
   .mira-shell .biome-pane.planet-card:not([hidden]) { height: 52dvh; max-height: 52dvh; }
+  .biome-banner-worlds:has(> .biome-banner-retry:not([hidden])) { margin-bottom: -22px; }
+  .mira-shell .biome-pane .biome-banner-status:has(+ .biome-banner-retry:not([hidden])) { margin-top: 16px; }
 }
 
 @media (orientation: landscape) and (max-height: 480px) and (max-width: 900px),
@@ -317,4 +279,16 @@ html[data-focus-by="pointer"] .mira-shell .biome-pane.planet-card button:not(.ca
   }
   .biome-banner-entry-notice:has(p:not(:empty)) { margin-block-start: 8px; }
   .biome-banner-entry-notice p { margin: 0; }
+
+  /* With the browser bar showing, put the invitation directly under the guest line.
+     Keep the story, facts and directory in the same scrolling rail. */
+  @media (max-height: 380px) {
+    .biome-pane-content:has(.biome-banner-enter[hidden] + .biome-banner-meet:not([hidden])) {
+      grid-auto-rows: max-content;
+      .biome-banner-facts, .biome-banner-worlds { display: contents; }
+      .biome-banner-title, .biome-banner-guest:not([hidden]) { margin-block-end: 0; }
+      .biome-banner-meet { grid-row: 3; }
+      .pc-history { margin-block-start: 6px; }
+    }
+  }
 }

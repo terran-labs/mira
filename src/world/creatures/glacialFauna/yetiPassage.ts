@@ -15,7 +15,7 @@ import type { YetiGathering } from './yetiLife'
 // The last two coordinates are the same walker's place beside a vehicle.
 const places: readonly [number, number, number?, number?][] = [
   [1.12, -4.12, 3.46, -4.23],
-  [-3.14, -3.17, -4.84, -2.57],
+  [DRUM.seatX, DRUM.seatZ, -4.84, -2.57],
   [-3.47, -0.52],
   [-1.12, -4, -3.46, -4.32],
   [3.77, -0.58],
@@ -34,6 +34,10 @@ export function seatFamily(site: YetiGathering, ground: (x: number, z: number) =
     seat.x = h.x + dx; seat.z = h.z + dz
     seat.y = ground(seat.x, seat.z)
     seat.hx = -dx / d; seat.hz = -dz / d
+    if (i === DRUM.player) {
+      const heading = Math.atan2(a.x, a.z) + DRUM.yaw
+      seat.hx = Math.sin(heading); seat.hz = Math.cos(heading)
+    }
   })
 }
 
@@ -53,7 +57,8 @@ function step(site: YetiGathering, member: CreatureMember, index: number) {
   for (let i = 0; i < n; i++) {
     const t = i / (n - 1), px = dx + t * x, pz = dz + t * z, r = Math.hypot(px, pz)
     path.x[i] = h.x + px; path.z[i] = h.z + pz
-    path.hx[i] = -px / r; path.hz[i] = -pz / r
+    path.hx[i] = index === DRUM.player ? seat.hx : -px / r
+    path.hz[i] = index === DRUM.player ? seat.hz : -pz / r
   }
   const { species, scale } = member.spec
   const leg = legOn(path, species.walk, scale, species.walk.speed * scale, 0)

@@ -75,7 +75,7 @@ export interface HelpState {
   readonly jetIntro: boolean
   /** A jet hovering slowly near the ground, where Space (flight mode) is what gets it going. */
   readonly nearPad?: boolean
-  /** True while the Grapple cord is attached so V pays out the cord instead of switching vehicles (#735). */
+  /** Hide tow invitations while the player already has a Grapple attached. */
   readonly grappleAttached?: boolean
   readonly tipsDisabled?: boolean
   readonly toFly?: boolean
@@ -135,7 +135,7 @@ export function helpEntries(s: HelpState): HelpEntry[] {
   if (s.locked) out.push({ id: 'unlock', kind: 'keys', priority: 99, caps: CAPS_ESC, text: 'Unlock controls' })
   // Daydream: nobody is driving, so no key list or prompt applies. The notice is plain words, no cap.
   if (s.daydream) { out.push({ id: 'daydream', kind: 'keys', priority: 100, caps: CAPS_EMPTY, text: 'Daydreaming', quiet: true }); return out }
-  if (s.nearPad && !s.grappleAttached) out.unshift({ id: 'vehicles', kind: 'keys', priority: 30, caps: s.touch ? CAPS_EMPTY : CAPS_V, text: 'Switch vehicle', action: 'vehicles' })
+  if (s.nearPad) out.unshift({ id: 'vehicles', kind: 'keys', priority: 30, caps: s.touch ? CAPS_EMPTY : CAPS_V, text: 'Switch vehicle', action: 'vehicles' })
   if (!s.kind || s.tipsDisabled) return out
   if (s.kind === 'rey' && !s.zorbed && s.touch) {
     // A phone has room for five short rows between the gear drum and the minimap, and its buttons

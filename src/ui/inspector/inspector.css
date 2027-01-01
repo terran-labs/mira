@@ -109,6 +109,11 @@ html[data-gfx="0"] .mira-shell[data-glass] .wi-glass { -webkit-backdrop-filter: 
    iPhone; a search opens every card with a match, hundreds of rows at once). The browser keeps
    each row's last height so the scroll does not jump. */
 .mira-shell .world-inspector .wi-row { content-visibility: auto; contain-intrinsic-size: auto var(--wi-row, 44px); }
+/* Phone search can replace thousands of wrapped rows at once. Give WebKit their
+   actual heights up front so the cards do not resize again during paint. */
+@media (max-width: 700px), (max-height: 500px) {
+  .mira-shell.has-touch .world-inspector.is-searching:not(.lobby-settings) .wi-row { content-visibility: visible; }
+}
 .mira-shell .wi-row { display: grid; grid-template-columns: minmax(0, 1fr) 118px 50px; align-items: center; gap: 8px; padding: 3px 6px 3px 16px; border-radius: 8px; }
 .mira-shell .wi-row[hidden] { display: none; }
 /* Dedicated class avoids WebKit :has(... [hidden]) invalidation stalls across 600+ rows on search. */
@@ -145,7 +150,7 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity
   html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity-presets > button { padding: 0 6px; font-size: 12px; }
 }
 /* The row's reset stays beside the slider line, clear of the presets (as the Game mode row's does). */
-html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="world.gravity"] > button.reset-control {
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row:is([data-id="world.gravity"], [data-id="world.atmosphere"]) > button.reset-control {
   top: 0; bottom: auto; height: var(--wi-row, 44px); min-height: var(--wi-row, 44px);
 }
 /* A narrow phone (360 px and below): the gravity presets reach past the row's box once the
@@ -153,11 +158,18 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="worl
    a row only inside its box, which cut the chosen Earth's and Moon's outlines (#757). Paint this
    one row normally and keep the line, focus ring included, inside the card body's clip. */
 @media (max-width: 360px) {
-  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row[data-id="world.gravity"] { content-visibility: visible; }
+  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row:is([data-id="world.gravity"], [data-id="world.atmosphere"]) { content-visibility: visible; }
   html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row:has(> input[type="range"]) > .wi-gravity-presets {
     margin-inline: -17px calc(-1 * var(--reset-slot, 24px) - 5px);
   }
   html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row > .wi-gravity-presets > button { padding: 0 5px; }
+}
+/* Keep all three gravity values together on the smallest phone. */
+@media (max-width: 340px) {
+  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row[data-id="world.gravity"] > .wi-gravity-presets > button {
+    padding-inline: 2px;
+    font-size: 11.5px;
+  }
 }
 /* A locked room disables the presets; the chosen one keeps its outline, dimmed with the rest. */
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity-presets > button[aria-pressed="true"]:disabled {
