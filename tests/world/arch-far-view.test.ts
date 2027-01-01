@@ -53,7 +53,7 @@ import { DIM_FROM, DIM_GROUND_PART, dimAmount, dimGain, dimShown, lightDimContra
 import { luminance, type RGB, type Vec3 } from '../../src/world/sky/skyMath'
 import { NIGHT_SKY_DIR_Y, STARLIGHT_EXPOSED_TARGET, moonlitLeast } from '../../src/world/sky/starlightNight'
 import { openGroundMinimumShape } from '../../src/world/terrain/caves/skyAccessNodes'
-import { CAVE_MIN_TINT, caveMinimum, exposedForShown, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, nightGroundShown, nightLightOnFace, nightReliefOnFace, openGroundTarget } from '../../src/world/terrain/caves/skyAccessParams'
+import { caveMinimum, exposedForShown, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, nightGroundShown, nightLightOnFace, nightReliefOnFace, openGroundTarget, openMinimumTint } from '../../src/world/terrain/caves/skyAccessParams'
 import { FAR_FINE_CELL, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, farPlanetRadius, farRecipe, farSky, farStarFrame, farWorldSteps, inOneGo, terrainSteps } from '../../src/world/arch/farWorld'
 import { archFarView, archShimmer, farViewTier } from '../../src/world/arch/farViewParams'
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
@@ -244,7 +244,7 @@ describe('world arch far world', () => {
       dusk.show(light); key.value.fromArray(light.key)
       // What the game sets for that world and that hour (Environment.ts, skyAccessNodes.ts).
       const strength = amount * Number(lightDimContrast.value) * moonlitDimShare(light.sunUp ? 0 : light.casts), reference = groundReference(look), target = openGroundTarget(Number(nightGroundMinimum.value), Number(caveMinimum.value)) * moonlitLeast(light.sunUp ? 0 : light.casts)
-      const least = Math.max(amount * exposedForShown(target, greyGrade(worldGrade(kind, look)), shownTone()) / exposure, 1e-9), floor = least * luminance(CAVE_MIN_TINT as RGB)
+      const least = Math.max(amount * exposedForShown(target, greyGrade(worldGrade(kind, look)), shownTone()) / exposure, 1e-9), tint = ([0, 1, 2] as const).map(c => openMinimumTint(c, light.sunUp ? 0 : light.casts)) as RGB, floor = least * luminance(tint)
       const above = luminance(light.fillSky) / Math.PI, below = luminance(light.fillGround) / Math.PI, star = light.sunUp ? 0 : luminance(light.keyLight) / Math.PI, level = above + star * NIGHT_SKY_DIR_Y
       // A low sun's hill shadow, and the moon's.
       const share = 0.4, moon = light.sunUp ? 1 : 1 - light.casts, shaded = above * share + star * moon * light.night[3] * NIGHT_SKY_DIR_Y
@@ -259,8 +259,8 @@ describe('world arch far world', () => {
         const shown = pale * dimGain(pale, reference, strength * DIM_GROUND_PART)
         near(luminance(sumOf(ground) as RGB), floor * nightGroundShown(pale, shown * open / floor, open > 0 ? there / open : 1, relief, nightReliefOnFace(face[1], open, level)), 'ground')
         const own = pale * dimGain(pale, reference, strength)
-        sumOf(solid).forEach((v, c) => near(v, colour[c] / pale * dimShown(pale, there, CAVE_MIN_TINT[c] * least, reference, strength), 'standing'))
-        sumOf(crown).forEach((v, c) => near(v, colour[c] / pale * (dimShown(pale, shaded, CAVE_MIN_TINT[c] * least, reference, strength) + own * (there - shaded)), 'a crown'))
+        sumOf(solid).forEach((v, c) => near(v, colour[c] / pale * dimShown(pale, there, tint[c] * least, reference, strength), 'standing'))
+        sumOf(crown).forEach((v, c) => near(v, colour[c] / pale * (dimShown(pale, shaded, tint[c] * least, reference, strength) + own * (there - shaded)), 'a crown'))
       }
     }
   })
