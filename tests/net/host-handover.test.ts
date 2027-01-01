@@ -143,9 +143,11 @@ describe('Room host handover while the host is away', () => {
     const { guests, respondingMs } = change.handover!
     expect(guests).toEqual([
       { id: b.id, ageMs: expect.any(Number), paused: false, held: false, inLobby: false },
-      { id: c.id, ageMs: 0, paused: false, held: false, inLobby: false },
+      { id: c.id, ageMs: expect.any(Number), paused: false, held: false, inLobby: false },
     ])
     expect(guests[0].ageMs).toBeGreaterThan(respondingMs)
+    // receive() ticks before accepting a packet, so Carol's preceding state can win.
+    expect(guests[1].ageMs).toBeLessThanOrEqual(respondingMs)
   })
 
   it('takes the old host\'s bots away, then accepts bots only from the new host', () => {
