@@ -590,11 +590,14 @@ distance: plants, vehicles, creatures, structures, terrain and effects.
 - **Edges thin out.** Where a kind ends with distance, its instances fade one by one across a
   band. No stand appears at a line.
   Ground cover (#1838) uses the same screen mask for broad leaves over the final 20 m,
-  for the handover between different plant shapes and for a cell first drawn after entry.
+  for the 3 m handover between plant shapes and for a cell first drawn after entry.
   A late cell opens over `lod.fadeSeconds`. Both shapes share the cell's clock and split
   its remaining pixels. The merged draw stores the clock and switch distance in the unused
-  components of the root and tint rows. Grass blades open across a third of their reach,
-  staggered by tuft. Alpine meadow and sward retire their detail blades before changing
+  components of the root and tint rows. Meadow blades open linearly over a third of
+  the reach, with a minimum of 15 m. Short grass opens over the last 60 percent of
+  each tuft's own reach, up to 15 m. Its width changes more slowly in the middle
+  of this band. The smaller of cell age and distance coverage
+  sets blade width. Both retire their detail blades before changing
   meshes, so the blades common to both are drawn once.
 - **Render scale never changes a level.** The governor lowering the resolution must not move a
   switch.

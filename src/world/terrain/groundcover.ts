@@ -581,6 +581,10 @@ export function coverPresetRows(): Record<string, (number | boolean)[]> {
 const reachScale = uniform(1).setGroup(renderGroup)
 /** Where plants start to thin, as a share of the reach, and the span over which they go (coverLakeThin). */
 const PLANT_BAND = 20
+const SHAPE_BAND = 3
+// Keep the inner 40% of even the shortest sward tuft at full width.
+const SWARD_BAND = 15
+const SWARD_FRACTION = 0.6
 // A positive clock leaves 1 for plants already standing at entry, even at the longest fade.
 const TIME_OFFSET = 4
 const coverTime = uniform(TIME_OFFSET).setGroup(renderGroup)
@@ -1657,9 +1661,6 @@ class Layer {
     // left out as too far away may have come into reach, and a camera faster than the
     // budget (a low jet) never finishes a lap but still sees what has been replanted.
     const movedDx = camX - this.drawnX, movedDz = camZ - this.drawnZ
-    // Keep wide-block layers (wildflowers, 12.8 m margin) stepping every 6.4 m for LOD swaps,
-    // while aligning dense grass (6.4 m margin, 9.6 m randomized LOD transition band) with its
-    // 6.4 m treadmill block so driving does not trigger an extra full buffer re-sort & upload every 3.2 m.
     const step = this.compactStep
     if (!(done && this.dirty) && movedDx * movedDx + movedDz * movedDz < step * step) {
       if (done) this.lapDone()
@@ -1797,8 +1798,14 @@ class Layer {
   /** Whether every slot shows the cell it stands for. */
   get settled(): boolean { return this.filled && this.due === 0 }
 
-  /** Plants further than the drawn reach plus this, in metres, are not sent to the GPU. */
-  private get compactStep(): number { return this.hasFar ? Math.min(this.margin, Math.max(this.margin * 0.5, 6.4)) : this.margin }
+  /** Distance between writes, also the safety margin on each side of a shape change. */
+  private get compactStep(): number {
+    if (!this.hasFar) return this.margin
+    // Update sparse leaves more often to avoid drawing both forms across a whole
+    // block. Keep dense blades on their block cadence to avoid extra uploads.
+    if (!this.spec.shade && this.spec.stands === 'leaves') return Math.min(this.margin, SHAPE_BAND)
+    return Math.min(this.margin, Math.max(this.margin * 0.5, 6.4))
+  }
   private get margin(): number { return BLOCK * this.spec.spacing }
 
   // A crab may dig under an existing tuft. Omit just the roots inside
@@ -1858,14 +1865,14 @@ class Layer {
     // No plant is drawn past 0.95 of the reach (see coverMaterial), so those beyond it are
     // left out: the corners of the square treadmill on every device, and the outer ring
     // on the levels that draw a shorter distance.
-    const far = this.spec.n * this.spec.spacing * 0.5 * 0.95 * reachScale.value + this.margin
+    const step = this.compactStep
+    const far = this.spec.n * this.spec.spacing * 0.5 * 0.95 * reachScale.value + step
     const far2 = far * far
     const sP = this.slotParam, sO = this.slotOrigin, sT = this.slotTint, sG = this.slotGround, sLod = this.slotLodMul
     const active = this.activeSlots
     const blades = this.spec.stands === 'blades'
     const leaf = this.spec.stands && this.spec.stands !== 'stone'
-    const step = this.compactStep
-    const half = PLANT_BAND / 2
+    const half = SHAPE_BAND / 2
     const lod = this.slotLod
     const shapeOf = this.slotShape
     for (let b = 0; b < batches.length; b++) { batches[b].near.begin(); batches[b].far?.begin() }
@@ -1900,10 +1907,12 @@ class Layer {
         batch.add(sO, sP, sT, sG, s, born)
         continue
       }
-      // Both batches include the camera's travel between compactions.
-      // Their opposite signed distances give complementary pixels, even when reversing.
-      const split = Math.max(half, centre)
-      const outer = split + half + step, inner = Math.max(0, split - half - step)
+      // Start opening at the old approach threshold. Keep the cheaper far
+      // leaves through one extra half band on either side in case the layer
+      // misses its turn. Opposite signs give complementary pixels in reverse too.
+      const split = Math.max(half, centre - (lod ? LOD_MARGIN + half : 0))
+      const guard = step + (lod ? SHAPE_BAND : half)
+      const outer = split + guard, inner = Math.max(0, split - guard)
       const both = d2 >= inner * inner && d2 < outer * outer
       if (d2 < outer * outer) near.add(sO, sP, sT, sG, s, born, both ? split : 0)
       if (d2 >= inner * inner) distant.add(sO, sP, sT, sG, s, born, both ? -split : 0)
@@ -1978,10 +1987,12 @@ class Layer {
     const age = cellRate.value ? Math.min(1, (coverTime.value - born) * cellRate.value) : 1
     const reach = n * spacing * 0.5 * reachScale.value
     const pick = (this.slotParam[s * 4] * 1.37) % 1
-    const gap = (thinStart.value + pick * thinSpan.value) * reach - Math.sqrt(dx * dx + dz * dz)
+    const end = (thinStart.value + pick * thinSpan.value) * reach
+    const gap = end - Math.sqrt(dx * dx + dz * dz)
     if (shade || (stands === 'blades' && !this.slotShape[s])) {
-      const t = Math.max(0, Math.min(1, 3 * gap / reach))
-      return age * t * t * (3 - 2 * t)
+      const band = shade ? Math.max(SWARD_BAND, reach / 3) : Math.min(SWARD_BAND, SWARD_FRACTION * end)
+      const t = Math.min(1, Math.max(0, gap / band))
+      return Math.min(age, shade ? t : t * (2 - t * (3 - 2 * t)))
     }
     return age * Math.max(0, Math.min(1, gap / PLANT_BAND))
   }
@@ -2864,6 +2875,11 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
   // at its own distance between half the treadmill's reach and its edge, so the edge of
   // the cover is a gradual thinning, not a ring.
   const pick = fract(param.x.mul(1.37))
+  // A blade takes the cell clock through width, independently of any signed
+  // shape mask. Other plants take it through the shared pixel coverage.
+  const cellAge = inputs.born
+    ? cellRate.greaterThan(0).select(coverTime.sub(inputs.born.abs()).mul(cellRate).clamp(), float(1))
+    : float(1)
   // Half-space and wide-cone vertex cull BEFORE distance sqrt/smoothstep: collapse grass tufts
   // behind, outside the horizontal cone, or past goneAt to zero size (>60% of the 360-degree treadmill).
   const { drawnReach, invBandReach, invFarReach } = inputs
@@ -2885,14 +2901,13 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
         out.assign(vec4(sz, d, come ?? ARRIVED, 1))
         if (inputs.born && inputs.split && stands) {
           const { born, split } = inputs
-          const age = coverTime.sub(born.abs()).mul(cellRate).clamp()
           const broad = born.greaterThan(0).and(stands.greaterThan(-0.5)).and(stands.lessThan(STANDING.stone))
           const edge = broad.select(goneAt.sub(d).div(PLANT_BAND).clamp(), float(1))
-          const coverage = cellRate.greaterThan(0).select(age, float(1)).mul(edge)
+          const coverage = born.lessThan(0).select(float(1), cellAge.mul(edge))
           out.w.assign(coverage)
           If(split.notEqual(0), () => {
             const flat = origin.xz.sub(cameraPosition.xz).length()
-            const near = split.abs().sub(flat).div(PLANT_BAND).add(0.5).clamp()
+            const near = split.abs().sub(flat).div(SHAPE_BAND).add(0.5).clamp()
             out.w.assign(lodFadeNode(near, split.lessThan(0), coverage))
           })
         }
@@ -2926,16 +2941,22 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
       if (stands) {
         // Narrowed about its own axis at this height.
         at = vec3(local).toVar()
-        // Widen the tuft's opening to a third of its reach. Keep the original
-        // colour and detail-blade clocks. Broad leaves keep their silhouette.
+        // Reflect smoothstep about the linear ramp for short grass. It spends
+        // more of its short band at partial width without extending its reach.
+        const end = pick.mul(thinSpan).add(thinStart).mul(drawnReach)
+        const short = stands.equal(STANDING.blades)
+        const band = short.select(end.mul(SWARD_FRACTION).min(SWARD_BAND),
+          drawnReach.mul(1 / 3).max(SWARD_BAND))
+        const t = end.sub(dist).div(band).clamp().toVar()
+        const open = short.select(t.mul(2).sub(hermite(t, 0, 1)), t)
         const width = inputs.born
-          ? inputs.born.lessThan(0).select(sizeDist.z.min(pick.mul(thinSpan).add(thinStart)
-            .mul(drawnReach).sub(dist).mul(invBandReach).mul(0.42)), float(ARRIVED))
-          : sizeDist.z
-        If(narrows(width, stands), () => {
+          ? inputs.born.lessThan(0).select(open.min(cellAge)
+            .min(glow.lessThan(0).select(arrived(ARRIVE_WIDTH), float(1))), float(1)).toVar()
+          : arrived(ARRIVE_WIDTH)
+        If(inputs.born ? width.lessThan(1) : narrows(sizeDist.z, stands), () => {
           const foot = trackFootNode(trackFoot).toVar()
           const flat = vec2(local.x, local.z).toVar()
-          const thin = mix(plantAxis({ flat, foot, tint: tintMix, sway, stands }), flat, hermite(width, 0, 1 / ARRIVE_WIDTH[1])).toVar()
+          const thin = mix(plantAxis({ flat, foot, tint: tintMix, sway, stands }), flat, width).toVar()
           at.assign(vec3(thin.x, local.y, thin.y))
         })
       }
