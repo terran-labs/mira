@@ -38,7 +38,7 @@ export function birdGeometry(): THREE.InstancedBufferGeometry {
 }
 
 export function setWings(mat: THREE.MeshBasicNodeMaterial, at: N, heading: N, held: N,
-  phase: N, flap: N, width: N, scale: N): void {
+  phase: N, flap: N, width: N, scale: N, rift?: { rest: N; light: N }): void {
   const forward: N = normalize(heading)
   const right: N = normalize(cross(forward, vec3(0, 1, 0)).add(vec3(0, 0, 1e-4)))
   const up: N = cross(right, forward)
@@ -56,11 +56,22 @@ export function setWings(mat: THREE.MeshBasicNodeMaterial, at: N, heading: N, he
 
   const away = length(at.sub(cameraPosition))
   const shown = smoothstep(NEAR_FROM, NEAR_TO, away).mul(float(1).sub(smoothstep(FAR * 0.8, FAR, away)))
-  mat.positionNode = at.add(wing.mul(shown))
+  // The signed fourth control holds a pose, positive for a drawing and
+  // negative for a landing. Fold against a fixed bearing as speed reaches
+  // zero. The tail touches the sampled ground and the tips tuck up.
+  let pose = wing
+  if (rift) {
+    const yaw = phase.mul(2 * Math.PI)
+    const along = vec3(cos(yaw), 0, sin(yaw))
+    const across = vec3(sin(yaw).negate(), 0, cos(yaw))
+    const folded = along.mul(own.z.add(.35).mul(.32)).add(across.mul(own.x.mul(.14)))
+      .add(vec3(0, own.z.mul(.28).add(abs(own.x).mul(.15)), 0))
+    pose = mix(wing, folded, rift.rest)
+  }
+  mat.positionNode = at.add(pose.mul(shown))
 
   // A dark bird against the sky, its wingtips a shade lighter than its body.
   const feather = mix(vec3(0.05, 0.045, 0.045), vec3(0.11, 0.095, 0.085), abs(own.x))
-  // The scene's fog node puts the shared air on it, as on every opaque world mesh.
-  mat.colorNode = feather
+  mat.colorNode = rift ? feather.mul(rift.light) : feather
   applyCurve(mat)
 }
