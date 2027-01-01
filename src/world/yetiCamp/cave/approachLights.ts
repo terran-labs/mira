@@ -176,20 +176,29 @@ function pendant(c: Camp, pivot: THREE.Vector3, lamp: ApproachLamp, far: boolean
 /** Project a unit disc onto the drift. Carry the two offsets to the pixel
  * so the small bright centre and the long tail need no extra rings. */
 function pool(c: Camp, lamp: ApproachLamp, centre: THREE.Vector3, base: THREE.Vector3, facing: number[]) {
-  const radius = lamp.li === 2 ? 4.6 : 3.1
+  const radius = lamp.li === 2 ? 9.2 : 6.2
+  // A short bank can put the last pair closer than the usual crest.
+  const crest = Math.min(6.5, -lamp.s)
   const dx = (centre.x - base.x) / radius, dz = (centre.z - base.z) / radius
   // The outer ring is buried. Allow for the wash sitting just above
   // the snow so it does not brighten the bottom edge of the stones.
   const rim = .91 * lamp.cairnRadius / radius
   const projection = 1 / (rim * Math.hypot(dx, dz))
-  c.frame.panel(20, 6, (u, v) => {
+  // Keep the rings close enough to follow the break in slope at the gate.
+  c.frame.panel(28, 12, (u, v) => {
     const x = centre.x + cos(tau * u) * v * radius
     const z = centre.z + sin(tau * u) * v * radius
-    return new V(x, c.ground(x, z) + .036, z)
+    const y = c.ground(x, z) + .036
+    // The height field climbs onto the roof at the cave mouth. Fade on
+    // the last stretch of snow so no lit triangles span the opening.
+    const approach = THREE.MathUtils.smoothstep(base.z - z - lamp.s, crest - 1.75, crest)
+    const below = THREE.MathUtils.smoothstep(centre.y - y, .2, 1)
+    // Signed distance along the arm, in cairn radii. The front edge is +1.
+    const along = ((x - base.x) * dx + (z - base.z) * dz) / radius
+    facing.push(approach * below, along * projection)
+    return new V(x, y, z)
   }, (u, v) => {
     const x = cos(tau * u) * v, z = sin(tau * u) * v
-    // Signed distance along the arm, in cairn radii. The front edge is +1.
-    facing.push(((x + dx) * dx + (z + dz) * dz) * projection)
     // The wash sits above the ground and crosses the lowest stones. Carry
     // the linear part of |offset + delta|² so the pixel can exclude the
     // entire cairn even when its edge falls between two rings of the pool.
@@ -221,12 +230,16 @@ function lanternPaint(mobile: boolean) {
   const intensity = uniform(0)
   const patch = attribute('color', 'vec3')
   const r2 = patch.xy.dot(patch.xy)
-  const fade = r2.oneMinus().clamp().div(r2.mul(12).add(1))
+  // Spread the bounce along the trail, with a soft shoulder and zero
+  // slope at the edge. Only the rim term is squared.
+  const rim = r2.oneMinus().clamp()
+  const fade = rim.mul(rim).div(r2.mul(6).add(1))
   // Fade over a few centimetres on the lit side. Only the lee of the stones
   // casts a wider shadow. The unlit pool needs no surface normals.
-  const front = smoothstep(-.8, .05, attribute('facing', 'float'))
-  const contact = smoothstep(0, mix(.019, .0015, front), r2.add(patch.z))
-  wash.colorNode = vec3(50, 24, 6).mul(intensity).mul(fade.mul(fade)).mul(contact)
+  const facing = attribute('facing', 'vec2')
+  const front = smoothstep(-.8, .05, facing.y)
+  const contact = smoothstep(0, mix(.00475, .000375, front), r2.add(patch.z))
+  wash.colorNode = vec3(26, 9, 1.6).mul(intensity).mul(fade).mul(contact).mul(facing.x)
   return { timber, wash, warmth, swing, breeze, intensity, dispose() { timber.dispose(); wash.dispose() } }
 }
 
@@ -304,7 +317,7 @@ function* makeApproachShapes(cave: CavernPlacement, seed: number, mobile: boolea
   yield
   const surface = pools.frame.geometry()
   surface.deleteAttribute('normal')
-  surface.setAttribute('facing', new THREE.Float32BufferAttribute(poolFacing, 1))
+  surface.setAttribute('facing', new THREE.Float32BufferAttribute(poolFacing, 2))
   return { posts: geometry, pools: surface, split }
 }
 
