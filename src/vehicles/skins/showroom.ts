@@ -1250,6 +1250,12 @@ function shadeEnvironment(material: T.MeshStandardNodeMaterial, slotMetalMask?: 
   }
 }
 
+// A preset can change vehicle shading before DDGI. Glass drawn under cover must
+// keep the same pool key when a bot arrives after both settings have settled (#1846).
+function usesDdgi(source: Standard, roles: readonly SurfaceRole[]): boolean {
+  return !source.transparent && !roles.every(r => r === 'glow' || r === 'canopy' || r === 'glass') && ddgiCompiledEnabled()
+}
+
 /**
  * Build the material a mesh uses at a tier above 0. `sources` are the materials the mesh was
  * authored with: one, or several packed into a single draw by `mergeStatic`, selected per
@@ -1796,7 +1802,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   let finalEmissive = metallicSparkle ? baseEmissive.add(metallicSparkle) : baseEmissive
   // 2-cascade toroidal DDGI diffuse bounce & undercarriage occlusion (#1339).
   // Compile-time no-op when gfx.ddgi is off (Mobile Medium/Low/Minimal, ?ddgi=0) or on WebGL 2.
-  if (ddgiCompiledEnabled() && !material.transparent && !roles.every(r => r === 'glow' || r === 'canopy' || r === 'glass')) {
+  if (usesDdgi(first, roles)) {
     const ddgi = sampleDdgiNode(positionWorld, normalWorld, true).toVar()
     material.aoNode = material.aoNode ? (material.aoNode as N).mul(ddgi.w) : ddgi.w
     finalEmissive = finalEmissive.add((color as N).mul(float(1).sub(metalness)).mul(ddgi.xyz))
@@ -2209,6 +2215,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
     return [0, `packed${PLAIN_PALETTE_SLOTS}`, instanced ? 'instanced' : '', heated ? 'heat' : '', decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '', m?.side ?? 0, m?.transparent ? 't' : '', m?.opacity ?? 1, m?.flatShading ? 'flat' : ''].join('|')
   }
   const roles = sources.map(m => roleOf(m, meshName))
+  const ddgi = usesDdgi(sources[0], roles) ? 'ddgi' : ''
   if (merged && tier > 0 && canUseMergedPalette(sources, roles, accent)) {
     let hasCoat = false
     for (let i = 0; i < sources.length; i++) {
@@ -2226,7 +2233,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       instanced ? 'instanced' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '',
       decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '',
       m?.side ?? 0, m?.transparent ? 't' : '', m?.opacity ?? 1, m?.flatShading ? 'flat' : '',
-      ddgiCompiledEnabled() ? 'ddgi' : '',
+      ddgi,
     ].join('|') + (interpolatePackedColor ? '|interpolatedBase' : '')
   }
   if (merged && tier > 0 && canUseTyrePalette(sources, roles, accent)) {
@@ -2237,7 +2244,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       instanced ? 'instanced' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '',
       decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '',
       m?.side ?? 0, m?.transparent ? 't' : '', m?.opacity ?? 1, m?.flatShading ? 'flat' : '',
-      ddgiCompiledEnabled() ? 'ddgi' : '',
+      ddgi,
     ].join('|')
   }
   const surfaces = sources.map((m, i) => {
@@ -2265,7 +2272,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       m.userData.accentMask === true ? 'mask' : '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '', m.forceSinglePass ? '1p' : '',
     ].join(':')
   })
-  return [tier, merged ? 'merged' : '', instanced ? 'instanced' : '', accent ? 'accent' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '', decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '', ddgiCompiledEnabled() ? 'ddgi' : '', ...surfaces].join('|')
+  return [tier, merged ? 'merged' : '', instanced ? 'instanced' : '', accent ? 'accent' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '', decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '', ddgi, ...surfaces].join('|')
 }
 
 /** Runs the shared night and lava passes over whatever materials the meshes currently hold. */
