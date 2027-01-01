@@ -7,7 +7,8 @@ import { portCollision } from '../../spaceport/collision'
 import { createWorld, initPhysics, RAPIER } from '../../../core/physics'
 import type { HeightSampler } from '../../terrain/sampler'
 import { canonical, portSite } from '../../spaceport/site'
-import { attachDeck, deck, roadSampler } from './deck'
+import { planetRadius } from '../../curve'
+import { attachDeck, deck, lowRailHeight, roadSampler } from './deck'
 import { homeSites } from './district'
 import { makeTown } from './index'
 import { edge, halfWidth, straight, surveyLaunch, townRoutes } from './roads'
@@ -46,6 +47,30 @@ it('keeps the spiral edge light and blue falloff when the deck changes detail',(
   expect(close.size).toBeGreaterThan(3)
   expect(profile('landing')).toEqual(close)
   expect(profile(true)).toEqual(close)
+})
+
+it('keeps the distant launch lane within one rail height of the curved road',()=>{
+  const {geometry}=deck(town,roads,'landing')
+  const position=geometry.getAttribute('position')
+  const origin=roads.climb.at(-76)!
+  const radius=planetRadius(ground.data.size)
+  const {forward}=launch
+  // At full roundness a long chord can drop below both visible rails.
+  // Check the actual station spacing along the outer edge to the pad.
+  const stations=new Set<number>()
+  for(let i=0;i<position.count;i++){
+    const x=position.getX(i)+town.x-origin.x,z=position.getZ(i)+town.z-origin.z
+    const along=x*forward.x+z*forward.z
+    if(along<-.001 || along>straight+.001)continue
+    if(Math.abs(position.getY(i)+town.y-origin.y)>.001)continue
+    if(Math.abs(x*origin.out.x+z*origin.out.z-halfWidth)<.001)stations.add(along)
+  }
+  geometry.dispose()
+  const samples=[...stations].sort((a,b)=>a-b)
+  expect(samples[0]).toBeCloseTo(0)
+  expect(samples.at(-1)).toBeCloseTo(straight)
+  const span=Math.max(...samples.slice(1).map((x,i)=>x-samples[i]))
+  expect((radius+origin.y)*(1-Math.cos(span/(2*radius)))).toBeLessThan(lowRailHeight)
 })
 
 it('keeps home foundations off a bending approach across the world seam',()=>{

@@ -25,6 +25,7 @@ const sky = [103,243,255,lamp]
 const stone = [57,36,28,joint]
 const soffit = [142,110,88,joint]
 const brace = [196,167,134,rim]
+export const lowRailHeight=.46
 const underLight = [68,178,199,lamp]
 // Keep the same edge and wash samples in both levels. At a distance
 // merge only the dark tyre tracks and centre inlay into a single lane.
@@ -47,7 +48,7 @@ export function deck(town:TownSite,roads:Streets, distant:boolean|'landing'=fals
     surface?.push(i,i+2,i+1,i,i+3,i+2)
     if(surface && surface===driving)floor.push([a,b,c],[a,c,d])
   }
-  function rail(a:P,b:P,ha=.46,hb=.46,light=amber){
+  function rail(a:P,b:P,ha=lowRailHeight,hb=lowRailHeight,light=amber){
     const u={...a,y:a.y+ha},v={...b,y:b.y+hb}
     const pa={...a,y:a.y-1.1},pb={...b,y:b.y-1.1}
     // The shared material is double sided. The coloured lip and wall
@@ -67,7 +68,10 @@ export function deck(town:TownSite,roads:Streets, distant:boolean|'landing'=fals
       const bend=spiral&&first<crest
       // Save the distant triangles along the road, never across the
       // light gradient. Keep every panel of the flare down to the sand.
-      const stride=!distant?1:bend?4:spiral?15:line===roads.loop?4:first<stop?3:1
+      // The straight is level in physics, but its vertices follow the
+      // planet in the picture. Long chords kink visibly against the sky.
+      const viaduct=spiral&&!bend
+      const stride=!distant?1:bend||line===roads.loop?4:first<stop?3:1
       const i=Math.min(bend?crest:first<stop?stop:line.length-1,first+stride)
       const a=line[first],b=line[i]
       first=i
@@ -107,9 +111,9 @@ export function deck(town:TownSite,roads:Streets, distant:boolean|'landing'=fals
         }
       }
       const al=edge(a,halfWidth*wa),ar=edge(a,-halfWidth*wa),bl=edge(b,halfWidth*wb),br=edge(b,-halfWidth*wb)
-      const ha=.46*Math.max(0,1-fa*2.6),hb=.46*Math.max(0,1-fb*2.6)
+      const ha=lowRailHeight*Math.max(0,1-fa*2.6),hb=lowRailHeight*Math.max(0,1-fb*2.6)
       rail(al,bl,ha+2.78*a.slope,hb+2.78*b.slope,fb?stone:sky)
-      rail(br,ar,hb,ha,fb?stone:amber)
+      rail(br,ar,hb,ha,fb?stone:viaduct?sky:amber)
       const base=(p:P)=>({...p,y:p.y-1.1})
       const u=base(al),v=base(ar),w=base(br),x=base(bl)
       // A recessed expansion joint across the soffit. Keep the deck
@@ -124,6 +128,14 @@ export function deck(town:TownSite,roads:Streets, distant:boolean|'landing'=fals
         // Inset pool just under the outer guard. It faces the street.
         const mark=(p:P,q:P,d:number)=>({x:p.x+(q.x-p.x)*d,y:p.y+(q.y-p.y)*d-.055,z:p.z+(q.z-p.z)*d})
         quad(mark(l,r,.044),mark(l,r,.145),mark(x,w,.145),mark(x,w,.044),underLight)
+      }else if(viaduct){
+        // Beyond the crest the hill camera sees the underside. Return
+        // the light around the lips without lighting the central soffit.
+        const l=base(edge(a,halfWidth-1.4)),r=base(edge(a,1.4-halfWidth))
+        const m=base(edge(b,halfWidth-1.4)),n=base(edge(b,1.4-halfWidth))
+        quad(u,l,m,x,underLight)
+        quad(l,r,n,m,soffit)
+        quad(r,v,w,n,underLight)
       }else quad(u,v,w,x,spiral?soffit:stone)
     }
   }
