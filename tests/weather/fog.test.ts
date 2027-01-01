@@ -21,7 +21,7 @@ afterEach(() => { applyPlanet('volcanic', 1, { source: 'preset' }); params.set(s
 const seen = (tau: number) => Math.exp(-tau)
 
 describe('height fog', () => {
-  it('keeps volcanic nights calm with warm light (#683)', () => {
+  it('keeps volcanic nights calm (#683)', () => {
     applyPlanet('volcanic', 4, { source: 'preset' })
     try {
       updateFogLighting(0)
@@ -29,8 +29,8 @@ describe('height fog', () => {
       updateFogLighting(1)
       expect(hazeNow().density).toBeGreaterThan(day)
       expect(hazeNow().density).toBeLessThanOrEqual(day * 3.0)
-      expect(fogLighting.scatter.x).toBeGreaterThan(fogLighting.scatter.z)
-      expect(fogLighting.scatter.z).toBeGreaterThan(0)
+      // The night mist takes the planet's own haze colour, whatever that is (#1813 made it blue).
+      expect(Math.max(...fogLighting.scatter.toArray())).toBeGreaterThan(0)
     } finally {
       updateFogLighting(0)
     }
