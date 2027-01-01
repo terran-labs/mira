@@ -87,6 +87,8 @@ export interface ShapeMesh {
 }
 
 export interface MonumentShape {
+  /** Astrolabe rings at rest in the horizontal plane through the aperture centre. */
+  gimbals?: (ShapeMesh & { tilt: number; phase: number })[]
   position: Float32Array
   normal: Float32Array
   color: Float32Array
@@ -196,6 +198,7 @@ export class ShapeBuilder {
   top = 0
   /** Set by a design that is a ring to drive through. */
   aperture: MonumentAperture | null = null
+  gimbals?: { ring: ShapeBuilder; tilt: number; phase: number }[]
   private paved = false
 
   private vert(p: V3, n: V3, paint: Paint): number {
@@ -1468,7 +1471,7 @@ const keystoneSpan: Design = function* (b, C, ground, seed, R) {
 
 /**
  * 7 Moon, the Astrolabe: a slim transit ring standing on edge to drive through, smaller rings
- * hung inside it on one level axle and tipped over until they clear the way, and a sighting
+ * turning inside it on one level axle above the drive lane, and a sighting
  * needle through the crown. Every ring is graduated in silver hairlines. The seed sets how
  * many rings there are and how they tip, how fast they shrink, the needle's height and the
  * spacing of the graduations.
@@ -1486,9 +1489,15 @@ const astrolabe: Design = function* (b, C, ground, seed, R) {
   const centres = Array.from({ length: marks }, (_, j) => (j + 0.5) / marks)
   for (let k = 0; k < rings; k++) {
     const r = radius * ratio ** k, ha = half * 0.62 * 0.88 ** k, hb = half * 0.88 ** k
-    // An inner ring tips at least far enough for its low arc to pass over a vehicle.
-    const least = Math.acos(clamp((cy - 4.8 - hb) / r, -1, 0.95))
-    const tip = k === 0 ? 0 : (k % 2 === 1 ? firstTip : -firstTip) * (least + (rad(86) - least) * d.f(0, 0.8))
+    const ring = k === 0 ? b : new ShapeBuilder()
+    const tip = k === 0 ? 0 : Math.PI / 2
+    if (k > 0) {
+      // Even the outer bevel drops at most (r + ha) sin(tilt) + hb. Leave the
+      // same 4.8 m passage under the axle throughout each turn (#1809).
+      const tilt = Math.asin((cy - 4.8 - hb) / (r + ha))
+      b.gimbals ??= []
+      b.gimbals.push({ ring, tilt, phase: firstTip * d.f(0, Math.PI * 2) })
+    }
     const frameAt = (s: number): Frame => {
       const phi = -Math.PI / 2 + s * Math.PI * 2
       const er: V3 = [Math.cos(phi), Math.sin(phi), 0]
@@ -1497,15 +1506,17 @@ const astrolabe: Design = function* (b, C, ground, seed, R) {
     }
     const { t: stops, tick } = tickedSteps(96, centres, 0.07 / (Math.PI * 2 * r))
     const ringProf = bar(ha, hb, Math.min(ha, hb) * 0.3, 0.05)
-    const ringPos0 = b.idx.length
-    b.sweep(stops.map(frameAt), ringProf, (e, _t, seg) => {
+    const ringPos0 = ring.idx.length
+    ring.sweep(stops.map(frameAt), ringProf, (e, _t, seg) => {
       const mark = seg >= 0 ? tick[seg] : -1
       // Every sixth graduation runs right round the bar; the rest mark its two flat faces.
       if (mark >= 0 && (mark % 6 === 0 || e === 0 || e === 6)) return { c: C.inlay, glow: 0.9, gloss: 0.4 }
       if (BAR_CHAMFERS.has(e)) return { c: mixc(C.obsidian, C.pale, 0.18), gloss: 0.85 }
       return { c: mixc(C.body, C.pale, k === 0 ? 0.4 : 0.68), gloss: 0.4 }
     }, { smoothAlong: true })
-    b.solidMesh(ringPos0)
+    // Only the fixed meridian is solid. A stationary hull on a turning band
+    // would catch a flying vehicle in empty space.
+    if (k === 0) b.solidMesh(ringPos0)
     yield
     // The axle: a pin each side from this ring to the next one in.
     if (k + 1 < rings) {
@@ -1764,6 +1775,9 @@ export function* buildMonumentShapeSteps(m: MonumentPlacement, variant: number, 
   const { stone, paving } = b.meshes(m.scale)
   return {
     ...stone,
+    ...(b.gimbals ? { gimbals: b.gimbals.map(({ ring, tilt, phase }) => ({
+      ...ring.meshes(m.scale).stone, tilt, phase,
+    })) } : {}),
     ...(paving ? { paving } : {}),
     colliders: b.colliders,
     fitted: b.fitted,
