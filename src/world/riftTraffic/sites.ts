@@ -54,69 +54,74 @@ const sites: Record<number, readonly [number, number, number, number]> = {
 }
 
 export function* destinations(data: TerrainData, ground: HeightSampler,
-  reserved: (x: number, z: number, margin: number) => boolean, coarse = false) {
+  reserved: (x: number, z: number, margin: number) => boolean, step: number) {
   const { size } = data
   const distance = (a: Point, b: Point) => length2D(wrapDelta(a.x,b.x,size), wrapDelta(a.z,b.z,size))
+  // Adjacent footprints overlap. Cache the six metre clearance once
+  // per lattice point, independently of the terrain grid resolution.
+  const row = Math.floor(size / 4) + 1
+  const flags = new Uint8Array(row * row)
+  function taken(x: number, z: number) {
+    const i = (x+size/2)/4 + (z+size/2)/4 * row
+    if (i !== Math.floor(i)) return reserved(x,z,6)
+    if (!flags[i]) flags[i] = reserved(x,z,6) ? 1 : 2
+    return flags[i] === 1
+  }
   function fits(p: Point, town: boolean) {
     const r = town ? 108 : 76
     let low = Infinity, high = -Infinity
+    // The ports are square. Four corners rule out most steep slopes.
+    if (!town) {
+      const a=ground.heightAt(p.x-r,p.z-r), b=ground.heightAt(p.x+r,p.z-r)
+      const c=ground.heightAt(p.x-r,p.z+r), d=ground.heightAt(p.x+r,p.z+r)
+      low = Math.min(a,b,c,d)
+      high = Math.max(a,b,c,d)
+      if (high-low > 20) return false
+    }
     for (let i = -r; i <= r; i += 8) for (let j = -r; j <= r; j += 8) {
       if (town && i*i+j*j > r*r) continue
       const x = p.x+i, z = p.z+j
       const y = ground.heightAt(x,z)
       low = Math.min(low,y)
       high = Math.max(high,y)
-      if (high-low > (town ? 36 : 20) || reserved(x,z,6)) return false
+      if (high-low > (town ? 36 : 20) || taken(x,z)) return false
     }
     return true
   }
-  const pin = size === 2048 ? sites[data.seed] : undefined
-  // A surveyed site still has to fit the generated ground. Keep looking
-  // when the landing or either half of the road fails at a good town.
-  function* find(town: boolean) {
+  const pin = size === 2048 && step === 24 ? sites[data.seed] : undefined
+  if (pin) {
+    const town = { x: pin[0], z: pin[1] }, port = { x: pin[2], z: pin[3] }
+    if (distance(town,port) >= 360 && fits(town,true) && fits(port,false)) {
+      yield { town, ports: [port], surveyed: true }
+    }
+  }
+
+  function find(town: boolean) {
     const r = town ? 108 : 76, limit = town ? 36 : 20
     const found: Point[] = []
-    if (pin) {
-      const p = town ? {x:pin[0],z:pin[1]} : {x:pin[2],z:pin[3]}
-      if (fits(p,town)) { found.push(p); yield p }
-    }
-    // Search both ends at the same spacing first. A second landing
-    // should not trigger a four metre search for ports across the map.
-    for (const step of coarse ? [48] : [48, 16, 4]) {
-      if (step < 48) yield undefined
-      for (let x = r-size/2; x <= size/2-r; x += step) {
-        for (let z = r-size/2; z <= size/2-r; z += step) {
-          const p = {x,z}
-          if (found.some(q => distance(p,q) < 160)) continue
-          const y = ground.heightAt(x,z)
-          if (Math.abs(ground.heightAt(x+r,z)-y) > limit || Math.abs(ground.heightAt(x-r,z)-y) > limit ||
-              Math.abs(ground.heightAt(x,z+r)-y) > limit || Math.abs(ground.heightAt(x,z-r)-y) > limit) continue
-          if (fits(p,town)) { found.push(p); yield p }
-        }
+    for (let x = r-size/2; x <= size/2-r; x += step) {
+      for (let z = r-size/2; z <= size/2-r; z += step) {
+        const p = {x,z}
+        if (found.some(q => distance(p,q) < 160)) continue
+        const y = ground.heightAt(x,z)
+        if (Math.abs(ground.heightAt(x+r,z)-y) > limit || Math.abs(ground.heightAt(x-r,z)-y) > limit ||
+            Math.abs(ground.heightAt(x,z+r)-y) > limit || Math.abs(ground.heightAt(x,z-r)-y) > limit) continue
+        if (fits(p,town)) found.push(p)
       }
     }
+    return found
   }
-  const ports: Point[] = [], nextPort = find(false)
-  function portFor(start: Point, town: Point) {
-    // A road which doubles back at the landing forces the two routes
-    // into the same pass. Prefer a nearby port on the far side of the
-    // landing. Retain a surveyed port wherever it still fits.
-    let best: Point | undefined, cost = Infinity
-    for (let i = 0; ; i++) {
-      while (i === ports.length) {
-        const p = nextPort.next()
-        if (p.done) return best
-        if (p.value) ports.push(p.value)
-        else if (best) return best
-      }
-      const p = ports[i], d = distance(start,p)
-      const span = distance(town,p)
-      if (d < 400 || d > 1200 || span < 360) continue
-      if ((pin && p.x === pin[2] && p.z === pin[3]) || d <= 720) return p
-      const score = d + (d - span)
-      if (score < cost) { cost = score; best = p }
-      if (i >= 6) return best
-    }
+
+  // Survey both ends at the same spacing. A distant port can require
+  // crossing several ridges, so try towns with short connections first.
+  const ports = find(false)
+  if (!ports.length) return
+  const pairs = []
+  for (const town of find(true)) {
+    const choices = ports.filter(p => distance(town,p) >= 360 && distance(town,p) <= 1520)
+    if (!choices.length) continue
+    pairs.push({ town, ports: choices, surveyed: false, span: Math.min(...choices.map(p => distance(town,p))) })
   }
-  for (const town of find(true)) if (town) yield { town, portFor }
+  pairs.sort((a,b) => a.span-b.span)
+  yield* pairs
 }

@@ -120,63 +120,83 @@ export function* surveyRift(data: TerrainData, sea: number) {
     }
   }
 
+  // Estimate the work along the straight route from the junction. Keep
+  // the best view on a surveyed road. Else favour low, dry passes where
+  // the two lanes can fan out without doubling back through the seats.
+  function roadCost(p: View, port: Point, span: number) {
+    const { x,z,dx,dz } = p
+    const turn = (wrapDelta(x,port.x,size)*dx + wrapDelta(z,port.z,size)*dz)/span
+    const mx = x+dx*80, mz = z+dz*80
+    const u = wrapDelta(mx,port.x,size), v = wrapDelta(mz,port.z,size)
+    const run = length2D(u,v)
+    let cost = run/300 + Math.abs(turn-.1), last = h(mx,mz)
+    for (let l=32; l<run; l+=32) {
+      const height = h(mx+u*l/run,mz+v*l/run)
+      cost += Math.abs(height-last)*.025 + (height<=sea ? 1 : 0)
+      last = height
+    }
+    return cost
+  }
+
   // Neighbouring exits often repeat a failed pass over the same ridge.
   // Try direct approaches in other valleys before grading all the bends.
-  function* valleys() {
-    const reserved = (x: number,z: number,r: number) => blocked(x,z,r,true)
-    for (const coarse of [true,false]) {
-      for (const pair of destinations(data,ground,reserved,coarse)) yield { ...pair, coarse }
-    }
-  }
-  let first = true
-  for (const {town,portFor,coarse} of valleys()) {
-    const approaches = coarse ? (first ? 2 : 1) : 4
-    const choices: View[] = []
-    for (let i = -320; i <= 320; i += 8) for (let j = -320; j <= 320; j += 8) {
-      const d = length2D(i,j)
-      if (d < 245 || d > 320) continue
-      const x = wrapCoord(town.x-i,size), z = wrapCoord(town.z-j,size), y = h(x,z)
-      if (y <= sea+.5 || !level(h,x,z,y) || blocked(x,z,8,true)) continue
-      const dx = i/d, dz = j/d, p = { x,z,dx,dz,d,score:0 }
-      if (!laneDrives(h,p,-dx,-dz,56)) continue
-      const gap = opening(h,p,town)
-      if (!gap) continue
-      const left = flank(p,-1), right = flank(p,1)
-      // The opening clock is local afternoon. Favour a view away from
-      // the western sun when the walls and clearance are comparable.
-      const glare = Math.max(0,-dx-.85)
-      p.score = 2*Math.min(left,right) + Math.max(left,right) + 3*Math.min(gap,.16) - Math.abs(d-270)*.001 - glare
-      choices.push(p)
-    }
-    choices.sort((a,b) => b.score-a.score)
-    const tried: Point[] = []
-    for (const p of choices) {
-      const { x,z,dx,dz } = p
-      // Moving one cell rarely changes the pass the road must take.
-      if (tried.some(q => length2D(wrapDelta(x,q.x,size),wrapDelta(z,q.z,size)) < 64)) continue
-      let clear = true
-      for (let l = -10; l <= 56; l += 2) {
-        if (blocked(x+l*dx,z+l*dz,2)) { clear = false; break }
+  const reserved = (x: number,z: number,r: number) => blocked(x,z,r,true)
+  for (const step of [24,12,4]) {
+    let attempts = 0
+    for (const {town,ports,surveyed} of destinations(data,ground,reserved,step)) {
+      const choices: (View & {port:Point})[] = []
+      for (let i = -320; i <= 320; i += 8) for (let j = -320; j <= 320; j += 8) {
+        const d = length2D(i,j)
+        if (d < 245 || d > 320) continue
+        const x = wrapCoord(town.x-i,size), z = wrapCoord(town.z-j,size), y = h(x,z)
+        if (y <= sea+.5 || !level(h,x,z,y) || blocked(x,z,8,true)) continue
+        const dx = i/d, dz = j/d, p = { x,z,dx,dz,d,score:0 }
+        if (!laneDrives(h,p,-dx,-dz,56)) continue
+        const gap = opening(h,p,town)
+        if (!gap) continue
+        const left = flank(p,-1), right = flank(p,1)
+        // The opening clock is local afternoon. Favour a view away from
+        // the western sun when the walls and clearance are comparable.
+        const glare = Math.max(0,-dx-.85)
+        p.score = 2*Math.min(left,right) + Math.max(left,right) + 3*Math.min(gap,.16) - Math.abs(d-270)*.001 - glare
+        for (const port of ports) {
+          const a=wrapDelta(x,port.x,size), b=wrapDelta(z,port.z,size), span=length2D(a,b)
+          if (span<400 || span>1200) continue
+          const cost = surveyed ? 0 : roadCost(p,port,span)
+          choices.push({ ...p, port, score: p.score-cost })
+        }
       }
-      if (!clear) continue
-      const beside = places(p)
-      if (!beside) continue
-      const port = portFor(p,town)
-      if (!port) continue
-      // Convert to an angle only for the spawn pose. The route and the
-      // parking grid use the surveyed direction, never its round trip.
-      const heading = Math.atan2(-dx,-dz)
-      const start: RiftStart = { x,z,y:h(x,z)+SPAWN_CLEARANCE,heading,axis:heading,beside }
-      const seats = [p,...beside]
-      const valid = (check: HeightSampler) => {
-        const read = (a: number,b: number) => check.heightAt(a,b)
-        return laneDrives(read,p,-dx,-dz,45) && opening(read,p,town) > 0 &&
-          seats.every(q => read(q.x,q.z) === h(q.x,q.z) && level(read,q.x,q.z,h(q.x,q.z)))
+      choices.sort((a,b) => b.score-a.score)
+      const tried: Point[] = []
+      for (const p of choices) {
+        const { x,z,dx,dz } = p
+        // Moving one cell rarely changes the pass the road must take.
+        if (tried.some(q => length2D(wrapDelta(x,q.x,size),wrapDelta(z,q.z,size)) < 64)) continue
+        let clear = true
+        for (let l = -10; l <= 56; l += 2) {
+          if (blocked(x+l*dx,z+l*dz,2)) { clear = false; break }
+        }
+        if (!clear) continue
+        const port = p.port
+        const beside = places(p)
+        if (!beside) continue
+        const approaches = step===4 ? 4 : surveyed ? 2 : 1
+        // Convert to an angle only for the spawn pose. The route and the
+        // parking grid use the surveyed direction, never its round trip.
+        const heading = Math.atan2(-dx,-dz)
+        const start: RiftStart = { x,z,y:h(x,z)+SPAWN_CLEARANCE,heading,axis:heading,beside }
+        const seats = [p,...beside]
+        const valid = (check: HeightSampler) => {
+          const read = (a: number,b: number) => check.heightAt(a,b)
+          return laneDrives(read,p,-dx,-dz,45) && opening(read,p,town) > 0 &&
+            seats.every(q => read(q.x,q.z) === h(q.x,q.z) && level(read,q.x,q.z,h(q.x,q.z)))
+        }
+        yield { start,dx,dz,town,port,rocks,blocked,valid,approaches }
+        attempts++
+        tried.push(p)
+        if (tried.length === approaches) break
       }
-      yield { start,dx,dz,town,port,rocks,blocked,valid,approaches }
-      first = false
-      tried.push(p)
-      if (tried.length === approaches) break
+      if (step!==4 && attempts>=5) break
     }
   }
 }

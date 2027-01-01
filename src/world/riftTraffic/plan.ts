@@ -263,13 +263,16 @@ function planTraffic(data: TerrainData, targets: Site): TrafficPlan | undefined 
   const {start,dx,dz,blocked,rocks}=targets
   const port=surface(data,targets.port,76)
   const seats=[start,...start.beside]
+  // The direct junction at 80 m leaves room for the full road shoulder.
+  // On a short approach only the drive itself has to be kept ungraded.
+  const direct = targets.approaches === 1
   // Keep the shoulder from cutting a step across the first 45 m.
   // Allow a grid cell beyond each wheel and room for the flat road.
   function occupied(x:number,z:number,r:number) {
     const u=wrapCoord(x-start.x,size),v=wrapCoord(z-start.z,size)
     if (u*u+v*v>96*96) return false
     const d=Math.min(45,Math.max(0,u*dx+v*dz))
-    const a=u-d*dx,b=v-d*dz,width=Math.min(10,r+1)
+    const a=u-d*dx,b=v-d*dz,width=direct ? r : Math.min(10,r+1)
     if (a*a+b*b<width*width) return true
     return seats.some(p=>{
       const sx=wrapCoord(x-p.x,size),sz=wrapCoord(z-p.z,size)
@@ -291,8 +294,9 @@ function planTraffic(data: TerrainData, targets: Site): TrafficPlan | undefined 
   // Try the shoulders before surveying another pass. Only the fixed
   // ramp needs a reverse approach when its toe points across the lane.
   const fixed = townAxis(targets.town) !== undefined
-  const exits = fixed ? [[-72,-24],[-72,24],[64,0],[80,0],[72,24],[72,-24]] : [[64,0],[80,0],[72,24],[72,-24]]
-  for (const [ahead,side] of fixed ? exits : exits.slice(0,targets.approaches)) {
+  const forward = [[64,0],[80,0],[72,24],[72,-24]]
+  const exits = direct ? [[80,0]] : fixed ? [[-72,-24],[-72,24],...forward] : forward.slice(0,targets.approaches)
+  for (const [ahead,side] of exits) {
     const meet=canonical(offset(start,dx,dz,ahead,side),size)
     if (!clear(meet.x,meet.z,8)) continue
     const route=routes(ground,meet,targets.town,targets.port,clear,ahead<0)
