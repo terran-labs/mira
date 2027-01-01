@@ -118,6 +118,26 @@ export interface TerrainPbrPackSpec {
   readonly ground: TerrainPackGround
 }
 
+// Original volcanic maps, ordered as wall, broken flow, shore, cover.
+// The source measurements are linear. The terrain supplies the broad tone.
+export const fireGroundLook: LayeredGroundLook = {
+  share: [1, 1, 1, 1],
+  hue: [.24, .2, .1, .1],
+  shoreTop: [1.5, 4],
+  wallSlope: [.17, .32],
+  looseSlope: [.07, .17],
+  looseStrength: 1,
+  tideRock: [-1, 2.5],
+  tideRockStrength: 0,
+  wetDarken: 0,
+  mean: [[0.013, 0.013, 0.013], [0.013, 0.013, 0.013], [0.016, 0.016, 0.016], [0.014, 0.014, 0.014]],
+  wallRoughness: 0.336,
+  lean: [[0, 0], [0, 0], [0, 0], [0, 0]],
+  colour: [[.025, .025, .025], [.022, .022, .022], [.03, .03, .03], [.025, .025, .025]],
+  relief: [1.78, 2.02, 1.36, 1.8],
+  tile: [9, [26, 9], [25, 7], [31, 11]],
+}
+
 export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPackSpec>> = {
   alpine: {
     id: 'alpine',
@@ -217,30 +237,9 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
   },
   volcanic: {
     id: 'volcanic',
-    layers: ['weathered-basalt', 'broken-scree', 'crusted-rock', 'ash-crust'],
+    layers: ['glass-wall', 'broken-flow', 'chilled-shore', 'folded-glass'],
     world: { look: 0 },
-    ground: {
-      kind: 'layered',
-      look: {
-        // Basalt, scree, a scorched shore and rust ash.
-        mean: [[0.406, 0.344, 0.276], [0.201, 0.176, 0.138], [0.282, 0.212, 0.134], [0.389, 0.312, 0.164]],
-        wallRoughness: 0.757,
-        colour: [[0.07, 0.035, 0.024], [0.075, 0.035, 0.022], [0.045, 0.03, 0.025], [0.26, 0.06, 0.02]],
-        // The generated ash, paving stones and beds stay: the photographs are the grain on them.
-        share: [0, 0.2, 0.2, 0],
-        hue: [0.05, 0.5, 0.5, 0.5],
-        relief: [1.4, 1.4, 1.3, 1.2],
-        lean: [[-0.002, 0.001], [0.024, -0.013], [0.15, 0.147], [-0.111, -0.11]],
-        tile: [2.6, [6, 2], [5.5, 1.6], [5.5, 1.6]],
-        shoreTop: [1.5, 4],
-        wallSlope: [0.16, 0.3],
-        looseSlope: [0.07, 0.17],
-        looseStrength: 0.75,
-        tideRock: [-1, 2.5],
-        tideRockStrength: 0.6,
-        wetDarken: 0,
-      },
-    },
+    ground: { kind: 'layered', look: fireGroundLook },
   },
   desert: {
     id: 'desert',
