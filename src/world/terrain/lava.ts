@@ -35,7 +35,7 @@ import {
 } from './generate'
 import { RIVER_WIDEN } from './riverConstants'
 import { fireRegionAt, raiseFireTerraces } from './fireRegions'
-import { cutFireLips, meetFireRiver } from './fireLava'
+import { cutFireLips, gradeFireOverflow, meetFireRiver } from './fireLava'
 import { length2D, perlin, rng, smoothstep, subSeed } from './noise'
 import { KIND_ALPINE, KIND_VOLCANIC, LOOK_ALPINE } from './settings'
 import { LOOK_GLACIAL } from './glacialFields'
@@ -1274,6 +1274,7 @@ export const lavaPass: TerrainPass = {
       if (v2) {
         if (data.layout.massif && fording) gradeFordBanks(data, s, r)
         carveRiverChannelV2(data, r, lake, pools, rivers, fording, carveScratch!)
+        if (fire && r.overflow) gradeFireOverflow(data, s, r)
         continue
       }
       if (r === outflow) {
