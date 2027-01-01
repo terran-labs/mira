@@ -27,7 +27,7 @@ const SIDE = 256, SLOTS = SIDE * SIDE
  */
 export const DEEP_WATER = WAVE_MAX_AMPLITUDE + 1
 /** The camera stands still while it moves less than this (m). */
-export const EYE_STILL = 0.01
+const EYE_STILL = 0.01
 const KINDS = [null, 'water', 'lava'] as const
 const EMPTY = -0x80000000
 

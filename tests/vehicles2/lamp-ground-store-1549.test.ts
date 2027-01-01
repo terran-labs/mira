@@ -6,8 +6,7 @@
  *     level or a sea that froze;
  *   - the waterline standing still, or the light at the wrong height, because a kept answer was used where the waves or the
  *     camera had changed it;
- *   - the store growing, or making garbage, while a player drives round the world;
- *   - a car parked under water costing as much as a driving one.
+ *   - the store growing, or making garbage, while a player drives round the world.
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
@@ -17,7 +16,7 @@ import { qualityLevel } from '../../src/core/quality'
 import { attachVehicleEffects } from '../../src/vehicles/effects'
 import { headlightsEnabled } from '../../src/vehicles/effects/headlights'
 import { LAMP_POSES } from '../../src/vehicles/effects/lamps'
-import { DEEP_WATER, PoolGround } from '../../src/vehicles/effects/poolGround'
+import { PoolGround } from '../../src/vehicles/effects/poolGround'
 import { clearActivePoolLight } from '../../src/vehicles/effects/poolLight'
 import { GroundPools, type PoolSource } from '../../src/vehicles/effects/pools'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
@@ -143,25 +142,6 @@ describe('the store of the ground under the headlights (#1549)', () => {
         expect(store.asked, 'kept answers are used').toBeLessThan(laid * 0.2)
       } finally { plain.dispose(); stored.dispose() }
     }
-  })
-
-  it('leaves the light of a car parked in deep water as it lies, and follows the waves over shallow ground', () => {
-    const lay = (bedAt: (x: number, z: number) => number, waveAt: (x: number) => number) => {
-      const pools = new GroundPools(2), car = new T.Object3D(), pose = LAMP_POSES.buggy
-      try {
-        car.position.set(0, bedAt(0, 0) + pose.restHeight - pose.y, 0)
-        car.updateMatrixWorld(true)
-        const source: PoolSource = { object: car, pose, size: 1, strength: 0.45, local: true }, eye = new T.Vector3(3, car.position.y + 2, 6)
-        const tint = (_x: number, _z: number, out: { r: number; g: number; b: number }) => { out.r = out.g = out.b = 0.2 }
-        let frame = 0
-        const surface = () => waveAt(frame)
-        for (; frame < 6; frame++) pools.update([source], eye, surface, tint, 4, -512, bedAt, undefined, undefined, { cacheEpoch: 1 })
-        expect(pools.drawn).toBe(1)
-        return pools.cacheHits
-      } finally { pools.dispose() }
-    }
-    expect(lay(() => -DEEP_WATER - 8, (frame) => Math.sin(frame))).toBe(5)
-    expect(lay((_x, z) => -DEEP_WATER - 8 - z * 0.9, (frame) => Math.sin(frame))).toBe(0)
   })
 
   it('is emptied by everything that changes the ground or the water in a running game', () => {

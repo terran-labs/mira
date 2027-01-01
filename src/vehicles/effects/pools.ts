@@ -59,7 +59,7 @@ import { lampLightThroughWater, waterSight } from '../../world/water/sight'
 import type { LampCave } from '../../world/terrain/caves/lampCave'
 import { ICE_EDGE_FAR, type LampIce } from '../../world/terrain/lampIce'
 import { groundHit, lampAxis, lampHere, lampWetness, type LampPose } from './lamps'
-import { DEEP_WATER, EYE_STILL } from './poolGround'
+import { DEEP_WATER } from './poolGround'
 import { headlightDarkGround, lampGroundGain } from './lampDarkGround'
 import { RIDE_GRAZE_GAIN_MAX, rideDistanceEnvelope, rideGrazingIncidence } from './rideLamp'
 import {
@@ -410,8 +410,6 @@ export class GroundPools {
   private readonly mouth: MouthLight
   /** Grid-to-vertex remap for cone-culled coarse sheets (zero per-frame allocations). */
   private readonly gridMap = new Int32Array(VERTS)
-  /** Grid corners the light can touch, for the patch being laid. */
-  private readonly inLight = new Uint8Array(VERTS)
   /** Staged and previous-frame active source snapshots for lossless stationary caching (#1560). */
   private staged: PoolSourceSnapshot[]
   private cached: PoolSourceSnapshot[]
@@ -427,8 +425,6 @@ export class GroundPools {
   private cachedHeightAt: ((x: number, z: number) => number) | null = null
   private cachedTintAt: TintAt | null = null
   private cachedGroundAt: ((x: number, z: number) => number) | undefined = undefined
-  /** How the kept patches were seen through the water (#1549); `bank` when they lie on a lit bank above it too. */
-  private readonly cachedSight = { through: false, bank: false, x: 0, y: 0, z: 0, level: 0, extinction: 0, r: 1, g: 1, b: 1 }
   /** Pools drawn last frame, for checks. */
   drawn = 0
   /** Stationary frames served directly from the cached vertex/index buffers, for checks (#1560). */
@@ -561,7 +557,7 @@ export class GroundPools {
       const lowZ = uyZ * lowLocalY + uzZ * lowLocalZ
       const cave = caveAt ? caveAt(lx, ly, lz, ax, az, reach) : null
       const mouth = s.skipCaveFloor === true && cave !== null && !cave.sealed ? cave.mouthRock : null
-      if (cave !== null || ice !== null || mouth !== null) anySpecial = true
+      if (submerged > 0 || cave !== null || ice !== null || mouth !== null) anySpecial = true
       if (activeCount >= this.staged.length) {
         this.staged.push(makeSnapshot())
         this.cached.push(makeSnapshot())
@@ -594,7 +590,7 @@ export class GroundPools {
       && this.cachedHeightAt === heightAt
       && this.cachedTintAt === tintAt
       && this.cachedGroundAt === groundAt
-      && this.seenTheSame(throughWater, camera)
+      && !throughWater
     ) {
       let same = true
       for (let k = 0; k < activeCount; k++) {
@@ -613,7 +609,6 @@ export class GroundPools {
           || st.near1 !== pv.near1
           || st.farRatio !== pv.farRatio
           || st.graze !== pv.graze
-          || st.submerged !== pv.submerged
           || st.scale !== pv.scale
           || st.local !== pv.local
           || st.skipCaveFloor !== pv.skipCaveFloor
@@ -631,8 +626,6 @@ export class GroundPools {
     }
     let n = kept.room, vertexCount = kept.corners, indexCount = kept.indices
     let anyWater = false
-    // Moving water where the light falls, and a bank above it: what keeps a parked car's patches from staying as they lie.
-    let waves = false, bankSeen = false
     const d = this.data, indices = this.indices, gridMap = this.gridMap
     for (let si = 0; si < activeCount; si++) {
       if (n >= this.capacity) break
@@ -808,9 +801,6 @@ export class GroundPools {
             const alongV = dx * ax + dvy * ay + dz * az
             const inReach = !onFloor && dvSq <= reachPadSq && alongV >= -pad
             const distV = near1 > 0 || (!useAxisTint && inReach) || (isUnder && inReach) ? Math.sqrt(dvSq) : 0
-            const lit = inReach && alongV + conePad >= distV * cosSpread
-            this.inLight[rowG + i] = lit ? 1 : 0
-            if (lit && isUnder && waterSurface - y <= DEEP_WATER) waves = true
             const dryEnv = near1 > 0 ? rideDistanceEnvelope(distV, near0, near1, farRatio) : 1
             const plainEnv = near1 > 0 && submerged === 0 && farRatio > 1 ? rideDistanceEnvelope(distV, near0, near1, 1) : dryEnv
             d[o + STRENGTH] = there * dryEnv
@@ -836,14 +826,13 @@ export class GroundPools {
               } else {
                 tr = t2r; tg = t2g; tb = t2b
               }
-            } else if (lit) {
+            } else if (inReach && alongV + conePad >= distV * cosSpread) {
               tintAt(x, z, this.tint, isUnder, false, onIce && iceEdge < 0, bank && !isUnder ? bank * cave!.bankRock : 0)
               const lift = lampGroundGain(0.2126 * this.tint.r + 0.7152 * this.tint.g + 0.0722 * this.tint.b, darkGround)
               tr = this.tint.r * lift; tg = this.tint.g * lift; tb = this.tint.b * lift
               if (throughWater) {
                 // A bank that rises out of the water is seen through it too, up to where the sight line leaves the surface.
                 const level = waterSight.level, wet = y > level && camera.y < level ? (level - camera.y) / (y - camera.y) : 1
-                if (wet < 1) bankSeen = true
                 lampLightThroughWater(Math.hypot(x - camera.x, y - camera.y, z - camera.z) * wet, distV * (1 - 1 / scale) * smooth01((distV - 3) / 9), seen)
                 tr *= seen[0]; tg *= seen[1]; tb *= seen[2]
               }
@@ -864,7 +853,7 @@ export class GroundPools {
             d[o + EDGE] = edge
           }
         }
-        if (anyWater && !onFloor && this.shoreWaves(first, cols, rows, useConeCull, patchLift, options?.waveAt)) waves = true
+        if (anyWater && !onFloor && options?.waveAt) this.shoreWaves(first, cols, rows, useConeCull, patchLift, options.waveAt)
         // Match the terrain's anti-diagonal. Interpolate the slope between vertices so the
         // falloff of a grazing light is continuous across each shared triangle edge.
         // On a hill sheet near a cave mouth (#1254), sample the true local terrain slope (+/-0.5 m)
@@ -1152,7 +1141,8 @@ export class GroundPools {
       vertexCount = 1; indexCount = 3
     } else {
       this.empty = false
-      if (cacheEpoch !== undefined && !anySpecial && !waves && !kept.lit && kept.corners === 0) {
+      // Light seen through water is dimmed corner by corner for where the camera stands, so those patches are laid again every frame.
+      if (cacheEpoch !== undefined && !anySpecial && !anyWater && !throughWater && !kept.lit && kept.corners === 0) {
         const prev = this.cached
         this.cached = this.staged
         this.staged = prev
@@ -1168,11 +1158,6 @@ export class GroundPools {
         this.cachedHeightAt = heightAt
         this.cachedTintAt = tintAt
         this.cachedGroundAt = groundAt
-        const sight = this.cachedSight, hue = waterSight.hue
-        sight.through = throughWater; sight.bank = bankSeen
-        sight.x = camera.x; sight.y = camera.y; sight.z = camera.z
-        sight.level = waterSight.level; sight.extinction = waterSight.extinction
-        sight.r = hue[0]; sight.g = hue[1]; sight.b = hue[2]
       } else {
         this.cacheValid = false
       }
@@ -1193,35 +1178,20 @@ export class GroundPools {
     index.needsUpdate = true
   }
 
-  /** Whether the water between the camera and the kept patches is as it was: light seen through it is dimmed corner by corner. */
-  private seenTheSame(through: boolean, eye: T.Vector3): boolean {
-    const was = this.cachedSight
-    if (through !== was.through) return false
-    if (!through) return true
-    const { extinction, hue, level } = waterSight
-    return Math.abs(eye.x - was.x) < EYE_STILL && Math.abs(eye.y - was.y) < EYE_STILL && Math.abs(eye.z - was.z) < EYE_STILL
-      && Math.abs(extinction - was.extinction) <= 0.002 * was.extinction
-      && Math.abs(hue[0] - was.r) < 0.002 && Math.abs(hue[1] - was.g) < 0.002 && Math.abs(hue[2] - was.b) < 0.002
-      && (!was.bank || Math.abs(level - was.level) < EYE_STILL)
-  }
-
   /**
    * Deep water beside dry ground: the waterline between two corners follows the wave, so these few are asked for it where `heightAt`
-   * gave the level at rest. True where the light falls on such a shore.
+   * gave the level at rest.
    */
-  private shoreWaves(first: number, cols: number, rows: number, culled: boolean, lift: number, waveAt: PoolUpdateOptions['waveAt']): boolean {
+  private shoreWaves(first: number, cols: number, rows: number, culled: boolean, lift: number, waveAt: (x: number, z: number) => number): void {
     const d = this.data, map = culled ? this.gridMap : null
-    let lit = false
     for (let j = 0, g = 0; j < rows; j++) for (let i = 0; i < cols; i++, g++) {
       const v = map ? map[g] : first + g, o = v * STRIDE
       if (v < 0 || !(d[o + WATER_DELTA] > DEEP_WATER)) continue
       const w = i > 0, e = i + 1 < cols, n = j > 0, s = j + 1 < rows
       if (!(w && dryAt(d, map, first, g - 1) || e && dryAt(d, map, first, g + 1) || n && dryAt(d, map, first, g - cols) || s && dryAt(d, map, first, g + cols)
         || e && n && dryAt(d, map, first, g - cols + 1) || w && s && dryAt(d, map, first, g + cols - 1))) continue
-      if (waveAt) d[o + WATER_DELTA] = waveAt(d[o + POS], d[o + POS + 2]) - (d[o + POS + 1] - lift)
-      if (this.inLight[g]) lit = true
+      d[o + WATER_DELTA] = waveAt(d[o + POS], d[o + POS + 2]) - (d[o + POS + 1] - lift)
     }
-    return lit
   }
 
   dispose(): void {
