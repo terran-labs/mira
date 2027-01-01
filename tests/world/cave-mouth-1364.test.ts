@@ -156,9 +156,9 @@ it("lights the floor in front of the Yeti hall's mouth as open ground, and keeps
       let outdoors = 0, sheltered = 0
       for (let i = 0; i < p.count; i++) {
         toLocal(c, p.getX(i) + c.centreX, p.getZ(i) + c.centreZ, local)
-        // The shader's own reading: the mark of a lip under the open sky, and what is left as the hall's shelter.
-        expect(cave.getW(i)).toBeGreaterThan(LAND_LIP / 2)
-        if (cave.getW(i) - LAND_LIP < -0.5) sheltered++
+        // The shader's own reading: the mark of the hall's stone, and what is left as its shelter.
+        expect(cave.getW(i)).toBeGreaterThan(LAND_LIP * 1.5)
+        if (cave.getW(i) - 2 * LAND_LIP < -0.5) sheltered++
         if (local.s > 0 || n.getY(i) < 0.75 || p.getY(i) > c.yetiSanctuary!.hearthY + 2) continue
         outdoors++
         expect(cave.getX(i)).toBeGreaterThanOrEqual(OUTER_ROCK_ISO - 1e-6)

@@ -247,9 +247,10 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const glow = cavernData.z
   // Only the Yeti hall writes negative volcanic weights. Attenuate
   // the outside light without changing the colour of the fire at night.
-  // LAND_LIP more on the stone behind a land cave's lip, the Yeti hall's too.
-  const landLip = step(LAND_LIP / 2, cavernData.w)
-  const weight = cavernData.w.sub(landLip.mul(LAND_LIP))
+  // LAND_LIP more on the stone behind a land cave's lip, twice that on all of the Yeti hall's.
+  const hall = step(LAND_LIP * 1.5, cavernData.w)
+  const landLip = step(LAND_LIP / 2, cavernData.w).sub(hall)
+  const weight = cavernData.w.sub(landLip.add(hall.mul(2)).mul(LAND_LIP))
   const volcanic = weight.max(0)
   const dayCover = float(1).add(weight.min(0).mul(smoothstep(.001, .055, sunOnGround.g)))
   // Keep fill, mouth light and unsigned glow in separate channels of
@@ -301,7 +302,11 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // A cave's walls span the air they are seen through: they keep the per-pixel air (#771).
   material.userData.airVolume = false
   useAdaptiveRoughEnvironment(material, 0.84)
-  if (!isArch) setSkyAccessShare(material, float(1).sub(smoothstep(0, OUTER_ROCK_ISO, a0).mul(landLip)))
+  // The Yeti hall's floor runs out over the snow before its mouth, and only that lies in the open: with the cave's share of
+  // the moon and the daylight it was a grey slab with a hard edge. Its arch keeps the cave's light, or the torn edge of the
+  // cliff round it stands out like broken glass (#1844).
+  const openLip = landLip.add(hall.mul(smoothstep(0.6, 0.9, normalGeometry.y)))
+  if (!isArch) setSkyAccessShare(material, float(1).sub(smoothstep(0, OUTER_ROCK_ISO, a0).mul(openLip)))
   // Evaluate stone.gain at top level (stone.normal already requires stone's height unconditionally
   // for 2x2 quad derivatives) so Three.js r187 emits stoneLook strictly once across color,
   // roughness, and normal instead of re-emitting it inside each If/ElseIf branch.
@@ -663,7 +668,8 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
 
 /**
  * Added to the volcanic share (0 to 1, or the Yeti hall's shelter, down to -1) of stone that goes on from a land cave's lip:
- * only there the lip has the open sky. Half of it must lie above every share without it and below every share with it.
+ * only there the lip has the open sky. Twice on the Yeti hall's stone, where only level ground has it. Half of it must lie
+ * above every share without it and below every share with it.
  */
 export const LAND_LIP = 3
 

@@ -1212,10 +1212,9 @@ export class Caverns implements System {
     }
     if (placement.yetiSanctuary) {
       shapeYetiVault(rockGeo, placement)
-      // Its lip is under the open sky as any land cave's is. Without this the floor in front of the mouth kept the cave's
-      // share of the moon and the daylight: a grey slab with a hard edge on the snow (#1844).
+      // Marks the hall's stone, whose floor is open ground in front of the mouth (rockMaterial.ts, #1844).
       const light = rockGeo.getAttribute('cavernData')
-      if (placement.realHole && !submerged) for (let i = 0; i < light.count; i++) light.setW(i, light.getW(i) + LAND_LIP)
+      if (placement.realHole && !submerged) for (let i = 0; i < light.count; i++) light.setW(i, light.getW(i) + 2 * LAND_LIP)
     }
     if (finds?.length) raiseCrystalBeds(rockGeo, finds)
     const rock = new THREE.Mesh(rockGeo, this.caveRock.material)
