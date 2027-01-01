@@ -1,10 +1,13 @@
 import { beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 import * as T from 'three/webgpu'
-import { initPhysics, RAPIER } from '../../src/core/physics'
+import { BOT_ID_BASE, decodeState, encodeState } from '../../shared/protocol'
+import { Input } from '../../src/core/Input'
+import { FIXED_DT, initPhysics, RAPIER } from '../../src/core/physics'
 import { GearRack } from '../../src/gear/Gear'
 import { Bungee } from '../../src/gear/bungee/Bungee'
 import { helpEntries } from '../../src/ui/ContextHelp'
 import { ReyRig } from '../../src/vehicles/rey/ReyRig'
+import { Rey } from '../../src/vehicles/rey/Rey'
 import { aroundOmega, ReySocial } from '../../src/vehicles/rey/social'
 import { registerWildlifeSource } from '../../src/world/wildlifeRegistry'
 import { greetingClearance, riderContact } from '../../src/world/npcContact'
@@ -87,6 +90,137 @@ it('fires from the lit muzzle, reels at least twice as fast and carries lateral 
   const standard = launch('buggy')
   expect(standard).toBeGreaterThan(0)
   expect(launch('rey')).toBeGreaterThanOrEqual(standard * 2)
+})
+
+// Shoot through the real hook collision and tow paths. The same body can stand
+// for a local bot, a remote player or an unregistered piece of scenery.
+function towScene(kind: 'buggy' | 'jet' | 'hovercraft' | 'wall', height = 1, remote = false) {
+  vi.stubGlobal('window', { performance })
+  vi.stubGlobal('document', { pointerLockElement: null })
+  const h = harness()
+  const { game, world } = h
+  const input = new Input(target)
+  Object.assign(game, { time: 0, input, camera: new T.PerspectiveCamera(), canvas: {} })
+  const rey = new Rey(game, h.terrain, new T.Vector3(0, height, 0))
+  rey.isLocal = !remote
+  const id = kind === 'buggy' ? BOT_ID_BASE : 2
+  const body = world.createRigidBody(kind === 'wall' ? RAPIER.RigidBodyDesc.fixed() : RAPIER.RigidBodyDesc.dynamic())
+  body.setTranslation({ x: 0, y: height, z: -16 }, true)
+  world.createCollider(RAPIER.ColliderDesc.cuboid(2, 2, 1), body)
+  const craft = { kind, body, object: new T.Group() }
+  const gun = new Bungee(game, {
+    self: () => remote ? id : 1, vehicleOf: key => key === 1 ? rey : craft,
+    idOfBody: handle => handle === body.handle && kind !== 'wall' ? id : null,
+    owns: key => remote ? key === id : key === 1 || key === BOT_ID_BASE, lagOf: () => 0,
+    wrapSize: () => 0, now: () => game.time, inHand: () => true,
+  }, target)
+  onTestFinished(() => { gun.dispose(); rey.dispose(); input.dispose(); world.free(); vi.unstubAllGlobals() })
+  const tick = (steps = 1) => {
+    for (let i = 0; i < steps; i++) {
+      gun.fixedUpdate(FIXED_DT)
+      h.step(rey)
+      rey.update(FIXED_DT, 1)
+      game.time += FIXED_DT
+    }
+  }
+  const catchHook = (near = false) => {
+    const p = rey.body.translation()
+    body.setTranslation({ x: p.x, y: p.y, z: p.z - (near ? 4 : 16) }, true)
+    body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+    world.step()
+    const before = rey.getState()
+    const attitude = [rey.currentBankRad, rey.currentPitchRad]
+    expect(gun.launch([0, 0, -1])).toBe(true)
+    expect(input.state.special).toBe(before.input.special)
+    if (near) gun.fixedUpdate(.12)
+    else for (let i = 0; i < 60 && !gun.attached; i++) gun.fixedUpdate(FIXED_DT)
+    expect(gun.attached).toBe(true)
+    expect(gun.mine?.to).toBe(kind === 'wall' ? null : id)
+    expect(rey.getState()).toMatchObject({ p: before.p, q: before.q, v: before.v, w: before.w })
+    expect([rey.currentBankRad, rey.currentPitchRad]).toEqual(attitude)
+    // No pull has run yet. The first rider step must already see the catch.
+    h.step(rey)
+  }
+  return { rey, input, gun, tick, catchHook }
+}
+
+it('mounts on a bot hitch, replicates the board and respects a manual dismount while attached', () => {
+  const { rey, input, gun, tick, catchHook } = towScene('buggy')
+  tick(30)
+  expect(rey.isHoverboarding).toBe(false)
+  catchHook(true)
+  expect(gun.mine?.toEnd).toBe('hitch')
+  expect(rey.isWakeboarding).toBe(true)
+  expect(decodeState(encodeState({ id: 1, t: 0, ...rey.getState() }))?.input.special).toBe(true)
+  input.pressSpecial()
+  tick(12)
+  expect(gun.attached).toBe(true)
+  expect(rey.isHoverboarding).toBe(false)
+  gun.letGo()
+  tick()
+  expect(gun.mine).toBeUndefined()
+  expect(input.state.special).toBe(false)
+})
+
+it('brings the glider down onto a jet tow even while jump stays held', () => {
+  const { rey, input, tick, catchHook } = towScene('jet', 60)
+  input.state.brakes = true
+  tick(60)
+  expect(rey.gliderDeployed).toBe(true)
+  catchHook()
+  expect(rey.gliderDeployed).toBe(false)
+  expect(rey.isWakeboarding).toBe(true)
+  tick(40)
+  expect(rey.gliderSwing).toBe(0)
+  expect(rey.hoverboard.object.visible).toBe(true)
+})
+
+it('keeps a moving board mounted through a hovercraft catch and release', () => {
+  const { rey, input, gun, tick, catchHook } = towScene('hovercraft')
+  input.pressSpecial()
+  rey.body.setLinvel({ x: 2, y: 0, z: -9 }, true)
+  input.state.x = .4
+  tick(10)
+  expect(rey.isHoverboarding).toBe(true)
+  const press = vi.spyOn(input, 'pressSpecial')
+  catchHook()
+  expect(press).not.toHaveBeenCalled()
+  expect(rey.isWakeboarding).toBe(true)
+  gun.letGo()
+  tick(40)
+  expect(rey.isWakeboarding).toBe(false)
+  expect(rey.isHoverboarding).toBe(true)
+})
+
+it('leaves Rey on foot when his hook hits a fixed surface', () => {
+  const { rey, input, tick, catchHook } = towScene('wall')
+  tick(20)
+  catchHook()
+  tick(3)
+  expect(input.state.special).toBe(false)
+  expect(rey.isHoverboarding).toBe(false)
+})
+
+it('leaves Rey on foot when another driver hooks him', () => {
+  const { rey, input, gun, tick } = towScene('hovercraft')
+  gun.applyRemote(2, { s: 'on', to: 1, r: 16 })
+  tick(3)
+  expect(gun.cordOf(2)?.to).toBe(1)
+  expect(input.state.special).toBe(false)
+  expect(rey.isHoverboarding).toBe(false)
+})
+
+it('shows a falling remote rider on his board while hooked, without switching the local driver', () => {
+  const { rey, input, gun, tick } = towScene('jet', 60, true)
+  rey.input.special = rey.input.brakes = true
+  rey.body.setLinvel({ x: 0, y: -4, z: 0 }, true)
+  tick(6)
+  expect(rey.gliderSwing).toBeGreaterThan(0)
+  gun.applyRemote(1, { s: 'on', to: 2, r: 16 })
+  tick(40)
+  expect(rey.gliderSwing).toBe(0)
+  expect(rey.hoverboard.object.visible).toBe(true)
+  expect(input.state.special).toBe(false)
 })
 
 it('clears both rows of parked tires even when starting beside a rotated driver door', () => {

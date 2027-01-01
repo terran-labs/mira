@@ -6,7 +6,7 @@
  * bird from the frame alone, so two clients with equal frames draw equal flocks.
  */
 import { expect, it } from 'vitest'
-import { BoxGeometry, Mesh, MeshBasicMaterial, Scene, Vector3, type InstancedBufferAttribute } from 'three/webgpu'
+import { BoxGeometry, Mesh, MeshBasicMaterial, Color, Scene, Vector3, type InstancedBufferAttribute } from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { CREATURE_SOURCES } from '../../src/world/guide/creatures'
 import { creatureFinds } from '../../src/world/guide/worldIndex'
@@ -114,10 +114,11 @@ it('loads just one flock on Mars, tracks it in Search and on the map, and leaves
     },
   }
   const terrain = (look: number) => ({
-    seed: home.seed, size: 4096, settings: { look }, layout: { spawns: [{ x: 0, z: 0 }] },
+    seed: home.seed, size: 4096, cell: 4, settings: { look }, layout: { spawns: [{ x: 0, z: 0 }] },
   }) as TerrainData
   let data = terrain(0)
   const flock = mountMurmur({ scene, camera: { position: { x: 0, z: 0 } } } as Game, {
+    light: { sunColor: new Color(), hemiSky: new Color(), lightDirection: new Vector3(0, 1, 0) },
     data: () => data, heightAt: () => 0, self: () => ({ id: 0, vehicle }), others: () => [],
   })
   const marks = () => {
