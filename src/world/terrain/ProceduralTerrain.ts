@@ -1948,7 +1948,9 @@ export class ProceduralTerrain implements Terrain {
   }
   /** Keep the ice with the heightfield's window and the sea level, or remove it. */
   private syncIce(): void {
-    if (this.awaitsGround) return
+    // The lobby can request Glacial while a vehicle is still in the previous sea.
+    // Swap ice with the heightfield, before the rebuild listeners seat vehicles (#1903).
+    if (this.groundPending) return
     const frozen = this.seaIsIce()
     this.syncLeads(frozen)
     const sea = frozen ? seaLevel() : NaN
