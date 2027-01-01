@@ -70,6 +70,15 @@ export function skyRefreshDue(dot: number, sunY: number, elapsed: number, qualit
 }
 
 /**
+ * Whether Fire's storm (AlienSkyMesh.volcanicCosmic.y, 0 on every other world) has moved on from the captured sky.
+ * A storm takes the blue rim away and raises a red plume, and it comes and goes under a sun that hardly moves:
+ * with the sun alone to call for a new capture, black glass mirrored a storm that had long gone (#1813).
+ */
+export function stormRefreshDue(captured: number, now: number, elapsed: number): boolean {
+  return Math.abs(now - captured) > 0.04 && elapsed >= 2
+}
+
+/**
  * How long the reflections take to follow the clouds from painted to volume and back where the clouds themselves swap
  * at once (post.cloudHandover at 0). Where the clouds fade, the reflections take as long as they do.
  */
@@ -179,6 +188,7 @@ export class SkyEnvironmentMap {
   private capturedBounceGain = 0
   private capturedBounceReplace = 0
   private capturedEven = false
+  private capturedStorm = 0
   private easeLeft = 0
   private sinceRound = 0
   private readonly previous: THREE.Texture | null
@@ -349,7 +359,7 @@ export class SkyEnvironmentMap {
       if (computeCaptureCooling) return
       if (!this.dirty) {
         const sun = this.sky.sunDirection.value
-        if (!skyRefreshDue(this.capturedSun.dot(sun), sun.y, this.elapsed, quality)) return
+        if (!skyRefreshDue(this.capturedSun.dot(sun), sun.y, this.elapsed, quality) && !stormRefreshDue(this.capturedStorm, this.sky.volcanicCosmic?.value.y ?? 0, this.elapsed)) return
       }
     }
 
@@ -385,6 +395,7 @@ export class SkyEnvironmentMap {
         if (even) restoreClouds = evenClouds(this.sky)
         this.skyCamera.update(renderer, this.capture)
         this.capturedEven = even
+        this.capturedStorm = this.sky.volcanicCosmic?.value.y ?? 0
         this.capturedSun.copy(this.sky.sunDirection.value)
         this.capturedBounce.copy(this.groundBounce.value as THREE.Vector3)
         this.capturedBounceGain = this.groundBounceGain.value as number

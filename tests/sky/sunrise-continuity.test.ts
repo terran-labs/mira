@@ -26,7 +26,7 @@ import { cloudShadowStrength } from '../../src/world/weather/cloudShadow'
 import { SUN_GONE } from '../../src/fx/post/cloudLook'
 import { SEA_SHIELD_DROP, SEA_SHIELD_NONE, seaShieldDistance } from '../../src/world/water/seaShield'
 import { HORIZON_MELT_FLAT, HORIZON_MELT_FROM, horizonMeltGrazing } from '../../src/world/curve'
-import { SkyEnvironmentMap, TWILIGHT_BAND, skyRefreshDue } from '../../src/world/sky/SkyEnvironmentMap'
+import { SkyEnvironmentMap, TWILIGHT_BAND, skyRefreshDue, stormRefreshDue } from '../../src/world/sky/SkyEnvironmentMap'
 
 const earth: SkyParams = {
   rayleighColor: [...EARTH_RAYLEIGH], rayleigh: 1, turbidity: 2,
@@ -215,6 +215,14 @@ describe('the sky\'s reflections through twilight', () => {
     expect(skyRefreshDue(1, 0.02, 60, 1)).toBe(false)
     expect(skyRefreshDue(cos(0.01), 0.02, 60, 1)).toBe(false)
     expect(skyRefreshDue(1, 0.6, 60, 1)).toBe(false)
+  })
+
+  it('follows a storm that comes or goes while the sun stands still (#1813)', () => {
+    expect(stormRefreshDue(1, 0, 5)).toBe(true)
+    expect(stormRefreshDue(0, 0.1, 2)).toBe(true)
+    // Not every frame of a slow change, and never on a world without it.
+    expect(stormRefreshDue(0, 0.1, 0.5)).toBe(false)
+    expect(stormRefreshDue(0, 0, 600)).toBe(false)
   })
 
   /**
