@@ -465,19 +465,21 @@ export class TerminatorSunLight extends DirectionalLight {}
  * names its surface's own smooth normal here (view space) loses the sun where the surface itself turns away.
  * `keeps` is the share, 0 to 1, that takes light past that line on purpose: snow and ice (#430).
  */
-export interface SunWall { normal: N; keeps: N | null }
+export interface SunWall { normal: N; keeps: N | null; landOnly?: boolean }
 /**
  * The sine of the sun's height over the surface where its light has gone, and where it is whole. Whole from about
  * 2 degrees, so that level ground keeps its low evening sun; gone 6 degrees past the edge, where the lit cracks were.
  */
 export const SUN_WALL_DARK = -0.1, SUN_WALL_LIT = 0.03
-export const setSunWall = (material: object, wall: SunWall): void => { (material as { __miraSunWall?: SunWall }).__miraSunWall = wall }
+export const setSunWall = (material: object, wall: SunWall | undefined): void => { (material as { __miraSunWall?: SunWall }).__miraSunWall = wall }
 /** The sun's share on the surface being lit, or null where the material names none. */
 function sunOnWall(builder: NodeBuilder, toward: N): N | null {
   const wall = (builder.material as { __miraSunWall?: SunWall } | null)?.__miraSunWall
   if (!wall) return null
   const share = smoothstep(SUN_WALL_DARK, SUN_WALL_LIT, dot(wall.normal, toward))
-  return wall.keeps ? max(share, wall.keeps) : share
+  // Low cover omits the cascade lookups but still stands in a hill's shadow.
+  const lit = wall.keeps ? max(share, wall.keeps) : share
+  return wall.landOnly ? lit.mul(landSunlightHere) : lit
 }
 class TerminatorSunLightNode extends DirectionalLightNode {
   static get type() { return 'TerminatorSunLightNode' }

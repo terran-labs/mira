@@ -857,6 +857,14 @@ const turfLumaFastFn = Fn(([s]: [GroundNode]) =>
 const sampleTurfLumaFast = (packNode: GroundNode, uv: GroundNode, dx: GroundNode, dy: GroundNode) =>
   turfLumaFastFn(packNode.sample(uv).depth(int(LAYER_TURF_ALBEDO)).grad(dx, dy).xyz)
 
+/**
+ * How much of its light an Alpine meadow sends back, as a multiple of the turf mix below. That mix
+ * returns about 0.0585 of it. The photographed turf it is drawn from returns TURF_MEAN_LUMA, twice
+ * as much, and the owner chose the photograph's own brightness (#1838, 1 January 2027).
+ * The land and every plant on it read this one function, so blades keep the colour of their ground.
+ */
+const MEADOW_BRIGHTNESS = 2
+
 function alpineTurf(
   turfLuma: GroundNode, y: GroundNode, top: GroundNode, hollow: GroundNode,
   broad: GroundNode, mid: GroundNode, fine: GroundNode, sunward: GroundNode,
@@ -891,7 +899,7 @@ function alpineTurf(
       smoothstep(0.62, 0.95, f2.mul(0.5).add(float(1).sub(m).mul(0.5))).mul(0.6)).mul(turfVal.mul(0.35).add(0.65))
     turfCol.assign(mix(turfCol, tundra, tundraW.mul(0.85)))
   })
-  return { turfCol, turfVal, humusPocket }
+  return { turfCol: turfCol.mul(MEADOW_BRIGHTNESS).toVar(), turfVal, humusPocket }
 }
 
 function bankAndCanopy(

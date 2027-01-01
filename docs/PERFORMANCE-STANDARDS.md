@@ -599,6 +599,20 @@ distance: plants, vehicles, creatures, structures, terrain and effects.
 - **The shadow is chosen apart from the drawn level.** The drawn level never casts it.
 - **Edges thin out.** Where a kind ends with distance, its instances fade one by one across a
   band. No stand appears at a line.
+  Ground cover (#1838) uses the same screen mask for broad leaves over the final 20 m,
+  for the 3 m handover between plant shapes and for a cell first drawn after entry.
+  A late cell opens over `lod.fadeSeconds`. Both shapes share the cell's clock and split
+  its remaining pixels. The merged draw stores the clock and switch distance in the unused
+  components of the root and tint rows. Meadow blades open linearly over a third of
+  the reach, with a minimum of 15 m. Short grass opens over the last 60 percent of
+  each tuft's own reach, up to 15 m. Its width changes more slowly in the middle
+  of this band. The smaller of cell age and distance coverage
+  sets blade width. Both retire their detail blades before changing
+  meshes, so the blades common to both are drawn once.
+  On Alpine's photographed meadow, grass reads the same ground colour field as tree
+  roots at each blade's foot. This includes the ground's cover shade. Count it once.
+  Only the upper half takes the tuft's tint, clump shade and transmitted light. Low
+  cover takes hill shade from the existing land map without sampling sun cascades.
 - **Render scale never changes a level.** The governor lowering the resolution must not move a
   switch.
 - **The graphics level moves the distances, never the mechanism.** Reaches scale with its detail
