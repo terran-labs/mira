@@ -874,7 +874,7 @@ export class Monument implements System {
     })()
     const offset = uv().sub(.5)
     const hot = float(1).div(offset.dot(offset).mul(320).add(1))
-    fxMat.colorNode = this.fxColor.add(vec3(1, .86, .63).mul(hot).mul(.78))
+    fxMat.colorNode = this.fxColor.rgb.add(vec3(1, .86, .63).mul(hot).mul(.78))
     softenParticle(fxMat, .38)
     fxMat.maskNode = glacialDetailMask()
     applyCurve(fxMat)
