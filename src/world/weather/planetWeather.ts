@@ -57,6 +57,8 @@ export const PLANET_WEATHER: Record<string, Record<string, ParamValue>> = {
     'sky.turbidity': 1.6, 'sky.mieCoefficient': 0.0036, 'sky.mieDirectionalG': 0.86,
     'sky.nightBrightness': 1.5, 'sky.blueSunset': 0, 'sky.aurora': 0.95, 'sky.meteors': 1.15,
     'sky.stars': 3, 'sky.starSize': 2.2,
+    // The violet overhead keeps under half its colour in shade, as Alpine's blue does: whole, it turned black glass lilac.
+    'sky.fillSaturation': 0.45,
     'weather.cloudCoverage': 0.18, 'weather.fogDensity': 0.00009,
   },
   /** Warm dust, low and thick over the dunes. */
