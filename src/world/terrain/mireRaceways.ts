@@ -282,7 +282,7 @@ export function planMire(data: TerrainData): MireCourse {
           if (!laneDrives(height, pad, -dx, -dz, 45)) break
           checked = true
         }
-        let margin = 14
+        let margin = 14, sky = 14
         const reach = dist + CHASE_STAND.behind
         for (const side of [-spread, spread]) {
           const ex = x - dz * side, ez = z + dx * side
@@ -296,14 +296,22 @@ export function planMire(data: TerrainData): MireCourse {
             margin = Math.min(margin, rise + (eye - y + ahead * ahead * bend) / f)
           }
           if (margin < .5) break
+          // A visible tip can still disappear against a distant ridge.
+          // Project the skyline back to the stone, including world bend.
+          for (let a = dist + 4; a < 648; a += 6) {
+            const ahead = a + CHASE_STAND.behind, f = ahead / reach
+            const y = height(pad.x + dx * a - dz * f * side, pad.z + dz * a + dx * f * side)
+            sky = Math.min(sky, rise + (eye - y + ahead * ahead * bend) / f)
+            if (sky < 0) break
+          }
         }
         if (margin < .5) continue
-        const score = line * 7 + Math.min(5, margin) - dist * .035
+        const score = line * 7 + Math.min(5, margin, sky) - dist * .035 - (sky < 2 ? 16 : 0)
         if (score > best) {
           best = score
           pick = { x, z, dx, dz, dist }
         }
-        if (margin >= 5) break
+        if (margin >= 5 && sky >= 5) break
       }
     }
     if (!pick) return
