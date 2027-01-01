@@ -45,7 +45,8 @@ export type DiveHour = { readonly local: number } | { readonly planet: number }
 export function firstDiveHour(id: string, changed: boolean, first: FirstVisit): DiveHour | undefined {
   if (!keepsHour(first)) return { local: openingHour(id, changed) }
   if (changed) return undefined
-  if (!first.animal || first.saved) return { planet: currentHour() }
+  // The first dive starts before the world is made. Its clock has no anchor yet and will start at the hour that is set.
+  if (!first.animal || first.saved) return { planet: sunDayEpoch.value === 0 ? sunTimeOfDay.value : currentHour() }
   const local = linkHour(first.query.get('time'))
   return local === undefined ? undefined : { local }
 }

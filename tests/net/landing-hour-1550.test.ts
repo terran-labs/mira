@@ -270,7 +270,14 @@ describe('the hour the dive from space ends over', () => {
     params.set('sun.timeOfDay', 1, 'preset')
     const link = 'world=' + encodeURIComponent(encodeWorld())
     expect(linkNamesHour(new URLSearchParams(link).get('world'))).toBe(true)
-    for (const first of [page(link), page('', true)]) expect(firstDiveHour('volcanic', false, first)).toEqual({ planet: currentHour() })
+    for (const first of [page(link), page('', true)]) {
+      expect(firstDiveHour('volcanic', false, first)).toEqual({ planet: currentHour() })
+      // The first dive starts before the world is made, and with it the day clock.
+      stop?.(); stop = undefined
+      params.set('sun.dayEpoch', 0, 'preset')
+      expect(firstDiveHour('volcanic', false, first)).toEqual({ planet: 1 })
+      stop = bindDayClock()
+    }
   })
 
   it('takes an animal link’s own hour, and claims none when only the world can tell', () => {
