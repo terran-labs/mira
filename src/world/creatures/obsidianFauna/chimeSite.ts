@@ -26,7 +26,7 @@ import type { CastFamily } from '../cast'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import { fireLightFor } from '../fireLight'
 import type { Whereabouts } from '../meet'
-import { farStart, nearEnd } from '../nearFloor'
+import { farStart, HERO_NEAR } from '../nearFloor'
 import { guardBodies } from '../volcanicFauna/guards'
 import type { WorldFaunaContext } from '../worldFauna'
 import { chimeSteps, type Chime } from './chime'
@@ -34,9 +34,11 @@ import { CHIME_NOTICE, chimeEncounter, type ChimeCue, type ChimeVisitor } from '
 
 /** The caller and each member of the choir use their own distance from the eye. */
 export function chimeLevel(distanceSq: number, mobile: boolean, range: number, detail: number) {
-  const near = nearEnd((mobile ? 4 : 6)*range)
-  const far = farStart(near, detail >= 1 ? (mobile ? 12 : 20)*range : 0)
-  return distanceSq <= near*near ? 0 : distanceSq < far*far ? 1 : 2
+  const near = (mobile ? 4 : 6)*range
+  // The middle crest keeps its flared opening, even on phones that used to skip it.
+  const middle = detail >= 1 ? (mobile ? 12 : 20)*range : 0
+  const far = Math.max(HERO_NEAR, farStart(near, middle))
+  return distanceSq < near*near ? 0 : distanceSq <= far*far ? 1 : 2
 }
 
 /** Cue times are absolute seconds on the same clock as the writing. */

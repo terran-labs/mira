@@ -25,7 +25,7 @@ import type { CastMember } from './cast'
 import { allOf, homeSteps, keepsHome, type Grounds, type Home, type HomeRecipe } from './home'
 import { keepsake } from './keepsakes'
 import { meetAnimal, planWay, planWhereabouts, type Whereabouts } from './meet'
-import { farStart, nearEnd } from './nearFloor'
+import { farStart, HERO_NEAR } from './nearFloor'
 import { prepareHomeDay } from './bigfootDay'
 import { homeHands } from './bigfootHands'
 import { onWildlifeHorn } from '../creatureSounds'
@@ -35,9 +35,10 @@ import type { WorldFaunaContext } from './worldFauna'
 import { FaunaBatch } from './worldFauna/batch'
 import { joint, randomStream } from './worldFauna/sculpt'
 
-export function bigfootLevel(distance: number, full: number, middle: number) {
-  const near = nearEnd(full)
-  return distance <= near ? 0 : distance > farStart(near, middle) ? 2 : 1
+export function bigfootLevel(distance: number, full: number, middle: number): 0 | 1 | 2 {
+  // Fine tufts shimmer in motion at a distance. Keep the steady coat through the gate.
+  if (distance < full) return 0
+  return distance <= Math.max(HERO_NEAR, farStart(full, middle)) ? 1 : 2
 }
 
 export function createForestWalker(ctx: WorldFaunaContext) {
