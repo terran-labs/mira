@@ -1,0 +1,269 @@
+/**
+ * The plan of a great cave (#1999): passages with a floor of their own, halls made of several vaults on several levels, ledges
+ * and ramps of standing rock, pools, columns and shafts. Today's caves have one floor height per metre of their axis, side
+ * passages included, so none can enter a hall high up or go down and come back up. Here the floor is asked at a place.
+ *
+ * Plain data in the cave's own frame (`s` into the hill, `t` across, heights in world metres), so it goes to the cave worker as
+ * it is. No imports: the drawing for the owner is made from these same functions.
+ */
+
+/** A corner of a passage. `bank` is the floor's rise per metre towards the left of the way (to the right below zero). */
+export interface DeepNode { s: number; t: number; y: number; half: number; height: number; bank?: number }
+/** A passage through the rock, a lane on a hall's floor, or a ramp of rock standing in a hall. Corners lie a few metres apart. */
+export interface DeepWay {
+  name: string
+  kind: 'tube' | 'lane' | 'ramp'
+  nodes: DeepNode[]
+  /** A ramp's rock goes on this far beyond its edge, on the left and on the right, metres: into the wall it runs along. */
+  left?: number
+  right?: number
+  /** A lane's or a tube's floor runs out into the hall's over this many metres beyond its edge. */
+  soft?: number
+}
+/** A ledge: a block of rock with a level top, `long` by `wide` metres to each side of its middle. */
+export interface DeepLedge { name: string; s: number; t: number; long: number; wide: number; y: number }
+/** One vault of a hall. Its plan is a rounded box (`square` 2 is an ellipse, more is fuller); it stands on `base` and ends at `top`. */
+export interface DeepVault { s: number; t: number; long: number; wide: number; base: number; top: number; square?: number }
+/** A piece of a hall's floor at a height of its own, falling to the floor round it over `edge` metres. */
+export interface DeepLevel { s: number; t: number; long: number; wide: number; y: number; edge: number }
+export interface DeepColumn { s: number; t: number; radius: number }
+export interface DeepHall { name: string; floor: number; vaults: DeepVault[]; levels: DeepLevel[]; columns: DeepColumn[] }
+/**
+ * A pool: an ellipse with its surface, its greatest depth and a beach. From the end at `-long` along (dirS, dirT) the bed falls
+ * by `beach` per metre, so that a vehicle drives out there whatever it is; from the other shores by `bank`.
+ */
+export interface DeepPool { name: string; liquid: 'water' | 'lava'; s: number; t: number; dirS: number; dirT: number; long: number; wide: number; surface: number; depth: number; beach: number; bank: number }
+/** A fall, `width` metres along (dirS, dirT), from `lip` down to `foot`. */
+export interface DeepFall { name: string; liquid: 'water' | 'lava'; s: number; t: number; dirS: number; dirT: number; width: number; lip: number; foot: number }
+/** A shaft up to the open sky. `flare` metres wider where it enters the vault. */
+export interface DeepShaft { s: number; t: number; radius: number; flare: number; from: number }
+export interface DeepPlan { ways: DeepWay[]; ledges: DeepLedge[]; halls: DeepHall[]; pools: DeepPool[]; falls: DeepFall[]; shafts: DeepShaft[] }
+
+/** What a plan says about one place. Distances in plan, below zero inside. */
+export interface DeepPlace {
+  /** To the outline of the nearest passage or hall. */
+  plan: number
+  /** To the nearest vault of a hall. */
+  hall: number
+  /** The floor there, pools dug out, without what stands on it. */
+  base: number
+  /** The top of the ledge or ramp there, and the distance to its edge. -Infinity and Infinity where none is near. */
+  rock: number
+  rockEdge: number
+  /** Passages near the place: for each four numbers, metres from its middle, half width, height, floor. */
+  tubes: number
+  tube: Float64Array
+}
+
+const MAX_TUBES = 6
+/** Passages further off than this cannot move the rock's surface here, metres. */
+export const TUBE_NEAR = 12
+export const makePlace = (): DeepPlace => ({ plan: Infinity, hall: Infinity, base: 0, rock: -Infinity, rockEdge: Infinity, tubes: 0, tube: new Float64Array(MAX_TUBES * 4) })
+
+const smooth = (a: number, b: number, v: number): number => {
+  const u = (v - a) / (b - a), k = u < 0 ? 0 : u > 1 ? 1 : u
+  return k * k * (3 - 2 * k)
+}
+
+/** Every so many corners a way carries a box round them, so a far place skips them at once. */
+const RUN = 8
+interface Run { way: DeepWay; from: number; to: number; s0: number; t0: number; s1: number; t1: number }
+const runsOf = new WeakMap<DeepPlan, Run[]>()
+function runs(plan: DeepPlan): Run[] {
+  let out = runsOf.get(plan)
+  if (out) return out
+  out = []
+  for (const way of plan.ways) for (let from = 0; from + 1 < way.nodes.length; from += RUN) {
+    const to = Math.min(way.nodes.length - 1, from + RUN), run: Run = { way, from, to, s0: Infinity, t0: Infinity, s1: -Infinity, t1: -Infinity }
+    for (let i = from; i <= to; i++) {
+      const n = way.nodes[i], r = n.half + Math.max(way.left ?? 0, way.right ?? 0)
+      run.s0 = Math.min(run.s0, n.s - r); run.t0 = Math.min(run.t0, n.t - r); run.s1 = Math.max(run.s1, n.s + r); run.t1 = Math.max(run.t1, n.t + r)
+    }
+    out.push(run)
+  }
+  runsOf.set(plan, out)
+  return out
+}
+/** Plan distance to a box, 0 inside. */
+const offBox = (b: Run, s: number, t: number): number => {
+  const ds = s < b.s0 ? b.s0 - s : s > b.s1 ? s - b.s1 : 0, dt = t < b.t0 ? b.t0 - t : t > b.t1 ? t - b.t1 : 0
+  return ds === 0 ? dt : dt === 0 ? ds : Math.sqrt(ds * ds + dt * dt)
+}
+
+/** The nearest place on a way: metres off it, to its left above zero, and the way's sizes there. */
+interface OnWay { off: number; side: number; y: number; half: number; height: number; bank: number }
+const onWay: OnWay = { off: Infinity, side: 0, y: 0, half: 0, height: 0, bank: 0 }
+function nearestOn(way: DeepWay, from: number, to: number, s: number, t: number, out: OnWay): void {
+  const n = way.nodes
+  for (let i = from; i < to; i++) {
+    const a = n[i], b = n[i + 1], ds = b.s - a.s, dt = b.t - a.t, l2 = ds * ds + dt * dt
+    let k = l2 > 0 ? ((s - a.s) * ds + (t - a.t) * dt) / l2 : 0
+    k = k < 0 ? 0 : k > 1 ? 1 : k
+    const es = s - a.s - ds * k, et = t - a.t - dt * k, off = Math.sqrt(es * es + et * et)
+    if (off >= out.off) continue
+    out.off = off; out.side = ds * et - dt * es < 0 ? -off : off
+    out.y = a.y + (b.y - a.y) * k; out.half = a.half + (b.half - a.half) * k; out.height = a.height + (b.height - a.height) * k
+    out.bank = (a.bank ?? 0) + ((b.bank ?? 0) - (a.bank ?? 0)) * k
+  }
+}
+
+export function vaultPlan(v: DeepVault, s: number, t: number): number {
+  const a = Math.abs(s - v.s) / v.long, b = Math.abs(t - v.t) / v.wide, n = v.square ?? 2
+  const p = n === 2 ? Math.sqrt(a * a + b * b) : Math.pow(Math.pow(a, n) + Math.pow(b, n), 1 / n)
+  return (p - 1) * Math.min(v.long, v.wide)
+}
+/** How full a vault's curve is from its foot to its crown: 2 is an egg, more stands up as a wall and turns over late. */
+export const VAULT = 3
+/** The height of a vault's roof over a place, -Infinity outside it. */
+export function vaultRoof(v: DeepVault, s: number, t: number): number {
+  const p = 1 + vaultPlan(v, s, t) / Math.min(v.long, v.wide)
+  return p >= 1 ? -Infinity : v.base + (v.top - v.base) * Math.pow(1 - Math.pow(p, VAULT), 1 / VAULT)
+}
+const boxDistance = (b: { s: number; t: number; long: number; wide: number }, s: number, t: number, round: number): number => {
+  const a = Math.abs(s - b.s) - b.long + round, c = Math.abs(t - b.t) - b.wide + round
+  const over = Math.max(a, c)
+  return (a > 0 && c > 0 ? Math.sqrt(a * a + c * c) : over) - round
+}
+
+/** Metres in from a pool's shore, below zero outside, and the metres from its beach. */
+function inPool(p: DeepPool, s: number, t: number): { shore: number; beach: number } {
+  const ds = s - p.s, dt = t - p.t, u = ds * p.dirS + dt * p.dirT, v = dt * p.dirS - ds * p.dirT
+  const a = u / p.long, b = v / p.wide, q = Math.sqrt(a * a + b * b)
+  return { shore: (1 - q) * Math.min(p.long, p.wide), beach: u + p.long }
+}
+/** How deep a pool's bed lies under its surface at a place, 0 outside. */
+export function poolDepth(p: DeepPool, s: number, t: number): number {
+  const at = inPool(p, s, t)
+  return at.shore <= 0 ? 0 : Math.max(0, Math.min(p.depth, at.shore * p.bank, at.beach * p.beach))
+}
+
+/** From 1 at the edge of a level down to 0, `u` of the way out: a straight slope, rounded at both ends, hardly steeper than its mean. */
+const slope = (u: number): number => {
+  const r = 0.16, g = 1 / (1 - r)
+  return u <= 0 ? 1 : u >= 1 ? 0 : u < r ? 1 - g * u * u / (2 * r) : u > 1 - r ? g * (1 - u) * (1 - u) / (2 * r) : 1 - g * (u - r / 2)
+}
+/** A hall's floor before lanes and pools. */
+export function hallFloor(h: DeepHall, s: number, t: number): number {
+  let y = h.floor
+  for (const l of h.levels) { y += (l.y - y) * slope(boxDistance(l, s, t, Math.min(6, l.long, l.wide)) / l.edge) }
+  return y
+}
+
+/** A lane or a passage that begins or ends on a hall's floor takes this many metres to run out into it. */
+const SOFT = 3
+/** A hall's floor goes on this far into the passages that open from it, metres. */
+const DOOR = 6
+
+/** The floor comes down to a pool's shore over this many metres. */
+const SHORE = 5
+
+/** What the plan says at (s, t). */
+export function deepPlace(plan: DeepPlan, s: number, t: number, out: DeepPlace): DeepPlace {
+  out.plan = out.hall = out.rockEdge = Infinity; out.rock = -Infinity; out.tubes = 0
+  let hall: DeepHall | null = null
+  for (const h of plan.halls) for (const v of h.vaults) {
+    const d = vaultPlan(v, s, t)
+    if (d < out.hall) { out.hall = d; hall = h }
+  }
+  out.plan = out.hall
+  // The floor of the nearest passage, however far, where no hall is near.
+  let nearest = Infinity, way = 0
+  const all = runs(plan)
+  for (let i = 0; i < all.length;) {
+    const w = all[i].way
+    onWay.off = Infinity
+    const reach = w.kind === 'tube' ? Math.max(TUBE_NEAR, out.hall < DOOR ? 0 : nearest) : 16
+    for (; i < all.length && all[i].way === w; i++) if (offBox(all[i], s, t) < Math.min(reach, onWay.off)) nearestOn(w, all[i].from, all[i].to, s, t, onWay)
+    if (onWay.off === Infinity || w.kind === 'lane') continue
+    const edge = onWay.off - onWay.half, side = Math.max(-onWay.half, Math.min(onWay.half, onWay.side)), y = onWay.y + onWay.bank * side
+    if (w.kind === 'ramp') {
+      const beyond = onWay.off - onWay.half - (onWay.side > 0 ? w.left ?? 0 : w.right ?? 0)
+      if (beyond < out.rockEdge && !(out.rockEdge < 0 && out.rock > y)) { out.rock = y; out.rockEdge = beyond }
+      continue
+    }
+    if (edge < out.plan) out.plan = edge
+    if (edge < nearest) { nearest = edge; way = y }
+    if (edge < TUBE_NEAR && out.tubes < MAX_TUBES) {
+      const k = 4 * out.tubes++
+      out.tube[k] = onWay.off; out.tube[k + 1] = onWay.half; out.tube[k + 2] = onWay.height; out.tube[k + 3] = y
+    }
+  }
+  for (const l of plan.ledges) {
+    const d = boxDistance(l, s, t, 2)
+    if (d < out.rockEdge && !(out.rockEdge < 0 && out.rock > l.y) || d < 0 && l.y > out.rock) { out.rock = l.y; out.rockEdge = d }
+  }
+  const open = hall ? smooth(DOOR, 0, out.hall) : 0
+  let y = open > 0 ? hallFloor(hall!, s, t) : way
+  if (open > 0 && open < 1 && nearest < Infinity) y = way + (y - way) * open
+  // Lanes, and passages where they run in over a hall's floor, lie in it with their own height and bank.
+  for (let i = 0; i < all.length;) {
+    const w = all[i].way
+    onWay.off = Infinity
+    const soft = w.soft ?? SOFT, skip = w.kind === 'ramp' || (w.kind === 'tube' && open === 0)
+    for (; i < all.length && all[i].way === w; i++) if (!skip && offBox(all[i], s, t) < Math.min(soft, onWay.off)) nearestOn(w, all[i].from, all[i].to, s, t, onWay)
+    if (onWay.off >= onWay.half + soft) continue
+    const side = Math.max(-onWay.half, Math.min(onWay.half, onWay.side))
+    y += (onWay.y + onWay.bank * side - y) * smooth(onWay.half + soft, onWay.half, onWay.off)
+  }
+  for (const p of plan.pools) {
+    const at = inPool(p, s, t)
+    if (at.shore <= -SHORE) continue
+    // The shore itself lies a hand over the water.
+    const shore = y + (p.surface + 0.12 - y) * smooth(-SHORE, 0, at.shore)
+    y = shore - (at.shore > 0 ? poolDepth(p, s, t) + 0.12 * smooth(0, 1, at.shore) : 0)
+  }
+  out.base = y
+  return out
+}
+
+const place = makePlace()
+/** The height a wheel stands at: the ledge or the ramp where there is one, else the floor. */
+export function deepFloorAt(plan: DeepPlan, s: number, t: number): number {
+  deepPlace(plan, s, t, place)
+  return place.rockEdge < 0 && place.rock > place.base ? place.rock : place.base
+}
+export function deepPlanDistance(plan: DeepPlan, s: number, t: number): number { return deepPlace(plan, s, t, place).plan }
+
+/**
+ * Metres from the middle of the nearest way a driver follows, less what the way is wider than a clear lane of half width
+ * `lane`: under `lane` on every way, lane and ramp, and on the ledges. Nothing may stand there.
+ */
+export function deepLaneDistance(plan: DeepPlan, s: number, t: number, lane: number): number {
+  let best = Infinity
+  for (const run of runs(plan)) {
+    if (offBox(run, s, t) >= best) continue
+    onWay.off = Infinity
+    nearestOn(run.way, run.from, run.to, s, t, onWay)
+    const free = run.way.kind === 'tube' ? Math.min(onWay.half - 2.5, 3.5) : onWay.half
+    best = Math.min(best, onWay.off - Math.max(0, free - lane))
+  }
+  for (const l of plan.ledges) best = Math.min(best, boxDistance(l, s, t, 2) + lane)
+  return best
+}
+
+/** Boxes [s0, t0, s1, t1] that hold every place whose plan distance is under `reach`. */
+export function deepReachBoxes(plan: DeepPlan, reach: number): number[] {
+  const out: number[] = []
+  for (const r of runs(plan)) if (r.way.kind === 'tube') out.push(r.s0 - reach, r.t0 - reach, r.s1 + reach, r.t1 + reach)
+  for (const h of plan.halls) for (const v of h.vaults) {
+    const k = 1 + reach / Math.min(v.long, v.wide)
+    out.push(v.s - v.long * k, v.t - v.wide * k, v.s + v.long * k, v.t + v.wide * k)
+  }
+  return out
+}
+
+/** A smooth way through a few corners: new corners about `step` metres apart, `closed` for a round. */
+export function smoothWay(corners: readonly DeepNode[], step = 4, closed = false): DeepNode[] {
+  const n = corners.length, out: DeepNode[] = [], at = (i: number) => closed ? corners[(i + n) % n] : corners[Math.max(0, Math.min(n - 1, i))]
+  for (let i = 0; i < (closed ? n : n - 1); i++) {
+    const a = at(i - 1), b = at(i), c = at(i + 1), d = at(i + 2)
+    const ds = c.s - b.s, dt = c.t - b.t, parts = Math.max(1, Math.ceil(Math.sqrt(ds * ds + dt * dt) / step))
+    for (let k = 0; k < parts; k++) {
+      const u = k / parts, mix = (p: number, q: number, r: number, w: number) => 0.5 * (2 * q + (r - p) * u + (2 * p - 5 * q + 4 * r - w) * u * u + (3 * q - p - 3 * r + w) * u * u * u)
+      const line = (q: number, r: number) => q + (r - q) * u
+      out.push({ s: mix(a.s, b.s, c.s, d.s), t: mix(a.t, b.t, c.t, d.t), y: mix(a.y, b.y, c.y, d.y), half: line(b.half, c.half), height: line(b.height, c.height), bank: line(b.bank ?? 0, c.bank ?? 0) })
+    }
+  }
+  out.push({ ...(closed ? out[0] : corners[n - 1]) })
+  return out
+}
