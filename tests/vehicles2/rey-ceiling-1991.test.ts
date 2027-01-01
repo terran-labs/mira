@@ -154,6 +154,58 @@ it.each(['spire', 'underside'])('holds, rounds and reverses the outside %s ridge
   expect(cliff.mode).toBeUndefined()
 })
 
+it.each([0, .55])('catches a thin deck from below with hook offset %s and climbs outside its rail', offset => {
+  const h = harness()
+  const deck = 9, edge = 4
+  h.world.createCollider(RAPIER.ColliderDesc.cuboid(8, .04, edge)
+    .setTranslation(0, deck + .04, 0).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+  h.world.createCollider(RAPIER.ColliderDesc.cuboid(8, .6, .1)
+    .setTranslation(0, deck + .68, edge - .1).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+  const rey = new Rey(h.game, h.terrain, new Vector3(0, 3, 0))
+  onTestFinished(() => { rey.dispose(); h.world.free() })
+  h.world.step()
+  const translate = vi.spyOn(rey.body, 'setTranslation')
+  const release = vi.fn()
+  const { cliff } = rey.traversal
+  rey.traversal.hook(rey.body.translation(), new Vector3(offset, deck, 0), 30, 1, 100, release)
+  const tick = () => {
+    h.step(rey)
+    rey.update(dt, 1)
+    return new Vector3().copy(rey.body.translation())
+  }
+  for (let i = 0; i < 90; i++) {
+    const p = tick()
+    expect(p.y).toBeLessThan(deck)
+    expect(rey.traversal.jumped).toBe(false)
+  }
+  expect(release).toHaveBeenCalledOnce()
+  expect(cliff.mode).toBe('crawl')
+  expect(cliff.normal.y).toBeCloseTo(-1)
+  expect(cliff.right.length()).toBeCloseTo(1)
+  expect(cliff.contacts.every(c => c.supported)).toBe(true)
+  const start = tick()
+  h.game.input.state.y = 1
+  let outside = false, crossed = false
+  for (let i = 0; i < 200; i++) {
+    const p = tick()
+    if (p.z > edge) outside = true
+    if (!outside) {
+      expect(p.y).toBeLessThan(deck)
+      expect(cliff.mode).toBeDefined()
+    }
+    if (p.y >= deck) {
+      expect(outside).toBe(true)
+      if (p.z < edge && p.y > deck + 1.28) {
+        crossed = true
+        break
+      }
+    }
+  }
+  expect(start.z).toBeLessThan(edge)
+  expect(crossed).toBe(true)
+  expect(translate).not.toHaveBeenCalled()
+})
+
 it('gains speed through longer pulls with planted palms and soles', () => {
   function measure(sprint: boolean) {
     const { tick, rey, input, cliff } = cave(0, 50)

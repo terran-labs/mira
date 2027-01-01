@@ -54,8 +54,12 @@ export class Cliff {
     return this.ray.cast(this.world, from, dir, range, true, fixed, WALKER_WALL_GROUPS, body)
   }
 
+  headroom(body: RAPIER.RigidBody, p: RAPIER.Vector) {
+    return this.cast(body, p, up, 3.5)?.timeOfImpact ?? Infinity
+  }
+
   find(body: RAPIER.RigidBody, p: RAPIER.Vector, forward: Vector3, across: number, rope: boolean,
-    along: number, dt: number) {
+    along: number, dt: number, overhead = false) {
     const dir = this.rayDir, q = this.origin
     const attached = !!this.mode
     const plane = this.support
@@ -89,7 +93,7 @@ export class Cliff {
         // Probe from the end cap nearest the stone. A centre ray can
         // still see the previous facet after the head has rounded it.
         q.y -= .56 * clamp(plane.y * 6, -1, 1)
-      } else dir.copy(forward)
+      } else dir.copy(overhead ? up : forward)
       hit = this.cast(body, q, dir, rope ? 1.5 : attached ? 1.32 : 1.09)
     }
     if (hit && wrapping) this.previousFace.set(0, 0, 0)
@@ -113,7 +117,7 @@ export class Cliff {
       if (wrapping && travel.dot(this.previousFace) < .35) {
         const over = this.target.subVectors(p, this.edge).dot(this.previousFace)
         if (over > 1.18) return false
-        q.copy(p).addScaledVector(this.previousFace, -over - .12).addScaledVector(plane, .3)
+        q.copy(p).addScaledVector(this.previousFace, -over - .03).addScaledVector(plane, .3)
         dir.copy(plane).negate()
         hit = this.cast(body, q, dir, 1.62)
         if (!hit || plane.dot(hit.normal) < .85) return false
@@ -124,7 +128,7 @@ export class Cliff {
         else if (!moving) travel.copy(body.linvel()).projectOnPlane(plane).normalize()
         const offset = this.target.subVectors(p, this.face).dot(plane)
         if (travel.lengthSq() < .5 || Math.abs(offset) > 1.32) return false
-        q.copy(p).addScaledVector(plane, -offset - .12).addScaledVector(travel, .5)
+        q.copy(p).addScaledVector(plane, -offset - .03).addScaledVector(travel, .5)
         dir.copy(travel).negate()
         hit = this.cast(body, q, dir, 1.25)
         if (!hit || travel.dot(hit.normal) < .4 || Math.abs(plane.dot(hit.normal)) > .7) return false
@@ -154,7 +158,10 @@ export class Cliff {
       this.normal.copy(next)
     } else {
       this.normal.copy(plane)
-      this.right.crossVectors(up, plane).normalize()
+      // A direct grapple onto a level roof has no wall tangent yet.
+      // Preserve the rider's heading instead of crossing parallel axes.
+      if (overhead) this.right.set(-forward.z, 0, forward.x).projectOnPlane(plane).normalize()
+      else this.right.crossVectors(up, plane).normalize()
     }
     this.rise.crossVectors(this.normal, this.right).normalize()
     this.right.crossVectors(this.rise, this.normal).normalize()
@@ -165,12 +172,16 @@ export class Cliff {
   lip(body: RAPIER.RigidBody, p: RAPIER.Vector) {
     if (this.support.y < -.15 || this.rise.y < .5) return false
     const dir = this.rayDir.copy(this.normal).setY(0).normalize().negate()
-    const q = this.origin.copy(this.face).addScaledVector(dir, .64)
+    // Sample the crest itself. Looking a full step inland can see a
+    // lower deck behind a thin railing and start the mantle too soon.
+    const q = this.origin.copy(this.face).addScaledVector(dir, .06)
     q.y = p.y + 1.5
     const top = this.cast(body, q, dir.copy(up).negate(), 1.9)
     if (!top || top.normal.y < .76 || top.timeOfImpact < .99) return false
     q.y -= top.timeOfImpact - .06
-    return !this.cast(body, q, up, 2.1) && !this.cast(body, p, up, 1.85)
+    if (this.cast(body, q, up, 2.1) || this.headroom(body, p) <= q.y + 2.1 - p.y) return false
+    q.addScaledVector(this.normal, -.58)
+    return !this.cast(body, q, up, 2.1)
   }
 
   drive(body: RAPIER.RigidBody, v: RAPIER.Vector, dt: number, forward: number, across: number,

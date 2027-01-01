@@ -11,6 +11,7 @@ const { smoothstep, clamp } = MathUtils
 const fixed = RAPIER.QueryFilterFlags.EXCLUDE_SENSORS | RAPIER.QueryFilterFlags.ONLY_FIXED
 const solids = groups(GROUP_VEHICLE | GROUP_WALKER, GROUP_TERRAIN | GROUP_VEHICLE)
 const down = { x: 0, y: -1, z: 0 }
+const up = { x: 0, y: 1, z: 0 }
 const room = new RAPIER.Cuboid(.36, .99, .89)
 
 // The jump buys one reach. Walking into a wall, falling off a deck or
@@ -76,6 +77,7 @@ export class LedgeCatch {
   private clear(body: RAPIER.RigidBody, p: RAPIER.Vector) {
     const { forward: f, lip, probe: q } = this
     if (!this.dry(p.x, p.y, p.z)) return false
+    if (this.ray.cast(this.world, p, up, lip.y + 2 - p.y, true, fixed, WALKER_WALL_GROUPS, body)) return false
     for (let i = 0; i < 5; i++) {
       const reach = i < 2 ? .065 : .58
       const across = i < 2 ? (2 * i - 1) * .23 : (i - 3) * .16

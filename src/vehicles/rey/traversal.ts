@@ -82,7 +82,7 @@ export class Traversal {
     }
     const { input, body } = rey
     const across = clamp(input.x + input.w, -1, 1)
-    const tether = this.attached
+    let tether = this.attached
     // The hook may finish on the far side of Rey's fixed update. Start
     // the constraint from the actual first solve, avoiding a second tick
     // of radial correction and a spurious rebound on a fast dive.
@@ -91,13 +91,16 @@ export class Traversal {
       this.firstStep = false
     }
     const distance = this.direction.subVectors(swing.anchor, p).length()
+    // A planted hook under a platform is a ceiling approach, even when
+    // the anchor lies straight overhead and has no horizontal direction.
+    const roof = tether && this.direction.y > 0 ? cliff.headroom(body, p) : Infinity
     forward.set(fx, 0, fz)
-    if (tether && distance > .01) {
+    if (tether && roof > 1.5 && distance > .01) {
       this.direction.setY(0)
       if (this.direction.lengthSq() > .02) forward.copy(this.direction).normalize()
     }
     if (tether && this.reel > 0 && distance < 3.4 && swing.zip) swing.arrival = .19
-    const launch = pressed && swing.arrival > 0
+    const launch = pressed && swing.arrival > 0 && roof === Infinity
     if (!tether) swing.arrival = Math.max(0, swing.arrival - dt)
     if (launch) {
       if (!tether) forward.copy(this.exit)
@@ -119,8 +122,15 @@ export class Traversal {
       const crossing = !tether && !wasWall && this.chaining
       if (crossing) forward.copy(this.lastWall).setY(0).normalize()
       const seek = wasWall || tether || (input.y > .25 && !pressed && (!this.cooldown || crossing))
-      const move = input.y || (tether && this.reel > 0 ? 1 : 0)
-      let found = seek && cliff.find(body, p, forward, across, tether, move, dt)
+      const overhead = !wasWall && roof <= 1.5
+      const move = input.y || (tether && !overhead && this.reel > 0 ? 1 : 0)
+      let found = seek && cliff.find(body, p, forward, across, tether, move, dt, overhead)
+      if (found && overhead) {
+        this.unhook?.()
+        this.detach()
+        swing.arrival = 0
+        tether = false
+      }
       if (found && crossing && cliff.normal.dot(this.lastWall) > .85) found = false
       // An overhead hook may be almost directly above the player.
       if (!found && tether && !wasWall) found = cliff.find(body, p, forward.set(fx, 0, fz), across, true, move, dt)
@@ -171,7 +181,7 @@ export class Traversal {
         return false
       } else if (tether) {
         cliff.mode = undefined
-        if (swing.zip && distance < 1.55 && this.reel > 0) {
+        if (swing.zip && distance < 1.55 && this.reel > 0 && roof === Infinity) {
           this.exit.copy(forward)
           delta.copy(forward).multiplyScalar(6).sub(v)
           delta.y = 7 - v.y
