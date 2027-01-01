@@ -115,7 +115,7 @@ export function walkingStudy(pairs: 3 | 4 = 4, ground: CreatureGround = bank, ca
     return free
   }
   let missed=0, short=0
-  function at(seconds:number,stand=false) {
+  function at(seconds:number,stand=false,dip=0) {
     if (!clear || stand) {
       standPose(member,bankSide==='seat' ? {x:0,z:0,hx:1,hz:0} : starts[0],ground,pose)
       settlePose(member,ground,pose)
@@ -144,7 +144,8 @@ export function walkingStudy(pairs: 3 | 4 = 4, ground: CreatureGround = bank, ca
     const {hx,hz}=pose
     root.position.set(pose.x,pose.y,pose.z)
     root.rotation.y=pose.yaw
-    body.rotation.set(pose.roll,0,pose.pitch)
+    body.position.y=HIP-dip*.135
+    body.rotation.set(pose.roll,0,pose.pitch-dip*.085)
     missed=short=0
     for(let i=0;i<legs.length;i++) {
       const limb=limbs[i], foot=pose.feet[i], spec=legs[i]

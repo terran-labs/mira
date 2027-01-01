@@ -1,5 +1,14 @@
 import { expect, it } from 'vitest'
-import { Vector3 } from 'three/webgpu'
+import { roomSeconds } from '../../src/core/clock'
+import { setDayClock } from '../../src/world/sky/dayCycle'
+import { setWorldPeople } from '../../src/world/people'
+import { forEachWildlife } from '../../src/world/wildlifeRegistry'
+import { creatureFinds, searchFinds } from '../../src/world/guide/worldIndex'
+import { meetReply } from '../../src/world/creatures/meet'
+import { harvestmanSteps } from '../../src/world/creatures/harvestman'
+import { crossingClock } from '../../src/world/creatures/harvestman/day'
+import { coatSteps } from '../../src/world/creatures/harvestman/coat'
+import { PerspectiveCamera, Scene, MeshStandardMaterial, Vector3 } from 'three/webgpu'
 import { wrapDistance } from '../../shared/wrap'
 import { animalGround } from '../../tools/lib/plantGround'
 import { drain } from '../../src/core/sliced'
@@ -40,7 +49,7 @@ function bank(seed:number) {
   const garden=drain(laidBedSteps(ctx)),pool=drain(poolSteps(ctx,garden)),lilies=drain(lilyPools(ctx))
   const home=drain(crossingSteps(ctx,{garden,pool,lilies}))
   if (!home) throw Error('No dry harvestman bank beside the Mire')
-  return {ctx,home}
+  return {ctx,home,others:{garden,pool,lilies}}
 }
 
 it.each([562949,373048])('keeps every skin clear of the spire, roots, ground and walls on Mire %i',seed=>{
@@ -64,8 +73,9 @@ it.each([562949,373048])('keeps every skin clear of the spire, roots, ground and
     const c=seat.scale*Math.cos(seat.facing),s=seat.scale*Math.sin(seat.facing)
     let blocked=0
     try {
-      for(let k=0;k<=(stand?0:Math.ceil(walker.duration*8));k++) {
-        const p=walker.at(k/8,stand)
+      const frames=stand?0:Math.ceil(walker.duration*8)
+      for(let k=0;k<=frames+4;k++) {
+        const p=walker.at(k>frames?0:k/8,stand,Math.max(0,(k-frames)/4))
         miss=Math.max(miss,walker.residual)
         blocked+=walker.blockedLegs
         const centre=along(home,seat.x+p.x*c,seat.z+p.x*s)
@@ -102,4 +112,99 @@ it.each([562949,373048])('keeps every skin clear of the spire, roots, ground and
   expect(miss).toBeLessThan(1e-5)
   expect(worst).toBeGreaterThan(-1e-5)
   expect(tap).toBeGreaterThan(0)
+})
+
+it('answers a parked visitor twice with the smallest body and never walks into a parked hull',()=>{
+  const {ctx,home}=bank(562949)
+  const floor=crossingFloor(home,ctx.sampler)
+  const walker=walkingStudy(4,floor.forSeat(home.seats[0]),undefined,'path')
+  const clock=()=>crossingClock(home,floor.offset,ctx.data.size,walker)
+  const a=clock(), b=clock()
+  const guest={id:1,...home.parking,y:floor.offset}
+  const origin=1800000000-home.tree.yaw*4
+  const start=origin-1800000000%a.round
+  const replies:number[]=[]
+  let previous=[0,0,0]
+  for(let k=0;k<9*30;k++){
+    const t=start+k/30, state=a.tick(t,[],[guest])
+    for(let i=0;i<3;i++) if(state.dips[i]>.5 && previous[i]<=.5) replies.push(i)
+    previous=[...state.dips]
+    if(k===199) expect(b.tick(t,[],[guest])).toEqual(state)
+  }
+  expect(replies).toEqual([0,1,2,2])
+  const block={...guest,...along(home,2.75,0),hull:1.8}
+  let closest=Infinity,step=0,last=-2.88,waited=false
+  for(let k=270;k<a.round*60;k++){
+    const cars=k<a.round*30?[block]:[]
+    const frame=a.tick(start+k/30,cars,[guest])
+    const pose=walker.at(frame.time,false,frame.dips[0])
+    closest=Math.min(closest,a.gap(pose.x,pose.z,1,cars))
+    step=Math.max(step,Math.abs(last-pose.x))
+    last=pose.x
+    if(frame.waiting)waited=true
+  }
+  console.log('PARK',JSON.stringify({closest,step,waited,replies}))
+  expect(closest).toBeGreaterThan(0)
+  expect(waited).toBe(true)
+  expect(step).toBeLessThan(.025)
+})
+
+it('links to all three at noon, lists them in Search, and holds their feet in a pause',()=>{
+  const {ctx,home,others}=bank(562949)
+  const {sampler,data:{size}}=ctx, scene=new Scene(),camera=new PerspectiveCamera()
+  const heightAt=(x:number,z:number)=>sampler.heightAt(x,z)
+  const {x,z}=home.parking
+  camera.position.set(x,heightAt(x,z)+2,z)
+  const game={scene,camera,isPaused:false,worldInView:false}
+  Object.assign(ctx.game,game)
+  let now=1800000000
+  setDayClock(()=>now)
+  setWorldPeople(()=>[{id:1,x,y:camera.position.y,z}])
+  const cast=drain(harvestmanSteps(ctx,others))
+  try {
+    if(!('family' in cast) || !cast.family) throw Error('Missing harvestmen')
+    const ask=(t:number)=>cast.whereabouts!('harvestman',t)
+    expect(ask(now)?.about?.().hour).toBe(12)
+    const normal=new Vector3()
+    const ground={heightAt,liquidHeightAt:ctx.liquidHeightAt,clear:ctx.clear,size,lavaAt:()=>false,
+      upAt:(a:number,b:number)=>sampler.normalAt(a,b,normal).y}
+    for(const aspect of [1.6,.5]){
+      const visit=meetReply('harvestman',ask,now,ground,aspect)
+      if(!visit?.position) throw Error('No dry meeting')
+      expect(visit.pose).toBeDefined()
+      console.log('ARRIVAL',JSON.stringify({aspect,car:visit.position,eye:visit.pose}))
+    }
+    const list=creatureFinds([forEachWildlife],home,size)
+    expect(searchFinds(list,'harvestman',home,size)).toHaveLength(1)
+    expect(cast.bodies!.done).toBe(false)
+    cast.bodies!.now()
+    const walker=cast.family[0].walk
+    const collect=()=>walker.limbs.flatMap(l=>l.foot.matrixWorld.toArray())
+    cast.update(1)
+    const first=collect()
+    Object.assign(ctx.game,{isPaused:true})
+    now+=11
+    cast.update(12)
+    expect(collect()).toEqual(first)
+    Object.assign(ctx.game,{isPaused:false})
+    cast.update(13)
+    expect(collect()).not.toEqual(first)
+    const material=new MeshStandardMaterial()
+    const counts=cast.family[0].skins.map(part=>part.geometry.index!.count/3)
+    const phone=([0,1,2] as const).map(level=>{
+      const part=drain(coatSteps(walkingStudy(),level,material,true))
+      const n=part.geometry.index!.count/3
+      part.geometry.dispose()
+      part.skeleton.dispose()
+      return n
+    })
+    material.dispose()
+    console.log('BUDGET',JSON.stringify({counts,phone}))
+    expect(phone[0]).toBeLessThanOrEqual(5000)
+    expect(counts[0]).toBeLessThanOrEqual(12000)
+  } finally {
+    cast.dispose()
+    setWorldPeople(()=>[])
+    setDayClock(roomSeconds)
+  }
 })

@@ -13,7 +13,7 @@ export type Detail = 0 | 1 | 2
 /** Positions in the body's bind frame. One material for the saddle, face,
  * eight legs and twenty five bones. The geometry never changes during a step. */
 class Skin {
-  constructor(readonly mobile:boolean) {}
+  constructor(readonly mobile:boolean, readonly full:boolean) {}
   private positions: number[] = []
   private colours: number[] = []
   private indices: number[] = []
@@ -31,6 +31,17 @@ class Skin {
 
   /** Share the seam and poles so each has a single normal. */
   join(first: number[], next: number[]) {
+    // Spend more sides at sockets and the widest part of the body. Advance
+    // around unequal rings by angle so every vertex shares its neighbours.
+    if(first.length!==next.length && first.length>1 && next.length>1) {
+      let i=0,j=0
+      while(i<first.length || j<next.length) {
+        const a=first[i%first.length], b=next[j%next.length]
+        const advance=(i+1)*next.length <= (j+1)*first.length
+        this.indices.push(a,b,advance ? first[++i%first.length] : next[++j%next.length])
+      }
+      return
+    }
     const n = Math.max(first.length, next.length)
     for (let j = 0; j < n; j++) {
       const a = first[j % first.length], b = first[(j + 1) % first.length]
@@ -43,7 +54,7 @@ class Skin {
   oval(sides: number, count: number, place: (angle: number, latitude: number) => number) {
     let last = [place(0, -PI / 2)]
     for (let i = 1; i <= count; i++) {
-      const n = i === count ? 1 : sides
+      const n = i === count ? 1 : sides===64 && Math.min(i,count-i)<=2 ? 32 : sides
       const ring = Array.from({ length:n }, (_, j) => place(j * 2 * PI / n, PI * (i / count - .5)))
       this.join(last, ring)
       last = ring
@@ -72,7 +83,7 @@ function shellPoint(a: number, b: number, extra = 0) {
 
 function shell(skin: Skin, detail: Detail) {
   // Four samples across each rib in the close shape, through 25 m.
-  skin.oval([64, 32, 16][detail], [16, 11, 8][detail], (a, b) => {
+  skin.oval(skin.full ? 96 : [64,32,16][detail], skin.full ? 28 : [18,11,8][detail], (a, b) => {
     const y = sin(b), x = cos(a) * cos(b)
     const edge = y - x * .15 + .028 * cos(8 * a) * cos(b)
     const ribs = cos(16 * a - 3.5 * y) * cos(b) * (1 - smooth(x, .76, .96))
@@ -87,11 +98,12 @@ function shell(skin: Skin, detail: Detail) {
   // Little pale shoots follow the curve of the green saddle. At distance
   // the same seed heads remain, but their stems vanish into the colour.
   const ink = colour(0xffeb9d)
-  const lift = [.021, .032, .055][detail]
+  const lift = skin.full ? .009 : [.021, .032, .055][detail]
+  const rays = skin.full ? 8 : [5,4,3][detail]
   function seed(a: number, b: number, width: number, height: number, slant: number) {
     const centre = [skin.point(shellPoint(a, b, lift + .002), ink)]
-    const rim = Array.from({length:[5, 4, 3][detail]}, (_, j) => {
-      const t = j * 2 * PI / [5, 4, 3][detail]
+    const rim = Array.from({length:rays}, (_, j) => {
+      const t = j * 2 * PI / rays
       return skin.point(shellPoint(a + slant * cos(t) + width * sin(t), b + height * cos(t), lift), ink)
     })
     skin.join(centre, rim)
@@ -117,7 +129,7 @@ function eyes(skin: Skin, detail: Detail) {
     const right = new T.Vector3().crossVectors(normal, new T.Vector3(0, 1, 0)).normalize()
     const up = new T.Vector3().crossVectors(right, normal)
     function bead(centre: V, radius: number, depth: number, kind: 'eye' | 'light') {
-      const sides = kind === 'light' ? [5,4,4][detail] : [16,8,6][detail]
+      const sides = kind === 'light' ? (skin.full ? 8 : [5,4,4][detail]) : (skin.full ? 20 : [16,8,6][detail])
       skin.oval(sides, Math.ceil(sides / 2), (a,b) => {
         const v = centre.clone().addScaledVector(normal, cos(b) * cos(a) * depth)
           .addScaledVector(right, cos(b) * sin(a) * radius).addScaledVector(up, sin(b) * radius)
@@ -159,7 +171,7 @@ function leg(skin: Skin, study: Study, i: number, frame: T.Matrix4, detail: Deta
   }
   const thigh = (u: number) => hip.clone().lerp(knee, u)
   const shin = (u: number) => knee.clone().lerp(toe, u)
-  add(socket, .025, amber, 0)
+  add(socket, .039, sun, 0)
   add(hip.clone().addScaledVector(outward, -.009), .034, sun, 0, base, .12)
   if (detail === 0) add(thigh(.022), .031, 0xf1b560, 0, base, .65)
   add(thigh(.057), .024, amber, base)
@@ -184,7 +196,7 @@ function leg(skin: Skin, study: Study, i: number, frame: T.Matrix4, detail: Deta
   // The last point, not a cap below the ankle, lands on the sampled plane.
   add(toe, 0, 0x233629, base + 2)
 
-  const sides = [6, 4, 4][detail]
+  const shaft = skin.full ? 9 : [6,4,4][detail]
   let prev: number[] = []
   const across = new T.Vector3().crossVectors(knee.clone().sub(hip), toe.clone().sub(knee)).normalize()
   for (const [j, s] of stations.entries()) {
@@ -192,6 +204,7 @@ function leg(skin: Skin, study: Study, i: number, frame: T.Matrix4, detail: Deta
     const axis = next.clone().sub(stations[Math.max(j - 1, 0)].at).normalize()
     across.addScaledVector(axis, -axis.dot(across)).normalize()
     const along = new T.Vector3().crossVectors(across, axis)
+    const sides = j<3 && !detail && !skin.full ? 10 : shaft
     const ring = Array.from({length:s.radius ? sides : 1}, (_, k) => {
       const t = 2 * PI * k / sides
       const v = s.at.clone().addScaledVector(across, cos(t) * s.radius).addScaledVector(along, sin(t) * s.radius)
@@ -209,7 +222,7 @@ export function coat(study: Study, detail: Detail) {
 export function* coatSteps(study: Study, detail: Detail, material: T.Material, mobile:boolean) {
   study.at(0, true)
   const frame = study.body.matrixWorld.clone().invert()
-  const skin = new Skin(mobile)
+  const skin = new Skin(mobile, detail===0 && !mobile)
   shell(skin, detail)
   eyes(skin, detail)
   yield

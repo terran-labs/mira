@@ -39,6 +39,7 @@ export const MEET = {
   capybara: { planet: 'swamp', lives: 'Capybaras live' },
   goat: { planet: 'alpine', lives: 'Mountain goats live' },
   'monk-seals': { planet: 'archipelago', lives: 'Monk seals live' },
+  harvestman: { planet: 'swamp', lives: 'Three harvestmen live' },
   manatee: { planet: 'swamp', lives: 'Manatees live' },
   'glow-shrimp': { planet: 'swamp', lives: 'Glow shrimp live' },
   archerfish: { planet: 'swamp', lives: 'Archerfish live' },
