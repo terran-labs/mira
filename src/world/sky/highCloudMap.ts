@@ -113,8 +113,8 @@ const quad = (name: string, fragment: N): QuadMesh => {
   q.name = name
   return q
 }
-/** A setting as High has it: the player's level has its own, and marches nothing. */
-const atHigh = (param: { value: unknown; def: { id: string; default: ParamValue } }): number => Number(presetCell(param.def.id, HIGH) ?? param.def.default)
+/** A setting as High has it on a computer: the player's level has its own, and marches nothing. Nor does a phone's High. */
+export const atHigh = (param: { value: unknown; def: { id: string; default: ParamValue } }): number => Number(presetCell(param.def.id, HIGH, 'desktop') ?? param.def.default)
 
 let _state: unknown
 let domeMap: HighCloudMap | null = null

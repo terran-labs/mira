@@ -64,8 +64,10 @@ export const skyViewLut = defineParam({ id: 'sky.viewLut', label: 'Sky-View LUT 
  * with depth through the slab. A look the owner has not picked yet, so 0, the same on beta and production.
  */
 export const skyPaintedDeck = defineParam<number>({ id: 'sky.paintedDeck', label: 'Painted cloud deck: 0 dome clouds, 1 flat, 2 shaded, 3 depth (preview)', group: 'Graphics', scope: 'client', default: 0, min: 0, max: 3, step: 1, deferred: true })
+/** TRIAL: `skyMap=1` in the address the page was opened with, for a packed copy timed on a phone. The game may have rewritten its own by now. */
+const openedWithMap = typeof performance !== 'undefined' && /[?&]skyMap=1(&|$)/.test(performance.getEntriesByType?.('navigation')[0]?.name ?? '')
 /** TRIAL (issue 954, highCloudMap.ts): the clouds High marches, painted into a small map of the sky and read from it, at the levels that march none. */
-export const skyCloudMap = defineParam({ id: 'sky.cloudMap', label: "High's clouds from a sky map (trial)", group: 'Graphics', scope: 'client', default: false, deferred: true })
+export const skyCloudMap = defineParam({ id: 'sky.cloudMap', label: "High's clouds from a sky map (trial)", group: 'Graphics', scope: 'client', default: openedWithMap, deferred: true })
 /** How soft the painted deck's cloud edges are, in the shape noise's own units: the march softens a long step the same way. */
 export const skyPaintedDeckSoftness = defineParam({ id: 'sky.paintedDeckSoftness', label: 'Painted cloud deck edge softness', group: 'Graphics', scope: 'client', default: 0.1, min: 0, max: 0.3, step: 0.01 })
 /**

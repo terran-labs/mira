@@ -8,13 +8,15 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
+import { presetCell, qualityProfile } from '../../src/core/quality'
+import { postCloudThinEdge, postClouds } from '../../src/fx/post/params'
 import { paintedDeckBuildId, paintedDeckKey } from '../../src/world/sky/paintedDeck'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
-import { HighCloudMap, heldLift, mapDirection, mapPlace, mapReach } from '../../src/world/sky/highCloudMap'
+import { HighCloudMap, atHigh, heldLift, mapDirection, mapPlace, mapReach } from '../../src/world/sky/highCloudMap'
 import { skyCloudMap } from '../../src/world/sky/skyParams'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 
-afterEach(() => { params.set(skyCloudMap.def.id, skyCloudMap.def.default) })
+afterEach(() => { params.set(skyCloudMap.def.id, skyCloudMap.def.default); params.set(qualityProfile.def.id, qualityProfile.def.default) })
 
 type V3 = [number, number, number]
 /** The direction from an eye `eye` metres over the sea to a cloud `height` up, `x`, `z` metres away along the ground of a planet. */
@@ -67,6 +69,14 @@ describe("the map of High's clouds (#954)", () => {
     const sky = new AlienSkyMesh(), { vertex, fragment } = buildStages(sky, Builder)
     expect(shaderScopeErrors(vertex, fragment, lang), 'dome').toEqual([])
     sky.dispose()
+  })
+
+  it("paints a computer's clouds on a phone, whose own High marches none", () => {
+    const computer = [postClouds, postCloudThinEdge].map(atHigh)
+    params.set(qualityProfile.def.id, 1)
+    expect(presetCell(postClouds.def.id, 3)).toBe(0)
+    expect([postClouds, postCloudThinEdge].map(atHigh)).toEqual(computer)
+    expect(Math.min(...computer)).toBeGreaterThan(0)
   })
 
   it('is off for players, and a change of it builds the sun mask again', () => {

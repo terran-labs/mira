@@ -852,9 +852,9 @@ export function cloudVolumeStrata(
   /** How far into the body, in the units it is cut in, its density goes on building up from the thin cloud's (post.cloudSoftEdge). */
   const softEdge: N = outlined && options.softEdge ? live(() => Math.max(1e-3, postCloudSoftEdge.value * SOFT_SLOPE)) : null
   /** How much wider the plain cloud's edge is, in the units its shape is cut in, for the eye and the sun taps alike (post.cloudThinEdge). */
-  const thinEdge: N = vapour ? frameNumber(f => postCloudThinEdge.value * SOFT_SLOPE * solidShare(f.density)) : null
+  const thinEdge: N = vapour ? frameNumber(f => (map ? map.setting(postCloudThinEdge) : postCloudThinEdge.value) * SOFT_SLOPE * solidShare(f.density)) : null
   /** How much of a cloud at the horizon is lost in the air in front of it (post.cloudThinAir). */
-  const thinAir: N = vapour ? frameNumber(f => postCloudThinAir.value * solidShare(f.density)) : null
+  const thinAir: N = vapour ? frameNumber(f => (map ? map.setting(postCloudThinAir) : postCloudThinAir.value) * solidShare(f.density)) : null
   const billowOutline: N = outlined ? billowLight.mul(tuned(() => postCloudBillowOutline.value)) : null
   const evShape = evolve.mul(0.004)
   const evDetail = evolve.mul(0.02)
