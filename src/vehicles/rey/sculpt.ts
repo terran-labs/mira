@@ -28,7 +28,7 @@ export interface ReySculpt {
   readonly object: T.Group
   /** Copies joint matrices after animation. Call for the active LOD and when switching to a new one. */
   /** `grip` closes the left hand, `gripRight` the right. Leave the second out to close both alike. */
-  update(boardBlend?: number, blink?: number, gaze?: number, grip?: number, elevation?: number, gripRight?: number, holding?: boolean): void
+  update(boardBlend?: number, blink?: number, gaze?: number, grip?: number, elevation?: number, gripRight?: number, holding?: boolean, supporting?: boolean): void
   setCollarLight(strength: number): void
   /** Sets visibility of both the body and any separately mounted head. */
   setVisible(visible: boolean): void
@@ -129,7 +129,7 @@ interface FormSpan {
 }
 
 /** Update only affected vertices in the existing draw, using the neutral form on every edit. */
-function applyProportion(geometry: T.BufferGeometry, spans: FormSpan[], scale: T.Vector3, followFoot = false, gripLeft = 0, gripRight = gripLeft, holding = false): void {
+function applyProportion(geometry: T.BufferGeometry, spans: FormSpan[], scale: T.Vector3, followFoot = false, gripLeft = 0, gripRight = gripLeft, holding = false, supporting = false): void {
   const { position, normal } = geometry.attributes
   const stretch = new T.Matrix4().makeScale(scale.x, scale.y, scale.z)
   const transform = new T.Matrix4()
@@ -145,7 +145,7 @@ function applyProportion(geometry: T.BufferGeometry, spans: FormSpan[], scale: T
     const start = span.offset * 3, end = start + span.count * 3
     span.position ??= new Float32Array(position.array.subarray(start, end))
     span.normal ??= new Float32Array(normal.array.subarray(start, end))
-    if (holding && span.held) {
+    if ((span.side === 1 ? holding : supporting) && span.held) {
       position.array.set(span.held.position, start)
       normal.array.set(span.held.normal, start)
       continue
@@ -393,20 +393,21 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
     if (trim !== undefined) palette.metal.color.copy(colour.set(trim)).lerp(ivory, .10)
   }
   const scale = new T.Vector3()
-  let faceDepth = 1, fingerLength = 1, bootSize = 1, handGrip = 0, handGripRight = 0, heldPose = false
-  const update = (boardBlend = 0, blink = 0, gaze = 0, grip = 0, elevation = 0, gripRight = grip, holding = false) => {
+  let faceDepth = 1, fingerLength = 1, bootSize = 1, handGrip = 0, handGripRight = 0, heldPose = false, supportPose = false
+  const update = (boardBlend = 0, blink = 0, gaze = 0, grip = 0, elevation = 0, gripRight = grip, holding = false, supporting = false) => {
     updateBones()
     if (faceDepth !== reyFaceDepth.value) {
       faceDepth = reyFaceDepth.value
       applyProportion(headMesh?.geometry ?? bodyGeometry, tunable.face, scale.set(1, 1, faceDepth))
     }
     if (headMesh) eyes?.update(headMesh.geometry, blink, gaze, faceDepth, elevation)
-    if ((fingerLength !== reyFingerLength.value || grip !== handGrip || gripRight !== handGripRight || holding !== heldPose) && tunable.fingers.length) {
+    if ((fingerLength !== reyFingerLength.value || grip !== handGrip || gripRight !== handGripRight || holding !== heldPose || supporting !== supportPose) && tunable.fingers.length) {
       handGrip = grip
       handGripRight = gripRight
       heldPose = holding
+      supportPose = supporting
       fingerLength = reyFingerLength.value
-      applyProportion(bodyGeometry, tunable.fingers, scale.set(1, fingerLength, 1), false, handGrip, handGripRight, holding)
+      applyProportion(bodyGeometry, tunable.fingers, scale.set(1, fingerLength, 1), false, handGrip, handGripRight, holding, supporting)
     }
     if (bootSize !== reyBootSize.value) {
       bootSize = reyBootSize.value
