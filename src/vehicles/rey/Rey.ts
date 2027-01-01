@@ -302,8 +302,26 @@ export class Rey extends Vehicle {
   /** The wing as the cape sees it. One object, rewritten each frame. */
   private readonly gliderCloth = { deployed: false, swing: 0, bankRad: 0, pitchRad: 0 }
   private crouchPulse = 0
-  /** The land under a place, for the board's glow. Unknown ground lifts nothing. */
-  private readonly glowGround = (x: number, z: number): number => this.terrain.heightAt?.(x, z) ?? -Infinity
+  /** What the ray under him last met: a place on it and its normal. For the glow on a bridge or ramp. */
+  private readonly glowDeck = { x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0, solid: false }
+  private glowOnDeck = false
+  /** The land or the liquid over it at a place. */
+  private glowLand(x: number, z: number): number {
+    const land = this.terrain.heightAt?.(x, z) ?? -Infinity
+    const liquid = this.terrain.liquidHeightAt?.(x, z) ?? -Infinity
+    return liquid > land ? liquid : land
+  }
+  /**
+   * The surface the board's glow is cast on at a place: the land, the liquid over it, or the
+   * face of a bridge or ramp he is riding, which the land's heights do not know.
+   */
+  private readonly glowGround = (x: number, z: number): number => {
+    const land = this.glowLand(x, z)
+    if (!this.glowOnDeck) return land
+    const d = this.glowDeck
+    const face = d.y - (d.nx * (x - d.x) + d.nz * (z - d.z)) / d.ny
+    return face > land ? face : land
+  }
   /** Knees to the chest while the board turns fast in the air, 0 to 1 (#1753). */
   private airTuckWeight = 0
   get airTucked(): number { return this.airTuckWeight }
@@ -692,6 +710,10 @@ export class Rey extends Vehicle {
 
     const gnd = this.sampleGround(p.x, p.y, p.z)
     let surfaceY = gnd.surfaceY
+    const deck = this.glowDeck
+    deck.x = p.x; deck.y = gnd.surfaceY; deck.z = p.z
+    deck.nx = gnd.nx; deck.ny = gnd.ny; deck.nz = gnd.nz
+    deck.solid = !gnd.isLiquid && gnd.ny > 0.2
 
     // Physical Hovercraft stern-wake crest sampling when riding over water near a moving towing craft!
     let wakeRamp = 0
@@ -1776,9 +1798,16 @@ export class Rey extends Vehicle {
     // The fingers close as the palms arrive on the rails.
     this.rig.setGrip(this.gliderPose.grip, this.gliderPose.grip)
     this.rig.update(pose)
-    // The glow under the board lies on the land where the land comes up to it. Only the near
-    // board draws it, and overhead as a wing it is far from any ground.
-    this.hoverboard.conformGlow(near && showBoard && swing < 0.5 ? this.glowGround : undefined)
+    // The glow is cast on the surface under the board. Only the near board draws it, and overhead
+    // as a wing its underside lights nothing. A rail is too thin to take it: the land below does.
+    const glow = near && showBoard && swing < 0.5
+    if (glow) {
+      const d = this.glowDeck
+      // A face well above the land under him, sampled where he still is, is a bridge or a ramp.
+      this.glowOnDeck = d.solid && !this.railGrinding && Math.hypot(x - d.x, z - d.z) < 1.5
+        && d.y < y && d.y > this.glowLand(d.x, d.z) + 0.3
+    }
+    this.hoverboard.conformGlow(glow ? this.glowGround : undefined)
     this.ridePosition.position.copy(this.rig.rideEye)
     this.resetMotion = false
   }

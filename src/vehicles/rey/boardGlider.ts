@@ -3,8 +3,9 @@
  *
  * Three parts:
  *   1. `stepGliderDeploy`: when the board goes overhead and when it comes back down.
- *   2. `gliderAero`: a small lifting wing scaled to the planet's gravity. It steers by banking,
- *      dives for speed, flares to brake, rides rising air and rounds out above the ground.
+ *   2. `gliderAero`: a small wing scaled to the planet's gravity, set by default to come down
+ *      steeply: a fall he can brake and steer, not a long glide. It steers by banking, dives for
+ *      speed, flares to brake, rides rising air and rounds out above the ground.
  *   3. `GliderPose`: swings the board from under the boots to over the head, turns it across
  *      the direction of travel like a small wing and puts both hands on its trailing rail.
  *
@@ -168,7 +169,7 @@ export function gliderAero(q: GliderAeroInput, out: GliderAeroOut): GliderAeroOu
   const u = clamp(q.pitch, -1, 1)
   const cruise = q.cruise * scale
   const cruiseSink = cruise / q.ratio
-  let forward = u >= 0 ? mix(cruise, cruise * 1.6, u) : mix(cruise, Math.max(4 * scale, cruise * 0.27), -u)
+  let forward = u >= 0 ? mix(cruise, cruise * 1.6, u) : mix(cruise, Math.max(Math.min(4, q.cruise * 0.33) * scale, cruise * 0.27), -u)
   let sink = u >= 0 ? mix(cruiseSink, Math.max(cruiseSink, q.diveSink * scale), u) : mix(cruiseSink, cruiseSink * 0.47, -u)
   const maxBank = Math.max(0.05, q.maxBank)
   const bank = clamp(q.bank, -maxBank, maxBank)
@@ -184,7 +185,8 @@ export function gliderAero(q: GliderAeroInput, out: GliderAeroOut): GliderAeroOu
   const rx = -q.fz, rz = q.fx
   const vf = q.vx * q.fx + q.vz * q.fz
   const vl = q.vx * rx + q.vz * rz
-  const air = clamp(Math.hypot(vf, vl) / (3.4 * scale), 0.35, 1)
+  // Flying speed is well under the cruise, however slow the cruise is set.
+  const air = clamp(Math.hypot(vf, vl) / (Math.min(3.4, q.cruise * 0.3) * scale), 0.35, 1)
   const along = clamp((forward - vf) * (1.4 + 2.6 * flare), -0.9 * g, 0.9 * g)
   const across = -vl * 3.2
   const lift = clamp(g + (q.updraft - sink - q.vy) * (2.6 + 4.4 * flare), 0, (2.2 + 0.8 * flare) * g) * mix(air, 1, flare)
