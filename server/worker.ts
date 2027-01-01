@@ -1141,6 +1141,8 @@ export class RoomDO {
   constructor(private readonly state: DurableObjectState, private readonly env: Env) {
     state.blockConcurrencyWhile(async () => {
       this.snapshot = await state.storage.get<RoomSnapshot>('room')
+      // Banishes are kept apart from the snapshot (server/banish.ts): a world's reset never clears them.
+      this.banishes = await state.storage.get('banishes')
       // An expiry alarm may wake a cold object. Filtering on read alone
       // would leave expired rows in storage while younger ones still exist.
       try {
@@ -1150,8 +1152,6 @@ export class RoomDO {
           await this.storeTrails()
         }
       } catch { /* Missing optional history must never prevent joining. */ }
-      // Banishes are kept apart from the snapshot (server/banish.ts): a world's reset never clears them.
-      this.banishes = await state.storage.get('banishes')
       // The build is kept apart from the snapshot too (#542): a key for each half, written only when
       // that half changes. It means something only beside a snapshot that says who started the world.
       if (this.snapshot) for (const key of BUILD_STORE_KEYS) this.storedBuild[key] = await state.storage.get(key)
