@@ -241,7 +241,7 @@ async function run(line) {
           if (linked) {
             // A driver can line up on the straight before turning in.
             steer = dz > 18 && dx < 0 ? (-116-dx)*.04-v.x*.035
-              : exiting ? .02*(dx-120)+.035*v.x : .42+.021*(radius-122)+.035*radial
+              : exiting ? .02*(dx-120)+.035*v.x : .23+.027*(radius-124)+.045*radial
           }
           input.x = Math.min(1,Math.max(-1,steer))
         }

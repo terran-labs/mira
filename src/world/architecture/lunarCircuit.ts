@@ -38,7 +38,7 @@ export function raceLanes(loop = loopRows()) {
   return { back, crossing: back-weave }
 }
 const bankHalf = 16
-export const bridge = { start: 56, length: 22, count: 2, half: 7, travel: 11 }
+export const bridge = { start: 56, length: 22, count: 2, half: 8.5, travel: 11 }
 export const sweeper = { z: -78, radius: 18, hub: 2.7 }
 const ramp = 46, radius = 50
 export const loopLength = TAU*radius + ramp
@@ -262,7 +262,10 @@ export function lunarCircuit(ground: Ground): Ribbon[] {
       runoff-(runoff-bankHalf)*smooth(t))), pier: 12 },
     { id: 'north', rows: north, pier: 32 },
     { id: 'return', rows: returning, pier: 12 },
-    { id: 'weave-in', rows: chicane(back, -weave, -52, bridge.start+52, bankHalf), pier: 12 },
+    { id: 'weave-in', rows: chicane(back, -weave, -52, bridge.start+36, bankHalf), pier: 12 },
+    { id: 'bridge-in', rows: sample(8,t => ({
+      ...row(entrance.x,0,bridge.start-16+16*t,bankHalf), right: [-1,0,0] as Point,
+    })), pier: 8 },
     ...basin(ground),
     ...flight(jumps[0], crossingEnd, -end),
     { id: 'west', rows: western, pier: 24 },
@@ -278,6 +281,7 @@ export function lunarCircuit(ground: Ground): Ribbon[] {
     if (id === 'exit') height *= smooth(t)
     // Give the rotor tips clearance and flatten the two bridge seams.
     if (id === 'return') height *= smooth(Math.min(1, Math.max(0,1.6-2*t)))
+    if (id === 'bridge-in') height = 0
     if (id === 'weave-in') height *= Math.sin(Math.PI*t)**2
     if (id === 'access') r.shoulder = (r.shoulder ?? 0)*smooth(Math.min(1,t*6))
     r.shoulder ??= height

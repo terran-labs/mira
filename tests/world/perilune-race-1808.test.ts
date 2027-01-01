@@ -32,7 +32,7 @@ it('separates the jump lanes and joins both banks to the moving crossing', () =>
       expect(start.centre[2]-end.centre[2]).toBeCloseTo(jump.direction*jump.gap)
       expect(start.centre[1]).toBeCloseTo(end.centre[1])
       expect(start.up[2]).toBeCloseTo(-end.up[2])
-    } else if (road.id !== 'weave-in') {
+    } else if (road.id !== 'bridge-in') {
       for (const side of [-1,0,1]) for (let i=0; i<3; i++) {
         expect(offset(end,side*end.half)[i],road.id).toBeCloseTo(offset(start,side*start.half)[i])
         expect(end.right[i]).toBeCloseTo(start.right[i])
@@ -40,7 +40,7 @@ it('separates the jump lanes and joins both banks to the moving crossing', () =>
       }
     }
   }
-  const approach = rows('weave-in').at(-1)!.centre, exit = rows('access')[0].centre
+  const approach = rows('bridge-in').at(-1)!.centre, exit = rows('access')[0].centre
   expect(approach[0]).toBeCloseTo(exit[0])
   expect(exit[2]-approach[2]).toBeCloseTo(bridge.count*bridge.length)
 })
@@ -230,7 +230,7 @@ it.each([[9.81,1],[9.81,-1],[1.62,1],[1.62,-1]])('crosses both moving decks at g
       race.step(0,0,0,0,i*FIXED_DT-(lead+length/2)/speed)
       h.step(buggy)
       const p = buggy.body.translation()
-      expect(p.y).toBeGreaterThan(0)
+      expect(p.y,JSON.stringify(p)).toBeGreaterThan(0)
       if ((p.z-edge)*sign > length+4 && buggy.wheelsGrounded >= 2) {
         expect(buggy.teleportSeq).toBe(seq)
         return

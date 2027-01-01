@@ -278,7 +278,7 @@ function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground)
     ribbon('shell', h, -1.05, l, -1.35)
   }
   strip('trim', flat, -1.35, -flat, -1.35)
-  if (jump || landing || id === 'weave-in' || id === 'access') {
+  if (jump || landing || id === 'bridge-in' || id === 'access') {
     const r = landing || id === 'access' ? rows[0] : rows.at(-1)!
     const sides = [-1,-.85,-.7,-flatFraction,flatFraction,.7,.85,1]
     for (let i=1; i<sides.length; i++) {
