@@ -12,7 +12,7 @@ const base = process.env.MIRA_URL ?? 'http://127.0.0.1:5173/'
 const out = 'tests/ui/artifacts/handling-presets'
 await mkdir(out, { recursive: true })
 
-for (const mode of ['desktop', 'phone']) {
+for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'phone']) {
   const touch = mode === 'phone'
   const browser = await (touch ? webkit.launch() : chromium.launch({ channel: 'chrome', headless: true }))
   try {

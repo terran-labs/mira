@@ -62,7 +62,8 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     await rail.waitFor({ state: 'visible', timeout: 30000 })
 
     // ---- 1. Every setting row has a reset, and every setting has a row. ----
-    const coverage = await page.evaluate(([notRows, lobbyRows]) => {
+    const coverage = await page.evaluate(async ([notRows, lobbyRows]) => {
+      const { canShowProjectSetting, isVehicleAvailable } = await import('/src/vehicles/available.ts')
       // Rows from the row builder (in play and in the lobby's Settings), and controls built by
       // hand that declare the setting they set with data-setting-id. Both must carry the reset.
       const rows = [...document.querySelectorAll('.wi-row[data-id]')], built = [...document.querySelectorAll('[data-setting-id]')]
@@ -70,14 +71,16 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
         ...built.filter(el => !el.querySelector('button.reset-control')).map(el => el.dataset.settingId),
         ...lobbyRows.filter(row => !row.reset).map(row => row.id)]
       const shown = new Set([...rows.map(row => row.dataset.id), ...built.map(el => el.dataset.settingId), ...lobbyRows.map(row => row.id)])
-      const missing = mira.params.all().map(p => p.def).filter(def => !def.hidden && !notRows.includes(def.id) && !shown.has(def.id))
-        // A hidden vehicle's handling is hidden with it (src/vehicles/available.ts).
-        .filter(def => !(def.group === 'Tank' && !document.querySelector('[data-group="Tank"]'))).map(def => def.id)
-      return { rows: rows.length, bare, missing }
+      // Creator-only Rey tuning and hidden vehicles follow the same rules as the Inspector.
+      const missing = mira.params.all().map(p => p.def)
+        .filter(def => !def.hidden && !notRows.includes(def.id) && canShowProjectSetting(def.id))
+        .filter(def => (def.group !== 'Tank' || isVehicleAvailable('tank')) && !shown.has(def.id)).map(def => def.id)
+      return { rows: rows.length, bare, missing, exposed: [...shown].filter(id => !canShowProjectSetting(id)) }
     }, [[...NOT_ROWS], lobbyRows])
     assert.ok(coverage.rows > 100, `the panels hold the settings (${coverage.rows} rows)`)
     assert.deepEqual(coverage.bare, [], 'every setting row has a reset')
-    assert.deepEqual(coverage.missing, [], 'every registered setting has a row')
+    assert.deepEqual(coverage.missing, [], 'every available setting has a row')
+    assert.deepEqual(coverage.exposed, [], 'public sessions hide creator controls')
 
     // ---- 3. At the default, no reset is active. A fresh device in a fresh room is all defaults. ----
     const live = await page.evaluate(() => [...document.querySelectorAll('.wi-row[data-id] > .reset-control.is-live')].map(b => b.closest('.wi-row').dataset.id))

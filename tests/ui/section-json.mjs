@@ -218,24 +218,49 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
 
     // ---- 2. In-game cards ----
     await page.goto(`${base}?autoplay=1&room=section-json-${mode}-${Date.now()}`)
-    await page.waitForFunction(() => window.mira?.game.tick > 30, null, { timeout: 120000 })
+    await page.waitForFunction(() => window.mira?.game.tick > 30 && mira.shell.playing && !mira.shell.transitioning, null, { timeout: 120000 })
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
+    await page.evaluate(() => mira.params.set('daydream.seconds', 0, 'local'))
     if (touch && await page.locator('aside.world-inspector').isHidden()) await press(page.locator('.inspector-toggle'))
     else if (!touch && await page.evaluate(() => !!document.pointerLockElement)) await page.keyboard.press('Escape')
     const rail = page.locator('.mira-shell > .world-inspector:not(.lobby-settings)')
     await rail.waitFor({ state: 'visible', timeout: 30000 })
 
-    // Check Game card footer and Me / Game fold footers
+    // Game has one shared footer. Its reset is hidden until a setting changes.
+    const openCard = async card => {
+      if (!(await card.evaluate(c => c.classList.contains('is-open')))) await press(card.locator(':scope > .wi-head'))
+      await card.locator(':scope > .wi-body').waitFor({ state: 'visible' })
+    }
     const gameCard = rail.locator('.wi-card[data-section="game"]')
-    if (!(await gameCard.evaluate(c => c.classList.contains('is-open')))) await press(gameCard.locator(':scope > .wi-head'))
-    await gameCard.locator(':scope > .wi-body > .wi-foot').scrollIntoViewIfNeeded()
-    const gameGeom = await checkFootersGeometry(page, '.mira-shell > .world-inspector:not(.lobby-settings)', touch)
+    await openCard(gameCard)
+    const foot = gameCard.locator(':scope > .wi-body > .wi-foot')
+    const copy = foot.locator('[data-wi-json="copy"]')
+    await copy.scrollIntoViewIfNeeded()
+    const ids = ['bots.playWithMe', 'audio.musicMuted']
+    const original = await page.evaluate(ids => ids.map(id => mira.params.get(id).value), ids)
+    if (!touch) {
+      await copy.click()
+      await page.waitForFunction(() => /Game copied as JSON/i.test(document.querySelector('.mira-shell > .world-inspector:not(.lobby-settings) .wi-status')?.textContent ?? ''))
+      const game = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))
+      assert.equal(game.section, 'game')
+      assert.deepEqual(ids.map(id => game.values[id]), original, 'Game copies both Player and Audio')
+      assert.ok(!('world.gravity' in game.values))
+    }
+    await page.evaluate(ids => ids.forEach(id => mira.params.set(id, !mira.params.get(id).value, 'local')), ids)
+    await foot.locator('button.reset-all:enabled').waitFor({ state: 'visible' })
+    const gameGeom = await checkFootersGeometry(page, '.mira-shell > .world-inspector:not(.lobby-settings) .wi-card[data-section="game"]', touch)
     assert.ok(gameGeom.ok, `${mode} in-game game geometry: ${JSON.stringify(gameGeom)}`)
+    if (touch) await page.evaluate(([ids, values]) => ids.forEach((id, i) => mira.params.set(id, values[i], 'local')), [ids, original])
+    else {
+      await foot.locator('[data-wi-json="apply"]').click()
+      await page.waitForFunction(([ids, values]) => ids.every((id, i) => mira.params.get(id).value === values[i]), [ids, original])
+      console.log('Game clipboard restored Player and Audio')
+    }
     if (touch) await press(gameCard.locator(':scope > .wi-head'))
 
     // Open World -> Players -> Jet, and check World footer
     const worldCard = rail.locator('.wi-card[data-section="world"]')
-    await press(worldCard.locator(':scope > .wi-head'))
+    await openCard(worldCard)
     const vehicles = worldCard.locator('details[data-group="Players"]')
     await vehicles.locator('> summary').scrollIntoViewIfNeeded()
     if (!(await vehicles.evaluate(d => d.open))) await press(vehicles.locator('> summary'))
@@ -252,7 +277,7 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     // Open Settings -> Camera (in single-panel phone mode, close World first so Settings header is shown)
     if (touch) await press(worldCard.locator(':scope > .wi-head'))
     const settingsCard = rail.locator('.wi-card[data-section="performance"]')
-    await press(settingsCard.locator(':scope > .wi-head'))
+    await openCard(settingsCard)
     const camera = settingsCard.locator('details[data-group="Camera"]')
     await camera.locator('> summary').scrollIntoViewIfNeeded()
     if (!(await camera.evaluate(d => d.open))) await press(camera.locator('> summary'))
@@ -264,7 +289,7 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
 
     if (!touch) {
       // Host-lock behavior: World section rejects Apply, Client section still applies
-      await press(worldCard.locator(':scope > .wi-head'))
+      await openCard(worldCard)
       const jetFirstId = await jet.evaluate(d => d.querySelector('.wi-row[data-id]')?.dataset.id)
       const beforeJet = await page.evaluate(id => mira.params.get(id).value, jetFirstId)
       await jet.locator('.wi-group-reset [data-wi-json="copy"]').click()
@@ -288,7 +313,7 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
       assert.equal(await page.evaluate(id => mira.params.get(id).value, jetFirstId), beforeJet, 'host lock blocks world section apply')
 
       // Client section Camera still applies while host locked
-      await press(settingsCard.locator(':scope > .wi-head'))
+      await openCard(settingsCard)
       await camera.locator('> summary').scrollIntoViewIfNeeded()
       if (!(await camera.evaluate(d => d.open))) await press(camera.locator('> summary'))
       const camId = await camera.evaluate(d => d.querySelector('.wi-row[data-id]')?.dataset.id)
