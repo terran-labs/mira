@@ -481,7 +481,8 @@ export class ReyRig {
     }
     this.braced = !!p.climb && p.climb.time < 1.4
     this.lastPose = p
-    this.motion.update(p, this)
+    const greeting = riderContact(this.object)
+    this.motion.update(p, this, greeting)
     const { sculpt, drape } = this.views[this.level]
     const boardBlend = Number.isFinite(p.boardBlend) ? p.boardBlend : 0
     this.grip = 0
@@ -492,7 +493,6 @@ export class ReyRig {
       .applyQuaternion(this.pelvis.quaternion).add(this.pelvis.position)
     this.expression(p.dt, p.steer, p)
     let clapFlick = 0
-    const greeting = riderContact(this.object)
     if (greeting && greeting.partner) {
       this.launcher.barrel.visible = false
       this.pelvis.position.y += greeting.hop

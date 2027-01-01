@@ -671,7 +671,9 @@ export class ReySocial {
             // Give the walker time to plant both feet before closing the gap.
             wantSpeed = 0
           } else if (circle || goalDist > (partner ? .075 : .22)) {
-            wantSpeed = Math.min(GREET_WALK_SPEED, Math.max(0.45, goalDist * 1.15))
+            // Snow friction nearly cancels the old .45 m/s request. Keep
+            // walking above the gait's idle speed until the contact stop.
+            wantSpeed = Math.min(GREET_WALK_SPEED, Math.max(partner ? 1.16 : .45, goalDist * 1.15))
             if (circle) {
               const side = Math.sign(bearing)
               moveX = dirZ * side

@@ -1736,6 +1736,7 @@ export class Rey extends Vehicle {
       wind: this.wind,
       hearth: sc.hearthBlend,
       cushion: this.social.cushion,
+      greeting: this.social.mode === 'greet-walk' || this.social.mode === 'greet-face',
       greet: sc.greetWeight,
       socialClock: sc.socialClock,
       climb: this.climbing ? this.ledge : undefined,
