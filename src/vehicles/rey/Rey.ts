@@ -231,11 +231,7 @@ export class Rey extends Vehicle {
   jumps = 0
   // Belongs to the rider, not the current mode. Stowing a board never refills it.
   airJumpReady = false
-  get sprinting() {
-    // Bots and legacy controls have no local sprint button.
-    const sprint = this.isLocal && !this.object.userData.autopilot ? this.game.input.state.sprint : undefined
-    return sprint ?? Math.abs(this.input.y) > .65
-  }
+  get sprinting() { return this.isLocal ? !!this.game.input.state.sprint : Math.abs(this.input.y) > .65 }
   private readonly bootLight = setRole(new THREE.MeshStandardMaterial({
     color: 0x62efff, emissive: 0x29dfff, emissiveIntensity: 2,
   }), 'glow')
