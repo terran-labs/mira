@@ -103,7 +103,8 @@ export function snowPool(
     made.opacityNode = pool.y
     return made
   }, light)
-  const mesh = new THREE.Mesh(g, m)
+  // A paired cave pool replaces the plane with a merged buffer geometry.
+  const mesh = new THREE.Mesh<THREE.BufferGeometry, typeof m>(g, m)
   // Light the snow before blending the residents' soft contact shadows.
   mesh.renderOrder = -1
   return { mesh, followSnow }
