@@ -22,7 +22,7 @@ import { GeckoDriver, addGeckoSilhouette } from '../drivers/GeckoDriver'
 import { headlightDrl } from '../effects/headlights'
 import { markRideInterior } from '../effects/rideVisibility'
 import { Batch, craftMaterial, disposeCraft, triangleCount } from './craftKit'
-import { distantRoofMotion, OmegaRoof, type RoofOpening } from './omegaRoof'
+import { packedRoofMotion, OmegaRoof, type RoofOpening } from './omegaRoof'
 import { cutFrontDoors, mountFrontDoors, type DoorSide } from './driverDoor'
 import { stockDraws } from '../skins/stockDraws'
 import { mergeStatic } from '../skins/mergeStatic'
@@ -111,9 +111,8 @@ export interface OmegaSculptedParts {
   roof: T.Group
   panels: T.Group[]
   panelHomes: T.Vector3[]
-  retractSeals: (amount: number) => void
-  frontRoofBar?: T.Group
-  frontRoofBarHome?: T.Vector3
+  retractSeals: (open: number) => void
+  poseFrame?: (open: number) => void
   /** Panes share a vertical stroke, each with its own horizontal displacement. */
   drop: T.Group
   glass: { left: T.Group; right: T.Group; back: T.Group }
@@ -627,9 +626,8 @@ export class OmegaBody {
     const glassBackHome = glass.back.position.clone()
     const drop = new T.Group(); drop.name = 'omega-drop-glass'
     drop.add(glass.left, glass.right, glass.back)
-    // The four Sky Panels, each its own piece that slides back under the rear roof (omegaGlb.ts
-    // omegaRoofPanelPose): split from the file's one roof mesh by side and by the bow, the front
-    // spine going with the front pair, each hung from its own middle so it can tilt to the roof's curve.
+    // Split the Sky Panels by side and by the bow. Each tilts about its
+    // own middle to follow the roof as it slides beneath the rear deck.
     const roofBaked = bakeGlbNode(nodes.roof, map, 'omega-roof-parts')
     let allMovingGlass = true
     for (const group of [left, right, back, roofBaked]) group.traverse(o => {
@@ -657,7 +655,12 @@ export class OmegaBody {
           if (uv?.getX(i) !== 2) rigid.expandByPoint(point)
           else seal.push({ i, x: point.x, y: point.y, dx: Math.sign(point.x) * 0.727 - point.x, dy: uv.getY(i) - point.y })
         }
-        if (seal.length) sealEdits.push(amount => {
+        if (!seal.length) return
+        let retraction = 0
+        sealEdits.push(open => {
+          const amount = roofSealRetraction(open, index < 2 ? 0 : 1)
+          if (amount === retraction) return
+          retraction = amount
           for (const { i, x, y, dx, dy } of seal) {
             position.setX(i, x + dx * amount)
             position.setY(i, y + dy * amount)
@@ -668,23 +671,14 @@ export class OmegaBody {
       const home = rigid.getCenter(new T.Vector3())
       return pivotAt(part, home, `omega-roof-panel-${index}`)
     })
-    let sealRetraction = 0
-    const retractSeals = (amount: number) => {
-      if (amount === sealRetraction) return
-      sealRetraction = amount
-      for (const edit of sealEdits) edit(amount)
+    const retractSeals = (open: number) => {
+      for (const edit of sealEdits) edit(open)
     }
     const panelHomes = panels.map(panel => panel.position.clone())
     const roof = new T.Group(); roof.name = 'omega-roof'
     roof.add(...panels)
-    let frontRoofBar: T.Group | undefined
-    if (nodes.frontRoofBar) {
-      const part = bakeGlbNode(nodes.frontRoofBar, map, 'omega-front-roof-bar-parts')
-      shade(part, true)
-      mergeStatic(part, true)
-      const home = new T.Box3().setFromObject(part).getCenter(new T.Vector3())
-      frontRoofBar = pivotAt(part, home, 'omega-front-roof-bar')
-    }
+    const frame = nodes.roofFrame && bakeGlbNode(nodes.roofFrame, map, 'omega-roof-frame')
+    const poseFrame = frame && packedRoofMotion(frame, this.is6x6, panelHomes)
     // The steering wheel turns about its column: a pivot at the wheel's centre, the parts offset back.
     // Interior cabin steering wheel does not need to cast exterior sun shadows (#445).
     const steerParts = bakeGlbNode(nodes.steering, map, 'omega-steering-parts')
@@ -696,7 +690,7 @@ export class OmegaBody {
     const close = new T.Group(); close.name = `${this.object.name}-sculpted`
     close.userData.omegaHybrid = hybrid
     close.add(body, drop, roof, steer)
-    if (frontRoofBar) close.add(frontRoofBar)
+    if (frame) { shade(frame, true); close.add(frame) }
     const { closedGlass, movingGlass } = createOmegaGlassBatches(
       close, glass, panels, fixedGlass, this.glass, allMovingGlass,
     )
@@ -749,8 +743,8 @@ export class OmegaBody {
     this.object.add(close, lod1, lod2)
     this.near = [close, this.driver.object]
     this.far = [lod1, lod2]
-    this.poseDistantRoof = [distantRoofMotion(lod1, this.is6x6), distantRoofMotion(lod2, this.is6x6)]
-    this.glb = { roof, panels, panelHomes, retractSeals, frontRoofBar, frontRoofBarHome: frontRoofBar?.position.clone(), drop, glass, glassBackHome, closedGlass, closedGlassGate, movingGlass, movingGlassGate, fixedGlass, steer }
+    this.poseDistantRoof = [packedRoofMotion(lod1, this.is6x6), packedRoofMotion(lod2, this.is6x6)]
+    this.glb = { roof, panels, panelHomes, retractSeals, poseFrame, drop, glass, glassBackHome, closedGlass, closedGlassGate, movingGlass, movingGlassGate, fixedGlass, steer }
     this.posedSculptedRoof = undefined
     this.setLevel(this.current)
     this.setRoofOpen(this.roof.open)
@@ -783,17 +777,12 @@ export class OmegaBody {
     const glb = this.glb
     if (!glb || this.posedSculptedRoof === open) return
     this.posedSculptedRoof = open
-    glb.retractSeals(roofSealRetraction(open))
+    glb.retractSeals(open)
+    glb.poseFrame?.(open)
     for (let i = 0; i < glb.panels.length; i++) {
       const pose = omegaRoofPanelPose(i, open, this.is6x6, this.panelPose), home = glb.panelHomes[i], panel = glb.panels[i]
       panel.position.set(home.x, home.y + pose.dy, home.z + pose.dz)
       panel.rotation.set(pose.tilt, 0, 0)
-    }
-    if (glb.frontRoofBar && glb.frontRoofBarHome) {
-      const bar = glb.frontRoofBar, home = glb.frontRoofBarHome
-      const left = glb.panels[0], leftHome = glb.panelHomes[0]
-      bar.position.copy(home).sub(leftHome).applyEuler(left.rotation).add(left.position)
-      bar.rotation.copy(left.rotation)
     }
     const glass = omegaGlassPose(open, this.glassPose)
     glb.drop.position.y = 0 - glass.drop
