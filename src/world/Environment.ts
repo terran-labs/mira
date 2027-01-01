@@ -2205,7 +2205,7 @@ export function createEnvironment(
       : (marsGroundReflect > 0 ? IBL_GROUND_BOUNCE_GAIN * marsGroundReflect : 0)
     // Fire's black glass mirrors its own dark ground by day, not the violet fill (#1813).
     const fireMirror = mirroredGround(mirrorGround, hemi.groundColor, sunColor, moon <= 0 ? sunDirection.y : 0, hemi.color, lookIdx, night)
-    reflections.setGroundBounce(mirrorGround, fireMirror > 0 ? Math.max(bounceGain, IBL_GROUND_BOUNCE_GAIN * fireMirror) : bounceGain, Math.max(marsGroundReflect, fireMirror))
+    reflections.setGroundBounce(mirrorGround, fireMirror > 0 ? Math.max(bounceGain, IBL_GROUND_BOUNCE_GAIN * fireMirror) : bounceGain, Math.max(marsGroundReflect, fireMirror), fireMirror > 0 && planetary ? atmoLive.limb : 0)
     updateShowroomLightUniforms(lightDirection, sunColor, hemi.color, Math.max(low, night))
     // Written only when the slider moves, so the underwater look can still set its own.
     if (lightSkyReflection.value !== reflectionSet) { reflectionSet = lightSkyReflection.value; scene.environmentIntensity = reflectionSet }

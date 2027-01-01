@@ -55,6 +55,7 @@ export interface SkyComputePmremOptions {
   readonly groundBounce: ReturnType<typeof uniform<'vec3'>>
   readonly groundBounceGain: ReturnType<typeof uniform<'float'>>
   readonly groundBounceReplace: ReturnType<typeof uniform<'float'>>
+  readonly groundDip: ReturnType<typeof uniform<'float'>>
 }
 
 function buildSkyComputeNode(
@@ -64,7 +65,7 @@ function buildSkyComputeNode(
 ) {
   const {
     size, lastLod, samples, source, target, kernels, kernelInvWeights,
-    share, groundBounce, groundBounceGain, groundBounceReplace,
+    share, groundBounce, groundBounceGain, groundBounceReplace, groundDip,
   } = options
   // Pass an explicit base UV so Three's CubeTextureNode never falls back to `reflectVector`
   // (which references `camera.isArrayCamera` and throws when compiled in a camera-less compute pass).
@@ -102,7 +103,7 @@ function buildSkyComputeNode(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const sampleEnv = (dir: any, mip: any) => {
       const skyCol = radiance.sample(dir).level(mip).rgb
-      return foldGround(skyCol, dir.y, groundBounce, groundBounceGain, groundBounceReplace)
+      return foldGround(skyCol, dir.y, groundBounce, groundBounceGain, groundBounceReplace, groundDip)
     }
 
     // Cloud-handover easing blends against the previous persistent target cubemap only when share < 1.
