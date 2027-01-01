@@ -1749,6 +1749,8 @@ class Layer {
   /** What a brush stroke changed is being planted before the rest. */
   get reshaped(): boolean { return this.first !== null }
 
+  get replanting(): boolean { return this.fullLeft > 0 }
+
   /**
    * Go on with the plants of the layer before a brush stroke, which changed something at `moved`. They are all planted
    * again, there first, within each update's time. Until their turn comes those there stand on the ground as it now is,
@@ -4919,7 +4921,7 @@ export class GroundCover implements System {
       }
     }
     if (kept) this.dropMerged(kept)
-    this.turn = goesOn && this.layers.length > 0 ? (this.turn + 1) % this.layers.length : 0
+    this.turn = goesOn ? ((this.turn ?? 0) + 1) % this.layers.length : null
     if (goesOn) {
       const at = markPainted(new GroundTiles(data.size), before?.scatter, data.scatter), { x, z } = this.camera.position
       if (moved) at.add(moved)
@@ -5074,8 +5076,8 @@ export class GroundCover implements System {
   private lastFootDt = -1
   private lastFootBlend = 0
   private readonly compactBudget = { used: false, replantUsed: false, strokeFirst: false, travel: NaN }
-  /** The layer planted first since the last stroke. Each has its turn, or the later ones would wait for as long as somebody goes on painting. */
-  private turn = 0
+  /** First layer for this stroke. Layer zero also gets a turn, so null means no stroke. */
+  private turn: number | null = null
   private readonly driveOrder: Layer[] = []
   private lastX = NaN
   private lastZ = NaN
@@ -5275,8 +5277,10 @@ export class GroundCover implements System {
     this.compactBudget.used = false
     this.compactBudget.replantUsed = false
     this.compactBudget.travel = order === this.driveOrder ? travel : 0
+    // A stroke has two laps. Keep its turn through the full replant after
+    // the edited patch clears. Only moving strips have a nearest missing edge.
     for (let li = 0; li < this.layers.length; li++) {
-      const l = order[(li + (strokeFirst ? this.turn : 0)) % order.length]
+      const l = this.turn === null ? order[li] : this.layers[(li + this.turn) % this.layers.length]
       const kind = l.kind
       // Night life is planted all day and stays in the draw list all day: by day each light
       // is a quad of no size (fireflies.ts), so its pipeline is built with the world's first
@@ -5297,7 +5301,7 @@ export class GroundCover implements System {
       const gpuCoverChanged = this.gpuGrass.syncCoverMap(p.x, p.z, this.amount * this.budget.density, SHADE_N, this.cover, this.coverOff, this.coverDirtyTiles)
       if (gpuCoverChanged) shadeChanged = true
     }
-    if (this.turn && this.layers.every(l => l.settled)) this.turn = 0
+    if (this.turn !== null && !this.layers.some(l => l.reshaped || l.replanting)) this.turn = null
     this.shadePuddles(p.x, p.z, plantsChanged, blended, order === this.driveOrder ? startMs + WITH_SHADE_MS : Infinity)
     // The coverage map + mip chain is ~41 kB: computing mips on CPU (~30 us) avoids 7 GPU mipmap render passes per scroll.
     if (shadeChanged) this.updateCoverMipmaps()
