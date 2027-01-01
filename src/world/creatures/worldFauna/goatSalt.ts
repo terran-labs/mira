@@ -6,7 +6,7 @@ import { BUGGY_EYE, BUGGY_REST } from '../../../core/chaseStand'
 import type { SliceStep } from '../../../core/sliced'
 import type { WorldPerson } from '../../people'
 import { seaLevel } from '../../seaLevel'
-import { hardGround } from '../../terrain/goatTrails/hardGround'
+import { hardGroundSteps } from '../../terrain/goatTrails/hardGround'
 import { mineralSurface, type Rib } from '../../terrain/goatTrails/mineral'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../../terrain/roadConstants'
 import { NEAR } from '../makeWay'
@@ -146,7 +146,7 @@ export function* saltPlaces(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | 'o
   const { data, sampler } = ctx, { size, resolution, cell, roadDist } = data
   const land = (x: number, z: number) => sampler.heightAt(x, z)
   const open = ctx.unbuilt?.open ?? ctx.open ?? ctx.clear ?? (() => true)
-  const rock = hardGround(data, land, seaLevel(), { pbr: true, useF16: false, shift: { x: 0, y: 0 } })
+  const rock = yield* hardGroundSteps(data, land, seaLevel(), { pbr: true, useF16: false, shift: { x: 0, y: 0 } })
   const normal = new Vector3()
   const level = (p: Point) => sampler.normalAt(p.x, p.z, normal).y
   const height = (p: Point) => land(p.x, p.z)

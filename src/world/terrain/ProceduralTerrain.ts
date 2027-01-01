@@ -1831,10 +1831,10 @@ export class ProceduralTerrain implements Terrain {
 
   prepareArrivalColliders(x: number, z: number): void {
     // If shader preparation timed out, finish the remaining slices before the cover lifts.
-    this.goatTrails?.finishEntry()
     const goats = this.fauna?.goats
+    if (this.goatTrails) goats?.prepareSeam(x, z)
+    this.goatTrails?.finishEntry({ x, z }, goats)
     if (goats && this.goatTrails) {
-      goats.prepareSeam(x, z)
       this.goatTrails.wearSeams(goats)
       if (goats.seams.size && this.goatTrails.map) this.cover.clearTread(this.goatTrails.map)
     }

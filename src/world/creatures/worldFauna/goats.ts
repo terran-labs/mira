@@ -228,17 +228,27 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
   const ready = new Map<CreatureGroup, SaltVisit>()
   function prepareSeam(x: number, z: number) {
     if (background || standalone) return
-    // The final vehicle position is known here, including a resume or a meet link.
-    // The covered job has already warmed the mesh. Leave all other bands for play.
-    let closest = -1, best = Infinity
+    // Each viewpoint can see one band. The final vehicle and the warm-up
+    // camera can be on different shelves after a resume or a meet link.
+    const covered = new Set<CreatureGroup>()
     const range = (mobile ? 130 : 220) * faunaRange.value
-    for (const [g, home] of bands.homes.entries()) {
-      const d = apart(x, z, home.x, home.z)
-      if (d < best && d < Math.min(range, bands.sight[g]) + home.radius) { closest = g; best = d }
+    function include(px: number, pz: number) {
+      let closest = -1, best = Infinity
+      for (const [g, home] of bands.homes.entries()) {
+        const d = apart(px, pz, home.x, home.z)
+        if (d < best && d < Math.min(range, bands.sight[g]) + home.radius) { closest = g; best = d }
+      }
+      if (closest >= 0) covered.add(bands.plan.groups[closest])
     }
-    const first = bands.plan.groups[closest]
-    if (first) drain(laySeams([first]))
-    const others = places.groups.filter(group => group !== first)
+    include(x, z)
+    const eye = camera.position
+    if (eye.x || eye.y || eye.z) include(eye.x, eye.z)
+    for (const { p } of game.pendingResumes?.() ?? []) include(p[0], p[2])
+    if (covered.size) {
+      bodies.now()
+      drain(laySeams([...covered]))
+    }
+    const others = places.groups.filter(group => !covered.has(group))
     background = new LateJob((function* () {
       for (const group of others) {
         // A partly searched site is never offered to the renderer.
@@ -497,7 +507,9 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
     const gathered = gather(eye, range, frozen)
     if (!standalone && !frozen && game.worldInView && !game.isPreEntry?.()) {
       if (!background) prepareSeam(eye.x, eye.z)
-      if (background && !background.done) void background.sliced(1)
+      if (background && !background.done && game.landingSettled !== false) {
+        void background.queued(1, () => !disposed && game.worldInView && game.landingSettled !== false)
+      }
       for (const [group, site] of ready) {
         // A fast flight can overtake the job. Keep the family on its ordinary
         // circuit until neither the rib nor the worn ground could pop into view.

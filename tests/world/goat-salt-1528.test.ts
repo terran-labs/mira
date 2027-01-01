@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { PerspectiveCamera, Raycaster, Scene, Vector3 } from 'three/webgpu'
+import { Mesh, PerspectiveCamera, Raycaster, Scene, Vector3 } from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { createMountainGoats } from '../../src/world/creatures/worldFauna/goats'
 import { goatBands, goatLinger, goatMineral, goatPace, goatScurry } from '../../shared/faunaParams'
@@ -111,6 +111,15 @@ it('the same four turns fit the existing pause and yield to a parked vehicle', (
     expect(map.wearAt(site.x + site.hx * goatMineral.halfLength, site.z + site.hz * goatMineral.halfLength)).toBeGreaterThan(0)
     const drawn = trails.triangles()
     expect(drawn).toBeGreaterThan(triangles)
+    // A mineral ring with the ordinary hard-ground mask has no worn edge.
+    expect(trails.group.children.some(mesh => {
+      if (!(mesh instanceof Mesh)) return false
+      const trail = mesh.geometry.getAttribute('trail'), lies = mesh.geometry.getAttribute('lies')
+      for (let i = 0; i < trail.count; i++) {
+        if (trail.getY(i) >= 2 && lies.getZ(i) < 0) return true
+      }
+      return false
+    })).toBe(true)
     trails.wearSeams(family)
     expect(trails.triangles()).toBe(drawn)
   } finally { trails.dispose(); family.dispose() }
