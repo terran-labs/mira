@@ -216,6 +216,24 @@ test('what was handed over in the four minutes before a restart of Vorteo is sen
 }))
 
 // Bug this guards: the first turn of a new version, or a start time that cannot be read, taken for a restart.
+// Bug this guards: Vorteo held new turns for 35 minutes before a restart and lost what it had taken, and only the last four minutes were repeated.
+test('what waited for a restart of Vorteo is sent once more however old it is, and nothing else from that time', () => world(({ out, state, queue, thread, turn, messages, record, start }) => {
+  for (const n of [1, 2, 3]) thread(n)
+  const began = (at) => writeFileSync(join(state, 'paseo.pid'), JSON.stringify({ startedAt: new Date(at).toISOString() }))
+  const now = Date.now(), ago = (minutes) => now - minutes * 60_000
+  const line = (n, at, msg = 'Agent message waits for the restart hold to end') => JSON.stringify({ level: 30, time: at, agentId: id(n), msg })
+  began(ago(200)); start()
+  queue([job(1, id(1), { rc: 1 }), job(2, id(2)), job(3, id(3))], 11); turn(); assert.equal(messages().length, 3)
+  writeFileSync(join(out, 'state.json'), JSON.stringify({ ...record(), handed: record().handed.map((h) => ({ ...h, at: ago(40) })) }))
+  // The first waited, by a log since put away. The second did not. For the third there is another line, and one from long after.
+  writeFileSync(join(state, '20261229-1332-01-daemon.log'), `${line(1, ago(40) + 7000)}\n{"cut": \n${line(3, ago(40) + 7000, 'Client connected')}\n`)
+  writeFileSync(join(state, 'daemon.log'), `${line(3, ago(20))}\n`)
+  began(ago(1)); queue([], 11)
+  assert.match(turn(), /may have lost these, so they are sent once more: 1224-1-run-aaaaaaaaa\./)
+  assert.deepEqual(messages().slice(3).map((m) => [m.to, m.text[0]]), [[id(1), `Possible repeat after Vorteo restart. ${FIRST}`]])
+  assert.equal(turn(), ''); assert.equal(messages().length, 4)
+}))
+
 test('without an earlier start time to compare with nothing is repeated', () => world(({ out, state, queue, thread, turn, messages, record, start }) => {
   thread(1); start(); queue([job(1, id(1))], 11); turn(); queue([], 11)
   const pid = join(state, 'paseo.pid'), began = (at) => writeFileSync(pid, JSON.stringify({ startedAt: new Date(at).toISOString() }))

@@ -77,6 +77,7 @@ import { WaterEffects } from '../../src/world/water/WaterEffects'
 import { mountWhaleSharks } from '../../src/world/water/whaleSharks/mount'
 import { WeatherSystem } from '../../src/world/weather'
 import { DustDevils } from '../../src/world/weather/dustDevils'
+import { SandGusts } from '../../src/world/weather/SandGusts'
 import { ThermalPlumes } from '../../src/world/weather/ThermalPlumes'
 
 /** Set to a file path to write the full sweep (every transparent mesh found) as a markdown table. */
@@ -153,6 +154,7 @@ function buildWorld(planet: string, seed: number) {
   add('weather', () => new WeatherSystem(() => terrain, () => [player, ...fleet]))
   add('thermal plumes', () => new ThermalPlumes(game, terrain, env?.sunDirection ?? new THREE.Vector3(0, 1, 0)))
   add('dust devils', () => new DustDevils(game, terrain, env as never, () => player.object.position))
+  add('sand gusts', () => new SandGusts(game, terrain, env as never))
   add('materialize', () => new Materialize(game, terrain))
   add('zorb shields', () => warmZorbShields(game))
   add('space crabs', () => new SpaceCrabs(game, terrain, { fillVehicles: () => {}, lasers: () => undefined }))

@@ -12,16 +12,45 @@
  * when the families meet. The textures are cleared here, before any mesh is built or warmed, so
  * the material never changes after its pipeline exists.
  */
-import { float, mix } from 'three/tsl'
+import { float, materialColor, mix, vec4 } from 'three/tsl'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
+import { buildDermalDetail } from '../dermalDetail'
 import { belugaFilm, iceColour } from './models/mantle'
 import { materials } from '../worldFauna/sculpt'
 
-/** How rough wet skin and sleek plumage are: smoother than fur (0.9), well short of a mirror. */
-export const ICE_SKIN_ROUGHNESS = 0.58
-// The wet film belongs to the exposed beluga skin even when the
-// optional pigment patterns are off. The rest of the batch stays dry.
-const sheen = skipInNormalsPrePass(mix(float(ICE_SKIN_ROUGHNESS), float(.32), belugaFilm()), float(ICE_SKIN_ROUGHNESS))
+/** How rough polar marine mammal skin is: satin-matte hide that avoids glossy clay banding (#1738). */
+export const ICE_SKIN_ROUGHNESS = 0.68
+
+function makeIceDermal(mobile: boolean) {
+  const dermal = buildDermalDetail({
+    mobile,
+    hideBump: 0.13,
+    grainBump: 0.05,
+    hideFreq: .92,
+    grainFreq: .98,
+  })
+  const baseRough = float(ICE_SKIN_ROUGHNESS).add(dermal.leather.mul(.055)).add(dermal.mottle.mul(.035)).clamp(.60, .80)
+  const wetRough = float(.48).add(dermal.leather.mul(.045)).clamp(.44, .58)
+  const roughness = skipInNormalsPrePass(
+    mix(baseRough, wetRough, belugaFilm()),
+    float(ICE_SKIN_ROUGHNESS),
+  )
+  const ao = dermal.leather.negate().max(0).mul(.04)
+  const mottle = dermal.mottle.mul(.04).add(dermal.leather.mul(.026)).add(dermal.grain.mul(.014))
+  const shade = float(1).sub(ao).add(mottle)
+  return { normal: dermal.normal, roughness, shade }
+}
+
+type SharedIceDermal = ReturnType<typeof makeIceDermal>
+const sharedIceDermalByMobile = new Map<boolean, SharedIceDermal>()
+
+function sharedIceDermal(mobile: boolean): SharedIceDermal {
+  const existing = sharedIceDermalByMobile.get(mobile)
+  if (existing) return existing
+  const created = makeIceDermal(mobile)
+  sharedIceDermalByMobile.set(mobile, created)
+  return created
+}
 
 /** The pair the smooth ice animals' batch uses. `dispose` frees everything, the unused hair texture included. */
 export function iceSkin(mobile: boolean, markings = true): ReturnType<typeof materials> {
@@ -30,7 +59,10 @@ export function iceSkin(mobile: boolean, markings = true): ReturnType<typeof mat
   palette.fur.map = null
   palette.fur.bumpMap = null
   palette.fur.roughness = ICE_SKIN_ROUGHNESS
-  palette.fur.roughnessNode = sheen
-  if (markings) palette.fur.colorNode = iceColour()
+  const { normal, roughness, shade } = sharedIceDermal(mobile)
+  palette.fur.normalNode = normal
+  palette.fur.roughnessNode = roughness
+  if (markings) palette.fur.colorNode = iceColour().mul(vec4(shade, shade, shade, 1))
+  else palette.fur.colorNode = materialColor.rgb.mul(shade)
   return palette
 }

@@ -11,6 +11,7 @@ export function mountSkin(
   factory: () => BuggySkin,
   stage: (skin: BuggySkin | null) => void,
   finish: (skin: BuggySkin) => void,
+  publish?: (show: () => void) => Promise<boolean>,
 ) {
   let cancelled = false
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -26,10 +27,16 @@ export function mountSkin(
       stage(skin)
       await skin.ready
       if (cancelled) return
-      finish(skin)
-      if (skin.ownLamps) parent.userData.ownLamps = true
-      skin.object.visible = true
-      settle(true)
+      const ready = skin
+      const show = () => {
+        if (cancelled) return
+        finish(ready)
+        if (ready.ownLamps) parent.userData.ownLamps = true
+        ready.object.visible = true
+        settle(true)
+      }
+      if (!publish) show()
+      else if (!await publish(show)) settle(false)
     } catch (error) {
       if (cancelled) return
       console.warn('Vehicle skin failed to mount', error)

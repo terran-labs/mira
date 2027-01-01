@@ -2,7 +2,7 @@
 export function installShaderProbe(w = window) {
   const events = [], frames = [], pending = new Set(), drawn = new WeakMap()
   const groups = new WeakMap(), compiling = new WeakMap()
-  const asyncPipelines = new WeakMap()
+  const asyncPipelines = new WeakMap(), waitingGraphs = new WeakMap()
   // Equal material names need not share a GPU pipeline. IDs are per page.
   const pipelineIds = new WeakMap()
   let serial = 0
@@ -14,7 +14,8 @@ export function installShaderProbe(w = window) {
   function identify(rows, pipeline) {
     for (const row of rows) row.pipelineId = pipelineId(pipeline)
   }
-  const openings = []
+  const openings = [], dwell = []
+  let inDwell = false
   let current, discovery, last, opening, world, replay, mismatch
   function incompatible(key) {
     mismatch = new Error('Shader probe does not fit this game: missing or incompatible ' + key)
@@ -45,7 +46,12 @@ export function installShaderProbe(w = window) {
     const now = w.performance.now()
     if (last !== undefined) frames.push(now - last)
     last = now
-    exposed() // Mark the opening frame even if it built nothing.
+    // Call exposed even on empty frames. Compare only intervals with both ends
+    // in visible first-world play after the opening, before interactions start.
+    const playing = exposed() && w.__phase === 'entry dwell' && world === 1 && frames.length > opening &&
+      w.mira.shell.playing && !w.mira.shell.transitioning
+    if (inDwell && playing) dwell.push(frames.length - 1)
+    inDwell = playing
     for (const batch of pending) inspect(batch)
     w.requestAnimationFrame(frame)
   }
@@ -79,10 +85,25 @@ export function installShaderProbe(w = window) {
     pending.add(batch)
     // discoverHidden temporarily opens a hidden path within this synchronous traversal.
     queueMicrotask(() => inspect(batch))
+    // The hidden twin can find a cached pipeline before the first wearer asks
+    // for it. Guard this owner from now on, including the gap before the ask.
+    if (!promises) {
+      if (!waitingGraphs.has(batch.pipeline)) waitingGraphs.set(batch.pipeline, [])
+      waitingGraphs.get(batch.pipeline).push(batch)
+      return
+    }
     const finish = () => {
       inspect(batch)
+      // Three can resolve the request after marking the pipeline as refused.
+      if (batch.graphs && w.mira.game.renderer.backend.get?.(batch.pipeline)?.error) batch.problem ||= 'compile rejected'
       batch.finish = stamp()
       pending.delete(batch)
+      for (const graph of batch.graphs ?? []) {
+        inspect(graph)
+        graph.problem ||= batch.problem
+        graph.finish = batch.finish
+        pending.delete(graph)
+      }
     }
     let remaining = promises.length + (outer ? 1 : 0)
     const done = () => { if (--remaining === 0) finish() }
@@ -259,6 +280,8 @@ export function installShaderProbe(w = window) {
               if (source && !source.batch.problem) {
                 for (const row of rows) row.what += ' (async cache hit from ' + source.what + ')'
                 watch(rows, ro, source.promises)
+              } else if (!source && ro.object === discovery && rows[0].kind === 'graph' && !compiling.has(ro.object)) {
+                watch(rows, ro, null)
               }
             }
           }
@@ -294,10 +317,13 @@ export function installShaderProbe(w = window) {
       const rows = groups.get(ro)
       identify(rows, ro.pipeline)
       groups.delete(ro)
+      const graphs = waitingGraphs.get(ro.pipeline)
+      waitingGraphs.delete(ro.pipeline)
       const added = promises?.slice(start)
       if (added?.length && added.every(p => typeof p?.then === 'function') && (b.device || b.parallel)) {
         watch(rows, ro, added, deferred)
         if (ro.pipeline && !rows.some(row => row.sync)) {
+          event.batch.graphs = graphs
           asyncPipelines.set(ro.pipeline, { promises: added, batch: event.batch, what: event.what })
         }
       }
@@ -316,13 +342,14 @@ export function installShaderProbe(w = window) {
         : batch.problem || (!finish ? 'unfinished build' : '')
       rows.push({ kind, what, pipelineId, request, finish, nativeFinish, via: batch?.via, priorDraw: batch?.priorDraw, problem })
     }
-    return { rows, frames, openings, covered: events.filter(e => !e.request.exposed && !['loading', 'second world'].includes(e.request.phase)).length }
+    return { rows, frames, openings, dwell: w.mira?.game?.renderer?.backend?.device ? dwell : undefined,
+      covered: events.filter(e => !e.request.exposed && !['loading', 'second world'].includes(e.request.phase)).length }
   }
   w.__shaderProbe = { attach, native, snapshot }
 }
 
 // The error pass polls GL after every call. Its frame intervals are diagnostic only.
-export function shaderReport({ rows, frames, openings = [] }, { before, after, cores }, errorPass = false, expected) {
+export function shaderReport({ rows, frames, openings = [], dwell }, { before, after, cores }, errorPass = false, expected) {
   const warm = rows.filter(r => r.kind === 'pipeline' && !r.problem).length
   const counts = { builds: rows.length, pipelines: warm }
   const incomplete = expected && (counts.builds < expected.builds || counts.pipelines < expected.pipelines)
@@ -341,6 +368,12 @@ export function shaderReport({ rows, frames, openings = [] }, { before, after, c
   }
   // Halfway between one and two 60 Hz refreshes catches a rounded 33.3 ms interval.
   const long = i => covered.has(i) && frames[i] > 25
+  function share(inside) {
+    const indices = dwell.filter(i => covered.has(i) === inside)
+    const skips = indices.filter(i => frames[i] > 25).length
+    const rate = indices.length ? (100 * skips / indices.length).toFixed(2) + '%' : 'n/a'
+    return `${skips}/${indices.length} (${rate})`
+  }
   const builds = rows.map(row => {
     const request = timing(row.request), finish = timing(row.finish), nativeFinish = timing(row.nativeFinish)
     const firstFrame = request.frame - 1
@@ -372,6 +405,7 @@ export function shaderReport({ rows, frames, openings = [] }, { before, after, c
     ...(graphOnly ? [`graph_only ${graphOnly}`] : []),
     ...builds.map(b => `${b.problem || (b.kind === 'graph_only' ? 'graph_only' : 'undrawn async warm-up')} ${JSON.stringify(b)}`),
     ...openings.map((i, index) => `landing ${index + 1} opening frame ${i}: ${frames[i]} ms, within late span ${covered.has(i)}`),
+    ...(dwell ? [`entry dwell >25 ms inside late spans ${share(true)}, outside ${share(false)}`] : []),
     `built in play ${failures.length} ${JSON.stringify(byPhase)}`,
   ]
   return { builds, failures, lines, unmeasured, counts }

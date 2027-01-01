@@ -40,7 +40,17 @@ import { previousBetaCommit } from './ship-dry.mjs'
 const PREFIX = 'refs/accepted/'
 const COLLECTOR = fileURLToPath(new URL('./nexus-collector.mjs', import.meta.url))
 // A connection that hangs must not hang a release.
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 << 20, timeout: 120_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+const gitOpts = (cwd, input) => ({
+  cwd,
+  encoding: 'utf8',
+  maxBuffer: 256 << 20,
+  timeout: 120_000,
+  env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+  stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+  ...(input === undefined ? {} : { input }),
+})
+const git = (cwd, ...args) => execFileSync('git', args, gitOpts(cwd)).trim()
+const gitIn = (cwd, args, input) => execFileSync('git', args, gitOpts(cwd, input))
 const yes = (cwd, ...args) => { try { git(cwd, ...args); return true } catch { return false } }
 const inside = (cwd, sha, target) => yes(cwd, 'merge-base', '--is-ancestor', sha, target)
 const firstLine = (error) => String(error.stderr || error.message).trim().split('\n')[0]
@@ -76,48 +86,301 @@ function reverts(cwd, previous, rev) {
   return pairs
 }
 
-/** Whether `sha` holds any commit that `c` brought. A branch that was merged and went on from its own tip holds what the merge brought, and not the merge. */
-function partOf(cwd, sha, c) {
-  const brought = (...not) => Number(git(cwd, 'rev-list', '--count', `${c}^1..${c}`, ...not))
-  try { return brought(`^${sha}`) < brought() } catch { return false }
+/** Batch-resolve commit specs to 40-char commit SHAs in one git call; missing or non-commit specs are omitted. */
+function resolveCommits(cwd, specs) {
+  const unique = [...new Set(specs.filter(Boolean))]
+  const out = new Map()
+  if (!unique.length) return out
+  const lines = gitIn(cwd, ['cat-file', '--batch-check=%(objectname) %(objecttype)'], `${unique.map((s) => `${s}^{commit}`).join('\n')}\n`).split('\n')
+  for (let i = 0; i < unique.length; i++) {
+    const line = lines[i]
+    if (line && line.endsWith(' commit')) out.set(unique[i], line.slice(0, 40))
+  }
+  return out
 }
 
-/** Whether `sha` has the change of commit `c`, or any of what merge `c` brought: as that commit, or as a copy picked from one to the other. */
-function shares(cwd, sha, c) {
-  if (inside(cwd, c, sha) || partOf(cwd, sha, c)) return true
-  try {
-    return git(cwd, 'cherry', sha, c, `${c}^`).split('\n').some((l) => l.startsWith('-'))
-  } catch { return false }
+/** Compute unstable patch-ids for non-merge commits in chunks (matching `git cherry`'s internal patch-id). */
+function patchIds(cwd, shas) {
+  const out = new Map()
+  for (let i = 0; i < shas.length; i += 200) {
+    const chunk = shas.slice(i, i + 200)
+    const diff = gitIn(cwd, ['-c', 'diff.noprefix=false', '-c', 'diff.mnemonicPrefix=false', '-c', 'diff.renames=false', 'diff-tree', '--root', '-p', '--no-ext-diff', '--no-textconv', '--no-renames', '--format=commit %H', '--stdin'], `${chunk.join('\n')}\n`)
+    if (!diff) continue
+    const raw = gitIn(cwd, ['patch-id', '--unstable'], diff)
+    for (const line of raw.split('\n')) {
+      if (!line) continue
+      const [pid, sha] = line.split(' ')
+      if (pid && sha) out.set(sha, pid)
+    }
+  }
+  return out
 }
 
-/** The commit on the train's own line that brought `c`: the merge whose side branch held it, or `c` itself. */
-function bringer(cwd, rev, c) {
-  const line = git(cwd, 'rev-list', '--first-parent', rev, `^${c}`).split('\n').filter(Boolean)
-  let has = 0, not = line.length
-  if (!not) return c
-  while (not - has > 1) { const middle = (has + not) >> 1; if (inside(cwd, c, line[middle])) has = middle; else not = middle }
-  return git(cwd, 'rev-parse', `${line[has]}^1`) === c ? c : line[has]
+/** Pick one literal touched file path per commit (the deepest path) to pre-filter patch-id candidates; returns null if any commit changes no files. */
+function anchorFilesOf(cwd, shas) {
+  if (!shas.length) return []
+  const raw = gitIn(cwd, ['diff-tree', '-r', '--root', '--no-renames', '--name-only', '-z', '--stdin'], `${shas.join('\n')}\n`)
+  const wanted = new Set(shas), files = new Map()
+  let cur = null
+  for (const token of raw.split('\0')) {
+    if (!token) continue
+    if (wanted.has(token)) { cur = token; files.set(cur, []) }
+    else if (cur) files.get(cur).push(token)
+  }
+  const anchors = new Set()
+  for (const sha of shas) {
+    const list = files.get(sha)
+    if (!list?.length) return null
+    let best = list[0]
+    for (const f of list) if (f.length > best.length) best = f
+    anchors.add(best)
+  }
+  return [...anchors]
+}
+
+/**
+ * Load the commit DAG reachable from `roots` in one `git rev-list --parents --stdin` call.
+ * Supports O(1) memoized ancestry, descendant, merge-brought (`c^1..c`), and first-parent bringer queries
+ * without spawning per-ref git subprocesses.
+ */
+function loadCommitGraph(cwd, roots) {
+  const unique = [...new Set(roots.filter(Boolean))]
+  const idOf = new Map(), shaOf = [], parentsOf = [], childrenOf = []
+  const intern = (sha) => {
+    let id = idOf.get(sha)
+    if (id === undefined) { id = shaOf.length; idOf.set(sha, id); shaOf.push(sha); parentsOf.push([]); childrenOf.push([]) }
+    return id
+  }
+  if (unique.length) {
+    const raw = gitIn(cwd, ['rev-list', '--parents', '--stdin'], `${unique.join('\n')}\n`)
+    for (const line of raw.split('\n')) {
+      if (!line) continue
+      const parts = line.split(' ')
+      const id = intern(parts[0]), ps = parentsOf[id]
+      for (let i = 1; i < parts.length; i++) {
+        const pid = intern(parts[i])
+        ps.push(pid)
+        childrenOf[pid].push(id)
+      }
+    }
+  }
+  const count = shaOf.length
+  const ancCache = new Map(), descCache = new Map(), partCache = new Map(), broughtCache = new Map()
+
+  const ancestorsOf = (startId) => {
+    let seen = ancCache.get(startId)
+    if (seen) return seen
+    seen = new Uint8Array(count)
+    if (startId !== undefined) {
+      const stack = [startId]
+      seen[startId] = 1
+      while (stack.length) {
+        const u = stack.pop()
+        for (const p of parentsOf[u]) if (!seen[p]) { seen[p] = 1; stack.push(p) }
+      }
+    }
+    ancCache.set(startId, seen)
+    return seen
+  }
+
+  const descendantsOf = (startIds) => {
+    const seen = new Uint8Array(count), stack = []
+    for (const id of startIds) if (id !== undefined && !seen[id]) { seen[id] = 1; stack.push(id) }
+    while (stack.length) {
+      const u = stack.pop()
+      for (const ch of childrenOf[u]) if (!seen[ch]) { seen[ch] = 1; stack.push(ch) }
+    }
+    return seen
+  }
+
+  const descOf = (id) => {
+    let seen = descCache.get(id)
+    if (!seen) { seen = descendantsOf(id === undefined ? [] : [id]); descCache.set(id, seen) }
+    return seen
+  }
+
+  /** Commits in `c^1..c` (empty for root commits, `[c]` for single-parent commits, side-branch + merge for merges). */
+  const broughtBy = (cId) => {
+    let list = broughtCache.get(cId)
+    if (list) return list
+    const ps = cId === undefined ? null : parentsOf[cId]
+    if (!ps || ps.length === 0) list = []
+    else if (ps.length === 1) list = [cId]
+    else {
+      const p1Anc = ancestorsOf(ps[0]), seen = new Uint8Array(count), stack = [cId]
+      list = []
+      seen[cId] = 1
+      while (stack.length) {
+        const u = stack.pop()
+        if (p1Anc[u]) continue
+        list.push(u)
+        for (const p of parentsOf[u]) if (!seen[p] && !p1Anc[p]) { seen[p] = 1; stack.push(p) }
+      }
+    }
+    broughtCache.set(cId, list)
+    return list
+  }
+
+  /** Commits that hold any commit brought by `c` (`partOf(sha, c)`). */
+  const partOfSet = (cId) => {
+    let seen = partCache.get(cId)
+    if (!seen) { seen = descendantsOf(broughtBy(cId)); partCache.set(cId, seen) }
+    return seen
+  }
+
+  return { idOf, shaOf, parentsOf, count, ancestorsOf, descendantsOf, descOf, broughtBy, partOfSet }
 }
 
 /** Compare a train with the list. @returns { missing, left, carried }. Throws when it cannot tell where the last beta ended. */
 export function checkTrain(cwd, rev, accepted = readAccepted(cwd)) {
   const previous = previousBetaCommit(readFileSync(join(cwd, 'release-notes/betas.tsv'), 'utf8'))
   if (!previous) throw new Error('release-notes/betas.tsv names no earlier beta')
-  const left = new Map()
-  for (const entry of git(cwd, 'log', '--first-parent', '--no-merges', '--format=%x00%T %P%n%(trailers:key=Left-behind,valueonly)', `${previous}..${rev}`).split('\0').filter(Boolean)) {
+  const revSha = git(cwd, 'rev-parse', '--verify', `${rev}^{commit}`)
+  const prevSha = git(cwd, 'rev-parse', '--verify', `${previous}^{commit}`)
+
+  const leftEntries = []
+  for (const entry of git(cwd, 'log', '--first-parent', '--no-merges', '--format=%x00%T %P%n%(trailers:key=Left-behind,valueonly)', `${prevSha}..${revSha}`).split('\0').filter(Boolean)) {
     const [head, ...lines] = entry.split('\n'), [tree, parent] = head.split(' ')
     const named = parseLeftBehind(lines.join('\n'))
-    if (named.size && git(cwd, 'rev-parse', `${parent}^{tree}`) === tree) for (const [branch, why] of named) if (!left.has(branch)) left.set(branch, why)
+    if (named.size && parent) leftEntries.push({ tree, parent, named })
   }
-  const pairs = reverts(cwd, previous, rev)
+  const left = new Map()
+  if (leftEntries.length) {
+    const parentTrees = gitIn(cwd, ['cat-file', '--batch-check=%(objectname)'], `${leftEntries.map((e) => `${e.parent}^{tree}`).join('\n')}\n`).split('\n')
+    for (let i = 0; i < leftEntries.length; i++) {
+      if (parentTrees[i] === leftEntries[i].tree) for (const [branch, why] of leftEntries[i].named) if (!left.has(branch)) left.set(branch, why)
+    }
+  }
+  if (!accepted.length) return { missing: [], left: [], carried: [] }
+
+  const pairs = reverts(cwd, prevSha, revSha)
+  const resolved = resolveCommits(cwd, [revSha, prevSha, ...accepted.map((a) => a.sha), ...pairs.flatMap(([by, c]) => [by, c])])
+  const graph = loadCommitGraph(cwd, [...resolved.values()])
+  const revId = graph.idOf.get(revSha), prevId = graph.idOf.get(prevSha)
+  const revAnc = graph.ancestorsOf(revId), prevAnc = graph.ancestorsOf(prevId)
+
+  const firstParentLine = []
+  for (let cur = revId; cur !== undefined; cur = graph.parentsOf[cur][0]) firstParentLine.push(cur)
+
+  /** The commit on the train's own line that brought `c`: the merge whose side branch held it, or `c` itself. */
+  const bringerId = (cId) => {
+    const cAnc = graph.ancestorsOf(cId)
+    let len = 0
+    while (len < firstParentLine.length && !cAnc[firstParentLine[len]]) len++
+    if (!len) return cId
+    const cDesc = graph.descOf(cId)
+    let has = 0, not = len
+    while (not - has > 1) {
+      const middle = (has + not) >> 1
+      if (cDesc[firstParentLine[middle]]) has = middle
+      else not = middle
+    }
+    return graph.parentsOf[firstParentLine[has]][0] === cId ? cId : firstParentLine[has]
+  }
+
+  /** Whether `rev` carries `shaId`: direct ancestor, or merge-free patch-equivalent series. */
+  const carriesInGraph = (shaId) => {
+    if (shaId === undefined) return false
+    if (revAnc[shaId]) return true
+    const seen = new Uint8Array(graph.count), stack = [shaId]
+    seen[shaId] = 1
+    while (stack.length) {
+      const u = stack.pop()
+      if (graph.parentsOf[u].length > 1) return false
+      for (const p of graph.parentsOf[u]) if (!revAnc[p] && !seen[p]) { seen[p] = 1; stack.push(p) }
+    }
+    const sha = graph.shaOf[shaId]
+    const anchors = anchorFilesOf(cwd, [sha])
+    if (anchors && !git(cwd, '--literal-pathspecs', 'rev-list', '--full-history', '--no-merges', '-n', '1', revSha, `^${sha}`, '--', ...anchors)) return false
+    try {
+      return !git(cwd, 'cherry', revSha, sha).split('\n').some((l) => l.startsWith('+'))
+    } catch { return false }
+  }
+
+  const shaIds = accepted.map((a) => graph.idOf.get(resolved.get(a.sha)))
+  const heldByIdx = shaIds.map((id) => carriesInGraph(id))
+  const heldNonAnc = []
+  for (let i = 0; i < accepted.length; i++) if (heldByIdx[i] && shaIds[i] !== undefined && !revAnc[shaIds[i]]) heldNonAnc.push(graph.shaOf[shaIds[i]])
+  const targetShas = [revSha, ...new Set(heldNonAnc)]
+
+  const shareCache = new Map()
+  /** Whether `shaId` has the change of `uId`, or any of what merge `uId` brought: as that commit, or as a cherry-picked copy. */
+  const sharesInGraph = (shaId, uId) => {
+    if (uId === undefined || shaId === undefined) return false
+    if (graph.descOf(uId)[shaId] || graph.partOfSet(uId)[shaId]) return true
+    if (graph.ancestorsOf(uId)[shaId]) return false
+    if (graph.parentsOf[uId].length === 0) return false
+    let entry = shareCache.get(uId)
+    if (!entry) {
+      const headIds = graph.broughtBy(uId).filter((id) => graph.parentsOf[id].length <= 1)
+      if (!headIds.length) {
+        entry = { mode: 'set', matched: new Uint8Array(graph.count) }
+      } else {
+        const headShas = headIds.map((id) => graph.shaOf[id])
+        const headPids = patchIds(cwd, headShas)
+        const anchors = headPids.size === headShas.length ? anchorFilesOf(cwd, headShas) : null
+        if (!anchors) {
+          entry = { mode: 'fallback', bySha: new Map() }
+        } else {
+          const wantedPids = new Set(headPids.values())
+          const uSha = graph.shaOf[uId]
+          const rawCand = git(cwd, '--literal-pathspecs', 'rev-list', '--full-history', '--no-merges', ...targetShas, `^${uSha}`, '--', ...anchors)
+          const candShas = rawCand ? rawCand.split('\n').filter(Boolean) : []
+          if (!candShas.length) {
+            entry = { mode: 'set', matched: new Uint8Array(graph.count) }
+          } else {
+            const candPids = patchIds(cwd, candShas)
+            const hitIds = []
+            for (const [cSha, pid] of candPids) {
+              if (wantedPids.has(pid)) {
+                const cid = graph.idOf.get(cSha)
+                if (cid !== undefined) hitIds.push(cid)
+              }
+            }
+            entry = { mode: 'set', matched: graph.descendantsOf(hitIds) }
+          }
+        }
+      }
+      shareCache.set(uId, entry)
+    }
+    if (entry.mode === 'set') return Boolean(entry.matched[shaId])
+    if (!entry.bySha.has(shaId)) {
+      const sha = graph.shaOf[shaId], uSha = graph.shaOf[uId]
+      let ok = false
+      try { ok = git(cwd, 'cherry', sha, uSha, `${uSha}^`).split('\n').some((l) => l.startsWith('-')) } catch { ok = false }
+      entry.bySha.set(shaId, ok)
+    }
+    return entry.bySha.get(shaId)
+  }
+
   // Taken back on the way here: a commit of the branch, a copy of one, or the merge that brought it. A revert
   // the accepted work holds itself is part of that work. What an earlier beta had already is the ground the work
   // stands on, not the work, unless the work holds it without the merge that brought it to the train: then it was
   // merged before, taken back in this train or an earlier one, and merging it again does not bring that part back.
-  const reverted = (sha) => pairs.find(([by, c]) => !shares(cwd, sha, by) && (inside(cwd, c, previous) ? partOf(cwd, sha, c) && (c === sha || !inside(cwd, bringer(cwd, rev, c), sha)) : shares(cwd, sha, c)))?.[1]
+  const preparedPairs = []
+  for (const [by, c] of pairs) {
+    const cId = graph.idOf.get(resolved.get(c))
+    if (cId === undefined) continue
+    const byId = graph.idOf.get(resolved.get(by))
+    if (prevAnc[cId]) {
+      preparedPairs.push({ byId, c, cId, cInPrev: true, cPart: graph.partOfSet(cId), bringerDesc: graph.descOf(bringerId(cId)) })
+    } else {
+      preparedPairs.push({ byId, c, cId, cInPrev: false })
+    }
+  }
+  const reverted = (shaId) => {
+    for (const p of preparedPairs) {
+      const hit = p.cInPrev
+        ? Boolean(p.cPart[shaId]) && (p.cId === shaId || !p.bringerDesc[shaId])
+        : sharesInGraph(shaId, p.cId)
+      if (hit && !sharesInGraph(shaId, p.byId)) return p.c
+    }
+    return undefined
+  }
+
   const out = { missing: [], left: [], carried: [] }
-  for (const a of accepted) {
-    const held = carries(cwd, rev, a.sha), back = held ? reverted(a.sha) : null
+  for (let i = 0; i < accepted.length; i++) {
+    const a = accepted[i], held = heldByIdx[i], back = held ? reverted(shaIds[i]) : null
     if (left.has(a.branch) && (!held || back)) out.left.push({ ...a, why: left.get(a.branch) })
     else if (held && !back) out.carried.push(a)
     else out.missing.push({ ...a, back })

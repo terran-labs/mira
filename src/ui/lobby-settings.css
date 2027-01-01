@@ -280,8 +280,7 @@ html .mira-shell.exploration-ui.exploration-ui .world-inspector.lobby-settings >
   .lobby-quick-controls .lobby-mute-icon, .lobby-quick-controls .lobby-mute-icon path { transition: none; }
 }
 .lobby-gear-dock.is-open .lobby-quick-controls,
-.mira-shell.biome-banner-open .lobby-gear-dock .lobby-quick-controls,
-.mira-shell:has(.planet-card.is-pinned.is-shown) .lobby-gear-dock .lobby-quick-controls { visibility: hidden; }
+.mira-shell.biome-banner-open .lobby-gear-dock .lobby-quick-controls { visibility: hidden; }
 
 /* Phones: one full-width card with its own close control, as the in-game panels are; the buttons
    step aside while it is open. It takes the height its rows need, up to the whole screen, and

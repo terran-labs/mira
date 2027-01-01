@@ -28,6 +28,7 @@
  * Exits non zero on any failure or page error.
  */
 import './lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
+import { tmpdir } from 'node:os'
 import { randomBytes } from 'node:crypto'
 import { writeFileSync, mkdirSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
@@ -52,13 +53,14 @@ const base = process.argv[2] ?? 'http://localhost:5183/'
 const room = `smoke${Date.now()}-${randomBytes(6).toString('hex')}`
 if (room.length > 32 || !/^[a-z0-9_-]+$/.test(room)) throw new Error('Invalid smoke room identity')
 console.log('NET SMOKE RUN', JSON.stringify({ base, room }))
-const diagnosticPath = `/tmp/syn3h-net-smoke-${room}.json`
+const scratch = process.env.MIRA_SMOKE_OUT || tmpdir()
+const diagnosticPath = `${scratch}/syn3h-net-smoke-${room}.json`
 const clients = []
 /** Pages whose browser process crashed: the machine failed, not the game (see isBrowserCrash). */
 const crashedPages = []
 /** Console errors that are failed WebSocket connections to the room: counted beside the drops. */
 const transportErrors = []
-const shot = '/tmp/syn3h-net-smoke.png'
+const shot = `${scratch}/syn3h-net-smoke.png`
 
 // One browser process per page: a crashed page takes down only itself, not every client in the
 // check (reliability plan, section 3). Each is launched in open() and closed at the end.
@@ -66,10 +68,10 @@ const browsers = []
 /**
  * Why a page crashed, kept for the next crash anywhere in the release path: each page's Chrome
  * logs to stderr, kept per page in a capped file, with crash dumps beside it, outside the repo
- * (MIRA_SMOKE_CHROME_LOGS, default /tmp/syn3h-smoke-chrome; the ten newest runs are kept). On a
+ * (MIRA_SMOKE_CHROME_LOGS, default $TMPDIR/syn3h-smoke-chrome; the ten newest runs are kept). On a
  * crash the smoke prints that page's last stderr and console lines and its last memory sample.
  */
-const chromeLogRoot = process.env.MIRA_SMOKE_CHROME_LOGS || '/tmp/syn3h-smoke-chrome'
+const chromeLogRoot = process.env.MIRA_SMOKE_CHROME_LOGS || `${scratch}/syn3h-smoke-chrome`
 const chromeLogDir = prepareChromeLogs(chromeLogRoot, room)
 const pageTrace = new Map()
 const traceFor = (name) => { if (!pageTrace.has(name)) pageTrace.set(name, { console: [], memory: null }); return pageTrace.get(name) }
@@ -935,7 +937,7 @@ try {
     await b.waitForFunction(() => window.__match.at(-1)?.scores.some((x) => x.name === 'Alice' && x.score >= 2), null, { timeout: 5000 }).catch(() => {})
     const held = await b.evaluate(() => window.__match.at(-1))
     check('match display: A holds, scores in seconds, target 60', held?.mode === 'koth' && held.holderName === 'Alice' && !held.holderIsYou && held.target === 60 && held.scores.find((x) => x.name === 'Alice')?.score >= 2 && held.scores.some((x) => x.you), held)
-    await b.screenshot({ path: '/tmp/syn3h-koth-far.png' })
+    await b.screenshot({ path: `${scratch}/syn3h-koth-far.png` })
 
     // A teleport stops a buggy for one tick. Hold both positions on the slope while the room
     // receives their ordinary poses and scores the stationary contest.
@@ -971,7 +973,7 @@ try {
       check('B joins and the hill is contested, nobody scores', steady, { before, after })
       const cont = await b.evaluate(() => ({ last: window.__match.at(-1), updates: window.__match.length, botName: window.miraNet.displayName(0xff00) }))
       check('match display: contested, few updates, seeded bot name', cont.last?.contested === true && cont.last.holderName === null && cont.updates < 40 && cont.botName.startsWith('bot-4242:65280'), cont)
-      await b.screenshot({ path: '/tmp/syn3h-koth.png' })
+      await b.screenshot({ path: `${scratch}/syn3h-koth.png` })
     } finally {
       await Promise.all(heldAxes.map(({ page, axes }) => page.evaluate(([x, y, z]) => {
         window.mira.player.body.setEnabledTranslations(x, y, z, true)

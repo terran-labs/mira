@@ -6,11 +6,12 @@
  *
  * kind 'buggy-classic' swaps the player for the classic buggy in page, via the Vite module graph.
  */
+import { tmpdir } from 'node:os'
 import { chromium } from 'playwright-core'
 import { mkdirSync, writeFileSync } from 'node:fs'
 
 const url = process.argv[2] ?? 'http://localhost:5182/?autoplay=1'
-const out = process.argv[3] ?? '/tmp/syn3h-drive'
+const out = process.argv[3] ?? `${tmpdir()}/syn3h-drive`
 const kind = process.argv[4] ?? 'buggy'
 mkdirSync(out, { recursive: true })
 

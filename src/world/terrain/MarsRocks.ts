@@ -20,13 +20,13 @@ import { resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
 import { params } from '../../../shared/params'
 import { terrainMarsRealism } from '../../../shared/previewParams'
-import { applyCurve, markStaticCurveTree } from '../curve'
+import { applyCurve, curveFactor, curveOffset, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
-import { type MarsRock, plantMarsRocks } from './marsRockLayout'
+import { type MarsRock, MARS_ROCK_MAX_COUNT, MARS_ROCK_MAX_SOLID, plantMarsRocks } from './marsRockLayout'
 import { marsRockPicks, pairForms } from './marsRockForms'
 import { buildWindRock } from './marsRockShapes'
-import { dressWindRock, marsRockGround } from './marsRockSurface'
+import { dressWindRock, marsRockGround, packRockIce } from './marsRockSurface'
 import { terrainBlendWidth } from './material'
 import type { HeightSampler } from './sampler'
 import type { TerrainStaticObstacle } from '../Terrain'
@@ -51,6 +51,7 @@ import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
 import { arrivalLaneClears, shoreBoulderSteps, type ShoreBoulder } from './shoreBoulderLayout'
 import { drain, type SliceStep } from '../../core/sliced'
 import { hasBasaltRegolith, hasGlacialBasin } from './worldTraits'
+import type { Fragment } from '../riftTraffic/talus'
 
 const ROCK_BLOCK = 64
 const INV_ROCK_BLOCK = 1 / ROCK_BLOCK
@@ -58,6 +59,75 @@ const ROCK_NEAR = 60
 const ROCK_FAR = 260
 const ROCK_NEAR_SQ = ROCK_NEAR * ROCK_NEAR
 const ROCK_FAR_SQ = ROCK_FAR * ROCK_FAR
+
+interface RockBatch {
+  bx: number
+  bz: number
+  variant: 0 | 1
+  indices: number[]
+  low: number
+  high: number
+}
+
+/** Append fragments only to a matching draw that already encloses them.
+ * Preserve the original instance order, shape picks and culling spheres. */
+export function rockBatches(original: MarsRock[], fallen: readonly Fragment[] = []) {
+  const rocks = fallen.length ? original.slice() : original
+  const blocks = new Map<number, RockBatch[]>()
+  const key = (x: number, z: number) => (x + 32768) * 65536 + (z + 32768)
+  let solids = 0
+  for (let i = 0; i < original.length; i++) {
+    const r = original[i], variant = r.variant
+    const bx = Math.floor(r.x * INV_ROCK_BLOCK), bz = Math.floor(r.z * INV_ROCK_BLOCK)
+    const k = key(bx, bz)
+    let block = blocks.get(k)
+    if (!block) { block = []; blocks.set(k, block) }
+    const batch: RockBatch = block[variant] ??= { bx, bz, variant, indices: [], low: Infinity, high: -Infinity }
+    batch.indices.push(i)
+    batch.low = Math.min(batch.low, r.y)
+    batch.high = Math.max(batch.high, r.y + r.sy)
+    if (r.solid) solids++
+  }
+  // Never leave isolated pebbles where a whole fan could not be drawn.
+  const fan: { rock: Fragment; batch: RockBatch }[] = []
+  let solidInFan = 0
+  for (let i = 0; i <= fallen.length; i++) {
+    const r = fallen[i]
+    if (!r || r.fan !== fallen[i - 1]?.fan) {
+      if (fan.length >= 5) {
+        for (const { rock, batch } of fan) {
+          batch.indices.push(rocks.length)
+          rocks.push(rock)
+        }
+        solids += solidInFan
+      }
+      fan.length = 0
+      solidInFan = 0
+    }
+    if (!r || rocks.length + fan.length >= MARS_ROCK_MAX_COUNT) continue
+    if (r.solid && solids + solidInFan >= MARS_ROCK_MAX_SOLID) continue
+    const x = Math.floor(r.x * INV_ROCK_BLOCK), z = Math.floor(r.z * INV_ROCK_BLOCK)
+    let best: RockBatch | undefined, nearest = Infinity
+    for (let bx = x - 1; bx <= x + 1; bx++) for (let bz = z - 1; bz <= z + 1; bz++) {
+      const batch = blocks.get(key(bx, bz))?.[r.variant]
+      if (!batch) continue
+      const dx = r.x - (bx + 0.5) * ROCK_BLOCK, dz = r.z - (bz + 0.5) * ROCK_BLOCK
+      const d = Math.hypot(dx, dz, r.y - (batch.high + batch.low) / 2)
+      if (d < nearest && d + Math.hypot(r.sx, r.sy, r.sz) <= batchRadius(batch)) {
+        nearest = d
+        best = batch
+      }
+    }
+    if (!best) continue
+    fan.push({ rock: r, batch: best })
+    if (r.solid) solidInFan++
+  }
+  return { rocks, blocks }
+}
+
+function batchRadius({ low, high }: RockBatch) {
+  return Math.hypot(ROCK_BLOCK * 0.78, (high - low) * 0.5 + 3)
+}
 
 /** `g` with one block's ground beside it: the vertices and the index stay shared. */
 function grounded(g: THREE.BufferGeometry, ground: THREE.InstancedBufferAttribute, bend: THREE.InstancedBufferAttribute): THREE.BufferGeometry {
@@ -406,6 +476,7 @@ export class MarsRocks implements System {
     deferBuild = false,
     /** Whether the ground's snow is drawn with half-float noise, so the ice on a rock matches it. */
     private readonly snowF16: () => boolean = () => false,
+    private readonly cullBlocks: () => boolean = () => false,
   ) {
     this.group.name = 'mars-basalt-rocks'
     freezeMatrix(this.group)
@@ -470,13 +541,17 @@ export class MarsRocks implements System {
     if (this.disposed) return
     const data = this.sampler.data
     const recipe = DEFAULT_ROCK_RECIPES.find((r) => r.matches(data))
-    const rocks = recipe ? recipe.plant(data, this.sampler) : []
+    const original = recipe ? recipe.plant(data, this.sampler) : []
     yield
-    const stones = yield* shoreBoulderSteps(data, this.sampler, rocks)
+    const stones = yield* shoreBoulderSteps(data, this.sampler, original)
+    const debris = data.riftTraffic?.fallen
+    const { rocks, blocks } = recipe === MARS_BASALT_ROCK_RECIPE
+      ? rockBatches(original, debris?.length ? settled(this.sampler, 'cut fragments', debris, 4.5) : [])
+      : { rocks: original, blocks: new Map<number, RockBatch[]>() }
     const laid = { rocks, stones, recipe: recipe?.groupName, snow: snowKey(data) }
     if (changed && this.laid && this.size === data.size && sameValue(this.laid, laid, true)
       && ![...rocks, ...stones].some(r => changed.touches(r.x, r.z, r.radius + 8))) return
-    const making = this.makeSteps(data, recipe, rocks, stones, laid, !!changed)
+    const making = this.makeSteps(data, recipe, rocks, stones, laid, !!changed, blocks, original.length)
     if (!inPlace) { yield* making; return }
     yield
     if (!this.disposed) drain(making)
@@ -484,7 +559,7 @@ export class MarsRocks implements System {
 
   /** Take away the rocks that stand and make these. */
   private *makeSteps(data: TerrainData, recipe: TerrainRockRecipe | undefined, rocks: MarsRock[], stones: readonly ShoreBoulder[],
-    laid: NonNullable<MarsRocks['laid']>, reshape: boolean): Generator<SliceStep, void> {
+    laid: NonNullable<MarsRocks['laid']>, reshape: boolean, blocks: Map<number, RockBatch[]>, originalCount: number): Generator<SliceStep, void> {
     this.clear(reshape)
     this.laid = laid
     this.size = data.size
@@ -522,16 +597,8 @@ export class MarsRocks implements System {
     const grounds = rocks.map(marsRockGround(data, this.sampler, terrainBlendWidth.value, this.snowF16()))
     const picks = marsRockPicks(rocks, data.size, grounds, solidGeos)
 
-    const byBlock = new Map<number, { bx: number; bz: number; v0: number[]; v1: number[] }>()
     for (let i = 0; i < rocks.length; i++) {
       const r = rocks[i]
-      const bx = Math.floor(r.x * INV_ROCK_BLOCK)
-      const bz = Math.floor(r.z * INV_ROCK_BLOCK)
-      const key = (bx + 32768) * 65536 + (bz + 32768)
-      let bucket = byBlock.get(key)
-      if (!bucket) { bucket = { bx, bz, v0: [], v1: [] }; byBlock.set(key, bucket) }
-      if (r.variant === 0) bucket.v0.push(i)
-      else bucket.v1.push(i)
 
       if (r.solid) {
         this.addSolidCollider(r, solidGeos[r.variant][picks[i]])
@@ -546,7 +613,9 @@ export class MarsRocks implements System {
     const v = new THREE.Vector3()
     const sc = new THREE.Vector3()
 
-    for (const { bx, bz, v0, v1 } of byBlock.values()) {
+    const curved = new THREE.Sphere(), offset = new THREE.Vector3()
+    for (const block of blocks.values()) {
+      const { bx, bz } = block[0] ?? block[1]
       const cx = (bx + 0.5) * ROCK_BLOCK
       const cz = (bz + 0.5) * ROCK_BLOCK
       const group = new THREE.Group()
@@ -554,15 +623,13 @@ export class MarsRocks implements System {
       const fineList: THREE.InstancedMesh[] = []
       const coarseList: THREE.InstancedMesh[] = []
 
-      const variants: readonly [0 | 1, number[]][] = [[0, v0], [1, v1]]
-      for (const [vi, list] of variants) {
-        if (!list.length) continue
+      for (const batch of block) {
+        if (!batch) continue
+        const { variant: vi, indices: list, low, high } = batch
         // The block's own view of the shared mesh, so each rock can carry the ground it stands on.
         const ground = new THREE.InstancedBufferAttribute(new Float32Array(list.length * 4), 4)
         const bend = new THREE.InstancedBufferAttribute(new Float32Array(list.length * 3), 3)
         const fine = new THREE.InstancedMesh(grounded(fineGeos[vi], ground, bend), material, list.length)
-        let low = Infinity
-        let high = -Infinity
         for (let i = 0; i < list.length; i++) {
           const r = rocks[list[i]]
           e.set(r.pitch, r.yaw, r.roll, 'YXZ')
@@ -572,20 +639,28 @@ export class MarsRocks implements System {
           // Block coordinates: the block moves whole when the world wraps.
           const g = grounds[list[i]], x = r.x - cx, z = r.z - cz
           ground.setXYZW(i, g.y - g.gx * x - g.gz * z + g.bx * (x * x - z * z) + g.bz * 2 * x * z,
-            g.gx - 2 * (g.bx * x + g.bz * z), g.gz + 2 * (g.bx * z - g.bz * x), g.ice)
+            g.gx - 2 * (g.bx * x + g.bz * z), g.gz + 2 * (g.bx * z - g.bz * x), packRockIce(g.ice, list[i] >= originalCount))
           bend.setXYZ(i, g.bx, g.bz, picks[list[i]])
-          if (r.y < low) low = r.y
-          if (r.y + r.sy > high) high = r.y + r.sy
         }
         fine.instanceMatrix.needsUpdate = true
         const coarse = new THREE.InstancedMesh(grounded(coarseGeos[vi], ground, bend), material, list.length)
         coarse.instanceMatrix = fine.instanceMatrix
 
-        const halfR = ROCK_BLOCK * 0.78
-        const halfH = (high - low) * 0.5 + 3
-        const sphere = new THREE.Sphere(new THREE.Vector3(0, (low + high) * 0.5, 0), Math.hypot(halfR, halfH))
+        const sphere = new THREE.Sphere(new THREE.Vector3(0, (low + high) * 0.5, 0), batchRadius(batch))
+        // The block wraps as a unit. Allow for the height of its highest
+        // rock spreading the batch on the globe. Test the sun separately.
+        const intersects: THREE.Mesh['intersectsFrustum'] = frustum => {
+          if (!this.cullBlocks()) return true
+          const p = curved.center.copy(group.position).add(sphere.center)
+          curveOffset(p.x, p.y, p.z, offset)
+          curved.radius = sphere.radius * (1 + Math.max(0, p.y + sphere.radius) * curveFactor())
+          p.add(offset)
+          return frustum.intersectsSphere(curved)
+        }
         for (const mesh of [fine, coarse]) {
           mesh.boundingSphere = sphere
+          mesh.intersectsFrustum = intersects
+          mesh.userData.curvedBounds = true
           mesh.castShadow = mesh === fine
           mesh.receiveShadow = true
           mesh.visible = false

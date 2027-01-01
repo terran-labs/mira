@@ -9,7 +9,7 @@
 # step and exits non-zero if any step failed.
 cd "$(dirname "$0")/../../.." || exit 2
 . tools/dev/world-arch/room-lib.sh
-out=${1:-${NEXUS_OUT:-/tmp/world-arch-room-smoke-$$}}
+out=${1:-${NEXUS_OUT:-${TMPDIR:-/tmp}/world-arch-room-smoke-$$}}
 mkdir -p "$out" || exit 2
 trap arch_stop EXIT
 trap 'exit 130' INT TERM
@@ -19,10 +19,7 @@ echo "== machine: $(uptime)"
 arch_serve "$out" || exit 1
 
 echo "== two-player smoke (tools/net-smoke.mjs)"
-# It writes its frames and browser logs to /tmp, which is not ours on the shared machine.
-sed "s#/tmp/syn3h#$out/syn3h#g" tools/net-smoke.mjs >tools/net-smoke-here.mjs
-limit 900 node tools/net-smoke-here.mjs "$ARCH_URL/" >"$out/net-smoke.log" 2>&1
-rm -f tools/net-smoke-here.mjs
+MIRA_SMOKE_OUT="$out" limit 900 node tools/net-smoke.mjs "$ARCH_URL/" >"$out/net-smoke.log" 2>&1
 grep -E "^(FAIL|RETRY|NET SMOKE)" "$out/net-smoke.log"
 if grep -q "^NET SMOKE OK" "$out/net-smoke.log"; then echo "PASS two-player smoke"; else tail -15 "$out/net-smoke.log"; echo "FAIL two-player smoke"; status=1; fi
 

@@ -1,4 +1,4 @@
-import {afterEach,beforeAll,describe,expect,it} from 'vitest'
+import {afterEach,beforeAll,describe,expect,it,vi} from 'vitest'
 import * as T from 'three/webgpu'
 import {initPhysics,FIXED_DT,createWorld,RAPIER} from '../../src/core/physics'
 import {emptyInput} from '../../src/core/Input'
@@ -46,6 +46,28 @@ function launch(l:Land,kind:VehicleKind,speed:number,dive:number){
 const KINDS=['buggy','jet','hovercraft','tank'] as const
 
 describe('vehicles and the ground at speed',()=>{
+ it('ignores missing support and logs one correction per continuous tunnel through solid ground',()=>{
+  const l=land(), v=launch(l,'buggy',0,0)
+  const log=vi.spyOn(console,'error').mockImplementation(()=>{})
+  try {
+   let open=true
+   l.terrain.guardSupport=(x,_y,z)=>({kind:open?'none':'exterior',y:l.heightAt(x,z)})
+   const sink=()=>{
+    const p=v.body.translation()
+    v.body.setTranslation({x:p.x,y:l.heightAt(p.x,p.z)-2,z:p.z},true)
+    step(l,v)
+   }
+   sink()
+   expect(v.groundGuardHits).toBe(0)
+   open=false
+   sink()
+   sink()
+   expect(v.groundGuardHits).toBe(2)
+   expect(log).toHaveBeenCalledTimes(1)
+   expect(log).toHaveBeenCalledWith(expect.stringContaining('guardGround'),'underground',
+    expect.objectContaining({x:expect.any(Number),z:expect.any(Number),before:expect.any(Number),after:expect.any(Number),support:'exterior'}))
+  } finally { log.mockRestore();v.dispose();l.world.free() }
+ })
  it('every vehicle stays above ground from 80 to 300 m/s, and the guard never has to act in ordinary flight',()=>{
   for(const kind of KINDS)for(const speed of [80,300])for(const dive of [0,20,60]){
    const l=land(),v=launch(l,kind,speed,dive)

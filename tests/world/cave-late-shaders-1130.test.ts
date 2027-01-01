@@ -31,6 +31,39 @@ const layout = (m: THREE.Mesh) => ({
   indexed: m.geometry.index !== null, receiveShadow: m.receiveShadow, castShadow: m.castShadow,
 })
 
+it('prepares the near rock’s sun shadows before a desktop driver reaches the first cave', () => {
+  applyPlanet('ares', 102488, { nameSeed: 1 })
+  params.set(terrainCaves.def.id, 1)
+  params.set(qualityProfile.def.id, 2)
+  const data = generateTerrain(102488, currentTerrainSettings()); sealSeam(data)
+  const cave = data.caverns![0]
+  const scene = new THREE.Scene(), physics = createWorld(9.81), look = createTerrainMaterial(), rock = createCaveRock(look)
+  const camera = new THREE.PerspectiveCamera()
+  const clip = new THREE.MeshStandardNodeMaterial()
+  const caves = new Caverns(scene, physics, new HeightSampler(data), camera, look, rock, true, true, () => clip)
+  try {
+    const prepared = [...caves.precompileMeshes()]
+    expect(caves.nearBuiltCount).toBe(0)
+    const caster = prepared.find(m => m.material === rock.material && m.castShadow)
+    expect(caster, 'both sun maps need the rock before the drive').toBeDefined()
+    expect(scene.getObjectById(caster!.id)).toBe(caster)
+    expect(caster!.visible).toBe(false)
+    caster!.geometry.computeBoundingSphere()
+    expect(caster!.geometry.boundingSphere!.radius, 'the warm mesh cannot cast a visible shadow').toBe(0)
+    expect([...caves.precompileQualityMeshes()]).toContain(caster)
+    camera.position.set(cave.centreX, 0, cave.centreZ)
+    for (let i = 0; i < 2000 && !caves.nearBuiltCount; i++) {
+      caves.syncColliders(cave.centreX, cave.centreZ)
+      caves.update(1 / 60)
+    }
+    const near = [...caves.precompileMeshes()].find(m => m.name === 'cavern-rock-1m')!
+    expect(layout(caster!)).toEqual(layout(near))
+    expect(near.material).toBe(caster!.material)
+  } finally {
+    caves.dispose(); clip.dispose(); rock.dispose(); look.dispose(); physics.free()
+  }
+})
+
 it('asks for them in the background after the landing, as the meshes that will be drawn', () => {
   applyPlanet('alpine', 856324, { nameSeed: 1 })
   params.set(terrainCaves.def.id, 1)
@@ -53,7 +86,7 @@ it('asks for them in the background after the landing, as the meshes that will b
   const asked: THREE.Mesh[][] = []
   let landed = false
   caverns.warmBehind = () => landed ? meshes => { asked.push(meshes); return () => {} } : null
-  const entered = (at: { x: number; z: number }) => { caverns.landing = () => at; return [...caverns.precompileMeshes()].map(m => m.name) }
+  const entered = (...at: { x: number; z: number }[]) => { caverns.landings = () => at; return [...caverns.precompileMeshes()].map(m => m.name) }
   const names = (meshes: THREE.Mesh[]) => meshes.map(m => m.name)
   const drive = (seconds: number) => { for (let t = 0; t < seconds; t += 0.1) caverns.update(0.1) }
   try {
@@ -84,6 +117,8 @@ it('asks for them in the background after the landing, as the meshes that will b
     expect(asked, 'then again, for the new level').toHaveLength(2)
 
     // The same level entered again, beside the cave: nothing of it is left for the fall or for later but its pool.
+    // A reload that no room answers goes from the pad to its saved place only after the entry has prepared (#1101).
+    expect(entered(away, { x: cave.centreX, z: cave.centreZ }), 'on the pad, with a saved place beside a cave').toEqual(expect.arrayContaining(['cave-finds-warm', 'cavern-spring-warm']))
     expect(entered({ x: cave.centreX, z: cave.centreZ }), 'a landing beside a cave').toContain('cave-finds-warm')
     drive(30)
     expect(asked, 'the entry has prepared the finds and the pool').toHaveLength(2)

@@ -24,6 +24,14 @@ import { reseatPosition } from '../../src/core/worldEntry'
 import { initPhysics, RAPIER } from '../../src/core/physics'
 import { LEVIATHAN_ENVELOPE } from '../../src/world/architecture/grammar'
 import { createGlacialResidents } from '../../src/world/creatures/glacialFauna'
+import { wildlifeHorn } from '../../src/world/creatureSounds'
+import { entry, lodge } from '../../src/world/yetiCamp/cave/layout'
+import { yeti, yetiLookAtRest } from '../../src/world/creatures/glacialFauna/yeti'
+import { YETI_FAMILY } from '../../src/world/creatures/glacialFauna/yetiSpecies'
+import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
+import { joint, materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
+import { trunkHeight } from '../../src/world/creatures/rig'
 import { planCaveVillagers } from '../../src/world/creatures/glacialFauna/caveVillagers'
 import { newCreaturePose } from '../../src/world/creatures/pose'
 import { surveyResidents, yetiHome } from '../../src/world/creatures/glacialFauna/habitat'
@@ -46,7 +54,7 @@ import {
   cavernOpeningArea, findYetiHomeCavern, isDryGlacialHomeCandidate,
 } from '../../src/world/terrain/caves/yetiHomeCave'
 import { createTerrainColliders } from '../../src/world/terrain/collider'
-import { generateTerrain, SEA_LEVEL } from '../../src/world/terrain/generate'
+import { SEA_LEVEL } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
 import { caveVillageSteps } from '../../src/world/yetiCamp/cave'
@@ -54,17 +62,29 @@ import { createChimneyPlume } from '../../src/world/yetiCamp/cave/chimneyPlume'
 import { interiorVillageSolids } from '../../src/world/yetiCamp/cave/solids'
 import { drain } from '../../src/core/sliced'
 import { interiorVillageSteps, planInteriorVillage } from '../../src/world/yetiCamp/cave/village'
+import { LONG_SWEEPS, sweepName } from '../longSweeps'
 import { harness } from '../vehicles2/harness'
+import { sharedTerrain } from './sharedTerrain'
 
 beforeAll(initPhysics)
 
+const iceSettings = settingsForRecipe(planetById('ice')!)
+const glacialCache = new Map<number, { data: ReturnType<typeof sharedTerrain>; sampler: HeightSampler }>()
 function buildGlacial(seed: number) {
-  const data = generateTerrain(seed, settingsForRecipe(planetById('ice')!))
-  sealSeam(data)
-  applyRealHoleOpenings(data)
-  const sampler = new HeightSampler(data)
-  return { data, sampler }
+  let entry = glacialCache.get(seed)
+  if (!entry) {
+    const data = structuredClone(sharedTerrain(seed, iceSettings))
+    sealSeam(data)
+    applyRealHoleOpenings(data)
+    entry = { data, sampler: new HeightSampler(data) }
+    glacialCache.set(seed, entry)
+  }
+  return entry
 }
+
+// Public Glacial (526290) and named fault seeds (373048, 25, 58, 91, 4, 1, 7) block every run;
+// the broader multi-seed sweep runs under `npm run test:sweeps` (#1570).
+const CORE_GLACIAL_SEEDS = new Set([526290, 373048, 25, 58, 91, 4, 1, 7])
 
 describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
   it('resumes a buried buggy on the new snow and under the roof at the same horizontal position', () => {
@@ -99,10 +119,12 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
 
   // The former deck left 3.66 m of air beneath a shoulder on 373048.
   // Cast across both banks on the public world and the reviewer's 25 worlds.
-  it.each([
+  for (const seed of [
     526290, 1, 7, 25, 44, 58, 64, 91, 200, 373048, 2, 3, 4, 5, 11, 12,
     13, 101, 102, 103, 5000, 77777, 123456, 250000, 640000, 999001,
-  ])('supports wheels across the entire snow approach on seed %i', seed => {
+  ]) {
+    const inSweep = !CORE_GLACIAL_SEEDS.has(seed)
+    it.runIf(LONG_SWEEPS || !inSweep)(sweepName(inSweep, `supports wheels across the entire snow approach on seed ${seed}`), () => {
     const { data, sampler } = buildGlacial(seed)
     const cave = findYetiHomeCavern(data)!
     const ramp = cave.yetiSanctuary!.snowApproach!
@@ -152,10 +174,11 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
       }
       expect(worst).toBeLessThan(.02)
     } finally { world.free() }
-  })
+    })
+  }
 
   it.each([4, 38, 17])('keeps the approach and all starts connected when the caves open on seed %i', seed => {
-    const data = generateTerrain(seed, settingsForRecipe(planetById('ice')!))
+    const data = structuredClone(sharedTerrain(seed, iceSettings))
     sealSeam(data)
     const home = findYetiHomeCavern(data)!.yetiSanctuary!
     const sampler = new HeightSampler(data)
@@ -187,7 +210,7 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
 
   // Each of these cut its yard off from the world by levelling it, and the family camped up to 900 m from its own cave (#542).
   it.each([58, 91, 254408, 333598])('levels a yard that can still be driven to, with the camp in it, on seed %i', seed => {
-    const data = generateTerrain(seed, settingsForRecipe(planetById('ice')!)), sampler = new HeightSampler(data)
+    const data = structuredClone(sharedTerrain(seed, iceSettings)), sampler = new HeightSampler(data)
     const yard = findYetiHomeCavern(data)!.yetiSanctuary!
     expect(reachable(drivableReach(data, sampler), data.size, yard.terraceX, yard.terraceZ)).toBe(true)
     sealSeam(data)
@@ -195,7 +218,9 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
     expect(wrapDistance(home.x, home.z, yard.terraceX, yard.terraceZ, data.size)).toBeLessThan(YETI_HOME_RADIUS)
   })
 
-  it.each([526290, 1, 4, 7, 8, 25, 30, 44, 58, 64, 91, 200, 373048])('anchors Yetis to the largest Glacial cave opening with grand hall and natural rock chimney on seed %i', seed => {
+  for (const seed of [526290, 1, 4, 7, 8, 25, 30, 44, 58, 64, 91, 200, 373048]) {
+    const inSweep = !CORE_GLACIAL_SEEDS.has(seed)
+    it.runIf(LONG_SWEEPS || !inSweep)(sweepName(inSweep, `anchors Yetis to the largest Glacial cave opening with grand hall and natural rock chimney on seed ${seed}`), () => {
     const { data, sampler } = buildGlacial(seed)
     const yc = findYetiHomeCavern(data)
     expect(yc, `seed ${seed} upgraded Yeti home cavern`).toBeDefined()
@@ -295,7 +320,8 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
     const fromMouth = Math.hypot(plans.gathering!.hearth.x - yc!.x, plans.gathering!.hearth.z - yc!.z)
     expect(fromMouth).toBeGreaterThanOrEqual(40 - 1e-8)
     expect(fromMouth).toBeLessThanOrEqual(60 + 1e-8)
-  }, 60_000)
+    }, 60_000)
+  }
 
   it('meshes the natural rock chimney cleanly through HoleSkin, admits sky light, and keeps the interior floor drivable on public Glacial (526290)', () => {
     const { data } = buildGlacial(526290)
@@ -396,7 +422,7 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
     const family = createGlacialResidents({ data, sampler, game, liquidHeightAt: () => 0, interiorVisible: c => c === cave && visible })
     try {
       const villagers = family.group.children.filter(o => o.name.startsWith('Cavern Yeti') && !(o instanceof THREE.Mesh))
-      expect(villagers).toHaveLength(6)
+      expect(villagers).toHaveLength(planCaveVillagers(cave)!.villagers.length)
       for (const [i, open] of [false, true, false].entries()) {
         visible = open
         family.update(.25 * (i + 1))
@@ -410,6 +436,19 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
           expect(root.userData.shieldBounds?.radius, root.name).toBeGreaterThan(0)
         }
       }
+      visible = true
+      const home = cave.yetiSanctuary!
+      wildlifeHorn({ x: home.hearthX, y: home.hearthY + 1, z: home.hearthZ })
+      const angles = (joint: string) => villagers.map(root => root.getObjectByName(joint)!.rotation.x)
+      family.update(1.17)
+      const early = angles('Right collar')
+      expect(early.some(x => x === 0) && early.some(x => x < 0)).toBe(true)
+      family.update(2.6)
+      const palms = angles('Right palm'), elbows = angles('Right forearm')
+      expect(angles('Right collar').every(x => x < 0)).toBe(true)
+      family.update(2.93)
+      expect(angles('Right palm').some((x, i) => Math.abs(x - palms[i]) > .1)).toBe(true)
+      expect(angles('Right forearm').some((x, i) => Math.abs(x - elbows[i]) > .1)).toBe(true)
     } finally { family.dispose() }
   })
 
@@ -453,7 +492,76 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
     expect([...trackedAcrossWater().keys()].filter(o => !before.has(o))).toHaveLength(0)
   })
 
-  it('builds grounded interior huts, ultra-lean merged meshes, chimney plume, clean colliders, and 6 active indoor Yetis', () => {
+  it('clears a standing adult coat through every drawn doorway and its collision shell', () => {
+    const info = YETI_FAMILY.filter(m => m.age === 'adult').sort((a, b) => b.spec.scale - a.spec.scale)[0]
+    const member = { spec: info.spec, legs: [], x: 0, z: 0, hx: 1, hz: 0, seed: info.salt }
+    const top = new THREE.Group(), root = joint(top, 'Adult'), batch = new FaunaBatch(), palette = materials(false)
+    const bounds = new THREE.Box3(), point = new THREE.Vector3()
+    try {
+      root.scale.setScalar(info.spec.scale)
+      const adult = yeti({ batch, palette, mobile: false, detail: 1, random: randomStream(info.salt) },
+        root, info.age, 1, info.spec.species.legs, trunkHeight(member))
+      batch.build(top, palette.fur, palette.polished, false)
+      adult.animate(0, yetiLookAtRest())
+      top.updateMatrixWorld(true)
+      const coat = top.children.find(m => m.name.endsWith('near coat')) as THREE.SkinnedMesh
+      const place = skinPlacer(coat, new THREE.Matrix4())
+      for (let i = 0; i < coat.geometry.attributes.position.count; i++) bounds.expandByPoint(place(i, point))
+    } finally { batch.dispose(); palette.dispose() }
+    const height = bounds.max.y, half = Math.max(-bounds.min.z, bounds.max.z)
+    expect(height).toBeGreaterThan(2.5)
+    expect(half).toBeGreaterThan(.8)
+    console.info('Standing adult coat (m)', { height, width: 2 * half })
+    for (const seed of [770247, 2026, 526290]) {
+      const { data } = buildGlacial(seed)
+      const cave = findYetiHomeCavern(data)!, home = cave.yetiSanctuary!
+      const ground = (_x: number, z: number) => floorAt(cave, home.hearthS + z) - home.hearthY
+      const village = drain(interiorVillageSteps(cave, seed, false, ground))!
+      const { world } = harness(0, false)
+      const solids = interiorVillageSolids(world, cave, data.size)!
+      try {
+        const probe = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(home.hearthX, home.hearthY + 10, home.hearthZ))
+        solids.syncColliders(probe, [])
+        const { huts, second } = village.plan
+        const secondT = home.hearthT - second.lx
+        expect(huts.some(h => h.kind === 'dome')).toBe(true)
+        expect(huts.some(h => h.kind === 'aframe')).toBe(true)
+        for (const hut of huts) {
+          expect(entry.height * hut.scale).toBeGreaterThan(height)
+          expect(entry.half * hut.scale).toBeGreaterThan(half)
+          expect(Math.abs(hut.t - centreline(cave, hut.s)) - hut.radius).toBeGreaterThan(CLEAR_LANE_HALF)
+          expect(Math.hypot(hut.s - home.hearthS, hut.t - secondT)).toBeGreaterThan(hut.radius + 4.7)
+          const yaw = Math.atan2(cave.dirX, cave.dirZ) + hut.yaw
+          const rotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw)
+          const depth = lodge[hut.kind].depth * hut.scale
+          const shape = new RAPIER.Cuboid(half, height / 2, depth / 2 + .35)
+          const at = new THREE.Vector3(0, height / 2, depth / 2 + .2).applyQuaternion(rotation)
+          at.add(new THREE.Vector3(hut.worldX, hut.worldY, hut.worldZ))
+          world.forEachCollider(col => {
+            if (col.isEnabled() && col.intersectsShape(shape, at, rotation)) throw Error(`Blocked entrance on ${seed}, hut ${hut.index}`)
+          })
+          // Test actual triangles. A curtain, beam or luminous quad across
+          // the opening can block the path even if both jambs clear it.
+          const passage = new THREE.Box3(new THREE.Vector3(-half, .08, .2), new THREE.Vector3(half, height, depth + .35))
+          const into = new THREE.Matrix4().makeRotationY(-hut.yaw)
+            .multiply(new THREE.Matrix4().makeTranslation(-hut.lx, -ground(hut.lx, hut.lz), -hut.lz))
+          const tri = new THREE.Triangle()
+          village.root.traverse(node => {
+            if (!(node instanceof THREE.Mesh)) return
+            const g = node.geometry, pos = g.attributes.position, idx = g.index.array
+            for (let i = 0; i < idx.length; i += 3) {
+              tri.a.fromBufferAttribute(pos, idx[i]).applyMatrix4(into)
+              tri.b.fromBufferAttribute(pos, idx[i + 1]).applyMatrix4(into)
+              tri.c.fromBufferAttribute(pos, idx[i + 2]).applyMatrix4(into)
+              if (passage.intersectsTriangle(tri)) throw Error(`${node.name} blocks ${seed}, hut ${hut.index}`)
+            }
+          })
+        }
+      } finally { village.dispose(); solids.dispose(); world.free() }
+    }
+  })
+
+  it('builds grounded interior huts, ultra-lean merged meshes, chimney plume, clean colliders, and active indoor Yetis', () => {
     const { data } = buildGlacial(526290)
     const yc = findYetiHomeCavern(data)!
     const s = yc.yetiSanctuary!
@@ -503,10 +611,10 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
     }
     plume.dispose()
 
-    // 6 active indoor Yeti villagers grounded on the cavern floor with finite poses across time.
+    // Active indoor Yeti villagers grounded on the cavern floor with finite poses across time.
     const villagers = planCaveVillagers(yc)!
     expect(villagers).not.toBeNull()
-    expect(villagers.villagers.length).toBe(6)
+    expect(villagers.villagers.length).toBeGreaterThan(6)
     const pose = newCreaturePose(2)
     for (const v of villagers.villagers) {
       v.poseAt(0, pose)

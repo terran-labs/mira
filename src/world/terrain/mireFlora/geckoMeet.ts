@@ -1,3 +1,4 @@
+import { club } from '../caves/tidalClub'
 import { drain } from '../../../core/sliced'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import type { Whereabouts } from '../../creatures/meet'
@@ -20,15 +21,19 @@ export function geckoVisit({ data, grove, sampler }: Pick<WorldFaunaContext,'dat
       settleBands(sampler,waterAt,found)
       early = found
     }
-    // The visitor stays on dry land, away from the dancing feet. Aim at
-    // the ring itself, so the lens stays still when a solo changes hands.
-    const site = (live ?? early)?.find(s=>s.kind==='reef' && !s.gone)
-    if (!site) return
-    const {x,y,z} = site
-    // Look between two tails towards the three singers on the far arc.
-    // The spot search still rejects occupied or submerged camera positions.
-    const face = { hx:Math.sin(.19), hz:Math.cos(.19) }
-    return { x,y,z,...face,best:face,aside:[0,.24,-.24],tall:.62,keep:6.8,lensUp:2.16,lensDistance:4.22,
-      fixedLens:true,within:8,about:()=>({home:x,hour:22,parkAcross:true,way:[{x,z}]}) }
+    // Always route ?meet=gecko straight to the single vaulted Tidal Cathedral sea cave (#1680).
+    const places = live ?? early
+    const site = places?.find(s => s.tidal && !s.gone)
+    if (!site?.tidal) return
+    const { x, y, z } = site
+    const { dirX, dirZ } = site.tidal
+    const face = { hx: -dirX, hz: -dirZ }
+    // Park arriving visitors cleanly on the wide dry coastal beach entrance causeway
+    // (+x flank, angle +0.62 rad toward +x) looking across the incoming ocean channel
+    // into the glowing asymmetric multi-alcove cathedral (#1690 Wave 1).
+    const ca = Math.cos(0.62), sa = Math.sin(0.62)
+    const best = { hx: -dirX * ca - dirZ * sa, hz: -dirZ * ca + dirX * sa }
+    return { x, y, z, ...face, best, aside: [-0.62, -0.48, -0.76], tall: 1.28, keep: club.road, lensUp: 1.52, lensDistance: 5.2,
+      fixedLens: true, within: 14, about: () => ({ home: x, hour: 19, parkAcross: true, way: [{ x, z }] }) }
   }
 }

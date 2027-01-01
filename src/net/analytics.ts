@@ -226,6 +226,15 @@ export function reportEvent(kind: ClientEvent, attempt = 0, ref?: string): void 
   } catch { /* never affects play */ }
 }
 
+/** No socket text, room address or persistent identifier. Zero means no close was observed. */
+export function reportRoomEvent(kind: 'room_stop' | 'room_move' | 'room_drop', code = 0): void {
+  try {
+    if (events >= EVENTS_PER_PAGE) return
+    events++
+    send(JSON.stringify({ type: 'event', kind, code, build: buildVersion(), device: deviceClass() }), PAGE_KEY, true)
+  } catch { /* never affects play */ }
+}
+
 /** Report only the first covered warm-up. Use the page key and omit identity and room context. */
 export function reportEntry(outcome: 'done' | 'giveup', durationMs: number, renderer: 'webgpu' | 'webgl'): void {
   if (entrySent) return

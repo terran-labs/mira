@@ -1,15 +1,22 @@
+import { buildResident, nearArrival } from '../../residentBuild'
 import { DoubleSide, Group, Vector4, type Vector3 } from 'three/webgpu'
-import { materialColor, mix, uniform, uv, vec3 } from 'three/tsl'
+import { float, materialColor, mix, smoothstep, uniform, uv, vec3 } from 'three/tsl'
 import { faunaRange } from '../../../../../shared/faunaParams'
 import { nearestImage, wrapDistance } from '../../../../../shared/wrap'
+import { flashSwitches } from '../../../../core/flashSwitches'
+import type { System } from '../../../../core/Game'
 import { FarGroup } from '../../../../core/farGroup'
+import { skipInNormalsPrePass } from '../../../../core/prePassSkip'
 import { retire } from '../../../../core/retire'
 import { LateJob, type SliceStep } from '../../../../core/sliced'
 import { markStaticCurveTree } from '../../../curve'
+import { meetAnimal } from '../../../meetLinks'
 import { worldVehicles, type WorldPerson } from '../../../people'
 import { rippleField } from '../../../water/ripples'
 import type { WildlifeVisitor } from '../../../wildlifeRegistry'
+import { buildDermalDetail } from '../../dermalDetail'
 import { keepsake } from '../../keepsakes'
+import { thinParts } from '../../thinParts'
 import { MEET_BIG, memberOf, type Whereabouts } from '../../meet'
 import { createCreatureShieldState, type CreatureShieldState } from '../../shield'
 import type { CreatureShieldVisual } from '../../shieldVisual'
@@ -17,7 +24,7 @@ import { FaunaBatch } from '../../worldFauna/batch'
 import type { IceFaunaContext } from '..'
 import { iceSkin } from '../skin'
 import { sealTrail } from '../sealTrail'
-import { ease, sizes, walrusBody, walrusSkeleton } from './body'
+import { ease, faceScales, padRadius, sizes, straw, walrusBody, walrusSkeleton } from './body'
 import { place, walrusAt, walrusClock, type WalrusPlace } from './day'
 import { walrusMotion } from './pose'
 import { bankPoint, LANE, WALRUS_ROOM, type HaulOut } from './site'
@@ -75,8 +82,26 @@ function walrusSkin(mobile: boolean) {
     mask = uv().y
   const warm = index.lessThan(0.5).select(heat.x, index.lessThan(1.5).select(heat.y, index.lessThan(2.5).select(heat.z, heat.w)))
   const flush = mix(vec3(0.78, 0.92, 1.11), vec3(1.18, 1.025, 0.998), warm)
-  skin.colorNode = materialColor.rgb.mul(mix(vec3(1), flush, mask.max(0)))
-  skin.roughnessNode = mask.lessThan(0).select(0.16, warm.mul(0.19).add(0.44))
+  // Thick bossed/folded walrus hide relief and weathered mottling, masked off eyes and ivory tusks (#1738).
+  const hideMask = smoothstep(-0.05, 0.15, mask)
+  const dermal = buildDermalDetail({
+    mobile,
+    hideBump: 0.16,
+    grainBump: 0.065,
+    hideFreq: 1.15,
+    grainFreq: 1.2,
+    mask: hideMask,
+  })
+  skin.normalNode = dermal.normal
+  const creviceAO = dermal.leather.negate().max(0).mul(0.085).mul(hideMask)
+  const mottle = dermal.mottle.mul(0.055).add(dermal.leather.mul(0.038)).add(dermal.grain.mul(0.024)).mul(hideMask)
+  skin.colorNode = materialColor.rgb.mul(mix(vec3(1), flush, mask.max(0))).mul(float(1).sub(creviceAO).add(mottle))
+  if (mobile) {
+    const face = index.lessThan(.5).select(faceScales[0], index.lessThan(2.5).select(faceScales[1], faceScales[2]))
+    thinParts(skin, { ...straw, padWidth: face.mul(2 * padRadius) })
+  }
+  const hideRough = warm.mul(0.14).add(0.66).add(dermal.leather.mul(0.065)).add(dermal.grain.mul(0.03)).clamp(0.64, 0.88)
+  skin.roughnessNode = skipInNormalsPrePass(mask.lessThan(0).select(float(0.16), hideRough), float(0.72))
   return { skin, heat, dispose: () => palette.dispose() }
 }
 
@@ -136,8 +161,16 @@ export function walrusLife(
     yield* batch.buildSteps(top, skin, skin, !mobile, ground)
     markStaticCurveTree(top)
   }
-  const warmMeshes = function* () {
-    yield* batch.warmMeshes(game.camera)
+  // The batch's fur and gloss stand-ins both wear the same skin.
+  function* warmMeshes() {
+    let sentSkin = false
+    for (const mesh of batch.warmMeshes(game.camera)) {
+      if (mesh.material === skin) {
+        if (sentSkin) continue
+        sentSkin = true
+      }
+      yield mesh
+    }
     for (const { trail } of animals)
       if (trail) {
         trail.frustumCulled = false
@@ -149,13 +182,33 @@ export function walrusLife(
     const h = home()
     return h ? wrapDistance(h.x, h.z, eye.x, eye.z, h.size) - WALRUS_ROOM : Infinity
   }
+  const isWalrusMeet = () => meetAnimal(flashSwitches.meet) === 'walrus'
+  const nearHome = () => isWalrusMeet() || nearArrival(game, away, levels[2] * faunaRange.value)
   // Nobody else wears their skin, and their belly prints wear the shader of the seals' trail: both wait, or that one is asked for early after all (#1477).
-  const far = new FarGroup('Walruses', warmMeshes, away, (eye) => away(eye) < levels[2] * faunaRange.value, 'there')
-  const warmUp = {
+  const far = new FarGroup('Walruses', warmMeshes, away, (eye) => away(eye) < levels[2] * faunaRange.value, 'there', undefined,
+    { inSight: nearHome, sight: () => levels[2] * faunaRange.value })
+  let cancelWarm: (() => void) | undefined
+  const warmUp: System = {
     precompileMeshes: warmMeshes,
     precompileQualityMeshes: warmMeshes,
-    farGroups: () => [far],
-    warmCpuDuringBatch: (next: (label: string) => Promise<void>) => (home() ? job.covered(next, 'Walruses', 2) : Promise.resolve()),
+    // Never defer Walruses shaders when landing directly on ?meet=walrus (#1738).
+    farGroups: () => isWalrusMeet() ? [] : [far],
+    // The skin is visible before the driver reaches the herd. Prioritise
+    // that same queued mesh by sight distance. FarGroup still owns visibility.
+    queueLateShaders(request) {
+      if (far.ready || cancelWarm || !home()) return
+      for (const mesh of batch.warmMeshes(game.camera)) if (mesh.material === skin) {
+        cancelWarm = request([mesh], () => { cancelWarm = undefined },
+          eye => Math.max(0, away(eye) - levels[2] * faunaRange.value), true)
+        break
+      }
+    },
+    async warmCpuDuringBatch(next: (label: string) => Promise<void>) {
+      if (home() && !job.done && nearHome()) await job.covered(next, 'Walruses', 2)
+    },
+    prepareWorldCapture() {
+      if (home() && !job.done && nearHome()) job.now()
+    },
     dispose() {},
   }
   if (typeof game.add === 'function') game.add(warmUp, 'Walruses')
@@ -198,7 +251,6 @@ export function walrusLife(
         : [],
     update(t: number, dt: number, now: number, eye: Vector3, reach: number, lift: number) {
       const h = home()
-      if (h && !job.done && game.worldInView) void job.sliced(1.5)
       if (!h || !Number.isFinite(lift) || !(reach > 0)) {
         for (const { m, trail, a } of animals) {
           m.root.visible = false
@@ -210,6 +262,9 @@ export function walrusLife(
         return
       }
       const open = far.mayDraw(eye)
+      if (!job.done && game.worldInView) {
+        buildResident(job, game, away, eye, levels[2] * reach, { canDraw: open, allowed: () => Boolean(home()) })
+      }
       const cars = worldVehicles()
       // A braked visitor is a reason to wait. Only a moving vehicle
       // can meet the ordinary Glacial shield.
@@ -261,6 +316,7 @@ export function walrusLife(
       previous = t
     },
     dispose() {
+      cancelWarm?.()
       far.dispose()
       job.drop()
       if (typeof game.remove === 'function') game.remove(warmUp, false)

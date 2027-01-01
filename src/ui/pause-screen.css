@@ -3,7 +3,7 @@
 
 /* ---- Everything else steps out. Opacity and visibility only: nothing is laid out again. ---- */
 /* The ~ rule covers the body children created after the shell (touch controls, name tags, daydream pill). */
-.mira-shell.is-paused > :not(.shell-minimap, .pause-veil, .bottom-stack, .exit-confirm, .in-play-about, .report-sheet, dialog[open], .wi-tooltip),
+.mira-shell.is-paused > :not(.shell-minimap, .pause-veil, .bottom-stack, .live-photo-bar, .live-photo-restore, .exit-confirm, .in-play-about, .report-sheet, dialog[open], .wi-tooltip),
 .mira-shell.is-paused ~ :is(.touch-controls, .mira-nametags, .daydream-pill),
 .mira-shell.is-paused .touch-controls {
   opacity: 0 !important; visibility: hidden; pointer-events: none;
@@ -16,7 +16,7 @@
 /* It is a button holding focus while paused, so general button styling (a border, a focus
    ring, a glow) would draw a frame round the whole screen. None of that here. */
 html .mira-shell.exploration-ui .pause-veil, html .mira-shell.exploration-ui .pause-veil:is(:hover, :focus, :focus-visible) { background: transparent; border: 0; outline: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
-html:root .mira-shell.exploration-ui.is-paused:not(.is-whisper):not(.is-exit-asking) .pause-veil,
+html:root .mira-shell.exploration-ui.is-paused:not(.is-whisper):not(.is-exit-asking):not(.is-live-photo) .pause-veil,
 html:root .mira-shell.exploration-ui .pause-veil.is-fading {
   border-radius: 0; background: var(--dialog-dim);
   -webkit-backdrop-filter: var(--dialog-blur); backdrop-filter: var(--dialog-blur);
@@ -194,7 +194,7 @@ html .mira-shell .pause-captures button { width: 190px; max-width: 100%; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .mira-shell.is-paused > :not(.shell-minimap, .pause-veil, .bottom-stack, .exit-confirm, .in-play-about, .report-sheet, dialog[open], .wi-tooltip),
+  .mira-shell.is-paused > :not(.shell-minimap, .pause-veil, .bottom-stack, .live-photo-bar, .live-photo-restore, .exit-confirm, .in-play-about, .report-sheet, dialog[open], .wi-tooltip),
   .mira-shell.is-paused ~ :is(.touch-controls, .mira-nametags, .daydream-pill),
   .mira-shell.is-paused .touch-controls,
   .mira-shell.is-live-photo > :not(.live-photo-bar, .live-photo-restore, .shell-toast, .exit-confirm, .in-play-about, .report-sheet, dialog[open]),
@@ -222,7 +222,9 @@ html .mira-shell.exploration-ui.is-paused:has(dialog[open], .exit-confirm:not([h
 /* ---- Live Photo Camera (#597): opt-in free camera while the world keeps moving ---- */
 .mira-shell.is-live-photo > :not(.live-photo-bar, .live-photo-restore, .shell-toast, .exit-confirm, .in-play-about, .report-sheet, dialog[open]),
 .mira-shell.is-live-photo ~ :is(.touch-controls, .mira-nametags, .daydream-pill),
-.mira-shell.is-live-photo .touch-controls {
+.mira-shell.is-live-photo .touch-controls,
+.mira-shell.is-paused.is-live-photo .pause-veil,
+.mira-shell.is-paused.is-live-photo .pause-actions {
   opacity: 0 !important; visibility: hidden; pointer-events: none;
   transition: opacity .22s ease-out, visibility 0s linear .22s !important;
 }

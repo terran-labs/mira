@@ -2,9 +2,10 @@ import * as T from 'three/webgpu'
 import { attribute, materialColor, mix as blend, smoothstep, texture, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { lodDitherKeep } from '../../lod/lodFadeNode'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
+import { useAdaptiveRoughEnvironment } from '../../terrain/vegBlend'
 import { color, materials, mix, smooth } from '../worldFauna/sculpt'
 
-const { sin, cos, PI } = Math
+const { sin, cos, PI, abs, sign } = Math
 const tau = 2 * PI
 const coatSize = 128
 // A neutral texel for eyes and ear fans on the combined distance mesh.
@@ -24,19 +25,19 @@ export function* fanMaterials(mobile: boolean) {
     const vein = (.5+.5*cos(4*bed))**18 * (.47+.35*sin(bed+6*u)**2)
     const thread = (.5+.5*sin(8*bed+.33))**24
     const q = 9*u-4.5
-    const distance = Math.abs(q-Math.round(q))
+    const distance = abs(q-Math.round(q))
     // The two short end channels meet the spine below the taper.
     // Leave them stone to avoid a hazy gold arc above the head and tail.
-    const taper = Math.abs(q)>3.5 ? 0 : smooth(v,.21,.57)
+    const taper = abs(q)>3.5 ? 0 : smooth(v,.21,.57)
     const gold = taper * (1-smooth(distance,.016*taper,.041+.019*taper))
     const off = 4*(x+size*y)
     pixels[off] = 255*band
     pixels[off+1] = 255*(.56*vein + .10*thread)*smooth(v,.14,.48)
     pixels[off+2] = 255*gold
   }
-  const palette = materials(mobile, true)
+  const palette = materials(mobile, true), { fur } = palette
   const fade = uniform(1).onObjectUpdate(({object}) => object?.userData.lodFade ?? 1)
-  palette.polished.maskNode = palette.fur.maskNode = lodDitherKeep(fade)
+  fur.maskNode = lodDitherKeep(fade)
   const stone = new T.DataTexture(pixels, size, size)
   stone.generateMipmaps = true
   stone.minFilter = T.LinearMipmapLinearFilter
@@ -44,7 +45,7 @@ export function* fanMaterials(mobile: boolean) {
   stone.needsUpdate = true
   // Skin freckles cross the welded UV seam. Keep the eye highlights
   // and lids neutral by limiting pigment variation to the coat map.
-  const coat = palette.fur.map as T.DataTexture
+  const coat = fur.map as T.DataTexture
   // Other animal textures share cached fur pixels. Give this one its own storage.
   const w = coatSize
   const data = new Uint8Array(w*w*4).fill(255)
@@ -58,23 +59,24 @@ export function* fanMaterials(mobile: boolean) {
     data[k+1] = 61 + 194*fleck
     data[k+2] = 28 + 227*fleck
   }
-  palette.fur.bumpMap = null
-  palette.polished.map = stone
-  palette.polished.roughness = .32
-  // The distant mesh folds the glossy draw into the coat. Use the same
-  // filtered mineral layers there so a thin line cannot blink in and out.
+  fur.name = 'Fan skin and stone'
+  fur.bumpMap = null
+  // A welded limb can have negative V too. Only read the sign in
+  // the reserved strips for eyes (U = -3) and stone (U below -4).
+  const gloss = uv().x.lessThan(-2).and(uv().y.lessThan(0))
   const shell = uv().x.lessThan(-4)
-  const layer = texture(stone,uv().add(vec2(8,0)))
+  const layer = texture(stone,vec2(uv().x.add(8),uv().y.abs()))
   const paint = attribute('color','vec3')
   const mineral = blend(paint.mul(layer.r),vec3(.88,.83,1),layer.g)
   const inlaid = blend(mineral,vec3(1.35,.76,.13),layer.b)
   // The colour nodes already apply the vertex tint.
-  palette.polished.vertexColors = palette.fur.vertexColors = false
-  palette.polished.colorNode = shell.select(inlaid,paint)
+  fur.vertexColors = false
   const cream = smoothstep(.8,1.05,paint.b)
   const skin = paint.mul(blend(materialColor.rgb,vec3(.73,.65,.53),cream))
-  palette.fur.colorNode = shell.select(inlaid,skin)
-  return { ...palette, dispose() { deferTextureDispose(stone); palette.dispose() } }
+  fur.colorNode = shell.select(inlaid,gloss.select(paint,skin))
+  fur.roughnessNode = gloss.select(.32,fur.roughness)
+  useAdaptiveRoughEnvironment(fur)
+  return { fur, polished:fur, dispose() { deferTextureDispose(stone); palette.dispose() } }
 }
 
 // The study lays the channels out at 28 * atan2(a*(.43+.57*y),y+.106).
@@ -99,9 +101,9 @@ export function rib(channel: number) {
   const wave = (.5 + .5*cos(tau*channel))**2.6
   return (angle: number, p: T.Vector3) => {
     // Put a few more rings near the rim, where the folds are deepest.
-    const t = .5 + .5*cos(angle) + .12*sin(angle)**2
+    const s = sin(angle), t = .5 + .5*cos(angle) + .12*s**2
     const y = bottom + (top-bottom)*t, a = across(y)
-    const z = Math.abs(sin(angle))<1e-6 ? 0 : Math.sign(sin(angle))*Math.sqrt(Math.max(0,width2(y)))
+    const z = abs(s)<1e-6 ? 0 : sign(s)*Math.sqrt(Math.max(0,width2(y)))
     const flute = wave*smooth(y,.04,.66)
     p.set(
       -.33*y + .59*a*(.46+.54*y),
@@ -129,17 +131,17 @@ export function jewel(seed: number) {
 export function fanShell(tint: T.Color, mobile: boolean) {
   const ink = tint.clone().multiplyScalar(.19)
   const sizes = [mobile ? [8,16] : [10,32], [6,12], [4,8]]
-  return sizes.map(([steps,cols]) => {
+  return sizes.map(([steps,cols],level) => {
     const positions: number[] = [], colors: number[] = [], uvs: number[] = [], faces: number[] = []
     const p = new T.Vector3()
     const end = 4*steps+1
     for (let j=-end; j<=end; j++) {
-      const channel = Math.abs(j)===end ? Math.sign(j)*4.2 : j/steps
+      const channel = abs(j)===end ? sign(j)*4.2 : j/steps
       const trace = rib(channel)
       for (let i=0; i<cols; i++) {
         const flute = trace(tau*i/cols,p)
         const c = mix(ink,tint,.07+.94*smooth(p.y,.18,1)-.31*flute)
-        uvs.push((channel+4.5)/9-8, .025+.89*p.y)
+        uvs.push((channel+4.5)/9-8, (level ? 1 : -1)*(.025+.89*p.y))
         positions.push(p.x,p.y,p.z)
         colors.push(c.r,c.g,c.b)
         if (j === end) continue
@@ -153,9 +155,10 @@ export function fanShell(tint: T.Color, mobile: boolean) {
       else faces.push(0,i+1,i)
     }
     const g = new T.BufferGeometry()
-    g.setAttribute('position', new T.Float32BufferAttribute(positions,3))
-    g.setAttribute('color', new T.Float32BufferAttribute(colors,3))
-    g.setAttribute('uv', new T.Float32BufferAttribute(uvs,2))
+    const bind = (name: string, values: number[], size: number) => g.setAttribute(name,new T.Float32BufferAttribute(values,size))
+    bind('position',positions,3)
+    bind('color',colors,3)
+    bind('uv',uvs,2)
     g.setIndex(faces)
     g.computeVertexNormals()
     return g

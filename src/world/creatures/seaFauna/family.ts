@@ -10,12 +10,15 @@
  * or a redraw comes with no time passing (Ultra Shot, #796). `dt` is 0 on such a frame, and
  * anything a client eases on its own must not move then.
  */
+import { FarGroup } from '../../../core/farGroup'
+import { buildResident, nearArrival } from '../residentBuild'
 import * as THREE from 'three/webgpu'
 import { retire } from '../../../core/retire'
 import { worldLavaAltitude } from '../../../../shared/params'
 import { faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
+import { wrapDistance } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
-import type { Game } from '../../../core/Game'
+import type { Game, System } from '../../../core/Game'
 import { drain, LateJob, orTakenBack, runSliced, type SliceStep } from '../../../core/sliced'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { markStaticCurveTree } from '../../curve'
@@ -36,7 +39,7 @@ import { FaunaBatch } from '../worldFauna/batch'
 import { randomStream, type Coat } from '../worldFauna/sculpt'
 import { seaSkin } from './skin'
 
-export interface SeaFamilyContext { data: TerrainData; game: Game; look?: TerrainMaterial }
+export interface SeaFamilyContext { data: TerrainData; game: Game; look?: TerrainMaterial; clear?: (x: number, z: number, radius: number) => boolean }
 
 /** An animal that carries the tight force field. */
 export interface Shielded {
@@ -135,6 +138,8 @@ export interface SeaStage {
   mobile: boolean
   data: TerrainData
   fields: SeaFields
+  /** Optional real-time solid rock/building obstacle clearance predicate (#1738). */
+  clear?: (x: number, z: number, radius: number) => boolean
   /**
    * Leave a skin for later: it is sculpted into `coat` in the order asked, while the entry's shaders compile (#1113).
    * Make the root and its joints now. They are what a pose moves and what Search and the links ask about.
@@ -160,7 +165,7 @@ export interface SeaFrame {
 }
 
 /** A family's animals. `P` is its plan. */
-export interface SeaCast<P> {
+export interface SeaCast<P> extends Pick<System, 'queueLateShaders'> {
   /** Rigid scenery drawn separately from the animal coat. */
   sceneryTriangles?(level: number): number
   /** Called once the batch is built. In pieces, if it takes long (#866). */
@@ -184,7 +189,9 @@ export interface SeaCast<P> {
    */
   whereabouts?(animal: string, t: number, plan: P): Whereabouts | undefined
   /** What it still has to sculpt while the entry's shaders compile (#1113). Until then it draws nothing, and `meshes` stands in for it. */
-  later?: readonly LateJob[]
+  later?: readonly { job: LateJob; far: FarGroup }[]
+  /** Furthest draw distance for each animal wearing the shared coat. */
+  coatSight?(kind: string): number
   /** Instanced meshes of its own, for the covered warm-up draw. */
   meshes?(): Iterable<THREE.Mesh>
   dispose(): void
@@ -212,9 +219,12 @@ export const nearZ = (frame: SeaFrame, z: number): number => z + Math.round((fra
 /** Squared distance from the camera. */
 export const fromEye2 = (frame: SeaFrame, x: number, y: number, z: number): number =>
   (x - frame.view.x) ** 2 + (y - frame.view.y) ** 2 + (z - frame.view.z) ** 2
-/** The detail level for a squared distance: 0 near, 1 middle, 2 far. */
-export const levelAt = (frame: SeaFrame, d2: number, near: number, mid: number): number =>
-  d2 > (mid * frame.view.reach) ** 2 ? 2 : d2 > (near * frame.view.reach) ** 2 ? 1 : 0
+/** The detail level for a squared distance: 0 near, 1 middle, 2 far. Hero fauna (near >= 25 m) never drop inside 25 m (#1738). */
+export const levelAt = (frame: SeaFrame, d2: number, near: number, mid: number): number => {
+  const nearFloor = near >= 25 ? Math.max(25, near * frame.view.reach) : near * frame.view.reach
+  const midFloor = Math.max(nearFloor + 6, mid * frame.view.reach)
+  return d2 > midFloor * midFloor ? 2 : d2 > nearFloor * nearFloor ? 1 : 0
+}
 
 let active: { name: string; plan(): unknown; triangles(): readonly number[] } | null = null
 /** The sea family mounted now, if any, for diagnostics and capture scripts. */
@@ -321,7 +331,7 @@ function* mount<P extends SeaPlan>(
     else drain(sculpt())
   }
   const later: SeaStage['later'] = sculpt => laterSteps(function* () { sculpt() })
-  const cast = yield* build({ game, group, coat, mobile, data, fields, later, laterSteps, look: ctx.look }, plan)
+  const cast = yield* build({ game, group, coat, mobile, data, fields, clear: ctx.clear, later, laterSteps, look: ctx.look }, plan)
   taken.drop = () => { cast.dispose(); putAway() }
   const coats = new LateJob(coatSteps())
   if (skins.length) {
@@ -351,13 +361,35 @@ function* mount<P extends SeaPlan>(
     if (cast.meshes) yield* cast.meshes()
     yield* fields.warm(camera)
   }
+  // The shared coat is needed when any wearer comes into sight. Great
+  // whales have their own skins and their own queue entry.
+  const untilCoat = (p: { x: number; z: number }) => {
+    let distance = Infinity
+    cast.visit?.((x, _y, z, _radius, _height, kind) => {
+      const sight = kind && cast.coatSight?.(kind)
+      if (sight) distance = Math.min(distance, wrapDistance(x, z, p.x, p.z, data.size) - sight * faunaRange.value)
+    })
+    return distance
+  }
+  const nearCoat = () => nearArrival(game, untilCoat, 0)
+  const far = new FarGroup(name, () => batch.warmMeshes(camera), untilCoat, p => untilCoat(p) <= 0, 'there', 0,
+    { inSight: nearCoat, sight: () => 0 })
   const warmUp = {
-    precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes,
+    farGroups: () => [...(skins.length ? [far] : []), ...cast.later?.map(one => one.far) ?? []],
+    precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes, queueLateShaders: cast.queueLateShaders,
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
-      const jobs = [coats, ...cast.later ?? []].filter(job => !job.done)
-      for (const job of jobs) await job.covered(yieldFrame, 'Building sea animals')
+      const unplaced = !camera.position.lengthSq() && !game.arrivalView
+      const jobs = []
+      if (!coats.done && (unplaced || nearCoat())) jobs.push(coats)
+      for (const { job, far } of cast.later ?? []) {
+        if (!job.done && (unplaced || far.resident?.inSight())) jobs.push(job)
+      }
+      for (const job of jobs) await job.covered(yieldFrame, 'Building sea animals', 2)
       // Pose them again as they were last, so that those by the arrival are drawn and uploaded under the cover too.
       if (jobs.length && !disposed && Number.isFinite(last)) update(last)
+    },
+    prepareWorldCapture() {
+      for (const job of [coats, ...cast.later?.map(one => one.job) ?? []]) if (!job.done) job.now()
     },
     dispose() {},
   }
@@ -372,10 +404,14 @@ function* mount<P extends SeaPlan>(
 
   const update = (seconds: number): void => {
     const p = current()
-    // Play that opened without their skins, after an entry that ran out of time.
-    if (!coats.done && game.worldInView) void coats.sliced()
     camera.getWorldPosition(eye)
     if (!Number.isFinite(eye.x + eye.y + eye.z)) return
+    const reach = faunaRange.value
+    // Play that opened without their skins, after an entry that ran out of time.
+    if (!coats.done && game.worldInView) {
+      buildResident(coats, game, untilCoat, eye.x || eye.y || eye.z ? eye : undefined, 0)
+    }
+    far.mayDraw(eye)
     fields.settle()
     const initialized = Number.isFinite(shown)
     const rawDt = seconds - last
@@ -390,7 +426,6 @@ function* mount<P extends SeaPlan>(
       if (!initialized || !(Math.abs(room - shown) < 20) || !(dt > 0 && dt < 0.6)) shown = room
       else shown += dt * (1 + Math.max(-0.5, Math.min(0.5, (room - shown - dt) * 0.5)))
     }
-    const reach = faunaRange.value
     frame.t = shown; frame.dt = dt; frame.now = last
     frame.view.x = eye.x; frame.view.y = eye.y; frame.view.z = eye.z; frame.view.reach = reach
     if (!(reach > 0)) { cast.hide(); fields.gather(); batch.sync(); return }
@@ -437,6 +472,7 @@ function* mount<P extends SeaPlan>(
       disposed = true
       replanning = undefined
       unregister()
+      far.dispose()
       if (registered) game.remove(warmUp)
       coats.drop()
       cast.dispose()

@@ -76,7 +76,7 @@ try {
         await page.mouse.click(small.x, small.y)
         const enter = page.locator('.planet-card.is-pinned.is-shown .pc-enter')
         await enter.waitFor({ state: 'visible', timeout: 5000 })
-        assert.equal(await page.evaluate(() => window.mira.shell.galaxy.pinnedWorld), small.id, `${view.name}: the tap on ${small.id} opened its card`)
+        assert.equal(await page.evaluate(() => window.mira.shell.biomeBanner?.destinationId ?? window.mira.shell.galaxy.selectedWorld), small.id, `${view.name}: the tap on ${small.id} opened its card`)
         await enter.click()
         await page.waitForFunction(() => document.querySelector('.mira-shell').classList.contains('is-descending'), null, { timeout: 5000 })
         assert.equal(await page.evaluate(() => window.mira.shell.galaxy.flight !== undefined || window.mira.shell.galaxy.flightDone), true, `${view.name}: the tap on ${small.id} began a drop`)

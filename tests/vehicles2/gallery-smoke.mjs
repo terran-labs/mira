@@ -1,6 +1,7 @@
+import { tmpdir } from 'node:os'
 import {chromium} from 'playwright-core'
 import fs from 'node:fs'
-const name=process.argv[2]??'jet',out='/tmp/syn3h-vehicles2',reference=name==='tank'?'legacy':'mira'
+const name=process.argv[2]??'jet',out=`${tmpdir()}/syn3h-vehicles2`,reference=name==='tank'?'legacy':'mira'
 fs.mkdirSync(out,{recursive:true})
 const browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=metal','--ignore-gpu-blocklist']})
 try{

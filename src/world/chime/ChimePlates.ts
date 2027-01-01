@@ -22,7 +22,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { params } from '../../../shared/params'
-import { nearestImage } from '../../../shared/wrap'
+import { nearestImage, wrapDistance } from '../../../shared/wrap'
 import { LateJob, type SliceStep } from '../../core/sliced'
 import { nearChime } from './arrival'
 import type { Game, System } from '../../core/Game'
@@ -44,7 +44,7 @@ import { SITE_PLATES, SKIRT_DEPTH, TABLE_HEIGHT, chimeSites, type ChimeSite } fr
 import { sameValue } from '../terrain/groundTiles'
 
 /** Metres within which a plate is drawn at all, drawn in full, and carries grains. */
-const DRAW_REACH = 420, NEAR_REACH = 70, GRAIN_REACH = 45
+const DRAW_REACH = 420, APPROACH_REACH = DRAW_REACH + 80, NEAR_REACH = 70, GRAIN_REACH = 45
 /** The word's loop in seconds: a note every STEP, the whole word held, then the ash let go. */
 const STEP = 4, HOLD = 10, REST = 8
 export const WORD_SECONDS = (SITE_PLATES - 1) * STEP + HOLD + REST
@@ -53,6 +53,8 @@ export interface ChimePlatesHooks {
   /** Shared room seconds, once the room's clock is known. */
   roomTime?: () => number | undefined
 }
+
+type Warm = Parameters<NonNullable<System['queueLateShaders']>>[0]
 
 /** What plate `index` of a site writes at `phase` seconds into the word's loop: its notes, and when they began. */
 export function wordSchedule(word: readonly number[], index: number, phase: number, out: { notes: PlateNote[]; offset: number }): void {
@@ -82,6 +84,8 @@ export class ChimePlates implements System {
   private readonly ground: ChimeSite[] = []
   private build?: LateJob
   private cancelWarm?: () => void
+  /** Their shaders were asked for and are not there yet: until they are, no plate is drawn. */
+  private warming = false
   private standing: Standing[] = []
   private words: number[][] = []
   private court?: ChimeCourt
@@ -198,41 +202,56 @@ export class ChimePlates implements System {
     this.solids[s] = []
   }
 
-  private *sculpt(sites: readonly ChimeSite[], seed: number): Generator<SliceStep, void> {
+  private variant(i: number, seed: number): number { return (Math.abs(Math.round(seed)) % 97) * SITE_PLATES + i }
+
+  /** The two shapes of the plates with this number, made when they are first wanted. */
+  private shape(i: number, seed: number) {
+    const variant = this.variant(i, seed)
+    return this.geometries[i] ??= { near: buildPlateGeometry('near', variant), far: buildPlateGeometry('far', variant) }
+  }
+
+  /** Make the plate of place `i`, still hidden. They are made in the order of `places`. */
+  private stand(i: number, sites: readonly ChimeSite[], seed: number): AshPlate {
     // Keep both looks across host setting changes.
-    this.look ??= createChimeLook(true)
-    const tuning = plateTuning(seed)
+    const look = this.look ??= createChimeLook(true), tuning = plateTuning(seed)
+    const place = this.places[i], { site: s, index } = place, site = sites[s], at = site.plates[index]
+    const master = site.sanctuary && index === SITE_PLATES - 1
+    // Even a horn at the start of a rest must find loose ash by the end of the intake.
+    const drum = site.sanctuary && !master ? { index, pitch: choirChord(this.words[s])[index] } : undefined
+    const plate = new AshPlate(look, drum ? { ...tuning, drum } : tuning, this.shape(index, seed), s * SITE_PLATES + index,
+      master ? CHIME_INTAKE : undefined)
+    plate.group.position.set(at.x, at.y, at.z)
+    plate.group.rotation.y = site.yaw
+    plate.group.scale.set(at.radius / PLATE_HALF, 1, at.radius / PLATE_HALF)
+    plate.group.visible = false
+    freezeMatrix(plate.group)
+    if (site.sanctuary) bindCourtView(this.game, site, plate.group, at)
+    this.root.add(plate.group)
+    // Start at the drawn height so seat can move the plate onto the edited ground.
+    this.standing[i] = { ...place, y: at.y, plate, pitch: drum?.pitch, near: false, distance: Infinity, said: NaN }
+    return plate
+  }
+
+  private *sculpt(sites: readonly ChimeSite[], seed: number): Generator<SliceStep, void> {
     for (let i = 0; i < SITE_PLATES; i++) {
       yield
-      const variant = (Math.abs(Math.round(seed)) % 97) * SITE_PLATES + i
-      const near = buildPlateGeometry('near', variant)
+      if (this.geometries[i]) continue
+      const variant = this.variant(i, seed), near = buildPlateGeometry('near', variant)
       try {
         yield
-        this.geometries.push({ near, far: buildPlateGeometry('far', variant) })
+        // A plate wanted meanwhile has made its own.
+        this.geometries[i] ??= { near, far: buildPlateGeometry('far', variant) }
       } finally {
         if (this.geometries[i]?.near !== near) near.dispose()
       }
     }
-    for (const place of this.places) {
+    for (const [i, place] of this.places.entries()) {
       yield
-      const { site: s, index } = place, site = sites[s], at = site.plates[index]
-      const master = site.sanctuary && index === SITE_PLATES - 1
-      // Even a horn at the start of a rest must find loose ash by the end of the intake.
-      const drum = site.sanctuary && !master ? { index, pitch: choirChord(this.words[s])[index] } : undefined
-      const plate = new AshPlate(this.look, drum ? { ...tuning, drum } : tuning, this.geometries[index], s * SITE_PLATES + index,
-        master ? CHIME_INTAKE : undefined)
-      plate.group.position.set(at.x, at.y, at.z)
-      plate.group.rotation.y = site.yaw
-      plate.group.scale.set(at.radius / PLATE_HALF, 1, at.radius / PLATE_HALF)
-      plate.group.visible = false
-      freezeMatrix(plate.group)
-      if (site.sanctuary) bindCourtView(this.game, site, plate.group, at)
-      this.root.add(plate.group)
-      // Start at the drawn height so seat can move the plate onto the edited ground.
-      this.standing.push({ ...place, y: at.y, plate, pitch: drum?.pitch, near: false, distance: Infinity, said: NaN })
-      if (master) {
+      if (!this.standing[i]) this.stand(i, sites, seed)
+      const { site: s, index } = place, site = sites[s]
+      if (site.sanctuary && index === SITE_PLATES - 1) {
         yield
-        this.court = yield* resonanceStones(site, this.look.plate)
+        this.court = yield* resonanceStones(site, this.look!.plate)
         bindCourtView(this.game, site, this.court.group, site)
         this.court.group.visible = false
         this.courtSite = s
@@ -242,12 +261,28 @@ export class ChimePlates implements System {
     // The ground may have been shaped while they were being made.
     this.seat()
     markStaticCurveTree(this.root)
-    if (this.game.backend === 'webgpu' && this.game.worldInView) {
-      // All plates use the same materials. Only one needs a populated grain buffer.
-      const one = this.standing[0].plate
-      one.prepareCovered()
-      this.cancelWarm = this.game.warmHiddenMeshes([...one.meshes(), ...(this.court?.meshes ?? [])])
-    }
+    // Made in play with nothing asked for yet: a world without a covered entry, or `?lateShaders=0`.
+    if (this.game.backend === 'webgpu' && this.game.worldInView && !this.cancelWarm)
+      this.warm(this.standing[0].plate, (meshes, ready) => this.game.warmHiddenMeshes(meshes, ready))
+  }
+
+  /** Every plate and the court's stones wear the shaders of any one plate (look.ts), so one is enough to ask with. */
+  private warm(one: AshPlate, ask: Warm): void {
+    // Grains are drawn only where there are some.
+    one.prepareCovered()
+    this.warming = true
+    this.cancelWarm = ask([...one.meshes()], () => { this.warming = false }, eye => this.places.reduce((least, p) =>
+      Math.min(least, wrapDistance(eye.x, eye.z, p.x, p.z, this.size) - DRAW_REACH), Infinity))
+  }
+
+  /**
+   * The plates are out of sight from the landing and will be made in play. Their shaders are written now, behind the
+   * cover: written in play, each holds a phone's picture for 30 ms and more (#1477). For that the first plate is made ahead.
+   */
+  queueLateShaders(ask: Warm): void {
+    if (!this.build || this.build.done) return
+    this.cancelWarm?.()
+    this.warm(this.standing[0]?.plate ?? this.stand(0, this.laid, this.seed), ask)
   }
 
   // The vault was often the last pipeline to finish on a cold Fire entry.
@@ -263,26 +298,45 @@ export class ChimePlates implements System {
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
 
+  private nearAnyPlate(reach = DRAW_REACH): boolean {
+    return this.places.some(p => nearChime(this.game, p, this.size, reach))
+  }
+
   /** Before a covered draw: every draw of every plate has something in it, so no shader is left to build in view. */
   prepareCoveredDraw(): void {
     // Stone silhouettes appear well before the singers. Include the full
     // draw radius so an arrival overlooking a drum never sees it pop in.
-    if (this.build && !this.build.done && this.places.some(p => nearChime(this.game, p, this.size, DRAW_REACH))) {
+    if (this.build && !this.build.done && this.nearAnyPlate(DRAW_REACH)) {
       this.build.now()
     }
+    // One made ahead for its shaders alone stays hidden: nothing would hide it again before the rest are there.
+    if (!this.build?.done) return
+    // This draw prepares them all itself.
+    this.warming = false
     for (const s of this.standing) {
       s.plate.group.visible = true
       s.plate.prepareCovered()
     }
   }
 
+  prepareWorldCapture(): void {
+    if (this.build && !this.build.done && this.nearAnyPlate(DRAW_REACH)) {
+      this.build.now()
+    }
+  }
+
   update(dt: number): void {
     if (!this.build) return
     if (!this.build.done) {
-      if (this.game.worldInView && !this.terrain.spreadsSlowWork) void this.build.sliced()
-      return
+      if (this.game.worldInView && !this.terrain.spreadsSlowWork) {
+        if (this.nearAnyPlate(APPROACH_REACH)) this.build.now()
+        else if (this.game.landingSettled !== false) {
+          void this.build.queued(2, () => this.game.worldInView && this.game.landingSettled !== false && !this.terrain.spreadsSlowWork)
+        }
+      }
+      if (!this.build.done) return
     }
-    if (!this.look) return
+    if (!this.look || this.warming) return
     dt = Number.isFinite(dt) && dt > 0 ? dt : 0
     this.ownTime += dt
     const room = this.hooks.roomTime?.()
@@ -346,6 +400,7 @@ export class ChimePlates implements System {
     this.build = undefined
     this.cancelWarm?.()
     this.cancelWarm = undefined
+    this.warming = false
     for (const s of this.solids.keys()) this.soften(s)
     this.solids.length = this.ground.length = this.places.length = 0
     this.laid = []
@@ -356,7 +411,7 @@ export class ChimePlates implements System {
     this.standing = []
     this.words = []
     this.byDistance.length = 0
-    for (const g of this.geometries) { g.near.dispose(); g.far.dispose() }
+    for (const g of this.geometries) { g?.near.dispose(); g?.far.dispose() }
     this.geometries = []
   }
 

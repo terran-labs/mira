@@ -251,9 +251,9 @@ fi
 # ../Syn3h-stable/r2-verified.tsv is uploaded and verified here; if that fails, the release stops
 # with nothing frozen, deployed or recorded. (A local dry run has no R2 to serve from: skipped.)
 if [ -z "$DRY" ] && [ -z "$STUB" ]; then
-  with_cf_token node tools/frozen-versions.mjs r2-preflight >"/tmp/syn3h-release-$N-r2-preflight.log" 2>&1 \
-    || { cat "/tmp/syn3h-release-$N-r2-preflight.log"; fail "earlier releases are not all verified in R2; nothing was built or deployed"; }
-  tail -1 "/tmp/syn3h-release-$N-r2-preflight.log"
+  with_cf_token node tools/frozen-versions.mjs r2-preflight >"${TMPDIR:-/tmp}/syn3h-release-$N-r2-preflight.log" 2>&1 \
+    || { cat "${TMPDIR:-/tmp}/syn3h-release-$N-r2-preflight.log"; fail "earlier releases are not all verified in R2; nothing was built or deployed"; }
+  tail -1 "${TMPDIR:-/tmp}/syn3h-release-$N-r2-preflight.log"
 fi
 
 # Attempt records include rolled-back deployments. Draft against the last accepted
@@ -453,7 +453,7 @@ roll_back_staging() {
 roll_back() {
   trap '' INT TERM
   printf '\nROLLING BACK: release-%s was not accepted; returning production to %s (frozen copy %s)...\n' "$N" "$PREV_REL" "$PREV_ID" >&2
-  _rlog="/tmp/syn3h-release-$N-rollback-check.log"; : >"$_rlog"
+  _rlog="${TMPDIR:-/tmp}/syn3h-release-$N-rollback-check.log"; : >"$_rlog"
   if [ -n "$STUB" ]; then
     echo "STUB: tools/rollback.sh $PREV_REL" >&2
   elif ! tools/rollback.sh "$PREV_REL" >&2; then
@@ -492,7 +492,7 @@ on_exit() {
     [ "$status" -ne 0 ] || status=1
   fi
   cleanup
-  # The staging clone is only needed while staging is checked; its logs stay in /tmp.
+  # The staging clone is only needed while staging is checked; its logs stay in the temporary directory.
   [ -z "${STAGING_DEST:-}" ] || rm -rf "$STAGING_DEST"
   if [ -n "$DEPLOYED" ]; then roll_back || true; [ "$status" -ne 0 ] || status=1; fi
   exit "$status"
@@ -509,7 +509,7 @@ wait_http() {
   done
 }
 
-LOG="/tmp/syn3h-release-$N"
+LOG="${TMPDIR:-/tmp}/syn3h-release-$N"
 if [ -n "$DRY" ]; then
   # --- Dry run: the deploy checks, then the frozen copy served locally ----------------------
   echo "Checking the deploy bundle (wrangler deploy --dry-run)..."
@@ -584,11 +584,11 @@ else
     node tools/frozen-versions.mjs check "$STAGING_URL" "$STAGING_CHECK" >"$LOG-staging-frozen.log" 2>&1 \
       || { cat "$LOG-staging-frozen.log"; fail "frozen version links are broken on staging (production untouched)"; }
     tail -2 "$LOG-staging-frozen.log"
-    SHOT_PARENT="$(mktemp -d /tmp/syn3h-shot-release-staging.XXXXXX)" || fail "could not reserve staging evidence directory"
+    SHOT_PARENT="$(mktemp -d "${TMPDIR:-/tmp}/syn3h-shot-release-staging.XXXXXX")" || fail "could not reserve staging evidence directory"
     echo "Smoke testing staging, with shot evidence in $SHOT_PARENT/evidence ..."
     # Staging has its own crash budget, larger than production's: a crash is the machine, not
     # the game, so it is a rerun, up to four; a game failure stops the release at once.
-    _prod_crashes="${MIRA_CRASH_COUNT:-}"; MIRA_CRASH_COUNT="$(mktemp /tmp/syn3h-crash-count-staging.XXXXXX)"; MIRA_CRASH_CAP=4
+    _prod_crashes="${MIRA_CRASH_COUNT:-}"; MIRA_CRASH_COUNT="$(mktemp "${TMPDIR:-/tmp}/syn3h-crash-count-staging.XXXXXX")"; MIRA_CRASH_CAP=4
     _staging_ok=1; MIRA_BUSY_WAIT_S=0; export MIRA_BUSY_WAIT_S
     run_smoke "$STAGING_URL" "$LOG-staging-smoke.log" "$SHOT_PARENT/evidence" || _staging_ok=""
     unset MIRA_BUSY_WAIT_S
@@ -740,7 +740,7 @@ tail -2 "$LOG-frozen.log"
 
 # --- Smoke test -----------------------------------------------------------------------------
 echo "Smoke testing $URL ..."
-SHOT_PARENT="$(mktemp -d /tmp/syn3h-shot-release-normal.XXXXXX)" || fail "could not reserve smoke evidence directory"
+SHOT_PARENT="$(mktemp -d "${TMPDIR:-/tmp}/syn3h-shot-release-normal.XXXXXX")" || fail "could not reserve smoke evidence directory"
 echo "Shot evidence: $SHOT_PARENT/evidence ($URL)"
 [ "${MIRA_RELEASE_FORCE_FAIL:-}" != smoke ] || fail "net-smoke failed against $URL (forced by MIRA_RELEASE_FORCE_FAIL=smoke)"
 if [ -n "$DRY" ]; then
@@ -759,7 +759,7 @@ if [ -n "$DRY" ]; then
   PIDS="$PIDS $!"
   wait_http "http://127.0.0.1:$PROXY_PORT/" 30 || fail "latency proxy did not start"
   echo "Smoke testing through 150 ms round trip with 0 to 30 ms jitter each way..."
-  SHOT_PARENT="$(mktemp -d /tmp/syn3h-shot-release-latency.XXXXXX)" || fail "could not reserve latency evidence directory"
+  SHOT_PARENT="$(mktemp -d "${TMPDIR:-/tmp}/syn3h-shot-release-latency.XXXXXX")" || fail "could not reserve latency evidence directory"
   echo "Shot evidence: $SHOT_PARENT/evidence (latency)"
   run_smoke "http://127.0.0.1:$PROXY_PORT/" "$LOG-smoke-latency.log" "$SHOT_PARENT/evidence" || fail "net-smoke failed with latency (see $LOG-smoke-latency.log)"
   echo

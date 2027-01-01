@@ -77,7 +77,7 @@ export interface GearAction {
   /** 'launch' | 'reelIn' | 'payOut' | 'release' | 'grab' | 'fling' | 'charge' | 'fire' */
   readonly id: string
   readonly label: string
-  /** Display form, such as ["Click", "L"] or ["V", "Wheel down"]. */
+  /** Display form, such as ["Click", "L"] or ["X"]. */
   readonly keys: readonly string[]
   /** True: acts while held, call `stop` on release. False: one press. */
   readonly hold: boolean
@@ -108,6 +108,7 @@ const HELD: ReadonlySet<GearId> = new Set(['bungee', 'yoink'])
 const DIGIT_RE = /^Digit([1-9])$/
 
 export class GearRack implements System {
+  private ridingRey = false
   private chosen: GearId = 'beam'
   private readonly listeners = new Set<(id: GearId) => void>()
   private padWas = { left: false, right: false }
@@ -129,6 +130,8 @@ export class GearRack implements System {
   private disposed = false
 
   constructor(private readonly game: Game, target: Window = window) {
+    this.ridingRey = game.vehicleKind?.() === 'rey'
+    if (this.ridingRey) this.chosen = 'bungee'
     this.last = this.current
     this.target = target
     this.onKeyDown = (e) => {
@@ -273,7 +276,15 @@ export class GearRack implements System {
     return fire || this.sending
   }
 
+  private syncRider(): void {
+    const rey = this.game.vehicleKind?.() === 'rey'
+    if (this.ridingRey === rey) return
+    this.ridingRey = rey
+    if (rey) this.select('bungee')
+  }
+
   fixedUpdate(): void {
+    this.syncRider()
     if (this.sending && this.game.input.state.fire) { this.sending = false; this.kept = null }
     // A one press action holds the tag control for exactly the step that sees it.
     if (this.pulse && this.game.input.state.fire) {
@@ -283,6 +294,7 @@ export class GearRack implements System {
   }
 
   update(): void {
+    this.syncRider()
     const pads = readGamepads()
     let pad: Gamepad | null = null
     for (let i = 0; i < pads.length; i++) {
@@ -351,7 +363,7 @@ export class GearRack implements System {
       case 'bungee:vehicle':
         list = [
           act({ id: 'reelIn', label: 'Reel in', keys: ['Hold click'], hold: true, start: () => sys.bungee.setReel(-1), stop: reel(-1) }),
-          act({ id: 'payOut', label: 'Let out', keys: ['V'], hold: true, start: () => sys.bungee.setReel(1), stop: reel(1) }),
+          act({ id: 'payOut', label: 'Let out', keys: ['X'], hold: true, start: () => sys.bungee.setReel(1), stop: reel(1) }),
           release,
         ]
         break

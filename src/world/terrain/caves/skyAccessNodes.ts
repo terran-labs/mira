@@ -19,7 +19,8 @@ import { Fn, If, bool, dot, exp, float, max, min, mix, renderGroup, smoothstep, 
 import { useShaderF16 } from '../../../core/shaderF16'
 import { deferTextureDispose, stampSwappableTexture } from '../../../core/textureLifecycle'
 import { wrapDelta } from '../../../../shared/wrap'
-import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, NIGHT_RELIEF_FACE_MAX, NIGHT_RELIEF_FROM, NIGHT_RELIEF_LEAST, NIGHT_RELIEF_TO, NIGHT_RELIEF_UP_FROM, NIGHT_RELIEF_UP_TO, ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, exposedForShown, liveGrade, liveTone, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, openGroundTarget, type AccessGrid } from './skyAccessParams'
+import { NIGHT_SKY_DIR_Y } from '../../sky/starlightNight'
+import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, MOONLIT_OWN_COLOUR, NIGHT_RELIEF_FACE_MAX, NIGHT_RELIEF_FROM, NIGHT_RELIEF_LEAST, NIGHT_RELIEF_TO, NIGHT_RELIEF_UP_FROM, NIGHT_RELIEF_UP_TO, ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, exposedForShown, liveGrade, liveTone, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, openGroundTarget, openMinimumTint, type AccessGrid } from './skyAccessParams'
 import type { GridFrame } from './skyAccess'
 import { gridDistanceAt, skyAccess } from './skyAccessParams'
 
@@ -292,6 +293,16 @@ export function setTerrainSkyHeight(material: Material, nativeHeight: (xz: N) =>
   terrainSkyHeight.set(material, nativeHeight)
 }
 
+const skyAccessShare = new WeakMap<Material, N>()
+
+/**
+ * How much of the cave's own shade a material takes, 0 to 1 per pixel. A land cave's lip is the hill's surface and always
+ * has the open sky, so the stone that goes on from it starts with the same and takes on its shade over the next metres (#1364).
+ */
+export function setSkyAccessShare(material: Material, share: N): void {
+  skyAccessShare.set(material, share)
+}
+
 /**
  * Sky access at a world position (flat world, before curve.ts bends it), 0 to 1. Exactly 1 with no
  * cavern near the camera or anywhere outside a cave.
@@ -310,16 +321,37 @@ export const caveSkySample = (world: N, maxSlots = ACCESS_SLOTS): N => Fn((_: un
   const compactWgsl = useShaderF16(builder)
   If(countU.greaterThan(0.5), () => {
     const sampleNative = builder.material && terrainSkyHeight.get(builder.material)
-    const nativeY = sampleNative ? float(0).toVar() : null
-    const sampled = sampleNative ? bool(false).toVar() : null
+    // All overlapping roofs test the same triangle. Collect only roofs above this
+    // pixel, then emit the three native height loads once, behind their common gate.
+    const roofs: N[] = []
+    const underRoof = sampleNative ? bool(false).toVar() : null
+    const apply = (distance: N, fade: N) => {
+      const access = skyParamsU.w.add(float(1).sub(skyParamsU.w).mul(exp(max(distance, 0).negate().div(skyParamsU.z))))
+      out.assign(min(out, vec2(mix(float(1), access, fade), distance.negate())))
+    }
     for (let k = 0; k < slots; k++) {
+      const candidate = sampleNative ? vec2(world.y, 0).toVar() : null
+      if (candidate) roofs.push(candidate)
       const evalSlot = () => {
         const a = aU[k], b = bU[k], c = cU[k]
-        if (compactWgsl && !sampleNative) {
+        const collect = (cell: N) => {
+          if (!candidate || !underRoof) {
+            If(world.y.lessThan(cell.y.add(b.z).sub(ROOF_SKIN)), () => apply(cell.x, b.w))
+            return
+          }
+          // Uncovered texels are zero. Recover the crown height at a filtered edge.
+          const roof = cell.z.div(max(cell.w, 0.5)).add(b.z).toConst()
+          If(world.y.lessThan(roof).and(cell.w.greaterThan(0.5)), () => {
+            candidate.assign(vec2(roof, cell.x))
+            underRoof.assign(true)
+          })
+        }
+        if (compactWgsl) {
           const hit = skyAccessUvWgsl({ p: world, a, b, c, s: skyParamsU }).toConst()
           If(hit.z.greaterThan(0.5), () => {
-            const cell = atlasNode.sample(hit.xy).level(0).xy
-            out.assign(min(out, skyAccessEvalWgsl({ y: world.y, v: cell, b, s: skyParamsU })))
+            const cell = atlasNode.sample(hit.xy).level(0)
+            if (sampleNative) collect(cell.toConst())
+            else out.assign(min(out, skyAccessEvalWgsl({ y: world.y, v: cell.xy, b, s: skyParamsU })))
           })
           return
         }
@@ -332,31 +364,20 @@ export const caveSkySample = (world: N, maxSlots = ACCESS_SLOTS): N => Fn((_: un
           const uv = vec2(c.x.add(fi).add(0.5), c.y.add(fj).add(0.5)).mul(skyParamsU.xy)
           // An explicit level: a filtered read inside a branch that differs between pixels must not need derivatives.
           const cell = atlasNode.sample(uv).level(0).toConst()
-          // Crown samples are zero off the passage. Divide by the covered weight so filtering
-          // across a wall does not pull the interpolated crown down toward the floor.
-          const roof = (sampleNative ? cell.z.div(max(cell.w, 0.5)).add(b.z) : cell.y.add(b.z).sub(ROOF_SKIN)).toConst()
-          const belowRoof = sampleNative
-            ? world.y.lessThan(roof).and(cell.w.greaterThan(0.5))
-            : world.y.lessThan(roof)
-          if (sampleNative && nativeY && sampled) {
-            // Only sample once, when the drawn point could be under a roof. Both the visible
-            // triangle and the native surface must be inside. Other materials use their own Y.
-            If(sampled.not().and(belowRoof), () => {
-              nativeY.assign(sampleNative(world.xz))
-              sampled.assign(true)
-            })
-          }
-          const insideRoof = nativeY ? belowRoof.and(nativeY.lessThan(roof)) : belowRoof
-          If(insideRoof, () => {
-            const access = skyParamsU.w.add(float(1).sub(skyParamsU.w).mul(exp(max(cell.x, 0).negate().div(skyParamsU.z))))
-            // A grid that has just been built fades in over ACCESS_FADE_MS, so a cave never pops dark.
-            out.assign(min(out, vec2(mix(float(1), access, b.w), cell.x.negate())))
-          })
+          collect(cell)
         })
       }
       if (k === 0) evalSlot()
       else If(countU.greaterThan(k + 0.5), evalSlot)
     }
+    if (sampleNative && underRoof) If(underRoof, () => {
+      // Both the visible and native surfaces must be below a roof. Unset slots
+      // have roof = world.y, so the strict comparison excludes them as well.
+      const top = max(world.y, sampleNative(world.xz)).toVar()
+      roofs.forEach((hit, k) => If(top.lessThan(hit.x), () => apply(hit.y, bU[k].w)))
+    })
+    const share = builder.material && skyAccessShare.get(builder.material)
+    if (share) out.x.assign(mix(float(1), out.x, share))
   })
   return out
 })()
@@ -382,6 +403,7 @@ export const caveMinimumRadiance: N = uniform(minRadianceValue).setGroup(renderG
  * way: what shows as the setting on screen for ground seen edge-on, faded in through dusk (dimLight.ts dimAmount, #1156).
  */
 const openMinValue = new Vector3()
+const tintMinimum = (out: Vector3, k: number): Vector3 => out.set(openMinimumTint(0, skyAccessLight.moonUp) * k, openMinimumTint(1, skyAccessLight.moonUp) * k, openMinimumTint(2, skyAccessLight.moonUp) * k)
 export const openGroundMinimumRadiance: N = uniform(openMinValue).setGroup(renderGroup).onRenderUpdate((frame) => {
   const rawExp = (frame.renderer as { toneMappingExposure?: number } | null)?.toneMappingExposure
   const exposure = Number.isFinite(rawExp) && rawExp! > 0.02 ? rawExp! : 0.02
@@ -390,13 +412,13 @@ export const openGroundMinimumRadiance: N = uniform(openMinValue).setGroup(rende
   const dusk = Number.isFinite(skyAccessLight.duskFloor) ? Math.max(0, skyAccessLight.duskFloor) : 0
   const floor = dusk > night ? dusk : night
   const k = floor * exposedForShown(target, liveGrade, liveTone.map) / (CAVE_MIN_EDGE * exposure)
-  return openMinValue.set(CAVE_MIN_TINT[0] * k, CAVE_MIN_TINT[1] * k, CAVE_MIN_TINT[2] * k)
+  return tintMinimum(openMinValue, k)
 })
 
 /** (light.nightGroundOwnColour, light.nightGroundRelief) for the open ground's night minimum (#1035). */
 const openShapeValue = new Vector2()
 export const openGroundMinimumShape: N = uniform(openShapeValue).setGroup(renderGroup).onRenderUpdate(() => {
-  const own = nightGroundOwnColour.value, relief = nightGroundRelief.value
+  const own = nightGroundOwnColour.value * (1 - (1 - MOONLIT_OWN_COLOUR) * skyAccessLight.moonUp), relief = nightGroundRelief.value
   return openShapeValue.set(Number.isFinite(own) ? Math.min(1, Math.max(0, own)) : 0, Number.isFinite(relief) ? Math.max(0, relief) : 0)
 })
 /**
@@ -411,7 +433,7 @@ export const standingMinimumRadiance: N = uniform(standingMinValue).setGroup(ren
   const dusk = Number.isFinite(skyAccessLight.duskFloor) ? Math.max(0, skyAccessLight.duskFloor) : 0
   const floor = dusk > night ? dusk : night
   const k = floor > 0 ? floor * exposedForShown(openGroundTarget(nightGroundMinimum.value, caveMinimum.value) * skyAccessLight.workLight, liveGrade, liveTone.map) / exposure : 0
-  return standingMinValue.set(CAVE_MIN_TINT[0] * k, CAVE_MIN_TINT[1] * k, CAVE_MIN_TINT[2] * k)
+  return tintMinimum(standingMinValue, k)
 })
 
 /**
@@ -425,8 +447,10 @@ export const caveInside = (access: N): N => float(1).sub(access).mul(10).clamp(0
  * than the sun (which keeps its own shadowing). Environment.ts sets it once a frame.
  * `nightExposure`: the exposure the picture settles at in full night, whatever the hour is now (#1028).
  * `workLight`: how many times its least brightness the night shows, for a player who is building (#542). 1 is the night as it is.
+ * `leafKey`: the share of the key that foliage is credited with (starlightNight.ts moonlitLeafShare, #1844).
+ * `moonUp`: how far moonlight has come in, 0 by day and under plain starlight (#1844).
  */
-export const skyAccessLight = { keyIsSky: 0, night: 0, nightExposure: 0, duskFloor: 0, nightLevel: 1, workLight: 1, groundLight: 0, sky: 0, bounce: 0, key: 0, keyDir: new Vector3(0, 1, 0), groundTint: new Vector3(...CAVE_MIN_TINT) }
+export const skyAccessLight = { keyIsSky: 0, night: 0, nightExposure: 0, duskFloor: 0, nightLevel: 1, workLight: 1, leafKey: 1, moonUp: 0, groundLight: 0, sky: 0, bounce: 0, key: 0, keyDir: new Vector3(0, 1, 0), groundTint: new Vector3(...CAVE_MIN_TINT) }
 /**
  * Night ambient level (`Environment.ts` `nightLevelNow`, 1 by day, `sky.starlightBrightness` at
  * full night) for diffuse environment `iblIrradiance` on terrain, rocks, and foliage (#1322).
@@ -443,6 +467,14 @@ export const nightIblLevelU: N = uniform(1).setGroup(renderGroup).onRenderUpdate
  * already shows it, so the open ground's minimum can fill only the shortfall and leave lit ground alone.
  */
 export const nightGroundLightU: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => skyAccessLight.groundLight)
+/** Level ground's light as foliage is credited with it: (the sky's part, the key's). */
+const nightLeafValue = new Vector2()
+const nightLeafLightU: N = uniform(nightLeafValue).setGroup(renderGroup).onRenderUpdate(() => {
+  const key = skyAccessLight.key * NIGHT_SKY_DIR_Y
+  return nightLeafValue.set(skyAccessLight.groundLight - key, key * skyAccessLight.leafKey)
+})
+/** That light with the shares a hill's shadow leaves of the sky's and of the moon's (`nightFaceLight`). */
+export const nightLevelLight = (skyShare: N | null, keyShare: N | null): N => (skyShare ? nightLeafLightU.x.mul(skyShare) : nightLeafLightU.x).add(keyShare ? nightLeafLightU.y.mul(keyShare) : nightLeafLightU.y)
 const nightKeyValue = new Vector3(), nightSkyValue = new Vector4(), nightUpScratch = new Vector3()
 const nightKeyU: N = uniform(nightKeyValue).setGroup(renderGroup).onRenderUpdate((frame) => {
   nightKeyValue.copy(skyAccessLight.keyDir)
@@ -459,11 +491,13 @@ const nightSkyU: N = uniform(nightSkyValue).setGroup(renderGroup).onRenderUpdate
  * The same light on a face with view space normal `n`: the night sky and the ground's bounce as the sky light
  * mixes them, and the starlight key only where the face looks at it. On level ground it is `nightGroundLightU`.
  * A wall turned from the key was credited with level ground's light, so its minimum came out as nothing and
- * the rock went black (#1156). `skyShare` is the part of the sky's light a hill's shadow leaves here.
+ * the rock went black (#1156). `skyShare` is the part of the sky's light a hill's shadow
+ * leaves here and `keyShare` of the moon's, which casts that shadow (#1844): counted whole, it left shaded meadow at 2 of 255.
  */
-export const nightFaceLight = (n: N, skyShare: N | null = null): N => {
+export const nightFaceLight = (n: N, skyShare: N | null = null, keyShare: N | null = null): N => {
   const sky = dot(n, nightSkyU.xyz).add(nightSkyU.w).max(0)
-  return (skyShare ? sky.mul(skyShare) : sky).add(dot(n, nightKeyU).max(0))
+  const key = dot(n, nightKeyU).max(0)
+  return (skyShare ? sky.mul(skyShare) : sky).add(keyShare ? key.mul(keyShare) : key)
 }
 const nightUpValue = new Vector3()
 /** Straight up in view space. */

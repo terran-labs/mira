@@ -8,11 +8,12 @@
  * then parks; prints the transcript with each bot's distance to the player every five
  * seconds until every bot has left. One page, closed when done.
  */
+import { tmpdir } from 'node:os'
 import { chromium } from 'playwright-core'
 import { mkdirSync, writeFileSync } from 'node:fs'
 
 const base = process.argv[2] ?? 'http://127.0.0.1:5183/'
-const out = process.argv[3] ?? '/tmp/syn3h-banter-check'
+const out = process.argv[3] ?? `${tmpdir()}/syn3h-banter-check`
 const mode = process.argv[4] ?? 'talk'
 mkdirSync(out, { recursive: true })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] })

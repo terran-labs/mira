@@ -19,6 +19,7 @@ import {vehicleNightAmount} from '../skins/nightReadability'
 import {midPassCopyNode} from '../../core/midPassCopy'
 // Half-precision simplex where the GPU has shader-f16, MaterialX noise elsewhere (core/shaderF16.ts).
 import {fastNoise3} from '../../core/shaderF16'
+import {blackbodySootHdrNode,fireBlackbodyActiveNode} from '../../fx/blackbody'
 
 // TSL nodes are dynamically typed; showroom.ts uses the same alias.
 type N = any // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -483,10 +484,14 @@ export const fireNoise = Fn(([v]: [N]) => valueNoiseGraph(v)) as (v: N) => N
  * with temperature much faster than hue does, as incandescence does.
  */
 export function fireRamp(heat: N): N {
+  const bbOn = fireBlackbodyActiveNode()
   return Fn(() => {
     const h = heat.clamp(0, 1).toVar()
-    const crimson = vec3(.5, .03, .004), red = vec3(1.35, .16, .01), orange = vec3(2.3, .72, .05), yellow = vec3(3, 1.75, .34), white = vec3(3.4, 2.75, 1.5)
     const out = vec3(0, 0, 0).toVar()
+    If(bbOn.greaterThan(0.5), () => {
+      out.assign(blackbodySootHdrNode(h))
+    }).Else(() => {
+    const crimson = vec3(.5, .03, .004), red = vec3(1.35, .16, .01), orange = vec3(2.3, .72, .05), yellow = vec3(3, 1.75, .34), white = vec3(3.4, 2.75, 1.5)
     If(h.lessThanEqual(0.08), () => {
       out.assign(crimson.mul(hermite(h, 0, 10)))
     }).ElseIf(h.lessThanEqual(0.28), () => {
@@ -505,6 +510,7 @@ export function fireRamp(heat: N): N {
       out.assign(yellow)
     }).Else(() => {
       out.assign(mix(yellow, white, hermite(h, 0.8, 5)))
+    })
     })
     return out
   })()

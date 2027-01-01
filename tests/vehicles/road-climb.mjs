@@ -9,11 +9,12 @@
  * steering and throttle through game.input.external like the touch controls. It slows for
  * hairpins by looking at the turn angle ahead. It is a test driver, not a player.
  */
+import { tmpdir } from 'node:os'
 import { chromium } from 'playwright-core'
 import { mkdirSync, writeFileSync } from 'node:fs'
 
 const url = new URL(process.argv[2] ?? 'http://localhost:5182/')
-const out = process.argv[3] ?? '/tmp/syn3h-road'
+const out = process.argv[3] ?? `${tmpdir()}/syn3h-road`
 const kind = process.argv[4] ?? 'buggy-syn3h'
 const seconds = Number(process.argv[5] ?? 100)
 mkdirSync(out, { recursive: true })

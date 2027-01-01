@@ -199,16 +199,28 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
       const loaf = unit(p.loaf)*(1-swim)*(1-resting)
       const walk = unit(p.gait)*(1-loaf)*(1-resting)*(1-swim)
       const breath = Math.sin(1.74*t+phase+.27*Math.sin(.46*t+phase))
-      const sway = walk*Math.sin(p.stride)
-      const rock = .008*walk*Math.cos(p.stride*2-.42)
+      // Hind paws push first. The chest rises, then dips onto the leading forepaw.
+      const run = unit(p.gallop)*walk
+      // Follow the uphill grade through the shoulders. Otherwise the hind
+      // feet pull the belly down while the forelegs fold into the bank.
+      let grade = 0
+      const climb = unit(p.climb)*(1-swim)
+      if (climb && p.ground) {
+        bankNormal(p.ground,0,0,.3,sweep)
+        grade = climb*Math.atan2(-sweep.x,sweep.y)
+      }
+      const spring = Math.sin(p.stride)
+      const sway = (walk-run)*spring
+      const rock = (.008+.01*(1-unit(p.passenger)))*(walk-run)*Math.cos(p.stride*2-.42)
+        + run*(.029-.046*Math.cos(2*p.stride-1.8))
       const sink = .038*(1-loaf)*(1-swim)*(1-resting)*(1-.53*walk)
       pelvis.position.set(-.29,-sink-.145*loaf-.144*resting+rock,.012*sway)
-      pelvis.rotation.set(1.57*roll+.052*sway,-.038*sway,.009*walk*Math.cos(p.stride))
+      pelvis.rotation.set(1.57*roll+.052*sway,-.038*sway,.009*walk*Math.cos(p.stride)+.118*run*spring+grade)
       loin.position.y = .004*breath-.009*unit(p.passenger)
-      loin.rotation.set(-.058*sway,.033*sway,.011*walk*Math.sin(p.stride*2))
+      loin.rotation.set(-.058*sway,.033*sway,.011*walk*Math.sin(p.stride*2)-.05*run*spring)
       chest.rotation.set(-.039*sway,.037*sway,.013*breath-.019*loaf-.48*sink)
       const doze = loaf*unit(p.doze)
-      const pitch = MathUtils.clamp(p.headPitch,-.4,.45)*(1-swim)*(1-doze)
+      const pitch = MathUtils.clamp(p.headPitch+.52*grade,-.4,.45)*(1-swim)*(1-doze)
       const yaw = MathUtils.clamp(p.headYaw,-.68,.68)
       neck.spread(-.44*yaw,.28*swim-.65*pitch-.044*loaf-.589*doze)
       head.rotation.set(.047*yaw,-.56*yaw,-.065*swim-.35*pitch+.01*breath-.016*sway-.347*doze,'YZX')
@@ -226,12 +238,13 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
         head.quaternion.slerp(turn.invert().multiply(gaze),1-doze)
       }
       eyes.scale.y = 1-.96*Math.max(unit(p.blink),doze)
-      for (const [i,ear] of ears.entries()) {
+      for (let i=0;i<ears.length;i++) {
+        const ear = ears[i], perk = (walk+.45*run)*(1-unit(p.passenger))
         const flick = Math.max(0,Math.cos(1.91*t+phase+2.73*i))**34
-        ear.rotation.set(sides[i]*(.26*flick+.1*loaf),-.68*sides[i]-.38*yaw,.11*flick-.06*swim)
+        ear.rotation.set(sides[i]*(.26*flick+.1*loaf-.17*perk),-.68*sides[i]-.38*yaw,.11*flick-.06*swim-.13*perk)
       }
-      for (const [i,l] of legs.entries()) {
-        const {goal,pad,fore,s} = l
+      for (let i=0;i<legs.length;i++) {
+        const {goal,pad,fore,s} = legs[i]
         const print = p.prints?.[i]
         const stroke = p.stride+(s<0 ? Math.PI : 0)+(fore ? 1.64 : 0)+.6*Math.sin(2.2*t+phase)*swim
         goal.at.copy(print?.at??pad)
@@ -244,6 +257,11 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
         goal.at.lerp(sweep.set(pad.x-.148+.104*Math.cos(stroke),-.229+.056*Math.sin(stroke),s*.164),swim)
         goal.turn.multiply(turn.setFromAxisAngle(across,-.58*swim-.25*(print?.lift??0)))
         if (swim && p.ground) clearBed(p.ground,goal.at,goal.turn,swim)
+        if (run && p.ground) {
+          const y = goal.at.y
+          clearBed(p.ground,goal.at,goal.turn,run)
+          goal.at.y = y+run*(goal.at.y-y)
+        }
         if (resting) {
           goal.at.lerp(sweep.copy(pad).applyQuaternion(pelvis.quaternion),resting)
           goal.at.y -= .144*resting

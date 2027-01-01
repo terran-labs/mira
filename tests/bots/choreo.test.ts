@@ -18,6 +18,7 @@ import { PlaceholderVehicle } from '../../src/vehicles/Vehicle'
 import { BotManager } from '../../src/bots/BotManager'
 import type { ChoreoTimeline } from '../../src/bots/choreo'
 import { params } from '../../shared/params'
+import { fleetKind } from '../../src/bots/fleet'
 import { island } from './island'
 
 beforeAll(initPhysics)
@@ -30,7 +31,7 @@ function scene() {
     // A renderer's hook: with it the manager paces arrivals as in a running game.
     precompile() {},
     add<T extends System>(s: T) { systems.push(s); return s },
-    remove(s: System) { const i = systems.indexOf(s); if (i >= 0) systems.splice(i, 1); s.dispose?.() },
+    remove(s: System, dispose = true) { const i = systems.indexOf(s); if (i >= 0) systems.splice(i, 1); if (dispose) s.dispose?.() },
   } as unknown as Game & { time: number; tick: number }
   const pad = terrain.spawnPoint(0)
   const player = new PlaceholderVehicle(game, terrain, pad.position.clone()); player.isLocal = false
@@ -46,6 +47,39 @@ function scene() {
   }
   return { game, terrain, manager, step, pad }
 }
+
+it('builds every default Rift slot as a distinct truck and keeps other worlds mixed', () => {
+  const look = params.get('terrain.look')!
+  const old = look.value
+  const { manager, game } = scene()
+  try {
+    params.set('bots.fleet', 1)
+    params.set('terrain.look', 9)
+    manager.setCapture({ count: 6 })
+    const bots = manager.vehicles
+    expect(bots).toHaveLength(6)
+    expect(bots.every(b => b.kind === 'cyber' && b.botDriven)).toBe(true)
+    expect(new Set(bots.map(b => b.config))).toEqual(new Set([0, 1, 3]))
+    expect(new Set(bots.map(b => b.colors.body)).size).toBe(bots.length)
+    expect(new Set(bots.map(b => b.colors.trim)).size).toBeGreaterThan(1)
+    expect(new Set(bots.map((_, i) => manager.traitsOf(i)?.boldness)).size).toBeGreaterThan(1)
+    expect(manager.setBotKind(0, 'jet')).toBe(true)
+    expect(manager.vehicles[0].kind).toBe('jet')
+    expect(manager.setBotKind(1, 'cyber')).toBe(true)
+    expect(manager.vehicles[1].config).toBe(0)
+    manager.setCapture({ count: 0 })
+    manager.clearBotOverrides()
+    params.set('terrain.look', 2)
+    manager.setCapture({ count: 4 })
+    expect(manager.vehicles.map(b => b.kind)).toEqual(['buggy', 'hovercraft', 'buggy', 'jet'])
+    expect(fleetKind(0, false)).toBe('buggy')
+  } finally {
+    manager.dispose()
+    game.world.free()
+    params.set('terrain.look', old)
+    params.set('bots.fleet', 0)
+  }
+})
 
 /** Two buggies and two jets near the first spawn pad: waypoints, formations, goto, stay and free. */
 function timeline(pad: { position: Vector3; heading: number }): ChoreoTimeline {

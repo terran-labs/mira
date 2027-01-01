@@ -98,8 +98,9 @@ describe('speech by the hearth', () => {
     const reused = createYetiSpeechCue()
     const sample = (t: number) => yetiSpeechAt(seed, t, reused)
     let length = 6
+    const tribes: number[] = []
     const previous = setYetiSpeechWindow((tribe, t, out) => {
-      expect(tribe).toBe(seed)
+      tribes.push(tribe)
       out.slot = Math.floor((t - length) / 30) + 1
       out.start = out.slot * 30
       out.length = length
@@ -122,6 +123,8 @@ describe('speech by the hearth', () => {
         expect(sample(reply)).toEqual(at(reply))
       }
       expect(heard).toEqual(new Set(YETI_MEANINGS))
+      expect(tribes.length).toBeGreaterThan(0)
+      expect(tribes.every(tribe => tribe === seed)).toBe(true)
 
       // The words fit but the elder would still be watching as the next verse starts.
       const { untilCall, replyDelay } = at(0)
@@ -179,12 +182,13 @@ function graph(over: Partial<YetiPhrase> = {}) {
     currentTime: 1, state: 'running', sampleRate: 8000, createGain: node, createBiquadFilter: node,
     createOscillator: () => throat, createBufferSource: () => air,
   })
+  const doneDisconnects: number[][] = []
   const done = vi.fn(() => {
-    for (const n of nodes) expect(n.disconnect).toHaveBeenCalledTimes(1)
+    doneDisconnects.push(nodes.map(n => n.disconnect.mock.calls.length))
   })
   const stop = synthYetiVoice(context as unknown as BaseAudioContext, {} as AudioNode, { duration: 2 } as AudioBuffer,
     { ...at(at(0).untilCall), ...mouth, level: 1, size: 1, ...over }, 1.2, done)
-  return { context, done, stop, throat, air, schedule, pitch }
+  return { context, done, doneDisconnects, nodes, stop, throat, air, schedule, pitch }
 }
 
 it('opens the child’s jaw fully on the first vowel of the visitor word, after the rounded w', () => {
@@ -227,7 +231,7 @@ it('never steps back in time inside a word, however short, so no sound jumps', (
 })
 
 it.each(['end', 'fade', 'before start', 'suspend'])('releases the whole voice once on %s', reason => {
-  const { context, done, stop, throat, air } = graph()
+  const { context, done, doneDisconnects, nodes, stop, throat, air } = graph()
   const ended = throat.onended!
   if (reason === 'suspend') {
     context.state = 'suspended'
@@ -242,7 +246,9 @@ it.each(['end', 'fade', 'before start', 'suspend'])('releases the whole voice on
   }
   if (reason === 'end' || reason === 'fade') ended()
   expect(done).toHaveBeenCalledTimes(1)
+  expect(doneDisconnects).toEqual([nodes.map(() => 1)])
   ended()
   stop()
   expect(done).toHaveBeenCalledTimes(1)
+  expect(nodes.every(n => n.disconnect.mock.calls.length === 1)).toBe(true)
 })

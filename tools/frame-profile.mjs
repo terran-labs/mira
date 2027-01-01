@@ -9,17 +9,17 @@
  */
 import './lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
 import { chromium } from 'playwright-core'
-import { loadavg } from 'node:os'
+import { loadavg, tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
 import { writeFile } from 'node:fs/promises'
 const url=process.argv[2]??'http://127.0.0.1:5186/?autoplay=1&vehicle=buggy'
-const output=process.argv[3]??'/tmp/syn3h-frame-profile.json', headless=process.argv[4]==='headless'
+const output=process.argv[3]??`${tmpdir()}/syn3h-frame-profile.json`, headless=process.argv[4]==='headless'
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 while(loadavg()[0]>=3&&process.env.PROFILER_WAIT_QUIET==='1'){console.log('Waiting for quiet host',loadavg());await sleep(30000)}
 const startLoad=loadavg(), results=[]
 if(process.argv[5]!=='probe'&&process.env.PROFILER_WAIT_QUIET==='1'){
  const log=execFileSync('npx',['vitest','run','tests/world/terrain.test.ts','--maxWorkers=1'],{env:{...process.env,MIRA_NO_ROOM_SERVER:'1'},encoding:'utf8'})
- await writeFile('/tmp/syn3h-quiet-terrain.log',log)
+ await writeFile(`${tmpdir()}/syn3h-quiet-terrain.log`,log)
  console.log('Quiet terrain test complete',loadavg())
  while(loadavg()[0]>=3){console.log('Waiting after terrain check',loadavg());await sleep(30000)}
 }
@@ -138,7 +138,7 @@ try {
    const mean=values=>values.reduce((a,b)=>a+b,0)/values.length
    const cpu=Object.fromEntries([...cpuKeys].map(key=>[key,mean(trace.samples.map(s=>s.cpu[key]??0))]))
    const result={width,height,variant,load:loadavg(),...setup,summary:{frames:trace.samples.length,frameMs:median('frameMs'),p95Ms:percentile(trace.samples.map(s=>s.frameMs),.95),renderCpuMs:median('renderCpuMs'),gpuMs:median('gpuMs'),physicsMs:mean(trace.samples.map(s=>s.physicsMs)),pipelineCreates:trace.samples.reduce((sum,s)=>sum+s.pipelines,0),drawCalls:median('drawCalls'),triangles:median('triangles'),maxSteps:Math.max(...trace.samples.map(s=>s.steps)),cpu},...trace,errors}
-   if(variant==='baselineEnd')await page.screenshot({path:`/tmp/syn3h-profile-${width}.png`})
+   if(variant==='baselineEnd')await page.screenshot({path:`${tmpdir()}/syn3h-profile-${width}.png`})
    results.push(result);await writeFile(output,JSON.stringify({headless,startLoad,results},null,2));console.log(width,height,variant,JSON.stringify(result.summary))
    await context.close()
   }

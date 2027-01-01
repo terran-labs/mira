@@ -5,7 +5,7 @@ import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { wrapDistance } from '../../shared/wrap'
 import type { FarGroup } from '../../src/core/farGroup'
 import type { Game, System } from '../../src/core/Game'
-import { entryFarAway } from '../../src/core/quality'
+import { entryFarAway, qualityProfile } from '../../src/core/quality'
 import { createGlacialResidents } from '../../src/world/creatures/glacialFauna'
 import { createIceFauna } from '../../src/world/creatures/iceFauna'
 import { atBank } from '../../src/world/creatures/obsidianFauna/fireBirds'
@@ -168,6 +168,54 @@ it('leaves the bears\' fishing holes for later only where nobody can see them', 
       residents.update(++seconds)
     })
   } finally { residents.dispose() }
+})
+
+it('stages glass wings for a phone dive across the bank even when both ends are out of sight', () => {
+  const profile = qualityProfile.value, range = faunaRange.value
+  const size = 2048, bank = { x: 0, z: 0, hx: 1, hz: 0, phase: 0, warmth: 1, shore: 12 }
+  const { camera, game, group } = stage()
+  qualityProfile.value = 1
+  faunaRange.value = .6
+  camera.position.set(86, 2, 0)
+  const birds = atBank({ game, sampler: { heightAt: () => 0 }, liquidHeightAt: () => -10, data: { seed: 982014, size } } as unknown as WorldFaunaContext, bank)
+  try {
+    const far = group('Fire glass birds')
+    expect(far.unseenFrom([camera.position])).toBe(true)
+    game.arrivalView = { top: new THREE.Vector3(-86, 10, 0), end: camera.position, startFov: 60, endFov: 60 }
+    expect(far.unseenFrom([camera.position])).toBe(false)
+    game.arrivalView = undefined
+    expect(far.leave(() => () => {}).map(mesh => mesh.name)).toEqual(['Wildlife glass warm-up'])
+  } finally {
+    birds.dispose()
+    qualityProfile.value = profile
+    faunaRange.value = range
+  }
+})
+
+it('keeps approaching glass birds hidden without a cover or a whole build until their shaders arrive', () => {
+  const size = 2048, bank = { x: size / 2 - 3, z: 0, hx: 1, hz: 0, phase: 0, warmth: 1, shore: 12 }
+  const { camera, quality, game, group } = stage()
+  const birds = atBank({ game, sampler: { heightAt: () => 0 }, liquidHeightAt: () => -10, data: { seed: 982014, size } } as unknown as WorldFaunaContext, bank)
+  try {
+    const far = group('Fire glass birds')
+    const fault = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const cancel = vi.fn()
+    let ready!: () => void
+    far.leave((_meshes, done) => { ready = done; return cancel })
+    const sight = 160 * faunaRange.value
+    camera.position.set(bank.x - 25 - sight * .75, 2, 0)
+    expect(far.unseenFrom([camera.position])).toBe(false)
+    birds.update(0)
+    expect(birds.skins.top.visible).toBe(false)
+    expect(birds.skins.bodies.done).toBe(false)
+    expect(far.reach([camera.position])).toBeCloseTo(sight * .25)
+    expect(cancel).not.toHaveBeenCalled()
+    ready()
+    birds.update(.1)
+    expect(birds.skins.top.visible).toBe(true)
+    expect(quality.preparePostChange).not.toHaveBeenCalled()
+    expect(fault).not.toHaveBeenCalled()
+  } finally { birds.dispose() }
 })
 
 it('shows Fire\'s glass birds without a cover once their shaders have come, and never before', () => {

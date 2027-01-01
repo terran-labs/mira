@@ -1,116 +1,159 @@
 import * as T from 'three/webgpu'
-// The front shut lines on the Class A shell. Leave the rocker, roof rail,
-// pillars and floor fixed. The runner first clears the paint, then slides aft.
-const shell = { front: -.96, rear: .16, sill: -.405, belt: .48, inner: -.755 }
-// Both the stock armrest and the sculpted pull project into the cabin.
-// Take the lining with the door, stopping above the fixed seat cushion.
-const lining = { front: -.55, rear: .20, sill: -.05, belt: .48, inner: -.64 }
-const outboard = -.375, travel = shell.rear - shell.front + .04
+
+export type DoorSide = -1 | 1
+// Just outside the widest section of the skin, below the foot of the A-post.
+// The leading edge stays behind the fixed wheel flare even on the track build.
+export const HINGE_X = 1.035, HINGE_Z = -.97
+const SWING = T.MathUtils.degToRad(67)
+const shell = { front: HINGE_Z, rear: .16, sill: -.377, belt: .48, inner: .755 }
+// Take the armrest and pull, stopping above the fixed seat cushion.
+const lining = { front: -.55, rear: .20, sill: -.05, belt: .48, inner: .64 }
+
+// The forward jamb skirts the track pod, then turns in around the dash.
+// These planes are also the mould lines of the door's edge returns.
+const flare = (height: number, tracks: boolean) => tracks ? -.675 - .72 * height : -.83 - .24 * height
+const dash = (width: number) => -.495 - 2.1 * (width - .79)
+const rebate = (width: number) => .38 * (HINGE_X - width)
+export const doorFront = (height: number, width: number, tracks: boolean) => Math.max(shell.front, flare(height, tracks), dash(width))
+export const doorBack = (width: number) => shell.rear - rebate(width)
 
 /** The baked hull is triangle soup. Cut long faces (especially the inner tub)
  * on the actual jambs, preserving UVs, normals and paint IDs at the cuts.
  * Pack the moving vertices together so the door costs no extra draw. */
-export function cutDriverDoor(group: T.Group, part: 'shell' | 'lining'): void {
+export function cutFrontDoors(group: T.Group, part: 'shell' | 'lining', tracks: boolean): void {
   const { front, rear, sill, belt, inner } = part === 'shell' ? shell : lining
-  const planes = [[0, inner, -1], [1, sill, 1], [1, belt, -1], [2, front, 1], [2, rear, -1]]
   for (const mesh of group.children) {
     if (!(mesh instanceof T.Mesh)) continue
     const geometry: T.BufferGeometry = mesh.geometry
     const p = geometry.attributes.position
     if (geometry.index || !geometry.attributes.surfaceId) continue
     const attributes = Object.entries(geometry.attributes)
-    const fixed: number[] = [], moving: number[] = []
+    const fixed: number[] = [], left: number[] = [], right: number[] = []
     const faces = (poly: number[], dest: number[]) => {
       for (let j = 2; j < poly.length; j++) dest.push(poly[0], poly[j - 1], poly[j])
     }
-    const onMirror = (v: number) => p.getX(v) < -.95 && p.getY(v) > .30 && p.getY(v) < .65
+    const onMirror = (v: number) => Math.abs(p.getX(v)) > .95 && p.getY(v) > .30 && p.getY(v) < .65
       && p.getZ(v) < -.54 && p.getZ(v) > -.79
     const cuts: { a: number; b: number; t: number }[] = []
     const extra: number[][] = []
     const value = (i: number, axis: number) => i < p.count ? p.getComponent(i, axis) : extra[i - p.count][axis]
+    // Split a triangle at both jambs even if it spans the whole tub.
+    const split = (poly: number[], distance: (v: number) => number) => {
+      const inside: number[] = [], outside: number[] = []
+      let hasOutside = false
+      for (let j = 0; j < poly.length; j++) {
+        const a = poly[j], b = poly[(j + 1) % poly.length]
+        const da = distance(a), db = distance(b)
+        if (da >= 0) inside.push(a)
+        if (da <= 0) outside.push(a)
+        if (da < 0) hasOutside = true
+        if (da * db < 0) {
+          const t = da / (da - db), index = p.count + cuts.length
+          extra.push([0, 1, 2].map(k => T.MathUtils.lerp(value(a, k), value(b, k), t)))
+          cuts.push({ a, b, t })
+          inside.push(index); outside.push(index)
+        }
+      }
+      return [inside, hasOutside ? outside : []]
+    }
+    const jambs = [
+      (i: number) => value(i, 1) - sill,
+      (i: number) => belt - value(i, 1),
+      (i: number) => value(i, 2) - front,
+      (i: number) => value(i, 2) - flare(value(i, 1), tracks),
+      (i: number) => value(i, 2) - dash(Math.abs(value(i, 0))),
+      // Rebate the latch edge. The inside corner swings aft during the
+      // first few degrees and needs room to pass the stationary rear door.
+      (i: number) => rear - value(i, 2) - rebate(Math.abs(value(i, 0))),
+    ]
+    const cut = (poly: number[], moving: number[]) => {
+      for (const plane of jambs) {
+        const [inside, outside] = split(poly, plane)
+        faces(outside, fixed)
+        if (inside.length < 3) return
+        poly = inside
+      }
+      faces(poly, moving)
+    }
     for (let i = 0; i < p.count; i += 3) {
-      if (Math.min(p.getX(i), p.getX(i + 1), p.getX(i + 2)) > inner
+      const minX = Math.min(p.getX(i), p.getX(i + 1), p.getX(i + 2))
+      const maxX = Math.max(p.getX(i), p.getX(i + 1), p.getX(i + 2))
+      if ((minX > -inner && maxX < inner)
         || Math.max(p.getZ(i), p.getZ(i + 1), p.getZ(i + 2)) < front
         || Math.min(p.getZ(i), p.getZ(i + 1), p.getZ(i + 2)) > rear
         || Math.max(p.getY(i), p.getY(i + 1), p.getY(i + 2)) < sill) {
         fixed.push(i, i + 1, i + 2)
-        continue
-      }
-      // The inboard lip of the mirror housing is at x = -.96. Test the
-      // whole triangle so the bezel and reflector never split at the belt.
-      if (onMirror(i) && onMirror(i + 1) && onMirror(i + 2)) {
-        moving.push(i, i + 1, i + 2)
-        continue
-      }
-      if (Math.min(p.getY(i), p.getY(i + 1), p.getY(i + 2)) > belt) {
+      } else if (onMirror(i) && onMirror(i + 1) && onMirror(i + 2)) {
+        // The entire housing crosses the belt, including its reflector.
+        ;(minX < 0 ? left : right).push(i, i + 1, i + 2)
+      } else if (Math.min(p.getY(i), p.getY(i + 1), p.getY(i + 2)) > belt) {
         fixed.push(i, i + 1, i + 2)
-        continue
+      } else {
+        const [driver, rest] = split([i, i + 1, i + 2], j => -inner - value(j, 0))
+        const [passenger, centre] = split(rest, j => value(j, 0) - inner)
+        faces(centre, fixed)
+        if (driver.length) cut(driver, left)
+        if (passenger.length) cut(passenger, right)
       }
-      let poly = [i, i + 1, i + 2]
-      for (const [axis, limit, sign] of planes) {
-        const inside: number[] = [], outside: number[] = []
-        for (let j = 0; j < poly.length; j++) {
-          const a = poly[j], b = poly[(j + 1) % poly.length]
-          const da = (value(a, axis) - limit) * sign, db = (value(b, axis) - limit) * sign
-          if (da >= 0) inside.push(a)
-          if (da <= 0) outside.push(a)
-          if (da * db < 0) {
-            const t = da / (da - db), index = p.count + cuts.length
-            extra.push([0, 1, 2].map(k => T.MathUtils.lerp(value(a, k), value(b, k), t)))
-            cuts.push({ a, b, t })
-            inside.push(index); outside.push(index)
-          }
-        }
-        // A cut across a quad can produce two quads. Use signed distance,
-        // not vertex count, to distinguish that from a coplanar face.
-        if (poly.some(i => (value(i, axis) - limit) * sign < 0)) faces(outside, fixed)
-        poly = inside
-        if (poly.length < 3) break
-      }
-      faces(poly, moving)
     }
-    if (!moving.length) continue
+    if (!left.length && !right.length) continue
     for (const [name, attr] of attributes) {
       const size = attr.itemSize
-      const data = new Float32Array((fixed.length + moving.length) * size)
+      const data = new Float32Array((fixed.length + left.length + right.length) * size)
       const interpolated = new Float32Array(cuts.length * size)
       const get = (i: number, k: number) => i < p.count ? attr.getComponent(i, k) : interpolated[(i - p.count) * size + k]
       cuts.forEach(({ a, b, t }, j) => {
         for (let k = 0; k < size; k++) interpolated[j * size + k] = T.MathUtils.lerp(get(a, k), get(b, k), t)
       })
       let offset = 0
-      for (const indices of [fixed, moving]) for (const i of indices) {
+      for (const indices of [fixed, left, right]) for (const i of indices) {
         for (let k = 0; k < size; k++) data[offset++] = get(i, k)
       }
       geometry.setAttribute(name, new T.BufferAttribute(data, size))
     }
-    // Two relative translations let cached trucks share the hull and all
-    // vertex buffers. Only the two weights belong to an individual truck.
+    // Rigid yaw in the existing packed draw. For r measured from the hinge,
+    // delta = (cos(a)-1) r + sin(a) (up x r). Normals rotate about zero.
+    // Geometry stays shared. Each truck owns just the four scalar weights.
     geometry.morphTargetsRelative = true
-    geometry.morphAttributes.position = [0, 2].map(axis => {
-      const delta = new Float32Array((fixed.length + moving.length) * 3)
-      for (let i = 0; i < moving.length; i++) delta[(fixed.length + i) * 3 + axis] = axis === 0 ? outboard : travel
-      return new T.BufferAttribute(delta, 3)
-    })
+    for (const name of ['position', 'normal'] as const) {
+      const attr = geometry.attributes[name]
+      const targets = geometry.morphAttributes[name] = [] as T.BufferAttribute[]
+      let start = fixed.length
+      for (const side of [-1, 1] as const) {
+        const radial = new T.BufferAttribute(new Float32Array(attr.count * 3), 3)
+        const tangent = new T.BufferAttribute(new Float32Array(attr.count * 3), 3)
+        const end = start + (side < 0 ? left : right).length
+        for (let i = start; i < end; i++) {
+          const x = attr.getX(i) - (name === 'position' ? side * HINGE_X : 0)
+          const z = attr.getZ(i) - (name === 'position' ? HINGE_Z : 0)
+          radial.setXYZ(i, x, 0, z)
+          tangent.setXYZ(i, z, 0, -x)
+        }
+        targets.push(radial, tangent)
+        start = end
+      }
+    }
     mesh.updateMorphTargets()
   }
 }
 
-export function mountDriverDoor(body: T.Group) {
+export function mountFrontDoors(body: T.Group) {
   const panels: number[][] = []
   for (const mesh of body.children) {
     if (mesh instanceof T.Mesh && mesh.morphTargetInfluences) panels.push(mesh.morphTargetInfluences)
   }
-  const offset = new T.Vector3()
+  const left = new T.Matrix4(), right = new T.Matrix4()
   return {
-    offset,
-    slide(amount: number) {
-      const out = T.MathUtils.smoothstep(amount, 0, .32)
-      const aft = T.MathUtils.smoothstep(amount, .22, 1)
-      offset.set(outboard * out, 0, travel * aft)
+    left, right,
+    swing(side: DoorSide, amount: number) {
+      const angle = side * SWING * amount
+      const c = Math.cos(angle), s = Math.sin(angle)
+      const hinge = side * HINGE_X
+      const matrix = side < 0 ? left : right
+      matrix.makeRotationY(angle).setPosition(hinge * (1 - c) - HINGE_Z * s, 0, HINGE_Z * (1 - c) + hinge * s)
       for (const weights of panels) {
-        weights[0] = out
-        weights[1] = aft
+        weights[side + 1] = c - 1
+        weights[side + 2] = s
       }
     },
   }

@@ -147,9 +147,6 @@ const carryVec = new THREE.Vector3()
 const CARRY_QUAT = new THREE.Quaternion()
 const tmpForward = new THREE.Vector3()
 const tmpUp = new THREE.Vector3()
-const FLIP_IMPULSE = { x: 0, y: 0, z: 0 }
-const FLIP_POINT = { x: 0, y: 0, z: 0 }
-const FLIP_ANGVEL = { x: 0, y: 0, z: 0 }
 
 /**
  * How high each vehicle's origin sits above level ground when it rests on what carries it:
@@ -1033,8 +1030,7 @@ export abstract class Vehicle implements System {
   /**
    * Gentle explosion-style bouncy physics flip (#514): pops the vehicle off the ground with an
    * upward impulse (using Rapier's `applyImpulseAtPoint`, never teleporting) and spins it cleanly
-   * onto its wheels around the shortest righting axis (or a clean barrel roll from a 180-degree
-   * dead-flat roof).
+   * onto its wheels around the shortest righting axis, rolling when a pitch would hit the ground.
    */
   protected setUpright(): void {
     this.stuckSteps = 0
@@ -1050,27 +1046,6 @@ export abstract class Vehicle implements System {
     tmpUp.set(0, 1, 0).applyQuaternion(tmpQuat)
     const upY = Math.max(-1, Math.min(1, tmpUp.y))
     const tilt = Math.acos(upY)
-    // Shortest axis to bring `up` back to world +Y is `up x Y = (-up.z, 0, up.x)`.
-    let ax = -tmpUp.z
-    let az = tmpUp.x
-    const axisLenSq = ax * ax + az * az
-    if (axisLenSq > 1e-4) {
-      const inv = 1 / Math.sqrt(axisLenSq)
-      ax *= inv
-      az *= inv
-    } else {
-      // Dead-flat 180-degree roof: pick the horizontal forward axis for a clean barrel roll.
-      tmpForward.set(0, 0, -1).applyQuaternion(tmpQuat)
-      const fwdLenSq = tmpForward.x * tmpForward.x + tmpForward.z * tmpForward.z
-      if (fwdLenSq > 1e-4) {
-        const inv = 1 / Math.sqrt(fwdLenSq)
-        ax = tmpForward.x * inv
-        az = tmpForward.z * inv
-      } else {
-        ax = 0
-        az = -1
-      }
-    }
     // Scale the upward hop with local gravity so high-G worlds clear the ground and low-G worlds
     // (Moon) stay playful instead of launching into orbit.
     const rawG = Math.abs(this.game.world.gravity.y * b.gravityScale()) || Math.abs(worldGravity.value || 9.81)
@@ -1083,14 +1058,8 @@ export abstract class Vehicle implements System {
     const deltaUp = Math.max(1.2, targetUpSpeed - Math.max(0, safeVy))
     const mass = b.mass()
     if (mass > 0 && Number.isFinite(mass) && Number.isFinite(t.x + t.y + t.z)) {
-      // Pop off the ground with a gentle upward physics impulse (blast.ts pattern, never teleporting).
-      FLIP_IMPULSE.x = 0
-      FLIP_IMPULSE.y = mass * deltaUp
-      FLIP_IMPULSE.z = 0
-      FLIP_POINT.x = t.x
-      FLIP_POINT.y = t.y - 0.15
-      FLIP_POINT.z = t.z
-      b.applyImpulseAtPoint(FLIP_IMPULSE, FLIP_POINT, true)
+      // Only the horizontal offset from the centre of mass gives a vertical impulse torque.
+      b.applyImpulseAtPoint(tmpForward.set(0, mass * deltaUp, 0), t, true)
     }
     // Calibrate righting spin to complete ~95% of `tilt` by touchdown (~85% of airtime), accounting
     // for the body's angular damping so every vehicle (from 12 kg hovercraft to 118 kg Omega) lands
@@ -1100,12 +1069,21 @@ export abstract class Vehicle implements System {
     const damp = Math.max(0, b.angularDamping())
     const effTime = damp > 1e-3 ? (1 - Math.exp(-damp * spinWindow)) / damp : spinWindow
     const omega = Math.max(1.3, Math.min(4.2, (tilt * 0.88) / Math.max(0.25, effTime)))
-    FLIP_ANGVEL.x = ax * omega
-    FLIP_ANGVEL.y = safeWy * 0.35
-    FLIP_ANGVEL.z = az * omega
-    if (Number.isFinite(FLIP_ANGVEL.x + FLIP_ANGVEL.y + FLIP_ANGVEL.z)) {
-      b.setAngvel(FLIP_ANGVEL, true)
+    // A raked roof can aim the shortest turn end over end. Estimate clearance at
+    // the apex from the roof or flank plus the hop height. If even the shorter
+    // end would dip below ground in a quarter turn, roll over the nearer side (#1541).
+    const axis = tmpUp.cross(UP_AXIS)
+    const { nose, tail, beam, top } = this.standingPlan()
+    const clearance = Math.max(beam, top) + targetUpSpeed ** 2 / (2 * g)
+    const flat = axis.lengthSq() <= 1e-4
+    if (flat || -upY * Math.min(nose, tail) > clearance) {
+      tmpForward.set(0, 0, -1).applyQuaternion(tmpQuat)
+      if (!flat && axis.dot(tmpForward) < 0) tmpForward.negate()
+      axis.set(tmpForward.x, 0, tmpForward.z)
     }
+    axis.normalize().multiplyScalar(omega)
+    axis.y = safeWy * 0.35
+    if (Number.isFinite(axis.x + axis.y + axis.z)) b.setAngvel(axis, true)
   }
 
   /** Slower than this, in metres per second, a vehicle may be flipped upright on request. */
@@ -1262,6 +1240,7 @@ export abstract class Vehicle implements System {
   static groundGuard = true
   /** Times the ground guard had to put this vehicle back on the surface. For tests and telemetry. */
   groundGuardHits = 0
+  private guarding = false
   private readonly guardNormal = new THREE.Vector3()
 
   /**
@@ -1299,7 +1278,13 @@ export abstract class Vehicle implements System {
     // The ground is the one under where the step began (#705): in a tunnel, its floor; on a hill,
     // the hill. A step that sinks into the hill is caught whatever lies under it.
     const ref = from.y + 0.25
-    const groundAt = (x: number, z: number) => this.groundUnder(x, ref, z)
+    let support = 'exterior'
+    const groundAt = (x: number, z: number) => {
+      if (!terrain.guardSupport) return this.groundUnder(x, ref, z)
+      const hit = terrain.guardSupport(x, ref, z)
+      support = hit.kind
+      return hit.kind === 'none' ? -Infinity : hit.y
+    }
     // Past the tile and its collider margin there is no ground to stand on: leave falling
     // off an unwrapped world to the respawn in `localSafety`.
     const reach = terrain.size * 0.5 + GUARD_EDGE
@@ -1331,7 +1316,10 @@ export abstract class Vehicle implements System {
     }
     const x = from.x + dx * lo, z = from.z + dz * lo
     const fv = this.forceScratch
-    fv.x = x; fv.y = groundAt(x, z) + GUARD_LIFT; fv.z = z
+    const after = groundAt(x, z) + GUARD_LIFT
+    if (!Number.isFinite(after)) return false
+    const before = to.y
+    fv.x = x; fv.y = after; fv.z = z
     b.setTranslation(fv, true)
     const n = terrain.normalAt(x, z, this.guardNormal), v = b.linvel()
     const into = v.x * n.x + v.y * n.y + v.z * n.z
@@ -1340,6 +1328,7 @@ export abstract class Vehicle implements System {
       b.setLinvel(fv, true)
     }
     this.groundGuardHits++
+    if (!this.guarding) reportRescue('underground', { x, z, before, after, support, local: this.isLocal })
     return true
   }
 
@@ -1351,6 +1340,7 @@ export abstract class Vehicle implements System {
     const rawT = this.state.translation()
     const kinematic = this.body.isKinematic()
     const moved = this.guardGround(rawT, kinematic)
+    this.guarding = moved
     this.prevPos.copy(this.currPos)
     this.prevQuat.copy(this.currQuat)
     const t = moved ? this.state.translation() : rawT
@@ -1697,9 +1687,13 @@ export abstract class Vehicle implements System {
     this.lastFlipTime = -Infinity
   }
 
+  /** Local reseats also break render history, even when the network sees no jump. */
+  reseatSeq = 0
+
   /** Teleport, clearing motion and interpolation history. */
   teleport(position: THREE.Vector3, heading = 0): void {
     if (!Number.isFinite(position.x + position.y + position.z)) return
+    this.reseatSeq++
     this.throttleGesture.reset()
     this.lastFlipTime = -Infinity
     this.landedThisStep = false

@@ -73,7 +73,7 @@ export const plain = band(.975, 0)
 function* atlas(): Generator<SliceStep, { skin: Uint8Array; light: Uint8Array }> {
   const skin = new Uint8Array(size * size * 4), light = new Uint8Array(skin.length)
   for (let y = 0; y < size; ++y) {
-    if (y && y % 64 === 0) yield
+    if (y && y % 16 === 0) yield
     const v = (y + .5) / size
     const bell = v >= .5 && v < .75
     const turn = bell ? (v - .51) / .23 : (v - .008) / .484
