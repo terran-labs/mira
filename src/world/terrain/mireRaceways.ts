@@ -66,18 +66,19 @@ export function meadow(data: TerrainData) {
   }
   const pad = data.spaceBases?.[0]?.featured
   function open(x: number, z: number, rx: number, rz: number, nearPad = false) {
+    const l = Math.floor((x + half - rx) / cell) - 1,
+      r = Math.floor((x + half + rx) / cell) + 1
+    const a = Math.floor((z + half - rz) / cell) - 1,
+      b = Math.floor((z + half + rz) / cell) + 1
+    if (l < 0 || r >= n || a < 0 || b >= n) return false
+    if (sum[b * n + r] - sum[b * n + l] !== sum[a * n + r] - sum[a * n + l]) return false
     if (pad && !nearPad) {
       const u = Math.abs(x-pad.x), v = Math.abs(z-pad.z)
       const a = Math.max(0, Math.min(u,size-u)-rx-cell)
       const b = Math.max(0, Math.min(v,size-v)-rz-cell)
       if (a*a+b*b < (58+cell)*(58+cell)) return false
     }
-    const l = Math.floor((x + half - rx) / cell) - 1,
-      r = Math.floor((x + half + rx) / cell) + 1
-    const a = Math.floor((z + half - rz) / cell) - 1,
-      b = Math.floor((z + half + rz) / cell) + 1
-    if (l < 0 || r >= n || a < 0 || b >= n) return false
-    return sum[b * n + r] - sum[b * n + l] === sum[a * n + r] - sum[a * n + l]
+    return true
   }
   open.room = (i: number, m: number) => {
     const left = i - m - 1,
@@ -250,59 +251,73 @@ export function planMire(data: TerrainData): MireCourse {
 
   // A pair of upright shale lips frames the drive out. Keep the gap
   // clear, including the grass between the driver's eye and both tips.
-  const gate = (tight: boolean) => {
-
+  // Prefer a full approach beyond the first 40 m of animal habitat.
+  // Each stone reserves 36 m for takeoff and another 19 m for clearance.
+  const gate = (tight: boolean, first = 100) => {
     const eye = height(pad.x, pad.z) + CHASE_STAND.up
     const bend = .75 * 1.772453850905516 / size // Default draw curvature, independent of client preferences.
     const target = tracks[0] ?? home
     if (!target) return
-    const vx = wrap(target.x-pad.x), vz = wrap(target.z-pad.z)
-    const mag = Math.max(1,length2D(vx,vz))
+    const vx = wrap(target.x - pad.x), vz = wrap(target.z - pad.z)
+    const mag = Math.max(1, length2D(vx, vz))
     let dx = 0, dz = -1, best = -Infinity
-    let pick: {x:number;z:number;dx:number;dz:number;dist:number} | undefined
-    const spread=tight?8:11
-    for (let i=0; i<48; i++) {
+    let pick: MireCourse['entrance']
+    const spread = tight ? 8 : 11
+    const last = first < 100 ? 98 : tight ? 220 : 164
+    for (let i = 0; i < 48; i++) {
       // Advance by one bearing of the arrival survey.
       const prev = dx
-      dx = dx*.9914448613738104 + dz*.13052619222005157
-      dz = dz*.9914448613738104 - prev*.13052619222005157
-      const line = (dx*vx+dz*vz)/mag
-      if (line*7+7 < best) continue
-      if (sight.some(b=>b.x*dx+b.z*dz>0 && Math.abs(b.x*dz-b.z*dx)<b.r+6)) continue
-      if (!laneDrives(height,pad,-dx,-dz,45)) continue
-      for(let dist=tight?54:72;dist<=(tight?220:164);dist+=tight?4:8){
-        const x=wrap(pad.x+dx*dist),z=wrap(pad.z+dz*dist)
-        const rx=20*Math.abs(dx)+21*Math.abs(dz),rz=20*Math.abs(dz)+21*Math.abs(dx)
-        if(tight ? !open(x-dx*6,z-dz*6,13,13,true) || used.some(q=>Math.abs(q.x-x)<q.rx+9 && Math.abs(q.z-z)<q.rz+9) : !free(x-dx*6,z-dz*6,rx,rz))continue
-        let margin=8
-        for(const side of [-spread,spread]){
-          const ex=x-dz*side,ez=z+dx*side
-          const t=height(ex,ez),toe=height(ex-dx*20,ez-dz*20)
-          if(Math.abs(t-toe)>(tight?6:3.5)){margin=-1; break}
-          const rise=Math.min(t+(tight?5.85:5.2),toe+8)-eye-(dist+CHASE_STAND.behind)*(dist+CHASE_STAND.behind)*bend
-          for(let a=-4;a<dist-14;a+=2){
-            const f=(a+CHASE_STAND.behind)/(dist+CHASE_STAND.behind)
-            const y=height(pad.x+dx*a-dz*f*side,pad.z+dz*a+dx*f*side)
-            if(y<.3){margin=-1;break}
-            margin=Math.min(margin,rise+(eye-y+(a+CHASE_STAND.behind)*(a+CHASE_STAND.behind)*bend)/f)
+      dx = dx * .9914448613738104 + dz * .13052619222005157
+      dz = dz * .9914448613738104 - prev * .13052619222005157
+      const line = (dx * vx + dz * vz) / mag
+      // Skip a bearing if it cannot win even at full tip clearance.
+      if (line * 7 + 5 - first * .035 <= best) continue
+      if (sight.some(b => b.x * dx + b.z * dz > 0 && Math.abs(b.x * dz - b.z * dx) < b.r + 6)) continue
+      if (!laneDrives(height, pad, -dx, -dz, 45)) continue
+      for (let dist = first; dist <= last; dist += tight ? 4 : 8) {
+        if (line * 7 + 5 - dist * .035 <= best) break
+        const x = wrap(pad.x + dx * dist), z = wrap(pad.z + dz * dist)
+        const rx = 20 * Math.abs(dx) + 21 * Math.abs(dz), rz = 20 * Math.abs(dz) + 21 * Math.abs(dx)
+        if (tight) {
+          if (!open(x - dx * 6, z - dz * 6, 13, 13, true)) continue
+          if (used.some(q => Math.abs(q.x - x) < q.rx + 9 && Math.abs(q.z - z) < q.rz + 9)) continue
+        } else if (!free(x - dx * 6, z - dz * 6, rx, rz)) continue
+        let margin = 8
+        const reach = dist + CHASE_STAND.behind
+        for (const side of [-spread, spread]) {
+          const ex = x - dz * side, ez = z + dx * side
+          const t = height(ex, ez), toe = height(ex - dx * 20, ez - dz * 20)
+          if (Math.abs(t - toe) > (tight ? 6 : 3.5)) { margin = -1; break }
+          const rise = Math.min(t + (tight ? 5.85 : 5.2), toe + 8) - eye - reach * reach * bend
+          for (let a = -4; a < dist - 14; a += 2) {
+            const ahead = a + CHASE_STAND.behind
+            const f = ahead / reach
+            const y = height(pad.x + dx * a - dz * f * side, pad.z + dz * a + dx * f * side)
+            if (y < .3) { margin = -1; break }
+            margin = Math.min(margin, rise + (eye - y + ahead * ahead * bend) / f)
           }
-          if(margin<.5)break
+          if (margin < .5) break
         }
-        if(margin<.5)continue
-        const score=line*7+Math.min(5,margin)-dist*.035
-        if(score>best){best=score;pick={x,z,dx,dz,dist}}
-        if(margin>2)break
+        if (margin < .5) continue
+        const score = line * 7 + Math.min(5, margin) - dist * .035
+        if (score > best) {
+          best = score
+          pick = { x, z, dx, dz, dist }
+        }
+        if (margin > 2) break
       }
     }
-    if(!pick)return
-    const p=pick
-    for(const side of [-spread,spread]){
-      slabs.push({x:p.x-p.dz*side,z:p.z+p.dx*side,dx:p.dx,dz:p.dz,
-        length:23,width:tight?9:11,rise:tight?6:side<0?5.4:6,variant:side<0?0:2,foot:0})
+    if (!pick) return
+    const p = pick
+    for (const side of [-spread, spread]) {
+      slabs.push({
+        x: p.x - p.dz * side, z: p.z + p.dx * side, dx: p.dx, dz: p.dz,
+        length: 23, width: tight ? 9 : 11, rise: tight ? 6 : side < 0 ? 5.4 : 6,
+        variant: side < 0 ? 0 : 2, foot: 0,
+      })
     }
     return p
   }
-
 
   // A row reserves both verges, the run-up and the landing past the last lip.
   for (let i = 0; i < 9000 && slabs.length < 28; i++) {
@@ -352,7 +367,7 @@ export function planMire(data: TerrainData): MireCourse {
     used.push({ x, z, rx, rz })
   }
   sharpen(data, open, used)
-  const entrance=gate(false)??gate(true)
+  const entrance = gate(false, 104) ?? gate(true) ?? gate(true, 54)
   if(entrance) slabs.unshift(...slabs.splice(-2))
   return { tracks, slabs, entrance, surface: new Uint8Array(n * n) }
 }
