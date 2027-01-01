@@ -355,12 +355,15 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
       const hs = Math.sqrt(vel.x * vel.x + vel.z * vel.z)
       const turn = hs > 1 && dist > 0 ? Math.abs(headingError(vel.x, vel.z, dx, dz)) : Math.PI
       const launchTurn = keepWings ? .55 : .3
-      const launchFloor = keepWings ? .55 : .7
+      // A low tow must already clear the loaded flight floor before
+      // opening the wings, or the crest scan immediately orders a climb.
+      const launchFloor = goal.lowPass ? .95 : keepWings ? .55 : .7
       const maxTurnDeg = keepWings ? 115 : tune.flightMaxTurn
       const minSpeed = keepWings ? 20 : 21
       const minHeight = rule ? Math.max(gearHeight * 2, rule.clearance * .5) : keepWings ? 8 : 10
       const minUp = keepWings ? .25 : .3
-      if (mode === 'launch' && hs > 17 && turn < launchTurn && height > flightAltitude * launchFloor && up.y > .8) { mode = 'flight'; gammaIntegral = 0; trackHx = NaN; trackTurn = 0 }
+      const takeoffSpeed = goal.lowPass ? minSpeed + 1 : 17
+      if (mode === 'launch' && hs > takeoffSpeed && turn < launchTurn && height > flightAltitude * launchFloor && up.y > .8) { mode = 'flight'; gammaIntegral = 0; trackHx = NaN; trackTurn = 0 }
       else if (mode === 'flight' && (speedNow < minSpeed || height < minHeight || up.y < minUp || turn > maxTurnDeg * DEG)) mode = 'launch'
     }
     input.special = mode === 'flight'
@@ -370,6 +373,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
       // Hover flat out toward the goal and climb, so the wings open above stall speed.
       hoverGoal.x = goal.x; hoverGoal.z = goal.z; hoverGoal.speed = 30; hoverGoal.altitude = flightAltitude; hoverGoal.stopWithin = undefined; hoverGoal.tow = goal.tow
       hoverGoal.heightRule = rule
+      hoverGoal.lowPass = goal.lowPass
       hoverControl(hoverGoal, input, dt, dist, height, groundHere, true)
     } else if (escaping) {
       const edx = escapeGoal.x - pos.x, edz = escapeGoal.z - pos.z
@@ -488,7 +492,9 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
       cachedMaxTilt = tune.maxTilt
       cachedMaxTiltTan = Math.tan(cachedMaxTilt * DEG)
     }
-    const maxTiltTan = braking && tune.brakeTilt > tune.maxTilt ? Math.tan(tune.brakeTilt * DEG) : cachedMaxTiltTan
+    // A normal 22 degree hover lean balances drag below winged flight speed.
+    const launchTilt = launching && goal.lowPass ? Math.tan(32 * DEG) : cachedMaxTiltTan
+    const maxTiltTan = braking && tune.brakeTilt > tune.maxTilt ? Math.tan(tune.brakeTilt * DEG) : launchTilt
     const aMax = g * maxTiltTan * (recovering ? 0 : lowFactor)
     const aSq = ax * ax + az * az
     if (aSq > aMax * aMax) { const s = aMax / Math.max(Math.sqrt(aSq), 1e-6); ax *= s; az *= s }

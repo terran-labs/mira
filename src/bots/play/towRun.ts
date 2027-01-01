@@ -95,6 +95,7 @@ export class TowRun {
       // The pilot scales the winged cruise request down under a tow.
       goal.speed = goal.matchSpeed = 48
     } else {
+      goal.tow = skim
       goal.speed = Math.min(skim ? 40 : 34, Math.sqrt(18 * room))
     }
     return goal

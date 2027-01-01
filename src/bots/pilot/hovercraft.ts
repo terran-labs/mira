@@ -165,7 +165,7 @@ export function createHovercraftPilot(vehicle: Vehicle, terrain: Terrain, world?
       const sub = vehicle.wingsOpen
       subCooldown = sub === wasSub ? Math.max(0, subCooldown - dt) : tune.subCooldown
       wasSub = sub
-      const throughWater = stop === undefined && !status.flipped && backOff <= 0 && goal.speed > 0
+      const throughWater = !goal.tow && stop === undefined && !status.flipped && backOff <= 0 && goal.speed > 0
       if (sub) {
         const surface = waterSurface(p.x, p.z)
         const depth = surface - p.y

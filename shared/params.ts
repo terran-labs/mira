@@ -138,7 +138,7 @@ export function defineParam<T extends ParamValue>(def: ParamDef<T>): Param<T> {
 }
 
 export const reyVehicleAimAssist = defineParam<boolean>({
-  id: 'rey.vehicleAimAssist', label: 'Rey vehicle grapple aim assist', group: 'Input', scope: 'client', default: true,
+  id: 'input.reyVehicleAimAssist', label: 'Rey vehicle grapple aim assist', group: 'Input', scope: 'client', default: true,
 })
 
 export const waterRippleIsotropic = defineParam<boolean>({

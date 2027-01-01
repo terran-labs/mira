@@ -3,6 +3,7 @@ import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { flashSwitches } from '../../src/core/flashSwitches'
 import { buildTree } from '../../src/ui/inspector/model'
+import { canShowProjectSetting } from '../../src/vehicles/available'
 import type { Game } from '../../src/core/Game'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { Bungee, type BungeeVehicle, type CordWire } from '../../src/gear/bungee/Bungee'
@@ -305,7 +306,8 @@ it('does not lock through a solid wall or pull the hook through one that enters 
 })
 
 it('puts the default-on switch in personal Controls and keeps manual, out of cone and distant shots raw', ({ onTestFinished }) => {
-  const id = 'rey.vehicleAimAssist'
+  const id = 'input.reyVehicleAimAssist'
+  expect(canShowProjectSetting(id)).toBe(true)
   const control = params.get(id)!
   const before = control.value
   onTestFinished(() => { params.set(id, before) })

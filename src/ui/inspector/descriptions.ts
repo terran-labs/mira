@@ -113,7 +113,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'camera.mode': 'Where you watch from: orbiting the vehicle, riding on the vehicle, from a fixed spot, or flying free.',
   'camera.autoFollow': 'In Orbit mode, gently recenter behind your travel direction while driving. Turn off to hold a fixed compass angle while you drive.',
   'camera.autoDelay': 'Seconds to hold your manual angle after looking around before auto-follow gently recenters behind your travel direction.',
-  'rey.vehicleAimAssist': 'Point Rey’s wrist at a nearby vehicle’s tow hitch and guide his grapple to it. Turn off for manual aim.',
+  'input.reyVehicleAimAssist': 'Point Rey’s wrist at a nearby vehicle’s tow hitch and guide his grapple to it. Turn off for manual aim.',
   'camera.sensitivity': 'How far the view turns for each movement of the mouse.',
   'camera.unifiedOrbit': 'Uses one ceiling-aware smart spring-arm across hills, cliffs, caves, underwater, and structures, with a tight roof-hugging aim reticle that keeps tires in view. 0 keeps the shipped camera; 1 enables the unified camera.',
   'camera.maxArmLift': 'Highest vertical lift in metres the unified orbit camera uses to clear a hill or cliff before pulling smoothly inward along the arm.',
