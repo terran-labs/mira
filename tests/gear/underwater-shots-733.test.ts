@@ -62,6 +62,8 @@ function world(hooks: Partial<LaserHooks> = {}, sea: (x: number, z: number) => n
 
 const shot = (o: V3, d: V3, red: boolean): ShotInfo => ({ id: 1, o, d, boost: 0, t: 0, ...(red ? { k: 'red' as const } : {}) })
 const speedOf = (v: THREE.Vector3) => v.length()
+const isComet = (obj: THREE.Object3D) => obj instanceof THREE.Mesh
+  && !Array.isArray(obj.material) && obj.material.name === 'gear underwater comet'
 
 describe('the surfacing rule', () => {
   it('finds where a rising flight leaves the water, and is null for one that stays under', () => {
@@ -81,6 +83,38 @@ describe.each([false, true])('a shot under water (Thunder: %s)', (red) => {
   const waterSpeed = () => (red ? bigRedWaterSpeed.value : laserWaterSpeed.value)
   const airSpeed = () => (red ? bigRedSpeed.value : laserSpeed.value)
 
+  it('keeps the last wet frame soft and grows the beam from the exit, even between steps (#1836)', () => {
+    const w = world()
+    const { lasers } = w
+    try {
+      // Half a wet step from the surface. The first physics tick ends at the crossing.
+      const rise = 0.6 * waterSpeed() * FIXED_DT
+      lasers.spawn(SHOOTER, shot([0, SEA() - rise / 2, 0], [0, 0.6, -0.8], red))
+      w.run(1)
+      const exit = lasers.shotState(SHOOTER, 1)!
+      expect(exit.under).toBe(false)
+      for (const alpha of [0, 0.5, 1]) {
+        lasers.update(FIXED_DT, alpha)
+        expect(lasers.drawnSpan(SHOOTER, 1)).toBeNull()
+        expect(w.scene.children.some(o => isComet(o) && o.visible && trackedAcrossWater().get(o) === 'below')).toBe(true)
+      }
+      w.run(1)
+      let length = 0
+      for (const alpha of [0.25, 0.5, 1]) {
+        lasers.update(FIXED_DT, alpha)
+        const { tail, head } = lasers.drawnSpan(SHOOTER, 1)!
+        expect(tail.distanceTo(exit.pos)).toBeLessThan(1e-5)
+        expect(head.y).toBeGreaterThan(exit.pos.y)
+        expect(head.distanceTo(tail)).toBeGreaterThan(length)
+        length = head.distanceTo(tail)
+      }
+      // A free bolt must eventually leave the waterline behind.
+      w.run(Math.ceil(40 / (airSpeed() * FIXED_DT)))
+      lasers.update(FIXED_DT, 1)
+      expect(lasers.drawnSpan(SHOOTER, 1)!.tail.y).toBeGreaterThan(exit.pos.y)
+    } finally { lasers.dispose() }
+  })
+
   it('draws one continuous glow during flight and removes it on exit without leaving beads', () => {
     const w = world()
     w.lasers.spawn(SHOOTER, shot([0, -3, 0], [0, 0.6, -0.8], red))
@@ -89,8 +123,6 @@ describe.each([false, true])('a shot under water (Thunder: %s)', (red) => {
       w.run(1)
       w.lasers.update(FIXED_DT, 1)
     }
-    const isComet = (obj: THREE.Object3D) => obj instanceof THREE.Mesh
-      && !Array.isArray(obj.material) && obj.material.name === 'gear underwater comet'
     const comets = w.scene.children.filter(isComet)
     expect(comets).toHaveLength(1)
     expect(comets[0].visible).toBe(true)

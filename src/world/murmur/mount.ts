@@ -5,6 +5,7 @@ import { worldLavaAltitude } from '../../../shared/params'
 import { isBotId } from '../../../shared/protocol'
 import { nearestImage, wrapCoord } from '../../../shared/wrap'
 import type { Game, System } from '../../core/Game'
+import type { Environment } from '../Environment'
 import type { TerrainData } from '../terrain/generate'
 import { LOOK_MARS } from '../terrain/marsRegolith'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
@@ -25,7 +26,17 @@ export interface MurmurVehicle {
   }
 }
 
+type Light = Pick<Environment, 'sunColor' | 'lightDirection' | 'hemiSky'>
+
+/** Diffuse irradiance on a level back. The key follows the sun or moon.
+ * Leave the air and exposure to the same scene passes as the hill. */
+export function featherLight(out: THREE.Color, light: Light): THREE.Color {
+  const key = Math.max(0, light.lightDirection.y)
+  return out.copy(light.sunColor).multiplyScalar(key).add(light.hemiSky).multiplyScalar(1 / Math.PI)
+}
+
 export interface MurmurGameHooks {
+  light: Light
   /** The generated world in play, or null before one exists. */
   data(): TerrainData | null
   /** Ground height at a point of the world in play. */
@@ -59,7 +70,7 @@ export function mountMurmur(game: Game, hooks: MurmurGameHooks): System {
 
 function marsFlock(game: Game, hooks: MurmurGameHooks, world: TerrainData): System {
   const home = habitat(world, hooks.heightAt, worldLavaAltitude.value)
-  const flight = new Flight(home, MURMUR_CAPACITY, waterTime(), hooks.heightAt)
+  const flight = new Flight(home, MURMUR_CAPACITY, waterTime(), hooks.heightAt, worldLavaAltitude.value)
   const g = birdGeometry()
   g.instanceCount = 0
   const buffers = flight.controls.map((array, i) => {
@@ -72,6 +83,10 @@ function marsFlock(game: Game, hooks: MurmurGameHooks, world: TerrainData): Syst
   const mat = new THREE.MeshBasicNodeMaterial({
     side: THREE.DoubleSide, transparent: true, depthWrite: false, forceSinglePass: true,
   })
+  // Opt out of the air volume shortcut for basic materials. The scene fog
+  // will evaluate the same per-fragment atmosphere as the neighbouring rock.
+  mat.userData.airVolume = false
+  const light = uniform(featherLight(new THREE.Color(), hooks.light))
   const centre = uniform(new THREE.Vector3())
   const weights = uniform(new THREE.Vector4()), velocity = uniform(new THREE.Vector4())
   const flap = uniform(new THREE.Vector2()), span = uniform(1)
@@ -80,7 +95,8 @@ function marsFlock(game: Game, hooks: MurmurGameHooks, world: TerrainData): Syst
     .add(points[2].mul(v.z)).add(points[3].mul(v.w))
   const bird = blend(weights)
   setWings(mat, centre.add(bird.xyz), blend(velocity).xyz.add(vec3(.0001, 0, 0)),
-    bird.w, attribute('wingPhase', 'float'), flap, span, float(1))
+    bird.w.max(0), attribute('wingPhase', 'float'), flap, span, float(1),
+    { rest: bird.w.negate().max(0), light })
 
   const mesh = new THREE.Mesh(g, mat)
   mesh.name = 'murmur'
@@ -133,6 +149,7 @@ function marsFlock(game: Game, hooks: MurmurGameHooks, world: TerrainData): Syst
   return {
     precompileMeshes: () => [mesh],
     renderUpdate: dt => {
+      featherLight(light.value, hooks.light)
       if (game.isPaused) return
       const time = waterTime()
       const changed = flight.advance(dt, time, visitor, drawing, murmurDrawingLength.value)

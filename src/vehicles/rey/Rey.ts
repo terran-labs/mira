@@ -528,6 +528,17 @@ export class Rey extends Vehicle {
     }
   }
 
+  /** Latch the same control as a manual mount, leaving the next press free to dismount. */
+  onVehicleGrapple(anchor: THREE.Vector3, velocity: THREE.Vector3): void {
+    const controls = this.game.input
+    if (!this.isLocal || this.zorbed || controls.state.zorb) return
+    if (!controls.state.special) controls.pressSpecial()
+    // The first pull comes a step later. Keep a midair mount from opening the
+    // glider in that gap and let the normal pose blend swing it down to his boots.
+    this.gliderOpen = false
+    this.onWakeboardTow(anchor.x, anchor.y, anchor.z, velocity.x, velocity.y, velocity.z, 0, true)
+  }
+
   /**
    * Called by `Bungee.ts` while Rey is tethered to another vehicle or anchor so his hoverboard
    * engages responsive wakeboarding carving, stern-wake ramp detection, and tow damping.
@@ -660,6 +671,8 @@ export class Rey extends Vehicle {
       else this.waveTimer = Math.max(0, this.waveTimer - dt)
       this.waving = this.waveTimer > 0
     }
+    // Distant remote riders are kinematic, but their tow still expires on release.
+    if (this.towTimer > 0) this.towTimer = Math.max(0, this.towTimer - dt)
     if (kinematic || this.zorbed) {
       this.ledge.reset()
       this.grab.reset()
@@ -699,7 +712,6 @@ export class Rey extends Vehicle {
     const m = REY_MASS
 
     if (this.jumpCooldown > 0) this.jumpCooldown = Math.max(0, this.jumpCooldown - dt)
-    if (this.towTimer > 0) this.towTimer = Math.max(0, this.towTimer - dt)
     if (this.autoBoardTimer > 0) this.autoBoardTimer = Math.max(0, this.autoBoardTimer - dt)
     if (this.wasGlidingTimer > 0) this.wasGlidingTimer = Math.max(0, this.wasGlidingTimer - dt)
     if (this.crouchPulse > 0) this.crouchPulse = Math.max(0, this.crouchPulse - dt * 3.5)
@@ -1674,6 +1686,7 @@ export class Rey extends Vehicle {
 
   /** A remote copy is gliding when its rider holds jump while sinking well clear of the surface. */
   private remoteGliding(x: number, y: number, z: number, vy: number): boolean {
+    if (this.towTimer > 0 && this.towIsVehicle) return false
     if (!(this.input.brakes || this.input.z > 0.25) || !(vy < -0.4)) return false
     const ground = this.terrain.heightAt?.(x, z) ?? 0
     const liquid = this.terrain.liquidHeightAt?.(x, z, y) ?? -Infinity

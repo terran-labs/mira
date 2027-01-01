@@ -38,9 +38,13 @@ AGENTS.md and ops/PROTOCOL.md section 4.
 | `work [--hours H] [--memory GiB]` | Runs jobs for H hours, then finishes what is running |
 | `drain` | The worker starts nothing more and ends with its last job |
 
-Two things no capture on Nexus can do. WebKit crashes there: use `--away`. And the headless Chromium that captures run in
-refuses pointer lock, on the M5 as well, so a check that needs it (`cursor`, `gear-wired`) fails there on every commit.
-Run such a check with the installed Google Chrome.
+WebKit crashes on Nexus. Use `--away` for WebKit.
+
+On Nexus, `nexus-chrome-exec` normally starts Chromium's headless shell for the Chrome channel.
+The shell refuses pointer lock. For a check that needs it, set `NEXUS_FULL_CHROME=1` on that browser
+launch to run full Chromium headlessly, as `gear-wired` does for desktop. For a standalone check
+such as `cursor`, set it on the command. Keep the shell for other checks because full Chromium
+can crash when a page closes without a window server.
 
 **A capture starts only with its room server.** The dev server starts one beside itself, and it answers within a second.
 Three times on 24 December 2026 it never did and printed nothing, and one of those captures waited 150 seconds for a page
