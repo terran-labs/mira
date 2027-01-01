@@ -238,6 +238,7 @@ const clamp=T.MathUtils.clamp
 export function effectNoise(i:number){let n=Math.imul(i+1,0x45d9f3b);n=Math.imul(n^(n>>>16),0x45d9f3b);return ((n^(n>>>16))>>>0)/4294967296}
 const wheelLaid:WheelMark={alpha:0,dim:1,keep:1,width:1,life:1,tread:0,seabed:0,tint:0,wet:false}
 const dustColor=new T.Color(.48,.27,.12),markColor=new T.Color(),blendedMarkColor=new T.Color(),groundDust=new T.Color(),puffDust=new T.Color(),splashColor=new T.Color()
+const packedPowder=new T.Color(1.28,1.42,1.64)
 const dustRgb:RGB=[0,0,0]
 /** The tank's two tracks: half the distance between them, metres, and their mark's width. */
 const TANK_TRACK_X=1.05,TANK_MARK_WIDTH=.8
@@ -1700,6 +1701,10 @@ class VehicleEffects {
             const marsPlume=marsReal&&src.surface===kind&&(kind==='dust'||kind==='track'||kind==='sand')
             const ds=src.style,amount=src.amount
             groundDust.setRGB(src.rgb[0],src.rgb[1],src.rgb[2])
+            // Glacial tracks use dark road albedo. The crystals kicked off them
+            // still catch the twilight sky. Keep the packed surface's own spray rate.
+            const snowLight=look===LOOK_GLACIAL&&src.surface==='track'?headlightLevel(w.game.scene):0
+            if(snowLight>0)groundDust.lerp(packedPowder,snowLight)
             const speedFactor=clamp((speed-2.5)/13,0,1)
             const slipFactor=clamp((slip-.8)*.14,0,.55)
             const effAmount=amount*(speedFactor*.65+speedFactor*speedFactor*.35+slipFactor)
@@ -1716,7 +1721,7 @@ class VehicleEffects {
               puffDust.setRGB(groundDust.r*toneJitter,groundDust.g*toneJitter,groundDust.b*toneJitter)
               at.copy(wp).addScaledVector(normal,birthSize*.25)
               velocity.set(raw.x*-.18+(w.noise()-.5)*spread,ds.rise*riseScale,raw.z*-.18+(w.noise()-.5)*spread)
-              w.dust.emit(at,velocity,life,birthSize,grow,puffDust)
+              w.dust.emit(at,velocity,life,birthSize,grow,puffDust,0,snowLight>0)
             }
           }
         }
