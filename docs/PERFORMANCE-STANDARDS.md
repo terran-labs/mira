@@ -945,7 +945,9 @@ the existing dust ring, its covered warmup and both water halves. Each contact e
 most 12 samples per update. Overlapping samples cost fill and can displace older dust
 sooner in a crowd. The existing birth size carries a sign bit for powder. Multi-octave
 dust adds one procedural value noise sample for nearby snow, fading the detail out by
-50 m. The effect adds no texture, material, draw batch or pass. Frame cost on desktop
+50 m. One shared uniform supplies exposure-adjusted sky fill and headlight bounce
+for powder at dusk. Lamp bounce fades with particle age. Daylight skips both terms.
+The effect adds no texture, material, draw batch or pass. Frame cost on desktop
 and phone has not been measured.
 
 Blowing snow on Glacial and snowy Alpine ground (#1291, `weather.spindrift`) uses one
