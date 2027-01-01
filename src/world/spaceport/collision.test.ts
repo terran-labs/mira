@@ -3,6 +3,24 @@ import { createWorld, initPhysics, RAPIER } from '../../core/physics'
 import { portCollision } from './collision'
 import { canonical, portSite } from './site'
 
+it('leaves no invisible pad or tower on a cancelled town visit', async () => {
+  await initPhysics()
+  const world = createWorld(0)
+  const site = portSite({ x: -656, y: 10, z: 564 }, .31, 2048, { x: -588, y: 4, z: -736 }, 140)
+  try {
+    for (const finish of [false, true]) {
+      const port = portCollision(world, site, true)
+      if (finish) port.stand()
+      world.step()
+      const origin = canonical(site, { ...site.town, y: site.town.y + .5 })
+      const hit = world.castRay(new RAPIER.Ray(origin, { x: 0, y: -1, z: 0 }), 2, true)
+      expect(Boolean(hit)).toBe(finish)
+      port.dispose()
+      expect(world.colliders.len()).toBe(0)
+    }
+  } finally { world.free() }
+})
+
 it('keeps both lanes clear and never closes a stationary hull around a passing vehicle', async () => {
   await initPhysics()
   const world = createWorld(0)
