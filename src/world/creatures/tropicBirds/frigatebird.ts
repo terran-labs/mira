@@ -1,6 +1,7 @@
 import { Vector3, type Group } from 'three/webgpu'
 import { color, joint, mix, Sculpt, sides, smooth, type Coat } from '../worldFauna/sculpt'
 import { fixed, strand } from '../worldFauna/skin'
+import { farStart, nearEnd } from '../nearFloor'
 
 const ink = color(0x121322), slate = color(0x31374a), green = color(0x245052)
 const black = color(0x090b14), horn = color(0xc5c4b9), wine = color(0x641e2e), red = color(0xd74138)
@@ -47,6 +48,12 @@ function sail(root: Group, breast: Group, s: Sculpt, side: number) {
     // The wrist trails the arm through each reversal and yields on recovery.
     wrist.rotation.set(side * (.56 * stroke - .65 * lag), -side * .13 * Math.max(0, stroke - lag), 0, 'YXZ')
   }
+}
+
+/** Apply the floor after projecting into pixels, even on a short canvas. */
+export function frigatebirdLevel(distance: number, scale: number, mobile: boolean) {
+  const near = nearEnd((mobile ? 8 : 22) * scale)
+  return distance <= near ? 0 : distance < farStart(near, (mobile ? 20 : 45) * scale) ? 1 : 2
 }
 
 /** The flight circles carry the root. Only the joints and their shared skin live here. */
@@ -119,7 +126,7 @@ export function frigatebird(ctx: Coat, root: Group, bird: number) {
     pouch.scale.set(.51 + .49 * breath, .15 + .85 * breath, .45 + .55 * breath)
   }
   return {
-    span: 2.3, near: ctx.mobile ? 8 : 22, mid: ctx.mobile ? 20 : 45, pose,
+    span: 2.3, levelAt: (distance: number, scale: number) => frigatebirdLevel(distance, scale, ctx.mobile), pose,
     fit: [0, .37, 1.02, 13].map(t => () => pose(t - (t === 13 ? 0 : 7 * bird))),
   }
 }

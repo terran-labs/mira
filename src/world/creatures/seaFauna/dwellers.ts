@@ -22,7 +22,8 @@ import { drain, type SliceStep } from '../../../core/sliced'
 import { perlin } from '../../terrain/noise'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { GroundShade } from '../groundShade'
-import type { SeaStage } from './family'
+import { HERO_NEAR } from '../nearFloor'
+import { fromEye2, levelAt, type SeaFrame, type SeaStage } from './family'
 import { VISIT_STILL_SPEED } from '../../../../shared/creatureEvents'
 import { isBotId } from '../../../../shared/protocol'
 import { wrapCoord } from '../../../../shared/wrap'
@@ -49,8 +50,9 @@ export const EEL_COLONIES = 3
 export const EELS_IN_COLONY = 36
 
 /** Distances (metres, before fauna.range) each is drawn near, middle, and at all (#1738). */
-export const OCTOPUS_NEAR = 18
+export const OCTOPUS_NEAR = HERO_NEAR
 const OCTOPUS_MID = 34
+export const octopusLevel = (frame: SeaFrame, d2: number) => levelAt(frame, d2, OCTOPUS_NEAR, OCTOPUS_MID)
 export const OCTOPUS_FAR = 70
 export const EEL_NEAR = 16
 const EEL_MID = 34
@@ -355,8 +357,7 @@ export class ReefDwellers {
     const sea = plans.bed, size = view.size, invSize = 1 / size, reach = view.reach
     const vx = view.x, vy = view.y, vz = view.z
     const octFar2 = (OCTOPUS_FAR * reach) ** 2
-    const octMid2 = (OCTOPUS_MID * reach) ** 2
-    const octNear2 = (OCTOPUS_NEAR * reach) ** 2
+    const frame = { t, dt, now: t, view, bodies, people: crowd, vehicles: drivers }
 
     let anyOctopus = false
     if (this.shadeDirty) this.shade.begin()
@@ -404,8 +405,6 @@ export class ReefDwellers {
         shadeBegun = true
         for (let prev = 0; prev < i; prev++) this.layShade(prev, this.octopuses[prev])
       }
-      const level = d2 > octMid2 ? 2 : d2 > octNear2 ? 1 : 0
-      o.root.userData.level = o.den.userData.level = level
       o.den.position.set(denX, d.y, denZ)
       // The octopus needs its den's heading even before the deferred sculpt.
       if (o.seated !== d) {
@@ -444,6 +443,10 @@ export class ReefDwellers {
         }
       }
       poseOctopus(o.root, o.joints, pose, d, t, o.x, o.z, 1 - away, bed, o.visitor)
+      // Keep the two shapes together even when the octopus walks closer than its den.
+      const p = o.root.position
+      const level = octopusLevel(frame, Math.min(d2, fromEye2(frame, p.x, p.y, p.z)))
+      o.root.userData.level = o.den.userData.level = level
       this.layShade(i, o)
       // Dens and routes are on clear sand. A nearby shelf and exposed rock
       // darken the dapples slowly, even if the nearest coral suddenly changes.

@@ -1,4 +1,5 @@
 import { buildResident, nearArrival } from '../residentBuild'
+import { farStart, nearEnd } from '../nearFloor'
 import * as T from 'three/webgpu'
 import { attribute, cameraPosition, fract, normalView, positionViewDirection, positionWorld, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
@@ -81,6 +82,14 @@ function birdCoats(mobile: boolean) {
 
 /** Metres the walk and the flight reach from the middle of the bank. */
 const BANK_REACH = 25
+
+export function fireBirdLevel(d2: number, flyer: boolean, mobile: boolean, range: number, detail: number) {
+  const scaled = (mobile ? 4.6 : 7) * range * (flyer ? 1.9 : 1)
+  const far = scaled * (detail ? 4 : 2.8)
+  if (!flyer) return d2 < scaled ** 2 ? 0 : d2 < far ** 2 ? 1 : 2
+  const near = nearEnd(scaled)
+  return d2 <= near ** 2 ? 0 : d2 < farStart(near, far) ** 2 ? 1 : 2
+}
 
 /** Only three specks and a ground shade go into the covered entry, or after it where the bank is far. The full birds wait for play. */
 export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: ReturnType<typeof birdFrames>) {
@@ -242,10 +251,9 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
       bird.animate(time)
       const {root,flyer} = bird
       const d = view.distanceToSquared(root.position)
-      const near = (mobile ? 4.6 : 7)*range*(flyer ? 1.9 : 1)
       root.visible = visible && d < (wingRange*range*(flyer ? 1 : .55))**2
       if (root.visible) bird.light(dt)
-      root.userData.level = d < near*near ? 0 : d < (near*(faunaDetail.value ? 4 : 2.8))**2 ? 1 : 2
+      root.userData.level = fireBirdLevel(d, flyer, mobile, range, faunaDetail.value)
     }
     if (dt>0) {
       moving.length = 0
