@@ -45,7 +45,7 @@ import {
 import { drapeCord, type CordSurface } from './drape'
 import { PHASE_WRAP, SLACK_RGB, TAUT_RGB, TETHER_SEGMENTS, TetherLook, paintGlow, reducedMotion, tetherColor } from './tether'
 import { HeldFire } from '../heldFire'
-import { curveAttachment } from '../../world/curve'
+import { curveAttachment, curveOffset, horizonState } from '../../world/curve'
 import { HITCH_FALLBACK, NOSE_FALLBACK, NOSE_LEVER, noseWorld, pointVelocity, pullPoint, towHitchWorld } from '../nose'
 
 type Vec3 = [number, number, number]
@@ -185,8 +185,8 @@ export type CordRelease = 'released' | 'unhooked' | 'severed' | 'snapped' | 'tim
 
 interface Hook {
   pos: THREE.Vector3
-  prev: THREE.Vector3
   vel: THREE.Vector3
+  age: number
   travelled: number
   skipped: Set<number>
 }
@@ -222,9 +222,11 @@ interface Cord {
   since: number
   /** Game time this cord was last heard of, for another player's (UNHEARD). */
   heardAt: number
-  /** For drawing: last pull and reduced mass, and a twang that decays. */
+  /** For drawing: last pull, reduced mass and the free fall of the slack midpoint. */
   pull: number
   mass: number
+  drop: number
+  dropSpeed: number
   twang: number
   /** For drawing: +1 when the pull carries the owner toward the far end, -1 the far end toward the owner. */
   flow: number
@@ -317,7 +319,6 @@ export const BUNGEE_MUZZLE_UP = 1.1
 export const BUNGEE_MUZZLE_AHEAD = 1.2
 /** Straight ahead aim tilts up this much (radians) so a free cursor still reaches ledges. */
 const LIFT = 0.12
-const UP = new THREE.Vector3(0, 1, 0)
 const DOUBLE_TAP = 0.35
 const RESEND = 2
 /**
@@ -524,8 +525,6 @@ export class Bungee implements System {
   private readonly maglevDelta = { x: 0, y: 0, z: 0 }
   private readonly maglevAngvel = { x: 0, y: 0, z: 0 }
   private readonly impulseScratch = { x: 0, y: 0, z: 0 }
-  private sinPiN = 0
-  private sinPiTable = new Float32Array(0)
 
   private readonly shortScratch: CordTuning = { omega: 0, zeta: 0, maxAccel: 0 }
   private readonly sharkTuningScratch: CordTuning = { omega: 0, zeta: 0, maxAccel: 0 }
@@ -576,7 +575,7 @@ export class Bungee implements System {
       me.rig.getGrappleMuzzleWorld(aim.o, at)
       if (hit && at.distanceToSquared(aim.o) > .01) aim.d.subVectors(at, aim.o).normalize()
     }
-    const vel = aim.d.clone().multiplyScalar(bungeeHookSpeed.value)
+    const vel = this.launchVelocity(aim.o, aim.d, me.body, new THREE.Vector3())
     this.startHook(this.hooks.self(), aim.o, vel)
     this.stats.launched++
     this.hooks.cue?.('bungeeLaunch', aim.o)
@@ -720,14 +719,14 @@ export class Bungee implements System {
       this.remove(from)
       if (!wire.o.every(Number.isFinite) || !wire.d.every(Number.isFinite)) return
       const dLenSq = wire.d[0] * wire.d[0] + wire.d[1] * wire.d[1] + wire.d[2] * wire.d[2]
-      if (!(dLenSq > 1e-6)) return
+      if (!(dLenSq > 1e-6) || !Number.isFinite(dLenSq)) return
       const o = this.nearest(new THREE.Vector3(...wire.o))
       const c = this.startHook(from, o, new THREE.Vector3(...wire.d))
       // Replay the flight it missed, but never let a remote hook decide what it caught: the
       // owner does, and says so with an 'on'.
       const hook = c.hook!
-      hook.pos.addScaledVector(hook.vel, Math.min(1, Math.max(0, age)))
-      hook.prev.copy(hook.pos)
+      const dt = Number.isFinite(age) ? THREE.MathUtils.clamp(age, 0, 1) : 0
+      hook.travelled = this.advanceHook(hook, dt)
       return
     }
     if (!this.plausible(from, wire)) { this.remove(from); return }
@@ -1004,7 +1003,7 @@ export class Bungee implements System {
 
   private startHook(owner: number, o: THREE.Vector3, vel: THREE.Vector3): Cord {
     const c = this.makeCord(owner)
-    c.hook = { pos: o.clone(), prev: o.clone(), vel: vel.clone(), travelled: 0, skipped: new Set() }
+    c.hook = { pos: o.clone(), vel: vel.clone(), age: 0, travelled: 0, skipped: new Set() }
     return c
   }
 
@@ -1013,7 +1012,7 @@ export class Bungee implements System {
     const ownerVehicle = this.hooks.vehicleOf(owner)
     const c: Cord = {
       owner, hook: null, to: null, toEnd: 'hitch', fromEnd: 'hitch', at: null, normal: new THREE.Vector3(0, 1, 0), rest: 0, since: this.game.time, heardAt: this.game.time,
-      pull: 0, mass: 1, twang: 0, flow: 1, phase: 0, paint: { body: '', accent: '', rgb: [...TAUT_RGB] }, slot: this.look.takeCord(),
+      pull: 0, mass: 1, drop: 0, dropSpeed: 0, twang: 0, flow: 1, phase: 0, paint: { body: '', accent: '', rgb: [...TAUT_RGB] }, slot: this.look.takeCord(),
       drawn: null, drawnRgb: [...SLACK_RGB],
       maglevA: createZorbMaglevState(),
       maglevB: createZorbMaglevState(),
@@ -1069,17 +1068,14 @@ export class Bungee implements System {
       h.pos.x = nearestImage(h.pos.x, ref.x, size)
       h.pos.z = nearestImage(h.pos.z, ref.z, size)
     }
-    h.prev.copy(h.pos)
-    const speed = h.vel.length()
-    const dist = speed * dt
-    const dir = speed > 0 ? this.flyDir.copy(h.vel).multiplyScalar(1 / speed) : this.flyDir.set(0, 0, 0)
+    const from = this.flyFrom.copy(h.pos)
+    const dist = this.advanceHook(h, dt)
     const mine = c.owner === this.hooks.self()
     // Only the owner decides what its hook catches; a relayed hook just flies for show until
     // the owner's 'on' or 'off' arrives.
-    const hit = mine ? this.castHook(h.pos, dir, dist, owner.body, h.skipped) : null
+    const hit = mine ? this.castHook(from, this.flyDir, dist, owner.body, h.skipped) : null
     h.travelled += dist
     if (!hit) {
-      h.pos.addScaledVector(dir, dist)
       if (h.travelled > bungeeLength.value * (mine ? 1 : 1.5)) {
         // A miss: the hook sails on with its cord (letGo makes the effect for our own).
         if (mine) this.letGo('released')
@@ -1155,7 +1151,67 @@ export class Bungee implements System {
   }
 
   private readonly ctrlCom = new THREE.Vector3()
+  private readonly flyFrom = new THREE.Vector3()
   private readonly flyDir = new THREE.Vector3()
+
+  private gravity(): number {
+    const y = this.game.world.gravity?.y
+    return Number.isFinite(y) ? Math.max(0, -y) : worldGravity.value
+  }
+
+  /** Keep the crosshair and scripted shots on their target. Solve the lower arc
+   * at the configured muzzle speed. Open sky or out of reach keeps the raw aim. */
+  private launchVelocity(o: THREE.Vector3, d: THREE.Vector3, body: RAPIER.RigidBody, out: THREE.Vector3) {
+    const speed = bungeeHookSpeed.value, g = this.gravity()
+    out.copy(d).multiplyScalar(speed)
+    if (!g) return out
+    const hit = this.castHook(o, d, bungeeLength.value, body)
+    if (!hit) return out
+    const r2 = hit.point.distanceToSquared(o)
+    const k = speed * speed - g * (hit.point.y - o.y)
+    const disc = k * k - g * g * r2
+    if (r2 > 1e-8 && k > 0 && disc >= 0) {
+      const t = Math.sqrt(2 * r2 / (k + Math.sqrt(disc)))
+      out.subVectors(hit.point, o).divideScalar(t)
+      out.y += g * t / 2
+    }
+    return out
+  }
+
+  /** The midpoint velocity gives the exact displacement for constant gravity.
+   * Sweep the segment between the two positions, including the first drop. */
+  private advanceHook(h: Pick<Hook, 'pos' | 'vel' | 'age'>, dt: number): number {
+    const dv = this.gravity() * dt
+    const dir = this.flyDir.copy(h.vel)
+    dir.y -= dv / 2
+    const dist = dir.length() * dt
+    h.pos.addScaledVector(dir, dt)
+    dir.normalize()
+    h.vel.y -= dv
+    h.age += dt
+    return dist
+  }
+
+  private readonly preview = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), age: 0 }
+
+  private previewHit(o: THREE.Vector3, d: THREE.Vector3, body: RAPIER.RigidBody) {
+    const h = this.preview
+    h.pos.copy(o)
+    h.age = 0
+    this.launchVelocity(o, d, body, h.vel)
+    // Limit the marker's chord error to 5 cm, without a physics tick per ray.
+    const dt = Math.sqrt(0.4 / Math.max(this.gravity(), 0.01))
+    let remaining = bungeeLength.value
+    this.castSkipped.clear()
+    for (let step = 0; step < 64 && remaining > 0; step++) {
+      const from = this.flyFrom.copy(h.pos)
+      const dist = this.advanceHook(h, dt)
+      const hit = this.castHook(from, this.flyDir, Math.min(remaining, dist), body, this.castSkipped)
+      if (hit) return hit
+      remaining -= dist
+    }
+    return null
+  }
   private readonly castOrigin = new THREE.Vector3()
   private readonly castSkipped = new Set<number>()
   private readonly castHit = { point: new THREE.Vector3(), normal: new THREE.Vector3(), handle: null as number | null, collider: -1 }
@@ -1580,6 +1636,45 @@ export class Bungee implements System {
     return out.set(com.x, com.y, com.z).applyQuaternion(object.quaternion).add(centre)
   }
   private readonly drawC = new THREE.Vector3()
+  private readonly chordA = new THREE.Vector3()
+  private readonly chordB = new THREE.Vector3()
+
+  /** A straight line in the flat simulation bows up when the planet shader
+   * bends it. Join the projected anchors instead, then invert the sphere
+   * for the interior points so terrain draping and water sorting still
+   * receive world coordinates. Neither physical attachment moves. */
+  private shapeCord(c: Cord, a: THREE.Vector3, b: THREE.Vector3, sag: number, dt: number): void {
+    const n = this.look.segments, g = this.gravity()
+    const { x, z, R } = horizonState()
+    const curved = !c.hook && R > 0
+    if (curved) {
+      curveOffset(a.x, a.y, a.z, this.chordA)
+      curveOffset(b.x, b.y, b.z, this.chordB)
+      this.chordA.add(a)
+      this.chordB.add(b)
+    }
+    // Limit free fall by the length of cord paid out. Taking up slack
+    // arrests the fall immediately, including a taut web swing.
+    c.drop = Math.min(sag, c.drop + (c.dropSpeed + g * dt / 2) * dt)
+    c.dropSpeed = c.drop < sag ? c.dropSpeed + g * dt : 0
+    // Relative to its endpoint chord, a ballistic path rises by
+    // g T² u (1-u) / 2. That term goes away on the very first attached draw.
+    const bend = c.hook ? g * c.hook.age ** 2 / 2 : -4 * c.drop
+    this.points[0].copy(a)
+    this.points[n].copy(b)
+    for (let i = 1; i < n; i++) {
+      const u = i / n, p = this.points[i]
+      if (curved) p.lerpVectors(this.chordA, this.chordB, u)
+      else p.lerpVectors(a, b, u)
+      p.y += bend * u * (1 - u)
+      if (curved) {
+        const dx = p.x - x, dz = p.z - z, radial = p.y + R
+        const horizontal = Math.sqrt(dx * dx + dz * dz)
+        const scale = horizontal > 0 ? R * Math.atan2(horizontal, radial) / horizontal : 0
+        p.set(x + dx * scale, Math.sqrt(horizontal * horizontal + radial * radial) - R, z + dz * scale)
+      }
+    }
+  }
 
   private drawCord(c: Cord, dt: number, camPos: THREE.Vector3, t: CordTuning): void {
     const look = this.look
@@ -1608,45 +1703,28 @@ export class Bungee implements System {
       if (size > 0) { b.x = nearestImage(b.x, refA.x, size); b.z = nearestImage(b.z, refA.z, size) }
     } else { look.hideCord(c.slot); return }
 
-    const a = ownerZorbed
-      ? curveAttachment(owner.object.position, this.hitchOwner(owner, this.drawA, c.to !== null, b, c.fromEnd))
-      : curveAttachment(owner.object.position, refA)
-    if (other) curveAttachment(other.object.position, b)
-
-    if (!ownerZorbed && owner.kind === 'rey' && owner.rig) owner.rig.getGrappleMuzzleWorld(a, b)
+    const a = ownerZorbed ? this.hitchOwner(owner, this.drawA, c.to !== null, b, c.fromEnd) : refA
+    // Measure slack in the same flat space as the winch. Projecting the
+    // two rigid hitches first can swallow a short payout on a long tow.
     const span = a.distanceTo(b)
     // Rey's rope length runs to the centre of the capsule. When the
     // line is loaded his raised wrist takes up the last arm's length.
     const sag = c.hook || owner.traversal?.attached && owner.traversal.swing.taut ? 0 : cordSag(span, c.rest)
     c.twang = Math.max(0, c.twang - dt * 2.5)
+    if (other) curveAttachment(other.object.position, b)
+    if (!ownerZorbed && owner.kind === 'rey' && owner.rig) owner.rig.getGrappleMuzzleWorld(a, b)
+    else curveAttachment(owner.object.position, a)
     const glow = c.hook ? 0.2 : cordGlow(c.pull, c.mass, t)
     const time = this.game.time
     // Beads run the way the pull goes, a stroll when slack and a rush when taut. Reduced
     // motion holds them, and the taut pulse that shares their phase, still.
     const still = reducedMotion()
     const flow = c.hook ? 1 : c.flow
-    const phase = still ? c.phase : c.phase - flow * (1.2 + 15 * glow) * dt
+    // Carry the impact pulse on the beads without bending a loaded line.
+    const phase = still ? c.phase : c.phase - flow * (1.2 + 15 * glow + c.twang) * dt
     c.phase = ((phase % PHASE_WRAP) + PHASE_WRAP) % PHASE_WRAP
-    const side = this.drawSide.subVectors(b, a).cross(UP)
-    if (side.lengthSq() < 1e-6) side.set(1, 0, 0)
-    side.normalize()
     const n = look.segments
-    const invN = 1 / n
-    const sag4 = sag * 4
-    // A plucked string: a twang on attach, and a hum that rises with tension.
-    const wobbleAmp = still ? 0 : (c.twang * 0.7 + glow * 0.05) * Math.sin(time * (18 + glow * 30))
-    if (wobbleAmp !== 0 && this.sinPiN !== n) {
-      this.sinPiN = n
-      this.sinPiTable = new Float32Array(n + 1)
-      for (let i = 0; i <= n; i++) this.sinPiTable[i] = Math.sin(Math.PI * i * invN)
-    }
-    const sinTable = this.sinPiTable
-    for (let i = 0; i <= n; i++) {
-      const u = i * invN
-      const p = this.points[i].lerpVectors(a, b, u)
-      p.y -= sag4 * u * (1 - u)
-      if (wobbleAmp !== 0) p.addScaledVector(side, wobbleAmp * sinTable[i])
-    }
+    this.shapeCord(c, a, b, sag, dt)
     const surface = this.drapeSurfaceFor(a, b)
     if (surface) drapeCord(this.points, n + 1, surface)
     // Taut, the cord takes its owner's paint; worked out again only when the paint changes.
@@ -1815,7 +1893,7 @@ export class Bungee implements System {
       if (aim.point && aim.o.distanceToSquared(aim.point) > .01) aim.d.subVectors(aim.point, aim.o).normalize()
     }
     // The aim may pass the camera's target; check what the hook itself would meet first.
-    const path = this.castHook(aim.o, aim.d, bungeeLength.value, me.body)
+    const path = this.previewHit(aim.o, aim.d, me.body)
     if (!path) { this.look.showMarker(this.marker, false); return }
     const vehicle = path.handle !== null && this.hooks.idOfBody(path.handle) !== null
     const ok = !vehicle || bungeeVehicles.value
