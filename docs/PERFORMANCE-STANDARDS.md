@@ -661,7 +661,12 @@ for the whole texture. Redrawing the map comes before that send, on the main thr
 another 2 m cell. Where a floe can drift into range, a stationary view also redraws every quarter second
 using the slab's current position, heading and outline. Beside Trade Wind Harbour's 58 pieces it takes 0.09 ms at the median, 0.15 ms at the 95th
 percentile and 2.4 ms at worst over 2,500 redraws (Node on the Nexus Mac, an M3 Ultra busy with other jobs,
-25 December 2026). The read's cost under water, and any of this on a phone, is not measured yet.
+25 December 2026). On a Pixel 11 Pro (Chrome 159, WebGPU, Medium at 0.9 pixel ratio, build v26.12.2903, thermal status 0,
+battery 34 to 35 C, 30 December 2026), with the lens under water beside the harbour, the GPU frame was 9.4 to
+10.2 ms in four readings with the shade on and 9.7 to 11.1 ms in four with it off, one page, alternating: no
+measurable cost. A 60 m run under water in four seconds redrew the map 38 times. Each send took 0.1 ms at the
+median and 0.2 ms at worst, and no frame took longer than 16.8 ms. The road's shade itself lay outside that view.
+The CPU time of a redraw before its send was not timed on the phone, nor was anything at its sustained clocks.
 
 **Wake and splash caustics (#1473).** On desktop WebGPU at Cinematic and Ultra,
 `water.wakeCaustics` projects the central 128 by 128 cells of the moving ripple field.
