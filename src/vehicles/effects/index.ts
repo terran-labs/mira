@@ -6,14 +6,14 @@ import {hotExposureDim} from '../skins/hotExposure'
 import {HeadlightFade,headlightScale,headlightsEnabled,headlightBrightness,headlightDrl} from './headlights'
 import {beginFroxelLamps,froxelBeamKeep,froxelBeamShare,froxelBeamsCross,isFroxelVolumeEnabled} from '../../fx/post/froxelLamps'
 import {type ConeHaze,MAX_CONES,NO_CONE_FLOOR,beamFactorFor,createConeBatch,createConeHaze,hasCone,headlightCones,hideUnusedCones,setConeHandoff,writeVehicleCones,writeVehicleFroxelLamps} from './cones'
-import {MAX_SPREAD,SPOT_MATCH,caveLampPose,groundHit,lampAxis,lampDepth,lampPoseFor,lampRangeScale,lampWetness,poseSpot,underwaterAmount,underwaterBeam,type LampPose} from './lamps'
+import {BEAM_COLOUR,MAX_SPREAD,SPOT_MATCH,caveLampPose,groundHit,lampAxis,lampDepth,lampPoseFor,lampRangeScale,lampWetness,poseSpot,underwaterAmount,underwaterBeam,type LampPose} from './lamps'
 import {HeadlightSpot} from './headlightSpot'
 import {rideLampPose,rideLampView} from './rideLamp'
 import {CAMERA_MODE,normalizeCameraMode} from '../../core/cameraModes'
 import {HeadlampBatch,headlampGlow,headlampMounts,headlampOptics,type HeadlampMount} from './headlampOptics'
 import { fishLamp } from '../../world/water/fishLamp'
 import { clearCaveHeadlight, setCaveHeadlight } from '../../world/terrain/caves/caveHeadlight'
-import { skyAccessHere } from '../../world/terrain/caves/skyAccessNodes'
+import { skyAccessHere, skyAccessLight } from '../../world/terrain/caves/skyAccessNodes'
 import { cavernDepthCue } from '../../world/terrain/caves/skyAccessParams'
 import {seaLevel} from '../../world/seaLevel'
 import {GroundPools,groundPools,type PoolSource} from './pools'
@@ -47,8 +47,16 @@ export function twilightBeamBoost(twilightReadability: number, exposure: number,
   return 1 + (target - 1) * t
 }
 
+/**
+ * How much stronger the lamps are on open ground at night, which the moonlight has made brighter (#1844). The light fades
+ * with distance and towards its rim, so a stronger lamp also lights more of the road, further out and wider, without a
+ * larger patch of ground to work out. In a cave or under water, away from the moonlight, the lamps are as they were.
+ */
+export const OPEN_NIGHT_LAMPS=1.7
+export const openNightLampGain=(night:number,away:number):number=>1+(OPEN_NIGHT_LAMPS-1)*Math.min(1,Math.max(0,night))*(1-Math.min(1,Math.max(0,away)))
+
 /** The beam's colour (the spot lights', effects/index.ts). */
-const CONE_COLOUR=new T.Color(1,.9965517,.875)
+const CONE_COLOUR=BEAM_COLOUR
 import * as T from 'three/webgpu'
 import { addCurvePivots, applyCurve, curveFactor, writeCurvePivot } from '../../world/curve'
 import type {Game,System} from '../../core/Game'
@@ -710,7 +718,7 @@ class EffectWorld implements System {
         }
       }else if(poolGain>0){
         const level=item.fade.value??(enabled?nightRamp:0)
-        if(level>0){const pool=item.poolSource(level*poolGain);if(pool)sources.push(pool)}
+        if(level>0){const pool=item.poolSource(level*poolGain*openNightLampGain(skyAccessLight.night,0));if(pool)sources.push(pool)}
       }
     }
     if(terrain&&(sources.length>0||this.pools.drawn>0)){
@@ -1116,7 +1124,7 @@ class VehicleEffects {
   private inCave=0
   /** The player's lamps against the picture's exposure and in a cave: one answer for the real spots, the ground patch and cave rock. */
   lampBoost():number {
-    return twilightBeamBoost(lightTwilightReadability.value,this.world.game.renderer.toneMappingExposure,this.inCave)
+    return twilightBeamBoost(lightTwilightReadability.value,this.world.game.renderer.toneMappingExposure,this.inCave)*openNightLampGain(skyAccessLight.night,Math.max(this.inCave,this.lampSubmergence(lampPoseFor(this.vehicle.kind))))
   }
   poolSource(night:number,allowLocal=false):PoolSource|null{
     if((this.local&&!allowLocal)||this.vehicle.zorbed||this.vehicle.object.userData.transferring===true)return null
