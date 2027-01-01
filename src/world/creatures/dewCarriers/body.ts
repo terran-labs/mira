@@ -5,6 +5,7 @@ import { solveLimb } from '../rig'
 import { color, joint, mix, Sculpt, sides, smooth, type Coat, type Socket } from '../worldFauna/sculpt'
 import { fixed, strand, type Hold } from '../worldFauna/skin'
 import { fanShell, jewel, plainUV, shellContact } from './shell'
+import type { Hands } from './drumming'
 
 export const FAN_SCALE = .365
 const apricot = color(0xf8b37a), clay = color(0xb9624a), sand = color(0xffe8c9)
@@ -63,9 +64,23 @@ function arm(frame: T.Group, chest: T.Group, shell: T.Group, side: number) {
   const goal = { at:V(), turn:new T.Quaternion(), pole:V(.83,-.67,side*.98), pad }
   const origin = V(), folded = new T.Quaternion().setFromAxisAngle(V(0,0,1),-1.91)
   const lap = V()
-  function touch(relax = 0) {
+  // Aim for a vertex on both close meshes with the fingers angled clear.
+  const belly = shellContact(side,-1,Math.PI/8)
+  const open = new T.Quaternion().setFromAxisAngle(V(1,0,0),side*.42)
+  const grip = shellContact(side,0,.253)
+  grip.z += side*.055
+  const strike = rest.clone().sub(grip).applyQuaternion(open).add(belly)
+  strike.z += side*.061
+  const rotated = new T.Quaternion()
+  function touch(relax = 0, beat?: Hands[number]) {
     placeOf(shell,frame,origin,goal.turn)
-    goal.at.copy(rest).applyQuaternion(goal.turn).add(origin)
+    goal.at.copy(rest)
+    if (beat) {
+      goal.at.lerp(strike,beat.palm)
+      goal.at.z += side*beat.away
+    }
+    goal.at.applyQuaternion(goal.turn).add(origin)
+    if (beat?.palm) goal.turn.multiply(rotated.identity().slerp(open,beat.palm))
     goal.pole.set(.83-1.38*relax,-.67+1.02*relax,side*.98)
     if (relax>0) {
       goal.at.lerp(lap.set(.74,origin.y-.065,side*.37),relax)
@@ -110,7 +125,7 @@ function arm(frame: T.Group, chest: T.Group, shell: T.Group, side: number) {
       ],sand,{rings:6,near:true})
     }
   }
-  return { touch, sculpt, hole, palm:foot, rest, pad }
+  return { touch, sculpt, hole, palm:foot, rest, pad, belly }
 }
 
 export function fanBody(ctx: Coat, root: T.Group, seed: number) {
@@ -133,7 +148,7 @@ export function fanBody(ctx: Coat, root: T.Group, seed: number) {
     const hip = fore ? V(.021,0,.188*s) : V(-.092,0,.19*s)
     const foot = fore ? V(.414,0,.577*s) : V(-.662,0,.58*s)
     const l = leg(frame,fore ? ribs : hips,fore,s,hip,foot,spec.upper,spec.lower,spec.ankle)
-    return { ...l, spec, plantBeat:NaN, print:{x:0,z:0,angle:0}, joints:{ upper:l.arm, lower:l.shin, foot:l.paw } }
+    return { ...l, hip, spec, plantBeat:NaN, print:{x:0,z:0,angle:0}, joints:{ upper:l.arm, lower:l.shin, foot:l.paw } }
   }))
   // Spread the knees out over the sand before binding the skin.
   for (const l of legs) {
