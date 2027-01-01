@@ -120,15 +120,18 @@ const reyAt = (h: ReturnType<typeof harness>, x: number, z: number) => {
   return rey
 }
 
-it.each([{ pace: 'walking', pedal: .3 }, { pace: 'running', pedal: 1 }])('Rey, $pace, is stopped by the bark, not before it, and stays on the ground', ({ pedal }) => {
+it.each([{ pace: 'walking', sprint: false }, { pace: 'sprinting', sprint: true }])('Rey, $pace, is stopped by the bark, not before it, and stays on the ground', ({ sprint }) => {
   for (const plant of PLANTS) for (const size of plant.sizes) for (let turn = 0; turn < 8; turn++) {
     const h = harness(), tree = stand(h.world, plant, turn * Math.PI / 4, size)
     try {
       // Every other side a little off the middle, where a stem is easiest to slip into.
       const rey = reyAt(h, turn % 2 ? .3 : 0, 6)
+      // Use the player's W and Shift inputs so both gaits cover the approach.
+      rey.isLocal = true
+      h.game.input.state.sprint = sprint
       let near = Infinity, rest = 0, rise = 0
       for (let i = 0; i < 300; i++) {
-        rey.input.y = i < 50 ? 0 : pedal
+        h.game.input.state.y = i < 50 ? 0 : 1
         tree.physics.syncColliders(0, 0)
         tree.physics.stepSprings(rey.body, FIXED_DT)
         h.step(rey)

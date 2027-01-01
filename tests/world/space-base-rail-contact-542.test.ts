@@ -3,6 +3,7 @@ import * as THREE from 'three/webgpu'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups, initPhysics } from '../../src/core/physics'
 import { Input } from '../../src/core/Input'
 import { createVehicle } from '../../src/vehicles'
+import { reyRunSpeed } from '../../src/vehicles/rey/params'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
 import { buildArrivalCourtPlan } from '../../src/world/architecture/arrivalCourt'
@@ -501,9 +502,10 @@ describe.each(brushScenes)('shallow $label brush', scene => {
       let contact = -1, contactSpeed = NaN, outgoingSpeed = NaN
       let rise = 0, wheelRise = 0, maxAcross = -Infinity
       let furthestApproach = -Infinity
-      // On foot, Rey's analog input requests a fraction of walking speed. A partial
-      // press here asks Rey to slow down, so use the ordinary forward key up to PACE.
-      const forwardInput = kind === 'rey' ? 1 : 0.35
+      // The approach is faster than a walk. Match the launch speed with a partial
+      // sprint so Rey neither brakes before the guard nor accelerates through it.
+      if (kind === 'rey') input.state.sprint = true
+      const forwardInput = kind === 'rey' ? Math.min(1, Math.hypot(velocity.x, velocity.z) / reyRunSpeed.value) : 0.35
       for (let step = 0; step < 55; step++) {
         input.state.y = v.body.linvel().z * direction < PACE ? forwardInput : 0
         h.step(v)
