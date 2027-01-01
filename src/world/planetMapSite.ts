@@ -1,7 +1,7 @@
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 
 // The full Rift plan is not available when the globe first opens.
-export const publicRift = { landing: [-708, -620], town: [-772, -916] } as const
+export const publicRift = { landing: [-508, -652], town: [-292, -844] } as const
 
 // Metres from materializationPointOf on the full 4 m grid. Fitting the same base on
 // the globe's 16 m grid can choose a different coast. The parity test regenerates
