@@ -113,8 +113,9 @@ describe('the store of the ground under the headlights (#1549)', () => {
       const surface = (x: number, z: number) => Math.max(drawn(x, z), terrain.liquidHeightAt!(x, z))
       const sample = { top: (x: number, z: number) => { store.sample(x, z); return Math.max(store.ground, store.liquid) }, bed: (x: number, z: number) => { store.sample(x, z); return store.ground } }
       try {
-        for (let frame = 0; frame < 40; frame++) {
-          const x = -30 + frame * 1.7, z = under ? -12 : 7
+        let laid = 0
+        for (let frame = 0; frame < 120; frame++) {
+          const x = -30 + frame * 0.55, z = under ? -12 : 7
           state.time = frame * 0.31
           car.position.set(x, drawn(x, z) + 1, z)
           car.rotation.set(0, Math.PI * (under ? 1.1 : 0.2), 0)
@@ -125,6 +126,7 @@ describe('the store of the ground under the headlights (#1549)', () => {
           stored.update([source], eye, sample.top, (px, pz, out) => colour(store.surface(px, pz), out), 4, -512, sample.bed, undefined, undefined, { cacheEpoch: 1, waveAt: wave })
           expect(stored.drawn).toBe(1)
           expect(stored.lastVertexCount).toBe(plain.lastVertexCount)
+          laid += stored.lastVertexCount
           const geometry = (pools: GroundPools) => pools.mesh.geometry
           for (const name of ['position', 'poolSlope', 'poolStrength', 'poolBeneath', 'poolTint', 'poolWaterDelta']) {
             const a = geometry(plain).getAttribute(name), b = geometry(stored).getAttribute(name)
@@ -138,7 +140,7 @@ describe('the store of the ground under the headlights (#1549)', () => {
             expect(worst, `${name}, frame ${frame}, ${under ? 'under water' : 'on the bank'}`).toBeLessThan(2e-4)
           }
         }
-        expect(store.asked, 'kept answers are used').toBeLessThan(stored.lastVertexCount * 40 * 0.2)
+        expect(store.asked, 'kept answers are used').toBeLessThan(laid * 0.2)
       } finally { plain.dispose(); stored.dispose() }
     }
   })
@@ -151,7 +153,9 @@ describe('the store of the ground under the headlights (#1549)', () => {
         car.updateMatrixWorld(true)
         const source: PoolSource = { object: car, pose, size: 1, strength: 0.45, local: true }, eye = new T.Vector3(3, car.position.y + 2, 6)
         const tint = (_x: number, _z: number, out: { r: number; g: number; b: number }) => { out.r = out.g = out.b = 0.2 }
-        for (let frame = 0; frame < 6; frame++) pools.update([source], eye, () => waveAt(frame), tint, 4, -512, bedAt, undefined, undefined, { cacheEpoch: 1 })
+        let frame = 0
+        const surface = () => waveAt(frame)
+        for (; frame < 6; frame++) pools.update([source], eye, surface, tint, 4, -512, bedAt, undefined, undefined, { cacheEpoch: 1 })
         expect(pools.drawn).toBe(1)
         return pools.cacheHits
       } finally { pools.dispose() }

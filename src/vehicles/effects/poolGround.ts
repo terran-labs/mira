@@ -36,7 +36,7 @@ export class PoolGround {
   ground = 0
   liquid = -Infinity
   kind: 'water' | 'lava' | null = null
-  /** Places asked of the terrain since the start, for checks. */
+  /** Places on the grid asked of the terrain since the start, for checks. */
   asked = 0
   private terrain: Terrain | null = null
   private epoch = NaN
@@ -78,7 +78,6 @@ export class PoolGround {
   sample(x: number, z: number): void {
     const t = this.terrain!, gx = Math.round(x * this.perMetre), gz = Math.round(z * this.perMetre)
     if (gx !== x * this.perMetre || gz !== z * this.perMetre) {
-      this.asked++
       this.kind = t.liquidKindAt!(x, z)
       this.ground = t.renderHeightAt?.(x, z) ?? t.heightAt(x, z)
       this.liquid = this.kind === null ? -Infinity : t.liquidHeightAt!(x, z)
