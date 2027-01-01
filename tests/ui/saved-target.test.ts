@@ -1,5 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { Galaxy } from '../../src/ui/galaxy/Galaxy'
+import { Galaxy, siteObserver } from '../../src/ui/galaxy/Galaxy'
+import { planetMapSite } from '../../src/world/planetMapSite'
+import { sunSpatialScale, sunTilt } from '../../src/world/sky/skyParams'
 import { PresentClock } from '../../src/ui/galaxy/presentClock'
 afterEach(() => vi.unstubAllGlobals())
 it('restores the recipe slot and Custom cache after a saved flight and rejects late paint', () => {
@@ -38,4 +40,17 @@ it('restores the recipe slot and Custom cache after a saved flight and rejects l
   expect(g.maps.has(obsolete.key)).toBe(false)
   expect(g.queue.every((job: any) => !job.key.includes('saved-id'))).toBe(true)
   expect(g.savedTarget).toBe(false)
+})
+
+it('aims a dive into a saved world at its remembered landing before its globe is painted (#1004)', () => {
+  vi.stubGlobal('Worker', class { postMessage() {} terminate() {} })
+  const world = { id: 'volcanic', seed: 4, land: 1, sea: 2, glow: false }, before = structuredClone(world), landing = planetMapSite(700, -200, 2048)
+  const g: any = Object.assign(Object.create(Galaxy.prototype), {
+    options: { worlds: [world] }, maps: new Map(), queue: [], worker: null, painting: false, active: false, chosen: 0, layers: [''], closeKey: '',
+    present: new PresentClock(0), reliefLayers: [''], reliefCloseIndex: -1, reliefRefused: new Set(), flight: { start: 0, duration: 2400 },
+  })
+  const release = g.savedWorldTarget('volcanic', 99, {}, 'saved-id', landing)
+  expect(g.landingObserver(world)).toEqual(siteObserver(landing, sunSpatialScale.def.default, sunTilt.def.default))
+  release()
+  expect(world).toEqual(before)
 })

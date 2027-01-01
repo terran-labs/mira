@@ -26,6 +26,19 @@ describe('local saved worlds', () => {
     expect(store.save({ ...values, 'terrain.height': 9 }).entry.id).not.toBe(first.entry.id)
     expect(store.read().entries).toHaveLength(2)
   })
+  it('remembers where a visit lands, learns it for an older save, and opens one whose landing is unreadable', () => {
+    const { data, store } = fixture(), landing: [number, number, number] = [0.6, 0, 0.8]
+    const old = store.save(values).entry
+    expect(old.landing).toBeUndefined()
+    store.learn(old.id, landing)
+    expect(store.read().entries[0].landing).toEqual(landing)
+    expect(store.save(values)).toMatchObject({ entry: { id: old.id }, duplicate: true })
+    expect(store.save({ ...values, 'terrain.height': 9 }, landing).entry.landing).toEqual(landing)
+    for (const bad of [null, 'here', [1, 2], [NaN, 0, 1], [5, 5, 5]]) {
+      data.set(SAVED_WORLDS_KEY, JSON.stringify({ version: 1, entries: [{ ...old, landing: bad }] }))
+      expect(store.read().entries.map(entry => [entry.id, entry.landing])).toEqual([[old.id, undefined]])
+    }
+  })
   it('rejects malformed snapshots before the permissive clipboard parser can skip them', () => {
     const { store } = fixture(), entry = store.save(values).entry
     const read = (entry: unknown) => readSavedWorlds(JSON.stringify({ version: 1, entries: [entry] }), defs)

@@ -86,6 +86,8 @@ export interface GalaxyWorld {
   roomPhase?: number
   /** Sanitized registry snapshot for the live Custom map. */
   overrides?: Record<string, ParamValue>
+  /** Where a visit lands, for a world that remembers it (savedWorlds.ts). */
+  landing?: [number, number, number]
   mapVariant?: string
 }
 /** A saved world that follows a real clock (#1002) takes the one of whoever enters it. */
@@ -3235,14 +3237,14 @@ export class Galaxy {
   }
   private savedTarget = false
   /** Borrow a recipe's existing slot for one saved-world flight. Custom is never touched. */
-  savedWorldTarget(recipe: string, seed: number, values: Record<string, ParamValue>, identity: string): () => void {
+  savedWorldTarget(recipe: string, seed: number, values: Record<string, ParamValue>, identity: string, landing?: [number, number, number]): () => void {
     if (this.savedTarget) throw new Error('A saved-world flight is already active.')
     const index = this.options.worlds.findIndex(world => world.id === recipe)
     const world = this.options.worlds[index]
     if (!world) throw new Error('The saved recipe is unavailable.')
     const original = { ...world }
     const overrides = Object.fromEntries(Object.entries(values).sort(([a], [b]) => a.localeCompare(b)))
-    Object.assign(world, { recipe, seed, overrides, forming: false, glow: overrides['world.seaKind'] === 0, mapVariant: `saved:${identity}:${JSON.stringify(overrides)}` })
+    Object.assign(world, { recipe, seed, overrides, forming: false, glow: overrides['world.seaKind'] === 0, mapVariant: `saved:${identity}:${JSON.stringify(overrides)}`, landing })
     const keys = [this.mapKey(world, SMALL), this.mapKey(world, CLOSE)]
     this.savedTarget = true; this.layers[index] = ''; this.reliefLayers[index] = ''; this.closeIndex = -1; this.reliefCloseIndex = -1; this.wake = 2
     this.request(world, SMALL, true); this.request(world, CLOSE, true)
@@ -4412,7 +4414,7 @@ export class Galaxy {
     const t = Math.max(0, (this.present.now - f.start) / f.duration)
     if (!f.observer) {
       const map = this.maps.get(this.mapKey(world, SMALL)) ?? this.maps.get(this.mapKey(world, CLOSE))
-      const site = map?.site ?? primarySite(world.recipe ?? world.id, world.seed, world.overrides)
+      const site = map?.site ?? world.landing ?? primarySite(world.recipe ?? world.id, world.seed, world.overrides)
       if (!site) { f.foundAt = t; return { longitude: 0, latitude: 0 } }
       const { scale, tilt } = this.siteSettings(world)
       f.observer = siteObserver(site, scale, tilt)
