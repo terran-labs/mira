@@ -61,6 +61,9 @@ for (const mode of ['desktop', 'phone']) {
     await page.locator('.boot-veil').waitFor({ state: 'hidden', timeout: 120000 })
     await page.waitForFunction(() => document.querySelector('.mira-shell')?.classList.contains('is-playing') && !document.querySelector('.mira-shell').classList.contains('is-descending'), null, { timeout: 120000 })
     await page.waitForTimeout(800)
+    // Keep a real bot present through the seed rebuild, as player-panel.mjs does.
+    // Otherwise the performance governor can shed the last one in headless Chrome.
+    if (!touch) await page.evaluate(() => { mira.params.set('bots.keepCount', true); mira.params.set('bots.count', 1) })
     const rail = page.locator('aside.world-inspector')
     const press = locator => touch ? locator.tap() : locator.click()
     // Whatever close control the player can see: the open panel's own X (a phone with one panel
@@ -194,7 +197,13 @@ for (const mode of ['desktop', 'phone']) {
 
     // A bot's row in Players carries the bot mark, and no row spells out "bot".
     if (!touch) {
-      await page.waitForFunction(() => [...(window.miraNet?.players?.values() ?? [])].some(p => p.bot), null, { timeout: 60000 })
+      await page.waitForFunction(() => [...(window.miraNet?.players?.values() ?? [])].some(p => p.bot), null, { timeout: 60000 }).catch(async cause => {
+        const state = await page.evaluate(() => ({
+          host: window.miraNet?.isHost, connected: window.miraNet?.connected, paused: mira.game.input.suspended,
+          requested: mira.bots.requested, simulated: mira.bots.vehicles.length, sent: window.miraNet?.stats.botStatesSent,
+        }))
+        throw new Error('No bot joined the Players list ' + JSON.stringify(state), { cause })
+      })
       await page.evaluate(() => mira.shell.inspector.revealCard('players')); await settled(page)
       const rows = await page.evaluate(() => {
         const bots = new Set([...miraNet.players.values()].filter(p => p.bot).map(p => miraNet.displayName(p.id)))

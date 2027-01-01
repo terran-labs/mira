@@ -166,11 +166,29 @@ html.mira-building .mira-shell :is(.gear-selector, .gear-actions, .hud-accessori
 }
 /* A phone held upright: the card keeps to the top half, and what is being built is in view under it. */
 @media (max-width: 700px) and (orientation: portrait) {
-  html:root .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-cards > .wi-card.is-open[data-section="build"] { flex: 0 1 auto; height: auto; max-height: 54dvh; }
+  .mira-shell.exploration-ui { --build-height: 60dvh; }
+  html:root .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-cards > .wi-card.is-open[data-section="build"] { flex: 0 1 auto; height: auto; max-height: var(--build-height); }
+  /* Give the first row of pieces priority over finish swatches on short portrait screens. */
+  .build-body .mb-scroll { display: flex; flex-direction: column; }
+  .build-body .mb-scroll > * { flex-shrink: 0; }
+  .build-body .mb-scroll > details:first-of-type { order: -1; }
+  html.mira-building .touch-controls .touch-stick-hint, .build-body .mb-controls kbd { display: none; }
   /* The list can be put away while one thing is in hand, and the ground it covered is in view. */
-  .mira-shell .mb-help { top: 56dvh; width: min(268px, 85vw); }
+  .mira-shell .mb-help {
+    top: calc(var(--edge-top) + var(--build-height) + 10px);
+    left: var(--edge-left); right: var(--edge-right); width: auto; padding: 8px 12px;
+  }
+  .mb-help .mb-heading { font-size: 10px; }
+  .mb-help .mb-in-hand { display: inline; margin-right: 6px; }
+  .mb-help .mb-say { border: 0; margin: 2px 0 0; padding: 0; }
   .build-body .mb-fold { display: inline-flex; width: 44px; }
   .build-body .mb-measures .mb-primary { flex-basis: calc(100% - 50px); }
+  @container build (min-width: 304px) {
+    .build-body .mb-measures { display: grid; grid-template-columns: 1fr 1fr 68px 44px; }
+    .build-body .mb-stepper { grid-template-columns: 26px minmax(0, 1fr) 26px; }
+    .build-body .mb-measures .mb-primary { width: 100%; }
+    .build-body .mb-stepper > div > button { --mb-type: 11px; }
+  }
   .build-body.is-folded .mb-scroll { display: none; }
 }
 
