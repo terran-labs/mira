@@ -32,13 +32,13 @@ export function fireSunNode(noise: (p: N) => N, time: N, direction: N, cosTheta:
       const dir = round.add(warp.mul(s.mul(5).min(0.5))).toVar() as N
       const p1 = noise(dir.mul(1.05).add(vec2(2.3, time.mul(0.008)))).mul(0.62).add(0.5).clamp(0, 1).toVar() as N
       const p2 = noise(dir.mul(1.9).add(vec2(7.1, time.mul(-0.011)))).mul(0.6).add(0.5).clamp(0, 1).toVar() as N
-      const petal = mix(float(0.42), p1.mul(p1).mul(0.85).add(p2.mul(p2).mul(0.45)), uneven).toVar() as N
+      const petal = mix(float(0.46), p1.mul(p1).mul(0.85).add(p2.mul(p2).mul(0.45)), uneven.mul(smoothstep(0, 0.085, s).mul(0.85).add(0.15))).toVar() as N
       const length = petal.mul(0.085).add(0.022).toVar() as N
       const streamers = exp(s.div(length).negate()).mul(petal.mul(0.9).add(0.35))
       const skirt = float(0.00022).div(s.mul(s).add(0.0016))
       const inner = exp(s.mul(-1 / 0.013)).mul(3)
-      const hue = smoothstep(0.02, 0.17, s).toVar() as N
-      const tint = mix(mix(vec3(1, 0.90, 0.74), vec3(1, 0.46, 0.50), smoothstep(0, 0.45, hue)), vec3(0.46, 0.22, 1), smoothstep(0.3, 1, hue))
+      const hue = smoothstep(0.01, 0.15, s).toVar() as N
+      const tint = mix(mix(vec3(1, 0.93, 0.88), vec3(1, 0.42, 0.50), smoothstep(0, 0.5, hue)), vec3(0.46, 0.22, 1), smoothstep(0.3, 1, hue))
       out.assign(vec3(1, 0.95, 0.86).mul(inner).add(mix(vec3(0.8, 0.78, 0.85), tint, colour).mul(streamers.mul(1.7).add(skirt))))
     }).ElseIf(fireSunLook.lessThan(2.5), () => {
       // Living star: a near red-gold sun with a seething face, low tongues of fire on its rim and a soft rose air round it.
@@ -58,7 +58,7 @@ export function fireSunNode(noise: (p: N) => N, time: N, direction: N, cosTheta:
       const plane = q.div(R).toVar() as N
       const w = vec2(noise(plane.mul(1.5).add(vec2(time.mul(0.02), 1.7))), noise(plane.mul(1.5).add(vec2(5.3, time.mul(-0.017))))).toVar() as N
       const flame = noise(plane.mul(2.1).add(w.mul(1.4))).mul(0.6).add(0.5).clamp(0, 1).toVar() as N
-      const tongues = smoothstep(high.mul(0.55).add(0.42), high.mul(0.55).add(0.78), flame).mul(exp(high.mul(-2.4))).mul(uneven)
+      const tongues = smoothstep(high.mul(0.5).add(0.36), high.mul(0.5).add(0.92), flame).mul(exp(high.mul(-2.4))).mul(uneven)
       const rim = exp(high.mul(-9)).mul(0.9)
       const air = exp(high.mul(-0.62)).mul(0.30).add(exp(high.mul(-0.2)).mul(0.07))
       out.assign(surface.mul(face).add(vec3(2.2, 0.44, 0.10).mul(tongues.add(rim)).add(mix(vec3(0.9, 0.30, 0.16), vec3(0.85, 0.22, 0.52), colour.mul(0.8)).mul(air)).mul(float(1).sub(face))))
