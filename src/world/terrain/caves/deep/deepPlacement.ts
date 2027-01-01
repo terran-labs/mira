@@ -75,7 +75,12 @@ export function layTrial(data: TerrainData, mouth: CaveFrame): CavernPlacement {
     }
     data.heights[i] += (h - data.heights[i]) * smoothstep(PLAIN_MORE + PLAIN_OUT, PLAIN_MORE, off)
   }
-  const c = deepCavern(plan, mouth, 0x1999 ^ data.seed, (x, z) => terrainSurfaceAt(data, x, z))
+  return layDeepCave(data, mouth, PLAIN)
+}
+
+/** Put a great cave under land that is there already. Its toe is at `mouth`, and `low` is the lowest ground on its roof. */
+export function layDeepCave(data: TerrainData, mouth: CaveFrame, low: number): CavernPlacement {
+  const c = deepCavern(raisePlan(deepSystem('water'), low), { x: mouth.x, z: mouth.z, dirX: mouth.dirX, dirZ: mouth.dirZ }, 0x1999 ^ data.seed, (x, z) => terrainSurfaceAt(data, x, z))
   capturePatch(data, c, c.clearRadius + CAVERN_REACH + 3 * data.cell)
   ;(data.caverns ??= []).push(c)
   return c
