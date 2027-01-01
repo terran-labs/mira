@@ -42,7 +42,7 @@ export function vehicleHelp(kind: VehicleKind, hoverSub = false, config?: number
   if (kind === 'omega') return ['W / S or arrows: drive · A / D: steer · Q / E: crab steer', 'Space: 4-panel roof · Shift: brake', 'Z: zorb ball (Space hops) · L or click: Plasma Tag', LAUNCH_KEYS]
   // Rey: playable Space Gecko on foot and on his glowing energy hoverboard (#459, admin-only).
   if (kind === 'rey') return [
-    'WASD or arrows to walk · Hold Shift to sprint, vault and run up walls',
+    'WASD or arrows to walk · Hold Shift to sprint, vault and run up walls · Double-tap Shift to keep running',
     'Space to jump or kick off a wall · Tap again to flip · Hold in the air to glide',
     'Aim a flip with WASD or spin with Q or E',
     'Hold C to crouch, slide or tuck in the air · Tap C at speed to roll',
@@ -88,7 +88,7 @@ export function touchHelp(kind: VehicleKind, hoverSub = false, config?: number):
     return 'Left thumb: drive and steer. BRAKE: slow down. ZORB: ride in a ball (HOP bounces it).' + LAUNCH_TOUCH
   }
   if (kind === 'omega') return 'Left thumb: drive and steer. CRAB L / CRAB R: diagonal crab steer. ROOF: take off or put back the 4-panel roof. BRAKE: slow down. ZORB: ride in a ball (HOP bounces it).' + LAUNCH_TOUCH
-  if (kind === 'rey') return 'Drag to walk, push fully to sprint. Tap JUMP twice to flip or hold in the air to glide. Hold TUCK to crouch, slide or coil. Tap BOARD to ride or step off, even in midair. Release JUMP to ollie.'
+  if (kind === 'rey') return 'Drag to walk. Push fully or hold RUN to sprint (double-tap RUN to keep running, tap again to unlock). Tap JUMP twice to flip or hold in the air to glide. Hold TUCK to crouch, slide or coil. Tap BOARD to ride or step off, even in midair. Release JUMP to ollie.'
   return kind === 'jet' ? 'Hold THR + to lift off, THR − to come down. Left thumb: pitch and bank. MODE: hover or flight. BRAKE: slow down. ZORB: ride in a ball (HOP bounces it).' : kind === 'hovercraft' ? 'Left thumb: thrust, reverse and turn. HOP: maglev jump. BRAKE: slow down. ZORB: ride in a ball (HOP bounces it).' : 'Left thumb: drive and steer. WINGS: deploy wings. BRAKE: slow down. TAG: use your gear (Plasma Tag to start). ZORB: ride in a ball (HOP bounces it).'
 }
 /**
@@ -101,7 +101,7 @@ const MOUSE_LOOK = 'Click, then move the mouse to look round · Esc: release'
 /** The last line on a keyboard: the number keys pick gear (when there is a choice) and Y opens Chat. */
 const KEYS_LINE = (gear: boolean) => gear ? 'Number keys: choose gear · Y: Chat' : 'Y: Chat'
 export function quickHelp(kind: VehicleKind, touch = false, gear = false, config?: number): string[] {
-  if (touch && kind === 'rey') return ['Drag to walk, push fully to sprint · JUMP twice to flip · Hold TUCK to slide · BOARD to ride']
+  if (touch && kind === 'rey') return ['Hold RUN to sprint (double-tap to lock) · JUMP twice to flip · Hold TUCK to slide · BOARD to ride']
   if (touch) return [kind === 'jet' ? 'Hold THR + to lift off' : kind === 'hovercraft' ? 'Left thumb: thrust, reverse and turn' : 'Left thumb: drive and steer']
   if (kind === 'jet') return ['Hold E to lift off · Q: come down', 'W / S: pitch · A / D: bank · Space: hover or cruise', MOUSE_LOOK, KEYS_LINE(gear)]
   if (kind === 'hovercraft') return [hoverDriveHelp() + ' · Space: hop · Shift: brake', MOUSE_LOOK, KEYS_LINE(gear)]
@@ -112,7 +112,7 @@ export function quickHelp(kind: VehicleKind, touch = false, gear = false, config
     return ['WASD or arrows: drive · Shift: brake', 'Z: zorb ball (Space hops) · L or click: Plasma Tag', MOUSE_LOOK, KEYS_LINE(gear)]
   }
   if (kind === 'omega') return ['WASD or arrows: drive · Q / E: crab steer', 'Space: 4-panel roof · Shift: brake · Z: zorb ball (Space hops)', MOUSE_LOOK, KEYS_LINE(gear)]
-  if (kind === 'rey') return ['WASD to walk · Shift to sprint · Z to toggle the hoverboard', 'Space to jump, tap twice to flip or hold to glide · C to slide or tuck', MOUSE_LOOK, KEYS_LINE(gear)]
+  if (kind === 'rey') return ['WASD to walk · Shift to sprint (double-tap to lock) · Z to toggle the hoverboard', 'Space to jump, tap twice to flip or hold to glide · C to slide or tuck', MOUSE_LOOK, KEYS_LINE(gear)]
   return ['WASD or arrows: drive · Shift: brake', 'Space: wings · L or click: Plasma Tag', MOUSE_LOOK, KEYS_LINE(gear)]
 }
 /** Words a key name is made of: single keys, named keys and the joins between them. */

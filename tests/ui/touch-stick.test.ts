@@ -516,8 +516,8 @@ class FakeTouchElement extends EventTarget {
   }
 }
 
-describe('TouchControls held THRUST and LET OUT release invariants (#1143)', () => {
-  it('stops Cyber THRUST and stops LET OUT once on lift, cancel, multi-touch release, trailing lost capture, and blur/hide', () => {
+describe('TouchControls action buttons', () => {
+  function setup() {
     const win = Object.assign(new EventTarget(), {
       innerWidth: 844,
       innerHeight: 390,
@@ -550,6 +550,63 @@ describe('TouchControls held THRUST and LET OUT release invariants (#1143)', () 
 
     const input = new Input(win)
     const controls = new TouchControls(input, body as unknown as HTMLElement)
+    return { input, controls, win, doc, reel }
+  }
+
+  it('shows a lock only after two completed RUN taps and clears it with a tap or blur', () => {
+    const { input, controls, win } = setup()
+    try {
+      input.jumpOnSpace = true
+      controls.setVehicleKind('rey')
+      controls.enabled = true
+      controls.update()
+      const run = controls.element.querySelector<HTMLButtonElement>('[data-action="run"]')!
+      const send = (type: string, time: number) => {
+        const e = Object.assign(new Event(type), { pointerId: 1, pointerType: 'touch' })
+        Object.defineProperty(e, 'timeStamp', { value: time })
+        run.dispatchEvent(e)
+      }
+      const tap = (t: number) => {
+        send('pointerdown', t)
+        send('pointerup', t + 45)
+        send('lostpointercapture', t + 46)
+      }
+      expect(run.hidden).toBe(false)
+      send('pointerdown', 10)
+      expect(input.poll().sprint).toBe(true)
+      expect(run.getAttribute('aria-pressed')).toBe('false')
+      send('pointerup', 900)
+      tap(950)
+      expect(input.poll().sprint).toBe(false)
+      send('pointerdown', 1050)
+      send('pointercancel', 1090)
+      tap(1150)
+      expect(input.poll().sprint).toBe(false)
+      tap(1300)
+      expect(input.poll().sprint).toBe(true)
+      expect(run.classList.contains('held')).toBe(false)
+      expect(run.getAttribute('aria-pressed')).toBe('true')
+      tap(1400)
+      expect(input.poll().sprint).toBe(false)
+      expect(run.getAttribute('aria-pressed')).toBe('false')
+      tap(1500)
+      expect(input.poll().sprint).toBe(false)
+      tap(1600)
+      win.dispatchEvent(new Event('blur'))
+      expect(run.getAttribute('aria-pressed')).toBe('false')
+      expect(input.poll().sprint).toBe(false)
+      input.jumpOnSpace = false
+      controls.setVehicleKind('buggy')
+      expect(run.hidden).toBe(true)
+    } finally {
+      controls.dispose()
+      input.dispose()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('stops Cyber THRUST and stops LET OUT once on lift, cancel, multi-touch release, trailing lost capture, and blur/hide', () => {
+    const { input, controls, win, doc, reel } = setup()
     try {
       controls.setVehicleKind('cyber', 0)
       controls.setGear({ attached: () => true, letGo: () => {}, setReel: direction => reel.push(direction) })
