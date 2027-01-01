@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { Fn, If, attribute, clamp, float, materialColor, max, mix, positionView, select, sin, smoothstep, time, uv, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
-import { feederSurface, lavaFallLine } from '../terrain/obsidianBlades/falls'
+import { feederSurface, lavaFallLine, spillRibbon, type FallSection } from '../terrain/obsidianBlades/falls'
 import { lavaFeeders, DROP_FALL, RIVER_DRAPE_DEPTH, findDrops, riverSpeed, waterStrips, type LavaFeatures, type RiverDrop } from '../terrain/lava'
 import { distanceToPolyline } from '../terrain/raster'
 import { RIVER_WIDEN } from '../terrain/riverConstants'
@@ -183,10 +183,11 @@ export function waterRiverLines(data: { lava: LavaFeatures; settings: { kind: nu
     let still: ReturnType<typeof receivingWater> | undefined
     for (let i = 0; i < lines.length; i++) {
       const river = data.lava.rivers[i], line = lines[i]
-      if (!river.glassLips?.length || line.length < 2 || lavaFeeders.has(line)) continue
+      if ((!river.glassLips?.length && !river.spill) || line.length < 2 || lavaFeeders.has(line)) continue
       still ??= receivingWater(data.lava, level, true)
       const ribbon = lavaFallLine(ground, river, clipRiverAboveLevel(confluenceLine(line, still), level), level)
-      lavaFeeders.set(line, { ribbon, surface: feederSurface(ribbon) })
+      const spill = river.spill && spillRibbon(ground, ribbon, river.spill, river.width)
+      lavaFeeders.set(line, { ribbon: spill?.ribbon ?? ribbon, surface: feederSurface(ribbon), spill: spill?.surface })
     }
   }
   if (data.settings.kind !== KIND_VOLCANIC && lines.length && !waterStrips.has(lines[0])) {
@@ -573,6 +574,24 @@ export function computeContainedHalfWidths(
     }
     for (let i = 1; i < n; i++) taper(i, i - 1)
     for (let i = n - 2; i >= 0; i--) taper(i, i + 1)
+    if (lavaMargins) {
+      // Carry the throat out to the ordinary banks without a width step.
+      const section = (i: number) => (points[i] as Point & { fall?: FallSection }).fall
+      for (let i = 0; i < n; i++) {
+        const spill = section(i)?.spill
+        if (!spill) continue
+        out[i] = { left: spill.left, right: spill.right }
+        for (const dir of [-1, 1]) {
+          for (let j = i + dir; j >= 0 && j < n && !section(j); j += dir) {
+            const a = points[j], b = points[j - dir], prev = out[j - dir]
+            const step = Math.sqrt((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z)) / 6
+            if (out[j].left <= prev.left + step && out[j].right <= prev.right + step) break
+            out[j].left = Math.min(out[j].left, prev.left + step)
+            out[j].right = Math.min(out[j].right, prev.right + step)
+          }
+        }
+      }
+    }
   }
   return out
 }

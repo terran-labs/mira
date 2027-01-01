@@ -36,6 +36,7 @@ import {
 import { RIVER_WIDEN } from './riverConstants'
 import { fireRegionAt, raiseFireTerraces } from './fireRegions'
 import { cutFireLips, meetFireRiver } from './fireLava'
+import { fitFireSpill, type SpillRow } from './fireSpill'
 import { length2D, perlin, rng, smoothstep, subSeed } from './noise'
 import { KIND_ALPINE, KIND_VOLCANIC, LOOK_ALPINE } from './settings'
 import { LOOK_GLACIAL } from './glacialFields'
@@ -143,6 +144,8 @@ export interface LavaRiver {
   drops: RiverDrop[]
   /** True for a river that overflows directly out of the summit crater lake through a rim breach. */
   overflow?: boolean
+  /** Fixed seated section of the main Fire breach, shared by contact and drawing. */
+  spill?: SpillRow[]
   /** True when this river drains directly into ocean sea water (no terminal inland pool disc, #569). */
   seaMouth?: boolean
   /** True when this river joins a primary river as a tributary confluence (#569). */
@@ -1373,6 +1376,9 @@ export const lavaPass: TerrainPass = {
     // Ensure every inland lake and pool above sea level sits inside a containing terrain basin
     // rim outside genuine river channels, preventing open-air vertical water walls (#521).
     containBasins(data)
+    if (fire && data.settings.riverSeating) for (const r of rivers) {
+      if (r.overflow) r.spill = fitFireSpill(data, s, r, RIVER_DRAPE_DEPTH)
+    }
     // A tributary meets a moving channel, not a still pool. Carving the other
     // channels can lower the receiving bed after we planned this outlet.
     // Seat both the final segment and its recorded level on that same bed.
@@ -1643,6 +1649,7 @@ export function* indexRiverSurface(points: readonly RiverPoint[], positions: Flo
 export const lavaFeeders = new WeakMap<readonly RiverPoint[], {
   ribbon: readonly RiverPoint[]
   surface?: (x: number, z: number) => number
+  spill?: (x: number, z: number) => number | undefined
 }>()
 
 export function* riverTriangleProbe(positions: Float32Array, indices: Uint16Array | Uint32Array) {
@@ -2004,7 +2011,7 @@ export function lavaSurfaceAt(
     const w = r.width * 0.5
     // A river whose line runs past the tile's edge is also looked for one tile over, where the
     // query's image lies; a river inside the tile is looked at once, as before.
-    const reach = w + (rivers && (r.glassLips?.length || waterStrips.has(rivers[ri])) ? RIVER_WIDEN : 0)
+    const reach = w + (rivers && (r.spill || r.glassLips?.length || waterStrips.has(rivers[ri])) ? RIVER_WIDEN : 0)
     const reachX = size > 0 && (b.minX - reach < -half || b.maxX + reach > half) ? 1 : 0
     const reachZ = size > 0 && (b.minZ - reach < -half || b.maxZ + reach > half) ? 1 : 0
     for (let ix = -reachX; ix <= reachX; ix++) for (let iz = -reachZ; iz <= reachZ; iz++) {
@@ -2023,10 +2030,14 @@ function riverSurfaceAt(r: LavaRiver, ri: number, x: number, z: number, w: numbe
   const b = r.bounds
   const water = rivers && waterStrips.has(rivers[ri])
   // A fitted feeder reaches into the bank skirt beyond the raw width.
-  const reach = water || r.glassLips?.length ? w + RIVER_WIDEN : w
+  const reach = water || r.spill || r.glassLips?.length ? w + RIVER_WIDEN : w
   if (x < b.minX - reach || x > b.maxX + reach || z < b.minZ - reach || z > b.maxZ + reach) return y
   {
     if (rivers) {
+      if (r.spill) {
+        const spill = lavaFeeders.get(rivers[ri])?.spill?.(x, z)
+        if (spill !== undefined) return spill
+      }
       if (r.glassLips?.length) {
         const feeder = lavaFeeders.get(rivers[ri])?.surface?.(x, z)
         if (feeder !== undefined && feeder > -Infinity) return feeder
