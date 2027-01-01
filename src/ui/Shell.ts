@@ -38,7 +38,8 @@ import { HeightAboveGround } from './heightAboveGround'
 import { altitudeAboveSea } from './altitude'
 import { distanceText, speedUnit, speedValue } from './units'
 import type { PerformanceSource } from '../core/performance'
-import { SavedWorldStore, VillageStore, SAVED_WORLDS_KEY, savedName, savedWorldIsNewer, savedWorldPlan, worldIdentity, type SavedWorld } from './galaxy/savedWorlds'
+import { SavedWorldStore, VillageStore, SAVED_WORLDS_KEY, savedName, savedWorldIsNewer, savedWorldPlan, worldIdentity, type SavedWorld, type Landing } from './galaxy/savedWorlds'
+import { planetMapSite } from '../world/planetMapSite'
 import { forgetNewerWorld, noteNewerWorld } from '../core/newerLink'
 import { SavedMoons } from './galaxy/SavedMoons'
 import type { Game, System } from '../core/Game'
@@ -4386,9 +4387,16 @@ export class Shell implements System {
     this.villageNoted = { sign, at }
     try { this.villages.note(params.snapshot('world'), stands) } catch { /* A full or forbidden store loses the way back, never the session. */ }
   }
+  /** Where a visit to the world in play lands, on its globe. */
+  private landingSite(): Landing | undefined {
+    const ground = this.ground
+    if (!ground || ground.ready === false) return undefined
+    const { x, z } = (ground.materializationPoint?.() ?? ground.spawnPoint(0)).position
+    return planetMapSite(x, z, ground.size)
+  }
   private saveWorld(): void {
     try {
-      const result = this.savedWorlds.save(params.snapshot('world'))
+      const result = this.savedWorlds.save(params.snapshot('world'), this.landingSite())
       this.refreshSavedWorlds()
       this.inspector.setStatus(result.duplicate ? 'This world is already saved on this device.' : 'World saved on this device.')
     } catch (error) { this.inspector.setStatus(`World was not saved. ${error instanceof Error ? error.message : 'Storage is unavailable.'}`) }
@@ -4485,13 +4493,14 @@ export class Shell implements System {
       if (!flight) {
         apply(); arrival = this.enterWithoutFlight()
       } else {
-        release = this.galaxy!.savedWorldTarget(latest.recipeId, latest.seed, plan, latest.id)
+        release = this.galaxy!.savedWorldTarget(latest.recipeId, latest.seed, plan, latest.id, latest.landing)
         await this.panels.show('index', true); this.galaxyFor('index')
         arrival = this.descent(latest.recipeId, apply)
       }
       // Both entry paths now hold their own gate through the visible arrival.
       releaseAudio?.(); releaseAudio = undefined
       await arrival
+      if (applied && currentPlanet().id === latest.recipeId && worldSeed.value === latest.seed) store.learn(latest.id, this.landingSite())
       if (applied) this.reportSavedOutcome(plan)
     } catch (error) { this.say(`Saved world was not entered. ${error instanceof Error ? error.message : 'Please try again.'}`) }
     finally {

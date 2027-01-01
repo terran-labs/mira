@@ -13,7 +13,14 @@ const MAX_BYTES = 512 * 1024
  * it, absent for 0 and for every save made before the field. A save stamped above this build's
  * version was made by a newer Mira and is not opened here (savedWorldIsNewer).
  */
-export interface SavedWorld { id: string; savedAt: number; recipeId: RecipeId; seed: number; world: WorldJson; linkVersion?: number }
+export interface SavedWorld { id: string; savedAt: number; recipeId: RecipeId; seed: number; world: WorldJson; linkVersion?: number; landing?: Landing }
+/**
+ * Where a visit lands, as a direction on the painted globe (planetMapSite.ts). Kept with the save because the lobby rarely
+ * finds it during a dive (#1004): it has to make the whole terrain first. Saves without it learn it on the next visit.
+ */
+export type Landing = [number, number, number]
+const savedLanding = (raw: unknown): { landing?: Landing } =>
+  Array.isArray(raw) && raw.length === 3 && raw.every(n => typeof n === 'number' && Number.isFinite(n)) && Math.abs(Math.hypot(...raw as Landing) - 1) < 0.01 ? { landing: [...raw] as Landing } : {}
 export interface SavedLibrary { entries: SavedWorld[]; notice?: string }
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const textEncoder = new TextEncoder()
@@ -57,7 +64,7 @@ export function readSavedWorlds(raw: string | null, defs: readonly ParamDef[]): 
     }
     if (world.values['world.seed'] !== item.seed || recipeIdForLook(world.values['terrain.look']) !== item.recipeId) throw new Error('Saved recipe and seed do not match the world snapshot.')
     const linkVersion = savedLinkVersion(item.linkVersion)
-    const stamp = linkVersion > 0 ? { linkVersion } : {}
+    const stamp = { ...(linkVersion > 0 ? { linkVersion } : {}), ...savedLanding(item.landing) }
     // A save from a newer Mira keeps its values exactly as written. This build must not lower them
     // to what it knows and write that back, or the save would open on changed ground after the update.
     if (linkVersion > currentLinkVersion()) {
@@ -108,14 +115,23 @@ export class SavedWorldStore {
     const draft: SavedWorld = { id: crypto.randomUUID(), savedAt: Date.now(), recipeId, seed, world, ...(linkVersion > 0 ? { linkVersion } : {}) }
     return readSavedWorlds(JSON.stringify({ version: 1, entries: [draft] }), defs).entries[0]
   }
-  save(values: Record<string, ParamValue>): { entry: SavedWorld; duplicate: boolean } {
-    const library = this.read(), defs = this.defs(), entry = this.draft(values)
+  save(values: Record<string, ParamValue>, landing?: Landing): { entry: SavedWorld; duplicate: boolean } {
+    const library = this.read(), defs = this.defs(), entry = { ...this.draft(values), ...savedLanding(landing) }
     const entryIdentity = worldIdentity(savedWorldPlan(entry, defs))
     const existing = library.entries.find(saved => worldIdentity(savedWorldPlan(saved, defs)) === entryIdentity)
     if (existing) return { entry: existing, duplicate: true }
     if (library.entries.length >= SAVED_WORLDS_MAX) throw new Error('Twelve worlds are saved. Delete one before saving another.')
     this.write([...library.entries, entry])
     return { entry, duplicate: false }
+  }
+  /** Keep where a visit to this world landed. Losing it costs only the aim of the next dive. */
+  learn(id: string, landing?: Landing): void {
+    try {
+      const { entries } = this.read(), entry = entries.find(saved => saved.id === id)
+      if (!entry || !landing || savedWorldIsNewer(entry) || entry.landing?.every((n, i) => Math.abs(n - landing[i]) < 1e-4)) return
+      entry.landing = landing
+      this.write(entries)
+    } catch { /* A full or forbidden store keeps the save as it was. */ }
   }
   remove(id: string): void { this.write(this.read().entries.filter(entry => entry.id !== id)) }
   protected write(entries: SavedWorld[]): void {
