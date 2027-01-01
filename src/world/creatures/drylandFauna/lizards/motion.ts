@@ -95,9 +95,12 @@ export function stand(p:Pose, site:Site, move:Move, t:number, ground:Ground, wat
   // Follow the bank only while the feet still bear weight there. The
   // ramp ends level, so pick up the sand's grade over the next footfall.
   if (!p.onStone || !rock) {
-    const foot=rock?.ramp.foot
-    const sand=foot ? ease(Math.hypot(move.u-foot.u,move.v-foot.v)/.44) : 1
-    const weight=(1-rise)*sand
+    let weight=1-rise
+    if (rock) {
+      const {foot,width}=rock.ramp
+      const side=Math.max(0,Math.abs(move.v)-width/2)
+      weight*=ease(Math.hypot(move.u-foot.u,side)/.44)
+    }
     p.slopeX=weight && weight*(ground(x+.22*dx,z+.22*dz)-ground(x-.22*dx,z-.22*dz))/.44
     p.slopeZ=weight && weight*(ground(x-.14*dz,z+.14*dx)-ground(x+.14*dz,z-.14*dx))/.28
   }
