@@ -313,13 +313,16 @@ function planTraffic(data: TerrainData, targets: Site): TrafficPlan | undefined 
     if (!separated(townCircuit(plan,streets,size).points,size)) continue
     targets.graded = true
     const deepCuts = grade(data,ground,route.points,(x,z,fill)=>occupied(x,z,9)||blocked(x,z,1,false,fill),
-      port,pad,targets.town,route.yaw,targets.valid)
+      port,pad,targets.town,route.yaw,check=>{
+        town.y=check.heightAt(town.x,town.z)
+        plan.launch=surveyLaunch(town,check,[...rocks,...data.marsRocks??[]],plan.townPad)
+        return targets.valid(check,plan.launch.height)
+      })
     if (!deepCuts) continue
     plan.deepCuts = deepCuts
     town.y = ground.heightAt(town.x,town.z)
     plan.beacon = skyline(ground,plan,clearanceBlocked)
     plan.fallen = fallenRock(ground, plan, (x,z,r) => occupied(x,z,r+30) || blocked(x,z,r))
-    plan.launch = surveyLaunch(town,ground,[...rocks,...data.marsRocks??[]],plan.townPad)
     return plan
   }
   function clearanceBlocked(x:number,z:number,r:number) {
