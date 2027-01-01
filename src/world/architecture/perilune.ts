@@ -4,15 +4,15 @@ import type { HeightSampler } from '../terrain/sampler'
 import { ARCH_PALETTES, type ArchMaterialRole, type SpaceBasePlan } from './grammar'
 import { arrivalGroundOf, baseParts } from '../terrain/spawn'
 import { inSquares } from './siteFootprint'
-import { entrance, entrancePath, flatFraction, landingEnd, lunarCircuit, offset, roadMesh, type Ground, type Point, type Ribbon, type Section } from './lunarCircuit'
+import { entrance, entrancePath, flatFraction, landingEnd, lunarCircuit, offset, recovery, roadMesh, type Ground, type Point, type Ribbon, type Section } from './lunarCircuit'
 import type { BaseDetail, SpaceBaseLod } from './meshBuilder'
 import type { SpaceBasePlacement } from './spaceBaseLayout'
 
 const reach = Math.ceil(Math.hypot(entrance.x+4, entrance.z+entrance.half+4))
 // The long landing strips and access spur are narrower than the banks.
 function underDeck(x: number, z: number) {
-  if (z < -380) return x <= -20
-  if (z > 210 && x < -18) return Math.abs(x+76) <= 24
+  if (z < -380) return x < -370
+  if (z > 210 && x < -18) return Math.abs(x+76) <= 24 || Math.abs(x-recovery.x) <= 20
   return true
 }
 
@@ -58,7 +58,8 @@ export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undef
     const x = snap(arrival.x - entrance.x + dx), z = snap(arrival.z - entrance.z + dz)
     if (stayClear.some(p => {
       const u = wrapDelta(x, p.x, size), v = wrapDelta(z, p.z, size)
-      return (u > -148-p.r && u < 346+p.r && v > (u < p.r ? landingEnd-16 : -392)-p.r && v < 370+p.r)
+      return (u > -425-p.r && u < 346+p.r && v > (u < -365+p.r ? landingEnd-16 : -392)-p.r && v < 370+p.r)
+        || (Math.abs(u-recovery.x) < recovery.half+5+p.r && v > 208-p.r && v < recovery.z+6+p.r)
         || (u > -110-p.r && u < entrance.x+10+p.r && v > 330-p.r && v < entrance.z+28+p.r)
     })) continue
     const ground = (a: number, b: number) => sampler.heightAt(x+a, z+b)
@@ -70,7 +71,7 @@ export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undef
     const approach = distance + 10*rough + 9*Math.abs(toe - startY)
     if (approach >= best) continue
     let high = -Infinity
-    for (let a = -128; a <= 320; a += 32) for (let b = landingEnd; b <= 364; b += 32) {
+    for (let a = -416; a <= 320; a += 32) for (let b = landingEnd; b <= 364; b += 32) {
       if (!underDeck(a, b)) continue
       high = Math.max(high, ground(a, b))
     }
@@ -82,7 +83,10 @@ export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undef
         ridge = Math.max(ridge, ground(x+s*w, z-c*w) - toe - i*2)
       }
     }
-    const score = approach + 15*ridge + 3*Math.max(0, high-toe)
+    const returnToe = ground(recovery.x, recovery.z)
+    const climb = Math.max(high+18, toe+34) - returnToe
+    const returnCost = Math.max(0, climb-60) + Math.abs(ground(recovery.x, recovery.z-32)-returnToe)
+    const score = 4*returnCost + approach + 15*ridge + 3*Math.max(0, high-toe)
     if (score < best) {
       best = score
       where = { x, y: Math.max(high + 18, toe + 34), z }
@@ -90,7 +94,7 @@ export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undef
   }
   if (!where) return
   // Refine the height against the actual terrain lattice, including bank edges.
-  for (let a = -128; a <= 330; a += cell) for (let b = landingEnd-cell; b <= 368; b += cell) {
+  for (let a = -416; a <= 330; a += cell) for (let b = landingEnd-cell; b <= 368; b += cell) {
     if (!underDeck(a, b)) continue
     const belowTurn = a > 0 && b < -190 && b > -365
     where.y = Math.max(where.y, sampler.heightAt(where.x+a, where.z+b) + (belowTurn ? 22 : 15))
@@ -174,6 +178,7 @@ function drawOuterLane(m: Builder, rows: Section[], lod: SpaceBaseLod) {
  * so markings follow the bank and the raised shoulders. */
 function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground) {
   const { rows, id } = road
+  const access = id === 'access' || id === 'recovery'
   const jump = id.startsWith('jump'), landing = id.startsWith('land'), loop = id === 'loop'
   if (loop) loopArch(m, rows, lod)
   const half = rows[0].half
@@ -207,7 +212,7 @@ function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground)
       else strip(role, c, d, a, b, top, !top && (a < h || c < h))
     }
     if (loop) ribbon('deck', side*flat, 0, l, 0)
-    ribbon(jump || loop || id === 'access' ? 'accent' : 'shell', l, 0, h, 0, !loop)
+    ribbon(jump || loop || access ? 'accent' : 'shell', l, 0, h, 0, !loop)
     ribbon('shell', h, 0, h+side*0.28, -0.26)
     if (lod < 2) {
       ribbon('glow', h+side*0.28, -0.26, h+side*0.28, -0.46)
@@ -220,7 +225,7 @@ function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground)
     strip('trim', -flat, -1.35, -edge, -1.35)
   }
   strip('trim', flat, -1.35, -flat, -1.35)
-  if (jump || landing || id === 'access' || id === 'apron') for (const r of [rows[0], rows[rows.length-1]]) {
+  if (jump || landing || access || id === 'apron' || id === 'weave-in' || id === 'weave-out') for (const r of [rows[0], rows[rows.length-1]]) {
     m.addQuad('trim', offset(r, -half), offset(r, half), offset(r, edge, -1.35), offset(r, -edge, -1.35))
   }
   // The bank hides a low entrance from a driver at the pad. Twin lit
@@ -240,7 +245,7 @@ function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground)
     const step = loop ? 24 : 8
     for (let i = 2; i+2 < rows.length; i += step) {
       const a = rows[i], b = rows[i+(loop ? 4 : jump && i>=16 ? 2 : 1)]
-      if (id === 'access') {
+      if (access) {
         for (const side of [-1, 1]) {
           m.addQuad('accent', offset(a, side*7, .04), offset(a, side*5, .04),
             offset(b, 0, .04), offset(b, side*2, .04))
@@ -249,7 +254,7 @@ function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground)
             offset(b, edge+.4, .04), offset(b, edge-.4, .04))
         }
       } else if (jump) {
-        const count = a.centre[0] < -90 ? 3 : a.centre[0] < -60 ? 2 : 1
+        const count = id === 'jump26' ? 3 : id === 'jump16' ? 2 : 1
         for (let k = 0; k < count; k++) for (const side of [-1,1]) {
           const x = 5 * (k - (count-1)/2)
           m.addQuad('accent', offset(a, x+side*2, .038), offset(a, x+side*1.45, .038),
@@ -275,7 +280,7 @@ function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground)
   }
   if (road.pier) {
     for (let i = road.pier/2; i < rows.length; i += road.pier) {
-      if (id === 'apron') for (const x of [-40, 0, 40]) pier(m, rows[i], ground, lod, x)
+      if (id === 'apron') for (const x of [-168, -112, -56, 0, 56, 112, 168]) pier(m, rows[i], ground, lod, x)
       else pier(m, rows[i], ground, lod)
     }
   } else {

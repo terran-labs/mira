@@ -10,6 +10,8 @@ import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { alienSite } from '../../src/world/moonAlienBase/site'
+import { moonMarkerSite } from '../../src/world/terrain/moonMarkerLayout'
 import { materializationPointOf } from '../../src/world/terrain/spawn'
 import { harness } from '../vehicles2/harness'
 import { sharedTerrain } from './sharedTerrain'
@@ -27,13 +29,35 @@ function course(seed: number) {
   return { data, sampler, site, ground, roads, ramp }
 }
 
-it.each([canonicalSeed('moon'), 42, 219, 553386, 333409])('keeps the entrance on the launch side of Moon %i', seed => {
+it.each([canonicalSeed('moon'), 23956, 42, 219, 553386, 333409])('keeps the entrance on the launch side of Moon %i', seed => {
   const { data, sampler, site, ground, roads, ramp } = course(seed)
   const pad = materializationPointOf(sampler)
   const toe = ramp[0]
   const x = site.x + toe.centre[0], z = site.z + toe.centre[2]
   const distance = wrapDistance(x, z, pad.x, pad.z, data.size)
-  console.log({ seed, distance, rise: -toe.centre[1], peakGrade: Math.max(...ramp.map(r => Math.hypot(r.up[0], r.up[2])/r.up[1])) })
+  const human = data.spaceBases![0], alien = alienSite(sampler, moonMarkerSite(data))!
+  const from = (p: { x: number; z: number }, a: number, b: number) =>
+    wrapDistance(site.x+a, site.z+b, p.x, p.z, data.size)
+  const nearest = (p: { x: number; z: number }) => {
+    let d = Infinity
+    for (const { rows } of roads) for (const r of rows) {
+      d = Math.min(d, from(p, r.centre[0], r.centre[2])-r.half)
+    }
+    return d
+  }
+  const humanDistance = from(human, 0, 0), alienDistance = from(alien, 0, 0)
+  console.log({ seed, distance, humanDistance, alienDistance, nearestAlien: nearest(alien) })
+  expect(humanDistance).toBeLessThan(alienDistance)
+  expect(distance).toBeLessThan(nearest(alien))
+  expect(nearest(pad)).toBeGreaterThanOrEqual(120)
+  const recovery = roads.find(r => r.id === 'recovery')!.rows
+  const [rx, , rz] = recovery[0].centre
+  for (const edge of [-1,0,1]) {
+    expect(recovery[0].centre[1]).toBeLessThan(ground(rx+edge*recovery[0].half,rz))
+  }
+  for (const r of recovery) expect(r.up[2]/r.up[1]).toBeLessThan(MAX_DRIVABLE_RAMP_TAN)
+  expect(recovery.at(-1)!.centre[1]).toBeCloseTo(0)
+  expect(recovery.at(-1)!.centre[2]).toBe(ramp.at(-1)!.centre[2])
   expect(distance).toBeLessThan(data.size / 4)
   for (let i = -16; i <= 16; i++) {
     const [a, h, b] = offset(toe, toe.half * i / 16)
@@ -54,7 +78,7 @@ it.each([canonicalSeed('moon'), 42, 219, 553386, 333409])('keeps the entrance on
   expect(wrapDistance(moved.x+entrance.x, moved.z+entrance.z, x, z, data.size)).toBeGreaterThan(toe.half)
 })
 
-it.each([1.62, 3.72])('drives the Buggy from dust onto the track apron at %f m/s²', gravity => {
+it.each([1.62, 3.72, 9.81])('drives the Buggy from dust onto the track apron at %f m/s²', gravity => {
   const { sampler, site, ground, ramp, data } = course(canonicalSeed('moon'))
   const h = harness(gravity, false)
   try {
