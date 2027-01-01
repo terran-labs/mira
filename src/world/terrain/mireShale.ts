@@ -29,6 +29,17 @@ export function shaleMatrix(s: Shale, out: Matrix4, x = s.x, z = s.z) {
 
 export function shaleShape(variant: number, near: boolean) {
   const edge = [[-1,-.37], [-1,.4], [-.64,.46], ...lips[variant], [-.55,-.47]]
+  // Break the side beds into short ledges. Keep the rim collinear with
+  // the coarse triangles so the wheels see the same plane at either LOD.
+  if (near) {
+    for (let i = edge.length - 1; i >= 0; i--) {
+      const a = edge[i], b = edge[(i + 1) % edge.length]
+      const n = 1 + Math.floor(Math.abs(a[0] - b[0]) * 8 + Math.abs(a[1] - b[1]) * 4)
+      for (let j = n - 1; j > 0; j--) {
+        edge.splice(i + 1, 0, [a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n])
+      }
+    }
+  }
   const pos: number[] = [], rgb: number[] = []
   const colour = new Color()
   function vertex(p: Point, shade: number, value: number) {
@@ -39,21 +50,23 @@ export function shaleShape(variant: number, near: boolean) {
   const layers = near ? [0,.06,.16,.19,.33,.47,.5,.66,.75,.79,1] : [0,1]
   const rows = layers.map((t,j) => edge.map(([u,v],i): Point => {
     const split = (hash2(i, j, variant) & 255) / 255 - .5
-    const relief = j && j < layers.length - 1 ? split * .009 : 0
-    return [u + (u+.5)*relief, -t + relief * 2, v * (1+relief)]
+    const relief = j && j < layers.length - 1 ? split * .024 : 0
+    return [u + (u+.5)*relief, -t + relief * 2, v * (1 + relief * 2)]
   }))
   const top = rows[0], foot = rows[rows.length - 1]
   for (let i = 0; i < edge.length; i++) {
     const k = (i+1) % edge.length
     const grain = .94 + (hash2(i, 1, variant) % 13) * .01
-    for (const p of [[-.48,0,0] as Point, top[i], top[k]]) vertex(p, 0x96897a, grain)
+    for (const p of [[-.48,0,0] as Point, top[i], top[k]]) vertex(p, 0xc29c83, grain)
     for (const p of [[-.48,-1,0] as Point, foot[k], foot[i]]) vertex(p, 0x5c5145, 1)
     for (let j = 1; j < rows.length; j++) {
       const a = rows[j-1], b = rows[j]
-      const shade = !near ? 0x766657 : j === 1 ? 0xc3ad91 : j === 3 || j === 6 || j === 9 ? 0x493b32 :
-        j % 2 ? 0x73604d : 0x8a7a69
+      const seam = j === 3 || j === 6 || j === 9
+      const shade = !near ? 0xaf8767 : j === 1 ? 0xd8af89 : seam ? 0x664636 :
+        j % 2 ? 0x956e52 : 0xb28e70
+      const chip = .75 + (hash2(i, j, 16 + variant) % 50) * .01
       for (const p of [a[i],b[i],a[k],a[k],b[i],b[k]])
-        vertex(p, p[1] < -.95 && p[0] < -.16 ? 0x626339 : shade, grain)
+        vertex(p, p[1] < -.95 && p[0] < -.16 ? 0x726839 : shade, grain * chip)
     }
   }
   const geo = new BufferGeometry()
