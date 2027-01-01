@@ -145,6 +145,19 @@ it('slides with lower head clearance and restores the collider on board deployme
   expect(move.state).not.toBe('slide')
 })
 
+it('rolls out of a running drop by its own momentum, with no key, and stands still out of a standing one', () => {
+  const drop = (speed: number) => {
+    const { rey, tick, move, translate } = scene(4.5)
+    rey.body.setLinvel({ x: 0, y: 0, z: -speed }, true)
+    let rolled = false
+    for (let i = 0; i < 90; i++) { tick(); rolled ||= move.state === 'roll' }
+    expect(translate).not.toHaveBeenCalled()
+    return rolled
+  }
+  expect(drop(8)).toBe(true)
+  expect(drop(0)).toBe(false)
+})
+
 it('braces a long drop into a moving roll and returns to the normal gait', () => {
   const { rey, input, tick, move, translate } = scene(5.5)
   rey.body.setLinvel({ x: 0, y: 0, z: -10 }, true)

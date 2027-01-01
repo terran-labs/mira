@@ -230,9 +230,9 @@ export const CYBER_CRAB: Accessory = {
 const REY_BOARD: Accessory = {
   id: 'hoverboard',
   name: 'Board',
-  cap: 'Space',
-  code: 'Space',
-  title: 'Energy hoverboard: toggle gliding hoverboard mode (auto-deploys for maglev cliff landings).',
+  cap: 'Shift',
+  code: 'ShiftLeft',
+  title: 'Energy hoverboard: Shift steps on and off it (it comes out by itself for maglev cliff landings). Space jumps.',
   read(_vehicle, input, out) {
     out.on = input.special && !input.zorb
     out.value = input.zorb ? 'Stowed' : input.special ? 'Active' : 'On foot'
