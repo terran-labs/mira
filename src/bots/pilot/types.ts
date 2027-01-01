@@ -129,6 +129,8 @@ export interface DriveGoal {
    * tow hoist). The pilot keeps more clearance, plans a slower climb and flies slower.
    */
   tow?: boolean
+  /** Fly at the requested altitude plus the full tow margin on a low pass. */
+  lowPass?: boolean
   /** Aircraft only: nearby airborne vehicle positions to keep clear of in flight. */
   avoidPeers?: readonly { x: number; y: number; z: number }[]
   /**

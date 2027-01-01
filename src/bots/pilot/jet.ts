@@ -320,7 +320,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const altitude = goal.altitude ?? tune.cruiseAltitude
     // A filmed timeline's height rule (DriveGoal.heightRule) sets the height to fly at outright.
     const rule = goal.heightRule
-    const flightAltitude = rule ? rule.clearance : Math.max(altitude, tune.flightAltitude) + (goal.tow ? jetTowClearance.value : 0)
+    const flightAltitude = rule ? rule.clearance : Math.max(altitude, goal.lowPass ? jetTerrainClearance.value : tune.flightAltitude) + (goal.tow ? jetTowClearance.value : 0)
     const keepWings = Boolean(goal.keepWings && goal.stopWithin === undefined)
     const far = keepWings || dist > Math.max(tune.returnDistance, speedNow * 4)
     let noseClearanceCached = Number.NaN
