@@ -299,6 +299,7 @@ Uniform starlight (`sky.starlightNight`, enabled by default, #659) keeps night g
 - Shade is cobalt and darker than the lit ground, never grey-brown, and never black.
 - The ground does not brighten again after sunset. The sky's own light holds it at the coming night's level, then hands over to the moon.
 - Green plants lose part of their colour in moonlight; red rock and ice keep theirs.
+- The moon lights the mist: it fills a little more of Alpine's valleys and stands silver behind the near ridges, in the one shared air, so land, water and sky meet without a line. Fire keeps its thin night air (`#683`).
 - Headlights are warm against it and put more light on open ground at night. Their width, their reach and the faint visible beams stay as they were.
 - Airless worlds keep their plain starlight. At `sky.moonlight` 1 every world does.
 

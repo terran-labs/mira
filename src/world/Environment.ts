@@ -53,7 +53,7 @@ import { skyAtmoSunPath, skyAuroraActivity, skyAuroraConfluence, lobbyCelestial,
 import { skyAccessHere, skyAccessLight } from './terrain/caves/skyAccessNodes'
 import { cavernDepthCue } from './terrain/caves/skyAccessParams'
 import { MOONLIT_PAINT_MUTE, dimAmount, dimLight, duskGroundFloor, moonlitDimShare, lightDimContrast } from './sky/dimLight'
-import { moonShadowShare, moonlightHere, moonlitShade, NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from './sky/starlightNight'
+import { moonShadowShare, moonlightHere, moonlitHaze, moonlitShade, NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from './sky/starlightNight'
 // The owner's glow settings (#607), on their own line so the sky lane's import above stays its own.
 import { skyNightGlow, skyNightGlowHue, skyNightGlowPlanetshine, skyOrbitGlow } from '../../shared/previewParams'
 import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } from './sky/ionosphere'
@@ -80,7 +80,7 @@ import { type TerrainShade, createTerrainShade, landShadow, landSkylightHere, la
 import { applyBounce, groundReference, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
 import { LightTurn, type Numbers } from './arch/crossingTurn'
 import { cascadeFar, cascadeNormalBias, casterHeight, lowSunShadow, shadowFloor, shadowLight, sunShadowFade } from './lowSunShadow'
-import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, updateFogLighting, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog, type FogLayers } from './weather/fog'
+import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, updateFogLighting, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, lightValleyMist, weatherFog, type FogLayers } from './weather/fog'
 import { horizonHaze } from './weather/haze'
 import { curveFactor, curveOffset, getWorldLowest, lowestHeight, setWorldLowest } from './curve'
 import { wrapDelta } from '../../shared/wrap'
@@ -1575,7 +1575,9 @@ export function createEnvironment(
     skyAccessLight.nightLevel = nightLevelNow
     // Eased in and out like an eye getting used to it.
     skyAccessLight.workLight += (workLight - skyAccessLight.workLight) * Math.min(1, dt * 4)
-    updateFogLighting(night, nightLevelNow)
+    updateFogLighting(night, skyStarlightNight.value > 0
+      ? nightLevelNow * moonlitHaze(moonlightHere(skyMoonlight.value, Math.min(1, Math.max(0, atmosphereValue()))), moonAmount(sun[1]), Math.round(Number(terrainLookParam?.value ?? 2)))
+      : nightLevelNow)
     fogState.density = P.fogDensity.value * fogLighting.densityScale
     const moon = moonAmount(sun[1])
     const diffuse = diffuseSkyLevel(sun[1], sp)
@@ -2619,6 +2621,7 @@ export function createEnvironment(
         sh.normalBias = cascadeNormalBias(texel, 0)
       }
     }
+    lightValleyMist(sunColor, moonUp)
     // The moonlight's shadows come in with it (#1844), and with plain starlight there are none.
     // The land's shadow on surfaces follows the light that casts it; nothing is swept while it is off.
     // A crossing's hold has it in the light it keeps, and there is none besides: the sun now is over the wrong place, and the fog

@@ -12,8 +12,9 @@ import { nightAmbient } from '../../src/world/sky/airlessLighting'
 import {
   NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z,
   STARLIGHT_EXPOSED_TARGET, STARLIGHT_KEY_SHARE,
-  moonShadowShare, moonlightHere, moonlitShade, starlightAmbientFill, starlightKeyColor,
+  moonShadowShare, moonlightHere, moonlitHaze, moonlitShade, starlightAmbientFill, starlightKeyColor,
 } from '../../src/world/sky/starlightNight'
+import { fogLighting, lightValleyMist } from '../../src/world/weather/fog'
 import { atmosphereValue } from '../../src/world/weather/params'
 import { fireClearFillBoost, fireLowSunFillScale } from '../../src/world/weather/volcanicSky'
 import { sunShadowFade } from '../../src/world/lowSunShadow'
@@ -116,6 +117,21 @@ function evaluateGroundAt(
   const horizonShadowFade = starlightOn ? Math.max(sunFade, moon * moonShadowShare(moonlight)) : Math.max(sunFade, moon * brightestMoon)
   return { exposed, directGround, hemiLum, exposure, directLum, horizonShadowFade }
 }
+
+describe('moonlit mist (#1844)', () => {
+  it('comes up with the moon, is gone by day and under plain starlight, and never adds to the night fog of Fire (#683)', () => {
+    expect(moonlitHaze(3.5, 1, 2)).toBeGreaterThan(1)
+    for (const look of [0, 5]) expect(moonlitHaze(3.5, 1, look)).toBe(1)
+    for (const look of [0, 1, 2, 3, 4, 5, 7, 8, 9]) { expect(moonlitHaze(3.5, 0, look)).toBe(1); expect(moonlitHaze(1, 1, look)).toBe(1) }
+    lightValleyMist({ r: 0.2, g: 0.3, b: 0.45 }, 1)
+    expect(fogLighting.moonMist.z).toBeGreaterThan(fogLighting.moonMist.x)
+    // It scatters the light on it and makes none of its own.
+    expect(fogLighting.moonMist.z).toBeLessThan(0.45 / Math.PI)
+    lightValleyMist({ r: 3, g: 3, b: 3 }, 0)
+    expect(fogLighting.moonMist.length()).toBe(0)
+    expect(fogLighting.moonUp).toBe(0)
+  })
+})
 
 describe('uniform starlight night and monotonic twilight handover (issue #659)', () => {
   it('enables uniform starlight night by default across channels (#680)', () => {

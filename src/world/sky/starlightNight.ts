@@ -97,6 +97,14 @@ export function moonlightHere(setting: number, airVis: number): number {
   const strength = Number.isFinite(setting) ? Math.max(1, setting) : 1
   return 1 + (strength - 1) * smoothstep(0.02, 0.3, airVis)
 }
+/**
+ * How many times brighter the night's haze is under this moonlight (#1844), so ridges stand apart. Under half of what
+ * the ground gains, or the sky behind them pales with it. Fire and its obsidian country keep theirs: their nights had
+ * too much fog already (#683).
+ */
+export function moonlitHaze(moonlight: number, moon: number, look: number): number {
+  return look === 0 || look === 5 ? 1 : 1 + (Math.max(1, moonlight) - 1) * 0.4 * Math.max(0, Math.min(1, moon))
+}
 /** Share of a full shadow this moonlight casts: none for plain starlight, all of it from 3.5 times. */
 export function moonShadowShare(moonlight: number): number {
   return Math.max(0, Math.min(1, (moonlight - 1) / 2.5))

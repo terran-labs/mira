@@ -127,10 +127,24 @@ export const STORM_THICKEN = 0.6
 export const STORM_LIFT = 0.3
 
 /** Shared by the scene fog, sky, clouds, headlight cones and volumetric fog. */
-export const fogLighting = { densityScale: 1, scatter: new THREE.Vector3() }
+export const fogLighting = {
+  densityScale: 1, scatter: new THREE.Vector3(),
+  /** The moon's light in a valley's mist (#1844), and how far the moon is up: 0 by day. */
+  moonMist: new THREE.Vector3(), moonUp: 0,
+}
+/** The share of the moonlight (its irradiance) that valley mist sends on to the eye: white mist, scattering evenly all round. */
+export const MOON_MIST = 1 / (4 * Math.PI)
+/** How much more of a valley the mist fills in moonlight. */
+export const MOON_MIST_THICKER = 0.6
+/** Lights the valley mist by the moon: `key` its light on the land, `up` how far it is up. Environment calls it once the night's light is final. */
+export function lightValleyMist(key: { r: number; g: number; b: number }, up: number): void {
+  const share = Number.isFinite(up) ? Math.max(0, Math.min(1, up)) : 0
+  fogLighting.moonUp = share
+  fogLighting.moonMist.set(key.r, key.g, key.b).multiplyScalar(share * MOON_MIST)
+}
 let lastNightTintR = NaN, lastNightTintG = NaN, lastNightTintB = NaN
 let cachedNightR = 0, cachedNightG = 0, cachedNightB = 0
-/** `nightLevel` (#715) scales the night mist's radiance with the rest of the night's ambient; 1 leaves it. */
+/** `nightLevel` (#715) scales the night mist's radiance with the rest of the night's ambient, and the moon's light with it (#1844); 1 leaves it. */
 export function updateFogLighting(night: number, nightLevel = 1): void {
   fogLighting.densityScale = fogDayDensity.value + (fogNightDensity.value - fogDayDensity.value) * night
   const rgb = fogLighting.scatter
@@ -997,7 +1011,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   // Strictly zero outside revision >= 1 Alpine worlds so other worlds skip the branch completely.
   const valleyMistVec = new THREE.Vector4(0, 0, 0, 1)
   const valleyMistU = live(valleyMistVec, (frame?: { camera?: THREE.Camera | null; renderId?: number }) => {
-    const strength = alpineValleyMistStrengthNow()
+    const strength = alpineValleyMistStrengthNow() * (1 + MOON_MIST_THICKER * fogLighting.moonUp)
     if (strength <= 1e-5) return valleyMistVec.set(0, 0, 0, 1)
     const h = readHaze(frame)
     const camY = frame?.camera ? frame.camera.matrixWorld.elements[13] : 0
@@ -1005,6 +1019,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const maxOpacity = Math.min(0.50, ALPINE_MIST_MAX_OPACITY * Math.min(1.6, strength))
     return valleyMistVec.set(ALPINE_MIST_DENSITY * strength, maxOpacity, ac, Math.exp(-ac))
   })
+  const moonMistU = live(fogLighting.moonMist, () => fogLighting.moonMist)
   // Zero-sampler analytic rolling marsh mist for Mire Bioluminescent Spore-Veil (#1321).
   // Strictly zero on all non-Mire worlds and when weather.mireSporeVeil === 0.
   const mireMist = MIRE_SPORE_VEIL.marshMist
@@ -1487,7 +1502,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
           if (scatter) {
             // Distant valley mist (> 118 m) lies in sunlit open air across the lake, not inside a far cave mouth.
             const lum = dot(L.openSkyHorizonColor, vec3(0.2126, 0.7152, 0.0722))
-            const mistCol = mix(vec3(lum).mul(vec3(0.80, 0.93, 1.12)), L.openSkyHorizonColor, float(0.32)).mul(0.76)
+            const mistCol = mix(vec3(lum).mul(vec3(0.80, 0.93, 1.12)), L.openSkyHorizonColor, float(0.32)).mul(0.76).add(moonMistU)
             inscatter.assign(mix(inscatter, mistCol, mist))
           }
         })
