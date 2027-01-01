@@ -251,12 +251,12 @@ describe('Chime sanctuary', () => {
     }
   })
 
-  it('keeps the song in earshot while the hidden tribe grows, with no second skin warm-up', async () => {
+  it.each([200, 600])('covers both Chime skins at %i m without sculpting the hidden choir or warming twice', async distance => {
     const data = generateTerrain(982014, settings('volcanic'))
     const home = singerPlace(data)!, site = chimeSites(data)[home.site]
     const choir = new Choir(site, data.size, data.seed, home.site)
     const camera = new PerspectiveCamera(), scene = new Scene()
-    camera.position.set(home.x+200, home.y, home.z)
+    camera.position.set(home.x+distance, home.y, home.z)
     let cover!: Required<Pick<System, 'prepareCoveredDraw' | 'precompileMeshes' | 'warmCpuDuringBatch' | 'queueLateShaders'>>
     const queued: Mesh[] = []
     const game = {
@@ -269,25 +269,26 @@ describe('Chime sanctuary', () => {
       cover.prepareCoveredDraw()
       const warm = [...cover.precompileMeshes()]
       await cover.warmCpuDuringBatch(async () => {})
-      // Audible but out of sight. The caller's skin goes to the late queue once.
-      expect(warm).toHaveLength(0)
-      let built!: () => void
-      cover.queueLateShaders((meshes, ready, _reach, resident) => {
-        expect(built).toBeUndefined()
-        expect(meshes.length).toBeGreaterThan(0)
-        expect(resident).toBe(true)
-        built = ready!
-        return () => {}
-      })
-      expect(built).toBeTypeOf('function')
+      if (distance > 240) expect(cast.singer).toBeUndefined()
+      expect(warm).toHaveLength(2)
+      for (const mesh of warm) {
+        expect(scene.getObjectById(mesh.id)).toBe(mesh)
+        expect(mesh.visible).toBe(false)
+      }
+      cover.queueLateShaders(() => { throw new Error('Chime skins already covered') })
       expect(scene.getObjectByName('Chime child')).toBeUndefined()
       game.worldInView = true
       cast.update(1)
-      expect(chimeStage.part?.choir).toBe(choir)
+      if (distance < 240) expect(chimeStage.part?.choir).toBe(choir)
       await expect.poll(() => scene.children.filter(o => o.name.startsWith('Chime ')).length,
         { timeout: 3000 }).toBe(choir.seats.length)
       expect(queued).toHaveLength(0)
-      built()
+      for (const mesh of cast.singer!.warmMeshes(camera)) {
+        const covered = warm.find(m => wearsSame(m, mesh)) as SkinnedMesh
+        expect(covered).toBeDefined()
+        expect(layout(covered)).toEqual(layout(mesh))
+        expect(covered.skeleton.bones.length).toBe(cast.singer!.boneCount)
+      }
       camera.position.set(home.x, home.y, home.z)
       cast.update(2)
       expect(scene.getObjectByName('Chime child')?.visible).toBe(true)
