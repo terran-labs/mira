@@ -279,4 +279,16 @@ html[data-focus-by="pointer"] .mira-shell .biome-pane.planet-card button:not(.ca
   }
   .biome-banner-entry-notice:has(p:not(:empty)) { margin-block-start: 8px; }
   .biome-banner-entry-notice p { margin: 0; }
+
+  /* With the browser bar showing, put the invitation directly under the guest line.
+     Keep the story, facts and directory in the same scrolling rail. */
+  @media (max-height: 380px) {
+    .biome-pane-content:has(.biome-banner-enter[hidden] + .biome-banner-meet:not([hidden])) {
+      grid-auto-rows: max-content;
+      .biome-banner-facts, .biome-banner-worlds { display: contents; }
+      .biome-banner-title, .biome-banner-guest:not([hidden]) { margin-block-end: 0; }
+      .biome-banner-meet { grid-row: 3; }
+      .pc-history { margin-block-start: 6px; }
+    }
+  }
 }
