@@ -1,4 +1,4 @@
-import { float, max, mix, sin, smoothstep, vec3 } from 'three/tsl'
+import { cos, float, max, mix, sin, smoothstep, vec3 } from 'three/tsl'
 import type { GroundNode } from './material'
 import { fireGroundLook } from './pbrTerrainPackRegistry'
 
@@ -53,7 +53,7 @@ export function fireFlowRelief(at: GroundNode, distance: GroundNode, fields: Gro
   const swell = sin(at.dot(vec3(-.179, .065, .141)).add(fields.x.mul(2.8))).toVar()
   const curl = front.add(swell.mul(3.7)).toVar()
   const lip = sin(curl).mul(.69).add(sin(curl.mul(2.43).add(fields.y.mul(3.2))).mul(.31)).toVar()
-  const broken = fields.y.mul(.65).add(fields.z.mul(.36)).add(.64).clamp(.12, 1)
+  const broken = fields.y.mul(.65).add(fields.z.mul(.36)).add(.64).clamp(.12, 1).toVar()
   const rise = lip.mul(broken).toVar()
   const pressure = vec3(.52, .48, .74).mul(rise).add(vec3(-.29, .13, .21).mul(swell))
   // Leave gaps in the pressure ridges where the two currents diverge.
@@ -64,9 +64,10 @@ export function fireFlowRelief(at: GroundNode, distance: GroundNode, fields: Gro
   // and at the wheel, before the long pressure fronts turn the rock.
   const face = lean.mul(lean.dot(lean).mul(10).min(1.04).add(.59))
   const tilted = face.add(pressure.mul(away).mul(.51).mul(run))
-  // Include the unresolved scatter between adjacent lobes. Only narrow
-  // forward shoulders remain smooth enough to show an unbroken glint.
-  const lipPolish = smoothstep(.05, .59, rise).mul(run.mul(.93)).toVar()
+  // The sine tilts the normal furthest on the shoulder. Its upward
+  // zero crossing marks the crest, where the cosine peaks. The smaller
+  // folds can tilt the shoulder without polishing the whole slope.
+  const lipPolish = smoothstep(.8, 1, cos(curl)).mul(broken).mul(run.mul(.93)).toVar()
   const scatter = lipPolish.mul(-.142).add(.176).mul(away)
   const slopeLoss = variance.mul(3.8)
   const lost = slopeLoss.mul(lipPolish.mul(.69).mul(away).oneMinus()).add(scatter)
