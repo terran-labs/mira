@@ -43,6 +43,17 @@ describe('a staged terrain rebuild', () => {
     } finally { warn.mockRestore() }
   })
 
+  // The bug this catches (#1822): a hill drawn ahead of the ground, undone while the whole world is made again, stands there for good.
+  it('draws the strokes of its world once it stands, and none before', async () => {
+    const drawStrokes = vi.fn()
+    const t = Object.assign(terrain(function* () { yield; yield }), { reshapeToken: -1, clip: { field: { drawStrokes } } }) as unknown as ProceduralTerrain
+    const done = t.regenerateStaged()
+    t.drawStrokes()
+    expect(drawStrokes, 'on the way to what may be another world').not.toHaveBeenCalled()
+    await done
+    expect(drawStrokes).toHaveBeenCalledOnce()
+  })
+
   /**
    * A crossing (#993) holds its driver until the far ground stands, and each frame waited for is one
    * more they stand still. Nor may the rebuild begin before the draw of the frame that asked has put

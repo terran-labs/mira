@@ -46,16 +46,13 @@ export class StrokeSketch {
     this.sampler = new HeightSampler({ ...ground, heights: this.heights })
   }
 
-  /** Where the drawing differs from the ground. */
-  get boxes(): CellBox[] { return this.stamps.map(s => this.boxOf(s)) }
-
   /** Have exactly these strokes drawn. Returns the samples that may have moved since the last time. */
   draw(stamps: readonly SculptStamp[]): CellBox[] {
     const last = stamps.length - 1, held = stamps[last], was = this.stamps[last]
     // A hill growing under a held brush is added to, every frame.
     const grows = !!was && stamps.length === this.stamps.length && (held.t === SCULPT.raise || held.t === SCULPT.carve)
       && same({ ...held, a: was.a }, was) && begins(stamps, this.stamps.slice(0, last))
-    const more = grows || begins(stamps, this.stamps), touched = more ? [] : this.boxes
+    const more = grows || begins(stamps, this.stamps), touched = more ? [] : this.stamps.map(s => this.boxOf(s))
     for (const box of touched) this.each(box, i => { this.free.heights[i] = this.ground.heights[i] })
     const fresh = grows ? [{ ...held, a: held.a - was.a }] : more ? stamps.slice(this.stamps.length) : stamps
     for (const s of fresh) {
