@@ -256,8 +256,8 @@ function addPatch(
     }
     if (closedU && !(r === rows && shoulder)) mb.joins.push([first, first + cols])
   }
-  // The shoulder is a disc. Its flat projection must never stretch down
-  // the last row of the sleeve. Share the rim's lighting with the sleeve.
+  // Project the last small circle at the shoulder pole separately so the
+  // final stitches keep their width. Share its lighting with the sleeve.
   if (shoulder) {
     const rim = start + rows * stride, centre = rim + stride
     vertex(shoulder, [.5, .5])
@@ -542,25 +542,28 @@ function* buildYetiOutfitGeometry(
   for (const piece of outfit.pieces) {
     yield
     if (piece === 'sweater' || piece === 'short-sweater') {
-      // Cozy knit torso tunic from hips to collar, dipping gently at the front throat.
-      const rows = mobile ? 7 : 10
+      // Put the extra courses along the two turned edges. Sample the same
+      // four repeats by height so the diamonds keep their original size.
+      const courses = mobile ? [0, .035, .18, .34, .53, .71, .86, .967, 1]
+        : [0, .015, .044, .15, .28, .4, .53, .65, .77, .87, .94, .982, 1]
+      const height = (row: number) => courses[Math.round(row * courses.length)] ?? 1
       const hLow = 1.16, hHigh = 2.13
       // Turn the ribbing inward over the opening. From above we see this
       // row of stitches instead of looking into the hollow of the tunic.
-      addPatch(mb, segs, rows + 1, (u, row) => {
-        const v = Math.min(1, row * (rows + 1) / rows)
+      addPatch(mb, mobile ? 16 : 28, courses.length, (u, row) => {
+        const v = height(row)
         const a = u * 2 * PI
         const collarDip = v > .8 ? (v - .8) * 5 * .07 * Math.max(0, cos(a)) : 0
         const h = THREE.MathUtils.lerp(hLow, hHigh, v) - collarDip
-        const hemFluff = (v < .12 || v > .88) ? .012 : .004
+        const edge = Math.min(v, 1 - v)
+        const hemFluff = .004 + .013 * (1 - smooth(edge, .035, .105)) - .029 * (1 - smooth(edge, 0, .035))
         const p = trunkSample(b, profile, g, h, a, furEase + hemFluff)
         if (row === 1) p.set(p.x * .52 + .055, p.y - .075, p.z * .52)
         return p
-      }, (u, v) => [u * 4, v === 1 ? .93 : v * (rows + 1) / rows], bodyColor, weighTorso, true)
+      }, (u, row) => [u * 4, row === 1 ? .93 : height(row)], bodyColor, weighTorso, true)
 
       // Matching sleeves following each arm bone cleanly down to elbow or mid-forearm.
-      const sleeveRows = mobile ? 5 : 7
-      const sleeveCols = mobile ? 10 : 14
+      const sleeveCols = mobile ? 14 : 22
       const short = piece === 'short-sweater'
       for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
         yield
@@ -570,16 +573,25 @@ function* buildYetiOutfitGeometry(
         const topY = sh.y + .06 * profile.arm
         sweater = { short, elder: target.age === 'elder', hem: b.height(hLow), collar: b.height(hHigh), dip: .07 * profile.tall,
           cuff: cuffY, shoulder: topY, sleeveX: sh.x, sleeveZ: Math.abs(sh.z) }
-        addPatch(mb, sleeveCols, sleeveRows, (u, v) => {
+        // Roll the cuff and finish the shoulder with a shallow dome. Use
+        // physical offsets so the short sleeve has the same ribbing.
+        const span = (topY - cuffY) / profile.arm
+        const bands = mobile ? [0, .026, .16 * span, .4 * span, .66 * span, span - .125, span - .052, span - .012]
+          : [0, .011, .03, .075, .24 * span, .44 * span, .61 * span, .73 * span, span - .125, span - .073, span - .034, span - .009]
+        const rise = (row: number) => bands[Math.round(row * (bands.length - 1))]
+        addPatch(mb, sleeveCols, bands.length - 1, (u, row) => {
           const a = u * 2 * PI
-          const y = THREE.MathUtils.lerp(cuffY, topY - .055 * profile.arm, v)
+          const h = rise(row)
+          const y = cuffY + h * profile.arm
           const tArm = THREE.MathUtils.clamp((sh.y - y) / Math.max(.1, sh.y - wr.y), 0, 1)
           const zCenter = sh.z * (1 + .08 * sin(PI * tArm))
           const rx = THREE.MathUtils.lerp(.26, .20, tArm) * g + furEase * .92
           const rz = THREE.MathUtils.lerp(.22, .18, tArm) * g + furEase * .92
-          const cuffFlare = v < .15 ? .012 : 0
-          return new V(sh.x + cos(a) * (rx + cuffFlare), y, zCenter + sin(a) * (rz + cuffFlare))
-        }, (u, v) => [u * 2, v], bodyColor, (p, shares) => armHold.weigh(p, 1, shares),
+          const cuffFlare = .016 * (1 - smooth(h, .03, .085)) - .034 * (1 - smooth(h, 0, .026))
+          const crown = Math.max(0, 1 - (span - h) / .125)
+          const radius = Math.sqrt(1 - crown * crown)
+          return new V(sh.x + cos(a) * (rx + cuffFlare) * radius, y, zCenter + sin(a) * (rz + cuffFlare) * radius)
+        }, (u, row) => [u * 2, rise(row) / bands[bands.length - 1]], bodyColor, (p, shares) => armHold.weigh(p, 1, shares),
         true, new V(sh.x, topY, sh.z))
       }
     } else if (piece === 'sash') {
@@ -603,14 +615,17 @@ function* buildYetiOutfitGeometry(
     } else if (piece === 'scarf') {
       // Cozy neck loop wrapping the collar + hanging front tasseled scarf tail!
       const s = outfit.scarfSide
-      const scarfCols = segs
-      addPatch(mb, scarfCols, 4, (u, v) => {
+      // Turn the edges into the pullover. Leave room between the two
+      // surfaces even halfway along a chord at the front of the throat.
+      const scarfRows = mobile ? 6 : 8
+      const fold = (row: number) => .5 - .5 * cos(PI * row)
+      addPatch(mb, mobile ? 20 : 32, scarfRows, (u, row) => {
         const a = u * 2 * PI
         const tilt = -.10 * cos(a)
-        const h = THREE.MathUtils.lerp(1.98, 2.19, v) + tilt
-        const puff = .028 + .022 * sin(PI * v)
+        const h = THREE.MathUtils.lerp(1.98, 2.19, fold(row)) + tilt
+        const puff = -.006 + .063 * sin(PI * row)
         return trunkSample(b, profile, g, h, a, furEase + puff)
-      }, (u, v) => [u * 4, v], accentColor, weighTorso, true)
+      }, (u, row) => [u * 4, fold(row)], accentColor, weighTorso, true)
 
       // Draped front tail hanging cleanly over the chest on one side (never interferes with back baby pack).
       const tailW = .15 * g

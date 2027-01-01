@@ -72,7 +72,8 @@ import { yetiLookAtRest, yetiSteps, type Yeti, type YetiLook } from './yeti'
 import { carryPose, ride, transferTime } from './yetiCarry'
 import { coatRadius } from './yetiCrowd'
 import { CAMP_COOLDOWN, campContact, cushionCampBounce } from './yetiPassage'
-import { coatSlots, yetiCoats } from './yetiCoats'
+import { coatSlots, yetiCoats, yetiLevel } from './yetiCoats'
+import { HERO_NEAR } from '../nearFloor'
 import { greetingClearance } from '../../npcContact'
 import { greetingHands } from './highFive'
 import { campHands, foldKnees, restHands } from './yetiHands'
@@ -310,7 +311,6 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   }
   // The smallest rides. It has a body and a pose of its own, and no round: it goes where its carrier does.
   const carrier = bodies.find(b => b.yeti?.carries)
-  const fullCoats = yetiCoats(bodies, carrier)
   let rider: Body | undefined
   if (carrier) {
     const member: CreatureMember = { spec: { species: YETI_RIDER.species, scale: YETI_RIDER.scale, lag: 0, side: 0 }, legs: [], x: 0, z: 0, hx: 1, hz: 0, seed: YETI_RIDER.salt }
@@ -335,6 +335,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       yield
     }
   }
+  const fullCoats = yetiCoats(bodies)
   for (const one of residents.bears) {
     const info = BEAR_FAMILIES[one.group][one.index], made = body(info.name, one.member, 1 + one.group, .7, 1.25)
     made.one = one
@@ -872,6 +873,8 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     const storm = typeof stormy?.value === 'number' ? stormy.value : 0
     const huddle = smooth(storm, .55, .8)
     const near2 = residentNear.value ** 2, mid2 = residentMid.value ** 2
+    const slots = coatSlots(profile, qualityBudget(profile), shaggy.detail)
+    const portrait2 = mobile && slots ? Math.max(near2, HERO_NEAR ** 2) : near2
     const t = shown % 3600
     if (!frozen && offset[0].near) plans.syncCamp?.()
     if (offset[0].near && gathering && exchange && plans.yeti) {
@@ -899,7 +902,6 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     if (offset[0].near) singing?.sample(voiceTime, residents.yeti, gatheringWeight(context.hour, context.sunset) > 0 && !harp?.hush(shown))
     drum?.reset()
     mallet?.reset()
-    const selected = offset[0].near ? fullCoats(camera, offset[0], near2, coatSlots(profile, qualityBudget(profile))) : undefined
     for (const b of bodies) {
       const o = offset[b.home], one = b.one
       if (!one || !o.near) { if (one) { b.root.visible = false; if (!frozen) hideShield(b) } continue }
@@ -920,8 +922,8 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       const distance = (pose.x + o.x - eye.x) ** 2 + (pose.y - eye.y) ** 2 + (pose.z + o.z - eye.z) ** 2
       b.root.visible = distance < drawn * drawn
       b.root.userData.dist2 = distance
-      b.root.userData.level = distance > mid2 ? 2 : distance > near2 ? 1 : 0
-      if (b.yeti && b.root.userData.level === 0 && !selected?.includes(b)) b.root.userData.level = 1
+      b.root.userData.level = b.yeti ? yetiLevel(distance, near2, mid2, slots)
+        : distance > mid2 ? 2 : distance > near2 ? 1 : 0
       if (!b.root.visible) { if (!frozen) hideShield(b); continue }
       if (b.yeti) {
         driveYeti(b, t + b.phase, people, now, huddle, dt)
@@ -957,7 +959,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
         const distance = (pose.x + co.x - eye.x) ** 2 + (pose.y - eye.y) ** 2 + (pose.z + co.z - eye.z) ** 2
         b.root.visible = distance < drawn * drawn
         b.root.userData.dist2 = distance
-        b.root.userData.level = distance > mid2 ? 2 : distance > near2 ? 1 : 0
+        b.root.userData.level = yetiLevel(distance, near2, mid2, slots)
         if (!b.root.visible) { if (!frozen) hideShield(b); continue }
         b.root.position.x += co.x
         b.root.position.z += co.z
@@ -965,6 +967,14 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
         if (b.shade.visible) layShade(b.shade, pose, b.caveVillager!.ground)
         if (!paused) syncShield(b, co, dt, now, vehicles, mobile || distance > 60 * 60)
       }
+    }
+    // The poses now include the drummer's mark, the rider and the cave.
+    // Promote the closest portraits before the batch chooses skins. The
+    // sling already has its pose and needs only the matching cloth.
+    if (slots > 0 && slots < Infinity) for (const b of fullCoats(camera, portrait2, slots)) {
+      b.root.userData.level = 0
+      const pack = b.yeti?.pack
+      if (pack) for (const mesh of pack.meshes) mesh.visible = mesh === pack.meshes[0]
     }
     greetings.update()
     batch.sync()

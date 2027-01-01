@@ -5,7 +5,7 @@ import { chassisGap } from '../../src/world/terrain/sceneryContact'
 import { harness } from '../vehicles2/harness'
 import { createGlacialResidents, GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from '../../src/world/creatures/glacialFauna'
 import { createWorldFauna } from '../../src/world/creatures/worldFauna'
-import { coatSlots, yetiCoats } from '../../src/world/creatures/glacialFauna/yetiCoats'
+import { coatSlots, yetiCoats, yetiLevel } from '../../src/world/creatures/glacialFauna/yetiCoats'
 import { levelsForProfile, presetCell, presetFor, qualityProfile } from '../../src/core/quality'
 import { faunaRange } from '../../shared/faunaParams'
 import { onYetiGathering } from '../../src/world/yetiCamp/gathering'
@@ -748,24 +748,30 @@ describe('Glacial residents (#1012)', () => {
     expect(game.scene.getObjectByName('Yeti camp')).toBeUndefined()
   })
 
+  function portrait(x: number, z: number, size = 1) {
+    const root = new THREE.Group()
+    root.position.set(x, 1.15 * (1 - size), z)
+    root.scale.setScalar(size)
+    return { root }
+  }
+
   it('uses both coats in front and never changes a visible coat as the camera turns and returns', () => {
     const camera = new THREE.PerspectiveCamera(60, 1)
     camera.position.y = 1.15
-    const people = [-5, 3].flatMap(z => [-1, 1].map(x => ({ pose: { x, y: 0, z }, member: { spec: { scale: 1 } } })))
+    const people = [-5, 3].flatMap(z => [-1, 1].map(x => portrait(x, z)))
     const pick = yetiCoats(people)
-    const origin = { x: 0, z: 0 }
     const two = coatSlots('mobile', levelsForProfile('mobile').at(-1)!)
     expect(two).toBe(2)
     const at = new THREE.Vector3()
-    let previous = new Set(pick(camera, origin, 100, two))
+    let previous = new Set(pick(camera, 100, two))
     expect(previous).toEqual(new Set(people.slice(0, 2)))
     for (let step = 1; step <= 360; step++) {
       camera.rotation.y = THREE.MathUtils.degToRad(Math.min(step, 360 - step))
       camera.updateMatrixWorld()
-      const now = pick(camera, origin, 100, two)
+      const now = pick(camera, 100, two)
       expect(now.length).toBeLessThanOrEqual(two)
       for (const person of people) {
-        const { x, z } = person.pose
+        const { x, z } = person.root.position
         at.set(x, camera.position.y, z).project(camera)
         if (at.z < 1 && Math.abs(at.x) < 1) expect(now.includes(person)).toBe(previous.has(person))
       }
@@ -778,22 +784,40 @@ describe('Glacial residents (#1012)', () => {
   it('gives the centre priority over an equally close walker at the edge and a nearer one off screen', () => {
     const camera = new THREE.PerspectiveCamera(60, 1)
     camera.position.y = 1.15
-    const walkers = [[2, -2], [3, -6], [0, -Math.sqrt(45)]].map(([x, z]) =>
-      ({ pose: { x, y: 0, z }, member: { spec: { scale: 1 } } }))
+    const walkers = [[2, -2], [3, -6], [0, -Math.sqrt(45)]].map(([x, z]) => portrait(x, z))
     const pick = yetiCoats(walkers)
-    expect(pick(camera, { x: 0, z: 0 }, 100, 2)).toEqual([walkers[2], walkers[1]])
+    expect(pick(camera, 100, 2)).toEqual([walkers[2], walkers[1]])
   })
 
-  it('reserves two places for the carrier and gives them up together when the budget falls', () => {
+  it('holds the two largest phone portraits through small movements and lets a clearer face take over', () => {
     const camera = new THREE.PerspectiveCamera(60, 1)
-    const family = [-3, -4, -5, -6].map(z => ({ pose: { x: 0, y: 0, z }, member: { spec: { scale: 1 } } }))
-    const pick = yetiCoats(family, family[1])
-    const near = (name: string) => pick(camera, { x: 0, z: 0 }, 100,
-      coatSlots('desktop', levelsForProfile('desktop').find(q => q.name === name)!))
-    expect([...near('High')]).toEqual(family.slice(0, 3))
-    expect([...near('Medium')]).toEqual([family[0], family[2]])
-    for (let i = 0; i < 60; i++) { family[1].pose.z += .04; near('Medium') }
-    expect([...near('Medium')]).toEqual([family[1]])
+    camera.position.y = 1.15
+    const family = [portrait(-1, -4), portrait(1, -5), portrait(0, -2.6, .5)]
+    const pick = yetiCoats(family)
+    const slots = coatSlots('mobile', levelsForProfile('mobile').find(q => q.name === 'Medium')!)
+    const chosen = () => new Set(pick(camera, 25 ** 2, slots))
+    const adults = new Set(family.slice(0, 2))
+    expect(chosen()).toEqual(adults)
+    for (let i = 0; i < 40; i++) {
+      family[2].root.position.z = -2.5 + .08 * Math.sin(i)
+      expect(chosen()).toEqual(adults)
+    }
+    family[2].root.position.z = -1.6
+    expect(chosen()).toEqual(new Set([family[0], family[2]]))
+    family[2].root.visible = false
+    expect(chosen()).toEqual(adults)
+  })
+
+  it('keeps the whole camp on the same distance rule as the cave on High and excludes far coats through 25 m', () => {
+    for (const profile of ['desktop', 'mobile'] as const) {
+      const high = profile === 'desktop', level = high ? 3 : 2
+      const preset = presetFor(level, profile)
+      const near = Number(preset['fauna.residentNear']) ** 2, mid = Number(preset['fauna.residentMid']) ** 2
+      const slots = coatSlots(profile, levelsForProfile(profile)[level])
+      if (high) expect(yetiLevel(near, near, mid, slots)).toBe(0)
+      expect(yetiLevel(25 ** 2, near, mid, slots)).toBeLessThan(2)
+      expect(yetiLevel(Math.max(mid, 25 ** 2) + 1, near, mid, slots)).toBe(2)
+    }
   })
 
   it('keeps the hands and head continuous when a detour is booked or a driver parks', () => {
