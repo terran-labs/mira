@@ -34,7 +34,6 @@ import { registerWildlifeSource } from '../../wildlifeRegistry'
 import type { CastFamily, CastMember } from '../cast'
 import { memberOf, type Whereabouts } from '../meet'
 import { planFlightSteps, SEAT, type FlightPath, type FlightPlan, type FlightSpec, type FlightWorld, type Perch } from '../flight/plan'
-import { HERO_NEAR } from '../nearFloor'
 import { flightPose, newFlightPose, type FlightPose } from '../flight/pose'
 import { asItWasMade, laidHomes, REACH, untouchedIn, type HomeRecipe, type Untouched } from '../home'
 import { keepsake } from '../keepsakes'
@@ -59,9 +58,9 @@ const EAGLE_SIZE = { span: 2.7, length: 1.1 }, EAGLE_OVER = .73
 /** How far from the lake the birds range, metres. */
 export const ALPINE_SKY_RANGE = 460
 
-export function skyBirdLevel(distance: number, style: FlightSpec['style']) {
-  const near = style === 'eagle' ? distance <= HERO_NEAR : distance < 16
-  return near ? 0 : distance < 110 ? 1 : 2
+// At 18 and 24 m the near eagle flashed white for a frame during a pan (#1731).
+export function skyBirdLevel(distance: number) {
+  return distance < 16 ? 0 : distance < 110 ? 1 : 2
 }
 
 interface Kind {
@@ -493,10 +492,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       bird.glance.look(pose, shown, gd, angle)
       if (!bird.root.visible) continue
       bird.root.rotation.set(f.roll, f.yaw, f.pitch * f.level)
-      const style = bird.kind.spec.style
-      const distance = f.perched && style === 'eagle'
-        ? Math.hypot(f.x + group.position.x - eye.x, bird.root.position.y - eye.y, f.z + group.position.z - eye.z) : d
-      bird.root.userData.level = skyBirdLevel(distance, style)
+      bird.root.userData.level = skyBirdLevel(d)
       bird.model.pose(pose, shown)
     }
     batch.sync()
