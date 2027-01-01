@@ -11,12 +11,14 @@
  * as it lights it: that is what shows on snow in the sun, and dark rock keeps its own shape under it.
  *
  * It is made when the Build card is first opened and its shader is built out of sight; until then
- * nothing is shown. There is one for as long as the page is open, in every world.
+ * nothing is shown. Where the browser cannot build a shader beside the game (an old WebGL), that would
+ * stop a frame in view, so there it is made with the first world and built under the entry's cover.
+ * There is one for as long as the page is open, in every world, and every cover prepares it again.
  */
 import * as THREE from 'three/webgpu'
 import { Fn, cameraPosition, float, positionGeometry, smoothstep, toneMappingExposure, uniform, vec2 } from 'three/tsl'
 import { nearestImage } from '../../shared/wrap'
-import type { Game } from '../core/Game'
+import type { Game, System } from '../core/Game'
 import { registerAcrossWater } from '../world/water/acrossSurface'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -62,8 +64,8 @@ function ringIndex(): Uint16Array {
   return index
 }
 
-export class BrushGlow {
-  readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicNodeMaterial>
+export class BrushGlow implements System {
+  private made?: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicNodeMaterial>
   private readonly points = new THREE.BufferAttribute(new Float32Array(SIDE * SIDE * 3), 3).setUsage(THREE.DynamicDrawUsage)
   private readonly origin: N = uniform(new THREE.Vector3())
   private readonly middle: N = uniform(new THREE.Vector2())
@@ -76,19 +78,27 @@ export class BrushGlow {
   private rings = 0
   private turn = 0
 
-  constructor(private readonly game: Pick<Game, 'scene' | 'camera' | 'warmHiddenMeshes'>) {
+  constructor(private readonly game: Pick<Game, 'scene' | 'camera' | 'warmHiddenMeshes' | 'buildsAside'>) {}
+
+  precompileMeshes(): THREE.Mesh[] { return this.made || !this.game.buildsAside ? [this.mesh] : [] }
+  precompileQualityMeshes(): THREE.Mesh[] { return this.made ? [this.made] : [] }
+
+  get mesh(): THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicNodeMaterial> { return this.made ??= this.make() }
+
+  private make(): THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicNodeMaterial> {
     const geometry = new THREE.BufferGeometry()
     geometry.setAttribute('position', this.points)
     geometry.setIndex(new THREE.BufferAttribute(ringIndex(), 1))
-    this.mesh = new THREE.Mesh(geometry, this.material())
-    this.mesh.name = 'build-brush-glow'
-    this.mesh.frustumCulled = false
-    this.mesh.visible = false
-    this.mesh.renderOrder = 4
+    const mesh = new THREE.Mesh(geometry, this.material())
+    mesh.name = 'build-brush-glow'
+    mesh.frustumCulled = false
+    mesh.visible = false
+    mesh.renderOrder = 4
     // It lies on the water wherever there is any, and a brush reaches further than the water sorts by distance.
-    registerAcrossWater(this.mesh, 'above')
-    game.scene.add(this.mesh)
-    game.warmHiddenMeshes([this.mesh], () => { this.ready = true })
+    registerAcrossWater(mesh, 'above')
+    this.game.scene.add(mesh)
+    this.game.warmHiddenMeshes([mesh], () => { this.ready = true })
+    return mesh
   }
 
   private material(): THREE.MeshBasicNodeMaterial {
