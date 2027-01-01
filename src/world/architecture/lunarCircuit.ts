@@ -142,6 +142,44 @@ function takeoff(x: number, angle: number, radius: number): Section[] {
 }
 
 export type Ground = (x: number, z: number) => number
+// The entrance sweeps around the outside of the southern banking. Keep
+// the first straight long enough to line up on dust before the bend.
+export const entrance = { x: 296, z: 484, half: 18 }
+const apronX = -76, turnRadius = 130
+const lead = entrance.x - apronX - turnRadius
+const arc = turnRadius * Math.PI / 2
+const length = lead + arc + entrance.z - turnRadius - end
+
+export function entrancePath(t: number) {
+  const d = length*t
+  const angle = Math.max(0, Math.min(Math.PI/2, (d-lead)/turnRadius))
+  const c = Math.cos(angle), s = Math.sin(angle)
+  const x = entrance.x - Math.min(d, lead) - turnRadius*s
+  const z = entrance.z - turnRadius*(1-c) - Math.max(0, d-lead-arc)
+  return { x, z, c, s }
+}
+
+function driveUp(ground: Ground): Ribbon {
+  const { x, z, half } = entrance
+  let toe = Infinity
+  // Sink the full leading edge, including the two corners of the fascia.
+  for (let i = -10; i <= 10; i++) toe = Math.min(toe, ground(x, z + i*half/10) - .55)
+  // A short climb needs an earlier rise to clear nearby crater lips.
+  // Limit the starting slope on bigger climbs and ease into a flat crest.
+  const power = Math.min(5, Math.max(2, .18*length / -toe))
+  // For steeper sites reduce the entry grade, spreading the rise into
+  // the middle of the climb. Both profiles have zero slope on the apron.
+  const ease = Math.max(0, 2 - .18*length / -toe)
+  return { id: 'access', pier: 16, rows: sample(128, t => {
+    const { x, z, c, s } = entrancePath(t)
+    const y = toe * (1-t)**power * (1+ease*t)
+    const grade = -toe * (1-t)**(power-1) * (power*(1+ease*t) - ease*(1-t)) / length
+    const pitch = Math.atan(grade)
+    const h = Math.sin(pitch)
+    return { centre: [x, y, z], right: [s, 0, -c], up: [h*c, Math.cos(pitch), h*s], half }
+  }) }
+}
+
 export function lunarCircuit(ground: Ground): Ribbon[] {
   const loop = loopRows()
   const [out, , exitZ] = loop[steps].centre
@@ -182,11 +220,7 @@ export function lunarCircuit(ground: Ground): Ribbon[] {
   // A level junction against the inside edge of the straight lets a driver
   // turn off the common launch apron and line up with the amber stripe.
   roads.push({ id: 'apron', rows: straight(-69, 208, 188, 8, 53), pier: 6 })
-  const toe = Math.min(ground(-94, 388), ground(-58, 388), ground(-76, 388)) - 1
-  roads.push({ id: 'access', pier: 8, rows: sample(48, t => {
-    const u = 1-t
-    return row(-76, toe*u*u, 388-180*t, 18, Math.atan(-2*toe*u/180))
-  }) })
+  roads.push(driveUp(ground))
   return roads
 }
 

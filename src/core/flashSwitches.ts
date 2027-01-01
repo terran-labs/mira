@@ -61,6 +61,7 @@
  * write), and never saved.
  */
 import type { ParamValue } from '../../shared/params'
+import { resolveVanityAlias } from '../../shared/vanityAliases'
 import { graphicsOverride } from './renderOptions'
 
 export interface FlashSwitches {
@@ -112,6 +113,8 @@ export interface FlashSwitches {
   arch: boolean
   /** ?waterLean=0: revert water sun glitter, grazing reflection tilt, and aged foam streaks to pre-LEAN shading (#1431). */
   waterLean0: boolean
+  /** Keep the original split and blur, bypass the capillary optics and drain. */
+  meniscus0: boolean
   vehicleShade0: boolean
   seaIceGlint0: boolean
   /** ?fireBlackbody=0..3: force legacy fire ramps (0) or pin a CIE 1931 Planck blackbody variant (1..3); null follows lava.fireBlackbody (#1577). */
@@ -161,12 +164,15 @@ export const LOW_REST: Readonly<Record<string, ParamValue>> = {
 
 const on = (q: URLSearchParams, name: string, value = '1') => q.get(name) === value
 
-export function readFlashSwitches(search: string): FlashSwitches {
+export function readFlashSwitches(search: string, pathname = ''): FlashSwitches {
   const q = new URLSearchParams(search)
   const post = q.get('post')
   const shadowMap = q.get('shadowMap')
   const gridStep = q.get('gridStep')
   const fb = q.get('fireBlackbody')
+  const vanityMeet = !q.get('meet') && !['room', 'seed', 'world', 'forge'].some(key => q.has(key))
+    ? resolveVanityAlias(pathname)?.meet
+    : undefined
   return {
     blank: on(q, 'blank'),
     shadows0: on(q, 'shadows', '0'),
@@ -205,6 +211,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     aoGtvbao: on(q, 'ao', 'gtvbao'),
     arch: on(q, 'arch'),
     waterLean0: on(q, 'waterLean', '0'),
+    meniscus0: on(q, 'water.meniscus', '0'),
     vehicleShade0: on(q, 'vehicleShade', '0'),
     seaIceGlint0: on(q, 'seaIceGlint', '0'),
     fireBlackbody: fb === '0' ? 0 : fb === '1' ? 1 : fb === '2' ? 2 : fb === '3' ? 3 : null,
@@ -222,7 +229,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     lateShaders: on(q, 'lateShaders') ? 1 : on(q, 'lateShaders', '0') ? 0 : null,
     capture: on(q, 'capture'),
     gfx: graphicsOverride(search),
-    meet: q.get('meet') || undefined,
+    meet: q.get('meet') || vanityMeet || undefined,
     diag: on(q, 'diag'),
     // Game.ts starts WebGL 2 on any ?webgl, whatever its value.
     webgl: q.has('webgl'),
@@ -283,6 +290,7 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.aoGtvbao) out.push('ao=gtvbao')
   if (s.arch) out.push('arch=1')
   if (s.waterLean0) out.push('waterLean=0')
+  if (s.meniscus0) out.push('water.meniscus=0')
   if (s.vehicleShade0) out.push('vehicleShade=0')
   if (s.seaIceGlint0) out.push('seaIceGlint=0')
   if (s.fireBlackbody !== null) out.push('fireBlackbody=' + s.fireBlackbody)
@@ -306,7 +314,10 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   return out
 }
 
-export const flashSwitches: FlashSwitches = readFlashSwitches(typeof location === 'undefined' ? '' : location.search)
+export const flashSwitches: FlashSwitches = readFlashSwitches(
+  typeof location === 'undefined' ? '' : location.search,
+  typeof location === 'undefined' ? '' : location.pathname,
+)
 export const flashPins: Readonly<Record<string, ParamValue>> = pinnedParams(flashSwitches)
 
 /**

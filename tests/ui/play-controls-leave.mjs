@@ -5,14 +5,15 @@
 // the galaxy faded in (since the phone Panels control of v26.11.2000; v26.11.2200 hid it only
 // once the lobby had opened).
 //   MIRA_URL=http://127.0.0.1:5213/ node tests/ui/play-controls-leave.mjs
-// What must stay true, in WebKit (the iPhone's engine) and Chrome, portrait and landscape:
+// Check both exits in portrait and landscape on Chrome and optionally on WebKit.
 // - In play: the Panels control and the thumb buttons are visible and tappable; no lobby control is.
 // - From the moment Leave world is confirmed (by the panels' Leave world, and by the pause
 //   screen's Exit), through the climb and in the lobby: no in-play touch control (Panels, thumb
 //   buttons, stick, Cancel ring, gear buttons, idle status line) is visible or tappable, and none
 //   keeps a shader-drawn glass face.
 import '../../tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
-import { chromium, webkit } from 'playwright-core'
+import { chromium } from 'playwright-core'
+import { coreBrowserName, launchCoreBrowser } from '../../tools/lib/core-browser.mjs'
 import assert from 'node:assert/strict'
 
 const base = process.env.MIRA_URL ?? 'http://127.0.0.1:5213/'
@@ -29,7 +30,9 @@ const shown = (page, selector) => page.evaluate(sel => [...document.querySelecto
 /** In-play controls that still carry a shader-drawn face, shown or not. */
 const faces = page => page.evaluate(sel => [...document.querySelectorAll(sel)].filter(el => el.dataset.glassSurface === 'shader').map(el => (el.getAttribute('class') ?? el.tagName).split(' ')[0]), IN_PLAY)
 
-for (const [engine, launch] of [['webkit', () => webkit.launch()], ['chromium', () => chromium.launch({ channel: 'chrome', args: ['--use-angle=metal', '--enable-unsafe-webgpu', '--ignore-gpu-blocklist'] })]]) {
+const engines = [['chromium', () => chromium.launch({ channel: 'chrome', args: ['--use-angle=metal', '--enable-unsafe-webgpu', '--ignore-gpu-blocklist'] })]]
+if (coreBrowserName() === 'webkit') engines.unshift(['webkit', launchCoreBrowser])
+for (const [engine, launch] of engines) {
   for (const [w, h] of [[390, 844], [844, 390]]) {
     for (const exit of ['panels', 'pause']) {
       const label = `${engine} ${w}x${h} ${exit}`

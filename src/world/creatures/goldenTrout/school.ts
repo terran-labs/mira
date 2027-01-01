@@ -1,5 +1,7 @@
 import * as T from 'three/webgpu'
-import { attribute, cameraPosition, cameraViewMatrix, cos, diffuseColor, mix, normalize, positionWorld, sin, smoothstep, vec3, vec4 } from 'three/tsl'
+import { attribute, cameraPosition, cameraViewMatrix, cos, diffuseColor, materialColor, mix, normalize, positionWorld, sin, smoothstep, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { resolvedQualityProfile } from '../../../core/quality'
+import { flankDetail, proceduralSkinMap } from '../worldFauna/proceduralSkinMap'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { animalOutput } from '../../../fx/post/animalHistory'
 import { showroomLights } from '../../../vehicles/skins/showroomLights'
@@ -50,7 +52,15 @@ export function school(capacity: number) {
     return vec3(h.mul(c).add(v.z.mul(s)), v.y.mul(cp).sub(v.x.mul(sp)), v.z.mul(c).sub(h.mul(s)))
   }
   mat.positionNode = at.xyz.add(rotate(posed.position).mul(at.w))
-  const n = normalize(rotate(posed.normal).toVarying('vTroutNormal'))
+  const maps = proceduralSkinMap('trout', resolvedQualityProfile() === 'mobile')
+  // Undo the four pixel gutter of the flank panel. The lower atlas panels
+  // and the blossom's white corner never receive scales.
+  const st = uv().mul(vec2(512, 256)).sub(4).div(vec2(504, 120))
+  const base = normalize(rotate(posed.normal).toVarying('vTroutNormal'))
+  const along = rotate(posed.along).toVarying('vTroutAlong')
+  const scales = flankDetail(maps, st, smoothstep(.47, .5, uv().y).oneMinus(), base, along)
+  mat.colorNode = materialColor.rgb.mul(scales.tint)
+  const n = scales.normal
   mat.normalNode = normalize(cameraViewMatrix.mul(vec4(n, 0)).xyz)
   const level = pose.z.toVarying('vTroutLevel')
   const depth = surfaceOffsetNode(positionWorld, level).y
@@ -133,6 +143,7 @@ export function school(capacity: number) {
       }
       skin.dispose()
       mat.dispose()
+      maps.dispose()
       deferTextureDispose(map)
     },
   }

@@ -282,6 +282,17 @@ describe('bot personality overrides', () => {
     expect(late.peer.last('welcome')?.botTraits).toEqual({ [BOT_ID_BASE]: { boldness: 1, mischief: 0 } })
     expect(room.snapshot().botTraits).toEqual({ [BOT_ID_BASE]: { boldness: 1, mischief: 0 } })
   })
+  it('keeps the host truck build through join and swaps, clearing it on moderator changes', () => {
+    make('friends')
+    const host = join('Host'), guest = join('Guest')
+    send(host.peer, { type: 'bot', id: BOT_ID_BASE, kind: 'cyber', vcfg: 3 })
+    room.receive(host.peer, botState(BOT_ID_BASE))
+    expect(roster(guest.peer, BOT_ID_BASE)).toMatchObject({ kind: 'cyber', vcfg: 3 })
+    send(host.peer, { type: 'bot', id: BOT_ID_BASE, kind: 'cyber', vcfg: 1 })
+    expect(guest.peer.last('profile')?.player.vcfg).toBe(1)
+    send(host.peer, { type: 'bot-kind', bot: BOT_ID_BASE, kind: 'jet' })
+    expect(guest.peer.last('profile')?.player.vcfg).toBeUndefined()
+  })
   it('announces Cyber to guests through the ordinary bot profile even when they ignore overrides', () => {
     make('friends')
     const host = join('Host'), guest = join('Guest')

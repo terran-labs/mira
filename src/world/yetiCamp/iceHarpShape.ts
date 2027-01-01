@@ -164,11 +164,12 @@ function rests(c: Camp) {
     [y - .024, z - .026], [y - shaft, z], [y - .024, z + .026],
     [y + .002, z + .045], [y - .01, z + .064], [.39, .261],
   ]
-  const outline = c.detail === 2 ? rim : rim.filter((_, i) => i !== 2 && i !== 8)
-  for (const offset of [.185, .325]) {
+  // Share the same notch profile on both sides, with fewer samples on the straight flanks.
+  const outline = rim.filter((_, i) => i !== 2 && i !== 8 && (c.detail === 2 || (i !== 4 && i !== 6)))
+  for (const side of [-1, 1]) for (const offset of [.185, .325]) {
     c.frame.panel(outline.length, 1, (u, v) => {
       const [h, d] = outline[index(u, outline.length)]
-      return new V(x + offset + (v - .5) * .048, h, d)
+      return new V(side * (x + offset) + (v - .5) * .048, h, d)
     }, u => driftwood(.4, .79 + .36 * sin(PI * u)), true)
   }
 }
@@ -229,7 +230,7 @@ function beater(c: Camp) {
     [.09, .045, red], [.112, .043, gold], [.135, shaft, wood], [.393, shaft, wood],
   ] : [[-.14, .041, red], [.11, .041, red], [.135, shaft, wood], [.393, shaft, wood]])
   // The red binding follows a latitude of the felt rather than a second shell.
-  lathe(close ? 10 : 6, close ? [
+  lathe(close ? 9 : 5, close ? [
     [-.098, .02, rope], [-.08, .06, cream], [-.06, .08, cream],
     [-.05, .087, red], [-.04, .092, cream], [0, .1, cream],
     [.05, .087, cream], [.085, .053, cream], [.1, .009, cream],

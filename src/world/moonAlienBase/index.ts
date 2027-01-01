@@ -69,7 +69,10 @@ export class MoonAlienBase implements System {
     const { root } = this.art, { size } = this.ground.data
     const { x, y, z } = this.site, eye = this.camera.position
     root.position.set(nearestImage(x, eye.x, size), y, nearestImage(z, eye.z, size))
-    root.visible = root.position.distanceTo(eye) < this.drawDistance
+    const distance = root.position.distanceTo(eye)
+    root.visible = distance < this.drawDistance
+    const fov = 'fov' in this.camera ? Number(this.camera.fov) : 80
+    this.art.detail(dt, distance, fov, this.drawDistance)
     if (this.flight.step(dt, this.player, this.height)) this.reply = true
     if (root.visible) this.art.animate(this.flight, this.player)
   }

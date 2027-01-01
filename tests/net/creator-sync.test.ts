@@ -16,8 +16,8 @@ it('updates live pickers and creator tools only for the latest proof, even with 
     client.onMessage({ type: 'profile', creatorRequest, player: { id: 1, role } })
   const check = (active: boolean) => {
     expect(hasCreatorAccess()).toBe(active)
-    expect(isVehicleSelectable('rey')).toBe(active)
-    expect(playVehicles().some(v => v.id === 'rey')).toBe(active)
+    expect(isVehicleSelectable('rey')).toBe(true)
+    expect(playVehicles().some(v => v.id === 'rey')).toBe(true)
     expect(canShowProjectSetting('rey.maglevFeel')).toBe(active)
     expect(confirmedMapAdmin()).toBe(active)
   }

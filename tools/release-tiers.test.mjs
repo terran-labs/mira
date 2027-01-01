@@ -1032,6 +1032,20 @@ test('the long sweeps are one report line at promotion and never refuse it', asy
   }
 })
 
+test('core browser checks report Chrome by default and the original engines with WebKit enabled', () => {
+  const names = JSON.parse(readFileSync(new URL('../ops/browser-core.json', import.meta.url), 'utf8'))
+  const chromeOnly = ['galaxy', 'cursor']
+  const webkitOnly = ['touch-stick', 'phone-panels']
+  for (const name of names) {
+    const source = readFileSync(new URL(`../tests/ui/${name}.mjs`, import.meta.url), 'utf8')
+    assert.deepEqual(browsersOfScript(source, {}), ['chrome'], name)
+    assert.deepEqual(browsersOfScript(source, { MIRA_CHECK_WEBKIT: '0' }), ['chrome'], name)
+    const optedIn = chromeOnly.includes(name) ? ['chrome'] : webkitOnly.includes(name) ? ['webkit'] : ['chrome', 'webkit']
+    assert.deepEqual(browsersOfScript(source, { MIRA_CHECK_WEBKIT: '1' }), optedIn, name)
+  }
+  assert.ok(TIER_FILES.includes('tools/lib/core-browser.mjs'))
+})
+
 test('the promotion reads the core browser result saved for its commit and refuses any other', () => {
   // The fault (#1103): the ten checks run from source at a commit, so a pass for another commit, a
   // failed run or no run at all says nothing about the build being promoted.

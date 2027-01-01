@@ -260,6 +260,8 @@ removed the first variable and stopped a tier at 2,700 s that believed it had 7,
   M5", above); the refusal prints the lines.
 
 1. **Beta.** The train is the exact tree the shared preview has shown (`ops/DECISIONS.md`, 24 December 2026, `#761`).
+   During assembly, compare the [shader census](RELEASE-PERFORMANCE.md#shader-census) with the last beta.
+   Report regressions for review before staging. The census does not block a build.
    The Orchestrator assembles the train on the Foreman's word, runs the train's checks,
    then `tools/ship.sh <n> "note" --beta` (accepted work check, Nexus pass, gap, load gate, dry run, load gate again, then `tools/release.sh <n>
    "note" --beta`). That freezes the build, deploys the frozen copy unedited to the staging

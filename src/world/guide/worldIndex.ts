@@ -278,12 +278,15 @@ export function placeFinds(terrain: FindTerrain): WorldFind[] {
     let name: string, group: FindGroup, words: string, radius: number
     if (l.redwoodHome) { name = "Bigfoot's home"; group = 'landmark'; words = 'sasquatch hollow redwood forest knocking log'; radius = 8 }
     else if (l.feature === 'arch') { name = 'Natural arch'; group = 'landmark'; words = 'stone bridge archway overpass crossing'; radius = 20 }
-    else if (l.baseKind === 'alien') {
+    else if (l.baseKind === 'spoketown') {
+      name = 'Spoketown'; group = 'base'; words = 'spoke town city spiral'; radius = 108
+    } else if (l.baseKind === 'alien') {
       name = 'Alien Base'; group = 'base'; words = 'far side far-side anomaly saucer scout manta craft ufo'; radius = 13
     } else if (l.kind === 'cavern') {
       const cave = CAVES[cavernSearchFeature(l)] ?? CAVES.inland
       name = cave[0]; words = `${cave[1]} underground entrance`; group = 'cave'; radius = 14
     } else [name, group, words, radius] = l.built ? BUILT : LANDMARKS[l.kind ?? 'monument']
+    if (group === 'base' && !l.built) words += ' space base spacebase settlement colony spaceport'
     const gathering = !!l.redwoodHome || l.kind === 'skyfloor' || l.kind === 'sanctuary'
     if (gathering) words += ' gathering'
     out.push({ id: `mark:${l.kind}:${Math.round(l.x)}:${Math.round(l.z)}`, name, kind: name, group, gathering, words, x: l.x, y, z: l.z, radius })

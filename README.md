@@ -138,6 +138,7 @@ effect at once or after a reload). This table is written from the switch list in
 | `?skyComputePmrem=1` | `1` | Prefilter SkyEnvironmentMap IBL cubemap mips in one WebGPU compute pass instead of 24 fragment cube-face draws. | after a reload |
 | `?ao=gtvbao` | `gtvbao` | Use cosine-weighted visibility-bitmask GT-VBAO in place of GTAO where ambient occlusion is enabled. | at once |
 | `?waterLean=0` | `0` | Revert water sun glitter, grazing reflection tilt and wind-aligned aged foam streaks to the legacy sun-path shading. | at once |
+| `?water.meniscus=0` | `0` | Keep the aligned waterline and soft blur without the optical rim or surfacing sheen. | at once |
 | `?vehicleShade=0` | `0` | Hide the soft vehicle shadows on phones at Medium. | at once |
 | `?seaIceGlint=0` | `0` | Use a flat surface for sea ice highlights on computers, as on phones. | after a reload |
 | `?fireBlackbody=0` | `0` | Revert lava melt, flames, Yeti campfires and embers to legacy RGB fire ramps and unscaled sparks. | at once |

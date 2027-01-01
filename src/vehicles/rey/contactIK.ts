@@ -2,6 +2,17 @@ import * as T from 'three/webgpu'
 
 const DOWN = new T.Vector3(0, -1, 0)
 
+/** Project a pole into the hinge plane, including the straight-on case. */
+export function projectPole(bend: T.Vector3, axis: T.Vector3): void {
+  bend.addScaledVector(axis, -bend.dot(axis))
+  if (bend.lengthSq() < 1e-8) {
+    if (Math.abs(axis.x) < .9) bend.set(1, 0, 0)
+    else bend.set(0, 0, -1)
+    bend.addScaledVector(axis, -bend.dot(axis))
+  }
+  bend.normalize()
+}
+
 /** Aim a pair of bones at a contact with the elbow/knee bending toward the supplied pole. */
 export class ContactIK {
   private readonly direction = new T.Vector3()
@@ -16,9 +27,7 @@ export class ContactIK {
     const reach = T.MathUtils.clamp(this.direction.length(), .02, upperLength + lowerLength - .001)
     if (this.direction.lengthSq() < 1e-8) this.direction.copy(DOWN)
     else this.direction.normalize()
-    this.bend.copy(pole).addScaledVector(this.direction, -pole.dot(this.direction))
-    if (this.bend.lengthSq() < 1e-8) this.bend.set(1, 0, 0).addScaledVector(this.direction, -this.direction.x)
-    this.bend.normalize()
+    projectPole(this.bend.copy(pole), this.direction)
     const along = (reach * reach + upperLength * upperLength - lowerLength * lowerLength) / (2 * reach)
     this.upper.copy(this.direction).multiplyScalar(along)
       .addScaledVector(this.bend, Math.sqrt(Math.max(0, upperLength * upperLength - along * along)))

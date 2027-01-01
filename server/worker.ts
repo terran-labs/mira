@@ -1,4 +1,5 @@
 import { linkedWorld, invitePreview, type PreviewWorld } from './linkPreview'
+import { resolveVanityAlias } from '../shared/vanityAliases'
 import { worldName } from '../src/world/worldName'
 import { recipeIdForLook } from '../shared/recipes'
 import { createdPublicRoom, exactPublicBase, exactPublicRoom, isPublicWorldAttempt, MEET_ROOM_SOFT_CAP, type CreatedPublicWorld } from '../shared/publicRooms'
@@ -13,7 +14,7 @@ import { legalPage } from './legalPages'
  *
  * The Workers runtime types are declared minimally below rather than adding a dependency.
  */
-import { CLOSE_BUSY, CLOSE_RELEASE, CLOSE_ROOM_UNAVAILABLE, MAX_ROOM_PLAYERS, PROTOCOL_VERSION, parseJson, releaseOf, type PlayerInfo } from '../shared/protocol'
+import { CLOSE_BUSY, CLOSE_RELEASE, CLOSE_ROOM_UNAVAILABLE, MAX_ROOM_PLAYERS, PROTOCOL_VERSION, cleanKind, parseJson, releaseOf, type PlayerInfo } from '../shared/protocol'
 import {
   ASSIGN_PATIENCE_MS, ASSIGN_SLOW_MS, type AssignRequest, FLAG_TRUST_MS,
   isAnyPublicRoom, isPublicBase, isPublicRoom, OFF_CACHE_MS, plainRoomName, PUBLIC_BASE, PUBLIC_ROOM_HEADER, RELEASE_HEADER, releaseRoomId, UNNAMED_RELEASE,
@@ -457,8 +458,27 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     }
     return asset
   }
-  const result = await serveVersioned(req, url, env)
-  if ((url.pathname !== '/' && url.pathname !== '/index.html') || req.method !== 'GET' ||
+  const vanity = (req.method === 'GET' || req.method === 'HEAD') ? resolveVanityAlias(url.pathname) : null
+  // Only a single vehicle name on a Yeti invitation abbreviates ?vehicle=. Keep version pins intact.
+  if ((vanity || url.pathname === '/' || url.pathname === '/index.html') &&
+      (url.searchParams.get('meet') || vanity?.meet) === 'yeti' && url.searchParams.getAll('v').length === 1) {
+    const vehicle = cleanKind(url.searchParams.get('v'))
+    if (vehicle) {
+      url.searchParams.delete('v')
+      if (!url.searchParams.has('vehicle')) url.searchParams.set('vehicle', vehicle)
+      return Response.redirect(url.href, 302)
+    }
+  }
+  const result = vanity
+    ? await (() => {
+        const docUrl = new URL(url.href)
+        const direct = DIRECT.exec(url.pathname)
+        if (direct && !docUrl.searchParams.has('v')) docUrl.searchParams.set('v', direct[1])
+        docUrl.pathname = '/'
+        return serveVersioned(new Request(docUrl, { method: req.method, headers: req.headers }), docUrl, env)
+      })()
+    : await serveVersioned(req, url, env)
+  if ((!vanity && url.pathname !== '/' && url.pathname !== '/index.html') || req.method !== 'GET' ||
       result.status !== 200 || !result.headers.get('content-type')?.startsWith('text/html')) return result
   const page = new Response(result.body, result)
   page.headers.append('vary', 'User-Agent')
@@ -476,7 +496,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       }
     } catch { /* The invite still describes the world encoded in the link. */ }
   }
-  return invitePreview(page, url, world)
+  return invitePreview(page, url, world, vanity)
 }
 
 /** The runtime flag as this isolate last heard it from the registry, and when (ms). */

@@ -1,8 +1,6 @@
 /**
- * Procedural visual pad marking each planet's designated materialization point (Pad 0,
- * at the foot of the volcano road). Zero external models or bitmaps: 1 beveled deck mesh
- * with procedural rings and direction chevron, plus 1 additive rising shimmer mote layer.
- * Built once and updated on terrain regeneration with zero shader recompilation.
+ * Arrival shimmer at the world's designated start. Graded sites also have a beveled
+ * deck with procedural rings and a direction chevron. Rift lands on bare sand.
  */
 import * as THREE from 'three/webgpu'
 import {
@@ -102,7 +100,7 @@ export class MaterializationPad implements System {
   private readonly releasePadMaterial: () => void
   private readonly archSolidState: ArchitecturalSolidState
   private readonly fxMaterial: THREE.SpriteNodeMaterial
-  private readonly padMesh: THREE.Mesh
+  private padMesh?: THREE.Mesh
   private readonly fxMesh: THREE.Mesh
   private clockSec = 0
   private readonly moteClock = uniform(0)
@@ -121,7 +119,6 @@ export class MaterializationPad implements System {
     this.group.name = 'materialization-pad'
     this.group.userData.rigidCurveRoot = true
 
-    const padGeom = buildPadGeometry()
     // Share MonumentSystem's single scene-wide architectural PBR material instance so Monument,
     // MaterializationPad, and SunkenStructures compile ONE ~90 KB GPURenderPipeline total.
     this.archSolidState = {
@@ -130,18 +127,8 @@ export class MaterializationPad implements System {
       padEmit: this.padEmit,
     }
     const sharedSolid = sharedArchitecturalSolidMaterial(this.scene)
-    const mat = sharedSolid.material
-    this.padMaterial = mat
+    this.padMaterial = sharedSolid.material
     this.releasePadMaterial = sharedSolid.release
-
-    const padMesh = new THREE.Mesh(padGeom, mat)
-    padMesh.userData.archSolid = this.archSolidState
-    padMesh.name = 'materialization-pad-deck'
-    padMesh.receiveShadow = true
-    padMesh.castShadow = false
-    freezeMatrix(padMesh)
-    this.group.add(padMesh)
-    this.padMesh = padMesh
 
     // Restrained vertical shimmer motes drifting upward along the pad perimeter ring.
     const seeds = new Float32Array(MOTE_COUNT * 3)
@@ -216,11 +203,25 @@ export class MaterializationPad implements System {
     // updateMatrix(), and otherwise it stays out of the per-render matrix walk (staticMatrix.ts).
     freezeMatrix(this.group)
     scene.add(this.group)
-    markStaticCurveTree(this.group)
     this.rebuild()
   }
 
   rebuild(): void {
+    // The same system survives a change of planet. Only graded starts have a rim.
+    if (this.sampler.data.riftStart) {
+      this.padMesh?.removeFromParent()
+    } else {
+      if (!this.padMesh) {
+        const deck = new THREE.Mesh(buildPadGeometry(), this.padMaterial)
+        deck.userData.archSolid = this.archSolidState
+        deck.name = 'materialization-pad-deck'
+        deck.receiveShadow = true
+        freezeMatrix(deck)
+        this.padMesh = deck
+      }
+      if (!this.padMesh.parent) this.group.add(this.padMesh)
+    }
+    markStaticCurveTree(this.group)
     const spot = materializationPointOf(this.sampler)
     const groundY = this.sampler.heightAt(spot.x, spot.z)
     this.pad = { x: spot.x, y: groundY, z: spot.z, heading: spot.heading }
@@ -298,8 +299,12 @@ export class MaterializationPad implements System {
     this.group.visible = visible
   }
 
+  *precompileLongestMeshes(): Iterable<THREE.Mesh> {
+    if (this.sampler.data.settings.look === 0) yield this.fxMesh
+  }
+
   *precompileMeshes(): Iterable<THREE.Mesh> {
-    yield this.padMesh
+    if (this.padMesh?.parent) yield this.padMesh
     yield this.fxMesh
   }
 
@@ -323,7 +328,7 @@ export class MaterializationPad implements System {
 
   dispose(): void {
     unregisterAcrossWater(this.fxMesh)
-    this.padMesh.geometry.dispose()
+    this.padMesh?.geometry.dispose()
     this.fxMesh.geometry.dispose()
     retire(this.padMesh)
     retire(this.fxMesh)

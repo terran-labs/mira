@@ -59,6 +59,12 @@ class Peer {
   })
 }
 
+/** The browser reaches the voice server. */
+function connect(peer = Peer.instances.at(-1)!) {
+  peer.connectionState = 'connected'
+  peer.onconnectionstatechange?.()
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void
   const promise = new Promise<T>(done => { resolve = done })
@@ -293,9 +299,32 @@ describe('VoiceSession through the SFU', () => {
     const speaker = setup(), listener = setup({ listenOnly: true })
     for (const { voice } of [speaker, listener]) { await voice.enable(); await voice.receive(session(7)) }
     await speaker.voice.receive(accepted(7))
+    connect(Peer.instances[0])
     for (const { voice } of [speaker, listener]) expect(voice.state).toMatchObject({ status: 'live', waiting: false })
     await vi.advanceTimersByTimeAsync(VOICE_JOIN_ANSWER_MS * 2)
     for (const { voice } of [speaker, listener]) expect(voice.state.status).toBe('live')
+  })
+
+  // The bug (#1946): on a slow network voice read as on for as long as the browser was still reaching
+  // the voice server, and the player talked to nobody.
+  it('waits for the connection too, whichever comes first', async () => {
+    vi.useFakeTimers()
+    const { voice } = setup()
+    await voice.enable()
+    await voice.receive(session(7))
+    await voice.receive(accepted(7))
+    await vi.advanceTimersByTimeAsync(VOICE_JOIN_ANSWER_MS * 3)
+    expect(voice.state).toMatchObject({ status: 'live', waiting: true })
+    connect()
+    expect(voice.state).toMatchObject({ status: 'live', waiting: false })
+
+    const early = setup().voice
+    await early.enable()
+    await early.receive(session(8))
+    connect()
+    expect(early.state).toMatchObject({ status: 'live', waiting: true })
+    await early.receive(accepted(8))
+    expect(early.state).toMatchObject({ status: 'live', waiting: false })
   })
 
   // The room's answer to a join given up long ago can arrive after the next join was sent. The bug:
@@ -311,6 +340,7 @@ describe('VoiceSession through the SFU', () => {
       expect(sent.at(-1)).toMatchObject({ type: 'voice-publish', gen: 8 })
       for (const old of Peer.instances.slice(0, -1)) expect(old.close).toHaveBeenCalledOnce()
       await voice.receive(accepted(8))
+      connect()
       expect(voice.state).toMatchObject({ status: 'live', waiting: false })
       expect(Peer.instances.at(-1)!.close).not.toHaveBeenCalled()
     }

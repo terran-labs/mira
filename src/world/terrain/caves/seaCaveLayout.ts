@@ -1238,7 +1238,7 @@ export function placeExcavatedSeaCaves(data: TerrainData, sea: number = SEA_LEVE
       }
       grotto.bend = mouthBend
       grotto.length = end
-      grotto.tunnelHalf = Math.max(grotto.tunnelHalf, 12.6)
+      grotto.tunnelHalf = Math.max(grotto.tunnelHalf, 15.8)
       grotto.tunnelHeight = Math.max(grotto.tunnelHeight, 13.6)
       grotto.profile = 'arch'
       grotto.chamberLong = 14.2
