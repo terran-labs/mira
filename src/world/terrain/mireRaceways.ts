@@ -286,7 +286,7 @@ export function planMire(data: TerrainData): MireCourse {
           if (!laneDrives(height, pad, -dx, -dz, 45)) break
           checked = true
         }
-        let margin = 8
+        let margin = 8, runout = 0
         const reach = dist + CHASE_STAND.behind
         for (const side of [-spread, spread]) {
           const ex = x - dz * side, ez = z + dx * side
@@ -301,14 +301,21 @@ export function planMire(data: TerrainData): MireCourse {
             margin = Math.min(margin, rise + (eye - y + ahead * ahead * bend) / f)
           }
           if (margin < .5) break
+          // A lip seen over a roll can still point into the next hillside.
+          // Prefer an even landing and room to roll out on either side.
+          const sx = ex + dx * 32, sz = ez + dz * 32
+          const sideSlope = Math.abs(height(sx + dz * 4, sz - dx * 4) - height(sx - dz * 4, sz + dx * 4))
+          const grade = Math.abs(height(ex + dx * 24, ez + dz * 24) - height(ex + dx * 40, ez + dz * 40))
+          const approach = height(sx + 12 * dx, sz + 12 * dz) - t
+          runout = Math.max(runout, sideSlope - 1.5, grade * .5 - 1.5, Math.abs(t - toe) - 2, approach - 3)
         }
         if (margin < .5) continue
-        const score = line * 7 + Math.min(5, margin) - dist * .035
+        const score = line * 7 + Math.min(5, margin) - dist * .035 - 2 * runout
         if (score > best) {
           best = score
           pick = { x, z, dx, dz, dist }
         }
-        if (margin > 2) break
+        if (margin > 2 && runout === 0) break
       }
     }
     if (!pick) return
@@ -644,16 +651,15 @@ function sharpen(
       if (t === 0) continue
       w *= 1 - smoothstep(84, 98, Math.max(Math.abs(rx), Math.abs(rz)))
       cut[i] = y + Math.min(5, w * 8.5 * t * t) * smoothstep(3, 6, y) * (1 - smoothstep(26, 32, y))
-    }
-  }
-  // Limit the added relief from both sides. Original ground is a floor.
-  for (let i = n + 1; i < h.length - n - 1; i++)
-    if (cut[i] > h[i]) {
+      // The left and upper neighbours have already been limited in this
+      // same row order. Reserved samples retain their original heights.
       cut[i] = Math.max(
-        h[i],
+        y,
         Math.min(cut[i], Math.max(h[i - 1], cut[i - 1]) + ax, Math.max(h[i - n], cut[i - n]) + ax),
       )
     }
+  }
+  // Limit the return slope from the other two sides.
   for (let i = h.length - n - 2; i > n; i--)
     if (cut[i] > h[i]) {
       h[i] = Math.max(h[i], Math.min(cut[i], h[i + 1] + ax, h[i + n] + ax))
