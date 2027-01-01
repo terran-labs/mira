@@ -16,6 +16,7 @@ import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefPro
 import { realHoleState } from './caves/realHoles'
 import { insetHoleCellsSteps, insetSinkLevels } from './terrainInsets'
 import { ROAD_DIST_CAP } from './generate'
+import { RUT_HALF_TRACK } from './ruts'
 import { MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER, ROAD_WIDTH } from './roadConstants'
 import { crownReach, hasGlassCrown } from './massif'
 import { drain, type SliceStep } from '../../core/sliced'
@@ -1135,9 +1136,18 @@ export class ClipmapField {
         const lo = t.oneMinus().pow2().mul(.5).toVar(), hi = t.pow2().mul(.5).toVar()
         const mid = lo.add(hi).oneMinus().toVar()
         const read = (x: number, z: number) =>
-          courseWeights(texture(this.atlas, cell.add(vec2(x, z)).mul(this.invPeriod)).level(float(0)))
-        const row = (z: number) => read(-1, z).mul(lo.x).add(read(0, z).mul(mid.x)).add(read(1, z).mul(hi.x))
-        return row(-1).mul(lo.y).add(row(0).mul(mid.y)).add(row(1).mul(hi.y)).mul(this.courses).toVar()
+          courseWeights(texture(this.atlas, cell.add(vec2(x, z)).mul(this.invPeriod)).level(float(0))).toVar()
+        const row = (a: GroundNode, b: GroundNode, c: GroundNode) => a.mul(lo.x).add(b.mul(mid.x)).add(c.mul(hi.x))
+        const left = read(-1, 0), right = read(1, 0)
+        const low = row(read(-1, -1), read(0, -1), read(1, -1))
+        const high = row(read(-1, 1), read(0, 1), read(1, 1))
+        const blend = low.mul(lo.y).add(row(left, read(0, 0), right).mul(mid.y)).add(high.mul(hi.y)).toVar()
+        // The exits run along native rows or columns. Measure across the
+        // row and fade along it so the tyre tracks never join at the end.
+        const across = select(left.z.add(right.z).greaterThan(0), t.y, t.x).sub(.5).abs()
+        const rut = across.sub(this.invCell.mul(RUT_HALF_TRACK)).abs()
+        const prints = smoothstep(.17, .56, blend.z).mul(smoothstep(.035, .18, rut).oneMinus())
+        return vec4(blend.xy, prints, blend.w).mul(this.courses).toVar()
       },
       /** Baked occlusion, AO_LEAST to 1; 1 with terrain.cavityAO off. */
       ao: clipAttrs.y,
