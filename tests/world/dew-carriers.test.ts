@@ -5,9 +5,53 @@ import { walkingLine } from '../../src/world/creatures/dewCarriers/walk'
 import { slotsOf } from './skinSlots'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { createFans } from '../../src/world/creatures/dewCarriers'
+import { FAN_SCALE } from '../../src/world/creatures/dewCarriers/body'
 import { poseFan, type Journey } from '../../src/world/creatures/dewCarriers/motion'
+import { walkingLine } from '../../src/world/creatures/dewCarriers/walk'
 
 const ground = (x: number,z: number) => 2 + .17*x - .075*z
+
+it('keeps a swinging foot on course when a steering correction reverses a sidestep', () => {
+  const seed = 373048, dt = 1/60, flat = () => 0
+  const line = walkingLine({ x:0,z:0,dx:1,dz:0 },seed,2048,flat)
+  const clock = { since:300,rate:0,hour:10 }
+  const turn = 1_800_000_000 + 42 + 52*dt
+  line.update(turn-1,clock,-1,[])
+  const m = line.line[0], { x,z } = m
+  const set = createFans(new T.Scene(),flat,true,seed,1)
+  const fan = set.fans[0]
+  fan.frame.scale.setScalar(m.scale*FAN_SCALE)
+  const last = fan.legs.map(()=>new T.Vector3()), paw = new T.Vector3()
+  let step = 0, advance = 0, slip = 0
+  try {
+    for (let n=-30; n<=12; n++) {
+      const t = n*dt, now = turn+t
+      // A slight turn puts the projected driving line on the other side
+      // of Fan 1 during its right fore swing, as in the visitor sweep.
+      const car = { id:1,x:x-5+2*t,y:1,z:z+.25*t*t,vx:2,vz:.5*t,beam:1.1,long:2 }
+      const before = m.z
+      line.update(now,clock,dt,[car])
+      advance = Math.max(advance,Math.abs(m.z-before))
+      poseFan(fan,flat,m.path,now,m.phase,m.raised,m.look,m.rest,m.lift)
+      fan.root.updateMatrixWorld(true)
+      fan.legs.forEach((l,i)=>{
+        paw.setFromMatrixPosition(l.paw.matrixWorld)
+        if (n>-30) {
+          const d = paw.distanceTo(last[i])
+          step = Math.max(step,d)
+          if (Math.abs(paw.y)+Math.abs(last[i].y)<1e-6) slip = Math.max(slip,d)
+        }
+        last[i].copy(paw)
+      })
+    }
+    // The foot covers a stride in about two fifths of a cycle, with
+    // a smoothstep peak of 1.5 times the mean and room for toe lift.
+    expect(advance).toBeGreaterThan(0)
+    expect(step).toBeLessThan(5*advance)
+    expect(slip).toBeLessThan(1e-5)
+  } finally { set.dispose() }
+})
+
 const walk: Journey = (t,p) => {
   p.angle = T.MathUtils.smoothstep(t,3,5)*1.55
   p.x = 1 + .34*Math.max(t-5,0)*Math.cos(p.angle)

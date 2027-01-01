@@ -148,7 +148,7 @@ export function fanBody(ctx: Coat, root: T.Group, seed: number) {
     const hip = fore ? V(.021,0,.188*s) : V(-.092,0,.19*s)
     const foot = fore ? V(.414,0,.577*s) : V(-.662,0,.58*s)
     const l = leg(frame,fore ? ribs : hips,fore,s,hip,foot,spec.upper,spec.lower,spec.ankle)
-    return { ...l, spec, plantBeat:NaN, print:{x:0,z:0,angle:0}, joints:{ upper:l.arm, lower:l.shin, foot:l.paw } }
+    return { ...l, hip, spec, plantBeat:NaN, print:{x:0,z:0,angle:0}, joints:{ upper:l.arm, lower:l.shin, foot:l.paw } }
   }))
   // Spread the knees out over the sand before binding the skin.
   for (const l of legs) {
