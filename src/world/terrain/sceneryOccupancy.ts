@@ -188,6 +188,28 @@ export function structuralOccupancy(data: TerrainData, wrecks: readonly { x: num
   if (data.monument) reserve(data.monument, data.monument.radius, 'monument', 4)
   for (const spawn of data.layout.spawns) reserve(spawn, pad, 'pad')
   for (const cluster of data.bladeClusters ?? []) reserve(cluster, cluster.radius, 'obsidian')
+  // The whole turn, including the floor and the two escape lanes, is drivable.
+  if (data.mireCourse) {
+    for (const t of data.mireCourse.tracks) {
+      reserve(t, t.radius + 34, 'raceway')
+      for (const sign of [-1, 1]) {
+        const x = t.x + sign * t.dx * t.straight / 2, z = t.z + sign * t.dz * t.straight / 2
+        reserve({ x, z }, t.radius + 40, 'raceway')
+        if (t.straight) for (const along of [30, 54, 78]) {
+          reserve({
+            x: x + sign * (along * t.dx - (t.radius + 24) * t.dz),
+            z: z + sign * (along * t.dz + (t.radius + 24) * t.dx),
+          }, 21, 'takeoff')
+        }
+      }
+    }
+    // Leave a run up, a landing and a dry bypass even for the last slab in a row.
+    for (const s of data.mireCourse.slabs) {
+      for (let a = -36; a <= 36; a += 18) {
+        reserve({ x: s.x + s.dx * a, z: s.z + s.dz * a }, 19, 'shale')
+      }
+    }
+  }
   for (const sill of sillSites(data.lava?.rivers)) reserve(sill, sill.radius, 'obsidian')
   // The ground beneath the decks is flat enough to grow trees. Leave both
   // the deck and the run onto its toe open, including the outer corners.

@@ -4630,6 +4630,20 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           material.normalNode = shadedNormal = vec3(shadedNormal).add(cameraViewMatrix.mul(vec4(tangent, 0)).xyz.mul(pbrNormalWeight)).normalize()
         }
       }
+      if (biomeLayeredPack === 'mire' && clipmap) {
+        // Earth cut through the peat exposes fine root beds. Keep the ground
+        // pack's grain and normals, including where the moss grows back.
+        const course = clipmap.course
+        const soil = vec3(material.colorNode as GroundNode).toVar()
+        const grain = soil.dot(vec3(.25, .6, .15)).mul(2.5).clamp(0, .55).add(.75)
+        const layer = sin(p.y.mul(5).add(mid.mul(2)).add(fine)).mul(.5).add(.5)
+        const banks = mix(color(0x764329), color(0xa66d41), layer).mul(course.x)
+        const track = color(0x492d20).mul(course.y)
+        const moss = mix(color(0x46562c), color(0x7c8a3e), mid.mul(.5).add(.5)).mul(course.z)
+        const shale = mix(color(0x383539), color(0x615755), layer).mul(course.w)
+        material.colorNode = soil.mul(course.dot(vec4(1)).oneMinus())
+          .add(banks.add(track).add(moss).add(shale).mul(grain))
+      }
       applyBank()
       surfaces.set(key, snapshot())
     }

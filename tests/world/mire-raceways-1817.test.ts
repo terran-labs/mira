@@ -1,0 +1,50 @@
+import { afterEach, expect, it } from 'vitest'
+import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
+import { defaultPasses, generateTerrain } from '../../src/world/terrain/generate'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { lavaSurfaceAt } from '../../src/world/terrain/lava'
+import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
+
+afterEach(() => {
+  applyPlanet('volcanic', 1)
+  snapSeaLevel()
+})
+
+it('keeps the roads, shores and seam intact and reserves the driving surfaces', () => {
+  const seed = 83514
+  applyPlanet('swamp', seed, { fresh: true, resetWorld: true, source: 'preset', nameSeed: 0 })
+  snapSeaLevel()
+  const settings = currentTerrainSettings()
+  const old = generateTerrain(seed, settings, { passes: defaultPasses() })
+  const data = generateTerrain(seed, settings)
+  const { tracks, slabs } = data.mireCourse!
+  const occupied = structuralOccupancy(data)
+  const n = data.resolution
+  let changed = 0
+  for (let i = 0; i < data.heights.length; i++) {
+    if (old.heights[i] === data.heights[i]) continue
+    changed++
+    if (!Number.isFinite(data.heights[i]) || data.roadDist[i] <= ROAD_FLAT_HALF ||
+      old.heights[i] <= 0 || data.heights[i] <= 0 || i % n === 0 || i % n === n - 1 ||
+      i < n || i >= n * (n - 1)) throw new Error('Unsafe ground change at cell ' + i)
+  }
+  expect(changed).toBeGreaterThan(0)
+  for (const p of [...tracks, ...slabs]) expect(occupied.overlaps(p.x, p.z, 1)).toBe(true)
+  const crossing = tracks.find(t => t.crossing)!
+  const ground = new HeightSampler(data)
+  const depth = (along: number, side: number) => {
+    const x = crossing.x + along * crossing.dx - side * crossing.dz
+    const z = crossing.z + along * crossing.dz + side * crossing.dx
+    return lavaSurfaceAt(data.lava, x, z, 0) - ground.heightAt(x, z)
+  }
+  expect(depth(0, 0)).toBeGreaterThan(0)
+  // The water closes against dry earth on all four sides, with a bypass
+  // on both straights and a dry landing beyond the far bank.
+  for (const sign of [-1, 1]) {
+    expect(depth(0, sign * crossing.radius)).toBeLessThan(0)
+    expect(depth(sign * crossing.radius, 0)).toBeLessThan(0)
+  }
+})

@@ -483,6 +483,23 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
   // Where the designed bearing wins, keep it exactly: the pad sits as it always has.
   let heading = hemmed || (chosen === nearest && !(base && data.fireRegions && tier === 3)) ? designed : ring[chosen].heading
 
+  // Face the first bowl through an open, dry route. Never turn the
+  // starting grid into a wall or a base to advertise a raceway.
+  const bowl = data.mireCourse?.tracks[0]
+  if (bowl && !hemmed) {
+    const dx = wrapDelta(x, bowl.x, size), dz = wrapDelta(z, bowl.z, size)
+    let best = 0
+    for (const [i, b] of ring.entries()) {
+      if (b.closed || b.waterNear || !b.drives || b.clearance < Math.min(room, 10)) continue
+      const ahead = dx * dxs[i] + dz * dzs[i]
+      if (ahead <= best) continue
+      heading = b.heading
+      kept = heading === designed
+      tier = b.coneOpen ? 1 : 3
+      best = ahead
+    }
+  }
+
   // Room links and worlds without a canyon start use the shared pad.
   // The worker passes terrainHalfAngle when checking a canyon lane,
   // where riftLanding already ranks the walls and reserves the exit.

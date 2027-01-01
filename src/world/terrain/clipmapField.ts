@@ -403,6 +403,17 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
     shadeCuts(data, rgba, data.riftTraffic.deepCuts)
     if (!canopy) packCutCover(data, rgba, data.riftTraffic.deepCuts)
   }
+  // A road code never reaches 1025. Float32 still has thirteen fractional
+  // bits there. Keep ten for the canopy and the last three for Mire ground.
+  const race = data.mireCourse?.surface
+  if (race) {
+    for (let z = 0; z < n; z++) {
+      if ((z & 63) === 63) yield
+      for (let x = 0, k = z * n * 4 + 2; x < n; x++, k += 4) {
+        rgba[k] = (Math.floor(rgba[k] * 1024) + race[z * row + x] / 8) / 1024
+      }
+    }
+  }
   for (let i = 0, k = 3, len = excluded.length; i < len; i++, k += 4) if (!excluded[i]) rgba[k] += MICRO_FLAG
   yield
   const cells = holes ? yield* insetHoleCellsSteps(data) : null
@@ -448,7 +459,7 @@ function packShade(data: TerrainData, shade: CavityField, i: number, rock: numbe
  * |----|-----------------------------------------------------|-----------------------------------|
  * | R  | height (metres, a plain float)                      |                                   |
  * | G  | cavity code (cavity.ts; 0 with `cavity` off)        | volcanic rock mask × 0.5, low bit for folds on baked Fire          |
- * | B  | road distance × 16 (1/16 m steps, capped at 64 m)   | forest canopy or exposed Rift cut × 0.999 |
+ * | B  | road distance × 16 (1/16 m steps, capped at 64 m)   | canopy or Rift cut × 0.999, low three bits for Mire course types |
  * | A  | octahedral normal nx + 1024·nz (below 2^20), smooth 2^20, micro 2^21, hole level 2^22 and 2^23 (0 to 3); no spare bit | none |
  *
  * Every packed channel is decoded per triangle corner before interpolation. With `cavity` the
@@ -502,6 +513,12 @@ const unpackNormal = (bits: GroundNode) => {
 }
 /** Forest canopy or Rift cut cover in the fractional part of the road channel. */
 const unpackCanopy = (p: GroundNode) => p.z.sub(p.z.floor()).mul(1 / CANOPY_SCALE)
+// Decode each corner before interpolation so a moss edge cannot cross a
+// strip of shale. Only the Mire material requests this varying.
+const courseWeights = (p: GroundNode) => {
+  const code = p.z.fract().mul(1024).fract().mul(8)
+  return vec4(1, 2, 3, 4).sub(code).abs().oneMinus().max(0)
+}
 const foldBit = (p: GroundNode) => p.y.fract().mul(FOLD_SCALE).fract().mul(2)
 /** (volcanic share, occlusion, signed cavity) of one atlas texel, while the cavity bake is in it. */
 const unpackCavity = (p: GroundNode) => {
@@ -559,6 +576,7 @@ export class ClipmapField {
   /** 1 while the atlas carries the baked cavity light (terrain.cavityAO): set only through setCavity, with the atlas. */
   readonly cavity = uniform(0)
   private readonly fireFolds = uniform(0)
+  private readonly courses = uniform(0)
   /** One-way compile-time latch: stays false on Minimal..High (microGain === 0) to omit vertex micro-relief WGSL. */
   private microInGraph = false
   private readonly microListeners = new Set<() => void>()
@@ -600,6 +618,7 @@ export class ClipmapField {
     if (this.atlas.image.width !== n) this.atlas.dispose()
     this.data = data
     this.fireFolds.value = data.fireRegions ? 1 : 0
+    this.courses.value = data.mireCourse ? 1 : 0
     this.revision++
     const deferCavity = Boolean(options?.deferCavity)
     const wantCavity = deferCavity ? false : (this.cavity.value > 0.5 || this._cavityPending)
@@ -1064,6 +1083,7 @@ export class ClipmapField {
     return {
       position: select(isInset, positionGeometry.sub(vec3(0, farSink, 0)), vec3(local.x, fetchAnchor.add(raw), local.y)),
       volcanic: clipAttrs.x,
+      course: Fn(() => interpolateTri(courseWeights(corner), courseWeights(b), courseWeights(c)).mul(this.courses))().toVarying('vMireCourse'),
       /** Baked occlusion, AO_LEAST to 1; 1 with terrain.cavityAO off. */
       ao: clipAttrs.y,
       /** Baked signed cavity, -1 a crest to 1 a crevice; 0 with terrain.cavityAO off. */

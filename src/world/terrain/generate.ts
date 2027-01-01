@@ -26,6 +26,8 @@ import { sealSeam } from './sampler'
 import { beginFireRelief, type FireRegions } from './fireRegions'
 import { fireLand } from './fireLand'
 import { fireApronPass } from './fireApron'
+import { mireCoursePass, type MireCourse } from './mireRaceways'
+import { LOOK_SWAMP } from './routeSurface'
 import { bladePass, type BladeCluster, type Shelf } from './obsidianBlades/layout'
 import { hasPonds, pondPass, sculptPass, type SculptStamp } from './sculpt'
 import { keepOffPass, scatterPass, type KeepOut, type ScatterStamp } from './scatter'
@@ -329,6 +331,7 @@ export interface TerrainLayout {
 }
 
 export interface TerrainData {
+  mireCourse?: MireCourse
   fireRegions?: FireRegions
   bladeClusters?: BladeCluster[]
   fireShelves?: Shelf[]
@@ -2112,6 +2115,7 @@ export function passesForWorld(data: Pick<TerrainData, 'settings'>): TerrainPass
   // From revision 2 an Alpine world runs the core planetary generator (#762, the owner).
   if (usesGlacialBasinPasses(data)) return [sierraBasinPass, cliffShelterPass, forestPass]
   const passes = defaultPasses()
+  if (data.settings.kind === KIND_DESERT && data.settings.look === LOOK_SWAMP) passes.push(mireCoursePass)
   if (data.settings.kind === KIND_VOLCANIC && data.settings.look === 0 && massifArchetype(data.settings) === 1) {
     // A temporary ramp or approach can be the only link across a fissure.
     // Test candidate bases against the roads that will actually remain.

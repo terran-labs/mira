@@ -2425,6 +2425,11 @@ class Layer {
       if (mdx * mdx + mdz * mdz < this.nearMonR2) return false
     }
     // Dry, gentle ground, off the roads.
+    if (data.mireCourse) {
+      const col = Math.floor((wx + this.halfSize) * this.invCell + 0.5)
+      const row = Math.floor((wz + this.halfSize) * this.invCell + 0.5)
+      if (data.mireCourse.surface[row * data.resolution + col]) return false
+    }
     const road = roadDistAt(data, wx, wz, this.halfSize, this.invCell, this.maxRoadF)
     let roadScale = 1
     if (!this.tracks) {
