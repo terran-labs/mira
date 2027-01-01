@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { LAMP_DARK_GAIN_MAX, headlightDarkGround, lampGroundGain } from '../../src/vehicles/effects/lampDarkGround'
-import { NIGHT_RELIEF_FACE_MAX, caveMinimum, caveMinimumShown, nightGroundMinimum, nightGroundRelief, nightGroundShown, nightLightOnFace, nightMinimumShare, nightReliefOnFace, openGroundTarget } from '../../src/world/terrain/caves/skyAccessParams'
+import { CAVE_MIN_TINT, NIGHT_RELIEF_FACE_MAX, caveMinimum, caveMinimumShown, nightGroundMinimum, nightGroundRelief, nightGroundShown, nightLightOnFace, nightMinimumShare, nightReliefOnFace, openGroundTarget, openMinimumTint } from '../../src/world/terrain/caves/skyAccessParams'
 import { BIOME_LOOKS, LOOKS, gradeFor, type Look } from '../../src/fx/post/looks'
 import { DIM_GROUND_PART, dimGain, lightDimContrast } from '../../src/world/sky/dimLight'
 
@@ -28,6 +28,12 @@ describe('headlights light dark ground', () => {
 })
 
 describe('ground in a moon shadow (#1844)', () => {
+  it('turns the shade cobalt as the moon comes up, and no brighter or darker', () => {
+    const shade = (moon: number) => ([0, 1, 2] as const).map(c => openMinimumTint(c, moon)), lum = (c: number[]) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    expect(shade(0)).toEqual([...CAVE_MIN_TINT])
+    expect(shade(1)[2] / shade(1)[0]).toBeGreaterThan(shade(0)[2] / shade(0)[0])
+    for (const moon of [0.3, 1]) expect(Math.abs(lum(shade(moon)) / lum(shade(0)) - 1)).toBeLessThan(0.02)
+  })
   it('shows its whole minimum where the moon is hidden, and lit ground takes none of it', () => {
     const relief = nightGroundRelief.def.default
     for (const pale of [0.034, 0.07, 0.104, 0.3]) {

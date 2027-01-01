@@ -1879,6 +1879,7 @@ export function createEnvironment(
     const moonUp = starlightOn ? moon * moonShadowShare(moonlight) : 0
     dimLight.exponent = skyAccessLight.night * Math.max(0, lightDimContrast.value) * moonlitDimShare(moonUp)
     dimLight.mute = moonUp * MOONLIT_PAINT_MUTE
+    skyAccessLight.moonUp = moonUp
     skyAccessLight.least = moonlitLeast(moonUp)
     skyAccessLight.leafKey = moonUp > 0 ? moonlitLeafShare(moonlight) : 1
     if (lookIdx !== dimLook) {
