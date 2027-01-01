@@ -280,7 +280,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
       // Steep cliffs keep the pack's three projections.
       const shell = flow?.glass ? vec4(0).toVar() : null
       const local = shell ? smoothstep(13, 18, camD).oneMinus().mul(wall.oneMinus()).toVar() : null
-      if (shell && flow) If(local.greaterThan(0), () => {
+      if (shell && flow && local) If(local.greaterThan(0), () => {
         const slope = (rich ? fireShells : phoneFireShells)(at.xz, flow.foot, flow.fold).toVar()
         // The cover and loose glass both have median roughness 0.29.
         shell.assign(vec4(slope.x, 0, slope.y, fields.z.mul(.067).add(.294)))
@@ -348,8 +348,8 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
                 tilts: local?.lessThan(1),
               })
               const skin = rich ? second.mul(even) : vec3(secondTilt.w.sub(flow.polish).mul(2.3).add(1).clamp(.46, 1.8))
-              if (shell) secondTilt.assign(mix(secondTilt, shell, local))
-              const face = shell ? mix(skin, vec3(fields.z.mul(.31).add(1)), local) : skin
+              if (shell && local) secondTilt.assign(mix(secondTilt, shell, local))
+              const face = shell && local ? mix(skin, vec3(fields.z.mul(.31).add(1)), local) : skin
               detail = mix(first.mul(even), face, near).toVar()
             } else if (rich) {
               detail = copiesOf(betweens.x, copies.x, (shift, isSecond) => {

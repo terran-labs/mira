@@ -81,7 +81,7 @@ function fractureSlope(layers: number) {
       .replace(/\bvec([23])\(/g, 'vec$1f(').replace(/float\(/g, 'f32(')
       .replace(/for \(int /g, 'for (var ').replace('i >> 1', 'i >> 1u')}
   }`))
-  return (point: GroundNode, pixel: GroundNode, fold: GroundNode) => Fn((_: unknown[], builder: GroundNode) => {
+  return (point: GroundNode, pixel: GroundNode, fold: GroundNode): GroundNode => Fn((_: unknown[], builder: GroundNode) => {
     const webgpu = typeof builder.enableDirective === 'function' && builder.renderer?.backend?.isWebGPUBackend !== false
     return webgpu ? gpu({ point, pixel, fold }) : gl({ point, pixel, fold })
   })()
