@@ -400,7 +400,10 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
         })
       }
       if (flow && grain && close) {
-        laidTilt.addAssign(vec4(grain.xyz.mul(rich ? .38 : .67), grain.w.sub(flow.grainRough).mul(.32)).mul(close))
+        // Fine fragments collect on the scuffed backs. Keep the polished
+        // bowls clear so the reflection follows the curved impact ripples.
+        const grit = flow.glass ? smoothstep(.14, .37, laidTilt.w).mul(.73).add(.27) : float(1)
+        laidTilt.addAssign(vec4(grain.xyz.mul(rich ? .38 : .67), grain.w.sub(flow.grainRough).mul(flow.glass ? .17 : .32)).mul(close).mul(grit))
       }
       // Roads and pads keep the generated colour and roughness. Mixed here so those large graphs are read once.
       colour.assign(mix(gen, laid, weight))

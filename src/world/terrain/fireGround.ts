@@ -3,6 +3,17 @@ import type { GroundNode } from './material'
 import { fireGroundChoice } from './fireGroundStudy'
 import { fireGroundLooks } from './pbrTerrainPackRegistry'
 
+/** The old basalt kerb and its luminous inlay stay exposed. Only the
+ * travelled centre carries a layer of compacted ash over the glass. */
+export function compactFireAsh(colour: GroundNode, rough: GroundNode, pattern: GroundNode, rut: GroundNode, grit: GroundNode) {
+  const inside = pattern.z.mul(pattern.w.oneMinus()).toVar()
+  const ash = pattern.x.mul(.27).add(.91).add(grit.mul(.46)).sub(rut.mul(.31)).mul(.035)
+  return {
+    colour: mix(vec3(colour), vec3(ash), inside),
+    roughness: mix(float(rough), rut.mul(-.08).add(.9), inside),
+  }
+}
+
 /**
  * The terrain carries the extent of a flow, well beyond the metre scale
  * marks in the maps. Sheltered hollows collect fines and exposed lips
@@ -63,9 +74,14 @@ export function fireFlowRelief(at: GroundNode, distance: GroundNode, fields: Gro
     const pressure = vec3(ax.mul(.51).mul(turn.oneMinus()).sub(bend.mul(.17)),
       flank.mul(.15), az.mul(.51).mul(turn).add(bend.mul(.13)))
     const tilted = lean.add(pressure.mul(exposure.mul(.36).add(.38)).mul(away))
-    const variance = foot.div(foot.add(.31)).mul(.154)
-    const lost = variance.mul(crest.mul(.44).mul(away).oneMinus()).add(crest.mul(-.093).add(.165).mul(away))
-    const alpha = rough.clamp(.16, .96).pow2()
+    // The first few centimetres of a footprint still resolve the
+    // ripples. Adding the full variance here dulls even a clean break.
+    const unresolved = smoothstep(.034, .23, foot).toVar()
+    const shoulders = smoothstep(.25, .74, crest.add(fields.z.mul(.58))).toVar()
+    const broken = smoothstep(.15, .47, rough).toVar()
+    const lost = unresolved.mul(.123).add(away.mul(.18))
+      .mul(broken.mul(.52).add(.81).sub(shoulders.mul(.38)))
+    const alpha = rough.clamp(.10, .96).pow2()
     return { tilted, rough: alpha.mul(alpha).add(lost).sqrt().sqrt().min(.96) }
   }
   const grain = foot.div(foot.add(glass ? .49 : .12))

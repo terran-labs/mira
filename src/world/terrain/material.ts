@@ -37,7 +37,7 @@ import {
   DESERT_WIND, LOOK_DESERT_SAND, applyAeolianSandColor, applyAeolianSandRoughness, makeAeolianSandSignal, uSandCraft,
 } from './aeolianSand'
 import { applyFireHistory } from './fireHistoryShading'
-import { fireGround } from './fireGround'
+import { compactFireAsh, fireGround } from './fireGround'
 import { fireGroundLighting } from './fireReflection'
 import { exposedGlass, openGlass, openGlassLighting, volcanicRifts } from './volcanicRifts'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
@@ -1776,7 +1776,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
 
   // Compile-time split of made-road (isTrack=false) vs natural-track (isTrack=true) pad and road signals
   // so every world compiles only its active road/pad path (pruning the unused branch and wobble noise).
-  const makeRoadPadNodes = (isTrack: boolean, withRouteLook: boolean, ashRoad = false) => {
+  const makeRoadPadNodes = (isTrack: boolean, withRouteLook: boolean) => {
     const padSignals = Fn((_: unknown[], builder: GroundNode) => {
       const out = vec4(0, 0, 0, 0).toVar()
       const dPad = padDist.toVar()
@@ -1825,15 +1825,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const rf = roadFade.toVar()
       If(d.lessThan(8.0).and(rf.greaterThan(0.001)), () => {
         const fade = rutPadFade.toVar()
-        if (ashRoad) {
-          // The compacted width is continuous from the apron to the far field.
-          // The fine ruts disappear with the high resolution road distance.
-          const verge = d.add(mid.mul(.15)).add(fine.mul(.08))
-          const width = invHermite(verge, edge - .24, 1 / .48)
-          const wheel = d.sub(RUT_HALF_TRACK).add(fine.mul(.08)).abs()
-          const r = invHermite(wheel, .14, 1 / .48).mul(fade).mul(texBlend)
-          out.assign(vec4(width.mul(rf), 0, r, 0))
-        } else if (!isTrack) {
+        if (!isTrack) {
           const m = invHermite(d, edge - 0.35, 1 / 0.7).toVar()
           // Twin recessed composite guide tracks at +/-1.65 m with 0.5 m transverse anti-slip rib texture.
           const gOff = d.sub(1.65).abs()
@@ -2213,7 +2205,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     })
     return out
   })().toVar()
-  // Legacy Obsidian keeps a running bond. A course spans the crown, then four
+  // Fire and legacy Obsidian share a running bond. A course spans the crown, then four
   // more on each side. Use the same packed channels as the causeway so colour, relief,
   // roughness and the ember inlay all see the same cuts. No texture or neighbour search.
   const basaltPattern = (pad: GroundNode, along: GroundNode) => Fn(() => {
@@ -3592,7 +3584,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       setSunWall(material, { normal: baseHeadlightNormal, keeps: glowing ? curGlacial!.held : null })
       material.setupLightingModel = rich && curGlacial
         ? (curSnowGlint && !leanMobile ? curGlacial.lightingModel(curSnowGlint) : curGlacial.setupLightingModel)
-        : biomeFire ? fireGroundLighting(max(curRoadPad.padMask, curRoadPad.padShoulder).oneMinus().clamp(0, 1), curRift.w.min(1))
+        : biomeFire ? fireGroundLighting(max(curRoadPad.paved.mul(curLookPat.w), max(curRoadPad.padMask, curRoadPad.padShoulder)).oneMinus().clamp(0, 1), curRift.w.min(1))
         : biomeKalraith || biomeSeam ? openGlassLighting(vec3(surfaceNormal).y, curKalraithObs, curRoadPad.paved, () => curRift.w.min(1))
         : THREE.MeshStandardNodeMaterial.prototype.setupLightingModel
       const lit = material as unknown as { __miraSubsurface?: { grazing: boolean; active: GroundNode } }
@@ -3695,7 +3687,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // `contact`: the #685 trial contact from the banks (bankGround), (height, weight, gloss), while they are drawn.
   const buildBaseEmissive = (withLava = biomeLava, withSeam = biomeSeam, withSnow = biomeSnow, withRouteLook = biomeRouteLook, withDecking = includeDecking, withKalraith = biomeKalraith, contact: GroundNode | null = null): GroundNode => {
     let em: GroundNode = withRouteLook && withDecking ? curKerbMarkerEmissive : vec3(0)
-    if (includeBasalt && !biomeFire) {
+    if (includeBasalt) {
       // A little caldera light on the exposed kerb tops. Reserve hot amber for the incisions.
       const face = curLookPat.z.mul(float(1).sub(curLookPat.y.mul(0.42)))
       const rim = curLookPat.w.mul(curLookPat.x.mul(0.8).add(0.7))
@@ -4285,7 +4277,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       ? (h: GroundNode, weight: GroundNode) => max(invHermite(h, 1, 1 / 11).mul(weight).sub(invHermite(aboveSea, 1, 1 / 11)), 0).mul(glow).mul(0.12)
       : undefined
     const bank = bankGround(p, surfaceNormal, camDist, material.colorNode, material.roughnessNode, time, contactGloss, biomeFire, bankReturn)
-    material.colorNode = bank.colour
+    // Cooling ash can dull a polished cut. Do not replace black glass
+    // with a lighter band of sinter. Lava still lights the bank below.
+    material.colorNode = biomeFire ? min(bank.colour, vec3(material.colorNode as GroundNode)) : bank.colour
     material.roughnessNode = bank.roughness
     material.emissiveNode = buildBaseEmissive(biomeLava, biomeSeam, biomeSnow, biomeRouteLook, includeDecking, biomeKalraith, bank.contact).add(bank.light)
     applyDdgi()
@@ -4419,8 +4413,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // The wider Sierra primary octave remains available to colour on
       // tiers that omit close normal detail. Fine octaves keep the tier gate.
       curCloseGrain = usePbrAlpine ? vec3(0, 0, 0) : makeCloseGrain(!leanMobile, biomeGranitic, biomeFire && leanMobile)
-      const ashRoad = biomeFire && includeBasalt
-      curRoadPad = makeRoadPadNodes(biomeTrack, biomeRouteLook, ashRoad)
+      curRoadPad = makeRoadPadNodes(biomeTrack, biomeRouteLook)
       const natural = float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))).clamp(0, 1)
       const bareGround = smoothstep(0, 1, aboveSea).mul(natural)
       curZoneSnow = null
@@ -4530,10 +4523,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         ? baseHeadlightNormal.sub(cameraViewMatrix.mul(vec4(headTiltX, 0, headTiltZ, 0)).xyz).normalize()
         : baseHeadlightNormal
       curSnowShadowAmt = curSnowNode ? makeSnowShadowAmt(curSnowNode, curRoadPad.paved) : float(0)
-      if (ashRoad) {
-        curLookPat = vec4(0)
-        curLookAux = vec4(.9, 0, 0, 0)
-      } else if (includeBasalt) {
+      if (includeBasalt) {
         curLookPat = basaltPattern(curRoadPad.padMask, curRoadPad.roadAlong)
         curLookAux = basaltFinish(curLookPat)
       } else {
@@ -4580,17 +4570,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         big, mid, fine, curCloseGrain.y, smoothFootprint(.025)) : null
       if (flow) {
         const rock = coverShade && !biomeLayeredPack ? coverShade(p, flow.colour) : flow.colour
-        let made = vec3(material.colorNode as GroundNode)
-        let finish = float(material.roughnessNode as GroundNode)
-        if (ashRoad) {
-          const apron = max(curRoadPad.padMask, curRoadPad.padShoulder)
-          const fines = fine.mul(.18).add(curCloseGrain.y.mul(.46)).add(mid.mul(.11))
-          const packed = fines.add(1).sub(curRoadPad.rut.mul(.31)).mul(.035)
-          made = mix(vec3(packed), made, apron)
-          finish = mix(float(.9).sub(curRoadPad.rut.mul(.08)), finish, apron)
-        }
-        material.colorNode = mix(made, rock, natural)
-        material.roughnessNode = mix(finish, flow.roughness, natural)
+        const made = includeBasalt ? compactFireAsh(material.colorNode, material.roughnessNode, curLookPat, curRoadPad.rut, curCloseGrain.y) : null
+        material.colorNode = mix(vec3(made?.colour ?? material.colorNode as GroundNode), rock, natural)
+        material.roughnessNode = mix(float(made?.roughness ?? material.roughnessNode as GroundNode), flow.roughness, natural)
       }
       if (biomeLayeredPack) {
         // The world's ground pack laid over the generated ground (#926, pbrLayeredGround.ts), off roads and pads.
