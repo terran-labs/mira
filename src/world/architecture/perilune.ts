@@ -2,7 +2,7 @@ import { worldIdForLook } from '../../../shared/recipes'
 import { alienSite } from '../moonAlienBase/site'
 import { moonMarkerSite } from '../terrain/moonMarkerLayout'
 import { wrapCoord, wrapDelta, wrapDistance } from '../../../shared/wrap'
-import { HeightSampler, sealSeam } from '../terrain/sampler'
+import { HeightSampler } from '../terrain/sampler'
 import { ARCH_PALETTES, type ArchMaterialRole, type SpaceBasePlan } from './grammar'
 import { arrivalGroundOf, baseParts } from '../terrain/spawn'
 import { inSquares } from './siteFootprint'
@@ -139,14 +139,24 @@ export function gradeRaceway(data: HeightSampler['data']) {
     const vertex = (v: number) => ((v%(n-1))+(n-1))%(n-1)
     const radius = Math.ceil(150/cell)
     for (let i = -radius; i <= radius; i++) for (let j = -radius; j <= radius; j++) {
-      const at = vertex(cz-s*i+c*j)*n+vertex(cx+c*i+s*j)
+      const ix = vertex(cx+c*i+s*j), iz = vertex(cz-s*i+c*j)
+      const at = iz*n+ix
       const side = Math.max(0,Math.abs(i*cell)-26)
       const along = Math.max(0,Math.abs(j*cell)-gateHalfLength-10)
       const t = Math.min(1,Math.hypot(side,along)/90)
-      heights[at] = floor + (heights[at]-floor)*t*t*(3-2*t)
+      if (t === 1) continue
+      // Recess the subgrade under the road. Keep the asphalt flush
+      // with the dust along the edges, even in distant terrain LODs.
+      const inset = Math.min(1,Math.max(0,(15-Math.abs(i*cell))/6))
+      const y = floor - 1.2*inset*Math.max(0,1-along/50) + (heights[at]-floor)*t*t*(3-2*t)
+      heights[at] = y
+      // The seam sealer averages the two copies. Write both, including
+      // the far corner, or the previous crater cuts back into the road.
+      if (!ix) heights[at+n-1] = y
+      if (!iz) heights[at+n*(n-1)] = y
+      if (!ix && !iz) heights[n*n-1] = y
     }
   }
-  sealSeam(data)
 }
 
 function pier(m: Builder, r: Section, ground: Ground, lod: SpaceBaseLod, shift = 0) {
@@ -280,7 +290,7 @@ function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground)
   // fins mark the first stretch of exposed road without a crossbar.
   if (access) for (const side of [-1, 1]) {
     const gate = id === 'access' ? entrance : recovery
-    const [x,y,z] = [gate.x + side*(half+2), ground(gate.x,gate.z), gate.z+gateHalfLength]
+    const [x,y,z] = [gate.x + side*(half+2), ground(gate.x+20,gate.z), gate.z+gateHalfLength]
     const base = Math.min(ground(x, z)-2, y-2)
     m.addCylinder('trim', x, base, z, 1.65, 1.3, y+13-base, 8, true)
     m.addCylinder('accent', x, y+13, z, 1.3, 1.25, 2, 8, true)

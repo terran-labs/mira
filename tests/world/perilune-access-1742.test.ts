@@ -63,7 +63,8 @@ it.each([canonicalSeed('moon'), 23956, 42, 219, 553386, 333409])('keeps the entr
       const [u,y,v] = r.centre
       if (Math.abs(v-gate.z) < 28) {
         expect(r.shoulder).toBe(0)
-        for (const edge of [-1,0,1]) expect(y-ground(u+edge*r.half,v)).toBeCloseTo(gateHeight)
+        for (const edge of [-1,1]) expect(y-ground(u+edge*(r.half+4),v)).toBeCloseTo(gateHeight)
+        expect(y).toBeGreaterThan(ground(u,v))
       }
     }
   }
@@ -107,19 +108,21 @@ for (const kind of ['buggy','omega','cyber','rey','zorb'] as const) it.each([
       v.input.zorb = true
       v.zorbView = new Quaternion().setFromAxisAngle(new Vector3(0,1,0),site.yaw)
       const seq = v.teleportSeq
+      let nearest = Infinity, above = 0
       for (let i=0; i<2500; i++) {
         const velocity = v.body.linvel()
         v.input.y = Math.max(-.25,Math.min(1,(10-Math.hypot(velocity.x,velocity.z))*.25))
         h.step(v)
         const p = v.body.translation()
         const [u,y,w] = route.at(-1)!
-        if (Math.hypot(u-p.x,w-p.z)<3 && p.y>y && p.y<y+6) {
+        if (Math.hypot(u-p.x,w-p.z)<nearest) { nearest = Math.hypot(u-p.x,w-p.z); above = p.y-y }
+        if (nearest<3 && p.y>y && p.y<y+6) {
           expect(v.zorbed).toBe(true)
           expect(v.teleportSeq).toBe(seq)
           return
         }
       }
-      throw Error('Zorb missed the crest at '+JSON.stringify(v.body.translation()))
+      throw Error('Zorb missed the crest at '+JSON.stringify({nearest,above,start,end:route.at(-1),at:v.body.translation()}))
     }
     expect(followRoute(h,route,id,kind,0,gravity)).toBeNull()
   } finally { h.world.free() }

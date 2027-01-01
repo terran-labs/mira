@@ -3960,7 +3960,8 @@ export class ProceduralTerrain implements Terrain {
     const access = line === 'access'
     const { x, z } = access ? coursePoint(site, entrance.x, entrance.z)
       : coursePoint(site, jump?.x ?? entry.centre[0], jump?.start ?? (line === 'bank' ? -194 : entry.centre[2] + 8))
-    const deckY = access ? this.sampler.heightAt(x,z)+gateHeight : site.y
+    const verge = coursePoint(site,entrance.x+20,entrance.z)
+    const deckY = access ? this.sampler.heightAt(verge.x,verge.z)+gateHeight : site.y
     const heading = site.yaw + (jump?.direction === 1 ? Math.PI : 0)
     const position = new THREE.Vector3(x, deckY + 1.15, z)
     if (others?.some(p => Math.hypot(wrapDelta(x, p.x, this.wrapSize), wrapDelta(z, p.z, this.wrapSize)) < 8)) return

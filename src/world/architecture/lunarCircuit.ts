@@ -96,14 +96,14 @@ export function loopRows(): Section[] {
 
 function bend(x: number, z: number, dir: number, radius: number): Section[] {
   return sample(192, t => {
-    const c = Math.cos(Math.PI*t) * dir, s = Math.sin(Math.PI*t) * dir
+    const c = Math.cos(Math.PI*t), s = Math.sin(Math.PI*t)
     // Equal run-in and release for racing either way.
     const arc = Math.PI * radius
     const roll = RAD * 61 * smooth(Math.min(1, t*arc/126, (1-t)*arc/126))
     const a = Math.cos(roll), b = Math.sin(roll)
     return {
-      centre: [x - radius*c, 0, z - radius*s], half: bankHalf + (dir > 0 ? 8*smooth(Math.min(1, 4*t)) : 0),
-      right: [a*c, -b, a*s], up: [b*c, a, b*s],
+      centre: [x - radius*c, 0, z - dir*radius*s], half: bankHalf + (dir > 0 ? 8*smooth(Math.min(1, 4*t)) : 0),
+      right: [dir*a*c, -dir*b, a*s], up: [b*c, a, dir*b*s],
     }
   })
 }
@@ -193,7 +193,7 @@ function basin(ground: Ground): Ribbon[] {
   const span = back-west-2*turn
   const start = south-entrance.z
   const between = 2*(start+arc)+span
-  const gates = [entrance,recovery].map(p => ground(p.x,p.z)+gateHeight)
+  const gates = [entrance,recovery].map(p => ground(p.x+20,p.z)+gateHeight)
   const decks: Ribbon[] = []
   // Distance is measured from the east gate. The two gates are level
   // with their own patch of dust even across a sloping crater floor.

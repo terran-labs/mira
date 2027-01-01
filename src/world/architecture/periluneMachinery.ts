@@ -18,7 +18,7 @@ const vertical = new Vector3(0,1,0)
 const rotor: SolidDetail = m => {
   const { radius, hub } = sweeper
   const point = (x: number, z: number, y: number): Point => [x,armHeight+y,z]
-  m.addBox('trim', 0, armHeight, 0, radius, .53, armHalf)
+  m.addBox('trim', 0, armHeight, 0, radius-.1, .53, armHalf)
   for (const side of [-1,1]) {
     const z = side*armHalf
     m.addQuad('shell', point(-radius,z,.53), point(radius,z,.53),

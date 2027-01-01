@@ -257,7 +257,7 @@ describe('lobby-card-first readLinkStart & clean LobbyAddress handling (#1685)',
   })
 })
 
-describe('Cloudflare Worker vanity routing & Open Graph metadata (#1685)', () => {
+describe('Lunar Raceway invitations (#1808)', () => {
   it.each(['mira.cc','beta.mira.cc'])('opens Lunar Raceway in a Buggy and shares the %s card', async host => {
     const url = new URL('https://'+host+'/lunar-raceway')
     const alias = resolveVanityAlias(url.pathname)
@@ -274,7 +274,9 @@ describe('Cloudflare Worker vanity routing & Open Graph metadata (#1685)', () =>
     expect(html).toContain('property="og:description" content="'+alias!.ogDescription+'"')
     expect(html).toContain('property="og:url" content="'+url.href+'"')
   })
+})
 
+describe('Cloudflare Worker vanity routing & Open Graph metadata (#1685)', () => {
   it('serves 200 HTML for vanity aliases, injects bespoke OG tags for crawlers, and rewrites beta origins', async () => {
     const env = makeWorkerEnv()
     const human = await worker.fetch(new Request('https://mira.cc/Yeti', { headers: { 'user-agent': 'Mozilla/5.0' } }), env)
