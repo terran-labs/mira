@@ -276,3 +276,18 @@ export const LOBBY_ORBIT_HIDDEN: ReadonlySet<string> = new Set([...Object.keys(M
 export function lobbyOrbitPlanets(): readonly PlanetRecipe[] {
   return PLANETS.filter(planet => !LOBBY_ORBIT_HIDDEN.has(planet.id))
 }
+
+/** The lobby's orbits from the sun out. A moon shares its parent's lane. */
+export function solarOrder(bodies: readonly (PlanetBody & { id?: string; roomOrbit?: unknown })[], count = bodies.length) {
+  const indices = Array.from({ length: count }, (_, index) => index).filter(index => !bodies[index].roomOrbit)
+  const parentOf = (i: number) => {
+    const id = bodies[i].parent
+    const p = id === undefined ? -1 : bodies.findIndex((b, j) => j < count && j !== i && b.id === id && b.parent === undefined)
+    return p < 0 ? undefined : p
+  }
+  const moons = new Map<number, number[]>()
+  for (const i of indices) { const p = parentOf(i); if (p !== undefined) moons.set(p, [...(moons.get(p) ?? []), i]) }
+  const isMoon = (i: number) => parentOf(i) !== undefined
+  const order = indices.filter(i => !isMoon(i)).sort((a, b) => bodies[b].heat - bodies[a].heat || a - b)
+  return { indices, order, moons, isMoon }
+}

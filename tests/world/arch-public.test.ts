@@ -17,7 +17,7 @@ function tropic() {
   seats.remember('alpine', 'public-alpine#2', home, 1)
   const view = () => ({ setDestination() {} })
   const ring = Object.assign(Object.create(WorldArch.prototype), {
-    arch: {}, front: true, options: { publicPreviews: () => seats, world: () => ({ recipe: 'archipelago' }) },
+    arch: {}, front: false, options: { publicPreviews: () => seats, world: () => ({ recipe: 'archipelago' }) },
     publicViews: new Map(), view: view(), other: view(),
   })
   ring.setNeighbours()
@@ -27,17 +27,17 @@ function tropic() {
 
 it('keeps the warm seat in Alpine 2 when a dig rebuilds the Tropic ring', () => {
   const ring = tropic()
-  ring.reserve(ring.destination(false))
+  ring.reserve(ring.destination(true))
   ring.setNeighbours()
   ring.showDestination()
-  expect(ring.destination(false)).toEqual({ recipe: 'alpine', seed: 21, nameSeed: 22, preferredRoom: 'public-alpine#2' })
+  expect(ring.destination(true)).toEqual({ recipe: 'alpine', seed: 21, nameSeed: 22, preferredRoom: 'public-alpine#2' })
   ring.closePreviews()
 })
 
-it('returns to friends in Alpine 2 while the camera still sees the front of the Tropic ring', () => {
+it('returns to friends in Alpine 2 while the camera still sees the back of the Tropic ring', () => {
   const ring = tropic()
-  expect(ring.destination(true).recipe).toBe('ice')
-  expect(ring.destination(false)).toEqual({ recipe: 'alpine', seed: 21, nameSeed: 22, preferredRoom: 'public-alpine#2' })
+  expect(ring.destination(false).recipe).toBe('swamp')
+  expect(ring.destination(true)).toEqual({ recipe: 'alpine', seed: 21, nameSeed: 22, preferredRoom: 'public-alpine#2' })
   ring.closePreviews()
 })
 

@@ -55,7 +55,7 @@ import { hasCreatorAccess } from '../../vehicles/available'
 import { defineParam, params, type ParamValue } from '../../../shared/params'
 import { lobbyResonantOrbits } from '../../../shared/previewParams'
 import { resonantOrbit, resonantTurns, spreadPhases } from './resonance'
-import { currentPlanet, ORDINARY_BODY, planetById, type PlanetBody } from '../../world/planets'
+import { currentPlanet, ORDINARY_BODY, planetById, solarOrder, type PlanetBody } from '../../world/planets'
 import { lobbyLook, type LobbyLook } from '../../world/lobbyLook'
 import { qualityFrame, qualityScale, qualityShed, setQualityFloor } from '../quality/ladder'
 import { LOBBY_QUALITY_PARAM_IDS, lobbyReliefExaggeration, type LobbyQualityPolicy } from './lobbyQuality'
@@ -1075,16 +1075,7 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
    * seasonOrbitTime) and its moons keep going round. The lobby passes one time for both.
    */
   const count = Math.min(MAX, bodies.length), places: OrbitPath[] = new Array(count)
-  const indices = Array.from({ length: count }, (_, index) => index).filter(index => !bodies[index].roomOrbit)
-  const parentOf = (i: number) => {
-    const id = bodies[i].parent
-    const p = id === undefined ? -1 : bodies.findIndex((b, j) => j < count && j !== i && b.id === id && b.parent === undefined)
-    return p < 0 ? undefined : p
-  }
-  const moons = new Map<number, number[]>()
-  for (const i of indices) { const p = parentOf(i); if (p !== undefined) moons.set(p, [...(moons.get(p) ?? []), i]) }
-  const isMoon = (i: number) => parentOf(i) !== undefined
-  const order = indices.filter(i => !isMoon(i)).sort((a, b) => bodies[b].heat - bodies[a].heat || a - b)
+  const { indices, order, moons, isMoon } = solarOrder(bodies, count)
   const lobby = view !== undefined
   const display = view === 'lobby-display'
   const radiusAt = (i: number) => {

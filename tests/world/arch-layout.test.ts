@@ -226,22 +226,25 @@ describe('world arch setting and destinations (#993)', () => {
     expect(worldArch.def.default).toBe(false)
   })
 
-  it('takes one lap in lobby order and leads home on turning round at every stop', () => {
-    let here = offered[0]
-    for (const id of offered) {
-      expect(here).toBe(id)
-      const [next, previous] = archDestinations(here)
-      expect(archDestinations(next.recipe)[1].recipe).toBe(here)
-      expect(archDestinations(previous.recipe)[0].recipe).toBe(here)
-      for (const d of [next, previous]) expect(d.seed).toBe(canonicalSeed(d.recipe))
-      here = next.recipe
+  it('drives outwards once around the solar system from every world and reverses each crossing', () => {
+    const lap = ['volcanic', 'desert', 'ares', 'swamp', 'archipelago', 'alpine', 'moon', 'ice']
+    expect(new Set(lap)).toEqual(new Set(offered))
+    for (const start of offered) {
+      let here = start
+      for (let i = 1; i <= lap.length; i++) {
+        const [next] = archDestinations(here)
+        expect(next.recipe).toBe(lap[(lap.indexOf(start) + i) % lap.length])
+        expect(next.seed).toBe(canonicalSeed(next.recipe))
+        expect(archDestinations(next.recipe)[1].recipe).toBe(here)
+        here = next.recipe
+      }
+      expect(here).toBe(start)
     }
-    expect(here).toBe(offered[0])
-    // The way back to a private world shows that world: its seed, in the same place in the list.
-    const back = archDestinations('desert', { recipe: 'alpine', seed: 4242 })
-    expect(back.map(d => d.recipe)).toEqual(archDestinations('desert').map(d => d.recipe))
+    // A private home keeps its seed and its place.
+    const back = archDestinations('moon', { recipe: 'alpine', seed: 4242 })
+    expect(back.map(d => d.recipe)).toEqual(archDestinations('moon').map(d => d.recipe))
     expect(back.find(d => d.recipe === 'alpine')?.seed).toBe(4242)
-    expect(back.filter(d => d.recipe !== 'alpine')).toEqual(archDestinations('desert').filter(d => d.recipe !== 'alpine'))
+    expect(back[0]).toEqual(archDestinations('moon')[0])
     // The two lava worlds are one world (#690): its arch does not lead to itself.
     expect(archDestinations('obsidian').map(d => d.recipe)).not.toContain('volcanic')
     expect(archDestinations('kalraith').map(d => d.recipe)).not.toContain('volcanic')

@@ -252,22 +252,22 @@ describe('the room an arch leads to', () => {
   })
   it('shows a guest the same private exits as the host before the first welcome', () => {
     const home = { recipe: 'obsidian', seed: 42 }
-    const link = archDestinationRoom('friends', home.recipe, 'moon')!.room
+    const link = archDestinationRoom('friends', home.recipe, 'desert')!.room
     const guest = archRoomName(undefined, undefined, link)
-    expect(archDestinations('moon', null, archGroupRecipe(guest)).map(d => d.recipe))
-      .toEqual(archDestinations('moon', home).map(d => d.recipe))
+    expect(archDestinations('desert', null, archGroupRecipe(guest)).map(d => d.recipe))
+      .toEqual(archDestinations('desert', home).map(d => d.recipe))
   })
 
   it('keeps a private Obsidian home in its own place for the whole group, without lending its seed to Fire', () => {
     const home = { recipe: 'obsidian', seed: 42, nameSeed: 99 }
     for (const side of [0, 1]) {
       let here = home.recipe, room = 'friends'
-      const lap = ['moon', 'swamp', 'volcanic', 'desert', 'alpine', 'archipelago', 'ice']
+      const lap = ['desert', 'ares', 'swamp', 'archipelago', 'alpine', 'moon', 'ice', 'volcanic']
       for (const recipe of [...(side ? lap.reverse() : lap), home.recipe]) {
         const next = archDestinations(here, home)[side]
         expect(next.recipe).toBe(recipe)
         if (room !== 'friends') expect(archDestinations(here, null, archGroupRecipe(room))[side].recipe).toBe(recipe)
-        if (recipe === 'volcanic') expect(next).toEqual(archDestinations('swamp')[0])
+        if (recipe === 'volcanic') expect(next).toEqual(archDestinations('ice')[0])
         if (recipe === home.recipe) expect(next).toEqual(home)
         room = archDestinationRoom(room, here, next.recipe)!.room
         here = next.recipe
@@ -295,8 +295,8 @@ describe('the room an arch leads to', () => {
   })
   it('takes a private home back to its own ground, not a public world\'s', () => {
     const home = { recipe: 'desert', seed: 424242, nameSeed: 909, spaceBases: 0 }
-    const kept = archHomeWorld<ArchDestination>(archDestinationRoom('friday-night', 'desert', 'alpine')!.room, { recipe: 'alpine', seed: 7, spaceBases: 2 }, home)
-    const back = archDestinations('alpine', kept).find(d => d.recipe === home.recipe)!
+    const kept = archHomeWorld<ArchDestination>(archDestinationRoom('friday-night', 'desert', 'ares')!.room, { recipe: 'ares', seed: 7, spaceBases: 2 }, home)
+    const back = archDestinations('ares', kept).find(d => d.recipe === home.recipe)!
     expect(back).toEqual(home)
     expect(archWorldSettings(back).spaceBases).toBe(0)
   })
@@ -402,7 +402,7 @@ describe('the sequence', () => {
       }, { pos: [1, 1, sign * 0.2], lin: [0, 0, -24 * sign] })
       r.state.camera.makeTranslation(1, 4, -10 * sign)
       r.step()
-      expect(seen).toEqual(Array(3).fill(sign > 0 ? 'archipelago' : 'desert'))
+      expect(seen).toEqual(Array(3).fill(sign > 0 ? 'moon' : 'archipelago'))
     }
   })
 

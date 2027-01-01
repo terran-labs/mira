@@ -11,7 +11,8 @@
 import { confirmedRoomCreator } from '../../core/confirmedRoomCreator'
 import { defineParam } from '../../../shared/params'
 import { canonicalSeed } from '../../../shared/publicWorldIdentity'
-import { LOBBY_ORBIT_HIDDEN, PLANETS, planetById } from '../planetRecipes'
+import { isMergedWorld, worldIdOf } from '../../../shared/recipes'
+import { LOBBY_ORBIT_HIDDEN, ORDINARY_BODY, PLANETS, planetById, solarOrder } from '../planetRecipes'
 import type { ArchDestination } from './contract'
 
 /** Stand the world arch on this world and let players drive through it to another world. */
@@ -54,8 +55,12 @@ export function archDestinations(currentRecipe: string | null | undefined, home?
   const world = (recipe: string): ArchDestination => home && recipe === home.recipe && Number.isFinite(home.seed)
     ? { ...home } : { recipe, seed: canonicalSeed(recipe) }
   const offered = ({ id }: typeof PLANETS[number]) => id === group || !LOBBY_ORBIT_HIDDEN.has(id)
-  if (!currentRecipe) return PLANETS.filter(offered).map(p => world(p.id))
-  const here = PLANETS.indexOf(planetById(currentRecipe) ?? PLANETS[0])
-  const circle = [...PLANETS.slice(here + 1), ...PLANETS.slice(0, here)].filter(offered)
+  const planets = PLANETS.filter(offered)
+  const { order, moons } = solarOrder(planets.map(p => ({ id: p.id, ...(p.body ?? ORDINARY_BODY) })))
+  const orbit = order.flatMap(i => [i, ...moons.get(i) ?? []]).map(i => planets[i])
+  if (!currentRecipe) return orbit.map(p => world(p.id))
+  const id = currentRecipe !== group && isMergedWorld(currentRecipe) ? worldIdOf(currentRecipe) : currentRecipe
+  const here = orbit.indexOf(planetById(id) ?? orbit[0])
+  const circle = [...orbit.slice(here + 1), ...orbit.slice(0, here)]
   return [world(circle[0].id), world(circle[circle.length - 1].id)]
 }
