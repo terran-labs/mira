@@ -82,12 +82,15 @@ export function* surveyRift(data: TerrainData, sea: number) {
   function opening(read: Height, p: View, town: Point) {
     const {x,z,dx,dz,d} = p
     const eye = read(x,z) + CHASE_STAND.up, run = d + CHASE_STAND.behind
-    const cx = x - (dx * .996917333733128 - p.turn * dz) * CHASE_STAND.behind, cz = z - (dz * .996917333733128 + p.turn * dx) * CHASE_STAND.behind
+    const offset = p.turn * CHASE_STAND.behind
+    const cx = x - dx * CHASE_STAND.behind + offset * dz
+    const cz = z - dz * CHASE_STAND.behind - offset * dx
     // Aim below the crown and into the upper turn on each side of it.
     const top = read(town.x,town.z) + 84
     let gap = 1
     for (const side of [0,-54,54]) {
-      const len = length2D(run, side), u = (run*dx - side*dz)/len, v = (run*dz + side*dx)/len
+      const across = side + offset
+      const len = length2D(run, across), u = (run*dx - across*dz)/len, v = (run*dz + across*dx)/len
       const target = slope(eye,len,top)
       for (let i = 2; i < len; i += 2) {
         const wall = slope(eye,i,read(cx+u*i,cz+v*i))
@@ -171,15 +174,19 @@ export function* surveyRift(data: TerrainData, sea: number) {
   const cuts: { start: Point; town: Point; port: Point }[] = []
   const nearby = (a: Point, b: Point) =>
     length2D(wrapDelta(a.x,b.x,size),wrapDelta(a.z,b.z,size)) < 64
-  for (const step of [24,48,16,4]) {
+  for (const [step,retry] of [[24,false],[48,false],[16,false],[4,false],[24,true]] as const) {
+    // The fine survey favours a different town on the same shelf.
+    // If none connects, revisit the original shelf from more angles.
+    const thorough = retry || step === 4
     let attempts = 0
     for (const {town,ports,surveyed} of destinations(data,ground,reserved,step)) {
       const choices: (View & {port:Point})[] = []
       const base=h(town.x,town.z)
-      const reach=step===24 ? 336 : 376
-      for (let i = -reach; i <= reach; i += 8) for (let j = -reach; j <= reach; j += 8) {
+      const reach=step===24 && !retry ? 336 : 376
+      const stride=retry ? 4 : 8
+      for (let i = -reach; i <= reach; i += stride) for (let j = -reach; j <= reach; j += stride) {
         const d = length2D(i,j)
-        if (d < 256 || d > reach) continue
+        if (d < 244 || d > reach) continue
         const x = wrapCoord(town.x-i,size), z = wrapCoord(town.z-j,size), y = h(x,z)
         if (y <= sea+.5 || !framed(y+CHASE_STAND.up,d,base) || !level(h,x,z,y) || blocked(x,z,8,true)) continue
         const dx = i/d, dz = j/d, p = { x,z,dx,dz,d,score:0,turn:0 }
@@ -207,8 +214,8 @@ export function* surveyRift(data: TerrainData, sea: number) {
       for (const p of choices) {
         const { x,z,dx,dz } = p
         // Moving one cell rarely changes the pass the road must take.
-        if (tried.some(q => nearby(p,q))) continue
-        if (step!==4 && cuts.some(q => nearby(p,q.start) && nearby(town,q.town) && nearby(p.port,q.port))) continue
+        if (tried.some(q => retry ? length2D(p.x-q.x,p.z-q.z)<24 && nearby(p.port,q.port) : nearby(p,q))) continue
+        if (!thorough && cuts.some(q => nearby(p,q.start) && nearby(town,q.town) && nearby(p.port,q.port))) continue
         let clear = true
         for (let l = -10; l <= 56; l += 2) {
           if (blocked(x+l*dx,z+l*dz,2)) { clear = false; break }
@@ -217,7 +224,7 @@ export function* surveyRift(data: TerrainData, sea: number) {
         const port = p.port
         const beside = places(p)
         if (!beside) continue
-        const approaches = step===4 ? 4 : surveyed ? 2 : 1
+        const approaches = thorough ? 4 : surveyed ? 2 : 1
         // Convert to an angle only for the spawn pose. The route and the
         // parking grid use the surveyed direction, never its round trip.
         const facing = (turn:number) => ({
@@ -248,14 +255,14 @@ export function* surveyRift(data: TerrainData, sea: number) {
         }
         const site = { start,dx,dz,town,port,rocks,blocked,valid,approaches,shortExit:step===48,graded:false }
         yield site
-        if (site.graded && step!==4) cuts.push({start,town,port})
+        if (site.graded && !thorough) cuts.push({start,town,port})
         attempts++
         tried.push(p)
-        if (tried.length === approaches) break
+        if (tried.length === (retry ? 12 : approaches)) break
       }
       // If a long graded road spoils the view or seats, change valleys
       // before cutting another approach on the same pass.
-      if ((step===24 && longDetour) || (step!==4 && attempts>=5)) break
+      if (!thorough && ((step===24 && longDetour) || attempts>=5)) break
     }
   }
 }
