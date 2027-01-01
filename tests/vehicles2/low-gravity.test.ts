@@ -5,8 +5,8 @@ import {createVehicle} from '../../src/vehicles'
 import {Vehicle} from '../../src/vehicles/Vehicle'
 import {harness} from './harness'
 beforeAll(initPhysics)
-/** The Moon planet sets world.gravity to about 0.3 g. Earth is the control. */
-const GRAVITIES:[string,number][]=[['Earth',9.81],['Moon',2.94]]
+/** A custom 0.3 g setting with Earth as the control. */
+const GRAVITIES:[string,number][]=[['Earth',9.81],['low',2.94]]
 
 describe.each(GRAVITIES)('shared vehicle behaviour under %s gravity',(_name,g)=>{
  it('a vehicle put under the ground is back on it one step later and stays there',()=>{

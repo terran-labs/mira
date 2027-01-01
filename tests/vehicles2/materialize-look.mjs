@@ -1,11 +1,12 @@
 /**
  * One browser look at vehicle materialization. Serve with materialize.vite.config.ts, then:
- *   node tests/vehicles2/materialize-look.mjs http://localhost:<port>/ /tmp/syn3h-materialize
+ *   node tests/vehicles2/materialize-look.mjs http://localhost:<port>/ $TMPDIR/syn3h-materialize
  * Waits for play, presses M, and saves frames through the hold and the drop with the player's
  * height and hold state. Exits non zero on a page or console error.
  */
+import { tmpdir } from 'node:os'
 import {chromium} from 'playwright-core'
-const base=process.argv[2]??'http://localhost:5291/',out=process.argv[3]??'/tmp/syn3h-materialize'
+const base=process.argv[2]??'http://localhost:5291/',out=process.argv[3]??`${tmpdir()}/syn3h-materialize`
 const browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=metal','--ignore-gpu-blocklist']})
 const page=await browser.newPage({viewport:{width:1280,height:720}})
 const errors=[]

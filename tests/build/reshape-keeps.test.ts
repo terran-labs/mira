@@ -26,29 +26,30 @@ import { TerrainOutcroppings, type TerrainOutcropping } from '../../src/world/te
 import { worldReefLayout } from '../../src/world/terrain/benthic'
 import { Caverns } from '../../src/world/terrain/caves/Caverns'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
-import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, serializeRealHoleState } from '../../src/world/terrain/caves/realHoles'
+import { adoptRealHoleState, realHoleState, serializeRealHoleState } from '../../src/world/terrain/caves/realHoles'
 import { createTerrainColliders, reshapeAheadSteps, reshapeTerrainColliders } from '../../src/world/terrain/collider'
-import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import type { TerrainData } from '../../src/world/terrain/generate'
 import { GroundTiles, changedGround, movedThings, sameValue } from '../../src/world/terrain/groundTiles'
 import type { PlayerPaths } from '../../src/world/terrain/playerPaths'
-import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { HeightSampler } from '../../src/world/terrain/sampler'
 import { SCULPT, type SculptStamp } from '../../src/world/terrain/sculpt'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { buildSunkenLayout } from '../../src/world/terrain/sunkenStructures'
 import { Trees } from '../../src/world/terrain/trees'
 import { Volcanics } from '../../src/world/terrain/volcanics'
+import { shapeOpenGround } from './homeGround'
+import { sharedTerrain } from '../world/sharedTerrain'
 
 const SEED = 373048
 /** The planet with nothing shaped on it, held for as long as somebody plays there (ProceduralTerrain.keepMade). */
 let made: TerrainData
 /** The world after some strokes. `alone`: as somebody joining makes it, with an unshaped world of their own. */
 const world = (sculpt: readonly SculptStamp[] = [], alone = false, paths?: PlayerPaths): TerrainData => {
+  const base = sharedTerrain(SEED, currentTerrainSettings())
   const shaped = sculpt.length > 0 || !!paths
-  const data = generateTerrain(SEED, currentTerrainSettings(), shaped ? { sculpt, ...(paths ? { paths } : {}), made: alone } : undefined)
-  for (const d of data.made ? [data, data.made] : [data]) { sealSeam(d); applyRealHoleOpenings(d) }
-  if (shaped && !alone) data.made = made
-  return data
+  if (!shaped) return shapeOpenGround(base)
+  return shapeOpenGround(base, { sculpt, ...(paths ? { paths } : {}) }, alone ? undefined : made)
 }
 
 const digest = (a: ArrayLike<number>): number => {
@@ -193,6 +194,7 @@ describe.each(['alpine', 'ares', 'volcanic'])('a stroke on %s', planet => {
     const next = world(strokes[which][1]), theirs = world(strokes[which][1], true), changed = changedGround(old, next)
     expect(changed, 'the same world').not.toBeNull()
     expect(changed!.empty, 'the stroke moved ground').toBe(false)
+    const freshStanding = new Map<string, string[]>()
     for (const [name, make] of Object.entries(SYSTEMS)) {
       const build = (data: TerrainData) => {
         const scene = new THREE.Scene(), physics = new RAPIER.World({ x: 0, y: -9.81, z: 0 }), ground = new HeightSampler(data)
@@ -200,7 +202,15 @@ describe.each(['alpine', 'ares', 'volcanic'])('a stroke on %s', planet => {
         system.rebuild()
         return { scene, physics, ground, system, done: () => { system.dispose(); physics.free() } }
       }
-      const shaped = build(old), fresh = build(theirs)
+      const baseKey = name.replace(/ in view$/, '')
+      const shaped = build(old)
+      let expected = freshStanding.get(baseKey)
+      if (!expected) {
+        const fresh = build(theirs)
+        expected = standing(fresh.scene, fresh.physics)
+        freshStanding.set(baseKey, expected)
+        fresh.done()
+      }
       const stood = bodies(shaped.physics)
       // What a stroke throws away waits to be freed until its replacement has drawn (core/retire.ts): freed
       // at once, the program it shares goes too, and the renderer builds it again while somebody is playing.
@@ -214,8 +224,8 @@ describe.each(['alpine', 'ares', 'volcanic'])('a stroke on %s', planet => {
         const stands = bodies(shaped.physics), remade = [...stood].filter(([as, handle]) => stands.has(as) && stands.get(as) !== handle)
         expect(remade, `${name} keeps its bodies`).toEqual([])
       }
-      expect(standing(shaped.scene, shaped.physics), `${name}, ${strokes[which][0]}`).toEqual(standing(fresh.scene, fresh.physics))
-      shaped.done(); fresh.done()
+      expect(standing(shaped.scene, shaped.physics), `${name}, ${strokes[which][0]}`).toEqual(expected)
+      shaped.done()
     }
     if (which === 1) expect(basesAhead, 'bases with a foot in the stroke').toBeGreaterThan(0)
   })
@@ -375,6 +385,7 @@ describe('a stroke by the sea', () => {
       }
       const meshes = (scene: THREE.Scene) => { const out: string[] = []; scene.traverse(o => { if ((o as THREE.Mesh).isMesh) out.push(o.uuid) }); return out }
       const shaped = build(old), fresh = build(theirs), stood = meshes(shaped.scene)
+      const beforeStanding = standing(shaped.scene, shaped.physics), beforeLook = look(shaped.scene)
       expect(stood.length, name).toBeGreaterThan(0)
       shaped.ground.data = next
       shaped.system.rebuild(changed)
@@ -384,10 +395,9 @@ describe('a stroke by the sea', () => {
       // The next stroke is judged from this one: taken back, everything is as it was.
       shaped.ground.data = old
       shaped.system.rebuild(changedGround(next, old))
-      const first = build(old)
-      expect(standing(shaped.scene, shaped.physics), `${name}, ${where}, taken back`).toEqual(standing(first.scene, first.physics))
-      expect(look(shaped.scene), `${name}, ${where}, taken back: colours`).toEqual(look(first.scene))
-      shaped.done(); fresh.done(); first.done()
+      expect(standing(shaped.scene, shaped.physics), `${name}, ${where}, taken back`).toEqual(beforeStanding)
+      expect(look(shaped.scene), `${name}, ${where}, taken back: colours`).toEqual(beforeLook)
+      shaped.done(); fresh.done()
     }
     expect(again).toEqual(expect.arrayContaining([...touched]))
     if (!touched.length) expect(again).toEqual([])

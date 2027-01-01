@@ -290,7 +290,16 @@ describe('Tropic procedural vegetation (#802)', () => {
     expect(flora.getStats().drawCalls).toBe(0)
     entering = true
     flora.prepareCoveredDraw()
-    expect(new Set([...flora.precompileMeshes()].map((mesh) => mesh.material)).size).toBe(2)
+    const covered = new Set(flora.precompileMeshes())
+    expect(new Set([...covered].map(mesh => mesh.material)).size).toBe(2)
+    const resources = new Set<THREE.InstancedMesh | THREE.BufferGeometry | THREE.Material>()
+    for (const mesh of covered) {
+      if (!(mesh instanceof THREE.InstancedMesh)) throw new Error(mesh.name)
+      resources.add(mesh)
+      resources.add(mesh.geometry)
+      resources.add(mesh.material as THREE.Material)
+    }
+    const disposals = [...resources].map(resource => vi.spyOn(resource, 'dispose'))
     vi.unstubAllGlobals()
     const phoneStats = flora.getStats()
     expect(phoneStats.active).toBe(true)
@@ -313,6 +322,8 @@ describe('Tropic procedural vegetation (#802)', () => {
     flora.group.traverse((obj) => {
       if ((obj as THREE.InstancedMesh).isInstancedMesh) {
         const im = obj as THREE.InstancedMesh
+        // The first drive may reach any LOD, including ones absent at landing.
+        expect(covered.has(im), im.name).toBe(true)
         instancedCount++
         expect(im.count).toBeLessThanOrEqual(im.instanceMatrix.count)
         expect(im.instanceColor!.usage).toBe(THREE.StreamDrawUsage)
@@ -357,9 +368,12 @@ describe('Tropic procedural vegetation (#802)', () => {
     // 4. Final dispose removes group cleanly from scene
     flora.dispose()
     expect(flora.group.parent).toBeNull()
+    expect([...flora.precompileMeshes()]).toHaveLength(0)
+    for (const mesh of covered) expect(mesh.parent).toBeNull()
+    for (const dispose of disposals) expect(dispose).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps warmed atlas and count=1 precompile meshes across direct-entry handoff and yields layout in warmCpuDuringBatch', async () => {
+  it('keeps the warmed atlas and live batches across direct-entry handoff and yields layout in warmCpuDuringBatch', async () => {
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 2000)
     params.set(qualityProfile.def.id, 1) // mobile
@@ -388,14 +402,18 @@ describe('Tropic procedural vegetation (#802)', () => {
       expect(flora.getStats().active).toBe(false)
       expect([...flora.precompileMeshes()]).toHaveLength(0)
 
-      // Entry precompile builds atlas + materials and yields count=1 warm meshes for both land and lagoon.
+      // Covered discovery must leave empty batches empty until layout is ready.
       overlay.inert = true
       progressMounted = true
       flora.prepareCoveredDraw()
       const warmMeshes = [...flora.precompileMeshes()] as THREE.InstancedMesh[]
       expect(warmMeshes.length).toBeGreaterThanOrEqual(2)
       expect(new Set(warmMeshes.map((m) => m.material)).size).toBe(2)
-      for (const m of warmMeshes) expect(m.count).toBe(1)
+      for (const m of warmMeshes) {
+        expect(m.parent).toBe(flora.group)
+        expect(m.count).toBe(0)
+        expect(m.visible).toBe(false)
+      }
 
       // Layout runs asynchronously in warmCpuDuringBatch.
       const yields: string[] = []

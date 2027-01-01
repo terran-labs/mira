@@ -7,6 +7,7 @@
  * on a world without any, or in view when a host freezes the sea, or shaped again in every frame.
  */
 import * as THREE from 'three/webgpu'
+import { animalShader } from '../lib/animalShader'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdentity'
@@ -96,7 +97,7 @@ describe('animals sculpted while the shaders compile', () => {
     } finally { family.dispose(); said.mockRestore() }
   })
 
-  it.each(['pad', 'circle'])('warms distant sand in play but covers close starts, entry at the %s', async start => {
+  it.each(['pad', 'circle', 'fallback'])('prepares puffer sand once and covers close starts at the %s', async start => {
     const s = stage(false, 'archipelago', true)
     const cancel = vi.fn()
     const warmHiddenMeshes = vi.fn((_meshes: THREE.Mesh[], _ready: () => void) => cancel)
@@ -109,21 +110,28 @@ describe('animals sculpted while the shaders compile', () => {
       expect(Number.isFinite(distance)).toBe(true)
       const home = homes[0]
       const visit = () => s.game.camera.position.set(home.x, home.y + 2, home.z)
-      if (start === 'pad') {
+      if (start !== 'circle') {
         console.info('Nearest puffer circle from the public Tropic arrival (m)', distance)
         s.game.camera.position.set(pad.x, 3, pad.z)
       } else visit()
       const covered = [...s.systems].flatMap(x => [...x.precompileMeshes?.() ?? []])
+      if (start !== 'fallback') for (const system of s.systems) {
+        system.queueLateShaders?.((meshes,ready) => warmHiddenMeshes(meshes,ready!))
+      }
+      const expected = start === 'pad' ? 1 : 0
+      expect(warmHiddenMeshes).toHaveBeenCalledTimes(expected)
+      const staged = expected ? animalShader(warmHiddenMeshes.mock.calls[0][0][0]) : undefined
       await s.prepare()
       const circle = s.game.scene.getObjectByName('Pufferfish circle 0, near coat') as THREE.SkinnedMesh
+      if (staged) expect(staged).toEqual(animalShader(circle))
       expect(covered.some(mesh => mesh.material === circle.material)).toBe(start === 'circle')
       family.update(1)
-      expect(warmHiddenMeshes).not.toHaveBeenCalled()
+      expect(warmHiddenMeshes).toHaveBeenCalledTimes(expected)
       s.game.worldInView = true
       family.update(2)
       visit()
       family.update(3)
-      if (start === 'pad') {
+      if (start !== 'circle') {
         expect(warmHiddenMeshes).toHaveBeenCalledTimes(1)
         const [[sample], ready] = warmHiddenMeshes.mock.calls[0]
         expect(shader(sample as THREE.SkinnedMesh)).toBe(shader(circle))
@@ -134,7 +142,7 @@ describe('animals sculpted while the shaders compile', () => {
       } else expect(warmHiddenMeshes).not.toHaveBeenCalled()
       expect(circle.visible).toBe(true)
     } finally { family.dispose() }
-    if (start === 'pad') expect(cancel).toHaveBeenCalledOnce()
+    if (start !== 'circle') expect(cancel).toHaveBeenCalledOnce()
   })
 
   it('knows where the whales are before they have bodies, and says the same afterwards', async () => {

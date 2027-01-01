@@ -166,19 +166,18 @@ html[data-cutout-side="right"] { --safe-left: 0px; }
 .mira-shell.exploration-ui .shell-minimap canvas.shell-minimap-marks { opacity: 1; -webkit-mask-image: none; mask-image: none; }
 .mira-shell.exploration-ui .shell-minimap .shell-minimap-ring { position: absolute; inset: 11.5%; border: 1px solid rgb(175 225 250 / .2); border-radius: 50%; box-shadow: 0 0 14px rgb(100 200 250 / .06); }
 .mira-shell.exploration-ui .shell-minimap span { top: 13px; left: 50%; right: auto; color: #b1eaff; font: 10px system-ui, sans-serif; letter-spacing: .15em; text-shadow: 0 0 8px #6bc5f1; }
-/* The instruments (the crescents, the speed and altitude readouts, the world line, the reticle,
-   in every look) show only with the cursor captured (the owner, 25 November 2026: "show only
-   when the cursor is locked"). With it free they fade out (inspector.css's .55 s opacity
-   transition), and the panels show instead. .is-focus is the shell's driving view: the cursor
-   held by the canvas, or the Driving or Hidden interface chosen; losing the lock clears it.
-   Captured, they are at full strength: the readouts must read at a glance on the brightest
-   world (the owner, 22 November 2026); what should be quiet carries its own lower alpha.
-   Touch has no capture: there the instruments show in play, and hide while the panels are up
-   (below). */
-.mira-shell.exploration-ui.is-focus .focus-hud { opacity: 1; }
-/* :where keeps this rule's weight what it was, so the phone media rule below still dims it. */
+/* Driving instruments (crescents, speed/altitude readouts, reticle) show with the cursor captured
+   (.is-focus) or on touch; the world name and biome line (.fh-top, #1691) does the inverse on
+   desktop, hiding while cursor is locked and fading in on unlock alongside the panels (.45s ease).
+   Touch has no capture: there both show in play and hide together while the panels are open. */
+.mira-shell:where(.exploration-ui).is-focus .focus-hud > svg,
+.mira-shell:where(.exploration-ui).is-focus .focus-hud .fh-left,
+.mira-shell:where(.exploration-ui).is-focus .focus-hud .fh-right { opacity: 1; }
+/* :where keeps specificity below Daydream's .is-daydream hide rule and lets the phone media rule dim .focus-hud. */
 /* A finger driving on a laptop's desktop layout (data-touch-in-use, TouchControls.ts) has no capture either. */
-.mira-shell.exploration-ui.is-playing:where(.has-touch, [data-touch-in-use] :not(.has-inspector)) .focus-hud { opacity: 1; }
+.mira-shell:where(.exploration-ui):is(.is-playing, [data-hud-ready]):where(.has-touch, [data-touch-in-use] :not(.has-inspector)) .focus-hud > svg,
+.mira-shell:where(.exploration-ui):is(.is-playing, [data-hud-ready]):where(.has-touch, [data-touch-in-use] :not(.has-inspector)) .focus-hud .fh-left,
+.mira-shell:where(.exploration-ui):is(.is-playing, [data-hud-ready]):where(.has-touch, [data-touch-in-use] :not(.has-inspector)) .focus-hud .fh-right { opacity: 1; }
 /* Touch draws the reticle only while TAG is held: see touch-stick.css. */
 .mira-shell.exploration-ui:not(.is-focus, .has-touch, [data-touch-aim="on"] *) .focus-hud [data-reticle] { display: none; }
 .mira-shell.exploration-ui.is-focus .shell-minimap { opacity: .92; }
@@ -361,7 +360,7 @@ html[data-gfx="0"] .mira-shell.exploration-ui, .mira-shell.exploration-ui[data-u
 
 /* The gear drum and the accessory controls belong to play: hidden in the lobby, under the pause
    veil and while the exit question is up. Their place in the left column is hud-column.css. */
-.mira-shell:not(.is-playing) .gear-selector, .mira-shell:not(.is-playing) .gear-actions, .mira-shell:not(.is-playing) .hud-accessories, .mira-shell:not(.is-playing) .hud-chat, .mira-shell:not(.is-playing) .hud-help { display: none !important; }
+.mira-shell:not(.is-playing, [data-hud-ready]) .gear-selector, .mira-shell:not(.is-playing, [data-hud-ready]) .gear-actions, .mira-shell:not(.is-playing, [data-hud-ready]) .hud-accessories, .mira-shell:not(.is-playing, [data-hud-ready]) .hud-chat, .mira-shell:not(.is-playing, [data-hud-ready]) .hud-help { display: none !important; }
 
 /* The panel header is one line: the world's name, a search, Pause and the way back to
    driving. Leaving the world sits at the foot with the world actions. */

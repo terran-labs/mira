@@ -16,6 +16,7 @@
  *
  * Pure TypeScript with zero Three.js, DOM, or Rapier imports; deterministic across workers/tests.
  */
+import { ALCOVES, club } from './tidalClub'
 import { defineParam } from '../../../../shared/params'
 import { wrapDelta } from '../../../../shared/wrap'
 import { clearOfBase } from '../../architecture/baseFootprint'
@@ -32,7 +33,7 @@ import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApp
 import { springCavePoolSurfaceAt } from '../springCaveLayout'
 import { carveCavern } from './cavernLayout'
 import {
-  CAVERN_REACH, type CavernBranch, type CavernLoop, type CavernPlacement,
+  CAVERN_REACH, type CavernBranch, type CavernChamber, type CavernLoop, type CavernPlacement,
   branchPlanDistance, centreline, chamberPillarLocal, floorAt, hasChamber, toWorld, clearOfCaves
 } from './cavernShape'
 import { isPreSierraSavedAlpine, recomputeCavernBounds } from './hillsideBurrows'
@@ -76,8 +77,6 @@ export type SeaCavernKind = 'cavern' | 'through-tunnel'
  * fields so Surface Nets picks up varied geological mouth profiles automatically.
  */
 export interface SeaCavernPlacement extends CavernPlacement {
-  /** True for fully submerged submarine cliff/seamount caves (`groundBefore < sea - 2`). */
-  submerged?: boolean
   /** True for half-submerged coastal sea-cliff tide-grottos (`floor < sea < roof`). */
   coastalGrotto?: boolean
   /** Semantic role aligned with `#705` Phase 1 `CavernKind`. */
@@ -382,6 +381,37 @@ const COASTAL_GROTTO_FALLBACK: CoastalGrottoSpec = {
   bendMag: 6.5,
   minOverburden: 3.2,
   minSlope: 0.26,
+  maxSlope: 3.0,
+}
+
+/** Wide coastal ocean beach sea-cave specs for Mire Gecko Rave v3 (#1690). */
+const MIRE_COASTAL_GROTTO_PRIMARY: CoastalGrottoSpec = {
+  seedSalt: 7058,
+  length: 52,
+  tunnelHalf: 11.4,
+  tunnelHeight: 12.6, // floor -4.5 + 12.6 = +8.1 m dry air headroom
+  chamberLong: 21,
+  chamberWide: 20,
+  chamberHeight: 15.4,
+  apron: 16,
+  bendMag: 4.5,
+  minOverburden: 3.0,
+  minSlope: 0.24,
+  maxSlope: 2.8,
+}
+
+const MIRE_COASTAL_GROTTO_FALLBACK: CoastalGrottoSpec = {
+  seedSalt: 7059,
+  length: 46,
+  tunnelHalf: 10.6,
+  tunnelHeight: 12.2,
+  chamberLong: 19,
+  chamberWide: 18.5,
+  chamberHeight: 14.0,
+  apron: 15,
+  bendMag: 4.0,
+  minOverburden: 2.8,
+  minSlope: 0.18,
   maxSlope: 3.0,
 }
 
@@ -795,12 +825,42 @@ export function findSeaCaves(
   return placed
 }
 
+/**
+ * Verify genuine open-ocean exposure seaward of a Mire coastal cave mouth (#1690 Wave 1),
+ * rejecting enclosed inland lagoons or sea-level swamp coves.
+ */
+function hasOpenOceanHorizon(
+  s: HeightSampler,
+  cand: CavernPlacement,
+  sea: number,
+  reach: number,
+  w: { x: number; z: number },
+): boolean {
+  // Check straight ahead into open ocean from near mouth out to `reach` metres.
+  for (const dist of [20, 42, 72, 108, reach]) {
+    toWorld(cand, -dist, 0, w)
+    if (s.heightAt(w.x, w.z) > sea - 0.9) return false
+  }
+  // Check wide angled seaward fan (-26 deg and +26 deg) so the cave opens onto real coast,
+  // not a narrow inland canal or pond.
+  const fanSin = Math.sin(0.45)
+  const fanCos = Math.cos(0.45)
+  for (const dist of [48, 92, reach * 0.85]) {
+    for (const side of [-1, 1]) {
+      toWorld(cand, -dist * fanCos, side * dist * fanSin, w)
+      if (s.heightAt(w.x, w.z) > sea - 0.45) return false
+    }
+  }
+  return true
+}
+
 function findCoastalGrottoWithSpec(
   data: TerrainData,
   s: HeightSampler,
   spec: CoastalGrottoSpec,
   existing: readonly CavernPlacement[],
   sea: number,
+  mireOceanReach = 0,
 ): SeaCavernPlacement | null {
   const half = data.size / 2
   const seed = subSeed(data.seed, spec.seedSalt)
@@ -854,6 +914,7 @@ function findCoastalGrottoWithSpec(
       if (s.heightAt(w.x, w.z) > sea - 1.5) continue
       toWorld(cand, -26, 0, w)
       if (s.heightAt(w.x, w.z) > sea - 2.5) continue
+      if (mireOceanReach > 0 && !hasOpenOceanHorizon(s, cand, sea, mireOceanReach, w)) continue
       toWorld(cand, 0, 10, w)
       const sideL = s.heightAt(w.x, w.z)
       toWorld(cand, 0, -10, w)
@@ -912,9 +973,24 @@ function findCoastalGrottoWithSpec(
         if (!ok) continue
 
         let score = 45 * Math.abs(slope - 0.85) - Math.min(28, Math.max(0, peakRoof - sea)) * 0.9
+        if (mireOceanReach > 0) {
+          // Strongly favour real outer coastal beaches where the +t dry-entrance flank
+          // meets a gentle coastal beach shelf (sea + 0.1..4.2 m) for smooth dry driving.
+          let beachBonus = 0
+          for (const [bs, bt] of [[-6, 12], [-12, 16], [-18, 20]] as const) {
+            toWorld(cand, bs, bt, w)
+            const bh = s.heightAt(w.x, w.z) - sea
+            if (bh >= 0.05 && bh <= 4.5) beachBonus += 14 - 2.5 * Math.abs(bh - 1.2)
+            else if (bh < -1.5) beachBonus -= 4
+          }
+          // Reward deeper open ocean directly seaward (-90 m, -150 m) so outer coast wins over coves.
+          toWorld(cand, -110, 0, w)
+          const farDepth = Math.min(18, Math.max(0, sea - s.heightAt(w.x, w.z)))
+          score = 26 * Math.abs(slope - 0.58) - beachBonus - farDepth * 1.6 - Math.min(24, Math.max(0, peakRoof - sea)) * 0.6
+        }
         if (pad) {
           const dx = wrapDelta(pad.x, candCX, data.size), dz = wrapDelta(pad.z, candCZ, data.size)
-          score += Math.sqrt(dx * dx + dz * dz) * 0.45
+          score += Math.sqrt(dx * dx + dz * dz) * (mireOceanReach > 0 ? 0.22 : 0.45)
         }
         if (score < bestScore) {
           bestScore = score
@@ -945,6 +1021,12 @@ export function findCoastalGrotto(
 ): SeaCavernPlacement | null {
   if (!worldHasOceanSeaCaves(data)) return null
   const s = new HeightSampler(data)
+  if (Math.round(data.settings.look) === 8 && isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:mire-geckos')) {
+    return findCoastalGrottoWithSpec(data, s, MIRE_COASTAL_GROTTO_PRIMARY, existing, sea, 150)
+      ?? findCoastalGrottoWithSpec(data, s, MIRE_COASTAL_GROTTO_FALLBACK, existing, sea, 110)
+      ?? findCoastalGrottoWithSpec(data, s, COASTAL_GROTTO_PRIMARY, existing, sea, 80)
+      ?? findCoastalGrottoWithSpec(data, s, COASTAL_GROTTO_FALLBACK, existing, sea, 0)
+  }
   return findCoastalGrottoWithSpec(data, s, COASTAL_GROTTO_PRIMARY, existing, sea)
     ?? findCoastalGrottoWithSpec(data, s, COASTAL_GROTTO_FALLBACK, existing, sea)
 }
@@ -1144,6 +1226,72 @@ export function placeExcavatedSeaCaves(data: TerrainData, sea: number = SEA_LEVE
 
   const grotto = findCoastalGrotto(data, placed, sea)
   if (grotto) {
+    if (Math.round(data.settings.look) === 8 && isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:mire-geckos')) {
+      // Preserve the surveyed coastal entrance, widen the dry coastal beach mouth,
+      // and carve an organic asymmetric multi-alcove cavern (#1690 Waves 1 & 2).
+      const end = grotto.length - grotto.chamberLong - 4
+      const mouthBend = centreline(grotto, end)
+      const hall = {
+        s: end + 4 + club.vault, t: mouthBend,
+        radiusLong: club.vault, radiusWide: club.vaultWide,
+        height: Math.max(grotto.chamberHeight + 0.9, 15.6), floorY: sea + club.top, sea,
+      }
+      grotto.bend = mouthBend
+      grotto.length = end
+      grotto.tunnelHalf = Math.max(grotto.tunnelHalf, 15.8)
+      grotto.tunnelHeight = Math.max(grotto.tunnelHeight, 13.6)
+      grotto.profile = 'arch'
+      grotto.chamberLong = 14.2
+      grotto.chamberWide = 14.0
+      grotto.chamberHeight = grotto.tunnelHeight
+      const chambers: CavernChamber[] = [
+        hall,
+        // Wide coastal mouth atrium chamber seamlessly bridging the entrance tunnel
+        // and the main cathedral hall so the dry beach entrance corridor (+x flank)
+        // keeps soaring overhead clearance (> 4 m above deck) across its full width.
+        {
+          s: hall.s - 13.5,
+          t: hall.t + 3.6,
+          radiusLong: 12.8,
+          radiusWide: 14.0,
+          height: Math.max(14.0, grotto.tunnelHeight),
+        },
+      ]
+      const w = { x: 0, z: 0 }
+      const half = data.size * 0.5
+      for (const alc of ALCOVES) {
+        // Hall-local (x, z) maps to cavern (s = hall.s - z, t = hall.t + x).
+        const as = hall.s - alc.z
+        const at = hall.t + alc.x
+        // Verify cliff overburden over each alcove; scale slightly if near a cliff edge
+        // so an alcove never punches an unwanted hole through the hillside.
+        for (const scale of [1.0, 0.84, 0.70]) {
+          const rL = alc.radiusLong * scale
+          const rW = alc.radiusWide * scale
+          const hA = Math.min(alc.height, hall.height - 0.6)
+          let covered = true
+          for (let k = 0; k < 5 && covered; k++) {
+            const ang = k * Math.PI * 0.5
+            const ps = as + (k === 4 ? 0 : Math.cos(ang) * rL * 0.65)
+            const pt = at + (k === 4 ? 0 : Math.sin(ang) * rW * 0.65)
+            toWorld(grotto, ps, pt, w)
+            if (Math.abs(w.x) > half - 28 || Math.abs(w.z) > half - 28) { covered = false; break }
+            const gy = sOcean.heightAt(w.x, w.z)
+            if (gy < sea + 6.5) { covered = false; break }
+          }
+          if (covered) {
+            chambers.push({ s: as, t: at, radiusLong: rL, radiusWide: rW, height: hA })
+            break
+          }
+        }
+      }
+      grotto.chambers = chambers
+      grotto.tidalHall = hall
+      const bnd = recomputeCavernBounds(grotto)
+      grotto.centreX = bnd.centreX
+      grotto.centreZ = bnd.centreZ
+      grotto.clearRadius = bnd.clearRadius
+    }
     carveCavern(data, grotto)
     placed.push(grotto)
     added.push(grotto)

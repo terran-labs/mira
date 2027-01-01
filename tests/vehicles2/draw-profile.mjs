@@ -1,6 +1,7 @@
+import { tmpdir } from 'node:os'
 import {chromium} from 'playwright-core'
 import {mkdir,writeFile} from 'node:fs/promises'
-const out=process.argv[2]??'/tmp/syn3h-vehicles2/draw-before'
+const out=process.argv[2]??`${tmpdir()}/syn3h-vehicles2/draw-before`
 await mkdir(out,{recursive:true})
 const browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=metal','--ignore-gpu-blocklist']})
 const page=await browser.newPage({viewport:{width:1280,height:720}}),errors=[]

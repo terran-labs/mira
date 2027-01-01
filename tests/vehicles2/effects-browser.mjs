@@ -1,5 +1,6 @@
+import { tmpdir } from 'node:os'
 import {chromium} from 'playwright-core'
-import {writeFile} from 'node:fs/promises'
+import {mkdir,writeFile} from 'node:fs/promises'
 const browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=metal','--ignore-gpu-blocklist']})
 const page=await browser.newPage({viewport:{width:960,height:540}}),errors=[]
 page.on('pageerror',e=>errors.push(e.message))
@@ -27,6 +28,8 @@ try{
   return {samples,localLights,remoteLights,cleaned,safe,finalClean:(s.game.scene.userData.vehicleEffects?.vehicles??0)===0}
  })
  if(!result.cleaned||!result.finalClean||result.localLights!==1||result.remoteLights!==0||result.safe.particles!==60||errors.length)throw new Error(JSON.stringify({result,errors}))
- await writeFile('/tmp/syn3h-vehicles2/effects-performance.json',JSON.stringify({result,errors},null,2))
+ const dir = `${tmpdir()}/syn3h-vehicles2`
+ await mkdir(dir, {recursive:true})
+ await writeFile(`${dir}/effects-performance.json`,JSON.stringify({result,errors},null,2))
  console.log(JSON.stringify({localLights:result.localLights,remoteLights:result.remoteLights,cleaned:result.cleaned,safe:result.safe,meanEffectMs:result.samples.reduce((a,s)=>a+s.updateMs,0)/result.samples.length,meanFrameMs:result.samples.reduce((a,s)=>a+s.frameMs,0)/result.samples.length,errors}))
 }finally{await browser.close()}

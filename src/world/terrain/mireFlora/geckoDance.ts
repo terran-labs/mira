@@ -1,5 +1,6 @@
 import { isBelly, scores, roles } from '../../../audio/geckoJam'
-import { bandSeat, type Fan, type Spot } from './geckoCompany'
+import { incline } from './geckoPoses'
+import { bandSeat, coat, type Fan, type Spot } from './geckoCompany'
 
 const { sin, cos, PI, min, max } = Math
 const song = scores[0]
@@ -134,4 +135,10 @@ export function stride(progress:number, diagonal:number, cycles = 1) {
   // swing. At the handoff one pair is ahead of the hips, the other behind.
   const u = clamp(2*(progress*cycles-lap)-(diagonal>0 ? 0 : 1))
   return { delta:(lap+ease(u))/cycles-progress, lift:u===0 || u===1 ? 0 : sin(PI*u)**2 }
+}
+
+// Keep the shared steps and score in the existing Mire request. Build the
+// palette only when the late venue arrives.
+export function socialSteps() {
+  return { stride, incline, coats: Array.from({ length:7 }, (_,i)=>coat(i)) }
 }

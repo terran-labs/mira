@@ -1,5 +1,8 @@
 """
-Class-A Continuous Manifold Beveled-Fold Cyber Builder (Issue #450, Step 3).
+Class-A Cyber builder (#450, #1834).
+
+Use --runtime for gameplay or --review for Studio with gltfpack 1.3.
+The original authoring mode below keeps the modular comparison exports.
 
 Generates watertight continuous manifold press-brake folded stainless exoskeleton shells and
 modular texture-free authoring GLBs for all four Cyber builds, archived in tools/models:
@@ -8,7 +11,9 @@ modular texture-free authoring GLBs for all four Cyber builds, archived in tools
   - cyber-delta-tracks.glb    (Tracks chamfered-arch body/LODs; pairs with shared cyber-wheel-track.glb)
   - cyber-delta-leviathan.glb (Leviathan 6x6 stretched body/LODs; composes affine-carried base shared parts + hybrid wheel)
 
-Strict engineering invariants:
+The production review in standard.py uses real wheel stations, open mirrors and
+no thruster mounts. Keep that asset outside the application until its anchors
+and cabin have been integrated. The following invariants describe the controls:
   - Zero third-party reference files, paths, or trade names.
   - Watertight manifold topology gate via src/vehicles/blender/audit_harness.py
     (non_manifold == 0, boundary == 0, flipped == 0, positive signed volume).
@@ -26,7 +31,8 @@ from __future__ import annotations
 
 import json
 import math
-import os
+import subprocess
+import tempfile
 import sys
 from pathlib import Path
 
@@ -37,6 +43,8 @@ from mathutils.bvhtree import BVHTree
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 TOOLKIT_DIR = SCRIPT_DIR.parent.parent / "blender"
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
 if str(TOOLKIT_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLKIT_DIR))
 
@@ -77,17 +85,25 @@ def init_materials() -> dict[str, bpy.types.Material]:
                 m.surface_render_method = "BLENDED"
         return m
 
+    # Keep the original authoring controls unchanged for A/B comparisons.
+    review = "--review" in argv or "--runtime" in argv
     return {
-        "CyberSteel": make_mat("CyberSteel", (0.58, 0.60, 0.63), 0.26, 0.96),
-        "CyberGlass": make_mat("CyberGlass", (0.010, 0.013, 0.016), 0.04, 0.0, None, 0.0, 0.60),
+        "CyberSteel": (make_mat("CyberSteel", (0.47, 0.48, 0.49), 0.32, 0.94)
+                       if review else make_mat("CyberSteel", (0.58, 0.60, 0.63), 0.26, 0.96)),
+        "CyberGlass": (make_mat("CyberGlass", (0.011, 0.020, 0.031), 0.12, 0.2, None, 0.0, 0.74)
+                       if review else make_mat("CyberGlass", (0.010, 0.013, 0.016), 0.04, 0.0, None, 0.0, 0.60)),
         "CyberCladding": make_mat("CyberCladding", (0.012, 0.012, 0.013), 0.78, 0.05),
         "CyberLiner": make_mat("CyberLiner", (0.008, 0.008, 0.009), 0.92, 0.02),
         "CyberTonneau": make_mat("CyberTonneau", (0.035, 0.037, 0.040), 0.42, 0.55),
-        "CyberAlloy": make_mat("CyberAlloy", (0.055, 0.058, 0.064), 0.34, 0.80),
+        "CyberAlloy": (make_mat("CyberAlloy", (0.025, 0.026, 0.028), 0.39, 0.38)
+                       if review else make_mat("CyberAlloy", (0.055, 0.058, 0.064), 0.34, 0.80)),
         "CyberRotor": make_mat("CyberRotor", (0.36, 0.38, 0.40), 0.26, 0.92),
-        "CyberTyre": make_mat("CyberTyre", (0.016, 0.017, 0.019), 0.93, 0.0),
+        "CyberTyre": (make_mat("CyberTyre", (0.026, 0.027, 0.030), 0.81, 0.0)
+                      if review else make_mat("CyberTyre", (0.016, 0.017, 0.019), 0.93, 0.0)),
         "CyberHeadLamp": make_mat("CyberHeadLamp", (0.92, 0.96, 1.0), 0.16, 0.0, (0.92, 0.96, 1.0), 9.0),
-        "CyberTailLamp": make_mat("CyberTailLamp", (0.40, 0.01, 0.01), 0.22, 0.0, (1.0, 0.04, 0.02), 5.0),
+        "CyberTailLamp": (make_mat("CyberTailLamp", (0.40, 0.01, 0.01), 0.22, 0.0, (1.0, 0.006, 0.003), 2.8)
+                          if review else make_mat("CyberTailLamp", (0.40, 0.01, 0.01), 0.22, 0.0, (1.0, 0.04, 0.02), 5.0)),
+        "CyberAmberLamp": make_mat("CyberAmberLamp", (0.42, 0.102, 0.012), 0.30, 0.30),
         "CyberAccent": make_mat("CyberAccent", (0.55, 0.04, 0.04), 0.34, 0.38),
         "CyberInterior": make_mat("CyberInterior", (0.030, 0.031, 0.034), 0.80, 0.05),
         "CyberSeat": make_mat("CyberSeat", (0.032, 0.034, 0.038), 0.88, 0.0),
@@ -287,7 +303,10 @@ def hull_of(name: str, points: list[Vector], mat: str, mat_lib: dict[str, bpy.ty
     bm = bmesh.new()
     for p in points:
         bm.verts.new(p)
-    bmesh.ops.convex_hull(bm, input=bm.verts)
+    result = bmesh.ops.convex_hull(bm, input=bm.verts[:])
+    interior = {v for v in result["geom_interior"] + result["geom_unused"] if isinstance(v, bmesh.types.BMVert)}
+    bmesh.ops.delete(bm, geom=list(interior), context="VERTS")
+    bmesh.ops.dissolve_limit(bm, angle_limit=0.0001, verts=bm.verts[:], edges=bm.edges[:])
     return solid(name, bm, mat, mat_lib)
 
 
@@ -393,6 +412,7 @@ def symmetrize(o: bpy.types.Object) -> bpy.types.Object:
     bmesh.ops.dissolve_degenerate(bm, dist=1.5e-4, edges=bm.edges)
     bmesh.ops.triangulate(bm, faces=bm.faces)
     bmesh.ops.dissolve_degenerate(bm, dist=1.5e-4, edges=bm.edges)
+    bmesh.ops.delete(bm, geom=[e for e in bm.edges if e.is_wire], context="EDGES")
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     if bm.calc_volume(signed=True) < 0:
         bmesh.ops.reverse_faces(bm, faces=bm.faces)
@@ -403,12 +423,18 @@ def symmetrize(o: bpy.types.Object) -> bpy.types.Object:
 
 
 def shade_beveled_fold(o: bpy.types.Object, smooth: bool = False) -> bpy.types.Object:
-    """
-    True Class-A press-brake shading: exact flat plane normals on every faceted stainless panel
-    and 1-segment chamfer strip (zero diagonal triangulation bleed in Zebra-Stripe reflections!).
-    """
-    for p in o.data.polygons:
-        p.use_smooth = False
+    mesh = o.data
+    for p in mesh.polygons:
+        p.use_smooth = smooth
+    if smooth:
+        # Split the sharp returns, but let the two bevel segments carry the
+        # reflection between flats. Weight the large stamped faces most heavily.
+        mesh.set_sharp_from_angle(angle=math.radians(52))
+        modifier = o.modifiers.new("Panel normals", "WEIGHTED_NORMAL")
+        modifier.keep_sharp = True
+        modifier.mode = "FACE_AREA_WITH_ANGLE"
+        modifier.weight = 80
+        apply_mods(o)
     return o
 
 
@@ -438,9 +464,9 @@ def hull_corners() -> list[tuple[float, float, float]]:
     return pts
 
 
-def build_base_hull(mat_lib: dict[str, bpy.types.Material]) -> bpy.types.Object:
+def build_base_hull(mat_lib: dict[str, bpy.types.Material], proxy=False) -> bpy.types.Object:
     """
-    Build the exact coplanar press-brake faceted base hull with crisp 3.5 mm press-brake bevels
+    Build the exact coplanar press-brake faceted base hull with crisp 3.8 mm press-brake bevels
     along primary exterior fold creases (shoulder, roof peak, frunk brow, tailgate crown) so
     sunlight catches metallic crease highlights while every flat sheet stays dead coplanar!
     """
@@ -461,9 +487,10 @@ def build_base_hull(mat_lib: dict[str, bpy.types.Material]) -> bpy.types.Object:
     # Dissolve coplanar internal diagonals first so every panel stays mathematically 100% coplanar!
     bmesh.ops.dissolve_limit(bm, angle_limit=math.radians(0.6), verts=bm.verts[:], edges=bm.edges[:])
 
-    # True 1-segment press-brake chamfer (3.8 mm) along primary exterior fold creases (> 14 deg):
-    # every chamfer vertex lies strictly on the original flat planes (0.000 mm coplanarity error!)
-    # while creating crisp metallic crease highlights along the shoulder, roof peak, nose, and tail!
+    if proxy:
+        return solid("silhouette", bm, "CyberSteel", mat_lib)
+
+    # Two-segment folds leave the broad panels planar.
     fold_edges = [
         e
         for e in bm.edges
@@ -475,7 +502,7 @@ def build_base_hull(mat_lib: dict[str, bpy.types.Material]) -> bpy.types.Object:
             geom=fold_edges,
             offset=0.0038,
             offset_type="OFFSET",
-            segments=1,
+            segments=2,
             profile=0.5,
             affect="EDGES",
             clamp_overlap=True,
@@ -505,34 +532,45 @@ def build_base_hull(mat_lib: dict[str, bpy.types.Material]) -> bpy.types.Object:
 
 
 def stamp_recessed_shutlines(body: bpy.types.Object, spec: dict, ka: float, kb: float, mat_lib: dict[str, bpy.types.Material]) -> None:
-    """
-    Carve crisp, subtle 4 mm recessed automotive panel shutlines (front door, rear door, frunk lid,
-    and tailgate perimeter) directly into the continuous manifold exterior shell so stainless panels
-    read as genuine stamped automotive doors while remaining 100% watertight (`nm=0, bnd=0, flip=0`).
-    """
+    """Cut 3 mm slots. Follow the actual inclined flank from rocker to shoulder."""
     W, H = spec["wide"], spec["tall"]
     cy = lambda y: y * ka + kb
-
-    # Subtle 4.5 mm wide x 6 mm deep dark shutline cutter bars along the exact panel boundaries
-    seam_w = 0.0055
-    cutters: list[bpy.types.Object] = []
-
-    # 1. Door vertical shutlines on both flanks (front A-pillar edge, B-pillar split, rear door trailing edge)
-    door_ys = [cy(1.06), cy(-0.08), cy(-1.04)]
-    for side in (-1, 1):
-        for idx, dy in enumerate(door_ys):
-            z_lo = 0.56 * H
-            z_hi = (1.16 if idx == 0 else (1.36 if idx == 1 else 1.41)) * H
-            # Thin outer surface groove cutter positioned right on the stainless skin!
-            cutters.append(box(f"seam_v_{side}_{idx}", (0.040, seam_w, z_hi - z_lo), (side * (SHOULDER_HALF * W - 0.006), dy, 0.5 * (z_lo + z_hi)), "CyberLiner", mat_lib))
-
-        # Horizontal door lower belt shadow seam between front and rear wells
-        cutters.append(box(f"seam_h_{side}", (0.040, cy(1.06) - cy(-1.04), seam_w), (side * (ROCKER_HALF * W + 0.032), 0.5 * (cy(1.06) + cy(-1.04)), 0.565 * H), "CyberLiner", mat_lib))
+    seam_w = 0.003
+    cutters = []
+    # Only the right flank is needed. The final body mirrors it after booleans.
+    surface = BVHTree.FromObject(body, bpy.context.evaluated_depsgraph_get())
+    for y in (1.06, -0.08, -1.04):
+        top = front_z(CORNER_Y) + (TAIL_Z - front_z(CORNER_Y)) * (y - CORNER_Y) / (TAIL_Y - CORNER_Y)
+        # Sample the pressed steel itself. A straight cutter loses contact halfway
+        # up the door where the rocker and shoulder meet different planes.
+        profile = []
+        for i in range(13):
+            z = (0.610 + (top - 0.610) * i / 12) * H
+            point, _, _, _ = surface.ray_cast(Vector((2 * W, cy(y), z)), Vector((-1, 0, 0)))
+            profile.append((point.x - 0.003, z))
+        outline = profile + [(1.1 * W, profile[-1][1]), (1.1 * W, profile[0][1])]
+        cutter = prism("door groove", outline, "z", -seam_w / 2, seam_w / 2, "CyberLiner", mat_lib)
+        cutter.data.transform(Matrix.Translation((0, cy(y), 0)) @ Matrix.Rotation(math.pi / 2, 4, "X"))
+        cutters.append(cutter)
+    # The rocker also changes plane along its length. Keep this slot 0.5 mm
+    # deeper than the vertical cuts so the boolean returns intersect cleanly.
+    profile = []
+    for i in range(17):
+        y = cy(-1.04 + 2.10 * i / 16) + 0.0025 * (i / 8 - 1)
+        point, _, _, _ = surface.ray_cast(Vector((2 * W, y, 0.610 * H)), Vector((-1, 0, 0)))
+        profile.append((point.x - 0.0035, y))
+    outline = profile + [(1.1 * W, profile[-1][1]), (1.1 * W, profile[0][1])]
+    sill = prism("lower groove", outline, "z", 0.610 * H - seam_w / 2, 0.610 * H + seam_w / 2, "CyberLiner", mat_lib)
+    combine(body, sill, "DIFFERENCE")
 
     # 2. Tailgate vertical left/right perimeter shutlines across the rear vertical fascia
     tail_y = cy(TAIL_Y)
     for side in (-1, 1):
-        cutters.append(box(f"seam_tg_{side}", (seam_w, 0.055, 0.54 * H), (side * 0.895 * W, tail_y + 0.015, 1.01 * H), "CyberLiner", mat_lib))
+        groove = box("tail groove", (seam_w, 0.018, 0.54 * H),
+                     (side * 0.87 * W, tail_y - 0.006, 1.01 * H), "CyberLiner", mat_lib)
+        for v in groove.data.vertices:
+            v.co.y += (TAIL_Z - v.co.z / H) * (TAIL_FOOT_Y - TAIL_Y) * ka / (TAIL_Z - TAIL_FOOT_Z)
+        cutters.append(groove)
 
     # 3. Frunk hood side shutlines along the upper hood shoulder edge
     for side in (-1, 1):
@@ -551,8 +589,8 @@ def stamp_recessed_shutlines(body: bpy.types.Object, spec: dict, ka: float, kb: 
             )
         )
 
-    seam_union = join_objs("seam_cutters", cutters)
-    combine(body, seam_union, "DIFFERENCE")
+    for cutter in cutters:
+        combine(body, cutter, "DIFFERENCE")
 
 
 # ---- 2. Wheel Wells & Deep-Return Trapezoidal Arches -------------------------------------
@@ -685,6 +723,10 @@ def build_arch_band(
         oy = min(max(y + nrm.x * band, y_tail + 0.004), y_nose - 0.004)
         oz = z + nrm.y * band
         xo = surface_x(oy, oz)
+        # The liner stands 4 mm proud of the wheel-well cut. Offset its whole
+        # return, including the inner lip, so the two surfaces never coincide.
+        y -= 0.004 * nrm.x
+        z -= 0.004 * nrm.y
         # Deep inner return lip (-0.22 m inside the arch opening!) seals completely into the wheel well!
         in_x = max(0.56 * W, xs - 0.22)
         rings.append([
@@ -822,6 +864,34 @@ def build_shared_cabin_and_glass(base_hull: bpy.types.Object, mat_lib: dict[str,
 
     rear_lamps = [slice_of_hull("tailbar", 0.0045, (-0.99, TAIL_Y - 0.1, 1.286), (0.99, TAIL_Y + 0.08, 1.343), "CyberTailLamp")]
 
+    # Shared cold-gas thruster bells (4 rear diffuser + 4 flush belly lift nozzles, exact CYBER_THRUSTER_SPEC!)
+    thrusters: list[bpy.types.Object] = []
+    rear_face = TAIL_FOOT_Y - 0.005
+    up_from, up_to = rear_face + 0.425, rear_face
+    diffuser_z = lambda y: 0.355 + (up_from - y) / (up_from - up_to) * 0.145
+    d_rear = Vector((0.0, -math.cos(math.radians(20)), -math.sin(math.radians(20)))).normalized()
+    for k, x in enumerate((-0.60, -0.20, 0.20, 0.60)):
+        my = rear_face + 0.105
+        mouth = Vector((x, my, diffuser_z(my) - 0.010))
+        thrusters.append(bell_solid(f"bell{k}", mouth - d_rear * 0.114, d_rear, mat_lib, n=14))
+
+    down = Vector((0.0, 0.0, -1.0))
+    plate_lo = 0.395
+    for k, (x, yy) in enumerate(((-0.60, 0.997), (0.60, 0.997), (-0.60, -0.889), (0.60, -0.889))):
+        mouth = Vector((x, yy, plate_lo + 0.005))
+        thrusters.append(bell_solid(f"lift{k}", mouth - down * (0.119 * 0.80), down, mat_lib, n=16, k=1.35, kl=0.80))
+
+    shared = {
+        "Shared_Window": shade_beveled_fold(join_objs("Shared_Window", glass_panes), smooth=False),
+        "Shared_FrontLight": shade_beveled_fold(join_objs("Shared_FrontLight", front_lamps), smooth=False),
+        "Shared_RearLight": shade_beveled_fold(join_objs("Shared_RearLight", rear_lamps), smooth=False),
+        **cabin_furniture(mat_lib),
+        "Shared_Thruster": shade_beveled_fold(join_objs("Shared_Thruster", thrusters), smooth=False),
+    }
+    return cavity, shared
+
+
+def cabin_furniture(mat_lib):
     # Welded watertight interior cabin tub + crisp minimal furniture (no stray bars, clear driver eye!)
     interior: list[bpy.types.Object] = []
     trim_light: list[bpy.types.Object] = []
@@ -842,11 +912,12 @@ def build_shared_cabin_and_glass(base_hull: bpy.types.Object, mat_lib: dict[str,
     screen_parts.append(box("consolestripL", (0.008, 1.10, 0.008), (-0.152, 0.66, 0.705), "CyberScreen", mat_lib))
     interior.append(box("rearwindow", (1.10, 0.012, 0.30), (0.0, CAB_BACK + 0.012, 1.22), "CyberLiner", mat_lib))
     for zz, h in ((1.382, 0.024), (1.058, 0.024)):
-        trim_light.append(box(f"rearframe_h_{zz}", (1.14, 0.014, h), (0.0, CAB_BACK + 0.014, zz), "CyberInteriorLight", mat_lib))
-    for xx in (-0.57, 0.57):
-        trim_light.append(box(f"rearframe_v_{xx}", (0.024, 0.014, 0.33), (xx, CAB_BACK + 0.014, 1.22), "CyberInteriorLight", mat_lib))
+        trim_light.append(box(f"rearframe_h_{zz}", (1.148, 0.014, h), (0.0, CAB_BACK + 0.014, zz), "CyberInteriorLight", mat_lib))
+    # Butt the stiles against the rails instead of stacking their faces at the corners.
+    for xx in (-0.562, 0.562):
+        trim_light.append(box(f"rearframe_v_{xx}", (0.024, 0.014, 0.30), (xx, CAB_BACK + 0.014, 1.22), "CyberInteriorLight", mat_lib))
     for side in (-1, 1):
-        trim_light.append(box(f"pillartrim{side}", (0.03, 0.10, 0.44), (side * 0.86, -0.075, 1.30), "CyberInteriorLight", mat_lib, (0.0, side * 0.36, 0.0)))
+        trim_light.append(box(f"pillartrim{side}", (0.03, 0.10, 0.44), (side * 0.768, -0.075, 1.30), "CyberInteriorLight", mat_lib, (0.0, side * 0.36, 0.0)))
         interior.append(box(f"doorcard{side}", (0.03, 1.10, 0.40), (side * 0.90, 0.26, 0.83), "CyberInterior", mat_lib))
         trim_light.append(box(f"doortop{side}", (0.03, 1.60, 0.05), (side * 0.91, 0.30, 1.055), "CyberInteriorLight", mat_lib))
         screen_parts.append(box(f"doorglow{side}", (0.008, 1.00, 0.008), (side * 0.884, 0.26, 0.99), "CyberScreen", mat_lib))
@@ -871,35 +942,57 @@ def build_shared_cabin_and_glass(base_hull: bpy.types.Object, mat_lib: dict[str,
     for x in (-0.50, 0.0, 0.50):
         seats.append(box(f"benchrest{x}", (0.24, 0.08, 0.14), (x, -0.785, 1.25), "CyberSeat", mat_lib, (-0.12, 0.0, 0.0)))
 
-    # Shared cold-gas thruster bells (4 rear diffuser + 4 flush belly lift nozzles, exact CYBER_THRUSTER_SPEC!)
-    thrusters: list[bpy.types.Object] = []
-    rear_face = TAIL_FOOT_Y - 0.005
-    up_from, up_to = rear_face + 0.425, rear_face
-    diffuser_z = lambda y: 0.355 + (up_from - y) / (up_from - up_to) * 0.145
-    d_rear = Vector((0.0, -math.cos(math.radians(20)), -math.sin(math.radians(20)))).normalized()
-    for k, x in enumerate((-0.60, -0.20, 0.20, 0.60)):
-        my = rear_face + 0.105
-        mouth = Vector((x, my, diffuser_z(my) - 0.010))
-        thrusters.append(bell_solid(f"bell{k}", mouth - d_rear * 0.114, d_rear, mat_lib, n=14))
-
-    down = Vector((0.0, 0.0, -1.0))
-    plate_lo = 0.395
-    for k, (x, yy) in enumerate(((-0.60, 0.997), (0.60, 0.997), (-0.60, -0.889), (0.60, -0.889))):
-        mouth = Vector((x, yy, plate_lo + 0.005))
-        thrusters.append(bell_solid(f"lift{k}", mouth - down * (0.119 * 0.80), down, mat_lib, n=16, k=1.35, kl=0.80))
-
-    shared = {
-        "Shared_Window": shade_beveled_fold(join_objs("Shared_Window", glass_panes), smooth=False),
-        "Shared_FrontLight": shade_beveled_fold(join_objs("Shared_FrontLight", front_lamps), smooth=False),
-        "Shared_RearLight": shade_beveled_fold(join_objs("Shared_RearLight", rear_lamps), smooth=False),
+    return {
         "Shared_Interior": shade_beveled_fold(join_objs("Shared_Interior", interior), smooth=False),
         "Shared_Trim": shade_beveled_fold(join_objs("Shared_Trim", trim_light), smooth=False),
         "Shared_Seats": shade_beveled_fold(join_objs("Shared_Seats", seats), smooth=False),
         "Shared_DriverSeat": shade_beveled_fold(join_objs("Shared_DriverSeat", driver_seat), smooth=False),
         "Shared_Screen": shade_beveled_fold(join_objs("Shared_Screen", screen_parts), smooth=False),
-        "Shared_Thruster": shade_beveled_fold(join_objs("Shared_Thruster", thrusters), smooth=False),
     }
-    return cavity, shared
+
+
+def standard_proxy(level, materials, shared, cladding):
+    """Build closed silhouettes. The skin adds four plain cylinders at distance."""
+    spec = BUILDS["standard"]
+    shell = build_base_hull(materials, proxy=True)
+    for cutter in well_cutters(spec, materials):
+        combine(shell, cutter, "DIFFERENCE")
+    seal_and_orient(shell)
+    parts = [shell]
+    if level == 1:
+        parts.extend(copy_obj(shared["Shared_" + name], "mid" + name)
+                     for name in ("FrontLight", "RearLight"))
+        parts.append(copy_obj(cladding, "midTrim"))
+    else:
+        # A single chevron keeps the lamp caps clear of each other at the nose.
+        bar = [(x, 2.760 + d - FACE_V * abs(x)) for d, xs in
+               ((-0.045, (-0.9, 0, 0.9)), (0.045, (0.9, 0, -0.9))) for x in xs]
+        parts.append(prism("drl", bar, "z", 0.958, 0.998, "CyberHeadLamp", materials))
+        parts.append(box("tail", (1.95, 0.06, 0.066), (0, -2.81, 1.31), "CyberTailLamp", materials))
+    # Keep the glass outside the uncut metal proxy and mark the dark tonneau.
+    for y0, y1, height, normal, material in [
+        (0.40, 1.93, front_z, FRONT_N, "CyberGlass"),
+        (ROOF_END, 0.35, deck_z, DECK_N, "CyberGlass"),
+        (-2.81, ROOF_END - 0.012, deck_z, DECK_N, "CyberTonneau"),
+    ]:
+        pts = [Vector((s * (0.74 + 0.07 * abs(y)), y, height(y))) + normal * d
+               for y in (y0, y1) for s in (-1, 1) for d in (-0.01, 0.006)]
+        parts.append(hull_of("panel", pts, material, materials))
+    for side in (-1, 1):
+        pts = []
+        for y in (1.43, PEAK_Y, WINDOW_BACK):
+            for z in (sill_z(y), roof_edge_z(y) - WINDOW_DROP):
+                hit = shell.ray_cast(Vector((side * 2, y, z)), Vector((-side, 0, 0)))[1]
+                pts.extend([hit + Vector((side * d, 0, 0)) for d in (-0.014, 0.008)])
+        parts.append(hull_of("glass", pts, "CyberGlass", materials))
+    for part in parts:
+        seal_and_orient(part)
+    # Neither proxy has an interior. Opaque dark panels can share the static draw.
+    for part in parts:
+        for slot in part.material_slots:
+            if slot.material.name in ("CyberGlass", "CyberTonneau"):
+                slot.material = materials["CyberAlloy"]
+    return join_objs(f"LOD{level}", parts)
 
 
 # ---- 5. Per-Config Beveled-Fold Exterior Shell + Cladding + LOD1 / LOD2 -------------------
@@ -983,7 +1076,8 @@ def build_config_body(
     if spec["bells"]:
         plate_lo = 0.395 * H
         for k, (x, yy) in enumerate(((-0.60 * W, 0.997), (0.60 * W, 0.997), (-0.60 * W, -0.889), (0.60 * W, -0.889))):
-            ring = [Vector((x + 0.098 * math.cos(a), yy + 0.098 * math.sin(a), z)) for z in (plate_lo - 0.02, 0.46 * H) for a in [math.tau * j / 16 for j in range(16)]]
+            # Give the plate a 4 mm return inside the body pocket to avoid coplanar walls.
+            ring = [Vector((x + 0.102 * math.cos(a), yy + 0.102 * math.sin(a), z)) for z in (plate_lo - 0.02, 0.46 * H) for a in [math.tau * j / 16 for j in range(16)]]
             combine(body, hull_of(f"lp{k}", ring, "CyberLiner", mat_lib), "DIFFERENCE")
 
     seal_and_orient(body)
@@ -1069,7 +1163,9 @@ def build_config_body(
     diffuser_z = lambda y: (0.355 + (up_from - y) / (up_from - up_to) * 0.145) * H
     rear_b = prism("rearbumper", [(rear_face + 0.585, 0.355 * H), (up_from, 0.355 * H), (up_to, 0.50 * H), (up_to, 0.735 * H), (rear_face + 0.075, 0.765 * H), (rear_face + 0.585, 0.745 * H)], "x", -0.975 * W, 0.975 * W, "CyberCladding", mat_lib)
     for k, x in enumerate((-0.80 * W, -0.40 * W, 0.0, 0.40 * W, 0.80 * W)):
-        fin = [(up_from + 0.02, 0.36 * H), (rear_face + 0.035, 0.405 * H), (rear_face + 0.013, 0.43 * H), (rear_face + 0.013, diffuser_z(rear_face + 0.013) + 0.02), (up_from + 0.02, diffuser_z(up_from + 0.02) + 0.02)]
+        # End the outer strakes before the wheel cut, clear of its planar return.
+        end = up_from - 0.006 if k in (0, 4) else up_from + 0.02
+        fin = [(end, 0.36 * H), (rear_face + 0.035, 0.405 * H), (rear_face + 0.013, 0.43 * H), (rear_face + 0.013, diffuser_z(rear_face + 0.013) + 0.02), (end, diffuser_z(end) + 0.02)]
         cladding.append(prism(f"strake{k}", fin, "x", x - 0.011, x + 0.011, "CyberCladding", mat_lib))
     if spec["bells"]:
         d_r = Vector((0.0, -math.cos(math.radians(20)), -math.sin(math.radians(20)))).normalized()
@@ -1133,6 +1229,8 @@ def build_config_body(
             remove_objects([o])
     remove_objects(clears)
 
+    for part in keep_clad:
+        seal_and_orient(part)
     cladding_obj = shade_beveled_fold(join_objs("Body_Cladding_0", keep_clad), smooth=False)
 
     # Build clean authored LOD1 (<= 2,200 tris) and LOD2 (<= 460 tris) from hull + lights + cladding
@@ -1174,8 +1272,11 @@ def build_config_body(
             p.use_smooth = False
         return lod_mesh
 
-    lod1 = build_lod(1, 2100)
-    lod2 = build_lod(2, 440)
+    if cfg == "standard":
+        lod1, lod2 = [standard_proxy(level, mat_lib, shared_nodes, cladding_obj) for level in (1, 2)]
+    else:
+        lod1 = build_lod(1, 2100)
+        lod2 = build_lod(2, 440)
     remove_objects([hull])
 
     # Group LOD0 parts under canonical `LOD0` parent empty? No: export flat top-level mesh nodes
@@ -1199,6 +1300,8 @@ def spin_profile(name: str, prof: list[tuple[float, float]], segs: int, mat: str
         for i in range(m - 1):
             bm.faces.new((r0[i], r0[i + 1], r1[i + 1], r1[i]))
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+    # A profile ending on the axle collapses to a single wire after welding.
+    bmesh.ops.delete(bm, geom=[e for e in bm.edges if e.is_wire], context="EDGES")
     bmesh.ops.triangulate(bm, faces=bm.faces)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     if bm.calc_volume(signed=True) < 0:
@@ -1220,7 +1323,7 @@ def build_cyber_wheel(style: str, mat_lib: dict[str, bpy.types.Material]) -> lis
     R = 0.45
     hw = 0.152 if style == "aero" else 0.175
     rim = 0.258 if style == "aero" else 0.228
-    segs = 32
+    segs = 64
 
     # Smooth vulcanized tire carcass (zero crown 3D lugs -> zero double-stacking with showroom.ts!)
     tyre_prof = [
@@ -1234,6 +1337,9 @@ def build_cyber_wheel(style: str, mat_lib: dict[str, bpy.types.Material]) -> lis
         (R * 0.985, hw * 0.89),
         (R * 0.93, hw * 0.99),
         (R * 0.78, hw * 1.02),
+        (rim + 0.055, hw * 1.014),
+        (rim + 0.050, hw * 1.036),
+        (rim + 0.045, hw * 1.014),
         (rim + 0.022, hw * 0.94),
         (rim, hw * 0.82),
         (rim, -hw * 0.82),
@@ -1273,14 +1379,38 @@ def build_cyber_wheel(style: str, mat_lib: dict[str, bpy.types.Material]) -> lis
     spin_parts.append(rotor)
 
     if style == "aero":
-        # Sculpted 7-blade angular Cyber aero wheel cover + hexagonal center cap
+        # Broad folded vanes with a brushed leading facet and a recessed hub.
+        lip = spin_profile("lip", [(0.235, face), (0.242, face + 0.01),
+                                   (0.258, face + 0.004), (0.257, face - 0.012), (0.235, face)],
+                           56, "CyberAlloy", mat_lib)
+        spin_parts.append(lip)
+        # Narrow turned rim edge. The tire crown itself stays smooth.
+        edge = spin_profile("diamond cut", [(0.245, face + 0.008), (0.246, face + 0.012),
+                                            (0.251, face + 0.010), (0.250, face + 0.006),
+                                            (0.245, face + 0.008)], 64, "CyberRotor", mat_lib)
+        spin_parts.append(edge)
         for k in range(7):
-            ang = k / 7.0 * math.tau
-            blade = box(f"blade{k}", (0.024, 0.052, rim - 0.068), (face - 0.012, 0.014, 0.056 + (rim - 0.068) * 0.5), "CyberAlloy", mat_lib, (0.0, 0.08, 0.14))
-            blade.data.transform(Matrix.Rotation(ang, 4, "X"))
+            angle = k * math.tau / 7
+            blade = prism("blade", [(-0.021, 0.042), (-0.042, 0.214), (-0.018, 0.245),
+                                    (0.069, 0.238), (0.025, 0.084), (0.018, 0.042)],
+                          "x", face - 0.022, face, "CyberAlloy", mat_lib)
+            for v in blade.data.vertices:
+                v.co.x += 0.085 * (v.co.z - 0.1) - 0.105 * v.co.y
+            bevel = blade.modifiers.new("Machined edge", "BEVEL")
+            bevel.width, bevel.segments = 0.0025, 2
+            apply_mods(blade)
+            shade_beveled_fold(blade, smooth=True)
+            blade.data.transform(Matrix.Rotation(angle, 4, "X"))
             spin_parts.append(blade)
-        cap = spin_profile("cap", [(0.0, face + 0.012), (0.068, face + 0.008), (0.074, face - 0.018), (0.0, face - 0.018), (0.0, face + 0.012)], 7, "CyberCladding", mat_lib)
+        cap = spin_profile("cap", [(0, face + 0.010), (0.055, face + 0.010),
+                                   (0.066, face + 0.005), (0.074, face - 0.02),
+                                   (0, face - 0.02), (0, face + 0.010)], 7, "CyberCladding", mat_lib)
         spin_parts.append(cap)
+        for k in range(6):
+            bolt = spin_profile("fastener", [(0, 0.14), (0.006, 0.14), (0.009, 0.137),
+                                             (0.009, 0.130), (0, 0.130), (0, 0.14)], 6, "CyberRotor", mat_lib)
+            bolt.data.transform(Matrix.Rotation(k * math.tau / 6, 4, "X") @ Matrix.Translation((0, 0, 0.04)))
+            spin_parts.append(bolt)
     else:
         # Rugged 6-twin-spoke beadlock rim + beadlock ring + 12 bolts
         ring = spin_profile("beadlock", [(rim - 0.026, face - 0.016), (rim - 0.024, face + 0.010), (rim + 0.016, face + 0.010), (rim + 0.018, face - 0.008), (rim - 0.026, face - 0.016)], 24, "CyberCladding", mat_lib)
@@ -1304,9 +1434,63 @@ def build_cyber_wheel(style: str, mat_lib: dict[str, bpy.types.Material]) -> lis
 
 
 # ---- 7. Main Export Pipeline & 6-Panel Zebra-Stripe Audit Sheet ---------------------------
+def export_standard(shared, parts, wheel, spec, measurements):
+    """Validate and pack Standard separately from the original raw comparison exports."""
+    import studio
+
+    body = list(shared.values()) + parts[:2]
+    assembled = studio.assembled(body, wheel, spec)
+    bundle = body + wheel + parts[2:]
+    _, reports, errors = audit_harness.audit_objects(bundle)
+    counts = {r.object_name: r.triangle_count for r in reports}
+    # Count four wheel instances, not just the single exported template.
+    # CyberSkin adds four cylinders with 8 and 6 segments to its distant meshes.
+    totals = [sum(counts[obj.name] for obj in body) + 4 * sum(counts[obj.name] for obj in wheel),
+              counts["LOD1"] + 4 * 8 * 4, counts["LOD2"] + 4 * 6 * 4]
+    overlaps = []
+    for level, (objects, limit) in enumerate(zip((assembled, [parts[2]], [parts[3]]), (35000, 2500, 500))):
+        hits = audit_harness.coplanar_overlaps(objects)
+        overlaps.append(len(hits))
+        if hits:
+            errors.append(f"LOD{level} coplanar overlaps: {len(hits)}, examples {hits[:5]}")
+        if totals[level] > limit:
+            errors.append(f"LOD{level} {totals[level]} triangles exceeds {limit}")
+    dimensions = measurements(body, assembled[len(body):])
+    print("CYBER DIMENSIONS (mm)", dimensions, flush=True)
+    report = dict(meshes=[r.to_dict() for r in reports], triangles=totals, coplanar=overlaps,
+                  dimensions_mm=dimensions, errors=errors)
+    audit_path = OUT_DIR / "topology.json"
+    audit_path.write_text(json.dumps(report, indent=2) + "\n")
+    print("CYBER TOPOLOGY", totals, "coplanar", overlaps, "errors", errors, flush=True)
+    if errors:
+        raise RuntimeError("Cyber review failed topology or triangle limits")
+
+    for group in (body, wheel, [parts[2]], [parts[3]]):
+        auto_cage.bake_micro_ao(group)
+    gate = SCRIPT_DIR.parents[3] / "tools" / "check-shipped-assets.mjs"
+    with tempfile.TemporaryDirectory(dir=OUT_DIR) as stage:
+        source = Path(stage) / "source.glb"
+        packed = Path(stage) / "cyber-base.glb"
+        auto_cage.export_glb_bundle(bundle, source, name="cyber-base")
+        subprocess.run([arg("--gltfpack", "gltfpack"), "-i", str(source), "-o", str(packed),
+                        "-cc", "-ce", "ext", "-kn", "-km", "-kv", "-vp", "16", "-vn", "12"],
+                       check=True, timeout=60)
+        subprocess.run(["node", str(gate), "--vehicle", str(packed)], check=True)
+        packed.replace(OUT_DIR / packed.name)
+    if "--studio" in argv:
+        studio.render(assembled, OUT_DIR, draft="--draft" in argv)
+
+
 def main() -> None:
     clear_scene()
     mat_lib = init_materials()
+    if "--runtime" in argv or "--review" in argv:
+        import standard
+        runtime = "--runtime" in argv
+        if runtime and ("--review" in argv or "--studio" in argv):
+            raise ValueError("Studio tread is for review only")
+        standard.build(sys.modules[__name__], mat_lib, runtime)
+        return
     audit_results: list[dict] = []
     stats: list[auto_cage.GlbExportStat] = []
 
@@ -1384,7 +1568,7 @@ def main() -> None:
             raise SystemExit(f"GLB {st.name} exceeds 1.0 MiB limit: {st.raw_bytes} bytes")
     print(f"  TOTAL CYBER MODULAR GLBS:  raw={total_raw/1024:6.1f} KiB ({total_raw/1024/1024:.2f} MiB)  gz={total_gz/1024:6.1f} KiB ({total_gz/1024/1024:.2f} MiB)")
 
-    Path("/private/tmp/mira450-cyber-audit.json").write_text(json.dumps({"audit": audit_results, "glbs": [s.__dict__ for s in stats]}, indent=2))
+    (OUT_DIR / "cyber-audit.json").write_text(json.dumps({"audit": audit_results, "glbs": [s.__dict__ for s in stats]}, indent=2))
     print("CYBER CLASS-A DONE")
 
 

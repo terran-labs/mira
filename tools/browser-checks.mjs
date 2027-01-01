@@ -49,7 +49,7 @@ const wanted = args.filter(a => !a.startsWith('--')).map(a => a.replace(/^tests\
 // The folder is named for the checkout and a short hash of its path; MIRA_BROWSER_CHECKS_LOGS
 // overrides it.
 const checkout = `${basename(root)}-${createHash('sha256').update(root).digest('hex').slice(0, 8)}`
-const logs = process.env.MIRA_BROWSER_CHECKS_LOGS || join('/tmp/mira-browser-checks', checkout)
+const logs = process.env.MIRA_BROWSER_CHECKS_LOGS || join(tmpdir(), 'mira-browser-checks', checkout)
 mkdirSync(logs, { recursive: true })
 
 /** A browser check: an .mjs in tests/ui that drives Playwright. Helpers (stateWait, thumbGrid, lib/) are not. */

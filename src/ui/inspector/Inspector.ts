@@ -19,7 +19,7 @@ import { CAMERA_MODE_CHOICES, normalizeCameraMode } from '../../core/cameraModes
  * It is built from the parameter registry and knows no particular property: define one
  * anywhere and it appears. The data side is model.ts, which has no DOM and is tested alone.
  */
-import { GLASS_LIQUID, params, worldGravity, type ParamValue } from '../../../shared/params'
+import { GLASS_LIQUID, params, worldAtmosphere, worldGravity, type ParamValue } from '../../../shared/params'
 import { isMergedWorld, recipeIdForLook } from '../../../shared/recipes'
 import { applyPreset, matchPreset, presetsFor } from '../../../shared/presets'
 import { canEditWorld, resetRefusal, resetWorld } from '../worldPermissions'
@@ -39,7 +39,7 @@ import { bindStepRange } from './stepRange'
 import { cardsToClose, shareHeights, type FitCard } from './cardFit'
 import './me-card.css'
 import { restorePlayerName, savedPlayerName, savePlayerName } from '../playerName'
-import { gravityPresets } from './gravity'
+import { worldPresets } from './gravity'
 import { bindSearchState, rankedActions, searchText, settingsTerms, settingWords, PHONE_HOME_BUSY, type SearchAction } from '../searchVocabulary'
 import { phoneHome } from '../../world/ufo/phoneHome'
 /** The master volume's parameter, whose row carries the mute button (#747). */
@@ -102,6 +102,14 @@ const SETTINGS_ACTIONS = `<div class="wi-world-actions wi-settings-actions" role
   + `</div></div>`
 
 const PHONE_HOME_READY = 'Phone Home'
+
+function sectionStructureKey(section: SectionNode, hasSaveWorld: boolean): string {
+  const parts = section.parts.map(part => {
+    const groups = part.groups.map(group => `${group.name}:${group.properties.map(def => def.id).join(',')}`).join('|')
+    return `${part.title}:${part.flat ? 1 : 0}:${part.open ? 1 : 0}:${groups}`
+  }).join(';')
+  return `${section.id}#${section.title}#${section.aliases ?? ''}#${section.blurb}#${section.id === 'world' && hasSaveWorld ? 1 : 0}#${parts}`
+}
 /** Inline vector UFO saucer with beacon signal arcs and beam for Phone home (#1329). */
 const PHONE_HOME_SVG = `<svg class="wi-phone-home-icon" viewBox="0 0 28 24" aria-hidden="true" focusable="false">`
   + `<path class="wi-ph-wave wi-ph-wave-2" d="M8.5 5.2a7.5 7.5 0 0 1 11 0"/>`
@@ -496,7 +504,7 @@ export class Inspector {
 
   constructor(parent: HTMLElement, private readonly options: InspectorOptions) {
     this.element.className = 'world-inspector'; this.element.setAttribute('aria-label', 'World inspector')
-    this.element.innerHTML = `<div class="wi-top wi-glass"><input class="wi-search" type="search" placeholder="Search" aria-label="Find actions, places and settings" autocomplete="off" spellcheck="false">
+    this.element.innerHTML = `<div class="wi-top wi-glass"><input class="wi-search" type="search" placeholder="Find" aria-label="Find actions, places and settings" autocomplete="off" spellcheck="false">
       </div>
       <div class="wi-cards"></div>
       <div class="wi-detail wi-glass" hidden></div>
@@ -666,7 +674,10 @@ export class Inspector {
     if (this.visibilityInitialized && value === this.shown) return
     const phone = !!this.options.phonePanels?.()
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
-    const animate = this.visibilityInitialized && !reduced
+    // During entry the HUD owns the slide and fade. The normal panel toggle
+    // would override its delayed opacity and flash the rail ahead of the gear.
+    const entering = value && this.flagged?.hasAttribute('data-hud-ready')
+    const animate = this.visibilityInitialized && !reduced && !entering
     const cursorHidden = !value && !!this.options.cursorCaptured?.()
     const cursorChange = cursorHidden !== this.cursorHidden && !phone
     this.cursorHidden = cursorHidden
@@ -770,6 +781,14 @@ export class Inspector {
   private lastVehicleNote: string | undefined = undefined
   private lastPlayerName: string | undefined = undefined
   private readonly cardSumCache = new WeakMap<HTMLElement, HTMLElement>()
+  private readonly sectionCache = new Map<string, {
+    key: string
+    card: HTMLElement
+    rows: Map<string, { row: HTMLElement; sync(value: ParamValue): void; def: PropertyDef }>
+    presetSyncs: (() => void)[]
+    localClock?: { out: HTMLElement; format: (value: ParamValue) => string }
+    pauseSwitch?: Switch
+  }>()
   private readonly sectionFallbackSum = new Map<string, string>()
   private readonly cardRows: { id: string; extra: ExtraCard | undefined; sum: HTMLElement; fallback: string; lastText?: string }[] = []
   private clockRow: { sync(value: ParamValue): void } | undefined
@@ -777,10 +796,12 @@ export class Inspector {
   private pauseSwitch: Switch | undefined
   private phoneHomeButton?: HTMLButtonElement
 
-  private ensureBuilt(): void {
+  /** Prepare controls without attaching the rail or changing its visibility. */
+  ensureBuilt(): void {
     if (this.dirty || params.count !== this.known) {
+      const force = this.dirty
       this.dirty = false
-      this.build()
+      this.build(force)
     }
   }
 
@@ -846,7 +867,7 @@ export class Inspector {
       this.tintControls?.sync(colors)
     }
   }
-  private build(): void {
+  private build(force = true): void {
     // Rows are rebuilt: their search text with them, and the next search runs in full.
     this.hay = new WeakMap(); this.lastWords = ''
     const all = params.all(); this.known = all.length
@@ -863,8 +884,13 @@ export class Inspector {
     this.lastClockHour = NaN
     this.lastColorBody = ''; this.lastColorAccent = ''
     this.lastVehicleCurrent = ''; this.lastVehiclePending = undefined; this.lastVehicleNote = undefined; this.lastPlayerName = undefined
+    const prevSections = new Map(this.sectionCache)
+    this.sectionCache.clear()
     this.rows.clear(); this.presetSyncs.length = 0; this.editing = null; this.settle()
-    const cards = this.element.querySelector('.wi-cards')!; cards.replaceChildren()
+    const cards = this.element.querySelector('.wi-cards')!
+    const nonExtraCards: HTMLElement[] = []
+    let rebuiltNonExtra = false
+    let reusedWorldClock: { localClock?: { out: HTMLElement; format: (value: ParamValue) => string }; pauseSwitch?: Switch } | undefined
     for (const section of this.tree) {
       // A card built elsewhere with this id (Settings is PerformancePanel's) takes the
       // registry's sections into its .wi-registry slot instead of a card of their own.
@@ -884,6 +910,21 @@ export class Inspector {
         }
         continue
       }
+      const key = sectionStructureKey(section, Boolean(this.options.onSaveWorld))
+      const cached = !force ? prevSections.get(section.id) : undefined
+      // Keep unchanged cards (such as an open Game card while another module registers
+      // settings elsewhere) in place so scroll offsets and running animations never reset (#1688).
+      if (cached && cached.key === key && cached.card.parentElement === cards) {
+        for (const [id, entry] of cached.rows) this.rows.set(id, entry)
+        for (const sync of cached.presetSyncs) this.presetSyncs.push(sync)
+        this.sectionCache.set(section.id, cached)
+        if (section.id === 'world' && cached.localClock) reusedWorldClock = cached
+        nonExtraCards.push(cached.card)
+        continue
+      }
+      rebuiltNonExtra = true
+      const beforeRows = new Set(this.rows.keys())
+      const beforeSyncs = this.presetSyncs.length
       const card = document.createElement('section'); card.className = 'wi-card wi-glass'; card.dataset.section = section.id
       if (section.aliases) card.dataset.aliases = section.aliases
       const head = document.createElement('button'); head.type = 'button'; head.className = 'wi-head'; head.dataset.wi = 'toggle'; head.setAttribute('aria-expanded', 'false')
@@ -913,63 +954,62 @@ export class Inspector {
         const phoneHomeButton = (this.phoneHomeButton ??= makePhoneHomeButton(this.abort.signal))
         body.append(phoneHomeButton)
       }
-      card.append(head, this.panelClose(), body); cards.append(card); this.watchContent(card)
+      card.append(head, this.panelClose(), body)
+      const sectionRows = new Map<string, { row: HTMLElement; sync(value: ParamValue): void; def: PropertyDef }>()
+      for (const [id, entry] of this.rows) if (!beforeRows.has(id)) sectionRows.set(id, entry)
+      const sectionSyncs = this.presetSyncs.slice(beforeSyncs)
+      this.sectionCache.set(section.id, { key, card, rows: sectionRows, presetSyncs: sectionSyncs })
+      const oldCard = prevSections.get(section.id)?.card
+      if (oldCard && oldCard.parentElement === cards) oldCard.replaceWith(card)
+      nonExtraCards.push(card)
+      this.watchContent(card)
       if (open.has(section.id)) this.toggle(card, true)
+    }
+    const keep = new Set<Element>([...nonExtraCards, ...[...this.extras.values()].map(extra => extra.card)])
+    for (const child of [...cards.children]) if (!keep.has(child)) child.remove()
+    // Players, Settings and Chat can already be in the parked rail.
+    for (const card of nonExtraCards) {
+      if (card.parentElement !== cards) cards.insertBefore(card, this.nextCard(cards, card.dataset.section!))
     }
     // Extra cards are the same elements across rebuilds, so they keep their open state.
     for (const extra of this.extras.values()) { this.place(extra); extra.fill?.() }
-    // Open what the last visit left open, as each card arrives.
-    for (const id of [...this.restoring]) {
-      const card = cards.querySelector<HTMLElement>(`:scope > .wi-card[data-section="${CSS.escape(id)}"]`)
-      if (card) { this.restoring.splice(this.restoring.indexOf(id), 1); if (!card.classList.contains('is-open')) this.toggle(card, true) }
-    }
-    // Cards that did not come back are no longer open.
-    const present = new Set([...this.element.querySelectorAll<HTMLElement>('.wi-card.is-open')].map(card => card.dataset.section!))
-    for (let i = this.openOrder.length - 1; i >= 0; i--) if (!present.has(this.openOrder[i])) this.openOrder.splice(i, 1)
-    this.cardRows.length = 0
-    const liveCards = this.live.cards
-    for (let i = 0; i < liveCards.length; i++) {
-      const card = liveCards[i]!
-      const id = card.dataset.section!
-      let sum = this.cardSumCache.get(card)
-      if (!sum) {
-        sum = card.getElementsByClassName('wi-sum')[0] as HTMLElement
-        if (sum) this.cardSumCache.set(card, sum)
-      }
-      if (sum) {
-        this.cardRows.push({
-          id,
-          extra: this.extras.get(id),
-          sum,
-          fallback: this.sectionFallbackSum.get(id) || '0 properties',
-        })
-      }
-    }
+    this.indexCards(cards)
     this.clockRow = this.rows.get(sunTimeOfDay.def.id)
     // Under the planet's hour (UTC), the hour where you stand (#651): a line the row always has,
     // so nothing moves when it fills in, in the day length row's note style and the row's format.
-    this.localClock = undefined; this.lastLocalHour = NaN
-    this.pauseSwitch = undefined
-    const clockEntry = this.clockRow ? this.rows.get(sunTimeOfDay.def.id) : undefined
-    const clockFormat = clockEntry ? this.resets.get(clockEntry.row)?.format : undefined
-    if (clockEntry && clockFormat) {
-      clockEntry.row.classList.add('wi-clock')
-      // The live update leaves a focused slider alone. Refresh it on blur even if time stopped.
-      clockEntry.row.querySelector('input[type=range]')?.addEventListener('blur', () => { this.lastClockHour = NaN })
-      const note = document.createElement('small'); note.className = 'wi-day-note'
-      const name = document.createElement('span'); name.textContent = 'Your local time'
-      const out = document.createElement('output'); out.setAttribute('aria-label', 'Your local time')
-      note.append(name, out); clockEntry.row.append(note)
-      this.localClock = { out, format: clockFormat }
-      const pause = createSwitch('Pause time', {
-        className: 'wi-pause-time', word: false, checked: this.dayPause.sync(),
-        onChange: paused => { this.dayPause.set(paused); pause.set(this.dayPause.sync()) },
-      })
-      pause.input.setAttribute('aria-label', 'Pause time')
-      clockEntry.row.append(pause.element)
-      this.pauseSwitch = pause
+    this.lastLocalHour = NaN
+    if (reusedWorldClock) {
+      this.localClock = reusedWorldClock.localClock
+      this.pauseSwitch = reusedWorldClock.pauseSwitch
+    } else {
+      this.localClock = undefined
+      this.pauseSwitch = undefined
+      const clockEntry = this.clockRow ? this.rows.get(sunTimeOfDay.def.id) : undefined
+      const clockFormat = clockEntry ? this.resets.get(clockEntry.row)?.format : undefined
+      if (clockEntry && clockFormat) {
+        clockEntry.row.classList.add('wi-clock')
+        // The live update leaves a focused slider alone. Refresh it on blur even if time stopped.
+        clockEntry.row.querySelector('input[type=range]')?.addEventListener('blur', () => { this.lastClockHour = NaN })
+        const note = document.createElement('small'); note.className = 'wi-day-note'
+        const name = document.createElement('span'); name.textContent = 'Your local time'
+        const out = document.createElement('output'); out.setAttribute('aria-label', 'Your local time')
+        note.append(name, out); clockEntry.row.append(note)
+        this.localClock = { out, format: clockFormat }
+        const pause = createSwitch('Pause time', {
+          className: 'wi-pause-time', word: false, checked: this.dayPause.sync(),
+          onChange: paused => { this.dayPause.set(paused); pause.set(this.dayPause.sync()) },
+        })
+        pause.input.setAttribute('aria-label', 'Pause time')
+        clockEntry.row.append(pause.element)
+        this.pauseSwitch = pause
+        const worldCache = this.sectionCache.get('world')
+        if (worldCache) {
+          worldCache.localClock = this.localClock
+          worldCache.pauseSwitch = this.pauseSwitch
+        }
+      }
     }
-    this.restoreView(view)
+    this.restoreView(view, rebuiltNonExtra)
     this.editable = !canEditWorld(); this.update()
     this.refreshResets()
     const query = this.pendingQuery || this.element.querySelector<HTMLInputElement>('.wi-search')?.value || ''
@@ -1035,15 +1075,17 @@ export class Inspector {
     const focus: { row: string; index: number } | { group: string } | null = row ? { row: row.dataset.id!, index: [...row.querySelectorAll('input, button, select')].indexOf(active!) } : summary ? { group: groupKey(summary) } : null
     return { folds, groupKey, scroll: stack?.scrollTop ?? 0, bodies, focus }
   }
-  private restoreView(view: ReturnType<Inspector['captureView']>): void {
+  private restoreView(view: ReturnType<Inspector['captureView']>, refit = false): void {
     for (const fold of this.element.querySelectorAll<HTMLDetailsElement>('.wi-cards details.wi-group[data-group]')) {
       const was = view.folds.get(view.groupKey(fold)); if (was !== undefined && fold.open !== was) fold.open = was
     }
+    // Size newly built cards before restoring body scrollTop so desktop .is-sized overflow is active (#1688).
+    if (refit) this.fit(null)
     for (const card of this.element.querySelectorAll<HTMLElement>('.wi-cards > .wi-card.is-open')) {
       const body = card.querySelector<HTMLElement>(':scope > .wi-body'), top = view.bodies.get(card.dataset.section ?? '')
-      if (body && top) body.scrollTop = top
+      if (body && top && body.scrollTop !== top) body.scrollTop = top
     }
-    const stack = this.element.querySelector<HTMLElement>('.wi-cards'); if (stack && view.scroll) stack.scrollTop = view.scroll
+    const stack = this.element.querySelector<HTMLElement>('.wi-cards'); if (stack && view.scroll && stack.scrollTop !== view.scroll) stack.scrollTop = view.scroll
     if (view.focus && !(document.activeElement instanceof HTMLElement && this.element.contains(document.activeElement) && document.activeElement !== document.body)) {
       const focus = view.focus
       const target = 'row' in focus
@@ -1075,14 +1117,53 @@ export class Inspector {
     sync(); this.presetSyncs.push(sync)
     return fold
   }
+  private indexCards(cards: Element): void {
+    // Open what the last visit left open, as each card arrives.
+    for (const id of [...this.restoring]) {
+      const card = cards.querySelector<HTMLElement>(`:scope > .wi-card[data-section="${CSS.escape(id)}"]`)
+      if (card) { this.restoring.splice(this.restoring.indexOf(id), 1); if (!card.classList.contains('is-open')) this.toggle(card, true) }
+    }
+    // Cards that did not come back are no longer open.
+    const present = new Set([...this.element.querySelectorAll<HTMLElement>('.wi-card.is-open')].map(card => card.dataset.section!))
+    for (let i = this.openOrder.length - 1; i >= 0; i--) if (!present.has(this.openOrder[i])) this.openOrder.splice(i, 1)
+    this.cardRows.length = 0
+    const liveCards = this.live.cards
+    for (let i = 0; i < liveCards.length; i++) {
+      const card = liveCards[i]!
+      const id = card.dataset.section!
+      let sum = this.cardSumCache.get(card)
+      if (!sum) {
+        sum = card.getElementsByClassName('wi-sum')[0] as HTMLElement
+        if (sum) this.cardSumCache.set(card, sum)
+      }
+      if (sum) {
+        this.cardRows.push({
+          id,
+          extra: this.extras.get(id),
+          sum,
+          fallback: this.sectionFallbackSum.get(id) || '0 properties',
+        })
+      }
+    }
+  }
+
+  private nextCard(cards: Element, id: string): Element | null {
+    const order: readonly string[] = CARD_ORDER, at = order.indexOf(id)
+    return at < 0 ? null : [...cards.children].find(el => order.indexOf((el as HTMLElement).dataset.section ?? '') > at) ?? null
+  }
   private place(extra: ExtraCard): void {
     const cards = this.element.querySelector('.wi-cards')!
-    // The sidebar's cards keep one order (model.ts CARD_ORDER) whatever order they arrive in.
-    const order = CARD_ORDER as readonly string[], at = order.indexOf(extra.id)
-    const next = at < 0 ? null : [...cards.children].find(el => order.indexOf((el as HTMLElement).dataset.section ?? '') > at)
-    const after = at < 0 && extra.after ? cards.querySelector(`:scope > [data-section="${extra.after}"]`) : null
-    if (next) next.before(extra.card); else if (after) after.after(extra.card); else cards.append(extra.card)
-    this.watchContent(extra.card)
+    const next = this.nextCard(cards, extra.id)
+    const after = extra.after && !(CARD_ORDER as readonly string[]).includes(extra.id) ? cards.querySelector(`:scope > [data-section="${extra.after}"]`) : null
+    const wasConnected = extra.card.parentElement === cards
+    if (next) {
+      if (extra.card.nextElementSibling !== next || !wasConnected) next.before(extra.card)
+    } else if (after) {
+      if (after.nextElementSibling !== extra.card || !wasConnected) after.after(extra.card)
+    } else if (!wasConnected || cards.lastElementChild !== extra.card) {
+      cards.append(extra.card)
+    }
+    if (!wasConnected) this.watchContent(extra.card)
   }
   /**
    * Add a card built elsewhere, with the same header, summary, easing and targets as the
@@ -1096,21 +1177,26 @@ export class Inspector {
     head.innerHTML = CARD_HEAD; head.querySelector('h3')!.textContent = title
     body.classList.add('wi-body'); body.hidden = true; body.inert = true
     card.append(head, this.panelClose(), body)
-    this.extras.set(id, { ...options, id, card, summary })
-    // Rebuild so the ids it owns leave their old cards, then place and fill it.
-    // While closed or deferred before first open, place the card shell only and build once on open.
-    if (!this.shown || this.dirty) {
-      this.place(this.extras.get(id)!)
-      this.dirty = true
-    } else {
-      this.build()
-    }
+    const extra = { ...options, id, card, summary }
+    this.extras.set(id, extra)
+    this.place(extra)
+    this.extraChanged(extra)
     return card
   }
   removeCard(id: string): void {
     const extra = this.extras.get(id); if (!extra) return
     this.moving.get(extra.card)?.cancel(); this.moving.delete(extra.card)
     this.extras.delete(id); extra.card.remove()
+    this.extraChanged(extra)
+  }
+  private extraChanged(extra: ExtraCard): void {
+    // Build comes and goes with editing permission. A standalone card changes
+    // the stack and its summaries, but none of the existing settings rows.
+    if (!this.dirty && !this.beforeSearch && !extra.owns && !extra.fill && !this.tree.some(section => section.id === extra.id)) {
+      this.indexCards(this.element.querySelector('.wi-cards')!)
+      this.syncSingle()
+      return
+    }
     if (!this.shown || this.dirty) this.dirty = true
     else this.build()
   }
@@ -1589,7 +1675,8 @@ export class Inspector {
       // and write the label only when it changes (liveText.ts says why).
       const display = (text: string) => { setLiveText(number, text); const label = `${def.label}: ${text}, edit`; if (number.getAttribute('aria-label') !== label) number.setAttribute('aria-label', label) }
       const percent = this.options.percent?.(def) ?? false
-      const shown = (value: ParamValue) => percent ? `${formatInt(Number(value) * 100)}%` : show(toShown(value), view)
+      const shown = (value: ParamValue) => def.id === worldAtmosphere.def.id ? Number(value).toFixed(2)
+        : percent ? `${formatInt(Number(value) * 100)}%` : show(toShown(value), view)
       number.addEventListener('click', () => this.edit(def, number))
       number.addEventListener('keydown', event => { if (event.key === 'F2') { event.preventDefault(); this.edit(def, number) } })
       // A property marked deferred (the terrain rebuilds) applies when the slider is let go.
@@ -1606,13 +1693,13 @@ export class Inspector {
       format = shown
       if (ranged) { track = input; notch = value => fraction(def, value) }
       sync = value => {
-        if (def.id === worldGravity.def.id || document.activeElement !== input) input.value = String(toShown(value))
+        if (def.id === worldGravity.def.id || def.id === worldAtmosphere.def.id || document.activeElement !== input) input.value = String(toShown(value))
         display(shown(value))
       }
       if (percent) number.dataset.percent = ''
     }
-    if (def.id === worldGravity.def.id) {
-      const presets = gravityPresets()
+    if (def.id === worldGravity.def.id || def.id === worldAtmosphere.def.id) {
+      const presets = worldPresets(def.id)
       row.append(presets.element)
       const syncSlider = sync
       sync = value => { syncSlider(value); presets.sync(value) }
@@ -2225,6 +2312,9 @@ export class Inspector {
     const grows = [...stack.querySelectorAll<HTMLElement>('.wi-card.is-open [data-card-grow]')].filter(el => el.getClientRects().length > 0).map(el => ({ el, fromEnd: el.scrollHeight - el.scrollTop - el.clientHeight }))
     // A list that scrolls inside its card (Build's) loses its place while it is measured at full height.
     const lists = [...stack.querySelectorAll<HTMLElement>('.wi-card.is-open [data-card-scroll]')].map(el => ({ el, top: el.scrollTop }))
+    // Open card bodies and the stack lose their scroll position when .is-sized comes off for measurement (#1688).
+    const bodies = [...stack.querySelectorAll<HTMLElement>('.wi-card.is-open > .wi-body')].map(el => ({ el, top: el.scrollTop }))
+    const stackTop = stack.scrollTop
     // Measure every card at its own height: last fit's sizes come off first.
     for (const card of cards) if (card.classList.contains('is-sized')) { card.style.removeProperty('flex'); card.classList.remove('is-sized') }
     const measured = new Map<HTMLElement, FitCard>()
@@ -2262,6 +2352,8 @@ export class Inspector {
     }
     for (const { el, fromEnd } of grows) el.scrollTop = el.scrollHeight - el.clientHeight - fromEnd
     for (const { el, top } of lists) if (el.scrollTop !== top) el.scrollTop = top
+    for (const { el, top } of bodies) if (el.scrollTop !== top) el.scrollTop = top
+    if (!reveal && stack.scrollTop !== stackTop) stack.scrollTop = stackTop
     // Only a card the player has just opened is scrolled to; a fold opening inside a card
     // leaves the stack where the player put it.
     if (reveal && keep?.classList.contains('is-open') && keep.isConnected) this.revealAfterMotion(keep)
@@ -2539,6 +2631,7 @@ export class Inspector {
     if (this.fitFrame) { cancelAnimationFrame(this.fitFrame); this.fitFrame = 0 }
     if (this.revealFrame) { cancelAnimationFrame(this.revealFrame); this.revealFrame = 0 }
     this.fitQueued = false
+    this.sectionCache?.clear()
     this.contentWatch?.disconnect()
     this.actionBindings?.abort()
     this.panelMotion?.(); this.glideStop?.(); this.scan?.cancel(); this.visibilityMotion?.cancel(); this.settle(); this.unsubscribe(); this.abort.abort()

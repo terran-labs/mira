@@ -19,6 +19,7 @@ import { BOT_ID_BASE } from '../../shared/protocol'
 import { NetClient } from '../../src/net'
 import { registerWildlifeSource, type WildlifeSource } from '../../src/world/wildlifeRegistry'
 import { CREATURE_SOURCES } from '../../src/world/guide/creatures'
+import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -28,6 +29,17 @@ const find = (over: Partial<WorldFind>): WorldFind => ({ id: 'a', name: 'Cave', 
 const flat = (over: Partial<FindTerrain> = {}): FindTerrain => ({ size: SIZE, heightAt: () => 5, ...over })
 
 describe('what Search finds', () => {
+  it.each(lobbyOrbitPlanets())('finds the main settlement on $label by its common names', ({ id }) => {
+    const site: TerrainLandmark = { x: 700, z: 20, kind: id === 'desert' ? 'sanctuary' : 'base' }
+    if (id === 'ares') site.baseKind = 'spoketown'
+    if (id === 'moon') site.baseKind = 'alien'
+    const finds = placeFinds(flat({ landmarks: () => [site] }))
+    const name = id === 'ares' ? 'Spoketown' : id === 'moon' ? 'Alien Base' : id === 'desert' ? 'Desert sanctuary' : 'Space base'
+    for (const query of ['space base', 'base', 'colony', 'settlement', 'spaceport']) {
+      expect(searchFinds(finds, query, { x: 0, z: 0 }, SIZE)[0], query).toMatchObject({ name, x: site.x, z: site.z })
+    }
+  })
+
   it('finds an animal by the name its own source gave it, with nothing listed by hand', () => {
     const finds = creatureFinds([herd('a narwhal', 'narwhal', [[100, -4, 0]])], { x: 0, z: 0 }, SIZE)
     expect(finds).toHaveLength(1)

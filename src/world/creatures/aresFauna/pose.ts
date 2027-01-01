@@ -5,9 +5,7 @@
  * same place, and asking twice for the same moment gives the same answer to the last bit.
  *
  * A tumbler is a ball or an animal, never both while it moves: it spins only when fully curled
- * and ends every roll on a whole turn, so its feet unfold under it (the model's rule). Balls
- * arriving at the foot of the dune shove the ones already there along a little, which is all
- * the pile is.
+ * and ends every roll on a whole turn, so its feet unfold under it (the model's rule).
  *
  * A skimmer has no path of its own. It flies long arcs round the tumblers wherever they are,
  * a hand's height over the sand, rising as it banks so a wing tip never touches; when the line
@@ -15,7 +13,7 @@
  * of their ground and settle in a ring, all facing in.
  */
 import { ESCORT_SECONDS } from '../../../../shared/creatureEvents'
-import { ARES, TUMBLERS, TUMBLER_RADIUS, type AresPlan, type Segment } from './plan'
+import { Activity, ARES, type AresPlan, type Leg, type Routine } from './plan'
 import { alongside, passParked, type Driver, type Escort, type Park } from './traffic'
 
 const { PI, sin, cos, atan2, atan, sqrt, abs, min, max, floor } = Math
@@ -53,87 +51,36 @@ export interface TumblerState {
   blink: number
   /** Metres per second over the ground. */
   speed: number
-  /** Which step of the round it is in, and 0..1 lying curled in the pile. */
+  activity: Activity
+  lounge: number
   segment: number
   piled: number
-  /** 1 while a ball at rest in the pile has something to peer out at, else 0. The caller eases it. */
+  /** 1 while a dozing Tumbler has something to peer out at, else 0. The caller eases it. */
   peek: number
 }
 
 export function newTumblerState(): TumblerState {
-  return { x: 0, y: 0, z: 0, yaw: 0, slope: 0, curl: 0, roll: 0, stride: 0, trot: 0, stand: 0, lookYaw: 0, lookPitch: 0, blink: 0, speed: 0, segment: 0, piled: 0, peek: 0 }
+  return { x: 0, y: 0, z: 0, yaw: 0, slope: 0, curl: 0, roll: 0, stride: 0, trot: 0, stand: 0, lookYaw: 0, lookPitch: 0, blink: 0, speed: 0, activity: Activity.Watch, lounge: 0, segment: 0, piled: 0, peek: 0 }
 }
 
-function segmentAt(plan: AresPlan, t: number): number {
-  const at = mod(t, plan.cycle), list = plan.segments
+function legAt(routine: Routine, at: number): number {
+  const list = routine.legs
   for (let i = list.length - 1; i > 0; i--) if (at >= list[i].start) return i
   return 0
 }
 
 const heading = (x: number, z: number) => atan2(-z, x)
+const flat = { x: 0, z: 0 }
 
-/** How far a ball in the pile has still to be shoved by the ones not yet arrived, metres. */
-function shoveLeft(roll: Segment, i: number, since: number): number {
-  let left = 0
-  for (let j = i + 1; j < TUMBLERS; j++) left += ARES.shove * (1 - ease((since - (roll.delay[j] + ARES.furl + roll.travel)) / .45))
-  return left
+/** Finite speed and zero motion at either end, including the loop seam. */
+function progress(s: Leg, local: number) {
+  return s.travel ? ease((local - (s.turns ? ARES.furl : ARES.turn)) / s.travel) : 0
 }
 
-interface Flat { x: number; z: number; yaw: number; curl: number; roll: number; stride: number; trot: number; stand: number; look: number; piled: number; local: number }
-const flat: Flat = { x: 0, z: 0, yaw: 0, curl: 0, roll: 0, stride: 0, trot: 0, stand: 0, look: 0, piled: 0, local: 0 }
-
-/** Everything about member `i` (or the anchor, `i === TUMBLERS`) that does not need the ground. */
-function flatState(plan: AresPlan, index: number, i: number, at: number, out: Flat): Flat {
-  const seg = plan.segments[index]
-  const since = at - seg.start, local = since - seg.delay[i]
-  const from = heading(seg.fx, seg.fz), to = heading(seg.ex, seg.ez)
-  out.x = seg.ax[i]; out.z = seg.az[i]; out.yaw = to
-  out.curl = out.roll = out.stride = out.trot = out.stand = out.look = out.piled = 0
-  out.local = local
-  if (seg.kind === 'look') {
-    const down = seg.duration - ARES.turn - .9
-    out.stand = ease(local / 1) * ease((down - since) / .8)
-    out.look = out.stand
-    out.yaw = turnTo(from, to, ease((since - (seg.duration - ARES.turn)) / (ARES.turn - .1)))
-  } else if (seg.kind === 'roll') {
-    const go = clamp01((local - ARES.furl) / seg.travel), e = go * go * (3 - 2 * go)
-    const anchor = i === TUMBLERS
-    // Into the pile each stops short by what the later arrivals will shove it.
-    const short = seg.pile && !anchor ? ARES.shove * (TUMBLERS - 1 - i) : 0
-    const dx = seg.bx[i] - seg.ax[i], dz = seg.bz[i] - seg.az[i]
-    const shoved = seg.pile && !anchor ? short - shoveLeft(seg, i, since) : 0
-    out.x = seg.ax[i] + dx * e + seg.ex * (shoved - short * e)
-    out.z = seg.az[i] + dz * e + seg.ez * (shoved - short * e)
-    out.roll = TAU * seg.turns[i] * e + (shoved - short * e) / TUMBLER_RADIUS
-    // A whole ball a moment before it starts to turn and a moment after it stops.
-    const shut = ARES.furl - .15
-    out.curl = seg.pile ? ease(local / shut) : ease(local / shut) * ease((ARES.furl + seg.travel + ARES.furl - local) / shut)
-    out.piled = seg.pile ? ease((local - ARES.furl - seg.travel) / .3) : 0
-  } else if (seg.kind === 'pile') {
-    // Still curled where the roll left it, then up one at a time, a step out of the heap, and a look round.
-    const open = ease((local - ARES.pileHold) / ARES.furl)
-    const step = ease((local - ARES.pileHold - ARES.furl) / seg.travel)
-    out.curl = 1 - open
-    out.piled = 1 - open
-    out.x = seg.ax[i] + (seg.bx[i] - seg.ax[i]) * step
-    out.z = seg.az[i] + (seg.bz[i] - seg.az[i]) * step
-    const moved = sqrt((seg.bx[i] - seg.ax[i]) ** 2 + (seg.bz[i] - seg.az[i]) ** 2)
-    out.trot = ease((local - ARES.pileHold - ARES.furl) / .3) * ease((ARES.pileHold + ARES.furl + seg.travel - local) / .3)
-    out.stride = TAU * moved * step / .42
-    const up = since - (ARES.pileHold + seg.delay[0] + ARES.furl + seg.travel)
-    out.stand = ease(up / 1) * ease((seg.duration - ARES.turn - .9 - since) / .8)
-    out.look = out.stand
-    out.yaw = turnTo(from, to, ease((since - (seg.duration - ARES.turn)) / (ARES.turn - .1)))
-  } else {
-    // Round to face the slope, then up it at a trot.
-    const go = clamp01((local - ARES.turn) / seg.travel), e = .7 * go + .3 * go * go * (3 - 2 * go)
-    const dx = seg.bx[i] - seg.ax[i], dz = seg.bz[i] - seg.az[i]
-    out.x = seg.ax[i] + dx * e; out.z = seg.az[i] + dz * e
-    out.yaw = turnTo(from, to, ease(since / (ARES.turn - .1)))
-    out.trot = ease((local - ARES.turn) / .4) * ease((ARES.turn + seg.travel - local) / .4)
-    out.stride = TAU * sqrt(dx * dx + dz * dz) * e / .42
-  }
-  return out
+function place(s: Leg, u: number, parked?: readonly Park[]) {
+  flat.x = s.ax + (s.bx - s.ax) * u
+  flat.z = s.az + (s.bz - s.az) * u
+  if (parked?.length) passParked(flat, s, parked)
 }
 
 /** Its tilt along the sand for the heading it has. A ball has none. */
@@ -144,51 +91,62 @@ export function tumblerSlope({ x, z, yaw, curl }: TumblerState, ground: Ground):
 
 /**
  * Tumbler `i` at room time `t`. `gaze`, when given, is something worth a look (a vehicle going
- * by): a standing tumbler turns its head to it, and `peek` says a piled one may open enough to
- * peer out. Where it is never changes for a look.
+ * by). Where it is never changes for a look.
  */
 export function tumblerPose(plan: AresPlan, i: number, t: number, ground: Ground, out: TumblerState, gaze?: { x: number; z: number }, parked?: readonly Park[]): TumblerState {
-  const index = segmentAt(plan, t), at = mod(t, plan.cycle)
-  const now = flatState(plan, index, i, at, flat)
-  const seg = plan.segments[index], originalX = now.x, originalZ = now.z
-  if (parked?.length) passParked(now, seg, i, parked)
-  const x = now.x, z = now.z
-  let yaw = now.yaw
-  out.x = x; out.z = z; out.yaw = yaw
-  out.curl = now.curl; out.roll = now.roll; out.stride = now.stride; out.trot = now.trot; out.stand = now.stand
-  out.segment = index; out.piled = now.piled
-  const look = now.look, local = now.local
-  // Speed from a tenth of a second either side, inside the same step of the round.
-  const lo = max(seg.start, at - .05), hi = min(seg.start + seg.duration, at + .05)
-  flatState(plan, index, i, lo, flat)
-  if (parked?.length) passParked(flat, seg, i, parked)
+  const routine = plan.routines[i], { legs, personality } = routine
+  const at = mod(t + routine.offset, routine.period), index = legAt(routine, at)
+  const s = legs[index], prev = legs[(index + legs.length - 1) % legs.length]
+  const local = at - s.start, left = s.duration - local, u = progress(s, local)
+  const act = s.activity, moving = s.travel > 0, rolling = s.turns > 0
+  const hold = ease(min(local, left) / min(1, s.duration / 2))
+  const facing = heading(s.ex, s.ez)
+  const from = heading(prev.ex, prev.ez)
+  let yaw = turnTo(from, facing, ease(local / min(ARES.turn, s.duration)))
+  place(s, u, parked)
+  const x = flat.x, z = flat.z
+  const diverted = abs(x - s.ax - (s.bx - s.ax) * u) + abs(z - s.az - (s.bz - s.az) * u) > .00001
+  const lo = max(0, local - .05), hi = min(s.duration, local + .05)
+  place(s, progress(s, lo), parked)
   const bx = flat.x, bz = flat.z
-  flatState(plan, index, i, hi, flat)
-  if (parked?.length) {
-    passParked(flat, seg, i, parked)
-    if ((abs(x - originalX) + abs(z - originalZ) > .00001) && (out.curl === 1 || out.trot > 0) && abs(flat.x - bx) + abs(flat.z - bz) > .0001) {
-      yaw = out.yaw = turnTo(yaw, heading(flat.x - bx, flat.z - bz), max(out.trot, out.curl))
-    }
-  }
-  out.speed = hi > lo ? sqrt((flat.x - bx) ** 2 + (flat.z - bz) ** 2) / (hi - lo) : 0
-  out.y = ground(x, z)
+  place(s, progress(s, hi), parked)
+  const vx = flat.x - bx, vz = flat.z - bz
+  out.speed = sqrt(vx * vx + vz * vz) / (hi - lo)
+  out.x = x; out.z = z; out.y = ground(x, z)
+  out.segment = index; out.activity = act
+  out.curl = rolling ? ease(min(local, left) / (ARES.furl - .15)) : act === Activity.Nap ? hold : 0
+  out.piled = act === Activity.Nap ? hold : 0
+  out.roll = TAU * s.turns * u
+  out.stride = TAU * sqrt((s.bx - s.ax) ** 2 + (s.bz - s.az) ** 2) * u / .42
+  out.trot = moving && !rolling ? ease(min(local - ARES.turn, left) / .4) : 0
+  if (diverted && abs(vx) + abs(vz) > .0001) yaw = turnTo(yaw, heading(vx, vz), max(out.curl, out.trot))
+  const { curiosity, playfulness, boldness } = personality
+  const beat = local * (.65 + curiosity * .55) + i * 1.7
+  const rim = act === Activity.Rim ? ease((local - ARES.turn) / .45) * ease(left / .4) : 0
+  out.yaw = yaw + rim * (.08 + .12 * playfulness) * sin(local * 12)
   out.slope = tumblerSlope(out, ground)
-  // Looking about: a slow sweep with holds, each on its own beat.
-  const beat = local * .9 + i * 1.7
-  out.lookYaw = .6 * sin(beat) * ease(abs(sin(beat * .5)) * 2.2) * look
-  out.lookPitch = (.1 + .14 * sin(beat * .63 + i)) * look
-  if (gaze && out.curl < .6) {
+  const watch = act === Activity.Watch ? hold : 0
+  out.stand = watch * (.65 + .35 * curiosity) + rim * (.36 + .19 * sin(local * 12))
+  out.lounge = act === Activity.Lounge ? hold : 0
+  const dig = act === Activity.Dig ? hold : 0
+  const sniff = act === Activity.Forage ? hold : 0
+  out.lookYaw = .6 * sin(beat) * (watch + .52 * out.lounge) + .24 * sin(beat * 3) * (dig + sniff)
+  out.lookPitch = (.1 + .14 * sin(beat * .63 + i)) * watch + .17 * rim
+    - (.32 + .09 * sin(beat * 10)) * dig - (.22 + .1 * sin(beat * 4)) * sniff
+  // A visitor has to catch this particular animal's attention. Only the most curious sleepers peek.
+  out.peek = gaze && act === Activity.Nap && curiosity > .66 && min(local, left) > 2
+    ? ease((10 - Math.hypot(gaze.x - x, gaze.z - z)) / 6) * ease(2 * sin(beat) - 1) : 0
+  if (gaze && !rolling && act !== Activity.Nap && act !== Activity.Rim) {
     const dx = gaze.x - x, dz = gaze.z - z
-    const want = atan2(sin(heading(dx, dz) - yaw), cos(heading(dx, dz) - yaw))
-    const heed = max(look, 1 - out.trot) * (1 - out.curl)
-    // The model looks right for positive yaw, and right is a turn toward negative heading.
-    out.lookYaw += (max(-.75, min(.75, -want)) - out.lookYaw) * heed
+    const interest = ease((15 + 30 * curiosity - sqrt(dx * dx + dz * dz)) / 9)
+      * ease(.58 + .7 * sin(t * (.39 + .2 * boldness) + i * 2.1))
+    const want = heading(dx, dz) - yaw
+    const heed = interest * (1 - .88 * out.trot) * (1 - .7 * dig)
+    out.lookYaw += (max(-.75, min(.75, -atan2(sin(want), cos(want)))) - out.lookYaw) * heed
     out.lookPitch += (.12 - out.lookPitch) * heed
   }
-  // A ball at rest in the pile may open enough to put its nose out.
-  out.peek = gaze && out.piled > .5 && seg.kind === 'pile' ? 1 : 0
   const wink = mod(t + i * 1.9, 4.3 + .4 * i)
-  out.blink = wink < .16 ? sin(PI * wink / .16) : 0
+  out.blink = max(wink < .16 ? sin(PI * wink / .16) : 0, out.lounge * (.5 + .45 * sin(beat)))
   return out
 }
 
@@ -222,16 +180,11 @@ const spot = { x: 0, z: 0, draft: 0 }
 
 /** Where skimmer `j` is over the ground, before the height is known. */
 function skimmerSpot(plan: AresPlan, j: number, t: number, night: number, out: typeof spot, ride?: Escort) {
-  const index = segmentAt(plan, t), at = mod(t, plan.cycle)
-  const seg = plan.segments[index], me = plan.skimmers[j]
-  const anchor = flatState(plan, index, TUMBLERS, at, flat)
-  const gx = anchor.x, gz = anchor.z
-  // In behind a rolling line, out again before it stops.
-  let draft = 0
-  if (seg.kind === 'roll') {
-    const local = anchor.local
-    draft = ease((local - ARES.furl) / 3.5) * ease((ARES.furl + seg.travel - local) / 3)
-  }
+  const scout = plan.routines[0], at = mod(t + scout.offset, scout.period)
+  const seg = scout.legs[legAt(scout, at)], me = plan.skimmers[j]
+  const local = at - seg.start, u = progress(seg, local)
+  const gx = seg.ax + (seg.bx - seg.ax) * u, gz = seg.az + (seg.bz - seg.az) * u
+  const draft = seg.turns ? ease((local - ARES.furl) / 3.5) * ease((ARES.furl + seg.travel - local) / 3) : 0
   const angle = me.rate * t + me.phase
   const r = me.radius + me.swell * sin(.071 * t + j * 2.3)
   const ax = r * cos(angle), az = r * sin(angle)
@@ -336,6 +289,6 @@ export function skimmerPose(plan: AresPlan, j: number, t: number, hour: number, 
 /** How many whole seconds of the round a tumbler spends as a ball, for tools. */
 export function rollingShare(plan: AresPlan): number {
   let rolling = 0
-  for (const seg of plan.segments) if (seg.kind === 'roll') rolling += seg.travel
+  for (const seg of plan.routines[0].legs) if (seg.turns) rolling += seg.travel
   return floor(rolling) / plan.cycle
 }

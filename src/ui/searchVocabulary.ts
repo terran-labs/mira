@@ -190,6 +190,7 @@ const settings: Record<string, string> = {
   'world.grottos': 'cave tunnel cavern grotto underground',
   'world.spaceBases': 'station outpost ramps bridge jumps',
   'world.gravity': 'weight moon gravity floating fall',
+  'world.atmosphere': 'air density vacuum mars earth thick wings lift drag flight',
   'world.seed': 'generate terrain random world generation',
   'world.seaKind': 'water lava magma ocean',
   'map.show': 'radar minimap mini map navigation gps',

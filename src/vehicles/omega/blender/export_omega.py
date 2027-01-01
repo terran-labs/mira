@@ -40,7 +40,6 @@ REQUIRED_ANCHORS = REAR_SHIFT_MARKERS | {
     "rearGlassTrack",
 } | {f"{lamp}{side}" for lamp in ("headLamp", "headLens", "fogLamp") for side in SIDES}
 SCREEN = "dash__screen__driver"
-LIMIT = 250 * 1024
 TOTAL_LIMIT = round(1.2 * 1024 * 1024)
 MESHOPT = "EXT_meshopt_compression"
 QUANTIZED = "KHR_mesh_quantization"
@@ -187,10 +186,9 @@ def validate(path, expected_names):
         visit(root)
     if seen != expected_names:
         raise ValueError(f"{path.name}: lost named meshes {sorted(expected_names - seen)}")
-    size = path.stat().st_size
-    if size > LIMIT:
-        raise ValueError(f"{path.name}: {size} B exceeds the {LIMIT} B limit")
-    print(f"{path.name}: {triangles} exported triangles, {size} B", flush=True)
+    gate = Path(__file__).resolve().parents[4] / "tools" / "check-shipped-assets.mjs"
+    subprocess.run(["node", str(gate), "--vehicle", str(path)], check=True)
+    print(f"{path.name}: {triangles} exported triangles", flush=True)
 
 
 def main():

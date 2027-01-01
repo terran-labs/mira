@@ -20,7 +20,7 @@ export type WildlifeMarkKind = 'deer' | 'goat' | 'bear' | 'elk' | 'seal' | 'yeti
   | 'beluga'
   | 'golden-trout'
   | 'walrus'
-  | 'dust-skimmer' | 'rust-tumbler'
+  | 'rust-tumbler'
 
 export interface WildlifeMark {
   x: number

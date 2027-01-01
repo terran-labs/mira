@@ -8,14 +8,17 @@ import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMar
 import { guardBodies } from '../../creatures/volcanicFauna/guards'
 import type { Circle } from './geckoSites'
 
+// Floor seats, shoulder riders, column climbers and the sampled roof.
+export const MAX_CROWD = 72
+
 /** Contact and avoidance stay active off camera, even when the coat is culled. */
-export function geckoResident(x: number, y: number, z: number, scale = 1) {
+export function geckoResident(x: number, y: number, z: number, scale = 1, audience?: Circle) {
   const root = new T.Group()
   root.position.set(x,y,z)
   const radius = .94*scale
   root.visible = false
-  // `gone`: its band or its tree has left ground a player shaped. Nothing meets it, counts it or bumps into it.
-  return { root, gone: false, welcome: 0, close: undefined as WorldPerson | undefined, bounds: { radius, offsetX: 0, offsetY: .17*scale,
+  // A culled dancer has no active shield. Its seat still counts for visitors.
+  return { root, audience, gone: false, welcome: 0, close: undefined as WorldPerson | undefined, bounds: { radius, offsetX: 0, offsetY: .17*scale,
     rx: radius, ry: .49*scale, rz: .72*scale } }
 }
 export type Resident = ReturnType<typeof geckoResident>
@@ -30,10 +33,10 @@ export function geckoWildlife(game: Game | undefined, residents: Resident[], sit
   const bins = new Map<number,WorldPerson[]>(), moving: WorldPerson[] = []
   const unregister = registerWildlifeSource(visit => {
     if (!faunaRange.value) return
-    for (const { root, bounds, gone } of residents) {
-      if (gone) continue
+    for (const { root, bounds, gone, audience } of residents) {
+      if (audience ? audience.gone : gone) continue
       const p = root.position
-      visit(p.x,p.y+bounds.offsetY,p.z,bounds.radius,2,'mire-gecko','Mire geckos',true,8)
+      visit(p.x,p.y+bounds.offsetY,p.z,bounds.radius,2,'mire-gecko','Mire geckos',true,audience?.tidal ? 12 : 8)
     }
   })
   // One mark per gig keeps five icons from overlapping at driving scale.
@@ -57,7 +60,12 @@ export function geckoWildlife(game: Game | undefined, residents: Resident[], sit
           bin.push(v)
         }
       }
-      for (const r of residents) {
+      for (let i=0;i<residents.length;i++) {
+        const r=residents[i]
+        if (fields && !r.gone) {
+          fields.actors[i].radius=r.bounds.radius
+          fields.actors[i].sweepSeconds=dt<.025 ? 1/60 : 1/30
+        }
         r.root.visible = false
         r.welcome = Math.max(0,r.welcome-dt*2)
         const last = r.close

@@ -24,7 +24,7 @@
 .mira-shell [hidden], .touch-controls[hidden], .mira-advanced[hidden] { display: none !important; }
 .has-game-shell { overscroll-behavior: none; }
 .has-game-shell #hud { display: none; }
-.mira-shell :is(.world-inspector, .lobby-settings, .wi-cards, .wi-body, .lobby-panels, .modal-card, .lobby-sheet, dialog, [role="dialog"]) { touch-action: pan-y; }
+.mira-shell :is(.world-inspector, .world-finder, .finder-scroll, .lobby-settings, .wi-cards, .wi-body, .lobby-panels, .modal-card, .lobby-sheet, dialog, [role="dialog"]) { touch-action: pan-y; }
 .shell-overlay { position: fixed; inset: 0; z-index: 30; display: flex; padding: max(12px, env(safe-area-inset-top)) 24px max(12px, env(safe-area-inset-bottom)); background: var(--s3-space); overflow: hidden; touch-action: pan-y; perspective: 1500px; }
 /* Everything in the lobby hangs on one stage that leans a degree or two toward the pointer. */
 .lobby-stage { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; align-items: center; flex-direction: column; transform: rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg)); transition: transform .7s cubic-bezier(.2,.7,.2,1); }
@@ -204,7 +204,7 @@ html[data-focus-by="pointer"] .mira-shell .lobby-gear-dock {
 .spawn-help small:empty { display: none; }
 /* Touch: one slim line between the vehicle and the thumb controls. */
 .has-touch .spawn-help { left: 50%; right: auto; bottom: calc(max(30px,env(safe-area-inset-bottom)) + 160px); transform: translateX(-50%); max-width: calc(100% - 24px); padding: 5px 12px; white-space: nowrap; }
-.mira-shell:not(.is-playing) .spawn-help { display: none; }
+.mira-shell:not(.is-playing, [data-hud-ready]) .spawn-help { display: none; }
 /* The loading veil is in index.html. LoadingScreen's polite live region: the plain loading phase, for screen readers only. */
 .mira-loading { position: fixed; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .mira-loading[hidden] { display: none; }
@@ -218,7 +218,7 @@ html[data-focus-by="pointer"] .mira-shell .lobby-gear-dock {
    ticks on .shell-minimap-ring), never as a property inherited from the map. */
 .shell-minimap canvas { will-change: transform; }
 .shell-minimap span { position: absolute; top: 0; left: 5px; color: white; font-size: 12px; text-shadow: 0 1px 2px black; }
-.mira-shell:not(.is-playing) .shell-minimap { display: none; }
+.mira-shell:not(.is-playing, [data-hud-ready]) .shell-minimap { display: none; }
 .shell-minimap[hidden] { display: none !important; }
 @media (max-width: 700px) { .shell-minimap { right: 12px; top: 190px; bottom: auto; width: 110px; height: 110px; } .mira-shell.is-playing .shell-toast { left: 12px; top: 112px; transform: none; width: calc(100% - 146px); font-size: 13px; padding: 6px 10px; text-align: left; } }
 

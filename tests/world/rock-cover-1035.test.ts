@@ -5,9 +5,9 @@ import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { terrainCavityAO } from '../../shared/previewParams'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
-import { FLORA, type LayerSpec } from '../../src/world/terrain/flora'
+import { FIRE_BANK_FLOW, FLORA, type LayerSpec } from '../../src/world/terrain/flora'
 import type { TerrainData } from '../../src/world/terrain/generate'
-import { GroundCover, coverRockThreshold } from '../../src/world/terrain/groundcover'
+import { GroundCover, coverRockThreshold, flowAt } from '../../src/world/terrain/groundcover'
 import { inlandWaterFor, terrainBlendWidth } from '../../src/world/terrain/material'
 import { zoneTalusAmount, zoneTint } from '../../src/world/terrain/elevationZonesShader'
 import { pbrRocksActive } from '../../src/world/terrain/pbrTerrainPacks'
@@ -16,7 +16,7 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
 import { wrapCoord } from '../../shared/wrap'
 import { ROOT_SOIL } from '../../src/world/terrain/regionalGeology'
-import { volcanicSoilShareAt } from '../../src/world/terrain/surface'
+import { FIRE_DRAWN_SOIL, fireDrawnSoilAt, permitsRoot, volcanicSoilShareAt } from '../../src/world/terrain/surface'
 import { sharedTerrain } from './sharedTerrain'
 
 interface PlantedLayer {
@@ -45,7 +45,9 @@ function whereRockMeetsSoil(data: TerrainData, rock: RockField, sea: number): { 
     const bin = Math.floor((z + data.size / 2) / box) * across + Math.floor((x + data.size / 2) / box)
     const share = rock(x, y, z, sea)
     if (share >= coverRockThreshold.value) rocky[bin]++
-    else if (share < 0.1) soil[bin]++
+    // Wild Fire groundcover needs a warm bank as well as drawn loam.
+    else if (share < 0.1 && (data.settings.look !== 0 ||
+      (flowAt(sampler, x, z, y - sea) > FIRE_BANK_FLOW && permitsRoot(sampler, x, z, y)))) soil[bin]++
   }
   let best = 0
   for (let i = 1; i < rocky.length; i++) if (Math.min(rocky[i], soil[i]) > Math.min(rocky[best], soil[best])) best = i
@@ -80,7 +82,7 @@ it.each(worlds)('grass and flowers never grow out of ground drawn as rock: $name
     useF16: false, shift: { x: 0, y: 0 }, lakes: inlandWaterFor(data, sea, worldSeaKind.value),
     talus: zoneTalusAmount.value * (0.5 + 0.5 * zoneTint.value),
   }
-  // Plants that place themselves on the dark volcanic rock are kept off cliffs only.
+  // Plants with their own basalt rule still have to clear the cliffs.
   const rock = terrainRockField(data, options), cliff = terrainRockField(data, { ...options, basalt: false })
   const spot = whereRockMeetsSoil(data, rock, sea)
   expect(spot.both, 'the world has a place to test').toBeGreaterThan(0)
@@ -99,7 +101,9 @@ it.each(worlds)('grass and flowers never grow out of ground drawn as rock: $name
       const drawn = spec.ownRockRule ? cliff : rock
       for (let i = 0; i < activeCount; i++) {
         const j = activeSlots[i] * 3
-        if (drawn(slotOrigin[j], slotOrigin[j + 1], slotOrigin[j + 2], sea) >= coverRockThreshold.value) onRock++
+        const x = slotOrigin[j], y = slotOrigin[j + 1], z = slotOrigin[j + 2]
+        const bareGlass = data.settings.look === 0 && fireDrawnSoilAt(sampler, x, z, y) < FIRE_DRAWN_SOIL
+        if (drawn(x, y, z, sea) >= coverRockThreshold.value || bareGlass) onRock++
       }
     }
     expect(plants).toBeGreaterThan(0)

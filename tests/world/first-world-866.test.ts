@@ -3,14 +3,21 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { params, worldSeed } from '../../shared/params'
 import type { Game, System } from '../../src/core/Game'
 import { startupTiming } from '../../src/core/diagnostics'
+import { freshLanding } from '../../src/core/entryWorld'
 import { emptyInput } from '../../src/core/Input'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import type { SliceStep } from '../../src/core/sliced'
 import { canonicalNameSeed, canonicalSeed } from '../../src/core/publicWorlds'
 import { applyPlanet, currentPlanet } from '../../src/world/planets'
 import { createTerrain, terrainSteps } from '../../src/world'
-import type { BootGround } from '../../src/world/terrain/bootTerrain'
+import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
+import { terrainKey, type BootGround } from '../../src/world/terrain/bootTerrain'
+import { CaveGlowWorms } from '../../src/world/terrain/caves/glowWorms/CaveGlowWorms'
 import { FirstWorld } from '../../src/world/terrain/firstWorld'
+import { sealSeam } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { LONG_SWEEPS, sweepName } from '../longSweeps'
+import { sharedTerrain } from './sharedTerrain'
 
 /**
  * The first world is built in pieces behind a lobby that can already be used (#866). What a player
@@ -63,11 +70,11 @@ afterEach(() => {
 })
 
 describe('an entry before the first world is ready', () => {
-  function open(planet = 'volcanic', seed = 4711) {
+  function open(planet = 'volcanic', seed = 4711, fetchGround?: () => void) {
     vi.stubGlobal('Worker', FakeWorker)
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     applyPlanet(planet, seed, { nameSeed: 9, source: 'preset' })
-    return new FirstWorld()
+    return new FirstWorld(false, fetchGround)
   }
 
   it.each(['before', 'after'])('records ground delivered %s the build asked for it', async order => {
@@ -109,6 +116,29 @@ describe('an entry before the first world is ready', () => {
     expect(await world).toMatchObject({ planet: 'archipelago', groundFor: canonicalSeed('archipelago') })
   })
 
+  it('posts the selected Fire before another frame and releases a preview waiting on a module', async () => {
+    const first = open('ice'), worker = latest(), seed = canonicalSeed('volcanic')
+    const dropped = vi.fn(), stale = vi.fn()
+    let pause!: () => void
+    const paused = new Promise<void>(resolve => { pause = resolve })
+    const world = first.build({} as Game, function* (_, building, ground) {
+      if (building === seed) return ground?.result?.data
+      try {
+        pause()
+        yield new Promise<void>(() => {})
+        stale()
+      } finally { dropped() }
+    })
+    worker.answer()
+    await paused
+    first.choose(tap('volcanic'))
+    expect(worker.posted.at(-1)).toMatchObject({ seed, flight: true })
+    worker.answer()
+    expect(await world).toMatchObject({ madeFor: seed })
+    expect(dropped).toHaveBeenCalledOnce()
+    expect(stale).not.toHaveBeenCalled()
+  })
+
   it('a tap while the world is going up takes it down first, and keeps the idle worker', async () => {
     const first = open(), { log, steps } = builder()
     const world = first.build({} as Game, steps)
@@ -144,6 +174,31 @@ describe('an entry before the first world is ready', () => {
     expect(FakeWorker.made).toHaveLength(1)
   })
 
+  it('fetches the ground photographs of the tapped world from the tap on, and none for a world only on show (#926)', async () => {
+    const asked: string[] = []
+    const first = open('volcanic', 4711, () => { asked.push(currentPlanet().id) }), { log, steps } = builder()
+    const world = first.build({} as Game, steps)
+    latest().answer()
+    await vi.waitFor(() => expect(log.begun).toHaveLength(1))
+    expect(asked).toEqual([])
+    first.choose(tap('archipelago'))
+    expect(asked).toEqual(['archipelago'])
+    latest().answer()
+    await world
+    expect(asked).toEqual(['archipelago'])
+  })
+
+  it('asks again once the device has said how many textures it gives, for a tap or a reload that came before (#926)', async () => {
+    const asked: string[] = []
+    const first = open('volcanic', 4711, () => { asked.push(currentPlanet().id) }), { steps } = builder()
+    first.hurry()
+    expect(asked).toEqual([])
+    const world = first.build({} as Game, steps)
+    expect(asked).toEqual(['volcanic'])
+    latest().answer()
+    await world
+  })
+
   it('a world setting changed in the lobby is in the world that opens', async () => {
     const first = open(), { steps } = builder()
     const world = first.build({} as Game, steps)
@@ -171,6 +226,27 @@ describe('an entry before the first world is ready', () => {
     expect(await world).toMatchObject({ planet: 'volcanic', seed: 4711, groundFor: undefined })
     expect(startupTiming.initialTerrainReadyMs).toBeUndefined()
     expect(startupTiming.initialTerrainWaitStartMs).toBeUndefined()
+  })
+
+  it.each([
+    ['ares', 'seed=5&autoplay=1', false, true],
+    ['ares', 'autoplay=1', true, false],
+    ['ares', 'meet=cyber&seed=5&autoplay=1', false, false],
+    ['ares', 'room=crew&autoplay=1', false, false],
+    ['ares', 'world=ares.5&autoplay=1', false, false],
+    ['archipelago', 'seed=5&autoplay=1', false, false],
+  ] as const)('builds the same roads on %s with %s and saved pose %s regardless of the arrival', async (planet, link, saved, canyon) => {
+    vi.stubGlobal('Worker', FakeWorker)
+    applyPlanet(planet, 5, { nameSeed: 9, source: 'preset' })
+    const query = new URLSearchParams(link)
+    expect(planet === 'ares' && !query.has('meet') && freshLanding(query, saved)).toBe(canyon)
+    const first = new FirstWorld(true)
+    const world = first.build({} as Game, builder().steps)
+    if (planet === 'ares') {
+      expect(latest()?.posted[0]).toMatchObject({ seed: 5, arrivalSea: expect.any(Number) })
+      latest().answer()
+    } else expect(FakeWorker.made).toHaveLength(0)
+    expect((await world).groundFor).toBe(planet === 'ares' ? 5 : undefined)
   })
 
   it('a page that starts play by itself makes the world it is set to, and leaves the worker to later ones', async () => {
@@ -215,6 +291,26 @@ describe('the world built in pieces', () => {
     } as unknown as Game
     return { game, systems }
   }
+  it('keeps the Rift landing and the colony when the first terrain worker fails', async () => {
+    vi.stubGlobal('Worker', FakeWorker)
+    applyPlanet('ares', 102488, { nameSeed: canonicalNameSeed('ares'), source: 'preset', fresh: true })
+    const first = new FirstWorld(true)
+    latest().fail()
+    vi.stubGlobal('Worker', undefined)
+    const { game } = stage()
+    const terrain = await first.build(game, ProceduralTerrain.build)
+    try {
+      const { riftLanding, riftTraffic } = terrain.data.timings
+      console.log('Rift fallback planning (ms)', { landing: riftLanding, roadsAndTown: riftTraffic, total: riftLanding + riftTraffic })
+      expect(terrain.data.riftStart).toBeDefined()
+      expect(terrain.data.riftTraffic?.town).toMatchObject({ x: -588, z: -736 })
+      expect(terrain.data.riftTraffic?.port).toMatchObject({ x: -656, z: 564 })
+    } finally {
+      terrain.dispose()
+      game.world.free()
+    }
+  }, 30_000)
+
   const digest = (values: ArrayLike<number>) => {
     const bits = values instanceof Float32Array ? new Uint32Array(values.buffer, values.byteOffset, values.length) : values
     let h = 2166136261
@@ -242,8 +338,25 @@ describe('the world built in pieces', () => {
     return { drawn, solid, systems: systems.map(s => s.constructor.name) }
   }
 
+  const cleanup = ({ game, systems }: ReturnType<typeof stage>) => {
+    for (const s of [...systems]) s.dispose?.()
+    systems.length = 0
+    game.world.free()
+  }
+  const bootOf = (seed: number): BootGround => {
+    const settings = currentTerrainSettings()
+    const data = structuredClone(sharedTerrain(seed, settings))
+    const seam = sealSeam(data)
+    return { key: terrainKey(seed, settings), worker: null, result: { data, seam, ms: 0 } }
+  }
+
+  // Volcanic, alpine, ice and swamp cover every unique mid-build drop system (early, caverns,
+  // outcroppings, goats, residents, herd, gardeners, late). The remaining three biomes run in
+  // `npm run test:sweeps` (#1570).
+  const CORE_PLANETS = new Set(['volcanic', 'alpine', 'ice', 'swamp'])
   for (const id of ['volcanic', 'alpine', 'archipelago', 'ice', 'swamp', 'badlands', 'desert']) {
-    it(`${id}: is the world built at once, and leaves nothing when it is dropped`, () => {
+    const inSweep = !CORE_PLANETS.has(id)
+    it.runIf(LONG_SWEEPS || !inSweep)(sweepName(inSweep, `${id}: is the world built at once, and leaves nothing when it is dropped`), () => {
       // Animals stand where the room clock puts them.
       vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 24, 20))
       // The caverns are cut by the clock: a clock that moves by one at each look cuts them the same way on every machine and every time.
@@ -251,48 +364,81 @@ describe('the world built in pieces', () => {
       vi.spyOn(performance, 'now').mockImplementation(() => ++looks)
       applyPlanet(id, canonicalSeed(id), { nameSeed: canonicalNameSeed(id), source: 'preset', fresh: id === 'alpine' })
       params.set('world.spaceBases', 2)
+      const useBoot = id !== 'volcanic'
       const whole = stage()
-      createTerrain(whole.game, worldSeed.value)
-      const expected = contents(whole)
-
       const pieces = stage()
-      const job = terrainSteps(pieces.game, worldSeed.value)
-      // The last system finished before each step.
-      const after: string[] = []
-      const flock = (at: ReturnType<typeof stage>) => at.game.scene.children.find(o => o.name === 'Mountain goats')
-      /** One goat of the band is made, and the others are not. */
-      let goats = 0
-      while (!job.next().done) {
-        after.push(pieces.systems[pieces.systems.length - 1]?.constructor.name ?? '')
-        if (!goats && flock(pieces)) goats = after.length
-      }
-      const count = after.length
-      expect(count).toBeGreaterThan(30)
-      const got = contents(pieces)
-      expect(got.systems).toEqual(expected.systems)
-      expect(got.solid).toEqual(expected.solid)
-      expect(got.drawn).toEqual(expected.drawn)
+      let wholeTerrain: { dispose?(): void } | undefined
+      let piecesTerrain: { dispose?(): void } | undefined
+      try {
+        wholeTerrain = useBoot ? new ProceduralTerrain(whole.game, worldSeed.value, bootOf(worldSeed.value)) : createTerrain(whole.game, worldSeed.value)
+        const expected = contents(whole)
 
-      // A tap can take the world down at any piece: early and late, and halfway through a system that
-      // is not yet the game's, with some of its meshes and colliders made (the caverns, the outcroppings, an ice world's Yetis and bears, the marsh's gardeners after its herd).
-      const halfway = (previous: string) => {
-        const first = after.indexOf(previous), last = after.lastIndexOf(previous)
-        expect(last - first, `steps after ${previous}`).toBeGreaterThan(1)
-        return Math.ceil((first + last) / 2) + 1
-      }
-      const drops = { early: Math.ceil(count * 0.15), caverns: halfway('NaturalArches'), ...(id === 'alpine' ? { outcroppings: halfway('MoonMarker'), goats } : {}), ...(id === 'ice' ? { residents: halfway('GlacialFlora') } : {}), ...(id === 'volcanic' || id === 'swamp' || id === 'badlands' ? { herd: count - 4 } : id === 'desert' ? { herd: count - 2 } : {}), ...(id === 'swamp' ? { gardeners: count - 1 } : {}), late: Math.ceil(count * 0.9) }
-      for (const [at, steps] of Object.entries(drops)) {
-        const partial = stage()
-        const dropped = terrainSteps(partial.game, worldSeed.value)
-        for (let i = 0; i < steps; i++) dropped.next()
-        if (at === 'caverns') expect(partial.systems[partial.systems.length - 1].constructor.name).toBe('NaturalArches')
-        if (at === 'residents') expect(partial.systems[partial.systems.length - 1].constructor.name).toBe('GlacialFlora')
-        if (at === 'goats') expect(flock(partial)?.children.filter(o => o.children.length).length, 'goats made').toBe(1)
-        if (at === 'outcroppings') expect(partial.systems[partial.systems.length - 1].constructor.name).toBe('MoonMarker')
-        if (at === 'herd' || at === 'gardeners') expect(partial.game.scene.children.some(o => /^(Volcanic|Mire|Drylands) wildlife$/.test(o.name))).toBe(true)
-        dropped.return(undefined as never)
-        const left = contents(partial)
-        expect({ at, systems: left.systems, solid: left.solid, drawn: left.drawn.slice(1) }).toEqual({ at, systems: [], solid: [], drawn: [] })
+        const job = terrainSteps(pieces.game, worldSeed.value, useBoot ? bootOf(worldSeed.value) : undefined)
+        // The last system finished before each step.
+        const after: string[] = []
+        const flock = (at: ReturnType<typeof stage>) => at.game.scene.children.find(o => o.name === 'Mountain goats')
+        /** One goat of the band is made, and the others are not. */
+        let goats = 0
+        for (;;) {
+          const step = job.next()
+          if (step.done) { piecesTerrain = step.value; break }
+          after.push(pieces.systems[pieces.systems.length - 1]?.constructor.name ?? '')
+          if (!goats && flock(pieces)) goats = after.length
+        }
+        const count = after.length
+        expect(count).toBeGreaterThan(30)
+        const got = contents(pieces)
+        expect(got.systems).toEqual(expected.systems)
+        expect(got.solid).toEqual(expected.solid)
+        expect(got.drawn).toEqual(expected.drawn)
+
+        // A tap can take the world down at any piece: early and late, and halfway through a system that
+        // is not yet the game's, with some of its meshes and colliders made (the caverns, the outcroppings, an ice world's Yetis and bears, the marsh's gardeners after its herd).
+        const halfway = (previous: string) => {
+          const first = after.indexOf(previous), last = after.lastIndexOf(previous)
+          expect(last - first, `steps after ${previous}`).toBeGreaterThan(1)
+          return Math.ceil((first + last) / 2) + 1
+        }
+        const drops: Record<string, number> = {
+          ...(id === 'volcanic' || LONG_SWEEPS ? { early: Math.ceil(count * 0.15), caverns: halfway('NaturalArches') } : {}),
+          ...(id === 'alpine' ? { outcroppings: halfway('MoonMarker'), goats } : {}),
+          ...(id === 'ice' ? { residents: halfway('GlacialFlora') } : {}),
+          ...(id === 'volcanic' || id === 'swamp' || id === 'badlands' ? { herd: count - 4 } : id === 'desert' ? { herd: count - 2 } : {}),
+          ...(id === 'swamp' ? { gardeners: count - 1 } : {}),
+          ...(id === 'alpine' || id === 'archipelago' || id === 'swamp' ? { glowworms: after.indexOf('CaveGlowWorms') + 1 } : {}),
+          late: Math.ceil(count * 0.9),
+        }
+        for (const [at, steps] of Object.entries(drops)) {
+          const partial = stage()
+          try {
+            const dropped = terrainSteps(partial.game, worldSeed.value, bootOf(worldSeed.value))
+            for (let i = 0; i < steps; i++) dropped.next()
+            if (at === 'caverns') expect(partial.systems[partial.systems.length - 1].constructor.name).toBe('NaturalArches')
+            if (at === 'residents') expect(partial.systems[partial.systems.length - 1].constructor.name).toBe('GlacialFlora')
+            if (at === 'goats') expect(flock(partial)?.children.filter(o => o.children.length).length, 'goats made').toBe(1)
+            if (at === 'outcroppings') expect(partial.systems[partial.systems.length - 1].constructor.name).toBe('MoonMarker')
+            if (at === 'herd' || at === 'gardeners') expect(partial.game.scene.children.some(o => /^(Volcanic|Mire|Drylands) wildlife$/.test(o.name))).toBe(true)
+            // The glow worms' two materials belong to no mesh yet: nothing in the scene could give them back.
+            const freed = vi.fn()
+            if (at === 'glowworms') {
+              const worms = partial.systems[partial.systems.length - 1]
+              expect(worms).toBeInstanceOf(CaveGlowWorms)
+              const { material, washMaterial } = worms as unknown as Record<'material' | 'washMaterial', THREE.Material>
+              for (const m of [material, washMaterial]) m.addEventListener('dispose', freed)
+            }
+            dropped.return(undefined as never)
+            expect(freed).toHaveBeenCalledTimes(at === 'glowworms' ? 2 : 0)
+            const left = contents(partial)
+            expect({ at, systems: left.systems, solid: left.solid, drawn: left.drawn.slice(1) }).toEqual({ at, systems: [], solid: [], drawn: [] })
+          } finally {
+            cleanup(partial)
+          }
+        }
+      } finally {
+        wholeTerrain?.dispose?.()
+        piecesTerrain?.dispose?.()
+        cleanup(whole)
+        cleanup(pieces)
       }
     }, 120_000)
   }

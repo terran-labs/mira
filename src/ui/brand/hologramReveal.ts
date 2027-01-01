@@ -100,10 +100,26 @@ type Scheduler = (work: (deadline?: IdleDeadline) => void) => void
  * the last shape. A newer shape also cancels the band in progress once some band is ready (the card
  * keeps the nearest), but never the first one, so a card always gets motion soon.
  */
-let active: { key: number; cancelled: boolean; encoding: boolean; releaseCanvases(): void } | undefined
+let active: { key: number; cancelled: boolean; encoding: boolean; releaseCanvases(): void; pause?(): void } | undefined
 let wanted: { key: number; schedule: Scheduler } | undefined
+let hologramPaused = false
+let resumeIdle: (() => void) | undefined
 /** Ready bands kept: this screen's card and one other shape (a rotated phone). Each is 7.6 MiB decoded. */
 const KEEP_BANDS = 2
+
+/** Pause lobby hologram background baking while playing so worker decodes and idle slices never run post-reveal (#1553). */
+export function setBannerHologramPaused(paused: boolean): void {
+  if (hologramPaused === paused) return
+  hologramPaused = paused
+  if (paused) {
+    active?.pause?.()
+    return
+  }
+  const resume = resumeIdle
+  resumeIdle = undefined
+  if (resume) resume()
+  startNext()
+}
 
 /** The band for a card this many logo heights tall: its own once generated, else the nearest ready one. */
 export function bannerHologramBand(ratio: number): BannerHologramBand | undefined {
@@ -147,7 +163,7 @@ function supersede(): void {
   startNext()
 }
 function startNext(): void {
-  if (active || !wanted) return
+  if (hologramPaused || active || !wanted) return
   const { key, schedule } = wanted
   wanted = undefined
   if (!bands.has(key)) generate(key, schedule)
@@ -174,6 +190,10 @@ function generateIdle(key: number, schedule: Scheduler): void {
   // A cancelled job's last scheduled slice finds it cancelled and does nothing.
   const step = (deadline?: IdleDeadline) => {
     if (job.cancelled) return
+    if (hologramPaused) {
+      resumeIdle = () => { if (!job.cancelled) schedule(step) }
+      return
+    }
     const until = performance.now() + SLICE_MS
     do {
       fillBandRow(spec, k, row, m.data, l.data, row * width * 4)
@@ -232,13 +252,23 @@ function generateInWorker(key: number, schedule: Scheduler): void {
   }
   let timer: ReturnType<typeof setTimeout> | undefined
   const stop = () => { if (timer !== undefined) clearTimeout(timer); timer = undefined; worker.onmessage = worker.onerror = worker.onmessageerror = null; worker.terminate() }
-  const job: NonNullable<typeof active> = { key, cancelled: false, encoding: false, releaseCanvases: stop }
+  const job: NonNullable<typeof active> = {
+    key, cancelled: false, encoding: false, releaseCanvases: stop,
+    pause: () => {
+      if (job.cancelled || job.encoding || active !== job) return
+      job.cancelled = true
+      stop()
+      active = undefined
+      wanted ??= { key, schedule }
+    },
+  }
   active = job
   // The worker gave up: the idle slices make this band instead, still the only one in flight.
   const fallBack = () => {
     stop(); workerBroken = true
     if (job.cancelled || active !== job) return
     active = undefined
+    if (hologramPaused) { wanted ??= { key, schedule }; return }
     generateIdle(key, schedule)
   }
   timer = setTimeout(fallBack, WORKER_LIMIT_MS)

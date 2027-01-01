@@ -167,6 +167,8 @@ export interface MeetAbout {
   /** A place chosen for looking at it: where the vehicle is put, where the lens stands and what it looks at. */
   view?: {
     entry: { x: number; z: number }; eye: Place; aim: Place
+    /** Open water beside the school, in order of the flanks visible on arrival. */
+    lanes?(arrival: number): readonly Place[]
     /** Optional field of view in degrees for a small subject on a wide screen. */
     fov?: number
     /** Frame these residents when others come and go. Parking still considers everyone. */
@@ -1306,10 +1308,16 @@ function ownSeat({ number, herds, settle, stand, alone, mine, spot, away, cars, 
   const seats: Seat[] = []
   // As they are now: something may have been set out there since they were given.
   const seat = (at: Seat) => { const y = at.of === number && free(at) ? firm(at) : NaN; if (Number.isFinite(y)) seats.push({ ...at, y }) }
+  const around = (centre: Place) => {
+    for (const at of groundPlaces(centre, SEAT_REACH, size)) if (at.number === number) {
+      const place = settle(at)
+      if (place) seat({ ...place, of: number })
+    }
+  }
   if (herds) herds.seats.forEach(seat)
   else {
     if (met.within !== undefined) hearingPlaces(met, met.within, away, ground, free, counted).forEach(seat)
-    for (const at of groundPlaces(from, SEAT_REACH, size)) if (at.number === number) { const place = settle(at); if (place) seat({ ...place, of: number }) }
+    around(from)
   }
   /** Its own lens wherever that goes with the animal, and where it stands for somebody who asked for less motion. */
   const eyes = pose ? [pose, ...(met.looks ?? []).filter((_, i) => i % JUDGED === 0).map(at => carried(pose, met, at, size)),
@@ -1377,7 +1385,19 @@ function ownSeat({ number, herds, settle, stand, alone, mine, spot, away, cars, 
     }
   }
   const best = open ?? clearest ?? places[0]
-  const first = shared ?? (best && seated(best, kept ? ', at their own place, since it is out of sight from where they stood' : ', at their own place', places))
+  const how = kept ? ', at their own place, since it is out of sight from where they stood' : ', at their own place'
+  const first = shared ?? (best && seated(best, how, places))
+  // Beyond the hearing ring, a place across the animal can be too far from the
+  // first visitor's lens but close to its own. Try this slot's ground pattern
+  // around the animal before parking out of sight. Keep the same lens limit.
+  if (!first && !herds && pose && met.within !== undefined) {
+    seats.length = 0
+    around(met)
+    for (const car of sorted(seats, Infinity)) {
+      const near = seated(car, how, places)
+      if (near.spot.pose) return { places, near, far: () => near }
+    }
+  }
   const farther = () => {
     const given = herds?.all ?? [], far = groundPlaces(from, SEAT_FAR, size).filter(at => at.number === number && free(at) && !given.some(one => off(one, at) < PLACE)).map(at => ({ x: at.x, y: firm(at), z: at.z, of: number })).filter(at => Number.isFinite(at.y)), [best] = sorted(far, Infinity)
     return best && seated(best, ', at their own place', [])
@@ -1802,37 +1822,13 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     // placed the cover asks again. Frame the middle of the first four
     // seconds of swimming so a fixed lens also sees the pair arrive.
     const first = ask(mine ? arrival + 2 : now + MEET_LATER) ?? here
-    const seats = yield* shorePlaces(about.pool, ground, lilies)
-    const free = (p: Place) => others.every(other => off(p, other) >= APART)
-    const index = number ?? 0, reserved = seats[index]
-    const keep = mine && seats.find(p => off(p, mine) < .5 && free(p))
-    const park = keep || (reserved && free(reserved) ? reserved : seats.slice(SEATS).find(free) ?? seats.find(free))
-    if (!park) return
-    const heading = Math.atan2(near(park.x - first.x), near(park.z - first.z))
-    const spot: MeetSpot = { ...park, heading, look: heading, distance: off(park, first), seen: false }
     const portrait = (aspect ?? MEET_ASPECT) < 1
-    const back = lilies ? (portrait ? 2.25 : 1.42) : portrait ? 6.1 : 2.95
+    // Come level with the nearest row of shrimp and the striped flanks.
+    // The heads of the archerfish are only centimetres below a bright
+    // reflection. Stay under it, including on a narrow screen.
+    const closeRow = animal === 'glow-shrimp' && portrait
+    const back = animal === 'glow-shrimp' ? (portrait ? 1.48 : 1.04) : lilies ? 1.28 : portrait ? 6.1 : 2.95
     const aim = first.y + (first.tall ?? 1) * .5
-    // Look down through the ripples in portrait so a bright reflection
-    // cannot hide the trio. Centre the view between lips and flower.
-    // Both fish take their turns on the room clock, at most 10 s apart.
-    if (portrait && animal === 'archerfish') {
-      const water = about.pool.water
-      const tx = first.x+.57*first.hx, tz = first.z+.57*first.hz
-      const span = Math.max(2.15,.98/(aspect ?? MEET_ASPECT))
-      for (const side of [1,-1]) {
-        const x = near(tx-side*first.hz*span), z = near(tz+side*first.hx*span)
-        const y = Math.max(water+1.90,ground.liquidHeightAt(x,z)+.28,ground.heightAt(x,z)+LINK_POSE_CLEAR)
-        const eye = {x,y,z}
-        if (!Number.isFinite(y) || y > water+2.4 || off(park,eye) < CROWD_LENS || off(park,eye) > LINK_POSE_FAR ||
-            others.some(p => off(p,eye) < CROWD_LENS) || ground.clear?.(x,z,LINK_POSE_GIRTH) === false ||
-            !sight(ground,eye,first,aim-first.y,LINK_POSE_GIRTH)) continue
-        spot.pose = { ...eye, yaw:Math.atan2(-side*first.hz,side*first.hx), pitch:Math.atan2(water+.18-y,span),
-          near:NEAR, still:1, fixed:true }
-        spot.seen = true
-        break
-      }
-    }
     // Look in from the calf's side first. Test the whole line to the
     // swimmer and keep the lens over the bed, clear of rocks and hulls.
     // It turns with her, so test her whole round too: from outside it the
@@ -1844,25 +1840,54 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
       return ground.liquidHeightAt(eye.x, eye.z) > bed + .8 && ground.clear?.(eye.x, eye.z, LINK_POSE_GIRTH) !== false
     })
     const angles = [portrait ? .9 : 1.3, portrait ? 1.3 : .94, 1.8, -.95, -1.5, .4, -2.3, 2.5, 0, Math.PI]
-    for (const angle of lilies ? angles : [...angles.filter(passes), ...angles]) {
-      if (spot.pose) break
-      const yaw = Math.atan2(first.hx, first.hz) + angle
-      const x = near(first.x + back * Math.sin(yaw)), z = near(first.z + back * Math.cos(yaw))
-      const surface = ground.liquidHeightAt(x, z)
-      const y = Math.max(ground.heightAt(x, z) + LINK_POSE_CLEAR + .22, lilies ? Math.min(aim - .04, surface - .34) : aim - .08)
-      const eye = { x, y, z }
-      if (!Number.isFinite(surface + y) || y > surface - .2 || ground.lavaAt(x, z) ||
-          off(park, eye) > LINK_POSE_FAR || off(park, eye) < CROWD_LENS ||
-          others.some(p => off(p, eye) < CROWD_LENS) || ground.clear?.(x, z, LINK_POSE_GIRTH) === false ||
-          !sight(ground, eye, first, aim - first.y, LINK_POSE_GIRTH)) continue
-      spot.pose = { ...eye, yaw, pitch: Math.atan2(aim - y, back), near: NEAR, still: 1, turn: { hx: first.hx, hz: first.hz } }
-      spot.seen = true
-      break
+    const bank = (seats: Place[]): MeetStart | undefined => {
+      const free = (p: Place) => others.every(other => off(p, other) >= APART)
+      const index = number ?? 0, reserved = seats[index]
+      const keep = mine && seats.find(p => off(p, mine) < .5 && free(p))
+      const park = keep || (reserved && free(reserved) ? reserved : seats.slice(SEATS).find(free) ?? seats.find(free))
+      if (!park) return
+      const heading = Math.atan2(near(park.x - first.x), near(park.z - first.z))
+      const spot: MeetSpot = { ...park, heading, look: heading, distance: off(park, first), seen: false }
+      // In portrait, look along the offset of the nearest stem so a
+      // feeding shrimp has room for its fan as well as its antennae.
+      const side = closeRow ? 1.26 : 1.42
+      for (const angle of lilies ? [side, -side, ...angles] : [...angles.filter(passes), ...angles]) {
+        if (spot.pose) break
+        const yaw = Math.atan2(first.hx, first.hz) + angle
+        const x = near(first.x + back * Math.sin(yaw)), z = near(first.z + back * Math.cos(yaw))
+        const surface = ground.liquidHeightAt(x, z)
+        const beside = animal === 'archerfish' ? aim - .36 : aim + .04
+        const y = Math.max(ground.heightAt(x, z) + LINK_POSE_CLEAR + .22, lilies ? Math.min(beside, surface - .34) : aim - .08)
+        const eye = { x, y, z }
+        if (!Number.isFinite(surface + y) || y > surface - .2 || ground.lavaAt(x, z) ||
+            off(park, eye) > LINK_POSE_FAR || off(park, eye) < CROWD_LENS ||
+            others.some(p => off(p, eye) < CROWD_LENS) || ground.clear?.(x, z, LINK_POSE_GIRTH) === false ||
+            !sight(ground, eye, first, aim - first.y, LINK_POSE_GIRTH)) continue
+        // The near row rises from the stems between bouts of grazing.
+        // Leave space above it when a trough pushes the lens down.
+        const pitch = Math.atan2(aim + (closeRow ? .09 : 0) - y, back)
+        spot.pose = { ...eye, yaw, pitch, near: NEAR, still: 1, turn: { hx: first.hx, hz: first.hz } }
+        if (lilies) {
+          spot.pose.under = true
+          spot.pose.fov = animal === 'glow-shrimp' ? 42 : 44
+          spot.pose.uprightFov = animal === 'glow-shrimp' ? 72 : 76
+        }
+        spot.seen = true
+        break
+      }
+      const beside = seats.filter(p => off(p, park) >= APART && free(p)).slice(0, 6).map(({ x, z }) => ({ x, z }))
+      if (lilies) return reply(first, spot, spot.pose ? 'under the lilies' : 'on the bank by the lilies', animal, about, beside)
+      return reply(first, spot, spot.pose ? 'underwater beside the manatees' : 'on the bank by the manatees', animal, about, beside)
     }
-    const beside = seats.filter(p => off(p, park) >= APART && free(p)).slice(0, 6).map(({ x, z }) => ({ x, z }))
-    if (lilies) return reply(first, spot, !spot.pose ? 'on the bank by the lilies'
-      : spot.pose.y > about.pool.water ? 'by the hanging flower' : 'under the lilies', animal, about, beside)
-    return reply(first, spot, spot.pose ? 'underwater beside the manatees' : 'on the bank by the manatees', animal, about, beside)
+    const pool = about.pool
+    // The first dry bay is also the first bay in the full seat list.
+    // Even if interrupted before that ring, the first visitor can open
+    // under the lilies without searching for everybody else's parking.
+    if (lilies && !number) soFar?.({
+      home, hour, wanders: false, found: false,
+      start: () => bank(drain(shorePlaces(pool, ground, true, true))) ?? late(),
+    })
+    return bank(yield* shorePlaces(pool, ground, lilies))
   }
   if (here.film) {
     const { film } = here, name = film.of ?? animal, from = mine ? arrival : now + MEET_LATER, first = ask(from, name) ?? here
@@ -1907,10 +1932,35 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
       // Prefer the reserved bay if it lets the animal reach a lone visitor.
       const inReach = here.within !== undefined && best.distance <= here.within &&
         herd.every(one => off(one, best) >= MEET_HERD)
-      if (number === undefined || !number && !cars.length && (!mine || inReach)) return reply(aim, best, 'where it is seen best from')
+      // Pick the lens only after allocating the usual dry bay. The
+      // visitor's angle must never change where friends can park.
+      const fromBay = (spot: MeetSpot, how = '', beside?: Seated['beside']) => {
+        const start = reply(aim, spot, 'where it is seen best from' + how, undefined, about, beside)
+        if (animal !== 'golden-trout' || !about.view?.lanes) return start
+        const shape = aspect ?? MEET_ASPECT, back = 2.95
+        for (const lane of about.view.lanes(arrival)) {
+          const x = near(lane.x - back * here.hx), z = near(lane.z - back * here.hz)
+          const surface = ground.liquidHeightAt(x, z)
+          const eye = { x, z, y: surface - .52 }
+          const centre = { ...lane, y: lane.y - .23 }
+          if (!Number.isFinite(surface) || ground.lavaAt(x, z) || eye.y < ground.heightAt(x, z) + LINK_POSE_CLEAR ||
+              off(spot, eye) < CROWD_LENS || off(spot, eye) > LINK_POSE_FAR || others.some(p => off(p, eye) < CROWD_LENS) ||
+              ground.clear?.(x, z, LINK_POSE_GIRTH) === false || !sight(ground, eye, centre, 0, LINK_POSE_GIRTH)) continue
+          // Allow both tips of the fins at either end of the 2 m run.
+          const angle = (ratio: number) => 360 / Math.PI * Math.atan(1.48 / (back * ratio))
+          start.pose = { ...eye, yaw: Math.atan2(-here.hx, -here.hz), pitch: Math.atan2(centre.y - eye.y, back),
+            fov: angle(shape >= 1 ? shape : MEET_ASPECT), uprightFov: Math.min(100, angle(shape < 1 ? shape : MEET_PHONE)),
+            near: NEAR, still: 1, fixed: true }
+          start.animal = centre
+          start.note = 'beside the trout' + how
+          break
+        }
+        return start
+      }
+      if (number === undefined || !number && !cars.length && (!mine || inReach)) return fromBay(best)
       const own = ownSeat({ met: { ...aim, hx: first.hx, hz: first.hz, herd }, its: about, firsts: [MEET_ASPECT, MEET_PHONE].flatMap(shape => { const one = meetView(about.view!, herd, ground, shape); return one ? [{ ...one, shape }] : [] }), alone: best.pose, number, settle, stand: [here, ...here.herd ?? []], mine, spot: best, away: MEET_BIG, cars: others, crowd: cars.length ? { cars, lenses: [] } : undefined, aspect: aspect ?? MEET_ASPECT, ground })
       const seat = own.near ?? own.far()
-      return seat ? reply(aim, seat.spot, `where it is seen best from${seat.how}`, undefined, about, seat.beside) : reply(aim, best, 'where it is seen best from')
+      return seat ? fromBay(seat.spot, seat.how, seat.beside) : fromBay(best)
     }
   }
   /** A calf beside a grown one is met by the grown one's lens, not by the one close to the ground. */

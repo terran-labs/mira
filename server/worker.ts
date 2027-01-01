@@ -1,4 +1,5 @@
 import { linkedWorld, invitePreview, type PreviewWorld } from './linkPreview'
+import { resolveVanityAlias } from '../shared/vanityAliases'
 import { worldName } from '../src/world/worldName'
 import { recipeIdForLook } from '../shared/recipes'
 import { createdPublicRoom, exactPublicBase, exactPublicRoom, isPublicWorldAttempt, MEET_ROOM_SOFT_CAP, type CreatedPublicWorld } from '../shared/publicRooms'
@@ -13,7 +14,7 @@ import { legalPage } from './legalPages'
  *
  * The Workers runtime types are declared minimally below rather than adding a dependency.
  */
-import { CLOSE_BUSY, CLOSE_RELEASE, CLOSE_ROOM_UNAVAILABLE, MAX_ROOM_PLAYERS, PROTOCOL_VERSION, parseJson, releaseOf, type PlayerInfo } from '../shared/protocol'
+import { CLOSE_BUSY, CLOSE_RELEASE, CLOSE_ROOM_UNAVAILABLE, MAX_ROOM_PLAYERS, PROTOCOL_VERSION, cleanKind, parseJson, releaseOf, type PlayerInfo } from '../shared/protocol'
 import {
   ASSIGN_PATIENCE_MS, ASSIGN_SLOW_MS, type AssignRequest, FLAG_TRUST_MS,
   isAnyPublicRoom, isPublicBase, isPublicRoom, OFF_CACHE_MS, plainRoomName, PUBLIC_BASE, PUBLIC_ROOM_HEADER, RELEASE_HEADER, releaseRoomId, UNNAMED_RELEASE,
@@ -37,7 +38,7 @@ import { CloudflareRealtime, voiceConfig } from './voiceProvider'
 import { createReportSender, type SendEmailBinding } from './report'
 import { roomName } from './util'
 import { channelOf, type Channel } from '../shared/channel'
-import { logError, logEvent, sha256Hex } from './log'
+import { logError, logEvent, roomTag, sha256Hex } from './log'
 import { cleanPublicWorldProposal, PUBLIC_WORLD_HEADER, PUBLIC_WORLD_STORAGE_PREFIX, PublicWorldClaims, publicWorldReservation, readPublicWorldHeader, type PublicWorldClaim } from './publicWorldCreation'
 
 interface DurableObjectId {}
@@ -186,6 +187,8 @@ interface Attachment {
   driving?: boolean
   /** The release this socket's client said it runs, as the Worker passed it on (#836). */
   rel?: string
+  /** The server release at upgrade, in case hello is refused after a wake. */
+  judged?: string
 }
 
 function attachmentChannel(att: Attachment | null): Channel | undefined {
@@ -346,9 +349,13 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     // everyone together.
     const current = await ownVersion(req, env)
     const theirs = releaseOf(url.searchParams.get('rel')) ?? UNNAMED_RELEASE
+    const refuse = (reason: string, code = CLOSE_ROOM_UNAVAILABLE) => {
+      logRefusal({ room: asked, rel: theirs, judged: current ?? undefined }, code, reason)
+      return socketRefusal(code, code === CLOSE_BUSY ? 'busy' : 'room unavailable')
+    }
     // On a public address, a deployment that cannot read its own release seats nobody: seating
     // everyone together there would put two builds on one world. The client tries again.
-    if (!current && publicHost(url.hostname)) return busy()
+    if (!current && publicHost(url.hostname)) return refuse('unknown_server_release', CLOSE_BUSY)
     // The room object is told both releases on every seat, and judges for itself (seatRefusal).
     if (current) headers.set(RELEASE_HEADER, `${theirs} ${current}`)
     const apart = current && theirs !== current ? theirs : null
@@ -357,16 +364,16 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const exactBase = exactPublicBase(asked)
     if (exactBase) {
       const exact = exactPublicRoom(asked)
-      if (!exact) return socketRefusal(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
+      if (!exact) return refuse('invalid_exact_address')
       if (createdPublicRoom(exact)) {
         const target = await publicWorldSocket(env, exact)
-        if (target === 'busy') return busy()
-        if (!target) return socketRefusal(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
+        if (target === 'busy') return refuse('world_directory_busy', CLOSE_BUSY)
+        if (!target) return refuse('created_world_not_found')
         headers.set(PUBLIC_WORLD_HEADER, JSON.stringify(target))
       } else if (exact !== exactBase && !apart) {
         const active = await publicRoomInUse(env, exact)
-        if (active === null) return busy()
-        if (!active) return socketRefusal(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
+        if (active === null) return refuse('occupancy_check_busy', CLOSE_BUSY)
+        if (!active) return refuse('numbered_room_inactive')
       }
       headers.set(PUBLIC_ROOM_HEADER, exact)
       return seatIn(exact)
@@ -385,7 +392,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     if (!apart && isPublicBase(name) && url.searchParams.get('assign') === '1' && env.PUBLIC_OVERFLOW === 'runtime') {
       const softCap = url.searchParams.get('meet') === '1' ? MEET_ROOM_SOFT_CAP : undefined
       const seat = await assignPublic(env, name, url.searchParams.get('prefer'), url.searchParams.get('full'), softCap)
-      if (seat === null) return busy()
+      if (seat === null) return refuse('assignment_busy', CLOSE_BUSY)
       if (seat !== name) {
         headers.set(PUBLIC_ROOM_HEADER, seat)
         return seatIn(seat)
@@ -451,8 +458,27 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     }
     return asset
   }
-  const result = await serveVersioned(req, url, env)
-  if ((url.pathname !== '/' && url.pathname !== '/index.html') || req.method !== 'GET' ||
+  const vanity = (req.method === 'GET' || req.method === 'HEAD') ? resolveVanityAlias(url.pathname) : null
+  // Only a single vehicle name on a Yeti invitation abbreviates ?vehicle=. Keep version pins intact.
+  if ((vanity || url.pathname === '/' || url.pathname === '/index.html') &&
+      (url.searchParams.get('meet') || vanity?.meet) === 'yeti' && url.searchParams.getAll('v').length === 1) {
+    const vehicle = cleanKind(url.searchParams.get('v'))
+    if (vehicle) {
+      url.searchParams.delete('v')
+      if (!url.searchParams.has('vehicle')) url.searchParams.set('vehicle', vehicle)
+      return Response.redirect(url.href, 302)
+    }
+  }
+  const result = vanity
+    ? await (() => {
+        const docUrl = new URL(url.href)
+        const direct = DIRECT.exec(url.pathname)
+        if (direct && !docUrl.searchParams.has('v')) docUrl.searchParams.set('v', direct[1])
+        docUrl.pathname = '/'
+        return serveVersioned(new Request(docUrl, { method: req.method, headers: req.headers }), docUrl, env)
+      })()
+    : await serveVersioned(req, url, env)
+  if ((!vanity && url.pathname !== '/' && url.pathname !== '/index.html') || req.method !== 'GET' ||
       result.status !== 200 || !result.headers.get('content-type')?.startsWith('text/html')) return result
   const page = new Response(result.body, result)
   page.headers.append('vary', 'User-Agent')
@@ -470,7 +496,7 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
       }
     } catch { /* The invite still describes the world encoded in the link. */ }
   }
-  return invitePreview(page, url, world)
+  return invitePreview(page, url, world, vanity)
 }
 
 /** The runtime flag as this isolate last heard it from the registry, and when (ms). */
@@ -590,9 +616,9 @@ export function roomNameFor(req: Request): string {
   return isAnyPublicRoom(assigned) ? assigned : roomName(new URL(req.url).searchParams.get('room'))
 }
 
-/** A socket that says the server is busy and closes (CLOSE_BUSY): the client retries once. */
-function busy(): Response {
-  return socketRefusal(CLOSE_BUSY, 'busy')
+/** Log only the tag, release pair and server-defined decision. Never log a claim or socket text. */
+function logRefusal({ room, rel, judged }: Attachment, code: number, reason: string): void {
+  logEvent('room_refused', { room: roomTag(room), code, reason, clientRelease: rel ?? null, serverRelease: judged ?? null })
 }
 
 function socketRefusal(code: number, reason: string, say = true): Response {
@@ -1543,6 +1569,8 @@ export class RoomDO {
     const name = roomNameFor(req)
     const channel = channelOf(url.hostname)
     const authorization = req.headers.get(PUBLIC_WORLD_HEADER)
+    const claim = releaseFromHeader(req.headers.get(RELEASE_HEADER))
+    const mine = await ownVersion(req, this.env)
     let createdWorld: CreatedPublicWorld | undefined
     let pending = false
     if (createdPublicRoom(name)) {
@@ -1551,13 +1579,15 @@ export class RoomDO {
         createdWorld = readPublicWorldHeader(JSON.stringify(data.world), name)
         pending = data.pending === true
       } catch { /* The exact generated room requires authorization from the Worker. */ }
-      if (!createdWorld) return socketRefusal(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
+      if (!createdWorld) {
+        const rel = claim?.theirs ?? releaseOf(url.searchParams.get('rel')) ?? UNNAMED_RELEASE
+        logRefusal({ room: name, rel, judged: mine ?? undefined }, CLOSE_ROOM_UNAVAILABLE, 'invalid_world_authorization')
+        return socketRefusal(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
+      }
     }
     // Same release, same room (#836): this object checks the seat the Worker chose (seatRefusal).
-    const claim = releaseFromHeader(req.headers.get(RELEASE_HEADER))
-    const mine = await ownVersion(req, this.env)
     if (seatRefusal(claim, mine, this.release, publicHost(url.hostname))) {
-      logEvent('seat_refused', { room: name, theirs: claim?.theirs ?? null, said: claim?.current ?? null, mine })
+      logEvent('seat_refused', { room: roomTag(name), code: CLOSE_RELEASE, reason: 'release', theirs: claim?.theirs ?? null, said: claim?.current ?? null, mine })
       return socketRefusal(CLOSE_RELEASE, 'release', false)
     }
     const release = claim && claim.theirs !== claim.current ? { theirs: claim.theirs, current: mine ?? claim.current } : null
@@ -1585,6 +1615,7 @@ export class RoomDO {
     const pt = readPlayersTodayDigest(req.headers.get(PLAYERS_TODAY_HEADER))
     server.serializeAttachment({
       room: name, channel, at: Date.now(), ...(requireOccupied ? { requireOccupied: true } : {}),
+      ...(mine ? { judged: mine } : {}),
       ...(createdWorld ? { createdWorld } : {}), ...(pending ? { creationPending: true } : {}),
       ...(pt ? { pt } : {}), ...(release ? { release: release.theirs } : {}), ...(claim ? { rel: claim.theirs } : {}),
     } satisfies Attachment)
@@ -1609,6 +1640,7 @@ export class RoomDO {
     if (this.openingWorld.has(ws)) return
     const hello = typeof message === 'string' ? parseJson<{ type?: unknown; v?: unknown; claim?: unknown }>(message, 'hello') : null
     if (hello?.type !== 'hello' || hello.v !== PROTOCOL_VERSION || !isPublicWorldAttempt(hello.claim) || !att.createdWorld) {
+      logRefusal(att, CLOSE_ROOM_UNAVAILABLE, 'invalid_creation_hello')
       ws.close(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
       return
     }
@@ -1620,6 +1652,7 @@ export class RoomDO {
         .fetch(new Request(url, { method: 'POST', body: hello.claim }))
       if (ws.readyState !== 1) return
       if (!result.ok) {
+        logRefusal(att, CLOSE_ROOM_UNAVAILABLE, 'creation_claim_denied')
         ws.close(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
         return
       }
@@ -1627,7 +1660,10 @@ export class RoomDO {
       ws.serializeAttachment(joined)
       this.deliver(ws, message, joined, true)
     } catch {
-      if (ws.readyState === 1) ws.close(CLOSE_BUSY, 'busy')
+      if (ws.readyState === 1) {
+        logRefusal(att, CLOSE_BUSY, 'creation_claim_busy')
+        ws.close(CLOSE_BUSY, 'busy')
+      }
     } finally {
       this.openingWorld.delete(ws)
     }
@@ -1954,6 +1990,10 @@ export class RoomDO {
           // the close completes: forget who it was.
           try {
             const att = ws.deserializeAttachment() as Attachment | null
+            if (att && !att.info && code) {
+              if (code === CLOSE_ROOM_UNAVAILABLE) logRefusal(att, code, 'emptied_before_hello')
+              else if (reason && ['busy', 'expected hello', 'protocol', 'ejected', 'full', 'timeout'].includes(reason)) logRefusal(att, code, reason)
+            }
             if (att?.info) ws.serializeAttachment({ room: att.room, channel: attachmentChannel(att), at: att.at, ...(att.release ? { release: att.release } : {}), ...(att.rel ? { rel: att.rel } : {}) } satisfies Attachment)
           } catch {
             // No attachment API on this socket: nothing to forget.

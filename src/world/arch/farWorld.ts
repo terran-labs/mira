@@ -14,6 +14,7 @@
  */
 import { tileSize } from '../../../shared/protocol'
 import { wrapDelta } from '../../../shared/wrap'
+import { skyDensity } from '../weather/planetWeather'
 import type { PlanetRecipe } from '../planetRecipes'
 import { ATMO_EYE_HEIGHT, FLAT_WORLD_RADIUS, atmoMarch, createAtmoState, planetarySkyRadiance, updateAtmoState, type AtmoState } from '../sky/planetaryAtmo'
 import { planetStarFrame } from '../sky/terminator'
@@ -208,7 +209,7 @@ export function farSkyParams(recipe: PlanetRecipe): SkyParams {
     mieCoefficient: num(recipe, 'sky.mieCoefficient', d['sky.mieCoefficient']),
     mieDirectionalG: num(recipe, 'sky.mieDirectionalG', d['sky.mieDirectionalG']),
     nightBrightness: num(recipe, 'sky.nightBrightness', 1),
-    atmosphere: Math.max(0, num(recipe, 'world.atmosphere', 1)),
+    atmosphere: Math.max(0, skyDensity(recipe.values['terrain.look'], num(recipe, 'world.atmosphere', 1))),
     blueSunset: num(recipe, 'sky.blueSunset', 0),
   }
 }
@@ -281,7 +282,7 @@ const starsTurned = (recipe: PlanetRecipe, planetHour: number): number[] => plan
 
 /** The stars at the planet's own hour, by the sums the game's sky takes them from (`Environment.ts`). `clear`: what the air lets through, by row. */
 function starsAt(recipe: PlanetRecipe, sun: Vec3, planetHour: number, clear: Float32Array): FarStars {
-  const air = clamp01(num(recipe, 'world.atmosphere', 1)), night = nightAmount(sun[1])
+  const air = clamp01(skyDensity(recipe.values['terrain.look'], num(recipe, 'world.atmosphere', 1))), night = nightAmount(sun[1])
   const byDay = own('sky.milkyWayByDay', 0.1), shown = own('sky.orbitalStars', 1) > 0 ? num(recipe, 'sky.stars', 1) : 0
   return {
     frame: starsTurned(recipe, planetHour),

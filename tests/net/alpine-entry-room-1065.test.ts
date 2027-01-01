@@ -31,7 +31,7 @@ async function press(): Promise<void> {
   const shell = {
     previews: new PublicPreviews(() => pair),
     dropping: false, savedEntering: false, started: false, menuVisible: true, leftWorld: false, selectedBiome: { recipe: 'alpine' },
-    biomeBanner: { open: true, close: vi.fn(), showEntryNotice: vi.fn() }, publicDirectoryVisible: () => true, lobbySolarHour: () => 14, roomInput: { value: '' }, play: vi.fn(), say: vi.fn(),
+    biomeBanner: { open: true, close: vi.fn(), showEntryNotice: vi.fn() }, publicDirectoryVisible: () => true, roomInput: { value: '' }, play: vi.fn(), say: vi.fn(),
   }
   const enter = (Shell.prototype as unknown as { enterPublicInstance(row: object, anySeat?: boolean): Promise<boolean> }).enterPublicInstance
   expect(await enter.call(shell, { room: 'public-alpine', recipeId: 'alpine', slot: 1, joinable: true }, true)).toBe(true)

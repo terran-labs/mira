@@ -25,6 +25,7 @@ export const licencesHtml = `<details class="welcome-credits"><summary><span>Cre
 <p>Original Syn3h and Mars Explorer game, logos and vehicle assets: Aubrey Falconer. Original assets are used with the owner's permission.</p>
 <p>With warm thanks to our friend Michael.</p>
 <ul><li>Three.js authors: rendering and model loaders, <a href="/brand/licenses/three.txt" target="_blank" rel="noopener">MIT</a>.</li>
+<li>norio and Mirko Salm: GT-VBAO ambient occlusion math reference, <a href="/brand/licenses/three-gtvbao.txt" target="_blank" rel="noopener">MIT</a>.</li>
 <li>Project Nayuki: QR format reference and test vectors, <a href="/brand/licenses/qr.txt" target="_blank" rel="noopener">MIT</a>.</li>
 <li>Dimforge contributors: Rapier physics, <a href="/brand/licenses/rapier.txt" target="_blank" rel="noopener">Apache 2.0</a>.</li>
 <li>cocopon: Tweakpane controls, <a href="/brand/licenses/tweakpane.txt" target="_blank" rel="noopener">MIT</a>.</li>

@@ -1,3 +1,4 @@
+import { DRUM } from '../../yetiCamp/drumSite'
 import { wrapDelta } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import { LEVIATHAN_ENVELOPE } from '../../architecture/grammar'
@@ -14,7 +15,7 @@ import type { YetiGathering } from './yetiLife'
 // The last two coordinates are the same walker's place beside a vehicle.
 const places: readonly [number, number, number?, number?][] = [
   [1.12, -4.12, 3.46, -4.23],
-  [-3.14, -3.17, -4.84, -2.57],
+  [DRUM.seatX, DRUM.seatZ, -4.84, -2.57],
   [-3.47, -0.52],
   [-1.12, -4, -3.46, -4.32],
   [3.77, -0.58],
@@ -33,6 +34,10 @@ export function seatFamily(site: YetiGathering, ground: (x: number, z: number) =
     seat.x = h.x + dx; seat.z = h.z + dz
     seat.y = ground(seat.x, seat.z)
     seat.hx = -dx / d; seat.hz = -dz / d
+    if (i === DRUM.player) {
+      const heading = Math.atan2(a.x, a.z) + DRUM.yaw
+      seat.hx = Math.sin(heading); seat.hz = Math.cos(heading)
+    }
   })
 }
 
@@ -52,13 +57,14 @@ function step(site: YetiGathering, member: CreatureMember, index: number) {
   for (let i = 0; i < n; i++) {
     const t = i / (n - 1), px = dx + t * x, pz = dz + t * z, r = Math.hypot(px, pz)
     path.x[i] = h.x + px; path.z[i] = h.z + pz
-    path.hx[i] = -px / r; path.hz[i] = -pz / r
+    path.hx[i] = index === DRUM.player ? seat.hx : -px / r
+    path.hz[i] = index === DRUM.player ? seat.hz : -pz / r
   }
   const { species, scale } = member.spec
   const leg = legOn(path, species.walk, scale, species.walk.speed * scale, 0)
   const spare = { ...seat }
   pathSeat(path, true, spare)
-  return { leg, seat, spare, rear: along < 0, time: 0, duration: leg.pre + leg.move + leg.post,
+  return { leg, seat, spare, index, rear: along < 0, time: 0, duration: leg.pre + leg.move + leg.post,
     side, near: false, atSeat: false, arrived: false, until: 0, deadline: 0, detour: 0 }
 }
 
@@ -100,7 +106,9 @@ function bend(p: Step, point: { x: number; z: number; hx: number; hz: number }) 
   const x = point.x - seat.x, z = point.z - seat.z
   const d = Math.hypot(x, z)
   if (d >= 4.5) return
-  const t = Math.min(1, (4.5 - d) / 4)
+  // The drummer already walks outside the hoop. Start turning back sooner
+  // on the parked route to leave the festive hut its full sleeve clearance.
+  const t = p.index === DRUM.player ? Math.min(1, Math.max(0, (3.3 - d) / 3.2)) : Math.min(1, (4.5 - d) / 4)
   const w = t * t * (3 - 2 * t) * p.detour
   const angle = w * Math.atan2(seat.hx * spare.hz - seat.hz * spare.hx, seat.hx * spare.hx + seat.hz * spare.hz)
   const c = Math.cos(angle), s = Math.sin(angle)

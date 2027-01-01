@@ -6,7 +6,7 @@
  * a vehicle or a ring whose light changes in one frame, or that is left lit as no world lights it.
  */
 import { DirectionalLight, HemisphereLight, Matrix4, PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { RECIPE_IDS } from '../../shared/recipes'
 import type { Game } from '../../src/core/Game'
@@ -15,6 +15,7 @@ import { type ArchMaterial, createArchMaterial } from '../../src/world/arch/arch
 import { StoneTurn, TURN_FRAME, TURN_SECONDS, turnOn, turnShown } from '../../src/world/arch/crossingTurn'
 import { type Environment, createEnvironment } from '../../src/world/Environment'
 import { applyPlanet } from '../../src/world/planets'
+import { setDayClock } from '../../src/world/sky/dayCycle'
 import { dimLight } from '../../src/world/sky/dimLight'
 import { terminatorLive } from '../../src/world/sky/terminator'
 import { skyAccessLight } from '../../src/world/terrain/caves/skyAccessNodes'
@@ -63,6 +64,10 @@ describe('the ring over the picture at a crossing', () => {
 
 describe('the light on a vehicle and the ring over the picture at a crossing', () => {
   const TILE = 2048
+  // The two crossings compared run one after the other, and an aurora brightens with the room's clock.
+  // So both stand at one moment, in the middle of an aurora over this Desert.
+  const AURORA_AT = Date.UTC(2027, 0, 1, 13, 14, 45) / 1000
+  beforeAll(() => setDayClock(() => AURORA_AT))
   /** All that lights it, as it comes to the screen: it stands where the camera does. */
   const lit = ({ scene, camera, renderer }: { scene: Scene; camera: PerspectiveCamera; renderer: { toneMappingExposure: number } }, env: Environment) => {
     const exposure = renderer.toneMappingExposure, left = env.terrainShade.lightLeft(camera.position)

@@ -70,7 +70,9 @@ function seedForRecipe(baseId: string): number {
 
 /** Style and night-side lava glow metadata for any celestial body id. */
 export function skyBodyStyleForId(id: string | undefined): SkyBodyStyle {
-  if (!id || id.includes(':')) return { style: 0, nightGlow: 0 }
+  if (!id) return { style: 0, nightGlow: 0 }
+  if (id.endsWith(':glacialMoon') || id.endsWith(':convergenceMoonlet')) return { style: 4, nightGlow: 0 }
+  if (id.includes(':')) return { style: 0, nightGlow: 0 }
   const base = id.split('~')[0]
   if (base === 'alpine') return { style: 1, nightGlow: 0 }
   if (base === 'archipelago') return { style: 2, nightGlow: 0 }

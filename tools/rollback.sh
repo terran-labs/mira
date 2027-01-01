@@ -41,7 +41,7 @@ printf '%s\t%s\t%s\t%s\n' "$(TZ=America/Los_Angeles date '+%Y-%m-%d %H:%M %Z')" 
 # An HTTP 200 can still be the outgoing version at the edge for a few seconds. Wait for this
 # release's exact entry bundle before the smoke, as release.sh does after a deploy.
 tries=0
-ASSETS_LOG="$(mktemp /tmp/syn3h-rollback-assets.XXXXXX)"
+ASSETS_LOG="$(mktemp "${TMPDIR:-/tmp}/syn3h-rollback-assets.XXXXXX")"
 until node tools/check-public-build.mjs "$URL" "../Syn3h-stable/$ID" >>"$ASSETS_LOG" 2>&1; do
   tries=$((tries + 1))
   [ "$tries" -lt 30 ] || { cat "$ASSETS_LOG"; echo "Rollback deployed, but the public entry bundle did not match $REL's frozen build" >&2; exit 1; }
@@ -50,8 +50,8 @@ done
 tail -1 "$ASSETS_LOG"
 echo "Smoke testing $URL ..."
 # Preserve the check's exit status: grep also succeeds when it finds a FAIL line.
-LOG="$(mktemp /tmp/syn3h-rollback-check.XXXXXX)"
-SHOT_PARENT="$(mktemp -d /tmp/syn3h-shot-rollback.XXXXXX)" || { echo "Rollback deployed, but evidence directory allocation failed" >&2; exit 1; }
+LOG="$(mktemp "${TMPDIR:-/tmp}/syn3h-rollback-check.XXXXXX")"
+SHOT_PARENT="$(mktemp -d "${TMPDIR:-/tmp}/syn3h-shot-rollback.XXXXXX")" || { echo "Rollback deployed, but evidence directory allocation failed" >&2; exit 1; }
 echo "Shot evidence: $SHOT_PARENT/evidence ($URL)"
 if MIRA_SHOT_EVIDENCE_DIR="$SHOT_PARENT/evidence" node tools/net-smoke.mjs "$URL" >"$LOG" 2>&1; then
   grep -E "^(FAIL|NET SMOKE)" "$LOG" || true

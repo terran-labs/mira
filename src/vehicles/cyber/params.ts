@@ -14,7 +14,7 @@ export const CYBER_CONFIG = {
 export type CyberConfigId = typeof CYBER_CONFIG[keyof typeof CYBER_CONFIG]
 
 /**
- * Height the 4x4 truck's origin rests at above the ground on its standard 35" (0.45 m) tyres: its
+ * Height the 4x4 truck's origin rests at above the ground on its standard 35" (0.43925 m) tyres: its
  * drawing's own ground (shape.ts CYBER_DRAWING_GROUND), so the tyres fill the arches as drawn
  * (issue 450, 9 December 2026: it rode 16 cm above it, tall and top heavy). Held in sync with
  * physics and the drawing by tests/vehicles2/cyber.test.ts.
@@ -28,7 +28,7 @@ export const CYBER_REST_HEIGHT = 0.645
 export const LEVIATHAN_REST_HEIGHT = 0.76
 
 /**
- * Tyre size, as a multiple of the truck's standard tyre (0.45 m radius 35" Cyberbeast tyre on the
+ * Tyre size, as a multiple of the truck's standard tyre (0.43925 m radius 35" Cyberbeast tyre on the
  * 4x4, 0.54 m on the 6x6 Leviathan). Applies live, as buggy.tyreSize does: the body rises with the
  * tyres and the hubs move out so they clear the body. Ground speed does not change.
  */
@@ -36,6 +36,11 @@ export const cyberTireScale = defineParam({
   id: 'cyber.tireScale', label: 'Tyre size', group: 'Cyber', scope: 'world',
   default: 1, min: 0.7, max: 2, step: 0.05,
 })
+
+/** Shared by the real gas pack and the pilot that estimates braking time. */
+export const THRUST_PITCH_ACCEL = 7.0
+export const THRUST_ROLL_ACCEL = 9.5
+export const THRUST_RATE_DAMP = 2.2
 
 /**
  * Suspension lift in metres: extra spring travel, so the truck stands this much taller and its

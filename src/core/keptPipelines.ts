@@ -346,7 +346,7 @@ export class KeptPipelines {
 
   private saving: { report: KeptReport; texts: Text[] } | null = null
 
-  /** The covered entry is done: count what was used, and keep what it asked for. Never called on a failed one. */
+  /** Record the shaders used by a successful covered entry. */
   entered(level: string, planet: string, seed: string): void {
     const { entry } = this
     this.stop()

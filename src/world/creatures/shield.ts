@@ -46,6 +46,8 @@ export interface ShieldActor {
   radius: number
   /** Also test the incoming vehicle's path to the next contact check, in seconds. */
   sweepSeconds?: number
+  /** Keep collision response but omit the flash and sound during friendly contact. */
+  suppressPulse?: boolean
   /**
    * True when the animal is currently protected by its own natural defensive state
    * (for example, a burrowed crab or a swimming beaver already safely underwater).
@@ -271,7 +273,7 @@ export function stepCreatureShield(
 
     // Keep one flash and sound for a sustained contact even when the
     // chassis needs another physical correction before the pulse fades.
-    if (cushion && now - state.impactTime < SHIELD_BOUNCE_COOLDOWN) return true
+    if (actor.suppressPulse || (cushion && now - state.impactTime < SHIELD_BOUNCE_COOLDOWN)) return true
     state.activeUntil = Math.max(state.activeUntil, now + SHIELD_HOLD_BOUNCE)
     state.impactTime = now
     state.impactX = hitX; state.impactY = hitY; state.impactZ = hitZ
@@ -305,6 +307,7 @@ export function absorbCreatureShieldLaser(
   const dz = hasWrap ? wrapDelta(actor.z, shotZ, wrapSize) : shotZ - actor.z
   const reach = actor.radius + Math.max(0, shotRadius) * 0.55 + 0.25
   if (dx * dx + dy * dy + dz * dz > reach * reach) return false
+  if (actor.suppressPulse) return true
 
   const len = Math.hypot(dx, dy, dz)
   const hitX = len > 1e-3 ? dx / len : 0
@@ -359,6 +362,7 @@ export function absorbCreatureShieldShot(
   const reach = actor.radius + 0.35
   const dSq = cx * cx + cy * cy + cz * cz
   if (dSq > reach * reach) return false
+  if (actor.suppressPulse) return true
 
   // Point the luminous impact spot at the entry point on the tight shell facing the shooter.
   let ex = cx, ey = cy, ez = cz

@@ -15,10 +15,11 @@ import { fitFeaturedSite } from './fitFeaturedSite'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from '../terrain/generate'
 import { poolLayoutDiscs } from '../terrain/lava'
-import { hash2, rng, smoothstep, subSeed } from '../terrain/noise'
+import { length2D, hash2, rng, smoothstep, subSeed } from '../terrain/noise'
 import { normalize2, withinPolyline } from '../terrain/raster'
 import { HeightSampler } from '../terrain/sampler'
 import { PAD_DECK_RADIUS } from '../terrain/roadConstants'
+import { rememberFireRamp } from '../terrain/fireApron'
 import { generateWorldSpaceBase, selectSpaceBaseArchetype } from './archetypes'
 import type { SpaceBaseArchetypeId, SpaceBasePlan } from './grammar'
 import { applySiteGrade, gradedGround, maxGradeReach, planSiteGrade, type SiteGrade } from './siteGrading'
@@ -84,6 +85,31 @@ function sampleRoadDist(data: TerrainData, x: number, z: number): number {
   const ix = Math.max(0, Math.min(data.resolution - 1, Math.round((wx + half) / data.cell)))
   const iz = Math.max(0, Math.min(data.resolution - 1, Math.round((wz + half) / data.cell)))
   return data.roadDist[iz * data.resolution + ix]
+}
+
+/** Whether no height sample within `spare` of here, on this tile of the world, is nearer to a road than this. */
+function roadsClear(data: TerrainData, x: number, z: number, spare: number, least: number): boolean {
+  const { size, cell, resolution: n, roadDist } = data
+  const at = (v: number) => Math.max(0, Math.min(n - 1, Math.round((v + size * 0.5) / cell)))
+  for (let j = at(z - spare); j <= at(z + spare); j++) for (let i = at(x - spare); i <= at(x + spare); i++) if (roadDist[j * n + i] < least) return false
+  return true
+}
+
+/** Squares a side of the world is cut into by `askedBySquare`: 8 m each on a world of 2 km. */
+const SQUARES = 256
+/**
+ * The same answers as `free(x, z, 0)`, for far less where a search asks a hundred thousand times (#1477): a square that is
+ * free all over, by one question of its middle with the way to its corners to spare, answers for every point in it.
+ */
+export function askedBySquare(size: number, free: (x: number, z: number, spare: number) => boolean): (x: number, z: number) => boolean {
+  const side = size / SQUARES, half = size / 2, spare = side * Math.SQRT1_2 + 0.01, known = new Uint8Array(SQUARES * SQUARES)
+  return (x, z) => {
+    const i = Math.floor((x + half) / side), j = Math.floor((z + half) / side)
+    if (!(i >= 0 && j >= 0 && i < SQUARES && j < SQUARES)) return free(x, z, 0)
+    const k = j * SQUARES + i
+    if (!known[k]) known[k] = free((i + 0.5) * side - half, (j + 0.5) * side - half, spare) ? 1 : 2
+    return known[k] === 1 || free(x, z, 0)
+  }
 }
 
 function liquidClear(data: TerrainData, pools: ReturnType<typeof poolLayoutDiscs>, x: number, z: number, pad: number): boolean {
@@ -237,18 +263,25 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
     const dry = data.settings.dry > 0
     const look = Math.max(0, Math.min(9, Math.round(data.settings.look)))
     const pools = poolLayoutDiscs(data)
-    const groundFree = (x: number, z: number): boolean => {
-      if (sampleRoadDist(data, x, z) < 8) return false
-      if (!liquidClear(data, pools, x, z, 4)) return false
+    const featuredSite = data.settings.spaceBases === 2
+    // With `spare`, whether every point this near (m) is free: never true of a place where one is not.
+    const groundFree = askedBySquare(size, (x, z, spare) => {
+      if (spare ? !roadsClear(data, x, z, spare, 8) : sampleRoadDist(data, x, z) < 8) return false
+      // Twice the spare: the volcano's rim takes only half of it.
+      if (!liquidClear(data, pools, x, z, 4 + 2 * spare)) return false
       const mon = data.monument
-      if (mon && Math.hypot(wrapDelta(x, mon.x, size), wrapDelta(z, mon.z, size)) < mon.radius + 8) return false
-      for (const a of data.architectures ?? []) if (Math.hypot(wrapDelta(x, a.x, size), wrapDelta(z, a.z, size)) < a.radius + 6) return false
-      for (const a of data.arches ?? []) if (Math.hypot(wrapDelta(x, a.x, size), wrapDelta(z, a.z, size)) < a.halfSpan + 6) return false
-      for (const c of data.caves ?? []) if (Math.hypot(wrapDelta(x, c.x, size), wrapDelta(z, c.z, size)) < c.halfWidth + 8) return false
+      if (mon && Math.hypot(wrapDelta(x, mon.x, size), wrapDelta(z, mon.z, size)) < mon.radius + 8 + spare) return false
+      for (const a of data.architectures ?? []) if (Math.hypot(wrapDelta(x, a.x, size), wrapDelta(z, a.z, size)) < a.radius + 6 + spare) return false
+      for (const a of data.arches ?? []) if (Math.hypot(wrapDelta(x, a.x, size), wrapDelta(z, a.z, size)) < a.halfSpan + 6 + spare) return false
+      for (const c of data.caves ?? []) if (Math.hypot(wrapDelta(x, c.x, size), wrapDelta(z, c.z, size)) < c.halfWidth + 8 + spare) return false
+      // Like the other reservations, a whole square can clear every pad once.
+      if (featuredSite) for (const p of L.spawns) {
+        if (length2D(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size)) <= SPAWN_BLEND_RADIUS + spare) return false
+      }
       return true
-    }
+    })
 
-    if (data.settings.spaceBases === 2) {
+    if (featuredSite) {
       const biome = recipeIdForLook(look)
       data.spaceBases = []
       if (!biome) return
@@ -256,17 +289,16 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
       // The lobby planets use the seven designs from the tour. Rerolled
       // worlds keep the same family but give the architecture a new seed.
       const seed = data.seed === canonicalSeed(biome) ? 42 : data.seed
-      const available = (x: number, z: number) => groundFree(x, z) && L.spawns.every(p =>
-        Math.hypot(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size)) > SPAWN_BLEND_RADIUS)
-      const site = fitFeaturedSite(data, design, dry ? -Infinity : 0, seed, available, working)
+      const site = fitFeaturedSite(data, design, dry ? -Infinity : 0, seed, groundFree, working)
       if (!site) return
       const { x, y, z, yaw, plan, grade, spots, joined, terrace, instead } = site
       const landing = grade.landing
       if (!landing || !spots) return
+      const floor = data.fireRegions && joined && !terrace ? rememberFireRamp(data, grade) : landing.y
       const dx = landing.x - x, dz = landing.z - z
       const c = Math.cos(yaw), s = Math.sin(yaw)
       const arrivalDisc = {
-        x: dx * c - dz * s, y: landing.y - y, z: dx * s + dz * c, radius: PAD_DECK_RADIUS,
+        x: dx * c - dz * s, y: floor - y, z: dx * s + dz * c, radius: PAD_DECK_RADIUS,
       }
       data.spaceBases.push({
         x, y, z, yaw, plan: { ...plan, arrivalDisc }, archetype: plan.archetype, look, seed,

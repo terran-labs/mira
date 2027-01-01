@@ -32,7 +32,8 @@ it.each(['async', 'fallback'])('keeps hidden scenery builds off arrival and cons
   game.distantMeshes = new Map()
   game.postChain = { render: vi.fn() }
   const batch = {
-    discoverHidden: (_mesh: Mesh, draw: () => void) => draw(),
+    discoverHidden: (_mesh: Mesh, draw: () => void) => { draw(); return new Map() },
+    waitedFor: 0,
     ready: async () => true,
   }
   vi.spyOn(CoveredPipelines, 'forRenderer').mockReturnValue(mode === 'async' ? batch as unknown as CoveredPipelines : null)
@@ -57,7 +58,7 @@ it.each(['async', 'fallback'])('keeps hidden scenery builds off arrival and cons
     await Promise.resolve()
     expect([...game.distantMeshes.keys()]).toEqual([second])
     expect(ready).not.toHaveBeenCalled()
-    for (let i = 0; i < 4; i++) present(33)
+    for (let i = 0; i < 2; i++) present(33)
     expect(game.distantMeshes.has(second)).toBe(true)
     present(33)
     await Promise.resolve()
@@ -74,7 +75,7 @@ it('keeps a cold world hidden and paced behind the planet pan, including paused 
   expect(game.coveredIdle).toBe(true)
   expect(game.coveredTickSkipped()).toBe(true)
   game.last -= 250
-  expect(game.coveredTickSkipped()).toBe(false)
+  expect(game.coveredTickSkipped()).toBe(true)
   expect(game.requestStartupPipelines(16, 0)).toBeNull()
   game.redrawPaused()
   expect(game.snapshot()).toBeNull()
@@ -84,6 +85,25 @@ it('keeps a cold world hidden and paced behind the planet pan, including paused 
   game.holdDraws = false
   expect(game.canvas.style.visibility).toBe('')
   expect(game.worldDrawDue()).toBe(true)
+  expect(game.coveredTickSkipped()).toBe(false)
+})
+
+// The bug this catches: the lobby's world taking its first step in the dive's first frame, a stall of
+// about a second on a phone (#904).
+it('takes no world step between the tap and the join, and steps again as soon as the player has joined', () => {
+  let joined = false
+  const step = vi.fn(), lobbyUpdate = vi.fn()
+  const game = Object.assign(flightGame(), {
+    isPreEntry: () => !joined, paused: false, step, lastLobbyTick: 0, lobbyUpdateSystems: [{ lobbyUpdate }],
+    quality: { isLoading: false },
+  })
+  game.last -= 5000
+  game.holdDraws = true
+  for (let i = 0; i < 5; i++) game.frame()
+  expect(step).not.toHaveBeenCalled()
+  expect(lobbyUpdate).toHaveBeenCalled()
+  // Joining needs the room's own ticks, and it happens under the cover with draws still held.
+  joined = true
   expect(game.coveredTickSkipped()).toBe(false)
 })
 
@@ -398,6 +418,38 @@ it('draws near actors and their real arrival on current terrain before a distant
   expect(phases).toContain('world')
   expect(phases.at(-1)).toBe('far')
   expect(plume.visible).toBe(false)
+})
+
+it('discovers scenery and starts CPU work while the colony builds, then closes the batch', async () => {
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => frame())
+  const game = flightGame()
+  const events: string[] = []
+  let finish!: () => void
+  const ready = new Promise<void>(resolve => { finish = resolve })
+  game.renderer.backend = {}
+  game.quality.governor = { level: 2, auto: false }
+  game.postChain = { render() {} }
+  game.systems = [{
+    async warmAfterScenery(warm: import('../../src/core/Game').CoveredWarm) {
+      await warm.wait!(ready)
+      events.push('colony')
+      warm.draw()
+    },
+  }, {
+    async warmCovered() { events.push('scenery') },
+    async warmCpuDuringBatch() { events.push('cpu') },
+  }]
+  const batch = {
+    track() {}, runHelpers(run: () => void) { run() },
+    run(_discovery: boolean, draw: () => void) { draw() },
+    ready: async () => { events.push('close'); return true },
+  }
+  vi.spyOn(CoveredPipelines, 'forRenderer').mockReturnValue(batch as unknown as CoveredPipelines)
+  const entry = game.warmEntry(new AbortController().signal, () => Infinity)
+  await vi.waitFor(() => expect(events).toEqual(['scenery', 'cpu']))
+  finish()
+  await entry
+  expect(events).toEqual(['scenery', 'cpu', 'colony', 'close'])
 })
 
 it('releases an unfinished skin load on a planet tap without submitting its stale draw', async () => {

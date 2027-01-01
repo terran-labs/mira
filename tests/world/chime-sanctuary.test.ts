@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Mesh, OrthographicCamera, PerspectiveCamera, Scene, SkinnedMesh, StandardDrawingPipeline, Vector3 } from 'three/webgpu'
 import { curveOffset, syncCurveObject, updateCurve } from '../../src/world/curve'
-import type { Game } from '../../src/core/Game'
+import type { Game, System } from '../../src/core/Game'
 import { initPhysics, createWorld } from '../../src/core/physics'
 import { ChimePlates } from '../../src/world/chime/ChimePlates'
 import { Choir } from '../../src/world/chime/choir'
@@ -21,6 +21,11 @@ import { wrapDistance } from '../../shared/wrap'
 import { setVehicleDeflector, setWorldPeople, setWorldVehicles } from '../../src/world/people'
 import { chimeCue } from '../../src/world/creatures/obsidianFauna/chimeEncounter'
 import { validateShaderMesh } from '../lib/shaderScope'
+import { wearsSame } from '../../src/core/unseenShaders'
+
+/** What of a mesh's own data its shader's text depends on. */
+const layout = ({ geometry: g, receiveShadow }: Mesh) =>
+  [!!g.index, receiveShadow, ...Object.entries(g.attributes).map(([name, a]) => `${name} ${a.itemSize} ${a.array.constructor.name}`).sort()].join()
 
 const settings = (id: string) => settingsForRecipe(PLANETS.find(p => p.id === id)!)
 
@@ -252,8 +257,7 @@ describe('Chime sanctuary', () => {
     const choir = new Choir(site, data.size, data.seed, home.site)
     const camera = new PerspectiveCamera(), scene = new Scene()
     camera.position.set(home.x+200, home.y, home.z)
-    let cover!: { prepareCoveredDraw(): void; precompileMeshes(): Iterable<Mesh>
-      warmCpuDuringBatch(frame: () => Promise<void>): Promise<void> }
+    let cover!: Required<Pick<System, 'prepareCoveredDraw' | 'precompileMeshes' | 'warmCpuDuringBatch' | 'queueLateShaders'>>
     const queued: Mesh[] = []
     const game = {
       backend: 'webgpu', scene, camera, worldInView: false,
@@ -265,7 +269,17 @@ describe('Chime sanctuary', () => {
       cover.prepareCoveredDraw()
       const warm = [...cover.precompileMeshes()]
       await cover.warmCpuDuringBatch(async () => {})
-      expect(warm.length).toBeGreaterThan(0)
+      // Audible but out of sight. The caller's skin goes to the late queue once.
+      expect(warm).toHaveLength(0)
+      let built!: () => void
+      cover.queueLateShaders((meshes, ready, _reach, resident) => {
+        expect(built).toBeUndefined()
+        expect(meshes.length).toBeGreaterThan(0)
+        expect(resident).toBe(true)
+        built = ready!
+        return () => {}
+      })
+      expect(built).toBeTypeOf('function')
       expect(scene.getObjectByName('Chime child')).toBeUndefined()
       game.worldInView = true
       cast.update(1)
@@ -273,12 +287,63 @@ describe('Chime sanctuary', () => {
       await expect.poll(() => scene.children.filter(o => o.name.startsWith('Chime ')).length,
         { timeout: 3000 }).toBe(choir.seats.length)
       expect(queued).toHaveLength(0)
+      built()
       camera.position.set(home.x, home.y, home.z)
       cast.update(2)
       expect(scene.getObjectByName('Chime child')?.visible).toBe(true)
     } finally {
       cast.dispose()
     }
+  })
+
+  it('has the shaders of a distant court written under the cover, and shows no plate before they are there (#1477)', async () => {
+    const data = generateTerrain(982014, settings('volcanic'))
+    const site = chimeSites(data)[singerPlace(data)!.site]
+    const scene = new Scene(), camera = new PerspectiveCamera(), inPlay: Mesh[] = []
+    const far = [-.4,-.2,0,.2,.4].flatMap(x => [-.4,-.2,0,.2,.4].map(z => new Vector3(x*data.size,0,z*data.size)))
+      .find(p => chimeSites(data).every(s => wrapDistance(p.x,p.z,s.x,s.z,data.size) > 450))!
+    camera.position.copy(far)
+    const game = { backend: 'webgpu', scene, camera, worldInView: false, add() {}, remove() {},
+      warmHiddenMeshes(meshes: Mesh[]) { inPlay.push(...meshes); return () => {} } }
+    const drums = new ChimePlates(game as unknown as Game, { data })
+    try {
+      drums.prepareCoveredDraw()
+      const asked: Mesh[] = []
+      let ready!: () => void, reach!: (eye: Vector3, mesh: Mesh) => number
+      drums.queueLateShaders((meshes, done, metres) => { asked.push(...meshes); ready = done!; reach = metres!; return () => {} })
+      expect(asked.map(m => m.name)).toEqual(['chime-plate', 'chime-plate-far', 'chime-ash-grains'])
+      expect(reach(far, asked[0])).toBeGreaterThan(0)
+      expect(reach(new Vector3(site.x,0,site.z), asked[0])).toBeLessThan(0)
+      // A later draw under the same cover must not leave the one made ahead standing alone in the picture.
+      drums.prepareCoveredDraw()
+      expect(asked[0].parent!.visible).toBe(false)
+
+      game.worldInView = true
+      camera.position.set(site.x, site.plates[0].y + 5, site.z)
+      drums.update(.02)
+      await expect.poll(() => drums['build']?.done, { timeout: 5000 }).toBe(true)
+      expect(scene.getObjectByName('Chime Sanctuary')).toBeDefined()
+      const root = scene.getObjectByName('chime-plates')!, shown = () => root.children.filter(o => o.visible).length
+      expect(root.children.filter(o => o.getObjectByName('chime-plate'))).toHaveLength(chimeSites(data).reduce((n, s) => n + s.plates.length, 0))
+      expect(inPlay).toHaveLength(0)
+      for (const mesh of drums.precompileMeshes())
+        expect(asked.some(other => wearsSame(other, mesh) && layout(other) === layout(mesh)), mesh.name).toBe(true)
+      drums.update(.02)
+      expect(shown()).toBe(0)
+      ready()
+      drums.update(.02)
+      expect(shown()).toBeGreaterThan(0)
+
+      // A jump to the court under a new cover, before their shaders are there: that cover draws them all itself.
+      drums.rebuild()
+      drums.queueLateShaders(() => () => {})
+      drums.prepareCoveredDraw()
+      const plates = root.children.filter(o => o.getObjectByName('chime-plate'))
+      expect(plates.every(o => o.visible)).toBe(true)
+      camera.position.copy(far)
+      drums.update(.02)
+      expect(shown()).toBe(0)
+    } finally { drums.dispose() }
   })
 
   it('withdraws hidden pipeline requests when a distant court is replaced', async () => {

@@ -108,7 +108,11 @@ export function applyPlanet(
   Object.assign(values, recipe.values)
   const sierra = options.fresh && recipe.id === 'alpine'
   if (sierra) Object.assign(values, freshAlpineSettings())
-  else if (options.currentGround && recipe.id === 'alpine') Object.assign(values, currentAlpineGround())
+  else if (options.currentGround && recipe.id === 'alpine') {
+    // A public proposal has the mountains, so its opening hour must match them too.
+    Object.assign(values, currentAlpineGround())
+    values['sun.timeOfDay'] = ALPINE_SIERRA_SETTINGS['sun.timeOfDay']
+  }
   // Only apply an explicit ?gridStep=2 or ?gridStep=4 visit switch here; fresh worlds and public
   // rooms stay at 4 m by default so Desktop hosts never force 2 m onto joining phones (#1352).
   if (flashSwitches.gridStep !== null) {

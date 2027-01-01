@@ -21,8 +21,11 @@ import { keeping, shapeSteps } from '../../creatures/keepsakes'
 import { createCampFire, hearthSteps } from '../fire'
 import { createChimneyPlume } from './chimneyPlume'
 import { approachShapeSteps } from './approachLights'
-import { caveAlone } from './layout'
+import { caveAlone, planInteriorVillage } from './layout'
 import { interiorVillageSteps, villageShapeSteps } from './village'
+
+/** Metres from the eye within which the village is drawn on this machine. */
+export const caveVillageReach = (mobile: boolean): number => (mobile ? 480 : 850) * faunaRange.value
 
 export interface YetiCaveVillageHandle {
   readonly root: THREE.Group
@@ -43,7 +46,7 @@ const floorOf = (cavern: CavernPlacement) => {
 }
 
 const stoneSteps = (cavern: CavernPlacement, seed: number) => shapeSteps('cave hearth stones', [caveAlone(cavern), seed], floorOf(cavern),
-  ground => hearthSteps({ seed: seed ^ 0x1272f, mobile: true, ground }), stones => stones)
+  ground => hearthSteps({ seed: seed ^ 0x1272f, mobile: true, ground, secondX: planInteriorVillage(cavern)!.second.lx }), stones => stones)
 
 /** The shapes of the village as a stroke of a brush leaves it, made while the old one still stands (keepsakes.ts, #1504). Those that stay cost nothing. */
 export function* caveVillageAhead({ data, sampler }: Pick<WorldFaunaContext, 'data' | 'sampler'>): Generator<SliceStep, void> {
@@ -90,12 +93,10 @@ function* buildVillage(
   yield
   const seed = data.seed ^ 0x1272f
   const stones = yield* stoneSteps(cavern, data.seed)
-  const fire = createCampFire({ seed, mobile, ground, stones, worldSize: size, place: 'cave', light })
+  const fire = createCampFire({ seed, mobile, ground, stones, worldSize: size, place: 'cave', secondX: village.plan.second.lx, light })
   fire.tint.value.setScalar(0) // The hearth has no world position until mounted.
   made.drop = () => { fire.dispose(); village.dispose() }
   yield
-  // Slightly fuller interior village hearth glow scale.
-  fire.root.scale.setScalar(1.18)
 
   const shaftHeight = Math.max(12, s.chimneyRimY - hearthBaseY)
   const chimney = createChimneyPlume(data.seed, shaftHeight, s.chimneyRadius, mobile)
@@ -125,9 +126,7 @@ function* buildVillage(
       placed = true
     }
     const distance = Math.hypot(x - eye.x, hearthBaseY - eye.y, z - eye.z)
-    const reach = faunaRange.value
-    const maxDist = (mobile ? 480 : 850) * reach
-    const visible = residentsOn.value > 0 && (distance < 150 || distance < maxDist)
+    const visible = residentsOn.value > 0 && (distance < 150 || distance < caveVillageReach(mobile))
     if (!visible) {
       if (root.visible) {
         root.visible = false

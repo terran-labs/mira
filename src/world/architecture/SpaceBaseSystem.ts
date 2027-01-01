@@ -15,6 +15,7 @@
  * world (#542). The build-in sweep and the night lights are branches of the solid and glass
  * materials, so they are warm with them.
  */
+import { hasMarsOceans } from '../terrain/settings'
 import * as THREE from 'three/webgpu'
 import { renderGroup, uniform } from 'three/tsl'
 import type { System } from '../../core/Game'
@@ -37,6 +38,10 @@ import { onSeaSettled, seaLevel } from '../seaLevel'
 import { planCover } from './planCover'
 import { generateWorldSpaceBase } from './archetypes'
 import { gardenDesign } from './spaceBaseGardens'
+import { periluneDetail, periluneSite } from './perilune'
+import { LodField, lodViewFactor, registerLodKind } from '../lod/lodTransitions'
+import { lodDitherKeep, lodFadeValue } from '../lod/lodFadeNode'
+import { glacialDetailMask } from '../sky/glacialOrbitNodes'
 import {
   applySpaceBaseHolidayPalette,
   createSpaceBaseHolidayUniforms,
@@ -216,7 +221,17 @@ interface BaseShape { readonly built: BuiltSpaceBase; readonly solid: THREE.Buff
 /** What a base is made from on the ground as it now is, with the shapes made ahead of its turn. */
 interface BaseMakings extends Omit<PendingBaseBuild, 'acrossMode'> { readonly footing: number[] }
 
+const lunarKind = registerLodKind({
+  id: 'moon.perilune', levels: ['close', 'road', 'district', 'horizon'],
+  reaches: () => SPACE_BASE_LOD_THRESHOLDS.map(t => t.dist),
+  transition: 'dither', shadow: 'level', // The selected deck casts as on other bases (#1534).
+})
+
 export class SpaceBaseSystem implements System {
+  private lunarMaterial?: THREE.MeshStandardNodeMaterial
+  private lunarLod?: LodField
+  private readonly lunarReach = lunarKind.reaches().slice()
+  private lastLunarFov = 0
   private readonly group = new THREE.Group()
   /** The bases a brush stroke changes, made while the old ones stand (`planSteps`). */
   private ahead: { readonly data: TerrainData; readonly of: Map<SpaceBasePlacement, BaseMakings> } | null = null
@@ -239,6 +254,11 @@ export class SpaceBaseSystem implements System {
   private cachedCelebration: CelebrationCycle | null = null
   private readonly solidMaterial: THREE.MeshStandardNodeMaterial
   private readonly glassMaterial: THREE.MeshStandardNodeMaterial
+
+  /** Borrowed by Spoketown. This system owns and releases both materials. */
+  get colonyMaterials() {
+    return { solid: this.solidMaterial, glass: this.glassMaterial } as const
+  }
   private readonly mistMaterial: THREE.MeshBasicNodeMaterial
   private readonly butterflyMaterial: THREE.MeshBasicNodeMaterial
   private readonly entries: BaseEntry[] = []
@@ -303,6 +323,9 @@ export class SpaceBaseSystem implements System {
     this.glassMaterial = createGeodesicGlassMaterial(this.glassTint, this.clock, this.night, this.holiday, arrival)
     this.mistMaterial = createBiosphereMistMaterial(this.clock)
     this.butterflyMaterial = createBiosphereButterflyMaterial(this.clock)
+    for (const layer of [this.solidMaterial, this.glassMaterial, this.mistMaterial, this.butterflyMaterial]) {
+      layer.maskNode = glacialDetailMask()
+    }
     this.syncCelebration()
     this.scene.add(this.group)
     if (!deferBuild) this.rebuild()
@@ -331,6 +354,11 @@ export class SpaceBaseSystem implements System {
       this.lodScale = Math.max(0.4, detail)
     }
     this.place()
+  }
+
+  /** First entry for a shared lunar course link, if this world has room for it. */
+  get lunarSite(): SpaceBasePlacement | undefined {
+    return this.entries.find(e => e.plan.perilune)?.placement
   }
 
   /** Current active visual LOD (`0..3`) for each placed station independently. */
@@ -858,7 +886,17 @@ export class SpaceBaseSystem implements System {
     // In another world nothing waits. After a brush stroke build mode hands over its bases again.
     if (!changed) this.dropWaiting()
     this.clear()
-    const secondary = this.sampler.data.spaceBases ?? []
+    const bases = this.sampler.data.spaceBases ?? []
+    const lunar = periluneSite(this.sampler)
+    this.lunarLod = lunar ? new LodField(lunarKind, 1) : undefined
+    if (lunar && !this.lunarMaterial) {
+      // Keep the shared base finish and scene air. Only the lunar course
+      // needs the extra pixel mask while its two meshes trade places.
+      this.lunarMaterial = this.solidMaterial.clone()
+      this.lunarMaterial.name = 'perilune-solid'
+      this.lunarMaterial.maskNode = lodDitherKeep(uniform(1).onObjectUpdate(({ object }) => object?.userData.lodFade ?? 1))
+    }
+    const secondary = lunar ? [...bases, lunar] : bases
     const arrival = this.arrivalPlacement()
     const placements = arrival ? [...secondary, arrival] : secondary
     // Set before the early return: a world with no bases of its own must not keep the last
@@ -913,6 +951,10 @@ export class SpaceBaseSystem implements System {
     markStaticCurveTree(this.group)
     // What `place` is about to ask for, in pieces.
     for (const entry of [...this.entries]) {
+      if (entry.plan.perilune) {
+        for (const level of [1, 2, 0] as const) yield* this.ensureLodSteps(entry, level)
+        for (const mesh of entry.solidMeshes) if (mesh) mesh.material = this.lunarMaterial!
+      }
       const lod = this.wantedLod(entry)
       if (lod !== 3 && !entry.solidMeshes[lod]) yield* this.ensureLodSteps(entry, lod)
     }
@@ -943,7 +985,8 @@ export class SpaceBaseSystem implements System {
       return h - p.y
     }
     const source = p.plan ?? (isArrival ? buildArrivalCourtPlan(p.look, p.seed, ground) : generateWorldSpaceBase(p.archetype, p.look, p.seed))
-    const { plan, detail } = p.featured ? gardenDesign(p.featured.biome, source) : { plan: source, detail: undefined }
+    const { plan, detail } = p.featured ? gardenDesign(p.featured.biome, source)
+      : { plan: source, detail: source.perilune ? periluneDetail(ground) : undefined }
     // Anchor every ground-entry ramp toe smoothly to actual world terrain height (#552).
     // Arrival Court (#567) already computes its own wheel-track aprons in its plan.
     return { plan, detail, footing, localGroundY: isArrival ? undefined : ground, shapes: new Map() }
@@ -959,7 +1002,7 @@ export class SpaceBaseSystem implements System {
     if (i === 0 && !player) this.glassTint.value.set(plan.palette.glass)
     const deferDistant = this.streamColliders && !isArrival && !player
     const root = new THREE.Group()
-    root.name = isArrival ? 'arrival-court' : player ? `player-base-${i}` : `space-base-${p.archetype}-${i}`
+    root.name = plan.perilune ? 'perilune' : isArrival ? 'arrival-court' : player ? `player-base-${i}` : `space-base-${p.archetype}-${i}`
     root.position.set(p.x, p.y, p.z)
     root.rotation.y = p.yaw
     // A rigid base lifts the rim by roughly distance² / (2R), leaving a board on
@@ -967,7 +1010,7 @@ export class SpaceBaseSystem implements System {
     // like the featured road and pad, so the drawn rail meets the rider. What a player
     // builds has no size: 84 m from its lowest piece a floor was drawn 4.6 m over the wheels on it.
     const guardedRing = plan.primitives.some(part => part.kind === 'deck' && part.innerRadius && part.guardRails)
-    if (!p.featured && !guardedRing && !player) root.userData.rigidCurveRoot = true
+    if (!p.featured && !guardedRing && !player && !plan.perilune) root.userData.rigidCurveRoot = true
 
     const acrossMode = glassAcrossMode(p, isArrival)
     const solidList: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null] = [null, null, null, null]
@@ -1154,12 +1197,24 @@ export class SpaceBaseSystem implements System {
   private arrivalPlacement(): SpaceBasePlacement | null {
     const { settings, seed, spaceBases } = this.sampler.data
     // Planet arrival puts its own base at the pad. An old link that names only the court gets one base, not two.
-    if (!settings.arrivalCourt || spaceBases?.[0]?.featured) return null
+    if (hasMarsOceans(settings) || !settings.arrivalCourt || spaceBases?.[0]?.featured) return null
     const pad = materializationPointOf(this.sampler)
     return {
       x: pad.x, y: pad.y - SPAWN_CLEARANCE, z: pad.z, yaw: pad.heading,
       archetype: 'geodesic-overpass', look: settings.look, seed,
       footprintRadius: ARRIVAL_COURT_RADIUS, plinthRadius: 0,
+    }
+  }
+
+  /** The bases a vehicle at (x, z) is in reach of, a piece at a time, before an entry needs them (ProceduralTerrain.aheadSteps). */
+  *aheadSteps(x: number, z: number): Generator<SliceStep, void> {
+    if (!this.streamColliders) return
+    const size = this.sampler.data.size
+    for (const entry of [...this.entries]) {
+      const p = entry.placement, reach = BASE_ACTIVATE_R + (p.plan?.footprintRadius ?? p.footprintRadius)
+      if (entry.isArrival || Math.hypot(wrapDelta(p.x, x, size), wrapDelta(p.z, z, size)) > reach) continue
+      yield* this.ensureLodSteps(entry, 1)
+      yield
     }
   }
 
@@ -1336,13 +1391,15 @@ export class SpaceBaseSystem implements System {
     }
   }
 
-  private place(): void {
+  private place(dt = 0): void {
     const cam = this.camera?.position
     if (!cam || this.entries.length === 0) return
+    const fov = (this.camera as THREE.PerspectiveCamera).fov ?? 80
     const hs = horizonState()
     const hsInvR = hs.invR
     if (
-      cam.x === this.lastPlaceX && cam.z === this.lastPlaceZ
+      (!this.lunarLod || (!this.lunarLod.fading && this.lastLunarFov === fov))
+      && cam.x === this.lastPlaceX && cam.z === this.lastPlaceZ
       && this.drawDistance === this.lastPlaceDrawDist
       && this.minLod === this.lastPlaceMinLod
       && this.lodScale === this.lastPlaceLodScale
@@ -1350,6 +1407,7 @@ export class SpaceBaseSystem implements System {
       && (hsInvR <= 0 || (hs.x === this.lastPlaceHsX && hs.z === this.lastPlaceHsZ && hs.eyeAngleMargin === this.lastPlaceEyeM && hs.seaHorizonAngle === this.lastPlaceSeaA))
     ) return
     const jumped = this.jumped(cam.x, cam.z, this.lastPlaceX, this.lastPlaceZ)
+    this.lastLunarFov = fov
     this.lastPlaceX = cam.x; this.lastPlaceZ = cam.z
     this.lastPlaceDrawDist = this.drawDistance
     this.lastPlaceMinLod = this.minLod; this.lastPlaceLodScale = this.lodScale
@@ -1397,11 +1455,27 @@ export class SpaceBaseSystem implements System {
       }
       entry.root.visible = visible
       const edgeDist = Math.max(0, Math.sqrt(distSq) - (p.plan?.footprintRadius ?? p.footprintRadius) * 0.5)
-      const nextLod = selectSpaceBaseLod(edgeDist, entry.currentLod, this.minLod, this.lodScale)
       const castShadow = distSq <= entry.shDSq
-      const made = jumped || nextLod === 3 || entry.solidMeshes[nextLod] !== null
-      this.ask(entry, made ? selectSpaceBaseLod(Math.max(0, edgeDist - BASE_AHEAD_R), nextLod, this.minLod, this.lodScale) : nextLod, edgeDist)
-      this.applyEntryLod(entry, made ? nextLod : entry.currentLod, castShadow)
+      const field = entry.plan.perilune && this.lunarLod
+      if (field) {
+        field.begin()
+        for (let j = 0; j < this.lunarReach.length; j++) {
+          this.lunarReach[j] = j < this.minLod ? 0 : SPACE_BASE_LOD_THRESHOLDS[j].dist * this.lodScale
+        }
+        const level = field.step(0, edgeDist * lodViewFactor(fov), dt, this.lunarReach) as SpaceBaseLod
+        this.applyEntryLod(entry, level, castShadow)
+        entry.solidMeshes[level]!.userData.lodFade = lodFadeValue(field.mix[0], false)
+        if (field.fading) {
+          const leaving = entry.solidMeshes[field.from[0]]!
+          leaving.visible = true
+          leaving.userData.lodFade = lodFadeValue(field.mix[0], true)
+        }
+      } else {
+        const nextLod = selectSpaceBaseLod(edgeDist, entry.currentLod, this.minLod, this.lodScale)
+        const made = jumped || nextLod === 3 || entry.solidMeshes[nextLod] !== null
+        this.ask(entry, made ? selectSpaceBaseLod(Math.max(0, edgeDist - BASE_AHEAD_R), nextLod, this.minLod, this.lodScale) : nextLod, edgeDist)
+        this.applyEntryLod(entry, made ? nextLod : entry.currentLod, castShadow)
+      }
     }
   }
 
@@ -1418,6 +1492,8 @@ export class SpaceBaseSystem implements System {
     const mist = this.entries.find(e => e.mistMesh)?.mistMesh
     const butterflies = this.entries.find(e => e.butterflyMesh)?.butterflyMesh
     yield solid ?? this.warmStandIns().solid
+    const lunar = this.entries.find(e => e.plan.perilune)
+    if (lunar) yield lunar.solidMeshes[3]
     yield glass ?? this.warmStandIns().glass
     yield mist ?? this.warmStandIns().mist
     yield butterflies ?? this.warmStandIns().butterflies
@@ -1520,7 +1596,7 @@ export class SpaceBaseSystem implements System {
     if (this.arriving.length) this.settleArrivals()
     this.syncCelebration()
     this.makeAhead()
-    this.place()
+    this.place(dt)
   }
 
   dispose(): void {
@@ -1539,6 +1615,7 @@ export class SpaceBaseSystem implements System {
       }
       this.warm = null
     }
+    this.lunarMaterial?.dispose()
     this.solidMaterial.dispose()
     this.glassMaterial.dispose()
     this.mistMaterial.dispose()

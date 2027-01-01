@@ -1762,6 +1762,19 @@ export class AbyssalFauna {
   private lastMapKey = ''
   private lastLookIdx = -1
   private freshWater = false
+  private cachedCanonLook = -999
+  private cachedCanonAllowed = true
+
+  private isCanonAllowed(checkLook: number): boolean {
+    if (checkLook !== this.cachedCanonLook) {
+      this.cachedCanonLook = checkLook
+      this.cachedCanonAllowed = isFeaturePermitted(
+        resolveBiomeContext({ settings: { look: checkLook }, seaKind: 1, seaFrozen: false }),
+        'fauna:abyssal-fauna',
+      )
+    }
+    return this.cachedCanonAllowed
+  }
 
   get meshes(): readonly Batch[] { return this.meshList }
   /** How much of the population this device draws; none is drawn, and none is found, at 0. */
@@ -1779,7 +1792,7 @@ export class AbyssalFauna {
     if (
       this.terrain.isFreshwaterSea?.() ||
       coldOceanLook(checkLook) ||
-      !isFeaturePermitted(resolveBiomeContext({ settings: { look: checkLook }, seaKind: 1, seaFrozen: false }), 'fauna:abyssal-fauna')
+      !this.isCanonAllowed(checkLook)
     ) return false
     if (!(this.sinceKey <= 0 && waterAbyssalFauna.value > 0 && FAUNA_QUALITY[levelNumber(qualityLevel.value)] > 0)) return false
     if (hasMarsOceans({ look: checkLook, marsOceans: terrainMarsOceans.value })) return false
@@ -1803,10 +1816,7 @@ export class AbyssalFauna {
       else { this.sinceKey = 0.4; this.field.clear(explicitLook) }
       this.freshWater = freshWater
     }
-    const canonAllowed = isFeaturePermitted(
-      resolveBiomeContext({ settings: { look: checkLook }, seaKind: 1, seaFrozen: false }),
-      'fauna:abyssal-fauna',
-    )
+    const canonAllowed = this.isCanonAllowed(checkLook)
     if (freshWater || coldOceanLook(checkLook) || !canonAllowed) {
       this.share = 0
       for (const mesh of this.meshList) {

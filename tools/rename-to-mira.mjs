@@ -68,7 +68,7 @@ export const KEEP_TOKENS = [
   { pattern: /\.config\/syn3h\b/g, reason: 'B: the Cloudflare token path outside the repository' },
   { pattern: /\/Users\/vtn\/dev\/Syn3h(-wt|-stable)?/g, reason: 'B: folders on disk, which other tools depend on' },
   { pattern: /Syn3h-(stable|wt)\b/g, reason: 'B: folders on disk, which other tools depend on' },
-  { pattern: /\/tmp\/syn3h[\w.$-]*/g, reason: 'B: temporary paths shared with older worktrees (above all the heavy job slots)' },
+  { pattern: /(?:\/tmp|\$TMPDIR|\$\{(?:tmpdir\(\)|scratch|TMPDIR:-\/tmp)\})\/syn3h[\w.$-]*/g, reason: 'B: temporary paths shared with older worktrees (above all the heavy job slots)' },
   { pattern: /syn3h-shot-/g, reason: 'B: the prefix of smoke evidence folders the release scripts make under /tmp' },
   { pattern: /syn3h-heavy-v2/g, reason: 'B: heavy job slot root shared by every worktree' },
   { pattern: /([Oo]riginal|[Oo]ld|Unity) Syn3h|Syn3h (Unity|prefab)/g, reason: "C: the original Syn3h game, ported from Unity; history, not this game's name" },

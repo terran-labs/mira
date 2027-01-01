@@ -2,10 +2,8 @@
  * World arch (#993): the hour of day on the far side of an arch.
  *
  * A world's clock is its room's own: an hour, the moment it held and the length of a day. Someone
- * who enters an empty room brings the hour with them, and the lobby turns every world on one
- * shared formula of the time now (`utcSolarHour`), which is the hour a player who picks a world
- * there arrives in. An arch uses the same formula for the picture in its opening and for the
- * world its driver enters, so the two agree in a room nobody is in, and with the lobby.
+ * who enters an empty room brings the hour with them. An arch uses the lobby globe's spin
+ * for both its view and its crossing. A fresh lobby tap uses the landing hour instead (#1667).
  *
  * Not known here: the hour in a room other people are in. Its clock was started by whoever
  * entered first and a night passes quicker than a day there (`hourAt`), so the formula may be some

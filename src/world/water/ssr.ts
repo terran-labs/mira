@@ -38,6 +38,19 @@ export const waterSsr = defineParam<number>({
   default: 1, min: 0, max: 1, step: 1,
 })
 
+/**
+ * One march resolves one direction, not the entire rough sea reflection (#1739).
+ * A facet tilt changes the reflected direction by twice the angle, so the
+ * reflected variance is four times the slope variance. Give a single hit a
+ * narrow (about 3 degree) cone and leave the rest to the filtered environment.
+ * A mirror keeps the full hit, and a miss keeps the entire environment.
+ */
+const SSR_CONE_VARIANCE = 0.05 ** 2
+export function seaReflectionWeight(confidence: N, slopeVariance: N): N {
+  const spread = slopeVariance.max(0).mul(4 / SSR_CONE_VARIANCE)
+  return confidence.div(spread.add(1))
+}
+
 /** Steps of the march and its range, metres. */
 export const SSR_STEPS = 12
 const SSR_START = 1.5

@@ -128,7 +128,7 @@ function create(ctx: WorldFaunaContext) {
   scene.add(group)
   markStaticCurveTree(group)
   const fields = new SeaFields(scene, size, mobile)
-  function resident(b: Bird, bounds: ShieldEllipsoid, sails: number) {
+  function resident(b: Bird, bounds: ShieldEllipsoid, sails: number, moves: boolean) {
     b.root.userData.shieldBounds = bounds
     const { place, pose, entry }: Resident = b
     return {
@@ -140,15 +140,22 @@ function create(ctx: WorldFaunaContext) {
       /** The room time its joints are at. */
       posed: NaN,
       sails,
+      /** True for flying birds whose world position changes every frame; false for static standing birds. */
+      moves,
+      /** Cached drawn-ground height offset for static standing birds (invalidated on shore change or >= 2 m camera move). */
+      sand: 0, sandX: NaN, sandZ: NaN, sandCamX: NaN, sandCamZ: NaN,
     }
   }
   let residents: ReturnType<typeof resident>[] = [], roots: Group[] = []
+  let allEntered = false
+  let wasVisible = false
   /** Behind a cover all of them come in at once. In view each waits until it can do so unseen (`enter`). */
   function introduce(all: boolean) {
     for (const b of residents) {
       b.shown = all
       if (b.entry) b.entry.over = 0
     }
+    allEntered = all
   }
   // Sculpted while the entry's shaders compile (#1113), a bird at a time.
   const bodies = new LateJob((function* (): Generator<SliceStep, void> {
@@ -170,6 +177,11 @@ function create(ctx: WorldFaunaContext) {
     }
     group.add(...birds.map(b => b.root))
     yield* batch.buildSteps(group, palette.fur, palette.polished, !mobile, ground)
+    // Match monkSeals and seaFauna: only near coats cast sun shadows. Middle/far birds and tiny
+    // glossy eye/beak overlays are sub-texel in shadow maps, while standing boobies keep GroundShade (#954).
+    for (const child of group.children) {
+      if (child.name !== 'Wildlife warm-up' && !child.name.endsWith(', near coat')) child.castShadow = false
+    }
     const fits = new Map<string, ShieldEllipsoid>(), family: typeof residents = []
     for (const [i, b] of birds.entries()) {
       yield
@@ -177,7 +189,7 @@ function create(ctx: WorldFaunaContext) {
       const bounds = fits.get(shape) ?? batch.fitEllipsoid(b.root, b.fit, .025)!
       fits.set(shape, bounds)
       // A large bird high in the sky must not blink out there: it is drawn until it is this wide, metres a point.
-      family.push(resident(b, bounds, i > 2 * couples ? b.model.span / 8 : 0))
+      family.push(resident(b, bounds, i > 2 * couples ? b.model.span / 8 : 0, i > 2 * couples))
     }
     markStaticCurveTree(group)
     residents = family
@@ -209,15 +221,26 @@ function create(ctx: WorldFaunaContext) {
   const frame: SeaFrame = { t: dayNow(), dt: 0, now: NaN, view, people: [], vehicles: [], bodies: [] }
   function put(b: typeof residents[number], p: Shore) {
     b.here = b.place(p, frame.t, size)
-    b.posed = NaN
     if (!b.here) return
     b.standingY = b.root.position.y
     const { offsetX, offsetY } = b.bounds
     b.centre.set(offsetX, offsetY, 0).applyQuaternion(b.root.quaternion).add(b.root.position)
   }
   function move(p: Shore | undefined) {
+    const changed = p !== placed
     placed = p
-    if (p) for (const b of residents) put(b, p)
+    if (!p) return
+    if (changed) {
+      for (const b of residents) {
+        b.posed = NaN
+        b.sandX = NaN
+        put(b, p)
+      }
+      allEntered = false
+      return
+    }
+    // Static standing birds keep their seat transforms until the shore changes; only moving gliders advance with time.
+    for (const b of residents) if (b.moves) put(b, p)
   }
   // A visitor can ask before the first draw, or from across the world.
   const unregister = registerWildlifeSource(visit => {
@@ -253,14 +276,17 @@ function create(ctx: WorldFaunaContext) {
    * edge and sinks onto its round, over the same spot and with the same heading as on every other page.
    */
   function enter(p: Shore) {
+    if (allEntered) return
     clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     frustum.setFromProjectionMatrix(clip, camera.coordinateSystem)
+    let remaining = false
     for (let i = 0; i < residents.length; i++) {
       const b = residents[i], { entry } = b
       if (!b.here) continue
       if (b.shown) {
         // Nobody looks where it is or where it belongs: it may join its round at once.
-        if (!entry?.over || inPicture(b) || inPicture(b, -entry.over)) continue
+        if (!entry?.over) continue
+        if (inPicture(b) || inPicture(b, -entry.over)) { remaining = true; continue }
         entry.over = 0
         put(b, p)
         continue
@@ -268,14 +294,17 @@ function create(ctx: WorldFaunaContext) {
       const mate = i < 2 * couples ? residents[i ^ 1] : undefined
       b.shown = !inPicture(b) && !(mate && inPicture(mate))
       // On the near third of its round, leaning all the way, it needs the least height to clear the picture.
-      if (b.shown || !entry || b.root.rotation.x < .9 * lean) continue
+      if (b.shown) continue
+      if (!entry || b.root.rotation.x < .9 * lean) { remaining = true; continue }
       let over = 1
       while (over <= entryHeight && inPicture(b, over)) over++
-      if (over > entryHeight) continue
+      if (over > entryHeight) { remaining = true; continue }
       entry.over = over
       b.shown = true
       put(b, p)
+      remaining = true
     }
+    if (!remaining) allEntered = true
   }
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
@@ -296,8 +325,14 @@ function create(ctx: WorldFaunaContext) {
     view.reach = faunaRange.value
     camera.getWorldPosition(eye)
     if (p && game.worldInView) enter(p)
-    group.visible = !!p && view.reach > 0 && residents.some(b => b.shown)
+    let anyShown = false
+    if (p && view.reach > 0) {
+      for (let i = 0; i < residents.length; i++) if (residents[i].shown) { anyShown = true; break }
+    }
+    group.visible = anyShown
     if (!group.visible) {
+      if (!wasVisible) return
+      wasVisible = false
       // A shield hangs in the scene, outside the hidden group.
       for (const b of residents) {
         b.root.visible = false
@@ -306,15 +341,23 @@ function create(ctx: WorldFaunaContext) {
       batch.sync()
       return
     }
+    wasVisible = true
     view.x = eye.x
     view.y = eye.y
     view.z = eye.z
     // Scale the measured 70 degree switches by projected pixels per metre.
     // Draw range can shorten the view, but must not bring a coarse mesh closer.
     const height = mobile ? 844 : 1080
-    const pixels = game.renderer?.domElement?.height || height
-    const scale = pixels / height * camera.projectionMatrix.elements[5] * Math.tan(35 * Math.PI / 180)
-    for (const b of residents) {
+    const { renderer } = game
+    const domHeight = renderer?.domElement?.height || 0
+    const pixels = domHeight || height
+    const projY = camera.projectionMatrix.elements[5]
+    const scale = pixels / height * projY * Math.tan(35 * Math.PI / 180)
+    const high = domHeight / (renderer?.getPixelRatio?.() || 1) || height
+    const sailFactor = high / 2 * projY
+    const standReach = reach * view.reach
+    for (let i = 0; i < residents.length; i++) {
+      const b = residents[i]
       const { root, model, centre } = b
       if (!b.here || !b.shown) {
         root.visible = false
@@ -325,17 +368,30 @@ function create(ctx: WorldFaunaContext) {
       at.x = nearestImage(at.x, eye.x, size)
       at.z = nearestImage(at.z, eye.z, size)
       const d = at.distanceTo(eye)
-      root.visible = d < drawnTo(b.sails)
+      const maxD = b.sails ? b.sails * sailFactor : standReach
+      root.visible = d < maxD
+      const level = d < model.near * scale ? 0 : d < model.mid * scale ? 1 : 2
+      root.userData.level = level
       if (root.visible && b.posed !== frame.t) {
-        b.pose(p!, frame.t, size, frame.people)
-        b.posed = frame.t
+        // Near and middle birds pose every frame (120 Hz); far LOD 2 silhouettes (> 45 m) pose at 30 Hz.
+        if (level < 2 || !Number.isFinite(b.posed) || Math.abs(frame.t - b.posed) >= 1 / 30) {
+          b.pose(p!, frame.t, size, frame.people)
+          b.posed = frame.t
+        }
       }
       // Keep the shared seats on the collider. Only the picture follows
       // the finer sand triangles, always from the pose even while paused.
-      const sand = root.visible && root.userData.onLegs && ctx.drawnGround
-        ? ctx.drawnGround.heightAt(at.x, at.z) - sampler.heightAt(at.x, at.z) : 0
+      let sand = 0
+      if (root.visible && root.userData.onLegs && ctx.drawnGround) {
+        const camMoved2 = (eye.x - b.sandCamX) ** 2 + (eye.z - b.sandCamZ) ** 2
+        if (b.sandX !== at.x || b.sandZ !== at.z || !(camMoved2 < 4)) {
+          b.sand = ctx.drawnGround.heightAt(at.x, at.z) - sampler.heightAt(at.x, at.z)
+          b.sandX = at.x; b.sandZ = at.z
+          b.sandCamX = eye.x; b.sandCamZ = eye.z
+        }
+        sand = b.sand
+      }
       at.y = b.standingY + sand
-      root.userData.level = d < model.near * scale ? 0 : d < model.mid * scale ? 1 : 2
       fields.sync(b.field, b.bounds, nearestImage(centre.x, eye.x, size), centre.y + sand,
         nearestImage(centre.z, eye.z, size), root.rotation.y, frame, !root.visible)
     }
