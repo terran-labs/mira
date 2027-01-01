@@ -81,6 +81,10 @@ export function surveyLaunch(town:TownSite,ground:HeightSampler,rocks: readonly 
   let best=Infinity, turns=preferred, height=rise
   for(let k=0;k<32;k++){
     const n=preferred+(k%2 ? (k+1)*4 : -k*4)
+    const extra=Math.abs(n-preferred)*.2
+    // Successive turns deviate further. Even a level crossing can no
+    // longer beat the best one, and the first equal cost wins.
+    if(extra>=best)break
     const out=ring[n%turn]
     const {forward,crest,end}=exit(town,ring,n,rise)
     const origin=shift(end,forward,64)
@@ -93,14 +97,14 @@ export function surveyLaunch(town:TownSite,ground:HeightSampler,rocks: readonly 
     }
     if((riftStart && below(riftStart,120)) || below(pad,30)) continue
     for(const rock of rocks) if(below(rock,rock.radius)) deficit=Math.max(deficit,(rock.topY??rock.y+rock.sy)+10-end.y)
-    for(let d=0;d<=straight+180;d+=4){
+    for(let d=0;d<=straight+180&&deficit+extra<best;d+=4){
       const p=shift(crest,forward,d)
       const span=d<straight-6?14:86
       for(let i=-span;i<=span;i+=4){
         deficit=Math.max(deficit,ground.heightAt(p.x+out.x*i,p.z+out.z*i)+14-end.y)
       }
     }
-    const cost=deficit+Math.abs(n-preferred)*.2
+    const cost=deficit+extra
     if(cost<best){best=cost;turns=n;height=rise+deficit}
     if(!deficit) break
   }

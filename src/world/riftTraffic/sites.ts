@@ -56,13 +56,19 @@ const sites: Record<number, Survey> = {
 }
 
 export function* destinations(data: TerrainData, ground: HeightSampler,
-  reserved: (x: number, z: number, margin: number) => boolean, step: number) {
+  reserved: (x: number, z: number, margin: number) => boolean, step: number, clearance?:Uint8Array) {
   const { size } = data
   const distance = (a: Point, b: Point) => length2D(wrapDelta(a.x,b.x,size), wrapDelta(a.z,b.z,size))
   // Adjacent footprints overlap. Cache the six metre clearance once
   // per lattice point, independently of the terrain grid resolution.
   const row = Math.floor(size / 4) + 1
-  const flags = new Uint8Array(row * row)
+  const flags = clearance ?? new Uint8Array(row * row)
+  // All footprint probes land on exact vertices of the four metre
+  // grid, including the duplicate row on its seam. Use the triangle
+  // sampler as usual on maps with a different resolution.
+  const height = data.cell === 4 && size === 2048 && step%4 === 0
+    ? (x:number,z:number) => data.heights[(x+size/2)/4 + (z+size/2)/4 * data.resolution]
+    : (x:number,z:number) => ground.heightAt(x,z)
   function taken(x: number, z: number) {
     const i = (x+size/2)/4 + (z+size/2)/4 * row
     if (i !== Math.floor(i)) return reserved(x,z,6)
@@ -74,8 +80,8 @@ export function* destinations(data: TerrainData, ground: HeightSampler,
     let low = Infinity, high = -Infinity
     // The ports are square. Four corners rule out most steep slopes.
     if (!town) {
-      const a=ground.heightAt(p.x-r,p.z-r), b=ground.heightAt(p.x+r,p.z-r)
-      const c=ground.heightAt(p.x-r,p.z+r), d=ground.heightAt(p.x+r,p.z+r)
+      const a=height(p.x-r,p.z-r), b=height(p.x+r,p.z-r)
+      const c=height(p.x-r,p.z+r), d=height(p.x+r,p.z+r)
       low = Math.min(a,b,c,d)
       high = Math.max(a,b,c,d)
       if (high-low > 20) return false
@@ -83,7 +89,7 @@ export function* destinations(data: TerrainData, ground: HeightSampler,
     for (let i = -r; i <= r; i += 8) for (let j = -r; j <= r; j += 8) {
       if (town && i*i+j*j > r*r) continue
       const x = p.x+i, z = p.z+j
-      const y = ground.heightAt(x,z)
+      const y = height(x,z)
       low = Math.min(low,y)
       high = Math.max(high,y)
       if (high-low > (town ? 36 : 20) || taken(x,z)) return false
@@ -102,25 +108,25 @@ export function* destinations(data: TerrainData, ground: HeightSampler,
     }
   }
 
-  function find(town: boolean) {
+  function* find(town: boolean) {
     const r = town ? 108 : 76, limit = town ? 36 : 20
     const found: Point[] = []
     for (let x = r-size/2; x <= size/2-r; x += step) {
       for (let z = r-size/2; z <= size/2-r; z += step) {
         const p = {x,z}
-        if (found.some(q => distance(p,q) < 160)) continue
-        const y = ground.heightAt(x,z)
-        if (Math.abs(ground.heightAt(x+r,z)-y) > limit || Math.abs(ground.heightAt(x-r,z)-y) > limit ||
-            Math.abs(ground.heightAt(x,z+r)-y) > limit || Math.abs(ground.heightAt(x,z-r)-y) > limit) continue
-        if (fits(p,town)) found.push(p)
+        const y = height(x,z)
+        if (Math.abs(height(x+r,z)-y) > limit || Math.abs(height(x-r,z)-y) > limit ||
+            Math.abs(height(x,z+r)-y) > limit || Math.abs(height(x,z-r)-y) > limit) continue
+        if (found.some(q => distance(p,q) < 160) || !fits(p,town)) continue
+        found.push(p)
+        yield p
       }
     }
-    return found
   }
 
   // Survey both ends at the same spacing. A distant port can require
   // crossing several ridges, so try towns with short connections first.
-  const ports = find(false)
+  const ports = [...find(false)]
   if (!ports.length) return
   const pairs = []
   for (const town of find(true)) {

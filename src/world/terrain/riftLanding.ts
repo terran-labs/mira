@@ -174,13 +174,15 @@ export function* surveyRift(data: TerrainData, sea: number) {
   const cuts: { start: Point; town: Point; port: Point }[] = []
   const nearby = (a: Point, b: Point) =>
     length2D(wrapDelta(a.x,b.x,size),wrapDelta(a.z,b.z,size)) < 64
+  // A finer survey revisits many of the same footprints on unchanged ground.
+  const clearance=new Uint8Array((Math.floor(size/4)+1)**2)
   for (const step of [24,48,16,36,4]) {
     // Shift the town survey by half a coarse grid step and try the
     // remaining approaches at wheel resolution before the fine search.
     const retry = step === 36
     const thorough = retry || step === 4
     let attempts = 0
-    for (const destination of destinations(data,ground,reserved,step)) {
+    for (const destination of destinations(data,ground,reserved,step,clearance)) {
       const {town,ports,surveyed} = destination
       const approach = 'approach' in destination ? destination.approach : undefined
       const choices: (View & {port:Point})[] = []

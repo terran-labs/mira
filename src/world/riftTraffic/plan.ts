@@ -1,6 +1,5 @@
 import { MAX_WORLD_VEHICLES } from '../../../shared/params'
 import { wrapCoord, wrapDistance } from '../../../shared/wrap'
-import { NodeHeap } from '../../bots/nav/heap'
 import { MAX_CUT_FILL } from '../architecture/siteGrading'
 import { length2D } from '../terrain/noise'
 import { halfWidth, maxStreetGrade, mouthPanels, mouthScale, surveyLaunch, townRoutes } from '../architecture/riftColony/roads'
@@ -69,27 +68,38 @@ function joinLanes(data: TerrainData, heights: Float32Array, road: Float32Array,
   // Carry the road shoulder into the adjacent lots. Grading the two
   // independently can leave a step through a house beside a ramp.
   const slope=(i:number)=>road[i]<=8?Math.min(grades[i]||maxGrade,maxGrade):grades[i]
-  const heap=new NodeHeap()
+  // The four envelopes visit the same narrow strip of the world.
+  // The seam copies are needed only on writeback.
+  const strip:number[]=[]
+  for(let i=0;i<heights.length;i++)if(slope(i))strip.push(i)
+  // Start with the surveyed heights. Only a stricter bound can affect a
+  // neighbour, so revisit changed cells until every edge meets its grade.
+  const queued=new Uint8Array(heights.length)
+  const queue=new Int32Array(strip.length)
   const envelope=(sign:number,limits=false)=>{
     const best=new Float32Array(heights.length).fill(Infinity)
-    for(let i=0;i<best.length;i++) {
-      if(!slope(i) || i%n===period || i>=period*n) continue
+    let head=0,tail=0
+    function put(i:number){
+      if(queued[i])return
+      queued[i]=1
+      queue[tail++%queue.length]=i
+    }
+    for(const i of strip) {
+      if(i%n===period || i>=period*n) continue
       if(limits&&!grades[i])continue
       best[i]=limits?sign*data.heights[i]+MAX_CUT_FILL:sign*heights[i]
-      heap.push(i,best[i])
+      put(i)
     }
-    const done=new Uint8Array(best.length)
     function visit(i:number,from:number) {
       if(!slope(i))return
-      const y=best[from]+data.cell*Math.min(slope(i),slope(from))
+      const y=Math.fround(best[from]+data.cell*Math.min(slope(i),slope(from)))
       if (y>=best[i]) return
       best[i]=y
-      heap.push(i,y)
+      put(i)
     }
-    while(heap.size) {
-      const i=heap.pop()
-      if(done[i])continue
-      done[i]=1
+    while(head<tail) {
+      const i=queue[head++%queue.length]
+      queued[i]=0
       const x=i%n
       visit(x===0?i+period-1:i-1,i)
       visit(x===period-1?i-period+1:i+1,i)
@@ -102,8 +112,7 @@ function joinLanes(data: TerrainData, heights: Float32Array, road: Float32Array,
   // A limit imposed at one vertex applies to its neighbours too. Clamping
   // just that vertex after smoothing puts a bump back under the wheels.
   const ceiling=envelope(1,true),floor=envelope(-1,true)
-  for(let i=0;i<heights.length;i++){
-    if(!slope(i)) continue
+  for(const i of strip){
     const k=(i%n)%period+(Math.floor(i/n)%period)*n
     if(!Number.isFinite(upper[k]))continue
     const y=(upper[k]-lower[k])/2, h=data.heights[k]
