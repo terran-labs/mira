@@ -17,7 +17,7 @@ export class Traversal {
   readonly delta = new Vector3()
   private readonly direction = new Vector3()
   private readonly exit = new Vector3()
-  private unhook?: () => void
+  private unhook?: (stow?: boolean) => void
   private cooldown = 0
   private mantle = 0
   private firstStep = false
@@ -57,6 +57,13 @@ export class Traversal {
     this.mantle = this.cooldown = this.swing.arrival = 0
   }
 
+  private climbOver(v: RAPIER.Vector) {
+    this.exit.copy(this.forward)
+    this.mantle = .35
+    this.delta.copy(this.forward).multiplyScalar(.4).sub(v)
+    this.delta.y = 8 - v.y
+  }
+
   private leave() {
     this.cliff.underside.active = false
     this.cliff.mode = undefined
@@ -64,14 +71,6 @@ export class Traversal {
     this.swing.arrival = 0
     this.unhook?.()
     this.detach()
-  }
-
-  private climbOver(v: RAPIER.Vector) {
-    this.exit.copy(this.forward)
-    this.mantle = .35
-    this.delta.copy(this.forward).multiplyScalar(.4).sub(v)
-    this.delta.y = 8 - v.y
-    this.leave()
   }
 
   step(rey: Rey, p: RAPIER.Vector, v: RAPIER.Vector, dt: number, g: number, fx: number, fz: number,
@@ -93,11 +92,12 @@ export class Traversal {
       swing.attach(p, swing.anchor)
       this.firstStep = false
     }
+    const distance = this.direction.subVectors(swing.anchor, p).length()
+    forward.set(fx, 0, fz)
     // Catch the actual ceiling before the generic zip exit can launch
     // Rey into it. Leave the rope only after the crawl owns this tick.
     const under = cliff.underside
     if (tether) under.active = false
-    forward.set(fx, 0, fz)
     const caught = tether && this.reel > 0 && !pressed && under.catch(body, p, swing.anchor, forward, cliff)
     if (under.active) {
       if (!caught && !under.follow(body, p, cliff)) {
@@ -112,12 +112,13 @@ export class Traversal {
         this.leave()
       } else if (ascent > .2 && under.canCross(body, p, cliff, forward)) {
         this.climbOver(v)
+        this.leave()
       } else {
         cliff.drive(body, v, dt, input.y, across, false, delta)
         if (caught) {
           swing.zip = swing.taut = false
           swing.arrival = swing.tension = 0
-          this.unhook?.()
+          this.unhook?.(true)
           this.detach()
         }
         delta.sub(v)
@@ -126,7 +127,6 @@ export class Traversal {
       this.active = true
       return true
     }
-    const distance = this.direction.subVectors(swing.anchor, p).length()
     if (tether && distance > .01) {
       this.direction.setY(0)
       if (this.direction.lengthSq() > .02) forward.copy(this.direction).normalize()
@@ -163,6 +163,7 @@ export class Traversal {
           this.leave()
         } else if (move > .2 && cliff.lip(body, p)) {
           this.climbOver(v)
+          this.leave()
         } else {
           // Across the slope the rope traces a circle. Turn the lateral
           // command up the arc as the boots move to either side of plumb.
