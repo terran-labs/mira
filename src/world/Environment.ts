@@ -53,7 +53,7 @@ import { skyAtmoSunPath, skyAuroraActivity, skyAuroraConfluence, lobbyCelestial,
 import { skyAccessHere, skyAccessLight } from './terrain/caves/skyAccessNodes'
 import { cavernDepthCue } from './terrain/caves/skyAccessParams'
 import { MOONLIT_PAINT_MUTE, dimAmount, dimLight, duskGroundFloor, moonlitDimShare, lightDimContrast } from './sky/dimLight'
-import { moonShadowShare, moonlightHere, moonlitHaze, moonlitShade, NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from './sky/starlightNight'
+import { moonShadowShare, moonlightHere, moonlitHaze, moonlitLeast, moonlitShade, NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from './sky/starlightNight'
 // The owner's glow settings (#607), on their own line so the sky lane's import above stays its own.
 import { skyNightGlow, skyNightGlowHue, skyNightGlowPlanetshine, skyOrbitGlow } from '../../shared/previewParams'
 import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } from './sky/ionosphere'
@@ -973,7 +973,7 @@ export function createEnvironment(
   })
   const AMBIENT_COS = AMBIENT_HEIGHTS.map(y => Math.sqrt(1 - y * y))
   const nightColorScratch = new THREE.Color(), nightDirScratch = new THREE.Vector3()
-  let ambientKeyTurn = 0, ambientKeysReady = false
+  let ambientKeyTurn = 0, ambientKeysOwed = 0, ambientKeysReady = false
   const cachedAmbientRaw = new Float64Array(AMBIENT_HEIGHTS.length)
   let lastAmbBx = NaN, lastAmbBz = NaN, lastAmbVal = NaN, lastAmbStar = NaN, lastAmbMoon = NaN, lastAmbFill = NaN, lastAmbBright = NaN, lastAmbAir = NaN, lastAmbCel = false
   let lastAmbStarlight = false, lastAmbStarBright = NaN, lastAmbMoonlight = NaN, lastAmbExp = NaN, lastAmbAutoExp = NaN, lastAmbFireFill = false
@@ -1865,6 +1865,7 @@ export function createEnvironment(
     const moonUp = starlightOn ? moon * moonShadowShare(moonlight) : 0
     dimLight.exponent = skyAccessLight.night * Math.max(0, lightDimContrast.value) * moonlitDimShare(moonUp)
     dimLight.mute = moonUp * MOONLIT_PAINT_MUTE
+    skyAccessLight.least = moonlitLeast(moonUp)
     if (lookIdx !== dimLook) {
       dimLook = lookIdx
       dimLight.reference = groundReference(lookIdx)
@@ -2240,12 +2241,16 @@ export function createEnvironment(
         || brightest !== lastAmbBright || airVis !== lastAmbAir || celestial !== lastAmbCel
         || starlightOn !== lastAmbStarlight || starBrightness !== lastAmbStarBright || moonlight !== lastAmbMoonlight
         || expP !== lastAmbExp || autoExpP !== lastAmbAutoExp || fireFillActive !== lastAmbFireFill || airlessFloorChanged()
-      if (ambKeyDirty) {
+      // Every key is owed the change, one a frame: a sky that changed for a single frame left two of them at its old light,
+      // and far hills glowed through the night or not by the frame they were loaded in (#1844).
+      if (ambKeyDirty) ambientKeysOwed = AMBIENT_HEIGHTS.length
+      if (ambientKeysOwed > 0) {
         lastAmbBx = termBx; lastAmbBz = termBz; lastAmbVal = amb; lastAmbStar = starP
         lastAmbMoon = moonP; lastAmbFill = fillP; lastAmbBright = brightest; lastAmbAir = airVis; lastAmbCel = celestial
         lastAmbStarlight = starlightOn; lastAmbStarBright = starBrightness; lastAmbMoonlight = moonlight; lastAmbExp = expP; lastAmbAutoExp = autoExpP
         lastAmbFireFill = fireFillActive
         for (let n = ambientKeysReady ? 1 : AMBIENT_HEIGHTS.length; n > 0; n--) {
+          ambientKeysOwed--
           const i = ambientKeyTurn++ % AMBIENT_HEIGHTS.length
           const y = AMBIENT_HEIGHTS[i], c = AMBIENT_COS[i]
           keySun[0] = termBx * c; keySun[1] = y; keySun[2] = termBz * c
@@ -2266,7 +2271,10 @@ export function createEnvironment(
               starlightKeyColor(keyMoon, starBrightness, nightRefExp, fillP, keyDirectScratch, moonlight)
             }
             const kDirY = keyMoon <= 0 ? Math.max(0, y) : NIGHT_SKY_DIR_Y
-            for (let j = 0; j < 3; j++) keyRgb[j] = kz[j] * amb + km[j] * keyFill
+            // The night level and the moonlit shade, as the camera's own sky takes them above: without them hills in the
+            // same deep night as the player stood in four times their sky light, and far snow glowed (#1844).
+            const keyNight = nightAmount(y), keyLevel = (1 + (starBrightness - 1) * keyNight) * moonlitShade(moonlight, keyNight)
+            for (let j = 0; j < 3; j++) keyRgb[j] = (kz[j] * amb + km[j] * keyFill) * keyLevel
             const kNatExp = keyExp * (luminance(keyDirectScratch) * kDirY + luminance(keyRgb))
             starlightAmbientFill(y, airVis, starBrightness, keyExp, kNatExp, fillP, starAmbScratch, moonlight)
             for (let j = 0; j < 3; j++) keyRgb[j] += starAmbScratch[j]
@@ -2320,7 +2328,7 @@ export function createEnvironment(
       }
       // Far land still at dusk does not blaze over moonlit land, nor does the shaded side of a peak the sun still reaches (#1844).
       if (moonUp > 0) {
-        const here = luminance(directScratch) * NIGHT_SKY_DIR_Y + tl.camAmbient, share = moonUp * night * Math.min(1, Math.max(0, atmoLive.air))
+        const here = luminance(directScratch) * NIGHT_SKY_DIR_Y + tl.camAmbient, share = moonUp * night * airVis
         for (let i = 1; i < AMBIENT_HEIGHTS.length; i++) tl.ambientKeys[i] = duskLandKey(tl.ambientKeys[i], tl.ambientKeys[0], here, share)
       }
     } else ambientKeysReady = false
@@ -2788,7 +2796,7 @@ export function createEnvironment(
       skyAccessLight.duskFloor = 0
       skyAccessLight.nightExposure = 0
       skyAccessLight.nightLevel = 1
-      skyAccessLight.workLight = 1
+      skyAccessLight.workLight = skyAccessLight.least = 1
       delete scene.userData.headlightLevel
       scene.remove(sky, light, light.target, hemi)
       csm?.dispose()

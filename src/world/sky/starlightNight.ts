@@ -119,6 +119,13 @@ export function moonlitShade(moonlight: number, night = 1): number {
   return 1 - (1 - MOONLIT_SHADE) * moonShadowShare(moonlight) * Math.max(0, Math.min(1, night))
 }
 /**
+ * How much of the ground's least brightness (light.nightGroundMinimum) is left on a moonlit night. Whole, it is as bright
+ * as dark turf in the moonlight itself, and a hill's shadow on a meadow did not show (#1844). The night is read by the
+ * moon now, and the minimum only keeps its shade from black.
+ */
+export const MOONLIT_LEAST = 0.5
+export const moonlitLeast = (moonUp: number): number => 1 - (1 - MOONLIT_LEAST) * Math.max(0, Math.min(1, moonUp))
+/**
  * What the moonlight adds to open level ground, in units of the plain night's whole light. Black glass is lit harder
  * already (`starlightAlbedoScale`) and takes that much less of it.
  */

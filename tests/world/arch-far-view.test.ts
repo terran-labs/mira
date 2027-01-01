@@ -51,7 +51,7 @@ import { farEyeOverSill } from '../../src/world/arch/farSight'
 import { groundReference } from '../../src/world/lightRig'
 import { DIM_FROM, DIM_GROUND_PART, dimAmount, dimGain, dimShown, lightDimContrast, moonlitDimShare } from '../../src/world/sky/dimLight'
 import { luminance, type RGB, type Vec3 } from '../../src/world/sky/skyMath'
-import { NIGHT_SKY_DIR_Y, STARLIGHT_EXPOSED_TARGET } from '../../src/world/sky/starlightNight'
+import { NIGHT_SKY_DIR_Y, STARLIGHT_EXPOSED_TARGET, moonlitLeast } from '../../src/world/sky/starlightNight'
 import { openGroundMinimumShape } from '../../src/world/terrain/caves/skyAccessNodes'
 import { CAVE_MIN_TINT, caveMinimum, exposedForShown, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, nightGroundShown, nightLightOnFace, nightReliefOnFace, openGroundTarget } from '../../src/world/terrain/caves/skyAccessParams'
 import { FAR_FINE_CELL, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, farPlanetRadius, farRecipe, farSky, farStarFrame, farWorldSteps, inOneGo, terrainSteps } from '../../src/world/arch/farWorld'
@@ -243,7 +243,7 @@ describe('world arch far world', () => {
       const { light, exposure } = farSky(far, { sun: [Math.sqrt(1 - height * height), height, 0] }).sky, amount = dimAmount(height)
       dusk.show(light); key.value.fromArray(light.key)
       // What the game sets for that world and that hour (Environment.ts, skyAccessNodes.ts).
-      const strength = amount * Number(lightDimContrast.value) * moonlitDimShare(light.sunUp ? 0 : light.casts), reference = groundReference(look), target = openGroundTarget(Number(nightGroundMinimum.value), Number(caveMinimum.value))
+      const strength = amount * Number(lightDimContrast.value) * moonlitDimShare(light.sunUp ? 0 : light.casts), reference = groundReference(look), target = openGroundTarget(Number(nightGroundMinimum.value), Number(caveMinimum.value)) * moonlitLeast(light.sunUp ? 0 : light.casts)
       const least = Math.max(amount * exposedForShown(target, greyGrade(worldGrade(kind, look)), shownTone()) / exposure, 1e-9), floor = least * luminance(CAVE_MIN_TINT as RGB)
       const above = luminance(light.fillSky) / Math.PI, below = luminance(light.fillGround) / Math.PI, star = light.sunUp ? 0 : luminance(light.keyLight) / Math.PI, level = above + star * NIGHT_SKY_DIR_Y
       // A low sun's hill shadow, and the moon's.

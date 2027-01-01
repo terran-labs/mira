@@ -16,7 +16,7 @@ import { FLAT_CLOUD_FILL, cloudPalette, cloudStarlightFill, nightAmbientShare, s
 import { airlessFloor } from '../sky/airlessLighting'
 import { dimAmount, dimReference, lightDimContrast, moonlitDimShare } from '../sky/dimLight'
 import { lowSunGrade, luminance, moonAmount, nightAmount, smoothstep, sunE, sunlightColor, wrapHour, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
-import { moonShadowShare, moonlightHere, moonlitShade, NIGHT_SKY_DIR_Y, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from '../sky/starlightNight'
+import { moonShadowShare, moonlightHere, moonlitLeast, moonlitShade, NIGHT_SKY_DIR_Y, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from '../sky/starlightNight'
 import { CAVE_MIN_EDGE, CAVE_MIN_TINT, caveMinimum, exposedForShown, nightGroundMinimum, openGroundTarget } from '../terrain/caves/skyAccessParams'
 import { paletteFor } from '../terrain/palettes'
 import { greyGrade, shownTone, worldGrade } from './farGrade'
@@ -129,7 +129,7 @@ export function farLight(sun: Vec3, p: SkyParams, sky: FarLightSky, world: FarLi
   // world's own grade: the picture is bent to show it (`farGrade.ts`). It comes in with the rule for dim
   // light, before the sun is down (`Environment.ts`).
   const dusk = dimAmount(sun[1]), pal = paletteFor(world.look)
-  const least = dusk * exposedForShown(openGroundTarget(Number(nightGroundMinimum.value), Number(caveMinimum.value)), greyGrade(worldGrade(world.kind, world.look, world.plain)), shownTone(world.plain)) / (CAVE_MIN_EDGE * Math.max(exposure, 0.02))
+  const least = dusk * exposedForShown(openGroundTarget(Number(nightGroundMinimum.value), Number(caveMinimum.value)) * moonlitLeast(moon > 0 ? moon * moonShadowShare(moonlight) : 0), greyGrade(worldGrade(world.kind, world.look, world.plain)), shownTone(world.plain)) / (CAVE_MIN_EDGE * Math.max(exposure, 0.02))
   // Cloud, as the game lights its flat clouds (`AlienSkyMesh.ts` `flatCloudShadeF16`): by day the sky behind
   // them and the sun on top, or a white cloud is a grey patch on a bright horizon; after dark the sky
   // behind them, the land's own fill and a little starlight; each in that world's cloud colours. The
