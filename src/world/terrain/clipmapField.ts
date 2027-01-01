@@ -494,11 +494,33 @@ const clipmapCubicDerivFn: GroundNode = Fn(([ca, cb, cc, cd, t]: [GroundNode, Gr
 })
 
 const unpackBits = (p: GroundNode) => p.w.sub(p.w.mul(1 / SMOOTH_FLAG).floor().mul(SMOOTH_FLAG)).toVar()
-const unpackNormal = (bits: GroundNode) => {
+const unpackOct = (bits: GroundNode) => {
   const hi = bits.mul(1 / NORMAL_RANGE).floor().toVar()
   const lo = bits.sub(hi.mul(NORMAL_RANGE))
   const xz = vec2(lo, hi).mul(2 / (NORMAL_RANGE - 1)).sub(1).toVar()
-  return vec3(xz.x, float(1).sub(xz.x.abs()).sub(xz.y.abs()).max(0), xz.y).normalize()
+  return vec3(xz.x, float(1).sub(xz.x.abs()).sub(xz.y.abs()).max(0), xz.y)
+}
+const unpackNormal = (bits: GroundNode) => unpackOct(bits).normalize()
+
+// The atlas already carries the central differences of height in its normals.
+// Use them as Hermite tangents at the four corners, with zero mixed partial
+// at every knot. Neighbouring patches agree in height and both derivatives
+// along the entire edge, without fetching a 4 by 4 neighbourhood per pixel.
+const heightGradient = (f: GroundNode, h: GroundNode, dx: GroundNode, dz: GroundNode): GroundNode => {
+  // Components are ordered 00, 10, 01, 11. h is in cell units.
+  const r = vec2(1).sub(f).toVar()
+  const s = f.mul(f).mul(vec2(3).sub(f.mul(2))).toVar()
+  const u = vec2(1).sub(s).toVar()
+  const ds = f.mul(r).mul(6).toVar()
+  const t0 = f.mul(r).mul(r).toVar(), t1 = f.mul(f).mul(r).negate().toVar()
+  const dt0 = r.mul(vec2(1).sub(f.mul(3))).toVar(), dt1 = f.mul(f.mul(3).sub(2)).toVar()
+  const alongX = vec4(u.y, u.y, s.y, s.y), alongZ = vec4(u.x, s.x, u.x, s.x)
+  const x = h.add(dz.mul(vec4(t0.y, t0.y, t1.y, t1.y))).mul(ds.x)
+  const z = h.add(dx.mul(vec4(t0.x, t1.x, t0.x, t1.x))).mul(ds.y)
+  return vec2(
+    alongX.dot(x.mul(vec4(-1, 1, -1, 1)).add(dx.mul(vec4(dt0.x, dt1.x, dt0.x, dt1.x)))),
+    alongZ.dot(z.mul(vec4(-1, -1, 1, 1)).add(dz.mul(vec4(dt0.y, dt0.y, dt1.y, dt1.y)))),
+  )
 }
 /** Forest canopy or Rift cut cover in the fractional part of the road channel. */
 const unpackCanopy = (p: GroundNode) => p.z.sub(p.z.floor()).mul(1 / CANOPY_SCALE)
@@ -1081,6 +1103,34 @@ export class ClipmapField {
       normal,
       // normal is already unit-length and cameraViewMatrix is orthonormal: skip transformDirection's normalize().
       viewNormal: cameraViewMatrix.mul(vec4(normal, 0)).xyz,
+      // Shading only (#1839). Keep the position, cave supports and shadows on
+      // the existing surface. Inset meshes have their own normals and roads.
+      pixelSurface: (xz: GroundNode, distance: GroundNode, detail: GroundNode): GroundNode => {
+        const out = vec4(normal, clipAttrs.w).toVar()
+        If(isInset.not().and(detail.greaterThan(0)).and(distance.lessThan(500)), () => {
+          const grid = xz.mul(this.invCell).add(this.halfPeriod).toVar()
+          const cell = grid.floor().add(0.5).toVar(), f = grid.fract().toVar()
+          const tap = (x: number, z: number) =>
+            texture(this.atlas, cell.add(vec2(x, z)).mul(this.invPeriod)).level(float(0)).toVar()
+          const a = tap(0, 0), b = tap(1, 0), c = tap(0, 1), d = tap(1, 1)
+          // Strip canopy bits before filtering. The rolling road field takes
+          // over up close, fading onto this same distance on both diagonals.
+          out.w.assign(mix(mix(unpackRoad(a), unpackRoad(b), f.x), mix(unpackRoad(c), unpackRoad(d), f.x), f.y))
+          If(distance.lessThan(220), () => {
+            const slope = (texel: GroundNode) => {
+              const n = unpackOct(unpackBits(texel)).toVar()
+              return n.xz.div(n.y.max(1 / NORMAL_RANGE)).negate().toVar()
+            }
+            const sa = slope(a), sb = slope(b), sc = slope(c), sd = slope(d)
+            const heights = vec4(a.r, b.r, c.r, d.r).sub(a.r).mul(this.invCell)
+            const grad = heightGradient(f, heights, vec4(sa.x, sb.x, sc.x, sd.x), vec4(sa.y, sb.y, sc.y, sd.y)).toVar()
+            if (this.microInGraph || this.microGain.value > 0) grad.addAssign(micro.yz.toVarying())
+            const n = vec3(grad.x.negate(), 1, grad.y.negate()).normalize()
+            out.xyz.assign(mix(n, normal, smoothstep(140, 220, distance)).normalize())
+          })
+        })
+        return out
+      },
       // Sample the native heightfield at the fragment, without the ring's vertex spacing or morph.
       // The atlas stores the carved terrain, so this still reads the floor in a real excavation.
       nativeHeight: (xz: GroundNode): GroundNode => {
