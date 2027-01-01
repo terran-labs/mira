@@ -34,7 +34,7 @@ import { keycap } from './keycap'
 
 export type HelpKind = 'keys' | 'prompt'
 /** What tapping or clicking a row does. Rows without one are text. */
-export type HelpAction = 'zorb' | 'flip' | 'flight' | 'dismiss' | 'vehicles'
+export type HelpAction = 'wave' | 'sit' | 'zorb' | 'flip' | 'flight' | 'dismiss' | 'vehicles'
 export interface HelpEntry {
   /** Stable per row: the DOM row is kept while its id stays. */
   readonly id: string
@@ -81,6 +81,7 @@ export interface HelpState {
   readonly toFly?: boolean
   readonly subMode?: 'dive' | 'sub' | null
   /** True while a nearby whale shark has greeted the player and is inviting a grapple tow (#1150). */
+  readonly foxInvite?: boolean
   readonly whaleSharkInvite?: boolean
   /** The game is driving for an idle player (Daydream): the corner holds only the way out and the notice. */
   readonly daydream?: boolean
@@ -137,7 +138,10 @@ export function helpEntries(s: HelpState): HelpEntry[] {
   if (s.daydream) { out.push({ id: 'daydream', kind: 'keys', priority: 100, caps: CAPS_EMPTY, text: 'Daydreaming', quiet: true }); return out }
   if (s.nearPad) out.unshift({ id: 'vehicles', kind: 'keys', priority: 30, caps: s.touch ? CAPS_EMPTY : CAPS_V, text: 'Switch vehicle', action: 'vehicles' })
   if (!s.kind || s.tipsDisabled) return out
-  if (s.kind === 'rey' && !s.zorbed && s.touch) {
+  if (s.foxInvite && s.kind === 'rey' && !s.zorbed && !s.flight && !s.grappleAttached) {
+    out.push({ id: 'fox.wave', kind: 'prompt', priority: 10, caps: [s.touch ? 'WAVE' : 'N'], text: 'Wave to the Arctic foxes', action: 'wave' })
+    out.push({ id: 'fox.sit', kind: 'prompt', priority: 11, caps: [s.touch ? 'SIT' : 'C'], text: 'Sit quietly with them', action: 'sit' })
+  } else if (s.kind === 'rey' && !s.zorbed && s.touch) {
     // A phone has room for five short rows between the gear drum and the minimap, and its buttons
     // carry their own names, so the list keeps one row a button and leaves the reel, the let go
     // and the stick to the buttons themselves (#1753).

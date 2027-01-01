@@ -1704,7 +1704,7 @@ async function main(): Promise<void> {
     const rey = idx === 0 && v.kind === 'rey' ? v as import('./vehicles/rey/Rey').Rey : undefined
     landVehicles[idx].onFoot = !!rey && !rey.isHoverboarding && !rey.isGliding && !rey.zorbed && !rey.climbing
     landVehicles[idx].waving = rey?.waving
-    landVehicles[idx].resting = !!rey?.inYetiReunion && rey.socialState.mode === 'hearth-sit'
+    landVehicles[idx].resting = !!rey && (rey.sittingWithFriends || rey.inYetiReunion && rey.socialState.mode === 'hearth-sit')
     landVehicles[idx].nose = stand?.nose
     landVehicles[idx].tail = stand?.tail
     landVehicles[idx].under = stand ? v.restHeight() : radius

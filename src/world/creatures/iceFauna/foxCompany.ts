@@ -103,6 +103,7 @@ function build(round: FoxRound, file: PenguinFile, world: IceWorld, e: CreatureE
 }
 
 export class FoxCompany {
+  inviting = false
   private hop?: Hop
   private pending?: Hop
   private body = newBody()
@@ -149,12 +150,17 @@ export class FoxCompany {
       this.lastWho = this.hop.event.who
       this.hop = undefined
     }
+    this.inviting = false
     if (!rey || !companyEnabled() || (room && !room.speaksFor(rey.id))) return
     const speed = Math.hypot(rey.vx ?? 0,rey.vz ?? 0)
     const prior = this.hop
     const start = t + CREATURE_EVENT_LEAD
     this.still = rey.onFoot && speed < .24 ? this.still+dt : 0
-    if (this.pending || t < this.next || (prior && prior.event.who !== rey.id)) return
+    const claim = this.pending ?? prior
+    if (claim && claim.event.who !== rey.id) return
+    if (claim) this.inviting = !!rey.onFoot && speed < 3 && claim.event.cue !== COMPANY.goodbye &&
+      t < claim.walks[0].leave - 1.6 && gap(near(rey,claim.walks[0].to,world.size),claim.walks[0].to) < 14
+    if (this.pending || (prior && t < this.next)) return
     if (!prior && (!rey.onFoot || speed > 3 || (this.lastWho === rey.id && t < this.restUntil))) {
       this.calm = 0
       return
@@ -169,6 +175,8 @@ export class FoxCompany {
     const d = gap(pos,b)
     if (!prior) {
       if (d > 13 || Math.abs(rey.y-b.y) > 3 || Math.abs(rey.vy ?? 0) > 2) { this.calm = 0; return }
+      this.inviting = true
+      if (t < this.next) return
       this.calm += Math.min(dt,.25)
       if (this.calm < 1.8 && !rey.waving && !rey.resting || p.snow || p.pounce) return
     }

@@ -3,6 +3,7 @@ import { noticeIcon } from '../core/noticeAction'
 import { postAAMode, postTaauPreset, postTemporal } from "../fx/post/params"
 import { formatWorldRowSummary, localHourOr, solarClockMinute } from "../world/sky/localHour"
 import { cameraMediumFor } from "../world/water/underwater"
+import { activeCompany } from '../world/creatures/iceFauna/activeCompany'
 import { activeWhaleSharks } from "../world/water/whaleSharks/active"
 import { onRescue } from "../core/rescueLog"
 import { composeBugshot, bugshotSections } from "./bugshot"
@@ -4105,6 +4106,14 @@ export class Shell implements System {
     }
     // Ctrl or Command with a letter is a shortcut (the browser's, or Search's), never one of these (#747).
     const plainKey = !event.ctrlKey && !event.metaKey
+    // Only claim C while the invitation is in reach. Everywhere else the camera owns it.
+    if (event.code === 'KeyC' && plainKey && !editing && !event.shiftKey && !event.altKey && !event.repeat &&
+        this.helpStateCache?.foxInvite && !this.game.input.suspended && !this.game.input.typing && !this.menuVisible) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      this.helpAction('sit')
+      return
+    }
     if (!editing && plainKey && !event.shiftKey && !event.repeat && event.code === 'KeyP') { event.preventDefault(); event.stopImmediatePropagation(); this.setPresentation(!this.presentation); return }
     // The invite view holds only buttons, and its Back says "J": J closes it from any of them
     // (Copy keeps focus after a click). Space and Enter still press the focused button, and J
@@ -6682,11 +6691,11 @@ export class Shell implements System {
   private readonly helpStateCache: {
     init: boolean; kind: string | null; touch: boolean; locked: boolean; zorbed: boolean; flight: boolean;
     nearPad: boolean; grappleAttached: boolean; tipsDisabled: boolean; canFlip: boolean; canLift: boolean; sunk: 'zorb' | 'wings' | null; wedged: boolean; liftOff: boolean; toFly: boolean; jetIntro: boolean
-    subMode: 'dive' | 'sub' | null; whaleSharkInvite: boolean; daydream: boolean
+    subMode: 'dive' | 'sub' | null; whaleSharkInvite: boolean; foxInvite: boolean; daydream: boolean
   } = {
     init: false, kind: null, touch: false, locked: false, zorbed: false, flight: false,
     nearPad: false, grappleAttached: false, tipsDisabled: false, canFlip: false, canLift: false, sunk: null, wedged: false, liftOff: false, toFly: false, jetIntro: false,
-    subMode: null, whaleSharkInvite: false, daydream: false,
+    subMode: null, whaleSharkInvite: false, foxInvite: false, daydream: false,
   }
   private learnedCount = 0
   private wasMaterializing = false
@@ -6727,16 +6736,17 @@ export class Shell implements System {
     const whaleSharkInvite = Boolean(on && !this.menuVisible && !grappleAttached && activeWhaleSharks?.inviteActive)
     // The one Daydream switch (#499): the class the rest of the Daydream HUD hides by.
     const daydream = on && this.element.classList.contains('is-daydream')
+    const foxInvite = kind === 'rey' && !daydream && !flight && !zorbed && !grappleAttached && !this.menuVisible && !!activeCompany?.inviting
     const c = this.helpStateCache
     if (
       !c.init || this.learnedCount !== performed.size || c.kind !== kind || c.touch !== touch || c.locked !== locked || c.zorbed !== zorbed ||
       c.flight !== flight || c.nearPad !== nearPad || c.grappleAttached !== grappleAttached || c.tipsDisabled !== tipsDisabled || c.canFlip !== canFlip || c.canLift !== canLift ||
-      c.sunk !== sunk || c.wedged !== wedged || c.liftOff !== liftOff || c.toFly !== toFly || c.jetIntro !== jetIntro || c.subMode !== subMode || c.whaleSharkInvite !== whaleSharkInvite || c.daydream !== daydream
+      c.sunk !== sunk || c.wedged !== wedged || c.liftOff !== liftOff || c.toFly !== toFly || c.jetIntro !== jetIntro || c.subMode !== subMode || c.foxInvite !== foxInvite || c.whaleSharkInvite !== whaleSharkInvite || c.daydream !== daydream
     ) {
       c.init = true; c.kind = kind; c.touch = touch; c.locked = locked; c.zorbed = zorbed
       c.flight = flight; c.nearPad = nearPad; c.grappleAttached = grappleAttached; c.tipsDisabled = tipsDisabled; c.canFlip = canFlip; c.canLift = canLift
       c.sunk = sunk; c.wedged = wedged; c.liftOff = liftOff; c.toFly = toFly; c.jetIntro = jetIntro
-      c.subMode = subMode; c.whaleSharkInvite = whaleSharkInvite; c.daydream = daydream
+      c.subMode = subMode; c.foxInvite = foxInvite; c.whaleSharkInvite = whaleSharkInvite; c.daydream = daydream
       this.learnedCount = performed.size
       this.cachedHelpEntries = helpEntries({ ...c, performed })
     }
@@ -6828,6 +6838,14 @@ export class Shell implements System {
   }
 
   private helpAction(action: HelpAction): void {
+    if (action === 'wave') { this.game.input.requestWave(); return }
+    if (action === 'sit') {
+      if (this.drivenVehicle?.kind === 'rey' && activeCompany?.inviting) {
+        const rey = this.drivenVehicle as import('../vehicles/rey/Rey').Rey
+        rey.sittingWithFriends = !rey.sittingWithFriends
+      }
+      return
+    }
     if (action === 'vehicles') { this.openVehicleSwitcher(); return }
     if (action === 'dismiss') { this.jetIntro.done(); return }
     if (action === 'flight') this.game.input.pressSpecial()

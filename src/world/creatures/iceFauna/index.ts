@@ -75,6 +75,7 @@ import { roundThePieces, type Way } from '../ways'
 import { buildFox, buildNarwhal, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose, type WhalePose } from './models'
 import { FOXES, NEAR_PENGUINS, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, iceWays, planIceSteps, type IcePlan, type IceWorld } from './plan'
 import { FOX_OUT, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt, type IceBody } from './pose'
+import { showCompany } from './activeCompany'
 import { FoxCompany } from './foxCompany'
 import { FoxPassage, standing } from './foxPassage'
 
@@ -529,7 +530,8 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     walruses.update(shown, dt, last, eye, reach, lift)
     mist.clear()
     rings.hide()
-    if (!(reach > 0)) { hideAll(); return }
+    if (!(reach > 0)) { company.inviting = false; hideAll(); return }
+    if (!p.foxes.length) company.inviting = false
     const size = data.size
     const vehicles = worldVehicles()
     const people = worldPeople()
@@ -895,7 +897,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       return { files, seals, foxes, crossings, pod, belugas: family, walruses: bank && [bank.x, bank.z, bank.nx, bank.nz] }
     },
     dispose(): void {
-      if (active === handle) active = null
+      if (active === handle) { active = null; showCompany() }
       small.dispose()
       walruses.dispose()
       disposed = true
@@ -923,6 +925,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   const walruses = walrusLife(ctx, group, () => haul, mobile, SEAL_LEVELS, syncField, releaseField)
   const small = smallLife({ ...ctx, get data() { return data } }, group, () => leadsNow, () => pod, () => family)
   active = handle
+  showCompany(company)
   return handle
 }
 

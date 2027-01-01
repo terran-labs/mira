@@ -8,6 +8,15 @@ const ids = (s: Partial<HelpState>) => helpEntries({ ...base, ...s }).map(e => e
 // screenshot), a way out of lava hidden while the cursor is captured, prompts stacking in a
 // different order each time, and keyboard keys shown to a touch player.
 describe('contextual help', () => {
+  it.each([false,true])('offers both fox gestures on foot (touch %s)', touch => {
+    const state = {...base,kind:'rey',foxInvite:true,touch}
+    expect(helpEntries(state).map(row => [row.action,...row.caps])).toEqual([
+      ['wave',touch ? 'WAVE' : 'N'], ['sit',touch ? 'SIT' : 'C'],
+    ])
+    expect(ids({...state,flight:true})).not.toContain('fox.sit')
+    expect(ids({...state,grappleAttached:true})).not.toContain('fox.wave')
+  })
+
   it('lists the jet keys when free and keeps the flight controls when locked', () => {
     expect(ids({})).toEqual(['jet.0', 'jet.1', 'jet.2', 'jet.3'])
     expect(ids({ locked: true })).toEqual(['jet.throttle', 'jet.mode', 'unlock'])

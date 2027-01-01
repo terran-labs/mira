@@ -201,6 +201,9 @@ export class Rey extends Vehicle {
   private boardActive = false
   /** Seconds of the local rider's wave still to run (#889). */
   private waveTimer = 0
+  /** A voluntary seat on the ground borrows the hearth pose without steering or summoning a host. */
+  sittingWithFriends = false
+  private friendSeat = 0
   private readonly attention = new ReyAttention()
   private readonly social = new ReySocial()
   /** Monotonic counters so a cue survives multiple physics steps in one frame. */
@@ -655,6 +658,7 @@ export class Rey extends Vehicle {
     // should spring back when the rope goes slack or the Zorb opens.
     if (this.isLocal) {
       const asked = this.game.input.takeWave?.()
+      if (kinematic || this.zorbed || this.towTimer > 0 || this.rig.object.parent !== this.object) this.sittingWithFriends = false
       if (kinematic || this.zorbed || this.game.input.state.zorb || this.towTimer > 0 || this.rig.object.parent !== this.object) this.waveTimer = 0
       else if (asked) this.waveTimer = REY_WAVE_SECONDS
       else this.waveTimer = Math.max(0, this.waveTimer - dt)
@@ -849,8 +853,9 @@ export class Rey extends Vehicle {
       Math.max(Math.abs(this.input.x), Math.abs(this.input.y), Math.abs(this.input.z), Math.abs(this.input.w)) > .05
     const socialEligible = this.isLocal && !this.boardActive && !this.zorbed && !this.climbing &&
       this.groundedNow && !inDeepLiquid && this.towTimer <= 0 && this.rig.object.parent === this.object
+    if (playerBusy || !socialEligible || this.waving || Math.hypot(v.x,v.z) > .6) this.sittingWithFriends = false
     this.social.step(
-      dt, socialEligible, playerBusy,
+      dt, socialEligible, playerBusy || this.sittingWithFriends,
       p.x, p.y, p.z, fx, fz, this.tmpQuat,
       this.object.parent, this.terrain.wrapSize ?? 0,
       this.terrain.heightAt ? (x, z) => this.terrain.heightAt(x, z) : undefined,
@@ -1747,6 +1752,8 @@ export class Rey extends Vehicle {
     const attentionLook = curious ? this.attention.update(dt, this, activeVehicles, this.terrain.wrapSize ?? 0, this.resetMotion) : undefined
     if (attentionLook?.greet && this.isLocal && horizSpd < 2) this.greetings++
     const sc = this.social.control
+    this.friendSeat += (Number(this.sittingWithFriends)-this.friendSeat)*(1-Math.exp(-8*dt))
+    if (this.friendSeat < .001) this.friendSeat = 0
     const look = sc.useLook ? sc.look : attentionLook
     const wing = this.gliderCloth
     wing.deployed = gliding
@@ -1756,7 +1763,7 @@ export class Rey extends Vehicle {
     const pose = {
       look: this.climbing ? undefined : look,
       wind: this.wind,
-      hearth: sc.hearthBlend,
+      hearth: Math.max(sc.hearthBlend,this.friendSeat),
       cushion: this.social.cushion,
       greeting: this.social.mode === 'greet-walk' || this.social.mode === 'greet-face',
       greet: sc.greetWeight,
@@ -1858,6 +1865,8 @@ export class Rey extends Vehicle {
     this.resetMotion = true
     this.boardActive = false
     this.autoBoardTimer = 0
+    this.sittingWithFriends = false
+    this.friendSeat = 0
     this.waveTimer = 0
     this.waving = false
     this.jumpCooldown = 0
