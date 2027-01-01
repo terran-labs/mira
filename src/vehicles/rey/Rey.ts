@@ -382,6 +382,18 @@ export class Rey extends Vehicle {
   // Scratch vectors (zero per-step allocations)
   private readonly tmpQuat = new THREE.Quaternion()
   private readonly viewForward = new THREE.Vector3()
+  /** Share the same compass for walking and ground tricks, even if the
+   * camera has turned since the last foot plant. */
+  footHeading(out: THREE.Vector3) {
+    const camera = this.isLocal && !this.object.userData.autopilot ? this.game.camera : undefined
+    if (!camera) return out
+    camera.getWorldDirection(out).setY(0)
+    if (out.lengthSq() < 1e-6) {
+      out.set(1, 0, 0).applyQuaternion(camera.quaternion)
+      out.set(out.z, 0, -out.x)
+    }
+    return out.normalize()
+  }
   private readonly tmpFwd = new THREE.Vector3()
   private readonly tmpRight = new THREE.Vector3()
   private readonly tmpUp = new THREE.Vector3()
@@ -1040,13 +1052,7 @@ export class Rey extends Vehicle {
     let yawRate = -this.input.x * turnLimit
     let moveFwd = this.input.y, strafe = this.input.w
     if (camera) {
-      const view = camera.getWorldDirection(this.viewForward).setY(0)
-      if (view.lengthSq() < 1e-6) {
-        // Looking straight down, screen right still defines compass east.
-        view.set(1, 0, 0).applyQuaternion(camera.quaternion)
-        view.set(view.z, 0, -view.x)
-      }
-      view.normalize()
+      const view = this.footHeading(this.viewForward)
       const facingFwd = fx * view.x + fz * view.z
       const facingRight = fz * view.x - fx * view.z
       fx = view.x; fz = view.z; rx = -fz; rz = fx

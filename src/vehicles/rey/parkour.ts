@@ -18,6 +18,7 @@ const crouched = new RAPIER.Capsule(.23, .36)
 export const COIL_LIFT = .55
 const coiled = new RAPIER.Capsule(standing.halfHeight - COIL_LIFT / 2, .36)
 const overhead = new RAPIER.Cuboid(.35, .34, .35)
+const wheelRoom = new RAPIER.Cuboid(.36, .47, .36)
 const vaultRoom = new RAPIER.Cuboid(.36, 1.03, .55)
 const identity = new Quaternion()
 const flatHand = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), 1.51)
@@ -53,6 +54,7 @@ export class Parkour {
   aerial: Aerial = 'layout'
   private readonly wheel = new Cartwheel()
   private wheelHeld = false
+  private followThrough = 0
   private readonly palmFloor = (point: Vector3) => {
     const hit = this.ray.cast(this.world, point, down, 1.4, true, fixed, WALKER_WALL_GROUPS, undefined)
     if (!hit || hit.normal.y < .72 || hit.timeOfImpact < .1) return false
@@ -122,6 +124,7 @@ export class Parkour {
     this.rollArmed = false
     this.wheel.reset()
     this.wheelHeld = false
+    this.followThrough = 0
   }
 
   private stand() {
@@ -279,23 +282,31 @@ export class Parkour {
     forward.set(fx, 0, fz)
     out.set(0, 0, 0)
 
+    this.followThrough = grounded ? Math.max(0, this.followThrough - dt) : 0
     const wheel = duck && Math.abs(input.w) > .4
     if (wheel && !this.wheelHeld && grounded && !landingCoil &&
       (this.crouching || this.state === 'ground' || this.state === 'sprint' || this.state === 'slide') &&
-      !this.world.intersectionWithShape(this.origin.set(p.x, p.y + .79, p.z), identity, overhead, noSensors, solids, undefined, body)) {
+      !this.world.intersectionWithShape(this.origin.set(p.x, p.y + .71, p.z), identity, wheelRoom, noSensors, solids, undefined, body)) {
       this.stand()
-      this.wheel.start(input.w, fx, fz, v)
+      rey.footHeading(forward)
+      this.wheel.start(input.w, forward.x, forward.z, v, Math.atan2(fz * forward.x - fx * forward.z, fx * forward.x + fz * forward.z))
       this.enter('cartwheel')
     }
     this.wheelHeld = wheel
-    if (this.state === 'cartwheel') {
+    const follow = this.followThrough > 0 && pressed && !this.low
+    if (this.state === 'cartwheel' || follow) {
       this.buffered = this.grace = 0
-      if (this.wheel.step(dt, pressed, grounded, v, out)) {
+      if (follow || this.wheel.step(dt, pressed, grounded, v, out)) {
+        this.followThrough = 0
+        out.y = Math.max(0, reyJumpSpeed.value * 1.32 - v.y)
         this.jumped = true
         this.aerial = 'handspring'
         this.trickTime = .52
         this.takeoff()
-      } else if (this.wheel.finished) this.enter(grounded ? 'ground' : 'air')
+      } else if (this.wheel.finished) {
+        this.followThrough = grounded ? .16 : 0
+        this.enter(grounded ? 'ground' : 'air')
+      }
       out.clampLength(0, 750 * dt).multiplyScalar(mass)
       return true
     }
@@ -311,6 +322,7 @@ export class Parkour {
       this.speed = Math.max(speed, this.speed)
       out.y = Math.max(0, 1.35 - v.y)
       if (pushOff) {
+        rey.footHeading(forward)
         this.speed = Math.max(this.speed, reyJumpSpeed.value * .58)
         out.copy(forward).multiplyScalar(this.speed).sub(v)
         out.y = Math.max(0, 1.35 - v.y)

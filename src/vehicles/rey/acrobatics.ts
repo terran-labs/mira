@@ -2,7 +2,7 @@ import { MathUtils, Quaternion, Vector3 } from 'three/webgpu'
 import type { ReyRig } from './ReyRig'
 import type { RAPIER } from '../../core/physics'
 import { ContactIK } from './contactIK'
-import { reyJumpSpeed, reyStrafeSpeed } from './params'
+import { reyStrafeSpeed } from './params'
 
 const { clamp, lerp, smoothstep } = MathUtils
 const tau = Math.PI * 2
@@ -76,13 +76,18 @@ export class Cartwheel {
     this.u = 0
   }
 
-  start(side: number, fx: number, fz: number, v: RAPIER.Vector) {
+  start(side: number, fx: number, fz: number, v: RAPIER.Vector, bearing: number) {
     this.reset()
     this.side = Math.sign(side)
     const ahead = clamp(v.x * fx + v.z * fz, -reyStrafeSpeed.value, reyStrafeSpeed.value)
     const right = this.side * Math.max(3, reyStrafeSpeed.value * .68)
     this.travel.set(fx * ahead - fz * right, 0, fz * ahead + fx * right)
-    this.yaw = Math.atan2(ahead * this.side, Math.abs(right))
+    this.yaw = bearing + Math.atan2(ahead * this.side, Math.abs(right))
+    // A half-turn of the roll axis is equivalent to reversing the spin.
+    if (Math.cos(this.yaw) < 0) {
+      this.yaw -= Math.sign(this.yaw) * Math.PI
+      this.side *= -1
+    }
   }
 
   /** Only a supported takeoff may boost. Leaving a lip carries momentum
@@ -94,9 +99,7 @@ export class Cartwheel {
       const gain = 1 - Math.exp(-18 * dt)
       delta.set((this.travel.x - v.x) * gain, 0, (this.travel.z - v.z) * gain)
     }
-    const spring = grounded && this.buffered && this.u === 1
-    if (spring) delta.y = Math.max(0, reyJumpSpeed.value * 1.32 - v.y)
-    return spring
+    return grounded && this.buffered && this.finished
   }
 
   pose(rig: ReyRig, floor: (p: Vector3) => boolean) {

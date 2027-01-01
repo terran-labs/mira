@@ -1664,14 +1664,16 @@ export class Game {
     const frameDt = Math.min(0.25, frameMs * 0.001)
     this.last = this.captureLoop ? now : paceNow
 
-    this.input.poll()
+    // At high refresh rates a whole tap can fall between two physics
+    // ticks. Only spend it on a frame that can actually move the rider.
+    const due = this.captureLoop ? FIXED_DT - CAPTURE_STEP_SLACK : FIXED_DT
+    this.input.poll(this.accumulator + frameDt >= due)
 
     const profile = this.profiler.meter || this.profiler.panel ? this.profiler : null
     profile?.begin()
     const physicsStart = performance.now()
     this.accumulator += frameDt
     let steps = 0
-    const due = this.captureLoop ? FIXED_DT - CAPTURE_STEP_SLACK : FIXED_DT
     while (this.accumulator >= due && steps < MAX_STEPS_PER_FRAME) {
       if (longFrames.tracing) this.traceSystems(this.fixedSystems, 'fixedUpdate', FIXED_DT, 0, profile)
       else if (profile) profile.run(this.fixedSystems, 'fixedUpdate', FIXED_DT)

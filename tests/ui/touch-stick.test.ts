@@ -63,8 +63,11 @@ it('keeps Rey’s strafe, crouch and jump independent and reserves Q/E for swimm
   key('KeyR')
   expect(input.poll()).toMatchObject({ w: 0, z: 0, brakes: false })
   key('KeyC'); key('KeyC', false); key('Space'); key('Space', false)
-  expect(input.poll()).toMatchObject({ z: -1, brakes: true })
-  expect(input.poll()).toMatchObject({ z: 0, brakes: false })
+  key('KeyE'); key('KeyE', false)
+  input.poll(false)
+  input.poll(false)
+  expect(input.poll()).toMatchObject({ z: -1, brakes: true, w: 1 })
+  expect(input.poll()).toMatchObject({ z: 0, brakes: false, w: 0 })
   key('KeyF'); key('Space')
   input.suspended = true
   input.suspended = false

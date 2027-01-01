@@ -103,13 +103,15 @@ export class Input {
   /** Q/E change depth instead of strafing in the water. */
   reySwimming = false
   private reyControls = false
-  // A tap can start and end between frames. Keep it for one poll, separately
+  // A tap can start and end between frames. Keep it for one physics step, separately
   // from the physical hold, so a cancelled touch cannot erase a keyboard tap.
   private jumpTap = false
   private tuckTap = false
+  private strafeTap = 0
   private touchJumpTap = false
   private touchTuckTap = false
   private clearReyTaps(): void {
+    this.strafeTap = 0
     this.jumpTap = this.tuckTap = this.touchJumpTap = this.touchTuckTap = false
   }
   setReyTouchTap(action: 'brakes' | 'special', pending: boolean): void {
@@ -339,6 +341,7 @@ export class Input {
       }
       const shift = e.code === 'ShiftLeft' || e.code === 'ShiftRight', swapped = this.jumpOnSpace
       if (swapped && !this.reySwimming) {
+        if (e.code === 'KeyQ' || e.code === 'KeyE') this.strafeTap = Number(this.keys.has('KeyE')) - Number(this.keys.has('KeyQ'))
         if (e.code === 'Space') this.jumpTap = true
         if (e.code === 'KeyC' || e.code === 'KeyF') this.tuckTap = true
       }
@@ -452,8 +455,9 @@ export class Input {
   }
 
   /** Call once per rendered frame, before the fixed steps. */
-  poll(): InputState {
+  poll(physicsDue = true): InputState {
     const s = this.gather()
+    if (physicsDue || this.locked || this.reySwimming) this.clearReyTaps()
     if (this.jumpOnSpace) s.zorb = false
     if (this.locked) {
       s.x = 0; s.y = 0; s.z = 0; s.w = 0; s.fire = false
@@ -590,8 +594,8 @@ export class Input {
       if (!this.reySwimming) {
         if (keys.has('KeyC') || keys.has('KeyF') || this.tuckTap || this.touchTuckTap) s.z = -1
         s.brakes ||= this.jumpTap || this.touchJumpTap
+        if (!s.w) s.w = this.strafeTap
       }
-      this.clearReyTaps()
     }
     if (this.reySwimming) s.w = 0
     s.brakes ||= ext.brakes ?? false

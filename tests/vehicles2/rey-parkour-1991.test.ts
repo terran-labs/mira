@@ -98,6 +98,46 @@ it('unloads a held crouch into a single higher launch', () => {
   expect(rey.jumps).toBe(1)
 })
 
+it('refuses to open the crouched capsule through a thin shelf during a cartwheel', () => {
+  const { rey, input, tick, block, move } = track()
+  input.z = -1
+  tick(20)
+  const half = rey.body.collider(0).halfHeight()
+  block(rey.body.translation().y + .35, 0, .05, 3)
+  tick()
+  input.w = 1
+  tick(4)
+  expect(move.crouching).toBe(true)
+  expect(rey.body.collider(0).halfHeight()).toBeCloseTo(half)
+})
+
+it('cartwheels to screen right even facing away and accepts a jump on the first recovery step', () => {
+  const { game, rey, tick, move, input } = track()
+  game.camera.rotation.y = Math.PI
+  input.z = -1
+  input.w = 1
+  tick()
+  input.z = input.w = 0
+  for (let i = 0; i < 50 && move.state === 'cartwheel'; i++) tick()
+  expect(rey.body.translation().x).toBeLessThan(0)
+  input.brakes = true
+  tick()
+  expect(move.aerial).toBe('handspring')
+  expect(rey.body.linvel().y).toBeGreaterThan(reyJumpSpeed.value)
+})
+
+it('rolls from a crouch towards camera forward', () => {
+  const { game, rey, tick, move, input } = track()
+  game.camera.rotation.y = Math.PI
+  input.z = -1
+  tick(16)
+  input.sprint = true
+  input.y = 1
+  tick(3)
+  expect(move.state).toBe('roll')
+  expect(rey.body.linvel().z).toBeGreaterThan(0)
+})
+
 it('follows the shoulder through a moving roll and comes up running', () => {
   const { input, move, rey, tick } = track()
   input.y = 1
@@ -237,4 +277,15 @@ it.each(['lava', 'shallow', 'bridge'])('leaves the automatic dive off over %s', 
 it('rejects invalid or rising water approaches and predicts faster entries sooner', () => {
   for (const v of [NaN, Infinity, 0, 1]) expect(entryTime(10, v, 9.81)).toBe(Infinity)
   expect(entryTime(10, -20, 9.81)).toBeLessThan(entryTime(10, -8, 9.81))
+})
+
+it('keeps a late shoreline crossing feet first when the valve cannot reach the mouth in time', () => {
+  const { rey, tick, terrain } = track(9.5)
+  terrain.liquidKindAt = () => 'water'
+  terrain.liquidHeightAt = x => x < .3 ? .5 : 7
+  rey.body.setLinvel({ x: 5, y: -8, z: 0 }, true)
+  tick(14)
+  expect(rey.body.translation().x).toBeGreaterThan(.3)
+  expect(rey.highDive.weight).toBe(0)
+  expect(rey.highDive.breath).toBe(0)
 })

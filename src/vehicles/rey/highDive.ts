@@ -33,7 +33,9 @@ export class HighDive {
   step(dt: number, height: number, vy: number, gravity: number, clearWater: boolean, busy: boolean) {
     const time = entryTime(height, vy, gravity)
     const eligible = clearWater && time < Infinity && !this.wet
-    if (eligible && height > 1.05 && (height > 2.4 || vy < -6)) this.active = true
+    // A late crossing from a beach cannot buy the half second needed
+    // for the hand to seat the valve. Stay feet first in that case.
+    if (eligible && time >= .56) this.active = true
     if (!clearWater || vy >= 0) this.active = false
     if (this.active && height < .5) {
       this.active = false
