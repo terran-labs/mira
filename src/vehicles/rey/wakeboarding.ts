@@ -46,6 +46,11 @@ export interface WakeSample {
   readonly lateralOffset: number
 }
 
+// WakeEdge checks inWake before reading the lip gap, so no sentinel is needed.
+function inactiveWake(lateralOffset = 0): WakeSample {
+  return { gap: 0, across: 0, rightX: 0, rightZ: 0, height: 0, rampBoost: 0, inWake: false, lateralOffset }
+}
+
 /**
  * Synthesize the physical V-shaped stern wake height and ramp boost behind a moving craft
  * (such as a Hovercraft) over water so Rey's energy hoverboard physically rides the wake
@@ -59,11 +64,11 @@ export function sampleCraftWake(
 ): WakeSample {
   if (!Number.isFinite(reyX) || !Number.isFinite(reyZ) || !Number.isFinite(towX) || !Number.isFinite(towZ)
     || !Number.isFinite(towVx) || !Number.isFinite(towVz)) {
-    return { gap: Infinity, across: 0, rightX: 0, rightZ: 0, height: 0, rampBoost: 0, inWake: false, lateralOffset: 0 }
+    return inactiveWake()
   }
   const towSpeedSq = towVx * towVx + towVz * towVz
   if (!(towSpeedSq >= 4.0) || !Number.isFinite(towSpeedSq)) {
-    return { gap: Infinity, across: 0, rightX: 0, rightZ: 0, height: 0, rampBoost: 0, inWake: false, lateralOffset: 0 }
+    return inactiveWake()
   }
   const safeReyVx = Number.isFinite(reyVx) ? reyVx : 0
   const safeReyVz = Number.isFinite(reyVz) ? reyVz : 0
@@ -81,9 +86,8 @@ export function sampleCraftWake(
   const astern = -(dx * fx + dz * fz)
   const lateral = dx * rx + dz * rz
 
-  if (astern < 2.2 || astern > 48) {
-    return { gap: Infinity, across: 0, rightX: 0, rightZ: 0, height: 0, rampBoost: 0, inWake: false, lateralOffset: lateral }
-  }
+  if (!Number.isFinite(astern) || !Number.isFinite(lateral)) return inactiveWake()
+  if (astern < 2.2 || astern > 48) return inactiveWake(lateral)
 
   // Kelvin wake half-angle ~19.5 deg (tan ~ 0.35), widening smoothly behind the stern.
   const crestHalfSpan = 1.6 + astern * 0.33
@@ -99,6 +103,7 @@ export function sampleCraftWake(
 
   // Cutting laterally across a wake crest generates upward ramp launch velocity for flips!
   const across = safeReyVx * rx + safeReyVz * rz
+  if (!Number.isFinite(across)) return inactiveWake(lateral)
   const reyLatVel = Math.abs(across)
   const rampBoost = crestBell * asternFade * speedScale * Math.min(1.5, reyLatVel / 7.0)
 
