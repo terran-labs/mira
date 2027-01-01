@@ -10,7 +10,7 @@ import { canonical, portSite } from '../../spaceport/site'
 import { attachDeck, deck, roadSampler } from './deck'
 import { homeSites } from './district'
 import { makeTown } from './index'
-import { edge, straight, surveyLaunch, townRoutes } from './roads'
+import { edge, halfWidth, straight, surveyLaunch, townRoutes } from './roads'
 
 beforeAll(initPhysics)
 
@@ -19,6 +19,34 @@ const ground={data:{seed:1,size:2048},heightAt:()=>10} as unknown as HeightSampl
 const pad={x:-730,y:10,z:-724}
 const launch=surveyLaunch(town,ground,[],pad)
 const roads=townRoutes(town,ground,96,launch)
+
+it('keeps the spiral edge light and blue falloff when the deck changes detail',()=>{
+  function profile(level:boolean|'landing'){
+    const {geometry}=deck(town,roads,level)
+    const position=geometry.getAttribute('position'),paint=geometry.getAttribute('aPaint')
+    // Compare the colours and material on the same cross section, even
+    // though the distant mesh skips stations along the curve.
+    const samples=new Set<string>()
+    const a=edge(roads.climb[1],0),b=edge(roads.climb[1],halfWidth)
+    const origin=new Vector3(a.x-town.x,a.y-town.y,a.z-town.z)
+    const axis=new Vector3(b.x-a.x,b.y-a.y,b.z-a.z)
+    const reach=axis.length()
+    axis.normalize()
+    const point=new Vector3()
+    for(let i=0;i<position.count;i++){
+      point.fromBufferAttribute(position,i).sub(origin)
+      const offset=point.dot(axis)
+      if(offset<1 || offset>reach+.001 || point.addScaledVector(axis,-offset).lengthSq()>1e-6)continue
+      samples.add([offset.toFixed(3),...paint.array.slice(i*4,i*4+4)].join(','))
+    }
+    geometry.dispose()
+    return samples
+  }
+  const close=profile(false)
+  expect(close.size).toBeGreaterThan(3)
+  expect(profile('landing')).toEqual(close)
+  expect(profile(true)).toEqual(close)
+})
 
 it('keeps home foundations off a bending approach across the world seam',()=>{
   const point=(i:number,r:number,y:number)=>new Vector3(Math.cos(i*Math.PI/64)*r,y,Math.sin(i*Math.PI/64)*r)

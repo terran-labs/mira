@@ -26,7 +26,10 @@ const stone = [57,36,28,joint]
 const soffit = [142,110,88,joint]
 const brace = [196,167,134,rim]
 const underLight = [68,178,199,lamp]
-const ceramic = [229,208,178,rim]
+// Keep the same edge and wash samples in both levels. At a distance
+// merge only the dark tyre tracks and centre inlay into a single lane.
+const closeBands = [9,8.52,6,3,.12,-.12,-3,-6,-8.52,-9]
+const farBands = [9,8.52,6,3,-3,-6,-8.52,-9]
 
 export function deck(town:TownSite,roads:Streets, distant:boolean|'landing'=false, trail?:{
   points: readonly {x:number;z:number}[]; size:number; ground:{heightAt(x:number,z:number):number}
@@ -49,25 +52,25 @@ export function deck(town:TownSite,roads:Streets, distant:boolean|'landing'=fals
     const pa={...a,y:a.y-1.1},pb={...b,y:b.y-1.1}
     // The shared material is double sided. The coloured lip and wall
     // together are the whole guard, including the taper off the bank.
-    if(distant===true)quad(pa,pb,v,u,ceramic)
-    else {
-      const p={...u,y:u.y-.43},q={...v,y:v.y-.43}
-      quad(pa,pb,q,p,stone,guards)
-      quad(p,q,v,u,light,guards)
-    }
+    const p={...u,y:u.y-.43},q={...v,y:v.y-.43}
+    quad(pa,pb,q,p,stone,distant?undefined:guards)
+    quad(p,q,v,u,light,distant?undefined:guards)
   }
   for(const line of [roads.left,roads.right,roads.entry,roads.climb,roads.runout,roads.loop]){
     // Only the drawn silhouette skips stations. The wheel surface and
     // the two ends of every road always use the original samples.
     const spiral=line===roads.climb
     const crest=line.length-76
+    const mouth=line===roads.entry||line===roads.right||line===roads.runout
+    const stop=mouth ? line.length-1-mouthPanels : line.length-1
     for(let first=line===roads.loop?0:1;first<line.length-1;){
       const bend=spiral&&first<crest
-      const stride=distant!=='landing'?1:bend?3:spiral?15:line===roads.loop?4:1
-      const i=Math.min(bend?crest:line.length-1,first+stride)
+      // Save the distant triangles along the road, never across the
+      // light gradient. Keep every panel of the flare down to the sand.
+      const stride=!distant?1:bend?4:spiral?15:line===roads.loop?4:first<stop?3:1
+      const i=Math.min(bend?crest:first<stop?stop:line.length-1,first+stride)
       const a=line[first],b=line[i]
       first=i
-      const mouth=line===roads.entry||line===roads.right||line===roads.runout
       const leftToGo=mouth?line.length-1-i:100
       const flare=(d:number)=>Math.max(0,1-d/mouthPanels)**2
       const fa=flare(leftToGo+1),fb=flare(leftToGo)
@@ -77,15 +80,15 @@ export function deck(town:TownSite,roads:Streets, distant:boolean|'landing'=fals
       // The base shader already filters concrete joints and asphalt
       // aggregate. Set the worn wheel paths and centre inlay in the pour.
       const marking=line===roads.loop || i%4!==0 ? amber : bronze
-      const widths=distant ? [9,-9] : [9,8.52,6,3,.12,-.12,-3,-6,-8.52,-9]
-      const paint=distant ? [paving] : [sky,paving,paving,worn,marking,worn,paving,paving,sky]
-      for(let k=0;k<paint.length;k++){
+      const widths=distant ? farBands : closeBands
+      for(let k=0;k<widths.length-1;k++){
         const l=widths[k],r=widths[k+1]
-        quad(edge(a,l*wa),edge(b,l*wb),edge(b,r*wb),edge(a,r*wa),paint[k],distant?undefined:driving)
+        const paint=l===halfWidth||r===-halfWidth ? sky : !distant&&l===.12 ? marking : worn
+        quad(edge(a,l*wa),edge(b,l*wb),edge(b,r*wb),edge(a,r*wa),paint,distant?undefined:driving)
         // Carry the blue wash all the way across the tyre lanes.
         // The central strip keeps its asphalt finish and gold inlay.
-        if(!distant&&(k===1||k===2||k===6||k===7)){
-          const near=wash[Math.abs(l)], far=wash[Math.abs(r)]
+        const near=wash[Math.abs(l)], far=wash[Math.abs(r)]
+        if(near&&far&&l*r>0){
           colors.splice(colors.length-16,16,...near,...near,...far,...far)
         }
         if(fb>0){
@@ -152,19 +155,16 @@ export function deck(town:TownSite,roads:Streets, distant:boolean|'landing'=fals
     const across=left(along)
     const at=(u:number,v:number)=>shift(shift(o,along,v),across,u)
     const a=at(width,from),b=at(width,to),c=at(-width,to),d=at(-width,from)
-    if(distant)quad(a,b,c,d,paving)
-    else{
-      // Continue the blue pool across the apron, including the two
-      // junctions. No second layer coplanar with the tyre surface.
-      const bands=[-width,-width+.48,-width+3,-width+6,-3,-.12,.12,3,width-6,width-3,width-.48,width]
-      const ink=[sky,wash[8.52],wash[6],paving,worn,amber,worn,paving,wash[3],wash[6],sky]
-      for(let i=1;i<bands.length;i++){
-        const l=bands[i-1],r=bands[i]
-        quad(at(l,from),at(l,to),at(r,to),at(r,from),ink[i-1],driving)
-        if(i===2||i===3||i===9||i===10){
-          const tone=i===3?wash[3]:i===10?wash[8.52]:wash[6]
-          colors.splice(colors.length-8,8,...tone,...tone)
-        }
+    // Continue the blue pool across the apron, including the two
+    // junctions. No second layer coplanar with the tyre surface.
+    const bands=[-width,-width+.48,-width+3,-width+6,-3,-.12,.12,3,width-6,width-3,width-.48,width]
+    const ink=[sky,wash[8.52],wash[6],paving,worn,amber,worn,paving,wash[3],wash[6],sky]
+    for(let i=1;i<bands.length;i++){
+      const l=bands[i-1],r=bands[i]
+      quad(at(l,from),at(l,to),at(r,to),at(r,from),ink[i-1],distant?undefined:driving)
+      if(i===2||i===3||i===9||i===10){
+        const tone=i===3?wash[3]:i===10?wash[8.52]:wash[6]
+        colors.splice(colors.length-8,8,...tone,...tone)
       }
     }
     const bottom=(p:P)=>({...p,y:p.y-1.1})
