@@ -32,11 +32,12 @@ export const MOUTH_GROUND = {
 export const mouthFresh = (under: N, mid: N, fine: N): N =>
   smoothstep(MOUTH_GROUND.fresh[0], MOUTH_GROUND.fresh[1], float(under).add(float(mid).mul(0.9)).add(float(fine).mul(0.5)))
 
-/** The steep rock of a mouth's edge, `rock`, with the moss that creeps over it from the turf. `up` is its slope, as the normal's y. */
+/** The steep rock of a mouth's edge, `rock`, with the moss that creeps over it from the turf. `up` is its slope, as the normal's y.
+ * It starts from nothing at the edge itself, where the hill's own mesh ends, and only darkens the rock: a colour of its own drew that edge. */
 export const mouthMoss = (rock: N, under: N, up: N, mid: N, fine: N): N => {
   const share = float(1).sub(smoothstep(MOUTH_GROUND.moss[0], MOUTH_GROUND.moss[1], float(under).add(float(mid).mul(1.3)).add(float(fine).mul(0.8))))
-    .mul(float(1).sub(smoothstep(0.55, 0.8, up)))
-  return mix(vec3(rock), vec3(0.03, 0.047, 0.016).mul(float(fine).mul(0.4).add(1)).add(vec3(rock).mul(0.18)), share.mul(0.8))
+    .mul(float(1).sub(smoothstep(0.55, 0.8, up))).mul(smoothstep(0, 0.9, float(under).add(float(fine).mul(0.3))))
+  return mix(vec3(rock), vec3(rock).mul(vec3(0.5, 0.62, 0.3)), share.mul(0.85))
 }
 
 /** How much of the ground is bare soil, 0 to 1, `under` metres below the uncut hill. `mid` and `fine` are the land's own noise. */
@@ -79,14 +80,15 @@ export const mouthGround = (at: N, foot: N, mid: N, fine: N, rockDark: N, rockLi
     const seen = float(1).sub(smoothstep(0.22, 0.7, float(foot).mul(1 / size))).toVar()
     const lies = float(s.y).lessThan(share).select(float(1), float(0)).toVar()
     const on = smoothstep(0, 0.22, s.x).mul(lies).toVar()
-    const stone = mix(dark, light, fract(s.y.mul(13.7)).mul(0.75)).mul(mix(float(0.62), float(0.95), dry)).toVar()
+    // Dusty and damp like the soil they lie in: with the rock's full tone they read as white crumbs from ten metres off.
+    const stone = mix(dark, light, fract(s.y.mul(13.7)).mul(0.45)).mul(mix(float(0.44), float(0.72), dry)).toVar()
     // The soil is darkest right round a stone, where it holds the damp and no light comes.
     const shade = mix(float(1), float(0.55), lies.mul(smoothstep(-0.9, 0, s.x)).mul(float(1).sub(on)))
     const close = mix(out.mul(shade), stone.mul(smoothstep(-0.1, 0.7, s.x).mul(0.45).add(0.6)), on)
     out.assign(mix(mix(out, stone, float(share).mul(0.3)), close, seen))
     lean?.addAssign(s.zw.mul(on).mul(seen).mul(strength))
   }
-  if (stonesOnly) out.assign(mix(out, mix(dark, light, 0.37).mul(0.8), 0.16))
+  if (stonesOnly) out.assign(mix(out, mix(dark, light, 0.22).mul(0.58), 0.16))
   else lay(m.gravel, smoothstep(-0.5, 0.45, float(fine).mul(0.6).add(float(mid).mul(0.5))).mul(0.75).add(0.15).toVar(), 0.42, 0.37)
   lay(m.stone, smoothstep(-0.2, 0.6, float(mid).add(float(fine).mul(0.3))).mul(0.5).add(0.1).toVar(), 0.6, -0.21)
   if (!lean) return vec4(out, 0)

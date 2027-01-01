@@ -32,6 +32,7 @@ import { outdoorMinimum } from '../alpineCliffs/surface'
 import { CAVE_SUN_FULL, CAVE_SUN_GONE, caveFillFollowsAccess, ICE_HALL_BASE_RGB } from './skyAccessParams'
 import { caveInside, caveMinimumRadiance, setHillSkyShare, setSkyAccessShare, skyAccessHere, skyAccessLight } from './skyAccessNodes'
 import { addCaveHeadlight } from './caveHeadlight'
+import { MOUTH_GROUND } from './mouthGround'
 
 /** Skin weight where the clipmap takes over the entire surface. */
 export const OUTER_ROCK_ISO = 0.14
@@ -361,7 +362,10 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     const outCol = vec3(stone.anchor, stone.anchor, stone.anchor).toVar()
     const overHill = painted.greaterThan(0.5).and(lipSnow.lessThan(0.5))
     const wantRock = archOn.or(inside.greaterThan(0.001)).or(overHill)
-    const wantGround = footing ? footing.greaterThan(0.003) : archOn.not().and(inside.lessThan(0.999)).and(overHill.not())
+    // On the green worlds the bare soil of the mouth goes on over the cave's own level floor (#1842), and thins out where no day comes.
+    const earth = !isArch && look.activeGroundBiomes?.green ? smoothstep(MOUTH_GROUND.steep, MOUTH_GROUND.level, ny).mul(smoothstep(0.12, 0.45, light)).mul(inside).toVar() : null
+    const outside = inside.lessThan(0.999)
+    const wantGround = footing ? footing.greaterThan(0.003) : archOn.not().and(earth ? outside.or(earth.greaterThan(0.004)) : outside).and(overHill.not())
     // On the green worlds the hill's turf climbs the rock beside a mouth in patches. The stone behind the lip is asked at the slope
     // where the two mix, so the same noise paints it; Alpine's has its granite.
     const mossy = isArch || look.activeGroundBiomes?.alpine ? null : biomeA.x.mul(landLip).mul(float(1).sub(inside))
@@ -444,6 +448,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
           rockCol.assign(mix(rockCol, relief, frostW.mul(.91)))
         })
       })
+      if (earth) rockCol.assign(mix(rockCol, groundCol, earth))
       // The hill's ground gives way to the cave's along a ragged edge, not one even front (#1364).
       const front = inside.toVar()
       If(overHill.not().and(inside.greaterThan(0.001)).and(inside.lessThan(0.999)), () => {
