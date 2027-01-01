@@ -189,6 +189,15 @@ export class Rey extends Vehicle {
   protected override get ownsQE(): boolean { return true }
   get diving(): boolean { return this.swim.diving }
   private swimAxis = 0
+  private capeRetract = 0
+  private rebreatherBlend = 0
+
+  /** Drive both 0..1 cues on approach to a high dive. Release with no
+   * arguments on entry or cancellation. The water pose has priority. */
+  setDivePreparation(capeRetract = 0, rebreatherBlend = capeRetract): void {
+    this.capeRetract = capeRetract
+    this.rebreatherBlend = rebreatherBlend
+  }
   private readonly waterWheels: WaterWheel[] = createWaterWheels(2)
   private readonly detachDetail: () => void
   private liveDetail = false
@@ -1761,6 +1770,7 @@ export class Rey extends Vehicle {
       bankRad: this.isLocal ? this.bankRad : renderedBank,
       glideBlend: swing * (0.2 + 0.25 * Math.min(1, horizSpd / 20)),
       towed: this.towTimer > 0,
+      towPull: this.towPull,
       towDirection: this.towDir,
       waving: this.waving && !this.zorbed,
       crouch: showBoard
@@ -1775,6 +1785,8 @@ export class Rey extends Vehicle {
       // Remote silhouettes do not need collision queries for each boot.
       terrain: near ? this.footProbe : undefined,
       swimming,
+      capeRetract: this.capeRetract,
+      rebreatherBlend: this.rebreatherBlend,
       waterDepth: depth,
       diving: this.isLocal ? this.diving : depth > .5,
       reset: this.resetMotion,
@@ -1810,6 +1822,7 @@ export class Rey extends Vehicle {
     this.resetRideFeel()
     this.gliderPose.reset()
     this.swim.reset()
+    this.setDivePreparation()
     this.resetMotion = true
     this.towTimer = 0
   }
@@ -1826,6 +1839,7 @@ export class Rey extends Vehicle {
     this.resetRideFeel()
     this.gliderPose.reset()
     this.swim.reset()
+    this.setDivePreparation()
     this.cleanLandings = this.sketchyLandings = 0
     this.resetMotion = true
     this.boardActive = false

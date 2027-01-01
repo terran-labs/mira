@@ -10,6 +10,7 @@ import { REY_BOARD_WIDTH, boardWidthAt } from './boardContact'
 import { ContactIK } from './contactIK'
 import type { LedgeCatch } from './ledge'
 import { ReyDrape } from './drape'
+import { CapeReel } from './capeReel'
 import { ReyMotion, type ReyMotionInput } from './motion'
 import { pickReyEnergyHex, REY_SHOULDER_Y } from './params'
 import { buildSculpt } from './sculpt'
@@ -17,6 +18,9 @@ import { Rebreather } from './rebreather'
 import { SwimPose } from './swimPose'
 
 export interface ReyPoseInput extends ReyMotionInput {
+  /** Optional 0..1 approach cues. Water contact takes over on entry. */
+  readonly capeRetract?: number
+  readonly rebreatherBlend?: number
   readonly diving?: boolean
   readonly waterDepth?: number
   readonly grab?: number
@@ -57,6 +61,7 @@ export interface ReyPoseInput extends ReyMotionInput {
   readonly glideBlend: number
   /** True when towed by energy grapple (wakeboarding / aerial tow). */
   readonly towed: boolean
+  readonly towPull?: number
   /** Landing/ollie vertical crouch pulse (0..1). */
   readonly crouch: number
 }
@@ -142,6 +147,7 @@ export class ReyRig {
 
   readonly rebreather = new Rebreather(this.pelvis)
   readonly swimPose = new SwimPose()
+  readonly capeReel = new CapeReel()
   private readonly motion = new ReyMotion()
   private braced = false
   private release?: { age: number; angles: T.Quaternion[]; hips: T.Vector3; eye: T.Vector3 }
@@ -385,8 +391,10 @@ export class ReyRig {
     const check = this.check
     const hang = free && !p.busy && !p.waving && hearth < .05 && Number.isFinite(p.boardBlend + p.speed)
       ? (1 - p.boardBlend) * (1 - smoothstep(p.speed, 0, 2)) : 0
-    this.leftArm.wrist.rotation.set(.15 * check - .28 * hang - .42 * hearth, -.46 * check + .21 * hang - .18 * hearth, -.18 * check + .11 * hang)
-    this.rightArm.wrist.rotation.set(-.31 * hang - .42 * hearth, -.25 * hang + .18 * hearth, -.11 * hang)
+    if (!p.swimming) {
+      this.leftArm.wrist.rotation.set(.15 * check - .28 * hang - .42 * hearth, -.46 * check + .21 * hang - .18 * hearth, -.18 * check + .11 * hang)
+      this.rightArm.wrist.rotation.set(-.31 * hang - .42 * hearth, -.25 * hang + .18 * hearth, -.11 * hang)
+    }
     if (!free) return
     this.torso.rotation.y -= .38 * this.back - (social > .05 ? -right * .16 * social : 0)
     // A sideways board stance already turns the rider beneath the head.
@@ -451,9 +459,15 @@ export class ReyRig {
       const shoulder = arm.shoulder.getWorldPosition(this.contact)
       this.aim.subVectors(target, shoulder).normalize()
       // Leave room for the elbow and keep the cuff outside the chest.
-      this.contact.addScaledVector(this.aim, .465)
+      this.contact.addScaledVector(this.aim, .465 + .03 * this.swimPose.tow)
       this.pole.set(1, -.7, .15)
+      // A swimming tow already aims both arms along the cord. Preserve
+      // that reach as tension builds and correct only the barrel parallax.
+      this.upper.copy(arm.shoulder.quaternion)
+      this.lower.copy(arm.elbow.quaternion)
       this.ik.solve(arm.shoulder, arm.elbow, this.contact, this.pole, -arm.wrist.position.y)
+      arm.shoulder.quaternion.slerp(this.upper, this.swimPose.tow)
+      arm.elbow.quaternion.slerp(this.lower, this.swimPose.tow)
       arm.wrist.getWorldPosition(this.contact)
       // Correct parallax from the offset barrel, including on short cords.
       for (let i = 0; i < 3; ++i) {
@@ -493,6 +507,7 @@ export class ReyRig {
     const { sculpt, drape } = this.views[this.level]
     const boardBlend = Number.isFinite(p.boardBlend) ? p.boardBlend : 0
     this.grip = 0
+    this.capeReel.update(p)
     this.swimPose.apply(p, this)
     // Keep the camera on the locomotion pose, before the cosmetic offsets.
     this.rideEye.set(0, .255, -.14)

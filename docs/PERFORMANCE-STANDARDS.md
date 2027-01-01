@@ -956,6 +956,8 @@ The `vehicle.wetBounce` setting, on by default, uses per-vehicle values on share
 
 Rey's rebreather (#1849) uses one merged opaque mesh at close range. Breath puffs use the existing underwater bubble batch, which registers below the water surface and warms under cover.
 
+Rey's cape and tail share one mesh at near and middle distances (#1988). With the cape inside the collar, the cloth solver stops and the draw range covers only the tail. The distant silhouette folds the cape into the collar with one extra bone. Frame cost has not been measured.
+
 Showroom shaders have a budget of 15 user-defined fragment input locations across all four shading tiers. Double-sided materials also use `front_facing`, which counts toward the WebGPU limit of 16 on the tested device. An extra varying on the Buggy's stators exceeded that limit at tiers 2 and 3 during the stock desktop probe (8 December 2026, #443).
 
 - **Nothing is built in view.** On WebGPU and WebGL 2, `tools/gl-error-probe.mjs` follows

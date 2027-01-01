@@ -5,6 +5,7 @@ import { GECKO_COLOURS } from '../drivers/GeckoDriver'
 import { craftMaterial } from '../omega/craftKit'
 import { mergedMaterial } from '../skins/mergeStatic'
 import { ReyEyes } from './eyes'
+import { COLLAR, type CapeReel } from './capeReel'
 import { reyBootSize, reyFaceDepth, reyFingerLength } from './params'
 import { bootForms, farBoard, farCape, farTail, handForms, headForms, limbForms, pelvisForms, torsoForms,
   REY_SCULPT_SOLE_Y, REY_SCULPT_SOLE_Z, type AddForm, type SculptLevel, type Surface } from './sculptForms'
@@ -12,6 +13,7 @@ import { bootForms, farBoard, farCape, farTail, handForms, headForms, limbForms,
 export { REY_SCULPT_SOLE_Y } from './sculptForms'
 
 export interface ReySculptJoints {
+  readonly capeReel?: CapeReel
   readonly pelvis: T.Group
   readonly torso: T.Group
   readonly head: T.Group
@@ -222,6 +224,7 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   if (headMaterial) headMaterial.userData.interpolatePackedColor = true
   if (level === 1) material.userData.interpolatePackedColor = true
   const bakedBoard = level === 2 && boardAnchor
+  const cape = level === 2 ? new T.Group() : undefined
   const mirrors = new Map<T.Object3D, T.Bone>()
   const bones: T.Bone[] = []
   const bodyParts: T.BufferGeometry[] = [], headParts: T.BufferGeometry[] = []
@@ -257,6 +260,7 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   }
   if (!attachedHead) addJoint(head, torso)
   if (bakedBoard) addJoint(bakedBoard, null)
+  if (cape) addJoint(cape, torso)
   updateBones()
   object.updateMatrixWorld(true)
 
@@ -311,8 +315,8 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   const boardIndices = bodyParts[0]?.index?.count ?? 0
   pelvisForms(at(pelvis), level)
   torsoForms(at(torso), level)
-  if (level === 2) {
-    farCape(at(torso))
+  if (cape) {
+    farCape(at(cape))
     farTail(at(pelvis))
   }
   const soleFrame = new T.Matrix4().makeTranslation(0, REY_SCULPT_SOLE_Y, REY_SCULPT_SOLE_Z)
@@ -379,6 +383,11 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   const scale = new T.Vector3()
   let faceDepth = 1, fingerLength = 1, bootSize = 1, handGrip = 0, handGripRight = 0
   const update = (boardBlend = 0, blink = 0, gaze = 0, grip = 0, elevation = 0, gripRight = grip) => {
+    if (cape) {
+      const wound = joints.capeReel?.retraction ?? 0
+      cape.position.set(0, COLLAR.y * wound, .09 * wound)
+      cape.scale.setScalar(Math.max(.001, 1 - wound))
+    }
     updateBones()
     if (faceDepth !== reyFaceDepth.value) {
       faceDepth = reyFaceDepth.value

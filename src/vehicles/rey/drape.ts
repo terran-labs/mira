@@ -4,9 +4,9 @@ import { retire } from '../../core/retire'
 import type { ReyPoseInput, ReyRig } from './ReyRig'
 import { boardDeckHeight, REY_BOARD_LENGTH, REY_BOARD_WIDTH } from './boardContact'
 import { REY_REST_HEIGHT, reyCapeDrag, reyTailWave } from './params'
+import { COLLAR, reelCloth } from './capeReel'
 
 const LINEN = '#eee0c8'
-const COLLAR = { y: 0.451, z: 0.005, radiusX: 0.119, radiusZ: 0.113, halfArc: 2.13 }
 const DETAIL = [
   { width: 26, shoulder: 6, drop: 11, rings: 11, sides: 10 },
   { width: 12, shoulder: 3, drop: 6, rings: 6, sides: 6 },
@@ -38,7 +38,7 @@ const CAPE_FOLDS = DETAIL.map(({ width, shoulder, drop }) => {
       // Uneven channels open farther apart as the cloth falls. Both LODs sample this profile.
       const ridge = Math.sin(u * (9.2 + 2.1 * u) * opening + .48 + 1.18 * down)
       const fold = ridge * (.68 + .32 * Math.abs(ridge))
-      depth[i] = fold * (.034 + .031 * smoothstep(down, 0, .7))
+      depth[i] = fold * (.011 + .054 * smoothstep(down, 0, .7))
       const valley = .5 - .5 * fold
       const trough = valley * valley
       shade[i] = 1 - .10 * (1 - yoke) - trough * (.10 + .24 * gather * (.55 + .45 * valley))
@@ -170,7 +170,6 @@ export class ReyDrape {
 
   private rest = 0
   private tailPhase = 0
-  private swimming = 0
   private phase = 0
   private lift = 0
   private drift = 0
@@ -183,7 +182,7 @@ export class ReyDrape {
   private tailRise = 0
   private lastSpeed = 0
 
-  constructor(private readonly rig: Pick<ReyRig, 'object' | 'pelvis' | 'torso'> & Partial<Pick<ReyRig, 'leftArm' | 'rightArm' | 'leftLeg' | 'rightLeg' | 'boardAnchor'>>, level: 0 | 1) {
+  constructor(private readonly rig: Pick<ReyRig, 'object' | 'pelvis' | 'torso'> & Partial<Pick<ReyRig, 'leftArm' | 'rightArm' | 'leftLeg' | 'rightLeg' | 'boardAnchor' | 'capeReel' | 'swimPose'>>, level: 0 | 1) {
     this.size = level ? 7 : 11
     this.detail = DETAIL[level]
     this.capeFolds = CAPE_FOLDS[level]
@@ -349,8 +348,7 @@ export class ReyDrape {
       this.tailRise = clamp(this.tailRise * Math.exp(-7 * dt) + (speed - this.lastSpeed) * .034, -.16, .2)
       this.lastSpeed = speed
     }
-    this.swimming = lerp(this.swimming, Number(!!p.swimming), p.reset ? 1 : 1 - Math.exp(-10 * dt))
-    this.tailPhase = (this.tailPhase + dt * (1.82 + Math.min(4, speed * .37) + this.swimming * 3)) % (2 * Math.PI)
+    this.tailPhase = (this.tailPhase + dt * (1.82 + Math.min(4, speed * .37))) % (2 * Math.PI)
     this.phase = (this.phase + dt * (2.2 + Math.min(7, speed * 0.36))) % (2 * Math.PI)
     this.breezePhase = (this.breezePhase + dt * (1.45 + Math.min(2.6, speed * 0.18))) % (2 * Math.PI)
 
@@ -390,7 +388,7 @@ export class ReyDrape {
     const jump = p.grounded || p.swimming ? 0 : loose * (1 - .45 * Math.tanh(vertical / 5))
     this.arc.step(jump, dt, 8, !!p.reset)
     const grab = bounded(p.grab ?? 0, 0, 1)
-    const free = Math.max(loose, grab)
+    const free = Math.max(loose, grab, p.transferring ? 0 : this.rig.swimPose?.weight ?? 0)
     const clearance = free ? this.tailChain(p, speed, bounded(flick, -1, 1), hearth) : this.sampleFallbackGround(p)
     this.invTorsoWorld.copy(this.torsoWorld).invert()
     // Transform ground support plane into torso space so hem pools smoothly over snow.
@@ -398,14 +396,24 @@ export class ReyDrape {
     this.groundNormalTorso.copy(this.ground.normal).transformDirection(this.invTorsoWorld).normalize()
 
     this.writeTail(speed, board, glide, safeTail, safeLift, bounded(flick, -1, 1), free)
-    this.prepareContacts(p, seat)
-    this.writeCape(
-      p, speed, forward, lateral, vertical, safeGather, loose, clearance,
-      dt, !!p.reset, grab, seat, hearth,
-    )
-    if (safeGather && safeLift > 1.15) this.drapeOverTail(safeGather, safeLift, safeTail)
-    if (seat || flight) this.foldIntoSeat(seat, flight)
-    this.clampRigBounds()
+    const wound = p.transferring ? 0 : this.rig.capeReel?.retraction ?? 0
+    const { width, shoulder, drop } = this.detail
+    // Cloth and tail share one draw. At full take-up submit only the tail
+    // and let the first exposed fold start with fresh, stationary threads.
+    const first = wound === 1 ? width * (shoulder + drop) * 6 : 0
+    this.object.geometry.setDrawRange(first, this.object.geometry.index!.count - first)
+    if (wound === 1) this.clothInitialized = false
+    else {
+      this.prepareContacts(p, seat)
+      this.writeCape(
+        p, speed, forward, lateral, vertical, safeGather, loose, clearance,
+        dt, !!p.reset, grab, seat, hearth,
+      )
+      if (safeGather && safeLift > 1.15) this.drapeOverTail(safeGather, safeLift, safeTail)
+      if (seat || flight) this.foldIntoSeat(seat, flight)
+      if (wound > 0) reelCloth(this.position, width, shoulder, drop, wound)
+      this.clampRigBounds()
+    }
     this.position.needsUpdate = true
     this.object.geometry.computeVertexNormals()
   }
@@ -493,6 +501,12 @@ export class ReyDrape {
     }
   }
 
+  /** Both the pinned simulation row and the last yoke row ride the same
+   * rounded back. Leave room for a swinging elbow only on its own side. */
+  private shoulderDepth(u: number, arm: number): number {
+    return .172 - .057 * u * u + .018 * this.tow + arm
+  }
+
   /** Compute shoulder anchor & reference cab-safe envelope for a column u in [-1, 1]. */
   private computeClothTargets(
     gather: number, loose: number, tension: number, rest: number,
@@ -507,7 +521,7 @@ export class ReyDrape {
       const shoulderX = (.30 - .065 * tension) * u
       const shoulderY = .37 - .064 * tension - (.026 + .022 * rest) * edge
       const overArm = (u < 0 ? leftArm : rightArm) * smoothstep(Math.abs(u), .27, .75)
-      const shoulderZ = 0.245 - 0.034 * edge + 0.05 * this.tow + overArm
+      const shoulderZ = this.shoulderDepth(u, overArm)
       const totalLen = capeLengthAt(u)
       for (let r = 0; r < (full ? this.size : 1); r++) {
         const idx = (r * this.size + c) * 3
@@ -970,18 +984,18 @@ export class ReyDrape {
       // Carry the yoke over a retreating elbow. Keep the central folds
       // free and the outer seam behind the arm through the backswing.
       const overArm = (u < 0 ? left : right) * smoothstep(Math.abs(u), .27, .75)
-      const shoulderZ = 0.245 - 0.034 * edge + 0.05 * this.tow + overArm
+      const shoulderZ = this.shoulderDepth(u, overArm)
       for (let row = 0; row <= shoulder; row++) {
         const index = row * columns + col
         const t = row / shoulder
         const roll = 4 * t * (1 - t)
-        const crest = .063 * wrap * roll * roll * smoothstep(t, .32, .66)
+        const crest = .048 * wrap * roll * roll * smoothstep(t, .25, .58)
         const pleat = foldDepth[index] * t * t
         // The open edges turn forward onto the yoke, over the shoulder and then rearward.
         // The back of the collar hangs rearward from its first row.
         const sx = cubic(rootX, shoulderControl, shoulderX + .012 * u, shoulderX, t)
-        const sy = cubic(COLLAR.y, .451 - .026 * wrap, shoulderY + .117 - .06 * tension, shoulderY, t) + crest + .55 * pleat
-        const sz = cubic(rootZ, lerp(rootZ + .045 + .055 * tension, -.182, wrap), lerp(shoulderZ - .055, -.062, wrap), shoulderZ, t)
+        const sy = cubic(COLLAR.y, .446 - .014 * wrap, shoulderY + .079 - .04 * tension, shoulderY, t) + crest + .55 * pleat
+        const sz = cubic(rootZ, lerp(rootZ + .025 + .03 * tension, -.145, wrap), lerp(shoulderZ - .009, -.072, wrap), shoulderZ, t)
           + pleat * (1 - 1.45 * wrap * roll)
         const v = this.point.set(sx, sy, sz)
         if (row > 0 && !seat && gather < .2) this.project(v, true)
@@ -1041,12 +1055,6 @@ export class ReyDrape {
         + .15 * t * Math.cos(phase) - .24 * Math.abs(flick) * t
       const back = Math.cos(down)
       const link = this.spine[i].set(back * Math.sin(yaw), -Math.sin(down), back * Math.cos(yaw))
-      if (this.swimming > .001) {
-        // The pitched pelvis points local -Y down the wake. Pass a kick
-        // along the spine instead of curling the tip over the rider's back.
-        this.point.set(sway, -1, .19 + .15 * t * Math.cos(phase))
-        link.lerp(this.point, this.swimming).normalize()
-      }
       if (rest > .001) {
         // Bend sideways even on the vertical stretch. Yaw alone would
         // make the wave vanish as the tangent approaches straight down.
@@ -1057,6 +1065,8 @@ export class ReyDrape {
         this.point.set(Math.sin(sweep), -Math.sin(curl) * Math.cos(sweep), Math.cos(curl) * Math.cos(sweep))
         link.lerp(this.point, rest).normalize()
       }
+      const swim = this.rig.swimPose
+      if (swim?.weight && !p.transferring) link.lerp(swim.tailTangent(t, this.point), swim.weight).normalize()
       link.multiplyScalar((.91 + .11 * rest) / LINKS).add(this.spine[i - 1])
     }
     // Sample under the tip once and use the local support plane along
@@ -1081,9 +1091,10 @@ export class ReyDrape {
       // Tangent from the yoke over the thickest part of the tail, in
       // torso space. Reserve space for the deepest inward linen pleat.
       const v = this.point.copy(joint).applyMatrix4(this.local)
-      const reach = v.distanceToSquared(this.cross.set(0, .37, .245))
+      const seam = this.shoulderDepth(0, 0)
+      const reach = v.distanceToSquared(this.cross.set(0, .37, seam))
       const under = (1 - smoothstep(Math.abs(v.x), .36, .5)) * (1 - smoothstep(reach, .96, 1.22))
-      clearance = Math.max(clearance, under * (Math.atan2(v.z - .245, .37 - v.y) + .11))
+      clearance = Math.max(clearance, under * (Math.atan2(v.z - seam, .37 - v.y) + .11))
     }
     return clearance
   }

@@ -47,9 +47,11 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
   if (level === 2) return
 
   const start = level === 0 ? 24 : 12
-  // Ring includes the inward return at the top, where the gecko neck enters.
+  // An undercut for the linen, a rolled ceramic lip over it, then the
+  // inward return at the neck. Reuse the collar rings at both distances.
   const collar: readonly Section[] = [
-    [.435, .126, .119, .005], [.451, .12, .114, .005], [.477, .115, .109, .005],
+    [.435, .126, .119, .005], [.451, .119, .112, .005], [.461, .132, .125, .005],
+    [.469, .13, .123, .005], [.477, .115, .109, .005],
     [.501, .112, .105, .005], [.504, .103, .095, .005],
   ]
   add('ceramic', loft(collar, start))
