@@ -77,8 +77,11 @@ function skirt(a: Vertex[], b: Vertex[], face: Face): void {
 
 /** Replace the two crossed leaves of a closed bud with a pointed oval.
  * Its shade is the throat of the open flower, tinted by this plant. */
-function bud(v: Vertex[], i: number, throat: Vertex, face: Face): void {
+function bud(v: Vertex[], i: number, throat: Vertex, face: Face, wide: boolean): void {
   const base = between(v[i], v[i + 1], .5), tip = v[i + 2]
+  // The hibiscus has the longer side stem. Incline the closed bud back
+  // towards the plant's axis, keeping both sepals seated on that stem.
+  if (wide) tip.p.set(tip.p.x * .85, tip.p.y, tip.p.z * .85)
   const shade = (u: Vertex): Vertex => ({ ...u, c: throat.c, s: u.s.clone().setY(1) })
   // The two sepals wrap in different planes and close at the same point.
   // Their edges follow the original bud's footprint.
@@ -122,7 +125,7 @@ function blossom(shape: PlantShape, wide: boolean): PlantShape {
     if (!root.s.y) return 0 // stem, centre or leaf
     if (root.s.y < 1) {
       if (!throat) return 0
-      bud(v, i, throat, face)
+      bud(v, i, throat, face, wide)
       return 6
     }
     throat = root
