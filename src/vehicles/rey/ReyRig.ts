@@ -438,7 +438,8 @@ export class ReyRig {
 
   /** Solve after interpolation so the cord starts on the lit face even during a carve. */
   getGrappleMuzzleWorld(out: T.Vector3, target?: T.Vector3): T.Vector3 {
-    if (target) {
+    // The tether leaves the cuff while the pilot keeps hold of the bar.
+    if (target && !this.lastPose?.glider?.deployed) {
       const arm = this.rightArm
       const shoulder = arm.shoulder.getWorldPosition(this.contact)
       this.aim.subVectors(target, shoulder).normalize()

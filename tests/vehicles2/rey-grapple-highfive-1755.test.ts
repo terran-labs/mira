@@ -8,6 +8,7 @@ import { Bungee } from '../../src/gear/bungee/Bungee'
 import { helpEntries } from '../../src/ui/ContextHelp'
 import { ReyRig } from '../../src/vehicles/rey/ReyRig'
 import { Rey } from '../../src/vehicles/rey/Rey'
+import { gliderGrip } from '../../src/vehicles/rey/boardGlider'
 import { aroundOmega, ReySocial } from '../../src/vehicles/rey/social'
 import { registerWildlifeSource } from '../../src/world/wildlifeRegistry'
 import { greetingClearance, riderContact } from '../../src/world/npcContact'
@@ -160,6 +161,41 @@ it('mounts on a bot hitch, replicates the board and respects a manual dismount w
   tick()
   expect(gun.mine).toBeUndefined()
   expect(input.state.special).toBe(false)
+})
+
+it('keeps the wing open on a scenery hook, boosts along it and lets go before it pulls backwards', () => {
+  const { rey, input, gun, tick, catchHook } = towScene('wall', 80)
+  input.state.brakes = true
+  tick(90)
+  const before = rey.body.linvel()
+  catchHook()
+  tick(6)
+  expect(rey.traversal.attached).toBe(true)
+  expect(rey.body.linvel().z).toBeLessThan(before.z)
+  gun.update(FIXED_DT)
+  const { boardAnchor, rightArm } = rey.rig
+  const wrist = boardAnchor.worldToLocal(rightArm.wrist.getWorldPosition(new T.Vector3()))
+  expect(wrist.distanceTo(gliderGrip(1, new T.Vector3()))).toBeLessThan(1e-5)
+  for (let i = 0; i < 3 / FIXED_DT && gun.attached; i++) tick()
+  expect(gun.attached).toBe(false)
+  expect(rey.gliderDeployed).toBe(true)
+  expect(rey.body.linvel().z).toBeLessThan(0)
+})
+
+it('opens on a rising release with the entire pendulum exit velocity', () => {
+  const { rey, input, gun, tick, catchHook } = towScene('wall', 30)
+  catchHook()
+  tick(2)
+  rey.body.setLinvel({ x: 8, y: 8, z: -10 }, true)
+  input.state.brakes = true
+  gun.letGo()
+  const exit = rey.body.linvel()
+  const impulse = vi.spyOn(rey.body, 'applyImpulse')
+  tick()
+  expect(rey.gliderDeployed).toBe(true)
+  expect(rey.body.linvel().x).toBeCloseTo(exit.x, 1)
+  expect(rey.body.linvel().z).toBeCloseTo(exit.z, 1)
+  expect(impulse).not.toHaveBeenCalled()
 })
 
 it('brings the glider down onto a jet tow even while jump stays held', () => {

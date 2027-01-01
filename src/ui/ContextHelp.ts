@@ -164,7 +164,7 @@ export function helpEntries(s: HelpState): HelpEntry[] {
       out.push({ id: 'rey.jump', kind: 'keys', priority: 14, caps: CAPS_SPACE, text: 'Jump, vault and wall run' })
     }
     out.push({ id: 'rey.glide', kind: 'keys', priority: 17, caps: ['Hold Space'], text: 'Overhead glider while falling' })
-    out.push({ id: 'rey.wing', kind: 'keys', priority: 18, caps: ['A', 'D', 'W', 'S'], text: 'Glider: bank, dive, flare' })
+    out.push({ id: 'rey.wing', kind: 'keys', priority: 18, caps: ['A', 'D', 'W', 'S'], text: 'Bank with view, dive, pull up' })
     if (!s.grappleAttached) out.push({ id: 'rey.greet', kind: 'keys', priority: 19, caps: ['N'], text: 'High-five a nearby Yeti' })
   }
   const jet = s.kind === 'jet' && !s.zorbed, mode = s.flight ? 'flight' : 'hover'

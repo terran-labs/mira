@@ -21,12 +21,17 @@ export class Traversal {
   private cooldown = 0
   private mantle = 0
   private firstStep = false
+  private boost = 0
+  private launch = false
+  risingRelease = false
   private reel = 0
   private min = 1
   private max = 300
   active = false
   jumped = false
   get attached() { return !!this.unhook }
+  get reeling() { return this.attached && this.reel > 0 }
+  get launching() { return this.launch && this.reeling }
 
   constructor(world: RAPIER.World, ray: RayCaster) {
     this.cliff = new Cliff(world, ray)
@@ -36,6 +41,7 @@ export class Traversal {
     if (!this.attached) {
       this.swing.attach(p, anchor)
       this.firstStep = true
+      this.boost = 8
     }
     this.swing.anchor.copy(anchor)
     this.unhook = release
@@ -46,11 +52,14 @@ export class Traversal {
 
   detach() {
     this.unhook = undefined
+    this.launch = false
+    this.boost = 0
     if (this.cliff.mode === 'rappel') this.cliff.mode = undefined
   }
 
   reset() {
     this.detach()
+    this.risingRelease = false
     this.cliff.mode = undefined
     this.active = false
     this.mantle = this.cooldown = this.swing.arrival = 0
@@ -64,13 +73,45 @@ export class Traversal {
     this.detach()
   }
 
+  /** Only the line pulls. The wing bends that motion up into a climb.
+   * A tap gives one short draw, holding the reel keeps the line loaded.
+   * Release ahead of closest approach so the line never brakes a flyby. */
+  wingPull(p: RAPIER.Vector, v: RAPIER.Vector, dt: number, start: boolean): Vector3 {
+    const { delta, swing } = this
+    delta.set(0, 0, 0)
+    if (!this.attached) return delta
+    if (start) this.launch = true
+    const dir = this.direction.subVectors(swing.anchor, p)
+    const distance = dir.length()
+    const speed = Math.hypot(v.x, v.y, v.z)
+    if (!(distance > this.min + speed * .15) || (speed > 2 && dir.dot(v) <= 0)) {
+      this.leave()
+      return delta
+    }
+    dir.divideScalar(distance)
+    const along = dir.dot(v)
+    const burst = Math.min(this.boost, 40 * dt)
+    this.boost -= burst
+    const reel = this.reeling ? clamp(this.reel - along, 0, 36 * dt) : 0
+    const pull = this.reel < 0 ? 0 : Math.max(burst, reel)
+    swing.length = clamp(distance - (along + pull) * dt, this.min, this.max)
+    swing.taut = pull > 0
+    swing.tension = pull / dt
+    return delta.copy(dir).multiplyScalar(pull)
+  }
+
   step(rey: Rey, p: RAPIER.Vector, v: RAPIER.Vector, dt: number, g: number, fx: number, fz: number,
-    clearance: number, pressed: boolean, eligible: boolean) {
+    clearance: number, pressed: boolean, eligible: boolean, wing = false) {
     const { cliff, swing, delta, forward } = this
     this.jumped = this.active = false
     this.cooldown = Math.max(0, this.cooldown - dt)
     if (!eligible || !(dt > 0 && dt <= .1 && Number.isFinite(p.x + p.y + p.z + v.x + v.y + v.z + g))) {
       this.reset()
+      return false
+    }
+    if (wing) {
+      this.cliff.mode = undefined
+      this.mantle = swing.arrival = 0
       return false
     }
     const { input, body } = rey
