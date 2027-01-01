@@ -492,8 +492,8 @@ export class ReyRig {
         hips: this.pelvis.position.clone(), eye: this.rideEye.clone() }
     }
     this.braced = !!p.climb && p.climb.time < 1.4
-    this.lastPose = p
     this.head.rotation.order = 'XYZ'
+    this.lastPose = p
     this.motion.update(p, this)
     const { sculpt, drape } = this.views[this.level]
     const boardBlend = Number.isFinite(p.boardBlend) ? p.boardBlend : 0
@@ -509,7 +509,9 @@ export class ReyRig {
     if (greeting && greeting.partner) {
       this.launcher.barrel.visible = false
       this.pelvis.position.y += greeting.hop
-      this.head.rotation.x -= greeting.nod
+      // Give the contact choreography the final word over the neck.
+      if (p.camera?.isCamera) this.headLook.apply(this.head, this.torso, this.pelvis, greeting.nod)
+      else this.head.rotation.x -= greeting.nod
       const n = greeting.meetNormal
       // The sculpt's palm pad is 27 mm down the cuff and 29 mm forward.
       this.turnHand.setFromAxisAngle(this.pole.set(0, 1, 0), Math.atan2(-n.x, -n.z))
@@ -532,7 +534,7 @@ export class ReyRig {
       if (!w) this.release = undefined
     }
     p.overlay?.()
-    if (p.camera?.isCamera) this.headLook.apply(this.head, this.torso, this.pelvis, greeting?.nod)
+    if (p.camera?.isCamera && !greeting?.partner) this.headLook.apply(this.head, this.torso, this.pelvis)
     this.setCollarLight(p.shield ?? 0)
     this.skin(sculpt, boardBlend)
     if (this.transferGather > 0 || this.transferTail !== 0 || this.transferLift > 0) {
