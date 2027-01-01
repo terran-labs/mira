@@ -5,7 +5,7 @@ import { createWorld, initPhysics } from '../../src/core/physics'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { Caverns } from '../../src/world/terrain/caves/Caverns'
-import { floorAt, toLocal } from '../../src/world/terrain/caves/cavernShape'
+import { floorAt, samplePatch, toLocal } from '../../src/world/terrain/caves/cavernShape'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { createCaveRock, LAND_LIP, OUTER_ROCK_ISO } from '../../src/world/terrain/caves/rockMaterial'
 import { generateTerrain } from '../../src/world/terrain/generate'
@@ -40,6 +40,26 @@ it('closes the Desert brow and keeps cave light off the shared terrain edge', ()
       const a = skin.rimEdges[i], b = skin.rimEdges[i + 1]
       expect(edges.has(a * count + b) && edges.has(b * count + a)).toBe(true)
     }
+
+    // The lip starts with the slope its hill is drawn with. So must the hill's own cut edge: with the lip's raw slope there,
+    // a strip of cliff with a dark crack ran round the mouth through level turf (#1842).
+    const lipAt = geometry('cavern-outer-rock-').getAttribute('position'), cutFrame = ground.getAttribute('insetFrame'), cut = ground.getAttribute('position')
+    const g = c.ground!, hillY = (x: number, z: number) => samplePatch(g, g.heights, data.cell, data.size / 2, x + c.centreX, z + c.centreZ, false)
+    let level = 0
+    for (const v of new Set(skin.rimEdges)) {
+      const x = cut.getX(v), y = cut.getY(v), z = cut.getZ(v), e = data.cell
+      let under = Infinity, near = 1.5
+      for (let i = 0; i < lipAt.count; i++) {
+        const d = Math.hypot(lipAt.getX(i) - x, lipAt.getY(i) - y, lipAt.getZ(i) - z)
+        if (d < near) { near = d; under = hillY(lipAt.getX(i), lipAt.getZ(i)) - lipAt.getY(i) }
+      }
+      if (under > 0.15) continue
+      const slope = new THREE.Vector3(hillY(x - e, z) - hillY(x + e, z), 2 * e, hillY(x, z - e) - hillY(x, z + e)).normalize()
+      const turned = slope.angleTo(new THREE.Vector3(cutFrame.getX(v), cutFrame.getY(v), cutFrame.getZ(v))) * 180 / Math.PI
+      level++
+      expect(turned, `the hill's edge at ${x.toFixed(1)}, ${z.toFixed(1)}`).toBeLessThan(20)
+    }
+    expect(level).toBeGreaterThan(5)
 
     const inner = geometry('cavern-rock-'), outer = geometry('cavern-outer-rock-')
     const key = (geo: THREE.BufferGeometry, i: number) => {

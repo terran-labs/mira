@@ -303,6 +303,24 @@ export function setSkyAccessShare(material: Material, share: N): void {
   skyAccessShare.set(material, share)
 }
 
+const hillSkyShare = new WeakMap<Material, N>()
+
+/**
+ * How far a surface takes the light from below as a hill does, 0 to 1 per pixel. The hemisphere light's ground colour knows
+ * no hill's shade and hardly falls in the morning. Level land has next to nothing of it, but the steep rock of a cave's mouth
+ * took half its light from there and stood twice as bright as its hill (#1842). With 1 it gets no more from below than the sky
+ * gives the hill there.
+ */
+export function setHillSkyShare(material: Material, share: N): void {
+  hillSkyShare.set(material, share)
+}
+
+/** The light from below for `material`, of the light's own `ground` colour and its `sky` colour in the hill's shade. */
+export function groundLightFor(material: Material | null | undefined, ground: N, sky: N): N {
+  const share = material ? hillSkyShare.get(material) : undefined
+  return share ? mix(ground, ground.min(sky), share) : ground
+}
+
 /**
  * Sky access at a world position (flat world, before curve.ts bends it), 0 to 1. Exactly 1 with no
  * cavern near the camera or anywhere outside a cave.

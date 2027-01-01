@@ -84,7 +84,7 @@ import {
   STRATA_BIG, STRATA_FREQUENCY, STRATA_HEIGHT, STRATA_MID, STRATA_RATE,
 } from './macroRelief'
 import { caveAccessAt, daylightAt, setSunWall } from '../sky/terminatorNodes'
-import { caveInside, caveMinimumRadiance, setTerrainSkyHeight } from './caves/skyAccessNodes'
+import { caveInside, caveMinimumRadiance, setHillSkyShare, setTerrainSkyHeight } from './caves/skyAccessNodes'
 import { graniteSurfaceNodes, outdoorMinimum } from './alpineCliffs/surface'
 import { SNOW_SHARE, SNOW_TINT, subsurfaceU, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
 import { waterSeaFrozen } from '../water/params'
@@ -3573,7 +3573,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       ? orbitalSurface(output, undefined, { normal: surfaceNormal, height: p.y.sub(sea) })
       : output)
   }
-  if (clipmap) setTerrainSkyHeight(material, clipmap.nativeHeight)
+  if (clipmap) {
+    setTerrainSkyHeight(material, clipmap.nativeHeight)
+    // 0 on all other land, and 1 where a cave's lip has turned in from its hill.
+    setHillSkyShare(material, clipmap.open.oneMinus())
+  }
   useAdaptiveRoughEnvironment(material, 0.84)
   const wrapPrePassOutputs = () => {
     material.colorNode = skipInNormalsPrePass(material.colorNode, vec3(0.5))

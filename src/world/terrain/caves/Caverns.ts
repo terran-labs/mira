@@ -914,8 +914,12 @@ const EDGE_REACH = 1.5
  * Give the hill's cut edge the slope of the lip that goes on from it (#1364). The two are different meshes, and the lip's
  * corners lie anywhere but on the cut: between them it had turned 12 to 19 degrees from the hill already, and a low sun
  * drew that step as a bright line round the arch. Now the hill turns down over its last metre, and the light runs on.
+ *
+ * A land cave's lip (its frame's w below zero) is drawn with the hill's own slope there and turns to its own as it goes under
+ * (clipmapField.ts `insetNormal`). Its hill must do the same: with the lip's raw slope, a strip of cliff with a dark crack
+ * ran round the whole mouth through turf and snow (#1842). `hillAt` is the height of the uncut hill.
  */
-function* bendToLip(hill: THREE.BufferGeometry, rim: Uint32Array, lip: THREE.BufferGeometry): Generator<void> {
+function* bendToLip(hill: THREE.BufferGeometry, rim: Uint32Array, lip: THREE.BufferGeometry, hillAt: (x: number, z: number) => number): Generator<void> {
   const at = hill.getAttribute('position').array, frame = hill.getAttribute('insetFrame').array as Float32Array
   const p = lip.getAttribute('position').array, n = lip.getAttribute('insetFrame').array, ix = lip.getIndex()!.array
   const q = new THREE.Vector3(), near = new THREE.Vector3(), hit = new THREE.Vector3(), w = new THREE.Vector3(), t = new THREE.Triangle()
@@ -937,7 +941,12 @@ function* bendToLip(hill: THREE.BufferGeometry, rim: Uint32Array, lip: THREE.Buf
     q.set(0, 0, 0)
     for (const [k, share] of [w.x, w.y, w.z].entries()) for (const [d, axis] of (['x', 'y', 'z'] as const).entries()) q[axis] += n[ix[face + k] * 4 + d] * share
     if (q.lengthSq() < 1e-6) continue
-    q.normalize().toArray(frame, v * 4)
+    q.normalize()
+    if (n[ix[face] * 4 + 3] < 0) {
+      w.fromArray(frame, v * 4)
+      q.lerp(w, 1 - Math.max(smoothstep(0.2, 1.2, (hillAt(hit.x, hit.z) - hit.y) * w.y), smoothstep(0.75, 0.95, q.y))).normalize()
+    }
+    q.toArray(frame, v * 4)
   }
 }
 
@@ -1202,7 +1211,8 @@ export class Caverns implements System {
       rockGeo = split.rockGeo
       outerGeo = split.outerGeo
       paint = split.paint
-      if (outerGeo && volume.rim) yield* bendToLip(ground.geometry, volume.rim, outerGeo)
+      const g = placement.ground, { cell, size } = this.sampler.data
+      if (outerGeo && volume.rim) yield* bendToLip(ground.geometry, volume.rim, outerGeo, (x, z) => samplePatch(g, g.heights, cell, size / 2, x + wx, z + wz, true))
       lipShadow = split.lipShadow
     } else {
       rockGeo = rockGeometry(volume, useCavityAO, submerged)

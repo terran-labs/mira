@@ -22,7 +22,7 @@ import {
 import { MOON_RISE } from './skyMath'
 import { AMBIENT_HEIGHTS, AMBIENT_SCALE_MAX, LIGHT_KEYS, NEAR_BAND, SUN_SET_HEIGHT, terminatorLive } from './terminator'
 import { landShadeHere, landSkylightHere, landSunlightHere } from '../weather/terrainShade'
-import { caveInside, caveMinimumRadiance, caveSkySample, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
+import { caveInside, caveMinimumRadiance, caveSkySample, groundLightFor, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
 import { CAVE_FOG_FAR, CAVE_FOG_NEAR, CAVE_MIN_EDGE, CAVE_SUN_FULL, CAVE_SUN_GONE } from '../terrain/caves/skyAccessParams'
 import { dimGainHere, dimMinimumLight, followsDimLight, moonlitPaint } from './dimLightNodes'
 import { isSelfLit } from './selfLit'
@@ -626,7 +626,12 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
     })
   }
   override setup(builder: NodeBuilder) {
-    ;(HemisphereLightNode.prototype.setup as unknown as (this: unknown, builder: NodeBuilder) => void).call(this, builder)
+    // three reads both colours off the node, which every material shares: put this one's ground colour there for the call only.
+    const colours = this as unknown as { groundColorNode: N; colorNode: N }, ground = colours.groundColorNode
+    colours.groundColorNode = groundLightFor(builder.material, ground, colours.colorNode)
+    try {
+      ;(HemisphereLightNode.prototype.setup as unknown as (this: unknown, builder: NodeBuilder) => void).call(this, builder)
+    } finally { colours.groundColorNode = ground }
     const { ambientOcclusion: occlusion, irradiance } = builder.context as { ambientOcclusion?: N; irradiance?: N }
     if (!occlusion) return undefined as never
     // The place's share of the sky light, and inside a cave its sky access (#715): both are on the

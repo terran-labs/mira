@@ -30,7 +30,7 @@ import type { GroundNode as N, TerrainMaterial } from '../material'
 import { caveBounce, caveBounceGround, caveBounceKnee, caveMouthSky, caveMouthSkyGain } from './caveBounce'
 import { outdoorMinimum } from '../alpineCliffs/surface'
 import { CAVE_SUN_FULL, CAVE_SUN_GONE, caveFillFollowsAccess, ICE_HALL_BASE_RGB } from './skyAccessParams'
-import { caveInside, caveMinimumRadiance, setSkyAccessShare, skyAccessHere, skyAccessLight } from './skyAccessNodes'
+import { caveInside, caveMinimumRadiance, setHillSkyShare, setSkyAccessShare, skyAccessHere, skyAccessLight } from './skyAccessNodes'
 import { addCaveHeadlight } from './caveHeadlight'
 
 /** Skin weight where the clipmap takes over the entire surface. */
@@ -311,7 +311,11 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // A cave's walls span the air they are seen through: they keep the per-pixel air (#771).
   material.userData.airVolume = false
   useAdaptiveRoughEnvironment(material, 0.84)
-  if (!isArch) setSkyAccessShare(material, float(1).sub(smoothstep(0, OUTER_ROCK_ISO, a0).mul(openLip)))
+  if (!isArch) {
+    setSkyAccessShare(material, float(1).sub(smoothstep(0, OUTER_ROCK_ISO, a0).mul(openLip)))
+    // The lip in front of it is lit by its hill's sky (material.ts), and the stone goes on from that.
+    setHillSkyShare(material, float(1))
+  }
   // Evaluate stone.gain at top level (stone.normal already requires stone's height unconditionally
   // for 2x2 quad derivatives) so Three.js r187 emits stoneLook strictly once across color,
   // roughness, and normal instead of re-emitting it inside each If/ElseIf branch.
