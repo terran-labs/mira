@@ -12,6 +12,13 @@
  *     plus delicate ring-shadow bands projected onto Glacial's sunlit hemisphere.
  */
 
+/** Scale only the lobby globe and its rings. Keep the orbital sky geometry unchanged. */
+export const GLACIAL_LOBBY_SCALE = 0.66
+
+export function glacialLobbyScale(id?: string): number {
+  return id?.split('~')[0] === 'ice' ? GLACIAL_LOBBY_SCALE : 1
+}
+
 /** Inner and outer ring radii in multiples of Glacial's drawn globe radius. */
 export const GLACIAL_RING_INNER = 1.28
 export const GLACIAL_RING_OUTER = 2.28
