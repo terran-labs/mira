@@ -22,15 +22,21 @@ export async function habitat({game,ground,materials,plan,staged=false}:Site,cli
   const away=(p:{x:number;z:number})=>wrapDistance(p.x,p.z,town.x,town.z,size)
   const landingLevel=handover()
   const defer=Boolean(game.warmHiddenMeshes && riftStart && !townArrival)
-  const far=await runBreathing(garden(town,true,climb,ground,true,townArrival),5)
+  const far=await runBreathing(garden(town,!townArrival,climb,ground,true,townArrival),5)
   const distant=new Mesh(far.shell,materials.solid)
   distant.name='Lantern terraces'
   distant.receiveShadow=true
-  far.glass.dispose()
-  far.windows.dispose()
+  let reserved=far.planting?far:undefined
+  function releaseExtras(){
+    far.glass.dispose()
+    far.windows.dispose()
+    far.planting?.dispose()
+    reserved=undefined
+  }
+  if(!reserved)releaseExtras()
   const meshes:Mesh[]=[distant]
   const hull=await runBreathing(gardenHull(town,climb,ground),5)
-  if(cancelled()){far.shell.dispose();return}
+  if(cancelled()){if(reserved)releaseExtras();far.shell.dispose();return}
   // Like the enterable base domes, this surface must repel from either side.
   const body=world.createCollider(RAPIER.ColliderDesc.trimesh(hull.solid,hull.triangles)
     .setTranslation(town.x,town.y,town.z).setCollisionGroups(groups(GROUP_TERRAIN,GROUP_ALL)).setEnabled(!staged))
@@ -56,7 +62,9 @@ export async function habitat({game,ground,materials,plan,staged=false}:Site,cli
     // A failed painter leaves a planted garden. Use the untextured
     // palms in the shell batch instead of painting on a driving frame.
     const levels=painter?.levels
-    const near=yield* garden(town,false,climb,ground,!pending||!!levels)
+    const near=reserved??(yield* garden(town,false,climb,ground,!pending||!!levels))
+    reserved=undefined
+    const detailGeometry=near.planting??near.shell
     let grove:BufferGeometry|undefined
     let adopted=false
     try{
@@ -73,12 +81,12 @@ export async function habitat({game,ground,materials,plan,staged=false}:Site,cli
       amber.forceSinglePass=true
       daylightGlass(amber,materials.night)
       const stone=townArrival?materials.solid:lanternStone(materials.solid)
-      const shell=new Mesh(near.shell,stone)
+      const shell=new Mesh(detailGeometry,stone)
       const rooms=new Mesh(near.windows,roomMaterial(materials.night))
       rooms.name='Lantern galleries'
       const glass=new Mesh(near.glass,amber)
       const trees=grove&&leaves?new Mesh(grove,leaves):undefined
-      shell.name='Lantern terraces'
+      shell.name=near.planting?'Lantern undergrowth':'Lantern terraces'
       glass.name='Lantern glass'
       panes=glass
       galleries=rooms
@@ -109,7 +117,7 @@ export async function habitat({game,ground,materials,plan,staged=false}:Site,cli
         withdraw=game.warmHiddenMeshes(hidden,()=>{ready=true})
       }else ready=true
     }finally{
-      if(!adopted){near.shell.dispose();near.glass.dispose();near.windows.dispose();grove?.dispose()}
+      if(!adopted){detailGeometry.dispose();near.glass.dispose();near.windows.dispose();grove?.dispose()}
     }
   }
 
@@ -164,8 +172,8 @@ export async function habitat({game,ground,materials,plan,staged=false}:Site,cli
       mesh.position.set(a,town.y,b)
       if(!show)mesh.visible=mesh===distant ? !ready||level!==0 : ready&&level===0
       // The panes and recessed window rows match both shells exactly.
-      else if(mesh===panes||mesh===galleries)mesh.visible=ready
-      else show(mesh,mesh===distant?1:0)
+      else if(mesh===panes||mesh===galleries||mesh===distant)mesh.visible=ready
+      else show(mesh,0)
     }
   }
   function dispose(){
@@ -174,6 +182,7 @@ export async function habitat({game,ground,materials,plan,staged=false}:Site,cli
     painter?.stop()
     withdraw?.()
     release?.()
+    if(reserved)releaseExtras()
     scene.remove(...meshes)
     world.removeCollider(body,true)
     for(const mesh of meshes)mesh.geometry.dispose()
