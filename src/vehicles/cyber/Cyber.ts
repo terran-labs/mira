@@ -53,8 +53,9 @@ import {
   type CyberConfigId,
 } from './params'
 import {
+  cyberArches, cyberMaxHubY,
   BAJA_WHEEL_OUTSET, CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, LEVIATHAN_SHAPE, OFFROAD_SHAPE, CYBER_FRONT, CYBER_REAR, CYBER_HALF_LENGTH,
-  cyberArches, cyberHullPoints, cyberMaxHubY, cyberShapeFor, levelRun, type CyberShape,
+  cyberHullPoints, cyberShapeFor, levelRun, type CyberShape,
 } from './shape'
 import { coverFrame, cyberSolarArray, cyberSolarDelay, solarReach } from './solarTonneau'
 import { mountSkin } from '../skins/mountSkin'
