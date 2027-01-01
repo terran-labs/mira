@@ -53,6 +53,10 @@ export const terrainSpireHeight = defineParam({
 export const terrainLandlocked = defineParam({
   ...P, id: 'terrain.landlocked', label: 'Landlocked (no sea, inland lakes)', default: 0, min: 0, max: 1, step: 1,
 })
+/** 1: the trial of a great cave under a plain made by hand (#1999, caves/deep/). 0 everywhere else. */
+export const terrainDeepCave = defineParam({
+  ...P, id: 'terrain.deepCave', label: 'Great cave under the plain (trial)', default: 0, min: 0, max: 1, step: 1,
+})
 export const terrainLandShare = defineParam({
   ...P, id: 'terrain.landShare', label: 'Land share (0 all sea, 1 all land)', default: 0.5, min: 0.3, max: 0.85, step: 0.01,
 })
@@ -246,6 +250,8 @@ export interface TerrainSettings {
   landShare: number
   /** 1: land all the way round, no sea; its water is inland lakes (terrainLandlocked). */
   landlocked?: number
+  /** 1: the trial of a great cave (terrainDeepCave). */
+  deepCave?: number
   /** How many extra mountains stand on land (landforms.ts). */
   landforms: number
   /** How many extra islands stand in the sea (landforms.ts). */
@@ -310,6 +316,7 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   craters: terrainCraters,
   landShare: terrainLandShare,
   landlocked: terrainLandlocked,
+  deepCave: terrainDeepCave,
   landforms: terrainLandforms,
   isles: terrainIsles,
   planetSize: terrainPlanetSize,
@@ -443,6 +450,7 @@ export function defaultTerrainSettings(): TerrainSettings {
     craters: terrainCraters.def.default,
     landShare: terrainLandShare.def.default,
     landlocked: terrainLandlocked.def.default,
+    deepCave: terrainDeepCave.def.default,
     landforms: terrainLandforms.def.default,
     isles: terrainIsles.def.default,
     planetSize: terrainPlanetSize.def.default,
@@ -495,6 +503,7 @@ export function currentTerrainSettings(): TerrainSettings {
     craters: terrainCraters.value,
     landShare: terrainLandShare.value,
     landlocked: terrainLandlocked.value,
+    deepCave: terrainDeepCave.value,
     landforms: terrainLandforms.value,
     isles: terrainIsles.value,
     planetSize: terrainPlanetSize.value,

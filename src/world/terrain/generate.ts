@@ -49,6 +49,7 @@ import type { WaterBody } from '../water/waterBody'
 import { type InlandLake, inlandLakesPass } from './inlandLakes'
 import type { MarsRock } from './marsRockLayout'
 import { cavernPass, carveCavern, surveyCavernSites } from './caves/cavernLayout'
+import { deepCavePass } from './caves/deep/deepPlacement'
 import { shapedHillPasses } from './caves/shapedHill'
 import { seaCavesPass } from './caves/seaCaveLayout'
 import { alpineTurnoutPass } from './alpineTurnout'
@@ -2098,7 +2099,7 @@ function reseatTrees(data: TerrainData, before: Float32Array): void {
  * import this one: resolving at call time keeps the import cycle harmless.
  */
 export function defaultPasses(): TerrainPass[] {
-  return [shapePass, alpineGeomorphPass, ridgeSmoothSnapshotPass, roadsPass, ridgeSmoothPostRoadSnapshotPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, connectRampRoadsPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass, ridgeSmoothPass, graniteShelvesPass, benchPatchesPass, fireFissuresPass]
+  return [shapePass, alpineGeomorphPass, ridgeSmoothSnapshotPass, roadsPass, ridgeSmoothPostRoadSnapshotPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, deepCavePass, cavernPass, seaCavesPass, connectRampRoadsPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass, ridgeSmoothPass, graniteShelvesPass, benchPatchesPass, fireFissuresPass]
 }
 
 /**

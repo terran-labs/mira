@@ -28,7 +28,7 @@ import {
   CAVERN_REACH, FLOOR_LIFT, VOLUME_HEADROOM, type CavernPlacement, type RockSample,
   centreline, floorAt, hasChamber, hasLiftedRockFloor, isVolcanoChamber, magmaBasinDrop, springProfile as springBed, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld, tunnelEndS,
 } from './cavernShape'
-import { deepHeights, deepReachBoxes } from './deep/deepPlan'
+import { deepFloors, deepHeights, deepReachBoxes } from './deep/deepPlan'
 import { noise3 } from './field'
 import { wrapDelta } from '../../../../shared/wrap'
 import { createSurfaceNetsStepper, fieldGradient, type NetMesh, type SurfaceNetsStepper } from './surfaceNets'
@@ -436,6 +436,7 @@ export interface CavernVolumeStepper {
  * main-thread work (#408).
  */
 export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement, voxel = 1): CavernVolumeStepper {
+  const floors = { near: 0, low: 0 }
   const cell = data.cell, half = data.size / 2
   const g = c.ground
   const world = { x: 0, z: 0 }
@@ -621,10 +622,13 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           let skin = hillSkin
           let onFloor = false, underFloor = false
           const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
-          const floorY = floorAt(c, sc, t)
+          // A great cave has a ledge's top and the floor under it at one place. Only what lies under the lower one is out of sight:
+          // measured from the top, the ledge's whole face was left out and the collider had holes there.
+          if (c.deep) deepFloors(c.deep, s, t, y, floors)
+          const floorY = c.deep ? floors.near : floorAt(c, sc), lowFloorY = c.deep ? floors.low : floorY
           if (hillSkin < 0.5) {
             const nearFloor = y < floorY + 0.3 && y > floorY - 0.3
-            const belowFloor = y < floorY - 0.45
+            const belowFloor = y < lowFloorY - 0.45
             if (nearFloor || belowFloor) {
               const pd = planDistance(c, s, t)
               if (nearFloor && pd < 0) {
@@ -642,7 +646,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
                 underFloor = true
               }
             }
-          } else if (distIn < 0 && y < floorY - 0.45 && planDistance(c, s, t) < 2.0) {
+          } else if (distIn < 0 && y < lowFloorY - 0.45 && planDistance(c, s, t) < 2.0) {
             // Outside a steep portal, drop the sunk openGroundSink vertical skirt below the floor
             // so vehicles driving off a convex valley lip never clip a buried skin triangle (#662).
             underFloor = true

@@ -27,7 +27,7 @@ function layRounds(ways: readonly DeepWay[], halls: readonly DeepHall[]): void {
 
 export function deepSystem(part: 'water' | 'whole' = 'whole'): DeepPlan {
   const ways: DeepWay[] = [
-    way('gallery', 'tube', [[0, 0, -40, 8, 11], [26, -1, -40.2, 8, 11], [50, -10, -41.4, 7, 10, 0.06], [72, -24, -43, 7, 10, -0.06], [92, -34.5, -44.8, 7.5, 10.5], [118, -37, -46, 8, 11]]),
+    way('gallery', 'tube', [[0, 0, -40, 8, 11], [26, -1, -40.2, 8, 11], [50, -10, -41.4, 7, 10, 0.06], [72, -24, -43, 7, 10, -0.06], [92, -34.5, -44.8, 7.5, 10.5], [113, -37, -46, 8, 11]]),
     way('ramp of water', 'ramp', [[115, -46, -46, 5, 9], [121, -55, -46, 5, 9], [134, -61, -47.8, 5, 9], [152, -65, -50.3, 5, 9], [172, -67.5, -53.1, 5, 9], [192, -67.5, -55.9, 5, 9], [212, -67, -58.7, 5, 9], [218, -67, -59, 5, 9]], { right: 13 }),
     way('round of water', 'lane', [
       [136.5, -33, 0, ROUND_HALF, 9, LEAN], [139.7, -45, 0, ROUND_HALF, 9, LEAN], [148.4, -52.6, 0, ROUND_HALF, 9, LEAN], [160, -55.2, 0, ROUND_HALF, 9, LEAN], [184, -56.6, 0, ROUND_HALF, 9, LEAN], [209, -56.5, 0, ROUND_HALF, 9, LEAN], [221, -53.4, 0, ROUND_HALF, 9, LEAN],

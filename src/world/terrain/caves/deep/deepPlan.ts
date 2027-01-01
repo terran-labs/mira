@@ -215,7 +215,8 @@ export function deepPlace(plan: DeepPlan, s: number, t: number, out: DeepPlace):
     y = shore - (at.shore > 0 ? poolDepth(p, s, t) + 0.12 * smooth(0, 1, at.shore) : 0)
   }
   // Broken rock lies at the foot of a ledge and of a ramp: a car that misses its jump slides off it, where a square corner held it.
-  if (out.rockEdge > 0 && out.rockEdge < FOOT && out.rock > y + 1) { const k = 1 - out.rockEdge / FOOT; y += Math.min(FOOT_UP, 0.45 * (out.rock - y)) * k * k }
+  // It goes on under the brow at its full height: ending at the edge, it left a trench behind it that cars slipped into.
+  if (out.rockEdge < FOOT && out.rock > y + 1) { const k = out.rockEdge > 0 ? 1 - out.rockEdge / FOOT : 1; y += Math.min(FOOT_UP, 0.45 * (out.rock - y)) * k * k }
   out.base = y
   return out
 }
@@ -245,10 +246,19 @@ export function deepLaneDistance(plan: DeepPlan, s: number, t: number, lane: num
   return best
 }
 
-/** Where the floor lies for a body at height `y`: under a ledge's brow, where the rock stands back from its edge, that is the floor below and not the ledge above. */
+/**
+ * Where the floor lies for a body at height `y`. At a ledge's brow, where the rock may stand back from its edge, a body that hangs with
+ * its middle under the top has the floor below it: told that it stood on the ledge, the ground guard lifted a car that was sliding off.
+ */
 export function deepFloorUnder(plan: DeepPlan, s: number, t: number, y: number): number {
   deepPlace(plan, s, t, place)
-  return place.rockEdge < 0 && place.rock > place.base && !(place.rockEdge > -2.5 && y < place.rock - 0.6) ? place.rock : place.base
+  return place.rockEdge < 0 && place.rock > place.base && !(place.rockEdge > -2.5 && y < place.rock + 0.3) ? place.rock : place.base
+}
+/** The two floors at a place, for a point of rock at height `y`: the one it lies nearest to, a ledge's top or the floor under it, and the lower of them. */
+export function deepFloors(plan: DeepPlan, s: number, t: number, y: number, out: { near: number; low: number }): void {
+  deepPlace(plan, s, t, place)
+  out.low = place.base
+  out.near = place.rockEdge < 0.5 && place.rock > place.base && y > (place.rock + place.base) / 2 ? place.rock : place.base
 }
 /** The roof over a place, without its relief; -Infinity where there is no room. */
 export function deepRoofAt(plan: DeepPlan, s: number, t: number): number {

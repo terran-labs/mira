@@ -499,7 +499,7 @@ export function crossingFixture(data: TerrainData, base: CavernPlacement, floor:
 }
 
 /** The pre-carve patch a cavern placement carries, read from the heightfield as it stands (no carve). */
-function capturePatch(data: TerrainData, c: CavernPlacement, reach: number): void {
+export function capturePatch(data: TerrainData, c: CavernPlacement, reach: number): void {
   const n = data.resolution, cell = data.cell, half = data.size / 2
   const ix0 = Math.max(0, Math.floor((c.centreX - reach + half) / cell)), ix1 = Math.min(n - 1, Math.ceil((c.centreX + reach + half) / cell))
   const iz0 = Math.max(0, Math.floor((c.centreZ - reach + half) / cell)), iz1 = Math.min(n - 1, Math.ceil((c.centreZ + reach + half) / cell))
