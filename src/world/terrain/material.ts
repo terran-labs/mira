@@ -3592,7 +3592,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       setSunWall(material, { normal: baseHeadlightNormal, keeps: glowing ? curGlacial!.held : null })
       material.setupLightingModel = rich && curGlacial
         ? (curSnowGlint && !leanMobile ? curGlacial.lightingModel(curSnowGlint) : curGlacial.setupLightingModel)
-        : biomeFire ? fireGroundLighting(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder)).oneMinus().clamp(0, 1), curRift.w.min(1))
+        : biomeFire ? fireGroundLighting(max(curRoadPad.padMask, curRoadPad.padShoulder).oneMinus().clamp(0, 1), curRift.w.min(1))
         : biomeKalraith || biomeSeam ? openGlassLighting(vec3(surfaceNormal).y, curKalraithObs, curRoadPad.paved, () => curRift.w.min(1))
         : THREE.MeshStandardNodeMaterial.prototype.setupLightingModel
       const lit = material as unknown as { __miraSubsurface?: { grazing: boolean; active: GroundNode } }

@@ -29,12 +29,12 @@ export function fireGround(slope: GroundNode, normal: GroundNode, hollow: Ground
   const base = mix(vec3(...look.colour[3]), vec3(...look.colour[1]), broken)
   const surface = fine.mul(.29).add(grit.mul(.52)).add(1).clamp(.56, 1.45)
   const colour = base.mul(surface).mul(tone)
-  const polish = ash ? .78 : rope ? .48 : .32
+  const polish = ash ? .78 : rope ? .48 : .39
   const rough = mix(float(polish), float(ash ? .59 : rope ? .51 : .29), broken)
   return {
     look, colour, tone,
     roughness: max(float(.26), rough.add(grit.mul(.19)).add(fine.mul(.06))),
-    flow: { ash, broken: broken.toVar(), coverDetail: coverDetail.toVar(), incline: rope ? .56 : 0,
+    flow: { ash, glass: fireGroundChoice === 'a', broken: broken.toVar(), coverDetail: coverDetail.toVar(), incline: rope ? .56 : 0,
       polish, grainRough: ash ? .72 : rope ? .543 : .459, foot },
   }
 }
@@ -44,10 +44,30 @@ export function fireGround(slope: GroundNode, normal: GroundNode, hollow: Ground
  * Fit the loss in mean squared XY at successive mips of the source maps.
  * GGX uses alpha = roughness². Add slope variance to alpha². */
 export function fireFlowRelief(at: GroundNode, distance: GroundNode, fields: GroundNode, foot: GroundNode,
-  lean: GroundNode, rough: GroundNode) {
+  lean: GroundNode, rough: GroundNode, up: GroundNode) {
   const glass = fireGroundChoice === 'a'
   const sand = fireGroundChoice === 'c'
   const away = smoothstep(8, 65, distance).toVar()
+  if (glass) {
+    // Two horizontal cuts bend around the same outcrop. Prefer the cut
+    // across the grade so its glint runs downhill. Using height as phase
+    // would trace contours. The land gates the exposed length and width.
+    const bend = sin(at.x.mul(.075).sub(at.z.mul(.088)).add(fields.x.mul(2.1))).toVar()
+    const turn = smoothstep(-.09, .09, up.x.mul(up.x).sub(up.z.mul(up.z))).toVar()
+    const warp = fields.x.mul(2.25).add(fields.y.mul(.79)).add(bend.mul(1.45)).toVar()
+    const ax = sin(at.x.mul(.336).add(at.z.mul(.065)).add(warp)).toVar()
+    const az = sin(at.z.mul(.242).sub(at.x.mul(.05)).sub(warp)).toVar()
+    const flank = mix(ax, az, turn).toVar()
+    const exposure = smoothstep(-.3, .52, fields.y.add(fields.x.add(fields.z).mul(.51))).toVar()
+    const crest = smoothstep(.13, .94, flank.add(fields.y.mul(.46))).mul(exposure).toVar()
+    const pressure = vec3(ax.mul(.51).mul(turn.oneMinus()).sub(bend.mul(.17)),
+      flank.mul(.15), az.mul(.51).mul(turn).add(bend.mul(.13)))
+    const tilted = lean.add(pressure.mul(exposure.mul(.36).add(.38)).mul(away))
+    const variance = foot.div(foot.add(.31)).mul(.154)
+    const lost = variance.mul(crest.mul(.44).mul(away).oneMinus()).add(crest.mul(-.093).add(.165).mul(away))
+    const alpha = rough.clamp(.16, .96).pow2()
+    return { tilted, rough: alpha.mul(alpha).add(lost).sqrt().sqrt().min(.96) }
+  }
   const grain = foot.div(foot.add(glass ? .49 : .12))
   const variance = grain.mul(glass ? .046 : sand ? .042 : .053)
   // A pressure front bends around the high land. A slower crossing

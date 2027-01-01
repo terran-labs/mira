@@ -1,15 +1,9 @@
-/** Standing spires and slabs. The ground takes its roughness from the maps. */
+/** Fire ground and exposed blades share the scene sky and dielectric response. */
 import { PhysicalLightingModel, type NodeBuilder } from 'three/webgpu'
-import { cameraViewMatrix, diffuseColor, normalView, positionViewDirection, renderGroup, roughness, uniform, vec3, vec4 } from 'three/tsl'
+import { cameraViewMatrix, diffuseColor, normalView, positionViewDirection, renderGroup, uniform, vec3, vec4 } from 'three/tsl'
 import { nightUpU, skyAccessLight } from './caves/skyAccessNodes'
 
 type Signal = any // TSL node
-
-export const FIRE_ROCK = [0x151618, 0x36383a] as const
-// Only the narrow, exposed cuts of the standing blades restore full sky
-// radiance. A whole hillside at that strength gives every crest a white cap.
-const FIRE_REFLECTION = 1 / .15
-const SUN = [1.05, 1, .99] as const
 
 /** A fixed cleavage direction in world space. A cut varies slightly
  * from the next one, but stays put as the camera goes by. */
@@ -18,31 +12,6 @@ export function fireCut(plane: Signal) {
   const lean = plane.dot(axis).mul(3.7).add(.33).fract().sub(.5).abs().sub(.25)
   return { normal: plane.add(axis.mul(lean.mul(.13))).normalize(), roughness: lean.mul(.72) }
 }
-
-class FireGlassLighting extends PhysicalLightingModel {
-  override indirectSpecular(builder: NodeBuilder): void {
-    const { radiance } = (builder as Signal).context
-    radiance.mulAssign(FIRE_REFLECTION)
-    super.indirectSpecular(builder)
-  }
-
-  override direct(input: Signal, builder: NodeBuilder): void {
-    if (!input.lightNode?.light?.isDirectionalLight) { super.direct(input, builder); return }
-    const flash = vec3(0).toVar()
-    super.direct({ ...input, reflectedLight: { ...input.reflectedLight, directSpecular: flash } }, builder)
-    const weights = vec3(.2126, .7152, .0722)
-    const incidence = normalView.dot(input.lightDirection).max(0)
-    // The narrow polished lips catch the key. Coarse faces keep the
-    // ordinary GGX lobe. Both use the key after the shadow test.
-    const glint = input.lightColor.dot(weights).mul(incidence).mul(roughness.oneMinus().pow(10)).mul(.43)
-    const shine = flash.dot(weights)
-    input.reflectedLight.directSpecular.addAssign(vec3(...SUN).mul(shine.add(glint)))
-  }
-}
-
-export const fireSpecular = () => Object.assign(
-  () => new FireGlassLighting(), { frontFacesOnly: true },
-)
 
 // At low sun the shaded side sees mostly the opposite bank in the
 // mirror direction. Unresolved facets still catch the open hemisphere.

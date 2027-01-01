@@ -79,7 +79,7 @@ export interface LayeredGroundInputs {
   /** Left out, height and slope place the flat roles by the look's own bands. */
   zones?: LayeredGroundZones
   /** Authored flows carry roughness and relief together. The world decides where the rough surface breaks through. */
-  flow?: { broken: GroundNode; coverDetail: GroundNode; incline: number; ash: boolean; polish: number; grainRough: number; foot: GroundNode }
+  flow?: { broken: GroundNode; coverDetail: GroundNode; incline: number; ash: boolean; glass: boolean; polish: number; grainRough: number; foot: GroundNode }
 }
 
 export interface LayeredGroundResult {
@@ -262,7 +262,15 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
         }
         if (!to.tilt) return
         const lean = () => {
-          const nr: GroundNode = vec3(sampleNormRoughGrad(packNode, uv, dx, dy, int(packNormalLayer(role)))).toConst()
+          // On a phone the 4 by 4 compression blocks show through on the
+          // larger faces. Blend toward the next mip at close range. Leave
+          // the separate 1.4 m grain and the angle of the footprint intact.
+          const smoothFace = flow?.glass && !rich && (role === PACK_ROLE_LOOSE || role === PACK_ROLE_COVER)
+          const widen = smoothFace
+            ? float((1.8 / 512) ** 2).div(min(dot(dx, dx), dot(dy, dy)).max(1e-10)).max(1).sqrt().toVar()
+            : null
+          const nr: GroundNode = vec3(sampleNormRoughGrad(packNode, uv,
+            widen ? dx.mul(widen) : dx, widen ? dy.mul(widen) : dy, int(packNormalLayer(role)))).toConst()
           // Its average lean comes off, so a photograph roughens a slope and never tips it.
           const [red, green] = look.lean[role]
           const xy = nr.xy.mul(2).sub(vec2(1 + red, 1 + green)).toConst()
@@ -330,7 +338,10 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
               If(near.lessThan(1), () => {
                 read(role, FLAT, broad, warp.mul(.44), { colour: first })
               })
-              read(role, TURNED, close, warp.mul(.41), {
+              // Offset the short fractures against the long cuts. The
+              // relief and its gradients turn together with their axes.
+              const looseGlass = flow.glass && role === PACK_ROLE_LOOSE
+              read(role, looseGlass ? FLAT : TURNED, close, warp.mul(looseGlass ? .62 : .41), {
                 colour: rich ? second : undefined, seen: near.greaterThan(0), tilt: secondTilt,
               })
               const skin = rich ? second.mul(even) : vec3(secondTilt.w.sub(flow.polish).mul(2.3).add(1).clamp(.46, 1.8))
@@ -388,7 +399,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
       // Roads and pads keep the generated colour and roughness. Mixed here so those large graphs are read once.
       colour.assign(mix(gen, laid, weight))
       const unflooded = float(1).sub(wetK.mul(WET_FLATTENS))
-      const shape = flow ? fireFlowRelief(at, camD, fields, flow.foot, laidTilt.xyz, laidTilt.w) : null
+      const shape = flow ? fireFlowRelief(at, camD, fields, flow.foot, laidTilt.xyz, laidTilt.w, up) : null
       const rough = shape?.rough ?? photoRoughness<GroundNode>(laidTilt.w, genRough, wetK, min, max, mix)
       tilt.assign(vec4((shape?.tilted ?? laidTilt.xyz).mul(clear ? unflooded.mul(clear) : unflooded), mix(genRough, rough, weight)))
     })
