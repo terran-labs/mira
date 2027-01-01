@@ -7,7 +7,7 @@ import { planetById } from '../../src/world/planetRecipes'
 import { Caverns } from '../../src/world/terrain/caves/Caverns'
 import { floorAt, toLocal } from '../../src/world/terrain/caves/cavernShape'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
-import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
+import { createCaveRock, LAND_LIP, OUTER_ROCK_ISO } from '../../src/world/terrain/caves/rockMaterial'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
@@ -139,3 +139,35 @@ it("ends a wide mouth's hill ground in one line, with no loose piece of it on th
     caves.dispose(); clip.dispose(); rock.dispose(); look.dispose(); world.free()
   }
 })
+
+it("lights the floor in front of the Yeti hall's mouth as open ground, and keeps the hall's shelter", async () => {
+  // It kept the cave's share of the sky and the moon: a grey slab with a hard edge on the snow, by day and by night (#1844).
+  await initPhysics()
+  const data = generateTerrain(770247, settingsForRecipe(planetById('ice')!))
+  sealSeam(data)
+  const c = data.caverns!.find(v => v.yetiSanctuary)!, local = { s: 0, t: 0 }
+  data.caverns = [c]
+  applyRealHoleOpenings(data)
+  const look = createTerrainMaterial(), rock = createCaveRock(look), clip = new THREE.MeshStandardNodeMaterial(), world = createWorld(9.81)
+  const caves = new Caverns(new THREE.Scene(), world, new HeightSampler(data), undefined, look, rock, false, false, () => clip)
+  try {
+    for (const mesh of [...caves.precompileMeshes()].filter(m => m.name.startsWith('cavern-rock-'))) {
+      const geo = mesh.geometry, p = geo.getAttribute('position'), n = geo.getAttribute('normal'), cave = geo.getAttribute('cavernData')
+      let outdoors = 0, sheltered = 0
+      for (let i = 0; i < p.count; i++) {
+        toLocal(c, p.getX(i) + c.centreX, p.getZ(i) + c.centreZ, local)
+        // The shader's own reading: the mark of a lip under the open sky, and what is left as the hall's shelter.
+        expect(cave.getW(i)).toBeGreaterThan(LAND_LIP / 2)
+        if (cave.getW(i) - LAND_LIP < -0.5) sheltered++
+        if (local.s > 0 || n.getY(i) < 0.75 || p.getY(i) > c.yetiSanctuary!.hearthY + 2) continue
+        outdoors++
+        expect(cave.getX(i)).toBeGreaterThanOrEqual(OUTER_ROCK_ISO - 1e-6)
+        expect(cave.getY(i)).toBeCloseTo(1, 5)
+      }
+      expect(outdoors).toBeGreaterThan(10)
+      expect(sheltered).toBeGreaterThan(100)
+    }
+  } finally {
+    caves.dispose(); clip.dispose(); rock.dispose(); look.dispose(); world.free()
+  }
+}, 30_000)
