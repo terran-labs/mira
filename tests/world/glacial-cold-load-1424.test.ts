@@ -97,7 +97,7 @@ describe('Glacial cold-load recovery invariants (#1424)', () => {
     expect(hash).toBe('73730e5db6b0e87d')
   })
 
-  it('defers distant Yeti sanctuary 1 m near build at spawn and materializes it synchronously on ?meet=yeti arrival', () => {
+  it('defers distant Yeti sanctuary near build at spawn and materializes it synchronously on ?meet=yeti arrival', () => {
     applyPlanet('ice', 526290, { nameSeed: 1 })
     const data = generateTerrain(526290, currentTerrainSettings())
     sealSeam(data)
@@ -110,7 +110,7 @@ describe('Glacial cold-load recovery invariants (#1424)', () => {
     const caverns = new Caverns(scene, world, sampler, camera, look, rock, true, true, () => null, true)
     try {
       caverns.rebuild()
-      // On Glacial 526290 the Yeti hall is ~807 m from spawn pad 0: no 1 m near mesh or collider built at boot.
+      // On Glacial 526290 the Yeti hall is ~807 m from spawn pad 0: no near mesh or collider built at boot.
       expect(caverns.stats.near).toBe(0)
       expect(caverns.stats.collider).toBe(0)
 
@@ -130,8 +130,18 @@ describe('Glacial cold-load recovery invariants (#1424)', () => {
 
       const yeti = data.caverns!.find(c => c.yetiSanctuary)!
       const s = yeti.yetiSanctuary!
-      // Arrival right beside the Yeti sanctuary (as in ?meet=yeti) builds its full 1 m near mesh + solid collider under cover.
-      caverns.prepareArrival(s.terraceX, s.terraceZ)
+      // Arrival right beside the Yeti sanctuary (as in ?meet=yeti) builds its full near mesh + solid collider under cover.
+      params.set(qualityProfile.def.id, 2)
+      try {
+        const warm = [...caverns.precompileMeshes()].find(m => m.material === rock.material && m.castShadow)
+        expect(warm).toBeDefined()
+        caverns.prepareArrival(s.terraceX, s.terraceZ)
+        const vault = [...caverns.precompileMeshes()].find(m => m.material === rock.material
+          && m.position.x === yeti.centreX && m.position.z === yeti.centreZ && m.castShadow)
+        expect(vault, 'the Yeti vault must block the moon with the prepared rock material').toBeDefined()
+      } finally {
+        params.set(qualityProfile.def.id, profile)
+      }
       expect(caverns.stats.near).toBeGreaterThan(10_000)
       expect(caverns.stats.collider).toBeGreaterThan(5_000)
       expect(caverns.solidCaves).toBeGreaterThanOrEqual(1)
