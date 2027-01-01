@@ -35,6 +35,10 @@ const fromLobby = process.argv[5] === 'from-lobby'
 // The world(s) probed: Alpine unless MIRA_PROBE_PLANET names one or a comma-separated list
 // (e.g. archipelago,volcanic shares one serveStable + Chromium launch, #706).
 const second = process.env.MIRA_PROBE_SECOND
+// Replay a reported landing, e.g. MIRA_PROBE_SECOND_SEED=803437. Ordinary releases still roll a new seed.
+const secondSeed = process.env.MIRA_PROBE_SECOND_SEED === undefined ? null : Number(process.env.MIRA_PROBE_SECOND_SEED)
+if (secondSeed !== null && (!second || !Number.isInteger(secondSeed) || secondSeed < 1 || secondSeed > 999999))
+  throw new Error('MIRA_PROBE_SECOND_SEED requires a second planet and a seed from 1 to 999999')
 const planets = (process.env.MIRA_PROBE_PLANET || (second ? 'ice' : 'alpine')).split(',').map((s) => s.trim()).filter(Boolean)
 const seed = second ? 406384 : 4, vehicle = second ? 'hovercraft' : 'buggy'
 // The whole run is bounded: a page that stops answering must not hold a release or a heavy slot.
@@ -200,12 +204,19 @@ await phase('switch back to buggy', () => window.mira.swapVehicle('buggy'))
     return window.__originLook
   })
   await page.waitForTimeout(3000)
-  await page.evaluate((id) => window.mira.shell.tapWorld(id), second)
+  await page.evaluate(({ id, seed }) => {
+    const { shell } = window.mira
+    // Both the dive and the covered world change read this selection.
+    if (seed !== null) shell.galaxyWorlds.find(world => world.id === id).seed = seed
+    shell.tapWorld(id)
+  }, { id: second, seed: secondSeed })
   const arrived = await page.waitForFunction((was) => window.mira.params.get('terrain.look').value !== was && window.mira.shell.playing && !window.mira.shell.transitioning, look, { timeout: 120000 }).then(() => true, () => false)
   // A world that was never entered proves nothing, so it fails instead of passing quietly.
   if (!arrived) { failed = true; console.log(`${label}: second world did not happen (${second} was not entered in 120 s)`) }
   const place = () => page.evaluate(() => { const { x, y, z } = window.mira.player.body.translation(); return { x, y, z, look: window.mira.params.get('terrain.look').value, seed: window.mira.params.get('world.seed')?.value } })
   const from = await place()
+  if (arrived && secondSeed !== null && from.seed !== secondSeed)
+    throw new Error(`Expected ${second} seed ${secondSeed}, arrived on ${from.seed}`)
   await page.keyboard.down('KeyW')
   await page.waitForTimeout(30000)
   await page.keyboard.up('KeyW')

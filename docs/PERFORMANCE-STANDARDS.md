@@ -851,7 +851,8 @@ five finds a cave (`FINDS_PER_CAVE`), one draw a cave in one shared pipeline (`c
 with the cave's near detail. The pipeline is warmed with the cave materials through
 `Caverns.precompileMeshes`, except on phones at Medium and below outside Glacial, where the entry
 leaves it out unless the landing is within 280 m of a cave: that cave is in view during the fall, before
-anything can be prepared in the background. Where it is left out, and for the pools' `cavern-spring` on every level, `Caverns.warmLate` asks for
+anything can be prepared in the background. With deferred shaders off, the covered sweep includes
+`cavern-spring` wherever a pool exists. For a deferred pool or find, `Caverns.warmLate` asks for
 it in the background after the landing: at once within 360 m of a cave, else after six seconds, and
 again after a change of level or world (#1130, 27 December 2026).
 Two discrete levels chosen by graphics level: LOD0 on desktop profiles, LOD1 on the mobile
@@ -1042,8 +1043,13 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   sample. Build and error checks apply on every pass.
   The production tier then runs it once more at Ultra on WebGPU,
   dropping the post effects and bringing them back as automatic quality does on a slow machine, and
-  once more at High on a trip of its own: a hovercraft in Glacial, the lobby, down into Tropic and
-  30 seconds of driving there. Both report what was built without failing the release (`#915`,
+  once more at Desktop Cinematic on a trip of its own. The hovercraft waits in Glacial
+  for 26 seconds before returning to the lobby and driving in Tropic for 30 seconds.
+  The report includes both worlds. Set `MIRA_PROBE_SECOND_SEED` to replay the Tropic seed.
+  Desktop Cinematic and Ultra include distant scenery and parked vehicles in covered
+  preparation by default. Phones retain the spaced queue. Tropic prepares the actual
+  canopy and lagoon batches at each level of detail because instance capacity affects
+  the vertex shader (#1851). Both trips report builds without failing the release (`#915`,
   23 December 2026; the second world `#1090`, 24 December 2026). The trip has a page of its
   own because a second world at the end of the longer run found nothing on v26.12.2405, where
   this one found 12 builds in one run and 15 in another (Nexus, headless Chrome, 24 December

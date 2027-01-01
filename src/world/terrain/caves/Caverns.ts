@@ -24,7 +24,7 @@ import { longFrames } from '../../../core/longFrames'
 import { drain, type SliceStep } from '../../../core/sliced'
 import type { RAPIER } from '../../../core/physics'
 import { registerPrePassSkip } from '../../../core/prePassSkip'
-import { qualityLevel, resolvedQualityProfile } from '../../../core/quality'
+import { qualityLevel, resolvedQualityProfile, useLateShaders } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { horizonState, markStaticCurveTree } from '../../curve'
 import { wrapDelta } from '../../../../shared/wrap'
@@ -2470,7 +2470,7 @@ export class Caverns implements System {
     this.findsEntered = leave ? NaN : qualityLevel.value
     if (!leave && this.hasFinds()) yield this.findWarmMesh()
     // A pool beside the landing is in the first picture: left for later, its shader was built in sight (#1477).
-    const pool = this.poolByLanding()
+    const pool = this.poolByLanding() || (!useLateShaders() && this.sampler.data.caverns?.some(c => c.mineralPool))
     this.poolEntered = pool ? qualityLevel.value : NaN
     if (pool) yield this.springWarmMesh()
   }
@@ -2546,7 +2546,7 @@ export class Caverns implements System {
     this.lateWait = 0
     const meshes: THREE.Mesh[] = []
     if (this.findsLeftOut() && this.findsEntered !== qualityLevel.value && this.hasFinds()) meshes.push(this.findWarmMesh())
-    // An entry prepares it only beside a pool, on any level: it shows from near by alone.
+    // A deferred entry prepares only pools beside the landing.
     if (this.poolEntered !== qualityLevel.value && this.sampler.data.caverns?.some(c => c.mineralPool)) meshes.push(this.springWarmMesh())
     this.cancelLate?.()
     // With them goes how far a driver is from seeing the first find or pool: what is reached soonest is prepared first (#1477).
