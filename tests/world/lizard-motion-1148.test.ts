@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { expect, it } from 'vitest'
 import { drain } from '../../src/core/sliced'
+import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { basilisk, scales } from '../../src/world/creatures/drylandFauna/lizards/model'
 import { newPose, sit, stand } from '../../src/world/creatures/drylandFauna/lizards/motion'
@@ -43,6 +44,14 @@ it('finishes cooling and waking without starting half way into a head lift',()=>
   expect(worst*.1).toBeLessThan(.025)
 })
 
+it('lowers the head before the runners begin to stretch',()=>{
+  plan.round(first/period).runners.forEach((i,rank)=>{
+    const at=first+runStart-26+1.7*rank
+    const before=play(plan,at-dt), after=play(plan,at)
+    expect(Math.abs(before.moves[i].look-after.moves[i].look)*.25).toBeLessThan(.025)
+  })
+})
+
 it('looks ahead between shoulders when the visitor is directly behind',()=>{
   const look=(t:number)=>{
     const match=play(plan,first+dt)
@@ -58,9 +67,10 @@ it('looks ahead between shoulders when the visitor is directly behind',()=>{
 
 it('folds the splayed feet into bed and reaches from the balancing arms to the board',()=>{
   const root=new T.Group(), rig=basilisk(root,true), palette=scales(true)
-  const coat={palette,mobile:true,random:randomStream(seed)}
+  const batch=new FaunaBatch()
+  const coat={batch,palette,mobile:true,random:randomStream(seed)}
   try {
-    drain(rig.sculpt(coat,plan.pack[0].coat))
+    drain(batch.alikeSteps('rider',()=>rig.sculpt(coat,plan.pack[0].coat)))
     const paws=['left fore paw','right fore paw','left hind paw','right hind paw'].map(name=>root.getObjectByName(name)!)
     for (const bed of [true,false]) {
       const points=(t:number)=>{
@@ -73,7 +83,7 @@ it('folds the splayed feet into bed and reaches from the balancing arms to the b
       points(dt).forEach((point,i)=>expect(point.distanceTo(before[i]),paws[i].name).toBeLessThan(.025))
     }
   } finally {
+    batch.dispose()
     palette.dispose()
-    root.traverse(o=>{ if (o instanceof T.Mesh) o.geometry.dispose() })
   }
 })

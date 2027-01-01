@@ -176,8 +176,8 @@ function bask(seat:Move,t:number,i:number,alert=1):Move {
   if (seat.speed) return seat
   const still=t*.41+i*2.1
   const scan=within((t+5.75*i)%23,1,5,1.45)*.78*alert
-  return {...seat,rest:1-scan,scan,welcome:alert,stage:'lie',tilt:.048*Math.sin(still),look:(.16+.53*scan)*Math.sin(still*.6),
-    nod:.06*Math.sin(still*.77)}
+  return {...seat,rest:1-scan,scan,welcome:alert,stage:'lie',tilt:.048*Math.sin(still)*alert,
+    look:(.16*alert+.53*scan)*Math.sin(still*.6),nod:.06*Math.sin(still*.77)*alert}
 }
 
 // One wide run, with a softer far turn. Keep both ends clear of the
@@ -269,9 +269,9 @@ function cool(seat:Move,t:number,i:number,seconds:number) {
   const m=bask(seat,seconds,i,settle)
   const look=within(t,0,4,1.1)
   m.rest=(m.rest??0)*settle
-  m.look=m.look*settle+.87*look*(i%2 ? -1 : 1)
-  m.tilt=m.tilt*settle+.19*look
-  m.nod*=settle
+  m.look+=.87*look*(i%2 ? -1 : 1)
+  m.tilt+=.19*look
+  m.welcome=1
   m.stage='cool'
   return m
 }
@@ -553,9 +553,6 @@ export function play(s:Schedule,seconds:number,surfing:readonly number[]=[]) {
         table && player>=0 && t<courtStart ? courtStart-25-player-t : Infinity)
       const awake=ease((Math.min(light.up,light.left)-waking)/2)
       m=bask(s.rest(seconds,i),seconds,i,awake*ease((until-2)/6))
-      m.look*=awake
-      m.tilt*=awake
-      m.nod*=awake
     }
     const result={...m}
     if (cheer && cast.includes(i)) {
