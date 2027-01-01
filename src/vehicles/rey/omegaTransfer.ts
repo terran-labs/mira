@@ -133,12 +133,12 @@ function quiet({ x, y, z, w, zorb, fire, special, brakes }: Vehicle['input']): b
   return Math.max(Math.abs(x), Math.abs(y), Math.abs(z), Math.abs(w)) < .05 && !zorb && !fire && !special && !brakes
 }
 
-export function canTransfer(pose: PlayerSwapPose, vehicle: Vehicle, terrain: TerrainSample, held: boolean): boolean {
+export function canTransfer(pose: PlayerSwapPose, vehicle: Vehicle, terrain: TerrainSample, held: boolean, coastLimit = .16): boolean {
   const { position, rotation, linvel, angvel } = pose
   const { x, y, z, w } = rotation
   return !held && vehicle.isLocal && !vehicle.zorbed && !vehicle.body.isKinematic() && quiet(vehicle.input)
     && (pose.atRest || vehicle.wheelsGrounded > 0)
-    && Math.hypot(linvel.x, linvel.y, linvel.z) < .16
+    && Math.abs(linvel.y) < .16 && Math.hypot(linvel.x, linvel.y, linvel.z) < coastLimit
     && Math.hypot(angvel.x, angvel.y, angvel.z) < .15
     && Number.isFinite(y) && Number.isFinite(w) && 1 - 2 * (x * x + z * z) > .96
     && Math.abs(position.y - vehicle.restHeight() - boardingGround(terrain, position.x, position.y, position.z)) <= .5
@@ -411,7 +411,8 @@ export class OmegaTransfer {
       || !(1 - 2 * (q.x * q.x + q.z * q.z) > MIN_TRANSFER_UP)
       || Math.abs(p.y - this.launchPosition.y) > 6
       || !(Math.hypot(p.x - this.launchPosition.x, p.z - this.launchPosition.z) <= .25)
-      || !Number.isFinite(horizontalSpeed) || (!waitingForLanding && horizontalSpeed > .22)
+      // Let the foot controller bleed off a slow coast while he reaches for the latch.
+      || !Number.isFinite(horizontalSpeed) || (!waitingForLanding && (this.entering || this.time > .25) && horizontalSpeed > .22)
       || Math.abs(spin.y) > .3 || angularSpeed > (waitingForLanding ? 1.5 : .3)
       || !Number.isFinite(dryGround(this.terrain, p.x, p.z))
       || (this.entering && this.omega.underwaterSeal)) {
