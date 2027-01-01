@@ -121,7 +121,7 @@ it('warms the Rift sea shader used by the first frame after a quality change (#1
   } finally { water.dispose() }
 })
 
-it('adds one sample only while the desktop tier is above Medium', () => {
+it('keeps the foam binding on live drops and removes it under cover (#1932)', () => {
   params.set(qualityProfile.def.id, 2)
   params.set(qualityLevel.def.id, 2)
   const sea = createWaterSurface('sea')
@@ -135,6 +135,11 @@ it('adds one sample only while the desktop tier is above Medium', () => {
   }
   const medium = bindings(2)
   expect(bindings(3)).toBe(medium + 1)
+  const key = sea.material.customProgramCacheKey(), version = sea.material.version
+  expect(bindings(2)).toBe(medium + 1)
+  expect(sea.material.customProgramCacheKey()).toBe(key)
+  expect(sea.material.version).toBe(version)
+  sea.prepareQuality!()
   expect(bindings(1)).toBe(medium)
   geo.dispose()
   sea.material.dispose()

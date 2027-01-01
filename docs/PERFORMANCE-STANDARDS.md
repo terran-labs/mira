@@ -1189,6 +1189,10 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   cascade counts and already-warmed `gfx.vehicleShading` tiers (`PostChain.ts`, `Environment.ts`,
   `quality.ts`, `vehicles/effects/index.ts`; WebGL 2 covered builds down to 25; held by
   `tests/core/auto-drop-zero-stall.test.ts`).
+- **High to Medium in play (#1932).** On desktop, space bases keep their compiled DDGI
+  shader and the sea keeps its shoreline foam binding. The lighting and foam uniforms
+  stop probe reads and foam sampling immediately. A fresh Medium entry needs neither
+  binding. Covered water preparation can remove the foam binding.
 - **One lit shader per scene, effects on or off (23 December 2026, `#882`):** the screen-space
   inputs a lit material reads (occlusion, contact shadow, and Ultra's indirect light) come through
   shared textures that stay bound to a blank when the effects are dropped. A lit shader never holds

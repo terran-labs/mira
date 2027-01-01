@@ -407,6 +407,28 @@ describe('2-cascade toroidal DDGI math, budgets, and physical bounce (#1339)', (
     ddgi.dispose()
   })
 
+  it('keeps the warmed base shader for new LODs when Auto drops outdoor GI (#1932)', () => {
+    const before = gfxDdgi.value
+    const geometry = new THREE.BoxGeometry()
+    geometry.setAttribute('aPaint', new THREE.BufferAttribute(new Uint16Array(geometry.attributes.position.count * 4), 4, true))
+    params.set(gfxDdgi.def.id, presetFor(3, 'desktop')[gfxDdgi.def.id])
+    const material = createSpaceBaseSolidMaterial(uniform(0))
+    const bindings = () => countWgslResources(buildWgsl(new THREE.Mesh(geometry, material)).fragment).storages
+    try {
+      const key = material.customProgramCacheKey(), version = material.version
+      expect(bindings()).toBe(1)
+      params.set(gfxDdgi.def.id, presetFor(2, 'desktop')[gfxDdgi.def.id])
+      expect(gfxDdgi.value).toBe(0)
+      expect(material.version).toBe(version)
+      expect(material.customProgramCacheKey()).toBe(key)
+      expect(bindings()).toBe(1)
+    } finally {
+      geometry.dispose()
+      material.dispose()
+      params.set(gfxDdgi.def.id, before)
+    }
+  })
+
   it('adds ZERO extra samplers, ZERO extra textures, and ZERO extra UBOs on terrain, Space Bases, and vehicles in f32/f16, compiles zero code on Mobile Medium, and falls back cleanly on WebGL 2', () => {
     // Verify preset table & field switch rules first.
     for (const lvl of [0, 1, 2] as QualityLevel[]) {

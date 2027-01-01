@@ -75,9 +75,9 @@ import { airTo, applyAir } from '../weather/atmosphere'
 import { LAND_SHADE_SEA, landShadow, landShadowNow, landSunlight } from '../weather/terrainShade'
 import { cloudShade } from '../weather/cloudShadow'
 import { compact, enableF16, fastSimplex3, useShaderF16 } from '../../core/shaderF16'
-import { qualityLevel, resolvedQualityProfile } from '../../core/quality'
+import { resolvedQualityProfile } from '../../core/quality'
 import { drain, type SliceStep } from '../../core/sliced'
-import { createShoreFoam } from './shorelineFoam'
+import { createShoreFoam, shoreFoamBudget } from './shorelineFoam'
 import { RIVER_DRAPE_DEPTH, riverBankWeight, riverSectionY, riverProfileAt, indexRiverSurface } from '../terrain/lava'
 import { aerationLight, riverFlow } from './riverFlow'
 import { createMobileSeaSurface, type SunkIce } from './mobileSea'
@@ -924,7 +924,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   if (canopyBed) material.addEventListener('dispose', canopyBed.dispose)
   // Keep the apron and river on one shader. Only the sea supplies a level to simulate.
   const localFoam = mode !== 'still' && !still ? createShoreFoam(mode === 'sea' ? level : null) : null
-  let foamInGraph = !!localFoam && qualityLevel.value >= 3
+  let foamInGraph = !!localFoam && shoreFoamBudget()
   if (localFoam) material.addEventListener('dispose', localFoam.dispose)
   /** (1 / tile size, half a texel, height the texture is relative to, texture width in texels). */
   const bedFrame = uniform(new THREE.Vector4(1 / 2048, 0, 0, 5e6))
@@ -1952,11 +1952,13 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   let landInGraph = Number(landShadow.value) > 0
   let cloudsInGraph = Number(weatherCloudShadows.value) > 0
   let refractInGraph = midPassCopyAllowed()
-  function prepareQuality(): void {
+  function prepareQuality(covered = true): void {
     const wantLand = !landInGraph && Number(landShadow.value) > 0
     const wantClouds = !cloudsInGraph && Number(weatherCloudShadows.value) > 0
     const wantRefract = !refractInGraph && midPassCopyAllowed()
-    const wantFoam = !!localFoam && qualityLevel.value >= 3
+    // The foam window goes to zero below budget. Remove its binding only under
+    // cover, or both the clipmap and the apron rebuild on the next draw (#1932).
+    const wantFoam = !!localFoam && ((!covered && foamInGraph) || shoreFoamBudget())
     if (wantLand || wantClouds || wantRefract || foamInGraph !== wantFoam) {
       foamInGraph = wantFoam
       if (wantLand) landInGraph = true
@@ -2474,7 +2476,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
     prepareQuality,
     update(l: number) {
       level.value = l
-      prepareQuality()
+      prepareQuality(false)
       // Whatever field this body was given (the sea's by default), or flat.
       const field = source?.() ?? null
       if (!field) {

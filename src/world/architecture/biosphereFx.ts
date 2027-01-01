@@ -22,6 +22,7 @@ import {
   cos,
   dot,
   float,
+  Fn,
   mix,
   normalLocal,
   normalView,
@@ -38,7 +39,7 @@ import {
 import type { BiosphereDomeAnchor } from './meshBuilder'
 import { archRng, range, type ArchPalette } from './grammar'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
-import { resolvedQualityProfile } from '../../core/quality'
+import { qualityProfile, resolvedQualityProfile } from '../../core/quality'
 import { useAdaptiveRoughEnvironment } from '../terrain/vegBlend'
 import { SPACE_BASE_FINISH } from './meshBuilder'
 import { spaceBaseFinish, spaceBasePaint } from './spaceBaseFinish'
@@ -117,8 +118,12 @@ export function createSpaceBaseSolidMaterial(
   const own = holiday ? holidaySolidEmissive(baseOwn, baseCol, isLamp, surfAttr.z, pulse, gain, clock, holiday) : baseOwn
   const baseEmissive = night ? own.add(nightSolidGlow(clock, night, baseCol, surfAttr.z, holiday)) : own
   // 2-cascade toroidal DDGI diffuse bounce & spatial overhang occlusion (#1339).
-  // Compile-time no-op when gfx.ddgi is off (Mobile Medium/Low/Minimal, ?ddgi=0) or on WebGL 2.
-  const ddgi = sampleDdgiNode(positionWorld, normalWorld).toVar()
+  // Keep the warmed graph on a drop. ToroidalDDGI zeros uGlobal.x before
+  // drawing, so the shader skips the probe reads. Decide at first use so a
+  // preset applied after construction still gets the lean graph (#1932).
+  let hasDdgi = false
+  const useDdgi = () => hasDdgi ||= ddgiCompiledEnabled()
+  const ddgi = Fn(() => sampleDdgiNode(positionWorld, normalWorld, useDdgi()))().toVar()
   const ddgiBounce = finalColor.mul(float(1.0).sub(metalness)).mul(ddgi.xyz)
   mat.aoNode = skipInNormalsPrePass(ddgi.w, float(1.0))
   // After dusk: landing lights along the glow inlays and the beacon (baseNight.ts). Nothing by day.
@@ -128,9 +133,12 @@ export function createSpaceBaseSolidMaterial(
   const built = sweep ? sweep.w.mul(sweep.w).mul(sweep.w).mul(sweep.w) : null
   mat.emissiveNode = skipInNormalsPrePass(sweep && built ? lit.mul(built).add(sweep.xyz) : lit, vec3(0.0))
   applySpaceBaseNightFloor(mat, finalColor)
-  mat.customProgramCacheKey = () => `space-base-solid:ddgi${ddgiCompiledEnabled() ? 1 : 0}`
+  mat.customProgramCacheKey = () => `space-base-solid:ddgi${useDdgi() ? 1 : 0}`
   const stopDdgi = params.onChange(id => {
-    if (id === gfxDdgi.def.id) mat.needsUpdate = true
+    if (id === qualityProfile.def.id) {
+      hasDdgi = false
+      mat.needsUpdate = true
+    } else if (id === gfxDdgi.def.id && !hasDdgi && ddgiCompiledEnabled()) mat.needsUpdate = true
   })
   const origDispose = mat.dispose.bind(mat)
   mat.dispose = () => { stopDdgi(); origDispose() }

@@ -2,7 +2,7 @@
 import * as T from 'three/webgpu'
 import { abs, faceDirection, float, Fn, If, max, mix, renderGroup, smoothstep, texture, uniform } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
-import { qualityLevel } from '../../core/quality'
+import { levelNumber, presetCell, qualityLevel } from '../../core/quality'
 import { isLandlocked } from '../terrain/settings'
 import { seaWake, WAKE_CELL, WAKE_N } from '../terrain/seaWake'
 import type { WaterBed } from './bed'
@@ -14,6 +14,11 @@ export const waterShoreFoamTile = defineParam({
   id: 'water.shoreFoamTile', label: 'Local breaking foam', group: 'Water', scope: 'client',
   default: 1, min: 0, max: 1, step: 1,
 })
+
+/** Keep the shader budget independent of the player's foam switch. */
+export function shoreFoamBudget(): boolean {
+  return presetCell(waterShoreFoamTile.def.id, levelNumber(qualityLevel.value)) !== 0
+}
 
 const N = 256, CELLS = N * N, SPAN = 64, RATE = N / SPAN, BAND = 2.5
 const clamp = (v: number) => Math.max(0, Math.min(1, v))
@@ -351,7 +356,7 @@ export function createShoreFoam(level: { readonly value: number } | null) {
   const window = uniform(state).setGroup(renderGroup)
   if (level) window.onRenderUpdate(({ camera, scene }) => {
     state.z = 0
-    if (!map || !coast || !bed || !camera || !scene || !waterShoreFoamTile.value || qualityLevel.value < 3) return state
+    if (!map || !coast || !bed || !camera || !scene || !waterShoreFoamTile.value || !shoreFoamBudget()) return state
     const p = camera.position
     if (Math.abs(p.y - level.value) > 80) return state
     if (!tile) {
