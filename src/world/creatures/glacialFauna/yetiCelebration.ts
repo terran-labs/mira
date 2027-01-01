@@ -161,8 +161,10 @@ function makeHold(
   const armHolds = b.arms.map(arm => {
     const sh = at(arm.upper), el = at(arm.lower)
     return strand(root, torso, [
-      link(arm.upper, sh.clone().add(new V(0, -.085 * profile.arm, 0)), down, .185 * profile.arm),
-      link(arm.lower, el, down, .205 * profile.arm),
+      // Carry the chest's white band on the same shoulder weights. Hand the
+      // sleeve to the upper arm below the band, before the elbow bends.
+      link(arm.upper, sh.clone().add(new V(0, -.25 * profile.arm, 0)), down, .20 * profile.arm),
+      link(arm.lower, el, down, .25 * profile.arm),
     ])
   }) as [Hold, Hold]
   // Unified 13-bone skeleton order across every Yeti so WebGPU compiles ONE single pipeline.
@@ -228,9 +230,8 @@ function addPatch(
   color: THREE.Color,
   weighAt: (p: THREE.Vector3, shares: Shares) => void,
   closedU = false,
-  shoulder?: THREE.Vector3,
+  shoulder?: { centre: THREE.Vector3; start: number; project(p: THREE.Vector3): [number, number] },
 ): void {
-  const start = mb.positions.length / 3
   const stride = cols + 1
   function vertex(p: THREE.Vector3, [s, t]: [number, number]) {
     mb.positions.push(p.x, p.y, p.z)
@@ -245,29 +246,31 @@ function addPatch(
   // and bone weights, but the last stitch reaches the full repeat count.
   for (let r = 0; r <= rows; r++) {
     const v = r / rows
-    const first = start + r * stride
+    const first = mb.positions.length / 3
     for (let c = 0; c <= cols; c++) {
       const turn = closedU ? (c + cols / 2) % cols : c
-      vertex(point(turn / cols, v), uvAt(c / cols, v))
+      const p = point(turn / cols, v)
+      vertex(p, shoulder && r > shoulder.start ? shoulder.project(p) : uvAt(c / cols, v))
       if (r && c) {
         const d = first + c - 1, a = d - stride
         mb.indices.push(a, a + 1, d, a + 1, d + 1, d)
       }
     }
-    if (closedU && !(r === rows && shoulder)) mb.joins.push([first, first + cols])
+    if (shoulder && r === shoulder.start) {
+      // Cut the UV seam at the plain course below the collar. Both panels
+      // share the same positions, weights and lighting along the seam.
+      const rim = first + stride
+      for (let c = 0; c <= cols; c++) {
+        const p = new V().fromArray(mb.positions, (first + c) * 3)
+        vertex(p, shoulder.project(p))
+        if (c < cols) mb.joins.push(c ? [first + c, rim + c] : [first, first + cols, rim, rim + cols])
+      }
+    } else if (closedU) mb.joins.push([first, first + cols])
   }
-  // Project the last small circle at the shoulder pole separately so the
-  // final stitches keep their width. Share its lighting with the sleeve.
   if (shoulder) {
-    const rim = start + rows * stride, centre = rim + stride
-    vertex(shoulder, [.5, .5])
-    for (let c = 0; c < cols; c++) {
-      const u = ((c + cols / 2) % cols) / cols
-      vertex(point(u, 1), [.5 + .43 * cos(u * 2 * PI), .5 + .27 * sin(u * 2 * PI)])
-      const i = centre + 1 + c
-      mb.joins.push(c ? [rim + c, i] : [rim, rim + cols, i])
-      mb.indices.push(centre, i, centre + 1 + (c + 1) % cols)
-    }
+    const centre = mb.positions.length / 3, rim = centre - stride
+    vertex(shoulder.centre, shoulder.project(shoulder.centre))
+    for (let c = 0; c < cols; c++) mb.indices.push(rim + c, rim + c + 1, centre)
   }
 }
 
@@ -570,6 +573,7 @@ function* buildYetiOutfitGeometry(
       // Matching sleeves following each arm bone cleanly down to elbow or mid-forearm.
       const sleeveCols = mobile ? 14 : 22
       const short = piece === 'short-sweater'
+      const seamY = b.height(THREE.MathUtils.lerp(hLow, hHigh, .8))
       for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
         yield
         const arm = b.arms[sideIdx], armHold = armHolds[sideIdx]
@@ -581,8 +585,17 @@ function* buildYetiOutfitGeometry(
         // Roll the cuff and finish the shoulder with a shallow dome. Use
         // physical offsets so the short sleeve has the same ribbing.
         const span = (topY - cuffY) / profile.arm
-        const bands = mobile ? [0, .026, .16 * span, .4 * span, .66 * span, span - .125, span - .052, span - .012]
-          : [0, .011, .03, .075, .24 * span, .44 * span, .61 * span, .73 * span, span - .125, span - .073, span - .034, span - .009]
+        const seam = (seamY - cuffY) / profile.arm
+        // The short sleeve stops above the joint. On the long one, centre a
+        // course on the hinge and spend the straight upper arm's rows here.
+        const bend = (el.y - cuffY) / profile.arm
+        const sleeve = short
+          ? mobile ? [0, .026, .22 * seam, .5 * seam, .78 * seam]
+            : [0, .011, .03, .075, .34 * seam, .5 * seam, .7 * seam, .87 * seam]
+          : mobile ? [0, .028, bend - .148, bend, bend + .164]
+            : [0, .009, .032, bend - .212, bend - .105, bend, bend + .105, bend + .212]
+        const bands = mobile ? [...sleeve, seam, span - .084, span - .016]
+          : [...sleeve, seam, span - .125, span - .055, span - .01]
         const rise = (row: number) => bands[Math.round(row * (bands.length - 1))]
         addPatch(mb, sleeveCols, bands.length - 1, (u, row) => {
           const a = u * 2 * PI
@@ -592,12 +605,25 @@ function* buildYetiOutfitGeometry(
           const zCenter = sh.z * (1 + .08 * sin(PI * tArm))
           const rx = THREE.MathUtils.lerp(.26, .20, tArm) * g + furEase * .92
           const rz = THREE.MathUtils.lerp(.22, .18, tArm) * g + furEase * .92
-          const cuffFlare = .016 * (1 - smooth(h, .03, .085)) - .034 * (1 - smooth(h, 0, .026))
+          const cuffFlare = .01 * (1 - smooth(h, .028, .15)) - .041 * Math.max(0, 1 - h / .032) ** 3
+          // The forearm folds toward +X. Give the opposite side enough
+          // ease to keep a round bow as the two bone weights cross.
+          const elbow = short ? 0 : .064 * profile.arm * (1 - smooth(Math.abs(h - bend), 0, .28))
+          const ease = cuffFlare + elbow * ((1 - cos(a)) / 2) ** 2
           const crown = Math.max(0, 1 - (span - h) / .125)
           const radius = Math.sqrt(1 - crown * crown)
-          return new V(sh.x + cos(a) * (rx + cuffFlare) * radius, y, zCenter + sin(a) * (rz + cuffFlare) * radius)
-        }, (u, row) => [u * 2, rise(row) / bands[bands.length - 1]], bodyColor, (p, shares) => armHold.weigh(p, 1, shares),
-        true, new V(sh.x, topY, sh.z))
+          return new V(sh.x + cos(a) * (rx + ease) * radius, y, zCenter + sin(a) * (rz + ease) * radius)
+        }, (u, row) => [u * 2, .8 * rise(row) / seam], bodyColor, (p, shares) => armHold.weigh(p, 1, shares),
+        true, {
+          centre: new V(sh.x, topY, sh.z), start: sleeve.length,
+          project(p) {
+            // Run parallel ribs over the entire dome. Match the height of the
+            // torso courses including the shallow dip under the chin.
+            const dip = .07 * profile.tall * Math.max(0, p.x) / Math.hypot(p.x, p.z)
+            const v = .8 + .2 * (p.y - seamY) / (b.height(hHigh) - dip - seamY)
+            return [1 - arm.s * 1.12 * p.x / g, v]
+          },
+        })
       }
     } else if (piece === 'sash') {
       // Diagonal ceremonial woven sash crossing chest & back over one shoulder.
