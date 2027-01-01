@@ -56,6 +56,7 @@ import {
 } from '../shield'
 import { CreatureShieldVisual } from '../shieldVisual'
 import { keepsake } from '../keepsakes'
+import { farStart, HERO_NEAR } from '../nearFloor'
 import { planAhead, planned as plannedAhead } from '../ahead'
 import { FaunaBatch } from '../worldFauna/batch'
 import { joint, materials, randomStream, scenery } from '../worldFauna/sculpt'
@@ -96,6 +97,14 @@ const WAVE_NEAR = 34, WAVE_AFTER = 4
 /** A bear looks round at a vehicle this near, metres. */
 const BEAR_LOOKS = 32
 const YETI_BUFFER = 6.5, BEAR_BUFFER = 7
+
+/** The middle coat still has the face and paws. Keep it through the gate without
+ * carrying the fine guard hairs farther than the profile can resolve them. */
+export function polarBearLevel(distance2: number, nearMetres: number, middleMetres: number) {
+  if (distance2 <= nearMetres * nearMetres) return 0
+  const far = Math.max(HERO_NEAR, farStart(nearMetres, middleMetres))
+  return distance2 <= far * far ? 1 : 2
+}
 
 interface Body {
   one?: Resident
@@ -920,7 +929,9 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       const distance = (pose.x + o.x - eye.x) ** 2 + (pose.y - eye.y) ** 2 + (pose.z + o.z - eye.z) ** 2
       b.root.visible = distance < drawn * drawn
       b.root.userData.dist2 = distance
-      b.root.userData.level = distance > mid2 ? 2 : distance > near2 ? 1 : 0
+      b.root.userData.level = b.bear
+        ? polarBearLevel(distance, residentNear.value, residentMid.value)
+        : distance > mid2 ? 2 : distance > near2 ? 1 : 0
       if (b.yeti && b.root.userData.level === 0 && !selected?.includes(b)) b.root.userData.level = 1
       if (!b.root.visible) { if (!frozen) hideShield(b); continue }
       if (b.yeti) {
