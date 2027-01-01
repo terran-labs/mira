@@ -37,7 +37,7 @@ import { isHotSpringExposed, resolveBiomeContext, riverDropExposure, worldHasMol
 import type { FloraPick, MeetSoFar, MeetStart, RailLine, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { BUILT_BASE_COLOR, LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { recipeIdForLook } from '../../../shared/recipes'
-import { archClearingDiscs } from '../arch/archClearing'
+import { archClearingDiscs, inArchClearing } from '../arch/archClearing'
 import { archForest } from '../arch/archForest'
 import { type ArchGround, type ArchSea, archGroundOf, archHeading, archSite, archSiteSteps } from '../arch/archLayout'
 import type { ArchSite } from '../arch/contract'
@@ -4434,12 +4434,19 @@ export class ProceduralTerrain implements Terrain {
     // forest from the worker. Give both the same standing trees before planning homes.
     if (data.made) {
       data.made.worldArch = site
-      this.clearArchTrees(data.made, site)
+      this.clearArchScenery(data.made, site)
     }
-    this.clearArchTrees(data, site)
+    this.clearArchScenery(data, site)
   }
 
-  private clearArchTrees(data: TerrainData, site: ArchSite): void {
+  private clearArchScenery(data: TerrainData, site: ArchSite): void {
+    // Fire lays glass before the site is known. Drop whole clusters from both
+    // the mesh and solid plan. The far view already draws just the ground beneath.
+    if (data.bladeClusters?.length) {
+      const [x, , z] = site.pose.p
+      data.bladeClusters = data.bladeClusters.filter(c =>
+        !inArchClearing(site, wrapCoord(c.x - x, data.size), wrapCoord(c.z - z, data.size), c.radius))
+    }
     if (data.archTreeRows) return
     const cleared = archForest(data, site, this.worldArchSea!)
     if (!cleared) return

@@ -19,6 +19,7 @@ import { bigfootHomeSite } from '../../src/world/creatures/bigfootHomeSite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { wrapCoord } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { emptyInput } from '../../src/core/Input'
 import { seaFloeBasins, seaLeadCount, seaLeadGreatCount, seaLeadPools } from '../../shared/seaLeadParams'
@@ -31,7 +32,7 @@ import { SCULPT, setSculptSource } from '../../src/world/terrain/sculpt'
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
 import type { ArchSite } from '../../src/world/arch/contract'
 import { worldArch } from '../../src/world/arch/params'
-import { archClearingDiscs } from '../../src/world/arch/archClearing'
+import { archClearingDiscs, inArchClearing } from '../../src/world/arch/archClearing'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { LOBBY_ORBIT_HIDDEN, PLANETS } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
@@ -83,6 +84,21 @@ function firstWorld(game: object, seed: number, fresh: () => TerrainData): Groun
 }
 
 describe('world arch ground (#993)', () => {
+  it('keeps solid obsidian off both approaches on Fire, including blades leaning in from the side', () => {
+    const seed = 19
+    applyPlanet('volcanic', seed, { source: 'preset', fresh: true, resetWorld: true })
+    params.set(worldArch.def.id, true, 'preset')
+    snapSeaLevel()
+    const page = ground(seed, () => structuredClone(sharedTerrain(seed, currentTerrainSettings(), { sealed: true })))
+    try {
+      const { bladeClusters, size } = page.data
+      page.settleGround()
+      const site = page.worldArchSite()!, [x, , z] = site.pose.p
+      expect(page.data.bladeClusters).toEqual(bladeClusters!.filter(c =>
+        !inArchClearing(site, wrapCoord(c.x - x, size), wrapCoord(c.z - z, size), c.radius)))
+    } finally { page.game.world.free() }
+  })
+
   it('tells a brush stroke from another planet on the same seed, which a guest on the way in may ask for alike (#1508)', () => {
     const seed = 1, stroke: boolean[] = []
     const enter = (recipe: string) => {
