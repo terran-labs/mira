@@ -102,6 +102,7 @@ describe('biome banner directory', () => {
       const scroller = { scrollTop: 0, getBoundingClientRect: () => ({ top: 0 }) }
       const banner: BiomeBanner = Object.assign(Object.create(BiomeBanner.prototype), {
         element: { hidden: false }, recipe: 'alpine', rows: [], emptyUntil: 0, emptyHint, scroller, meet: { hidden: true },
+        newWorld: { hidden: false },
         options: { name: (room: RankedPublicRoom) => room.room },
         landscapeRail: { matches: false }, availableUntil: new Map(), controls: new Map(),
         visibleRooms: new Set(),
