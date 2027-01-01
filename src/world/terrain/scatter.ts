@@ -41,7 +41,8 @@ import { structuralOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
 import { SceneryOccupancy } from './sceneryOccupancy'
 import { nearCavern } from './caves/cavernLayout'
-import { hash2 } from './noise'
+import { hash2, length2D } from './noise'
+import type { BladeCluster, Shelf } from './obsidianBlades/layout'
 import { HeightSampler } from './sampler'
 import { PAD_VEGETATION_CLEAR } from './roadConstants'
 
@@ -164,9 +165,31 @@ export function treeComesBack(data: Pick<TerrainData, 'trees' | 'treePlan' | 'si
   return false
 }
 
-/** The pass that keeps the world's own trees off built pieces. */
+/** Keep the original plan and its grades. Removing a piece brings back
+ * exactly the same glass, without moving any other cluster or jump. */
+function touchesGlass(k: KeepOut, site: BladeCluster | Shelf, size: number) {
+  const clear = k.r + KEEP_OUT_CLEAR
+  if ('radius' in site) return pieceGap(k, site.x, site.z, size) < clear + site.radius
+  // Include the broken plates beside the deck and beyond the lip.
+  const d = site.length / 2
+  return pieceGap(k, site.x - d * site.dirX, site.z - d * site.dirZ, size)
+    < clear + length2D(site.width / 2 + 7, d + 4)
+}
+
+export function glassInWay(data: TerrainData, k: KeepOut): boolean {
+  const plan = data.made ?? data
+  return !!(plan.bladeClusters?.some(b => touchesGlass(k, b, data.size))
+    || plan.fireShelves?.some(s => touchesGlass(k, s, data.size)))
+}
+
 export function keepOffPass(keepOut: readonly KeepOut[]): TerrainPass {
-  return { name: 'keep-off-pieces', run: data => { data.built = keepOut; keepOffPieces(data, keepOut) } }
+  return { name: 'keep-off-pieces', run(data) {
+    data.built = keepOut
+    keepOffPieces(data, keepOut)
+    const clear = (site: BladeCluster | Shelf) => !keepOut.some(k => touchesGlass(k, site, data.size))
+    if (data.bladeClusters) data.bladeClusters = data.bladeClusters.filter(clear)
+    if (data.fireShelves) data.fireShelves = data.fireShelves.filter(clear)
+  } }
 }
 
 /** Distance from (x, z) to the centre line of the ground a player's piece covers, on the wrapping world. */
@@ -175,7 +198,7 @@ export function pieceGap(k: KeepOut, x: number, z: number, size: number): number
   const bx = wrapCoord(k.x2 - k.x, size), bz = wrapCoord(k.z2 - k.z, size)
   const len2 = bx * bx + bz * bz
   const t = len2 > 0 ? Math.max(0, Math.min(1, (ax * bx + az * bz) / len2)) : 0
-  return Math.hypot(ax - bx * t, az - bz * t)
+  return length2D(ax - bx * t, az - bz * t)
 }
 
 /** Name where the current world's scatter stamps come from. Read at every generation. */

@@ -44,7 +44,7 @@ import { SITE_PLATES, SKIRT_DEPTH, TABLE_HEIGHT, chimeSites, type ChimeSite } fr
 import { sameValue } from '../terrain/groundTiles'
 
 /** Metres within which a plate is drawn at all, drawn in full, and carries grains. */
-const DRAW_REACH = 420, NEAR_REACH = 70, GRAIN_REACH = 45
+const DRAW_REACH = 420, APPROACH_REACH = DRAW_REACH + 80, NEAR_REACH = 70, GRAIN_REACH = 45
 /** The word's loop in seconds: a note every STEP, the whole word held, then the ash let go. */
 const STEP = 4, HOLD = 10, REST = 8
 export const WORD_SECONDS = (SITE_PLATES - 1) * STEP + HOLD + REST
@@ -298,11 +298,15 @@ export class ChimePlates implements System {
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
 
+  private nearAnyPlate(reach = DRAW_REACH): boolean {
+    return this.places.some(p => nearChime(this.game, p, this.size, reach))
+  }
+
   /** Before a covered draw: every draw of every plate has something in it, so no shader is left to build in view. */
   prepareCoveredDraw(): void {
     // Stone silhouettes appear well before the singers. Include the full
     // draw radius so an arrival overlooking a drum never sees it pop in.
-    if (this.build && !this.build.done && this.places.some(p => nearChime(this.game, p, this.size, DRAW_REACH))) {
+    if (this.build && !this.build.done && this.nearAnyPlate(DRAW_REACH)) {
       this.build.now()
     }
     // One made ahead for its shaders alone stays hidden: nothing would hide it again before the rest are there.
@@ -315,11 +319,22 @@ export class ChimePlates implements System {
     }
   }
 
+  prepareWorldCapture(): void {
+    if (this.build && !this.build.done && this.nearAnyPlate(DRAW_REACH)) {
+      this.build.now()
+    }
+  }
+
   update(dt: number): void {
     if (!this.build) return
     if (!this.build.done) {
-      if (this.game.worldInView && !this.terrain.spreadsSlowWork) void this.build.sliced()
-      return
+      if (this.game.worldInView && !this.terrain.spreadsSlowWork) {
+        if (this.nearAnyPlate(APPROACH_REACH)) this.build.now()
+        else if (this.game.landingSettled !== false) {
+          void this.build.queued(2, () => this.game.worldInView && this.game.landingSettled !== false && !this.terrain.spreadsSlowWork)
+        }
+      }
+      if (!this.build.done) return
     }
     if (!this.look || this.warming) return
     dt = Number.isFinite(dt) && dt > 0 ? dt : 0

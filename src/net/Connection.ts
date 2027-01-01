@@ -125,6 +125,8 @@ export class Connection {
   private ws: WebSocket | null = null
   private backoff = 500
   private timer: ReturnType<typeof setTimeout> | null = null
+  /** retryAt can outlive a cancelled retry. Diagnostics need the actual timer state. */
+  get retryPending(): boolean { return this.timer !== null }
   private stopped = false
   /** True when the browser reports offline and retries are paused until the window 'online' event. */
   waitingForOnline = false

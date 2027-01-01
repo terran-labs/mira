@@ -149,6 +149,9 @@ const off4: PresetRow = [0, 0, 0, 0, D, D]
  * parameters (tone map, grade, grain, radii, thresholds) stay with the player.
  */
 const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
+  // At desktop Cinematic and Ultra, late pipeline work can span many frames
+  // and stall the landing. Include it in the covered batch on every visit.
+  'gfx.lateShaders': [D, D, D, D, false, false],
   'gfx.shadowQuality': [0, 0, 1, 1, 2, 3],
   'gfx.vehicleShading': [0, 0, 1, 2, 3, 3],
   // 2-cascade toroidal DDGI outdoor global illumination (#1339): active on Desktop High/Cinematic/Ultra,
@@ -164,6 +167,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'vehicle.detailNear': [30, 30, 45, 70, 90, 110],
   // Other vehicles cast shadows within this many metres (src/vehicles/skins/mergeStatic.ts).
   'vehicle.shadowFar': [0, 0, 35, 45, 70, 110],
+  'vehicle.groundShade': [0, 0, 0, 0, 0, 0],
   // Plants of every kind cast shadows within this many metres (src/world/terrain/plantShadows.ts).
   // Low and Minimal draw no sun shadows; their value is for a player who turns those on by hand.
   // High's 90 is the owner's choice (24 December 2026, #1007): a low sun's long shadows are there before you arrive.
@@ -430,10 +434,14 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Sun-driven microfacet snow crystal glints (#1473, terrain/sastrugi.ts): Desktop High+ and
   // Mobile Cinematic/Ultra (MOBILE_PRESET_OVERRIDES keeps lean mobile shaders compile-untouched).
   'terrain.snowSunGlints': [0, 0, 0, D, D, D],
+  'terrain.seaIceGlint': [1, 1, 1, 1, 1, 1],
   // Dust devils on Mars (src/world/weather/dustDevils.ts, issue 486): at most this many, one
   // instanced draw for all of them. None at Minimal and Low.
   'weather.dustDevilCount': [0, 0, 2, 3, D, D],
   'weather.spindrift': [0, 0, 0, D, D, D],
+  // Bufferless wind-transport sand gusts on Desert and Mars (src/world/weather/SandGusts.ts, #1430):
+  // zero per-frame JS uploads, zero fragment samplers. Light at Desktop Medium, full from High; off on Mobile <= Medium.
+  'weather.sandGusts': [0, 0, 1, D, D, D],
   // Mars pebbles and cobbles (issue 486 Phase 2, src/world/terrain/MarsPebbles.ts): none at
   // Minimal and Low; two draws from Medium, more and farther each level up.
   'terrain.marsPebbleReach': [0, 0, 30, 40, 50, 60],
@@ -469,6 +477,7 @@ export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TA
  * raymarched clouds at Cinematic and Ultra.
  */
 const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
+  'gfx.lateShaders': [D, D, D, D, D, D],
   // A phone keeps the per-pixel caustics at every level: no extra pass, no extra texture (#1469).
   'water.causticMap': [0, 0, 0, 0, 0, 0],
   'water.wakeCaustics': [0, 0, 0, 0, 0, 0],
@@ -485,6 +494,7 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'gfx.ddgi': [0, 0, 0, 0, 0, 0],
   'vehicle.detailNear': [25, 25, 35, 50, 70, 90],
   'vehicle.shadowFar': [0, 0, 25, 35, 55, 80],
+  'vehicle.groundShade': [0, 0, 0.67, 0, 0, 0],
   // No further than conifers had before #1007, until a phone has measured more.
   'light.plantShadowReach': [50, 50, 50, 50, 75, 75],
   'lava.particleBudget': [180, 480, 720, 1000, 1600, 2400],
@@ -509,10 +519,9 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'water.skyFloor': [0, 0, 1, 1, 1, 1],
   'water.skyFloorDetail': [0, 0, 0, 1, 1, 1],
   'water.skyFloorLights': [80, 110, 140, 180, D, D],
-  // Phase 3 (#1352): with Phases 1 & 2 supplying real C1 curvature inside every 4 m cell, Mobile
-  // High tightens clipmapSpacing 2 -> 1 at lodRadius 32 (+6k tris, microGain stays 0 for zero WGSL
-  // compile regression), while Mobile Medium keeps lean 2 m bicubic near rings and tighter RTIN silhouettes.
-  'terrain.clipmapSpacing': [4, 4, 2, 1, 1, 0.5],
+  // Phone Cinematic takes phone High's grid spacing (#1047, owner 24 December 2026): the finer grid cost
+  // a Pixel 11 Pro about 3.2 ms a frame, and a drive on High's terrain values showed no pop.
+  'terrain.clipmapSpacing': [4, 4, 2, 2, 2, 0.5],
   'terrain.lodRadius': [32, 32, 32, 32, 48, 80],
   'terrain.lodMaxStep': [0, 0, 64, 64, 32, 16],
   // Phones keep 1 m finest far terrain from Medium upward so mountains never pop at the 120 m
@@ -527,6 +536,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'terrain.bedBreakup': [0, 0, 0, 0, D, D],
   // Keep Mobile Minimal..High lean terrain shaders compile-untouched (#1473).
   'terrain.snowSunGlints': [0, 0, 0, 0, D, D],
+  // The tilted highlight costs 0.41 ms per frame on the Pixel (#1509).
+  'terrain.seaIceGlint': [0, 0, 0, 0, 0, 0],
   'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],
   'sky.viewLut': [1, 1, 1, 1, 0, 0],
   'sky.ionoLayers': [0, 0, 3, 4, 6, 8],
@@ -614,6 +625,7 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // Dust devils on Mars: from High on a phone, one level later than on a desktop.
   'weather.dustDevilCount': [0, 0, 0, 2, 3, D],
   'weather.spindrift': [0, 0, 1, 1, 1, 1],
+  'weather.sandGusts': [0, 0, 0, 1, 1, D],
   // Mars pebbles: High on the reference phone is already over its GPU budget, so none below Cinematic.
   'terrain.marsPebbleReach': [0, 0, 0, 0, 40, 50],
   'terrain.marsPebbleShare': [0, 0, 0, 0, 0.7, 1],
@@ -833,8 +845,8 @@ export const entryTapPipelines = defineParam<boolean>({
 export const LATE_SHADERS = true
 /**
  * #1477. Shaders of things nobody sees from the landing (finds and pools deep in caves, the thinning edge of far plants and
- * stones) are asked for last under the entry's cover, and the entry does not wait for them. Off, they are asked for during
- * play, one at a time. The owner allowed it on 28 December 2026 within these bounds: nothing visible is ever built in play, a
+ * stones) are asked for last under the entry's cover, and the entry does not wait for them. Off, the covered sweep
+ * includes distant scenery and parked vehicles. During play nothing visible may be built, a
  * warm-up costs at most one skipped refresh (36 ms), and never two in adjacent frames.
  * Read at each entry; ?lateShaders=0 and ?lateShaders=1 decide it for a visit.
  */
@@ -842,6 +854,9 @@ export const entryLateShaders = defineParam<boolean>({
   id: 'gfx.lateShaders', label: 'Build shaders nobody sees at the landing last, without waiting', group: 'Graphics',
   scope: 'client', default: LATE_SHADERS,
 })
+export function useLateShaders(): boolean {
+  return flashSwitches.lateShaders === null ? entryLateShaders.value : flashSwitches.lateShaders === 1
+}
 /** #1477. Metres: things that stand this far from the landing, and are not in the picture there, are prepared last too. Two seconds at the fastest vehicle's 112 m/s. */
 export const entryFarAway = defineParam({
   id: 'gfx.lateFar', label: 'Distance from which unseen things are prepared last (m)', group: 'Graphics',

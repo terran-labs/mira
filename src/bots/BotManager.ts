@@ -1,4 +1,5 @@
 import { MAX_WORLD_VEHICLES, params, worldSeed } from '../../shared/params'
+import { fleetBuild, fleetKind, fleetPaint, onRift } from './fleet'
 import { uniqueBotName } from '../ui/data/names'
 import { attachVehicleEffects } from '../vehicles/effects'
 import { Vector3, type Mesh, type Object3D } from 'three/webgpu'
@@ -49,8 +50,6 @@ export interface BotArrivalEffect {
   depart?(vehicle: Vehicle, options?: { holdSeconds?: number }): Promise<void>
   cancel(vehicle: Vehicle): void
 }
-/** Slot by slot: half buggies, a quarter hovercraft, a quarter jets. */
-const MIXED_FLEET = ['buggy', 'hovercraft', 'buggy', 'jet'] as const
 export type ArrivalGate = 'playing' | 'idle' | 'closed'
 
 export class BotManager implements System {
@@ -212,7 +211,7 @@ export class BotManager implements System {
     this.kindOverrides.clear()
     for (const [index, kind] of capture.savedKinds) this.kindOverrides.set(index, kind)
     if (swapBack && !this.remote) {
-      for (let i = 0; i < this.bots.length; i++) this.setBotKind(i, this.kindFor(i))
+      for (let i = 0; i < this.bots.length; i++) this.setBotKind(i, this.kindFor(i), !capture.savedKinds.has(i))
       // setBotKind records each swap as an override; the saved line-up is the one to keep.
       this.kindOverrides.clear()
       for (const [index, kind] of capture.savedKinds) this.kindOverrides.set(index, kind)
@@ -220,7 +219,9 @@ export class BotManager implements System {
   }
   /** The vehicle bot `index` is built as: a moderator's override, else the fleet's. */
   private kindFor(index: number): BotVehicleKind {
-    return this.kindOverrides.get(index) ?? (Math.round(fleet.value) === 1 ? MIXED_FLEET[index % MIXED_FLEET.length] : 'buggy')
+    const override = this.kindOverrides.get(index)
+    if (override) return override
+    return fleetKind(index, Math.round(fleet.value) === 1)
   }
   /** Bring the fleet to `requested` at once, without pacing or arrival clouds. */
   private fillNow(): void {
@@ -315,8 +316,8 @@ export class BotManager implements System {
   warmCovered(warm: CoveredWarm): Promise<void> { return this.covered.warm(warm) }
   warmEntryFleet(warm: CoveredWarm): Promise<void> { return this.covered.warmEntryFleet(warm) }
   warmClimbLooks(warm: CoveredWarm): Promise<void> { return this.covered.warmAfter(warm) }
-  acquireBotVehicle(kind: VehicleKind, position: Vector3, heading: number): Vehicle {
-    return this.covered.acquire(kind, position, heading)
+  acquireBotVehicle(kind: VehicleKind, position: Vector3, heading: number, config = 0): Vehicle {
+    return this.covered.acquire(kind, position, heading, config)
   }
 
   releaseBotVehicle(vehicle: Vehicle): boolean { return this.covered.release(vehicle) }
@@ -627,13 +628,14 @@ export class BotManager implements System {
     if (index >= 0 && index < this.bots.length && !this.remote) this.setBotKind(index, kind)
   }
   /** Replace bot `index` in place with a different vehicle while keeping slot, identity, and personality. */
-  setBotKind(index: number, rawKind: string): boolean {
+  setBotKind(index: number, rawKind: string, restoreFleet = false): boolean {
     const targetKind = cleanBotKind(rawKind)
     if (!targetKind || index < 0 || index >= this.bots.length) return false
     this.kindOverrides.set(index, targetKind)
     const oldBot = this.bots[index], oldBrain = this.brains[index]
     if (!oldBot || !oldBrain || !oldBot.body.isValid()) return false
-    if (canonicalVehicleKind(oldBot.kind) === targetKind) return true
+    const config = restoreFleet ? fleetBuild(index, targetKind) : 0
+    if (canonicalVehicleKind(oldBot.kind) === targetKind && oldBot.config === config) return true
     if (this.creatureTrip?.brain === oldBrain) this.endCreatureTrip()
     this.onBotBeforeSwap?.(index, oldBot)
     this.effect?.cancel(oldBot)
@@ -646,12 +648,13 @@ export class BotManager implements System {
     const prevPersonality = oldBrain.mind?.personality
     const prevNature = prevPersonality ? { ...natureOf(prevPersonality, this.natures) } : undefined
     const oldId = oldBot.id, oldName = oldBot.name
-    const oldBody = oldBot.colors.body, oldAccent = oldBot.colors.accent
+    const { body, accent } = oldBot.colors
     this.effects.get(oldBot)?.(); this.effects.delete(oldBot)
     this.game.remove(oldBrain); this.removeBotVehicle(oldBot)
-    const nextBot = this.acquireBotVehicle(targetKind, place.position, place.heading)
+    const nextBot = this.acquireBotVehicle(targetKind, place.position, place.heading, config)
     nextBot.isLocal = false; nextBot.id = oldId; nextBot.name = oldName
-    nextBot.setColors(oldBody, oldAccent)
+    if (onRift()) nextBot.setColors(...fleetPaint(index, targetKind))
+    else nextBot.setColors(body, accent)
     const nextBrain = new BotBrain(this.game, this.terrain, nextBot, this.player, index)
     nextBrain.requestRecovery = this.makeRecovery(nextBot, index)
     const pilot = createPilot(nextBot, this.terrain, this.game.world)
@@ -702,6 +705,9 @@ export class BotManager implements System {
     shiftBotOverrides(this.traitOverrides, index)
     shiftBotOverrides(this.kindOverrides, index)
     this.bots.splice(index, 1); this.brains.splice(index, 1)
+    if (onRift()) {
+      for (let i = index; i < this.bots.length; i++) this.bots[i].setColors(...fleetPaint(i, this.bots[i].kind))
+    }
     this.syncAllVehicles()
     for (const controller of this.brains) controller.setPeers(this.bots)
     if (!this.effect) { this.effects.get(bot)?.(); this.effects.delete(bot); this.game.remove(brain); this.removeBotVehicle(bot); return }
@@ -920,7 +926,8 @@ export class BotManager implements System {
       const place = this.spot(index, kind)
       if (!place) return null
       const start = performance.now()
-      const bot = this.acquireBotVehicle(kind, place.position, place.heading)
+      const config = this.kindOverrides.has(index) ? 0 : fleetBuild(index, kind)
+      const bot = this.acquireBotVehicle(kind, place.position, place.heading, config)
       bot.isLocal = false
       // Prefer the deterministic slot id (`bot-${botIdBase + index}`) when unoccupied so quality
       // rebuilds and pacer departures/re-arrivals preserve a slot's name and personality nature;
@@ -937,7 +944,7 @@ export class BotManager implements System {
         ...[...this.leaving.keys()].filter(other => other.id !== bot.id).map(other => other.name),
       ].filter(Boolean).map(n => n!.toLowerCase()))
       bot.name = uniqueBotName(`${worldSeed.value}:${bot.id}`, takenNames)
-      bot.setColors(`hsl(${(index * 137.508 + 15) % 360}, 85%, 55%)`, '#ffffff')
+      bot.setColors(...fleetPaint(index, kind))
       try { performance.measure('mira:bot build', { start, end: performance.now(), detail: kind }) } catch { /* Older engines. */ }
       return { bot, place }
     } finally {

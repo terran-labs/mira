@@ -19,6 +19,7 @@ import type { SpringCavePlacement } from './terrain/springCaveLayout'
 import type { CavernKind, CavernPlacement } from './terrain/caves/cavernShape'
 import type { MapSurface } from './terrain/mapColours'
 import type { SurfaceKind } from './terrain/surface'
+import type { TerrainSettings } from './terrain/settings'
 import type { SculptStamp } from './terrain/sculpt'
 import type { PlayerPaths } from './terrain/playerPaths'
 import type { SurfBreak } from '../../shared/water/surfBreaks'
@@ -43,7 +44,7 @@ export interface TerrainLandmark {
   /** Personal map layer for places sharing a host category and icon. */
   feature?: 'arch' | 'inland' | 'sea' | 'grotto' | Exclude<CavernKind, 'cavern'>
   /** Search distinguishes the alien court while both bases share the map layer. */
-  baseKind?: 'alien'
+  baseKind?: 'alien' | 'spoketown'
   /** The home shares the grove icon, but has a name of its own in Search. */
   redwoodHome?: boolean
   /** Local references only. The map reads the same plans that carved these entrances. */
@@ -91,6 +92,8 @@ export interface MeetAnswer {
 }
 /** A start beside it: the line the chase camera is given, a lens of its own, and whether that lens goes with the animal. */
 export interface MeetStart extends MeetAnswer, SpawnPoint {
+  /** Surface at this start only, when a raised deck spans the ground. */
+  deckY?: number
   look: number
   pose?: MeetPose
   follow?: string
@@ -208,6 +211,8 @@ export interface Terrain {
   heightAt(x: number, z: number): number
   /** Visible mesh height before the common planet bend; respects the current render LOD. */
   renderHeightAt?(x: number, z: number): number
+  /** Extra drawn vehicles without a physics body, such as a traffic fleet. */
+  vehicleShadeSources?(): readonly import('./vehicleShade').ShadeSource[]
   /** Live grid spacing and relief across a ground effect, including moving LOD boundaries. */
   updateGroundPatch?(x: number, z: number, radius: number, out: import('./terrain/groundPatch').GroundPatch): boolean
   /**
@@ -251,6 +256,8 @@ export interface Terrain {
   ddgiLavaSea?(): boolean
   /** The planet's single designated entry/materialization point (Pad 0). */
   materializationPoint?(): SpawnPoint
+  /** First arrivals share the same centre and nearby places, even before other cars report positions. */
+  canyonStart?(): (SpawnPoint & { beside: readonly { x: number; z: number }[] }) | undefined
   /** The clear places round that point, nearest first, where a base stands beside it. */
   arrivalPlaces?(): readonly { readonly x: number; readonly z: number }[] | undefined
   /** Brightest active arrival on the deck, zero when the deck is idle. */
@@ -347,6 +354,8 @@ export interface Terrain {
    * summit tarns, oases, rivers, and spring pools ('inland'), or null on dry ground.
    */
   liquidBodyAt?(x: number, z: number): LiquidBody | null
+  /** Visible inland sheets in their current wrapped image, for the near-plane cut. */
+  visitLensWater?(visit: (mesh: THREE.Mesh, iceLine: number) => void): void
   /** A lake can use the ocean wave surface without supporting marine life. */
   isFreshwaterSea?(): boolean
   /**
@@ -440,6 +449,15 @@ export interface Terrain {
   readonly ready?: boolean
   /** Resolves when the current staged rebuild (if any) has finished. */
   whenReady?(): Promise<void>
+  /** What an entry's first step would build at once, a piece at a time ahead of it (ProceduralTerrain). */
+  aheadSteps?(eye: { x: number; z: number }, vehicle: { x: number; z: number }): Generator<SliceStep, void>
+  /**
+   * A player has asked to enter the world these settings describe (without them, the one in the
+   * parameters), built or not: downloads kept out of the lobby start now, alongside the build.
+   */
+  beginEntry?(settings?: TerrainSettings): void
+  /** Let the photographs catch up for at most a second. A later file fades in during play. */
+  entryGround?(): Promise<void>
   /**
    * Road centrelines of the current world, identical on every client. The arrays are
    * replaced on regeneration, so read them again in an `onRegenerate` listener.

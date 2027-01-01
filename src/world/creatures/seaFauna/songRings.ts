@@ -61,14 +61,14 @@ export function illuminateSong(song: WhaleSong, eye: THREE.Vector3, sea: number,
 // The two sea tiers meet here after shading both faces. Explicit mip
 // level keeps the only lookup inside the nonuniform footprint branch.
 export const songLight = Fn(([colour, ocean]: [THREE.Node<'vec4'>, THREE.Node<'bool'>]) => {
-  const result = colour.toVar()
+  const result = colour.toVar('songLit')
   If(centre.w.greaterThan(0).and(ocean), () => {
-    const p = positionWorld.xz.sub(centre.xy).toVar()
-    const r2 = dot(p, p).mul(axis.z).mul(axis.z).toVar()
+    const p = positionWorld.xz.sub(centre.xy).toConst('srP')
+    const r2 = dot(p, p).mul(axis.z).mul(axis.z).toConst('srR2')
     If(r2.lessThan(1.25), () => {
       const time = axis.w
-      const swell = positionWorld.y.sub(centre.z).toVar()
-      const d = p.sub(wake.xy).toVar()
+      const swell = positionWorld.y.sub(centre.z)
+      const d = p.sub(wake.xy).toConst('srD')
       const pulled = wake.zw.mul(smoothstep(0, 16, dot(d, d)).oneMinus())
       // Backtrace the surface current. Broad eddies stretch the figure
       // without amplifying the little ripples as the note dies.
@@ -76,22 +76,22 @@ export const songLight = Fn(([colour, ocean]: [THREE.Node<'vec4'>, THREE.Node<'b
       const eddy = sin(p.yx.mul(vec2(.28, .39)).add(sin(p.mul(.31).sub(time.mul(.07)))))
         .mul(vec2(.69, -.55)).add(vec2(.46, .09))
       const water = p.add(swell.mul(vec2(.51, -.41))).add(ripple.mul(.073))
-        .sub(pulled).sub(eddy.mul(light.w)).toVar()
-      const q = water.mul(axis.z).toVar()
+        .sub(pulled).sub(eddy.mul(light.w)).toConst('flowP')
+      const q = water.mul(axis.z).toConst('srQ')
       const uv = vec2(dot(q, axis.xy), q.y.mul(axis.x).sub(q.x.mul(axis.y))).mul(.5).add(.5)
-      const range = positionView.z.negate().mul(axis.z).toVar()
+      const range = positionView.z.negate().mul(axis.z).toConst('srEye')
       const mip = range.mul(.18).max(1).log2()
-      const texel = atlas.sample(uv).level(mip).toVar()
-      const density = dot(texel.rgb, light.xyz).toVar()
+      const texel = atlas.sample(uv).level(mip)
+      const density = dot(texel.rgb, light.xyz)
       // One jittered mote per palm of water. Hash a *local* address
       // so the seed survives world wraps and the short phone floats.
-      const grid = water.mul(8).add(water.yx.mul(vec2(3.1, -3.1))).toVar()
-      const cell = grid.floor().toVar()
-      const seed = vec3(cell, cell.x).mul(vec3(.1031, .103, .0973)).fract().toVar()
-      const h = seed.add(dot(seed, seed.yzx.add(3.33))).toVar()
-      const dice = h.xxy.add(h.yzz).mul(h.zyx).fract().toVar()
-      const offset = grid.fract().sub(.5).sub(dice.xy.sub(.5).mul(.86)).toVar()
-      const radius = dice.z.mul(.24).add(.12).toVar()
+      const grid = water.mul(8).add(water.yx.mul(vec2(3.1, -3.1))).toConst('srGrid')
+      const cell = grid.floor().toConst('srCell')
+      const seed = vec3(cell, cell.x).mul(vec3(.1031, .103, .0973)).fract().toConst('srSeed')
+      const h = seed.add(dot(seed, seed.yzx.add(3.33))).toConst('srH')
+      const dice = h.xxy.add(h.yzz).mul(h.zyx).fract().toConst('dice')
+      const offset = grid.fract().sub(.5).sub(dice.xy.sub(.5).mul(.86)).toConst('mote')
+      const radius = dice.z.mul(.24).add(.12).toConst('moteR')
       const spot = smoothstep(0, radius.mul(radius).mul(1.75), dot(offset, offset)).oneMinus()
       const glint = sin(time.mul(1.62).add(texel.a.mul(9)).add(dice.y.mul(5))).mul(.38).add(.68)
       const core = spot.mul(glint).mul(dice.x.mul(dice.x).mul(2.3).add(.31))
@@ -99,7 +99,7 @@ export const songLight = Fn(([colour, ocean]: [THREE.Node<'vec4'>, THREE.Node<'b
       const bright = mix(core, texel.a.mul(.35), smoothstep(1.5, 5, range)).add(.036)
       const shine = bright.mul(life).mul(density).mul(centre.w).mul(smoothstep(.84, 1.25, r2).oneMinus())
       const tint = vec3(.054, dice.y.mul(.39).add(.42), dice.y.mul(-.45).add(.85))
-      result.rgb.addAssign(tint.mul(shine))
+      result.assign(vec4(result.rgb.add(tint.mul(shine)), result.a))
     })
   })
   return vec4(result)

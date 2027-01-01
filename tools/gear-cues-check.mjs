@@ -1,5 +1,6 @@
 /** Tests the live NetClient callback wiring. Audio waveforms are tested separately by Gear. */
 import './lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
+import { tmpdir } from 'node:os'
 import {createServer} from 'vite'
 import {spawn} from 'node:child_process'
 import {chromium} from 'playwright-core'
@@ -45,5 +46,5 @@ try{
  console.log('GEAR CUE MAPPING OK',JSON.stringify(report))
 }catch(e){report.failure=String(e);console.error(e);process.exitCode=1}finally{
  await browser?.close();await vite.close();room.kill('SIGTERM')
- await writeFile('/tmp/syn3h-gear-cue-mapping.json',JSON.stringify(report,null,2))
+ await writeFile(`${tmpdir()}/syn3h-gear-cue-mapping.json`,JSON.stringify(report,null,2))
 }

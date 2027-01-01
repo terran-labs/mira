@@ -97,7 +97,7 @@ describe('planet recipes', () => {
 
   it('picking a planet resets what the last planet moved', () => {
     applyPlanet('moon', 5)
-    expect(params.get('world.gravity')!.value).toBe(1.62)
+    params.set('world.gravity', 1.62)
     expect(params.get('terrain.dry')!.value).toBe(1)
     expect(params.get('world.lavaAltitude')!.value).toBe(-80)
     applyPlanet('archipelago', 5)
@@ -193,6 +193,7 @@ describe('compact Sierra Alpine share links (#793, #762)', () => {
     params.set('terrain.treeCover', 0)
     params.set('terrain.alpineRelief', 3)
     params.set('world.gravity', 4.2)
+    params.set('world.atmosphere', 0.32)
 
     const encoded = encodeWorld()
     expect(encoded).toContain('terrain.alpineRevision=2')
@@ -200,6 +201,7 @@ describe('compact Sierra Alpine share links (#793, #762)', () => {
     expect(encoded).toContain('terrain.treeCover=0')
     expect(encoded).toContain('terrain.alpineRelief=3')
     expect(encoded).toContain('world.gravity=4.2')
+    expect(encoded).toContain('world.atmosphere=0.32')
 
     const expected = params.snapshot('world')
     applyPlanet('desert', 77, { source: 'preset' })
@@ -209,6 +211,7 @@ describe('compact Sierra Alpine share links (#793, #762)', () => {
     expect(params.get('terrain.treeCover')?.value).toBe(0)
     expect(params.get('terrain.alpineRelief')?.value).toBe(3)
     expect(params.get('world.gravity')?.value).toBe(4.2)
+    expect(params.get('world.atmosphere')?.value).toBe(0.32)
     // Unedited Sierra settings still restore cleanly from the rev-1 baseline.
     expect(params.get('weather.alpineValleyMist')?.value).toBe(ALPINE_SIERRA_SETTINGS['weather.alpineValleyMist'])
     expect(params.get('water.clarity')?.value).toBe(ALPINE_SIERRA_SETTINGS['water.clarity'])

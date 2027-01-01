@@ -11,7 +11,7 @@
     "check:rules": "node tools/check-rules.mjs",
     "test": "vitest run && npm run test:tools",
     "test:tools": "node tools/run-tool-tests.mjs",
-    "test:sweeps": "MIRA_LONG_SWEEPS=1 vitest run tests/bots/island-chase.test.ts tests/core/camera-cave-lens-713.test.ts tests/vehicles2/cave-drive-through-705.test.ts tests/world/alpine-multilake-762.test.ts tests/world/cave-clear-lane-705.test.ts tests/world/massif-routes.test.ts tests/world/talus-outside-cliffs.test.ts",
+    "test:sweeps": "MIRA_LONG_SWEEPS=1 vitest run tests/bots/island-chase.test.ts tests/core/camera-cave-lens-713.test.ts tests/vehicles2/cave-drive-through-705.test.ts tests/world/alpine-multilake-762.test.ts tests/world/cave-clear-lane-705.test.ts tests/world/desert-lizards.test.ts tests/world/first-world-866.test.ts tests/world/gecko-rave-v3-1690.test.ts tests/world/homes-off-open-water-1019.test.ts tests/world/massif-routes.test.ts tests/world/meet-any-1065.test.ts tests/world/rift-landing-1097.test.ts tests/world/streams-stay-open-1325.test.ts tests/world/talus-outside-cliffs.test.ts tests/world/yeti-cave-civ-1272.test.ts tests/world/yeti-evening-1284.test.ts tests/world/yeti-rey-reunion-1794.test.ts",
     "test:cinema": "node tools/run-tool-tests.mjs --cinema",
     "server": "tsx server/dev.ts"
   },

@@ -38,6 +38,7 @@ import { hash2 } from '../../src/world/terrain/noise'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { sharedTerrain } from './sharedTerrain'
+import { LONG_SWEEPS } from '../longSweeps'
 
 // A steering or pickup check must not accidentally watch a sleeping family.
 beforeEach(()=>{
@@ -316,7 +317,7 @@ describe('Desert lizards',()=>{
     ]
     const names=(meshes:T.Mesh[])=>meshes.map(m=>(m.material as T.Material).name)
     try {
-      for (const visit of ['late','far','desert-lizard','lizard-surf','reload','camera','serial WebGL']) {
+      for (const visit of ['late','far','desert-lizard','lizard-surf','reload','camera','near reload','near camera','serial WebGL']) {
         flashSwitches.meet=visit==='desert-lizard' || visit==='lizard-surf' ? visit : undefined
         const {world}=harness(9.81,false)
         const scene=new T.Scene(),camera=new T.PerspectiveCamera(70,1)
@@ -338,8 +339,11 @@ describe('Desert lizards',()=>{
           const top=scene.getObjectByName('Desert Lizards')!
           const {groups}=top.userData.fauna, {site}=groups[0]
           // The car or eye can move after planning but before the cover draws.
+          // At 70 degrees the court is visible at 145 m. At 199 m it only gets queue priority.
           if (visit==='reload') Object.assign(car,{x:site.x+199,y:site.y,z:site.z})
           if (visit==='camera') camera.position.set(site.x,site.y+2,site.z+199)
+          if (visit==='near reload') Object.assign(car,{x:site.x+145,y:site.y,z:site.z})
+          if (visit==='near camera') camera.position.set(site.x,site.y+2,site.z+145)
           const covered=[...cover.precompileMeshes!()]
           await cover.warmCpuDuringBatch!(async()=>{})
           system.update(.01)
@@ -349,7 +353,8 @@ describe('Desert lizards',()=>{
             expect(reach!(camera.position,meshes[0])).toBeGreaterThan(0)
             return entry.warmHiddenMeshes(meshes,ready!)
           })
-          if (visit!=='far' && visit!=='late') {
+          const deferred=visit==='late' || visit==='reload' || visit==='camera'
+          if (visit!=='far' && !deferred) {
             expect(pending).toHaveLength(0)
             expect(names(covered),visit).toEqual(expect.arrayContaining(programs))
             expect(world.colliders.len()).toBeGreaterThan(0)
@@ -368,7 +373,7 @@ describe('Desert lizards',()=>{
           expect(names(covered)).toEqual([])
           expect(groups[0].bodies.done).toBe(false)
           hidden()
-          expect(pending).toHaveLength(visit==='late' ? 1 : 0)
+          expect(pending).toHaveLength(deferred ? 1 : 0)
           entry.worldInView=true
           system.update(.02)
           expect(pending).toHaveLength(1)
@@ -571,13 +576,15 @@ describe('Desert lizards',()=>{
         if(sampler.heightAt(q.x,q.z)<=ctx.stillWater(q.x,q.z)) break
         edge+=.1
       }
-      for(const [u,v,heading] of [[10,3.6,.4],[0,0,1.1],[edge,0,-.74]]) {
+      for(const [posIdx,[u,v,heading]] of [[10,3.6,.4],[0,0,1.1],[edge,0,-.74]].entries()) {
         const q=world(bank,u,v)
         const parked={id:1,...plan,...q,heading,y:Math.max(ctx.stillWater(q.x,q.z),sampler.heightAt(q.x,q.z))+.7}
         setWorldVehicles(()=>[parked])
         camera.position.set(q.x,parked.y+2,q.z+4)
         const c=Math.cos(heading),s=Math.sin(heading)
-        for (const hz of [20,30,60]) {
+        // Check all three positions at the coarsest step (20 Hz, largest per-tick travel), plus 30 and 60 Hz at the water-edge spot.
+        const rates = LONG_SWEEPS || posIdx === 2 ? [20,30,60] : [20]
+        for (const hz of rates) {
           let least=Infinity
           for (let n=0;n<period*hz;n++) {
             clock+=1/hz

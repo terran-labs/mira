@@ -31,8 +31,14 @@ function line(elsewhere?: ConstructorParameters<typeof LateShaderList>[0]) {
     if (kind === 'vehicles') vehiclePartsAsked([name], ready)
     return ready
   })
-  const done = async (...names: string[]) => { for (const name of names) { open.get(name)!(); open.delete(name) } await settle() }
-  clean.push(async () => { list.play(); while (list.busy) { for (const name of [...open.keys()]) { open.get(name)!(); open.delete(name) } await settle() } })
+  const done = async (...names: string[]) => {
+    for (const name of names) { open.get(name)!(); open.delete(name) }
+    await settle()
+    list.presented(false)
+    list.presented(false)
+    list.pump()
+  }
+  clean.push(async () => { list.play(); while (list.busy) await done(...open.keys()) })
   /** Far things and the metres a driver still has to each. */
   const stand = (metres: Record<string, number>) => { for (const name in metres) reaches.set(name, metres[name]); return metres }
   const far = (metres: Record<string, number>) => { stand(metres); add('far', ...Object.keys(metres)) }
@@ -85,7 +91,40 @@ it('is worth waiting for at the end of an entry only while a short one could sti
   expect(l.list.worthWaiting(300), 'the hollow alone is not').toBe(0)
 })
 
-it('builds one at a time in play, back to back: gear, vehicles nobody drives, far things without a place', async () => {
+it('leaves two draws between held builds, even when a pump runs more than once per frame (#1130)', async () => {
+  const list = new LateShaderList(), asked: string[] = []
+  for (const material of [SHIELD, ROPE]) list.add('gear', {
+    material, pipeline: {}, ask(requests) {
+      asked.push(material)
+      requests.push(Promise.resolve())
+      return true
+    },
+  })
+  list.play()
+  await list.finished()
+  list.pump()
+  list.presented(false)
+  list.pump()
+  expect(asked).toEqual([SHIELD])
+  list.presented(false)
+  list.pump()
+  expect(asked).toEqual([SHIELD, ROPE])
+})
+
+it('starts a press during the gap even before the first draw (#1130)', async () => {
+  const l = line()
+  l.far({ tracks: 40, floes: 120 })
+  l.add('gear', ROPE)
+  l.list.play()
+  l.open.get('tracks')!()
+  l.open.delete('tracks')
+  await l.list.finished()
+  gearWaits('bungee', true)
+  l.list.pump()
+  expect(l.building()).toEqual([ROPE])
+})
+
+it('builds one at a time in play: gear, vehicles nobody drives, far things without a place', async () => {
   const l = line()
   l.add('far', 'crabs', 'geckos'); l.add('gear', SHIELD); l.add('vehicles', HEAD, PANES)
   l.list.cover(() => SHADER_LANES)
@@ -98,6 +137,22 @@ it('builds one at a time in play, back to back: gear, vehicles nobody drives, fa
     await l.done(name)
   }
   expect([l.asked, l.inPlay, l.list.busy]).toEqual([order, order, false])
+})
+
+it('keeps parked Rey off spare covered lanes and completes a switch only after every part (#1130)', async () => {
+  const l = line(), parts = [HEAD, 'rey-drape showroom 2', 'rey-hoverboard-deck', 'rey-hoverboard-wave', 'rey-personal-shield']
+  l.add('vehicles', ...parts)
+  l.list.cover(() => 1)
+  expect(l.asked).toEqual([])
+  l.list.play()
+  const ready = vehiclePartsWait('rey', true)
+  expect(ready).not.toBeNull()
+  for (const name of parts) {
+    expect(vehiclePartsWait('rey')).toBe(ready)
+    expect(l.building()).toEqual([name])
+    await l.done(name)
+  }
+  expect(vehiclePartsWait('rey')).toBeNull()
 })
 
 it('waits in play until what the cover started is there', async () => {

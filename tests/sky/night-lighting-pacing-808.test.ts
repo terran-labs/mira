@@ -1,8 +1,8 @@
 /**
  * Issue #808 Phase 1 + Phase 2 invariants:
- * 1. Stylized shadowless night directional key (19 deg raking elevation, 78/22 silver-vs-indigo
- *    contrast, smooth cross-lit nocturnal drift, damped snow ground bounce).
- * 2. Night CSM shutoff when shadow intensity drops to 0 (zero GPU shadow pass cost, zero
+ * 1. Night directional key (silver against indigo, smooth cross-lit nocturnal drift, damped snow
+ *    ground bounce). Since #1844 it is moonlight and casts shadows.
+ * 2. CSM shutoff when shadow intensity drops to 0 (zero GPU shadow pass cost, zero
  *    shader recompile by keeping light.castShadow intact).
  * 3. Airless Moon realism (zero meteors, zero auroras even under forced storm/slider).
  * 4. Constant-speed planet rotation (#1335 replacing #808's night warp): strictly linear,
@@ -21,7 +21,7 @@ import * as orbit from '../../src/world/sky/ephemeris'
 import { celestialSystem, projectCelestials } from '../../src/world/sky/ephemeris'
 import {
   NIGHT_KEY_AZIMUTH_OFFSET_DEG, NIGHT_KEY_DRIFT_HALF_DEG, NIGHT_KEY_ELEVATION_DEG,
-  NIGHT_SKY_DIR_Y, STARLIGHT_AMBIENT_TINT, STARLIGHT_KEY_SHARE, STARLIGHT_KEY_TINT,
+  MOONLIT_AMBIENT_TINT, NIGHT_SKY_DIR_Y, STARLIGHT_KEY_TINT,
   starlightKeyDirection,
 } from '../../src/world/sky/starlightNight'
 import {
@@ -39,12 +39,10 @@ afterEach(() => {
 })
 
 describe('#808 Phase 1: stylized shadowless night key, zero night CSM, and airless Moon realism', () => {
-  it('sculpts night relief with a 19 deg raking key, 78% key share, and silver-vs-indigo hue contrast', () => {
-    expect(NIGHT_KEY_ELEVATION_DEG).toBe(19)
-    expect(NIGHT_SKY_DIR_Y).toBeCloseTo(Math.sin(19 * Math.PI / 180), 9)
-    expect(STARLIGHT_KEY_SHARE).toBe(0.78)
-    // Silver-white key vs deeper indigo sky fill (distinct saturation/luminance separation).
-    expect(STARLIGHT_KEY_TINT[0] / STARLIGHT_KEY_TINT[2]).toBeGreaterThan(STARLIGHT_AMBIENT_TINT[0] / STARLIGHT_AMBIENT_TINT[2] + 0.3)
+  it('sculpts night relief with one light, bluer shade than light, and a smooth drift through the night', () => {
+    expect(NIGHT_SKY_DIR_Y).toBeCloseTo(Math.sin(NIGHT_KEY_ELEVATION_DEG * Math.PI / 180), 9)
+    // Shade is a deeper blue than the light beside it.
+    expect(STARLIGHT_KEY_TINT[0] / STARLIGHT_KEY_TINT[2]).toBeGreaterThan(MOONLIT_AMBIENT_TINT[0] / MOONLIT_AMBIENT_TINT[2] + 0.1)
 
     // Cross-lit azimuth + smooth 24 h periodic ±17.5 deg nocturnal drift with zero midnight wrap jump.
     const dDusk = starlightKeyDirection(20, 18)
@@ -64,7 +62,7 @@ describe('#808 Phase 1: stylized shadowless night key, zero night CSM, and airle
     expect(normDiff(azOf(starlightKeyDirection(40, 0)), 40 + NIGHT_KEY_AZIMUTH_OFFSET_DEG)).toBeCloseTo(0, 6)
   })
 
-  it('disables CSM shadow updates and shader sampling at night and restores cleanly at sunrise', () => {
+  it('disables CSM shadow updates and shader sampling on a starlit night, draws them by moonlight, and restores cleanly at sunrise', () => {
     expect(shouldRenderSunShadows(false, 0.85)).toBe(false)
     expect(shouldRenderSunShadows(true, 0)).toBe(false)
     expect(shouldRenderSunShadows(true, 1e-5)).toBe(false)
@@ -73,15 +71,19 @@ describe('#808 Phase 1: stylized shadowless night key, zero night CSM, and airle
     const saved = params.snapshot('all')
     applyPlanet('alpine', 894493, { timeOfDay: 1.5 })
     params.set('sun.dayLength', 0)
+    params.set('sky.moonlight', 1)
     params.set('gfx.shadowQuality', 2)
+    params.set('light.landShadow', 1)
     const scene = new Scene()
     const game = { scene, camera: new PerspectiveCamera(), renderer: { toneMappingExposure: 1 }, worldDrawDue: () => false }
-    const env = createEnvironment(game as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
+    let underRoof = false
+    const hill = { size: 2048, isInsideCavernAt: () => underRoof, heightAt: (x: number, z: number) => Math.hypot(x, z) < 50 ? 160 : 0 }
+    const env = createEnvironment(game as unknown as Game, hill as unknown as Terrain)
     const orbitSpy = vi.spyOn(orbit, 'surfaceSky')
     const dirLight = scene.children.find((o): o is DirectionalLight => o instanceof DirectionalLight)!
     const shNode = (dirLight.shadow as unknown as { shadowNode?: { enabled: { value: boolean }; lights: { shadow?: { autoUpdate: boolean } }[] } }).shadowNode!
     try {
-      // Midnight: shadows off, CSM disabled, cascade autoUpdate paused, castShadow preserved (#408).
+      // Keep the light and its bindings while the cascades sleep (#408).
       orbitSpy.mockImplementation((_id, _t, _h, _lat, _az, sun) => { sun.splice(0, 3, 0, -0.5, 0); return [] })
       env.update!(1, 0)
       expect(dirLight.castShadow).toBe(true)
@@ -89,6 +91,33 @@ describe('#808 Phase 1: stylized shadowless night key, zero night CSM, and airle
       expect(shNode.enabled.value).toBe(false)
       expect(dirLight.shadow.autoUpdate).toBe(false)
       for (const l of shNode.lights) expect(l.shadow?.autoUpdate).toBe(false)
+
+      // Moonlight casts them (#1844).
+      params.set('sky.moonlight', 7)
+      env.update!(1, 0)
+      expect(dirLight.shadow.intensity).toBeGreaterThan(0.5)
+      expect(shNode.enabled.value).toBe(true)
+      // The ridge shades the land behind it, and the sky still lights that shade.
+      const key = env.lightDirection
+      const flank = (distance: number) => {
+        const scale = distance / Math.hypot(key.x, key.z)
+        return env.terrainShade.lightLeft({ x: key.x * scale, y: 0, z: key.z * scale })
+      }
+      expect(flank(110).sun).toBe(1)
+      expect(flank(-110).sun).toBeLessThan(1)
+      expect(flank(-110).sky).toBeGreaterThan(0)
+      params.set('sky.moonlight', 1)
+      env.update!(1, 0)
+      expect(shNode.enabled.value).toBe(false)
+
+      // A solid cave roof needs the maps even by plain starlight (#1857).
+      underRoof = true
+      env.update!(1, 0)
+      expect(shNode.enabled.value).toBe(true)
+      expect(dirLight.shadow.intensity).toBe(1)
+      underRoof = false
+      env.update!(1, 0)
+      expect(shNode.enabled.value).toBe(false)
 
       // Sunrise / midday: CSM automatically re-enables with zero pipeline rebuild.
       orbitSpy.mockImplementation((_id, _t, _h, _lat, _az, sun) => { sun.splice(0, 3, 0.5, 0.7, 0.5); return [] })
@@ -107,6 +136,7 @@ describe('#808 Phase 1: stylized shadowless night key, zero night CSM, and airle
     const saved = params.snapshot('all')
     applyPlanet('alpine', 894493, { timeOfDay: 1.5 })
     params.set('sun.dayLength', 0)
+    params.set('sky.moonlight', 1)
     params.set('gfx.shadowQuality', 2)
     const scene = new Scene()
     const game = { scene, camera: new PerspectiveCamera(), renderer: { toneMappingExposure: 1 }, worldDrawDue: () => false, preparingDraws: false }
@@ -142,7 +172,6 @@ describe('#808 Phase 1: stylized shadowless night key, zero night CSM, and airle
 
   it('eliminates meteors and auroras on airless Moon even under forced storms and slider overrides', () => {
     const moon = planetById('moon')!
-    expect(moon.values['world.atmosphere']).toBe(0)
     expect(moon.values['sky.meteors']).toBe(0)
     expect(moon.values['sky.aurora']).toBe(0)
     expect(auroraConfluence(7, 1, 0.85, -0.8, 0)).toBe(0)

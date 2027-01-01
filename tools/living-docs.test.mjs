@@ -110,3 +110,10 @@ test('the release checks table names every required check and the browsers its s
   assert.deepEqual(Object.keys(PRODUCTION_CHECK_TOOLS).sort(), REQUIRED_PRODUCTION_CHECKS.filter(name => name !== 'browser-core').sort())
   assert.throws(() => releaseChecksTable(tiersSource, ['one'], () => 'no browser here'), /launches no browser/)
 })
+
+test('the shared launcher names Chrome by default and an unused import launches nothing', () => {
+  const helper = "import { launchCoreBrowser } from '../../tools/lib/core-browser.mjs'"
+  const table = source => releaseChecksTable(tiersSource, ['touch'], () => source)
+  assert.match(table(`${helper}\nawait launchCoreBrowser()`), /touch\.mjs` \| Chrome \|/)
+  assert.throws(() => table(helper), /launches no browser/)
+})

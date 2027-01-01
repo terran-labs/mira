@@ -19,6 +19,8 @@ export const MAX_GRADE = 0.2
 
 /** Outer radius of the beveled MaterializationPad deck mesh in metres. */
 export const PAD_DECK_RADIUS = 6.8
+/** Top of the pad bevel above its flat physics surface, in metres. */
+export const PAD_RIM_HEIGHT = 0.052
 /** Radius of the circular biome-matched staging surface around each materialization pad. */
 export const PAD_SURFACE_RADIUS = 15.5
 /** Strict groundcover/flora exclusion radius enclosing the pad deck and its circular staging surface. */

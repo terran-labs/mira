@@ -1,6 +1,7 @@
 import { isDefaultRoom, writeRoom } from '../core/roomAddress'
 import { recipeOfWorld } from '../core/publicWorlds'
-import { createdPublicRoom } from '../../shared/publicRooms'
+import { createdPublicRoom, exactPublicBase } from '../../shared/publicRooms'
+import { isVanityAliasPath, stripVanityPath } from '../../shared/vanityAliases'
 
 /**
  * The address bar. Keeps what the page was opened with (the entry URL, needed to resume or
@@ -23,6 +24,7 @@ import { createdPublicRoom } from '../../shared/publicRooms'
  */
 export class LobbyAddress {
   private retained: URL
+  private returnAddress?: URL
   private lobby = false
   private returnedFromForge = false
   /** The last address this class wrote, to tell its own writes from a change made in play. */
@@ -73,9 +75,22 @@ export class LobbyAddress {
     this.replace(this.retained)
   }
 
+  /**
+   * Remove stale created/exact public room parameters immediately when a reload or refresh lands
+   * in the lobby, while keeping unrelated diagnostic switches intact until full lobby settle (#1668).
+   */
+  clearStalePublicRoom(): void {
+    const room = this.retained.searchParams.get('room')
+    if (room === null || exactPublicBase(room) === null) return
+    this.retained.pathname = stripVanityPath(this.retained.pathname)
+    this.retained.searchParams.delete('room')
+    for (const key of ROOM_HELD) this.retained.searchParams.delete(key)
+    this.replace(this.retained)
+  }
+
   /** The lobby this page opened on: a link to somewhere stays in the bar until it has been used (#984). */
   arriveInLobby(): void {
-    if (INVITES.some(key => this.retained.searchParams.has(key))) return
+    if (INVITES.some(key => this.retained.searchParams.has(key)) || isVanityAliasPath(this.retained.pathname)) return
     this.showLobby()
   }
 
@@ -84,16 +99,30 @@ export class LobbyAddress {
     if (!this.lobby) this.capture()
     this.lobby = true
     const clean = new URL(this.retained.href)
+    clean.pathname = stripVanityPath(clean.pathname)
     clean.search = ''; clean.hash = ''
     this.replace(clean)
   }
 
+  /** An explicit exit consumes the link. Only returning to the same room can restore its world. */
+  leaveWorld(): void {
+    this.returnedFromForge = false
+    this.showLobby()
+    for (const key of ['autoplay', 'meet', 'time']) this.retained.searchParams.delete(key)
+    this.returnAddress = this.retained
+    this.retained = new URL(this.returnAddress.href)
+    for (const key of ['room', ...ROOM_HELD]) this.retained.searchParams.delete(key)
+  }
+
   showPlay(room?: string, world?: string): void {
     this.returnedFromForge = false
-    const url = this.playURL()
+    const url = this.returnAddress && this.returnAddress.searchParams.get('room') === room
+      ? this.returnAddress : this.playURL()
+    this.returnAddress = undefined
+    url.pathname = stripVanityPath(url.pathname)
     if (room !== undefined) {
       const previous = url.searchParams.get('room')
-      if (world !== undefined || (previous !== room && (createdPublicRoom(previous) || createdPublicRoom(room)))) {
+      if (world !== undefined || (previous !== room && (createdPublicRoom(previous) || exactPublicBase(room)))) {
         for (const key of ROOM_HELD) url.searchParams.delete(key)
       }
       writeRoom(url, room)
@@ -139,6 +168,7 @@ function withoutDefaultRoom(url: URL): URL {
 /** What the bar shows in a world. Exported for tests. */
 export function visiblePlayURL(entry: URL): URL {
   const url = withoutDefaultRoom(new URL(entry.href))
+  url.pathname = stripVanityPath(url.pathname)
   if (!url.searchParams.has('room')) for (const key of ROOM_HELD) url.searchParams.delete(key)
   return url
 }
@@ -150,7 +180,8 @@ export function visiblePlayURL(entry: URL): URL {
 export function inviteAddress(entry: URL, room: string, world?: string): string {
   // The path with repeated slashes collapsed: "//" alone would read as a link to another host,
   // and an address like https://mira.cc// threw here at startup.
-  const url = new URL(entry.pathname.replace(MULTI_SLASH, '/'), entry.origin)
+  const pathname = stripVanityPath(entry.pathname.replace(MULTI_SLASH, '/'))
+  const url = new URL(pathname, entry.origin)
   const version = entry.searchParams.get('v')
   if (version !== null) url.searchParams.set('v', version)
   writeRoom(url, room)

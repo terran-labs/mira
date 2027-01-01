@@ -97,7 +97,7 @@ describe('breaking free of a cord on you', () => {
     } finally { s.close() }
   })
 
-  it('ignores KeyG and KeyV while Chat is typing and clears held pay-out on input.onClear', () => {
+  it('pays out with X only and clears held input when Chat opens', () => {
     params.set('bungee.allowed', true)
     vi.stubGlobal('window', { performance })
     const world = createWorld(0)
@@ -127,10 +127,16 @@ describe('breaking free of a cord on you', () => {
       step(30)
       expect(bungee.attached).toBe(true)
 
-      // Hold KeyV before opening Chat; entering Chat clears held keys via onClear so cord does not keep paying out.
-      target.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyV', repeat: false }))
+      const initial = bungee.cordLength
+      target.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyV' }))
+      step(5)
+      expect(bungee.cordLength).toBeCloseTo(initial, 4)
+      target.dispatchEvent(Object.assign(new Event('keyup'), { code: 'KeyV' }))
+
+      target.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyX' }))
       step(5)
       const beforeChatLen = bungee.cordLength
+      expect(beforeChatLen).toBeGreaterThan(initial)
       inputObj.typing = true
       for (const fn of clearListeners) fn()
       step(15)
@@ -140,8 +146,12 @@ describe('breaking free of a cord on you', () => {
       target.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyG', repeat: false }))
       expect(bungee.attached).toBe(true)
 
-      // After leaving Chat, Ctrl+G still does not release; plain KeyG does.
+      target.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyX' }))
       inputObj.typing = false
+      step(5)
+      expect(bungee.cordLength).toBeCloseTo(beforeChatLen, 4)
+
+      // After leaving Chat, Ctrl+G still does not release; plain KeyG does.
       target.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyG', ctrlKey: true, repeat: false }))
       expect(bungee.attached).toBe(true)
       target.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyG', repeat: false }))

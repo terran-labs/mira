@@ -71,6 +71,8 @@ export interface CapybaraPose {
   /** Height of the bank or bed, in the same local frame as the feet. */
   ground?: Ground
   passenger?: number
+  gallop?: number
+  climb?: number
   doze?: number
   headYaw: number
   headPitch: number

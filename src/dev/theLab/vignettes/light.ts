@@ -7,13 +7,13 @@
  */
 import * as THREE from 'three/webgpu'
 import { sunNightSkyFill } from '../../../../shared/params'
-import { lightTwilightReadability, skyFillSaturation, skyIonosphereAurora, skyPlanetaryAtmo, skyStarlightBrightness } from '../../../../shared/previewParams'
+import { lightTwilightReadability, skyFillSaturation, skyIonosphereAurora, skyMoonlight, skyPlanetaryAtmo, skyStarlightBrightness } from '../../../../shared/previewParams'
 import { cloudPalette, strataFor } from '../../../fx/post/cloudLook'
 import { applyBounce, groundReference, lightSkyReflection } from '../../../world/lightRig'
 import { AlienSkyMesh } from '../../../world/sky/AlienSkyMesh'
 import { addAirlessFloor } from '../../../world/sky/airlessFloorParams'
 import { starRadiance } from '../../../world/sky/airlessLighting'
-import { dimAmount, dimLight, duskGroundFloor, lightDimContrast } from '../../../world/sky/dimLight'
+import { MOONLIT_PAINT_MUTE, dimAmount, dimLight, duskGroundFloor, moonlitDimShare, lightDimContrast } from '../../../world/sky/dimLight'
 import { IBL_GROUND_BOUNCE_GAIN, SkyEnvironmentMap } from '../../../world/sky/SkyEnvironmentMap'
 import {
   TWILIGHT_LEVEL, autoExposure, betaM, betaR, glowTint, horizonColors, lowSunGrade, luminance, moonAmount, nightAmount, nightTint,
@@ -23,7 +23,7 @@ import {
   cloudCoverage, currentSkyParams, skyAurora, skyAutoExposure, skyExposure, skyStars, sunAmbient, sunIntensity, sunStarlight,
 } from '../../../world/sky/skyParams'
 import { duskTint } from '../../../world/sky/planetaryAtmo'
-import { STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor } from '../../../world/sky/starlightNight'
+import { moonShadowShare, moonlightHere, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor } from '../../../world/sky/starlightNight'
 import { skyAccessLight } from '../../../world/terrain/caves/skyAccessNodes'
 
 /** As in `Environment.ts`: how much a low sun's glow fills the shade, and how far the eye adapts to it. */
@@ -74,7 +74,7 @@ function lightSet(sky: AlienSkyMesh, reflections: SkyEnvironmentMap, held: THREE
   const from = new THREE.Vector3(...sun)
   if (moon > 0) from.set(sun[0], .36, sun[2]).normalize()
   const direct = (moon > 0
-    ? starlightKeyColor(moon, skyStarlightBrightness.value, Math.max(exposure, .25), sunNightSkyFill.value)
+    ? starlightKeyColor(moon, skyStarlightBrightness.value, Math.max(exposure, .25), sunNightSkyFill.value, undefined, moonlightHere(skyMoonlight.value, air))
     : sanitizeRGB(sunlightColor(sun, params), 1).map(c => c * sunIntensity.value)) as Vec3
   const key = new THREE.DirectionalLight(new THREE.Color(...direct), 1)
 
@@ -85,7 +85,7 @@ function lightSet(sky: AlienSkyMesh, reflections: SkyEnvironmentMap, held: THREE
   const grey = luminance(above), keep = skyFillSaturation.value + (1 - skyFillSaturation.value) * night
   for (let i = 0; i < 3; i++) above[i] = grey + (above[i] - grey) * keep
   const stars = starlightAmbientFill(sun[1], air, skyStarlightBrightness.value, exposure,
-    exposure * (luminance(direct) * Math.max(0, from.y) + luminance(above)), sunNightSkyFill.value)
+    exposure * (luminance(direct) * Math.max(0, from.y) + luminance(above)), sunNightSkyFill.value, undefined, moonlightHere(skyMoonlight.value, air))
   const tint = starlightGroundTint(look)
   fill.color.setRGB(above[0] + stars[0], above[1] + stars[1], above[2] + stars[2])
   ground.setRGB(...mean.map((c, i) => c * ambient * .5 + stars[i] * STARLIGHT_GROUND_SHARE * tint[i]) as Vec3)
@@ -102,8 +102,10 @@ function lightSet(sky: AlienSkyMesh, reflections: SkyEnvironmentMap, held: THREE
   skyAccessLight.key = skyAccessLight.keyIsSky * lit(key.color)
   skyAccessLight.keyDir.copy(from)
   skyAccessLight.groundLight = skyAccessLight.sky + skyAccessLight.key * from.y
-  dimLight.exponent = skyAccessLight.night * Math.max(0, lightDimContrast.value)
+  const moonUp = moon * moonShadowShare(moonlightHere(skyMoonlight.value, air))
+  dimLight.exponent = skyAccessLight.night * Math.max(0, lightDimContrast.value) * moonlitDimShare(moonUp)
   dimLight.reference = groundReference(look)
+  dimLight.mute = moonUp * MOONLIT_PAINT_MUTE
 
   reflections.setGroundBounce(fill.groundColor, IBL_GROUND_BOUNCE_GAIN * lightTwilightReadability.value)
   reflections.update(0, 2, true)
@@ -130,7 +132,7 @@ export function createLight(renderer: THREE.WebGPURenderer) {
       sky.geometry.dispose()
       ;(sky.material as THREE.Material).dispose()
       Object.assign(skyAccessLight, { keyIsSky: 0, night: 0, groundLight: 0, sky: 0, bounce: 0, key: 0 })
-      dimLight.exponent = 0
+      dimLight.exponent = dimLight.mute = 0
     },
   }
 }

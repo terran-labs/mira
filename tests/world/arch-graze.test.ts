@@ -83,7 +83,7 @@ it.each([0, 1, 2] as const)('glances off the foot of the ring, goes through or s
     if (fault) faults.push(`${name}, ${off} m past the end of the sill, ${degrees} degrees: ${fault}`)
   }
   expect(faults, faults.join('\n')).toEqual([])
-}, 30_000)
+})
 
 it.each(['buggy', 'cyber'] as const)('drives out of the far ring at the height it drove in at (%s)', kind => {
   // The game's own clearance is more than these two ride at. Set down by it, they dropped 21 cm.

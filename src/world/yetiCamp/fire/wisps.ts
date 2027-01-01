@@ -1,9 +1,10 @@
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, attribute, cameraPosition, cameraWorldMatrix, cos, float, mix, modelWorldMatrixInverse,
-  positionGeometry, positionLocal, sin, smoothstep, uniform, uv, vec2, vec3, vec4,
+  positionGeometry, positionLocal, sin, smoothstep, uniform, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
+import { blackbodySootHdrNode, fireBlackbodyActiveNode, sparkStreakConservationNode } from '../../../fx/blackbody'
 import { createSoftDepthTexture, softParticleDepthFactor } from '../../../fx/softDepth'
 import { applyFireBlend, fireNoise } from '../../../vehicles/effects/sprites'
 import { applyCurve } from '../../curve'
@@ -66,6 +67,35 @@ export function livePlume() {
   const u = uv().x, v = uv().y
   const eye = modelWorldMatrixInverse.mul(vec4(cameraPosition, 1)).xyz
   const view = modelWorldMatrixInverse.mul(cameraWorldMatrix)
+  const bbOn = fireBlackbodyActiveNode()
+
+  // Vertex-stage energy-conserving spark streak calculation for hearth sparks (#1577).
+  const sparkVelLocal = Fn(() => {
+    const vel = vec3(0, 1, 0).toVar()
+    If(bbOn.greaterThan(0.5).and(kind.greaterThan(1.5)), () => {
+      const rate = data.w.mul(.47)
+      const vy = size.mul(2.3).add(1.28).mul(rate)
+      const vx = vy.mul(wind.mul(.64).add(.096))
+        .add(cos(wave.mul(.71)).mul(data.w.mul(2.84)).mul(age).mul(.23))
+        .add(sin(wave.mul(.71)).mul(rate).mul(.23))
+      const vz = sin(wave.mul(.63)).negate().mul(data.w.mul(2.52)).mul(age).mul(.31)
+        .add(cos(wave.mul(.63)).mul(rate).mul(.31))
+      vel.assign(vec3(vx, vy, vz))
+    })
+    return vel
+  })().toVar()
+  const sparkEnergyVert = Fn(() => {
+    const e = float(1).toVar()
+    If(bbOn.greaterThan(0.5).and(kind.greaterThan(1.5)), () => {
+      const radius = size.mul(.009).add(.006)
+      const rx = view.mul(vec4(1, 0, 0, 0)).xyz
+      const ry = view.mul(vec4(0, 1, 0, 0)).xyz
+      const screenV = vec2(sparkVelLocal.dot(rx), sparkVelLocal.dot(ry))
+      e.assign(sparkStreakConservationNode(screenV.length(), radius.mul(2), 0.045).z)
+    })
+    return e
+  })()
+  const vSparkEnergy = varying(sparkEnergyVert, 'vHearthSparkEnergy')
 
   material.positionNode = Fn(() => {
     const at = positionGeometry.toVar()
@@ -92,8 +122,22 @@ export function livePlume() {
       const drift = lift.mul(wind.mul(.64).add(.096)).add(sin(wave.mul(.71)).mul(age).mul(.23))
       at.addAssign(vec3(drift, lift, cos(wave.mul(.63)).mul(age).mul(.31)))
       const radius = isSmoke.select(age.mul(.46).add(.33), size.mul(.009).add(.006))
-      const offset = view.mul(vec4(u, v.mul(2).sub(1).mul(1.42), 0, 0)).xyz.mul(radius)
-      at.addAssign(offset)
+      If(bbOn.greaterThan(0.5).and(isSmoke.not()), () => {
+        const rx = view.mul(vec4(1, 0, 0, 0)).xyz
+        const ry = view.mul(vec4(0, 1, 0, 0)).xyz
+        const screenV = vec2(sparkVelLocal.dot(rx), sparkVelLocal.dot(ry)).toVar()
+        const spd = screenV.length().toVar()
+        const streak = sparkStreakConservationNode(spd, radius.mul(2), 0.045)
+        const dir2 = spd.greaterThan(1e-4).select(screenV.div(spd.max(1e-4)), vec2(0, 1)).toVar()
+        const perp2 = vec2(dir2.y, dir2.x.negate())
+        const along = v.mul(2).sub(1).mul(radius).mul(streak.y)
+        const across = u.mul(radius).mul(streak.x)
+        const inView = dir2.mul(along).add(perp2.mul(across))
+        at.addAssign(rx.mul(inView.x).add(ry.mul(inView.y)))
+      }).Else(() => {
+        const offset = view.mul(vec4(u, v.mul(2).sub(1).mul(1.42), 0, 0)).xyz.mul(radius)
+        at.addAssign(offset)
+      })
     })
     return at
   })()
@@ -105,7 +149,11 @@ export function livePlume() {
     If(kind.greaterThan(1.5), () => {
       // A fleck of hot ash fades to its edge without a separate halo or tail.
       const fleck = float(1).sub(q.dot(q)).clamp()
-      const light = vec3(2.65, .98, .09).mul(fleck.mul(fleck))
+      const baseCol = bbOn.greaterThan(0.5).select(
+        blackbodySootHdrNode(mix(float(0.95), float(0.24), age)).mul(vSparkEnergy),
+        vec3(2.65, .98, .09),
+      )
+      const light = baseCol.mul(fleck.mul(fleck))
       const alive = smoothstep(0, .09, age).mul(float(1).sub(smoothstep(.51, 1, age)))
       const twinkle = sin(wave.mul(3.1)).mul(.22).add(.78)
       rgba.assign(vec4(light.mul(alive).mul(twinkle).mul(float(.83).add(curl).sub(blue.mul(.58))), 0))
@@ -129,9 +177,11 @@ export function livePlume() {
         .add(eddy.mul(.48)).add(lace.sub(.5).mul(.59)).clamp()
       const gas = smoothstep(.035, .66, heat).mul(envelope)
       const root = blue.mul(float(1).sub(smoothstep(.16, .67, v)))
-      const honey = mix(vec3(1.38, .125, .009), vec3(3.1, 1.87, .29), heat)
-      const pale = mix(vec3(1.24, .34, .075), vec3(2.63, 2.36, 1.55), heat)
-      const hue = mix(mix(honey, pale, curl), vec3(.29, .92, 2.48), root)
+      const legacyHoney = mix(vec3(1.38, .125, .009), vec3(3.1, 1.87, .29), heat)
+      const legacyPale = mix(vec3(1.24, .34, .075), vec3(2.63, 2.36, 1.55), heat)
+      const legacyHue = mix(legacyHoney, legacyPale, curl)
+      const bbHue = blackbodySootHdrNode(heat.add(curl.mul(0.08)).clamp(0, 1))
+      const hue = mix(bbOn.greaterThan(0.5).select(bbHue, legacyHue), vec3(.29, .92, 2.48), root)
       const radiance = hue.mul(gas).mul(heat.mul(.86).add(.32))
       rgba.assign(vec4(radiance, gas.mul(.43)))
     })

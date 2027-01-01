@@ -12,7 +12,6 @@ import type { RAPIER } from '../../../core/physics'
 import { AstraFloraPhysics, cachedAstraChainShape } from '../astraFloraPhysics'
 import { clearLandChainPatch, landChainPatch, showStemBend } from '../chainSlots'
 import { bloomGeometry, bloomStem } from './bloomGeometry'
-import { mireEdges } from '../mireFlora/mireEdges'
 import { MIRE_PHONE_REACH, MIRE_DESKTOP_REACH } from '../mireFlora/reach'
 import { bloomSurface, paintVeins } from './bloomSurface'
 import type { Site } from './bloomSites'
@@ -43,7 +42,7 @@ export function freeBloomSkin(skin: BloomSkin | undefined): void {
   if (!skin) return
   for (const { mesh } of skin.outer) clearLandChainPatch(mesh.userData.chainPatch)
   skin.ring.clear()
-  skin.edges.dispose()
+  skin.edge.material.dispose()
   for (const { mesh } of skin.beds) {
     clearLandChainPatch(mesh.userData.chainPatch)
     mesh.removeFromParent()
@@ -75,17 +74,17 @@ function bloomSkin(atlas: ReturnType<typeof paintVeins>, masked: boolean) {
   const surface = bloomSurface(atlas, false)
   const beds = bedsFor(surface, MOST)
   const ring = new LodRing()
-  const edges = mireEdges(), edge = bloomSurface(atlas, true)
-  const edgeMaterial = edges.prepare(edge.material)
+  // The skin owns both materials, including before LodRing starts in play.
+  const edge = bloomSurface(atlas, true)
   const outer = beds.map(tier => {
-    const mesh = ring.copy(tier.mesh, edgeMaterial)
+    const mesh = ring.copy(tier.mesh, edge.material)
     mesh.userData.chainPatch = landChainPatch()
     const pose = new T.InstancedBufferAttribute(new Float32Array(MOST * 4), 4)
     mesh.geometry.setAttribute('bloomPose', pose)
     const fade = mesh.geometry.getAttribute('lodFade') as T.InstancedBufferAttribute
     return { ...tier, mesh, pose, fade }
   })
-  return { atlas, masked, surface, beds, outer, both: [...beds, ...outer], ring, edge, edges }
+  return { atlas, masked, surface, beds, outer, both: [...beds, ...outer], ring, edge }
 }
 
 /**
@@ -138,8 +137,16 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
       // Warm every real LOD tier mesh directly (hero, mid, far) so Three.js WebGPU builds
       // each RenderObject's WGSLNodeBuilder graph behind the loading cover instead of on
       // first encounter in play (#408).
+      // The three transition meshes share one masked shader. Discover it on
+      // the actual hero edge here, before the first in-play LOD change (#1647).
+      // LodRing still decides when to use it and owns its removal.
+      const edge = outer[0]
+      if (!edge.mesh.parent) {
+        edge.mesh.count = 0
+        scene.add(edge.mesh)
+      }
       camera.getWorldDirection(warmPos).multiplyScalar(4).add(camera.position)
-      for (const tier of tiers) {
+      for (const tier of [...tiers, edge]) {
         if (tier.mesh.count === 0) {
           tier.mesh.count = 1
           tier.mesh.setMatrixAt(0, translation.compose(warmPos, warmQuat, warmScale))

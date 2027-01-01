@@ -26,7 +26,7 @@ import type { Vehicle } from '../../vehicles/Vehicle'
 import { hoverRightingTorque, jetControlResponse, jetDrag, jetFlightThrust, jetHoverYaw, jetLift, jetStall, jetSteer } from '../../vehicles/Jet'
 import { FIXED_DT } from '../../core/physics'
 import type { Terrain } from '../../world/Terrain'
-import { atmosphereValue } from '../../world/weather/params'
+import { worldAtmosphere } from '../../../shared/params'
 import { jetCruiseSpeed, jetTerrainClearance, jetTowClearance } from '../params'
 import type { DriveGoal, NavProfile, Pilot, PilotStatus, StandingThing } from './types'
 
@@ -686,7 +686,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const turnRate = clamp(err * (keepWings ? .85 : .6), -maxTurn, maxTurn)
     const bank = clamp(Math.atan(speed * turnRate / g), -maxBank * DEG, maxBank * DEG)
     // Single atmosphere read shared across lift, stall speed, and air density.
-    const airRaw = atmosphereValue()
+    const airRaw = worldAtmosphere.value
     const air = Math.max(0, airRaw)
     const liftK = Math.max(1e-6, jetLift.value * 1.225 * Math.max(0.15, airRaw) * 15)
     // Angle of attack that carries the weight in this bank, plus the climb correction.

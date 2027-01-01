@@ -1,3 +1,4 @@
+import { drain } from '../../../../core/sliced'
 import * as T from 'three/webgpu'
 import { paintedEyes } from '../../worldFauna/paintedEyes'
 import { color, joint, mix, randomStream, sides, smooth, Sculpt, type Coat } from '../../worldFauna/sculpt'
@@ -137,6 +138,10 @@ function fan(hold: Hold, pivot: T.Vector3, fore: boolean, side: number, variant:
 }
 
 export function cinderMoth(ctx: Coat, root: T.Group, variant = 0) {
+  return drain(cinderMothSteps(ctx, root, variant))
+}
+
+export function* cinderMothSteps(ctx: Coat, root: T.Group, variant = 0) {
   const thorax = joint(root,'Thorax')
   const abdomen = joint(thorax,'Abdomen',-.012)
   const head = joint(thorax,'Face',.024,.003)
@@ -188,7 +193,7 @@ export function cinderMoth(ctx: Coat, root: T.Group, variant = 0) {
     }
     return hip
   })
-  body.finish()
+  yield* body.finishSteps()
   const face = new Sculpt(coat,eyes,'Dew eyes',true,fixed(root,head))
   for (const s of sides) {
     // Sections in millimetres, facing halfway between front and side so
@@ -203,7 +208,7 @@ export function cinderMoth(ctx: Coat, root: T.Group, variant = 0) {
     face.loft([lens(6.14,1.24,3.22),lens(7.65,1.28,3.22)],0xfff4de,
       { rings:11,nearRings:ctx.mobile ? 16 : 11,steps:1,fixedUp:[0,1,0],near:'only' })
   }
-  face.finish(false,paintedEyes(.012,.008,Math.SQRT1_2,.0048,color(0x180f20),ash))
+  yield* face.finishSteps(false,paintedEyes(.012,.008,Math.SQRT1_2,.0048,color(0x180f20),ash))
 
   // Draw the combs in millimetres. Even the far silhouette needs
   // both shafts. Only the teeth fall away with distance.
@@ -235,7 +240,9 @@ export function cinderMoth(ctx: Coat, root: T.Group, variant = 0) {
     return { base, tip, side }
   })
 
-  const fans = [true,false].flatMap(fore => sides.map(side => {
+  const fans: { hinge: T.Group; rim: T.Group; side: number; fore: boolean }[] = []
+  for (const fore of [true,false]) for (const side of sides) {
+    yield
     const hinge = joint(thorax,fore ? 'Forewing' : 'Hindwing',fore ? .009 : -.011,fore ? .01 : .005,side*.007)
     const rim = joint(hinge,'Silk hem',0,0,side*(fore ? .077 : .056))
     const way = new V(0,0,side)
@@ -247,8 +254,8 @@ export function cinderMoth(ctx: Coat, root: T.Group, variant = 0) {
     ctx.batch!.add(hinge,false,levels,{
       root, frame:new T.Matrix4(), bones:hold.bones, rests:hold.bones.map(b => restOf(b,root)),
     })
-    return { hinge,rim,side,fore }
-  }))
+    fans.push({ hinge,rim,side,fore })
+  }
   return {
     span:.28, eyes, wings:fans.map(f => f.hinge),
     pose(p: MothPose) {

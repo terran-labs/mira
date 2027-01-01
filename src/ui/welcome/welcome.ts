@@ -104,7 +104,8 @@ const controls = `<h3>Controls</h3>
       <li><span>${k('J')}</span>invite players</li>
       <li><span>${k('Y')}</span>chat</li>
       <li><span>${k('I')}</span>interface: full, driving, hidden</li>
-      <li><span>${k('X')}</span>pause and resume</li>
+      <li><span>${k('V')}</span>switch vehicle</li>
+      <li><span>${k('X')}</span>pause and resume, or hold to let out an attached Grapple</li>
       <li><span>${k('Esc')}</span>free the mouse, open the panels</li>
     </ul>
   </section>

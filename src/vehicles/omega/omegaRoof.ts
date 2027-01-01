@@ -8,7 +8,7 @@
  */
 import * as T from 'three/webgpu'
 import { Batch, craftMaterial, disposeCraft } from './craftKit'
-import { omegaRoofCrown, omegaRoofPanelPose, ROOF_BAY_Z } from './omegaGlb'
+import { DROP_GLASS, glassX, omegaGlassPose, omegaRoofCrown, omegaRoofPanelPose, ROOF_BAY_Z, roofSealRetraction } from './omegaGlb'
 import { releaseVehicleGeometry } from '../skins/geometryLifetime'
 
 export type RoofPanelId = 'front-left' | 'front-right' | 'rear-left' | 'rear-right'
@@ -114,50 +114,54 @@ export class OmegaRoof {
   dispose(): { geometries: number; materials: number } { return disposeCraft(this.object) }
 }
 
-/** Keep the generated distant roof in the shell's existing packed draw. */
-export function distantRoofMotion(root: T.Group, is6x6: boolean): (open: number) => void {
+/** Close trim has its own draw and follows the glass pivots. Distant panels
+ * and side glass share the cached shell draw until the first movement. */
+export function packedRoofMotion(root: T.Group, is6x6: boolean, panelHomes?: T.Vector3[]): (open: number) => void {
   // Capture before showroom discards the untextured UVs. A later truck can
   // mount the same packed geometry after its markers have been stripped.
-  const apply = collectDistantRoofMotion(root, is6x6)
+  const apply = collectRoofMotion(root, is6x6, panelHomes)
   return open => {
     for (const change of apply) change(open)
   }
 }
 
-interface DistantRoofVertex {
+interface RoofVertex {
   index: number
+  x: number
   y: number
   z: number
   ny: number
   nz: number
+  foldedY: number
 }
 
-const distantRoofBays = new WeakMap<T.BufferGeometry, DistantRoofVertex[][]>()
+const roofBays = new WeakMap<T.BufferGeometry, RoofVertex[][]>()
 
-function distantRoofVertices(geometry: T.BufferGeometry): DistantRoofVertex[][] {
-  let bays = distantRoofBays.get(geometry)
+function roofVertices(geometry: T.BufferGeometry): RoofVertex[][] {
+  let bays = roofBays.get(geometry)
   if (bays) return bays
-  bays = [[], []]
+  bays = [[], [], []]
   const { uv, position, normal } = geometry.attributes
   if (uv && position && normal) for (let index = 0; index < uv.count; index++) {
     const marker = uv.getX(index)
-    if (marker !== 2 && marker !== 3) continue
+    if (marker !== 2 && marker !== 3 && marker !== 4) continue
     bays[marker - 2].push({
-      index, y: position.getY(index), z: position.getZ(index), ny: normal.getY(index), nz: normal.getZ(index),
+      index, x: position.getX(index), y: position.getY(index), z: position.getZ(index),
+      ny: normal.getY(index), nz: normal.getZ(index), foldedY: uv.getY(index),
     })
   }
-  distantRoofBays.set(geometry, bays)
+  roofBays.set(geometry, bays)
   return bays
 }
 
-function collectDistantRoofMotion(root: T.Group, is6x6: boolean) {
+function collectRoofMotion(root: T.Group, is6x6: boolean, panelHomes?: T.Vector3[]) {
   const apply: ((open: number) => void)[] = []
   root.traverse(o => {
     if (!(o instanceof T.Mesh)) return
-    const bays = distantRoofVertices(o.geometry)
+    const bays = roofVertices(o.geometry)
     if (bays.every(vertices => !vertices.length)) return
-    const pivots = ROOF_BAY_Z.map(z => ({ y: omegaRoofCrown(z, is6x6) - 0.016, z }))
-    let owned = false, previous = 0
+    const pivots = ROOF_BAY_Z.map((z, i) => panelHomes?.[i * 2] ?? { y: omegaRoofCrown(z, is6x6) - 0.016, z })
+    let owned = !!panelHomes, previous = 0
     const pose = { dy: 0, dz: 0, tilt: 0 }
     apply.push(open => {
       if (open === previous) return
@@ -169,12 +173,27 @@ function collectDistantRoofMotion(root: T.Group, is6x6: boolean) {
         owned = true
       }
       const { position, normal } = o.geometry.attributes
-      for (const [index, vertices] of bays.entries()) {
-        const pivot = pivots[index]
+      if (bays[2].length) {
+        const drop = omegaGlassPose(open).drop / DROP_GLASS
+        for (const v of bays[2]) {
+          const height = T.MathUtils.lerp(v.y, 0.453, drop)
+          position.setXY(v.index, T.MathUtils.lerp(v.x, Math.sign(v.x) * glassX(0.453), drop), height)
+        }
+      }
+      for (const [index, pivot] of pivots.entries()) {
+        const fold = roofSealRetraction(open, index)
         omegaRoofPanelPose(index * 2, open, is6x6, pose)
         const c = Math.cos(pose.tilt), s = Math.sin(pose.tilt)
-        for (const v of vertices) {
-          const y = v.y - pivot.y, z = v.z - pivot.z
+        for (const v of bays[index]) {
+          // Nest the deep side section under the pane before it passes the
+          // next pillar. The spine and distant covers only drop and slide.
+          let height = v.y
+          if (v.foldedY) {
+            const tuck = 0.85 * fold
+            position.setX(v.index, T.MathUtils.lerp(v.x, Math.sign(v.x) * 0.7, tuck))
+            height = T.MathUtils.lerp(v.y, v.foldedY, tuck)
+          }
+          const y = height - pivot.y, z = v.z - pivot.z
           position.setY(v.index, open === 0 ? v.y : pivot.y + pose.dy + c * y - s * z)
           position.setZ(v.index, open === 0 ? v.z : pivot.z + pose.dz + s * y + c * z)
           normal.setY(v.index, open === 0 ? v.ny : c * v.ny - s * v.nz)
@@ -183,7 +202,7 @@ function collectDistantRoofMotion(root: T.Group, is6x6: boolean) {
       }
       position.needsUpdate = true
       normal.needsUpdate = true
-      if (o.geometry.boundingSphere === null) o.geometry.computeBoundingSphere()
+      if (panelHomes || o.geometry.boundingSphere === null) o.geometry.computeBoundingSphere()
     })
   })
   return apply

@@ -34,6 +34,12 @@ export interface SongCircle {
   people?: SongPeople
 }
 
+/** The hearth stays on stage for fire crackle, speech and body language.
+ * Only the visible instruments make music at a Yeti gathering. */
+export function vocalCircle(circle: SongCircle) {
+  return (circle.people ?? YETI).id !== YETI.id && circle.burning && circle.singers.some(s => s.seated)
+}
+
 const NONE: readonly SongCircle[] = []
 const scratch: SingerPose = { singing: 0, pitch: 0, open: 0, part: -1, beat: 0, bar: 0 }
 

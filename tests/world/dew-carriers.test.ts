@@ -17,7 +17,7 @@ it.each([true,false])('binds every level of Fan to an articulated skeleton (mobi
   try {
     const meshes = set.top.children.filter((m): m is T.SkinnedMesh => m instanceof T.SkinnedMesh && m.name.startsWith('Fan 1,'))
     console.log({ mobile, triangles:set.batch.triangles, vertices:meshes.map(m => m.geometry.attributes.position.count),bones:set.batch.bones })
-    expect(meshes.length).toBe(4)
+    expect(meshes).toHaveLength(3)
     const warm = [...set.batch.warmMeshes(new T.PerspectiveCamera())]
       .filter((m): m is T.SkinnedMesh => m instanceof T.SkinnedMesh)
     // WebGPU replaces the index array during upload. The first visible
@@ -25,7 +25,7 @@ it.each([true,false])('binds every level of Fan to an articulated skeleton (mobi
     const layout = (m: T.SkinnedMesh) => Object.entries(m.geometry.attributes)
       .map(([name,a]) => [name,a.itemSize,a.normalized,a.array.constructor.name])
     const slots = warm.map(m=>m.geometry.attributes.skinIndex)
-    expect(new Set(slots).size).toBe(warm.length)
+    expect(warm).toHaveLength(1)
     for (const mesh of meshes) {
       const ready = warm.find(w=>w.material===mesh.material)
       expect(ready?.skeleton.bones.length).toBe(mesh.skeleton.bones.length)
@@ -34,15 +34,18 @@ it.each([true,false])('binds every level of Fan to an articulated skeleton (mobi
       const { position, normal, color, uv } = mesh.geometry.attributes
       for (const attr of [position,normal,color,uv]) expect(attr.array.every(Number.isFinite)).toBe(true)
       const soft = new Set<string>()
+      const glossy = new Set<string>()
       for (let i=0; i<position.count; i++) {
         const slots = slotsOf(mesh,i,true)
         if (slots.length > 1) for (const slot of slots) soft.add(mesh.skeleton.bones[slot].name)
+        if (uv.getX(i)<-2 && uv.getY(i)<0) for (const slot of slots) glossy.add(mesh.skeleton.bones[slot].name)
       }
-      if (mesh.name.endsWith('coat')) {
-        expect(soft.has('neck')).toBe(true)
-        expect(soft.has('elbow')).toBe(true)
-        expect(soft.has('left hind lower')).toBe(true)
-      }
+      expect(soft.has('neck')).toBe(true)
+      expect(soft.has('elbow')).toBe(true)
+      expect(soft.has('left hind lower')).toBe(true)
+      // A socket can wrap below zero. Check the actual joints to
+      // catch a patch of a limb taking on the shell's finish.
+      expect(glossy).toEqual(new Set(mesh===meshes[0] ? ['fan hinge','eyes'] : []))
     }
   } finally { set.dispose() }
 })

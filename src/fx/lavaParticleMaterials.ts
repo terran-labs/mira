@@ -6,11 +6,12 @@
  */
 import * as T from 'three/webgpu'
 import {
-  Fn, If, attribute, cameraPosition, dot, float, floor, fract, inverseSqrt, mix, select, sin, smoothstep, texture, time, uniform, uv, varying, vec2, vec3, vec4,
+  Fn, If, atan, attribute, cameraPosition, cameraViewMatrix, cos, dot, float, floor, fract, inverseSqrt, mix, select, sin, smoothstep, texture, time, uniform, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import { NO_BED } from '../world/water/bed'
 import { applyFireBlend, fireNoise, fireRamp, uprightQuad } from '../vehicles/effects/sprites'
 import { vertexStageOnly } from '../vehicles/effects/vertexStage'
+import { fireBlackbodyActiveNode, sparkStreakConservationNode } from './blackbody'
 import { fireLookNodes, flameWisp, wispOutput } from './material'
 import { createSoftDepthTexture, particleLightingNodes, softParticleDepthFactor } from './softDepth'
 import { hotExposureNode } from '../vehicles/skins/hotExposure'
@@ -443,7 +444,67 @@ function buildEmbersMaterial(): T.SpriteNodeMaterial {
     const ventSz = float(0.1).add(slotC.x.mul(0.13)).mul(L.emberSize).mul(emberVert.w.greaterThan(0.001).select(1, 0))
     const ambSz = select(isEmber, float(0.1).add(slotA.y.mul(0.14)), float(0.08).add(slotA.y.mul(0.08))).mul(L.emberSize).mul(emberVert.w.greaterThan(0.02).select(1, 0))
     return select(isVent, ventSz, ambSz)
-  })()
+  })().toVar()
+
+  // Analytical instantaneous 3D velocity for energy-conserving motion-blurred spark streaks (#1577).
+  const bbOn = fireBlackbodyActiveNode()
+  const emberFlight = Fn(() => {
+    const vel = vec3(0, 0, 0).toVar()
+    const w = emberVert.w.toVar()
+    If(bbOn.greaterThan(0.5).and(w.greaterThan(0.001)), () => {
+      If(u.mode.lessThan(0.5), () => {
+        const birth = slotA.w, radius = slotB.x, heightArg = slotB.y
+        const randX = slotB.w, randY = slotC.x
+        const thrown = randY.lessThan(0.6).toVar()
+        const lifetime = select(thrown, float(1.2).add(randX.mul(1.2)), float(3).add(randX.mul(2))).toVar()
+        const phase = u.clock.sub(birth).div(lifetime).add(randX.mul(5.7)).toVar()
+        const age = fract(phase).toVar(), turn = floor(phase).toVar(), seconds = age.mul(lifetime).toVar()
+        const own = fract(sin(vec2(turn.mul(12.9898).add(randX.mul(78.233)), turn.mul(39.346).add(randY.mul(11.135)))).mul(43758.5453)).toVar()
+        const angle = own.x.mul(Math.PI * 2).toVar()
+        const tall = u.tall.mul(heightArg).toVar()
+        If(thrown, () => {
+          const launch = tall.mul(float(0.2).add(own.y.mul(0.32))).mul(19.6).sqrt()
+          const vy = launch.sub(seconds.mul(9.8))
+          const vRad = float(0.6).add(own.y.mul(1.6))
+          vel.assign(vec3(angle.cos().mul(vRad).add(u.wind.x.mul(0.25)), vy, angle.sin().mul(vRad).add(u.wind.y.mul(0.25))))
+        }).Else(() => {
+          const vy = float(1.7).mul(float(1).sub(age).max(0.01).pow(0.7)).mul(tall).mul(float(0.6).add(own.y.mul(0.5))).div(lifetime)
+          const vRad = radius.mul(1.5).div(lifetime)
+          const wx = cos(u.clock.mul(1.7).add(randX.mul(40))).mul(1.7).mul(age)
+          const wz = cos(u.clock.mul(1.3).add(randY.mul(40))).mul(1.3).mul(age)
+          vel.assign(vec3(angle.cos().mul(vRad).add(u.wind.x.mul(0.9)).add(wx), vy, angle.sin().mul(vRad).add(u.wind.y.mul(0.9)).add(wz)))
+        })
+      }).ElseIf(w.greaterThan(0.02), () => {
+        const seed = slotA
+        const isEmber = seed.w.greaterThanEqual(AMBIENT_KIND.line).and(seed.w.lessThan(AMBIENT_KIND.ember))
+        const life = select(isEmber, float(3).add(seed.z.mul(2.5)), float(0.9).add(seed.z.mul(0.7))).toVar()
+        const { age, own } = lifeCycle(life)
+        If(isEmber, () => {
+          const vy = float(1.6).mul(float(1).sub(age).max(0.01).pow(0.6)).mul(float(3.5).add(seed.z.mul(8))).mul(u.tall).div(life)
+          const cx = cos(time.mul(1.7).add(seed.x.mul(40))).mul(1.87).mul(age)
+          const cz = cos(time.mul(1.3).add(seed.y.mul(40))).mul(1.43).mul(age)
+          vel.assign(vec3(u.wind.x.mul(0.6).add(cx), vy, u.wind.y.mul(0.6).add(cz)))
+        }).Else(() => {
+          const throwUp = seed.z.mul(2.6).add(1.6)
+          const sparkT = age.mul(life)
+          const vy = throwUp.sub(sparkT.mul(9.8))
+          const vx = own.x.sub(0.5).mul(2.6).div(life)
+          const vz = own.y.sub(0.5).mul(2.6).div(life)
+          vel.assign(vec3(vx, vy, vz))
+        })
+      })
+    })
+    return cameraViewMatrix.mul(vec4(vel, 0)).xy
+  })().toVar()
+
+  // Returns vec3(widthScale, aspect, energyScale): strictly (1, 1, 1) when legacy mode is active.
+  const emberStreak = Fn(() => {
+    const out = vec3(1, 1, 1).toVar()
+    If(bbOn.greaterThan(0.5).and(emberSize.greaterThan(1e-4)), () => {
+      out.assign(sparkStreakConservationNode(emberFlight.length(), emberSize, 0.045))
+    })
+    return out
+  })().toVar()
 
   const emberShadeVert = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
@@ -454,7 +515,7 @@ function buildEmbersMaterial(): T.SpriteNodeMaterial {
         const lifetime = select(randY.lessThan(0.6), float(1.2).add(randX.mul(1.2)), float(3).add(randX.mul(2))).toVar()
         const age = fract(u.clock.sub(birth).div(lifetime).add(randX.mul(5.7))).toVar()
         const flicker = sin(age.mul(lifetime).mul(27).add(randX.mul(60))).mul(0.22).add(0.78)
-        const col = fireRamp(mix(float(1), float(0.2), age)).mul(flicker).mul(hot).mul(L.emberLight).mul(1.5)
+        const col = fireRamp(mix(float(1), float(0.2), age)).mul(flicker).mul(hot).mul(L.emberLight).mul(1.5).mul(emberStreak.z)
         out.assign(vec4(col, w))
       })
     }).Else(() => {
@@ -467,7 +528,7 @@ function buildEmbersMaterial(): T.SpriteNodeMaterial {
         If(age.lessThan(0.1), () => { fade.assign(hermite(age, 0, 10)) })
           .ElseIf(age.greaterThan(0.6), () => { fade.assign(invHermite(age, 0.6, 2.5)) })
         const flicker = sin(age.mul(life).mul(27).add(seed.x.mul(60))).mul(0.22).add(0.78)
-        const col = fireRamp(mix(float(1), float(0.2), age)).mul(flicker).mul(u.dim).mul(L.emberLight).mul(1.5)
+        const col = fireRamp(mix(float(1), float(0.2), age)).mul(flicker).mul(u.dim).mul(L.emberLight).mul(1.5).mul(emberStreak.z)
         out.assign(vec4(col, fade.mul(w)))
       })
     })
@@ -476,7 +537,14 @@ function buildEmbersMaterial(): T.SpriteNodeMaterial {
 
   const sprite = new T.SpriteNodeMaterial({ name: 'lava-embers', transparent: true, depthWrite: false, blending: T.AdditiveBlending })
   sprite.positionNode = vertexStageOnly(emberVert.xyz, vec3(0))
-  sprite.scaleNode = vertexStageOnly(vec2(emberSize, emberSize), vec2(0))
+  sprite.scaleNode = vertexStageOnly(vec2(emberSize.mul(emberStreak.x), emberSize.mul(emberStreak.y)), vec2(0))
+  sprite.rotationNode = vertexStageOnly(Fn(() => {
+    const rot = float(0).toVar()
+    If(bbOn.greaterThan(0.5).and(emberStreak.y.greaterThan(1.02)), () => {
+      rot.assign(atan(emberFlight.y, emberFlight.x.add(1e-5)).sub(Math.PI / 2))
+    })
+    return rot
+  })(), float(0))
   const vEmber = varying(emberShadeVert, 'vLavaEmber')
   const emberDepthTex = createSoftDepthTexture()
   const ep = uv().mul(2).sub(1).toVar()

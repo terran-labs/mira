@@ -623,7 +623,7 @@ const STAGES = {
         if (i === 3) h.key('Digit4', false)
         // Hold KeyL briefly to attach hook, then release so the cord stays stretched ~16-24 m instead of reeling to 4 m.
         h.key('KeyL', i >= 4 && i < 16)
-        h.key('KeyV', i >= 20 && i < 40)
+        h.key('KeyX', i >= 20 && i < 40 && window.miraNet.gear.current === 'bungee' && window.miraNet.bungee.attached)
         if (i === 16) {
           if (s.params.get('bots.canDrive')) s.params.set('bots.canDrive', true)
           if (s.params.get('bots.tagBeams')) s.params.set('bots.tagBeams', true)

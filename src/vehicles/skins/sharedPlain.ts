@@ -279,7 +279,7 @@ export function applySharedPlainShowroom(root: T.Object3D, options: { metallicPa
       }
       const surfaces = mergedSurfaces.get(source)
       if (source instanceof T.MeshStandardNodeMaterial && surfaces) {
-        if (surfaces.length <= PALETTE_SLOTS && !source.transparent && !source.flatShading) {
+        if (!source.vertexColors && surfaces.length <= PALETTE_SLOTS && !source.transparent && !source.flatShading) {
           const material = sharedPaletteMaterial(source.side)
           bindPackedSources(object, material, surfaces)
           object.material = material

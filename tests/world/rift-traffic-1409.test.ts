@@ -1,0 +1,165 @@
+import { describe, expect, it } from 'vitest'
+import { Lane } from '../../src/world/riftTraffic/motion'
+import { circuit, separated } from '../../src/world/riftTraffic/tracks'
+import { PerspectiveCamera, Scene } from 'three/webgpu'
+import { createWorld, initPhysics } from '../../src/core/physics'
+import { together } from '../../src/world/riftTraffic/colony'
+import { setWorldVehicles, type WorldPerson } from '../../src/world/people'
+import { portCollision } from '../../src/world/spaceport/collision'
+import { canonical, portSite } from '../../src/world/spaceport/site'
+import { Mesh } from 'three/webgpu'
+import { SpaceBaseSystem } from '../../src/world/architecture/SpaceBaseSystem'
+import { makeTown } from '../../src/world/architecture/riftColony'
+import { lookout, townCircuit } from '../../src/world/riftTraffic/tour'
+import { townRoutes } from '../../src/world/architecture/riftColony/roads'
+import { wrapDelta } from '../../shared/wrap'
+import { LOOK_MARS } from '../../src/world/terrain/marsRegolith'
+import type { HeightSampler } from '../../src/world/terrain/sampler'
+
+const line=Array.from({length:201},(_,i)=>({x:i*5,z:0}))
+const path=circuit(line)
+const lane=new Lane({...path,town:{...line[0],y:0,yaw:Math.PI/2},townPad:{x:120,y:0,z:32},port:{...line[200],y:0},
+  townStop:path.town,portStop:path.port,rocks:[]})
+
+describe('Rift roads',()=>{
+  it('leaves the opposite lane, parked truck and lookout turn clear on a canyon return trip',()=>{
+    const streets=townRoutes(lane.plan.town,{heightAt:()=>0})
+    const course=townCircuit(lane.plan,streets,2048)
+    expect(separated(course.points,2048)).toBe(true)
+    const loop=new Lane(lane.plan,course,2048)
+    const spiral=new Lane(lane.plan,lookout(streets),2048)
+    const rear=[course.bay!]
+    for(let i=-24;i<=24;i++)rear.push(spiral.sample(i))
+    const diameter=2*Math.hypot(2.8,1.06)
+    let gap=Infinity
+    for(let s=loop.at[course.townStop];s<loop.length;s+=.25){
+      const p=loop.sample(s)
+      for(const q of rear)gap=Math.min(gap,Math.hypot(p.x-q.x,p.z-q.z))
+    }
+    expect(gap).toBeGreaterThan(diameter)
+  })
+
+  it('keeps heading and speed across the map edge and the end of a lap',()=>{
+    // A road around the planet crosses the seam once per lap. The final
+    // point belongs to a different copy of the map from the first one.
+    const points=[0, 500, 1000, -900, -500].map(x=>({x,z:0}))
+    const circuit=new Lane(lane.plan,{points,townStop:1,portStop:3},2048)
+    expect(circuit.length).toBe(2048)
+    for(const edge of [1024,circuit.length]){
+      const before=circuit.pose(edge-.1,()=>0)
+      const after=circuit.pose(edge+.1,()=>0)
+      expect(wrapDelta(before.x,after.x,2048)).toBeCloseTo(.2)
+      expect(before.dx).toBeCloseTo(1)
+      expect(after.dx).toBeCloseTo(1)
+    }
+  })
+
+  it('leaves room to pass the parked Cyber on the town deck',()=>{
+    const bay=lane.pose(lane.at[path.town],()=>0,true)
+    for(let d=-30;d<=30;d+=.25){
+      const p=lane.sample(lane.at[path.town]+d)
+      expect(Math.hypot(p.x-bay.x,p.z-bay.z)).toBeGreaterThan(2*Math.hypot(2.8,1.06))
+    }
+  })
+})
+
+it('borrows base materials before any base is built and follows the correct level of the spiral',async()=>{
+  await initPhysics()
+  const world=createWorld(0), scene=new Scene(), camera=new PerspectiveCamera()
+  const ground={data:{seed:1,size:2048,cell:4,settings:{look:LOOK_MARS},spaceBases:[]},heightAt:()=>0} as unknown as HeightSampler
+  const bases=new SpaceBaseSystem(scene,world,ground,camera,false,true)
+  const materials=bases.colonyMaterials
+  const released:string[]=[]
+  for(const [name,material] of Object.entries(materials)){
+    material.addEventListener('dispose',()=>released.push(name))
+  }
+  try {
+    const town=await makeTown({game:{scene,camera,world},ground,plan:lane.plan,materials,staged:true},()=>false)
+    if (!town) throw new Error('Town construction stopped on an active world')
+    try {
+      const active=()=>{
+        let count=0
+        world.forEachCollider(c=>{if(c.isEnabled())count++})
+        return count
+      }
+      expect(active()).toBe(0)
+      expect(scene.getObjectByName('Spoketown')?.visible).toBe(false)
+      // The first row of houses lies at local (21,58), turned by the town yaw.
+      const lot = { id: 0, x: 58, y: 1, z: -21, radius: 3 }
+      const site = portSite(lane.plan.port, 0, 2048, lane.plan.townPad, 125)
+      const pad = canonical(site,site.pads[0])
+      const remote = { id: 7, ...pad, x: pad.x-2048, y: pad.y+1, radius: 3 }
+      const cars: WorldPerson[] = [lot,remote]
+      const port = portCollision(world,site,true)
+      const group = together([town,{
+        occupied: port.occupied, stand: port.stand, fixedUpdate(){}, draw(){}, meshes:()=>[], dispose:port.dispose,
+      }])
+      setWorldVehicles(()=>cars)
+      try {
+        group.stand!(true)
+        expect(group.waiting).toBe(true)
+        expect(active()).toBe(0)
+        cars.pop()
+        group.stand!(true)
+        expect(active()).toBeGreaterThan(0)
+        expect(group.waiting).toBe(true)
+        expect(scene.getObjectByName('Spoketown')?.visible).toBe(false)
+        cars.length=0
+        group.stand!(true)
+        expect(group.waiting).toBe(false)
+      } finally {
+        setWorldVehicles(()=>[])
+        port.dispose()
+      }
+      expect(active()).toBeGreaterThan(0)
+      expect(scene.getObjectByName('Spoketown')?.visible).toBe(true)
+      const used=[...town.meshes()].map(m=>m.material)
+      expect(used).toContain(materials.solid)
+      expect(used).toContain(materials.glass)
+      const [garden]=town.farGroups()
+      const here=lane.plan.town
+      expect(garden.unseenFrom([here])).toBe(false)
+      expect(garden.unseenFrom([{...here,x:here.x+2048}])).toBe(false)
+      expect(garden.unseenFrom([{...here,x:here.x+900}])).toBe(true)
+      const queued=garden.leave(()=>()=>{})
+      expect(queued.length).toBeGreaterThan(0)
+      expect(queued.every(mesh=>mesh.material!==materials.glass&&mesh.material!==materials.solid)).toBe(true)
+      const hill=new Lane(lane.plan,lookout(town.roads),2048)
+      let previous=hill.pose(0,(x,z,y)=>town.roadHeight(x,z,y)??0)
+      for(let i=1;i<hill.length;i++){
+        const p=hill.sample(i), y=town.roadHeight(p.x,p.z,p.y)
+        expect(y).toBeDefined()
+        const vehicle=hill.pose(i,(x,z,level)=>town.roadHeight(x,z,level)??0)
+        expect(Math.abs(vehicle.y-previous.y)).toBeLessThan(1)
+        previous=vehicle
+      }
+    } finally { town.dispose() }
+    expect(world.colliders.len()).toBe(0)
+    expect(released).toEqual([])
+    expect(scene.getObjectByName('Spoketown')).toBeUndefined()
+  } finally {
+    bases.dispose()
+    world.free()
+  }
+  expect(released.sort()).toEqual(['glass','solid'])
+})
+
+it('prepares every site mesh and advances both sites before releasing them on departure',()=>{
+  const seen:string[]=[]
+  function site(name:string) {
+    const mesh=new Mesh()
+    mesh.name=name
+    return {
+      fixedUpdate:(dt:number)=>seen.push(name+' physics '+dt),
+      draw:(dt:number)=>seen.push(name+' draw '+dt),
+      meshes:()=>[mesh],
+      dispose:()=>seen.push(name+' removed'),
+    }
+  }
+  const colony=together([site('town'),site('port')])
+  expect([...colony.meshes()].map(m=>m.name)).toEqual(['town','port'])
+  colony.fixedUpdate(.02)
+  colony.draw(.03)
+  colony.dispose()
+  expect(seen).toEqual(['town physics 0.02','port physics 0.02','town draw 0.03','port draw 0.03','port removed','town removed'])
+})

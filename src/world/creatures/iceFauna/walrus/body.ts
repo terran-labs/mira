@@ -127,8 +127,11 @@ function* sculpt(m: Walrus, lod: number, mobile: boolean): Generator<SliceStep, 
     isCalf = age === 2,
     bull = age === 0
   const names = m.bones.map((b) => b.name)
-  const ring = [36, 24, 18, 10][lod],
-    sides = [14, 10, 8, 6][lod]
+  // Keep all 38 adult bristles at every distance. Spend fewer phone
+  // triangles on the broad trunk and paddles, then on subpixel eye detail.
+  const farPhone = mobile && lod === 3
+  const ring = mobile ? [20, 14, 8][lod - 1] : [36, 24, 18, 10][lod],
+    sides = farPhone ? 4 : [14, 10, 8, 6][lod]
   const h = (x: number) => mix(face, girth, ease(0.38, 1.14, x))
   const verts: T.Vector3[] = [],
     weights: number[] = [],
@@ -249,7 +252,7 @@ function* sculpt(m: Walrus, lod: number, mobile: boolean): Generator<SliceStep, 
     seal(last, st)
   }
   // Lobed cross sections let the shoulders crease around the arm instead of around the mesh.
-  const nr = [66, 40, 29, 17][lod]
+  const nr = farPhone ? 13 : [66, 40, 29, 17][lod]
   let last: number[] = []
   for (let i = 0; i <= nr; i++) {
     if (i % 7 === 0) yield
@@ -287,8 +290,8 @@ function* sculpt(m: Walrus, lod: number, mobile: boolean): Generator<SliceStep, 
   const head = fix('head')
   const lipw = (a: number, t: number) =>
     pair('head', 'lip' + (a < 0 ? -1 : 1), 0.64 * ease(0.1, 0.64, abs(a)) * ease(0.45, -0.4, t))
-  const pc = [36, 24, 16, 12][lod],
-    pr = [9, 7, 5, 4][lod]
+  const pc = farPhone ? 8 : [36, 24, 16, 12][lod],
+    pr = farPhone ? 3 : [9, 7, 5, 4][lod]
   yield
   const base = vtx(pad(0, 0), head)
   for (let j = 1; j <= pr; j++) {
@@ -327,8 +330,8 @@ function* sculpt(m: Walrus, lod: number, mobile: boolean): Generator<SliceStep, 
       wide.clone().multiplyScalar(0.028 * face),
       9,
       head,
-      [10, 8, 6, 5][lod],
-      4,
+      farPhone ? 4 : [10, 8, 6, 5][lod],
+      farPhone ? 3 : 4,
     )
     oval(
       o.clone().addScaledVector(n, 0.014),
@@ -364,7 +367,7 @@ function* sculpt(m: Walrus, lod: number, mobile: boolean): Generator<SliceStep, 
       dark.clone().multiplyScalar(0.021 * face),
       2,
       eyeW,
-      [14, 10, 8, 6][lod],
+      sides,
       [7, 5, 4, 3][lod],
     )
     {
@@ -374,7 +377,7 @@ function* sculpt(m: Walrus, lod: number, mobile: boolean): Generator<SliceStep, 
         .addScaledVector(horiz, -radius * 0.26)
       glint.y += 0.34 * radius
       const r = radius * (lod < 2 ? 0.2 : 0.245)
-      sph(...glint.toArray(), r, r, r, 12, eyeW, lod > 1 ? 4 : 6, 3)
+      sph(...glint.toArray(), r, r, r, 12, eyeW, lod > 1 ? 4 : 6, farPhone ? 2 : 3)
     }
     // Both adult sexes have downward swept tusks. The tips are blunt.
     if (!isCalf) {
@@ -483,8 +486,8 @@ function* sculpt(m: Walrus, lod: number, mobile: boolean): Generator<SliceStep, 
     yield
     const fore = 'fore' + s, palm = 'foreW' + s
     const elbow: T.Vector3 = ids[fore].userData.p
-    const count = [32, 24, 16, 12][lod]
-    const rings = [16, 12, 10, 8][lod]
+    const count = mobile ? [18, 12, 8][lod - 1] : [32, 24, 16, 12][lod]
+    const rings = farPhone ? 5 : [16, 12, 10, 8][lod]
     // The trailing web takes longer to leave the flank. The first ring
     // is inside the barrel, and the last five spread the wrist bend.
     const arc = Array.from({ length: count }, (_, k) => {
@@ -564,8 +567,8 @@ function* sculpt(m: Walrus, lod: number, mobile: boolean): Generator<SliceStep, 
       [1.95, 0.221, 0.015],
       [2, 0.209, 0.003],
     ]
-    const ringsL = [18, 10, 8, 6][lod],
-      depth = [30, 20, 12, 10][lod]
+    const ringsL = farPhone ? 4 : [18, 10, 8, 6][lod],
+      depth = mobile ? [16, 10, 6][lod - 1] : [30, 20, 12, 10][lod]
     const outward = vec(0.38, -0.63, s * 0.84).normalize()
     const anchors = Array.from({ length: depth }, (_, i) => {
       const t = (tau * i) / depth

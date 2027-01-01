@@ -1,5 +1,6 @@
+import { tmpdir } from 'node:os'
 import {chromium} from 'playwright-core'
-const out='/tmp/syn3h-vehicles2/showroom',tag=process.argv[2]??'a',tiers=(process.argv[3]??'3').split(',').map(Number)
+const out=`${tmpdir()}/syn3h-vehicles2/showroom`,tag=process.argv[2]??'a',tiers=(process.argv[3]??'3').split(',').map(Number)
 const browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=metal','--ignore-gpu-blocklist']})
 try{
  const page=await browser.newPage({viewport:{width:1600,height:1000}}),errors=[]

@@ -84,7 +84,9 @@ describe('Thin moving wildlife beside a stationary camera (#1307)', () => {
     // Colour, depth and history. No wildlife sampler or extra neighbour fetch.
     expect(shader.match(/:\s*texture_|uniform\s+(?:\w+\s+)?sampler2D\b/g)).toHaveLength(3)
     expect(shader.match(/:\s*sampler\b/g)?.length ?? 0).toBeLessThanOrEqual(2)
-    expect(shader.match(/\b(?:textureLoad|texelFetch)\(/g)).toHaveLength(5)
+    // Only depth is read by whole coarse pixels. Colour read that way gives all output pixels in one coarse pixel the
+    // same range, and whatever moves by itself gets stepped edges and broken lines (#1552).
+    expect(shader.match(/\b(?:textureLoad|texelFetch)\(/g)).toHaveLength(1)
     // The override must be conditional. All ordinary coverage, including zero,
     // must retain exactly the preceding temporal result.
     const reads = (condition: string) => [...new Set(condition.match(/\w+\.[wa]\b/g))]

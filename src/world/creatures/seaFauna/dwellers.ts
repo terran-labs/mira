@@ -48,9 +48,13 @@ export const OCTOPUSES = 2
 export const EEL_COLONIES = 3
 export const EELS_IN_COLONY = 36
 
-/** Distances (metres, before fauna.range) each is drawn near, middle, and at all. */
-const OCTOPUS_NEAR = 5, OCTOPUS_MID = 15, OCTOPUS_FAR = 70
-const EEL_NEAR = 7, EEL_MID = 20, EEL_FAR = 60
+/** Distances (metres, before fauna.range) each is drawn near, middle, and at all (#1738). */
+export const OCTOPUS_NEAR = 18
+const OCTOPUS_MID = 34
+export const OCTOPUS_FAR = 70
+export const EEL_NEAR = 16
+const EEL_MID = 34
+export const EEL_FAR = 60
 
 /** How far off the bed an octopus carries itself on its round. */
 const OCTOPUS_HOVER = 0.06
@@ -150,9 +154,10 @@ export function colonyEels(seed: number): Eel[] {
 /** A passing hull lowers only the eels beneath it. Further out they lean
  * into the sight of it, then go back to facing the current. Blend the
  * sideways pulls so exchanging the nearest two visitors never flips a head. */
-export function eelResponse(x: number, y: number, z: number, yaw: number, bodies: readonly SwimBody[]) {
+export function eelResponse(x: number, y: number, z: number, yaw: number, bodies: readonly SwimBody[], out?: { up: number; yaw: number }) {
   let up = 1, pull = 0, weight = 0
-  for (const body of bodies) {
+  for (let i = 0; i < bodies.length; i++) {
+    const body = bodies[i]
     const dx = body.x - x, dy = body.y - y, dz = body.z - z
     const d = Math.sqrt(dx*dx + dy*dy + dz*dz) - body.radius
     if (d >= EEL_NOTICE) continue
@@ -163,8 +168,11 @@ export function eelResponse(x: number, y: number, z: number, yaw: number, bodies
     pull += interest * side / Math.max(.1, Math.sqrt(dx*dx + dz*dz))
     weight += interest
   }
-  return { up, yaw: yaw + (25*Math.PI/180) * pull / Math.max(1, weight) }
+  const nextYaw = yaw + (25*Math.PI/180) * pull / Math.max(1, weight)
+  if (out) { out.up = up; out.yaw = nextYaw; return out }
+  return { up, yaw: nextYaw }
 }
+const eelOut = { up: 1, yaw: 0 }
 
 // ---------------------------------------------------------------------------------------
 // The set
@@ -247,6 +255,8 @@ export class ReefDwellers {
   private sand: Float32Array[] = []
   private readonly markings: THREE.DataTexture
   private readonly shade: GroundShade
+  private shadeDirty = false
+  private readonly nearBodies: SwimBody[] = []
   private bedX = 0
   private bedZ = 0
 
@@ -342,34 +352,59 @@ export class ReefDwellers {
   update(t: number, dt: number, plans: DwellerPlans, view: DwellerView, bodies: readonly SwimBody[],
     crowd: readonly WorldPerson[], drivers: readonly WorldPerson[] = crowd): void {
     this.settle(plans)
-    const sea = plans.bed, size = view.size, reach = view.reach
-    const wrapX = (x: number): number => x + Math.round((view.x - x) / size) * size
-    const wrapZ = (z: number): number => z + Math.round((view.z - z) / size) * size
-    const far2 = (x: number, y: number, z: number): number => (x - view.x) ** 2 + (y - view.y) ** 2 + (z - view.z) ** 2
+    const sea = plans.bed, size = view.size, invSize = 1 / size, reach = view.reach
+    const vx = view.x, vy = view.y, vz = view.z
+    const octFar2 = (OCTOPUS_FAR * reach) ** 2
+    const octMid2 = (OCTOPUS_MID * reach) ** 2
+    const octNear2 = (OCTOPUS_NEAR * reach) ** 2
 
-    this.shade.begin()
+    let anyOctopus = false
+    if (this.shadeDirty) this.shade.begin()
+    let shadeBegun = this.shadeDirty
     for (let i = 0; i < this.octopuses.length; i++) {
       const o = this.octopuses[i], d = plans.octopuses.dwellers[i]
       if (!d || !(reach > 0)) {
-        o.root.visible = o.den.visible = false
-        this.layShade(i, o)
+        if (o.root.visible || o.den.visible) {
+          o.root.visible = o.den.visible = false
+          if (!shadeBegun) { this.shade.begin(); shadeBegun = true }
+          this.layShade(i, o)
+        } else if (shadeBegun) {
+          this.layShade(i, o)
+        }
         continue
       }
-      const denX = wrapX(d.x), denZ = wrapZ(d.z)
-      const d2 = far2(denX, d.y, denZ)
-      o.root.visible = o.den.visible = d2 < (OCTOPUS_FAR * reach) ** 2
-      if (!o.root.visible) {
+      const denX = d.x + Math.round((vx - d.x) * invSize) * size
+      const denZ = d.z + Math.round((vz - d.z) * invSize) * size
+      const dxE = denX - vx, dyE = d.y - vy, dzE = denZ - vz
+      const d2 = dxE * dxE + dyE * dyE + dzE * dzE
+      const visible = d2 < octFar2
+      o.root.visible = o.den.visible = visible
+      if (!visible) {
         o.root.position.set(denX, d.y, denZ)
         o.shy = 0; o.slot = -1
-        this.layShade(i, o)
+        if (shadeBegun) this.layShade(i, o)
         // Spare the bed samples while the whole room is away from this den.
-        if (!o.joints.head.userData.octopusBlush && !drivers.some(v =>
-          Math.hypot(wrapCoord(v.x - d.x, size), wrapCoord(v.z - d.z, size)) < OCTOPUS_FAR + (v.radius ?? 0))) continue
+        if (!o.joints.head.userData.octopusBlush) {
+          let nearDriver = false
+          for (let j = 0; j < drivers.length; j++) {
+            const v = drivers[j]
+            const lim = OCTOPUS_FAR + (v.radius ?? 0)
+            const ddx = wrapCoord(v.x - d.x, size), ddz = wrapCoord(v.z - d.z, size)
+            if (ddx * ddx + ddz * ddz < lim * lim) { nearDriver = true; break }
+          }
+          if (!nearDriver) continue
+        }
       }
       const pose = dwellerPose(d, sea, OCTOPUS_HOVER, t, o.pose)
       if (dt > 0) blush(o, pose, size, drivers, dt)
-      if (!o.root.visible) continue
-      const level = d2 > (OCTOPUS_MID * reach) ** 2 ? 2 : d2 > (OCTOPUS_NEAR * reach) ** 2 ? 1 : 0
+      if (!visible) continue
+      anyOctopus = true
+      if (!shadeBegun) {
+        this.shade.begin()
+        shadeBegun = true
+        for (let prev = 0; prev < i; prev++) this.layShade(prev, this.octopuses[prev])
+      }
+      const level = d2 > octMid2 ? 2 : d2 > octNear2 ? 1 : 0
       o.root.userData.level = o.den.userData.level = level
       o.den.position.set(denX, d.y, denZ)
       // The octopus needs its den's heading even before the deferred sculpt.
@@ -390,7 +425,8 @@ export class ReefDwellers {
       const own = smooth(away * 2.5), denYaw = o.den.rotation.y
       const hx = lerp(Math.cos(denYaw), -pose.hx, own), hz = lerp(-Math.sin(denYaw), -pose.hz, own)
       if (hx * hx + hz * hz > 1e-6) pose.yaw = Math.atan2(-hz, hx)
-      o.x = wrapX(pose.x); o.z = wrapZ(pose.z)
+      o.x = pose.x + Math.round((vx - pose.x) * invSize) * size
+      o.z = pose.z + Math.round((vz - pose.z) * invSize) * size
 
       // Keep the same arm until it settles, even if two visitors cross paths.
       const slot = Math.floor(t/13)
@@ -419,28 +455,48 @@ export class ReefDwellers {
       if (dt > 0) o.rust += (stain - o.rust) * (1 - Math.exp(-Math.min(dt,.25)/3))
       this.tint(o, level, o.rust)
     }
-    this.shade.end()
+    if (shadeBegun) this.shade.end()
+    this.shadeDirty = anyOctopus
 
     this.drawn = 0
     for (const level of this.eelLevels) level.count = 0
+    const eelFar2 = (EEL_FAR * reach) ** 2
+    const eelMid2 = (EEL_MID * reach) ** 2
+    const eelNear2 = (EEL_NEAR * reach) ** 2
+    const nearBodies = this.nearBodies
     if (reach > 0) for (let c = 0; c < EEL_COLONIES; c++) {
       const d = plans.eels.dwellers[c]
       if (!d) continue
-      const cx = wrapX(d.x), cz = wrapZ(d.z)
-      const d2 = far2(cx, d.y, cz)
-      if (d2 > (EEL_FAR * reach) ** 2) continue
-      const level = this.eelLevels[d2 > (EEL_MID * reach) ** 2 ? 2 : d2 > (EEL_NEAR * reach) ** 2 ? 1 : 0]
+      const cx = d.x + Math.round((vx - d.x) * invSize) * size
+      const cz = d.z + Math.round((vz - d.z) * invSize) * size
+      const dxE = cx - vx, dyE = d.y - vy, dzE = cz - vz
+      const d2 = dxE * dxE + dyE * dyE + dzE * dzE
+      if (d2 > eelFar2) continue
+      const level = this.eelLevels[d2 > eelMid2 ? 2 : d2 > eelNear2 ? 1 : 0]
       const eels = this.colonies[c]
+      nearBodies.length = 0
+      for (let b = 0; b < bodies.length; b++) {
+        const body = bodies[b]
+        const reachB = COLONY_RADIUS + EEL_NOTICE + body.radius
+        const bx = body.x - cx, bz = body.z - cz
+        if (bx * bx + bz * bz < reachB * reachB) nearBodies.push(body)
+      }
+      const hasBodies = nearBodies.length > 0
       // The whole colony faces into one current, which swings slowly.
       const current = TAU * draw(d.seed, 0, 76) + 0.35 * Math.sin(t * 0.05 + d.seed)
       const at = level.at.array as Float32Array, ps = level.pose.array as Float32Array
-      for (const eel of eels) {
+      for (let eIdx = 0; eIdx < eels.length; eIdx++) {
+        const eel = eels[eIdx]
         const x = cx + eel.dx, z = cz + eel.dz
         const y = eel.y
         const phase = TAU * eel.phase
         // Feeding, an eel sways and reaches up and down a little on its own time.
         const facing = current + .1 * Math.sin(t * .45 + phase * 3)
-        const { up, yaw } = eelResponse(x, y, z, facing, bodies)
+        let up = 1, yaw = facing
+        if (hasBodies) {
+          const r = eelResponse(x, y, z, facing, nearBodies, eelOut)
+          up = r.up; yaw = r.yaw
+        }
         const out = up * (0.84 + 0.16 * Math.sin(t * 0.6 + phase))
         const k = level.count++ * 4
         // The mouth of the burrow sits just under the sand so no foot of the body shows floating.

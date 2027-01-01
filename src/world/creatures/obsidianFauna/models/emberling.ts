@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { drain, type SliceStep } from '../../../../core/sliced'
 import { Sculpt, color, joint, mix, sides, smooth, type Coat, type Paint, type Socket } from '../../worldFauna/sculpt'
 import { solveLimb, standLeg, type CreatureRig } from '../../rig'
 import { strand, fixed } from '../../worldFauna/skin'
@@ -44,7 +45,17 @@ export function sculptPart(ctx: Coat, parent: THREE.Group, name: string,
   return anchor
 }
 
-export const emberling: EmberlingBuilder = (ctx, root, legs, hipHeight, variant) => {
+export const emberling: EmberlingBuilder = (ctx, root, legs, hipHeight, variant) =>
+  drain(emberlingSteps(ctx, root, legs, hipHeight, variant))
+
+/** `emberling`, a piece at a time so deferred Fire builds stay within a 4 ms slice (#1512). */
+export function* emberlingSteps(
+  ctx: Parameters<EmberlingBuilder>[0],
+  root: Parameters<EmberlingBuilder>[1],
+  legs: Parameters<EmberlingBuilder>[2],
+  hipHeight: Parameters<EmberlingBuilder>[3],
+  variant: Parameters<EmberlingBuilder>[4],
+): Generator<SliceStep, ReturnType<EmberlingBuilder>> {
   const trunk = joint(root,'Emberling trunk',0,hipHeight)
   const torso = joint(trunk,'Torso',0,-hipHeight)
   const breast = joint(torso,'Breast',0,.39)
@@ -145,7 +156,9 @@ export const emberling: EmberlingBuilder = (ctx, root, legs, hipHeight, variant)
       return p.x>.25 ? .007 : .014+.009*random()
     },
   })
-  feathers.finish(false,(g,level) => { comb(g,level) })
+  yield
+  yield* feathers.finishSteps(false,(g,level) => { comb(g,level) })
+  yield
 
   const brush: Plume[] = [], crown: Plume[] = []
   for (let j=-3;j<=3;j++) {
@@ -168,6 +181,7 @@ export const emberling: EmberlingBuilder = (ctx, root, legs, hipHeight, variant)
     })
     fan(ctx,root,arm,primaries,s)
   }
+  yield
 
   const skull = fixed(root,head)
   const face = new Sculpt(ctx,head,'Cheeks and lids',false,skull)
@@ -192,8 +206,9 @@ export const emberling: EmberlingBuilder = (ctx, root, legs, hipHeight, variant)
   face.over(fixed(root,jaw))
   face.loft([[.033,-.023,0,.01,.025],[.066,-.029,0,.011,.025],[.092,-.02,0,.004,.012]],
     (_p,h)=>mix(coal,smoke,.45-.34*h),{rings:8,steps:2,near:true})
-  face.finish()
-  glass.finish()
+  yield* face.finishSteps()
+  yield
+  yield* glass.finishSteps()
   const a = new THREE.Vector3(.12,.44,0), b = new THREE.Vector3(), delta = new THREE.Vector3()
   const forward = new THREE.Vector3(1,0,0)
   // Turn each tail segment by the difference between these headings.

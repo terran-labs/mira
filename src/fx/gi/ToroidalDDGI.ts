@@ -8,7 +8,8 @@
  *  - Toroidal integer cell scrolling with exact world-wrap seam compensation (zero pop while driving across
  *    multi-km worlds or crossing 2048 m wrap seams)
  *  - Prioritized dirty-plane FIFO + round-robin scheduler (newly scrolled boundary planes update first with
- *    hysteresis reset; steady-state probes blend smoothly with temporal hysteresis 0.90..0.95)
+ *    hysteresis reset; steady-state probes blend smoothly with temporal hysteresis 0.90..0.95), on a clock of its own:
+ *    the same turns a second at any frame rate, and a new trace only every few turns (#1579, `takeTurns`)
  *  - Shared per-frame Shoemake/Arvo SO(3) rotated golden-angle Fibonacci sphere directions + precomputed
  *    per-frame octahedral cosine/Chebyshev weight tables (so 40 probes x 64 rays runs in <0.7 ms CPU)
  *  - Outdoor scene proxy sources:
@@ -51,6 +52,28 @@ export const DDGI_NEAR_BUDGET_PROBES = 20
 export const DDGI_FAR_BUDGET_PROBES = 12
 export const DDGI_MAX_PROBES_PER_FRAME = DDGI_NEAR_BUDGET_PROBES + DDGI_FAR_BUDGET_PROBES // 32
 export const DDGI_RAYS_PER_PROBE = 48
+/**
+ * The probes' clock (#1579). Every probe takes its turn at the pace a 60 Hz screen always gave it, whatever the frame rate,
+ * and every turn blends it towards the last light traced for it. Only every third turn traces anew: tracing is four fifths of
+ * the cost, and the blend, the part a player sees move, keeps its small steps.
+ */
+const TURN_HZ = 60
+const TRACE_EVERY = 3
+/** Once nothing that lights a probe has changed for a while, its traces are averaged, and after enough of them it is traced this rarely. */
+const TRACE_EVERY_SETTLED = 8
+const SETTLED_AFTER_S = 3
+const SETTLED_TRACES = 12
+/** A slower frame than this passes over some turns instead of doing them all at once. */
+const LONGEST_FRAME_S = 1 / 20
+/** The sun's light counts as changed after this share of it, and as suddenly changed at this many shares a second. */
+const SUN_MOVED = 0.01
+const SUN_SUDDEN_PER_S = 0.35
+/** Below this the sun's bounce is nothing a player could see (noon is above 3). */
+const SUN_FLOOR = 0.02
+/** How far new ground may hold the ordinary round back, in turns: about two planes of probes. */
+const NEW_GROUND_DEBT = 144
+/** Floats of light a probe holds: everything after its header. */
+const TRACED_FLOATS = (DDGI_PROBE_STRIDE_VEC4 - DDGI_IRR_OFFSET) * 4
 /** How far a probe looks for what shuts out the sky, metres, near cascade and far. */
 export const DDGI_OCCLUSION_REACH = [8.5, 36] as const
 
@@ -156,6 +179,11 @@ export interface DdgiCascadeState {
   readonly dirtySet: Uint8Array
   rrCursor: number
   lastInvalidatedCount: number
+  /** Turns the clock owes, whole rounds done, turns left that must all trace, and turns the ordinary round may take. */
+  owed: number
+  round: number
+  eager: number
+  room: number
 }
 
 // ---------------------------------------------------------------------------------------
@@ -464,6 +492,18 @@ function raySphereHit(
   return t <= maxT
 }
 
+/** How much of the sun's light bounces: all of it by day, nothing by night. */
+function sunBounce(src: DdgiWorldSource): number {
+  return Math.max(0, Math.min(1, 1 - src.nightLevel * 1.4)) * Math.max(0, Math.min(1, (src.sunDir[1] - 0.02) / 0.16))
+}
+
+/** How far the sun's light has moved from `b` to `a`, as a share of the stronger of the two. */
+function shareMoved(a: Float64Array, b: Float64Array): number {
+  let d = 0, na = 0, nb = 0
+  for (let i = 0; i < 9; i++) { d += (a[i] - b[i]) ** 2; na += a[i] ** 2; nb += b[i] ** 2 }
+  return Math.sqrt(d) / Math.max(SUN_FLOOR, Math.sqrt(Math.max(na, nb)))
+}
+
 export interface ToroidalDdgiOptions {
   readonly nearSpacing?: number
   readonly farSpacing?: number
@@ -602,6 +642,20 @@ export class ToroidalDDGI implements System {
   private readonly distWeightCount = new Uint8Array(DDGI_DIST_RES * DDGI_DIST_RES)
   private readonly octScratch: [number, number] = [0, 0]
 
+  /** The light last traced for each probe, which its turns blend towards, and how many traces are averaged in it (0: none yet). */
+  private traced?: Float32Array
+  private readonly traces = new Uint8Array(DDGI_CASCADE_COUNT * DDGI_PROBES_PER_CASCADE)
+  /** The frame the ray tables were made for: a frame without a trace makes none. */
+  private tablesFor = -1
+  /** Seconds since anything that lights the probes last changed, and what it was then. */
+  private quietFor = 0
+  private readonly sunThen = new Float64Array(9)
+  private readonly sunBefore = new Float64Array(9)
+  private readonly sunNow = new Float64Array(9)
+  private seenThen: number[] = []
+  private seenNow: number[] = []
+  private worldThen: readonly unknown[] = []
+
   constructor(opts: ToroidalDdgiOptions = {}) {
     this.hysteresis = opts.hysteresis ?? 0.91
     this.multiBounceGain = Math.max(0, Math.min(0.75, opts.multiBounceGain ?? 0.55))
@@ -610,8 +664,11 @@ export class ToroidalDDGI implements System {
 
     const nearSp = opts.nearSpacing ?? DDGI_NEAR_SPACING_M
     const farSp = opts.farSpacing ?? DDGI_FAR_SPACING_M
-    const nearBud = Math.max(1, Math.min(DDGI_MAX_PROBES_PER_FRAME, opts.nearBudget ?? DDGI_NEAR_BUDGET_PROBES))
-    const farBud = Math.max(1, Math.min(DDGI_MAX_PROBES_PER_FRAME - nearBud, opts.farBudget ?? DDGI_FAR_BUDGET_PROBES))
+    // Reserve a whole trace for each cascade, even with custom budgets.
+    const budget = (n: number | undefined, fallback: number, max: number) =>
+      Math.max(1, Math.min(max, Number.isFinite(n) ? Math.floor(n!) : fallback))
+    const nearBud = budget(opts.nearBudget, DDGI_NEAR_BUDGET_PROBES, DDGI_MAX_PROBES_PER_FRAME - 1)
+    const farBud = budget(opts.farBudget, DDGI_FAR_BUDGET_PROBES, DDGI_MAX_PROBES_PER_FRAME - nearBud)
 
     this.cascades = [
       this.createCascade(0, nearSp, nearBud),
@@ -634,6 +691,10 @@ export class ToroidalDDGI implements System {
       dirtySet: new Uint8Array(DDGI_PROBES_PER_CASCADE),
       rrCursor: 0,
       lastInvalidatedCount: 0,
+      owed: 0,
+      round: 0,
+      eager: 0,
+      room: 0,
     }
   }
 
@@ -654,7 +715,11 @@ export class ToroidalDDGI implements System {
       c.dirtySet.fill(0)
       c.rrCursor = 0
       c.lastInvalidatedCount = 0
+      c.owed = c.round = c.eager = c.room = 0
     }
+    this.traces.fill(0)
+    this.quietFor = 0
+    this.worldThen = []
     this.prevCamX = NaN
     this.prevCamZ = NaN
     this.needsInitialWarmup = true
@@ -678,10 +743,16 @@ export class ToroidalDDGI implements System {
   }
 
   /** System per-frame hook called by `Game`. */
-  update(_dt: number): void {
+  update(dt: number): void {
     if (this.disposed) return
     if (!ddgiCompiledEnabled() || gfxDdgi.value < 0.5) {
       if (this.tracer || this.build) this.invalidateAll()
+      else if (!this.compute && this.cascades[0].anchorCell) {
+        // The camera and lights can move while GI is off. Refill in nearest order
+        // within the normal budget when the player turns it back on.
+        this.invalidateAll()
+        this.needsInitialWarmup = false
+      }
       ddgiGpuState.global.x = 0
       return
     }
@@ -691,14 +762,14 @@ export class ToroidalDDGI implements System {
       ddgiGpuState.global.x = 0
       return
     }
-    this.step(cam.x, cam.y, cam.z, src)
+    this.step(cam.x, cam.y, cam.z, src, undefined, dt)
   }
 
   /**
    * Advance toroidal scroll, schedule probes, trace rays against `src`, blend octahedral irradiance
    * and Chebyshev distance moments, and update GPU uniforms. Exposed directly for deterministic tests.
    */
-  step(camX: number, camY: number, camZ: number, src: DdgiWorldSource, budgetOverride?: number): DdgiStepStats {
+  step(camX: number, camY: number, camZ: number, src: DdgiWorldSource, budgetOverride?: number, dt = 1 / TURN_HZ): DdgiStepStats {
     const t0 = typeof performance !== 'undefined' ? performance.now() : 0
     this.frameIndex++
 
@@ -735,8 +806,13 @@ export class ToroidalDDGI implements System {
       this.updateCascadeAnchor(this.cascades[ci], camX, camY, camZ)
     }
 
+    // The opt-in triangle tracer (#1429) keeps its fixed number of probes a frame.
+    const paced = budgetOverride === undefined && !this.compute && !this.tracer
+    // An override can recycle a slot without writing a paced blend target.
+    if (budgetOverride !== undefined) this.traces.fill(0)
+
     // Precompute per-frame rotated Fibonacci ray directions & octahedral integration weights ONCE!
-    this.prepareFrameRayTables(this.frameIndex)
+    if (!paced) this.prepareFrameRayTables(this.frameIndex)
 
     // Sync GPU render-group uniforms in L_avg = E / PI units (matching HemisphereLight / PI).
     const c0 = this.cascades[0]
@@ -756,8 +832,10 @@ export class ToroidalDDGI implements System {
 
     // On the very first frame of a freshly loaded world, seed bounce = 0 / openness = 1
     // and trace a camera-nearest burst (168 probes) so spawn view converges immediately.
-    let nearBudget = budgetOverride !== undefined ? Math.ceil(budgetOverride * 0.6) : c0.budget
-    let farBudget = budgetOverride !== undefined ? Math.floor(budgetOverride * 0.4) : c1.budget
+    const limit = budgetOverride === undefined ? undefined : Number.isFinite(budgetOverride)
+      ? Math.max(0, Math.min(Math.floor(budgetOverride), DDGI_MAX_PROBES_PER_FRAME - probesUpdated)) : 0
+    let nearBudget = limit !== undefined ? Math.ceil(limit * 0.6) : c0.budget
+    let farBudget = limit !== undefined ? limit - nearBudget : c1.budget
     if (this.needsInitialWarmup) {
       this.needsInitialWarmup = false
       resetDdgiBufferToNeutral()
@@ -765,6 +843,15 @@ export class ToroidalDDGI implements System {
         nearBudget = 120
         farBudget = 48
       }
+    }
+
+    if (paced) {
+      const warm = nearBudget > c0.budget
+      dt = Number.isFinite(dt) ? Math.min(LONGEST_FRAME_S, Math.max(0, dt)) : 0
+      // Compare the next live frame with the last live one, even after a paused time edit.
+      if (dt > 0) this.watchLight(src, dt)
+      probesUpdated += this.takeTurns(c0, src, dt, warm ? nearBudget : 0) + this.takeTurns(c1, src, dt, warm ? farBudget : 0)
+      nearBudget = farBudget = 0
     }
 
     const gpu = budgetOverride === undefined && nearBudget + farBudget === DDGI_MAX_PROBES_PER_FRAME
@@ -811,6 +898,108 @@ export class ToroidalDDGI implements System {
       cpuMs,
     }
     return this.lastStats
+  }
+
+  /**
+   * One cascade's turns for this frame. New ground comes first and is traced at once; the rest take their turns in order. A frame
+   * never traces more probes than the fixed budget always did (`burst`: the first frame of a world, which fills the view).
+   */
+  private takeTurns(c: DdgiCascadeState, src: DdgiWorldSource, dt: number, burst: number): number {
+    c.owed += c.budget * TURN_HZ * dt
+    const turns = burst || Math.floor(c.owed + 1e-6)
+    c.owed = burst ? 0 : Math.max(0, c.owed - turns)
+    const most = burst || c.budget
+    const fresh = Math.min(c.dirtyQueue.length, turns, most)
+    for (let i = 0; i < fresh; i++) {
+      const physIdx = c.dirtyQueue.shift()!
+      c.dirtySet[physIdx] = 0
+      this.traceTurn(c, physIdx, true, src)
+    }
+    // New ground counts double against the round. At a speed that brings much of it, a near probe is out of range again before a
+    // second trace could settle it, and the round would only add to the cost.
+    c.room = Math.max(-NEW_GROUND_DEBT, Math.min(turns - fresh, c.room + turns - 2 * fresh))
+    const settled = this.quietFor >= SETTLED_AFTER_S
+    let done = fresh
+    for (; c.room > 0; c.room--) {
+      const physIdx = c.rrCursor, g = c.index * DDGI_PROBES_PER_CASCADE + physIdx, held = this.traces[g]
+      const every = c.eager > 0 ? 1 : settled && held >= SETTLED_TRACES ? TRACE_EVERY_SETTLED : TRACE_EVERY
+      const due = held === 0 || (physIdx + c.round) % every === 0
+      if (due && done >= most) break
+      if (due) { this.traceTurn(c, physIdx, false, src); done++ }
+      this.blendTowardsTraced(g, due)
+      if (c.eager > 0) c.eager--
+      c.rrCursor = (physIdx + 1) % DDGI_PROBES_PER_CASCADE
+      if (c.rrCursor === 0) c.round++
+    }
+    return done
+  }
+
+  private traceTurn(c: DdgiCascadeState, physIdx: number, reset: boolean, src: DdgiWorldSource): void {
+    if (this.tablesFor !== this.frameIndex) { this.tablesFor = this.frameIndex; this.prepareFrameRayTables(this.frameIndex) }
+    this.traced ??= new Float32Array(this.traces.length * TRACED_FLOATS)
+    this.traceAndBlendProbe(c, physIdx, reset, src, undefined, 0, this.traced)
+  }
+
+  /** One turn's blend: as much of the way to the light last traced as a trace of its own would have moved it. */
+  private blendTowardsTraced(g: number, upload: boolean): void {
+    const data = ddgiGpuState.data, traced = this.traced!, hyst = this.hysteresis
+    const out = (g * DDGI_PROBE_STRIDE_VEC4 + DDGI_IRR_OFFSET) * 4, from = g * TRACED_FLOATS
+    let moved = 0
+    for (let i = 0; i < DDGI_IRR_TEXELS * 4; i += 4) {
+      const o = out + i, t = from + i
+      const dr = traced[t] - data[o], dg = traced[t + 1] - data[o + 1], db = traced[t + 2] - data[o + 2], da = traced[t + 3] - data[o + 3]
+      const most = Math.max(Math.abs(dr), Math.abs(dg), Math.abs(db))
+      // Drop hysteresis briefly on large lighting jumps (e.g. headlights turning on or lava flare).
+      const w = 1 - (most > 0.35 ? hyst * 0.65 : hyst)
+      data[o] += dr * w
+      data[o + 1] += dg * w
+      data[o + 2] += db * w
+      data[o + 3] += da * (1 - hyst)
+      moved = Math.max(moved, most, Math.abs(da))
+    }
+    for (let i = DDGI_IRR_TEXELS * 4; i < TRACED_FLOATS; i++) {
+      const d = traced[from + i] - data[out + i]
+      data[out + i] += d * (1 - hyst)
+      moved = Math.max(moved, Math.abs(d) / (1 + traced[from + i]))
+    }
+    // A settled probe has arrived: nothing to send.
+    if (upload || moved > 1e-3) markDdgiProbeDirty(g)
+  }
+
+  /**
+   * Has anything changed that a traced ray would see? The sun as the rays use it (its colour and strength, so weather, height and
+   * dusk as well as its direction), the night level, the water or lava level, lamps, vehicles, and which world this is.
+   */
+  private watchLight(src: DdgiWorldSource, dt: number): void {
+    this.quietFor += dt
+    const { sunNow, sunThen, sunBefore } = this, day = sunBounce(src)
+    for (let i = 0; i < 9; i++) sunNow[i] = src.sunColor[(i / 3) | 0] * src.sunDir[i % 3] * day
+    let eager = shareMoved(sunNow, sunBefore) > SUN_SUDDEN_PER_S * dt
+    let changed = eager || shareMoved(sunNow, sunThen) > SUN_MOVED
+    sunBefore.set(sunNow)
+
+    // Everything that moves, each in units of the smallest change that matters.
+    const seen = this.seenNow
+    seen.length = 0
+    seen.push(src.nightLevel / 0.02, src.seaLevel / 0.05)
+    for (const v of src.vehicles ?? []) seen.push(v.x / 0.05, v.y / 0.05, v.z / 0.05, v.cosYaw / 0.02, v.sinYaw / 0.02)
+    let lamps = 0
+    for (const l of src.headlights ?? []) {
+      seen.push(l.x / 0.05, l.y / 0.05, l.z / 0.05, l.dx / 0.02, l.dy / 0.02, l.dz / 0.02, l.intensity)
+      lamps += l.intensity
+    }
+    changed ||= seen.length !== this.seenThen.length || seen.some((v, i) => !(Math.abs(v - this.seenThen[i]) <= 1))
+
+    const world = [src.look, src.hasLava, src.lavaSea, src.worldSize, src.spaceBases?.length ?? 0, lamps > 0]
+    if (world.some((v, i) => v !== this.worldThen[i])) { this.worldThen = world; changed = eager = true }
+
+    if (changed) {
+      this.quietFor = 0
+      sunThen.set(sunNow)
+      this.seenNow = this.seenThen
+      this.seenThen = seen
+    }
+    if (eager) for (const c of this.cascades) c.eager = DDGI_PROBES_PER_CASCADE
   }
 
   /** Run multiple full steady-state convergence steps (useful for tests or instant scene captures). */
@@ -962,7 +1151,7 @@ export class ToroidalDDGI implements System {
   }
 
   private traceAndBlendProbe(c: DdgiCascadeState, physIdx: number, resetHyst: boolean, src: DdgiWorldSource,
-    origins?: Float32Array, offset = 0): void {
+    origins?: Float32Array, offset = 0, traced?: Float32Array): void {
     const data = ddgiGpuState.data
     const globalProbeIdx = c.index * DDGI_PROBES_PER_CASCADE + physIdx
     const baseFloat = globalProbeIdx * DDGI_PROBE_STRIDE_VEC4 * 4
@@ -1088,11 +1277,16 @@ export class ToroidalDDGI implements System {
     data[baseFloat + 2] = Number.isFinite(relocZ) ? relocZ : 0
     data[baseFloat + 3] = stateFlag
 
-    const hyst = resetHyst ? 0 : this.hysteresis
+    // On the probes' clock the result is kept beside the light on show, which each turn blends towards it (`takeTurns`): the
+    // newest trace while things change, and the average of the traces while nothing does.
+    const averaged = resetHyst || this.quietFor < SETTLED_AFTER_S ? 0 : this.traces[globalProbeIdx]
+    const hyst = traced ? averaged / (averaged + 1) : resetHyst ? 0 : this.hysteresis
     const invHyst = 1 - hyst
+    if (traced) this.traces[globalProbeIdx] = Math.min(SETTLED_TRACES, averaged + 1)
+    const into = traced ?? data
 
     // 1. Integrate 6x6 octahedral irradiance + directional sky openness.
-    const irrBase = baseFloat + DDGI_IRR_OFFSET * 4
+    const irrBase = traced ? globalProbeIdx * TRACED_FLOATS : baseFloat + DDGI_IRR_OFFSET * 4
     for (let t = 0; t < DDGI_IRR_TEXELS; t++) {
       const cnt = this.irrWeightCount[t]
       const wBase = t * DDGI_RAYS_PER_PROBE
@@ -1119,25 +1313,25 @@ export class ToroidalDDGI implements System {
 
       const out = irrBase + t * 4
       if (hyst === 0) {
-        data[out] = Number.isFinite(newEncR) ? newEncR : 0
-        data[out + 1] = Number.isFinite(newEncG) ? newEncG : 0
-        data[out + 2] = Number.isFinite(newEncB) ? newEncB : 0
-        data[out + 3] = Number.isFinite(newOpen) ? newOpen : 1
+        into[out] = Number.isFinite(newEncR) ? newEncR : 0
+        into[out + 1] = Number.isFinite(newEncG) ? newEncG : 0
+        into[out + 2] = Number.isFinite(newEncB) ? newEncB : 0
+        into[out + 3] = Number.isFinite(newOpen) ? newOpen : 1
       } else {
-        const pr = data[out], pg = data[out + 1], pb = data[out + 2], po = data[out + 3]
+        const pr = into[out], pg = into[out + 1], pb = into[out + 2], po = into[out + 3]
         // Drop hysteresis briefly on large lighting jumps (e.g. headlights turning on or lava flare).
         const maxDiff = Math.max(Math.abs(newEncR - pr), Math.abs(newEncG - pg), Math.abs(newEncB - pb))
-        const hEff = maxDiff > 0.35 ? hyst * 0.65 : hyst
+        const hEff = maxDiff > 0.35 ? (traced ? 0 : hyst * 0.65) : hyst
         const ih = 1 - hEff
-        data[out] = pr * hEff + newEncR * ih
-        data[out + 1] = pg * hEff + newEncG * ih
-        data[out + 2] = pb * hEff + newEncB * ih
-        data[out + 3] = po * hyst + newOpen * invHyst
+        into[out] = pr * hEff + newEncR * ih
+        into[out + 1] = pg * hEff + newEncG * ih
+        into[out + 2] = pb * hEff + newEncB * ih
+        into[out + 3] = po * hyst + newOpen * invHyst
       }
     }
 
     // 2. Integrate 8x8 octahedral Chebyshev visibility moments (packed 2-per-vec4).
-    const distBase = baseFloat + DDGI_DIST_OFFSET * 4
+    const distBase = irrBase + (DDGI_DIST_OFFSET - DDGI_IRR_OFFSET) * 4
     const distTexels = DDGI_DIST_RES * DDGI_DIST_RES
     for (let t = 0; t < distTexels; t++) {
       const cnt = this.distWeightCount[t]
@@ -1156,15 +1350,17 @@ export class ToroidalDDGI implements System {
       const newD2 = wSum > 1e-5 ? sumD2 / wSum : maxDistMoment * maxDistMoment
       const out = distBase + ((t >> 1) * 4) + ((t & 1) * 2)
       if (hyst === 0) {
-        data[out] = newD
-        data[out + 1] = newD2
+        into[out] = newD
+        into[out + 1] = newD2
       } else {
-        data[out] = data[out] * hyst + newD * invHyst
-        data[out + 1] = data[out + 1] * hyst + newD2 * invHyst
+        into[out] = into[out] * hyst + newD * invHyst
+        into[out + 1] = into[out + 1] * hyst + newD2 * invHyst
       }
     }
 
-    markDdgiProbeDirty(globalProbeIdx)
+    // New ground shows its first light at once.
+    if (traced && resetHyst) data.set(traced.subarray(irrBase, irrBase + TRACED_FLOATS), baseFloat + DDGI_IRR_OFFSET * 4)
+    if (!traced || resetHyst) markDdgiProbeDirty(globalProbeIdx)
   }
 
   /** Trace one probe ray against Space Bases, active vehicles, lava, terrain heightfield, and sky dome. */
@@ -1425,7 +1621,7 @@ export class ToroidalDDGI implements System {
 
     // Fade direct sunlit bounce smoothly to exact 0.0 at twilight/night so moon/starlight
     // never injects artificial glowing bounce under overhangs under high night auto-exposure.
-    const dayFade = Math.max(0, Math.min(1, 1 - src.nightLevel * 1.4)) * Math.max(0, Math.min(1, (sdy - 0.02) / 0.16))
+    const dayFade = sunBounce(src)
     if (dayFade > 0.001 && ndl > 0.005) {
       let sunVis = hits && bestT === hits[slot + 3] ? hits[slot + 6] : 1
       if (sunVis && bases && bases.length > 0) {

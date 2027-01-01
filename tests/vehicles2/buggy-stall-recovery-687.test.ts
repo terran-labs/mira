@@ -8,7 +8,7 @@
  * 2. Instant orientation snaps, porpoising/over-flipping past vertical, or non-finite states
  *    during stall recovery.
  * 3. Normal locked-in fast gliding flight or retracted-wing jumps being perturbed by stall torque.
- * 4. Vacuum (Moon, atmosphere = 0) or grounded wing deployment receiving phantom stall torque.
+ * 4. Deployed wings losing recovery in vacuum or forcing the nose down while parked.
  */
 import * as THREE from 'three/webgpu'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
@@ -216,14 +216,13 @@ describe('MiraBuggy winged stall recovery physics (#687)', () => {
     expect(runRetractedJump(1)).toEqual(runRetractedJump(0))
   })
 
-  it('applies zero stall pitch torque in vacuum (Moon) and while parked on the ground with wings open', () => {
-    // Vacuum: pure ballistic fall, zero nose-down rotation.
+  it('recovers with wings in vacuum and stays level while parked with wings open', () => {
     params.set(worldAtmosphere.def.id, 0)
     const hAirless = harness()
     const bAirless = spawnWinged(hAirless, 120, [0, 0, -1], 0)
     try {
       hAirless.step(bAirless, Math.round(0.8 / FIXED_DT))
-      expect(Math.abs(noseWorld(bAirless).y)).toBeLessThan(0.01)
+      expect(noseWorld(bAirless).y).toBeLessThan(0)
     } finally {
       bAirless.dispose()
       hAirless.world.free()

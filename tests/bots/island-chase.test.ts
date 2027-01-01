@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os'
 import { appendFileSync } from 'node:fs'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { initPhysics } from '../../src/core/physics'
@@ -9,7 +10,7 @@ vi.mock('../../src/vehicles/effects', () => ({ attachVehicleEffects: () => () =>
 
 beforeAll(initPhysics)
 beforeEach(() => { for (const p of params.all().filter(p => ['Bots', 'Daydream'].includes(p.def.group))) params.set(p.def.id, p.def.default) })
-const LOG = process.env.BOT_CHASE_LOG ?? '/tmp/syn3h-island-chase.log'
+const LOG = process.env.BOT_CHASE_LOG ?? `${tmpdir()}/syn3h-island-chase.log`
 const sweep = process.env.BOT_CHASE_SWEEP === '1'
 type Case = [seed: number, speed: number]
 // Two chases block a beta: the slow leader that once caused falls on narrow bends, and a faster one on another seed.

@@ -6,34 +6,30 @@ import { hotExposureNode } from '../../vehicles/skins/hotExposure'
 import { seaLevel } from '../seaLevel'
 import { skyAccessLight } from '../terrain/caves/skyAccessNodes'
 import { fireBaseGround } from '../terrain/fireFlora/layout'
+import { type FireFissures, type FissureRead, fissureAt, fissureHalfWidth } from '../terrain/fireFissures'
 import { bankAt, type BankSources, type LavaBankField } from '../terrain/lavaBanks'
 import { smoothstep } from '../terrain/noise'
-import { ROCK_NOISE } from '../terrain/rockCover'
 import { HeightSampler } from '../terrain/sampler'
 import { seamShift } from '../terrain/seamShift'
 import { isLandlocked, worldSeaKind } from '../terrain/settings'
-import { shaderNoise3 } from '../terrain/snowCover'
 import { sampleGrid, volcanicSoilShareAt } from '../terrain/surface'
 import { ROAD_WIDTH } from '../terrain/roadConstants'
 
 const reach = 35
-const fold = (n: number) => Math.abs(n - Math.floor(n) - .5)
 
 function lavaSea({ data: { settings } }: HeightSampler) {
   return settings && !settings.dry && !isLandlocked(settings) && worldSeaKind.value === 0 ? seaLevel() : -Infinity
 }
 
-/** The two joints and heat in volcanicRifts, averaged over a patch of ground.
- * Find stretches of hot glass, without trying to resolve a centimetre-wide lip. */
-function rift(x: number, y: number, z: number, f16: boolean) {
-  const noise = (k: number) => shaderNoise3(x*k, y*k, z*k, f16)
-  const big = noise(ROCK_NOISE.broad), mid = noise(ROCK_NOISE.mid), grit = noise(ROCK_NOISE.fine)
-  const heat = smoothstep(-.15, .42, mid + big*.58 + grit*.19)
-  const warp = mid*2.7 + big*4 + grit*.27
-  const u = .82*x + .41*y + .57*z + warp, v = -.57*x + .73*y + .82*z - .56*warp
-  const across = u + fold(v*.16)*2.8 + fold(v*.53)*.71, branch = v + fold(u*.23)*1.85
-  const edge = Math.min(13*fold(across/13), 34*fold(branch/19))
-  return heat * (1 - smoothstep(.035 + .16*heat, 1.1, edge))
+const read: FissureRead = { distance: 0, heat: 0 }
+
+/** The world's traced fissures (fireFissures.ts, the ground's own source) as a patch of ground two
+ * metres across sees them: the heat of the nearest line, fading over the patch. */
+function rift(fissures: FireFissures | null | undefined, x: number, z: number) {
+  if (!fissures) return 0
+  fissureAt(fissures, x, z, read)
+  const half = fissureHalfWidth(read.heat)
+  return Math.abs(read.heat) * (1 - smoothstep(half, half + 1.6, read.distance))
 }
 
 /** XYZ points towards the hot ground. W is the light left at the animal. */
@@ -102,7 +98,7 @@ export function fireLightAt(land: HeightSampler, banks: BankSources, x: number, 
   for (let px = cx-12; px <= cx+12; px += 2) for (let pz = cz-12; pz <= cz+12; pz += 2) {
     const h = land.heightAt(px,pz)
     if (h < sea) continue
-    const hot = rift(px+shiftX,h,pz+shiftZ,f16)
+    const hot = rift(land.data.fireFissures,px,pz)
     if (hot <= out.w || sampleGrid(land.data,land.data.roadDist,px,pz) < ROAD_WIDTH/2) continue
     const glass = 1 - volcanicSoilShareAt(land,px,pz,h)
     consider(px-x,h-y,pz-z,hot*smoothstep(.48,.93,glass))

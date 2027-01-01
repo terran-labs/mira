@@ -139,7 +139,7 @@ function plant(w: Walker, dt: number) {
  * positions of anyone still to move. Standing still therefore remains safe. */
 function move(w: Walker, others: Disc[], dt: number) {
   const continuous = dt >= 0
-  const step = dt * Math.min(w.pace, Math.hypot(w.vx, w.vz) + .46)
+  const step = dt * Math.min(w.one.greeting ? 1.05 : w.pace, Math.hypot(w.vx, w.vz) + .46)
   // Several neighbours in the same file can all request the same
   // sidestep. Limit the combined request to one stride, and aim back
   // at the route when the walker is already farther away than that.

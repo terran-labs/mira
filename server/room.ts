@@ -16,7 +16,7 @@ import { PUBLIC_EMPTY_MS, publicRoomAddress, type CreatedPublicWorld } from '../
 import { foldPublicSearch, PUBLIC_SEARCH_LIMIT, publicPlayerQuery } from '../shared/publicSearch'
 import {
   type Common, type EventName, type Extra, type Geo, type SessionRecord, cleanDevice, cleanFacts, cleanSession, commonOf, endRows,
-  NO_GEO, roomKind, sessionKind, sessionPaused, sessionSnapshot, startSession,
+  moderationRoomKind, NO_GEO, roomKind, sessionKind, sessionPaused, sessionSnapshot, startSession,
 } from './analytics'
 import { playerSearchHints } from './publicSearch'
 import { recipeIdForLook } from '../shared/recipes'
@@ -26,7 +26,8 @@ import { planetById, recipeKeys, type PlanetRecipe } from '../src/world/planetRe
 import { botManagement, canModerate, type Moderator, type RoomKind } from '../shared/moderation'
 import { cleanDeviceLabel, cleanDeviceModel } from '../shared/device'
 import { BANISH_MS, BanishList, isBanishChoice, type Banish } from './banish'
-import '../shared/previewParams'
+import { weatherShared } from '../shared/previewParams'
+import { CLOUD_RECORD_MS, CLOUD_SLIDERS, type CloudLaw, type CloudRecord, cleanCloudRecord, nextCloudRecord, sameCloudLaw, windBaseHeading } from '../shared/cloudMotion'
 import '../shared/mapParams'
 import '../shared/omegaParams'
 import '../shared/launchParams'
@@ -69,7 +70,7 @@ import {
   MODE_TAG,
   MAX_NAME_LENGTH,
   RENAME_INTERVAL_MS,
-  CLOSE_BUSY, CLOSE_ROOM_UNAVAILABLE, MAX_PLAYER_ID, MAX_ROOM_PLAYERS, MAX_EXTRA_ROOM_PARAMS, MAX_JSON_BYTES,
+  CLOSE_BUSY, CLOSE_FULL, CLOSE_ROOM_UNAVAILABLE, MAX_PLAYER_ID, MAX_ROOM_PLAYERS, MAX_EXTRA_ROOM_PARAMS, MAX_JSON_BYTES,
   PROTOCOL_VERSION,
   STATE_BYTES,
   type WireState,
@@ -152,6 +153,8 @@ export interface RoomOptions {
   createdWorld?: CreatedPublicWorld
   /** Milliseconds. Injected so tests can control time. */
   now?: () => number
+  /** Run once after this many milliseconds. Injected with `now`. */
+  later?: (ms: number, run: () => void) => void
   maxPlayers?: number
   /** Called after anything worth persisting changes (params, tag state, scores). */
   onPersist?: (snapshot: RoomSnapshot) => void
@@ -253,6 +256,8 @@ export interface RoomSnapshot {
   publicEmptyUntil?: number
   /** The world was reset for being idle: the next player to join brings theirs. */
   vacant?: boolean
+  /** Where the clouds are (#871). Absent while nobody has moved a slider that moves them. */
+  clouds?: CloudRecord
   /**
    * 2 once Explore exists. A snapshot without it was stored when Tag was the default and
    * every room was a game of Tag whether or not anyone chose one: its mode 0 is read as
@@ -624,6 +629,13 @@ export class Room {
   private unknownCount = 0
   private it = 0
   private host = 0
+  /** Where the clouds are with weather.shared on (#871, shared/cloudMotion.ts). Written here alone. Null: by the plain formula. */
+  private clouds: CloudRecord | null = null
+  /** When a record last went out to the room, ms, and whether a newer one waits for its turn. */
+  private cloudsSentAt = -Infinity
+  private cloudsOwed = false
+  private cloudsTimer = false
+  private readonly later: NonNullable<RoomOptions['later']>
   private race: RaceState | null = null
   private raceDeadline = 0
   private raceCooldownUntil = 0
@@ -672,6 +684,7 @@ export class Room {
     this.tag = roomTag(name)
     this.worldChannel = opts.channel ?? 'production'
     this.now = opts.now ?? Date.now
+    this.later = opts.later ?? ((ms, run) => { setTimeout(run, ms) })
     this.banished = new BanishList(opts.banishes, this.now)
     this.onBanishes = opts.onBanishes
     this.onBuildStore = opts.onBuildStore
@@ -711,6 +724,7 @@ export class Room {
     this.tickHost(this.now())
     this.tickKoth(this.now())
     this.tickRace()
+    this.sendOwedClouds()
     this.tickBuild(this.now())
   }
 
@@ -1039,7 +1053,7 @@ export class Room {
         if (!this.locked || player.info.id === this.host) this.resetWorld('host', player.info.id)
         break
       case 'bot':
-        this.onBot(player, msg.id, msg.kind, msg.traits)
+        this.onBot(player, msg.id, msg.kind, msg.traits, msg.vcfg)
         break
       case 'bot-leave':
         this.onBotLeave(player, msg.bot)
@@ -1360,7 +1374,7 @@ export class Room {
       channel: this.worldChannel,
       ...(this.createdWorld ? { createdWorld: this.createdWorld } : {}),
       params: Object.fromEntries(this.values), it: this.it, scores: { ...this.scores }, nextId: this.nextId,
-      host: this.host, locked: this.locked, ...(this.builder ? { builder: { ...this.builder } } : {}), ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}), ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}), ...(botPlay ? { botPlay } : {}), zone: this.koth.zone, activeAt: this.activeAt, ...(this.publicEmptyUntil ? { publicEmptyUntil: this.publicEmptyUntil } : {}), vacant: this.vacant, modes: 2, days: 2, tag: this.tag,
+      host: this.host, locked: this.locked, ...(this.builder ? { builder: { ...this.builder } } : {}), ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}), ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}), ...(botPlay ? { botPlay } : {}), zone: this.koth.zone, activeAt: this.activeAt, ...(this.publicEmptyUntil ? { publicEmptyUntil: this.publicEmptyUntil } : {}), vacant: this.vacant, ...(this.clouds ? { clouds: this.clouds } : {}), modes: 2, days: 2, tag: this.tag,
       ...(this.rejoinOn() ? { roster: this.roster() } : {}),
       race: { state: this.race, deadline: this.raceDeadline, cooldownUntil: this.raceCooldownUntil, lastId: this.lastRaceId },
     }
@@ -1554,6 +1568,9 @@ export class Room {
     if (s.modes !== 2 && this.values.get(gameMode.def.id) === MODE_TAG) this.values.set(gameMode.def.id, MODE_EXPLORE)
     // See RoomSnapshot.days: an old room's stopped clock was the default, not a choice.
     if (s.days !== 2 && this.values.get(sunDayLength.def.id) === 0) this.values.delete(sunDayLength.def.id)
+    // A record of other sliders than the room's own cannot be this sky's.
+    const clouds = cleanCloudRecord(s.clouds, this.now() / 1000), law = this.cloudLaw()
+    this.clouds = clouds && law && sameCloudLaw(clouds, law) ? clouds : null
     this.it = typeof s.it === 'number' && Number.isInteger(s.it) && s.it >= 0 ? s.it : 0
     this.scores = {}
     if (s.scores && typeof s.scores === 'object') {
@@ -1874,7 +1891,7 @@ export class Room {
       // An overflow public room ("lobby#2" or "public-alpine#2") names itself, for a client's one retry (full=).
       this.sendTo(peer, { type: 'error', message: 'room is full', ...(this.name.includes('#') ? { room: this.name } : {}) })
       this.pending.delete(peer)
-      peer.close(4001, 'full')
+      peer.close(CLOSE_FULL, 'full')
       return
     }
     this.pending.delete(peer)
@@ -1985,7 +2002,7 @@ export class Room {
     const info: PlayerInfo = {
       id, name: this.uniqueName(this.allowedName(cleanName(msg.name, id), id, role)), slot, score: 0,
       ...(role ? { role } : {}),
-      kind: this.allowedKind(cleanKind(msg.kind), role) ?? 'buggy',
+      kind: cleanKind(msg.kind) ?? 'buggy',
       ...vcfgOf(msg.vcfg),
       colors: cleanColors(msg.colors) ?? [...DEFAULT_COLORS],
       // The trim colour only when chosen (issue 529): absent is gloss black, for every client.
@@ -2054,6 +2071,9 @@ export class Room {
 
   /** Tell a player who it is and what the room holds, and where everyone else is. */
   private welcome(peer: Peer, player: Player, largeWelcome: boolean, sparseWorld: boolean): void {
+    // Whoever comes into an empty room may have brought other weather with them.
+    const law = this.cloudLaw()
+    if (this.clouds && !(law && sameCloudLaw(this.clouds, law))) this.forgetClouds()
     const entries = sparseWorld ? [...this.values].filter(([id, value]) => {
       const def = registry.get(id)?.def
       return !def || defaultForChannel(def, this.worldChannel) !== value
@@ -2069,6 +2089,7 @@ export class Room {
       params: Object.fromEntries(entries),
       game: this.gameState(),
       serverTime: this.now() / 1000,
+      clouds: this.clouds,
       race: this.raceView(),
       botRams: true,
       chargeAim: true,
@@ -2100,6 +2121,7 @@ export class Room {
       delete welcome.chimeVehicle
       delete welcome.portals
       delete welcome.botPlay
+      delete welcome.clouds
       const others = welcome.players.filter(p => p.id !== welcome.id)
       welcome.players = [player.info]
       const settings = welcome.params
@@ -2264,7 +2286,7 @@ export class Room {
     if (!bot) {
       if (this.bots.size >= this.maxBotsAllowed()) return
       const n = state.id - BOT_ID_BASE
-      bot = this.newPlayer({ id: state.id, name: `Bot ${n + 1}`, slot: -1, score: 0, kind: this.botKindOverrides.get(state.id) ?? this.botKinds.get(state.id) ?? 'buggy', colors: ['#3a3f47', '#ffb000'], bot: true, ...this.effectiveTraits(state.id) })
+      bot = this.newPlayer({ id: state.id, name: `Bot ${n + 1}`, slot: -1, score: 0, ...this.botBuild(state.id), colors: ['#3a3f47', '#ffb000'], bot: true, ...this.effectiveTraits(state.id) })
       // Bots appear and vanish with a slider; they do not get a newcomer's grace period.
       bot.lastTag = -Infinity
       this.bots.set(state.id, bot)
@@ -2281,7 +2303,11 @@ export class Room {
   }
 
   /** Vehicle kinds the host has announced for its bots, by bot id; a bot not named is a buggy. */
-  private readonly botKinds = new Map<number, WireVehicleKind>()
+  private readonly botKinds = new Map<number, { kind: WireVehicleKind; vcfg?: number }>()
+  private botBuild(id: number): { kind: WireVehicleKind; vcfg?: number } {
+    const override = this.botKindOverrides.get(id)
+    return override ? { kind: override } : this.botKinds.get(id) ?? { kind: 'buggy' }
+  }
   /** Persistent host vehicle overrides per bot id; kept across host changes and hibernation. */
   private readonly botKindOverrides = new Map<number, BotVehicleKind>()
 
@@ -2291,15 +2317,20 @@ export class Room {
    * traits, and nature in a single `profile` broadcast (so shifted slots after an eject converge
    * cleanly without intermediate mismatched profiles, #976).
    */
-  private onBot(sender: Player, id: unknown, kind: unknown, rawTraits: unknown): void {
+  private onBot(sender: Player, id: unknown, kind: unknown, rawTraits: unknown, config: unknown): void {
     if (sender.info.id !== this.host || typeof id !== 'number' || !Number.isInteger(id) || !isBotId(id) || id >= BOT_ID_BASE + MAX_BOTS) return
     const clean = cleanKind(kind)
-    if (clean && clean !== 'rey') this.botKinds.set(id, clean)
+    if (clean && clean !== 'rey') this.botKinds.set(id, { kind: clean, ...vcfgOf(clean === 'cyber' ? config : 0) })
     if (rawTraits && typeof rawTraits === 'object' && !Array.isArray(rawTraits)) this.botBase.set(id, cleanTraits(rawTraits))
     const bot = this.bots.get(id)
     if (!bot) return
     let changed = false
-    const effectiveKind = this.botKindOverrides.get(id) ?? this.botKinds.get(id) ?? 'buggy'
+    const { kind: effectiveKind, vcfg } = this.botBuild(id)
+    if (bot.info.vcfg !== vcfg) {
+      if (vcfg) bot.info.vcfg = vcfg
+      else delete bot.info.vcfg
+      changed = true
+    }
     if (bot.info.kind !== effectiveKind) { bot.info.kind = effectiveKind; changed = true }
     const { traits: next, nature } = this.effectiveTraits(id)
     if (JSON.stringify([next, nature]) !== JSON.stringify([bot.info.traits, bot.info.nature])) {
@@ -2430,7 +2461,7 @@ export class Room {
   }
 
   private onProfile(player: Player, kind: unknown, colors: unknown, name: unknown, play?: unknown, vcfg?: unknown, trim?: unknown, skin?: unknown): void {
-    const k = kind === undefined ? player.info.kind : this.allowedKind(cleanKind(kind), player.info.role)
+    const k = kind === undefined ? player.info.kind : cleanKind(kind)
     // A configuration belongs to its kind: a new kind sent without one starts at the standard build.
     const config = vcfg === undefined ? (k === player.info.kind ? player.info.vcfg ?? 0 : 0) : cleanVehicleConfig(vcfg)
     const c = colors === undefined ? player.info.colors : cleanColors(colors)
@@ -2543,9 +2574,10 @@ export class Room {
       if (current !== undefined && peer) this.sendTo(peer, { type: 'param', id, value: current, from: 0 })
       return
     }
-    const previous = this.values.get(id)
+    const previous = this.values.get(id), sky = this.cloudLaw()
     const value = this.storeParam(id, raw)
     if (value === null) return
+    this.moveClouds(sky)
     if (value !== previous && (TERRAIN_PARAM_IDS.has(id) || ['world.lavaAltitude', 'world.seaKind', 'world.gravity'].includes(id))) this.cancelRace('World changed')
     // A new terrain seed or shape moves the summit: drop any cached hill zone so re-entering
     // King of the Hill waits for the host's new zone instead of serving the old world's coordinates.
@@ -2569,6 +2601,58 @@ export class Room {
       logEvent('mode', { room: this.tag, mode: this.mode, by: player.info.id, via: 'param' })
       this.broadcastGame('mode', player.info.id)
     }
+  }
+
+  // -------------------------------------------------------------------------------------
+  // Where the clouds are (#871, shared/cloudMotion.ts)
+  // -------------------------------------------------------------------------------------
+
+  /** What moves the clouds by the room's settings, or null with weather.shared off: then each player's own clock does. */
+  private cloudLaw(): CloudLaw | null {
+    if (!(this.paramNumber(weatherShared.def) > 0)) return null
+    // Settings this server knows by name only: it stores whatever number it was sent, so the range is held here.
+    const slider = (s: typeof CLOUD_SLIDERS[keyof typeof CLOUD_SLIDERS]) => {
+      const v = this.values.get(s.id)
+      return typeof v === 'number' ? Math.min(s.max, Math.max(s.min, v)) : s.default
+    }
+    const seed = Number(this.values.get('world.seed') ?? this.paramDefault('world.seed') ?? 1) | 0
+    return { seed, speed: slider(CLOUD_SLIDERS.speed), storminess: slider(CLOUD_SLIDERS.storminess), heading: windBaseHeading(seed, slider(CLOUD_SLIDERS.direction)) }
+  }
+
+  /** A setting has just been stored; `was` is what moved the clouds before it. Written in one step with it, so the last change taken wins for both. */
+  private moveClouds(was: CloudLaw | null): void {
+    const law = this.cloudLaw()
+    // Another world, or clouds that leave or come to the room's clock: the formula, for everyone at once.
+    if (!was || !law || was.seed !== law.seed) { this.forgetClouds(); return }
+    if (sameCloudLaw(was, law)) return
+    this.clouds = nextCloudRecord(this.clouds ?? was, law, this.now() / 1000)
+    this.cloudsOwed = true
+    this.sendOwedClouds()
+    this.awaitCloudsTurn()
+  }
+
+  /** The last change of a drag has nothing after it to send it along, so a record held back gets a timer. */
+  private awaitCloudsTurn(): void {
+    if (!this.cloudsOwed || this.cloudsTimer) return
+    this.cloudsTimer = true
+    this.later(Math.max(1, this.cloudsSentAt + CLOUD_RECORD_MS - this.now()), () => {
+      this.cloudsTimer = false
+      this.sendOwedClouds()
+      this.awaitCloudsTurn()
+    })
+  }
+
+  /** The newest record, if one waits and the room's turn has come: ten a second at most, whoever is dragging. */
+  private sendOwedClouds(): void {
+    if (!this.cloudsOwed || !this.clouds || this.now() - this.cloudsSentAt < CLOUD_RECORD_MS) return
+    this.cloudsOwed = false
+    this.cloudsSentAt = this.now()
+    this.broadcast({ type: 'clouds', record: this.clouds })
+  }
+
+  private forgetClouds(): void {
+    this.clouds = null
+    this.cloudsOwed = false
   }
 
   // -------------------------------------------------------------------------------------------
@@ -3642,7 +3726,7 @@ export class Room {
   // Moderation: room mute, eject and banish, bot traits (shared/moderation.ts decides who)
   // -------------------------------------------------------------------------------------
 
-  private kind(): RoomKind { return roomKind(this.name) }
+  private kind(): RoomKind { return moderationRoomKind(this.name) }
   private moderator(p: Player): Moderator {
     return { id: p.info.id, host: p.info.id === this.host, ...(p.info.role === 'creator' ? { role: 'creator' as const } : {}), ...(p.info.bot ? { bot: true } : {}), ...(p.info.id === this.builderId() ? { builder: true } : {}) }
   }
@@ -3859,7 +3943,8 @@ export class Room {
     if (!clean) return
     if (this.botKindOverrides.get(bot.info.id) === clean && bot.info.kind === clean) return
     this.botKindOverrides.set(bot.info.id, clean)
-    this.botKinds.set(bot.info.id, clean)
+    this.botKinds.set(bot.info.id, { kind: clean })
+    delete bot.info.vcfg
     bot.info.kind = clean
     this.noteCreator('bot-kind', actor)
     this.broadcast({ type: 'bot-kind', bot: bot.info.id, kind: clean })
@@ -4043,22 +4128,13 @@ export class Room {
     return false
   }
 
-  /** A rejoin and a live sign-out must release the same reserved names and vehicles. */
+  /** A rejoin and a live sign-out must release the same reserved names. */
   private updateCreator(player: Player, role: PlayerInfo['role']): boolean {
     const info = player.info
-    const loseRey = info.kind === 'rey' && !role
-    if (role === info.role && !loseRey && this.nameAllowed(info.name, role)) return false
+    if (role === info.role && this.nameAllowed(info.name, role)) return false
     if (role) info.role = role
     else delete info.role
     info.name = this.uniqueName(this.allowedName(info.name, info.id, role), player)
-    if (loseRey) {
-      info.kind = 'buggy'
-      delete info.vcfg
-      if (player.session) {
-        sessionKind(player.session, this.now(), info.kind)
-        player.sessionVersion = (player.sessionVersion ?? 0) + 1
-      }
-    }
     return true
   }
 
@@ -4073,13 +4149,6 @@ export class Room {
     // Counts only, never the key.
     if (this.keyFailures.fail(this.now())) logEvent('creator_key_flood', { room: this.tag })
     return undefined
-  }
-
-  /** Admin-only kinds (Rey, #459) are accepted only from authenticated creators. */
-  private allowedKind(kind: WireVehicleKind | null, role: PlayerInfo['role']): WireVehicleKind | null {
-    if (!kind) return null
-    if (kind === 'rey' && role !== 'creator') return null
-    return kind
   }
 
   private nameAllowed(name: string, role: PlayerInfo['role']): boolean {
@@ -4395,6 +4464,7 @@ export class Room {
    * reset envelope plus individual `param` messages (matching `welcome`'s fallback).
    */
   private broadcastReset(reason: 'idle' | 'host' | 'join', from: number, prevValues?: ReadonlyMap<string, ParamWireValue> | null): void {
+    this.forgetClouds()
     const game = this.gameState()
     const compact = this.compactResetParams(prevValues)
     const message: Extract<ServerMessage, { type: 'reset' }> = { type: 'reset', reason, from, params: compact, game }
@@ -4417,6 +4487,8 @@ export class Room {
     for (const [id, value] of Object.entries(nonDefault)) {
       this.broadcast({ type: 'param', id, value, from: paramFrom })
     }
+    // A frame drawn between two of those has taken half of them for what moves the clouds: all of them are here now.
+    if (this.cloudLaw()) this.broadcast({ type: 'clouds', record: null })
   }
 
   private raceActive(): boolean {

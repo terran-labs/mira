@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { Group, Mesh, Scene, type WebGPURenderer } from 'three/webgpu'
 import { CoveredPipelines } from '../../src/core/coveredPipelines'
 import { flashSwitches, readFlashSwitches } from '../../src/core/flashSwitches'
-import { Game } from '../../src/core/Game'
+import { Game, type System } from '../../src/core/Game'
 import { entryLateShaders, LATE_SHADERS } from '../../src/core/quality'
 import { unseenShaders } from '../../src/core/unseenShaders'
 
@@ -12,7 +12,14 @@ afterEach(() => { vi.restoreAllMocks() })
 async function finish(e: ReturnType<typeof entry>) {
   e.game.distantVisibleMs = 1000
   e.game.lateList.play()
-  for (let before = -1; before !== e.built.size;) { before = e.built.size; for (const done of e.built.values()) done(); await e.settle() }
+  for (let before = -1; before !== e.built.size;) {
+    before = e.built.size
+    for (const done of e.built.values()) done()
+    await e.settle()
+    e.game.lateList.presented(false)
+    e.game.lateList.presented(false)
+    e.game.lateList.pump()
+  }
 }
 /** A covered entry with one shader it needs still building, and four hidden things in the queue asked for last. */
 function entry() {
@@ -31,7 +38,7 @@ function entry() {
     if ((object as Mesh).isMesh && !built.has(object)) backend.createRenderPipeline({ scene, object, material: (object as Mesh).material } as never, null)
   })
   const game = Object.assign(Object.create(Game.prototype), {
-    scene, renderer: Object.assign(renderer, { render: draw }), camera: { position: { x: 0, z: 0 } }, systems: [], distantMeshes: new Map(), drawsHeld: true,
+    scene, renderer: Object.assign(renderer, { render: draw }), camera: { position: { x: 0, z: 0 } }, systems: [], distantMeshes: new Map(), distantGoing: 0, drawsHeld: true,
   })
   const batch = CoveredPipelines.forRenderer(renderer, scene)!
   batch.run(true, draw)
@@ -40,6 +47,82 @@ function entry() {
   const settle = () => new Promise(done => setTimeout(done))
   return { game, batch, built, ground, hidden, shown, settle, run: (turn: () => Promise<void>, far?: Mesh[]) => game.askLateShaders(batch, turn, far) as Promise<void> }
 }
+
+it('keeps unseen wildlife out of the first second, then asks one shader at a time in distance order (#1663)', async () => {
+  const e = entry()
+  const [far, court, scales, veins] = e.hidden
+  e.game.backend = 'webgpu'
+  const ready = vi.fn()
+  let metres = 50
+  const queueLateShaders: NonNullable<System['queueLateShaders']> = ask => {
+    ask([far], undefined, () => 150, true)
+    ask([court, scales, veins], ready, () => metres, true)
+  }
+  e.game.systems.push({ queueLateShaders })
+  let turns = 0
+  await e.run(async () => {
+    if (++turns === 4) {
+      e.built.get(e.ground)!()
+      await e.settle()
+    }
+  })
+  expect([...e.game.distantMeshes.keys()]).toEqual([far])
+  expect([...e.built.keys()]).toEqual([e.ground])
+  e.game.drawsHeld = false
+  e.game.lateList.play()
+  e.game.nextDistantMesh(0)
+  metres = 0 // A changing lens must not open a second lane or interrupt the reveal.
+  e.game.nextDistantMesh(999)
+  e.game.lateList.pump()
+  expect([...e.built.keys()]).toEqual([e.ground])
+  expect(e.game.nextDistantMesh(1)).toBeUndefined()
+  e.game.lateList.pump()
+  const order = [e.ground]
+  for (const mesh of [court, scales, veins]) {
+    expect(ready).not.toHaveBeenCalled()
+    order.push(mesh)
+    expect([...e.built.keys()]).toEqual(order)
+    e.built.get(mesh)!()
+    await e.settle()
+    e.game.drawPresentedWorld(16, 16)
+    e.game.drawPresentedWorld(16, 16)
+    expect([...e.built.keys()]).toEqual(order)
+    e.game.lateList.pump()
+  }
+  expect(ready).toHaveBeenCalledTimes(1)
+  expect(e.game.nextDistantMesh(16)).toBe(far)
+  await finish(e)
+})
+
+it.each([1, 2])('discovers both Ares graphs under cover when entry finishes on turn %i, spacing GPU requests in play (#1130)', async cutoff => {
+  const e = entry(), [coat, gloss, shade, shield] = e.hidden
+  coat.userData.coveredGraphGroup = gloss.userData.coveredGraphGroup = 'ares'
+  const reach = Object.assign(() => 100, { afterLanding: true })
+  for (const mesh of e.hidden) e.game.reaches.set(mesh, reach)
+  const discovery = vi.spyOn(e.batch, 'leaveMeshes')
+  let turns = 0
+  await e.run(async () => {
+    if (++turns === cutoff) { e.built.get(e.ground)!(); await e.settle() }
+  })
+  expect(discovery).toHaveBeenCalledTimes(1)
+  expect(discovery.mock.calls[0][0]).toEqual([coat, gloss])
+  expect([...e.game.distantMeshes.keys()]).toEqual([shade, shield])
+  expect([...e.built.keys()]).toEqual([e.ground])
+  e.game.drawsHeld = false
+  e.game.distantVisibleMs = 1000
+  const list = e.game.lateList
+  list.play()
+  expect([...e.built.keys()]).toEqual([e.ground, coat])
+  e.built.get(coat)!()
+  await e.settle()
+  list.presented(false)
+  list.pump()
+  expect(e.built.has(gloss)).toBe(false)
+  list.presented(false)
+  list.pump()
+  expect([...e.built.keys()]).toEqual([e.ground, coat, gloss])
+  await finish(e)
+})
 
 it('builds every late graph while the entry still waits for others, one a turn, and asks for no more shaders than the phone builds at a time (#1477)', async () => {
   const e = entry(), perTurn: number[] = [], before = unseenShaders.length
@@ -50,6 +133,7 @@ it('builds every late graph while the entry still waits for others, one a turn, 
   e.built.get(e.ground)!()
   await e.settle()
   expect(e.built.size, 'the entry has all it needs: a new one would still be building in the picture').toBe(3)
+  e.game.drawsHeld = false
   e.game.lateList.play()
   e.built.get(e.hidden[0])!(); e.built.get(e.hidden[1])!()
   await e.settle()
@@ -62,7 +146,11 @@ it('builds every late graph while the entry still waits for others, one a turn, 
   expect(e.built.size, 'then one at a time').toBe(4)
   e.built.get(e.hidden[2])!()
   await e.settle()
-  expect([...e.built.keys()], 'and the next as soon as it is there').toEqual([e.ground, ...e.hidden])
+  e.game.drawPresentedWorld(16, 16)
+  e.game.drawPresentedWorld(16, 16)
+  expect(e.built.size).toBe(4)
+  e.game.drawPresentedWorld(16, 16)
+  expect([...e.built.keys()], 'the next after two draws').toEqual([e.ground, ...e.hidden])
   expect(unseenShaders.slice(before).map(s => [s.name, s.owner, s.hidden, s.inPlay]), 'each can be told from something built in view').toEqual([0, 1, 2, 3].map(i => [`find ${i}`, 'cave', true, i >= 2]))
   expect(e.shown, 'the last is still being built').not.toHaveBeenCalled()
   await finish(e)
@@ -114,6 +202,28 @@ it('stops as soon as the entry has all it waits for, and leaves the rest to play
   expect(e.shown).toHaveBeenCalledTimes(1)
 })
 
+it('draws two frames after a late answer before analysing another hidden graph in play (#1130)', async () => {
+  const e = entry()
+  let turns = 0
+  await e.run(async () => { if (++turns === 2) { e.built.get(e.ground)!(); await e.settle() } })
+  Object.assign(e.game, { backend: 'webgpu', drawsHeld: false, distantGoing: 0, distantVisibleMs: 1000 })
+  e.game.lateList.play()
+  const draw = () => e.game.drawPresentedWorld(16, 16)
+  draw()
+  expect(e.built.has(e.hidden[1]), 'the first is still building').toBe(false)
+  e.built.get(e.hidden[0])!()
+  await e.settle()
+  e.game.lateList.pump()
+  e.game.drawPresentedWorld(16) // A covered draw does not count.
+  draw()
+  draw()
+  expect(e.built.has(e.hidden[1])).toBe(false)
+  draw()
+  expect(e.built.has(e.hidden[1])).toBe(true)
+  for (let i = 0; i < 6; i++) draw()
+  expect(e.built.has(e.hidden[2]), 'play itself still has a request in flight').toBe(false)
+})
+
 it('costs an entry nothing when the browser already has every shader (#1477)', async () => {
   const e = entry(), turn = vi.fn(async () => {})
   e.built.get(e.ground)!()
@@ -148,4 +258,140 @@ it('asks in one turn for all that wear one shader (#1477)', async () => {
   await e.run(async () => { perTurn.push(e.built.size) })
   expect(perTurn).toEqual([1, 3, 3])
   expect(e.game.distantMeshes.size).toBe(0)
+})
+
+/** Two rings with different materials. Three caches the pipeline on the first visit, before the driver gets it. */
+async function twins() {
+  const scene = new Scene(), first = new Mesh(), twin = new Mesh(), pipeline = {}
+  first.visible = twin.visible = false
+  scene.add(first, twin)
+  const target = {}, drawn = new Set<object>(), asked = vi.fn(), other = vi.fn()
+  let available = true, refused = false, finish!: () => void, answer!: () => void
+  const backend = {
+    device: {}, draw() {},
+    get: (key: object) => key === target ? { format: available ? 'rgba8unorm' : undefined } : { error: refused },
+    createRenderPipeline(item: object, requests: Promise<void>[] | null) {
+      asked(item)
+      requests!.push(new Promise<void>(resolve => { finish = resolve }))
+    },
+  }
+  const renderer = {
+    backend, _objects: { _renderObjects: drawn }, _nodes: { nodeFrame: { frameId: 0 } },
+    render() {
+      for (const object of [first, twin]) if (object.visible) {
+        const item = { scene, object, material: object.material, pipeline, context: { textures: [target] }, dispose: () => drawn.delete(item) }
+        if (!drawn.size) backend.createRenderPipeline(item, null)
+        drawn.add(item)
+      }
+    },
+  }
+  const game = Object.assign(Object.create(Game.prototype), {
+    scene, renderer, backend: 'webgpu', systems: [], camera: { position: { x: 0, z: 0 } },
+    distantMeshes: new Map(), distantGoing: 0, distantVisibleMs: 1000,
+  })
+  const shown = [vi.fn(), vi.fn()]
+  game.warmHiddenMeshes([first], shown[0])
+  game.warmHiddenMeshes([twin], shown[1])
+  const batch = CoveredPipelines.forRenderer(renderer as unknown as WebGPURenderer, scene)!
+  const needed = new Promise<void>(done => { answer = done })
+  batch.track([needed])
+  // Fill the two spare lanes under cover. Another far shader is ahead of the shared one in line.
+  for (let i = 0; i < 3; i++) game.lateList.add('far', { material: 'other', pipeline: {}, ask(requests: Promise<void>[]) {
+    if (i === 2) other()
+    requests.push(needed)
+    return true
+  } })
+  let turns = 0
+  await game.askLateShaders(batch, async () => { if (++turns === 2) { answer(); await batch.ready() } })
+  await game.lateList.finished()
+  expect([...game.distantMeshes.keys()]).toEqual([twin])
+  expect(asked).not.toHaveBeenCalled()
+  game.lateList.play()
+  const settle = () => new Promise(done => setTimeout(done))
+  const draw = async () => { game.drawPresentedWorld(16, 16); await settle() }
+  return { game, twin, draw, settle, shown, asked, other, drawn, target: (on: boolean) => { available = on },
+    finish: (fail = false) => { refused = fail; finish() } }
+}
+
+it('warms a resident twin in a free turn, then leaves two draws before the next build (#1130, #1663)', async () => {
+  const e = await twins()
+  const { game } = e
+  game.reaches.set(e.twin, Object.assign(() => 30, { afterLanding: true }))
+  game.distantGoing = 1
+  await e.draw()
+  expect(game.distantMeshes.has(e.twin)).toBe(true)
+  expect(e.asked).not.toHaveBeenCalled()
+  game.distantGoing = 0
+  await e.draw()
+  expect(e.asked).toHaveBeenCalledOnce()
+  expect(game.distantGoing).toBe(0)
+  for (const listener of e.shown) expect(listener).not.toHaveBeenCalled()
+  e.finish()
+  await e.settle()
+  for (const listener of e.shown) expect(listener).toHaveBeenCalledOnce()
+  await e.draw()
+  await e.draw()
+  expect(e.other).not.toHaveBeenCalled()
+  await e.draw()
+  expect(e.other).toHaveBeenCalledOnce()
+  expect(e.asked).toHaveBeenCalledOnce()
+  expect(game.lateList.busy).toBe(false)
+})
+
+it('keeps the tidal visit covered until the shared pipeline is ready (#1130)', async () => {
+  const e = await twins()
+  e.game.drawsHeld = true
+  const visit = e.game.warmArrivalMeshes([e.twin])
+  await e.settle()
+  expect(e.shown[1]).not.toHaveBeenCalled()
+  expect(e.asked).toHaveBeenCalledOnce()
+  e.finish()
+  await visit
+  expect(e.shown[1]).toHaveBeenCalledOnce()
+  expect(e.game.distantMeshes.has(e.twin)).toBe(false)
+})
+
+it("asks for the shared pipeline on the second ring's turn and shows neither ring before it is built (#1130)", async () => {
+  const e = await twins()
+  await e.draw()
+  expect(e.asked).toHaveBeenCalledTimes(1)
+  expect(e.other).not.toHaveBeenCalled()
+  for (const listener of e.shown) expect(listener).not.toHaveBeenCalled()
+  await e.draw()
+  e.finish()
+  await e.settle()
+  expect(e.asked).toHaveBeenCalledTimes(1)
+  for (const listener of e.shown) expect(listener).toHaveBeenCalledTimes(1)
+  expect(e.other).not.toHaveBeenCalled()
+  await e.draw()
+  await e.draw()
+  await e.draw()
+  expect(e.other).toHaveBeenCalledTimes(1)
+  expect(e.game.lateList.busy).toBe(false)
+})
+
+it.each(['restored', 'dropped', 'refused'])('keeps pumping while the shared target is missing, then releases both rings when %s (#1130)', async outcome => {
+  const e = await twins()
+  e.target(false)
+  await e.draw()
+  expect(e.asked).not.toHaveBeenCalled()
+  expect(e.shown[1]).not.toHaveBeenCalled()
+  await e.draw()
+  await e.draw()
+  await e.draw()
+  expect(e.other).toHaveBeenCalledTimes(1)
+  if (outcome === 'dropped') e.drawn.clear()
+  else e.target(true)
+  await e.draw()
+  await e.draw()
+  await e.draw()
+  expect(e.asked).toHaveBeenCalledTimes(outcome === 'dropped' ? 0 : 1)
+  if (outcome !== 'dropped') {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    e.finish(outcome === 'refused')
+    await e.settle()
+    if (outcome === 'refused') expect(warn).toHaveBeenCalledOnce()
+  }
+  for (const listener of e.shown) expect(listener).toHaveBeenCalledTimes(1)
+  expect(e.game.lateList.busy).toBe(false)
 })
