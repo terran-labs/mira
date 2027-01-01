@@ -516,6 +516,9 @@ export class ReyFootGait {
   private closeStep(foot: ReyGaitFoot, u: number, rotation: Quaternion, probe?: ReyTerrainProbe) {
     const progress = Math.max(0, Math.min(1, u))
     if (!progress || (progress === 1 && foot.planted)) return
+    // Keep the takeoff inside the leg's reach as the weight transfers.
+    // Dropping that constraint at toe-off pops the hips up in one frame.
+    if (foot.takeoffPhase === undefined) foot.beginSwing()
     const hit = this.sample(foot, this.closingRoot, rotation, 0, probe)
     foot.sole.point.lerpVectors(foot.takeoff, this.terrain.point, smooth(progress))
     foot.sole.point.y += reyGaitLift.value * Math.sin(Math.PI * progress)
@@ -524,6 +527,7 @@ export class ReyFootGait {
     foot.pitch *= 1 - progress
     foot.planted = hit && progress === 1
     if (foot.planted) {
+      foot.resetTakeoff()
       this.footfalls++
       this.footfall.side = foot.side
       this.footfall.point.copy(foot.sole.point)
@@ -569,10 +573,11 @@ export class ReyFootGait {
         const support = this.closingFirst ?? this.leadingPlant()
         this.closingFirst = support === this.left ? this.right : this.left
         // A render frame can cross touchdown and lift together.
-        if (this.steppingBack) this.closeStep(this.closingFirst, 1, rotation, probe)
+        if (this.steppingBack && this.closingFirst.takeoffPhase !== undefined) {
+          this.closeStep(this.closingFirst, 1, rotation, probe)
+        }
         this.closingRoot.copy(root).addScaledVector(contact.embrace, this.steppingBack ? -1 : 1 / hug - 1).setY(root.y)
         for (const foot of [this.left, this.right]) {
-          foot.takeoff.copy(foot.sole.point)
           foot.resetTakeoff()
           foot.stance = foot.swung = false
         }
@@ -581,8 +586,9 @@ export class ReyFootGait {
       }
       const second = this.closingFirst === this.left ? this.right : this.left
       const phase = 2 * (this.steppingBack ? 1 - hug : hug)
-      this.closeStep(this.closingFirst, phase, rotation, probe)
-      this.closeStep(second, phase - 1, rotation, probe)
+      // Leave a brief double support at each handoff, including set-down.
+      this.closeStep(this.closingFirst, phase / .95, rotation, probe)
+      this.closeStep(second, (phase - 1) / .95, rotation, probe)
       return
     }
     this.closingFirst = undefined
