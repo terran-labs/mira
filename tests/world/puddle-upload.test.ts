@@ -50,6 +50,24 @@ function gpuMirror(field: PuddleField) {
 }
 
 describe('puddle map uploads', () => {
+  it('keeps the last whole map while a dense meadow is still being shaded', () => {
+    const field = new PuddleField(), mirror = gpuMirror(field)
+    pass(field, 0, 0)
+    mirror.frame()
+    const complete = mirror.gpu.slice()
+    field.begin(4, 0)
+    field.splat(4, 0, 1, 1)
+    mirror.frame()
+    expect(Buffer.compare(field.data, complete)).toBe(0)
+    expect(Buffer.compare(mirror.gpu, complete)).toBe(0)
+    field.splat(8, 0, 1, 1)
+    field.end()
+    mirror.frame()
+    expect(field.valueAt(4, 0)).toBeGreaterThan(0)
+    expect(field.valueAt(8, 0)).toBeGreaterThan(0)
+    expect(Buffer.compare(mirror.gpu, field.data)).toBe(0)
+  })
+
   it('leaves the GPU holding exactly the map after every pass, writing only what changed', () => {
     const field = new PuddleField(), mirror = gpuMirror(field)
     const same = () => expect(Buffer.compare(Buffer.from(mirror.gpu), Buffer.from(field.data))).toBe(0)

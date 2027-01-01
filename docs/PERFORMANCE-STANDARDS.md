@@ -599,6 +599,10 @@ distance: plants, vehicles, creatures, structures, terrain and effects.
   of this band. The smaller of cell age and distance coverage
   sets blade width. Both retire their detail blades before changing
   meshes, so the blades common to both are drawn once.
+  When driving, plant the nearest missing rows first. Spread a new strip over
+  several frames and budget for elapsed time and travel. Stop starting groups
+  of cells after 1.35 ms. Dense contact shade can span frames too. The previous
+  complete map remains visible until all layers finish.
   On Alpine's photographed meadow, grass reads the same ground colour field as tree
   roots at each blade's foot. This includes the ground's cover shade. Count it once.
   Only the upper half takes the tuft's tint, clump shade and transmitted light. Low

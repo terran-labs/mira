@@ -415,6 +415,9 @@ const BLOCK = 8
  * where plants have already thinned to nothing, so arriving a few frames late does not show.
  */
 const SLICE_MS = 1.2
+// Reserve room for the last group of cells and its indivisible instance upload.
+const DRIVE_LIMIT_MS = 1.35
+const WITH_SHADE_MS = 1.65
 /** How many times that long is spent where a brush stroke changed something, until it is planted: about what each of the rebuild's own pieces takes. */
 const STROKE_SLICES = 4
 /** Cells replanted between looks at the clock (kept tight so multi-layer scrolls obey SLICE_MS, #408). */
@@ -1543,7 +1546,7 @@ class Layer {
     deadline: number,
     sea: number,
     getRivers: () => ReturnType<typeof waterRiverLines> | undefined,
-    compactBudget?: { used: boolean; replantUsed: boolean; strokeFirst: boolean },
+    compactBudget?: { used: boolean; replantUsed: boolean; strokeFirst: boolean; travel: number },
   ): boolean {
     const { n } = this.spec
     const count = n * n
@@ -1632,7 +1635,12 @@ class Layer {
       }
     }
     if (budgetLeft && this.fullLeft === 0) {
-      while (this.qCount > 0) {
+      // Spread a new strip over several frames. A diagonal can open sqrt(2)
+      // rows per cell travelled. Allow some headroom and at least one row.
+      const travel = compactBudget?.travel
+      const leave = travel && !this.behind
+        ? Math.max(0, this.qCount - Math.max(n, Math.ceil(1.6 * n * travel / this.spec.spacing))) : 0
+      while (this.qCount > leave) {
         const s = this.queue[this.qHead]
         const next = this.qHead + 1
         this.qHead = next === count ? 0 : next
@@ -1800,6 +1808,18 @@ class Layer {
   /** Whether every slot shows the cell it stands for. */
   get settled(): boolean { return this.filled && this.due === 0 }
 
+  get behind(): boolean { return this.qCount > this.spec.n * BLOCK }
+
+  /** Metres left before the camera catches the rows waiting to be planted.
+   * A strip across the treadmill has n slots. At a diagonal this errs early. */
+  edgeDistance = Infinity
+  measureEdge(x: number, z: number): void {
+    const { n, spacing } = this.spec
+    const dx = x - (this.lowX + this.halfN) * spacing
+    const dz = z - (this.lowZ + this.halfN) * spacing
+    this.edgeDistance = (this.halfN - this.qCount / n) * spacing - Math.max(Math.abs(dx), Math.abs(dz))
+  }
+
   /** Distance between writes, also the safety margin on each side of a shape change. */
   private get compactStep(): number {
     if (!this.hasFar) return this.margin
@@ -1927,7 +1947,7 @@ class Layer {
    * (vegBlend.ts). `cover` is the shading layer's coverage: where growth is dense the ground
    * is already shaded as a whole, so a plant there leaves only a fifth of its own.
    */
-  shadeGround(field: PuddleField, cover: Uint8Array): void {
+  shadeGround(field: PuddleField, cover: Uint8Array, rowFrom: number, deadline: number): number {
     const O = this.slotOrigin, P = this.slotParam, active = this.activeSlots
     const cx = field.centreX, cz = field.centreZ, r2 = PUDDLE_REACH * PUDDLE_REACH
     const invSpacing = 1 / SHADE_SPACING
@@ -1941,10 +1961,10 @@ class Layer {
     const gz0 = Math.max(this.lowZ, Math.floor((cz - PUDDLE_REACH) * invLayerSpacing) - 1)
     const gz1 = Math.min(this.lowZ + n - 1, Math.floor((cz + PUDDLE_REACH) * invLayerSpacing) + 1)
     const subCells = gx1 >= gx0 && gz1 >= gz0 ? (gx1 - gx0 + 1) * (gz1 - gz0 + 1) : 0
-    if (this.filled && subCells > 0 && subCells < this.activeCount) {
+    if (Number.isFinite(rowFrom) || (this.filled && subCells > 0 && (subCells < this.activeCount || this.activeCount > 512))) {
       const activePos = this.activePos
       const sameGrid = this.cover === cover && n === SHADE_N
-      for (let gz = gz0; gz <= gz1; gz++) {
+      for (let gz = Math.max(rowFrom, gz0); gz <= gz1; gz++) {
         const row = wrapIndex(gz + this.slotOffZ, n) * n
         for (let gx = gx0; gx <= gx1; gx++) {
           const s = row + wrapIndex(gx + this.slotOffX, n)
@@ -1964,8 +1984,9 @@ class Layer {
           const t = raw <= 0 ? 0 : raw >= 1 ? 1 : raw
           field.splat(x, z, P[s * 4 + 1], this.contact(s, dx, dz) * (1 - 0.8 * t * t * (3 - 2 * t)))
         }
+        if ((gz & 3) === 0 && gz < gz1 && performance.now() >= deadline) return gz + 1
       }
-      return
+      return -Infinity
     }
     for (let idx = 0; idx < this.activeCount; idx++) {
       const s = active[idx], o3 = s * 3, x = O[o3], z = O[o3 + 2]
@@ -1977,6 +1998,7 @@ class Layer {
       const t = raw <= 0 ? 0 : raw >= 1 ? 1 : raw
       field.splat(x, z, P[s * 4 + 1], this.contact(s, dx, dz) * (1 - 0.8 * t * t * (3 - 2 * t)))
     }
+    return -Infinity
   }
 
   shadeUntil = 0
@@ -2402,6 +2424,9 @@ class Layer {
     const worldSize = data.size, halfWorld = this.halfSize
     const wx = x >= -halfWorld && x < halfWorld ? x : wrapCoord(x, worldSize)
     const wz = z >= -halfWorld && z < halfWorld ? z : wrapCoord(z, worldSize)
+    // Waterline plants cannot survive away from a lake. Reject before the
+    // rock, forest and slope fields, using the same bound as multiLakeShoreAt.
+    if (this.glacialEdge && this.multiLake && this.rootCover && !nearestFreshwaterLake(data, wx, wz, 34)) return false
     // The graded shelf extends past the actual pad. Keep the pad itself clear (PAD_VEGETATION_CLEAR..FEATHER),
     // and on revised Alpine let lush grass and sward rise naturally just outside the feather instead of
     // leaving a 12 m bare mud moat around the pad.
@@ -4053,6 +4078,8 @@ export class GroundCover implements System {
    */
   shiftTile(dx: number, dz: number): void {
     if (this.disposed || !Number.isFinite(dx + dz)) return
+    this.lastX += dx
+    this.lastZ += dz
     const cx = Math.round(dx / SHADE_SPACING), cz = Math.round(dz / SHADE_SPACING)
     const shade = Math.abs(cx * SHADE_SPACING - dx) < 1e-6 && Math.abs(cz * SHADE_SPACING - dz) < 1e-6
     let shadeCarried = true
@@ -4197,6 +4224,8 @@ export class GroundCover implements System {
           return elev
         }
       : null
+    const dryFoot = multiLakeShoreAt ? multiLakeDryFootprint :
+      (x: number, z: number, r: number, minH: number) => sierraDryFootprint(this.heightAtBound, x, z, r, minH, frame)
     const shore = { bank: 0, gravel: 0, turf: 0, shoulder: 0, open: false }
     // Revision 0 keeps its plants exactly; revised worlds thin the cover by height zone.
     const zoneFloor = glacial && alpineRevision(data.settings) >= 1 ? zoneFloorField(data, this.heightAtBound, this.snowF16(), (x, z, n) => this.sampler.heightAndNormalAt(x, z, n)) : null
@@ -4457,6 +4486,7 @@ export class GroundCover implements System {
       })
       this.group.add(...this.gpuGrass.meshes)
     }
+    this.shadeLayer = -1
     this.layers = cpuSpecs.map((spec, i) => {
       // Layers on the same grid share a material: it depends only on the treadmill's reach and on how its plants leave.
       const reach = spec.n * spec.spacing * 0.5
@@ -4498,8 +4528,6 @@ export class GroundCover implements System {
               sea = this.plantedSierraSea ?? worldLavaAltitude.value
               shoreField!(x, z, ground.y, sea, shore)
             }
-            const dryFoot = (fx: number, fz: number, r: number, minH: number): boolean =>
-              multiLakeShoreAt ? multiLakeDryFootprint(fx, fz, r, minH) : sierraDryFootprint(this.heightAtBound, fx, fz, r, minH, frame)
             forestFloor?.(x, z, floor)
             // A redwood grove's floor (#1044) is needle litter with ferns in it: the meadow's grass, sward
             // and flowers thin out under its crowns and ease back in at its edge.
@@ -4918,8 +4946,11 @@ export class GroundCover implements System {
   /** The shade map was drawn for plants that have since changed, and when (this.clock) it was last drawn. */
   private puddlesStale = true
   private puddlesAt = -1
+  private shadeLayer = -1
+  private shadeRow = -Infinity
 
   private hidePuddles(): void {
+    this.shadeLayer = -1
     puddles.setDepth(0)
     const leavingSierra = this.puddleTerrain && isFreshwaterWorld(this.puddleTerrain)
     if (this.puddlesAt < 0 || (!leavingSierra && !isFreshwaterWorld(this.sampler.data))) return
@@ -4933,7 +4964,7 @@ export class GroundCover implements System {
    * Keep the map of shade at the feet of plants (vegBlend.ts) drawn round the camera: again
    * when plants near it changed or it has moved a metre and a half, ten times a second at most.
    */
-  private shadePuddles(camX: number, camZ: number, changed: boolean, on: boolean): void {
+  private shadePuddles(camX: number, camZ: number, changed: boolean, on: boolean, deadline: number): void {
     const data = this.sampler.data
     if (!on || (isFreshwaterWorld(data) && vegContactShade.value === 0)) {
       this.puddlesStale = true
@@ -4943,17 +4974,28 @@ export class GroundCover implements System {
     puddles.setDepth(PUDDLE_DEPTH * vegContactShade.value)
     if (changed) this.puddlesStale = true
     const dx = camX - puddles.centreX, dz = camZ - puddles.centreZ
-    if (!(this.puddlesStale || dx * dx + dz * dz > 2.25)) return
-    if (this.clock - this.puddlesAt < 0.1 && this.puddlesAt >= 0) return
-    this.puddlesAt = this.clock
-    this.puddlesStale = false
-    puddles.begin(camX, camZ)
-    for (let i = 0; i < this.layers.length; i++) {
-      const l = this.layers[i]
-      if (l.kind !== 'motes') l.shadeGround(puddles, this.cover)
+    if (this.shadeLayer < 0 || this.puddlesAt < 0 || dx * dx + dz * dz > PUDDLE_REACH * PUDDLE_REACH) {
+      if (!(this.puddlesStale || dx * dx + dz * dz > 2.25)) return
+      if (this.clock - this.puddlesAt < 0.1 && this.puddlesAt >= 0) return
+      if (this.puddlesAt < 0) deadline = Infinity
+      this.puddlesAt = this.clock
+      this.puddlesStale = false
+      puddles.begin(camX, camZ)
+      this.shadeLayer = 0
+      this.shadeRow = -Infinity
+    }
+    // Finish at the original centre. The renderer keeps the complete previous
+    // map until end(), even if a dense patch takes several frames.
+    while (this.shadeLayer < this.layers.length) {
+      const l = this.layers[this.shadeLayer]
+      if (l.kind !== 'motes') this.shadeRow = l.shadeGround(puddles, this.cover, this.shadeRow, deadline)
+      if (Number.isFinite(this.shadeRow)) return
+      this.shadeLayer++
+      if (performance.now() >= deadline) return
     }
     shadeSceneryContacts(data, puddles)
     puddles.end()
+    this.shadeLayer = -1
   }
 
   // Fire's landing can be bare. Ask for its merged plant shader alongside
@@ -5025,9 +5067,31 @@ export class GroundCover implements System {
   private lastSinH = 0
   private lastFootDt = -1
   private lastFootBlend = 0
-  private readonly compactBudget = { used: false, replantUsed: false, strokeFirst: false }
+  private readonly compactBudget = { used: false, replantUsed: false, strokeFirst: false, travel: NaN }
   /** The layer planted first since the last stroke. Each has its turn, or the later ones would wait for as long as somebody goes on painting. */
   private turn = 0
+  private readonly driveOrder: Layer[] = []
+  private lastX = NaN
+  private lastZ = NaN
+
+  /** Nearest gaps first, without changing the draw order or allocating a
+   * sort buffer on each frame. The list usually has fewer than ten layers. */
+  private orderForDrive(x: number, z: number): boolean {
+    let behind = false
+    for (let i = 0; i < this.layers.length; i++) {
+      const layer = this.layers[i]
+      if (layer.behind) behind = true
+      layer.measureEdge(x, z)
+      let j = i
+      while (j > 0 && this.driveOrder[j - 1].edgeDistance > layer.edgeDistance) {
+        this.driveOrder[j] = this.driveOrder[j - 1]
+        j--
+      }
+      this.driveOrder[j] = layer
+    }
+    this.driveOrder.length = this.layers.length
+    return behind
+  }
 
   /** How much of a layer grows, from the device's budget and the player's settings. */
   private amountOf(l: Layer): number {
@@ -5186,13 +5250,27 @@ export class GroundCover implements System {
     // layers scrolled at once.
     // Whoever holds the brush is looking at what it changed: that is worth more of the frame than ground at the edge of sight.
     const strokeFirst = this.compactBudget.strokeFirst = this.layers.some(l => l.reshaped)
-    const sliceMs = strokeFirst ? this.sliceMs * STROKE_SLICES : this.sliceMs
-    const deadline = performance.now() + (this.plantedCaptureReach > 0 ? Math.max(sliceMs, 16) : sliceMs)
+    const travel = Math.hypot(p.x - this.lastX, p.z - this.lastZ)
+    this.lastX = p.x; this.lastZ = p.z
+    const startMs = performance.now()
+    let sliceMs = strokeFirst ? this.sliceMs * STROKE_SLICES : this.sliceMs
+    let order = this.layers
+    if (!strokeFirst && Number.isFinite(travel) && dt > 0 && sliceMs > 0 && sliceMs <= SLICE_MS) {
+      // One normal slice per 1/60 s or third of a metre (20 m/s), whichever
+      // needs more rows. Never try to pay back a stall or teleport in one go.
+      // If another strip arrived before the last one was planted, allow a
+      // second slice to catch up, still inside the same hard frame limit.
+      const behind = this.orderForDrive(p.x, p.z)
+      sliceMs = Math.min(DRIVE_LIMIT_MS, sliceMs * Math.max(1, 60 * dt, 3 * travel) * (behind ? 2 : 1))
+      order = this.driveOrder
+    }
+    const deadline = startMs + (this.plantedCaptureReach > 0 ? Math.max(sliceMs, 16) : sliceMs)
     const sea = this.seaForRivers()
     this.compactBudget.used = false
     this.compactBudget.replantUsed = false
+    this.compactBudget.travel = order === this.driveOrder ? travel : 0
     for (let li = 0; li < this.layers.length; li++) {
-      const l = this.layers[(li + this.turn) % this.layers.length]
+      const l = order[(li + (strokeFirst ? this.turn : 0)) % order.length]
       const kind = l.kind
       // Night life is planted all day and stays in the draw list all day: by day each light
       // is a quad of no size (fireflies.ts), so its pipeline is built with the world's first
@@ -5214,7 +5292,7 @@ export class GroundCover implements System {
       if (gpuCoverChanged) shadeChanged = true
     }
     if (this.turn && this.layers.every(l => l.settled)) this.turn = 0
-    this.shadePuddles(p.x, p.z, plantsChanged, blended)
+    this.shadePuddles(p.x, p.z, plantsChanged, blended, order === this.driveOrder ? startMs + WITH_SHADE_MS : Infinity)
     // The coverage map + mip chain is ~41 kB: computing mips on CPU (~30 us) avoids 7 GPU mipmap render passes per scroll.
     if (shadeChanged) this.updateCoverMipmaps()
   }
@@ -5449,6 +5527,7 @@ export class GroundCover implements System {
       this.group.remove(...l.meshes); l.dispose(); retire(...l.meshes)
     }
     this.layers = []
+    this.driveOrder.length = 0
   }
 
   private dropMerged(merged: MergedCover, deferMaterial = false): void {

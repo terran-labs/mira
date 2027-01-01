@@ -292,6 +292,10 @@ interface PuddleBackend {
  */
 export class PuddleField {
   readonly data = new Uint8Array(PUDDLE_N * PUDDLE_N)
+  // Dense ground cover may take several frames to stamp. Keep the last
+  // complete map available to both renderers until its replacement is ready.
+  private readonly nextData = new Uint8Array(this.data.length)
+  private readonly nextTiles = new Uint8Array(PUDDLE_TILES * PUDDLE_TILES)
   readonly texture = new THREE.DataTexture(this.data, PUDDLE_N, PUDDLE_N, THREE.RedFormat, THREE.UnsignedByteType)
   private cx = 1e9
   private cz = 1e9
@@ -340,10 +344,8 @@ export class PuddleField {
   /** Start a pass centred on (x, z). */
   begin(x: number, z: number): void {
     if (!Number.isFinite(x) || !Number.isFinite(z)) return
-    if (this.drew) {
-      this.data.fill(0)
-      this.drawnTiles.fill(0)
-    }
+    this.nextData.fill(0)
+    this.nextTiles.fill(0)
     this.cx = x; this.cz = z
     this.pending = false
   }
@@ -369,7 +371,7 @@ export class PuddleField {
 
   private drawPuddle(x: number, z: number, radius: number, weight: number, core: number, clip: boolean): void {
     if (!Number.isFinite(radius) || !(radius > 0)) return
-    const data = this.data
+    const data = this.nextData
     const safeCore = Number.isFinite(core) && core > 0 && core < radius - 1e-4 ? core : 0
     const radiusSq = radius * radius
     const coreSq = safeCore * safeCore
@@ -408,7 +410,7 @@ export class PuddleField {
     }
     if (wrote) {
       this.pending = true
-      const dt = this.drawnTiles
+      const dt = this.nextTiles
       const tx0 = (i0 & PUDDLE_MASK) >> 5, tx1 = (i1 & PUDDLE_MASK) >> 5
       const ty0 = (j0 & PUDDLE_MASK) >> 5, ty1 = (j1 & PUDDLE_MASK) >> 5
       if (i1 - i0 < PUDDLE_TILE && j1 - j0 < PUDDLE_TILE) {
@@ -436,6 +438,8 @@ export class PuddleField {
   /** Finish the pass: upload if the map changed, and point the shaders at its centre. */
   end(): void {
     if (this.pending || this.drew) {
+      this.data.set(this.nextData)
+      this.drawnTiles.set(this.nextTiles)
       // On WebGPU `upload` sends what changed at the next render; otherwise three sends the map.
       if (this.rowWrites) this.unsent = true
       else this.texture.needsUpdate = true
@@ -533,11 +537,11 @@ export class PuddleField {
   /** How deep the shade is from now on: 0 switches every reader off. */
   setDepth(depth: number): void { puddleU.value.x = Number.isFinite(depth) && depth > 0 ? depth : 0 }
 
-  /** The map's value at a world point, 0..1, nearest texel. For tests and the lab. */
+  /** Read the pass being drawn, including splats made before end(). For tests and the lab. */
   valueAt(x: number, z: number): number {
     const i = Math.floor(x * INV_PUDDLE_CELL) & PUDDLE_MASK
     const j = Math.floor(z * INV_PUDDLE_CELL) & PUDDLE_MASK
-    return this.data[j * PUDDLE_N + i] * (1 / 255)
+    return this.nextData[j * PUDDLE_N + i] * (1 / 255)
   }
 
   dispose(): void { deferTextureDispose(this.texture) }
