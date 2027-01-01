@@ -35,11 +35,12 @@ it('keeps the near shape through 25 m and gives the middle shape six metres on b
     }
     expect(new Set(levels(25)), profile).toEqual(new Set([0]))
     if (mobile) expect(moths.every(m => m.root.userData.level !== 0)).toBe(true)
-    // A larger projection can delay both switches. Check the interval wherever it begins.
-    const samples = Array.from({ length: 121 }, (_, d) => levels(d))
+    // Count metre centres. At exactly 25 m the near shape still owns the boundary,
+    // and at 31 m the far shape may already own it. Zoom can move both switches.
+    const samples = Array.from({ length: 121 }, (_, d) => levels(d + .5))
     for (let i = 0; i < samples[0].length; i++) {
       const track = samples.map(row => row[i])
-      expect(track.indexOf(1)).toBeGreaterThan(25)
+      expect(track.indexOf(1)).toBeGreaterThanOrEqual(25)
       expect(track.indexOf(2) - track.indexOf(1)).toBeGreaterThanOrEqual(6)
     }
   }
