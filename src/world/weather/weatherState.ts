@@ -66,7 +66,7 @@ import { type CloudLaw, type CloudMotion, TURN_RATE, cloudPlaceAt, driftSpeed } 
 import type { MovingWeather } from './movingWeather'
 import { sharedWeather } from './params'
 import type { WeatherMap } from './weatherMap'
-import { type FogMap, type WeatherMapData, type WeatherSample, fogHourWeights, sampleFogMap, sampleWeatherMap } from './weatherSample'
+import { type FogMap, type WeatherMapData, type WeatherSample, fogHourWeights, mireFogScale, sampleFogMap, sampleWeatherMap } from './weatherSample'
 import { frameBudget } from './steps'
 import { type WindFrame, windAt } from './wind'
 
@@ -323,7 +323,7 @@ export interface WeatherFrame {
   air: number
   wind: WindFrame
   /** weather.fogBanks, fogCoast, fogValley and fogAllDay. */
-  banks: { strength: number; coast: number; valley: number; allDay: number }
+  banks: { strength: number; coast: number; valley: number; allDay: number; mire?: boolean }
   /** The local hour at a place at room second `t`. */
   hourAt(t: number, x: number, z: number): number
   sunriseAt?(t: number, z: number): number
@@ -367,7 +367,8 @@ export function weatherAt(f: WeatherFrame, x: number, z: number, t: number, out:
   if (f.fog && f.banks.strength > 0) {
     sampleFogMap(f.fog, x, z, _fog)
     const hour = f.hourAt(t, x, z)
-    fogHourWeights(Number.isFinite(hour) ? hour : 12, f.banks.allDay, _hours, f.sunriseAt?.(t, z))
+    const allDay = f.banks.allDay * (f.banks.mire ? mireFogScale(hour) : 1)
+    fogHourWeights(Number.isFinite(hour) ? hour : 12, allDay, _hours, f.sunriseAt?.(t, z))
     const coast = _fog.coast * f.banks.coast * _hours.coast, valley = _fog.valley * f.banks.valley * _hours.valley
     out.fog = Math.min(1, (coast + valley) * f.banks.strength * Math.min(1, f.air))
     out.fogTop = f.fog.sea + (coast + valley > 0 ? _fog.top * valley / (coast + valley) : 0)

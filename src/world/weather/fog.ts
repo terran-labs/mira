@@ -36,6 +36,8 @@ import { curveStateNode, curveWorldOffset, horizonMeltWidth, horizonState } from
 import { seaShieldLevel } from '../water/seaShield'
 import { airVolumeOf } from './airVolume'
 import { MIRE_SPORE_VEIL, isMireWorld, mireSporeVeilActive } from './mireSporeVeil'
+import { localSolarHour } from '../sky/localHour'
+import { mireFogScale } from './weatherSample'
 
 type N = any // TSL node
 
@@ -157,6 +159,7 @@ let cachedNightR = 0, cachedNightG = 0, cachedNightB = 0
 export function updateFogLighting(night: number, nightLevel = 1, moon = 0): void {
   fogLighting.compression = valleyCompression(moon)
   fogLighting.densityScale = fogDayDensity.value + (fogNightDensity.value - fogDayDensity.value) * night
+  if (isMireWorld()) fogLighting.densityScale *= mireFogScale(localSolarHour.value)
   const rgb = fogLighting.scatter
   if (night <= 0) {
     if (rgb.x !== 0 || rgb.y !== 0 || rgb.z !== 0) rgb.set(0, 0, 0)
@@ -1039,7 +1042,9 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const h = readHaze(frame)
     const camY = frame?.camera ? frame.camera.matrixWorld.elements[13] : 0
     const ac = Math.max(camY - h.sea, -5) / mireMist.height
-    return mireMistVec.set(mireMist.density, mireMist.maxOpacity, ac, Math.exp(-ac))
+    // Thin the far cap too, or long sight lines still end in the same solid jade veil.
+    const scale = mireFogScale(localSolarHour.value)
+    return mireMistVec.set(mireMist.density * scale, mireMist.maxOpacity * scale, ac, Math.exp(-ac))
   })
   // The fog banks' own optical depth, kept apart so a surface can treat the two layers apart.
   let tauBank: N = float(0)

@@ -23,7 +23,9 @@ import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 import { LOOK_ALPINE } from '../../src/world/terrain/settings'
 import { LOOK_GLACIAL } from '../../src/world/terrain/glacialFields'
 import { MIRE_LOOK, mireSporeVeil, mireSporeVeilActive } from '../../src/world/weather/mireSporeVeil'
-import { PLANET_WEATHER } from '../../src/world/weather/planetWeather'
+import { localSolarHour } from '../../src/world/sky/localHour'
+import { fogLighting, hazeNow, updateFogLighting } from '../../src/world/weather/fog'
+import { createFogBanks } from '../../src/world/weather/fogBanks'
 import { Spindrift } from '../../src/world/weather/Spindrift'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 
@@ -90,14 +92,12 @@ describe('Mire Bioluminescent Spore-Veil atmosphere (#1321)', () => {
     expect(mireSporeVeilActive()).toBe(true)
     expect(mireSporeVeilActive(MIRE_LOOK)).toBe(true)
 
-    // Deep emerald-teal sky scattering (G and B strongly above R) and all-day marsh fog banks.
+    // Deep emerald-teal sky scattering (G and B strongly above R).
     const rR = Number(params.get('sky.rayleighR')?.value)
     const rG = Number(params.get('sky.rayleighG')?.value)
     const rB = Number(params.get('sky.rayleighB')?.value)
     expect(rG).toBeGreaterThan(rR * 4)
     expect(rB).toBeGreaterThan(rR * 4)
-    expect(Number(PLANET_WEATHER.swamp['weather.fogBanks'])).toBeGreaterThanOrEqual(0.25)
-    expect(Number(PLANET_WEATHER.swamp['weather.fogAllDay'])).toBeGreaterThanOrEqual(0.7)
 
     // Wispy vapour cloud strata with deep emerald-teal shadows and pale jade rims.
     const mireStrata = strataFor(MIRE_LOOK, 1.42)
@@ -112,6 +112,37 @@ describe('Mire Bioluminescent Spore-Veil atmosphere (#1321)', () => {
     params.set(mireSporeVeil.def.id, 0)
     expect(mireSporeVeilActive()).toBe(false)
     expect(mireSporeVeilActive(MIRE_LOOK)).toBe(false)
+  })
+
+  it('thins the haze and low banks only through the middle of the local day on Mire (#1824)', () => {
+    const previousHour = localSolarHour.value
+    applyPlanet('swamp', 7, { source: 'preset' })
+    const banks = createFogBanks({ size: 0 } as Terrain)
+    const eye = new T.Vector3()
+    const sample = (hour: number) => {
+      localSolarHour.value = hour
+      updateFogLighting(0) // Isolate the solar hour from the general night fade.
+      banks.update(hour, eye)
+      const { x, y } = banks.input.weights.value
+      return [fogLighting.densityScale, hazeNow().density, x, y]
+    }
+    try {
+      const morning = sample(7), evening = sample(18)
+      for (const hour of [12, 15]) {
+        sample(hour).forEach((value, i) => {
+          expect(value).toBeGreaterThan(0)
+          expect(value).toBeLessThan(Math.min(morning[i], evening[i]))
+        })
+      }
+      expect(sample(12 + 24)).toEqual(sample(12))
+      applyPlanet('alpine', 7, { source: 'preset' })
+      expect(sample(12)[0]).toBe(sample(7)[0])
+    } finally {
+      banks.dispose()
+      localSolarHour.value = previousHour
+      params.applySnapshot(saved)
+      updateFogLighting(0)
+    }
   })
 
   it('never bleeds onto any non-Mire biome', () => {
