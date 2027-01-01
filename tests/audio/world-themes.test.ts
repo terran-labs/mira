@@ -53,7 +53,7 @@ describe('a world at rest', () => {
   })
 
   it('leaves the tune louder than the held chord where the notes lead', () => {
-    for (const id of ['volcanic', 'alpine'] as const) {
+    for (const id of RECIPE_IDS.filter(id => worldThemeFor(SOUNDSCAPE_CATALOG[id][0])?.rest)) {
       const world = worldThemeFor(SOUNDSCAPE_CATALOG[id][0])
       expect(restMix(world, 'pluck', 0, 0)).toBeGreaterThan(1)
       for (const held of ['pad', 'drone', 'choir', 'organ', 'strings'] as const) expect(restMix(world, held, 0, 0)).toBeLessThan(1)

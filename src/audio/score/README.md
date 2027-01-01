@@ -46,9 +46,10 @@ and hall. In play the picked chord and the rest are unchanged. The lobby's level
 comparison. `tools/lobby-audio-render.mjs` renders the lobby and the opening offline, with a
 loudness and spectrum summary.
 
-A world at rest may let its plucked notes lead (`rest: 'notes'` in `WorldThemes.ts`, #1973, the
-owner's choice of 1 January 2027 for Fire and Alpine): the held layers drop back until the vehicle is under
-way or a release wants them.
+A world at rest may let its plucked notes lead (`rest: 'notes'` in `WorldThemes.ts`, #1973): the held
+layers drop back until the vehicle is under way or a release wants them. The owner chose it on 1 January
+2027 for Fire and Alpine, and for any world that passes the same blind listening test. Desert,
+Archipelago, Ice, Moon and Ares did. Badlands and Swamp keep their held chord: there the choice was slight.
 
 ## The arc
 

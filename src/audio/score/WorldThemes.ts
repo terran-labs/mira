@@ -48,7 +48,7 @@ const THEMES = {
     tine: { overtone: .24, texture: .16, ring: .82 },
   },
   desert: {
-    title: 'Dunes at Meridian', restBpm: 68, cruiseBpm: 100,
+    title: 'Dunes at Meridian', restBpm: 68, cruiseBpm: 100, rest: 'notes',
     harmony: [[0, 3, 6, 4], [0, 5, 3, 4]],
     phrases: [
       [[0, 0, 5], [5, 2, 3], [8, 5, 7], [21, 4, 4], [28, 2, 3]],
@@ -75,7 +75,7 @@ const THEMES = {
   },
   archipelago: {
     // Glass Cavern's three-note question, answered in a lilting rhythm instead of a close echo.
-    title: 'Tidal Lanterns', restBpm: 65, cruiseBpm: 94,
+    title: 'Tidal Lanterns', restBpm: 65, cruiseBpm: 94, rest: 'notes',
     harmony: [[0, 5, 3, 4], [0, 3, 1, 4]],
     phrases: [
       [[0, 0, 5], [5, 4, 4], [10, 1, 6], [19, 5, 5], [26, 3, 5]],
@@ -87,7 +87,7 @@ const THEMES = {
     tine: { overtone: .13, texture: .065, ring: 1.04 },
   },
   ice: {
-    title: 'The Blue Meridian', restBpm: 58, cruiseBpm: 86,
+    title: 'The Blue Meridian', restBpm: 58, cruiseBpm: 86, rest: 'notes',
     harmony: [[0, 1, 5, 4], [0, 6, 3, 1]],
     phrases: [
       [[0, 7, 7], [8, 3, 5], [16, 4, 7], [25, 0, 6]],
@@ -125,7 +125,7 @@ const THEMES = {
   },
   moon: {
     // After Orbit: D–A–E roughly 1.4 beats apart. The lower line answers only after the rest.
-    title: 'After Orbit', restBpm: 58, cruiseBpm: 75,
+    title: 'After Orbit', restBpm: 58, cruiseBpm: 75, rest: 'notes',
     harmony: [[0, 5, 2, 6], [0, 1, 5, 4]],
     phrases: [
       [[0, 0, 7], [6, 4, 7], [12, 1, 11]],
@@ -149,7 +149,7 @@ const THEMES = {
     tine: { overtone: .11, texture: .12, ring: .94 },
   },
   ares: {
-    title: 'The Last Relay', restBpm: 60, cruiseBpm: 97,
+    title: 'The Last Relay', restBpm: 60, cruiseBpm: 97, rest: 'notes',
     harmony: [[0, 6, 3, 4], [0, 4, 5, 1]],
     phrases: [
       [[0, 4, 5], [5, 0, 5], [11, 6, 5], [19, 5, 7], [28, 3, 3]],
