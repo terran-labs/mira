@@ -1,6 +1,7 @@
 import { isDefaultRoom, writeRoom } from '../core/roomAddress'
 import { recipeOfWorld } from '../core/publicWorlds'
 import { createdPublicRoom, exactPublicBase } from '../../shared/publicRooms'
+import { isVanityAliasPath, stripVanityPath } from '../../shared/vanityAliases'
 
 /**
  * The address bar. Keeps what the page was opened with (the entry URL, needed to resume or
@@ -81,6 +82,7 @@ export class LobbyAddress {
   clearStalePublicRoom(): void {
     const room = this.retained.searchParams.get('room')
     if (room === null || exactPublicBase(room) === null) return
+    this.retained.pathname = stripVanityPath(this.retained.pathname)
     this.retained.searchParams.delete('room')
     for (const key of ROOM_HELD) this.retained.searchParams.delete(key)
     this.replace(this.retained)
@@ -88,7 +90,7 @@ export class LobbyAddress {
 
   /** The lobby this page opened on: a link to somewhere stays in the bar until it has been used (#984). */
   arriveInLobby(): void {
-    if (INVITES.some(key => this.retained.searchParams.has(key))) return
+    if (INVITES.some(key => this.retained.searchParams.has(key)) || isVanityAliasPath(this.retained.pathname)) return
     this.showLobby()
   }
 
@@ -97,6 +99,7 @@ export class LobbyAddress {
     if (!this.lobby) this.capture()
     this.lobby = true
     const clean = new URL(this.retained.href)
+    clean.pathname = stripVanityPath(clean.pathname)
     clean.search = ''; clean.hash = ''
     this.replace(clean)
   }
@@ -116,6 +119,7 @@ export class LobbyAddress {
     const url = this.returnAddress && this.returnAddress.searchParams.get('room') === room
       ? this.returnAddress : this.playURL()
     this.returnAddress = undefined
+    url.pathname = stripVanityPath(url.pathname)
     if (room !== undefined) {
       const previous = url.searchParams.get('room')
       if (world !== undefined || (previous !== room && (createdPublicRoom(previous) || exactPublicBase(room)))) {
@@ -164,6 +168,7 @@ function withoutDefaultRoom(url: URL): URL {
 /** What the bar shows in a world. Exported for tests. */
 export function visiblePlayURL(entry: URL): URL {
   const url = withoutDefaultRoom(new URL(entry.href))
+  url.pathname = stripVanityPath(url.pathname)
   if (!url.searchParams.has('room')) for (const key of ROOM_HELD) url.searchParams.delete(key)
   return url
 }
@@ -175,7 +180,8 @@ export function visiblePlayURL(entry: URL): URL {
 export function inviteAddress(entry: URL, room: string, world?: string): string {
   // The path with repeated slashes collapsed: "//" alone would read as a link to another host,
   // and an address like https://mira.cc// threw here at startup.
-  const url = new URL(entry.pathname.replace(MULTI_SLASH, '/'), entry.origin)
+  const pathname = stripVanityPath(entry.pathname.replace(MULTI_SLASH, '/'))
+  const url = new URL(pathname, entry.origin)
   const version = entry.searchParams.get('v')
   if (version !== null) url.searchParams.set('v', version)
   writeRoom(url, room)

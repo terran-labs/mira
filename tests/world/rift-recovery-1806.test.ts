@@ -26,6 +26,16 @@ function visit() {
   return { terrain, mark, draw, part, meshes, warmHiddenMeshes, withdraw, finish: () => warmed() }
 }
 
+it('reports a failed survey without advertising a town or blaming an unplanned world', () => {
+  const { terrain, mark } = visit()
+  delete terrain.data.riftTraffic
+  terrain.data.timings = {}
+  expect(terrain.spoketownStatus).toBeUndefined()
+  terrain.data.timings.riftTraffic = 0
+  expect(terrain.spoketownStatus).toContain('no safe town and port route')
+  expect(mark()).toBe(false)
+})
+
 it('retries a rejected import during the same cover and opens both sites together', async () => {
   const { terrain, draw, part } = visit()
   const build = vi.fn(() => part)

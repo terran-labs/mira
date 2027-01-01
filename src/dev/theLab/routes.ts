@@ -1,4 +1,4 @@
-export const sections = ['In This Build', 'Hidden Gems', 'Scenes', 'Planets', 'Alpine', 'Atmosphere', 'Vehicles', 'Space Bases', 'Audio', 'Vegetation', 'NPCs', 'Structures', 'Effects', 'UFO Studies'] as const
+export const sections = ['In This Build', 'Hidden Gems', 'Shareable Links', 'Scenes', 'Planets', 'Alpine', 'Atmosphere', 'Vehicles', 'Space Bases', 'Audio', 'Vegetation', 'NPCs', 'Structures', 'Effects', 'UFO Studies'] as const
 export type Section = (typeof sections)[number]
 
 /** What a page was called in links that people still have. */
@@ -9,6 +9,7 @@ export const FORMER_ITEMS: Readonly<Record<string, string>> = { 'omega-pilot': '
 export function sectionFromQuery(query: URLSearchParams): Section | undefined {
   const requested = (query.get('section') ?? query.get('tab') ?? '').toLowerCase()
   if (requested === 'hidden-gems') return 'Hidden Gems'
+  if (requested === 'shareable-links' || requested === 'links' || requested === 'aliases' || requested === 'vanity-links') return 'Shareable Links'
   const name = FORMER_NAMES[requested] ?? requested
   return sections.find((section) => section.toLowerCase() === name)
 }

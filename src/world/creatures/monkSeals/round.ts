@@ -110,7 +110,67 @@ function resetPose(p: MonkPose): MonkPose {
 }
 
 type Ground = (x:number,z:number)=>number
-export function sealAt(b:Beach, member:number, now:number, ground:Ground, cars:readonly WorldPerson[], trip?:Visit, outPose?:MonkPose) {
+/** Real-time obstacle check: true when a seal of `radius` centred at `(worldX, worldZ)` clears rocks, cliffs, and caverns (#1738). */
+export type MonkObstacleCheck = (worldX: number, worldZ: number, radius: number) => boolean
+
+/** Smoothly steer seals out of solid rocks, boulders, and cliffs without single-frame ring-snap jumps (#1738). */
+function clearObstacle(
+  b: Beach,
+  u: number,
+  v: number,
+  heading: number,
+  radius: number,
+  solidClear: MonkObstacleCheck,
+): { u: number; v: number } {
+  const pt0 = point(b, u, v)
+  if (solidClear(pt0.x, pt0.z, radius)) return { u, v }
+
+  const maxPush = 8.0
+  const isClearAt = (cu: number, cv: number) => {
+    const pt = point(b, cu, cv)
+    return solidClear(pt.x, pt.z, radius)
+  }
+  const exitDistAlong = (dx: number, dy: number): number => {
+    let hi = -1
+    for (let d = 0.25; d <= maxPush; d += 0.25) {
+      if (isClearAt(u + dx * d, v + dy * d)) { hi = d; break }
+    }
+    if (hi < 0) return maxPush
+    let lo = Math.max(0, hi - 0.25)
+    for (let it = 0; it < 5; it++) {
+      const mid = (lo + hi) * 0.5
+      if (isClearAt(u + dx * mid, v + dy * mid)) hi = mid
+      else lo = mid
+    }
+    return hi
+  }
+
+  // Smooth perpendicular bias: seaward (-v) when moving horizontally, sideways (+u) when moving vertically,
+  // so approaching any obstacle dead-center arcs smoothly around it instead of flipping or jumping.
+  const ch = Math.cos(heading), sh = Math.sin(heading)
+  const bxRaw = sh * sh, byRaw = -ch * ch
+  const bm = Math.hypot(bxRaw, byRaw) || 1
+  const bx = bxRaw / bm, by = byRaw / bm
+
+  const rays = 24
+  let sx = 0, sy = 0
+  for (let k = 0; k < rays; k++) {
+    const a = (k * 2 * pi) / rays
+    const dx = Math.cos(a), dy = Math.sin(a)
+    const d = exitDistAlong(dx, dy)
+    const w = Math.exp(-d * 0.35) * (1 + 0.9 * (dx * bx + dy * by))
+    sx += dx * w
+    sy += dy * w
+  }
+  const mag = Math.hypot(sx, sy)
+  if (mag < 1e-6) return { u, v }
+  const nx = sx / mag, ny = sy / mag
+  const push = exitDistAlong(nx, ny)
+  if (push < maxPush || isClearAt(u + nx * push, v + ny * push)) return { u: u + nx * push, v: v + ny * push }
+  return { u, v }
+}
+
+export function sealAt(b:Beach, member:number, now:number, ground:Ground, cars:readonly WorldPerson[], trip?:Visit, outPose?:MonkPose, solidClear?:MonkObstacleCheck) {
   const pup = member===1, scale = pup?.51:1
   const t = cycle(now-(pup?.55:0),48)
   const pose = outPose ? resetPose(outPose) : resting()
@@ -147,6 +207,12 @@ export function sealAt(b:Beach, member:number, now:number, ground:Ground, cars:r
       const amount = Math.max(0,radius-spare)*(1-smooth(Math.abs(v-c.v),radius,radius+3))
       u += side*amount*(1-smooth(Math.abs(spare),radius,radius+3))
     }
+  }
+
+  if (solidClear) {
+    const nudged = clearObstacle(b, u, v, heading, scale * 1.15, solidClear)
+    u = nudged.u
+    v = nudged.v
   }
 
   const {x,z} = point(b,u,v)

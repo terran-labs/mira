@@ -44,6 +44,7 @@ import { finStability, reliefArm, type FinOut, type FinState, type FinTune } fro
 import { DEFAULT_THRUSTERS, ThrusterPack, type ThrusterInput, type ThrusterTune } from '../chassis/ThrusterPack'
 import {
   CYBER_CONFIG, CYBER_REST_HEIGHT, LEVIATHAN_REST_HEIGHT,
+  THRUST_PITCH_ACCEL, THRUST_ROLL_ACCEL, THRUST_RATE_DAMP,
   cyberCornerGrip, cyberLeviathanCornerGrip, cyberRearSteerFade, cyberSteerFloor, cyberSteerRate, cyberTurnShare,
   cyberAirRoll, cyberFrontBrakeBias, cyberLandingRebound, cyberPower, cyberSuspensionLift, cyberThrusterAccel, cyberThrusterBoost,
   cyberThrusterBurn, cyberThrusterRecharge, cyberThrusterSteer, cyberTireScale, cyberTopSpeed,
@@ -321,12 +322,9 @@ const SHOULDER_STEER = 0.25
 const ROLL_ASSIST_STRENGTH = 18
 const ROLL_ASSIST_CHARGE = 1.2
 /** Attitude-thruster base angular accelerations, RCS fuel cost, and rate damping (#778). */
-const THRUST_PITCH_ACCEL = 7.0
 const THRUST_YAW_ACCEL = 6.2
-const THRUST_ROLL_ACCEL = 9.5
 const THRUST_YAW_ROLL = 0
 const THRUST_ATTITUDE_COST = 0.15
-const THRUST_RATE_DAMP = 2.2
 // Passive damping lives in Rapier alone, so a released rotation coasts through a flip.
 const THRUST_SAS_DAMP = 0.16
 const GROUND_DAMP = 0.35

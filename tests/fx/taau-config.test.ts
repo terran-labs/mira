@@ -4,6 +4,25 @@ import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { TAAUNode } from '../../src/fx/post/TAAUNode'
 
 describe('TAAU', () => {
+  it.each([19.93, 80, 110])('keeps a rolled waterline on the same ray at %s degrees after scale rounding', fov => {
+    const cam = new PerspectiveCamera(fov, 2040 / 1153, .5, 20000)
+    cam.position.set(59.7, 49, -325.8)
+    cam.rotation.set(.2, .86, .35, 'YXZ')
+    cam.updateMatrixWorld()
+    const node = new TAAUNode({}, {}, null, cam, .65)
+    const offset = (node as unknown as { _sceneOffsetUv: { value: Vector2 } })._sceneOffsetUv
+    const ray = new Vector3(.91, -.4, 0).unproject(cam)
+    for (let i = 0; i < 8; i++) {
+      node.setViewOffset(Math.round(3060 * .65), Math.round(1729 * .65))
+      const p = ray.clone().project(cam)
+      expect(p.x - 2 * offset.value.x).toBeCloseTo(.91, 8)
+      expect(p.y + 2 * offset.value.y).toBeCloseTo(-.4, 8)
+      node.clearViewOffset()
+      expect(cam.aspect).toBeCloseTo(2040 / 1153, 12)
+    }
+    node.dispose()
+  })
+
   it('tracks a rigid turn, excludes the contact plane and drops history on reseats and swaps', () => {
     const cam = new PerspectiveCamera(60, 1, .1, 100)
     const node = new TAAUNode({}, {}, null, cam, .75)

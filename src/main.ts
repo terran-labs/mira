@@ -153,6 +153,7 @@ import { phoneHome } from './world/ufo/phoneHome'
 
 import { consumeLocalReloadView, consumeUpdateReload, openUpdatesWhenReady } from './ui/updates/updateReload'
 import { airVolumeStats } from './world/weather/airVolume'
+import { resolveVanityAlias, stripVanityPath } from '../shared/vanityAliases'
 
 /** People in this room besides this player. Set once the room is joined; build mode is for solo worlds (#542). */
 let roomHumans: () => number = () => 0
@@ -167,10 +168,11 @@ async function main(): Promise<void> {
   applyCelebrationQuery(location.search)
   const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
   const reloaded = navigation?.type === 'reload'
-  // ?meet=yeti and ?meet=polar-bear (world/linkStart.ts): a visit that opens the link starts beside them and not on the pad. A
-  // reload resumes where the player drove to. Read once here; the start is asked for once, at the first arrival, when the
-  // room's clock is known. Its picture is held until the player takes the controls (core/linkCamera.ts).
-  const linkStart = readLinkStart(query, undefined, reloaded)
+  // ?meet=yeti and ?meet=polar-bear (world/linkStart.ts) as well as vanity URLs (/yeti, /geckos, shared/vanityAliases.ts):
+  // a visit that opens the link starts beside them and not on the pad. A reload resumes where the player drove to.
+  // Read once here; the start is asked for once, at the first arrival, when the room's clock is known.
+  const vanityAlias = resolveVanityAlias(location.pathname)
+  const linkStart = readLinkStart(query, undefined, reloaded, undefined, vanityAlias)
   let linkHold: LinkCameraHold | undefined, linkFollows: string | undefined
   const linkWorld = (others: readonly { x: number; y: number; z: number }[], again: boolean | 'lifting') => {
     const room = hostControls()
@@ -244,6 +246,7 @@ async function main(): Promise<void> {
   const room = exactPublicRoom(roomFromQuery(query)) ?? ''
   const returnLobbyURL = () => {
     const url = new URL(location.href)
+    url.pathname = stripVanityPath(url.pathname)
     for (const key of ['room', 'world', 'planet', 'seed', 'autoplay']) url.searchParams.delete(key)
     return url
   }
@@ -373,6 +376,8 @@ async function main(): Promise<void> {
   const { shell, audio } = lobby
   shell.hasWorldToResume = Boolean(saved)
   shell.linkGuest = recipe => linkStart.says(recipe)
+  shell.linkYeti = linkStart.yetiVisit
+  shell.linkCta = recipe => linkStart.cta(recipe)
   // A visit that goes straight into a world has no lobby to open the card in.
   if (!straightIn && !localView && !showUpdates && !query.has('forge')) shell.linkCard = linkStart.card
   const pause = new PauseState()
@@ -479,7 +484,9 @@ async function main(): Promise<void> {
 
   let worldAttached = false
   let initialChoiceKind: string | undefined
-  let linkVehicle: 'buggy' | 'hovercraft' | undefined
+  let linkVehicle: 'buggy' | 'hovercraft' | 'cyber' | undefined
+  const yetiRide = !saved ? linkStart.yetiRide : undefined
+  let deferredVehicle: { kind: VehicleKind; config: number } | undefined
   // Vehicles that stay planted on the seabed at rest by pure physics (#1259): Buggy (water.sink = 0.6),
   // Omega (buoyancy = 0), and Tank (buoyancy = 0). Buoyant saved craft (Cyber, Jet, Hovercraft, Rey)
   // float off the bed unless the visitor explicitly named `?vehicle=`.
@@ -554,9 +561,17 @@ async function main(): Promise<void> {
     // then a matching resume or saved preference.
     const choice = readVehicleChoice()
     initialChoiceKind = choice.vehicleKind
-    linkVehicle = saved || query.has('vehicle') ? undefined : linkStart.underwater && !SEABED_VEHICLES.has(choice.vehicleKind) ? 'buggy'
-      : linkStart.afloat && choice.vehicleKind !== 'hovercraft' ? 'hovercraft' : undefined
-    const kind = resolveInitialVehicleKind(query.get('vehicle') ?? linkVehicle, saved?.kind ?? choice.vehicleKind)
+    linkVehicle = saved || query.has('vehicle') ? undefined
+      : linkStart.vehicle ? linkStart.vehicle
+        : linkStart.underwater && !SEABED_VEHICLES.has(choice.vehicleKind) ? 'buggy'
+          : linkStart.afloat && choice.vehicleKind !== 'hovercraft' ? 'hovercraft' : undefined
+    const requested = resolveInitialVehicleKind(query.get('vehicle') ?? linkVehicle, saved?.kind ?? choice.vehicleKind)
+    // Omega starts fetching its sculpt at construction. Keep the lobby on the procedural
+    // buggy until we know which planet the visitor actually entered under the cover.
+    if (linkStart.yetiVisit && !saved && (yetiRide || requested === 'omega')) {
+      deferredVehicle = { kind: requested, config: choice.vehicleConfigs?.[requested] ?? 0 }
+    }
+    const kind = deferredVehicle ? 'buggy' : requested
     const initialConfig = resolveVehicleConfig(kind, direct ? direct.config : choice.vehicleConfigs?.[kind] ?? 0)
     if (kind === 'buggy' || kind === 'buggy-syn3h') await firstWorld.pieces(buggyTemplateSteps())
     player = createVehicle(game, terrain, kind, spawn.position, spawn.heading, initialConfig)
@@ -582,7 +597,7 @@ async function main(): Promise<void> {
     game.vehicleKind = () => slot.current.kind
     // Tracks, dust, thrusters and lights, with the real headlight a local vehicle gets. The
     // swapper owns them from here on: it moves them when the vehicle changes.
-    swapper = createVehicleSwapper(game, terrain, slot, undefined, (root, draw) => camera.drawParkedRide(root, draw))
+    swapper = createVehicleSwapper(game, terrain, slot, undefined, (root, draw) => camera.drawParkedRide(root, draw), linkStart.yetiVisit)
     // A new seed or terrain parameter rebuilds the ground in place.
     // Entering a different world (another planet from the galaxy, or the room moving everyone
     // to one) gives the player a fresh vehicle on the spawn pad: modes off, nothing held,
@@ -1048,13 +1063,16 @@ async function main(): Promise<void> {
     const createdCode = created && !joined ? twinWorldCode(created.recipeId, worldSeed.value, worldNameSeed.value) : undefined
     lobbyAddress.showPlay(playRoom, newParallelAlpine ? encodeWorld() : claiming && createdCode ? freshAlpineWorldCode(createdCode) : createdCode)
     if (joined) return
-    const player = slot.current
+    // Join runs under the cloud, before the room hello and the covered fleet draws.
+    const ride = currentPlanet().id === 'ice' ? yetiRide : undefined
+    const vehicle = ride ?? deferredVehicle
+    const player = vehicle ? swapper.swap(vehicle.kind, vehicle.config) : slot.current
     const pendingResume = request?.automatic ? saved : null
     // The lobby may have changed the vehicle after this one spawned. Rebuilding every system
     // that holds the player is riskier than a reload this close to the demo, so reload.
     // A pending automatic resume may still match once the room resolves its world.
     const keepLinkVehicle = Boolean(linkVehicle && player.kind === linkVehicle && shell.vehicleKind === initialChoiceKind)
-    if (!query.has('vehicle') && !pendingResume && !keepLinkVehicle && shell.vehicleKind !== player.kind && !(shell.vehicleKind === 'buggy-syn3h' && player.kind === 'buggy')) {
+    if (!ride && !query.has('vehicle') && !pendingResume && !keepLinkVehicle && shell.vehicleKind !== player.kind && !(shell.vehicleKind === 'buggy-syn3h' && player.kind === 'buggy')) {
       // The entry intent, not the cleaned bar: it may hold the world the player was invited to.
       const url = lobbyAddress.vehicleReloadURL(asked, currentPlanet().id)
       if (proposeAlpineCreation) {
@@ -1082,7 +1100,8 @@ async function main(): Promise<void> {
     landingHour.begin({ saved: Boolean(saved) || shell.enteringSavedWorld, animal: linkStart.asks, query })
     const name = shell.playerName
     player.name = name
-    const tint = { ...shell.entryTint(), skin: shell.skinColor }
+    const paint = ride && { body: ride.tint.body, accent: ride.tint.accent, trim: ride.tint.trim, skin: shell.skinColor }
+    const tint = { ...shell.entryTint(paint), skin: shell.skinColor }
     player.setColors?.(tint.body, tint.accent, tint.trim, tint.skin)
     let chat: ChatCard | undefined
     const pendingVoice: { current: { body: HTMLElement; summary: () => string } | null } = { current: null }
@@ -1332,7 +1351,7 @@ async function main(): Promise<void> {
     const player = slot.current
     // Vehicle swap reloads in join(); do not preconnect a socket that will be abandoned.
     const keepLinkVehicle = Boolean(linkVehicle && player.kind === linkVehicle && shell.vehicleKind === initialChoiceKind)
-    if (!query.has('vehicle') && !keepLinkVehicle && shell.vehicleKind !== player.kind && !(shell.vehicleKind === 'buggy-syn3h' && player.kind === 'buggy')) return
+    if (!deferredVehicle && !query.has('vehicle') && !keepLinkVehicle && shell.vehicleKind !== player.kind && !(shell.vehicleKind === 'buggy-syn3h' && player.kind === 'buggy')) return
     const planetId = galaxyId.split('~')[0] || currentPlanet().id
     const target = joinRoom(entry.room(false, planetId, seed).asked, planetId)
     preconnectRoom(target.room, linkStart.asks)

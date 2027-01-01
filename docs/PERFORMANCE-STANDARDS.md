@@ -183,15 +183,15 @@ Atmospheric optics (issue #441, 8 December 2026; graduated to default 9 December
 
 The ionosphere aurora (`sky.ionoLayers`, setting `sky.ionosphereAurora`) is drawn in the sky's own shader and costs nothing by day or on a night without an aurora. A sky pixel takes one step for each layer of the shell its ray crosses. From above the shell the layer count rises with the camera's height, to two and a half times the level's own, because a ray there skims the shell (`ionoLayers` in `src/world/sky/ionosphere.ts`). Minimal and Low draw no aurora of either kind, in the shell or on the dome (`AURORA_MIN_LEVEL` in `src/world/sky/aurora.ts`, issue #408).
 
-The surfacing effect draws its beads from Medium upward, using the waterline sheet for the
-duration of a breach. It samples the scene colour only where the renderer permits a mid-pass
-copy. Wakes and fissures share the existing underwater bubble pool (issue #354, 5 December 2026).
+From Medium upward, the camera film (#1752) reweights the five existing post samples along the split. On surfacing, the moving rim reads the existing scene colour once per affected pixel for less than a second. It adds no texture, copy or pass. Reduced motion freezes the glint pattern and skips the drain. Use `?water.meniscus=0` for the original blur. The optional droplet sheet stays off by default and uses a mid-pass copy only when enabled and supported. Wakes and fissures share the existing underwater bubble pool (#354).
 
 Vehicle spray and splashes (`src/world/water/spraySim.ts`, `spray.ts`, `vehicleWaterFx.ts`; issue #498, 9 December 2026) are one instanced draw of droplets and one of foam, from a droplet pool of 384 at Minimal, 900 at Low and 1,800 from Medium up. Nothing is allocated per vehicle. Every source shares one throttle that holds demand to 85% of the pool, so a crowd of big tyres thins the spray rather than adding draws. A vehicle's entry splash takes the oldest droplets when the pool is full and adds at most 110 soft crown wisps, 70 thrown-sheet wisps and 40 mist puffs (sprite radii of about 0.3 to 2.8 m), planned from the vehicle's mass, beam and speed by `entryShape`. A smaller pool takes proportionally fewer sprites, never lower or narrower ones, and never more than a quarter of the smallest pool. One tyre throws at most 12 drops a frame times its footprint. The fill cost of a truck's entry is transient, for about a second; it has not been measured.
 
 From desktop High, `water.rippleIsotropic` reads four diagonal neighbours in addition to the four axial neighbours on each active wave step. Sleeping water runs no simulation passes. `water.meniscus` catches light at contact with the shore and, where refraction supplies depth, with rocks and hulls. Within 20 cm of contact, one noise sample varies the width and brightness of the reflection. `water.splashSheets` trades five wisps per crest for a curved foam lip, froth and three beads. The lip uses three procedural noise samples with two octaves each. Each tyre leaving water can flick three more drops into the same pool. These effects add no texture, sampler or draw pass and stay off on every mobile preset. Their frame cost is unmeasured.
 
 Underwater focus is enabled from High upward on desktops and from Cinematic upward on phones and tablets (`MOBILE_PRESET_OVERRIDES` in `src/core/quality.ts`, #445 and #151). Both blur passes sleep on dry frames (issue #332, 5 December 2026).
+
+At an inland crossing (#1732), the lens reads up to 48 nearby triangles from the drawn sheets. The vertex shader reads the displaced corners. The fragment shader shares a single uniform buffer between bent inland faces and sea cells to stay within the 12 buffer limit. The sea grid reserves three metres either side of the eye at the finest spacing. The CPU computes the two slopes and the change across each diagonal so the fragment shader reads one cell. Neither path adds a pass or texture. The cost of the extra uniform data and triangle lookups has not been measured on a phone.
 
 Sea, river and still water keep distinct material builder cache keys so each surface gets its own mode and wave bindings (#638, 11 December 2026). The correction adds no draw pass. The matched WebGPU check on the release Mac reported one water shader module and pipeline before and after. Reference phone cost was not measured.
 
@@ -269,6 +269,7 @@ Lava banks (`lava.bankStyle`, issue #401, 6 December 2026; graduated to default 
 - In the lava's shader, one uniform branch on shore fragments; inside it, with the setting on, four noise reads on the cooling edge. It is in the shipped shader at every level.
 - Cooled lobes and clinker (`LavaBankRocks.ts`): one lit material and two instanced draws, 320 triangles a stone near and 80 far. Each stone changes on its own, at 50 m times the level's detail share for each metre of its radius, and shrinks into the ground at the end of its reach: 330 m for each metre of radius, 230 m at most (#1015). `lava.bankRocks` sets how many draw (none at Minimal and Low, 0.6 at Medium). A stone that does not draw, or is out of view, is not submitted. They cast no shadow. Counted offline on the volcanic world, seed 1, from 160 places on its banks at High (24 December 2026), before and after: the median view 139,000 and 28,000 triangles on desktop, 113,000 and 7,000 on phones held upright; the worst 317,000 and 73,000, 281,000 and 34,000. Its frame cost has not been measured.
 - Embers and fumes (`LavaBankEmbers.ts`): two additive instanced draws of at most 72 and 18 quads, written on the main thread each frame; none at Minimal and Low (`lava.bankEmbers`).
+- Fire's open lava (#1699) runs in the existing sea and river pipeline. The current follows the channel until it meets another ribbon or the sea. There the overlapping meshes share a clock and a repeating world pattern. The junction weights occupy the existing confluence attribute. The bank instances on Fire use glass fragments with 48 triangles near and 32 far. On Nexus, Chrome 159 generated 108,587 characters of Medium lava WGSL at 630f1f16a, up from 101,775 at b82fba07b. Both use eight fragment texture reads and one vertex texture read. Across four views on seed 397952 at 792 × 385, median lava draw cost ranged from 0.012 to 0.105 ms, compared with 0.112 to 0.234 ms at baseline. GPU timestamps compare frames with lava enabled and skipped in groups of four. The timing spread on the shared machine makes small differences inconclusive.
 - Fire falls (#1699) split the river's own indexed ribbon around the broken lip. The lava shader reuses the confluence weights for flight time and the blend at the lip and foot. Only the falling section evaluates the extra flow noise. Impact sparks share the bank ember budget. The glass field batches the plates with the blades and bakes the distance to the two streams into the vertices under cover.
 - Ground cover asks one more distance question of a cell beside lava when it is planted.
 
@@ -303,7 +304,7 @@ Alpine lake shore granite (issue #762, 18 December 2026; reshaped as weathered g
 
 Alpine's mountain goats (issue #820, 25 December 2026; `src/world/creatures/worldFauna/goats.ts`, `mountainGoat.ts`, `goatFleece.ts`) are one band of four bodies that stands in for whichever band is nearest the camera, so a world costs the same to draw with one band or eight. A goat is two draws near, its coat and its eyes, and one draw further off, each one skin over a skeleton of its own with 32 joints. All of them are built behind the entry cover, so a goat walking into view builds nothing. The band of four is 41,240 triangles near, 10,598 at middle distance and 4,224 far in the desktop build, and 17,920, 10,560 and 4,160 in the phone build (counted from the built meshes, 25 December 2026). The near mesh is drawn within 9 m of the camera on desktop and 6 m on a phone, the middle one to 30 m and 18 m, and the far one to 220 m and 130 m, all times `fauna.range`. `fauna.goatsDrawn` draws two of the four at Minimal, three at Low and all from Medium; one that is not drawn makes no sound. Changing a goat setting in play plans the bands afresh on the main thread. Their frame cost has not been measured, on a desktop or on the reference phone.
 
-Animal shaders at entry (#863, #1477, #1517). Golden trout, Mire lily pools and tree frogs use the nearest reserved pool or occupied plant, including across a world seam. A nearby landing waits for the shaders. A distant landing can leave them for later. On Alpine the ranked redwood sites rule out distant arrivals before the path search. Nearby visitors get the first visible shape of Bigfoot's home under cover. At a distance, the search and carving wait for the landing to settle. For a distant start, deferred shaders wait until the camera comes within 600 m of the log. The complete distant view goes first. Each closer mesh waits a second after the previous one finishes, and each level appears only when both its parts are ready. The hollow, log, obstacles and clearing appear together, out of sight or beyond drawing range, once their shaders are ready. On Mire the first covered draw requests one folded mantle for both Wafts. Their eyes, hands and ground lights stay in the ordinary warm-up. When an offline reload still has a valid saved pose, entry checks its position and speed as well as the camera and vehicle at the pad.
+Animal shaders at entry (#863, #1477, #1517). Golden trout, Mire lily pools and tree frogs use the nearest reserved pool or occupied plant, including across a world seam. A nearby landing waits for the shaders. A distant landing can leave them for later. On Alpine the ranked redwood sites rule out distant arrivals before the path search. Nearby visitors get the first visible shape of Bigfoot's home under cover. At a distance, the search and carving wait for the landing to settle. For a distant start, deferred shaders wait until the camera comes within 600 m of the log. The complete distant view goes first. Each closer mesh waits a second after the previous one finishes, and each level appears only when both its parts are ready. The hollow, log, obstacles and clearing appear together, out of sight or beyond drawing range, once their shaders are ready. On Mire the first covered world draw requests both shared Waft shaders on one hidden gardener. Ground lights stay in the ordinary warm-up. One hidden star bloom edge joins the solid plants under cover so its shared transition shader is ready before the first change in detail. When an offline reload still has a valid saved pose, entry checks its position and speed as well as the camera and vehicle at the pad.
 
 Mire entry (#1647). A WebGPU landing far from the Waft garden can leave both gardeners and their lights in the late shader queue. A distant vent field can leave embers, bubbles, tubeworms and creatures there too. The chimneys, vent lift and nearby reef stay on the ordinary path. Either a nearby landing or a fast arrival keeps the corresponding shaders under cover.
 
@@ -1148,6 +1149,9 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   scene, and dispatches primary visible world then near fleet ahead of hidden secondary FX so Dawn
   compiles the tail in parallel (`0` late Ride or swap pipelines, `< 5 s` cool `entryPrecompileMs`
   on Pixel 11 Pro).
+  Under cover only the selectable trucks start during the room join. After the priority
+  draws the other parked vehicles can take shape between world draws. Fleet staging fills
+  any gaps and still waits for the bodies before submitting the parked poses (#1647).
   Wave 14 binds the showroom environment before its first draw and opts selected effects,
   underwater meshes and vehicle materials into a lighter
   air path. Horizon terrain, caves, monuments and Space Bases retain the full fog evaluation.
@@ -1188,9 +1192,9 @@ bundle and a bitmap is a separate request and megabytes on a phone. What the bui
   build, with its unpacker beside it; a page that goes straight into the world its address or its
   saved session names asks for both at the start, at low priority. Once the world is built and the
   room has answered, the cover waits at most 1 s more for it (`ENTRY_WAIT_MS`, `pbrTerrainPacks.ts`),
-  and a later one is left out of the visit, so the ground's shader is never built again in view.
-  That is settled before the ground's shader is asked for, so a late entry builds one shader too:
-  Alpine, which has nothing under its photographs, is then built as its generated ground.
+  then play starts with the same shader. Late photographs fade in over 1.5 s through one
+  uniform and the existing texture binding (#1838). Alpine starts on stand-in colours. The other
+  worlds keep their generated ground underneath. Failed requests retry after 2, 5, 15 and 30 s.
   A lava world's ground with its pack needs 18 textures in one shader on a computer and 16 on a
   phone or tablet, whose levels compile two sun cascades (`lavaPackTextures`,
   `src/core/textureBudget.ts`): a device that grants fewer keeps the generated ground there and
@@ -1248,8 +1252,10 @@ heights. An edit, a world arch or a missing plan leaves placement to the page.
 Glass still becomes solid under cover, with the same short task yields as the animals.
 Fire fetches its tree module during the flight. The first covered world draw requests the
 trees, their distant pictures and merged groundcover even over bare ground. Fire also requests
-the arrival volume and beam, the active waterline lens and any geyser sprites before staging
-the fleet. Once the banks are mapped, the liquid effects take the dive camera's position at
+the arrival volume, beam and cloud, pad motes, shared guide hologram, waterline lens and
+geyser sprites before staging the fleet. Both lava stone levels, embers and fumes join that
+draw with a small sample of the bank. Full stone placement still overlaps compilation.
+Once the banks are mapped, the liquid effects take the dive camera's position at
 zero elapsed time under cover. Later discovery still picks up slow imports and unmerged plants.
 A fresh automatic Rift entry also uses the terrain worker, which picks a canyon and room for the
 other drivers while generating the ground (#1097). Saved positions and invites keep their destinations.

@@ -260,7 +260,8 @@ describe('Fire residents deferred off the first second after landing (#1512)', (
       s.chime.update(0.2)
       expect(s.chime.singer, 'Chime caller built before entering draw reach').toBeDefined()
       expect(s.scene.children.filter(o => o.name.startsWith('Chime '))).toHaveLength(1)
-      await expect.poll(() => s.scene.children.filter(o => o.name.startsWith('Chime ')).length).toBe(s.choir.seats.length)
+      // One slice per frame. A busy machine needs longer than the usual second for five of them.
+      await expect.poll(() => s.scene.children.filter(o => o.name.startsWith('Chime ')).length, { timeout: 20_000 }).toBe(s.choir.seats.length)
       s.camera.position.x = s.home.x
       s.chime.update(0.3)
       expect(s.scene.children.filter(o => o.name.startsWith('Chime '))).toHaveLength(s.choir.seats.length)

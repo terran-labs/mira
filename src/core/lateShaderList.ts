@@ -1,5 +1,5 @@
 import { gearWearing, pressedGear } from './lateGear'
-import { vehicleAwaited, vehicleTurn } from './lateVehicleParts'
+import { lateVehiclePartOwners, vehicleAwaited, vehicleTurn } from './lateVehicleParts'
 
 /**
  * How many shaders a phone builds at a time (measured on a Pixel, #1477). What is asked for beyond that only stands in the
@@ -167,6 +167,8 @@ export class LateShaderList {
     const within = covered ? Infinity : this.elsewhere.within()
     let best = -1, turn = Infinity
     this.line.forEach((item, i) => {
+      // Keep parked Rey off the entry's GPU lanes. Once in play a switch still takes priority (#1130).
+      if (covered && item.kind === 'vehicles' && lateVehiclePartOwners(item.part.material).includes('rey')) return
       // Out-of-sight wildlife waits through the cover and the quiet first second,
       // even if a wider lens brings its distance to zero during the dive.
       if (item.reach?.afterLanding && (covered || within < Infinity)) return

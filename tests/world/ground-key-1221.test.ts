@@ -29,6 +29,7 @@ import { terrainBedBreakup } from '../../shared/previewParams'
 import { BASELINE_SAMPLED_TEXTURES, GROUND_SAMPLED_TEXTURES, noteGrantedSampledTextures } from '../../src/core/textureBudget'
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
 import { type GroundNode, createTerrainMaterial, inlandWaterFor } from '../../src/world/terrain/material'
+import { residentTerrainPbrPack } from '../../src/world/terrain/pbrTerrainPacks'
 import { createEnvironment } from '../../src/world/Environment'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
@@ -126,10 +127,10 @@ describe('the ground after a flight (#1221)', () => {
     withText((text) => {
       const fresh = new Map(ids.map((id) => {
         const g = make()
-        try { land(g, id); return [id, { text: text(g), key: key(g) }] } finally { g.dispose() }
+        try { land(g, id); return [id, { text: text(g), key: key(g), pack: residentTerrainPbrPack() }] } finally { g.dispose() }
       }))
       expect(new Set([...fresh.values()].map((f) => f.text)).size, 'planets have grounds of their own').toBeGreaterThan(3)
-      expect(fresh.get('volcanic')!.key.includes(':volcanic'), 'the lava world wears its photographs where they fit').toBe(prof === 1 || granted >= GROUND_SAMPLED_TEXTURES)
+      expect(fresh.get('volcanic')!.pack, 'the lava world wears its photographs where they fit').toBe(prof === 1 || granted >= GROUND_SAMPLED_TEXTURES ? 'volcanic' : null)
       const keepsOldShader: string[] = [], buildsTwice: string[] = [], dependsOnLast: string[] = []
       for (const from of ids) {
         const g = make()

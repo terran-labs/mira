@@ -46,6 +46,9 @@ export interface BiomeBannerOptions {
   close(): void
   /** One line about who is there, under the name: the visitor's link asked for them (`?meet=`, world/linkStart.ts). */
   guest?(recipe: RecipeId): string | undefined
+  /** Optional custom CTA label for the primary arrival button (defaults to `'Start Beside Them'`). */
+  meetLabel?(recipe: RecipeId): string | undefined
+  meetOnly?(): boolean
   /** The button to them, shown with that line: into the planet's own public world, whichever of its rooms has a seat. */
   meet?(recipe: RecipeId): void
   /** The name of that world, by the rooms the card knows to be full. */
@@ -117,6 +120,7 @@ export class BiomeBanner {
   private readonly more: HTMLButtonElement
   private readonly controls = new Map<string, RoomControl>()
   private readonly pointers = new Set<number>()
+  private openingClickPending = false
   private spaceHeld = false
   private frame = 0
   private request?: AbortController
@@ -214,7 +218,7 @@ export class BiomeBanner {
     this.dismissEntryStatus.addEventListener('click', () => {
       const button = this.entryNotice && this.controls.get(this.entryNotice.room)?.button
       this.clearEntryNotice()
-      const target = button && !button.disabled ? button : this.newWorld
+      const target = button && !button.disabled ? button : this.newWorld.hidden ? this.meet : this.newWorld
       target.focus()
     }, listeners)
     banner.addEventListener('keydown', event => {
@@ -234,7 +238,7 @@ export class BiomeBanner {
       if (this.request) return
       void this.load(this.cursor)
     }, listeners)
-    banner.addEventListener('pointerdown', event => this.pointers.add(event.pointerId), listeners)
+    this.bindCardClicks(signal)
     const release = (event: PointerEvent) => {
       if (this.pointers.delete(event.pointerId)) this.queueRender()
     }
@@ -270,7 +274,6 @@ export class BiomeBanner {
     // (.is-reveal-held). Keyboard or assistive input on it shows it whole at once; an activating key
     // or click is withheld so nothing unseen is acted on. Other keys (Tab, Escape) keep their meaning.
     // Programmatic focus does not count.
-    banner.addEventListener('click', event => this.heldInput(event, true), { ...listeners, capture: true })
     banner.addEventListener('keydown', event => this.heldInput(event, event.key === 'Enter' || event.key === ' '), { ...listeners, capture: true })
     this.reducedMotion.addEventListener('change', () => {
       if (this.reducedMotion.matches) this.clearFade()
@@ -353,7 +356,27 @@ export class BiomeBanner {
     }
   }
 
+  private bindCardClicks(signal: AbortSignal): void {
+    this.element.addEventListener('pointerdown', event => {
+      this.openingClickPending = false
+      this.pointers.add(event.pointerId)
+    }, { capture: true, signal })
+    this.element.addEventListener('click', event => {
+      // A globe's pointerup can put Close or Enter under the same finger (#1843).
+      // A fresh press on the card clears the guard. Keyboard clicks have zero detail.
+      if (this.openingClickPending && event.detail > 0) {
+        this.openingClickPending = false
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        return
+      }
+      this.heldInput(event, true)
+    }, { capture: true, signal })
+  }
+
   private revealOpen(first: boolean, holdReveal?: (release: () => void) => boolean): void {
+    // Only a globe pointer tap supplies holdReveal, even when reduced motion skips the hold.
+    this.openingClickPending = first && !!holdReveal
     this.element.hidden = false
     this.element.classList?.add('is-shown')
     this.scrollBody.scrollTop = 0
@@ -392,7 +415,6 @@ export class BiomeBanner {
     this.meet.classList?.add('pc-enter')
     this.village.classList?.add('pc-enter')
     this.newWorld.classList?.add('pc-enter')
-    this.newWorld.hidden = false
     this.suggestion.textContent = suggestedName ?? ''
     this.resetDirectory()
     this.recipe = recipe
@@ -400,8 +422,13 @@ export class BiomeBanner {
     const guest = this.options.guest?.(recipe)
     this.populateBiome(recipe, guest)
     this.meet.hidden = !guest
+    this.newWorld.hidden = !!guest && !!this.options.meetOnly?.()
+    if (guest) {
+      const label = this.meet.querySelector('strong')
+      if (label) label.textContent = this.options.meetLabel?.(recipe) ?? 'Start Beside Them'
+    }
     this.nameMeet()
-    const village = this.options.villageName?.(recipe)
+    const village = this.newWorld.hidden ? undefined : this.options.villageName?.(recipe)
     this.village.hidden = !village
     if (village) this.village.querySelector('small')!.textContent = village
     this.revealOpen(first, holdReveal)
@@ -852,7 +879,7 @@ export class BiomeBanner {
       nextButton.scrollIntoView({ block: 'nearest' })
     } else if (focusedRoom || active === this.more && this.more.hidden) {
       const button = focusedRoom ? this.controls.get(focusedRoom)?.button : undefined
-      const focus = button && !button.disabled ? button : this.newWorld
+      const focus = button && !button.disabled ? button : this.newWorld.hidden ? this.meet : this.newWorld
       if (focus !== document.activeElement) focus.focus({ preventScroll: true })
     }
     if (this.revealEntryNotice && this.entryNotice) {

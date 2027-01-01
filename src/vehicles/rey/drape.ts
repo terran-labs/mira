@@ -2,6 +2,7 @@ import { DEFAULT_SKIN } from '../../../shared/protocol'
 import * as T from 'three/webgpu'
 import { retire } from '../../core/retire'
 import type { ReyPoseInput, ReyRig } from './ReyRig'
+import { boardDeckHeight, REY_BOARD_LENGTH, REY_BOARD_WIDTH } from './boardContact'
 import { REY_REST_HEIGHT, reyCapeDrag, reyTailWave } from './params'
 
 const LINEN = '#eee0c8'
@@ -11,13 +12,10 @@ const DETAIL = [
   { width: 12, shoulder: 3, drop: 6, rings: 6, sides: 6 },
 ] as const
 
-// Shared 2D cloth simulation lattice sampled smoothly by both LOD0 and LOD1.
-// Odd column count puts col = 4 at exact u = 0 so LOD switches match to < 1e-6.
-const SIM_COLS = 9
-const SIM_ROWS = 9
-const SIM_COUNT = SIM_COLS * SIM_ROWS
-const SIM_SUBSTEPS = 2
-const SIM_ITERS = 4
+// Odd grids share the exact centre hem when changing detail.
+const SIM_COUNT = 11 * 11
+const SIM_SUBSTEPS = 3
+const SIM_ITERS = 5
 const GRAVITY_ACCEL = 9.81
 const MAX_LOCAL_RADIUS = 1.66
 
@@ -28,8 +26,6 @@ const CAPE_FOLDS = DETAIL.map(({ width, shoulder, drop }) => {
   const depth = new Float32Array(columns * (shoulder + drop + 1))
   const shade = new Float32Array(depth.length)
   const hemRise = new Float32Array(depth.length)
-  const waveSin = new Float32Array(depth.length)
-  const waveCos = new Float32Array(depth.length)
   for (let row = 0; row <= shoulder + drop; row++) {
     const down = dropProgress(Math.max(0, row - shoulder), drop)
     const yoke = Math.min(1, row / shoulder)
@@ -48,12 +44,9 @@ const CAPE_FOLDS = DETAIL.map(({ width, shoulder, drop }) => {
       shade[i] = 1 - .10 * (1 - yoke) - trough * (.10 + .24 * gather * (.55 + .45 * valley))
       // Shorten the outer corners and lift the binding where the folds draw it up.
       hemRise[i] = down * down * down * (.014 + .052 * u * u + .038 * valley * valley + .012 * u)
-      const wavePhase = -5.6 * down + u * (3.1 + u * u)
-      waveSin[i] = Math.sin(wavePhase)
-      waveCos[i] = Math.cos(wavePhase)
     }
   }
-  return { depth, shade, hemRise, waveSin, waveCos }
+  return { depth, shade, hemRise }
 })
 
 const bounded = (value: number, lo: number, hi: number) => clamp(Number.isFinite(value) ? value : 0, lo, hi)
@@ -135,22 +128,37 @@ export class ReyDrape {
   }))
   private readonly spine = Array.from({ length: LINKS + 1 }, () => new T.Vector3())
   private readonly spineTorso = Array.from({ length: LINKS + 1 }, () => new T.Vector3())
-  private readonly leftElbowTorso = new T.Vector3()
-  private readonly rightElbowTorso = new T.Vector3()
-  private hasElbows = false
+  private readonly capsules = Array.from({ length: LINKS + 8 }, () => ({
+    start: new T.Vector3(), axis: new T.Vector3(), min: new T.Vector3(), max: new T.Vector3(),
+    invLengthSq: 0, radius: 0,
+  }))
+  private capsuleCount = 0
+  private tailCapsule = 0
+  private readonly separation = new T.Vector3()
+  private readonly boardToTorso = new T.Matrix4()
+  private readonly torsoToBoard = new T.Matrix4()
+  private boardContact = false
+  private deckSide = 1
   private readonly ground = { point: new T.Vector3(), normal: new T.Vector3() }
   private readonly local = new T.Matrix4()
   private readonly arc = new Spring()
 
-  // Preallocated 2D Verlet cloth grid in torso-local space (zero per-frame heap allocations).
+  private readonly size: number
   private readonly clothPos = new Float32Array(SIM_COUNT * 3)
   private readonly clothPrev = new Float32Array(SIM_COUNT * 3)
   private readonly clothTarget = new Float32Array(SIM_COUNT * 3)
   private readonly clothNormal = new Float32Array(SIM_COUNT * 3)
   private readonly segV = new Float32Array(SIM_COUNT)
   private readonly segH = new Float32Array(SIM_COUNT)
-  private readonly segD1 = new Float32Array(SIM_COUNT)
-  private readonly segD2 = new Float32Array(SIM_COUNT)
+  private readonly diagonal = new Float32Array(SIM_COUNT)
+  private readonly velocity = new Float32Array(SIM_COUNT * 3)
+  private readonly force = new Float32Array(SIM_COUNT * 3)
+  private readonly lambda = new Float32Array(SIM_COUNT * 6)
+  private readonly impulse = new T.Vector3()
+  private readonly air = new T.Vector3()
+  private readonly frameSpeed = new T.Vector3()
+  private readonly frameRotation = new T.Quaternion()
+  private lastGather = -1
   private readonly sampleColX = new Float32Array(4)
   private readonly sampleColY = new Float32Array(4)
   private readonly sampleColZ = new Float32Array(4)
@@ -158,7 +166,6 @@ export class ReyDrape {
   private readonly sampleNormY = new Float32Array(4)
   private readonly sampleNormZ = new Float32Array(4)
   private clothInitialized = false
-  private hasPrevTorsoWorld = false
   private breezePhase = 0
 
   private rest = 0
@@ -168,12 +175,15 @@ export class ReyDrape {
   private drift = 0
   private clearance = 0
   private tow = 0
+  /** 0 to 1: how far the board is overhead as a wing, sheltering the cape from rising air. */
+  private wing = 0
   private tailTurn = 0
   private turnVelocity = 0
   private tailRise = 0
   private lastSpeed = 0
 
-  constructor(private readonly rig: Pick<ReyRig, 'object' | 'pelvis' | 'torso'> & Partial<Pick<ReyRig, 'leftArm' | 'rightArm'>>, level: 0 | 1) {
+  constructor(private readonly rig: Pick<ReyRig, 'object' | 'pelvis' | 'torso'> & Partial<Pick<ReyRig, 'leftArm' | 'rightArm' | 'leftLeg' | 'rightLeg' | 'boardAnchor'>>, level: 0 | 1) {
+    this.size = level ? 7 : 11
     this.detail = DETAIL[level]
     this.capeFolds = CAPE_FOLDS[level]
     const { width, shoulder, drop, rings, sides } = this.detail
@@ -256,7 +266,7 @@ export class ReyDrape {
     retire(this.object)
   }
 
-  /** Carry the current flutter, 2D Verlet lattice, and spring state to another sampling density. */
+  /** Carry the current flutter, XPBD state, and spring state to another sampling density. */
   copyMotionFrom(source: ReyDrape): void {
     this.rest = source.rest
     this.tailPhase = source.tailPhase
@@ -275,18 +285,25 @@ export class ReyDrape {
     this.turnVelocity = source.turnVelocity
     this.tailRise = source.tailRise
     this.lastSpeed = source.lastSpeed
-    this.clothPos.set(source.clothPos)
-    this.clothPrev.set(source.clothPrev)
-    this.clothTarget.set(source.clothTarget)
-    this.clothNormal.set(source.clothNormal)
+    this.frameSpeed.copy(source.frameSpeed)
+    for (let r = 0; r < this.size; r++) {
+      for (let c = 0; c < this.size; c++) {
+        const i = 3 * (r * this.size + c)
+        const u = 2 * c / (this.size - 1) - 1, t = r / (this.size - 1)
+        source.sampleClothSurface(u, t, this.point, this.cross)
+        this.point.toArray(this.clothPos, i)
+        this.cross.toArray(this.clothNormal, i)
+        source.sampleClothSurface(u, t, this.point, this.cross, source.velocity)
+        this.point.toArray(this.velocity, i)
+      }
+    }
     this.clothInitialized = source.clothInitialized
     this.prevTorsoWorld.copy(source.prevTorsoWorld)
-    this.hasPrevTorsoWorld = source.hasPrevTorsoWorld
   }
 
   /** Snapshot current hem excursion for unit-test diagnostics (rig-local centre hem position). */
   hemCenter(out: T.Vector3): T.Vector3 {
-    const idx = ((SIM_ROWS - 1) * SIM_COLS + ((SIM_COLS - 1) >> 1)) * 3
+    const idx = ((this.size - 1) * this.size + ((this.size - 1) >> 1)) * 3
     return out.set(this.clothPos[idx], this.clothPos[idx + 1], this.clothPos[idx + 2]).applyMatrix4(this.torsoMatrix)
   }
 
@@ -308,7 +325,10 @@ export class ReyDrape {
     const rearFlow = forward * Math.cos(yaw) - lateral * Math.sin(yaw)
     const crossFlow = lateral * Math.cos(yaw) + forward * Math.sin(yaw)
     this.lift = lerp(this.lift, clamp(rearFlow * 0.039 + board * speed * 0.032 + glide * 0.48 + falling * 0.021, -0.13, 1.03), ease)
-    this.drift = lerp(this.drift, clamp(-crossFlow * 0.011 - steer * 0.05 + bank * 0.045, -0.22, 0.22), ease)
+    // Under the glider the body hangs level while the wing banks: the cape swings to the low side.
+    const wingBank = bounded(p.glider?.bankRad ?? 0, -1, 1) * bounded(p.glider?.swing ?? 0, 0, 1)
+    this.wing = p.reset ? bounded(p.glider?.swing ?? 0, 0, 1) : lerp(this.wing, bounded(p.glider?.swing ?? 0, 0, 1), ease)
+    this.drift = lerp(this.drift, clamp(-crossFlow * 0.011 - steer * 0.05 + bank * 0.045 + wingBank * 0.09, -0.22, 0.22), ease)
     this.tow = lerp(this.tow, Number(p.towed), ease)
     this.clearance = lerp(this.clearance, crouch * 0.14 + hearth * 0.08, ease)
     // A damped tail overshoots when the turn stops. Substep the spring so
@@ -370,25 +390,15 @@ export class ReyDrape {
     const grab = bounded(p.grab ?? 0, 0, 1)
     const free = Math.max(loose, grab)
     const clearance = free ? this.tailChain(p, speed, bounded(flick, -1, 1), hearth) : this.sampleFallbackGround(p)
-    // Cache tail spine points and elbows in torso space for solid cloth clearance.
-    for (let i = 0; i <= LINKS; i++) {
-      this.spineTorso[i].copy(this.spine[i]).applyMatrix4(this.invTorsoLocal)
-    }
     this.invTorsoWorld.copy(this.torsoWorld).invert()
-    if (this.rig.leftArm && this.rig.rightArm) {
-      this.rig.leftArm.elbow.getWorldPosition(this.leftElbowTorso).applyMatrix4(this.invTorsoWorld)
-      this.rig.rightArm.elbow.getWorldPosition(this.rightElbowTorso).applyMatrix4(this.invTorsoWorld)
-      this.hasElbows = true
-    } else {
-      this.hasElbows = false
-    }
     // Transform ground support plane into torso space so hem pools smoothly over snow.
     this.groundPointTorso.copy(this.ground.point).applyMatrix4(this.invTorsoWorld)
     this.groundNormalTorso.copy(this.ground.normal).transformDirection(this.invTorsoWorld).normalize()
 
     this.writeTail(speed, board, glide, safeTail, safeLift, bounded(flick, -1, 1), free)
+    this.prepareContacts(p, seat)
     this.writeCape(
-      p, speed, forward, lateral, vertical, steer, safeGather, loose, free, clearance,
+      p, speed, forward, lateral, vertical, safeGather, loose, clearance,
       dt, !!p.reset, grab, seat, hearth,
     )
     if (safeGather && safeLift > 1.15) this.drapeOverTail(safeGather, safeLift, safeTail)
@@ -484,12 +494,12 @@ export class ReyDrape {
   /** Compute shoulder anchor & reference cab-safe envelope for a column u in [-1, 1]. */
   private computeClothTargets(
     gather: number, loose: number, tension: number, rest: number,
-    airflow: number, drift: number, pitch: number,
-    leftArm: number, rightArm: number,
+    airflow: number, drift: number,
+    leftArm: number, rightArm: number, full: boolean,
   ): void {
     const pos = this.clothTarget
-    for (let c = 0; c < SIM_COLS; c++) {
-      const u = 2 * c / (SIM_COLS - 1) - 1
+    for (let c = 0; c < this.size; c++) {
+      const u = 2 * c / (this.size - 1) - 1
       const edge = u * u
       const edgeTuck = u * edge * (.049 + .012 * u)
       const shoulderX = (.30 - .065 * tension) * u
@@ -497,9 +507,9 @@ export class ReyDrape {
       const overArm = (u < 0 ? leftArm : rightArm) * smoothstep(Math.abs(u), .27, .75)
       const shoulderZ = 0.245 - 0.034 * edge + 0.05 * this.tow + overArm
       const totalLen = capeLengthAt(u)
-      for (let r = 0; r < SIM_ROWS; r++) {
-        const idx = (r * SIM_COLS + c) * 3
-        const t = r / (SIM_ROWS - 1)
+      for (let r = 0; r < (full ? this.size : 1); r++) {
+        const idx = (r * this.size + c) * 3
+        const t = r / (this.size - 1)
         if (r === 0) {
           pos[idx] = shoulderX
           pos[idx + 1] = shoulderY
@@ -526,496 +536,321 @@ export class ReyDrape {
         pos[idx + 2] = z
       }
     }
-    // Rest segment lengths reflect current gather state so cloth smoothly unfurls on Omega step-out.
-    for (let r = 0; r < SIM_ROWS; r++) {
-      for (let c = 0; c < SIM_COLS; c++) {
-        const i = r * SIM_COLS + c
-        const i3 = i * 3
-        if (r + 1 < SIM_ROWS) {
-          const j3 = ((r + 1) * SIM_COLS + c) * 3
-          this.segV[i] = Math.hypot(
-            pos[j3] - pos[i3], pos[j3 + 1] - pos[i3 + 1], pos[j3 + 2] - pos[i3 + 2],
-          )
-        }
-        if (c + 1 < SIM_COLS) {
-          const j3 = (r * SIM_COLS + (c + 1)) * 3
-          // Slight horizontal generosity allows soft natural folds to form as the hem swings.
-          this.segH[i] = Math.hypot(
-            pos[j3] - pos[i3], pos[j3 + 1] - pos[i3 + 1], pos[j3 + 2] - pos[i3 + 2],
-          ) * (1 + 0.04 * (r / (SIM_ROWS - 1)))
-        }
-        if (r + 1 < SIM_ROWS && c + 1 < SIM_COLS) {
-          const j3 = ((r + 1) * SIM_COLS + (c + 1)) * 3
-          this.segD1[i] = Math.hypot(
-            pos[j3] - pos[i3], pos[j3 + 1] - pos[i3 + 1], pos[j3 + 2] - pos[i3 + 2],
-          )
-        }
-        if (r + 1 < SIM_ROWS && c > 0) {
-          const j3 = ((r + 1) * SIM_COLS + (c - 1)) * 3
-          this.segD2[i] = Math.hypot(
-            pos[j3] - pos[i3], pos[j3 + 1] - pos[i3 + 1], pos[j3 + 2] - pos[i3 + 2],
-          )
-        }
-      }
-    }
-    void pitch
   }
 
-  /** Step the 2D multi-row Verlet cloth lattice with world-space inertia, breeze, and solid collisions. */
-  private stepCloth(
-    dt: number, reset: boolean, speed: number, forward: number, lateral: number, vertical: number,
-    steer: number, gather: number, free: number, seat: number, hearth: number,
-    transferring: boolean, leftArm: number, rightArm: number,
-  ): void {
-    const pos = this.clothPos
-    const prev = this.clothPrev
-    const target = this.clothTarget
-    const norm = this.clothNormal
-
-    // Re-seed cleanly on first update, explicit reset, or sudden teleport/wrap jump (> 1.5 m).
-    let teleported = false
-    if (this.hasPrevTorsoWorld && !reset) {
-      const dx = this.torsoWorld.elements[12] - this.prevTorsoWorld.elements[12]
-      const dy = this.torsoWorld.elements[13] - this.prevTorsoWorld.elements[13]
-      const dz = this.torsoWorld.elements[14] - this.prevTorsoWorld.elements[14]
-      if (!Number.isFinite(dx + dy + dz) || dx * dx + dy * dy + dz * dz > 2.25) teleported = true
-    }
-
-    if (reset || !this.clothInitialized || teleported) {
-      pos.set(target)
-      prev.set(target)
-      this.clothInitialized = true
-      this.prevTorsoWorld.copy(this.torsoWorld)
-      this.hasPrevTorsoWorld = true
-      this.computeClothNormals()
-      return
-    }
-
-    // Zero dt (e.g. LOD switch copyMotionFrom -> update(dt=0)): preserve exact simulated lattice.
-    if (dt <= 0) {
-      this.computeClothNormals()
-      return
-    }
-
-    // Transfer previous frame's world-space cloth state into current torso space so
-    // step-out descent, shoulder twist, stride bounce, and turning all impart true inertia!
-    let torsoWorldSpeed = 0
-    if (this.hasPrevTorsoWorld) {
-      const dx = this.torsoWorld.elements[12] - this.prevTorsoWorld.elements[12]
-      const dy = this.torsoWorld.elements[13] - this.prevTorsoWorld.elements[13]
-      const dz = this.torsoWorld.elements[14] - this.prevTorsoWorld.elements[14]
-      torsoWorldSpeed = Math.hypot(dx, dy, dz) / dt
-      this.deltaTorso.multiplyMatrices(this.invTorsoWorld, this.prevTorsoWorld)
-      const m = this.deltaTorso.elements
-      // Damp extreme rotational/translational impulses during transfer/cab snaps.
-      const inertiaCarry = seat > 0.2 ? 0.35 : transferring ? lerp(0.86, 0.35, gather) : 0.88
-      for (let i = SIM_COLS; i < SIM_COUNT; i++) {
-        const i3 = i * 3
-        const px = pos[i3], py = pos[i3 + 1], pz = pos[i3 + 2]
-        const qx = prev[i3], qy = prev[i3 + 1], qz = prev[i3 + 2]
-        const tx = m[0] * px + m[4] * py + m[8] * pz + m[12]
-        const ty = m[1] * px + m[5] * py + m[9] * pz + m[13]
-        const tz = m[2] * px + m[6] * py + m[10] * pz + m[14]
-        const pqx = m[0] * qx + m[4] * qy + m[8] * qz + m[12]
-        const pqy = m[1] * qx + m[5] * qy + m[9] * qz + m[13]
-        const pqz = m[2] * qx + m[6] * qy + m[10] * qz + m[14]
-        pos[i3] = lerp(px, tx, inertiaCarry)
-        pos[i3 + 1] = lerp(py, ty, inertiaCarry)
-        pos[i3 + 2] = lerp(pz, tz, inertiaCarry)
-        prev[i3] = lerp(qx, pqx, inertiaCarry)
-        prev[i3 + 1] = lerp(qy, pqy, inertiaCarry)
-        prev[i3 + 2] = lerp(qz, pqz, inertiaCarry)
+  /** Material distances are independent of pose, airspeed and frame time.
+   * Only the physical gather at the cabin shortens a warp thread. */
+  private prepareThreads(gather: number): void {
+    if (this.lastGather === gather) return
+    this.lastGather = gather
+    const n = this.size
+    for (let r = 0; r < n; r++) {
+      const t = r / (n - 1), next = (r + 1) / (n - 1)
+      const length = next - t - .72 * gather * (next * next / (next + .11) - t * t / (t + .11))
+      const width = (.60 + .105 * t) / (n - 1)
+      for (let c = 0; c < n; c++) {
+        const i = r * n + c
+        this.segV[i] = capeLengthAt(2 * c / (n - 1) - 1) * length
+        this.segH[i] = width
+        this.diagonal[i] = Math.hypot(width, this.segV[i])
       }
     }
+  }
+
+  /** Integrate in m/s, so changing dt never rescales the stored momentum.
+   * Carry the rotational frame change and subtract only the change in
+   * translational velocity. A steady cruise must not kick the cloth. */
+  private stepCloth(dt: number, reseed: boolean, forward: number, lateral: number, vertical: number,
+    gather: number, seat: number, hearth: number, transferring: boolean): void {
+    const n = this.size, end = n * n * 3
+    const pos = this.clothPos, vel = this.velocity, target = this.clothTarget
+    const frame = this.frameSpeed
+    const m = this.deltaTorso.elements
+    if (!reseed && !dt) return
     this.prevTorsoWorld.copy(this.torsoWorld)
-    this.hasPrevTorsoWorld = true
-
-    // Pin row 0 to the exact shoulder yoke line.
-    for (let c = 0; c < SIM_COLS; c++) {
-      const i3 = c * 3
-      pos[i3] = prev[i3] = target[i3]
-      pos[i3 + 1] = prev[i3 + 1] = target[i3 + 1]
-      pos[i3 + 2] = prev[i3 + 2] = target[i3 + 2]
-    }
-
-    // Build torso-space airflow vector: world wind + gentle outdoor breeze + relative rider airflow.
-    // Avoid double-counting velocity already captured by world-space deltaTorso when the rig moved.
-    const dragGain = reyCapeDrag.value
-    const syntheticShare = clamp(1 - torsoWorldSpeed / Math.max(0.5, speed + 0.5), 0.25, 1)
-    const yaw = this.rig.pelvis.rotation.y
-    const rearFlow = forward * Math.cos(yaw) - lateral * Math.sin(yaw)
-    const crossFlow = lateral * Math.cos(yaw) + forward * Math.sin(yaw)
-    const flowZ = rearFlow * (0.45 + 0.55 * syntheticShare) * dragGain
-    const flowX = (-crossFlow * (0.45 + 0.55 * syntheticShare) - steer * (0.65 + 0.12 * speed)) * dragGain
-    const flowY = Math.max(0, -vertical) * 0.42 * dragGain + this.arc.value * 2.2
-    const outdoor = (1 - smoothstep(gather, 0.35, 0.9)) * (1 - seat)
-    // Gentle living glacial/hearth breeze so the cape never reads dead or frozen at idle or step-out.
-    const bp = this.breezePhase
-    const breezeBase = outdoor * (0.95 + 0.35 * Math.sin(bp * 0.61) + 0.22 * hearth)
-    const windX = this.windTorso.x * 0.28 + breezeBase * (0.55 * Math.sin(bp * 0.83) + 0.32 * Math.cos(bp * 1.47))
-    const windY = this.windTorso.y * 0.20 + hearth * outdoor * 0.42 * (0.6 + 0.4 * Math.sin(bp * 1.9))
-    const windZ = this.windTorso.z * 0.28 + breezeBase * (0.68 + 0.32 * Math.cos(bp * 0.71))
-
-    const airX = flowX + windX
-    const airY = flowY + windY
-    const airZ = flowZ + windZ
-    const airSpeed = Math.hypot(airX, airY, airZ)
-
-    const gx = this.gravity.x * GRAVITY_ACCEL
-    const gy = this.gravity.y * GRAVITY_ACCEL
-    const gz = this.gravity.z * GRAVITY_ACCEL
-    const subDt = dt / SIM_SUBSTEPS
-    const subDt2 = subDt * subDt
-    const invSubDt = 1 / subDt
-    // Heavy-linen damping: fluid swing with soft overshoot, zero jitter.
-    const velDamp = Math.exp(-3.1 * subDt)
-    const maxStep = 0.22 * (subDt / (1 / 120))
-    const maxStep2 = maxStep * maxStep
-    // Soft cab-safe gather guide ONLY while tucked inside the Omega cabin (gather > 0.25).
-    const cabGuide = transferring ? smoothstep(gather, 0.22, 0.85) : gather * 0.65
-    const highSpeedGuide = clamp(smoothstep(speed, 16, 36) * 0.22 + (1 - free) * (transferring ? 0 : 0.16), 0, 0.32)
-
-    for (let step = 0; step < SIM_SUBSTEPS; step++) {
+    this.prepareThreads(gather)
+    if (reseed) {
+      pos.set(target)
+      vel.fill(0)
+      frame.set(0, 0, 0)
+      this.clothInitialized = true
+      this.collide(gather, seat, transferring)
       this.computeClothNormals()
-
-      // 1. Verlet integration with gravity, normal-projected aerodynamic billow, and travelling hem gusts.
-      for (let r = 1; r < SIM_ROWS; r++) {
-        const t = r / (SIM_ROWS - 1)
-        const flex = t * (0.55 + 0.45 * t)
-        for (let c = 0; c < SIM_COLS; c++) {
-          const i = r * SIM_COLS + c
-          const i3 = i * 3
-          const u = 2 * c / (SIM_COLS - 1) - 1
-          const px = pos[i3], py = pos[i3 + 1], pz = pos[i3 + 2]
-          let vx = (px - prev[i3]) * velDamp
-          let vy = (py - prev[i3 + 1]) * velDamp
-          let vz = (pz - prev[i3 + 2]) * velDamp
-          const v2 = vx * vx + vy * vy + vz * vz
-          if (v2 > maxStep2) {
-            const s = maxStep / Math.sqrt(v2)
-            vx *= s; vy *= s; vz *= s
-          }
-          prev[i3] = px; prev[i3 + 1] = py; prev[i3 + 2] = pz
-
-          // Local gust ripple varies across columns and rows so left and right corners flutter organically.
-          const gustArg = this.phase * 1.65 - t * 4.2 + u * 2.35
-          const gust2Arg = bp * 2.35 - t * 3.1 - u * 1.9
-          const rippleAmp = outdoor * flex * (0.72 + Math.min(2.8, airSpeed * 0.32))
-          const localAirX = airX + rippleAmp * (0.55 * Math.sin(gustArg) + 0.35 * Math.cos(gust2Arg))
-          const localAirY = airY + rippleAmp * 0.25 * Math.sin(gust2Arg + 1.1)
-          const localAirZ = airZ + rippleAmp * (0.65 * Math.cos(gustArg) + 0.38 * Math.sin(gust2Arg))
-
-          // Relative velocity of air past this cloth patch.
-          const rvx = localAirX - vx * invSubDt
-          const rvy = localAirY - vy * invSubDt
-          const rvz = localAirZ - vz * invSubDt
-          const nx = norm[i3], ny = norm[i3 + 1], nz = norm[i3 + 2]
-          const vDotN = rvx * nx + rvy * ny + rvz * nz
-          // Aerodynamic pressure normal to cloth creates natural billow + tangential drag.
-          const aeroN = clamp(vDotN, -18, 18) * (1.25 + 0.85 * flex) * (1 - 0.65 * cabGuide)
-          const aeroT = (0.85 + 0.55 * flex) * (1 - 0.5 * cabGuide)
-          const ax = gx + nx * aeroN + clamp(rvx, -18, 18) * aeroT
-          const ay = gy + ny * aeroN + clamp(rvy, -18, 18) * aeroT
-          const az = gz + nz * aeroN + clamp(rvz, -18, 18) * aeroT
-
-          // Gentle natural outward flare at lower outer corners so the hem reads open and flowing.
-          const edgeFlare = outdoor * t * t * (1.1 + 0.5 * Math.min(1, speed / 5))
-          pos[i3] = px + vx + (ax + u * edgeFlare) * subDt2
-          pos[i3 + 1] = py + vy + ay * subDt2
-          pos[i3 + 2] = pz + vz + (az + 0.55 * outdoor * flex) * subDt2
-
-          // Soft guide toward cab-safe envelope while tucked inside Omega's doorway.
-          if (cabGuide > 0.001) {
-            const pull = clamp(cabGuide * (0.35 + 0.45 * cabGuide), 0, 0.85)
-            pos[i3] = lerp(pos[i3], target[i3], pull)
-            pos[i3 + 1] = lerp(pos[i3 + 1], target[i3 + 1], pull)
-            pos[i3 + 2] = lerp(pos[i3 + 2], target[i3 + 2], pull)
-          } else if (highSpeedGuide > 0.001) {
-            pos[i3] = lerp(pos[i3], target[i3], highSpeedGuide)
-            pos[i3 + 1] = lerp(pos[i3 + 1], target[i3 + 1], highSpeedGuide)
-            pos[i3 + 2] = lerp(pos[i3 + 2], target[i3 + 2], highSpeedGuide)
-          }
-        }
-      }
-
-      // 2. Iterative distance, bending, and solid body/tail/ground collision constraints.
-      for (let iter = 0; iter < SIM_ITERS; iter++) {
-        // Re-pin shoulder row.
-        for (let c = 0; c < SIM_COLS; c++) {
-          const i3 = c * 3
-          pos[i3] = target[i3]
-          pos[i3 + 1] = target[i3 + 1]
-          pos[i3 + 2] = target[i3 + 2]
-        }
-
-        // Structural vertical constraints (top-down inextensible linen warp eliminates rubbery sag).
-        for (let r = 0; r < SIM_ROWS - 1; r++) {
-          for (let c = 0; c < SIM_COLS; c++) {
-            const i = r * SIM_COLS + c
-            const j = (r + 1) * SIM_COLS + c
-            this.satisfyDistance(i, j, this.segV[i], r === 0 ? 1 : 0.96, r === 0)
-          }
-        }
-        // Final top-down max-length clamp so gravity never stretches the hem past its authored drop.
-        if (iter === SIM_ITERS - 1) {
-          for (let r = 0; r < SIM_ROWS - 1; r++) {
-            for (let c = 0; c < SIM_COLS; c++) {
-              const i = r * SIM_COLS + c
-              const j = (r + 1) * SIM_COLS + c
-              this.satisfyMaxDistance(i, j, this.segV[i] * 1.01, true)
-            }
-          }
-        }
-
-        // Structural horizontal constraints (soft weft compliance lets natural drapery pleats open & close).
-        for (let r = 1; r < SIM_ROWS; r++) {
-          for (let c = 0; c < SIM_COLS - 1; c++) {
-            const i = r * SIM_COLS + c
-            this.satisfyDistance(i, i + 1, this.segH[i], 0.42, false)
-          }
-        }
-
-        // Shear diagonals prevent grid collapse without making the cape rigid.
-        for (let r = 0; r < SIM_ROWS - 1; r++) {
-          for (let c = 0; c < SIM_COLS; c++) {
-            const i = r * SIM_COLS + c
-            if (c + 1 < SIM_COLS) {
-              this.satisfyDistance(i, (r + 1) * SIM_COLS + c + 1, this.segD1[i], 0.24, r === 0)
-            }
-            if (c > 0) {
-              this.satisfyDistance(i, (r + 1) * SIM_COLS + c - 1, this.segD2[i], 0.24, r === 0)
-            }
-          }
-        }
-
-        // Soft vertical bending constraint (r to r+2) gives smooth sweeping curves instead of sharp kinks.
-        if (iter === 0 || iter === SIM_ITERS - 1) {
-          for (let r = 0; r < SIM_ROWS - 2; r++) {
-            for (let c = 0; c < SIM_COLS; c++) {
-              const i = r * SIM_COLS + c
-              const k = (r + 2) * SIM_COLS + c
-              const rest2 = (this.segV[i] + this.segV[(r + 1) * SIM_COLS + c]) * 0.96
-              this.satisfyMinDistance(i, k, rest2 * 0.78, 0.16, r === 0)
-            }
-          }
-        }
-
-        // Solid body, pelvis, arm, tail, cab, and ground collisions.
-        this.applyClothCollisions(gather, transferring, seat, hearth, leftArm, rightArm)
-      }
+      return
     }
 
+    const rotation = this.frameRotation.setFromRotationMatrix(this.deltaTorso).normalize()
+    const impulse = this.impulse.copy(frame).applyQuaternion(rotation)
+    frame.set(m[12], m[13], m[14]).multiplyScalar(-1 / dt).clampLength(0, 70)
+    impulse.sub(frame).clampLength(0, 6)
+    for (let i = 0; i < end; i += 3) {
+      if (i < n * 3) {
+        pos[i] = target[i]
+        pos[i + 1] = target[i + 1]
+        pos[i + 2] = target[i + 2]
+      } else {
+        this.point.fromArray(pos, i).applyQuaternion(rotation).toArray(pos, i)
+        this.point.fromArray(vel, i).applyQuaternion(rotation).add(impulse).toArray(vel, i)
+      }
+    }
+    // The velocity input is in rider axes. Transfers supply movement via
+    // the world matrix alone. Transform world-up heat just like gravity.
+    const air = this.air.set(-lateral, -vertical, forward)
+      .applyQuaternion(this.frameRotation.setFromRotationMatrix(this.torsoMatrix).invert())
+    if (transferring) air.copy(frame).negate()
+    air.add(this.windTorso).addScaledVector(this.gravity, -hearth * (3.4 + .7 * Math.sin(this.breezePhase * 2)))
+    if (this.wing > 0) {
+      // He sinks under a board held a forearm above his head. The air that would lift the
+      // cape into his raised arms meets the deck first, and what reaches the cloth runs
+      // back along the underside. Take the rising part away in step with the swing.
+      const rising = -air.dot(this.gravity)
+      if (rising > 0) air.addScaledVector(this.gravity, rising * this.wing)
+      air.addScaledVector(this.gravity, 2.2 * this.wing)
+    }
+    air.multiplyScalar(1 - gather)
+    const h = dt / SIM_SUBSTEPS, invH2 = 1 / (h * h)
+    const damping = Math.exp(-2.4 * h)
+    const warp = 1e-6 * invH2, weft = 4e-4 * invH2, shear = 1.8e-4 * invH2
+    const bend = 1.4e-3 * invH2
+    for (let step = 0; step < SIM_SUBSTEPS; step++) {
+      this.aerodynamics(air, h, this.phase - (SIM_SUBSTEPS - 1 - step) * h * 8)
+      this.clothPrev.set(pos)
+      for (let i = 3 * n; i < end; i += 3) {
+        this.point.fromArray(vel, i).multiplyScalar(damping)
+          .addScaledVector(this.gravity, GRAVITY_ACCEL * h)
+          .addScaledVector(this.cross.fromArray(this.force, i), h)
+          .clampLength(0, 12)
+        pos[i] += this.point.x * h
+        pos[i + 1] += this.point.y * h
+        pos[i + 2] += this.point.z * h
+      }
+      // One multiplier per constraint, persistent across all iterations
+      // of this substep. Row zero has zero inverse mass.
+      this.lambda.fill(0)
+      for (let iter = 0; iter < SIM_ITERS; iter++) {
+        let k = 0
+        for (let r = 0; r < n; r++) {
+          for (let c = 0; c < n; c++) {
+            const i = r * n + c
+            if (r && c + 1 < n) this.thread(i, i + 1, this.segH[i], weft, k++)
+            if (r + 1 < n && c + 1 < n) {
+              this.thread(i, i + n + 1, this.diagonal[i], shear, k++)
+              this.thread(i + 1, i + n, this.diagonal[i + 1], shear, k++)
+            }
+            if (r + 2 < n) this.curvature(i, n, bend, k++)
+            if (r && c + 2 < n) this.curvature(i, 1, bend * 3, k++)
+            if (r + 1 < n) this.thread(i, i + n, this.segV[i], warp, k++)
+          }
+        }
+        if (iter === SIM_ITERS - 1) {
+          // One-sided strain limit removes residual stretch in the long
+          // chains when a large impulse outruns five local iterations.
+          for (let i = 0; i < n * (n - 1); i++) {
+            const a = 3 * i, b = 3 * (i + n)
+            const x = pos[b] - pos[a], y = pos[b + 1] - pos[a + 1], z = pos[b + 2] - pos[a + 2]
+            const d = x * x + y * y + z * z, limit = this.segV[i] * 1.01
+            if (d > limit * limit) {
+              const scale = limit / Math.sqrt(d)
+              pos[b] = pos[a] + scale * x
+              pos[b + 1] = pos[a + 1] + scale * y
+              pos[b + 2] = pos[a + 2] + scale * z
+            }
+          }
+        }
+        if (iter === 1 || iter === SIM_ITERS - 1) this.collide(gather, seat, transferring)
+      }
+      for (let i = 3 * n; i < end; i++) vel[i] = clamp((pos[i] - this.clothPrev[i]) / h, -12, 12)
+    }
     this.computeClothNormals()
   }
 
-  private satisfyDistance(i: number, j: number, restLen: number, stiffness: number, pinI: boolean): void {
-    const pos = this.clothPos
-    const i3 = i * 3, j3 = j * 3
-    const dx = pos[j3] - pos[i3]
-    const dy = pos[j3 + 1] - pos[i3 + 1]
-    const dz = pos[j3 + 2] - pos[i3 + 2]
-    const dist = Math.hypot(dx, dy, dz)
-    if (dist < 1e-6 || !Number.isFinite(dist)) return
-    const diff = (dist - restLen) / dist * stiffness
-    if (pinI) {
-      pos[j3] -= dx * diff
-      pos[j3 + 1] -= dy * diff
-      pos[j3 + 2] -= dz * diff
-    } else {
-      const half = 0.5 * diff
-      pos[i3] += dx * half
-      pos[i3 + 1] += dy * half
-      pos[i3 + 2] += dz * half
-      pos[j3] -= dx * half
-      pos[j3 + 1] -= dy * half
-      pos[j3 + 2] -= dz * half
+  private thread(i: number, j: number, rest: number, alpha: number, k: number): void {
+    const p = this.clothPos, a = 3 * i, b = 3 * j
+    const x = p[b] - p[a], y = p[b + 1] - p[a + 1], z = p[b + 2] - p[a + 2]
+    const d = Math.sqrt(x * x + y * y + z * z)
+    if (d < 1e-7) return
+    const moving = i >= this.size
+    const dl = (rest - d - alpha * this.lambda[k]) / ((moving ? 2 : 1) + alpha)
+    this.lambda[k] += dl
+    const s = dl / d
+    if (moving) {
+      p[a] -= s * x
+      p[a + 1] -= s * y
+      p[a + 2] -= s * z
     }
+    p[b] += s * x
+    p[b + 1] += s * y
+    p[b + 2] += s * z
   }
 
-  private satisfyMaxDistance(i: number, j: number, maxLen: number, pinI: boolean): void {
-    const pos = this.clothPos
-    const i3 = i * 3, j3 = j * 3
-    const dx = pos[j3] - pos[i3]
-    const dy = pos[j3 + 1] - pos[i3 + 1]
-    const dz = pos[j3 + 2] - pos[i3 + 2]
-    const dist = Math.hypot(dx, dy, dz)
-    if (dist <= maxLen || dist < 1e-6 || !Number.isFinite(dist)) return
-    const diff = (dist - maxLen) / dist
-    if (pinI) {
-      pos[j3] -= dx * diff
-      pos[j3 + 1] -= dy * diff
-      pos[j3 + 2] -= dz * diff
-    } else {
-      const half = 0.5 * diff
-      pos[i3] += dx * half
-      pos[i3 + 1] += dy * half
-      pos[i3 + 2] += dz * half
-      pos[j3] -= dx * half
-      pos[j3 + 1] -= dy * half
-      pos[j3 + 2] -= dz * half
+  /** Discrete bending energy along a yarn. The second difference has
+   * gradient weights (1, -2, 1), with a softer bend across the pleats. */
+  private curvature(i: number, stride: number, alpha: number, k: number): void {
+    const p = this.clothPos, a = i * 3, b = a + stride * 3, c = b + stride * 3
+    const x = p[a] - 2 * p[b] + p[c]
+    const y = p[a + 1] - 2 * p[b + 1] + p[c + 1]
+    const z = p[a + 2] - 2 * p[b + 2] + p[c + 2]
+    const d = Math.sqrt(x * x + y * y + z * z)
+    if (d < 1e-7) return
+    const moving = i >= this.size
+    const dl = (-d - alpha * this.lambda[k]) / ((moving ? 6 : 5) + alpha)
+    this.lambda[k] += dl
+    const s = dl / d
+    if (moving) {
+      p[a] += s * x
+      p[a + 1] += s * y
+      p[a + 2] += s * z
     }
+    p[b] -= 2 * s * x
+    p[b + 1] -= 2 * s * y
+    p[b + 2] -= 2 * s * z
+    p[c] += s * x
+    p[c + 1] += s * y
+    p[c + 2] += s * z
   }
 
-  private satisfyMinDistance(i: number, j: number, minLen: number, stiffness: number, pinI: boolean): void {
-    const pos = this.clothPos
-    const i3 = i * 3, j3 = j * 3
-    const dx = pos[j3] - pos[i3]
-    const dy = pos[j3 + 1] - pos[i3 + 1]
-    const dz = pos[j3 + 2] - pos[i3 + 2]
-    const dist = Math.hypot(dx, dy, dz)
-    if (dist >= minLen || dist < 1e-6 || !Number.isFinite(dist)) return
-    const diff = (dist - minLen) / dist * stiffness
-    if (pinI) {
-      pos[j3] -= dx * diff
-      pos[j3 + 1] -= dy * diff
-      pos[j3 + 2] -= dz * diff
-    } else {
-      const half = 0.5 * diff
-      pos[i3] += dx * half
-      pos[i3 + 1] += dy * half
-      pos[i3 + 2] += dz * half
-      pos[j3] -= dx * half
-      pos[j3 + 1] -= dy * half
-      pos[j3 + 2] -= dz * half
-    }
-  }
-
-  private applyClothCollisions(
-    gather: number, transferring: boolean, seat: number, hearth: number,
-    leftArm: number, rightArm: number,
-  ): void {
-    const pos = this.clothPos
-    const target = this.clothTarget
-    const gpx = this.groundPointTorso.x
-    const gpy = this.groundPointTorso.y
-    const gpz = this.groundPointTorso.z
-    const gnx = this.groundNormalTorso.x
-    const gny = this.groundNormalTorso.y
-    const gnz = this.groundNormalTorso.z
-    const checkGround = !seat && (!transferring || gather < 0.25)
-    const cabEnvelope = transferring ? smoothstep(gather, 0.15, 0.72) : 0
-
-    for (let r = 1; r < SIM_ROWS; r++) {
-      const t = r / (SIM_ROWS - 1)
-      for (let c = 0; c < SIM_COLS; c++) {
-        const i = r * SIM_COLS + c
-        const i3 = i * 3
-        const u = 2 * c / (SIM_COLS - 1) - 1
-        let x = pos[i3], y = pos[i3 + 1], z = pos[i3 + 2]
-
-        // 1. Torso & upper back capsule clearance (zero clipping into backplate, waist, or chest).
-        if (y > -0.08 && y < 0.44 && Math.abs(x) < 0.28) {
-          const chestBack = 0.172 + 0.028 * smoothstep(y, 0.08, 0.34) - 0.28 * x * x
-          if (z < chestBack) {
-            z = chestBack
-          }
+  /** The cross of the diagonals gives twice the oriented quad area.
+   * Pressure along n includes lift across the flow. Skin friction acts
+   * along the sheet. Split each force between its four corner masses. */
+  private aerodynamics(air: T.Vector3, h: number, phase: number): void {
+    const p = this.clothPos, v = this.velocity, f = this.force, n = this.size
+    const invMass = (n - 1) ** 2 / (.65 * .82 * .42)
+    const pressure = .5 * 1.225 * reyCapeDrag.value * invMass / 4
+    f.fill(0)
+    for (let r = 0; r < n - 1; r++) {
+      for (let col = 0; col < n - 1; col++) {
+        const a = 3 * (r * n + col), b = a + 3, c = a + n * 3, d = c + 3
+        const normal = this.tangent.set(p[d] - p[a], p[d + 1] - p[a + 1], p[d + 2] - p[a + 2])
+          .cross(this.cross.set(p[b] - p[c], p[b + 1] - p[c + 1], p[b + 2] - p[c + 2]))
+        const area = .5 * normal.length()
+        if (area < 1e-8) continue
+        normal.multiplyScalar(.5 / area)
+        const flow = this.point.set(
+          air.x - .25 * (v[a] + v[b] + v[c] + v[d]),
+          air.y - .25 * (v[a + 1] + v[b + 1] + v[c + 1] + v[d + 1]),
+          air.z - .25 * (v[a + 2] + v[b + 2] + v[c + 2] + v[d + 2]))
+        const speed = flow.length()
+        const flutter = Math.sin(2 * phase - 7 * r / n + 3 * col / n) * Math.min(1.6, speed * .085) * r / n
+        const normalSpeed = flow.dot(normal)
+        // Semi-implicit drag cannot reverse the entire relative velocity
+        // in a long frame, even during a sudden broadside gust.
+        const gain = area * pressure * speed
+        flow.multiplyScalar(.075).addScaledVector(normal, .925 * normalSpeed + flutter)
+          .multiplyScalar(gain / (1 + 4 * gain * h))
+        for (let corner = 0; corner < 4; corner++) {
+          const i = corner < 2 ? (corner ? b : a) : (corner === 2 ? c : d)
+          f[i] += flow.x
+          f[i + 1] += flow.y
+          f[i + 2] += flow.z
         }
-
-        // 2. Retreating upper arm / shoulder clearance on rows 1..3.
-        if (r <= 3) {
-          const armPush = (u < 0 ? leftArm : rightArm) * smoothstep(Math.abs(u), 0.24, 0.78) * (1 - smoothstep(t, 0.22, 0.6))
-          if (armPush > 0.001) {
-            const minZ = 0.22 + armPush * 0.85
-            if (z < minZ) z = minZ
-          }
-        }
-
-        // 3. Pelvis, hips & rear thighs clearance (keeps cloth draped smoothly over crouched/sitting hips).
-        if (y <= -0.02 && y > -0.62 && Math.abs(x) < 0.27) {
-          const hipBack = 0.162 + hearth * 0.075 * (1 - smoothstep(Math.abs(y + 0.24), 0.1, 0.36)) - 0.32 * x * x
-          if (z < hipBack) {
-            z = hipBack
-          }
-        }
-
-        // 4. Live elbow & full tail capsule clearance (exact radial / rear-hemisphere projection).
-        if (!seat && this.hasElbows) {
-          for (let e = 0; e < 2; e++) {
-            const elbow = e === 0 ? this.leftElbowTorso : this.rightElbowTorso
-            const dx = x - elbow.x, dy = y - elbow.y, dz = z - elbow.z
-            const rad = 0.12
-            const d2 = dx * dx + dy * dy + dz * dz
-            if (d2 < rad * rad) {
-              if (d2 > 1e-8) {
-                const s = rad / Math.sqrt(d2)
-                x = elbow.x + dx * s
-                y = elbow.y + dy * s
-                z = elbow.z + dz * s
-              } else {
-                z = elbow.z + rad
-              }
-            }
-          }
-        }
-        if (!seat) {
-          for (let s = 0; s < LINKS; s++) {
-            const a = this.spineTorso[s], b = this.spineTorso[s + 1]
-            const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z
-            const ab2 = abx * abx + aby * aby + abz * abz
-            const proj = ab2 > 1e-8 ? clamp(((x - a.x) * abx + (y - a.y) * aby + (z - a.z) * abz) / ab2, 0, 1) : 0
-            const cx = a.x + abx * proj, cy = a.y + aby * proj, cz = a.z + abz * proj
-            const dx = x - cx, dy = y - cy, dz = z - cz
-            const frac = (s + proj) / LINKS
-            const rad = 0.065 * Math.pow(1 - frac, 1.18) + 0.088
-            const d2 = dx * dx + dy * dy + dz * dz
-            if (d2 < rad * rad) {
-              if (dz >= 0 && d2 > 1e-8) {
-                const scale = rad / Math.sqrt(d2)
-                x = cx + dx * scale
-                y = cy + dy * scale
-                z = cz + dz * scale
-              } else {
-                const rem = rad * rad - dx * dx - dy * dy
-                z = cz + (rem > 0 ? Math.sqrt(rem) : rad)
-              }
-            }
-          }
-        }
-
-        // 5. Snow / ground plane clearance (hem glides and pools cleanly on the snow).
-        if (checkGround) {
-          const planeDist = (x - gpx) * gnx + (y - gpy) * gny + (z - gpz) * gnz
-          const minFloor = 0.032
-          if (planeDist < minFloor) {
-            const lift = minFloor - planeDist
-            x += gnx * lift
-            y += gny * lift
-            z += gnz * lift
-            // Spread pooled hem gently rearward when pressed against snow.
-            z += lift * 0.35
-          }
-        }
-
-        // 6. Cab/door/boot envelope during Omega cabin transit (keeps zero cabin/door/boot intersections).
-        if (cabEnvelope > 0.001) {
-          const tx = target[i3], ty = target[i3 + 1], tz = target[i3 + 2]
-          const maxDev = lerp(0.16, 0.018, cabEnvelope)
-          const dx = x - tx, dy = y - ty, dz = z - tz
-          const d2 = dx * dx + dy * dy + dz * dz
-          if (d2 > maxDev * maxDev) {
-            const s = maxDev / Math.sqrt(d2)
-            x = tx + dx * s
-            y = ty + dy * s
-            z = tz + dz * s
-          }
-        }
-
-        pos[i3] = x
-        pos[i3 + 1] = y
-        pos[i3 + 2] = z
       }
+    }
+  }
+
+  private capsule(a: T.Vector3, b: T.Vector3, radius: number): void {
+    const shape = this.capsules[this.capsuleCount++]
+    shape.start.copy(a)
+    shape.axis.subVectors(b, a)
+    shape.invLengthSq = 1 / Math.max(1e-9, shape.axis.lengthSq())
+    shape.radius = radius
+    shape.min.copy(a).min(b).addScalar(-radius)
+    shape.max.copy(a).max(b).addScalar(radius)
+  }
+
+  private limb(a: T.Object3D, b: T.Object3D, radius: number): void {
+    this.capsule(this.point.setFromMatrixPosition(a.matrixWorld).applyMatrix4(this.invTorsoWorld),
+      this.cross.setFromMatrixPosition(b.matrixWorld).applyMatrix4(this.invTorsoWorld), radius)
+  }
+
+  private prepareContacts(p: ReyPoseInput, seat: number): void {
+    this.capsuleCount = 0
+    this.capsule(this.point.set(0, .03, 0), this.cross.set(0, .27, 0), .195)
+    this.capsule(this.point.set(-.09, -.04, 0).applyMatrix4(this.invTorsoLocal),
+      this.cross.set(.09, -.04, 0).applyMatrix4(this.invTorsoLocal), .145)
+    for (let i = 0; i < 2; i++) {
+      const arm = i ? this.rig.rightArm : this.rig.leftArm
+      const leg = i ? this.rig.rightLeg : this.rig.leftLeg
+      if (arm) {
+        this.limb(arm.shoulder, arm.elbow, .105)
+        this.limb(arm.elbow, arm.wrist, .095)
+      }
+      if (leg) this.limb(leg.hip, leg.knee, .117)
+    }
+    this.tailCapsule = this.capsuleCount
+    if (!seat) {
+      for (let i = 0; i < LINKS; i++) {
+        this.capsule(this.spineTorso[i], this.spineTorso[i + 1], .065 * (1 - i / LINKS) ** 1.18 + .052)
+      }
+    }
+    const board = p.clothBoard ?? this.rig.boardAnchor
+    this.boardContact = !!board && (!!p.clothBoard || p.boardBlend > .01 || !!p.boardActive)
+    if (board && this.boardContact) {
+      board.updateWorldMatrix(true, false)
+      this.boardToTorso.multiplyMatrices(this.invTorsoWorld, board.matrixWorld)
+      this.torsoToBoard.copy(this.boardToTorso).invert()
+      // Keep the cloth on the rider's side of an underfoot or overhead deck.
+      this.deckSide = this.point.set(0, .35, .24).applyMatrix4(this.torsoToBoard).y < 0 ? -1 : 1
+    }
+  }
+
+  /** Project both the simulation and the final interpolated pleats. The
+   * back is one-sided so a sudden change of pose cannot trap linen inside. */
+  private project(v: T.Vector3, yoke = false): void {
+    for (let i = yoke ? 2 : 0; i < this.capsuleCount; i++) {
+      const { start, axis, invLengthSq, radius, min, max } = this.capsules[i]
+      if (v.x < min.x || v.x > max.x || v.y < min.y || v.y > max.y || v.z > max.z || v.z < min.z) continue
+      const d = this.separation.subVectors(v, start)
+      d.addScaledVector(axis, -clamp(d.dot(axis) * invLengthSq, 0, 1))
+      const sq = d.lengthSq()
+      if (sq >= radius * radius) continue
+      if (sq < 1e-9 || (d.z < 0 && (i < 2 || i >= this.tailCapsule))) {
+        v.z += Math.sqrt(Math.max(0, radius * radius - d.x * d.x - d.y * d.y)) - d.z
+      } else v.addScaledVector(d, radius / Math.sqrt(sq) - 1)
+    }
+    if (!yoke) {
+      const center = 1 - smoothstep(Math.abs(v.x), .18, .31)
+      v.z = Math.max(v.z, lerp(-.12, .118, center) + .052 * center * smoothstep(v.y, -.36, .04))
+      if (v.y > .39 && Math.abs(v.x) < .16) v.z = Math.max(v.z, .132)
+    }
+    if (!this.boardContact) return
+    const q = this.separation.copy(v).applyMatrix4(this.torsoToBoard)
+    const along = clamp(2 * q.z / REY_BOARD_LENGTH, -1, 1)
+    if (Math.abs(q.z) > REY_BOARD_LENGTH / 2 + .045 || Math.abs(q.x) > REY_BOARD_WIDTH / 2 + .045) return
+    const deck = boardDeckHeight(along, 0)
+    const limit = this.deckSide > 0 ? deck + .045 : -.11
+    if ((q.y - limit) * this.deckSide < 0) v.copy(q.setY(limit)).applyMatrix4(this.boardToTorso)
+  }
+
+  private collide(gather: number, seat: number, transferring: boolean): void {
+    const n = this.size, pos = this.clothPos
+    const cab = transferring ? smoothstep(gather, .15, .72) : 0
+    // Keep the gathered shoulder seam inside the door lining during
+    // the turn over the sill. This bound applies only inside the cab.
+    const maxDev = lerp(.16, .004, cab)
+    for (let i = n * 3; i < n * n * 3; i += 3) {
+      const v = this.point.fromArray(pos, i)
+      this.project(v)
+      if (!seat && (!transferring || gather < .25)) {
+        const gap = this.cross.subVectors(v, this.groundPointTorso).dot(this.groundNormalTorso)
+        if (gap < .032) v.addScaledVector(this.groundNormalTorso, .032 - gap)
+      }
+      if (cab > .001) {
+        const centre = this.cross.fromArray(this.clothTarget, i)
+        v.sub(centre).clampLength(0, maxDev).add(centre)
+      }
+      v.toArray(pos, i)
     }
   }
 
   private computeClothNormals(): void {
     const pos = this.clothPos
     const norm = this.clothNormal
-    for (let r = 0; r < SIM_ROWS; r++) {
-      const r0 = Math.max(0, r - 1), r1 = Math.min(SIM_ROWS - 1, r + 1)
-      for (let c = 0; c < SIM_COLS; c++) {
-        const c0 = Math.max(0, c - 1), c1 = Math.min(SIM_COLS - 1, c + 1)
-        const a = (r * SIM_COLS + c0) * 3, b = (r * SIM_COLS + c1) * 3
-        const d = (r0 * SIM_COLS + c) * 3, e = (r1 * SIM_COLS + c) * 3
+    for (let r = 0; r < this.size; r++) {
+      const r0 = Math.max(0, r - 1), r1 = Math.min(this.size - 1, r + 1)
+      for (let c = 0; c < this.size; c++) {
+        const c0 = Math.max(0, c - 1), c1 = Math.min(this.size - 1, c + 1)
+        const a = (r * this.size + c0) * 3, b = (r * this.size + c1) * 3
+        const d = (r0 * this.size + c) * 3, e = (r1 * this.size + c) * 3
         const ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2]
         const vx = pos[e] - pos[d], vy = pos[e + 1] - pos[d + 1], vz = pos[e + 2] - pos[d + 2]
         // Outward back normal (+Z when hanging down along -Y and spanning +X).
@@ -1023,7 +858,7 @@ export class ReyDrape {
         let ny = uz * vx - ux * vz
         let nz = ux * vy - uy * vx
         const len = Math.hypot(nx, ny, nz)
-        const i3 = (r * SIM_COLS + c) * 3
+        const i3 = (r * this.size + c) * 3
         if (len > 1e-6) {
           norm[i3] = nx / len
           norm[i3 + 1] = ny / len
@@ -1037,21 +872,19 @@ export class ReyDrape {
     }
   }
 
-  /** Smooth Catmull-Rom bicubic sample of the 9x9 cloth grid at u in [-1, 1], t in [0, 1]. */
-  private sampleClothSurface(u: number, t: number, outPos: T.Vector3, outNorm: T.Vector3): void {
-    const pos = this.clothPos
+  /** Smooth Catmull-Rom bicubic sample of the cloth grid at u in [-1, 1], t in [0, 1]. */
+  private sampleClothSurface(u: number, t: number, outPos: T.Vector3, outNorm: T.Vector3, pos = this.clothPos): void {
     const norm = this.clothNormal
-    const fc = clamp((u + 1) * 0.5 * (SIM_COLS - 1), 0, SIM_COLS - 1)
-    const fr = clamp(t * (SIM_ROWS - 1), 0, SIM_ROWS - 1)
-    const c1 = Math.min(SIM_COLS - 2, Math.floor(fc))
-    const r1 = Math.min(SIM_ROWS - 2, Math.floor(fr))
+    const fc = clamp((u + 1) * 0.5 * (this.size - 1), 0, this.size - 1)
+    const fr = clamp(t * (this.size - 1), 0, this.size - 1)
+    const c1 = Math.min(this.size - 2, Math.floor(fc))
+    const r1 = Math.min(this.size - 2, Math.floor(fr))
     const tc = fc - c1
     const tr = fr - r1
-    const c0 = Math.max(0, c1 - 1), c2 = c1 + 1, c3 = Math.min(SIM_COLS - 1, c1 + 2)
-    const r0 = Math.max(0, r1 - 1), r2 = r1 + 1, r3 = Math.min(SIM_ROWS - 1, r1 + 2)
-    const rows = [r0, r1, r2, r3]
+    const c0 = Math.max(0, c1 - 1), c2 = c1 + 1, c3 = Math.min(this.size - 1, c1 + 2)
+    const r0 = Math.max(0, r1 - 1), r2 = r1 + 1, r3 = Math.min(this.size - 1, r1 + 2)
     for (let k = 0; k < 4; k++) {
-      const base = rows[k] * SIM_COLS
+      const base = (k < 2 ? (k ? r1 : r0) : (k === 2 ? r2 : r3)) * this.size
       const i0 = (base + c0) * 3, i1 = (base + c1) * 3, i2 = (base + c2) * 3, i3 = (base + c3) * 3
       this.sampleColX[k] = catmull(pos[i0], pos[i1], pos[i2], pos[i3], tc)
       this.sampleColY[k] = catmull(pos[i0 + 1], pos[i1 + 1], pos[i2 + 1], pos[i3 + 1], tc)
@@ -1075,19 +908,19 @@ export class ReyDrape {
   }
 
   private writeCape(
-    p: ReyPoseInput, speed: number, forward: number, lateral: number, vertical: number, steer: number,
-    gather: number, loose: number, free: number, clearance: number,
+    p: ReyPoseInput, speed: number, forward: number, lateral: number, vertical: number,
+    gather: number, loose: number, clearance: number,
     dt: number, reset: boolean, grab: number, seat: number, hearth: number,
   ): void {
     const { width, shoulder, drop } = this.detail
     const columns = width + 1
-    const { depth: foldDepth, hemRise, waveSin, waveCos } = this.capeFolds
+    const { depth: foldDepth, hemRise } = this.capeFolds
     // Keep a rearward minimum against the moving limbs, including reverse motion.
     const reach = 0.18 * this.tow + this.clearance
     const pitch = clamp(0.27 + this.lift + 0.38 * this.gravity.z + reach, 0.23 + reach, 1.24)
     const drift = clamp(this.drift + this.gravity.x * 0.16, -0.25, 0.25)
     const airflow = Math.min(1, speed / 16)
-    // Integrate unit tangents down the linen for the reference cab/high-speed envelope.
+    // Integrate unit tangents down the linen for the initial and gathered shapes.
     const drag = Math.min(1, Math.max(0, this.lift) * 1.7) * reyCapeDrag.value
     const base = clamp(pitch + .39 * drag + .28 * this.arc.value, .22, 1.53)
     let fall = 0, trail = 0
@@ -1105,27 +938,20 @@ export class ReyDrape {
       band.fall = fall
       band.trail = trail
     }
-    const flutter = 0.006 + airflow * 0.028 + loose * (.007 + .018 * airflow)
-    const phaseSin = Math.sin(this.phase), phaseCos = Math.cos(this.phase)
     const rest = this.rest * loose
     // Tension draws the two forward folds back before the shoulders turn.
     // Leave the collar stitches fixed. Resolve the air stream in the same
     // torso frame so it cannot drag a loose row back through the rider.
     const tension = smoothstep(grab, 0, .58)
-    if (grab) {
-      this.local.copy(this.torsoMatrix).invert()
-      this.tangent.set(0, 0, 1).transformDirection(this.local)
-      this.up.set(0, 1, 0).transformDirection(this.local)
-    }
     const left = this.armClearance(this.rig.leftArm) * Math.max(loose, p.transferring ? 1 - gather : 0)
     const right = this.armClearance(this.rig.rightArm) * Math.max(loose, p.transferring ? 1 - gather : 0)
 
-    // Step the shared 9x9 Verlet cloth lattice in torso space.
-    this.computeClothTargets(gather, loose, tension, rest, airflow, drift, pitch, left, right)
-    this.stepCloth(
-      dt, reset, speed, forward, lateral, vertical, steer, gather, free, seat, hearth,
-      !!p.transferring, left, right,
-    )
+    this.deltaTorso.multiplyMatrices(this.invTorsoWorld, this.prevTorsoWorld)
+    const m = this.deltaTorso.elements
+    const travel = Math.hypot(m[12], m[13], m[14])
+    const reseed = reset || !this.clothInitialized || !Number.isFinite(travel) || travel > Math.max(1.5, 70 * dt)
+    this.computeClothTargets(gather, loose, tension, rest, airflow, drift, left, right, reseed || !!p.transferring)
+    this.stepCloth(dt, reseed, forward, lateral, vertical, gather, seat, hearth, !!p.transferring)
 
     for (let col = 0; col <= width; col++) {
       const u = 2 * col / width - 1
@@ -1151,25 +977,13 @@ export class ReyDrape {
         const pleat = foldDepth[index] * t * t
         // The open edges turn forward onto the yoke, over the shoulder and then rearward.
         // The back of the collar hangs rearward from its first row.
-        let sx = cubic(rootX, shoulderControl, shoulderX + .012 * u, shoulderX, t)
-        let sy = cubic(COLLAR.y, .451 - .026 * wrap, shoulderY + .117 - .06 * tension, shoulderY, t) + crest + .55 * pleat
-        let sz = cubic(rootZ, lerp(rootZ + .045 + .055 * tension, -.182, wrap), lerp(shoulderZ - .055, -.062, wrap), shoulderZ, t)
+        const sx = cubic(rootX, shoulderControl, shoulderX + .012 * u, shoulderX, t)
+        const sy = cubic(COLLAR.y, .451 - .026 * wrap, shoulderY + .117 - .06 * tension, shoulderY, t) + crest + .55 * pleat
+        const sz = cubic(rootZ, lerp(rootZ + .045 + .055 * tension, -.182, wrap), lerp(shoulderZ - .055, -.062, wrap), shoulderZ, t)
           + pleat * (1 - 1.45 * wrap * roll)
-        if (row > 0 && !seat && gather < 0.2 && this.hasElbows) {
-          for (let e = 0; e < 2; e++) {
-            const elbow = e === 0 ? this.leftElbowTorso : this.rightElbowTorso
-            const dx = sx - elbow.x, dy = sy - elbow.y, dz = sz - elbow.z
-            const rad = 0.095
-            const d2 = dx * dx + dy * dy + dz * dz
-            if (d2 < rad * rad && d2 > 1e-8) {
-              const s = rad / Math.sqrt(d2)
-              sx = elbow.x + dx * s
-              sy = elbow.y + dy * s
-              sz = elbow.z + dz * s
-            }
-          }
-        }
-        this.write(index, this.torsoMatrix, sx, sy, sz)
+        const v = this.point.set(sx, sy, sz)
+        if (row > 0 && !seat && gather < .2) this.project(v, true)
+        this.write(index, this.torsoMatrix, v.x, v.y, v.z)
       }
       for (let row = 1; row <= drop; row++) {
         // Spend the last strip on the binding without adding a row or a separate draw.
@@ -1177,74 +991,21 @@ export class ReyDrape {
         const t = dropProgress(row, drop)
         const slack = 1 - t
         this.sampleClothSurface(u, t, this.point, this.cross)
-        // Layer subtle authored linen pleats and micro-ripples along the simulated cloth surface normal.
-        const fold = foldDepth[index] * (1 - .32 * rest * t) * (1 - 0.35 * gather)
-        const waveWeight = flutter * t * (1 - 0.25 * t) * (1 - 0.22 * edge) * (1 - 0.75 * gather)
-        const microWave = waveWeight * (phaseSin * waveCos[index] + phaseCos * waveSin[index])
-        const relief = fold + microWave
+        // Layer subtle authored linen pleats along the simulated cloth surface normal.
+        const relief = foldDepth[index] * (1 - .32 * rest * t) * (1 - 0.35 * gather)
         const hemCurl = hemRise[index] * (1 - 0.55 * gather)
-        let x = this.point.x + this.cross.x * relief
+        const x = this.point.x + this.cross.x * relief
         let y = this.point.y + this.cross.y * relief + hemCurl
-        let z = this.point.z + this.cross.z * relief
+        const z = this.point.z + this.cross.z * relief
         // Slight vertical-pleat softening right below the shoulder seam for seamless yoke join.
         if (slack > 0.75) {
           const seam = smoothstep(slack, 0.75, 1)
-          y += fold * 0.35 * seam
+          y += relief * 0.35 * seam
         }
-        if (grab) {
-          const length = capeLengthAt(u) * t
-          const hem = this.cross.set(x, shoulderY, shoulderZ + fold)
-            .addScaledVector(this.tangent, length * .94)
-            .addScaledVector(this.up, length * .25 + microWave + hemCurl)
-          hem.z = Math.max(hem.z, shoulderZ)
-          const v = this.point.set(x, y, z).lerp(hem, grab)
-          this.write(index, this.torsoMatrix, v.x, v.y, v.z)
-        } else {
-          if (!seat && gather < 0.2) {
-            // Post-pleat exact clearance guarantees deep inward folds & triangle chords never touch elbows or tail.
-            if (this.hasElbows) {
-              for (let e = 0; e < 2; e++) {
-                const elbow = e === 0 ? this.leftElbowTorso : this.rightElbowTorso
-                const dx = x - elbow.x, dy = y - elbow.y, dz = z - elbow.z
-                const rad = 0.095
-                const d2 = dx * dx + dy * dy + dz * dz
-                if (d2 < rad * rad) {
-                  if (d2 > 1e-8) {
-                    const s = rad / Math.sqrt(d2)
-                    x = elbow.x + dx * s
-                    y = elbow.y + dy * s
-                    z = elbow.z + dz * s
-                  } else {
-                    z = elbow.z + rad
-                  }
-                }
-              }
-            }
-            for (let s = 0; s < LINKS; s++) {
-              const a = this.spineTorso[s], b = this.spineTorso[s + 1]
-              const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z
-              const ab2 = abx * abx + aby * aby + abz * abz
-              const proj = ab2 > 1e-8 ? clamp(((x - a.x) * abx + (y - a.y) * aby + (z - a.z) * abz) / ab2, 0, 1) : 0
-              const cx = a.x + abx * proj, cy = a.y + aby * proj, cz = a.z + abz * proj
-              const dx = x - cx, dy = y - cy, dz = z - cz
-              const frac = (s + proj) / LINKS
-              const rad = 0.065 * Math.pow(1 - frac, 1.18) + 0.064
-              const d2 = dx * dx + dy * dy + dz * dz
-              if (d2 < rad * rad) {
-                if (dz >= 0 && d2 > 1e-8) {
-                  const scale = rad / Math.sqrt(d2)
-                  x = cx + dx * scale
-                  y = cy + dy * scale
-                  z = cz + dz * scale
-                } else {
-                  const rem = rad * rad - dx * dx - dy * dy
-                  z = cz + (rem > 0 ? Math.sqrt(rem) : rad)
-                }
-              }
-            }
-          }
-          this.write(index, this.torsoMatrix, x, y, z)
-        }
+        const v = this.point.set(x, y, z)
+        if (!seat && gather < .2) this.project(v)
+        if (grab) v.z = Math.max(v.z, -.02 * tension)
+        this.write(index, this.torsoMatrix, v.x, v.y, v.z)
       }
     }
   }
@@ -1336,6 +1097,15 @@ export class ReyDrape {
       frame = this.tailMatrix.makeRotationFromEuler(this.tailAngles.set(-lift, 0, deflection))
       const pivot = this.point.set(0, rootY, rootZ).applyMatrix4(frame)
       frame.setPosition(-pivot.x, rootY - pivot.y, rootZ - pivot.z).premultiply(this.pelvisMatrix)
+    }
+    // Sample the same blended curve and rotation as the drawn tail,
+    // including the board pose where the free spine is inactive.
+    this.local.copy(this.torsoMatrix).invert().multiply(frame)
+    for (let link = 0; link <= LINKS; link++) {
+      const t = link / LINKS
+      this.spineTorso[link].set(cubic(0, 0, midX, tipX, t),
+        cubic(rootY, -.27, tipY - .047, tipY, t), cubic(rootZ, .174, tipZ - .17, tipZ, t))
+        .lerp(this.spine[link], loose).applyMatrix4(this.local)
     }
     // Per-ring perpendicular frame keeps a round cross-section through turns.
     for (let ring = 0; ring < rings; ring++) {

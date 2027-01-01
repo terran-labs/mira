@@ -2,7 +2,8 @@
  * The hoverboard rail grind (issue 880) moves a rider by pushes only.
  *
  * Bugs these catch: a rail that yanks a passing rider sideways or down onto it, a rider who
- * cannot get off a rail, a rail that throws a non-finite push, the board grinding
+ * cannot get off a rail, a rider dropped off by a light touch of the steering (the rail is
+ * balanced on since issue 1753, not left by steering), a rail that throws a non-finite push, the board grinding
  * while its setting is off, and a base that reports rails somewhere other than where its guards
  * were built.
  *
@@ -87,9 +88,11 @@ describe('hoverboard rail grind (#880)', () => {
     }
   })
 
-  it.each(['left', 'right', 'edge', 'hop'] as const)('releases on the first input tick for %s without moving the body by hand', action => {
+  it.each(['left', 'right', 'edge', 'hop'] as const)('answers %s on the rail without moving the body by hand', action => {
     const h = harness()
-    h.terrain.railsNear = () => [straight]
+    // Long enough that the rail does not run out under a rider held on it.
+    const long: RailLine = { points: new Float32Array([40, 5, -200, 40, 5, 30]), closed: false }
+    h.terrain.railsNear = () => [long]
     const rey = new Rey(h.game, h.terrain, new Vector3(40, 5.4 - REY_BOARD_Y, 24))
     try {
       const input = h.game.input.state
@@ -99,19 +102,43 @@ describe('hoverboard rail grind (#880)', () => {
         vi.spyOn(rey.body, 'setLinvel'), vi.spyOn(rey, 'teleport')]
       h.step(rey, 5)
       expect(rey.railGrinding).toBe(true)
-      if (action === 'hop') input.brakes = true
-      else if (action === 'edge') input.w = 1
-      else input.x = action === 'left' ? -0.4 : 0.4
-      h.step(rey)
-      expect(rey.railGrinding).toBe(false)
+      if (action === 'hop') {
+        // An ollie leaves on the first tick.
+        input.brakes = true
+        h.step(rey)
+        expect(rey.railGrinding).toBe(false)
+        expect(rey.body.linvel().y).toBeGreaterThan(0)
+      } else if (action === 'edge') {
+        // The edge key turns the board across the rail. He stays on it.
+        input.w = 1
+        h.step(rey, 30)
+        expect(rey.railGrinding).toBe(true)
+        expect(rey.railStance).toBe('slide')
+      } else {
+        // A touch of steering leans him and leaves him on the rail.
+        const side = action === 'left' ? -1 : 1
+        input.x = side * 0.4
+        h.step(rey)
+        expect(rey.railGrinding).toBe(true)
+        // Held hard, the lean runs away and he steps off to that side.
+        input.x = side
+        let leaned = 0
+        for (let i = 0; i < 3 / DT && rey.railGrinding; i++) {
+          leaned = rey.railBalance
+          h.step(rey)
+        }
+        expect(leaned * side).toBeGreaterThan(0.5)
+        expect(rey.railGrinding).toBe(false)
+        // He travels along -Z, so his right is +X.
+        expect(rey.body.linvel().x * side).toBeGreaterThan(0)
+      }
       for (const write of writes) expect(write).not.toHaveBeenCalled()
-      const v = rey.body.linvel()
-      if (action === 'hop') expect(v.y).toBeGreaterThan(0)
-      else expect(v.x * (action === 'left' ? -1 : 1)).toBeGreaterThan(0)
-      input.brakes = false
-      input.x = input.w = 0
-      h.step(rey, Math.ceil(GRIND_COOLDOWN / DT) + 2)
-      expect(rey.railGrinding).toBe(false)
+      if (action !== 'edge') {
+        input.brakes = false
+        input.x = input.w = 0
+        h.step(rey, Math.ceil(GRIND_COOLDOWN / DT) + 2)
+        expect(rey.railGrinding).toBe(false)
+      }
     } finally { rey.dispose(); h.world.free() }
   })
 
@@ -180,18 +207,22 @@ describe('hoverboard rail grind (#880)', () => {
     expect(run({ x: 10, y: 9, z: 0, vx: 9, vy: 0, vz: 0 }, [loop], 0.2).rode).toBe(0)
   })
 
-  it('lets the rider off: a hop, a steer, or simply slowing down', () => {
+  it('lets the rider off: a hop, a lean held too far, or braking to a crawl', () => {
     const hop = run({ x: 2, y: 5.4, z: 0, vx: 9, vy: 0, vz: 0 }, [straight, loop], 1, (q, t) => { q.jump = t > 0.5 && t < 0.5 + DT * 1.5 })
     expect(hop.rode).toBeGreaterThan(0.3)
     expect(hop.rode).toBeLessThan(0.6)
 
-    const carve = run({ x: 2, y: 5.4, z: 0, vx: 9, vy: 0, vz: 0 }, [loop], 1.2, (q, t) => { q.steer = t > 0.4 ? 1 : 0 })
-    expect(carve.rode).toBeLessThan(0.9)
-    expect(carve.state.rail).toBeNull()
+    // A short nudge is balance, not an exit. A full lean held tips him off.
+    const nudge = run({ x: 2, y: 5.4, z: 0, vx: 9, vy: 0, vz: 0 }, [straight, loop], 0.8, (q, t) => { q.steer = t > 0.4 && t < 0.5 ? 0.5 : 0 })
+    expect(nudge.state.rail).not.toBeNull()
+    const lean = run({ x: 2, y: 5.4, z: 0, vx: 9, vy: 0, vz: 0 }, [loop], 1.8, (q, t) => { q.steer = t > 0.4 ? 1 : 0 })
+    expect(lean.rode).toBeGreaterThan(0.4)
+    expect(lean.rode).toBeLessThan(1.7)
+    expect(lean.state.rail).toBeNull()
 
-    // Drag is the game's business; here the rider is braked by hand until the rail lets go.
+    // Drag is the game's business; here the rider brakes and is slowed by hand until the rail lets go.
     const body = { x: 2, y: 5.4, z: 0, vx: 9, vy: 0, vz: 0 }
-    const slow = run(body, [loop], 3, () => { body.vx *= 0.97 })
+    const slow = run(body, [loop], 3, q => { q.brake = true; body.vx *= 0.97 })
     expect(slow.rode).toBeGreaterThan(0)
     expect(slow.rode).toBeLessThan(2.5)
   })

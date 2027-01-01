@@ -825,7 +825,10 @@ export class ProceduralTerrain implements Terrain {
   private colonyLifetime?: System
 
   get spoketownStatus(): string | undefined {
-    if (!this.data?.riftTraffic) return
+    if (!this.data?.riftTraffic) {
+      if (this.data?.timings?.riftTraffic !== undefined) return 'failed (no safe town and port route)'
+      return
+    }
     if (this.colonyFailure) return 'failed (' + this.colonyFailure + ')'
     return this.colony && !this.colony.waiting ? 'ready' : this.colonyReady ? 'building' : undefined
   }
@@ -2505,12 +2508,7 @@ export class ProceduralTerrain implements Terrain {
     return job
   }
 
-  async entryGround(): Promise<void> {
-    await terrainPbrPackForEntry()
-    // Alpine's plants keep off its rock, which lies elsewhere without the photographs. Here, not at the next
-    // frame: the entry is about to build the shaders of what is planted.
-    this.cover.matchGround()
-  }
+  entryGround(): Promise<void> { return terrainPbrPackForEntry() }
 
   /** Worlds generated off the main thread, by seed and settings, and the requests in flight. */
   private readonly prepared = new Map<string, TerrainResult & { rtinFinest: number; sites?: PreparedSites }>()
@@ -3586,6 +3584,10 @@ export class ProceduralTerrain implements Terrain {
   private surfBreaksSea = 0
   private surfBreaksOf?: TerrainData
   private readonly liquidSlopeScratch = { sx: 0, sz: 0 }
+  visitLensWater(visit: (mesh: THREE.Mesh, iceLine: number) => void): void {
+    this.volcanics.visitLensWater(visit)
+  }
+
   private restSurface = 0
   private restGround = 0
   private inlandBoundsVer = -1

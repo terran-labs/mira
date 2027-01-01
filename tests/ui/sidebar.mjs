@@ -7,7 +7,8 @@
 // pinned here; touch layout lives in phone-panels.mjs. Also: a bot's row without the bot mark.
 //   MIRA_URL=http://127.0.0.1:5173/ tools/heavy.sh node tests/ui/sidebar.mjs
 import '../../tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
-import { chromium, webkit, devices } from 'playwright-core'
+import { chromium, devices } from 'playwright-core'
+import { launchCoreBrowser } from '../../tools/lib/core-browser.mjs'
 import assert from 'node:assert/strict'
 
 const SECTIONS = ['game', 'players', 'world', 'build', 'performance', 'chat']
@@ -51,7 +52,7 @@ async function checkDrivingChat(page, tag) {
 
 for (const mode of ['desktop', 'phone']) {
   const touch = mode === 'phone'
-  const browser = await (touch ? webkit.launch() : chromium.launch({ channel: 'chrome', headless: true }))
+  const browser = await (touch ? launchCoreBrowser() : chromium.launch({ channel: 'chrome', headless: true }))
   try {
     const page = await browser.newPage(touch ? devices['iPhone 14'] : { viewport: { width: 1440, height: 1000 } })
     const errors = []; page.on('pageerror', e => errors.push(e.message))
@@ -91,9 +92,19 @@ for (const mode of ['desktop', 'phone']) {
     await press(help)
     const guide = page.getByRole('dialog', { name: 'Help & Controls' })
     await guide.waitFor({ state: 'visible' })
-    assert.match(await guide.locator('.guide-halves').innerText(), touch ? /touch & drag/i : /arrow keys/i)
-    if (touch) await guide.locator('.guide-halves').tap()
-    else await page.keyboard.press('Escape')
+    const prompt = guide.locator('.guide-prompt')
+    assert.equal(await prompt.innerText(), touch ? 'Tap anywhere to play' : 'Click anywhere to play')
+    assert.ok(await prompt.evaluate(el => el.getBoundingClientRect().bottom <= el.parentElement.querySelector('.guide-cards').getBoundingClientRect().top))
+    if (touch) {
+      assert.deepEqual(await guide.locator('.guide-cards h3').allTextContents(), ['Tips & Extras', 'On the Right Side'])
+      assert.equal(await guide.locator('kbd').count(), 0)
+      assert.doesNotMatch(await guide.innerText(), /W\s*A\s*S\s*D|arrow keys|mouse/i)
+      await guide.locator('.guide-halves').tap()
+    } else {
+      assert.equal(await guide.locator('.guide-halves').count(), 0)
+      assert.deepEqual(await guide.locator('.guide-cluster kbd').allTextContents(), ['W', 'A', 'S', 'D', '↑', '←', '↓', '→'])
+      await page.keyboard.press('Escape')
+    }
     await guide.waitFor({ state: 'hidden' })
     assert.ok(await help.evaluate(el => document.activeElement === el), 'Help returns focus to its button')
     assert.ok(await page.evaluate(() => !mira.game.input.suspended), 'driving is available again')

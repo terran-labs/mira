@@ -533,7 +533,7 @@ export class Shell implements System {
   /** Search is open over a world: driving is held until it closes (openSearch). */
   private searchInPlay = false
   private welcomePaused = false
-  private firstEntry?: 'automatic' | 'manual'
+  private welcomePending = true
   /** Dimensional portal is open over a world: driving and panels are held until it closes (#1367). */
   private portalInPlay = false
   private logoStudyEscape?: (event: KeyboardEvent) => boolean
@@ -977,7 +977,13 @@ export class Shell implements System {
     })
     this.element.querySelector('.galaxy-ui')!.append(this.lobbySettings.dock, this.lobbySettings.versionDock)
     this.lobbySpotlight = new LobbySpotlight(this.element, signal, {
-      touch: () => this.touch.layout || this.touch.inUse,
+      // A hybrid's fixed panel layout can outlast the last touch. Teach the input in use.
+      touch: () => this.touch.inUse,
+      guideVehicle: () => ({
+        kind: this.activeVehicleKind, config: this.activeVehicleConfig, subMode: this.hoverSubMode,
+        zorbed: this.drivenVehicle?.zorbed,
+        jumpOnSpace: 'jumpOnSpace' in game.input && game.input.jumpOnSpace === true,
+      }),
       leftHanded: () => Boolean(params.get('touch.leftHanded')?.value),
       closed: () => {
         if (this.galaxy?.backdrop === SHEET_BACKDROP) this.galaxy.backdrop = 1
@@ -1123,7 +1129,6 @@ export class Shell implements System {
     this.inspector.element.append(closeAll)
     closeAll.addEventListener('click', () => this.returnToDriving(), { signal })
     const refreshOpenSwitcher = () => {
-      if (this.activeVehicleKind === 'rey' && !hasCreatorAccess() && this.vehicleSwap) this.switchVehicle('buggy-syn3h')
       if (this.vehicleSwitcher?.open) this.fillVehiclePicker(this.vehicleSwitcher)
     }
     window.addEventListener(CREATOR_KEY_EVENT, refreshOpenSwitcher, { signal })
@@ -2295,7 +2300,6 @@ export class Shell implements System {
   }
   /** The session starts: the name is kept and the choices that cannot change in play are fixed. */
   private begin(automatic = false): void {
-    this.firstEntry = automatic ? 'automatic' : 'manual'
     longFrames.event('Join world')
     // A world the player chose replaces the link that could not be opened (#1036). One the tab resumed
     // by itself does not: Reload still takes them to what they asked for.
@@ -2504,7 +2508,7 @@ export class Shell implements System {
     // bottom-centre stack (bottom-stack.css).
     ;(this.bottomStack?.isConnected ? this.bottomStack : this.element).append(progress)
     try {
-      // Before any shader is built, because the ground's own files decide its shader.
+      // Give the ground photographs their last second before covered shader preparation.
       await this.ground?.entryGround?.()
       recordEntryStep('ground files')
       await this.game.precompile(label => {
@@ -2968,10 +2972,9 @@ export class Shell implements System {
     this.sayApart()
     this.element.querySelector<HTMLElement>('.hud-navigation')!.hidden = false
     this.touchPanels = false; this.syncPanels()
-    if (this.firstEntry) {
-      const automatic = this.firstEntry === 'automatic'
-      this.firstEntry = undefined
-      welcomeOnEntry(this.touch.layout || this.touch.inUse, automatic, () => this.openSearch(this.element, 'welcome'))
+    if (this.welcomePending) {
+      this.welcomePending = false
+      welcomeOnEntry(() => this.openSearch(this.element, 'welcome'))
     }
   }
   get lobbyGlassContextLost() { return this.galaxy?.glassContextLost === true }
@@ -4795,6 +4798,9 @@ export class Shell implements System {
 
   /** What a visitor's link says about a planet, for its card (`?meet=`, world/linkStart.ts). Set by main.ts; absent, nothing is said. */
   linkGuest?: (recipe: RecipeId) => string | undefined
+  linkYeti = false
+  /** Optional custom CTA label for the planet card's primary arrival button. */
+  linkCta?: (recipe: RecipeId) => string | undefined
   /** The planet of such a link: its card opens by itself, once, when the lobby stands complete. Never over anything the visitor has opened. */
   linkCard?: RecipeId
   /** Asked by `lobbyUpdate`, the only tick a lobby over an unentered world has, and by `update` in a lobby without the galaxy. */
@@ -4806,7 +4812,23 @@ export class Shell implements System {
     if (!this.publicDirectoryVisible() || this.galaxy && !this.galaxy.awaitsChoice) return
     this.linkCard = undefined
     const world = this.galaxyWorlds.find(world => world.id === recipe)
-    if (world) this.activateGalaxyWorld(world, undefined, true)
+    if (world) {
+      this.activateGalaxyWorld(world, undefined, true)
+      return
+    }
+    // Defensive fallback when a linked planet is not currently orbiting in the lobby (e.g. gated world):
+    // open the BiomeBanner in single-destination mode with capacity-aware public seating.
+    this.openDestinationBanner({
+      id: recipe,
+      recipe,
+      name: this.linkGuest?.(recipe),
+      enterLabel: this.linkCta?.(recipe) ?? 'Start Beside Them',
+      enter: () => {
+        if (!this.openingPublicWorld) {
+          void this.enterPublicInstance({ room: publicRoomFor(recipe), recipeId: recipe, slot: 1, joinable: true }, true)
+        }
+      },
+    })
   }
 
   private trackBiomeSelection(): void {
@@ -5230,6 +5252,8 @@ export class Shell implements System {
       markHeight: () => this.galaxy?.markShown ? this.galaxy.wordmarkScreenBox()?.height : undefined,
       name: row => this.publicPlanetName(row),
       guest: recipe => this.linkGuest?.(recipe),
+      meetOnly: () => this.linkYeti,
+      meetLabel: recipe => this.linkCta?.(recipe),
       meetName: (recipe, rows) => {
         const base = publicRoomFor(recipe), slot = linkedPublicSlot(base, rows, MEET_ROOM_SOFT_CAP)
         const row = rows.find(row => row.room === publicRoomId(base, slot))

@@ -1053,7 +1053,7 @@ export class Room {
         if (!this.locked || player.info.id === this.host) this.resetWorld('host', player.info.id)
         break
       case 'bot':
-        this.onBot(player, msg.id, msg.kind, msg.traits)
+        this.onBot(player, msg.id, msg.kind, msg.traits, msg.vcfg)
         break
       case 'bot-leave':
         this.onBotLeave(player, msg.bot)
@@ -2002,7 +2002,7 @@ export class Room {
     const info: PlayerInfo = {
       id, name: this.uniqueName(this.allowedName(cleanName(msg.name, id), id, role)), slot, score: 0,
       ...(role ? { role } : {}),
-      kind: this.allowedKind(cleanKind(msg.kind), role) ?? 'buggy',
+      kind: cleanKind(msg.kind) ?? 'buggy',
       ...vcfgOf(msg.vcfg),
       colors: cleanColors(msg.colors) ?? [...DEFAULT_COLORS],
       // The trim colour only when chosen (issue 529): absent is gloss black, for every client.
@@ -2286,7 +2286,7 @@ export class Room {
     if (!bot) {
       if (this.bots.size >= this.maxBotsAllowed()) return
       const n = state.id - BOT_ID_BASE
-      bot = this.newPlayer({ id: state.id, name: `Bot ${n + 1}`, slot: -1, score: 0, kind: this.botKindOverrides.get(state.id) ?? this.botKinds.get(state.id) ?? 'buggy', colors: ['#3a3f47', '#ffb000'], bot: true, ...this.effectiveTraits(state.id) })
+      bot = this.newPlayer({ id: state.id, name: `Bot ${n + 1}`, slot: -1, score: 0, ...this.botBuild(state.id), colors: ['#3a3f47', '#ffb000'], bot: true, ...this.effectiveTraits(state.id) })
       // Bots appear and vanish with a slider; they do not get a newcomer's grace period.
       bot.lastTag = -Infinity
       this.bots.set(state.id, bot)
@@ -2303,7 +2303,11 @@ export class Room {
   }
 
   /** Vehicle kinds the host has announced for its bots, by bot id; a bot not named is a buggy. */
-  private readonly botKinds = new Map<number, WireVehicleKind>()
+  private readonly botKinds = new Map<number, { kind: WireVehicleKind; vcfg?: number }>()
+  private botBuild(id: number): { kind: WireVehicleKind; vcfg?: number } {
+    const override = this.botKindOverrides.get(id)
+    return override ? { kind: override } : this.botKinds.get(id) ?? { kind: 'buggy' }
+  }
   /** Persistent host vehicle overrides per bot id; kept across host changes and hibernation. */
   private readonly botKindOverrides = new Map<number, BotVehicleKind>()
 
@@ -2313,15 +2317,20 @@ export class Room {
    * traits, and nature in a single `profile` broadcast (so shifted slots after an eject converge
    * cleanly without intermediate mismatched profiles, #976).
    */
-  private onBot(sender: Player, id: unknown, kind: unknown, rawTraits: unknown): void {
+  private onBot(sender: Player, id: unknown, kind: unknown, rawTraits: unknown, config: unknown): void {
     if (sender.info.id !== this.host || typeof id !== 'number' || !Number.isInteger(id) || !isBotId(id) || id >= BOT_ID_BASE + MAX_BOTS) return
     const clean = cleanKind(kind)
-    if (clean && clean !== 'rey') this.botKinds.set(id, clean)
+    if (clean && clean !== 'rey') this.botKinds.set(id, { kind: clean, ...vcfgOf(clean === 'cyber' ? config : 0) })
     if (rawTraits && typeof rawTraits === 'object' && !Array.isArray(rawTraits)) this.botBase.set(id, cleanTraits(rawTraits))
     const bot = this.bots.get(id)
     if (!bot) return
     let changed = false
-    const effectiveKind = this.botKindOverrides.get(id) ?? this.botKinds.get(id) ?? 'buggy'
+    const { kind: effectiveKind, vcfg } = this.botBuild(id)
+    if (bot.info.vcfg !== vcfg) {
+      if (vcfg) bot.info.vcfg = vcfg
+      else delete bot.info.vcfg
+      changed = true
+    }
     if (bot.info.kind !== effectiveKind) { bot.info.kind = effectiveKind; changed = true }
     const { traits: next, nature } = this.effectiveTraits(id)
     if (JSON.stringify([next, nature]) !== JSON.stringify([bot.info.traits, bot.info.nature])) {
@@ -2452,7 +2461,7 @@ export class Room {
   }
 
   private onProfile(player: Player, kind: unknown, colors: unknown, name: unknown, play?: unknown, vcfg?: unknown, trim?: unknown, skin?: unknown): void {
-    const k = kind === undefined ? player.info.kind : this.allowedKind(cleanKind(kind), player.info.role)
+    const k = kind === undefined ? player.info.kind : cleanKind(kind)
     // A configuration belongs to its kind: a new kind sent without one starts at the standard build.
     const config = vcfg === undefined ? (k === player.info.kind ? player.info.vcfg ?? 0 : 0) : cleanVehicleConfig(vcfg)
     const c = colors === undefined ? player.info.colors : cleanColors(colors)
@@ -3934,7 +3943,8 @@ export class Room {
     if (!clean) return
     if (this.botKindOverrides.get(bot.info.id) === clean && bot.info.kind === clean) return
     this.botKindOverrides.set(bot.info.id, clean)
-    this.botKinds.set(bot.info.id, clean)
+    this.botKinds.set(bot.info.id, { kind: clean })
+    delete bot.info.vcfg
     bot.info.kind = clean
     this.noteCreator('bot-kind', actor)
     this.broadcast({ type: 'bot-kind', bot: bot.info.id, kind: clean })
@@ -4118,22 +4128,13 @@ export class Room {
     return false
   }
 
-  /** A rejoin and a live sign-out must release the same reserved names and vehicles. */
+  /** A rejoin and a live sign-out must release the same reserved names. */
   private updateCreator(player: Player, role: PlayerInfo['role']): boolean {
     const info = player.info
-    const loseRey = info.kind === 'rey' && !role
-    if (role === info.role && !loseRey && this.nameAllowed(info.name, role)) return false
+    if (role === info.role && this.nameAllowed(info.name, role)) return false
     if (role) info.role = role
     else delete info.role
     info.name = this.uniqueName(this.allowedName(info.name, info.id, role), player)
-    if (loseRey) {
-      info.kind = 'buggy'
-      delete info.vcfg
-      if (player.session) {
-        sessionKind(player.session, this.now(), info.kind)
-        player.sessionVersion = (player.sessionVersion ?? 0) + 1
-      }
-    }
     return true
   }
 
@@ -4148,13 +4149,6 @@ export class Room {
     // Counts only, never the key.
     if (this.keyFailures.fail(this.now())) logEvent('creator_key_flood', { room: this.tag })
     return undefined
-  }
-
-  /** Admin-only kinds (Rey, #459) are accepted only from authenticated creators. */
-  private allowedKind(kind: WireVehicleKind | null, role: PlayerInfo['role']): WireVehicleKind | null {
-    if (!kind) return null
-    if (kind === 'rey' && role !== 'creator') return null
-    return kind
   }
 
   private nameAllowed(name: string, role: PlayerInfo['role']): boolean {

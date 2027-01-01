@@ -47,6 +47,40 @@ function player(w:ReturnType<typeof world>,kind:VehicleKind='buggy',chase?:Chase
 const KINDS:VehicleKind[]=(['jet','hovercraft','tank','buggy'] as VehicleKind[]).filter(isVehicleAvailable)
 
 describe('swapping the player vehicle in place',()=>{
+ it('reuses both covered Jet panes when a bot arrives after the High preset settles (#1846)',async({onTestFinished})=>{
+  for(const id of ['gfx.vehicleShading','gfx.ddgi','vehicles.newTrucks']){
+   const value=params.get(id)!.value
+   onTestFinished(()=>{params.set(id,value)})
+  }
+  params.set('vehicles.newTrucks',0)
+  params.set('gfx.ddgi',0)
+  params.set('gfx.vehicleShading',1)
+  const w=world(),{slot,swapper}=player(w)
+  const fleet=w.systems.find(s=>s.warmEntryFleet&&s.warmClimbLooks)!
+  const warm={yieldFrame:async()=>{},prepared:(key:string)=>!key.startsWith('player:jet')}
+  const panes=(root:T.Object3D)=>{
+   const found=new Map<string,T.Material>()
+   root.traverseVisible(o=>{
+    if(o instanceof T.Mesh&&(o.name==='Jet ribbon windows'||o.name==='jet-glass'))found.set(o.name,o.material)
+   })
+   expect(found.size).toBe(2)
+   return found
+  }
+  try{
+   await fleet.warmEntryFleet!({...warm,draw:()=>{}})
+   // The parked Jet builds its High materials on the first write. A new Jet sees both.
+   params.set('gfx.vehicleShading',2)
+   params.set('gfx.ddgi',1)
+   let covered!:Map<string,T.Material>
+   await fleet.warmClimbLooks!({...warm,draw:(kind,root)=>{if(kind==='jet')covered=panes(root!)}})
+   const bot=createVehicle(w.game,w.terrain,'jet',w.game.camera.position.clone(),0)
+   try{
+    bot.isLocal=false
+    bot.update(0,1)
+    for(const [name,material] of panes(bot.object))expect(material===covered.get(name),name).toBe(true)
+   }finally{bot.dispose()}
+  }finally{swapper.dispose();slot.current.dispose();w.physics.free()}
+ })
  it('keeps Jet on its native opaque PBR material across RIDE_HULL_LAYER isolation and shading swaps (#653)',async({onTestFinished})=>{
   for(const id of ['gfx.vehicleShading','camera.mode','camera.rideVehicleVisibility','vehicles.newTrucks']){
    const value=params.get(id)!.value

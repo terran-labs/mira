@@ -107,11 +107,11 @@ export interface IceFaunaHandle {
   animals(): { name: string; act: string; x: number; y: number; z: number; shown: boolean }[]
 }
 
-/** Distances (metres, before fauna.range) each kind is drawn near, middle and at all. */
-export const PENGUIN_LEVELS = [9, 30, 150] as const
-export const SEAL_LEVELS = [14, 46, 220] as const
-export const FOX_LEVELS = [9, 30, 140] as const
-export const NARWHAL_LEVELS = [16, 50, 240] as const
+/** Distances (metres, before fauna.range) each kind is drawn near, middle and at all (#1738: >= 25 m on hero mammals). */
+export const PENGUIN_LEVELS = [12, 34, 150] as const
+export const SEAL_LEVELS = [28, 56, 220] as const
+export const FOX_LEVELS = [12, 34, 140] as const
+export const NARWHAL_LEVELS = [28, 60, 240] as const
 /** Room round an animal's middle, sideways and up, before the planet's curve is taken to hide it, metres: more than any of them measures. */
 const HORIZON_ROOM = 3
 /** How close and how slow a person must be before an animal takes an interest. */

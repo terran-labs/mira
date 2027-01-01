@@ -1,4 +1,7 @@
 import * as T from 'three/webgpu'
+import { riderContact, STRIKE } from '../../world/npcContact'
+import { mergeStatic } from '../skins/mergeStatic'
+import { setRole } from '../skins/showroom'
 import { retire } from '../../core/retire'
 import { DEFAULT_SKIN, DEFAULT_TRIM } from '../../../shared/protocol'
 import { SIGNATURE_TINTS } from '../tints'
@@ -24,6 +27,12 @@ export interface ReyPoseInput extends ReyMotionInput {
   readonly transferring?: boolean
   readonly shield?: number
   readonly dt: number
+  /**
+   * A pose laid over the finished locomotion pose (the overhead glider, a vault, a wall run).
+   * Called inside `update`, after every joint is posed and before the suit takes the joints
+   * and the cape steps its cloth, so both see the body as it will be drawn.
+   */
+  readonly overlay?: () => void
   /** Horizontal ground speed (m/s). */
   readonly speed: number
   /** Signed forward speed along Rey's facing (m/s). */
@@ -74,6 +83,39 @@ function arm(parent: T.Group, side: -1 | 1) {
   return { shoulder, elbow, wrist }
 }
 
+// The cuff carries a split ceramic shell over a dark spindle. Negative Y
+// follows the fingers. The light and socket share the front face.
+function grappleLauncher(wrist: T.Group) {
+  const barrel = joint(wrist, 'rey-grapple', .078, -.049, 0)
+  const shell = setRole(new T.MeshStandardMaterial({ color: 0xf2e5cf, roughness: .32 }), 'trim')
+  const frame = setRole(new T.MeshStandardMaterial({ color: 0x202636, metalness: .65 }), 'frame')
+  const core = setRole(new T.MeshStandardMaterial({ color: 0x49e6ff, emissive: 0x49e6ff, emissiveIntensity: 1.8 }), 'glow')
+  function ring(y: number, length: number, back: number, front: number, mat: T.Material) {
+    const part = new T.Mesh(new T.CylinderGeometry(back, front, length, 12), mat)
+    part.position.y = y
+    barrel.add(part)
+  }
+  ring(.045, .22, .052, .059, frame)
+  ring(.138, .03, .047, .076, shell)
+  ring(.07, .108, .076, .076, shell)
+  ring(.006, .02, .076, .061, shell)
+  ring(-.018, .028, .062, .062, core)
+  ring(-.058, .052, .069, .075, frame)
+  ring(-.097, .026, .076, .061, shell)
+  ring(-.115, .012, .058, .058, core)
+  ring(-.124, .012, .044, .037, frame)
+  ring(-.134, .012, .028, .023, core)
+  for (const side of [-1, 1]) {
+    const fin = new T.Mesh(new T.BoxGeometry(.032, .16, .027), frame)
+    fin.position.set(0, -.062, side * .069)
+    fin.rotation.x = side * .12
+    barrel.add(fin)
+  }
+  mergeStatic(barrel)
+  barrel.visible = false
+  return { barrel, core, shell, muzzle: joint(barrel, 'rey-grapple-muzzle', 0, -.14, 0) }
+}
+
 /** One skeleton and contact history survive changes in distance and camera. */
 export class ReyRig {
   readonly object = new T.Group()
@@ -85,6 +127,9 @@ export class ReyRig {
   readonly rightLeg = leg(this.pelvis, 1)
   readonly leftArm = arm(this.torso, -1)
   readonly rightArm = arm(this.torso, 1)
+  private readonly launcher = grappleLauncher(this.rightArm.wrist)
+  private readonly aim = new T.Vector3()
+  private readonly offset = new T.Vector3()
   readonly transferJoints = [this.pelvis, this.torso, this.head,
     this.leftLeg.hip, this.leftLeg.knee, this.leftLeg.ankle,
     this.rightLeg.hip, this.rightLeg.knee, this.rightLeg.ankle,
@@ -105,6 +150,11 @@ export class ReyRig {
   private level: ReyDetail = 0
   private lastPose?: ReyPoseInput
   private grip = 0
+  /** What each hand holds outside the pose, set by `setGrip`. */
+  private gripLeft = 0
+  private gripRight = 0
+  /** The cape's own inputs from the last `update`, kept for `flushPose`. */
+  private lastFlick = 0
   private blinkTime = 2.8
   private lookTime = 0
   readonly rideEye = new T.Vector3()
@@ -174,7 +224,7 @@ export class ReyRig {
     this.show(next, true)
     // A distance change can arrive after the pose update on the same frame.
     const { sculpt, drape } = this.views[next]
-    sculpt.update(this.lastPose?.boardBlend, this.blink, this.gaze, this.grip, this.elevation)
+    this.skin(sculpt, this.lastPose?.boardBlend)
     if (this.lastPose && drape) {
       if (previousDrape) drape.copyMotionFrom(previousDrape)
       drape.update({ ...this.lastPose, dt: 0, reset: !previousDrape }, this.transferGather, this.transferTail, this.transferLift, 0, 0, this.flick)
@@ -190,11 +240,14 @@ export class ReyRig {
   /** Warm all layouts under the loading cover, including otherwise hidden remote levels. */
   drawCoveredParts(draw: () => void): void {
     const wasVisible = this.head.visible
+    const armed = this.launcher.barrel.visible
+    this.launcher.barrel.visible = true
     try {
       this.head.visible = true
       for (let i = 0; i < this.views.length; i++) this.show(i, true)
       draw()
     } finally {
+      this.launcher.barrel.visible = armed
       this.head.visible = wasVisible
       for (let i = 0; i < this.views.length; i++) this.show(i, i === this.level)
     }
@@ -211,7 +264,11 @@ export class ReyRig {
       sculpt.setColors(armor, skin, boot)
       drape?.setColors(armor, skin, boot)
     }
-    return pickReyEnergyHex(accent, trim === undefined ? [body] : [body, trim])
+    const energy = pickReyEnergyHex(accent, trim === undefined ? [body] : [body, trim])
+    this.launcher.shell.color.set(armor)
+    this.launcher.core.color.set(energy)
+    this.launcher.core.emissive.set(energy)
+    return energy
   }
 
   setCollarLight(value: number): void {
@@ -229,7 +286,39 @@ export class ReyRig {
     this.gaze = source.gaze
     this.blink = source.blink
     this.elevation = source.elevation
-    this.views[this.level].sculpt.update(0, this.blink, this.gaze, this.grip, this.elevation)
+    this.skin(this.views[this.level].sculpt, 0)
+  }
+
+  /** Hand the joints, the eyes and both hands' curl to the drawn skin. */
+  private skin(sculpt: ReturnType<typeof buildSculpt>, boardBlend = 0): void {
+    sculpt.update(boardBlend, this.blink, this.gaze, Math.max(this.grip, this.gripLeft), this.elevation, Math.max(this.grip, this.gripRight))
+  }
+
+  /**
+   * Close each hand round what it holds: 0 open, 1 shut tight. The value stays until it is
+   * set again, so whoever closes a hand opens it too. Seen at the next `update` or `flushPose`.
+   */
+  setGrip(left: number, right: number): void {
+    this.gripLeft = Number.isFinite(left) ? T.MathUtils.clamp(left, 0, 1) : 0
+    this.gripRight = Number.isFinite(right) ? T.MathUtils.clamp(right, 0, 1) : 0
+  }
+
+  /**
+   * Publish a pose laid over the skeleton after `update`.
+   *
+   * `update` hands the joints to the drawn skin and drapes the cape before it returns, so a
+   * pose changed afterwards would move the head and leave the suit behind. This hands the
+   * joints over once more and lays the cape against the limbs where they now are. No clock
+   * advances and the cloth is not reseeded: it keeps the shape and speed it had. A pose that
+   * is known when `update` runs belongs in `overlay` instead, where the cloth is simulated
+   * against it.
+   */
+  flushPose(): void {
+    const { sculpt, drape } = this.views[this.level]
+    const p = this.lastPose
+    this.skin(sculpt, p && Number.isFinite(p.boardBlend) ? p.boardBlend : 0)
+    if (!p || !drape || !drape.object.visible) return
+    drape.update({ ...p, dt: 0, reset: false }, this.transferGather, this.transferTail, this.transferLift, 0, 0, this.lastFlick)
   }
 
   private expression(dt: number, steer: number, p?: ReyPoseInput): void {
@@ -341,6 +430,35 @@ export class ReyRig {
     }
   }
 
+  setGrappleEquipped(on: boolean): void {
+    const p = this.lastPose
+    this.launcher.barrel.visible = on && this.level !== 2 && !p?.climb && !p?.waving && !(p?.greet || p?.hearth) && !riderContact(this.object)
+  }
+
+  /** Solve after interpolation so the cord starts on the lit face even during a carve. */
+  getGrappleMuzzleWorld(out: T.Vector3, target?: T.Vector3): T.Vector3 {
+    if (target) {
+      const arm = this.rightArm
+      const shoulder = arm.shoulder.getWorldPosition(this.contact)
+      this.aim.subVectors(target, shoulder).normalize()
+      // Leave room for the elbow and keep the cuff outside the chest.
+      this.contact.addScaledVector(this.aim, .465)
+      this.pole.set(1, -.7, .15)
+      this.ik.solve(arm.shoulder, arm.elbow, this.contact, this.pole, -arm.wrist.position.y)
+      arm.wrist.getWorldPosition(this.contact)
+      // Correct parallax from the offset barrel, including on short cords.
+      for (let i = 0; i < 3; ++i) {
+        this.turnHand.setFromUnitVectors(this.pole.set(0, -1, 0), this.aim)
+        this.offset.copy(this.launcher.barrel.position).applyQuaternion(this.turnHand)
+        this.aim.subVectors(target, this.contact).sub(this.offset).normalize()
+      }
+      arm.elbow.getWorldQuaternion(this.frame).invert()
+      arm.wrist.quaternion.copy(this.frame).multiply(this.turnHand)
+      this.launcher.barrel.visible = this.level !== 2
+    }
+    return this.launcher.muzzle.getWorldPosition(out)
+  }
+
   private edgeGrab(weight: number) {
     // The left palm cups the toe edge between the boots. The right arm
     // still follows the tow line as the chest folds into the grab.
@@ -372,7 +490,23 @@ export class ReyRig {
       .applyQuaternion(this.torso.quaternion).add(this.torso.position)
       .applyQuaternion(this.pelvis.quaternion).add(this.pelvis.position)
     this.expression(p.dt, p.steer, p)
-    if (p.climb) this.palms(p.climb)
+    let clapFlick = 0
+    const greeting = riderContact(this.object)
+    if (greeting && greeting.partner) {
+      this.launcher.barrel.visible = false
+      this.pelvis.position.y += greeting.hop
+      this.head.rotation.x -= greeting.nod
+      const n = greeting.meetNormal
+      // The sculpt's palm pad is 27 mm down the cuff and 29 mm forward.
+      this.turnHand.setFromAxisAngle(this.pole.set(0, 1, 0), Math.atan2(-n.x, -n.z))
+        .multiply(this.frame.set(0, 0, 1, 0))
+      this.contact.copy(greeting.meetPoint).addScaledVector(n, -.029 - greeting.pullback)
+      this.contact.y -= .027
+      this.pole.set(1, -.6, .35)
+      this.plant(this.rightArm, greeting.weight)
+      const impact = (greeting.elapsed - STRIKE) * 10
+      if (impact > 0) clapFlick = .65 * Math.sin(impact * 2) * Math.exp(-impact)
+    } else if (p.climb) this.palms(p.climb)
     else if (p.grab && Number.isFinite(p.grab)) this.edgeGrab(T.MathUtils.clamp(p.grab, 0, 1))
     if (this.release) {
       const drop = this.release
@@ -383,8 +517,9 @@ export class ReyRig {
       this.transferJoints.forEach((joint, i) => joint.quaternion.slerp(drop.angles[i], w))
       if (!w) this.release = undefined
     }
+    p.overlay?.()
     this.setCollarLight(p.shield ?? 0)
-    sculpt.update(boardBlend, this.blink, this.gaze, this.grip, this.elevation)
+    this.skin(sculpt, boardBlend)
     if (this.transferGather > 0 || this.transferTail !== 0 || this.transferLift > 0) {
       // Ease the cloth and tail back to their live shapes after an interrupted exit.
       const dt = Number.isFinite(p.dt) && p.dt > 0 ? p.dt : 0
@@ -396,7 +531,8 @@ export class ReyRig {
       if (this.transferLift < .005) this.transferLift = 0
       if (Math.abs(this.transferTail) < .005) this.transferTail = 0
     }
-    drape?.update(p, this.transferGather, this.transferTail, this.transferLift, 0, 0, this.flick)
+    this.lastFlick = this.flick + clapFlick
+    drape?.update(p, this.transferGather, this.transferTail, this.transferLift, 0, 0, this.lastFlick)
   }
 
   /** Transfers pose the joints directly while vehicle physics stays in the active slot. */
@@ -415,6 +551,7 @@ export class ReyRig {
     this.transferGather = safeGather
     this.transferTail = safeTail
     this.transferLift = Number.isFinite(tailLift) ? T.MathUtils.clamp(tailLift, 0, 2) : 0
+    this.launcher.barrel.visible = false
     this.transferPose.dt = safeDt
     this.transferPose.reset = safeDt === 0
     this.transferPose.wind = wind
@@ -438,6 +575,9 @@ export class ReyRig {
 
   dispose(): void {
     this.lastPose = undefined
+    this.launcher.barrel.traverse(part => {
+      if (part instanceof T.Mesh) { part.geometry.dispose(); part.material.dispose() }
+    })
     for (const { sculpt, drape } of this.views) {
       drape?.dispose()
       sculpt.dispose()

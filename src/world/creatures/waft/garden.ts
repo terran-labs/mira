@@ -204,10 +204,10 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   // for the chase camera. Check the whole flight in, including seam copies.
   const approach = () => sight() + 60
   const warm = () => residents.flatMap(({ body, pool }) => [body.inner, body.mantle, pool])
-  // Both gardeners use the same mantle shader. Start one with the terrain
-  // so the phone can compile it alongside the other creature shaders.
+  // The gardeners share two body shaders. Request both on one hidden Waft
+  // before fleet staging, otherwise its eyes and hands hold up entry (#1647).
   const warming = {
-    precompileLongestMeshes: () => [first.mantle],
+    precompileLongestMeshes: () => [first.mantle, first.inner],
     precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {},
     farGroups: () => [far],
   }

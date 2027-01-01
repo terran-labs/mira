@@ -139,6 +139,22 @@ it('builds one at a time in play: gear, vehicles nobody drives, far things witho
   expect([l.asked, l.inPlay, l.list.busy]).toEqual([order, order, false])
 })
 
+it('keeps parked Rey off spare covered lanes and completes a switch only after every part (#1130)', async () => {
+  const l = line(), parts = [HEAD, 'rey-drape showroom 2', 'rey-hoverboard-deck', 'rey-hoverboard-wave', 'rey-personal-shield']
+  l.add('vehicles', ...parts)
+  l.list.cover(() => 1)
+  expect(l.asked).toEqual([])
+  l.list.play()
+  const ready = vehiclePartsWait('rey', true)
+  expect(ready).not.toBeNull()
+  for (const name of parts) {
+    expect(vehiclePartsWait('rey')).toBe(ready)
+    expect(l.building()).toEqual([name])
+    await l.done(name)
+  }
+  expect(vehiclePartsWait('rey')).toBeNull()
+})
+
 it('waits in play until what the cover started is there', async () => {
   const l = line()
   l.add('far', 'a', 'b', 'c', 'd')

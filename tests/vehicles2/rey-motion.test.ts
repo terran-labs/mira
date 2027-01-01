@@ -496,7 +496,7 @@ describe('Rey’s board support', () => {
     try {
       rey.isLocal = false
       rey.input.special = true
-      rey.input.y = 1
+      // No stick: since #1753 the forward stick pushes the board along dry ground.
       h.step(rey, 120)
       const { x, y, z } = rey.body.translation()
       expect(y).toBeGreaterThan(-REY_BOARD_Y)
