@@ -1,3 +1,4 @@
+import { approach, nearSpur, type Spur } from './raceApproach'
 import { wrapCoord } from '../../../shared/wrap'
 import type { TerrainData } from '../terrain/generate'
 import { length2D, phash2 } from '../terrain/noise'
@@ -11,6 +12,7 @@ export interface RaceCrater extends Point {
   dz: number
   hand: number
   natural: boolean
+  spur?: Spur
 }
 
 export const MAX_RACE_CUT = 40
@@ -91,12 +93,19 @@ function exclude(mask: Uint8Array, x: number, z: number, radius: number, size: n
   }
 }
 
-function raceWall(t: number) {
+function raceWall(t: number, profile = false) {
   if (t < -14) return 0
   if (t < 0) return 0.0075 * sq(t + 14)
-  const a = Math.min(t, 24),
-    b = Math.min(5, t - a)
-  return 1.47 + a * (0.21 + (1.07 * a) / 48) + 1.28 * b * (1 - b / 10)
+  // Survey against the original, steeper envelope to keep the selected sites stable.
+  if (!profile) {
+    const a = Math.min(t, 24),
+      b = Math.min(5, t - a)
+    return 1.47 + a * (0.21 + (1.07 * a) / 48) + 1.28 * b * (1 - b / 10)
+  }
+  // Ease the wall into a horizontal crest over four standard cells.
+  const a = Math.min(20, t),
+    b = Math.min(16, t - a)
+  return 1.47 + a * (0.21 + (1.07 * a) / 48) + 1.1016666666666666 * b * (1 - b / 32)
 }
 
 type Site = Point & { edge: number; score: number; natural?: Keep }
@@ -227,8 +236,9 @@ function chooseDirection(
             const a = AXIS_OFFSET + j * width + (j > 0 && s >= 225 ? 9 : 0),
               x = site.x + fx * s + fz * a * hand,
               z = site.z + fz * s - fx * a * hand
-            const y = h(x, z)
-            if (y < sea + 1 || roadDist[index(z) * n + index(x)] < 22) continue direction
+            const at = index(z) * n + index(x),
+              y = data.heights[at]
+            if (y < sea + 1 || roadDist[at] < 22) continue direction
             cost = Math.max(cost, Math.abs(y - floor - (s > 232 ? 26 : 19)))
             if (cost >= best || cost > 38) continue direction
           }
@@ -249,24 +259,39 @@ function chooseDirection(
   }
 }
 
-// Bound the cut on the actual lattice before writing to it. The floor
-// may rise to clear water but the crest must still meet the plain.
-function fit(data: TerrainData, site: Site, keep: Keep[], sea: number, h: (x: number, z: number) => number) {
-  let low = sea + 2,
-    high = Infinity
-  const { cell } = data
+// Every candidate shares the same grid spacing. Prepare these offsets only
+// once per survey, including when none of the candidate walls will fit.
+function surveyWall(cell: number) {
+  const points: { x: number; z: number; rise: number }[] = []
   const n = Math.floor(RADIUS / cell)
   for (let j = -n; j <= n; j += 2)
     for (let i = -n; i <= n; i += 2) {
       const r = length2D(i, j) * cell
-      if (r > RADIUS || r < 46) continue
-      const y = h(site.x + i * cell, site.z + j * cell)
-      if (y <= sea) return
-      const zero = y - raceWall(r - RADIUS + 29)
-      low = Math.max(low, zero - MAX_RACE_CUT)
-      high = Math.min(high, zero + MAX_RACE_CUT)
-      if (low > high) return
+      if (r <= RADIUS && r >= 46) points.push({ x: i * cell, z: j * cell, rise: raceWall(r - RADIUS + 29) })
     }
+  return points
+}
+
+// Bound the cut on the actual lattice before writing to it. The floor
+// may rise to clear water but the crest must still meet the plain.
+function fit(
+  wall: ReturnType<typeof surveyWall>,
+  data: TerrainData,
+  site: Site,
+  keep: Keep[],
+  sea: number,
+  h: (x: number, z: number) => number,
+) {
+  let low = sea + 2,
+    high = Infinity
+  for (const point of wall) {
+    const y = h(site.x + point.x, site.z + point.z)
+    if (y <= sea) return
+    const zero = y - point.rise
+    low = Math.max(low, zero - MAX_RACE_CUT)
+    high = Math.min(high, zero + MAX_RACE_CUT)
+    if (low > high) return
+  }
   const floor = Math.max(low, Math.min(high, site.edge + 5 - DEPTH))
   const axis = chooseDirection(site, data, keep, floor, h, sea)
   if (!axis) return
@@ -287,6 +312,7 @@ function fit(data: TerrainData, site: Site, keep: Keep[], sea: number, h: (x: nu
 export function onRaceCourse(c: RaceCrater, size: number, x: number, z: number, pad = 0) {
   const a = wrapCoord(x - c.x, size),
     b = wrapCoord(z - c.z, size)
+  if (c.spur && nearSpur(c.spur, x, z, size, 21 + pad)) return true
   if (a * a + b * b < sq(c.radius + 5 + pad)) return true
   const u = a * c.dx + b * c.dz,
     v = c.hand * (b * c.dx - a * c.dz)
@@ -323,8 +349,13 @@ function grade(data: TerrainData, c: RaceCrater, keep: Keep[], sea: number) {
       b = (j - cz) * cell
     for (let i = Math.floor(cx + Math.min(-m, minX)); i <= cx + Math.max(m, maxX); i++) {
       const a = (i - cx) * cell
-      const s = a * fx + b * fz,
-        flare = 5 * ease(180, 250, s),
+      const s = a * fx + b * fz
+      if (
+        a * a + b * b > edge * edge &&
+        (s <= 35 || s >= 544 || Math.abs((a * fz - b * fx) * c.hand - AXIS_OFFSET) > 69)
+      )
+        continue
+      const flare = 5 * ease(180, 250, s),
         across = Math.abs((a * fz - b * fx) * c.hand - AXIS_OFFSET - flare)
       const inStrip = s > 35 && s < 544 && across < 64
       if (a * a + b * b > edge * edge && !inStrip) continue
@@ -344,7 +375,11 @@ function grade(data: TerrainData, c: RaceCrater, keep: Keep[], sea: number) {
       // Retain the high wall before the turn opens, so a car following
       // the bank can pass the exit without rolling onto the ramp.
       const split = launch * (1 - ease(103, 111, r) * ease(29, 54, -v))
-      const crest = bank + Math.max(split, lane * ease(110, 120, r)) * (ext - bank) * ease(0, 4, t)
+      const join = Math.max(split, lane * ease(110, 120, r))
+      const crest = bank + join * (ext - bank) * ease(0, 4, t)
+      // Keep the cut survey and floor on the original envelope. Roll over
+      // only the free crest, never the launch or either entrance.
+      let rounding = t > 20 && t < 42 ? (raceWall(t, true) - bank) * (1 - join) * (1 - ease(36, 42, t)) : 0
       const ripple = Math.max(-1, Math.min(1, (old - floor - 18) * 0.07)) * ease(R - 10, R, r) * (1 - launch)
       let y = floor + hill + crest + ripple - 4 * ease(R, edge, r)
       let weight = 1 - ease(R + 5, edge, r)
@@ -356,12 +391,14 @@ function grade(data: TerrainData, c: RaceCrater, keep: Keep[], sea: number) {
         const straight = lip + GRADE * (Math.min(0, r - 157) + bevel * (1 - bevel / 18))
         const land = lip + 7.05 - 0.017 * (r - 275)
         const path = straight + ease(165, 261, r) * (land - straight)
+        rounding *= 1 - lane * ease(107, 113, r)
         y += lane * ease(107, 113, r) * (floor + path - y)
         weight = Math.max(weight, lane)
       }
       if (r > R) {
         if (u < 0 && r < edge) {
           const ramp = (1 - ease(10, 21, Math.abs(u + R + 10 - 0.0031 * v * v))) * (1 - ease(68, 86, Math.abs(v)))
+          rounding *= 1 - ramp
           y += ramp * (floor + DEPTH - 4 * ease(0, 64, Math.abs(v)) - y)
           weight += ramp * (1 - weight) * (1 - ease(edge - 5, edge, r))
         }
@@ -377,7 +414,7 @@ function grade(data: TerrainData, c: RaceCrater, keep: Keep[], sea: number) {
       if (c.natural) weight *= ease(R - 54, R - 40, r)
       if (!weight) continue
       if (r > R || r < 46) weight = Math.min(weight, CUT / Math.max(0.01, Math.abs(y - old)))
-      const next = old + (y - old) * weight
+      const next = old + (y + rounding - old) * weight
       lo = Math.max(lo, old - y - CUT / weight)
       hi = Math.min(hi, old - y + CUT / weight)
       if (lo > hi) return false
@@ -386,7 +423,11 @@ function grade(data: TerrainData, c: RaceCrater, keep: Keep[], sea: number) {
   }
   const offset = Math.min(hi, Math.max(0, lo))
   c.floor += offset
-  for (let i = 0; i < changes.length; i += 3) heights[changes[i]] = changes[i + 1] + changes[i + 2] * offset
+  for (let i = 0; i < changes.length; i += 3) {
+    const k = changes[i],
+      original = heights[k]
+    heights[k] = Math.max(original - CUT, Math.min(original + CUT, changes[i + 1] + changes[i + 2] * offset))
+  }
   for (let i = 0; i < n; i++) heights[i * n + period] = heights[i * n]
   heights.set(heights.subarray(0, n), n * period)
   return true
@@ -394,11 +435,16 @@ function grade(data: TerrainData, c: RaceCrater, keep: Keep[], sea: number) {
 
 export function shapeRaceCrater(data: TerrainData, sea: number) {
   if (!data.riftTraffic || !data.riftStart) return
-  const keep = impacts(data),
+  let original: Float32Array | undefined
+  const wall = surveyWall(data.cell),
+    keep = impacts(data),
     h = terrain(data)
   for (const site of candidates(data, sea, keep)) {
-    const c = fit(data, site, keep, sea, h)
-    if (!c || !grade(data, c, site.natural ? keep.filter((q) => q !== site.natural) : keep, sea)) continue
+    const c: RaceCrater | undefined = fit(wall, data, site, keep, sea, h)
+    if (!c) continue
+    original ??= data.heights.slice()
+    if (!grade(data, c, site.natural ? keep.filter((q) => q !== site.natural) : keep, sea)) continue
+    c.spur = approach(data, c, keep, original, sea, CUT)
     if (data.marsRocks)
       data.marsRocks = data.marsRocks.filter(
         (s) =>

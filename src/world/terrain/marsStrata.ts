@@ -151,15 +151,11 @@ export function marsWallColour(out: GroundNode, wall: GroundNode, camDist: Groun
   if (!jointedMesh) If(bowl.z.greaterThan(0), () => {
     const r = bankDistance(p)
     If(r.lessThan(bowl.z), () => {
-      const drift = big.mul(2.1).add(mid.mul(0.15))
-      const line = r.sub(bowl.z).add(24).add(drift).toVar()
-      const worn = invHermite(line.abs(), 2, 1 / 9)
+      // The road field supplies the wear and tyre lines. Keep their
+      // contrast instead of painting a second set of ruts over them.
       const grit = big.mul(0.1).add(mid.mul(0.08)).add(fine.mul(0.13))
-      const sand = color(MARS_COLORS.dustMantle).mul(grit.add(0.97).sub(worn.mul(0.14)))
-      const rut = (offset: GroundNode) => invHermite(offset.abs().sub(0.93).abs(), 0.055, 1 / 0.18)
-      const tracks = max(rut(line), rut(line.sub(4.2).sub(big.mul(3.6))).mul(0.67))
-        .mul(smoothstep(-0.36, 0.32, mid.add(big.mul(0.45)))).mul(resolved(3.5))
-      out.assign(mix(out, sand.mul(float(1).sub(tracks.mul(0.2))), packedSand(r).mul(0.92)))
+      const sand = color(MARS_COLORS.dustMantle).mul(grit.add(0.97))
+      out.assign(mix(out, sand, packedSand(r).mul(0.4)))
     })
   })
 }

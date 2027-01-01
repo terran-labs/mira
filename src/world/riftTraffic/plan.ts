@@ -5,7 +5,8 @@ import { length2D } from '../terrain/noise'
 import { halfWidth, maxStreetGrade, mouthPanels, mouthScale, surveyLaunch, townRoutes } from '../architecture/riftColony/roads'
 import type { Launch } from '../spaceport/site'
 import type { TerrainData } from '../terrain/generate'
-import { flattenRoads, MAX_GRADE, ROAD_WIDTH, type Road, type RoadPoint } from '../terrain/roads'
+import { flattenRoads, MAX_GRADE } from '../terrain/roads'
+import { roadPieces } from './roadPieces'
 import { HeightSampler, sealSeam } from '../terrain/sampler'
 import { hasMarsOceans } from '../terrain/settings'
 import { surveyRift } from '../terrain/riftLanding'
@@ -33,33 +34,6 @@ export interface TrafficPlan {
   portStop: number
   townStop: number
   rocks: TerrainOutcropping[]
-}
-
-// Split only the drawing and grading at the seam. Each end continues
-// outside the tile for the road shoulder. Never join across the map.
-function roadPieces(points: RoadPoint[], size: number) {
-  const roads: Road[] = []
-  const xs=new Set<number>(), zs=new Set<number>()
-  for(const p of points){
-    for (const d of [-32,32]){
-      xs.add(-size*Math.floor((p.x+d)/size+.5))
-      zs.add(-size*Math.floor((p.z+d)/size+.5))
-    }
-  }
-  for (const u of xs) for (const v of zs) {
-    let road: Road | undefined
-    const reach = size/2 + 32
-    for (let i=0; i<points.length; i++) {
-      const {x,y,z}=points[i]
-      if (Math.abs(x+u)>reach || Math.abs(z+v)>reach) { road=undefined; continue }
-      if (!road) {
-        road={kind:'plain',closed:false,width:ROAD_WIDTH,roundedRuts:true,points:[],fords:[]}
-        roads.push(road)
-      }
-      road.points.push({x:x+u,y,z:z+v})
-    }
-  }
-  return roads.filter(r=>r.points.length>1)
 }
 
 // Two lanes in a bend can have very different profiles. Limit their

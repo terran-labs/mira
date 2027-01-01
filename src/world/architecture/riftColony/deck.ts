@@ -22,6 +22,7 @@ const wash:Record<number,number[]>={
 const bronze = [170,101,64,rim]
 const amber = [255,173,66,lamp]
 const sky = [103,243,255,lamp]
+export const laneLights = { amber, sky }
 const stone = [57,36,28,joint]
 const soffit = [142,110,88,joint]
 const brace = [196,167,134,rim]

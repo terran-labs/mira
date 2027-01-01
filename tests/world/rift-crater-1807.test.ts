@@ -2,12 +2,13 @@ import { expect, it, vi } from 'vitest'
 import { canonicalNameSeed } from '../../shared/publicWorldIdentity'
 import { applyPlanet } from '../../src/world/planets'
 import { finishRift } from '../../src/world/riftTraffic/plan'
+import { launchPoint, raceTracks } from '../../src/world/riftTraffic/raceTracks'
 import * as race from '../../src/world/riftTraffic/raceCrater'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { generateTerrain } from '../../src/world/terrain/generate'
-import { ROAD_FLAT_HALF } from '../../src/world/terrain/roads'
-import { sealSeam } from '../../src/world/terrain/sampler'
+import { MAX_GRADE, ROAD_FLAT_HALF, ROAD_WIDTH } from '../../src/world/terrain/roads'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { riftPlanningSea } from '../../src/world/terrain/terrainWorkerClient'
 
@@ -33,6 +34,41 @@ it.each([1018, 679662])('keeps the drive out of the Rift bowl dry and clear on %
   const crater = data.raceCrater
   expect(crater).toBeDefined()
   if (!crater) return
+  const streets = data.roads.slice(),
+    distance = data.roadDist.slice()
+  const painted = raceTracks(data)
+  expect(data.roads).toEqual(streets)
+  expect(data.roadDist.every((v, i) => v === distance[i])).toBe(true)
+  expect(painted.roads.length).toBeGreaterThan(streets.length)
+  const onTrack = (x: number, z: number) => {
+    const { size, cell, resolution: n } = data
+    const index = (v: number) => (Math.floor((v + size / 2) / cell + 0.5) + n - 1) % (n - 1)
+    return painted.roadDist[index(z) * n + index(x)] <= ROAD_WIDTH / 2
+  }
+  for (let i = 0; i <= 20; i++) {
+    const p = launchPoint(crater, i / 20)
+    expect(onTrack(p.x, p.z)).toBe(true)
+  }
+  const spur = crater.spur
+  if (seed === 1018) expect(spur).toBeDefined()
+  if (spur) {
+    const ground = new HeightSampler(data)
+    const steps = Math.ceil(spur.length / 2),
+      step = spur.length / steps
+    let steepest = 0
+    for (const side of [-1, 0, 1]) {
+      let last = 0
+      for (let i = 0; i <= steps; i++) {
+        const x = spur.x + spur.dx * i * step - side * spur.dz,
+          z = spur.z + spur.dz * i * step + side * spur.dx
+        const y = ground.heightAt(x, z)
+        if (i) steepest = Math.max(steepest, Math.abs(y - last) / step)
+        if (!side) expect(onTrack(x, z)).toBe(true)
+        last = y
+      }
+    }
+    expect(steepest).toBeLessThanOrEqual(MAX_GRADE + 0.001)
+  }
   const { heights, size, resolution } = data
   let change = 0,
     clearance = Infinity,

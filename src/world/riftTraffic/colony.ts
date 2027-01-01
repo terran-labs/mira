@@ -9,6 +9,7 @@ import { makeSpaceport } from '../spaceport/index'
 import { makeTown } from '../architecture/riftColony/index'
 import type { TrafficPlan } from './plan'
 import type { Streets } from './tour'
+import { raceLights } from './raceLights'
 
 type Materials = SpaceBaseSystem['colonyMaterials']
 
@@ -88,6 +89,8 @@ export async function makeColony(site: ColonySite, cancelled: () => boolean) {
       await nextTask()
     }
     if (cancelled()) return
+    const crater = site.ground.data.raceCrater
+    if (crater) parts.push(raceLights(site, crater))
     complete = true
     return together(parts)
   } finally {
