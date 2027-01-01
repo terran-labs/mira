@@ -1148,7 +1148,8 @@ export const skyStarlightBrightness = defineParam<number>({
  */
 export const skyMoonlight = defineParam<number>({
   id: 'sky.moonlight', label: 'Moonlight: how strongly it lights the land and casts shadows', group: 'Sky', scope: 'client',
-  default: 7, min: 1, max: 14, step: 0.5,
+  // The owner, 31 December 2026, on the moonlight card (#1844): "Soft".
+  default: 3.5, min: 1, max: 14, step: 0.5,
 })
 /** The share of the air's height at which sky.terminatorScale starts easing back to 1 (issue 640). */
 export const skyTerminatorScaleFrom = defineParam<number>({

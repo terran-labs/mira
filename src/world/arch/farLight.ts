@@ -85,7 +85,7 @@ export function farHourOf(sun: Vec3, azimuthDegrees: number, latitudeDegrees: nu
 export function farLight(sun: Vec3, p: SkyParams, sky: FarLightSky, world: FarLightWorld): FarLight {
   const { zenith: z, mean: m, exposure } = sky
   const night = nightAmount(sun[1]), moon = moonAmount(sun[1]), air = Math.min(1, Math.max(0, p.atmosphere ?? 1))
-  const moonlight = moonlightHere(own('sky.moonlight', 7), air)
+  const moonlight = moonlightHere(own('sky.moonlight', 3.5), air)
   const level = own('sky.starlightBrightness', 0.25), nightLevel = 1 + (level - 1) * night
   const key: Vec3 = [sun[0], sun[1], sun[2]], keyLight: RGB = [0, 0, 0]
   if (moon > 0) {
