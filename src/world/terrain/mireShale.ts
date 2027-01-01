@@ -1,11 +1,21 @@
 import { BufferGeometry, Camera, Color, Float32BufferAttribute, Group, InstancedMesh, Matrix4, MeshStandardNodeMaterial, Scene } from 'three/webgpu'
-import { dFdx, dFdy, normalGeometry, normalViewGeometry, positionGeometry, positionView, sin, smoothstep, vec3 } from 'three/tsl'
+import {
+  cameraViewMatrix, dFdx, dFdy, float, mix, normalGeometry, normalViewGeometry, normalWorldGeometry,
+  positionGeometry, positionView, positionWorld, sin, smoothstep, vec3, vec4, vertexColor,
+} from 'three/tsl'
 import { nearestImage } from '../../../shared/wrap'
 import { RAMP_DECK_GROUPS, RAPIER } from '../../core/physics'
 import { qualityBudget } from '../../core/quality'
+import { fastNoise3 } from '../../core/shaderF16'
+import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { applyCurve, markStaticCurveTree } from '../curve'
 import { hash2, length2D } from './noise'
 import type { Shale } from './mireRaceways'
+import { pbrLayeredGroundSurface } from './pbrLayeredGround'
+import { TERRAIN_PBR_PACKS } from './pbrTerrainPackRegistry'
+import { terrainPbrPackNode, terrainPbrPackReady } from './pbrTerrainPacks'
+import { ROCK_NOISE } from './rockCover'
+import { shadeAt } from './seamShift'
 
 type Point = [number, number, number]
 const thickness = [2.4, 1.7, 2.8]
@@ -52,7 +62,11 @@ export function shaleShape(variant: number, near: boolean) {
   const rows = layers.map((t,j) => edge.map(([u,v],i): Point => {
     const split = (hash2(i, j, variant) & 255) / 255 - .5
     const relief = j && j < layers.length - 1 ? split * .024 : 0
-    return [u + (u+.5)*relief, -t + relief * 2, v * (1 + relief * 2)]
+    // Recess chips under the lip and at the ends of individual beds.
+    // The top row and the two-row collision shape stay exactly in place.
+    const broken = j > 0 && j < layers.length - 1 && (hash2(i, j >> 1, variant + 76) & 7) === 0
+    const loss = broken ? .012 + .018 * (split + .5) : 0
+    return [u + (u+.5)*relief - (u > -.2 ? loss : 0), -t + relief * 2, v * (1 + relief * 2 - loss * 2)]
   }))
   const top = rows[0], foot = rows[rows.length - 1]
   for (let i = 0; i < edge.length; i++) {
@@ -89,7 +103,7 @@ export function shaleContact(s: Shale, shape: BufferGeometry) {
 // All three silhouettes have the same local axes. Veneers are shallow
 // relief in the light only, so neither LOD changes the wheel plane.
 function shaleMaterial() {
-  const material = new MeshStandardNodeMaterial({vertexColors:true, roughness:.88})
+  const material = new MeshStandardNodeMaterial({roughness:.88})
   const x = positionGeometry.x, z = positionGeometry.z
   const top = smoothstep(.92, .99, normalGeometry.y)
   const reach = smoothstep(36, 104, positionView.z.negate()).oneMinus().mul(top)
@@ -110,9 +124,33 @@ function shaleMaterial() {
   const rx = dFdy(positionView).cross(n), ry = n.cross(dFdx(positionView))
   const det = dFdx(positionView).dot(rx)
   const grad = rx.mul(dFdx(relief)).add(ry.mul(dFdy(relief)))
-  material.normalNode = n.sub(grad.mul(det.sign()).div(det.abs().max(.000001))).normalize()
+  const face = n.sub(grad.mul(det.sign()).div(det.abs().max(.000001))).normalize()
   const wear = worn.mul(.26).sub(step.mul(.24)).sub(crack.mul(.5)).sub(lip.mul(.34))
-  material.colorNode = vec3(1).add(vec3(.18, .065, .005).add(wear).mul(reach))
+  const ground = TERRAIN_PBR_PACKS.mire.ground
+  if (ground.kind !== 'layered') throw new Error('Mire shale requires the layered ground pack')
+  const at = shadeAt(positionWorld).toVar()
+  const mid = fastNoise3(at.mul(ROCK_NOISE.mid)).toVar()
+  const fine = fastNoise3(at.mul(ROCK_NOISE.fine)).toVar()
+  // The buried toe and the bottom of each bed wick water from the meadow.
+  const depth = positionGeometry.y.negate().max(x.negate()).add(fine.mul(.11)).add(mid.mul(.08))
+  const wet = smoothstep(.67, .94, depth).toVar()
+  const tint = vertexColor().rgb.mul(vec3(.62, .69, .78)).mul(wet.mul(-.54).add(1))
+    .mul(wear.mul(reach).add(1))
+  // Reuse the cliff's projection, metres per tile, grain, roughness and
+  // normal strength. The pack node and its fade already belong to the ground.
+  const up = normalWorldGeometry.normalize().toVar()
+  const stone = pbrLayeredGroundSurface(terrainPbrPackNode('mire'), ground.look, {
+    p: positionWorld, pN: at, dpx: dFdx(positionWorld), dpy: dFdy(positionWorld), normal: up,
+    aboveWater: float(0), big: fastNoise3(at.mul(ROCK_NOISE.broad)), mid, fine,
+    bed: float(0), bedFade: float(0), bedsDrawn: false, wallOnly: true, rich: false,
+    natural: terrainPbrPackReady('mire'), wet, generated: skipInNormalsPrePass(tint, vec3(.5)),
+    generatedRoughness: mix(float(.88), float(.42), wet),
+  })
+  const lean = vec3(stone.normalDelta).mul(stone.weight)
+  const tangent = lean.sub(up.mul(up.dot(lean)))
+  material.normalNode = face.add(cameraViewMatrix.mul(vec4(tangent, 0)).xyz.mul(.55)).normalize()
+  material.colorNode = stone.colour
+  material.roughnessNode = stone.roughness
   return material
 }
 

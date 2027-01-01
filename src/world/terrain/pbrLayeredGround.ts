@@ -75,6 +75,8 @@ export interface LayeredGroundInputs {
   generatedRoughness: GroundNode
   /** Broad and close taps together (tiers that can afford them); otherwise one scale at a time. */
   rich: boolean
+  /** Exposed stone meshes carry the wall layer even on their horizontal faces. */
+  wallOnly?: boolean
   /** Left out, height and slope place the flat roles by the look's own bands. */
   zones?: LayeredGroundZones
 }
@@ -148,7 +150,8 @@ const TURNED: Plane = {
 export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroundLook, input: LayeredGroundInputs): LayeredGroundResult {
   const { p, pN, dpx, dpy, normal, aboveWater, big, mid, fine, bed, bedFade, bedsDrawn, natural, wet, generated, generatedRoughness, rich, zones } = input
   /** The roles in the order they are laid, each over the ones before it. */
-  const roles: readonly Role[] = look.coverToWater ? [PACK_ROLE_COVER, PACK_ROLE_WALL] : [PACK_ROLE_COVER, PACK_ROLE_SHORE, PACK_ROLE_LOOSE, PACK_ROLE_WALL]
+  const roles: readonly Role[] = input.wallOnly ? [PACK_ROLE_WALL]
+    : look.coverToWater ? [PACK_ROLE_COVER, PACK_ROLE_WALL] : [PACK_ROLE_COVER, PACK_ROLE_SHORE, PACK_ROLE_LOOSE, PACK_ROLE_WALL]
 
   const ground: GroundNode = Fn((): GroundNode => {
     // The generated colour and roughness are large graphs: evaluate each once, however many roles read it.
@@ -166,7 +169,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
     const fields = vec3(big, mid, fine).toVar()
 
     // Where each role lies. Edges are broken by the shared fields, never straight contour lines.
-    const wall = smoothstep(look.wallSlope[0], look.wallSlope[1], slope.add(fields.y.mul(0.03)).add(fields.z.mul(0.015))).toVar()
+    const wall = input.wallOnly ? float(1) : smoothstep(look.wallSlope[0], look.wallSlope[1], slope.add(fields.y.mul(0.03)).add(fields.z.mul(0.015))).toVar()
     const zone = zones && !look.coverToWater ? vec4(zones.at(at, h, slope, mid)).toVar() : null
     const wetK = (zone ? max(float(wet), zone.z) : float(wet)).clamp(0, 1).toVar()
     /** How much of the photographs shows: all of it, unless the biome's bed is drowned in silt. */
@@ -329,7 +332,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
           const dressed: GroundNode = min(under.mul(clear ? mix(vec3(1), seenHue, clear) : seenHue), vec3(0.92))
           const fade: GroundNode = role === PACK_ROLE_WALL ? wallRelief : role === PACK_ROLE_LOOSE ? fades.z : fades.y
           const relief: GroundNode = vec4(tilted.xyz.mul(fade.mul(look.relief[role])), tilted.w)
-          if (role === PACK_ROLE_COVER) {
+          if (role === PACK_ROLE_COVER || input.wallOnly) {
             laid.assign(dressed)
             laidTilt.assign(relief)
             return
