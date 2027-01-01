@@ -214,9 +214,11 @@ export function placeLight(h: N, sunlight: N, toward: N, fullNightMoon?: N): { s
   const light = Fn(() => {
     const out = (vec4 as N)(sunlight, 1).toVar()
     If(terminatorOn, () => {
-      const hv = h.toVar()
-      // Round the camera the layer keeps its own light (the cirrus holds the sunset longest).
-      const remote = vec3(lightAt(hv)).toVar()
+      const hv = h.toVar(), n = near(hv).toVar(), away = float(1).sub(n).toVar()
+      // Round the camera the layer keeps its own light (the cirrus holds the sunset longest). lightAt already
+      // mixes in the ground's light at the camera by the same share: that part is taken out again, so what is
+      // left is the place's own light, which is nothing where the sun hands over to the moon.
+      const remote = (max as N)(lightAt(hv).sub(terminatorU.camLight.mul(n)), 0).mul(away).toVar()
       // The lookup describes light on the ground. A distant cloud scatters only a
       // fraction of the moonlight, just like the cloud beside the camera.
       if (fullNightMoon !== undefined) {
@@ -225,9 +227,8 @@ export function placeLight(h: N, sunlight: N, toward: N, fullNightMoon?: N): { s
           remote.mulAssign(mix(float(1), fullNightMoon, float(1).sub(smoothstep(-0.2, 0, hs))))
         })
       }
-      const n = near(hv).toVar(), own = brightness(sunlight).mul(n).toVar()
-      const other = brightness(remote).mul(float(1).sub(n)).toVar()
-      out.assign((vec4 as N)(mix(remote, sunlight, n), own.div(max(own.add(other), 1e-9))))
+      const own = vec3(sunlight).mul(float(1).sub(away.mul(away))).toVar(), ownBright = brightness(own).toVar()
+      out.assign((vec4 as N)(remote.add(own), ownBright.div(max(ownBright.add(brightness(remote)), 1e-9))))
     })
     return out
   })().toVar()

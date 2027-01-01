@@ -23,7 +23,7 @@ afterAll(() => { Object.assign(terminatorLive, saved) })
 function lit(height: number): number[] {
   const toward = terminatorLive.sun
   const read = (part: 'sunlight' | 'toward') => runShader(() =>
-    placeLight(float(height), vec3(...terminatorLive.camLight), vec3(...toward))[part])
+    placeLight(float(height), vec3(...terminatorLive.camLight), vec3(...toward), float(0.38))[part])
   const [light] = read('sunlight'), d = read('toward')
   return [...d, ...d.map(v => -v)].map(v => Math.max(0, v) * light)
 }
