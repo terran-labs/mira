@@ -1,4 +1,4 @@
-// The Handling dropdown in the sidebar's Vehicles card, on desktop and an iPhone 14.
+// The Handling dropdown in World's Players section, on desktop and an iPhone 14.
 //   MIRA_URL=http://127.0.0.1:5173/ node tests/ui/handling-presets.mjs
 // Choosing a preset sets its settings; moving a slider shows Custom. Screenshots go to
 // tests/ui/artifacts/handling-presets. A native dropdown cannot be captured open in a headless
@@ -48,9 +48,9 @@ for (const mode of ['desktop', 'phone']) {
     if (!(await card.evaluate((c) => c.classList.contains('is-open')))) await press(card.locator('.wi-head'))
     await page.waitForFunction(() => document.querySelector('.wi-card[data-section=world]')?.classList.contains('is-open'), null, { timeout: 10000 })
     await settled()
-    const vehicles = card.locator('details.wi-group[data-group=Vehicles]')
-    if (!(await vehicles.evaluate((d) => d.open))) await press(vehicles.locator(':scope > summary'))
-    await page.waitForFunction(() => Boolean(document.querySelector('.wi-card[data-section=world] details.wi-group[data-group=Vehicles]')?.open), null, { timeout: 10000 })
+    const players = card.locator('details.wi-group[data-group=Players]')
+    if (!(await players.evaluate((d) => d.open))) await press(players.locator(':scope > summary'))
+    await page.waitForFunction(() => Boolean(document.querySelector('.wi-card[data-section=world] details.wi-group[data-group=Players]')?.open), null, { timeout: 10000 })
     const fold = card.locator('details.wi-group[data-group=Buggy]')
     if (!(await fold.evaluate((d) => d.open))) await press(fold.locator(':scope > summary'))
     await page.waitForFunction(() => Boolean(document.querySelector('.wi-card[data-section=world] details.wi-group[data-group=Buggy]')?.open), null, { timeout: 10000 })

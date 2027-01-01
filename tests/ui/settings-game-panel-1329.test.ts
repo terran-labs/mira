@@ -49,7 +49,7 @@ describe('#1329 Settings & Game panel cleanup', () => {
       { id: 'game.mode', label: 'Mode', group: 'Game', scope: 'world', default: 0, min: 0, max: 2, step: 1 },
     ]
     const gameNode = buildTree(defs).find(s => s.id === 'game')!
-    expect(gameNode.parts.map(p => p.title)).toEqual(['Vehicle', 'Mode', 'Player & Audio'])
+    expect(gameNode.parts.map(p => p.title)).toEqual(['Vehicle', 'Mode', 'Player'])
   })
 
   it('toggles is-busy and aria-busy on Phone home button while preserving copy and click gating', () => {

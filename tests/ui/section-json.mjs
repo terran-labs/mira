@@ -233,10 +233,10 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     assert.ok(gameGeom.ok, `${mode} in-game game geometry: ${JSON.stringify(gameGeom)}`)
     if (touch) await press(gameCard.locator(':scope > .wi-head'))
 
-    // Open World -> Vehicles -> Jet, and check World footer
+    // Open World -> Players -> Jet, and check World footer
     const worldCard = rail.locator('.wi-card[data-section="world"]')
     await press(worldCard.locator(':scope > .wi-head'))
-    const vehicles = worldCard.locator('details[data-group="Vehicles"]')
+    const vehicles = worldCard.locator('details[data-group="Players"]')
     await vehicles.locator('> summary').scrollIntoViewIfNeeded()
     if (!(await vehicles.evaluate(d => d.open))) await press(vehicles.locator('> summary'))
     const jet = vehicles.locator('details[data-group="Jet"]')

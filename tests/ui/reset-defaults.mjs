@@ -166,7 +166,7 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
 
     // ---- 6. A row does not move when its reset appears. ----
     const row = page.locator('aside.world-inspector .wi-row[data-id="paint.gloss"]')
-    // Paint and looks sits inside World > Vehicles (the sidebar consolidation): open the card if it
+    // Paint and looks sits inside World > Players (the sidebar consolidation): open the card if it
     // is closed, then every section round the row.
     await row.evaluate(r => { const card = r.closest('.wi-card'); if (!card.classList.contains('is-open')) card.querySelector('.wi-head').click(); for (let d = r.closest('details'); d; d = d.parentElement.closest('details')) d.open = true })
     await page.waitForFunction(() => document.querySelector('aside.world-inspector .wi-card[data-section="world"]')?.classList.contains('is-open'), null, { timeout: 10000 })
@@ -212,7 +212,7 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     assert.equal(await page.evaluate(() => mira.params.get('paint.gloss').value), 0.42)
 
     // ---- 5. "Reset M changes" restores its own section and nothing else. Vehicle paint shares
-    //      World > Vehicles > "Paint and looks" with Vehicle looks (the sidebar consolidation). ----
+    //      World > Players > "Paint and looks" with Vehicle looks (the sidebar consolidation). ----
     const fold = page.locator('details.wi-group[data-group="Paint and looks"]')
     await page.evaluate(() => { mira.params.set('paint.flakes', 1.2, 'local'); mira.params.set('paint.seams', 0.8, 'local'); mira.params.set('hud.mapNorthUp', true, 'local') })
     await page.waitForTimeout(100)
