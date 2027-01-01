@@ -1,7 +1,7 @@
 import { Mesh } from 'three/webgpu'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
-import type { TerrainLandmark } from '../../src/world/terrain'
+import type { TerrainLandmark } from '../../src/world/Terrain'
 
 afterEach(() => {
   vi.useRealTimers()
