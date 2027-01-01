@@ -24,7 +24,7 @@ import { AMBIENT_HEIGHTS, AMBIENT_SCALE_MAX, LIGHT_KEYS, NEAR_BAND, SUN_SET_HEIG
 import { landShadeHere, landSkylightHere } from '../weather/terrainShade'
 import { caveInside, caveMinimumRadiance, caveSkySample, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
 import { CAVE_FOG_FAR, CAVE_FOG_NEAR, CAVE_MIN_EDGE, CAVE_SUN_FULL, CAVE_SUN_GONE } from '../terrain/caves/skyAccessParams'
-import { dimGainHere, dimMinimumLight, followsDimLight } from './dimLightNodes'
+import { dimGainHere, dimMinimumLight, followsDimLight, moonlitPaint } from './dimLightNodes'
 import { isSelfLit } from './selfLit'
 
 type N = any // TSL node
@@ -422,7 +422,7 @@ function caveAccessHere(builder: NodeBuilder, world: N): N {
 }
 
 /** A world light's colour under the dim-light rule (#1156, dimLight.ts); unchanged by day and on vehicles, water and glass. */
-const inDimLight = (builder: NodeBuilder, light: N): N => followsDimLight(builder.material) ? light.mul(dimGainHere(builder)) : light
+const inDimLight = (builder: NodeBuilder, light: N): N => followsDimLight(builder.material) ? light.mul(dimGainHere(builder)).mul(moonlitPaint()) : light
 
 /**
  * The sun or the moon as one directional light whose colour and direction are each place's

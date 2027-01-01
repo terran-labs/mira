@@ -1549,8 +1549,8 @@ export class FarView {
   private shadeDue(): { heights: Float32Array; size: number; key: readonly number[] } | null {
     const next = this.pendingWorld?.world, land = next ? { heights: next.shade, size: next.size } : this.phase === 'show' || this.phase === 'idle' ? this.shadeLand : null
     if (!land) return null
-    const { key, sunUp } = this.day?.sky.light ?? { key: this.dayNow.at.key, sunUp: this.dayNow.at.sunUp[0] }
-    return farHill(key, sunUp)[0] > 0 && !this.shade.has(land.heights, key) ? { ...land, key } : null
+    const { key, casts } = this.day?.sky.light ?? { key: this.dayNow.at.key, casts: this.dayNow.at.casts[0] }
+    return farHill(key, casts)[0] > 0 && !this.shade.has(land.heights, key) ? { ...land, key } : null
   }
 
   /** One stage of that shade. It is shown with its day or its land; where both are on show already, as when a setting brings it, as soon as it is whole. */
@@ -1600,10 +1600,10 @@ export class FarView {
   private takeSettings(): void {
     const detail = archFarDetail.value, share = own('light.skyReflection', 0.15), rock = own('terrain.cliffRelief', 0.35), all = own('terrain.relief', 0.2), ledges = own('terrain.cliffGeologyRelief', 1)
     const beds = geologyTier(own('terrain.cliffGeology', 1), own('terrain.cliffGeologyDetail', 2)), r = this.uRelief.value, { dayNow: { at: now }, dayWas: { at: was } } = this
-    const hill = farHill(now.key, now.sunUp[0])
+    const hill = farHill(now.key, now.casts[0])
     if (this.dayShown && hill.some((v, i) => v !== now.hill[i])) {
       now.hill = hill
-      was.hill = farHill(was.key, was.sunUp[0])
+      was.hill = farHill(was.key, was.casts[0])
       if (this.fade >= 1 || this.tier === FAR_VIEW_PAINTED) this.lightScene(1)
       this.lightAnew()
     }

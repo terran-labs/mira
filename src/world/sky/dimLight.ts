@@ -108,4 +108,12 @@ export function dimShown(reflectance: number, light: number, minimum: number, re
 }
 
 /** Set once a frame by Environment.ts; read by dimLightNodes.ts. */
-export const dimLight = { exponent: 0, reference: 0.1 }
+export const dimLight = { exponent: 0, reference: 0.1, mute: 0 }
+
+/**
+ * How far strong moonlight takes the colour out of paint, its brightness kept: eyes see little colour by it, and
+ * a meadow kept its noon green (#1844). On the moonlight alone: lamps, lava and glowing plants show true colours.
+ */
+export const MOONLIT_PAINT_MUTE = 0.55
+/** The most one channel of the light is raised by it, so pure green does not turn the glint on a leaf violet. */
+export const MOONLIT_MUTE_MOST = 2.5

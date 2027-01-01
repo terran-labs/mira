@@ -49,11 +49,11 @@ import { ECLIPSE_AURORA_ACTIVITY, ECLIPSE_ZENITH_TINT, eclipseHorizonColor, ecli
 import { currentPlanet } from './planets'
 import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
 import { createNocturnalEffects, createNocturnalStage, evaluateNocturnalStage, followNocturnalStage, nocturnalNightIndex, type NocturnalStage } from './sky/nocturnalEvents'
-import { skyAtmoSunPath, skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skyStarlightBrightness, skyStarlightNight, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyDuskSkyLift, skyTerminatorNight, skyTerminatorScale, skyTerminatorScaleFrom, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
+import { skyAtmoSunPath, skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyMoonlight, skyPlanetaryAtmo, skyStarlightBrightness, skyStarlightNight, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyDuskSkyLift, skyTerminatorNight, skyTerminatorScale, skyTerminatorScaleFrom, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
 import { skyAccessHere, skyAccessLight } from './terrain/caves/skyAccessNodes'
 import { cavernDepthCue } from './terrain/caves/skyAccessParams'
-import { dimAmount, dimLight, duskGroundFloor, lightDimContrast } from './sky/dimLight'
-import { NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from './sky/starlightNight'
+import { MOONLIT_PAINT_MUTE, dimAmount, dimLight, duskGroundFloor, lightDimContrast } from './sky/dimLight'
+import { moonShadowShare, moonlightHere, NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from './sky/starlightNight'
 // The owner's glow settings (#607), on their own line so the sky lane's import above stays its own.
 import { skyNightGlow, skyNightGlowHue, skyNightGlowPlanetshine, skyOrbitGlow } from '../../shared/previewParams'
 import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } from './sky/ionosphere'
@@ -976,7 +976,7 @@ export function createEnvironment(
   let ambientKeyTurn = 0, ambientKeysReady = false
   const cachedAmbientRaw = new Float64Array(AMBIENT_HEIGHTS.length)
   let lastAmbBx = NaN, lastAmbBz = NaN, lastAmbVal = NaN, lastAmbStar = NaN, lastAmbMoon = NaN, lastAmbFill = NaN, lastAmbBright = NaN, lastAmbAir = NaN, lastAmbCel = false
-  let lastAmbStarlight = false, lastAmbStarBright = NaN, lastAmbExp = NaN, lastAmbAutoExp = NaN, lastAmbFireFill = false
+  let lastAmbStarlight = false, lastAmbStarBright = NaN, lastAmbMoonlight = NaN, lastAmbExp = NaN, lastAmbAutoExp = NaN, lastAmbFireFill = false
   const starKeyScratch: RGB = [0, 0, 0], starAmbScratch: RGB = [0, 0, 0]
   const directScratch: RGB = [0, 0, 0], natHemiScratch: RGB = [0, 0, 0]
   const keyAvgScratch: RGB = [0, 0, 0], keyDirectScratch: RGB = [0, 0, 0]
@@ -1847,7 +1847,7 @@ export function createEnvironment(
 
     // Direct light: the sun until it stops lighting the sky, then either uniform starlight (#659)
     // or the moon opposite/in the sky.
-    const starBrightness = skyStarlightBrightness.value
+    const starBrightness = skyStarlightBrightness.value, moonlight = moonlightHere(skyMoonlight.value, airVis)
     const vacuumStarlight = moon * (1 - airVis) * P.sunStarlight.value
     const skyFill = celestial ? moon * airVis * sunNightSkyFill.value : 0
     const starlight = vacuumStarlight + skyFill
@@ -1861,6 +1861,7 @@ export function createEnvironment(
     skyAccessLight.night = Math.max(dimAmount(sun[1]), ecl.twilightFloor * 0.75)
     skyAccessLight.duskFloor = Math.max(duskGroundFloor(sun[1], airVis), ecl.twilightFloor * airVis)
     dimLight.exponent = skyAccessLight.night * Math.max(0, lightDimContrast.value)
+    dimLight.mute = starlightOn ? moon * moonShadowShare(moonlight) * MOONLIT_PAINT_MUTE : 0
     if (lookIdx !== dimLook) {
       dimLook = lookIdx
       dimLight.reference = groundReference(lookIdx)
@@ -1877,11 +1878,11 @@ export function createEnvironment(
       sunColor.setRGB(cachedSunlight[0] * k, cachedSunlight[1] * k, cachedSunlight[2] * k, THREE.LinearSRGBColorSpace)
       light.position.copy(sunDirection).multiplyScalar(500)
     } else if (starlightOn) {
-      // Shadowless stylized night key at raking 19 deg elevation, cross-lit from sun.azimuth
+      // The night's own directional light (starlightNight.ts), cross-lit from sun.azimuth
       // with a gentle nocturnal drift so ridges and cliffs sculpt cleanly on every world (#659, #808).
       starlightKeyDirection(P.sunAzimuth.value, hour, nightKeyDirScratch)
       lightDirection.set(nightKeyDirScratch[0], nightKeyDirScratch[1], nightKeyDirScratch[2])
-      starlightKeyColor(moon, starBrightness, nightRefExp, sunNightSkyFill.value, starKeyScratch)
+      starlightKeyColor(moon, starBrightness, nightRefExp, sunNightSkyFill.value, starKeyScratch, moonlight)
       sunColor.setRGB(starKeyScratch[0], starKeyScratch[1], starKeyScratch[2], THREE.LinearSRGBColorSpace)
       light.position.copy(lightDirection).multiplyScalar(500)
     } else {
@@ -1950,7 +1951,7 @@ export function createEnvironment(
       if (starlightOn) {
         starlightKeyDirection(P.sunAzimuth.value, hour, nightKeyDirScratch)
         nightDirScratch.set(nightKeyDirScratch[0], nightKeyDirScratch[1], nightKeyDirScratch[2])
-        starlightKeyColor(1, starBrightness, nightRefExp, sunNightSkyFill.value, starKeyScratch)
+        starlightKeyColor(1, starBrightness, nightRefExp, sunNightSkyFill.value, starKeyScratch, moonlight)
         nightColorScratch.setRGB(starKeyScratch[0], starKeyScratch[1], starKeyScratch[2], THREE.LinearSRGBColorSpace)
       } else {
         const fullFill = celestial ? airVis * sunNightSkyFill.value : 0
@@ -2112,10 +2113,10 @@ export function createEnvironment(
       : 1
     const fireHemiScale = fireClearBoost * fireStormFill
     if (starlightOn) {
-      // Calibrate the shadowless starlight key to liveExposure during twilight/night so a bright
+      // Calibrate the night key to liveExposure during twilight/night so a bright
       // pre-dawn or post-dusk horizon pulling exposure down never crushes 3D terrain relief (#696).
       if (moon > 0) {
-        starlightKeyColor(moon, starBrightness, Math.max(liveExposure, 0.25), sunNightSkyFill.value, starKeyScratch)
+        starlightKeyColor(moon, starBrightness, Math.max(liveExposure, 0.25), sunNightSkyFill.value, starKeyScratch, moonlight)
         sunColor.setRGB(starKeyScratch[0], starKeyScratch[1], starKeyScratch[2], THREE.LinearSRGBColorSpace)
         light.color.copy(sunColor)
         if (terminator) {
@@ -2146,7 +2147,7 @@ export function createEnvironment(
         natHemiScratch[2] = lum * (1 - 0.06 * lean) + (natHemiScratch[2] - lum) * keep
       }
       const naturalExposed = liveExposure * (luminance(directScratch) * directY + luminance(natHemiScratch))
-      starlightAmbientFill(sun[1], airVis, starBrightness, liveExposure, naturalExposed, sunNightSkyFill.value, starAmbScratch)
+      starlightAmbientFill(sun[1], airVis, starBrightness, liveExposure, naturalExposed, sunNightSkyFill.value, starAmbScratch, moonlight)
       hemi.color.setRGB(
         natHemiScratch[0] + starAmbScratch[0] + ga.x * glow,
         natHemiScratch[1] + starAmbScratch[1] + ga.y * glow,
@@ -2233,12 +2234,12 @@ export function createEnvironment(
       const ambKeyDirty = !ambientKeysReady || !spSame || termBx !== lastAmbBx || termBz !== lastAmbBz
         || amb !== lastAmbVal || starP !== lastAmbStar || moonP !== lastAmbMoon || fillP !== lastAmbFill
         || brightest !== lastAmbBright || airVis !== lastAmbAir || celestial !== lastAmbCel
-        || starlightOn !== lastAmbStarlight || starBrightness !== lastAmbStarBright
+        || starlightOn !== lastAmbStarlight || starBrightness !== lastAmbStarBright || moonlight !== lastAmbMoonlight
         || expP !== lastAmbExp || autoExpP !== lastAmbAutoExp || fireFillActive !== lastAmbFireFill || airlessFloorChanged()
       if (ambKeyDirty) {
         lastAmbBx = termBx; lastAmbBz = termBz; lastAmbVal = amb; lastAmbStar = starP
         lastAmbMoon = moonP; lastAmbFill = fillP; lastAmbBright = brightest; lastAmbAir = airVis; lastAmbCel = celestial
-        lastAmbStarlight = starlightOn; lastAmbStarBright = starBrightness; lastAmbExp = expP; lastAmbAutoExp = autoExpP
+        lastAmbStarlight = starlightOn; lastAmbStarBright = starBrightness; lastAmbMoonlight = moonlight; lastAmbExp = expP; lastAmbAutoExp = autoExpP
         lastAmbFireFill = fireFillActive
         for (let n = ambientKeysReady ? 1 : AMBIENT_HEIGHTS.length; n > 0; n--) {
           const i = ambientKeyTurn++ % AMBIENT_HEIGHTS.length
@@ -2258,12 +2259,12 @@ export function createEnvironment(
               const sk = P.sunIntensity.value
               keyDirectScratch[0] *= sk; keyDirectScratch[1] *= sk; keyDirectScratch[2] *= sk
             } else {
-              starlightKeyColor(keyMoon, starBrightness, nightRefExp, fillP, keyDirectScratch)
+              starlightKeyColor(keyMoon, starBrightness, nightRefExp, fillP, keyDirectScratch, moonlight)
             }
             const kDirY = keyMoon <= 0 ? Math.max(0, y) : NIGHT_SKY_DIR_Y
             for (let j = 0; j < 3; j++) keyRgb[j] = kz[j] * amb + km[j] * keyFill
             const kNatExp = keyExp * (luminance(keyDirectScratch) * kDirY + luminance(keyRgb))
-            starlightAmbientFill(y, airVis, starBrightness, keyExp, kNatExp, fillP, starAmbScratch)
+            starlightAmbientFill(y, airVis, starBrightness, keyExp, kNatExp, fillP, starAmbScratch, moonlight)
             for (let j = 0; j < 3; j++) keyRgb[j] += starAmbScratch[j]
             cachedAmbientRaw[i] = luminance(keyRgb) + airlessFloorKey(airVis, y, P.sunIntensity.value * sunE(y) / sunE(1), keyMoon, 0)
           } else {
@@ -2614,18 +2615,20 @@ export function createEnvironment(
         sh.normalBias = cascadeNormalBias(texel, 0)
       }
     }
+    // The moonlight's shadows come in with it (#1844), and with plain starlight there are none.
+    const moonShadow = starlightOn ? moon * moonShadowShare(moonlight) : 0
     // The land's shadow on surfaces follows the light that casts it; nothing is swept while it is off.
     // A crossing's hold has it in the light it keeps, and there is none besides: the sun now is over the wrong place, and the fog
     // has the shade swept for it. It comes in again with the far world's light, and never from quite nothing: the far ground is
     // swept in the long frame the hold ends in, not in the driver's first.
     const shaded = !crossing ? 1 : crossing.held ? 0 : Math.max(crossing.shown, 1e-6)
-    terrainShade.cast(lightDirection, starlightOn && moon > 0 ? 0 : lightHandover(sun[1]) * shaded * (moon <= 0 ? ecl.shadowScale : 1), snapLandShadow)
+    terrainShade.cast(lightDirection, starlightOn && moon > 0 ? moonShadow * shaded : lightHandover(sun[1]) * shaded * (moon <= 0 ? ecl.shadowScale : 1), snapLandShadow)
     snapLandShadow = false
     const stabilize = lowSunShadow.value && moon <= 0
     const restoreBias = csm?.stabilizeSun && !stabilize
     if (csm) csm.stabilizeSun = stabilize
     const sunFade = lowSunShadow.value ? sunShadowFade(sun[1]) : smoothstep(-0.04, 0.02, sun[1])
-    const horizonFade = starlightOn ? sunFade : Math.max(sunFade, moon * brightest)
+    const horizonFade = starlightOn ? Math.max(sunFade, moonShadow) : Math.max(sunFade, moon * brightest)
     const sf = shadowFloor.value
     if (sf !== lastShadowFloor) { lastShadowFloor = sf; cachedSinShadowFloor = Math.sin(THREE.MathUtils.degToRad(sf * 2)) }
     const grazing = stabilize ? 1 - smoothstep(0, cachedSinShadowFloor, sun[1]) : 0

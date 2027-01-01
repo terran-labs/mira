@@ -20,7 +20,7 @@ export const FAR_QUIET_SECONDS = 2
 
 /** What one day sets besides its tables, and how many numbers each takes. Those in `UNIT` are directions. */
 const PARTS = {
-  sun: 3, key: 3, bearing: 3, keyLight: 3, sunUp: 1, up: 1, sea: 1, dim: 2, least: 3, night: 3, toward: 3, away: 3, side: 3, fillSky: 3, fillGround: 3, round: 27, below: 3,
+  sun: 3, key: 3, bearing: 3, keyLight: 3, sunUp: 1, casts: 1, up: 1, sea: 1, dim: 2, least: 3, night: 3, toward: 3, away: 3, side: 3, fillSky: 3, fillGround: 3, round: 27, below: 3,
   exposure: 1, clouds: 1, cloudLight: 3, cloudSky: 3, stars: 4, starLook: 3, lamps: 1, hill: 4,
 } as const
 const UNIT: readonly FarHourPart[] = ['sun', 'key', 'bearing']
@@ -40,7 +40,7 @@ const smooth = (a: number, b: number, v: number): number => { const t = Math.min
 export function readFarHour(day: FarDay, into: FarHour): void {
   const { sky, air, sea, round } = day, { light, fog, stars, sun } = sky, flat = Math.hypot(sun[0], sun[2]), was = into.at.bearing
   const at: FarHourNumbers = {
-    sun: [...sun], key: [...light.key], keyLight: [...light.keyLight], sunUp: [light.sunUp],
+    sun: [...sun], key: [...light.key], keyLight: [...light.keyLight], sunUp: [light.sunUp], casts: [light.casts],
     // A sun straight overhead has no bearing of its own: any will do.
     bearing: flat > 1e-5 ? [sun[0] / flat, 0, sun[2] / flat] : was[0] || was[2] ? was : [1, 0, 0],
     // How far the sun is up, as the haze's glow counts it.
@@ -51,7 +51,7 @@ export function readFarHour(day: FarDay, into: FarHour): void {
     stars: [stars.gain, stars.radius, stars.twinkle, stars.clarity], starLook: [stars.size, stars.milkyWay, stars.boost],
     // The game's own lamps (SpaceBaseSystem.ts `setDaylight`, meshBuilder.ts' glow): full daylight from a sun a fifth up.
     lamps: [1.05 * (1.45 - 0.83 * Math.min(1, Math.max(0, sun[1] * 5)))],
-    hill: farHill(light.key, light.sunUp),
+    hill: farHill(light.key, light.casts),
   }
   into.at = at
   for (let i = 0; i < FAR_SKY_AZ * FAR_SKY_EL; i++) {

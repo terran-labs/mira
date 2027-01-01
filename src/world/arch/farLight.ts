@@ -16,7 +16,7 @@ import { FLAT_CLOUD_FILL, cloudPalette, cloudStarlightFill, nightAmbientShare, s
 import { airlessFloor } from '../sky/airlessLighting'
 import { dimAmount, dimReference, lightDimContrast } from '../sky/dimLight'
 import { lowSunGrade, luminance, moonAmount, nightAmount, smoothstep, sunE, sunlightColor, wrapHour, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
-import { NIGHT_SKY_DIR_Y, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from '../sky/starlightNight'
+import { moonShadowShare, moonlightHere, NIGHT_SKY_DIR_Y, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from '../sky/starlightNight'
 import { CAVE_MIN_EDGE, CAVE_MIN_TINT, caveMinimum, exposedForShown, nightGroundMinimum, openGroundTarget } from '../terrain/caves/skyAccessParams'
 import { paletteFor } from '../terrain/palettes'
 import { greyGrade, shownTone, worldGrade } from './farGrade'
@@ -34,8 +34,10 @@ export interface FarLight {
   key: Vec3
   /** That light, linear, in the game's own units. */
   keyLight: RGB
-  /** 1 while the direct light is the sun, 0 while it is the starlight key, which casts no shadow and has no disc. */
+  /** 1 while the direct light is the sun, 0 while it is the night's key, which has no disc. */
   sunUp: number
+  /** How much of a full shadow the direct light casts: 1 for the sun, and after dark the moonlight's share. */
+  casts: number
   /** The hemisphere light on ground that faces up, and on ground that faces down. */
   fillSky: RGB
   fillGround: RGB
@@ -83,11 +85,12 @@ export function farHourOf(sun: Vec3, azimuthDegrees: number, latitudeDegrees: nu
 export function farLight(sun: Vec3, p: SkyParams, sky: FarLightSky, world: FarLightWorld): FarLight {
   const { zenith: z, mean: m, exposure } = sky
   const night = nightAmount(sun[1]), moon = moonAmount(sun[1]), air = Math.min(1, Math.max(0, p.atmosphere ?? 1))
+  const moonlight = moonlightHere(own('sky.moonlight', 7), air)
   const level = own('sky.starlightBrightness', 0.25), nightLevel = 1 + (level - 1) * night
   const key: Vec3 = [sun[0], sun[1], sun[2]], keyLight: RGB = [0, 0, 0]
   if (moon > 0) {
     starlightKeyDirection(world.azimuth, farHourOf(sun, world.azimuth, world.latitude), key)
-    starlightKeyColor(moon, level, Math.max(exposure, 0.25), world.nightFill, keyLight)
+    starlightKeyColor(moon, level, Math.max(exposure, 0.25), world.nightFill, keyLight, moonlight)
   } else {
     sunlightColor(sun, p, keyLight)
     for (let i = 0; i < 3; i++) keyLight[i] = Math.min(1, Math.max(0, keyLight[i] || 0)) * world.intensity
@@ -103,7 +106,7 @@ export function farLight(sun: Vec3, p: SkyParams, sky: FarLightSky, world: FarLi
   }
   // And what the game adds from sunset on, so the ground's light never dips between the sun and the stars.
   const natural = exposure * (luminance(keyLight) * (moon > 0 ? NIGHT_SKY_DIR_Y : Math.max(0, sun[1])) + luminance(fill))
-  const stars = starlightAmbientFill(sun[1], air, level, exposure, natural, world.nightFill), tint = starlightGroundTint(world.look)
+  const stars = starlightAmbientFill(sun[1], air, level, exposure, natural, world.nightFill, undefined, moonlight), tint = starlightGroundTint(world.look)
   const under: RGB = [0, 0, 0]
   for (let i = 0; i < 3; i++) {
     fill[i] += stars[i]
@@ -141,7 +144,7 @@ export function farLight(sun: Vec3, p: SkyParams, sky: FarLightSky, world: FarLi
     cloud.sky[i] = tints.shade[i] * (raised * (1 - dark) + 0.75 * dark)
   }
   return {
-    cloud, key, keyLight, sunUp: moon > 0 ? 0 : 1, fillSky: fill, fillGround: under,
+    cloud, key, keyLight, sunUp: moon > 0 ? 0 : 1, casts: moon > 0 ? moon * moonShadowShare(moonlight) : 1, fillSky: fill, fillGround: under,
     least: [CAVE_MIN_TINT[0] * least, CAVE_MIN_TINT[1] * least, CAVE_MIN_TINT[2] * least],
     dim: [dusk * Math.max(0, Number(lightDimContrast.value)), dimReference(linear(pal.groundLight), linear(pal.groundDark))],
     night: [luminance(fill) / Math.PI, luminance(under) / Math.PI, moon > 0 ? luminance(keyLight) / Math.PI : 0],
