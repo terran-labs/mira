@@ -23,7 +23,7 @@ Lava counts as off the hill in King of the Hill. Never hop a human driver to a b
 
 On every Expert Modeler vehicle pass, use two-segment bevels, weighted face normals, recessed 3 mm shutlines and procedural vertex-color micro-AO. Lint evaluated Blender geometry before packing. Reject non-manifold edges, holes, inverted shells, inconsistent winding and coplanar faces that fight for depth. Include the wheels in near triangle counts and check all discrete levels and draws.
 
-Inspect orthographic views, eight angles and tight Studio close-ups of headlights, taillights, pillars, roof rails, wheel wells and shutlines. Follow reflections across adjoining panels. Correct defects and rerun the lint and views. See the [Cyber example](../../tools/models/class-a/README.md).
+Inspect orthographic views, eight angles and tight Studio close-ups of headlights, taillights, pillars, roof rails, wheel wells and shutlines. Follow reflections across adjoining panels. Correct defects and rerun the lint and views. Pack the approved geometry with gltfpack and run `node tools/check-shipped-assets.mjs --vehicle <file.glb>` before staging it.
 
 ## Previews, filming, and validation
 
