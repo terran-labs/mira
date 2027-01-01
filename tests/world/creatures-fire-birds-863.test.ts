@@ -146,6 +146,7 @@ it('hands a sidestep back to the Emberling’s own feet as a turn begins or a wa
       const feet = (t:number) => {
         sampleBirds(bank,pack,2048,t,land,frames,pass)
         const {body} = frames.walkers[0]
+        for (const f of body.feet) expect(f.y).toBeGreaterThanOrEqual(land(f.x,f.z)-1e-6)
         return body.feet.map(f=>new T.Vector3(f.x-body.x,f.y-body.y,f.z-body.z))
       }
       const before = feet(at-dt/2)

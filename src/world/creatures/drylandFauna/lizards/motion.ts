@@ -44,7 +44,37 @@ export interface Move {
 }
 export type Strike = (x:number,y:number,z:number,side:number,yaw:number,speed:number)=>void
 
-export function stand(p:Pose, site:Site, move:Move, t:number, ground:Ground, water:Ground, slap?:Strike,rock?:SlabPlan) {
+// The body spans two surfaces at either end of the ramp. Fit its
+// stance to the heels and palms, then check the lip below the chest.
+// The spine stays on the same route even when the front feet arrive first.
+function acrossRamp(p:Pose,site:Site,m:Move,rock:SlabPlan,ground:Ground,size:number) {
+  const {head,foot,width}=rock.ramp
+  if (m.u<head.u-.44 || m.u>foot.u+.52 || Math.abs(m.v)>width || m.h!==undefined || p.rise) return
+  const blend=ease((width-Math.abs(m.v))/(width*.5))*ease((foot.u+.52-m.u)/.16)
+  const c=Math.cos(m.heading),s=Math.sin(m.heading)
+  const grade=(foot.h-head.h)/(foot.u-head.u)
+  function surface(x:number,z:number) {
+    const u=m.u+c*x-s*z, v=m.v+s*x+c*z
+    const ramp=site.y+head.h+Math.max(0,u-head.u)*grade
+    if (u<foot.u-.4) return ramp
+    const at=world(site,u,v), sand=ground(at.x,at.z)
+    return u>foot.u ? sand : Math.max(ramp,sand)
+  }
+  const back=-.06*size, front=.2*size, side=.09*size
+  const a=surface(back,-side), b=surface(back,side)
+  const l=surface(front,-side), r=surface(front,side)
+  const x=(l+r-a-b)/(2*(front-back)), z=(b-a+r-l)/(4*side)
+  const base=Math.max(a+side*z-back*x,b-side*z-back*x,l+side*z-front*x,r-side*z-front*x)
+  // At a convex lip the ramp itself can be higher than the line
+  // between the feet. At the toe, leave room for the projecting jaw.
+  const lip=Math.abs(c)>.01 ? Math.min(front,Math.max(back,(head.u-m.u)/c)) : 0
+  const y=Math.max(base,surface(lip,0)-lip*x,surface(.35*size,0)-(.35*x+.053)*size)
+  p.y+=blend*(y+m.hop-p.y)
+  p.slopeX+=blend*(x-p.slopeX)
+  p.slopeZ+=blend*(z-p.slopeZ)
+}
+
+export function stand(p:Pose, site:Site, move:Move, t:number, ground:Ground, water:Ground, slap?:Strike,rock?:SlabPlan,size=1) {
   const {x,z} = world(site,move.u,move.v)
   const heading = Math.atan2(site.dz,site.dx)+move.heading
   const dx=Math.cos(heading), dz=Math.sin(heading)
@@ -105,6 +135,7 @@ export function stand(p:Pose, site:Site, move:Move, t:number, ground:Ground, wat
     p.slopeZ=weight && weight*(ground(x-.14*dz,z+.14*dx)-ground(x+.14*dz,z-.14*dx))/.28
   }
   p.rise=rise
+  if (rock) acrossRamp(p,site,move,rock,ground,size)
   const flat=.035+.082*move.nod+.06*p.run+.13*p.press-.294*p.stretch+.31*p.scan-.045*p.rest
   p.pitch=flat+(1.04-flat)*rise
   p.bob=move.nod*1.55+.26*Math.sin(t*4)*(1-p.rest)+p.joy*Math.sin(24*t)

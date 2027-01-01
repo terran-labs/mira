@@ -484,7 +484,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         }
         root.userData.visiting=visiting ? guest.id : undefined
         a.drawn=move
-        stand(p,site,move,t+i*.029,ground,land.liquidHeightAt,shown && t>last && t-last<.2 ? hit : undefined,games.rock)
+        stand(p,site,move,t+i*.029,ground,land.liquidHeightAt,shown && t>last && t-last<.2 ? hit : undefined,games.rock,a.self.coat.size)
         const x=p.x+offsetX,z=p.z+offsetZ
         const dist=Math.hypot(x-eye.x,p.y-eye.y,z-eye.z)
         root.visible=shown && (arriving || dist<reach)
