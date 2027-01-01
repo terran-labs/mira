@@ -20,7 +20,8 @@ import { LEAF_CUTOFF } from './atlas'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
-export function createSurface(atlas: THREE.Texture, size: number) {
+
+export function createSurface(atlas: THREE.Texture) {
   const field = createPlantWind()
   const { clock } = field
   const material = new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide, roughness: .92, metalness: 0, alphaTest: LEAF_CUTOFF })
@@ -68,7 +69,7 @@ export function createSurface(atlas: THREE.Texture, size: number) {
   return {
     material,
     /** Advance the wind by one game step; `dt` is 0 while paused, and then nothing moves. */
-    step: (dt: number) => field.step(dt, size),
+    step: field.step,
     clocks: () => [field.waves.value.x, clock.value] as const,
   }
 }

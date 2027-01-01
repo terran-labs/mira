@@ -45,7 +45,7 @@ export function createGrove(scene: THREE.Scene, sampler: HeightSampler, keepOut:
   const planted = drain(badlandsSiteSteps(sampler.data, sampler, keepOut)), { laid } = planted
   let { sites } = planted
   if (!sites.length) return null
-  const size = sampler.data.size, atlas = paintAtlas(), surface = createSurface(atlas.texture, size)
+  const size = sampler.data.size, atlas = paintAtlas(), surface = createSurface(atlas.texture)
   const group = new THREE.Group()
   group.name = 'Badlands flora (#864)'
   scene.add(group)
@@ -132,7 +132,7 @@ export function createGrove(scene: THREE.Scene, sampler: HeightSampler, keepOut:
       }
     },
     update(dt: number, camera: THREE.Camera, coordinates: THREE.CoordinateSystem = camera.coordinateSystem) {
-      surface.step(dt)
+      surface.step(dt, size)
       camera.updateMatrixWorld()
       const reach = badlandsFloraReach.value, budget = badlandsFloraTriangles.value, shadow = shadowQuality.value
       if (reach === lastReach && budget === lastBudget && shadow === lastShadow && lastPose.equals(camera.matrixWorld) && lastLens.equals(camera.projectionMatrix)) return
