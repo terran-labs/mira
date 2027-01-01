@@ -26,6 +26,7 @@ import { DataTexture, LinearFilter, RepeatWrapping, SRGBColorSpace } from 'three
 import { texture } from 'three/tsl'
 import type { Terrain } from '../Terrain'
 import { MAX_CELESTIAL_BODIES } from './ephemeris'
+import { glacialLight, iceLight, polarRibbon } from './glacialOrbitNodes'
 import { glacialSkyRingNode } from './glacialSkyRing'
 import { SKY_ATLAS_COLS, SKY_ATLAS_ROWS, SkyPlanetAtlas, skyBodyStyleForId, skyPlanetMapsDrawn, skyTexturedPlanets, skyTexturedPlanetsActive } from './skyPlanetAtlas'
 import {
@@ -2170,7 +2171,11 @@ export class AlienSkyMesh extends Mesh {
           const surface = orbitTexture.sample(uv).level(float(0)).rgb
           const daylight = max(0, dot(normal, sunDir)).mul(0.96).add(0.04)
           const blend = atmoU.derived3.w as N
-          texColor.addAssign(mix(atmoU.ground, surface.mul(daylight), blend).mul(Fex))
+          const ground = mix(atmoU.ground, surface.mul(daylight), blend).toVar()
+          If(iceLight.x.greaterThan(0), () => {
+            ground.assign(glacialLight(ground, tile.xy.add(offset)))
+          })
+          texColor.addAssign(ground.mul(Fex))
         })
 
         // Cheap sun rays, before the clouds so a cloud covers them. With no march toward the sun,
@@ -2357,7 +2362,7 @@ export class AlienSkyMesh extends Mesh {
         })
         // Glacial's own canonical translucent icy planetary ring arch sweeps above Glacial's air
         // and sun glare, in front of stars and distant neighbour planets (uniform + skyNeed guarded).
-        glacialSkyRingNode(texColor, direction, sunDir, this.glacialRingAxis, Fex, bodyBg, bodyGlare, night, open, bodyVis, skyNeed)
+        glacialSkyRingNode(texColor, direction, sunDir, this.glacialRingAxis, Fex, bodyBg, bodyGlare, night, open, bodyVis, skyNeed, this.starExposure, hash3)
       })
 
       const celestial = texColor.sub(beforeBodies).toVar()
@@ -2463,7 +2468,7 @@ export class AlienSkyMesh extends Mesh {
             // cream body or white sheet, and at a low sun that bare colour is darker than the sky behind it:
             // the dome's clouds arrived as dark shapes and turned pale as the fade went on.
             const own = field.opacity
-            const alpha = own.mul(this.cloudVisibility).toVar()
+            const alpha = own.mul(this.cloudVisibility).mul(iceLight.x.oneMinus()).toVar()
             // Skip cloud lighting, Beer-Lambert exp, and silver-lining scatter on clear sky pixels.
             If(alpha.greaterThan(0.001), () => {
               const cloudNoise = field.noise, threshold = field.threshold, cloudMask = field.mask
@@ -2688,6 +2693,9 @@ export class AlienSkyMesh extends Mesh {
 
         // The ionosphere's near stretch: above the clouds and the haze band, so over them.
         if (auroraFront) texColor.addAssign(auroraFront)
+        if (includeIono || domeAuroraMask) {
+          polarRibbon(direction, atmoU.derived.y.mul(atmoU.derived3.z), this.glacialRingAxis.xyz, sunDir, texColor)
+        }
 
         // Distant open-sky fog banks painted in the sky pass before transparents (headlight beams,
         // flames, sparks) so near beams crossing open sky are never dimmed by a 1200 m post pass (#1048).

@@ -44,6 +44,8 @@ import { VisualDayClock } from './sky/visualDayClock'
 import { bindDayClock, currentDeclination, currentHour, dayNow, planetDayLength, surfaceObserver } from './sky/dayCycle'
 import { setBodyDisc } from './sky/bodyDisc'
 import { MAX_CELESTIAL_BODIES, createSolarEclipseState, getConvergenceFramingAzimuth, getConvergenceFramingVersion, skyConvergence, skyConvergenceStyle, solarOccultation, sunAngularRadius, surfaceSky, updateSkyConvergenceLive, type CelestialKind } from './sky/ephemeris'
+import { hearthPulse, orbitalShare, polarEmission, shoreVisibility } from './sky/glacialOrbit'
+import { iceLight, icePulse, iceShore, iceWeather } from './sky/glacialOrbitNodes'
 import { glacialSkyRingState } from './sky/glacialSkyRing'
 import { ECLIPSE_AURORA_ACTIVITY, ECLIPSE_ZENITH_TINT, eclipseHorizonColor, eclipseLive, eclipseTwilightAmbientFill, evaluateSolarEclipse, resetEclipseLive, type EclipseResponse } from './sky/eclipse'
 import { currentPlanet } from './planets'
@@ -82,7 +84,7 @@ import { LightTurn, type Numbers } from './arch/crossingTurn'
 import { cascadeFar, cascadeNormalBias, casterHeight, lowSunShadow, shadowFloor, shadowLight, sunShadowFade } from './lowSunShadow'
 import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, updateFogLighting, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, lightValleyMist, weatherFog, type FogLayers } from './weather/fog'
 import { horizonHaze } from './weather/haze'
-import { curveFactor, curveOffset, getWorldLowest, lowestHeight, setWorldLowest } from './curve'
+import { curveFactor, curveOffset, curveParam, curveRadius, flightProgress, getWorldLowest, lowestHeight, setWorldLowest } from './curve'
 import { wrapDelta } from '../../shared/wrap'
 import { applyFireCosmicVault, FIRE_COSMIC_VAULT, fireClearFillBoost, fireCosmicState, fireLowSunFillScale, fireStormCharge, fireVaultHorizonShare, fireVolcanicDeckMultipliers, GLOW_REFERENCE_EXPOSURE, ringAxis, seedShift, skySeed, volcanicLight, volcanicSky } from './weather/volcanicSky'
 import { seaLevel } from './seaLevel'
@@ -1373,7 +1375,8 @@ export function createEnvironment(
     // Everywhere else the optics are off and the disc, the wisps and every tint are as shipped.
     if (!terrainLookForSky) terrainLookForSky = params.get('terrain.look')
     const lookForRing = Number(terrainLookForSky?.value ?? 2)
-    const glacialRing = glacialSkyRingState(lookForRing, P.sunAzimuth.value, convNow, getConvergenceFramingAzimuth(), skyGlacialRing.value)
+    const bearing = convNow > 0 ? getConvergenceFramingAzimuth(sun) : null
+    const glacialRing = glacialSkyRingState(lookForRing, P.sunAzimuth.value, convNow, bearing, skyGlacialRing.value)
     sky.glacialRingAxis.value.set(glacialRing[0], glacialRing[1], glacialRing[2], glacialRing[3])
     marsSky = marsSkyActive(lookForRing, skyMarsRealism.value)
     marsSettings.warmth = skyMarsDustWarmth.value; marsSettings.blueNoon = skyMarsBlueNoon.value
@@ -1399,6 +1402,10 @@ export function createEnvironment(
     // The planet's shell of air. Off, `atmoLive.on` is 0 and nothing else of it is read.
     const planetary = skyPlanetaryAtmo.value > 0
     const terminator = planetary && skyOrbitalTerminator.value > 0
+    const iceFlight = lookForRing === 4 && curveFactor() > 0 ? flightProgress() : 0
+    iceShore.value = shoreVisibility(iceFlight)
+    const iceOrbit = terminator && iceFlight > 0
+      ? orbitalShare(camera.y, curveRadius(_terrain.size, curveParam.value), iceFlight) : 0
     atmo.local = atmoLive.local = terminator ? 1 : 0
     groundFar ??= game.camera.far
     setFar(orbitFar(groundFar, camera.y, P.skyAtmoHeight.value, planetary))
@@ -1434,14 +1441,15 @@ export function createEnvironment(
       atmoLive.sunPath = atmo.sunPath
       atmoLive.sunPathPin = sunPathPin(altitude, atmo.shape, atmo.sunPath)
       // The owner's glow setting (sky.orbitGlow): the sky's drawn light from high up; 1 below a quarter of the shell.
-      atmoLive.glow = orbitGlowScale(Number(skyOrbitGlow.value), altitude, atmoLive.height)
+      atmoLive.glow = orbitGlowScale(Number(skyOrbitGlow.value), altitude, atmoLive.height) * (1 - 0.975 * iceOrbit)
       // The owner's night-side glow (sky.nightGlow, sky.nightGlowHue): a faint airglow seen from high up.
       airglowTint(sky.betaR.value.toArray() as [number, number, number], airglowNow)
       nightGlowColour(Number(skyNightGlow.value), Number(skyNightGlowHue.value), airglowNow, altitude, atmoLive.height, atmoLive.nightGlow)
       planetshineColour(Number(skyNightGlow.value), Number(skyNightGlowPlanetshine.value), shineWeight, shineColour, altitude, atmoLive.height, atmoLive.planetshine)
       // Both are shares of this planet's own day sky (atmo.sunScale), so a strength means the same on every
       // world and stands up to the exposure the bright day limb sets (#607: as fixed constants they did not show).
-      for (let i = 0; i < 3; i++) { atmoLive.nightGlow[i] *= atmo.sunScale; atmoLive.planetshine[i] *= atmo.sunScale }
+      const limbLight = atmo.sunScale * (1 - 0.92 * iceOrbit)
+      for (let i = 0; i < 3; i++) { atmoLive.nightGlow[i] *= limbLight; atmoLive.planetshine[i] *= limbLight }
       // The upper air's daylight hold (issue 556): the same lift for the shader's sky as for this copy.
       const daylight = atmo.daylight ??= { strength: 0, from: 0.2, to: 0.8 }
       daylight.strength = skyUpperDaylight.value; daylight.from = skyUpperDaylightFrom.value; daylight.to = skyUpperDaylightTo.value
@@ -1763,6 +1771,7 @@ export function createEnvironment(
     const ionoOn = auroraAllowed && planetary && skyIonosphereAurora.value > 0 && P.skyIonoLayers.value >= 1
     // The old curtains have no pole of their own; in the shell their sheets run across its bearing.
     if (!confluence && ionoOn && aurora.style === 0) turnPole(dt)
+    let polar = 0
     const starlightOn = skyStarlightNight.value > 0
     if (!auroraAllowed) {
       auroraOut = 0
@@ -1778,6 +1787,7 @@ export function createEnvironment(
       const activity = ecl.auroraReveal > 0
         ? Math.max(naturalActivity, ECLIPSE_AURORA_ACTIVITY * ecl.auroraReveal)
         : naturalActivity
+      if (iceOrbit) polar = polarEmission(activity, P.skyAurora.value * airVis, iceOrbit)
       const polarLimit = Math.abs(P.sunTilt.value) / RAD_TO_DEG
       const latitude = polarLimit > 0 ? Math.max(-1, Math.min(1, surfaceObserver.latitude / polarLimit)) : 0
       const gate = auroraConfluence(lookIdx, activity, latitude, sun[1], sky.cloudCoverage.value, ecl.auroraReveal)
@@ -1825,6 +1835,10 @@ export function createEnvironment(
       auroraLit = sky.auroraStrength.value * sky.aurora.gate.value
     }
     // The same aurora, the same night and the same strength, placed in the shell.
+    if (iceOrbit) {
+      sky.aurora.gate.value *= 1 - iceOrbit
+      auroraLit *= 1 - iceOrbit
+    }
     let ionoDepth = 0
     if (ionoOn) {
       iono.clock = confluence ? sky.aurora.clock.value : (iono.clock + dt * skyAuroraSpeed.value) % 3600
@@ -1927,7 +1941,7 @@ export function createEnvironment(
       tl.lightSpread = 1 / spreadN
       tl.duskLift = duskLiftAtSun(skyDuskSkyLift.value, sun[1])
       tl.camX = camera.x; tl.camZ = camera.z; tl.invR = curveFactor() / spreadN
-      tl.softness = skyTerminatorSoftness.value
+      tl.softness = skyTerminatorSoftness.value * (1 + 1.5 * iceOrbit)
       tl.sun[0] = sun[0]; tl.sun[1] = sun[1]; tl.sun[2] = sun[2]
       tl.camLight[0] = sunColor.r; tl.camLight[1] = sunColor.g; tl.camLight[2] = sunColor.b
       const bearing = Math.sqrt(sun[0] * sun[0] + sun[2] * sun[2])
@@ -2094,6 +2108,15 @@ export function createEnvironment(
     const liveExposure = P.skyExposure.value * expAdapted
     game.renderer.toneMappingExposure = liveExposure
     sky.starExposure.value = liveExposure
+    const highIce = Math.min(0.68, clouds.coverage * clouds.density * 8)
+    iceLight.value.set(iceOrbit, liveExposure, polar, highIce)
+    icePulse.value = hearthPulse(now, iceOrbit)
+    if (iceOrbit) {
+      // Keep one broad system over the western basin and a smaller counterrotating one east.
+      const driftX = 0.355 + 0.15 * (worldSeed.value % 101) / 101
+      const driftZ = -0.025 + 0.15 * (worldSeed.value % 61) / 61
+      iceWeather.value.set(1 / _terrain.size, (now % 600) * Math.PI / 300, driftX, driftZ)
+    }
     // The blue forward peak belongs around the sun. For diffuse light use the sky's
     // broad scattering albedo, with the Mie correction divided out. Approximate the
     // longer path at low sun by easing from one scattering to two (marsSky.ts).
@@ -2790,6 +2813,9 @@ export function createEnvironment(
       reflections.dispose()
       if (groundFar !== undefined) setFar(groundFar)
       deferTextureDispose(sky.orbitMap)
+      iceLight.value.set(0, 1, 0, 0)
+      iceShore.value = 1
+      icePulse.value = 1
       atmoLive.on = 0
       atmoLive.local = 0
       atmoLive.daylightLift = 0

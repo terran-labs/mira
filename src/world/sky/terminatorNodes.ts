@@ -106,6 +106,11 @@ export function flatFrame(world: N): N {
   return flatFrameFn(world.xz, terminatorU.frame)
 }
 
+/** Orbit needs the drawn sphere's latitude even while ground twilight is stretched. */
+export function orbitalFrame(worldXZ: N, inverseRadius: N): N {
+  return flatFrameFn(worldXZ, (vec4 as N)(terminatorU.frame.xy, inverseRadius, 1))
+}
+
 /** A camera-frame sky direction's height over the place `frame` turns to (terminator.localSunHeight). */
 export const heightIn = (frame: N, v: N): N => clamp((dot(v.xz, frame.xy) as N).mul(frame.z).add(v.y.mul(frame.w)), -1, 1)
 

@@ -755,6 +755,26 @@ The orbital outline ease (#607) lowers relief on distant land toward the sphere 
 existing terrain draw. Static scenery and the terrain shadow ceiling follow the same
 drawn height. Local ground and physics retain their own heights.
 
+On Glacial (#1800) the sky, land and water shaders draw the rings and twilight
+without another pass or texture. The sky projects ray derivatives onto the ring
+plane and filters each radial wave at its local frequency. The ice sheet, lead
+water, walls, shelves and floes share one coverage value based on flight clearance,
+so the sheet closes before orbital lighting takes over. On phones the sheet
+draws the distant ice and snow. The mobile water shader omits that graph even
+in the leads, which close with the same mask (#1901). Above the mountains the
+shaders sample a common field of pack ice. Orbital lighting uses the drawn
+radius throughout the climb so the change in ground twilight cannot move the
+limb. When clouds are active, two samples through the snow layer and one toward
+the sun give the bands depth and a displaced shadow. The terrain draw uses its own
+normals for the slopes. Light at the hearth follows its nearest wrapped position.
+The CPU computes one pulse from the room clock per frame in orbit. A single
+uniform controls the warmth and reach of the glow across surfaces.
+The climb uses height above the surface radius and the flight clearance gate, so
+the changing flight radius cannot reverse the blend. During that blend RTIN
+keeps the horizon and screen error tests but skips the flat frustum bounds,
+which can drop a visible ridge as the planet curves into view. Frame cost,
+startup time and shipped bytes have yet to be measured.
+
 <!-- generated:terrainRings (from shared/terrainLod.ts; do not edit, run: node tools/living-docs.mjs sync) -->
 | Radius (cells) | Reach at 2 m spacing | Centre triangles | Triangles per surrounding ring |
 |---:|---:|---:|---:|
