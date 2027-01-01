@@ -79,10 +79,24 @@ it.each([[0, 18, 0, .6], [0, .4, -24, 2], [1, 12, -10, 1.6]])(
     for (let i = 0; i < 24; i++) tick(lateral, 2)
     expect(palm(-1).distanceTo(initial)).toBeLessThan(.06)
     for (let i = 0; i < 20; i++) tick(anchor, load)
+    const before = palm(-1)
     rig.setGrappleEquipped(false)
+    rig.update(pose)
+    expect(palm(-1).distanceTo(before)).toBeLessThan(.1)
     for (let i = 0; i < 24; i++) rig.update(pose)
     expect(palm(-1).distanceTo(initial)).toBeLessThan(.06)
   })
+
+it('keeps the support rail within reach while a moving board banks under the rider', () => {
+  const { rig, tick } = rider()
+  const target = rig.object.localToWorld(new Vector3(.2, 3, -25))
+  for (let i = 0; i < 60; i++) {
+    const bankRad = .38 * Math.sin(i / 12)
+    const gap = tick(target, 2.4, { ...pose, speed: 14, forwardSpeed: 14, boardActive: true,
+      boardBlend: 1, bankRad, towed: true, towDirection: target.clone().sub(rig.object.position).normalize() })
+    if (i > 16) expect(gap).toBeLessThan(.001)
+  }
+})
 
 it('reuses the one covered opaque draw and releases its geometry and material once', () => {
   const rig = new ReyRig()
