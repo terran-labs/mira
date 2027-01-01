@@ -15,7 +15,7 @@ import { waterSeaFrozen } from '../water/params'
 import { forestOccupancy } from './forest'
 import type { TerrainData } from './generate'
 import { HeightSampler } from './sampler'
-import { keepOutKey, pieceGap, treeComesBack, treeInsideKeepOut, type KeepOut } from './scatter'
+import { glassInWay, keepOutKey, pieceGap, treeComesBack, treeInsideKeepOut, type KeepOut } from './scatter'
 import { worldSeaKind } from './settings'
 
 /** The liquid's surface at rest at (x, z), in the world given: the one standing, or the one it was made as. */
@@ -112,6 +112,7 @@ export const keepRocks = <S extends Spot & { radius: number }>(world: TerrainDat
  * then. It may say yes for a thing that has already gone, never no for one that stands.
  */
 export function makesRoom(data: TerrainData, k: KeepOut): boolean {
+  if (glassInWay(data, k)) return true
   for (const asks of inTheWay.get(data.made ?? data)?.values() ?? []) if (asks(k)) return true
   return false
 }

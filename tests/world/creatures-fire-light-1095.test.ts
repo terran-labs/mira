@@ -9,10 +9,9 @@ import { seamShift } from '../../src/world/terrain/seamShift'
 import { LavaBankField } from '../../src/world/terrain/lavaBanks'
 import type { TerrainData } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { fireBaseGround } from '../../src/world/terrain/fireFlora/layout'
+import { fissureAt } from '../../src/world/terrain/fireFissures'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planetRecipes'
-import { singerPlace } from '../../src/world/chime/sites'
 import { sharedTerrain } from './sharedTerrain'
 
 it('loses the warm reflection behind a ridge and away from the lava', () => {
@@ -131,45 +130,21 @@ it('reflects a moving lava sea at a fixed perch, but not water or lava behind a 
   }
 }))
 
-it('follows the visible crack through a wrap even if the camera crosses before idle time', () => atNight((field, idle) => {
+it('catches the light of a fissure beside it, the same in every copy of the world, and none far from one', () => {
   const data = sharedTerrain(982014, settingsForRecipe(PLANETS.find(p => p.id === 'volcanic')!))
-  const land = new HeightSampler(data), { x,y,z } = singerPlace(data)!, size = data.size
-  const root = new Group(), tile = new Vector3(size,0,-size)
-  new Group().add(root)
-  root.position.set(x,y,z)
-  field.setSources({ worldSize: size, strips: [], discs: [] })
-  const sample = (dx: number, dz: number) =>
-    fireLightAt(land, field.current, x+dx,y+1.5,z+dz,false,new Vector4())
-  const next = sample(size,-size), here = sample(0,0)
-  expect(next.equals(here)).toBe(false)
-  const ground = vi.spyOn(land, 'heightAt')
-  const update = fireLightFor(root, land, 1.5, {} as WebGPURenderer, field, tile)
-  update(0)
-  // The tile and odometer change together. Do not mix the old tile with the new odometer.
-  tile.set(0,0,0)
-  seamShift.value.set(size,-size)
-  idle.shift()!()
-  const check = (expected: Vector4) => {
-    const actual = update(15)
-    expect(actual.toArray()).toEqual(expected.toArray().map(v => expect.closeTo(v, 6)))
-    expect(idle).toHaveLength(0)
+  const land = new HeightSampler(data), size = data.size, none = { worldSize: size, strips: [], discs: [] }
+  // The hottest place on any traced line (#898): the ground's own source, fireFissures.ts.
+  let x = 0, z = 0, heat = 0
+  for (const line of data.fireFissures!.lines) for (let s = 0; s < line.points.length; s += 4) {
+    if (line.points[s + 3] > heat) { heat = line.points[s + 3]; x = line.points[s]; z = line.points[s + 2] }
   }
-  check(next)
-  tile.set(-size,0,size)
-  update(.5)
-  expect(idle).toHaveLength(1)
-  idle.shift()!()
-  check(here)
-  expect(ground.mock.calls.every(([a,b]) => Math.hypot(a-x,b-z) < 35)).toBe(true)
-}))
-
-it('finds the hot glass by the singer even on a dry court well away from a bank', () => {
-  const data = sharedTerrain(982014, settingsForRecipe(PLANETS.find(p => p.id === 'volcanic')!))
-  const land = new HeightSampler(data), { x, y, z } = singerPlace(data)!
-  const { banks } = fireBaseGround(land)
-  for (const half of [true, false]) {
-    const light = fireLightAt(land, banks, x, y+1.5, z, half, new Vector4())
-    expect(light.w).toBeGreaterThan(0)
-    expect(light.y).toBeLessThan(0)
-  }
+  expect(heat).toBeGreaterThan(0.4)
+  const sample = (px: number, pz: number) => fireLightAt(land, none, px, land.heightAt(px, pz) + 1.5, pz, false, new Vector4(), 0, 0, -Infinity)
+  const here = sample(x + 1, z)
+  expect(here.w).toBeGreaterThan(0)
+  expect(here.y).toBeLessThan(0)
+  expect(sample(x + 1 + size, z - size).toArray()).toEqual(here.toArray().map(v => expect.closeTo(v, 5)))
+  // Most of the mountain is dark: an animal well away from every line catches nothing from the glass.
+  const { distance } = fissureAt(data.fireFissures!, x + 60, z + 60)
+  if (distance > 30) expect(sample(x + 60, z + 60).w).toBe(0)
 })

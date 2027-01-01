@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { RoadField } from '../../src/world/terrain/material'
+import { describe, expect, it, vi } from 'vitest'
+import { RoadField, createTerrainMaterial } from '../../src/world/terrain/material'
 import type { Road } from '../../src/world/terrain/roads'
 
 const N = 512
@@ -115,5 +115,41 @@ describe('RoadField WebGPU sub-rect texture uploads', () => {
     field.update(20, 0)
     field.upload(webglRenderer)
     expect(field.texture.version).toBeGreaterThan(v0)
+  })
+})
+
+describe('the same roads again, as after a brush stroke (#542)', () => {
+  it('leaves the map as it is drawn, and draws it again for any road that changed', () => {
+    const field = new RoadField()
+    expect(field.setRoads(makeRoads(), 2048)).toBe(true)
+    field.update(250, 40)
+    const drawn = field.data.slice(), version = field.texture.version
+    expect(field.setRoads(makeRoads(), 2048)).toBe(false)
+    field.update(250, 40)
+    expect(field.texture.version).toBe(version)
+    expect(field.data).toEqual(drawn)
+    const moved = makeRoads(), relaid = makeRoads(), opened = makeRoads(), fewer = makeRoads().slice(0, 1)
+    moved[1].points[1] = { x: 0, y: 0, z: 60 }
+    relaid[1].surface = 'causeway'
+    opened[0].closed = false
+    for (const roads of [moved, relaid, opened, fewer, [], makeRoads()]) {
+      expect(field.setRoads(roads, 2048)).toBe(true)
+      field.update(250, 40)
+      const fresh = new RoadField()
+      fresh.setRoads(roads, 2048)
+      fresh.update(250, 40)
+      expect(field.data).toEqual(fresh.data)
+    }
+  })
+
+  it('does not draw the map at the start pad and back again', () => {
+    const update = vi.spyOn(RoadField.prototype, 'update')
+    try {
+      const ground = createTerrainMaterial()
+      ground.setRoads(makeRoads(), 2048, [{ x: 0, z: 0 }])
+      expect(update).toHaveBeenCalledTimes(1)
+      ground.setRoads(makeRoads(), 2048, [{ x: 0, z: 0 }])
+      expect(update).toHaveBeenCalledTimes(1)
+    } finally { update.mockRestore() }
   })
 })

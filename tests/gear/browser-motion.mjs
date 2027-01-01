@@ -3,18 +3,19 @@
  * whether a Chaser's swarm trails and tightens, or whether a vehicle tumbles. Run through
  * tools/heavy.sh with MIRA_URL set to an isolated lane preview.
  *
- * Writes numbered PNGs to MIRA_OUT (default /tmp/syn3h-gear/motion): chaser-NN.png, a
+ * Writes numbered PNGs to MIRA_OUT (default $TMPDIR/syn3h-gear/motion): chaser-NN.png, a
  * Chaser launched at a parked bot until it catches it and scatters, and thunder-NN.png,
  * Plasma Thunder fired straight down under the player's own vehicle. Each frame's game time
  * and the measured state are printed, so the sequence can be read against the numbers.
  */
 import '../../tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
+import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
 import { mkdir } from 'node:fs/promises'
 const base = process.env.MIRA_URL
 if (!base) throw new Error('Set MIRA_URL to the isolated lane preview')
-const out = process.env.MIRA_OUT ?? '/tmp/syn3h-gear/motion'
+const out = process.env.MIRA_OUT ?? `${tmpdir()}/syn3h-gear/motion`
 await mkdir(out, { recursive: true })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 const errors = []

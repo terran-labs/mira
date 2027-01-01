@@ -126,13 +126,16 @@ export function searchPoints(half: number, edge: number, step: number, around?: 
     for (let z = -half + edge; z <= half - edge; z += step) for (let x = -half + edge; x <= half - edge; x += step) out.push([x, z])
     return out
   }
-  const seen = new Set<string>()
+  // A point can lie in dozens of overlapping windows. Pack whole metres
+  // into one row-major index without rounding a fractional search grid.
+  const stride = Math.ceil(half * 2) + 1
+  const seen = new Set<number | string>()
   for (const [cx, cz] of around) {
     for (let dz = -window; dz <= window; dz += step) {
       for (let dx = -window; dx <= window; dx += step) {
         const x = cx + dx, z = cz + dz
         if (x < -half + edge || x > half - edge || z < -half + edge || z > half - edge) continue
-        const key = `${x},${z}`
+        const key = Number.isInteger(x) && Number.isInteger(z) ? z * stride + x : `${x},${z}`
         if (seen.has(key)) continue
         seen.add(key)
         out.push([x, z])

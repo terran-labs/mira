@@ -149,6 +149,9 @@ const off4: PresetRow = [0, 0, 0, 0, D, D]
  * parameters (tone map, grade, grain, radii, thresholds) stay with the player.
  */
 const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
+  // At desktop Cinematic and Ultra, late pipeline work can span many frames
+  // and stall the landing. Include it in the covered batch on every visit.
+  'gfx.lateShaders': [D, D, D, D, false, false],
   'gfx.shadowQuality': [0, 0, 1, 1, 2, 3],
   'gfx.vehicleShading': [0, 0, 1, 2, 3, 3],
   // 2-cascade toroidal DDGI outdoor global illumination (#1339): active on Desktop High/Cinematic/Ultra,
@@ -164,6 +167,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'vehicle.detailNear': [30, 30, 45, 70, 90, 110],
   // Other vehicles cast shadows within this many metres (src/vehicles/skins/mergeStatic.ts).
   'vehicle.shadowFar': [0, 0, 35, 45, 70, 110],
+  'vehicle.groundShade': [0, 0, 0, 0, 0, 0],
   // Plants of every kind cast shadows within this many metres (src/world/terrain/plantShadows.ts).
   // Low and Minimal draw no sun shadows; their value is for a player who turns those on by hand.
   // High's 90 is the owner's choice (24 December 2026, #1007): a low sun's long shadows are there before you arrive.
@@ -177,6 +181,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'fx.plasma.lightDetail': [0, 0, 0.35, 0.6, 1, 1],
   'water.ripples': [false, true, true, true, true, true],
   'water.rippleSize': [64, 64, 96, 128, 128, 256],
+  'water.rippleIsotropic': [false, false, false, true, true, true],
+  'water.meniscus': [0, 0, 0, 1, 1, 1],
+  'water.splashSheets': [false, false, false, true, true, true],
   'water.spray': [false, true, true, true, true, true],
   'water.fallMist': [0, 0.45, D, D, D, D],
   // The sea's chop and fine ripples (surface.ts): weak phones keep the swell and its sheen only.
@@ -194,6 +201,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // a phone never does (MOBILE_PRESET_OVERRIDES), and neither does WebGL 2.
   'water.causticRefine': [0, 0, 1, 1, 1, 1],
   'water.causticMap': [0, 0, 0, 1, 1, 1],
+  'water.wakeCaustics': [0, 0, 0, 0, 1, 1],
   // The shade under decks and ice in the caustics (#1085, water/sunCover.ts): one filtered read per
   // wet pixel with caustics on it, and only near something registered as cover.
   'water.causticCover': [0, 0, D, D, D, D],
@@ -410,6 +418,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'trees.coniferMidReach': [60, 90, 110, 140, 170, 200],
   'trees.coniferDeepCrowns': [true, true, true, true, true, true],
   'trees.coniferImpostorViews': [3, 3, 3, 3, 3, 3],
+  'trees.coniferPictureSheen': [0, 0, 0, 0, 0, 0],
   'cover.flowers': [0, 0.5, 1, 1, 1, 1],
   'cover.bend': [false, false, true, true, true, true],
   'cover.nightLife': [0, 0, 0.5, 0.75, 1, 1],
@@ -424,10 +433,19 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Tyre marks: none at Minimal, shorter lived at Low (src/vehicles/effects/markParams.ts).
   'gfx.tyreMarks.strength': [0, D, D, D, D, D],
   'gfx.tyreMarks.life': [0.4, 0.6, D, D, D, D],
+  // Weather-coupled snowfall track refill and rim slumping (#1473): Medium and above.
+  'gfx.tyreMarks.snowRefill': [0, 0, D, D, D, D],
+  // Sun-driven microfacet snow crystal glints (#1473, terrain/sastrugi.ts): Desktop High+ and
+  // Mobile Cinematic/Ultra (MOBILE_PRESET_OVERRIDES keeps lean mobile shaders compile-untouched).
+  'terrain.snowSunGlints': [0, 0, 0, D, D, D],
+  'terrain.seaIceGlint': [1, 1, 1, 1, 1, 1],
   // Dust devils on Mars (src/world/weather/dustDevils.ts, issue 486): at most this many, one
   // instanced draw for all of them. None at Minimal and Low.
   'weather.dustDevilCount': [0, 0, 2, 3, D, D],
   'weather.spindrift': [0, 0, 0, D, D, D],
+  // Bufferless wind-transport sand gusts on Desert and Mars (src/world/weather/SandGusts.ts, #1430):
+  // zero per-frame JS uploads, zero fragment samplers. Light at Desktop Medium, full from High; off on Mobile <= Medium.
+  'weather.sandGusts': [0, 0, 1, D, D, D],
   // Mars pebbles and cobbles (issue 486 Phase 2, src/world/terrain/MarsPebbles.ts): none at
   // Minimal and Low; two draws from Medium, more and farther each level up.
   'terrain.marsPebbleReach': [0, 0, 30, 40, 50, 60],
@@ -439,6 +457,14 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Mars Phase 2 (issue 486): the sky's thin ice wisps on Mars (src/world/sky/marsSky.ts). A few noise
   // lookups on sky pixels above the horizon, on Mars only; none at Minimal and Low.
   'sky.marsWispsDrawn': [0, 0, D, D, D, D],
+  // World arch (#993, src/world/arch/FarView.ts): how the other world in the opening is produced. 0 painted
+  // once as three layers by distance, 1 a small picture redrawn about ten times a second, 2 one redrawn every frame.
+  // Nothing is generated or drawn until a player is near the arch and looking at it.
+  'arch.farView': [0, 0, 1, 1, 2, 2],
+  // The widest the redrawn picture is made, pixels (half of it at the low rate). No more of it is drawn than the opening covers on screen.
+  'arch.farPixels': [512, 512, 512, 512, 512, 512],
+  // How the painted far view is painted: through four samples a pixel (6 MB held while painting, then freed).
+  'arch.farPaint': [1, 1, 1, 1, 1, 1],
   // Cave glow worms (issue 1003, src/world/terrain/caves/glowWorms/): the share of a colony's lights
   // drawn, the share of their silk drawn, and whether still water reflects them.
   // Counts and visibility only: a change of level builds nothing.
@@ -455,8 +481,10 @@ export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TA
  * raymarched clouds at Cinematic and Ultra.
  */
 const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
+  'gfx.lateShaders': [D, D, D, D, D, D],
   // A phone keeps the per-pixel caustics at every level: no extra pass, no extra texture (#1469).
   'water.causticMap': [0, 0, 0, 0, 0, 0],
+  'water.wakeCaustics': [0, 0, 0, 0, 0, 0],
   // A phone keeps its glow worms at every level: a thinner sky, reflected in water from Medium
   // as on a desktop (half the picture is in the water), with less silk.
   'gfx.glowWormShare': [0.2, 0.3, 0.45, 0.6, 0.8, D],
@@ -470,10 +498,14 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'gfx.ddgi': [0, 0, 0, 0, 0, 0],
   'vehicle.detailNear': [25, 25, 35, 50, 70, 90],
   'vehicle.shadowFar': [0, 0, 25, 35, 55, 80],
+  'vehicle.groundShade': [0, 0, 0.67, 0, 0, 0],
   // No further than conifers had before #1007, until a phone has measured more.
   'light.plantShadowReach': [50, 50, 50, 50, 75, 75],
   'lava.particleBudget': [180, 480, 720, 1000, 1600, 2400],
   'water.rippleSize': [64, 64, 64, 96, 128, 128],
+  'water.rippleIsotropic': [false, false, false, false, false, false],
+  'water.meniscus': [0, 0, 0, 0, 0, 0],
+  'water.splashSheets': [false, false, false, false, false, false],
   'water.seabedLife': [0, 0, 0.25, 0.35, 0.55, D],
   'fauna.range': [0.35, 0.45, 0.6, 0.8, 1, 1],
   'murmur.birds': [400, 800, 1500, 2500, 4000, 6000],
@@ -491,10 +523,9 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'water.skyFloor': [0, 0, 1, 1, 1, 1],
   'water.skyFloorDetail': [0, 0, 0, 1, 1, 1],
   'water.skyFloorLights': [80, 110, 140, 180, D, D],
-  // Phase 3 (#1352): with Phases 1 & 2 supplying real C1 curvature inside every 4 m cell, Mobile
-  // High tightens clipmapSpacing 2 -> 1 at lodRadius 32 (+6k tris, microGain stays 0 for zero WGSL
-  // compile regression), while Mobile Medium keeps lean 2 m bicubic near rings and tighter RTIN silhouettes.
-  'terrain.clipmapSpacing': [4, 4, 2, 1, 1, 0.5],
+  // Phone Cinematic takes phone High's grid spacing (#1047, owner 24 December 2026): the finer grid cost
+  // a Pixel 11 Pro about 3.2 ms a frame, and a drive on High's terrain values showed no pop.
+  'terrain.clipmapSpacing': [4, 4, 2, 2, 2, 0.5],
   'terrain.lodRadius': [32, 32, 32, 32, 48, 80],
   'terrain.lodMaxStep': [0, 0, 64, 64, 32, 16],
   // Phones keep 1 m finest far terrain from Medium upward so mountains never pop at the 120 m
@@ -507,6 +538,10 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // On a Pixel 11 Pro with rock filling the picture (issue 898, 24 December 2026) the broken beds cost at least 1.06 ms of
   // GPU time at High and 0.30 ms at Medium. Not measured since each bed term came to be worked out once a pixel.
   'terrain.bedBreakup': [0, 0, 0, 0, D, D],
+  // Keep Mobile Minimal..High lean terrain shaders compile-untouched (#1473).
+  'terrain.snowSunGlints': [0, 0, 0, 0, D, D],
+  // The tilted highlight costs 0.41 ms per frame on the Pixel (#1509).
+  'terrain.seaIceGlint': [0, 0, 0, 0, 0, 0],
   'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],
   'sky.viewLut': [1, 1, 1, 1, 0, 0],
   'sky.ionoLayers': [0, 0, 3, 4, 6, 8],
@@ -588,6 +623,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // Two baked views per distant conifer pixel on phones: four texture reads instead of six
   // (Pixel 11 Pro run 3, Medium GPU over budget).
   'trees.coniferImpostorViews': [2, 2, 2, 2, 2, 2],
+  // Against each kind's own mesh at 41 and 75 m (#1498).
+  'trees.coniferPictureSheen': [0.25, 0.25, 0.25, 0.25, 0.25, 0.25],
   'cover.flowers': [0, 0.25, 0.45, 0.6, 0.85, 1],
   'cover.undergrowth': [0, 0, 0.42, 0.7, 0.85, 1],
   'cover.lakeThin': [0.5, 0.5, 0.55, 0.62, 0.68, 0.72],
@@ -595,10 +632,15 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // Dust devils on Mars: from High on a phone, one level later than on a desktop.
   'weather.dustDevilCount': [0, 0, 0, 2, 3, D],
   'weather.spindrift': [0, 0, 1, 1, 1, 1],
+  'weather.sandGusts': [0, 0, 0, 1, 1, D],
   // Mars pebbles: High on the reference phone is already over its GPU budget, so none below Cinematic.
   'terrain.marsPebbleReach': [0, 0, 0, 0, 40, 50],
   'terrain.marsPebbleShare': [0, 0, 0, 0, 0.7, 1],
   'terrain.marsPebbleBudget': [0, 0, 0, 0, 1200, 2400],
+  // World arch far view: painted once on every phone level; a phone never redraws a second world each frame.
+  'arch.farView': [0, 0, 0, 0, 0, 0],
+  // And paints it the light way: one sample in a larger picture, 2.6 MB while painting, under a phone's 16 MB.
+  'arch.farPaint': [0, 0, 0, 0, 0, 0],
   'flora.obsidianReach': [50, 60, 80, 110, 140, 170],
   'flora.obsidianBudget': [8000, 14000, 25000, 40000, 70000, 110000],
 }
@@ -810,8 +852,8 @@ export const entryTapPipelines = defineParam<boolean>({
 export const LATE_SHADERS = true
 /**
  * #1477. Shaders of things nobody sees from the landing (finds and pools deep in caves, the thinning edge of far plants and
- * stones) are asked for last under the entry's cover, and the entry does not wait for them. Off, they are asked for during
- * play, one at a time. The owner allowed it on 28 December 2026 within these bounds: nothing visible is ever built in play, a
+ * stones) are asked for last under the entry's cover, and the entry does not wait for them. Off, the covered sweep
+ * includes distant scenery and parked vehicles. During play nothing visible may be built, a
  * warm-up costs at most one skipped refresh (36 ms), and never two in adjacent frames.
  * Read at each entry; ?lateShaders=0 and ?lateShaders=1 decide it for a visit.
  */
@@ -819,6 +861,9 @@ export const entryLateShaders = defineParam<boolean>({
   id: 'gfx.lateShaders', label: 'Build shaders nobody sees at the landing last, without waiting', group: 'Graphics',
   scope: 'client', default: LATE_SHADERS,
 })
+export function useLateShaders(): boolean {
+  return flashSwitches.lateShaders === null ? entryLateShaders.value : flashSwitches.lateShaders === 1
+}
 /** #1477. Metres: things that stand this far from the landing, and are not in the picture there, are prepared last too. Two seconds at the fastest vehicle's 112 m/s. */
 export const entryFarAway = defineParam({
   id: 'gfx.lateFar', label: 'Distance from which unseen things are prepared last (m)', group: 'Graphics',
@@ -1867,6 +1912,8 @@ export interface QualityState {
   /** The pixel ratio drawn now, and the display's own. */
   readonly pixelRatio: number
   readonly devicePixelRatio: number
+  /** A level the player picked that is not applied yet, or null. The settings show this one; what is drawn goes by `level`. */
+  readonly picked?: QualityLevel | null
   /** Every parameter the level owns, in display order. */
   readonly presetIds: readonly string[]
   /** The level's own value for each owned parameter registered so far. */
@@ -1992,7 +2039,7 @@ export class QualityController implements QualitySource {
     return Object.freeze({ visible: this.diagnosticsVisible,
       quality: Object.freeze({...g.settings,level:g.level,rung:g.rung,rungs:g.ladder.length,auto:g.auto,targetFps:Math.round(1000/g.targetMs)}),
       levelPinned:g.levelPinned,qualityReason:this.lastReason,qualityChanges:g.changes,qualityLevelChanges:this.levelChangeCount,
-      history:this.history.history,recommendation:this.history.recommendation,
+      history:this.history.history,recommendation:this.picked === null ? this.history.recommendation : null,
       displayHz: g.displayMs ? Math.round(1000 / g.displayMs) : null,
       pipelines:this.history.pipelines,longFrames:this.history.longFrames,bots:this.botsNow(),
       environment:Object.freeze(this.environment?.() ?? {backend:'initializing',adapter:null,memoryGB:null,maxTextureSize:null,fallbackReason:null,deviceLost:null}) })
@@ -2042,7 +2089,7 @@ export class QualityController implements QualitySource {
       const g = this.governor
       this.state = Object.freeze({ level: g.level, name: LEVELS[g.level].name, auto: g.auto, pinned: g.levelPinned, rung: g.rung, rungs: g.ladder.length,
         easing: g.easing ? g.settings.kind as RungKind : null, boosted: g.boosted, frameCap: frameCapHz(), ceiling: Math.min(this.capability.ceiling, this.crashCap) as QualityLevel, postTier: this.postTier,
-        resolution: g.resolution, pixelRatio: g.settings.pixelRatio, devicePixelRatio: g.devicePixelRatio,
+        resolution: g.resolution, pixelRatio: g.settings.pixelRatio, devicePixelRatio: g.devicePixelRatio, picked: this.picked,
         presetIds: PRESET_IDS, preset: Object.freeze(presetFor(g.level)), overrides: Object.freeze({ ...this.overrides }) })
     }
     return this.state
@@ -2224,8 +2271,11 @@ export class QualityController implements QualitySource {
       this.apply('player')
     })
   }
-  stepUp(): boolean { if (this.governor.level >= 5) return false; this.setLevel(this.governor.level + 1); return true }
-  stepDown(): boolean { if (this.governor.level <= 0) return false; this.setLevel(this.governor.level - 1); return true }
+  /** Kept by a crossing between worlds until the far world is on show (#993, `keepPicks`). */
+  private picked: QualityLevel | null = null
+  showPick(level: QualityLevel | null): void { this.picked = level; this.publishQuality(); this.publishPerformance() }
+  stepUp(): boolean { const level = this.picked ?? this.governor.level; if (level >= 5) return false; this.setLevel(level + 1); return true }
+  stepDown(): boolean { const level = this.picked ?? this.governor.level; if (level <= 0) return false; this.setLevel(level - 1); return true }
   setAuto(on: boolean) {
     if (this.disposed) return
     this.write(autoQuality.def.id, on)

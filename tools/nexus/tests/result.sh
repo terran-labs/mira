@@ -14,6 +14,7 @@ printf '\n> mira@0.0.1 typecheck\n> tsc --noEmit\n\n' > "$L-typecheck.log"
 { printf 'ℹ tests 437\nℹ suites 30\nℹ pass 437\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 9000\n'
   for i in $(seq 1 120); do echo "noise line $i"; done
   printf '...............................\n----------------------------------------------------------------------\nRan 31 tests in 13.895s\n\nOK\n..\nRan 2 tests in 0.000s\n\nOK (skipped=1)\n'; } > "$L-tools.log"
+printf '{"filesScanned":300,"thresholdMs":60000,"findings":[]}\n' > "$L-timeouts.json"
 python3 -I "$SRC/nexus-result.py" "$A" PASS 0 0 0 "$L" 75 | tee "$H/out.txt"
 R="$H/mira-queue/suites/suite-$A.json"
 check() { node --input-type=module -e '
@@ -32,6 +33,7 @@ ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; FAILED=1; fi; }
 FAILED=0
 ok "the result is written where the release instructions say" '[ -f "$R" ] && grep -q "NEXUS SUITE RESULT $R" "$H/out.txt"'
 ok "the result names the whole vitest log" 'grep -q "\"vitestLog\": \"$L-vitest.log\"" "$R"'
+ok "the result carries shortTimeouts from the companion json" 'grep -q "\"shortTimeouts\"" "$R"'
 ok "a pass for the exact commit is accepted, with its counts" '[[ "$OK" == "ACCEPTED typecheck=0 errors; unit-suite=files 300/300, tests 896/900, 4 skipped; tool-tests=node 437/437, python 2/2 " ]]'
 ok "the same result is refused for another commit" '[[ "$OTHER" == REFUSED*"it is for commit"* ]]'
 ok "a failed suite is refused" '[[ "$BAD" == REFUSED*"its verdict is FAIL"*"2 failed tests"* ]]'

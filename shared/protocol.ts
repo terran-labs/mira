@@ -10,6 +10,7 @@
  *
  * No browser or Node dependencies: the client, the Node server and the Worker share it.
  */
+import type { CloudRecord } from './cloudMotion'
 import { MAX_WORLD_VEHICLES, params } from './params'
 import type { ReportReasonId, ReportStatus } from './report'
 import type { BuildHalf, BuildRefusal, WireLift } from './buildState'
@@ -49,6 +50,8 @@ export function cleanHornHz(value: unknown): number | null {
 export function releaseOf(value: string | null | undefined): string | null {
   return value ? (/^v?(\d{1,4}\.\d{1,4}\.\d{1,6})$/.exec(value.trim())?.[1] ?? null) : null
 }
+/** The room sends 'room is full' immediately before this close. */
+export const CLOSE_FULL = 4001
 /** Close code: this player's place was taken over by a newer connection with its secret. */
 export const CLOSE_REPLACED = 4003
 /**
@@ -105,7 +108,7 @@ export function shiftBotOverrides<T>(overrides: Map<number, T>, removed: number)
 export const VEHICLE_KINDS = ['buggy', 'buggy-classic', 'buggy-syn3h', 'jet', 'hovercraft', 'tank', 'cyber', 'omega', 'rey'] as const
 export type WireVehicleKind = (typeof VEHICLE_KINDS)[number]
 /** Player-selectable vehicle kinds usable by bots in a room. */
-export const BOT_VEHICLE_KINDS = ['buggy', 'hovercraft', 'jet'] as const
+export const BOT_VEHICLE_KINDS = ['buggy', 'hovercraft', 'jet', 'cyber'] as const
 export type BotVehicleKind = (typeof BOT_VEHICLE_KINDS)[number]
 export const DEFAULT_COLORS: [string, string] = ['#7a1838', '#e9a6e0']
 /**
@@ -153,7 +156,7 @@ export function cleanVehicleConfig(raw: unknown): number {
 /** Normalize a requested bot vehicle kind to a selectable pool kind, rejecting hidden kinds like tank. */
 export function cleanBotKind(raw: unknown): BotVehicleKind | null {
   if (raw === 'buggy' || raw === 'buggy-syn3h' || raw === 'buggy-classic') return 'buggy'
-  if (raw === 'hovercraft' || raw === 'jet') return raw
+  if (raw === 'hovercraft' || raw === 'jet' || raw === 'cyber') return raw
   return null
 }
 
@@ -828,7 +831,7 @@ export type ClientMessage =
   /** Put the shared world back to defaults (allowed whenever moving a shared slider is). */
   | { type: 'reset' }
   /** Host only: which vehicle bot `id` is, so guests build the same kind (mixed bot fleets). */
-  | { type: 'bot'; id: number; kind: string; traits?: BotTraits }
+  | { type: 'bot'; id: number; kind: string; vcfg?: number; traits?: BotTraits }
   /**
    * The host stopped simulating this bot (fewer bots asked for, quality shedding, a new world):
    * the room drops it now and tells everyone with the usual leave, instead of after
@@ -945,6 +948,8 @@ export type ServerMessage =
       params: Record<string, ParamWireValue>
       game: GameState
       serverTime: number
+      /** Where the room's clouds are (#871): its record, or null while nobody has moved their sliders. Absent from older rooms. */
+      clouds?: CloudRecord | null
       race?: RaceState | null
       /** This room understands a ram reported for a bot (`ram.bot`). Absent from older rooms. */
       botRams?: true
@@ -1013,6 +1018,11 @@ export type ServerMessage =
   /** Player `from` let go of a horn sent with `hold`, `end` ms after it began (#1039). The room sends it for them if they cannot. */
   | { type: 'horn'; from: number; end: number }
   | { type: 'race'; race: RaceState | null }
+  /**
+   * Somebody moved a slider that moves the clouds (#871): where they were at that moment, and what moves them since. Null: by the
+   * plain formula from here on, after a reset whose settings had to come one by one.
+   */
+  | { type: 'clouds'; record: CloudRecord | null }
   /** One part of a half of the room's build for world `w` (#542), at revision `rev`, with each item's number and author. Only to clients whose hello said `buildSync`. */
   | { type: 'build'; h: BuildHalf; w: string; rev: number; i: number; n: number; d: unknown[]; ns: number[]; as: number[] }
   /**

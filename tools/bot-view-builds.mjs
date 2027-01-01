@@ -11,7 +11,8 @@
 // Ultra (16 to 105 m): the level set and settled, bots materialised and parked out of sight
 // 400 m behind the camera, then every render pipeline created from the moment they are parked in
 // view until 120 frames later, each with its material, object and the vehicle it belongs to.
-import { writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 import { serveStable } from './serve-stable.mjs'
 
@@ -108,7 +109,9 @@ try {
     console.log(`${label} level ${level}: ${builds.length} pipelines built bringing ${n} bots (${[...new Set(kinds)].join(', ')}) into view to ${range} m; climb ${climbMs} ms`)
   }
 } catch (e) { out.errors.push(String(e)) } finally {
-  await writeFile(`/tmp/syn3h-queue/bot-view-builds-${label}.json`, JSON.stringify(out, null, 2))
+  const queue = `${tmpdir()}/syn3h-queue`
+  await mkdir(queue, { recursive: true })
+  await writeFile(`${queue}/bot-view-builds-${label}.json`, JSON.stringify(out, null, 2))
   await browser.close(); await app.close()
 }
 console.log(JSON.stringify({ errors: out.errors }))

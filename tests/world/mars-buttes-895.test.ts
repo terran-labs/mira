@@ -130,6 +130,31 @@ it.each(['buried', 'sheltered'])('handles a %s saved buggy on Ares 4 via clearOf
   }
 })
 
+it('keeps all four fitted Mars meshes aligned when the arch removes a prepared butte', () => {
+  applyPlanet('ares', 4, { fresh: true })
+  const data = generateTerrain(4, { ...currentTerrainSettings(), marsButtes: 1 })
+  const sampler = new HeightSampler(data), world = createWorld(3.71)
+  const rocks = new TerrainOutcroppings(new THREE.Scene(), world, sampler, new THREE.PerspectiveCamera(), [mars], true, true)
+  try {
+    const prepared = rocks.prepareSites(data)!
+    const butte = prepared.items.find(it => it.archetype !== 2)!
+    data.worldArch = { pose: { p: [butte.x, butte.y, butte.z], n: [1, 0, 0], up: [0, 1, 0] }, groundY: butte.y, wet: false }
+    const positions = () => rocks.group.children.filter((m): m is OutcropBatch => m instanceof OutcropBatch)
+      .map(m => m.geometry.getAttribute('position').array.slice())
+    rocks.rebuild(prepared)
+    const fitted = positions()
+    expect(fitted).toHaveLength(4)
+    expect(rocks.obstacles().some(it => it.x === butte.x && it.z === butte.z)).toBe(false)
+    rocks.rebuild()
+    const fresh = positions()
+    expect(fresh).toHaveLength(4)
+    fitted.forEach((points, i) => expect(points.length === fresh[i].length && points.every((v, j) => v === fresh[i][j])).toBe(true))
+  } finally {
+    rocks.dispose()
+    world.free()
+  }
+})
+
 it('stops a driven buggy solidly against a Mars butte wall without tunnelling through', () => {
   applyPlanet('ares', 4, { fresh: true })
   const data = generateTerrain(4, { ...currentTerrainSettings(), marsButtes: 1 })
@@ -310,13 +335,19 @@ it('preserves ground heights and lets a rover touch the visible wall at the phon
       expect(batches[0].maxTriangles + (sites.length - 1) * batches[3].maxTriangles).toBeLessThanOrEqual(13_800)
       // A clipmap replacement must release the old ground material.
       const ground = new THREE.MeshStandardNodeMaterial()
+      const originals = batches.map(batch => batch.geometry.getAttribute('normal'))
+      refreshMarsGround(system, ground)
       refreshMarsGround(system, ground)
       for (const batch of batches) {
         expect(batch.material).toBe(ground)
+        expect(batch.geometry.hasAttribute('normal')).toBe(false)
         expect(batch.geometry.getAttribute('insetFrame').count).toBe(batch.geometry.getAttribute('position').count)
       }
       refreshMarsGround(system, null)
-      for (const batch of batches) expect(batch.material).not.toBe(ground)
+      for (const [i, batch] of batches.entries()) {
+        expect(batch.material).not.toBe(ground)
+        expect(batch.geometry.getAttribute('normal')).toBe(originals[i])
+      }
       ground.dispose()
       const grid = buildSolidObstacleGrid({ ...data, trees: new Float32Array() }, true, system.obstacles())
       const terrain = { forEachSolidObstacleNear: grid.forEachNear.bind(grid) } as BotTerrain

@@ -24,6 +24,10 @@ Apply the [shared protocol](../../../ops/PROTOCOL.md) sections 3 and 4 first. On
 3. Pull performance, interface, graphics, physics and feature work.
 4. Pull remaining `factory:ready` issues and tooling debt.
 
+## Fast-Lane Roll-In
+
+On every Phase 1 completion and sweep, compare verified player-visible tips against the served `mira-live` manifest. Roll reviewed work in within 15 minutes, independently of Phase 2 and beta holds. Follow [the swap procedure](../../../ops/PROTOCOL.md#fast-lane-roll-in). Resolve conflicts preserving both changes, typecheck and retest. Never skip a conflicting branch. Before every swap run `node tools/check-mira-live-manifest.mjs` against the current and staged manifests. On failure or genuine incompatibility, keep the current preview intact and escalate to the Coordinator.
+
 ## Required reading by task
 
 - [Designated roles](roles.md) before assigning or switching lanes.

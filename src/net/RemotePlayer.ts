@@ -81,6 +81,12 @@ export class RemotePlayer {
   jumped = false
   /** Local arrival clock (`performance.now()`) of the latest pushed state snapshot. */
   lastPushedAt = -Infinity
+  /**
+   * It came into the world moving (#993) and no physics step has had it yet. Until then it is put
+   * outright where playback has it, so it sets off from there at its own speed: blended toward that
+   * place it would run after it, faster than the car it copies.
+   */
+  arriving = false
   /** Removes this vehicle's effects; call before removing the vehicle. */
   disposeEffects: () => void = () => {}
   private readonly q = new THREE.Quaternion()
@@ -130,6 +136,13 @@ export class RemotePlayer {
       if (above > 0) this.clearance = Math.max(MIN_CLEARANCE, Math.min(this.clearance, above))
     }
     this.buffer.push(p === s.p && !parked ? s : { ...s, p, q, ...(parked ? { said: { p: s.p, q: s.q } } : {}) }, now, sendRate, measure)
+  }
+
+  /** Ask at the copy's height so a tunnel uses its floor, and only lift the copy. */
+  private clearGround(x: number, y: number, z: number): number {
+    if (!this.groundAt) return y
+    const ground = this.groundAt(x, z, y + 1.5)
+    return Number.isFinite(ground) ? Math.max(y, ground + this.clearance) : y
   }
 
   /** Run before the vehicle's own fixed step. */
@@ -187,11 +200,7 @@ export class RemotePlayer {
         this.jumped = true
       }
     }
-    // Never inside a hill: see groundAt. Aircraft, airborne vehicles, and #705 cavern interiors stay at their true floor.
-    if (this.groundAt) {
-      const ground = this.groundAt(px, pz, py + 1.5)
-      if (Number.isFinite(ground)) py = Math.max(py, ground + this.clearance)
-    }
+    py = this.clearGround(px, py, pz)
     const teleported = this.lastEpoch !== -1 && s.epoch !== this.lastEpoch
     this.lastEpoch = s.epoch
     const refX = teleported ? px : cx, refY = teleported ? py : cy, refZ = teleported ? pz : cz
@@ -201,7 +210,7 @@ export class RemotePlayer {
     this.setPhysical(near && this.responding && !this.paused)
 
     const ex = px - cx, ey = py - cy, ez = pz - cz
-    const snap = teleported || ex * ex + ey * ey + ez * ez > SNAP_DISTANCE_SQ
+    const snap = this.arriving || teleported || ex * ex + ey * ey + ez * ez > SNAP_DISTANCE_SQ
     if (snap) {
       scratchPos.x = px; scratchPos.y = py; scratchPos.z = pz
       scratchRot.x = q[0]; scratchRot.y = q[1]; scratchRot.z = q[2]; scratchRot.w = q[3]
@@ -225,7 +234,10 @@ export class RemotePlayer {
       body.setNextKinematicRotation(scratchRot)
       return
     }
-    scratchPos.x = cx + ex * blend; scratchPos.y = cy + ey * blend; scratchPos.z = cz + ez * blend
+    // Both endpoints can clear a ridge while the intermediate position is inside it.
+    scratchPos.x = cx + ex * blend
+    scratchPos.z = cz + ez * blend
+    scratchPos.y = this.clearGround(scratchPos.x, cy + ey * blend, scratchPos.z)
     body.setTranslation(scratchPos, true)
     const r = body.rotation()
     this.q.set(r.x, r.y, r.z, r.w).slerp(this.qt.set(q[0], q[1], q[2], q[3]), blend)

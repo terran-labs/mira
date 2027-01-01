@@ -240,19 +240,31 @@ export function laneDrives(height: (x: number, z: number) => number, { x, z }: {
   const step = 2
   return [-1.2, 1.2].every(side => {
     const on = (k: number) => height(x - dx * k + dz * side, z - dz * k - dx * side)
-    for (let k = 0; k + step <= setback; k += step) if (Math.abs(on(k + step) - on(k)) > MAX_DRIVABLE_RAMP_TAN * step + 0.08) return false
+    let last = on(0)
+    for (let k = step; k <= setback; k += step) {
+      const next = on(k)
+      if (Math.abs(next - last) > MAX_DRIVABLE_RAMP_TAN * step + 0.08) return false
+      last = next
+    }
     return true
   })
 }
 
+const wheelSamples = [[3, 0], [-3, 0], [0, 3], [0, -3], [2, 2], [2, -2], [-2, 2], [-2, -2]]
 /** Whether a vehicle set down here rests as it was placed, on ground about as high as the landing. */
 export function standsLevel(height: (x: number, z: number) => number, { x, z }: { x: number; z: number }, landing: number): boolean {
   const floor = height(x, z)
   if (Math.abs(floor - landing) > 1.5) return false
   // Level where it stands, and no bump or hollow under any wheel.
   if (Math.hypot(height(x + 1, z) - floor, height(x, z + 1) - floor) > 0.1) return false
-  const under = [[3, 0], [-3, 0], [0, 3], [0, -3], [2, 2], [2, -2], [-2, 2], [-2, -2]].map(([u, v]) => height(x + u, z + v))
-  return Math.max(floor, ...under) - Math.min(floor, ...under) < 0.4
+  let low = floor, high = floor
+  for (const [u, v] of wheelSamples) {
+    const h = height(x + u, z + v)
+    low = Math.min(low, h)
+    high = Math.max(high, h)
+    if (!(high - low < 0.4)) return false
+  }
+  return true
 }
 
 /** Fit one candidate on its actual terrain. The caller may try another pose without mutating the heightfield. */

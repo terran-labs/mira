@@ -7,12 +7,12 @@ import './lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { loadavg } from 'node:os';
+import { loadavg, tmpdir } from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { serveStable } from './serve-stable.mjs';
 const run=promisify(execFile), sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const output=process.argv[2]??'/tmp/syn3h-phone-soak',probe=process.argv[3]==='probe';
+const output=process.argv[2]??`${tmpdir()}/syn3h-phone-soak`,probe=process.argv[3]==='probe';
 const iphone={width:390,height:844,userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',memory:4};
 const android={width:412,height:915,userAgent:'Mozilla/5.0 (Linux; Android 14; Pixel 6a) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',memory:4};
 const cases=[{id:'iphone-auto-4x',device:iphone,cpu:4},{id:'android-auto-6x',device:android,cpu:6},{id:'iphone-safe-4x',device:iphone,cpu:4,level:0},{id:'android-webgl-6x',device:android,cpu:6,webgl:true}];

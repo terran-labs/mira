@@ -267,6 +267,8 @@ export interface DeckSpec {
   readonly thickness: number
   readonly yaw?: number
   readonly columns?: number
+  /** Give it the sloped rim to drive on by, however high it stands in its base. Without this only a floor at the base's own level has one. */
+  readonly apron?: boolean
   readonly glowRim?: boolean
   /** Add futuristic stanchion + glowing top rail along exposed elevated deck perimeters. */
   readonly guardRails?: boolean
@@ -288,6 +290,11 @@ export interface RampSpec {
   readonly supportEvery?: number
   /** Explicit entry on uneven terrain, where the toe may sit above the base origin. */
   readonly groundEntry?: boolean
+  /**
+   * Its foot stands on the ground, so its sides go down into it there however high that is in its base. False: it starts
+   * on a floor, so it is never led on down to the ground, however low that floor lies.
+   */
+  readonly terrainFooting?: boolean
   /** This approach already follows the sampled terrain and needs no extra apron or grading. */
   readonly terrainSeated?: boolean
   readonly glowRails?: boolean
@@ -377,6 +384,8 @@ export interface DomeSpec {
   readonly x: number
   readonly y: number
   readonly z: number
+  /** Turn about its own middle (radians), as a player may turn it. */
+  readonly yaw?: number
   readonly radius: number
   /** Geodesic icosahedral frequency (1, 2, or 3). Higher gives finer Buckminster triangles. */
   readonly subdivisions: 1 | 2 | 3
@@ -401,6 +410,8 @@ export interface SpireSpec {
   readonly x: number
   readonly y: number
   readonly z: number
+  /** Turn about its own middle (radians), as a player may turn it. */
+  readonly yaw?: number
   readonly baseRadius: number
   readonly height: number
   readonly fins: number
@@ -409,6 +420,8 @@ export interface SpireSpec {
   readonly orreryRadius?: number
   readonly leanX?: number
   readonly leanZ?: number
+  /** It stands on the ground, so it goes down into it however high it stands in its base. */
+  readonly terrainFooting?: boolean
 }
 
 /**
@@ -501,6 +514,8 @@ export interface OgeeArchSpec {
   readonly lantern?: boolean
   /** Optional slight horseshoe pinch near the springline. */
   readonly horseshoe?: boolean
+  /** It stands on the ground, so its piers go down into it however high it stands in its base. */
+  readonly terrainFooting?: boolean
 }
 
 /** Tall, slender fluted Arabian Nights minaret sky-spire with cantilevered lantern balconies & onion cupola (#546). */
@@ -509,12 +524,16 @@ export interface MinaretSpireSpec {
   readonly x: number
   readonly y: number
   readonly z: number
+  /** Turn about its own middle (radians), as a player may turn it. */
+  readonly yaw?: number
   readonly baseRadius: number
   readonly height: number
   readonly flutes: number
   readonly balconies: number
   readonly haloRings: number
   readonly finialHeight?: number
+  /** It stands on the ground, so it goes down into it however high it stands in its base. */
+  readonly terrainFooting?: boolean
 }
 
 /** Procedural 8-fold or 12-fold Islamic girih geometric star filigree rosette (zero bitmaps, #546). */
@@ -537,6 +556,8 @@ export interface OasisPoolSpec {
   readonly x: number
   readonly y: number
   readonly z: number
+  /** Turn about its own middle (radians), as a player may turn it. */
+  readonly yaw?: number
   readonly radius: number
   readonly sides: 8 | 12
   readonly fountain?: boolean
@@ -594,6 +615,8 @@ export type ArchPrimitive =
   | ShardSpec
 
 export interface SpaceBasePlan {
+  /** The Moon's freestanding banked course uses a continuous ribbon mesh. */
+  readonly perilune?: boolean
   readonly archetype: SpaceBaseArchetypeId
   readonly title: string
   readonly subtitle: string

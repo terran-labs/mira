@@ -1,5 +1,6 @@
 /** tools/heavy.sh node tools/bot-removal-smoke.mjs */
 import './lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
+import { tmpdir } from 'node:os'
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
 import { serveStable } from './serve-stable.mjs';
@@ -26,5 +27,5 @@ try {
  assert.equal(final.bots,4);assert.equal(final.bodies,initial.bodies);assert.equal(final.effects,5);assert.deepEqual(errors,[]);
  console.log('PASS warmed voices with four bots removed and replaced in same turn',JSON.stringify({initial,final,errors}));
  await browser.close();browser=null;
- const smoke=await promisify(execFile)(process.execPath,['tools/smoke.mjs','http://127.0.0.1:5186/','/tmp/syn3h-bot-removal-gate.png'],{maxBuffer:1e6});console.log(smoke.stdout);
-}catch(error){console.error('Browser diagnostics',JSON.stringify({errors,url:page?.url(),state:await page?.evaluate(()=>({fatal:document.querySelector('#fatal')?.textContent,hasGame:!!window.mira,net:window.miraNet?.connected,playing:window.mira?.shell.playing})).catch(()=>null)}));await page?.screenshot({path:'/tmp/syn3h-bot-removal-failure.png'}).catch(()=>{});throw error;}finally{await browser?.close();await vite.close();await room.close();}
+ const smoke=await promisify(execFile)(process.execPath,['tools/smoke.mjs','http://127.0.0.1:5186/',`${tmpdir()}/syn3h-bot-removal-gate.png`],{maxBuffer:1e6});console.log(smoke.stdout);
+}catch(error){console.error('Browser diagnostics',JSON.stringify({errors,url:page?.url(),state:await page?.evaluate(()=>({fatal:document.querySelector('#fatal')?.textContent,hasGame:!!window.mira,net:window.miraNet?.connected,playing:window.mira?.shell.playing})).catch(()=>null)}));await page?.screenshot({path:`${tmpdir()}/syn3h-bot-removal-failure.png`}).catch(()=>{});throw error;}finally{await browser?.close();await vite.close();await room.close();}

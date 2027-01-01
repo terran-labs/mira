@@ -4,6 +4,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { tmpdir } from 'node:os'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
@@ -110,6 +111,7 @@ async function fixtureChild(scenario) {
     }, { context })
   }
   const modules = {
+    'node:os': moduleFrom({ tmpdir }),
     'node:crypto': moduleFrom({ randomBytes: () => Buffer.from('010203040506', 'hex') }),
     'node:path': moduleFrom({ isAbsolute: path.isAbsolute, join: path.join }),
     'node:fs': moduleFrom({
@@ -142,9 +144,9 @@ async function fixtureChild(scenario) {
   process.stdout.write(JSON.stringify({ exitCode, output, writes, launches, closes, evaluations, mkdirCalls, thrown }))
 }
 
-function run(scenario) {
+function run(scenario, env = process.env) {
   const child = spawnSync(process.execPath, ['--experimental-vm-modules', fileURLToPath(import.meta.url), '--fixture-child', scenario], {
-    encoding: 'utf8', timeout: 120_000, maxBuffer: 1024 * 1024,
+    env, encoding: 'utf8', timeout: 120_000, maxBuffer: 1024 * 1024,
   })
   assert.equal(child.error, undefined, `child failed: ${child.error}`)
   assert.equal(child.status, 0, child.stderr)
@@ -166,7 +168,9 @@ if (childMode) {
     assert.equal(hasOK(r), true)
   })
   test('default uses original marker/exit without collector evaluation or evidence output', () => {
-    const r = run('default')
+    const scratch = path.join(tmpdir(), 'smoke scratch')
+    const r = run('default', { ...process.env, TMPDIR: scratch + '/' })
+    assert.ok(r.output.includes('NET SMOKE OK, screenshot ' + path.join(scratch, 'syn3h-net-smoke.png')), r.thrown)
     assert.equal(r.exitCode, 0); assert.equal(hasOK(r), true)
     assert.equal(r.evaluations, 0); assert.equal(r.mkdirCalls, 0); assert.equal(r.writes.length, 0)
     assert.equal(r.closes, r.launches); assert.ok(r.launches >= 1); assert.equal(r.output.some(l => l.startsWith('SHOT EVIDENCE ACCEPTANCE')), false)

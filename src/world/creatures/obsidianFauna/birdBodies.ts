@@ -1,3 +1,4 @@
+import { buildResident, nearArrival } from '../residentBuild'
 import * as T from 'three/webgpu'
 import { attribute, cameraPosition, fract, normalView, positionViewDirection, positionWorld, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
@@ -25,8 +26,8 @@ import { joint, randomStream, scenery } from '../worldFauna/sculpt'
 import { passing } from './birdTraffic'
 import { perchOf, ROOSTS, type GlassBank } from './glassBank'
 import { GLIDER_SIZE, gliderFrame } from './glassFlight'
-import { emberling } from './models/emberling'
-import { glasswing, glasswingOrder } from './models/glasswing'
+import { emberlingSteps } from './models/emberling'
+import { glasswingOrder, glasswingSteps } from './models/glasswing'
 import { newEmberlingFrame } from './pack'
 
 export function birdFrames(plan: CreaturePlan, bank: GlassBank) {
@@ -113,14 +114,33 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
     yield pane
   }
   const away = (eye:{x:number; z:number}) => wrapDistance(bank.x,bank.z,eye.x,eye.z,data.size)-BANK_REACH
-  const far = new FarGroup('Fire glass birds',warm,away,eye => away(eye) < 160*faunaRange.value,'there')
-  const cover = { precompileMeshes:warm, precompileQualityMeshes:warm, farGroups:() => [far], dispose() {} }
+  // Keep the full bank margin for flight and walking. On phones the
+  // outermost wing disappears well inside the desktop staging radius.
+  const wingRange = mobile ? 92 : 150
+  const drawReach = () => (mobile ? wingRange : 160)*faunaRange.value
+  const nearBank = () => nearArrival(game, away, drawReach())
+  // The herd already asks for the coat and ground shade. Discover their
+  // other wearers under cover too. Only silk belongs to this bank alone.
+  const far = new FarGroup('Fire glass birds',() => [pane],away,eye => away(eye) < drawReach(),'there',undefined,
+    { inSight: nearBank, sight: drawReach })
+  const bodies = new LateJob(build())
+  const cover = {
+    precompileMeshes:warm,
+    precompileQualityMeshes:warm,
+    farGroups:() => [far],
+    async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
+      if (!bodies.done && nearBank()) await bodies.covered(yieldFrame,'Building Fire glass birds',4)
+    },
+    prepareWorldCapture() {
+      if (!bodies.done && nearBank()) bodies.now()
+    },
+    dispose() {},
+  }
   game.add(cover,'Fire glass bird warm-up')
   let requested = false
   // Shell can run just the apply callback during a transition. Only an
   // actual draw sets `drawn`. Until then another quality pass may be needed.
   const applied = () => { requested = false }
-  const bodies = new LateJob(build())
   function* build(): Generator<SliceStep,void> {
     const coat = (i:number) => ({ mobile,palette,batch,random:randomStream(data.seed ^ (0x3e61+i*0x9e3)) })
     yield
@@ -128,7 +148,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
     for (const [i,{member,body,frame}] of frames.walkers.entries()) {
       const root = joint(top,'Emberling '+(i+1))
       root.scale.setScalar(member.spec.scale)
-      const model = emberling(coat(i),root,member.spec.species.legs,trunkHeight(member),i)
+      const model = yield* emberlingSteps(coat(i),root,member.spec.species.legs,trunkHeight(member),i)
       model.rig.tread = ground
       fits.push(() => {
         const rest = newEmberlingFrame().look
@@ -147,7 +167,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
     for (const [i,f] of frames.wings.entries()) {
       const root = joint(top,'Glasswing '+(i+1))
       root.scale.setScalar(GLIDER_SIZE)
-      const model = glasswing(coat(i+8),root,i)
+      const model = yield* glasswingSteps(coat(i+8),root,i)
       fits.push(() => {
         const rest = gliderFrame().pose
         const folded = batch.fitEllipsoid(root,[() => model.pose(rest,0)],.04)!
@@ -176,8 +196,10 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
         films.push({mesh,root:owner.root,order:glasswingOrder(mesh.geometry)})
         // Detached skins keep a matrix at the origin. All roosts and flight paths are above the water.
         registerAcrossWater(mesh,'above')
+        yield
       } else lamps.set(owner.root,mesh.skeleton.bones[0])
     }
+    yield
     guards = guardBodies(game,citizens,data.size,mobile)
     markStaticCurveTree(top)
   }
@@ -200,10 +222,10 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
       requested = true
       game.quality.preparePostChange('Preparing glass wings',applied)
     }
-    if (!bodies.done) {
-      if (game.worldInView) void bodies.sliced()
-      return
+    if (!bodies.done && game.worldInView) {
+      buildResident(bodies, game, away, camera.position, drawReach(), { canDraw: open })
     }
+    if (!bodies.done) return
     if (!guards || !coats.drawn || !open) return hide()
     const eye = camera.position
     top.position.set(nearestImage(bank.x,eye.x,data.size)-bank.x,0,nearestImage(bank.z,eye.z,data.size)-bank.z)
@@ -221,7 +243,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
       const {root,flyer} = bird
       const d = view.distanceToSquared(root.position)
       const near = (mobile ? 4.6 : 7)*range*(flyer ? 1.9 : 1)
-      root.visible = visible && d < ((mobile ? 92 : 150)*range*(flyer ? 1 : .55))**2
+      root.visible = visible && d < (wingRange*range*(flyer ? 1 : .55))**2
       if (root.visible) bird.light(dt)
       root.userData.level = d < near*near ? 0 : d < (near*(faunaDetail.value ? 4 : 2.8))**2 ? 1 : 2
     }

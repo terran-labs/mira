@@ -8,9 +8,10 @@
  * pixel spans a quarter of its wavelength, so far water never shimmers.
  *
  * Calm water gets them whole; rivers some; the open sea less as its wind rises, keeping its swell.
- * A few ALU a pixel, desktop water only (surface.ts); phones draw mobileSea.ts.
+ * Mobile oceans share the desktop wavelengths and reuse the foam noise to bend the crests.
  */
-import { Fn, cos, float, sin, smoothstep, vec2 } from 'three/tsl'
+import { Fn, cos, dot, float, sin, smoothstep, vec2, vec3 } from 'three/tsl'
+import type { Node } from 'three/webgpu'
 import { defineParam } from '../../../shared/params'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -34,7 +35,7 @@ export const CAPILLARY_OCTAVES: readonly CapillaryOctave[] = [
   { wavelength: 1.1, slope: 0.11, turn: 0.08 },
 ]
 /**
- * The phone's share (mobileSea.ts): two gentle wave trains crossing obliquely at an irrational
+ * Calm lakes on phones (mobileSea.ts): two gentle wave trains crossing obliquely at an irrational
  * wavelength ratio, so they cross-hatch into broken shimmer. A single octave is regular, and the
  * calm lake's reflection normal amplifies its slope about twofold: alone (1.1 m, then 0.45 m at
  * 0.1 and at 0.04) it drew evenly spaced horizontal bars across the lake on Phone Medium.
@@ -43,6 +44,32 @@ export const MOBILE_CAPILLARY_OCTAVES: readonly CapillaryOctave[] = [
   { wavelength: 0.41, slope: 0.032, turn: 0.42 },
   { wavelength: 0.73, slope: 0.028, turn: -0.54 },
 ]
+
+// Pack the three desktop trains along and across the wind at shader construction.
+// Round coefficients before emitting WGSL to keep the phone shader compact.
+const pack = (value: (o: CapillaryOctave, k: number) => number) => {
+  const lane = (o: CapillaryOctave) => Number(value(o, 2 * Math.PI / o.wavelength).toFixed(4))
+  return vec3(lane(CAPILLARY_OCTAVES[0]), lane(CAPILLARY_OCTAVES[1]), lane(CAPILLARY_OCTAVES[2]))
+}
+const MIN_PIXELS = 4
+export const MOBILE_CAPILLARY_MAX_FOOTPRINT = Math.max(...CAPILLARY_OCTAVES.map(o => o.wavelength)) / MIN_PIXELS
+
+// Deep-water dispersion with surface tension shared by both surface paths.
+const angularFrequency = (k: number) => Math.sqrt(9.81 * k + (0.074 / 1000) * k * k * k)
+
+/** Ocean slopes in wind coordinates. Only the near, air-facing surface evaluates these. */
+export function mobileOceanSlope(
+  along: Node<'float'>, across: Node<'float'>, clock: Node<'float'>,
+  noise: Node<'float'>, invFootprint: Node<'float'>, gain: Node<'float'>,
+) {
+  const phase = pack((o, k) => k * Math.cos(o.turn)).mul(along)
+    .add(pack((o, k) => k * Math.sin(o.turn)).mul(across))
+    .sub(pack((_, k) => angularFrequency(k)).mul(clock))
+    .add(vec3(10, -8, 5).mul(noise))
+  const keep = smoothstep(vec3(MIN_PIXELS), vec3(8), pack(o => o.wavelength).mul(invFootprint))
+  const wave = cos(phase).mul(keep).mul(gain).toConst()
+  return vec2(dot(wave, pack(o => o.slope * Math.cos(o.turn))), dot(wave, pack(o => o.slope * Math.sin(o.turn))))
+}
 
 /**
  * The capillary slope (d height / dx, d height / dz) at world `xz`, for a wind toward `wind`
@@ -59,8 +86,7 @@ export function capillarySlope(xz: N, wind: N, time: N, footprint: N, calm: N, g
     const c = Math.cos(turn), s = Math.sin(turn)
     const dir = vec2(wind.x.mul(c).sub(wind.y.mul(s)), wind.x.mul(s).add(wind.y.mul(c))).toVar()
     const k = (2 * Math.PI) / wavelength
-    // Deep-water dispersion with surface tension: capillaries run a little faster than gravity waves.
-    const omega = Math.sqrt(9.81 * k + (0.074 / 1000) * k * k * k)
+    const omega = angularFrequency(k)
     const along = xz.x.mul(dir.x).add(xz.y.mul(dir.y))
     const across = xz.y.mul(dir.x).sub(xz.x.mul(dir.y))
     const bend = sin(across.mul(k * 0.13).add(along.mul(k * 0.021))).mul(2.3)

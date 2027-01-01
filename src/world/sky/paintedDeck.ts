@@ -34,6 +34,7 @@
  * module-private values in cloudStrata.ts. Once that file exports them, import them here.
  * tests/sky/painted-deck.test.ts fails if a mirrored number drifts in the meantime.
  */
+import { iceLight } from './glacialOrbitNodes'
 import { Vector2, Vector3, Vector4 } from 'three/webgpu'
 import {
   Fn, If, Loop, abs, acos, clamp, dot, exp, float, int, inverseSqrt, length, max, min, mix, pow, renderGroup,
@@ -734,7 +735,7 @@ export function createPaintedDeck(): PaintedDeck {
       const b = relY.mul(direction.y).toVar()
       const deckTop = base.add(thickness.mul(float(1).add(spread.mul(TOWER_RISE)))).toVar()
       const orbitBlend = cloudOrbitBlend(origin.y, deckTop, invR).toVar()
-      const visibility = float(cloudVisibilityNode(fromGround, fromSpace, origin.y, cirrusAltitude)).toVar()
+      const visibility = float(cloudVisibilityNode(fromGround, fromSpace, origin.y, cirrusAltitude).mul(iceLight.x.oneMinus())).toVar()
       // The march stops where the planet's body is in the way, and at its own reach (cloudOrbit.ts).
       const stop = cloudDeckRayLimit(float(1e9), origin.y, deckTop, invR).toVar()
       If(curved.and(direction.y.lessThan(0)), () => {

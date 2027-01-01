@@ -70,6 +70,11 @@ it('keeps the same in-world ephemeris after hiding the Mars lobby globe', () => 
     }
     enterMars(worlds)
     enterMars(worlds.filter(world => world.id !== 'ares'))
+    const actual = sky.mock.calls[0][0]
+    const paths = celestialSystem(actual).paths
+    const order = actual.map((body, i) => ({ id: body.id, path: paths[i] }))
+      .filter(({ path }) => path.parent === undefined).sort((a, b) => a.path.orbit - b.path.orbit)
+    expect(order.map(p => p.id)).toEqual(['volcanic', 'desert', 'ares', 'swamp', 'archipelago', 'alpine', 'ice'])
     expect(sky.mock.calls).toHaveLength(2)
     expect(sky.mock.calls[1]).toEqual(sky.mock.calls[0])
   } finally {
@@ -301,7 +306,7 @@ describe('the resonant chain', () => {
     const on = primaries(orbitalPaths(bodies, true))
     expect(on.map(x => x.id)).toEqual(off.map(x => x.id))
     const turns = on.map(x => x.p.turns!)
-    expect(turns).toEqual([40, 25, 17, 12, 9, 7, 5, 4, 3])
+    expect(turns).toEqual([46, 28, 19, 13, 10, 8, 6, 4, 3])
     for (const t of turns) expect(Number.isInteger(t) && t > 0).toBe(true)
     const outer = on[on.length - 1].p
     // The outer orbit is the one the spacing gave, so the framing and the far edge do not move.
@@ -376,8 +381,8 @@ describe('the resonant chain', () => {
     }
     // Periods of 2:1 and 2:1 give Laplace's own angle, Io's, Europa's and Ganymede's: L1 - 3 L2 + 2 L3.
     expect(laplaceTriple([4, 2, 1], 0)).toEqual([1, -3, 2])
-    // The outer three of the shipped chain (5, 4 and 3 turns: 5:4 and 4:3) hold L1 - 2 L2 + L3, four times over.
-    expect(laplaceTriple(turns, turns.length - 3)).toEqual([4, -8, 4])
+    // With Alpine next to Glacial the outer three make six, four and three turns.
+    expect(laplaceTriple(turns, turns.length - 3)).toEqual([2, -6, 4])
     // The chain before Ares IV ended 6, 4, 3 (3:2 and 4:3): twice Laplace's own form.
     expect(laplaceTriple([41, 24, 16, 11, 8, 6, 4, 3], 5)).toEqual([2, -6, 4])
     for (const time of [0, 0.123, 0.5, 0.987, 41.25]) for (const angle of laplaceAngles(turns, phases, time)) expect(angle).toBeCloseTo(0.5, 6)

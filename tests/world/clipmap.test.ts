@@ -3,7 +3,11 @@ import { Mesh, MeshBasicMaterial, Vector3 } from 'three/webgpu'
 import { clipmapSpacing, terrainClipmap } from '../../shared/previewParams'
 import { adaptiveTerrainDetail, params, terrainLodBias, terrainLodMaxStep, terrainLodRadius } from '../../shared/params'
 import { TERRAIN_LOD_RADII } from '../../shared/terrainLod'
+import { presetCell } from '../../src/core/quality'
+import { PLANETS } from '../../src/world/planetRecipes'
+import { rtinDrawn, rtinOn } from '../../src/world/terrain/rtin/rtinParams'
 import { createClipmapLattice } from '../../src/world/terrain/clipmapLattice'
+import { reliefHarmonics, reliefProfile } from '../../src/world/terrain/clipmapMicro'
 import { createClipmap } from '../../src/world/terrain/clipmap'
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
 import { RING_RADIUS as R, ClipmapCutover, ringHole, ringVertex, ringVertexInto, snapRing } from '../../src/world/terrain/clipmapGrid'
@@ -55,6 +59,9 @@ it('keeps the drivable surface within a centimetre through moving fine-ring tran
       params.set(clipmapSpacing.def.id, spacing)
       for (const cx of [-255.99, -33.1, 0.01, 255.99, 512.33]) {
         meshes.updateLod(new Vector3(cx,4,1.2))
+        // A light on a lattice point must see the same surface as a point just inside its triangle.
+        const gridX = Math.round(cx / spacing) * spacing
+        expect(meshes.heightAt(gridX, 0)).toBeCloseTo(meshes.heightAt(gridX + 1e-7, 1e-7), 5)
         for (let offset = -22.3; offset < 23; offset += 0.47) {
           const x = cx+offset, z = offset*0.79
           const y = meshes.heightAt(x,z)
@@ -69,6 +76,68 @@ it('keeps the drivable surface within a centimetre through moving fine-ring tran
   } finally {
     params.set(clipmapSpacing.def.id, previous)
     meshes.dispose()
+    material.dispose()
+  }
+})
+
+it('meets across every drawn ring edge, including steep and wrapped ground (#1686)', () => {
+  // Exercise the actual triangle sampler from opposite sides. Alternating ridges and gentle
+  // slopes test both clamps on the same boundary, without generating whole planets.
+  const controls = [adaptiveTerrainDetail, clipmapSpacing, terrainLodRadius, terrainLodBias, rtinOn]
+  const previous = controls.map(p => p.value), ready = rtinDrawn.ready
+  const profiles = new Map<string, [number, number]>()
+  for (const device of ['mobile', 'desktop'] as const) for (const level of [0, 1, 2, 3, 4, 5] as const) {
+    const step = Number(presetCell('terrain.clipmapSpacing', level, device))
+    const radius = Number(presetCell('terrain.lodRadius', level, device))
+    profiles.set(`${step}/${radius}`, [step, radius])
+  }
+  const material = new MeshBasicMaterial()
+  let ms = 0
+  try {
+    params.set(adaptiveTerrainDetail.def.id, true)
+    params.set(rtinOn.def.id, 1)
+    rtinDrawn.ready = true
+    for (const cell of [2, 4]) {
+      const size = 1024, n = size / cell + 1
+      const wave = Array.from({ length: n }, (_, i) => Math.sin(i * Math.PI / 8))
+      const heights = Float32Array.from({ length: n*n }, (_, i) => 24 + 6 * cell * wave[i%n] * wave[Math.floor(i/n)])
+      const data = { size, resolution: n, cell, heights, roadDist: new Float32Array(n*n).fill(100),
+        volcanic: new Float32Array(n*n) } as TerrainData
+      const field = new ClipmapField(), ground = createClipmap(data, material, field, () => ms)
+      try {
+        for (const { id, values } of PLANETS) {
+          const look = Number(values['terrain.look'])
+          field.profile.value.fromArray(reliefProfile(look, size))
+          field.harmonics.value.fromArray(reliefHarmonics(look))
+          const eye = new Vector3(-size/2 + look - 4.01, 20, size/2 - look * 1.5 + 0.01)
+          for (const [step, radius] of profiles.values()) {
+            params.set(clipmapSpacing.def.id, step)
+            params.set(terrainLodRadius.def.id, radius)
+            params.set(terrainLodBias.def.id, look % 2 ? 2 : 0.5)
+            for (let i = 0; i < 50; i++) { ms += 50; ground.updateLod(eye) }
+            expect(ground.group.userData.radius).toBe(radius)
+            let worst = 0
+            for (const mesh of ground.group.children) {
+              if (!mesh.visible) continue
+              const s = mesh.scale.x, r = radius*s, { x, z } = mesh.position
+              // The terminal ring ends at exact heightfield nodes. Far chunks cover the
+              // boundary from below, so check the unlowered reference there, not the sink.
+              const delta = 1e-6
+              for (let k = -radius; k <= radius; k++) for (const sign of [-1, 1]) {
+                const a = x + sign*r, b = z + sign*r, u = x + k*s, v = z + k*s
+                const dx = ground.heightAt(a - delta, v) - ground.heightAt(a + delta, v)
+                const dz = ground.heightAt(u, b - delta) - ground.heightAt(u, b + delta)
+                worst = Math.max(worst, Math.abs(dx), Math.abs(dz))
+              }
+            }
+            expect(worst, `${id} cell=${cell} step=${step} radius=${radius}`).toBeLessThan(0.0001)
+          }
+        }
+      } finally { ground.dispose() }
+    }
+  } finally {
+    rtinDrawn.ready = ready
+    controls.forEach((p, i) => params.set(p.def.id, previous[i]))
     material.dispose()
   }
 })

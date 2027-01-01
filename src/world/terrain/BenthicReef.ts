@@ -28,6 +28,7 @@ import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { qualityLevel, resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
+import { drain, type SliceStep } from '../../core/sliced'
 import { applyCurve, batchCurvePivot, horizonState, markStaticCurveTree } from '../curve'
 import { registerPrePassSkip } from '../../core/prePassSkip'
 import { seaLevel, seaSettled } from '../seaLevel'
@@ -35,11 +36,12 @@ import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurfa
 import { waterClarity, waterSeaFrozen } from '../water/params'
 import { CRYSTAL, crystalGlow, crystalOpacityNode, exciteBioGlow, mineralGlow, polypGlow, wakeFlare } from './bioGlow'
 import { emitFaunaFlash } from '../water/AbyssalFauna'
+import { type GroundTiles, sameValue } from './groundTiles'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 import { hasMarsOceans, worldSeaKind } from './settings'
 import { isFreshwaterWorld } from './worldTraits'
-import { BENTHIC_KIND_COUNT, BENTHIC_STRIDE, benthicSoft, benthicSolid, worldReefLayout, type BenthicCollider, type BenthicLayout } from './benthic'
+import { BENTHIC_KIND_COUNT, BENTHIC_STRIDE, benthicSoft, benthicSolid, worldReefLayout, worldReefLayoutSteps, type BenthicCollider, type BenthicLayout } from './benthic'
 import { BED, REEF_KIND, buildReefShape, reefKindFamily, type ReefFamily, type SolidMesh } from './reefShapes'
 import { chassisGap } from './sceneryContact'
 import { shaftContact, type ShaftForce } from './seaShaft'
@@ -745,6 +747,9 @@ export function createOpaqueStoneMaterial(opts: {
   applyCurve(mat, 'instance')
   return mat
 }
+/** The settings a reef's forms are chosen by when it is planted. How many of them are drawn follows the graphics level by itself (applyQuality). */
+const plantedWith = (): string => [scenerySpringPhysics.value, plantChainContact.value, crystalTranslucency.value, waterChimneyContact.value].map(v => Number(v) > 0).join()
+
 export class BenthicReef implements System {
   /** `world.scenerySpringPhysics`: on, soft growth drags gently at a vehicle passing through. */
   private brushEnabled = false
@@ -828,6 +833,8 @@ export class BenthicReef implements System {
   private builtSeaKind = -1
   private builtSeaFrozen = false
   private chimneyContact = false
+  /** The settings this reef was planted with, apart from the sea's (plantedWith). */
+  private planted = ''
   private activeQuality = -1
   private activeMobile = false
   private drawDistance = 260
@@ -1013,6 +1020,8 @@ export class BenthicReef implements System {
     for (const g of this.geometries.values()) g.dispose()
     this.geometries.clear()
     this.shapes.clear()
+    this.chains.clear()
+    this.softReach.clear()
   }
 
   /** How far out from its axis a soft kind's growth reaches at unit girth, from its drawn shape. */
@@ -1101,25 +1110,47 @@ export class BenthicReef implements System {
    * that is not a number, issue 419) had the two call each other until the stack ran out.
    */
   private rebuilding = false
-  rebuild(): void {
+  /** `changed`: the ground that moved since the last one, in the same world. Then the reef stays, unless the stroke moved something of it (#542). */
+  rebuild(changed?: GroundTiles | null): void {
     if (this.disposed || this.rebuilding) return
+    if (changed && this.built && this.stands()) return
     this.rebuilding = true
-    try { this.plant() } finally { this.rebuilding = false }
+    try { drain(this.plantSteps()) } finally { this.rebuilding = false; this.built = true }
   }
 
-  private plant(): void {
+  private stands(): boolean {
+    const was = this.layout, sea = seaLevel(), frozen = waterSeaFrozen.value
+    if (!was || !Object.is(sea, this.builtSea) || worldSeaKind.value !== this.builtSeaKind || frozen !== this.builtSeaFrozen || this.planted !== plantedWith()) return false
+    const next = worldReefLayout(this.sampler.data, sea, frozen)
+    // `from` is missing in a world nobody has shaped: every formation is then in its own place.
+    if (next.shapeSeed !== was.shapeSeed || next.look !== was.look || !sameValue(was.instances, next.instances) || !sameValue(was.colliders, next.colliders)) return false
+    for (let i = next.instances.length / BENTHIC_STRIDE; i-- > 0;) if ((was.from?.[i] ?? i) !== (next.from?.[i] ?? i)) return false
+    this.layout = next
+    this.colliderSpecs = next.colliders
+    return true
+  }
+
+  /**
+   * The first planting, a piece at a time, before an entry needs it (ProceduralTerrain.aheadSteps).
+   * Stopped halfway it leaves `built` false, so update() clears what there is and plants anew.
+   */
+  *aheadSteps(): Generator<SliceStep, void> {
+    const job = this.plantSteps()
+    while (!this.built && !this.disposed && !job.next().done) yield
+  }
+
+  private *plantSteps(): Generator<SliceStep, void> {
     this.clear()
+    this.planted = plantedWith()
     this.brushEnabled = scenerySpringPhysics.value > 0
     this.translucent = crystalTranslucency.value > 0
     this.chimneyContact = waterChimneyContact.value > 0
-    this.softReach.clear()
-    this.chains.clear()
     const data = this.sampler.data
     const qLevel = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
     const sea = seaLevel()
     const kind = worldSeaKind.value as number
     const frozen = waterSeaFrozen.value
-    this.built = true
+    this.built = false
     this.builtSea = sea
     this.builtSeaKind = kind
     this.builtSeaFrozen = frozen
@@ -1127,16 +1158,19 @@ export class BenthicReef implements System {
 
     if (data.settings.dry > 0 || kind !== 1) {
       this.group.visible = false
+      this.built = true
       return
     }
 
-    const layout = worldReefLayout(data, sea, frozen)
+    const layout = yield* worldReefLayoutSteps(data, sea, frozen)
+    yield
     this.layout = layout
     this.useShapeSeed(layout.shapeSeed, layout.look)
     const inst = layout.instances
     const fullTotal = inst.length / BENTHIC_STRIDE
     if (!fullTotal) {
       this.group.visible = false
+      this.built = true
       return
     }
 
@@ -1161,11 +1195,15 @@ export class BenthicReef implements System {
     const sc = new THREE.Vector3()
     const tint = new THREE.Color()
 
-    buckets.forEach((list, b) => {
-      if (!list.length) return
+    for (let b = 0; b < buckets.length; b++) {
+      const list = buckets[b]
+      if (!list.length) continue
       const kindIdx = b % BENTHIC_KIND_COUNT
       const family = reefKindFamily(kindIdx)
-      if (family === 'fungal') return
+      if (family === 'fungal') continue
+      yield
+      // A kind's shape is made the first time it is met: a piece of its own.
+      if (!this.shapes.has(kindIdx)) { this.shapeFor(kindIdx); yield }
       const isRock = family === 'rock'
       // Solid formations first: thinning the growth for a weaker device never hides something
       // a vehicle can hit.
@@ -1264,7 +1302,8 @@ export class BenthicReef implements System {
         this.patches.push({ mesh: spires, fullCount: list.length, solidCount, family: 'crystal', maxY, sx: sphere.center.x, sy: sphere.center.y, sz: sphere.center.z, sr: sphere.radius })
         this.group.add(spires)
       }
-    })
+    }
+    yield
 
     // Solid formations share the draw transform. Chimney walls use a shell so their
     // mouths and gaps remain open. Other formations keep their separate convex wraps.
@@ -1293,7 +1332,10 @@ export class BenthicReef implements System {
     }
     this.applyQuality(qLevel)
     markStaticCurveTree(this.group)
-    this.update()
+    this.built = true
+    const within = this.rebuilding
+    this.rebuilding = true
+    try { this.update() } finally { this.rebuilding = within }
   }
 
   private applyQuality(qLevel: number): void {

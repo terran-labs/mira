@@ -27,6 +27,7 @@
  *
  * No textures are downloaded. Everything adjustable is on the registry (params.ts).
  */
+import { iceLight } from '../../world/sky/glacialOrbitNodes'
 import { Vector2, Vector3, Vector4 } from 'three/webgpu'
 import {
   Fn, If, Loop, Break, abs, acos, clamp, dot, exp, float, floor, fract, getViewPosition,
@@ -1099,7 +1100,7 @@ export function cloudVolumeStrata(
 
   const origin = camera.camPos
   // The owner's cloud visibility for the camera's height (issue 646): from the ground, from space, smooth between.
-  const seenFrom = cloudVisibilityNode(fromGround, fromSpace, origin.y, cirrusAltitude)
+  const seenFrom = cloudVisibilityNode(fromGround, fromSpace, origin.y, cirrusAltitude).mul(iceLight.x.oneMinus())
 
   const hgNode = (cos: N, g: number): N => {
     const d = max(1e-4, float(1 + g * g).sub(cos.mul(2 * g)))
@@ -1512,7 +1513,7 @@ export function cloudVolumeStrata(
             radiance.assign(glacialFill(radiance, deckAlpha, hazeColour, deckSun, deckNight, direction))
           })
           // Low in the sky nearly all of the glow behind a cloud is really air in front of it, which a cloud cannot block (#1053).
-          // So far cloud gives way to the sky there, light and shade alike, and does not stand in it as a grey stone.
+          // So far cloud gives way to the sky there, light and shade alike.
           if (vapour && !map) If(thinAir.greaterThan(0.001), () => {
             const kept = float(1).sub(smoothstep(0.1, 0.5, direction.y).oneMinus().mul(underDeck).mul(thinAir)).toVar()
             radiance.mulAssign(kept)

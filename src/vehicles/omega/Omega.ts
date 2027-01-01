@@ -81,10 +81,10 @@ import { OMEGA, OMEGA_COLOURS, OMEGA_EYE, OmegaBody } from './omegaBody'
 import { LEGACY_REAR_FADE, OMEGA_BUILDS, OMEGA_HUB_Z, OMEGA_KIND, omegaBuild, omegaContactHull, omegaMainCollider, omegaSkidWedges, omegaSpareCollider, wheelZ, type OmegaBuild } from './omegaChassis'
 import { OmegaWheels, POD_RADIUS } from './omegaWheels'
 import { OmegaLinkage, type LinkWheel } from './omegaLinkage'
-import { generatedOmegaShape, loadOmegaShape } from './stockBase'
+import { downloadOmegaShape, generatedOmegaShape, loadOmegaShape } from './stockBase'
 import { stockTrackPod } from '../tracks/stockTrackPod'
 import { loadOmegaGlb, omegaGlbNodes } from './omegaGlb'
-import { settled, trackUnseenBody } from '../unseenBody'
+import { delivered, trackUnseenBody } from '../unseenBody'
 import { TRACK_POD_TARGET_LENGTH } from '../trackPod'
 
 /** Ride and arrival own their silhouettes. Keep them out of both disposal and the
@@ -499,12 +499,16 @@ export class Omega extends Vehicle {
     const id = this.build.id
     const cached = loadedShapes.get(id)
     if (!cached) {
-      // Bound the optional sculpt, including its decoder and URL chunks. A late result
-      // can supply another truck but must never replace a truck already on screen.
-      await settled(loadOmegaShape(id).then(shape => {
+      const work = loadOmegaShape(id).then(shape => {
         if (shape[0].name === 'omega-hybrid-source') loadedShapes.set(id, shape)
-        return shape
-      }))
+      }).catch(() => {})
+      // Bound the wait for the optional sculpt's files, including its decoder and URL chunks. A late
+      // result can supply another truck but must never replace a truck already on screen.
+      let here = false
+      await delivered(Promise.race([work, downloadOmegaShape(id).then(() => { here = true })]))
+      // With the files here only our own building is left, which gives way to the page and always ends.
+      // It has no limit: a busy page must not cost a player the sculpted body (#866).
+      if (here) await work
     }
     if (this.gone) return false
     const shape = loadedShapes.get(id)
@@ -1536,7 +1540,10 @@ export class Omega extends Vehicle {
     if (parked) this.resetTransientState()
   }
 
+  onBoardingReset?: () => void
+
   override resetForWorld(): void {
+    this.onBoardingReset?.()
     super.resetForWorld()
     this.resetTransientState(true)
     this.tyre = this.build.tyre * omegaTireScale.value
@@ -1551,6 +1558,7 @@ export class Omega extends Vehicle {
   }
 
   override dispose(): void {
+    this.onBoardingReset = undefined
     this.gone = true
     this.detachDetail()
     detachOverlays(this.object)

@@ -31,6 +31,7 @@ export const REEF_BONES = 44
 /** Several parts as one cast. */
 function together(parts: readonly SeaCast<TropicSeaPlan>[]): SeaCast<TropicSeaPlan> {
   return {
+    coatSight: kind => Math.max(0, ...parts.map(part => part.coatSight?.(kind) ?? 0)),
     later: parts.flatMap(part => part.later ?? []),
     sceneryTriangles: i => parts.reduce((n, part) => n + (part.sceneryTriangles?.(i) ?? 0), 0),
     *built() {
@@ -50,6 +51,7 @@ function together(parts: readonly SeaCast<TropicSeaPlan>[]): SeaCast<TropicSeaPl
       return undefined
     },
     *meshes() { for (const part of parts) if (part.meshes) yield* part.meshes() },
+    queueLateShaders(warm) { for (const part of parts) part.queueLateShaders?.(warm) },
     dispose() { for (const part of parts) part.dispose() },
   }
 }

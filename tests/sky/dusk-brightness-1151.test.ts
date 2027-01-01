@@ -25,6 +25,7 @@ import { DIM_GROUND_PART, DUSK_FLOOR_CARRY_END, DUSK_FLOOR_FROM, DUSK_FLOOR_FULL
 import { dimMinimumLight } from '../../src/world/sky/dimLightNodes'
 import * as orbit from '../../src/world/sky/ephemeris'
 import { luminance } from '../../src/world/sky/skyMath'
+import { ICE_FORM_RANGE, iceDaylight } from '../../src/world/terrain/caves/rockMaterial'
 import { skyAccessLight } from '../../src/world/terrain/caves/skyAccessNodes'
 import { CAVE_MIN_EDGE, caveMinimum, exposedForShown, nightGroundMinimum, nightGroundRelief, nightMinimumShare, openGroundTarget, shownFor } from '../../src/world/terrain/caves/skyAccessParams'
 import { landShadowAmount, landShadowSky, landShadowStrength } from '../../src/world/weather/terrainShade'
@@ -81,7 +82,8 @@ function makeEnvironment(world: World) {
         floorAdded: Math.max(0, floorNeed - shadedSky),
       }
     }
-    return { exposure, skyLight, floor, headlightLevel, shown }
+    const sunOnGround = night ? 0 : sun.color.g * sun.intensity * Math.max(0, sunY)
+    return { exposure, skyLight, floor, headlightLevel, shown, sunOnGround }
   }
 
   return { sample, end: () => { env.dispose?.(); spy.mockRestore() } }
@@ -166,6 +168,33 @@ describe('monotonic dusk-to-night ground brightness (#1151)', () => {
       expect(env.sample(4.5).headlightLevel).toBeGreaterThan(0.9)
       expect(env.sample(2.25).headlightLevel).toBe(1)
       expect(env.sample(0).headlightLevel).toBe(1)
+    } finally {
+      env.end()
+    }
+  })
+
+  it('never shows the light of an ice cave darker than at midnight, at any hour (#1028)', () => {
+    const env = makeEnvironment('ice')
+    try {
+      const midnight = env.sample(-60).exposure
+      let before = 1
+      for (let deg = 90; deg >= -30; deg -= 1) {
+        const { exposure, sunOnGround } = env.sample(deg)
+        const day = iceDaylight(sunOnGround, exposure, skyAccessLight.nightExposure)
+        for (const form of ICE_FORM_RANGE) {
+          const share = Math.max(day.w, 1 + (form - 1) * day.z)
+          // Three hundredths of the light are less than one step of 255 on screen.
+          expect(exposure * (1 + day.x * share), `walls and vault at ${deg} deg, form ${form}`).toBeGreaterThan(midnight * 0.97)
+          // The sun lights the floor itself once it stands higher.
+          if (deg <= 9) expect(exposure * (1 + day.y * share), `floor at ${deg} deg, form ${form}`).toBeGreaterThan(midnight * 0.97)
+        }
+        // The colour of the day goes with the sun: from the afternoon on only ever less, without a step, and none of it at night.
+        if (deg > 45) continue
+        expect(day.z, `turquoise at ${deg} deg`).toBeLessThanOrEqual(before + 1e-9)
+        expect(before - day.z, `a step of colour at ${deg} deg`).toBeLessThan(0.12)
+        before = day.z
+        if (deg <= -15) expect(day.x + day.y + day.z, `nothing added at night, ${deg} deg`).toBeLessThan(0.01)
+      }
     } finally {
       env.end()
     }

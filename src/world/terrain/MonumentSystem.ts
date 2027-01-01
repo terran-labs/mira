@@ -14,13 +14,17 @@ import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../core/quality'
 import { GROUP_ALL, GROUP_TERRAIN, RAMP_DECK_GROUPS, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
+import { drain, type SliceStep } from '../../core/sliced'
 import { params } from '../../../shared/params'
+import { worldArch } from '../arch/params'
+import { glacialDetailMask } from '../sky/glacialOrbitNodes'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { paletteFor } from "./palettes"
+import { type GroundTiles, sameValue } from './groundTiles'
 import type { HeightSampler } from './sampler'
 import { worldMonumentEffect, worldMonumentVariant, type MonumentPlacement } from './monumentLayout'
-import { GLACIAL_ICE, MONUMENT_ACCENT_HEX, type MonumentCollider, type ShapeMesh, buildMonumentShape, clampMonumentVariant } from './monumentShapes'
+import { GLACIAL_ICE, MONUMENT_ACCENT_HEX, type MonumentCollider, type MonumentShape, type ShapeMesh, buildMonumentShapeSteps, clampMonumentVariant, monumentVariantBeside } from './monumentShapes'
 import { type ArchitecturePlacement, worldArchitecture } from './architectureLayout'
 import { architectureFinish, structureDetail, structureInlay, structurePolish } from './architectureFinish'
 import { buildArchitectureShape } from './architectureShapes'
@@ -497,6 +501,7 @@ function applyArchitecturalSolidNodes(
 export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniforms & { archMode?: THREE.UniformNode<'float', number> } = {}): THREE.MeshStandardNodeMaterial {
   const solid = new THREE.MeshStandardNodeMaterial()
   solid.name = 'architectural-solid'
+  solid.maskNode = glacialDetailMask()
   if (resolvedQualityProfile() === 'mobile') solid.userData.leanFog = 'underwater'
   useAdaptiveRoughEnvironment(solid, 0.84)
   applyArchitecturalSolidNodes(solid, opts, opts.includeSunken ?? true)
@@ -862,6 +867,7 @@ export class Monument implements System {
     })()
     // Uniform per draw: evaluate directly instead of spending a vec3 varying slot.
     fxMat.colorNode = mix(this.fxColor, vec3(1, 1, 1), float(0.25))
+    fxMat.maskNode = glacialDetailMask()
     applyCurve(fxMat)
     this.fxMaterial = fxMat
 
@@ -1208,14 +1214,23 @@ export class Monument implements System {
     }
   }
 
-  private buildMainMonument(m: MonumentPlacement): void {
-    const yaw = Math.atan2(m.dirX, m.dirZ)
-    const sinY = Math.sin(yaw)
-    const cosY = Math.cos(yaw)
-    const shape = buildMonumentShape(m, this.builtVariant, (lx, lz) => {
+  /** The design to stand here now: the one asked for, or this world's (-1), or its answer to the arch. */
+  private wantedVariant(): number {
+    return monumentVariantBeside(worldArch.value, worldMonumentVariant.value, this.placement?.kind ?? -1)
+  }
+
+  private mainShapeSteps(m: MonumentPlacement): Generator<SliceStep, MonumentShape> {
+    const yaw = Math.atan2(m.dirX, m.dirZ), sinY = Math.sin(yaw), cosY = Math.cos(yaw)
+    return buildMonumentShapeSteps(m, this.builtVariant, (lx, lz) => {
       const x = lx * m.scale, z = lz * m.scale
       return (this.sampler.heightAt(m.x + x * cosY + z * sinY, m.z - x * sinY + z * cosY) - m.y) / m.scale
     })
+  }
+
+  private buildMainMonument(m: MonumentPlacement, shape = drain(this.mainShapeSteps(m))): void {
+    const yaw = Math.atan2(m.dirX, m.dirZ)
+    const sinY = Math.sin(yaw)
+    const cosY = Math.cos(yaw)
     this.height = shape.height
     this.mainTopAngleInvR = -1
     // The fx mesh is not turned with the structure, so the opening is turned here.
@@ -1297,11 +1312,11 @@ export class Monument implements System {
   }
 
   /** Synchronously materialize the deferred main monument if not yet built (#151). */
-  ensureMainBuilt(markCurve = true): void {
+  ensureMainBuilt(markCurve = true, shape?: MonumentShape): void {
     if (!this.pendingMain || this.disposed || !this.placement) return
     this.pendingMain = false
     this.clearWarmMeshes()
-    this.buildMainMonument(this.placement)
+    this.buildMainMonument(this.placement, shape)
     if (markCurve) {
       markStaticCurveTree(this.group)
       this.lastPlaceX = NaN
@@ -1314,6 +1329,14 @@ export class Monument implements System {
     }
   }
 
+  /** The deferred main monument, a piece at a time, before an entry needs it (ProceduralTerrain.aheadSteps). */
+  *aheadSteps(): Generator<SliceStep, void> {
+    const rev = this.warmRevision
+    if (!this.pendingMain || !this.placement) return
+    const shape = yield* this.mainShapeSteps(this.placement)
+    if (rev === this.warmRevision) this.ensureMainBuilt(true, shape)
+  }
+
   /** Build the deferred main monument geometry while entry pipelines compile (#151). */
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
     if (!this.pendingMain || this.disposed) return
@@ -1323,8 +1346,23 @@ export class Monument implements System {
     this.ensureMainBuilt(true)
   }
 
-  rebuild(): void {
+  /** `changed`: the ground that moved since the last one, in the same world. A landmark none of it lies under stays as it is (#542). */
+  rebuild(changed?: GroundTiles | null): void {
+    if (changed && this.stands(changed)) return
     this.rebuildInternal(false)
+  }
+
+  private stands(changed: GroundTiles): boolean {
+    const { monument = null, architectures = [] } = this.sampler.data
+    if (!sameValue(this.placement, monument) || !sameValue(this.archEntries.map(e => e.placement), architectures)) return false
+    if (this.wantedVariant() !== this.builtVariant || Boolean(worldArchitecture.value) !== this.archEnabled) return false
+    // The ground is read under every corner and a step beside it. What is not built yet reads the new ground when it is.
+    const moved = (at: { x: number; z: number }, ...parts: (THREE.Mesh | null)[]): boolean => parts.some(part => {
+      if (!part) return false
+      const { center, radius } = part.geometry.boundingSphere!
+      return changed.touches(at.x, at.z, Math.hypot(center.x, center.z) + radius + 4)
+    })
+    return !(monument && moved(monument, this.solidMesh, this.pavingMesh)) && !this.archEntries.some(e => moved(e.placement, e.mesh, e.paving))
   }
 
   private rebuildInternal(deferMain: boolean): void {
@@ -1333,7 +1371,7 @@ export class Monument implements System {
     const m = this.sampler.data.monument ?? null
     const archs = this.sampler.data.architectures ?? []
     this.placement = m
-    this.builtVariant = clampMonumentVariant(worldMonumentVariant.value)
+    this.builtVariant = this.wantedVariant()
     this.archEnabled = Boolean(worldArchitecture.value)
     this.archGroup.visible = this.archEnabled
     if (!m && !archs.length) {
@@ -1857,7 +1895,7 @@ export class Monument implements System {
 
   update(dt: number): void {
     // A new design is new geometry and colliders on the same material: no shader is built.
-    if (clampMonumentVariant(worldMonumentVariant.value) !== this.builtVariant) {
+    if (this.wantedVariant() !== this.builtVariant) {
       const px = Number.isFinite(this.syncX) ? this.syncX : this.colTileX
       const pz = Number.isFinite(this.syncZ) ? this.syncZ : this.colTileZ
       this.rebuild()

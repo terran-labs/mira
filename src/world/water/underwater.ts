@@ -24,7 +24,7 @@
  */
 import * as T from 'three/webgpu'
 import {
-  Fn, If, cameraPosition, cameraWorldMatrix, cos, exp, faceDirection, float, inverseSqrt, max, min, mix, output, positionView, positionWorld,
+  Fn, If, cameraPosition, cameraWorldMatrix, cos, exp, faceDirection, float, inverseSqrt, max, min, mix, normalWorld, output, positionView, positionWorld,
   renderGroup, select, sin, smoothstep, time, uniform, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
@@ -40,10 +40,12 @@ import type { Game } from '../../core/Game'
 import type { Terrain } from '../Terrain'
 import { paletteFor } from '../terrain/palettes'
 import { cameraInLava, cameraInPocket, cameraInWater, cameraInWaterNode, liquidDaylight } from './daylight'
+import { lensReach } from './inlandLens'
 import { LENS_BAND, drawnSeaNearNow, lensBlend, lensCockpitDryNode, lensCoverNow, lensNearSeaNow, mediumHere, resetDrawnSea, setLensCamera, setLensCockpitDry, setLensPlane, undersideHaze, waterSplitView } from './drawnSurface'
 import { activeCockpitTopY, isInsideActiveCockpit, outsideCockpit, syncCutout } from './vehicleCutout'
 import { callLavaMedium } from './lavaMedium'
 import { underwaterShafts } from './shafts'
+import { liquidsAhead } from './liquidsAhead'
 import { waterSceneCopy } from './refraction'
 import { sunCoverLight, syncSunCover } from './sunCover'
 import { shadeAt } from '../terrain/seamShift'
@@ -63,7 +65,12 @@ import {
   CAUSTIC_FOCUS_REACH, CAUSTIC_LOOP_SECONDS, CAUSTIC_PEAK, CAUSTIC_PIXEL_BLUR, CAUSTIC_PIXEL_SOFT, CAUSTIC_PIXEL_WAVES, WATER_BEND,
   causticSunPath, causticSunShare,
 } from './causticOptics'
-import { CausticMap, causticMapCompiled, causticMapLight, causticMapOn } from './causticMap'
+import { WakeCaustics, wakeTier } from './wakeCaustics'
+import {
+  CAUSTIC_FRUSTUM_TURN_PAD_MAX_RAD, CAUSTIC_VISIBILITY_HOLD_S, CausticMap, WetBedGrid,
+  type CausticBedVisibilityInput, type CausticBedVisibilityState, type CausticVisibilityCavern,
+  causticBedVisibilityState, causticMapCompiled, causticMapLight, causticMapOn,
+} from './causticMap'
 import { alpineIceLine } from '../terrain/alpineIce'
 import { KIND_VOLCANIC, isLandlocked } from '../terrain/settings'
 import { nearestImage, wrapCoord } from '../../../shared/wrap'
@@ -78,9 +85,25 @@ export const waterUnderVisibility = defineParam({ id: 'water.underVisibility', l
 /** Caustics and light shafts under water. 0 turns both off. */
 export const waterCaustics = defineParam({ id: 'water.caustics', label: 'Caustics and light shafts', group: 'Water', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 
-/** Scattered water radiance shared by the sea fog and the open water behind it (#667: no static screen-locked grit). */
-export function scatteredWater(tint: T.Node<'vec3'>, shafts: T.Node<'float'>) {
-  return tint.mul(shafts.add(1))
+/** Snell's window in cosine space, softened around the critical angle (cos 48.6 degrees). */
+export const SNELL_EDGE_LO = 0.62
+export const SNELL_EDGE_HI = 0.7
+
+// The sky, distant land and the wave underside must agree even when no light from
+// the object survives. Use the drawn ray before refraction on all three (#1584).
+export function openWaterLight(viewY: T.Node<'float'>, sunY: T.Node<'float'>, shafts: T.Node<'float'>) {
+  const downwelling = smoothstep(-0.15, SNELL_EDGE_HI, viewY).mul(0.55).mul(smoothstep(0, 0.25, sunY))
+  return downwelling.add(1).mul(shafts.add(1))
+}
+
+/** Surface contrast remaining after the water column, including the soft last tenth. */
+export function submergedContrast(kept: T.Node<'float'>) {
+  return kept.mul(smoothstep(0, 0.1, kept))
+}
+
+export function submergedColour(incident: T.Node<'vec3'>, open: T.Node<'vec3'>, kept: T.Node<'float'>, emerges?: T.Node<'bool'>) {
+  const residual = submergedContrast(kept)
+  return mix(open, incident, emerges ? select(emerges, kept, residual) : residual)
 }
 
 // Post effects run after scene fog. Share its eased amount by camera so they can fade
@@ -466,6 +489,7 @@ const callMireWaterGlow = (camPos: N, view: N, waterDist: N, cLevel: N, kept: N,
 /** Installed after Environment, before the first frame. Crossings change uniforms only. */
 export class Underwater {
   private tint = uniform(new T.Color())
+  private farGlow = uniform(new T.Vector3())
   private tintHue = uniform(new T.Vector3(1, 1, 1))
   private extinction = uniform(0.06)
   private blend = uniform(0)
@@ -503,6 +527,7 @@ export class Underwater {
   /** Seconds into the waves' loop, wrapped at CAUSTIC_LOOP_SECONDS so phases keep their precision. */
   private causticClock = uniform(0)
   private readonly causticMap = new CausticMap()
+  private wake?: WakeCaustics
   private readonly sunPath = { x: 0, z: 0, length: 1 }
   /** Strength and bounded phase offset for the current. Never scale world coordinates by flow. */
   private ripple = new T.Vector2()
@@ -542,7 +567,7 @@ export class Underwater {
       this.pocket, this.inPocket, this.tint, this.tintHue, this.extinction, this.blend, this.lava, this.causticLevel, this.bedSeaLevel,
       this.causticDisc, this.riverSegCount, ...this.riverSegA, ...this.riverSegD, this.causticGain,
       this.sunDirection, this.causticSunShift, this.causticPath, this.causticShare, this.causticRefine, this.causticClock, this.seaHue, this.columnLoss,
-      this.columnAbsorbRate, this.pixelTransmission,
+      this.columnAbsorbRate, this.pixelTransmission, this.farGlow,
     ]) {
       (u as unknown as { setGroup(g: unknown): { onRenderUpdate(f: () => unknown): void } }).setGroup(renderGroup).onRenderUpdate(() => u.value)
     }
@@ -568,6 +593,13 @@ export class Underwater {
       return depths
     })
     this.installFogNode = (includeWater: boolean, includeLava: boolean, includeMire: boolean) => {
+      const columnLight = (view: N, distance: N) => {
+        const shafts = float(0).toVar()
+        If(causticGain.greaterThan(0.001), () => {
+          shafts.assign(underwaterShafts(view, distance, causticLevel, sunDirection, causticGain.mul(float(1).sub(lava))))
+        })
+        return openWaterLight(view.y, sunDirection.y, shafts)
+      }
       const node = Fn((builder) => {
       const mat = builder.material as T.Material & { isSpriteNodeMaterial?: boolean; isMeshBasicNodeMaterial?: boolean; isMeshBasicMaterial?: boolean; isPointsNodeMaterial?: boolean }
       // Air is shared even when a material uses the simpler liquid model.
@@ -577,10 +609,23 @@ export class Underwater {
       if (leanLiquid) {
         const source = vec4(output).toVar()
         const weather = fogLayersOf(this.savedFog)
+        if (includeWater && waterSurfaceMaterials.has(mat)) {
+          // The phone sheet already masks both faces against the split lens.
+          // Its background carries the water column, including shafts and Mire
+          // glow. Leave that light in place as the wave loses contrast.
+          If(source.a.greaterThan(0), () => {
+            If(faceDirection.greaterThan(0), () => {
+              source.assign(weather?.airAt ? fogSource(source, materialAir(weather, mat, false), mat) : air)
+            }).Else(() => {
+              const keep = exp(positionView.length().mul(extinction).negate()).toVar()
+              source.rgb.mulAssign(mix(tintHue, vec3(1), keep))
+              source.a.mulAssign(submergedContrast(keep))
+            })
+          })
+          return source
+        }
         return scaleSourceFog(source, mat, () => {
-          const wet = waterSurfaceMaterials.has(mat)
-            ? select(faceDirection.greaterThan(0), blend, float(1))
-            : mediumHere(blend).toVar()
+          const wet = mediumHere(blend).toVar()
           const result = vec4(source).toVar()
           If(wet.lessThan(1), () => {
             result.assign(weather?.airAt
@@ -668,19 +713,7 @@ export class Underwater {
             })
             const nearGain = near.mul(gain).mul(reach).toVar()
             If(nearGain.greaterThan(0.002), () => {
-              const flatN = dpx.cross(dpy).toVar()
-              const nLen2 = max(flatN.dot(flatN), 1e-10).toVar()
-              // The face that is drawn looks at the lens. Its normal's height, signed: a ceiling or the
-              // underside of anything afloat points down, away from the light, and takes none (#1085).
-              const ny = flatN.y.mul(select(flatN.dot(cameraPosition.sub(p)).lessThan(0), float(-1), float(1))).toVar()
-              const ny2 = ny.mul(ny).toVar()
-              // ny <= FROM: a wall or anything facing down skips inverseSqrt, smoothstep, and every wave.
-              // ny >= TO (>75% of seabed floors): upFace == 1, skipping inverseSqrt.
-              If(ny.greaterThan(0).and(ny2.greaterThan(nLen2.mul(CAUSTIC_FACE_FROM * CAUSTIC_FACE_FROM))), () => {
-                const upFace = float(1).toVar()
-                If(ny2.lessThan(nLen2.mul(CAUSTIC_FACE_TO * CAUSTIC_FACE_TO)), () => {
-                  upFace.assign(smoothstep(CAUSTIC_FACE_FROM, CAUSTIC_FACE_TO, ny.mul(inverseSqrt(nLen2))))
-                })
+              const applyCaustics = (upFace: N) => {
                 // Where this point's sunlight came in through the surface: back along the refracted ray.
                 const proj = shadeAt(p).xz.sub(causticSunShift.mul(below))
                 // A river's current slides its pattern a bounded way. Never scale world coordinates by flow.
@@ -699,9 +732,41 @@ export class Underwater {
                 } else {
                   light.assign(vec3(causticPatternWaves(at, along, footprint, causticRefine, causticClock)))
                 }
+                this.wake?.apply(builder.renderer, p.xz.sub(causticSunShift.mul(below)), along, footprint, light)
                 // Focused light brightens and spread light dims, so the bed keeps its own light on average.
                 lit.mulAssign(light.sub(1).mul(nearGain.mul(upFace)).add(1).max(0.04))
-              })
+              }
+              const hasSmoothNormal = Boolean(
+                (builder as unknown as { hasGeometryAttribute?: (name: string) => boolean }).hasGeometryAttribute?.('normal'),
+              )
+              if (hasSmoothNormal) {
+                // Smooth interpolated world normal prevents flat-triangle caustic quads on curved
+                // underwater creatures and hulls while still rejecting downward-facing ceilings (#1757, #1085).
+                const nySmooth = normalWorld.y.toVar()
+                If(nySmooth.greaterThan(CAUSTIC_FACE_FROM), () => {
+                  const upFace = float(1).toVar()
+                  If(nySmooth.lessThan(CAUSTIC_FACE_TO), () => {
+                    upFace.assign(smoothstep(CAUSTIC_FACE_FROM, CAUSTIC_FACE_TO, nySmooth))
+                  })
+                  applyCaustics(upFace)
+                })
+              } else {
+                const flatN = dpx.cross(dpy).toVar()
+                const nLen2 = max(flatN.dot(flatN), 1e-10).toVar()
+                // The face that is drawn looks at the lens. Its normal's height, signed: a ceiling or the
+                // underside of anything afloat points down, away from the light, and takes none (#1085).
+                const ny = flatN.y.mul(select(flatN.dot(cameraPosition.sub(p)).lessThan(0), float(-1), float(1))).toVar()
+                const ny2 = ny.mul(ny).toVar()
+                // ny <= FROM: a wall or anything facing down skips inverseSqrt, smoothstep, and every wave.
+                // ny >= TO (>75% of seabed floors): upFace == 1, skipping inverseSqrt.
+                If(ny.greaterThan(0).and(ny2.greaterThan(nLen2.mul(CAUSTIC_FACE_FROM * CAUSTIC_FACE_FROM))), () => {
+                  const upFace = float(1).toVar()
+                  If(ny2.lessThan(nLen2.mul(CAUSTIC_FACE_TO * CAUSTIC_FACE_TO)), () => {
+                    upFace.assign(smoothstep(CAUSTIC_FACE_FROM, CAUSTIC_FACE_TO, ny.mul(inverseSqrt(nLen2))))
+                  })
+                  applyCaustics(upFace)
+                })
+              }
             })
           })
         })
@@ -717,14 +782,21 @@ export class Underwater {
       // Omitted at compile time on non-Mire worlds (latched in once the Mire is entered).
       if (includeWater && includeMire && receivesBedLight) {
         If(mire.greaterThan(0.001), () => {
-          // Derivatives stay in uniform control flow (WebGPU and WebGL 2 both require it).
-          const dpx = p.dFdx()
-          const dpy = p.dFdy()
+          const hasSmoothNormal = Boolean(
+            (builder as unknown as { hasGeometryAttribute?: (name: string) => boolean }).hasGeometryAttribute?.('normal'),
+          )
+          // Derivatives stay in uniform control flow when needed (WebGPU and WebGL 2 both require it).
+          const dpx = hasSmoothNormal ? null : p.dFdx()
+          const dpy = hasSmoothNormal ? null : p.dFdy()
           If(below.greaterThan(1).and(here.greaterThan(0.001)).and(distSq.lessThan(14400)), () => {
-            const flat = dpx.cross(dpy).toVar()
-            // Which way the surface faces: the derivative normal, turned toward the lens.
-            const toward = flat.dot(cameraPosition.sub(p))
-            const up: N = flat.y.mul(inverseSqrt(max(flat.dot(flat), 1e-12))).mul(select(toward.lessThan(0), float(-1), float(1))).toVar()
+            const up: N = hasSmoothNormal
+              ? normalWorld.y.toVar()
+              : (() => {
+                  const flat = dpx!.cross(dpy!).toVar()
+                  // Which way the surface faces: the derivative normal, turned toward the lens.
+                  const toward = flat.dot(cameraPosition.sub(p))
+                  return flat.y.mul(inverseSqrt(max(flat.dot(flat), 1e-12))).mul(select(toward.lessThan(0), float(-1), float(1))).toVar()
+                })()
             const glow = callMireBiofilm(p, up, below, time)
             lit.addAssign(glow.mul(mire.mul(smoothstep(1, 6, below)).mul(here)))
           })
@@ -793,8 +865,8 @@ export class Underwater {
         let kept: N
         if (includeWater) {
           const window = float(1).toVar()
-          If(airPath.greaterThan(0.001).and(view.y.lessThan(0.72)), () => {
-            window.assign(mix(float(1), smoothstep(0.45, 0.72, view.y), smoothstep(0, 12, airPath)))
+          If(airPath.greaterThan(0.001).and(view.y.lessThan(SNELL_EDGE_HI)), () => {
+            window.assign(mix(float(1), smoothstep(SNELL_EDGE_LO, SNELL_EDGE_HI, view.y), smoothstep(0, 12, airPath)))
           })
           kept = exp(waterDist.mul(extinction).negate()).mul(window).toVar()
         } else {
@@ -807,14 +879,9 @@ export class Underwater {
           const emerges = emergesFlag.greaterThan(0.5).toVar()
           const incident = select(emerges, airRes.rgb, lit)
           const absorbed = incident.mul(mix(tintHue, vec3(1), kept))
-          const shafts = float(0).toVar()
-          // Skip underwater shaft march at night or when caustics/shafts are disabled.
-          If(causticGain.greaterThan(0.001), () => {
-            shafts.assign(underwaterShafts(view, waterDist, causticLevel, sunDirection, causticGain.mul(float(1).sub(lava))))
-          })
-          // The last tenth of a submerged ridge dissolves over a visibility length.
-          const residual = kept.mul(smoothstep(0, 0.1, kept))
-          water.assign(mix(scatteredWater(tint.rgb, shafts), absorbed, select(emerges, kept, residual)))
+          const light = columnLight(view, waterDist).toVar()
+          const open = tint.rgb.mul(light)
+          water.assign(submergedColour(absorbed, open, kept, emerges))
           // The Mire by night: the water's own light along the sight line.
           if (includeMire) If(mire.greaterThan(0.001), () => {
             const isSurf = float(builder.material && waterSurfaceMaterials.has(builder.material) ? 1 : 0)
@@ -834,7 +901,7 @@ export class Underwater {
               }
               glow.addAssign(mireVentCol.mul(ventSum))
             })
-            water.addAssign(glow.mul(mire))
+            water.addAssign(mix(this.farGlow.mul(light), glow.mul(mire), smoothstep(0, 0.1, kept)))
           })
         })
         // Lava: incandescent all round, cells of brighter melt drifting through it and darker
@@ -899,12 +966,8 @@ export class Underwater {
           const water = vec3(0).toVar()
           If(lava.lessThan(0.999), () => {
             const absorbed = lit.mul(mix(tintHue, vec3(1), kept))
-            const shafts = float(0).toVar()
-            If(causticGain.greaterThan(0.001), () => {
-              shafts.assign(underwaterShafts(view, waterDist, causticLevel, sunDirection, causticGain.mul(float(1).sub(lava))))
-            })
-            const residual = kept.mul(smoothstep(0, 0.1, kept))
-            water.assign(mix(scatteredWater(tint.rgb, shafts), absorbed, residual))
+            const light = columnLight(view, waterDist).toVar()
+            water.assign(submergedColour(absorbed, tint.rgb.mul(light), kept))
             if (includeMire) If(mire.greaterThan(0.001), () => {
               const glow = callMireWaterGlow(cameraPosition, view, waterDist, causticLevel, kept, extinction, float(0), float(1), time).toVar()
               let anyVent: N = mireGlowUniforms.vents[0].w
@@ -920,7 +983,7 @@ export class Underwater {
                 }
                 glow.addAssign(mireVentCol.mul(ventSum))
               })
-              water.addAssign(glow.mul(mire))
+              water.addAssign(mix(this.farGlow.mul(light), glow.mul(mire), smoothstep(0, 0.1, kept)))
             })
           })
           const mediumColor = vec3(water).toVar()
@@ -943,11 +1006,17 @@ export class Underwater {
     const initCamKind = terrain.liquidKindAt?.(game.camera.position.x, game.camera.position.z) ?? null
     // A frozen sea with open leads has water to dive into (#1019): it is in the first graph, or the first
     // camera over a lead would rebuild every material in the scene in view.
-    this.waterInGraph = (!initDry && initSeaKind === 1 && (!initFrozen || seaLeadsWanted())) || initCamKind === 'water'
-    this.lavaInGraph = (!initDry && (initSeaKind === 0 || initKind === 0)) || initCamKind === 'lava'
-    this.mireInGraph = this.waterInGraph && initLook === MIRE_LOOK && waterMireNightGlow.value > 0
+    this.waterInGraph = (!initDry && initSeaKind === 1 && (!initFrozen || seaLeadsWanted())) || initCamKind === 'water' || liquidsAhead.water
+    this.lavaInGraph = (!initDry && (initSeaKind === 0 || initKind === 0)) || initCamKind === 'lava' || liquidsAhead.lava
+    this.mireInGraph = this.waterInGraph && (initLook === MIRE_LOOK || liquidsAhead.mire) && waterMireNightGlow.value > 0
     this.marshMistInGraph = initLook === MIRE_LOOK
+    if (this.waterInGraph && wakeTier(game.renderer)) this.wake = new WakeCaustics()
     this.installFogNode(this.waterInGraph, this.lavaInGraph, this.mireInGraph)
+    // The sky's reflection is drawn under an entry's cover before this system's own turn there.
+    if (liquidsAhead.water || liquidsAhead.lava) this.findSky()?.ensureLiquidMedia?.(this.waterInGraph, this.lavaInGraph)
+    this.unsubRegen = terrain.onRegenerate?.(() => {
+      this.wetGrid.clear()
+    })
     setLensCamera(game.camera)
   }
 
@@ -958,7 +1027,13 @@ export class Underwater {
     // Reinstall the scene fog and invalidate shared materials before covered draws.
     const marsh = this.look === MIRE_LOOK
     const nextMire = marsh && (this.mireInGraph || needMire)
-    if (marsh === this.marshMistInGraph && nextWater === this.waterInGraph && nextLava === this.lavaInGraph && nextMire === this.mireInGraph) return
+    const wantsWake = nextWater && wakeTier(this.game.renderer)
+    if (wantsWake === !!this.wake && marsh === this.marshMistInGraph && nextWater === this.waterInGraph && nextLava === this.lavaInGraph && nextMire === this.mireInGraph) return
+    if (wantsWake && !this.wake) this.wake = new WakeCaustics()
+    if (!wantsWake && this.wake) {
+      this.wake.dispose()
+      this.wake = undefined
+    }
     this.marshMistInGraph = marsh
     this.waterInGraph = nextWater
     this.lavaInGraph = nextLava
@@ -1019,6 +1094,18 @@ export class Underwater {
 
   /** Current fog blend, for tests and evidence. */
   get amount() { return this.blend.value }
+
+  /** Traced caustic map draws since creation, for tests and frame-cost checks (#1646). */
+  get causticMapDraws(): number { return this.causticMap.draws }
+
+  /** Whether shaders are reading the traced caustic map on the current frame (#1646). */
+  get causticMapActive(): boolean { return this.causticMap.on }
+
+  /** Remaining hysteresis hold time in seconds (for tests and diagnostics, #1646). */
+  get causticHoldRemaining(): number { return this.causticHoldLeft }
+
+  /** World-fixed coarse wet/dry visibility cache (for tests and diagnostics, #1646). */
+  get causticWetGrid(): WetBedGrid { return this.wetGrid }
 
   /** Current bed-caustic mask state, for tests and diagnostics (#1315). */
   get causticMask() {
@@ -1093,6 +1180,28 @@ export class Underwater {
   private lastCamX = 0
   private lastCamY = 0
   private lastCamZ = 0
+  private hasLastCamDir = false
+  private lastCamFx = 0
+  private lastCamFy = 0
+  private lastCamFz = -1
+  private causticHoldLeft = 0
+  private readonly wetGrid = new WetBedGrid()
+  private unsubRegen?: () => void
+  private readonly sampleTerrainHeight = (x: number, z: number) => this.terrain.heightAt(x, z)
+  private readonly visDisc = { cx: 0, cz: 0, radiusSq: 0, surface: CAUSTIC_NO_LEVEL }
+  private readonly visRiverPool = Array.from({ length: CAUSTIC_RIVER_SLOTS }, () => ({
+    ax: 0, ay: 0, az: 0, hwSq: 0, dx: 0, dy: 0, dz: 0, invLenSq: 0,
+  }))
+  private readonly visRiverSegs: typeof this.visRiverPool = []
+  private readonly visInput: CausticBedVisibilityInput = {
+    camX: 0, camY: 0, camZ: 0,
+    rx: 1, ry: 0, rz: 0,
+    ux: 0, uy: 1, uz: 0,
+    fx: 0, fy: 0, fz: -1,
+    fovDeg: 60, aspect: 16 / 9, turnPadRad: 0,
+    underwater: false, bedSeaLevel: CAUSTIC_NO_LEVEL,
+    disc: null, riverSegs: [],
+  }
   /**
    * How deep under the sea the camera is while it stands in a seabed dome's air pocket, or in the
    * lens's waterline band just under its moonpool's water, else 0, and the fog node's pocket
@@ -1244,9 +1353,9 @@ export class Underwater {
     const seaIsWater = !dry && !landlocked && seaKind === 1 && this.seaFrozenParam?.value !== true
     // Open water in a frozen sea (seaLeads.ts): the leads, at the sea's level and without its swell.
     const leadWater = !dry && !landlocked && seaKind === 1 && !seaIsWater && seaLeadsWanted()
-    const wantWater = seaIsWater || leadWater || kind === 'water'
-    const wantLava = (!dry && this.seaKindParam !== undefined && seaKind === 0) || kind === 'lava' || this.lava.value > 0
-    const wantMire = !dry && this.look === MIRE_LOOK && waterMireNightGlow.value > 0
+    const wantWater = seaIsWater || leadWater || kind === 'water' || liquidsAhead.water
+    const wantLava = (!dry && this.seaKindParam !== undefined && seaKind === 0) || kind === 'lava' || this.lava.value > 0 || liquidsAhead.lava
+    const wantMire = ((!dry && this.look === MIRE_LOOK) || liquidsAhead.mire) && waterMireNightGlow.value > 0
     this.ensureMediaInGraph(wantWater, wantLava, wantMire)
     sky?.ensureLiquidMedia?.(wantWater, wantLava)
     const inWater = this.lava.value === 0 && (wet || split || nearSea) && kind === 'water'
@@ -1283,9 +1392,31 @@ export class Underwater {
     this.causticShare.value = causticSunShare(sd.y, waterCausticSky.value)
     this.causticRefine.value = waterCausticRefine.value
     this.causticClock.value = (this.causticClock.value + Math.max(0, dt) * waterCausticSpeed.value) % CAUSTIC_LOOP_SECONDS
-    // The traced map is drawn only while some bed near the lens is lit through water.
-    const bedLit = this.causticGain.value * this.causticShare.value > 0.002
-      && (this.causticLevel.value > -1e8 || this.causticDisc.value.z > 0 || this.riverSegCount.value > 0.5 || p.y < this.bedSeaLevel.value + 80)
+    // The traced map is drawn only while some sunlit water bed is in (or within 2 s of) the padded frustum (#1646).
+    const sunLightsBed = this.causticGain.value * this.causticShare.value > 0.002 && this.lava.value < 0.5
+    let bedLit = false
+    if (!sunLightsBed) {
+      this.causticHoldLeft = 0
+    } else {
+      if (jumped) this.causticHoldLeft = 0
+      const vis = this.sunlitWaterBedVisibility(p, jumped, lensInWater, pocketDepth, kind, surface, nearSea, terrainData, wrap)
+      if (vis === 'wet') {
+        this.causticHoldLeft = CAUSTIC_VISIBILITY_HOLD_S
+        bedLit = true
+      } else if (vis === 'unknown') {
+        // Draw safely while cold cells warm within the per-frame budget, without arming or refreshing the 2.0 s hold.
+        if (this.causticHoldLeft > 0) {
+          const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(0.25, dt) : 0
+          this.causticHoldLeft = Math.max(0, this.causticHoldLeft - safeDt)
+        }
+        bedLit = true
+      } else if (this.causticHoldLeft > 0) {
+        const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(0.25, dt) : 0
+        this.causticHoldLeft = Math.max(0, this.causticHoldLeft - safeDt)
+        bedLit = this.causticHoldLeft > 0
+      }
+    }
+    this.wake?.update(this.game.renderer, bedLit)
     this.causticMap.draw(this.game.renderer, this.causticClock.value, bedLit)
     syncSunCover(this.game.renderer, dt, p.x, p.z, this.causticGain.value > 0.002 ? this.causticLevel.value : -1e9, sd, wrap)
     sky?.underwaterShaftState?.value.set(this.causticLevel.value, this.lava.value ? 0 : this.causticGain.value)
@@ -1303,9 +1434,11 @@ export class Underwater {
     // Ground details that multiply the picture (tyre marks) fade with the same water (sight.ts).
     waterSight.extinction = this.extinction.value; waterSight.level = this.causticLevel.value
     waterSight.columnLoss = this.columnLoss.value; waterSight.lava = this.lava.value
+    const lift = glow > 0 ? mireSkyGlow(glow, mDepth, this.extinction.value, this.skyGlow) : NO_GLOW
+    this.farGlow.value.set(lift[0], lift[1], lift[2])
     if (sky) {
       sky.underwaterAmount = this.blend.value; sky.underwaterExtinction = this.extinction.value
-      const c = this.tint.value, lift = glow > 0 ? mireSkyGlow(glow, mDepth, this.extinction.value, this.skyGlow) : NO_GLOW
+      const c = this.tint.value
       sky.underwaterTint.value.set(c.r + lift[0], c.g + lift[1], c.b + lift[2])
     }
     // Per pixel at a surface: the fog node dims the pixels below the line, the lights stay whole.
@@ -1371,36 +1504,20 @@ export class Underwater {
     this.active = true
   }
 
-  /**
-   * A lake, river, pool or lava surface within LENS_BAND of the lens: hand it to the per-pixel
-   * medium as a plane fitted where the lens is (the sea's own drawn surface keeps the lens unless
-   * this liquid is not the sea). True while it does.
-   */
-  private lastLensFov = NaN
-  private lastLensAspect = NaN
-  private lastLensNear = NaN
-  private cachedLensReach = 0
-
+  /** Use the owning body, including inland water just above a moving sea. */
   private lensPlane(kind: 'water' | 'lava' | null, surface: number): boolean {
     if (!waterSplitView.value || !kind || !Number.isFinite(surface)) { setLensPlane(false); return false }
     const camera = this.game.camera, p = camera.position
-    const fov = camera.fov ?? 60
-    const aspect = camera.aspect || 1
-    const near = camera.near ?? 0.1
-    if (fov !== this.lastLensFov || aspect !== this.lastLensAspect || near !== this.lastLensNear) {
-      this.lastLensFov = fov; this.lastLensAspect = aspect; this.lastLensNear = near
-      const tanHalf = Math.tan((fov * Math.PI) / 360)
-      this.cachedLensReach = near * Math.sqrt(1 + tanHalf * tanHalf * (1 + aspect * aspect))
-    }
-    const reach = this.cachedLensReach
+    const reach = lensReach(camera)
     let on = Math.abs(p.y - surface) < LENS_BAND + reach
     if (on && drawnSeaNearNow()) {
       // The drawn sea (water or lava) decides the lens over the sea itself; an inland pool/lake above sea level is its own.
-      on = (this.terrain.liquidLevelAt?.(p.x, p.z) ?? seaLevel()) > seaLevel() + 0.05
+      const body = this.terrain.liquidBodyAt?.(p.x, p.z)
+      on = body ? body.kind === 'inland' : (this.terrain.liquidLevelAt?.(p.x, p.z) ?? seaLevel()) > seaLevel()
     }
     if (!on) { setLensPlane(false); return false }
     liquidSurfaceSlope(this.terrain, p.x, p.z, surface, kind, SLOPE_SCRATCH)
-    setLensPlane(true, kind, p.x, p.z, surface, SLOPE_SCRATCH.sx, SLOPE_SCRATCH.sz, reach)
+    setLensPlane(true, kind, p.x, p.z, surface, SLOPE_SCRATCH.sx, SLOPE_SCRATCH.sz, reach, this.terrain)
     return lensNearSeaNow()
   }
 
@@ -1572,8 +1689,88 @@ export class Underwater {
     this.riverSegCount.value = segCount
   }
 
+  /**
+   * Generous camera-frustum visibility test backed by the world-fixed coarse sea wet/dry grid (#1646).
+   * Zero per-frame allocations or closures; caps cold cell evaluations per frame.
+   */
+  private sunlitWaterBedVisibility(
+    p: T.Vector3,
+    jumped: boolean,
+    lensInWater: boolean,
+    pocketDepth: number,
+    kind: 'water' | 'lava' | null,
+    surface: number,
+    nearSea: boolean,
+    terrainData: TerrainData | undefined,
+    wrap: number,
+  ): CausticBedVisibilityState {
+    const camera = this.game.camera
+    camera.updateMatrixWorld?.()
+    const e = camera.matrixWorld.elements
+    const rLen = Math.hypot(e[0], e[1], e[2]) || 1
+    const uLen = Math.hypot(e[4], e[5], e[6]) || 1
+    const fLen = Math.hypot(e[8], e[9], e[10]) || 1
+    const rx = e[0] / rLen, ry = e[1] / rLen, rz = e[2] / rLen
+    const ux = e[4] / uLen, uy = e[5] / uLen, uz = e[6] / uLen
+    const fx = -e[8] / fLen, fy = -e[9] / fLen, fz = -e[10] / fLen
+
+    let turnPadRad = 0
+    if (this.hasLastCamDir && !jumped) {
+      const dot = Math.max(-1, Math.min(1, fx * this.lastCamFx + fy * this.lastCamFy + fz * this.lastCamFz))
+      turnPadRad = Math.min(CAUSTIC_FRUSTUM_TURN_PAD_MAX_RAD, Math.acos(dot) * 1.5)
+    }
+    this.hasLastCamDir = true
+    this.lastCamFx = fx; this.lastCamFy = fy; this.lastCamFz = fz
+
+    const underwater = lensInWater
+      || pocketDepth > 0
+      || (kind === 'water' && Number.isFinite(surface) && p.y < surface + LENS_BAND)
+      || (nearSea && this.lava.value === 0)
+    if (underwater) return 'wet'
+
+    const d = this.causticDisc.value
+    const hasDisc = d.z > 0
+    if (hasDisc) {
+      this.visDisc.cx = d.x; this.visDisc.cz = d.y; this.visDisc.radiusSq = d.z; this.visDisc.surface = d.w
+    }
+    const segCount = Math.max(0, Math.min(CAUSTIC_RIVER_SLOTS, Math.round(this.riverSegCount.value)))
+    this.visRiverSegs.length = 0
+    for (let i = 0; i < segCount; i++) {
+      const a = this.riverSegA[i].value, dv = this.riverSegD[i].value
+      const slot = this.visRiverPool[i]
+      slot.ax = a.x; slot.ay = a.y; slot.az = a.z; slot.hwSq = a.w
+      slot.dx = dv.x; slot.dy = dv.y; slot.dz = dv.z; slot.invLenSq = dv.w
+      this.visRiverSegs.push(slot)
+    }
+
+    const wrapSize = wrap > 0 ? wrap : (terrainData?.size ?? 0)
+    const hasHeight = typeof this.terrain.heightAt === 'function'
+    if (hasHeight) {
+      this.wetGrid.sync(wrapSize, this.bedSeaLevel.value, this.terrain.version ?? 0)
+    }
+
+    const v = this.visInput
+    v.camX = p.x; v.camY = p.y; v.camZ = p.z
+    v.rx = rx; v.ry = ry; v.rz = rz
+    v.ux = ux; v.uy = uy; v.uz = uz
+    v.fx = fx; v.fy = fy; v.fz = fz
+    v.fovDeg = camera.fov ?? 60
+    v.aspect = camera.aspect || 16 / 9
+    v.turnPadRad = turnPadRad
+    v.underwater = false
+    v.bedSeaLevel = this.bedSeaLevel.value
+    v.disc = hasDisc ? this.visDisc : null
+    v.riverSegs = this.visRiverSegs
+    v.heightAt = hasHeight ? this.sampleTerrainHeight : undefined
+    v.wetGrid = hasHeight ? this.wetGrid : undefined
+    v.caverns = terrainData?.caverns as readonly CausticVisibilityCavern[] | undefined
+    v.wrapSize = wrapSize
+    return causticBedVisibilityState(v)
+  }
+
   /** Clear per-world liquid state on terrain regeneration while keeping the fog graph and lens camera bound. */
   reset() {
+    this.wake?.reset()
     setLensCockpitDry(false)
     setLensPlane(false)
     resetDrawnSea()
@@ -1594,6 +1791,9 @@ export class Underwater {
       this.riverSegD[i].value.set(0, 0, 0, 0)
     }
     this.hasLastCam = false
+    this.hasLastCamDir = false
+    this.causticHoldLeft = 0
+    this.wetGrid.clear()
     this.look = -1
     this.fresh = false
     this.body = null
@@ -1606,11 +1806,15 @@ export class Underwater {
 
   /** Draw the traced caustic map once under cover, so its pipeline is never built in view. */
   prepareCovered(): void {
+    this.wake?.prepare(this.game.renderer)
     this.causticMap.draw(this.game.renderer, this.causticClock.value, true)
   }
 
   dispose() {
+    this.unsubRegen?.()
+    this.unsubRegen = undefined
     this.reset()
+    this.wake?.dispose()
     this.causticMap.dispose()
     setLensCamera(null)
     resetWaterSplitSurface()
@@ -1621,12 +1825,13 @@ export class Underwater {
   }
 }
 
+const FLOW_SCRATCH = { x: 0, z: 0 }
 const SLOPE_SCRATCH = { sx: 0, sz: 0 }
 const NO_GLOW: readonly [number, number, number] = [0, 0, 0]
 
 /** Sample local liquid slope without crossing shoreline edges onto lower bodies or terrain. */
 export function liquidSurfaceSlope(
-  terrain: Pick<Terrain, 'liquidHeightAt' | 'liquidKindAt'>,
+  terrain: Pick<Terrain, 'liquidHeightAt' | 'liquidKindAt' | 'liquidFlowAt'>,
   x: number,
   z: number,
   surface: number,
@@ -1644,6 +1849,19 @@ export function liquidSurfaceSlope(
     const hi = sample(x + dx, z + dz), lo = sample(x - dx, z - dz)
     const s = hi !== null && lo !== null ? (hi - lo) / (2 * e) : hi !== null ? (hi - surface) / e : lo !== null ? (surface - lo) / e : 0
     return Number.isFinite(s) ? Math.max(-2, Math.min(2, s)) : 0
+  }
+  // The shallow roll into a bank is local to the water's edge. Only
+  // the downstream grade should tilt the plane across the whole lens.
+  const flow = kind === 'water' && terrain.liquidFlowAt?.(x, z, FLOW_SCRATCH)
+  if (flow) {
+    const speed = Math.hypot(flow.x, flow.z)
+    if (speed > 1e-6) {
+      const dx = flow.x / speed, dz = flow.z / speed
+      const grade = slope(e * dx, e * dz)
+      out.sx = grade * dx
+      out.sz = grade * dz
+      return out
+    }
   }
   out.sx = slope(e, 0)
   out.sz = slope(0, e)

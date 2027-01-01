@@ -19,7 +19,9 @@ import type { System } from '../../core/Game'
 import { effectiveFarObjectCap } from '../../core/captureLimits'
 import { resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
-import { nearestImage, wrapDelta } from '../../../shared/wrap'
+import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
+import { inArchClearing } from '../arch/archClearing'
+import type { ArchSite } from '../arch/contract'
 import { horizonState, markStaticCurveTree, overHorizon } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import type { TerrainStaticObstacle } from '../Terrain'
@@ -105,6 +107,19 @@ export interface OutcropRecipe {
   /** A second shell on the same grid and attributes, for pieces marked `variant` (#1033). Built only when a world has one. */
   buildVariantGeometry?(lod: OutcropArchetype, mobile: boolean): THREE.BufferGeometry
   createMaterial(mobile: boolean): OutcropMaterialBundle
+}
+
+/** The outcroppings that stand clear of the world arch's plinth and the corridor through it (#993). */
+export function outsideArchClearing<T extends Pick<TerrainOutcropping, 'x' | 'z' | 'sx' | 'sz' | 'radius'>>(items: T[], site: ArchSite, size: number, gone?: Set<string>): T[] {
+  const px = site.pose.p[0], pz = site.pose.p[2]
+  // Apply the same clearing to the original cliffs, including any a player has since built over.
+  return someOf(items, it => {
+    // A cliff wall reaches as far as its longer side; a boulder as far as its radius.
+    const reach = Math.max(it.radius, Math.max(it.sx, it.sz) * 0.56)
+    if (!inArchClearing(site, wrapCoord(it.x - px, size), wrapCoord(it.z - pz, size), reach)) return true
+    gone?.add(at(it))
+    return false
+  })
 }
 
 export interface OutcropStats {
@@ -445,7 +460,11 @@ export class TerrainOutcroppings implements System {
     const bands = recipe?.buttresses === 'bands'
     const anchors = recipe ? prepared?.items ?? (yield* recipe.plant(data, this.sampler)) : []
     yield
-    const { standing: items, planned } = bands ? planBands(this.sampler, anchors) : { standing: anchors, planned: anchors }
+    const { standing, planned } = bands ? planBands(this.sampler, anchors) : { standing: anchors, planned: anchors }
+    // The world arch (#993) keeps its plinth and corridor. Absent while `world.arch` is off: the same list. A cliff it
+    // takes keeps its place in the plan, as any that is left out does, and no loose rock is planted on the arch's ground.
+    const gone = data.worldArch && bands ? new Set<string>() : undefined
+    const items = data.worldArch ? outsideArchClearing(standing, data.worldArch, data.size, gone) : standing
     yield
     const assets = recipe && (items.length || (bands && asLaid(items).length)) ? this.ensureRecipeAssets(recipe) : null
     const variants = bands && assets ? yield* this.variantShellSteps(recipe, assets, items) : null
@@ -460,7 +479,7 @@ export class TerrainOutcroppings implements System {
     // Planted, then cleared of stones buried in any cliff (#821); survivors keep their poses. Planted from the
     // whole plan: only so many cliffs get stones, and one left out would pass its turn to another, whose new
     // boulders could land on a vehicle parked in a saved world (#1169).
-    const talus = bands && assets ? yield* plantTalusSteps(data, this.sampler, planned) : []
+    const talus = bands && assets ? yield* plantTalusSteps(data, this.sampler, planned, gone) : []
     const debris = bands && assets ? yield* clearOfCliffs(talus) : []
     yield
     // A knob's own scree (#1033), kept out of the rock of every wall and knob.
@@ -504,7 +523,16 @@ export class TerrainOutcroppings implements System {
       return
     }
     // A wall fitted to its ground is cut before anything comes down.
-    const levels = recipe && fitsSites(recipe) ? prepared?.levels ?? (yield* fitSites(recipe, this.sampler, items)) : undefined
+    let levels = recipe && fitsSites(recipe) ? prepared?.levels ?? (yield* fitSites(recipe, this.sampler, items)) : undefined
+    // The arch is seated after preparation. Each fitted shell belongs to the site at the same index.
+    if (prepared && levels && items.length !== prepared.items.length) {
+      const keptSites = new Set(items)
+      levels = levels.map(level => level.filter((shell, i) => {
+        if (keptSites.has(prepared.items[i])) return true
+        shell.dispose()
+        return false
+      }))
+    }
     const raised = this.raise({ data, recipe, items, debris, scree, assets, variants, snow, levels }, !!kept)
     if (inView) drain(raised)
     else yield* raised
@@ -1071,7 +1099,7 @@ export class TerrainOutcroppings implements System {
   /** Every batch, talus level and knob scree level for covered shader precompile: each cliff batch has shader graphs of its own. */
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (this.talus) yield* this.talus.precompileMeshes()
-    // The knob scree's material is its own (it carries the weathering).
+    // The knob scree's material is its own (its weathering is at work), its shader the talus's.
     if (this.knobScree) yield* this.knobScree.precompileMeshes()
     for (const batch of this.batches) yield batch.mesh
   }

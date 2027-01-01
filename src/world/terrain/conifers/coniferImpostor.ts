@@ -5,7 +5,7 @@
  * frame where a forest comes to stand in view, bakeImpostorSteps), from an 8 x 8
  * grid of directions over the upper hemisphere (a hemi-octahedral map), into one shared
  * atlas: colour with coverage, and the crown normal in the tree's own frame. A far tree is
- * then one camera-facing quad that shows the frame nearest its view direction and is lit
+ * then one camera-facing quad that blends nearby views and is lit
  * by the scene from the baked normal, so it shades like the mesh it stands in for and its
  * outline is the hero's outline. All far trees of every variant are one draw.
  *
@@ -17,14 +17,15 @@ import { CoveredPipelines } from '../../../core/coveredPipelines'
 import { drain } from '../../../core/sliced'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import {
-  Fn, If, abs, attribute, cameraPosition, cameraViewMatrix, clamp, cos, float, floor, fract, max,
-  normalize, positionLocal, screenCoordinate, sin, texture, uniform, uv, vec2, vec3, vec4, vertexColor, cross,
-  length, log2, mix, smoothstep, screenSize, cameraProjectionMatrix, varyingProperty, round, positionPrevious, ivec2, textureLoad, output,
+  Fn, If, abs, attribute, cameraPosition, cameraViewMatrix, clamp, cos, dot, float, floor, fract, max,
+  mrt, normalize, positionLocal, property, screenCoordinate, sin, struct, texture, uniform, uv, varying,
+  vec2, vec3, vec4, vertexColor, cross,
+  length, log2, mix, smoothstep, step, screenSize, cameraProjectionMatrix, varyingProperty, round, positionPrevious, ivec2, textureLoad, output,
 } from 'three/tsl'
-import { CONIFER_ALPHA_CUTOFF, sprayMiddle, sprayUV, type SprayTile } from './coniferAtlas'
+import { CONIFER_ALPHA_CUTOFF, sprayTile, sprayUV, type SprayTile } from './coniferAtlas'
 import { holdPlantAtNight } from '../barkGround'
 import { ditherThreshold } from '../../lod/ditherThreshold'
-import { LEAF_TINT, useSubsurfaceLighting } from '../surfaceLook'
+import { useFoliageLighting } from './coniferMaterial'
 
 export const IMPOSTOR_GRID = 8
 
@@ -61,6 +62,10 @@ export interface ImpostorVariant {
   near?: number
   /** Baked upright (bakeImpostors): it fades in over the first half of the band, ahead of its mesh leaving. */
   upright?: boolean
+  /** How far its crown's thin parts open to the sky, 1 for as baked (ConiferVariantDef.open). */
+  open?: number
+  /** Metres a spray is long (ConiferVariantDef.twigLength), or the usual length. */
+  twigLength?: number
   /** Block origin in the atlas, in blocks. */
   col: number
   row: number
@@ -95,9 +100,138 @@ export function hemiOctEncode(d: THREE.Vector3): [number, number] {
 
 /** A filled texel's alpha: colour to filter from, far below the alpha test, cleared by the last pass. */
 const SPREAD_MARK = 1 / 255
-/** How far one pass looks, in texels. Two passes carry colour four texels out, enough for three mips. */
-const SPREAD_REACH = [1, 2] as const
+/**
+ * Multi-radius edge dilation reach in texels (#1495, matching Three.js r188 ImpostorAtlas):
+ * searches nearest-ring-first out to 8 texels so deep mipmaps on distant conifers have zero
+ * dark or pale silhouette fringing while keeping trunk bark separated from needles.
+ */
+export const IMPOSTOR_DILATION_RADII = [1, 2, 4, 8] as const
 const SPREAD_RING = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]] as const
+
+/** Phone 2-to-3-view transition band for the smallest barycentric weight (#1495). */
+export const PHONE_THREE_VIEW_LO = 0.22
+export const PHONE_THREE_VIEW_HI = 1 / 3
+
+/**
+ * Pure CPU mirror of the phone view-blend weight solver (#1495):
+ * drops the weakest view when `dropped <= 0.22` (two texture reads per atlas), and smoothly
+ * recovers all three continuous barycentric weights approaching the 3-way tie (`1/3`) so
+ * circling a conifer near ~20 degrees elevation never snaps height or silhouette.
+ */
+export function phoneImpostorWeights(wA: number, wB: number, wC: number): {
+  order: [0 | 1 | 2, 0 | 1 | 2, 0 | 1 | 2]
+  weights: [number, number, number]
+} {
+  const dropA = wA < wB && wA < wC
+  const dropB = !dropA && wB <= wA && wB < wC
+  const order: [0 | 1 | 2, 0 | 1 | 2, 0 | 1 | 2] = dropA ? [1, 2, 0] : dropB ? [0, 2, 1] : [0, 1, 2]
+  const w1 = dropA ? wB : wA
+  const w2 = dropA || dropB ? wC : wB
+  const dropped = dropA ? wA : dropB ? wB : wC
+  const firstWeight = Math.max(1e-5, w1 - dropped)
+  const secondWeight = Math.max(1e-5, w2 - dropped)
+  const total = firstWeight + secondWeight
+  const tRaw = Math.max(0, Math.min(1, (dropped - PHONE_THREE_VIEW_LO) / (PHONE_THREE_VIEW_HI - PHONE_THREE_VIEW_LO)))
+  const t = tRaw * tRaw * (3 - 2 * tRaw)
+  return {
+    order,
+    weights: [
+      (firstWeight / total) * (1 - t) + w1 * t,
+      (secondWeight / total) * (1 - t) + w2 * t,
+      dropped * t,
+    ],
+  }
+}
+
+/** True when the renderer supports Three.js MRT baking (`setMRT`/`getMRT`). */
+export function canBakeImpostorMrt(renderer: THREE.WebGPURenderer): boolean {
+  return typeof (renderer as { setMRT?: unknown }).setMRT === 'function'
+    && typeof (renderer as { getMRT?: unknown }).getMRT === 'function'
+}
+
+const ImpostorDilateStruct = struct({ color: 'vec4', normal: 'vec4' }, 'ImpostorDilate')
+
+/**
+ * Single-pass MRT multi-radius `[1, 2, 4, 8]` edge-dilation material (#1495).
+ * Reads baked `color` (`output`) and `normal` together by integer texel coordinate, preserves
+ * every covered texel verbatim, and fills empty texels out to 8 texels from the nearest covered
+ * ring within the same view cell (zero cross-cell bleed, zero alpha leakage).
+ */
+export function buildMrtDilateMaterial(fromColor: THREE.Texture, fromNormal: THREE.Texture, frame: number): THREE.NodeMaterial {
+  const material = new THREE.NodeMaterial()
+  material.name = 'Conifer impostor MRT edge dilation'
+  material.depthTest = false
+  material.depthWrite = false
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const dilated = (Fn as any)(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const at: any = ivec2(floor(screenCoordinate.xy))
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const hereC: any = textureLoad(fromColor, at)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const hereN: any = textureLoad(fromNormal, at)
+    const outC = hereC.toVar()
+    const outN = hereN.toVar()
+    If(hereC.a.lessThan(SPREAD_MARK * 0.5), () => {
+      const first = ivec2(floor(screenCoordinate.xy.div(frame)).mul(frame))
+      const lastPixel = first.add(ivec2(frame - 1, frame - 1))
+      const found = float(0).toVar()
+      const sumC = vec3(0, 0, 0).toVar()
+      const sumN = vec3(0, 0, 0).toVar()
+      for (const reach of IMPOSTOR_DILATION_RADII) {
+        If(found.equal(0), () => {
+          for (const [dx, dy] of SPREAD_RING) {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const p: any = (clamp as any)(at.add(ivec2(dx * reach, dy * reach)), first, lastPixel)
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const tapC: any = textureLoad(fromColor, p)
+            If(tapC.a.greaterThan(SPREAD_MARK * 0.5), () => {
+              // eslint-disable-next-line @typescript-eslint/no-explicit-any
+              const tapN: any = textureLoad(fromNormal, p)
+              sumC.addAssign(tapC.rgb)
+              sumN.addAssign(tapN.rgb)
+              found.addAssign(1)
+            })
+          }
+        })
+      }
+      If(found.greaterThan(0), () => {
+        const inv = float(1).div(found)
+        outC.assign(vec4(sumC.mul(inv), 0))
+        outN.assign(vec4(sumN.mul(inv), 0))
+      })
+    })
+    return ImpostorDilateStruct(outC, outN)
+  })().toVar()
+  // NodeMaterial uses fragmentNode directly when it is an OutputStructNode (MRTNode).
+  material.fragmentNode = mrt({ output: dilated.get('color'), normal: dilated.get('normal') })
+  return material
+}
+
+/**
+ * Single-pass MRT dilation from `fromTarget` into `toTarget` (`count: 2`), generating mipmaps
+ * for both attachments on completion (#1495).
+ */
+function* spreadEdgesMrt(
+  renderer: THREE.WebGPURenderer,
+  fromTarget: THREE.RenderTarget,
+  toTarget: THREE.RenderTarget,
+  frame: number,
+  inView: boolean,
+): Generator<void, void> {
+  const material = buildMrtDilateMaterial(fromTarget.textures[0], fromTarget.textures[1], frame)
+  const quad = new THREE.QuadMesh(material)
+  try {
+    yield* onceBuilt(renderer, inView, real => borrow(renderer, () => {
+      for (const tex of toTarget.textures) tex.mipmapsAutoUpdate = real
+      renderer.autoClear = false
+      renderer.setMRT(null)
+      renderer.setRenderTarget(toTarget)
+      quad.render(renderer)
+    }))
+    yield
+  } finally { material.dispose() }
+}
 
 /**
  * Draw, and `inView` ask for the draw's shaders first: they are built off the main thread, and the steps in between
@@ -144,16 +278,23 @@ function* spreadEdges(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget
       const here: any = textureLoad(from, at)
       const out = here.toVar()
       If(here.a.lessThan(SPREAD_MARK * 0.5), () => {
-        const sum = vec4(0, 0, 0, 0).toVar()
+        const found = float(0).toVar()
+        const sum = vec3(0, 0, 0).toVar()
         const first = ivec2(floor(screenCoordinate.xy.div(frame)).mul(frame))
         const lastPixel = first.add(ivec2(frame - 1, frame - 1))
-        for (const reach of SPREAD_REACH) for (const [dx, dy] of SPREAD_RING) {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          const tap: any = textureLoad(from, (clamp as any)(at.add(ivec2(dx * reach, dy * reach)), first, lastPixel))
-          // The nearer ring counts four times the farther.
-          sum.addAssign(vec4(tap.rgb, 1).mul(tap.a.greaterThan(SPREAD_MARK * 0.5).select(float(reach === 1 ? 4 : 1), float(0))))
+        for (const reach of IMPOSTOR_DILATION_RADII) {
+          If(found.equal(0), () => {
+            for (const [dx, dy] of SPREAD_RING) {
+              // eslint-disable-next-line @typescript-eslint/no-explicit-any
+              const tap: any = textureLoad(from, (clamp as any)(at.add(ivec2(dx * reach, dy * reach)), first, lastPixel))
+              If(tap.a.greaterThan(SPREAD_MARK * 0.5), () => {
+                sum.addAssign(tap.rgb)
+                found.addAssign(1)
+              })
+            }
+          })
         }
-        If(sum.a.greaterThan(0), () => { out.assign(vec4(sum.rgb.div(sum.a), mark)) })
+        If(found.greaterThan(0), () => { out.assign(vec4(sum.div(found), mark)) })
       }).ElseIf(here.a.lessThan(CONIFER_ALPHA_CUTOFF * 0.5), () => {
         // Filled by the pass before: keep the colour, and on the last pass give back zero coverage.
         out.assign(vec4(here.rgb, mark))
@@ -178,12 +319,15 @@ function* spreadEdges(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget
   } finally { deferTextureDispose(scratch) }
 }
 
-/** Draw with the renderer's target, clear colour and clearing, and put them back: the game's own frames come in between. */
+/** Draw with the renderer's target, MRT, clear colour and clearing, and put them back: the game's own frames come in between. */
 function borrow(renderer: THREE.WebGPURenderer, draw: () => void): void {
   const target = renderer.getRenderTarget(), autoClear = renderer.autoClear
   const clear = renderer.getClearColor(new THREE.Color()), clearAlpha = renderer.getClearAlpha()
+  const hasMrt = canBakeImpostorMrt(renderer)
+  const prevMrt = hasMrt ? renderer.getMRT() : null
   renderer.autoClear = true
   try { draw() } finally {
+    if (hasMrt) renderer.setMRT(prevMrt)
     renderer.setRenderTarget(target)
     renderer.setClearColor(clear, clearAlpha)
     renderer.autoClear = autoClear
@@ -248,7 +392,8 @@ export function* bakeImpostorSteps(renderer: THREE.WebGPURenderer, count: number
   const cols = Math.ceil(count / blockRows)
   const rows = Math.ceil(count / cols)
   const width = cols * n * frame, height = rows * n * frame
-  const make = (srgb: boolean) => {
+  const useMrt = canBakeImpostorMrt(renderer)
+  const makeSingle = (srgb: boolean) => {
     const target = new THREE.RenderTarget(width, height, { depthBuffer: true, generateMipmaps: true })
     target.texture.minFilter = THREE.LinearMipmapLinearFilter
     target.texture.magFilter = THREE.LinearFilter
@@ -257,9 +402,33 @@ export function* bakeImpostorSteps(renderer: THREE.WebGPURenderer, count: number
     // bilinear within each level so none reaches over the cell border.
     return target
   }
-  const colorTarget = make(true), normalTarget = make(false)
-  colorTarget.texture.name = 'Conifer impostor colour'
-  normalTarget.texture.name = 'Conifer impostor normal'
+  const makeMrtTarget = (depthBuffer: boolean, generateMipmaps: boolean) => {
+    const target = new THREE.RenderTarget(width, height, { count: 2, depthBuffer, generateMipmaps })
+    // Names must match the MRTNode keys ('output', 'normal') during bake/dilation.
+    target.textures[0].name = 'output'
+    target.textures[1].name = 'normal'
+    target.textures[0].colorSpace = THREE.SRGBColorSpace
+    const minF = generateMipmaps ? THREE.LinearMipmapLinearFilter : THREE.NearestFilter
+    const magF = generateMipmaps ? THREE.LinearFilter : THREE.NearestFilter
+    for (const tex of target.textures) {
+      tex.minFilter = minF
+      tex.magFilter = magF
+    }
+    return target
+  }
+  // In MRT mode with fitted frames (`fine`), bake into a scratch target with the depth buffer,
+  // then run one MRT [1, 2, 4, 8] edge-dilation pass directly into `atlasTarget` (no persistent depth buffer).
+  const mrtAtlasTarget = useMrt ? makeMrtTarget(!fine, true) : null
+  const mrtBakeTarget = useMrt && fine ? makeMrtTarget(true, false) : null
+  const colorTarget = useMrt ? null : makeSingle(true)
+  const normalTarget = useMrt ? null : makeSingle(false)
+  if (colorTarget) colorTarget.texture.name = 'Conifer impostor colour'
+  if (normalTarget) normalTarget.texture.name = 'Conifer impostor normal'
+  const clearMrt = useMrt
+    ? mrt({ output, normal: vec4(0.5, 0.5, 0, 0) })
+        .setClearColor('output', 0x2c4630, 0)
+        .setClearColor('normal', new THREE.Color().setRGB(0.5, 0.5, 0, THREE.LinearSRGBColorSpace), 0)
+    : null
 
   // The pine needs a bounded read for its fine shoots. Applying that LOD to
   // the other meshes loses anisotropic filtering on edge-on redwood sprays.
@@ -280,11 +449,21 @@ export function* bakeImpostorSteps(renderer: THREE.WebGPURenderer, count: number
     colour.colorNode = albedo.mul(vertexColor())
     colour.opacityNode = tex.a
     colour.alphaTest = CONIFER_ALPHA_CUTOFF
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const packedNormal = vec3(octEncode(attribute('normal', 'vec3')).mul(0.5).add(0.5) as any, attribute('leaf', 'float'))
+    if (useMrt) {
+      // Single-pass MRT bake (#1495): write albedo to attachment 0 ('output') and packed crown
+      // normal + leaf weight + opaque coverage/lights to attachment 1 ('normal') in one geometry
+      // pass. Fragments failing `alphaTest` are already discarded and Three.js forces opaque
+      // `output.a = 1.0`, so `normal.a` must also write `1.0` (never raw `tex.a`) when `lights`
+      // is absent, keeping `normalTex.a` identical to `colorTex.a` for close twig-edge blending.
+      colour.mrtNode = mrt({ normal: vec4(packedNormal, lights ?? float(1)) })
+      return { colour, normals: null as THREE.MeshBasicNodeMaterial | null }
+    }
     const normals = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide })
     // Crown normal in two channels and the foliage weight in the third, so impostors light
     // their bark and sprays as the meshes do.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    normals.colorNode = vec3(octEncode(attribute('normal', 'vec3')).mul(0.5).add(0.5) as any, attribute('leaf', 'float'))
+    normals.colorNode = packedNormal
     normals.opacityNode = tex.a
     normals.alphaTest = CONIFER_ALPHA_CUTOFF
     if (lights) normals.outputNode = vec4(output.rgb, lights)
@@ -351,16 +530,25 @@ export function* bakeImpostorSteps(renderer: THREE.WebGPURenderer, count: number
     camera.position.z = depth * 2
     camera.updateProjectionMatrix()
     renderer.autoClear = first
-    // The mips once, from the finished picture.
-    for (const target of [colorTarget, normalTarget]) target.texture.mipmapsAutoUpdate = last && !fine
-    // Clear colour is the mean foliage tone so filtered edges never pull in black.
+    if (useMrt && mrtAtlasTarget && clearMrt) {
+      const target = mrtBakeTarget ?? mrtAtlasTarget
+      for (const tex of target.textures) tex.mipmapsAutoUpdate = last && !fine
+      renderer.setClearColor(0x2c4630, 0)
+      renderer.setMRT(clearMrt)
+      renderer.setRenderTarget(target)
+      for (const { mesh, look } of standing) mesh.material = look.colour
+      renderer.render(scene, camera)
+      return
+    }
+    // Two-pass fallback when renderer lacks MRT support.
+    for (const target of [colorTarget!, normalTarget!]) target.texture.mipmapsAutoUpdate = last && !fine
     renderer.setClearColor(0x2c4630, 0)
-    renderer.setRenderTarget(colorTarget)
+    renderer.setRenderTarget(colorTarget!)
     for (const { mesh, look } of standing) mesh.material = look.colour
     renderer.render(scene, camera)
-    for (const { mesh, look } of standing) mesh.material = look.normals
+    for (const { mesh, look } of standing) mesh.material = look.normals!
     renderer.setClearColor(0x808000, 0)
-    renderer.setRenderTarget(normalTarget)
+    renderer.setRenderTarget(normalTarget!)
     renderer.render(scene, camera)
   })
   const paint = function* (first: boolean, last: boolean): Generator<void, void> {
@@ -370,7 +558,11 @@ export function* bakeImpostorSteps(renderer: THREE.WebGPURenderer, count: number
     scene.clear()
     standing = []
   }
-  const dispose = (): void => { deferTextureDispose(colorTarget); deferTextureDispose(normalTarget) }
+  const dispose = (): void => {
+    if (mrtAtlasTarget) deferTextureDispose(mrtAtlasTarget)
+    if (colorTarget) deferTextureDispose(colorTarget)
+    if (normalTarget) deferTextureDispose(normalTarget)
+  }
   let whole = false
   try {
     for (let i = 0; i < count; i++) {
@@ -383,20 +575,31 @@ export function* bakeImpostorSteps(renderer: THREE.WebGPURenderer, count: number
     // Only for an atlas with fitted frames, the same switch as the anisotropy above: every other
     // atlas (fire flora) keeps the texels it has always had.
     if (fine) {
-      const isolated = sparse && variants[sparse.index]
-      for (const _ of spreadEdges(renderer, colorTarget, true, frame, isolated, oneByOne)) yield* pause()
-      for (const _ of spreadEdges(renderer, normalTarget, false, frame, isolated, oneByOne)) yield* pause()
+      if (useMrt && mrtBakeTarget && mrtAtlasTarget) {
+        for (const _ of spreadEdgesMrt(renderer, mrtBakeTarget, mrtAtlasTarget, frame, oneByOne)) yield* pause()
+      } else {
+        const isolated = sparse && variants[sparse.index]
+        for (const _ of spreadEdges(renderer, colorTarget!, true, frame, isolated, oneByOne)) yield* pause()
+        for (const _ of spreadEdges(renderer, normalTarget!, false, frame, isolated, oneByOne)) yield* pause()
+      }
+    }
+    if (mrtAtlasTarget) {
+      mrtAtlasTarget.textures[0].name = 'Conifer impostor colour'
+      mrtAtlasTarget.textures[1].name = 'Conifer impostor normal'
     }
     whole = true
   } finally {
+    if (mrtBakeTarget) deferTextureDispose(mrtBakeTarget)
     for (const mesh of meshes) mesh.dispose()
     regular.colour.dispose()
-    regular.normals.dispose()
+    regular.normals?.dispose()
     pine?.colour.dispose()
-    pine?.normals.dispose()
+    pine?.normals?.dispose()
     if (!whole) dispose()
   }
-  return { color: colorTarget.texture, normal: normalTarget.texture, variants, cols, rows, frame, bakeMs: bakeMs + performance.now() - began, dispose }
+  const outColor = mrtAtlasTarget ? mrtAtlasTarget.textures[0] : colorTarget!.texture
+  const outNormal = mrtAtlasTarget ? mrtAtlasTarget.textures[1] : normalTarget!.texture
+  return { color: outColor, normal: outNormal, variants, cols, rows, frame, bakeMs: bakeMs + performance.now() - began, dispose }
 }
 
 export function frameBasis(d: THREE.Vector3): { right: THREE.Vector3; up: THREE.Vector3 } {
@@ -476,10 +679,30 @@ export interface TwigEdges {
   tiles: readonly (SprayTile | undefined)[]
   /** 0 for the plain edge, 1 for full twigs. */
   strength: () => number
+  /** How much light and shade the same spray draws inside the crown (#1498). */
+  shade: () => number
+  /** On top of each kind's own openness, for all of them. */
+  open: () => number
+  /** The share of the leaf sheen that a crown's leaves give together. */
+  sheen: () => number
 }
-/** Length of one spray along a bough in the tree's own metres, and how far a bough falls a metre out. */
-const TWIG_LENGTH = 2.4
-const TWIG_FALL = 0.35
+/**
+ * The leaves are whole sprays laid in two layers of bricks, each spray turned and flipped by its own
+ * brick's number, so that no row, rib or mirror line shows (#1498). In metres and radians.
+ */
+const TWIG_LENGTH = 1.3
+const TWIG_LAYERS = [{ turn: 0.17, size: 1 }, { turn: -0.78, size: 0.86 }] as const
+/** How far a spray may turn from its layer, both ways together, and how much it overhangs its brick. */
+const TWIG_TURN = 1.5
+const TWIG_GROW = 1.15
+/** The most a spray may be fainter than the next, so that the gaps between them are of all sizes. */
+const TWIG_VARY = 0.4
+/** Light on the leaves of a spray, and in the shade between them. */
+const TWIG_SHADE = { deep: 0.4, lit: 1.25 }
+/** How much of a crown is leaves in front: there the two above cancel out. For where the leaves are too small to draw. */
+const TWIG_FRONT = (1 - TWIG_SHADE.deep) / (TWIG_SHADE.lit - TWIG_SHADE.deep)
+/** Mean alpha of both layers together where one spray's own is `mean`; the overhang adds a fifth. */
+export const twigMean = (mean: number): number => 1 - (1 - Math.min(1, mean * 1.2 * (1 - TWIG_VARY / 2))) ** 2
 /** The most of the alpha a spray may add or take. */
 const TWIG_REACH = 0.8
 
@@ -495,9 +718,8 @@ export function twigPush(mean: number, full = 1): number {
 }
 
 /**
- * `views` is how many baked views blend per pixel: 3 (barycentric, smooth turning) or 2 (the two
- * heaviest of those three, renormalised: four texture reads instead of six, for phones;
- * trees.coniferImpostorViews in the quality table). `glow` turns the baked lights into the light they
+ * Desktop blends three baked views. Phones usually read only the two strongest views,
+ * adding the third near a three-way tie (#1495). `glow` turns the baked lights into the light they
  * give, for an atlas baked with them: no read beyond the normal's own. Such a plant is also held up at night as its
  * near shape is (`holdPlantAtNight`).
  */
@@ -517,7 +739,9 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   const pick = (f: (v: ImpostorVariant) => number): THREE.Node<'float'> => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let node: any = float(f(table[0]))
-    for (let i = 1; i < table.length; i++) node = form.z.greaterThan(i - 0.5).select(float(f(table[i])), node)
+    if (table.every(v => f(v) === f(table[0]))) return node
+    // One step for each change along the table: neighbours alike share theirs.
+    for (let i = 1; i < table.length; i++) if (f(table[i]) !== f(table[i - 1])) node = form.z.greaterThan(i - 0.5).select(float(f(table[i])), node)
     return node as THREE.Node<'float'>
   }
   const radius = pick(v => v.radius), halfWidth = pick(v => v.halfWidth), centerY = pick(v => v.centerY)
@@ -527,7 +751,6 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   const meshReach = table.some(v => (v.near ?? 0) > 0) ? max(near, pick(v => v.near ?? 0)) : near
   // Every pictured tree's impostor is whole by the middle of the band, where its 3D mesh starts
   // to leave (coniferMaterial.ts leavesLate), so one of the two forms is always solid (#1109).
-  const upright = table.some(v => v.upright) ? pick(v => v.upright ? 1 : 0) : float(0)
   const riseBand = band.mul(0.5)
 
   // Three baked views round the true direction, blended by barycentric weight, so the
@@ -537,17 +760,22 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   const uvA = viewA.xy, yawCS = viewA.zw
   const viewB = varyingProperty('vec4', 'vImpostorUVB')
   const uvB = viewB.xy, mip = viewB.z, inset = viewB.w
-  const uvC = views === 3 ? varyingProperty('vec2', 'vImpostorUVC') : null
-  const weights = varyingProperty(views === 3 ? 'vec3' : 'vec2', 'vImpostorWeights')
+  const uvC = varyingProperty('vec2', 'vImpostorUVC')
+  const phoneWeights = property('vec3')
+  const weights = views === 3 ? varyingProperty('vec3', 'vImpostorWeights')
+    : varying(phoneWeights, 'vImpostorWeights').setInterpolation('flat')
   // Four values of the whole tree in one: a device need only pass 16 variables between the stages (#1256).
   const whole = varyingProperty('vec4', 'vImpostorWhole')
   const fade = whole.x, yawV = whole.y, coverageGain = whole.z, tint = whole.w
-  // Twig edges: the spray's place in its atlas; the pixel's place in sprays, in the tree's own frame;
-  // and the push, the spray's mean, how much of the effect is left here, and the mips to step down.
+  // Twig edges: the spray's place in its atlas; the pixel's place in sprays, in the tree's own frame,
+  // with the spray's mip and how far thin parts open; and the push, the spray's mean, how much of the effect is left here, and the mips to step down.
   const twigTile = twigs ? varyingProperty('vec4', 'vImpostorTwigTile') : null
-  const twigAt = twigs ? varyingProperty('vec2', 'vImpostorTwigAt') : null
+  const twigAt = twigs ? varyingProperty('vec4', 'vImpostorTwigAt') : null
   const twigHow = twigs ? varyingProperty('vec4', 'vImpostorTwigHow') : null
   const twigStrength = twigs ? uniform(twigs.strength()).onRenderUpdate(() => twigs.strength()) : null
+  const twigShade = twigs ? uniform(twigs.shade()).onRenderUpdate(() => twigs.shade()) : null
+  const twigSheen = twigs ? uniform(twigs.sheen()).onRenderUpdate(() => twigs.sheen()) : null
+  const allOpen = twigs ? uniform(twigs.open()).onRenderUpdate(() => twigs.open()) : null
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   material.positionNode = Fn((_: unknown[], builder: any) => {
@@ -602,7 +830,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     if (views === 3) {
       viewA.assign(vec4(frameUV(cellA), c, s))
       viewB.assign(vec4(frameUV(cellB), lod, margin))
-      uvC!.assign(frameUV(cellC))
+      uvC.assign(frameUV(cellC))
       weights.assign(vec3(wA, wB, wC))
     } else {
       // Fade out the runner-up where the two lesser views trade places.
@@ -616,7 +844,11 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
       const total = firstWeight.add(secondWeight)
       viewA.assign(vec4(frameUV(first), c, s))
       viewB.assign(vec4(frameUV(second), lod, margin))
-      weights.assign(vec2(firstWeight.div(total), secondWeight.div(total)))
+      uvC.assign(frameUV(dropA.select(cellA, dropB.select(cellB, cellC))))
+      // At the centre both differences vanish and the chosen pair can flip in one
+      // frame. Recover the original three weights there, in the same order as the UVs (#1495).
+      const pair = vec3(firstWeight.div(total), secondWeight.div(total), 0)
+      phoneWeights.assign(mix(pair, vec3(w1, w2, dropped), smoothstep(PHONE_THREE_VIEW_LO, PHONE_THREE_VIEW_HI, dropped)))
     }
     // Visible share: rises to full over the first half of the hand-over band while the 3D mesh
     // stays solid (#1109), and falls over the far band before the draw distance, both through the
@@ -626,20 +858,22 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     // Texels per pixel, for keeping the outline as full in small mips as at full size.
     const pixels = radius.mul(height).mul(2 * pictureExtent(atlas.frame)).div(dist).mul(400)
     const level = max(float(0), log2(float(atlas.frame).div(max(pixels, 1))))
-    // The upright bake fills gaps between sprays. A gain of 0.68 gives
-    // it a cutoff near 0.74 at handover. Keep the distant mip boost.
-    const gain = level.mul(0.15).add(1).mul(upright.mul(-0.32).add(1))
+    // The bake closes gaps between sprays. An upright tree's lower gain opens them again:
+    // 0.68 cuts at 0.74 at the handover. Keep the distant mip boost.
+    const gain = level.mul(0.15).add(1).mul(pick(v => v.upright ? 0.68 : 1))
     whole.assign(vec4(shownShare, yaw, gain, form.w))
     if (twigs) {
       const levels = twigs.sprays.mipmaps as unknown as { data: ArrayLike<number>; width: number }[] | undefined
-      const middles = table.map((_, i) => sprayMiddle(twigs.tiles[i] ?? 'fir', levels))
+      const sprays = table.map((_, i) => sprayTile(twigs.tiles[i] ?? 'fir', levels)).map(t => ({ ...t, mean: twigMean(t.mean) }))
       const of = (f: (i: number) => number) => pick(v => f(table.indexOf(v)))
-      twigTile!.assign(vec4(of(i => middles[i].u), of(i => middles[i].v), of(i => middles[i].width), of(i => middles[i].height)))
-      twigAt!.assign(corner.mul(vec2(halfWidth, radius)).div(TWIG_LENGTH))
+      twigTile!.assign(vec4(of(i => sprays[i].u), of(i => sprays[i].v), of(i => sprays[i].width), of(i => sprays[i].height)))
+      const texels = (levels?.[0]?.width ?? 1024) / (atlas.frame * TWIG_GROW), sprayLength = pick(v => v.twigLength ?? TWIG_LENGTH)
+      twigAt!.assign(vec4(corner.mul(vec2(halfWidth, radius)).div(sprayLength),
+        log2(radius.mul(2 * pictureExtent(atlas.frame)).mul(twigTile!.z).mul(texels).div(sprayLength).div(across).max(1)), pick(v => v.open ?? 1).mul(allOpen!)))
       // Pixels a texel covers up the tree. Twigs are whole from two and gone at one, where the
       // picture's own mips and coverageGain take over.
       const how = smoothstep(1, 2, across).mul(twigStrength!).mul(of(i => twigs.tiles[i] ? 1 : 0))
-      twigHow!.assign(vec4(of(i => twigPush(middles[i].mean, table[i].upright ? 0.68 : 1)), of(i => middles[i].mean),
+      twigHow!.assign(vec4(of(i => twigPush(sprays[i].mean, table[i].upright ? 0.68 : 1)), of(i => sprays[i].mean),
         how, mix(rawLod, float(1), how).clamp(0, lastPictureMip(atlas.frame))))
     }
     // The motion vectors see the quad where it is drawn now. A billboard turns with the
@@ -655,31 +889,59 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   const blend = (map: THREE.Texture, level = mip) => {
     const read = (at: THREE.Node<'vec2'>) => texture(map, at.add(shift)).level(level)
     const two = read(uvA).mul(weights.x).add(read(uvB).mul(weights.y))
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return uvC ? two.add(read(uvC).mul((weights as any).z)) : two
+    if (views === 3) return two.add(read(uvC).mul(weights.z))
+    return Fn(() => {
+      const result = two.toVar()
+      // One decision for the whole tree. The explicit mip needs no derivatives.
+      If(weights.z.greaterThan(0), () => { result.addAssign(read(uvC).mul(weights.z)) })
+      return result
+    })()
   }
   const colorTex = blend(atlas.color)
   // Twigs need an edge wider than the one texel the bake gives. The normal picture's alpha is the same
   // coverage, so there it is read one mip down: a wider, softer edge for no read of its own.
   const normalTex = blend(atlas.normal, twigHow?.w)
-  // The meshes' instance tint, warm-shifted as coniferForest.ts sets it.
-  material.colorNode = colorTex.rgb.mul(vec3(tint, tint.mul(0.98), tint.mul(0.94)))
+  // The same leaves serve the edge, the gaps and the shade between them.
+  const twig = twigs ? (() => {
+    // Leaf texels only: a trunk keeps its plain edge.
+    const how = twigHow!.z.mul(smoothstep(0.35, 0.65, normalTex.z))
+    // The two sides of the trunk mirror each other's slope, never each other's leaves.
+    const at = vec2(abs(twigAt!.x).add(step(twigAt!.x, 0).mul(31.7)).add(yawV.mul(3.7)), twigAt!.y)
+    const aspect = twigTile!.w.div(twigTile!.z)
+    const layers = TWIG_LAYERS.map(({ turn, size }, k) => {
+      const c = Math.cos(turn) / size, s = Math.sin(turn) / size
+      const across = at.y.mul(c).sub(at.x.mul(s)).div(aspect), row = across.floor()
+      const along = at.x.mul(c).add(at.y.mul(s)).add(row.mul(0.618)).add(k * 0.37), brick = along.floor()
+      // A number of its own for each brick, by multiplication only: phones disagree about large sines.
+      const seed = fract(vec3(brick, row, k + 1).mul(vec3(0.1031, 0.103, 0.0973)))
+      const mixed = seed.add(dot(seed, seed.yzx.add(33.33)))
+      const own = fract(mixed.xx.add(mixed.yz).mul(mixed.zy))
+      const tilt = own.x.sub(0.5).mul(TWIG_TURN), ct = cos(tilt), st = sin(tilt)
+      const du = along.sub(brick).sub(0.5), dv = across.sub(row).sub(0.5).mul(aspect)
+      const uv = vec2(du.mul(ct).add(dv.mul(st)), dv.mul(ct).sub(du.mul(st)).div(aspect).mul(step(0.5, own.y).mul(2).sub(1)))
+      // The rim of every spray is clear, so holding the read inside the tile draws nothing beyond it.
+      return texture(twigs.sprays, twigTile!.xy.add(uv.div(TWIG_GROW).add(0.5).clamp(0.01, 0.99).mul(twigTile!.zw))).level(twigAt!.z).a
+        .mul(fract(own.y.mul(2)).mul(-TWIG_VARY).add(1))
+    })
+    const spray = max(layers[0], layers[1])
+    return { how, spray, lean: spray.sub(twigHow!.y).mul(how) }
+  })() : null
+  // The meshes' instance tint, warm-shifted as coniferForest.ts sets it. Between
+  // the leaves of the spray lies more of the same crown in shade, not sky (#1498).
+  const leaves = colorTex.rgb.mul(vec3(tint, tint.mul(0.98), tint.mul(0.94)))
+  const front = twig && smoothstep(0.05, 0.75, twig.spray)
+  material.colorNode = twig
+    ? leaves.mul(mix(float(1), mix(float(TWIG_SHADE.deep), float(TWIG_SHADE.lit), front!), twig.how.mul(twigShade!))) : leaves
   // Mips average coverage away; give it back so a far crown stays solid.
   // Masked by the screen-door dither in maskNode (never opacity, #1158), arriving over the first
   // half of the handover band while the 3D mesh stays solid (#1109).
   material.maskNode = fade.greaterThanEqual(ditherThreshold())
-  material.opacityNode = twigs ? Fn(() => {
-    // Leaf texels only: a trunk keeps its plain edge.
-    const how = twigHow!.z.mul(smoothstep(0.35, 0.65, normalTex.z))
-    // Sprays run out from the trunk and down, mirrored end to end and side to side so nothing jumps
-    // (a jump would pick a coarse mip along it), and shifted from bough to bough and tree to tree.
-    const out = abs(twigAt!.x), y = twigAt!.y
-    const mirror = (x: THREE.Node<'float'>) => abs(fract(x.mul(0.5)).mul(2).sub(1)).oneMinus()
-    const along = mirror(out.add(sin(y.mul(1.9 * TWIG_LENGTH)).mul(0.31)).add(yawV.mul(1.7)) as THREE.Node<'float'>)
-    const side = mirror(y.add(out.mul(TWIG_FALL)).mul(twigTile!.z.div(twigTile!.w)) as THREE.Node<'float'>)
-    const spray = texture(twigs.sprays, twigTile!.xy.add(vec2(along, side).mul(twigTile!.zw))).a
-    return mix(colorTex.a, normalTex.a, how).mul(coverageGain).add(spray.sub(twigHow!.y).mul(twigHow!.x).mul(how))
-  })() : colorTex.a.mul(coverageGain)
+  // The bake decides where sky shows: only where its softened coverage is thin does `open` lower it far
+  // enough for a gap in the spray to be a hole. In a thick clump the gap is the shade above.
+  material.opacityNode = twig
+    ? mix(colorTex.a, normalTex.a, twig.how).mul(coverageGain).min(1).oneMinus().mul(mix(float(1), twigAt!.w, twig.how)).oneMinus()
+      .add(twig.lean.mul(twigHow!.x))
+    : colorTex.a.mul(coverageGain)
   material.alphaTest = CONIFER_ALPHA_CUTOFF
   // Multisampled desktop targets resolve partial needle coverage; single-sample mobile (views === 2)
   // skips alphaToCoverage so WGSL omits per-pixel fwidth + smoothstep across hundreds of quads (#1193).
@@ -693,7 +955,8 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     return normalize(cameraViewMatrix.mul(vec4(normalize(world), 0)).xyz)
   })()
   if (glow) material.emissiveNode = glow(normalTex.a)
-  useSubsurfaceLighting(material, normalTex.z, LEAF_TINT, false, 'needles')
+  // The leaves in front carry the sheen, not the shade between them.
+  useFoliageLighting(material, normalTex.z, twig ? mix(float(TWIG_FRONT), front!, twig.how).mul(twigSheen!) : float(0))
   if (glow) holdPlantAtNight(material, normalTex.z)
   return material
 }

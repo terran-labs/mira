@@ -245,7 +245,9 @@ export class PerformancePanel {
     if (noticeStack) {
       this.recommendationSize = new ResizeObserver(([entry]) => {
         const height = entry.borderBoxSize[0]?.blockSize ?? noticeStack.offsetHeight
-        parent.style.setProperty('--notice-stack-height', height + 'px')
+        // Only the play inspector needs the available height. When the entry
+        // notice leaves, avoid invalidating the shell and every HUD layer.
+        inspector?.element.style.setProperty('--notice-stack-height', height + 'px')
       })
       this.recommendationSize.observe(noticeStack)
     }
@@ -554,6 +556,8 @@ export class PerformancePanel {
   }
 
   private renderQuality(state: QualityState): void {
+    // One that waits for a crossing to end (#993) is shown at once.
+    if (state.picked != null) state = { ...state, level: state.picked, name: this.levelName(state.picked) }
     this.state = state
     if (!this.cardVisible) { this.qualityDirty = true; return }
     this.qualityDirty = false

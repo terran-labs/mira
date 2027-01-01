@@ -19,13 +19,15 @@
  * What depends on where a cloud stands in the sky and not on the cloud (the horizon's haze, post.cloudThinAir) is left out of
  * the map and put on when the dome is drawn. In the map it would jump in brightness as the player drives on.
  *
- * Not here yet: the clouds from near and above the deck. The map gives way to the dome's own clouds on the way up to it.
+ * In the clouds and above them the map is still seen from just under them: the eye it is painted and read for never rises
+ * past that, and a sight line is lifted so that the player's own horizon meets the map's (heldLift). So no sky is ever
+ * exchanged for another on the way up. The price: clouds the player has risen past still hang overhead.
  */
 import {
   ClampToEdgeWrapping, HalfFloatType, LinearFilter, NoBlending, NodeMaterial, QuadMesh, RGFormat, RenderTarget, RendererUtils, Vector2, Vector3,
   Vector4, type WebGPURenderer,
 } from 'three/webgpu'
-import { Fn, If, atan, dot, float, length, mix, outputStruct, property, select, sin, smoothstep, sqrt, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, atan, dot, float, length, max, mix, outputStruct, property, select, sin, smoothstep, sqrt, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import type { ParamValue } from '../../../shared/params'
 import { presetCell } from '../../core/quality'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
@@ -45,8 +47,8 @@ export const HIGH_MAP_PARTS = 64
 const STEPS = 32
 /** The side of the map of heights. */
 const HEIGHTS = 128
-/** How far under the deck's lowest cloud the map begins to give way to the dome's own clouds, and has given way (metres). */
-const FADE_FROM = 90, FADE_TO = 30
+/** How far under the deck's lowest cloud the map's eye is held when the player rises past it (metres). */
+const HOLD_UNDER = 30
 /** The horizon and a little more, so a climb during a map's life does not run off its rim (radians). */
 const RIM = 6 * Math.PI / 180
 /** Frames ahead a map is painted for: the middle of the time it is shown. */
@@ -58,6 +60,14 @@ const HIGH = 3
 export function mapReach(height: number, radius: number): number {
   const dip = Math.acos(Math.min(1, radius / (radius + Math.max(0, height))))
   return Math.tan(Math.min(150 * Math.PI / 180, Math.PI / 2 + dip + RIM) / 2)
+}
+/**
+ * For an eye held at `held` while the player stands at `eye`, both over the sea: 1 less the upward part of a sight line, times
+ * this, is the same for the held eye. Overhead stays overhead and the one's horizon falls on the other's. 1 where nothing is held.
+ */
+export function heldLift(eye: number, held: number, radius: number): number {
+  const below = (h: number): number => { const c = radius / (radius + Math.max(0, h)); return Math.sqrt(Math.max(0, 1 - c * c)) }
+  return (1 + below(held)) / (1 + below(eye))
 }
 /** The unit direction a place in a map stands for. `x` and `y` are -1 to 1. */
 export function mapDirection(x: number, y: number, reach: number): [number, number, number] {
@@ -113,11 +123,13 @@ export const domeHighCloudMap = (): HighCloudMap | null => domeMap
 
 export class HighCloudMap {
   /** For the trial's readers, on the page as `__highMap`: maps painted whole, parts, maps finished, the share drawn. */
-  readonly stats = { whole: 0, parts: 0, maps: 0, share: 0, weight: 0, reach: 0 }
+  readonly stats = { whole: 0, parts: 0, maps: 0, share: 0, weight: 0, reach: 0, lowest: 0, held: 0 }
   private readonly maps: [Drawn, Drawn, Drawn]
   private readonly reads: readonly [Read, Read]
   /** The eye from the planet's middle, the eye over the sea, the planet's radius, the height a sight line is first met at. */
   private readonly eyeU: N = uniform(new Vector4(1, 0, 1e6, 300))
+  /** heldLift, for the frame's eye. */
+  private readonly liftU: N = uniform(1)
   /** The newer map's share, the map's share of the clouds, post.cloudThinAir. */
   private readonly showU: N = uniform(new Vector3())
   private readonly eye = new Vector3()
@@ -187,13 +199,14 @@ export class HighCloudMap {
 
   /** High's clouds toward a unit direction: premultiplied light, and opacity in a, as the march gives them. Inside a shader function. */
   node(direction: N): N {
-    const flat = length(direction.xz).toVar(), way = direction.xz.div(flat.max(1e-5)).toVar()
-    const { x: o, y: eye, z: radius, w: usual } = this.eyeU, b = o.mul(direction.y).toVar()
+    const upward = float(1).sub(float(1).sub(direction.y).mul(this.liftU)).toVar(), way = direction.xz.div(length(direction.xz).max(1e-5)).toVar()
+    const flat = sqrt(max(float(1).sub(upward.mul(upward)), 0)).toVar()
+    const { x: o, y: eye, z: radius, w: usual } = this.eyeU, b = o.mul(upward).toVar()
     // Along the ground to where the sight line meets a height.
     const ground = (height: N): N => {
       const c = height.sub(eye).max(1).mul(radius.mul(2).add(height).add(eye)).toVar()
       const t = c.div(sqrt(b.mul(b).add(c)).add(b)).toVar()
-      return way.mul(radius.mul(atan(t.mul(flat), o.add(t.mul(direction.y)))))
+      return way.mul(radius.mul(atan(t.mul(flat), o.add(t.mul(upward)))))
     }
     const place = (g: N, height: N, m: Read): N => {
       const at = g.add(m.placeU.xy).toVar(), s = length(at).toVar(), a = s.div(radius).toVar(), shell = radius.add(height).toVar(), half = sin(a.mul(0.5)).toVar()
@@ -208,7 +221,7 @@ export class HighCloudMap {
     }
     const out = mix(one(this.reads[0]), one(this.reads[1]), this.showU.x).toVar()
     // Low, far cloud gives way to the air in front of it, as the march has it (post.cloudThinAir, #1053), where it stands now.
-    out.mulAssign(float(1).sub(smoothstep(0.1, 0.5, direction.y).oneMinus().mul(this.showU.z)))
+    out.mulAssign(float(1).sub(smoothstep(0.1, 0.5, upward).oneMinus().mul(this.showU.z)))
     return out
   }
 
@@ -222,10 +235,11 @@ export class HighCloudMap {
     const p = deckPlacement(c, undefined, this.placement), radius = 1 / Math.max(curveFactor(), 1e-6), show = this.showU.value as Vector3
     const eye = (src as { eye?: { x: number; y: number; z: number } }).eye
     if (!eye) return
-    this.eye.set(eye.x, eye.y, eye.z)
-    const lowest = p.base - p.spread * BASE_DIP * p.thickness, rise = Math.min(1, Math.max(0, (this.eye.y - lowest + FADE_FROM) / (FADE_FROM - FADE_TO)))
-    const share = 1 - rise * rise * (3 - 2 * rise), l = this.last, sun = src.sunDirection
-    if (!(share > 0)) { show.y = this.stats.share = 0; this.made = false; return }
+    const lowest = p.base - p.spread * BASE_DIP * p.thickness, held = Math.min(eye.y, Math.max(2, lowest - HOLD_UNDER))
+    this.eye.set(eye.x, held, eye.z)
+    this.liftU.value = heldLift(eye.y, held, radius)
+    const share = 1, l = this.last, sun = src.sunDirection
+    this.stats.lowest = lowest; this.stats.held = held
     const stepX = wrap(this.eye.x - l.eye.x, c.worldSize), stepZ = wrap(this.eye.z - l.eye.z, c.worldSize)
     // Another sky, not a drift: a new world, a jump across it, the clock set. Painted whole at once.
     const other = !this.made || l.size !== c.worldSize || l.weather !== c.weatherMap || l.elevation !== c.elevation

@@ -33,7 +33,7 @@ import { buildCavernVolume, cavernRoofAt } from '../../src/world/terrain/caves/c
 import { buildAccessGrid, buildAccessGrids, skyAccess, skyAccessAt } from '../../src/world/terrain/caves/skyAccess'
 import { caveSkyAccess, setSkyAccessGrids, skyAccessHere } from '../../src/world/terrain/caves/skyAccessNodes'
 import { postToneMap } from '../../src/fx/post/params'
-import { ROOF_SKIN, caveFalloff, caveFloor, caveFogAccess, caveMinimum, caveMinimumShown, exposedForShown, gridDistanceAt, shownFor, type AccessGrid } from '../../src/world/terrain/caves/skyAccessParams'
+import { ROOF_SKIN, caveFalloff, caveFloor, caveFogAccess, caveMinimum, caveMinimumShown, caveSunShare, exposedForShown, gridDistanceAt, shownFor, type AccessGrid } from '../../src/world/terrain/caves/skyAccessParams'
 import { BIOME_LOOKS, LOOKS, gradeFor, type Look } from '../../src/fx/post/looks'
 import { caveToHeadlights } from '../../src/world/headlightDaylight'
 import { TerminatorSkyLight } from '../../src/world/sky/terminatorNodes'
@@ -119,6 +119,15 @@ describe('the sky access curve', () => {
         last = a
       }
     }
+  })
+
+  it('leaves the whole sun where a mouth still wears the outdoor ground, and none far in (#1028)', () => {
+    // Surfaces without the sun's shadow (cave rock on phones) had the sun through any depth of rock. A mouth's
+    // outdoor ground keeps its sun for up to 12.2 m; a share already falling there shows a line between the two.
+    const at = (d: number) => caveSunShare(skyAccess(d, caveFalloff.value, caveFloor.value))
+    for (let d = 0; d <= 12.5; d += 0.5) expect(at(d), `${d} m in`).toBe(1)
+    for (let d = 31; d <= 200; d += 1) expect(at(d), `${d} m in`).toBe(0)
+    for (let d = 0.5; d <= 40; d += 0.5) expect(at(d)).toBeLessThanOrEqual(at(d - 0.5))
   })
 })
 
@@ -269,7 +278,11 @@ describe('emissive output keeps its light', () => {
   it('never darkens the magma glow with the cave', () => {
     // It scales only the sunlight bounced in through the mouth, never the magma glow.
     const rock = readFileSync(new URL('../../src/world/terrain/caves/rockMaterial.ts', import.meta.url), 'utf8')
-    const magma = rock.slice(rock.indexOf('.mul(lavaGlow).toVar()'), rock.indexOf('// Sunlight bounced in through a dry cavern'))
+    const emission = rock.indexOf('const buildEmission =')
+    const sunlight = rock.indexOf('// Sunlight bounced in through a dry cavern', emission)
+    expect(emission).toBeGreaterThanOrEqual(0)
+    expect(sunlight).toBeGreaterThan(emission)
+    const magma = rock.slice(emission, sunlight)
     expect(magma).toContain('lavaGlow')
     expect(magma).not.toMatch(/reach|caveSkyAccess/)
   })

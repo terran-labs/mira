@@ -2,7 +2,9 @@ import * as T from 'three/webgpu'
 import { adaptiveTerrainDetail, terrainLodRadius, terrainLodBias, terrainLodMaxStep } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
 import { clipmapSpacing, microDisplacement, microDisplacementScale, terrainCavityAO, terrainLimbEase, terrainLimbEaseStart } from '../../../shared/previewParams'
-import { curveFactor, setLimbEase } from '../curve'
+import { curveFactor, flightProgress, setLimbEase } from '../curve'
+import { shoreVisibility } from '../sky/glacialOrbit'
+import { LOOK_GLACIAL } from './glacialFields'
 import { limbEase, type LimbEase } from './limbEase'
 import { seaLevel } from '../seaLevel'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START } from './clipmapMicro'
@@ -14,7 +16,7 @@ import { SMOOTH_FLAG, type ClipmapField } from './clipmapField'
 import type { TerrainData } from './generate'
 import type { TerrainMeshes } from './mesh'
 import { HeightSampler } from './sampler'
-import { rtinDrawn, rtinFinest, rtinOn } from './rtin/rtinParams'
+import { rtinDrawn, rtinOn } from './rtin/rtinParams'
 
 const CELL_OFFSETS = [0, -1, 1] as const
 
@@ -118,9 +120,13 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     // or skimming within LIMB_EASE_AGL_START m of local terrain, so mountain roads & elevated lakes
     // never squash distant peaks. Broad footprint + exponential filter prevents cliff-edge snaps.
     const invR = curveFactor()
+    // Complete the Glacial silhouette with the ice sheet. Waiting for the
+    // distant lighting lets the far side of a ridge hang above the horizon.
+    const iceOrbit = data.settings?.look === LOOK_GLACIAL && invR > 0
+      ? 1 - shoreVisibility(flightProgress()) : 0
     limbEase({
       radius: invR > 0 ? 1 / invR : Infinity, height: camera.y, halfTile: data.size * 0.5,
-      relief: field.relief, strength: Number(terrainLimbEase.value), startDegrees: Number(terrainLimbEaseStart.value),
+      relief: field.relief, strength: Number(terrainLimbEase.value) * (1 + iceOrbit), startDegrees: Number(terrainLimbEaseStart.value),
       groundHeight,
     }, limb)
     // curve.ts draws everything standing on the land with it, and this clipmap's normals follow.
@@ -174,7 +180,7 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     field.farReach.value = farMode ? nearReach : 0
     if (farMode) {
       field.farBox.value.set(boxMinX, boxMinZ, boxMaxX, boxMaxZ)
-      field.farCollar.value = Math.max(0.6, Math.max(1, Number(rtinFinest.value) || 1) + 0.35)
+      field.farCollar.value = Math.max(0.6, rtinDrawn.finest + 0.35)
     } else {
       field.farBox.value.set(0, 0, 0, 0)
     }
@@ -288,6 +294,16 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
       const z = relZ >= -half && relZ < half ? rawZ : nearestImage(rawZ, eyeZ, size)
       const distance = Math.max(Math.abs(x - eyeX), Math.abs(z - eyeZ))
       if (finest === data.cell && distance < (field.morphBand.value.x - 1) * finest) return sampler.heightAt(x, z)
+      // Ground lights query whole runs of vertices. Inside the fixed part of the
+      // first ring the other three corners have zero weight at a lattice point.
+      if (ringCount && distance < (field.morphBand.value.x - 1) * finest) {
+        const origin = rings[0].position
+        const i = (x - origin.x) / finest, j = (z - origin.z) / finest
+        if (Number.isInteger(i) && Number.isInteger(j)) {
+          vertexInto(finest, origin.x, origin.z, i, j, vA)
+          return vA.y
+        }
+      }
       const halfR = radius * 0.5
       for (let level = 0; level < ringCount; level++) {
         const ring = rings[level]

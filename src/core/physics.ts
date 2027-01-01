@@ -20,6 +20,12 @@ export { RAPIER }
 // mesh. Mark the actual surfaces so a placement query still sees mesh walls.
 const floors = new WeakSet<RAPIER.Collider>()
 
+/** Only the running surface of a loop may support a wheel through vertical.
+ * Its walls and the rest of the world keep the normal wall rejection. */
+export const loopSurfaces = new WeakSet<RAPIER.Collider>()
+/** Camera cue for the banked surface. Ordinary wall rejection still applies. */
+export const bankedSurfaces = new WeakSet<RAPIER.Collider>()
+
 export function markTerrainFloor(collider: RAPIER.Collider): RAPIER.Collider {
   floors.add(collider)
   return collider
@@ -43,6 +49,8 @@ export const GROUP_WHEEL = 0x0040
 export const GROUP_RAMP = 0x0080
 /** Someone on foot, beside being a vehicle like any other: what only they are stopped by filters for this. */
 export const GROUP_WALKER = 0x0020
+/** A vehicle nobody can touch yet (world/arch/unseenCars.ts): it stands on the ground, and nothing may filter for it. */
+export const GROUP_PASSING = 0x0100
 export const GROUP_ALL = 0xffff
 
 /** Pack Rapier interaction groups: what I am, and what I interact with. */

@@ -1,18 +1,21 @@
 import { headlightLevel } from '../../world/headlightDaylight'
+import { hourWhere } from '../../world/sky/hourWhere'
 import { coldLampGain } from '../../world/coldAir'
 import { params } from '../../../shared/params'
 import { fxLuminousEnergy, lightTwilightReadability, rigidCurve, underwaterReachScale, wingScan } from '../../../shared/previewParams'
 import {hotExposureDim} from '../skins/hotExposure'
 import {HeadlightFade,headlightScale,headlightsEnabled,headlightBrightness,headlightDrl} from './headlights'
 import {beginFroxelLamps,froxelBeamKeep,froxelBeamShare,froxelBeamsCross,isFroxelVolumeEnabled} from '../../fx/post/froxelLamps'
-import {type ConeHaze,MAX_CONES,beamFactorFor,createConeBatch,createConeHaze,hasCone,headlightCones,hideUnusedCones,setConeHandoff,writeVehicleCones,writeVehicleFroxelLamps} from './cones'
-import {MAX_SPREAD,SPOT_MATCH,groundHit,lampAxis,lampDepth,lampPoseFor,lampRangeScale,lampWetness,poseSpot,underwaterAmount,underwaterBeam,type LampPose} from './lamps'
+import {type ConeHaze,MAX_CONES,NO_CONE_FLOOR,beamFactorFor,createConeBatch,createConeHaze,hasCone,headlightCones,hideUnusedCones,setConeHandoff,writeVehicleCones,writeVehicleFroxelLamps} from './cones'
+import {BEAM_COLOUR,MAX_SPREAD,SPOT_MATCH,caveLampPose,groundHit,lampAxis,lampDepth,lampPoseFor,lampRangeScale,lampWetness,poseSpot,underwaterAmount,underwaterBeam,type LampPose} from './lamps'
 import {HeadlightSpot} from './headlightSpot'
 import {rideLampPose,rideLampView} from './rideLamp'
 import {CAMERA_MODE,normalizeCameraMode} from '../../core/cameraModes'
 import {HeadlampBatch,headlampGlow,headlampMounts,headlampOptics,type HeadlampMount} from './headlampOptics'
 import { fishLamp } from '../../world/water/fishLamp'
 import { clearCaveHeadlight, setCaveHeadlight } from '../../world/terrain/caves/caveHeadlight'
+import { skyAccessHere, skyAccessLight } from '../../world/terrain/caves/skyAccessNodes'
+import { cavernDepthCue } from '../../world/terrain/caves/skyAccessParams'
 import {seaLevel} from '../../world/seaLevel'
 import {GroundPools,groundPools,type PoolSource} from './pools'
 import {clearActivePoolLight} from './poolLight'
@@ -27,21 +30,34 @@ import {activeFogBanks} from '../../world/weather/fogBanks'
  * dusk beams (exposure 1.2..2.0) by 1.45x, compensates smoothly when a bright twilight horizon
  * pulls exposure below 1.2 (up to 3.5x at pre-dawn exposure ~0.4), and tapers down to 1.15x at
  * deep #659 starlight night exposure (>= 5.0) to prevent clipping.
+ *
+ * `inCave` (0 in the open, near 1 deep in a cave, #1028): there the picture is still exposed for the day
+ * outside, while the lamps are the only light. The rise against a low exposure counts once more, so at noon a
+ * beam 30 m in is about 2.3 times as strong. In the open, and once the picture is exposed for the night, nothing changes.
  */
-export function twilightBeamBoost(twilightReadability: number, exposure: number): number {
+export function twilightBeamBoost(twilightReadability: number, exposure: number, inCave = 0): number {
   const t = twilightReadability > 0 ? Math.min(1, twilightReadability) : 0
   if (t <= 0) return 1
   const exp = Number.isFinite(exposure) ? exposure : 1
   const u = Math.min(1, Math.max(0, (exp - 2.0) / 3.0))
   const s = u * u * (3 - 2 * u)
-  const target = exp < 1.2
+  let target = exp < 1.2
     ? Math.min(3.5, 1.45 * Math.pow(1.2 / Math.max(0.35, exp), 0.72))
     : 1.45 - 0.30 * s
+  if (inCave > 0 && exp < 1.2) target *= Math.pow(target / 1.45, Math.min(1, inCave))
   return 1 + (target - 1) * t
 }
 
+/**
+ * How much stronger the lamps are on open ground at night, which the moonlight has made brighter (#1844). The light fades
+ * with distance and towards its rim, so a stronger lamp also lights more of the road, further out and wider, without a
+ * larger patch of ground to work out. In a cave or under water, away from the moonlight, the lamps are as they were.
+ */
+export const OPEN_NIGHT_LAMPS=1.7
+export const openNightLampGain=(night:number,away:number):number=>1+(OPEN_NIGHT_LAMPS-1)*Math.min(1,Math.max(0,night))*(1-Math.min(1,Math.max(0,away)))
+
 /** The beam's colour (the spot lights', effects/index.ts). */
-const CONE_COLOUR=new T.Color(1,.9965517,.875)
+const CONE_COLOUR=BEAM_COLOUR
 import * as T from 'three/webgpu'
 import { addCurvePivots, applyCurve, curveFactor, writeCurvePivot } from '../../world/curve'
 import type {Game,System} from '../../core/Game'
@@ -58,13 +74,15 @@ import {contactWispSprite,wispCentre,wispQuad} from '../../fx/contactWisp'
 import {DEFAULT_TREAD,DUSTS,SILT,TREADS,markChannel,markVariant,rutWidth,siltChance,treadStyleFor,wheelMark,type WheelMark} from './treads'
 import {groundColour,markRatio,terrainDustColour,type RGB} from './groundTone'
 import {deckBelow,dustSourceAt,type DustTerrain} from './dustSource'
+import {SnowSpray,snowLoad,tyrePowderGain} from './snowSpray'
+import {LOOK_GLACIAL} from '../../world/terrain/glacialFields'
 import {terrainMarsRealism} from '../../../shared/previewParams'
 import {marsRealismActive} from '../../world/terrain/marsRegolith'
-import {clearDynamicSnowIndents,recordSnowIndent,setSnowIndentClock,shiftDynamicSnowIndents,SNOW_INDENT_KIND_PRINT,SNOW_INDENT_KIND_RUT} from '../../world/terrain/snowIndents'
-import {MARK_END_FADE,bootprintStrength,seabedSilt,tyreMarkFadeIn,tyreMarkLife,tyreMarkPressedSnow,tyreMarkShoulder,tyreMarkSoftness,tyreMarkStrength,tyreMarkWallShade} from './markParams'
+import {clearDynamicSnowIndents,recordSnowIndent,setSnowIndentClock,shiftDynamicSnowIndents,SNOW_INDENT_KIND_PRINT,SNOW_INDENT_KIND_RUT,snowTrackRefillRate} from '../../world/terrain/snowIndents'
+import {MARK_END_FADE,bootprintStrength,seabedSilt,tyreMarkFadeIn,tyreMarkLife,tyreMarkPressedSnow,tyreMarkShoulder,tyreMarkSnowRefill,tyreMarkSoftness,tyreMarkStrength,tyreMarkWallShade} from './markParams'
 import {baseGround} from '../../world/terrain/surface'
 import type {SurfaceKind} from '../../world/terrain/surface'
-import {windDrift} from '../../world/weather'
+import {prevailingWindStrength,storminess,windDrift} from '../../world/weather'
 import {warmGear} from '../../gear/warm'
 import {MK2_FITTINGS} from '../jetgen/shipped'
 import {hoverPadRange} from '../Hovercraft'
@@ -229,6 +247,7 @@ const clamp=T.MathUtils.clamp
 export function effectNoise(i:number){let n=Math.imul(i+1,0x45d9f3b);n=Math.imul(n^(n>>>16),0x45d9f3b);return ((n^(n>>>16))>>>0)/4294967296}
 const wheelLaid:WheelMark={alpha:0,dim:1,keep:1,width:1,life:1,tread:0,seabed:0,tint:0,wet:false}
 const dustColor=new T.Color(.48,.27,.12),markColor=new T.Color(),blendedMarkColor=new T.Color(),groundDust=new T.Color(),puffDust=new T.Color(),splashColor=new T.Color()
+const packedPowder=new T.Color(1.28,1.42,1.64)
 const dustRgb:RGB=[0,0,0]
 /** The tank's two tracks: half the distance between them, metres, and their mark's width. */
 const TANK_TRACK_X=1.05,TANK_MARK_WIDTH=.8
@@ -289,12 +308,20 @@ class EffectWorld implements System {
   crustSparks!:ParticleBatch
   readonly lamps=new T.InstancedMesh(new T.SphereGeometry(.09,8,6),new T.MeshBasicMaterial({color:0xffffff}),512)
   clock=0
+  /** Monotonic snow-track refill clock (#1473): advances >= clock in wind and storms. */
+  snowClock=0
+  /** Birth timestamp for a mark vertex with snow tint weight `tint` in [0, 1] (affine seam parity). */
+  markBornAt(tint:number):number{
+    const k=tint>0?(tint>1?1:tint):0
+    return this.clock+(this.snowClock-this.clock)*k
+  }
   readonly stats={vehicles:0,particles:0,marks:0,emitted:0,updateMs:0,peakUpdateMs:0,batches:9,pools:0}
   constructor(readonly game:Game){
     // Every sprite and the tyre mark are generated in the shader (sprites.ts); nothing is loaded.
     this.marks=new RibbonBatch(1024,tyreMarkAlpha,false,MARK_END_FADE);this.trails=new RibbonBatch(TRAIL_CAPACITY,undefined,true,1,{facing:true,keepLive:true});this.trails.fadeIn.value=TRAIL_TIP_FADE
     this.marks.mesh.visible=this.marks.beyond.visible=false
     this.lamps.frustumCulled=false;this.lamps.count=0
+    this.lamps.name = 'vehicle-lamps'
     this.lamps.instanceMatrix.setUsage(T.StreamDrawUsage)
     addCurvePivots(this.lamps.geometry, 512)
     applyCurve(this.lamps.material, 'vehicle')
@@ -393,6 +420,8 @@ class EffectWorld implements System {
       if(lampEye)uploadChanged(lampEye,n)
       const lampWater=this.cones.geometry.getAttribute('lampWater') as T.InstancedBufferAttribute | undefined
       if(lampWater)uploadChanged(lampWater,n)
+      const lampFloor=this.cones.geometry.getAttribute('lampFloor') as T.InstancedBufferAttribute | undefined
+      if(lampFloor)uploadChanged(lampFloor,n)
   }
   /** The heights the beams written last frame span, for their far half (sideOfSurface.ts farHalfWanted). */
   private readonly coneExtent={read:(out:{min:number;max:number;empty:boolean})=>readInstancedHeights(this.cones,this.cones.count,out)}
@@ -403,17 +432,27 @@ class EffectWorld implements System {
   /** The ground, for laying the pools; set when a vehicle attaches. */
   terrain:Terrain|null=null
   private readonly poolSources:PoolSource[]=[]
+  private readonly poolUpdateOptions={cacheEpoch:0,coarse:false}
+  private poolCacheEpoch=0
+  private poolLastTerrain:Terrain|null=null
+  private poolLastLook=-1
+  private poolLook=0
   private poolSampleX = Number.NaN
   private poolSampleZ = Number.NaN
   private poolSampleTop = 0
   private poolSampleBed = 0
+  private poolSampleGround = 0
+  private poolSampleLiquid = -Infinity
+  private poolSampleKind:string|null|undefined = undefined
+  private poolSampleFloe = -Infinity
+  invalidatePools(){this.poolCacheEpoch++}
   private samplePoolHeights(x:number,z:number){
     if(x===this.poolSampleX&&z===this.poolSampleZ)return
     const t=this.terrain as Terrain & {liquidKindAt?(x:number,z:number):string|null;readonly iceSurfaceLevel?:number}
     const ground=t.renderHeightAt?.(x,z)??t.heightAt(x,z)
     const kind=t.liquidKindAt?t.liquidKindAt(x,z):undefined
     const liquid=kind===null?-Infinity:(t.liquidHeightAt?.(x,z)??-Infinity)
-    let ice=-Infinity
+    let ice=-Infinity, floe=-Infinity
     if((kind===null||kind===undefined)&&liquid===-Infinity){
       const iceLevel=t.iceSurfaceLevel
       if(iceLevel!==undefined){
@@ -423,8 +462,12 @@ class EffectWorld implements System {
       }
     }
     // Over open water a slab of ice may float (#1019): the light falls on it, not on the bed below.
-    if(liquid>ground&&kind==='water')ice=t.floeTopAt?.(x,z)??-Infinity
+    if(liquid>ground&&kind==='water'){floe=t.floeTopAt?.(x,z)??-Infinity;ice=floe}
     const base=ice>ground?ice:ground
+    this.poolSampleGround=ground
+    this.poolSampleLiquid=liquid
+    this.poolSampleKind=kind
+    this.poolSampleFloe=floe
     this.poolSampleTop=liquid>base?liquid:base
     this.poolSampleBed=kind==='lava'&&liquid>ground ? liquid : base
     this.poolSampleX=x;this.poolSampleZ=z
@@ -438,15 +481,29 @@ class EffectWorld implements System {
   /** The edge of the sea's ice by a lamp: its light ends there, and never lies on the open water (#1233). */
   private readonly poolIce=(x:number,y:number,z:number,reach:number):LampIce|null=>this.terrain?.lampIce?.(x,y,z,reach)??null
   /** The colour a pool's light takes: the ground's own (groundTone.ts), or a dim grey on water. */
-  private readonly poolTint=(x:number,z:number,out:{r:number;g:number;b:number},beneath=false,inCave=false,onIce=false)=>{
+  private readonly poolTint=(x:number,z:number,out:{r:number;g:number;b:number},beneath=false,inCave=false,onIce=false,bankRock=0)=>{
     const t=this.terrain! as Terrain & {liquidKindAt?(x:number,z:number):string|null}
+    const look=this.poolLook
     // A cave's floor is dry rock, whatever the hill over it is (#724, #1227).
     // Its light ends on the ice before it gets to a place past the edge, so it has the ice's colour.
-    if(inCave||onIce){const c=groundColour(t.lookIndex?.()??0,inCave?'rock':'ice');out.r=c[0];out.g=c[1];out.b=c[2];return}
-    const wet=!beneath&&(!t.liquidKindAt||t.liquidKindAt(x,z))&&(t.liquidHeightAt?.(x,z)??-Infinity)>t.heightAt(x,z)
-    const slab=wet&&(t.floeTopAt?.(x,z)??-Infinity)>-Infinity
+    if(inCave||onIce){const c=groundColour(look,inCave?'rock':'ice');out.r=c[0];out.g=c[1];out.b=c[2];return}
+    let wet=false, slab=false
+    if(x===this.poolSampleX&&z===this.poolSampleZ){
+      wet=!beneath&&this.poolSampleKind!==null&&this.poolSampleLiquid>this.poolSampleGround
+      slab=wet&&(this.poolSampleKind==='water'?this.poolSampleFloe:(t.floeTopAt?.(x,z)??-Infinity))>-Infinity
+    }else{
+      wet=!beneath&&(!t.liquidKindAt||Boolean(t.liquidKindAt(x,z)))&&(t.liquidHeightAt?.(x,z)??-Infinity)>t.heightAt(x,z)
+      slab=wet&&(t.floeTopAt?.(x,z)??-Infinity)>-Infinity
+    }
     if(wet&&!slab){out.r=out.g=out.b=.12;return}
-    const c=groundColour(t.lookIndex?.()??0,(slab?'ice':t.surfaceAt?.(x,z)??'dust') as SurfaceKind);out.r=c[0];out.g=c[1];out.b=c[2]
+    const kind=slab?'ice':t.surfaceAt?.(x,z)??'dust'
+    const c=groundColour(look,kind as SurfaceKind)
+    out.r=c[0];out.g=c[1];out.b=c[2]
+    // The meadow can still have grass grip where the cut exposes stone.
+    if(bankRock>0&&kind==='grass'){
+      const stone=groundColour(look,'rock')
+      out.r+=(stone[0]-out.r)*bankRock;out.g+=(stone[1]-out.g)*bankRock;out.b+=(stone[2]-out.b)*bankRock
+    }
   }
   private readonly coneHaze:ConeHaze
   private readonly coneHazeState={density:0,height:40,sea:0}
@@ -574,16 +631,20 @@ class EffectWorld implements System {
     }
     this.dust.shift(dx,dz);this.sparks.shift(dx,dz);this.redSparks.shift(dx,dz);this.fire.shift(dx,dz);this.embers.shift(dx,dz);this.crustSparks.shift(dx,dz);this.marks.shift(dx,dz);this.trails.shift(dx,dz)
     shiftDynamicSnowIndents(dx,dz)
+    this.invalidatePools()
   }
   postPhysics(){const list=this.vehicleList;for(let i=0;i<list.length;i++)list[i].captureLanding()}
   update(dt:number){
     const start=performance.now()
     const safeRawDt=Number.isFinite(dt)&&dt>0?dt:0
     const lightDt=safeRawDt;dt=Math.min(.1,safeRawDt);this.clock+=dt
+    const snowRefillSetting=tyreMarkSnowRefill.value
+    const refillOn=snowRefillSetting>0.5
+    this.snowClock+=dt*snowTrackRefillRate(prevailingWindStrength(),storminess.value,snowRefillSetting)
     this.coneFrame=-1;this.lampFrame=-1;this.lampBatchFrame=-1
     if(this.level!==graphicsLevel.value)this.rebudget()
-    const clock=this.clock;this.dust.clock.value=clock;this.sparks.clock.value=clock;this.redSparks.clock.value=clock;this.marks.clock.value=clock;this.trails.clock.value=clock
-    setSnowIndentClock(clock)
+    const clock=this.clock;this.dust.clock.value=clock;this.sparks.clock.value=clock;this.redSparks.clock.value=clock;this.marks.clock.value=clock;this.marks.snowClock.value=this.snowClock;this.marks.snowRefill.value=refillOn?1:0;this.trails.clock.value=clock
+    setSnowIndentClock(this.snowClock,refillOn)
     this.fire.clock.value=clock;this.embers.clock.value=clock;this.crustSparks.clock.value=clock;this.crustSparks.windShare=fleckWind.value;fireBodyValue.value=flameBody.value
     this.marks.strength.value=tyreMarkStrength.value;this.marks.softness.value=tyreMarkSoftness.value;this.marks.fadeIn.value=tyreMarkFadeIn.value;this.marks.shoulder.value=tyreMarkShoulder.value;this.marks.wallShade.value=tyreMarkWallShade.value
     // The trail ring in use grows with the trail's life, so the shipped 0.8 s draws what it always did (issue 650).
@@ -624,17 +685,16 @@ class EffectWorld implements System {
     const conesOn=this.maxConeLevel>0 && headlightCones.value>0 && headlightBrightness.value>0
     const poolGain=Number(groundPools.value)*headlightBrightness.value
     const twilightOn=lightTwilightReadability.value
-    // Zero-SpotLight ground-pool fallback for the player on tiers where real-time SpotLights are
-    // off (Desktop Medium and Mobile Low..High), gated independently of mist cones (#549).
-    const localPoolFallback=!enabled && twilightOn>0 && lvl>0 && this.maxConeLevel>0 && headlightBrightness.value>0
-    const localBoost=localPoolFallback?twilightBeamBoost(twilightOn,this.game.renderer.toneMappingExposure):1
+    // Zero-SpotLight ground-pool fallback for the player wherever real-time SpotLights are off (the
+    // light.headlights row in quality.ts), Minimal too, gated independently of mist cones (#549, #1560).
+    const localPoolFallback=!enabled && twilightOn>0 && this.maxConeLevel>0 && headlightBrightness.value>0
     clearCaveHeadlight()
     const terrain=this.terrain
     if(this.maxConeLevel>0&&(poolGain>0||localPoolFallback))for(let i=0;i<list.length;i++){
       const item=list[i]
       if(item.isLocal){
         if(localPoolFallback&&item.coneLevel>0){
-          const pool=item.poolSource(item.coneLevel*headlightBrightness.value*localBoost,true)
+          const pool=item.poolSource(item.coneLevel*headlightBrightness.value*item.lampBoost(),true)
           if(pool){
             sources.push(pool)
             if(pool.strength>0.002&&pool.object.visible){
@@ -662,10 +722,20 @@ class EffectWorld implements System {
         }
       }else if(poolGain>0){
         const level=item.fade.value??(enabled?nightRamp:0)
-        if(level>0){const pool=item.poolSource(level*poolGain);if(pool)sources.push(pool)}
+        if(level>0){const pool=item.poolSource(level*poolGain*openNightLampGain(skyAccessLight.night,0));if(pool)sources.push(pool)}
       }
     }
-    if(terrain&&(sources.length>0||this.pools.drawn>0)){this.poolSampleX=Number.NaN;this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size*0.5,this.poolGround,this.poolCave,this.poolIce)}else{clearActivePoolLight()}
+    if(terrain&&(sources.length>0||this.pools.drawn>0)){
+      this.poolSampleX=Number.NaN
+      const look=terrain.lookIndex?.()??0
+      if(terrain!==this.poolLastTerrain||look!==this.poolLastLook){
+        this.poolLastTerrain=terrain;this.poolLastLook=look;this.poolCacheEpoch++
+      }
+      this.poolLook=look
+      this.poolUpdateOptions.cacheEpoch=this.poolCacheEpoch
+      this.poolUpdateOptions.coarse=lvl===0
+      this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size*0.5,this.poolGround,this.poolCave,this.poolIce,this.poolUpdateOptions)
+    }else{clearActivePoolLight()}
     const poolsOn=this.pools.drawn>0
     const froxelBeams=conesOn && isFroxelVolumeEnabled()
     // The froxel volume draws dry-air beams only (#508); a lamp under water keeps its cone (#732).
@@ -842,6 +912,7 @@ class VehicleEffects {
   /** Reports per-wheel contacts (Vehicle.getWheelEffects), and how many wheels' worth of marks it lays. */
   private readonly wheeled:boolean
   private readonly wheelSlots:number
+  private readonly snow:SnowSpray[]
   private hullBoxCache:LavaHullBox|null=null
   private hullBoxColliders=-1
   private hullBoxWheelKey=-1
@@ -869,6 +940,7 @@ class VehicleEffects {
     // effects, for as many wheels as it has (issue 450), not only a kind named buggy.
     this.wheelSlots=Math.min(MARK_WHEELS,(vehicle as EffectsVehicle).getWheelEffects?.().length??0)
     this.wheeled=this.wheelSlots>0
+    this.snow=Array.from({length:Math.max(2,this.wheelSlots)},()=>new SnowSpray())
     this.fade=new HeadlightFade(()=>world.game.frames??-1,()=>headlightsEnabled.value?this.headlightDarkness():0)
     this.coneFade=new HeadlightFade(()=>world.game.frames??-1,()=>(headlightsEnabled.value||headlightCones.value>0||lightTwilightReadability.value>0)?this.headlightDarkness():0)
     vehicle.object.userData.headlightFade=this.coneFade
@@ -880,7 +952,7 @@ class VehicleEffects {
     const s=this.size=jet?(vehicle as {size?:number}).size??1:1
     // Every view of the headlights reads this one pose (lamps.ts): the lamp glows, the real spot
     // lights, the beam in mist and the ground pool.
-    const pose=lampPoseFor(vehicle.kind)
+    const pose=lampPoseFor(vehicle.kind, vehicle.config)
     const width=pose.x*s,front=-pose.z*s,lampY=pose.y*s
     this.pool={object:vehicle.object,pose,size:s,strength:0,near0:0,near1:0,farRatio:1,graze:0,local:false,skipCaveFloor:false}
     this.lampAt.set(pose.x,pose.y,pose.z)
@@ -905,12 +977,23 @@ class VehicleEffects {
       // originates at the two wing windows. Unfitted vehicles keep the central beam.
       for(const [i,x] of ((sharedSpots||this.buggy||jet)?[-width,width]:[0]).entries()){
         const spot=sharedSpots?.[i]??new HeadlightSpot(new T.Color(1,.9965517,.875),0,50,Math.PI/6,.45,2)
+        spot.intensity=0
         spot.name=this.buggy?(x<0?'Left headlight':'Right headlight'):'Headlight'
         poseSpot(spot,pose,x,s);spot.castShadow=false
         this.spots.push(spot);this.spotX.push(x);this.headlightRig.add(spot,spot.target)
       }
     }
-    this.unlisten=terrain.onRegenerate?.(()=>{this.reset();world.marks.clear();world.trails.clear();clearDynamicSnowIndents()})
+    this.unlisten=terrain.onRegenerate?.(()=>{
+      world.invalidatePools()
+      if(terrain.regeneratedByReshape?.()){
+        // A brush stroke (#1508): marks go only from the ground it moved, and a trail hangs in the air.
+        const moved=(x:number,z:number)=>terrain.groundMovedNear?.(x,z,1)??true,at=vehicle.object.position
+        if(moved(at.x,at.z))this.reset()
+        world.marks.drop(moved);clearDynamicSnowIndents(moved)
+        return
+      }
+      this.reset();world.marks.clear();world.trails.clear();clearDynamicSnowIndents()
+    })
     // A world seam. The terrain moves the local player a whole tile and redraws the world around
     // it, so everything already drawn moves the same way, and so does this vehicle's history, so
     // its marks and trails carry on unbroken. Any other vehicle shifted here is being re-imaged
@@ -921,6 +1004,7 @@ class VehicleEffects {
       if(local){
         world.shift(dx,dz,this)
         for(const q of this.previousMarks){q.x+=dx;q.z+=dz}
+        for(const stream of this.snow){stream.previous.x+=dx;stream.previous.z+=dz}
         for(const q of this.previousTips){q.x+=dx;q.z+=dz}
         this.lastPosition.x+=dx;this.lastPosition.z+=dz
       }else{this.reset();this.lastPosition.copy(vehicle.object.position)}
@@ -948,7 +1032,7 @@ class VehicleEffects {
     if(this.vehicle.zorbed)return 0
     const night=headlightLevel(this.world.game.scene)
     if(night>=1)return 1
-    const pose=lampPoseFor(this.vehicle.kind),o=this.vehicle.object
+    const pose=lampPoseFor(this.vehicle.kind, this.vehicle.config),o=this.vehicle.object
     coneOrigin.set(0,pose.y*this.size,pose.z*this.size).applyQuaternion(o.quaternion).add(o.position)
     const {x,y,z}=coneOrigin
     if(this.terrain.isInsideEnclosureAt?this.terrain.isInsideEnclosureAt(x,y,z):this.terrain.isInsideCavernAt?.(x,y,z))return 1
@@ -1016,7 +1100,7 @@ class VehicleEffects {
     const lampsOn=headlightsEnabled.value||headlightCones.value>0
     light=!lampsOn?0:(this.coneFade.value===undefined?light:this.coneFade.value*headlightBrightness.value)
     if(!light||this.vehicle.zorbed||!hasCone(this.vehicle.kind))return
-    const pose=lampPoseFor(this.vehicle.kind)
+    const pose=lampPoseFor(this.vehicle.kind, this.vehicle.config)
     this.root.getWorldQuaternion(coneQuat)
     const gain=Math.min(1,light*(this.buggy?headlightScale().beam:1))
     for(let i=0;i<2&&2*i<this.lampPoints.length;i++){
@@ -1043,14 +1127,20 @@ class VehicleEffects {
     coneOrigin.set(0,pose.y*this.size,pose.z*this.size).applyQuaternion(o.quaternion).add(o.position)
     return lampWetness(this.lampWaterDepth(coneOrigin.x,coneOrigin.y,coneOrigin.z))
   }
+  /** How deep in a cave the player's lit lamps are: 0 in the open, near 1 far in. Asked once a frame (update). */
+  private inCave=0
+  /** The player's lamps against the picture's exposure and in a cave: one answer for the real spots, the ground patch and cave rock. */
+  lampBoost():number {
+    return twilightBeamBoost(lightTwilightReadability.value,this.world.game.renderer.toneMappingExposure,this.inCave)*openNightLampGain(skyAccessLight.night,Math.max(this.inCave,this.lampSubmergence(lampPoseFor(this.vehicle.kind))))
+  }
   poolSource(night:number,allowLocal=false):PoolSource|null{
-    if((this.local&&!allowLocal)||this.vehicle.zorbed)return null
+    if((this.local&&!allowLocal)||this.vehicle.zorbed||this.vehicle.object.userData.transferring===true)return null
     // Your own pool from the Ride camera takes the driver's lamp look (#858, #912); everyone else's is as built.
-    const basePose=lampPoseFor(this.vehicle.kind)
+    const basePose=lampPoseFor(this.vehicle.kind, this.vehicle.config)
     const isRide=this.local&&inRideCamera(this.world.game.camera)
     const ride=rideLampView(isRide,undefined,isRide?this.lampSubmergence(basePose):0)
     this.pool.strength=night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind)*ride.gain
-    this.pool.pose=rideLampPose(basePose,ride)
+    this.pool.pose=caveLampPose(rideLampPose(basePose,ride),allowLocal?this.inCave:0)
     this.pool.near0=ride.near0;this.pool.near1=ride.near1
     this.pool.farRatio=ride.farRatio;this.pool.graze=ride.graze
     const isLocalPool=this.local&&allowLocal
@@ -1066,7 +1156,7 @@ class VehicleEffects {
     // The beam follows its lamp (the buggy's headlight setting; others' lamps are 1) times the
     // kind's beam-only factor (cones.ts beamFactorFor). The lamps themselves are untouched.
     const brightness=night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind)
-    const pose=lampPoseFor(this.vehicle.kind)
+    const pose=lampPoseFor(this.vehicle.kind, this.vehicle.config)
     // A hidden vehicle (culled behind the camera or over the horizon, or concealed) or a dark
     // beam draws no cone: writeVehicleCones blanks its slots and reads none of the lengths, water
     // or depths, so the ground march (up to 34 height and liquid samples per lamp) is skipped.
@@ -1075,6 +1165,7 @@ class VehicleEffects {
     // Each front lamp's cone runs along the pose's axis to where it meets the ground, or to the
     // reach (where it has faded out) when it misses: a jet high up points at nothing it lights.
     this.root.getWorldQuaternion(coneQuat)
+    const lampFloor=batch.geometry.getAttribute('lampFloor') as T.InstancedBufferAttribute | undefined
     for(let i=0,k=0;i<this.lampPoints.length;i+=2,k++){
       this.lampPoints[i].getWorldPosition(coneOrigin)
       // A beam from the air ends at the water; from under it, at the bed (#277). The end eases
@@ -1093,13 +1184,18 @@ class VehicleEffects {
       // craft misses the water, and the lower half of its shell still dips into it). An inland
       // high beam uses the level at its own lamp. Dry ground below sea level stays dry.
       const run=this.coneLengths[k]
+      if(lampFloor && index+k<lampFloor.count){
+        const x=coneOrigin.x,z=coneOrigin.z
+        lampFloor.setXY(index+k,cave?.floorAt(x,z)??NO_CONE_FLOOR,
+          cave?.floorAt(x+coneAxis.x*run,z+coneAxis.z*run)??NO_CONE_FLOOR)
+      }
       let sea=false
       if(waterSplit){
         for(let s=0;s<=2&&!sea;s++){const d=run*(s*0.5);sea=this.seaAt(coneOrigin.x+coneAxis.x*d,coneOrigin.z+coneAxis.z*d)}
       }
       this.coneWater[k*2]=wet;this.coneWater[k*2+1]=sea?1:0
     }
-    return writeVehicleCones(batch,index,this.vehicle.object,this.lampPoints,CONE_COLOUR,brightness,this.lampMatrix,camera,pose,this.coneLengths,this.coneWater,this.coneDepths)
+    return writeVehicleCones(batch,index,this.vehicle.object,this.lampPoints,CONE_COLOUR,brightness,this.lampMatrix,camera,pose,this.coneLengths,this.coneWater,this.coneDepths,this.world.game.renderer.toneMappingExposure)
   }
   /** Write this vehicle's dry-air lamps into the froxel volume; true if any of its lamps is under water (its cone must draw). */
   writeFroxelLamps(night:number):boolean{
@@ -1107,7 +1203,7 @@ class VehicleEffects {
     const brightness=night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind)
     if(!(brightness>0))return false
     this.root.updateWorldMatrix(true,true)
-    const pose=lampPoseFor(this.vehicle.kind)
+    const pose=lampPoseFor(this.vehicle.kind, this.vehicle.config)
     let wet=false
     for(let i=0,k=0;i<this.lampPoints.length;i+=2,k++){
       this.lampPoints[i].getWorldPosition(coneOrigin)
@@ -1123,7 +1219,7 @@ class VehicleEffects {
   private mounts:HeadlampMount[]|null
   /** Follow a beam origin that moved: the front lamp points, and with them the cones and the lamps. */
   private syncLampPose(){
-    const pose=lampPoseFor(this.vehicle.kind)
+    const pose=lampPoseFor(this.vehicle.kind, this.vehicle.config)
     if(pose.x===this.lampAt.x&&pose.y===this.lampAt.y&&pose.z===this.lampAt.z)return
     this.lampAt.set(pose.x,pose.y,pose.z)
     const s=this.size
@@ -1152,7 +1248,7 @@ class VehicleEffects {
       return
     }
     this.root.updateWorldMatrix(true,false)
-    const pose=lampPoseFor(this.vehicle.kind),m=this.root.matrixWorld.elements
+    const pose=lampPoseFor(this.vehicle.kind, this.vehicle.config),m=this.root.matrixWorld.elements
     // The lamps' height: the vehicle's origin moved to the beam origin's height and reach.
     const depth=lampDepth(m[13]+m[5]*pose.y*this.size+m[9]*pose.z*this.size)
     const level=this.coneFade.value??(switched?Math.max(night,underwaterAmount(depth)):0)
@@ -1181,6 +1277,7 @@ class VehicleEffects {
     this.inLava=false
     this.fireDue=this.emberDue=this.sparkDue=this.sootDue=0
     this.slide.fill(0)
+    for(const stream of this.snow)stream.reset()
   }
   /** Sample the drawn terrain height at `(x, z)` once bound per vehicle, for zero-allocation curved-world mark anchoring. */
   private readonly terrainSurfaceY=(x:number,z:number)=>this.terrain.renderHeightAt?this.terrain.renderHeightAt(x,z):this.terrain.heightAt(x,z)
@@ -1241,10 +1338,11 @@ class VehicleEffects {
     bootToe.copy(markWp).addScaledVector(bootAlong,BOOT_TOE)
     // The heel is a little narrower than the ball of the foot.
     bootJoin.widthA=width*.8
-    w.marks.mark(bootHeel,markWp,side,width,life,alpha,alpha,markColor,markColor,laid.tread,BOOT_END_RUN,MARK_END_FADE,w.clock,-1,laid.tint,bootJoin)
-    const toe=w.marks.mark(markWp,bootToe,side,width*.9,life,alpha,alpha,markColor,markColor,laid.tread,OPEN_END,OPEN_END,w.clock,-1,laid.tint)
+    const bootBorn=w.markBornAt(laid.tint)
+    w.marks.mark(bootHeel,markWp,side,width,life,alpha,alpha,markColor,markColor,laid.tread,BOOT_END_RUN,MARK_END_FADE,bootBorn,-1,laid.tint,bootJoin)
+    const toe=w.marks.mark(markWp,bootToe,side,width*.9,life,alpha,alpha,markColor,markColor,laid.tread,OPEN_END,OPEN_END,bootBorn,-1,laid.tint)
     if(toe>=0)w.marks.endAt(toe,MARK_END_FADE,BOOT_END_RUN)
-    if(kind==='snow')recordSnowIndent(bootHeel.x,bootHeel.z,bootToe.x,bootToe.z,width*.55,Math.min(1,alpha*1.1),life,w.clock,SNOW_INDENT_KIND_PRINT)
+    if(kind==='snow')recordSnowIndent(bootHeel.x,bootHeel.z,bootToe.x,bootToe.z,width*.55,Math.min(1,alpha*1.1),life,w.snowClock,SNOW_INDENT_KIND_PRINT)
   }
   private endMark(i:number){
     if(!this.hasMark[i])return
@@ -1295,12 +1393,15 @@ class VehicleEffects {
     if(t.liquidKindAt&&!t.liquidKindAt(p.x,p.z))return false
     return (t.liquidHeightAt?.(p.x,p.z)??-Infinity)>ground-.6
   }
+  private dustSource(x:number,y:number,z:number,contactKind?:SurfaceKind) {
+    return dustSourceAt(this.terrain as unknown as DustTerrain,x,y,z,undefined,this.world.game.renderer,contactKind)
+  }
   /**
    * The dust the ground gives off where it rises from (x, y, z), its colour into `out`: the one
    * shared lookup (dustSource.ts, #725), so caves, decks and clean rock give none.
    */
   private dustAt(x:number,y:number,z:number,out:T.Color):number {
-    const src=dustSourceAt(this.terrain as unknown as DustTerrain,x,y,z)
+    const src=this.dustSource(x,y,z)
     out.setRGB(src.rgb[0],src.rgb[1],src.rgb[2])
     return src.amount
   }
@@ -1336,6 +1437,7 @@ class VehicleEffects {
     const fade=this.fade.value
     const coneFade=this.coneFade.value
     this.coneLevel=v.zorbed?0:coneFade??night
+    this.inCave=this.local&&(this.coneLevel>0||(fade??night)>0)?cavernDepthCue(skyAccessHere(p.x,p.y,p.z)):0
     if(this.headlightRig){
       const wantAttached=headlightsEnabled.value||(fade!==undefined&&fade>0)
       const isAttached=this.headlightRig.parent===w.game.scene
@@ -1346,21 +1448,24 @@ class VehicleEffects {
         for(const spot of this.spots){spot.intensity=0;spot.castShadow=false}
         this.headlightRig.beamIntensity=0
       }
-      const level=v.zorbed?0:fade??(headlightsEnabled.value?night:0)
+      const transferring=v.object.userData.transferring===true
+      const level=v.zorbed||transferring?0:fade??(headlightsEnabled.value?night:0)
       // The buggy's beam follows the headlight setting (headlights.ts); other kinds are unchanged.
       // Decay 0 within the reach (lamps.ts): SPOT_MATCH keeps the old brightness near the car.
       // The Jet's two spots share the same total intensity as its former single spot.
+      // Rey on foot carries a restrained chest-core lantern rather than dual 1600-cd truck beams (#1613).
       // From the Ride camera the driver's own lamps take the look in rideLamp.ts (#858).
-      const basePose=lampPoseFor(v.kind)
+      const basePose=lampPoseFor(v.kind, v.config)
       const isRide=inRideCamera(w.game.camera)
       const ride=rideLampView(isRide,undefined,isRide?this.lampSubmergence(basePose):0)
-      const intensity=level*(v.kind==='jet'?600:1600)/this.spots.length*(this.buggy?headlightScale().beam:1)*SPOT_MATCH*ride.gain
+      const baseCandela=v.kind==='rey'?240:v.kind==='jet'?600:1600
+      const intensity=level*baseCandela/this.spots.length*(this.buggy?headlightScale().beam:1)*SPOT_MATCH*ride.gain
       for(const spot of this.spots)if(spot instanceof HeadlightSpot){
         spot.rideNear.set(ride.near0,ride.near1)
         spot.rideFar.set(ride.farRatio,ride.graze)
       }
       if(intensity>0){
-        const pose=rideLampPose(basePose,ride)
+        const pose=caveLampPose(rideLampPose(basePose,ride),this.inCave)
         const setting=underwaterReachScale.value
         const changed=pose.landing!==this.lastSpotLanding||pose.reach!==this.lastSpotReach||pose.spread!==this.lastSpotSpread||setting!==this.lastRangeSetting
         if(setting>1||changed){
@@ -1378,8 +1483,7 @@ class VehicleEffects {
           }
         }
       }
-      const beamBoost=twilightBeamBoost(lightTwilightReadability.value,w.game.renderer.toneMappingExposure)
-      this.headlightRig.beamIntensity=intensity*headlightBrightness.value*beamBoost
+      this.headlightRig.beamIntensity=intensity>0?intensity*headlightBrightness.value*this.lampBoost():0
     }
     const far=p.distanceToSquared(w.game.camera.position)>drawDistSq
     // Share one liquidKindAt + liquidHeightAt(p.x, p.z) sample between lavaFire, splash detection, and dry checks;
@@ -1460,6 +1564,8 @@ class VehicleEffects {
         const contacts=this.wheeled?v.getWheelEffects?.():undefined
         const strength=tyreMarkStrength.value,lifeScale=tyreMarkLife.value
         const look=this.terrain.lookIndex?.()??0,dustDue=this.dustTimer>=dustInterval&&speed>2.5
+        const snowNight=look===LOOK_GLACIAL?headlightLevel(w.game.scene):0
+        const powderGain=snowNight>0?tyrePowderGain(hourWhere(p.x,this.terrain.size),snowNight):1
         const marsReal=marsRealismActive(look,terrainMarsRealism.value),pressedSnow=tyreMarkPressedSnow.value>0
         // Rigidly bent vehicles keep true 1.0x wheel track on curved worlds while ribbons bend
         // vertex-by-vertex (#528, #812): anchor marks around the physics pivot so snow and surface
@@ -1514,7 +1620,7 @@ class VehicleEffects {
           const stepSq=hasMark?prev.distanceToSquared(markWp):0
           const needsMark=strength>0&&(!hasMark||stepSq>=.0025)
           if(strength<=0)this.endMark(i)
-          if(!needsMark&&!dustDue)continue
+          if(!needsMark&&!dustDue&&look!==LOOK_GLACIAL)continue
           // One lookup per wheel per frame decides the mark and the dust (treads.ts, groundTone.ts).
           // Inside a cave the floor is rock whatever the hill over it is (terrain.groundAt, #724).
           const kind=(this.terrain.groundAt?.(wp.x,wp.y,wp.z)??this.terrain.surfaceAt?.(wp.x,wp.z)??'dust') as SurfaceKind
@@ -1535,7 +1641,7 @@ class VehicleEffects {
             const targetWidth=trailWidthAt(rawWidth,markWp.y,markInvR)
             if(!hasMark||isEffectDiscontinuity(stepSq,speed,dt)){
               if(hasMark)this.endMark(i)
-              this.seedMark(i,markWp,alpha,markColor,targetWidth,laid.tread,laid.tint,w.clock)
+              this.seedMark(i,markWp,alpha,markColor,targetWidth,laid.tread,laid.tint,w.markBornAt(laid.tint))
             }else{
               const step=Math.sqrt(stepSq)
               side.copy(markWp).sub(prev).cross(normal)
@@ -1544,7 +1650,7 @@ class VehicleEffects {
                 if(this.hasLastSide[i]&&side.dot(this.lastSide[i])<.2){
                   // Reversing direction sharply starts a fresh softly tapered track instead of twisting the ribbon.
                   this.endMark(i)
-                  this.seedMark(i,markWp,alpha,markColor,targetWidth,laid.tread,laid.tint,w.clock)
+                  this.seedMark(i,markWp,alpha,markColor,targetWidth,laid.tread,laid.tint,w.markBornAt(laid.tint))
                 }else{
                   const mixT=1-Math.exp(-step/SURFACE_BLEND_DIST)
                   const endAlpha=this.lastAlpha[i]+(alpha-this.lastAlpha[i])*mixT
@@ -1560,18 +1666,18 @@ class VehicleEffects {
                   const id=w.marks.mark(prev,markWp,side,endWidth,laid.life*lifeScale,this.lastAlpha[i],endAlpha,this.lastTint[i],blendedMarkColor,endTread,start,end,this.lastBorn[i],this.head[i],endTintMode,markJoin)
                   if(id<0){
                     this.endMark(i)
-                    this.seedMark(i,markWp,alpha,markColor,targetWidth,laid.tread,laid.tint,w.clock)
+                    this.seedMark(i,markWp,alpha,markColor,targetWidth,laid.tread,laid.tint,w.markBornAt(laid.tint))
                   }else{
                     this.head[i]=id;this.headEnd[i]=end
                     this.syncLiveEnd(i,end)
                     if(kind==='snow'){
-                      this.snowIndentHead[i]=recordSnowIndent(prev.x,prev.z,markWp.x,markWp.z,endWidth,Math.min(1,endAlpha*1.15),laid.life*lifeScale,w.clock,SNOW_INDENT_KIND_RUT,this.snowIndentHead[i])
+                      this.snowIndentHead[i]=recordSnowIndent(prev.x,prev.z,markWp.x,markWp.z,endWidth,Math.min(1,endAlpha*1.15),laid.life*lifeScale,w.snowClock,SNOW_INDENT_KIND_RUT,this.snowIndentHead[i])
                     }else{
                       this.snowIndentHead[i]=-1
                     }
                     if(step>=clamp(speed*.1,.75,2.5)){
                       this.remember(i,id,start,end);this.head[i]=-1;this.snowIndentHead[i]=-1
-                      this.runLength[i]=end;this.lastAlpha[i]=endAlpha;this.lastTint[i].copy(blendedMarkColor);this.lastBorn[i]=w.clock
+                      this.runLength[i]=end;this.lastAlpha[i]=endAlpha;this.lastTint[i].copy(blendedMarkColor);this.lastBorn[i]=w.markBornAt(endTintMode)
                       this.lastWidth[i]=endWidth;this.lastTread[i]=endTread;this.lastTintMode[i]=endTintMode
                       this.lastSide[i].copy(side);this.hasLastSide[i]=true;prev.copy(markWp)
                     }
@@ -1580,11 +1686,23 @@ class VehicleEffects {
               }
             }
           }
+          if(!submerged&&look===LOOK_GLACIAL&&(kind==='snow'||kind==='ice')){
+            const source=this.dustSource(wp.x,wp.y,wp.z,kind)
+            const load=snowLoad(look,source)
+            if(load>0){
+              // Derive left and rear from the actual contact, including six-wheel and tracked rigs.
+              const local=temp.subVectors(wp,anchorPivot).applyQuaternion(inverse)
+              const direction=this.localVelocity.z>0?-1:1
+              this.snow[i].sweep(w,dt,wp,rawVelocity,Math.sign(local.x)*direction,
+                tank||local.z*direction>=0,slip,load,rateScale,source,powderGain)
+              continue
+            }
+          }
           if(dustDue&&submerged){
             // Silt stirred from a soft bed: a slow bed coloured cloud left hanging where the wheel
             // was, spreading sideways a little (treads.ts SILT). Drawn by the dust batch, so it
             // takes that batch's budget and its two halves across the water's surface.
-            const bed=dustSourceAt(this.terrain as unknown as DustTerrain,wp.x,wp.y,wp.z)
+            const bed=this.dustSource(wp.x,wp.y,wp.z)
             if(bed.surface!=='cave'&&bed.surface!=='deck'&&w.noise()<siltChance(kind,wheelLiq-y,this.slide[i],speed)*seabedSilt.value){
               terrainDustColour(look,kind,wp.x,wp.z,this.terrain.size,DUSTS[kind],false,dustRgb)
               groundDust.setRGB(dustRgb[0]*SILT.shade,dustRgb[1]*SILT.shade,dustRgb[2]*SILT.shade)
@@ -1598,10 +1716,14 @@ class VehicleEffects {
             // Multi-scale wake dust (#684, #725, #794): compact tyre kick-up cores layered with
             // restrained atmospheric billows scaled smoothly by speed and slip so low-speed
             // cruising and lush grass stay crisp while fast desert/volcanic drives hold clear trails.
-            const src=dustSourceAt(this.terrain as unknown as DustTerrain,wp.x,wp.y,wp.z)
+            const src=this.dustSource(wp.x,wp.y,wp.z)
             const marsPlume=marsReal&&src.surface===kind&&(kind==='dust'||kind==='track'||kind==='sand')
             const ds=src.style,amount=src.amount
             groundDust.setRGB(src.rgb[0],src.rgb[1],src.rgb[2])
+            // Glacial tracks use dark road albedo. The crystals kicked off them
+            // still catch the twilight sky. Keep the packed surface's own spray rate.
+            const snowLight=src.surface==='track'?snowNight:0
+            if(snowLight>0)groundDust.lerp(packedPowder,snowLight).multiplyScalar(powderGain)
             const speedFactor=clamp((speed-2.5)/13,0,1)
             const slipFactor=clamp((slip-.8)*.14,0,.55)
             const effAmount=amount*(speedFactor*.65+speedFactor*speedFactor*.35+slipFactor)
@@ -1618,7 +1740,7 @@ class VehicleEffects {
               puffDust.setRGB(groundDust.r*toneJitter,groundDust.g*toneJitter,groundDust.b*toneJitter)
               at.copy(wp).addScaledVector(normal,birthSize*.25)
               velocity.set(raw.x*-.18+(w.noise()-.5)*spread,ds.rise*riseScale,raw.z*-.18+(w.noise()-.5)*spread)
-              w.dust.emit(at,velocity,life,birthSize,grow,puffDust)
+              w.dust.emit(at,velocity,life,birthSize,grow,puffDust,0,snowLight>0)
             }
           }
         }
@@ -1628,6 +1750,7 @@ class VehicleEffects {
     if(needsHoverWash&&height>0&&isDry){
       const maxDust=air==='cushion'?hoverPadRange.value:20
       if(height<maxDust){
+        const elapsed=this.dustTimer
         this.dustTimer=0
         const strength=clamp(1-height/maxDust,0,1)*(air==='downwash'?this.throttle:1)
         if(strength>.02){
@@ -1638,8 +1761,19 @@ class VehicleEffects {
           // dust and says how much of it there is (#725).
           const under=this.surfaceUnder(p,ground,maxDust+1)
           at.set(p.x+Math.cos(a)*r,under+.45,p.z+Math.sin(a)*r)
-          const amount=this.dustAt(at.x,under,at.z,groundDust)
-          if(w.noise()<Math.min(.75,amount*.75)){
+          const movingOverIce=air==='cushion'&&speed>2.5&&this.terrain.lookIndex?.()===LOOK_GLACIAL
+          const source=movingOverIce?this.dustSource(p.x,under,p.z):this.dustSource(at.x,under,at.z)
+          const load=movingOverIce?snowLoad(LOOK_GLACIAL,source):0
+          if(load>0){
+            // A moving cushion sweeps the snow out from the skirt. A stationary one keeps its radial wash.
+            for(let i=0;i<2;i++){
+              const sign=i?1:-1
+              this.point(sign*box.halfW*.75,0,box.halfL*.6,at)
+              at.y=under+.09
+              this.snow[i].sweep(w,elapsed,at,rawVelocity,sign,true,0,load*strength,rateScale,source)
+            }
+          }else if(w.noise()<Math.min(.75,source.amount*.75)){
+            groundDust.fromArray(source.rgb)
             const life=2.0+w.noise()*.8
             const birth=.48+strength*.52
             const grow=(birth*1.9)/life

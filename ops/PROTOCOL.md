@@ -152,6 +152,15 @@ Coordinator to Owner: short, plain update when something is playable, broken, or
   - Pass Cloudflare credentials only via `cf <command>` (`tools/cloudflare-token.sh`) from unexported variables. Automated browsers must launch with `browserEnv()` (`tools/lib/safe-env.mjs`, verified by `tools/secret-env.test.mjs`).
   - Treat any credential reaching a transcript, log, dump, or commit as exposed: alert the Coordinator immediately by name (never value) for rotation.
 
+### Fast-Lane Roll-In
+
+Roll every reviewed, Phase 1 verified visual, UX or other player-visible tip into the single managed `mira-live` preview on port 32821 within 15 minutes of verification. The Coordinator checks for stale or missing tips against the served manifest at every completion, sweep and handoff. Track the deadline and assign each missing tip immediately. Use a dedicated Nexus `npm run build` job independent of Phase 2 suites and beta holds. Yield only during an active `--alone` GL probe. Preview clearance does not grant release acceptance.
+
+1. Assemble privately on the latest beta. Preserve both behaviors when resolving conflicts, review the combined diff, typecheck and run targeted tests for both sides. Never skip a conflicting branch. If incompatible, stop and escalate to the Coordinator with the conflicting tips and behaviors. Leave the current preview untouched.
+2. Save the currently served `/preview-manifest.json` without caching as `served.json`. Verify its commit against the served build. Record every merged issue in `rows.json`, a JSON array with one object per issue such as `{"issue":123,"title":"Short title","sha":"abcdef123"}`. Include separate rows for issues sharing a tip. Reconcile the rows against the assembly list. Never infer coverage from merge subjects.
+3. In the assembly checkout with a fresh private build, verify `dist/build.json` matches HEAD. Run `node tools/mira-live-manifest.mjs --base <beta-commit> --merged rows.json --prev served.json`. This verifies Git ancestry and writes the guarded `dist/preview-manifest.json` for local preview only. Never generate or ship it on beta or production. Retain previous `dist/assets/` files beside new hashes so open tabs can still load chunks.
+4. Serialize swaps. Immediately before **every** hot-swap, fetch the current manifest again and run `node tools/check-mira-live-manifest.mjs --prev served.json --next dist/preview-manifest.json`. For both commands use `--shipped-in-base 123,456` only with verified inclusion in the new beta base, or `--owner-dropped 789` only with explicit owner direction. Record the evidence. A missing or invalid manifest, failed check or unresolved conflict stops the swap. Keep the old preview and notify the Coordinator. Only after success switch the target atomically, then verify the served manifest, build, lobby and managed routes.
+
 ## 7. Weekly executive progress update
 
 Runs every Wednesday at 8:00 AM PST covering the exact 7-day window written as `"Wednesday, <Month> <Day>, 8:00 AM PST to Wednesday, <Month> <Day>, 8:00 AM PST"`. Written for sharing with the owner's CTOx peer community at ~450 to 500 words (half-length executive format).

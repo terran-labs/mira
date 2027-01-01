@@ -26,6 +26,7 @@
  */
 import * as T from 'three/webgpu'
 import type {Terrain} from '../../world/Terrain'
+import type { GroundPatch } from '../../world/terrain/groundPatch'
 import {Fn,If,abs,clamp,dot,exp,float,fract,fwidth,mix,modelScale,normalView,normalViewGeometry,positionLocal,positionViewDirection,positionWorld,renderGroup,sin,smoothstep,time,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
 import { fastFractal3 } from './fastFractal'
 import {hotExposureNode} from '../skins/hotExposure'
@@ -72,6 +73,38 @@ export function columnShare(d: number, radius: number): number {
 /** At most this many of the vehicle's meshes are drawn again as the silhouette. */
 const MAX_GHOSTS = 32
 const FLASH_SEGMENTS = 12
+const STRIDE = FLASH_SEGMENTS + 1
+const lifts = new Float32Array(STRIDE * STRIDE)
+
+/** Both grids cut the same diagonal. The largest difference between their planes
+ * occurs at a fine vertex. Raise only the corners supporting a protruding point.
+ * Preserve the same small clearance above each crest as on level ground. */
+function fitGround(heights: Float32Array, terrain: Terrain, left: number, back: number,
+  pitch: number, rows: number, divisions: number): void {
+  const step = pitch / divisions
+  for (let j = 0; j <= rows; j++) for (let i = 0; i <= FLASH_SEGMENTS; i++) {
+    heights[j * STRIDE + i] = terrain.renderHeightAt!(left + i * pitch, back + j * pitch)
+  }
+  lifts.fill(0)
+  for (let j = 0; j <= rows * divisions; j++) {
+    const row = Math.min(rows - 1, Math.floor(j / divisions)), v = j / divisions - row
+    for (let i = 0; i <= FLASH_SEGMENTS * divisions; i++) {
+      const col = Math.min(FLASH_SEGMENTS - 1, Math.floor(i / divisions)), u = i / divisions - col
+      if ((u === 0 || u === 1) && (v === 0 || v === 1)) continue
+      const k = row * STRIDE + col
+      const low = u + v <= 1
+      const a = low ? k : k + STRIDE + 1, b = k + 1, c = k + STRIDE
+      const wa = Math.abs(1 - u - v), wb = low ? u : 1 - v, wc = low ? v : 1 - u
+      const plane = wa * heights[a] + wb * heights[b] + wc * heights[c]
+      const rise = terrain.renderHeightAt!(left + i * step, back + j * step) - plane
+      if (rise <= 0) continue
+      if (wa) lifts[a] = Math.max(lifts[a], rise)
+      if (wb) lifts[b] = Math.max(lifts[b], rise)
+      if (wc) lifts[c] = Math.max(lifts[c], rise)
+    }
+  }
+  for (let i = 0; i < (rows + 1) * STRIDE; i++) heights[i] += lifts[i]
+}
 const ghostBox = new T.Box3()
 const ghostPartBox = new T.Box3()
 const ghostOrigin = new T.Vector3()
@@ -536,6 +569,13 @@ export class ArrivalLook {
   private low = -1
   private high = 1
   private readonly flash: T.Mesh<T.PlaneGeometry, T.MeshBasicNodeMaterial>
+  private readonly patch: GroundPatch = { spacing: 0, relief: 0, morph: 0 }
+  private readonly fitted = new Float32Array(STRIDE * STRIDE)
+  private fitLeft = NaN
+  private fitBack = NaN
+  private fitPitch = 0
+  private fitRows = 0
+  private fitVersion?: number
   private sampledReach = 0
   private sampleAge = 0
   private releaseAge = -1
@@ -631,6 +671,15 @@ export class ArrivalLook {
     this.addSilhouetteWarmMesh(new T.Mesh(far, this.ghostMat))
     // Keep UV-bearing plain and merged layouts warmed for every vehicle body, wheel, and pod.
     for (const geometry of [withUv, plain, merged, mergedWithUv]) {
+      this.addSilhouetteWarmMesh(new T.Mesh(geometry, this.ghostMat))
+      this.addSilhouetteWarmMesh(new T.InstancedMesh(geometry, this.ghostMat, 1))
+    }
+    // Showroom strips unused UVs from Cyber before arrival. The ghost ignores
+    // vertex shading, but Three includes its RGB attribute in the geometry key.
+    for (const base of [plain, merged]) {
+      const geometry = own(base.clone())
+      const rgb = new Float32Array(geometry.attributes.position.count * 3).fill(1)
+      geometry.setAttribute('color', new T.BufferAttribute(rgb, 3))
       this.addSilhouetteWarmMesh(new T.Mesh(geometry, this.ghostMat))
       this.addSilhouetteWarmMesh(new T.InstancedMesh(geometry, this.ghostMat, 1))
     }
@@ -792,9 +841,9 @@ export class ArrivalLook {
     // When arriving beneath a #705 cavern roof or stacked crossing, keep the ground flash ring
     // on the cavern floor (`surface`) instead of warping it up onto the mountain peak overhead.
     const underRoof = Number.isFinite(centerGround) && surface < centerGround - 2
-    const sample = (wx: number, wz: number) => {
+    const sample = (wx: number, wz: number, fitted?: number) => {
       if (underRoof) return surface
-      const ground = renderHeightAt ? renderHeightAt.call(terrain, wx, wz) : terrain.heightAt(wx, wz)
+      const ground = fitted ?? (renderHeightAt ? renderHeightAt.call(terrain, wx, wz) : terrain.heightAt(wx, wz))
       const liquid = liquidHeightAt ? liquidHeightAt.call(terrain, wx, wz) : -Infinity
       const ice = liquid === -Infinity && surfaceAt?.call(terrain, wx, wz) === 'ice' ? terrain.heightAt(wx, wz) : -Infinity
       return Math.max(ground, ice, liquid)
@@ -808,15 +857,34 @@ export class ArrivalLook {
       base.setY(i, (floor - surface) / scale.y)
     }
     base.needsUpdate = true
+    // The snapped grid can extend a full row or more past the flash. Neither light
+    // contributes there, so skip those height queries and triangles on both draws.
+    const rows = Math.min(FLASH_SEGMENTS, Math.ceil((z + reach - back) / pitch))
+    mesh.geometry.setDrawRange(0, rows * FLASH_SEGMENTS * 6)
+    // Cache the dry ground across a hold. Waves, ice and the beam still follow
+    // their live heights. In the moving LOD strip keep sampling the moving mesh.
+    const changed = terrain.updateGroundPatch?.(x, z, reach + pitch, this.patch)
+    const spacing = this.patch.spacing
+    const fit = !underRoof && renderHeightAt && spacing > 0 && spacing < pitch
+    if (!fit) this.fitPitch = 0
+    else if (changed || this.fitLeft !== left || this.fitBack !== back || this.fitPitch !== pitch ||
+      this.fitRows !== rows || this.fitVersion !== terrain.version) {
+      fitGround(this.fitted, terrain, left, back, pitch, rows, pitch / spacing)
+      this.fitLeft = left
+      this.fitBack = back
+      this.fitPitch = pitch
+      this.fitRows = rows
+      this.fitVersion = terrain.version
+    }
     let pOff = 0, uOff = 0
-    for (let row = 0; row <= FLASH_SEGMENTS; row++) {
+    for (let row = 0; row <= rows; row++) {
       const wz = back + row * pitch
       const dz = wz - z
       const vCoord = .5 + dz * inv2Reach
       for (let col = 0; col <= FLASH_SEGMENTS; col++) {
         const wx = left + col * pitch
         const dx = wx - x
-        const height = sample(wx, wz)
+        const height = sample(wx, wz, fit ? this.fitted[row * STRIDE + col] : undefined)
         posArr[pOff++] = dx; posArr[pOff++] = height - surface + .035; posArr[pOff++] = dz
         uvArr[uOff++] = .5 + dx * inv2Reach; uvArr[uOff++] = vCoord
       }

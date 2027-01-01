@@ -524,7 +524,7 @@ their limits only; switching vehicle reloads the page and respawns you.
 
 While the host allows more than one kind of gear, a chip under the speed reads
 "Gear: Tag beam" or "Gear: Bungee"; tapping it or pressing T switches. The help card gains
-the gear lines. On touch, LET OUT (holds V) and LET GO show only while a cord is attached.
+the gear lines. On touch, LET OUT (holds the reel) and LET GO show only while a cord is attached.
 Cues `bungeeLaunch`, `bungeeAttach` and `bungeeRelease` exist in `src/audio/Cues.ts`; the
 Bungee's `cue` hook in `src/net/index.ts` calls `audio.cue(name, at)`.
 

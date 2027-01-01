@@ -19,7 +19,7 @@ import '../../src/core/quality'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import { applyPlanet } from '../../src/world/planets'
 import { TERRAIN_PARAM_IDS, currentTerrainSettings } from '../../src/world/terrain/settings'
-import { defaultPasses, generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
+import { generateTerrain, passesForWorld, terrainChecksum } from '../../src/world/terrain/generate'
 import { sharedTerrain } from './sharedTerrain'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
@@ -77,7 +77,7 @@ describe('the setting', () => {
   it('off, a world is exactly the world without the cave pass', () => {
     for (const [planet, seed] of [['volcanic', 3], ['badlands', 3], ['alpine', 1]] as const) {
       const off = world(planet, seed, 0).data
-      const without = generateTerrain(seed, off.settings, { passes: defaultPasses().filter(p => p !== cavernPass) }); sealSeam(without)
+      const without = generateTerrain(seed, off.settings, { passes: passesForWorld(off).filter(p => p !== cavernPass) }); sealSeam(without)
       expect(off.caverns).toEqual([])
       expect(terrainChecksum(off)).toBe(terrainChecksum(without))
       expect(Array.from(off.trees)).toEqual(Array.from(without.trees))
@@ -109,14 +109,20 @@ describe('the portal cut', () => {
   })
 
   it('only lowers ground, only near a cavern, and never under a road', () => {
-    const on = world('volcanic', 3, 1).data, off = world('volcanic', 3, 0).data
+    // Later glass placement avoids cave mouths and can move a whole shelf.
+    // Measure the cut itself on the same ground, before those placements.
+    const worldOn = world('volcanic', 3, 1).data
+    const passes = passesForWorld(worldOn)
+    const on = generateTerrain(3, worldOn.settings, { passes: passes.slice(0, passes.indexOf(cavernPass)) })
+    const before = on.heights.slice()
+    cavernPass.run(on)
     const caverns = on.caverns!, local = { s: 0, t: 0 }
     const n = on.resolution, half = on.size / 2
     let changed = 0
     for (let i = 0; i < on.heights.length; i++) {
-      if (on.heights[i] === off.heights[i]) continue
+      if (on.heights[i] === before[i]) continue
       changed++
-      expect(on.heights[i]).toBeLessThan(off.heights[i])
+      expect(on.heights[i]).toBeLessThan(before[i])
       const wx = -half + (i % n) * on.cell, wz = -half + Math.floor(i / n) * on.cell
       let minDist = Infinity
       for (const c of caverns) {

@@ -21,7 +21,8 @@ import { WAVE_MAX_AMPLITUDE } from '../../../../shared/water/waves'
 import { wrapDelta } from '../../../../shared/wrap'
 import { caveKeepOut, clearOfBase } from '../../architecture/baseFootprint'
 import {
-  CAVERN_REACH, PIT_EDGE, type CavernBranch, type CavernChamber, type CavernLoop, type CavernPlacement, type CavernSkylight,
+  CAVERN_REACH, PILLAR_FOOT, PIT_EDGE, TURN_ROOM_RADIUS,
+  type CavernBranch, type CavernChamber, type CavernLoop, type CavernPlacement, type CavernSkylight,
   branchPlanDistance, centreline, chamberCentreS, chamberPillarLocal, deriveOpeningParams, floorAt, hasChamber, isVolcanoChamber,
   loopPlanDistance, outsidePlanReach, planDistance, planReachBoxes, planReachSpan, planReachWindow, toLocal, toWorld, tunnelEndS, clearOfCaves
 } from './cavernShape'
@@ -193,6 +194,18 @@ export function recomputeCavernBounds(c: CavernPlacement): { centreX: number; ce
   return { centreX: w.x, centreZ: w.z, clearRadius }
 }
 
+/** A cut must stay inside the tile, including the uncut border around it. */
+function carveWindow(data: TerrainData, c: CavernPlacement) {
+  const n = data.resolution, cell = data.cell, half = data.size / 2
+  const reach = c.clearRadius + CAVERN_REACH + 3 * cell
+  const ix0 = Math.max(0, Math.floor((c.centreX - reach + half) / cell))
+  const ix1 = Math.min(n - 1, Math.ceil((c.centreX + reach + half) / cell))
+  const iz0 = Math.max(0, Math.floor((c.centreZ - reach + half) / cell))
+  const iz1 = Math.min(n - 1, Math.ceil((c.centreZ + reach + half) / cell))
+  if (ix0 <= 1 || ix1 >= n - 2 || iz0 <= 1 || iz1 >= n - 2) return null
+  return { ix0, ix1, iz0, iz1 }
+}
+
 /** Exact grid-cell audit matching `carveCavern`'s footprint for roads, caldera lake wall, and tile interior. */
 function verifyCarveCellsSafe(
   data: TerrainData,
@@ -203,12 +216,9 @@ function verifyCarveCellsSafe(
   survey = false,
 ): boolean {
   const n = data.resolution, cell = data.cell, half = data.size / 2, size = data.size
-  const reach = c.clearRadius + CAVERN_REACH + 3 * cell
-  const ix0 = Math.max(0, Math.floor((c.centreX - reach + half) / cell))
-  const ix1 = Math.min(n - 1, Math.ceil((c.centreX + reach + half) / cell))
-  const iz0 = Math.max(0, Math.floor((c.centreZ - reach + half) / cell))
-  const iz1 = Math.min(n - 1, Math.ceil((c.centreZ + reach + half) / cell))
-  if (ix0 <= 1 || ix1 >= n - 2 || iz0 <= 1 || iz1 >= n - 2) return false
+  const bounds = carveWindow(data, c)
+  if (!bounds) return false
+  const { ix0, ix1, iz0, iz1 } = bounds
 
   const v = data.layout.volcano
   const lake = data.lava.lake
@@ -645,7 +655,12 @@ export function extendCavernDescent(
             }
             c.branches = [...branches, pocket]
             Object.assign(c, recomputeCavernBounds(c))
-            if (c.clearRadius > 180) continue
+            // The tile veto is independent of grade. On a coastal hill it
+            // can reject every descent before the dense roof survey.
+            if (c.clearRadius > 180 || !carveWindow(data, c)) {
+              pt.blocked.add(side * bend)
+              continue
+            }
             if (!clearOfCaves(data, existing, c.centreX, c.centreZ, c.clearRadius, 36)) continue
 
             // Audit the new void densely in its own frame. Use the full pocket crown
@@ -1138,9 +1153,13 @@ export function attachCavernNetworkEnhancements(
     }
     if (!ok) continue
     if (minCov >= 24) ch.height = Math.min(20.5, Math.floor((minCov - 5.5) * 2) / 2)
-    // Add an off-lane rock pillar on the outer wall away from the loop path.
+    // The outer wall of a loop can cross another gallery's turnaround (#1485).
+    // Keep the chamber but leave out the pillar if its flared foot reaches into the room.
     const side = Math.sign(ch.t - centreline(c, Math.max(0, Math.min(c.length, ch.s))) || 1)
-    ch.pillar = { s: ch.s, t: ch.t + side * (ch.radiusWide * 0.62), radius: 2.2 }
+    const pillar = { s: ch.s, t: ch.t + side * (ch.radiusWide * 0.62), radius: 2.2 }
+    const blocksTurn = primaryBranches.some(b =>
+      Math.hypot(endSOf(b) - pillar.s, endTOf(b) - pillar.t) < TURN_ROOM_RADIUS + PILLAR_FOOT)
+    if (!blocksTurn) ch.pillar = pillar
     const prevCh = c.chambers
     const prevCX = c.centreX, prevCZ = c.centreZ, prevR = c.clearRadius
     c.chambers = [ch]

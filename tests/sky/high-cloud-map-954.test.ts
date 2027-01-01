@@ -10,7 +10,7 @@ import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { paintedDeckBuildId, paintedDeckKey } from '../../src/world/sky/paintedDeck'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
-import { HighCloudMap, mapDirection, mapPlace, mapReach } from '../../src/world/sky/highCloudMap'
+import { HighCloudMap, heldLift, mapDirection, mapPlace, mapReach } from '../../src/world/sky/highCloudMap'
 import { skyCloudMap } from '../../src/world/sky/skyParams'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 
@@ -36,6 +36,15 @@ describe("the map of High's clouds (#954)", () => {
         // A tenth of a map's pixel. On a planet a thousand km round the 32 bits of a shader are what limits it, not this.
         expect(Math.acos(Math.min(1, seen[0] * old[0] + seen[1] * old[1] + seen[2] * old[2])), at).toBeLessThan(6e-4)
       }
+  })
+
+  it('keeps the map on the player\'s own horizon, and overhead, however high they fly', () => {
+    for (const radius of [770, 3000, 1e6]) for (const held of [2, 120, 200]) for (const eye of [held, held + 40, held + 400, held + 5000]) {
+      const lift = heldLift(eye, held, radius), up = (y: number) => 1 - (1 - y) * lift, horizon = (h: number) => -Math.sin(Math.acos(radius / (radius + h)))
+      expect(up(1)).toBe(1)
+      expect(up(horizon(eye))).toBeCloseTo(horizon(held), 9)
+      if (eye === held) expect(lift).toBe(1)
+    }
   })
 
   it('holds the sky down to the horizon its own place sees', () => {

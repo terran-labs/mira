@@ -8,8 +8,8 @@
  *    steep non-drivable ridges (> 35 deg) inside the 4-corner [min, max] envelope; bicubic
  *    silhouette-weighted RTIN preserves strict vertical error bounds and zero T-junctions while
  *    putting finer triangles on steep mountain skylines.
- *  - Phase 3: Phone High tightens clipmapSpacing (2 -> 1) without enabling vertex micro-displacement
- *    (zero Mobile Medium/High WGSL compile regression).
+ *  - Phase 3: Phone grid detail never drops at a higher level. Medium through Cinematic
+ *    keep vertex micro-displacement off.
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import { MeshBasicMaterial, Vector3 } from 'three/webgpu'
@@ -252,20 +252,15 @@ describe('Phase 2: slope-unclamped C1 bicubic and silhouette-weighted RTIN (#135
   })
 })
 
-describe('Phase 3: tighter phone near-ring clipmap density (#1352)', () => {
-  it('tightens Mobile High clipmapSpacing to 1 m while keeping Mobile Medium/High microDisplacementScale at 0', () => {
-    const mobileMed = presetFor(2, 'mobile')
-    const mobileHigh = presetFor(3, 'mobile')
-    const mobileCine = presetFor(4, 'mobile')
-    const deskHigh = presetFor(3, 'desktop')
-    expect(mobileMed['terrain.clipmapSpacing']).toBe(2)
-    expect(mobileHigh['terrain.clipmapSpacing']).toBe(1)
-    expect(mobileCine['terrain.clipmapSpacing']).toBe(1)
-    expect(deskHigh['terrain.clipmapSpacing']).toBe(1)
-    // Zero micro-displacement WGSL branch on Mobile Medium..Cinematic.
-    expect(mobileMed['terrain.microDisplacementScale']).toBe(0)
-    expect(mobileHigh['terrain.microDisplacementScale']).toBe(0)
-    expect(mobileCine['terrain.microDisplacementScale']).toBe(0)
+describe('Phone terrain grid detail (#1047, #1352, #1573)', () => {
+  it('keeps Cinematic at 2 m and never coarsens the grid at a higher mobile level', () => {
+    const mobile = ([0, 1, 2, 3, 4, 5] as const).map(level => presetFor(level, 'mobile'))
+    const spacing = mobile.map(preset => Number(preset['terrain.clipmapSpacing']))
+    expect(spacing[2]).toBe(2)
+    expect(spacing[4]).toBe(2)
+    for (let i = 1; i < spacing.length; i++) expect(spacing[i]).toBeLessThanOrEqual(spacing[i - 1])
+    expect(presetFor(3, 'desktop')['terrain.clipmapSpacing']).toBe(1)
+    for (const level of [2, 3, 4]) expect(mobile[level]['terrain.microDisplacementScale']).toBe(0)
   })
 })
 

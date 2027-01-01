@@ -1,6 +1,6 @@
 /**
- * Flight follows the planet's air (world.atmosphere). Bugs caught: a jet or a winged buggy
- * gliding and braking on the airless Moon; a Moon jet that can no longer climb or steer.
+ * Jets need air for lift and automatic leveling. Deployed Buggy wings can
+ * steer and catch a fall even when the player selects vacuum.
  */
 import * as THREE from 'three/webgpu'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
@@ -8,7 +8,7 @@ import { params } from '../../shared/params'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { worldAtmosphere } from '../../src/world/terrain/settings'
 import { jetSpeed, withJet } from './jetScenarios'
-import { deploy, resetParams } from '../vehicles/miraScenarios'
+import { axis, deploy, flying, resetParams } from '../vehicles/miraScenarios'
 
 beforeAll(initPhysics)
 afterEach(resetParams)
@@ -27,6 +27,25 @@ const coast = (pitch: number) => withJet(1500, (v, h) => {
 })
 
 describe('jet', () => {
+  it.each(['hover', 'handover', 'cruise'])('reduces automatic bank correction in thin air during %s', mode => {
+    const correction = (density: number) => {
+      air(density)
+      return withJet(200, v => {
+        v.input.special = mode !== 'hover'
+        v.input.z = mode === 'handover' ? 1 : 0
+        v.body.setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), 0.5), true)
+        if (mode === 'cruise') v.body.setLinvel({ x: 0, y: 0, z: -60 }, true)
+        // Measure commanded roll torque before the solver integrates thrust.
+        v.fixedUpdate(FIXED_DT)
+        return -v.body.userTorque().z
+      })
+    }
+    const earth = correction(1), thin = correction(0.32)
+    expect(earth).toBeGreaterThan(0)
+    expect(thin).toBeGreaterThan(0)
+    expect(thin).toBeLessThan(earth)
+    expect(correction(0)).toBeCloseTo(0, 5)
+  })
   it('feels no lift or drag without air: one second of coasting changes only the fall', () => {
     air(0)
     const c = coast(0)
@@ -84,11 +103,24 @@ describe('jet', () => {
 })
 
 describe('winged buggy', () => {
-  it('keeps its sideways motion without air, and is turned toward its nose with air', async () => {
-    air(0)
-    expect((await deploy(1, 1)).off).toBeGreaterThan(80)
-    air(1)
-    expect((await deploy(1, 1)).off).toBeLessThan(45)
+  it.each([[0, 1.62], [0.32, 3.72], [1, 9.81]])('catches a fall, banks and changes course at density %s and gravity %s', async (density, gravity) => {
+    air(density)
+    const { bed, b } = await flying(200)
+    try {
+      bed.game.world.gravity = { x: 0, y: -gravity, z: 0 }
+      b.body.setLinvel({ x: 0, y: -6, z: -35 }, true)
+      bed.run(0.6)
+      expect(b.body.linvel().y).toBeGreaterThan(-6)
+      b.input.x = 1
+      bed.run(0.4)
+      expect(axis(b, 1, 0, 0).y).toBeLessThan(0)
+      b.input.x = 0
+      b.input.y = -1
+      bed.run(0.6)
+      expect(axis(b, 0, 0, -1).y).toBeGreaterThan(0)
+      expect(b.body.linvel().x).toBeGreaterThan(0)
+      expect(b.body.linvel().y).toBeGreaterThan(0)
+    } finally { b.dispose(); bed.game.world.free() }
   })
   it('turns cleanly with higher drag and finite response in dense air', async () => {
     air(1)

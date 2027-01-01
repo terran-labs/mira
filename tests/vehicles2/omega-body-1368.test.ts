@@ -2,11 +2,13 @@ import { Box3, Mesh, MeshBasicMaterial, Raycaster, Sphere, Triangle, Vector3, ty
 import { expect, it } from 'vitest'
 import { omegaSuspensionLift, omegaTireScale } from '../../shared/omegaParams'
 import { buildBehemothWheel } from '../../src/vehicles/omega/behemothWheel'
-import { OMEGA } from '../../src/vehicles/omega/omegaBody'
+import { OMEGA, OmegaBody } from '../../src/vehicles/omega/omegaBody'
 import { OMEGA_BUILDS, wheelZ } from '../../src/vehicles/omega/omegaChassis'
 import { omegaVariantSpec } from '../../src/vehicles/omega/omegaVariantSpec'
 import { POD_RADIUS } from '../../src/vehicles/omega/omegaWheels'
 import { StockParts } from '../../src/vehicles/omega/stockGeometry'
+import { generatedOmegaShape } from '../../src/vehicles/omega/stockBase'
+import { buildStockHardware } from '../../src/vehicles/omega/stockHardware'
 import { buildOmegaWheel } from '../../src/vehicles/omega/stockMovingParts'
 import { stockSpec } from '../../src/vehicles/omega/stockShell'
 import { buildStockTrim, innerBody } from '../../src/vehicles/omega/stockTrim'
@@ -23,7 +25,7 @@ function hits(group: Object3D, from: number[], direction: number[], limit: numbe
   return ray.intersectObject(group, true).length > 0
 }
 
-it.each(OMEGA_BUILDS)('$name has solid wheel wells, a closed nose and a fixed roof rail on each side', ({ id }) => {
+it.each(OMEGA_BUILDS)('$name has solid wheel wells and a closed nose', ({ id }) => {
   const spec = shape(id)
   // No glass, tyre or removable roof can mask a hole in the fixed structure.
   const trim = buildStockTrim(spec, true)
@@ -38,12 +40,53 @@ it.each(OMEGA_BUILDS)('$name has solid wheel wells, a closed nose and a fixed ro
     for (const y of [-0.39, -0.2, 0, 0.12]) {
       expect(hits(trim, [0.24 * s, y, -3], [0, 0, 1], 1)).toBe(true)
     }
-    for (let i = 0; i <= 100; i++) {
-      const z = -0.71 + i * 0.019
-      expect(hits(trim, [s * 0.763, 1.25, z], [0, -1, 0], 0.45), 'rail at ' + z).toBe(true)
-    }
   }
   expect(hits(trim, [-0.45, 1.25, 0], [0, -1, 0], 0.45)).toBe(false)
+})
+
+it.each(OMEGA_BUILDS)('$name retracts both side headers with each row, leaving the rear spine and bow', ({ id }) => {
+  const body = new OmegaBody({ is6x6: id === 3 })
+  try {
+    body.attachGlb(...generatedOmegaShape(id))
+    for (const level of [0, 1, 2] as const) {
+      body.setLevel(level)
+      for (const open of [0, 0.47, 1, 0]) {
+        body.setRoofOpen(open)
+        body.object.updateMatrixWorld(true)
+        // Raycaster alone also hits invisible glass proxies and inactive detail levels.
+        const visible: Mesh[] = []
+        body.object.traverseVisible(o => { if (o instanceof Mesh) visible.push(o) })
+        const overhead = (x: number, z: number) =>
+          new Raycaster(new Vector3(x, 1.25, z), new Vector3(0, -1, 0), 0, 0.38)
+            .intersectObjects(visible, false).length > 0
+        for (const side of [-1, 1]) {
+          for (const z of [-0.49, -0.2, 0.1, 0.37, 0.65, 0.93]) {
+            expect(overhead(side * 0.75, z), `level ${level}, open ${open}, z ${z}`).toBe(z < 0.2 ? open === 0 : open !== 1)
+          }
+        }
+        expect(overhead(0, -0.2)).toBe(open === 0)
+        expect(overhead(0, 0.7)).toBe(true)
+        expect(overhead(0.4, 0.267)).toBe(true)
+      }
+    }
+  } finally { body.dispose() }
+})
+
+it('backs both sculpted lamp tops all the way around the corner to the D-post', () => {
+  const [, rear] = buildStockHardware(true)
+  for (const side of [-1, 1]) {
+    for (const x of [0.72, 0.79, 0.86, 0.9]) {
+      expect(hits(rear, [side * x, 0.495, 2.5], [0, 0, -1], 0.2)).toBe(true)
+    }
+    for (const z of [2.31, 2.35]) {
+      expect(hits(rear, [side * 1.05, 0.495, z], [-side, 0, 0], 0.16)).toBe(true)
+    }
+    // The exposed corners of the sculpted quarter must sit behind the
+    // post. A short cap hides the gap at the lens but leaves paint above it.
+    expect(hits(rear, [side * 1, 0.527, 2.04], [-side, 0, 0], 1 - 0.908)).toBe(true)
+    expect(hits(rear, [side * 1, 0.527, 2.17], [-side, 0, 0], 1 - 0.892)).toBe(true)
+    expect(hits(rear, [side * 0.787, 0.53, 2.5], [0, 0, -1], 2.5 - 2.305)).toBe(true)
+  }
 })
 
 // Bound all pitches of the actual belt, then turn its longest reach through

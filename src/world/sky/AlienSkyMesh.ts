@@ -19,14 +19,16 @@
 import { SHAFT_REACH, underwaterShafts } from '../water/shafts'
 import { mediumHere } from '../water/drawnSurface'
 import { cameraInLavaNode } from '../water/daylight'
-import { scatteredWater } from '../water/underwater'
+import { openWaterLight, SNELL_EDGE_HI, SNELL_EDGE_LO } from '../water/underwater'
 import { callLavaMediumGlow } from '../water/lavaMedium'
 import { BackSide, BoxGeometry, LessEqualDepth, Mesh, NodeMaterial, Vector2, Vector3, Vector4, type Camera, type Node, type WebGPURenderer } from 'three/webgpu'
 import { DataTexture, LinearFilter, RepeatWrapping, SRGBColorSpace } from 'three/webgpu'
 import { texture } from 'three/tsl'
 import type { Terrain } from '../Terrain'
 import { MAX_CELESTIAL_BODIES } from './ephemeris'
-import { SKY_ATLAS_COLS, SKY_ATLAS_ROWS, SkyPlanetAtlas, skyBodyStyleForId, skyTexturedPlanets, skyTexturedPlanetsActive } from './skyPlanetAtlas'
+import { glacialLight, iceLight, polarRibbon } from './glacialOrbitNodes'
+import { glacialSkyRingNode } from './glacialSkyRing'
+import { SKY_ATLAS_COLS, SKY_ATLAS_ROWS, SkyPlanetAtlas, skyBodyStyleForId, skyPlanetMapsDrawn, skyTexturedPlanets, skyTexturedPlanetsActive } from './skyPlanetAtlas'
 import {
   Break, Fn, If, Loop, abs, acos, add, asin, atan, cameraPosition, clamp, context, cos, cross, dFdx, dFdy, dot, exp, float, floor, fract, inverseSqrt, length, max, min, mix,
   modelViewProjection, mul, normalize, positionWorld, pow, renderGroup, select, sin, smoothstep, sqrt, sub, time, uniform, uniformArray, vec2, vec3, vec4, wgslFn,
@@ -49,6 +51,8 @@ import { sharedDomeTurn } from '../weather/weatherStateNodes'
 import { params, volcanicSkyRegime, worldSeed } from '../../../shared/params'
 import { volcanicSky, type VolcanicSky } from '../weather/volcanicSky'
 import { volcanicDeck } from './volcanicNodes'
+import { FIRE_COSMIC_VAULT } from '../weather/volcanicSky'
+import { fireGalaxyNode } from './fireGalaxy'
 import { seaLeadsWanted } from '../../../shared/seaLeadParams'
 import { autoQuality, qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
 import { enableF16, fastNoise2, useShaderF16 } from '../../core/shaderF16'
@@ -71,14 +75,12 @@ import { drawnSunHeight, terminatorOn, terminatorU } from './terminatorNodes'
 import { terminatorLive } from './terminator'
 import { createIonoUniforms, ionoAuroraNode } from './ionoNodes'
 import { CUTOFF_ANGLE, STEEPNESS, SUN_E_MAX, BETA_EPSILON, GLOW_CAP_COS, GLOW_SHARE_FROM, GLOW_SHARE_TO, GLOW_DESAT, GLOW_KNEE, GLOW_POWER, MIE_ZENITH_LENGTH, SAT_LEAN, SUN_DESAT, RAYLEIGH_ZENITH_LENGTH, SKY_FLOOR, SKY_SCALE, METEOR_LANE_PERIODS, METEOR_NIGHT_LANES, meteorLaneChance } from './skyMath'
+import { ECLIPSE_ZENITH_TINT } from './eclipse'
 
 type N = any // TSL node; the published types are too strict for shader code written like this
 
 /** Water's refractive index (#648): a sight line from under water leaves the surface bent by this. */
 const WATER_INDEX = 1.333
-/** Snell's window, as the height of a sight line in the water: total internal reflection below the first, the full sky above the second (the sharp edge is cos 48.6 degrees, 0.661). */
-const SNELL_EDGE_LO = 0.62
-const SNELL_EDGE_HI = 0.7
 /** How far the waves tip a sight line through the window (radians, about), and how much more per metre down (scattering). */
 const UNDER_WOBBLE = 0.008
 const UNDER_WOBBLE_DEPTH = 0.0003
@@ -139,8 +141,8 @@ const hash3 = Fn(([q]: [N]) => {
   return fract(p.xxy.add(p.yxx).mul(p.zyx))
 }, { q: 'vec3', return: 'vec3' }) as (q: N) => N
 
-/** Pure leaf helper computing rotating equirectangular atlas UV on a hit celestial sphere (#545). */
-const celestialAtlasUvFn = Fn(([direction, disk, spin, slotIdx]: [N, N, N, N]) => {
+/** Unit sphere hit in the atlas frame, before rotation. */
+const celestialLocalNormal = Fn(([direction, disk]: [N, N]) => {
   const along = dot(direction, disk.xyz).toVar()
   const tanSq = max(0.0, float(1.0).sub(along.mul(along))).toVar()
   const hit = along.sub(sqrt(max(disk.w.mul(disk.w).sub(tanSq), 0)))
@@ -148,9 +150,70 @@ const celestialAtlasUvFn = Fn(([direction, disk, spin, slotIdx]: [N, N, N, N]) =
   const upRef = select(abs(disk.y).lessThan(0.95), vec3(0, 1, 0), vec3(1, 0, 0))
   const right = normalize(cross(upRef, disk.xyz)).toVar()
   const up = cross(disk.xyz, right).toVar()
-  const nx = dot(n, right)
-  const ny = dot(n, up)
-  const nz = dot(n, disk.xyz.negate())
+  return vec3(dot(n, right), dot(n, up), dot(n, disk.xyz.negate()))
+}, { direction: 'vec3', disk: 'vec4', return: 'vec3' })
+
+/** Resolve features smaller than a map cell on the rotating sphere. Both lighting
+ * paths use the same full precision coordinates. No longitude seam in the noise.
+ * The fourth channel fades the detail out before a disc gets too small to show it. */
+const planetDetail = Fn(([ray, disk, bodyMeta, tint, mapped, enabled]: [N, N, N, N, N, N]) => {
+  const result = vec4(0).toVar()
+  // Evaluate derivatives outside the ray hit branch, including on WebGPU.
+  const pixel = max(length(dFdy(ray)), 1e-6).toVar()
+  const along = dot(ray, disk.xyz).toVar()
+  const depth2 = disk.w.mul(disk.w).add(along.mul(along)).sub(1).toVar()
+  const alpine = bodyMeta.z.greaterThan(.5).and(bodyMeta.z.lessThan(1.5))
+  If(enabled.greaterThan(.5).and(tint.w.greaterThan(.5)).and(alpine.or(bodyMeta.y.greaterThanEqual(0)))
+    .and(disk.w.greaterThan(pixel.mul(18)))
+    .and(along.greaterThan(0)).and(depth2.greaterThan(0)), () => {
+    const radius = disk.w.div(pixel).toVar()
+    const local = celestialLocalNormal(ray, disk).toVar()
+    const c = cos(bodyMeta.x), s = sin(bodyMeta.x)
+    const p = vec3(local.x.mul(c).add(local.z.mul(s)), local.y, local.z.mul(c).sub(local.x.mul(s))).toVar()
+    // Project onto different planes for successive scales so the poles and
+    // the back of the planet don't repeat the front. Fade fine ridges at the limb.
+    const span = radius.mul(clamp(sqrt(depth2).div(disk.w).mul(2), 0, 1)).toVar()
+    const a = p.xy.add(p.z.mul(vec2(.57, -.38))).toVar()
+    const b = p.yz.add(p.x.mul(vec2(-.65, .48))).toVar()
+    const low = noiseFp32(a.mul(2.7).add(9.4)).toVar()
+    const hills = noiseFp32(b.mul(7.5).add(low.mul(.85))).toVar()
+    const crags = noiseFp32(a.mul(23).add(hills.mul(1.4))).toVar()
+    const rock = noiseFp32(b.mul(73).add(crags)).mul(smoothstep(34, 110, span)).toVar()
+    const relief = hills.mul(.34).add(crags.mul(.19)).add(rock.mul(.09)).toVar()
+    const surface = vec3(mapped.rgb).toVar()
+    If(alpine, () => {
+      // Keep Alpine's mapped continents on High. On a phone the lowest
+      // octave supplies the land mask without requiring a texture sampler.
+      const sea = mapped.b.sub(mapped.g).div(mapped.b.add(.035))
+      const coast = select(bodyMeta.y.greaterThanEqual(0), float(.26).sub(sea), low)
+        .add(relief).toVar()
+      const land = smoothstep(-.035, .035, coast)
+      const water = mix(vec3(.009, .052, .16), vec3(.025, .23, .35), smoothstep(-.38, .01, coast))
+      const pine = mix(vec3(.028, .098, .055), vec3(.24, .31, .125), smoothstep(-.12, .15, relief))
+      const ridge = float(1).sub(abs(hills.add(crags.mul(.52)).add(rock.mul(.26)))).toVar()
+      const cap = smoothstep(.65, .88, abs(p.y).add(relief.mul(.46)))
+      const snow = smoothstep(.77, 1, ridge.add(low.mul(.28))).mul(smoothstep(.1, .38, coast))
+      surface.assign(mix(mix(water, pine, land), vec3(.83, .9, .96), max(cap, snow)))
+    })
+    surface.mulAssign(float(1).add(crags.mul(.26)).add(rock.mul(.18)))
+    If(alpine.or(bodyMeta.z.greaterThan(1.5).and(bodyMeta.z.lessThan(2.5))), () => {
+      // Thin, broken fronts stretched along latitude and carried by the same spin.
+      const front = vec2(p.x.sub(p.z.mul(.72)).mul(5).add(hills.mul(.78)),
+        p.y.mul(9).add(low.mul(2)).add(hills.mul(.62))).toVar()
+      const curl = noiseFp32(front).toVar()
+      const cloud = curl.add(noiseFp32(front.mul(3.2).add(b.mul(6)).add(curl.mul(1.55))).mul(.64))
+        .add(rock.mul(.25)).add(crags.mul(.24))
+      surface.assign(mix(surface, vec3(.91, .96, 1), smoothstep(.22, .78, cloud).mul(.91)))
+    })
+    result.assign(vec4(surface, smoothstep(18, 48, radius)))
+  })
+  return result
+}, { ray: 'vec3', disk: 'vec4', bodyMeta: 'vec4', tint: 'vec4', mapped: 'vec4', enabled: 'float', return: 'vec4' })
+
+/** Pure leaf helper computing rotating equirectangular atlas UV on a hit celestial sphere (#545). */
+export const celestialAtlasUvFn = Fn(([direction, disk, spin, slotIdx]: [N, N, N, N]) => {
+  const local = celestialLocalNormal(direction, disk).toVar()
+  const nx = local.x, ny = local.y, nz = local.z
   const uLocal = fract(atan(nx, nz).add(spin).mul(1 / (Math.PI * 2)).add(0.5))
   const vLocal = clamp(asin(clamp(ny, -1, 1)).mul(1 / Math.PI).add(0.5), 0.02, 0.98)
   const row = floor(slotIdx.mul(1 / SKY_ATLAS_COLS))
@@ -165,113 +228,215 @@ const celestialBodyDiscF16 = wgslFn(`
 fn celestialBodyDiscF16(
   curCol : vec3<f32>, direction : vec3<f32>, disk : vec4<f32>, color : vec4<f32>,
   light : vec3<f32>, phase : f32, Fex : vec3<f32>, bg : vec3<f32>, behind : vec3<f32>, glare : vec3<f32>, sun : vec4<f32>,
-  flags : vec4<f32>, vis : f32, bodyMeta : vec4<f32>, texSample : vec4<f32>, soft : vec2<f32>
+  flags : vec4<f32>, vis : f32, bodyMeta : vec4<f32>, texSample : vec4<f32>, detail : vec4<f32>, soft : vec2<f32>
 ) -> vec3<f32> {
   let along = dot(direction, disk.xyz);
   let tanSq = max(0.0, 1.0 - along * along);
   let dist = sqrt(tanSq);
   let aa = max(abs(dpdx(dist)) + abs(dpdy(dist)), 0.00001);
-  if (flags.x <= 0.5 || along <= 0.0 || dist >= disk.w + aa) {
+  let lavaGlowWeight = max(bodyMeta.w, 0.0);
+  let ringStrength = max(-bodyMeta.w, 0.0);
+  let maxDist = select(disk.w, disk.w * 2.45, ringStrength > 0.001);
+  if (flags.x <= 0.5 || along <= 0.0 || dist >= maxDist + aa) {
     return curCol;
   }
   let openAmt = flags.y;
   let shine = flags.w;
-  let limb = f16(1.0 - smoothstep(disk.w - aa, disk.w + aa, dist));
-  let hit = along - sqrt(max(disk.w * disk.w - tanSq, 0.0));
-  let n = (direction * hit - disk.xyz) / disk.w;
-  var albedo : vec3<f16> = vec3<f16>(0.0h);
-  var nightEmissive : f16 = 0.0h;
-  if (bodyMeta.y >= 0.0) {
-    albedo = vec3<f16>(texSample.rgb);
-    nightEmissive = f16(texSample.a);
-  } else {
-    let cSpin = cos(bodyMeta.x);
-    let sSpin = sin(bodyMeta.x);
-    let nr = vec3<f32>(n.x * cSpin - n.z * sSpin, n.y, n.x * sSpin + n.z * cSpin);
-    let p1 = nr * 4.2;
-    let coarse = f16(dot(sin(p1), cos(p1.yzx + vec3<f32>(0.7, 2.5, 1.3))));
-    let p2 = nr.zxy * 12.7 + f32(coarse) * 0.7;
-    let fine = f16(dot(sin(p2), cos(p2.yzx + vec3<f32>(0.7, 2.5, 1.3))));
-    let terrain = coarse + fine * 0.34h;
-    let cw = f16(color.w);
-    if (cw < 0.001h) {
-      albedo = mix(vec3<f16>(0.38h, 0.40h, 0.43h), vec3<f16>(0.80h, 0.79h, 0.76h), smoothstep(-0.8h, 0.44h, terrain)) * (fine * 0.06h + 1.0h);
-    } else {
-      let style = bodyMeta.z;
-      var globe : vec3<f16> = vec3<f16>(0.0h);
-      if (style > 0.5 && style < 1.5) {
-        let pine = mix(vec3<f16>(0.07h, 0.16h, 0.11h), vec3<f16>(0.24h, 0.30h, 0.24h), smoothstep(-0.05h, 0.50h, terrain));
-        let alpineSnow = smoothstep(0.12h, 0.54h, terrain + fine * 0.35h);
-        let alpineLand = mix(pine, vec3<f16>(0.88h, 0.92h, 0.96h), alpineSnow);
-        let baseAlpine = mix(vec3<f16>(0.025h, 0.09h, 0.22h), alpineLand, smoothstep(-0.18h, 0.06h, terrain));
-        let polarCap = smoothstep(0.56h, 0.80h, f16(abs(n.y)) + coarse * 0.08h);
-        globe = mix(baseAlpine, vec3<f16>(0.92h, 0.95h, 0.99h), polarCap);
-      } else if (style > 1.5 && style < 2.5) {
-        let lagoon = mix(vec3<f16>(0.02h, 0.24h, 0.42h), vec3<f16>(0.12h, 0.72h, 0.68h), smoothstep(-0.55h, 0.0h, terrain));
-        let island = mix(vec3<f16>(0.82h, 0.76h, 0.54h), vec3<f16>(0.18h, 0.54h, 0.22h), smoothstep(0.06h, 0.32h, terrain));
-        let baseArch = mix(lagoon, island, smoothstep(-0.02h, 0.14h, terrain));
-        let wisps = smoothstep(0.68h, 1.40h, fine + f16(sin(nr.y * 19.0 + f32(coarse))) * 0.58h);
-        globe = mix(baseArch, vec3<f16>(0.95h, 0.97h, 1.0h), wisps * 0.55h);
-      } else if (style > 2.5 && style < 3.5) {
-        let crust = mix(vec3<f16>(0.04h, 0.03h, 0.05h), vec3<f16>(color.rgb) * 0.55h, smoothstep(-0.2h, 0.4h, terrain));
-        let seam = (1.0h - smoothstep(0.0h, 0.14h, abs(terrain))) * smoothstep(-0.2h, 0.4h, fine);
-        globe = mix(crust, vec3<f16>(1.0h, 0.36h, 0.08h), seam * 0.85h);
-        nightEmissive = seam;
-      } else {
-        let land = mix(vec3<f16>(color.rgb), vec3<f16>(0.23h, 0.48h, 0.28h), 0.55h);
-        let seaLand = mix(vec3<f16>(0.035h, 0.17h, 0.34h), land, smoothstep(-0.10h, 0.12h, terrain));
-        let clouds = smoothstep(0.58h, 1.42h, fine + f16(sin(nr.y * 19.0 + f32(coarse))) * 0.58h);
-        globe = mix(seaLand, vec3<f16>(0.90h, 0.93h, 1.0h), clouds * 0.85h);
-      }
-      if (cw > 0.999h) {
-        albedo = globe;
-      } else {
-        let lunar = mix(vec3<f16>(0.38h, 0.40h, 0.43h), vec3<f16>(0.80h, 0.79h, 0.76h), smoothstep(-0.8h, 0.44h, terrain)) * (fine * 0.06h + 1.0h);
-        albedo = mix(lunar, globe, cw);
-      }
-    }
-  }
-  let ndotl = f16(dot(n, light));
-  // A soft terminator (issue 640, sky.bodyTerminatorSoftness): Lambert outside a band of half width
-  // soft.x round the line, (n.l + w)^2 / 4w inside it, so value and slope run on without a step.
-  let sw = f16(soft.x);
-  var lit = max(ndotl, 0.0h);
-  if (sw > 0.0h && ndotl < sw) { let a = max(ndotl + sw, 0.0h); lit = a * a / (4.0h * sw); }
-  let rimF = 1.0h - clamp(f16(dot(n, -direction)), 0.0h, 1.0h);
-  let atmoWeight = clamp(f16(color.w), 0.0h, 1.0h);
-  let rim = rimF * rimF * rimF * lit * atmoWeight;
-  let termDelta = (ndotl + 0.02h) * f16(1.0 / 0.14);
-  let termBand = exp(-min(termDelta * termDelta, 16.0h)) * atmoWeight;
-  let twilightScatter = vec3<f16>(0.52h, 0.22h, 0.09h) * (termBand * 0.45h);
-  let nightSide = 1.0h - smoothstep(-0.16h, 0.16h, ndotl);
-  let lavaGlow = vec3<f16>(1.15h, 0.36h, 0.08h) * (nightEmissive * f16(bodyMeta.w) * nightSide * 0.65h);
-  var fill : vec3<f16> = vec3<f16>(0.025h);
-  if (shine > 0.0) {
-    let unlit = 1.0h - clamp(f16(phase), 0.0h, 1.0h);
-    let bounce = (clamp(f16(-dot(n, disk.xyz)), 0.0h, 1.0h) * 0.86h + 0.14h) * (unlit * unlit);
-    let w = clamp(f16(shine), 0.0h, 1.0h) * (1.0h - smoothstep(0.0h, 0.2h, lit));
-    fill = mix(vec3<f16>(0.03h), vec3<f16>(0.035h, 0.061h, 0.099h) * bounce + 0.008h, w);
-  }
-  let nightLift = f16(soft.y) * (1.0h - min(lit, 1.0h));
-  let surface = albedo * (lit * 0.97h + fill + nightLift) + vec3<f16>(0.23h, 0.52h, 0.86h) * rim + twilightScatter + lavaGlow;
-  // The sun's glare and rays are in front of the globe too, until the globe covers the sun itself: then nothing
-  // is left to glare. sun is its direction and the sine of its radius.
+  let onDisc = dist < disk.w + aa;
+  let hit = select(1.0, along - sqrt(max(disk.w * disk.w - tanSq, 0.0)), onDisc);
   let sunAlong = dot(disk.xyz, sun.xyz);
   let sunApart = select(2.0, sqrt(max(0.0, 1.0 - sunAlong * sunAlong)), sunAlong > 0.0);
   let front = bg + glare * smoothstep(disk.w - sun.w, disk.w + sun.w, sunApart);
   let bgH = vec3<f16>(clamp(front, vec3<f32>(0.0), vec3<f32>(65000.0)));
-  // The globe hides only what is behind the air (issue 1061). A mix with bg also took away the sky's own
-  // light, which is in front of it, and cut a dark hole in the day where a moon is unlit.
   let behindH = vec3<f16>(clamp(behind, vec3<f32>(0.0), vec3<f32>(65000.0)));
-  let throughAir = bgH + (surface - behindH) * clamp(vec3<f16>(Fex) * f16(vis), vec3<f16>(0.0h), vec3<f16>(1.0h));
-  // In full precision: the sun's own disc is about 60000 here, where half floats step by 32, so covering it in f16
-  // left the rounding behind and the sun shone through the moon.
-  return mix(curCol, vec3<f32>(throughAir), f32(limb) * openAmt);
+  let airFex = clamp(vec3<f16>(Fex) * f16(vis), vec3<f16>(0.0h), vec3<f16>(1.0h));
+
+  // Optional procedural translucent ice rings (#1671), zero-cost uniform skip when ringStrength == 0.
+  var ringAlphaBack : f32 = 0.0;
+  var ringAlphaFront : f32 = 0.0;
+  var ringThroughAir : vec3<f32> = curCol;
+  if (ringStrength > 0.001) {
+    let upRef = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), abs(disk.y) < 0.95);
+    let right = normalize(cross(upRef, disk.xyz));
+    let up = cross(disk.xyz, right);
+    let uAxis = -right * 0.352274 + up * 0.935897;
+    let ringN = normalize(uAxis * 0.920505 - disk.xyz * 0.390731);
+    let denom = dot(direction, ringN);
+    if (abs(denom) > 0.05) {
+      let tRing = dot(disk.xyz, ringN) / denom;
+      if (tRing > 0.0) {
+        let rel = direction * tRing - disk.xyz;
+        let invR = 1.0 / max(disk.w, 1e-5);
+        let rNorm = length(rel) * invR;
+        let aaRing = aa * invR * 2.6;
+        let edgeMask = smoothstep(1.62 - aaRing, 1.62 + aaRing, rNorm) * (1.0 - smoothstep(2.68 - aaRing, 2.68 + aaRing, rNorm));
+        if (edgeMask > 0.001) {
+          let innerVeil = smoothstep(1.62, 1.88, rNorm);
+          let ringlets = 0.72 + 0.20 * sin(rNorm * 46.0) * cos(rNorm * 24.0 + 0.8) + 0.08 * sin(rNorm * 95.0);
+          let bBand = 0.22 + 0.66 * innerVeil * ringlets;
+          let aFade = 1.0 - 0.34 * smoothstep(2.31, 2.68, rNorm);
+          let cassiniD = (rNorm - 2.28) * (1.0 / 0.032);
+          let cassini = 1.0 - 0.90 * exp(-min(cassiniD * cassiniD, 16.0));
+          let enckeD = (rNorm - 2.53) * (1.0 / 0.014);
+          let encke = 1.0 - 0.48 * exp(-min(enckeD * enckeD, 16.0));
+          let density = clamp(bBand * aFade * cassini * encke, 0.0, 1.0);
+          let alongL = dot(rel, light);
+          let perpL = length(rel - light * alongL) * invR;
+          let shadow = select(1.0, smoothstep(0.93, 1.06, perpL), alongL < 0.0);
+          let sunOnRing = 0.34 + 0.66 * (0.45 + 0.55 * abs(dot(ringN, light)));
+          let ringTint = mix(vec3<f16>(0.93h, 0.96h, 1.00h), vec3<f16>(0.72h, 0.89h, 1.00h), f16(smoothstep(1.62, 2.68, rNorm)));
+          let ringLit = ringTint * f16((0.04 + 0.96 * shadow) * sunOnRing * 0.78);
+          ringThroughAir = vec3<f32>(bgH + (ringLit - behindH) * airFex);
+          let aTotal = clamp(edgeMask * density * ringStrength * 0.84, 0.0, 0.88);
+          if (tRing < hit) {
+            ringAlphaFront = aTotal;
+          } else {
+            ringAlphaBack = aTotal;
+          }
+        }
+      }
+    }
+  }
+
+  var res = curCol;
+  if (ringAlphaBack > 0.001) {
+    res = mix(res, ringThroughAir, ringAlphaBack * openAmt);
+  }
+  if (onDisc) {
+    let limb = f16(1.0 - smoothstep(disk.w - aa, disk.w + aa, dist));
+    let n = (direction * hit - disk.xyz) / disk.w;
+    let style = bodyMeta.z;
+    let isIce = style > 3.5 && style < 4.5;
+    let isArid = style > 4.5 && style < 5.5;
+    var albedo : vec3<f16> = vec3<f16>(0.0h);
+    var nightEmissive : f16 = 0.0h;
+    if (bodyMeta.y >= 0.0) {
+      albedo = vec3<f16>(texSample.rgb);
+      nightEmissive = f16(texSample.a);
+    } else {
+      let cSpin = cos(bodyMeta.x);
+      let sSpin = sin(bodyMeta.x);
+      let nr = vec3<f32>(n.x * cSpin - n.z * sSpin, n.y, n.x * sSpin + n.z * cSpin);
+      let p1 = nr * 4.2;
+      let coarse = f16(dot(sin(p1), cos(p1.yzx + vec3<f32>(0.7, 2.5, 1.3))));
+      let p2 = nr.zxy * 12.7 + f32(coarse) * 0.7;
+      let fine = f16(dot(sin(p2), cos(p2.yzx + vec3<f32>(0.7, 2.5, 1.3))));
+      let terrain = coarse + fine * 0.34h;
+      let cw = f16(color.w);
+      if (cw < 0.001h) {
+        if (isIce) {
+          let p3 = nr.yzx * 26.5 + vec3<f32>(f32(fine), -f32(coarse), f32(fine)) * 0.45;
+          let micro = f16(dot(sin(p3), cos(p3.yzx + vec3<f32>(1.9, 0.4, 2.7))));
+          let p4 = nr.zxy * 52.0 + vec3<f32>(f32(micro)) * 0.35;
+          let grain = f16(dot(sin(p4), cos(p4.yzx + vec3<f32>(2.3, 1.1, 0.6))));
+          // Broad subtle glacial maria basins vs bright frosted highlands + crisp fine micro-craters and Europa lineae.
+          let basin = smoothstep(-0.30h, 0.18h, coarse * 0.72h + fine * 0.28h + micro * 0.10h);
+          let mariaCol = mix(vec3<f16>(0.42h, 0.52h, 0.63h), vec3<f16>(0.80h, 0.86h, 0.92h), basin);
+          let cGrid1 = fract(nr * 7.8 + f32(coarse) * 0.24) - 0.5;
+          let cDist1 = length(cGrid1);
+          let cGrid2 = fract(nr.yzx * 16.5 + f32(fine) * 0.22) - 0.5;
+          let cDist2 = length(cGrid2);
+          let bowl1 = f16(smoothstep(0.08, 0.24, cDist1));
+          let rimD1 = (cDist1 - 0.24) * (1.0 / 0.028);
+          let rim1 = f16(exp(-min(rimD1 * rimD1, 16.0)));
+          let bowl2 = f16(smoothstep(0.07, 0.22, cDist2));
+          let rimD2 = (cDist2 - 0.22) * (1.0 / 0.026);
+          let rim2 = f16(exp(-min(rimD2 * rimD2, 16.0)));
+          let craterShade = mix(0.84h, 1.0h, bowl1 * (0.45h + 0.55h * bowl2));
+          let craterFrost = (rim1 * 0.18h + rim2 * 0.13h) * (0.40h + 0.60h * basin);
+          let lineae = (1.0h - smoothstep(0.0h, 0.045h, abs(coarse + fine * 0.34h + micro * 0.08h))) * smoothstep(-0.15h, 0.50h, fine);
+          let relief = 1.0h + micro * 0.055h + grain * 0.030h;
+          albedo = mix(mariaCol * craterShade, vec3<f16>(0.94h, 0.97h, 1.00h), min(craterFrost, 0.55h)) * relief;
+          albedo = mix(albedo, vec3<f16>(0.52h, 0.72h, 0.88h), lineae * 0.28h);
+        } else {
+          albedo = mix(vec3<f16>(0.38h, 0.40h, 0.43h), vec3<f16>(0.80h, 0.79h, 0.76h), smoothstep(-0.8h, 0.44h, terrain)) * (fine * 0.06h + 1.0h);
+        }
+      } else {
+        var globe : vec3<f16> = vec3<f16>(0.0h);
+        if (style > 0.5 && style < 1.5) {
+          let pine = mix(vec3<f16>(0.07h, 0.16h, 0.11h), vec3<f16>(0.24h, 0.30h, 0.24h), smoothstep(-0.05h, 0.50h, terrain));
+          let alpineSnow = smoothstep(0.12h, 0.54h, terrain + fine * 0.35h);
+          let alpineLand = mix(pine, vec3<f16>(0.88h, 0.92h, 0.96h), alpineSnow);
+          let baseAlpine = mix(vec3<f16>(0.025h, 0.09h, 0.22h), alpineLand, smoothstep(-0.18h, 0.06h, terrain));
+          let polarCap = smoothstep(0.56h, 0.80h, f16(abs(n.y)) + coarse * 0.08h);
+          globe = mix(baseAlpine, vec3<f16>(0.92h, 0.95h, 0.99h), polarCap);
+        } else if (style > 1.5 && style < 2.5) {
+          let lagoon = mix(vec3<f16>(0.02h, 0.24h, 0.42h), vec3<f16>(0.12h, 0.72h, 0.68h), smoothstep(-0.55h, 0.0h, terrain));
+          let island = mix(vec3<f16>(0.82h, 0.76h, 0.54h), vec3<f16>(0.18h, 0.54h, 0.22h), smoothstep(0.06h, 0.32h, terrain));
+          let baseArch = mix(lagoon, island, smoothstep(-0.02h, 0.14h, terrain));
+          let wisps = smoothstep(0.68h, 1.40h, fine + f16(sin(nr.y * 19.0 + f32(coarse))) * 0.58h);
+          globe = mix(baseArch, vec3<f16>(0.95h, 0.97h, 1.0h), wisps * 0.55h);
+        } else if (style > 2.5 && style < 3.5) {
+          let crust = mix(vec3<f16>(0.04h, 0.03h, 0.05h), vec3<f16>(color.rgb) * 0.55h, smoothstep(-0.2h, 0.4h, terrain));
+          let seam = (1.0h - smoothstep(0.0h, 0.14h, abs(terrain))) * smoothstep(-0.2h, 0.4h, fine);
+          globe = mix(crust, vec3<f16>(1.0h, 0.36h, 0.08h), seam * 0.85h);
+          nightEmissive = seam;
+        } else if (isIce) {
+          let iceSheet = mix(vec3<f16>(0.28h, 0.54h, 0.70h), vec3<f16>(0.72h, 0.84h, 0.92h), smoothstep(-0.55h, 0.12h, terrain));
+          let frostRidge = smoothstep(0.08h, 0.48h, terrain + fine * 0.32h);
+          let fissure = (1.0h - smoothstep(0.0h, 0.12h, abs(terrain + 0.12h))) * smoothstep(-0.15h, 0.45h, fine);
+          let polarIce = smoothstep(0.46h, 0.78h, f16(abs(n.y)) + coarse * 0.08h);
+          globe = mix(mix(iceSheet, vec3<f16>(0.91h, 0.96h, 1.00h), max(frostRidge, polarIce * 0.85h)), vec3<f16>(0.08h, 0.24h, 0.42h), fissure * 0.65h);
+        } else if (isArid) {
+          let canyon = mix(vec3<f16>(0.16h, 0.055h, 0.035h), vec3<f16>(0.50h, 0.16h, 0.06h), smoothstep(-0.60h, -0.05h, terrain));
+          let plateau = mix(vec3<f16>(0.68h, 0.29h, 0.11h), vec3<f16>(0.83h, 0.52h, 0.25h), smoothstep(0.05h, 0.55h, terrain + fine * 0.25h));
+          let aridBase = mix(canyon, plateau, smoothstep(-0.12h, 0.16h, terrain));
+          let dustBand = smoothstep(0.55h, 1.35h, fine + f16(sin(nr.y * 14.0 + f32(coarse))) * 0.45h);
+          globe = mix(mix(aridBase, vec3<f16>(color.rgb), 0.20h), vec3<f16>(0.84h, 0.58h, 0.36h), dustBand * 0.32h);
+        } else {
+          let land = mix(vec3<f16>(color.rgb), vec3<f16>(0.23h, 0.48h, 0.28h), 0.55h);
+          let seaLand = mix(vec3<f16>(0.035h, 0.17h, 0.34h), land, smoothstep(-0.10h, 0.12h, terrain));
+          let clouds = smoothstep(0.58h, 1.42h, fine + f16(sin(nr.y * 19.0 + f32(coarse))) * 0.58h);
+          globe = mix(seaLand, vec3<f16>(0.90h, 0.93h, 1.0h), clouds * 0.85h);
+        }
+        if (cw > 0.999h) {
+          albedo = globe;
+        } else {
+          let lunar = mix(vec3<f16>(0.38h, 0.40h, 0.43h), vec3<f16>(0.80h, 0.79h, 0.76h), smoothstep(-0.8h, 0.44h, terrain)) * (fine * 0.06h + 1.0h);
+          albedo = mix(lunar, globe, cw);
+        }
+      }
+    }
+    albedo = mix(albedo, vec3<f16>(detail.rgb), f16(detail.w));
+    let ndotl = f16(dot(n, light));
+    // A soft terminator (issue 640, sky.bodyTerminatorSoftness): Lambert outside a band of half width
+    // soft.x round the line, (n.l + w)^2 / 4w inside it, so value and slope run on without a step.
+    let sw = f16(soft.x);
+    var lit = max(ndotl, 0.0h);
+    if (sw > 0.0h && ndotl < sw) { let a = max(ndotl + sw, 0.0h); lit = a * a / (4.0h * sw); }
+    let rimF = 1.0h - clamp(f16(dot(n, -direction)), 0.0h, 1.0h);
+    let atmoWeight = clamp(f16(color.w), 0.0h, 1.0h);
+    let iceMoonRim = select(0.0h, 0.34h, isIce && atmoWeight < 0.001h);
+    let rim = rimF * rimF * rimF * lit * max(atmoWeight, iceMoonRim);
+    let termDelta = (ndotl + 0.02h) * f16(1.0 / 0.14);
+    let termBand = exp(-min(termDelta * termDelta, 16.0h)) * atmoWeight;
+    let rimCol = select(select(vec3<f16>(0.23h, 0.52h, 0.86h), vec3<f16>(0.42h, 0.78h, 0.98h), isIce), vec3<f16>(0.76h, 0.44h, 0.26h), isArid);
+    let twilightCol = select(select(vec3<f16>(0.52h, 0.22h, 0.09h), vec3<f16>(0.18h, 0.44h, 0.62h), isIce), vec3<f16>(0.60h, 0.25h, 0.11h), isArid);
+    let twilightScatter = twilightCol * (termBand * 0.45h);
+    let nightSide = 1.0h - smoothstep(-0.16h, 0.16h, ndotl);
+    let lavaGlow = vec3<f16>(1.15h, 0.36h, 0.08h) * (nightEmissive * f16(lavaGlowWeight) * nightSide * 0.65h);
+    var fill : vec3<f16> = vec3<f16>(0.025h);
+    if (shine > 0.0) {
+      let unlit = 1.0h - clamp(f16(phase), 0.0h, 1.0h);
+      let bounce = (clamp(f16(-dot(n, disk.xyz)), 0.0h, 1.0h) * 0.86h + 0.14h) * (unlit * unlit);
+      let w = clamp(f16(shine), 0.0h, 1.0h) * (1.0h - smoothstep(0.0h, 0.2h, lit));
+      fill = mix(vec3<f16>(0.03h), vec3<f16>(0.035h, 0.061h, 0.099h) * bounce + 0.008h, w);
+    }
+    let nightLift = f16(soft.y) * (1.0h - min(lit, 1.0h));
+    let surface = albedo * (lit * 0.97h + fill + nightLift) + rimCol * rim + twilightScatter + lavaGlow;
+    // The globe hides only what is behind the air (issue 1061).
+    let throughAir = bgH + (surface - behindH) * airFex;
+    res = mix(res, vec3<f32>(throughAir), f32(limb) * openAmt);
+  }
+  if (ringAlphaFront > 0.001) {
+    res = mix(res, ringThroughAir, ringAlphaFront * openAmt);
+  }
+  return res;
 }
 `)
 
 /** Pure leaf WGSL helper for celestial body disc + surface shading (shared across all MAX_CELESTIAL_BODIES slots). */
-const celestialBodyDiscFp32Fn = Fn(([curCol, direction, disk, color, light, phase, Fex, bg, behind, glare, sun, flags, vis, bodyMeta, texSample, soft]: [N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, N]) => {
+const celestialBodyDiscFp32Fn = Fn(([curCol, direction, disk, color, light, phase, Fex, bg, behind, glare, sun, flags, vis, bodyMeta, texSample, detail, soft]: [N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, N]) => {
   const out = vec3(curCol).toVar()
   const skyNeedOn = flags.x.greaterThan(0.5)
   const openAmt = flags.y
@@ -280,101 +445,209 @@ const celestialBodyDiscFp32Fn = Fn(([curCol, direction, disk, color, light, phas
   const tanSq = max(0.0, float(1.0).sub(along.mul(along))).toVar()
   const distance = sqrt(tanSq).toVar()
   const aa = max(abs(dFdx(distance)).add(abs(dFdy(distance))), 0.00001).toVar()
-  // Skip limb smoothstep and globe shading on >99% of sky pixels outside the moon disc.
-  If(skyNeedOn.and(along.greaterThan(0)).and(distance.lessThan(disk.w.add(aa))), () => {
-    const limb = float(1).sub(smoothstep(disk.w.sub(aa), disk.w.add(aa), distance))
-    const hit = along.sub(sqrt(max(disk.w.mul(disk.w).sub(tanSq), 0)))
-    const n = direction.mul(hit).sub(disk.xyz).mul(float(1).div(disk.w)).toVar() as N
-    const albedo = vec3(0).toVar()
-    const nightEmissive = float(0).toVar()
-    // Textured High+ planet atlas (#545): real procedural world map rotating around polar axis.
-    If(bodyMeta.y.greaterThanEqual(0), () => {
-      albedo.assign(texSample.rgb)
-      nightEmissive.assign(texSample.a)
-    }).Else(() => {
-      // Fast analytic globe fallback (Minimal/Low/Medium and moonlets/trojans), with differentiated
-      // Alpine (snow caps & cold indigo sea) vs Archipelago (vivid turquoise lagoons) vs Obsidian.
-      const cSpin = cos(bodyMeta.x).toVar()
-      const sSpin = sin(bodyMeta.x).toVar()
-      const nr = vec3(n.x.mul(cSpin).sub(n.z.mul(sSpin)), n.y, n.x.mul(sSpin).add(n.z.mul(cSpin))).toVar()
-      const field = (p: N) => { const pv = vec3(p).toVar(); return dot(sin(pv), cos(vec3(pv.yzx).add(vec3(0.7, 2.5, 1.3)))) }
-      const coarse = field(nr.mul(4.2)).toVar()
-      const fine = field(nr.zxy.mul(12.7).add(coarse.mul(0.7))).toVar()
-      const terrain = coarse.add(fine.mul(0.34)).toVar()
-      If(color.w.lessThan(0.001), () => {
-        albedo.assign(mix(vec3(0.38, 0.4, 0.43), vec3(0.8, 0.79, 0.76), hermite(terrain, -0.8, 1 / 1.24)).mul(fine.mul(0.06).add(1)))
-      }).Else(() => {
-        const style = bodyMeta.z.toVar()
-        const globe = vec3(0).toVar()
-        If(style.greaterThan(0.5).and(style.lessThan(1.5)), () => {
-          // Alpine: prominent white polar ice caps, snow-capped ridges, deep slate-pine & cold indigo sea.
-          const pine = mix(vec3(0.07, 0.16, 0.11), vec3(0.24, 0.30, 0.24), hermite(terrain, -0.05, 1 / 0.55))
-          const alpineSnow = hermite(terrain.add(fine.mul(0.35)), 0.12, 1 / 0.42)
-          const alpineLand = mix(pine, vec3(0.88, 0.92, 0.96), alpineSnow)
-          const coldSea = vec3(0.025, 0.09, 0.22)
-          const baseAlpine = mix(coldSea, alpineLand, hermite(terrain, -0.18, 1 / 0.24))
-          const polarCap = hermite(abs(n.y).add(coarse.mul(0.08)), 0.56, 1 / 0.24)
-          globe.assign(mix(baseAlpine, vec3(0.92, 0.95, 0.99), polarCap))
-        }).ElseIf(style.greaterThan(1.5).and(style.lessThan(2.5)), () => {
-          // Archipelago: vivid tropical turquoise lagoons, bright emerald & warm sand atolls, zero polar ice.
-          const lagoon = mix(vec3(0.02, 0.24, 0.42), vec3(0.12, 0.72, 0.68), hermite(terrain, -0.55, 1 / 0.55))
-          const island = mix(vec3(0.82, 0.76, 0.54), vec3(0.18, 0.54, 0.22), hermite(terrain, 0.06, 1 / 0.26))
-          const baseArch = mix(lagoon, island, hermite(terrain, -0.02, 1 / 0.16))
-          const wisps = hermite(fine.add(sin(nr.y.mul(19).add(coarse)).mul(0.58)), 0.68, 1 / 0.72)
-          globe.assign(mix(baseArch, vec3(0.95, 0.97, 1.0), wisps.mul(0.55)))
-        }).ElseIf(style.greaterThan(2.5).and(style.lessThan(3.5)), () => {
-          // Volcanic / Obsidian: dark basalt crust with glowing molten fissures.
-          const crust = mix(vec3(0.04, 0.03, 0.05), color.rgb.mul(0.55), hermite(terrain, -0.2, 1 / 0.6))
-          const seam = invHermite(abs(terrain), 0.0, 1 / 0.14).mul(hermite(fine, -0.2, 1 / 0.6))
-          globe.assign(mix(crust, vec3(1.0, 0.36, 0.08), seam.mul(0.85)))
-          nightEmissive.assign(seam)
-        }).Else(() => {
-          const land = mix(color.rgb, vec3(0.23, 0.48, 0.28), 0.55)
-          const seaLand = mix(vec3(0.035, 0.17, 0.34), land, hermite(terrain, -0.1, 1 / 0.22))
-          const clouds = hermite(fine.add(sin(nr.y.mul(19).add(coarse)).mul(0.58)), 0.58, 1 / 0.84)
-          globe.assign(mix(seaLand, vec3(0.9, 0.93, 1), clouds.mul(0.85)))
-        })
-        If(color.w.greaterThan(0.999), () => {
-          albedo.assign(globe)
-        }).Else(() => {
-          const lunar = mix(vec3(0.38, 0.4, 0.43), vec3(0.8, 0.79, 0.76), hermite(terrain, -0.8, 1 / 1.24)).mul(fine.mul(0.06).add(1))
-          albedo.assign(mix(lunar, globe, color.w))
+  const lavaGlowWeight = max(bodyMeta.w, 0.0).toVar()
+  const ringStrength = max(bodyMeta.w.negate(), 0.0).toVar()
+  const maxDist = select(ringStrength.greaterThan(0.001), disk.w.mul(2.45), disk.w).toVar()
+  // Skip limb smoothstep and globe shading on >99% of sky pixels outside the moon/ring footprint.
+  If(skyNeedOn.and(along.greaterThan(0)).and(distance.lessThan(maxDist.add(aa))), () => {
+    const onDisc = distance.lessThan(disk.w.add(aa))
+    const hit = select(onDisc, along.sub(sqrt(max(disk.w.mul(disk.w).sub(tanSq), 0))), float(1.0)).toVar()
+    const sunAlong = dot(disk.xyz, sun.xyz).toVar()
+    const sunApart = select(sunAlong.greaterThan(0), sqrt(max(0, float(1).sub(sunAlong.mul(sunAlong)))), 2)
+    const front = max(bg.add(glare.mul(smoothstep(disk.w.sub(sun.w), disk.w.add(sun.w), sunApart))), 0).toVar()
+    const airFex = vis.mul(Fex).toVar()
+
+    // Optional procedural translucent ice rings (#1671), zero-cost uniform skip when ringStrength == 0.
+    const ringAlphaBack = float(0).toVar()
+    const ringAlphaFront = float(0).toVar()
+    const ringThroughAir = vec3(out).toVar()
+    If(ringStrength.greaterThan(0.001), () => {
+      const upRef = select(abs(disk.y).lessThan(0.95), vec3(0, 1, 0), vec3(1, 0, 0))
+      const right = normalize(cross(upRef, disk.xyz)).toVar()
+      const up = cross(disk.xyz, right).toVar()
+      const uAxis = right.mul(-0.352274).add(up.mul(0.935897))
+      const ringN = normalize(uAxis.mul(0.920505).sub(disk.xyz.mul(0.390731))).toVar()
+      const denom = dot(direction, ringN).toVar()
+      If(abs(denom).greaterThan(0.05), () => {
+        const tRing = dot(disk.xyz, ringN).div(denom).toVar()
+        If(tRing.greaterThan(0), () => {
+          const rel = direction.mul(tRing).sub(disk.xyz).toVar()
+          const invR = float(1).div(max(disk.w, 1e-5)).toVar()
+          const rNorm = length(rel).mul(invR).toVar()
+          const aaRing = aa.mul(invR).mul(2.6).toVar()
+          const edgeMask = smoothstep(float(1.62).sub(aaRing), float(1.62).add(aaRing), rNorm)
+            .mul(float(1).sub(smoothstep(float(2.68).sub(aaRing), float(2.68).add(aaRing), rNorm))).toVar()
+          If(edgeMask.greaterThan(0.001), () => {
+            const innerVeil = smoothstep(1.62, 1.88, rNorm)
+            const ringlets = float(0.72).add(sin(rNorm.mul(46.0)).mul(cos(rNorm.mul(24.0).add(0.8))).mul(0.20)).add(sin(rNorm.mul(95.0)).mul(0.08))
+            const bBand = float(0.22).add(innerVeil.mul(0.66).mul(ringlets))
+            const aFade = float(1).sub(smoothstep(2.31, 2.68, rNorm).mul(0.34))
+            const cassiniD = rNorm.sub(2.28).mul(1 / 0.032).toVar()
+            const cassini = float(1).sub(exp(min(cassiniD.mul(cassiniD), 16.0).negate()).mul(0.90))
+            const enckeD = rNorm.sub(2.53).mul(1 / 0.014).toVar()
+            const encke = float(1).sub(exp(min(enckeD.mul(enckeD), 16.0).negate()).mul(0.48))
+            const density = clamp(bBand.mul(aFade).mul(cassini).mul(encke), 0, 1)
+            const alongL = dot(rel, light).toVar()
+            const perpL = length(rel.sub(light.mul(alongL))).mul(invR)
+            const shadow = select(alongL.lessThan(0), smoothstep(0.93, 1.06, perpL), float(1.0))
+            const sunOnRing = float(0.34).add(float(0.45).add(abs(dot(ringN, light)).mul(0.55)).mul(0.66))
+            const ringTint = mix(vec3(0.93, 0.96, 1.00), vec3(0.72, 0.89, 1.00), smoothstep(1.62, 2.68, rNorm))
+            const ringLit = ringTint.mul(float(0.04).add(shadow.mul(0.96)).mul(sunOnRing).mul(0.78))
+            ringThroughAir.assign(front.add(ringLit.sub(behind).mul(airFex)))
+            const aTotal = clamp(edgeMask.mul(density).mul(ringStrength).mul(0.84), 0, 0.88).toVar()
+            If(tRing.lessThan(hit), () => {
+              ringAlphaFront.assign(aTotal)
+            }).Else(() => {
+              ringAlphaBack.assign(aTotal)
+            })
+          })
         })
       })
     })
-    const ndotl = dot(n, light).toVar()
-    // A soft terminator (issue 640, sky.bodyTerminatorSoftness): see the f16 copy above.
-    const lit = max(ndotl, 0).toVar()
-    If(soft.x.greaterThan(0).and(ndotl.lessThan(soft.x)), () => {
-      const a = max(ndotl.add(soft.x), 0)
-      lit.assign(a.mul(a).div(soft.x.mul(4)))
+
+    If(ringAlphaBack.greaterThan(0.001), () => {
+      out.addAssign(ringThroughAir.sub(out).mul(ringAlphaBack.mul(openAmt)))
     })
-    const rimF = float(1).sub(clamp(dot(n, direction.negate()), 0, 1)).toVar()
-    const atmoWeight = clamp(color.w, 0, 1)
-    const rim = rimF.mul(rimF).mul(rimF).mul(lit).mul(atmoWeight)
-    // Warm twilight atmospheric scatter along the sun-aligned day/night terminator (#545).
-    const termDelta = ndotl.add(0.02).mul(1 / 0.14).toVar()
-    const termBand = exp(termDelta.mul(termDelta).negate()).mul(atmoWeight)
-    const twilightScatter = vec3(0.52, 0.22, 0.09).mul(termBand.mul(0.45))
-    // Subtle night-side lava seam self-emission on Obsidian / Volcanic dark hemispheres (#545).
-    const nightSide = invHermite(ndotl, -0.16, 1 / 0.32)
-    const lavaGlow = vec3(1.15, 0.36, 0.08).mul(nightEmissive.mul(bodyMeta.w).mul(nightSide).mul(0.65))
-    const fill = vec3(0.025).toVar()
-    If(shine.greaterThan(0), () => { fill.assign(earthshineNode(n, disk.xyz, phase, shine, lit)) })
-    const nightLift = soft.y.mul(float(1).sub(min(lit, 1)))
-    const surface = albedo.mul(lit.mul(0.97).add(fill).add(nightLift)).add(vec3(0.23, 0.52, 0.86).mul(rim)).add(twilightScatter).add(lavaGlow)
-    // Air stays in front of the opaque globe: only the night behind it is hidden. See the f16 copy above.
-    // The sun's glare and rays stay in front too, until the globe covers the sun.
-    const sunAlong = dot(disk.xyz, sun.xyz).toVar()
-    const sunApart = select(sunAlong.greaterThan(0), sqrt(max(0, float(1).sub(sunAlong.mul(sunAlong)))), 2)
-    const front = max(bg.add(glare.mul(smoothstep(disk.w.sub(sun.w), disk.w.add(sun.w), sunApart))), 0)
-    const throughAir = front.add(surface.sub(behind).mul(vis.mul(Fex)))
-    out.addAssign(throughAir.sub(out).mul(limb.mul(openAmt)))
+
+    If(onDisc, () => {
+      const limb = float(1).sub(smoothstep(disk.w.sub(aa), disk.w.add(aa), distance))
+      const n = direction.mul(hit).sub(disk.xyz).mul(float(1).div(disk.w)).toVar() as N
+      const style = bodyMeta.z.toVar()
+      const isIce = style.greaterThan(3.5).and(style.lessThan(4.5))
+      const isArid = style.greaterThan(4.5).and(style.lessThan(5.5))
+      const albedo = vec3(0).toVar()
+      const nightEmissive = float(0).toVar()
+      // Textured High+ planet atlas (#545): real procedural world map rotating around polar axis.
+      If(bodyMeta.y.greaterThanEqual(0), () => {
+        albedo.assign(texSample.rgb)
+        nightEmissive.assign(texSample.a)
+      }).Else(() => {
+        // Fast analytic globe fallback (Minimal/Low/Medium and moonlets/trojans), with differentiated
+        // Alpine, Archipelago, Obsidian/Volcanic, Ice (#1632), and Arid (#1632) palettes.
+        const cSpin = cos(bodyMeta.x).toVar()
+        const sSpin = sin(bodyMeta.x).toVar()
+        const nr = vec3(n.x.mul(cSpin).sub(n.z.mul(sSpin)), n.y, n.x.mul(sSpin).add(n.z.mul(cSpin))).toVar()
+        const field = (p: N) => { const pv = vec3(p).toVar(); return dot(sin(pv), cos(vec3(pv.yzx).add(vec3(0.7, 2.5, 1.3)))) }
+        const coarse = field(nr.mul(4.2)).toVar()
+        const fine = field(nr.zxy.mul(12.7).add(coarse.mul(0.7))).toVar()
+        const terrain = coarse.add(fine.mul(0.34)).toVar()
+        If(color.w.lessThan(0.001), () => {
+          If(isIce, () => {
+            const p3 = nr.yzx.mul(26.5).add(vec3(fine, coarse.negate(), fine).mul(0.45)).toVar()
+            const micro = dot(sin(p3), cos(vec3(p3.yzx).add(vec3(1.9, 0.4, 2.7)))).toVar()
+            const p4 = nr.zxy.mul(52.0).add(vec3(micro).mul(0.35)).toVar()
+            const grain = dot(sin(p4), cos(vec3(p4.yzx).add(vec3(2.3, 1.1, 0.6)))).toVar()
+            const basin = smoothstep(-0.30, 0.18, coarse.mul(0.72).add(fine.mul(0.28)).add(micro.mul(0.10))).toVar()
+            const mariaCol = mix(vec3(0.42, 0.52, 0.63), vec3(0.80, 0.86, 0.92), basin)
+            const cGrid1 = fract(nr.mul(7.8).add(coarse.mul(0.24))).sub(0.5)
+            const cDist1 = length(cGrid1).toVar()
+            const cGrid2 = fract(nr.yzx.mul(16.5).add(fine.mul(0.22))).sub(0.5)
+            const cDist2 = length(cGrid2).toVar()
+            const bowl1 = smoothstep(0.08, 0.24, cDist1)
+            const rimD1 = cDist1.sub(0.24).mul(1 / 0.028).toVar()
+            const rim1 = exp(min(rimD1.mul(rimD1), 16.0).negate())
+            const bowl2 = smoothstep(0.07, 0.22, cDist2)
+            const rimD2 = cDist2.sub(0.22).mul(1 / 0.026).toVar()
+            const rim2 = exp(min(rimD2.mul(rimD2), 16.0).negate())
+            const craterShade = mix(0.84, 1.0, bowl1.mul(float(0.45).add(bowl2.mul(0.55))))
+            const craterFrost = rim1.mul(0.18).add(rim2.mul(0.13)).mul(float(0.40).add(basin.mul(0.60)))
+            const lineae = float(1).sub(smoothstep(0.0, 0.045, abs(coarse.add(fine.mul(0.34)).add(micro.mul(0.08))))).mul(smoothstep(-0.15, 0.50, fine))
+            const relief = float(1).add(micro.mul(0.055)).add(grain.mul(0.030))
+            const iceMoon = mix(mariaCol.mul(craterShade), vec3(0.94, 0.97, 1.00), min(craterFrost, 0.55)).mul(relief)
+            albedo.assign(mix(iceMoon, vec3(0.52, 0.72, 0.88), lineae.mul(0.28)))
+          }).Else(() => {
+            albedo.assign(mix(vec3(0.38, 0.4, 0.43), vec3(0.8, 0.79, 0.76), hermite(terrain, -0.8, 1 / 1.24)).mul(fine.mul(0.06).add(1)))
+          })
+        }).Else(() => {
+          const globe = vec3(0).toVar()
+          If(style.greaterThan(0.5).and(style.lessThan(1.5)), () => {
+            // Alpine: prominent white polar ice caps, snow-capped ridges, deep slate-pine & cold indigo sea.
+            const pine = mix(vec3(0.07, 0.16, 0.11), vec3(0.24, 0.30, 0.24), hermite(terrain, -0.05, 1 / 0.55))
+            const alpineSnow = hermite(terrain.add(fine.mul(0.35)), 0.12, 1 / 0.42)
+            const alpineLand = mix(pine, vec3(0.88, 0.92, 0.96), alpineSnow)
+            const coldSea = vec3(0.025, 0.09, 0.22)
+            const baseAlpine = mix(coldSea, alpineLand, hermite(terrain, -0.18, 1 / 0.24))
+            const polarCap = hermite(abs(n.y).add(coarse.mul(0.08)), 0.56, 1 / 0.24)
+            globe.assign(mix(baseAlpine, vec3(0.92, 0.95, 0.99), polarCap))
+          }).ElseIf(style.greaterThan(1.5).and(style.lessThan(2.5)), () => {
+            // Archipelago: vivid tropical turquoise lagoons, bright emerald & warm sand atolls, zero polar ice.
+            const lagoon = mix(vec3(0.02, 0.24, 0.42), vec3(0.12, 0.72, 0.68), hermite(terrain, -0.55, 1 / 0.55))
+            const island = mix(vec3(0.82, 0.76, 0.54), vec3(0.18, 0.54, 0.22), hermite(terrain, 0.06, 1 / 0.26))
+            const baseArch = mix(lagoon, island, hermite(terrain, -0.02, 1 / 0.16))
+            const wisps = hermite(fine.add(sin(nr.y.mul(19).add(coarse)).mul(0.58)), 0.68, 1 / 0.72)
+            globe.assign(mix(baseArch, vec3(0.95, 0.97, 1.0), wisps.mul(0.55)))
+          }).ElseIf(style.greaterThan(2.5).and(style.lessThan(3.5)), () => {
+            // Volcanic / Obsidian: dark basalt crust with glowing molten fissures.
+            const crust = mix(vec3(0.04, 0.03, 0.05), color.rgb.mul(0.55), hermite(terrain, -0.2, 1 / 0.6))
+            const seam = invHermite(abs(terrain), 0.0, 1 / 0.14).mul(hermite(fine, -0.2, 1 / 0.6))
+            globe.assign(mix(crust, vec3(1.0, 0.36, 0.08), seam.mul(0.85)))
+            nightEmissive.assign(seam)
+          }).ElseIf(isIce, () => {
+            // Ice / Glacial (#1632): pale glacier-blue shelves, deep blue ice fissures, and frost-white ridges.
+            const iceSheet = mix(vec3(0.28, 0.54, 0.70), vec3(0.72, 0.84, 0.92), hermite(terrain, -0.55, 1 / 0.67))
+            const frostRidge = hermite(terrain.add(fine.mul(0.32)), 0.08, 1 / 0.40)
+            const fissure = invHermite(abs(terrain.add(0.12)), 0.0, 1 / 0.12).mul(hermite(fine, -0.15, 1 / 0.60))
+            const polarIce = hermite(abs(n.y).add(coarse.mul(0.08)), 0.46, 1 / 0.32)
+            globe.assign(mix(mix(iceSheet, vec3(0.91, 0.96, 1.00), max(frostRidge, polarIce.mul(0.85))), vec3(0.08, 0.24, 0.42), fissure.mul(0.65)))
+          }).ElseIf(isArid, () => {
+            // Arid (Ares / Desert / Badlands, #1632): rusty ochre-red canyons, warm sandstone plateaus, dusty highlands.
+            const canyon = mix(vec3(0.16, 0.055, 0.035), vec3(0.50, 0.16, 0.06), hermite(terrain, -0.60, 1 / 0.55))
+            const plateau = mix(vec3(0.68, 0.29, 0.11), vec3(0.83, 0.52, 0.25), hermite(terrain.add(fine.mul(0.25)), 0.05, 1 / 0.50))
+            const aridBase = mix(canyon, plateau, hermite(terrain, -0.12, 1 / 0.28))
+            const dustBand = hermite(fine.add(sin(nr.y.mul(14).add(coarse)).mul(0.45)), 0.55, 1 / 0.80)
+            globe.assign(mix(mix(aridBase, color.rgb, 0.20), vec3(0.84, 0.58, 0.36), dustBand.mul(0.32)))
+          }).Else(() => {
+            const land = mix(color.rgb, vec3(0.23, 0.48, 0.28), 0.55)
+            const seaLand = mix(vec3(0.035, 0.17, 0.34), land, hermite(terrain, -0.1, 1 / 0.22))
+            const clouds = hermite(fine.add(sin(nr.y.mul(19).add(coarse)).mul(0.58)), 0.58, 1 / 0.84)
+            globe.assign(mix(seaLand, vec3(0.9, 0.93, 1), clouds.mul(0.85)))
+          })
+          If(color.w.greaterThan(0.999), () => {
+            albedo.assign(globe)
+          }).Else(() => {
+            const lunar = mix(vec3(0.38, 0.4, 0.43), vec3(0.8, 0.79, 0.76), hermite(terrain, -0.8, 1 / 1.24)).mul(fine.mul(0.06).add(1))
+            albedo.assign(mix(lunar, globe, color.w))
+          })
+        })
+      })
+      albedo.assign(mix(albedo, detail.rgb, detail.w))
+      const ndotl = dot(n, light).toVar()
+      // A soft terminator (issue 640, sky.bodyTerminatorSoftness): see the f16 copy above.
+      const lit = max(ndotl, 0).toVar()
+      If(soft.x.greaterThan(0).and(ndotl.lessThan(soft.x)), () => {
+        const a = max(ndotl.add(soft.x), 0)
+        lit.assign(a.mul(a).div(soft.x.mul(4)))
+      })
+      const rimF = float(1).sub(clamp(dot(n, direction.negate()), 0, 1)).toVar()
+      const atmoWeight = clamp(color.w, 0, 1).toVar()
+      const iceMoonRim = select(isIce.and(atmoWeight.lessThan(0.001)), float(0.34), float(0))
+      const rim = rimF.mul(rimF).mul(rimF).mul(lit).mul(max(atmoWeight, iceMoonRim))
+      // Atmospheric limb and terminator scatter tinted for Ice (cool cyan) and Arid (dusty ochre) (#545, #1632).
+      const termDelta = ndotl.add(0.02).mul(1 / 0.14).toVar()
+      const termBand = exp(termDelta.mul(termDelta).negate()).mul(atmoWeight)
+      const rimCol = select(isArid, vec3(0.76, 0.44, 0.26), select(isIce, vec3(0.42, 0.78, 0.98), vec3(0.23, 0.52, 0.86)))
+      const twilightCol = select(isArid, vec3(0.60, 0.25, 0.11), select(isIce, vec3(0.18, 0.44, 0.62), vec3(0.52, 0.22, 0.09)))
+      const twilightScatter = twilightCol.mul(termBand.mul(0.45))
+      // Subtle night-side lava seam self-emission on Obsidian / Volcanic dark hemispheres (#545).
+      const nightSide = invHermite(ndotl, -0.16, 1 / 0.32)
+      const lavaGlow = vec3(1.15, 0.36, 0.08).mul(nightEmissive.mul(lavaGlowWeight).mul(nightSide).mul(0.65))
+      const fill = vec3(0.025).toVar()
+      If(shine.greaterThan(0), () => { fill.assign(earthshineNode(n, disk.xyz, phase, shine, lit)) })
+      const nightLift = soft.y.mul(float(1).sub(min(lit, 1)))
+      const surface = albedo.mul(lit.mul(0.97).add(fill).add(nightLift)).add(rimCol.mul(rim)).add(twilightScatter).add(lavaGlow)
+      // Air stays in front of the opaque globe: only the night behind it is hidden. See the f16 copy above.
+      const throughAir = front.add(surface.sub(behind).mul(airFex))
+      out.addAssign(throughAir.sub(out).mul(limb.mul(openAmt)))
+    })
+
+    If(ringAlphaFront.greaterThan(0.001), () => {
+      out.addAssign(ringThroughAir.sub(out).mul(ringAlphaFront.mul(openAmt)))
+    })
   })
   return out
 }, {
   curCol: 'vec3', direction: 'vec3', disk: 'vec4', color: 'vec4', light: 'vec3',
-  phase: 'float', Fex: 'vec3', bg: 'vec3', behind: 'vec3', glare: 'vec3', sun: 'vec4', flags: 'vec4', vis: 'float', bodyMeta: 'vec4', texSample: 'vec4', soft: 'vec2', return: 'vec3',
+  phase: 'float', Fex: 'vec3', bg: 'vec3', behind: 'vec3', glare: 'vec3', sun: 'vec4', flags: 'vec4', vis: 'float', bodyMeta: 'vec4', texSample: 'vec4', detail: 'vec4', soft: 'vec2', return: 'vec3',
 })
 
 /**
@@ -386,14 +659,15 @@ const bodyTerminatorValue = new Vector2(0, 0)
 const bodyTerminatorU = uniform(bodyTerminatorValue).setGroup(renderGroup).onRenderUpdate(() =>
   bodyTerminatorValue.set(0.135 * Math.max(0, skyBodyTerminatorSoftness.value - 1), Math.max(0, skyBodyNightLift.value)))
 
-const callCelestialBodyDisc = (
+export const callCelestialBodyDisc = (
   curCol: N, direction: N, disk: N, color: N, light: N, phase: N, Fex: N, bg: N, behind: N, glare: N, sun: N, flags: N, vis: N, bodyMeta: N, texSample: N,
 ): N => Fn((_: unknown[], builder: N) => {
+  const detail = planetDetail(direction, disk, bodyMeta, color, texSample, flags.x).toVar('skyPlanetDetail')
   if (useShaderF16(builder)) {
     enableF16(builder)
-    return celestialBodyDiscF16({ curCol, direction, disk, color, light, phase, Fex, bg, behind, glare, sun, flags, vis, bodyMeta, texSample, soft: bodyTerminatorU }) as N
+    return celestialBodyDiscF16({ curCol, direction, disk, color, light, phase, Fex, bg, behind, glare, sun, flags, vis, bodyMeta, texSample, detail, soft: bodyTerminatorU }) as N
   }
-  return celestialBodyDiscFp32Fn(curCol, direction, disk, color, light, phase, Fex, bg, behind, glare, sun, flags, vis, bodyMeta, texSample, bodyTerminatorU)
+  return celestialBodyDiscFp32Fn(curCol, direction, disk, color, light, phase, Fex, bg, behind, glare, sun, flags, vis, bodyMeta, texSample, detail, bodyTerminatorU)
 })()
 
 /** The sky's cloud layer settings, as nodes. AlienSkyMesh passes its uniforms. */
@@ -982,15 +1256,14 @@ export class AlienSkyMesh extends Mesh {
     /** (spinRad, atlasSlotIndex or -1, analyticStyle, nightLavaGlow) (#545). */
     meta: { value: this.bodyMetaVecs[i] },
   }))
-  /** Update packed procedural sky planet atlas slots for visible bodies on High+ quality (#545). */
-  syncCelestialMeta(slotIndex: number, id: string | undefined, spin: number, budget: { remaining: number }): void {
+  /** Update packed procedural sky planet atlas slots for visible bodies on High+ quality (#545, #1671). */
+  syncCelestialMeta(slotIndex: number, id: string | undefined, spin: number, budget: { remaining: number }, ringStrength = 0): void {
     const slot = this.bodies[slotIndex]
     if (!slot) return
-    const leanMobile = resolvedQualityProfile() === 'mobile' && Math.round(qualityLevel.value) <= 3
-    const active = !leanMobile && skyTexturedPlanetsActive()
-    const atlasSlot = this.skyPlanetAtlas.syncSlot(slotIndex, id, active, budget)
+    const atlasSlot = this.skyPlanetAtlas.syncSlot(slotIndex, id, skyPlanetMapsDrawn(), budget)
     const style = skyBodyStyleForId(id)
-    slot.meta.value.set(spin, atlasSlot, style.style, style.nightGlow)
+    const packedW = ringStrength > 0.001 ? -Math.min(1, ringStrength) : style.nightGlow
+    slot.meta.value.set(spin, atlasSlot, style.style, packedW)
   }
   /** Rayleigh extinction per metre per channel, from skyMath.betaR. */
   readonly betaR = uniform(new Vector3(5.8e-6, 13.5e-6, 30.2e-6))
@@ -1079,6 +1352,8 @@ export class AlienSkyMesh extends Mesh {
   readonly cloudLitTint = uniform(new Vector3(1, 1, 1))
   readonly cloudShadeTint = uniform(new Vector3(1, 1, 1))
   readonly volcanicObsidian = uniform(0)
+  /** Fire cosmic violet vault, storm escalation, dusk caldera rim, and daytime star/nebula lift (#1695). Strictly zero outside Fire. */
+  readonly volcanicCosmic = uniform(new Vector4(0, 0, 0, 0))
   readonly volcanicVent = uniform(new Vector4(0, 0, 0, 0))
   readonly volcanicSpire = uniform(new Vector3())
   readonly volcanicStorm = uniform(new Vector4(0, 0, 4, 0))
@@ -1097,6 +1372,8 @@ export class AlienSkyMesh extends Mesh {
   readonly volcanicLook = uniform(new Vector4(1, 3, 1, 0))
   readonly cloudGlacialDaylight = uniform(0)
   readonly cloudGlacialSheets = uniform(0)
+  /** Glacial's canonical overhead icy planetary ring arch plane normal (xyz) and strength (w, 0 outside Glacial) (#1671, #1678). */
+  readonly glacialRingAxis = uniform(new Vector4(0, 1, 0, 0))
   /** Mire Bioluminescent Spore-Veil dome cloud uniforms (#1321): (stretch, bellyContrast, riftStrength, 0), strictly 0 outside Mire. */
   private readonly mireDomeMorphVec = new Vector4(0, 0, 0, 0)
   private readonly mireDomeRiftVec = new Vector3(0, 0, 0)
@@ -1114,6 +1391,12 @@ export class AlienSkyMesh extends Mesh {
   readonly nightColor = uniform(new Vector3(0, 0, 0))
   /** Twilight glow colour (already scaled by twilight amount), see skyMath.twilightShape. */
   readonly twilightColor = uniform(new Vector3(0, 0, 0))
+  /**
+   * Solar eclipse uniforms (#1596): (fraction, coronaGain, occulterRadius, zenithDeepen), and
+   * omnidirectional 360-degree warm horizon ring radiance. All strictly zero when no eclipse.
+   */
+  readonly eclipse = uniform(new Vector4(0, 0, 0, 0))
+  readonly eclipseHorizon = uniform(new Vector3(0, 0, 0))
   /** Star and moon brightness (already scaled by night amount). */
   readonly starBrightness = uniform(0)
   readonly starFieldGain = uniform(0)
@@ -1537,7 +1820,7 @@ export class AlienSkyMesh extends Mesh {
       const sunAngularDiameterCos = (this.sunDisc as N).x
 
       const direction = normalize((positionWorld as N).sub(cameraPosition)).toVar() as N
-      // Underwater outside Snell's window (medium >= 0.999 and direction.y <= 0.45), transmission is
+      // Underwater outside Snell's window (medium >= 0.999 and direction.y <= SNELL_EDGE_LO), transmission is
       // identically 0 so the final pixel is pure water scatter: skip sky scattering, clouds, and haze.
       // 2-bit skyLiquidMode mask: bit 0 = lava medium, bit 1 = water medium (0 = dry, 1 = lava-only,
       // 2 = water-only, 3 = water+lava). Prunes dead lavaMediumGlow on water worlds and Snell/water
@@ -1759,6 +2042,32 @@ export class AlienSkyMesh extends Mesh {
           })
         })
 
+        // Pearly solar-eclipse corona (#1596): slow pearly streamers, fine radial filaments, and an
+        // inner chromospheric ring radiating cleanly from the occulting disc's limb. Uniform-guarded
+        // behind eclipse.y > 0.0005 so normal midday pays zero ALU cost and compiles zero extra shaders.
+        const eclipseU = this.eclipse as N
+        If(eclipseU.y.greaterThan(0.0005).and(cosTheta.greaterThan(SUN_LOOK_GONE_COS)).and(open.greaterThan(0.5)), () => {
+          const ang = sqrt(max(float(2.0).sub(cosTheta.mul(2.0)), 0.0)).toVar() as N
+          const rimR = max(eclipseU.z, float(0.0093)).toVar() as N
+          const limbDist = max(ang.sub(rimR), float(0.0)).toVar() as N
+          const dNorm = limbDist.div(max(rimR, float(0.008))).toVar() as N
+          const across = vec2(dot(direction, terminatorU.sunRight), dot(direction, terminatorU.sunUp)).toVar() as N
+          const round = across.mul(inverseSqrt(max(dot(across, across), 1e-10))).toVar() as N
+          const cWave = (scale: number, shift: number, rate: number): N =>
+            clamp(noise(round.mul(scale).add(vec2(time.mul(rate).add(shift), time.mul(-rate * 0.6).add(shift * 1.7)))).mul(0.45).add(0.5), 0.0, 1.0)
+          const innerRing = exp(dNorm.mul(-2.8)).mul(2.6).add(exp(dNorm.mul(-0.95)).mul(0.72))
+          const eqBias = round.x.mul(round.x).mul(0.65).add(0.35)
+          const petal = cWave(1.6, 5.0, 0.025).toVar()
+          const streamers = exp(dNorm.mul(-0.38)).mul(petal.mul(petal).mul(1.55).add(0.34)).mul(eqBias).mul(1.05)
+          const fine = cWave(12.0, 2.0, 0.05).toVar()
+          const filaments = fine.mul(fine).mul(fine).mul(exp(dNorm.mul(-1.1))).mul(1.1)
+          const reach = smoothstep(SUN_LOOK_GONE_COS, SUN_LOOK_FULL_COS, cosTheta)
+          const coronaCol = vec3(0.94, 0.96, 1.0).mul(innerRing)
+            .add(vec3(0.86, 0.92, 1.0).mul(streamers))
+            .add(vec3(0.96, 0.97, 1.0).mul(filaments))
+          sundiscColor.addAssign(coronaCol.mul(eclipseU.y).mul(Fex).mul(reach))
+        })
+
         // Moonlit night + twilight: skip completely during bright daylight when both uniforms are zero.
         const nColor = this.nightColor as N
         const twiColor = this.twilightColor as N
@@ -1777,6 +2086,17 @@ export class AlienSkyMesh extends Mesh {
             nightBase.addAssign(twiColor.mul(c.mul(c).mul(c).mul(twiFall)))
           })
           night.assign(nightBase.mul(air))
+        })
+
+        // Solar-eclipse twilight zenith deepening & 360-degree warm horizon band (#1596).
+        // Evaluated identically across per-pixel raymarch, Mobile Sky-View LUT, and Preetham fallback;
+        // skipped entirely at midday when eclipse.w === 0.
+        If(eclipseU.w.greaterThan(0.0005), () => {
+          const upMask = smoothstep(0.02, 0.55, skyY)
+          const zenithTint = mix(vec3(1.0), vec3(...ECLIPSE_ZENITH_TINT), eclipseU.w.mul(upMask))
+          graded.mulAssign(zenithTint)
+          const hRing = exp(max(skyY, 0.0).mul(-9.5)).mul(smoothstep(-0.05, 0.015, skyY))
+          night.addAssign((this.eclipseHorizon as N).mul(hRing).mul(air))
         })
 
         If(optics.y.greaterThan(0).and(openSky), () => {
@@ -1798,6 +2118,43 @@ export class AlienSkyMesh extends Mesh {
           night.mulAssign(clear)
           sundiscColor.mulAssign(clear)
           sunItself.mulAssign(clear)
+
+          // Fire cosmic plum-violet dome and smooth molten caldera horizon anchored to curved horizon skyY (#1695).
+          // Shares FIRE_COSMIC_VAULT constants verbatim with CPU Environment.ts for strict land-fog parity.
+          const cosmic = this.volcanicCosmic as N
+          If(cosmic.x.greaterThan(0.001), () => {
+            const V = FIRE_COSMIC_VAULT
+            const cUpper = smoothstep(V.upperLo, V.upperHi, skyY).toVar()
+            const cMid = smoothstep(V.midLo, V.midHi, skyY)
+              .mul(float(1).sub(smoothstep(V.midFadeLo, V.midFadeHi, skyY))).toVar()
+            const cStorm = cosmic.y
+            const cDusk = cosmic.z
+            const dayOrDusk = smoothstep(V.daySunLo, V.daySunHi, sunDir.y).mul(V.dayScale).add(V.dayBase)
+            const hTint = mix(vec3(...V.hTintClear), vec3(...V.hTintStorm), cStorm)
+            const zTint = mix(vec3(...V.zTintClear), vec3(...V.zTintStorm), cStorm)
+            const cTint = mix(hTint, zTint, cUpper).add(vec3(...V.midTint).mul(cMid).mul(float(1).sub(cStorm.mul(V.midStormDamp))))
+            const cRim = vec3(...V.rimColor)
+              .mul(float(V.rimBase).add(cDusk.mul(V.rimDusk)).add(cStorm.mul(V.rimStorm)))
+              .mul(float(1).sub(cStorm.mul(V.rimStormDamp)))
+              .mul(dayOrDusk)
+              .mul(exp(max(skyY, 0.0).mul(V.rimDecay)))
+              .mul(smoothstep(V.rimLo, V.rimHi, skyY))
+            const cSpace = vec3(...V.spaceColor).mul(cUpper).mul(float(1).sub(cStorm.mul(V.spaceStormDamp)))
+            const cAmt = (this.volcanicVent as N).w.mul(open).mul(float(1).sub(keep)).mul(cosmic.x).toVar()
+            const cPlain = vec3(dot(graded, vec3(0.2126, 0.7152, 0.0722)))
+            const cVault = mix(cPlain, graded, cStorm).mul(cTint).add(cRim).add(cSpace).toVar() as N
+            // Violet galactic clouds over the dark dome, gone behind storm ash (#1813).
+            const cGalaxy = smoothstep(V.nebulaLo, V.nebulaHi, skyY).mul(float(1).sub(cStorm)).toVar() as N
+            If(cGalaxy.mul(cAmt).greaterThan(0.001), () => {
+              const late = mix(float(V.nebulaNight), float(1), smoothstep(-0.22, 0.1, sunDir.y))
+              cVault.addAssign(fireGalaxyNode(noise, direction, leanMilkyWay).mul(late).mul(cGalaxy))
+            })
+            graded.assign(mix(graded, cVault, cAmt))
+            const cClear = mix(vec3(1), vec3(...V.sunClear), cAmt.mul(cUpper))
+            night.mulAssign(mix(vec3(1), vec3(0.84, 0.56, 1.12), cAmt.mul(cUpper)))
+            sundiscColor.mulAssign(cClear)
+            sunItself.mulAssign(cClear)
+          })
         }
         texColor.assign(graded.add(sundiscColor.mul(airOnly)).add(night))
         if (includeLegacyIceHalo) {
@@ -1823,7 +2180,11 @@ export class AlienSkyMesh extends Mesh {
           const surface = orbitTexture.sample(uv).level(float(0)).rgb
           const daylight = max(0, dot(normal, sunDir)).mul(0.96).add(0.04)
           const blend = atmoU.derived3.w as N
-          texColor.addAssign(mix(atmoU.ground, surface.mul(daylight), blend).mul(Fex))
+          const ground = mix(atmoU.ground, surface.mul(daylight), blend).toVar()
+          If(iceLight.x.greaterThan(0), () => {
+            ground.assign(glacialLight(ground, tile.xy.add(offset)))
+          })
+          texColor.addAssign(ground.mul(Fex))
         })
 
         // Cheap sun rays, before the clouds so a cloud covers them. With no march toward the sun,
@@ -1897,14 +2258,29 @@ export class AlienSkyMesh extends Mesh {
           moon.assign(hermite(dot(direction, sunDir.negate()), 0.99985, 1 / 0.00007))
         })
         If(galacticPossible.and(skyNeed).and(starsClear.greaterThan(0.5)), () => {
-          const dark = invHermite(dot(graded, vec3(0.2126, 0.7152, 0.0722)), 0.015, 1 / 0.32)
+          const skyLumG = dot(graded, vec3(0.2126, 0.7152, 0.0722)).toVar()
+          const dark = invHermite(skyLumG, 0.015, 1 / 0.32).toVar()
+          if (volcanic) {
+            const cStar = (this.volcanicCosmic as N).w
+            If(cStar.greaterThan(0.001), () => {
+              const sunMask = float(1).sub(smoothstep(0.96, 0.996, cosTheta))
+              // Midday stars start just above the blue horizon glow and fade strictly with the sky's brightness.
+              const dayVaultDark = invHermite(skyLumG, 0.020, 1 / 0.26).mul(smoothstep(FIRE_COSMIC_VAULT.starLo, FIRE_COSMIC_VAULT.starHi, skyY)).mul(sunMask).mul(cStar)
+              dark.assign(max(dark, dayVaultDark))
+            })
+          }
           const gain = this.starBrightness.max(this.daylightStarGain).mul(dark)
             .mul(open as Node<'float'>).mul(float(1).sub(moon)).toVar()
           If(gain.greaterThan(0), () => {
             const radiance = galacticSkyNode({ skyDir, pixelAngle: sqrt(pixelSq).div(STAR_CELLS), gain,
               starSize: this.starSize, radius: this.starCellRadius, twinkle: this.starTwinkle,
               clarity: this.spaceClarity, orbitalStars: this.orbitalStars, milkyWay: this.milkyWay,
-              boost: this.orbitalStarBoost, exposure: this.starExposure, milkyWayLookMode, leanMobile: leanMilkyWay })
+              boost: this.orbitalStarBoost, exposure: this.starExposure, milkyWayLookMode, leanMobile: leanMilkyWay }).toVar()
+            if (volcanic) {
+              // Tint daytime Fire galactic nebula toward magenta and blue so it reads as cosmic vapor, never grey-brown (#1695).
+              const cNebula = (this.volcanicCosmic as N).w.mul(smoothstep(-0.05, 0.25, sunDir.y))
+              radiance.mulAssign(mix(vec3(1), vec3(1.18, 0.72, 1.48), cNebula))
+            }
             texColor.addAssign(radiance.mul(Fex))
           })
         })
@@ -1951,7 +2327,12 @@ export class AlienSkyMesh extends Mesh {
         // What the sun adds in the air and in the eye: its glow, the ice halo and the cheap rays, without its own disc.
         const bodyGlare = beforeBodies.sub(bodyBg).sub(sunItself.mul(airOnly)).toVar()
         const bodySun: N = (vec4 as N)(sunDir, sqrt(max(float(1).sub(sunAngularDiameterCos.mul(sunAngularDiameterCos)), 1e-8))).toVar()
-        const bodyVis = select(terminatorOn, mix(float(1), sunTerms.w, air), hermite(skyY, -0.015, 1 / 0.095).mul(sunTerms.w)).toVar()
+        const bodyVis = select(terminatorOn, mix(float(1), sunTerms.w, air), hermite(skyY, -0.015, 1 / 0.095).mul(sunTerms.w)).toVar() as N
+        if (volcanic) {
+          // Thin cosmic violet Fire skies keep neighbor planets visibly crisp by day while storms hide them (#1695).
+          const cPlanet = (this.volcanicCosmic as N).w.mul((this.volcanicVent as N).w).mul(smoothstep(0.06, 0.22, direction.y))
+          bodyVis.assign(mix(bodyVis, max(bodyVis, float(0.82)), cPlanet))
+        }
         const bodyHorizon: N = select(atmoOn, atmoU.light.z, float(0)).toVar()
         const bodyAureole: N = select(skyNeed.and(openSky).and(optics.w.greaterThan(0)), opticalAir.mul(optics.w).mul(airOnly), float(0)).toVar()
         const bodyFlags: N = (vec4 as N)(select(skyNeed, float(1), float(0)), open, bodyHorizon, bodyAureole).toVar()
@@ -1988,6 +2369,9 @@ export class AlienSkyMesh extends Mesh {
             }
           })
         })
+        // Glacial's own canonical translucent icy planetary ring arch sweeps above Glacial's air
+        // and sun glare, in front of stars and distant neighbour planets (uniform + skyNeed guarded).
+        glacialSkyRingNode(texColor, direction, sunDir, this.glacialRingAxis, Fex, bodyBg, bodyGlare, night, open, bodyVis, skyNeed, this.starExposure, hash3)
       })
 
       const celestial = texColor.sub(beforeBodies).toVar()
@@ -2056,7 +2440,7 @@ export class AlienSkyMesh extends Mesh {
           If((this.volcanicVent as N).w.greaterThan(0).and(openSky), () => {
             volcanicDeck(volcanic, texColor, direction, sunDir, this.volcanicVent, this.volcanicSpire, this.volcanicStorm, this.starExposure, noise, {
               key: this.volcanicKey, keyDir: this.volcanicKeyDir, fill: this.volcanicFill, bounce: this.volcanicBounce,
-              ring: this.volcanicRing, look: this.volcanicLook,
+              ring: this.volcanicRing, look: this.volcanicLook, cosmic: this.volcanicCosmic,
             })
           })
         } else if (includePaintedDeck) If((this.paintedDeck.mode as N).greaterThan(0.5).and(coverage.greaterThan(0.0)).and(this.cloudVisibility.greaterThan(0)), () => {
@@ -2109,7 +2493,7 @@ export class AlienSkyMesh extends Mesh {
             // cream body or white sheet, and at a low sun that bare colour is darker than the sky behind it:
             // the dome's clouds arrived as dark shapes and turned pale as the fade went on.
             const own = field.opacity
-            const alpha = own.mul(ownShare).toVar()
+            const alpha = own.mul(ownShare).mul(iceLight.x.oneMinus()).toVar()
             // Skip cloud lighting, Beer-Lambert exp, and silver-lining scatter on clear sky pixels.
             If(alpha.greaterThan(0.001), () => {
               const cloudNoise = field.noise, threshold = field.threshold, cloudMask = field.mask
@@ -2132,6 +2516,12 @@ export class AlienSkyMesh extends Mesh {
                 dayFactor.assign(dfT.mul(dfT).mul(float(3.0).sub(dfT.mul(2.0))))
                 const ngT = clamp(sunHere.add(0.2).mul(5.0), 0.0, 1.0).toVar() as N
                 nightGlow.assign(float(1.0).sub(ngT.mul(ngT).mul(float(3.0).sub(ngT.mul(2.0)))).mul(this.cloudNightGlow))
+              })
+              // Dim flat dome clouds smoothly in lockstep with volumetric clouds during solar eclipse (#1596).
+              If((this.eclipse as N).x.greaterThan(0.0005), () => {
+                const eclOpen = float(1.0).sub((this.eclipse as N).x).max(0.0)
+                sunEHere.mulAssign(eclOpen.mul(eclOpen).mul(0.985).add(0.015))
+                dayFactor.mulAssign(eclOpen.mul(0.75).add(0.25))
               })
               // Sunlit cloud takes the graded sun and sky too (skyMath.sunlightColor, gradeGlow).
               const rawSun = sunEHere.mul(Fex).mul(0.22 * 0.04).toVar() as N
@@ -2316,9 +2706,12 @@ export class AlienSkyMesh extends Mesh {
             If(glowClear.x.greaterThan(0.001), () => {
               clearHere.assign(float(1.0).sub(glowClear.x.mul(smoothstep(glowClear.y, glowClear.z, cosTheta))))
             })
-            if (volcanic && volcanic !== 4) {
-              const thin = volcanic === 1 ? float(1) : this.volcanicObsidian as N
-              clearHere.mulAssign(float(1).sub(thin.mul(smoothstep(-0.08, 0.25, direction.y))))
+            if (volcanic) {
+              const obsThin = volcanic === 4 ? float(0) : (volcanic === 1 ? float(1) : this.volcanicObsidian as N)
+              const cX = (this.volcanicCosmic as N).x
+              const thin = max(obsThin, cX.mul(0.86))
+              const elevY = select(cX.greaterThan(0.001), skyY, direction.y)
+              clearHere.mulAssign(float(1).sub(thin.mul(smoothstep(-0.08, 0.25, elevY))))
             }
             texColor.addAssign(colour.sub(texColor).mul(skyHazeAmount(tau, haze.strength).mul(fade).mul(hazeAir).mul(clearHere)))
           })
@@ -2326,6 +2719,9 @@ export class AlienSkyMesh extends Mesh {
 
         // The ionosphere's near stretch: above the clouds and the haze band, so over them.
         if (auroraFront) texColor.addAssign(auroraFront)
+        if (includeIono || domeAuroraMask) {
+          polarRibbon(direction, atmoU.derived.y.mul(atmoU.derived3.z), this.glacialRingAxis.xyz, sunDir, texColor)
+        }
 
         // Distant open-sky fog banks painted in the sky pass before transparents (headlight beams,
         // flames, sparks) so near beams crossing open sky are never dimmed by a 1200 m post pass (#1048).
@@ -2417,20 +2813,15 @@ export class AlienSkyMesh extends Mesh {
             sunPatch.assign(min(select(atmoOn, atmoU.extra.z, vSunE).mul(Fex), 80.0).mul(colour).mul(lobe).mul(shimmer).mul(keep).mul(peak).mul(fade))
           })
           const mediumCol = vec3(0).toVar()
-          // Downwelling daylight brightens water viewed upward toward Snell's window instead of
-          // forming a flat dark ceiling (#1328); zero at night and under lava.
-          const upWaterGlow = smoothstep(float(-0.15), float(SNELL_EDGE_HI), viewDir.y)
-            .mul(0.55)
-            .mul(smoothstep(0.0, 0.25, sunDir.y))
-          const litWaterTint = this.underwaterTint.mul(float(1).add(upWaterGlow))
+          const open = this.underwaterTint.mul(openWaterLight(viewDir.y, sunDir.y, shafts))
           if (inLava) {
             If(inLava, () => {
               mediumCol.assign(callLavaMediumGlow(cameraPosition, viewDir, this.underwaterTint, time))
             }).Else(() => {
-              mediumCol.assign(scatteredWater(litWaterTint, shafts))
+              mediumCol.assign(open)
             })
           } else {
-            mediumCol.assign(scatteredWater(litWaterTint, shafts))
+            mediumCol.assign(open)
           }
           outColor.assign(mix(baseOut, mediumCol, medium.mul(float(1).sub(transmission))).add(sunPatch.mul(medium)))
         }

@@ -124,6 +124,7 @@ import { waterTime } from './seaWaves'
 import { dayNow } from '../sky/dayCycle'
 import type { Whereabouts } from '../creatures/meet'
 import { passagesOf, SWIM_CELL as CELL } from './seaPassages'
+import { sameValue } from '../terrain/groundTiles'
 import { applyCurve } from '../curve'
 import { paletteFor } from '../terrain/palettes'
 import { hasMarsOceans, terrainMarsOceans } from '../terrain/settings'
@@ -142,7 +143,7 @@ export const waterAbyssalGlow = defineParam({
 
 /** The terrain questions the fauna asks. A stand-in may leave the optional ones out. */
 export type FaunaWater = Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'liquidLevelAt' | 'liquidKindAt' | 'liquidBodyAt' | 'isInsideCavernAt' | 'isFreshwaterSea' | 'waterPropertiesAt'> & { data?: TerrainData }
-export type FaunaTerrain = FaunaWater & Partial<Pick<Terrain, 'size' | 'wrapSize' | 'lookIndex' | 'mapColourKey' | 'onRegenerate'>>
+export type FaunaTerrain = FaunaWater & Partial<Pick<Terrain, 'size' | 'wrapSize' | 'lookIndex' | 'mapColourKey' | 'onRegenerate' | 'regeneratedByReshape'>>
 
 /** A vehicle near the camera, in the camera's image of the world. `f` is its unit forward. */
 export interface FaunaStimulus {
@@ -350,6 +351,15 @@ export interface Manta extends Reactive {
   scale: number; phase: number; rank: number; hue: number
 }
 export interface FaunaCell { jellies: Jelly[]; mantas: Manta[] }
+
+/** Those of `now` who were there before keep their glow and how far they drifted aside. Returns each with who it was. */
+function goOn<A extends Reactive & { phase: number }>(was: readonly A[], now: readonly A[]): [A, A][] {
+  return now.flatMap(it => {
+    const one = was.find(o => o.phase === it.phase)
+    if (one) { it.flare = one.flare; it.ox = one.ox; it.oy = one.oy; it.oz = one.oz }
+    return one ? [[one, it] as [A, A]] : []
+  })
+}
 
 /** The share of the mantas that Low draws, and so every level that draws any: a link names one of those. */
 const MANTA_MET = .3
@@ -637,14 +647,21 @@ export class AbyssalField {
   jellyCount = 0
   mantaCount = 0
   time = 0
-  private readonly cells = new Map<number, FaunaCell>()
+  private cells = new Map<number, FaunaCell>()
+  /** The cells as they were before a brush stroke, for those who live on in them (`shaped`). */
+  private was: Map<number, FaunaCell> | undefined
+  /** From a brush stroke until the big swimmers' routes are charted on its ground. The chart before it serves meanwhile. */
+  private chartDue = false
   private passages: ReturnType<typeof passagesOf>
 
   private readPassages(): void {
     const next = passagesOf(this.water.data)
-    if (next === this.passages) return
+    if (next === this.passages || !next && this.chartDue) return
+    const stroke = this.chartDue, same = stroke && sameValue(this.passages, next)
     this.passages = next
-    this.clear()
+    if (!stroke) this.clear()
+    else if (!same) this.shaped()
+    this.chartDue = false
   }
   private readonly response: FaunaResponse = { flare: 0, x: 0, y: 0, z: 0 }
   private readonly placed = { x: 0, y: 0, z: 0 }
@@ -693,9 +710,17 @@ export class AbyssalField {
       this.canonLook = look
     }
     this.weights = hueWeights(this.look)
-    this.cells.clear(); this.jellyCount = 0; this.mantaCount = 0
+    this.cells = new Map(); this.jellyCount = 0; this.mantaCount = 0
+    this.was = undefined; this.chartDue = false
     this.homes.mantas.length = 0; this.homes.swarms.length = 0; this.surveyed = 0; this.met = undefined
     this.emptyI0 = NaN; this.emptyI1 = NaN; this.emptyJ0 = NaN; this.emptyJ1 = NaN
+  }
+
+  /** A brush stroke moved some ground (#1508). They all get their places anew, as a newcomer sees them, and go on with what they were doing. */
+  shaped(): void {
+    const was = this.was ? new Map([...this.was, ...this.cells]) : this.cells
+    this.clear()
+    this.was = was; this.chartDue = true
   }
 
   /** True when the 5x5 cell window round `eye` is already cached as completely empty. */
@@ -795,6 +820,16 @@ export class AbyssalField {
       // A long flight can visit every cell of a large world: keep only the recent ones.
       if (this.cells.size > 600) this.cells.clear()
       c = this.layOut(i, j)
+      const was = this.was?.get(key)
+      if (was) {
+        this.was!.delete(key)
+        goOn(was.jellies, c.jellies)
+        // A manta whose circuit had to move swims over to it from where it was seen last.
+        for (const [one, it] of goOn(was.mantas, c.mantas)) if (one.lastX !== undefined && one.lastZ !== undefined) {
+          const { lastY, lastTime, diving, rejoin } = one
+          Object.assign(it, { lastX: one.lastX + one.cx - it.cx, lastY, lastZ: one.lastZ + one.cz - it.cz, lastTime, diving, rejoin })
+        }
+      }
       this.cells.set(key, c)
     }
     return c
@@ -1411,7 +1446,11 @@ export class AbyssalFauna {
     this.field = new AbyssalField(terrain, terrain.wrapSize ?? terrain.size ?? 2048, terrain.lookIndex?.())
     this.lastMapKey = terrain.mapColourKey?.() ?? ''
     this.lastLookIdx = terrain.lookIndex?.() ?? 0
-    this.unsubscribe = terrain.onRegenerate?.(() => { clearFaunaFlashes(); this.field.clear(terrain.lookIndex?.()) })
+    this.unsubscribe = terrain.onRegenerate?.(() => {
+      if (terrain.regeneratedByReshape?.()) return this.field.shaped()
+      clearFaunaFlashes()
+      this.field.clear(terrain.lookIndex?.())
+    })
 
     // Precompute frame-constant night smoothstep, base emission, -1/range, and daylight factor on CPU.
     const envVec = new T.Vector3(0.055, -1 / 14, 0.94)
@@ -1723,6 +1762,19 @@ export class AbyssalFauna {
   private lastMapKey = ''
   private lastLookIdx = -1
   private freshWater = false
+  private cachedCanonLook = -999
+  private cachedCanonAllowed = true
+
+  private isCanonAllowed(checkLook: number): boolean {
+    if (checkLook !== this.cachedCanonLook) {
+      this.cachedCanonLook = checkLook
+      this.cachedCanonAllowed = isFeaturePermitted(
+        resolveBiomeContext({ settings: { look: checkLook }, seaKind: 1, seaFrozen: false }),
+        'fauna:abyssal-fauna',
+      )
+    }
+    return this.cachedCanonAllowed
+  }
 
   get meshes(): readonly Batch[] { return this.meshList }
   /** How much of the population this device draws; none is drawn, and none is found, at 0. */
@@ -1740,7 +1792,7 @@ export class AbyssalFauna {
     if (
       this.terrain.isFreshwaterSea?.() ||
       coldOceanLook(checkLook) ||
-      !isFeaturePermitted(resolveBiomeContext({ settings: { look: checkLook }, seaKind: 1, seaFrozen: false }), 'fauna:abyssal-fauna')
+      !this.isCanonAllowed(checkLook)
     ) return false
     if (!(this.sinceKey <= 0 && waterAbyssalFauna.value > 0 && FAUNA_QUALITY[levelNumber(qualityLevel.value)] > 0)) return false
     if (hasMarsOceans({ look: checkLook, marsOceans: terrainMarsOceans.value })) return false
@@ -1756,14 +1808,15 @@ export class AbyssalFauna {
     const checkLook = explicitLook ?? 3
     const freshWater = !!this.terrain.isFreshwaterSea?.()
     if (mapKey !== this.lastMapKey || lookIdx !== this.lastLookIdx || freshWater !== this.freshWater) {
+      // A brush stroke changes the number of the ground alone, once all of it is in place. Nobody hides for that.
+      const besideGround = (key: string) => key.slice(key.indexOf(':'))
+      const stroke = !!this.terrain.regeneratedByReshape?.() && lookIdx === this.lastLookIdx && freshWater === this.freshWater && besideGround(mapKey) === besideGround(this.lastMapKey)
       this.lastMapKey = mapKey; this.lastLookIdx = lookIdx
-      this.sinceKey = 0.4; this.field.clear(explicitLook)
+      if (stroke) this.field.shaped()
+      else { this.sinceKey = 0.4; this.field.clear(explicitLook) }
       this.freshWater = freshWater
     }
-    const canonAllowed = isFeaturePermitted(
-      resolveBiomeContext({ settings: { look: checkLook }, seaKind: 1, seaFrozen: false }),
-      'fauna:abyssal-fauna',
-    )
+    const canonAllowed = this.isCanonAllowed(checkLook)
     if (freshWater || coldOceanLook(checkLook) || !canonAllowed) {
       this.share = 0
       for (const mesh of this.meshList) {

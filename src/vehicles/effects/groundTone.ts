@@ -19,11 +19,9 @@ import { PALETTES, paletteFor } from '../../world/terrain/palettes'
 import { applyMarsDustGlow } from '../../world/terrain/marsRegolith'
 import {
   BADLANDS_PROVINCE_COLORS,
-  KALRAITH_OBSIDIAN_COLORS,
   LOOK_BADLANDS,
   LOOK_KALRAITH,
   badlandsProvinces,
-  kalraithObsidianZone,
   type BadlandsProvinces,
 } from '../../world/terrain/regionalGeology'
 
@@ -159,8 +157,18 @@ const ratiosFast: (RGB | undefined)[] = new Array(512)
 const marsDustFast: (RGB | undefined)[] = new Array(256)
 
 // Precomputed linear regional-province base colours for zero-allocation per-wheel dust matching (#684).
-const KALRAITH_OBS_GROUND: Readonly<RGB> = hexMix(KALRAITH_OBSIDIAN_COLORS.groundDark, KALRAITH_OBSIDIAN_COLORS.groundLight, 0.5, [0, 0, 0])
-const KALRAITH_OBS_ROCK: Readonly<RGB> = hexMix(KALRAITH_OBSIDIAN_COLORS.rockDark, KALRAITH_OBSIDIAN_COLORS.rockLight, 0.5, [0, 0, 0])
+// Fire's pavement and loose earth in material.ts. The moving grain averages out in a plume.
+const FIRE_GLASS = hexMix(0x191816, 0x2c2a29, .5, [0, 0, 0])
+const FIRE_EARTH = hexMix(0x241f20, 0x241f20, 0, [0, 0, 0])
+const FIRE_MOSS = hexMix(0x243d2b, 0x243d2b, 0, [0, 0, 0])
+
+export function fireDustGround(soil: number, moss: number, out: RGB): RGB {
+  for (let i = 0; i < 3; i++) {
+    const earth = FIRE_EARTH[i] + (FIRE_MOSS[i] - FIRE_EARTH[i]) * moss
+    out[i] = FIRE_GLASS[i] + (earth - FIRE_GLASS[i]) * soil
+  }
+  return out
+}
 const BADLANDS_ALKALI: Readonly<RGB> = hexMix(BADLANDS_PROVINCE_COLORS.alkaliRim, BADLANDS_PROVINCE_COLORS.alkaliFlat, 0.6, [0, 0, 0])
 const BADLANDS_BASALT: Readonly<RGB> = hexMix(BADLANDS_PROVINCE_COLORS.basaltDark, BADLANDS_PROVINCE_COLORS.basaltLight, 0.55, [0, 0, 0])
 const BADLANDS_HOODOO: Readonly<RGB> = hexMix(BADLANDS_PROVINCE_COLORS.hoodooOchre, BADLANDS_PROVINCE_COLORS.hoodooCream, 0.45, [0, 0, 0])
@@ -190,7 +198,7 @@ function shoreColour(look: number): Readonly<RGB> {
  * Position-aware bare ground linear RGB for dust plumes (#684).
  *
  * Matches the actual terrain surface beneath the wheel:
- *  - Kalraith (look 0): blends warm rusty Volfana soil with dark charcoal-violet Karaith obsidian glass.
+ *  - Fire uses the surface under the wheel. Loose earth can lie inside a glass province.
  *  - Badlands (look 6): blends painted terracotta, pale alkali salt flats, dark basalt benches, and golden hoodoos.
  *  - Non-Desert coastal sand (Archipelago, Alpine, etc.): uses pure shore/beach sand rather than mixing with grass.
  *  - All other looks and surfaces: uses the palette's exact surface ground colour.
@@ -217,19 +225,8 @@ export function dustGroundColour(
 
   if (kind === 'snow' || kind === 'ice' || kind === 'road') return out
 
-  if (look === LOOK_KALRAITH) {
-    if (kind === 'glass') {
-      out[0] = KALRAITH_OBS_GROUND[0]; out[1] = KALRAITH_OBS_GROUND[1]; out[2] = KALRAITH_OBS_GROUND[2]
-      return out
-    }
-    const obs = worldSize > 0 ? kalraithObsidianZone(x, z, worldSize) : 0
-    if (obs > 0.001) {
-      const target = kind === 'rock' ? KALRAITH_OBS_ROCK : KALRAITH_OBS_GROUND
-      out[0] += (target[0] - out[0]) * obs
-      out[1] += (target[1] - out[1]) * obs
-      out[2] += (target[2] - out[2]) * obs
-    }
-    return out
+  if (look === LOOK_KALRAITH && (kind === 'dust' || kind === 'glass')) {
+    return fireDustGround(kind === 'dust' ? 1 : 0, 0, out)
   }
 
   if (look === LOOK_BADLANDS && worldSize > 0 && (kind === 'dust' || kind === 'rock' || kind === 'track' || kind === 'sand')) {

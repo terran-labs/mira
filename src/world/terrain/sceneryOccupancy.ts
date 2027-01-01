@@ -1,7 +1,10 @@
 import { onGraniteShelf, type ShelfMaskWorld } from './alpineGeo/shelfKeepOut'
 import { wrapDelta } from '../../../shared/wrap'
+import { archClearingDiscs } from '../arch/archClearing'
 
 import { SPAWN_BLEND_RADIUS, type TerrainData } from './generate'
+import { sillSites } from './obsidianBlades/obstacles'
+import { length2D } from './noise'
 import { ROAD_FLAT_HALF } from './roadConstants'
 import { underInsetRoof } from './terrainInsets'
 import { spaceBaseDiscs } from '../architecture/baseFootprint'
@@ -98,8 +101,8 @@ export class SceneryOccupancy<T extends Footprint = Footprint> {
   /** The world whose granite shelves keep scenery out (#820), set from the terrain at construction. */
   private shelfWorld: ShelfMaskWorld | undefined
 
-  overlaps(x: number, z: number, radius: number, clearance = 0): boolean {
-    const roadDist = this.terrainRoadDist
+  overlaps(x: number, z: number, radius: number, clearance = 0, avoidRoads = true): boolean {
+    const roadDist = avoidRoads && this.terrainRoadDist
     if (roadDist) {
       const half = this.terrainHalf
       const size = this.terrainSize
@@ -184,6 +187,19 @@ export function structuralOccupancy(data: TerrainData, wrecks: readonly { x: num
     occupancy.register({ x: site.x, z: site.z, radius, category, clearance })
   if (data.monument) reserve(data.monument, data.monument.radius, 'monument', 4)
   for (const spawn of data.layout.spawns) reserve(spawn, pad, 'pad')
+  for (const cluster of data.bladeClusters ?? []) reserve(cluster, cluster.radius, 'obsidian')
+  for (const sill of sillSites(data.lava?.rivers)) reserve(sill, sill.radius, 'obsidian')
+  // The ground beneath the decks is flat enough to grow trees. Leave both
+  // the deck and the run onto its toe open, including the outer corners.
+  for (const s of data.fireShelves ?? []) {
+    const dx = s.dirX, dz = s.dirZ
+    const step = s.length / 2
+    const radius = length2D(s.width / 2 + 6, step / 2)
+    for (let i = 0; i < 3; i++) {
+      const d = (i + .5) * step
+      reserve({ x: s.x - d * dx, z: s.z - d * dz }, radius, 'obsidian')
+    }
+  }
   for (const arch of data.arches ?? []) reserve(arch, arch.halfSpan + 2 * arch.pierRadius, 'arch')
   for (const structure of data.architectures ?? []) reserve(structure, structure.radius * structure.scale, 'architecture')
   for (const base of data.spaceBases ?? []) {
@@ -192,6 +208,8 @@ export function structuralOccupancy(data: TerrainData, wrecks: readonly { x: num
     if (base.featured) reserve(base.featured, 36, 'spaceBase')
   }
   for (const wreck of wrecks) reserve(wreck, wreck.radius, 'wreck', 2)
+  // The world arch (#993): its plinth and the corridor driven through it. Absent while `world.arch` is off.
+  if (data.worldArch) for (const disc of archClearingDiscs(data.worldArch)) reserve(disc, disc.radius, 'worldArch', 2)
   occupancy.reserveInsets(data)
   return occupancy
 }

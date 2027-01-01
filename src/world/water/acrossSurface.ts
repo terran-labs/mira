@@ -85,12 +85,27 @@ export class AcrossSurface {
   private originY = 0
   private originSurface = -Infinity
   private fixedFar = false
+  private lastSurfX = Number.NaN
+  private lastSurfZ = Number.NaN
+  private lastSurfVal = -Infinity
 
   /** Start a frame: where the camera is, and the liquid height (water only; -Infinity for none). */
   begin(cameraBelow: boolean, surface: Surface, cameraSurface = -Infinity): void {
     this.cameraBelow = cameraBelow
     this.surface = surface
     this.cameraSurface = cameraSurface
+    this.lastSurfX = Number.NaN
+    this.lastSurfZ = Number.NaN
+  }
+
+  private sampleSurface(x: number, z: number): number {
+    const dx = x - this.lastSurfX, dz = z - this.lastSurfZ
+    if (dx * dx + dz * dz <= 0.01) return this.lastSurfVal
+    const val = this.surface(x, z)
+    this.lastSurfX = x
+    this.lastSurfZ = z
+    this.lastSurfVal = val
+    return val
   }
 
   /** Every transparent visible mesh under `root`, sorted by its own centre. */
@@ -120,20 +135,22 @@ export class AcrossSurface {
     mesh.renderOrder = part.applied = part.base - BELOW_WATER_SHIFT
   }
 
-  /** Sort all visible transparent meshes under `root` against a pre-sampled `(y, surface)`. */
-  treeFixed(root: THREE.Object3D, y: number, surface: number): void {
+  /** Sort all visible transparent meshes under `root` against a pre-sampled `(y, surface)`. Pass `includeHidden = true` on a one-time settle walk so hidden children never retain stale `far = true`. */
+  treeFixed(root: THREE.Object3D, y: number, surface: number, includeHidden = false): void {
     const refSurface = Number.isFinite(surface) ? surface : (this.cameraBelow ? this.cameraSurface : -Infinity)
     const hasSurface = Number.isFinite(refSurface)
     const delta = hasSurface ? y - refSurface : 0
     if (!hasSurface || delta > SIDE_HYSTERESIS || delta < -SIDE_HYSTERESIS) {
       this.fixedFar = hasSurface && (this.cameraBelow ? delta > SIDE_HYSTERESIS : delta < -SIDE_HYSTERESIS)
-      if (root.children.length === 0) { if (root.visible) this.placeFixed(root) }
+      if (root.children.length === 0) { if (includeHidden || root.visible) this.placeFixed(root) }
+      else if (includeHidden) root.traverse(this.placeFixed)
       else root.traverseVisible(this.placeFixed)
       return
     }
     this.originY = y
     this.originSurface = surface
-    if (root.children.length === 0) { if (root.visible) this.placeOrigin(root) }
+    if (root.children.length === 0) { if (includeHidden || root.visible) this.placeOrigin(root) }
+    else if (includeHidden) root.traverse(this.placeOrigin)
     else root.traverseVisible(this.placeOrigin)
   }
 
@@ -155,13 +172,13 @@ export class AcrossSurface {
     if (!bs) { geometry.computeBoundingSphere(); bs = geometry.boundingSphere! }
     const c = bs.center, e = mesh.matrixWorld.elements
     if (c.x === 0 && c.y === 0 && c.z === 0) {
-      this.place(mesh, e[13], this.surface(e[12], e[14]))
+      this.place(mesh, e[13], this.sampleSurface(e[12], e[14]))
       return
     }
     const cx = e[0] * c.x + e[4] * c.y + e[8] * c.z + e[12]
     const cy = e[1] * c.x + e[5] * c.y + e[9] * c.z + e[13]
     const cz = e[2] * c.x + e[6] * c.y + e[10] * c.z + e[14]
-    this.place(mesh, cy, this.surface(cx, cz))
+    this.place(mesh, cy, this.sampleSurface(cx, cz))
   }
 
   /** One object whose height is known, against the surface given (falling back to camera water level when submerged over dry land). */

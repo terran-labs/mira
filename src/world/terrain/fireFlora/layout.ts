@@ -1,6 +1,6 @@
 import { wrapCoord } from '../../../../shared/wrap'
 import { drain, type SliceStep } from '../../../core/sliced'
-import { clearOfPlates, singerClearings } from '../../chime/sites'
+import { adoptChimePlan, chimePlan, clearOfPlates, singerClearings } from '../../chime/sites'
 import { clipRiverAboveLevel, waterRiverLines } from '../../water/falls'
 import { nearCavern } from '../caves/cavernLayout'
 import { cavernMagmaPoolSurfaceAt } from '../caves/cavernShape'
@@ -22,6 +22,7 @@ import { reserveMushrooms } from '../plantOrder'
 import type { Species } from './plants'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
+import { fireRegionGroveDensity, fireRegionWeightsAt } from './fireRegionWeights'
 
 export interface FireSite {
   x: number
@@ -35,6 +36,24 @@ export interface FireSite {
 /** Every lava river's planned channel, as something to keep off. */
 const channels = (data: TerrainData): BankSources =>
   ({ worldSize: data.size, discs: [], strips: data.lava.rivers.map((r) => ({ points: r.points, half: r.width * 0.5 })) })
+
+/** Only roots near a bank need to walk both sets of river segments. Each
+ * bounding disc covers a whole segment and its end caps, also across a seam. */
+function bankBounds(size: number, ...sources: BankSources[]) {
+  const bounds = new SceneryOccupancy(size)
+  function cover(x: number, z: number, radius: number) {
+    bounds.register({ x, z, radius, clearance: .01, category: 'bank' })
+  }
+  for (const { discs, strips } of sources) {
+    for (const d of discs) cover(d.x, d.z, d.radius)
+    for (const { points, half } of strips) for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1], b = points[i]
+      const dx = b.x - a.x, dz = b.z - a.z
+      cover(a.x + dx / 2, a.z + dz / 2, half + Math.sqrt(dx * dx + dz * dz) / 2)
+    }
+  }
+  return bounds
+}
 
 /** Metres between a plant and the lava. Every bank look keeps less, so only a player's own slider for it can ask for more. */
 export const FIRE_BANK_MARGIN = 4
@@ -108,9 +127,54 @@ const wide = (p: FireSite) => fireRadius(p.kind, p.scale)
 /** The plants a Fire world was made with: nothing a player pours or digs takes one from this list. */
 export const fireLaid = (now: HeightSampler, options: FireOptions = {}): FireSite[] => drain(fireLaidSteps(now, options))
 
+// On untouched Fire the animals need the same forest the renderer asks for
+// under cover. Keep only a finished plan, with its exact mushroom reservations.
+// A stroke replaces the data. The live lava and bank checks stay in fireSiteSteps.
+const freshForest = new WeakMap<TerrainData, { grottos: readonly GrottoSite[]; sites: FireSite[]; footprints?: ReturnType<typeof fireFootprint>[] }>()
+
+// The worker has cut the cave openings. A world arch or hand edits can still
+// change the ground on the page, so leave their planting to the usual search.
+function plainFire(data: TerrainData): boolean {
+  return data.settings.look === 0 && !!data.fireRegions && !data.made && !data.shaped &&
+    !data.worldArch && !data.built?.length && !data.trees.length && !data.treePlan
+}
+
+export function planFireArrival(data: TerrainData) {
+  if (!plainFire(data)) return
+  const court = chimePlan(data)
+  if (!court) return
+  const sites = fireLaid(new HeightSampler(data), { grottos: [] })
+  return { court, sites, footprints: sites.map(fireFootprint) }
+}
+
+export type FireArrival = NonNullable<ReturnType<typeof planFireArrival>>
+
+/** Only the two placement searches travel with the ground. No meshes, bodies or live sea. */
+export function adoptFireArrival(data: TerrainData, plan: FireArrival): boolean {
+  if (!plainFire(data)) return false
+  adoptChimePlan(data, plan.court)
+  freshForest.set(data, { grottos: [], sites: plan.sites, footprints: plan.footprints })
+  return true
+}
+
+/** A new forest after an edit or a change of reservations needs its own footprints. */
+export function fireFootprints(data: TerrainData, sites: FireSite[]) {
+  const plan = freshForest.get(data)
+  return plan?.sites === sites && plan.footprints ? plan.footprints : sites.map(fireFootprint)
+}
+
 /** `fireLaid`, a grove at a time (#866). */
-export const fireLaidSteps = (now: HeightSampler, options: FireOptions = {}): Generator<SliceStep, FireSite[]> =>
-  laidOnceSteps(now, `fire ${!!options.unfiltered} ${roundStands(options.grottos)}`, () => layFire(madeGround(now), options))
+export function* fireLaidSteps(now: HeightSampler, options: FireOptions = {}): Generator<SliceStep, FireSite[]> {
+  const { data } = now, { grottos } = options
+  if (data.fireRegions && !data.made && !data.shaped && grottos && !options.unfiltered) {
+    const known = freshForest.get(data)
+    if (known && (known.grottos === grottos || (!known.grottos.length && !grottos.length))) return known.sites
+    const sites = yield* layFire(now, options)
+    if (now.data === data) freshForest.set(data, { grottos, sites })
+    return sites
+  }
+  return yield* laidOnceSteps(now, `fire ${!!options.unfiltered} ${roundStands(grottos)}`, () => layFire(madeGround(now), options))
+}
 
 /** By the world: the plants no lava poured since has taken, and the list they were asked of. */
 const dry = new WeakMap<TerrainData, { laid: readonly FireSite[]; left: FireSite[] }>()
@@ -146,7 +210,7 @@ export function* fireSiteSteps(now: HeightSampler, _liquid: (x: number, z: numbe
   const here = fireBaseGround(now), before = fireBaseGround(made)
   const left = yield* clearOfLava(now.data, laid, here.banks, planned)
   return sees(standing(now, 'fire', (x, z, world) => (world === now.data ? here : before).liquid(x, z), left, p => ({
-    radius: FIRE_BANK_MARGIN + wide(p), up: tallPlant(p.kind) ? 0.85 : 0.93, dry: FIRE_SEA_CLEARANCE, road: ROAD_FLAT_HALF + wide(p) + Math.max(3, now.data.cell * 0.75),
+    radius: FIRE_BANK_MARGIN + wide(p), up: tallPlant(p.kind) ? 0.85 : 0.86, dry: FIRE_SEA_CLEARANCE, road: ROAD_FLAT_HALF + wide(p) + Math.max(3, now.data.cell * 0.75),
   })))
 }
 
@@ -168,7 +232,14 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   const occupied = structuralOccupancy(data)
   // The setback for roads and structures would leave the understory bare
   // if it were also applied between neighbouring plants.
-  const planted = new SceneryOccupancy(size)
+  // Layer three distinct height tiers (#1700 Round 5): umbrella conifers (10-16 m) above,
+  // tree ferns and palms (5-8 m) in the middle, and cycads/rosettes below within 4 m of trunks.
+  const araucariaCanopy = new SceneryOccupancy(size)
+  const fernCanopy = new SceneryOccupancy(size)
+  const tallTrunks = new SceneryOccupancy(size)
+  const underPlanted = new SceneryOccupancy(size)
+  const trunkRadiusOf = (kind: Species, scale: number) =>
+    kind === 'araucaria' ? 0.85 * scale : kind === 'fern' ? 0.80 * scale : kind === 'cycad' ? 0.90 * scale : 0.60 * scale
   function reserve(p: { x: number; z: number }, radius: number) {
     occupied.register({ x: p.x, z: p.z, radius, category: 'Fire clearance', clearance: 0 })
   }
@@ -178,6 +249,15 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     for (const d of spaceBaseDiscs(base)) reserve(d, d.r + 8)
     if (base.featured) reserve(base.featured, 38)
   }
+  // Keep launch hills' landing slopes free ahead of the lip (deck and run-up are reserved by structuralOccupancy).
+  for (const s of data.fireShelves ?? []) {
+    const dx = s.dirX, dz = s.dirZ, step = s.length / 2
+    const r = Math.hypot(s.width / 2 + 6, step / 2)
+    for (let i = 0; i < 3; i++) {
+      const d = (i + 0.5) * step
+      reserve({ x: s.x + d * dx, z: s.z + d * dz }, r)
+    }
+  }
   for (const cave of data.caves ?? []) reserve(cave, cave.clearRadius + 4)
   for (const cone of [layout.volcano, ...layout.cones]) reserve(cone, cone.calderaRadius + 12)
   // Include the planned river footprint as well as the active, draped strips.
@@ -186,17 +266,26 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   for (const pool of lava.pools) reserve(pool, pool.radius + FIRE_BANK_MARGIN)
   if (lava.lake) reserve(lava.lake, lava.lake.radius + FIRE_BANK_MARGIN)
   const planned = channels(data)
+  const banks = bankBounds(size, baseBanks, planned)
   const normal = { x: 0, y: 1, z: 0 },
     hit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
   function rooted(x: number, z: number, tall: boolean, radius: number) {
     const y = sampler.heightAt(x, z)
-    if (!permitsRoot(sampler, x, z)) return null
-    if (!Number.isFinite(y) || y - baseLiquid(x, z) < FIRE_SEA_CLEARANCE || sampler.normalAt(x, z, normal).y < (tall ? 0.85 : 0.93))
-      return null
+    if (!Number.isFinite(y) || sampler.normalAt(x, z, normal).y < (tall ? 0.85 : 0.86)) return null
     if (occupied.overlaps(x, z, radius, Math.max(3, data.cell * 0.75)) || nearCavern(data, x, z, 8 + radius))
       return null
+    if (!permitsRoot(sampler, x, z, y)) return null
+    // Verify the actual trunk/cycad stem foot stays on drawn Fire soil so no root straddles an obsidian plate edge (#1396, #1700).
+    const footR = tall ? 0.35 : 0.24
+    if (
+      !permitsRoot(sampler, x + footR, z) ||
+      !permitsRoot(sampler, x - footR, z) ||
+      !permitsRoot(sampler, x, z + footR) ||
+      !permitsRoot(sampler, x, z - footR)
+    ) return null
+    if (y - baseLiquid(x, z) < FIRE_SEA_CLEARANCE) return null
     const reach = FIRE_BANK_MARGIN + radius
-    if (bankAt(baseBanks, x, z, reach, hit) || bankAt(planned, x, z, reach, hit)) return null
+    if (banks.overlaps(x, z, reach) && (bankAt(baseBanks, x, z, reach, hit) || bankAt(planned, x, z, reach, hit))) return null
     // Check the entire root neighbourhood against the base sea and inland surface.
     for (let i = 0; i < 8; i++) {
       const ax = x + reach * Math.cos((i * Math.PI) / 4),
@@ -205,68 +294,226 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
     }
     return y
   }
-  function plant(rawX: number, rawZ: number, kind: Species) {
+  function plant(rawX: number, rawZ: number, kind: Species, tightUnderstory = false): boolean {
     const x = wrapCoord(rawX, size),
       z = wrapCoord(rawZ, size)
     const tall = tallPlant(kind)
-    const scale = (tall ? 0.85 : 0.68) + random() * 0.52
+    // Keep both tall species >= 5 m: araucaria (10.5..16 m upper canopy) and fern/palm (5.1..7 m mid canopy).
+    const scale = kind === 'araucaria'
+      ? 0.90 + random() * 0.48
+      : kind === 'fern'
+        ? 0.96 + random() * 0.34
+        : (tightUnderstory ? 0.66 : 0.68) + random() * (tightUnderstory ? 0.34 : 0.48)
     const radius = fireRadius(kind, scale)
-    if (planted.overlaps(x, z, radius)) return
+    const trunkR = trunkRadiusOf(kind, scale)
+    if (kind === 'araucaria') {
+      if (araucariaCanopy.overlaps(x, z, radius * 0.42)) return false
+      if (tallTrunks.overlaps(x, z, trunkR + 0.65)) return false
+      if (underPlanted.overlaps(x, z, trunkR)) return false
+    } else if (kind === 'fern') {
+      if (fernCanopy.overlaps(x, z, radius * 0.38)) return false
+      if (tallTrunks.overlaps(x, z, trunkR + 0.6)) return false
+      if (underPlanted.overlaps(x, z, trunkR)) return false
+    } else {
+      if (underPlanted.overlaps(x, z, trunkR)) return false
+      // Allow understory cycads/rosettes right beneath umbrella and palm canopies without touching tall stems.
+      if (tallTrunks.overlaps(x, z, trunkR + 0.25)) return false
+    }
     const y = rooted(x, z, tall, radius)
-    if (y === null) return
+    if (y === null) return false
     sites.push({ x, y, z, kind, scale, yaw: random() * Math.PI * 2 })
-    planted.register({ x, z, radius, category: kind, clearance: 0 })
+    if (kind === 'araucaria') {
+      araucariaCanopy.register({ x, z, radius: radius * 0.42, category: kind, clearance: 0 })
+      tallTrunks.register({ x, z, radius: trunkR, category: kind, clearance: 0 })
+    } else if (kind === 'fern') {
+      fernCanopy.register({ x, z, radius: radius * 0.38, category: kind, clearance: 0 })
+      tallTrunks.register({ x, z, radius: trunkR, category: kind, clearance: 0 })
+    } else {
+      underPlanted.register({ x, z, radius: trunkR, category: kind, clearance: 0 })
+    }
+    return true
   }
-  // Trail-like bands across the flanks. Leave open country between groves.
+  // Cretaceous grove belts along earthy ridge hollows and canyon levels (#1700 Round 5):
+  // groves of 8 to 20 tall trees (araucaria umbrellas above, tree-ferns/palms in the middle)
+  // joined along moss hollows into 60 to 150 m belts with a 15 to 25 m driving gap between groves,
+  // while glass plains stay sparse (lone trees and occasional cycad groups).
+  const sentinelIndices = new Set<number>()
+  const groveSpace = new SceneryOccupancy(size)
   const reach = Math.min(size * 0.48, layout.islandRadius * 1.25)
-  const groups = Math.min(110, Math.max(16, Math.round(reach / 11)))
-  for (let i = 0; i < groups; i++) {
+  const gridStep = 10
+  const beltAnchors: { x: number; z: number }[] = []
+  const plainsAnchors: { x: number; z: number }[] = []
+  const maxR2 = reach * reach
+  for (let gz = -reach; gz <= reach; gz += gridStep) {
     yield
-    const a = random() * Math.PI * 2,
-      r = reach * Math.sqrt(random())
-    const x = i === 0 ? arrival.x : Math.cos(a) * r,
-      z = i === 0 ? arrival.z : Math.sin(a) * r
-    const angle = random() * Math.PI * 2,
-      c = Math.cos(angle),
-      s = Math.sin(angle)
-    for (let j = 0; j < 52; j++) {
-      const along = (random() - 0.5) * 176
-      const across = (j % 2 ? 1 : -1) * (5 + random() * 20) + Math.sin(along * 0.041) * 11
-      const roll = random()
-      plant(
-        x + c * along - s * across,
-        z + s * along + c * across,
-        roll < 0.36 ? 'araucaria' : roll < 0.66 ? 'fern' : roll < 0.85 ? 'cycad' : 'rosette',
-      )
+    for (let gx = -reach; gx <= reach; gx += gridStep) {
+      if (gx * gx + gz * gz > maxR2) continue
+      const x = wrapCoord(gx + (random() - 0.5) * 5, size)
+      const z = wrapCoord(gz + (random() - 0.5) * 5, size)
+      if (!permitsRoot(sampler, x, z)) continue
+      const y = sampler.heightAt(x, z)
+      if (!Number.isFinite(y) || y - baseLiquid(x, z) < FIRE_SEA_CLEARANCE) continue
+      if (sampler.normalAt(x, z, normal).y < 0.85) continue
+      const wCell = fireRegionWeightsAt(data, x, z)
+      if (wCell.plains < 0.35) beltAnchors.push({ x, z })
+      else plainsAnchors.push({ x, z })
     }
   }
-  // Follow both banks out of the caldera, including the pool at the mouth.
-  for (const river of lava.rivers) {
-    yield
-    const points = river.points
-    for (let i = 0; i < points.length - 1; i += Math.max(1, Math.floor(points.length / 48))) {
-      const p = points[i],
-        q = points[i + 1]
-      const theta = Math.atan2(q.z - p.z, q.x - p.x)
-      for (const side of [-1, 1]) {
-        const off = side * (river.width * 0.5 + FIRE_BANK_MARGIN + 3 + random() * 9)
-        const x = p.x - off * Math.sin(theta),
-          z = p.z + off * Math.cos(theta)
-        plant(x, z, 'rosette')
-        plant(x + 6 * Math.cos(theta), z + 6 * Math.sin(theta), random() < 0.55 ? 'cycad' : 'fern')
+  // Deterministic Fisher-Yates shuffle.
+  const shuffle = (arr: { x: number; z: number }[]) => {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1))
+      const tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp
+    }
+  }
+  shuffle(beltAnchors)
+  shuffle(plainsAnchors)
+
+  const plantGrovePocket = (cx: number, cz: number, targetTall: number, pocketR: number): number => {
+    let tallPlaced = 0
+    const tries = Math.max(24, targetTall * 5)
+    for (let j = 0; j < tries && tallPlaced < targetTall; j++) {
+      const th = random() * Math.PI * 2
+      const rad = (j === 0 ? 0.12 : Math.sqrt(random())) * pocketR
+      const px = cx + Math.cos(th) * rad
+      const pz = cz + Math.sin(th) * rad
+      const roll = random()
+      // Three height tiers: ~44% tall umbrella conifers above, ~56% mid-tier tree ferns/palms.
+      const kind: Species = roll < 0.44 ? 'araucaria' : 'fern'
+      if (plant(px, pz, kind)) tallPlaced++
+    }
+    return tallPlaced
+  }
+
+  // Pass 1: Joined 60 to 150 m grove belts along ridge hollows and canyon moss, with 15 to 25 m driving gaps.
+  for (let i = 0; i < beltAnchors.length; i++) {
+    if (i % 16 === 0) yield
+    const start = beltAnchors[i]
+    if (groveSpace.overlaps(start.x, start.z, 10.5)) continue
+    let gx = start.x, gz = start.z
+    let heading = random() * Math.PI * 2
+    const segments = 3 + Math.floor(random() * 3) // 3 to 5 chained groves (~75..150 m belt span)
+    for (let seg = 0; seg < segments; seg++) {
+      const targetTall = 14 + Math.floor(random() * 7) // 14 to 20 tall trees per grove
+      const pocketR = 11.0 + random() * 3.0
+      const placed = plantGrovePocket(gx, gz, targetTall, pocketR)
+      if (placed === 0) break
+      groveSpace.register({ x: gx, z: gz, radius: 10.5, category: 'belt', clearance: 0 })
+      if (seg + 1 >= segments) break
+      // Step 30..38 m along the moss hollow, leaving a 15..22 m driving gap between grove pockets.
+      let nextX = NaN, nextZ = NaN, nextH = heading
+      const stepDist = 30 + random() * 8
+      for (let dir = 0; dir < 8; dir++) {
+        const offsetAngle = (dir === 0 ? 0 : (dir % 2 === 1 ? 1 : -1) * Math.ceil(dir / 2) * 0.42)
+        const candH = heading + offsetAngle
+        const nx = wrapCoord(gx + Math.cos(candH) * stepDist, size)
+        const nz = wrapCoord(gz + Math.sin(candH) * stepDist, size)
+        if (nx * nx + nz * nz > maxR2) continue
+        if (fireRegionWeightsAt(data, nx, nz).plains >= 0.35) continue
+        if (groveSpace.overlaps(nx, nz, 10.5)) continue
+        if (permitsRoot(sampler, nx, nz)) {
+          nextX = nx; nextZ = nz; nextH = candH
+          break
+        }
+      }
+      if (!Number.isFinite(nextX)) break
+      gx = nextX; gz = nextZ; heading = nextH
+    }
+  }
+
+  // Pass 2: Secondary soil pockets in remaining ridge/canyon earthy hollows and narrow canyon shelves
+  // so at least 9 of 10 earth-containing views hold >= 4 tall trees while keeping driving gaps open.
+  const rw = { ridge: 1, canyon: 0, plains: 0 }
+  for (let i = 0; i < beltAnchors.length; i++) {
+    if (i % 32 === 0) yield
+    const a = beltAnchors[i]
+    fireRegionWeightsAt(data, a.x, a.z, rw)
+    const gapR = rw.canyon >= 0.4 ? 6.5 : 8.0
+    if (groveSpace.overlaps(a.x, a.z, gapR)) continue
+    const placed = plantGrovePocket(a.x, a.z, 8 + Math.floor(random() * 7), rw.canyon >= 0.4 ? 8.2 : 9.0)
+    if (placed > 0) groveSpace.register({ x: a.x, z: a.z, radius: gapR, category: 'pocket', clearance: 0 })
+  }
+
+  // Pass 3: Sparse glass plains (lone tall trees and occasional small pairs, median 1 to 4 ahead in 120 m).
+  const plainsSpace = new SceneryOccupancy(size)
+  for (let i = 0; i < plainsAnchors.length; i++) {
+    if (i % 24 === 0) yield
+    const a = plainsAnchors[i]
+    if (plainsSpace.overlaps(a.x, a.z, 16) || groveSpace.overlaps(a.x, a.z, 22)) continue
+    const sr = random()
+    const kind: Species = sr < 0.52 ? 'araucaria' : 'fern'
+    if (plant(a.x, a.z, kind)) {
+      const idx = sites.length - 1
+      if (random() < 0.5) sentinelIndices.add(idx)
+      plainsSpace.register({ x: a.x, z: a.z, radius: 16, category: 'plains', clearance: 0 })
+      // Occasional companion palm beside a lone plains conifer.
+      if (random() < 0.35) {
+        const ang = random() * Math.PI * 2
+        plant(a.x + Math.cos(ang) * 5.2, a.z + Math.sin(ang) * 5.2, 'fern')
       }
     }
   }
-  // Short, irregular fans of new growth in the shelter of the taller crowns.
-  // Visit only the first generation so growth cannot recurse across the map.
+  // Follow both lava banks out of the caldera, gathering palms, ferns, and bioluminescent rosettes in bank pockets.
+  for (const river of lava.rivers) {
+    yield
+    const points = river.points
+    for (let i = 0; i < points.length - 1; i += Math.max(1, Math.floor(points.length / 120))) {
+      const p = points[i],
+        q = points[i + 1]
+      const regionGain = fireRegionGroveDensity(data, p.x, p.z)
+      if (random() > Math.max(0.35, regionGain)) continue
+      const theta = Math.atan2(q.z - p.z, q.x - p.x)
+      for (const side of [-1, 1]) {
+        for (const extra of [1.8, 3.2, 5.0]) {
+          const off = side * (river.width * 0.5 + FIRE_BANK_MARGIN + extra + random() * 0.9)
+          const x = p.x - off * Math.sin(theta),
+            z = p.z + off * Math.cos(theta)
+          const nearKind: Species = extra >= 4.5 ? 'fern' : random() < 0.6 ? 'rosette' : 'cycad'
+          plant(x, z, nearKind, true)
+          plant(x + 3.4 * Math.cos(theta), z + 3.4 * Math.sin(theta), extra >= 4.5 ? 'fern' : random() < 0.6 ? 'cycad' : 'fern', true)
+        }
+      }
+    }
+  }
+  // Also check soil pockets right along lava pool and lake rims so lava-fed hollows host palms and rosettes.
+  for (const pool of [...lava.pools, ...(lava.lake ? [lava.lake] : [])]) {
+    yield
+    const regionGain = fireRegionGroveDensity(data, pool.x, pool.z)
+    if (random() > Math.max(0.35, regionGain)) continue
+    for (let k = 0; k < 36; k++) {
+      const a = (k / 36) * Math.PI * 2 + random() * 0.18
+      const band = k % 3
+      const r = pool.radius + FIRE_BANK_MARGIN + (band === 0 ? 1.2 : band === 1 ? 2.8 : 4.8) + random() * 1.0
+      const kind: Species = band === 2 ? 'fern' : band === 0 ? 'rosette' : 'cycad'
+      plant(pool.x + Math.cos(a) * r, pool.z + Math.sin(a) * r, kind, true)
+    }
+  }
+  // Layered understory hugged within 4 m of tall umbrella and palm trunks (#1700 Round 3 & 5):
+  // pack overlapping cycads and glowing rosettes beneath dense grove trunks while staying lean for Phone Medium.
   for (let i = 0, n = sites.length; i < n; i++) {
     if (i % 32 === 0) yield
     const p = sites[i]
     if (p.kind !== 'araucaria' && p.kind !== 'fern') continue
-    for (const kind of ['fern', 'cycad', 'rosette', 'rosette'] as const) {
-      const angle = p.yaw + random() * Math.PI
-      const r = kind === 'fern' ? 8 + random() * 6 : 4 + random() * 5
-      plant(p.x + r * Math.cos(angle), p.z + r * Math.sin(angle), kind)
+    if (sentinelIndices.has(i)) continue
+    const rg = fireRegionGroveDensity(data, p.x, p.z)
+    const wantCycads = rg < 0.55 ? (random() < 0.65 ? 1 : 0) : 1 + (random() < 0.22 ? 1 : 0)
+    const baseYaw = p.yaw + random() * Math.PI * 2
+    for (let k = 0; k < wantCycads; k++) {
+      const sector = baseYaw + (k * Math.PI * 2) / Math.max(1, wantCycads) + (random() - 0.5) * 0.5
+      for (let retry = 0; retry < 3; retry++) {
+        const r = 1.65 + random() * 2.15 // strictly 1.65..3.80 m (< 4 m from trunk)
+        const ang = sector + retry * 0.34
+        if (plant(p.x + r * Math.cos(ang), p.z + r * Math.sin(ang), 'cycad', true)) break
+      }
+    }
+    // Bioluminescent rosettes tucked beside trunks for dusk/night turquoise accents.
+    const wantRosettes = rg < 0.55 ? 0 : (random() < 0.20 ? 1 : 0)
+    for (let k = 0; k < wantRosettes; k++) {
+      const a = baseYaw + (k + 0.5) * Math.PI + (random() - 0.5) * 0.7
+      for (let retry = 0; retry < 2; retry++) {
+        const r = 1.55 + random() * 2.25 // strictly 1.55..3.80 m (< 4 m from trunk)
+        if (plant(p.x + r * Math.cos(a + retry * 0.4), p.z + r * Math.sin(a + retry * 0.4), 'rosette', true)) break
+      }
     }
   }
   // Last, and never inside plant(): a plant refused there would move every one after it (#1095).
@@ -282,7 +529,7 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
 
   const space = new PlantSpace(size)
   reserveMushrooms(space, options.grottos ?? [], data.seed)
-  const stems = stemSpacing(wild, size, p => fireRadius(p.kind, p.scale), fireRadius('fern', .85 + .52))
+  const stems = stemSpacing(wild, size, p => trunkRadiusOf(p.kind, p.scale), trunkRadiusOf('cycad', .68 + .52))
   const slide: Slide<FireSite> = {
     accepted: stems.accepted,
     moved(site, x, z) {

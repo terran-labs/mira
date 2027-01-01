@@ -102,13 +102,7 @@ export const terrainHillRoads = defineParam({
 export const terrainTreeCover = defineParam({
   ...P, id: 'terrain.treeCover', label: 'Plant cover (off: no worlds grow trees or cacti)', default: 0, min: 0, max: 1, step: 0.01,
 })
-/**
- * How much air the world has, 0 to 3. Read by the sky, fog, wind, clouds and flight:
- * 0 is a vacuum (the Moon), 1 is Earthlike, up to 3 is a dense atmosphere.
- */
-export const worldAtmosphere = defineParam({
-  id: 'world.atmosphere', label: 'Atmosphere (0 vacuum, 1 Earth, >1 dense)', group: 'World', scope: 'world', default: 1, min: 0, max: 3, step: 0.01,
-})
+export { worldAtmosphere } from '../../../shared/params'
 /**
  * How roads are drawn: 0 as the planet's palette says (a made road on alpine worlds, worn
  * tracks elsewhere), 1 always a made road, 2 always a track. A look only: the road bed

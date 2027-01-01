@@ -150,8 +150,21 @@ export function nightLightOnFace(up: number, toKey: number, sky: number, bounce:
   return Math.max(0, (sky + bounce) / 2 + up * (sky - bounce) / 2) + key * Math.max(0, toKey)
 }
 
+/** Linear blue light shared by Glacial hall rock, hanging crystals and frozen pools (#1606, #1555). */
+export const ICE_HALL_BASE_RGB = [0.013, 0.022, 0.035] as const
+
 /** Cool tint of the minimum (about unit luminance): moonlit rather than warm, so it never reads as a lamp. */
 export const CAVE_MIN_TINT: readonly [number, number, number] = [0.86, 0.98, 1.16]
+/**
+ * The same minimum outdoors on a moonlit night (#1844): cobalt, and as bright. The cool grey, half mixed with the
+ * ground's own colour, made Alpine's shaded mountains muddy brown under a blue sky. The owner had approved "cobalt
+ * zenith fill instead of muddy grey-brown ambient".
+ */
+export const MOONLIT_MIN_TINT: readonly [number, number, number] = [0.69, 0.985, 1.62]
+/** How much of `light.nightGroundOwnColour` that minimum keeps in moonlight. */
+export const MOONLIT_OWN_COLOUR = 0.6
+/** The open ground's minimum's tint, channel `c`, with the moon this far up. */
+export const openMinimumTint = (c: 0 | 1 | 2, moonUp: number): number => CAVE_MIN_TINT[c] + (MOONLIT_MIN_TINT[c] - CAVE_MIN_TINT[c]) * Math.max(0, Math.min(1, moonUp))
 /** Share of the facing-on minimum that rock seen edge-on gets, as radiance; edge-on is the one held to the setting. */
 export const CAVE_MIN_EDGE = 0.55
 
@@ -229,6 +242,22 @@ export function skyAccess(d: number, falloff: number, floor: number): number {
   if (!(d > 0)) return 1
   const L = Number.isFinite(falloff) && falloff > 1e-3 ? falloff : 1e-3
   return f + (1 - f) * Math.exp(-d / L)
+}
+
+/**
+ * The sun on a surface that takes no shadow of it (#1028): cave rock on phones, everything where shadows are
+ * off. The hill cannot darken such a surface, so the sun shone through 30 m of rock. The passage distance stands
+ * in for the shadow: all of the sun to about 15 m from an opening, none from about 30 m. It must not start
+ * sooner. A mouth wears the outdoor ground for its first 7 to 12 m, that ground counts as open air, and a sun
+ * already fading there drew a hard line where the cave's own rock begins.
+ */
+export const CAVE_SUN_GONE = 0.11
+export const CAVE_SUN_FULL = 0.31
+/** The share of the sun left at sky access `access`, for surfaces without its shadow. The shader's twin. */
+export function caveSunShare(access: number): number {
+  if (!Number.isFinite(access)) return 1
+  const t = Math.min(1, Math.max(0, (access - CAVE_SUN_GONE) / (CAVE_SUN_FULL - CAVE_SUN_GONE)))
+  return t * t * (3 - 2 * t)
 }
 
 /**

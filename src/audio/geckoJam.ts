@@ -1,10 +1,12 @@
+import { guest, instrument, type Patch } from './geckoSets'
+
 /** A note owns its singer. All durations and offsets in a finished score are seconds. */
 export const bellies = ['low', 'middle', 'high'] as const
 export type Belly = typeof bellies[number]
 export const roles = ['low', 'middle', 'snareClick', 'hihat', 'chirpLead', 'dancer', 'high'] as const
 export type Role = typeof roles[number]
 type Mouth = Exclude<Role, 'dancer'>
-export type Hit = { at: number; role: Mouth; hz: number; level: number; kick: boolean; fill: boolean; duration: number; echo: number }
+export type Hit = { patch?: Patch; at: number; role: Mouth; hz: number; level: number; kick: boolean; fill: boolean; duration: number; echo: number }
 type Score = { name: string; bpm: number; bars: number; step: number; loop: number; notes: Hit[]; gain: number }
 const tau = 2 * Math.PI
 const hz = (key: number) => 440 * 2 ** ((key - 69) / 12)
@@ -64,13 +66,115 @@ export const scores = [compose({
   ],
   snaps:[[4.12,12.12],[4.12,12.12]], ghosts:[[1,8.12,15],[6,9,14]],
   hats:[[0,2,6,8,10,14],[2,3,6,10,11,14]], whisper:.32, turn:[11,14.38,15.14],
-})] as const
+}),
+  guest('Gecko-Tek',156,.44,'acid'),
+  guest('Tidepool',124,.455,'glass'),
+  guest('Cricket-Funk',104,.48,'cricket'),
+  guest('Abyssal',76,.56,'choir'),
+] as const
 
+// Interpolate the duration of a beat over the last four bars. Integrating
+// gives a quadratic in beats. Its inverse lets late arrivals join either
+// side of a handoff without accumulating frame or audio clock error.
+export const setBeats = 96
+export const overlap = 16
+const solo = setBeats-overlap
+const periods = scores.map(s=>4*s.step)
+const starts = [0]
+const turns = periods.map((period,dj)=>{
+  const next = (dj+1)%scores.length
+  const slope = (periods[next]-period)/overlap
+  const start = starts[dj]
+  starts.push(start+solo*period+overlap*(period+periods[next])/2)
+  return { start, next, period, slope }
+})
+const cycle = starts[scores.length], cycleBeats = setBeats*scores.length
+
+export function roomSeconds(beat: number) {
+  const lap = Math.floor(beat/cycleBeats)
+  const local = beat-lap*cycleBeats, dj = Math.floor(local/setBeats)
+  const elapsed = local-dj*setBeats
+  const { start, period, slope } = turns[dj]
+  return lap*cycle+start+period*elapsed+slope*Math.max(0,elapsed-solo)**2/2
+}
+
+export function djTime(seconds: number) {
+  let lap = Math.floor(seconds/cycle)
+  // Compare absolute boundaries before subtracting the large epoch. A
+  // rounded subtraction can otherwise put a downbeat on the wrong deck.
+  if (seconds >= (lap+1)*cycle) lap++
+  else if (seconds < lap*cycle) lap--
+  let dj = 0
+  while (dj+1<scores.length && seconds>=lap*cycle+starts[dj+1]) dj++
+  const { start, next, period, slope } = turns[dj]
+  const dt = seconds-(lap*cycle+start), tail = dt-solo*period
+  // Rationalized quadratic root also handles two DJs at the same tempo.
+  const elapsed = tail<=0 ? dt/period : Math.min(setBeats,
+    solo+2*tail/(period+Math.sqrt(period*period+2*slope*tail)))
+  const remaining = setBeats-elapsed, mix = Math.max(0,1-remaining/overlap)
+  return { dj, next, beat:lap*cycleBeats+dj*setBeats+elapsed, mix, remaining, elapsed }
+}
+
+/** The outgoing filter closes as the incoming one opens. Each gain follows
+ * an equal power curve. These are also the offline renderer's deck controls. */
+export function deck(weight: number) {
+  return { gain:Math.sin(weight*Math.PI/2), cutoff:260*41**weight }
+}
+
+/** Half-open room interval shared by the renderer and live lookahead.
+ * All loops divide a turn, so the guest's pickup plays the last four bars
+ * of its loop before it takes the first downbeat. */
+export function playBetween(from: number, end: number,
+  play: (at: number, dj: number, h: Hit) => void) {
+  const first = djTime(from).beat, last = djTime(end).beat
+  for (let turn=Math.floor(first/setBeats);turn<=Math.floor(last/setBeats);turn++) {
+    const dj = (turn%scores.length+scores.length)%scores.length
+    const base = turn*setBeats
+    function part(index: number, start: number) {
+      const { bars, step, notes } = scores[index], length = bars*4
+      for (let offset=Math.max(0,Math.floor((Math.max(first,start)-base)/length)*length);
+        offset<setBeats && base+offset<=last;offset+=length) {
+        for (const h of notes) {
+          const beat = base+offset+h.at/(step*4)
+          if (beat>last+1e-6) break
+          if (beat<start || beat<first-1e-6) continue
+          const at = roomSeconds(beat)
+          if (at>=from && at<end) play(at,index,h)
+        }
+      }
+    }
+    part(dj,base)
+    if (last>=base+solo) part(turns[dj].next,base+solo)
+  }
+}
+
+export const drop: Hit = { at:0, role:'low', hz:55, level:.48, duration:1.16, kick:true,
+  fill:true, echo:.09, patch:'drop' }
+
+export function* voice(h: Hit) {
+  return h.patch ? yield* instrument(h,rate) : mouth(h)
+}
+
+const blended = [...roles,'kick','bass'] as const
 const ease = (u: number) => u*u*(3-2*u)
 export function pulse(seconds: number, cheering: boolean) {
-  const { loop, step, notes } = scores[0]
-  const phase = ((seconds % loop)+loop)%loop
-  const beatAngle = tau*phase/(4*step)
+  const { dj, next, mix, elapsed } = djTime(seconds)
+  const step = (periods[dj]*(1-mix)+periods[next]*mix)/4
+  const current = songPulse(dj,elapsed,step,cheering)
+  if (!mix) return current
+  const incoming = songPulse(next,elapsed,step,cheering)
+  for (const k of blended) current[k] += mix*(incoming[k]-current[k])
+  for (const k of bellies) current.belly[k] += mix*(incoming.belly[k]-current.belly[k])
+  const diff = incoming.wave-current.wave
+  current.wave += mix*Math.atan2(Math.sin(diff),Math.cos(diff))
+  return current
+}
+
+function songPulse(index: number, elapsed: number, step: number, cheering: boolean) {
+  const { bars, notes } = scores[index]
+  const loop = bars*4*periods[index], phase = (elapsed%(bars*4))*periods[index]
+  const scale = step*4/periods[index]
+  const beatAngle = tau*(elapsed%2)
   const bounce = .5+.5*Math.cos(beatAngle)
   const beat = { step, low:0, middle:0, high:0, snareClick:0, hihat:0, chirpLead:0,
     kick:0, dancer:bounce, bounce, sway:Math.sin(beatAngle/2), wave:0, bass:0,
@@ -82,10 +186,10 @@ export function pulse(seconds: number, cheering: boolean) {
     if (h.fill && !cheering) continue
     let age = phase-h.at
     if (age < -1e-6) age += loop
-    age = Math.max(0,age)
+    age = Math.max(0,age)*scale
     const role = h.role
     if (isBelly(role)) {
-      const until = loop-age
+      const until = loop*scale-age
       const breath = Math.min(.2,h.duration*.43)
       let fill = until < breath ? ease(1-until/breath) : 0
       if (age < h.duration) {
@@ -113,7 +217,7 @@ export function pulse(seconds: number, cheering: boolean) {
 export type Pulse = ReturnType<typeof pulse>
 
 export const rate = 24000
-export const voiceKey = (h: Hit) => [h.role,h.hz,h.duration,h.kick,h.echo].join('/')
+export const voiceKey = (h: Hit) => [h.patch,h.role,h.hz,h.duration,h.kick,h.echo].join('/')
 
 /** Deterministic two-channel voice shared by the game and the offline renderer.
  * The extra space after a note holds cross-fed reflections from the two walls. */

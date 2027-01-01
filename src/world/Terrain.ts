@@ -8,7 +8,7 @@
  * so every player in a room generates the identical world locally and nothing is downloaded.
  */
 import type { SpaceBasePlacement } from './architecture/spaceBaseLayout'
-import type { BaseArrivalCue } from './architecture/SpaceBaseSystem'
+import type { BaseArrivalCue, Occupant } from './architecture/SpaceBaseSystem'
 import type { Passage } from '../build/builtPassage'
 import * as THREE from 'three/webgpu'
 import type { BaseMap } from './architecture/baseMap'
@@ -19,6 +19,7 @@ import type { SpringCavePlacement } from './terrain/springCaveLayout'
 import type { CavernKind, CavernPlacement } from './terrain/caves/cavernShape'
 import type { MapSurface } from './terrain/mapColours'
 import type { SurfaceKind } from './terrain/surface'
+import type { TerrainSettings } from './terrain/settings'
 import type { SculptStamp } from './terrain/sculpt'
 import type { PlayerPaths } from './terrain/playerPaths'
 import type { SurfBreak } from '../../shared/water/surfBreaks'
@@ -43,7 +44,7 @@ export interface TerrainLandmark {
   /** Personal map layer for places sharing a host category and icon. */
   feature?: 'arch' | 'inland' | 'sea' | 'grotto' | Exclude<CavernKind, 'cavern'>
   /** Search distinguishes the alien court while both bases share the map layer. */
-  baseKind?: 'alien'
+  baseKind?: 'alien' | 'spoketown'
   /** The home shares the grove icon, but has a name of its own in Search. */
   redwoodHome?: boolean
   /** Local references only. The map reads the same plans that carved these entrances. */
@@ -91,6 +92,8 @@ export interface MeetAnswer {
 }
 /** A start beside it: the line the chase camera is given, a lens of its own, and whether that lens goes with the animal. */
 export interface MeetStart extends MeetAnswer, SpawnPoint {
+  /** Surface at this start only, when a raised deck spans the ground. */
+  deckY?: number
   look: number
   pose?: MeetPose
   follow?: string
@@ -199,6 +202,8 @@ export interface Terrain {
   railsNear?(x: number, z: number, radius: number): readonly RailLine[]
   /** Side length in metres. The terrain is centred on the origin. */
   readonly size: number
+  /** Increments when procedural terrain is rebuilt in place. */
+  readonly version?: number
   /**
    * Ground height in metres at a world position. Must match the physics collider. On a
    * wrapping terrain any x and z are accepted and the result repeats every `wrapSize`.
@@ -206,6 +211,10 @@ export interface Terrain {
   heightAt(x: number, z: number): number
   /** Visible mesh height before the common planet bend; respects the current render LOD. */
   renderHeightAt?(x: number, z: number): number
+  /** Extra drawn vehicles without a physics body, such as a traffic fleet. */
+  vehicleShadeSources?(): readonly import('./vehicleShade').ShadeSource[]
+  /** Live grid spacing and relief across a ground effect, including moving LOD boundaries. */
+  updateGroundPatch?(x: number, z: number, radius: number, out: import('./terrain/groundPatch').GroundPatch): boolean
   /**
    * The ground a camera at height `y` must stay above at (x, z). Differs from `heightAt` only
    * over a cavern, whose floor is the height grid: from above, the ground is the hill's surface.
@@ -216,6 +225,8 @@ export interface Terrain {
    * real holes (the #705 trial, caves/realHoles.ts), where a tunnel's floor under its roof counts.
    */
   supportBelow?(x: number, y: number, z: number): number
+  /** Swept chassis check. A missing support in open air must never lift a vehicle. */
+  guardSupport?(x: number, y: number, z: number): { y: number; kind: 'exterior' | 'cave' | 'none' }
   /**
    * The cave a lamp at (x, y, z) is in, or whose mouth it is by or faces along (dirX, dirZ) within `reach` metres
    * (caves/lampCave.ts, #1227): the floor its light falls on, which `heightAt` cannot name under a whole
@@ -245,6 +256,8 @@ export interface Terrain {
   ddgiLavaSea?(): boolean
   /** The planet's single designated entry/materialization point (Pad 0). */
   materializationPoint?(): SpawnPoint
+  /** First arrivals share the same centre and nearby places, even before other cars report positions. */
+  canyonStart?(): (SpawnPoint & { beside: readonly { x: number; z: number }[] }) | undefined
   /** The clear places round that point, nearest first, where a base stands beside it. */
   arrivalPlaces?(): readonly { readonly x: number; readonly z: number }[] | undefined
   /** Brightest active arrival on the deck, zero when the deck is idle. */
@@ -322,6 +335,8 @@ export interface Terrain {
   mapColourKey?(): string
   /** The last complete map, held while the water moves. Falls back to mapColourKey on simpler terrain. */
   mapPictureKey?(): string
+  /** The worker that generates grounds and paints planet maps; null where none can run. */
+  terrainWorker?(): Worker | null
   /** Horizontal water velocity in metres per second; writes into out. */
   liquidFlowAt?(x: number, z: number, out: { x: number; z: number }): { x: number; z: number }
   /**
@@ -339,6 +354,8 @@ export interface Terrain {
    * summit tarns, oases, rivers, and spring pools ('inland'), or null on dry ground.
    */
   liquidBodyAt?(x: number, z: number): LiquidBody | null
+  /** Visible inland sheets in their current wrapped image, for the near-plane cut. */
+  visitLensWater?(visit: (mesh: THREE.Mesh, iceLine: number) => void): void
   /** A lake can use the ocean wave surface without supporting marine life. */
   isFreshwaterSea?(): boolean
   /**
@@ -383,7 +400,9 @@ export interface Terrain {
   onRegenerate?(listener: () => void | Iterable<undefined>, picture?: boolean): () => void
   /** Build mode (#542): the architectural look, and the bases a player built in this world. */
   baseLook?(): number
-  setPlayerBases?(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void
+  /** `occupants`: the vehicles no change of a base may come down on. One that would waits until they have driven clear (#1507). */
+  setPlayerBases?(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue, occupants?: () => readonly Occupant[]): void
+  basesWait?(): boolean
   /** Whether a vehicle with its body centre here, `rest` above its wheels, is in the solid parts of what players built (#542, builtSolid.ts). */
   builtSolidAt?(x: number, y: number, z: number, rest: number): boolean
   /** Floors and walls of everything built here, for finding a way past it; null where nothing stands. */
@@ -411,10 +430,18 @@ export interface Terrain {
   /** During onRegenerate, request one clearance check per body once this rebuild's rocks stand. */
   afterRockRebuild?(body: RAPIER.RigidBody, check: () => void): void
   /**
+   * For whoever stands something on the ground: `steps` is made and run in every rebuild once the scenery is in, a
+   * piece a frame while the rebuild is staged. An `onRegenerate` listener does its work in the one step that brings
+   * the ground, where the longest frame of a change of world already is. Returns unsubscribe.
+   */
+  buildsWithGround?(name: string, steps: () => Iterator<unknown>): () => void
+  /**
    * While true, a change of world rebuilds in slices across frames (heights from a worker)
    * instead of in one frame. Only for while the world is covered; see `whenReady`.
    */
   staged?: boolean
+  /** Milliseconds of a staged rebuild's work a frame, where the usual few are too slow. A function is asked every frame. */
+  stagedBudgetMs?: number | (() => number) | undefined
   /**
    * False from the moment a new world's rebuild is queued until it has finished. A place judged
    * or taken before then belongs to the ground about to be replaced (#968).
@@ -422,6 +449,15 @@ export interface Terrain {
   readonly ready?: boolean
   /** Resolves when the current staged rebuild (if any) has finished. */
   whenReady?(): Promise<void>
+  /** What an entry's first step would build at once, a piece at a time ahead of it (ProceduralTerrain). */
+  aheadSteps?(eye: { x: number; z: number }, vehicle: { x: number; z: number }): Generator<SliceStep, void>
+  /**
+   * A player has asked to enter the world these settings describe (without them, the one in the
+   * parameters), built or not: downloads kept out of the lobby start now, alongside the build.
+   */
+  beginEntry?(settings?: TerrainSettings): void
+  /** Let the photographs catch up for at most a second. A later file fades in during play. */
+  entryGround?(): Promise<void>
   /**
    * Road centrelines of the current world, identical on every client. The arrays are
    * replaced on regeneration, so read them again in an `onRegenerate` listener.

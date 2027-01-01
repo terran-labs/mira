@@ -167,6 +167,9 @@ html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .shell-minimap
 @media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) { :root { --thumb-size: 56px; --thumb-gap: 8px; } }
 
 .touch-controls .touch-actions { grid-template-rows: repeat(2, var(--thumb-size)); grid-template-areas: "fire special" "zorb brakes"; }
+/* Reserve the inner slot even when Rey needs both hands. */
+.touch-controls[data-vehicle="rey"] .touch-actions { grid-template-areas: "wave fire special" ". zorb brakes"; }
+.touch-controls .touch-actions [data-action="wave"] { grid-area: wave; }
 .touch-controls[data-trim] .touch-actions { grid-template-areas: "throttleUp fire special" "throttleDown zorb brakes"; }
 /* Keep single-word gear verbs on one line; let two-word labels (PORTAL A / PORTAL B) wrap cleanly onto two centred lines. */
 .touch-controls .touch-actions .liquid-glass.glass-round.touch-fire {
@@ -303,7 +306,7 @@ html .mira-shell.exploration-ui.has-touch .hud-navigation .nav-chevrons {
 html .mira-shell.exploration-ui.has-touch.is-playing.is-panels .hud-navigation { opacity: 0; visibility: hidden; z-index: 15; pointer-events: none; transition: opacity .12s ease-out, visibility 0s linear .12s; }
 html .mira-shell.exploration-ui.has-touch.is-panels .hud-navigation .nav-chevrons { translate: 0 -6px; }
 /* What else stacks above the grid (the portrait status line) stands clear of the trigger. */
-html:has(> body .mira-shell.exploration-ui.has-touch.is-playing:not(.is-panels) > .hud-navigation:not([hidden])) { --thumb-above: calc(var(--thumb-size) + var(--thumb-gap)); }
+html:has(> body .mira-shell.exploration-ui.has-touch:is(.is-playing, [data-hud-ready]):not(.is-panels) > .hud-navigation:not([hidden])) { --thumb-above: calc(var(--thumb-size) + var(--thumb-gap)); }
 @media (prefers-reduced-motion: reduce) {
   html .mira-shell.exploration-ui.has-touch .hud-navigation, html .mira-shell.exploration-ui.has-touch .hud-navigation .nav-chevrons { transition: none; }
 }

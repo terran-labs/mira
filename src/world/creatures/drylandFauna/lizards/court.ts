@@ -5,7 +5,7 @@ import { retire } from '../../../../core/retire'
 import { drain } from '../../../../core/sliced'
 import { stoneLook } from '../../../terrain/BenthicReef'
 import { lodDitherKeep, lodFadeValue } from '../../../lod/lodFadeNode'
-import { lodLevelMesh } from '../../../lod/lodInstances'
+import { addFade, lodLevelMesh } from '../../../lod/lodInstances'
 import { LodField, registerLodKind } from '../../../lod/lodTransitions'
 import type { WorldFaunaContext } from '../../worldFauna'
 import { useHeadlightsOnly } from '../../worldFauna/coatLight'
@@ -38,18 +38,15 @@ export function courtMaterials(mobile:boolean,look?:WorldFaunaContext['look']) {
     sand.roughnessNode=mix(float(1),earth.roughness,soil.z)
     sand.normalNode=mix(normalView,earth.normal(normalView),soil.z).normalize()
   }
-  const stone=scenery(new T.MeshStandardNodeMaterial({roughness:.92}),mobile)
-  const wood=scenery(new T.MeshStandardNodeMaterial({vertexColors:true,roughness:1}),mobile)
+  const pieces=scenery(new T.MeshStandardNodeMaterial({vertexColors:true}),mobile)
+  pieces.roughnessNode=attribute<'float'>('courtRoughness','float')
   const bed=scenery(new T.MeshStandardNodeMaterial({vertexColors:true,roughness:1,side:T.DoubleSide}),mobile)
-  const pebble=scenery(new T.MeshStandardNodeMaterial({vertexColors:true,roughness:.93}),mobile)
   // The Desert arches' sediment, pits and grain at hand scale. The
   // narrow laminations follow one plane through the face and the deck.
   const rock=scenery(new T.MeshStandardNodeMaterial({vertexColors:true,side:T.DoubleSide}),mobile)
   sand.name='Lizard court sand and scratches'
-  stone.name='Lizard foam and loose grains'
-  wood.name='Lizard game twigs'
+  pieces.name='Lizard court pieces'
   bed.name='Lizard hammock weave'
-  pebble.name='Lizard cairns and game stones'
   rock.name='Lizard sandstone ledge'
   const p=positionGeometry
   const layer=stoneLook(p,{scale:3,bedAt:vec3(p.x.mul(.46),p.y.mul(2.25),p.z.mul(.39)),
@@ -57,11 +54,26 @@ export function courtMaterials(mobile:boolean,look?:WorldFaunaContext['look']) {
   rock.colorNode=layer.gain.add(layer.anchor)
   rock.roughnessNode=layer.roughness
   rock.normalNode=layer.normal()
-  for (const m of [bed,rock,pebble]) {
+  for (const m of [bed,rock,pieces]) {
     m.maskNode=lodDitherKeep(attribute<'float'>('lodFade','float'))
     useHeadlightsOnly(m)
   }
-  return {sand,stone,wood,rock,bed,pebble,dispose(){ sand.dispose(); stone.dispose(); wood.dispose(); rock.dispose(); bed.dispose(); pebble.dispose() }}
+  return {sand,pieces,rock,bed,dispose(){ sand.dispose(); pieces.dispose(); rock.dispose(); bed.dispose() }}
+}
+
+// Give the small instanced pieces one shader layout. Stones get their fade
+// from lodLevelMesh. Twigs, grains and foam keep only the arrival fade.
+function withRoughness(shape:T.BufferGeometry,count:number,roughness:number) {
+  shape.setAttribute('courtRoughness',new T.InstancedBufferAttribute(new Float32Array(count).fill(roughness),1))
+  return shape
+}
+
+export function loosePiece(shape:T.BufferGeometry,count:number,roughness=.92) {
+  shape.deleteAttribute('uv')
+  if (!shape.hasAttribute('color'))
+    shape.setAttribute('color',new T.BufferAttribute(new Float32Array(shape.getAttribute('position').count*3).fill(1),3))
+  addFade(shape,count)
+  return withRoughness(shape,count,roughness)
 }
 
 function carving(shape:T.BufferGeometry,material:T.Material,count:number,name:string,mobile:boolean) {
@@ -138,22 +150,22 @@ const pieceHeight=(i:number)=>i%2 ? .022 : .028
 
 // Precompile the exact layouts and instance capacities used by both sites.
 export function courtStandIns(top:T.Group,mobile:boolean,materials:ReturnType<typeof courtMaterials>) {
-  const strip=new T.PlaneGeometry()
+  // The sculpted court and carvings use vertex colour and have no UV channel.
+  const strip=new T.PlaneGeometry().deleteAttribute('uv')
   strip.setAttribute('color',new T.BufferAttribute(new Float32Array(16),4))
   strip.setAttribute('aSoil',new T.BufferAttribute(new Float32Array(12),3))
-  const face=new T.PlaneGeometry()
+  const face=new T.PlaneGeometry().deleteAttribute('uv')
   face.setAttribute('color',new T.BufferAttribute(new Float32Array(12),3))
   const grooves=scratches(strip,materials.sand,mobile)
-  const stones=[twigCount,rimCount].map(count=>{
-    const mesh=new T.InstancedMesh(count===twigCount ? twigShape() : new T.PlaneGeometry(),
-      count===twigCount ? materials.wood : materials.stone,count)
-    mesh.setColorAt(0,new T.Color())
-    mesh.castShadow=mesh.receiveShadow=count!==rimCount && !mobile
-    return mesh
-  })
-  const meshes=[grooves,...stones,carving(face,materials.bed,1,'Weave',mobile).mesh,
+  const meshes=[grooves,carving(face,materials.bed,1,'Weave',mobile).mesh,
     carving(face.clone(),materials.rock,1,'Sandstone',mobile).mesh,
-    carving(face.clone(),materials.pebble,pebbleCount,'Pebbles',mobile).mesh]
+    carving(withRoughness(face.clone(),pebbleCount,.93),materials.pieces,pebbleCount,'Pebbles',mobile).mesh]
+  // On desktop only, the unshadowed foam needs a second variant.
+  if (!mobile) {
+    const foam=new T.InstancedMesh(loosePiece(new T.PlaneGeometry(),rimCount),materials.pieces,rimCount)
+    foam.setColorAt(0,new T.Color())
+    meshes.push(foam)
+  }
   for (const mesh of meshes) {
     mesh.visible=mesh.frustumCulled=false
     top.add(mesh)
@@ -172,7 +184,7 @@ export function court(...args:Parameters<typeof courtSteps>) { return drain(cour
 export function* courtSteps(top:T.Group,site:Site,ground:Ground,mobile:boolean,materials:ReturnType<typeof courtMaterials>,
   _drawn?:WorldFaunaContext['drawnGround'],ctx?:WorldFaunaContext) {
   const plan=slabPlan(site)
-  const twigs=new T.InstancedMesh(twigShape(),materials.wood,twigCount)
+  const twigs=new T.InstancedMesh(loosePiece(twigShape(),twigCount,1),materials.pieces,twigCount)
   twigs.name='Dry twigs'
   twigs.receiveShadow=twigs.castShadow=!mobile
   twigs.frustumCulled=twigs.visible=false
@@ -199,7 +211,8 @@ export function* courtSteps(top:T.Group,site:Site,ground:Ground,mobile:boolean,m
   const forms=shapes.map(({rock,bed,fine})=>{
     const stone=carving(rock,materials.rock,1,'Wind-cut sandstone',mobile)
     const grass=carving(bed.geometry,materials.bed,1,'Plaited grass',mobile)
-    const rocks=carving(riverStone(fine,mobile,plan.seed),materials.pebble,pebbleCount,'Court pebbles',mobile)
+    const stoneShape=withRoughness(riverStone(fine,mobile,plan.seed),pebbleCount,.93)
+    const rocks=carving(stoneShape,materials.pieces,pebbleCount,'Court pebbles',mobile)
     const parts=[stone,grass,rocks]
     for (const {mesh} of parts) {
       field.add(mesh)
@@ -259,11 +272,11 @@ export function* courtSteps(top:T.Group,site:Site,ground:Ground,mobile:boolean,m
   geometry.setIndex(indices)
   geometry.computeVertexNormals()
   const grooves=scratches(geometry,materials.sand,mobile)
-  const stone=materials.stone
   const obj=new T.Object3D(), point=new T.Vector3()
   // The shared wave field carries the wake. These tiny, broken rims
   // of froth stay legible even where a whole foot is below one texel.
-  const rims=new T.InstancedMesh(new T.TorusGeometry(1,.042,4,7,.83).rotateX(-Math.PI/2),stone,rimCount)
+  const foamShape=new T.TorusGeometry(1,.042,4,7,.83).rotateX(-Math.PI/2)
+  const rims=new T.InstancedMesh(loosePiece(foamShape,rimCount),materials.pieces,rimCount)
   const impacts=Array.from({length:12},()=>({x:0,y:0,z:0,time:-Infinity}))
   let cursor=0
   rims.setColorAt(0,tint.set(0x90bcc2))

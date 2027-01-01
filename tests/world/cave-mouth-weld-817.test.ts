@@ -5,7 +5,7 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { FLOOR_LIFT, floorAt, toLocal } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
-import { applyRealHoleOpenings, realHoleSkinFor, terrainSurfaceAt } from '../../src/world/terrain/caves/realHoles'
+import { applyRealHoleOpenings, realHoleOwnSurface, realHoleSkinFor, terrainSurfaceAt } from '../../src/world/terrain/caves/realHoles'
 
 afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 
@@ -21,6 +21,17 @@ describe('Alpine crossings viewed from inside (#817)', () => {
   const views = crossings.flatMap((_, k) => [1, 2].map(voxel => [k, voxel] as const))
 
   it('has a crossing to look at', () => expect(crossings.length).toBeGreaterThan(0))
+
+  it('keeps the hillside round a mouth that was kept through a stroke far away', () => {
+    // The cave holds the placement it was built from, while the new ground lists the same cave as a new object.
+    for (const c of crossings) {
+      const kept = structuredClone(c)
+      expect(realHoleSkinFor(data, c)).not.toBeNull()
+      expect(realHoleSkinFor(data, kept)).toBe(realHoleSkinFor(data, c))
+      expect(realHoleOwnSurface(data, kept)).toBe(realHoleOwnSurface(data, c))
+      expect(realHoleSkinFor(data, { ...kept, centreX: kept.centreX + 1 })).toBeNull()
+    }
+  })
 
   it.each(views)('closes the grass edge over the driven floor of crossing %i at %i m detail', (k, voxel) => {
     const c = crossings[k]

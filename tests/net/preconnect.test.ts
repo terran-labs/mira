@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Connection, closePreconnectedSocket, preconnectRoomSocket } from '../../src/net/Connection'
+import { Room } from '../../server/room'
 import { Shell } from '../../src/ui/Shell'
 import { Galaxy } from '../../src/ui/galaxy/Galaxy'
 import { currentPlanet } from '../../src/world/planets'
@@ -175,7 +176,7 @@ describe('non-visual room WebSocket preconnect during galaxy descent (#151)', ()
     const aborted = first.shell.descent('archipelago', vi.fn())
     await vi.runAllTimersAsync()
     await aborted
-    expect(first.shell.onPreconnect).toHaveBeenCalledWith('archipelago')
+    expect(first.shell.onPreconnect).toHaveBeenCalledWith('archipelago', undefined)
     expect(first.shell.onCancelPreconnect).toHaveBeenCalledOnce()
 
     // (b) Revisit calls returnToWorld(true) ONCE during descent and still waits for connected && !arrivalPlacementPending.
@@ -210,5 +211,41 @@ describe('non-visual room WebSocket preconnect during galaxy descent (#151)', ()
     await cancelledRevisit
     expect(revisitCancel.net.returnToWorld).toHaveBeenCalledTimes(1)
     expect(revisitCancel.net.leaveWorld).toHaveBeenCalledTimes(1)
+
+    // (d) A tapped planet names the seed its landing sets; Play lands on the world in hand and names none.
+    const other = planetId === 'desert' ? 'ice' : 'desert'
+    for (const [setsWorld, seed] of [[undefined, 5512], [false, undefined]] as const) {
+      const tapped = makeShell(false)
+      tapped.shell.galaxyWorlds = [{ id: other, seed: 5512 }]
+      const dive = tapped.shell.descent(other, vi.fn(), undefined, undefined, setsWorld)
+      await vi.runAllTimersAsync()
+      await dive
+      expect(tapped.shell.onPreconnect).toHaveBeenCalledWith(other, seed)
+    }
+  })
+
+  it('a refused early socket leaves the entry to open its own, as it did without one (#866)', () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    const url = 'wss://beta.mira.cc/ws?room=p-abc'
+    preconnectRoomSocket(url)
+    FakeWebSocket.instances[0].close(1006)
+    const conn = new Connection(url)
+    conn.open()
+    expect(FakeWebSocket.instances).toHaveLength(2)
+    expect(conn.state).toBe('connecting')
+    conn.close()
+  })
+
+  it('a dive that is backed out of leaves nobody and nothing in the room (#866)', () => {
+    const room = new Room('p-abc')
+    const early = { send: vi.fn(), close: vi.fn() }
+    room.connect(early)
+    // Until it says hello the room tells it nothing, so nothing can arrive before the entry asks.
+    room.tick()
+    expect(early.send).not.toHaveBeenCalled()
+    expect(room.playerCount).toBe(0)
+    room.disconnect(early)
+    expect(room.connectionCount).toBe(0)
+    expect(room.heldCount).toBe(0)
   })
 })

@@ -142,9 +142,12 @@ const ASKED = [...MEET_ANIMALS, 'booby']
  * feels nothing. Here nobody is driving, and that would be seconds of an empty stand: during `frames` it is done at once.
  */
 function sculptNow(frames: () => void): void {
-  const { sliced } = LateJob.prototype
-  LateJob.prototype.sliced = function (this: LateJob) { this.now(); return Promise.resolve() }
-  try { frames() } finally { LateJob.prototype.sliced = sliced }
+  const { sliced, queued } = LateJob.prototype
+  LateJob.prototype.sliced = LateJob.prototype.queued = function (this: LateJob) { this.now(); return Promise.resolve() }
+  try { frames() } finally {
+    LateJob.prototype.sliced = sliced
+    LateJob.prototype.queued = queued
+  }
 }
 
 /** One family of animals, mounted as a world mounts it. */

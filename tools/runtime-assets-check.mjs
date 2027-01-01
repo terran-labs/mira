@@ -22,7 +22,7 @@
  *
  *   tools/heavy.sh node tools/runtime-assets-check.mjs                  # this tree
  *   tools/heavy.sh node tools/runtime-assets-check.mjs --root ../other  # another tree
- *     --out report.json   where to write the JSON report (default /tmp/syn3h-asset-gate/report.json)
+ *     --out report.json   where to write the JSON report (default $TMPDIR/syn3h-asset-gate/report.json)
  *     --no-build          serve the existing dist instead of running vite build
  *     --drive 6           seconds of driving
  *
@@ -30,12 +30,14 @@
  * Run it through tools/heavy.sh: it builds and drives a browser.
  */
 import './lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
+import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
+import { VEHICLE_GLB } from './check-shipped-assets.mjs'
 
 /**
  * What the running game may load. Each entry: the kind, a pattern tested against the URL path
@@ -53,7 +55,7 @@ export const ALLOWLIST = [
   { kind: 'image', type: 'other', pattern: /^\/brand\/mira3-install1-(apple-touch-icon|icon-192|icon-512|icon-maskable-512)\.png$/, why: 'install icon fetched by the browser from the index.html link tag, not by the game', term: 'permanent' },
   // Permanent. Option C (#783): lazy-loaded, in-house build-generated, texture-free,
   // quantized + EXT_meshopt_compression vehicle geometry GLBs (validated by build-size-check.mjs).
-  { kind: 'model', pattern: /^\/assets\/vehicles\/[a-z0-9-]+\.[A-Za-z0-9_-]{8,}\.glb$/, why: 'Option C build-generated, texture-free, meshopt vehicle geometry GLB (#783)', term: 'permanent' },
+  { kind: 'model', pattern: new RegExp('^/' + VEHICLE_GLB.source.slice(1)), why: 'Option C build-generated, texture-free, meshopt vehicle geometry GLB (#783)', term: 'permanent' },
   // Permanent. Biome KTX2 PBR terrain packs (#762): lazy-loaded per biome (0 requests in lobby
   // or non-PBR biomes), 1-binding 8-layer compressed texture arrays + Basis transcoder.
   { kind: 'image', pattern: /^\/assets\/terrain\/[a-z0-9-]+\.[A-Za-z0-9_-]{8,}\.ktx2$/, why: 'lazy-loaded 8-layer biome KTX2 PBR terrain pack (#762)', term: 'permanent' },
@@ -87,6 +89,9 @@ export function classify(mime = '', path = '') {
   if (m.includes('json') || /\.json$|\.webmanifest$/.test(p)) return 'data'
   return m ? 'other' : 'unknown'
 }
+
+/** A world whose ground pack the session must see arrive (src/world/terrain/pbrTerrainPackRegistry.ts). */
+const GROUND_PACK_WORLD = { world: 'archipelago', pack: 'tropic' }
 
 /** The allowlist entry that accepts this record, or null. */
 export function allowed(record) {
@@ -313,7 +318,7 @@ async function main() {
   const args = process.argv.slice(2)
   const opt = (name, fallback) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : fallback }
   const root = resolve(opt('--root', join(here, '..')))
-  const out = resolve(opt('--out', '/tmp/syn3h-asset-gate/report.json'))
+  const out = resolve(opt('--out', `${tmpdir()}/syn3h-asset-gate/report.json`))
   const driveSeconds = Number(opt('--drive', '6'))
   const build = !args.includes('--no-build')
 
@@ -453,7 +458,9 @@ async function main() {
           await evaluate((g) => window.miraNet.gear.select(g), id)
           await page.waitForTimeout(300)
           await page.keyboard.down('KeyL'); await page.waitForTimeout(1200); await page.keyboard.up('KeyL')
-          await page.keyboard.down('KeyV'); await page.waitForTimeout(400); await page.keyboard.up('KeyV')
+          if (id === 'bungee' && await evaluate(() => window.miraNet.bungee.attached)) {
+            await page.keyboard.down('KeyX'); await page.waitForTimeout(400); await page.keyboard.up('KeyX')
+          }
           await page.waitForTimeout(500)
         }
         await page.keyboard.press('Digit1')
@@ -500,6 +507,19 @@ async function main() {
           return { faces, used }
         })
         return `${fonts.faces.filter((f) => f.status === 'loaded').length} faces loaded`
+      })
+      // The world this session drops into may have no ground pack, and a run that saw none proves nothing about them (#926).
+      await step('enter a world with a ground pack', async () => {
+        await page.waitForFunction(() => { const s = window.mira.shell; return !s.dropping && s.galaxy?.live && !s.galaxy.opening }, null, { timeout: 60000 })
+        await evaluate(id => { window.mira.shell.tapWorld(id) }, GROUND_PACK_WORLD.world)
+        await page.waitForFunction(id => window.mira.shell.playing && !window.mira.shell.dropping && window.mira.planets.currentPlanet().id === id, GROUND_PACK_WORLD.world, { timeout: 120000 })
+        await page.waitForFunction(id => { const s = window.__miraPbrRocksStats; return s?.packId === id && (s.ready || s.failed) }, GROUND_PACK_WORLD.pack, { timeout: 60000 }).catch(() => {})
+        const loaded = await evaluate(id => { const s = window.__miraPbrRocksStats; return s?.packId === id && s.ready }, GROUND_PACK_WORLD.pack)
+        await Promise.all(pending)
+        const seen = network.filter(r => r.path.startsWith(`/assets/terrain/${GROUND_PACK_WORLD.pack}-`) && r.path.endsWith('.ktx2') && r.status === 200)
+        if (!seen.length) throw new Error(`${GROUND_PACK_WORLD.world} never requested its ${GROUND_PACK_WORLD.pack} ground pack`)
+        if (!loaded) throw new Error(`the ${GROUND_PACK_WORLD.pack} ground pack was requested and did not load`)
+        return `${seen[0].path}, ${seen[0].bytes} bytes`
       })
       await page.waitForTimeout(500)
       await Promise.all(pending)

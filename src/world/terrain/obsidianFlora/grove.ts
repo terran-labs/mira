@@ -47,12 +47,15 @@ interface Near { item: Item; x: number; z: number; d: number }
 
 const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 
-/** A plant's own shade: lighter or darker, and a little toward gold or toward violet. */
+/** A plant's own shade: richer earthy tonal variation across individuals while preserving the globe heart threshold. */
 function shade(site: ObsidianSite, onFire: boolean): T.Color {
-  // Fire's moss ends in the ground's own colour, so its shade barely strays from it.
-  if (onFire && site.kind === 'moss') return new T.Color().setScalar(0.95 + 0.1 * site.tint)
-  const light = 0.84 + 0.32 * site.tint, warm = ((site.tint * 7.31) % 1 - 0.5) * 0.16
-  return new T.Color(light * (1 + warm), light, light * (1 - warm))
+  // Fire's < 10 cm mossy-olive micro-tufts blend cleanly into #1699 mossy soil streaks (#1700 Round 3).
+  if (onFire && site.kind === 'moss') return new T.Color(0.84 + 0.18 * site.tint, 0.90 + 0.18 * site.tint, 0.80 + 0.14 * site.tint)
+  const light = onFire ? 0.72 + 0.42 * site.tint : 0.84 + 0.32 * site.tint
+  const warm = ((site.tint * 7.31) % 1 - 0.5) * 0.22
+  return onFire
+    ? new T.Color(light * (1 + warm), light * (1.02 + warm * 0.2), light * (0.94 - warm))
+    : new T.Color(light * (1 + warm), light, light * (1 - warm))
 }
 
 /**
@@ -125,7 +128,7 @@ export const obsidianGroveSteps = (...world: GroveWorld) => orTakenBack(made => 
 function* build(made: { drop: () => void }, ...[scene, sampler, grottos, ground, stage]: GroveWorld) {
   const onFire = Math.round(sampler.data.settings.look) !== LOOK_OBSIDIAN
   const size = sampler.data.size, half = size / 2
-  const skin = obsidianSurface(size)
+  const skin = obsidianSurface(size, onFire)
   const group = new T.Group()
   group.name = 'obsidian-flora'
   scene.add(group)

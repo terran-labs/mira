@@ -23,6 +23,10 @@
  * the determinism rules this file must follow.
  */
 import { sealSeam } from './sampler'
+import { beginFireRelief, type FireRegions } from './fireRegions'
+import { fireLand } from './fireLand'
+import { fireApronPass } from './fireApron'
+import { bladePass, type BladeCluster, type Shelf } from './obsidianBlades/layout'
 import { hasPonds, pondPass, sculptPass, type SculptStamp } from './sculpt'
 import { keepOffPass, scatterPass, type KeepOut, type ScatterStamp } from './scatter'
 import { standingForestPasses } from './standingForest'
@@ -30,6 +34,7 @@ import { playerRiversPass, playerRoadsPass, type PathTuning, type PlayerPaths } 
 import { createPfbmRow, createPperlinRow, fillPperlinRow, hash2, perlin, pfbm, pfbmAtX, phash2, pperlin, pperlinAtX, preparePfbmRow, preparePperlinRow, pridged, ridged, rng, smoothstep, subSeed, type PperlinRow } from './noise'
 import { type LavaFeatures, type Vent, summitLakeDepth, LAKE_DEPTH, lavaPass, ventsPass } from './lava'
 import { forestKindsPlanted, forestPass, onCliffFace, TREE_STRIDE } from './forest'
+import type { ArchSite } from '../arch/contract'
 import { sierraBasinPass } from './glacialBasin'
 import { usesGlacialBasinPasses } from './worldTraits'
 import { cliffShelterPass, findMultiLakeCliffShelter } from './caves/cliffShelter'
@@ -58,6 +63,7 @@ import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, LOOK_ALPINE, alpineRevision, h
 import { crownHeight, crownReach, hasGlassCrown, massifRelief } from './massif'
 import { graniteBench } from './alpineGranite'
 import type { FireHistory } from './fireHistory'
+import { type FireFissures, coolFissuresWhereShaped, fireFissuresPass } from './fireFissures'
 import { LOOK_BADLANDS, LOOK_KALRAITH, badlandsProvinces, kalraithObsidianGeology, obsidianCleavageProfile, type BadlandsProvinces, type KalraithObsidianGeology } from './regionalGeology'
 import { tileSize } from '../../../shared/protocol'
 import { type Isle, type Peak, isleMask, peaksHeight, peaksVolcanic, placeIsles, placePeaks, wrapDelta } from './landforms'
@@ -323,6 +329,9 @@ export interface TerrainLayout {
 }
 
 export interface TerrainData {
+  fireRegions?: FireRegions
+  bladeClusters?: BladeCluster[]
+  fireShelves?: Shelf[]
   seed: number
   settings: TerrainSettings
   /** Side length in metres, centred on the origin. */
@@ -359,6 +368,8 @@ export interface TerrainData {
   trees: Float32Array
   /** Each retained tree's accepted slot before grove compaction. Absent when slots are unchanged. */
   treeOriginalSlots?: Uint16Array<ArrayBuffer>
+  /** Each standing tree's row just before the arch cleared its way. Bears use that row, not the species variant slot. */
+  archTreeRows?: readonly number[]
   /** The flora and clear stamps the player painted, for the ground cover (scatter.ts floraAt). Absent on a world with none. */
   scatter?: readonly ScatterStamp[]
   /**
@@ -389,6 +400,9 @@ export interface TerrainData {
   firePlantingSites?: CavernPlacement[]
   /** Rock transforms on the original Martian surface, shared by drawing and collision. */
   marsRocks?: MarsRock[]
+  /** A shared first view from the worker. The base, its slots and the world plan stay put. */
+  riftStart?: import('./riftLanding').RiftStart
+  riftTraffic?: import('../riftTraffic/plan').TrafficPlan
   /**
    * The world's bodies of water, listed outright by a pass that makes them (the inland lakes).
    * Absent on worlds whose bodies are derived from their sea, lake and pools (water/waterBody.ts).
@@ -410,6 +424,13 @@ export interface TerrainData {
    * trial layer is turned up; undefined until then, null on every other world. See fireHistory.ts.
    */
   fireHistory?: FireHistory | null
+  /** Fire's fissures and lava lines (#898), traced on the finished ground; null on every other world. See fireFissures.ts. */
+  fireFissures?: FireFissures | null
+  /**
+   * Where the world arch stands (#993), set before player passes on a shaped world and by
+   * ProceduralTerrain otherwise. Absent when the arch is off.
+   */
+  worldArch?: ArchSite | null
   /** Pre-finalization Glacial road/terrain snapshot so flora RNG stays stable across workers (#1325). */
   baselineFlora?: BaselineTerrainSnapshot
   /** Milliseconds spent in each pass, for profiling. */
@@ -440,6 +461,8 @@ export interface GenerateOptions {
   pathTuning?: PathTuning
   /** On a shaped world, make the unshaped one too (TerrainData.made): for whoever does not already hold it. */
   made?: boolean
+  /** Find the arch on the untouched planet so the player passes hold its ground (#993). */
+  arch?: { readonly key: string; find(planet: TerrainData): ArchSite }
   /** Called as each pass finishes, and during a long one, with its name: the terrain worker reports it is still at work (#840). */
   onPass?: (name: string) => void
 }
@@ -534,6 +557,12 @@ export function computeLayout(seed: number, s: TerrainSettings, size: number): T
     centreZ: north, pads: spawns,
     maskAt: (x, z) => islandMask(L, s, x, z),
   })
+  if (s.kind === KIND_VOLCANIC && s.look === 0 && L.massif === 1) {
+    for (const peak of L.peaks) {
+      peak.type = 'cone'
+      peak.height = Math.min(.68 * peak.radius, s.mesaHeight * (.37 + .42 * ((peak.seed >>> 0) / 4294967296)))
+    }
+  }
   return L
 }
 
@@ -959,6 +988,7 @@ function terrace(v: number, steps: number, steepness: number): number {
 
 /** Volcanic influence of the last `shapeHeight` call. */
 export let shapeVolcanic = 0
+const crust = { glass: 0, lift: 0, flatten: 0 }
 const BADLANDS_SCRATCH: BadlandsProvinces = { painted: 1, alkali: 0, basalt: 0, hoodoo: 0 }
 const KALRAITH_GEO_SCRATCH: KalraithObsidianGeology = { zone: 0, spine: 0, junction: 0, benchEdge: 0 }
 
@@ -1259,6 +1289,7 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
   const land = smoothstep(1.0, 0.7, rr)
   let h = -SEA_DEPTH * smoothstep(1.0, 1.4, rr) + SPAWN_LEVEL * land
   if (rr > 1.16) {
+    crust.lift = crust.flatten = 0
     shapeVolcanic = 0
     if (s.craters > 0 && s.dry > 0) {
       h += ctx && ctx.hasCraters
@@ -1278,6 +1309,32 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
     fine = pperlin(x * kDetail, z * kDetail, S.detail, cDetail, cDetail)
   }
 
+  if (s.kind === KIND_VOLCANIC && s.look === 0 && L.massif === 1) {
+    h = fireLand(L, s, x, z, localZ, r, ux, uz, field(F.roll), fine, rr, h, crust)
+    if (!s.dry && r < v.calderaRadius * 1.35) {
+      h = evalSummit(L, s, v, S, ux, uz, r, 0, v.calderaRadius, rimRadius(v), h)
+    }
+    // Keep the same fractured lip and overflow as the other glass massif.
+    // Only the exposed blocks rise out of Fire's existing concave shoulder.
+    if (!s.dry && r < crownReach(v)) {
+      const crown = crownHeight(L, ux, uz, r, s.roughness, h)
+      h += .48 * Math.max(0, crown - h)
+    }
+    shapeVolcanic = Math.max(smoothstep(v.radius, v.radius * .56, r), crust.glass)
+    const pad = L.spawns[0]
+    // Let the first bend leave the deck before the canyon levels rise.
+    const runout = SPAWN_BLEND_RADIUS * 2
+    if (pad && Math.abs(r - L.spawnRadius) < runout) {
+      const dx = wrapDelta(x, pad.x, worldSize), dz = wrapDelta(z, pad.z, worldSize)
+      const distance = Math.sqrt(dx * dx + dz * dz)
+      const f = smoothstep(SPAWN_FLAT_RADIUS, SPAWN_BLEND_RADIUS, distance)
+      h = SPAWN_LEVEL + (h - SPAWN_LEVEL) * f
+      shapeVolcanic *= f
+      crust.lift *= smoothstep(SPAWN_BLEND_RADIUS, runout, distance)
+      crust.flatten *= f
+    }
+    return h
+  }
   let warpReady = false
   let wx = 0
   let wz = 0
@@ -1507,6 +1564,8 @@ export const shapePass: TerrainPass = {
   run(data) {
     if (cachedTile !== TILE) syncTileCache()
     const { resolution: n, cell, heights, volcanic, layout, settings } = data
+    const relief = settings.kind === KIND_VOLCANIC && settings.look === 0 && layout.massif === 1
+      && settings.waterwaysV2 && !settings.dry ? beginFireRelief(data) : undefined
     const half = data.size / 2
     const worldSize = layout.half * 2
     const S = layout.seeds
@@ -1580,6 +1639,10 @@ export const shapePass: TerrainPass = {
       for (let ix = 0; ix < n; ix++) {
         heights[row + ix] = evalShapeHeight(layout, settings, -half + ix * cell, z, ctx, ix)
         volcanic[row + ix] = shapeVolcanic
+        if (relief) {
+          relief[2 * (row + ix)] = crust.lift
+          relief[2 * (row + ix) + 1] = crust.flatten
+        }
       }
     }
   },
@@ -1851,6 +1914,9 @@ export const ridgeSmoothPass: TerrainPass = {
       }
     }
     for (const l of data.inlandLakes ?? []) protectWriteDisk(l.x, l.z, l.radius + 12)
+    for (const s of data.fireShelves ?? []) {
+      protectWriteDisk(s.x - .5 * s.length * s.dirX, s.z - .5 * s.length * s.dirZ, s.length)
+    }
     if (data.lava.lake) protectWriteDisk(data.lava.lake.x, data.lava.lake.z, data.lava.lake.radius + 12)
     for (const p of data.lava.pools) {
       if (p.hotSpring) continue
@@ -1899,6 +1965,8 @@ export const ridgeSmoothPass: TerrainPass = {
       for (let ix = 0; ix < period; ix++) {
         if (writeProtected[sRow + ix]) continue
         const idx = hRow + ix
+        // Leave the breaks between glass plates in the original heightfield.
+        if (data.fireShelves && data.volcanic[idx] > .5 && roadDist[idx] > 20) continue
         const cur = heights[idx]
         const b = base[idx]
         if (postRoad && roadSrc && roadZone && roadZone[sRow + ix]) {
@@ -2030,7 +2098,7 @@ function reseatTrees(data: TerrainData, before: Float32Array): void {
  * import this one: resolving at call time keeps the import cycle harmless.
  */
 export function defaultPasses(): TerrainPass[] {
-  return [shapePass, alpineGeomorphPass, ridgeSmoothSnapshotPass, roadsPass, ridgeSmoothPostRoadSnapshotPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, connectRampRoadsPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass, ridgeSmoothPass, graniteShelvesPass, benchPatchesPass]
+  return [shapePass, alpineGeomorphPass, ridgeSmoothSnapshotPass, roadsPass, ridgeSmoothPostRoadSnapshotPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, connectRampRoadsPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass, ridgeSmoothPass, graniteShelvesPass, benchPatchesPass, fireFissuresPass]
 }
 
 /**
@@ -2043,7 +2111,16 @@ export function passesForWorld(data: Pick<TerrainData, 'settings'>): TerrainPass
   // Revisions 0 and 1 of the glacial basin keep their own pipeline, so their saves keep their ground.
   // From revision 2 an Alpine world runs the core planetary generator (#762, the owner).
   if (usesGlacialBasinPasses(data)) return [sierraBasinPass, cliffShelterPass, forestPass]
-  return defaultPasses()
+  const passes = defaultPasses()
+  if (data.settings.kind === KIND_VOLCANIC && data.settings.look === 0 && massifArchetype(data.settings) === 1) {
+    // A temporary ramp or approach can be the only link across a fissure.
+    // Test candidate bases against the roads that will actually remain.
+    passes.splice(passes.indexOf(connectRampRoadsPass), 1)
+    passes.splice(passes.indexOf(spaceBasesPass), 0, connectRampRoadsPass)
+    passes.splice(passes.indexOf(forestPass), 0, bladePass)
+    passes.splice(passes.indexOf(fireFissuresPass), 0, fireApronPass)
+  }
+  return passes
 }
 
 /**
@@ -2068,9 +2145,40 @@ function now(): number {
  * Every edit of one world starts from the same planet, so each one starts from a copy of this and
  * runs only the player's passes. One world's worth, and only once something is shaped.
  */
-let lastPlanet: { key: string; data: TerrainData } | null = null
+let lastPlanet: { key: string; data: TerrainData; arch?: { key: string; site: ArchSite } } | null = null
 /** Forget it, so the next world is generated whole (tests compare the two). */
 export function forgetPlanet(): void { lastPlanet = null }
+
+/** Keep the forest's planning ground across passes, including when the arch yields between them. */
+export function terrainPassRunner(data: TerrainData): (pass: TerrainPass, working?: () => void) => void {
+  const terrainSettings = data.settings
+  let forestGround: TerrainData | undefined
+  return (pass, working) => {
+    // The multi-lake forest seeds its groves on the original lake banks.
+    // Keep the planning surface local to generation, out of the worker result.
+    if (pass === cavernPass && terrainSettings.caves && terrainSettings.treeCover > 0 &&
+        alpineRevision(terrainSettings) >= 2 && forestKindsPlanted(data)) {
+      let first: CavernPlacement | null | undefined
+      forestGround = surveyCavernSites(data, site => { first = site })
+      // Snapshot pre-finalization roads/roadDist onto forestGround so connectRampRoadsPass does not
+      // mutate the multi-lake forest planning surface or renumber treeOriginalSlots (#1325, #1383).
+      forestGround.roadDist = data.roadDist.slice()
+      forestGround.roads = data.roads.map(r => ({ ...r, points: r.points.slice() }))
+      const cliff = findMultiLakeCliffShelter(forestGround, forestGround.inlandLakes ?? [])
+      if (cliff) {
+        carveCavern(forestGround, cliff)
+        forestGround.caverns!.push(cliff)
+      }
+      seaCavesPass.run(forestGround)
+      cavernPass.run(data, working, first)
+    } else if (pass === graniteShelvesPass && terrainSettings.kind === KIND_ALPINE && terrainSettings.alpineShelves === 1 && data.trees.length) {
+      const before = data.heights.slice()
+      pass.run(data)
+      if (data.graniteShelves?.length || data.goatLedges?.length) reseatTrees(data, before)
+    } else if (pass === forestPass && forestGround) forestPass.plant(forestGround, data)
+    else pass.run(data, working)
+  }
+}
 
 export function generateTerrain(seed: number, settings: TerrainSettings, options: GenerateOptions = {}): TerrainData {
   // The planet size setting picks the tile, 1024 to 4096 m in 256 m steps (shared/protocol.ts
@@ -2086,32 +2194,10 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     ?? (options.landing ? landingPasses({ seed: seed | 0, settings: terrainSettings }) : passesForWorld({ settings: terrainSettings }))
   const { planet, after } = options.passes ? { planet: base, after: [] } : splitPasses(base, options)
   const run = (data: TerrainData, passes: readonly TerrainPass[]): void => {
-    let forestGround: TerrainData | undefined
+    const runPass = terrainPassRunner(data)
     for (const pass of passes) {
       t = now()
-      // The multi-lake forest seeds its groves on the original lake banks.
-      // Keep the planning surface local to generation, out of the worker result.
-      if (pass === cavernPass && terrainSettings.caves && terrainSettings.treeCover > 0 &&
-          alpineRevision(terrainSettings) >= 2 && forestKindsPlanted(data)) {
-        let first: CavernPlacement | null | undefined
-        forestGround = surveyCavernSites(data, site => { first = site })
-        // Snapshot pre-finalization roads/roadDist onto forestGround so connectRampRoadsPass does not
-        // mutate the multi-lake forest planning surface or renumber treeOriginalSlots (#1325, #1383).
-        forestGround.roadDist = data.roadDist.slice()
-        forestGround.roads = data.roads.map(r => ({ ...r, points: r.points.slice() }))
-        const cliff = findMultiLakeCliffShelter(forestGround, forestGround.inlandLakes ?? [])
-        if (cliff) {
-          carveCavern(forestGround, cliff)
-          forestGround.caverns!.push(cliff)
-        }
-        seaCavesPass.run(forestGround)
-        cavernPass.run(data, undefined, first)
-      } else if (pass === graniteShelvesPass && terrainSettings.kind === KIND_ALPINE && terrainSettings.alpineShelves === 1 && data.trees.length) {
-        const before = data.heights.slice()
-        pass.run(data)
-        if (data.graniteShelves?.length || data.goatLedges?.length) reseatTrees(data, before)
-      } else if (pass === forestPass && forestGround) forestPass.plant(forestGround, data)
-      else pass.run(data, options.onPass && (() => options.onPass!(pass.name)))
+      runPass(pass, options.onPass && (() => options.onPass!(pass.name)))
       timings[pass.name] = now() - t
       options.onPass?.(pass.name)
     }
@@ -2127,10 +2213,26 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   const finish = (data: TerrainData): TerrainData => {
     if (!after.length) return complete(data, after)
     const made = options.made ? complete(structuredClone(data), []) : undefined
+    // The planet already includes the complete forest. Search a copy, since opening caves
+    // changes heights. A brush stroke never changes the site, but a new sea can.
+    const arch = options.arch
+    if (arch && lastPlanet) {
+      if (lastPlanet.arch?.key !== arch.key) {
+        const from = now()
+        const site = arch.find(made ?? complete(structuredClone(data), []))
+        lastPlanet.arch = { key: arch.key, site }
+        timings.worldArch = now() - from
+        options.onPass?.('worldArch')
+      }
+      data.worldArch = lastPlanet.arch.site
+    }
     // Closed at the edge the way the finished world is, before a brush copies one side onto the other:
     // or one stroke anywhere shifts the ground all along the edge.
     sealSeam(data)
+    // Fire's lines were traced on the ground as it is here: where a stroke moves it they cool (fireFissures.ts).
+    const traced = data.fireFissures ? data.heights.slice() : null
     complete(data, after).shaped = true
+    if (traced) coolFissuresWhereShaped(data, traced)
     if (made) data.made = made
     return data
   }
@@ -2158,6 +2260,9 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     layout, timings,
   }
   run(data, planet)
+  // The globe stops at the base. Seat its landing at the same height as the
+  // complete world, where the apron is cut after the last smoothing pass.
+  if (options.landing && !options.passes && data.fireRegions) fireApronPass.run(data)
   if (!key) return finish(data)
   // The first edit starts from a copy too: what is worked out once for a world object (its lakes, its
   // occupied ground) was worked out here before the player's water and pieces existed.

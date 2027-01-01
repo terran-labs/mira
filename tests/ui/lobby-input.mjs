@@ -7,6 +7,21 @@ import { holdGalaxyAt } from './lib/galaxyClock.mjs'
 const url = serverUrl('lobby-input')
 const browser = await chromium.launch({ channel: 'chrome', args: ['--use-angle=metal', '--ignore-gpu-blocklist'] })
 try {
+  // #1850: the address bar leaves only 331 CSS pixels. Check before any action
+  // that would scroll the invitation into view on the player's behalf.
+  const invitation = await browser.newPage({ viewport: { width: 852, height: 331 }, hasTouch: true, isMobile: true })
+  await invitation.goto(new URL('/yeti', url).href)
+  const meet = invitation.locator('.biome-banner.is-shown .biome-banner-meet')
+  await meet.waitFor({ timeout: 120000 })
+  await invitation.evaluate(() => document.fonts.ready.then(() => true))
+  const visible = await meet.evaluate(button => {
+    const rail = button.closest('.biome-pane-content')
+    const box = button.getBoundingClientRect(), clip = rail.getBoundingClientRect()
+    return rail.scrollTop === 0 && box.top >= clip.top && box.bottom <= Math.min(innerHeight, clip.bottom)
+  })
+  assert.ok(visible, 'Start Beside Them is fully visible without swiping the landscape card')
+  await invitation.close()
+
   for (const touch of [true, false]) {
     const viewport = touch ? { width: 390, height: 844 } : { width: 1280, height: 800 }
     const page = await browser.newPage({ viewport, hasTouch: touch, isMobile: touch })

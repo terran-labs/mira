@@ -29,7 +29,7 @@ function plain() {
   const listed = Object.assign(Object.create(ProceduralTerrain.prototype), {
     // No planet's look: Kalraith would search it for level glass to lay its words on.
     data: { settings: { look: -1 }, trees: new Float32Array(0), size: 400, seed: 1 }, version: 1, staticObstacleVer: -1, moonMarker: off, marsRocks: off, outcroppings: off, lakeFloor: off,
-    spaceBases: { setPlayerBases() {} }, playerBases: [], builtListeners: new Set(), heightAt: w.terrain.heightAt,
+    spaceBases: { built: [], setPlayerBases(next: never[]) { this.built = next } }, playerBases: [], builtListeners: new Set(), heightAt: w.terrain.heightAt,
   }) as ProceduralTerrain
   Object.assign(w.terrain, {
     staticObstacles: () => listed.staticObstacles(), onBuilt: (told: () => void) => listed.onBuilt?.(told),

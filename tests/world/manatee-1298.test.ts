@@ -24,6 +24,7 @@ import { Arrival } from '../../src/world/creatures/arrival'
 import { planMire } from '../../src/world/creatures/mireFauna/bank'
 import { animateManatee, CIRCUIT, poolTraffic, swim, swimmer, SWIM_SPEED } from '../../src/world/creatures/mireFauna/manateeRound'
 import type { WorldPerson } from '../../src/world/people'
+import * as people from '../../src/world/people'
 import { poolSteps } from '../../src/world/creatures/mireFauna/manateeSite'
 import { plantBedSteps } from '../../src/world/creatures/waft/plant'
 import { gardenRoute, planGarden } from '../../src/world/creatures/waft/route'
@@ -185,6 +186,37 @@ it('waits for the room before swimming over and gives a late arrival the same de
   } finally { setCreatureRoom(undefined); resetCreatureEvents() }
 })
 
+it.each(['camera', 'saved car'])('finishes nearby manatees before the first frame from the %s', async start => {
+  const { ctx, waft } = marsh(562949)
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera(), warm = new Set<System>()
+  const game = { scene, camera, worldInView: false, landingSettled: false, isPaused: false,
+    add: (s: System) => warm.add(s), remove: (s: System) => warm.delete(s) }
+  ctx.game = game as unknown as Game
+  const sea = worldSeaKind.value
+  params.set(worldSeaKind.def.id, 1)
+  const family = drain(manateeSteps(ctx, { route: waft, update() {}, dispose() {}, round: () => undefined }))
+  const clients = vi.spyOn(people, 'worldPeople')
+  try {
+    const { x, z, water } = family.home!
+    const car = { id: 1, x: x + ctx.data.size, y: water, z }
+    clients.mockReturnValue(start === 'saved car' ? [car] : [])
+    camera.position.set(start === 'camera' ? x : x + ctx.data.size / 3, water, z)
+    const immediate = vi.spyOn(family.bodies, 'now')
+    expect(family.bodies.done).toBe(false)
+    for (const system of warm) await system.warmCpuDuringBatch?.(async () => {})
+    expect(family.bodies.done).toBe(true)
+    game.worldInView = true
+    camera.position.set(x, water, z)
+    family.update(1)
+    expect(immediate).not.toHaveBeenCalled()
+    expect(family.roots[0].parent!.visible).toBe(true)
+  } finally {
+    family.dispose()
+    clients.mockRestore()
+    params.set(worldSeaKind.def.id, sea)
+  }
+})
+
 it('warms the skin before play, builds after entry, and releases the whole family on departure', () => {
   const { ctx, waft } = marsh(562949)
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
@@ -211,6 +243,17 @@ it('warms the skin before play, builds after entry, and releases the whole famil
       longest = Math.max(longest, performance.now() - t)
       steps++
     }
+    // Without an explicit tangent on either the warm-up or the final
+    // geometry Three falls back to a derivative frame on the skin.
+    let bodies = 0
+    scene.traverse(mesh => {
+      if (!(mesh instanceof T.SkinnedMesh) || !ready.has(mesh.material)) return
+      const { position, tangent } = mesh.geometry.attributes
+      expect(tangent?.count).toBe(position.count)
+      expect(tangent.getX(0)).toBe(1)
+      if (!warmed.includes(mesh)) bodies++
+    })
+    expect(bodies).toBeGreaterThan(0)
     const { x, z } = family.home!
     const names = creatureFinds([forEachWildlife], { x, z }, ctx.data.size).filter(f => f.live === 'manatee')
     expect(names).toHaveLength(1)
@@ -412,7 +455,7 @@ it('keeps the far skin together across a tile seam and holds a paused visitor th
   if (!waft) throw Error('Missing garden')
   const gardeners = { route: waft, update() {}, dispose() {}, round: () => undefined }
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
-  const game = { scene, camera, worldInView: false, isPaused: false }
+  const game = { scene, camera, worldInView: false, isPaused: false, landingSettled: false }
   ctx.game = game as unknown as Game
   const kind = worldSeaKind.value, altitude = worldLavaAltitude.value
   let t = 960 - 85, clock = 0, frozen = false
@@ -428,7 +471,18 @@ it('keeps the far skin together across a tile seam and holds a paused visitor th
   try {
     const home = family.home!, root = family.roots[1]
     const top = root.parent!
-    family.bodies.now()
+    const start = vi.spyOn(family.bodies, 'sliced')
+    game.worldInView = true
+    camera.position.set(home.x + ctx.data.size / 3, home.water, home.z)
+    family.update(0)
+    expect(start).not.toHaveBeenCalled()
+    expect(family.bodies.done).toBe(false)
+    camera.position.set(home.x, home.water, home.z)
+    family.update(0)
+    expect(family.bodies.done).toBe(true)
+    expect(top.visible).toBe(true)
+    start.mockRestore()
+    game.worldInView = false
     const v = { id: 1, x: home.x - 8, y: 0, z: home.z + 4 }
     manateeVisitor()(home, home.x - 4, home.z + 7, t, [v])
     const event = calls[0]

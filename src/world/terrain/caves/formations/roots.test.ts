@@ -33,7 +33,8 @@ function hangingPair() {
   const ground = { heightAt: () => 0 } as unknown as HeightSampler
   return {
     placement, rock, ground, palette: paletteForCavern(6, placement),
-    speleothems: [{ kind: 'curtain' as const, x: 0, y: 12, z: 0, length: 3, radius: 0.4, light: 1, seed: 5 }],
+    // The distant mesh keeps even seeds, independent of the neighbours (#1594).
+    speleothems: [{ kind: 'curtain' as const, x: 0, y: 12, z: 0, length: 3, radius: 0.4, light: 1, seed: 4 }],
   }
 }
 
@@ -43,7 +44,7 @@ it('narrows from the shared saddle without a projecting ledge on either tip', ()
   // from each pole so a change in the number of sides or rings is harmless.
   for (let i = 1; i < plan.rock.positions.length; i += 3) plan.rock.positions[i] = 12
   for (const lod of [0, 1, 2] as const) for (let seed = 0; seed < 251; seed += 11) {
-    plan.speleothems[0].seed = seed
+    plan.speleothems[0].seed = lod === 2 ? seed * 2 : seed
     const { positions: p, indices } = buildCavernWondersGeometry(plan, lod)
     const above = Array.from({ length: p.length / 3 }, () => new Set<number>())
     const tips = new Set(above.keys())

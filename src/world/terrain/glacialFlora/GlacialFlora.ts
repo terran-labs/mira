@@ -286,7 +286,8 @@ export class GlacialFlora implements System {
 
   /** `plan`, made a few rows at a time (#866). It is laid out by the switch as it stood at the start, and remembers
    * that: a room's own setting that comes between two pieces is then a change like any other (`layoutChanged`). */
-  *planSteps(): Generator<SliceStep, readonly PlacedGlacialPlant[]> {
+  *planSteps(replant = false): Generator<SliceStep, readonly PlacedGlacialPlant[]> {
+    if (replant) this.planned = undefined
     if (this.planned) return this.planned
     const groves = glacialGroves.value
     const plants = yield* glacialFloraPlanSteps(this.sampler, { grottos: this.grottos?.(), changed: this.onCampMoves })
@@ -294,6 +295,10 @@ export class GlacialFlora implements System {
     if (!this.planned) {
       this.plannedGroves = groves
       this.planned = plants
+    }
+    if (replant) {
+      this.restart(true)
+      yield* this.warmSteps()
     }
     return this.planned
   }
@@ -513,14 +518,30 @@ export class GlacialFlora implements System {
     this.restart()
   }
 
+  /**
+   * After a stroke: the old plants stand while the new planting is found a few rows at a time, and give way to it in one step. The first
+   * stroke in a world lays them all once more, which held the picture (#1557).
+   */
+  *reseatSteps(): Generator<SliceStep, void> {
+    if (!isGlacialWorld(this.sampler.data)) return this.rebuild()
+    const groves = glacialGroves.value, before = this.planned
+    const plants = yield* glacialFloraPlanSteps(this.sampler, { grottos: this.grottos?.(), changed: this.onCampMoves })
+    // A room's own setting that came between two pieces has laid them out anew already (`relayout`): that plan is the newer one.
+    if (this.planned === before) {
+      this.plannedGroves = groves
+      this.planned = plants
+    }
+    this.restart()
+  }
+
   /** Clear what stands and plant again when it may be drawn. On the same ground the plan holds. */
-  private restart() {
+  private restart(defer = false) {
     this.revision++
     const data = this.sampler.data
     const glacial = isGlacialWorld(data)
     this.clearInstances(!glacial || !this.canActivate())
     this.pending = !this.disposed && glacial
-    if (!this.pending || !this.canActivate()) return
+    if (defer || !this.pending || !this.canActivate()) return
     this.plant()
   }
 
@@ -534,22 +555,27 @@ export class GlacialFlora implements System {
   }
 
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+    for (const _ of this.warmSteps()) await yieldFrame('Glacial flora')
+  }
+
+  /** The entry and a covered crossing both have time to pause between the skin and the models. */
+  private *warmSteps(): Generator<SliceStep, void> {
     if (!this.pending || this.stats.active || !this.canActivate()) return
     const rev = this.revision
     if (!this.skin) {
       this.ensureSurface()
-      await yieldFrame('Glacial flora')
+      yield
       if (rev !== this.revision || this.disposed || this.stats.active) return
     }
     const count = this.plan.length
-    await yieldFrame('Glacial flora')
+    yield
     if (rev !== this.revision || this.disposed || this.stats.active) return
     if (!count) {
       this.plant()
       return
     }
     const variants = this.variants ?? buildGlacialVariants()
-    await yieldFrame('Glacial flora')
+    yield
     if (rev !== this.revision || this.disposed || this.stats.active) {
       if (!this.variants) for (const v of variants) { v.hero.dispose(); v.mid.dispose(); v.far.dispose(); v.cast.dispose() }
       return

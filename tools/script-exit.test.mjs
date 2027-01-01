@@ -72,8 +72,8 @@ const cases = {
     env: { NEXUS_INNER: '1' },
     tools: { git: 'echo 0123456789abcdef', npm: 'mkdir dist' },
     files: {
-      'mira-runner/nexus-lib.sh': 'drop_tree() { : > "$HOME/dropped"; echo could not remove; }\nmake_tree() { cd "$HOME/tree"; }\nlimit() { shift; "$@"; }\n',
-      'mira-logs/x': '', 'mira-builds/x': '', 'tree/node_modules/x': '', 'tree/server/x': '', 'tree/shared/x': '', 'tree/src/x': '',
+      'mira-runner/nexus-lib.sh': 'NEXUS_LOGS="$TMPDIR/mira-logs"\ndrop_tree() { : > "$HOME/dropped"; echo could not remove; }\nmake_tree() { cd "$HOME/tree"; }\nlimit() { shift; "$@"; }\n',
+      'tmp/mira-logs/x': '', 'mira-builds/x': '', 'tree/node_modules/x': '', 'tree/server/x': '', 'tree/shared/x': '', 'tree/src/x': '',
       'tree/wrangler.toml': '', 'tree/wrangler.staging.toml': '', 'tree/package.json': '', 'tree/tsconfig.json': '',
     },
   },
@@ -142,6 +142,7 @@ test('the bundled Android build and the Nexus build end 0 when they finish', () 
     const out = run(script, cases[script].args, cases[script])
     assert.equal(out.status, 0, `${script}: ${out.stderr}`)
     if (script === nexus) {
+      assert.ok(out.left.includes('tmp/mira-logs/build-012345678.log'))
       assert.match(out.stdout, /mira-builds\/012345678\n$/, 'the folder is the last line, as its callers read it')
       assert.ok(out.left.includes('mira-builds/012345678/dist/.assetsignore'), 'source maps stay out of the upload, as in a release')
     }

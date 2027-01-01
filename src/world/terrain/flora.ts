@@ -98,8 +98,8 @@ export interface LayerSpec {
    * are not drawn by day. Their shape comes from `motes()`.
    */
   motes?: boolean
-  /** What grows in a cell, given the ground there and a hash of the cell. */
-  grow(c: Ground, h: number, out: Plant): void
+  /** Only extra attempts from the player's flower brush pass sown. */
+  grow(c: Ground, h: number, out: Plant, sown?: boolean): void
   /** This layer's plants darken the ground beneath them (see SHADE_N in groundcover.ts). */
   shade?: boolean
   /** Lies on rock as well as soil (loose stones, fallen litter). Every other layer keeps to drawn soil and turf (rockCover.ts, #1035). */
@@ -140,14 +140,14 @@ export interface LayerSpec {
   /** Early-reject elevation ceiling: cells above this never grow. */
   maxHeight?: number
   /**
-   * Tall enough to be seen from a cab: at the edge of its reach the plant stands at its full height
-   * and narrows about its own stems, where every other kind shrinks to its root (#1451). Each blade or
+   * At the edge of its reach a plant stands at its full height and narrows about its own stems.
+   * A stone keeps its outline and takes on its colour. Only fallen litter shrinks (#1451). Each blade or
    * stalk must name its foot (Builder.blade), or it narrows about the plant's middle. `leaves` lean straight
    * out from the plant's middle and take its tint, as a petal or a plume does (what takes none stands upright
    * at its foot); `stalks` all stand upright at theirs; `blades` are a mat's, each leaning its own way from its
    * foot to a tip that is one point. Extra near blades narrow where they end too.
    */
-  stands?: 'leaves' | 'stalks' | 'blades'
+  stands?: 'leaves' | 'stalks' | 'blades' | 'stone'
 }
 
 export interface Flora {
@@ -1593,7 +1593,7 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
     {
       // Cushion flowers, low and tight, where the grass thins: up toward the tree line.
       n: 56, spacing: 1.6, forestFloor: 'low' as const, pockets: wild, clumps: false, flow: false, maxRoll22: cushionMaxRoll, maxHeight: treeLine115,
-      geometry: cushion(),
+      geometry: cushion(), stands: 'leaves' as const,
       grow(c, h, out) {
         if (c.y > treeLine115) return
         const roll = unit(h, 22)
@@ -1680,7 +1680,7 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
     }] : []),
     {
       // Stones, scattered and in small fields, more of them toward the heights.
-      n: 48, spacing: 3.2, geometry: shore ? sierraShingle() : stone(),
+      n: 48, spacing: 3.2, geometry: shore ? sierraShingle() : stone(), stands: 'stone',
       forestFloor: 'stone', growsOnRock: true, clumps: false, region: false, flow: false, maxRoll22: 0.64,
       grow(c, h, out) {
         const roll = unit(h, 22)
@@ -1774,7 +1774,7 @@ function desertLayers(sparseOpen = false): LayerSpec[] {
     },
     {
       // Pebbles on the stony ground.
-      n: 48, spacing: 3.2, geometry: stone(), growsOnRock: true, clumps: false, region: false, flow: false,
+      n: 48, spacing: 3.2, geometry: stone(), stands: 'stone', growsOnRock: true, clumps: false, region: false, flow: false,
       grow(c, h, out) {
         const roll = unit(h, 22)
         const base = 0.03 + 0.4 * c.rock
@@ -1791,6 +1791,58 @@ function desertLayers(sparseOpen = false): LayerSpec[] {
 function ember(c: Ground, h: number, out: Plant): void {
   const index = (Math.floor(c.region * 13) + ((h >>> 6) % 2)) % volcanicBlooms.length
   setTint(out, unit(h, 4) < 0.05 ? volcanicInk.amber : volcanicBlooms[index], 0.12, h)
+}
+
+/** Wild Fire groundcover follows the warm edges of lava flows. */
+export const FIRE_BANK_FLOW = 0.32
+
+/** Only the flower brush can plant in cool hollows. Look 5 keeps volcanicLayers. */
+function fireLayers(): LayerSpec[] {
+  return [
+    {
+      // Dark blades with ember tips strictly along lava banks and hot crack/flow edges (zero in moss hollows).
+      n: 176, spacing: 0.8, shade: true, ownRockRule: true, region: false, stands: 'leaves', ...grass(6, 0.5, volcanicInk.basalt, volcanicInk.copper, { glow: volcanicLight.blade, curl: 0.25, width: 0.036 }),
+      grow(c, h, out) {
+        if (c.flow <= FIRE_BANK_FLOW) return
+        const edge = smooth(FIRE_BANK_FLOW, 0.72, c.flow)
+        if (edge <= 0) return
+        const roll = unit(h, 2)
+        if (roll > 0.14 + 0.82 * edge) return
+        const k = clumped(c, h, out, 1.9)
+        if (!k) return
+        out.scale = (0.55 + 0.65 * edge) * k
+        const v = 0.8 + 0.4 * c.clump
+        out.r = v; out.g = v * (0.85 + 0.3 * unit(h, 12)); out.b = v
+      },
+    },
+    {
+      // Wild anemones follow lava. A player can sow violet ones on cool
+      // soil too. The same root and cliff checks apply to both.
+      n: 48, spacing: 3.2, geometry: anemone(), stands: 'leaves', ownRockRule: true, clumps: false,
+      grow(c, h, out, sown) {
+        if (!sown && c.flow <= FIRE_BANK_FLOW) return
+        const edge = sown ? 1 : smooth(FIRE_BANK_FLOW, 0.72, c.flow)
+        if (unit(h, 22) > 0.04 + 0.58 * edge) return
+        out.scale = (0.55 + 0.6 * unit(h, 2)) * (1 + 0.35 * c.flow)
+        if (c.flow <= FIRE_BANK_FLOW) setTint(out, 0xb796ed, 0.12, h)
+        else ember(c, h, out)
+      },
+    },
+    {
+      // Tube clumps strictly along lava banks and pool rings (zero in moss hollows).
+      n: 64, spacing: 3.2, geometry: tubes(), stands: 'stalks', ownRockRule: true, clumps: false,
+      grow(c, h, out) {
+        if (c.flow <= FIRE_BANK_FLOW) return
+        const edge = smooth(FIRE_BANK_FLOW, 0.72, c.flow)
+        const roll = unit(h, 22)
+        if (roll > 0.03 + 0.42 * edge) return
+        out.scale = (0.7 + 1.0 * unit(h, 2)) * (1 + 0.3 * c.flow)
+        ember(c, h, out)
+      },
+    },
+    // Rising amber embers over lava banks and warm volcanic growth after dark.
+    nightLife((c) => (c.rock > 0.9 && c.flow < 0.3 ? 0 : 0.55 * (0.03 + 0.38 * c.flow + 0.1 * smooth(0.6, 0.8, c.patch))), [...volcanicBlooms, volcanicInk.amber], true, undefined, { region: false }),
+  ]
 }
 
 function volcanicLayers(): LayerSpec[] {
@@ -1965,7 +2017,7 @@ export function hasGroundFlora(look: number): boolean {
 }
 
 export const FLORA: Record<number, Flora> = {
-  0: { layers: volcanicLayers, shade: volcanicInk.umber },
+  0: { layers: fireLayers, shade: volcanicInk.umber },
   1: { layers: () => desertLayers(true), shade: 0xa08a68 },
   2: { layers: alpineLayers, shade: 0x7a9060 },
   3: { layers: () => archipelagoLayers(), shade: 0x6a9058 },

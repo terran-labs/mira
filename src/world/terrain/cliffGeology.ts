@@ -9,9 +9,8 @@
  *
  * This is the same geology for the ground's rock, inside 320 m: discrete warped beds with a
  * hardness tone and a warm or cool cast each, partings, shade at a bed's foot, a proud
- * `1 - x^4` nose on every bed for the shading normal, pale dust on ledge tops, and roughness
- * that follows all of it. Hard beds also break through gentler slopes as ribs, so rock does
- * not begin at one contour. Each planet has its own bed thickness and contrast.
+ * nose for the shading normal, pale dust on ledge tops and roughness that follows the tone.
+ * The cliff blend exposes beds only where the soil gives way to rock.
  *
  * It costs no new noise: the beds are sines of the position and the two slow fields the colour
  * already computed, and the grain is the three close octaves the normal already computed and
@@ -22,6 +21,13 @@
  *
  * The formulas here are the shader's (material.ts), as plain functions for tests.
  */
+
+/** Leave the soil intact until the final tenth of the blend to bare rock. */
+export const BED_BARE = 0.9
+/** Projected bed width as a fraction of distance, from invisible lip to full relief. */
+export const LIP_FADE = [0.05, 0.09] as const
+/** Round the lowest part of the lip, leaving the slope of the other 92% of the bed intact. */
+export const LIP_ROUND = 0.28
 
 const clamp01 = (x: number): number => (Number.isFinite(x) ? Math.max(0, Math.min(1, x)) : 0)
 const hermite = (x: number, lo: number, invSpan: number): number => {
@@ -41,8 +47,8 @@ export const BED_HARD = { k: 2.39, p: 0.7 } as const, BED_CAST = { k: 1.3, p: 2.
 export const NOSE_HEIGHT = 0.07
 /** On glass, the share of a bed's thickness a pixel spans where a nose starts to round off, and where it is round (#898). */
 export const NOSE_ROUND: readonly [number, number] = [0.003, 0.015]
-/** Slope (1 - the normal's height) from which hard beds break through as ribs, and by which they are fully out: about 18 and 30 degrees. */
-export const RIB_FROM = 0.05, RIB_FULL = 0.135
+/** Lowest slope at which the fault and wide band calculations run. */
+export const BED_SLOPE_FROM = 0.05
 /** The close grain's weight in colour and in roughness (issue 448: the normal's own three octaves, reused). */
 export const GRAIN_ALBEDO = 0.26, GRAIN_ROUGHNESS = 0.24
 /** Roughness never leaves this range on geology. */
@@ -60,8 +66,6 @@ export interface GeologyStyle {
   cast: number
   /** Pale dust on ledge tops. */
   silt: number
-  /** How readily hard beds break through gentle slopes as ribs, 0 to 1. */
-  ribs: number
   /** Bed breakup (issue 898, bedBreakup.ts): the beds' dip in degrees, a fault's throw in metres, and how dark joints are, 0 to 1. */
   dip: number
   throw: number
@@ -73,16 +77,19 @@ export interface GeologyStyle {
 
 /** By planet look (palettes.ts LOOK_NAMES): volcanic, desert, alpine, archipelago, ice, obsidian, badlands, moon, swamp, ares (Mars). */
 export const GEOLOGY_STYLES: readonly GeologyStyle[] = [
-  { bed: 1.8, tone: 0.30, parting: 0.55, cast: 0.02, silt: 0.15, ribs: 0.6, dip: 4, throw: 5, joints: 0.8, seam: 1, block: 40 }, // volcanic: dark basalt ledges
-  { bed: 2.6, tone: 0.42, parting: 0.50, cast: 0.08, silt: 0.50, ribs: 0.8, dip: 0.5, throw: 3, joints: 0.5, seam: 1, block: 40 }, // desert: warm sandstone, as its arches
-  { bed: 1.4, tone: 0.34, parting: 0.70, cast: 0.03, silt: 0.25, ribs: 0.9, dip: 6, throw: 4, joints: 0.7, seam: 1, block: 40 }, // alpine: fractured slate and granite
-  { bed: 2.2, tone: 0.32, parting: 0.45, cast: 0.05, silt: 0.35, ribs: 0.6, dip: 5, throw: 5, joints: 0.6, seam: 1, block: 40 }, // archipelago: coastal cliff rock
-  { bed: 3.2, tone: 0.30, parting: 0.65, cast: -0.04, silt: 0.10, ribs: 0.5, dip: 3, throw: 6, joints: 0.8, seam: 1, block: 40 }, // ice: cool bedded slate (#1441)
-  { bed: 2.0, tone: 0.20, parting: 0.60, cast: 0.01, silt: 0.05, ribs: 0.5, dip: 4, throw: 4, joints: 0.7, seam: 1, block: 40 }, // obsidian: dark glassy ledges
-  { bed: 3.0, tone: 0.50, parting: 0.45, cast: 0.10, silt: 0.45, ribs: 0.9, dip: 1, throw: 3, joints: 0.4, seam: 1, block: 40 }, // badlands: banded canyon walls
-  { bed: 4.0, tone: 0.18, parting: 0.30, cast: 0.00, silt: 0.60, ribs: 0.4, dip: 3, throw: 2, joints: 0.8, seam: 0, block: 14 }, // moon: dusty regolith over basalt
-  { bed: 2.0, tone: 0.30, parting: 0.40, cast: 0.05, silt: 0.30, ribs: 0.5, dip: 6, throw: 4, joints: 0.5, seam: 1, block: 40 }, // swamp: mossy cliff rock
-  { bed: 2.3, tone: 0.48, parting: 0.64, cast: 0.10, silt: 0.45, ribs: 0.88, dip: 2, throw: 3, joints: 0.5, seam: 1, block: 40 }, // ares (Mars): Gale/Jezero layered sedimentary & fractured basalt
+  // Fire's pressure ridges and open fissures already split the glass.
+  // A second displaced bed cut through the soil and glinted at cave lips.
+  { bed: 1.8, tone: 0.14, parting: 0.18, cast: 0.02, silt: 0.05, dip: 4, throw: 0, joints: 0.4, seam: 1, block: 40 },
+  { bed: 2.6, tone: 0.42, parting: 0.50, cast: 0.08, silt: 0.50, dip: 0.5, throw: 3, joints: 0.5, seam: 1, block: 40 }, // desert: warm sandstone, as its arches
+  { bed: 1.4, tone: 0.34, parting: 0.70, cast: 0.03, silt: 0.25, dip: 6, throw: 4, joints: 0.7, seam: 1, block: 40 }, // alpine: fractured slate and granite
+  { bed: 2.2, tone: 0.32, parting: 0.45, cast: 0.05, silt: 0.35, dip: 5, throw: 5, joints: 0.6, seam: 1, block: 40 }, // archipelago: coastal cliff rock
+  { bed: 3.2, tone: 0.30, parting: 0.65, cast: -0.04, silt: 0.10, dip: 3, throw: 6, joints: 0.8, seam: 1, block: 40 }, // ice: cool bedded slate (#1441)
+  { bed: 2.0, tone: 0.20, parting: 0.60, cast: 0.01, silt: 0.05, dip: 4, throw: 4, joints: 0.7, seam: 1, block: 40 }, // obsidian: dark glassy ledges
+  { bed: 3.0, tone: 0.50, parting: 0.45, cast: 0.10, silt: 0.45, dip: 1, throw: 3, joints: 0.4, seam: 1, block: 40 }, // badlands: banded canyon walls
+  { bed: 4.0, tone: 0.18, parting: 0.30, cast: 0.00, silt: 0.60, dip: 3, throw: 2, joints: 0.8, seam: 0, block: 14 }, // moon: dusty regolith over basalt
+  // On Mire moss covers even steep faces. Level beds cut stripes through it (#1684).
+  { bed: 2.0, tone: 0.30, parting: 0.40, cast: 0.05, silt: 0.30, dip: 6, throw: 4, joints: 0.5, seam: 0, block: 40 }, // swamp
+  { bed: 2.3, tone: 0.48, parting: 0.64, cast: 0.10, silt: 0.45, dip: 2, throw: 3, joints: 0.5, seam: 1, block: 40 }, // ares (Mars): Gale/Jezero layered sedimentary & fractured basalt
 ]
 export const geologyStyle = (look: number): GeologyStyle => GEOLOGY_STYLES[Math.round(look)] ?? GEOLOGY_STYLES[1]
 
@@ -110,10 +117,13 @@ export function partingBand(edge: number, bedPixel: number): number {
   const u = clamp01((edge - 0.012) / (hi - 0.012))
   return 1 - u * u * (3 - 2 * u)
 }
-/** A bed's proud nose, 0 at its partings and 1 through its middle (`through` 0 to 1 across the bed), taller on a hard bed. */
-export function bedNose(through: number, hardness: number): number {
-  const x = clamp01(through) * 2 - 1, x2 = x * x
-  return (1 - x2 * x2) * (clamp01(hardness) * 0.55 + 0.45)
+/** Relative height of a whole bed. The flat tangent at each end prevents a step in lighting. */
+export function bedNose(through: number, hardness: number, projectedWidth = 1): number {
+  const x = clamp01(through) * 2 - 1
+  const x2 = x * x
+  const resolved = hermite(projectedWidth, LIP_FADE[0], 1 / (LIP_FADE[1] - LIP_FADE[0]))
+  const rise = 1 - x2 * x2, lip = Math.min(rise, LIP_ROUND)
+  return (rise - lip + lip * lip / (2 * LIP_ROUND)) * (clamp01(hardness) * 0.55 + 0.45) * resolved
 }
 
 /**
@@ -133,14 +143,14 @@ export function geologyRoughness(hardness: number, parting: number, silt: number
   return Math.max(ROUGHNESS_MIN, Math.min(ROUGHNESS_MAX, r))
 }
 
-/** How far a hard bed breaks through a slope as a rib, 0 to 1. `slope` is 1 less the ground normal's height. */
-export function ribExposure(slope: number, hardness: number, style: GeologyStyle): number {
-  return hermite(slope, RIB_FROM, 1 / (RIB_FULL - RIB_FROM)) * hermite(hardness, 0.45, 1 / 0.25) * clamp01(style.ribs)
+/** Only the exposed end of the cliff blend shows the beds, even on a steep slope. */
+export function bedExposure(cliff: number): number {
+  return hermite(cliff, BED_BARE, 1 / (1 - BED_BARE))
 }
 
 /**
  * What the shader draws at a detail tier: 0 nothing, 1 the beds (tone, nose, shade at the foot),
- * 2 everything (partings, dust, ribs, grain in colour and roughness). The quality level sets the
+ * 2 everything (partings, dust, grain in colour and roughness). The quality level sets the
  * tier (terrain.cliffGeologyDetail); the preview switch turns it all off.
  */
 export function geologyTier(on: number, detail: number): 0 | 1 | 2 {

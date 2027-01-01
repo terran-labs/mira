@@ -1,5 +1,6 @@
 import { SpringFlora, mushroomShapes, type FloraWheels } from './springFlora'
 import { nearCavern } from './caves/cavernLayout'
+import { glacialDetailMask } from '../sky/glacialOrbitNodes'
 import { mushroomSpringUpgrade, scenerySpringPhysics } from '../../../shared/previewParams'
 import { smallMushroom } from './mushroomContact'
 import { applyContact, vehicleContact, newLean, recover, type Lean } from './sceneryContact'
@@ -320,6 +321,8 @@ const LOD_SCALE = [0.5, 0.6, 0.75, 0.9, 1, 1.2] as const
 /** Lazy physics activation radius margin and stationary mover polling cadence (#151). */
 const GROTTO_SYNC_STEP = 6
 const GROTTO_PHYSICS_ACTIVATE_R = 160
+/** Nearer than this a stand is solid at once; further out its shapes are made one at a time (#1511). */
+const GROTTO_PHYSICS_AT_ONCE_R = 60
 const GROTTO_MOVER_POLL_TICKS = 15
 
 /**
@@ -541,6 +544,7 @@ export class Grottos implements System {
   ) {
     this.group.name = 'grottos'
     this.material.name = 'grotto-mushrooms'
+    this.material.maskNode = glacialDetailMask()
     if (resolvedQualityProfile() === 'mobile') this.material.userData.leanFog = 'fx'
     // Never moved; each stand's meshes are placed once with updateMatrix(). Kept out of the
     // per-render matrix walk with the scene's static root (Game.ts).
@@ -964,6 +968,17 @@ export class Grottos implements System {
     triggerMushroomTrip(handle, scale / this.planetMaxScale)
   }
 
+  /**
+   * Make one of the solid shapes a stand still lacks; false when it has them all. All three in the frame that first
+   * came within reach of a stand were 57 ms at a phone's speed (#1511).
+   */
+  private shapeAhead(s: Stand): boolean {
+    const style = s.site.style
+    const plant = this.builtFlex ? s.site.plants.find(p => !this.profiles.has((style * GROTTO_VARIANTS + p.variant) * GROTTO_LODS)) : undefined
+    if (plant) this.contactShape(style, plant, this.sampler.data.seed, s.girth, s.tall)
+    return !!plant
+  }
+
   /** Lazily register SpringFlora / contact / Rapier stem capsules for one stand (#151). */
   private ensureStandPhysics(s: Stand): void {
     if (s.physicsBuilt) return
@@ -1180,11 +1195,14 @@ export class Grottos implements System {
   }
 
   private readonly colPos = { x: 0, y: 0, z: 0 }
+  /** The last look at the stands in reach made a shape for one of them, and there may be more to make. */
+  private shapesLeft = false
 
   /** Keep each collider on the tile image nearest the player (`keepSeam()`), lazily building nearby stands. */
   syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
     if (!Number.isFinite(px) || !Number.isFinite(pz)) return
-    const moved = !(Math.abs(px - this.syncX) < GROTTO_SYNC_STEP && Math.abs(pz - this.syncZ) < GROTTO_SYNC_STEP)
+    const { syncX: fromX, syncZ: fromZ } = this
+    const moved = !(Math.abs(px - fromX) < GROTTO_SYNC_STEP && Math.abs(pz - fromZ) < GROTTO_SYNC_STEP)
     if (!this.lazyStands) {
       if (!this.colliders.length || !moved) return
       this.syncX = px; this.syncZ = pz
@@ -1195,11 +1213,9 @@ export class Grottos implements System {
     const moverCount = movers?.length ?? 0
     if (!moved) {
       if (this.unbuiltPhysicsCount === 0) return
-      if (moverCount === 0) {
-        if (this.lastMoverCount === 0) return
-        this.lastMoverCount = 0
-        this.moverSyncTick = 0
-      } else if (moverCount === this.lastMoverCount) {
+      if (moverCount === this.lastMoverCount) {
+        // With nobody else about, only for somebody who stopped on the way: the rest of the shapes come while they stand.
+        if (moverCount === 0 && !this.shapesLeft) return
         if (++this.moverSyncTick < GROTTO_MOVER_POLL_TICKS) return
         this.moverSyncTick = 0
       } else {
@@ -1212,6 +1228,9 @@ export class Grottos implements System {
       this.moverSyncTick = 0
       this.lastMoverCount = moverCount
     }
+    const across = this.sampler.data.size, jx = px - fromX, jz = pz - fromZ
+    // An arrival or a jump is behind a cover: everything within reach is made there and then.
+    const drove = Math.hypot(jx - across * Math.round(jx / across), jz - across * Math.round(jz / across)) < GROTTO_PHYSICS_ACTIVATE_R
 
     if (this.unbuiltPhysicsCount > 0) {
       let activeMovers = 0
@@ -1228,28 +1247,33 @@ export class Grottos implements System {
       }
       const size = this.sampler.data.size, halfSize = size * 0.5, invSize = 1 / size
       const coords = this.moverCoords
+      let made = false
       for (let i = 0; i < this.stands.length; i++) {
         const s = this.stands[i]
         if (s.physicsBuilt) continue
         const actR = s.boundRadius + GROTTO_PHYSICS_ACTIVATE_R
         const actSq = actR * actR
+        const atOnceSq = drove ? (s.boundRadius + GROTTO_PHYSICS_AT_ONCE_R) ** 2 : Infinity
         const dsx = s.x - px, dsz = s.z - pz
         const wx = dsx > halfSize || dsx < -halfSize ? s.x - size * Math.round(dsx * invSize) : s.x
         const wz = dsz > halfSize || dsz < -halfSize ? s.z - size * Math.round(dsz * invSize) : s.z
         const pdx = wx - px, pdz = wz - pz
-        let near = pdx * pdx + pdz * pdz <= actSq
-        if (!near && activeMovers > 0) {
+        let nearest = pdx * pdx + pdz * pdz
+        if (nearest > Math.min(actSq, atOnceSq)) {
           for (let j = 0; j < activeMovers; j++) {
             const mx = coords[j * 2], mz = coords[j * 2 + 1]
             const dmx = s.x - mx, dmz = s.z - mz
             const mwx = dmx > halfSize || dmx < -halfSize ? s.x - size * Math.round(dmx * invSize) : s.x
             const mwz = dmz > halfSize || dmz < -halfSize ? s.z - size * Math.round(dmz * invSize) : s.z
             const mdx = mwx - mx, mdz = mwz - mz
-            if (mdx * mdx + mdz * mdz <= actSq) { near = true; break }
+            nearest = Math.min(nearest, mdx * mdx + mdz * mdz)
           }
         }
-        if (near) this.ensureStandPhysics(s)
+        if (nearest > actSq) continue
+        if (nearest > atOnceSq && (made || this.shapeAhead(s))) { made = true; continue }
+        this.ensureStandPhysics(s)
       }
+      this.shapesLeft = made
     }
 
     if (moved && this.colliders.length > 0) this.shiftColliders(px, pz)
