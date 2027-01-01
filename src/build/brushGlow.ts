@@ -7,14 +7,14 @@
  * light follows every ridge and hollow and goes up with a hill while it is raised. Its colour comes
  * from the distance to the brush's middle alone: a fine bright rim at the brush's width, light
  * spilling to both sides of it, and inside a soft fill that is as strong as the brush is there.
- * It gives the same light on the screen by day and by night, and dims the ground under it a little,
- * so that it is as plain on snow in the sun as on dark rock.
+ * It gives the same light on the screen by day and by night. Inside, it dims the ground about as much
+ * as it lights it: that is what shows on snow in the sun, and dark rock keeps its own shape under it.
  *
  * It is made when the Build card is first opened and its shader is built out of sight; until then
  * nothing is shown.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, cameraPosition, float, positionGeometry, smoothstep, toneMappingExposure, uniform } from 'three/tsl'
+import { Fn, cameraPosition, float, positionGeometry, smoothstep, toneMappingExposure, uniform, vec2 } from 'three/tsl'
 import { nearestImage } from '../../shared/wrap'
 import type { Game } from '../core/Game'
 import { registerAcrossWater } from '../world/water/acrossSurface'
@@ -69,6 +69,7 @@ export class BrushGlow {
   private readonly middle: N = uniform(new THREE.Vector2())
   private readonly radius: N = uniform(1)
   private readonly press: N = uniform(0)
+  private readonly lift: N = uniform(0.4)
   private readonly tint: N = uniform(GREEN.clone())
   private ready = false
   private step = 0
@@ -92,24 +93,25 @@ export class BrushGlow {
   private material(): THREE.MeshBasicNodeMaterial {
     const m = new THREE.MeshBasicNodeMaterial({ name: 'build brush glow', transparent: true, depthWrite: false })
     // Toward the eye, so each point stays where it is on the screen and lies before the ground there,
-    // which is drawn in larger triangles far away.
+    // which is drawn in larger triangles far away. Under a wide brush both are coarse, and a cliff came through.
     m.positionNode = Fn(() => {
       const toEye = (cameraPosition as N).sub(positionGeometry).sub(this.origin).toVar()
       const away = toEye.length().max(0.01).toVar()
-      return (positionGeometry as N).add(toEye.mul(away.mul(0.006).add(0.4).min(away.mul(0.5)).div(away)))
+      return (positionGeometry as N).add(toEye.mul(away.mul(0.006).add(this.lift).min(away.mul(0.5)).div(away)))
     })()
     const d: N = (positionGeometry as N).xz.sub(this.middle).toVarying('vBrushAt').length().toVar()
-    const light: N = Fn(() => {
+    // What the brush does here, and the light that is there: x the rim and what it spills, y the fill.
+    const parts: N = Fn(() => {
       const r = this.radius, past = d.sub(r).toVar()
       const inside = float(1).sub(d.div(r).pow2()).max(0).toVar()
       // The rim is at least a pixel and a half wide from any height.
       const rim = float(1).sub(smoothstep(0, d.fwidth().mul(1.5).max(0.28), past.abs())).toVar()
       const spill = past.max(0).div(r.mul(0.035).add(0.6)).add(past.min(0).negate().div(r.mul(0.11).add(1.2))).negate().exp().toVar()
-      const fill = inside.pow2().mul(0.24).add(smoothstep(0, 0.02, inside).mul(0.05)).mul(this.press.mul(0.8).add(1)).toVar()
-      return rim.mul(1.5).add(spill.mul(this.press.mul(0.25).add(0.6))).add(fill)
+      const fill = inside.pow2().mul(0.11).add(smoothstep(0, 0.02, inside).mul(0.03)).mul(this.press.mul(0.8).add(1)).toVar()
+      return vec2(rim.mul(1.5).add(spill.mul(this.press.mul(0.25).add(0.6))), fill)
     })().toVar()
-    m.colorNode = (this.tint as N).mul(light).div((toneMappingExposure as N).max(1e-3))
-    m.opacityNode = light.mul(0.55).min(0.8)
+    m.colorNode = (this.tint as N).mul(parts.x.add(parts.y)).div((toneMappingExposure as N).max(1e-3))
+    m.opacityNode = parts.x.mul(0.55).add(parts.y.mul(1.4)).min(0.8)
     m.fog = false
     m.blending = THREE.CustomBlending
     m.blendSrc = m.blendSrcAlpha = THREE.OneFactor
@@ -143,6 +145,7 @@ export class BrushGlow {
     this.origin.value.copy(p)
     this.middle.value.set(x - mx, z - mz)
     this.radius.value = at.r
+    this.lift.value = 0.4 + (step - cell) * 0.75
     this.press.value = at.pressed ? 1 : 0
     this.tint.value.copy(at.refused ? RED : GREEN)
   }
