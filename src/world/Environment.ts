@@ -84,7 +84,7 @@ import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, upda
 import { horizonHaze } from './weather/haze'
 import { curveFactor, curveOffset, getWorldLowest, lowestHeight, setWorldLowest } from './curve'
 import { wrapDelta } from '../../shared/wrap'
-import { applyFireCosmicVault, fireClearFillBoost, fireCosmicState, fireLowSunFillScale, fireStormCharge, fireVaultHorizonShare, fireVolcanicDeckMultipliers, GLOW_REFERENCE_EXPOSURE, ringAxis, seedShift, skySeed, volcanicLight, volcanicSky } from './weather/volcanicSky'
+import { applyFireCosmicVault, FIRE_COSMIC_VAULT, fireClearFillBoost, fireCosmicState, fireLowSunFillScale, fireStormCharge, fireVaultHorizonShare, fireVolcanicDeckMultipliers, GLOW_REFERENCE_EXPOSURE, ringAxis, seedShift, skySeed, volcanicLight, volcanicSky } from './weather/volcanicSky'
 import { seaLevel } from './seaLevel'
 import { advanceCloudDrift } from './weather/clouds'
 import { WEATHER_PICTURE_READERS, createWeatherMap, weatherMapTargetCells, type WeatherMap } from './weather/weatherMap'
@@ -1660,7 +1660,7 @@ export function createEnvironment(
     // By day the band's glow is a share of the night's (sky.milkyWayByDay, issue 556); the stars are not.
     const milkyWayDay = (skyMilkyWayByDay.value + (1 - skyMilkyWayByDay.value) * starNight) * fireStormClear
     sky.milkyWay.value = skyOrbitalStars.value > 0 ? skyMilkyWay.value * milkyWayDay : 0
-    sky.orbitalStarBoost.value = skyOrbitalStarBoost.value
+    sky.orbitalStarBoost.value = skyOrbitalStarBoost.value * (lookIdx === 0 ? FIRE_COSMIC_VAULT.starBoost : 1)
     sky.spaceClarity.value = 1 - effectiveAir
     // In daylight the camera must first leave the dense lower air. The shader then
     // masks individual sight lines against the bright atmospheric rim.
@@ -2218,7 +2218,7 @@ export function createEnvironment(
       sky.volcanicLook.value.x = Math.max(0, volcanicRingBrightness.value) * Math.min(2, Math.max(0.2, liveExposure / GLOW_REFERENCE_EXPOSURE))
       // Compensate Fire's daytime galactic nebula band for daylight exposure so it shimmers subtly in clear cosmic sky and hides in storms (#1695).
       if (lookIdx === 0 && skyOrbitalStars.value > 0) {
-        const fireNebulaDay = Math.min(4.2, 0.52 / Math.max(0.22, liveExposure)) * sky.volcanicCosmic.value.w * sky.volcanicVent.value.w
+        const fireNebulaDay = Math.min(4.2, FIRE_COSMIC_VAULT.bandDay / Math.max(0.22, liveExposure)) * sky.volcanicCosmic.value.w * sky.volcanicVent.value.w
         sky.milkyWay.value = Math.max(sky.milkyWay.value, skyMilkyWay.value * fireNebulaDay)
       }
     }

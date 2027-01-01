@@ -101,10 +101,13 @@ const smooth = (lo: number, hi: number, x: number) => {
  * Shared Fire cosmic violet vault constants used identically on CPU (Environment.ts horizon fog and
  * sky.haze.mid) and GPU (AlienSkyMesh.ts sky dome) so far spires, land fog, and sky haze stay in
  * strict parity across noon, dusk, and storm (#1695).
+ *
+ * In clear weather the tints colour the scattered light's plain brightness, so a tint is the colour
+ * drawn: a thin blue glow on the horizon under a near black dome (#1813). Storm ash keeps #1695's colours.
  */
 export const FIRE_COSMIC_VAULT = {
   upperLo: -0.02,
-  upperHi: 0.34,
+  upperHi: 0.24,
   midLo: -0.02,
   midHi: 0.14,
   midFadeLo: 0.16,
@@ -114,21 +117,44 @@ export const FIRE_COSMIC_VAULT = {
   daySunHi: 0.06,
   dayBase: 0.24,
   dayScale: 0.76,
-  hTintClear: [0.76, 0.32, 0.42] as readonly [number, number, number],
+  hTintClear: [0.09, 0.28, 1.05] as readonly [number, number, number],
   hTintStorm: [0.135, 0.048, 0.118] as readonly [number, number, number],
-  zTintClear: [0.22, 0.048, 0.28] as readonly [number, number, number],
+  zTintClear: [0.006, 0.004, 0.013] as readonly [number, number, number],
   zTintStorm: [0.072, 0.030, 0.088] as readonly [number, number, number],
   midTint: [0, 0, 0] as readonly [number, number, number],
-  rimColor: [0.16, 0.042, 0.018] as readonly [number, number, number],
-  rimBase: 0.06,
+  rimColor: [0.03, 0.10, 0.44] as readonly [number, number, number],
+  rimBase: 0.5,
   rimDusk: 0.72,
   rimStorm: 0,
-  rimStormDamp: 0.88,
-  rimDecay: -5.5,
+  rimStormDamp: 0.98,
+  rimDecay: -9,
   rimLo: -0.22,
   rimHi: 0.02,
-  spaceColor: [0.020, 0.005, 0.034] as readonly [number, number, number],
+  spaceColor: [0.002, 0.001, 0.006] as readonly [number, number, number],
   spaceStormDamp: 0.65,
+  /** The violet galactic clouds (sky/fireGalaxy.ts): strength, its share at night when the eye opens five times wider, and the heights it fades in over. */
+  nebula: 0.8,
+  nebulaNight: 0.45,
+  nebulaLo: 0.10,
+  nebulaHi: 0.50,
+  /** Pattern scale and warp, where gas begins, and how much dust takes out of it. */
+  nebulaScale: 1.7,
+  nebulaWarp: 0.2,
+  nebulaLow: 0.42,
+  nebulaDust: 0.7,
+  nebulaViolet: [0.34, 0.10, 0.56] as readonly [number, number, number],
+  nebulaBlue: [0.07, 0.10, 0.48] as readonly [number, number, number],
+  nebulaCore: [0.80, 0.55, 1.00] as readonly [number, number, number],
+  /** What the dark dome leaves of the sun's wide glow. */
+  sunClear: [0.10, 0.11, 0.17] as readonly [number, number, number],
+  /** Clear midday: the share of sunlight the thin ash sheet keeps, and the colour and strength of the rays through it. */
+  ashSun: 0.05,
+  rayClear: [0.0225, 0.0275, 0.05] as readonly [number, number, number],
+  /** Day stars: the heights they fade in over, their brightness beside other worlds', and the day Milky Way. */
+  starLo: 0.08,
+  starHi: 0.26,
+  starBoost: 1.82,
+  bandDay: 0.2,
 } as const
 
 /**
@@ -199,11 +225,12 @@ export function applyFireCosmicVault(
     * Math.exp(Math.max(dirY, 0) * V.rimDecay)
     * smooth(V.rimLo, V.rimHi, dirY)
   const spaceWeight = cUpper * (1 - cStorm * V.spaceStormDamp)
+  const lum = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
   for (let i = 0; i < 3; i++) {
     const hT = V.hTintClear[i] + (V.hTintStorm[i] - V.hTintClear[i]) * cStorm
     const zT = V.zTintClear[i] + (V.zTintStorm[i] - V.zTintClear[i]) * cStorm
     const cTint = hT + (zT - hT) * cUpper + V.midTint[i] * midWeight
-    const cVault = rgb[i] * cTint + V.rimColor[i] * rimWeight + V.spaceColor[i] * spaceWeight
+    const cVault = (lum + (rgb[i] - lum) * cStorm) * cTint + V.rimColor[i] * rimWeight + V.spaceColor[i] * spaceWeight
     out[i] = rgb[i] + (cVault - rgb[i]) * cAmt
   }
   return out
