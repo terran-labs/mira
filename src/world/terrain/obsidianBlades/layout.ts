@@ -54,7 +54,7 @@ function clear(data: TerrainData, x: number, z: number, radius: number) {
 
 /** Reserve the long side of a joint for a row of splinters, stepped
  * down away from the lead blade. */
-function outcrop(data: TerrainData, x: number, z: number, height: number, seed: number): BladeCluster {
+export function outcrop(data: TerrainData, x: number, z: number, height: number, seed: number): BladeCluster {
   const next = rng(seed)
   let u = next() * 2 - 1, v = next() * 2 - 1
   const length = Math.sqrt(u * u + v * v)

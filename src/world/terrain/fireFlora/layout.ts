@@ -279,6 +279,26 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   const banks = bankBounds(size, baseBanks, planned)
   const normal = { x: 0, y: 1, z: 0 },
     hit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
+  // An oceanless world has no global liquid level. If a whole root ball
+  // misses the conservative bounds of every liquid, none of the nine
+  // individual height and bank queries can reject the plant.
+  const water = data.fireCountry && isLandlocked(data.settings)
+    ? bankBounds(size,baseBanks,planned) : undefined
+  if (water) {
+    const add = (p: {x:number; z:number; radius:number}) =>
+      water.register({x:p.x,z:p.z,radius:p.radius/.64,category:'liquid',clearance:0})
+    for(const pool of lava.pools)add(pool)
+    for(const river of lava.rivers)if(river.source)add(river.source)
+    for(const cave of actual.caves??[]){
+      add({x:cave.poolX,z:cave.poolZ,radius:cave.poolRadius+2})
+      if(cave.outletHalfWidth)add({x:cave.x,z:cave.z,radius:Math.max(cave.poolCenterBack,cave.depthFront)+cave.outletHalfWidth+3})
+    }
+    for(const cave of actual.caverns??[]){
+      if(cave.magmaPool)add(cave.magmaPool)
+      if(cave.mineralPool)add(cave.mineralPool)
+      for(const pool of cave.pools??[])add(pool)
+    }
+  }
   function rooted(x: number, z: number, tall: boolean, radius: number) {
     const y = sampler.heightAt(x, z)
     if (!Number.isFinite(y) || sampler.normalAt(x, z, normal).y < (tall ? 0.85 : 0.86)) return null
@@ -293,8 +313,9 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
       !permitsRoot(sampler, x, z + footR) ||
       !permitsRoot(sampler, x, z - footR)
     ) return null
-    if (y - baseLiquid(x, z) < FIRE_SEA_CLEARANCE) return null
     const reach = FIRE_BANK_MARGIN + radius
+    if (water && !water.overlaps(x,z,reach+5))return y
+    if (y - baseLiquid(x, z) < FIRE_SEA_CLEARANCE) return null
     if (banks.overlaps(x, z, reach) && (bankAt(baseBanks, x, z, reach, hit) || bankAt(planned, x, z, reach, hit))) return null
     // Check the entire root neighbourhood against the base sea and inland surface.
     for (let i = 0; i < 8; i++) {
@@ -373,14 +394,14 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
       if (country ? gx >= reach || gz >= reach : gx * gx + gz * gz > maxR2) continue
       const x = wrapCoord(gx + (random() - 0.5) * 5, size)
       const z = wrapCoord(gz + (random() - 0.5) * 5, size)
-      if (!permitsRoot(sampler, x, z)) continue
-      const y = sampler.heightAt(x, z)
-      if (!Number.isFinite(y) || y - baseLiquid(x, z) < FIRE_SEA_CLEARANCE) continue
-      if (sampler.normalAt(x, z, normal).y < 0.85) continue
       if (country) {
         const keep = .057 + .943 * nearDrive(x, z)
         if (hash2(gx, gz, data.seed) >= keep * 4294967296) continue
       }
+      if (!permitsRoot(sampler, x, z)) continue
+      const y = sampler.heightAt(x, z)
+      if (!Number.isFinite(y) || y - baseLiquid(x, z) < FIRE_SEA_CLEARANCE) continue
+      if (sampler.normalAt(x, z, normal).y < 0.85) continue
       const wCell = fireRegionWeightsAt(data, x, z)
       if (wCell.plains < 0.35) beltAnchors.push({ x, z })
       else plainsAnchors.push({ x, z })

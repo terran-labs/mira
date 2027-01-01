@@ -2,6 +2,8 @@
  * replace the seabed. No new random draws in the existing pass sequence. */
 import type { TerrainData, TerrainPass } from './generate'
 import { findDrops } from './lava'
+import { outcrop } from './obsidianBlades/layout'
+import { rootClear } from './obsidianBlades/ramps'
 import { HeightSampler } from './sampler'
 import { makeStudyRiver } from './fireStudyStream'
 import { launchCorridor, touchesLaunch, type LaunchCorridor } from './launchCorridor'
@@ -120,10 +122,15 @@ export function newLand(d: TerrainData, mix: Mix) {
     for (let j = cz - ex; j <= cz + ex; j++) {
       const row = (j - m * Math.floor(j / m)) * n,
         z = dist(j * cell - half - p.z, size)
-      for (let i = cx - ex; i <= cx + ex; i++) {
-        const k = row + i - m * Math.floor(i / m),
-          x = dist(i * cell - half - p.x, size)
-        if (x * x + z * z <= r * r) write(k, x, z)
+      if (z * z > r * r) continue
+      const reach = Math.floor(Math.sqrt(r * r - z * z) / cell) + 1
+      const origin = dist(cx * cell - half - p.x, size)
+      let index = cx - reach
+      if (index < 0) index += m
+      for (let i = -reach; i <= reach; i++) {
+        const x = origin + i * cell
+        if (x * x + z * z <= r * r) write(row + index, x, z)
+        if (++index === m) index = 0
       }
     }
   }
@@ -428,6 +435,10 @@ export function newLand(d: TerrainData, mix: Mix) {
         let spacing = size
         for (const s of country.sinks) spacing = Math.min(spacing, gap(s, centre))
         if (spacing < 326) continue
+        const quality =
+          Math.min(space[k], 180) * 0.25 +
+          (near ? -from * 0.76 : Math.min(spacing, 570) * 0.16 + Math.min(145, sea[k]) * 0.48)
+        if (Math.min(space[k] - r, 80) + quality <= best) continue
         for (const axis of cardinal) {
           let margin = space[k] - r
           for (const s of pathSamples) {
@@ -439,10 +450,7 @@ export function newLand(d: TerrainData, mix: Mix) {
             margin = Math.min(margin, space[cell] - (s > 0 ? 49 : 34))
           }
           if (margin < -12) continue
-          const score =
-            Math.min(margin, 80) +
-            Math.min(space[k], 180) * 0.25 +
-            (near ? -from * 0.76 : Math.min(spacing, 570) * 0.16 + Math.min(145, sea[k]) * 0.48)
+          const score = Math.min(margin, 80) + quality
           if (score > best) {
             best = score
             chosen = { ...off({ ...centre, ...axis }, r, 0), ...axis, y: near ? 4 : Math.max(6, h[k] - 30) }
@@ -602,6 +610,19 @@ export function newLand(d: TerrainData, mix: Mix) {
     available[k] = 1
     bending[k] += 18 * (1 - ease(8, 72, apron[k]))
   }
+  // Bin eligible samples by row. Copy only their column indices
+  // through the seam, so the inner loop has no modulo and never visits
+  // a protected cell. The fold profile still runs at the full pitch.
+  const cols = new Int32Array(2 * m * m)
+  const limits = new Uint32Array(m + 1)
+  let total = 0
+  for (let j = 0; j < m; j++) {
+    limits[j] = total
+    for (let i = 0; i < m; i++) if (available[j * n + i]) cols[total++] = i
+    const end = total
+    for (let i = limits[j]; i < end; i++) cols[total++] = cols[i] + m
+  }
+  limits[m] = total
   // Visit each cooling tongue once. Within it, a traveller crosses
   // several unevenly spaced crests, then a break before the next field.
   const ridges = rng(subSeed(seed, 19929))
@@ -626,20 +647,32 @@ export function newLand(d: TerrainData, mix: Mix) {
         const fork = ridges() < 0.26 ? 1 : 0
         folds.push({ length, tall, bow, tip, tilt, fork, shift })
       }
-      const cx = ix(x),
-        cz = ix(z),
+      const cz = ix(z),
         extent = Math.floor(366 / cell)
+      const first = ix(x) - extent
+      const left = first < 0 ? first + m : first
+      const origin = x + half + (first < 0 ? size : 0)
       for (let y = cz - extent; y <= cz + extent; y++) {
-        const row = (y - m * Math.floor(y / m)) * n
-        const b = dist(y * cell - half - z, size)
-        for (let w = cx - extent; w <= cx + extent; w++) {
-          const k = row + w - m * Math.floor(w / m)
-          if (!available[k]) continue
-          const a = dist(w * cell - half - x, size)
+        const row = y - m * Math.floor(y / m),
+          b = dist(y * cell - half - z, size)
+        let a0 = limits[row],
+          a1 = limits[row + 1]
+        while (a0 < a1) {
+          const mid = (a0 + a1) >>> 1
+          if (cols[mid] < left) a0 = mid + 1
+          else a1 = mid
+        }
+        for (let slot = a0; slot < limits[row + 1]; slot++) {
+          const col = cols[slot]
+          if (col > left + extent * 2) break
+          const k = row * n + (col < m ? col : col - m)
+          const a = col * cell - origin
           const along = a * dx + b * dz + bending[k],
             across = b * dx - a * dz
           if (Math.abs(across) > 282 || along < -246 || along > shift + 163) continue
-          const edge = ease(360, 286, Math.max(Math.abs(a), Math.abs(b)))
+          const nominal = along - arc * across * across
+          const spread = 18 + 0.26 * Math.abs(across)
+          if (nominal < folds[0].shift - 23 - spread || nominal > shift + 48 + spread) continue
           let peak = 0
           for (let r = 0; r < count; r++) {
             const f = folds[r]
@@ -647,14 +680,17 @@ export function newLand(d: TerrainData, mix: Mix) {
             if (Math.abs(v) >= f.length) continue
             const turn = along - f.shift - f.bow * v * v - f.tilt * v
             if (turn < -23 || turn > (f.fork ? 48 : 14)) continue
-            const branch = f.fork * ease(-30, 130, v) * 34
+            const branch = f.fork ? ease(-30, 130, v) * 34 : 0
             const distance = turn > branch * 0.5 ? turn - branch : turn
             const amount = 1 - Math.abs(distance) / (distance > 0 ? 14 : 23)
             if (amount <= 0) continue
             const height = ease(f.length, f.length * 0.62, Math.abs(v)) * f.tall * amount * (0.43 + 0.57 * amount)
             if (height > peak) peak = height
           }
-          if (peak * edge > pressure[k]) pressure[k] = peak * edge
+          if (peak > pressure[k]) {
+            peak *= ease(360, 286, Math.max(Math.abs(a), Math.abs(b)))
+            if (peak > pressure[k]) pressure[k] = peak
+          }
         }
       }
     }
@@ -662,7 +698,7 @@ export function newLand(d: TerrainData, mix: Mix) {
     if (pressure[k]) pressure[k] *= ease(0, 23, apron[k]) * ease(5, 21, Math.min(space[k], sea[k]))
   const primary = country.sinks[2]
   d.fireCountry = country
-  return { country, space, sea, free, ground, plan, protectedLand, old, at, off, bound, primary, wet, pressure }
+  return { country, space, sea, free, ground, plan, protectedLand, old, at, off, bound, primary, wet, pressure, apron }
 }
 
 /** Calculate coverage over the available dry surface. A lake, a root
@@ -677,21 +713,50 @@ export function districts(d: TerrainData, mix: Mix, land: ReturnType<typeof newL
   const root = country.deeps[0].root
   const start = d.spaceBases?.[0]?.featured ?? d.layout.spawns[0]
   const nuclei = [root, ...country.basins, start]
-  const edge = new Float32Array(N).fill(600)
+  // The short octave is 47 m across. Sample the flow fronts every
+  // 12 to 16 m and interpolate only the signed distance, never the edge fade.
+  const stride = Math.max(1, Math.floor(16 / cell))
+  const coarse = m % stride === 0 ? stride : 1
+  const pitch = cell * coarse
+  const side = m / coarse,
+    half = d.size / 2
+  const front = new Float32Array(side * side).fill(600)
+  const edge = new Float32Array(N)
+  const stretch = mix === 'garden' ? 1.26 : mix === 'swell' ? 1.52 : 1.09
+  const tilt = mix === 'swell' ? -0.39 : 0.29
+  const radiusCells = Math.floor(670 / pitch) + 1
   for (let i = 0; i < nuclei.length; i++) {
-    const p = nuclei[i]
-    const axis = cardinal[i % 2],
+    const p = nuclei[i],
       salt = subSeed(d.seed, 19921 + i)
-    const stretch = mix === 'garden' ? 1.26 : mix === 'swell' ? 1.52 : 1.09
-    const tilt = mix === 'swell' ? -0.39 : 0.29
-    bound(p, 560, (k, x, z) => {
-      const u = x * axis.dx + z * axis.dz,
-        v = z * axis.dx - x * axis.dz
-      const gap = length2D(u / stretch, v + tilt * u)
-      if (gap > 430 || gap > edge[k] + 45) return
-      const margin = gap + 52 * perlin(x / 150, z / 137, salt) + 14 * perlin(x / 47, z / 53, salt + 1)
-      edge[k] = Math.min(edge[k], margin)
-    })
+    const cx = Math.floor((p.x + half) / pitch),
+      cz = Math.floor((p.z + half) / pitch)
+    for (let j = cz - radiusCells; j <= cz + radiusCells; j++) {
+      const row = (j - side * Math.floor(j / side)) * side,
+        z = j * pitch - half - p.z
+      for (let l = cx - radiusCells; l <= cx + radiusCells; l++) {
+        const x = l * pitch - half - p.x
+        const k = row + (l - side * Math.floor(l / side))
+        const u = i % 2 ? z : x,
+          v = i % 2 ? -x : z
+        const gap = length2D(u / stretch, v + tilt * u)
+        if (gap > 430 || gap > front[k] + 65) continue
+        const margin = gap + 52 * perlin(x / 150, z / 137, salt) + 14 * perlin(x / 47, z / 53, salt + 1)
+        if (margin < front[k]) front[k] = margin
+      }
+    }
+  }
+  for (let j = 0; j < m; j++) {
+    const y = Math.floor(j / coarse),
+      row = y * side,
+      down = y + 1 === side ? 0 : row + side
+    const t = j / coarse - y
+    for (let i = 0; i < side; i++) {
+      const right = i + 1 === side ? 0 : i + 1
+      const a = front[row + i] + t * (front[down + i] - front[row + i])
+      const b = front[row + right] + t * (front[down + right] - front[row + right])
+      const first = j * n + i * coarse
+      for (let v = 0; v < coarse; v++) edge[first + v] = a + ((b - a) * v) / coarse
+    }
   }
   const bins = new Uint32Array(500)
   let dry = 0
@@ -705,10 +770,10 @@ export function districts(d: TerrainData, mix: Mix, land: ReturnType<typeof newL
   let radius = 0,
     total = 0
   while (radius < 400 && total < dry * 0.316) total += bins[radius++]
-  const deposit = new Float32Array(N)
+  const deposit = new Uint8Array(N)
   for (let k = 0; k < N; k++) {
     const margin = radius - edge[k]
-    deposit[k] = ground[k] * ease(-2, 2, margin)
+    deposit[k] = Math.floor(255 * ground[k] * ease(-2, 2, margin) + 0.5)
     if (land.pressure[k]) h[k] += land.pressure[k] * (1 - 0.32 * ease(-32, 23, margin))
     ground[k] *= ease(-32, 2, margin)
     free[k] *= protectedLand[k] || wet[k] || road[k] < 12 ? 0 : ease(-20, 16, margin)
@@ -721,13 +786,13 @@ export function districts(d: TerrainData, mix: Mix, land: ReturnType<typeof newL
   for (let j = 0; j < m; j++)
     for (let i = 0; i < m; i++) {
       const k = j * n + i
-      if (deposit[k] * 254 < 139.5) continue
+      if (deposit[k] < 141) continue
       const dx = h[k + 1] - h[i ? k - 1 : k + m - 1],
         dz = h[k + n] - h[j ? k - n : k + (m - 1) * n]
       const up = (2 * cell) / Math.sqrt(dx * dx + dz * dz + 4 * cell * cell)
       // Match quantization to the sampler's cache byte before
       // identifying any free-standing flecks.
-      if (Math.floor(254 * deposit[k] * ease(0.544639, 0.731354, up) + 0.5) >= 140) seen[k] = -1
+      if (Math.floor(254 * (deposit[k] / 255) * ease(0.544639, 0.731354, up) + 0.5) >= 140) seen[k] = -1
     }
   const parts: { id: number; count: number }[] = []
   let tail = 0,
@@ -822,6 +887,50 @@ function openings(d: TerrainData, land: ReturnType<typeof newLand>, sites: Site[
     }
 }
 
+/** The first blade survey protects today's outcrops and shelves. Add
+ * the same instanced rows at the feet of exposed pressure ridges only
+ * after every collision and launch reservation has been made. */
+function glassEdges(d: TerrainData, land: ReturnType<typeof newLand>) {
+  const { size, cell, resolution: n, bladeClusters: blades, heights, fireSoil: soil } = d
+  if (!soil || !blades?.length) return
+  const { sea, space, pressure, apron, country } = land
+  const target = blades.length + Math.floor(blades.length / 2)
+  const next = rng(subSeed(d.seed, 19992)),
+    m = n - 1
+  for (let i = 0; i < 7200 && blades.length < target; i++) {
+    const col = Math.floor(next() * m),
+      row = Math.floor(next() * m),
+      k = row * n + col
+    if (soil[k] || sea[k] < 20 || heights[k] < 6 || pressure[k] > 2.5) continue
+    const x = col * cell - size / 2,
+      z = row * cell - size / 2
+    const height = Math.min(85, d.settings.spireHeight * (0.28 + 0.38 * next()))
+    const reach = 1.04 * (16 + height * 0.295) + cell
+    if (space[k] < reach || apron[k] < reach + 12 || Math.max(Math.abs(x), Math.abs(z)) + reach >= size * 0.5) continue
+    // The pedestal sits below a crest or beside a wedge of old soil.
+    const step = Math.floor((reach + 8) / cell)
+    let edge = false
+    for (const v of [step, -step, step * n, -step * n]) {
+      if (pressure[k + v] > 4 || soil[k + v] > 140) edge = true
+    }
+    if (!edge || blades.some((p) => length2D(dist(x - p.x, size), dist(z - p.z, size)) < reach + p.radius + 40)) continue
+    if (country.corridors.some((c) => touchesLaunch(c, x, z, reach, size))) continue
+    if (!rootClear(d, x, z, reach + 12)) continue
+    let glass = true
+    const r = Math.floor(reach / cell)
+    for (let b = -r; b <= r && glass; b++)
+      for (let a = -r; a <= r; a++) {
+        if ((a * a + b * b) * cell * cell > reach * reach) continue
+        const q = k + b * n + a
+        if (soil[q] > 30 || heights[q] < heights[k] - 13) {
+          glass = false
+          break
+        }
+      }
+    if (glass) blades.push(outcrop(d, x, z, height, subSeed(d.seed, 23000 + i)))
+  }
+}
+
 export function oceanlessStudy(s: TerrainSettings) {
   const name = (s as { study1999?: Mix }).study1999
   return s.kind === KIND_VOLCANIC &&
@@ -854,6 +963,7 @@ export const fireSinksStudy: TerrainPass = {
     const land = newLand(d, mix)
     const { sites } = districts(d, mix, land)
     openings(d, land, sites)
+    glassEdges(d, land)
     fillStudyWater(d, land.country)
     d.settings.landlocked = 1
   },

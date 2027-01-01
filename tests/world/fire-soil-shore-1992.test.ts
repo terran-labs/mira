@@ -7,18 +7,27 @@ type Basin = LavaPool & { liquid?: 'water' | 'lava' }
 const lake: Basin = { x: 0, z: 0, radius: 16, surface: -4, liquid: 'water' }
 
 // Flat, fertile land below the old sea, with a shallow inlet across the middle.
-function shore(pools: Basin[], landlocked = true) {
+function shore(pools: Basin[], landlocked = true, bytes?: number) {
   const row = 17, heights = new Float32Array(row * row).fill(-3)
   heights[8 * row + 8] = -5
   heights[8 * row + 9] = -4
   heights[8 * row + 10] = -3.8
   const data = {
-    size: 64, cell: 4, resolution: row, heights, fireSoil: new Float32Array(heights.length).fill(1),
+    size: 64, cell: 4, resolution: row, heights,
+    fireSoil: bytes === undefined ? new Float32Array(heights.length).fill(1) : new Uint8Array(heights.length).fill(bytes),
     settings: { kind: 0, look: 0, dry: 0, landlocked: Number(landlocked) },
     lava: { pools, rivers: [], lake: null },
   } as unknown as TerrainData
   return fireSoilGrid(data)
 }
+
+it('preserves pale soil margins and submerged rock when the deposit travels as bytes', () => {
+  const field = shore([lake], true, 102)
+  expect(field.at(0, 0)).toBe(0)
+  expect(field.at(20, 0)).toBeCloseTo(102 / 255, 2)
+  expect(field.corner(16, 8)).toBe(field.corner(0, 8))
+  expect(shore([lake], true, 255).at(8, 0)).toBe(shore([lake]).at(8, 0))
+})
 
 it('keeps dry land inside the lake bounds and leaves the wet inlet bare', () => {
   const { at } = shore([lake])

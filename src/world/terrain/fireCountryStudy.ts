@@ -116,7 +116,8 @@ export function makeCountry(data: TerrainData, mix: Mix, district?: ReturnType<t
   const { heights, roadDist, size, cell, resolution: n, layout, seed } = data
   const half = size * .5, m = n - 1
   const { free, ground } = district ?? reserves(data)
-  const soil = data.fireSoil = new Float32Array(heights.length)
+  const soil = new Float32Array(heights.length)
+  if (!district) data.fireSoil = soil
   const weight = new Float32Array(heights.length), lift = new Float32Array(heights.length)
   const next = rng(subSeed(seed, 1992))
   const pad = data.spaceBases?.[0]?.featured
@@ -199,9 +200,11 @@ export function makeCountry(data: TerrainData, mix: Mix, district?: ReturnType<t
     const salt = subSeed(seed, 19920 + sites.length)
     for (let j = -ez; j <= ez; j++) for (let i = -ex; i <= ex; i++) {
       const k = index(cz + j) * n + index(cx + i)
-      if (!ground[k]) continue
+      if (!ground[k] || (district && !free[k] && soil[k] >= .5)) continue
       const along = (i * dx + j * dz) * cell, across = (j * dx - i * dz) * cell
       if (abs(along) > a + 34 || abs(across) > b + 49) continue
+      if (form === 'bench' && length2D(along/a,(across+.11*along)/b) > 1+49/b)continue
+      if (form === 'ring' && length2D(along,across*a/b)>a+37)continue
       const rough = perlin(along / 61, across / 52, salt)
       const fine = perlin(along / 23, across / 27, salt + 1)
       const warp = 8 * rough + 2 * fine

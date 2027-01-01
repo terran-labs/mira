@@ -10,7 +10,7 @@ import { isLandlocked } from './settings'
 
 // The landform pass supplies the unweathered deposit on the height lattice,
 // including its duplicate borders. Older generators supply only the bedrock.
-type Land = TerrainData & { fireSoil?: Float32Array }
+type Land = TerrainData
 export const hasFireDeposit = (data: Land) => !!data.fireSoil
 
 // Legacy chunks have no atlas. Negative volcanic attributes carry both
@@ -45,6 +45,7 @@ export function fireSoilGrid(data: Land) {
 function makeGrid(data: Land) {
   const { size, cell, resolution: row, heights, volcanic, roadDist, fireSoil: deposit } = data
   const n = row - 1, half = size / 2
+  const scale = deposit instanceof Uint8Array ? 1 / 255 : 1
   const cache = new Uint8Array(n * n)
   const cavity = deposit ? null : cachedCavity(data).cavity
   const hasSea = !data.settings.dry && !isLandlocked(data.settings)
@@ -99,7 +100,7 @@ function makeGrid(data: Land) {
     // Cut banks show earth up to 43°, then expose the glass by 57°.
     // The planting limit is independent of the colour of these beds.
     let cover: number
-    if (deposit) cover = smoothstep(.544639, .731354, up) * Math.min(1, deposit[i])
+    if (deposit) cover = smoothstep(.544639, .731354, up) * Math.min(1, deposit[i] * scale)
     else {
       if (up <= .91) return 0
       const weathered = volcanicSoilShare(y, up, volcanic[i], kalraithObsidianZone(x, z, size))

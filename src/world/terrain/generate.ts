@@ -334,7 +334,7 @@ export interface TerrainLayout {
 export interface TerrainData {
   fireRegions?: FireRegions
   /** Study #1992. Deposit share, same lattice as heights, duplicate edges included. */
-  fireSoil?: Float32Array
+  fireSoil?: Float32Array | Uint8Array
   fireCountry?: import('./fireSinksStudy').Country
   bladeClusters?: BladeCluster[]
   fireShelves?: Shelf[]

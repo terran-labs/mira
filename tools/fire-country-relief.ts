@@ -106,7 +106,7 @@ function inspect(d: TerrainData) {
         z = j * cell - size / 2,
         y = h[k],
         was = base.heights[k]
-      if (!Number.isFinite(y) || !(deposit[k] >= 0 && deposit[k] <= 1)) throw Error('Invalid grid')
+      if (!Number.isFinite(y) || !(deposit[k] >= 0 && deposit[k] <= 255)) throw Error('Invalid grid')
       if (!i && (y !== h[k + m] || deposit[k] !== deposit[k + m])) seam++
       if (!j && (y !== h[k + m * n] || deposit[k] !== deposit[k + m * n])) seam++
       if (y !== was) {
@@ -243,7 +243,10 @@ function inspect(d: TerrainData) {
     oldLip,
     seam,
     arrival: same(originalArrival, start),
-    geometry: ['layout', 'roads', 'caverns', 'caves', 'spaceBases', 'fireShelves', 'bladeClusters'].filter(
+    oldBlades: base.bladeClusters?.length,
+    blades: d.bladeClusters?.length,
+    originalBlades: same(base.bladeClusters, d.bladeClusters?.slice(0, base.bladeClusters?.length)),
+    geometry: ['layout', 'roads', 'caverns', 'caves', 'spaceBases', 'fireShelves'].filter(
       (key) => !same(d[key as keyof TerrainData], base[key as keyof TerrainData]),
     ),
     water: water.length,
