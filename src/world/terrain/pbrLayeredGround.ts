@@ -80,7 +80,7 @@ export interface LayeredGroundInputs {
   /** Left out, height and slope place the flat roles by the look's own bands. */
   zones?: LayeredGroundZones
   /** Authored flows carry roughness and relief together. The world decides where the rough surface breaks through. */
-  flow?: { broken: GroundNode; coverDetail: GroundNode; incline: number; ash: boolean; glass: boolean; fold: GroundNode; polish: number; grainRough: number; foot: GroundNode }
+  flow?: { broken: GroundNode; coverDetail: GroundNode; fold: GroundNode; polish: number; grainRough: number; foot: GroundNode }
 }
 
 export interface LayeredGroundResult {
@@ -203,7 +203,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
     const inBeds = bedded ? float(bed).toVar() : float(0), edgeOfBed = bedded ? float(bedFade).toVar() : float(1)
 
     const colour = vec3(gen).toVar()
-    const rim = flow?.glass ? vec2(0).toVar() : null
+    const rim = flow ? vec2(0).toVar() : null
     const tilt = vec4(0, 0, 0, genRough).toVar()
     If(weight.greaterThan(0.002), () => {
       // A slow warp from the shared fields bends the rows of a repeat.
@@ -243,13 +243,9 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
       const turned = !look.coverToWater ? [at, gx, gy].map(() => vec2(0).toVar()) : null
       const flatStart = turned && !rich && !flow ? vec2(0).toVar() : null
       if (turned) If(wall.lessThan(1), () => {
-        // Bend the skin with the grade. Project the same axis into the
-        // gradients so the mip follows it even as the slope turns.
-        const project = (v: GroundNode) => flow?.incline
-          ? TURNED.on(v).add(vec2(0, v.y.mul(flow.incline))) : TURNED.on(v)
-        turned[0].assign(project(at))
-        turned[1].assign(project(gx))
-        turned[2].assign(project(gy))
+        turned[0].assign(TURNED.on(at))
+        turned[1].assign(TURNED.on(gx))
+        turned[2].assign(TURNED.on(gy))
         if (flatStart) If(near.lessThan(1), () => { flatStart.assign(broadStart()) })
       })
 
@@ -271,8 +267,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
           // Its average lean comes off, so a photograph roughens a slope and never tips it.
           const [red, green] = look.lean[role]
           const xy = nr.xy.mul(2).sub(vec2(1 + red, 1 + green)).toConst()
-          const inclination = plane.lean(xy)
-          const tilt = flow?.incline && plane === TURNED ? inclination.sub(vec3(0, xy.y.mul(flow.incline), 0)) : inclination
+          const tilt = plane.lean(xy)
           to.tilt.addAssign(part(vec4(tilt, nr.z)))
         }
         if (to.tilts) If(to.tilts, lean)
@@ -282,7 +277,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
       // The ridges reveal compression blocks at the tyre. Evaluate
       // each shell's slope once for all ground layers.
       // Steep cliffs keep the pack's three projections.
-      const shell = flow?.glass ? vec4(0).toVar() : null
+      const shell = flow ? vec4(0).toVar() : null
       const local = shell ? smoothstep(13, 18, camD).oneMinus().mul(wall.oneMinus()).toVar() : null
       if (shell && flow && local) If(local.greaterThan(0), () => {
         const slope = (rich ? fireShells : phoneFireShells)(at.xz, flow.foot, flow.fold).toVar()
@@ -307,7 +302,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
             const lead: GroundNode = luma(first.sub(second).mul(even)).mul(0.3).clamp(-0.12, 0.12)
             return mix(first, second, smoothstep(0.25, 0.75, between.sub(lead))).mul(even)
           }
-          const strength = flow && (role === PACK_ROLE_COVER || (flow.ash && role === PACK_ROLE_SHORE)) ? flow.coverDetail : null
+          const strength = flow && role === PACK_ROLE_COVER ? flow.coverDetail : null
           if (role === PACK_ROLE_WALL) {
             // One tile of a few metres: anything broader is the generated cliff's to draw. Far off, the mips
             // bring it to its average and the generated cliff stands alone.
@@ -376,7 +371,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
             }
             tilted = secondTilt
           }
-          if (strength) detail = mix(vec3(1), detail, strength.mul(flow?.ash ? .64 : .72).add(flow?.ash ? .36 : .28)).toVar()
+          if (strength) detail = mix(vec3(1), detail, strength.mul(.72).add(.28)).toVar()
           const grain: GroundNode = luma(detail).toConst()
 
           // The contrast over its average: a share of the layer's own colour, the rest the generated ground's.
@@ -422,6 +417,6 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
     normalDelta: ground.get('tilt').xyz,
     roughness: ground.get('tilt').w,
     weight: ground.get('weight'),
-    rim: flow?.glass ? ground.get('rim') : null,
+    rim: flow ? ground.get('rim') : null,
   }
 }

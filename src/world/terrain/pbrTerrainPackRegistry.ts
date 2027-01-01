@@ -120,7 +120,7 @@ export interface TerrainPbrPackSpec {
 
 // Original volcanic maps, ordered as wall, broken flow, shore, cover.
 // The source measurements are linear. The terrain supplies the broad tone.
-const crust = {
+export const fireGroundLook: LayeredGroundLook = {
   share: [1, 1, 1, 1],
   hue: [.24, .2, .1, .1],
   shoreTop: [1.5, 4],
@@ -130,37 +130,12 @@ const crust = {
   tideRock: [-1, 2.5],
   tideRockStrength: 0,
   wetDarken: 0,
-} as const
-
-export const fireGroundLooks: Record<'a' | 'b' | 'c', LayeredGroundLook> = {
-  a: {
-    ...crust,
-    mean: [[0.013, 0.013, 0.013], [0.013, 0.013, 0.013], [0.016, 0.016, 0.016], [0.014, 0.014, 0.014]],
-    wallRoughness: 0.336,
-    lean: [[0, 0], [0, 0], [0, 0], [0, 0]],
-    colour: [[.025, .025, .025], [.022, .022, .022], [.03, .03, .03], [.025, .025, .025]],
-    relief: [1.78, 2.02, 1.36, 1.8],
-    tile: [9, [26, 9], [25, 7], [31, 11]],
-  },
-  b: {
-    ...crust,
-    mean: [[0.031, 0.031, 0.031], [0.029, 0.029, 0.029], [0.03, 0.029, 0.029], [0.031, 0.031, 0.031]],
-    wallRoughness: 0.506,
-    lean: [[0.001, 0], [0.002, -0.002], [0, 0], [0.001, -0.001]],
-    colour: [[.029, .029, .029], [.026, .026, .026], [.034, .034, .034], [.036, .036, .036]],
-    relief: [1.54, 1.83, 1.21, 1.56],
-    tile: [9, [26, 9], [27, 7], [35, 12]],
-  },
-  c: {
-    ...crust,
-    mean: [[0.033, 0.031, 0.03], [0.038, 0.036, 0.036], [0.041, 0.041, 0.041], [0.043, 0.043, 0.043]],
-    wallRoughness: 0.57,
-    lean: [[0.001, 0.002], [0, 0.001], [0, 0], [0, 0]],
-    wallSlope: [.26, .46],
-    colour: [[.03, .029, .028], [.036, .035, .034], [.041, .041, .041], [.044, .044, .044]],
-    relief: [1.17, 1.1, 1.34, 1.55],
-    tile: [9, [24, 8], [22, 7], [23, 9]],
-  },
+  mean: [[0.013, 0.013, 0.013], [0.013, 0.013, 0.013], [0.016, 0.016, 0.016], [0.014, 0.014, 0.014]],
+  wallRoughness: 0.336,
+  lean: [[0, 0], [0, 0], [0, 0], [0, 0]],
+  colour: [[.025, .025, .025], [.022, .022, .022], [.03, .03, .03], [.025, .025, .025]],
+  relief: [1.78, 2.02, 1.36, 1.8],
+  tile: [9, [26, 9], [25, 7], [31, 11]],
 }
 
 export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPackSpec>> = {
@@ -264,7 +239,7 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
     id: 'volcanic',
     layers: ['glass-wall', 'broken-flow', 'chilled-shore', 'folded-glass'],
     world: { look: 0 },
-    ground: { kind: 'layered', look: fireGroundLooks.a },
+    ground: { kind: 'layered', look: fireGroundLook },
   },
   desert: {
     id: 'desert',

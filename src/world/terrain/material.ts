@@ -4569,7 +4569,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         material.normalNode = shadedNormal = mix(vec3(shadedNormal), rock.normal, amount).normalize()
       }
       curGlassEdge = null
-      const flow = biomeFire ? fireGround(terrainSlope, surfaceNormal, bakedCavity,
+      const flow = biomeFire ? fireGround(terrainSlope, bakedCavity,
         clipmap ? clipmap.fold.mul(clipmap.native).mul(clipmap.open) : float(0),
         big, mid, fine, curCloseGrain.y, smoothFootprint(.025)) : null
       if (flow) {
@@ -4592,7 +4592,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             : p.y.add(terrainMidSlow.z).add(big.mul(BED_WAVE.big)).add(mid.mul(BED_WAVE.mid)).div(geologyRock.x)).toVar()
           const uneven = biomeMars ? MARS_BEDS.uneven : BED_UNEVEN
           const fadeMetres = max(float(0.03), smoothFootprint().mul(2.6))
-          const laid = pbrLayeredGroundSurface(terrainPbrPackNode(biomeLayeredPack), flow?.look ?? ground.look, {
+          const laid = pbrLayeredGroundSurface(terrainPbrPackNode(biomeLayeredPack), ground.look, {
             flow: flow?.flow,
             p, pN, dpx: pDx, dpy: pDy, normal: surfaceNormal, aboveWater: aboveSea, big, mid, fine,
             bed: broken ? broken.x : bedHeight.add(sin(bedHeight.mul(uneven.k).add(uneven.p)).mul(uneven.a)),

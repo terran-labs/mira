@@ -9,11 +9,6 @@ import mars512Url from '../../assets/terrain/mars-512.ktx2?url'
 import mars1kUrl from '../../assets/terrain/mars-1k.ktx2?url'
 import glass512 from '../../assets/terrain/volcanic-512.ktx2?url'
 import glass1k from '../../assets/terrain/volcanic-1k.ktx2?url'
-import rope512 from '../../assets/terrain/volcanic-b-512.ktx2?url'
-import rope1k from '../../assets/terrain/volcanic-b-1k.ktx2?url'
-import ash512 from '../../assets/terrain/volcanic-c-512.ktx2?url'
-import ash1k from '../../assets/terrain/volcanic-c-1k.ktx2?url'
-import { fireGroundChoice } from './fireGroundStudy'
 import desert512Url from '../../assets/terrain/desert-512.ktx2?url'
 import desert1kUrl from '../../assets/terrain/desert-1k.ktx2?url'
 import type { TerrainPbrPackId } from './pbrTerrainPacks'
@@ -48,10 +43,9 @@ export const TERRAIN_PBR_PACK_URLS: Readonly<Record<TerrainPbrPackId, TerrainPbr
     desktopUrl: mars1kUrl,
   },
   volcanic: {
-    a: { mobileUrl: glass512, desktopUrl: glass1k },
-    b: { mobileUrl: rope512, desktopUrl: rope1k },
-    c: { mobileUrl: ash512, desktopUrl: ash1k },
-  }[fireGroundChoice],
+    mobileUrl: glass512,
+    desktopUrl: glass1k,
+  },
   desert: {
     mobileUrl: desert512Url,
     desktopUrl: desert1kUrl,
