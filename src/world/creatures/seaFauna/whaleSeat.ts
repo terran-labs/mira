@@ -95,5 +95,6 @@ export function whaleSeat(site: WhaleSite, size: number, sea: number, t: number)
       places.push({ x: wrapCoord(her.x + dx * c - dz * s, size), z: wrapCoord(her.z + dx * s + dz * c, size) })
     }
   }
-  return { who, places, aim: { x: wrapCoord(nearestImage(aim.x, site.x, size), size), y: aim.y, z: wrapCoord(nearestImage(aim.z, site.z, size), size) }, up, shows }
+  return { who, places, rise: night ? her : undefined,
+    aim: { x: wrapCoord(nearestImage(aim.x, site.x, size), size), y: aim.y, z: wrapCoord(nearestImage(aim.z, site.z, size), size) }, up, shows }
 }

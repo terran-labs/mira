@@ -106,6 +106,18 @@ it('places the lens in front of a visible cheek while she watches the sky, where
         const lens = new THREE.Vector3(wrapCoord(pose.x - whale.position.x, SIZE), pose.y - whale.position.y,
           wrapCoord(pose.z - whale.position.z, SIZE)).applyQuaternion(whale.turn.clone().invert())
         // Reflect the lens onto the side with the nearer eye, in the whale's frame.
+        if (aspect >= 1) {
+          // The near eye must clear both thumb controls. A centred skull
+          // alone missed this when the raised cheek rolled towards us.
+          const tip = new THREE.Vector3(14, 0, 0)
+          const eye = new THREE.Vector3(cheek.x, cheek.y, Math.sign(lens.z) * cheek.z)
+          for (const point of [eye, tip]) {
+            point.multiplyScalar(home.scale).applyQuaternion(whale.turn).add(whale.position)
+            const shown = meetThrough(pose, point.x, point.y, point.z, aspect, SIZE)
+            const margin = point === eye ? .3 : .05
+            expect(shown.at > margin && shown.at < 1 - margin && shown.up > 0 && shown.up < 1).toBe(true)
+          }
+        }
         lens.z = Math.abs(lens.z)
         expect(lens.sub(new THREE.Vector3(cheek.x, cheek.y, cheek.z)).dot(cheek.outward), `both eyes face away at ${c} s`).toBeGreaterThan(0)
       }
