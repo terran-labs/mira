@@ -35,6 +35,8 @@ export class FarDim {
   private readonly rule: N = uniform(new Vector2(0, 0.1))
   /** The night's light as luminance over pi: half of what comes from above and below together, half of the difference, the starlight key, and all of it on level ground. */
   private readonly night: N = uniform(new Vector4())
+  /** The share of the starlight key that foliage is credited with (`moonlitLeafShare`). */
+  private readonly leafKey: N = uniform(1)
   /** The least open ground shows, as radiance seen face on. */
   private readonly least: N = uniform(new Vector3())
 
@@ -42,7 +44,8 @@ export class FarDim {
   constructor(private readonly key: N) {}
 
   show(at: Pick<FarHourNumbers, 'dim' | 'night' | 'least'>): void {
-    const [sky, bounce, key] = at.night
+    const [sky, bounce, key, leaf] = at.night
+    this.leafKey.value = leaf
     this.rule.value.fromArray(at.dim)
     this.night.value.set((sky + bounce) / 2, (sky - bounce) / 2, key, sky + key * NIGHT_SKY_DIR_Y)
     this.least.value.fromArray(at.least)
@@ -84,7 +87,7 @@ export class FarDim {
   standingSum(lit: N, albedo: N, n: N, hill: N, leaf: N = null, matt = 1): N {
     const paint: N = dot(albedo, WEIGHTS).toVar(), gain: N = this.gain(paint, 1).toVar(), solid: N = this.onFace(n, hill)
     const star: N = this.night.z.mul(NIGHT_SKY_DIR_Y)
-    const here: N = leaf === null ? solid : mix(solid, this.night.w.sub(star).mul(hill.y).add(star.mul(hill.x)), leaf)
+    const here: N = leaf === null ? solid : mix(solid, this.night.w.sub(star).mul(hill.y).add(star.mul(hill.x).mul(this.leafKey)), leaf)
     const more: N = max(this.least.mul(CAVE_MIN_EDGE).div(max(paint.mul(gain), this.rule.y)).sub(here), 0)
     return lit.add(albedo.mul(more).mul(matt)).mul(gain)
   }

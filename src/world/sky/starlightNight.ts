@@ -125,6 +125,12 @@ export function moonlitShade(moonlight: number, night = 1): number {
  * black at 4 to 5 of 255; two thirds leaves them 8 to 10, where the plain night has 12.
  */
 export const MOONLIT_LEAST = 2 / 3
+/**
+ * The share of the moon's light that foliage is credited with when its night minimum is worked out: the plain night's.
+ * A crown is counted as level ground, and the side the moon does not reach has none of what moonlight adds there, so
+ * with all of it counted the dark side of a wood stood at 3 of 255 (#1844).
+ */
+export const moonlitLeafShare = (moonlight: number): number => 1 / Math.max(1, moonlight)
 export const moonlitLeast = (moonUp: number): number => 1 - (1 - MOONLIT_LEAST) * Math.max(0, Math.min(1, moonUp))
 /**
  * What the moonlight adds to open level ground, in units of the plain night's whole light. Black glass is lit harder

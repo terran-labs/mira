@@ -16,7 +16,7 @@ import { FLAT_CLOUD_FILL, cloudPalette, cloudStarlightFill, nightAmbientShare, s
 import { airlessFloor } from '../sky/airlessLighting'
 import { dimAmount, dimReference, lightDimContrast, moonlitDimShare } from '../sky/dimLight'
 import { lowSunGrade, luminance, moonAmount, nightAmount, smoothstep, sunE, sunlightColor, wrapHour, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
-import { moonShadowShare, moonlightHere, moonlitLeast, moonlitShade, NIGHT_SKY_DIR_Y, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from '../sky/starlightNight'
+import { moonShadowShare, moonlightHere, moonlitLeafShare, moonlitLeast, moonlitShade, NIGHT_SKY_DIR_Y, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from '../sky/starlightNight'
 import { CAVE_MIN_EDGE, CAVE_MIN_TINT, caveMinimum, exposedForShown, nightGroundMinimum, openGroundTarget } from '../terrain/caves/skyAccessParams'
 import { paletteFor } from '../terrain/palettes'
 import { greyGrade, shownTone, worldGrade } from './farGrade'
@@ -43,9 +43,9 @@ export interface FarLight {
   fillGround: RGB
   /** How far paint is evened out as the light goes (`sky/dimLight.ts`): the rule's strength, 0 by day, and the reflectance it holds still, the ground's. */
   dim: [number, number]
-  /** What open ground shows after dark whatever its colour, as radiance seen face on; and the light it is measured from, luminances over pi: the night's from above, from below, and the starlight key's. */
+  /** What open ground shows after dark whatever its colour, as radiance seen face on; and the light it is measured from, luminances over pi: the night's from above, from below, the starlight key's, and the share of that key foliage is credited with. */
   least: RGB
-  night: [number, number, number]
+  night: [number, number, number, number]
   /** High cloud: its own light, and the share of the sky behind it that it adds. */
   cloud: { light: RGB; sky: RGB }
 }
@@ -147,6 +147,6 @@ export function farLight(sun: Vec3, p: SkyParams, sky: FarLightSky, world: FarLi
     cloud, key, keyLight, sunUp: moon > 0 ? 0 : 1, casts: moon > 0 ? moon * moonShadowShare(moonlight) : 1, fillSky: fill, fillGround: under,
     least: [CAVE_MIN_TINT[0] * least, CAVE_MIN_TINT[1] * least, CAVE_MIN_TINT[2] * least],
     dim: [dusk * Math.max(0, Number(lightDimContrast.value)) * moonlitDimShare(moon > 0 ? moon * moonShadowShare(moonlight) : 0), dimReference(linear(pal.groundLight), linear(pal.groundDark))],
-    night: [luminance(fill) / Math.PI, luminance(under) / Math.PI, moon > 0 ? luminance(keyLight) / Math.PI : 0],
+    night: [luminance(fill) / Math.PI, luminance(under) / Math.PI, moon > 0 ? luminance(keyLight) / Math.PI : 0, moon > 0 ? moonlitLeafShare(moonlight) : 1],
   }
 }
