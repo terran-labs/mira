@@ -943,7 +943,7 @@ class VehicleEffects {
     this.wheelSlots=Math.min(MARK_WHEELS,(vehicle as EffectsVehicle).getWheelEffects?.().length??0)
     this.wheeled=this.wheelSlots>0
     this.snow=Array.from({length:Math.max(2,this.wheelSlots)},()=>new SnowSpray())
-    if(vehicle.kind==='rey')this.rey=vehicle as Rey
+    if(vehicle.kind==='rey' && 'flashlightClearance' in vehicle)this.rey=vehicle as Rey
     this.fade=new HeadlightFade(()=>world.game.frames??-1,()=>headlightsEnabled.value?this.headlightDarkness():0)
     this.coneFade=new HeadlightFade(()=>world.game.frames??-1,()=>this.rey?this.reyLevel:
       (headlightsEnabled.value||headlightCones.value>0||lightTwilightReadability.value>0)?this.headlightDarkness():0)

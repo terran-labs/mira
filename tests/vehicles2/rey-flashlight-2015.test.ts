@@ -7,6 +7,7 @@ import { attachVehicleEffects } from '../../src/vehicles/effects'
 import { headlightFadeIn, headlightFadeOut, headlightsEnabled } from '../../src/vehicles/effects/headlights'
 import { getActivePoolLight } from '../../src/vehicles/effects/poolLight'
 import { Rey } from '../../src/vehicles/rey/Rey'
+import { setSkyAccessGrids } from '../../src/world/terrain/caves/skyAccessNodes'
 import { harness } from './harness'
 
 beforeAll(initPhysics)
@@ -77,6 +78,20 @@ it('lights open night, enclosures and deep water without input, even across a ca
   }
 })
 
+it('senses low sky access at chest height before an enclosure flag is available', ({ onTestFinished }) => {
+  const { sky, rey, tick, dispose } = setup()
+  onTestFinished(() => { setSkyAccessGrids([], 0); dispose() })
+  sky.headlightLevel = 0
+  setSkyAccessGrids([{
+    x: 0, z: 0, dirX: 1, dirZ: 0, s0: -1, t0: -1, ns: 3, nt: 3,
+    baseY: 0, centreX: 0, centreZ: 0, radius: 2,
+    d: new Float32Array(9).fill(80), roof: new Float32Array(9).fill(6),
+  }], 0)
+  expect(tick()).toBeGreaterThan(0)
+  rey.object.position.y = 8
+  expect(tick()).toBe(0)
+})
+
 it('damps a close face, rejects jitter and relights when turning away or stepping back', ({ onTestFinished }) => {
   const { rey, wall, tick, dispose } = setup()
   onTestFinished(dispose)
@@ -112,8 +127,9 @@ it('damps a close face, rejects jitter and relights when turning away or steppin
 it('fades fully out on ledges and cliff contact but allows free rope swings', ({ onTestFinished }) => {
   const { rey, tick, dispose } = setup()
   onTestFinished(dispose)
-  const rider = rey as { traversal?: { attached: boolean; cliff: { mode?: string } } }
-  const cliff: { mode?: string } = (rider.traversal ??= { attached: true, cliff: {} }).cliff
+  const rider = rey as Rey & { traversal?: { attached: boolean; cliff: { mode?: string } } }
+  if (!rider.traversal) Object.assign(rider, { traversal: { attached: true, cliff: {} } })
+  const cliff: { mode?: string } = rider.traversal!.cliff
   const full = tick()
   expect(full).toBeGreaterThan(0)
   for (const mode of ['crawl', 'sprint', 'rappel']) {
