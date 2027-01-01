@@ -515,11 +515,13 @@ const heightGradient = (f: GroundNode, h: GroundNode, dx: GroundNode, dz: Ground
   const t0 = f.mul(r).mul(r).toVar(), t1 = f.mul(f).mul(r).negate().toVar()
   const dt0 = r.mul(vec2(1).sub(f.mul(3))).toVar(), dt1 = f.mul(f.mul(3).sub(2)).toVar()
   const alongX = vec4(u.y, u.y, s.y, s.y), alongZ = vec4(u.x, s.x, u.x, s.x)
-  const x = h.add(dz.mul(vec4(t0.y, t0.y, t1.y, t1.y))).mul(ds.x)
-  const z = h.add(dx.mul(vec4(t0.x, t1.x, t0.x, t1.x))).mul(ds.y)
+  const sx = vec4(-1, 1, -1, 1).mul(ds.x), sz = vec4(-1, -1, 1, 1).mul(ds.y)
+  const x = h.mul(sx).add(dx.mul(vec4(dt0.x, dt1.x, dt0.x, dt1.x)))
+  const z = h.mul(sz).add(dz.mul(vec4(dt0.y, dt0.y, dt1.y, dt1.y)))
+  // The transverse tangent basis already contains the endpoint weights.
   return vec2(
-    alongX.dot(x.mul(vec4(-1, 1, -1, 1)).add(dx.mul(vec4(dt0.x, dt1.x, dt0.x, dt1.x)))),
-    alongZ.dot(z.mul(vec4(-1, -1, 1, 1)).add(dz.mul(vec4(dt0.y, dt0.y, dt1.y, dt1.y)))),
+    alongX.dot(x).add(sx.dot(dz.mul(vec4(t0.y, t0.y, t1.y, t1.y)))),
+    alongZ.dot(z).add(sz.dot(dx.mul(vec4(t0.x, t1.x, t0.x, t1.x)))),
   )
 }
 /** Forest canopy or Rift cut cover in the fractional part of the road channel. */
