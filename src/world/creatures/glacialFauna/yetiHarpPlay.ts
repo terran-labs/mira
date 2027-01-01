@@ -5,11 +5,9 @@
  */
 import * as THREE from 'three/webgpu'
 import { harpStage } from '../../../audio/song/harpStage'
-import { tribeOf } from '../../../audio/song/compose'
-import { YETI } from '../../../audio/song/people'
-import { nextRest, type SongRest } from '../../../audio/song/rest'
+import { contactTime, duet, upcoming, type DrumStroke, type IceStroke } from '../../../audio/song/duet'
 import { HARP_MALLET_REST, HARP_STRIKES, MALLET_HEAD } from '../../yetiCamp/iceHarpShape'
-import { HARP_BLADES, HARP_LEAD, HARP_RING, harpNotes, type HarpNote } from '../../yetiCamp/life/harpTune'
+import { HARP_BLADES, HARP_LEAD, HARP_RING } from '../../yetiCamp/life/harpTune'
 import { placeOf } from '../chain'
 import type { CreatureGroup } from '../plan'
 import type { CreaturePose } from '../pose'
@@ -33,7 +31,6 @@ export interface HarpReach {
 export const HARP_REACH: HarpReach = { strikes: HARP_STRIKES, rest: HARP_MALLET_REST, shaft: MALLET_HEAD.x, felt: .1 }
 
 export interface HarpHit { time: number; hand: 'L' | 'R'; blade?: number; force?: number }
-type Stroke = HarpNote & { hand: HarpHit['hand'] }
 
 /** Seconds after arriving at which the hand closes on the mallet, and before leaving at which it opens. */
 const GRASP = 1.5
@@ -50,7 +47,8 @@ const WORTH = 4
 
 export class HarpTurn {
   /** The strokes of this piece. Empty while nobody is at the harp. */
-  notes: Stroke[] = []
+  notes: IceStroke[] = []
+  drums: DrumStroke[] = []
   scheduled = false
 
   setSchedule(hits: readonly HarpHit[]) {
@@ -76,15 +74,13 @@ export class HarpTurn {
 
   private resetTurn() {
     const part = harpStage.part
-    if (part && part.x === this.harp.x && part.z === this.harp.z) {
-      harpStage.cancelPending?.()
-      part.notes = []
-    }
+    if (part && part.notes === this.notes) harpStage.part = undefined
     this.stay = undefined
     this.begun = this.came = NaN
     this.player = -1
     this.playing = this.decided = this.late = false
     this.notes = []
+    this.drums = []
     this.hushFrom = Infinity
     this.hushTo = -Infinity
   }
@@ -107,8 +103,7 @@ export class HarpTurn {
   private decided = false
   private late = false
 
-  constructor(readonly harp: HarpSite, private readonly group: CreatureGroup, private readonly seed: number,
-    private readonly phase: number) {}
+  constructor(readonly harp: HarpSite, private readonly group: CreatureGroup, private readonly seed: number) {}
 
   /** Whose turn it is at room time `t`. */
   at(t: number): void {
@@ -118,20 +113,18 @@ export class HarpTurn {
     this.stay = now
     this.player = now ? now.player.index : -1
     this.playing = this.decided = this.late = false
-    this.notes.length = 0
+    this.notes = []
+    this.drums = []
     this.hushFrom = Infinity; this.hushTo = -Infinity
     if (!now) return
     const ready = now.from + GRASP + RAISE, done = now.to - GRASP - RAISE
-    // The family ends its verse, listens for a verse, and begins again after the rest that follows it.
-    const tribe = tribeOf(YETI, this.seed), rest: SongRest = { start: 0, length: 0, slot: 0 }
-    nextRest(tribe, ready + this.phase, rest)
-    if (rest.start < ready + this.phase) nextRest(tribe, rest.start + rest.length + .5, rest)
-    const from = rest.start - this.phase
-    nextRest(tribe, rest.start + rest.length + .5, rest)
-    const to = Math.min(done, rest.start + rest.length - this.phase)
-    if (!(to > from)) return
-    this.notes = harpNotes(this.seed, from, to).map((note, i) => ({ ...note, hand: i % 2 ? 'L' : 'R' }))
-    if (this.notes.length) { this.hushFrom = from; this.hushTo = to }
+    const score = duet(this.seed, ready + HARP_LEAD, done - HARP_RING)
+    this.notes = score.ice
+    this.drums = score.drum
+    if (this.notes.length) {
+      this.hushFrom = ready
+      this.hushTo = this.notes[this.notes.length - 1].time + HARP_RING
+    }
   }
 
   /**
@@ -154,6 +147,7 @@ export class HarpTurn {
       notes.splice(0, next < 0 ? notes.length : next)
       if (notes.length < WORTH) notes.length = 0
       else this.hushFrom = Math.max(this.hushFrom, notes[0].time - HARP_LEAD)
+      this.drums = notes.length ? this.drums.filter(n => n.time >= notes[0].time) : []
     }
     this.playing = this.notes.length > 0
   }
@@ -171,9 +165,7 @@ export class HarpTurn {
   /** The stroke sounding at `t`, or the last one before it. */
   strokeBefore(t: number): number {
     if (!this.playing) return -1
-    let i = -1
-    while (i + 1 < this.notes.length && this.notes[i + 1].time <= t) i++
-    return i
+    return upcoming(this.notes, t) - 1
   }
 
   get from() { return this.scheduled && this.playing ? this.came : this.stay?.from ?? NaN }
@@ -263,6 +255,8 @@ export class HarpHeld {
   readonly pair = [this.hands.L, this.hands.R]
   readonly mark
   held = false
+  time = NaN
+  private previous = NaN
   // Keep the original right-hand grip available to existing callers.
   get at() { return this.hands.R.at }
   get along() { return this.hands.R.along }
@@ -285,7 +279,9 @@ export class HarpHeld {
     }
   }
 
-  prepare(t: number) {
+  prepare(clock: number) {
+    const t = this.time = contactTime(this.turn.notes, this.previous, clock)
+    this.previous = clock
     for (const m of this.pair) harpGesture(this.turn, HARP_REACH, t, m.gesture, m.side)
     const { L, R } = this.hands
     const body = R.gesture

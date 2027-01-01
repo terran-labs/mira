@@ -9,7 +9,6 @@ import { setDayClock } from '../../src/world/sky/dayCycle'
 import { DRUM, drumFeet } from '../../src/world/yetiCamp/drumSite'
 import { campX, campZ, drumShape } from '../../src/world/yetiCamp/drumShape'
 import { createIceHarp } from '../../src/world/yetiCamp/iceHarp'
-import { HarpAnswer } from '../../src/world/yetiCamp/life/harpAnswer'
 import { harpWorld } from './harpWorld'
 
 afterEach(() => {
@@ -113,7 +112,7 @@ describe('Yeti Grounded Tribal Powwow Drum (#1669)', () => {
 })
 
 describe('Yeti Ice Harp active-player glow gating & campfire jam-session proximity (#1670)', () => {
-  it('emits zero crystal glow and zero frost shimmer when unmanned (even if vehicles/horns trigger answers), and lights up only when a Yeti actively strikes', () => {
+  it('emits zero crystal glow and zero frost shimmer when unmanned, and lights up only when a Yeti actively strikes', () => {
     const { data, sampler, plants } = harpWorld(526290)
     const camera = new THREE.PerspectiveCamera()
     const game = { scene: new THREE.Scene(), camera, add() {}, remove() {} } as unknown as Parameters<typeof createGlacialResidents>[0]['game']
@@ -129,17 +128,10 @@ describe('Yeti Ice Harp active-player glow gating & campfire jam-session proximi
       const eye = new THREE.Vector3(site.x + 4, site.y + 1.8, site.z + 4)
       camera.position.copy(eye)
 
-      // 1. Unmanned harp (no Yeti playing): even if a horn/vehicle creates HarpAnswer notes, glow and frost stay strictly zero.
-      const answer = new HarpAnswer(site, data.size)
-      answer.update(now, [], false)
-      answer.horn({ x: site.x, y: site.y, z: site.z })
-      answer.update(now + .5, [], false)
-      answer.update(now + 1.0, [], false)
-      expect(answer.notes.length).toBeGreaterThan(0)
-
+      // Nobody is playing.
       family.update(frame += 100)
       expect(family.harp!.turn.playing).toBe(false)
-      harp.update(now + 1.0, eye, family.harp!, answer.notes)
+      harp.update(now + 1.0, eye, family.harp!)
       expect(harp.glow.active).toBe(0)
       expect(harp.glow.blades).toEqual([0, 0, 0, 0, 0])
       expect(harp.glow.frost).toBe(0)
@@ -165,7 +157,7 @@ describe('Yeti Ice Harp active-player glow gating & campfire jam-session proximi
       now = stay!.to + 5
       family.update(frame += 100)
       expect(family.harp!.turn.playing).toBe(false)
-      harp.update(now, eye, family.harp!, answer.notes)
+      harp.update(now, eye, family.harp!)
       expect(harp.glow.active).toBe(0)
       expect(harp.glow.blades).toEqual([0, 0, 0, 0, 0])
       expect(harp.glow.frost).toBe(0)

@@ -28,9 +28,6 @@ import { harpStage, type HarpPart } from '../../audio/song/harpStage'
 import { createDrum, drumSteps } from './ceremonialDrum'
 import { createIceHarp } from './iceHarp'
 import { harpTuning } from './life/harpTune'
-import { HarpAnswer } from './life/harpAnswer'
-import { onWildlifeHorn } from '../creatureSounds'
-import { worldVehicles } from '../people'
 import { hideGathering, showGathering } from './gathering'
 import { createYetiSpeechCue, createYetiSpeechEmitter, yetiGlyph } from './language'
 import { campObjectSteps, createCampObjects } from './objects'
@@ -203,10 +200,9 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   game.add?.(warm, 'Yeti camp warm-up')
 
   const quiet = createYetiSpeechCue()
-  const silence: HarpPart['notes'] = []
-  const tune: HarpPart | undefined = harpSite && { x: harpSite.x, y: harpSite.y, z: harpSite.z, hz: harpTuning(seed).hz, notes: silence }
-  // With nobody at it, it answers the vehicles that roll past and their horns.
-  const answer = harpSite && new HarpAnswer(harpSite, size), deaf = answer && onWildlifeHorn(at => answer.horn(at))
+  const tune: HarpPart | undefined = harpSite && {
+    x: harpSite.x, y: harpSite.y + 1.34, z: harpSite.z, hz: harpTuning(seed).hz, notes: [], time: NaN,
+  }
   const hideHarp = () => {
     drum?.quiet()
     if (harp) harp.root.visible = false
@@ -307,16 +303,16 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
     const shown = family.shownSeconds
     const state = family.gatheringState
     drum?.update(seconds, game.camera, !game.isPaused && family.group.visible && (state === 'present' || !!family.drum?.scheduled))
-    if (harp && family.harp) {
+    if (harp && family.harp && tune) {
       harp.root.visible = true
-      const { turn } = family.harp
-      const clock = turn.scheduled || !Number.isFinite(shown) ? room : shown
-      const taken = turn.scheduled || turn.playing
-      if (!game.isPaused) answer!.update(clock, worldVehicles(), taken)
-      // Visual blade lighting and frost shimmer are strictly gated on an active Yeti player (#1670).
-      harp.update(clock, eye, family.harp)
-      tune!.notes = game.isPaused ? silence : taken ? turn.notes : answer!.notes
-      harpStage.part = tune
+      const player = family.harp
+      const clock = player.held ? player.time : room
+      harp.update(clock, eye, player)
+      if (!game.isPaused && family.group.visible && state === 'present' && harp.playing) {
+        tune.time = clock
+        tune.notes = player.turn.notes
+        harpStage.part = tune
+      } else if (harpStage.part === tune) harpStage.part = undefined
     }
     if (game.isPaused || !Number.isFinite(shown) || !family.group.visible || state === 'hidden') {
       hideGathering(frame)
@@ -348,7 +344,6 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
     dispose() {
       if (disposed) return
       disposed = true
-      deaf?.()
       if (caveVillageWork) {
         try { caveVillageWork.return(null) } catch { /* ignore */ }
         caveVillageWork = null

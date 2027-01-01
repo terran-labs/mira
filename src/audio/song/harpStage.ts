@@ -1,17 +1,14 @@
-/** The ice harp that is being played near by, if one is (#1437). The camp writes it each frame it is in view, and the
- * mixer reads it. Plain numbers on the room's clock, so it is there whether or not sound is on. */
+import type { Contact } from './duet'
+
+/** Each instrument publishes the score and the exact pose it just drew.
+ * Without a held, visible mallet there is no part on the stage. */
 export interface HarpPart {
   x: number; y: number; z: number
-  /** The pitch of each blade. */
   hz: readonly number[]
-  /** The strokes of this piece, or what it answers a passer-by. Empty while it is silent. */
-  notes: readonly { time: number; blade: number; force: number }[]
+  notes: readonly Contact[]
+  time: number
 }
 
-/** Seconds in which a blade's own note falls by 60 dB. */
-export const BLADE_RINGS = 3.6
-
-interface Stage { part?: HarpPart; cancelPending?: () => void }
+interface Stage { part?: HarpPart }
 export const harpStage: Stage = {}
-/** Separate location and schedule. The drum uses one pitch from the same tuning. */
 export const drumStage: Stage = {}

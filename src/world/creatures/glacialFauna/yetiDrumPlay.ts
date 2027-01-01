@@ -1,5 +1,6 @@
 import { Vector3 } from 'three/webgpu'
 import { drumPhrase, DRUM_OPENING, DRUM_PULSE } from '../../../audio/song/drumVoice'
+import { contactTime, upcoming, type DrumStroke as Stroke } from '../../../audio/song/duet'
 import { drumStage, type HarpPart } from '../../../audio/song/harpStage'
 import { DRUM, drumSite } from '../../yetiCamp/drumSite'
 import { harpTuning } from '../../yetiCamp/life/harpTune'
@@ -11,7 +12,6 @@ import type { YetiGathering } from './yetiLife'
 import type { YetiSkeleton } from './yetiSkeleton'
 
 export interface DrumHit { time: number; hand: 'L' | 'R'; force?: number }
-type Stroke = Required<DrumHit> & { blade: 0 }
 const READY = .28
 const LAID = new Vector3(0, .101, -1).normalize()
 
@@ -23,17 +23,6 @@ function mallet(side: -1 | 1) {
   }
 }
 type Mallet = ReturnType<typeof mallet>
-
-/** First stroke strictly after t. A seek or redraw gives the same pose as a continuous take. */
-function upcoming(notes: readonly Stroke[], t: number) {
-  let lo = 0, hi = notes.length
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1
-    if (notes[mid].time <= t) lo = mid + 1
-    else hi = mid
-  }
-  return lo
-}
 
 function swing(m: Mallet, t: number, window: number) {
   const { gesture: g, notes, side } = m
@@ -52,7 +41,9 @@ function swing(m: Mallet, t: number, window: number) {
   const up = smooth(window, 1.75, 2.44)
   // Target the felt centre, then work back along the shaft to the palm.
   g.along.set(-side * .68, -.52 + 1.32 * lift, -1).normalize()
-  g.grip.set(side * .12, DRUM.head + DRUM.felt + .84 * lift, .12 + .23 * lift)
+  // Carry a rim stroke out toward the stitching while the felt is up.
+  const rim = (previous?.blade ?? 0) * (1 - rise) + (next?.blade ?? 0) * (1 - fall)
+  g.grip.set(side * (.12 + .32 * rim), DRUM.head + DRUM.felt + .84 * lift, .12 + .23 * lift)
   g.grip.addScaledVector(g.along, -DRUM.shaft).lerp(m.rest, 1 - up)
   g.along.lerp(LAID, 1 - up).normalize()
   g.grip.y += .13 * (1 - g.arm) + .45 * up * (1 - up)
@@ -63,8 +54,7 @@ export class DrumPlay {
   readonly part: Omit<HarpPart, 'notes'> & { notes: readonly Stroke[] }
   readonly hands = { L: mallet(-1), R: mallet(1) }
   private readonly mallets = [this.hands.L, this.hands.R]
-  private readonly pulse: number
-  private readonly phase: number
+  private previous = NaN
   private start = NaN
   private film?: number
   private directed = false
@@ -81,9 +71,8 @@ export class DrumPlay {
   constructor(plan: YetiGathering, ground: Ground) {
     this.site = drumSite(plan, ground)
     const tuning = harpTuning(plan.seed)
-    this.pulse = tuning.beat / 2
-    this.phase = plan.phase
-    this.part = { ...this.site, hz: [tuning.hz[tuning.hz.length - 1] / 4], notes: [] }
+    const bass = tuning.hz[tuning.hz.length - 1] / 4
+    this.part = { ...this.site, y: this.site.y + DRUM.head, hz: [bass, bass * 1.5], notes: [], time: NaN }
     this.reset()
   }
 
@@ -93,7 +82,8 @@ export class DrumPlay {
   }
 
   private score(notes: Stroke[]) {
-    if (drumStage.part === this.part) drumStage.cancelPending?.()
+    if (drumStage.part === this.part) drumStage.part = undefined
+    this.previous = NaN
     this.part.notes = notes
     this.hands.L.notes = notes.filter(n => n.hand === 'L')
     this.hands.R.notes = notes.filter(n => n.hand === 'R')
@@ -138,16 +128,17 @@ export class DrumPlay {
     this.strength = 0
   }
 
-  prepare(t: number, pose: CreaturePose, look: YetiLook, walks: boolean) {
+  prepare(clock: number, pose: CreaturePose, look: YetiLook, walks: boolean, accompaniment?: Stroke[]) {
     if (!this.directed) {
-      const period = this.pulse * 64
-      const start = this.film ?? Math.floor((t + this.phase + 3) / period) * period - this.phase
-      if (this.start !== start) {
-        this.start = start
-        const phrase = drumPhrase(start, this.film === undefined ? this.pulse : DRUM_PULSE)
-        this.score(phrase.map((note, i) => ({
-          ...note, blade: 0, hand: i < DRUM_OPENING || (i - DRUM_OPENING) % 2 ? 'R' : 'L',
-        })))
+      if (this.film !== undefined) {
+        if (this.start !== this.film) {
+          this.start = this.film
+          this.score(drumPhrase(this.start, DRUM_PULSE).map((note, i) => ({
+            ...note, blade: 0, hand: i < DRUM_OPENING || (i - DRUM_OPENING) % 2 ? 'R' : 'L',
+          })))
+        }
+      } else if (accompaniment !== this.part.notes) {
+        if (accompaniment || this.part.notes.length) this.score(accompaniment ?? [])
       }
     }
     const { site, hands: { L, R } } = this
@@ -156,6 +147,8 @@ export class DrumPlay {
     const dx = site.x - pose.x, dz = site.z - pose.z
     if (pose.moving || Math.abs(dx * site.hx + dz * site.hz - 1.747) > .08 ||
         Math.abs(dx * site.hz - dz * site.hx - .120) > .08) return
+    const t = this.part.time = contactTime(notes, this.previous, clock)
+    this.previous = clock
     const window = Math.min(t - notes[0].time + 3, notes[notes.length - 1].time + 3 - t,
       walks && !this.directed ? Math.min(pose.since, pose.until) : Infinity)
     if (!(window > 0)) return

@@ -623,7 +623,8 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     eased?.begin(now, tune && harp!.playing ? 'harp' : 'camp')
     if (one.index === DRUM.player && drum && (drum.scheduled || (seated && !one.trip))) {
       // Film frames sample the exact room clock, independent of the family's eased walk clock.
-      drum.prepare(drum.scheduled ? voiceTime : shown, pose, look, one.member.legs.length > 0)
+      drum.prepare(drum.scheduled ? voiceTime : shown, pose, look, one.member.legs.length > 0,
+        harp?.playing && !harp.scheduled ? harp.drums : undefined)
     }
     y.posture(pose, one.member, look, one.ground)
     if (tune && look.cue) {
