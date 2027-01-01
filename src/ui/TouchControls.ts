@@ -203,6 +203,7 @@ export class TouchControls {
   private throttleButtons: HTMLElement[] = []
   private allButtons: HTMLElement[] = []
   private specialButton?: HTMLElement
+  private runButton?: HTMLElement
   private waveButton?: HTMLElement
   private flipButton?: HTMLElement
   private brakesButton?: HTMLElement
@@ -238,7 +239,7 @@ export class TouchControls {
     this.setUsing(watchTouchInUse(window, device, () => input.typing, inUse => { this.setUsing(inUse); this.enabled = this.active }, this.abort.signal))
     // Every thumb button is the shared glass button (liquid-glass, shell.css), round; this file
     // and touch-stick.css set only its size, place and states.
-    this.element.innerHTML = `<div class="touch-stick touch-float" aria-hidden="true"><span class="touch-knob"></span></div><div class="touch-stick-hint" hidden><span class="touch-stick-ghost"><span></span></span><span class="touch-stick-label">Drag on the left to drive</span></div><div class="touch-actions"><button type="button" class="liquid-glass glass-round" data-action="throttleUp" hidden>THR +</button><button type="button" class="liquid-glass glass-round" data-action="throttleDown" hidden>THR −</button><button type="button" class="liquid-glass glass-round" data-action="special" aria-pressed="false">WINGS</button><button type="button" class="liquid-glass glass-round" data-action="brakes">BRAKE</button><button type="button" class="liquid-glass glass-round" data-action="wave" hidden>WAVE</button><button type="button" class="liquid-glass glass-round" data-action="flip" aria-label="Flip upright" hidden>FLIP</button><button type="button" class="liquid-glass glass-round" data-action="zorb" aria-pressed="false">ZORB</button><button type="button" class="liquid-glass glass-round" data-action="letOut" hidden>LET OUT</button><button type="button" class="liquid-glass glass-round" data-action="letGo" hidden>LET GO</button><button type="button" class="liquid-glass glass-round touch-fire" data-action="fire">TAG</button></div><div class="touch-cancel" aria-hidden="true"><span>Cancel</span></div>`
+    this.element.innerHTML = `<div class="touch-stick touch-float" aria-hidden="true"><span class="touch-knob"></span></div><div class="touch-stick-hint" hidden><span class="touch-stick-ghost"><span></span></span><span class="touch-stick-label">Drag on the left to drive</span></div><div class="touch-actions"><button type="button" class="liquid-glass glass-round" data-action="throttleUp" hidden>THR +</button><button type="button" class="liquid-glass glass-round" data-action="throttleDown" hidden>THR −</button><button type="button" class="liquid-glass glass-round" data-action="special" aria-pressed="false">WINGS</button><button type="button" class="liquid-glass glass-round" data-action="brakes">BRAKE</button><button type="button" class="liquid-glass glass-round" data-action="run" aria-pressed="false" aria-label="Hold to run or double-tap to lock run mode. Tap again to unlock." hidden>RUN</button><button type="button" class="liquid-glass glass-round" data-action="wave" hidden>WAVE</button><button type="button" class="liquid-glass glass-round" data-action="flip" aria-label="Flip upright" hidden>FLIP</button><button type="button" class="liquid-glass glass-round" data-action="zorb" aria-pressed="false">ZORB</button><button type="button" class="liquid-glass glass-round" data-action="letOut" hidden>LET OUT</button><button type="button" class="liquid-glass glass-round" data-action="letGo" hidden>LET GO</button><button type="button" class="liquid-glass glass-round touch-fire" data-action="fire">TAG</button></div><div class="touch-cancel" aria-hidden="true"><span>Cancel</span></div>`
     parent.append(this.element)
     // Read every frame by update(): held once, as the markup above is built once.
     this.cordButtons = [...this.element.querySelectorAll<HTMLElement>('[data-action="letOut"], [data-action="letGo"]')]
@@ -248,6 +249,7 @@ export class TouchControls {
     this.zorbButton = this.element.querySelector<HTMLElement>('[data-action="zorb"]') ?? undefined
     this.waveButton = this.element.querySelector<HTMLElement>('[data-action="wave"]') ?? undefined
     this.flipButton = this.element.querySelector<HTMLElement>('[data-action="flip"]') ?? undefined
+    this.runButton = this.element.querySelector<HTMLElement>('[data-action="run"]') ?? undefined
     this.brakesButton = this.element.querySelector<HTMLElement>('[data-action="brakes"]') ?? undefined
     this.actionsEl = this.element.querySelector<HTMLElement>('.touch-actions') ?? undefined
     this.stickLabel = this.element.querySelector<HTMLElement>('.touch-stick-label') ?? undefined
@@ -270,7 +272,7 @@ export class TouchControls {
     this.aim(signal)
     this.tagButton(signal)
     for (const button of this.element.querySelectorAll<HTMLButtonElement>('button:not([data-action="fire"])')) {
-      const action = button.dataset.action as 'brakes' | 'special' | 'throttleUp' | 'throttleDown' | 'zorb' | 'letOut' | 'letGo' | 'flip' | 'wave'
+      const action = button.dataset.action as 'brakes' | 'special' | 'throttleUp' | 'throttleDown' | 'zorb' | 'letOut' | 'letGo' | 'flip' | 'wave' | 'run'
       if (action === 'throttleUp' || action === 'throttleDown') {
         const reset = bindThrottleButton(button, input, action === 'throttleUp' ? 1 : -1, () => this.active, down => {
           if (down) this.thrust.add(action)
@@ -284,9 +286,13 @@ export class TouchControls {
       }
       const pointers = new Set<number>()
       let held = false
-      const release = () => {
+      const release = (tapAt?: number) => {
         const wasHeld = held
         held = false
+        if (action === 'run' && wasHeld) {
+          input.reyRun.release('touch', tapAt)
+          pressed(button, input.reyRun.latched)
+        }
         // The Cyber's THRUST is held: letting go stops the thrusters (Space's own release does the same, Cyber.fixedUpdate).
         if (action === 'special' && this.kind === 'cyber' && wasHeld) input.state.special = false
         for (const id of pointers) {
@@ -308,7 +314,8 @@ export class TouchControls {
         pointers.add(event.pointerId)
         if (!first) return
         held = true
-        if (action === 'special' && this.kind === 'rey') input.external.z = -1
+        if (action === 'run') input.reyRun.press('touch', event.timeStamp)
+        else if (action === 'special' && this.kind === 'rey') input.external.z = -1
         else if (action === 'special') input.pressSpecial()
         // The Z slot toggles the board for Rey and the ball for everyone else.
         else if (action === 'zorb') input.toggleZorb()
@@ -324,7 +331,7 @@ export class TouchControls {
       for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
         button.addEventListener(name, (event) => {
           if (!pointers.delete(event.pointerId)) return
-          if (!pointers.size) release()
+          if (!pointers.size) release(name === 'pointerup' ? event.timeStamp : undefined)
         }, { signal })
       }
     }
@@ -660,6 +667,7 @@ export class TouchControls {
     // The thumb grid's shape (touch-stick.css), and how many columns it has, so the gear's own
     // buttons (src/ui/gear/gear.css) line up as the next column out.
     this.element.dataset.vehicle = kind
+    if (this.runButton) this.runButton.hidden = kind !== 'rey'
     this.element.toggleAttribute('data-trim', hasTrim)
     document.documentElement.style.setProperty('--thumb-columns', hasTrim || kind === 'rey' ? '3' : '2')
     const hideThrottle = kind !== 'jet' && !isOmega && !isCyberYaw && !this.hoverSubActive
@@ -795,6 +803,7 @@ export class TouchControls {
     }
     // Inside the Zorb the vehicle's Space mode is stowed, so the button shows it off; it is the ball's HOP (issue 527).
     const state = this.input.state
+    if (this.kind === 'rey') pressed(this.runButton, this.input.reyRun.latched)
     const specialOn = this.kind === 'rey' ? state.z < -.25 : (this.kind === 'hovercraft' ? this.hoverSubActive : state.special) && !state.zorb
     if (specialOn !== this.lastSpecialPressed) {
       this.lastSpecialPressed = specialOn
@@ -858,6 +867,7 @@ export class TouchControls {
   private reset(): void {
     this.setJetThrottleLatch(null)
     for (const reset of this.resetters) reset()
+    if (this.runButton) pressed(this.runButton, this.input.reyRun.latched)
   }
   dispose(): void {
     this.reset()
