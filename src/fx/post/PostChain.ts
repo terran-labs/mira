@@ -100,7 +100,7 @@ import { liquidDaylight } from '../../world/water/daylight'
 import { waterClarity } from '../../world/water/params'
 import { waterTime } from '../../world/water/seaWaves'
 import { waterHalfWeight } from '../../world/water/sideOfSurface'
-import { seaShieldDistanceNode, seaShieldOpen, seaShieldOpenSoft } from '../../world/water/seaShield'
+import { seaShieldDistanceNode, seaShieldOpen, seaShieldOpenSoft, standingWaveDistanceNode } from '../../world/water/seaShield'
 import { flatFromDrawn, inlandAirStop } from '../../world/weather/waterLevelMap'
 import { skyBankFactor, skyBankSeaLift, unifiedFogOn } from '../../world/weather/unifiedFog'
 import { cloudShade } from '../../world/weather/cloudShadow'
@@ -108,7 +108,7 @@ import { mistMatch, type MistMatch } from '../../world/weather/mistLayer'
 import { sharedTurnKey } from '../../world/weather/weatherStateNodes'
 import { FroxelFogNode } from './froxelFog'
 import { froxelBeamsCross, hasFreshFroxelLamps, setFroxelBeamShare, setFroxelLampsActive, setFroxelVolumeEnabled } from './froxelLamps'
-import { froxelGrid } from './froxelGrid'
+import { FROXEL_FAR, froxelGrid } from './froxelGrid'
 import { REFERENCE_HEIGHT, evalPostWaterSurface, lensCoverNow, meniscusProfile, postWaterMedium, screenMedium, waterMeniscusBlur, waterMeniscusWidth } from '../../world/water/drawnSurface'
 import type { CloudInputs } from '../../world/Environment'
 import type { TerrainShade } from '../../world/weather/terrainShade'
@@ -3002,6 +3002,11 @@ export class PostChain {
           // Inland water stops it the same way, by the water level behind the pixel (#631); a sea or dry
           // cell never shortens the path, so the sea's stop is exactly #612's.
           const distance = min(min(ctx.dist, seaShieldDistanceNode(u.camPos.y, ctx.ray.y)), inlandAirStop(u.camPos, ctx.ray, ctx.dist)).toVar()
+          // A wave above the sea's limb is not on that ball: the air behind it must not be laid on it (#1990).
+          if (backdrop) If(ctx.behindWater.lessThan(0.999), () => {
+            const reach = min(distance, FROXEL_FAR)
+            distance.assign(mix(min(reach, standingWaveDistanceNode(u.camPos.y, ctx.ray.y)), reach, ctx.behindWater))
+          })
           const dry = ctx.vis
           if (froxelSun) {
             // Material fog already accounts for the scene's base extinction.

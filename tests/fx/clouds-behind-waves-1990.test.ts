@@ -6,6 +6,7 @@ import { CloudBackdrop } from '../../src/fx/post/CloudBackdrop'
 import { coverAlpha, seenThroughWater, withoutWater } from '../../src/fx/post/behindWater'
 import { ANIMAL_MARK } from '../../src/fx/post/animalHistory'
 import { WATER_MARK } from '../../src/world/water/refraction'
+import { SEA_SHIELD_NONE, seaShieldDistance, standingWaveDistance } from '../../src/world/water/seaShield'
 
 it('lets a cloud show behind water only by the light the sheets before it let through', () => {
   for (const covers of [[], [1], [0.3], [0.3, 0.5], [0.9, 0.2, 0.4]]) {
@@ -65,4 +66,21 @@ it('marks the cover of water alone, in the scene pass alone, and gives every mat
     beauty.dispose()
     for (const thing of things) { thing.geometry.dispose(); thing.material.dispose() }
   }
+})
+
+it('carries the distance to the sea on over the limb without a step, nearer the higher a wave stands', () => {
+  const level = 0, invR = 1 / 2000
+  for (const camY of [1, 3, 12]) {
+    const dip = -Math.sqrt(camY * (2 * 2000 + camY)) / (2000 + camY)
+    const ball = seaShieldDistance(camY, dip - 1e-7, level, invR), wave = standingWaveDistance(camY, dip, level, invR)
+    expect(Math.abs(wave - ball) / ball).toBeLessThan(0.03)
+    let last = wave
+    for (const up of [0.02, 0.1, 0.4]) {
+      const next = standingWaveDistance(camY, up, level, invR)
+      expect(next).toBeLessThanOrEqual(last)
+      last = next
+    }
+  }
+  expect(standingWaveDistance(3, 0.1, null, invR)).toBe(SEA_SHIELD_NONE)
+  expect(standingWaveDistance(-2, 0.1, level, invR)).toBe(SEA_SHIELD_NONE)
 })
