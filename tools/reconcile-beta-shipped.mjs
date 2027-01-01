@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
+import { staleClosedLabels } from '../.github/scripts/issue-hygiene.mjs'
 import { ancestors, applyLabels, assertCurrent, byNumber, coverage, gh, git, history, labelChange,
   links, openPRs, readIssue, shaOf, write } from './lib/pr-pipeline.mjs'
 
@@ -11,7 +12,8 @@ const stale = ['stage:built', 'stage:suite-running', 'stage:suite-failed', 'stag
 
 export function shippedLabels(issue) {
   if (issue.pull_request) throw Error('Expected a linked issue')
-  return labelChange(issue, stale, issue.state === 'open' ? ['stage:on-beta'] : [])
+  if (issue.state === 'closed') return labelChange(issue, staleClosedLabels(issue.labels ?? []), [])
+  return labelChange(issue, stale, ['stage:on-beta'])
 }
 
 export function reconcile(prs, shipped, beta, version) {

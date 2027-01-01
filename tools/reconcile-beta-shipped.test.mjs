@@ -30,6 +30,12 @@ test('linked issues stay open for operator review, preserving unrelated labels',
   assert.throws(() => shippedLabels({ ...issue, pull_request: {} }))
 })
 
+test('closed issues lose all pipeline stages and acceptance but keep unrelated labels', () => {
+  const stale = ['stage:built', 'stage:suite-passed', 'stage:on-beta', 'stage:future', 'coordinator:accepted', 'factory:ready']
+  const labels = [...stale.map(name => ({ name })), 'bug', 'coordinator:other', 'backstage:built']
+  assert.deepEqual(shippedLabels({ number: 4, state: 'closed', labels }), { number: 4, remove: stale, add: [] })
+})
+
 test('protected lanes, active heads and bases, unknown issues and unmerged branches survive', () => {
   const names = ['main', 'beta', 'issue-media', 'feat/no-issue', 'feat/4-parent', 'feat/1-head',
     ...['release', 'cinema', 'film', 'study', 'exp', 'probe', 'playtest'].map(lane => lane + '/3-name'),
