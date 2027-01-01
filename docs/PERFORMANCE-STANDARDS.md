@@ -607,7 +607,7 @@ distance: plants, vehicles, creatures, structures, terrain and effects.
   switch.
 - **The graphics level moves the distances, never the mechanism.** Reaches scale with its detail
   share.
-- **Solid kinds get no screen mask on phones by default** until a device run shows what it costs.
+- **Solid kinds normally skip the screen mask on phones.** Tropic cascade ferns use their masked edge draw while changing shape. A settled fern inside the edge stays in the solid draw.
   A mask discards pixels, which gives up some of the hidden surface removal a phone's GPU does
   for free. Plants with leaf cutouts already discard. Each kind needs its own run.
 - **Fire's lava stones were timed and stay without the mask on phones** (#1015, 26 December

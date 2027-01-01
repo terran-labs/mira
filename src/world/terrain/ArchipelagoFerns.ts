@@ -8,7 +8,7 @@ import { applyCurve, markStaticCurveTree } from '../curve'
 import { lodDitherKeep } from '../lod/lodFadeNode'
 import { LodRing } from '../lod/lodRing'
 import { LodSlots } from '../lod/lodInstances'
-import { lodEdge, LodField, lodViewFactor, registerLodKind, solidMask } from '../lod/lodTransitions'
+import { lodEdge, LodField, lodViewFactor, plantHandover, registerLodKind } from '../lod/lodTransitions'
 import { freezeMatrix } from '../staticMatrix'
 import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 import { buildFernGeometry, FERN_LEVELS } from './cascadeFronds'
@@ -101,7 +101,7 @@ export class ArchipelagoFerns implements System {
   private readonly beds: THREE.InstancedMesh[][] = []
   private caster = -1
   private field = new LodField(FERN_LOD, 0)
-  /** Whether the fronds hand over through a screen mask; set with the material (`solidMask`). */
+  /** Changing fronds share the masked outer draw. */
   private masked = false
   private readonly ring = new LodRing()
   private readonly shadows = new PlantShadows(this.group, FERN_SHADOWS)
@@ -181,7 +181,7 @@ export class ArchipelagoFerns implements System {
     // Every bank may be buried when somebody arrives. The beds are made all the same, so an undo builds nothing in view (#542).
     if (!plan.length) return
     const geometry = this.geometry ??= FERN_LEVELS.map(buildFernGeometry)
-    this.masked = solidMask(mobile)
+    this.masked = plantHandover()
     if (!this.material) {
       this.material = this.fernMaterial(mobile, false)
     } else if (mobile) {
