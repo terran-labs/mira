@@ -193,40 +193,45 @@ export function basilisk(root: T.Group, rider=false) {
       const legPhase = l.side*(l.fore ? -1 : 1)
       const lift = (1-legPhase*Math.cos(phase))*.5*run
       const step = -legPhase*swing
+      const reach=!l.fore && l.side>0 ? p.stretch : 0
+      let x=l.fore ? (l.foot.x+step*5+8.1*p.stretch-3.1*rest-1.7*p.scan)*(1-rise)+(16+step*3)*rise
+        : l.foot.x+step*10-11.7*reach
+      let y=l.fore ? lift*5+26*rise : lift*(5+8*rise)
+      let z=l.fore ? (l.foot.z+l.side*(5.5*rest-2.8*p.scan))*(1-rise)+8*l.side*rise
+        : l.foot.z+l.side*(6.1*rest-3*reach)
+      let wrist=l.fore ? -lift*.51*(1-rise)-.84*rise+.11*rest : .073*rest-lift*.51
+      let yaw=-l.side*(l.fore ? .87*rest : .96*rest+2.16*reach)
+      let pole=l.fore ? .92+.08*rise : .92, under=(l.fore ? .27 : .24)*rest
       if (curl) {
-        // On the outside, let one long hind foot drape over the rope.
-        // The sole crosses the high strand before the toes turn down.
+        // Fold from the splayed resting feet, including the knees and
+        // soles. The outside hind foot drapes over the high strand.
         const out=l.side===-side
         const hang=out && !l.fore
         const size=root.scale.x
         const px=l.fore ? (out ? 13 : 11) : (hang ? -1 : -2)
         const pz=l.side*(hang ? 23.6/size : l.fore ? out ? 11 : 4.2 : 2.4)
         const py=hang ? 5.3/size : 1.1+.62*Number(l.fore)
-        l.plant(l.foot.x+(px-l.foot.x)*curl,py*curl,l.foot.z+(pz-l.foot.z)*curl,
-          hang ? -.89*curl : 0,l.side*(hang ? -1.53 : .47)*curl,.86,hang ? -.84*curl : -.16*curl)
+        l.plant(x+(px-x)*curl,y+(py-y)*curl,z+(pz-z)*curl,
+          wrist+((hang ? -.89 : 0)-wrist)*curl,yaw+(l.side*(hang ? -1.53 : .47)-yaw)*curl,
+          pole+(.86-pole)*curl,under+((hang ? -.84 : -.16)-under)*curl)
       } else if (l.fore) {
-        const x=(l.foot.x+step*5+8.1*p.stretch-3.1*rest-1.7*p.scan)*(1-rise)+(16+step*3)*rise
-        const y=lift*5+26*rise
-        const z=(l.foot.z+l.side*(5.5*rest-2.8*p.scan))*(1-rise)+8*l.side*rise
-        const wrist=-lift*.51*(1-rise)-.84*rise
-        if (grip && contact && handling?.board) {
-          contact.grasp(l,x,y,z,wrist,grip)
-        } else if (ride) {
-          // From the posed shoulder, so the lower arm still reaches
-          // out over the rail while the upper arm lifts into the turn.
+        // The grip starts while the arms are still balancing. Reach
+        // from that pose, not from the feet of a walking lizard.
+        if (ride) {
           placeOf(l.arm,frame,shoulder)
-          const reach=l.side*(10.9-5*seated), lift=lean*l.side
-          l.plant(x+(shoulder.x+1.2-l.side*2+5*seated-x)*ride,
-            y+(shoulder.y+.6+4.4*lift-7*seated-y)*ride,z+(shoulder.z+reach-z)*ride,
-            wrist+(.25*lift-wrist)*ride,-1.44*l.side*ride,.52,1)
-        } else l.plant(x,y,z,wrist+.11*rest,-l.side*.87*rest,.92+.08*rise,.27*rest)
-      } else {
-        const reach=l.side>0 ? p.stretch : 0
-        const x=l.foot.x+step*10-11.7*reach
-        const z=l.foot.z+l.side*(6.1*rest-3*reach)
-        if (ride && contact) contact.stand(l,x,l.foot.z,ride,seated)
-        else l.plant(x,lift*(5+8*rise),z,.073*rest-lift*.51,-l.side*(.96*rest+2.16*reach),.92,.24*rest)
-      }
+          const lift=lean*l.side
+          x+=(shoulder.x+1.2-l.side*2+5*seated-x)*ride
+          y+=(shoulder.y+.6+4.4*lift-7*seated-y)*ride
+          z+=(shoulder.z+l.side*(10.9-5*seated)-z)*ride
+          wrist+=(.25*lift-wrist)*ride
+          yaw+=(-1.44*l.side-yaw)*ride
+          pole+=(.52-pole)*ride
+          under+=(1-under)*ride
+        }
+        if (grip && contact && handling?.board) contact.grasp(l,x,y,z,wrist,yaw,pole,under,grip)
+        else l.plant(x,y,z,wrist,yaw,pole,under)
+      } else if (ride && contact) contact.stand(l,x,l.foot.z,ride,seated)
+      else l.plant(x,y,z,wrist,yaw,pole,under)
     }
   }
   return { pose,jaw,frame,sculpt,tailTip:tail[tail.length-1] }
