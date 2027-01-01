@@ -656,16 +656,16 @@ export class Shell implements System {
         <button type="button" class="pause-photo liquid-glass" aria-label="Open Photo Camera" data-tip="Frame shots freely with the photo camera while paused (Shift+P)">${pauseIcon(PHOTO_CAM_ICON)}<span>Photo camera</span></button>
         <button type="button" class="pause-bugshot liquid-glass" data-shot-preview data-shot="bugshot" aria-label="Save a Bugshot with diagnostics" data-tip="Save a Bugshot with diagnostics (B copies to clipboard)">${pauseIcon(BUGSHOT_ICON)}<span>Bugshot</span></button>
         <button type="button" class="pause-ultrashot liquid-glass" data-shot-preview data-shot="ultrashot" aria-label="Save an Ultrashot">${pauseIcon(ULTRASHOT_ICON)}<span>Ultrashot</span></button>
-        <button type="button" class="pause-shot liquid-glass" data-shot-preview data-shot="shot" aria-label="Save a screenshot" aria-describedby="pause-shot-keys">${pauseIcon(SHOT_ICON)}<span>Screenshot <kbd class="keycap">S</kbd></span></button>
         <div class="pause-capture-status">
           <span class="pause-shot-hint" role="status" aria-live="polite" hidden></span>
           <span class="pause-shot-keys" id="pause-shot-keys" aria-hidden="true">S saves a screenshot. W, A, D or the arrows resume.</span>
         </div>
       </div>
       <div class="pause-utility">
-        <button type="button" class="pause-exit liquid-glass" aria-haspopup="dialog">${pauseIcon(LEAVE_WORLD_ICON)}<span>Exit world</span></button>
+        <button type="button" class="pause-exit liquid-glass" aria-label="Exit world" aria-haspopup="dialog">${pauseIcon(LEAVE_WORLD_ICON)}<span>Exit world</span></button>
         <button type="button" class="pause-about liquid-glass" aria-haspopup="dialog" aria-label="Help and controls">${pauseIcon(WELCOME_ICON)}<span>Help</span></button>
-        <button type="button" class="pause-switch liquid-glass" aria-haspopup="dialog">${pauseVehicleIcon()}<span>Switch Vehicles</span></button>
+        <button type="button" class="pause-switch liquid-glass" aria-label="Switch vehicles" aria-haspopup="dialog">${pauseVehicleIcon()}<span>Switch Vehicles</span></button>
+        <button type="button" class="pause-shot liquid-glass" data-shot-preview data-shot="shot" aria-label="Save a screenshot" aria-describedby="pause-shot-keys">${pauseIcon(SHOT_ICON)}<span>Screenshot <kbd class="keycap">S</kbd></span></button>
         <button type="button" class="pause-report liquid-glass" aria-haspopup="dialog" aria-label="Report a bug" data-tip="Report a bug">${pauseIcon(REPORT_ICON)}<span class="pause-long">Report a bug</span></button>
         <button type="button" class="pause-daydream liquid-glass" aria-label="Start Daydream" data-tip="Start Daydream">${pauseIcon(DAYDREAM_ICON)}<span class="pause-long">Daydream</span></button>
       </div>
