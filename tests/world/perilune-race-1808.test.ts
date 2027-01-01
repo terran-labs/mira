@@ -208,7 +208,7 @@ it('moves the only wheel support across the bridge gap and bumps a stationary Bu
   } finally { dispose(); h.world.free() }
 })
 
-it.each([[9.81,1],[9.81,-1],[1.62,1],[1.62,-1]])('crosses both moving decks at gravity %f in direction %i', (gravity,sign) => {
+it.each([[9.81,1,22],[9.81,-1,22],[1.62,1,16],[1.62,-1,16],[1.62,1,22],[1.62,-1,22]])('crosses both moving decks at gravity %f in direction %i at %i m/s', (gravity,sign,speed) => {
   const h = harness(gravity,false)
   const { race, dispose } = machines(h.world)
   try {
@@ -216,13 +216,13 @@ it.each([[9.81,1],[9.81,-1],[1.62,1],[1.62,-1]])('crosses both moving decks at g
     const mesh = roadMesh(roads)
     h.world.createCollider(RAPIER.ColliderDesc.trimesh(mesh.vertices,mesh.indices,RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES))
     Object.assign(h.terrain, { heightAt: () => -45, liquidHeightAt: () => -Infinity, liquidKindAt: () => null })
-    const speed = gravity < 2 ? 16 : 22, lead = 6
+    const lead = 6
     const edge = bridge.start+(sign > 0 ? 0 : bridge.count*bridge.length)
     const buggy = new MiraBuggy(h.game, h.terrain, new Vector3(crossing,1,edge-sign*lead))
     buggy.isLocal = false
     if (sign > 0) buggy.body.setRotation({x:0,y:1,z:0,w:0},true)
     h.world.step()
-    h.step(buggy, 80)
+    h.step(buggy, 150)
     buggy.body.setLinvel({x:0,y:0,z:sign*speed},true)
     const seq = buggy.teleportSeq
     const length = bridge.count*bridge.length
@@ -230,7 +230,6 @@ it.each([[9.81,1],[9.81,-1],[1.62,1],[1.62,-1]])('crosses both moving decks at g
       race.step(0,0,0,0,i*FIXED_DT-(lead+length/2)/speed)
       h.step(buggy)
       const p = buggy.body.translation()
-      if(i%20===0) console.log('cross',gravity,sign,i,p.x,p.y,p.z,buggy.wheelsGrounded)
       expect(p.y,JSON.stringify(p)).toBeGreaterThan(0)
       if ((p.z-edge)*sign > length+4 && buggy.wheelsGrounded >= 2) {
         expect(buggy.teleportSeq).toBe(seq)
