@@ -572,7 +572,10 @@ const MOTE_COUNT = 28
 /** The motes each person after the first brings to a gathering (#939), up to four people. */
 const MOTES_EACH = 14
 /** How much brighter the accent is at the top of a struck note (landmarkTune.ts), as a share of itself. */
-const NOTE_LIGHT = 0.9
+const NOTE_LIGHT = 2
+/** How much denser and larger the motes are at the top of a note: a strip at full white has no more light to show. */
+const NOTE_MOTE = 1.4
+const NOTE_SIZE = 0.6
 const BOLT_STEP = 100 / MOTE_COUNT
 
 const hermite = (x: THREE.Node<'float'>, lo: number | THREE.Node<'float'>, invSpan: number): THREE.Node<'float'> => {
@@ -659,6 +662,8 @@ export class Monument implements System {
   private readonly fxColor = uniform(new THREE.Color(0x48e8d8))
   /** The chorus as the motes show it: 1 alone, 2 to 4 with company. */
   private readonly company = uniform(1)
+  /** The struck note now sounding, 0 to 1, as the motes show it. Always 0 alone. */
+  private readonly note = uniform(0)
   /** The biome's accent before the landmark's answer brightens it (landmarkResonance.ts). */
   private readonly accent = new THREE.Color(0x48e8d8)
   private readonly lastCamera = { x: 0, y: 0, z: 0, set: false }
@@ -814,12 +819,12 @@ export class Monument implements System {
       })
       return c
     })()
-    const moteAlphaV = fade.mul(0.42).mul(clear).toVar()
+    const moteAlphaV = fade.mul(0.42).mul(clear).mul(this.note.mul(NOTE_MOTE).add(1)).toVar()
     const moteAlpha = moteAlphaV.toVarying('vMoteAlpha')
     // Broad and faint in a ring, so the motes run together into one soft light; collapse to zero area when effect or ambient alpha is zero.
     const effectOn = this.effect.greaterThan(0.001).select(float(1), float(0)).toVar()
     const ambientOn = moteAlphaV.greaterThan(0.001).select(effectOn, float(0)).toVar()
-    const sz = float(0.55).add(mSeed.z.mul(0.65)).mul(mix(float(1), float(2.6), this.ringMode)).mul(present).toVar()
+    const sz = float(0.55).add(mSeed.z.mul(0.65)).mul(mix(float(1), float(2.6), this.ringMode)).mul(present).mul(this.note.mul(NOTE_SIZE).add(1)).toVar()
     fxMat.scaleNode = vec2(sz.mul(ambientOn), sz.mul(ambientOn))
     if (sanctuaryOptics) {
       // Each billboard spans consecutive knots, projected onto the camera plane. Its ends
@@ -1963,6 +1968,7 @@ export class Monument implements System {
     // Each person brings some motes too: a line already at full white cannot show that it got brighter, least of all
     // on a phone. The sanctuary's pillar and bolt are drawn with the first 28 alone.
     this.company.value = 1 + (r.chorus - 1) * (1 - Math.min(1, this.pillar.value))
+    this.note.value = this.pillar.value || this.bolt.value ? 0 : Math.min(1, landmarkTune.glow)
     if (this.fxMesh) (this.fxMesh.geometry as THREE.InstancedBufferGeometry).instanceCount = MOTE_COUNT + (this.bolt.value ? 0 : MOTES_EACH * Math.ceil(this.company.value - 1))
     if (this.bolt.value) this.fxColor.value.lerp(this.skyWhite, this.bolt.value)
     if (this.pillar.value) this.fxColor.value.setHSL((visit.elapsed * 0.1) % 1, 0.85, 0.62).multiplyScalar(2)

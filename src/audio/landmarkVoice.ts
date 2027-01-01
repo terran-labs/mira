@@ -132,8 +132,10 @@ export function stoneImpulse(hz: number): Float32Array<ArrayBuffer> {
       y = x * s + y * c; x = next; shut *= open
     }
   }
-  partial(1, 0.8 * high, 0.45 * high, 0.014)
-  partial(2, 0.2 * high, 0.2 * high, 0.01)
+  // They open more slowly too: a high note that starts at once sounds like a message arriving.
+  const ease = 1 / (high * high)
+  partial(1, 0.8 * high, 0.45 * high, 0.014 * ease)
+  partial(2, 0.2 * high, 0.2 * high, 0.01 * ease)
   partial(3.93, 0.05 * high, 0.05, 0.004)
   // The knock: two tones of the block itself and a puff of grit, gone in a few hundredths of a second.
   partial(Math.max(1, 540 / hz) * 1.37, 0.17, 0.014, 0.0012)
