@@ -10,11 +10,9 @@ type EdgeMaterial = (() => T.Material) | T.Material
 /**
  * Opaque solids keep their early depth rejection. Only instances losing pixels
  * use the extra draw. Share vertex data, never the streams of packed instances.
- * Keep the extra meshes out of the scene and the covered warmup until play.
- *
- * That builds the masked shader in play, about a second after the reveal. An owner whose edges are in sight that
- * early hands over a material of its own instead, puts one edge mesh in its covered preparation and keeps the
- * material for as long as it lives: a rebuild then plants new meshes on the shader already built (#1477).
+ * By default the extra meshes stay out of the scene until play. A plant
+ * that can change shape at the landing includes prepare() in its covered
+ * draw. The ring still waits for confirmation before using the mask.
  * With gfx.lateShaders on, the entry asks for every ring's shader last under its cover (askEarly) and does not wait for it.
  */
 export class LodRing {
@@ -73,15 +71,20 @@ export class LodRing {
     if (game) this.ask(parent!, game)
   }
 
-  private ask(parent: T.Object3D, game: NonNullable<ReturnType<typeof lodWarmer>>): void {
+  /** One hidden draw per material, using the same meshes that will fade in play. */
+  prepare(parent: T.Object3D): T.Mesh[] {
     const warm = new Map<EdgeMaterial, T.Mesh>()
     for (const { mesh, make } of this.copies) {
       if (!this.materials.has(make)) this.materials.set(make, typeof make === 'function' ? make() : make)
       if (!warm.has(make)) warm.set(make, mesh)
       mesh.material = this.materials.get(make)!
-      parent.add(mesh)
+      if (mesh.parent !== parent) parent.add(mesh)
     }
-    this.cancel = game.warmHiddenMeshes([...warm.values()], () => { this.compiled = true })
+    return [...warm.values()]
+  }
+
+  private ask(parent: T.Object3D, game: NonNullable<ReturnType<typeof lodWarmer>>): void {
+    this.cancel = game.warmHiddenMeshes(this.prepare(parent), () => { this.compiled = true })
   }
 
   reset(): void {
