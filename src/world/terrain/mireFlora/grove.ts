@@ -7,7 +7,7 @@ import type { RAPIER } from '../../../core/physics'
 import { qualityBudget, qualityLevel, resolvedQualityProfile } from '../../../core/quality'
 import { LodRing } from '../../lod/lodRing'
 import { lodLevelMesh, placeLod, uploadLod, type LodLevelMesh } from '../../lod/lodInstances'
-import { LOD_REFERENCE_FOV, lodEdge, LodField, lodViewFactor, registerLodKind, solidMask } from '../../lod/lodTransitions'
+import { LOD_REFERENCE_FOV, lodEdge, LodField, lodViewFactor, plantHandover, registerLodKind } from '../../lod/lodTransitions'
 import {
   AstraFloraPhysics,
   cachedAstraChainShape,
@@ -161,7 +161,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
   const { sites, lobes, laid } = prepared
   const here: Water = (x, z) => level(x, z, sampler.data)
   const size = sampler.data.size
-  const masked = solidMask(resolvedQualityProfile() === 'mobile')
+  const masked = plantHandover()
   const own = claimSkin(kept, masked, laid.plants)
   const { atlas, skin, afloat, ring, batches, edges, warmMeshes } = own
   const all = [...batches.values()].flatMap(b => b.levels)
