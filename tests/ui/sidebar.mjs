@@ -8,7 +8,7 @@
 //   MIRA_URL=http://127.0.0.1:5173/ tools/heavy.sh node tests/ui/sidebar.mjs
 import '../../tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
 import { chromium, devices } from 'playwright-core'
-import { launchCoreBrowser } from '../../tools/lib/core-browser.mjs'
+import { coreChromeOptions, launchCoreBrowser } from '../../tools/lib/core-browser.mjs'
 import assert from 'node:assert/strict'
 
 const SECTIONS = ['game', 'players', 'world', 'build', 'performance', 'chat']
@@ -52,7 +52,7 @@ async function checkDrivingChat(page, tag) {
 
 for (const mode of ['desktop', 'phone']) {
   const touch = mode === 'phone'
-  const browser = await (touch ? launchCoreBrowser() : chromium.launch({ channel: 'chrome', headless: true }))
+  const browser = await (touch ? launchCoreBrowser() : chromium.launch(coreChromeOptions()))
   try {
     const page = await browser.newPage(touch ? devices['iPhone 14'] : { viewport: { width: 1440, height: 1000 } })
     const errors = []; page.on('pageerror', e => errors.push(e.message))
@@ -259,7 +259,7 @@ for (const mode of ['desktop', 'phone']) {
 // and altitude readouts, the gear column, the minimap.
 for (const [width, height] of [[1280, 800], [1440, 900], [1700, 1100]]) {
   const tag = `${width}x${height}`
-  const browser = await chromium.launch({ channel: 'chrome', headless: true })
+  const browser = await chromium.launch(coreChromeOptions())
   try {
     const page = await browser.newPage({ viewport: { width, height } })
     const errors = []; page.on('pageerror', e => errors.push(e.message))

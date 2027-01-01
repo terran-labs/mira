@@ -13,7 +13,7 @@
  *
  *   MIRA_URL=http://127.0.0.1:<port>/ node tools/vehicle-switch-cost.mjs [--levels=2,3] [--backends=webgpu,webgl] [--out=file.json]
  *
- * Run it inside one tools/heavy.sh job with its own dev server (tests/ui/README.md).
+ * Run as a Nexus capture. Solo jobs leave Chrome's graphics flags to this script.
  */
 import { chromium } from 'playwright-core'
 import { writeFile } from 'node:fs/promises'
@@ -42,12 +42,18 @@ try {
     await page.waitForFunction(() => !window.mira.game.scene.userData.playerVehicleCache?.pending, null, { timeout: 120000 }).catch(() => {})
     // Standing still, Auto off, and the level chosen in play as a player does.
     const veilStart = Date.now()
-    await page.evaluate(level => { mira.params.set('daydream.seconds', 0); mira.params.set('gfx.auto', false); mira.game.quality.setLevel(level) }, level)
+    const renderer = await page.evaluate(level => {
+      const adapter = mira.game.quality.getPerformanceSnapshot().environment.adapter
+      mira.params.set('daydream.seconds', 0)
+      mira.params.set('gfx.auto', false)
+      mira.game.quality.setLevel(level)
+      return adapter ?? 'not exposed'
+    }, level)
     // A level change still behind its veil leaves nothing drawn: every switch measured then is
     // meaningless, and the first frame after it builds the level's own pipelines. Fail instead.
     const lifted = await page.waitForFunction(level => mira.params.get('gfx.quality').value === level && !document.querySelector('.quality-change-veil') && !mira.shell.qualityVeil, level, { timeout: 120000 }).then(() => true, () => false)
     const veilMs = Date.now() - veilStart
-    console.log(`${backend} L${level}: quality change veil ${lifted ? `lifted after ${veilMs} ms` : 'still up after 120 s'}`)
+    console.log(`${backend} L${level}: quality change veil ${lifted ? `lifted after ${veilMs} ms` : 'still up after 120 s'}, renderer ${renderer}`)
     if (!lifted) { failures.push(`${backend} L${level}: the quality change veil did not lift within 120 s; no switch measured`); await page.close(); continue }
     await page.waitForTimeout(3000)
     // Every pipeline created, with what it is for (material, object and the chain above it).
@@ -107,15 +113,15 @@ try {
         const quiet = heaviest(readLongFrames(baseCursor).frames)
         return { from, to: mira.player.kind, swapMs: +swapMs.toFixed(1), pipelines, maxScriptMs: +(heavy?.callbackMs ?? 0).toFixed(1), spans,
           quietMaxScriptMs: +(quiet?.callbackMs ?? 0).toFixed(1), drawn, built: window.__switchBuilt.slice(),
-          orbitYawDeg, orbitPitchDeg,
+          orbitYawDeg, orbitPitchDeg, deviceLost: !!game.renderer._isDeviceLost,
           yawDeg: +(wrap(after[0] - before[0]) * 180 / Math.PI).toFixed(1), pitchDeg: +((after[1] - before[1]) * 180 / Math.PI).toFixed(1) }
       }, kind)
       // A switch is only measured if the game drew frames through it, the initial orbit moved away
       // from behind, and the vehicle swap handed the camera across smoothly without jumping.
-      const invalid = row.drawn < 5 ? 'invalid: page not drawing'
+      const invalid = row.drawn < 5 ? `invalid: page not drawing (renderer ${renderer}${row.deviceLost ? ', device lost' : ''})`
         : Math.abs(row.orbitYawDeg) + Math.abs(row.orbitPitchDeg) < 1 ? 'invalid: camera orbit did not move'
         : Math.abs(row.yawDeg) + Math.abs(row.pitchDeg) > 5 ? 'invalid: camera jumped on switch' : ''
-      const line = { ...setting, round, ...row, invalid }
+      const line = { ...setting, renderer, round, ...row, invalid }
       rows.push(line)
       if (invalid) failures.push(`${line.backend} L${line.level} ${round} ${line.from} -> ${line.to}: ${invalid} (${row.drawn} frames drawn, orbit ${row.orbitYawDeg}°/${row.orbitPitchDeg}°, swap jump ${row.yawDeg}°/${row.pitchDeg}°)`)
       console.log(`${line.backend} L${line.level} ${round} ${line.from} -> ${line.to}: ${invalid ? `${invalid}; ` : ''}pipelines ${line.pipelines}, frames drawn ${row.drawn}, swap ${line.swapMs} ms, worst script ${line.maxScriptMs} ms (quiet ${line.quietMaxScriptMs}) [${line.spans.join(', ')}], orbit ${line.orbitYawDeg}°/${row.orbitPitchDeg}°, swap jump ${line.yawDeg}°/${row.pitchDeg}°`)

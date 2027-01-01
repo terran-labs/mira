@@ -6,7 +6,7 @@
 //   node tests/ui/gear-wired.mjs      (game on MIRA_URL)
 import '../../tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
 import { chromium, devices } from 'playwright-core'
-import { launchCoreBrowser } from '../../tools/lib/core-browser.mjs'
+import { coreChromeOptions, launchCoreBrowser } from '../../tools/lib/core-browser.mjs'
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 const base = process.env.MIRA_URL ?? 'http://127.0.0.1:5198/'
@@ -18,7 +18,7 @@ const box = (page, selector) => page.evaluate((s) => { const e = document.queryS
 const apart = (a, b) => !a || !b || a.r <= b.x || b.r <= a.x || a.b <= b.y || b.b <= a.y
 
 {
-  const browser = await chromium.launch({ channel: 'chrome', headless: true })
+  const browser = await chromium.launch(coreChromeOptions())
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } })
     const errors = watch(page)

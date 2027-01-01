@@ -14,7 +14,7 @@
 //   tools/heavy.sh node tests/ui/tap-to-begin.mjs http://127.0.0.1:<port> [out dir]
 import '../../tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
 import { chromium } from 'playwright-core'
-import { coreBrowserName, launchCoreBrowser } from '../../tools/lib/core-browser.mjs'
+import { coreBrowserName, coreChromeOptions, launchCoreBrowser } from '../../tools/lib/core-browser.mjs'
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 
@@ -82,7 +82,7 @@ const cases = [
 const only = process.env.ONLY?.replace(/^webkit/, gestureEngine)
 const failures = [], report = []
 for (const c of cases.filter(c => !only || c.name.includes(only))) {
-  const browser = await (c.strict ? launchCoreBrowser() : chromium.launch({ channel: 'chrome', headless: true, args: c.args }))
+  const browser = await (c.strict ? launchCoreBrowser() : chromium.launch(coreChromeOptions(c.args)))
   const page = await browser.newPage({ viewport: c.view, hasTouch: c.touch, isMobile: c.touch && c.strict ? true : undefined, deviceScaleFactor: 2 })
   const errors = []; page.on('pageerror', e => errors.push(String(e)))
   if (c.strict) await page.addInitScript(strict)
