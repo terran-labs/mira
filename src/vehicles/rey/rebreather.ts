@@ -18,6 +18,7 @@ export class Rebreather {
   private readonly orientation = new T.Quaternion()
   private readonly outlet = new T.Vector3()
   private travel = 0
+  get mouthBlend(): number { return smoothstep(this.travel, .19, .82) }
   private puff = 0
   get seated(): boolean { return this.travel >= .82 }
 
@@ -59,9 +60,11 @@ export class Rebreather {
     const dt = Number.isFinite(p.dt) ? T.MathUtils.clamp(p.dt, 0, .1) : 0
     const depth = p.waterDepth ?? 0
     const need = p.swimming && (p.diving || depth > .62)
-    this.travel = p.reset ? Number(!!need) : T.MathUtils.clamp(this.travel + (need ? 1 : -1) * dt / .62, 0, 1)
+    const pre = p.rebreatherBlend ?? 0
+    const target = need ? 1 : Number.isFinite(pre) ? T.MathUtils.clamp(pre, 0, 1) : 0
+    this.travel = p.reset ? target : this.travel + T.MathUtils.clamp(target - this.travel, -dt / .62, dt / .62)
     if (!this.object.visible) return 0
-    const t = smoothstep(this.travel, .19, .82)
+    const t = this.mouthBlend
     const bow = 4 * t * (1 - t)
     const { head, torso } = rig
     // Both anchors in pelvis space, following the actual animated jaw.

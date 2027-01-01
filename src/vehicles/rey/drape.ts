@@ -380,7 +380,10 @@ export class ReyDrape {
       this.windTorso.set(0, 0, 0)
     }
 
-    const safeGather = bounded(gather, 0, 1)
+    // The collar spool owns retraction when fitted. The original suit
+    // shortens the same warp threads it gathers for a cabin transfer.
+    const approach = 'capeReel' in this.rig ? 0 : Math.max(p.capeRetract ?? 0, this.swimming)
+    const safeGather = bounded(Math.max(gather, approach), 0, 1)
     const safeTail = bounded(tailDeflection, -1.5, 1.5)
     const safeLift = bounded(tailLift, 0, 2)
     const loose = p.transferring ? 0 : (1 - safeGather) * (1 - board) * (1 - glide) * (1 - this.tow)

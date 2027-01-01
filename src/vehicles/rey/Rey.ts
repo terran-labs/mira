@@ -54,6 +54,7 @@ import type { ReyGroundContact } from './motion'
 import { LedgeCatch } from './ledge'
 import { Traversal } from './traversal'
 import { FootSteering } from './footSteering'
+import { entryTime, HighDive } from './highDive'
 import { ReyAttention } from './attention'
 import { ReySocial, type ReyGreetingCue, type ReyHearthSpec, type ReySocialSnapshot } from './social'
 import { reyDetailLevel } from './detail'
@@ -195,8 +196,18 @@ export class Rey extends Vehicle {
       (this.input.z > .25 && !(this.isLocal && this.game.input.reySwimming))
   }
   private readonly steering = new FootSteering()
+  readonly highDive = new HighDive()
   get diving(): boolean { return this.swim.diving }
   private swimAxis = 0
+  private capeRetract = 0
+  private rebreatherBlend = 0
+
+  /** Drive both 0..1 cues on approach to a high dive. Release with no
+   * arguments on entry or cancellation. The water pose has priority. */
+  setDivePreparation(capeRetract = 0, rebreatherBlend = capeRetract): void {
+    this.capeRetract = capeRetract
+    this.rebreatherBlend = rebreatherBlend
+  }
   private readonly waterWheels: WaterWheel[] = createWaterWheels(2)
   private readonly detachDetail: () => void
   private liveDetail = false
@@ -323,7 +334,10 @@ export class Rey extends Vehicle {
   private readonly poseOverlay = (): void => {
     this.gliderPose.apply(this.rig, this.gliderPitch)
     if (this.traversal.active) this.traversal.pose(this)
-    else parkourFor.get(this)?.layer(this)
+    else {
+      parkourFor.get(this)?.layer(this)
+      if (!this.boardActive && !this.gliderOpen) this.highDive.pose(this.rig)
+    }
   }
   /** The wing as the cape sees it. One object, rewritten each frame. */
   private readonly gliderCloth = { deployed: false, swing: 0, bankRad: 0, pitchRad: 0 }
@@ -707,6 +721,8 @@ export class Rey extends Vehicle {
       this.resetGrind()
       resetAirGyroState(this.boardArming)
       this.swim.reset()
+      this.highDive.reset()
+      this.setDivePreparation()
       this.liquidState.ownsWaterForces = false
       this.resetRideFeel()
       if (this.zorbed) {
@@ -811,6 +827,23 @@ export class Rey extends Vehicle {
     if (!jumpHeld) this.footJumpHeld = false
     else if (this.groundedNow && !this.boardActive) this.footJumpHeld = true
     const move = this.traversal
+    const height = p.y - liquidY
+    const water = !this.boardActive && isLiquid && this.terrain.liquidKindAt?.(p.x, p.z) !== 'lava'
+    // A dry deck, shallows, a towing line or an explicitly opened wing
+    // takes precedence. Check the predicted landing column as well as
+    // the one below the capsule before committing to a head-first entry.
+    let clearWater = water && liquidY - surfaceY > 2 && this.isLocal && !move.active && !move.attached &&
+      !this.climbing && !this.object.userData.autopilot && this.rig.object.parent === this.object &&
+      this.towTimer <= 0 && !(jumpHeld && !this.footJumpHeld) && !this.gliderOpen
+    if (clearWater && height > 1 && v.y < 0) {
+      const eta = entryTime(height, v.y, g)
+      const x = p.x + v.x * eta, z = p.z + v.z * eta
+      const landing = this.sampleGround(x, p.y, z, Math.max(28, height + 4), false)
+      clearWater = landing.isLiquid && landing.liquidY - landing.surfaceY > 2 &&
+        this.terrain.liquidKindAt?.(x, z) !== 'lava'
+    }
+    this.highDive.step(dt, height, v.y, g, clearWater, parkour.state === 'cartwheel' || parkour.bootPulse > 0)
+    this.setDivePreparation(this.highDive.cape, this.highDive.breath)
     const eligible = this.isLocal && !this.object.userData.autopilot && !this.boardActive && !this.gliderOpen &&
       !this.ledge.active && this.ledge.parkour.state !== 'vault' &&
       this.rig.object.parent === this.object && this.tmpUp.y > .78 && this.towTimer <= 0 &&
@@ -839,7 +872,7 @@ export class Rey extends Vehicle {
     // Jump again or pull back to let go. Preserve the on-foot camera
     // heading and turn the body to the wall underneath it.
     const cancel = this.boardActive || this.gliderOpen || this.towTimer > 0 || this.rig.object.parent !== this.object ||
-      this.tmpUp.y < .8 || isLiquid
+      this.tmpUp.y < .8 || (isLiquid && height < .55)
     if (this.ledge.step(dt, this.body, p, v, fx, fz, g, m, cancel, this.groundedNow, jumpPressed)) {
       const f = this.ledge.forward
       this.stabilizeUpright(dt, (fz * f.x - fx * f.z) * 9, 14)
@@ -886,7 +919,6 @@ export class Rey extends Vehicle {
     const forwardVel = v.x * fx + v.z * fz
     const lateralVel = v.x * rx + v.z * rz
     const inDeepLiquid = Number.isFinite(liquidY) && liquidY > p.y - 0.55
-    const water = !this.boardActive && isLiquid && this.terrain.liquidKindAt?.(p.x, p.z) !== 'lava'
     this.swimAxis = this.input.z || (this.input.brakes && !this.game.input.brakesLocked ? 1 : 0)
     this.swim.sample(water ? liquidY - p.y : -Infinity, liquidY - surfaceY, this.swimAxis)
     this.liquidState.ownsWaterForces = water
@@ -894,7 +926,7 @@ export class Rey extends Vehicle {
     // --- 2. The hoverboard held overhead as a glider (#1753) ---
     const airAltitude = Math.max(0, footY - Math.max(surfaceY, Number.isFinite(liquidY) ? liquidY : -Infinity))
     const ask = this.gliderQuery
-    ask.eligible = !parkour.coilLift && !this.groundedNow && !this.railGrinding && this.towTimer <= 0 && !inDeepLiquid
+    ask.eligible = !this.highDive.active && !parkour.coilLift && !this.groundedNow && !this.railGrinding && this.towTimer <= 0 && !inDeepLiquid
       && this.tmpUp.y > 0.35 && reyGlideLift.value > 0 && this.rig.object.parent === this.object
     ask.altitude = airAltitude
     ask.vy = v.y
@@ -1921,6 +1953,8 @@ export class Rey extends Vehicle {
       // Remote silhouettes do not need collision queries for each boot.
       terrain: near ? this.footProbe : undefined,
       swimming,
+      capeRetract: this.capeRetract,
+      rebreatherBlend: this.rebreatherBlend,
       waterDepth: depth,
       diving: this.isLocal ? this.diving : depth > .5,
       reset: this.resetMotion,
@@ -1971,6 +2005,8 @@ export class Rey extends Vehicle {
     this.resetRideFeel()
     this.gliderPose.reset()
     this.swim.reset()
+    this.setDivePreparation()
+    this.highDive.reset()
     this.resetMotion = true
     this.towTimer = 0
   }
@@ -1989,6 +2025,8 @@ export class Rey extends Vehicle {
     this.resetRideFeel()
     this.gliderPose.reset()
     this.swim.reset()
+    this.setDivePreparation()
+    this.highDive.reset()
     this.cleanLandings = this.sketchyLandings = 0
     this.resetMotion = true
     this.boardActive = false

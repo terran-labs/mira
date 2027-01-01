@@ -17,6 +17,9 @@ import { Rebreather } from './rebreather'
 import { SwimPose } from './swimPose'
 
 export interface ReyPoseInput extends ReyMotionInput {
+  /** Optional 0..1 approach cues. Water contact takes over on entry. */
+  readonly capeRetract?: number
+  readonly rebreatherBlend?: number
   readonly diving?: boolean
   readonly waterDepth?: number
   readonly grab?: number
