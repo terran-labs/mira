@@ -70,9 +70,6 @@ export function* harvestmanSteps(ctx: WorldFaunaContext, others: OtherHomes = {}
   // Compile the same palette and the same bone array under cover even if
   // the bank is on the other side of the world. No coat exists in this copy.
   warm.standIn(top,material,material,true,1+family[0].walk.limbs.length*3)
-  // The shared stand-in has a texture coordinate for mapped coats. This
-  // skin samples the shell in 3D. Match its attribute layout even at warm-up.
-  for (const speck of warm.warmMeshes(camera)) speck.geometry.deleteAttribute('uv')
   const bodies = new LateJob((function* ():Generator<SliceStep,void> {
     for (const {walk,skins,group} of family) {
       // Bind in the walker's frame, before applying the seat's scale and yaw.

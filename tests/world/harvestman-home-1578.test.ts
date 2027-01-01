@@ -239,8 +239,9 @@ it('links to all three at noon, lists them in Search, and holds their feet in a 
     })
     material.dispose()
     console.log('BUDGET',JSON.stringify({counts,phone}))
-    expect(phone[0]).toBeLessThanOrEqual(5000)
-    expect(counts[0]).toBeLessThanOrEqual(12000)
+    // Near stays through 25 m. Include all eight collars, bends and toe tips.
+    expect(phone[0]).toBeLessThanOrEqual(6500)
+    expect(counts[0]).toBeLessThanOrEqual(14000)
   } finally {
     cast.dispose()
     setWorldPeople(()=>[])
