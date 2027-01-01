@@ -54,6 +54,11 @@ const skyReturn = uniform(0).setGroup(renderGroup).onRenderUpdate(() => {
 class FireGroundLighting extends PhysicalLightingModel {
   constructor(private readonly natural: Signal, private readonly kept: Signal) { super() }
 
+  override indirectRadiance(): void {
+    // The hemisphere already supplies diffuse fill. Reflect the filtered sky
+    // from AdaptiveRoughEnvironment only, without r188's second horizon.
+  }
+
   override direct(input: Signal, builder: NodeBuilder): void {
     if (!input.lightNode?.light?.isDirectionalLight) { super.direct(input, builder); return }
     const flash = vec3(0).toVar()
