@@ -262,12 +262,16 @@ function ramp(s:Schedule,seat:Move,finish:Move,t:number,duration:number,back=fal
   return {...m,stage:'walk' as const}
 }
 
-function cool(seat:Move,t:number,i:number) {
-  const m=bask(seat,t,i)
+function cool(seat:Move,t:number,i:number,seconds:number) {
+  // The turn to look back is local to the run. Settle into the very
+  // same breathing and head scan that continue in the sun afterwards.
+  const settle=ease((t-2)/2)
+  const m=bask(seat,seconds,i,settle)
   const look=within(t,0,4,1.1)
-  m.rest=ease((t-2)/2)
-  m.look=m.look*m.rest+.87*look*(i%2 ? -1 : 1)
-  m.tilt=.19*look
+  m.rest=(m.rest??0)*settle
+  m.look=m.look*settle+.87*look*(i%2 ? -1 : 1)
+  m.tilt=m.tilt*settle+.19*look
+  m.nod*=settle
   m.stage='cool'
   return m
 }
@@ -290,7 +294,7 @@ function outingMove(s:Schedule,i:number,rank:number,start:number,time:number,rev
   if (time<0) return ramp(s,seat,at(0),time+12,12)
   if (time<chaseSeconds) return at(time)
   const home=s.rest(start+chaseSeconds+17,i), t=time-chaseSeconds
-  const m=t<13 ? ramp(s,home,at(chaseSeconds),t,13,true) : cool(home,t-13,i)
+  const m=t<13 ? ramp(s,home,at(chaseSeconds),t,13,true) : cool(home,t-13,i,start+time)
   if (!around && t>10 && t<12.9) {
     m.flick=within(t,10,12.9,.7)
     m.stage='shake'
@@ -311,7 +315,7 @@ function rideWalk(s:Schedule,i:number,at:number,local:number) {
   const duration=16+(3-s.queue[i])*1.85
   const home=s.rest(at+rideEnd+duration+4,i)
   return t<duration ? ramp(s,home,s.waiting[i],t,duration,true)
-    : t<duration+4 ? cool(home,t-duration,i) : undefined
+    : t<duration+4 ? cool(home,t-duration,i,at+local) : undefined
 }
 
 type FindPlace={kind:Find;u:number;v:number;h:number}
@@ -330,7 +334,7 @@ function bringHome(s:Schedule,i:number,kind:Find,time:number,start:number,
   const a=mend ? Math.PI : -2.16
   const set=sit(target.u-.34*size*Math.cos(a),target.v-.34*size*Math.sin(a),a)
   const home=s.rest(start+32,i)
-  if (time>=28) return cool(home,time-28,i)
+  if (time>=28) return cool(home,time-28,i,start+time)
   if (time>=21) {
     // Step along the wall before crossing the court. The direct line
     // from the lower sling runs through the waiting bowler.
@@ -435,7 +439,7 @@ function tableMove(s:Schedule,i:number,rank:number,cycle:number,time:number,help
     const wait=game==='grid' && rank===0 ? 2.4 : 0
     return walk(at(gridSeconds),home,time-gridSeconds-wait,7-wait)
   }
-  return cool(home,time-gridSeconds-7,i)
+  return cool(home,time-gridSeconds-7,i,start+time)
 }
 
 /** Use the inside holds rather than passing through the lower sling.
@@ -547,7 +551,11 @@ export function play(s:Schedule,seconds:number,surfing:readonly number[]=[]) {
         runs && rank>=0 && clock<0 ? -clock-26 : Infinity,
         circuit && lapRank>=0 && lapTime<0 ? -lapTime-26 : Infinity,
         table && player>=0 && t<courtStart ? courtStart-25-player-t : Infinity)
-      m=bask(s.rest(seconds,i),seconds,i,ease((until-2)/6))
+      const awake=ease((Math.min(light.up,light.left)-waking)/2)
+      m=bask(s.rest(seconds,i),seconds,i,awake*ease((until-2)/6))
+      m.look*=awake
+      m.tilt*=awake
+      m.nod*=awake
     }
     const result={...m}
     if (cheer && cast.includes(i)) {
