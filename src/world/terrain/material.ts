@@ -2824,6 +2824,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let biomeAlpine = false
   /** Turf, moss or meadow covers the open ground: a cave's mouth has bare soil instead (mouthGround.ts). */
   let biomeGreen = false
+  /** Settled once: the hill and the cave's stone are rebuilt at different times and must lay the same floor. */
+  const stonesOnly = resolvedQualityProfile() === 'mobile'
   let biomeAscent = false
   let biomeSierra = false
   let biomeGranitic = false
@@ -4674,7 +4676,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const soil = mouthSoil(clipmap.under, surfaceNormal.y, mid, fine).mul(clipmap.native.oneMinus()).mul(natural).toVar()
         const floor = Fn(() => {
           const out = vec4(0, 0, 0, 127.5).toVar()
-          If(soil.greaterThan(0.004), () => { out.assign(mouthGround(pN, worldFoot, mid, fine, pal.rockDark, pal.rockLight)) })
+          If(soil.greaterThan(0.004), () => { out.assign(mouthGround(pN, worldFoot, mid, fine, pal.rockDark, pal.rockLight, { stonesOnly, leans: !leanMobile })) })
           return out
         })().toVar()
         material.colorNode = mix(vec3(material.colorNode as GroundNode), floor.xyz, soil)
@@ -5066,7 +5068,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         If(cliff.lessThan(0.999), () => {
           // The land's own ground, as it lies beside it: the plain soil drew a pale strip behind every sill (#1364).
           if (mouth && biomeGreen) {
-            soilCol.assign(mouthGround(atN, pixel!, mid, grit, pal.rockDark, pal.rockLight).xyz)
+            soilCol.assign(mouthGround(atN, pixel!, mid, grit, pal.rockDark, pal.rockLight, { stonesOnly, leans: false }).xyz)
           } else if (plantTurf()) {
             const water = inlandWaterAt(at).toVar()
             soilCol.assign(alpinePlantSoil(at.y, mix(at.y, water.y, water.x).toVar(), mix(summit, zTop, zOn).toVar(), float(0), float(0), big, mid, grit,

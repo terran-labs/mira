@@ -50,16 +50,17 @@ const stones = Fn(([at]: [N]) => {
 }, { name: 'mouthStones', type: 'vec4', inputs: [{ name: 'at', type: 'vec2' }] } as never) as unknown as (at: N) => N
 
 /**
- * The bare floor at `at` (flat metres): its colour, and in w how its stones lean (`mouthLean`).
+ * The bare floor at `at` (flat metres): its colour, and with `leans` in w how its stones lean (`mouthLean`).
  * `foot` is a pixel's width on the ground; stones finer than that give way to their mean tone.
+ * A phone draws the stones alone, with the gravel's mean tone in the soil (`stonesOnly`), and only the mesh that lights the stones asks for `leans`.
  */
-export const mouthGround = (at: N, foot: N, mid: N, fine: N, rockDark: N, rockLight: N): N => {
+export const mouthGround = (at: N, foot: N, mid: N, fine: N, rockDark: N, rockLight: N, { stonesOnly, leans }: { stonesOnly: boolean; leans: boolean }): N => {
   const m = MOUTH_GROUND, dark = vec3(rockDark), light = vec3(rockLight)
   // Earth is the rock worn fine, browner and, in here, damp: darkest in the hollows where water stands.
   const dry = smoothstep(-0.45, 0.4, float(mid)).toVar()
   const out = mix(vec3(dot(dark, vec3(0.2126, 0.7152, 0.0722))), dark, 0.5).mul(vec3(1.12, 0.9, 0.68))
     .mul(mix(float(0.34), float(0.66), dry)).mul(float(fine).mul(0.3).add(1)).toVar()
-  const lean = vec2(0).toVar()
+  const lean = leans ? vec2(0).toVar() : null
   const lay = (size: number, share: N, strength: number, turn: number) => {
     const s = stones(vec2(at.x.add(at.z.mul(turn)), at.z.sub(at.x.mul(turn))).mul(1 / size)).toVar()
     const seen = float(1).sub(smoothstep(0.22, 0.7, float(foot).mul(1 / size))).toVar()
@@ -70,10 +71,12 @@ export const mouthGround = (at: N, foot: N, mid: N, fine: N, rockDark: N, rockLi
     const shade = mix(float(1), float(0.55), lies.mul(smoothstep(-0.9, 0, s.x)).mul(float(1).sub(on)))
     const close = mix(out.mul(shade), stone.mul(smoothstep(-0.1, 0.7, s.x).mul(0.45).add(0.6)), on)
     out.assign(mix(mix(out, stone, float(share).mul(0.3)), close, seen))
-    lean.addAssign(s.zw.mul(on).mul(seen).mul(strength))
+    lean?.addAssign(s.zw.mul(on).mul(seen).mul(strength))
   }
-  lay(m.gravel, smoothstep(-0.5, 0.45, float(fine).mul(0.6).add(float(mid).mul(0.5))).mul(0.75).add(0.15).toVar(), 0.42, 0.37)
+  if (stonesOnly) out.assign(mix(out, mix(dark, light, 0.37).mul(0.8), 0.16))
+  else lay(m.gravel, smoothstep(-0.5, 0.45, float(fine).mul(0.6).add(float(mid).mul(0.5))).mul(0.75).add(0.15).toVar(), 0.42, 0.37)
   lay(m.stone, smoothstep(-0.2, 0.6, float(mid).add(float(fine).mul(0.3))).mul(0.5).add(0.1).toVar(), 0.6, -0.21)
+  if (!lean) return vec4(out, 0)
   const l = lean.mul(0.25).add(0.5).clamp(0, 0.996)
   return vec4(out, l.x.mul(255).floor().add(l.y))
 }
