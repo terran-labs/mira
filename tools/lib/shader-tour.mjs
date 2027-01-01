@@ -171,36 +171,45 @@ export async function visit(page, planet, expectedBackend, errors) {
 
 async function water(page, stage, wait) {
   // As in water-surface-browser, choose a reproducible patch of open water.
-  // Put the probe vehicle on that patch and move the lens through the surface.
+  // Ride follows the hull below the waterline. A cinematic pose can be
+  // clamped above it, so verify the rendered lens and the body together.
+  let sea
+  const atDepth = below => {
+    const { game, player, terrain } = window.mira
+    return [player.body.translation(), game.camera.position].every(({ x, y, z }) => {
+      const depth = terrain.liquidHeightAt(x, z) - y
+      return terrain.liquidKindAt(x, z) === 'water' && (below ? depth > 1 : depth < 0)
+    })
+  }
   await stage('water entry', async () => {
-    await page.evaluate(() => {
-      const { terrain, player, camera, game } = window.mira
-      const V = game.camera.position.constructor
+    sea = await page.evaluate(() => {
+      const { terrain, player, params } = window.mira
+      params.set('camera.mode', 1)
       for (let k = 0; k < 400; k++) {
         const x = Math.sin(k * 12.9) * 0.4 * terrain.size, z = Math.cos(k * 7.3) * 0.4 * terrain.size
         if (terrain.liquidKindAt(x, z) !== 'water') continue
         const y = terrain.liquidHeightAt(x, z)
-        if (y - terrain.heightAt(x, z) <= 8) continue
-        player.teleport({ x, y: y + 1, z }, 0)
-        window.__lens = height => camera.setCinematicPose(new V(x, y + height, z), new V(x + 10, y + height, z), 60)
-        window.__lens(2)
-        return
+        if (!(y - terrain.heightAt(x, z) > 16)) continue
+        player.teleport({ x, y: y + 2, z }, 0)
+        return { x, y, z }
       }
       throw Error('No open water')
     })
-    await wait(() => {
-      const { game, terrain } = window.mira, { x, y, z } = game.camera.position
-      return terrain.liquidKindAt(x, z) === 'water' && y > terrain.liquidHeightAt(x, z)
-    })
+    await wait(atDepth, false)
   }, 1500)
   await stage('submerged', async () => {
-    await page.evaluate(() => window.__lens(-3))
-    await wait(() => {
-      const { game, terrain } = window.mira, { x, y, z } = game.camera.position
-      return terrain.liquidKindAt(x, z) === 'water' && y < terrain.liquidHeightAt(x, z) - 1
-    })
+    await page.evaluate(({ x, y, z }) => window.mira.player.teleport({ x, y: y - 10, z }, 0), sea)
+    await wait(atDepth, true)
+    console.log('Depths in metres', await page.evaluate(() => {
+      const { game, player, terrain } = window.mira
+      return [player.body.translation(), game.camera.position].map(({ x, y, z }) => terrain.liquidHeightAt(x, z) - y)
+    }))
   }, 1500)
-  await stage('surface', () => page.evaluate(() => window.mira.camera.clearCinematicPose()), 1500)
+  await stage('surface', async () => {
+    await page.evaluate(({ x, y, z }) => window.mira.player.teleport({ x, y: y + 2, z }, 0), sea)
+    await wait(atDepth, false)
+    await page.evaluate(() => window.mira.params.set('camera.mode', 0))
+  }, 1500)
 }
 
 async function pressure(page, stage, wait) {
