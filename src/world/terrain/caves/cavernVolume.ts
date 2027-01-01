@@ -29,6 +29,7 @@ import {
   centreline, floorAt, hasChamber, hasLiftedRockFloor, isVolcanoChamber, magmaBasinDrop, springProfile as springBed, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld, tunnelEndS,
 } from './cavernShape'
 import { deepFloors, deepHeights, deepReachBoxes } from './deep/deepPlan'
+import { growGlassBlades } from './deep/glassBlades'
 import { noise3 } from './field'
 import { wrapDelta } from '../../../../shared/wrap'
 import { createSurfaceNetsStepper, fieldGradient, type NetMesh, type SurfaceNetsStepper } from './surfaceNets'
@@ -1000,6 +1001,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           if (skin && strip) realGround.indices.set(strip.indices, skin.indices.length)
           if (rim?.length) closeMouth(realGround, rim, row)
           if (voxel === nearVoxel(c) && c.mineralPool) growSpring(c, rock, data.settings.look)
+          if (c.deep) growGlassBlades(c, rock, voxel)
           assertFiniteArrays(realGround.positions, realGround.normals, rock.positions, rock.normals, rock.glow)
           stage = 5
           result = {

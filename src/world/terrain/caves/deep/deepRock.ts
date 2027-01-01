@@ -34,7 +34,7 @@ function openColumn(plan: DeepPlan, seed: number, s: number, t: number): void {
   deepPlace(plan, s, t, at)
   lane = NaN; vaults = 0; columns = 0; shaftOff = Infinity; shelfShare = 0
   for (const k of plan.falls) if (k.shelves) {
-    const ds = s - k.s, dt = t - k.t, share = smoothstep(SHELF_REACH, SHELF_REACH - 6, Math.hypot(ds, dt)) * smoothstep(k.width / 2 + 5, k.width / 2 + 1, Math.abs(ds * k.dirS + dt * k.dirT))
+    const ds = s - k.s, dt = t - k.t, share = smoothstep(SHELF_REACH, SHELF_REACH - 6, Math.hypot(ds, dt)) * smoothstep(k.width / 2 + 10, k.width / 2, Math.abs(ds * k.dirS + dt * k.dirT) + 4 * noise3(s * 0.13, 1.5, t * 0.13, seed + 641))
     if (share > shelfShare) { shelfShare = share; shelves = k.shelves }
   }
   hallness = smoothstep(5, -4, at.hall)
@@ -66,20 +66,27 @@ function beds(s: number, t: number, y: number, thick: number, seed: number): num
   return (a + (b - a) * turn) * (0.55 + 0.45 * noise3(s * 0.07, i * 3.1, t * 0.07, seed + 77))
 }
 
-/** Shelves in the wall behind a fall: back above each, and out again towards the next, -1 to 1. None beyond the last. */
-function shelf(y: number): number {
-  for (let i = shelves.length - 1; i >= 0; i--) if (y >= shelves[i]) {
-    const next = i + 1 < shelves.length ? shelves[i + 1] : shelves[i] + 3, u = (y - shelves[i]) / (next - shelves[i])
-    return i + 1 === shelves.length && u > 1 ? 0 : -smoothstep(0, 0.12, u) + 2 * smoothstep(0.3, 1, Math.min(1, u))
+/**
+ * Shelves in the wall behind a fall: back above each, and out again towards the next, -1 to 1. None beyond the last. They run
+ * askew, each in its own way, and every few metres one is broken away: three even ones looked like rails.
+ */
+function shelf(s: number, t: number, y: number, seed: number): number {
+  const askew = 1.5 * noise3(s * 0.09, y * 0.16, t * 0.09, seed + 613) + 0.5 * noise3(s * 0.31, y * 0.16, t * 0.31, seed + 617)
+  const h = y + askew
+  for (let i = shelves.length - 1; i >= 0; i--) if (h >= shelves[i]) {
+    const next = i + 1 < shelves.length ? shelves[i + 1] : shelves[i] + 3, u = (h - shelves[i]) / (next - shelves[i])
+    if (i + 1 === shelves.length && u > 1) return 0
+    const whole = smoothstep(-0.55, 0.1, noise3(s * 0.17, 5.3 * i, t * 0.17, seed + 631))
+    return (-smoothstep(0, 0.12, u) + 2 * smoothstep(0.3, 1, Math.min(1, u))) * (0.25 + 0.75 * whole)
   }
-  return smoothstep(shelves[0] - 3, shelves[0], y)
+  return smoothstep(shelves[0] - 3, shelves[0], h)
 }
 
 /** The relief of a wall: broad swells, beds and a hand's breadth of roughness. */
 function relief(s: number, t: number, y: number, seed: number): number {
   const broad = fbm3(s * 0.05, y * 0.06, t * 0.05, seed, 3) * (1.1 + 2.4 * hallness)
   const thick = BED_TUBE + (BED_HALL - BED_TUBE) * (hallness > 0.5 ? 1 : 0), out = OUT_TUBE + (OUT_HALL - OUT_TUBE) * hallness
-  const own = shelfShare < 1 ? beds(s, t, y, thick, seed) : 0, bed = shelfShare > 0 ? own + (shelf(y) - own) * shelfShare : own
+  const own = shelfShare < 1 ? beds(s, t, y, thick, seed) : 0, bed = shelfShare > 0 ? own + (shelf(s, t, y, seed) - own) * shelfShare : own
   return broad * (1 - 0.6 * shelfShare) + out * bed + 0.34 * noise3(s * 0.33, y * 0.33, t * 0.33, seed + 977)
 }
 
