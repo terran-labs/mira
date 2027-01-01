@@ -36,7 +36,7 @@ const bankHalf = 16
 export const landingEnd = -410
 export const bridge = { start: 56, length: 22, count: 2, half: 7, travel: 11 }
 export const sweeper = { z: -78, radius: 18, hub: 2.7 }
-export const recovery = { x: -237, z: 516, half: 14 }
+export const recovery = { x: -350, z: 44, half: 14, radius: 86, turn: 332 }
 const ramp = 46, radius = 50
 export const loopLength = TAU*radius + ramp
 const steps = 640
@@ -205,19 +205,28 @@ function driveUp(ground: Ground): Ribbon {
   }) }
 }
 
-/** A second, straight climb from the infield. Bury the entire toe and
+/** From between the jumps, pass under the apron, turn back and
  * roll off the grade before joining the shared launch apron. */
 function returnRamp(ground: Ground): Ribbon {
   const { x, z, half } = recovery
   let toe = Infinity
   for (let i = -half; i <= half; i++) toe = Math.min(toe, ground(x+i,z)-.6)
-  const run = z-end
-  return { id: 'recovery', pier: 12, rows: sample(80, t => {
+  const { turn, radius } = recovery
+  const lead = turn-z, arc = Math.PI*radius
+  const run = lead+arc+turn-end
+  return { id: 'recovery', pier: 16, rows: sample(160, t => {
+    const d = run*t
+    const angle = Math.max(0, Math.min(Math.PI, (d-lead)/radius))
+    const c = Math.cos(angle), s = Math.sin(angle)
     const grade = -toe/(run*.9)
-    const remaining = run*(1-t)
-    const crest = .2*run
-    const y = remaining < crest ? -grade*remaining**2/(2*crest) : toe+grade*run*t
-    return row(x, y, z-run*t, half, Math.atan(grade*Math.min(1, remaining/crest)))
+    const remaining = run-d, crest = .2*run
+    const y = remaining < crest ? -grade*remaining**2/(2*crest) : toe+grade*d
+    const pitch = Math.atan(grade*Math.min(1, remaining/crest))
+    const h = Math.sin(pitch)
+    return {
+      centre: [x+radius*(1-c), y, z+Math.min(lead,d)+radius*s-Math.max(0,d-lead-arc)],
+      half, right: [-c,0,s], up: [-s*h, Math.cos(pitch), -c*h],
+    }
   }) }
 }
 

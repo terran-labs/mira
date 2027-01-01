@@ -14,7 +14,8 @@ const reach = Math.ceil(Math.hypot(entrance.x+4, entrance.z+entrance.half+4))
 // The long landing strips and access spur are narrower than the banks.
 function underDeck(x: number, z: number) {
   if (z < -380) return x < -370
-  if (z > 210 && x < -18) return Math.abs(x+76) <= 24 || Math.abs(x-recovery.x) <= 20
+  if (z > 370 && x > -145) return false
+  if (z > 210 && x < -18) return Math.abs(x+76) <= 24 || x >= recovery.x-18 && x <= recovery.x+2*recovery.radius+18
   return true
 }
 
@@ -23,7 +24,8 @@ function underDeck(x: number, z: number) {
 const bounds = [
   [-32, 346, -392, 370], [-414, -16, 180, 214], [-416, -372, landingEnd-6, 188],
   [-310, -54, -318, 188], [-100, -50, 208, 384], [-98, entrance.x+10, 366, entrance.z+28],
-  [recovery.x-20, recovery.x+20, 208, recovery.z+6],
+  [recovery.x-20, recovery.x+20, recovery.z-6, recovery.turn],
+  [recovery.x-20, recovery.x+2*recovery.radius+20, 208, recovery.turn+recovery.radius+20],
 ]
 function overlaps(u: number, v: number, r: number) {
   for (const [left, right, near, far] of bounds) {
@@ -97,7 +99,7 @@ export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undef
       const approach = home + distance + Math.max(0, home*1.5-far)*3 + 10*rough + 9*Math.abs(toe - startY)
       if (approach >= best) continue
       let high = -Infinity
-      for (let a = -416; a <= 320; a += 32) for (let b = landingEnd; b <= 364; b += 32) {
+      for (let a = -416; a <= 320; a += 32) for (let b = landingEnd; b <= 436; b += 32) {
         if (!underDeck(a, b)) continue
         high = Math.max(high, ground(a, b))
       }
@@ -111,7 +113,7 @@ export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undef
       }
       const returnToe = ground(recovery.x, recovery.z)
       const climb = Math.max(high+18, toe+34) - returnToe
-      const returnCost = Math.max(0, climb-60) + Math.abs(ground(recovery.x, recovery.z-32)-returnToe)
+      const returnCost = Math.max(0, climb-60) + Math.abs(ground(recovery.x, recovery.z+32)-returnToe)
       const score = 4*returnCost + approach + 15*ridge + 3*Math.max(0, high-toe)
       if (score < best) {
         best = score
@@ -121,7 +123,7 @@ export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undef
   }
   if (!where) return
   // Refine the height against the actual terrain lattice, including bank edges.
-  for (let a = -416; a <= 330; a += cell) for (let b = landingEnd-cell; b <= 368; b += cell) {
+  for (let a = -416; a <= 330; a += cell) for (let b = landingEnd-cell; b <= 436; b += cell) {
     if (!underDeck(a, b)) continue
     const belowTurn = a > 0 && b < -190 && b > -365
     const { x, z } = coursePoint(where, a, b)

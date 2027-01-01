@@ -60,9 +60,9 @@ it.each([canonicalSeed('moon'), 23956, 42, 219, 553386, 333409])('keeps the entr
   for (const edge of [-1,0,1]) {
     expect(recovery[0].centre[1]).toBeLessThan(ground(rx+edge*recovery[0].half,rz))
   }
-  for (const r of recovery) expect(r.up[2]/r.up[1]).toBeLessThan(MAX_DRIVABLE_RAMP_TAN)
+  for (const r of recovery) expect(Math.hypot(r.up[0], r.up[2])/r.up[1]).toBeLessThan(MAX_DRIVABLE_RAMP_TAN)
   expect(recovery.at(-1)!.centre[1]).toBeCloseTo(0)
-  expect(recovery.at(-1)!.centre[2]).toBe(ramp.at(-1)!.centre[2])
+  expect(recovery.at(-1)!.centre[2]).toBeCloseTo(ramp.at(-1)!.centre[2])
   expect(distance).toBeLessThan(data.size / 4)
   for (let i = -16; i <= 16; i++) {
     const [a, h, b] = offset(toe, toe.half * i / 16)
