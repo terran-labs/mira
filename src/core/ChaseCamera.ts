@@ -1166,7 +1166,7 @@ export class ChaseCamera implements System {
       // Ctrl or Command with a key is a shortcut (browser zoom, Search), never the camera (#747).
       if (editable(event.target) || this.game.input.suspended || this.game.input.typing || event.ctrlKey || event.metaKey) return
       this.keys.add(event.code)
-      if (event.code === 'KeyC' && !event.repeat) {
+      if (event.code === 'KeyC' && !this.game.input.jumpOnSpace && !event.repeat) {
         const nextMode = nextCameraMode(camMode.value)
         // Release old driving keys before entering roam, then capture its controls below. In every
         // other mode the same keys still drive, so a held one stays held (#951).

@@ -253,8 +253,8 @@ export class ReyMotion {
       + extension * .052 - .046 * absorb
     rig.pelvis.position.x = -carve * .16 + support * (.042 - .025 * run) + balance * .087 + bank * .038 + hearthSway * .026
     rig.pelvis.position.z = boardLean * .21 + idle * .033 + balance * .047 + absorb * .05 + hearth * .065 + blend * .04 * Math.max(-1, Math.min(1, -verticalSpeed / 5))
-    const walkLean = (1 - blend) * (1 - glide) * Math.min(.19, Math.max(-.1, forwardSpeed * .037))
-    const sprintLean = .105 * run * stride * free
+    const walkLean = (1 - blend) * (1 - glide) * Math.min(.19, Math.max(-.1, forwardSpeed * (.009 + .028 * run)))
+    const sprintLean = .17 * run * stride * free
     const hips = -.115 * swing - .14 * idle * (1 - hearth) - .055 * balance
     rig.pelvis.rotation.set(-boardLean - glide * 1.05 - walkLean * .54 - hearth * .12,
       stanceYaw + hips + hearthSway * .04, -carve * .23 + support * .078 - bank * .11 + .126 * balance + hearthSway * .035)
@@ -344,11 +344,11 @@ export class ReyMotion {
     } else {
       const strafe = lateralSpeed / Math.max(1, speed)
       const longitudinal = forwardSpeed / Math.max(1, speed)
-      const armSwing = (swing + .13 * follow) * longitudinal * (.52 + run * .39) + air * .58 + .44 * this.flightArc + .051 * balance
+      const armSwing = (swing + .13 * follow) * longitudinal * (.34 + run * .65) + air * .58 + .44 * this.flightArc + .051 * balance
       const armX = (1 - blend) * .07 + glide * .35 - stride * (.14 + .17 * run) - drive * .21 - breath * .028 + idle * .023 - absorb * .27 + air * .18
       const armZ = .14 - .075 * idle + .26 * absorb + .66 * air - .31 * this.flightArc + .19 * Math.abs(bank) + blend * 0.94 + load * 0.29 + glide * 1.15 + Math.abs(strafe) * this.strideWeight * 0.16
       // Arms extend along -Y. Positive pitch swings the hands toward -Z.
-      const elbow = .22 + .355 * idle + .18 * absorb + stride * (.27 + run * .9) + blend * .28 + air * .52 + .27 * this.flightArc
+      const elbow = .22 + .355 * idle + .18 * absorb + stride * (.14 + run * 1.06) + blend * .28 + air * .52 + .27 * this.flightArc
       rig.leftArm.shoulder.rotation.set(armX - armSwing + blend * steer * 0.22, 0, -armZ + twist * strafe * 0.12)
       rig.rightArm.shoulder.rotation.set(armX + armSwing - blend * steer * 0.22, 0, armZ + twist * strafe * 0.12)
       rig.leftArm.elbow.rotation.set(elbow - .21 * armSwing + .16 * follow - .05 * balance, 0, 0)
@@ -421,7 +421,7 @@ export class ReyMotion {
 
     this.headYaw = mix(this.headYaw, -stanceYaw * 0.86 - steer * 0.32, 1 - Math.exp(-9 * dt))
     const glance = Math.sin(this.clock * 1.6 - .22)
-    const curious = idle * (1 - Math.max(hearth, greet)) * Math.sign(glance) * Math.max(0, Math.abs(glance) - .75)
+    const curious = (idle + .64 * stride * (1 - run)) * (1 - Math.max(hearth, greet)) * Math.sign(glance) * Math.max(0, Math.abs(glance) - .75)
     const greetNod = greet * 0.13 * Math.sin(socialClock * 3.1) * (1 - MathUtils.smoothstep(socialClock, 2.6, 3.8))
     rig.head.rotation.set(boardLean * .6 - .06 + walkLean * 1.1 + sprintLean * .8 + this.flightArc * .20 + drive * .1 + .165 * idle - breath * .021 + .12 * absorb + hearth * .16 + greetNod,
       this.headYaw - (chest + hips) * .8 - curious * .69, carve * .3 + bank * .15 - curious * .31 + .13 * balance + hearthSway * .04)
