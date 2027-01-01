@@ -4,7 +4,7 @@ import { canonicalSeed } from '../../shared/publicWorldIdentity'
 // the globe's 16 m grid can choose a different coast. The parity test regenerates
 // these points from the game terrain so a change of seed or layout cannot go stale.
 const arrivals: Record<string, readonly [number, number]> = {
-  volcanic: [-449.406244888178, -611.958397446868],
+  volcanic: [-594.8988115509562, -496.62462431534874],
   desert: [-71.01710426791158, -797.7556392189651],
   alpine: [465.6526653301447, -429.34498744229836],
   archipelago: [-412, -544],

@@ -20,6 +20,7 @@ import { startRatio, type QualityController } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { horizonState, markStaticCurveTree, overHorizon } from '../../curve'
+import { iceLight } from '../../sky/glacialOrbitNodes'
 import { snapRing } from '../clipmapGrid'
 import { sameValue } from '../groundTiles'
 import type { HeightSampler } from '../sampler'
@@ -364,6 +365,10 @@ export class RtinTerrain implements System {
     this.frustum.setFromProjectionMatrix(this.projScreen)
     const hs = horizonState()
     const inv2R = hs.invR > 0 ? 0.5 / hs.R : 0
+    // During the Glacial pullback the sphere draws distant chunks inward as
+    // well as down. Their flat XZ boxes can miss the camera while the bent
+    // ridges are still in view. Keep the horizon test and the usual LOD budget.
+    const orbital = hs.invR > 0 && iceLight.value.x > 0
     let drawn = 0, triangles = 0
     const byBound: Record<string, number> = {}
     const material = this.materialOf()
@@ -383,7 +388,7 @@ export class RtinTerrain implements System {
         if (seen && hs.invR > 0 && overHorizon(ix + halfChunk, iz + halfChunk, chunkRadius, c.yMax)) {
           seen = false
         }
-        if (seen) {
+        if (seen && !orbital) {
           const fx = Math.max(Math.abs(ix - hs.x), Math.abs(ix + chunkSpan - hs.x))
           const fz = Math.max(Math.abs(iz - hs.z), Math.abs(iz + chunkSpan - hs.z))
           const drop = inv2R > 0 ? Math.min(hs.R, (fx * fx + fz * fz) * inv2R) : 0

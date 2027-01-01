@@ -21,6 +21,7 @@ import { smoothstep, subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
 import { INSET_CARVE_ROAD_CLEAR } from '../terrainInsets'
 import { HeightSampler } from '../sampler'
+import { KIND_VOLCANIC } from '../settings'
 import { wrapDelta } from '../../../../shared/wrap'
 import { clearOfBase } from '../../architecture/baseFootprint'
 import {
@@ -28,7 +29,7 @@ import {
   centreline, chamberCentreS, deriveOpeningParams, floorAt, groundBefore, hasChamber, magmaBasinDrop, springBed, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld, clearOfCaves
 } from './cavernShape'
 import { findVolcanoChambers } from './volcanoChambers'
-import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
+import { approachRefusedAt, MAX_MOUTH_LOWER, reachableMouthFloor, searchPoints } from './mouthApproach'
 import { attachCavernBranches, attachCavernNetworkEnhancements, extendCavernDescent, flankCircuit, findHillsideBurrows, isPreSierraSavedAlpine } from './hillsideBurrows'
 import { drivableReach, publicYetiMeadow } from '../../creatures/glacialFauna/yetiVista'
 import { plantMarsRocks } from '../marsRockLayout'
@@ -210,6 +211,10 @@ function surveyHillsides(data: TerrainData, existing: readonly CavernPlacement[]
       if (slopeSq < 0.25 || slopeSq > 2.89) continue
       const slope = Math.sqrt(slopeSq)
       cand.x = x; cand.z = z; cand.dirX = gx / slope; cand.dirZ = gz / slope
+      // Lowering the floor can only reduce the drop to the open ground.
+      // Reject a blocked apron before sampling the full lane.
+      cand.y = g - 0.4
+      if (cover(s, cand, -12, 0, w) > -2 || cover(s, cand, -26, 0, w) > -4) continue
       // A mouth every vehicle can drive up to from the open ground in front (#720).
       const floor = reachableMouthFloor(s, x, z, cand.dirX, cand.dirZ, g - 0.4)
       if (floor === null) continue
@@ -426,6 +431,7 @@ function findThroughTunnel(
   /** Search only round these points (where the usual grid's sites failed the approach rule). */
   around?: readonly [number, number][],
   survey = false,
+  coneSites?: Iterable<[number, number]>,
 ): CavernPlacement | null {
   const half = data.size / 2
   const legacy = isPreSierraSavedAlpine(data.settings)
@@ -463,7 +469,7 @@ function findThroughTunnel(
 
   const n = data.resolution, invCell = 1 / data.cell
   const roadDist = data.roadDist
-  for (const [x, z] of searchPoints(half, edge, STEP, around)) {
+  for (const [x, z] of coneSites ?? searchPoints(half, edge, STEP, around)) {
     // O(1) road-corridor pre-check: clearOfEverything checks roadDist < 34 at ls = -6 and +8, li = 0;
     // roadDist < 26 at the entry mouth guarantees clearOfEverything will reject.
     const ix = Math.min(n - 1, Math.max(0, Math.round((x + half) * invCell)))
@@ -497,14 +503,21 @@ function findThroughTunnel(
     }
     if (!sawRidge) continue
 
-    const entryFloor = reachableMouthFloor(s, x, z, dirX, dirZ, gA - 0.35)
-    if (entryFloor === null) { approachRefusedAt.push([x, z]); continue }
-    cand.x = x; cand.z = z; cand.y = entryFloor; cand.dirX = dirX; cand.dirZ = dirZ
+    // Only the coarse search uses rejected entries to choose the next
+    // grid. On that grid wait for a plausible exit before testing the lane.
+    let entryFloor = around || coneSites ? undefined : reachableMouthFloor(s, x, z, dirX, dirZ, gA - 0.35)
+    if (entryFloor === null) {
+      approachRefusedAt.push([x, z])
+      continue
+    }
+    cand.x = x; cand.z = z; cand.dirX = dirX; cand.dirZ = dirZ
 
     // Search candidate exit mouth lengths where the mountain drops back down to a Valley B floor.
-    for (let L = spec.minLen; L <= spec.maxLen; L += 12) {
+    let retry = !around && !coneSites
+    const margin = coneSites ? CONE_MARGIN : 36
+    for (let L = spec.minLen; L <= spec.maxLen; L += coneSites ? 6 : 12) {
       const exX = x + dirX * L, exZ = z + dirZ * L
-      if (Math.abs(exX) > half - 36 || Math.abs(exZ) > half - 36) break
+      if (Math.abs(exX) > half - margin || Math.abs(exZ) > half - margin) break
       const gB = s.heightAt(exX, exZ)
       if (gB < 6 || gB > maxG) continue
       const dH = Math.abs(gB - gA)
@@ -520,10 +533,31 @@ function findThroughTunnel(
       const exSideR = s.heightAt(exX + dirZ * 10, exZ - dirX * 10)
       if (Math.abs(exSideL - gB) > 9.0 || Math.abs(exSideR - gB) > 9.0) continue
 
+      // On the fine search, reject a thin roof before sampling all three
+      // wheel tracks. The first cross section must cover even the lowest
+      // legal floor. Keep the coarse pass intact: it records failed lanes
+      // to choose the next grid. Both bends must fail to rule out a chord.
+      if (around || coneSites) {
+        cand.length = L
+        cand.bend = spec.bendMag
+        cand.y = gA - 0.35 - MAX_MOUTH_LOWER
+        cand.exitY = gB - 0.35 - MAX_MOUTH_LOWER
+        const offset = centreline(cand, 14)
+        const need = spec.tunnelHeight + 2.8 - 1e-6
+        if ((cover(s, cand, 14, offset - tunnelOff, w) < need || cover(s, cand, 14, offset + tunnelOff, w) < need)
+          && (cover(s, cand, 14, -offset - tunnelOff, w) < need || cover(s, cand, 14, -offset + tunnelOff, w) < need)) continue
+      }
+      entryFloor ??= reachableMouthFloor(s, x, z, dirX, dirZ, gA - 0.35)
+      if (entryFloor === null) break
+      cand.y = entryFloor
       cand.length = L
       // The exit mouth faces the other way: its approach lane lies beyond it, along +dir.
       const exitFloor = reachableMouthFloor(s, exX, exZ, -dirX, -dirZ, gB - 0.35)
-      if (exitFloor === null) { approachRefusedAt.push([x, z]); continue }
+      if (exitFloor === null) {
+        if (retry) approachRefusedAt.push([x, z])
+        retry = false
+        continue
+      }
       cand.exitY = exitFloor
       cand.chamberS = spec.chamberLong > 0 ? L * 0.5 : L
 
@@ -640,6 +674,25 @@ function findThroughTunnel(
   return best
 }
 
+// A cone can stand in the outer band excluded by the whole-tile search.
+// Check both actual mouths with room for the apron, branches and carve
+// instead of charging the maximum bore length against the entry twice.
+const CONE_MARGIN = CAVERN_REACH + 56
+function* coneMouths(data: TerrainData): Generator<[number, number]> {
+  const limit = data.size / 2 - CONE_MARGIN
+  for (const p of data.layout.peaks) {
+    const r = p.radius
+    const x0 = Math.max(-limit, 4 * Math.floor((p.x - r) / 4) + 2)
+    const z0 = Math.max(-limit, 4 * Math.floor((p.z - r) / 4) + 2)
+    for (let z = z0; z <= p.z + r && z <= limit; z += 4) {
+      for (let x = x0; x <= p.x + r && x <= limit; x += 4) {
+        const d2 = (x - p.x) * (x - p.x) + (z - p.z) * (z - p.z)
+        if (d2 >= .25 * r * r && d2 <= r * r) yield [x, z]
+      }
+    }
+  }
+}
+
 /** Find valley-to-valley through-mountain tunnels (grand cathedral + tight bore) alongside existing caverns (#662). */
 export function findMountainTunnels(data: TerrainData, existing: readonly CavernPlacement[], survey = false): CavernPlacement[] {
   const s = new HeightSampler(data)
@@ -672,15 +725,21 @@ export function findMountainTunnels(data: TerrainData, existing: readonly Cavern
       (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_FALLBACK_SPEC, all, st, ar, survey),
       (st, ar) => findThroughTunnel(data, s, ISLAND_CATHEDRAL_SPEC, all, st, ar, survey),
     ]
-  const grand = first([24, 12, 8], grandSpecs)
+  // The closely spaced Fire folds reject many tunnel aprons in the
+  // same trough. Start one fold apart and refine around usable ridges.
+  const steps = data.fireRegions ? [44, 24, 16] : [24, 12, 8]
+  const cone = (spec: TunnelArchetypeSpec) => data.fireRegions
+    ? findThroughTunnel(data, s, spec, all, 4, undefined, survey, coneMouths(data))
+    : null
+  const grand = cone(GRAND_CATHEDRAL_EPIC_SPEC) ?? first(steps, grandSpecs)
   if (grand) {
     placed.push(grand)
     all.push(grand)
   }
-  const tight = first([24, 12, 8], [
+  const tight = first(steps, [
     (st, ar) => findThroughTunnel(data, s, TIGHT_BORE_SPEC, all, st, ar, survey),
     (st, ar) => findThroughTunnel(data, s, TIGHT_BORE_FALLBACK_SPEC, all, st, ar, survey),
-  ])
+  ]) ?? cone({ ...TIGHT_BORE_SPEC, maxLen: 220 })
   if (tight) {
     placed.push(tight)
     all.push(tight)
@@ -810,16 +869,29 @@ function easeLips(data: TerrainData, s: HeightSampler, c: CavernPlacement): void
   }
 }
 
-/** Keep coarse terrain diagonals below the fitted stone. The shallow
- * approach is also the parking place for a direct visit to the band. */
+/** Keep coarse terrain diagonals below the sculpted organic stone terraces and
+ * dry coastal beach entrance causeway, while keeping the incoming ocean channel
+ * and the coastal grotto's turnaround room (radius TURN_ROOM_RADIUS around
+ * s = c.length, t = hall.t, plus a full 4 m cell diagonal) smoothly at `bed`
+ * (~sea - 4.5) so no seabed step lifts a turning Cyber Leviathan into the
+ * underside of the stone entrance causeway (#1690, #705). */
 function tidalBed(c: CavernPlacement, s: number, t: number, bed: number): number {
   const hall = c.tidalHall!
+  const x = t - hall.t
   const z = hall.s - s
-  if (z >= hall.radiusLong + 3) return bed
-  // Keep the footprint of the dry upper tier above sea level for the
-  // Meet lens. Leave a full cell between its shoulder and the water lane.
-  const shallows = hall.sea - .105 + .165*smoothstep(6.3,4.7,Math.hypot(t-hall.t,z))
-  return shallows + (bed - shallows)*smoothstep(hall.radiusLong-1,hall.radiusLong+3,z)
+  const turnZ = hall.s - c.length
+  const turnClear = smoothstep(13.6, 15.0, Math.hypot(x, z - turnZ))
+  if (turnClear <= 0) return bed
+  // Inside the multi-alcove hall: gentle tidal basin below the sculpted stone ledges,
+  // slightly above sea under the central stage and right promenade (+x flank) so
+  // Meet sees dry ground under the sculpted stone deck, smoothly descending into
+  // the real incoming ocean channel on the sea flank and mouth.
+  const dryProm = smoothstep(3.2, 5.4, x) * smoothstep(-14, -8, z) * smoothstep(16.5, 11.5, z)
+  const shallows = hall.sea - 0.105 + 0.18 * Math.max(smoothstep(6.8, 4.8, Math.hypot(x, z)), dryProm)
+  const channelCut = smoothstep(3.6, 1.4, x) * smoothstep(6.5, hall.radiusLong + 2, z)
+  const mouthDrop = smoothstep(hall.radiusLong - 1, hall.radiusLong + 3, z)
+  const inner = shallows + (bed - shallows) * Math.max(channelCut, mouthDrop)
+  return bed + (inner - bed) * turnClear
 }
 
 /** Keep the ground under the cavern, then cut the cavern's floor and the ring round it. */
@@ -995,7 +1067,10 @@ export const cavernPass = {
         data.caverns = placed
         return
       }
-      if (isFeaturePermitted(canonCtx, 'flora:fire-flora')) {
+      // The fracture terrain has no older forest to reproduce. Its roots
+      // reserve the actual portals instead of surveying a second set.
+      const fractured = data.settings.kind === KIND_VOLCANIC && data.settings.look === 0 && data.layout.massif === 1
+      if (!fractured && isFeaturePermitted(canonCtx, 'flora:fire-flora')) {
         // Only the footprint is used after generation. Drop the survey's
         // height patches before sending the plan to the main thread.
         data.firePlantingSites = surveyCavernSites(data).caverns?.map(c => ({
@@ -1055,11 +1130,17 @@ export const cavernPass = {
         carveCavern(data, t)
         placed.push(t)
       }
-      const volcanoChambers = findVolcanoChambers(data, placed)
+      // On fractured ground a clear entrance can still leave no rock for
+      // the return loop. Try another site before giving up the chamber.
+      const complete = (vc: CavernPlacement, prior: readonly CavernPlacement[]) => {
+        attachCavernBranches(data, sampler, vc, prior)
+        if (fractured && (vc.branches?.length ?? 0) < 2) return false
+        attachCavernNetworkEnhancements(data, sampler, vc, prior)
+        return legacy || (!!vc.loops?.length && (vc.branches?.length ?? 0) >= 2)
+      }
+      const volcanoChambers = findVolcanoChambers(data, placed, fractured ? complete : undefined)
       for (const vc of volcanoChambers) {
-        attachCavernBranches(data, sampler, vc, placed)
-        attachCavernNetworkEnhancements(data, sampler, vc, placed)
-        if (!legacy && (!vc.loops?.length || (vc.branches?.length ?? 0) < 2)) continue
+        if (!fractured && !complete(vc, placed)) continue
         if (wet) placeSpring(vc)
         easeLips(data, sampler, vc)
         carveCavern(data, vc)

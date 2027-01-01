@@ -17,6 +17,7 @@ import { retire } from '../../core/retire'
 import { drain, type SliceStep } from '../../core/sliced'
 import { params } from '../../../shared/params'
 import { worldArch } from '../arch/params'
+import { glacialDetailMask } from '../sky/glacialOrbitNodes'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { paletteFor } from "./palettes"
@@ -500,6 +501,7 @@ function applyArchitecturalSolidNodes(
 export function createArchitecturalSolidMaterial(opts: ArchitecturalSolidUniforms & { archMode?: THREE.UniformNode<'float', number> } = {}): THREE.MeshStandardNodeMaterial {
   const solid = new THREE.MeshStandardNodeMaterial()
   solid.name = 'architectural-solid'
+  solid.maskNode = glacialDetailMask()
   if (resolvedQualityProfile() === 'mobile') solid.userData.leanFog = 'underwater'
   useAdaptiveRoughEnvironment(solid, 0.84)
   applyArchitecturalSolidNodes(solid, opts, opts.includeSunken ?? true)
@@ -865,6 +867,7 @@ export class Monument implements System {
     })()
     // Uniform per draw: evaluate directly instead of spending a vec3 varying slot.
     fxMat.colorNode = mix(this.fxColor, vec3(1, 1, 1), float(0.25))
+    fxMat.maskNode = glacialDetailMask()
     applyCurve(fxMat)
     this.fxMaterial = fxMat
 

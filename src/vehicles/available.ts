@@ -57,6 +57,11 @@ export function isVehicleAvailable(kind: string): boolean {
   return kind !== 'tank' || TANK_AVAILABLE
 }
 
+/** Skip these kinds during idle lobby preparation, including parked bot bodies. */
+export function needsVehicleModel(kind: string): boolean {
+  return kind === 'cyber' || kind === 'omega'
+}
+
 /**
  * Whether the local player may pick this vehicle from the Vehicle Switcher or Game card.
  * Omega (#451, #482) and Cyber (#450) are open to all players together whenever the

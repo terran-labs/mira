@@ -31,11 +31,11 @@ const COUNT = FAR_SHADE_CELLS * FAR_SHADE_CELLS
 /**
  * What hills take of a day's light, as `TerrainShade.cast` has it: the share of the sun, the share of
  * the sky's fill, the height over which the shade's top fades, and the clearance its edge spans, metres.
- * `key`: toward the light. After dark (`sunUp` 0) the game's starlight casts no such shade.
+ * `key`: toward the light. `casts`: how much of a full shadow that light throws, 1 for the sun (FarLight.casts).
  */
-export function farHill(key: readonly number[], sunUp: number): number[] {
+export function farHill(key: readonly number[], casts: number): number[] {
   const strength = landShadowStrength.value, soft = landShadowSoftness.value
-  const sun = sunUp > 0 ? landShadowAmount(landShadow.value, strength, key[1], shaftLook().land) : 0
+  const sun = casts > 0 ? landShadowAmount(landShadow.value, strength, key[1], shaftLook().land) * Math.min(1, casts) : 0
   return [sun, sun * Math.min(1, Math.max(0, landShadowSky.value) / Math.max(0.05, strength)), landShadowSoftHeight(soft, key[1]), landEdgeSpan(soft, key[1])]
 }
 

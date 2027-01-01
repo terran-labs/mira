@@ -2,7 +2,7 @@ import { Vector3 } from 'three/webgpu'
 import type { CavernPlacement } from '../caves/cavernShape'
 import { LOOK_MIRE } from '../SucculentGroves'
 import { groundBefore, rockField, toLocal, toWorld } from '../caves/cavernShape'
-import { club } from '../caves/tidalClub'
+import { tidalStoneHeight } from '../caves/tidalClub'
 import { forestOccupancy } from '../forest'
 import { builtOn, keepPlants, madeGround, roadCame, type WaterIn } from '../madeGround'
 import { ROAD_FLAT_HALF } from '../roadConstants'
@@ -71,21 +71,22 @@ export function* circleSteps(sampler: HeightSampler, water: Water, _plants: read
     const {s,t,sea} = hall
     const { x, z } = toWorld(c, s, t, { x: 0, z: 0 })
     const ground = (a: number, b: number) => {
-      const r = Math.hypot(a-x,b-z)
-      if (r < club.crown) return hall.floorY
-      if (r < club.step) return sea+club.middle
-      if (r < club.island) return sea+club.skirt
-      if (r > club.bank && ((x-a)*c.dirX+(z-b)*c.dirZ) < r*Math.cos(club.gate)) return sea+club.ledge
-      return sampler.heightAt(a,b)
+      const lx = -(a - x) * c.dirZ + (b - z) * c.dirX
+      const lz = -(a - x) * c.dirX - (b - z) * c.dirZ
+      const stone = tidalStoneHeight(lx, lz)
+      // Inside the sculpted cavern/causeway footprint, follow the exact sculpted stone surface
+      // directly so steep outer hillside cells above the roof never leak into interior floor heights.
+      return stone !== null ? sea + stone : sampler.heightAt(a, b)
     }
     const y = ground(x, z)
     if (!(y > water(x, z) + .3)) continue
     const inlet = toWorld(c, c.length, c.bend, { x: 0, z: 0 })
     if (!(sampler.heightAt(inlet.x,inlet.z) < water(inlet.x, inlet.z))) continue
     if (RINGS.some(([dx, dz]) => !(ground(x + dx, z + dz) > water(x + dx, z + dz) + .25))) continue
+    const probe = { x:0,z:0 }, sample = {value:0,skin:0}, coord = {s:0,t:0}
     const field = (u: number, v: number, h: number) => {
-      const p = toWorld(c, u, v, { x: 0, z: 0 })
-      return rockField(c, u, v, h, groundBefore(c, cell, size * .5, p.x, p.z), { value: 0, skin: 0 }).value
+      const p = toWorld(c, u, v, probe)
+      return rockField(c, u, v, h, groundBefore(c, cell, size * .5, p.x, p.z), sample).value
     }
     // Leave enough headroom for a hop, including at the edge of the moss.
     if ([0, 1, 2, 3, 4, 5, 6, 7].some(i => {
@@ -95,7 +96,7 @@ export function* circleSteps(sampler: HeightSampler, water: Water, _plants: read
     })) continue
     const site: Circle = { kind: 'cave', x, y, z, ground }
     site.canStand = (a,b,r) => {
-      const local = toLocal(c,a,b,{s:0,t:0})
+      const local = toLocal(c,a,b,coord)
       const h = ground(a,b)
       return h > water(a,b)+.25 && Math.abs(h-y) < .9 && field(local.s,local.t,h+.72) < -r
     }

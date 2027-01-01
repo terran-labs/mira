@@ -42,6 +42,7 @@ const AIR_TARGET = 8
 export class BotGearController {
   private hooks: BotGearHooks | null = null
   private active: { option: BotGearOption; target: Vehicle; held: number } | null = null
+  get towing(): boolean { return this.active?.option.id === 'bungee' }
   private wait = 0
   private candidate: Vehicle | null = null
   private seenFor = 0

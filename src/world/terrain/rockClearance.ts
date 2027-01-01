@@ -2,7 +2,8 @@
  * A saved spot that a rock has grown over (#1239). The Alpine meadow rocks were low heaps and now
  * stand up to 9.5 m in the same places (#1033), in saved worlds too (the owner, 24 December 2026),
  * so a vehicle parked on or against an old one can come back in the middle of the new stone. Its
- * collider is a hollow surface: inside it nothing pushes the vehicle out, and nothing lets it out.
+ * collider is a hollow surface: nothing in the middle pushes the vehicle out, and its driver has to
+ * break out through the wall.
  *
  * `clearOfRocks` finds the nearest open ground beside the rock. It asks only whether the vehicle's
  * middle is inside the stone's own shell. The circle bots steer round is wider than the rock, and

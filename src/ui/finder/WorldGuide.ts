@@ -8,7 +8,7 @@ import { Waypoint, followFind, type CreatureTracker } from '../../world/guide/wa
 import { SLAB_KEY, botFinds, botKey, creatureFinds, eachLargeSlab, nearestFirst, nearestSea, placeFinds, searchFinds, slabFinds, wayOut, type BotSource, type FindGroup, type WorldFind } from '../../world/guide/worldIndex'
 import type { Terrain } from '../../world/Terrain'
 import { GuideChip } from './GuideChip'
-import { WorldFinder } from './WorldFinder'
+import { WorldFinder, type FinderSource } from './WorldFinder'
 
 /** Cells of the deep sea laid out per frame while the player is searching. */
 const SURVEY_CELLS = 24
@@ -26,6 +26,7 @@ export class WorldGuide {
     else trackCreature(key, visit)
   }
   readonly waypoint = new Waypoint(this.track)
+  readonly source: FinderSource
   readonly finder: WorldFinder
   readonly chip: GuideChip
   private terrain: Terrain | null = null
@@ -38,7 +39,7 @@ export class WorldGuide {
   private hue = NaN
 
   constructor(input: HTMLInputElement, private readonly shell: HTMLElement, private readonly actions: { picked(pinned: boolean): void }, signal: AbortSignal) {
-    this.finder = new WorldFinder(input, {
+    this.source = {
       find: (query, groups) => this.find(query, groups),
       from: () => this.here ? this.at : null,
       size: () => this.size,
@@ -48,7 +49,8 @@ export class WorldGuide {
       isPinned: find => this.waypoint.isPinned(find),
       pick: find => this.pick(find),
       follow: find => followFind(find, this.track, this.size, this.at),
-    }, signal)
+    }
+    this.finder = new WorldFinder(input, this.source, signal)
     this.chip = new GuideChip(() => { this.waypoint.clear(); this.finder.refresh() }, signal)
     signal.addEventListener('abort', () => this.unregenerate?.(), { once: true })
   }

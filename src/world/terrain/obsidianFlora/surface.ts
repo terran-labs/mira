@@ -20,8 +20,13 @@ const WARM_FROM = 1.05, WARM_TO = 1.065
 const EMBER_FROM = 28, EMBER_TO = 85
 /** No point of a plant higher up its shape than this, in metres, can meet the ground, so it need not read it. */
 const FOOT_ZONE = 0.3
+/** Warm sunlit golden-olive rim sheen by day and dual amber + turquoise night bioluminescence after dark (#1700 Round 3). */
+const CRETACEOUS_GLASS_RIM = [0.11, 0.095, 0.032] as const
+const CRETACEOUS_GLASS_GLOW = [0.16, 0.92, 0.94] as const
+const CRETACEOUS_GLASS_AMBER = [1.02, 0.50, 0.16] as const
+const CRETACEOUS_GLASS_GLOW_GAIN = 0.58
 
-export function obsidianSurface(worldSize: number) {
+export function obsidianSurface(worldSize: number, onFire = true) {
   /** The wind: its direction, how far it bends a plant, and where its slow wave has got to (radians). */
   const windDir = uniform(new T.Vector2(1, 0)), windBend = uniform(0.4), windPhase = uniform(0)
   /** 0 by day, 1 after dark. */
@@ -56,11 +61,11 @@ export function obsidianSurface(worldSize: number) {
   const away = length(positionWorld.sub(cameraPosition))
   const calm = smoothstep(20, 90, away)
   const edge = float(1).sub(normalViewGeometry.dot(positionViewDirection).abs()).clamp().pow(2)
-  // Edges take a paler, warmer share of the plant's own colour. It is lit like the rest of it, so it
-  // reads against black ground by day and goes dark with it at night.
+  // Edges take a brighter chlorophyll rim on Fire (or warm mineral rim on legacy Obsidian).
   const pigment = attribute('pigment', 'vec3')
-  material.colorNode = mix(pigment, pigment.mul(1.35).add(vec3(...volcanicLight.rim)), edge.mul(flesh.w))
-  // Silver is a broad brushed sheen, and settles to a matte grey with distance so nothing glitters.
+  const rimTint = onFire ? CRETACEOUS_GLASS_RIM : volcanicLight.rim
+  material.colorNode = mix(pigment, pigment.mul(1.35).add(vec3(...rimTint)), edge.mul(flesh.w))
+  // Silver is a broad brushed sheen, and settles to a matte finish with distance so nothing glitters.
   const sheen = flesh.z.mul(float(1).sub(calm))
   material.metalnessNode = sheen.mul(0.38)
   material.roughnessNode = float(0.82).sub(sheen.mul(0.34))
@@ -68,8 +73,18 @@ export function obsidianSurface(worldSize: number) {
   const hearth = smoothstep(WARM_FROM, WARM_TO, own.x.div(own.z.max(0.001)))
   // Cubed, so that a reed's light is a ring at each joint and the stem between two joints has none, in the far shape too.
   const ring = flesh.y.max(0)
-  const ember = ring.mul(ring).mul(ring).add(flesh.y.negate().max(0).mul(hearth)).mul(night).mul(float(1).sub(smoothstep(EMBER_FROM, EMBER_TO, away)))
-  material.emissiveNode = vec3(...volcanicLight.emission).mul(ember.mul(volcanicLight.glass))
+  const fade = night.mul(float(1).sub(smoothstep(EMBER_FROM, EMBER_TO, away)))
+  const ringGlow = ring.mul(ring).mul(ring)
+  const heartGlow = flesh.y.negate().max(0).mul(hearth)
+  if (onFire) {
+    // Reeds and fern tips glow cool turquoise; warm-hearted seed heads glow warm volcanic amber (#1700 Round 3).
+    material.emissiveNode = vec3(...CRETACEOUS_GLASS_GLOW).mul(ringGlow)
+      .add(vec3(...CRETACEOUS_GLASS_AMBER).mul(heartGlow))
+      .mul(fade.mul(CRETACEOUS_GLASS_GLOW_GAIN))
+  } else {
+    const ember = ringGlow.add(heartGlow).mul(fade)
+    material.emissiveNode = vec3(...volcanicLight.emission).mul(ember.mul(volcanicLight.glass))
+  }
 
   // Keep the rooted plants legible under the same night light as the ground.
   holdPlantAtNight(material, float(0), float(1))

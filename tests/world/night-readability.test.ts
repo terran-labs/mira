@@ -40,7 +40,8 @@ it.each(PLANETS)('keeps $label terrain readable at midnight', recipe => {
         // light on rock scales with it, so the expectation moves with the registry.
         const displayStep = skyStarlightBrightness.def.default / (255 * 12.92)
         expect(direct.g).toBeGreaterThan(displayStep)
-        if (celestial) expect(ambient.g).toBeGreaterThan(displayStep)
+        // Shade under the moon is cobalt (#1844), so it is the blue the screen still shows there.
+        if (celestial) expect(Math.max(ambient.g, ambient.b)).toBeGreaterThan(displayStep)
         else expect(ambient.g).toBeGreaterThan(0)
         return direct.g + ambient.g
       })

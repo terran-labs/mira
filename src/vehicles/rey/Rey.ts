@@ -51,7 +51,7 @@ import type { ReyGroundContact } from './motion'
 import { LedgeCatch } from './ledge'
 import { Traversal } from './traversal'
 import { ReyAttention } from './attention'
-import { ReySocial, type ReyHearthSpec, type ReySocialSnapshot } from './social'
+import { ReySocial, type ReyGreetingCue, type ReyHearthSpec, type ReySocialSnapshot } from './social'
 import { reyDetailLevel } from './detail'
 import { EnergyHoverboard } from './hoverboard'
 import { newGrindState, stepGrind, type GrindInput, type GrindStance } from './railGrind'
@@ -305,8 +305,26 @@ export class Rey extends Vehicle {
   /** The wing as the cape sees it. One object, rewritten each frame. */
   private readonly gliderCloth = { deployed: false, swing: 0, bankRad: 0, pitchRad: 0 }
   private crouchPulse = 0
-  /** The land under a place, for the board's glow. Unknown ground lifts nothing. */
-  private readonly glowGround = (x: number, z: number): number => this.terrain.heightAt?.(x, z) ?? -Infinity
+  /** What the ray under him last met: a place on it and its normal. For the glow on a bridge or ramp. */
+  private readonly glowDeck = { x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0, solid: false }
+  private glowOnDeck = false
+  /** The land or the liquid over it at a place. */
+  private glowLand(x: number, z: number): number {
+    const land = this.terrain.heightAt?.(x, z) ?? -Infinity
+    const liquid = this.terrain.liquidHeightAt?.(x, z) ?? -Infinity
+    return liquid > land ? liquid : land
+  }
+  /**
+   * The surface the board's glow is cast on at a place: the land, the liquid over it, or the
+   * face of a bridge or ramp he is riding, which the land's heights do not know.
+   */
+  private readonly glowGround = (x: number, z: number): number => {
+    const land = this.glowLand(x, z)
+    if (!this.glowOnDeck) return land
+    const d = this.glowDeck
+    const face = d.y - (d.nx * (x - d.x) + d.nz * (z - d.z)) / d.ny
+    return face > land ? face : land
+  }
   /** Knees to the chest while the board turns fast in the air, 0 to 1 (#1753). */
   private airTuckWeight = 0
   get airTucked(): number { return this.airTuckWeight }
@@ -405,9 +423,14 @@ export class Rey extends Vehicle {
     return this.social.snapshot
   }
 
-  /** Walk smoothly up to nearby Yeti(s) to greet them face to face (#1672). */
-  greetYeti(hearthOverride?: ReyHearthSpec): void {
-    this.social.startGreeting(hearthOverride)
+  /** Read by the camp each frame without allocating a social snapshot. */
+  get inYetiReunion(): boolean {
+    return this.social.mode !== 'none'
+  }
+
+  /** Walk to the greeter. Set skipHighFive for a direct embrace on contact. */
+  greetYeti(cue?: ReyGreetingCue): void {
+    this.social.startGreeting(cue)
   }
 
   /** Walk smoothly into an open spot inside the Yeti campfire circle and warm hands (#1673). */
@@ -453,7 +476,7 @@ export class Rey extends Vehicle {
     this.rig = new ReyRig()
     this.object.add(this.rig.object)
     this.hoverboard = new EnergyHoverboard(this.energyHex)
-    this.shieldVisual = new PersonalShieldVisual(this.energyHex)
+    this.shieldVisual = new PersonalShieldVisual(this.energyHex, () => this.inYetiReunion)
     this.detachDetail = registerVehicleDetail(this.object, (distance, remote) => {
       // Compile-ahead calls this callback with synthetic distances to warm each tier.
       const next = this.liveDetail
@@ -507,6 +530,17 @@ export class Rey extends Vehicle {
       this.hoverboard.object.visible = prevBoard
       this.shieldVisual.mesh.visible = prevShield
     }
+  }
+
+  /** Latch the same control as a manual mount, leaving the next press free to dismount. */
+  onVehicleGrapple(anchor: THREE.Vector3, velocity: THREE.Vector3): void {
+    const controls = this.game.input
+    if (!this.isLocal || this.zorbed || controls.state.zorb) return
+    if (!controls.state.special) controls.pressSpecial()
+    // The first pull comes a step later. Keep a midair mount from opening the
+    // glider in that gap and let the normal pose blend swing it down to his boots.
+    this.gliderOpen = false
+    this.onWakeboardTow(anchor.x, anchor.y, anchor.z, velocity.x, velocity.y, velocity.z, 0, true)
   }
 
   /**
@@ -641,6 +675,8 @@ export class Rey extends Vehicle {
       else this.waveTimer = Math.max(0, this.waveTimer - dt)
       this.waving = this.waveTimer > 0
     }
+    // Distant remote riders are kinematic, but their tow still expires on release.
+    if (this.towTimer > 0) this.towTimer = Math.max(0, this.towTimer - dt)
     if (kinematic || this.zorbed) {
       this.traversal.reset()
       this.ledge.reset()
@@ -681,7 +717,6 @@ export class Rey extends Vehicle {
     const m = REY_MASS
 
     if (this.jumpCooldown > 0) this.jumpCooldown = Math.max(0, this.jumpCooldown - dt)
-    if (this.towTimer > 0) this.towTimer = Math.max(0, this.towTimer - dt)
     if (this.autoBoardTimer > 0) this.autoBoardTimer = Math.max(0, this.autoBoardTimer - dt)
     if (this.wasGlidingTimer > 0) this.wasGlidingTimer = Math.max(0, this.wasGlidingTimer - dt)
     if (this.crouchPulse > 0) this.crouchPulse = Math.max(0, this.crouchPulse - dt * 3.5)
@@ -697,6 +732,10 @@ export class Rey extends Vehicle {
 
     const gnd = this.sampleGround(p.x, p.y, p.z)
     let surfaceY = gnd.surfaceY
+    const deck = this.glowDeck
+    deck.x = p.x; deck.y = gnd.surfaceY; deck.z = p.z
+    deck.nx = gnd.nx; deck.ny = gnd.ny; deck.nz = gnd.nz
+    deck.solid = !gnd.isLiquid && gnd.ny > 0.2
 
     // Physical Hovercraft stern-wake crest sampling when riding over water near a moving towing craft!
     let wakeRamp = 0
@@ -1676,6 +1715,7 @@ export class Rey extends Vehicle {
 
   /** A remote copy is gliding when its rider holds jump while sinking well clear of the surface. */
   private remoteGliding(x: number, y: number, z: number, vy: number): boolean {
+    if (this.towTimer > 0 && this.towIsVehicle) return false
     if (!(this.input.brakes || this.input.z > 0.25) || !(vy < -0.4)) return false
     const ground = this.terrain.heightAt?.(x, z) ?? 0
     const liquid = this.terrain.liquidHeightAt?.(x, z, y) ?? -Infinity
@@ -1759,6 +1799,8 @@ export class Rey extends Vehicle {
       look: this.climbing ? undefined : look,
       wind: this.wind,
       hearth: sc.hearthBlend,
+      cushion: this.social.cushion,
+      greeting: this.social.mode === 'greet-walk' || this.social.mode === 'greet-face',
       greet: sc.greetWeight,
       socialClock: sc.socialClock,
       climb: this.climbing ? this.ledge : undefined,
@@ -1807,9 +1849,16 @@ export class Rey extends Vehicle {
     // The fingers close as the palms arrive on the rails.
     this.rig.setGrip(this.gliderPose.grip, this.gliderPose.grip)
     this.rig.update(pose)
-    // The glow under the board lies on the land where the land comes up to it. Only the near
-    // board draws it, and overhead as a wing it is far from any ground.
-    this.hoverboard.conformGlow(near && showBoard && swing < 0.5 ? this.glowGround : undefined)
+    // The glow is cast on the surface under the board. Only the near board draws it, and overhead
+    // as a wing its underside lights nothing. A rail is too thin to take it: the land below does.
+    const glow = near && showBoard && swing < 0.5
+    if (glow) {
+      const d = this.glowDeck
+      // A face well above the land under him, sampled where he still is, is a bridge or a ramp.
+      this.glowOnDeck = d.solid && !this.railGrinding && Math.hypot(x - d.x, z - d.z) < 1.5
+        && d.y < y && d.y > this.glowLand(d.x, d.z) + 0.3
+    }
+    this.hoverboard.conformGlow(glow ? this.glowGround : undefined)
     this.ridePosition.position.copy(this.rig.rideEye)
     this.resetMotion = false
   }

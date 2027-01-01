@@ -37,6 +37,7 @@ import { createServer } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
+import { VEHICLE_GLB } from './check-shipped-assets.mjs'
 
 /**
  * What the running game may load. Each entry: the kind, a pattern tested against the URL path
@@ -54,7 +55,7 @@ export const ALLOWLIST = [
   { kind: 'image', type: 'other', pattern: /^\/brand\/mira3-install1-(apple-touch-icon|icon-192|icon-512|icon-maskable-512)\.png$/, why: 'install icon fetched by the browser from the index.html link tag, not by the game', term: 'permanent' },
   // Permanent. Option C (#783): lazy-loaded, in-house build-generated, texture-free,
   // quantized + EXT_meshopt_compression vehicle geometry GLBs (validated by build-size-check.mjs).
-  { kind: 'model', pattern: /^\/assets\/vehicles\/[a-z0-9-]+\.[A-Za-z0-9_-]{8,}\.glb$/, why: 'Option C build-generated, texture-free, meshopt vehicle geometry GLB (#783)', term: 'permanent' },
+  { kind: 'model', pattern: new RegExp('^/' + VEHICLE_GLB.source.slice(1)), why: 'Option C build-generated, texture-free, meshopt vehicle geometry GLB (#783)', term: 'permanent' },
   // Permanent. Biome KTX2 PBR terrain packs (#762): lazy-loaded per biome (0 requests in lobby
   // or non-PBR biomes), 1-binding 8-layer compressed texture arrays + Basis transcoder.
   { kind: 'image', pattern: /^\/assets\/terrain\/[a-z0-9-]+\.[A-Za-z0-9_-]{8,}\.ktx2$/, why: 'lazy-loaded 8-layer biome KTX2 PBR terrain pack (#762)', term: 'permanent' },
@@ -457,7 +458,9 @@ async function main() {
           await evaluate((g) => window.miraNet.gear.select(g), id)
           await page.waitForTimeout(300)
           await page.keyboard.down('KeyL'); await page.waitForTimeout(1200); await page.keyboard.up('KeyL')
-          await page.keyboard.down('KeyV'); await page.waitForTimeout(400); await page.keyboard.up('KeyV')
+          if (id === 'bungee' && await evaluate(() => window.miraNet.bungee.attached)) {
+            await page.keyboard.down('KeyX'); await page.waitForTimeout(400); await page.keyboard.up('KeyX')
+          }
           await page.waitForTimeout(500)
         }
         await page.keyboard.press('Digit1')

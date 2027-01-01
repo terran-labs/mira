@@ -21,9 +21,8 @@ import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import * as THREE from 'three/webgpu'
 import { applyChannelDefaults, params } from '../shared/params'
+import { planetById } from '../src/world/planetRecipes'
 import type { HandlingPreset } from '../shared/presets'
-// Registers world.atmosphere, which the jet and the buggy's wings read.
-import '../src/world/terrain/settings'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, initPhysics } from '../src/core/physics'
 import { BUGGY_PRESETS } from '../src/vehicles/buggyParams'
 import { JET_PRESETS, jetNeutralThrottle } from '../src/vehicles/Jet'
@@ -328,8 +327,11 @@ async function buggyTyreSizes(): Promise<Record<string, Figure[]>> {
 
 // ---- Jet -------------------------------------------------------------------------------
 
-/** The Moon's sky and pull: no air, 1.62 m/s². */
-const moon = () => { params.set('world.atmosphere', 0); params.set('world.gravity', 1.62) }
+const moon = () => {
+  const settings = planetById('moon')!.values
+  params.set('world.atmosphere', settings['world.atmosphere'])
+  params.set('world.gravity', settings['world.gravity'])
+}
 
 /** `world` sets the planet (air, gravity) before each scenario; left out, an Earthlike world. */
 async function jetReport(world?: () => void): Promise<VehicleReport> {
@@ -1072,7 +1074,7 @@ const vehicles: Record<string, { run: () => Promise<VehicleReport>; presets: rea
   },
   'jet on the Moon': {
     run: () => jetReport(moon), presets: JET_PRESETS,
-    how: 'As the jet, with no air (world.atmosphere 0) and the Moon\'s 1.62 m/s² gravity: no lift or drag, so it flies on thrust alone.',
+    how: 'The same flight with the gravity and atmospheric density of Alpine’s moon.',
   },
   cyber: {
     run: cyberReport, presets: TRUCK_DEFAULT_PRESET,

@@ -64,7 +64,8 @@ export function createWorldWeather({ terrain, clouds, weatherMap, fog }: Weather
     frame() {
       const strata = strataFor(clouds.look ?? 2, clouds.atmosphere)
       frame.map = weatherMap.map; frame.moving = weatherMap.moving; frame.fog = fog.map; frame.air = Math.max(0, atmosphereValue())
-      deck.cover = Math.min(1, clouds.coverage * strata.cumulus); deck.planetCover = clouds.coverage
+      deck.planetCover = clouds.atmosphere > 0 ? clouds.coverage : 0
+      deck.cover = Math.min(1, deck.planetCover * strata.cumulus)
       deck.liftShare = liftShare(deck.planetCover, deck.cover); deck.local = weatherCapCloud.value > 0 ? 1 : 0
       deck.usualKind = clamp01(0.1 + 0.42 * Math.min(1, strata.billow) + 0.4 * strata.anvil)
       lay(deck, strata, false); lay(own, strata, true)

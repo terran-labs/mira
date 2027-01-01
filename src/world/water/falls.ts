@@ -1,7 +1,8 @@
 import * as THREE from 'three/webgpu'
 import { Fn, If, attribute, clamp, float, materialColor, max, mix, positionView, select, sin, smoothstep, time, uv, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
-import { DROP_FALL, RIVER_DRAPE_DEPTH, findDrops, riverSpeed, waterStrips, type LavaFeatures, type RiverDrop } from '../terrain/lava'
+import { feederSurface, lavaFallLine } from '../terrain/obsidianBlades/falls'
+import { lavaFeeders, DROP_FALL, RIVER_DRAPE_DEPTH, findDrops, riverSpeed, waterStrips, type LavaFeatures, type RiverDrop } from '../terrain/lava'
 import { distanceToPolyline } from '../terrain/raster'
 import { RIVER_WIDEN } from '../terrain/riverConstants'
 import { KIND_VOLCANIC } from '../terrain/settings'
@@ -145,14 +146,15 @@ export function drapedRivers(lava: LavaFeatures, ground: Ground, sea: number, se
   const rivers = lava.rivers.map((r) => {
     if (r.points.length < 2) return []
     const baseArrive = r.overflow ? poolAndSea : waterAt
-    const arriveAt = r.tributary
+    const arriveAt = r.tributary && !r.pool.flowingMouth
       ? (x: number, z: number) => {
         const dx = x - r.pool.x, dz = z - r.pool.z
         const base = baseArrive(x, z)
         return dx * dx + dz * dz < r.pool.radius * r.pool.radius ? Math.max(base, r.pool.surface) : base
       }
       : baseArrive
-    return seated ? drapeRiver(ground, r.points, arriveAt, r.pool.surface, standAt) : drapeRiver(ground, r.points, arriveAt, -Infinity, standAt)
+    const floor = seated && !r.pool.flowingMouth ? r.pool.surface : -Infinity
+    return drapeRiver(ground, r.points, arriveAt, floor, standAt)
   })
   kept.unshift({ sea, ground, seated, rivers })
   kept.length = Math.min(kept.length, DRAPES_KEPT)
@@ -177,6 +179,16 @@ export function waterRiverLines(data: { lava: LavaFeatures; settings: { kind: nu
   if (data.settings.kind === KIND_VOLCANIC && !data.settings.riverSeating) return undefined
   const level = data.settings.dry ? -Infinity : sea
   const lines = drapedRivers(data.lava, ground, level, !!data.settings.riverSeating)
+  if (data.settings.kind === KIND_VOLCANIC) {
+    let still: ReturnType<typeof receivingWater> | undefined
+    for (let i = 0; i < lines.length; i++) {
+      const river = data.lava.rivers[i], line = lines[i]
+      if (!river.glassLips?.length || line.length < 2 || lavaFeeders.has(line)) continue
+      still ??= receivingWater(data.lava, level, true)
+      const ribbon = lavaFallLine(ground, river, clipRiverAboveLevel(confluenceLine(line, still), level), level)
+      lavaFeeders.set(line, { ribbon, surface: feederSurface(ribbon) })
+    }
+  }
   if (data.settings.kind !== KIND_VOLCANIC && lines.length && !waterStrips.has(lines[0])) {
     const { lava } = data
     const above = (y: number) => y > level + 0.02
@@ -224,7 +236,8 @@ export function waterRibbon(points: readonly Point[]): WaterRibbon {
  * width (surface.ts buildRiverSurface `seat`, lava.ts lavaSurfaceAt `seatGround`): the lake, pool
  * or sea there, and everywhere the pool this river feeds, which backs up into its mouth.
  */
-export function seatLevel(river: { pool: { surface: number } }, stillAt: (x: number, z: number) => number): (x: number, z: number) => number {
+export function seatLevel(river: { pool: { surface: number; flowingMouth?: true } }, stillAt: (x: number, z: number) => number): (x: number, z: number) => number {
+  if (river.pool.flowingMouth) return stillAt
   return (x, z) => Math.max(stillAt(x, z), river.pool.surface)
 }
 
@@ -692,13 +705,13 @@ export function lipNotchProfile(u: number, width = 6): number {
  * Stays at `1` at the lip (`t = 0`), contracts smoothly as the accelerating sheet thins under
  * gravity, and stays strictly inside the bank-cleared launch width so rock flanks are never pierced.
  */
-export function ballisticWidthFactor(v0: number, gravity: number, age: number, duration: number, tapered = false): number {
+export function ballisticWidthFactor(v0: number, gravity: number, age: number, duration: number, tapered = false, wave = Math.sin): number {
   const t = duration > 1e-6 ? Math.min(1, Math.max(0, age / duration)) : 0
   const thin = ballisticSheetThickness(v0, gravity, age)
   const waist = tapered ? 0.24 : 0.18
   // Smoothstep easing keeps full river-lip width across the crest before narrowing along the fall.
   const ease = t * t * (3 - 2 * t)
-  const arch = Math.sin(Math.PI * ease)
+  const arch = wave(Math.PI * ease)
   return Math.max(0.58, Math.min(1, 1 - waist * (0.4 + 0.6 * (1 - thin)) * arch))
 }
 
@@ -710,6 +723,10 @@ export function buildFallSheet(
   ground: { heightAt(x: number, z: number): number },
   lip: Point, foot: Point, width: number, gravity: number, maxSpeed: number,
   tapered = false,
+  samplesPerMetre: 1 | 8 = 1,
+  // Glass takes its collider edge from this curve and supplies a
+  // reproducible wave. Water sheets are purely visual.
+  wave = Math.sin,
 ): THREE.BufferGeometry | null {
   const dx = foot.x - lip.x, dz = foot.z - lip.z
   const run = Math.sqrt(dx * dx + dz * dz), drop = lip.y - foot.y
@@ -733,9 +750,9 @@ export function buildFallSheet(
     const vCoord = t * duration
     const x = lip.x + dx * t, z = lip.z + dz * t, y = ballisticSheetHeight(lip.y, gravity, vCoord)
     // Volume-conserving narrowing along the accelerating ballistic drop, strictly within the bank envelope.
-    const half = width * .5 * ballisticWidthFactor(launchSpeed, gravity, vCoord, duration, tapered)
+    const half = width * .5 * ballisticWidthFactor(launchSpeed, gravity, vCoord, duration, tapered, wave)
     // A ridge inside the channel can clear both banks and still pierce the sheet.
-    const intervals = Math.max(2, 2 * Math.ceil(half))
+    const intervals = Math.max(2, 2 * Math.ceil(half * samplesPerMetre))
     const invIntervals = 2 / intervals
     for (let j = 0; j <= intervals; j++) {
       const offset = half * (j * invIntervals - 1)

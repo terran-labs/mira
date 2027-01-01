@@ -8,7 +8,7 @@ import { audienceAngle, audienceRadius, bandSeat, bandSize, coat, fanCount } fro
 import { neutral } from './geckoPoses'
 import { danceTime, socialSteps } from './geckoDance'
 import { crowdPlayers, invite, takeSolo } from './geckoCrowd'
-import { geckoResident, geckoWildlife } from './geckoWildlife'
+import { MAX_CROWD, geckoResident, geckoWildlife } from './geckoWildlife'
 import * as T from 'three/webgpu'
 import { GroundShade } from '../../creatures/groundShade'
 import { FaunaBatch } from '../../creatures/worldFauna/batch'
@@ -95,7 +95,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
   function prepareHall() {
     if (!hall || !game || !caves || performance.now()<retryAfter) return
     return loading ??= import('./tidalVenue').then(({createTidalVenue})=>{
-      if (!disposed) venue=createTidalVenue(hall,game,caves,seed,socialSteps())
+      if (!disposed) venue=createTidalVenue(hall,game,caves,seed,socialSteps(),seats,size)
     }).catch(error=>{
       loading=undefined
       retryAfter=performance.now()+5000
@@ -348,7 +348,14 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
     return geckoResident(x,cathedral.ground(x,z),z,.68,cathedral)
   }) : []
   for (const resident of dancers) resident.gone=true
-  const residents = [...stages.flatMap(s => s.site.tidal ? dancers : [...s.players,...s.fans].map(p => p.resident)),
+  // One shared shield pool and cooldown for both rigs and instanced dancers.
+  // The hall has 58 floor and pillar seats plus one per ten roof samples.
+  const seats = hall ? Array.from({length:MAX_CROWD},()=>{
+    const r=geckoResident(hall.x,hall.y,hall.z)
+    r.gone=true
+    return r
+  }) : []
+  const residents = [...seats,...stages.flatMap(s => s.site.tidal ? dancers : [...s.players,...s.fans].map(p => p.resident)),
     ...climbs.map(c => c.resident)]
   let here: readonly Circle[] = sites
   /** Everybody whose bank or plant is gone waits out of sight, and nothing meets them. */
@@ -375,7 +382,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
     }
     yield toes.mesh
   }
-  const bandRange = () => (mobile ? 78 : 69)*faunaRange.value
+  const bandRange = () => hall && faunaRange.value > 0 ? 124 : (mobile ? 78 : 69)*faunaRange.value
   const climbRange = () => (mobile ? 30 : 33)*faunaRange.value
   function untilShown(eye: Vec3Like) {
     let left = Infinity
@@ -500,7 +507,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
         if (site.gone || (site.tidal && !venue?.ready)) continue
         const x = nearestImage(site.x,eye.x,size), z = nearestImage(site.z,eye.z,size)
         const distance = Math.hypot(x-eye.x,z-eye.z,site.y-eye.y)
-        if (distance >= nearest || (frustum && !frustum.intersectsSphere(bounds.set(base.set(x,site.y,z),site.tidal ? 23 : 6)))) continue
+        if (distance >= nearest || (frustum && !frustum.intersectsSphere(bounds.set(base.set(x,site.y,z),site.tidal ? 78 : 6)))) continue
         nearest = distance
         stage = item
         pads.position.set(x,site.y,z)
@@ -527,6 +534,11 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
               resident.gone=false
               resident.root.position.copy(actor.root.position)
               resident.root.quaternion.copy(actor.root.quaternion)
+              const size=actor.root.scale.x
+              resident.bounds.rx=resident.bounds.radius=1.09*size
+              resident.bounds.ry=.64*size
+              resident.bounds.rz=.72*size
+              resident.bounds.offsetY=.24*size
             }
             return actor
           })

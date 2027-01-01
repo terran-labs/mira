@@ -8,6 +8,7 @@
 import { DEFAULT_TRIM } from '../../shared/protocol'
 import './color-palette.css'
 import { CARD_CLOSE } from './cardClose'
+import { appearModal, cancelModalDissolve, dissolveModalOut } from './hudScan'
 import { SIGNATURE_TINTS } from '../vehicles/tints'
 import {
   MAX_PALETTE_LABEL,
@@ -209,11 +210,14 @@ export class ColorPaletteModal {
     if (typeof this.dialog.showModal === 'function') this.dialog.showModal()
     else this.dialog.setAttribute('open', '')
     this.dialog.focus?.({ preventScroll: true })
+    appearModal(this.dialog, { shell: this.options.host, key: 'color-palette' })
     this.options.onVisibilityChange?.(true)
   }
 
-  close(): void {
+  close(animate = true): void {
     if (!this.isOpen) return
+    if (animate) dissolveModalOut(this.dialog, { shell: this.options.host, key: 'color-palette' })
+    else cancelModalDissolve(this.dialog, 'color-palette')
     if (typeof this.dialog.close === 'function') {
       try {
         this.dialog.close()
@@ -406,7 +410,8 @@ export class ColorPaletteModal {
   }
 
   dispose(): void {
-    this.close()
+    this.close(false)
+    cancelModalDissolve(this.dialog, 'color-palette')
     this.abort.abort()
     this.dialog.remove()
   }

@@ -14,6 +14,7 @@
  */
 import './report-sheet.css'
 import { withDeadline } from '../../core/renderOptions'
+import { appearModal, cancelModalDissolve, dissolveModalOut } from '../hudScan'
 import { copyShotToClipboard, deliverShotFromGesture, downloadShot, hasNativeExternalOpen, openExternalUrl, saveShotNatively, shareShot, shotDeliveryMessage } from '../screenshot'
 import { DISCORD_BUG_CHANNEL, DISCORD_INVITE } from './links'
 import { VEHICLE_GLYPHS } from '../VehicleChoice'
@@ -127,6 +128,7 @@ export class ReportSheet {
     signal.addEventListener('abort', () => {
       this.generation++
       this.opened = false
+      cancelModalDissolve(this.element, 'report-sheet')
       if (this.element.open) this.element.close()
       this.element.parentElement?.classList.remove('is-reporting')
       this.release()
@@ -155,6 +157,7 @@ export class ReportSheet {
     this.bodyEl.scrollTop = 0
     // Everything else on screen fades out while the sheet is open (report-sheet.css).
     this.element.parentElement?.classList.add('is-reporting')
+    appearModal(this.element, { shell: this.element.closest?.<HTMLElement>('.mira-shell') ?? null, key: 'report-sheet' })
     this.headingEl.focus({ preventScroll: true })
     const capture = await withDeadline(this.sources.capture(), 10000)
     const blob = capture.ok ? capture.value : null
@@ -170,7 +173,10 @@ export class ReportSheet {
     if (!this.element.open && !this.opened) return
     this.opened = false
     this.generation++
-    if (this.element.open) this.element.close()
+    if (this.element.open) {
+      dissolveModalOut(this.element, { shell: this.element.closest?.<HTMLElement>('.mira-shell') ?? null, key: 'report-sheet' })
+      this.element.close()
+    }
     this.element.parentElement?.classList.remove('is-reporting')
     this.release()
     const opener = this.opener; this.opener = undefined

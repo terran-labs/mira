@@ -1,5 +1,6 @@
 import { SpringFlora, mushroomShapes, type FloraWheels } from './springFlora'
 import { nearCavern } from './caves/cavernLayout'
+import { glacialDetailMask } from '../sky/glacialOrbitNodes'
 import { mushroomSpringUpgrade, scenerySpringPhysics } from '../../../shared/previewParams'
 import { smallMushroom } from './mushroomContact'
 import { applyContact, vehicleContact, newLean, recover, type Lean } from './sceneryContact'
@@ -543,6 +544,7 @@ export class Grottos implements System {
   ) {
     this.group.name = 'grottos'
     this.material.name = 'grotto-mushrooms'
+    this.material.maskNode = glacialDetailMask()
     if (resolvedQualityProfile() === 'mobile') this.material.userData.leanFog = 'fx'
     // Never moved; each stand's meshes are placed once with updateMatrix(). Kept out of the
     // per-render matrix walk with the scene's static root (Game.ts).

@@ -25,6 +25,8 @@ import { TERRAIN_PARAM_IDS, currentTerrainSettings, hasMarsOceans } from './sett
 
 /** Main thread time a frame of the idle lobby gives to the world behind it, and what it gives once a player waits. */
 const IDLE_BUDGET_MS = 10
+// Leave room for the last indivisible step and the galaxy's next frame.
+const FLIGHT_BUDGET_MS = 4
 const WAITING_BUDGET_MS = 100
 /** A setting may change many times in a row (a slider); wait for it to rest before starting again. */
 const SETTLE_MS = 150
@@ -60,6 +62,9 @@ export class FirstWorld {
   /** Counts the builds begun; a build whose number has passed is dropped. */
   private turn = 0
   private waiting: boolean
+  private flight?: Promise<boolean>
+  private replacedAt?: number
+  private stopSlice?: () => void
   private readonly onPage: boolean
   private built = false
   private settling?: ReturnType<typeof setTimeout>
@@ -92,6 +97,12 @@ export class FirstWorld {
   /** Somebody waits to enter: finish fast. */
   hurry(): void { this.waiting = true }
 
+  /** Keep slices short until the last moving frame is on screen. */
+  flyUntil(cover: Promise<boolean>): void {
+    this.flight = cover
+    void cover.then(() => { this.flight = undefined })
+  }
+
   /**
    * A player asked to enter before the world was ready. `apply` sets what the world they chose
    * will be entered with, starting from the settings the page opened with.
@@ -105,7 +116,7 @@ export class FirstWorld {
       params.applySnapshot(this.untapped, 'preset')
       apply()
     } finally { this.choosing = false }
-    this.follow()
+    this.follow(true)
     this.fetchGround()
   }
 
@@ -157,6 +168,8 @@ export class FirstWorld {
         this.follow()
         const turn = this.turn, boot = this.boot, waitStart = performance.now()
         const ground = await this.ground()
+        // Generating a missing worker result on the page cannot be sliced.
+        if (turn === this.turn && this.flight && !ground?.result) await this.flight
         // A setting changed while this ground was on its way: ask again, do not generate it here.
         this.follow()
         if (turn === this.turn) {
@@ -170,6 +183,10 @@ export class FirstWorld {
             return made.world
           }
         }
+        if (this.replacedAt !== undefined) {
+          recordStartupPhase('first preview cancelled', this.replacedAt)
+          this.replacedAt = undefined
+        }
         dropped++
       }
     } finally {
@@ -180,17 +197,23 @@ export class FirstWorld {
   }
 
   /** Start again if the settings now describe another world than the one being built. */
-  private follow(): void {
+  private follow(selected = false): void {
     clearTimeout(this.settling)
     const key = keyNow()
     if (this.built || key === this.key) return
     this.key = key
     this.turn++
+    this.replacedAt ??= performance.now()
+    this.stopSlice?.()
     if (this.onPage) return
     const worker = this.boot?.release()
     // Null: a worker cannot run on this page, and the next world must be told so too.
     if (this.boot && worker === null) this.boot = { ...this.boot, key, result: Promise.resolve(null) }
-    else this.boot = startBootTerrain(worldSeed.value, undefined, worker ?? undefined)
+    else {
+      const from = performance.now()
+      this.boot = startBootTerrain(worldSeed.value, undefined, worker ?? undefined, selected)
+      if (selected && this.boot) recordStartupPhase('first replacement requested', from)
+    }
   }
 
   private async ground(): Promise<BootGround | undefined> {
@@ -203,18 +226,21 @@ export class FirstWorld {
     }, FIRST_WORD_MS)
     try {
       const result = await boot.result
-      return { key: boot.key, worker: boot.worker, result }
+      return { key: boot.key, worker: boot.worker, result, cover: this.flight }
     } finally { clearTimeout(silence) }
   }
 
   private async inPieces<T>(job: Generator<SliceStep, T>, turn: number): Promise<{ world: T; pieces: number; longest: number; slowest: Step[] } | undefined> {
     let pieces = 0, longest = 0
     const slowest: Step[] = []
+    // Wake a job waiting for a frame or a module so it gives back the old
+    // world's bodies immediately, even if the browser is withholding frames.
+    const stopped = new Promise<void>(resolve => { this.stopSlice = resolve })
     try {
       for (;;) {
-        await afterFrame()
+        await Promise.race([afterFrame(), stopped])
         if (turn !== this.turn) return undefined
-        const start = performance.now(), budget = this.waiting ? WAITING_BUDGET_MS : IDLE_BUDGET_MS
+        const start = performance.now(), budget = this.flight ? FLIGHT_BUDGET_MS : this.waiting ? WAITING_BUDGET_MS : IDLE_BUDGET_MS
         let spent: number
         pieces++
         do {
@@ -232,12 +258,13 @@ export class FirstWorld {
           // A failed terrain worker can leave a world needing its own
           // planner. Resume on a fresh frame after it loads, if still wanted.
           if (step.value && step.value !== 'task') {
-            await step.value
+            await Promise.race([step.value, stopped])
             break
           }
-        } while (spent < budget)
+        } while (turn === this.turn && spent < budget)
       }
     } finally {
+      this.stopSlice = undefined
       // Does nothing to a finished build.
       job.return(undefined as T)
     }
