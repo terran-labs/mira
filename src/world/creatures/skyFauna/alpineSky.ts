@@ -22,6 +22,7 @@ import { faunaRange } from '../../../../shared/faunaParams'
 import { worldLavaAltitude, worldSeed } from '../../../../shared/params'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { curveDrop, markStaticCurveTree } from '../../curve'
+import { worldPeople } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
 import { freezeMatrix } from '../../staticMatrix'
 import type { TerrainData } from '../../terrain/generate'
@@ -320,7 +321,10 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       root.visible = false // until `update` has given it its place
       root.rotation.order = 'YZX'
       root.scale.setScalar(kind.scale)
-      const model = batch.alike(shapes[i], () => kind.build({ mobile, palette, batch, random: randomStream(seed ^ (0x5c1 + i * 977)) }, root))
+      const coat = { mobile, palette, batch, random: randomStream(seed ^ (0x5c1 + i * 977)) }
+      const model = yield* batch.alikeSteps(shapes[i], () => kind.build.steps
+        ? kind.build.steps(coat, root)
+        : (function* () { return kind.build(coat, root) })())
       model.pose(newBirdPose(), 0) // sitting: the shade under it is cut to this shape
       flock.push({ root, model, kind, glance: perchedGlance(kind, i), flight: newFlightPose(), seed: ((seed ^ (i * 2654435761)) >>> 0) % 997 / 997 })
     }
@@ -331,12 +335,49 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   })())
   const worn = batch.expect(shapes)
 
+  const pose = newBirdPose(), asked = newFlightPose()
+  const eye = new THREE.Vector3(), gazeEye = new THREE.Vector3()
+  let shown = Number.NaN, last = 0, disposed = false
+
+  const nearBird = (eyePos: { x: number; y: number; z: number }, limit: number): boolean => {
+    if (!(limit > 0)) return false
+    const eyePlaced = eyePos.x !== 0 || eyePos.y !== 0 || eyePos.z !== 0
+    const driver = worldPeople()[0]
+    const resumes = [...(game.pendingResumes?.() ?? [])]
+    if (!eyePlaced && !driver && resumes.length === 0) return false
+    const t = Number.isFinite(shown) ? shown : dayNow()
+    const nearPos = (x: number, y: number, z: number, bx: number, by: number, bz: number) => {
+      const dx = size > 0 && Number.isFinite(size) ? wrapDelta(x, bx, size) : bx - x
+      const dz = size > 0 && Number.isFinite(size) ? wrapDelta(z, bz, size) : bz - z
+      return Math.hypot(dx, by - y, dz) < limit
+    }
+    for (let i = 0; i < ALPINE_SKY_CAST.length; i++) {
+      if (!present(i)) continue
+      const f = flightPose(plan.paths[i], t, asked)
+      if (eyePlaced && nearPos(eyePos.x, eyePos.y, eyePos.z, f.x, f.y, f.z)) return true
+      if (driver && nearPos(driver.x, driver.y, driver.z, f.x, f.y, f.z)) return true
+      for (const { p } of resumes) {
+        if (nearPos(p[0], p[1], p[2], f.x, f.y, f.z)) return true
+      }
+    }
+    return false
+  }
+
   const warmMeshes = function* (): Iterable<THREE.Mesh> { yield* batch.warmMeshes(ctx.game.camera) }
   const warmUp = {
     precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes,
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
-      await bodies.covered(yieldFrame, 'Building mountain birds')
+      if (bodies.done) return
+      ctx.game.camera.getWorldPosition(eye)
+      const eyePlaced = eye.x !== 0 || eye.y !== 0 || eye.z !== 0
+      if (eyePlaced && !nearBird(eye, 160 * faunaRange.value)) return
+      await bodies.covered(yieldFrame, 'Building mountain birds', 2)
       // Pose them as they were last, so that one by the arrival is drawn and uploaded under the cover too.
+      update(last)
+    },
+    prepareWorldCapture() {
+      if (bodies.done) return
+      bodies.now()
       update(last)
     },
     dispose() {},
@@ -364,10 +405,6 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
         bird.model.span * bird.kind.scale * .5, undefined, speciesId(bird.kind.name), bird.kind.name, true, bird.glance.notices)
     }
   })
-
-  const pose = newBirdPose(), asked = newFlightPose()
-  const eye = new THREE.Vector3(), gazeEye = new THREE.Vector3()
-  let shown = Number.NaN, last = 0, disposed = false
 
   const clip = new THREE.Matrix4(), view = new THREE.Frustum(), wings = new THREE.Sphere()
   function inView({ x, y, z }: FlightPose) {
@@ -415,9 +452,14 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     } else if (!initialized) {
       gazeEye.copy(eye)
     }
-    // Play that opened without them, after an entry that ran out of time.
-    if (!bodies.done && ctx.game.worldInView) void bodies.sliced()
     const reach = faunaRange.value
+    // Play that opened without them: build immediately when approaching, otherwise wait until landing settles (#1512).
+    if (!bodies.done && ctx.game.worldInView) {
+      if (nearBird(eye, 160 * reach + 60)) bodies.now()
+      else if (ctx.game.landingSettled !== false) {
+        void bodies.queued(2, () => !disposed && ctx.game.worldInView && ctx.game.landingSettled !== false)
+      }
+    }
     group.visible = reach > 0
     if (!group.visible) return
     // The world wraps: draw the birds in the copy of it nearest the eye.
