@@ -10,7 +10,7 @@ export const AURORA_TOP = 1.055
 /** Measure height against the surface radius. The drawn flight radius can grow
  * faster than altitude while climbing. Keep local shading on high roads. */
 export function orbitalShare(height: number, surfaceRadius: number, flight = 1): number {
-  return surfaceRadius > 0 ? smoothstep(0, 0.32, flight) * smoothstep(0.22, 1.45, height / surfaceRadius) : 0
+  return surfaceRadius > 0 ? smoothstep(0, 0.20, flight) * smoothstep(0.22, 2.13, height / surfaceRadius) : 0
 }
 
 export function polarEmission(activity: number, strength: number, orbit: number): number {

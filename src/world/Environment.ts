@@ -1375,7 +1375,8 @@ export function createEnvironment(
     // Everywhere else the optics are off and the disc, the wisps and every tint are as shipped.
     if (!terrainLookForSky) terrainLookForSky = params.get('terrain.look')
     const lookForRing = Number(terrainLookForSky?.value ?? 2)
-    const glacialRing = glacialSkyRingState(lookForRing, P.sunAzimuth.value, convNow, getConvergenceFramingAzimuth(), skyGlacialRing.value)
+    const bearing = convNow > 0 ? getConvergenceFramingAzimuth(sun) : null
+    const glacialRing = glacialSkyRingState(lookForRing, P.sunAzimuth.value, convNow, bearing, skyGlacialRing.value)
     sky.glacialRingAxis.value.set(glacialRing[0], glacialRing[1], glacialRing[2], glacialRing[3])
     marsSky = marsSkyActive(lookForRing, skyMarsRealism.value)
     marsSettings.warmth = skyMarsDustWarmth.value; marsSettings.blueNoon = skyMarsBlueNoon.value

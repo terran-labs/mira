@@ -13,6 +13,7 @@ import {
   CONVERGENCE_STYLES,
   angularSeparation,
   convergenceAlignment,
+  getConvergenceFramingAzimuth,
   miraSkyApi,
   resetSkyConvergence,
   resolveConvergenceStyle,
@@ -83,15 +84,15 @@ describe('organic asymmetric planetary convergence and canonical Glacial ice rin
     }
   })
 
-  it('keeps the hearth arch off the discs of all three worlds during the pullback', () => {
-    const settings = { azimuthDeg: 82.59, elevationDeg: 30, tiltDeg: 14, spanScale: 0.72, sizeScale: 1.06 }
-    const axis = glacialSkyRingState(GLACIAL_TERRAIN_LOOK_INDEX, 0, 1, settings.azimuthDeg)
+  it.each([82.59, null])('keeps the arch off all three discs at convergence bearing %s', azimuthDeg => {
+    const settings = { azimuthDeg, elevationDeg: 30, tiltDeg: 14, spanScale: 0.72, sizeScale: 1.06 }
     const sun: Vec3 = [0, 0, 0]
     const scale = params.get('sky.celestialScale')!.value
     try {
       params.set('sky.celestialScale', 0.24)
       miraSkyApi.setConvergence(1, settings)
       const worlds = surfaceSky('ice', 2400, 23.5, 50, 0, sun, 0)
+      const axis = glacialSkyRingState(GLACIAL_TERRAIN_LOOK_INDEX, 0, 1, getConvergenceFramingAzimuth(sun))
       expect(worlds).toHaveLength(3)
       for (const body of worlds) {
         const [x, y, z] = body.direction

@@ -1226,14 +1226,7 @@ export function applyPlanetaryConvergence<T extends {
   }
 
   // Orthonormal horizon frame centered on the convergence bearing & elevation.
-  let azRad: number
-  if (options.azimuthDeg !== undefined && options.azimuthDeg !== null && Number.isFinite(options.azimuthDeg)) {
-    azRad = options.azimuthDeg * DEG_TO_RAD
-  } else {
-    const sh = Math.hypot(sun[0], sun[2])
-    const sunBearing = sh > 1e-4 ? Math.atan2(sun[0], -sun[2]) : 0
-    azRad = sunBearing + CONVERGENCE_SUN_AZIMUTH_OFFSET_DEG * DEG_TO_RAD
-  }
+  const azRad = convergenceBearing(options, sun) * DEG_TO_RAD
   const elevCenterDeg = clampNum(
     Number.isFinite(options.elevationDeg) ? options.elevationDeg! : CONVERGENCE_DEFAULT_ELEVATION_DEG,
     14, 58,
@@ -1462,10 +1455,17 @@ export function getConvergenceFramingVersion(): number {
   return convergenceFramingVersion
 }
 
-/** Current pinned convergence azimuth override in degrees, or null when unpinned. */
-export function getConvergenceFramingAzimuth(): number | null {
-  const az = convergenceFraming.azimuthDeg
-  return az !== undefined && az !== null && Number.isFinite(az) ? az : null
+function convergenceBearing(options: PlanetaryConvergenceOptions, sun: Readonly<Vec3>): number {
+  const az = options.azimuthDeg
+  if (az != null && Number.isFinite(az)) return az
+  const bearing = Math.hypot(sun[0], sun[2]) > 1e-4 ? Math.atan2(sun[0], -sun[2]) : 0
+  return bearing * RAD_TO_DEG_CONV + CONVERGENCE_SUN_AZIMUTH_OFFSET_DEG
+}
+
+/** Use the same bearing for the ice arch and the three bodies, including
+ * gatherings that follow the sun instead of a pinned filming direction. */
+export function getConvergenceFramingAzimuth(sun: Readonly<Vec3>): number {
+  return convergenceBearing(convergenceFraming, sun)
 }
 
 export const skyConvergenceLive: PlanetaryConvergenceLive = {

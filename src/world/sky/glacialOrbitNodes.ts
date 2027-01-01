@@ -1,7 +1,7 @@
 import { Vector4, type Node } from 'three/webgpu'
 import {
-  Fn, If, abs, clamp, cos, dot, exp, float, fract, length, max, min, mix, mx_noise_float,
-  positionWorld, renderGroup, sin, smoothstep, sqrt, vec2, vec3, vec4, uniform,
+  Fn, If, abs, asin, cameraWorldMatrix, clamp, cos, dot, exp, float, fract, length, max, min, mix, mx_noise_float,
+  positionViewDirection, positionWorld, renderGroup, sin, smoothstep, sqrt, vec2, vec3, vec4, uniform,
 } from 'three/tsl'
 import { directionIn, flatFrame, terminatorU } from './terminatorNodes'
 import { atmoU } from './atmoNodes'
@@ -29,7 +29,7 @@ const cyclone = Fn(([point, spin, phase, layer]: [N, N, N, N]) => {
   const r = length(bent).toVar()
   const cloud = float(0).toVar()
   If(r.lessThan(1), () => {
-    const shear = float(1.48).div(r.add(0.20)).add(eddy.mul(0.27)).add(phase).mul(spin).toVar()
+    const shear = float(1.48).div(r.add(0.20)).add(eddy.mul(0.27)).add(float(phase)).mul(float(spin)).toVar()
     const c = cos(shear), s = sin(shear)
     const q = vec2(bent.x.mul(c).sub(bent.y.mul(s)), bent.y.mul(c).add(bent.x.mul(s))).toVar()
     const curl = mx_noise_float(q.mul(4.7).add(3.1)).toVar()
@@ -56,6 +56,19 @@ function shellOffset(ray: N, altitude: number): N {
   const mu = max(ray.y, 0).toVar()
   const d = sqrt(mu.mul(mu).add(altitude * (2 + altitude))).sub(mu)
   return ray.xz.mul(d).mul(atmoU.shape.x).mul(iceWeather.x)
+}
+
+/** Intersect the camera ray with the cloud shells in the drawn, curved frame.
+ * This keeps the same wisp over the valleys and peaks, even where a cave inset
+ * or the ice apron supplies the surface below it. */
+function snowColumn(ray: Node<'vec3'>, eye: Node<'float'>, altitude: number, layer: number): N {
+  const lateral = length(ray.xz).toVar()
+  const impact = lateral.mul(eye).div(1 + altitude).toVar()
+  const arc = asin(clamp(impact, 0, 1)).sub(asin(clamp(lateral, 0, 1)))
+  const offset = ray.xz.mul(arc.mul(atmoU.shape.x).div(max(lateral, 1e-6)))
+  const tile = terminatorU.frame.xy.add(offset).mul(iceWeather.x).add(iceWeather.zw)
+  const visibility = float(1).sub(smoothstep(0.975, 1, impact))
+  return snowAt(tile, layer).mul(visibility)
 }
 
 /** One continuous pack-ice field across snow, the sea, lead walls and gaps in the
@@ -100,8 +113,9 @@ export function glacialLight(lit: N, worldXZ: N, relief?: { normal: N; height: N
   const water = mix(vec3(...SEA_NIGHT), vec3(...SEA_DAY), day).mul(pack.mul(0.82).add(1.28))
   const result = mix(water, ice, sheet).mul(slopeLight).toVar()
   If(iceLight.w.greaterThan(0), () => {
-    const low = snowAt(tile.add(shellOffset(view, 0.017)), -0.5).toVar()
-    const high = snowAt(tile.add(shellOffset(view, 0.029)), 0.5).toVar()
+    const ray = positionViewDirection.transformDirection(cameraWorldMatrix).negate().toVar()
+    const low = snowColumn(ray, eye, 0.017, -0.5).toVar()
+    const high = snowColumn(ray, eye, 0.029, 0.5).toVar()
     const shade = snowAt(tile.add(shellOffset(sun, 0.023)), 0)
     result.mulAssign(float(1).sub(shade.mul(iceLight.w).mul(day).mul(0.38)))
     const column = low.add(high).mul(iceLight.w).mul(limb.mul(0.45).add(0.72))
