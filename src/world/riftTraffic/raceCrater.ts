@@ -14,13 +14,15 @@ export interface RaceCrater extends Point {
 }
 
 export const MAX_RACE_CUT = 40
-// The bank has a 29 m section above its toe. A lower line stays on the
-// wall while an outward line joins the long, constant grade to the lip.
+// The lower line follows the inside wall. The upper part of the turn
+// opens into a constant grade above the toe and a long tangent runout.
 const RADIUS = 120
-const DEPTH = 22.55 // raceWall(29), from the floor to the outer crest.
+const DEPTH = raceWall(29)
 const LIMIT = 800
 const GRADE = 0.282
 const CUT = MAX_RACE_CUT - 0.01 // Reserve float rounding before sealing the grid.
+const AXIS_OFFSET = 82
+const CROSS = 0.8660254037844386
 const STEP = 6
 const HALF = Math.floor(LIMIT / STEP)
 const WIDTH = HALF * 2 + 1
@@ -181,6 +183,10 @@ function terrain(data: TerrainData) {
 
 // The entire flight, from the last stretch of rim to the rollout, points
 // along the tangent. Check both verges before committing any heights.
+const offsets = orient.map((d) => ({
+  x: d.x * 0.9951847266721969 - d.z * 0.0980171403295606,
+  z: d.z * 0.9951847266721969 + d.x * 0.0980171403295606,
+}))
 function chooseDirection(
   site: Site,
   data: TerrainData,
@@ -191,48 +197,56 @@ function chooseDirection(
 ) {
   let best = Infinity,
     pick: (Point & { hand: number }) | undefined
-  const width = 29
+
   const { size, resolution: n, cell, roadDist } = data
   const index = (v: number) => Math.floor((wrapCoord(v, size) + size / 2) / cell + 0.5) % (n - 1)
   const near = keep
     .map((q) => ({ x: wrapCoord(q.x - site.x, size), z: wrapCoord(q.z - site.z, size), radius: q.radius }))
-    .filter((q) => length2D(q.x, q.z) < q.radius + 465)
-  for (const d of orient) {
-    const entry = h(site.x - 149 * d.x, site.z - 149 * d.z)
-    if (entry <= sea + 1 || Math.abs(entry - floor - 19) > 29) continue
-    direction: for (const hand of [-1, 1]) {
-      const fx = 0.5 * d.x - 0.8660254037844386 * d.z * hand,
-        fz = 0.5 * d.z + 0.8660254037844386 * d.x * hand
-      for (const q of near) {
-        const s = q.x * fx + q.z * fz,
-          a = hand * (q.x * fz - q.z * fx) - 88
-        if (sq(s - Math.max(112, Math.min(453, s))) + a * a < sq(q.radius + width)) continue direction
-      }
+    .filter((q) => length2D(q.x, q.z) < q.radius + 505)
+  // Test 32 bearings, then their half steps. If neither set fits, let
+  // entering drivers share the exit and check a narrower clear corridor.
+  for (let round = 0; round < 4; round++) {
+    const angles = round % 2 === 0 ? orient : offsets,
+      width = round < 2 ? 28 : 22
+    for (const d of angles) {
+      const entry = h(site.x - 149 * d.x, site.z - 149 * d.z)
+      if (round < 2 && (entry <= sea + 1 || Math.abs(entry - floor - 19) > 29)) continue
+      direction: for (const hand of [-1, 1]) {
+        const fx = 0.5 * d.x - CROSS * d.z * hand,
+          fz = 0.5 * d.z + CROSS * d.x * hand
+        for (const q of near) {
+          const s = q.x * fx + q.z * fz,
+            a = hand * (q.x * fz - q.z * fx) - (AXIS_OFFSET + 4)
+          if (sq(s - Math.max(112, Math.min(460, s))) + a * a < sq(q.radius + width + 11)) continue direction
+        }
 
-      let cost = Math.abs(entry - floor - 19)
-      for (let s = 108; s <= 459; s += 20) {
-        for (let j = -1; j <= 1; j++) {
-          const a = 88 + j * width,
-            x = site.x + fx * s + fz * a * hand,
-            z = site.z + fz * s - fx * a * hand
-          const y = h(x, z)
-          if (y < sea + 1 || roadDist[index(z) * n + index(x)] < 14) continue direction
-          cost = Math.max(cost, Math.abs(y - floor - (s > 232 ? 26 : 19)))
+        let cost = Math.min(29, Math.abs(entry - floor - 19))
+        for (let s = 108; s <= 475; s += 14) {
+          for (let j = -1; j <= 1; j++) {
+            // The outer verge fans out for vehicles that release early.
+            const a = AXIS_OFFSET + j * width + (j > 0 && s >= 225 ? 9 : 0),
+              x = site.x + fx * s + fz * a * hand,
+              z = site.z + fz * s - fx * a * hand
+            const y = h(x, z)
+            if (y < sea + 1 || roadDist[index(z) * n + index(x)] < 22) continue direction
+            cost = Math.max(cost, Math.abs(y - floor - (s > 232 ? 26 : 19)))
+            if (cost >= best || cost > 38) continue direction
+          }
+        }
+
+        // Check the uphill face beyond the expected touchdown too.
+        for (let ahead = 455; ahead <= 495; ahead += 10) {
+          const end = h(site.x + ahead * fx + fz * AXIS_OFFSET * hand, site.z + ahead * fz - fx * AXIS_OFFSET * hand)
+          if (end > floor + 59) continue direction
+        }
+        if (cost < best) {
+          best = cost
+          pick = { ...d, hand }
         }
       }
-
-      // An uphill face immediately after a good landing can still overturn a car.
-      for (let ahead = 455; ahead <= 495; ahead += 10) {
-        const end = h(site.x + ahead * fx + fz * 88 * hand, site.z + ahead * fz - fx * 88 * hand)
-        if (end > floor + 59) continue direction
-      }
-      if (cost < best) {
-        best = cost
-        pick = { ...d, hand }
-      }
     }
+    if (best <= 38) return pick
   }
-  if (best <= 38) return pick
 }
 
 // Bound the cut on the actual lattice before writing to it. The floor
@@ -276,11 +290,11 @@ export function onRaceCourse(c: RaceCrater, size: number, x: number, z: number, 
   if (a * a + b * b < sq(c.radius + 5 + pad)) return true
   const u = a * c.dx + b * c.dz,
     v = c.hand * (b * c.dx - a * c.dz)
-  const s = 0.5 * u + 0.8660254037844386 * v,
-    b0 = 0.8660254037844386 * u - 0.5 * v
+  const s = 0.5 * u + CROSS * v,
+    b0 = CROSS * u - 0.5 * v
   return (
     (Math.abs(u + c.radius) < 32 + pad && Math.abs(v) < 88 + pad) ||
-    (s > 38 - pad && s < 490 + pad && Math.abs(b0 - 88) < 51 + pad)
+    (s > 38 - pad && s < 545 + pad && Math.abs(b0 - AXIS_OFFSET) < 70 + pad)
   )
 }
 
@@ -289,18 +303,18 @@ function grade(data: TerrainData, c: RaceCrater, keep: Keep[], sea: number) {
   const { x, z, dx, dz, radius: R, floor } = c
   const edge = R + 36,
     period = n - 1
-  const fx = 0.5 * dx - 0.8660254037844386 * dz * c.hand,
-    fz = 0.5 * dz + 0.8660254037844386 * dx * c.hand
+  const fx = 0.5 * dx - CROSS * dz * c.hand,
+    fz = 0.5 * dz + CROSS * dx * c.hand
   const nearby = keep
     .map((q) => ({ x: wrapCoord(q.x - x, size), z: wrapCoord(q.z - z, size), radius: q.radius }))
     .filter((q) => sq(q.x) + sq(q.z) < sq(570 + q.radius))
   const cx = (x + size / 2) / cell,
     cz = (z + size / 2) / cell,
     m = edge / cell
-  const minX = (Math.min(0, fx) * 550 + fz * 88 * c.hand - 65) / cell,
-    maxX = (Math.max(0, fx) * 550 + fz * 88 * c.hand + 65) / cell
-  const minZ = (Math.min(0, fz) * 550 - fx * 88 * c.hand - 65) / cell,
-    maxZ = (Math.max(0, fz) * 550 - fx * 88 * c.hand + 65) / cell
+  const minX = (Math.min(0, fx) * 550 + fz * AXIS_OFFSET * c.hand - 71) / cell,
+    maxX = (Math.max(0, fx) * 550 + fz * AXIS_OFFSET * c.hand + 71) / cell
+  const minZ = (Math.min(0, fz) * 550 - fx * AXIS_OFFSET * c.hand - 71) / cell,
+    maxZ = (Math.max(0, fz) * 550 - fx * AXIS_OFFSET * c.hand + 71) / cell
   const changes: number[] = []
   let lo = sea + 1.1 - floor,
     hi = Infinity
@@ -310,12 +324,14 @@ function grade(data: TerrainData, c: RaceCrater, keep: Keep[], sea: number) {
     for (let i = Math.floor(cx + Math.min(-m, minX)); i <= cx + Math.max(m, maxX); i++) {
       const a = (i - cx) * cell
       const s = a * fx + b * fz,
-        across = Math.abs((a * fz - b * fx) * c.hand - 88)
+        flare = 5 * ease(180, 250, s),
+        across = Math.abs((a * fz - b * fx) * c.hand - AXIS_OFFSET - flare)
       const inStrip = s > 35 && s < 544 && across < 64
       if (a * a + b * b > edge * edge && !inStrip) continue
       const k = row + ((i + period) % period),
         old = heights[k],
         r = length2D(a, b)
+      if (r <= R && old <= sea) return false
       if (c.natural && r < R - 54) continue
       const u = a * dx + b * dz,
         v = c.hand * (b * dx - a * dz)
@@ -323,10 +339,10 @@ function grade(data: TerrainData, c: RaceCrater, keep: Keep[], sea: number) {
       const hill = (6 + Math.max(-2, Math.min(3, (old - floor - 18) * 0.11))) * (1 - ease(6, 46, r))
       const launch = u > 0 ? 1 - ease(73, 106, (Math.abs(v) * R) / Math.max(1, r)) : 0
       const bank = raceWall(t)
-      const lane = (1 - ease(33, 64, across)) * ease(38, 70, s) * (1 - ease(479, 544, s))
+      const lane = (1 - ease(33 + flare, 64, across)) * ease(38, 70, s) * (1 - ease(479, 544, s))
       const ext = raceWall(2) + GRADE * (Math.min(r, 157) - 93)
-      // Leave the bank high on the approach side. The driver has to come
-      // off the turn to enter the opening.
+      // Retain the high wall before the turn opens, so a car following
+      // the bank can pass the exit without rolling onto the ramp.
       const split = launch * (1 - ease(103, 111, r) * ease(29, 54, -v))
       const crest = bank + Math.max(split, lane * ease(110, 120, r)) * (ext - bank) * ease(0, 4, t)
       const ripple = Math.max(-1, Math.min(1, (old - floor - 18) * 0.07)) * ease(R - 10, R, r) * (1 - launch)
@@ -334,11 +350,11 @@ function grade(data: TerrainData, c: RaceCrater, keep: Keep[], sea: number) {
       let weight = 1 - ease(R + 5, edge, r)
       if (inStrip) {
         const lip = raceWall(2) + GRADE * 64
-        // Round the break in grade, then give a slow car the same way out
-        // along the ground that a fast one takes through the air.
+        // Round the break in grade. The gentle backslope gives slow cars
+        // the same route along the ground that fast ones take through the air.
         const bevel = Math.max(0, Math.min(9, r - 157))
         const straight = lip + GRADE * (Math.min(0, r - 157) + bevel * (1 - bevel / 18))
-        const land = lip + 6.85 - 0.017 * (r - 275)
+        const land = lip + 7.05 - 0.017 * (r - 275)
         const path = straight + ease(165, 261, r) * (land - straight)
         y += lane * ease(107, 113, r) * (floor + path - y)
         weight = Math.max(weight, lane)
@@ -349,7 +365,7 @@ function grade(data: TerrainData, c: RaceCrater, keep: Keep[], sea: number) {
           y += ramp * (floor + DEPTH - 4 * ease(0, 64, Math.abs(v)) - y)
           weight += ramp * (1 - weight) * (1 - ease(edge - 5, edge, r))
         }
-        // Keep the shore feather below the minimum dry runout height.
+        // Keep the shoreline blend below the lowest accepted dry lane.
         weight *= ease(sea, sea + 1, old)
         weight *= ease(12, 21, data.roadDist[k])
         for (const q of nearby) {
