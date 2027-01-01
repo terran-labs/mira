@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { AURORA_TOP, hearthVisibility, orbitalSea, orbitalShare, polarEmission } from '../../src/world/sky/glacialOrbit'
+import { AURORA_TOP, hearthVisibility, orbitalSea, orbitalShare, polarEmission, shoreVisibility } from '../../src/world/sky/glacialOrbit'
+import { flightBlend } from '../../src/world/terrain/limbEase'
 import {
-  GLACIAL_RING_SCALE, GLACIAL_SKY_RING_INNER, glacialSkyRingDensity, glacialSkyRingState, sampleGlacialSkyRing,
+  GLACIAL_RING_SCALE, GLACIAL_SKY_RING_INNER, GLACIAL_SKY_RING_OUTER, GLACIAL_SKY_RING_CASSINI,
+  GLACIAL_SKY_RING_ENCKE, glacialSkyRingDensity, glacialSkyRingState, sampleGlacialSkyRing,
 } from '../../src/world/sky/glacialSkyRing'
 
 describe('Glacial pullback', () => {
@@ -25,7 +27,36 @@ describe('Glacial pullback', () => {
       previous = hit.alpha
     }
     expect(sampleGlacialSkyRing([0, -1, 0], [1, 0, 0], axis, 8).hit).toBe(false)
-    expect(glacialSkyRingDensity(1.72, 1, -1)).not.toBe(glacialSkyRingDensity(1.72, 1, 1))
+    expect(glacialSkyRingDensity(1.72, 0, -1)).not.toBe(glacialSkyRingDensity(1.72, 0, 1))
+  })
+
+  it('leaves the pole fixed and transmits the sky through resolved gaps and both edges', () => {
+    const on = glacialSkyRingState(4, 0, 1, 83)
+    const off = glacialSkyRingState(4, 0, 1, 83, 0)
+    expect(off.slice(0, 3)).toEqual(on.slice(0, 3))
+    expect(off[3]).toBe(0)
+    for (const r of [GLACIAL_SKY_RING_CASSINI, GLACIAL_SKY_RING_ENCKE]) {
+      expect(glacialSkyRingDensity(r, 0.003)).toBe(0)
+    }
+    for (const width of [0.0001, 0.003, 0.01, 0.04]) {
+      expect(glacialSkyRingDensity(GLACIAL_SKY_RING_INNER + 1e-6, width)).toBeCloseTo(0, 6)
+      expect(glacialSkyRingDensity(GLACIAL_SKY_RING_OUTER - 1e-6, width)).toBeCloseTo(0, 6)
+      for (let i = 0; i <= 2000; i++) {
+        const density = glacialSkyRingDensity(GLACIAL_SKY_RING_INNER + i / 2000, width)
+        if (!(density >= 0 && density <= 1)) throw Error('Invalid ring opacity')
+      }
+    }
+  })
+
+  it('preserves driveable leads and never reopens them as the flight radius changes', () => {
+    for (const road of [0, 200, 800]) expect(shoreVisibility(flightBlend(road + 5, road))).toBe(1)
+    let last = 1
+    for (let height = 0; height <= 3200; height++) {
+      const visible = shoreVisibility(flightBlend(height, 0))
+      if (!(visible >= 0 && visible <= last)) throw Error('Lead reappeared at ' + height)
+      if (height >= 400 && visible !== 0) throw Error('Lead rim visible during pullback at ' + height)
+      last = visible
+    }
   })
 
   it('keeps twilight smooth, open water blue and readable, and the polar glow bounded', () => {

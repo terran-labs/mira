@@ -44,8 +44,8 @@ import { VisualDayClock } from './sky/visualDayClock'
 import { bindDayClock, currentDeclination, currentHour, dayNow, planetDayLength, surfaceObserver } from './sky/dayCycle'
 import { setBodyDisc } from './sky/bodyDisc'
 import { MAX_CELESTIAL_BODIES, createSolarEclipseState, getConvergenceFramingAzimuth, getConvergenceFramingVersion, skyConvergence, skyConvergenceStyle, solarOccultation, sunAngularRadius, surfaceSky, updateSkyConvergenceLive, type CelestialKind } from './sky/ephemeris'
-import { orbitalShare, polarEmission } from './sky/glacialOrbit'
-import { iceLight, iceWeather } from './sky/glacialOrbitNodes'
+import { orbitalShare, polarEmission, shoreVisibility } from './sky/glacialOrbit'
+import { iceLight, iceShore, iceWeather } from './sky/glacialOrbitNodes'
 import { glacialSkyRingState } from './sky/glacialSkyRing'
 import { ECLIPSE_AURORA_ACTIVITY, ECLIPSE_ZENITH_TINT, eclipseHorizonColor, eclipseLive, eclipseTwilightAmbientFill, evaluateSolarEclipse, resetEclipseLive, type EclipseResponse } from './sky/eclipse'
 import { currentPlanet } from './planets'
@@ -1402,8 +1402,10 @@ export function createEnvironment(
     // The planet's shell of air. Off, `atmoLive.on` is 0 and nothing else of it is read.
     const planetary = skyPlanetaryAtmo.value > 0
     const terminator = planetary && skyOrbitalTerminator.value > 0
-    const iceOrbit = terminator && lookForRing === 4 && curveFactor() > 0
-      ? orbitalShare(camera.y, curveRadius(_terrain.size, curveParam.value), flightProgress()) : 0
+    const iceFlight = lookForRing === 4 && curveFactor() > 0 ? flightProgress() : 0
+    iceShore.value = shoreVisibility(iceFlight)
+    const iceOrbit = terminator && iceFlight > 0
+      ? orbitalShare(camera.y, curveRadius(_terrain.size, curveParam.value), iceFlight) : 0
     atmo.local = atmoLive.local = terminator ? 1 : 0
     groundFar ??= game.camera.far
     setFar(orbitFar(groundFar, camera.y, P.skyAtmoHeight.value, planetary))
@@ -2783,6 +2785,7 @@ export function createEnvironment(
       if (groundFar !== undefined) setFar(groundFar)
       deferTextureDispose(sky.orbitMap)
       iceLight.value.set(0, 1, 0, 0)
+      iceShore.value = 1
       atmoLive.on = 0
       atmoLive.local = 0
       atmoLive.daylightLift = 0

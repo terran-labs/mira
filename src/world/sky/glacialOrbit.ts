@@ -13,6 +13,12 @@ export function orbitalShare(height: number, surfaceRadius: number, flight = 1):
   return surfaceRadius > 0 ? smoothstep(0, 0.20, flight) * smoothstep(0.22, 2.13, height / surfaceRadius) : 0
 }
 
+/** The lead lips stop resolving during initial ascent, well before orbital light.
+ * Flight progress includes clearance above local ground, even on a high road. */
+export function shoreVisibility(flight: number): number {
+  return 1 - smoothstep(0.003, 0.075, flight)
+}
+
 export function polarEmission(activity: number, strength: number, orbit: number): number {
   return 0.095 * smoothstep(0.06, 1, activity) * Math.min(1, Math.max(0, strength * orbit))
 }

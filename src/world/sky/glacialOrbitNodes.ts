@@ -21,10 +21,14 @@ export const iceWeather = uniform(new Vector4()).setGroup(renderGroup)
  * The same pixels leave in every layer, including the inside of a glass dome. */
 export const glacialDetailMask = () => lodDitherKeep(smoothstep(0.04, 0.55, iceLight.x).oneMinus())
 
-/** Finish resolving the local shadows and lead lips before the full disc comes
- * into view. Weather and atmospheric extinction continue over the longer climb. */
+/** One coverage for the ice holes, water, submerged shelf, walls and floes.
+ * The uncut ice takes precisely the opposite pixels, including at zero coverage. */
+export const iceShore = uniform(1).setGroup(renderGroup)
+export const glacialLeadMask = () => lodDitherKeep(iceShore)
+export const glacialShoreDetail = () => iceShore
+
+/** Finish resolving the local shadows before the full disc comes into view. */
 const distantLight = () => smoothstep(0, 0.65, iceLight.x)
-export const glacialShoreDetail = () => smoothstep(0, 0.47, iceLight.x).oneMinus()
 
 /** Shear a broken patch of snow around a low, keeping the eye open. Noise in
  * Cartesian space avoids both an angle seam and the spokes of periodic arms. */

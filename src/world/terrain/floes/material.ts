@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu'
 import { Fn, If, attribute, color, float, max, min, mix, normalView, positionGeometry, positionView, referenceAttribute, smoothstep, vec3, vec4 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve } from '../../curve'
-import { glacialDetailMask } from '../../sky/glacialOrbitNodes'
+import { glacialLeadMask } from '../../sky/glacialOrbitNodes'
 import { SHORE_ROUGHNESS, SHORE_SNOW } from '../iceShore'
 import { SEA_ICE } from '../palettes'
 import { ICE_SHARE, SNOW_TINT, useSubsurfaceLighting } from '../surfaceLook'
@@ -12,7 +12,7 @@ import { FLOE_FREEBOARD, FLOE_THICKNESS } from './plan'
 export function floeMaterial(): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.5, metalness: 0 })
   mat.name = 'ice-floes'
-  mat.maskNode = glacialDetailMask()
+  mat.maskNode = glacialLeadMask()
   const band = attribute('floeBand', 'vec2').toVarying('vFloeBand')
   const seed = band.x, rim = band.y
   const g = positionGeometry.xz, depth = positionGeometry.y.negate()
