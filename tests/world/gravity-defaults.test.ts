@@ -126,7 +126,7 @@ describe('gravity at world entry', () => {
     expect(worldAtmosphere.value).toBe(worldAtmosphere.def.default)
   })
 
-  it.each([[1.62, 0], [3.72, 0.32]])('round-trips a Moon link with gravity %s and density %s', (gravity, density) => {
+  it.each([[1.62, 0], [3.72, 0.32], [18.81, 2], [24.79, 3]])('round-trips a Moon link with gravity %s and density %s', (gravity, density) => {
     const world = `moon.131~world.gravity=${gravity},world.atmosphere=${density}`
     applyStartWorld(new URLSearchParams({ world }), noSave)
     expect(worldGravity.value).toBe(gravity)

@@ -131,45 +131,40 @@ html .mira-shell .world-inspector .is-search-hidden { display: none !important; 
 .mira-shell .world-inspector .wi-seg button { padding: 3px 9px; font-size: 12.5px; }
 /* The reset above (all: unset) would show a hidden choice again: a merged world's look is hidden on other worlds (#1093). */
 .mira-shell .world-inspector .wi-seg button[hidden] { display: none; }
-.mira-shell .world-inspector .wi-gravity-presets { grid-column: 1 / -1; justify-content: center; }
-.mira-shell .world-inspector .wi-gravity-presets > button { min-height: 32px; }
-/* Earth, Mars and Moon share one centred line under the World slider, down to a 320 px phone (#757).
-   The group uses the row's whole width, its reset slots included, and the pills are a little
-   tighter than other segments; these rules outrank the right-aligned segment default in
-   card-chrome.css. With large text or an exceptionally narrow card the pills wrap, each line
-   still centred, and nothing clips. */
+/* Keep the name on its own line and reserve the same space for both readouts.
+   The reset sits beside the readout, clear of the full-width preset group. */
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card .wi-row.has-reset:has(> .wi-seg.wi-gravity-presets) {
+  --wi-num: 70px;
+  grid-template-columns: minmax(0, 1fr) var(--wi-num) var(--reset-slot);
+  padding-inline: 6px;
+  padding-bottom: 6px;
+  gap: 0;
+}
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row:has(> .wi-gravity-presets) > .wi-label {
+  grid-column: 1 / -1;
+  padding-block: 10px 0;
+}
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row:has(> .wi-gravity-presets) > button.reset-control {
+  position: relative;
+  grid-area: 2 / 3;
+  height: var(--wi-row, 44px);
+}
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity-presets {
-  justify-content: center; flex-wrap: wrap; gap: 6px 4px; min-width: 0;
-  margin-inline: calc(-1 * var(--reset-slot, 24px));
+  grid-column: 1 / -1;
+  container-type: inline-size;
+  justify-content: center;
+  flex-wrap: nowrap;
+  min-width: 0;
+  margin-inline: -6px;
 }
-html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity-presets > button { padding: 0 8px; }
-@media (max-width: 360px) {
-  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity-presets {
-    margin-inline: calc(-1 * var(--reset-slot, 24px) - 6px); column-gap: 3px;
-  }
-  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity-presets > button { padding: 0 6px; font-size: 12px; }
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity-presets > button {
+  flex: 1 0 auto;
+  min-height: 34px;
+  padding: 0 4px;
 }
-/* The row's reset stays beside the slider line, clear of the presets (as the Game mode row's does). */
-html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row:is([data-id="world.gravity"], [data-id="world.atmosphere"]) > button.reset-control {
-  top: 0; bottom: auto; height: var(--wi-row, 44px); min-height: var(--wi-row, 44px);
-}
-/* A narrow phone (360 px and below): the gravity presets reach past the row's box once the
-   narrow-phone row rule below reclaims the leading reset slot, and content-visibility: auto paints
-   a row only inside its box, which cut the chosen Earth's and Moon's outlines (#757). Paint this
-   one row normally and keep the line, focus ring included, inside the card body's clip. */
-@media (max-width: 360px) {
-  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row:is([data-id="world.gravity"], [data-id="world.atmosphere"]) { content-visibility: visible; }
-  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row:has(> input[type="range"]) > .wi-gravity-presets {
-    margin-inline: -17px calc(-1 * var(--reset-slot, 24px) - 5px);
-  }
-  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row > .wi-gravity-presets > button { padding: 0 5px; }
-}
-/* Keep all three gravity values together on the smallest phone. */
-@media (max-width: 340px) {
-  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row[data-id="world.gravity"] > .wi-gravity-presets > button {
-    padding-inline: 2px;
-    font-size: 11.5px;
-  }
+/* Hide all four captions together based on the actual space inside the group. */
+@container (width < 390px) {
+  .mira-shell .wi-gravity-presets > button > span { display: none; }
 }
 /* A locked room disables the presets; the chosen one keeps its outline, dimmed with the rest. */
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity-presets > button[aria-pressed="true"]:disabled {
