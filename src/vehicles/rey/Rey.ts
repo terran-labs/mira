@@ -351,6 +351,30 @@ export class Rey extends Vehicle {
   private readonly tmpAng = { x: 0, y: 0, z: 0 }
   private readonly rayOrigin = { x: 0, y: 0, z: 0 }
   private readonly rayDir = { x: 0, y: -1, z: 0 }
+  private readonly flashlightForward = new THREE.Vector3()
+  private flashlightBlocked = false
+
+  /** One walker ray along the chest heading. A rope swing alone is not face contact. */
+  flashlightClearance(origin: THREE.Vector3): number {
+    // The cliff traversal module supplies crawl, sprint and rappel alongside the ledge catch.
+    const { traversal } = this as Rey & { traversal?: { cliff: { mode?: string } } }
+    if (this.climbing || this.ledge.parkour.state === 'wallrun' || traversal?.cliff.mode) {
+      this.flashlightBlocked = true
+      return 0
+    }
+    const forward = this.flashlightForward.set(0, 0, -1).applyQuaternion(this.object.quaternion)
+    // Start slightly behind the lens so a bob through a thin face still hits its front.
+    const inset = .25, clear = 2
+    this.rayOrigin.x = origin.x - inset * forward.x
+    this.rayOrigin.y = origin.y - inset * forward.y
+    this.rayOrigin.z = origin.z - inset * forward.z
+    const hit = this.ray.cast(this.game.world, this.rayOrigin, forward, clear + inset, true,
+      RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, WALKER_WALL_GROUPS, this.body)
+    const distance = hit ? hit.timeOfImpact - inset : Infinity
+    // Stay dark through the first 20 cm of sway after touching the wall.
+    this.flashlightBlocked = distance <= (this.flashlightBlocked ? 1.4 : 1.2)
+    return this.flashlightBlocked ? 0 : THREE.MathUtils.smoothstep(distance, 1.2, clear)
+  }
 
   protected override bodyMass(): number {
     return REY_MASS
