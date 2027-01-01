@@ -170,8 +170,8 @@ describe('landmark chorus', () => {
     const s = state({ gathered: 0, chorus: 1 })
     for (let i = 0; i < 600; i++) stepChorus(s, 1 / 60, 12)
     expect(s.chorus).toBe(4)
-    // Every player gets a few seconds without a note in each round.
-    const steps = play(4, start, verse * 4, 60).heard.map(row => Number(row.split(' ')[0]))
+    // Every round ends in a few seconds without a note, heard here up to the first note of the next.
+    const steps = play(4, start, verse * 4 + 0.1, 60).heard.map(row => Number(row.split(' ')[0]))
     expect(Math.max(...steps.slice(1).map((step, i) => step - steps[i])) * TUNE_STEP).toBeGreaterThan(3)
   })
 
