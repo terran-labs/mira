@@ -34,7 +34,7 @@ import { keycap } from './keycap'
 
 export type HelpKind = 'keys' | 'prompt'
 /** What tapping or clicking a row does. Rows without one are text. */
-export type HelpAction = 'wave' | 'sit' | 'zorb' | 'flip' | 'flight' | 'dismiss' | 'vehicles'
+export type HelpAction = 'zorb' | 'flip' | 'flight' | 'dismiss' | 'vehicles'
 export interface HelpEntry {
   /** Stable per row: the DOM row is kept while its id stays. */
   readonly id: string
@@ -45,7 +45,7 @@ export interface HelpEntry {
   readonly caps: readonly string[]
   readonly text: string
   readonly learned?: boolean
-  readonly action?: HelpAction
+  readonly action?: HelpAction | 'wave' | 'sit'
   /** Said to a screen reader by something else (Daydream's status line), so not read here too. */
   readonly quiet?: boolean
 }
@@ -137,7 +137,7 @@ export function helpEntries(s: HelpState): HelpEntry[] {
   // Daydream: nobody is driving, so no key list or prompt applies. The notice is plain words, no cap.
   if (s.daydream) { out.push({ id: 'daydream', kind: 'keys', priority: 100, caps: CAPS_EMPTY, text: 'Daydreaming', quiet: true }); return out }
   if (s.foxInvite && !s.tipsDisabled && s.kind === 'rey' && !s.zorbed && !s.flight && !s.grappleAttached) {
-    out.push({ id: 'fox.wave', kind: 'prompt', priority: 10, caps: [s.touch ? 'WAVE' : 'H'], text: 'Wave to the Arctic foxes', action: 'wave' })
+    out.push({ id: 'fox.wave', kind: 'prompt', priority: 10, caps: [s.touch ? 'WAVE' : 'T'], text: 'Wave to the Arctic foxes', action: 'wave' })
     out.push({ id: 'fox.sit', kind: 'prompt', priority: 11, caps: [s.touch ? 'SIT' : 'C'], text: 'Sit quietly with them', action: 'sit' })
     return out.sort((a,b) => a.priority-b.priority)
   }
@@ -284,7 +284,7 @@ export class ContextHelp {
   private hasLeaving = false
   private lastEntries: readonly HelpEntry[] | null = null
 
-  constructor(parent: HTMLElement, private readonly act: (action: HelpAction) => void) {
+  constructor(parent: HTMLElement, private readonly act: (action: NonNullable<HelpEntry['action']>) => void) {
     this.element.className = 'hud-help'
     this.element.setAttribute('role', 'group'); this.element.setAttribute('aria-label', 'Help')
     this.element.setAttribute('aria-live', 'polite')

@@ -853,7 +853,6 @@ export class Rey extends Vehicle {
       Math.max(Math.abs(this.input.x), Math.abs(this.input.y), Math.abs(this.input.z), Math.abs(this.input.w)) > .05
     const socialEligible = this.isLocal && !this.boardActive && !this.zorbed && !this.climbing &&
       this.groundedNow && !inDeepLiquid && this.towTimer <= 0 && this.rig.object.parent === this.object
-    if (playerBusy || !socialEligible || this.waving || Math.hypot(v.x,v.z) > .6) this.sittingWithFriends = false
     this.social.step(
       dt, socialEligible, playerBusy || this.sittingWithFriends,
       p.x, p.y, p.z, fx, fz, this.tmpQuat,
@@ -861,6 +860,8 @@ export class Rey extends Vehicle {
       this.terrain.heightAt ? (x, z) => this.terrain.heightAt(x, z) : undefined,
       this.terrain.liquidHeightAt ? (x, z) => this.terrain.liquidHeightAt!(x, z, p.y) : undefined,
     )
+
+    if (playerBusy || !socialEligible || this.waving || Math.hypot(v.x,v.z) > .6) this.sittingWithFriends = false
 
     // --- 4. Locomotion: On-Foot vs Energy Hoverboard ---
     if (this.gliderOpen) {

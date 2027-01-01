@@ -712,11 +712,7 @@ export class Shell implements System {
     this.element.querySelector('.galaxy-ui')!.append(totals)
     this.lobbyTotals = mountLobbyTotals(totals)
     this.abort.signal.addEventListener('abort', () => this.lobbyTotals.dispose(), { once: true })
-    this.game.input.onHorn = down => {
-      if (down && this.helpStateCache.foxInvite && activeCompany?.inviting) this.game.input.requestWave()
-      else if (down) this.audio.hornDown()
-      else this.audio.hornUp()
-    }
+    this.game.input.onHorn = down => { if (down) this.audio.hornDown(); else this.audio.hornUp() }
     this.toastStack = new ToastStack(this.element.querySelector<HTMLElement>('.shell-toast')!, text => { shellMsgEl.textContent = text })
     // The world's composition, named once as its music comes in (#848). Keyed, so a change of world replaces it.
     this.audio.onNowPlaying = title => this.firstLook.tell([`Now playing: ${title}`, { key: 'music', durationMs: 5000 }])
@@ -776,7 +772,10 @@ export class Shell implements System {
     // Under them, the column's Chat row: opens chat and shows its unread count through chatLink.
     new ChatRow(this.element, this.abort.signal)
     // Below them, the contextual help: the vehicle's keys and situational prompts (ContextHelp.ts, issue 82).
-    this.help = new ContextHelp(this.element, action => this.helpAction(action))
+    this.help = new ContextHelp(this.element, action => {
+      if (action === 'wave' || action === 'sit') this.friendAction(action)
+      else this.helpAction(action)
+    })
     const signal = this.abort.signal
     preventPanelZoom(this.element, signal)
     this.followPointer(signal)
@@ -1525,7 +1524,11 @@ export class Shell implements System {
         target.position = v.object.position; target.radius = v.hullPlanRadius()
         return target
       },
-      horn: down => { if (down) this.game.input.pressHorn('touch'); else this.game.input.releaseHorn('touch') },
+      horn: down => {
+        if (down && this.helpStateCache.foxInvite && activeCompany?.inviting) this.game.input.requestWave()
+        else if (down) this.game.input.pressHorn('touch')
+        else this.game.input.releaseHorn('touch')
+      },
     }, signal, new Vector3())
   }
   private updateRoomLabels(): void {
@@ -4110,12 +4113,12 @@ export class Shell implements System {
     }
     // Ctrl or Command with a letter is a shortcut (the browser's, or Search's), never one of these (#747).
     const plainKey = !event.ctrlKey && !event.metaKey
-    // Only claim C while the invitation is in reach. Everywhere else the camera owns it.
-    if (event.code === 'KeyC' && plainKey && !editing && !event.shiftKey && !event.altKey && !event.repeat &&
+    // Only claim the invitation keys at arm's reach. N still waves everywhere.
+    if ((event.code === 'KeyC' || event.code === 'KeyT') && plainKey && !editing && !event.shiftKey && !event.altKey && !event.repeat &&
         this.helpStateCache?.foxInvite && !this.game.input.suspended && !this.game.input.typing && !this.menuVisible) {
       event.preventDefault()
       event.stopImmediatePropagation()
-      this.helpAction('sit')
+      this.friendAction(event.code === 'KeyC' ? 'sit' : 'wave')
       return
     }
     if (!editing && plainKey && !event.shiftKey && !event.repeat && event.code === 'KeyP') { event.preventDefault(); event.stopImmediatePropagation(); this.setPresentation(!this.presentation); return }
@@ -6842,15 +6845,16 @@ export class Shell implements System {
     this.syncThrottleBlock()
   }
 
-  private helpAction(action: HelpAction): void {
+  private friendAction(action: 'wave' | 'sit'): void {
+    if (!activeCompany?.inviting) return
     if (action === 'wave') { this.game.input.requestWave(); return }
-    if (action === 'sit') {
-      if (this.drivenVehicle?.kind === 'rey' && activeCompany?.inviting) {
-        const rey = this.drivenVehicle as import('../vehicles/rey/Rey').Rey
-        rey.sittingWithFriends = !rey.sittingWithFriends
-      }
-      return
+    if (this.drivenVehicle?.kind === 'rey') {
+      const rey = this.drivenVehicle as import('../vehicles/rey/Rey').Rey
+      rey.sittingWithFriends = !rey.sittingWithFriends
     }
+  }
+
+  private helpAction(action: HelpAction): void {
     if (action === 'vehicles') { this.openVehicleSwitcher(); return }
     if (action === 'dismiss') { this.jetIntro.done(); return }
     if (action === 'flight') this.game.input.pressSpecial()
