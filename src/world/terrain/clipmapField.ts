@@ -1089,6 +1089,8 @@ export class ClipmapField {
       })
       return out
     })().toVarying('vClipNative')
+    /** A lip's own normal, and the y of its uncut hill's. Emitted only for a material that paints by it. */
+    const lipFrame = vec4(insetFrame.xyz, shaded.y).toVarying('vClipOwn')
     // Sample the native heightfield at the fragment, without the ring's vertex spacing or morph.
     // The atlas stores the carved terrain, so this still reads the floor in a real excavation.
     const nativeHeight = (xz: GroundNode): GroundNode => {
@@ -1182,7 +1184,7 @@ export class ClipmapField {
        * for the light alone: painted by that turn it was a strip of bare rock through level turf.
        */
       paintNormal: (drawn: GroundNode): GroundNode => {
-        const frame = vec4(insetFrame.xyz, shaded.y).toVarying('vClipOwn'), own = frame.xyz
+        const own = lipFrame.xyz
         /** `n` turned up or down until its y is `up`, the way it leans kept. */
         const tilt = (n: GroundNode, up: GroundNode) => {
           const y = up.clamp(0.02, 0.9999).toVar(), flat = float(1).sub(y.mul(y)).div(float(1).sub(n.y.mul(n.y)).max(1e-5)).sqrt()
@@ -1193,8 +1195,8 @@ export class ClipmapField {
           If(own.dot(own).greaterThan(0.25), () => {
             const way = own.normalize().toVar()
             // Where the lip lies flatter than its hill it is a floor: turf and rock change over there by degrees, or they meet in a line.
-            out.assign(way.y.greaterThan(frame.w).select(
-              tilt(way, mix(frame.w, way.y, smoothstep(0, 1.5, lip.w))),
+            out.assign(way.y.greaterThan(lipFrame.w).select(
+              tilt(way, mix(lipFrame.w, way.y, smoothstep(0, 1.5, lip.w))),
               mix(out, way, smoothstep(0, 0.3, lip.w)).normalize()))
           })
         }).ElseIf(lip.z.greaterThan(0.002), () => { out.assign(tilt(vec3(drawn), drawn.y.add(lip.z))) })
@@ -1222,6 +1224,8 @@ export class ClipmapField {
       open: lip.y,
       /** On a land cave's lip and the cut edge of its hill: how much steeper they stand than the hill, one minus the normal's y. */
       steeper: lip.z,
+      /** On a cave's lip: how steep its uncut hill is over it, one minus the normal's y. */
+      hillSlope: float(1).sub(lipFrame.w),
       /** How far a cave's surface lies under its uncut hill, metres. */
       under: lip.w,
       hasMicro: () => this.hasMicro(),

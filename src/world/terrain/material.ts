@@ -4497,9 +4497,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         base = { ...base, snow: mix(base.snow, mix(shelves, vec4(zoned).x, zSnowOn), bareGround).toVar() }
       }
       const richGranite = rich && geoTier2 && !leanMobile
-      // A cave's lip wears the weathered rock of its hill at the edge and turns to fresh granite only some metres under it.
+      // A cave's lip wears its hill's rock at the edge, granite where the hill has it and weathered rock where turf lies, and turns to
+      // fresh granite by its own slope only some metres under it.
       const fresh = clipmap ? max(clipmap.native, mouthFresh(clipmap.under, mid, fine)) : float(1)
-      const graniteWeight = smoothstep(GRANITE_FACE.lo, GRANITE_FACE.hi, terrainSlope).mul(bareGround).mul(zOn).mul(fresh).toVar()
+      const graniteWeight = smoothstep(GRANITE_FACE.lo, GRANITE_FACE.hi, clipmap ? mix(clipmap.hillSlope, terrainSlope, fresh) : terrainSlope).mul(bareGround).mul(zOn).toVar()
       if (usePbrAlpine) {
         const sunward = smoothstep(0.08, 0.83, surfaceNormal.dot(sunDir)).mul(sunDaylight)
         curPbrAlpine = pbrAlpineSurface(
