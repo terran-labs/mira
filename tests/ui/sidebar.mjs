@@ -92,9 +92,19 @@ for (const mode of ['desktop', 'phone']) {
     await press(help)
     const guide = page.getByRole('dialog', { name: 'Help & Controls' })
     await guide.waitFor({ state: 'visible' })
-    assert.match(await guide.locator('.guide-halves').innerText(), touch ? /touch & drag/i : /arrow keys/i)
-    if (touch) await guide.locator('.guide-halves').tap()
-    else await page.keyboard.press('Escape')
+    const prompt = guide.locator('.guide-prompt')
+    assert.equal(await prompt.innerText(), touch ? 'Tap anywhere to play' : 'Click anywhere to play')
+    assert.ok(await prompt.evaluate(el => el.getBoundingClientRect().bottom <= el.parentElement.querySelector('.guide-cards').getBoundingClientRect().top))
+    if (touch) {
+      assert.deepEqual(await guide.locator('.guide-cards h3').allTextContents(), ['Tips & Extras', 'On the Right Side'])
+      assert.equal(await guide.locator('kbd').count(), 0)
+      assert.doesNotMatch(await guide.innerText(), /W\s*A\s*S\s*D|arrow keys|mouse/i)
+      await guide.locator('.guide-halves').tap()
+    } else {
+      assert.equal(await guide.locator('.guide-halves').count(), 0)
+      assert.deepEqual(await guide.locator('.guide-cluster kbd').allTextContents(), ['W', 'A', 'S', 'D', '↑', '←', '↓', '→'])
+      await page.keyboard.press('Escape')
+    }
     await guide.waitFor({ state: 'hidden' })
     assert.ok(await help.evaluate(el => document.activeElement === el), 'Help returns focus to its button')
     assert.ok(await page.evaluate(() => !mira.game.input.suspended), 'driving is available again')

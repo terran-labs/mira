@@ -1,8 +1,6 @@
 /* The same top-layer dialog holds Search and its guide. The world supplies the backdrop. */
 html .mira-shell.exploration-ui dialog.modal-card#lobby-spotlight[open][data-guide] {
-  --edge: max(16px, min(5.13vw, 28px), env(safe-area-inset-left), env(safe-area-inset-right));
-  --rule: linear-gradient(90deg, transparent, #ffffff24 15% 85%, transparent);
-  --divider: linear-gradient(transparent, #ffffff40 18% 82%, transparent);
+  --edge: max(14px, min(4vw, 28px), env(safe-area-inset-left), env(safe-area-inset-right));
   position: fixed;
   inset: 0;
   box-sizing: border-box;
@@ -30,8 +28,9 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::before
 html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after { content: none; }
 .mira-shell:has(> #lobby-spotlight[open][data-guide]) :is(.pause-veil, .pause-actions) { display: none; }
 #lobby-spotlight[data-guide] > header {
-  padding: max(42px, env(safe-area-inset-top)) var(--edge) 0;
-  grid-template-columns: 1fr auto 1fr;
+  --header-inset: max(24px, var(--edge), env(safe-area-inset-top));
+  padding: var(--header-inset) var(--header-inset) 0;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   gap: 0;
 }
 #lobby-spotlight[data-guide] h2 {
@@ -43,7 +42,6 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after 
   text-shadow: 0 1px 8px #0009;
   color: inherit;
 }
-#lobby-spotlight[data-guide="welcome"] h2 { font-size: 12.5px; letter-spacing: .22em; }
 #lobby-spotlight[data-guide] header button {
   background: none;
   border: none;
@@ -54,7 +52,7 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after 
   color: #ffffffd6;
   min-height: 48px;
 }
-#lobby-spotlight[data-guide] header .card-close { margin: 0 -6px 0 0; }
+#lobby-spotlight[data-guide] header .card-close { margin: 0; }
 #lobby-spotlight[data-guide] header .card-close svg { width: 24px; height: 24px; }
 #lobby-spotlight[data-guide] header .card-close path { stroke-width: 1.85; }
 #lobby-spotlight[data-guide="search"] header .spotlight-back {
@@ -73,114 +71,172 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after 
   display: flex;
   flex-direction: column;
   min-height: 100%;
-  padding-bottom: max(30px, env(safe-area-inset-bottom));
   box-sizing: border-box;
-}
-.guide-halves, .guide-camera > div {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  align-items: center;
-  position: relative;
+  padding-bottom: max(clamp(20px, 5dvh, 56px), env(safe-area-inset-bottom));
   text-align: center;
+  text-shadow: 0 1px 8px #000a;
+  font-size: 16px;
 }
-.guide-halves { flex: 1; margin: 0 -6px; padding: 30px 0 18px; }
-.guide-halves::before, .guide-camera > div::before {
-  content: '';
-  position: absolute;
-  inset: 12% auto 6% 50%;
-  width: 1px;
-  background: var(--divider);
-}
-.guide-half, .guide-camera > div > div {
+/* Only the movement area grows between the prompt and the cards. */
+.guide-keyboard, .guide-touch {
+  flex: 1 0 auto;
   display: flex;
   flex-direction: column;
+  justify-content: center;
   align-items: center;
-  gap: 3px;
-  padding: 0 5px;
+  padding: 24px 0;
 }
-.guide-half { font-size: 12.5px; color: #e0e6eed6; text-shadow: 0 1px 10px #000b; }
-.spotlight-guide strong { font-weight: 600; color: #fff; }
-.guide-half strong { font-size: 13.5px; }
-.guide-half svg { width: 90px; height: 90px; margin-bottom: 12px; filter: drop-shadow(0 4px 16px #0008); }
-.guide-cards {
+.guide-keyboard > strong { margin-top: 16px; font-size: 28px; font-weight: 600; }
+.guide-movement, .guide-actions, .guide-actions > span, .guide-prompt, .guide-cards h3, .guide-cards section > div {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.guide-movement { gap: clamp(14px, 3vw, 32px); }
+.guide-cluster {
   display: grid;
-  gap: 11px;
-  align-self: center;
-  width: min(100%, 440px);
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
 }
-.guide-cards section {
-  -webkit-backdrop-filter: blur(22px) saturate(1.16);
-  backdrop-filter: blur(22px) saturate(1.16);
-  border-radius: 18px;
-  background: linear-gradient(158deg, #ffffff0c, transparent 46%, #ffffff04), #080b10db;
-  border: 1px solid #ffffff24;
-  box-shadow: 0 18px 46px #0008, inset 0 1px #ffffff1f, inset 0 -1px #ffffff0a;
-  padding: 13px 14px 11px;
-  color: #dae0ead1;
+.guide-cluster kbd:first-child { grid-column: 2; }
+.guide-cluster kbd:nth-child(2) { grid-column: 1; }
+/* The full-size keys sit over the world, including snow and night skies. Keep the small card caps quiet. */
+.guide-keyboard kbd.keycap {
+  background: linear-gradient(#ffffff2e, #ffffff05 60%, #0003), #0a121fc9;
+  border-color: #e2eeff9c;
+  box-shadow: inset 0 2px 1px #ffffff3d, inset 0 -3px 1px #0006, 0 3px 7px #0004;
+  font-size: 14px;
+  padding: 3px 9px 5px;
 }
-#lobby-spotlight .guide-cards h3 {
-  margin: 0 0 8px;
-  text-align: center;
-  font: 600 10px/1 system-ui, sans-serif;
-  letter-spacing: .2em;
-  text-transform: uppercase;
-  color: #d2dae6b8;
-}
-.guide-cards .guide-camera { padding: 13px 10px 14px; }
-.guide-camera > div { background: var(--rule) top center / 95% 1px no-repeat; padding-top: 14px; margin-top: 11px; }
-.guide-camera > div > div { gap: 2px; line-height: 1.25; }
-.guide-camera strong { font-size: 13px; }
-.guide-camera small { font-size: 11px; color: #bcc4d2ad; }
-.guide-icon {
+.guide-cluster kbd.keycap {
+  width: clamp(32px, 10vw, 50px);
+  aspect-ratio: 1;
   display: grid;
   place-items: center;
-  flex: none;
-  width: 26px;
-  height: 26px;
-  background: #ffffff0e;
-  border: 1px solid #ffffff1f;
-  border-radius: 50%;
-  color: #f4f6f9eb;
+  min-width: 0;
+  padding: 0 0 2px;
+  font-size: clamp(16px, 4.5vw, 22px);
+  letter-spacing: normal;
 }
-.guide-camera .guide-icon { width: 30px; height: 30px; margin-bottom: 5px; }
-.guide-icon svg { width: 55%; fill: none; stroke: currentColor; stroke-width: 1.55; stroke-linecap: round; stroke-linejoin: round; }
-.guide-tips > div { display: flex; align-items: center; gap: 10px; padding: 8px 0; }
-.guide-tips > div + div { background: var(--rule) top center / 100% 1px no-repeat; }
-.guide-tips kbd { font: 600 11px system-ui, sans-serif; letter-spacing: .05em; color: white; }
-.guide-prompt {
-  padding: 20px 0 4px;
-  text-align: center;
-  font-size: 13.5px;
-  font-weight: 500;
-  color: #f4f6f9db;
-  letter-spacing: .025em;
-  text-shadow: 0 1px 8px #000a;
+.guide-actions { flex-wrap: wrap; gap: 12px clamp(16px, 4vw, 38px); margin-top: 26px; }
+.guide-actions > span { gap: 9px; font-size: 17px; font-weight: 500; }
+.guide-halves { width: min(100%, 920px); display: grid; grid-template-columns: 1fr 1fr; }
+.guide-half { display: grid; justify-items: center; gap: 5px; font-size: 18px; color: #e0e9f6; }
+.guide-half strong { font-size: 24px; color: white; }
+.guide-half svg { width: 112px; height: 112px; margin-bottom: 10px; filter: drop-shadow(0 4px 16px #0008); }
+.guide-touch .guide-actions { margin-top: 36px; }
+.guide-actions b.glass-round {
+  display: grid;
+  place-items: center;
+  width: 62px;
+  height: 62px;
+  font: 600 12px/1 system-ui, sans-serif;
+  letter-spacing: .04em;
+  pointer-events: none;
 }
-@media (max-width: 360px) {
-  #lobby-spotlight[data-guide="search"] header .spotlight-back { gap: 3px; font-size: 12px; }
-  #lobby-spotlight[data-guide] h2 { letter-spacing: .12em; }
-  .guide-half strong { font-size: 12px; }
+.guide-prompt { gap: 8px; font-weight: 500; margin-top: 8px; letter-spacing: .015em; }
+.guide-prompt svg, .guide-cards h3 svg {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: #c2e6ff;
 }
-@media (max-height: 710px) {
-  #lobby-spotlight[data-guide] > header { padding-top: env(safe-area-inset-top); }
-  .spotlight-guide { padding-bottom: max(6px, env(safe-area-inset-bottom)); }
-  .guide-halves { padding: 6px 0 12px; }
-  .guide-half svg { width: 58px; height: 58px; margin-bottom: 3px; }
-  .guide-tips > div { padding: 5px 0; }
-  .guide-prompt { padding-top: 10px; }
+.guide-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  align-self: center;
+  width: min(100%, 920px);
+  text-shadow: none;
 }
-@media (min-width: 720px), (orientation: landscape) {
-  .guide-cards { width: min(100%, 820px); grid-template-columns: 1fr 1.15fr; }
-  .guide-camera > div { height: calc(100% - 21px); }
+.guide-cards section {
+  min-width: 0;
+  padding: 22px 26px 16px;
+  background-color: var(--holo-surface, #080b10db);
+  background-image: var(--holo-sheen, linear-gradient(158deg, #ffffff0c, transparent 46%, #ffffff04));
+  border: 1px solid var(--holo-edge, #ffffff24);
+  border-radius: 18px;
+  box-shadow: var(--holo-panel-glow, 0 18px 46px #0008);
+  -webkit-backdrop-filter: var(--holo-card-filter, var(--panel-material-filter, none));
+  backdrop-filter: var(--holo-card-filter, var(--panel-material-filter, none));
+}
+#lobby-spotlight .guide-cards h3 {
+  justify-content: flex-start;
+  margin: 0 0 10px;
+  gap: 10px;
+  font: 600 18px/1.3 system-ui, sans-serif;
+}
+.guide-cards section > div {
+  justify-content: space-between;
+  min-height: 44px;
+  gap: 12px;
+  font-size: 15px;
+  text-align: left;
+  color: #d4deeb;
+}
+.guide-cards section > div + div { border-top: 1px solid #ffffff18; }
+.guide-cards strong { color: #fff; font-weight: 500; text-align: right; }
+.guide-cards kbd.keycap { font-size: 13px; }
+
+@media (max-width: 860px), (max-height: 580px) {
+  .guide-cards { gap: 12px; }
+  .guide-cards section { padding: 14px 16px 9px; }
+  .guide-cards section > div { font-size: 13px; min-height: 35px; }
+  #lobby-spotlight .guide-cards h3 { font-size: 16px; margin-bottom: 5px; }
+}
+@media (max-width: 700px) {
+  .guide-keyboard + .guide-cards { grid-template-columns: 1fr; max-width: 440px; }
+  .guide-actions > span { flex-direction: column; gap: 6px; font-size: 14px; }
   .guide-half strong { font-size: 16px; }
   .guide-half { font-size: 14px; }
+  .guide-half svg { width: 80px; height: 80px; }
+  .guide-actions b.glass-round { width: 54px; height: 54px; font-size: 11px; }
+  .guide-touch .guide-actions { margin-top: 24px; }
+  .guide-prompt { font-size: 15px; }
+  .guide-keyboard > strong { font-size: 22px; }
 }
-@media (orientation: landscape) and (max-height: 440px) {
-  .guide-half { flex-wrap: wrap; flex-direction: row; justify-content: center; gap: 5px; }
-  .guide-half strong { font-size: 13px; }
-  .guide-half span { font-size: 12px; }
-  .guide-half svg { width: 48px; height: 48px; }
-  .guide-cards section { padding: 10px; }
-  .guide-tips > div { padding: 4px 0; }
-  .guide-prompt { padding: 6px 0 0; }
+/* Keep the two sides together on phones. Stack each gesture under its action. */
+@media (min-width: 360px) and (max-width: 639px) {
+  .guide-touch + .guide-cards section { padding: 14px 10px 8px; }
+  #lobby-spotlight .guide-touch + .guide-cards h3 { gap: 5px; font-size: clamp(12px, 3.4vw, 16px); }
+  .guide-touch + .guide-cards h3 svg { width: 16px; height: 16px; }
+  .guide-touch + .guide-cards section > div {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 3px;
+    min-height: 56px;
+    font-size: clamp(12px, 3.2vw, 14px);
+  }
+  .guide-touch + .guide-cards strong { text-align: left; }
+}
+@media (max-width: 359px) {
+  .guide-cards { grid-template-columns: 1fr; }
+}
+@media (max-width: 360px) {
+  #lobby-spotlight[data-guide="search"] header .spotlight-back { font-size: 12px; }
+  #lobby-spotlight[data-guide] h2 { letter-spacing: .12em; }
+  .guide-half strong { font-size: 14px; }
+}
+@media (max-height: 680px) {
+  .spotlight-guide { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+  .guide-keyboard, .guide-touch { padding: 10px 0; }
+  .guide-half svg { width: 56px; height: 56px; margin-bottom: 0; }
+  .guide-touch .guide-actions, .guide-actions { margin-top: 12px; }
+  .guide-prompt { margin-top: 0; }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .guide-keyboard + .guide-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 780px; }
+  .guide-cards section { padding: 8px 12px; }
+  .guide-cards section > div { min-height: 26px; font-size: 12px; }
+  .guide-half { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; }
+  .guide-half strong, .guide-half, .guide-actions > span { font-size: 13px; }
+  .guide-actions > span { flex-direction: row; }
+  .guide-actions b.glass-round { width: 44px; height: 44px; font-size: 10px; }
+  .guide-cluster kbd.keycap { width: 30px; font-size: 15px; }
+  .guide-keyboard > strong { font-size: 18px; margin-top: 5px; }
 }
