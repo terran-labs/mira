@@ -990,6 +990,21 @@ shared cone, glare and ground-pool batches. Switching the lamps or crossing the 
 must keep the same lights and materials in the scene, with no extra shadow map or render
 pass (issues #398 and #399, 6 December 2026).
 
+Headlights in a cave (#1227, 25 December 2026; `src/vehicles/effects/pools.ts`,
+`src/world/terrain/caves/lampCave.ts`): where the level draws a ground pool in place of real
+lamps, the pool in a cave lies on the cave's floor, in the same mesh, material and draw as every
+other pool. A mouth takes two, one on the hill and one on the floor. On a Pixel 11 Pro in
+Chrome 159, parked 23 m inside a tunnel on Archipelago 8526 at night, switching the pool on added
+0.18 ms of GPU time a frame at Medium and 0.04 ms at High. Both are inside the noise: the same switch
+does nothing on the build before it (v26.12.2509) and read from 0.10 ms less to 0.26 ms more. The whole
+frame went from 9.57 to 9.66 ms at Medium and from 10.82 to 10.88 ms at High.
+
+Those figures are for the floor pool as v26.12.2510 shipped it, under the player's own buggy. Since
+#1254 (26 December 2026) the player's own beam lights cave rock in the rock's shader instead
+(`src/world/terrain/caves/caveHeadlight.ts`), and only other vehicles still lay this floor pool.
+The phone cost of that shader light is not measured. Neither are a cave's mouth, driving through,
+Low, or any other phone.
+
 Where the scene depth copy is disabled, each visible headlight cone fragment near the ground fades against the terrain height field (#1684). The cone uses one filtered read from the existing water bed map and two floats per lamp for tunnel floor heights. No new pass or depth copy. Frame cost is unmeasured.
 
 ## 6. Shaders, materials and assets
