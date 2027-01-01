@@ -3,7 +3,7 @@ import { wrapCoord, wrapDistance } from '../../../shared/wrap'
 import { NodeHeap } from '../../bots/nav/heap'
 import { MAX_CUT_FILL } from '../architecture/siteGrading'
 import { length2D } from '../terrain/noise'
-import { halfWidth, mouthPanels, mouthScale, surveyLaunch, townRoutes } from '../architecture/riftColony/roads'
+import { halfWidth, maxStreetGrade, mouthPanels, mouthScale, surveyLaunch, townRoutes } from '../architecture/riftColony/roads'
 import type { Launch } from '../spaceport/site'
 import type { TerrainData } from '../terrain/generate'
 import { flattenRoads, MAX_GRADE, ROAD_WIDTH, type Road, type RoadPoint } from '../terrain/roads'
@@ -273,7 +273,7 @@ function streetsClear(town: TrafficPlan['town'], check: HeightSampler, streets: 
     const end=line===streets.climb?Math.min(line.length-1,256):line.length-1
     for(let i=0;i<end;i++){
       const a=line[i],b=line[i+1], d=length2D(a.x-b.x,a.z-b.z)
-      if(Math.abs(a.y-b.y)>d*.55)return false
+      if(Math.abs(a.y-b.y)>d*maxStreetGrade)return false
       const n=1+Math.floor(d)
       for(let j=0;j<n;j++){
         const f=j/n, x=a.x+(b.x-a.x)*f, z=a.z+(b.z-a.z)*f, y=a.y+(b.y-a.y)*f

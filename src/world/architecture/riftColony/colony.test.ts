@@ -1,5 +1,5 @@
 import { beforeAll, expect, it, vi } from 'vitest'
-import { MeshStandardNodeMaterial, PerspectiveCamera, Scene } from 'three/webgpu'
+import { MeshStandardNodeMaterial, PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
 import { harness } from '../../../../tests/vehicles2/harness'
 import { followRoute, type P } from '../../../../tests/world/spaceBaseDriver'
 import { lookout } from '../../riftTraffic/tour'
@@ -8,6 +8,7 @@ import { createWorld, initPhysics, RAPIER } from '../../../core/physics'
 import type { HeightSampler } from '../../terrain/sampler'
 import { canonical, portSite } from '../../spaceport/site'
 import { attachDeck, deck, roadSampler } from './deck'
+import { homeSites } from './district'
 import { makeTown } from './index'
 import { edge, straight, surveyLaunch, townRoutes } from './roads'
 
@@ -18,6 +19,20 @@ const ground={data:{seed:1,size:2048},heightAt:()=>10} as unknown as HeightSampl
 const pad={x:-730,y:10,z:-724}
 const launch=surveyLaunch(town,ground,[],pad)
 const roads=townRoutes(town,ground,96,launch)
+
+it('keeps home foundations off a bending approach across the world seam',()=>{
+  const point=(i:number,r:number,y:number)=>new Vector3(Math.cos(i*Math.PI/64)*r,y,Math.sin(i*Math.PI/64)*r)
+  const site={...town,x:1010,z:0}
+  const {p}=homeSites(site,ground,point)[0]
+  // The lane passes through a preferred plot between the two samples.
+  const points=[-40,40].map(d=>({x:site.x+p.x-2048,z:p.z+d}))
+  const plots=homeSites(site,{heightAt:()=>10,data:{size:2048,riftTraffic:{points}}},point)
+  expect(plots.length).toBeGreaterThan(0)
+  for(const house of plots){
+    const dz=Math.max(0,Math.abs(house.p.z-p.z)-40)
+    expect(Math.hypot(house.p.x-p.x,dz)).toBeGreaterThanOrEqual(house.r+4)
+  }
+})
 
 it('keeps both wheel tracks on the same lap across the world seam and through the return loop',()=>{
   const world=createWorld(9.81)

@@ -1,7 +1,11 @@
 import { Vector3 } from 'three/webgpu'
+import { wrapDelta } from '../../../../shared/wrap'
 import type { TownSite } from './roads'
 
-export type Bed = {heightAt(x:number,z:number):number}
+export type Bed = {
+  heightAt(x:number,z:number):number
+  data?: {size:number; riftTraffic?: {points:readonly {x:number;z:number}[]}}
+}
 export type Home = {p:Vector3;i:number;r:number;base:number;spire:boolean}
 type Point = (i:number,r:number,y:number)=>Vector3
 type Paint = readonly number[]
@@ -18,11 +22,40 @@ type Kit = {
   ivory:Paint;amber:Paint;cream:Paint;moss:Paint;liner:Paint;litStone:Paint;cyan:Paint
 }
 
+// The approach curves away from the radial street. Reserve both truck
+// tracks past the turn, including a lane that crosses the world seam.
+function roadClearance(town:TownSite,data:Bed['data']){
+  const lanes:{x:number;z:number;dx:number;dz:number;lengthSq:number}[]=[]
+  if(data?.riftTraffic){
+    const {size,riftTraffic:{points}}=data
+    for(let i=1;i<points.length;i++){
+      const a=points[i-1],b=points[i]
+      const x=wrapDelta(town.x,a.x,size),z=wrapDelta(town.z,a.z,size)
+      const dx=wrapDelta(a.x,b.x,size),dz=wrapDelta(a.z,b.z,size)
+      // The furthest house is 188 m out with at most 36 m of clearance.
+      if(Math.abs(x)>224+Math.abs(dx)||Math.abs(z)>224+Math.abs(dz))continue
+      lanes.push({x,z,dx,dz,lengthSq:dx*dx+dz*dz})
+    }
+  }
+  return (p:Vector3,r:number)=>{
+    // Four metres for the stepped footing and five for the vehicle.
+    const width=r+4+5
+    for(const lane of lanes){
+      const u=p.x-lane.x,v=p.z-lane.z
+      const t=lane.lengthSq?Math.max(0,Math.min(1,(u*lane.dx+v*lane.dz)/lane.lengthSq)):0
+      const x=u-t*lane.dx,z=v-t*lane.dz
+      if(x*x+z*z<width*width)return false
+    }
+    return true
+  }
+}
+
 // Seat neighbours on a shoulder rather than cutting into the butte.
 // Exclude the takeoff square, return bend and both radial streets. Leave
 // a full roadway outside the spiral, including at the widest foundation.
 export function homeSites(town:TownSite,ground:Bed,point:Point){
   const homes:Home[]=[]
+  const clear=roadClearance(town,ground.data)
   for(const [wish,r,d] of [[14,27,149],[43,23,142],[99,24,137],[24,17,131],[81,20,146],[112,15,134],[52,13,158]]){
     let best=Infinity,site:Home|undefined
     for(let i=6;i<=122;i+=2){
@@ -35,7 +68,7 @@ export function homeSites(town:TownSite,ground:Bed,point:Point){
         if(homes.some(q=>(q.p.x-p.x)**2+(q.p.z-p.z)**2<(q.r+r+15)**2))continue
         const off=Math.abs(wish-i)
         const bias=Math.min(off,128-off)*.64+Math.abs(dist-d)*.14
-        if(bias>=best)continue
+        if(bias>=best||!clear(p,r))continue
         const bed=ground.heightAt(town.x+p.x,town.z+p.z)-town.y
         let low=bed,high=bed
         for(let k=0;k<128;k+=16){

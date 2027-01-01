@@ -265,7 +265,7 @@ function checkView(s: HeightSampler, label: string) {
 }
 
 it('frames Spoketown on a clear drive out with parking for a full room (#1806)', () => {
-  const seeds = LONG_SWEEPS ? [...new Set([...landingSeeds,370907,805110,73073,609368,522585,983292,238933,34,42,47,1002,1063,1171])] : [370907,805110,102488,73073,1002]
+  const seeds = LONG_SWEEPS ? [...new Set([...landingSeeds,370907,805110,73073,609368,522585,983292,238933,34,42,47,1002,1063,1116,1171])] : [370907,805110,102488,73073,1002,1116]
   for (const seed of seeds) {
     applyPlanet('ares', seed, { fresh: true, nameSeed: canonicalNameSeed('ares'), resetWorld: true })
     snapSeaLevel()
