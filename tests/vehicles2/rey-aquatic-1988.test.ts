@@ -111,11 +111,15 @@ it('tracks a shark tow through vertical with both hands forward and both boots t
   rig.object.rotation.y = 1.3
   const axis = new Vector3(), q = new Quaternion()
   const dir = new Vector3()
+  const lastWrist = new Quaternion()
   for (let frame = 0; frame <= 120; frame++) {
     const a = frame * Math.PI / 120
     dir.set(Math.cos(a), Math.sin(a), 0)
     rig.update({ ...hover, reset: !frame, speed: 17.2, towed: true, towDirection: dir })
     rig.getGrappleMuzzleWorld(new Vector3(), dir.clone().multiplyScalar(20))
+    rig.rightArm.wrist.getWorldQuaternion(q)
+    if (frame) expect(q.angleTo(lastWrist)).toBeLessThan(Math.PI / 2)
+    lastWrist.copy(q)
     for (const bone of [rig.pelvis, rig.torso]) {
       axis.set(0, 1, 0).applyQuaternion(bone.getWorldQuaternion(q))
       expect(dir.dot(axis)).toBeGreaterThan(.99)
@@ -131,6 +135,18 @@ it('tracks a shark tow through vertical with both hands forward and both boots t
   }
 })
 
+it('follows transverse velocity and holds a level spine while cruising', () => {
+  const rig = swimmer()
+  const pose = { ...cruise, forwardSpeed: 0, lateralSpeed: cruise.speed }
+  const axis = new Vector3()
+  for (let i = 0; i < 120; i++) {
+    rig.update({ ...pose, reset: !i })
+    axis.set(0, 1, 0).applyQuaternion(rig.pelvis.quaternion)
+    expect(axis.x).toBeGreaterThan(.9)
+    expect(Math.abs(axis.y)).toBeLessThan(.2)
+  }
+})
+
 it('shows the same dive and ascent controls in both help surfaces', () => {
   for (const touch of [true, false]) {
     const state = { kind: 'rey' as const, swimming: true, touch, locked: false, zorbed: false,
@@ -142,5 +158,7 @@ it('shows the same dive and ascent controls in both help surfaces', () => {
       expect(guide).toContain(`>${key}<`)
     }
     expect(guide).not.toContain('Sidestep')
+    expect(guide).not.toMatch(/TUCK|BRAKE|Glide|Jump/)
+    expect(guide).toContain('Hold depth')
   }
 })

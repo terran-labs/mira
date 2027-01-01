@@ -1,6 +1,6 @@
 import { Euler, MathUtils, type Object3D, Quaternion, Vector3 } from 'three/webgpu'
 import type { ReyPoseInput, ReyRig } from './ReyRig'
-import { reyTailWave, swimSpeed } from './params'
+import { diveSpeed, reyTailWave, swimSpeed } from './params'
 
 const { clamp, lerp, smoothstep } = MathUtils
 const finite = (n: number) => Number.isFinite(n) ? n : 0
@@ -12,6 +12,7 @@ export class SwimPose {
   phase = 0
   tow = 0
   private pitch = 0
+  private yaw = 0
   private submerged = 0
   private drive = 0
   private turn = 0
@@ -29,7 +30,7 @@ export class SwimPose {
     const follow = p.reset ? 1 : 1 - Math.exp(-9 * dt)
     this.weight = lerp(this.weight, Number(!!p.swimming), follow)
     if (this.weight < .001 && !p.swimming) {
-      this.weight = this.pitch = this.submerged = this.tow = this.turn = this.drive = this.plunge = 0
+      this.weight = this.pitch = this.yaw = this.submerged = this.tow = this.turn = this.drive = this.plunge = 0
       return
     }
     const depth = finite(p.waterDepth ?? 0)
@@ -39,10 +40,10 @@ export class SwimPose {
     const rise = smoothstep(vy, .55, 2.6) * (1 - smoothstep(depth, .32, 1.6))
     this.plunge = lerp(this.plunge, dive, follow)
     // At the surface the wave lifts the swimmer. It must not accelerate the paddle.
-    const effort = Math.hypot(speed / swimSpeed.value, vy * under / 3)
+    const effort = Math.hypot(speed / swimSpeed.value, vy * under / diveSpeed.value)
     this.drive = lerp(this.drive, smoothstep(effort, .04, .9), follow)
     this.turn = lerp(this.turn, clamp(finite(p.steer), -1, 1), follow)
-    this.alignTow(p, rig, dt, depth)
+    this.alignTow(p, dt, depth)
     const free = 1 - this.tow
     const drive = this.drive, turn = this.turn * drive
     const glide = under * drive
@@ -52,6 +53,10 @@ export class SwimPose {
     const surface = -.21 - .69 * drive - .52 * this.plunge + .22 * rise
     const cruise = lerp(-.68, -Math.PI / 2 + path, drive)
     this.pitch = lerp(this.pitch, lerp(surface, cruise, under), follow)
+    // The camera can turn before the capsule does. Follow the transverse
+    // velocity, fading to centre when the swimmer stops or goes vertical.
+    const slip = Math.atan2(-finite(p.lateralSpeed), Math.max(.38, finite(p.forwardSpeed)))
+    this.yaw = lerp(this.yaw, glide * slip, follow)
 
     // The chest leads. A lateral bend reaches the pelvis a fraction of a
     // stroke later and continues into the links below with the same clock.
@@ -65,14 +70,18 @@ export class SwimPose {
     hips.position.x *= 1 - this.weight
     hips.position.z *= 1 - this.weight
     this.rotation.setFromEuler(this.angles.set(this.pitch, bank, this.hipBend, 'XYZ'))
-    if (this.tow > 0) this.rotation.slerp(this.root, this.tow)
+    this.rotation.premultiply(this.root.setFromAxisAngle(this.previous.set(0, 1, 0), this.yaw))
+    if (this.tow) {
+      rig.object.getWorldQuaternion(this.root).invert().multiply(this.towFrame)
+      this.rotation.slerp(this.root, this.tow)
+    }
     hips.quaternion.slerp(this.rotation, this.weight)
     const flex = .056 * Math.cos(beat) - .23 * this.plunge + .12 * rise
     this.bend(rig.torso, free * (flex + .065 * (1 - under)),
       free * (.09 * Math.sin(beat + .35) * (1 - glide)), chest - this.hipBend - .12 * turn * free)
     // Stabilise the eye line instead of counter-rotating the entire dive.
-    const lift = lerp(-this.pitch * .92, .59 + .54 * drive, under)
-    this.bend(rig.head, lerp(lift - .65 * flex, 1.08, this.tow),
+    const lift = lerp(-this.pitch * .92, .59 + .74 * drive, under)
+    this.bend(rig.head, lerp(lift - .65 * flex, 1.34, this.tow),
       -free * (.3 * turn + .09 * Math.sin(beat) * (1 - glide)), -chest)
     this.stroke(rig.leftArm, rig.leftLeg, -1)
     this.stroke(rig.rightArm, rig.rightLeg, 1)
@@ -80,7 +89,7 @@ export class SwimPose {
 
   /** Keep the frame in world space as the upright chassis turns. Transport
    * the last roll through vertical pulls, where compass yaw is undefined. */
-  private alignTow(p: ReyPoseInput, rig: ReyRig, dt: number, depth: number): void {
+  private alignTow(p: ReyPoseInput, dt: number, depth: number): void {
     const dir = p.towDirection
     const taut = p.swimming && p.towed && depth > .15 && dir &&
       Number.isFinite(dir.x + dir.y + dir.z) && this.line.copy(dir).lengthSq() > 1e-8 &&
@@ -96,7 +105,6 @@ export class SwimPose {
       }
     }
     this.tow = p.reset ? Number(!!taut) : clamp(this.tow + (taut ? 1 : -1) * dt / .32, 0, 1)
-    if (this.tow) rig.object.getWorldQuaternion(this.root).invert().multiply(this.towFrame)
   }
 
   /** Direction, in pelvis space, of a constant-length piece of tail. */
@@ -114,6 +122,17 @@ export class SwimPose {
     joint.quaternion.slerp(this.rotation.setFromEuler(this.angles.set(x, y, z, 'XYZ')), this.weight)
   }
 
+  /** Start with the dry hand pose every frame, including on the way out. */
+  featherHands(rig: ReyRig): void {
+    if (!this.weight) return
+    const loose = 1 - this.tow
+    const sweep = .29 * Math.sin(this.phase - .7)
+    const angle = .28 - .18 * this.drive
+    const roll = .16 * Math.sin(this.phase) * loose
+    this.bend(rig.leftArm.wrist, (-.29 - sweep) * loose, -angle, roll)
+    this.bend(rig.rightArm.wrist, (-.29 + sweep) * loose, angle, roll)
+  }
+
   private stroke(arm: ReyRig['leftArm'], leg: ReyRig['leftLeg'], side: number): void {
     const swim = this.drive, under = this.submerged, tow = this.tow
     const beat = this.phase + (side < 0 ? Math.PI : 0)
@@ -127,9 +146,8 @@ export class SwimPose {
     const out = lerp(.64 + .4 * pull, sweep, under)
     const elbow = lerp(.48 + .69 * scull - .23 * reach, .52 + .19 * pull - .36 * swim, under)
     this.bend(arm.shoulder, lerp(shoulder, Math.PI - .095, tow),
-      side * (.26 * scull * (1 - under) - .09 * under) * (1 - tow), side * lerp(out, -.025, tow))
-    this.bend(arm.elbow, lerp(elbow, .07, tow), 0, -.17 * side * tow)
-    this.bend(arm.wrist, (-.29 + .29 * Math.sin(beat - .7)) * (1 - tow), side * (.28 - .18 * swim), side * .16 * pull * (1 - tow))
+      side * (.26 * scull * (1 - under) - .09 * under) * (1 - tow), side * lerp(out, -.08, tow))
+    this.bend(arm.elbow, lerp(elbow, .07, tow), 0, -.24 * side * tow)
     // Draw up the heel before pushing down. At depth a smaller pair of
     // kicks trails the hips. A taut line brings the boots together.
     const kick = Math.sin(beat - 1.12)

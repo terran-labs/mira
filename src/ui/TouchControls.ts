@@ -671,6 +671,12 @@ export class TouchControls {
     this.element.toggleAttribute('data-trim', hasTrim)
     document.documentElement.style.setProperty('--thumb-columns', hasTrim || kind === 'rey' ? '3' : '2')
     const hideThrottle = kind !== 'jet' && !isOmega && !isCyberYaw && !this.hoverSubActive && !this.swimming
+    // Underwater the jump input would duplicate RISE. Release a held
+    // jump on entry so it cannot fight a dive or survive the landing.
+    if (this.brakesButton) {
+      this.brakesButton.hidden = this.swimming || this.flipReady !== null
+      if (this.swimming) this.buttonReleasers?.get(this.brakesButton)?.()
+    }
     const isHoverSub = kind === 'hovercraft' && this.hoverSubActive
     for (let i = 0; i < this.throttleButtons.length; i++) {
       const btn = this.throttleButtons[i]
@@ -831,7 +837,7 @@ export class TouchControls {
       if (!ready) this.buttonReleasers?.get(this.flipButton)?.()
     }
     if (this.brakesButton) {
-      this.brakesButton.hidden = ready !== null
+      this.brakesButton.hidden = ready !== null || !!this.swimming
       if (ready) this.buttonReleasers?.get(this.brakesButton)?.()
     }
   }

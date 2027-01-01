@@ -74,7 +74,7 @@ type Action = [key: string, button: string, effect: string]
 function actions({ kind, config = 0, subMode, zorbed, jumpOnSpace, swimming }: GuideVehicle): Action[] {
   const space = keyFor('special'), shift = keyFor('brake')
   if (zorbed) return [[space, 'HOP', 'Hop'], ['Z', 'ZORB', 'Leave the ball']]
-  if (kind === 'rey' && swimming) return [['Q', 'DIVE', 'Dive'], ['E', 'RISE', 'Ascend'], [jumpOnSpace ? 'Z' : space, 'BOARD', 'Hoverboard']]
+  if (kind === 'rey' && swimming) return [['Q', 'DIVE', 'Dive'], ['E', 'RISE', 'Ascend'], [jumpOnSpace ? shift : space, 'BOARD', 'Hoverboard']]
   if (kind === 'rey') return jumpOnSpace
     ? [[shift, '', 'Sprint'], [space, 'JUMP', 'Jump'], ['Z', 'BOARD', 'Hoverboard']]
     : [['Q E', '', 'Sidestep'], [shift, 'BRAKE', 'Jump'], [space, 'BOARD', 'Hoverboard']]
@@ -112,7 +112,11 @@ function desktopGuide(vehicle: GuideVehicle): string {
     parkour ? ['Ride mode', 'Right click'] : ['Cycle cameras', keycapHtml('C')],
     ['Zoom', 'Scroll'],
   ]
-  const tips: Row[] = [
+  const tips: Row[] = rey && vehicle.swimming ? [
+    ['Hold depth', 'Release both keys underwater'],
+    ['Swim back up', `Hold ${keycapHtml('E')}`],
+    ['Switch vehicles', keycapHtml('V')],
+  ] : [
     rey ? ['Glide', `Hold ${keycapHtml(parkour ? 'Space' : 'Shift')} in the air`] : ['Sound the horn', keycapHtml(keyFor('horn'))],
     parkour ? ['Slide', `Hold ${keycapHtml('C')} as you run`] : ['Quick Ride Scope', `Hold ${keycapHtml('T')}`],
     ['Switch vehicles', keycapHtml('V')],
@@ -138,7 +142,9 @@ function touchGuide(vehicle: GuideVehicle, leftHanded: boolean): string {
     ['Zoom out', 'Pinch two fingers'],
   ]
   const rey = vehicle.kind === 'rey' && !vehicle.zorbed
-  const tips: Row[] = rey && vehicle.jumpOnSpace
+  const tips: Row[] = rey && vehicle.swimming
+    ? [['Hold depth', 'Release DIVE and RISE'], ['Swim back up', 'Hold RISE'], ['Switch gear', 'Tap a gear in the rack']]
+    : rey && vehicle.jumpOnSpace
     ? [['Sprint', 'Push the stick fully'], ['Glide', 'Hold JUMP in the air'], ['Slide', 'Hold TUCK as you run']]
     : [rey ? ['Glide', 'Hold BRAKE in the air'] : ['Sound the horn', 'Tap your vehicle'],
       ['Switch gear', 'Tap a gear in the rack'],

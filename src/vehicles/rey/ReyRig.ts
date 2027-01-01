@@ -391,10 +391,9 @@ export class ReyRig {
     const check = this.check
     const hang = free && !p.busy && !p.waving && hearth < .05 && Number.isFinite(p.boardBlend + p.speed)
       ? (1 - p.boardBlend) * (1 - smoothstep(p.speed, 0, 2)) : 0
-    if (!p.swimming) {
-      this.leftArm.wrist.rotation.set(.15 * check - .28 * hang - .42 * hearth, -.46 * check + .21 * hang - .18 * hearth, -.18 * check + .11 * hang)
-      this.rightArm.wrist.rotation.set(-.31 * hang - .42 * hearth, -.25 * hang + .18 * hearth, -.11 * hang)
-    }
+    this.leftArm.wrist.rotation.set(.15 * check - .28 * hang - .42 * hearth, -.46 * check + .21 * hang - .18 * hearth, -.18 * check + .11 * hang)
+    this.rightArm.wrist.rotation.set(-.31 * hang - .42 * hearth, -.25 * hang + .18 * hearth, -.11 * hang)
+    this.swimPose.featherHands(this)
     if (!free) return
     this.torso.rotation.y -= .38 * this.back - (social > .05 ? -right * .16 * social : 0)
     // A sideways board stance already turns the rider beneath the head.
@@ -458,25 +457,34 @@ export class ReyRig {
       const arm = this.rightArm
       const shoulder = arm.shoulder.getWorldPosition(this.contact)
       this.aim.subVectors(target, shoulder).normalize()
-      // Leave room for the elbow and keep the cuff outside the chest.
-      this.contact.addScaledVector(this.aim, .465 + .03 * this.swimPose.tow)
-      this.pole.set(1, -.7, .15)
-      // A swimming tow already aims both arms along the cord. Preserve
-      // that reach as tension builds and correct only the barrel parallax.
-      this.upper.copy(arm.shoulder.quaternion)
-      this.lower.copy(arm.elbow.quaternion)
-      this.ik.solve(arm.shoulder, arm.elbow, this.contact, this.pole, -arm.wrist.position.y)
-      arm.shoulder.quaternion.slerp(this.upper, this.swimPose.tow)
-      arm.elbow.quaternion.slerp(this.lower, this.swimPose.tow)
+      const tow = this.swimPose.tow
+      if (tow < 1) {
+        // Yield to the two-arm reach as tension builds.
+        this.contact.addScaledVector(this.aim, .465 + .03 * tow)
+        this.pole.set(1, -.7, .15)
+        this.upper.copy(arm.shoulder.quaternion)
+        this.lower.copy(arm.elbow.quaternion)
+        this.ik.solve(arm.shoulder, arm.elbow, this.contact, this.pole, -arm.wrist.position.y)
+        arm.shoulder.quaternion.slerp(this.upper, tow)
+        arm.elbow.quaternion.slerp(this.lower, tow)
+      }
       arm.wrist.getWorldPosition(this.contact)
+      arm.elbow.getWorldQuaternion(this.frame)
+      // Transport the barrel with the forearm. A fixed world down axis
+      // would twist the wrist half a turn on an overhead tow.
+      this.pole.set(0, -1, 0)
+      if (tow) this.pole.applyQuaternion(this.frame)
       // Correct parallax from the offset barrel, including on short cords.
       for (let i = 0; i < 3; ++i) {
-        this.turnHand.setFromUnitVectors(this.pole.set(0, -1, 0), this.aim)
+        this.turnHand.setFromUnitVectors(this.pole, this.aim)
+        if (tow) this.turnHand.multiply(this.frame)
         this.offset.copy(this.launcher.barrel.position).applyQuaternion(this.turnHand)
         this.aim.subVectors(target, this.contact).sub(this.offset).normalize()
       }
-      arm.elbow.getWorldQuaternion(this.frame).invert()
-      arm.wrist.quaternion.copy(this.frame).multiply(this.turnHand)
+      arm.wrist.quaternion.copy(this.frame).invert().multiply(this.turnHand)
+      // Bungee resolves the socket after interpolation, after the suit
+      // copied the pose. Keep the visible glove on the barrel too.
+      if (tow && this.level !== 2) this.skin(this.views[this.level].sculpt)
       this.launcher.barrel.visible = this.level !== 2
     }
     return this.launcher.muzzle.getWorldPosition(out)
