@@ -22,6 +22,7 @@ import {
 } from 'three/tsl'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { attachFollowingWaterHalf, weighWaterHalf } from '../../world/water/sideOfSurface'
+import { BOARD_REZ_SECONDS, BoardEmitter } from './boardEmitter'
 
 /** Build a smooth twin-tip snowboard deck BufferGeometry with gently kicked nose & tail. */
 function buildSnowboardFieldGeometry(length = 1.72, width = 0.48, segL = 24, segW = 8): T.BufferGeometry {
@@ -122,11 +123,28 @@ export function createHoverboardMaterials(initialTint: T.ColorRepresentation = '
   const lineColor = tint.mul(float(1.65).add(carveSide.mul(0.35)).add(cushion.mul(0.55)))
   const deckColor = mix(mix(fieldColor, lineColor, line), tint.mul(0.88), rimFloor)
 
+  // The arc touches down at 14%. A pair of scan lines travels from the
+  // waist to the tips. A short lattice precedes each line in deck UVs,
+  // so it follows the kicked ends and reverses exactly on a second tap.
+  const front = deploy.sub(.14).mul(1.26)
+  const distance = edgeY.sub(front)
+  const pixel = edgeY.fwidth().clamp(.002, .04)
+  const solid = smoothstep(pixel.negate(), pixel, distance).oneMinus()
+  const scan = smoothstep(.004, pixel.add(.022), abs(distance)).oneMinus()
+  const wireDistance = (cells: typeof edgeY) =>
+    abs(cells.add(.5).fract().sub(.5)).div(cells.fwidth().clamp(.015, .5))
+  const wires = wireDistance(coord.x.mul(6)).min(wireDistance(coord.y.mul(24)))
+  const grid = smoothstep(.25, 1.15, wires).oneMinus()
+  const fringe = smoothstep(0, .18, distance).oneMinus().mul(smoothstep(-.06, 0, distance))
+    .mul(smoothstep(.13, .18, deploy))
+  const energy = scan.max(fringe.mul(grid.mul(.72).add(.1)))
+  const plasma = mix(vec3(.015, .76, 1.35), vec3(.56, 1.85, 2.1), scan)
+
   const deckMaterial = new T.MeshBasicNodeMaterial()
   deckMaterial.name = 'rey-hoverboard-deck'
   deckMaterial.userData.cloudedTransparency = true
-  deckMaterial.colorNode = deckColor
-  deckMaterial.opacityNode = membrane.add(edgeCover).mul(deploy).clamp(0, 0.94)
+  deckMaterial.colorNode = mix(deckColor, plasma, energy.mul(2.5).min(1))
+  deckMaterial.opacityNode = membrane.add(edgeCover).clamp(0, .94).mul(solid).max(energy)
   deckMaterial.transparent = true
   deckMaterial.depthWrite = false
   deckMaterial.fog = false
@@ -143,7 +161,7 @@ export function createHoverboardMaterials(initialTint: T.ColorRepresentation = '
   const nearestEnd = coord.y.min(float(1).sub(coord.y))
   const endFade = smoothstep(float(0), float(0.16), nearestEnd)
   const waveBand = float(0.085).add(wave.mul(0.12)).add(charge.mul(0.035))
-  const maglevStrength = centerFocus.mul(endFade).mul(waveBand).mul(float(1).add(cushion.mul(1.1)))
+  const maglevStrength = centerFocus.mul(endFade).mul(waveBand).mul(float(1).add(cushion.mul(1.1))).mul(solid)
   const waveColor = mix(tint, vec3(0.82, 0.98, 1), cushion.mul(0.22))
     .mul(float(1.1).add(cushion.mul(0.65)))
 
@@ -170,6 +188,7 @@ export function createHoverboardMaterials(initialTint: T.ColorRepresentation = '
  */
 export class EnergyHoverboard {
   readonly object = new T.Group()
+  readonly emitter = new BoardEmitter()
   readonly deckMesh: T.Mesh
   readonly waveMesh: T.Mesh
   readonly bundle: HoverboardShaderBundle
@@ -183,6 +202,8 @@ export class EnergyHoverboard {
   constructor(initialTint: T.ColorRepresentation = '#49e6ff') {
     this.object.name = 'rey-hoverboard'
     this.bundle = createHoverboardMaterials(initialTint)
+    this.emitter.update(0, 0, this.bundle.tint.value)
+    this.object.add(this.emitter.arc.mesh)
 
     this.deckLevels = [
       buildSnowboardFieldGeometry(REY_BOARD_LENGTH, REY_BOARD_WIDTH, 24, 8),
@@ -212,6 +233,8 @@ export class EnergyHoverboard {
   setDetail(level: 0 | 1 | 2): void {
     if (level === this.level) return
     this.level = level
+    this.emitter.baton.dock.visible = level === 0
+    this.emitter.update(this.deployAmount, this.elapsed, this.bundle.tint.value)
     // The character far tier supplies a combined rider and board silhouette.
     this.deckMesh.visible = level !== 2
     this.waveMesh.visible = level === 0
@@ -225,6 +248,7 @@ export class EnergyHoverboard {
 
   setTint(color: T.ColorRepresentation): void {
     this.bundle.tint.value.set(color)
+    this.emitter.update(this.deployAmount, this.elapsed, this.bundle.tint.value)
   }
 
   get deployed(): number {
@@ -232,12 +256,12 @@ export class EnergyHoverboard {
   }
 
   update(dt: number, active: boolean, speed: number, carve: number, cushion: number): void {
-    const step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0
-    this.elapsed += step
-    const target = active ? 1 : 0
-    const rate = active ? 11 : 8
-    this.deployAmount += (target - this.deployAmount) * (1 - Math.exp(-rate * step))
-    if (Math.abs(target - this.deployAmount) < 0.005) this.deployAmount = target
+    const step = Number.isFinite(dt) && dt > 0 ? dt : 0
+    this.elapsed += Math.min(step, .1)
+    // Spend real elapsed time on the sweep even if a frame was missed.
+    const delta = Math.min(1, step / BOARD_REZ_SECONDS)
+    this.deployAmount = active ? Math.min(1, this.deployAmount + delta) : Math.max(0, this.deployAmount - delta)
+    this.emitter.update(this.deployAmount, this.elapsed, this.bundle.tint.value)
 
     this.bundle.time.value = this.elapsed
     this.bundle.deploy.value = this.deployAmount
@@ -251,6 +275,7 @@ export class EnergyHoverboard {
   }
 
   dispose(): void {
+    this.emitter.dispose()
     this.detachDeckHalf()
     this.detachWaveHalf()
     this.object.removeFromParent()
