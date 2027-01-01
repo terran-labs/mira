@@ -114,7 +114,7 @@ it('loads just one flock on Mars, tracks it in Search and on the map, and leaves
     },
   }
   const terrain = (look: number) => ({
-    seed: home.seed, size: 4096, settings: { look }, layout: { spawns: [{ x: 0, z: 0 }] },
+    seed: home.seed, size: 4096, cell: 4, settings: { look }, layout: { spawns: [{ x: 0, z: 0 }] },
   }) as TerrainData
   let data = terrain(0)
   const flock = mountMurmur({ scene, camera: { position: { x: 0, z: 0 } } } as Game, {

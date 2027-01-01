@@ -51,75 +51,94 @@ export function habitat(data: TerrainData, height: (x: number, z: number) => num
     const score = Math.min(gap, 300) * 10 + Math.min(relief, 35) - (centre < sea ? 40 : 0)
     if (score > best) { x = px; z = pz; best = score }
   }
-  // The steepest shoulder can face a sheer drop. Move up to its crest,
-  // keeping the pad and approach clear, even across the seam.
-  const cell = data.cell || 4
-  const step = Math.max(cell, 4)
-  let top = -Infinity, cx = x, cz = z
-  for (let u = -96; u <= 96; u += step) for (let v = -96; v <= 96; v += step) {
-    if (u * u + v * v > 96 ** 2) continue
-    const px = x + u, pz = z + v, y = height(px, pz)
-    const score = y - .05 * Math.hypot(u, v)
-    if (score <= top) continue
+  // A sheer summit can have no room for a landing. Survey the nearby
+  // shelves, keeping the pad and approach clear even across the seam.
+  const cell = data.cell > 0 ? data.cell : 4, half = data.size / 2
+  const reach = RADIUS + Math.SQRT2 * cell
+  function peakAt(cx: number, cz: number) {
+    // Every triangle in the flight disc has vertices within one cell
+    // diagonal. Sample the vertices so narrow peaks cannot slip by.
+    const startCell = (p: number) => Math.floor((p - reach + half) / cell) * cell - half
+    let peak = sea
+    for (let u = startCell(cx); u <= cx + reach; u += cell) {
+      for (let v = startCell(cz); v <= cz + reach; v += cell) {
+        if ((u - cx) ** 2 + (v - cz) ** 2 <= reach ** 2) peak = Math.max(peak, height(u, v))
+      }
+    }
+    return peak
+  }
+  let home = { seed: data.seed, x, y: peakAt(x, z) - AIR_FLOOR + 4, z }
+  let quality = -Infinity
+  for (let u = -128; u <= 128; u += 16) for (let v = -128; v <= 128; v += 16) {
+    const distance = Math.hypot(u, v)
+    if (distance > 128) continue
+    const px = x + u, pz = z + v, ground = height(px, pz)
+    if (ground <= sea || ground + 64 - .05 * distance <= quality) continue
     const dx = wrapDelta(origin.x, px, data.size), dz = wrapDelta(origin.z, pz, data.size)
     const forward = -Math.sin(heading) * dx - Math.cos(heading) * dz
     if (forward + RADIUS >= .5 * Math.hypot(dx, dz)) continue
     if (pads.some(p => wrapDistance(p.x, p.z, px, pz, data.size) <= 150 + RADIUS)) continue
-    top = score; cx = px; cz = pz
+    const candidate = { seed: data.seed, x: px, y: peakAt(px, pz) - AIR_FLOOR + 4, z: pz }
+    // Score the same seeded patches the birds will use. Favour a broad,
+    // dry crown over an isolated spike, then the nearer of equal sites.
+    const patches = ledges(candidate, height, sea)
+    if (!patches.length) continue
+    const score = ground + Math.min(64, patches[patches.length - 1].weight * .2) - .05 * distance
+    if (score > quality) { home = candidate; quality = score }
   }
-  // Every triangle intersecting the flight disc has vertices within one
-  // cell diagonal. Check the grid vertices so a narrow peak cannot slip by.
-  const reach = RADIUS + Math.SQRT2 * cell, half = data.size / 2
-  const startCell = (p: number) => Math.floor((p - reach + half) / cell) * cell - half
-  let peak = sea
-  for (let u = startCell(cx); u <= cx + reach; u += cell) {
-    for (let v = startCell(cz); v <= cz + reach; v += cell) {
-      if ((u - cx) ** 2 + (v - cz) ** 2 <= reach ** 2) peak = Math.max(peak, height(u, v))
-    }
-  }
-  return { seed: data.seed, x: cx, y: peak - AIR_FLOOR + 4, z: cz }
+  return home
 }
 
-/** Irregular patches on the upper slopes. Sample a bird's own spot once,
- * never the average height of the patch. A rejected bird stays in flight. */
-export function perches(home: MurmurHome, count: number, height: (x: number, z: number) => number, sea: number) {
+type Ground = (x: number, z: number) => number
+
+function support(home: MurmurHome, height: Ground, sea: number, x: number, z: number) {
+  const u = home.x + x, v = home.z + z
+  const ground = height(u, v), y = ground + PERCH_HEIGHT - home.y
+  if (ground <= sea || x * x + y * y + z * z >= RADIUS ** 2 - .01) return NaN
+  // Reject cliff faces and the lips of drops, including a ridge edge
+  // where a centred difference alone could report a flat surface.
+  const d = .5
+  if (Math.max(Math.abs(height(u - d, v) - ground), Math.abs(height(u + d, v) - ground),
+    Math.abs(height(u, v - d) - ground), Math.abs(height(u, v + d) - ground)) > d * .55) return NaN
+  return y
+}
+
+function ledges(home: MurmurHome, height: Ground, sea: number) {
   const random = rng(home.seed ^ 0x6c656467)
-  const seats = new Float32Array(3 * count)
-  const ledges: { x: number; z: number; radius: number; weight: number; used: number; angle: number }[] = []
+  const patches: { x: number; z: number; radius: number; weight: number; used: number; angle: number }[] = []
   let weight = 0
   const wanted = 4 + Math.floor(random() * 4)
-  function support(x: number, z: number) {
-    const u = home.x + x, v = home.z + z
-    const ground = height(u, v), y = ground + PERCH_HEIGHT - home.y
-    if (ground <= sea || x * x + y * y + z * z >= RADIUS ** 2 - .01) return NaN
-    // Reject cliff faces and the lips of drops, including a ridge edge
-    // where a centred difference alone could report a flat surface.
-    const d = .5
-    if (Math.max(Math.abs(height(u - d, v) - ground), Math.abs(height(u + d, v) - ground),
-      Math.abs(height(u, v - d) - ground), Math.abs(height(u, v + d) - ground)) > d * .55) return NaN
-    return y
-  }
-  for (let k = 0; k < 160 && ledges.length < wanted; k++) {
+  for (let k = 0; k < 160 && patches.length < wanted; k++) {
     const x = random() * 52 - 26, z = random() * 52 - 26
     const radius = 5 + 6 * random()
-    if (ledges.some(p => (x - p.x) ** 2 + (z - p.z) ** 2 < (radius + p.radius) ** 2)) continue
-    if (!Number.isFinite(support(x, z))) continue
+    if (patches.some(p => (x - p.x) ** 2 + (z - p.z) ** 2 < (radius + p.radius) ** 2)) continue
+    if (!Number.isFinite(support(home, height, sea, x, z))) continue
     weight += radius ** 2
-    ledges.push({ x, z, radius, weight, used: 0, angle: random() * TAU })
+    patches.push({ x, z, radius, weight, used: 0, angle: random() * TAU })
   }
-  for (let i = 0; i < count && ledges.length; i++) {
+  return patches
+}
+
+/** Sample each bird's own spot once. Without a safe spot it stays in flight. */
+export function perches(home: MurmurHome, count: number, height: Ground, sea: number) {
+  const seats = new Float32Array(3 * count)
+  const patches = ledges(home, height, sea)
+  if (!patches.length) return seats
+  const weight = patches[patches.length - 1].weight
+  const random = rng(home.seed ^ 0x73656174)
+  for (let i = 0; i < count; i++) {
     if (i % GROUP < 2) continue // scouts never land
     for (let k = 0; k < 3; k++) {
       const pick = random() * weight
-      const p = ledges.find(l => l.weight > pick)!
+      const p = patches.find(l => l.weight > pick)!
       // Sunflower spacing keeps the folded birds apart even when the
       // flock fills up. Jitter the spiral and let the rock trim its edge.
       const n = p.used++, r = .19 * Math.sqrt(n)
       if (r > p.radius) continue
-      const a = p.angle + n * 2.399963229728653
+      const a = p.angle + n * Math.PI * (3 - Math.sqrt(5))
       const x = p.x + r * Math.cos(a) + .05 * (random() - .5)
       const z = p.z + r * Math.sin(a) + .05 * (random() - .5)
-      const y = support(x, z)
+      const y = support(home, height, sea, x, z)
       if (!Number.isFinite(y)) continue
       seats[i * 3] = x; seats[i * 3 + 1] = y; seats[i * 3 + 2] = z
       break

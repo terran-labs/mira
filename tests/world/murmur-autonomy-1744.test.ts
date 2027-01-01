@@ -72,7 +72,15 @@ function sample(f: Flight, i: number, w: number[], out: Vector3) {
   return out.set(axis(i * 4), axis(i * 4 + 1), axis(i * 4 + 2))
 }
 
-it('lands on each bird’s own dry triangle and holds still through the spline', () => {
+it('finds usable rock beside a peak too steep to land on', () => {
+  const data = terrain(522585)
+  const peak = habitat(data, () => 10, 0)
+  const rock = (x: number, z: number) => Math.max(10, 100 - 4 * Math.hypot(x - peak.x, z - peak.z))
+  const a = habitat(data, rock, 0)
+  expect(perches(a, 128, rock, 0).some(n => n !== 0)).toBe(true)
+})
+
+it('lands each bird on dry terrain and holds still through the spline', () => {
   const ground = (x: number, z: number) => x < 0 ? -12 : 8 + .12 * x + .07 * z
   for (const seed of [805110, 102488, 238933]) {
     const a = { x: 0, y: 32, z: 0, seed }
