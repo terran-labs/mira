@@ -6,8 +6,8 @@ import { nightUpU, skyAccessLight } from './caves/skyAccessNodes'
 type Signal = any // TSL node
 
 export const FIRE_ROCK = [0x151618, 0x36383a] as const
-// Only the narrow, exposed cuts of the standing blades restore full sky
-// radiance. A whole hillside at that strength gives every crest a white cap.
+// SkyEnvironmentMap scales the scene map by .15. Restore its radiance for
+// the glass reflection only. The diffuse sky keeps the scene intensity.
 const FIRE_REFLECTION = 1 / .15
 const SUN = [1.05, 1, .99] as const
 
@@ -57,6 +57,12 @@ class FireGroundLighting extends PhysicalLightingModel {
   override indirectRadiance(): void {
     // The hemisphere already supplies diffuse fill. Reflect the filtered sky
     // from AdaptiveRoughEnvironment only, without r188's second horizon.
+  }
+
+  override indirectSpecular(builder: NodeBuilder): void {
+    const { radiance } = (builder as Signal).context
+    radiance.mulAssign(FIRE_REFLECTION)
+    super.indirectSpecular(builder)
   }
 
   override direct(input: Signal, builder: NodeBuilder): void {
