@@ -406,13 +406,21 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
     if (!canopy) packCutCover(data, rgba, data.riftTraffic.deepCuts)
   }
   // A road code never reaches 1025. Float32 still has thirteen fractional
-  // bits there. Keep ten for the canopy and the last three for Mire ground.
+  // bits there. On Mire reserve nine for canopy, one for a
+  // mixed neighbourhood and three for the surface. A single category
+  // cannot tell the shader whether the next texel is still grass.
   const race = data.mireCourse?.surface
   if (race) {
     for (let z = 0; z < n; z++) {
       if ((z & 63) === 63) yield
+      const above = (z === 0 ? n - 1 : z - 1) * row, below = (z + 1 === n ? 0 : z + 1) * row
       for (let x = 0, k = z * n * 4 + 2; x < n; x++, k += 4) {
-        rgba[k] = (Math.floor(rgba[k] * 1024) + race[z * row + x] / 8) / 1024
+        const l = x === 0 ? n - 1 : x - 1, r = x + 1 === n ? 0 : x + 1
+        const kind = race[z * row + x]
+        const mixed = kind === 7 || kind !== race[z * row + l] || kind !== race[z * row + r] ||
+          kind !== race[above + l] || kind !== race[above + x] || kind !== race[above + r] ||
+          kind !== race[below + l] || kind !== race[below + x] || kind !== race[below + r]
+        rgba[k] = (Math.floor(rgba[k] * 512) + (kind + (mixed ? 8 : 0)) / 16) / 512
       }
     }
   }
@@ -461,7 +469,7 @@ function packShade(data: TerrainData, shade: CavityField, i: number, rock: numbe
  * |----|-----------------------------------------------------|-----------------------------------|
  * | R  | height (metres, a plain float)                      |                                   |
  * | G  | cavity code (cavity.ts; 0 with `cavity` off)        | volcanic rock mask × 0.5, low bit for folds on baked Fire          |
- * | B  | road distance × 16 (1/16 m steps, capped at 64 m)   | canopy or Rift cut × 0.999, low three bits for Mire course types |
+ * | B  | road distance × 16 (1/16 m steps, capped at 64 m)   | canopy or Rift cut × 0.999, low four bits for Mire course and edges |
  * | A  | octahedral normal nx + 1024·nz (below 2^20), smooth 2^20, micro 2^21, hole level 2^22 and 2^23 (0 to 3); no spare bit | none |
  *
  * Every packed channel is decoded per triangle corner before interpolation. With `cavity` the
@@ -1130,25 +1138,33 @@ export class ClipmapField {
       volcanic: clipAttrs.x,
       // A quadratic B-spline centred on the nearest native sample. Both
       // the value and the slope agree across cells, even on coarse rings.
-      course: (xz: GroundNode) => {
+      course: (xz: GroundNode, footprint: GroundNode) => Fn(() => {
         const at = xz.mul(this.invCell).add(this.halfPeriod).add(.5).toVar()
         const cell = at.floor().add(.5).toVar(), t = at.fract().toVar()
-        const lo = t.oneMinus().pow2().mul(.5).toVar(), hi = t.pow2().mul(.5).toVar()
-        const mid = lo.add(hi).oneMinus().toVar()
-        const read = (x: number, z: number) =>
-          courseWeights(texture(this.atlas, cell.add(vec2(x, z)).mul(this.invPeriod)).level(float(0))).toVar()
-        const row = (a: GroundNode, b: GroundNode, c: GroundNode) => a.mul(lo.x).add(b.mul(mid.x)).add(c.mul(hi.x))
-        const left = read(-1, 0), right = read(1, 0)
-        const low = row(read(-1, -1), read(0, -1), read(1, -1))
-        const high = row(read(-1, 1), read(0, 1), read(1, 1))
-        const blend = low.mul(lo.y).add(row(left, read(0, 0), right).mul(mid.y)).add(high.mul(hi.y)).toVar()
-        // The exits run along native rows or columns. Measure across the
-        // row and fade along it so the tyre tracks never join at the end.
-        const across = select(left.z.add(right.z).greaterThan(0), t.y, t.x).sub(.5).abs()
-        const rut = across.sub(this.invCell.mul(RUT_HALF_TRACK)).abs()
-        const prints = smoothstep(.17, .56, blend.z).mul(smoothstep(.035, .18, rut).oneMinus())
-        return vec4(blend.xy, prints, blend.w).mul(this.courses).toVar()
-      },
+        const sample = (x: number, z: number) =>
+          texture(this.atlas, cell.add(vec2(x, z)).mul(this.invPeriod)).level(float(0))
+        const native = sample(0, 0).toVar()
+        const centre = courseWeights(native).toVar()
+        const out = vec4(centre.xy, 0, centre.w).toVar()
+        const detail = smoothstep(.7, 1, footprint.mul(this.invCell).mul(2)).oneMinus().toVar()
+        If(native.z.mul(512).fract().greaterThanEqual(.5).and(detail.greaterThan(0)), () => {
+          const read = (x: number, z: number) => courseWeights(sample(x, z)).toVar()
+          const lo = t.oneMinus().pow2().mul(.5).toVar(), hi = t.pow2().mul(.5).toVar()
+          const mid = lo.add(hi).oneMinus().toVar()
+          const row = (a: GroundNode, b: GroundNode, c: GroundNode) => a.mul(lo.x).add(b.mul(mid.x)).add(c.mul(hi.x))
+          const left = read(-1, 0), right = read(1, 0)
+          const low = row(read(-1, -1), read(0, -1), read(1, -1))
+          const high = row(read(-1, 1), read(0, 1), read(1, 1))
+          const blend = low.mul(lo.y).add(row(left, centre, right).mul(mid.y)).add(high.mul(hi.y)).toVar()
+          // The exits run along native rows or columns. Measure across the
+          // row and fade along it so the tyre tracks never join at the end.
+          const across = select(left.z.add(right.z).greaterThan(0), t.y, t.x).sub(.5).abs()
+          const rut = across.sub(this.invCell.mul(RUT_HALF_TRACK)).abs()
+          const prints = smoothstep(.17, .56, blend.z).mul(smoothstep(.035, .18, rut).oneMinus())
+          out.assign(mix(out, vec4(blend.xy, prints, blend.w), detail))
+        })
+        return out.mul(this.courses)
+      })(),
       /** Baked occlusion, AO_LEAST to 1; 1 with terrain.cavityAO off. */
       ao: clipAttrs.y,
       /** Baked signed cavity, -1 a crest to 1 a crevice; 0 with terrain.cavityAO off. */

@@ -3,6 +3,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { defaultPasses, generateTerrain } from '../../src/world/terrain/generate'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { packClipmap } from '../../src/world/terrain/clipmapField'
 import { ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
@@ -58,5 +59,24 @@ it('keeps the roads, shores and seam intact and reserves the driving surfaces', 
   for (const sign of [-1, 1]) {
     expect(depth(0, sign * crossing.radius)).toBeLessThan(0)
     expect(depth(sign * crossing.radius, 0)).toBeLessThan(0)
+  }
+})
+
+it('preserves the road and filters both sides of a Mire edge across a tile corner', () => {
+  applyPlanet('swamp', 7)
+  const data = generateTerrain(7, currentTerrainSettings(), { passes: defaultPasses(), resolution: 129 })
+  const before = packClipmap(data)
+  const n = data.resolution - 1
+  const surface = new Uint8Array(data.heights.length)
+  surface[0] = 2
+  data.mireCourse = { tracks: [], slabs: [], surface }
+  const after = packClipmap(data)
+  for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) {
+    const k = (z * n + x) * 4 + 2
+    const code = after[k] * 8192
+    if (Math.floor(after[k]) !== Math.floor(before[k]) || code % 8 !== surface[z * (n + 1) + x])
+      throw new Error('Course packing changed the road or ground type')
+    if (Math.min(x, n - x) <= 1 && Math.min(z, n - z) <= 1)
+      expect(code % 16).toBeGreaterThanOrEqual(8)
   }
 })

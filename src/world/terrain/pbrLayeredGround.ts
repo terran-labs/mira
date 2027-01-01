@@ -270,6 +270,12 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
           let detail: GroundNode, tilted: GroundNode
           /** Both shifted copies of a tile as contrast round the layer's own average (1 where it equals it), each read only where it shows. */
           const copiesOf = (between: GroundNode, copy: GroundNode, one: (shift: GroundNode, second: boolean) => void): GroundNode => {
+            // A shale plate already breaks the repeat at its bedding joints.
+            // Keep one warped projection on it from the lip to the horizon.
+            if (input.wallOnly) {
+              one(vec2(0), false)
+              return first.mul(even)
+            }
             const shiftOf = (i: GroundNode) => sin(i.mul(vec2(3, 7)).add(vec2(1, 2))).mul(0.5)
             If(between.lessThan(0.87), () => { one(shiftOf(copy), false) })
             If(between.greaterThan(0.13), () => { one(shiftOf(copy.add(1)), true) })
@@ -297,7 +303,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
             const whole = smoothstep(0.2, 1, min(through, float(1).sub(through)).div(edgeOfBed)).mul(0.65).add(0.35)
             const inside = (!bedded ? float(1) : drawn ? select(drawn, whole, float(1)) : whole).toVar()
             detail.assign(mix(vec3(1), detail, inside))
-            const wallTilt: GroundNode = mix(firstTilt, secondTilt, smoothstep(0.25, 0.75, betweens.y)).toConst()
+            const wallTilt: GroundNode = input.wallOnly ? firstTilt : mix(firstTilt, secondTilt, smoothstep(0.25, 0.75, betweens.y)).toConst()
             // Rock keeps its generated roughness, as it keeps its colour: every bed has its own, and in low sun
             // that sheen is most of what tells one bed from the next. The photograph only breaks it up.
             tilted = vec4(wallTilt.xyz.mul(inside), genRough.add(wallTilt.w.sub(look.wallRoughness).mul(inside).mul(wallRelief)))
