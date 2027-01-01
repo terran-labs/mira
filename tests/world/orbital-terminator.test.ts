@@ -24,7 +24,7 @@ import { ATMO_LUT_SIZE, atmoDiscE, atmoLive, atmoMarch, buildAtmoLut, createAtmo
 import { luminance, sunDirection, sunE, type RGB, type Vec3 } from '../../src/world/sky/skyMath'
 import { currentSkyParams, skyAtmoDensity, skyAtmoHeight } from '../../src/world/sky/skyParams'
 import {
-  AMBIENT_HEIGHTS, DUSK_LAND_MOST, LIGHT_KEYS, SUN_SET_HEIGHT, ambientAt, ambientScaleAt, brightestSunHeight, directLightAt, discShowing, duskLandKey, keyHeight, keyPosition, limbClearance, localSkyDirection,
+  AMBIENT_HEIGHTS, LIGHT_KEYS, SUN_SET_HEIGHT, ambientAt, ambientScaleAt, brightestSunHeight, directLightAt, discShowing, duskLandKey, keyHeight, keyPosition, limbClearance, localSkyDirection,
   localSunHeight, nightAt, planetBlocks, sphereUp, starFrame, sunLit, terminatorLive,
 } from '../../src/world/sky/terminator'
 import { Vector3 } from 'three/webgpu'
@@ -297,7 +297,7 @@ it.each(['alpine', 'ice'])('keeps distant %s ridges in twilight through first li
 
 it('keeps land still at dusk near the moonlit land to a night eye, and all its light by day and from orbit (#1844)', () => {
   expect(duskLandKey(5, 0.1, 0.3, 0)).toBe(5)
-  expect(duskLandKey(5, 0.1, 0.3, 1)).toBeCloseTo(DUSK_LAND_MOST * 0.3, 9)
+  expect(duskLandKey(5, 0.1, 0.3, 1)).toBeCloseTo(0.3, 9)
   expect(duskLandKey(0.2, 0.1, 0.3, 1)).toBe(0.2)
   expect(duskLandKey(5, 1, 0.3, 1)).toBe(1)
   let last = Infinity
