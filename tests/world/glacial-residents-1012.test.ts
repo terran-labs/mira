@@ -58,16 +58,17 @@ const CHARGE = 26, RUN_UP = 70
 /** Rise over run between two samples a tenth of a second apart: twice the slope they plan on. */
 const STEEPEST = .6
 
-it('keeps polar bears detailed through 25 m and leaves room for the middle coat on every profile', () => {
+it('keeps the polar bear near range and excludes the coarse shape through 25 m on every profile', () => {
   for (const profile of ['mobile', 'desktop'] as const) for (const level of [0, 1, 2, 3, 4, 5] as const) {
     const preset = presetFor(level, profile)
     const near = Number(preset['fauna.residentNear']), mid = Number(preset['fauna.residentMid'])
     const at = (metres: number) => polarBearLevel(metres ** 2, near, mid)
-    const reach = Math.max(25, near)
-    expect(at(25)).toBe(0)
-    expect(at(reach)).toBe(0)
-    expect(at(reach + 6)).toBe(1)
-    expect(at(Math.max(reach + 6, mid) + 1)).toBe(2)
+    expect(at(near)).toBe(0)
+    expect(at(near + .01)).toBe(1)
+    expect(at(25)).toBe(near >= 25 ? 0 : 1)
+    const lastMiddle = Math.max(25, near + 6, mid)
+    expect(at(lastMiddle)).toBe(1)
+    expect(at(lastMiddle + .01)).toBe(2)
   }
 })
 

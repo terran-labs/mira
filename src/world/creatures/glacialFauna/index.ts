@@ -56,7 +56,7 @@ import {
 } from '../shield'
 import { CreatureShieldVisual } from '../shieldVisual'
 import { keepsake } from '../keepsakes'
-import { farStart, nearEnd } from '../nearFloor'
+import { farStart, HERO_NEAR } from '../nearFloor'
 import { planAhead, planned as plannedAhead } from '../ahead'
 import { FaunaBatch } from '../worldFauna/batch'
 import { joint, materials, randomStream, scenery } from '../worldFauna/sculpt'
@@ -98,11 +98,11 @@ const WAVE_NEAR = 34, WAVE_AFTER = 4
 const BEAR_LOOKS = 32
 const YETI_BUFFER = 6.5, BEAR_BUFFER = 7
 
-/** The bears have their own range even on profiles that skip the full Yeti coat. */
+/** The middle coat still has the face and paws. Keep it through the gate without
+ * carrying the fine guard hairs farther than the profile can resolve them. */
 export function polarBearLevel(distance2: number, nearMetres: number, middleMetres: number) {
-  const near = nearEnd(nearMetres)
-  if (distance2 <= near * near) return 0
-  const far = farStart(near, middleMetres)
+  if (distance2 <= nearMetres * nearMetres) return 0
+  const far = Math.max(HERO_NEAR, farStart(nearMetres, middleMetres))
   return distance2 <= far * far ? 1 : 2
 }
 
