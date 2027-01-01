@@ -14,7 +14,7 @@ import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMar
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { applyCreaturePose } from '../rig'
-import { type WorldFaunaContext } from '../worldFauna'
+import { alpineLevel, type WorldFaunaContext } from '../worldFauna'
 import { keepsake } from '../keepsakes'
 import { rankedHome } from '../returnHome'
 import { allOf, homeOf, type HomeRecipe, type Grounds } from '../home'
@@ -240,7 +240,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
       const d = (eye.x - x) ** 2 + (eye.y - p.y) ** 2 + (eye.z - z) ** 2
       const hidden = !root.visible
       root.visible = !!present(a.bear) && d < ((mobile ? 84 : 148) * range) ** 2
-      root.userData.level = d < near * near ? 0 : d < middle * middle ? 1 : 2
+      root.userData.level = alpineLevel(d, near, middle)
       if (root.visible && (advancing || hidden)) {
         a.show()
         root.position.set(x, p.y, z)
