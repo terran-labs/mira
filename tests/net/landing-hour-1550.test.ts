@@ -11,6 +11,7 @@ import { PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
 import { Shell } from '../../src/ui/Shell'
 import { applyRoomWorld } from '../../src/net/params'
 import { freshLanding } from '../../src/core/entryWorld'
+import { PublicPreviews, publicRoomFor } from '../../src/core/publicWorlds'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { riftLanding } from '../../src/world/terrain/riftLanding'
@@ -278,6 +279,19 @@ describe('the hour the dive from space ends over', () => {
       expect(firstDiveHour('volcanic', false, first)).toEqual({ planet: 1 })
       stop = bindDayClock()
     }
+  })
+
+  it.each(['planet=volcanic&seed=777', 'world=volcanic.777'])('flies to the globe of the world a link names, not the public one: %s', query => {
+    applyPlanet('volcanic', 777, { source: 'preset' })
+    const previews = new PublicPreviews(), worlds = ['volcanic', 'ice'].map(id => ({ id, recipe: id, seed: 777, nameSeed: 1 }))
+    const shell = Object.assign(Object.create(Shell.prototype), { menuVisible: true, dropping: false, started: false, invited: false,
+      roomInput: { value: '' }, sessionNet: () => undefined, pageQuery: new URLSearchParams(query), galaxyWorlds: worlds, previews })
+    expect(shell.ownLobbyWorld).toBe(true)
+    vi.useFakeTimers()
+    try { shell.paintPublicPreviews() } finally { vi.useRealTimers() }
+    expect(worlds.map(world => world.seed)).toEqual([777, previews.get(publicRoomFor('ice')).seed])
+    shell.pageQuery = new URLSearchParams('planet=volcanic')
+    expect(shell.ownLobbyWorld).toBe(false)
   })
 
   it('takes an animal link’s own hour, and claims none when only the world can tell', () => {

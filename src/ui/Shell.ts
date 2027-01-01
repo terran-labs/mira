@@ -25,7 +25,7 @@ import { frozenResourceURL } from '../core/frozenResources'
 import { LobbyAddress } from './LobbyAddress'
 import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from '../core/roomAddress'
 import { onCurrentAlpineGround } from '../core/alpineRooms'
-import { PublicPreviews, isNamedWorldRoom, publicRoomFor } from '../core/publicWorlds'
+import { PublicPreviews, isNamedWorldRoom, namesItsOwnWorld, publicRoomFor } from '../core/publicWorlds'
 import { modeChoices, modeName } from './modeAvailability'
 import { GEAR_LABELS, type GearRack, type GearId } from '../gear/Gear'
 import { persistGatewayGun } from '../gear/portal/preference'
@@ -506,6 +506,12 @@ export class Shell implements System {
   private galaxy?: Galaxy
   /** Arrived by an invite link that names a world: that world is the one to enter. */
   private invited = new URLSearchParams(location.search).has('world')
+  private readonly pageQuery = new URLSearchParams(location.search)
+  /** A link that names a world by its seed opens that one in a room of its own (core/publicWorlds.ts), so its globe is that world, not the public one. */
+  private get linkedWorld(): boolean {
+    return !this.started && isDefaultRoom(this.room) && namesItsOwnWorld(this.pageQuery, worldSeed.value)
+  }
+  private get ownLobbyWorld(): boolean { return !isDefaultRoom(this.room) || this.linkedWorld }
   private readonly entryRoom = roomFromQuery(new URL(location.href).searchParams)
   private started = false
   private menuVisible = true
@@ -2631,7 +2637,7 @@ export class Shell implements System {
       // world just left, the globe already runs on its room's clock.
       const planet = galaxyId.split('~')[0], back = this.started && !setsWorld && exactSeed === undefined && planet === currentPlanet().id
       const hour = this.savedEntering ? 'saved' : back ? undefined
-        : this.started || !this.firstHour ? { local: openingHour(planet, setsWorld || freshAlpine) } : this.firstHour(planet, setsWorld)
+        : this.started || !this.firstHour ? { local: openingHour(planet, setsWorld || freshAlpine) } : this.firstHour(planet, setsWorld || exactSeed !== undefined)
       return galaxy.descend(galaxyId, seen > 0, hour)
     }
     let covered = false, entering = false, landed = false, revealed = false
@@ -4520,7 +4526,7 @@ export class Shell implements System {
   private paintPublicPreviews(): void {
     if (!this.menuVisible || this.dropping || (!this.started && (!this.isPublicSession || this.invited))) return
     for (const world of this.galaxyWorlds) {
-      if (world.id !== world.recipe || world.forming) continue
+      if (world.id !== world.recipe || world.forming || (world.id === currentPlanet().id && this.linkedWorld)) continue
       const pair = this.previews.get(publicRoomFor(world.id))
       world.nameSeed = pair.nameSeed
       if (this.galaxy) this.galaxy.setSeed(world.id, pair.seed)
@@ -4656,6 +4662,8 @@ export class Shell implements System {
       this.syncWorldBiome(recipeId)
       this.unlockAudio()
       this.biomeBanner.close(false)
+      // The public world was chosen over the link's own, which the globe has shown until now.
+      if (this.linkedWorld) this.galaxy?.setSeed(recipeId, preset.seed)
       void this.descent(recipeId, () => {
         this.roomInput.value = anySeat ? row.room : address
         applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, source: 'preset', currentGround })
@@ -5070,7 +5078,7 @@ export class Shell implements System {
     const orbitPlanets = lobbyOrbitPlanets()
     const recipes = Array.from({ length: Math.max(orbitPlanets.length, rehearse - 1) }, (_, i) => ({ recipe: orbitPlanets[i % orbitPlanets.length], copy: Math.floor(i / orbitPlanets.length) })).slice(0, GALAXY_MAX - 1)
     const worlds: GalaxyWorld[] = recipes.map(({ recipe, copy }) => {
-      const own = recipe.id === current && !isDefaultRoom(this.room)
+      const own = recipe.id === current && this.ownLobbyWorld
       const pair = copy ? { seed: randomSeed(), nameSeed: randomNameSeed() }
         : own ? { seed: worldSeed.value, nameSeed: worldNameSeed.value } : this.previews.get(publicRoomFor(recipe.id))
       return {
@@ -6197,7 +6205,7 @@ export class Shell implements System {
       if (chip.dataset.twinFor) continue
       // The world in play is whatever the room says it is: its sphere and label follow.
       const world = this.galaxyWorlds.find(w => w.id === id)
-      if (world && id === current && !world.forming && (this.started || !isDefaultRoom(this.room))
+      if (world && id === current && !world.forming && (this.started || this.ownLobbyWorld)
           && !this.leftWorld) {
         world.nameSeed = worldNameSeed.value
         if (world.seed !== worldSeed.value) {
