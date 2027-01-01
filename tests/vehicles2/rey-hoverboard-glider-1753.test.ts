@@ -649,7 +649,21 @@ describe('overhead board glider: how it flies (#1753)', () => {
   })
 })
 
-describe('overhead board glider on the real rider (#1753)', () => {
+describe('hang glider on the real rider (#2017)', () => {
+  it('reveals rising air in flight and clears the last ribbon after leaving it', () => {
+    const { rey, input, tick } = spawn(100)
+    const mesh = rey.object.getObjectByName('rey-lift-streams')
+    input.brakes = true
+    tick(Math.round(1 / DT))
+    expect(mesh?.visible).toBe(false)
+    rey.wind.set(0, G, 0)
+    tick(Math.round(.5 / DT))
+    expect(mesh?.visible).toBe(true)
+    rey.wind.set(0, 0, 0)
+    tick(Math.round(3 / DT))
+    expect(mesh?.visible).toBe(false)
+  })
+
   it('takes off from level ground under winch tension and carries speed past the anchor', () => {
     const { rey, input, tick, writes, finite } = spawn()
     tick(60)
@@ -742,6 +756,8 @@ describe('overhead board glider on the real rider (#1753)', () => {
     input.brakes = false
     tick(30)
     expect(rey.wheelsGrounded).toBeGreaterThan(0)
+    expect(rey.hoverboard.object.visible).toBe(true)
+    expect(rey.rig.boardAnchor.getObjectByName('rey-hang-glider')?.visible).toBe(false)
     camera.rotation.y = Math.PI
     // Camera left points right in world space. The surf carve must turn left.
     input.x = -1
@@ -848,7 +864,7 @@ describe('overhead board glider on the real rider (#1753)', () => {
     for (const write of writes) expect(write).not.toHaveBeenCalled()
   })
 
-  it('puts both hands on the rails of the board over his head', () => {
+  it('stows the deck and puts both hands on the A-frame control bar', () => {
     const { rey, input, tick } = spawn(60)
     input.brakes = true
     tick(Math.round(2 / DT))
@@ -859,11 +875,13 @@ describe('overhead board glider on the real rider (#1753)', () => {
     const crown = head.getWorldPosition(new Vector3())
     // Overhead means above the head joint, in the rider's own frame.
     expect(rey.object.worldToLocal(board.clone()).y).toBeGreaterThan(rey.object.worldToLocal(crown.clone()).y + 0.2)
-    expect(rey.hoverboard.object.visible).toBe(true)
+    const wing = boardAnchor.getObjectByName('rey-hang-glider')
+    expect(wing?.visible).toBe(true)
+    expect(rey.hoverboard.object.visible).toBe(false)
     for (const [arm, side] of [[leftArm, -1], [rightArm, 1]] as const) {
       const cuff = boardAnchor.worldToLocal(arm.wrist.getWorldPosition(new Vector3()))
       const grip = gliderGrip(side, new Vector3())
-      expect(cuff.distanceTo(grip)).toBeLessThan(0.04)
+      expect(cuff.distanceTo(grip)).toBeLessThan(1e-5)
       // Each hand is on its own side of the span, on the trailing rail of the turned wing.
       expect(cuff.z * side).toBeGreaterThan(0.15)
       expect(cuff.x).toBeLessThan(-0.15)
@@ -881,6 +899,7 @@ describe('overhead board glider on the real rider (#1753)', () => {
     tick(Math.round(0.8 / DT))
     expect(rey.gliderSwing).toBe(0)
     expect(boardAnchor.position.y).toBeLessThan(0)
+    expect(wing?.visible).toBe(false)
   })
 
   it('swings the board round the body on a bare rig and leaves it alone when closed', () => {

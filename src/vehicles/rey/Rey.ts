@@ -16,8 +16,8 @@
  *   4. Velocity-Scaled Dune Personal Shield + Personal Inertial Mass Stabilizer: Invisible at slow
  *      speeds; intercepts speeding vehicles, plasma/laser bolts, and high-speed cliff walls at a
  *      distance proportional to closing velocity with a localized glowing contact rim.
- *   5. Overhead Board Glider + Automatic Maglev Landing Cushion (#1753): falling from height with
- *      Jump held, Rey swings the hoverboard over his head and flies it as a small wing: bank to
+ *   5. Force field hang glider (#2017) and automatic maglev landing cushion: falling from height with
+ *      Jump held, Rey takes the A-frame control bar: bank to
  *      turn, dive for speed, flare to brake, and a round-out above the ground. A fast fall
  *      without the glider still gets the maglev landing cushion.
  *   6. Ride feel (#1753): carving that keeps its speed, a power slide, a rhythmic flat-ground
@@ -53,6 +53,8 @@ import { Traversal } from './traversal'
 import { ReyAttention } from './attention'
 import { ReySocial, type ReyGreetingCue, type ReyHearthSpec, type ReySocialSnapshot } from './social'
 import { reyDetailLevel } from './detail'
+import { liftStreams } from './liftStreams'
+import { hangGlider } from './hangGlider'
 import { EnergyHoverboard } from './hoverboard'
 import { newGrindState, stepGrind, type GrindInput, type GrindStance } from './railGrind'
 import {
@@ -166,6 +168,9 @@ export class Rey extends Vehicle {
   readonly kind = 'rey' as const
   readonly rig: ReyRig
   readonly hoverboard: EnergyHoverboard
+  private readonly streams = liftStreams()
+  private ridge = 0
+  private readonly wing: ReturnType<typeof hangGlider>
   readonly shieldVisual: PersonalShieldVisual
   override readonly ridePosition = new THREE.Object3D()
 
@@ -286,7 +291,7 @@ export class Rey extends Vehicle {
   private gliderTurn = 0
   private gliderPitch = 0
   private gliderRecent = 0
-  /** True while the board is held overhead as a wing. */
+  /** True while the hang glider is open. */
   get gliderDeployed(): boolean { return this.gliderOpen }
   /** The wing's bank (right side down positive) and pitch (nose up positive), radians. */
   get gliderBankRad(): number { return this.gliderBank }
@@ -297,7 +302,7 @@ export class Rey extends Vehicle {
   get gliderSwing(): number { return this.gliderPose.blend }
   /**
    * Laid over the finished pose inside the rig's update, before the suit and the cape see it:
-   * the board swings up and both hands take its rails, and a parkour move leans the body.
+   * both hands reach for the control bar, and a parkour move leans the body.
    */
   private readonly poseOverlay = (): void => {
     if (this.traversal.active) this.traversal.pose(this)
@@ -400,7 +405,7 @@ export class Rey extends Vehicle {
     return this.boardActive
   }
 
-  /** Whether Rey is flying the hoverboard overhead as a glider. */
+  /** Whether Rey is using the hang glider. */
   get isGliding(): boolean {
     return this.glideBlend > 0.15
   }
@@ -489,8 +494,9 @@ export class Rey extends Vehicle {
     })
     // Attach the rider to shared showroom before adding the separate board and shield.
     if (typeof window !== 'undefined') this.detachShowroom = applySharedPlainShowroom(this.object)
-    this.rig.boardAnchor.add(this.hoverboard.object)
-    this.object.add(this.shieldVisual.mesh)
+    this.wing = hangGlider(this.hoverboard.bundle.tint.value)
+    this.rig.boardAnchor.add(this.hoverboard.object, this.wing.group)
+    this.object.add(this.shieldVisual.mesh, this.streams.mesh)
 
     this.ridePosition.position.set(0, 0.835, -0.14)
     this.object.add(this.ridePosition)
@@ -519,6 +525,10 @@ export class Rey extends Vehicle {
 
   /** Reveal hidden hoverboard and Dune shield meshes during covered boot warm-up (zero mid-play GPU builds). */
   drawCoveredParts(draw: () => void): void {
+    const prevStreams = this.streams.mesh.visible
+    this.streams.mesh.visible = true
+    const prevWing = this.wing.group.visible
+    this.wing.group.visible = true
     const prevBoard = this.hoverboard.object.visible
     const prevDetail = this.hoverboard.detail
     this.hoverboard.setDetail(0)
@@ -529,6 +539,8 @@ export class Rey extends Vehicle {
       this.rig.drawCoveredParts(draw)
     } finally {
       this.hoverboard.setDetail(prevDetail)
+      this.streams.mesh.visible = prevStreams
+      this.wing.group.visible = prevWing
       this.hoverboard.object.visible = prevBoard
       this.shieldVisual.mesh.visible = prevShield
     }
@@ -725,8 +737,7 @@ export class Rey extends Vehicle {
     if (this.gliderRecent > 0) this.gliderRecent = Math.max(0, this.gliderRecent - dt)
     if (this.wobble > 0) this.wobble = Math.max(0, this.wobble - dt / 0.7)
 
-    // Manual toggle (`Space` -> input.special) OR temporary auto-deploy for maglev cliff landings.
-    // A board held overhead carries nothing: its pads and the rail guide wait until it comes down.
+    // The board toggle survives flight. Its pads and rail guide wait for handoff.
     const wantBoard = this.input.special || this.autoBoardTimer > 0
     this.boardActive = wantBoard && !this.gliderOpen
 
@@ -890,6 +901,7 @@ export class Rey extends Vehicle {
       // A timed release owns its full exit velocity on the handoff tick.
       if (!upswing) this.stepGlider(dt, m, g, fx, fz, v, airAltitude, nx, nz)
     } else {
+      this.gliderTurn = 0
       this.gliderBank *= Math.exp(-6 * dt)
       this.gliderPitch *= Math.exp(-6 * dt)
     }
@@ -1133,7 +1145,7 @@ export class Rey extends Vehicle {
     this.lastLanding = grade
   }
 
-  /** Fly the overhead board one step: lift, glide, bank-to-turn and the round-out (#1753). */
+  /** Steer the wing relative to the camera, then apply the resulting forces. */
   private stepGlider(
     dt: number, m: number, g: number, fx: number, fz: number,
     v: { x: number; y: number; z: number }, altitude: number, nx: number, nz: number,
@@ -1168,7 +1180,8 @@ export class Rey extends Vehicle {
     // part meeting a slope gives ridge lift.
     const wind = this.wind
     const thermal = Number.isFinite(wind.y) ? Math.max(0, Math.min(8, wind.y * 0.6)) : 0
-    q.updraft = thermal + ridgeLift(wind.x, wind.z, nx, nz, altitude, g)
+    this.ridge = ridgeLift(wind.x, wind.z, nx, nz, altitude, g)
+    q.updraft = thermal + this.ridge
     q.ratio = reyGliderRatio.value
     q.cruise = reyGliderSpeed.value
     q.diveSink = reyGlideSink.value * 1.5
@@ -1795,7 +1808,7 @@ export class Rey extends Vehicle {
     const latSpd = v.x * this.tmpRight.x + v.z * this.tmpRight.z
     const horizSpd = Math.hypot(v.x, v.z)
 
-    // The board overhead. A remote copy has only the replicated keys and its own motion to go by.
+    // The hang glider. A remote copy has only the replicated keys and its own motion to go by.
     const { x, y, z } = this.object.position
     const gliding = !this.zorbed && this.rig.object.parent === this.object
       && (this.isLocal ? this.gliderOpen : this.remoteGliding(x, y, z, v.y))
@@ -1812,7 +1825,14 @@ export class Rey extends Vehicle {
     // The underside also brightens as the ollie charges.
     const flare = Math.max(this.maglevFlare, this.grindBlend * 0.5, this.ollieCharge * 0.6)
     const edge = gliding ? turn : Math.max(-1, Math.min(1, this.input.x + this.input.w * 0.45))
-    this.hoverboard.update(dt, showBoard, horizSpd, edge, flare)
+    this.hoverboard.update(dt, showBoard && !gliding, horizSpd, edge, flare)
+    // The deck dissolves at the boots. Scan the field out from the keel
+    // once both hands have reached the bar. The anchor is shared with IK.
+    if (swing > .12) this.hoverboard.object.visible = false
+    this.wing.group.visible = !this.zorbed && this.gliderPose.grip === 1
+    this.wing.scanOpen.value = THREE.MathUtils.smoothstep(swing, .9, 1)
+    const traceLift = this.isLocal && gliding && this.hoverboard.detail === 0
+    this.streams.update(dt, this.object, this.wind, traceLift ? this.gliderIn.updraft - this.ridge : 0, traceLift ? this.ridge : 0)
     this.shieldVisual.update(dt, this.shieldReachVisual)
     // The Omega transfer advances this same skeleton through its exit steps.
     // Feeding it the stationary physics pose as well would restart each stride.
@@ -1858,7 +1878,7 @@ export class Rey extends Vehicle {
       grounded: this.isLocal
         ? this.groundedNow
         : Math.abs(v.y) < 1.8 && (showBoard || !near || this.footProbe(x, z, y, this.remoteContact)),
-      // Overhead, the board leaves the boots and he hangs under it, legs trailing with the speed.
+      // Blend off the deck into a hanging pose.
       boardBlend: this.hoverboard.deployed * (1 - overhead),
       bankRad: this.isLocal ? this.bankRad : renderedBank,
       glideBlend: swing * (0.2 + 0.25 * Math.min(1, horizSpd / 20)),
@@ -1869,8 +1889,7 @@ export class Rey extends Vehicle {
         ? Math.max(this.crouchPulse, this.grindBlend * 0.75, this.ollieCharge * 0.8, this.slide * 0.6, this.push.pulse * 0.3)
         : this.crouchPulse,
       boardActive: showBoard && swing < 0.5,
-      // The cape stays on the rider's side of the deck wherever the board is: under the boots
-      // on the ride, and overhead as a roof while he hangs from it.
+      // Keep the cape below the control bar in flight.
       clothBoard: swing > 0.02 ? this.rig.boardAnchor : undefined,
       glider: swing > 0 ? wing : undefined,
       physicalBank: true,
@@ -1978,6 +1997,8 @@ export class Rey extends Vehicle {
     this.social.reset()
     this.ray.dispose()
     this.detachDetail()
+    this.streams.dispose()
+    this.wing.dispose()
     this.hoverboard.dispose()
     this.shieldVisual.dispose()
     this.rig.dispose()

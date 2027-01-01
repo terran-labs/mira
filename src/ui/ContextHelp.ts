@@ -144,12 +144,12 @@ export function helpEntries(s: HelpState): HelpEntry[] {
     if (bungeeAllowed.value) out.push({ id: 'rey.hook', kind: 'keys', priority: 10, caps: ['HOOK'], text: 'Grapple by default' })
     out.push({ id: 'rey.board', kind: 'keys', priority: 13, caps: ['BOARD'], text: s.flight ? 'Step off' : 'Hoverboard' })
     out.push({ id: 'rey.jump', kind: 'keys', priority: 14, caps: [s.flight ? 'Hold BRAKE' : 'BRAKE'], text: s.flight ? 'Ollie' : 'Jump, vault' })
-    out.push({ id: 'rey.glide', kind: 'keys', priority: 17, caps: ['Hold BRAKE'], text: 'Glider' })
+    out.push({ id: 'rey.glide', kind: 'keys', priority: 17, caps: ['Hold BRAKE'], text: s.grappleAttached ? 'Reel to launch' : 'Glider' })
     if (!s.grappleAttached) out.push({ id: 'rey.greet', kind: 'keys', priority: 19, caps: ['WAVE'], text: 'High-five a Yeti' })
   } else if (s.kind === 'rey' && !s.zorbed) {
     if (bungeeAllowed.value) {
       out.push({ id: 'rey.hook', kind: 'keys', priority: 10, caps: ['Click', 'L'], text: 'Grapple equipped by default' })
-      out.push({ id: 'rey.reel', kind: 'keys', priority: 11, caps: ['Hold L'], text: 'Tow fast uphill or on flats' })
+      out.push({ id: 'rey.reel', kind: 'keys', priority: 11, caps: ['Hold L'], text: 'Tow uphill or add Jump to launch' })
       out.push({ id: 'rey.release', kind: 'keys', priority: 12, caps: CAPS_G, text: 'Slingshot past the anchor' })
     }
     // `flight` is the board key's state: for Rey, riding the hoverboard (#1753). The rows name

@@ -1,38 +1,24 @@
-/**
- * Rey's hoverboard held overhead as a makeshift glider (#1753).
- *
- * Three parts:
- *   1. `stepGliderDeploy`: when the board goes overhead and when it comes back down.
- *   2. `gliderFlight.ts`: lift, energy, steering and the automatic round-out.
- *   3. `GliderPose`: swings the board from under the boots to over the head, turns it across
- *      the direction of travel like a small wing and puts both hands on its trailing rail.
- *
- * The first two are pure numbers. All of it acts through accelerations and joint angles: the
- * body is never placed or turned by hand (root rule 3).
- */
+/** Hang glider deployment and rider pose. The wing and deck share a rig
+ * anchor, so a landing can blend directly into a carve. Flight forces
+ * live in gliderFlight.ts. */
 import * as T from 'three/webgpu'
 import { FLIGHT } from './gliderFlight'
 import { criticalEase } from '../damp'
-import { REY_BOARD_WIDTH, REY_BOARD_LENGTH, REY_BOARD_Y, boardWidthAt } from './boardContact'
+import { REY_BOARD_Y } from './boardContact'
 import { ContactIK } from './contactIK'
 
-/** The board opens above this height while falling faster than `GLIDER_MIN_SINK` (m, m/s). */
+/** The wing opens above this height while falling faster than `GLIDER_MIN_SINK` (m, m/s). */
 export const GLIDER_MIN_CLEARANCE = 2.2
 export const GLIDER_MIN_SINK = 1.2
-/** Seconds for the board to swing overhead. */
+/** Seconds for Rey to take the bar. */
 export const GLIDER_SWING = 0.22
 export const GLIDER_FLARE_HEIGHT = FLIGHT.flareHeight
 export const GLIDER_TOUCHDOWN_SINK = FLIGHT.touchdownSink
 export const GLIDER_FOOT_HANDOFF = FLIGHT.footHandoff
 export const GLIDER_BOARD_HANDOFF = FLIGHT.boardHandoff
-/**
- * The held board is turned a quarter about its own up axis, so its length lies across the
- * direction of travel (the owner, 31 December 2026: "perpendicular to his direction of travel
- * rather than parallel so it looks a little bit like a tiny parachute wing"). Its right rail
- * leads and its left rail trails.
- */
+/** Turn the shared anchor so its Z axis runs along the control bar. */
 export const GLIDER_WING_YAW = Math.PI / 2
-/** Each hand holds the trailing rail this far from the middle of the span: outside the shoulders (m). */
+/** Each hand holds the control bar this far from the middle of the span: outside the shoulders (m). */
 export const GLIDER_GRIP_SPAN = 0.24
 
 const clamp = (v: number, lo: number, hi: number) => v < lo ? lo : v > hi ? hi : v
@@ -70,7 +56,7 @@ export interface GliderDeployInput {
 }
 
 /**
- * Decide whether the board is overhead this step.
+ * Decide whether the glider is open this step.
  *
  * Held jump opens it above `GLIDER_MIN_CLEARANCE` once falling, and letting go drops it for a
  * dive. Pressing the board key in the air latches it open without a held key. On foot it also
@@ -142,32 +128,19 @@ export interface GliderRig {
   readonly rightArm: GliderArm
 }
 
-/**
- * Where the cuff of the hand on `side` sits, in the board's own space. With the wing turned
- * (`GLIDER_WING_YAW`) the board's length runs from his left to his right and its left rail (-X)
- * is the trailing edge, so both hands hold that one rail, one each side of the middle.
- */
+/** Wrist centres in the A-frame. The bar sits just above and ahead of the cuffs. */
 export function gliderGrip(side: -1 | 1, out: T.Vector3): T.Vector3 {
-  const z = side * GLIDER_GRIP_SPAN, s = z / (REY_BOARD_LENGTH * 0.5)
-  // The palm closes on the rail from behind and below, a hand's length under the edge.
-  return out.set(-(boardWidthAt(s, REY_BOARD_WIDTH) + 0.022), -0.082, z)
+  return out.set(-.232, -.082, side * GLIDER_GRIP_SPAN)
 }
 
 /** Height of the held rails above the shoulders: arms long, elbows just unlocked (m). */
 const GLIDER_REACH = 0.455
-/** Angle of attack of the held board in the steady glide, radians. */
+/** Angle of attack of the wing in the steady glide, radians. */
 const TRIM_PITCH = 8 * Math.PI / 180
 // Response times in seconds. The eyes lead, the legs finish the turn.
 const FOLLOW = { look: .045, wing: .075, chest: .105, hips: .165, legs: .23, tuck: .11 }
 
-/**
- * Carries the board overhead and holds it there.
- *
- * Run after the rig's own pose each frame. The board leaves the boots, swings round the
- * rider's right side, turns across the travel and settles over and a little ahead of the head,
- * leading edge up by the wing's pitch. Each hand is then solved onto the trailing rail with the
- * elbows out, fingers up the outside of the edge.
- */
+/** Apply after locomotion, before copying the pose to the skin and cape. */
 export class GliderPose {
   private readonly ik = new ContactIK()
   private readonly target = new T.Vector3()
@@ -186,7 +159,7 @@ export class GliderPose {
   private readonly hips = { x: 0, v: 0 }
   private readonly legs = { x: 0, v: 0 }
   private readonly tuck = { x: 0, v: 0 }
-  /** Eased 0 to 1: board under the boots to board overhead. */
+  /** Eased 0 to 1: deck under the boots to hands on the bar. */
   blend = 0
 
   reset(): void {
@@ -240,7 +213,7 @@ export class GliderPose {
     this.rotate(leg.ankle, weight, -.38 + .38 * fold, -side * .1, 0)
   }
 
-  /** Pose the board and both arms. `pitchRad` is the wing's pitch, nose up positive. */
+  /** Pose the wing and both arms. `pitchRad` is the wing's pitch, nose up positive. */
   apply(rig: GliderRig, pitchRad: number): void {
     const e = smooth(this.blend / .9)
     if (e <= 0) return
