@@ -3,7 +3,7 @@ import { initPhysics } from '../../src/core/physics'
 import { createVehicle } from '../../src/vehicles'
 import { chassisGap } from '../../src/world/terrain/sceneryContact'
 import { harness } from '../vehicles2/harness'
-import { createGlacialResidents, GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from '../../src/world/creatures/glacialFauna'
+import { createGlacialResidents, GLACIAL_RESIDENTS_RECIPE, polarBearLevel, type GlacialResidentsHandle } from '../../src/world/creatures/glacialFauna'
 import { createWorldFauna } from '../../src/world/creatures/worldFauna'
 import { coatSlots, yetiCoats } from '../../src/world/creatures/glacialFauna/yetiCoats'
 import { levelsForProfile, presetCell, presetFor, qualityProfile } from '../../src/core/quality'
@@ -57,6 +57,19 @@ const BASE = 1_800_000_000
 const CHARGE = 26, RUN_UP = 70
 /** Rise over run between two samples a tenth of a second apart: twice the slope they plan on. */
 const STEEPEST = .6
+
+it('keeps polar bears detailed through 25 m and leaves room for the middle coat on every profile', () => {
+  for (const profile of ['mobile', 'desktop'] as const) for (const level of [0, 1, 2, 3, 4, 5] as const) {
+    const preset = presetFor(level, profile)
+    const near = Number(preset['fauna.residentNear']), mid = Number(preset['fauna.residentMid'])
+    const at = (metres: number) => polarBearLevel(metres ** 2, near, mid)
+    const reach = Math.max(25, near)
+    expect(at(25)).toBe(0)
+    expect(at(reach)).toBe(0)
+    expect(at(reach + 6)).toBe(1)
+    expect(at(Math.max(reach + 6, mid) + 1)).toBe(2)
+  }
+})
 
 let data: TerrainData, sampler: HeightSampler, plans: ResidentPlans, survey: ResidentSurvey
 
