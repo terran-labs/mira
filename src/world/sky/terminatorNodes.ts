@@ -545,15 +545,16 @@ class TerminatorSunLightNode extends DirectionalLightNode {
     })()
     const cave = caveSampleHere(builder, world)
     const maps = (this.light as DirectionalLight | null)?.shadow as { shadowNode?: { enabled?: N } } | undefined
-    // On phones cave rock casts no shadow (Caverns.ts). On computers the quality level turns the shadows on and off by a number.
-    const roofMaps = shadowed && resolvedQualityProfile() !== 'mobile' && maps?.shadowNode?.enabled
+    const roofMaps = shadowed && maps?.shadowNode?.enabled
+    // On phones cave rock casts no shadow (Caverns.ts). On computers the quality level switches the shadows by a number.
+    const rockCasts = resolvedQualityProfile() !== 'mobile' && roofMaps
     const colour = Fn(() => {
       const out = vec3(plain).toVar()
       If(terminatorOn, () => { out.assign(lightFromSoftNear(terms.z, terms.y)) })
       // Where the rock throws its shadow, that resolves angled shafts through a mouth or skylight. Everywhere else the
       // distance to an opening stands in for it (caveSunShare, #1028), or the noon sun lights a car deep in a cave (#1551).
       const fade = smoothstep(float(CAVE_SUN_GONE), float(CAVE_SUN_FULL), cave.x)
-      const sun = roofMaps ? select(roofMaps, float(1), fade) : fade
+      const sun = rockCasts ? select(rockCasts, float(1), fade) : fade
       const moon = roofMaps ? select(roofMaps, cave.x, openToMoon(cave)) : openToMoon(cave)
       return out.mul(mix(sun, moon, keyIsSkyU))
     })()
