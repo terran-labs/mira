@@ -5,7 +5,7 @@ import { initPhysics } from '../../src/core/physics'
 import { MAX_DRIVABLE_RAMP_TAN } from '../../src/world/architecture/grammar'
 import { entrance, lunarCircuit, offset, type Point } from '../../src/world/architecture/lunarCircuit'
 import { attachSpaceBaseCollider, buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
-import { periluneDetail, periluneSite } from '../../src/world/architecture/perilune'
+import { coursePoint, periluneDetail, periluneSite } from '../../src/world/architecture/perilune'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
@@ -23,7 +23,10 @@ function course(seed: number) {
   const data = sharedTerrain(seed, settingsForRecipe(planetById('moon')!))
   const sampler = new HeightSampler(data)
   const site = periluneSite(sampler)!
-  const ground = (x: number, z: number) => sampler.heightAt(site.x + x, site.z + z) - site.y
+  const ground = (u: number, v: number) => {
+    const { x, z } = coursePoint(site, u, v)
+    return sampler.heightAt(x, z) - site.y
+  }
   const roads = lunarCircuit(ground)
   const ramp = roads.find(r => r.id === 'access')!.rows
   return { data, sampler, site, ground, roads, ramp }
@@ -33,11 +36,13 @@ it.each([canonicalSeed('moon'), 23956, 42, 219, 553386, 333409])('keeps the entr
   const { data, sampler, site, ground, roads, ramp } = course(seed)
   const pad = materializationPointOf(sampler)
   const toe = ramp[0]
-  const x = site.x + toe.centre[0], z = site.z + toe.centre[2]
+  const { x, z } = coursePoint(site, toe.centre[0], toe.centre[2])
   const distance = wrapDistance(x, z, pad.x, pad.z, data.size)
   const human = data.spaceBases![0], alien = alienSite(sampler, moonMarkerSite(data))!
-  const from = (p: { x: number; z: number }, a: number, b: number) =>
-    wrapDistance(site.x+a, site.z+b, p.x, p.z, data.size)
+  const from = (p: { x: number; z: number }, a: number, b: number) => {
+    const point = coursePoint(site,a,b)
+    return wrapDistance(point.x, point.z, p.x, p.z, data.size)
+  }
   const nearest = (p: { x: number; z: number }) => {
     let d = Infinity
     for (const { rows } of roads) for (const r of rows) {
@@ -75,7 +80,8 @@ it.each([canonicalSeed('moon'), 23956, 42, 219, 553386, 333409])('keeps the entr
   }
   const built = [{ x, z, x2: x+8, z2: z, r: 5 }]
   const moved = periluneSite(new HeightSampler({ ...data, built }))!
-  expect(wrapDistance(moved.x+entrance.x, moved.z+entrance.z, x, z, data.size)).toBeGreaterThan(toe.half)
+  const foot = coursePoint(moved, entrance.x, entrance.z)
+  expect(wrapDistance(foot.x, foot.z, x, z, data.size)).toBeGreaterThan(toe.half)
 })
 
 it.each([1.62, 3.72, 9.81])('drives the Buggy from dust onto the track apron at %f m/s²', gravity => {
@@ -89,16 +95,22 @@ it.each([1.62, 3.72, 9.81])('drives the Buggy from dust onto the track apron at 
       liquidHeightAt: () => -Infinity, liquidKindAt: () => null,
     })
     const geometry = buildSpaceBaseGeometry(site.plan!, 1, true, ground, periluneDetail(ground))
-    attachSpaceBaseCollider(h.world, geometry, site)
-    const route = ramp.map(({ centre: [u, v, w] }): Point => [x+u, y+v, z+w])
-    const [start, , lane] = route[0]
-    route.unshift([start+15, sampler.heightAt(start+15, lane), lane])
-    const [end, , apron] = route.at(-1)!
-    route.push([end, y, apron-13])
+    attachSpaceBaseCollider(h.world, geometry, site, site.yaw)
+    const point = (u: number, v: number, w: number): Point => {
+      const pos = coursePoint(site,u,w)
+      return [pos.x, y+v, pos.z]
+    }
+    const route = ramp.map(({ centre }): Point => point(...centre))
+    const start = point(entrance.x+15,0,entrance.z)
+    start[1] = sampler.heightAt(start[0],start[2])
+    route.unshift(start)
+    const [end, , apron] = ramp.at(-1)!.centre
+    route.push(point(end, 0, apron-13))
     h.world.step()
-    const buggy = new MiraBuggy(h.game, h.terrain, new Vector3(start+15, route[0][1]+1, lane))
+    const buggy = new MiraBuggy(h.game, h.terrain, new Vector3(start[0], start[1]+1, start[2]))
     buggy.isLocal = false
-    buggy.body.setRotation({ x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2 }, true)
+    const yaw = site.yaw + Math.PI/2
+    buggy.body.setRotation({ x: 0, y: Math.sin(yaw/2), z: 0, w: Math.cos(yaw/2) }, true)
     h.step(buggy, 90)
     const direction = new Vector3()
     let next = 1
@@ -114,7 +126,7 @@ it.each([1.62, 3.72, 9.81])('drives the Buggy from dust onto the track apron at 
       const error = Math.atan2(direction.x*dz-direction.z*dx, direction.x*dx+direction.z*dz)
       const v = buggy.body.linvel()
       buggy.input.x = Math.max(-1, Math.min(1, error))
-      buggy.input.y = Math.max(-.25, Math.min(.4, (9-Math.hypot(v.x,v.z))*.16))
+      buggy.input.y = Math.max(-.25, Math.min(.8, (9-Math.hypot(v.x,v.z))*.16))
       if (distance(next) > 20 || p.y < route[next][1]-3) break
       h.step(buggy)
     }

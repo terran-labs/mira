@@ -36,7 +36,7 @@ const bankHalf = 16
 export const landingEnd = -410
 export const bridge = { start: 56, length: 22, count: 2, half: 7, travel: 11 }
 export const sweeper = { z: -78, radius: 18, hub: 2.7 }
-export const recovery = { x: -237, z: 456, half: 14 }
+export const recovery = { x: -237, z: 516, half: 14 }
 const ramp = 46, radius = 50
 export const loopLength = TAU*radius + ramp
 const steps = 640
@@ -213,8 +213,11 @@ function returnRamp(ground: Ground): Ribbon {
   for (let i = -half; i <= half; i++) toe = Math.min(toe, ground(x+i,z)-.6)
   const run = z-end
   return { id: 'recovery', pier: 12, rows: sample(80, t => {
-    const y = toe*(1-t)*(1-t*t)
-    return row(x, y, z-run*t, half, Math.atan(-toe*(1+2*t-3*t*t)/run))
+    const grade = -toe/(run*.9)
+    const remaining = run*(1-t)
+    const crest = .2*run
+    const y = remaining < crest ? -grade*remaining**2/(2*crest) : toe+grade*run*t
+    return row(x, y, z-run*t, half, Math.atan(grade*Math.min(1, remaining/crest)))
   }) }
 }
 

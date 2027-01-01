@@ -1,5 +1,7 @@
 import { worldIdForLook } from '../../../shared/recipes'
-import { wrapCoord, wrapDelta } from '../../../shared/wrap'
+import { alienSite } from '../moonAlienBase/site'
+import { moonMarkerSite } from '../terrain/moonMarkerLayout'
+import { wrapCoord, wrapDelta, wrapDistance } from '../../../shared/wrap'
 import type { HeightSampler } from '../terrain/sampler'
 import { ARCH_PALETTES, type ArchMaterialRole, type SpaceBasePlan } from './grammar'
 import { arrivalGroundOf, baseParts } from '../terrain/spawn'
@@ -16,6 +18,26 @@ function underDeck(x: number, z: number) {
   return true
 }
 
+/** Keep the apron, launch lanes and approaches separate in plan view.
+ * Reserving their whole bounding box rules out occupied Moon seeds. */
+const bounds = [
+  [-32, 346, -392, 370], [-414, -16, 180, 214], [-416, -372, landingEnd-6, 188],
+  [-310, -54, -318, 188], [-100, -50, 208, 384], [-98, entrance.x+10, 366, entrance.z+28],
+  [recovery.x-20, recovery.x+20, 208, recovery.z+6],
+]
+function overlaps(u: number, v: number, r: number) {
+  for (const [left, right, near, far] of bounds) {
+    const x = Math.max(left-u, 0, u-right), z = Math.max(near-v, 0, v-far)
+    if (x*x+z*z <= r*r) return true
+  }
+  return false
+}
+
+export function coursePoint(site: { x: number; z: number; yaw: number }, u: number, v: number) {
+  const c = Math.cos(site.yaw), s = Math.sin(site.yaw)
+  return { x: site.x+c*u+s*v, z: site.z-s*u+c*v }
+}
+
 type Builder = Parameters<BaseDetail>[0]
 
 /** Look for a shelf with an open approach. The park leaves the arrival pad,
@@ -24,6 +46,8 @@ export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undef
   const { settings, size, seed, spaceBases, monument, layout, architectures, arches } = sampler.data
   if (worldIdForLook(settings.look) !== 'moon' || !settings.spaceBases || size <= 2*reach) return
   const arrival = arrivalGroundOf(sampler)
+  const human = spaceBases?.[0] ?? arrival
+  const alien = alienSite(sampler, moonMarkerSite(sampler.data))
   const startY = sampler.heightAt(arrival.x, arrival.z)
   // A featured district's radius includes empty ground hundreds of metres
   // from its buildings. Reserve the actual buildings and the landing instead.
@@ -43,53 +67,56 @@ export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undef
       return { x: p.x + dx/2, z: p.z + dz/2, r: p.r + Math.hypot(dx, dz)/2 }
     }),
   ]
-  let best = Infinity, where: { x: number; y: number; z: number } | undefined
-  // Search outwards from the arrival, scoring the drive to the foot, not
-  // the distance to the middle of the infield. Snap to the terrain lattice.
+  let best = Infinity, where: { x: number; y: number; z: number; yaw: number } | undefined
+  // Try the four cardinal approaches. The driver should reach the toe
+  // quickly, but the circuit itself must also stay on the human side.
   const cell = sampler.data.cell
   const snap = (v: number) => wrapCoord(Math.round(v/cell)*cell, size)
   const path = Array.from({ length: 33 }, (_, i) => entrancePath(i/32))
-  // Prefer the open side of the entrance. A district across the approach
-  // can force a driver to come around from the other side.
-  for (let i = -16; i <= 16; i++) for (let j = -16; j <= 16; j++) {
-    const dx = i*32, dz = j*32
-    const distance = Math.hypot(dx, dz)
-    if (distance >= best || distance > 600) continue
-    const x = snap(arrival.x - entrance.x + dx), z = snap(arrival.z - entrance.z + dz)
-    if (stayClear.some(p => {
-      const u = wrapDelta(x, p.x, size), v = wrapDelta(z, p.z, size)
-      return (u > -425-p.r && u < 346+p.r && v > (u < -365+p.r ? landingEnd-16 : -392)-p.r && v < 370+p.r)
-        || (Math.abs(u-recovery.x) < recovery.half+5+p.r && v > 208-p.r && v < recovery.z+6+p.r)
-        || (u > -110-p.r && u < entrance.x+10+p.r && v > 330-p.r && v < entrance.z+28+p.r)
-    })) continue
-    const ground = (a: number, b: number) => sampler.heightAt(x+a, z+b)
-    const toe = ground(entrance.x, entrance.z)
-    let rough = 0
-    for (let a = -24; a <= 24; a += 8) for (let b = -16; b <= 16; b += 8) {
-      rough = Math.max(rough, Math.abs(ground(entrance.x+a, entrance.z+b) - toe))
-    }
-    const approach = distance + 10*rough + 9*Math.abs(toe - startY)
-    if (approach >= best) continue
-    let high = -Infinity
-    for (let a = -416; a <= 320; a += 32) for (let b = landingEnd; b <= 364; b += 32) {
-      if (!underDeck(a, b)) continue
-      high = Math.max(high, ground(a, b))
-    }
-    // Avoid crater rims across the ramp and steep climbs from the start.
-    let ridge = 0
-    for (let i = 0; i < path.length; i++) {
-      const { x, z, c, s } = path[i]
-      for (const w of [-18, 0, 18]) {
-        ridge = Math.max(ridge, ground(x+s*w, z-c*w) - toe - i*2)
+  for (const yaw of [0, Math.PI/2, Math.PI, -Math.PI/2]) {
+    const c = Math.cos(yaw), s = Math.sin(yaw)
+    const foot = coursePoint({ x: 0, z: 0, yaw }, entrance.x, entrance.z)
+    for (let i = -16; i <= 16; i++) for (let j = -16; j <= 16; j++) {
+      const dx = i*32, dz = j*32
+      const distance = Math.hypot(dx, dz)
+      if (distance >= best || distance >= Math.min(600, size/4-cell)) continue
+      const x = snap(arrival.x-foot.x+dx), z = snap(arrival.z-foot.z+dz)
+      const home = wrapDistance(x,z,human.x,human.z,size)
+      const far = alien ? wrapDistance(x,z,alien.x,alien.z,size) : Infinity
+      if (home >= far || far < reach+distance || distance+home >= best) continue
+      if (stayClear.some(p => {
+        const u = wrapDelta(x, p.x, size), v = wrapDelta(z, p.z, size)
+        return overlaps(c*u-s*v, s*u+c*v, p.r)
+      })) continue
+      const ground = (a: number, b: number) => sampler.heightAt(x+c*a+s*b, z-s*a+c*b)
+      const toe = ground(entrance.x, entrance.z)
+      let rough = 0
+      for (let a = -24; a <= 24; a += 8) for (let b = -16; b <= 16; b += 8) {
+        rough = Math.max(rough, Math.abs(ground(entrance.x+a, entrance.z+b) - toe))
       }
-    }
-    const returnToe = ground(recovery.x, recovery.z)
-    const climb = Math.max(high+18, toe+34) - returnToe
-    const returnCost = Math.max(0, climb-60) + Math.abs(ground(recovery.x, recovery.z-32)-returnToe)
-    const score = 4*returnCost + approach + 15*ridge + 3*Math.max(0, high-toe)
-    if (score < best) {
-      best = score
-      where = { x, y: Math.max(high + 18, toe + 34), z }
+      const approach = home + distance + Math.max(0, home*1.5-far)*3 + 10*rough + 9*Math.abs(toe - startY)
+      if (approach >= best) continue
+      let high = -Infinity
+      for (let a = -416; a <= 320; a += 32) for (let b = landingEnd; b <= 364; b += 32) {
+        if (!underDeck(a, b)) continue
+        high = Math.max(high, ground(a, b))
+      }
+      // Avoid crater rims across the ramp and steep climbs from the start.
+      let ridge = 0
+      for (let i = 0; i < path.length; i++) {
+        const { x, z, c, s } = path[i]
+        for (const w of [-18, 0, 18]) {
+          ridge = Math.max(ridge, ground(x+s*w, z-c*w) - toe - i*2)
+        }
+      }
+      const returnToe = ground(recovery.x, recovery.z)
+      const climb = Math.max(high+18, toe+34) - returnToe
+      const returnCost = Math.max(0, climb-60) + Math.abs(ground(recovery.x, recovery.z-32)-returnToe)
+      const score = 4*returnCost + approach + 15*ridge + 3*Math.max(0, high-toe)
+      if (score < best) {
+        best = score
+        where = { x, y: Math.max(high + 18, toe + 34, returnToe+20), z, yaw }
+      }
     }
   }
   if (!where) return
@@ -97,14 +124,15 @@ export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undef
   for (let a = -416; a <= 330; a += cell) for (let b = landingEnd-cell; b <= 368; b += cell) {
     if (!underDeck(a, b)) continue
     const belowTurn = a > 0 && b < -190 && b > -365
-    where.y = Math.max(where.y, sampler.heightAt(where.x+a, where.z+b) + (belowTurn ? 22 : 15))
+    const { x, z } = coursePoint(where, a, b)
+    where.y = Math.max(where.y, sampler.heightAt(x,z) + (belowTurn ? 22 : 15))
   }
   const plan: SpaceBasePlan = {
     archetype: 'geodesic-overpass', title: 'Perilune', subtitle: 'Lunar aerodrome', seed, perilune: true,
     palette: { ...ARCH_PALETTES.moon, deck: '#344359', trim: '#182335', accent: '#ff9137', glow: '#73ecff' },
     footprintRadius: reach, scaleVehiclePose: { x: 0, y: 1, z: 190, yaw: 0 }, primitives: [],
   }
-  return { ...where, yaw: 0, archetype: plan.archetype, plan, look: settings.look, seed, footprintRadius: reach, plinthRadius: 0 }
+  return { ...where, archetype: plan.archetype, plan, look: settings.look, seed, footprintRadius: reach, plinthRadius: 0 }
 }
 
 function pier(m: Builder, r: Section, ground: Ground, lod: SpaceBaseLod, shift = 0) {
