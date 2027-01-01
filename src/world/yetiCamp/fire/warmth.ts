@@ -129,7 +129,11 @@ function newLamp(worldSize: number, secondX: number) {
   function spill(radius: number): THREE.Node<'vec3'> {
     let light = spills.get(radius)
     if (!light) {
-      const amount = float(1).sub(d2.div(radius * radius)).clamp().mul(facing).div(d2.add(.9))
+      const fade = float(1).sub(d2.div(radius * radius)).clamp()
+      const direct = facing.div(d2.add(.9))
+      // In the hall the lanterns and pale snow fill the shadow side of
+      // coats at the doors. Keep this bounce inside the same light radius.
+      const amount = fade.mul(secondX ? direct.add(facing.mul(.035).add(.032)) : direct)
       spills.set(radius, light = diffuseColor.rgb.mul(tint).mul(amount))
     }
     return light

@@ -554,7 +554,8 @@ mesh and thin it by graphics level. Other vehicles use the detail distance in se
 
 The Glacial cave village (#1858) batches the lodges and lamps into three draws at each distance.
 Both hearths share one draw each for stones, wisps and reflected light. The coats and walls take
-light from the nearer fire without adding scene lights. Frame cost has not been measured.
+light from the nearer fire and a diffuse lantern fill without adding scene lights. Frame cost
+has not been measured.
 
 The Glacial Solstice Drum (#1597) follows the resident distance settings. The near and
 middle shapes draw the hide, stand and frost together, with a second draw for the striker.
