@@ -32,6 +32,7 @@ import type { TerrainMaterial } from '../material'
 import type { GroundTiles } from '../groundTiles'
 import { cavernStands } from './cavernStands'
 import { nearOneCavern } from './cavernLayout'
+import { type MovedGround, groundMovesBy, movedGroundSteps } from './deep/movedGround'
 import { RockPart, cutRockSteps, openingsOf, showParts } from './deep/rockParts'
 import type { HeightSampler } from '../sampler'
 import { worldSpringCaveGlow } from '../springCaveLayout'
@@ -131,6 +132,8 @@ export const NEAR_LRU_CAP = 4
 export { nearVoxel }
 /** An eye or a vehicle this near a great cave's walls (m), and under the land, counts as in it: a chase camera stands back. */
 const UNDER_ROOF = 12
+/** From a vehicle's middle to its farthest wheel or bumper (m): 3.6 for the longest, and a step at full speed. */
+const FOOTPRINT = 4.5
 /** Materialize near mesh + trimesh when any bot or remote vehicle is within clearRadius + this distance (m). */
 const MOVER_BUILD_MARGIN = 160
 /**
@@ -207,6 +210,8 @@ interface PendingNearBuild {
   prepared: PreparedNearMeshes | null
   /** The 1 m collider's tiles as they are made, still switched off (#1130). */
   surface: CaveSurface | null
+  /** Of a great cave: where the ground moves when this takes the place of the 2 m rock, or the comparison under way (#1999). */
+  moving?: MovedGround | Generator<undefined, MovedGround>
   wx: number
   wz: number
 }
@@ -1818,6 +1823,32 @@ export class Caverns implements System {
     return !entry.placement.deep || entry.coarse?.whole === true || this.canEnter(entry.placement, x, z, y)
   }
 
+  /** Go on comparing the 2 m ground with the finer one for a few milliseconds. True once it is known where they differ. */
+  private groundCompared(pending: PendingNearBuild): boolean {
+    const rough = pending.entry.farCollider
+    if (!rough || (pending.moving && 'moved' in pending.moving)) return true
+    const work = pending.moving ??= movedGroundSteps(rough, pending.volume!.collider), until = performance.now() + NON_URGENT_SLICE_BUDGET_MS
+    do {
+      const turn = work.next()
+      if (turn.done) pending.moving = turn.value
+    } while (pending.moving === work && performance.now() < until)
+    return false
+  }
+
+  /**
+   * True while a vehicle in this cave stands where the ground would move under it: nothing but physics moves a player, and ground
+   * that gives way is not physics. The finer rock waits, ready, until the vehicle has gone on a few metres (#1999).
+   */
+  private movesUnderWheels({ entry, moving }: PendingNearBuild, px: number, pz: number, movers?: readonly RAPIER.RigidBody[], py?: number): boolean {
+    if (!moving || !('moved' in moving) || !entry.coarse?.solid) return false
+    const c = entry.placement, { data } = this.sampler
+    const stands = (x: number, z: number, y = -1e4) => groundMovesBy(moving, wrapDelta(c.centreX, x, data.size), wrapDelta(c.centreZ, z, data.size), FOOTPRINT)
+      && nearOneCavern(data, c, x, z, UNDER_ROOF, y)
+    if (stands(px, pz, py)) return true
+    for (const body of movers ?? []) if (body.isValid()) { const t = body.translation(); if (stands(t.x, t.z, t.y)) return true }
+    return false
+  }
+
   /** Build the caves still to come while the entry's shaders compile, a piece at a time (#151, #904). */
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
     for (const waiting of this.slowSteps(FAR_WARM_BUDGET_MS)) {
@@ -2365,7 +2396,10 @@ export class Caverns implements System {
               break
             }
           } while (performance.now() < until)
-        } else if ((pending.surface ??= new CaveSurface(this.world, pending.volume!.collider, pending.wx, pending.wz)).step(NON_URGENT_SLICE_BUDGET_MS)) {
+        } else if (pending.entry.placement.deep && !this.groundCompared(pending)) {
+          // The next few milliseconds of it.
+        } else if ((pending.surface ??= new CaveSurface(this.world, pending.volume!.collider, pending.wx, pending.wz)).step(NON_URGENT_SLICE_BUDGET_MS)
+          && !this.movesUnderWheels(pending, px, pz, movers, py)) {
           this.pendingBuild = null
           this.attachNear(pending.entry, pending.volume!, pending.wondersPlan, pending.wx, pending.wz, true, movers, pending.prepared, pending.surface)
           this.placedCamX = NaN

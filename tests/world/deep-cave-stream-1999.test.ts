@@ -99,6 +99,23 @@ describe('a great cave', () => {
     })
   }, 60_000)
 
+  it('never changes the ground under a vehicle on the edge of its ledge: the finer rock waits until it has gone on', async () => {
+    await stand(false, begun, async w => {
+      const { c } = world(), floor = (s: number, t: number) => floorAt(c, s, t) + FLOOR_LIFT + 1, ledge = c.deep!.ledges[0]
+      await w.until(() => w.caves.stats.count === 1, -400, 0, c.y + 1)
+      const s = ledge.s, t = ledge.t + ledge.wide - 1
+      for (let n = 0; n < 600; n++) { w.caves.update(1 / 60); w.caves.syncColliders(...w.at(s, t), [], floor(s, t)); await new Promise(next => setTimeout(next)) }
+      expect(w.caves.solidCaves).toBe(1)
+      expect(w.caves.nearBuiltCount).toBe(0)
+      // On flat ground a few metres on it comes at once. One that drives on the land above holds nothing up.
+      expect(await w.until(() => w.caves.nearBuiltCount === 1, 30, -2, floor(30, -2))).toBeLessThan(10)
+    })
+    await stand(false, begun, async w => {
+      const { c } = world(), ledge = c.deep!.ledges[0], s = ledge.s, t = ledge.t + ledge.wide - 1
+      await w.until(() => w.caves.nearBuiltCount === 1, s, t, w.land(s, t) + 1)
+    })
+  }, 60_000)
+
   it('draws nothing from the land over it, and on a phone at most 40,000 triangles from anywhere', async () => {
     await stand(true, begun, async w => {
       const { data, c } = world(), { camera, caves } = w
