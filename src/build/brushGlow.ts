@@ -105,9 +105,9 @@ export class BrushGlow {
       const r = this.radius, past = d.sub(r).toVar()
       const inside = float(1).sub(d.div(r).pow2()).max(0).toVar()
       // The rim is at least a pixel and a half wide from any height.
-      const rim = float(1).sub(smoothstep(0, d.fwidth().mul(1.5).max(0.28), past.abs())).toVar()
-      const spill = past.max(0).div(r.mul(0.035).add(0.6)).add(past.min(0).negate().div(r.mul(0.11).add(1.2))).negate().exp().toVar()
-      const fill = inside.pow2().mul(0.11).add(smoothstep(0, 0.02, inside).mul(0.03)).mul(this.press.mul(0.8).add(1)).toVar()
+      const rim: N = float(1).sub(smoothstep(0, d.fwidth().mul(1.5).max(0.28), past.abs())).toVar()
+      const spill: N = past.max(0).div(r.mul(0.035).add(0.6)).add(past.min(0).negate().div(r.mul(0.11).add(1.2))).negate().exp().toVar()
+      const fill: N = inside.pow2().mul(0.11).add(smoothstep(0, 0.02, inside).mul(0.03)).mul(this.press.mul(0.8).add(1)).toVar()
       return vec2(rim.mul(1.5).add(spill.mul(this.press.mul(0.25).add(0.6))), fill)
     })().toVar()
     m.colorNode = (this.tint as N).mul(parts.x.add(parts.y)).div((toneMappingExposure as N).max(1e-3))
