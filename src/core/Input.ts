@@ -98,6 +98,8 @@ export class Input {
   readonly external: Partial<Omit<InputState, 'special' | 'zorb'>> = {}
   /** E/Q also drive vertical trim for the hovercraft's submarine mode. */
   hoverSubTrim = false
+  /** While swimming Rey shares submarine trim. R remains available to close portals. */
+  reySwimming = false
   private strafeEnabled = false
   /** The hovercraft uses these physical keys separately from gamepad yaw and throttle. */
   get hoverStrafeEnabled(): boolean { return this.strafeEnabled }
@@ -300,8 +302,10 @@ export class Input {
         this.throttleEdge('driveKeys', 0, 'cancel', e.timeStamp)
       }
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.cancelThrottle()
-      if (e.code === 'KeyR' || (e.code === 'KeyE' && !this.strafeEnabled)) this.throttleDown(e.code, 1, e.timeStamp)
-      if (e.code === 'KeyF' || (e.code === 'KeyQ' && !this.strafeEnabled)) this.throttleDown(e.code, -1, e.timeStamp)
+      if (!this.reySwimming) {
+        if (e.code === 'KeyR' || (e.code === 'KeyE' && !this.strafeEnabled)) this.throttleDown(e.code, 1, e.timeStamp)
+        if (e.code === 'KeyF' || (e.code === 'KeyQ' && !this.strafeEnabled)) this.throttleDown(e.code, -1, e.timeStamp)
+      }
       if (e.code === 'Space') {
         this.pressSpecial(true)
         e.preventDefault()
@@ -451,12 +455,10 @@ export class Input {
       if (keys.has('ArrowUp')) vy += 1
       s.y = vy < -1 ? -1 : vy > 1 ? 1 : vy
 
-      if (this.hoverSubTrim) {
-        let vz = 0
-        if (keys.has('KeyF')) vz -= 1
-        if (keys.has('KeyQ')) vz -= 1
-        if (keys.has('KeyR')) vz += 1
-        if (keys.has('KeyE')) vz += 1
+      if (this.hoverSubTrim || this.reySwimming) {
+        let vz = Number(keys.has('KeyE')) - Number(keys.has('KeyQ'))
+        if (this.hoverSubTrim && keys.has('KeyF')) vz -= 1
+        if (this.hoverSubTrim && keys.has('KeyR')) vz += 1
         s.z = vz < -1 ? -1 : vz > 1 ? 1 : vz
         s.w = 0
       } else {
@@ -467,7 +469,7 @@ export class Input {
       s.brakes = keys.has('ShiftLeft') || keys.has('ShiftRight')
       s.fire = keys.has('KeyL') || keys.has('Enter') || this.mouseFire
     } else {
-      s.x = 0; s.y = 0; s.z = 0; s.w = this.hoverSubTrim ? 0 : mouseW
+      s.x = 0; s.y = 0; s.z = 0; s.w = this.hoverSubTrim || this.reySwimming ? 0 : mouseW
       s.brakes = false
       s.fire = this.mouseFire
     }

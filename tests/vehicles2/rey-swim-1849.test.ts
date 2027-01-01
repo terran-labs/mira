@@ -2,6 +2,7 @@ import { afterEach, beforeAll, expect, it, vi } from 'vitest'
 import * as T from 'three/webgpu'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { Rey } from '../../src/vehicles/rey/Rey'
+import { Input } from '../../src/core/Input'
 import { REY_REST_HEIGHT } from '../../src/vehicles/rey/params'
 import { UnderwaterBubbles } from '../../src/world/water/bubbles'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
@@ -84,6 +85,45 @@ it('dives on a diagonal, holds depth for over a minute and rises only on input',
   expect(pos().y + .65).toBeGreaterThan(level)
   expect(pos().y).toBeLessThan(level)
   expect(rey.jumps).toBe(0)
+})
+
+it('shares submarine trim without a sidestep, jump or double-tap throttle (#1988)', () => {
+  const { game, step, pos, rey } = pool()
+  const target = new EventTarget()
+  const input = new Input(target as Window)
+  Object.assign(game, { input })
+  const key = (code: string, down: boolean) => {
+    target.dispatchEvent(Object.assign(new Event(down ? 'keydown' : 'keyup'), { code, repeat: false }))
+    input.poll()
+  }
+  step(2)
+  const surface = pos()
+  for (const code of ['KeyQ', 'KeyE']) {
+    input.hoverSubTrim = true
+    key(code, true)
+    const trim = input.state.z
+    key(code, false)
+    input.hoverSubTrim = false
+    input.reySwimming = rey.swimming
+    key(code, true)
+    step(.04)
+    key(code, false)
+    step(.04)
+    key(code, true)
+    expect(input.state.z).toBe(trim)
+    expect(input.state.w).toBe(0)
+    step(.8)
+    expect(rey.throttleLatchState).toBeNull()
+    expect(Math.hypot(pos().x - surface.x, pos().z - surface.z)).toBeLessThan(.05)
+    if (code === 'KeyQ') expect(pos().y).toBeLessThan(surface.y - 1)
+    else expect(pos().y).toBeGreaterThan(surface.y - .5)
+    key(code, false)
+  }
+  expect(rey.jumps).toBe(0)
+  input.reySwimming = false
+  key('KeyE', true)
+  expect(input.state.w).toBe(1)
+  expect(input.state.z).toBe(0)
 })
 
 it('resumes submerged and can push off the bed', () => {

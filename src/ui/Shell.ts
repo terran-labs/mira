@@ -982,6 +982,7 @@ export class Shell implements System {
       guideVehicle: () => ({
         kind: this.activeVehicleKind, config: this.activeVehicleConfig, subMode: this.hoverSubMode,
         zorbed: this.drivenVehicle?.zorbed,
+        swimming: this.swimming,
         jumpOnSpace: 'jumpOnSpace' in game.input && game.input.jumpOnSpace === true,
       }),
       leftHanded: () => Boolean(params.get('touch.leftHanded')?.value),
@@ -6461,7 +6462,7 @@ export class Shell implements System {
   setVehicleKind(kind: VehicleKind, config = 0): void {
     this.pilotingHints.reset()
     this.helpStateCache.init = false
-    if (kind !== this.activeVehicleKind) this.game.input.hoverSubTrim = false
+    if (kind !== this.activeVehicleKind) this.game.input.hoverSubTrim = this.game.input.reySwimming = false
     this.activeVehicleKind = kind
     this.game.input.hoverStrafeEnabled = kind === 'hovercraft' && hoverStrafeThrust.value > 0
     this.activeVehicleConfig = resolveVehicleConfig(kind, config)
@@ -7142,6 +7143,7 @@ export class Shell implements System {
     this.game.input.hoverSubTrim = subActive
     this.game.input.hoverStrafeEnabled = this.activeVehicleKind === 'hovercraft' && hoverStrafeThrust.value > 0
     this.swimming = hover?.kind === 'rey' && !hover.zorbed && 'swimming' in hover && hover.swimming === true
+    this.game.input.reySwimming = this.swimming
     this.touch.setSwimming(this.swimming)
     this.touch.setHoverSub(subEnabled, subActive, canDive)
     this.touch.setJetThrottleLatch(hover?.kind === 'jet' && !hover.zorbed ? hover.throttleLatchState : null)

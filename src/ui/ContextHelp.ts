@@ -138,8 +138,8 @@ export function helpEntries(s: HelpState): HelpEntry[] {
   if (s.nearPad) out.unshift({ id: 'vehicles', kind: 'keys', priority: 30, caps: s.touch ? CAPS_EMPTY : CAPS_V, text: 'Switch vehicle', action: 'vehicles' })
   if (!s.kind || s.tipsDisabled) return out
   if (s.kind === 'rey' && !s.zorbed && s.swimming) {
-    out.push({ id: 'rey.dive', kind: 'keys', priority: 10, caps: [s.touch ? 'DIVE' : 'F'], text: 'Dive' })
-    out.push({ id: 'rey.rise', kind: 'keys', priority: 11, caps: [s.touch ? 'RISE' : 'R'], text: 'Swim up' })
+    out.push({ id: 'rey.dive', kind: 'keys', priority: 10, caps: [s.touch ? 'DIVE' : 'Q'], text: 'Dive' })
+    out.push({ id: 'rey.rise', kind: 'keys', priority: 11, caps: [s.touch ? 'RISE' : 'E'], text: 'Ascend' })
   } else if (s.kind === 'rey' && !s.zorbed && s.touch) {
     // A phone has room for five short rows between the gear drum and the minimap, and its buttons
     // carry their own names, so the list keeps one row a button and leaves the reel, the let go

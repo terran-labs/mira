@@ -185,6 +185,8 @@ export class Rey extends Vehicle {
   }
   private readonly swim = new ReySwim()
   get swimming(): boolean { return this.swim.active }
+  // Sidestep, board grabs and swim trim must never become a double-tap throttle.
+  protected override get ownsQE(): boolean { return true }
   get diving(): boolean { return this.swim.diving }
   private swimAxis = 0
   private readonly waterWheels: WaterWheel[] = createWaterWheels(2)
@@ -787,7 +789,7 @@ export class Rey extends Vehicle {
     const lateralVel = v.x * rx + v.z * rz
     const inDeepLiquid = Number.isFinite(liquidY) && liquidY > p.y - 0.55
     const water = !this.boardActive && isLiquid && this.terrain.liquidKindAt?.(p.x, p.z) !== 'lava'
-    this.swimAxis = this.input.brakes && !this.game.input.brakesLocked ? 1 : this.input.z
+    this.swimAxis = this.input.z || (this.input.brakes && !this.game.input.brakesLocked ? 1 : 0)
     this.swim.sample(water ? liquidY - p.y : -Infinity, liquidY - surfaceY, this.swimAxis)
     this.liquidState.ownsWaterForces = water
 

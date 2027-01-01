@@ -51,6 +51,7 @@ export interface GuideVehicle {
   config?: number
   subMode?: 'dive' | 'sub' | null
   zorbed?: boolean
+  swimming?: boolean
   /** Input.jumpOnSpace distinguishes Rey's parkour controls from the original board controls. */
   jumpOnSpace?: boolean
 }
@@ -70,9 +71,10 @@ function card(title: string, symbol: string, rows: Row[]): string {
 // Only show actions this vehicle actually has. Each pair names the key and its on-screen counterpart.
 type Action = [key: string, button: string, effect: string]
 
-function actions({ kind, config = 0, subMode, zorbed, jumpOnSpace }: GuideVehicle): Action[] {
+function actions({ kind, config = 0, subMode, zorbed, jumpOnSpace, swimming }: GuideVehicle): Action[] {
   const space = keyFor('special'), shift = keyFor('brake')
   if (zorbed) return [[space, 'HOP', 'Hop'], ['Z', 'ZORB', 'Leave the ball']]
+  if (kind === 'rey' && swimming) return [['Q', 'DIVE', 'Dive'], ['E', 'RISE', 'Ascend'], [jumpOnSpace ? 'Z' : space, 'BOARD', 'Hoverboard']]
   if (kind === 'rey') return jumpOnSpace
     ? [[shift, '', 'Sprint'], [space, 'JUMP', 'Jump'], ['Z', 'BOARD', 'Hoverboard']]
     : [['Q E', '', 'Sidestep'], [shift, 'BRAKE', 'Jump'], [space, 'BOARD', 'Hoverboard']]
@@ -91,7 +93,7 @@ function actions({ kind, config = 0, subMode, zorbed, jumpOnSpace }: GuideVehicl
 
 function movement(vehicle: GuideVehicle): string {
   if (vehicle.zorbed) return 'Roll and steer'
-  if (vehicle.kind === 'rey') return 'Move Rey'
+  if (vehicle.kind === 'rey') return vehicle.swimming ? 'Swim' : 'Move Rey'
   if (vehicle.kind === 'jet') return 'Pitch and bank'
   return 'Drive and steer'
 }

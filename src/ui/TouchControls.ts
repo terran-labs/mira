@@ -682,7 +682,7 @@ export class TouchControls {
       else btn.removeAttribute('aria-pressed')
       if (this.swimming) {
         label.textContent = up ? 'RISE' : 'DIVE'
-        btn.setAttribute('aria-label', up ? 'Swim to the surface' : 'Dive')
+        btn.setAttribute('aria-label', up ? 'Ascend' : 'Dive')
       } else if (isHoverSub) {
         label.textContent = up ? '↑' : '↓'
         btn.setAttribute('aria-label', up ? 'Surface' : 'Dive')
