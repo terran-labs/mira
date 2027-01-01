@@ -4,6 +4,7 @@
 
 Coordinator, Triage, Integrator and Release Operator must first read `.claude/skills/mira-pico-factory/SKILL.md` from the target revision.
 Reload it after handoff or restart. If missing, stop and report it.
+Roll reviewed, Phase 1 verified player-visible work into `mira-live` within 15 minutes. Resolve conflicts without skipping branches. Run the manifest guard before every swap (`ops/PROTOCOL.md` section 6).
 
 ## Shared rules
 

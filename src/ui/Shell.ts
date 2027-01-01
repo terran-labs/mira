@@ -156,6 +156,8 @@ import { PilotingHints } from './PilotingHints'
 import { PlayHints, type Hint } from './PlayHints'
 import type { VehicleKind } from '../vehicles'
 import { mountScrollBoundaryFades } from './scrollBoundaryFade'
+import { flashSwitches } from '../core/flashSwitches'
+import { loadPreviewBuild, previewEnabled } from './previewBuild'
 import './label-plate.css'
 import { CARD_MARGIN, PlanetTooltip, cardCovers } from './galaxy/PlanetTooltip'
 import { SkyPlanetTooltip, type SkyPlanetTooltipFrame } from './SkyPlanetTooltip'
@@ -975,7 +977,9 @@ export class Shell implements System {
       gameInspector: () => this.inspector.element,
       hostSummary: () => this.hostControls.querySelector('.host-note')!.textContent ?? '', inRoom: () => { const net = hostControls(); return net?.connected === true && (net.isHost || canEditWorld()) }, cue: () => this.audio.cue('click'),
     })
-    this.element.querySelector('.galaxy-ui')!.append(this.lobbySettings.dock, this.lobbySettings.versionDock)
+    const lobby = this.element.querySelector<HTMLElement>('.galaxy-ui')!
+    lobby.append(this.lobbySettings.dock, this.lobbySettings.versionDock)
+    if (previewEnabled(location.hostname, flashSwitches.capture)) void loadPreviewBuild(lobby, signal)
     this.lobbySpotlight = new LobbySpotlight(this.element, signal, {
       // A hybrid's fixed panel layout can outlast the last touch. Teach the input in use.
       touch: () => this.touch.inUse,
