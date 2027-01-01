@@ -8,6 +8,28 @@ Roles attach to the job, not a specific thread: the **Coordinator** (Foreman) tr
 
 Coordinator, Triage, Integrator and Release Operator must read the [Pico Factory skill](../.claude/skills/mira-pico-factory/SKILL.md) before acting and after handoff. It covers dispatch, planning, quota, review and release roles. Builders follow the shared rules below and their assigned scope.
 
+### Weekly quota pacing
+
+Before dispatch, read live usage and check [account limits and holds](../.claude/skills/mira-pico-factory/quota.md). Apply the following rules to each account separately.
+
+**Full-week glide**
+
+Keep Codex 1, Antigravity Gemini and all Claude accounts on the seven-day glide. Compare weekly usage with `(100 - reservePct) * elapsedHours / 168` and slow non-urgent work when ahead.
+
+- Codex 1, Claude 1 and Gemini stop non-critical routing at 85% and preserve 15%.
+- Claude 2 and Claude 3 stop new work at 93%, never exceed 95% and preserve 5%. For Opus, try eligible accounts in order of preference, Claude 3 first, then Claude 2, then Claude 1.
+
+**Two-phase pacing for OpenAI workhorses**
+
+Apply this to Codex 2, Codex 3 Chr and every future additional Codex account.
+
+1. Below 75% weekly usage, run useful authorized work as fast as parallel assignments and Nexus capacity allow. No seven-day throttle applies.
+2. From 75% to 93%, spread the remaining 18 points evenly until the account's weekly `resetsAt`. At each check, budget `max(0, 93 - usedPct) / hoursLeft` percentage points per hour. Count work already running. At reset, refresh usage and the clock before recalculating.
+
+Stop new work at 93%. The last two points before 95% are for work already running. Never breach the 5% reserve.
+
+Agents and planners who spot a way to use connected quota or hardware more efficiently must raise it promptly on a Global Question Card (`update_questions`, `audience: "owner"`).
+
 ## 2. Tell the development story on GitHub
 
 Applies to every coordinator, builder, and reviewer across every issue, pull request, and comment. Reference quality bars: [the four original space bases](https://github.com/terran-labs/mira/issues/542#issuecomment-7605034622) and [the ramp cross section](https://github.com/terran-labs/mira/issues/552#issuecomment-7602967199).

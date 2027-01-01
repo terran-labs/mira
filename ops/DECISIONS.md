@@ -2,6 +2,24 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Thursday 31 December 2026 at 9:12 PM PST. Keep Codex 1 on the full-week glide
+
+**Decided.** The owner limited [two-phase pacing](PROTOCOL.md#weekly-quota-pacing) to Codex 2, Codex 3 Chr and future additional Codex accounts. This supersedes the 9:09 PM instruction for Codex 1.
+
+**Why.** Codex 1 needs the same protection throughout the week as Claude 1 and Antigravity Gemini.
+
+**What it changes.** All three protected accounts stay on the seven-day glide, stop non-critical routing at 85% and keep 15% in reserve. Additional Codex accounts can sprint to 75%, then spread 18 points evenly until reset. Stop new work at 93% and never exceed 95%. Claude 2 and Claude 3 retain their full-week glide and 5% reserve. Opus still uses eligible accounts in order of preference, Claude 3 first, then 2, then 1.
+
+## Thursday 31 December 2026 at 9:09 PM PST. Two-phase pacing for OpenAI accounts
+
+**Decided** by the owner.
+
+> Given that OpenAI seems to have been resetting our accounts fairly recently, update our scheduling logic for all OpenAI provider accounts so that we are authorized to drain the first 75% of each account as fast as we want to, but we drain the last 25% much more slowly, so we plan to run out around the reset period on each of the connected accounts. Preserve the safety floors for each of the existing accounts, update agent instructions to match these roles, and as you identify additional opportunities to use resources even more efficiently, surface global questions for me.
+
+**Why.** An early reset can erase unused capacity. The first 75% can fund useful work immediately while the remaining budget lasts until reset.
+
+**What it changes.** The owner authorized faster use of OpenAI quota, subject to the 9:12 PM refinement above. All reserves stay in force. Agents and planners bring quota and hardware improvements to the owner on Global Question Cards.
+
 ## Monday 28 December 2026 (about 2:02 PM PST): four of the seven new animals may go to production (`#1065`)
 
 **Decided** by the owner on question card `ec6a200a`, "Which of the seven new animals may go to production?": "Black bears, Walruses, Monk seals, Flamingos". The owner accepted the animals lead's recommendation.

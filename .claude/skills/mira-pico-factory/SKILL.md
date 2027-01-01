@@ -27,7 +27,7 @@ Apply the [shared protocol](../../../ops/PROTOCOL.md) sections 3 and 4 first. On
 ## Required reading by task
 
 - [Designated roles](roles.md) before assigning or switching lanes.
-- [Quota stewardship](quota.md) before allocating accounts or handling a reset.
+- [Quota stewardship](quota.md) before dispatch or reset. Keep Codex 1, Claude and Antigravity Gemini on the seven-day glide. Only Codex 2, Codex 3 Chr and future additional Codex accounts can sprint below 75% and then glide to 93% by reset. Raise quota and hardware efficiency ideas on Global Question Cards (`update_questions`, `audience: "owner"`).
 - [Moonshot balance and overnight planning](planning.md) when choosing work or handling the nightly prompt.
 - [Handoff and verification](handoff.md) before dispatch, review or acceptance.
 - [Release and single preview](release.md) before staging, updating the preview or shipping.

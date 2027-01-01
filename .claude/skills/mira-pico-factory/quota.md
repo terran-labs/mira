@@ -1,10 +1,13 @@
 # Multi-account quota stewardship
 
-The Coordinator reads `get_account_usage` for every connected provider before major dispatches, shift handoffs, releases and [nightly planning](planning.md). Check weekly usage, remaining headroom, five-hour windows, `resetsAt`, model caps, credits and status. Use PST for owner-facing clocks.
+The Coordinator reads `get_account_usage` for every connected provider before dispatch, shift handoffs, releases and [nightly planning](planning.md). Check weekly usage, remaining headroom, five-hour windows, `resetsAt`, model caps, credits and status. Use PST for owner-facing clocks.
 
 ## Pace work across accounts
 
-- Divide usable weekly headroom by days left until reset. Keep a 20% reserve on the Coordinator account and protect at least one healthy account for Triage and Release Operator turns.
+- Follow the [weekly quota pacing rules](../../../ops/PROTOCOL.md#weekly-quota-pacing). Keep Codex 1, Claude 1 and Antigravity Gemini on the seven-day glide. Stop non-critical routing at 85% and preserve 15%. Gemini workers may run within that budget.
+- Codex 2, Codex 3 Chr and future additional Codex accounts can sprint below 75%, then glide to 93% by reset. Claude 2 and Claude 3 keep the full-week glide. All workhorses stop new work at 93% and never exceed 95%, preserving 5%. For Opus, try Claude 3 first, then 2, then 1, skipping ineligible accounts.
+- With one usable Claude account, keep its hourly burn below its usable headroom divided by hours to the next Claude reset. Batch routine work and shift execution to eligible Codex workhorses or Gemini. Reserve capacity for Triage and Release Operator turns.
+- Raise new quota or hardware efficiency ideas on a Global Question Card via `update_questions` with `audience: "owner"`.
 - Match profiles to capability, remaining daily allowance and reset urgency. Respect owner limits and [role boundaries](roles.md). Exclude unknown capacity. Check holds even when a weekly balance looks healthy.
 - Never retry an exhausted account or bypass a hold. Reassign permitted work to an available qualified account and preserve its handoff. If none qualifies, record the blocker.
 
@@ -15,7 +18,7 @@ Check the remaining window and headroom together.
 - Weekly window of 36 hours or less with at least 15% left, or 18 hours or less with at least 8% left.
 - Five-hour window of 90 minutes or less with at least 25% left and usable weekly headroom.
 
-Pull the highest-priority authorized fixes, owner requests, approved Radar work and moonshots that fit before reset. Respect reserves, disjoint ownership, machine limits and release priority. A short reset alone never triggers the three-day moonshot pitch.
+Pull the highest-priority authorized fixes, owner requests, approved Radar work and moonshots that fit before reset. Respect pacing, routing stops, reserves, disjoint ownership, machine limits and release priority. A short reset alone never triggers the three-day moonshot pitch.
 
 ## Windfalls and unexpected changes
 
