@@ -6733,10 +6733,10 @@ export class Shell implements System {
     const liftOff = this.liftOffUntil > 0
     const toFly = this.telemetry.speed < 8 && this.telemetry.altitude < 12
     const jetIntro = jetTouch && this.jetIntro.pending(dt, !this.inspector.open)
+    const foxInvite = kind === 'rey' && !vehicle?.object.userData.autopilot && !flight && !zorbed && !grappleAttached && !this.menuVisible && !!activeCompany?.inviting
     const whaleSharkInvite = Boolean(on && !this.menuVisible && !grappleAttached && activeWhaleSharks?.inviteActive)
     // The one Daydream switch (#499): the class the rest of the Daydream HUD hides by.
     const daydream = on && this.element.classList.contains('is-daydream')
-    const foxInvite = kind === 'rey' && !daydream && !flight && !zorbed && !grappleAttached && !this.menuVisible && !!activeCompany?.inviting
     const c = this.helpStateCache
     if (
       !c.init || this.learnedCount !== performed.size || c.kind !== kind || c.touch !== touch || c.locked !== locked || c.zorbed !== zorbed ||
@@ -6745,8 +6745,9 @@ export class Shell implements System {
     ) {
       c.init = true; c.kind = kind; c.touch = touch; c.locked = locked; c.zorbed = zorbed
       c.flight = flight; c.nearPad = nearPad; c.grappleAttached = grappleAttached; c.tipsDisabled = tipsDisabled; c.canFlip = canFlip; c.canLift = canLift
+      c.foxInvite = foxInvite
       c.sunk = sunk; c.wedged = wedged; c.liftOff = liftOff; c.toFly = toFly; c.jetIntro = jetIntro
-      c.subMode = subMode; c.foxInvite = foxInvite; c.whaleSharkInvite = whaleSharkInvite; c.daydream = daydream
+      c.subMode = subMode; c.whaleSharkInvite = whaleSharkInvite; c.daydream = daydream
       this.learnedCount = performed.size
       this.cachedHelpEntries = helpEntries({ ...c, performed })
     }

@@ -136,12 +136,14 @@ export function helpEntries(s: HelpState): HelpEntry[] {
   if (s.locked) out.push({ id: 'unlock', kind: 'keys', priority: 99, caps: CAPS_ESC, text: 'Unlock controls' })
   // Daydream: nobody is driving, so no key list or prompt applies. The notice is plain words, no cap.
   if (s.daydream) { out.push({ id: 'daydream', kind: 'keys', priority: 100, caps: CAPS_EMPTY, text: 'Daydreaming', quiet: true }); return out }
-  if (s.nearPad) out.unshift({ id: 'vehicles', kind: 'keys', priority: 30, caps: s.touch ? CAPS_EMPTY : CAPS_V, text: 'Switch vehicle', action: 'vehicles' })
-  if (!s.kind || s.tipsDisabled) return out
-  if (s.foxInvite && s.kind === 'rey' && !s.zorbed && !s.flight && !s.grappleAttached) {
+  if (s.foxInvite && !s.tipsDisabled && s.kind === 'rey' && !s.zorbed && !s.flight && !s.grappleAttached) {
     out.push({ id: 'fox.wave', kind: 'prompt', priority: 10, caps: [s.touch ? 'WAVE' : 'N'], text: 'Wave to the Arctic foxes', action: 'wave' })
     out.push({ id: 'fox.sit', kind: 'prompt', priority: 11, caps: [s.touch ? 'SIT' : 'C'], text: 'Sit quietly with them', action: 'sit' })
-  } else if (s.kind === 'rey' && !s.zorbed && s.touch) {
+    return out.sort((a,b) => a.priority-b.priority)
+  }
+  if (s.nearPad) out.unshift({ id: 'vehicles', kind: 'keys', priority: 30, caps: s.touch ? CAPS_EMPTY : CAPS_V, text: 'Switch vehicle', action: 'vehicles' })
+  if (!s.kind || s.tipsDisabled) return out
+  if (s.kind === 'rey' && !s.zorbed && s.touch) {
     // A phone has room for five short rows between the gear drum and the minimap, and its buttons
     // carry their own names, so the list keeps one row a button and leaves the reel, the let go
     // and the stick to the buttons themselves (#1753).
