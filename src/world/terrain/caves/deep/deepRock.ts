@@ -18,6 +18,8 @@ const BED_HALL = 3.7, BED_TUBE = 2.3, OUT_HALL = 1.5, OUT_TUBE = 0.45
 const TUBE = 2.5
 /** The shelves behind a fall run this far from its middle, metres. */
 const SHELF_REACH = 22
+/** The slot a fall comes out of: its bed lies this far under the fall's lip, and it is so high over that and reaches so far behind the fall's foot, metres. */
+export const THROAT = { bed: 0.5, high: 3, deep: 16 } as const
 const MAX_VAULTS = 8, MAX_COLUMNS = 4
 
 const at = makePlace()
@@ -25,6 +27,8 @@ const vaultD = new Float64Array(MAX_VAULTS), vaultP = new Float64Array(MAX_VAULT
 const columnS = new Float64Array(MAX_COLUMNS), columnT = new Float64Array(MAX_COLUMNS), columnR = new Float64Array(MAX_COLUMNS), columnFoot = new Float64Array(MAX_COLUMNS), columnHead = new Float64Array(MAX_COLUMNS), columnSeed = new Int32Array(MAX_COLUMNS)
 /** The wall behind a fall with shelves: how much a place belongs to it, and the heights of the shelves. */
 let shelfShare = 0, shelves: readonly number[] = []
+/** The slot of the nearest fall: half its width, this column's place across it and behind the fall's foot, and its bed. No slot near: a half width of 0. */
+let throatHalf = 0, throatA = 0, throatB = 0, throatBed = 0
 let vaults = 0, columns = 0, lastPlan: DeepPlan | null = null, lastS = NaN, lastT = NaN, lastSeed = 0, lane = NaN, hallness = 0, shaftOff = Infinity, shaftR = 0, shaftFlare = 0, shaftFrom = 0
 
 /** Everything that holds for a whole column of the field. Kept until another column is asked. */
@@ -32,7 +36,11 @@ function openColumn(plan: DeepPlan, seed: number, s: number, t: number): void {
   if (plan === lastPlan && s === lastS && t === lastT && seed === lastSeed) return
   lastPlan = plan; lastS = s; lastT = t; lastSeed = seed
   deepPlace(plan, s, t, at)
-  lane = NaN; vaults = 0; columns = 0; shaftOff = Infinity; shelfShare = 0
+  lane = NaN; vaults = 0; columns = 0; shaftOff = Infinity; shelfShare = 0; throatHalf = 0
+  for (const k of plan.falls) {
+    const ds = s - k.s, dt = t - k.t, a = Math.abs(ds * k.dirS + dt * k.dirT), b = ds * k.dirT - dt * k.dirS, half = k.width / 2 + 0.6
+    if (a < half + 6 && b > -2 && b < THROAT.deep + 7) { throatHalf = half; throatA = a; throatB = b; throatBed = k.lip - THROAT.bed }
+  }
   for (const k of plan.falls) if (k.shelves) {
     const ds = s - k.s, dt = t - k.t, share = smoothstep(SHELF_REACH, SHELF_REACH - 6, Math.hypot(ds, dt)) * smoothstep(k.width / 2 + 10, k.width / 2, Math.abs(ds * k.dirS + dt * k.dirT) + 4 * noise3(s * 0.13, 1.5, t * 0.13, seed + 641))
     if (share > shelfShare) { shelfShare = share; shelves = k.shelves }
@@ -90,6 +98,14 @@ function relief(s: number, t: number, y: number, seed: number): number {
   return broad * (1 - 0.6 * shelfShare) + out * bed + 0.34 * noise3(s * 0.33, y * 0.33, t * 0.33, seed + 977)
 }
 
+/** To the slot a fall comes out of, 1000 where none is near: an arch on a level bed, lower and narrower towards its back. */
+function throat(s: number, t: number, y: number, seed: number): number {
+  if (throatHalf === 0 || y > throatBed + THROAT.high + 7 || y < throatBed - 7) return 1e3
+  const far = Math.max(0, throatB / THROAT.deep), half = throatHalf * (1 - 0.3 * far), high = THROAT.high * (1 - 0.35 * far), up = (y - throatBed) / high
+  const arch = up <= 0 ? throatA - half : (Math.pow(Math.pow(throatA / half, TUBE) + Math.pow(up, TUBE), 1 / TUBE) - 1) * high
+  return Math.max(up > 0.3 ? arch + 0.3 * noise3(s * 0.5, y * 0.6, t * 0.5, seed + 701) : arch, throatBed - y, throatB - THROAT.deep, 4 - throatB)
+}
+
 /** The cavity of a great cave at a height over the column (s, t). The hill is cut with it by the caller. */
 export function deepCavity(plan: DeepPlan, seed: number, s: number, t: number, y: number): number {
   openColumn(plan, seed, s, t)
@@ -110,8 +126,8 @@ export function deepCavity(plan: DeepPlan, seed: number, s: number, t: number, y
     air = smoothMin(air, smoothMax(shaftOff - wide, shaftFrom - y, 2), 3)
   }
   const onRock = at.rockEdge < 0 && y >= at.rock - 0.01, floor = onRock && at.rock > at.base ? at.rock : at.base
-  const under = at.base - y
-  if (air > 7 && under < -7 && at.rockEdge > 4) return air
+  const under = at.base - y, slot = throat(s, t, y, seed)
+  if (air > 7 && under < -7 && at.rockEdge > 4) return air < slot ? air : slot
   let cavity = air
   if (air < 7 && air > -7 && y > floor + 0.2) {
     // Smooth under the wheels, and near a ledge's top its edge stays the line it was given.
@@ -127,6 +143,7 @@ export function deepCavity(plan: DeepPlan, seed: number, s: number, t: number, y
       } else cavity = rough
     }
   }
+  if (slot < 5) cavity = smoothMin(cavity, slot, 0.6)
   for (let i = 0; i < columns; i++) {
     const u = Math.max(0, Math.min(1, (y - columnFoot[i]) / (columnHead[i] - columnFoot[i]))), e = Math.abs(2 * u - 1), flare = e * e * e * e
     // Three stems grown into one, each askew in its own way and as thick as it likes at each height. One round stem with the beds round it looked turned on a lathe.

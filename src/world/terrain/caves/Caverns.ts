@@ -34,6 +34,7 @@ import { cavernStands } from './cavernStands'
 import { nearOneCavern } from './cavernLayout'
 import { type MovedGround, groundMovesBy, movedGroundSteps } from './deep/movedGround'
 import { RockPart, cutRockSteps, openingsOf, showParts } from './deep/rockParts'
+import { DeepFalls } from './deep/deepFalls'
 import type { HeightSampler } from '../sampler'
 import { worldSpringCaveGlow } from '../springCaveLayout'
 import { perlin, smoothstep } from '../noise'
@@ -1150,6 +1151,8 @@ export class Caverns implements System {
     for (const entry of this.entries) this.removeEntry(entry)
     if (this.findWarm?.parent === this.group) this.group.remove(this.findWarm)
     this.shadowWarm?.removeFromParent()
+    this.deepFalls?.clear()
+    this.fallsEntered = NaN
     this.entries.length = 0
     this.hasVolcanoChamber = false
     this.placedInvR = NaN
@@ -2470,6 +2473,7 @@ export class Caverns implements System {
         if (entry.wonders && entry.wonders.visible) entry.wonders.visible = false
         if (entry.far.ground.visible) entry.far.ground.visible = false
         if (entry.far.rock.visible) entry.far.rock.visible = false
+        if (c.deep) this.deepFalls?.place(false, wx, wz)
         continue
       }
       const drawD = drawDist + c.clearRadius
@@ -2524,6 +2528,7 @@ export class Caverns implements System {
       entry.far.ground.visible = farOn && this.view.sees(entry.far.ground.geometry.boundingBox!, dx, dz)
       const farRockOn = farOn && rockInRange && this.view.seesRock(entry.far, dx, dz) && this.showsParts(c, entry.far, wx, wz)
       if (entry.far.rock.visible !== farRockOn) entry.far.rock.visible = farRockOn
+      if (c.deep) this.deepFalls?.place(farRockOn || Boolean(entry.near?.rock.visible), wx, wz)
     }
   }
 
@@ -2568,6 +2573,10 @@ export class Caverns implements System {
     const pool = this.poolByLanding() || (!useLateShaders() && this.sampler.data.caverns?.some(c => c.mineralPool))
     this.poolEntered = pool ? qualityLevel.value : NaN
     if (pool) yield this.springWarmMesh()
+    // The fall of a great cave, like a pool: under cover beside the landing, else before a driver can reach it.
+    const falls = this.caveByLanding() || !useLateShaders()
+    this.fallsEntered = falls ? qualityLevel.value : NaN
+    if (falls) yield* this.fallMeshes()
   }
 
   /** Whether any cave of this world can show finds or dripstone. */
@@ -2618,6 +2627,15 @@ export class Caverns implements System {
   private findsEntered = NaN
   /** The same for a pool. */
   private poolEntered = NaN
+  /** And for the water that falls in a great cave. */
+  private fallsEntered = NaN
+  private deepFalls: DeepFalls | null = null
+  private fallMeshes(): THREE.Mesh[] {
+    const c = this.sampler.data.caverns?.find(c => c.deep?.falls.some(f => f.liquid === 'water'))
+    if (!c) return []
+    this.deepFalls ??= new DeepFalls(this.group)
+    return this.deepFalls.set(c, this.sampler.data.size)
+  }
   private lateWait = 0
   private cancelLate: (() => void) | null = null
 
@@ -2643,12 +2661,15 @@ export class Caverns implements System {
     if (this.findsLeftOut() && this.findsEntered !== qualityLevel.value && this.hasFinds()) meshes.push(this.findWarmMesh())
     // A deferred entry prepares only pools beside the landing.
     if (this.poolEntered !== qualityLevel.value && this.sampler.data.caverns?.some(c => c.mineralPool)) meshes.push(this.springWarmMesh())
+    const falls = this.fallsEntered !== qualityLevel.value ? this.fallMeshes() : []
+    meshes.push(...falls)
     this.cancelLate?.()
     // With them goes how far a driver is from seeing the first find or pool: what is reached soonest is prepared first (#1477).
     const { caverns = [], size } = this.sampler.data
     const metres = (eye: THREE.Vector3, x: number, z: number) => Math.hypot(wrapDelta(eye.x, x, size), wrapDelta(eye.z, z, size))
     this.cancelLate = meshes.length ? warm(meshes, undefined, (eye, mesh) => caverns.reduce((least, c) => {
       const p = c.mineralPool
+      if (falls.includes(mesh) && !c.deep) return least
       if (mesh !== this.springWarm) return Math.min(least, metres(eye, c.centreX, c.centreZ) - c.clearRadius - PLAYER_RING)
       return p ? Math.min(least, metres(eye, p.x, p.z) - POOL_SEEN) : least
     }, Infinity)) : null
@@ -2728,6 +2749,7 @@ export class Caverns implements System {
       this.caveRock.lavaGlow.value = Math.max(0, Math.min(2, worldSpringCaveGlow.value))
     }
     if (!this.cameraLed) this.place()
+    if (this.deepFalls && this.camera) this.deepFalls.update(dt, this.camera.position)
     if (this.lateOwed || this.lateLevel !== qualityLevel.value) this.warmLate(dt)
   }
 
@@ -2818,6 +2840,8 @@ export class Caverns implements System {
 
   dispose(): void {
     this.clear()
+    this.deepFalls?.dispose()
+    this.deepFalls = null
     retire(this.findWarm, this.springWarm)
     this.springWarm?.geometry.dispose()
     this.shadowWarm?.geometry.dispose()

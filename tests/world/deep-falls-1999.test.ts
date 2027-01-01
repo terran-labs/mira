@@ -1,0 +1,40 @@
+/** The water that falls in a great cave comes out of an opening in its wall, passes through no rock and ends in its pool (#1999). */
+import { expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { toLocal } from '../../src/world/terrain/caves/cavernShape'
+import { DeepFalls, fallMesh } from '../../src/world/terrain/caves/deep/deepFalls'
+import { deepCavern } from '../../src/world/terrain/caves/deep/deepPlacement'
+import { raisePlan } from '../../src/world/terrain/caves/deep/deepPlan'
+import { deepCavity } from '../../src/world/terrain/caves/deep/deepRock'
+import { deepSystem } from '../../src/world/terrain/caves/deep/deepSystem'
+
+it.each([1, 2, 77, 4711])('falls clear of the rock into the pool, in rock %s', seed => {
+  const c = deepCavern(raisePlan(deepSystem('water'), 52), { x: 300, z: -120, dirX: 0.6, dirZ: -0.8 }, seed, () => 64), plan = c.deep!
+  const f = plan.falls[0], pool = plan.pools[0], made = fallMesh(c, f)!, P = made.geometry.getAttribute('position'), flight = made.geometry.getAttribute('flight'), at = { s: 0, t: 0 }
+  const inRock: string[] = []
+  let strands = 0, back = 0
+  for (let i = 0; i < P.count; i++) {
+    const y = P.getY(i); toLocal(c, P.getX(i) + c.centreX, P.getZ(i) + c.centreZ, at)
+    expect(Number.isFinite(at.s + at.t + y)).toBe(true)
+    // The mesh of the rock has corners a metre apart: a hand's breadth is not seen.
+    if (y > pool.surface + 1 && deepCavity(plan, c.seed, at.s, at.t, y) > 0.3) inRock.push(`${at.s.toFixed(1)}, ${at.t.toFixed(1)}, ${(y - f.foot).toFixed(1)}`)
+    if (flight.getX(i) === 1) { strands++; expect(Math.abs(y - pool.surface)).toBeLessThan(0.3) }
+    back = Math.max(back, (at.s - f.s) * f.dirT - (at.t - f.t) * f.dirS)
+  }
+  expect(inRock).toEqual([])
+  // Three strands of two edges each, and water to be seen well behind the edge it leaves.
+  expect(strands).toBe(6)
+  expect(back).toBeGreaterThan(13)
+  made.geometry.dispose()
+})
+
+it('is drawn only with its cave, and asks for no new shader when the cave is made again', () => {
+  const c = deepCavern(raisePlan(deepSystem('water'), 52), { x: 0, z: 0, dirX: 1, dirZ: 0 }, 5, () => 64), group = new THREE.Group(), falls = new DeepFalls(group)
+  const first = falls.set(c, 2048), material = first[0].material
+  expect(first[0].visible).toBe(false)
+  falls.place(true, 10, 20); expect(first[0].visible).toBe(true); expect(first[0].position.x).toBe(10)
+  falls.clear(); expect(first[0].visible).toBe(false); expect(group.children.includes(first[0])).toBe(false)
+  const again = falls.set(c, 2048)
+  expect(again[0]).toBe(first[0]); expect(again[0].material).toBe(material)
+  falls.dispose()
+})
