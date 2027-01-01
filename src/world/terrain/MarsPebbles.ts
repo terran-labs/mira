@@ -16,13 +16,12 @@
  *  - Seated on the ground the terrain draws: the layout sets each base into `heightAt`, which the
  *    clipmap matches within a centimetre out to the reach, and the vertex shader adds the clipmap's
  *    own micro relief at the stone's foot with the clipmap's uniforms, copied each frame.
- *  - Dark basalt with a dust mantle on upward faces in the ground's own colour at the stone's foot
- *    (`TerrainMaterial.groundColour`), worked out per vertex. They receive shadows; the near draw casts.
+ *  - The soil at each stone's foot supplies its colour and minimum night light. The near draw casts.
  *  - No collider: tyres pass through them, as through Phase 1's smaller rocks.
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, attribute, cameraPosition, cameraViewMatrix, color, float, max, mix, normalGeometry, positionGeometry, sin, smoothstep, uniform,
+  Fn, If, attribute, cameraPosition, cameraViewMatrix, color, float, max, mix, normalGeometry, normalView, positionGeometry, sin, smoothstep, uniform,
   vec2, vec3, vec4,
 } from 'three/tsl'
 import type { System } from '../../core/Game'
@@ -36,6 +35,7 @@ import {
 } from '../../../shared/previewParams'
 import { applyCurve, markStaticCurveTree } from '../curve'
 import { useRoughEnvironment } from './vegBlend'
+import { outdoorMinimum } from './alpineCliffs/surface'
 import type { ClipmapField } from './clipmapField'
 import { MORPH_START } from './clipmapGrid'
 import { MICRO_FADE_START, MICRO_HEIGHT } from './clipmapMicro'
@@ -252,22 +252,21 @@ export class MarsPebbles implements System {
     const nWorld = orient(nLocal).normalize().toVar()
     mat.normalNode = (cameraViewMatrix as N).mul(vec4(nWorld, 0)).xyz.toVarying('vPebbleNormal').normalize()
 
-    // Colour and roughness, per vertex: dark basalt, a dust mantle in the ground's own colour on
-    // upward faces, a darker foot where it meets the soil, wind polish on the bare sides.
+    // Read the local slope and soil without the generic mountain snow layer.
+    // The terrain limits frost to exposed lips. The old level-ground sample
+    // put a white cap on every pebble above that same snow line.
     const soil = (this.look
-      ? this.look.groundColour(origin, float(1), float(0))
+      ? this.look.groundSurface(origin, ny, float(0), { alpine: false, snow: false, lava: false }).col
       : color(MARS_COLORS.dustMantle)) as N
-    // Grey-brown basalt light enough that the sunlit side and the shade side part clearly; a
-    // pale dust cap on top, between the ground beside it and settled fine dust; a dark ring at
-    // the foot where the stone meets the soil, so it reads as sitting on the ground.
-    const basalt = mix(color(0x4a3c34), color(0x7a6454), tint)
-    const dust = mix(soil, color(MARS_COLORS.dustMantle), float(0.35)).mul(1.08)
     const up = smoothstep(float(0.4), float(0.85), nWorld.y)
-    const dustMask = up.mul(this.uDust).mul(tint.mul(0.25).add(0.65)).toVar()
-    const foot = smoothstep(float(-0.05), float(0.4), localP.y).mul(0.5).add(0.5)
-    const col = mix(basalt, dust, dustMask.mul(0.9)).mul(foot).toVarying('vPebbleColour')
-    const rough = mix(float(0.58), float(0.92), dustMask).toVarying('vPebbleRough')
+    const dustMask = up.mul(this.uDust).toVar()
+    const foot = smoothstep(float(-0.05), float(0.4), localP.y).mul(0.23).add(0.77)
+    const tone = tint.mul(.24).add(.76).add(dustMask.mul(.1))
+    const col = soil.mul(tone).mul(foot).toVarying('vPebbleColour')
+    const rough = mix(float(0.85), float(0.94), dustMask).toVarying('vPebbleRough')
     mat.colorNode = skipInNormalsPrePass(col, vec3(0.5))
+    mat.userData.ownNightMinimum = true
+    mat.emissiveNode = skipInNormalsPrePass(outdoorMinimum(normalView).floor, vec3(0))
     mat.roughnessNode = skipInNormalsPrePass(rough, float(1))
     applyCurve(mat)
     return mat

@@ -24,6 +24,7 @@
  * Host only, ticked from HostBanter. Free of the game apart from the hooks, for tests.
  */
 import type { Vehicle } from '../../vehicles/Vehicle'
+import type { BotPlayState } from '../../../shared/protocol'
 import { defineParam } from '../../../shared/params'
 import { rememberSettings } from '../../core/rememberedSettings'
 import { isPlayAgain, isStopRequest } from './consent'
@@ -34,7 +35,7 @@ export const botsPlay = defineParam({ id: 'bots.play', label: 'Bots play with pe
  * The person's own "Bots may play with me": personal, sent to the room in the hello and as a
  * profile change, so the host's bots honour it. Saying stop in chat does the same for a session.
  */
-export const playWithMe = defineParam({ id: 'bots.playWithMe', label: 'Bots may play with me', group: 'Bots', scope: 'client', default: true })
+export const playWithMe = defineParam({ id: 'bots.playWithMe', label: 'Bots play with me', group: 'Bots', scope: 'client', default: true })
 // Kept across a reload, so the hello tells the next room the same answer (#975).
 rememberSettings([playWithMe])
 export const botsPlayRate = defineParam({ id: 'bots.playRate', label: 'Bot playful grabs an hour per person', group: 'Bots', scope: 'world', default: 3, min: 0, max: 30, step: 0.5 })
@@ -63,6 +64,11 @@ export interface PlayPerson {
   readonly allows: boolean
   /** True while they are busy or struggling: fast, airborne, in liquid, flipped, arriving, paused, racing. */
   readonly busy: boolean
+  /**
+   * True while an in-flight or active grab must be called off immediately (paused or in lava/water),
+   * separate from `busy` so ordinary hops or bursts of speed do not drop an announced grab (#979).
+   */
+  readonly unavailable?: boolean
 }
 export interface PlayBot { readonly id: number; readonly vehicle: Vehicle; readonly free: boolean }
 export interface Tug { readonly finished: boolean; cancel(): void }
@@ -81,6 +87,8 @@ export interface PlayHooks {
   say(bot: number, text: string, exempt?: boolean): boolean
   /** Distance in metres on the ground, round the wrap. */
   distance(a: Vehicle, b: Vehicle): number
+  /** Called whenever a person's consent or cooldown changes, so the room can keep it across host changes (#978). */
+  onStateChange?(person: number, state: BotPlayState): void
 }
 
 interface Person { firstSeen: number; lastSeen: number; clearSince: number; lastPlay: number; played: boolean; stopped: boolean; breaks: number; allowed: boolean }
@@ -123,9 +131,13 @@ export class PlayDirector {
       let s = this.persons.get(p.id)
       if (!s) this.persons.set(p.id, s = { firstSeen: now, lastSeen: now, clearSince: now, lastPlay: -Infinity, played: false, stopped: false, breaks: 0, allowed: p.allows })
       s.lastSeen = now
-      if (p.busy) s.clearSince = now
+      if (p.busy || p.unavailable) s.clearSince = now
       // Turning "Bots may play with me" off and on again is a fresh start: any stop is cleared.
-      if (p.allows && !s.allowed) { s.stopped = false; s.breaks = 0 }
+      if (p.allows && !s.allowed) {
+        const cleared = s.stopped || s.breaks > 0
+        s.stopped = false; s.breaks = 0
+        if (cleared) this.emitState(p.id, now)
+      }
       s.allowed = p.allows
     }
     if (this.persons.size > people.length + 32) {
@@ -161,18 +173,23 @@ export class PlayDirector {
    * when it was about play (they were being played with), so the banter does not answer it too.
    */
   hear(person: number, text: string): boolean {
-    const s = this.persons.get(person)
-    if (!s) return false
+    const now = this.hooks.now()
+    let s = this.persons.get(person)
+    if (!s) {
+      const p = this.hooks.people().find(entry => entry.id === person)
+      if (!p) return false
+      this.persons.set(person, s = { firstSeen: now, lastSeen: now, clearSince: now, lastPlay: -Infinity, played: false, stopped: false, breaks: 0, allowed: p.allows })
+    }
     if (s.stopped) {
       // Invited back ("you can play again", "ok you can grab me"): one kind reply, inside the budget.
       if (!isPlayAgain(text)) return false
       s.stopped = false; s.breaks = 0
+      this.emitState(person, now)
       const bot = this.hooks.bots()[0]?.id
       const name = this.hooks.people().find(p => p.id === person)?.name ?? 'friend'
       if (bot !== undefined) this.hooks.say(bot, AGAIN[Math.floor(this.random() * AGAIN.length)].replace('{name}', name))
       return true
     }
-    const now = this.hooks.now()
     const inWindow = this.play?.person === person || now - s.lastPlay < WINDOW_S
     if (!isStopRequest(text, inWindow)) return false
     this.stop(person, inWindow)
@@ -185,6 +202,41 @@ export class PlayDirector {
     if (!s || s.stopped) return
     if (this.play?.person === person) this.play.tugs.get(bot)?.cancel()
     if (++s.breaks >= BREAKS_ARE_STOP) this.stop(person, true)
+    else this.emitState(person, this.hooks.now())
+  }
+
+  /**
+   * Seed or update one person's consent and remaining cooldown from the room (welcome or host
+   * handoff, #978). Leaves existing `firstSeen` and `clearSince` intact when already tracked.
+   */
+  applyState(person: number, state: BotPlayState | null, allows = true): void {
+    const now = this.hooks.now()
+    if (!state) {
+      const existing = this.persons.get(person)
+      if (existing) { existing.stopped = false; existing.breaks = 0; existing.played = false; existing.lastPlay = -Infinity }
+      return
+    }
+    const cooldown = typeof state.cooldown === 'number' && Number.isFinite(state.cooldown)
+      ? Math.max(0, Math.min(COOLDOWN_S, state.cooldown))
+      : 0
+    const lastPlay = cooldown > 0 ? now - (COOLDOWN_S - cooldown) : -Infinity
+    let s = this.persons.get(person)
+    if (!s) {
+      s = { firstSeen: now, lastSeen: now, clearSince: now, lastPlay, played: Boolean(state.played), stopped: Boolean(state.stopped), breaks: state.breaks ?? 0, allowed: allows }
+      this.persons.set(person, s)
+    } else {
+      s.stopped = Boolean(state.stopped)
+      s.played = Boolean(state.played)
+      s.breaks = state.breaks ?? 0
+      s.lastPlay = lastPlay
+    }
+    if (s.stopped && this.play?.person === person) this.end(false, false)
+  }
+
+  /** World rebuilt: drop any grab under way without forgetting who said stop or their cooldown (#978). */
+  resetWorld(): void {
+    if (this.play) this.end(false)
+    this.readyScratch.length = 0
   }
 
   /** The person left, or the game changed: drop everything on them. */
@@ -193,14 +245,14 @@ export class PlayDirector {
   }
 
   dispose(): void {
-    if (this.play) this.end(false)
+    if (this.play) this.end(false, false)
     this.persons.clear()
     this.readyScratch.length = 0
   }
 
   private eligible(p: PlayPerson, now: number): boolean {
     const s = this.persons.get(p.id)!
-    if (s.stopped || !p.allows || p.busy) return false
+    if (s.stopped || !p.allows || p.busy || p.unavailable) return false
     if (now - s.firstSeen < NEW_FOR_S || now - s.clearSince < CLEAR_FOR_S || now - s.lastPlay < COOLDOWN_S) return false
     const bots = this.hooks.bots()
     for (let i = 0; i < bots.length; i++) {
@@ -230,14 +282,15 @@ export class PlayDirector {
     if (!tugs.size) return
     s.played = true; s.lastPlay = now
     this.play = { person: p.id, tugs, started: now, attachedAt: -Infinity, pin, announcer: crew[0].id }
+    this.emitState(p.id, now)
   }
 
   private tend(now: number, people: readonly PlayPerson[]): void {
     const play = this.play!
     let person: PlayPerson | undefined
     for (let i = 0; i < people.length; i++) if (people[i].id === play.person) { person = people[i]; break }
-    // Gone, or the game changed, or the room turned play off: let go at once, without a word.
-    if (!person || !this.hooks.explore() || !botsPlay.value) { this.end(false); return }
+    // Gone, opted out, paused or in liquid, mode changed, or the room turned play off: let go at once, without a word (#979).
+    if (!person || !person.allows || person.unavailable || !this.hooks.explore() || !botsPlay.value) { this.end(false); return }
     if (play.attachedAt === -Infinity) {
       for (const b of play.tugs.keys()) {
         if (this.hooks.attached(b, play.person)) { play.attachedAt = now; break }
@@ -248,23 +301,28 @@ export class PlayDirector {
     for (const t of play.tugs.values()) {
       if (!t.finished) { done = false; break }
     }
-    if (done || now - play.attachedAt >= hold || (play.attachedAt === -Infinity && now - play.started > REACH_S)) this.end(play.attachedAt !== -Infinity)
+    const timedOut = play.attachedAt === -Infinity
+      ? now - play.started > REACH_S
+      : now - play.attachedAt >= hold
+    if (done || timedOut) this.end(play.attachedAt !== -Infinity)
     this.persons.get(play.person)!.lastPlay = now
   }
 
-  private end(cheerfully: boolean): void {
+  private end(cheerfully: boolean, notify = true): void {
     const play = this.play
     if (!play) return
     this.play = null
     for (const tug of play.tugs.values()) tug.cancel()
     if (cheerfully) this.hooks.say(play.announcer, END[Math.floor(this.random() * END.length)])
+    if (notify) this.emitState(play.person, this.hooks.now())
   }
 
   private stop(person: number, answer: boolean): void {
     const s = this.persons.get(person)!
     s.stopped = true
     const announcer = this.play?.person === person ? this.play.announcer : null
-    if (this.play?.person === person) this.end(false)
+    if (this.play?.person === person) this.end(false, false)
+    this.emitState(person, this.hooks.now())
     // Said kindly, once, and never mentioned again. Only when they were being played with: a
     // "stop" about something else needs no answer from us, but still ends play for them.
     if (answer) {
@@ -272,5 +330,19 @@ export class PlayDirector {
       const bot = announcer ?? this.hooks.bots()[0]?.id
       if (bot !== undefined) this.hooks.say(bot, ACK[Math.floor(this.random() * ACK.length)].replace('{name}', name), true)
     }
+  }
+
+  private emitState(person: number, now: number): void {
+    const onStateChange = this.hooks.onStateChange
+    if (!onStateChange) return
+    const s = this.persons.get(person)
+    if (!s) return
+    const cooldown = s.lastPlay > -Infinity ? Math.max(0, Math.round((COOLDOWN_S - (now - s.lastPlay)) * 10) / 10) : 0
+    onStateChange(person, {
+      ...(s.stopped ? { stopped: true } : {}),
+      ...(cooldown > 0 ? { cooldown } : {}),
+      ...(s.played ? { played: true } : {}),
+      ...(s.breaks > 0 ? { breaks: s.breaks } : {}),
+    })
   }
 }

@@ -3,6 +3,7 @@ import { BOT_ID_BASE } from '../../shared/protocol'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { faunaRange } from '../../shared/faunaParams'
 import { params, worldLavaAltitude } from '../../shared/params'
+import type { System } from '../../src/core/Game'
 import { initPhysics, RAPIER } from '../../src/core/physics'
 import { decodeCreatureEvent, encodeCreatureEvent, VISIT_FAR, type CreatureEvent } from '../../shared/creatureEvents'
 import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
@@ -15,8 +16,7 @@ import { forEachWildlife, forEachWildlifeNear, wildlifeCompanyAt, wildlifeSource
 import { createCast } from '../../src/world/creatures/cast'
 import { Arrival } from '../../src/world/creatures/arrival'
 import { mireHome, planMire } from '../../src/world/creatures/mireFauna/bank'
-import { mireSites } from '../../src/world/terrain/mireFlora/grove'
-import { bloomSites } from '../../src/world/terrain/starBloom/StarBlooms'
+import { mireBlooms, mirePlants } from '../../src/world/terrain/mireFlora/planting'
 import { createWaftStudy } from '../../src/world/creatures/waft'
 import { createBody } from '../../src/world/creatures/waft/body'
 import { domeHeight } from '../../src/world/creatures/waft/cap'
@@ -35,7 +35,7 @@ import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { sharedTerrain } from './sharedTerrain'
 
-const sites = [{ x: 0, z: 0, style: 0, species: 1, plants: [-3, 3].map((x, i) => ({
+const sites = [{ x: 0, z: 0, style: 0, species: 1, index: 0, plants: [-3, 3].map((x, i) => ({
   x, y: .2, z: 0, scale: .49, tone: .5, variant: i, yaw: .9,
 })) }]
 
@@ -264,7 +264,8 @@ it('keeps daylight between the hems while exchanging caps', () => {
 
 // The arrival bearing looks for the volcano and water even on this flat test ground.
 function flatMire(padX = 0) {
-  return { seed: 42, size: 1024, settings: { look: LOOK_MIRE }, roads: [],
+  return { seed: 42, size: 1024, cell: 4, resolution: 257, heights: new Float32Array(257 * 257).fill(.2), settings: { look: LOOK_MIRE }, roads: [],
+    trees: new Float32Array(0),
     layout: { spawns: [{ x: padX, z: 0 }], volcano: { x: 0, z: 400 } },
     lava: { lake: null, pools: [], rivers: [] } }
 }
@@ -274,7 +275,7 @@ it('chooses the garden at the base entrance when the old pad is on the other sid
   const data = { ...flatMire(450),
     spaceBases: [{ featured: { x: 0, z: 45, heading: 0, joined: true } }] }
   const grottos = [distant, sites[0]]
-  const ctx = { data, sampler: { data, heightAt: () => .2 }, liquidHeightAt: () => -.2,
+  const ctx = { data, sampler: { data, heightAt: () => .2, note() {} }, liquidHeightAt: () => -.2,
     game: { scene: new Scene(), camera: new PerspectiveCamera(), isPaused: false, add() {}, remove() {} },
     garden: { layout: () => grottos, tend() {}, lantern() {} },
   } as unknown as WorldFaunaContext
@@ -308,8 +309,8 @@ it.each([canonicalSeed('swamp'), 90210, 4242, 373048, 1, 7, 17, 31])('keeps ever
   ctx.grove = { waterAt: water, grottos: garden.layout() }
   const wild = () => ({
     mushrooms: garden.layout(),
-    plants: mireSites(sampler, water, garden.layout()),
-    blooms: bloomSites(sampler, water, garden.layout()),
+    ...mirePlants(sampler, water, garden.layout()),
+    blooms: mireBlooms(sampler, water, garden.layout()),
   })
   const before = structuredClone(wild())
   const alone = planMire({ ...ctx, garden: undefined, arrival: new Arrival(data, sampler, clear) })
@@ -321,6 +322,8 @@ it.each([canonicalSeed('swamp'), 90210, 4242, 373048, 1, 7, 17, 31])('keeps ever
     for (const p of [...before.plants, alone?.bank, alone?.lawn, alone?.rise]) {
       if (p) expect(home.free(p.x, p.z, 0)).toBe(false)
     }
+    // Its bed and the way in stay out from under the lobed plants' leaves (#568).
+    for (const p of before.lobes) expect(home.free(p.x + p.radius * .9, p.z, 0)).toBe(false)
     expect(wild()).toEqual(before)
     const site = resident.route?.site
     if (seed === canonicalSeed('swamp')) expect(site && !garden.layout().includes(site)).toBe(true)
@@ -398,6 +401,48 @@ it('plants the same seven caps after a slider settles as for a player joining th
   }
 })
 
+it('warms both body shaders on one hidden Waft and keeps both gardeners in the meeting view', () => {
+  const { ctx } = mireWorld(canonicalSeed('swamp'))
+  const systems: System[] = []
+  ctx.game.add = system => { systems.push(system); return system }
+  const cast = createCast(ctx)!
+  try {
+    const view = () => cast.whereabouts('waft', 42)!.about!().view!
+    const before = view()
+    const early = systems.flatMap(s => [...s.precompileLongestMeshes?.() ?? []])
+    const mantles = ctx.game.scene.getObjectsByProperty('name', 'Waft folded mantle')
+    const hands = ctx.game.scene.getObjectsByProperty('name', 'Waft eyes and hands')
+    expect(early[0]?.name).toBe('Waft folded mantle')
+    expect(early.filter(mesh => mantles.includes(mesh))).toHaveLength(1)
+    expect(early.filter(mesh => hands.includes(mesh))).toHaveLength(1)
+    expect(hands.map(mesh => mesh.visible)).toEqual([false, false])
+    expect(mantles.map(mesh => mesh.visible)).toEqual([false, false])
+    expect(view()).toEqual(before)
+
+    const { x, y, z } = before.eye
+    const group = systems.flatMap(s => [...s.farGroups?.() ?? []]).find(g => g.name === 'Waft gardeners')!
+    const distant = { x: x + ctx.data.size / 2, y, z }
+    ctx.game.camera.position.copy(distant)
+    expect(group.unseenFrom([distant])).toBe(true)
+    expect(group.unseenFrom([distant, { x: x + ctx.data.size, y, z }])).toBe(false)
+    ctx.game.camera.position.set(x, y, z)
+    expect(group.unseenFrom([distant])).toBe(false)
+    ctx.game.camera.position.copy(distant)
+    let ready!: () => void
+    const held = group.leave((_, done) => { ready = done; return () => {} })
+    for (const mantle of mantles) expect(held.some(mesh => mesh === mantle)).toBe(true)
+    expect(held.filter(mesh => mesh.name === 'Waft eyes and hands')).toHaveLength(2)
+    expect(held.filter(mesh => mesh.name === 'Waft ground light')).toHaveLength(2)
+    cast.living.find(one => one.family.id === 'waft')!.member.update(42)
+    expect(mantles.map(mesh => mesh.visible)).toEqual([false, false])
+    ready()
+    ctx.game.camera.position.set(x, y, z)
+    cast.living.find(one => one.family.id === 'waft')!.member.update(42)
+    expect(mantles.map(mesh => mesh.visible)).toEqual([true, true])
+    expect(hands.map(mesh => mesh.visible)).toEqual([true, true])
+  } finally { cast.dispose() }
+})
+
 it.each([canonicalSeed('swamp'), 90210, 4242])('locates both gardeners at the requested time before drawing seed %i', seed => {
   const { ctx, height, clearLayout } = mireWorld(seed)
   const cast = createCast(ctx)!
@@ -427,7 +472,7 @@ it('keeps the live pair on the wildlife list across the seam while out of sight 
   const game = { scene: new Scene(), camera: new PerspectiveCamera(), isPaused: false, add() {}, remove() {} }
   game.camera.position.z = 400
   let layout = sites
-  const ctx = { data, game, sampler: { data, heightAt: () => .2 }, liquidHeightAt: () => -.2,
+  const ctx = { data, game, sampler: { data, heightAt: () => .2, note() {} }, liquidHeightAt: () => -.2,
     garden: { layout: () => layout, tend() {}, lantern() {} },
   } as unknown as WorldFaunaContext
   const resident = createGardener(ctx)
@@ -486,7 +531,7 @@ it('keeps both pools of light above a crease in the drawn ground', () => {
   const ridge = (x: number, z: number) => .4 - Math.abs(x + z) * .08
   const resident = createGardener({
     data, game: { scene, camera: new PerspectiveCamera(), add() {}, remove() {} },
-    sampler: { data, heightAt: () => .2 }, liquidHeightAt: () => -.2,
+    sampler: { data, heightAt: () => .2, note() {} }, liquidHeightAt: () => -.2,
     drawnGround: { heightAt: ridge, patchAt: () => true },
     garden: { layout: () => sites, tend() {}, lantern() {} },
   } as unknown as WorldFaunaContext)
@@ -512,7 +557,7 @@ it('holds the pose and light through a pause, then removes the gardener with the
   const lights = [new Vector3(), new Vector3()]
   const data = flatMire()
   const ctx = { data,
-    game, sampler: { data, heightAt: () => .2 }, liquidHeightAt: () => -.2,
+    game, sampler: { data, heightAt: () => .2, note() {} }, liquidHeightAt: () => -.2,
     garden: { layout: () => sites, tend() {}, lantern(x: number, y: number, z: number, _strength: number, index: number) { lights[index].set(x, y, z) } },
   } as unknown as WorldFaunaContext
   const resident = createGardener(ctx)

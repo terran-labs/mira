@@ -17,6 +17,7 @@ import {
   isPublicBase, isPublicRoom, MAX_PUBLIC_ROOMS, OFF_CACHE_MS, PUBLIC_ROOM_HEADER, publicRooms, RESERVE_MS, RoomRegistry,
 } from '../../server/registry'
 import { roomName } from '../../server/util'
+import { roomTag } from '../../server/log'
 import * as entry from '../../server/worker'
 import worker, { forgetOverflowCache, RoomDO, roomNameFor } from '../../server/worker'
 import { CLOSE_BUSY, CLOSE_ROOM_UNAVAILABLE, MAX_ROOM_PLAYERS, PROTOCOL_VERSION } from '../../shared/protocol'
@@ -324,17 +325,24 @@ describe('public overflow in the Worker', () => {
     }
   })
 
-  it('runtime flag off (the default): lobby untouched, and the isolate stops asking for a while', async () => {
+  it('runtime flag starts ON by default on cold boot, and once killed off caches off for OFF_CACHE_MS', async () => {
     const { env, reached, calls } = environment('runtime')
+    for (let i = 0; i <= CAP; i++) await worker.fetch(join('room=lobby&assign=1'), env as never)
+    expect(reached.slice(0, CAP).every((r) => r.room === 'lobby' && !r.request.headers.has(PUBLIC_ROOM_HEADER))).toBe(true)
+    expect(reached[CAP].room).toBe('lobby#2')
+    expect(calls()).toBe(CAP + 1)
+    // Emergency kill switch turns overflow off and lets the isolate skip asking for OFF_CACHE_MS.
+    const offEnv = environment('runtime', registryObject(new Map<string, unknown>([['overflow', false]])))
+    forgetOverflowCache()
     const first = join('room=lobby&assign=1')
-    await worker.fetch(first, env as never)
-    expect(reached[0].room).toBe('lobby')
-    expect(reached[0].request.url).toBe(first.url)
-    expect(reached[0].request.headers.has(PUBLIC_ROOM_HEADER)).toBe(false)
-    expect(calls()).toBe(1)
-    for (let i = 0; i < 20; i++) await worker.fetch(join('room=lobby&assign=1'), env as never)
-    expect(calls()).toBe(1)
-    expect(reached.every((r) => r.room === 'lobby' && !r.request.headers.has(PUBLIC_ROOM_HEADER))).toBe(true)
+    await worker.fetch(first, offEnv.env as never)
+    expect(offEnv.reached[0].room).toBe('lobby')
+    expect(offEnv.reached[0].request.url).toBe(first.url)
+    expect(offEnv.reached[0].request.headers.has(PUBLIC_ROOM_HEADER)).toBe(false)
+    expect(offEnv.calls()).toBe(1)
+    for (let i = 0; i < 20; i++) await worker.fetch(join('room=lobby&assign=1'), offEnv.env as never)
+    expect(offEnv.calls()).toBe(1)
+    expect(offEnv.reached.every((r) => r.room === 'lobby' && !r.request.headers.has(PUBLIC_ROOM_HEADER))).toBe(true)
     expect(OFF_CACHE_MS).toBeGreaterThan(0)
   })
 
@@ -448,6 +456,32 @@ describe('public overflow in the Worker', () => {
     await worker.fetch(join('room=public-alpine%2302'), env as never)
     expect(reached.map(r => r.room)).toEqual(['public-alpine', 'public-alpine#834'])
     expect(closed.map(c => c.code)).toEqual([CLOSE_ROOM_UNAVAILABLE, CLOSE_ROOM_UNAVAILABLE])
+  })
+
+  it('distinguishes identical refusals with the room tag and both releases, without recording request text', async () => {
+    const closed = stubSockets()
+    const logs = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const registry = registryObject()
+    const { env } = environment('off', registry)
+    const made = 'public-alpine#1025~3dc0856d-e59d-4239-83c5-db296a418104'
+    const invalid = 'public-alpine#typed-address'
+    const idle = 'public-alpine#835'
+    const query = (name: string) => `room=${encodeURIComponent(name)}&claim=private-proof`
+    await worker.fetch(join(query(invalid) + '&rel=private-value'), env as never)
+    await worker.fetch(join(query(made) + '&rel=v26.12.2201'), env as never)
+    await worker.fetch(join(query(idle)), env as never)
+    await registry.fetch(join(query(made), { [PUBLIC_ROOM_HEADER]: made }))
+    const refused = logs.mock.calls.map(([line]) => JSON.parse(line)).filter(row => row.event === 'room_refused')
+    const expected = (room: string, reason: string, clientRelease = '26.12.2302') => ({
+      event: 'room_refused', room: roomTag(room), code: CLOSE_ROOM_UNAVAILABLE, reason, clientRelease, serverRelease: '26.12.2302',
+    })
+    expect(refused).toEqual([
+      expected(invalid, 'invalid_exact_address', '0.0.0'),
+      expected(made, 'created_world_not_found', '26.12.2201'),
+      expected(idle, 'numbered_room_inactive'),
+      expected(made, 'invalid_world_authorization'),
+    ])
+    expect(closed.map(c => c.code)).toEqual(refused.map(r => r.code))
   })
 
   it('refuses an exact overflow hello if the last player left in the meantime', () => {

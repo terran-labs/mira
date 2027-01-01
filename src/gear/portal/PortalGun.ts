@@ -18,6 +18,7 @@ import { params } from '../../../shared/params'
 import type { PortalWire } from '../../../shared/protocol'
 import { nearestImage, wrapCoord } from '../../../shared/wrap'
 import type { Game, System } from '../../core/Game'
+import { gearWaits } from '../../core/lateGear'
 import { retire } from '../../core/retire'
 import { GROUP_PROJECTILE, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { DISTURBANCE_LASER, emitDisturbance } from '../../world/disturbance'
@@ -100,6 +101,8 @@ const PORTAL_SPARK_SPEC: SparkSpec = {
   bounce: 0.35,
 }
 const SPARK_CAP = 128
+/** Seconds between two portals placed. */
+const PLACE_GAP = 0.16
 /** Seconds a portal takes to tear open. It carries a vehicle from its first frame, as it always has. */
 const OPEN_SECONDS = 0.38
 
@@ -145,6 +148,8 @@ export class PortalGun implements System {
   private readonly unparam: () => void
 
   private fireWas = false
+  /** Portals asked for while their shaders were still being built (#1477): placed as soon as they can be seen. */
+  private readonly kept = new Set<0 | 1>()
   private nextTouchSlot: 0 | 1 = 0
   private lastPlaceTime = -Infinity
   private cooldownUntil = -Infinity
@@ -186,10 +191,10 @@ export class PortalGun implements System {
       if (id === portalAllowed.def.id && !portalAllowed.value) this.clearAll()
       // Putting the tool away closes this player's own pair for everyone: they would have no way
       // left to close it (#1038). Other players' pairs stay.
-      if (id === gatewayGunOffered.def.id && !gatewayGunOffered.value) this.clearOwn()
+      if (id === gatewayGunOffered.def.id && !gatewayGunOffered.value && this.state !== 'idle') this.clearOwn()
     })
 
-    const unsubClear = game.input?.onClear?.(() => { this.fireWas = false })
+    const unsubClear = game.input?.onClear?.(() => { this.fireWas = false; this.kept.clear() })
     if (unsubClear) this.unbind.push(unsubClear)
 
     if (typeof window !== 'undefined') {
@@ -286,7 +291,8 @@ export class PortalGun implements System {
   /** Place Portal A (0) or B (1) along the current aim ray against GROUP_TERRAIN. */
   placeFromAim(slot: 0 | 1): boolean {
     if (!portalAllowed.value) return false
-    if (this.game.time - this.lastPlaceTime < 0.16) return false
+    if (gearWaits('portal', true)) { this.kept.add(slot); return false }
+    if (this.game.time - this.lastPlaceTime < PLACE_GAP) return false
     const vehicle = this.hooks.localVehicle()
     if (!vehicle || (typeof vehicle.body.isValid === 'function' && !vehicle.body.isValid())) return false
 
@@ -331,11 +337,9 @@ export class PortalGun implements System {
     return true
   }
 
-  /** Close the local player's portal pair and broadcast clear. */
+  /** Close the local player's portal pair and always notify the room so no peer keeps a stale pair (#987). */
   clearOwn(): void {
     const owner = this.hooks.self()
-    const pair = this.pairs.get(owner)
-    if (!pair || (!pair.a && !pair.b)) return
     this.forgetOwner(owner)
     this.nextTouchSlot = 0
     this.hooks.send?.({ slot: 'clear' })
@@ -397,6 +401,12 @@ export class PortalGun implements System {
     this.pairs.delete(owner)
   }
 
+  /** Forget vehicle crossing history across a same-world terrain rebuild so re-seating cannot cross a ring (#987). */
+  resetCrossingTracking(): void {
+    this.hasPrevPos = false
+    this.lastVehicleBody = -1
+  }
+
   /** Clear every portal in the room (world rebuild / seed switch / portal.allowed = false). */
   clearAll(): void {
     for (const owner of [...this.pairs.keys()]) this.forgetOwner(owner)
@@ -406,6 +416,7 @@ export class PortalGun implements System {
     this.hasPrevPos = false
     this.lastVehicleBody = -1
     this.lastPlaceTime = -Infinity
+    this.kept.clear()
     this.cooldownUntil = -Infinity
   }
 
@@ -420,6 +431,13 @@ export class PortalGun implements System {
   }
 
   fixedUpdate(_dt: number): void {
+    if (this.kept.size && !this.hooks.inHand()) this.kept.clear()
+    // One a time: two at once would be refused as a double press.
+    if (this.kept.size && this.game.time - this.lastPlaceTime >= PLACE_GAP && !gearWaits('portal', true)) {
+      const [slot] = this.kept
+      this.kept.delete(slot)
+      this.placeFromAim(slot)
+    }
     // Rising-edge primary click / L trigger when Portal Gun is held.
     const fire = this.hooks.inHand() && this.game.input.state.fire && !this.game.input.suspended && !this.game.input.typing
     if (fire && !this.fireWas && portalAllowed.value) {
@@ -664,6 +682,8 @@ export class PortalGun implements System {
       else pair.b = created
     }
     this.updatePairLinks(pair)
+    // Either end can be the exit. Start on placement, including a guest's first end.
+    this.hooks.terrain().preparePortalCave?.(pose.p[0], pose.p[1], pose.p[2])
     this.syncWorldTransforms()
 
     const vehicle = this.hooks.localVehicle()

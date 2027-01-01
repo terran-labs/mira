@@ -14,6 +14,7 @@
  */
 import { hash2, subSeed } from '../../terrain/noise'
 import { LEAD_KIND, leadEdgeAt, type LeadPlan } from '../../terrain/seaLeads'
+import type { Way } from '../ways'
 import type { PenguinPose } from './models/types'
 import { PENGUIN_GAP, PENGUIN_WALK, type IceWorld, type PenguinMember } from './plan'
 import { penguinBank, type IceBody } from './pose'
@@ -47,7 +48,16 @@ export interface LeadCrossing {
   sea: number
 }
 
+/** Whether a file may cross water of this kind (LEAD_KIND) and open radius, metres. No ice slab floats where one may (terrain/floes/mount.ts). */
+export const penguinsCross = (kind: number, open: number): boolean =>
+  open * 2 >= CROSS_MIN_OPEN && open * 2 <= CROSS_MAX_OPEN && kind !== LEAD_KIND.great && kind !== LEAD_KIND.basin
+
 const unit = (h: number): number => (h >>> 8) / 16777216
+
+/** Both homes and the walk to each edge: the ice a file needs clear on either side of its lead. */
+export function* crossingWays({ mx, mz, nx, nz, r }: Pick<LeadCrossing, 'mx' | 'mz' | 'nx' | 'nz' | 'r'>): Generator<Way> {
+  for (const side of [-1, 1]) for (let d = r + 1; d <= r + HOME_BACK + 2; d += 2) yield { x: mx + nx * d * side, z: mz + nz * d * side, radius: CROSS_ROOM }
+}
 
 /** Plan crossings for the world's leads, or none without any. */
 export function planLeadCrossings(world: IceWorld, leads: LeadPlan | null): LeadCrossing[] {
@@ -63,9 +73,8 @@ export function planLeadCrossings(world: IceWorld, leads: LeadPlan | null): Lead
   for (const c of order) {
     if (out.length >= LEAD_FILES) break
     const k = c * 5
-    const r = caps[k + 4], open = r - leads.shelf
-    if (open * 2 < CROSS_MIN_OPEN || open * 2 > CROSS_MAX_OPEN) continue
-    if (kindOf[c] === LEAD_KIND.great || kindOf[c] === LEAD_KIND.basin) continue
+    const r = caps[k + 4]
+    if (!penguinsCross(kindOf[c], r - leads.shelf)) continue
     const mx = (caps[k] + caps[k + 2]) / 2, mz = (caps[k + 1] + caps[k + 3]) / 2
     let ux = caps[k + 2] - caps[k], uz = caps[k + 3] - caps[k + 1]
     const l = Math.sqrt(ux * ux + uz * uz)
@@ -73,9 +82,8 @@ export function planLeadCrossings(world: IceWorld, leads: LeadPlan | null): Lead
     const nx = -uz, nz = ux
     // Both homes and the walk to each edge on solid ice, clear of every lead (this one included).
     let ok = true
-    for (const side of [-1, 1]) for (let d = r + 1; d <= r + HOME_BACK + 2 && ok; d += 2) {
-      const x = mx + nx * d * side, z = mz + nz * d * side
-      if (!(leadEdgeAt(leads, x, z) > 0.5) || (world.clear && !world.clear(x, z, CROSS_ROOM)) || world.ground(x, z) > world.ice + 0.5) ok = false
+    for (const { x, z, radius } of crossingWays({ mx, mz, nx, nz, r })) {
+      if (!(leadEdgeAt(leads, x, z) > 0.5) || (world.clear && !world.clear(x, z, radius)) || world.ground(x, z) > world.ice + 0.5) { ok = false; break }
     }
     if (!ok || out.some(o => (o.mx - mx) ** 2 + (o.mz - mz) ** 2 < 100 * 100)) continue
     const count = 5 + (hash2(c, 4, seed) % 4)
@@ -230,8 +238,10 @@ export function crossingPenguinAt(cr: LeadCrossing, m: number, world: IceWorld, 
   if (body.act === 'mill') {
     // Turning round over two seconds to face the lead again, then preening, the odd head-up call.
     const arrive = (homeD - (cr.r + 1.2) + (cr.members[cr.members.length - 1].gap - member.gap)) / PENGUIN_WALK
-    body.yaw = turnTo(yawOf(nx, nz), yawOf(-nx, -nz), ease((w - arrive) / 2))
-    const preen = Math.max(0, Math.sin(t * 0.21 + member.phase))
+    // It stops preening before it sets off again: both begin and end at the pose it walks in (#1148).
+    const settled = ease((w - arrive) / 2), off = ease((w - (cr.walkOff + cr.mill - 2)) / 2)
+    body.yaw = turnTo(yawOf(nx, nz), yawOf(-nx, -nz), settled)
+    const preen = Math.max(0, Math.sin(t * 0.21 + member.phase)) * settled * (1 - off)
     pose.headPitch = 0.6 * preen * preen
     pose.headYaw = 0.9 * Math.sin(t * 0.33 + member.phase) * preen
   }

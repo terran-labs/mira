@@ -8,14 +8,17 @@
  * rims, canyon/mesa talus aprons, and clustered rocky plains, leaving open aeolian megaripple
  * corridors and strictly clearing roads, pads, monuments, arches, caves, and caverns.
  */
+import { clearsWater } from './rockWater'
 import { wrapCoord } from '../../../shared/wrap'
 import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
-import { LOOK_MARS } from './marsRegolith'
+import { laidOnce, madeGround, settled } from './madeGround'
 import { fbm, hash2, subSeed } from './noise'
 import { PAD_SURFACE_RADIUS, ROAD_FLAT_HALF } from './roadConstants'
-import type { HeightSampler } from './sampler'
+import { baselineTerrainOf } from './roads'
+import { HeightSampler } from './sampler'
 import { SceneryOccupancy, structuralOccupancy } from './sceneryOccupancy'
+import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 
 export interface MarsRock {
   x: number
@@ -69,12 +72,47 @@ function gridIndex(data: TerrainData, x: number, z: number): number {
   return iz * n + ix
 }
 
+function filterMarsRocksForFinalRoads(
+  data: TerrainData,
+  sampler: HeightSampler,
+  rocks: MarsRock[],
+): MarsRock[] {
+  return rocks.filter(r => {
+    if (data.roadDist[gridIndex(data, r.x, r.z)] < MARS_ROCK_ROAD_CLEAR + r.radius) return false
+    const hNow = sampler.heightAt(r.x, r.z)
+    if (r.y + r.sy * 0.92 < hNow + 0.06) return false
+    const minFootNow = Math.min(
+      hNow,
+      sampler.heightAt(r.x + r.radius, r.z),
+      sampler.heightAt(r.x - r.radius, r.z),
+      sampler.heightAt(r.x, r.z + r.radius),
+      sampler.heightAt(r.x, r.z - r.radius),
+    )
+    if (r.y - MARS_ROCK_SKIRT_DEPTH * r.sy >= minFootNow) return false
+    return true
+  })
+}
+
+/** A Mars world's loose rocks, on its ground as it now is (madeGround.ts). `unfiltered` keeps those a finished road runs into. */
+export function plantMarsRocks(data: TerrainData, now: HeightSampler, options?: { unfiltered?: boolean }): MarsRock[] {
+  const laid = laidOnce(now, options?.unfiltered ? 'mars rocks, all' : 'mars rocks', () => layMarsRocks(data.made ?? data, madeGround(now), options))
+  return settled(now, 'mars rocks', laid, MARS_ROCK_ROAD_CLEAR)
+}
+
 /**
  * Plant all fractured dark basaltic float rocks and crater boulders for a Mars world.
  * Returns an empty array for any non-Mars planet (`look !== 9`).
  */
-export function plantMarsRocks(data: TerrainData, sampler: HeightSampler): MarsRock[] {
-  if (Math.round(data.settings.look) !== LOOK_MARS) return []
+function layMarsRocks(
+  data: TerrainData,
+  sampler: HeightSampler,
+  options?: { unfiltered?: boolean },
+): MarsRock[] {
+  if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'geology:mars-rocks')) return []
+  if (data.marsRocks) {
+    if (options?.unfiltered || !baselineTerrainOf(data)?.roadDist) return data.marsRocks
+    return filterMarsRocksForFinalRoads(data, sampler, data.marsRocks)
+  }
 
   const worldSize = data.size
   const half = worldSize * 0.5
@@ -83,7 +121,17 @@ export function plantMarsRocks(data: TerrainData, sampler: HeightSampler): MarsR
   const seed = subSeed(data.seed, 486)
   const fieldSeed = subSeed(data.seed, 487)
 
-  const occupancy = structuralOccupancy(data)
+  // Place rocks against the pre-finalization road/terrain snapshot so saved Mars worlds
+  // keep every rock at its exact saved position, rotation, and size; then filter out only
+  // rocks that would stand on a newly connected road (#1325, #830).
+  const baseline = baselineTerrainOf(data)
+  const baseRoadDist = baseline?.roadDist ?? data.roadDist
+  const placeData = baseline?.heights
+    ? { ...data, heights: baseline.heights, roadDist: baseRoadDist }
+    : data
+  const placeSampler = baseline?.heights ? new HeightSampler(placeData) : sampler
+
+  const occupancy = structuralOccupancy(placeData)
   const solidOccupancy = new SceneryOccupancy(worldSize)
   const spawns = data.layout.spawns
   const padClearSq = MARS_ROCK_PAD_CLEAR * MARS_ROCK_PAD_CLEAR
@@ -105,7 +153,7 @@ export function plantMarsRocks(data: TerrainData, sampler: HeightSampler): MarsR
       if (dx * dx + dz * dz < minR * minR) return false
     }
     const gi = gridIndex(data, x, z)
-    if (data.roadDist[gi] < MARS_ROCK_ROAD_CLEAR + radius) return false
+    if (baseRoadDist[gi] < MARS_ROCK_ROAD_CLEAR + radius) return false
     if (nearCavern(data, x, z, CAVERN_CLEAR + radius)) return false
     for (let i = 0; i < caves.length; i++) {
       const c = caves[i]
@@ -130,19 +178,19 @@ export function plantMarsRocks(data: TerrainData, sampler: HeightSampler): MarsR
   ): boolean => {
     if (out.length >= MARS_ROCK_MAX_COUNT) return false
     const radius = Math.max(sx, sz) * 0.88
-    if (!isClear(x, z, radius)) return false
+    if (!isClear(x, z, radius) || !clearsWater(data, x, z, 1.4 * Math.max(sx, sy, sz))) return false
 
-    const hC = sampler.heightAndNormalAt(x, z, normal)
+    const hC = placeSampler.heightAndNormalAt(x, z, normal)
     if (!Number.isFinite(hC) || hC < 1.5) return false
     const slope = 1 - normal.y
     if (slope > MAX_SLOPE) return false
 
     // Sample 4 perimeter corners so the rock's base seats strictly below the lowest ground point
     // underneath its footprint (guarantees zero floating rocks even on steep talus slopes).
-    const hN = sampler.heightAt(x, z - radius)
-    const hS = sampler.heightAt(x, z + radius)
-    const hE = sampler.heightAt(x + radius, z)
-    const hW = sampler.heightAt(x - radius, z)
+    const hN = placeSampler.heightAt(x, z - radius)
+    const hS = placeSampler.heightAt(x, z + radius)
+    const hE = placeSampler.heightAt(x + radius, z)
+    const hW = placeSampler.heightAt(x - radius, z)
     const footMinY = Math.min(hC, hN, hS, hE, hW)
     const embed = Math.max(0.08, sy * 0.24)
     const y = footMinY - embed
@@ -192,15 +240,15 @@ export function plantMarsRocks(data: TerrainData, sampler: HeightSampler): MarsR
       }
       if (nearPad) continue
 
-      const hC = sampler.heightAndNormalAt(x, z, normal)
+      const hC = placeSampler.heightAndNormalAt(x, z, normal)
       if (hC < 2) continue
       const slope = 1 - normal.y
       if (slope > MAX_SLOPE) continue
 
       // Local curvature: positive on crater ejecta rims and sharp ridges.
       const hAvg = 0.25 * (
-        sampler.heightAt(x + 10, z) + sampler.heightAt(x - 10, z)
-        + sampler.heightAt(x, z + 10) + sampler.heightAt(x, z - 10)
+        placeSampler.heightAt(x + 10, z) + placeSampler.heightAt(x - 10, z)
+        + placeSampler.heightAt(x, z + 10) + placeSampler.heightAt(x, z - 10)
       )
       const curv = hC - hAvg
       const gi = gridIndex(data, x, z)
@@ -278,5 +326,8 @@ export function plantMarsRocks(data: TerrainData, sampler: HeightSampler): MarsR
     }
   }
 
+  if (baseline?.roadDist && !options?.unfiltered) {
+    return filterMarsRocksForFinalRoads(data, sampler, out)
+  }
   return out
 }

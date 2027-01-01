@@ -193,9 +193,9 @@ describe('opt-in leanFog tiers in Underwater fogNode (#151)', () => {
       expect(fullPhysF16.fragment).toContain('aerialLightF16')
 
       // 'underwater' and 'vehicle' keep underwater seabed caustics + Beer-Lambert extinction; 'fx' omits caustics.
-      expect(underF16.fragment).toContain('applyCausticF16')
-      expect(vehF16.fragment).toContain('applyCausticF16')
-      expect(fxF16.fragment).not.toContain('applyCausticF16')
+      expect(underF16.fragment).toContain('causticPatternWaves')
+      expect(vehF16.fragment).toContain('causticPatternWaves')
+      expect(fxF16.fragment).not.toContain('causticPatternWaves')
       expect(underF16.fragment.length).toBeGreaterThan(fxF16.fragment.length)
 
       // On dry worlds every tag takes the same air as the untagged material, read from the volume.
@@ -289,7 +289,7 @@ describe('opt-in leanFog tiers in Underwater fogNode (#151)', () => {
           expect(shaderScopeErrors(shader.vertex, shader.fragment, 'wgsl'), label).toEqual([])
           // Cave walls keep the per-pixel air; a monument reads the air volume (#771).
           expect(shader.usesFogBankMap, label).toBe(label === 'cave-rock')
-          expect(shader.fragment).toContain('applyCausticF16')
+          expect(shader.fragment).toContain('causticPatternWaves')
         }
       } finally {
         caveGeo.dispose()

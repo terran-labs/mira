@@ -18,6 +18,7 @@
  * ground, so nothing floats or is buried on a slope and the ground stays the only floor.
  */
 import type { MonumentPlacement } from './monumentLayout'
+import { drain, type SliceStep } from '../../core/sliced'
 import { rng } from './noise'
 import { paletteFor } from './palettes'
 
@@ -33,9 +34,10 @@ export type Profile = readonly (readonly [number, number])[]
 export interface Frame { o: V3; u: V3; v: V3 }
 /**
  * Colour (linear), glow 0..1 (accent emissive inlay), gloss 0..1 (polished obsidian) and
- * course 0..1 (hairline masonry joints, drawn by the material).
+ * course 0..1 (hairline masonry joints) or GLACIAL_ICE (frozen layers instead of masonry).
  */
 export interface Paint { c: RGB; glow?: number; gloss?: number; course?: number }
+export const GLACIAL_ICE = 2
 /**
  * Paint for profile edge `edge` at `t` (0 at the first frame, 1 at the last) on segment `seg`
  * of the sweep. A paint that reads only `seg` is crisp along the sweep; one that reads `t`
@@ -68,6 +70,9 @@ export interface MonumentCollider {
   q?: readonly [number, number, number, number]
   points?: Float32Array
   indices?: Uint32Array
+  /** Optional surface friction override (defaults to 0.8 stone in MonumentSystem; low values keep glancing rails slick). */
+  friction?: number
+  rampDeck?: boolean
 }
 
 /** Drawn geometry as indexed flat arrays: three floats a vertex, positions in placement metres. */
@@ -582,7 +587,7 @@ export class ShapeBuilder {
    * `fromIdx`, for non-convex fluted sweeps or dense repeating crowns where individual hulls
    * would bridge concave valleys or multiply collider counts (#491).
    */
-  solidMesh(fromIdx: number): this {
+  solidMesh(fromIdx: number, surface?: Pick<MonumentCollider, 'friction' | 'rampDeck'>): this {
     const end = this.idx.length
     const count = end - fromIdx
     if (count < 3) return this
@@ -636,6 +641,7 @@ export class ShapeBuilder {
       h: [1, 1, 1],
       points: verts.slice(0, unique * 3),
       indices: triIdx,
+      ...surface,
     })
     return this
   }
@@ -788,7 +794,8 @@ export function collarY(ground: GroundFn, x: number, z: number, sampleRadius = 2
  */
 export const MONUMENT_PAVING_RADIUS: readonly number[] = [14, 13.9, 13.5, 13, 14, 13.5, 14.2, 13.2, 12.9, 12.9]
 
-type Design = (b: ShapeBuilder, C: Colours, ground: GroundFn, seed: number, R: number) => void
+/** Draws in pieces: a pause after each part that costs something. */
+type Design = (b: ShapeBuilder, C: Colours, ground: GroundFn, seed: number, R: number) => Generator<SliceStep, void>
 
 /**
  * 0 Volcanic, the Cleft: one dark monolith, cut once obliquely across its top and then split
@@ -796,13 +803,14 @@ type Design = (b: ShapeBuilder, C: Colours, ground: GroundFn, seed: number, R: n
  * seed sets the width of the cleft, the slant of the cut, how unequal the halves are, the
  * steps at their feet and the rhythm of the ember.
  */
-const cleft: Design = (b, C, ground, seed, R) => {
+const cleft: Design = function* (b, C, ground, seed, R) {
   const d = dice(seed)
   const gap = d.f(2.2, 3), D = d.f(4.2, 5.4), crown = d.f(33, 42)
   const acrossSlope = d.sign() * d.f(0.3, 0.7), depthSlope = d.f(-0.4, 0.15)
   const thick = [d.f(2.5, 3.5), d.f(2.5, 3.5)], outer = [d.f(0.25, 0.5), d.f(0.25, 0.5)]
   const tiers = d.i(1, 3), dash = d.f(2.2, 6), duty = d.f(0.5, 0.82)
   b.drape(R, 11.9, ground, C.paving, C.rim, C.inlay)
+  yield
   const yl = crown - 11, levels = 40, topT = 0.68, topD = 0.74
   for (const side of [-1, 1]) {
     const T = thick[side < 0 ? 0 : 1], of = outer[side < 0 ? 0 : 1], inset = 0.4 * T
@@ -835,7 +843,9 @@ const cleft: Design = (b, C, ground, seed, R) => {
     }, { smoothAlong: true, capEnd: true })
     // Fitted hulls along the tapering slab plus one hull for the oblique sloped crown (#491).
     b.hulls(frames.slice(0, levels + 1), profile, -Infinity, 10)
+    yield
     b.hulls(frames.slice(levels), profile, -Infinity, 1)
+    yield
     // Outer buttress ribs flanking each monolith slab for heavy basalt silhouette depth.
     for (const zs of [-1, 1]) {
       const bz = zs * D * 0.54
@@ -846,6 +856,7 @@ const cleft: Design = (b, C, ground, seed, R) => {
       const ribProf = bar(0.45, 0.62, 0.12, 0.06)
       b.sweep(rib, ribProf, e => (BAR_CHAMFERS.has(e) ? { c: C.obsidian, gloss: 0.8 } : { c: mixc(C.body, C.pale, 0.08), gloss: 0.18, course: 1 }), { capEnd: true })
       b.hulls(rib, ribProf, -Infinity)
+      yield
     }
     // Steps at the foot, set back from the cleft and rooted beneath local terrain.
     const steps: Frame[] = []
@@ -871,6 +882,7 @@ const cleft: Design = (b, C, ground, seed, R) => {
     const beamProf = bar(1, 1, 0.2, 0.08)
     b.sweep(beam, beamProf, e => (e === 3 || e === 9 ? { c: C.inlay, glow: 0.85, gloss: 0.4 } : { c: C.obsidian, gloss: 0.75, course: 0.5 }))
     b.hulls(beam, beamProf, -Infinity)
+    yield
   }
 }
 
@@ -880,12 +892,13 @@ const cleft: Design = (b, C, ground, seed, R) => {
  * neither horn nor belly cuts into a dune. The seed sets the blade's inclination, the bowl's
  * sweep and graduations, and the fin behind the upright.
  */
-const gnomon: Design = (b, C, ground, seed, R) => {
+const gnomon: Design = function* (b, C, ground, seed, R) {
   const d = dice(seed)
   const foot: V3 = [0, 0, -d.f(9.5, 11)], apex: V3 = [0, d.f(23, 30), d.f(7, 9)]
   const sweepAngle = rad(d.f(68, 104)), Rb = d.f(8.8, 10.2), notches = d.i(9, 25)
   const finShare = d.f(0.3, 0.7), finReach = d.f(1.4, 3.2)
   b.drape(R, 11.6, ground, C.paving, C.rim, C.inlay)
+  yield
   const X: V3 = [1, 0, 0]
   const along = unit(sub(apex, foot))
   /** Up and out of the blade's back, in its own plane. */
@@ -901,6 +914,7 @@ const gnomon: Design = (b, C, ground, seed, R) => {
     return { c: C.pale, gloss: 0.1, course: 1 }
   })
   b.hulls(blade, bladeProf, -Infinity)
+  yield
 
   // Stepped stone socket pedestal grounding the upright pier on slopes.
   const pedTop = Math.max(1.2, collarY(ground, 0, apex[2], 2.2) + 0.85)
@@ -912,6 +926,7 @@ const gnomon: Design = (b, C, ground, seed, R) => {
   const pedProf = polygon(8)
   b.sweep(ped, pedProf, () => ({ c: mixc(C.pale, C.body, 0.42), gloss: 0.12, course: 0.8 }), { capEnd: true })
   b.hulls(ped, pedProf, -Infinity)
+  yield
 
   // Solar sighting halo crowning the blade apex.
   const haloR = d.f(1.5, 2.05)
@@ -923,6 +938,7 @@ const gnomon: Design = (b, C, ground, seed, R) => {
   const haloProf = polygon(6)
   b.sweep(haloFrames, haloProf, e => (e % 2 === 0 ? { c: C.inlay, glow: 0.9, gloss: 0.4 } : { c: C.obsidian, gloss: 0.8 }), { smoothAlong: true })
   b.hulls(haloFrames, haloProf, -Infinity)
+  yield
 
   // The counter-fin: a thin buttress down the back of the upright, anchored below local ground.
   const finTop = apex[1] * finShare, reach = Math.min(finReach, 11.4 - apex[2] - ha)
@@ -931,6 +947,7 @@ const gnomon: Design = (b, C, ground, seed, R) => {
   const fin = [finDeep, 0, finTop].map(y => level(0, y, apex[2] + ha + finLength(y) / 2 - 0.1, 0.45, Math.max(0.02, finLength(y) / 2 + 0.1)))
   b.sweep(fin, SQUARE, () => ({ c: mixc(C.pale, C.body, 0.35), gloss: 0.15, course: 1 }), { capEnd: true })
   b.hulls(fin, SQUARE, -Infinity)
+  yield
 
   // The bowl: an arc about a point on the blade, in the plane square to it. On flat ground its
   // belly rests on the paving. On a slope the whole bowl slides up the blade until no part of
@@ -963,6 +980,20 @@ const gnomon: Design = (b, C, ground, seed, R) => {
     return { c: C.obsidian, gloss: BAR_CHAMFERS.has(e) ? 0.9 : 0.75 }
   }, { smoothAlong: true, capStart: true, capEnd: true })
   b.hulls(Array.from({ length: 29 }, (_, k) => frameAt(k / 28)), bowlProf, -Infinity)
+  yield
+}
+
+/** Frame of the Alpine Oculus at a fraction of one orbit. The section turns
+ * by an integer number of half turns, meeting itself below the paving. */
+export function oculusFrame(s: number, radius: number, cy: number, turns: number, lean: number): Frame {
+  const phi = -Math.PI / 2 + s * Math.PI * 2, twist = s * Math.PI * turns
+  const er: V3 = [Math.cos(phi), Math.sin(phi), 0], ez: V3 = [0, 0, 1]
+  const ct = Math.cos(twist), st = Math.sin(twist)
+  return {
+    o: aboutX([er[0] * radius, cy + er[1] * radius, 0], lean),
+    u: aboutX(add(mul(er, ct), mul(ez, st)), lean),
+    v: aboutX(add(mul(er, -st), mul(ez, ct)), lean),
+  }
 }
 
 /**
@@ -971,25 +1002,16 @@ const gnomon: Design = (b, C, ground, seed, R) => {
  * The seed sets the ring's radius, how many half turns the section makes and which way, the
  * depth of its chamfers, a slight lean and the width of the hairlines.
  */
-const oculus: Design = (b, C, ground, seed, R) => {
+const oculus: Design = function* (b, C, ground, seed, R) {
   const d = dice(seed)
   const radius = d.f(11.2, 14), turns = d.i(1, 3) * d.sign(), lean = rad(d.f(-7, 7)), sink = d.f(3.1, 3.7)
   const half = Math.min(d.f(1.15, 1.5), 1.15 + (radius - 11.2) * 0.14)
   const chamfer = half * d.f(0.18, 0.42), hair = d.f(0.07, 0.12)
   b.drape(R, 4.2, ground, C.paving, C.rim, C.inlay)
+  yield
   const cy = radius - sink
   const xEnter = Math.sqrt(Math.max(1, radius * radius - cy * cy))
-  const frameAt = (s: number): Frame => {
-    // Starts and ends at the buried foot of the ring, where the join cannot be seen.
-    const phi = -Math.PI / 2 + s * Math.PI * 2, twist = s * Math.PI * turns
-    const er: V3 = [Math.cos(phi), Math.sin(phi), 0], ez: V3 = [0, 0, 1]
-    const ct = Math.cos(twist), st = Math.sin(twist)
-    return {
-      o: aboutX([er[0] * radius, cy + er[1] * radius, 0], lean),
-      u: aboutX(add(mul(er, ct), mul(ez, st)), lean),
-      v: aboutX(add(mul(er, -st), mul(ez, ct)), lean),
-    }
-  }
+  const frameAt = (s: number): Frame => oculusFrame(s, radius, cy, turns, lean)
   const steps = 132
   b.sweep(Array.from({ length: steps + 1 }, (_, i) => frameAt(i / steps)), bar(half, half, chamfer, hair), e => {
     if (e === 3 || e === 9) return { c: C.inlay, glow: 1, gloss: 0.4 }
@@ -998,6 +1020,7 @@ const oculus: Design = (b, C, ground, seed, R) => {
   }, { smoothAlong: true })
   // Hulls of two sweep steps each keep chord sag under 2 cm around the curved twisted ring (#491).
   b.hulls(Array.from({ length: steps + 1 }, (_, i) => frameAt(i / steps)), bar(half, half, chamfer, hair), -Infinity, 2)
+  yield
   b.aperture = { c: aboutX([0, cy, 0], lean), u: [1, 0, 0], v: aboutX([0, 1, 0], lean), r: radius - half }
 
   // Dual granite anchor cradle piers clamping the ring sides well beneath sloped terrain.
@@ -1018,6 +1041,7 @@ const oculus: Design = (b, C, ground, seed, R) => {
     // Solid exactly where the pier is drawn: a box stood 20 cm inside its foot and 10 cm
     // proud of its top (#484).
     b.hulls(pier, bar(1, 1, 0.24, 0.07), -Infinity)
+    yield
   }
 }
 
@@ -1044,11 +1068,12 @@ function crestBar(hb: number, c: number, strips: readonly number[], g: number): 
  * The seed sets how many ribs there are, how high they arch for their span, how far they fan
  * apart and whether the crest runs as one line or two.
  */
-const tidalArch: Design = (b, C, ground, seed, R) => {
+const tidalArch: Design = function* (b, C, ground, seed, R) {
   const d = dice(seed)
   const ribs = d.i(2, 4), span = d.f(13, 17), H = clamp(span * d.f(0.72, 1.15), 11, 18)
   const flare = rad(d.f(6, 20)), split = d.f(0, 1) < 0.5, growth = d.f(-0.12, 0.14), spacing = d.f(2.8, 3.6)
   b.drape(R, 5.2, ground, C.paving, C.rim, C.inlay)
+  yield
   const { profile, glow, chamfer } = crestBar(0.75, 0.16, split ? [-0.36, 0.36] : [0], 0.1)
   const ax = span / 2 + 0.55, steps = 56
   const ribZ: number[] = []
@@ -1076,6 +1101,7 @@ const tidalArch: Design = (b, C, ground, seed, R) => {
       return { c: mixc(C.body, C.pale, 0.2 + 0.1 * Math.max(0, lift(t))), gloss: 0.2, course: 0.6 }
     }, { smoothAlong: true })
     b.hulls(ribFrames, profile, -Infinity, 3)
+    yield
 
     // Coastal abutment plinth sockets anchoring both feet on sloped shorelines.
     for (const side of [-1, 1]) {
@@ -1090,6 +1116,7 @@ const tidalArch: Design = (b, C, ground, seed, R) => {
       const abutProf = bar(1, 1, 0.22, 0.08)
       b.sweep(abut, abutProf, e => (e === 3 || e === 9 ? { c: C.inlay, glow: 0.65, gloss: 0.3 } : { c: mixc(C.body, C.pale, 0.16), gloss: 0.15, course: 0.8 }), { capEnd: true })
       b.hulls(abut, abutProf, -Infinity)
+      yield
     }
   }
   // Upper longitudinal tie-beams linking the arched ribs well above the drivable tideway.
@@ -1102,98 +1129,134 @@ const tidalArch: Design = (b, C, ground, seed, R) => {
       }
       b.sweep(link, SQUARE, e => (e === 0 || e === 2 ? { c: C.inlay, glow: 0.75, gloss: 0.35 } : { c: mixc(C.body, C.pale, 0.18), gloss: 0.2 }))
       b.hulls(link, SQUARE, -Infinity)
+      yield
     }
   }
 }
 
 /**
- * 4 Ice, the Spire: a pale fluted tusk on a stepped plinth, its flutes winding on the way to a
- * lit point. Beside it an arm of leaning crystal needles falls away in height like the
- * overtones of one note. The seed sets the flutes, their winding, how slender the tusk is,
- * the plinth's steps, and the needles' number, lean and orbit.
+ * 4 Ice, the Spire. A glacier cut across the grain, with six deep flutes opening into
+ * diamonds below the broken crown. Shorter columns break away at its corners. They all
+ * grow out of one basalt foot, leaving the outer dial clear to drive around.
  */
-const spire: Design = (b, C, ground, seed, R) => {
+const spire: Design = function* (b, C, ground, seed, R) {
   const d = dice(seed)
-  const flutes = d.i(5, 8) * 2, twist = d.sign() * d.f(1.2, 3.4), top = d.f(39, 47), r0 = d.f(2.4, 3.2)
-  const tiers = d.i(2, 4), count = d.i(5, 9), arms = count >= 6 && d.f(0, 1) < 0.5 ? 2 : 1
-  const step = d.f(0.42, 0.7) * d.sign(), tallest = d.f(11, 16), leanOut = Math.tan(rad(d.f(10, 24))), leanRound = Math.tan(rad(d.f(-14, 14)))
-  const start = d.f(0, Math.PI * 2)
-  b.drape(R, 11.9, ground, C.paving, C.rim, C.inlay)
-  const tierRadius = (k: number): number => r0 + 1 + 0.8 * (tiers - k)
-  const plinthDeep = anchorY(ground, 0, 0, tierRadius(0) + 1.2, 5.5)
-  const plinthLift = Math.max(0, collarY(ground, 0, 0, tierRadius(0)) + 0.3)
-  const plinthProf = polygon(flutes)
-  const plinth: [number, number][] = [[tierRadius(0) + 0.5, plinthDeep]]
-  for (let k = 0; k < tiers; k++) {
-    const r = tierRadius(k), y = plinthLift + 0.8 * (k + 1)
-    const botR = k === 0 ? tierRadius(0) + 0.5 : r + 0.3
-    const botY = k === 0 ? plinthDeep : y - 0.8
-    if (k > 0) plinth.push([r + 0.3, y - 0.8])
-    plinth.push([r + 0.2, y - 0.18], [r, y])
-    b.hulls([level(0, botY, 0, botR, botR), level(0, y - 0.18, 0, r + 0.2, r + 0.2), level(0, y, 0, r, r)], plinthProf, -Infinity)
-  }
-  b.sweep(plinth.map(([r, y]) => level(0, y, 0, r, r)), plinthProf, () => ({ c: mixc(C.paving, C.pale, 0.35), gloss: 0.06, course: 0.5 }), { capEnd: true })
+  const turn = d.f(-0.2, 0.2), cut = d.sign() * d.f(1.05, 1.55)
+  const height = d.f(39, 43), width = d.f(3.45, 3.85)
+  const basalt = mixc(C.obsidian, rgb(0x1e384c), 0.65), blue = rgb(0x13618a)
+  const ice = rgb(0x6edbed), frost = rgb(0xd9f6ff), snow = rgb(0xf1fbff)
+  const joint: Paint = { c: basalt, gloss: 0.38, course: 0.55 }
+  const rime: Paint = { c: snow, gloss: 0.09 }
+  b.drape(R, 11.9, ground, mixc(C.paving, blue, 0.18), C.rim, C.inlay)
+  yield
 
-  const taper = (t: number): number => (1 - t) * (1 + 0.4 * t)
-  /** A fluted taper to a point, leaning by `slope` metres a metre of height, lit near the tip. */
-  const tusk = (
-    foot: V3, slope: readonly [number, number], y0: number, y1: number,
-    base: number, sides: number, depth: number, turn0: number, turn: number, rings: number,
-  ): { frames: Frame[]; profile: Profile } => {
-    const frames: Frame[] = []
-    for (let i = 0; i <= rings; i++) {
-      const t = i / rings, y = y0 + (y1 - y0) * t, r = Math.max(0.002, base * taper(t))
-      frames.push(level(foot[0] + slope[0] * y, y, foot[2] + slope[1] * y, r, r, turn0 + t * turn))
+  // Bury the whole foot below the low side and bring its snow shelf above the high side.
+  const deep = anchorY(ground, 0, 0, 6.8)
+  const sill = clamp(collarY(ground, 0, 0, 6.8), 0, 4) + 1.55
+  const start = b.idx.length
+  const foot = [
+    [6.55, deep], [6.55, sill - 0.83], [6.34, sill - 0.58], [6.19, sill - 0.55],
+    [6.19, sill - 0.44], [6.32, sill - 0.4], [6.29, sill - 0.23], [5.93, sill],
+  ].map(([r, y]) => level(0, y, 0, r, r, turn))
+  b.sweep(foot, polygon(12), (_, t, seg) => {
+    if (seg === 3) return { c: C.inlay, glow: 0.34, gloss: 0.65 }
+    if (seg === 6 || t === 1) return rime
+    if (seg === 1 || seg === 5) return { c: mixc(blue, frost, 0.18), gloss: 0.55 }
+    return joint
+  }, { capStart: true, capEnd: true })
+
+  // One side of the hexagon, mirrored round the floor of a recessed frost seam.
+  // Varying its throat across sections makes a real lozenge with shadowed reveals.
+  const flute = (w: number): Profile => {
+    const half = [[-0.49, 0.98], [-0.43, 1.025], [-w - 0.08, 1], [-w, 0.875], [-w + 0.04, 0.855]]
+    const face = [...half, ...half.slice().reverse().map(([x, z]) => [-x, z])]
+    const section: [number, number][] = []
+    for (let i = 0; i < 6; i++) {
+      const a = -i * Math.PI / 3, c = Math.cos(a), s = Math.sin(a)
+      for (const [x, z] of face) section.push([x * c - z * s, x * s + z * c])
     }
-    const profile = polygon(sides * 2, depth)
-    b.sweep(frames, profile, (_e, t) => {
-      const lit = Math.max(0, (t - 0.86) / 0.14)
-      return { c: mixc(mixc(C.pale, C.body, 0.14 * (1 - t)), C.inlay, lit * 0.8), glow: lit, gloss: 0.1 + 0.4 * lit }
-    }, { smoothAlong: true })
-    return { frames, profile }
+    return section
   }
-  const base = plinthLift + 0.8 * tiers - 0.4
-  const tuskPos0 = b.idx.length
-  const mainTusk = tusk([0, 0, 0], [0, 0], base, top, r0, flutes, 0.76, 0, twist, 48)
-  // Exact fluted surface mesh plus solid inner core hulls so vehicles cannot tunnel inside (#491).
-  b.solidMesh(tuskPos0)
-  const coreProf = polygon(flutes)
-  b.hulls(mainTusk.frames.map(f => ({ o: f.o, u: mul(f.u, 0.73), v: mul(f.v, 0.73) })), coreProf, -Infinity, 12)
-
-  // Mid-spire crystalline collar band emphasizing vertical proportion against snow horizons.
-  const haloY = base + (top - base) * 0.54
-  const haloR = r0 * taper(0.54) * 1.48
-  const haloBand = [
-    level(0, haloY - 0.45, 0, haloR * 0.75, haloR * 0.75, twist * 0.54),
-    level(0, haloY, 0, haloR, haloR, twist * 0.54),
-    level(0, haloY + 0.5, 0, haloR * 0.75, haloR * 0.75, twist * 0.54),
+  // Height, apothem, half-width of the seam, dip of the bed, fraction of entrained frost.
+  // The last two beds share the same steep cleavage plane, with a bevel to catch the sun.
+  const beds = [
+    [sill - 0.7, width, 0.08, 0, 0], [sill + 0.42, width, 0.09, 0.07, 0.04],
+    [sill + 1.8, width * 0.96, 0.2, 0.09, 0.18], [sill + 3.5, width, 0.08, 0.12, 0.07],
+    [height * 0.32, width * 0.92, 0.062, 0.43, 0.46],
+    [height * 0.34, width * 0.92, 0.062, 0.43, 0.15],
+    [height * 0.49, width * 0.87, 0.07, -0.24, 0.52],
+    [height * 0.62, width * 0.91, 0.095, 0, 0.22],
+    [height * 0.72, width * 0.94, 0.295, 0, 0.62],
+    [height * 0.83, width * 0.9, 0.07, 0.21 * cut, 0.28],
+    [height - 2, width * 0.78, 0.064, cut, 0.78],
+    [height - 0.5, width * 0.78, 0.064, cut, 0.47],
+    [height, width * 0.72, 0.065, cut, 1],
   ]
-  const haloPos0 = b.idx.length
-  b.sweep(haloBand, polygon(flutes, 0.72), () => ({ c: mixc(C.pale, C.obsidian, 0.25), gloss: 0.35 }), { capStart: true, capEnd: true })
-  b.solidMesh(haloPos0)
+  const trunk = beds.map(([y, r, , dip]) => {
+    const f = level(0, y, 0, r, r, turn)
+    return { ...f, u: [f.u[0], dip * r, f.u[2]] as V3 }
+  })
+  const sections = beds.map(([, , w]) => flute(w))
+  yield
+  b.sweep(trunk, sections[0], (edge, t, seg) => {
+    if (edge < 0) return t === 1 ? rime : joint
+    const e = edge % 10, side = Math.floor(edge / 10)
+    const k = beds[Math.round(t * (beds.length - 1))][4]
+    if (seg === beds.length - 2) return rime
+    if (e === 3 || e === 5) return { c: C.inlay, glow: seg === 7 || seg === 8 ? 1 : 0.45, gloss: 0.7 }
+    if (e === 4) return { c: C.obsidian, gloss: 0.8 }
+    if (e === 2 || e === 6) return { c: mixc(basalt, blue, 0.25 + k * 0.6), gloss: 0.68 }
+    if (e === 9 || seg === 0) return joint
+    if (e === 0 || e === 8) return { c: mixc(ice, frost, k), gloss: 0.32, course: GLACIAL_ICE }
+    const shade = (e === 1 ? 0.15 : 0.35) + (side % 3) * 0.1
+    return { c: mixc(mixc(blue, ice, shade), frost, k * 0.88), gloss: 0.53 - k * 0.32, course: GLACIAL_ICE }
+  }, { sectionAt: i => sections[i], capStart: true, capEnd: true })
+  yield
 
-  const orbit = tierRadius(0) + d.f(1.2, 2)
-  for (let k = 0; k < count; k++) {
-    const arm = k % arms, n = Math.floor(k / arms)
-    const a = start + arm * Math.PI + n * step, r = orbit + (n * 1.6 * arms) / count, h = tallest / (1 + 0.38 * n)
-    const er: V3 = [Math.cos(a), 0, Math.sin(a)], et: V3 = [-Math.sin(a), 0, Math.cos(a)]
-    const out = leanOut * (1 + 0.12 * n), round = leanRound + 0.08 * n
-    const slope: [number, number] = [er[0] * out + et[0] * round, er[2] * out + et[2] * round]
-    const foot: V3 = [er[0] * r, 0, er[2] * r]
-    const needleDeep = anchorY(ground, foot[0], foot[2], 1.8, 5)
-    // Each needle anchors below its local terrain while preserving full trunk girth above ground.
-    const girth = 0.34 + h * 0.022, t0 = Math.min(0.85, -needleDeep / (h - needleDeep)), wide = girth / Math.max(0.15, taper(t0))
-    const needle = tusk(foot, slope, needleDeep, h, wide, 4, 0.72, a, 0.9, 14)
-    b.hulls(needle.frames, needle.profile, -Infinity, 2)
-    const colTop = Math.max(0.75, collarY(ground, foot[0], foot[2], 1.4) + 0.65)
-    const collar = [
-      level(foot[0], needleDeep, foot[2], girth * 1.4, girth * 1.4, a),
-      level(foot[0], colTop, foot[2], girth * 1.1, girth * 1.1, a),
+  // A shorter flanking prism on each corner. Their crowns split along inclined planes,
+  // leaving snow on the ledges and blue ice exposed beneath the white upper lip.
+  const shoulder: Profile = [
+    [-0.54, -1], [0.54, -1], [1, -0.31], [0.93, 0.58], [0.7, 0.9],
+    [0.13, 1], [-0.48, 0.92], [-0.91, 0.55], [-1, -0.38],
+  ]
+  const heights = [0.76, 0.32, 0.49, 0.63, 0.24, 0.42]
+  const offset = d.i(0, 5)
+  for (let i = 0; i < 6; i++) {
+    const a = turn + (i + 0.5) * Math.PI / 3
+    const h = sill + (height - sill) * (heights[(i + offset) % 6] + d.f(-0.045, 0.045))
+    const spread = d.f(0.6, 2.35), breadth = d.f(1.27, 1.73)
+    const slope = d.f(-0.68, 0.68), rake = d.f(0.68, 1.45)
+    const prism = (y: number, scale: number, dip: number): Frame => {
+      const r = width + 0.54 + spread * (y - sill) / (h - sill)
+      const f = level(-Math.sin(a) * r, y, Math.cos(a) * r, breadth * scale, 1.48 * scale, a)
+      return { o: f.o, u: [f.u[0], slope * dip * breadth * scale, f.u[2]], v: [f.v[0], -rake * dip * 1.48 * scale, f.v[2]] }
+    }
+    const band = sill + (h - sill) * 0.43
+    const frames = [
+      prism(sill - 0.8, 1, 0), prism(sill + 0.65, 1, 0.14),
+      prism(band - 0.48, 1.12, 0.65), prism(band - 0.19, 1.12, 0.65),
+      prism(band, 0.87, 0.65), prism(band + 0.36, 0.8, 0.65),
+      prism(h - 1.34, 0.92, 1), prism(h - 0.83, 0.91, 1),
+      prism(h - 0.25, 0.76, 1), prism(h, 0.6, 1),
     ]
-    b.sweep(collar, polygon(6), () => ({ c: mixc(C.paving, C.pale, 0.4), gloss: 0.14, course: 0.6 }), { capEnd: true })
-    // Collars are wider than the needles' colliders: solid where they are drawn (#484).
-    b.hulls(collar, polygon(6), -Infinity)
+    b.sweep(frames, shoulder, (e, t, seg) => {
+      if (seg === 8 || seg === 3 || t === 1) return rime
+      if (seg === 0 || e < 0 || e === 1 || e === 8) return joint
+      if (seg === 4) return joint
+      if (seg === 2 || seg === 7) return { c: mixc(blue, ice, 0.7), gloss: 0.54, glow: 0.035 }
+      const tint = e === 4 || e === 6 ? ice : blue
+      const pale = e === 3 || e === 6 ? 0.25 + t * 0.5 : seg === 6 ? 0.48 : 0
+      return { c: mixc(mixc(basalt, tint, 0.18 + 0.82 * t), frost, pale), gloss: 0.53 - pale * 0.4, course: GLACIAL_ICE }
+    }, { capStart: true, capEnd: true })
+    yield
   }
+
+  // Weld the drawn triangles, including every recess and cap. The two inscribed solids
+  // back the shell against tunnelling without bridging a flute or blocking the dial.
+  b.solidMesh(start)
+  yield
+  b.cyl(0, 0, deep, sill, 5.68)
+  b.cyl(0, 0, sill, height - 5, width * 0.64)
 }
 
 /**
@@ -1207,15 +1270,16 @@ const spire: Design = (b, C, ground, seed, R) => {
  * plus outer crystal buttresses, every blade grounded inside its own basalt socket collar and
  * crowning a suspended faceted hearth prism over a wide drivable nave.
  */
-const shardCrown: Design = (b, C, ground, seed, R) => {
+const shardCrown: Design = function* (b, C, ground, seed, R) {
   const d = dice(seed)
   const count = d.i(6, 9), heavy = d.sign(), x0 = d.f(7.0, 8.4), aperture = d.f(2.8, 4.8)
   const rows = [heavy < 0 ? Math.ceil(count / 2) : Math.floor(count / 2), heavy < 0 ? Math.floor(count / 2) : Math.ceil(count / 2)]
   const most = Math.max(rows[0], rows[1]), pitch = Math.min(d.f(4.0, 5.0), 12 / Math.max(1, most - 1))
   b.drape(R, 2.6, ground, C.paving, C.rim, C.inlay)
+  yield
   let maxSpireH = 24
 
-  const buildShard = (fx: number, fz: number, tipX: number, h: number, tipZ: number, side: number, huBase: number, hvBase: number) => {
+  const buildShard = function* (fx: number, fz: number, tipX: number, h: number, tipZ: number, side: number, huBase: number, hvBase: number) {
     const footDeep = anchorY(ground, fx, fz, 3.0, 6)
     const colTop = Math.max(1.2, collarY(ground, fx, fz, 2.2) + 1.1)
     const foot: V3 = [fx, 0, fz]
@@ -1234,6 +1298,7 @@ const shardCrown: Design = (b, C, ground, seed, R) => {
     // The cradle is wider than the shard's colliders: solid where it is drawn (#484).
     const cradleProf = bar(1, 1, 0.28, 0.06)
     b.hulls(cradle, cradleProf, -Infinity)
+    yield
     b.sweep(cradle, cradleProf, e => {
       if (e === 3 || e === 9) return { c: C.inlay, glow: 0.65, gloss: 0.4 }
       if (BAR_CHAMFERS.has(e)) return { c: C.obsidian, gloss: 0.85 }
@@ -1277,6 +1342,7 @@ const shardCrown: Design = (b, C, ground, seed, R) => {
     }, { capEnd: true })
     // Twisted shard quads curve slightly inward across their diagonals; a welded mesh matches every facet (#491).
     b.solidMesh(shardPos0)
+    yield
   }
 
   for (const side of [-1, 1]) {
@@ -1285,7 +1351,7 @@ const shardCrown: Design = (b, C, ground, seed, R) => {
       const h = d.f(23, 38)
       if (h > maxSpireH) maxSpireH = h
       const z = (i - (n - 1) / 2) * pitch + d.f(-0.45, 0.45)
-      buildShard(side * x0, z, side * (aperture / 2 + d.f(0, 0.9)), h, z + h * d.f(-0.11, 0.11), side, 1.5, Math.min(2.2, pitch * 0.42))
+      yield* buildShard(side * x0, z, side * (aperture / 2 + d.f(0, 0.9)), h, z + h * d.f(-0.11, 0.11), side, 1.5, Math.min(2.2, pitch * 0.42))
     }
     // Outer crystal buttresses framing each colonnade flank.
     const buttressN = d.i(2, 3)
@@ -1293,7 +1359,7 @@ const shardCrown: Design = (b, C, ground, seed, R) => {
       const bz = (j - (buttressN - 1) / 2) * 5.2 + d.f(-0.6, 0.6)
       const bx = side * (x0 + d.f(2.0, 3.0))
       const bh = d.f(11, 18.5)
-      buildShard(bx, bz, side * (x0 - d.f(0.4, 1.4)), bh, bz + d.f(-1.2, 1.2), side, 1.0, 1.28)
+      yield* buildShard(bx, bz, side * (x0 - d.f(0.4, 1.4)), bh, bz + d.f(-1.2, 1.2), side, 1.0, 1.28)
     }
   }
 
@@ -1314,6 +1380,7 @@ const shardCrown: Design = (b, C, ground, seed, R) => {
     return { c: mixc(C.obsidian, C.body, 0.15), gloss: 0.96 }
   }, { capStart: true, capEnd: true })
   b.hulls(prismFrames, prismProf, -Infinity, 4)
+  yield
 }
 
 /**
@@ -1322,12 +1389,13 @@ const shardCrown: Design = (b, C, ground, seed, R) => {
  * sets the width of the span, how the piers overhang, how many struts there are and how far
  * the keystone drops.
  */
-const keystoneSpan: Design = (b, C, ground, seed, R) => {
+const keystoneSpan: Design = function* (b, C, ground, seed, R) {
   const d = dice(seed)
   const span = d.f(10.5, 14.5), ha = d.f(1.5, 2), hb = d.f(2.6, 3.4), top = d.f(17, 23)
   const knee = top * d.f(0.4, 0.55), share = d.f(0.3, 0.7), struts = d.i(1, 3), drop = d.f(1.2, 3.6)
   const keyTop = d.f(3, 4.4), keyFoot = keyTop * d.f(0.45, 0.65), strutShare = d.f(0.7, 1), strutReach = d.f(2.6, 4.4)
   b.drape(R, 4.6, ground, C.paving, C.rim, C.inlay)
+  yield
   const x0 = span / 2 + ha, xk = keyTop * 0.375
   const Z: V3 = [0, 0, 1]
   for (const side of [-1, 1]) {
@@ -1347,6 +1415,7 @@ const keystoneSpan: Design = (b, C, ground, seed, R) => {
       return { c: mixc(C.body, C.pale, 0.26 + 0.08 * t), gloss: 0.14, course: 1 }
     }, { capEnd: true })
     b.hulls(pier, pierProf, -Infinity)
+    yield
 
     // Sandstone pier socket collar & capstone finial.
     const colTop = Math.max(1.1, collarY(ground, px, 0, 2.4) + 0.85)
@@ -1358,14 +1427,17 @@ const keystoneSpan: Design = (b, C, ground, seed, R) => {
     b.sweep(socket, socketProf, () => ({ c: mixc(C.body, C.paving, 0.4), gloss: 0.1, course: 1 }), { capEnd: true })
     // The socket is wider than the pier's colliders: solid where it is drawn (#484).
     b.hulls(socket, socketProf, -Infinity)
-    const finH = d.f(2.6, 4.4), finX = side * (x0 - (x0 - xk) * share * 0.55)
+    yield
+    // It grows out of the pier's leaning stretch, 0.55 of the way up it: begun level with the pier's head it hung in the air.
+    const finH = d.f(2.6, 4.4), finX = side * (x0 - (x0 - xk) * share * 0.55), finFoot = knee + (top * 0.8 - knee) * 0.55
     const finial = [
-      level(finX, top - 0.6, 0, ha * 0.62, hb * 0.58),
+      level(finX, finFoot, 0, ha * 0.62, hb * 0.58),
       level(finX, top + finH, 0, 0.16, 0.22),
     ]
     const finialProf = bar(1, 1, 0.24, 0.07)
     b.sweep(finial, finialProf, e => (e === 3 || e === 9 ? { c: C.inlay, glow: 0.75, gloss: 0.35 } : { c: mixc(C.body, C.pale, 0.3), gloss: 0.14, course: 1 }), { capEnd: true })
     b.hulls(finial, finialProf, -Infinity)
+    yield
 
     const footX = Math.min(x0 + ha + strutReach, 13.2), headY = knee * strutShare
     for (let j = 0; j < struts; j++) {
@@ -1378,6 +1450,7 @@ const keystoneSpan: Design = (b, C, ground, seed, R) => {
       const strutProf = bar(0.42, 0.5, 0.1, 0.05)
       b.sweep(strut, strutProf, e => (BAR_CHAMFERS.has(e) ? { c: C.obsidian, gloss: 0.6 } : { c: mixc(C.body, C.pale, 0.2), gloss: 0.14, course: 1 }))
       b.hulls(strut, strutProf, -Infinity)
+      yield
     }
   }
   // The keystone: a wedge, wider above, hung between the two pier heads.
@@ -1390,6 +1463,7 @@ const keystoneSpan: Design = (b, C, ground, seed, R) => {
     return { c: C.inlay, glow: 0.55, gloss: 0.5 }
   }, { capStart: true, capEnd: true })
   b.hulls(keyFrames, wedge, -Infinity)
+  yield
 }
 
 /**
@@ -1399,11 +1473,12 @@ const keystoneSpan: Design = (b, C, ground, seed, R) => {
  * many rings there are and how they tip, how fast they shrink, the needle's height and the
  * spacing of the graduations.
  */
-const astrolabe: Design = (b, C, ground, seed, R) => {
+const astrolabe: Design = function* (b, C, ground, seed, R) {
   const d = dice(seed)
   const rings = d.i(2, 3), radius = d.f(11.5, 13.5), ratio = d.f(0.74, 0.86), half = d.f(0.5, 0.72)
   const needle = d.f(6, 15), marks = [24, 36, 48, 60, 72][d.i(0, 4)], firstTip = d.sign()
   b.drape(R, 6, ground, C.paving, C.rim, C.inlay)
+  yield
   const cy = radius - 3.3
   const xEnter = Math.sqrt(Math.max(1, radius * radius - cy * cy))
   // The outer transit ring's opening; the tipped rings hang inside it.
@@ -1431,6 +1506,7 @@ const astrolabe: Design = (b, C, ground, seed, R) => {
       return { c: mixc(C.body, C.pale, k === 0 ? 0.4 : 0.68), gloss: 0.4 }
     }, { smoothAlong: true })
     b.solidMesh(ringPos0)
+    yield
     // The axle: a pin each side from this ring to the next one in.
     if (k + 1 < rings) {
       const pinProf = polygon(6)
@@ -1438,6 +1514,7 @@ const astrolabe: Design = (b, C, ground, seed, R) => {
         const pin = [r * ratio - 0.1, r + 0.1].map((x): Frame => ({ o: [side * x, cy, 0], u: [0, 0.22, 0], v: [0, 0, 0.22] }))
         b.sweep(pin, pinProf, () => ({ c: mixc(C.body, C.pale, 0.5), gloss: 0.5 }))
         b.hulls(pin, pinProf, -Infinity)
+        yield
       }
     }
   }
@@ -1453,6 +1530,7 @@ const astrolabe: Design = (b, C, ground, seed, R) => {
     const cradleProf = bar(1, 1, 0.24, 0.06)
     b.sweep(cradle, cradleProf, e => (BAR_CHAMFERS.has(e) ? { c: C.obsidian, gloss: 0.7 } : { c: mixc(C.body, C.pale, 0.45), gloss: 0.3 }), { capEnd: true })
     b.hulls(cradle, cradleProf, -Infinity)
+    yield
   }
   // The needle: a plumb pointer hanging inside the crown and a finial rising above it.
   const crownY = cy + radius, low = cy + radius * 0.35, tall = crownY + needle
@@ -1464,6 +1542,7 @@ const astrolabe: Design = (b, C, ground, seed, R) => {
     return { c: mixc(C.pale, C.inlay, lit * 0.8), glow: lit, gloss: 0.3 }
   })
   b.hulls(spineFrames, spineProf, -Infinity)
+  yield
   const bossY = crownY + needle * 0.25
   const bossFrames = [
     level(0, bossY - 1.1, 0, 0.06, 0.06),
@@ -1473,6 +1552,7 @@ const astrolabe: Design = (b, C, ground, seed, R) => {
   const bossProf = bar(1, 1, 0.26, 0.08)
   b.sweep(bossFrames, bossProf, e => (e === 3 || e === 9 ? { c: C.inlay, glow: 0.9, gloss: 0.5 } : { c: mixc(C.body, C.pale, 0.55), gloss: 0.45 }), { capStart: true, capEnd: true })
   b.hulls(bossFrames, bossProf, -Infinity, 2)
+  yield
 }
 
 /**
@@ -1481,12 +1561,13 @@ const astrolabe: Design = (b, C, ground, seed, R) => {
  * piers. Moss light climbs the piers' inner chamfers. The seed sets how many piers there are,
  * the camber of the crown, the spacing of its slots and how high the moss has grown.
  */
-const dolmen: Design = (b, C, ground, seed, R) => {
+const dolmen: Design = function* (b, C, ground, seed, R) {
   const d = dice(seed)
   const piers = d.i(3, 5), r0 = d.f(7.6, 8.8), tall = d.f(12, 16), bow = d.f(0.6, 1.6), rTop = d.f(5.6, 6.6)
   const camber = d.f(0.5, 1.6) * d.sign(), slats = d.i(9, 18) * 2, slot = d.f(0.25, 0.5), moss = d.f(0.35, 0.9)
   const start = d.f(0, Math.PI * 2), rIn = d.f(2.6, 3.6), rOut = Math.min(11.4, rTop + d.f(3.4, 4.8))
   b.drape(R, 10.6, ground, C.paving, C.rim, C.inlay)
+  yield
   const stone = mixc(C.body, C.pale, 0.2)
   for (let k = 0; k < piers; k++) {
     const a = start + (k / piers) * Math.PI * 2
@@ -1522,7 +1603,9 @@ const dolmen: Design = (b, C, ground, seed, R) => {
     }, { smoothAlong: true, capEnd: true })
     // Root segment (0..1) plus 8 curved arch spans (3 steps each) match the pier bow tightly (#491).
     b.hulls(pierFrames.slice(0, 2), pierProf, -Infinity, 1)
+    yield
     b.hulls(pierFrames.slice(1), pierProf, -Infinity, 3)
+    yield
 
     // Stepped mossy pedestal collar grounding each curved pier.
     const pedestal = [
@@ -1532,6 +1615,7 @@ const dolmen: Design = (b, C, ground, seed, R) => {
     const pedProf = bar(1, 1, 0.24, 0.06)
     // The pedestal is wider than the pier's colliders: solid where it is drawn (#484).
     b.hulls(pedestal, pedProf, -Infinity)
+    yield
     b.sweep(pedestal, pedProf, e => (e === 11 ? { c: C.inlay, glow: 0.75, gloss: 0.2 } : { c: mixc(stone, C.paving, 0.45), gloss: 0.08, course: 1 }), { capEnd: true })
   }
   // The ring beam the piers carry.
@@ -1547,6 +1631,7 @@ const dolmen: Design = (b, C, ground, seed, R) => {
     return { c: BAR_CHAMFERS.has(e) ? mixc(stone, C.obsidian, 0.5) : stone, gloss: 0.12 }
   }, { smoothAlong: true })
   b.hulls(ringFrames, ringProf, -Infinity, 2)
+  yield
   // The crown: slats laid out like spokes, each widening outwards so the slots stay even.
   const slatY = beamY + 0.5 + 0.3
   const rise = (r: number): number => camber * ((r - rTop) / (rOut - rTop)) ** 2
@@ -1566,17 +1651,19 @@ const dolmen: Design = (b, C, ground, seed, R) => {
     }, { capStart: true, capEnd: true })
   }
   b.solidMesh(slatsPos0)
+  yield
 }
 
 /**
  * 9 Ares IV: the Twin Pylons. Two tapering pylons of unequal height, one for each of its moonlets, leaning
  * toward one another across the paving, each with a vein of the sunset's blue climbing its inner face.
  */
-const twinPylons: Design = (b, C, ground, seed, R) => {
+const twinPylons: Design = function* (b, C, ground, seed, R) {
   const d = dice(seed)
   const start = d.f(0, Math.PI * 2), apart = d.f(4.2, 5.4), tallA = d.f(24, 29), tallB = tallA * d.f(0.58, 0.7)
   const lean = d.f(0.5, 1.2), vein = d.f(0.4, 0.85)
   b.drape(R, 10.6, ground, C.paving, C.rim, C.inlay)
+  yield
   const stone = mixc(C.body, C.pale, 0.15)
   for (const [k, tall] of [tallA, tallB].entries()) {
     const a = start + k * Math.PI
@@ -1594,6 +1681,7 @@ const twinPylons: Design = (b, C, ground, seed, R) => {
       return { c: mixc(stone, C.pale, 0.12 * t), gloss: 0.1, course: 1 }
     }, { smoothAlong: true, capEnd: true })
     b.hulls(frames, pylonProf, -Infinity, 2)
+    yield
   }
 }
 
@@ -1625,6 +1713,24 @@ export function resolveMonumentVariant(variant: number, kind: number): number {
   return v < 0 ? Math.max(0, Math.min(MONUMENT_VARIANT_COUNT - 1, Math.round(kind))) : v
 }
 
+/**
+ * The design that stands on a world in place of its own while the ring between worlds stands there
+ * too (`world.arch`, #993). Alpine's own is a ring, so the two would look alike and only one would
+ * lead anywhere. The owner, 25 December 2026: Alpine "should have a unique landmark", and of the
+ * three that no open world has, the Keystone Span.
+ */
+const BESIDE_THE_ARCH: Readonly<Record<number, number>> = { 2: 6 }
+
+/**
+ * `world.monumentVariant` for a world of `kind`, with its answer for a world that has the arch: a
+ * design asked for by number is drawn as asked, arch or not. Only the design changes. The place, the
+ * stone's colours and the chord stay the world's own (`MonumentPlacement.kind`).
+ */
+export function monumentVariantBeside(arch: boolean, variant: number, kind: number): number {
+  const v = clampMonumentVariant(variant)
+  return v < 0 && arch ? BESIDE_THE_ARCH[kind] ?? v : v
+}
+
 /** Shared biome-keyed stone/obsidian/inlay palette for monoliths and procedural architecture. */
 export function monumentColours(kind: number): Colours {
   const pal = paletteFor(kind)
@@ -1645,10 +1751,16 @@ export function monumentColours(kind: number): Colours {
  * paving can be draped over it; flat ground is assumed without it.
  */
 export function buildMonumentShape(m: MonumentPlacement, variant: number, ground: GroundFn = () => 0): MonumentShape {
+  return drain(buildMonumentShapeSteps(m, variant, ground))
+}
+
+/** `buildMonumentShape`, a piece at a time. */
+export function* buildMonumentShapeSteps(m: MonumentPlacement, variant: number, ground: GroundFn = () => 0): Generator<SliceStep, MonumentShape> {
   const C = monumentColours(m.kind)
   const b = new ShapeBuilder()
   const design = resolveMonumentVariant(variant, m.kind)
-  BUILDERS[design](b, C, ground, m.seed, MONUMENT_PAVING_RADIUS[design])
+  yield* BUILDERS[design](b, C, ground, m.seed, MONUMENT_PAVING_RADIUS[design])
+  yield
   const { stone, paving } = b.meshes(m.scale)
   return {
     ...stone,

@@ -1,6 +1,9 @@
-import { localizedThermals, thermalClimb, thermalRadius, worldGravity } from '../../shared/params'
+import { localizedThermals, thermalClimb, thermalRadius, worldGravity, worldSeed } from '../../shared/params'
+import { PerspectiveCamera, Scene, Vector3, type Mesh } from 'three/webgpu'
 import { expect, it } from 'vitest'
+import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
+import { ThermalPlumes } from '../../src/world/weather/ThermalPlumes'
 import { SPARKLE, addThermalWind, buildThermals, plumePosition, sparkleLight, sparkleSize, thermalAcceleration, thermalColumns } from '../../src/world/weather/thermals'
 
 it('keeps the same updraft on either side of the world seam', () => {
@@ -127,4 +130,35 @@ it('keeps every sparkle inside the column a vehicle catches lift in', () => {
     expect(point.y).toBeGreaterThan(column.y)
     expect(point.y).toBeLessThan(column.y + column.height)
   }
+})
+
+// Issue 1449. Seen from 200 metres, a thermal was a curved line of white dots with nothing in the middle, which players
+// took for a fault in the sky: each mote's height followed from its bearing. A pilot is to see a loose column of shimmer.
+// It is read from what is drawn, from the moment a world is entered to ten minutes later.
+it('fills a column with sparkles, never strung along one line', () => {
+  const terrain = { size: 2000, wrapSize: 2000, heightAt: () => 0, vents: () => [{ x: 0, y: 0, z: 0, size: 12 }] } as unknown as Terrain
+  const scene = new Scene(), camera = new PerspectiveCamera()
+  const column = thermalColumns(terrain, worldSeed.value)[0]!
+  camera.position.set(column.x + 150, column.y + column.height / 2, column.z)
+  const plumes = new ThermalPlumes({ scene, camera } as unknown as Game, terrain, new Vector3(0, 1, 0))
+  try {
+    const { geometry } = scene.getObjectByName('thermal-plumes') as Mesh & { geometry: { instanceCount: number } }
+    for (let minute = 0; minute <= 10; minute++) {
+      if (minute) plumes.update(60)
+      expect(geometry.instanceCount).toBe(SPARKLE.count)
+      const at = geometry.getAttribute('plumeCentre')
+      const motes = Array.from({ length: SPARKLE.count }, (_, i) => ({
+        bearing: Math.atan2(at.getZ(i) - column.z, at.getX(i) - column.x) / (2 * Math.PI) + 0.5, height: (at.getY(i) - column.y) / column.height,
+      })).sort((p, q) => p.bearing - q.bearing)
+      // Neighbours in bearing stand at heights of their own: a quarter of the column apart on average if height is
+      // free of bearing, next to nothing on a line.
+      const apart = motes.reduce((sum, m, i) => { const d = Math.abs(m.height - motes[(i + 1) % motes.length]!.height); return sum + Math.min(d, 1 - d) }, 0) / motes.length
+      expect(apart, `minute ${minute}`).toBeGreaterThan(0.15)
+      // And no side of the column is empty for most of its height.
+      for (let side = 0; side < 6; side++) {
+        const heights = [0, ...motes.filter(m => Math.min(5, Math.floor(m.bearing * 6)) === side).map(m => m.height).sort((p, q) => p - q), 1]
+        expect(Math.max(...heights.slice(1).map((h, i) => h - heights[i]!)), `minute ${minute}, side ${side}`).toBeLessThan(0.75)
+      }
+    }
+  } finally { plumes.dispose() }
 })

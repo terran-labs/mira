@@ -8,7 +8,7 @@
  * so motes stay put in the world as you move and never run out. Shown only while the camera is
  * in a liquid; the count is a share of the quality level's particle budget.
  *
- * In the Mire's water by night (mireGlow.ts, issue #402) the same motes are plankton: larger,
+ * In the Mire's water by night (mireGlow.ts, issue #402) the same motes are plankton: faint,
  * jade with a share of amber, gathered into drifting clusters with dark water between, each
  * pulsing on its own slow rhythm, and parting round a hull as the wake's plankton does. One
  * uniform turns them; the batch, its material and its place in the water's draw order are the
@@ -145,7 +145,7 @@ export class Motes {
           If(veil.lessThan(0.999), () => {
             twinkle.assign(sin(time.mul(mix(float(1.3), float(6), this.lava)).add(seed.y.mul(40))).mul(0.35).add(0.65))
           })
-          const level = mix(float(0.35), float(0.9), this.lava).toVar()
+          const level = mix(float(0.13), float(0.9), this.lava).toVar()
           If(veil.greaterThan(0.001), () => {
             // Clusters: plankton gathers where three slow waves through the water agree, and the
             // water between is left dark. Check cluster before pulse div/sin so dark-water motes skip them.
@@ -163,14 +163,16 @@ export class Motes {
               veilTwinkle.assign(pulse.mul(cluster).mul(1.5))
             })
             twinkle.assign(mix(twinkle, veilTwinkle, veil))
-            level.assign(mix(level, float(0.8), veil))
+            level.assign(mix(level, float(0.20), veil))
           })
           out.assign(edge.mul(twinkle).mul(inLiquid).mul(this.amount).mul(level).mul(outsideCockpit(displaced, float(MOTE_COCKPIT_MARGIN))))
         })
       })
       return out
     })().toVar()
-    const size = select(moteAlphaVert.greaterThan(0.001), mix(float(0.025).add(seed.w.mul(0.03)), float(0.04).add(seed.w.mul(0.07)), this.lava).mul(mix(float(1), float(2.4), veil)), float(0)).toVar()
+    // Keep suspended silt fine even as it passes the lens. Lava grit retains its own size.
+    const silt = seed.w.mul(0.009).add(0.005).min(localLenSq.sqrt().mul(0.004))
+    const size = select(moteAlphaVert.greaterThan(0.001), mix(silt, seed.w.mul(0.07).add(0.04), this.lava), float(0)).toVar()
     material.scaleNode = vec2(size, size)
     // Pack per-instance colour and opacity into one vec4 varying so fragments only evaluate the radial disc.
     const moteCol = Fn(() => {

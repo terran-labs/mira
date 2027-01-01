@@ -6,7 +6,8 @@
 import '../../tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
 import { mkdir } from 'node:fs/promises'
 import assert from 'node:assert/strict'
-import { chromium, webkit } from 'playwright-core'
+import { chromium } from 'playwright-core'
+import { coreBrowserName, launchCoreBrowser } from '../../tools/lib/core-browser.mjs'
 import { serverUrl } from './lib/server.mjs'
 import { holdGalaxyAt } from './lib/galaxyClock.mjs'
 import { settledLobby, waitForState } from './stateWait.mjs'
@@ -165,15 +166,15 @@ try {
     }, stored.id)
     console.log('Save feedback: visible success/duplicate/storage error; Enter/Space activation and key release isolated')
     // A second browser enters the existing authoritative room with different saved settings.
-    const safari = await webkit.launch()
+    const guestBrowser = await launchCoreBrowser()
     try {
-      const guest = await safari.newPage({ viewport: { width: 390, height: 844 } })
+      const guest = await guestBrowser.newPage({ viewport: { width: 390, height: 844 } })
       guest.on('pageerror', error => errors.push(error.message))
       await bookmarkFixture(guest, 999)
       await guest.goto(entry.href); await readyPage(guest)
       await holdGalaxyAt(guest)
       await guest.waitForFunction(() => [...document.querySelectorAll('.saved-world-moon')].some(button => !button.hidden))
-      await guest.screenshot({ path: 'tests/ui/artifacts/saved-worlds/phone-webkit.png' })
+      await guest.screenshot({ path: `tests/ui/artifacts/saved-worlds/phone-${coreBrowserName()}.png` })
       await guest.emulateMedia({ reducedMotion: 'reduce' })
       const [beforeJoin] = await visibleToast(guest)
       await guest.locator('.saved-world-moon').dispatchEvent('click')
@@ -201,8 +202,8 @@ try {
       // not offered while OFFER_CUSTOM_PLANET is off, so no player can reach it.)
       await guest.evaluate(() => window.mira.shell.openMenu())
       assert.equal(await guest.locator('.galaxy-canvas').count(), 1)
-      console.log('WebKit: authoritative override message, reduced entry, locked guest save and restore OK')
-    } finally { await safari.close() }
+      console.log(`${coreBrowserName()} passed authoritative override, reduced entry, locked guest save and restore`)
+    } finally { await guestBrowser.close() }
     await page.evaluate(() => window.miraNet.setLocked(false))
     // Throw during application and ensure the borrowed target and input lifecycle recover.
     await page.evaluate(() => {
@@ -315,10 +316,16 @@ try {
           const { action, footer } = layout
           const condition = `${viewport.width} × ${viewport.height}, population ${JSON.stringify(population)}, layout ${JSON.stringify(layout)}`
           assert.ok(action, `legacy entry has a layout box at ${condition}`)
-          assert.ok(footer, `totals have a layout box at ${condition}`)
           assert.ok(action.height >= 44, `legacy entry has a 44 px target at ${condition}`)
-          assert.ok(action.bottom + 8 <= footer.top + 0.01, `legacy entry clears the totals at ${condition}`)
-          assert.ok(footer.bottom <= viewport.height - 12, `totals clear the bottom edge at ${condition}`)
+          if (population === null) {
+            assert.equal(footer, null, `unavailable totals hide the footer cleanly at ${condition}`)
+            assert.equal(layout.totals, '', `unavailable totals render no text at ${condition}`)
+            assert.ok(action.bottom <= viewport.height - 12, `legacy entry clears the bottom edge at ${condition}`)
+          } else {
+            assert.ok(footer, `totals have a layout box at ${condition}`)
+            assert.ok(action.bottom + 8 <= footer.top + 0.01, `legacy entry clears the totals at ${condition}`)
+            assert.ok(footer.bottom <= viewport.height - 12, `totals clear the bottom edge at ${condition}`)
+          }
         }
       }
       await direct.setViewportSize({ width: 390, height: 844 })

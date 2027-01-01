@@ -21,9 +21,11 @@ let nextSwappableVersion = 100
  * Assign a strictly unique initial version to a texture before its first GPU upload so Three.js
  * WebGPU `textureData.generation` never collides with stand-in or previously disposed textures.
  */
-export function stampSwappableTexture<T extends Texture>(tex: T, markNeedsUpdate = true): T {
-  nextSwappableVersion++
-  tex.version = nextSwappableVersion
+export function stampSwappableTexture<T extends Texture>(tex: T, markNeedsUpdate = true, previousVersion = 0): T {
+  nextSwappableVersion = Math.max(nextSwappableVersion, previousVersion) + 1
+  // r188 types version as readonly. Three still uses a writable counter for binding generations.
+  const counter: { version: number } = tex
+  counter.version = nextSwappableVersion
   if (markNeedsUpdate) {
     tex.needsUpdate = true
     nextSwappableVersion = Math.max(nextSwappableVersion, tex.version)

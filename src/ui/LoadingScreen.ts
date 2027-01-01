@@ -31,6 +31,15 @@ const meter = (): BootMeter | undefined => (window as unknown as { __boot?: Boot
 export const LATE_MIN_MS = 800
 /** The earliest the veil may lift, given when the loading lines appeared (if they did). */
 export const earliestLift = (lateAt: unknown): number => (typeof lateAt === 'number' && Number.isFinite(lateAt) ? lateAt + LATE_MIN_MS : 0)
+/**
+ * The longest the veil waits for work that holds the page still (LoadingScreen.keep), from the moment
+ * it could have lifted. The slowest seen is 5 s, on a desktop slowed four times (27 December 2026);
+ * past this the work is not coming, and a player must not sit behind the veil for it.
+ */
+export const KEEP_MOST_MS = 20000
+/** Whether the veil may lift now. `started` is when everything it covers was there, `kept` whether such work is still under way. */
+export const mayLift = (now: number, started: number, lightRound: boolean, kept: boolean, lateAt: unknown): boolean =>
+  !(kept && now - started < KEEP_MOST_MS) && (lightRound || now - started > 700) && now >= earliestLift(lateAt)
 /** However slow the device, the veil never stays longer than this. */
 const LIMIT_MS = 45000
 
@@ -68,6 +77,7 @@ export class LoadingScreen {
   private done = false
   private limit: ReturnType<typeof setTimeout>
   private settleFrame = 0
+  private kept = false
   private readonly phaseEl: HTMLParagraphElement
   private readonly abort = new AbortController()
   constructor() {
@@ -80,14 +90,14 @@ export class LoadingScreen {
     document.body.append(this.element)
     this.announce('Loading Mira')
     window.addEventListener('mira:loading', event => this.update((event as CustomEvent<LoadingDetail>).detail), { signal: this.abort.signal })
-    this.limit = setTimeout(() => this.finish(), LIMIT_MS)
+    this.limit = setTimeout(this.expire, LIMIT_MS)
     // The physics engine's download is being retried, or waits for Try again (physicsWasm.ts):
     // the veil carries that message, so its time limit waits, and starts afresh once the engine
     // has arrived and the rest of loading resumes.
     window.addEventListener('mira:physics-retry', event => {
       if (this.done) return
       clearTimeout(this.limit)
-      if ((event as CustomEvent<{ state?: string }>).detail?.state === 'clear') this.limit = setTimeout(() => this.finish(), LIMIT_MS)
+      if ((event as CustomEvent<{ state?: string }>).detail?.state === 'clear') this.limit = setTimeout(this.expire, LIMIT_MS)
     }, { signal: this.abort.signal })
     // A startup failure must be seen, never hidden behind the veil: lift at once on a script
     // error, a rejected promise, or the moment the page's failure message is shown.
@@ -100,6 +110,7 @@ export class LoadingScreen {
       this.abort.signal.addEventListener('abort', () => watch.disconnect())
     }
   }
+  private readonly expire = () => { this.kept = false; this.finish() }
   /** Replaces the line with one of a host's own. It is shown as text, never as markup. */
   setMessages(messages: readonly string[]): void {
     const usable: string[] = []
@@ -130,6 +141,16 @@ export class LoadingScreen {
     this.phaseEl.textContent = text
   }
   /**
+   * The page is about to stand still for this work: stay up until it is done, because the veil's
+   * light moves without the page and the lobby behind does not (#866). At most KEEP_MOST_MS; a failure
+   * still lifts at once.
+   */
+  keep(work: Promise<unknown>): void {
+    this.kept = true
+    const over = () => { this.kept = false }
+    void work.then(over, over)
+  }
+  /**
    * Everything is here. Let the light finish its lap, then lift. `hold`, if given, may keep
    * the veil up after loading (src/ui/TapToBegin.ts): it is handed the function that lifts it.
    */
@@ -142,8 +163,8 @@ export class LoadingScreen {
       this.settleFrame = 0
       // Read on every frame: the lines may appear while this waits (a busy phone can take seconds
       // to draw the frames it needs), and they must then have their time too.
-      const current = meter(), now = performance.now(), notBefore = earliestLift((window as unknown as { __bootLateAt?: number }).__bootLateAt)
-      if ((!current || current.value() > 0.985 || now - started > 700) && now >= notBefore) this.lift(hold)
+      const current = meter(), lateAt = (window as unknown as { __bootLateAt?: number }).__bootLateAt
+      if (mayLift(performance.now(), started, !current || current.value() > 0.985, this.kept, lateAt)) this.lift(hold)
       else this.settleFrame = requestAnimationFrame(settle)
     }
     settle()

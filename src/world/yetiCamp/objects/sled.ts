@@ -1,11 +1,9 @@
 import { ash, bark, type Camp, cord, cos, fleece, path, PI, sin } from './surface'
+import { sleds } from '../layout'
 
 /** A child has copied the upturned runners and tow loop. Only the big sled carries bedding. */
 export function sled(c: Camp, small: boolean) {
-  const size = small ? .53 : 1
-  const across = small ? 7.96 : 6.57
-  const along = small ? -.71 : -2.08
-  const angle = small ? -.27 : .065
+  const { size, across, along, angle } = sleds[small ? 1 : 0]
   const at = (x: number, z: number, h: number) =>
     c.foot(across + size * (x * cos(angle) + z * sin(angle)),
       along + size * (z * cos(angle) - x * sin(angle)), size * h)
@@ -33,7 +31,7 @@ export function sled(c: Camp, small: boolean) {
     (u, v) => at(.94 * (u - .5), -1.12 + 1.91 * v, .24 - .047 * sin(3 * PI * v) ** 2 * sin(PI * u)))
   const loop = path(c.steps(6, 10, 12, 18), t => {
     const a = PI * t
-    return at(.565 * cos(a), 1.59 + 1.24 * sin(a), .014 + .582 * (1 - sin(a)) ** 3)
+    return at(.565 * cos(a), 1.59 + .73 * sin(a), .014 + .582 * (1 - sin(a)) ** 3)
   })
   c.rod(loop, .032 * size, small ? fleece : cord)
   if (small) return

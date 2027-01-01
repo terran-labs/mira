@@ -217,8 +217,10 @@ describe('Choosing a game', () => {
 
   it('goes back to Explore when an idle room resets, not to a game', () => {
     const a = join('A', { 'game.mode': MODE_TAG })
-    for (let t = 0; t < 6 * 60; t++) { clock += 1000; room.receive(a.peer, state([0, 0, 0], [0, 0, 0], { paused: true })) }
-    expect(a.peer.last('reset')!.game.mode).toBe(MODE_EXPLORE)
+    // A private room resets only once nobody is connected (#965), so the player leaves first.
+    room.receive(a.peer, JSON.stringify({ type: 'leave' }))
+    for (let t = 0; t < 6 * 60; t++) { clock += 1000; room.tick() }
+    expect(room.snapshot().params['game.mode']).toBe(MODE_EXPLORE)
   })
 })
 

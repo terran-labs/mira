@@ -16,6 +16,7 @@
 import { readGamepads } from '../../shared/gamepad'
 import { params } from '../../shared/params'
 import type { Game, System } from '../core/Game'
+import { gearWaits } from '../core/lateGear'
 import type { BigRed } from './BigRed'
 import type { Bungee } from './bungee/Bungee'
 import type { Pesters } from './pester/Pesters'
@@ -76,7 +77,7 @@ export interface GearAction {
   /** 'launch' | 'reelIn' | 'payOut' | 'release' | 'grab' | 'fling' | 'charge' | 'fire' */
   readonly id: string
   readonly label: string
-  /** Display form, such as ["Click", "L"] or ["V", "Wheel down"]. */
+  /** Display form, such as ["Click", "L"] or ["X"]. */
   readonly keys: readonly string[]
   /** True: acts while held, call `stop` on release. False: one press. */
   readonly hold: boolean
@@ -102,9 +103,12 @@ const ORDER: GearId[] = ['beam', 'red', 'pester', 'bungee', 'yoink', 'portal']
 const portalOffered = { get value() { return portalAllowed.value && gatewayGunOffered.value } }
 const ALLOWED_PARAMS = [lasersAllowed, bigRedAllowed, pesterAllowed, bungeeAllowed, yoinkAllowed, portalOffered] as const
 const ALLOWED: Record<GearId, { value: boolean }> = { beam: lasersAllowed, bungee: bungeeAllowed, yoink: yoinkAllowed, red: bigRedAllowed, pester: pesterAllowed, portal: portalOffered }
+/** Gear that works while the button is held: a press let go of before the gear is ready starts nothing. */
+const HELD: ReadonlySet<GearId> = new Set(['bungee', 'yoink'])
 const DIGIT_RE = /^Digit([1-9])$/
 
 export class GearRack implements System {
+  private ridingRey = false
   private chosen: GearId = 'beam'
   private readonly listeners = new Set<(id: GearId) => void>()
   private padWas = { left: false, right: false }
@@ -119,9 +123,15 @@ export class GearRack implements System {
   private readonly target: Window
   private readonly onKeyDown: (e: KeyboardEvent) => void
   private readonly unparam: () => void
+  private readonly unsubClear?: () => void
+  /** Gear pressed while its shaders were still being built (#1477), and whether that press is going out now. */
+  private kept: GearId | null = null
+  private sending = false
   private disposed = false
 
   constructor(private readonly game: Game, target: Window = window) {
+    this.ridingRey = game.vehicleKind?.() === 'rey'
+    if (this.ridingRey) this.chosen = 'bungee'
     this.last = this.current
     this.target = target
     this.onKeyDown = (e) => {
@@ -136,6 +146,8 @@ export class GearRack implements System {
       }
     }
     target.addEventListener('keydown', this.onKeyDown)
+    if (game.input) game.input.fireGate = fire => this.whenReady(fire)
+    this.unsubClear = game.input?.onClear?.(() => { this.kept = null; this.sending = false })
     this.unparam = params.onChange((id) => {
       if (
         id === lasersAllowed.def.id || id === bigRedAllowed.def.id
@@ -247,7 +259,33 @@ export class GearRack implements System {
     this.pulse = true
   }
 
+  /**
+   * The fire button as the gear may see it (#1477). While the shaders of the gear in hand are still being built, a press
+   * is kept rather than shown half: no cord without its rope. A button still held then counts as pressed at that moment.
+   * One let go of meanwhile is one press, for exactly one physics step, except for gear that works while held.
+   */
+  private whenReady(fire: boolean): boolean {
+    const gear = this.current
+    if (this.kept !== null && this.kept !== gear) this.kept = null
+    if (gearWaits(gear, fire || this.kept !== null)) {
+      if (fire) this.kept = gear
+      else if (HELD.has(gear)) this.kept = null
+      return false
+    }
+    this.sending = this.kept !== null
+    return fire || this.sending
+  }
+
+  private syncRider(): void {
+    const rey = this.game.vehicleKind?.() === 'rey'
+    if (this.ridingRey === rey) return
+    this.ridingRey = rey
+    if (rey) this.select('bungee')
+  }
+
   fixedUpdate(): void {
+    this.syncRider()
+    if (this.sending && this.game.input.state.fire) { this.sending = false; this.kept = null }
     // A one press action holds the tag control for exactly the step that sees it.
     if (this.pulse && this.game.input.state.fire) {
       this.pulse = false
@@ -256,6 +294,7 @@ export class GearRack implements System {
   }
 
   update(): void {
+    this.syncRider()
     const pads = readGamepads()
     let pad: Gamepad | null = null
     for (let i = 0; i < pads.length; i++) {
@@ -315,7 +354,7 @@ export class GearRack implements System {
         break
       case 'bungee:idle':
         // Straight to the launcher, not the tag control: nothing can be left held down.
-        list = [act({ id: 'launch', label: 'Launch', keys: ['Click', 'L'], hold: false, start: () => { sys.bungee.launch() } })]
+        list = [act({ id: 'launch', label: 'Launch', keys: ['Click', 'L'], hold: false, start: () => { if (gearWaits('bungee', true)) tap(); else sys.bungee.launch() } })]
         break
       case 'bungee:flying':
         list = [release]
@@ -324,7 +363,7 @@ export class GearRack implements System {
       case 'bungee:vehicle':
         list = [
           act({ id: 'reelIn', label: 'Reel in', keys: ['Hold click'], hold: true, start: () => sys.bungee.setReel(-1), stop: reel(-1) }),
-          act({ id: 'payOut', label: 'Let out', keys: ['V'], hold: true, start: () => sys.bungee.setReel(1), stop: reel(1) }),
+          act({ id: 'payOut', label: 'Let out', keys: ['X'], hold: true, start: () => sys.bungee.setReel(1), stop: reel(1) }),
           release,
         ]
         break
@@ -368,6 +407,8 @@ export class GearRack implements System {
     this.disposed = true
     this.target.removeEventListener?.('keydown', this.onKeyDown)
     this.unparam()
+    this.unsubClear?.()
+    if (this.game.input) this.game.input.fireGate = null
     this.listeners.clear()
     this.systems = null
     this.actions = {}

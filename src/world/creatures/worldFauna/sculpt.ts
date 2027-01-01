@@ -1,11 +1,14 @@
 import * as THREE from 'three/webgpu'
+import { drain, type SliceStep } from '../../../core/sliced'
+import { animalOutput } from '../../../fx/post/animalHistory'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { lampsAsPainted } from '../../../vehicles/effects/lampDarkGround'
 import { applyCurve } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import { useRoughEnvironment } from '../../terrain/vegBlend'
+import { thinParts, thinRed } from '../thinParts'
 import type { FaunaBatch } from './batch'
-import { useAnimalLight } from './coatLight'
+import { useAnimalLight, useHeadlightsOnly } from './coatLight'
 import { grip, restOf, type Hold, type Shares } from './skin'
 
 export type Paint = (p: THREE.Vector3, top: number, side: number, along: number) => THREE.Color
@@ -30,6 +33,8 @@ export interface Coat {
   random: () => number
 }
 interface LoftOptions {
+  /** Mark a whole thin limb or only selected rings of a larger phone mesh. */
+  thin?: true | 'whisker' | ((center: THREE.Vector3) => boolean)
   rings?: number
   /** Sides at the near level only, where a large round part shows its outline; the other levels keep `rings`. */
   nearRings?: number
@@ -38,6 +43,11 @@ interface LoftOptions {
    * a forehead and a chin where the plain far section comes to an edge.
    */
   farRings?: number
+  /** Alternate sections for a bare part at middle distance. Only loft() reads these. Avoid sockets and shag,
+   *  since moving a rim changes its join and changing the locks shifts the random stream for later parts. */
+  middlePoints?: number[][]
+  /** Alternate limb sections for the far shape. The first ring still joins the body socket. */
+  farPoints?: number[][]
   steps?: number
   coat?: number
   grain?: number
@@ -151,7 +161,8 @@ function furPixels(): Uint8Array {
 // Hair follows each loft's longitudinal coordinate. Mipmaps average out individual
 // hairs at a distance, leaving the larger-scale coat pattern in the vertex colours.
 // `lit` asks for an animal's own light (coatLight.ts), and for the headlights to leave it as dark as it is painted: its
-// pupils, its nose and its mouth. The older animals do not ask, and are lit and drawn as they always were.
+// pupils, its nose and its mouth. The older animals do not ask, and are lit as they always were, but for the headlights
+// that are a pool on the ground (#1233): those light every animal, as painted.
 export function materials(mobile: boolean, lit = false) {
   const size = 256
   const map = new THREE.DataTexture(furPixels(), size, size)
@@ -170,7 +181,11 @@ export function materials(mobile: boolean, lit = false) {
     name: 'Sierra wildlife gloss',
     vertexColors: true, roughness: .23,
   }), mobile)
-  if (lit) for (const material of [fur, polished]) useAnimalLight(lampsAsPainted(material))
+  fur.outputNode = polished.outputNode = animalOutput
+  for (const material of [fur, polished]) {
+    if (lit) useAnimalLight(lampsAsPainted(material))
+    else useHeadlightsOnly(material)
+  }
   return { fur, polished, dispose() { deferTextureDispose(map); fur.dispose(); polished.dispose() } }
 }
 
@@ -197,6 +212,9 @@ const SHAG_FULL = 180
  * flow into a foreleg without twisting. The part is rigid and follows its own node, unless it is given a hold:
  * then it is a skin over the hold's bones, sculpted in `parent`'s frame as before (skin.ts).
  */
+/** Works on a level's finished surface, at once or in pieces. */
+type Groom = (geometry: THREE.BufferGeometry, level: number) => void | Generator<SliceStep, void>
+
 export class Sculpt {
   /** Locks of long hair laid so far, for the triangle report (`tools/glacial-residents-triangles.ts`). Three triangles each. */
   static locks = 0
@@ -224,7 +242,8 @@ export class Sculpt {
     this.material = glossy ? ctx.palette.polished : ctx.palette.fur
     this.gain = glossy ? 1 : 1.34
     this.batch = ctx.batch
-    this.glossy = glossy
+    // A palette with one material keeps the eye tint but shares the coat draw.
+    this.glossy = this.material !== ctx.palette.fur
     this.worn = ctx.batch?.worn ?? false
     if (!hold) return
     if (!ctx.batch) throw new Error(`${name} bends, and only a batch draws a part that bends`)
@@ -254,9 +273,13 @@ export class Sculpt {
 
   // Section entries are [x, y, z, height radius, width radius]. Local +X is forward.
   loft(points: number[][], paint: THREE.ColorRepresentation | Paint, options: LoftOptions = {}) {
+    if (this.mobile && options.thin) thinParts(this.material, 'stroke')
     if (this.worn) return
     this.loftAt(0, points, paint, options)
-    if (this.batch) { this.loftAt(1, points, paint, options); this.loftAt(2, points, paint, options) }
+    if (this.batch) {
+      this.loftAt(1, options.middlePoints ?? points, paint, options)
+      this.loftAt(2, points, paint, options)
+    }
     this.b = this.builds[0]
   }
 
@@ -267,24 +290,40 @@ export class Sculpt {
    * it, the limb follows its own bones; the rim keeps the body's.
    */
   limb(socket: Socket, points: number[][], paint: THREE.ColorRepresentation | Paint, options: LoftOptions = {}) {
+    if (this.mobile && options.thin) thinParts(this.material, 'stroke')
     if (this.worn) return
-    for (const level of this.batch ? [0, 1, 2] : [0]) this.loftAt(level, points, paint, options, socket)
+    this.loftAt(0, points, paint, options, socket)
+    if (this.batch) {
+      this.loftAt(1, points, paint, options, socket)
+      this.loftAt(2, options.farPoints ?? points, paint, options, socket)
+    }
     this.b = this.builds[0]
   }
 
-  private loftAt(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, { rings = 12, nearRings = rings, farRings, steps = 2, coat: fur = 0, grain = 1, axis, direction = -1, near = false, shag = 0, shagDensity = 300, shagWidth = 1, sockets, fixedUp }: LoftOptions, from?: Socket) {
+  private loftAt(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, { rings = 12, nearRings = rings, farRings, steps = 2, coat: fur = 0, grain = 1, axis, direction = -1, near = false, shag = 0, shagDensity = 300, shagWidth = 1, sockets, fixedUp, thin }: LoftOptions, from?: Socket) {
     const mid = level === 1, far = level === 2
     this.b = this.builds[level]
-    // From a distance whiskers, lashes and toes are below a pixel: leave them out.
+    // Phone strokes keep a screen width even when their model radius is
+    // tiny. Dropping them here would make the whole fringe blink off.
     const widest = Math.max(...points.map(p => Math.max(p[3], p[4] ?? p[3])))
-    if ((far && (near || widest < .011)) || (mid && (near === 'only' || widest < .0035))) return
+    const tiny = far ? near || widest < .011 : mid && (near === 'only' || widest < .0035)
+    if (tiny && !(this.mobile && thin)) return
+    // A distant fennec or otter only needs a triangular sleeve from the
+    // original root to the original tip. Six triangles per whisker.
+    const whisker = this.mobile && thin === 'whisker'
+    if (whisker && far) {
+      points = [points[0], points[points.length - 1]]
+      farRings = 3
+    }
     const turn = far && farRings ? .5 : 0
     const count = far ? farRings ?? Math.max(4, Math.round(rings * .34)) : mid ? Math.max(5, Math.round(rings * .6))
       : this.mobile ? Math.max(5, Math.round(nearRings * .7)) : nearRings
     const subdivisions = far ? 1 : mid ? Math.max(1, Math.floor(steps * .5)) : this.mobile ? Math.max(1, Math.floor(steps * .68)) : steps
     const coat = level ? 0 : fur
     let profile = points.map(([x,y,z,h,w=h]) => [x,y,z,h,w])
-    if (far && profile.length > 5) profile = profile.filter((_, i) => i % 2 === 0 || i === profile.length - 1)
+    // At the far level the rows either side of a pink joint keep its
+    // colour from interpolating down the entire length of a slate shin.
+    if (far && !(this.mobile && thin === true) && profile.length > 5) profile = profile.filter((_, i) => i % 2 === 0 || i === profile.length - 1)
     const rows = []
     for (let j = 0; j < profile.length - 1; j++) {
       const a = profile[j-1] ?? profile[j]
@@ -311,6 +350,7 @@ export class Sculpt {
     const invCount = 1 / count
     for (let i = 0; i < rows.length; i++) {
       const center = centers[i]
+      const mark = this.mobile && (typeof thin === 'function' ? thin(center) : thin)
       const prev = centers[i - 1] ?? center, next = centers[i + 1] ?? center
       sTangent.subVectors(next, prev).normalize()
       if (Math.abs(sSide.dot(sTangent)) > .995) sSide.set(0, 1, 0)
@@ -318,7 +358,7 @@ export class Sculpt {
       travel += center.distanceTo(prev)
       const rh = Math.max(.00005, rows[i][3]), rw = Math.max(.00005, rows[i][4])
       const start = this.b.positions.length / 3
-      this.b.seams.push([start, start + count])
+      this.b.seams.push([start, start + count, mark ? center : undefined])
       const along = i * invRows
       const u = travel * grain * 3
       for (let k = 0; k <= count; k++) {
@@ -327,6 +367,10 @@ export class Sculpt {
         sPt.copy(center).addScaledVector(sUp, rh * top).addScaledVector(sSide, rw * flank)
         const shade = shadeAt(sPt, top, flank, along)
         this.vertex(sPt, shade, u, k * wraps * invCount)
+        if (mark) {
+          const red = this.b.colors.length - 3
+          this.b.colors[red] = thinRed(this.b.colors[red], Math.min(rh, rw))
+        }
         if (i && k) {
           const end = start + k
           const base = previousRing + k - 1
@@ -369,6 +413,7 @@ export class Sculpt {
     if (shag && level < 2) this.shag(centers, rows, shadeAt, shag, shagDensity * (level ? .25 : this.mobile ? .35 : 1), axis, direction, grain, shagWidth, fixedUp)
     if (sockets) this.b.open(faces, sockets, count)
     if (from) this.graft(from, first, count, wraps, grain)
+    if (whisker && far) return
     // A rigid part with long hair closes its far end over its last hairs and not over its last ring. That is how the
     // Yeti looks today, so it stays until they are rebuilt. A skin closes over its ring, and so does a limb, held or
     // rigid: the points laid last for it are its copy of the socket's rim, back at the shoulder.
@@ -507,7 +552,16 @@ export class Sculpt {
     geometry.setIndex(build.indices)
     geometry.computeVertexNormals()
     const normals = geometry.attributes.normal
-    for (const [left, right] of build.seams) {
+    for (const [left, right, center] of build.seams) {
+      // The shader expands along the normal. Faces beside a cap or a
+      // sharp bend can pull an averaged normal along the shaft instead.
+      if (center) {
+        for (let i = left; i <= right; i++) {
+          sNormA.fromBufferAttribute(geometry.attributes.position, i).sub(center).normalize()
+          normals.setXYZ(i, sNormA.x, sNormA.y, sNormA.z)
+        }
+        continue
+      }
       sNormA.fromBufferAttribute(normals, left).add(sNormB.fromBufferAttribute(normals, right)).normalize()
       normals.setXYZ(left, sNormA.x, sNormA.y, sNormA.z)
       normals.setXYZ(right, sNormA.x, sNormA.y, sNormA.z)
@@ -532,16 +586,31 @@ export class Sculpt {
    * is the node that carries it: move, turn, scale or hide that node as you would the mesh.
    * A part that bends has no node of its own. Its frame comes back, and only its bones move it.
    */
-  finish(animated = false, groom?: (geometry: THREE.BufferGeometry, level: number) => void): THREE.Object3D {
-    const finishLevel = (build: Build, level: number) => {
-      const surface = this.geometry(build)
+  finish(animated = false, groom?: Groom): THREE.Object3D {
+    return drain(this.finishSteps(animated, groom))
+  }
+
+  /** `finish`, one level of detail at a time (#866). */
+  *finishSteps(animated = false, groom?: Groom): Generator<SliceStep, THREE.Object3D> {
+    const finishLevel = function* (this: void, geometry: (build: Build) => THREE.BufferGeometry, build: Build, level: number): Generator<SliceStep, THREE.BufferGeometry> {
+      const surface = geometry(build)
       // A comb follows the finished normals, including the welded seam of each loft.
-      groom?.(surface, level)
+      const more = groom?.(surface, level)
+      if (more) yield* more
       return trim(surface)
+    }
+    const shape = (build: Build) => this.geometry(build)
+    const everyLevel = function* (builds: readonly Build[]): Generator<SliceStep, (THREE.BufferGeometry | undefined)[]> {
+      const made: (THREE.BufferGeometry | undefined)[] = []
+      for (const [level, build] of builds.entries()) {
+        if (level) yield
+        made.push(build.indices.length ? yield* finishLevel(shape, build, level) : undefined)
+      }
+      return made
     }
     if (this.batch && this.hold) {
       const { root } = this.hold
-      this.batch.add(this.parent, this.glossy, this.builds.map((build, level) => build.indices.length ? finishLevel(build, level) : undefined),
+      this.batch.add(this.parent, this.glossy, yield* everyLevel(this.builds),
         { root, frame: this.rest!, bones: this.bones, rests: this.bones.map(bone => restOf(bone, root)) })
       return this.parent
     }
@@ -549,10 +618,10 @@ export class Sculpt {
       const anchor = new THREE.Object3D()
       anchor.name = this.name
       this.parent.add(anchor)
-      this.batch.add(anchor, this.glossy, this.builds.map((build, level) => build.indices.length ? finishLevel(build, level) : undefined))
+      this.batch.add(anchor, this.glossy, yield* everyLevel(this.builds))
       return anchor
     }
-    const mesh = new THREE.Mesh(finishLevel(this.builds[0], 0), this.material)
+    const mesh = new THREE.Mesh(yield* finishLevel(shape, this.builds[0], 0), this.material)
     mesh.name = this.name
     mesh.castShadow = mesh.receiveShadow = !this.mobile
     if (!animated) freezeMatrix(mesh)
@@ -592,7 +661,7 @@ class Build {
   readonly colors: number[] = []
   readonly uv: number[] = []
   readonly indices: number[] = []
-  readonly seams: [number, number][] = []
+  readonly seams: [number, number, THREE.Vector3?][] = []
   readonly fringe: [number, THREE.Vector3][] = []
   /** Four bones a vertex and their weights, for a part with a hold. */
   readonly slots: number[] = []

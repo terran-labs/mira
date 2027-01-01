@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { params } from '../../../shared/params'
+import { RECIPE_IDS } from '../../../shared/recipes'
 import { createWorld, initPhysics } from '../../core/physics'
 import { seaLevel } from '../../world/seaLevel'
 import { SPECIES } from '../../world/terrain/forest'
@@ -44,9 +45,12 @@ function specimenTerrain(look: number) {
   })
 }
 
-function seabedSpecimen(kind: SeabedPlant, look: number): Model {
+/** Life of the sea grows in no lava or ice (biomeCanon.ts), and the laboratory opens on Fire: it is shown in the Tropic. */
+const TROPIC = RECIPE_IDS.indexOf('archipelago')
+
+function seabedSpecimen(kind: SeabedPlant): Model {
   // A level shelf below the current sea gives every palette the same growing conditions.
-  const bed = specimenTerrain(look)
+  const bed = specimenTerrain(TROPIC)
   bed.heights.fill(seaLevel() - 12)
   const scene = new THREE.Scene()
   const overrides = { 'world.seaKind': 1, 'world.seaFrozen': false, 'water.seabedLife': 1 }
@@ -74,21 +78,28 @@ function seabedSpecimen(kind: SeabedPlant, look: number): Model {
     const centre = geometry.getAttribute('shoalCenter')
     const orbit = geometry.getAttribute('fishOrbit')
     geometry.instanceCount = Math.min(12, centre.count)
-    for (let i=0; i<geometry.instanceCount; i++) {
-      centre.setXYZ(i,0,i%3*.3,0)
-      orbit.setX(i,3+i%4*.45)
+    // One fish fills the picture, swimming on the spot and so seen from all sides. Its school goes round it, wide enough
+    // to pass behind the camera and never between the two.
+    centre.setXYZ(0,0,0,0)
+    orbit.setX(0,.02)
+    orbit.setW(0,0)
+    for (let i=1; i<geometry.instanceCount; i++) {
+      centre.setXYZ(i,0,(i%3-1)*.4,0)
+      orbit.setX(i,7+i%4*.5)
     }
     mesh.frustumCulled = false
-    return { object, radius:6, dispose() { object.removeFromParent(); life.dispose() } }
+    // Nose to tail it is .83 m before its own scale (buildFishBase).
+    const reach = .42*geometry.getAttribute('fishTint').getW(0)
+    const frame = new THREE.Box3(new THREE.Vector3(-reach,-.4*reach,-reach),new THREE.Vector3(reach,.4*reach,reach))
+    return { object, frame, dispose() { object.removeFromParent(); life.dispose() } }
   }
-  const grass = kind === 'grass'
-  const origin = geometry.getAttribute(grass ? 'grassOrigin' : 'floraOrigin')
+  const origin = geometry.getAttribute('floraOrigin')
   origin.setXYZ(0, 0, 0, 0)
   origin.needsUpdate = true
   geometry.computeBoundingBox()
   const bounds = geometry.boundingBox!
   const height = origin.getW(0)
-  const width = grass ? height : geometry.getAttribute('floraSpin').getZ(0)
+  const width = geometry.getAttribute('floraSpin').getZ(0)
   const span = Math.hypot(
     Math.max(Math.abs(bounds.min.x), bounds.max.x),
     Math.max(Math.abs(bounds.min.z), bounds.max.z),
@@ -108,10 +119,10 @@ function seabedSpecimen(kind: SeabedPlant, look: number): Model {
 
 function seabedExhibit(id: string, label: string, kind: SeabedPlant): Exhibit {
   return {
-    id, label, category: 'Vegetation',
+    id, label, category: 'Vegetation', single: true,
     parameters: ['water.kelpGlow', 'water.bioPulse', 'water.nightGlow'],
     // The renderer's TSL clock drives the production swaying and glow.
-    build: look => seabedSpecimen(kind, look),
+    build: () => seabedSpecimen(kind),
   }
 }
 
@@ -127,5 +138,5 @@ export const exhibits: Exhibit[] = [
   seabedExhibit('kelp', 'Kelp', 'kelp'),
   seabedExhibit('seaweed', 'Seaweed', 'seaweed'),
   seabedExhibit('lantern-plume', 'Lantern plume', 'lanterns'),
-  { id:'fish-school',label:'Reef fish school',category:'Creatures',build:look=>seabedSpecimen('fish',look) },
+  { id:'fish-school',label:'Reef fish',category:'NPCs',single:true,build:()=>seabedSpecimen('fish') },
 ]

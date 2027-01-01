@@ -22,8 +22,7 @@ export interface SeaBed {
   slope(x: number, z: number): number
 }
 
-export function seaBedOf(data: TerrainData, sea: SwimSea): SeaBed {
-  const sampler = new HeightSampler(data)
+export function seaBedOf(data: TerrainData, sea: SwimSea, sampler = new HeightSampler(data)): SeaBed {
   const ground = (x: number, z: number): number => {
     // Dry land, inland water and anything not liquid sea stay closed, as the sea itself says.
     if (!(sea.oceanDepthAt(x, z) > 0)) return 0

@@ -8,6 +8,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare'
+import { createRequire } from 'node:module'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import WebSocket from 'ws'
 
@@ -41,6 +45,49 @@ test('the Worker entry loads in workerd and answers /status and /presence', asyn
     assert.deepEqual((await directory.json()).byRecipe, [])
     // No switch secret configured: the switch does not exist.
     assert.equal((await mf.dispatchFetch('http://localhost/overflow')).status, 404)
+  } finally {
+    await mf.dispose()
+  }
+})
+
+test('the Wrangler bindings share unique players today but keep the two lobbies separate', async () => {
+  const { unstable_readConfig } = createRequire(import.meta.url)('wrangler')
+  const [prod, beta] = ['wrangler.toml', 'wrangler.staging.toml'].map(file =>
+    unstable_readConfig({ config: root + file }))
+  const binding = (config, name) => config.durable_objects.bindings.find(b => b.name === name)
+  for (const config of [prod, beta]) assert.equal(binding(config, 'ROOMS').script_name, undefined)
+  assert.equal(binding(prod, 'PLAYERS_TODAY').script_name, undefined)
+  assert.equal(binding(beta, 'PLAYERS_TODAY').script_name, prod.name)
+  const out = await build({
+    entryPoints: [prod.main],
+    bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false,
+    external: ['cloudflare:*'],
+    conditions: ['workerd', 'worker', 'browser'], logLevel: 'silent',
+  })
+  // Use the actual namespace owners. Two standalone counters would pass a single-host test.
+  const workers = [prod, beta].map(config => ({
+    name: config.name, modules: true, script: out.outputFiles[0].text,
+    compatibilityDate: config.compatibility_date,
+    durableObjects: Object.fromEntries(config.durable_objects.bindings.map(binding => [
+      binding.name, { className: binding.class_name, scriptName: binding.script_name, useSQLite: true },
+    ])),
+  }))
+  const mf = new Miniflare(convertV4MiniflareOptions({ workers }))
+  try {
+    const report = async (config, populationKeys) => {
+      const rooms = await mf.getDurableObjectNamespace('ROOMS', config.name)
+      const registry = rooms.get(rooms.idFromName('#status'))
+      const players = populationKeys.length
+      const result = await registry.fetch('https://registry/report', {
+        method: 'POST', body: JSON.stringify({ room: 'public-alpine', players, active: players, populationKeys }),
+      })
+      assert.equal(result.status, 204)
+      const worker = await mf.getWorker(config.name)
+      return (await (await worker.fetch('https://lobby/presence')).json()).population
+    }
+    const [a, b, c, d] = ['a', 'b', 'c', 'd'].map(char => char.repeat(64))
+    assert.deepEqual(await report(prod, [a, b]), { online: 2, today: 2 })
+    assert.deepEqual(await report(beta, [b, c, d]), { online: 3, today: 4 })
   } finally {
     await mf.dispose()
   }
@@ -268,6 +315,241 @@ test('workerd serves frozen R2 Range requests cleanly (206/416/200) and lists 13
       const miss = await mf.dispatchFetch(`https://mira.cc${missingV}`, { redirect: 'manual' })
       assert.equal(miss.status, 404, missingV)
     }
+  } finally {
+    await mf.dispose()
+  }
+})
+
+test('workerd shards 60 simultaneous ?meet=yeti WebSockets at cap=12 out of the box and honors emergency /overflow kill switch (#1274)', async () => {
+  const out = await build({
+    entryPoints: [`${root}server/worker.ts`],
+    bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false,
+    external: ['cloudflare:*'],
+    conditions: ['workerd', 'worker', 'browser'], logLevel: 'silent',
+  })
+  const token = 'worker-boot-meet-burst-token'
+  const mf = new Miniflare(convertV4MiniflareOptions({
+    modules: true,
+    script: out.outputFiles[0].text,
+    compatibilityDate: '2026-11-01',
+    durableObjects: { ROOMS: 'RoomDO' },
+    bindings: { PUBLIC_OVERFLOW: 'runtime', OVERFLOW_TOKEN: token },
+    serviceBindings: { ASSETS: () => new Response('asset') },
+  }))
+  const sockets = []
+  try {
+    // NO POST /overflow toggle! Fresh cold boot with PUBLIC_OVERFLOW="runtime" must start ON by default.
+    const initial = await mf.dispatchFetch('http://localhost/overflow', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    assert.equal(initial.status, 200)
+    assert.deepEqual(await initial.json(), { master: true, on: true })
+
+    const origin = await mf.ready
+    const join = (room, name, { assign = false, meet = false } = {}) => {
+      const url = new URL('/ws', origin)
+      url.protocol = 'ws:'
+      url.searchParams.set('room', room)
+      if (assign) url.searchParams.set('assign', '1')
+      if (meet) url.searchParams.set('meet', '1')
+      const socket = new WebSocket(url)
+      sockets.push(socket)
+      return new Promise((resolve, reject) => {
+        const deadline = setTimeout(() => reject(new Error(`No welcome for ${name}`)), 10_000)
+        socket.on('open', () => socket.send(JSON.stringify({
+          type: 'hello', v: 2, modes: 2, sparseWorld: true, largeWelcome: true, alpineRelief4: true, name, params: {},
+        })))
+        socket.on('message', (data, binary) => {
+          if (binary) return
+          const msg = JSON.parse(data.toString())
+          if (msg.type === 'welcome') { clearTimeout(deadline); resolve(msg) }
+          else if (msg.type === 'error') { clearTimeout(deadline); reject(new Error(`${name} error: ${msg.message}`)) }
+        })
+        socket.on('error', err => { clearTimeout(deadline); reject(err) })
+        socket.on('close', code => { clearTimeout(deadline); reject(new Error(`${name} closed with ${code}`)) })
+      })
+    }
+
+    // 60 simultaneous ?meet=yeti arrivals -> 5 real Glacial rooms, 12 humans each, 0 bounces, unique slots 0..11.
+    const burst = await Promise.all(
+      Array.from({ length: 60 }, (_, i) => join('public-ice', `YetiVisitor ${i + 1}`, { assign: true, meet: true })),
+    )
+    const byRoom = new Map()
+    for (const w of burst) {
+      const list = byRoom.get(w.room) ?? []
+      list.push(w)
+      byRoom.set(w.room, list)
+    }
+    assert.equal(byRoom.size, 5)
+    for (const [roomName, list] of byRoom) {
+      assert.equal(list.length, 12, `${roomName} count`)
+      assert.equal(new Set(list.map(w => w.slot)).size, 12, `${roomName} unique arrival slots`)
+    }
+
+    // Registry /status converges to 5 rooms and 60 live players.
+    let totals = { rooms: 0, players: 0 }
+    for (let attempt = 0; attempt < 40; attempt++) {
+      totals = await (await mf.dispatchFetch('http://localhost/status')).json()
+      if (totals.rooms === 5 && totals.players === 60) break
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+    assert.deepEqual(totals, { rooms: 5, players: 60 })
+
+    // Emergency kill switch: POST /overflow {"on": false} disables overflow cleanly, and {"on": true} re-enables it.
+    const kill = await mf.dispatchFetch('http://localhost/overflow', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ on: false }),
+    })
+    assert.equal(kill.status, 200)
+    assert.deepEqual(await kill.json(), { master: true, on: false })
+    await assert.rejects(
+      () => join('public-ice', 'OverflowBlockedWhenOff', { assign: true, meet: true }),
+      /room is full/,
+    )
+
+    const revive = await mf.dispatchFetch('http://localhost/overflow', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ on: true }),
+    })
+    assert.equal(revive.status, 200)
+    assert.deepEqual(await revive.json(), { master: true, on: true })
+    const resumed = await join('public-ice', 'OverflowResumed', { assign: true, meet: true })
+    assert.equal(resumed.room, 'public-ice#6')
+  } finally {
+    for (const socket of sockets) socket.terminate()
+    await mf.dispose()
+  }
+})
+
+// #1443: a player was told "This public planet is no longer available" while driving. A deploy put every
+// open tab on another release than the server's, and the reconnect was seated in a room of another name.
+test('workerd keeps two friends on the planet one of them made, through an empty spell, a deploy and an update', async () => {
+  const out = await build({
+    entryPoints: [`${root}server/worker.ts`],
+    bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false,
+    external: ['cloudflare:*'],
+    conditions: ['workerd', 'worker', 'browser'], logLevel: 'silent',
+  })
+  const before = '26.12.2517', after = '26.12.2801'
+  const kept = mkdtempSync(join(tmpdir(), 'mira-1443-'))
+  const deployment = version => convertV4MiniflareOptions({
+    modules: true,
+    script: out.outputFiles[0].text,
+    compatibilityDate: '2026-11-01',
+    durableObjects: { ROOMS: { className: 'RoomDO', useSQLite: true } },
+    resourcePersistencePath: kept,
+    bindings: { PUBLIC_OVERFLOW: 'runtime' },
+    serviceBindings: {
+      ASSETS: req => new URL(req.url).pathname === '/build.json' ? Response.json({ version: `v${version}` }) : new Response('not found', { status: 404 }),
+    },
+  })
+  let mf = new Miniflare(deployment(before))
+  const sockets = []
+  const enter = async (room, rel, extra = {}) => {
+    const url = new URL('/ws', await mf.ready)
+    url.protocol = 'ws:'
+    url.searchParams.set('room', room)
+    url.searchParams.set('rel', rel)
+    const socket = new WebSocket(url)
+    sockets.push(socket)
+    return new Promise((resolve, reject) => {
+      const deadline = setTimeout(() => reject(new Error('No answer')), 10_000)
+      const answer = value => { clearTimeout(deadline); resolve(value) }
+      socket.on('open', () => socket.send(JSON.stringify({
+        type: 'hello', v: 2, modes: 2, sparseWorld: true, largeWelcome: true, alpineRelief4: true, terrainRevision: 2, name: 'Driver', params: {}, ...extra,
+      })))
+      socket.on('message', (data, binary) => {
+        const message = binary ? null : JSON.parse(data.toString())
+        if (message?.type === 'welcome') answer({ room: message.room, people: message.players.length, seed: message.params['world.seed'], relief: message.params['terrain.alpineRelief'] })
+      })
+      socket.on('close', code => answer({ code }))
+      socket.on('error', error => { clearTimeout(deadline); reject(error) })
+    })
+  }
+  const listed = async () => (await (await mf.dispatchFetch('http://localhost/public-rooms?recipe=alpine&order=recommended')).json()).total
+  const until = async (what, wanted) => {
+    let seen
+    for (let i = 0; i < 160; i++) { seen = await what(); if (seen === wanted) return; await new Promise(resolve => setTimeout(resolve, 50)) }
+    assert.equal(seen, wanted)
+  }
+  try {
+    const attempt = '9808ab44-ad88-46ac-a408-000000000001'
+    const { room } = await (await mf.dispatchFetch('http://localhost/public-worlds', {
+      method: 'POST', body: JSON.stringify({ recipeId: 'alpine', seed: 42318, nameSeed: 88432, attempt }),
+    })).json()
+    const maker = await enter(room, before, { claim: attempt })
+    assert.deepEqual(maker, { room, people: 1, seed: 42318, relief: 4 })
+    assert.equal((await enter(room, before)).people, 2)
+    await until(listed, 1)
+
+    // Both gone, with no place held: the room reports itself empty and is not listed. Then both are back.
+    for (const socket of sockets) socket.close()
+    await until(listed, 0)
+    for (const people of [1, 2]) assert.deepEqual(await enter(room, before), { ...maker, people })
+    await until(listed, 1)
+
+    // The deploy: the runtime restarts on the new release, storage stays, every socket is gone.
+    await mf.dispose()
+    mf = new Miniflare(deployment(after))
+    for (const people of [1, 2]) assert.deepEqual(await enter(room, before), { ...maker, people })
+
+    // And after taking the update, the same planet on the new release.
+    for (const people of [1, 2]) assert.deepEqual(await enter(room, after), { ...maker, people })
+
+    // An address the server never gave out is refused on either release.
+    for (const rel of [before, after]) assert.deepEqual(await enter('public-alpine#1026~9808ab44-ad88-46ac-a408-000000000009', rel), { code: 4007 })
+  } finally {
+    for (const socket of sockets) socket.terminate()
+    await mf.dispose()
+    rmSync(kept, { recursive: true, force: true })
+  }
+})
+
+test('workerd serves case-insensitive vanity aliases with bespoke Open Graph metadata and preserves 404s (#1685)', async () => {
+  const out = await build({
+    entryPoints: [`${root}server/worker.ts`],
+    bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false,
+    external: ['cloudflare:*'],
+    conditions: ['workerd', 'worker', 'browser'], logLevel: 'silent',
+  })
+  const sampleHtml = `<!doctype html><html><head><title>Mira | Your galaxy awaits</title><meta name="description" content="Default" /><meta property="og:title" content="Mira | Your galaxy awaits" /><meta property="og:description" content="Default" /><meta property="og:url" content="https://mira.cc/" /><meta name="twitter:title" content="Mira | Your galaxy awaits" /><meta name="twitter:description" content="Default" /><link rel="canonical" href="https://mira.cc/" /></head><body></body></html>`
+  const mf = new Miniflare(convertV4MiniflareOptions({
+    modules: true,
+    script: out.outputFiles[0].text,
+    compatibilityDate: '2026-11-01',
+    durableObjects: { ROOMS: 'RoomDO' },
+    serviceBindings: {
+      ASSETS: (req) => {
+        const path = new URL(req.url).pathname
+        if (path === '/' || path === '/index.html') return new Response(sampleHtml, { headers: { 'content-type': 'text/html; charset=utf-8' } })
+        if (path === '/build.json') return Response.json({ version: 'v26.12.3100' })
+        return new Response('not found', { status: 404 })
+      },
+    },
+  }))
+  try {
+    const human = await mf.dispatchFetch('https://mira.cc/Yeti', { headers: { 'user-agent': 'Mozilla/5.0' } })
+    assert.equal(human.status, 200)
+    assert.match(human.headers.get('content-type') ?? '', /^text\/html/)
+    assert.match(human.headers.get('vary') ?? '', /User-Agent/i)
+
+    const bot = await mf.dispatchFetch('https://mira.cc/GECKOS', { headers: { 'user-agent': 'Discordbot/2.0' } })
+    assert.equal(bot.status, 200)
+    const botHtml = await bot.text()
+    assert.match(botHtml, /property="og:url" content="https:\/\/mira\.cc\/geckos"/)
+    assert.match(botHtml, /property="og:title" content="Gecko Rave at the Tidal Cathedral on Mire \| Mira"/)
+
+    const betaBot = await mf.dispatchFetch('https://beta.mira.cc/volcano', { headers: { 'user-agent': 'Twitterbot/1.0' } })
+    assert.equal(betaBot.status, 200)
+    assert.equal(betaBot.headers.get('x-robots-tag'), 'noindex')
+    const betaHtml = await betaBot.text()
+    assert.match(betaHtml, /property="og:url" content="https:\/\/beta\.mira\.cc\/volcano"/)
+    assert.match(betaHtml, /property="og:title" content="Explore Fire &amp; Its Live Volcano \| Mira"/)
+
+    const missing = await mf.dispatchFetch('https://mira.cc/not-a-vanity-alias')
+    assert.equal(missing.status, 404)
   } finally {
     await mf.dispose()
   }

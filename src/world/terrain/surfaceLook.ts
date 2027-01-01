@@ -18,8 +18,9 @@
  * Plain numbers first (the tests hold them), then the same sums as shader nodes.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, diffuseColor, float, mix, normalView, positionViewDirection, renderGroup, uniform, vec3 } from 'three/tsl'
+import { BRDF_GGX, Fn, If, diffuseColor, dot, float, mix, normalView, positionViewDirection, renderGroup, roughness, smoothstep, specularColorBlended, specularF90, uniform, vec3 } from 'three/tsl'
 import { terrainSubsurfaceLook, terrainWetShores } from '../../../shared/previewParams'
+import { addPoolHeadlightDiffuse } from '../../vehicles/effects/poolLight'
 
 type N = any // TSL node
 
@@ -107,38 +108,98 @@ export const wetShoresSetting = (): number => terrainWetShores.value
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type DirectInput = any
 
+/**
+ * One light on a leaf that wears its crown's normal on both sides. Turned to the sky and seen against a low light,
+ * the whole crown is one mirror at a grazing angle and goes white, so only this light's highlight is filtered. The
+ * atlas and vertex shading keep the tips brighter than the dense core, even on baked trees.
+ */
+export function lightLeaf(physical: (input: DirectInput) => void, input: DirectInput, weight: N): void {
+  const { lightDirection, reflectedLight } = input
+  const highlight = vec3(0).toVar()
+  physical({ ...input, reflectedLight: { ...reflectedLight, directSpecular: highlight } })
+  const behind = lightDirection.dot(positionViewDirection).mul(-2).clamp()
+  const backlit = behind.mul(weight.mul(2).clamp())
+  const filtered = highlight.min(0.6).mul(diffuseColor.rgb).mul(vec3(3.3, 1.4, 0.2))
+  reflectedLight.directSpecular.addAssign(mix(highlight, filtered, backlit))
+}
+
+/** The standard lighting with only that filter, for a plant that lets daylight through by a rule of its own. */
+class LeafLighting extends THREE.PhysicalLightingModel {
+  readonly hasPoolHeadlight = true
+  constructor(private readonly weight: N) { super() }
+
+  override direct(input: DirectInput, builder: THREE.NodeBuilder): void {
+    lightLeaf((leaf) => super.direct(leaf, builder), input, this.weight)
+  }
+
+  override indirect(builder: THREE.NodeBuilder): void {
+    super.indirect(builder)
+    addPoolHeadlightDiffuse(builder)
+  }
+}
+
+export function useLeafLighting(material: THREE.MeshStandardNodeMaterial, weight: N): void {
+  material.setupLightingModel = () => new LeafLighting(weight)
+  // As under three's own model a face turned from a light gets none of it: no shadow is looked up there (terminatorNodes.ts).
+  ;(material as unknown as { __miraSubsurface?: { grazing: boolean; active: N } }).__miraSubsurface = { grazing: false, active: float(0) }
+}
+
 /** The standard lighting plus the look above. `weight` is the surface's share as a node. */
 export class SubsurfaceLighting extends THREE.PhysicalLightingModel {
+  /** Foliage (grazing = false) samples the shared phone headlight pool; terrain snow and sea ice (grazing = true) already have GroundPools. */
+  readonly hasPoolHeadlight: boolean
   constructor(
-    private readonly weight: N,
+    /** Null leaves the extra light out of the shader; a plain number (above 0, at most 1) is written in as it is. */
+    private readonly weight: N | number | null,
     private readonly tint: readonly [number, number, number],
     private readonly grazing: boolean,
-    private readonly highlights?: 'needles',
-  ) { super() }
+    /** Or a normal for the lights' own highlights alone. */
+    private readonly highlights?: 'needles' | (() => N),
+    /** Optional sunlit microfacet snow glint reflectance added to directional-sun directSpecular (#1473). */
+    private readonly sunGlint: N | null = null,
+  ) {
+    super()
+    this.hasPoolHeadlight = !grazing
+  }
+
+  private facet: N
+  /** Outside every light's own scope, so all of them share one tilted normal. */
+  override start(builder: THREE.NodeBuilder): void {
+    if (this.highlights && this.highlights !== 'needles') this.facet = this.highlights().toVar()
+    super.start(builder)
+  }
 
   override direct(input: DirectInput, builder: THREE.NodeBuilder): void {
     const { lightDirection, lightColor, reflectedLight } = input
     if (this.highlights === 'needles') {
-      // Both sides of a spray keep the crown normal, so direct specular
-      // reflection at grazing angles can turn a backlit crown white.
-      // Filter only this light's highlight. The atlas and vertex shading
-      // keep the tips brighter than the dense core, even on baked trees.
-      const highlight = vec3(0).toVar()
-      super.direct({ ...input, reflectedLight: { ...reflectedLight, directSpecular: highlight } }, builder)
-      const behind = lightDirection.dot(positionViewDirection).mul(-2).clamp()
-      const backlit = behind.mul(this.weight.mul(2).clamp())
-      const filtered = highlight.min(0.6).mul(diffuseColor.rgb).mul(vec3(3.3, 1.4, 0.2))
-      reflectedLight.directSpecular.addAssign(mix(highlight, filtered, backlit))
+      lightLeaf((leaf) => super.direct(leaf, builder), input, this.weight)
+    } else if (this.highlights) {
+      // The standard highlight is dropped before it reaches the shader; the shading and the sky's mirror image keep the plain normal.
+      super.direct({ ...input, reflectedLight: { ...reflectedLight, directSpecular: { addAssign() {} } } }, builder)
+      const facet = this.facet
+      reflectedLight.directSpecular.addAssign(facet.dot(lightDirection).clamp().mul(lightColor)
+        .mul(BRDF_GGX({ lightDirection, f0: specularColorBlended, f90: specularF90, roughness, normalView: facet } as N))
+        .mul((this as N).multiScatteringCompensation))
     } else {
       super.direct(input, builder)
     }
+    if (this.sunGlint && input.lightNode?.light?.isDirectionalLight) {
+      // Compare shadowed sun against unshadowed key so crystals never flash under vehicle,
+      // tree, mountain, or cloud shadows (same zero-binding visibility ratio as IceLighting).
+      const key = input.lightNode.baseColorNode ?? input.lightNode.colorNode
+      const visible = smoothstep(0.4, 0.85, lightColor.g.div(key.g.max(0.001)))
+      const incidence = dot(normalView, lightDirection).max(0)
+      reflectedLight.directSpecular.addAssign(lightColor.mul(this.sunGlint).mul(visible).mul(incidence))
+    }
     const weight = this.weight, tint = this.tint, grazing = this.grazing
+    if (!weight) return
     const extra = Fn(() => {
       const out = vec3(0).toVar()
       // One uniform skips all of it while the preview is off: nothing is added to the light.
       If(subsurfaceU.greaterThan(0.5), () => {
-        const w = weight.clamp().toVar()
-        If(w.greaterThan(0.001).and(lightColor.r.add(lightColor.g).add(lightColor.b).greaterThan(1e-5)), () => {
+        const fixed = typeof weight === 'number', w = fixed ? float(weight) : weight.clamp().toVar()
+        const lit = lightColor.r.add(lightColor.g).add(lightColor.b).greaterThan(1e-5)
+        If(fixed ? lit : w.greaterThan(0.001).and(lit), () => {
           const nl = normalView.dot(lightDirection).toVar()
           const wrap = nl.add(SUBSURFACE_WRAP).mul(1 / (1 + SUBSURFACE_WRAP)).clamp().sub(nl.clamp())
           const behind = lightDirection.dot(positionViewDirection).negate().clamp().toVar()
@@ -151,10 +212,15 @@ export class SubsurfaceLighting extends THREE.PhysicalLightingModel {
     })()
     reflectedLight.directDiffuse.addAssign(extra)
   }
+
+  override indirect(builder: THREE.NodeBuilder): void {
+    super.indirect(builder)
+    if (!this.grazing) addPoolHeadlightDiffuse(builder)
+  }
 }
 
 /** Give a material the lighting above. Call before its first build. */
-export function useSubsurfaceLighting(material: THREE.MeshStandardNodeMaterial, weight: N, tint: readonly [number, number, number], grazing: boolean, highlights?: 'needles'): void {
-  material.setupLightingModel = () => new SubsurfaceLighting(weight, tint, grazing, highlights)
+export function useSubsurfaceLighting(material: THREE.MeshStandardNodeMaterial, weight: N | number, tint: readonly [number, number, number], grazing: boolean, highlights?: 'needles' | (() => N), sunGlint: N | null = null): void {
+  material.setupLightingModel = () => new SubsurfaceLighting(weight, tint, grazing, highlights, sunGlint)
   ;(material as unknown as { __miraSubsurface?: { grazing: boolean; active: N } }).__miraSubsurface = { grazing, active: subsurfaceU }
 }

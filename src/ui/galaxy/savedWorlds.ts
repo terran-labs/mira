@@ -95,16 +95,21 @@ export function savedWorldPlan(entry: SavedWorld, defs: readonly ParamDef[]): Re
 }
 
 export class SavedWorldStore {
-  constructor(private readonly defs: () => readonly ParamDef[], private readonly storage: () => Pick<Storage, 'getItem' | 'setItem'> = () => localStore() ?? NO_STORAGE) {}
-  read(): SavedLibrary { return readSavedWorlds(this.storage().getItem(SAVED_WORLDS_KEY), this.defs()) }
-  save(values: Record<string, ParamValue>): { entry: SavedWorld; duplicate: boolean } {
-    const library = this.read(), defs = this.defs()
+  constructor(protected readonly defs: () => readonly ParamDef[], private readonly storage: () => Pick<Storage, 'getItem' | 'setItem'> = () => localStore() ?? NO_STORAGE,
+    private readonly key = SAVED_WORLDS_KEY) {}
+  read(): SavedLibrary { return readSavedWorlds(this.storage().getItem(this.key), this.defs()) }
+  /** A record of the world these settings make. */
+  protected draft(values: Record<string, ParamValue>): SavedWorld {
+    const defs = this.defs()
     const world = exportWorld(defs, id => values[id])
     const recipeId = recipeIdForLook(world.values['terrain.look']), seed = world.values['world.seed']
     if (!recipeId || typeof seed !== 'number') throw new Error('This world cannot be saved yet.')
     const linkVersion = currentLinkVersion()
     const draft: SavedWorld = { id: crypto.randomUUID(), savedAt: Date.now(), recipeId, seed, world, ...(linkVersion > 0 ? { linkVersion } : {}) }
-    const entry = readSavedWorlds(JSON.stringify({ version: 1, entries: [draft] }), defs).entries[0]
+    return readSavedWorlds(JSON.stringify({ version: 1, entries: [draft] }), defs).entries[0]
+  }
+  save(values: Record<string, ParamValue>): { entry: SavedWorld; duplicate: boolean } {
+    const library = this.read(), defs = this.defs(), entry = this.draft(values)
     const entryIdentity = worldIdentity(savedWorldPlan(entry, defs))
     const existing = library.entries.find(saved => worldIdentity(savedWorldPlan(saved, defs)) === entryIdentity)
     if (existing) return { entry: existing, duplicate: true }
@@ -113,9 +118,30 @@ export class SavedWorldStore {
     return { entry, duplicate: false }
   }
   remove(id: string): void { this.write(this.read().entries.filter(entry => entry.id !== id)) }
-  private write(entries: SavedWorld[]): void {
+  protected write(entries: SavedWorld[]): void {
     const text = JSON.stringify({ version: 1, entries })
     if (bytes(text) > MAX_BYTES) throw new Error('The saved world library is full.')
-    this.storage().setItem(SAVED_WORLDS_KEY, text)
+    this.storage().setItem(this.key, text)
   }
+}
+
+export const VILLAGES_KEY = 'mira.villages.v1'
+/**
+ * The worlds this player built in, the last one first (#542). An empty public planet becomes a new one (#1464), and nothing led
+ * back to the old, though this browser still held what was built there (src/build). This holds only the way: the world's settings.
+ */
+export class VillageStore extends SavedWorldStore {
+  constructor(defs: () => readonly ParamDef[], storage?: () => Pick<Storage, 'getItem' | 'setItem'>) { super(defs, storage, VILLAGES_KEY) }
+  /** `stands`: whether anything the player made is in this world. The way to a world emptied again is forgotten. */
+  note(values: Record<string, ParamValue>, stands: boolean): void {
+    const entry = this.draft(values), known = this.known()
+    // By planet and seed, as what was built is kept (landStore.ts buildKey).
+    const others = known.filter(e => e.recipeId !== entry.recipeId || e.seed !== entry.seed)
+    if (stands) this.write([entry, ...others].slice(0, SAVED_WORLDS_MAX))
+    else if (others.length < known.length) this.write(others)
+  }
+  /** The last world of this biome the player built in. */
+  of(recipe: RecipeId): SavedWorld | undefined { return this.known().find(e => e.recipeId === recipe && !savedWorldIsNewer(e)) }
+  /** A list that cannot be read is begun anew: the buildings are not in it. */
+  private known(): SavedWorld[] { try { return this.read().entries } catch { return [] } }
 }

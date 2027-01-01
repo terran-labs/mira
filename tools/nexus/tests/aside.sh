@@ -3,6 +3,7 @@
 # Above it, it stands aside and the line moves on; it is tried again when a later job ends; after its
 # limit of standing aside it ends as UNMEASURED. One that runs is cut off for a release's suite only when that suite
 # could start. In a throwaway home folder with stand-in scripts.
+. "$(dirname "$0")/own-folder.sh"
 NEW="$1"; H="$(mktemp -d)"; REAL_HOME="$HOME"
 export NEXUS_FAST_SLOTS=0  # the fast lane has its own test
 export NEXUS_NIGHT=off  # the night has its own test (night.sh)
@@ -62,5 +63,7 @@ checks = {
 for name, ok in checks.items():
     print('ok  ' if ok else 'FAIL', name)
 print('ASIDE TEST', 'PASS' if all(checks.values()) else 'FAIL', f'{sum(checks.values())}/{len(checks)}')
+sys.exit(not all(checks.values()))
 PY
-export HOME="$REAL_HOME"
+RC=$?; export HOME="$REAL_HOME"
+exit $RC

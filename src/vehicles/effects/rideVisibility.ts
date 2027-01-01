@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { Fn, float, length, materialOpacity, mix, screenUV, smoothstep, uniform, vec2, vec4 } from 'three/tsl'
+import { Fn, float, materialOpacity, screenUV, uniform, vec4 } from 'three/tsl'
 import { mergedSurfaces } from '../skins/mergeStatic'
 import { defineParam, params } from '../../../shared/params'
 import { retire } from '../../core/retire'
@@ -10,9 +10,27 @@ import { arrivalSilhouette, rideAuthoredMaterials } from './arrivalLook'
 import { pickEnergyTint } from './energyTint'
 import { fxLuminousEnergy } from '../../../shared/previewParams'
 import { rememberSettings } from '../../core/rememberedSettings'
-import { RIDE_HULL_LAYER, resetRideOverlayState, rideOverlayState } from './rideOverlayState'
+import {
+  RIDE_HULL_LAYER,
+  RIDE_VIGNETTE_FEATHER,
+  RIDE_VIGNETTE_INNER_DEFAULT,
+  RIDE_VIGNETTE_OUTER_DEFAULT,
+  resetRideOverlayState,
+  rideOpacity,
+  rideOverlayState,
+  rideVignetteOpacity,
+} from './rideOverlayState'
 
-export { RIDE_HULL_LAYER, resetRideOverlayState, rideOverlayState, type RideOverlayState } from './rideOverlayState'
+export {
+  RIDE_HULL_LAYER,
+  RIDE_VIGNETTE_FEATHER,
+  RIDE_VIGNETTE_INNER_DEFAULT,
+  RIDE_VIGNETTE_OUTER_DEFAULT,
+  resetRideOverlayState,
+  rideOverlayState,
+  rideVignetteOpacity,
+  type RideOverlayState,
+} from './rideOverlayState'
 
 export const rideVehicleVisibility = defineParam<number>({
   id: 'camera.rideVehicleVisibility', label: 'Ride vehicle visibility (%)', group: 'Camera',
@@ -24,18 +42,22 @@ export const rideVehicleVisibility = defineParam<number>({
  * the frame: `rideCentreClear` at the centre, where the vehicle blocks the view, easing out to
  * `rideEdgeClear` at the frame's edge. The falloff is an ellipse fitted to the frame, so it works
  * the same in portrait. Both are percentages of transparency scaled smoothly from 0 at 100%
- * visibility to full strength by 55%.
+ * visibility to full strength at the default 80%.
  */
 export const rideCentreClear = defineParam<number>({
   id: 'camera.rideCentreClear', label: 'Ride view: see-through at the centre of the frame (%)', group: 'Camera',
-  scope: 'client', default: 70, min: 0, max: 100, step: 1,
+  scope: 'client', default: 92, min: 0, max: 100, step: 1,
 })
 export const rideEdgeClear = defineParam<number>({
   id: 'camera.rideEdgeClear', label: 'Ride view: see-through at the edge of the frame (%)', group: 'Camera',
-  scope: 'client', default: 10, min: 0, max: 100, step: 1,
+  scope: 'client', default: 0, min: 0, max: 100, step: 1,
+})
+export const rideVignetteSize = defineParam<number>({
+  id: 'camera.rideVignetteSize', label: 'Ride view: centre clear size (%)', group: 'Camera',
+  scope: 'client', default: Math.round(RIDE_VIGNETTE_INNER_DEFAULT * 100), min: 0, max: 100, step: 1,
 })
 
-rememberSettings([rideCentreClear, rideEdgeClear])
+rememberSettings([rideCentreClear, rideEdgeClear, rideVignetteSize])
 
 const storageKey = 'mira.camera.rideVehicleVisibility'
 
@@ -75,11 +97,11 @@ const smooth = (e0: number, e1: number, x: number): number => {
 /**
  * Smooth radial vignette clear percentages for a ride visibility percent (#653).
  * At 100% visibility the vignette mix is 0 (100% opaque native PBR vehicle), ramping smoothly
- * from 100% down to full strength at 55% so there is no step pop when dragging off 100%.
+ * from 100% down to full strength at 80% so there is no step pop when dragging off 100%.
  */
 export function rideVignetteClear(percent: number, centrePct = rideCentreClear.value, edgePct = rideEdgeClear.value): { centre: number; edge: number } {
   const p = T.MathUtils.clamp(percent, 0, 100)
-  const vignetteMix = smooth(100, 55, p)
+  const vignetteMix = smooth(100, 80, p)
   return {
     centre: T.MathUtils.clamp(centrePct / 100, 0, 1) * vignetteMix,
     edge: T.MathUtils.clamp(edgePct / 100, 0, 1) * vignetteMix,
@@ -90,16 +112,17 @@ export function rideVignetteClear(percent: number, centrePct = rideCentreClear.v
  * Isolated hull opacity (`solid`) and outer silhouette contour strength (`contour`) for a ride
  * visibility percent (#653):
  * - 100%: `{ solid: 1, contour: 0 }` (100% native opaque PBR vehicle, no fade pass).
- * - 50%..100%: smooth ramp from `0.42` up to `1.0` (leaving ~0.13 centre / ~0.38 edge with beta
- *   vignette at 50%, and dropping below 0.995 immediately at 99% so physical headlamp blobs hide).
+ * - 50%..100%: ease toward opaque, leaving 84% at the rim and 7% in the centre at 80%.
+ *   Keep 99% below 0.995 so physical headlamp blobs hide on the first step.
  * - 18%..50%: solid eases smoothly from `0.42` down to `0` by 18%.
  * - Outer contour eases in below 72%, peaks near 38%..42% (~0.85), and fades aggressively below
  *   38% (~0.28 at 20%, ~0.04 at 10%, 0 at 0%).
  */
 export function rideVisibilityMix(percent: number): { solid: number; contour: number } {
   const p = T.MathUtils.clamp(percent, 0, 100)
+  const t = (p - 50) / 50
   const solid = p >= 50
-    ? 0.42 + 0.58 * Math.pow((p - 50) / 50, 1.15)
+    ? 0.42 + 0.58 * t * (1.5 - 0.5 * t)
     : smooth(18, 50, p) * 0.42
   const contour = 0.85 * Math.pow(smooth(0, 38, p), 1.8) * (1 - smooth(42, 72, p))
   return { solid, contour }
@@ -160,8 +183,8 @@ interface Part {
   savedShadows?: [boolean, boolean]
 }
 
-/** Default per-object ride fade state: 100% solid, 0% vignette clear. */
-export const RIDE_FADE_NONE = new T.Vector3(1, 0, 0)
+/** Default per-object ride fade state: 100% solid, 0% vignette clear, default inner vignette radius. */
+export const RIDE_FADE_NONE = new T.Vector4(1, 0, 0, RIDE_VIGNETTE_INNER_DEFAULT)
 
 /**
  * Inline the Ride-view screen-space ellipse fade directly into an already-transparent node
@@ -170,14 +193,10 @@ export const RIDE_FADE_NONE = new T.Vector3(1, 0, 0)
  */
 export function applyInlineRideFade<M extends T.NodeMaterial>(material: M, blend: 'alpha' | 'premultiplied' | 'additive'): M {
   if (material.userData.rideFadeInline === true) return material
-  const rf = uniform(new T.Vector3(1, 0, 0)).onObjectUpdate(({ object }) =>
-    (object?.userData.rideFade as T.Vector3 | undefined) ?? RIDE_FADE_NONE,
+  const rf = uniform(new T.Vector4(1, 0, 0, RIDE_VIGNETTE_INNER_DEFAULT)).onObjectUpdate(({ object }) =>
+    (object?.userData.rideFade as T.Vector4 | undefined) ?? RIDE_FADE_NONE,
   )
-  const visibleNode = () => {
-    const r = length(screenUV.sub(.5).mul(vec2(2, 2))).min(1)
-    const clear = mix(rf.y, rf.z, smoothstep(0, 1, r))
-    return rf.x.mul(float(1).sub(clear))
-  }
+  const visibleNode = () => rideOpacity(screenUV, rf.x, rf.y, rf.z, rf.w)
   const base = material.outputNode as T.Node<'vec4'> | null
   if (base) {
     const premul = blend === 'premultiplied' || blend === 'additive'
@@ -243,7 +262,8 @@ export class RideVehicleLook {
   private readonly alpha = uniform(1)
   private readonly centreClear = uniform(0)
   private readonly edgeClear = uniform(0)
-  private readonly fadeState = new T.Vector3(1, 0, 0)
+  private readonly vignetteInner = uniform(RIDE_VIGNETTE_INNER_DEFAULT)
+  private readonly fadeState = new T.Vector4(1, 0, 0, RIDE_VIGNETTE_INNER_DEFAULT)
   private readonly fades = new Map<T.Material, T.Material>()
   private readonly ownedFades = new Set<T.Material>()
   private readonly parts = new Map<T.Mesh, Part>()
@@ -267,9 +287,7 @@ export class RideVehicleLook {
   }
 
   private visibleNode() {
-    const r = length(screenUV.sub(.5).mul(vec2(2, 2))).min(1)
-    const clear = mix(this.centreClear, this.edgeClear, smoothstep(0, 1, r))
-    return this.alpha.mul(float(1).sub(clear))
+    return rideOpacity(screenUV, this.alpha, this.centreClear, this.edgeClear, this.vignetteInner)
   }
 
   private static curveOf(original: T.Material) {
@@ -429,10 +447,12 @@ export class RideVehicleLook {
     this.applied = true
     const { solid, contour } = rideVisibilityMix(percent)
     const { centre, edge } = rideVignetteClear(percent)
+    const inner = T.MathUtils.clamp(rideVignetteSize.value / 100, 0, 1)
     this.alpha.value = solid
     this.centreClear.value = centre
     this.edgeClear.value = edge
-    this.fadeState.set(solid, centre, edge)
+    this.vignetteInner.value = inner
+    this.fadeState.set(solid, centre, edge, inner)
     // Fittings drawn by VehicleEffects (HeadlampBatch bezels & lamp blobs) hide as soon as fade begins.
     this.target.object.userData.rideSolid = solid
 
@@ -511,6 +531,7 @@ export class RideVehicleLook {
     rideOverlayState.contour = contour
     rideOverlayState.centreClear = centre
     rideOverlayState.edgeClear = edge
+    rideOverlayState.vignetteInner = inner
   }
 
   private saveLayers(part: Part): void {

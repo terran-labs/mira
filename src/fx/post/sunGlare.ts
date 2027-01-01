@@ -24,14 +24,18 @@ type N = any
 
 /**
  * Post-extinction base sky radiance floor inside solar-disc occlusion (#699).
- * Direct solar-disc extinction activates smoothly above `CLOUD_SUN_TRIGGER_LO`..`CLOUD_SUN_TRIGGER_HI`
- * so ordinary daylight skies, bright horizon mist, and sunlit snow (typically 1.2..4.5 linear HDR)
- * always use exact linear `(1 - cloud.a)` with zero dark outline rings on cloud edges (#438).
+ * Direct solar-disc extinction activates smoothly above `CLOUD_SUN_TRIGGER_LO`..`CLOUD_SUN_TRIGGER_HI`.
+ * Measured non-disc planetary sky + horizon haze peaks across every world (noon to low sun):
+ * Tropic/Alpine 12.6, Mire 13.1, Desert 15.6, Obsidian 18.3, Badlands 21.2, Ares 23.6, Volcanic 29.7,
+ * Glacial Sea 47.9 (48.8 with physical aureole); direct solar disc is 24,755..60,800 (2 deg..noon).
+ * Starting at 100..200 keeps every bright daylight horizon and cloud edge on exact linear `(1 - cloud.a)`
+ * with zero grey-stone horizon clouds (#1562) and zero dark outline rings (#438), while keeping solid
+ * clouds completely opaque to the solar disc (#699).
  */
 export const CLOUD_SUN_HDR_CEIL = 1.1
-/** Lower/upper linear HDR thresholds separating bright daylight sky from the direct solar disc (~60,800). */
-export const CLOUD_SUN_TRIGGER_LO = 6.0
-export const CLOUD_SUN_TRIGGER_HI = 12.0
+/** Lower/upper linear HDR thresholds separating bright daylight sky/haze (<= ~49) from the direct solar disc (~24,700..60,800). */
+export const CLOUD_SUN_TRIGGER_LO = 100.0
+export const CLOUD_SUN_TRIGGER_HI = 200.0
 /** Cloud opacity up to which thin veils (cirrus/mid) keep linear transmittance so the sun shows softly. */
 export const CLOUD_SUN_THIN = 0.20
 /** Cumulus opacity at which direct solar-disc HDR excess is fully extinguished. */

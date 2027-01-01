@@ -7,6 +7,7 @@
  * no new texture and no new sample. A treeless world gets null and the channel's fraction stays 0.
  * Worker-safe: plain arrays, no three.js.
  */
+import { drain, type SliceStep } from '../../core/sliced'
 import type { TerrainData } from './generate'
 import { SPECIES, TREE_STRIDE, groveShade } from './forest'
 
@@ -47,29 +48,40 @@ const baked = new WeakMap<Float32Array, { key: string; field: Float32Array | nul
 
 /** Per-cell canopy, n × n for the atlas's n = resolution − 1 cells, or null on a treeless world. */
 export function bakeCanopyCover(data: CanopyWorld): Float32Array | null {
+  return drain(canopyCoverSteps(data))
+}
+
+/** `bakeCanopyCover`, a piece at a time (#866). */
+export function* canopyCoverSteps(data: CanopyWorld): Generator<SliceStep, Float32Array | null> {
   if (!data.settings || !data.trees?.length) return null
   const key = `${data.resolution}:${data.cell}:${data.size}`
   const hit = baked.get(data.trees)
   if (hit && hit.key === key) return hit.field
-  const field = bakeCanopyField(data)
+  const field = yield* canopyFieldSteps(data)
   baked.set(data.trees, { key, field })
   return field
 }
 
-function bakeCanopyField(data: CanopyWorld): Float32Array {
+function* canopyFieldSteps(data: CanopyWorld): Generator<SliceStep, Float32Array> {
   const n = data.resolution - 1, cell = data.cell, half = data.size * 0.5
-  const wrap = (i: number) => ((i % n) + n) % n
+  // Which cell a position a few cells past either edge is: a remainder for each read was most of the bake.
+  const pad = 16, round = new Int32Array(n + 2 * pad)
+  for (let i = 0; i < round.length; i++) round[i] = (((i - pad) % n) + n) % n
+  const wrap = (i: number) => i >= -pad && i < n + pad ? round[i + pad] : ((i % n) + n) % n
   const raw = new Float32Array(n * n)
   const t = data.trees
   for (let i = 0; i < t.length; i += TREE_STRIDE) {
+    if (i % (1024 * TREE_STRIDE) === 0) yield
     const base = CROWN_RADIUS[t[i + 4]]
     if (!base) continue
     const r = base * Math.max(0.3, t[i + 3])
     const cx = (t[i] + half) / cell, cz = (t[i + 2] + half) / cell
     const reach = Math.ceil(r / cell) + 1
     const ix0 = Math.floor(cx) - reach, iz0 = Math.floor(cz) - reach
+    const past = (r / cell) ** 2 * 1.001
     for (let iz = iz0; iz <= iz0 + 2 * reach + 1; iz++) {
       for (let ix = ix0; ix <= ix0 + 2 * reach + 1; ix++) {
+        if ((ix - cx) ** 2 + (iz - cz) ** 2 > past) continue
         const d = Math.hypot(ix - cx, iz - cz) * cell
         if (d >= r) continue
         // A crown shades most at its trunk and fades to its drip line.
@@ -82,19 +94,23 @@ function bakeCanopyField(data: CanopyWorld): Float32Array {
   // One 3 × 3 box blur (one cell each way): soft edges, so per-vertex interpolation reads smoothly.
   const out = new Float32Array(n * n)
   for (let z = 0; z < n; z++) {
+    if ((z & 127) === 0) yield
+    const a = wrap(z - 1) * n, b = z * n, c = wrap(z + 1) * n
     for (let x = 0; x < n; x++) {
-      let sum = 0
-      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) sum += raw[wrap(z + dz) * n + wrap(x + dx)]
-      out[z * n + x] = Math.min(1, sum / 9 * 1.6)
+      const l = x > 0 ? x - 1 : n - 1, r = x < n - 1 ? x + 1 : 0
+      const sum = raw[a + l] + raw[a + x] + raw[a + r] + raw[b + l] + raw[b + x] + raw[b + r] + raw[c + l] + raw[c + x] + raw[c + r]
+      out[b + x] = Math.min(1, sum / 9 * 1.6)
     }
   }
   // A grove's floor is litter from trunk to trunk, not a disc under each crown. Only the squares of
   // the grove's shade that hold any are visited.
+  yield
   const grove = groveShade(data)
   if (grove) {
     const g = grove.cells, f = grove.field
     const any = (gx: number, gz: number) => f[(((gz % g) + g) % g) * g + (((gx % g) + g) % g)] > 0
     for (let gz = 0; gz < g; gz++) {
+      if ((gz & 31) === 0) yield
       for (let gx = 0; gx < g; gx++) {
         if (!(any(gx, gz) || any(gx - 1, gz) || any(gx + 1, gz) || any(gx, gz - 1) || any(gx, gz + 1)
           || any(gx - 1, gz - 1) || any(gx + 1, gz - 1) || any(gx - 1, gz + 1) || any(gx + 1, gz + 1))) continue

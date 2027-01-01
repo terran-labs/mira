@@ -40,7 +40,7 @@ export class VehicleSurfaceResponse implements VehicleWetBounceState {
   sample(x: number, y: number, z: number, verticalRadius = 0) {
     point.set(x, y, z).applyQuaternion(this.owner.quaternion).add(this.owner.position)
     if (this.terrain.liquidKindAt?.(point.x, point.z) !== 'water') return
-    const level = this.terrain.liquidHeightAt?.(point.x, point.z) ?? -Infinity
+    const level = this.terrain.liquidHeightAt?.(point.x, point.z, point.y) ?? -Infinity
     if (Number.isFinite(level) && level > point.y - verticalRadius) this.surface = Math.max(this.surface, level)
   }
 

@@ -102,6 +102,10 @@ describe('who may moderate', () => {
     expect(canModerate(creator, guest, 'public')).toEqual({ ok: true, reason: 'creator' })
     expect(canModerate(host, creator, 'private')).toEqual({ ok: false, reason: 'target-creator' })
     expect(canModerate(host, host, 'private').reason).toBe('self')
+    // Whoever started the world is not put out of it by somebody keeping its host seat warm.
+    const starter = { ...guest, builder: true }
+    expect(canModerate(host, starter, 'private')).toEqual({ ok: false, reason: 'target-builder' })
+    expect(canModerate(creator, starter, 'private').ok).toBe(true)
   })
   it('refuses a forged eject or mute from a non-moderator, and a plain host\'s in a public world', () => {
     make('friends')
@@ -278,6 +282,30 @@ describe('bot personality overrides', () => {
     expect(late.peer.last('welcome')?.botTraits).toEqual({ [BOT_ID_BASE]: { boldness: 1, mischief: 0 } })
     expect(room.snapshot().botTraits).toEqual({ [BOT_ID_BASE]: { boldness: 1, mischief: 0 } })
   })
+  it('keeps the host truck build through join and swaps, clearing it on moderator changes', () => {
+    make('friends')
+    const host = join('Host'), guest = join('Guest')
+    send(host.peer, { type: 'bot', id: BOT_ID_BASE, kind: 'cyber', vcfg: 3 })
+    room.receive(host.peer, botState(BOT_ID_BASE))
+    expect(roster(guest.peer, BOT_ID_BASE)).toMatchObject({ kind: 'cyber', vcfg: 3 })
+    send(host.peer, { type: 'bot', id: BOT_ID_BASE, kind: 'cyber', vcfg: 1 })
+    expect(guest.peer.last('profile')?.player.vcfg).toBe(1)
+    send(host.peer, { type: 'bot-kind', bot: BOT_ID_BASE, kind: 'jet' })
+    expect(guest.peer.last('profile')?.player.vcfg).toBeUndefined()
+  })
+  it('announces Cyber to guests through the ordinary bot profile even when they ignore overrides', () => {
+    make('friends')
+    const host = join('Host'), guest = join('Guest')
+    send(host.peer, { type: 'bot', id: BOT_ID_BASE, kind: 'cyber' })
+    room.receive(host.peer, botState(BOT_ID_BASE))
+    expect(roster(guest.peer, BOT_ID_BASE)?.kind).toBe('cyber')
+    send(host.peer, { type: 'bot-kind', bot: BOT_ID_BASE, kind: 'buggy' })
+    send(guest.peer, { type: 'bot-kind', bot: BOT_ID_BASE, kind: 'cyber' })
+    expect(roster(guest.peer, BOT_ID_BASE)?.kind).toBe('buggy')
+    send(host.peer, { type: 'bot-kind', bot: BOT_ID_BASE, kind: 'cyber' })
+    expect(guest.peer.last('profile')?.player).toMatchObject({ id: BOT_ID_BASE, kind: 'cyber' })
+    expect(join('Late').peer.last('welcome')?.botKinds).toEqual({ [BOT_ID_BASE]: 'cyber' })
+  })
   it('switches bot vehicle kind for the host only, rejects tank/invalid, and persists across host change', () => {
     make('public-alpine')
     const host = join('Host'), guest = join('Guest')
@@ -299,6 +327,139 @@ describe('bot personality overrides', () => {
     const late = join('Late')
     expect(late.peer.last('welcome')?.botKinds).toEqual({ [BOT_ID_BASE]: 'jet' })
     expect(room.snapshot().botKinds).toEqual({ [BOT_ID_BASE]: 'jet' })
+  })
+  it('shifts bot vehicle, personality overrides, and nature down in lockstep when an earlier bot is ejected (#976)', () => {
+    make('friends')
+    const host = join('Host'), guest = join('Guest')
+    const base0 = { boldness: 0.1, curiosity: 0.2, sociability: 0.3, mischief: 0.4, patience: 0.5 }
+    const base1 = { boldness: 0.2, curiosity: 0.3, sociability: 0.4, mischief: 0.5, patience: 0.6 }
+    const base2 = { boldness: 0.7, curiosity: 0.6, sociability: 0.5, mischief: 0.4, patience: 0.3 }
+    const bases = [base0, base1, base2]
+    for (const i of [0, 1, 2]) {
+      send(host.peer, { type: 'bot', id: BOT_ID_BASE + i, kind: 'buggy', traits: bases[i] })
+      room.receive(host.peer, botState(BOT_ID_BASE + i))
+    }
+    send(host.peer, { type: 'bot-kind', bot: BOT_ID_BASE + 1, kind: 'jet' })
+    send(host.peer, { type: 'bot-traits', bot: BOT_ID_BASE + 1, traits: { boldness: 0.9 } })
+
+    // Eject Bot 1 (slot 0): Bot 2 moves to slot 0 (BOT_ID_BASE), Bot 3 moves to slot 1 (BOT_ID_BASE + 1).
+    const beforeEjectLen = guest.peer.json.length
+    send(host.peer, { type: 'eject', id: BOT_ID_BASE })
+    // Immediately on eject, no bogus profile broadcasts overwrite higher unshifted bot entries.
+    expect(guest.peer.json.slice(beforeEjectLen).filter(m => m.type === 'profile')).toEqual([])
+
+    // Host drops the vacated top slot and re-announces the two surviving bots at their shifted ids.
+    send(host.peer, { type: 'bot-leave', bot: BOT_ID_BASE + 2 })
+    send(host.peer, { type: 'bot', id: BOT_ID_BASE, kind: 'jet', traits: base1 })
+    room.receive(host.peer, botState(BOT_ID_BASE))
+    send(host.peer, { type: 'bot', id: BOT_ID_BASE + 1, kind: 'buggy', traits: base2 })
+    room.receive(host.peer, botState(BOT_ID_BASE + 1))
+
+    // Live guest roster agrees with host: slot 0 is the tuned jet, slot 1 is the untouched buggy.
+    expect(roster(guest.peer, BOT_ID_BASE)?.kind).toBe('jet')
+    expect(roster(guest.peer, BOT_ID_BASE)?.traits).toEqual({ ...base1, boldness: 0.9 })
+    expect(roster(guest.peer, BOT_ID_BASE)?.nature).toEqual(base1)
+    expect(roster(guest.peer, BOT_ID_BASE + 1)?.kind).toBe('buggy')
+    expect(roster(guest.peer, BOT_ID_BASE + 1)?.traits).toEqual(base2)
+    expect(roster(guest.peer, BOT_ID_BASE + 1)?.nature).toEqual(base2)
+    expect(guest.peer.all('leave').some(m => m.id === BOT_ID_BASE + 2)).toBe(true)
+
+    // Late joiner and persisted snapshot keep the shifted overrides on BOT_ID_BASE only.
+    const late = join('Late')
+    expect(late.peer.last('welcome')?.players.find(p => p.id === BOT_ID_BASE + 2)).toBeUndefined()
+    expect(late.peer.last('welcome')?.botKinds).toEqual({ [BOT_ID_BASE]: 'jet' })
+    expect(late.peer.last('welcome')?.botTraits).toEqual({ [BOT_ID_BASE]: { boldness: 0.9 } })
+    expect(room.snapshot().botKinds).toEqual({ [BOT_ID_BASE]: 'jet' })
+    expect(room.snapshot().botTraits).toEqual({ [BOT_ID_BASE]: { boldness: 0.9 } })
+
+    // Across a host disconnect/handover the room keeps the shifted overrides on BOT_ID_BASE.
+    room.disconnect(host.peer); clock += 60_000
+    const afterHostChange = join('AfterHost')
+    expect(afterHostChange.peer.last('welcome')?.botKinds).toEqual({ [BOT_ID_BASE]: 'jet' })
+    expect(afterHostChange.peer.last('welcome')?.botTraits).toEqual({ [BOT_ID_BASE]: { boldness: 0.9 } })
+  })
+  it('ejecting slot 1 of 4 bots never stamps D onto C or clears D before sendBots syncs (#976)', () => {
+    make('friends')
+    const host = join('Host'), guest = join('Guest')
+    const baseA = { boldness: 0.1, curiosity: 0.1, sociability: 0.1, mischief: 0.1, patience: 0.1 }
+    const baseB = { boldness: 0.2, curiosity: 0.2, sociability: 0.2, mischief: 0.2, patience: 0.2 }
+    const baseC = { boldness: 0.3, curiosity: 0.3, sociability: 0.3, mischief: 0.3, patience: 0.3 }
+    const baseD = { boldness: 0.4, curiosity: 0.4, sociability: 0.4, mischief: 0.4, patience: 0.4 }
+    const bases = [baseA, baseB, baseC, baseD]
+    for (const i of [0, 1, 2, 3]) {
+      send(host.peer, { type: 'bot', id: BOT_ID_BASE + i, kind: 'buggy', traits: bases[i] })
+      room.receive(host.peer, botState(BOT_ID_BASE + i))
+    }
+    send(host.peer, { type: 'bot-kind', bot: BOT_ID_BASE + 2, kind: 'jet' })
+    send(host.peer, { type: 'bot-traits', bot: BOT_ID_BASE + 2, traits: { boldness: 0.9 } })
+    send(host.peer, { type: 'bot-kind', bot: BOT_ID_BASE + 3, kind: 'hovercraft' })
+    send(host.peer, { type: 'bot-traits', bot: BOT_ID_BASE + 3, traits: { mischief: 0.2 } })
+
+    // Eject B (slot 1): immediately after onEject, only B leaves; C (at +2) and D (at +3) stay intact.
+    const mark = guest.peer.json.length
+    send(host.peer, { type: 'eject', id: BOT_ID_BASE + 1 })
+    const onEjectMsgs = guest.peer.json.slice(mark)
+    expect(onEjectMsgs.filter(m => m.type === 'profile')).toEqual([])
+    expect(onEjectMsgs.filter(m => m.type === 'leave').map(m => m.id)).toEqual([BOT_ID_BASE + 1])
+    expect(roster(guest.peer, BOT_ID_BASE)).toMatchObject({ kind: 'buggy', traits: baseA, nature: baseA })
+    expect(roster(guest.peer, BOT_ID_BASE + 2)).toMatchObject({ kind: 'jet', traits: { ...baseC, boldness: 0.9 }, nature: baseC })
+    expect(roster(guest.peer, BOT_ID_BASE + 3)).toMatchObject({ kind: 'hovercraft', traits: { ...baseD, mischief: 0.2 }, nature: baseD })
+
+    // Host sendBots() drops vacated tail slot +3 and re-announces shifted C (+1) and D (+2).
+    const syncMark = guest.peer.json.length
+    send(host.peer, { type: 'bot-leave', bot: BOT_ID_BASE + 3 })
+    send(host.peer, { type: 'bot', id: BOT_ID_BASE + 1, kind: 'jet', traits: baseC })
+    room.receive(host.peer, botState(BOT_ID_BASE + 1))
+    send(host.peer, { type: 'bot', id: BOT_ID_BASE + 2, kind: 'hovercraft', traits: baseD })
+    room.receive(host.peer, botState(BOT_ID_BASE + 2))
+
+    const syncMsgs = guest.peer.json.slice(syncMark)
+    expect(syncMsgs.filter(m => m.type === 'leave').map(m => m.id)).toEqual([BOT_ID_BASE + 3])
+    const joins = syncMsgs.filter(m => m.type === 'join')
+    expect(joins).toHaveLength(1)
+    expect(joins[0].player).toMatchObject({ id: BOT_ID_BASE + 1, kind: 'jet', traits: { ...baseC, boldness: 0.9 }, nature: baseC })
+    // D's update at +2 arrives as a single atomic profile with both D's kind and D's traits/nature.
+    const profiles = syncMsgs.filter(m => m.type === 'profile')
+    expect(profiles).toHaveLength(1)
+    expect(profiles[0].player).toMatchObject({ id: BOT_ID_BASE + 2, kind: 'hovercraft', traits: { ...baseD, mischief: 0.2 }, nature: baseD })
+
+    // Final roster, late joiner welcome, and snapshot agree on A (+0), C (+1), and D (+2).
+    const late = join('Late4')
+    const welcome = late.peer.last('welcome')!
+    expect(roster(late.peer, BOT_ID_BASE)).toMatchObject({ kind: 'buggy', traits: baseA, nature: baseA })
+    expect(roster(late.peer, BOT_ID_BASE + 1)).toMatchObject({ kind: 'jet', traits: { ...baseC, boldness: 0.9 }, nature: baseC })
+    expect(roster(late.peer, BOT_ID_BASE + 2)).toMatchObject({ kind: 'hovercraft', traits: { ...baseD, mischief: 0.2 }, nature: baseD })
+    expect(roster(late.peer, BOT_ID_BASE + 3)).toBeUndefined()
+    expect(welcome.botKinds).toEqual({ [BOT_ID_BASE + 1]: 'jet', [BOT_ID_BASE + 2]: 'hovercraft' })
+    expect(welcome.botTraits).toEqual({ [BOT_ID_BASE + 1]: { boldness: 0.9 }, [BOT_ID_BASE + 2]: { mischief: 0.2 } })
+    expect(room.snapshot().botKinds).toEqual({ [BOT_ID_BASE + 1]: 'jet', [BOT_ID_BASE + 2]: 'hovercraft' })
+    expect(room.snapshot().botTraits).toEqual({ [BOT_ID_BASE + 1]: { boldness: 0.9 }, [BOT_ID_BASE + 2]: { mischief: 0.2 } })
+  })
+  it('keeps the last bot\'s tuning when an earlier bot is ejected and the unused top slot leaves (#976)', () => {
+    make('friends')
+    const host = join('Host'), guest = join('Guest')
+    for (const i of [0, 1, 2]) {
+      send(host.peer, { type: 'bot', id: BOT_ID_BASE + i, kind: 'buggy' })
+      room.receive(host.peer, botState(BOT_ID_BASE + i))
+    }
+    send(host.peer, { type: 'bot-kind', bot: BOT_ID_BASE + 2, kind: 'hovercraft' })
+    send(host.peer, { type: 'bot-traits', bot: BOT_ID_BASE + 2, traits: { mischief: 0.1 } })
+
+    send(host.peer, { type: 'eject', id: BOT_ID_BASE })
+    send(host.peer, { type: 'bot-leave', bot: BOT_ID_BASE + 2 })
+    send(host.peer, { type: 'bot', id: BOT_ID_BASE, kind: 'buggy' })
+    room.receive(host.peer, botState(BOT_ID_BASE))
+    send(host.peer, { type: 'bot', id: BOT_ID_BASE + 1, kind: 'hovercraft' })
+    room.receive(host.peer, botState(BOT_ID_BASE + 1))
+
+    expect(roster(guest.peer, BOT_ID_BASE)?.kind).toBe('buggy')
+    expect(roster(guest.peer, BOT_ID_BASE + 1)?.kind).toBe('hovercraft')
+    expect(roster(guest.peer, BOT_ID_BASE + 1)?.traits).toMatchObject({ mischief: 0.1 })
+    const late = join('Late')
+    expect(late.peer.last('welcome')?.botKinds).toEqual({ [BOT_ID_BASE + 1]: 'hovercraft' })
+    expect(late.peer.last('welcome')?.botTraits).toEqual({ [BOT_ID_BASE + 1]: { mischief: 0.1 } })
+    expect(room.snapshot().botKinds).toEqual({ [BOT_ID_BASE + 1]: 'hovercraft' })
+    expect(room.snapshot().botTraits).toEqual({ [BOT_ID_BASE + 1]: { mischief: 0.1 } })
   })
 })
 

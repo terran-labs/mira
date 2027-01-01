@@ -16,12 +16,14 @@
 import * as T from 'three/webgpu'
 import { retire } from '../../core/retire'
 import { Batch, craftMaterial, disposeCraft, triangleCount } from '../omega/craftKit'
+import { DEFAULT_SKIN } from '../../../shared/protocol'
 import { mergeStatic } from '../skins/mergeStatic'
 
 /** Colours, from the reference art. */
-export const GECKO_COLOURS = { skin: 0xf2982c, belly: 0xf7b85a, eye: 0x1f55d8, suit: 0xe9dcc4, seam: 0xc99a3c, core: 0xffa62b, halo: 0x6fe6ff, cape: 0xe6d6bc } as const
+export const GECKO_COLOURS = { skin: Number.parseInt(DEFAULT_SKIN.slice(1), 16), belly: 0xf7b85a, eye: 0x1f55d8, suit: 0xe9dcc4, seam: 0xc99a3c, core: 0xffa62b, halo: 0x6fe6ff, cape: 0xe6d6bc } as const
 
 export interface GeckoOptions {
+  skin?: string
   /** The steering wheel's centre from the seat, metres. Left out: 0.42 m ahead and 0.32 m up. */
   wheel?: readonly [number, number, number]
   /** How far the wheel leans back from upright, radians. */
@@ -40,7 +42,7 @@ export const GECKO_SILHOUETTE_TRIANGLES = 200
  * own build, not the close driver thinned: nothing here turns or sways. Too far to be seen as
  * more than a shape, the furthest level leaves the driver out.
  */
-export function addGeckoSilhouette(b: Batch, at: readonly [number, number, number]): void {
+export function addGeckoSilhouette(b: Batch, at: readonly [number, number, number]): T.Color {
   const suit = craftMaterial('trim', GECKO_COLOURS.suit, { roughness: 0.42, metalness: 0.15 }); suit.name = 'suit'
   const skin = craftMaterial('trim', GECKO_COLOURS.skin, { roughness: 0.55 }); skin.name = 'skin'
   const cloth = craftMaterial('trim', GECKO_COLOURS.cape, { roughness: 0.85 }); cloth.name = 'cape'
@@ -49,6 +51,7 @@ export function addGeckoSilhouette(b: Batch, at: readonly [number, number, numbe
   b.add(skin, new T.SphereGeometry(0.115, 8, 5), [x, y + GECKO.head, z], [0, 0, 0], [1.22, 0.9, 1.1])
   b.add(skin, new T.SphereGeometry(0.085, 6, 4), [x, y + GECKO.head - 0.025, z - 0.095], [0, 0, 0], [1.25, 0.72, 1.1])
   b.box(cloth, [0.5, 0.56, 0.03], [x, y + 0.2, z + 0.17], [0.12, 0, 0])
+  return skin.color
 }
 
 export class GeckoDriver {
@@ -66,6 +69,8 @@ export class GeckoDriver {
   private swaySpeed = 0
   private lean = 0
 
+  readonly skinColor: T.Color
+
   constructor(options: GeckoOptions = {}) {
     const wheel = options.wheel ?? [0, 0.32, -0.42], rake = options.wheelRake ?? 0.42
     this.object.name = 'gecko-driver'
@@ -73,6 +78,7 @@ export class GeckoDriver {
     this.object.userData.hideInRide = true
     this.object.userData.rideDriver = true
     const skin = craftMaterial('trim', GECKO_COLOURS.skin, { roughness: 0.55 }); skin.name = 'skin'
+    this.skinColor = skin.color.set(options.skin ?? DEFAULT_SKIN)
     const belly = craftMaterial('trim', GECKO_COLOURS.belly, { roughness: 0.6 }); belly.name = 'belly'
     const suit = craftMaterial('trim', GECKO_COLOURS.suit, { roughness: 0.42, metalness: 0.15 }); suit.name = 'suit'
     const seam = craftMaterial('accent', GECKO_COLOURS.seam, { roughness: 0.3, metalness: 0.8 }); seam.name = 'seam'

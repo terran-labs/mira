@@ -4,8 +4,8 @@
  * A shark near this player has a kinematic body: rounded capsules along its spine, moved each
  * fixed step to the place its pose says (`setNextKinematicTranslation`/`Rotation`, so Rapier
  * knows its velocity and contacts are soft and continuous). A kinematic body takes no impulse,
- * so a vehicle that meets a shark is the one that slides off, by ordinary contact; the shark
- * keeps its course. Nothing a vehicle does reaches the pose.
+ * so the hull is avoided in the pose before these bodies are placed.
+ * A visitor can still touch the flank and attach a tow line.
  *
  * The colliders are registered here, so gear can tell a shark from the ground:
  * - lasers and tag shots pass through every shark (`isWhaleSharkCollider`), so a shot has no

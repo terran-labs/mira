@@ -23,16 +23,16 @@ import { FIELD_UNIT, LogoRenderer, type PixelRect } from '../brand/logoRenderer'
 import { logoBudget, STILL_SECONDS } from '../brand/LogoMark'
 import { metalUniforms } from '../brand/wordmarkMetal'
 import {
-  deepenWordmark, wordmarkDrawnShare, pitchWordmark, wordmarkCameraElevation, followWordmarkAnchor, liftPlacement, lobbyWordmarkWipe, placementOf, placeWordmark, poseView, raisePlacement,
-  surfacePoint, wordmarkCrispPass, wordmarkCurvature, wordmarkGlobeWipe, wordmarkOverviewAnchor, wordmarkPlacement,
+  deepenWordmark, pitchWordmark, wordmarkCameraElevation, followWordmarkAnchor, liftPlacement, lobbyWordmarkWipe, placementOf, placeWordmark, poseView, raisePlacement,
+  stepWordmarkWipe, surfacePoint, wordmarkCrispPass, wordmarkCurvature, wordmarkGlobeWipe, wordmarkOverviewAnchor, wordmarkPlacement,
   wordmarkRise, wordmarkRiseToViewY, wordmarkSize, wordmarkSolid, LOBBY_MARK_LIMB_FEATHER,
-  MARK_PLANE_FEATHER, WORDMARK_SCENE_GLSL, WordmarkRig, type Placement, type WordmarkBox, type WordmarkDisc,
+  MARK_PLANE_FEATHER, WORDMARK_SCENE_GLSL, WordmarkRig, type Placement, type WordmarkBox, type WordmarkDisc, type WordmarkWipeState,
 } from '../brand/wordmarkScene'
 import { getWordmarkStudy, stepWordmarkStudy, subscribeWordmarkStudy, WORDMARK_STUDY_REST, type WordmarkStudyBlend } from '../brand/wordmarkStudy'
 import { HALO_FIELD_DENSITY, MARK_HALO_FADE_SPAN, MARK_HALO_REACH } from '../brand/wordmarkField'
 import { ASPECT, wordmarkContours } from '../brand/wordmarkMesh'
 import { WordmarkOverlay } from '../brand/wordmarkOverlay'
-import { recordStartupLobbyFrame, startupTiming } from '../../core/diagnostics'
+import { recordStartupLobbyFrame, recordStartupPhase, startupTiming } from '../../core/diagnostics'
 import { frameCapMs } from '../../core/quality'
 /** Why the lobby showed the flat wordmark instead of the name in the scene, once, for the diagnostics. */
 function noteWordmarkFallback(reason: string): void { if (!startupTiming.wordmarkFallback) { startupTiming.wordmarkFallback = reason; console.info(`Mira: flat lobby wordmark: ${reason}`) } }
@@ -51,7 +51,8 @@ let openingPlayed = false
 /** The loading veil is still up: loading, or waiting for the tap that begins (src/ui/TapToBegin.ts). */
 const veiled = () => { const boot = document.documentElement.dataset.boot; return boot === 'loading' || boot === 'ready' }
 import { WordmarkCrisp } from '../brand/wordmarkCrisp'
-import { defineParam, params, sunPortal, type ParamValue } from '../../../shared/params'
+import { hasCreatorAccess } from '../../vehicles/available'
+import { defineParam, params, type ParamValue } from '../../../shared/params'
 import { lobbyResonantOrbits } from '../../../shared/previewParams'
 import { resonantOrbit, resonantTurns, spreadPhases } from './resonance'
 import { currentPlanet, ORDINARY_BODY, planetById, type PlanetBody } from '../../world/planets'
@@ -59,7 +60,9 @@ import { lobbyLook, type LobbyLook } from '../../world/lobbyLook'
 import { qualityFrame, qualityScale, qualityShed, setQualityFloor } from '../quality/ladder'
 import { LOBBY_QUALITY_PARAM_IDS, lobbyReliefExaggeration, type LobbyQualityPolicy } from './lobbyQuality'
 import { chooseRelief, mipCount, NO_RELIEF, reliefGlsl, reliefMips, type ReliefCandidate, type ReliefFrame } from './planetRelief'
+import { glacialLobbyScale, glacialRingState, glacialRingsGlsl } from './glacialRings'
 import type { PlanetRelief } from '../../world/planetMap'
+import { primarySite } from '../../world/planetMapSite'
 import { pickTwin, projectTwins, type TwinAction, type TwinPlace } from './twinProjection'
 import { TwinRenderer } from './twinRenderer'
 
@@ -84,20 +87,30 @@ export interface GalaxyWorld {
   overrides?: Record<string, ParamValue>
   mapVariant?: string
 }
+export function siteObserver(site: readonly number[], scale: number, tilt: number) {
+  const observer = { longitude: 0, latitude: 0 }
+  solarCoordinates(Math.atan2(site[0], site[2]) / Math.PI, -Math.asin(site[1]) / Math.PI, 1, scale, tilt, observer)
+  return observer
+}
+
 /** The painter wraps two tiles around the equator; the landed sky uses its own
  * longitude and latitude mapping. Rotate the painted map so both frames agree at
  * the arrival pad, including local east and north. The shader consumes xyzw. */
 export function siteMapRotation(site: readonly number[], scale: number, tilt: number): number[] {
   const lon = Math.atan2(site[0], site[2]), lat = Math.asin(site[1])
-  const solar = { longitude: 0, latitude: 0 }
-  solarCoordinates(lon / Math.PI, -lat / Math.PI, 1, scale, tilt, solar)
+  const solar = siteObserver(site, scale, tilt)
   const pitch = (solar.latitude - lat) / 2
   const sum = (lon + solar.longitude) / 2, diff = (lon - solar.longitude) / 2
   return [Math.sin(pitch) * Math.cos(sum), Math.cos(pitch) * Math.sin(diff),
     -Math.sin(pitch) * Math.sin(sum), Math.cos(pitch) * Math.cos(diff)]
 }
 
+export type LobbyFailure = 'context' | 'shader' | 'lost'
+const RETRY_DELAYS = [350, 1400]
+
 export interface GalaxyOptions {
+  /** Expose direct entry only once automatic recovery has run out. */
+  onRecovery?(failure?: LobbyFailure): void
   worlds: readonly GalaxyWorld[]
   twins?: boolean
   onTwinAction?(worldId: string, action: TwinAction): void
@@ -154,8 +167,8 @@ export interface GalaxyOptions {
   bannerTop?(): number | undefined
   /** The open card's top as drawn (its resting top less its lift), for the selected view's heading choice. */
   bannerDrawnTop?(): number | undefined
-  /** Measure the new card layout synchronously. True when an open card needs the new fit immediately. */
-  measureOpenBannerOnResize?(): boolean
+  /** Measure the new layout synchronously. True when an open card or orientation rotation needs the new fit immediately. */
+  measureOpenBannerOnResize?(rotated?: boolean): boolean
   landscapeSky?(): ReturnType<typeof compactLandscapeSky>
   /** Visible lobby controls in host CSS pixels, already measured for caption placement. */
   overviewBlockers?(): readonly ScreenBox[] | undefined
@@ -206,12 +219,44 @@ export function portraitBannerFitTop(drawnTop: number, sceneBottom: number, bann
   return sceneBottom + 16 <= bannerTop ? drawnTop : bannerTop
 }
 
-/** Match the compact biome rail, including its column width when closed. */
+/** Match the compact biome rail column geometry when the right-side details banner is open (#1444). */
 export function compactLandscapeSky(width: number, height: number, coarse: boolean, safeTop: number, safeRight: number) {
   if (width <= height || height > 480 || width > (coarse ? 1024 : 900)) return undefined
   const railWidth = Math.min(360, Math.max(220, width * 0.44))
   // The short-screen notice has one 48px row between its top inset and the 12px lower gap.
   return { width: width - railWidth - Math.max(10, safeRight) - 8, top: Math.max(12, safeTop) + 60 }
+}
+
+export interface ShortLandscapeLayout {
+  readonly sky: ReturnType<typeof compactLandscapeSky>
+  readonly frame: readonly [number, number, number]
+  /** Horizontal center in CSS pixels for the fallback logo mark when shifted beside an open rail, or undefined when centered. */
+  readonly skyCenterPx: number | undefined
+}
+
+/**
+ * Framing for short landscape viewports (`height <= 480`). Both the Mira logo and 3D galaxy stay
+ * strictly centered (`frame[0] = 0.5`, `sky = undefined`) by default; only while a planetary
+ * details banner owns the compact right rail does the sky shift left to frame beside it (#1444).
+ */
+export function shortLandscapeLayout(
+  width: number, height: number, scale: number,
+  compactSky: ReturnType<typeof compactLandscapeSky>,
+  bannerOpen: boolean,
+): ShortLandscapeLayout {
+  if (bannerOpen && compactSky) {
+    const skyCenter = compactSky.width / 2
+    return {
+      sky: compactSky,
+      frame: [skyCenter / width, 0.5, Math.min(scale, compactSky.width / height * 0.85)],
+      skyCenterPx: skyCenter,
+    }
+  }
+  return {
+    sky: undefined,
+    frame: [0.5, 0.5, scale],
+    skyCenterPx: undefined,
+  }
 }
 
 /**
@@ -565,7 +610,7 @@ export function orbitShape(lane: number): { inclination: number; node: number; e
   return {
     inclination: (1.5 + 2.5 * frac(lane * 0.618034 + 0.31)) * Math.PI / 180,
     node: frac(lane * 0.381966 + 0.13) * Math.PI * 2,
-    eccentricity: 0.02 + 0.03 * frac(lane * 0.7548777 + 0.57),
+    eccentricity: 0.02 + 0.03 * frac(lane * 0.7548777 + 0.61),
     perihelion: frac(lane * 0.5698403 + 0.21) * Math.PI * 2,
   }
 }
@@ -579,6 +624,9 @@ type OrbitView = 'lobby' | 'lobby-display'
 
 /** Interleave the angular slots so radial neighbors do not also travel side by side. */
 function lobbyDisplayPhase(lane: number, count: number): number {
+  // Alpine and its Moon now travel next to Glacial. With seven primaries,
+  // every third slot keeps the two silhouettes apart through the phone lap.
+  if (count === 7) return 0.9 + (3 * lane % count) * 2 * Math.PI / count
   const slot = lane < Math.ceil(count / 2) ? 2 * lane : 2 * (lane - Math.ceil(count / 2)) + 1
   return 0.9 + slot * 2 * Math.PI / count
 }
@@ -670,9 +718,9 @@ function spaceOrbits(lanes: readonly OrbitLane[], eccentricities: readonly numbe
   const minGap = canonical ? orbitMinGap.def.default : orbitMinGap.value
   const minGapScale = minGap / gapWeight(outer)
   const innerRadius = canonical ? orbitInnerRadius.def.default : orbitInnerRadius.value
-  let near = Math.min(innerRadius, (budget - minGapScale * gapScale) / innerScale)
-  const gap = (budget - near * innerScale) / gapScale
-  near += (innerRadius - near) * tightness
+  const inner = Math.min(innerRadius, (budget - minGapScale * gapScale) / innerScale)
+  const gap = (budget - inner * innerScale) / gapScale
+  let near = inner
   return lanes.map(({ span }, i) => {
     const outerRing = i >= outer - 1
     const e = eccentricities[i] * (outerRing ? 1 - tightness : 1)
@@ -1041,7 +1089,7 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
   const display = view === 'lobby-display'
   const radiusAt = (i: number) => {
     if (!lobby) return worldRadius(bodies[i].size)
-    return isMoon(i) ? Math.min(worldRadius(bodies[i].size), PLANET * 0.6) : PLANET
+    return isMoon(i) ? Math.min(worldRadius(bodies[i].size), PLANET * 0.6) : PLANET * glacialLobbyScale(bodies[i].id)
   }
   // A planet's reach: its own radius, or its farthest moon's swing round it.
   const span = (i: number) => {
@@ -1058,7 +1106,7 @@ export function orbitalPaths(bodies: readonly OrbitBody[], canonical = false, vi
   const requestedTightness = canonical || outer < 3 ? 0 : orbitOuterTightness.value
   const ordinaryTightness = lobbyResonantOrbits.value > 0 ? 0 : requestedTightness
   const originalEccentricities = lanes.map(({ eccentricity }, i) => {
-    if (!lobby) return i === outer ? eccentricity : i === outer - 1 ? eccentricity * 0.15 : 0
+    if (!lobby) return i === outer ? eccentricity : i === outer - 1 && !moons.has(order[i]) ? eccentricity * 0.15 : 0
     const trim = 0.45 + 0.33 * i / Math.max(1, outer)
     return eccentricity * (1 - trim * requestedTightness)
   })
@@ -2063,6 +2111,8 @@ float airGlow(float sunFacing, float depth) {
 }
 // Planet skylines and cloud tufts on the largest worlds (planetRelief.ts, #747).
 ${reliefGlsl(String(TILT))}
+// Procedural translucent ice rings for Glacial (glacialRings.ts, #1678).
+${glacialRingsGlsl()}
 #endif
 void main() {
   float minSide = min(uSize.x, uSize.y);
@@ -2394,6 +2444,7 @@ void main() {
     float seen = max(dot(normal, -ray), 0.2), lit85 = pow(day, 0.85);
     day = airShare < 1.0 ? mix(day * (1.0 + seen) / (day + seen), lit85, airShare) : lit85;
     day *= 1.0 - tuftShadow;
+    if (found == uRingIndex) day *= glacialGlobeRingShadow(at - centre, light, uWorld[found].w);
     // The night side's fill (lobby.nightSide) fades only by that curve, never by a ramp of its own.
     vec3 fill = vec3(0.72, 0.82, 1.0) * uNight * (0.3 + 0.7 * clamp(dot(normal, -ray), 0.0, 1.0)) * (1.0 - day);
     // Glints: water always, glassy or icy ground by its gloss. Lava is too rough to mirror the sun.
@@ -2474,6 +2525,20 @@ void main() {
   }
   // Cloud tufts in front of whatever lies behind them: translucent over the sky, another world or their own ground.
   if (tuftAlpha > 0.0 && tuftT < nearest) c = mix(c, tuftColour, tuftAlpha * uWorlds);
+  // Glacial's tilted ice rings: exact 3D depth occlusion (tRing < nearest) over sky, orbit lines, and front globe arc (#1678).
+  if (uRingIndex >= 0 && uWorlds > 0.001) {
+    float ringT = 1e9;
+    vec4 ring = glacialRingSample(uEye, ray, nearest, ringT);
+    if (ring.a > 0.001) {
+      float ringAlpha = ring.a * uWorlds;
+      c = mix(c, ring.rgb, ringAlpha);
+      // Attenuate additive sun bloom/shafts when the ring passes in front of the sun.
+      if (ringT * dot(ray, uForward) < sunP.z) {
+        float ringDim = 1.0 - ringAlpha * 0.72;
+        sunLight *= ringDim; sunHaze *= ringDim; sunShafts *= ringDim; flare *= ringDim;
+      }
+    }
+  }
 #endif
   vec3 markColour = vec3(0.0); float markCover = 0.0;
   // The wordmark in space: hidden by any world nearer than it, and over everything farther.
@@ -2740,7 +2805,7 @@ void main() {
 }`
 /** Every uniform the galaxy's fragment shader reads, looked up once per context. */
 /** The companions' places for the shader, reused every frame. */
-const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOrbitStretch', 'uOrbitStretchX', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', ...(import.meta.env.DEV ? ['uMarkStudyPitch', 'uMarkStudyPlane'] as const : []), 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uPathShift', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight', 'uTwilight', 'uDiveNight', 'uDiveWorld', 'uReliefMaps', 'uReliefClose', 'uReliefCloseIndex', 'uReliefIdx', 'uReliefShape', 'uReliefFade', 'uReliefSteps'] as const
+const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOrbitStretch', 'uOrbitStretchX', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', ...(import.meta.env.DEV ? ['uMarkStudyPitch', 'uMarkStudyPlane'] as const : []), 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uPathShift', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight', 'uTwilight', 'uDiveNight', 'uDiveWorld', 'uReliefMaps', 'uReliefClose', 'uReliefCloseIndex', 'uReliefIdx', 'uReliefShape', 'uReliefFade', 'uReliefSteps', 'uRingIndex', 'uRingAxis'] as const
 /** The fresh-load heading. */
 export const FRESH_YAW = 0.6
 /**
@@ -2908,6 +2973,8 @@ export class Galaxy {
   private drewGlassBackdrop = false
   private glass?: GalaxyGlass
   private gl: WebGL2RenderingContext | null = null
+  private retryTimer?: ReturnType<typeof setTimeout>
+  private retryCount = 0
   private twinRenderer?: TwinRenderer
   private twinScreen: TwinPlace[] = []
   private twinsVisible = false
@@ -2923,7 +2990,7 @@ export class Galaxy {
   private reliefCloseIndex = -1
   private reliefFrame: ReliefFrame = NO_RELIEF
   /** The job the worker is painting now (shifted off the queue), so a request for it is not queued again. */
-  private paintingJob?: { key: string; relief: boolean }
+  private paintingJob?: Galaxy['queue'][number]
   /** Maps whose worker reply came without usable relief though it was asked for: never asked again. */
   private readonly reliefRefused = new Set<string>()
   /** Which small map each texture array layer holds, and which map the close texture holds. */
@@ -2939,7 +3006,7 @@ export class Galaxy {
   private target2: WebGLTexture | null = null
   private close: WebGLTexture | null = null
   private worker: Worker | null = null
-  private readonly queue: { key: string; worldId: string; id: string; seed: number; width: number; height: number; overrides?: Record<string, ParamValue>; relief?: boolean }[] = []
+  private readonly queue: { key: string; worldId: string; id: string; seed: number; width: number; height: number; overrides?: Record<string, ParamValue>; relief?: boolean; site?: [number, number, number] }[] = []
   private painting = false
   private frame = 0
   private last = 0
@@ -2959,8 +3026,10 @@ export class Galaxy {
   /** The share of orbital motion and of the view's drift now: 1 free, 0 held for reading. */
   private motionScale = 1
   private motionEasing = false
-  /** The wordmark's dissolve as drawn: it chases the camera's height through the plane (chaseWipe). */
+  /** The wordmark's dissolve as drawn: unified eased sweep for camera tilt and globe clearance (#1320). */
   private markWipe = NaN
+  /** Monotonic downward-pan wipe tracker for stepMark (#1320). */
+  private markWipeState?: WordmarkWipeState
   /**
    * The time the lobby's motion is drawn against (presentClock.ts): the orbits, the view's swing,
    * the flights, the return home and the name's fades. A late frame moves them by about one
@@ -3043,7 +3112,7 @@ export class Galaxy {
   private shownScale = 0
   private arriving = 0
   private arrived = false
-  private drag: { id: number; x: number; y: number; moved: boolean; caption?: string; target?: string } | null = null
+  private drag: { id: number; x: number; y: number; moved: boolean; caption?: string; target?: string; action?: TwinAction } | null = null
   private readonly pointers = new Map<number, { x: number; y: number }>()
   private pinch = 0
   private readonly abort = new AbortController()
@@ -3105,18 +3174,27 @@ export class Galaxy {
       if (rotated) this.recheckOnRotation()
       this.hostWidth = w
       this.hostHeight = h
-      const measuredBanner = changed && this.options.measureOpenBannerOnResize?.() === true
+      const measuredBanner = changed && this.options.measureOpenBannerOnResize?.(rotated) === true
       const snapBannerFit = measuredBanner && (rotated || this.reduced.matches)
       if ((this.resize() || snapBannerFit) && this.active && !document.hidden) {
         cancelAnimationFrame(this.frame)
         this.loop(performance.now(), true, snapBannerFit)
       }
     }); this.resizeObserver.observe(host)
-    document.addEventListener('visibilitychange', () => { if (document.hidden) this.releaseRevealHold(); this.syncPresence(); cancelAnimationFrame(this.frame); if (this.active && !document.hidden) { this.last = -Infinity; this.present.resume(performance.now()); this.loop(performance.now(), true) } }, { signal: this.abort.signal })
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.releaseRevealHold()
+      this.syncPresence()
+      cancelAnimationFrame(this.frame)
+      if (!this.active || document.hidden) return
+      if (!this.live) { this.retryLobby(); return }
+      this.last = -Infinity
+      this.present.resume(performance.now())
+      this.loop(performance.now(), true)
+    }, { signal: this.abort.signal })
   }
-  /** False when WebGL 2 is not available: the caller keeps the ordinary lobby. */
-  static supported(): boolean { try { return Boolean(document.createElement('canvas').getContext('webgl2')) } catch { return false } }
   get glassContextLost(): boolean { return this.gl?.isContextLost() ?? false }
+  /** A finger or the mouse holds the galaxy: it is being turned or pinched. */
+  get held(): boolean { return this.drag !== null || this.pointers.size > 0 }
   get live(): boolean { return this.gl !== null && !this.gl.isContextLost() }
   /** Worlds whose painted maps have arrived. */
   get painted(): number { return this.options.worlds.filter(world => this.maps.has(this.mapKey(world, SMALL))).length }
@@ -3186,10 +3264,11 @@ export class Galaxy {
     this.syncPresence()
     // Each showing of the lobby fades the logo in afresh (a context restore, below, does not),
     // and counts as handling the view, so the resting tilt waits its few seconds again.
-    if (!value) { this.releaseRevealHold(); this.release(); return }
+    if (!value) { this.releaseRevealHold(); this.release(); this.mapsFor = undefined; return }
     this.logoSeen = false; this.handled = performance.now()
     // The time in play is not lobby time: the orbits carry on from where they were left.
     this.present.resume(performance.now())
+    this.retryCount = 0
     this.acquire()
   }
   /** Back out to the whole system, for example after returning from a world's panel. */
@@ -3254,7 +3333,7 @@ export class Galaxy {
    * during a flight, the opening or another return: those write the view themselves.
    */
   private easeTo(to: { yaw: number; pitch: number; distance: number }): void {
-    if (this.chosen >= 0 || this.flight || this.opening !== null || (this.returnTo && !this.returnTo.framing)) return
+    if (this.chosen >= 0 || this.flight || (this.opening !== null && !this.openingBannerReady) || (this.returnTo && !this.returnTo.framing)) return
     // The tap that selected a world is still down: an ease begun now would end at once (stepReturn
     // yields to a held pointer). Start it when the pointer lifts; a drag from that press wins instead.
     if (!this.reduced?.matches && (this.drag || this.pointers.size > 0)) { this.pendingEase = to; this.wake = 2; return }
@@ -3341,6 +3420,7 @@ export class Galaxy {
   }
   restoreOverviewPose(pose: OverviewPose): void {
     this.opening = null
+    this.openingBannerReady = false
     this.chrome(null)
     this.returnTo = null
     this.returning = null
@@ -3422,11 +3502,14 @@ export class Galaxy {
   /** For tests: true while returnHome's ease runs. */
   get returningHome(): boolean { return this.returnTo !== null && !this.returnTo.framing }
   home(fadeDive = false): void { this.handled = performance.now(); this.wake = 2; this.chosen = -1
+    this.drawAgain()
     this.finishDivePresentation(false)
     this.finishAscend()
     // Back in the lobby with the name gone (a choice cancelled, or the reverse flight out of a
     // world landing, perf/smooth-entry's ascend): it kindles again, once, from here.
     if (this.leaving !== null && !this.reduced?.matches) this.returning = this.present.now
+    // A dive that ends in the lobby after all.
+    if (this.diving) this.resumeMaps()
     const keepDive = fadeDive && !this.reduced?.matches && this.dive > 0
     this.leaving = null; this.arriving = 0; this.arrived = false; this.diving = false; if (!keepDive) { this.dive = 0; this.diveLook = null }; this.flight = undefined; this.flightDone = false; this.blur = 0
     if (this.away) this.startReturn() }
@@ -3449,16 +3532,43 @@ export class Galaxy {
   }
   /** True after the full atmospheric frame has had a chance to paint. A cancelled flight never grants entry. */
   descend(id: string, quick = false): Promise<boolean> {
+    this.drawAgain()
     this.finishDivePresentation(false)
     const targetWorld = this.options.worlds.find(w => w.id === id)
     if (!this.active || !this.live || !targetWorld) return Promise.resolve(false)
+    // Closing a biome card right before diving queues a return-to-overview ease; cancel it so the
+    // dive flies smoothly straight from the current view without stepReturn fighting the flight (#1275).
+    this.returnTo = null; this.pendingEase = undefined; this.selectionPose = undefined
     this.diveLook = this.lookOf(targetWorld)
     this.choose(id); this.arrived = true; this.diving = true; this.wake = 2; this.away = true
+    this.stopMaps(id)
     // One timed path from wherever the view is now, so a slow frame never makes it lurch:
     // across the system to the world, round to its lit side, and down into its air.
     this.flightDone = false
     this.flight = { start: this.present.now, duration: quick ? 1700 : 2400, from: [...this.target], reach: this.reach, yaw: this.yaw, pitch: this.pitch, last: this.reach, at: this.present.now }
     return new Promise(resolve => { this.divePresentation = { resolve } })
+  }
+  /** Faded out over the game, by the shell: nothing of the galaxy is on screen until home() or the next flight. */
+  private unseen = false
+  /** Whether a frame drawn now could be seen. */
+  private get drawn(): boolean { return this.active && !document.hidden && !this.unseen }
+  /**
+   * The shell has faded the galaxy out completely over the world it flew down to (Shell.descent). It
+   * stays whole, ready for home() if the fall is interrupted, but it is no longer drawn: it used to be
+   * drawn unseen until the player had the controls (#904).
+   */
+  restUnseen(): void {
+    if (!this.active || !this.diving) return
+    this.unseen = true
+    cancelAnimationFrame(this.frame)
+  }
+  /** Back on the next frame, from now: the clocks do not make up the time it was not drawn. */
+  private drawAgain(): void {
+    if (!this.unseen) return
+    this.unseen = false; this.last = -Infinity
+    this.present.resume(performance.now())
+    // Not at once: the caller is still setting the view that frame shows. Hidden, the page draws on return.
+    if (this.drawn) { cancelAnimationFrame(this.frame); this.frame = requestAnimationFrame(this.loop) }
   }
   /** A skip still draws the last frame before the shell can prepare the world. */
   skipDescent(): void {
@@ -3469,6 +3579,8 @@ export class Galaxy {
     const presentation = this.divePresentation
     if (!presentation) return
     this.divePresentation = undefined
+    // Under the cover nothing of the lobby is seen: the last map ends too, and the world is prepared alone.
+    if (covered) this.stopMaps()
     if (presentation.frame !== undefined) cancelAnimationFrame(presentation.frame)
     presentation.resolve(covered)
   }
@@ -3497,10 +3609,12 @@ export class Galaxy {
    * to the whole view at the resting tilt, and lets go there. `done` resolves when it has.
    */
   ascend(id: string, quick = false, look?: Pick<LobbyLook, 'air' | 'airDepth'>): { launch(): void; done: Promise<void> } {
+    this.drawAgain()
     this.finishDivePresentation(false)
     this.finishAscend()
     const index = this.options.worlds.findIndex(world => world.id === id)
     if (!this.gl || index < 0 || index >= MAX) { this.home(); return { launch() {}, done: Promise.resolve() } }
+    this.returnTo = null; this.pendingEase = undefined; this.selectionPose = undefined
     this.departure = { ...surfaceObserver }
     this.roomPlanet = id
     this.spinClock = this.clock = dayNow()
@@ -3525,7 +3639,10 @@ export class Galaxy {
     return { launch: () => { if (this.flight === flight && flight.start === Infinity) { flight.start = flight.at = this.present.now; this.wake = 2 } }, done }
   }
   /** The drop in progress: where it started and when. `reverse` runs it backwards (ascend). */
-  private flight?: { start: number; duration: number; from: Vec; reach: number; yaw: number; pitch: number; last: number; at: number; reverse?: boolean }
+  private flight?: {
+    start: number; duration: number; from: Vec; reach: number; yaw: number; pitch: number; last: number; at: number; reverse?: boolean
+    observer?: typeof surfaceObserver; foundAt?: number; targetYaw?: number
+  }
   private flightDone = false
   /** A frame of a held flight is on the canvas. */
   private shownHeld = false
@@ -3533,10 +3650,16 @@ export class Galaxy {
   private blur = 0
 
   /** The galaxy's canvas and context, before it is in the page. */
-  private static context(): { canvas: HTMLCanvasElement; gl: WebGL2RenderingContext | null } {
+  private static context(retry = false): { canvas: HTMLCanvasElement; gl: WebGL2RenderingContext | null } {
     const canvas = document.createElement('canvas')
     canvas.className = 'galaxy-canvas'; canvas.setAttribute('aria-hidden', 'true')
-    return { canvas, gl: canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' }) }
+    try {
+      const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: retry ? 'default' : 'high-performance' })
+      return { canvas, gl }
+    } catch (error) {
+      console.warn('Mira could not create the lobby context.', error)
+      return { canvas, gl: null }
+    }
   }
   /** Contexts made by prepare(), their programs compiling, for the next showing to take. */
   private prepared: { galaxy: ReturnType<typeof Galaxy.context>; crisp: ReturnType<typeof WordmarkCrisp.context> | null } | null = null
@@ -3578,19 +3701,51 @@ export class Galaxy {
     }
   }
 
+  /** A tab may regain graphics long after the last automatic attempt. */
+  retryLobby(): void {
+    if (!this.active || this.live) return
+    this.retryCount = 0
+    this.rebuild()
+  }
+
+  private rebuild(): void {
+    const selected = this.options.worlds[this.chosen]?.id
+    this.release()
+    this.acquire()
+    if (selected && this.live) this.choose(selected)
+  }
+
+  private recover(reason: LobbyFailure): void {
+    recordStartupPhase('lobby graphics', performance.now(), reason)
+    clearTimeout(this.retryTimer)
+    const delay = RETRY_DELAYS[this.retryCount]
+    if (delay === undefined) {
+      this.options.onRecovery?.(reason)
+      return
+    }
+    this.retryTimer = setTimeout(() => {
+      if (!this.active || document.hidden || this.live) return
+      this.retryCount++
+      this.rebuild()
+    }, delay)
+  }
+
   private acquire(): void {
-    const made = this.prepared?.galaxy ?? Galaxy.context()
+    // The real canvas is the capability check. A separate probe used a second context slot.
+    const made = this.prepared?.galaxy ?? Galaxy.context(this.retryCount > 0)
     try {
       const canvas = this.canvas = made.canvas
-      this.host.prepend(canvas)
       const gl = made.gl
-      if (!gl) return
+      if (!gl) return this.recover('context')
       // Compiled ahead by prepare() when the lobby comes back from a world (programWarm.ts).
       const program = linkProgram(gl, VERTEX, FRAGMENT)
       if (!program || !gl.getProgramParameter(program, gl.LINK_STATUS)) {
         if (program) { console.warn('Mira galaxy shader failed.', gl.getProgramInfoLog(program)); gl.deleteProgram(program) }
-        return
+        flushWarmed(gl)
+        gl.getExtension('WEBGL_lose_context')?.loseContext()
+        return this.recover('shader')
       }
+      this.host.prepend(canvas)
       const vao = this.vao = gl.createVertexArray()
       gl.useProgram(program); gl.bindVertexArray(vao)
       for (const name of UNIFORMS) this.uniforms[name] = gl.getUniformLocation(program, name)
@@ -3641,7 +3796,7 @@ export class Galaxy {
         // skip immediately. Pointer picking still needs a drawn frame.
         if (this.opening.start === null && !(event instanceof KeyboardEvent && event.key === 'Enter')) return
         if (event instanceof PointerEvent) this.skipped = { pointer: event.pointerId, screen: this.screen, sun: this.sunScreen }
-        clearOpeningCue(); this.opening = null; this.chrome(null); this.wake = 2
+        clearOpeningCue(); this.opening = null; this.openingBannerReady = false; this.chrome(null); this.wake = 2
       }, { capture: true, passive: true, signal })
       canvas.addEventListener('webglcontextlost', event => {
         if (this.canvas !== canvas || this.gl !== gl) return
@@ -3651,13 +3806,12 @@ export class Galaxy {
         event.preventDefault(); cancelAnimationFrame(this.frame); this.options.onLogo?.(false); this.markOverlay?.hide()
         // Until the context comes back (then the name in the scene returns with it), the page's own SVG mark shows.
         startupTiming.wordmarkFallback = 'the lobby WebGL2 context was lost'
+        // Give the browser first chance to restore. Some drivers never send restored.
+        this.recover('lost')
       }, options)
       canvas.addEventListener('webglcontextrestored', () => {
         if (!this.active || this.canvas !== canvas || this.gl !== gl) return
-        const selected = this.options.worlds[this.chosen]?.id
-        this.release(); this.acquire()
-        if (startupTiming.wordmarkFallback === 'the lobby WebGL2 context was lost') startupTiming.wordmarkFallback = undefined
-        if (selected) this.choose(selected)
+        this.rebuild()
       }, options)
       const label = (target: EventTarget | null) => (target as Element | null)?.closest?.<HTMLElement>('.galaxy-label')?.dataset.world
       this.host.addEventListener('pointerdown', event => {
@@ -3716,7 +3870,13 @@ export class Galaxy {
         this.overviewZoomScale = pose.distance / home.distance
         this.applyPose(pose); this.reach = this.distance
       }
+      this.options.onRecovery?.()
       this.show()
+      if (this.live) {
+        if (this.retryCount) recordStartupPhase('lobby graphics', performance.now(), 'recovered')
+        this.retryCount = 0
+        if (startupTiming.wordmarkFallback === 'the lobby WebGL2 context was lost') startupTiming.wordmarkFallback = undefined
+      }
       flushWarmed(gl)
     } finally {
       cancelAnimationFrame(this.prepareFrame); this.prepareFrame = 0
@@ -3758,16 +3918,19 @@ export class Galaxy {
     catch (error) { console.warn('Lobby glass unavailable; keeping CSS.', error) }
   }
   private release(): void {
+    clearTimeout(this.retryTimer)
     this.pointAt(undefined)
     this.acquireAbort?.abort(); this.acquireAbort = undefined
     this.dropPrepared()
     this.glass?.dispose(); this.glass = undefined
     this.twinRenderer?.dispose(); this.twinRenderer = undefined
     this.clearTwinLayout()
-    this.markStart = null; this.markRig.pose = null; this.leaving = null
+    this.markStart = null; this.markRig.pose = null; this.leaving = null; this.openingBannerReady = false
     clearTimeout(this.chromeTimer); this.chromeTimer = undefined
-    // An opening cut short here must not leave the lobby's controls held back.
-    if (this.opening) { clearOpeningCue(); this.opening = null; this.chrome(null) }
+    // Nothing here may leave the lobby's controls held back: not an opening cut short, nor one that
+    // has just ended, whose clearing (chromeTimer) was dropped above (#1205).
+    if (this.opening) { clearOpeningCue(); this.opening = null }
+    this.chrome(null)
     // A finished or abandoned drop does not outlive the context: the next showing starts clean.
     this.home(); this.diveNightNow = 0
     this.logo?.dispose(); this.logo = null; this.options.onLogo?.(false)
@@ -3784,6 +3947,30 @@ export class Galaxy {
     }
     this.array = this.close = null; this.paintingJob = undefined; this.reliefArray = this.reliefClose = null; this.reliefLayers = []; this.reliefCloseKey = undefined; this.reliefCloseIndex = -1; this.reliefFrame = NO_RELIEF; this.fbo = null; this.target2 = null; this.target2Size = ''; this.program = null; this.blurProgram = null; this.vao = null
     gl?.getExtension('WEBGL_lose_context')?.loseContext(); this.gl = null; this.canvas.remove(); this.pointers.clear(); this.drag = null
+  }
+  /** Whose maps may be painted: every world's (undefined), one world's, or none (null). */
+  private mapsFor?: string | null
+  /**
+   * A world is being entered, so nobody sees the other planets until the lobby is back. A map costs a terrain of
+   * its own and, for a rolled seed, a whole world more to find its landing: on a phone that ran beside the entry
+   * and made all of it slower (#1477). The painter's worker hears nothing in the middle of a map, so it is ended,
+   * and the map it was at goes back to the front of the queue. `keep`: the planet a dive flies to. It is on screen
+   * until the cover, and the dive takes its aim from its map.
+   */
+  stopMaps(keep: string | null = null): void {
+    this.mapsFor = keep
+    const job = this.paintingJob
+    if (this.painting && job && job.worldId !== keep) {
+      this.worker?.terminate(); this.worker = null; this.painting = false; this.paintingJob = undefined
+      // It may already wait there a second time, asked again with relief.
+      if (!this.queue.some(waiting => waiting.key === job.key)) this.queue.unshift(job)
+    }
+    this.next()
+  }
+  /** The lobby stays, or is back: paint what is still missing. Harmless when nothing was stopped. */
+  resumeMaps(): void {
+    this.mapsFor = undefined
+    if (this.active) this.next()
   }
   /** Each world's small map, painted off the main thread, one after another. */
   private paintMaps(): void {
@@ -3804,13 +3991,16 @@ export class Galaxy {
     if (painting && painting.key === key && (painting.relief || !relief)) return
     const queued = this.queue.find(job => job.key === key)
     if (queued) { if (relief) queued.relief = true; return }
-    const job = { kind: 'planetMap' as const, key, worldId: world.id, id: world.recipe ?? world.id, seed: world.seed, width: size[0], height: size[1], overrides: world.overrides, relief }
+    // The landing its other map already carries, so that a rolled world is not generated once more to find it.
+    const site = this.maps.get(this.mapKey(world, size === SMALL ? CLOSE : SMALL))?.site
+    const job = { kind: 'planetMap' as const, key, worldId: world.id, id: world.recipe ?? world.id, seed: world.seed, width: size[0], height: size[1], overrides: world.overrides, relief, ...(site ? { site } : {}) }
     if (first) this.queue.unshift(job); else this.queue.push(job)
     this.next()
   }
   private next(): void {
     if (this.painting || typeof Worker !== 'function') return
-    const job = this.queue.shift()
+    const at = this.mapsFor === undefined ? 0 : this.queue.findIndex(job => job.worldId === this.mapsFor)
+    const job = at < 0 ? undefined : this.queue.splice(at, 1)[0]
     if (!job) { this.worker?.terminate(); this.worker = null; return }
     try {
       if (!this.worker) {
@@ -3844,7 +4034,7 @@ export class Galaxy {
         }
         worker.onerror = () => { if (this.worker !== worker) return; worker.terminate(); this.worker = null; this.painting = false; this.paintingJob = undefined; this.queue.length = 0 }
       }
-      this.painting = true; this.paintingJob = { key: job.key, relief: !!job.relief }; this.worker.postMessage(job)
+      this.painting = true; this.paintingJob = job; this.worker.postMessage(job)
     } catch { this.worker = null; this.painting = false; this.paintingJob = undefined }
   }
   /** Upload what has been painted: small maps into their layers, the chosen world's close map. */
@@ -4049,7 +4239,10 @@ export class Galaxy {
       const travel = smootherstep(t / 0.80), close = smootherstep(t)
       this.target = [mix(f.from[0], goal[0], travel), mix(f.from[1], goal[1], travel), mix(f.from[2], goal[2], travel)]
       this.reach = Math.exp(mix(Math.log(f.reach), Math.log(wantDistance), close))
-      this.yaw = f.yaw + turn(f.yaw, this.facing) * travel; this.pitch = mix(f.pitch, latitude, travel)
+      // Stay on the same arc if the target crosses the antipode during the flight.
+      const previous = f.targetYaw ?? f.yaw
+      f.targetYaw = previous + turn(previous, this.facing)
+      this.yaw = mix(f.yaw, f.targetYaw, travel); this.pitch = mix(f.pitch, latitude, travel)
       this.dive = smootherstep((t - 0.66) / 0.34)
       // A landing by night: more light on the night side as the world comes up (#1082). The sun's
       // height over the site is taken from where the camera is going, straight above it.
@@ -4105,14 +4298,7 @@ export class Galaxy {
   private facingSettled = true
   /** The side of the sun the camera took round the chosen world, kept until another is chosen. */
   private facingSide: 1 | -1 = 1
-  /** Current local solar hour [0, 24) on `id`'s island from its live orbital position and spin. */
-  solarHour(id: string): number | null {
-    const recipe = id.split('~')[0]
-    let index = this.options.worlds.findIndex(world => world.id === id)
-    if (index < 0) index = this.options.worlds.findIndex(world => world.id === recipe || world.recipe === recipe)
-    if (index < 0 || index >= MAX) return null
-    return this.worldHour(this.options.worlds[index], dayNow())
-  }
+  /** The hour that turns the lobby globe. A new world opens at its own hour at the landing (#1667). */
   private worldHour(world: GalaxyWorld, time: number): number {
     const recipe = world.recipe ?? world.id.split('~')[0]
     if (this.roomPlanet === world.id && currentPlanet().id === recipe) return currentHour(time)
@@ -4197,12 +4383,34 @@ export class Galaxy {
     const hour = this.lobbySpin.hours.get(world.id) ?? this.worldHour(world, this.spinClock)
     return spinForSolarHour(position, hour)
   }
-  /**
-   * Flying to a world, only the camera moves: the world keeps its own slow turn and is never
-   * turned to meet the view. The camera swings round the world as it falls, a curving,
-   * deorbiting approach, toward the side its island is on (the map's longitude 0, latitude 0,
-   * where the game spawns), kept within the lit side: see approach.
-   */
+  private siteSettings(world: GalaxyWorld) {
+    const active = this.roomPlanet === world.id
+    return {
+      scale: active ? sunSpatialScale.value : Number(world.overrides?.['sun.spatialScale'] ?? sunSpatialScale.def.default),
+      tilt: active ? sunTilt.value : Number(world.overrides?.['sun.tilt'] ?? sunTilt.def.default),
+    }
+  }
+
+  // The surface observer still belongs to the previous world until the dive is covered.
+  // For a custom map received in flight, ease from the island centre over the remaining
+  // approach. Leave at least a fifth of a flight for the turn, even under the final veil.
+  private landingObserver(world: GalaxyWorld) {
+    const f = this.flight!
+    const t = Math.max(0, (this.present.now - f.start) / f.duration)
+    if (!f.observer) {
+      const map = this.maps.get(this.mapKey(world, SMALL)) ?? this.maps.get(this.mapKey(world, CLOSE))
+      const site = map?.site ?? primarySite(world.recipe ?? world.id, world.seed, world.overrides)
+      if (!site) { f.foundAt = t; return { longitude: 0, latitude: 0 } }
+      const { scale, tilt } = this.siteSettings(world)
+      f.observer = siteObserver(site, scale, tilt)
+      if (f.foundAt !== undefined) f.foundAt = t
+    }
+    if (f.foundAt === undefined) return f.observer
+    const k = smootherstep((t - f.foundAt) / Math.max(0.2, 0.8 - f.foundAt))
+    return { longitude: turn(0, f.observer.longitude) * k, latitude: f.observer.latitude * k }
+  }
+
+  /** The camera swings around the turning world to the landing, or back from the departure. */
   private face(places: OrbitPlace[]): number {
     this.facingSettled = true
     if (this.chosen < 0 || this.options.worlds[this.chosen].forming) return this.pitch
@@ -4210,7 +4418,7 @@ export class Galaxy {
     const at = places[this.chosen].position
     const spin = this.spin(this.chosen, at)
     if (this.flight) {
-      const observer = this.flight.reverse ? this.departure : surfaceObserver
+      const observer = this.flight.reverse ? this.departure : this.landingObserver(this.options.worlds[this.chosen])
       const angle = observer.longitude - spin
       const flat = Math.cos(observer.latitude)
       const x = flat * Math.sin(angle), y = Math.sin(observer.latitude), z = flat * Math.cos(angle)
@@ -4246,7 +4454,7 @@ export class Galaxy {
   /** One animation frame; `force` draws it even inside the frame budget (a resize, see the constructor). */
   private loop = (now: number, force = false, snapBannerFit = false): void => {
     this.syncPresence()
-    if (!this.active || document.hidden) return
+    if (!this.drawn) return
     this.frame = requestAnimationFrame(this.loop)
     const policy = this.options.quality?.()
     if (policy) setQualityFloor(policy.ladderFloor)
@@ -4276,7 +4484,7 @@ export class Galaxy {
     if (still !== this.holding) this.wake = 2
     // Reading a planet: the orbits and the drift ease to rest and back (motionGoal). A capture's held
     // clock places the worlds itself; otherwise the orbits run on their own clock at the eased share.
-    const motion = motionGoal(this.pointed, this.pinned, this.drag !== null, this.chosen, this.selectedBiome !== undefined)
+    const motion = motionGoal(this.pointed, undefined, this.drag !== null, this.chosen, this.selectedBiome !== undefined)
     this.motionScale = this.reduced.matches ? motion : stepMotionScale(this.motionScale, motion, elapsed)
     this.motionEasing = this.motionScale !== motion
     if (this.clockHold) {
@@ -4305,11 +4513,12 @@ export class Galaxy {
     const bannerTop = this.options.bannerTop?.()
     const landscapeSky = this.options.landscapeSky?.()
     const compactLandscape = landscapeSky !== undefined
-    const landscapeOverview = compactLandscape && !behindVeil && !this.opening && !this.editing &&
+    const landscapeOverview = compactLandscape && !behindVeil && (!this.opening || this.openingBannerReady) && !this.editing &&
       this.chosen < 0 && !this.flight && !this.diving
     const lensGoal = landscapeOverview ? 1 : 0
     const frameOmega = c2Omega(cameraEaseTime.value)
     const frameDt = Math.min(0.25, Math.max(0, elapsed))
+    const prevLens = this.landscapeLens
     // The lens change belongs to opening/closing the overview, not to orbit speed.
     let lensMoves = false
     if (snapBannerFit || this.reduced.matches || behindVeil) {
@@ -4328,11 +4537,12 @@ export class Galaxy {
         lensMoves = true
       }
     }
+    const lensChanged = lensMoves || prevLens !== this.landscapeLens
     const view = this.landscapeLens > 0
       ? shortLandscapeOrbitView({ yaw: this.yaw, pitch: this.pitch, reach: this.reach, target: this.target }, this.landscapeLens)
       : liveView
     const fitBottom = compactLandscape ? this.hostHeight - 16 : bannerTop
-    const fitOverview = !behindVeil && !this.opening && !this.editing && this.chosen < 0 && !this.flight && !this.diving
+    const fitOverview = !behindVeil && (!this.opening || this.openingBannerReady) && !this.editing && this.chosen < 0 && !this.flight && !this.diving
     const fitBanner = fitOverview && fitBottom !== undefined && (compactLandscape || this.hostWidth <= 650 && this.hostHeight > this.hostWidth)
     // The rail hides the notice. Keep its sky reservation through both states.
     const fitTop = landscapeSky?.top ?? usableTop
@@ -4455,17 +4665,28 @@ export class Galaxy {
     const towardWorld = this.chosen >= 0 || this.flight !== undefined
     const squeezeGoal = towardWorld ? 0 : 1
     this.squeezeShare = Math.abs(this.squeezeShare - squeezeGoal) < 0.001 ? squeezeGoal : mix(this.squeezeShare, squeezeGoal, perFrame(0.18, elapsed))
-    const squeezeWanted = skyWidth ?? (this.hostWidth < this.hostHeight && portraitSqueeze.value > 0 ? this.hostWidth : undefined)
-    const squeezeWidth = this.squeezeShare > 0 ? squeezeWanted : undefined
-    this.drawnSqueezeWidth = squeezeWidth
+    const portraitSqueezeWidth = this.hostWidth < this.hostHeight && portraitSqueeze.value > 0 ? this.hostWidth : undefined
+    const landscapeSqueeze = !portraitSqueezeWidth && (skyWidth !== undefined || this.landscapeLens > 0)
+    // While shifting left for the compact landscape rail (and back on close), size the symmetric
+    // sky column to the live Sun X and weight the squeeze by landscapeLens so orbits never pancake
+    // on frame 1 or snap on close (#1444).
+    const landscapeSqueezeWidth = landscapeSqueeze
+      ? Math.min(this.hostWidth, Math.max(skyWidth ?? 0, 2 * this.hostWidth * this.framing[0]))
+      : undefined
+    const squeezeWanted = landscapeSqueezeWidth ?? portraitSqueezeWidth
+    const effectiveSqueezeShare = landscapeSqueeze ? this.squeezeShare * this.landscapeLens : this.squeezeShare
+    const squeezeWidth = effectiveSqueezeShare > 0 ? squeezeWanted : undefined
+    this.drawnSqueezeWidth = skyWidth ?? portraitSqueezeWidth
     let orbitTransform = lobbyOrbitTransform(places, view, this.hostWidth, this.hostHeight, this.framing, squeezeWidth)
-    if (squeezeWidth !== undefined && this.squeezeShare < 1) orbitTransform = { ...orbitTransform, horizontal: 1 - (1 - orbitTransform.horizontal) * this.squeezeShare }
+    if (squeezeWidth !== undefined && effectiveSqueezeShare < 1) {
+      orbitTransform = { ...orbitTransform, horizontal: 1 - (1 - orbitTransform.horizontal) * effectiveSqueezeShare }
+    }
     const horizontalCompression = orbitTransform.horizontal, orbitAxisX = orbitTransform.axisX, orbitAxis = orbitTransform.axis
     // The continuous opening (opening.ts): held at the point of light while loading, then by the clock.
     // The lowest graphics level holds the lobby still, as reduced motion does: no opening there.
-    if (still && this.opening && this.openingAt === null) { this.opening = null; this.chrome(null) }
+    if (still && this.opening && this.openingAt === null) { this.opening = null; this.openingBannerReady = false; this.chrome(null) }
     // The planet glow: none while the opening plays or behind a panel; the chosen world keeps its own.
-    const lobby = this.opening === null && this.backdrop >= 1 && hoverGlowIntensity.value > 0
+    const lobby = (this.opening === null || this.openingBannerReady) && this.backdrop >= 1 && hoverGlowIntensity.value > 0
     const selected = this.selectedBiome
     const glowChanging = this.glow.step(lobby ? glowTarget({
       pressed: selected, hovered: this.pointed, focused: this.focusId,
@@ -4528,7 +4749,7 @@ export class Galaxy {
     const drawnPositions = lobbyDrawnPositions(places, view, orbitTransform, this.orbitCompression, squeezeWidth !== undefined)
     for (const [i, place] of places.entries()) place.position = drawnPositions[i]
     // Settled: the framing within framingMoves' 0.001 of its goal, even while that goal creeps as the view follows.
-    const mark = this.stepMark(elapsed, still, view, usableTop, places, arrival, framingLag === 0)
+    const mark = this.stepMark(elapsed, still, view, usableTop, places, arrival, framingLag === 0, lensChanged, !framingMoves && !lensChanged)
     this.markView = view; this.markPlaced = mark.placement; this.markBox = mark.box
     const visibleWipe = import.meta.env.DEV ? mix(1, mark.wipe, this.markStudyBlend.dissolve) : mark.wipe
     this.markShown = mark.placement ? mark.opacity * visibleWipe * reveal.mark * (1 - this.dive) : 0
@@ -4541,7 +4762,7 @@ export class Galaxy {
     const avoid = false
     const captureSeek = this.clockHold && this.overviewClock !== time
     this.overviewClock = time
-    const dock = this.hostWidth > 650 && this.controllable && !behindVeil && !this.opening && !this.editing
+    const dock = this.hostWidth > 650 && this.controllable && !behindVeil && (!this.opening || this.openingBannerReady) && !this.editing
       ? this.options.overviewDock?.() : undefined
     if (avoid || dock || this.overviewOffsets.active) {
       const wordmark = this.markShown > 0 ? this.wordmarkScreenBox() : null
@@ -4610,8 +4831,6 @@ export class Galaxy {
     const siteBuf = this.uSiteBuf, rotBuf = this.uRotBuf, kindBuf = this.uKindBuf
     const paintedNow = performance.now()
     const glowVal = siteGlow.value
-    const activeScale = sunSpatialScale.value, defaultScale = sunSpatialScale.def.default
-    const activeTilt = sunTilt.value, defaultTilt = sunTilt.def.default
     let hasPulse = false
     for (let i = 0; i < nWorlds; i++) {
       const w = worlds[i]
@@ -4631,9 +4850,7 @@ export class Galaxy {
         rotBuf[o4] = 0; rotBuf[o4 + 1] = 0; rotBuf[o4 + 2] = 0; rotBuf[o4 + 3] = 1
         siteBuf[o4] = 0; siteBuf[o4 + 1] = 0; siteBuf[o4 + 2] = 0; siteBuf[o4 + 3] = 0
       } else {
-        const active = this.roomPlanet === w.id
-        const scale = active ? activeScale : Number(w.overrides?.['sun.spatialScale'] ?? defaultScale)
-        const tilt = active ? activeTilt : Number(w.overrides?.['sun.tilt'] ?? defaultTilt)
+        const { scale, tilt } = this.siteSettings(w)
         if (!map.alignment || map.alignment.scale !== scale || map.alignment.tilt !== tilt) {
           map.alignment = { scale, tilt, rotation: siteMapRotation(map.site, scale, tilt) }
         }
@@ -4720,6 +4937,17 @@ export class Galaxy {
       }
     }
     const relief = this.reliefFrame
+    const ringWorldIdx = worlds.findIndex(w => !w.forming && w.id === 'ice')
+    const ringEyeDist = ringWorldIdx >= 0 && ringWorldIdx < nPlaces
+      ? Math.hypot(
+        view.eye[0] - places[ringWorldIdx].position[0],
+        view.eye[1] - places[ringWorldIdx].position[1],
+        view.eye[2] - places[ringWorldIdx].position[2],
+      ) : undefined
+    const ringState = glacialRingState(
+      worlds, arrival, this.editing ? this.chosen : -1, this.dive, this.chosen,
+      ringEyeDist, ringWorldIdx >= 0 && ringWorldIdx < nPlaces ? worldBuf[ringWorldIdx * 4 + 3] : undefined,
+    )
     // The frame's uniforms, for this pass and the wordmark's own full-resolution one.
     const setFrame = (gl: WebGL2RenderingContext, u: Record<string, WebGLUniformLocation | null>, width: number, height: number, bindField: () => void, crisp: number) => {
       gl.uniform1i(u.uCloseIndex, this.closeIndex); gl.uniform1f(u.uRays, sunRays.value); gl.uniform2f(u.uBurst, reveal.burst[0], reveal.burst[1]); gl.uniform4fv(u.uTrail, trailView); gl.uniform1f(u.uSpread, reveal === SETTLED ? 1 : reveal.spread)
@@ -4727,11 +4955,9 @@ export class Galaxy {
       if (mark.placement) {
         const p = mark.placement
         gl.uniform3f(u.uMarkCentre, p.centre[0], p.centre[1], p.centre[2]); gl.uniform3f(u.uMarkRight, p.right[0], p.right[1], p.right[2]); gl.uniform3f(u.uMarkUp, p.up[0], p.up[1], p.up[2])
-        // Back from a world the name returns by its dissolve, not a plain fade (issue 446): the return's own
-        // 0 to 1 drives the wipe, and the opacity stays whole. The opening keeps its fade.
-        const backFromWorld = (this.returnTo !== null && !this.returnTo.framing) || this.returning !== null
-        gl.uniform1f(u.uMarkOpacity, mark.opacity * (backFromWorld ? 1 : reveal.mark) * (1 - this.dive)); gl.uniform1f(u.uMarkSun, p.sunDistance)
-        gl.uniform1f(u.uMarkWipe, (backFromWorld ? reveal.mark : 1) * visibleWipe)
+        // Automatic camera moves can fade the whole name, but only a drag sweeps through it.
+        gl.uniform1f(u.uMarkOpacity, mark.opacity * reveal.mark * (1 - this.dive)); gl.uniform1f(u.uMarkSun, p.sunDistance)
+        gl.uniform1f(u.uMarkWipe, visibleWipe)
         if (import.meta.env.DEV) {
           const pitch = p.pitch ?? 0
           gl.uniform2f(u.uMarkStudyPitch, Math.sin(pitch), Math.cos(pitch))
@@ -4767,6 +4993,8 @@ export class Galaxy {
       gl.uniform4f(u.uReliefShape, relief.shape[0], relief.shape[1], relief.shape[2], relief.shape[3])
       gl.uniform4f(u.uReliefFade, relief.fade[0], relief.fade[1], relief.fade[2], relief.fade[3])
       gl.uniform2f(u.uReliefSteps, relief.steps[0], relief.steps[1])
+      gl.uniform1i(u.uRingIndex, ringState.index)
+      gl.uniform4f(u.uRingAxis, ringState.axis[0], ringState.axis[1], ringState.axis[2], ringState.axis[3])
       if (hasPulse) gl.uniform3fv(u.uPulseColour, this.uPulseColBuf)
       // The veil's point at full progress is about 6.6 CSS pixels in radius; the sun's core is
       // half its peak at 0.0374 of its size in units of the short side.
@@ -4920,10 +5148,12 @@ export class Galaxy {
   private returning: number | null = null
   /** The continuous opening, while it plays: started when loading ends (null until then). */
   private opening: { start: number | null; mode: OpeningMode } | null = null
+  /** True once the active opening reaches BANNER_FROM (right after chrome) so a banner can open while planets finish slowing (#1273). */
+  private openingBannerReady = false
   /** For screenshots only: holds the opening at this many seconds in. */
   openingAt: number | null = null
   /** Plays the opening again now (for screenshots and checks). */
-  replayOpening(mode: number): void { if (mode > 0 && !this.reduced.matches) { clearOpeningCue(); this.opening = { start: performance.now(), mode: mode as OpeningMode }; this.wake = 2 } }
+  replayOpening(mode: number): void { if (mode > 0 && !this.reduced.matches) { clearOpeningCue(); this.opening = { start: performance.now(), mode: mode as OpeningMode }; this.openingBannerReady = false; this.wake = 2 } }
   /**
    * Holds the lobby's own controls (the hint, the links, the preview menu) while the opening
    * plays and fades them in as it settles: index.html's html[data-opening] rules. A skip
@@ -4939,6 +5169,7 @@ export class Galaxy {
   private stepOpening(places: readonly { orbit: number }[]): OpeningState {
     const o = this.opening
     if (!o) {
+      this.openingBannerReady = false
       if (openingCue.firstFrame && !veiled()) clearOpeningCue()
       return SETTLED
     }
@@ -4952,12 +5183,14 @@ export class Galaxy {
     const state = openingState(at, o.mode, places.length)
     if (state.done) {
       this.opening = null
+      this.openingBannerReady = false
       // The lobby's idle time (the resting tilt's delay) counts from here, not from the load.
       this.handled = performance.now()
       // Let the controls' fade in finish, then drop the attribute.
       this.chromeTimer = setTimeout(() => this.chrome(null), 600)
       return SETTLED
     }
+    this.openingBannerReady = state.banner
     if (state.chrome > 0) { if (document.documentElement.dataset.opening !== 'settling') this.chrome('settling') }
     else this.chrome('playing')
     return state
@@ -5091,12 +5324,13 @@ export class Galaxy {
   private overviewMarkHeight = 0
   private markBox: WordmarkBox | null | undefined
   private readonly markSamples = new Float64Array(36)
-  private wordmarkDiscs(places: readonly OrbitPlace[], arrival: Float32Array, view: ReturnType<typeof poseView>, halfShort: number): WordmarkDisc[] {
+  private wordmarkDiscs(places: readonly OrbitPlace[], arrival: Float32Array, view: ReturnType<typeof poseView>, halfShort: number, useRailScreen = true): WordmarkDisc[] {
     const width = this.hostWidth, height = this.hostHeight
     const visible = ({ x, y, radius }: WordmarkDisc) =>
       radius > 0 && x + radius > 0 && x - radius < width && y + radius > 0 && y - radius < height
-    // The landscape rail displaces globes after the mark has been placed. Use its last drawn screen.
-    if (this.landscapeLens > 0 && this.overviewMarkWidth === width && this.overviewMarkHeight === height && this.screen.length) {
+    // The landscape rail displaces globes after the mark has been placed. Use its last drawn screen
+    // once settled at full rail lens; mid-transition project the live framing directly.
+    if (useRailScreen && this.landscapeLens >= 1 && this.overviewMarkWidth === width && this.overviewMarkHeight === height && this.screen.length) {
       const panChange = this.detailsPanShown - this.screenDetailsPan
       const discs = this.screen.filter(disc => disc.visible)
       return (panChange === 0 ? discs : discs.map(disc => ({ ...disc, y: disc.y - panChange }))).filter(visible)
@@ -5121,7 +5355,7 @@ export class Galaxy {
    * rig that trails the camera, how large it is on screen, and whether it is still moving
    * (the rig catching up, or the fade in), which keeps frames coming.
    */
-  private stepMark(elapsed: number, still: boolean, view: ReturnType<typeof poseView>, usableTop: number, orbits: readonly OrbitPlace[], arrival: Float32Array, framingSettled: boolean): { mode: number; placement: ReturnType<typeof placeWordmark> | null; box?: WordmarkBox; pixelsPerUnit: number; cssPixelsPerUnit: number; opacity: number; wipe: number; moving: boolean; layout: { box: PixelRect; level: number } | undefined } {
+  private stepMark(elapsed: number, still: boolean, view: ReturnType<typeof poseView>, usableTop: number, orbits: readonly OrbitPlace[], arrival: Float32Array, framingSettled: boolean, lensChanged = false, useRailScreen = true): { mode: number; placement: ReturnType<typeof placeWordmark> | null; box?: WordmarkBox; pixelsPerUnit: number; cssPixelsPerUnit: number; opacity: number; wipe: number; moving: boolean; layout: { box: PixelRect; level: number } | undefined } {
     const sunZ = Math.max(0.001, -(view.eye[0] * view.forward[0] + view.eye[1] * view.forward[1] + view.eye[2] * view.forward[2]))
     const sunScreenY = -(view.eye[0] * view.up[0] + view.eye[1] * view.up[1] + view.eye[2] * view.up[2]) / (sunZ * view.tan)
     const halfShort = Math.min(this.hostWidth, this.hostHeight) * this.framing[2] / 2
@@ -5136,7 +5370,7 @@ export class Galaxy {
     const mode = study || (overview && this.markStudyActive) ? 7 : placementOf(wordmarkPlacement.value), layout = this.options.logo?.()
     // Whether wordmarkDiscs below reads the short landscape rail's drawn globes (the layout drawn last frame at this size).
     const railDiscs = this.landscapeLens >= 1 && this.overviewMarkWidth === this.hostWidth && this.overviewMarkHeight === this.hostHeight && this.screen.length > 0
-    const discs = overview || mode >= 4 ? this.wordmarkDiscs(orbits, arrival, view, halfShort) : []
+    const discs = overview || mode >= 4 ? this.wordmarkDiscs(orbits, arrival, view, halfShort, useRailScreen) : []
     const pan = overview ? this.detailsPanShown : 0
     const markHeight = layout?.box.height ?? 0
     // Track the unpanned midpoint, then apply half of the pan already drawn on the globes.
@@ -5158,7 +5392,7 @@ export class Galaxy {
     const anchor = lobbyDetailsWordmarkY(this.overviewMarkAnchor ?? goalAnchor, pan, usableTop, markHeight)
     if (overview && !this.returningHome) this.options.onWordmarkAnchor?.(anchor)
     const none = { mode: 0, placement: null, pixelsPerUnit: 0, cssPixelsPerUnit: 0, opacity: 0, wipe: 1, moving: anchorMoving, layout }
-    if (mode !== this.markMode) { this.markMode = mode; this.markStart = null; this.markRig.pose = null; this.markWipe = NaN; this.wake = 2 }
+    if (mode !== this.markMode) { this.markMode = mode; this.markStart = null; this.markRig.pose = null; this.markWipe = NaN; this.markWipeState = undefined; this.wake = 2 }
     // The name in space needs only the field's shader to have built. Without it (the device's
     // WebGL2 cannot compile or link it) the flat vector mark stands in, and the reason is kept
     // in the startup diagnostics. Neither time nor precision decides this: an 8-bit field
@@ -5200,13 +5434,9 @@ export class Galaxy {
     const lift = this.liftShown * this.liftShown * (3 - 2 * this.liftShown)
     const markView = poseView(this.markRig.pose!, VIEW_TAN)
     const correction = mode === 7 && outer ? this.restMarkRise(system, outer) : 0
-    // The name stands at its resting height whatever the view's side of the plane (issue 446): it no longer
-    // slides down to the plane and back up. It goes and comes by its dissolve alone (the wipe below).
     const base = raisePlacement(placeWordmark(mode, markView, screen, system), correction)
-    // The name stands at a height above the sun found at the overview's rest view, and keeps it
-    // in the world elsewhere (#747, the owner: "positioning the logo in actual world place relative
-    // to the central Sun"): tilting down carries it up and out with the planets, and a selected
-    // world's flatter view sees it where it stands. Only at rest is the height solved again.
+    // Follow the same eased midpoint through automatic selection and back. Hold the height
+    // in world space while the player moves the camera, so the name still has parallax.
     // Kept current while a sheet lifts the name too: frameName can change the tilt under a sheet,
     // and a rise left from before it made the name jump when the sheet closed (#758).
     // After a rotation with a world's card open, the height is solved once for the new layout, as at
@@ -5243,12 +5473,15 @@ export class Galaxy {
     }
     const atRest = !dragging && this.selectedBiome === undefined && !this.returnTo &&
       Math.abs(this.pitch - (this.overviewHome?.pitch ?? REST.pitch)) < 0.02
+    const automaticFrame = !dragging && !this.selectionManual && !this.markRiseLayoutStale &&
+      (this.returnTo?.framing || (this.selectedBiome !== undefined && this.landscapeLens < 1))
+    const landscapeShifting = lensChanged && !dragging && !this.selectionManual && !this.markRiseLayoutStale
     if (overview && halfShort > 0) {
       if (this.returningHome) {
         // Solve the resting rise at the return destination pose rather than holding a stale
         // pre-exit rise, so the fading-in wordmark never snaps when returningHome settles (#791).
         this.overviewMarkRise = this.layoutRestRise(mode, layout.box, system, correction, usableTop, orbits, arrival, this.returnTo!.to)
-      } else if (atRest || this.overviewMarkRise === 0 || lift > 0) {
+      } else if (atRest || automaticFrame || landscapeShifting || this.overviewMarkRise === 0 || lift > 0) {
         const target = (frameY - anchor) / halfShort * view.tan
         this.overviewMarkRise = wordmarkRiseToViewY(base, view, target, ASPECT, this.markSamples)
       }
@@ -5262,13 +5495,22 @@ export class Galaxy {
       ? this.studyMarkPlacement(lifted, markView, view, lift, system, correction)
       : lifted
     const projectedBox = mode >= 4 ? this.projectMarkBox(placement, view) : undefined
-    // Ease the tilt trigger in both directions. Globe approach still responds on the live projection.
-    const tiltWipe = projectedBox ? lobbyWordmarkWipe(placement, view, sunScreenY) : 1
-    this.markWipe = chaseWipe(this.markWipe, tiltWipe, elapsed, held)
-    // Globes keep clear of the part the plane dissolve still draws, by its own eased wipe (whole
-    // when a study turns the plane dissolve off), never this combined wipe.
-    const planeDrawn = import.meta.env.DEV ? mix(1, this.markWipe, this.markStudyBlend.dissolve) : this.markWipe
-    const wipe = projectedBox ? Math.min(this.markWipe, wordmarkGlobeWipe(projectedBox, discs, wordmarkDrawnShare(planeDrawn))) : 1
+    // Unify tilt and full-box globe triggers into one monotonic eased sweep (#1320), with no
+    // wordmarkDrawnShare feedback loop and no mid-descent rebound if a planet clears underneath.
+    const manualDrag = this.drag?.moved === true
+    const tiltWipe = manualDrag && projectedBox ? lobbyWordmarkWipe(placement, view, sunScreenY) : 1
+    const globeWipe = manualDrag && projectedBox ? wordmarkGlobeWipe(projectedBox, discs) : 1
+    const eyeLen = Math.hypot(view.eye[0], view.eye[1], view.eye[2])
+    const elevation = eyeLen > 1e-6 ? view.eye[1] / eyeLen : 1
+    const prevWipeState = Number.isFinite(this.markWipe)
+      ? (this.markWipeState ?? { shown: this.markWipe, prevElevation: elevation, lowElevation: elevation, downCeiling: 1, downLocked: false, stallSeconds: 0 })
+      : undefined
+    const wipeStep = stepWordmarkWipe(prevWipeState, {
+      tiltWipe, globeWipe, elevation, elapsed, dragging: manualDrag, snap: held || !manualDrag, resetLock: !manualDrag,
+    }, chaseWipe)
+    this.markWipeState = wipeStep.state
+    this.markWipe = wipeStep.wipe
+    const wipe = wipeStep.wipe
     this.markFrame = { mode, screen, system, correction }
     const now = this.present.now
     if (this.markStart === null) this.markStart = held ? now - 1e6 : now
@@ -5276,7 +5518,7 @@ export class Galaxy {
     // changed, the context restored) the same curve runs from the first frame here.
     const opacity = this.opening || (this.returnTo && !this.returnTo.framing) || this.returning !== null ? 1 : wordmarkFade((now - this.markStart) / 1000)
     return { mode, placement, box: projectedBox, pixelsPerUnit: box.height * sy * 1.1, cssPixelsPerUnit: box.height * 1.1,
-      opacity, wipe, moving: studyMoving || rigMoving || anchorMoving || this.markWipe !== tiltWipe || opacity < 1 || this.liftShown !== liftGoal, layout }
+      opacity, wipe, moving: studyMoving || rigMoving || anchorMoving || wipeStep.pending || opacity < 1 || this.liftShown !== liftGoal, layout }
   }
   private studyMarkPlacement(p: Placement, rig: ReturnType<typeof poseView>, live: ReturnType<typeof poseView>, lift: number, system: number, correction: number): Placement {
     const { depth, facing } = this.markStudyBlend
@@ -5419,14 +5661,14 @@ export class Galaxy {
   }
   wordmarkStats() { const f = this.logo?.distanceField; return { mode: this.markMode, fieldDensity: f?.density ?? 0, fieldBakes: f?.bakes ?? 0, fieldBakeMs: f?.lastBakeMs ?? 0, rig: this.markRig.pose } }
   /** Fly to a world, as a tap on it does. */
-  choose(id: string): void { this.pinned = undefined; this.handled = performance.now();
+  choose(id: string): void { this.handled = performance.now();
     this.wake = 2; const index = this.options.worlds.findIndex(world => world.id === id)
     if (index < 0 || index >= MAX) return
     // Without a context there is no flight to wait for: arrive at once.
     if (!this.gl) { this.options.onArrive(id); return }
     this.chosen = index; this.arriving = 0; this.arrived = false; this.settleTilt()
     // The name goes the way it came, from this instant: see leavingMark.
-    clearOpeningCue(); this.leaving ??= this.present.now; this.returning = null; this.opening = null; this.chrome(null)
+    clearOpeningCue(); this.leaving ??= this.present.now; this.returning = null; this.opening = null; this.openingBannerReady = false; this.chrome(null)
     // Settle on the lit side, a quarter turn off the sun, on whichever side the view is now.
     const at = this.places()[index].position, sun = Math.atan2(-at[0], -at[2])
     const settle = approach(sun, this.spin(index, at), this.yaw); this.facing = settle.facing; this.facingSide = settle.side
@@ -5438,10 +5680,10 @@ export class Galaxy {
   private focusIndex = -1
   /** The view controls are active only on the unobstructed galaxy. */
   private get controllable(): boolean { return this.active && this.backdrop === 1 && !this.flight && this.chosen < 0 }
-  /** The lobby stands complete, in view and still: its opening is over and it waits for the visitor to choose. */
+  /** The lobby is ready for choice or an automatic link card: opening is over or past chrome (#1273). */
   get awaitsChoice(): boolean {
     // A press ends the opening on its way down: until it lifts, the visitor is choosing.
-    return this.controllable && this.opening === null && !this.returnTo && !this.drag && !this.pointers.size && !veiled()
+    return this.controllable && (this.opening === null || this.openingBannerReady) && !this.returnTo && !this.drag && !this.pointers.size && !veiled()
   }
   private orbit(x: number, y: number, zoom: number): void { this.overviewInput = this.handled = performance.now(); this.cancelFollowSearch(); this.selectionManual = true
     // Keys and sticks move the aim; the view eases after it as it does after a finger.
@@ -5585,9 +5827,8 @@ export class Galaxy {
   }
   /** Which world a pointer is over (on its disc, or just off it as a tap would pick), told to the labels when it changes. */
   private pointed: string | undefined
-  /** The world whose detail card is open, if any. */
-  private pinned: string | undefined
   private selectedBiome: string | undefined
+  get selectedWorld(): string | undefined { return this.selectedBiome }
   selectBiome(id: string | undefined): void {
     if (id === this.selectedBiome) return
     this.releaseRevealHold()
@@ -5818,19 +6059,12 @@ export class Galaxy {
     this.sceneBottomKey = sceneBottomKeyOf(width, height, framing, compression)
     this.options.onSceneBottom?.(this.sceneBottom)
   }
-  get pinnedWorld(): string | undefined { return this.pinned }
-  pin(id: string): void {
-    if (this.pinned === id) return
-    this.pinned = id; this.wake = 2; this.pointAt(id)
-  }
-  /** Let the held card go. */
-  unpin(): void { if (this.pinned !== undefined) { this.pinned = undefined; this.wake = 2; this.pointAt(undefined) } }
-  private pointAt(id: string | undefined): void { const to = this.pinned ?? id; if (to !== this.pointed) { this.pointed = to; this.wake = 2; this.options.onPoint?.(to) } }
+  private pointAt(id: string | undefined): void { if (id !== this.pointed) { this.pointed = id; this.wake = 2; this.options.onPoint?.(id) } }
   private point(event: PointerEvent, caption?: string): void {
     // A mouse hovers; a finger only points while it is down. A drag is not pointing.
     if (event.pointerType !== 'mouse' && event.type !== 'pointerdown' && !this.pointers.has(event.pointerId)) return
     if (this.drag?.moved) { this.pointAt(undefined); return }
-    if (this.drag?.caption) { this.pointAt(this.drag.target); return }
+    if (this.drag) { this.pointAt(this.drag.target); return }
     const margin = event.pointerType === 'mouse' ? 6 : 16
     this.pointAt((caption ? undefined : this.twinTarget(event, margin))?.id ?? this.pointerTarget(event, margin, caption))
   }
@@ -5842,7 +6076,7 @@ export class Galaxy {
   private pointerTarget(event: PointerEvent, margin: number, caption?: string): string | undefined {
     const box = this.canvas.getBoundingClientRect()
     const skipped = this.skipped?.pointer === event.pointerId ? this.skipped : null
-    return pickLobbyTarget(skipped?.screen ?? this.screen, skipped?.sun ?? this.sunScreen, event.clientX - box.left, event.clientY - box.top, margin, caption, sunPortal.value && this.controllable)
+    return pickLobbyTarget(skipped?.screen ?? this.screen, skipped?.sun ?? this.sunScreen, event.clientX - box.left, event.clientY - box.top, margin, caption, this.controllable && hasCreatorAccess())
   }
   refreshCaptions(): void { this.wake = 2 }
   /** Draw and publish hit geometry in the same turn as a synchronous lobby layout change. */
@@ -5857,12 +6091,17 @@ export class Galaxy {
   activate(id: string, pointer = false): void { if (!this.options.onTap?.(id, pointer)) this.choose(id) }
   private down(event: PointerEvent, caption?: string): void {
     this.handled = performance.now()
-    this.point(event, caption)
     try { this.canvas.setPointerCapture(event.pointerId) } catch {}
     this.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
     if (this.pointers.size === 1) {
+      // The view can keep settling under a still finger. Pick the visible target and
+      // its public/private action together, but wait for a confirmed tap to open it.
+      const twin = caption ? undefined : this.twinTarget(event, 22)
+      const target = twin?.id ?? this.pointerTarget(event, caption ? 0 : 22, caption)
+      this.drag = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false, caption, target, action: twin?.action }
+      this.pointAt(target)
       // A finger stops a coast where it is, and picks up a stretched tilt where it shows.
-      this.drag = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false, caption, target: caption ? this.pointerTarget(event, 0, caption) : undefined }; this.adopt()
+      this.adopt()
       const pitch = this.swingPitch; pitch.aim = pitch.view; pitch.aimSpeed = 0; this.swingYaw.aim = this.swingYaw.view; this.swingYaw.aimSpeed = 0
       const edge = pitch.aim > PITCH_HIGH ? PITCH_HIGH : pitch.aim < PITCH_LOW ? PITCH_LOW : pitch.aim
       this.pull = { pitch: edge + rubberPull(pitch.aim - edge), yaw: 0 }
@@ -5914,22 +6153,19 @@ export class Galaxy {
     const udx = event.clientX - drag.x, udy = event.clientY - drag.y
     if (drag.moved || !tap || udx * udx + udy * udy > 49) {
       this.skipped = null
-      if (drag.moved) this.unpin()
       return
     }
-    const twin = drag.caption ? undefined : this.twinTarget(event, 22)
-    const found = drag.caption ? drag.target : twin?.id ?? this.pointerTarget(event, 22)
+    const found = drag.target
     this.skipped = null
     if (drag.caption) {
       const hit = document.elementFromPoint(event.clientX, event.clientY)
       if (hit !== this.canvas && !hit?.closest('.galaxy-label')) return
     }
     if (found) {
-      if (twin && twin.action !== 'public') this.options.onTwinAction?.(found, twin.action)
+      if (drag.action && drag.action !== 'public') this.options.onTwinAction?.(found, drag.action)
       else this.activate(found, true)
     }
     else if (!drag.caption) {
-      this.unpin()
       this.options.onEmptyTap?.()
       if (this.chosen >= 0 && !this.flight) this.home()
     }

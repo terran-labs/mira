@@ -15,8 +15,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { float, uniform } from 'three/tsl'
 import { GLASS_FLAT, GLASS_LIQUID, glassStyle, params, type ParamValue } from '../../shared/params'
+import { Game } from '../../src/core/Game'
 import { autoQuality, levelsForProfile, presetFor, qualityProfile, type QualityLevel, type QualityProfile } from '../../src/core/quality'
 import { PostChain, type PostGraphPreset } from '../../src/fx/post/PostChain'
+import { froxelBeamShare } from '../../src/fx/post/froxelLamps'
 import { antialiasFor, drawsEffects } from '../../src/fx/post/gate'
 import type { GlassPost } from '../../src/fx/post/GlassPost'
 import type { FogLayers } from '../../src/world/weather/fog'
@@ -105,6 +107,9 @@ function makeRenderer(width = 1280, height = 720): THREE.WebGPURenderer {
   return renderer
 }
 
+/** The length of the fade as it ships, from the registry (#824). */
+const FADE = Number(params.get('post.cloudHandover')!.def.default)
+
 describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
   const savedParams = new Map<string, ParamValue>()
   const setParam = (id: string, value: ParamValue) => {
@@ -145,6 +150,16 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
       : 1
   }
 
+  /** Draw frames a sixtieth of a second apart until the cloud and mist handovers have run to their end (#954). */
+  const finishHandovers = (chain: PostChain, draw: () => void) => {
+    let now = performance.now()
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    try {
+      for (let i = 0; i < 600 && (chain.cloudHandover.fading || chain.mistHandover.fading); i++) { now += 1000 / 60; draw() }
+    } finally { clock.mockRestore() }
+    expect(chain.cloudHandover.fading || chain.mistHandover.fading).toBe(false)
+  }
+
   afterEach(() => {
     for (const [id, value] of savedParams) params.set(id, value)
     savedParams.clear()
@@ -152,6 +167,7 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
   })
 
   it('produces 0 graphKey changes and 0 rebuilds on Desktop 4 -> 3 -> 2 -> 1 while sleeping every disabled RTT pass', () => {
+    setParam('post.cloudHandover', 0) // A step lands whole on its own frame.
     const renderer = makeRenderer(1280, 720)
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(60, 1280 / 720, 0.1, 2000)
@@ -277,13 +293,132 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
       expect(cinBuilt.raysTex?.autoUpdate).toBe(false)
       expect(cinBuilt.sunSeenTex?.autoUpdate).toBe(false)
       expect(cinBuilt.scenePass.getResolutionScale()).toBeCloseTo(expectedTaauScale(1, 'desktop'), 4)
+
+      // Level 1 -> 0 (Desktop Minimal): shares Low's single-sample base path (#1252), 0 rebuilds, 0 MSAA switches.
+      level = 0
+      applyPreset(0, 'desktop')
+      expect(chain.needsLiveBuild()).toBe(false)
+      chain.render(renderer, scene, camera)
+      expect(chain.builds).toBe(1)
+      expect(priv.built).toBe(cinBuilt)
+      expect(chain.activeGraphKey).toBe(cinKey)
+      expect(chain.sceneSamples()).toBe(0)
+      expect(priv.u.shafts.value).toBe(0)
+      expect(priv.u.glare.value).toBe(0)
+      expect(priv.u.flare.value).toBe(0)
+      expect(priv.u.sharpen.value).toBe(0)
+      expect(cinBuilt.scenePass.getResolutionScale()).toBeCloseTo(expectedTaauScale(0, 'desktop'), 4)
     } finally {
       chain.dispose()
       renderSpy.mockRestore()
     }
   })
 
+  it("keeps Cinematic's shaped clouds on an automatic step to High, whose own have no shape, and never plain clouds for a level that has one (#859)", () => {
+    setParam('post.cloudHandover', 0)
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, 1280 / 720, 0.1, 2000)
+    const renderSpy = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    try {
+      // The levels' own clouds first, as a player gets them, then shapes set by hand.
+      for (const [above, below, rebuilds] of [['own', 'own', false], [3, 0, false], [0, 3, true], [3, 2, true], [3, 3, false]] as const) {
+        let level: QualityLevel = 4
+        const chain = new PostChain(
+          { quality: { get postTier() { return levelsForProfile('desktop')[level].postTier }, postBudget: 1, getQualityState: () => ({ level }) } },
+          { sunDirection: new THREE.Vector3(0.3, 0.5, -0.8).normalize(), clouds: makeStubClouds() },
+        )
+        const renderer = makeRenderer(1280, 720), at = `${above} above, ${below} below`
+        try {
+          const own = (shape: number | 'own') => { if (shape !== 'own') setParam('post.cloudShape', shape) }
+          applyPreset(4, 'desktop'); own(above)
+          const edge = params.get('post.cloudSoftEdge')?.value
+          chain.render(renderer, scene, camera)
+          const key = chain.activeGraphKey
+          level = 3
+          applyPreset(3, 'desktop'); own(below)
+          expect(chain.needsLiveBuild(), at).toBe(rebuilds)
+          if (rebuilds) continue
+          // The kept clouds read this live: another value at High would harden their edges in view.
+          expect(params.get('post.cloudSoftEdge')?.value, at).toBe(edge)
+          chain.render(renderer, scene, camera)
+          expect(chain.activeGraphKey, at).toBe(key)
+          // And back up again with nothing built.
+          level = 4
+          applyPreset(4, 'desktop'); own(above)
+          expect(chain.needsLiveBuild(), at).toBe(false)
+          chain.render(renderer, scene, camera)
+          expect(chain.builds, at).toBe(1)
+        } finally { chain.dispose() }
+      }
+    } finally { renderSpy.mockRestore() }
+  })
+
+  it("keeps the clouds' own lights from Cinematic to High, and never a graph that has them for a level without, nor the reverse (#1053)", () => {
+    setParam('post.cloudHandover', 0)
+    const lights = ['post.cloudSun', 'post.cloudGround'], scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, 1280 / 720, 0.1, 2000)
+    const renderSpy = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    try {
+      // How strong each light is at Cinematic and then at High: the levels' own, then one light at a time taken away or added.
+      for (const [from, to, rebuilds] of [[{}, {}, false], ...lights.flatMap(id => [[{}, { [id]: 0 }, true], [{ [id]: 0 }, {}, true]])] as [Record<string, number>, Record<string, number>, boolean][]) {
+        let level: QualityLevel = 4
+        const chain = new PostChain(
+          { quality: { get postTier() { return levelsForProfile('desktop')[level].postTier }, postBudget: 1, getQualityState: () => ({ level }) } },
+          { sunDirection: new THREE.Vector3(0.3, 0.5, -0.8).normalize(), clouds: makeStubClouds() },
+        )
+        const renderer = makeRenderer(1280, 720)
+        try {
+          applyPreset(4, 'desktop')
+          for (const [id, value] of Object.entries(from)) setParam(id, value)
+          chain.render(renderer, scene, camera)
+          level = 3
+          applyPreset(3, 'desktop')
+          // High has both lights by itself, whatever shape its clouds have.
+          for (const id of lights) expect(Number(params.get(id)!.value), id).toBeGreaterThan(0)
+          for (const [id, value] of Object.entries(to)) setParam(id, value)
+          expect(chain.needsLiveBuild(), JSON.stringify([from, to])).toBe(rebuilds)
+        } finally { chain.dispose() }
+      }
+    } finally { renderSpy.mockRestore() }
+  })
+
+  it('draws manual Desktop Minimal (?gfx=0) on the single-sample base post chain while keeping ?post=off direct (#1252)', () => {
+    const renderer = makeRenderer(1280, 720)
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, 1280 / 720, 0.1, 2000)
+    const renderSpy = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const directSpy = vi.spyOn(renderer, 'render').mockImplementation(() => {})
+    const chain = new PostChain(
+      {
+        quality: {
+          get postTier() { return levelsForProfile('desktop')[0].postTier },
+          postBudget: 1,
+          getQualityState: () => ({ level: 0, auto: false, pinned: true }),
+        },
+      },
+      { sunDirection: new THREE.Vector3(0.3, 0.5, -0.8).normalize(), clouds: makeStubClouds() },
+    )
+    try {
+      applyPreset(0, 'desktop')
+      chain.render(renderer, scene, camera)
+      expect(chain.builds).toBe(1)
+      expect(chain.drawnPostTier).toBe('base')
+      expect(chain.sceneSamples()).toBe(0)
+      expect(renderSpy).toHaveBeenCalledTimes(1)
+      expect(directSpy).not.toHaveBeenCalled()
+
+      // Explicit ?post=off still bypasses PostChain and renders directly to the canvas.
+      setParam('post.on', false)
+      chain.render(renderer, scene, camera)
+      expect(chain.drawnPostTier).toBe('off')
+      expect(directSpy).toHaveBeenCalledWith(scene, camera)
+    } finally {
+      chain.dispose()
+      renderSpy.mockRestore()
+      directSpy.mockRestore()
+    }
+  })
+
   it('produces 0 graphKey changes and 0 rebuilds on Mobile 4 -> 3 -> 2 -> 1 and Mobile 3 -> 2 -> 1 with live TAAU scaling and full RTT sleep', () => {
+    setParam('post.cloudHandover', 0) // A step lands whole on its own frame.
     const renderer = makeRenderer(551, 1144)
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(60, 551 / 1144, 0.1, 2000)
@@ -414,6 +549,382 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
     } finally {
       chain3.dispose()
       renderSpy.mockRestore()
+    }
+  })
+
+  // The two sweeps above set the handover length to 0, where a step swaps in one frame. This is the same way
+  // down at the length that ships. Bugs this catches: the clouds or the mist cut on the step frame though a fade
+  // was asked for, their passes left drawing (and costing) once it is over, and a fade that rebuilds the graph.
+  it.each(['desktop', 'mobile'] as const)('keeps the clouds and the mist drawn through each step down with a handover length set, then lets them sleep, on one graph (%s, #954)', (profile) => {
+    setParam('post.cloudHandover', FADE)
+    const [width, height] = profile === 'mobile' ? [551, 1144] : [1280, 720]
+    const renderer = makeRenderer(width, height)
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, width / height, 0.1, 2000)
+    const sunDir = new THREE.Vector3(0, 0.35, -0.93).normalize()
+    camera.lookAt(sunDir.clone().multiplyScalar(100))
+    camera.updateMatrixWorld()
+    const sun = new THREE.DirectionalLight()
+    sun.castShadow = true
+    scene.add(sun)
+    let level: QualityLevel = 4
+    let volumetricCloudsActive = false
+    const chain = new PostChain(
+      {
+        quality: {
+          get postTier() { return levelsForProfile(profile)[level].postTier },
+          postBudget: 1,
+          getQualityState: () => ({ level }),
+        },
+      },
+      {
+        sunDirection: sunDir,
+        clouds: makeStubClouds(),
+        setVolumetricCloudsActive: (active) => { volumetricCloudsActive = active },
+      },
+    )
+    vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const priv = chain as unknown as ChainPriv
+    const frame = () => chain.render(renderer, scene, camera)
+    const drawn = () => ({ clouds: volumetricCloudsActive, mist: priv.froxelWanted })
+    /** What the level in force asks for, from the level table. */
+    const asked = () => ({ clouds: Number(params.get('post.clouds')!.value) > 0, mist: Number(params.get('post.froxelSlices')!.value) > 0 })
+    try {
+      applyPreset(4, profile)
+      frame()
+      const built = priv.built!, key = built.key
+      expect(built.cloudPasses.length).toBeGreaterThan(0)
+      expect(built.froxelFog).toBeTruthy()
+      expect(drawn()).toEqual({ clouds: true, mist: true })
+      for (const next of [3, 2, 1] as const) {
+        const before = drawn()
+        level = next
+        applyPreset(next, profile)
+        expect(chain.needsLiveBuild(), `level ${next}`).toBe(false)
+        frame()
+        // On the step frame itself nothing stops.
+        expect(drawn(), `step to level ${next}`).toEqual(before)
+        for (const pass of built.cloudPasses) expect(pass.autoUpdate).toBe(before.clouds)
+        finishHandovers(chain, frame)
+        const now = asked()
+        expect(drawn(), `level ${next} once the fade is over`).toEqual(now)
+        expect(priv.u.cloudActive.value).toBe(now.clouds ? 1 : 0)
+        expect(built.clouds).toBe(now.clouds)
+        for (const pass of built.cloudPasses) {
+          expect(pass.autoUpdate).toBe(now.clouds)
+          if (!now.clouds) expect(pass.textureNeedsUpdate).toBe(false)
+        }
+        if (built.cloudHistory) expect(built.cloudHistory.enabled).toBe(now.clouds)
+        if (!now.mist) expect(built.froxelFog!.active.value).toBe(0)
+        expect(chain.builds).toBe(1)
+        expect(priv.built).toBe(built)
+        expect(chain.activeGraphKey).toBe(key)
+      }
+      // Both were let go on the way down, and neither by a cut.
+      expect(drawn()).toEqual({ clouds: false, mist: false })
+      expect(chain.cloudHandoverCuts).toBe(0)
+    } finally {
+      chain.dispose()
+    }
+  })
+
+  // Bugs this catches: the mist cut in one frame by an Auto drop, and the volume left drawing (and
+  // costing) at a level that does not ask for it once its fade is over.
+  it('fades the mist volume out through an Auto drop, lets it sleep, and fades it back in on a climb (#954)', () => {
+    const renderer = makeRenderer(1280, 720)
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, 1280 / 720, 0.1, 2000)
+    camera.position.set(0, 50, 0)
+    camera.updateMatrixWorld()
+    let level: QualityLevel = 4
+    const chain = new PostChain(
+      {
+        quality: {
+          get postTier() { return levelsForProfile('desktop')[level].postTier },
+          postBudget: 1,
+          getQualityState: () => ({ level }),
+        },
+      },
+      { sunDirection: new THREE.Vector3(0, 0.35, -0.93).normalize(), clouds: makeStubClouds() },
+    )
+    vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const priv = chain as unknown as ChainPriv
+    let now = 1000
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const frame = () => { now += 1000 / 60; chain.render(renderer, scene, camera); return priv.u.fog.value }
+    try {
+      setParam('post.cloudHandover', FADE)
+      applyPreset(4, 'desktop')
+      const whole = frame()
+      const built = priv.built!
+      expect(whole).toBeGreaterThan(0)
+      expect(priv.froxelWanted).toBe(true)
+
+      level = 3
+      applyPreset(3, 'desktop')
+      let last = whole, frames = 0
+      for (;;) {
+        const share = frame()
+        expect(share).toBeLessThanOrEqual(last)
+        if (!priv.froxelWanted) { expect(share).toBe(0); break }
+        last = share
+        expect(++frames).toBeLessThan(10000)
+      }
+      expect(frames).toBeGreaterThan(2)
+      expect(built.froxelFog!.active.value).toBe(0)
+      const gpu = vi.spyOn(renderer, 'render').mockImplementation(() => {})
+      built.froxelFog!.updateBefore({ renderer })
+      expect(gpu).not.toHaveBeenCalled()
+
+      level = 4
+      applyPreset(4, 'desktop')
+      // Drawn before it shows, so it never appears with an empty history.
+      last = frame()
+      expect(last).toBe(0)
+      expect(priv.froxelWanted).toBe(true)
+      for (let i = 0; i < 10000 && last < whole; i++) {
+        const share = frame()
+        expect(share).toBeGreaterThanOrEqual(last)
+        last = share
+      }
+      expect(last).toBe(whole)
+      expect(chain.builds).toBe(1)
+      expect(priv.built).toBe(built)
+    } finally {
+      chain.dispose()
+    }
+  })
+
+  const DT = 1 / 60
+  /** A chain whose level can be stepped live, drawing frames a sixtieth of a second apart. */
+  const fadeRig = (profile: QualityProfile) => {
+    const renderer = makeRenderer(1280, 720)
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, 1280 / 720, 0.1, 2000)
+    camera.position.set(0, 50, 0)
+    camera.updateMatrixWorld()
+    let level: QualityLevel = 4
+    const chain = new PostChain(
+      {
+        quality: {
+          get postTier() { return levelsForProfile(profile)[level].postTier },
+          postBudget: 1,
+          getQualityState: () => ({ level }),
+        },
+      },
+      { sunDirection: new THREE.Vector3(0, 0.35, -0.93).normalize(), clouds: makeStubClouds() },
+    )
+    vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const { u } = chain as unknown as ChainPriv
+    let now = 1000
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    setParam('post.cloudHandover', FADE)
+    return {
+      chain,
+      step: (next: QualityLevel) => { level = next; applyPreset(next, profile) },
+      /** Draw one frame: how much of the clouds and of the mist it shows. */
+      frame: () => {
+        now += DT * 1000
+        chain.render(renderer, scene, camera)
+        return { clouds: Number(u.cloudActive.value), mist: Number(u.fog.value) }
+      },
+      fading: () => chain.cloudHandover.fading || chain.mistHandover.fading,
+    }
+  }
+
+  // Bugs this catches: clouds or mist that jump when the level moves again before the last fade is over, and a
+  // fade left to play out in view after a level chosen by hand, which changes behind the settings veil.
+  it.each(['desktop', 'mobile'] as const)('never jumps when a second step lands mid fade, and lands whole behind the veil (%s, #824)', (profile) => {
+    const { chain, step, frame, fading } = fadeRig(profile)
+    // An eased fade moves at most half as fast again as a straight one.
+    const most = 1.5 * DT / FADE + 1e-6
+    const third = Math.round(FADE / 3 / DT)
+    try {
+      step(4)
+      let last = frame(), midFade = 0
+      expect(last).toEqual({ clouds: 1, mist: 1 })
+      for (const next of [3, 2, 3, 4, 3, 2, 1] as const) {
+        if (fading()) midFade++
+        step(next)
+        for (let i = 0; i < third; i++) {
+          const drawn = frame()
+          expect(Math.abs(drawn.clouds - last.clouds), `clouds, level ${next}, frame ${i}`).toBeLessThanOrEqual(most)
+          // Low draws no post effects: a volume still fading when it arrives there stops with them.
+          if (next > 1) expect(Math.abs(drawn.mist - last.mist), `mist, level ${next}, frame ${i}`).toBeLessThanOrEqual(most)
+          last = drawn
+        }
+      }
+      expect(midFade).toBeGreaterThan(2)
+      expect(chain.cloudHandoverCuts).toBe(0)
+      expect(chain.builds).toBe(1)
+
+      for (const next of [4, 2, 4] as const) {
+        step(next)
+        chain.setCovered(true)
+        frame()
+        chain.setCovered(false)
+        const whole = next === 4 ? 1 : 0
+        for (let i = 0; i < 3; i++) expect(frame()).toEqual({ clouds: whole, mist: whole })
+        expect(fading()).toBe(false)
+      }
+    } finally {
+      chain.dispose()
+    }
+  })
+
+  // Bug this catches: an Ultrashot taken at a lower level that shows the start of a fade, so the sky's painted
+  // clouds and no mist, because the picture is copied a few frames after the level changes.
+  it.each([['desktop', 2], ['mobile', 3]] as const)('takes an Ultrashot with the clouds and mist of Ultra whole, and goes back whole (%s from level %i, #824)', async (profile, from) => {
+    const { chain, step, frame, fading } = fadeRig(profile)
+    vi.stubGlobal('devicePixelRatio', 1)
+    vi.stubGlobal('innerWidth', 1280)
+    vi.stubGlobal('innerHeight', 720)
+    vi.stubGlobal('requestAnimationFrame', (callback: () => void) => callback())
+    let after: ReturnType<typeof frame> | undefined
+    const game = Object.assign(Object.create(Game.prototype), {
+      paused: true, started: true, systems: [], postChain: chain,
+      renderer: { backend: {}, getPixelRatio: () => 1, setPixelRatio() {} },
+      quality: {
+        async withUltraCapture<T>(capture: () => Promise<T>): Promise<T> {
+          step(5)
+          try { return await capture() } finally { step(from) }
+        },
+      },
+      drawWorldCapture: frame, async finishWorldFrame() {}, copyFrame: frame,
+      redrawPaused: () => { after = frame() },
+    }) as Game
+    try {
+      step(from)
+      for (let i = 0; i < 3; i++) expect(frame()).toEqual({ clouds: 0, mist: 0 })
+      expect(await game.ultrashot()).toEqual({ clouds: 1, mist: 1 })
+      expect(after).toEqual({ clouds: 0, mist: 0 })
+      expect(fading()).toBe(false)
+      // Both changes were asked for whole, so neither is a cut the fade failed to cover.
+      expect(chain.cloudHandoverCuts).toBe(0)
+    } finally {
+      vi.unstubAllGlobals()
+      chain.dispose()
+    }
+  })
+
+  // Bugs this catches: a view paused part way through a fade that keeps a slice of it, and clouds turned off while
+  // paused that stay in the sky for a dozen more redraws. A paused view is drawn only when something changes.
+  it.each(['desktop', 'mobile'] as const)('shows the end of a fade on the next redraw while paused (%s, #824)', (profile) => {
+    const { chain, step, frame, fading } = fadeRig(profile)
+    vi.stubGlobal('document', { hidden: false })
+    let shown: ReturnType<typeof frame> | undefined
+    const game = Object.assign(Object.create(Game.prototype), {
+      paused: true, started: true, postChain: chain, drawWorldCapture: () => { shown = frame() },
+    }) as Game
+    const redraw = () => { game.redrawPaused(); return shown }
+    try {
+      step(4)
+      expect(frame()).toEqual({ clouds: 1, mist: 1 })
+      for (const [next, whole] of [[2, 0], [4, 1]] as const) {
+        step(next)
+        frame()
+        expect(fading(), `level ${next}`).toBe(true)
+        expect(redraw(), `level ${next}`).toEqual({ clouds: whole, mist: whole })
+        expect(fading(), `level ${next}`).toBe(false)
+      }
+      if (profile === 'desktop') {
+        // High draws the clouds too, here with the passes Cinematic built: only there does the setting fade.
+        step(3)
+        expect(redraw()).toEqual({ clouds: 1, mist: 0 })
+        setParam('post.clouds', 0)
+        expect(redraw()).toEqual({ clouds: 0, mist: 0 })
+      }
+      expect(chain.builds).toBe(1)
+      expect(chain.cloudHandoverCuts).toBe(0)
+    } finally {
+      vi.unstubAllGlobals()
+      chain.dispose()
+    }
+  })
+
+  // Bug this catches: a fade nobody turned on. With no length set a level step is today's swap, on its own frame.
+  it('swaps the mist volume on the step frame when no handover length is set (#954)', () => {
+    const renderer = makeRenderer(1280, 720)
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, 1280 / 720, 0.1, 2000)
+    camera.position.set(0, 50, 0)
+    camera.updateMatrixWorld()
+    let level: QualityLevel = 4
+    const chain = new PostChain(
+      {
+        quality: {
+          get postTier() { return levelsForProfile('desktop')[level].postTier },
+          postBudget: 1,
+          getQualityState: () => ({ level }),
+        },
+      },
+      { sunDirection: new THREE.Vector3(0, 0.35, -0.93).normalize(), clouds: makeStubClouds() },
+    )
+    vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const priv = chain as unknown as ChainPriv
+    let now = 1000
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const frame = () => { now += 1000 / 60; chain.render(renderer, scene, camera); return priv.u.fog.value }
+    try {
+      setParam('post.cloudHandover', 0)
+      applyPreset(4, 'desktop')
+      const whole = frame()
+      expect(whole).toBeGreaterThan(0)
+      level = 3
+      applyPreset(3, 'desktop')
+      expect(frame()).toBe(0)
+      expect(priv.froxelWanted).toBe(false)
+      level = 4
+      applyPreset(4, 'desktop')
+      expect(frame()).toBe(whole)
+      expect(priv.froxelWanted).toBe(true)
+      expect(froxelBeamShare()).toBe(1)
+    } finally {
+      chain.dispose()
+    }
+  })
+
+  // Bugs this catches: mist that stays away for most of a second after every shed, and a headlight beam that
+  // crosses to the cones as the budget falls with no handover length set, where it is to swap as before.
+  it.each([0, FADE])('brings the mist volume back with the budget after a shed, handover %s s (#954)', (seconds) => {
+    const renderer = makeRenderer(1280, 720)
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, 1280 / 720, 0.1, 2000)
+    camera.position.set(0, 50, 0)
+    camera.updateMatrixWorld()
+    let budget = 1
+    const chain = new PostChain(
+      {
+        quality: {
+          get postTier() { return levelsForProfile('desktop')[4].postTier },
+          get postBudget() { return budget },
+          getQualityState: () => ({ level: 4 as QualityLevel }),
+        },
+      },
+      { sunDirection: new THREE.Vector3(0, 0.35, -0.93).normalize(), clouds: makeStubClouds() },
+    )
+    vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const priv = chain as unknown as ChainPriv
+    let now = 1000
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const frame = (share: number) => { budget = share; now += 1000 / 60; chain.render(renderer, scene, camera); return priv.u.fog.value }
+    try {
+      applyPreset(4, 'desktop')
+      setParam('post.cloudHandover', seconds)
+      expect(frame(1)).toBe(1)
+      for (const share of [0.75, 0.5, 0.25]) {
+        expect(frame(share)).toBeCloseTo(share, 6)
+        expect(froxelBeamShare()).toBeCloseTo(seconds > 0 ? share : 1, 6)
+      }
+      expect(frame(0)).toBe(0)
+      expect(priv.froxelWanted).toBe(false)
+      expect(froxelBeamShare()).toBe(0)
+      for (const share of [0.25, 0.5, 1]) {
+        expect(frame(share)).toBeCloseTo(share, 6)
+        expect(froxelBeamShare()).toBeCloseTo(seconds > 0 ? share : 1, 6)
+      }
+    } finally {
+      chain.dispose()
     }
   })
 

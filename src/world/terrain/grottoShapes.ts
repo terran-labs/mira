@@ -78,8 +78,26 @@ function proportions(style: number, variant: number, seed: number) {
   return { s, B, V, d, capR, stemR, capHigh, neckHeight: GROTTO_HEIGHT - capHigh * 0.9 }
 }
 
+/** A build's stalk, as its collider has it, metres at size 1. */
+export function grottoStemRadius(style: number, variant: number, seed: number): number {
+  return proportions(style, variant, seed).stemR
+}
+
 export function grottoNeckHeight(style: number, variant: number, seed: number): number {
   return proportions(style, variant, seed).neckHeight
+}
+
+/**
+ * How much room a shape takes, at unit scale, from the same seeded proportions it is drawn by
+ * (issue 1016: a cap must not pass through another kind of plant). `capRadius` includes the
+ * widest the rim wanders; `capBottom` is where the cap's underside starts, a little below the neck
+ * where the cap is sunk onto the stalk.
+ */
+export function grottoExtent(style: number, variant: number, seed: number): { stemRadius: number; capRadius: number; capBottom: number; height: number } {
+  const { s, B, V, capR, stemR, neckHeight } = proportions(style, variant, seed)
+  // The rim's radial wander at its outer ring: 0.05 + 0.03 + 0.012 of the radius, times the build's wave.
+  const wander = 0.092 * V.wave * WAVE_BY_STYLE[s]
+  return { stemRadius: stemR, capRadius: capR * (1 + wander), capBottom: neckHeight - (0.06 + 0.5 * B.under) * capR, height: GROTTO_HEIGHT }
 }
 
 export interface GrottoContactProfile {
@@ -109,14 +127,14 @@ export interface GrottoContactProfile {
 export const GROTTO_CAP_WEDGES = 16
 
 /** The finest draw mesh and its contact samples come from one run of the generator. */
-export function buildGrottoContactShape(style: number, variant: number, seed: number) {
+export function buildGrottoContactShape(style: number, variant: number, seed: number, ice = false) {
   let profile!: GrottoContactProfile
-  const shape = generateShroom(style, variant, seed, GROTTO_LODS - 1, samples => { profile = samples })
+  const shape = generateShroom(style, variant, seed, GROTTO_LODS - 1, ice, samples => { profile = samples })
   return { shape, profile }
 }
 
 /** A convex hull's own vertices, a few dozen of the hundreds it was made from, and its faces as triangles over them. */
-function hullMesh(points: readonly V3[]): { vertices: Float32Array, indices: Uint32Array } {
+export function hullMesh(points: readonly V3[]): { vertices: Float32Array, indices: Uint32Array } {
   const hull = new ConvexHull().setFromPoints(points.map(p => new Vector3(p[0], p[1], p[2])))
   const index = new Map<Vector3, number>(), vertices: number[] = [], indices: number[] = []
   const id = (p: Vector3) => {
@@ -138,11 +156,11 @@ function hullMesh(points: readonly V3[]): { vertices: Float32Array, indices: Uin
  * The mushroom of `style` and `variant` for a world's grotto `seed`.
  * `detail` is the level of detail, 0 the lightest to GROTTO_LODS - 1. The same inputs always give the same shape.
  */
-export function buildGrottoShroom(style: number, variant: number, seed: number, detail = GROTTO_LODS - 1): SolidMesh {
-  return generateShroom(style, variant, seed, detail)
+export function buildGrottoShroom(style: number, variant: number, seed: number, detail = GROTTO_LODS - 1, ice = false): SolidMesh {
+  return generateShroom(style, variant, seed, detail, ice)
 }
 
-function generateShroom(style: number, variant: number, seed: number, detail: number,
+function generateShroom(style: number, variant: number, seed: number, detail: number, ice: boolean,
   saveProfile?: (profile: GrottoContactProfile) => void): SolidMesh {
   const L = LOD[Math.max(0, Math.min(GROTTO_LODS - 1, detail | 0))]
   const { s, B, V, d, capR, stemR, capHigh, neckHeight } = proportions(style, variant, seed)
@@ -166,13 +184,20 @@ function generateShroom(style: number, variant: number, seed: number, detail: nu
     // A skirt where it enters the ground, a waist, and an opening under the cap.
     r: stemR * (1 + 1.5 * Math.exp(-t * 8) - 0.2 * Math.sin(Math.PI * t) + 0.24 * t * t * t),
     // Darker toward the ground, where the cap's shade and the damp are.
-    c: shade(0.5 + 0.5 * ease(Math.min(1, t * 2.2))),
+    c: shade(ice ? 1 : 0.5 + 0.5 * ease(Math.min(1, t * 2.2))),
   }))
   const flutes = d.i(5, 7), fp = d.f(0, TAU)
-  // Zone 0 at the foot, rising short of the gills' 1 at the neck.
-  b.loft(stemRings, L.stem, {
-    // The flutes need two segments a flute to be drawn at all.
-    radial: (a) => 1 + (L.stem >= flutes * 2 ? 0.035 : 0) * Math.cos(flutes * a + fp),
+  // Flutes that run into the gills make a polygon even with many sides.
+  // Fade them out at both ends. The spring still reads each ring's rest height.
+  const sides = ice && detail >= 2 ? L.stem + 12 : L.stem
+  const depth = L.stem >= flutes * 2 ? 0.035 : 0
+  b.loft(stemRings, sides, {
+    radial: (a, i) => {
+      const flute = depth * Math.cos(flutes * a + fp)
+      if (!ice) return 1 + flute
+      const y = Math.max(0, stemRings[i].o[1] / neckHeight)
+      return 1 + flute * Math.sin(Math.PI * y) ** 2
+    },
     bio: { along: i => 0.65 * (i / stemN) ** 2, organ: neckHeight },
   })
 

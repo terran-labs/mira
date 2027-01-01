@@ -22,6 +22,8 @@ export interface Snapshot {
   hoverSub?: boolean
   /** Discontinuous snap (Portal Gun transit or teleport): never interpolate from the prior state. */
   teleported?: boolean
+  /** Parked on a floating ice slab (#1019): the pose as its sender gave it, where `p` and `q` are that spot as it lay here on arrival. */
+  said?: { p: V3; q: Q4 }
 }
 
 /** The least automatic interpolation delay, seconds (VehicleNet.js 79). */
@@ -31,6 +33,9 @@ export const DELAY_FLOOR = 0.1
  * hiccup, a garbage collection pause) must not make every remote vehicle lag by half a second
  * for the next twenty; sustained jitter still raises the estimate to its true size. */
 export const JITTER_SAMPLE_CAP = 0.1
+
+/** The most a vehicle that came into the world moving is shown on its way before its first state, seconds. */
+const LEAD_IN = 0.25
 
 /** How long a paused player may go between heartbeats before counting as gone. Chrome
  * throttles timers in long hidden tabs to once a minute, so this is generous. */
@@ -63,6 +68,8 @@ export function emptySample(): Sample {
 }
 
 export class SnapshotBuffer {
+  /** Only an arrival through a world arch was moving before its first state. */
+  leadIn = false
   /** Newest first. */
   readonly states: Snapshot[] = []
   /** Teleport epoch parallel to `states` (newest first); increments on each `teleported` snapshot. */
@@ -79,6 +86,12 @@ export class SnapshotBuffer {
 
   get newest(): Snapshot | undefined {
     return this.states[0]
+  }
+
+  /** The state in force at server time `t`: the newest no later than it, or the oldest held. */
+  at(t: number): Snapshot | undefined {
+    for (const s of this.states) if (s.t <= t) return s
+    return this.states[this.states.length - 1]
   }
 
   /** States measured since the estimate was (re)started. */
@@ -190,7 +203,14 @@ export class SnapshotBuffer {
       let i = 1
       while (i < s.length && s[i].t > at) i++
       if (i >= s.length) {
-        copy(out, s[s.length - 1])
+        const first = s[s.length - 1]
+        copy(out, first)
+        // One that came through a door was moving before its first state (#993). Playback runs a little in
+        // the past, so it is still that much farther back on its way, not standing at the door until then.
+        if (this.leadIn && first.teleported) {
+          const back = Math.max(at - first.t, -LEAD_IN)
+          out.p[0] += first.v[0] * back; out.p[1] += first.v[1] * back; out.p[2] += first.v[2] * back
+        }
         out.epoch = this.epochs[s.length - 1]
       } else {
         const lhs = s[i]

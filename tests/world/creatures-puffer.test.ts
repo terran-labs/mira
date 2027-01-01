@@ -5,6 +5,8 @@ import { pufferJoints, pufferSkin } from '../../src/world/creatures/seaFauna/mod
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
+import { rakedSand } from '../../src/world/creatures/seaFauna/models/rakedSand'
+import { TROPIC_LOOK } from '../../src/world/creatures/seaFauna/world'
 
 function inspect(g: THREE.BufferGeometry, label = 'mesh') {
   const { position, normal, color } = g.attributes
@@ -71,6 +73,32 @@ it.each([false, true])('greets without inflating or detaching the puffer fins an
   console.info('Puffer', batch.triangles)
   batch.dispose()
   palette.dispose()
+})
+
+it('keeps the full sand drawing face up with its entire outer edge buried', () => {
+  for (const level of [0,1,2]) {
+    const g = rakedSand(22, .2, .95, 1.2, level, TROPIC_LOOK)
+    const { position } = g.attributes, index = g.index!.array
+    const edge = new Set<number>()
+    const n = position.count
+    for (let i = 0; i < index.length; i += 3) {
+      const a = index[i], b = index[i+1], c = index[i+2]
+      const up = (position.getZ(b)-position.getZ(a)) * (position.getX(c)-position.getX(a))
+        - (position.getX(b)-position.getX(a)) * (position.getZ(c)-position.getZ(a))
+      if (!(up > 0)) throw Error('Folded sand at triangle ' + i/3)
+      for (let j = 0; j < 3; j++) {
+        const x = index[i+j], y = index[i+(j+1)%3]
+        if (!edge.delete(y*n+x)) edge.add(x*n+y)
+      }
+    }
+    expect(edge.size).toBeGreaterThan(0)
+    for (const pair of edge) {
+      const v = pair % n
+      expect(position.getY(v)).toBeLessThan(0)
+      expect(Math.hypot(position.getX(v), position.getZ(v))).toBeGreaterThan(.9)
+    }
+    g.dispose()
+  }
 })
 
 it('works over the sand without jumping at the hub or the rim', () => {

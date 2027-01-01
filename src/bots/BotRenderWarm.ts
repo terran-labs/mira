@@ -9,6 +9,7 @@ import { canonicalVehicleKind, createVehicle, isVehicleSelectable, VEHICLE_KINDS
 import { Jet } from '../vehicles/Jet'
 import { Hovercraft } from '../vehicles/Hovercraft'
 import { MiraBuggy } from '../vehicles/MiraBuggy'
+import { needsVehicleModel } from '../vehicles/available'
 import { Cyber } from '../vehicles/cyber/Cyber'
 import { Omega } from '../vehicles/omega/Omega'
 import { Vehicle, vehicleDetail } from '../vehicles/Vehicle'
@@ -84,12 +85,12 @@ export class BotRenderWarm {
     this.disposeParked()
   }
 
-  private takeParked(kind: VehicleKind): Vehicle | undefined {
+  private takeParked(kind: VehicleKind, config = 0): Vehicle | undefined {
     const entries = this.parked.get(kind)
     if (!entries) return
     for (let i = entries.length - 1; i >= 0; i--) {
       const { vehicle, afterFrame } = entries[i]
-      if (this.game.frames <= afterFrame) continue
+      if (this.game.frames <= afterFrame || (vehicle.config ?? 0) !== config) continue
       // Ghosts use the old actor's live meshes and instance matrices until the last fade.
       if (hasArrivalGhost(vehicle.object)) continue
       entries.splice(i, 1)
@@ -107,11 +108,11 @@ export class BotRenderWarm {
     this.parked.set(vehicle.kind, entries)
   }
 
-  acquire(kind: VehicleKind, position: Vector3, heading: number): Vehicle {
+  acquire(kind: VehicleKind, position: Vector3, heading: number, config = 0): Vehicle {
     const key = kind === 'buggy-syn3h' ? kind : canonicalVehicleKind(kind)
     const current = !this.disposed && typeof this.game.precompile === 'function'
-    const parked = current ? this.takeParked(key) : undefined
-    const vehicle = parked ?? createVehicle(this.game, this.terrain, kind, position, heading)
+    const parked = current ? this.takeParked(key, config) : undefined
+    const vehicle = parked ?? createVehicle(this.game, this.terrain, kind, position, heading, config)
     if (parked) {
       vehicle.teleport(position, heading)
       vehicle.object.position.copy(vehicle.body.translation())
@@ -192,7 +193,7 @@ export class BotRenderWarm {
       for (const { kind, poses } of fleet) {
         // Warm only kinds selectable in this session: Cyber and Omega for every player while the
         // truck setting is enabled (#450); admin-only Rey only for authenticated creators (#151).
-        if (!isVehicleSelectable(kind)) continue
+        if (!isVehicleSelectable(kind) || (warm.lobby && needsVehicleModel(kind))) continue
         const key = (look: Look) => `bot:${kind}:${look.name}`
         if (this.reserve.has(kind) && poses.every(look => warm.prepared?.(key(look)))) continue
         if (!current()) break

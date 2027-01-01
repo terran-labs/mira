@@ -8,42 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { CoveredWarm, Game } from '../../src/core/Game'
 import { shaderF16Enabled } from '../../src/core/shaderF16'
 import { ZorbShield, warmZorbShields } from '../../src/vehicles/zorb'
-import { shaderScopeErrors, validateShaderMesh } from '../lib/shaderScope'
-
-type Built = {
-  scene: THREE.Scene
-  camera: THREE.Camera
-  lightsNode: THREE.LightsNode
-  build(): void
-  fragmentShader: string
-  vertexShader: string
-}
-
-function buildStagesWithF16(
-  mesh: THREE.Mesh,
-  Builder: typeof THREE.WGSLNodeBuilder | typeof THREE.GLSLNodeBuilder,
-  hasF16: boolean,
-): { vertex: string; fragment: string } {
-  const renderer = new THREE.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
-  Object.assign(renderer, { _bindings: undefined })
-  Object.assign(renderer.backend, { renderer })
-  renderer.hasFeature = (name: string) => hasF16 && name === 'shader-f16'
-  ;(renderer as unknown as { hasCompatibility: () => boolean }).hasCompatibility = () => false
-  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), sky = new THREE.HemisphereLight()
-  let top: THREE.Object3D = mesh
-  while (top.parent) top = top.parent
-  scene.add(top, sky)
-  try {
-    const b = new Builder(mesh, renderer) as unknown as Built
-    b.scene = scene
-    b.camera = camera
-    b.lightsNode = new THREE.LightsNode().setLights([sky])
-    b.build()
-    return { vertex: b.vertexShader, fragment: b.fragmentShader }
-  } finally {
-    scene.remove(top)
-  }
-}
+import { buildStages, shaderScopeErrors, validateShaderMesh } from '../lib/shaderScope'
 
 afterEach(() => {
   shaderF16Enabled.value = true
@@ -54,13 +19,14 @@ describe('Wave 40B: unified single-pipeline zorb-shield (#151, #445)', () => {
     const scene = new THREE.Scene()
     const zorb = new ZorbShield(scene)
     try {
-      expect(validateShaderMesh(zorb.mesh)).toEqual([])
-      expect(validateShaderMesh(zorb.morph)).toEqual([])
+      expect(validateShaderMesh(zorb.mesh, { features: ['shader-f16'] })).toEqual([])
+      expect(validateShaderMesh(zorb.morph, { features: ['shader-f16'] })).toEqual([])
 
-      const wgslF16 = buildStagesWithF16(zorb.mesh, THREE.WGSLNodeBuilder, true)
-      const wgslF32 = buildStagesWithF16(zorb.mesh, THREE.WGSLNodeBuilder, false)
-      const glsl = buildStagesWithF16(zorb.mesh, THREE.GLSLNodeBuilder, false)
+      const wgslF16 = buildStages(zorb.mesh, THREE.WGSLNodeBuilder, [], ['shader-f16'])
+      const wgslF32 = buildStages(zorb.mesh, THREE.WGSLNodeBuilder)
+      const glsl = buildStages(zorb.mesh, THREE.GLSLNodeBuilder)
 
+      expect(wgslF16.fragment).toContain('enable f16;')
       expect(shaderScopeErrors(wgslF16.vertex, wgslF16.fragment, 'wgsl')).toEqual([])
       expect(shaderScopeErrors(wgslF32.vertex, wgslF32.fragment, 'wgsl')).toEqual([])
       expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl')).toEqual([])

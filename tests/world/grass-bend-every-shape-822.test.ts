@@ -10,7 +10,7 @@
 import * as THREE from 'three/webgpu'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { applyPlanet } from '../../src/world/planets'
-import { FLORA, anemone } from '../../src/world/terrain/flora'
+import { ANEMONE_FEET, FLORA, anemone } from '../../src/world/terrain/flora'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { GroundCover, coverHeights, layerShapes, plantTop } from '../../src/world/terrain/groundcover'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -32,6 +32,11 @@ const same = (a: THREE.BufferGeometry, b: THREE.BufferGeometry) =>
 describe('every ground cover shape bends by the track under its own blades', () => {
   // Arms that join a stalk above the ground: read apart, they would come off it at a track's edge.
   const oneStalk = anemone()
+  it('reads the anemone at its stalk, whichever arm it is', () => {
+    const col = oneStalk.getAttribute('color')
+    for (let i = 0; i < col.count; i++) { const foot = unpackTrackFoot(col.getW(i)); expect(Math.hypot(foot.x, foot.z)).toBeLessThan(ANEMONE_FEET + 0.002) }
+    expect(ANEMONE_FEET).toBeLessThan(SWISH_CELL / 10)
+  })
   it.each(worlds)('look $look, freshwater $lake', ({ look, lake }) => {
     let blades = 0
     FLORA[look].layers(TREE_LINE, lake).forEach((spec, li) => {

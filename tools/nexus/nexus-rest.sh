@@ -9,8 +9,9 @@ BUILD="$("$R/nexus-build.sh" "$1" | tail -1)"
 export NEXUS_BUILD="$BUILD"
 exec "$R/nexus-capture.sh" "$1" "${2:-rest-${1:0:9}}" --limit 1500 \
   --server 'env CI=1 WRANGLER_SEND_METRICS=false node tools/dry-run-server.mjs --dir "$NEXUS_BUILD" --port "$NEXUS_PORT" --ip 127.0.0.1' -- '
-# These tools write to /tmp, which is not ours on this box.
-sed -i "" "s#/tmp/syn3h#$NEXUS_OUT/syn3h#g" tools/net-smoke.mjs
+# Archive the smoke diagnostics. Only older checkouts need the source rewrite.
+export MIRA_SMOKE_OUT="$NEXUS_OUT"
+grep -q MIRA_SMOKE_OUT tools/net-smoke.mjs || sed -i "" "s#/tmp/syn3h#$NEXUS_OUT/syn3h#g" tools/net-smoke.mjs
 S=0
 node tools/net-smoke.mjs "$NEXUS_URL" > "$NEXUS_OUT/net-smoke.log" 2>&1 || S=$?
 tail -25 "$NEXUS_OUT/net-smoke.log"; echo "NET SMOKE rc=$S"

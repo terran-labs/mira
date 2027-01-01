@@ -62,6 +62,7 @@ import {
   nightAmount,
   nightTint,
   sanitizeRGB,
+  DEFAULT_DAYLIGHT, DEFAULT_LATITUDE, SUMMER_DECLINATION,
   sunDirection as computeSunDirection,
   sunE,
   sunlightColor,
@@ -189,7 +190,7 @@ export async function createAtmosphereScene(
   let worldLowest = 0
   let dryWorld = false
   let preset: AtmosphereCameraId = 'orbit'
-  let hour = 5.75
+  let hour = DEFAULT_DAYLIGHT.sunrise - .25
   let day = 0.5
   let activeCloudTint: CloudTintPair = { lit: [0.86, 0.38, 0.2], shade: [0.22, 0.12, 0.16] }
 
@@ -233,7 +234,7 @@ export async function createAtmosphereScene(
   })
 
   function syncAtmosphereAndLight(clockSeconds: number) {
-    computeSunDirection(hour, 30, 20, sunArr)
+    computeSunDirection(hour, DEFAULT_LATITUDE, 20, sunArr, SUMMER_DECLINATION)
     sunVec.set(sunArr[0], sunArr[1], sunArr[2]).normalize()
     const sp = currentSkyParams()
     const air = Math.max(0, atmosphereValue())
@@ -475,7 +476,7 @@ export async function createAtmosphereScene(
     } else {
       // Orbital Night-Limb (~700 m): orient tangentially along the solar terminator so the
       // twilight horizon glows on the right while the cool night-side limb curves across the left.
-      computeSunDirection(hour, 30, 20, sunArr)
+      computeSunDirection(hour, DEFAULT_LATITUDE, 20, sunArr, SUMMER_DECLINATION)
       const hl = Math.hypot(sunArr[0], sunArr[2]) || 1
       const hx = sunArr[0] / hl
       const hz = sunArr[2] / hl

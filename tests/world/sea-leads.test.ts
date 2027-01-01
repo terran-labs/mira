@@ -6,18 +6,24 @@
  * cut through a spawn pad, a road or a base; a lead in water too shallow for the whales it is for.
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { Vector3 } from 'three/webgpu'
+import { surfaceIceGrip, surfaceIceSlabGrip, surfaceSeaIceFriction, surfaceSeaIceGrip, worldGravity } from '../../shared/params'
+import { Omega } from '../../src/vehicles/omega/Omega'
+import { gripAt, surfaceGrip, wetGrip } from '../../src/vehicles/surfaceGrip'
+import { glacialFieldPhases } from '../../src/world/terrain/glacialFields'
+import { harness } from '../vehicles2/harness'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
-import { createGridCollider, createTerrainCollider } from '../../src/world/terrain/collider'
+import { createTerrainCollider } from '../../src/world/terrain/collider'
 import {
   GREAT_MIN_LENGTH, LEAD_KIND, LEAD_LAND_CLEAR, LEAD_MIN_DEPTH, LEAD_SITE_CLEAR, LEAD_WATER_EPS, RAGGED_AMP, SHELF_BED_CLEAR, SHELF_UNDER_BED, leadOpenAt, leadRawEdgeAt, raggedHash, raggedNoise, iceTopAt, iceTopGrid, leadEdgeAt, nearestLead, planLeads, shelfGeometry,
   type LeadOptions, type LeadPlan, type LeadPoint,
 } from '../../src/world/terrain/seaLeads'
 import { seaFloeBasinSize, seaFloeBasins, seaLeadCount, seaLeadGreatCount, seaLeadGreatLength, seaLeadGreatWidth, seaLeadLength, seaLeadPools, seaLeadRagged, seaLeadShelf, seaLeadWidth } from '../../shared/seaLeadParams'
-import { seaLeadEdgeFromSlots, updateSeaLeadSlots } from '../../src/world/terrain/seaIce'
+import { createSeaIceColliders, seaLeadEdgeFromSlots, updateSeaLeadSlots } from '../../src/world/terrain/seaIce'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { sharedTerrain } from './sharedTerrain'
@@ -83,7 +89,7 @@ describe('what you drive on and where the water is agree', () => {
     const world = createWorld(9.81)
     try {
       createTerrainCollider(world, data, 0, 0)
-      createGridCollider(world, data, tops, 0, 0, 0.06)
+      createSeaIceColliders(world, data, 0, 0, sea, tops)
       world.step()
       const sampler = new HeightSampler(data)
       let inWater = 0
@@ -101,8 +107,11 @@ describe('what you drive on and where the water is agree', () => {
           expect(Math.abs(sea + 50 - hit!.timeOfImpact - top)).toBeLessThan(0.02)
           // Below the sea is water, and only inside a lead.
           const water = iceTopAt(data, tops, x, z) < sea - LEAD_WATER_EPS
-          if (water) { inWater++; expect(leadEdgeAt(plan, x, z)).toBeLessThan(data.cell * 1.5) }
-          else expect(leadEdgeAt(plan, x, z)).toBeGreaterThan(-data.cell * 1.5)
+          if (water) {
+            inWater++
+            expect(leadEdgeAt(plan, x, z)).toBeLessThan(data.cell * 1.5)
+            expect(hit!.collider.friction()).toBeCloseTo(1)
+          } else expect(leadEdgeAt(plan, x, z)).toBeGreaterThan(-data.cell * 1.5)
         }
       }
       expect(inWater).toBeGreaterThan(0)
@@ -331,22 +340,133 @@ describe('the ragged edge (#892)', () => {
 })
 
 describe('where a frozen sea has water', () => {
-  it('its resting level is there in the open leads and nowhere on solid ice, as its live surface is', () => {
-    // Bug caught: the resting level was the sea's over solid ice too, so no bot planned a way across the ice.
-    const { data, sea } = glacial(373048)
+  function frozenSea(seed: number) {
+    const { data, sea } = glacial(seed)
     const leads = new LeadKeeper()
     leads.sync(data, 1, true)
     const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), {
       data, sampler: new HeightSampler(data), version: 1, leads, iceTop: sea, restSurface: 0, restGround: 0,
+      game: {}, surfaceNormal: new Vector3(), surfaceQuery: {}, snowQuery: {}, glacialPhases: glacialFieldPhases(seed),
       inlandBoundsVer: -1, hasInland: false, inlandMinX: Infinity, inlandMaxX: -Infinity, inlandMinZ: Infinity, inlandMaxZ: -Infinity,
       liquidCacheX: new Float64Array(8), liquidCacheZ: new Float64Array(8), liquidCacheSurf: new Float64Array(8), liquidCacheGround: new Float64Array(8),
       liquidCacheCode: new Int8Array(8), liquidCacheCount: 0, liquidCacheHead: 0, liquidCacheSea: NaN, liquidCacheVer: -1, liquidCacheKind: -1,
       liquidCacheFrozen: false, liquidCacheSeated: false, riversCacheSea: NaN, riversCacheVer: -1, riversCacheSeated: false, riversCacheLines: undefined,
       bodies: {
         sea: { kind: 'sea', liquid: 'water', frozen: true }, inland: { kind: 'inland', liquid: 'water', frozen: false },
-        lead: { kind: 'inland', liquid: 'water', frozen: false },
+        lead: { kind: 'sea', liquid: 'water', frozen: false, still: true },
       },
     }) as ProceduralTerrain
+    return { data, sea, terrain, leads }
+  }
+
+  it('keeps the ice sheet, floating slab, frozen river and land ice slippery but wets the bed below', () => {
+    const { terrain, sea, data, leads } = frozenSea(634380)
+    const sampler = new HeightSampler(data)
+    let sheet = false, land = false
+    for (let i = 0; i < data.heights.length && !(sheet && land); i += 7) {
+      const x = (i % data.resolution) * data.cell - data.size / 2
+      const z = Math.floor(i / data.resolution) * data.cell - data.size / 2
+      const bed = sampler.heightAt(x, z)
+      if (!land && bed > sea + 2 && terrain.groundAt(x, bed, z) === 'ice') {
+        expect(gripAt(terrain, x, z, bed)).toBeCloseTo(surfaceIceGrip.value)
+        land = true
+      }
+      if (sheet || bed >= sea - 2 || !terrain.isSeaIceAt(x, z, sea)) continue
+      expect(gripAt(terrain, x, z, sea)).toBeCloseTo(surfaceSeaIceGrip.value)
+      expect(terrain.surfaceAt(x, z)).toBe('ice')
+      sheet = true
+      const kind = terrain.groundAt(x, bed, z)
+      expect(['sand', 'rock']).toContain(kind)
+      expect(gripAt(terrain, x, z, bed)).toBeCloseTo(surfaceGrip[kind].value * wetGrip.value)
+    }
+    expect({ sheet, land }).toEqual({ sheet: true, land: true })
+    const x = 600.7, z = -733
+    // Opposite shelves can meet above the bed across an entire lead. Put this fixture's
+    // shelf below the actual bed to exercise open water independently of lead width.
+    const bed = sampler.heightAt(x, z)
+    leads.tops!.fill(bed - 1)
+    expect(terrain.heightAt(x, z)).toBeCloseTo(bed)
+    expect(terrain.liquidKindAt(x, z)).toBe('water')
+    const kind = terrain.groundAt(x, bed, z)
+    expect(['sand', 'rock']).toContain(kind)
+    expect(gripAt(terrain, x, z, bed)).toBeCloseTo(surfaceGrip[kind].value * wetGrip.value)
+    terrain.slabGripAt = (_x, y) => y === sea ? 1 : 0
+    expect(gripAt(terrain, x, z, sea)).toBeCloseTo(surfaceIceSlabGrip.value)
+    expect(gripAt(terrain, x, z, bed)).toBeCloseTo(surfaceGrip[kind].value * wetGrip.value)
+    Object.assign(terrain, { inlandIceHeightAt: () => sea + 5 })
+    expect(gripAt(terrain, x, z, sea + 5)).toBeCloseTo(surfaceIceGrip.value)
+  })
+
+  it('leaves the ice as solid as it was when somebody shapes the land, and cuts it again over a lead they shape (#1504)', () => {
+    const { terrain, data, sea, leads } = frozenSea(634380), world = createWorld(-9.81)
+    const its = Object.assign(terrain, {
+      game: { world }, ice: [], iceGrid: 0, iceFrozen: false, iceBuiltTops: null, colliderX: 0, colliderZ: 0, *handOverLeads() {},
+    }) as unknown as { data: typeof data; version: number; ice: RAPIER.Collider[]; syncIce(): void }
+    const { resolution: n, cell, size } = data, solid = () => its.ice.map(c => c.handle)
+    /** The same world with a hill 3 m high round the point `i` of its grid. */
+    const shape = (i: number) => {
+      const heights = data.heights.slice()
+      for (const j of [i, i - 1, i + 1, i - n, i + n]) heights[j] += 3
+      its.data = { ...data, heights, made: data }
+      its.version++
+      its.syncIce()
+    }
+    try {
+      its.syncIce()
+      const first = solid()
+      expect(first.length).toBeGreaterThan(0)
+      shape(data.heights.findIndex((h, i) => h > sea + 5 && i > 2 * n))
+      expect(solid()).toEqual(first)
+      shape(Math.round((-733 + size / 2) / cell) * n + Math.round((600.7 + size / 2) / cell))
+      expect(solid()).not.toEqual(first)
+      expect(leads.tops).toEqual(iceTopGrid(its.data, leads.plan))
+      const fresh = createSeaIceColliders(createWorld(-9.81), its.data, 0, 0, leads.plan.sea, leads.tops)
+      expect(its.ice.map(c => c.vertices())).toEqual(fresh.map(c => c.vertices()))
+      surfaceSeaIceFriction.value = 0.5
+      its.syncIce()
+      expect(its.ice.some(c => Math.abs(c.friction() - 0.5) < 1e-6), 'the host makes the ice less slippery').toBe(true)
+    } finally { world.free(); surfaceSeaIceFriction.value = surfaceSeaIceFriction.def.default }
+  })
+
+  it('Omega climbs the submerged hill on Lunoix IX from rest under throttle (#1471)', () => {
+    const { terrain, data, leads, sea } = frozenSea(634380)
+    const h = harness(worldGravity.value, false)
+    try {
+      createTerrainCollider(h.world, data)
+      const [sheet] = createSeaIceColliders(h.world, data, 0, 0, sea, leads.tops)
+      expect(sheet.friction()).toBeCloseTo(surfaceSeaIceFriction.value)
+      h.world.step()
+      const x = 600.7, z = -733, y = -2.8
+      const height = terrain.heightAt.bind(terrain)
+      const dx = height(x + 2, z) - height(x - 2, z), dz = height(x, z + 2) - height(x, z - 2)
+      const heading = Math.atan2(-dx, -dz)
+      expect(terrain.liquidKindAt(x, z)).toBe('water')
+      expect(terrain.groundAt(x, y, z)).not.toBe('ice')
+      expect(gripAt(terrain, x, z, height(x, z))).toBeCloseTo(surfaceGrip.sand.value * wetGrip.value)
+      Object.assign(h.terrain, {
+        size: data.size, heightAt: height, normalAt: terrain.normalAt.bind(terrain),
+        liquidHeightAt: terrain.liquidHeightAt.bind(terrain), liquidKindAt: terrain.liquidKindAt.bind(terrain),
+        groundAt: terrain.groundAt.bind(terrain), isSeaIceAt: terrain.isSeaIceAt.bind(terrain),
+        slabGripAt: terrain.slabGripAt.bind(terrain), iceSurfaceLevel: sea,
+      })
+      const omega = new Omega(h.game, h.terrain, new Vector3(x, y, z), heading, 3)
+      omega.isLocal = false
+      h.step(omega, 55)
+      expect(omega.wheelsGrounded).toBeGreaterThan(0)
+      omega.input.y = 1
+      // Reach the lip under power. Leave acceleration and top speed free to change.
+      for (let i = 0; i < 500; i++) {
+        h.step(omega)
+        const p = omega.body.translation()
+        if (height(p.x, p.z) >= sea - LEAD_WATER_EPS) return
+      }
+      throw new Error('Omega could not drive out of the lead')
+    } finally { h.world.free() }
+  })
+
+  it('its resting level is there in the open leads and nowhere on solid ice, as its live surface is', () => {
+    // Bug caught: the resting level was the sea's over solid ice too, so no bot planned a way across the ice.
+    const { terrain, sea, leads } = frozenSea(373048)
     const { plan } = leads
     let open = 0, solid = 0
     for (let c = 0; c < plan.count; c++) {

@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { randomFillSync } from 'node:crypto'
+import { gzipSync } from 'node:zlib'
+import { findForbidden } from './check-shipped-assets.mjs'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -44,7 +47,9 @@ function makeGlb(gltf, binBytes = 0) {
 const VALID_VEHICLE_GLTF = {
   asset: { version: '2.0' },
   extensionsUsed: ['KHR_mesh_quantization', 'EXT_meshopt_compression'],
+  extensionsRequired: ['KHR_mesh_quantization', 'EXT_meshopt_compression'],
   buffers: [{ byteLength: 64 }],
+  bufferViews: [{ extensions: { EXT_meshopt_compression: { buffer: 0, byteLength: 64 } } }],
 }
 
 /** Build a minimal KTX2 header + payload buffer for terrain PBR pack gate tests. */
@@ -127,21 +132,57 @@ describe('build-size-check (#476)', () => {
     }
   })
 
-  it('rejects oversized (>250 KiB) vehicle GLBs and >1.2 MiB total vehicle GLBs', () => {
-    const oversized = makeGlb(VALID_VEHICLE_GLTF, LIMITS.maxVehicleGlbBytes + 64)
-    const dirSingle = makeDist({ 'assets/vehicles/omega-huge.a1b2c3d4.glb': oversized })
-    try {
-      const res = checkBuildSize(dirSingle)
-      assert.equal(res.ok, false)
-      assert.ok(res.violations.some(v => v.includes('vehicle GLB exceeds')))
-    } finally {
-      rmSync(dirSingle, { recursive: true, force: true })
+  it('checks the raw and gzip caps independently in both asset gates', () => {
+    const path = 'assets/vehicles/cyber-base.a1b2c3d4.glb'
+    const overhead = makeGlb(VALID_VEHICLE_GLTF, 64).length - 64
+    const atLimit = makeGlb(VALID_VEHICLE_GLTF, LIMITS.maxVehicleGlbBytes - overhead)
+    const noisy = makeGlb(VALID_VEHICLE_GLTF, 300 * 1024)
+    randomFillSync(noisy, overhead)
+    for (const [glb, failure] of [
+      [atLimit, null],
+      [makeGlb(VALID_VEHICLE_GLTF, LIMITS.maxVehicleGlbBytes - overhead + 4), 'raw ceiling'],
+      [noisy, 'gzip ceiling'],
+    ]) {
+      const dir = makeDist({ [path]: glb, 'assets/loader.js': `export default "/${path}"` })
+      try {
+        const result = checkBuildSize(dir)
+        assert.equal(result.ok, !failure, formatReport(result))
+        assert.equal(findForbidden(dir).models.length, failure ? 1 : 0)
+        if (failure) assert.ok(result.violations.some(v => v.includes(failure)))
+        if (glb === noisy) {
+          const gzip = gzipSync(glb, { level: 6 }).length
+          assert.ok(checkBuildSize(dir, { ...LIMITS, maxVehicleGlbGzipBytes: gzip }).ok)
+          assert.equal(checkBuildSize(dir, { ...LIMITS, maxVehicleGlbGzipBytes: gzip - 1 }).ok, false)
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
     }
+  })
 
-    // 6 files x 220 KiB = 1.32 MiB > 1.2 MiB total vehicle GLB ceiling (each individually <= 250 KiB).
+  it('rejects other names and declarations without compressed buffer views', () => {
+    const dir = makeDist({
+      'assets/vehicles/jet-base.a1b2c3d4.glb': makeGlb(VALID_VEHICLE_GLTF, 64),
+      'assets/vehicles/cyber-base.a1b2c3d4.glb': makeGlb({ ...VALID_VEHICLE_GLTF, bufferViews: [] }, 64),
+      'assets/loader.js': 'export default ["jet-base.a1b2c3d4.glb", "cyber-base.a1b2c3d4.glb"]',
+    })
+    try {
+      assert.equal(findForbidden(dir).models.length, 2)
+      const { violations } = checkBuildSize(dir)
+      assert.ok(violations.some(v => v.includes('forbidden GLB') && v.includes('jet-base')))
+      assert.ok(violations.some(v => v.includes('cyber-base') && v.includes('buffer view')))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('retains the 1.2 MiB aggregate raw cap', () => {
     const chunk = makeGlb(VALID_VEHICLE_GLTF, 220 * 1024)
     const files = {}
-    for (let i = 0; i < 6; i++) files[`assets/vehicles/omega-part${i}.a1b2c3d${i}.glb`] = chunk
+    for (const name of ['omega-base', 'omega-standard', 'omega-behemoth', 'omega-tracks', 'omega-leviathan', 'cyber-base']) {
+      files[`assets/vehicles/${name}.a1b2c3d4.glb`] = chunk
+    }
+    files['assets/loader.js'] = JSON.stringify(Object.keys(files))
     const dirTotal = makeDist(files)
     try {
       const res = checkBuildSize(dirTotal)
@@ -154,13 +195,13 @@ describe('build-size-check (#476)', () => {
 
   it('rejects textured, uncompressed, Draco, or unhashed vehicle GLBs', () => {
     const dir = makeDist({
-      'assets/vehicles/omega-tex.a1b2c3d4.glb': makeGlb({
+      'assets/vehicles/omega-base.a1b2c3d4.glb': makeGlb({
         ...VALID_VEHICLE_GLTF,
         images: [{ mimeType: 'image/png', bufferView: 0 }],
         textures: [{ source: 0 }],
       }, 64),
-      'assets/vehicles/omega-raw.a1b2c3d4.glb': makeGlb({ asset: { version: '2.0' } }, 64),
-      'assets/vehicles/omega-draco.a1b2c3d4.glb': makeGlb({
+      'assets/vehicles/omega-standard.a1b2c3d4.glb': makeGlb({ asset: { version: '2.0' } }, 64),
+      'assets/vehicles/omega-tracks.a1b2c3d4.glb': makeGlb({
         asset: { version: '2.0' },
         extensionsUsed: ['KHR_draco_mesh_compression'],
       }, 64),
@@ -169,10 +210,10 @@ describe('build-size-check (#476)', () => {
     try {
       const res = checkBuildSize(dir)
       assert.equal(res.ok, false)
-      assert.ok(res.violations.some(v => v.includes('omega-tex.a1b2c3d4.glb') && v.includes('embedded image')))
-      assert.ok(res.violations.some(v => v.includes('omega-tex.a1b2c3d4.glb') && v.includes('texture')))
-      assert.ok(res.violations.some(v => v.includes('omega-raw.a1b2c3d4.glb') && v.includes('EXT_meshopt_compression')))
-      assert.ok(res.violations.some(v => v.includes('omega-draco.a1b2c3d4.glb') && v.includes('KHR_draco_mesh_compression')))
+      assert.ok(res.violations.some(v => v.includes('omega-base.a1b2c3d4.glb') && v.includes('embedded image')))
+      assert.ok(res.violations.some(v => v.includes('omega-base.a1b2c3d4.glb') && v.includes('texture')))
+      assert.ok(res.violations.some(v => v.includes('omega-standard.a1b2c3d4.glb') && v.includes('EXT_meshopt_compression')))
+      assert.ok(res.violations.some(v => v.includes('omega-tracks.a1b2c3d4.glb') && v.includes('KHR_draco_mesh_compression')))
       assert.ok(res.violations.some(v => v.includes('forbidden GLB in dist/: assets/vehicles/omega-unhashed.glb')))
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -193,6 +234,27 @@ describe('build-size-check (#476)', () => {
       const res = checkBuildSize(dir)
       assert.equal(res.ok, true, formatReport(res))
       assert.equal(res.categories.terrain.files, 4)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('reports the ground packs total without a ceiling and leaves packs out of the build total (#926)', () => {
+    // Five biomes at the per-download ceilings: 10.4 MiB of packs, far over the old 2.5 MiB total.
+    const files = { 'index.html': '<!doctype html><title>Mira</title>' }
+    for (const biome of ['alpine', 'tropic', 'ember', 'dune', 'frost']) {
+      files[`assets/terrain/${biome}-512.a1b2c3d4.ktx2`] = makeKtx2({ width: 512, height: 512, layers: 8, levels: 10, supercomp: 1, totalBytes: LIMITS.maxTerrainKtx2MobileBytes })
+      files[`assets/terrain/${biome}-1k.a1b2c3d4.ktx2`] = makeKtx2({ width: 1024, height: 1024, layers: 8, levels: 11, supercomp: 1, totalBytes: LIMITS.maxTerrainKtx2DesktopBytes })
+    }
+    const dir = makeDist(files)
+    try {
+      const packBytes = 5 * (LIMITS.maxTerrainKtx2MobileBytes + LIMITS.maxTerrainKtx2DesktopBytes)
+      // A build ceiling far below the packs alone still passes: packs are not counted against it.
+      const res = checkBuildSize(dir, { ...LIMITS, maxTotalRawBytes: 64 * 1024, maxTotalGzipBytes: 64 * 1024 })
+      assert.equal(res.ok, true, formatReport(res))
+      assert.equal(res.terrainPacks.raw, packBytes)
+      assert.equal(res.totalRaw - res.gatedRaw, packBytes)
+      assert.match(formatReport(res), /TERRAIN PACKS: 5 packs \(10 files\), 10\.43 MiB total \(reported, no ceiling\) \| largest phone download 600\.0 KiB \(limit 600\.0 KiB\) \| largest desktop download 1\.50 MiB \(limit 1\.50 MiB\)/)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -292,23 +354,19 @@ describe('the stated limits are the enforced ones', () => {
 
   it('every limit has a row in the table the standard carries', () => {
     const table = limitsTable()
-    for (const key of Object.keys(LIMITS)) assert.ok(table.includes(`\`LIMITS.${key}\``), `no row for ${key}`)
-    assert.match(table, /\| Everything deployed, raw \| `<= 23\.5 MiB` \|/)
+    for (const key of Object.keys(LIMITS)) {
+      const cells = `| \`<= ${s(key)}\` | \`LIMITS.${key}\` |`
+      assert.ok(table.includes(cells), `missing or incorrect limit for ${key}`)
+    }
+    assert.match(table, /\| Everything deployed except biome ground packs, raw \| `<= 23\.5 MiB` \|/)
     assert.match(table, /`\.mp4`, `\.mov`, `\.webm`, `\.avi`, `\.gif`\) \| `0` \|/)
     assert.throws(() => limitsTable({ maxNewThingBytes: 1 }), /no entry in LIMIT_LABELS/)
     assert.ok(text('docs/PERFORMANCE-STANDARDS.md').includes(table), 'the standard does not carry the current table: run node tools/living-docs.mjs sync')
   })
 
-  it('the agent files state each limit as the gate enforces it', () => {
+  it('the scoped guides quote the enforced vehicle and terrain limits', () => {
     const stated = {
-      'AGENTS.md': [
-        `\`<= ${s('maxTotalRawBytes')}\` raw / \`<= ${s('maxTotalGzipBytes')}\` gzip`,
-        '`0` videos',
-        `\`<= ${s('maxImageBytes')}\`/image`,
-        `at most ${s('maxVehicleGlbBytes')} a file and ${s('maxTotalVehicleGlbBytes')} together`,
-        `\`<= ${s('maxTerrainKtx2MobileBytes')}\` mobile / \`<= ${s('maxTerrainKtx2DesktopBytes')}\` desktop, \`<= ${s('maxTotalTerrainKtx2Bytes')}\` total`,
-      ],
-      'src/vehicles/AGENTS.md': [`\`<= ${s('maxVehicleGlbBytes')}\` raw per file, \`<= ${s('maxTotalVehicleGlbBytes')}\` total`],
+      'src/vehicles/AGENTS.md': [`\`<= ${s('maxVehicleGlbGzipBytes')}\` gzip and \`<= ${s('maxVehicleGlbBytes')}\` raw per file, \`<= ${s('maxTotalVehicleGlbBytes')}\` total`],
       'src/world/AGENTS.md': [`(\`<= ${s('maxTerrainKtx2MobileBytes')}\`) vs desktop \`1024\` (\`<= ${s('maxTerrainKtx2DesktopBytes')}\`)`],
     }
     for (const [rel, phrases] of Object.entries(stated)) {
@@ -327,7 +385,7 @@ describe('the stated limits are the enforced ones', () => {
 
   // The bug this catches (#1025): a new source file starts loading a model file nobody approved.
   it('only the approved loaders import a model file', () => {
-    const importsModel = /from\s+['"][^'"]+\.glb(\?url)?['"]|import\.meta\.glob[^)]*\.glb|new URL\([^)]*\.glb/
+    const importsModel = /(?:from\s+|import\s*\(?\s*)['"][^'"]+\.glb(\?url)?['"]|import\.meta\.glob[^)]*\.glb|new URL\([^)]*\.glb/
     const found = []
     const visit = dir => {
       for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
@@ -337,6 +395,7 @@ describe('the stated limits are the enforced ones', () => {
       }
     }
     visit('src')
+    assert.deepEqual(found.filter(path => !MODEL_LOADERS.includes(path)), [])
     assert.deepEqual(found.sort(), [...MODEL_LOADERS].sort())
   })
 })

@@ -14,7 +14,9 @@ import type { Mesh } from 'three/webgpu'
 import { worldLavaAltitude } from '../../../../shared/params'
 import { skyFloorRadius } from '../../../../shared/skyFloorParams'
 import type { Game, System } from '../../../core/Game'
+import { longFrames } from '../../../core/longFrames'
 import { currentPlanet } from '../../planets'
+import { seaLevel } from '../../seaLevel'
 import { sunSpatialScale } from '../../sky/skyParams'
 import type { TerrainData } from '../../terrain/generate'
 import { HeightSampler } from '../../terrain/sampler'
@@ -27,6 +29,10 @@ import { SkyFloor } from './SkyFloor'
 export interface SkyFloorGameHooks {
   /** The generated world in play, or null before one exists. */
   data(): TerrainData | null
+  /** Told where the centre stone lies, or null for none, whenever that may have changed: the map's mark and Search read it from there. */
+  placed?(site: { x: number; z: number } | null): void
+  /** True while the settings are already the next world's and `data` is still the last one's. */
+  awaitsGround?(): boolean
 }
 
 /**
@@ -58,7 +64,7 @@ export function mountSkyFloor(game: Game, hooks: SkyFloorGameHooks): System & { 
     data !== null && hasSkyFloor(madeWorld(data), worldLavaAltitude.value, worldSeaKind.value, seaFrozen())
   const settle = (): void => {
     const data = hooks.data()
-    if (!data) return
+    if (!data || hooks.awaitsGround?.()) return
     // The settled sea (the target of its glide), so a rising sea lays the floor once, not every frame.
     const sea = worldLavaAltitude.value, seaKind = worldSeaKind.value, frozen = seaFrozen()
     const radius = skyFloorRadius.value
@@ -71,8 +77,10 @@ export function mountSkyFloor(game: Game, hooks: SkyFloorGameHooks): System & { 
         const start = performance.now()
         site = findSkyFloorSite(made, sea, SkyFloor.reach(radius), whaleSharkWorldOf(made, { sea, seaKind, frozen }))
         searchMs = performance.now() - start
+        if (longFrames.tracing) longFrames.end('skyFloor.search', start)
       }
     }
+    hooks.placed?.(site)
     lastData = data
     lastMade = made
     key = k
@@ -94,14 +102,13 @@ export function mountSkyFloor(game: Game, hooks: SkyFloorGameHooks): System & { 
     // Find the site under the covered entry, not in the first frame of play: it reads the bed and
     // the reef, wreck and cave layouts the whale shark planner reads.
     warmCpuDuringBatch: async (yieldFrame: (label: string) => Promise<void>) => {
-      if (!wanted(hooks.data())) return
-      await yieldFrame('sky floor')
-      settle()
+      if (wanted(hooks.data())) await yieldFrame('sky floor')
+      settle() // In a world without a floor too: the last world's must not stay on the map.
     },
     renderUpdate: () => {
       settle()
-      floor?.update(game.camera.position)
+      floor?.update(game.camera.position, seaLevel())
     },
-    dispose: () => floor?.dispose(),
+    dispose: () => { hooks.placed?.(null); floor?.dispose() },
   }
 }

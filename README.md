@@ -50,7 +50,8 @@ Press **H** at any time for your current vehicle's controls.
 | `1` to `9` | Pick gear slot |
 | `C` / Right click | Cycle camera (Chase, Cockpit, Orbit, Stationary, Roam) / jump to Cockpit |
 | `F` (held) + Wheel | Scope zoom |
-| `X` | Pause and resume |
+| `V` | Switch vehicle, even when grappling |
+| `X` | Pause and resume, or hold to let out an attached Grapple while selected |
 | `H` / `J` / `P` / `Esc` | Controls / Invite QR / Projector mode / Panels & Pause |
 
 **Vehicle specifics & gear**
@@ -59,7 +60,7 @@ Press **H** at any time for your current vehicle's controls.
 - **Jet:** Hold `E` or `R` to climb or thrust. Hold `Q` or `F` to descend or idle. Space switches hover and flight and clears any throttle hold. Hands-off flight uses 50% throttle.
 - **Throttle hold:** In any vehicle, tap `E` or `R` twice for full throttle, or `Q` or `F` twice for idle (descent in Jet hover). A single throttle tap or brake releases the hold. On touch, double-tap the Jet’s THR + or THR − button. In other vehicles, push the drive stick fully forward or back twice, returning to center between strokes. Gamepads also accept two presses of D-pad up or down.
 - **Hovercraft:** `W` thrusts forward, `A`/`D` steers, `S` pitches (or reverses off Glide assistance); four independent repulsion pads ride land and swells alike.
-- **Gear:** **Plasma Tag** sends a streak of plasma; **Plasma Thunder** charges while held; **Chaser** tracks a target; **Grapple** (`V` pays out, `G` or double-tap releases) hooks ground or vehicles; **Yoink** lifts and flings vehicles (or gusts with no target). Gamepads are supported (D-pad selects gear, `LB`/`RB` manages Grapple).
+- **Gear:** **Plasma Tag** sends a streak of plasma; **Plasma Thunder** charges while held; **Chaser** tracks a target; **Grapple** (hold `X` to pay out, `G` or double-tap releases) hooks ground or vehicles; **Yoink** lifts and flings vehicles (or gusts with no target). Gamepads are supported (D-pad selects gear, `LB`/`RB` manages Grapple).
 
 **Quick answers**
 
@@ -104,7 +105,7 @@ effect at once or after a reload). This table is written from the switch list in
 | `?post=off` | `off` | No post chain: the scene is drawn straight to the canvas, with Flat interface glass. | at once |
 | `?lowrest=1` | `1` | Hold the remaining Medium differences at their Low values: water ripple size, fog bank samples, ground cover and tyre mark life. | at once |
 | `?gfx=N` | `0` to `5` | Pin the quality level for this visit, as choosing it by hand does: 0 Minimal, 1 Low, 2 Medium, 3 High, 4 Cinematic, 5 Ultra. Nothing is saved unless you change a setting. In play the card's level picker does the same. | after a reload |
-| `?meet=ANIMAL` | `yeti`, `polar-bear`, `tortoise`, `capybara` or `waft` | Start this visit beside that animal on its own world, in place of the pad: Yetis and polar bears on Glacial, tortoises on Fire, capybaras and the Waft garden on Mire. The Yeti family is met together at its fire where it sits at one, and the garden from the start of the way in to it. The first picture is theirs, and the view goes back to the vehicle at the first touch of the controls. It chooses the start and does nothing after it: a reload resumes where you drove to. Whoever opens the room has the hour set to daylight where they live; `&time=HH` asks for another hour there. Where none lives, the visit starts at the pad and the console says so. | after a reload |
+| `?meet=ANIMAL` | `yeti`, `yeti-harp`, `polar-bear`, `walrus`, `tortoise`, `flamingos`, `glasswing`, `emberling`, `chime`, `capybara`, `manatee`, `mire-gecko`, `glow-shrimp`, `archerfish`, `waft`, `monk-seals`, `garden-eel`, `octopus`, `pufferfish`, `whale-shark`, `great-whale`, `dolphin`, `turtle`, `manta`, `booby`, `frigatebird`, `beluga`, `goat`, `bigfoot`, `bigfoot-home`, `elk`, `black-bear`, `golden-trout`, `golden-eagle`, `otter`, `desert-lizard`, `lizard-surf`, `rust-tumbler` or `cyber` | Open `?meet=cyber` to drive the Standard Cybertruck on public Mars with cold-gas thrusters. Animal links open a planet card and start beside the animal: Yetis, the ice harp, polar bears, walruses and belugas on Glacial, flamingos on Desert, tortoises, Glasswings, Emberlings and the Chime on Fire, capybaras, manatees, geckos, glow shrimp, archerfish and the Waft garden on Mire, monk seals, garden eels, day octopuses, pufferfish, whale sharks, great whales, dolphins, turtles, manta rays, blue-footed boobies and frigatebirds on Tropic, mountain goats, Bigfoot and his home, elk, black bears, golden trout, golden eagles and river otters on Alpine, lizards playing games or riding leaves on Desert, and rust tumblers on Mars. The Yeti family is met together at its fire where it sits at one, the Chime near enough for it to answer, and the garden from the start of the way in to it. For the manatees, glow shrimp and archerfish the vehicle stays on shore while the camera dives; for garden eels, day octopuses, pufferfish and whale sharks the vehicle parks on the sand beside them while the camera opens underwater. Golden eagles, frigatebirds, dolphins, turtles, manta rays, river otters and belugas have a camera of their own beside them while the vehicle waits on dry ground, and the great whales are met at night from a Hovercraft. The first picture is theirs, and the view goes back to the vehicle at the first touch of the controls. It chooses the start and does nothing after it: a reload resumes where you drove to. Whoever opens the room has the hour set to the best hour where they live, after dark for geckos; `&time=HH` asks for another hour there. Where none lives, the visit starts at the pad and the console says so. | after a reload |
 | `?shadowCascades=1` | `1` | One sun shadow cascade instead of the level's two or three. | after a reload |
 | `?shadowMap=512` | `512` | Shadow map size: Every sun shadow cascade 512 pixels square, whatever the level. | after a reload |
 | `?shadowMap=1024` | `1024` | Shadow map size: Every sun shadow cascade 1024 pixels square, whatever the level. | after a reload |
@@ -121,14 +122,41 @@ effect at once or after a reload). This table is written from the switch list in
 | `?presentHold=1` | `1` | Draw no new frame while the GPU is still working on the previous one, so the browser never hands back a picture that is still on screen to draw into. Frames skipped this way are counted in the report. | at once |
 | `?presentLate=1` | `1` | Draw the frame into a texture of our own and take the canvas's texture only at the end, filling it with one copy in a submit of its own, instead of taking it first and holding it while the shadows and the scene are drawn. One extra full-screen copy per frame. Installed when the renderer is made; WebGPU only. | after a reload |
 | `?frameCap=30` | `30` | In play, draw at most one frame every 30 milliseconds, about 30 a second, so the browser has longer to finish showing each frame before the next. The governor targets the cap, so the slower frames are not read as a slow device; the Frame rate cap setting offers 30, 60, 90 and the display's maximum without a switch. | at once |
-| `?textures=16` | `16` | Ask the graphics device for no more than the 16 textures per shader every device allows, as a device that grants no more would, so the ground draws with its fallback: three sun shadow cascades at Ultra instead of four. The device is made with the renderer. | after a reload |
+| `?textures=16` | `16` | Ask the graphics device for no more than the 16 textures per shader every device allows, as a device that grants no more would, so the ground draws with its fallback: on a computer, three sun shadow cascades at Ultra instead of four, and lava worlds without their ground photographs. A phone or tablet looks the same as without it. The device is made with the renderer. | after a reload |
 | `?gpuTrace=1` | present, any value | Count live WebGPU texture and buffer bytes exactly, by wrapping every allocation, and add a "Live WebGPU memory (gpuTrace)" line to the report. The wrapping starts with the renderer. | after a reload |
 | `?freeze=1` | `1` | Freeze the quality governor: no level, rung or bot count changes, and the render scale stays fixed. | at once |
+| `?arch=1` | `1` | Open this visit's world with the world arch standing on it, its picture of the next world already in the ring. For a visit that opens a room of its own, by a seed or a room name in the link: `?planet=alpine&seed=7&arch=1`. Everyone who then joins that room finds the arch too. In a planet's shared world, and in a room that is already open, it changes nothing and the console says so. | after a reload |
 | `?capture=1` | `1` | For filming (tools/cinema.mjs): nothing on the page but the game's picture, no interface glass drawn into it, and a frame clock a tool can step one frame at a time. Remove it from the address to get the interface back. | after a reload |
 | `?ui=flat` | `flat` | Flat interface glass for this visit. The saved choice is kept. | at once |
 | `?blank=1` | `1` | Turn the blank-frame recorder on, with its counter on screen in play and a Test flash button that shows whether the recorder can see frames in this browser. | at once |
 | `?airVolume=0` | `0` | Vehicles, smoke, sparks and small props work out the distance haze, aerial light and fog banks in their own shaders, as the land does, instead of reading them from the shared air volume. Slower to prepare and to draw; for finding a fault in the volume. | after a reload |
 | `?pbrRocks=0` | `0` | Use the procedural granite, talus, lakebed and boulder shaders instead of the lazy-loaded KTX2 PBR terrain packs. | at once |
+| `?fissureFloor=off` | `off` | Draw no glowing fissures on Fire and Seam ground, to tell a fault of theirs from one of the ground under them. | after a reload |
+| `?snowDeform=1` | `1` | Enable the 512x512 toroidal snow-rut deformation buffer and snow shading probe on Desktop High/Ultra Glacial and Alpine. | after a reload |
+| `?gpuGrass=1` | `1` | Enable opt-in WebGPU Desktop High/Ultra hierarchical 32x32 compute tile culling and 4-byte drawIndirect IDs for the primary grass layer. | after a reload |
+| `?sandCraft=0` | `0` | Revert Desert aeolian ripples, powder vs crust roughness split, and bufferless wind-transport sand gusts to the previous shading. | at once |
+| `?skyComputePmrem=1` | `1` | Prefilter SkyEnvironmentMap IBL cubemap mips in one WebGPU compute pass instead of 24 fragment cube-face draws. | after a reload |
+| `?ao=gtvbao` | `gtvbao` | Use cosine-weighted visibility-bitmask GT-VBAO in place of GTAO where ambient occlusion is enabled. | at once |
+| `?waterLean=0` | `0` | Revert water sun glitter, grazing reflection tilt and wind-aligned aged foam streaks to the legacy sun-path shading. | at once |
+| `?water.meniscus=0` | `0` | Keep the aligned waterline and soft blur without the optical rim or surfacing sheen. | at once |
+| `?vehicleShade=0` | `0` | Hide the soft vehicle shadows on phones at Medium. | at once |
+| `?seaIceGlint=0` | `0` | Use a flat surface for sea ice highlights on computers, as on phones. | after a reload |
+| `?fireBlackbody=0` | `0` | Revert lava melt, flames, Yeti campfires and embers to legacy RGB fire ramps and unscaled sparks. | at once |
+| `?tapPipes=1` | `1` | World shaders built at the tap: Keep each planet's shader requests on this device and hand them to the browser at the next tap on it, so they are built during the flight down. The first entry to a planet still builds them after it. | after a reload |
+| `?tapPipes=0` | `0` | World shaders built at the tap: Never keep or hand over shader requests: every entry builds its shaders after the flight down. | after a reload |
+| `?ddgi=0` | `0` | Outdoor GI (DDGI): Disable 2-cascade toroidal DDGI outdoor global illumination at every level (zero DDGI shader code compiled). | after a reload |
+| `?ddgi=1` | `1` | Outdoor GI (DDGI): Force 2-cascade toroidal DDGI outdoor global illumination on at every WebGPU level for this visit. | after a reload |
+| `?causticMap=0` | `0` | Traced caustic map: Keep the traced caustic map off at every level: the bed under water uses the per-pixel caustics every other device draws. | at once |
+| `?causticMap=1` | `1` | Traced caustic map: Ask for the traced caustic map at every level. It is still drawn only by a desktop on WebGPU that was granted the one extra texture it needs. | at once |
+| `?wakeCaustics=0` | `0` | Wake caustics: Keep wake and splash caustics off for this visit. | at once |
+| `?wakeCaustics=1` | `1` | Wake caustics: Enable wake and splash caustics on desktop WebGPU at Cinematic and Ultra. | at once |
+| `?gridStep=2` | `2` | Heightfield grid step: Generate a 2 m physical heightfield, Rapier collider and terrain atlas (1025x1025 on a 2048 m world) for this visit. | after a reload |
+| `?gridStep=4` | `4` | Heightfield grid step: Force the standard 4 m physical heightfield (513x513 on a 2048 m world) for this visit. | after a reload |
+| `?skyVars=0` | `0` | Leave the variables of the sky's shader outside its main function, which takes some phones longer to build. | after a reload |
+| `?cameraCaves=0` | `0` | Check distant caves and every candidate camera angle to compare frame times. | at once |
+| `?ownEdges=0` | `0` | Ignore vehicle motion when upscaling the player’s vehicle. | at once |
+| `?lateShaders=1` | `1` | Unseen shaders last at the entry: Ask for the shaders of things nobody sees at the landing after all others, and enter without waiting for them. | after a reload |
+| `?lateShaders=0` | `0` | Unseen shaders last at the entry: Leave the shaders of things nobody sees at the landing to the first seconds of play, one at a time. | after a reload |
 | `?frameCanary=1` | `1` | Count WebGPU command buffers the browser accepted but never ran, which shows on screen as a black frame and which Safari reports nowhere, in the same on-screen counter as ?blank=1 and in the report. It starts with the renderer. | after a reload |
 | `?hitchTrace=1` | `1` | Capture extra timing details for long frames. In Settings, open Diagnostics to copy the hitch log or download it as JSON. | after a reload |
 | `?frameProbe=1` | `1` | Read a grid of pixels back from the scene image and from the picture handed to the screen after every frame in play, and count frames where either is black, transparent or not a number, and frames where the sun shadow or exposure values are not finite, in the same on-screen counter as ?blank=1 and in the report. WebGPU only; it starts with the renderer. | after a reload |
@@ -154,6 +182,7 @@ Other switches for this visit:
 | `?voiceout=element` | `element` | Voice diagnostics: play received speech through a plain audio element at a fixed level instead of the game's spatial mix. |
 | `?voicelisten=1` | `1` | Voice diagnostics: join voice to listen only, with no microphone. |
 | `?voicerelay=1` | `1` | Voice diagnostics: connect to the voice server only through the TURN relay, to prove the relay path. |
+| `?voicedtx=0` | `0` | Voice diagnostics: keep sending a packet every 20 ms through silence, to compare against the default, which sends almost nothing while nobody speaks. |
 
 Voice needs no switch: it is a control in the Voice card for every player, off until the player turns it on.
 
@@ -186,7 +215,7 @@ device:
 | `?tune=1` | `1` | A panel of sliders for every "Lobby logo" setting (src/ui/brand/mira/logoTuner.ts, loaded only with this switch). |
 | `?mark=ID`, `?worlds=N` | a candidate mark; a count | Development builds only: a candidate wordmark, and a galaxy crowded with N repeats of each planet. |
 
-Open SolarForge at `/forge`, or go straight to a section with `/forge?section=vehicles`. From the game, the Sun still opens SolarForge and brings you back to the Galaxy when you close it.
+Open SolarForge at `/forge`, or go straight to a section with `/forge?section=vehicles`. Open Hidden Gems at `/forge?section=hidden-gems` to copy an invite for a wildlife encounter, a Cybertruck landing on Mars or a lab. From the game, the Sun still opens SolarForge and brings you back to the Galaxy when you close it.
 
 Existing `/?forge=…` links still work. Use `?forge=1` or `?forge=showcase` for **In This Build**. An unknown destination also opens In This Build.
 
@@ -195,13 +224,14 @@ Existing `/?forge=…` links still work. Use `?forge=1` or `?forge=showcase` for
 | `jet-headlights`, `buggy-headlights` | The corresponding headlight study in Vehicles. |
 | `hover-sub-morph`, `hover-sub` | The hovercraft submarine study. The default scheme is `mantle`. |
 | `planets`, `volcanoes` | The planet workbench, initially on the volcanic planet with the breached caldera. |
-| `vehicles`, `vegetation`, `creatures`, `structures`, `effects` | The matching section. |
+| `vehicles`, `vegetation`, `npcs`, `structures`, `effects` | The matching section. `creatures`, its former name, opens NPCs. |
 
 Append options to the destination, for example `/?forge=hover-sub-morph&scheme=mantle&morph=50` or `/?forge=planets&planet=volcanic&volcano=breached-caldera`.
 
 | Section or study | Optional parameters |
 | --- | --- |
-| Vegetation, Creatures, Structures, Effects | `item`, `biome`, `lineup` (0 or 1). |
+| Vegetation, NPCs, Structures, Effects | `item`, `biome`, `lineup` (0 or 1). |
+| Rey or one animal in NPCs | `item`, `pose`, `detail` (`near`, `middle` or `far`), `light` (`day` or `night`), `show` (`coat` or `skeleton`), and for an animal `shapes` (`desktop` or `phone`). An item that ends in “everybody” also takes `who`, the animal's name in the game, and `planet` where the family lives on more than one. |
 | Planets | `planet`, `volcano`, `camera`, `display`, `seed` (1 to 999998), `hour` (0 to 23.75), `roads` and `flows` (0 or 1). Terrain controls are `height`, `angle`, `sharpness`, `erosion`, `vents` and `depth`. |
 | Vehicles | `vehicle`, `group`, `design`. |
 | Jet headlights | `scheme`, `pair`, `angle`. |

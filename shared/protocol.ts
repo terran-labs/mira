@@ -10,8 +10,10 @@
  *
  * No browser or Node dependencies: the client, the Node server and the Worker share it.
  */
+import type { CloudRecord } from './cloudMotion'
 import { MAX_WORLD_VEHICLES, params } from './params'
 import type { ReportReasonId, ReportStatus } from './report'
+import type { BuildHalf, BuildRefusal, WireLift } from './buildState'
 import { MAX_VOICE_JSON_BYTES, VOICE_SDP_MESSAGES, type VoiceChannel, type VoiceEndReason, type VoiceIceServer } from './voice'
 import { wrapDistance } from './wrap'
 import type { CreatureEventWire } from './creatureEvents'
@@ -48,6 +50,8 @@ export function cleanHornHz(value: unknown): number | null {
 export function releaseOf(value: string | null | undefined): string | null {
   return value ? (/^v?(\d{1,4}\.\d{1,4}\.\d{1,6})$/.exec(value.trim())?.[1] ?? null) : null
 }
+/** The room sends 'room is full' immediately before this close. */
+export const CLOSE_FULL = 4001
 /** Close code: this player's place was taken over by a newer connection with its secret. */
 export const CLOSE_REPLACED = 4003
 /**
@@ -73,6 +77,12 @@ export const BIN_STATE = 1
 /** A bot's state, sent only by the host. The id slot holds the bot id, not the sender's. */
 export const BIN_BOT_STATE = 2
 
+/**
+ * An ice floe's ride and lean (issue #1019), sent by the one client that simulates that floe while
+ * something stands on it. The id slot is written as 0 and overwritten by the room with the sender's.
+ */
+export const BIN_FLOE_STATE = 3
+
 /** Bots get ids from this base up, so they share the player id space without colliding. */
 export const BOT_ID_BASE = 0xff00
 export const MAX_ROOM_PLAYERS = MAX_WORLD_VEHICLES
@@ -82,11 +92,23 @@ export const isBotId = (id: number) => id >= BOT_ID_BASE && id < BOT_ID_BASE + M
 /** Highest id the server hands to a real player. */
 export const MAX_PLAYER_ID = BOT_ID_BASE - 1
 
+/**
+ * Remove `removed` from a bot-index or bot-id keyed map and shift every higher key down by one.
+ * Keeps host (`BotManager`, `NetClient`) and room (`Room`) override tables aligned when a bot is
+ * ejected from the line-up (#976).
+ */
+export function shiftBotOverrides<T>(overrides: Map<number, T>, removed: number): void {
+  overrides.delete(removed)
+  for (const [k, v] of [...overrides.entries()].sort((a, b) => a[0] - b[0])) {
+    if (k > removed) { overrides.delete(k); overrides.set(k - 1, v) }
+  }
+}
+
 /** Vehicle kinds a player may announce. Must match VehicleKind in src/vehicles/index.ts. */
 export const VEHICLE_KINDS = ['buggy', 'buggy-classic', 'buggy-syn3h', 'jet', 'hovercraft', 'tank', 'cyber', 'omega', 'rey'] as const
 export type WireVehicleKind = (typeof VEHICLE_KINDS)[number]
 /** Player-selectable vehicle kinds usable by bots in a room. */
-export const BOT_VEHICLE_KINDS = ['buggy', 'hovercraft', 'jet'] as const
+export const BOT_VEHICLE_KINDS = ['buggy', 'hovercraft', 'jet', 'cyber'] as const
 export type BotVehicleKind = (typeof BOT_VEHICLE_KINDS)[number]
 export const DEFAULT_COLORS: [string, string] = ['#7a1838', '#e9a6e0']
 /**
@@ -96,9 +118,15 @@ export const DEFAULT_COLORS: [string, string] = ['#7a1838', '#e9a6e0']
  * an older room or client that knows only the pair reads and relays it unchanged.
  */
 export const DEFAULT_TRIM = '#0c0e11'
+/** Stock Rey orange. Skin is independent of every vehicle paint palette. */
+export const DEFAULT_SKIN = '#ef7719'
 const COLOR_PATTERN = /^#[0-9a-f]{6}$/
 
-/** Lower case #rrggbb, or null. */
+export function cleanSkin(raw: unknown): string | undefined {
+  const c = cleanColor(raw)
+  return c && c !== DEFAULT_SKIN ? c : undefined
+}
+
 /** A trim colour as a player record carries it: the cleaned colour, or nothing for the default or junk. */
 export function cleanTrim(raw: unknown): string | undefined {
   const c = cleanColor(raw)
@@ -128,7 +156,7 @@ export function cleanVehicleConfig(raw: unknown): number {
 /** Normalize a requested bot vehicle kind to a selectable pool kind, rejecting hidden kinds like tank. */
 export function cleanBotKind(raw: unknown): BotVehicleKind | null {
   if (raw === 'buggy' || raw === 'buggy-syn3h' || raw === 'buggy-classic') return 'buggy'
-  if (raw === 'hovercraft' || raw === 'jet') return raw
+  if (raw === 'hovercraft' || raw === 'jet' || raw === 'cyber') return raw
   return null
 }
 
@@ -156,6 +184,13 @@ export const FLAG_USER_PAUSE = 32
 const FLAG_HOVER_SUB = 64
 /** The sender snapped across a discontinuity (Portal Gun transit or teleport): do not lerp from the previous state. */
 export const FLAG_TELEPORT = 128
+/**
+ * The fire bit beside FLAG_PAUSED, where it means nothing, as a stopped game fires nothing: the sender is
+ * parked on a floating ice slab (#1019), and the pose is where that is on the slab as it lies with nobody
+ * on it. Not the snap's bit: a paused page can also have been given another place (#1201). An older
+ * receiver shows the pose as it is.
+ */
+const FLAG_ON_ICE = FLAG_FIRE
 
 /**
  * Layout of a state record. The player id slot is written as 0 by the sender and
@@ -209,6 +244,12 @@ export interface WireState {
   hoverSub?: boolean
   /** Discontinuous snap (Portal Gun transit or teleport): do not interpolate from the previous state. */
   teleported?: boolean
+  /**
+   * With `paused`: parked on a floating ice slab (#1019). The pose is on the slab as it lies at `t`
+   * by the room's clock with no load on it, which every client can work out alike; each then shows
+   * the vehicle on the slab as it has it (Floes.ts poseSince).
+   */
+  onIce?: boolean
 }
 
 const clampAxis = (n: number) => Math.max(-AXIS_SCALE, Math.min(AXIS_SCALE, Math.round((Number.isFinite(n) ? n : 0) * AXIS_SCALE)))
@@ -228,7 +269,7 @@ export function encodeState(s: WireState, out?: Uint8Array): Uint8Array {
   dv.setInt8(O_IN + 1, clampAxis(inp.y))
   dv.setInt8(O_IN + 2, clampAxis(inp.z))
   dv.setInt8(O_IN + 3, clampAxis(inp.w))
-  dv.setUint8(O_FLAGS, (inp.brakes ? FLAG_BRAKES : 0) | (inp.special ? FLAG_SPECIAL : 0) | (inp.fire ? FLAG_FIRE : 0) | (s.paused ? FLAG_PAUSED : 0) | (s.paused && s.userPaused ? FLAG_USER_PAUSE : 0) | (inp.zorb ? FLAG_ZORB : 0) | (s.hoverSub ? FLAG_HOVER_SUB : 0) | (s.teleported ? FLAG_TELEPORT : 0))
+  dv.setUint8(O_FLAGS, (inp.brakes ? FLAG_BRAKES : 0) | (inp.special ? FLAG_SPECIAL : 0) | ((s.paused ? s.onIce : inp.fire) ? FLAG_FIRE : 0) | (s.paused ? FLAG_PAUSED : 0) | (s.paused && s.userPaused ? FLAG_USER_PAUSE : 0) | (inp.zorb ? FLAG_ZORB : 0) | (s.hoverSub ? FLAG_HOVER_SUB : 0) | (s.teleported ? FLAG_TELEPORT : 0))
   return buf
 }
 
@@ -281,7 +322,7 @@ export function decodeState(data: ArrayBuffer | Uint8Array): WireState | null {
       w: Math.max(-1, dv.getInt8(O_IN + 3) / AXIS_SCALE),
       brakes: (flags & FLAG_BRAKES) !== 0,
       special: (flags & FLAG_SPECIAL) !== 0,
-      fire: (flags & FLAG_FIRE) !== 0,
+      fire: !paused && (flags & FLAG_FIRE) !== 0,
       zorb: (flags & FLAG_ZORB) !== 0,
     },
     paused,
@@ -289,8 +330,87 @@ export function decodeState(data: ArrayBuffer | Uint8Array): WireState | null {
   }
   if (paused && (flags & FLAG_USER_PAUSE) !== 0) state.userPaused = true
   if ((flags & FLAG_HOVER_SUB) !== 0) state.hoverSub = true
+  if (paused && (flags & FLAG_ON_ICE) !== 0) state.onIce = true
   if ((flags & FLAG_TELEPORT) !== 0) state.teleported = true
   return state
+}
+
+// ---------------------------------------------------------------------------------------
+// Ice floes (issue #1019)
+// ---------------------------------------------------------------------------------------
+//
+// A floe drifts on the room clock, which needs no network. Under load it also rides and leans, and
+// that must be the same for every player, so one client simulates each loaded floe (the first whose
+// vehicle is on it) and sends this record about ten times a second; the room relays it and everyone
+// else follows it. Layout: kind u8, sender u16, floe u16, time f64, then six f32: heave (m), slope
+// toward +x and +z (rise per metre), and their three rates (per second).
+
+export const FLOE_BYTES = 37
+/** The most floes a world holds (src/world/terrain/floes/plan.ts MAX_FLOES; a test keeps them equal). */
+export const MAX_WIRE_FLOES = 64
+/** No floe rides or leans past these (src/world/terrain/floes/tilt.ts MAX_HEAVE, MAX_SLOPE), nor changes faster. */
+export const FLOE_MAX_HEAVE = 0.6
+export const FLOE_MAX_SLOPE = 0.36
+export const FLOE_MAX_HEAVE_RATE = 20
+export const FLOE_MAX_SLOPE_RATE = 5
+/** The room takes at most this many records a second for one floe, and this many from one player for all floes. */
+export const FLOE_STATES_PER_SECOND = 15
+export const FLOE_STATES_PER_PLAYER = 60
+/** A floe's simulator that has said nothing for this long has let it go, milliseconds. */
+export const FLOE_CLAIM_MS = 600
+/**
+ * A floe's record stamped further than this from the room's own clock is refused, milliseconds. No link is
+ * this slow. One stamped far ahead would hold back every later word on its floe; a computer back from sleep
+ * may stamp them hours behind until it has asked the time again.
+ */
+export const FLOE_CLOCK_OFF_MS = 5000
+
+export interface WireFloe {
+  /** Sender's player id. 0 when sent by a client; the room fills it in. */
+  id: number
+  /** Which floe, by its place in the world's plan. */
+  floe: number
+  /** Room clock seconds when the state was sampled. */
+  t: number
+  /** Heave, slope x, slope z, and their rates. */
+  s: [number, number, number, number, number, number]
+}
+
+const FLOE_LIMITS = [FLOE_MAX_HEAVE, FLOE_MAX_SLOPE, FLOE_MAX_SLOPE, FLOE_MAX_HEAVE_RATE, FLOE_MAX_SLOPE_RATE, FLOE_MAX_SLOPE_RATE] as const
+
+export function encodeFloe(f: WireFloe, out?: Uint8Array): Uint8Array {
+  const buf = out ?? new Uint8Array(FLOE_BYTES)
+  const dv = new DataView(buf.buffer, buf.byteOffset, FLOE_BYTES)
+  dv.setUint8(0, BIN_FLOE_STATE)
+  dv.setUint16(1, f.id, true)
+  dv.setUint16(3, f.floe, true)
+  dv.setFloat64(5, f.t, true)
+  for (let k = 0; k < 6; k++) {
+    const v = f.s[k], lim = FLOE_LIMITS[k]
+    dv.setFloat32(13 + k * 4, Number.isFinite(v) ? Math.max(-lim, Math.min(lim, v)) : 0, true)
+  }
+  return buf
+}
+
+/**
+ * Decode a floe record. Null if it is the wrong size or kind, names no floe a world can hold, or
+ * holds a number that is not finite. Values beyond what a floe can do are clamped, not refused: the
+ * room never relays a lean a floe could not have.
+ */
+export function decodeFloe(data: ArrayBuffer | Uint8Array): WireFloe | null {
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data)
+  if (bytes.byteLength !== FLOE_BYTES) return null
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, FLOE_BYTES)
+  if (dv.getUint8(0) !== BIN_FLOE_STATE) return null
+  const floe = dv.getUint16(3, true), t = dv.getFloat64(5, true)
+  if (floe >= MAX_WIRE_FLOES || !Number.isFinite(t) || Math.abs(t) > MAX_STATE_TIME) return null
+  const s: WireFloe['s'] = [0, 0, 0, 0, 0, 0]
+  for (let k = 0; k < 6; k++) {
+    const v = dv.getFloat32(13 + k * 4, true), lim = FLOE_LIMITS[k]
+    if (!Number.isFinite(v)) return null
+    s[k] = Math.max(-lim, Math.min(lim, v))
+  }
+  return { id: dv.getUint16(1, true), floe, t, s }
 }
 
 /** Overwrite the player id of an encoded state in place. Used by the server when relaying. */
@@ -319,12 +439,15 @@ export interface PlayerInfo {
   colors: [string, string]
   /** The trim colour, #rrggbb (issue 529). Absent means DEFAULT_TRIM, as every older client and room sends. */
   trim?: string
+  /** Absent on older clients and for stock orange. */
+  skin?: string
   /** A vehicle simulated by the host rather than a person. */
   bot?: boolean
   /**
    * "Bots may play with me" (the person's own setting): false asks the host's bots never to
    * grab them for fun. Absent means yes, which is what an older client that never sends it gets;
-   * the stop words in chat still work for everyone.
+   * the stop words in chat still work for everyone. It never means the person is away or in the
+   * lobby: the room reads presence from `race-ready` and from states (#944).
    */
   play?: boolean
   /**
@@ -340,7 +463,7 @@ export interface PlayerInfo {
   /** Muted for everyone by a moderator (shared/moderation.ts): the room relays none of their chat. */
   muted?: true
   /**
-   * What the room vouches for about this player: 'creator' when its hello proved the creator
+   * What the room vouches for about this player: 'creator' when its latest key proved the creator
    * key (server/creator.ts). Set only by the room; any role a client sends is ignored. Absent
    * for everyone else and from older rooms; an older client ignores it and shows no badge.
    * A general field so later roles (a moderator, say) need no protocol change.
@@ -359,6 +482,17 @@ export type PlayerRole = 'creator'
 export const BOT_TRAITS = ['boldness', 'curiosity', 'sociability', 'mischief', 'patience'] as const
 export type BotTrait = typeof BOT_TRAITS[number]
 export type BotTraits = Partial<Record<BotTrait, number>>
+/**
+ * Per-player playful-bot consent and cooldown state synced through the room so a stop request,
+ * cord-break opt-out, or the ten-minute cooldown survives world rebuilds, reconnects, and host
+ * changes (#978). `cooldown` is remaining seconds (0..600) from the moment sent.
+ */
+export interface BotPlayState {
+  stopped?: boolean
+  cooldown?: number
+  played?: boolean
+  breaks?: number
+}
 /** A moderator's change to one bot: a number sets that trait, null drops its override (back to the bot's nature). */
 export type BotTraitsPatch = Partial<Record<BotTrait, number | null>>
 
@@ -463,6 +597,12 @@ export interface GameState {
   scores: Record<number, number>
   /** Player id of the host: the first player in, then the longest connected. */
   host: number
+  /**
+   * Player id of whoever started this world, who builds in it and says whether everyone else may
+   * (#542, shared/buildState.ts buildEveryone), or 0 while they are away. It does not follow `host`, which moves on when the host looks at another tab.
+   * Absent from a room that predates it.
+   */
+  builder?: number
   /** While true only the host may change 'world' parameters. */
   locked: boolean
 }
@@ -572,6 +712,8 @@ export type ClientMessage =
   | { type: 'voice-channel'; channel: VoiceChannel }
   /** Players this listener has muted: the room stops sending their speech. */
   | { type: 'voice-mutes'; ids: number[] }
+  /** How far from their own vehicle this listener can hear, in metres (voiceReach), so the room can stop sending Nearby speakers beyond it (#856). Sent only to a room whose voice-session carried `earshot`. */
+  | { type: 'voice-range'; m: number }
   /** Whether this player's own microphone is open: sent on joining voice and on every change (#966). */
   | { type: 'voice-mic'; open: boolean }
   /**
@@ -589,8 +731,10 @@ export type ClientMessage =
    * `creator`: the creator key this device holds (src/core/creatorKey.ts), sent so the room can
    * grant the creator role. Never relayed, stored or logged; a wrong one is treated as absent.
    * `claim`: the short-lived proof for the first join of a generated public world.
+   * `startedWorld`: after a dropped connection only, whether the room it dropped from had this player down as who
+   * started its world (GameState.builder). A deploy brings everybody back to a new room, in no order (#542).
    */
-  | { type: 'hello'; v: number; largeWelcome?: true; sparseWorld?: true; modes?: 2; alpineRelief4?: true; terrainRevision?: number; name: string; params?: Record<string, ParamWireValue>; kind?: string; vcfg?: number; colors?: [string, string]; trim?: string; resume?: string; claim?: string; page?: string; drop?: DropReport; play?: boolean
+  | { type: 'hello'; v: number; buildSync?: 1; largeWelcome?: true; sparseWorld?: true; modes?: 2; alpineRelief4?: true; terrainRevision?: number; name: string; params?: Record<string, ParamWireValue>; kind?: string; vcfg?: number; colors?: [string, string]; trim?: string; skin?: string; resume?: string; claim?: string; startedWorld?: boolean; page?: string; drop?: DropReport; play?: boolean
       /** A named Alpine world proposal. Only a room with no established world may adopt it. */
       alpineCreation?: Record<string, ParamWireValue>
       /** Show my region and country to others (default true); my device (shared/device.ts), display only. */
@@ -604,7 +748,9 @@ export type ClientMessage =
    * de-duplicates a name exactly as at hello, and takes at most one rename per
    * RENAME_INTERVAL_MS; an ignored rename is answered with the player's current profile.
    */
-  | { type: 'profile'; kind?: string; vcfg?: number; colors?: [string, string]; trim?: string; name?: string; play?: boolean; shareLocation?: boolean }
+  | { type: 'profile'; kind?: string; vcfg?: number; colors?: [string, string]; trim?: string; skin?: string; name?: string; play?: boolean; shareLocation?: boolean }
+  /** Re-check the portal on this socket. Only the request number returns to the sender. */
+  | { type: 'creator-key'; creator?: string; request: number }
   /** Moderators only (shared/moderation.ts): mute a player for everyone, or lift it. */
   | { type: 'mute'; id: number; muted: boolean }
   /** Moderators only: eject a player, kept out of this world for the chosen time, or remove a bot. */
@@ -618,6 +764,8 @@ export type ClientMessage =
   | { type: 'bot-traits'; bot: number; traits: BotTraitsPatch }
   /** Host only: switch one bot's vehicle kind. */
   | { type: 'bot-kind'; bot: number; kind: WireVehicleKind }
+  /** Host only: persist and broadcast one player's playful-bot consent and remaining cooldown (#978). */
+  | { type: 'bot-play'; player: number; stopped?: boolean; cooldown?: number; played?: boolean; breaks?: number }
   /**
    * The grabbed player asks player (or bot) `from` to let go of the cord it has tied to them: a
    * press of their own Grapple, or a double tap of brake. The room checks that `from`'s cord is
@@ -627,6 +775,13 @@ export type ClientMessage =
   | { type: 'unhook'; from: number }
   | { type: 'ping'; t: number }
   | { type: 'param'; id: string; value: ParamWireValue }
+  /**
+   * Several world settings changed in one action (a pasted world, a card reset, the changes
+   * replayed after a dropout), at most MAX_PARAM_BATCH. The room treats each exactly as a
+   * `param`, in the order given, and answers each the same way. Sent only to a room whose
+   * welcome says `paramBatch`: an older room counts the type as malformed (#967).
+   */
+  | { type: 'params'; values: Record<string, ParamWireValue> }
   /** Optional bot actor: only the current host may act for a live bot it simulates. */
   | { type: 'fire'; shot: ShotInfo; bot?: number }
   /**
@@ -676,7 +831,7 @@ export type ClientMessage =
   /** Put the shared world back to defaults (allowed whenever moving a shared slider is). */
   | { type: 'reset' }
   /** Host only: which vehicle bot `id` is, so guests build the same kind (mixed bot fleets). */
-  | { type: 'bot'; id: number; kind: string; traits?: BotTraits }
+  | { type: 'bot'; id: number; kind: string; vcfg?: number; traits?: BotTraits }
   /**
    * The host stopped simulating this bot (fewer bots asked for, quality shedding, a new world):
    * the room drops it now and tells everyone with the usual leave, instead of after
@@ -703,11 +858,30 @@ export type ClientMessage =
    */
   | { type: 'horn'; hz: number; hold?: true }
   | { type: 'horn'; end: number }
-  /** A human announces their own driving state; lobby spectators default to ineligible. */
+  /**
+   * A human announces their own driving state; lobby spectators default to ineligible for races.
+   * This is also the room's only word on presence in play (#944): after `driving: false` the
+   * sender cannot hold the hill, keep "it" or be preferred as host until it says true again.
+   * A client that never sends it counts as playing. Not to be confused with `PlayerInfo.play`,
+   * the bots preference, which says nothing about presence.
+   */
   | { type: 'race-ready'; driving: boolean }
   | { type: 'race'; race: RaceUpdate }
   /** A participant withdraws themselves, never another vehicle. */
   | { type: 'race-leave'; id: string }
+  /**
+   * One part of a whole half of this world's build (#542, shared/buildState.ts): `h` 'p' pieces or
+   * 's' stamps, for world `w`, send `q`, part `i` of `n`. Sent only to a room whose welcome says `buildSync`,
+   * and only by whoever started the world: it starts a build or replaces much of one. `as`: for each
+   * item 0, or which name in `who` (from 1, on the last part) made it on an earlier visit. Answered by `build-ok` or `build-no`.
+   */
+  | { type: 'build'; h: BuildHalf; w: string; q: number; i: number; n: number; d: unknown[]; as?: number[]; who?: string[] }
+  /**
+   * One change to one half: items to add, numbers to take away. `lift`: pieces set higher or lower
+   * where they stand (WireLift), from whoever started the world only, when the ground under them has
+   * moved. `q` rises with each. Answered by the room's `build-edit`, or by `build-no`.
+   */
+  | { type: 'build-edit'; h: BuildHalf; w: string; q: number; add: unknown[]; drop: number[]; lift?: WireLift[] }
   /**
    * A line of chat (shared/chat.ts). `bot`: the host speaks for bot `bot` it simulates.
    * Optional for older peers: an older room ignores the type, an older client never sends it.
@@ -732,7 +906,7 @@ export type TagEvent =
 
 export type ServerMessage =
   /** Voice (shared/voice.ts): a session for this join, with its ICE servers. */
-  | { type: 'voice-session'; gen: number; iceServers: VoiceIceServer[]; ttl: number }
+  | { type: 'voice-session'; gen: number; iceServers: VoiceIceServer[]; ttl: number; /** This room applies earshot and takes `voice-range` (#856). */ earshot?: true }
   | { type: 'voice-answer'; gen: number; sdp: string }
   /** The SFU's offer adding subscriptions; each mid plays speaker `from`. */
   | { type: 'voice-offer'; gen: number; sdp: string; tracks: { mid: string; from: number }[] }
@@ -751,6 +925,8 @@ export type ServerMessage =
   | { type: 'voice-mics'; open: number[]; off: number[] }
   | {
       type: 'welcome'
+      /** The room accepts live portal changes. Only an unconfigured local server accepts short keys. */
+      creatorSync?: 'strict' | 'local'
       v: number
       id: number
       slot: number
@@ -763,13 +939,22 @@ export type ServerMessage =
       botTraits?: Record<number, BotTraits>
       /** Bots' vehicle overrides set in this room, by bot id. */
       botKinds?: Record<number, BotVehicleKind>
+      /**
+       * Playful-bot consent and remaining cooldown per human player id (#978).
+       * Present (even empty) only from a room that accepts `bot-play` updates.
+       */
+      botPlay?: Record<number, BotPlayState>
       players: PlayerInfo[]
       params: Record<string, ParamWireValue>
       game: GameState
       serverTime: number
+      /** Where the room's clouds are (#871): its record, or null while nobody has moved their sliders. Absent from older rooms. */
+      clouds?: CloudRecord | null
       race?: RaceState | null
       /** This room understands a ram reported for a bot (`ram.bot`). Absent from older rooms. */
       botRams?: true
+      /** This room takes several world settings in one `params` message (#967). Absent from older rooms. */
+      paramBatch?: true
       /** This room relays Plasma Thunder's charge and aim (`charge`). Absent from older rooms. */
       chargeAim?: true
       /** This room relays horns (`horn`, #847). Absent from older rooms. */
@@ -780,19 +965,30 @@ export type ServerMessage =
       voice?: true
       /** Player reporting is available in this room (optional email binding configured on the server). */
       canReport?: true
+      /** This room carries player-built bases and shaped ground (`build`, #542). Absent from older rooms. */
+      buildSync?: true
+      /** The world the room holds a build for; its parts follow the welcome. Absent when it holds none. */
+      buildWorld?: string
       /**
        * Animal trips still playing (shared/creatureEvents.ts), so a newcomer sees what everyone
        * else sees. Present, even empty, only from a room that accepts `creature` records.
        */
       creatures?: CreatureEventWire[]
+      /** Only one Chime visit can be active. Older rooms omit its vehicle. */
+      chimeVehicle?: WireVehicleKind
       /** This room relays shared Portal Gun pairs (`portal`, #37). Absent from older rooms. */
       portalSync?: true
       /** Active portals currently open in this room, replayed to late joiners (#37). */
       portals?: PortalEntryWire[]
+      /**
+       * This room relays ice floe records (BIN_FLOE_STATE, #1019) and sends the live ones as binary
+       * frames straight after this welcome. Absent from older rooms: a client then simulates floes alone.
+       */
+      floes?: true
     }
   | { type: 'pong'; t: number; serverTime: number }
   | { type: 'join'; player: PlayerInfo }
-  | { type: 'profile'; player: PlayerInfo }
+  | { type: 'profile'; player: PlayerInfo; creatorRequest?: number }
   | { type: 'leave'; id: number }
   /** `from` is 0 when the server is correcting a rejected change back to the room's value. */
   | { type: 'param'; id: string; value: ParamWireValue; from: number }
@@ -822,6 +1018,25 @@ export type ServerMessage =
   /** Player `from` let go of a horn sent with `hold`, `end` ms after it began (#1039). The room sends it for them if they cannot. */
   | { type: 'horn'; from: number; end: number }
   | { type: 'race'; race: RaceState | null }
+  /**
+   * Somebody moved a slider that moves the clouds (#871): where they were at that moment, and what moves them since. Null: by the
+   * plain formula from here on, after a reset whose settings had to come one by one.
+   */
+  | { type: 'clouds'; record: CloudRecord | null }
+  /** One part of a half of the room's build for world `w` (#542), at revision `rev`, with each item's number and author. Only to clients whose hello said `buildSync`. */
+  | { type: 'build'; h: BuildHalf; w: string; rev: number; i: number; n: number; d: unknown[]; ns: number[]; as: number[] }
+  /**
+   * Who made what stands in the room, before its halves. `you`: this player's place in the list, -1 for
+   * none yet. `past`: a friend whose work whoever started the world brought back. `lost`: the numbers a
+   * restart of the room may have lost, from the first up to the second.
+   */
+  | { type: 'build-authors'; w: string; you: number; lost: [number, number]; list: { a: number; name: string; past?: true }[] }
+  /** An edit the room took, to everyone: the items by author `a` numbered from `n`, and the numbers gone. `q` is its sender's (`from`). `as`: each item's author, when some went back to the friend who had made them. */
+  | { type: 'build-edit'; h: BuildHalf; w: string; n: number; a: number; from: number; q: number; add: unknown[]; as?: number[]; drop: number[]; lift?: WireLift[]; name?: string }
+  /** A whole half taken: its items are numbered from `n`, and `who` gives each name sent its place among the authors. */
+  | { type: 'build-ok'; h: BuildHalf; w: string; q: number; n: number; who: number[] }
+  /** A send refused, all of it, to its sender alone. */
+  | { type: 'build-no'; h: BuildHalf; q: number; why: BuildRefusal }
   | { type: 'game'; game: GameState; event?: TagEvent; actor?: number; target?: number
       /** event 'host': the previous host and why it changed. event 'mute': the new state. */
       from?: number; reason?: 'left' | 'away' | 'ejected'; muted?: boolean }
@@ -839,6 +1054,8 @@ export type ServerMessage =
   | { type: 'bot-traits'; bot: number; traits: BotTraits }
   /** One bot's host-selected vehicle kind, to everyone. */
   | { type: 'bot-kind'; bot: number; kind: BotVehicleKind }
+  /** One player's playful-bot consent and remaining cooldown (null clears it), to everyone (#978). */
+  | { type: 'bot-play'; player: number; state: BotPlayState | null }
   /**
    * The room's world was replaced: set every world parameter to its default, then apply
    * `params`. `idle`: nobody was playing; `host`: player `from` asked for defaults; `join`:
@@ -864,11 +1081,15 @@ export type ServerMessage =
   /** Result of a player report (#249): sent only back to the reporter. */
   | { type: 'report-result'; id: number; ok: boolean; status: ReportStatus; wait?: number }
   /** An animal's trip the room accepted, to everyone, its sender included. Older clients ignore it. */
-  | { type: 'creature'; e: CreatureEventWire }
+  | { type: 'creature'; e: CreatureEventWire; chimeVehicle?: WireVehicleKind }
+  /** Only to the proposer, so a declined step never starts on just one screen. */
+  | { type: 'creature-refused'; e: CreatureEventWire }
   /** The bots start a tune on their horns (#1023), to everyone, the host included. Older clients ignore it. */
   | { type: 'tune'; e: HornTuneWire }
 
 export const MAX_JSON_BYTES = 8192
+/** The most settings one `params` message may carry. More are sent as further messages. */
+export const MAX_PARAM_BATCH = 100
 // The room retains its registered world settings and up to 256 additional ids. A 64-character id, finite number and JSON punctuation
 // fit in 96 characters. Keep the ordinary message budget for the hello envelope.
 export const maxHelloChars = () => MAX_JSON_BYTES + (params.worldCount + MAX_EXTRA_ROOM_PARAMS) * 96

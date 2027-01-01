@@ -2,18 +2,21 @@ import * as T from 'three/webgpu'
 import { adaptiveTerrainDetail, terrainLodRadius, terrainLodBias, terrainLodMaxStep } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
 import { clipmapSpacing, microDisplacement, microDisplacementScale, terrainCavityAO, terrainLimbEase, terrainLimbEaseStart } from '../../../shared/previewParams'
-import { curveFactor, setLimbEase } from '../curve'
-import { limbEase, localTerrainCeiling, updateGroundClearance, type GroundClearanceState, type LimbEase } from './limbEase'
+import { curveFactor, flightProgress, setLimbEase } from '../curve'
+import { shoreVisibility } from '../sky/glacialOrbit'
+import { LOOK_GLACIAL } from './glacialFields'
+import { limbEase, type LimbEase } from './limbEase'
 import { seaLevel } from '../seaLevel'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START } from './clipmapMicro'
-import { bicubicElevation } from './bicubic'
+import { bicubicClampLimit, bicubicElevation } from './bicubic'
 import { APRON_ANCHOR, APRON_CELLS, createClipmapLattice } from './clipmapLattice'
+import { ClipmapCuts } from './clipmapCuts'
 import { ClipmapCutover, MORPH_START, RING_RADIUS, ringHole, ringVertexInto, snapRing } from './clipmapGrid'
 import { SMOOTH_FLAG, type ClipmapField } from './clipmapField'
 import type { TerrainData } from './generate'
 import type { TerrainMeshes } from './mesh'
 import { HeightSampler } from './sampler'
-import { rtinDrawn, rtinFinest, rtinOn } from './rtin/rtinParams'
+import { rtinDrawn, rtinOn } from './rtin/rtinParams'
 
 const CELL_OFFSETS = [0, -1, 1] as const
 
@@ -38,6 +41,7 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
   // Inset meshes share this material and so this vertex layout (clipmapField.ts, insetFrame); rings carry zeros.
   const insetFrameZero = new T.BufferAttribute(new Float32Array(lattice.grid.count * 4), 4)
   const rings: T.Mesh[] = []
+  const cuts: ClipmapCuts[] = []
   const cutover = new ClipmapCutover()
   let radius = RING_RADIUS, ringCount = 0, drawnCount = 0
   let apronStep = 0, apronX = 0, apronZ = 0
@@ -65,6 +69,7 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
       mesh.frustumCulled = mesh.visible = false
       group.add(mesh)
       rings.push(mesh)
+      cuts.push(new ClipmapCuts())
     }
   }
   reserveMeshes()
@@ -75,15 +80,14 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     // Order clipmap rings strictly innermost-first (0, 1, 2, ..., well below AlienSkyMesh at 1000)
     // so near terrain and vehicles Early-Z reject distant rings regardless of snap-center depth.
     mesh.renderOrder = idx < 30 ? idx : 30
-    mesh.geometry.setDrawRange(first, length)
+    const span = step <= field.maxMorphStep.value ? 2 * step : step
+    cuts[idx].place(mesh.geometry, lattice, data, field.cutCells, x, z, step, span, first, length)
     if (mesh.scale.x !== step) mesh.scale.set(step, 1, step)
     if (mesh.position.x !== x || mesh.position.z !== z) mesh.position.set(x, 0, z)
   }
   let lastCell = -1, lastSpacing = -1, finest = data.cell
   const limb: LimbEase = { gain: 0, from: 0, to: 0 }
-  const groundClearance: GroundClearanceState = { initialized: false, groundY: 0, lastX: 0, lastZ: 0, lastMs: 0 }
-  const sampleHeight = (x: number, z: number) => sampler.heightAt(x, z)
-  const updateLod = (camera: T.Vector3) => {
+  const updateLod = (camera: T.Vector3, groundHeight = 0) => {
     const cx = camera.x, cz = camera.z
     if (!Number.isFinite(cx) || !Number.isFinite(camera.y) || !Number.isFinite(cz)) return
     field.eye.value.set(cx, cz)
@@ -116,11 +120,13 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     // or skimming within LIMB_EASE_AGL_START m of local terrain, so mountain roads & elevated lakes
     // never squash distant peaks. Broad footprint + exponential filter prevents cliff-edge snaps.
     const invR = curveFactor()
-    const rawGroundY = localTerrainCeiling(sampleHeight, cx, cz)
-    const groundHeight = updateGroundClearance(groundClearance, cx, cz, rawGroundY, clock())
+    // Complete the Glacial silhouette with the ice sheet. Waiting for the
+    // distant lighting lets the far side of a ridge hang above the horizon.
+    const iceOrbit = data.settings?.look === LOOK_GLACIAL && invR > 0
+      ? 1 - shoreVisibility(flightProgress()) : 0
     limbEase({
       radius: invR > 0 ? 1 / invR : Infinity, height: camera.y, halfTile: data.size * 0.5,
-      relief: field.relief, strength: Number(terrainLimbEase.value), startDegrees: Number(terrainLimbEaseStart.value),
+      relief: field.relief, strength: Number(terrainLimbEase.value) * (1 + iceOrbit), startDegrees: Number(terrainLimbEaseStart.value),
       groundHeight,
     }, limb)
     // curve.ts draws everything standing on the land with it, and this clipmap's normals follow.
@@ -174,7 +180,7 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     field.farReach.value = farMode ? nearReach : 0
     if (farMode) {
       field.farBox.value.set(boxMinX, boxMinZ, boxMaxX, boxMaxZ)
-      field.farCollar.value = Math.max(0.6, Math.max(1, Number(rtinFinest.value) || 1) + 0.35)
+      field.farCollar.value = Math.max(0.6, rtinDrawn.finest + 0.35)
     } else {
       field.farBox.value.set(0, 0, 0, 0)
     }
@@ -215,7 +221,27 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
       const sm = lowTri
         ? ((wCorner & SMOOTH_FLAG) ? 1 - u - v : 0) + ((w10 & SMOOTH_FLAG) ? u : 0) + ((w01 & SMOOTH_FLAG) ? v : 0)
         : ((wCorner & SMOOTH_FLAG) ? u + v - 1 : 0) + ((w01 & SMOOTH_FLAG) ? 1 - u : 0) + ((w10 & SMOOTH_FLAG) ? 1 - v : 0)
-      if (sm > 0.999) y += Math.max(-0.01, Math.min(0.01, bicubicElevation(data, gx, gz) - y))
+      if (sm > 0.999) {
+        const h00 = atlas[4 * (row0 + i0)], h10 = atlas[4 * (row0 + i1)]
+        const h01 = atlas[4 * (row1 + i0)], h11 = atlas[4 * (row1 + i1)]
+        const gLow = Math.hypot(h10 - h00, h01 - h00) * invCell
+        const gHigh = Math.hypot(h11 - h01, h11 - h10) * invCell
+        let triGrad = gLow < gHigh ? gLow : gHigh
+        if (u < 0.001) {
+          const im = i0 === 0 ? n - 1 : i0 - 1
+          // Adjacent triangle across u = 0 is cell (i-1, j)'s high triangle [(i0,j1),(i0-1,j1),(i0,j0)].
+          const gLeft = Math.hypot(h01 - atlas[4 * (row1 + im)], h01 - h00) * invCell
+          if (gLeft < triGrad) triGrad = gLeft
+        }
+        if (v < 0.001) {
+          const jm = j0 === 0 ? n - 1 : j0 - 1
+          // Adjacent triangle across v = 0 is cell (i, j-1)'s high triangle [(i1,j0),(i0,j0),(i1,j0-1)].
+          const gDown = Math.hypot(h10 - h00, h10 - atlas[4 * (jm * n + i1)]) * invCell
+          if (gDown < triGrad) triGrad = gDown
+        }
+        const maxDelta = bicubicClampLimit(triGrad)
+        y += Math.max(-maxDelta, Math.min(maxDelta, bicubicElevation(data, gx, gz) - y))
+      }
       if (s === field.finest.value && field.microGain.value > 0) {
         const distance = Math.max(Math.abs(ox + ix * s - eye.x), Math.abs(oz + iz * s - eye.y)) / s
         const range = 1 - T.MathUtils.smoothstep(distance, field.morphBand.value.x - (MORPH_START - MICRO_FADE_START), field.morphBand.value.x)
@@ -268,6 +294,16 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
       const z = relZ >= -half && relZ < half ? rawZ : nearestImage(rawZ, eyeZ, size)
       const distance = Math.max(Math.abs(x - eyeX), Math.abs(z - eyeZ))
       if (finest === data.cell && distance < (field.morphBand.value.x - 1) * finest) return sampler.heightAt(x, z)
+      // Ground lights query whole runs of vertices. Inside the fixed part of the
+      // first ring the other three corners have zero weight at a lattice point.
+      if (ringCount && distance < (field.morphBand.value.x - 1) * finest) {
+        const origin = rings[0].position
+        const i = (x - origin.x) / finest, j = (z - origin.z) / finest
+        if (Number.isInteger(i) && Number.isInteger(j)) {
+          vertexInto(finest, origin.x, origin.z, i, j, vA)
+          return vA.y
+        }
+      }
       const halfR = radius * 0.5
       for (let level = 0; level < ringCount; level++) {
         const ring = rings[level]
@@ -306,7 +342,10 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     },
     dispose() {
       setLimbEase(0, 0, 0)
-      for (const ring of rings) ring.geometry.dispose()
+      for (let i = 0; i < rings.length; i++) {
+        cuts[i].attachForDisposal(rings[i].geometry)
+        rings[i].geometry.dispose()
+      }
       field.dispose()
     },
   }

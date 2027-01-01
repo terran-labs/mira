@@ -24,6 +24,8 @@ export const omegaSteerAngle = omega('steerAngle', 'Front steering, degrees', 32
 export const omegaRearSteer = omega('rearSteer', 'Rear steering, degrees', 9, 0, 20, 0.5)
 /** Furthest every wheel turns the same way under crab steer (Q and E), in degrees. */
 export const omegaCrabAngle = omega('crabAngle', 'Crab steer, degrees', 22, 0, 45, 1)
+/** Fraction of each build's crab angle kept once the truck reaches 30 m/s. */
+export const omegaCrabFast = omega('crabFast', 'Crab angle kept at speed', 0.7, 0, 1, 0.05)
 /**
  * How hard lava drags on the truck as it wades, 1/s. The Omega has no hull to float on lava: it
  * sinks to the bed and drives there, and this sets how fast (its pull over this is its pace).
@@ -52,9 +54,9 @@ export const omegaCreepSteerScale = omega('creepSteerScale', 'Creep turn-radius 
  * Share of the tyres' grip a full steering input asks for at speed (src/vehicles/chassis/SteeringRig.ts).
  * 1.15 was the first truck's: 3.4 degrees of lock at 30 m/s. Higher turns harder at speed.
  */
-export const omegaTurnShare = omega('turnShare', 'High-speed steering authority', 2.4, 0.8, 3, 0.05)
+export const omegaTurnShare = omega('turnShare', 'High-speed steering authority', 2.6, 0.8, 3, 0.05)
 /** The least the front wheels turn at any speed, degrees (0: the grip curve alone). */
-export const omegaSteerFloor = omega('steerFloor', 'Least front steering at speed, degrees', 5.5, 0, 10, 0.25)
+export const omegaSteerFloor = omega('steerFloor', 'Least front steering at speed, degrees', 6, 0, 10, 0.25)
 /** Speed (m/s) by which the rear wheels have stopped steering against the fronts. */
 export const omegaRearSteerFade = omega('rearSteerFade', 'Rear steering gone by, m/s', 50, 16, 60, 1)
 /** Tail-fin stability coefficient (1/m): how hard the truck resists a turn at speed. The buggy's is 0.005. */

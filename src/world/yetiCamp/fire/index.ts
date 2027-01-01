@@ -1,10 +1,14 @@
 import * as THREE from 'three/webgpu'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { attribute, positionLocal, sin, vec2, vec3 } from 'three/tsl'
 import { fireNoise } from '../../../vehicles/effects/sprites'
+import { blackbodySootHdrNode, fireBlackbodyActiveNode } from '../../../fx/blackbody'
+import { keepsake } from '../../creatures/keepsakes'
+import type { SliceStep } from '../../../core/sliced'
 import { applyCurve } from '../../curve'
 import { rng } from '../../terrain/noise'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
-import { hearth, type Ground, type Detail } from './hearth'
+import { hearth, hearthShapeSteps, type Ground, type Detail } from './hearth'
 import { fireLight, snowPool, type SnowSurface } from './warmth'
 import { livePlume, plume } from './wisps'
 
@@ -14,7 +18,41 @@ interface CampFireOptions {
   ground: Ground
   /** Width of the wrapping world. Omit in a non-wrapping model scene. */
   worldSize?: number
+  /** A second fire across the same level strip of cave floor. */
+  secondX?: number
   surface?: SnowSurface
+  /** The cave can light residents before it has any scenery. */
+  light?: ReturnType<typeof fireLight>
+  /** Whose fire it is. Two in one world each keep their own things (keepsakes.ts). */
+  place?: string
+  /** The stones at each distance, when they were made beforehand (`hearthSteps`). */
+  stones?: readonly THREE.BufferGeometry[]
+}
+
+/** Both hearths use the same three draws. Keep the translated plume's
+ * animated bounds and shift its sparks out of phase with the first fire. */
+function pair(shape: THREE.BufferGeometry, dx: number) {
+  if (!dx) return shape
+  const other = shape.clone().translate(dx, 0, 0)
+  const wisp = other.getAttribute('wisp')
+  if (wisp) for (let i = 0; i < wisp.count; i++) wisp.setY(i, (wisp.getY(i) + .37) % 1)
+  const both = mergeGeometries([shape, other])
+  if (shape.boundingSphere && other.boundingSphere) {
+    both.boundingSphere = shape.boundingSphere.clone().union(other.boundingSphere)
+  }
+  shape.dispose()
+  other.dispose()
+  return both
+}
+
+/** The hearth's stones at each distance, a stone at a time (#866). */
+export function* hearthSteps({ seed, ground, mobile, secondX = 0 }: Pick<CampFireOptions, 'seed' | 'ground' | 'mobile' | 'secondX'>): Generator<SliceStep, THREE.BufferGeometry[]> {
+  const made: THREE.BufferGeometry[] = []
+  for (const level of [0, 1, 2] as const) {
+    made.push(pair(yield* hearthShapeSteps(seed, ground, level, mobile), secondX))
+    yield
+  }
+  return made
 }
 
 // Small blue jets in sheltered coals, a downwind honey fire, a tall pale spiral.
@@ -24,16 +62,8 @@ const looks = {
   3: { height: 2.24, wind: .07, curl: 1, blue: 0, strength: 2.86, green: .59, cool: .28 },
 }
 
-/**
- * Fire in local metres, origin on the snow. Warm the camp and residents once
- * before their covered draw. Include the hidden levels below root in prewarm.
- * Commit the camp transform before update so its light follows the nearest copy.
- */
-export function createCampFire({ seed, mobile, ground, worldSize = 0, surface }: CampFireOptions) {
-  const root = new THREE.Group()
-  root.name = 'Yeti hearth'
-  const light = fireLight(root, worldSize)
-  const gas = livePlume()
+/** Stones and char, lit by their own coals. */
+function burning(gas: Pick<ReturnType<typeof livePlume>, 'clock' | 'look'>, warmth: THREE.Node<'vec3'>, mobile: boolean) {
   const fuel = new THREE.MeshStandardNodeMaterial({
     name: 'Weathered hearth and char', roughness: .92, vertexColors: true,
   })
@@ -48,17 +78,34 @@ export function createCampFire({ seed, mobile, ground, worldSize = 0, surface }:
   const fissure = grain.sub(.46).abs().mul(-16).add(1).clamp()
   fuel.colorNode = vec3(grain.mul(.42).add(.79))
   const breath = sin(gas.clock.mul(3.9).add(coal.y)).mul(.22).add(.84)
-  // A black crust between seams. The hottest parts of a split turn yellow.
+  // A black crust between seams. The hottest parts of a split turn yellow (or follow CIE 1931 Planck blackbody, #1577).
   const hot = coal.x.mul(breath).mul(gas.look.w.mul(.65).add(1)).mul(fissure).clamp()
-  fuel.emissiveNode = light.warmth.add(vec3(hot.mul(2.25), hot.mul(hot.mul(.99).add(.42)), hot.mul(.008)))
+  const coalGlow = fireBlackbodyActiveNode().greaterThan(0.5).select(
+    blackbodySootHdrNode(hot.mul(.84)).mul(.95),
+    vec3(hot.mul(2.25), hot.mul(hot.mul(.99).add(.42)), hot.mul(.008)),
+  )
+  fuel.emissiveNode = warmth.add(coalGlow)
+  return fuel
+}
 
-  const { mesh: pool, followSnow } = snowPool(ground, seed, light.tint, surface)
+/**
+ * Fire in local metres, origin on the snow. Warm the camp and residents once
+ * before their covered draw. Include the hidden levels below root in prewarm.
+ * Commit the camp transform before update so its light follows the nearest copy.
+ */
+export function createCampFire({ seed, mobile, ground, worldSize = 0, secondX = 0, surface, stones: shapes, place = 'camp', light = fireLight(new THREE.Group(), worldSize, place, secondX) }: CampFireOptions) {
+  const { root } = light
+  root.name = 'Yeti hearth'
+  const gas = keepsake(`${place} wisps`, () => { const made = livePlume(); return { ...made, dispose() { made.material.dispose() } } })
+  const fuel = keepsake(`${place} hearth`, () => burning(gas, light.warmth, mobile), light.warmth)
+  const { mesh: pool, followSnow } = snowPool(ground, seed, light.tint, surface, light.source, worldSize, place)
+  if (secondX) pool.geometry = pair(pool.geometry, secondX)
   pool.name = 'Hearth light on snow'
   root.add(pool)
   registerAcrossWater(pool, 'above')
   const levels = ([0, 1, 2] as const).map(level => {
-    const stones = new THREE.Mesh(hearth(seed, ground, level, mobile), fuel)
-    const flame = new THREE.Mesh(plume(seed, ground, level, mobile), gas.material)
+    const stones = new THREE.Mesh(shapes?.[level] ?? pair(hearth(seed, ground, level, mobile), secondX), fuel)
+    const flame = new THREE.Mesh(pair(plume(seed, ground, level, mobile), secondX), gas.material)
     stones.name = 'Hearth stones and coals ' + level
     flame.name = 'Hearth wisps and sparks ' + level
     root.add(stones, flame)
@@ -92,9 +139,9 @@ export function createCampFire({ seed, mobile, ground, worldSize = 0, surface }:
       stones.geometry.dispose()
       flame.geometry.dispose()
     }
-    gas.material.dispose()
+    gas.dispose()
     fuel.dispose()
     root.clear()
   }
-  return { root, warm: light.warm, followSnow, update, dispose }
+  return { root, stones: levels[2].stones.geometry, tint: light.tint, warmth: light.warmth, warm: light.warm, followSnow, update, dispose }
 }

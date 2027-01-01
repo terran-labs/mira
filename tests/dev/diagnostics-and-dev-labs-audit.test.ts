@@ -163,7 +163,7 @@ describe('diagnostics and dev labs edge-case and disposal audit', () => {
 
       const studiesSrc = readFileSync(resolve(ROOT, 'src/dev/theLab/ufoStudies.ts'), 'utf8')
       expect(studiesSrc).toContain('retire(child)')
-      expect(studiesSrc).toContain('resolveTimestampsAsync')
+      expect(viewsSrc).toContain('new THREE.GPUTimer')
     })
 
     it('clamps asin input and guards frame interval / FPS division in Alpine ascent scene', () => {

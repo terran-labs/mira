@@ -110,6 +110,9 @@ export function wheelFootprints(
     p.travelX = travelX; p.travelZ = travelZ
     // The contact patch: the tread and the plants it pushes aside, a little longer than wide; the sweep from last frame does the rest.
     p.halfWidth = halfWidth
+    // The shader interpolates between cell centres. Fading inside the patch left tall
+    // blades half upright under the tread. Let the fade reach the next half cell (#1375).
+    p.shoulder = SWISH_CELL * 0.5
     // A track pod presses its whole belt: the patch's straight part is the belt and its round ends
     // reach past it, so pods in a line leave one strip, not a row of patches (issue 708).
     const belt = wh.length !== undefined && wh.length > 0 ? wh.length * 0.5 + halfWidth : 0

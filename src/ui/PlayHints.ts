@@ -20,6 +20,8 @@ export interface HintState {
    * the buggy sinks (the others float or fly), so only the buggy is ever told how to get out.
    */
   canLiftOut: boolean
+  /** Lift me out is offered: there is no way to drive out (Vehicle.canLift). */
+  canLift?: boolean
   /** The Zorb ball is out. */
   zorbed: boolean
   /** This world allows the Zorb (`zorb.speed` above 0). */
@@ -141,7 +143,8 @@ export class PlayHints {
     this.sunk = s.canLiftOut && !s.zorbed && this.stuck >= 0.8 ? (s.zorbAvailable ? 'zorb' : 'wings') : null
     this.zorbCue = this.cueLeft > 0 && s.canLiftOut && !s.zorbed
     if (!this.zorbCue) this.cueLeft = 0
-    if (this.wedged && this.pushed < WEDGED_SECONDS + ZORB_CUE_SECONDS) this.zorbCue = true
+    // Shut in, only the lift gets them out, and the prompt says so: nothing points at the Zorb (#542).
+    if (this.wedged && !s.canLift && this.pushed < WEDGED_SECONDS + ZORB_CUE_SECONDS) this.zorbCue = true
     if (sunk) return sunk
     if (s.kind !== 'jet') { this.pushing = 0; return null }
     // The jet's throttle is eased: it lingers a hair above zero long after a press, and the

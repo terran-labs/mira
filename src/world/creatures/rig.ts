@@ -97,20 +97,24 @@ function underfoot(leg: LegJoints, ground: CreatureGround, x: number, z: number,
  */
 type Bend = 'rest' | 'alive' | 'stiff'
 
+/** The front of a walking leg's bone that lies along `way`: square to it, in the plane of the animal's flank. */
+function flank(way: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
+  out.set(way.y, -way.x, 0)
+  if (out.lengthSq() < 1e-6) out.set(1, 0, 0).addScaledVector(way, -way.x)
+  return out.normalize()
+}
+
 /**
  * Aim a segment's -Y from `a` to `b`, with its +X forward and square to the animal's side. Forward alone would not do:
  * a crouching animal's bones pass through level, and there they would turn right round in one frame.
  */
 function aim(node: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3, bend: Bend): void {
   by.subVectors(a, b).normalize()
-  const ahead = bend === 'stiff'
-  if (ahead) bx.set(1, 0, 0).addScaledVector(by, -by.x)
-  else bx.set(by.y, -by.x, 0)
-  if (bx.lengthSq() < 1e-6) {
-    if (ahead) bx.set(0, 0, 1).addScaledVector(by, -by.z)
-    else bx.set(1, 0, 0).addScaledVector(by, -by.x)
-  }
-  bx.normalize()
+  if (bend === 'stiff') {
+    bx.set(1, 0, 0).addScaledVector(by, -by.x)
+    if (bx.lengthSq() < 1e-6) bx.set(0, 0, 1).addScaledVector(by, -by.z)
+    bx.normalize()
+  } else flank(by, bx)
   bz.crossVectors(bx, by)
   node.position.copy(a)
   node.quaternion.setFromRotationMatrix(basis.makeBasis(bx, by, bz))
@@ -202,7 +206,11 @@ export interface LimbGoal {
   pad?: THREE.Vector3
   /** The way the elbow or the knee points. Keep it well off the line from the hip to the goal, or the knee swings round. */
   pole: THREE.Vector3
-  /** How much of this is still a walk, 0 to 1: the knee then turns with the leg as a walking leg's does, on from `pole`. None when left out. */
+  /**
+   * How much of this is still a walk, 0 to 1: the knee then turns with the leg as a walking leg's does, on from `pole`, and
+   * its bones face the way a walking leg's do. None when left out. A limb that takes over from a walk starts at 1, or its
+   * bones spin round their own length as it does.
+   */
   walk?: number
   /** How far the last bone may turn from the one above it, radians. */
   limit?: number
@@ -217,6 +225,7 @@ export function padTurn(normal: THREE.Vector3, ahead: THREE.Vector3, out: THREE.
   return out.setFromRotationMatrix(basis.makeBasis(bx, by, bz.crossVectors(bx, by)))
 }
 
+const front = new THREE.Vector3()
 const wrist = new THREE.Quaternion(), short = new THREE.Vector3(), held = new THREE.Quaternion(), out = new THREE.Vector3()
 
 /**
@@ -256,9 +265,9 @@ export function solveLimb(limb: Omit<LegJoints, 'cannon'> & { cannon?: THREE.Obj
     // The bones keep one side out, square to the plane they bend in, however far the limb folds.
     if (spec.fore) out.crossVectors(pole, line).normalize()
     else out.crossVectors(line, pole).normalize()
-    lay(limb.upper, hip, knee)
-    lay(limb.lower, knee, joint)
-    if (limb.cannon) lay(limb.cannon, joint, ankle)
+    lay(limb.upper, hip, knee, goal.walk)
+    lay(limb.lower, knee, joint, goal.walk)
+    if (limb.cannon) lay(limb.cannon, joint, ankle, goal.walk)
     if (goal.limit === undefined) break
     held.copy(above.quaternion).invert().multiply(goal.turn)
     wrist.copy(above.quaternion).multiply(limitTurn(held, goal.limit))
@@ -276,12 +285,14 @@ export function solveLimb(limb: Omit<LegJoints, 'cannon'> & { cannon?: THREE.Obj
   return sole.distanceTo(goal.at)
 }
 
-/** Aim a bone's -Y from `a` to `b` with its +Z as near `out` as that allows. */
-function lay(node: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3): void {
+/** Aim a bone's -Y from `a` to `b` with its +Z as near `out` as that allows, or facing as in a walk for a share `walk` of the way. */
+function lay(node: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3, walk = 0): void {
   by.subVectors(a, b).normalize()
   bx.crossVectors(by, out)
   if (bx.lengthSq() < 1e-12) square(by, bx)
-  bz.crossVectors(bx.normalize(), by)
+  bx.normalize()
+  if (walk) bx.lerp(flank(by, front), walk).normalize() // both are square to the bone, and so is any mix
+  bz.crossVectors(bx, by)
   node.position.copy(a)
   node.quaternion.setFromRotationMatrix(basis.makeBasis(bx, by, bz))
 }

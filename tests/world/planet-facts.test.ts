@@ -8,8 +8,14 @@ import { describe, expect, it } from 'vitest'
 import { worldGravity } from '../../shared/params'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { PLANETS } from '../../src/world/planets'
-import { effectiveDayLength, formatDayLength, rotationHours } from '../../src/world/sky/dayCycle'
-import { EARTH_GRAVITY, PLANET_LORE, formatGravity, formatTemperature, planetCard, planetCardById, planetDaySeconds, planetGravity } from '../../src/world/planetFacts'
+import { currentDeclination, formatDayLength, hourAt, planetDayLength, rotationHours } from '../../src/world/sky/dayCycle'
+import { sunNightShare } from '../../src/world/sky/dayParams'
+import { sunDirection, type Vec3 } from '../../src/world/sky/skyMath'
+import { sunTilt } from '../../src/world/sky/skyParams'
+import {
+  EARTH_GRAVITY, PLANET_LORE, formatDayNight, formatGravity, formatTemperature,
+  planetCard, planetCardById, planetDayNightSeconds, planetDaySeconds, planetGravity,
+} from '../../src/world/planetFacts'
 
 describe('planet cards', () => {
   it('has a card for every planet, and no lore for a planet that is gone', () => {
@@ -51,25 +57,58 @@ describe('planet cards', () => {
       const fact = planetCard(planet)!.facts.find(f => f.key === 'gravity')!
       expect(fact.value, planet.id).toBe(`${g.toFixed(2)} m/s² · ${(g / EARTH_GRAVITY).toFixed(2)} g`)
     }
-    expect(planetCardById('moon')!.facts.find(f => f.key === 'gravity')!.value).toBe('1.62 m/s² · 0.17 g')
     expect(formatGravity(EARTH_GRAVITY)).toBe('9.81 m/s² · 1.00 g')
   })
 
-  it('states the day and night the planet\'s clock keeps', () => {
+  it('matches each world\'s actual new-room day and night clock durations (#1195)', () => {
+    const out: Vec3 = [0, 0, 0]
+    const dec = currentDeclination()
+    const samples = 2400
     for (const planet of PLANETS) {
-      const seconds = planetDaySeconds(planet)
-      expect(seconds, planet.id).toBe(effectiveDayLength(typeof planet.values['sun.dayLength'] === 'number' ? planet.values['sun.dayLength'] as number : -1, planet.id))
-      expect(seconds, planet.id).toBeGreaterThan(0)
+      const explicitLen = typeof planet.values['sun.dayLength'] === 'number' ? planet.values['sun.dayLength'] as number : -1
+      const roomTotal = explicitLen < 0 ? planetDayLength(planet.id) : explicitLen > 0 ? explicitLen : 0
+      const nightShare = typeof planet.values['sun.nightShare'] === 'number' ? planet.values['sun.nightShare'] as number : sunNightShare.def.default
+      const tiltDeg = typeof planet.values['sun.tilt'] === 'number' ? planet.values['sun.tilt'] as number : sunTilt.def.default
+
+      // Measure daylight and night directly from the room's clock (hourAt) and sun elevation (sunDirection).
+      let litSamples = 0
+      for (let i = 0; i < samples; i++) {
+        const t = ((i + 0.5) / samples) * roomTotal
+        const hour = hourAt(12, 0, roomTotal, t, nightShare)
+        if (sunDirection(hour, tiltDeg, 0, out, dec)[1] >= 0) litSamples++
+      }
+      const measuredDay = roomTotal * (litSamples / samples)
+      const measuredNight = roomTotal - measuredDay
+
+      expect(planetDaySeconds(planet), planet.id).toBe(roomTotal)
+      const dn = planetDayNightSeconds(planet)
+      expect(dn.total, planet.id).toBe(roomTotal)
+      expect(Math.abs(dn.day - measuredDay), `${planet.id} day s`).toBeLessThan(2)
+      expect(Math.abs(dn.night - measuredNight), `${planet.id} night s`).toBeLessThan(2)
+
       const fact = planetCard(planet)!.facts.find(f => f.key === 'day')!
-      expect(fact.value, planet.id).toBe(`${formatDayLength(seconds / 2)} each`)
+      expect(fact.value, planet.id).toBe(formatDayNight(dn.day, dn.night, dn.total))
+      if (Math.round(dn.day) !== Math.round(dn.night)) {
+        expect(fact.value, `${planet.id} shows two lengths`).toBe(`${formatDayLength(dn.day)} / ${formatDayLength(dn.night)}`)
+      } else {
+        expect(fact.value, `${planet.id} equal lengths`).toBe(`${formatDayLength(dn.day)} each`)
+      }
       const hours = rotationHours(planet.id)
       expect(fact.detail, planet.id).toBe(`${hours >= 100 ? Math.round(hours) : hours.toFixed(1)} h local day`)
     }
+
+    // A world whose Sun stands still still says so, and equal day/night formats as "X each".
+    const stopped = { ...PLANETS[0], values: { ...PLANETS[0].values, 'sun.dayLength': 0 } }
+    expect(planetDaySeconds(stopped)).toBe(0)
+    expect(planetCard(stopped)!.facts.find(f => f.key === 'day')!.value).toBe('Sun stands still')
+    expect(formatDayNight(600, 600, 1200)).toBe('10m each')
+    expect(formatDayNight(1536.72, 485.28, 2022)).toBe('25m 37s / 8m 5s')
   })
 
   it('reads air, cloud and surface from the recipe', () => {
     const fact = (id: string, key: string) => planetCardById(id)!.facts.find(f => f.key === key)!
-    expect(fact('moon', 'air').value).toBe('Vacuum')
+    expect(fact('moon', 'air')).toMatchObject({ value: '1.00 atm', detail: 'Black sky, sharp stars' })
+    expect(fact('ares', 'air').value).toBe('1.00 atm')
     expect(fact('moon', 'weather').detail).not.toMatch(/cloud/)
     expect(fact('moon', 'surface').value).toBe('Dust and craters')
     expect(fact('volcanic', 'surface').value).toMatch(/lava sea$/)
@@ -78,8 +117,9 @@ describe('planet cards', () => {
     expect(fact('alpine', 'air').detail).toBe('Aurora 105%')
     expect(fact('alpine', 'weather').detail).toContain(`${Math.round(100 * ALPINE_SIERRA_SETTINGS['weather.cloudCoverage'])}% cloud`)
     expect(fact('alpine', 'surface').value).not.toMatch(/sea/)
-    expect(fact('swamp', 'weather').detail).toMatch(/70% cloud$/)
-    expect(fact('swamp', 'air').value).toMatch(/^Dense/)
+    const swampCloud = Math.round(100 * Number(PLANETS.find(p => p.id === 'swamp')!.values['weather.cloudCoverage']))
+    expect(fact('swamp', 'weather').detail).toContain(`${swampCloud}% cloud`)
+    expect(fact('swamp', 'air').value).toBe('1.00 atm')
   })
 
   it('gives a temperature range that runs from cold to warm', () => {

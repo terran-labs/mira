@@ -1,5 +1,8 @@
 import { expect, it } from 'vitest'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { plantGround, plantGrottos } from '../../tools/lib/plantGround'
+import { planGlacialFlora } from '../../src/world/terrain/glacialFlora/glacialPlacement'
+import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
 import { planResidents } from '../../src/world/creatures/glacialFauna/residents'
 import { planCreatures } from '../../src/world/creatures/plan'
 import { SIERRA_DEER_FAMILY, homeIn } from '../../src/world/creatures/worldFauna/species'
@@ -56,9 +59,11 @@ function planners(): [string, () => unknown][] {
   const ice = planetById('ice')!
   // The world every player is sent to: its family has a camp.
   const glacial = sharedTerrain(canonicalSeed(ice.id), settingsForRecipe(ice)), snow = new HeightSampler(glacial)
+  const grottos = plantGrottos(snow, plantGround(snow, Number(ice.values['world.lavaAltitude'])).liquid)
+  const plants = () => planGlacialFlora(snow, { grottos }).map(glacialFootprint)
   const lake = sierraWorld(SEED, 1), { frame, world } = lake
   return [
-    ['the Yeti family and the polar bears', () => planResidents(glacial, snow)],
+    ['the Yeti family and the polar bears', () => planResidents(glacial, snow, 1, undefined, undefined, plants())],
     ['the deer family', () => planCreatures(world, [homeIn(frame, SIERRA_DEER_FAMILY)])],
     ['the cottontails, chipmunk and beaver', () => planCreatures(world, smallGroupsIn(frame))],
   ]

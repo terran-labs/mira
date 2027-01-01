@@ -61,7 +61,7 @@ function historySamples(fs: string, lang: 'wgsl' | 'glsl', names: string[]): num
   let n = 0
   for (const name of names) {
     const re = lang === 'wgsl'
-      ? new RegExp(`textureSample\\w*\\(\\s*${name}\\b`, 'g')
+      ? new RegExp(`(?:textureSample\\w*|sharedReadLayer)\\(\\s*${name}\\b`, 'g')
       : new RegExp(`texture\\w*\\(\\s*${name}\\b`, 'g')
     n += (fs.match(re) ?? []).length
   }

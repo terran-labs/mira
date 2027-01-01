@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Object3D, WebGPURenderer } from 'three/webgpu'
+import type { WebGPURenderer } from 'three/webgpu'
 import { GlassTiming } from '../../src/fx/post/glassTiming'
 import { Inspector } from '../../src/ui/inspector/Inspector'
 import { Minimap } from '../../src/ui/Minimap'
@@ -14,20 +14,17 @@ describe('liquid glass, inspector, minimap, and param panel disposal lifecycle',
   it('ignores in-flight GPU timestamp resolutions after GlassTiming.reset()', async () => {
     let resolvePending!: () => void
     const backend = {
-      trackTimestamp: false,
-      device: { features: { has: (f: string) => f === 'timestamp-query' } },
-      getTimestampUID: (ctx: unknown) => String(ctx),
-      hasTimestampQuery: () => true,
-      getTimestamp: () => 2.75,
-      resolveTimestampsAsync: () => new Promise<void>(r => { resolvePending = r }),
+      hasTimestamp: true,
+      beginRender: vi.fn(), finishRender: vi.fn(), beginTimer: () => ({}),
+      endTimer: () => new Promise(r => { resolvePending = () => r({ delta: 2.75 }) }),
     }
-    const quad = { onAfterRender: () => {} } as unknown as Object3D
-    const renderer = { backend, _currentRenderContext: 'ctx-blur-1' } as unknown as WebGPURenderer
-    const pipeline = { render: () => { quad.onAfterRender(renderer as never, null as never, null as never, null as never, null as never, null as never) } }
+    const pass = { renderTarget: {} }
+    const renderer = { backend } as unknown as WebGPURenderer
+    const pipeline = { render() { backend.beginRender(pass); backend.finishRender(pass) } }
 
     const timing = new GlassTiming()
     timing.monitoring = true
-    timing.draw(renderer, pipeline, [{ _quadMesh: quad }])
+    timing.draw(renderer, pipeline, [pass])
     // Graph released / disposed while timestamp promise is still in flight.
     timing.reset()
     resolvePending()

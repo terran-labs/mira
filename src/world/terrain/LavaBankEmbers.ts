@@ -38,7 +38,7 @@ const INV_FUME_X = 1 / 0.85
 const INV_FUME_Y = 1 / 0.9
 const INV_FUME_N = 1 / 0.6
 
-export interface EmberSite { x: number; y: number; z: number; seed: number; rank: number }
+export interface EmberSite { x: number; y: number; z: number; seed: number; rank: number; impact?: boolean }
 
 const unit = (h: number, shift: number) => ((h >>> shift) & 1023) / 1023
 
@@ -55,7 +55,7 @@ export function emberSites(sources: BankSources, cameraX: number, cameraZ: numbe
     || !Number.isFinite(most) || most <= 0
   ) return out
   const size = sources.worldSize, half = size * 0.5, invSize = size > 0 ? 1 / size : 0, reach2 = reach * reach
-  const add = (x: number, y: number, z: number, key: number, lane: number) => {
+  const add = (x: number, y: number, z: number, key: number, lane: number, impact = false) => {
     let dx = x - cameraX, dz = z - cameraZ
     if (size > 0) {
       if (dx > half || dx < -half) dx -= size * Math.round(dx * invSize)
@@ -63,7 +63,8 @@ export function emberSites(sources: BankSources, cameraX: number, cameraZ: numbe
     }
     if (dx * dx + dz * dz > reach2) return
     const h = hash2(key, lane, 401)
-    out.push({ x: cameraX + dx, y, z: cameraZ + dz, seed: unit(h, 0), rank: unit(h, 10) * 0.999 + unit(h, 20) * 0.001 })
+    const rank = unit(h, 10) * .999 + unit(h, 20) * .001
+    out.push({ x: cameraX + dx, y, z: cameraZ + dz, seed: unit(h, 0), rank: impact ? rank * .18 : rank, impact })
   }
   let lane = 0
   for (const strip of sources.strips) {
@@ -94,6 +95,16 @@ export function emberSites(sources: BankSources, cameraX: number, cameraZ: numbe
         add(x - uz * off, y, z + ux * off, key++, lane)
         add(x + uz * off, y, z - ux * off, key++, lane + 1)
       }
+    }
+    // Spray from the hot foot competes for the very same instance slots
+    // as bank sparks. Favour the impact when it is within sight.
+    for (const p of strip.impacts ?? []) {
+      for (let j = 0; j < 16; j++) {
+        const h = hash2(key + j, lane, 873)
+        const u = (unit(h, 0) - .5) * 1.51 * p.half, v = .28 + unit(h, 10) * 1.1
+        add(p.x + v * p.dx - u * p.dz, p.y, p.z + v * p.dz + u * p.dx, key + j, lane, true)
+      }
+      key += 16
     }
     lane += 2
   }
@@ -305,14 +316,15 @@ export class LavaBankEmbers {
     let n = 0
     for (let i = 0; i < emberCount; i++) {
       const s = sites[i]
-      const period = 3.2 + 4.2 * s.seed
+      const period = s.impact ? .72 + 1.3 * s.seed : 3.2 + 4.2 * s.seed
       const age = (this.time / period + s.rank * 17.3) % 1
       emberAt(age, s.seed, at)
       if (at.light <= 0.01) continue
       const drift = age * period * 0.35
-      const x = s.x + at.x + wx * drift, y = s.y + 0.1 + at.y, z = s.z + at.z + wz * drift
+      const x = s.x + at.x + wx * drift, z = s.z + at.z + wz * drift
+      const y = s.y + .1 + at.y * (s.impact ? 1.65 : 1)
       // A pinpoint: a few centimetres, a little larger while it is brightest.
-      const size = 0.07 + 0.05 * at.light
+      const size = (0.07 + 0.05 * at.light) * (s.impact ? 1.9 : 1)
       const o = n * 16
       em[o] = rx * size; em[o + 1] = ry * size; em[o + 2] = rz * size; em[o + 3] = 0
       em[o + 4] = ux * size; em[o + 5] = uy * size; em[o + 6] = uz * size; em[o + 7] = 0
@@ -320,7 +332,7 @@ export class LavaBankEmbers {
       em[o + 12] = x; em[o + 13] = y; em[o + 14] = z; em[o + 15] = 1
       // White-hot amber when young, ember red as it cools, with its own flicker.
       const flicker = 0.8 + 0.2 * Math.sin(this.time * (11 + 9 * s.seed) + s.rank * 50)
-      const gain = at.light * flicker * safeDim * 5.5, cool = age < 0.625 ? age * 1.6 : 1
+      const gain = at.light * flicker * safeDim * (s.impact ? 11 : 5.5), cool = age < 0.625 ? age * 1.6 : 1
       if (ec) {
         const c3 = n * 3
         ec[c3] = gain; ec[c3 + 1] = gain * (0.62 - 0.4 * cool); ec[c3 + 2] = gain * (0.2 - 0.17 * cool)

@@ -13,8 +13,8 @@ const memory = () => {
 }
 type Module = Record<string, unknown>
 const groups: Record<string, { load: () => Promise<Module>; ids: string[] }> = {
-  'mute music and volumes': { load: () => import('../../src/audio/params'), ids: ['audio.musicMuted', 'audio.master', 'audio.music', 'audio.voice', 'audio.wildlife'] },
-  camera: { load: () => import('../../src/core/ChaseCamera'), ids: ['camera.fov', 'camera.distance', 'camera.autoFollow', 'camera.sensitivity', 'camera.pitchDamping'] },
+  'mute music and volumes': { load: () => import('../../src/audio/params'), ids: ['audio.musicMuted', 'audio.master', 'audio.music', 'audio.voice', 'audio.voiceDuck', 'audio.wildlife'] },
+  camera: { load: () => import('../../src/core/ChaseCamera'), ids: ['camera.fov', 'camera.distance', 'camera.autoFollow', 'camera.sensitivity', 'camera.pitchDamping', 'camera.rideCentreClear', 'camera.rideEdgeClear', 'camera.rideVignetteSize'] },
   touch: { load: () => import('../../src/ui/TouchPreferences'), ids: ['touch.cameraGestures', 'touch.pinchSpeed', 'touch.aimSpeed', 'touch.aimRadius', 'touch.aimCurve'] },
   'bots may play with me': { load: () => import('../../src/bots/play/PlayDirector'), ids: ['bots.playWithMe'] },
 }

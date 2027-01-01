@@ -23,16 +23,24 @@ export function defaultWildlifeBuffer(radius: number): number {
   return radius >= 0.52 ? 5.4 : 3.4
 }
 
+/** A family with one map mark can lend Search the same position.
+ * Bots and cameras still receive every individual. */
+export type FamilyMark = (x: number, z: number) => Readonly<{ x: number; y: number; z: number }> | undefined
+
 export type WildlifeVisitor = (
   x: number,
   y: number,
   z: number,
   radius: number,
+  /** Bot stand-off in metres. Undefined uses body size. Zero skips steering
+   * and braking during an escort, while gear still clears the animal. */
   buffer: number | undefined,
   id: string | undefined,
   label: string | undefined,
   admirable: boolean | undefined,
   notices: number,
+  familyMark?: FamilyMark,
+  activity?: () => string,
 ) => void
 
 /**
@@ -101,7 +109,8 @@ const filterNear: WildlifeVisitor = (x, y, z, radius, buffer, id, label, admirab
   const dx = wx - nearRefX
   const dz = wz - nearRefZ
   if (dx * dx + dz * dz <= maxR * maxR) {
-    nearVisitor(x, y, z, radius, buf, id, label, admirable, notices)
+    // Keep the full query margin for gear, but pass an explicit opt-out to steering.
+    nearVisitor(x, y, z, radius, buffer === 0 ? 0 : buf, id, label, admirable, notices)
   }
 }
 

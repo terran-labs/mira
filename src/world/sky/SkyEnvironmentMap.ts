@@ -1,8 +1,13 @@
 import * as THREE from 'three/webgpu'
-import { Fn, If, Loop, cubeTexture, float, max, mix, positionWorldDirection, smoothstep, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
+import { Fn, If, Loop, cubeTexture, float, positionWorldDirection, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
+import { flashSwitches } from '../../core/flashSwitches'
 import { longFrames } from '../../core/longFrames'
 import { deferTextureDispose } from '../../core/textureLifecycle'
+import { postCloudHandover } from '../../fx/post/params'
 import type { AlienSkyMesh } from './AlienSkyMesh'
+import { evenClouds, paintedCloudsHidden } from './evenClouds'
+import { foldGround } from './skyGroundFold'
+import { SkyComputePmrem, isWebGpuComputeCapable } from './skyComputePmrem'
 
 /** Lower-hemisphere terrain ground bounce gain folded into SkyEnvironmentMap IBL (#549 Option B, calibrated for #659). */
 export const IBL_GROUND_BOUNCE_GAIN = 1.15
@@ -42,6 +47,8 @@ const COS_BIG_JUMP = Math.cos(Math.PI / 18)
 const COS_STEP = Math.cos(Math.PI / 30)
 /** Round the horizon the sky's light changes many times faster per degree: the sun height (sine) inside which the refresh is continuous. */
 export const TWILIGHT_BAND = 0.2
+/** Minimum frames between new sky captures in single-pass compute mode, preserving the fragment path's 5-frame cadence cap (#1658). */
+export const COMPUTE_CAPTURE_COOLDOWN_FRAMES = 5
 /** In that band a refresh is due as soon as the sun has moved a tenth of a degree: with the sun moving, one capture every five frames. */
 const COS_TWILIGHT_STEP = Math.cos(Math.PI / 1800)
 
@@ -61,6 +68,21 @@ export function skyRefreshDue(dot: number, sunY: number, elapsed: number, qualit
   if (dot > COS_STEP) return false
   return elapsed >= (dot < COS_BIG_JUMP ? 2 / (quality > 1 ? quality : 1) : 4)
 }
+
+/**
+ * Whether Fire's sky has moved on from the captured one while the sun hardly did (#1813): its storm
+ * (AlienSkyMesh.volcanicCosmic.y), which takes the blue rim away and raises a red plume, or the dip of the horizon as
+ * the player climbs. Both are 0 on every other world.
+ */
+export function fireRefreshDue(capturedStorm: number, storm: number, capturedDip: number, dip: number, elapsed: number): boolean {
+  return (Math.abs(storm - capturedStorm) > 0.04 || Math.abs(dip - capturedDip) > 0.04) && elapsed >= 2
+}
+
+/**
+ * How long the reflections take to follow the clouds from painted to volume and back where the clouds themselves swap
+ * at once (post.cloudHandover at 0). Where the clouds fade, the reflections take as long as they do.
+ */
+const CLOUD_EASE_SECONDS = 0.6
 
 function target(mips: boolean, depthBuffer = false) {
   return new THREE.CubeRenderTarget(SIZE, {
@@ -92,31 +114,32 @@ function skyFilter(
   source: THREE.CubeTexture,
   taps: ReturnType<typeof uniformArray<'vec4'>>,
   sharp: ReturnType<typeof uniform<'float'>>,
+  share: ReturnType<typeof uniform<'float'>>,
   invWeight: ReturnType<typeof uniform<'float'>>,
   groundBounce: ReturnType<typeof uniform<'vec3'>>,
   groundBounceGain: ReturnType<typeof uniform<'float'>>,
   groundBounceReplace: ReturnType<typeof uniform<'float'>>,
+  groundDip: ReturnType<typeof uniform<'float'>>,
 ) {
   const radiance = cubeTexture(source)
   const material = new THREE.NodeMaterial()
   material.name = 'Sky reflection GGX filter'
   material.side = THREE.BackSide
   material.depthWrite = material.depthTest = false
-  material.blending = THREE.NoBlending
+  // The filtered picture lies over the one before it by its alpha. At 1 it replaces it; below 1 the two are mixed in
+  // place, so easing from one sky to another needs no second set of filtered maps.
+  material.blending = THREE.CustomBlending
+  material.blendSrc = THREE.SrcAlphaFactor
+  material.blendDst = THREE.OneMinusSrcAlphaFactor
+  material.blendSrcAlpha = THREE.OneFactor
+  material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
   material.fragmentNode = Fn(() => {
     const n = positionWorldDirection.normalize().toVar()
     const color = vec3(0).toVar()
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const sampleEnv = (dir: any, lod: any) => {
       const skyCol = radiance.sample(dir).level(lod).rgb
-      const groundMask = float(1).sub(smoothstep(float(-0.22), float(0.16), dir.y))
-      const groundCol = groundBounce.mul(groundBounceGain)
-      // At dusk/night `max` lifts dark shadow sides (#549); on sunlit Mars (`groundBounceReplace > 0`)
-      // the lower hemisphere blends directly toward warm sunlit rust terrain so stainless steel
-      // reflects a crisp rust ground vs dusty sky horizon line instead of pale below-horizon haze.
-      const nadirShade = float(0.72).add(dir.y.negate().clamp(0, 1).mul(0.38))
-      const bounced = mix(max(skyCol, groundCol), groundCol.mul(nadirShade), groundBounceReplace)
-      return mix(skyCol, bounced, groundMask)
+      return foldGround(skyCol, dir.y, groundBounce, groundBounceGain, groundBounceReplace, groundDip)
     }
     If(sharp.greaterThan(0), () => {
       color.assign(sampleEnv(n, float(0)))
@@ -131,7 +154,7 @@ function skyFilter(
       })
       color.mulAssign(invWeight)
     })
-    return vec4(color, 1)
+    return vec4(color, share)
   })()
   return material
 }
@@ -153,18 +176,24 @@ export class SkyEnvironmentMap {
   })
   private readonly taps = uniformArray<'vec4'>(this.kernels[0], 'vec4')
   private readonly sharp = uniform(1)
+  /** How much of the new picture this round of filtering lays over the old one. */
+  private readonly share = uniform(1)
   private readonly invWeight = uniform(this.kernelInvWeights[0])
   private readonly groundBounce = uniform(new THREE.Vector3())
   private readonly groundBounceGain = uniform(0)
   private readonly groundBounceReplace = uniform(0)
-  private readonly filter = new THREE.Mesh(
-    new THREE.BoxGeometry(5, 5, 5),
-    skyFilter(this.source.texture, this.taps, this.sharp, this.invWeight, this.groundBounce, this.groundBounceGain, this.groundBounceReplace),
-  )
+  private readonly groundDip = uniform(0)
+  private readonly filter: THREE.Mesh<THREE.BoxGeometry, THREE.NodeMaterial> | null = null
+  private readonly computePmrem: SkyComputePmrem | null = null
   private readonly capturedSun = new THREE.Vector3()
   private readonly capturedBounce = new THREE.Vector3()
   private capturedBounceGain = 0
   private capturedBounceReplace = 0
+  private capturedEven = false
+  private capturedStorm = 0
+  private capturedDip = 0
+  private easeLeft = 0
+  private sinceRound = 0
   private readonly previous: THREE.Texture | null
   private readonly previousIntensity: number
   private readonly previousStats: unknown
@@ -173,7 +202,15 @@ export class SkyEnvironmentMap {
   private discovered = false
   private elapsed = Infinity
   private nextLod = -1
-  readonly stats = { captures: 0, lastCpuMs: 0, totalCpuMs: 0, size: SIZE }
+  private computeCooldown = 0
+  readonly stats = {
+    captures: 0,
+    lastCpuMs: 0,
+    totalCpuMs: 0,
+    size: SIZE,
+    mode: 'fragment' as 'fragment' | 'compute',
+    computeDispatches: 0,
+  }
 
   constructor(private readonly scene: THREE.Scene, private readonly renderer: THREE.WebGPURenderer, private readonly sky: AlienSkyMesh) {
     this.previousStats = scene.userData.skyEnvironment
@@ -189,11 +226,35 @@ export class SkyEnvironmentMap {
       name: 'Filtered sky reflections', isPMREMTexture: true,
       mipmaps: this.kernels.map((_, lod) => ({ width: SIZE >> lod, height: SIZE >> lod })),
     })
+    if (flashSwitches.skyComputePmrem1 && isWebGpuComputeCapable(renderer)) {
+      this.computePmrem = new SkyComputePmrem({
+        size: SIZE,
+        lastLod: LAST_LOD,
+        samples: SAMPLES,
+        source: this.source.texture,
+        target: this.target,
+        kernels: this.kernels,
+        kernelInvWeights: this.kernelInvWeights,
+        share: this.share,
+        groundBounce: this.groundBounce,
+        groundBounceGain: this.groundBounceGain,
+        groundBounceReplace: this.groundBounceReplace,
+        groundDip: this.groundDip,
+      })
+      this.stats.mode = 'compute'
+    } else {
+      this.filter = new THREE.Mesh(
+        new THREE.BoxGeometry(5, 5, 5),
+        skyFilter(this.source.texture, this.taps, this.sharp, this.share, this.invWeight, this.groundBounce, this.groundBounceGain, this.groundBounceReplace, this.groundDip),
+      )
+    }
     scene.userData.skyEnvironment = this.stats
   }
 
   invalidate() { this.dirty = true }
-  setGroundBounce(color: THREE.Color, gain = 0, replace = 0) {
+  /** `dip`: for a ground that replaces the sky's lower half, the sine of how far its horizon lies under level (skyGroundFold.ts). */
+  setGroundBounce(color: THREE.Color, gain = 0, replace = 0, dip = 0) {
+    this.groundDip.value = Number.isFinite(dip) ? Math.max(0, Math.min(0.9, dip)) : 0
     const r = Number.isFinite(color.r) ? Math.max(0, color.r) : 0
     const cg = Number.isFinite(color.g) ? Math.max(0, color.g) : 0
     const b = Number.isFinite(color.b) ? Math.max(0, color.b) : 0
@@ -235,6 +296,7 @@ export class SkyEnvironmentMap {
     const filteredMips = this.target.texture.mipmapsAutoUpdate
     const visible = this.sky.cloudLayerVisible
     const disc = this.sky.showSunDisc.value
+    const bankOn = this.sky.skyBankOn?.value
     try {
       if (mrt) renderer.setMRT(null)
       renderer.xr.enabled = false
@@ -243,17 +305,25 @@ export class SkyEnvironmentMap {
       this.target.texture.mipmapsAutoUpdate = false
       this.sky.cloudLayerVisible = true
       this.sky.showSunDisc.value = 0
-      for (const [cubeCam, rt, obj] of [
-        [this.skyCamera, this.source, this.capture],
-        [this.filterCamera, this.target, this.filter],
-      ] as const) {
-        if (cubeCam.parent === null) cubeCam.updateMatrixWorld()
-        if (cubeCam.coordinateSystem !== renderer.coordinateSystem) {
-          cubeCam.coordinateSystem = renderer.coordinateSystem
-          cubeCam.updateCoordinateSystem()
+      if (this.sky.skyBankOn) this.sky.skyBankOn.value = 0
+      if (this.skyCamera.parent === null) this.skyCamera.updateMatrixWorld()
+      if (this.skyCamera.coordinateSystem !== renderer.coordinateSystem) {
+        this.skyCamera.coordinateSystem = renderer.coordinateSystem
+        this.skyCamera.updateCoordinateSystem()
+      }
+      renderer.setRenderTarget(this.source, 0, 0)
+      renderer.render(this.capture, this.skyCamera.children[0] as THREE.Camera)
+      if (this.computePmrem) {
+        renderer.setRenderTarget(null)
+        this.computePmrem.discover(renderer)
+      } else if (this.filter) {
+        if (this.filterCamera.parent === null) this.filterCamera.updateMatrixWorld()
+        if (this.filterCamera.coordinateSystem !== renderer.coordinateSystem) {
+          this.filterCamera.coordinateSystem = renderer.coordinateSystem
+          this.filterCamera.updateCoordinateSystem()
         }
-        renderer.setRenderTarget(rt, 0, 0)
-        renderer.render(obj, cubeCam.children[0] as THREE.Camera)
+        renderer.setRenderTarget(this.target, 0, 0)
+        renderer.render(this.filter, this.filterCamera.children[0] as THREE.Camera)
       }
       this.discovered = true
     } finally {
@@ -266,18 +336,37 @@ export class SkyEnvironmentMap {
       renderer.autoClearColor = autoClearColor
       this.sky.cloudLayerVisible = visible
       this.sky.showSunDisc.value = disc
+      if (this.sky.skyBankOn && bankOn !== undefined) this.sky.skyBankOn.value = bankOn
     }
   }
 
   update(dt: number, quality: number, immediate = false) {
     if (this.disposed) return
-    if (immediate) this.dirty = true
+    const even = paintedCloudsHidden(this.sky)
+    if (this.ready && even !== this.capturedEven) {
+      // The volume clouds came or went: a still sun would keep the other sky in the reflections. The clouds
+      // overhead fade, so what mirrors them is eased as well: laid in at once, the shapes jumped on still water.
+      this.dirty = true
+      this.easeLeft = postCloudHandover.value || CLOUD_EASE_SECONDS
+      this.sinceRound = 0
+    }
+    if (immediate) {
+      this.dirty = true
+      this.easeLeft = 0
+      this.computeCooldown = 0
+    }
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
     this.elapsed += safeDt
+    this.sinceRound += safeDt
+    if (this.computePmrem && safeDt > 0 && this.computeCooldown > 0) this.computeCooldown--
     if (this.ready && !this.dirty && safeDt <= 0) return // Another draw of the same simulation frame.
-    if (this.nextLod < 0 && this.ready && !this.dirty) {
-      const sun = this.sky.sunDirection.value
-      if (!skyRefreshDue(this.capturedSun.dot(sun), sun.y, this.elapsed, quality)) return
+    const computeCaptureCooling = Boolean(this.computePmrem && this.ready && !immediate && this.computeCooldown > 0)
+    if (this.nextLod < 0 && this.ready) {
+      if (computeCaptureCooling) return
+      if (!this.dirty) {
+        const sun = this.sky.sunDirection.value
+        if (!skyRefreshDue(this.capturedSun.dot(sun), sun.y, this.elapsed, quality) && !fireRefreshDue(this.capturedStorm, this.sky.volcanicCosmic?.value.y ?? 0, this.capturedDip, this.groundDip.value as number, this.elapsed)) return
+      }
     }
 
     const renderer = this.renderer
@@ -291,11 +380,13 @@ export class SkyEnvironmentMap {
     const filteredMips = this.target.texture.mipmapsAutoUpdate
     const visible = this.sky.cloudLayerVisible
     const disc = this.sky.showSunDisc.value
+    const bankOn = this.sky.skyBankOn?.value
+    let restoreClouds: (() => void) | null = null
     const start = longFrames.start()
     try {
       if (mrt) renderer.setMRT(null)
       renderer.autoClear = renderer.autoClearColor = true
-      if (this.nextLod < 0 || this.dirty) {
+      if ((this.nextLod < 0 || this.dirty) && !computeCaptureCooling) {
         this.sky.cloudLayerVisible = true
         // The capture leaves the sun's disc out. It is half a degree across at tens of thousands of times
         // the sky's radiance, and a texel of this map is 1.4 degrees: whether the disc lands on a texel's
@@ -305,7 +396,13 @@ export class SkyEnvironmentMap {
         // rarely, as by day, each refresh drew that lottery once. The sun's own light and highlight are
         // the directional light's, so nothing is lost but the pulse.
         this.sky.showSunDisc.value = 0
+        if (this.sky.skyBankOn) this.sky.skyBankOn.value = 0
+        // Clouds the player does not see give their light but no shapes (issue 1244).
+        if (even) restoreClouds = evenClouds(this.sky)
         this.skyCamera.update(renderer, this.capture)
+        this.capturedEven = even
+        this.capturedStorm = this.sky.volcanicCosmic?.value.y ?? 0
+        this.capturedDip = this.groundDip.value as number
         this.capturedSun.copy(this.sky.sunDirection.value)
         this.capturedBounce.copy(this.groundBounce.value as THREE.Vector3)
         this.capturedBounceGain = this.groundBounceGain.value as number
@@ -313,23 +410,56 @@ export class SkyEnvironmentMap {
         this.elapsed = 0
         this.dirty = false
         this.nextLod = 0
-        if (this.ready && !immediate) return
+        if (this.computePmrem) this.computeCooldown = COMPUTE_CAPTURE_COOLDOWN_FRAMES
+        if (!this.computePmrem && this.ready && !immediate) return
       }
-      // Before first presentation, initialize every mip and warm the one reusable filter
-      // pipeline. Subsequent draws change only uniforms and never expose an unfilled mip.
-      do {
-        const lod = this.nextLod
-        this.taps.array = this.kernels[lod]
-        this.sharp.value = Number(lod === 0)
-        this.invWeight.value = this.kernelInvWeights[lod]
-        this.filterCamera.activeMipmapLevel = lod
-        this.filterCamera.update(renderer, this.filter)
-        this.nextLod++
-      } while ((immediate || !this.ready) && this.nextLod <= LAST_LOD)
-      if (this.nextLod > LAST_LOD) {
-        this.nextLod = -1
-        if (!this.ready) this.scene.environment = this.target.texture
-        this.stats.captures++
+      if (this.computePmrem) {
+        // Single-pass WebGPU compute prefilter (#1658): filter all 4 mips and all 6 faces in the
+        // same frame as the sky capture, eliminating the 5-frame twilight slice lag while preserving
+        // cloud-handover easing (`share < 1`) and persistent `this.target.texture` identity.
+        this.share.value = this.easeLeft > this.sinceRound ? this.sinceRound / this.easeLeft : 1
+        this.easeLeft = Math.max(0, this.easeLeft - this.sinceRound)
+        this.sinceRound = 0
+        this.computePmrem.dispatch(renderer)
+        this.stats.computeDispatches++
+        if (this.easeLeft > 0) {
+          this.nextLod = 0
+          const sun = this.sky.sunDirection.value
+          this.dirty = skyRefreshDue(this.capturedSun.dot(sun), sun.y, this.elapsed, quality)
+        } else {
+          this.nextLod = -1
+          if (!this.ready) this.scene.environment = this.target.texture
+          this.stats.captures++
+        }
+      } else if (this.filter) {
+        // Before first presentation, initialize every mip and warm the one reusable filter
+        // pipeline. Subsequent draws change only uniforms and never expose an unfilled mip.
+        do {
+          const lod = this.nextLod
+          if (lod === 0) {
+            // Each round takes its part of the time still left, so the mix moves evenly and the last round ends it.
+            this.share.value = this.easeLeft > this.sinceRound ? this.sinceRound / this.easeLeft : 1
+            this.easeLeft = Math.max(0, this.easeLeft - this.sinceRound)
+            this.sinceRound = 0
+          }
+          renderer.autoClear = renderer.autoClearColor = this.share.value === 1
+          this.taps.array = this.kernels[lod]
+          this.sharp.value = Number(lod === 0)
+          this.invWeight.value = this.kernelInvWeights[lod]
+          this.filterCamera.activeMipmapLevel = lod
+          this.filterCamera.update(renderer, this.filter)
+          this.nextLod++
+        } while ((immediate || !this.ready) && this.nextLod <= LAST_LOD)
+        if (this.nextLod > LAST_LOD && this.easeLeft > 0) {
+          // The next round. A sun on the move is followed during an ease as at any other time.
+          this.nextLod = 0
+          const sun = this.sky.sunDirection.value
+          this.dirty = skyRefreshDue(this.capturedSun.dot(sun), sun.y, this.elapsed, quality)
+        } else if (this.nextLod > LAST_LOD) {
+          this.nextLod = -1
+          if (!this.ready) this.scene.environment = this.target.texture
+          this.stats.captures++
+        }
       }
     } catch (error) {
       // CubeCamera restores these on success; also restore them if a draw threw mid-face.
@@ -342,8 +472,10 @@ export class SkyEnvironmentMap {
       if (mrt) renderer.setMRT(mrt)
       renderer.autoClear = autoClear
       renderer.autoClearColor = autoClearColor
+      restoreClouds?.()
       this.sky.cloudLayerVisible = visible
       this.sky.showSunDisc.value = disc
+      if (this.sky.skyBankOn && bankOn !== undefined) this.sky.skyBankOn.value = bankOn
       this.stats.lastCpuMs = performance.now() - start
       this.stats.totalCpuMs += this.stats.lastCpuMs
       longFrames.end('sky.pmrem', start)
@@ -357,8 +489,9 @@ export class SkyEnvironmentMap {
     this.scene.environmentIntensity = this.previousIntensity
     deferTextureDispose(this.source)
     deferTextureDispose(this.target)
-    this.filter.material.dispose()
-    this.filter.geometry.dispose()
+    this.computePmrem?.dispose()
+    this.filter?.material.dispose()
+    this.filter?.geometry.dispose()
     this.capture.clear()
     if (this.scene.userData.skyEnvironment === this.stats) {
       if (this.previousStats === undefined) delete this.scene.userData.skyEnvironment

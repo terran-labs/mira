@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { PUBLIC_PLANET_NAME_MAX_SLOT, publicPlanetIdentity } from '../../shared/publicPlanetNames'
+import { PUBLIC_PLANET_NAME_MAX_SLOT, extraPlanetName, publicPlanetIdentity } from '../../shared/publicPlanetNames'
 import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdentity'
 import { BIOME_NAMES, RECIPE_IDS } from '../../shared/recipes'
 import { worldName } from '../../src/world/worldName'
@@ -54,5 +54,18 @@ describe('public overflow planet identity', () => {
     for (const slot of [-1, 0, 2.5, Infinity, NaN, PUBLIC_PLANET_NAME_MAX_SLOT + 1]) {
       expect(publicPlanetIdentity('ares', slot)).toBeNull()
     }
+  })
+
+  // Bug caught (#1447): on the second Desert the top of the screen said the first one's name, so two
+  // friends comparing names would look for each other on the wrong planet.
+  it('names an extra planet in play, and leaves every other world the name it has', () => {
+    const seed = canonicalNameSeed('desert')
+    expect(extraPlanetName('public-desert#2', 'desert', seed)).toBe(publicPlanetIdentity('desert', 2)!.name)
+    const others = ['public-desert', 'public-desert#1', 'lobby', 'party', 'p-r9idvu1fbu3o0tej4xxuiw', '', null, undefined,
+      'public-desert#1025~d3a7594c-474f-42ef-a68a-136e4c73317d']
+    for (const room of others) expect(extraPlanetName(room, 'desert', seed), String(room)).toBeNull()
+    // A world of another kind, or with a name of its own, is not that public planet.
+    expect(extraPlanetName('public-desert#2', 'alpine', canonicalNameSeed('alpine'))).toBeNull()
+    expect(extraPlanetName('public-desert#2', 'desert', seed + 1)).toBeNull()
   })
 })

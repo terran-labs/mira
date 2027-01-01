@@ -22,17 +22,20 @@
  * beds alternate with thin ones, and each knob is turned off its fall line by its own amount.
  *
  * The shell is built on the cliff shell's grid (buttress.ts buildShell), so it shares the material,
- * the pipeline, the levels of detail and the contact table. Every Alpine world with lakes
- * throughout (revision 2 and later, bands.ts) gets it, a saved or shared one too: there is no
+ * the pipeline, the levels of detail and the contact table. Every Alpine world with outcrops
+ * (revision 1 and later, bands.ts) gets it, a saved or shared one too: there is no
  * setting and no old seat (the owner, 24 December 2026, #1054: better terrain reaches every
  * world). Where a wall took the anchor it stays a wall.
  */
+import { clearsWater } from '../rockWater'
 import * as THREE from 'three/webgpu'
 import { defineParam } from '../../../../shared/params'
 import { nearCavern } from '../caves/cavernLayout'
 import { forestOccupancy } from '../forest'
 import type { TerrainData } from '../generate'
+import { asLaid, laidOnce, madeGround, settled } from '../madeGround'
 import { clamp01, hash2, perlin, rng, smoothstep } from '../noise'
+import { ROAD_FLAT_HALF } from '../roadConstants'
 import type { HeightSampler } from '../sampler'
 import { structuralOccupancy } from '../sceneryOccupancy'
 import type { GraniteInstance } from '../ShoreBoulders'
@@ -316,7 +319,13 @@ function faceReach(sampler: HeightSampler, knob: TerrainOutcropping, across: num
  * slope. The same stones as the cliffs' talus (graniteBoulders/talus.ts). Each lies on the slope
  * and is sunk into the turf; blocks and slabs are solid, chips are not.
  */
-export function plantKnobAprons(data: TerrainData, sampler: HeightSampler, knobs: readonly TerrainOutcropping[], share = 1): GraniteInstance[] {
+export function plantKnobAprons(data: TerrainData, now: HeightSampler, knobs: readonly TerrainOutcropping[], share = 1): GraniteInstance[] {
+  // Laid on the world as it was made, then carried by the ground as it now is (madeGround.ts).
+  const laid = asLaid(knobs)
+  return settled(now, 'knob scree', laidOnce(now, `knob scree ${laid.length} ${share}`, () => layAprons(data.made ?? data, madeGround(now), laid, share)), ROAD_FLAT_HALF + 4)
+}
+
+function layAprons(data: TerrainData, sampler: HeightSampler, knobs: readonly TerrainOutcropping[], share: number): GraniteInstance[] {
   const out: GraniteInstance[] = []
   if (!knobs.length) return out
   const structures = structuralOccupancy(data), trees = forestOccupancy(data)
@@ -385,7 +394,10 @@ export function plantKnobAprons(data: TerrainData, sampler: HeightSampler, knobs
       const across = (random() - 0.5) * knob.sx * 1.3
       if (seat(knob.x - dx * back + dz * across, knob.z - dz * back - dx * across, r, 6, 0.34 + random() * 0.12, 0.55)) placed++
     }
-    for (let i = 0; i < apron.length; i++) if (apron[i].solid || rolls[i] < share) out.push(apron[i])
+    for (let i = 0; i < apron.length; i++) {
+      const stone = apron[i]
+      if ((stone.solid || rolls[i] < share) && clearsWater(data, stone.x, stone.z, stone.radius)) out.push(stone)
+    }
   }
   return out
 }

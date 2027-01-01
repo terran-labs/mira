@@ -149,6 +149,9 @@ describe('Wave 44A Mobile High lite god-ray diet & #699 cloud occlusion parity (
           ['glsl', pack[passName].glsl],
         ] as const) {
           expect(shaderScopeErrors(stage.vertex, stage.fragment, lang), `${tierName}.${passName} (${lang})`).toEqual([])
+          // Only the fine march may jitter. A screen-space phase in the final
+          // quarter-size blur is visible as a weave on the sky (#1537).
+          if (passName === 'raysTex') expect(stage.fragment).not.toMatch(/\b(?:fragCoord|gl_FragCoord)\b/)
         }
       }
     }

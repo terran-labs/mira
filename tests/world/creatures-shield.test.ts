@@ -23,6 +23,21 @@ afterEach(() => {
   setVehicleDeflector(() => false)
 })
 
+it('keeps Yeti contact physical without shield pulses during a reunion and resumes on the next ordinary hit', () => {
+  const actor: ShieldActor = { x: 0, y: 0, z: 0, radius: 1, naturalEscape: false, suppressPulse: true }
+  const state = createCreatureShieldState(), bounce = createShieldBounce()
+  const guest = [{ id: 17, x: 0, y: 0, z: 1.1, radius: .65, vx: 0, vz: -2 }]
+  expect(stepCreatureShield(state, actor, guest, 1, 1, bounce)).toBe(true)
+  expect(bounce.vz).toBeGreaterThan(0)
+  expect(absorbCreatureShieldLaser(state, actor, 0, 0, 1, .1, 2)).toBe(true)
+  expect(absorbCreatureShieldShot(state, actor, 0, 0, 1, 0, 0, -20, .02, 3)).toBe(true)
+  expect(state.pulseSeq).toBe(0)
+  expect(state.activeUntil).toBe(-Infinity)
+  actor.suppressPulse = false
+  expect(stepCreatureShield(state, actor, guest, 4, 1, bounce)).toBe(true)
+  expect(state.pulseSeq).toBe(1)
+})
+
 it('stays completely invisible before physical contact and scales repulsion smoothly with incoming speed', () => {
   const state = createCreatureShieldState()
   const outSlow = createShieldBounce(), outFast = createShieldBounce()
@@ -57,6 +72,47 @@ it('stays completely invisible before physical contact and scales repulsion smoo
   // Cooldown prevents stuttering impulses on consecutive frames.
   expect(stepCreatureShield(state, deer, fastHit, 12 + SHIELD_BOUNCE_COOLDOWN * 0.5, 1, outFast)).toBe(false)
   expect(stepCreatureShield(state, deer, fastHit, 12 + SHIELD_BOUNCE_COOLDOWN + 0.01, 1, outFast)).toBe(true)
+})
+
+it('catches a long nose before it enters the animal and lets a clear flank pass', () => {
+  const actor: ShieldActor = { x: 0, y: 0, z: 0, radius: .6, naturalEscape: false }
+  const truck: WorldPerson = { id: 1, x: 0, y: 0, z: 3.7, radius: 1.5, beam: 1.3, long: 4, heading: 0, vx: 0, vz: -15 }
+  const hit = (v: WorldPerson, sweepSeconds?: number) =>
+    stepCreatureShield(createCreatureShieldState(), { ...actor, sweepSeconds }, [v], 0, 1, createShieldBounce())
+
+  expect(hit(truck)).toBe(true)
+  expect(hit({ ...truck, heading: Math.PI / 2 })).toBe(false)
+  expect(hit({ ...truck, x: 3.7, z: 0, vx: -15, vz: 0, heading: Math.PI / 2 })).toBe(true)
+  expect(hit({ ...truck, x: 1.8, z: 3.8 })).toBe(false) // just clear of the corner
+  expect(hit({ ...truck, z: 4.1 }, 0)).toBe(false)
+  expect(hit({ ...truck, z: 4.1 })).toBe(true)
+  // A broad, short bow can reach the animal in one step too.
+  const bow = { ...truck, beam: 1.4, nose: 2.03, tail: 2, long: 2.03, z: 2.5, vz: -25 }
+  expect(hit(bow)).toBe(true)
+  expect(hit({ ...bow, vz: 25 })).toBe(false)
+  expect(hit({ ...truck, z: 4.1, vz: 15 }, .02)).toBe(false)
+  expect(hit({ ...truck, x: 2.7, z: 4.1 }, .1)).toBe(false)
+  // Turning a vehicle with a short nose and a long tail must swap which end touches.
+  const offset = { ...truck, nose: 2, tail: 4 }
+  expect(hit(offset)).toBe(false)
+  expect(hit({ ...offset, heading: Math.PI })).toBe(true)
+  // An open Zorb is round, even when there is a truck inside.
+  expect(hit({ ...truck, beam: 0, long: 0, radius: 2 })).toBe(false)
+  expect(hit({ ...truck, beam: 0, long: 0, radius: 4 })).toBe(true)
+})
+
+it('covers the second step of a slow picture without projecting across a pause', () => {
+  const actor = { x: 0, y: 0, z: 0, radius: .6, naturalEscape: false }
+  const truck = { id: 1, x: 0, y: 0, z: 4.95, beam: 1.3, long: 4, heading: 0, vx: 0, vz: -25 }
+  function approach(dt: number, z: number, sweepSeconds?: number) {
+    const state = createCreatureShieldState(), bounce = createShieldBounce()
+    stepCreatureShield(state, actor, [], 1, 1, bounce)
+    return stepCreatureShield(state, { ...actor, sweepSeconds }, [{ ...truck, z }], 1 + dt, 1, bounce)
+  }
+  expect(approach(1 / 60, truck.z)).toBe(false)
+  expect(approach(1 / 30, truck.z)).toBe(true)
+  expect(approach(1 / 30, truck.z, 1 / 30)).toBe(true)
+  expect(approach(.5, 6)).toBe(false)
 })
 
 it('leaves parked and polite-distance visitors completely untouched', () => {
@@ -158,6 +214,35 @@ it('pulses luminously on physical contact and laser hits in Alpine fauna, then r
   }
 })
 
+it('launches a half-strength ripple at the vehicle strike, expands, fades and resets on reuse', () => {
+  const state = createCreatureShieldState()
+  const visual = new CreatureShieldVisual(new THREE.Scene())
+  const actor = { x: 0, y: 1, z: 0, radius: 0.8, naturalEscape: false }
+  const hit = [{ id: 4, x: 1.4, y: 1.2, z: 1.4, vx: -7, vz: -7, radius: 1.5 }]
+  const tick = (now: number) => visual.update(0.05, now, state, 0, 1, 0, 0.6, 1, 1.4, 0.3, false)
+  try {
+    tick(0)
+    expect(visual.mesh.visible).toBe(false)
+    expect(stepCreatureShield(state, actor, hit, 1, 1, createShieldBounce())).toBe(true)
+    tick(1)
+    const start = visual.impactRing
+    expect(start).toBeLessThan(0.05)
+    expect(visual.alpha).toBeCloseTo(0.5 * 1.15 * state.impactStrength)
+    const world = visual.tetherDir.clone().multiply(visual.mesh.scale).applyQuaternion(visual.mesh.quaternion).normalize()
+    expect(world.distanceTo(new THREE.Vector3(state.impactX, state.impactY, state.impactZ))).toBeLessThan(1e-6)
+    for (let i = 1; i <= 20; i++) {
+      const previous = visual.impactRing
+      tick(1 + i * 0.05)
+      if (i < 8) expect(visual.impactRing).toBeGreaterThan(previous)
+    }
+    expect(visual.alpha).toBe(0)
+    expect(visual.mesh.visible).toBe(false)
+    expect(stepCreatureShield(state, actor, hit, 3, 1, createShieldBounce())).toBe(true)
+    tick(3)
+    expect(visual.impactRing).toBe(start)
+  } finally { visual.dispose() }
+})
+
 it('prevents adjacent animals from ping-ponging and bounds high-speed Jet or Zorb physical contact', () => {
   const sharedCooldowns = new Map<number, number>()
   const doeState = createCreatureShieldState(), fawnState = createCreatureShieldState()
@@ -252,7 +337,6 @@ it('fully encompasses every shielded land and freshwater species including buck 
       let totalVerts = 0
       const pt = new THREE.Vector3()
       const invEllipsoid = new THREE.Matrix4()
-      const boneToEllipsoid = new THREE.Matrix4()
       const ellipsoidMat = new THREE.Matrix4()
       const qYaw = new THREE.Quaternion()
       const posCenter = new THREE.Vector3()
@@ -278,22 +362,32 @@ it('fully encompasses every shielded land and freshwater species including buck 
         ellipsoidMat.compose(posCenter, qYaw, scaleUnit)
         invEllipsoid.copy(ellipsoidMat).invert()
 
-        const invRx = 1 / bounds!.rx, invRy = 1 / bounds!.ry, invRz = 1 / bounds!.rz
-        for (const mesh of nearMeshes) {
-          if (!mesh.visible) continue
-          const posAttr = mesh.geometry.attributes.position as THREE.BufferAttribute
-          const skinAttr = mesh.geometry.attributes.skinIndex as THREE.BufferAttribute
-          const bones = mesh.skeleton.bones
-          for (let i = 0; i < posAttr.count; i++) {
-            const b = bones[skinAttr.getX(i)]
-            if (!b || b.scale.x === 0) continue
-            boneToEllipsoid.multiplyMatrices(invEllipsoid, b.matrixWorld)
-            pt.set(posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i)).applyMatrix4(boneToEllipsoid)
-            const nx = pt.x * invRx, ny = pt.y * invRy, nz = pt.z * invRz
-            const dSq = nx * nx + ny * ny + nz * nz
-            if (dSq > maxNormSq) maxNormSq = dSq
-            totalVerts++
+        const visible = nearMeshes.filter(mesh => mesh.visible)
+        const furthest = (ry: number) => {
+          let count = 0
+          let peak = 0
+          for (const mesh of visible) {
+            const { position, skinIndex, skinWeight } = mesh.geometry.attributes
+            for (let i = 0; i < position.count; i++) {
+              // A hidden rigid part is shrunk to zero. A bending one uses the bind
+              // inverses and all four weights, just as it does on screen.
+              if (skinWeight.getX(i) === 1 && mesh.skeleton.bones[skinIndex.getX(i)].scale.x === 0) continue
+              mesh.getVertexPosition(i, pt).applyMatrix4(mesh.matrixWorld).applyMatrix4(invEllipsoid)
+              const q = (pt.x / bounds!.rx) ** 2 + (pt.y / ry) ** 2 + (pt.z / bounds!.rz) ** 2
+              peak = Math.max(peak, q)
+              count++
+            }
           }
+          return { peak, count }
+        }
+        const measured = furthest(bounds!.ry)
+        maxNormSq = Math.max(maxNormSq, measured.peak)
+        totalVerts += measured.count
+        if (name === 'River otter' && visible.length) {
+          // A shield 10% shorter than the otter itself must fail the same probe.
+          const box = new THREE.Box3()
+          for (const mesh of visible) box.expandByObject(mesh, true)
+          expect(furthest(.9 * (box.max.y - box.min.y) / 2).peak).toBeGreaterThan(1)
         }
       }
       expect(totalVerts, `${name} must evaluate visible near vertices`).toBeGreaterThan(80)

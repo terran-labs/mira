@@ -31,12 +31,15 @@ export const pos = (b: MiraBuggy) => {
   return new THREE.Vector3(t.x, t.y, t.z)
 }
 
-/** What the test bed's ground is made of (terrain.surfaceAt), or undefined for none. */
-export const ground: { surface?: SurfaceKind } = {}
+/** The flat test bed can also stand in for the frozen sea or a level floating slab. */
+export const ground: { surface?: SurfaceKind | 'iceSlab' | 'seaIce' } = {}
 
 export async function spawn(heading = 0, y = 1.5): Promise<{ bed: Bed; b: MiraBuggy }> {
   const bed = await makeBed()
-  if (ground.surface) { const kind = ground.surface; bed.terrain.surfaceAt = () => kind }
+  const kind = ground.surface
+  if (kind === 'iceSlab') bed.terrain.slabGripAt = () => 1
+  else if (kind === 'seaIce') bed.terrain.isSeaIceAt = () => true
+  else if (kind) bed.terrain.surfaceAt = () => kind
   const b = bed.add(new MiraBuggy(bed.game, bed.terrain, new THREE.Vector3(0, y, 0), heading))
   b.isLocal = false
   return { bed, b }

@@ -1,18 +1,78 @@
 import * as THREE from 'three/webgpu'
 import { expect, it } from 'vitest'
-import { CREATURE_ACTIVITIES, planCreatures } from '../../src/world/creatures/plan'
-import { REACH, legReach, creatureHip, creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
-import { applyCreaturePose, type CreatureRig } from '../../src/world/creatures/rig'
-import { lookout, sitUp, smallGroupsIn, swimHome, swimmingBeaverGroup } from '../../src/world/creatures/worldFauna/speciesSmall'
+import { CREATURE_ACTIVITIES, planCreatures, type CreatureMember } from '../../src/world/creatures/plan'
+import { REACH, legReach, creatureHip, creaturePose, newCreaturePose, settlePose, standPose } from '../../src/world/creatures/pose'
+import { applyCreatureLegs, applyCreaturePose, trunkHeight, type CreatureRig } from '../../src/world/creatures/rig'
+import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { chipmunk, cottontail } from '../../src/world/creatures/worldFauna/small'
+import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
+import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
+import { lookout, SIERRA_CHIPMUNK, SIERRA_COTTONTAILS, sitUp, smallGroupsIn, swimHome, swimmingBeaverGroup } from '../../src/world/creatures/worldFauna/speciesSmall'
 import { worldFaunaCover } from '../../src/world/creatures/worldFauna/cover'
-import { SIERRA_WORLDS, WATER, sierraWorld } from './sierraWorlds'
+import { WATER, sierraWorld } from './sierraWorlds'
+
+it.each([false,true])('keeps the hind soles on the ground as the small animals sit up and greet a visitor, phone %s', mobile => {
+  for (const kind of ['cottontail','kit','chipmunk'] as const) {
+    const spec = kind === 'chipmunk' ? SIERRA_CHIPMUNK.members[0] : SIERRA_COTTONTAILS.members[Number(kind === 'kit')]
+    const member: CreatureMember = { spec, legs:[], x:0, z:0, hx:1, hz:0, seed:373048 }
+    const { legs } = spec.species
+    const top = new THREE.Group(), root = new THREE.Group()
+    root.name = kind
+    root.scale.setScalar(spec.scale)
+    top.add(root)
+    const batch = new FaunaBatch(), palette = materials(mobile)
+    try {
+      const ctx = { mobile, batch, palette, random:randomStream(member.seed) }
+      const body = kind === 'chipmunk' ? chipmunk(ctx,root,legs,trunkHeight(member))
+        : cottontail(ctx,root,kind === 'kit',legs,trunkHeight(member))
+      batch.build(top,palette.fur,palette.polished,false)
+      const flat = () => 0, pose = newCreaturePose(legs.length), point = new THREE.Vector3()
+      // Compare the quiet upright pose with the spring and twist or tail wag
+      // at the same moment. Both should keep the weight on the hind soles.
+      for (const [alert,play] of [[0,0],[.5,0],[1,0],[1,1]]) {
+        standPose(member,member,flat,pose)
+        settlePose(member,flat,pose)
+        const look = { alert, play, turn:0, pace:0, stride:0, feed:0, rest:0 }
+        body.posture(pose,member,look)
+        applyCreaturePose(body.rig,member,pose)
+        body.animate(.5,look)
+        applyCreatureLegs(body.rig,member,pose)
+        top.updateMatrixWorld(true)
+        // Test the visible skin. A planted bone alone can hide a floating or missing paw.
+        for (const level of ['near','middle','far']) {
+          const mesh = top.getObjectByName(kind + ', ' + level + ' coat') as THREE.SkinnedMesh
+          const at = skinPlacer(mesh,new THREE.Matrix4())
+          const { skinIndex, skinWeight } = mesh.geometry.attributes
+          // A brush that turns with the seated pelvis would pass through the ground.
+          if (kind === 'chipmunk') {
+            let bottom = Infinity
+            for (let i=0; i<skinIndex.count; i++) bottom = Math.min(bottom,at(i,point).y)
+            expect(bottom,level+' seated coat').toBeGreaterThan(-legs[0].ankle*spec.scale)
+          }
+          legs.forEach((leg,j) => {
+            if (leg.fore) return
+            const foot = body.rig.legs[j].foot
+            let lowest = Infinity
+            for (let i=0; i<skinIndex.count; i++) {
+              if (mesh.skeleton.bones[skinIndex.getX(i)] === foot && skinWeight.getX(i) > .5)
+                lowest = Math.min(lowest,at(i,point).y)
+            }
+            expect(Math.abs(lowest),kind+' '+level+' '+foot.name).toBeLessThan(leg.ankle*spec.scale/2)
+          })
+        }
+      }
+    } finally { batch.dispose(); palette.dispose() }
+  }
+})
 
 // What a player would see as a bug in Alpine's small animals (#762): one that stands on its
 // spot forever, a paw that skates or a leg that cannot reach it, a body or paw that jumps, an
 // animal in the lake or on the arrival pad, or two players seeing it in different places.
 // Small feet step fast, so the clock is sampled finely enough to see every swing.
-// Every seed at revision 0 and 1, among the trees and rocks of each (sierraWorlds.ts).
-it.each(SIERRA_WORLDS)('moves the cottontails, chipmunk and bank beaver over Sierra seed %i, revision %i, on planted paws', (seed, revision) => {
+// One seed at both revisions, then two more where the turned basin moves the lake and the homes
+// (sierraWorlds.ts); the deer family walks every seed in creatures-motion.test.ts.
+const WORLDS: [number, number][] = [[373048, 0], [373048, 1], [1, 1], [4242, 1]]
+it.each(WORLDS)('moves the cottontails, chipmunk and bank beaver over Sierra seed %i, revision %i, on planted paws', (seed, revision) => {
   const { ground, frame, pad, trees, inRock, world, sampler } = sierraWorld(seed, revision)
   const groups = smallGroupsIn(frame)
   const plan = planCreatures(world, groups)
@@ -119,7 +179,7 @@ it.each(SIERRA_WORLDS)('moves the cottontails, chipmunk and bank beaver over Sie
 
 // The swimming beaver: always on open water, never up the bank, never a jump, and the same
 // for every player. It may dive out of sight when crowded, but where it is comes from the clock.
-it.each(SIERRA_WORLDS)('swims the beaver round its lake loop on Sierra seed %i, revision %i', (seed, revision) => {
+it.each(WORLDS)('swims the beaver round its lake loop on Sierra seed %i, revision %i', (seed, revision) => {
   const { ground, frame, trees, inRock } = sierraWorld(seed, revision)
   const lane = swimHome(ground, frame)
   expect(lane, `a lane on seed ${seed} revision ${revision}`).toBeDefined()
@@ -168,7 +228,7 @@ it.each(SIERRA_WORLDS)('swims the beaver round its lake loop on Sierra seed %i, 
 // Seen while the Yetis were brought to the beta (24 December 2026): a rule made for bodies that bend turned the elbows of
 // a cottontail, a chipmunk and a beaver round, by up to 19 cm, whenever they sat up with their paws above their shoulders.
 it("bends the small animals' elbows back and their knees forward, also as they sit up with their paws lifted", () => {
-  const { ground, frame, world } = sierraWorld(...SIERRA_WORLDS[0])
+  const { ground, frame, world } = sierraWorld(...WORLDS[0])
   const plan = planCreatures(world, smallGroupsIn(frame)), way = new THREE.Vector3(), knee = new THREE.Vector3()
   let lifted = 0
   for (const [g, group] of plan.groups.entries()) for (const [m, member] of group.members.entries()) {

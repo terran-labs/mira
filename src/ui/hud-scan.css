@@ -1,0 +1,45 @@
+/* The mask and cyan dust share a reversible clock. Neither draws a line. */
+:root .mira-shell.exploration-ui[data-hud-scan]:not(.has-touch) {
+  & > .world-inspector, & .hud-accessories button.acc-row:not(.has-gauge),
+  & .hud-chat, & .gear-selector .gs-detail > :not(.gs-held) {
+    transition: none;
+  }
+  & > .world-inspector { translate: none; }
+  /* ContextHelp changes anchor partway through the transition. */
+  & .hud-help { opacity: 0; visibility: hidden; transition: none; }
+  & .gs-detail > :not(.gs-held) { position: relative; }
+  & :is(.rail-command, .wi-cards > .wi-card, .hud-accessories .acc-row:not(.has-gauge), .hud-chat, .gs-detail > :not(.gs-held))::after {
+    content: ''; display: block; position: absolute; inset: 0; z-index: 8;
+    border-radius: inherit; pointer-events: none; background-repeat: repeat-y;
+  }
+  & :is(.hud-accessories .acc-row, .hud-chat, .gs-detail > :not(.gs-held))::after { opacity: .38; }
+}
+
+/* Shared cyan spark overlay for vertical-wipe banners (#1697) and center-outward overlay modals (#1693).
+   Mounted as a lightweight child span so ::before biome rims and ::after prism sheens stay untouched. */
+.hud-dissolve-sparks {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+/* Non-interactive retiring modal snapshot and fading backdrop veil (#1693). */
+.hud-dissolve-ghost,
+.hud-dissolve-ghost * {
+  pointer-events: none !important;
+}
+.hud-dissolve-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 64;
+  pointer-events: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root .mira-shell.exploration-ui:not(.has-touch) :is(.hud-accessories button.acc-row:not(.has-gauge), .hud-chat, .gear-selector .gs-detail > :not(.gs-held)),
+  :root .mira-shell.exploration-ui:not(.has-touch) .hud-accessories::before { transition: none !important; }
+  .hud-dissolve-ghost, .hud-dissolve-backdrop, .hud-dissolve-sparks { display: none !important; }
+}

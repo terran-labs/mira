@@ -1,16 +1,16 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { applyStartWorld, refuseNewerLink, resumesLegacyAlpineHost } from '../../src/core/startWorld'
 import { forgetNewerWorld, newerWorldSeen } from '../../src/core/newerLink'
 import { currentLinkVersion } from '../../shared/worldLinkVersion'
-import { params, voiceVolume, worldNameSeed, worldSeed } from '../../shared/params'
-import type { ResumeSnapshot } from '../../src/core/resume'
+import { params, voiceVolume, worldGravity, worldNameSeed, worldSeed } from '../../shared/params'
+import { ResumeSession, type ResumeSnapshot } from '../../src/core/resume'
 import { applyPlanet, currentPlanet, encodeWorld, freshAlpineWorldCode, planetById } from '../../src/world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { proposesNamedAlpine } from '../../src/core/publicWorlds'
 import { LobbyAddress } from '../../src/ui/LobbyAddress'
 import { applyRoomWorld } from '../../src/net/params'
-import { bindDayClock, currentHour, dayNow, setDayClock } from '../../src/world/sky/dayCycle'
+import { bindDayClock, currentHour, dayNow, planetDayLength, setDayClock } from '../../src/world/sky/dayCycle'
 import { roomSeconds } from '../../src/core/clock'
 
 // Bugs caught: a reload rolling a new planet under a player; a shared link opening the
@@ -27,11 +27,22 @@ describe('ordinary Alpine world version', () => {
   const defaults = params.snapshot('world')
   afterEach(() => params.applySnapshot(defaults, 'preset'))
 
-  it('opens bare Alpine on the canonical seed with standard planet curvature and a normal day', () => {
+  it('compares personal flight projections without changing shared roundness', () => {
+    const before = params.snapshot('client')
+    try {
+      applyStartWorld(new URLSearchParams('planet=alpine&p.terrain.flightRadius=2.6&p.terrain.flightFanout=1&p.terrain.limbEase=0&p.world.curve=0'), none)
+      expect(params.get('terrain.flightRadius')?.value).toBe(2.6)
+      expect(params.get('terrain.flightFanout')?.value).toBe(1)
+      expect(params.get('terrain.limbEase')?.value).toBe(0)
+      expect(params.get('world.curve')?.value).toBe(params.get('world.curve')?.def.default)
+    } finally { params.applySnapshot(before, 'preset') }
+  })
+
+  it('opens bare Alpine on a fresh draw with standard planet curvature and a normal day', () => {
     applyPlanet('alpine', canonicalSeed('alpine'), { source: 'preset' })
     params.set('sun.dayLength', 0, 'preset')
-    applyStartWorld(new URLSearchParams('planet=alpine'), none)
-    expect(worldSeed.value).toBe(canonicalSeed('alpine'))
+    applyStartWorld(new URLSearchParams('planet=alpine'), none, () => 44119)
+    expect(worldSeed.value).toBe(44119)
     expect(params.get('terrain.alpineRelief')?.value).toBe(4)
     expect(ALPINE_SIERRA_SETTINGS['world.curve']).toBeUndefined()
     expect(params.get('world.curve')?.value).toBe(0.75)
@@ -221,6 +232,23 @@ describe('the world a tab starts on', () => {
     expect(saved?.seed).toBe(777)
     expect(worldSeed.value).toBe(777)
   })
+  // Bug caught (#963): the save leaves out settings at their default, and the fresh Volcanic draw stayed in
+  // those gaps, so a host's reload gave the room another name and took its coastal fog away.
+  it('brings a host back to their own room with every setting as it was, defaults included', () => {
+    const start = params.snapshot('world')
+    try {
+      applyPlanet('archipelago', 4242, { source: 'preset' })
+      params.set('world.gravity', 5, 'preset')
+      const before = params.snapshot('world')
+      const saved = session(4242, { room: 'my-own-world', world: params.snapshot('world', true), timeOfDay: Number(before['sun.timeOfDay']) })
+      params.applySnapshot(start, 'preset')
+      expect(applyStartWorld(new URLSearchParams('room=my-own-world'), saved, () => 77).source).toBe('resume')
+      expect(params.snapshot('world')).toEqual(before)
+    } finally {
+      params.applySnapshot(start, 'preset')
+    }
+  })
+
   it('keeps the world across a reload of the link it was entered by', () => {
     applyStartWorld(new URLSearchParams('world=alpine.55'), session(56, { entrySeed: 55 }), () => 4242)
     expect(worldSeed.value).toBe(56)
@@ -332,5 +360,117 @@ describe('a link from a newer Mira than this one', () => {
     expect(query.get('room')).toBe('friends')
     expect(written).toEqual([])
     expect(refuseNewerLink(new URLSearchParams('room=friends'), loc, hist)).toBe(false)
+  })
+})
+
+// Bug caught (#973): on a slow solo reload, a host's edited gravity, day length, sky, weather
+// and game settings were overwritten by the stale ?world= link written on entry (named Alpine
+// and any ?world= link) or by applyPlanet on public rooms.
+describe('host settings survive a reload across named, ?world= and public rooms (#973)', () => {
+  const defaults = params.snapshot('world')
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    params.applySnapshot(defaults, 'preset')
+  })
+
+  function saveHostWorld(room: string, entrySearch: string | (() => string), beforeSave?: () => void): Pick<Storage, 'getItem'> {
+    vi.stubGlobal('window', new EventTarget())
+    vi.stubGlobal('document', new EventTarget())
+    const disk = new Map<string, string>()
+    const pose = { p: [10, 12, 20], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0] }
+    const resume = new ResumeSession({
+      game: { input: { state: { special: false } } },
+      player: { kind: 'buggy', colors: { body: '#123456', accent: '#abcdef' }, wingsOpen: false, getState: () => pose },
+      terrain: {}, room, saved: null, network: { connected: true, isHost: true, lastKnownHost: true },
+      entrySearch,
+      storage: { setItem: (key: string, value: string) => { disk.set(key, value) } },
+    } as never)
+    try {
+      beforeSave?.()
+      resume.retire()
+      resume.save()
+    } finally {
+      resume.dispose()
+    }
+    return { getItem: (key: string) => disk.get(key) ?? null }
+  }
+
+  it('keeps edited gravity, day length, sky, weather and defaults when reloading a named Alpine room rewritten to ?world=', () => {
+    const room = 'alpine-solo-973'
+    const location = { href: `https://mira.cc/?room=${room}&planet=alpine&autoplay=1` }
+    const address = new LobbyAddress(location, {
+      state: null, replaceState(_state, _title, url) { location.href = String(url) },
+    })
+    applyStartWorld(new URL(location.href).searchParams, none, () => 1)
+    // Match src/main.ts order: ResumeSession starts in join() with a live entrySearch reader before
+    // onWelcome resolves sun.dayLength (1292) and rewrites the address bar to ?world=encodeWorld().
+    const storage = saveHostWorld(room, () => address.playURL().search, () => {
+      params.set('sun.dayLength', planetDayLength('alpine'), 'remote')
+      address.showPlay(room, encodeWorld())
+      expect(new URL(location.href).searchParams.get('world')).toContain('sun.dayLength=1292')
+      // Host customizes settings in play, including resetting an Alpine Sierra setting to registry default.
+      params.set('world.gravity', 3, 'local')
+      params.set('sun.dayLength', 1800, 'local')
+      params.set('weather.cloudCoverage', 0.8, 'local')
+      params.set('sky.exposure', 0.35, 'local')
+      params.set('weather.alpineValleyMist', 0, 'local')
+      params.set('bots.count', 0, 'local')
+    })
+
+    params.applySnapshot(defaults, 'preset')
+    expect(applyStartWorld(new URL(location.href).searchParams, storage, () => 1).source).toBe('resume')
+    expect(worldGravity.value).toBe(3)
+    expect(params.get('sun.dayLength')?.value).toBe(1800)
+    expect(params.get('weather.cloudCoverage')?.value).toBe(0.8)
+    expect(params.get('sky.exposure')?.value).toBe(0.35)
+    expect(params.get('weather.alpineValleyMist')?.value).toBe(0)
+    expect(params.get('bots.count')?.value).toBe(0)
+
+    // Navigating to a different ?world= link in the same tab still honors the new link.
+    const next = new URLSearchParams({ room, world: 'alpine.1~world.gravity=12.34,terrain.alpineRevision=2' })
+    applyStartWorld(next, storage, () => 1)
+    expect(worldGravity.value).toBe(12.34)
+  })
+
+  it.each(['ice', 'volcanic', 'moon'] as const)('keeps edited host settings when reloading a %s ?world= link', planet => {
+    const room = `${planet}-solo-973`
+    const query = new URLSearchParams({ room, world: `${planet}.42~weather.cloudCoverage=0.2` })
+    applyStartWorld(query, none)
+    params.set('world.gravity', 3, 'local')
+    params.set('sun.dayLength', 1800, 'local')
+    params.set('weather.cloudCoverage', 0.85, 'local')
+    params.set('bots.count', 0, 'local')
+    if (planet === 'ice') params.set('world.seaFrozen', false, 'local')
+    const storage = saveHostWorld(room, `?${query.toString()}`)
+
+    params.applySnapshot(defaults, 'preset')
+    expect(applyStartWorld(query, storage).source).toBe('resume')
+    expect(worldGravity.value).toBe(3)
+    expect(params.get('sun.dayLength')?.value).toBe(1800)
+    expect(params.get('weather.cloudCoverage')?.value).toBe(0.85)
+    expect(params.get('bots.count')?.value).toBe(0)
+    if (planet === 'ice') expect(params.get('world.seaFrozen')?.value).toBe(false)
+  })
+
+  it.each(['alpine', 'ice', 'volcanic'] as const)('keeps edited host settings across a reload in public-%s', planet => {
+    const room = `public-${planet}`
+    applyStartWorld(new URLSearchParams({ planet }), none, () => canonicalSeed(planet))
+    params.set('world.gravity', 3, 'local')
+    params.set('sun.dayLength', 1800, 'local')
+    params.set('sky.aurora', 1.9, 'local')
+    params.set('weather.cloudCoverage', 0.8, 'local')
+    params.set('world.atmosphere', 1.75, 'local')
+    params.set('bots.count', 0, 'local')
+    const storage = saveHostWorld(room, `?planet=${planet}`)
+
+    params.applySnapshot(defaults, 'preset')
+    expect(applyStartWorld(new URLSearchParams(), storage).source).toBe('resume')
+    expect(worldSeed.value).toBe(canonicalSeed(planet))
+    expect(worldGravity.value).toBe(3)
+    expect(params.get('sun.dayLength')?.value).toBe(1800)
+    expect(params.get('sky.aurora')?.value).toBe(1.9)
+    expect(params.get('weather.cloudCoverage')?.value).toBe(0.8)
+    expect(params.get('world.atmosphere')?.value).toBe(1.75)
+    expect(params.get('bots.count')?.value).toBe(0)
   })
 })

@@ -12,12 +12,25 @@
  * game moves it back into the tile; the margin is the same surface `heightAt` reports there.
  */
 import { longFrames } from '../../core/longFrames'
-import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
+import { markGround } from '../../core/restoredOverlap'
+import { drain, type SliceStep } from '../../core/sliced'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, markTerrainFloor } from '../../core/physics'
 import { realHoleState } from './caves/realHoles'
 import type { TerrainData } from './generate'
+import { sameValue } from './groundTiles'
 
 /** Cells of wrapped ground past each edge of the tile: 32 cells, 128 m at 4 m cells. */
 export const COLLIDER_MARGIN = 32
+
+/** Wrapped collider margin in cells keeping a constant 128 m physical band across 4 m and 2 m grids. */
+export function colliderMarginFor(cell: number): number {
+  return Math.max(COLLIDER_MARGIN, Math.round((COLLIDER_MARGIN * 4) / (cell > 0 ? cell : 4)))
+}
+
+/** Real-hole collider chunk side in cells keeping a constant 128 m physical chunk across 4 m and 2 m grids. */
+function holeChunkFor(cell: number): number {
+  return Math.max(HOLE_CHUNK, Math.round((HOLE_CHUNK * 4) / (cell > 0 ? cell : 4)))
+}
 
 const TRANSPOSE_TILE = 32
 let scratchZRows = new Int32Array(0)
@@ -88,7 +101,7 @@ function buildHeightfieldDesc(
  * many cells from the origin, read from the periodic grid, so the collider can follow a
  * vehicle anywhere on a wrapping world.
  */
-export function heightfieldDesc(data: TerrainData, margin = COLLIDER_MARGIN, shiftX = 0, shiftZ = 0): RAPIER.ColliderDesc {
+export function heightfieldDesc(data: TerrainData, margin = colliderMarginFor(data.cell), shiftX = 0, shiftZ = 0): RAPIER.ColliderDesc {
   // Rapier's JS ColliderDesc holds a reference to `cols` until `world.createCollider(desc)` copies
   // it into WASM memory, so callers holding multiple descriptors get a dedicated Float32Array.
   return buildHeightfieldDesc(data, margin, shiftX, shiftZ, false)
@@ -112,10 +125,10 @@ export function createTerrainCollider(
     // `desc.shape` (which references `scratchCols`) on the JS Collider wrapper. Clear that cache so
     // `collider.shape` reconstructs cleanly from WASM and never aliases a later recenter's buffer.
     const collider = world.createCollider(
-      buildHeightfieldDesc(data, COLLIDER_MARGIN, sx, sz, true).setTranslation(sx * data.cell, 0, sz * data.cell),
+      buildHeightfieldDesc(data, colliderMarginFor(data.cell), sx, sz, true).setTranslation(sx * data.cell, 0, sz * data.cell),
     )
     collider.clearShapeCache()
-    return collider
+    return markTerrainFloor(collider)
   } finally {
     longFrames.end('terrain.collider.create', spanStart)
   }
@@ -134,10 +147,10 @@ export function createGridCollider(
   const sx = Math.round(cx / data.cell)
   const sz = Math.round(cz / data.cell)
   const collider = world.createCollider(
-    buildHeightfieldDesc(data, COLLIDER_MARGIN, sx, sz, false, heights).setTranslation(sx * data.cell, 0, sz * data.cell).setFriction(friction),
+    buildHeightfieldDesc(data, colliderMarginFor(data.cell), sx, sz, false, heights).setTranslation(sx * data.cell, 0, sz * data.cell).setFriction(friction),
   )
   collider.clearShapeCache()
-  return collider
+  return markTerrainFloor(collider)
 }
 
 /** Cells per side of one canonical collider chunk when real terrain openings are active (caves/realHoles.ts). */
@@ -189,11 +202,12 @@ function getChunkSpecs(data: TerrainData, state: NonNullable<ReturnType<typeof r
   const cached = chunkSpecsCache.get(state)
   if (cached) return cached
   const n = data.resolution, period = n - 1, cell = data.cell, half = data.size / 2
+  const holeChunk = holeChunkFor(cell)
   const skinByCell = getSkinByCell(data, state)
   const specs: ChunkSpec[] = []
-  for (let bz = 0; bz < period; bz += HOLE_CHUNK) {
-    for (let bx = 0; bx < period; bx += HOLE_CHUNK) {
-      const cx = Math.min(HOLE_CHUNK, period - bx), cz = Math.min(HOLE_CHUNK, period - bz)
+  for (let bz = 0; bz < period; bz += holeChunk) {
+    for (let bx = 0; bx < period; bx += holeChunk) {
+      const cx = Math.min(holeChunk, period - bx), cz = Math.min(holeChunk, period - bz)
       const halfX = (cx * cell) / 2, halfZ = (cz * cell) / 2
       const baseX = -half + bx * cell + halfX
       const baseZ = -half + bz * cell + halfZ
@@ -271,7 +285,7 @@ function createChunkCollider(
       .setTranslation(tx, 0, tz)
     const collider = world.createCollider(desc)
     collider.clearShapeCache()
-    return collider
+    return markTerrainFloor(collider)
   }
   const desc = RAPIER.ColliderDesc.trimesh(
     spec.trimesh.verts, spec.trimesh.idx, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES,
@@ -279,7 +293,7 @@ function createChunkCollider(
     .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
     .setFriction(1)
     .setTranslation(tx, 0, tz)
-  return world.createCollider(desc)
+  return markGround(markTerrainFloor(world.createCollider(desc)))
 }
 
 function tileKey(tileX: number, tileZ: number): number {
@@ -295,11 +309,22 @@ function syncChunkWindow(
   centreX: number,
   centreZ: number,
 ): void {
+  drain(chunkWindowSteps(world, colliders, meta, centreX, centreZ))
+}
+
+function* chunkWindowSteps(
+  world: RAPIER.World,
+  colliders: RAPIER.Collider[],
+  meta: ChunkGridMeta,
+  centreX: number,
+  centreZ: number,
+  parked = false,
+): Generator<SliceStep, void> {
   if (!Number.isFinite(centreX) || !Number.isFinite(centreZ)) return
   const { data, specs, active } = meta
   const period = data.resolution - 1
   const size = data.size
-  const m = Math.min(COLLIDER_MARGIN, period)
+  const m = Math.min(colliderMarginFor(data.cell), period)
   const reqHalf = size / 2 + m * data.cell + 1e-4
   const minX = centreX - reqHalf, maxX = centreX + reqHalf
   const minZ = centreZ - reqHalf, maxZ = centreZ + reqHalf
@@ -310,6 +335,7 @@ function syncChunkWindow(
   const neededTz: number[] = []
 
   for (let s = 0; s < specs.length; s++) {
+    if ((s & 15) === 15) yield
     const spec = specs[s]
     const map = active[s]
     const kMinX = Math.floor((minX - spec.halfX - spec.baseX) / size) + 1
@@ -352,6 +378,7 @@ function syncChunkWindow(
       }
       if (!col) {
         col = createChunkCollider(world, data, spec, tx, tz)
+        if (parked) col.setEnabled(false)
         listChanged = true
       }
       map.set(k, col)
@@ -385,21 +412,70 @@ function syncChunkWindow(
 export function createTerrainColliders(world: RAPIER.World, data: TerrainData, centreX = 0, centreZ = 0): RAPIER.Collider[] {
   const cx = Number.isFinite(centreX) ? centreX : 0
   const cz = Number.isFinite(centreZ) ? centreZ : 0
-  const state = realHoleState(data)
-  if (!state) return [createTerrainCollider(world, data, cx, cz)]
+  if (!realHoleState(data)) return [createTerrainCollider(world, data, cx, cz)]
   const spanStart = longFrames.start()
   try {
     longFrames.event('terrain.collider.create')
-    const specs = getChunkSpecs(data, state)
-    const active = specs.map(() => new Map<number, RAPIER.Collider>())
-    const out: RAPIER.Collider[] = []
-    const meta: ChunkGridMeta = { data, specs, active }
-    syncChunkWindow(world, out, meta, cx, cz)
-    chunkMetaCache.set(out, meta)
-    return out
+    return drain(terrainColliderSteps(world, data, cx, cz))
   } finally {
     longFrames.end('terrain.collider.create', spanStart)
   }
+}
+
+/** True when a chunk of two makings of one world stands the same: its samples, or its triangles over a cave. */
+function sameChunk(a: ChunkSpec, b: ChunkSpec, old: TerrainData, next: TerrainData): boolean {
+  if (!a.trimesh !== !b.trimesh || a.bx !== b.bx || a.bz !== b.bz || a.cx !== b.cx || a.cz !== b.cz) return false
+  if (a.trimesh && b.trimesh) return sameValue(a.trimesh, b.trimesh)
+  for (let j = b.bz; j <= b.bz + b.cz; j++) {
+    for (let k = j * next.resolution + b.bx, end = k + b.cx; k <= end; k++) if (old.heights[k] !== next.heights[k]) return false
+  }
+  return true
+}
+
+/**
+ * The ground's colliders after a brush moved some of it, around the same centre (#542). Where the world
+ * is held in chunks, those whose ground did not move keep the body they have, with whatever rests on it;
+ * a world held as one heightfield has it made again.
+ */
+export function reshapeTerrainColliders(
+  world: RAPIER.World, colliders: RAPIER.Collider[], data: TerrainData, centreX: number, centreZ: number,
+): RAPIER.Collider[] {
+  const meta = chunkMetaCache.get(colliders), state = realHoleState(data)
+  const specs = state && getChunkSpecs(data, state)
+  if (!meta || !specs || meta.specs.length !== specs.length || meta.data.resolution !== data.resolution || meta.data.size !== data.size) {
+    for (const c of colliders) world.removeCollider(c, true)
+    return createTerrainColliders(world, data, centreX, centreZ)
+  }
+  const active = specs.map((spec, s) => {
+    if (sameChunk(meta.specs[s], spec, meta.data, data)) return meta.active[s]
+    for (const c of meta.active[s].values()) if (c.isValid()) world.removeCollider(c, true)
+    return new Map<number, RAPIER.Collider>()
+  })
+  const next: ChunkGridMeta = { data, specs, active }
+  syncChunkWindow(world, colliders, next, centreX, centreZ)
+  const out = active.flatMap(map => [...map.values()])
+  chunkMetaCache.set(out, next)
+  return out
+}
+
+/** `createTerrainColliders`, a piece at a time. Closed early, it takes back the colliders it had made. */
+export function* terrainColliderSteps(world: RAPIER.World, data: TerrainData, cx = 0, cz = 0, parked = false): Generator<SliceStep, RAPIER.Collider[]> {
+  const state = realHoleState(data)
+  if (!state) return [createTerrainCollider(world, data, cx, cz)]
+  const specs = getChunkSpecs(data, state)
+  yield
+  const active = specs.map(() => new Map<number, RAPIER.Collider>())
+  const out: RAPIER.Collider[] = []
+  const meta: ChunkGridMeta = { data, specs, active }
+  let whole = false
+  try {
+    yield* chunkWindowSteps(world, out, meta, cx, cz, parked)
+    whole = true
+  } finally {
+    if (!whole) for (const map of active) for (const collider of map.values()) world.removeCollider(collider, false)
+  }
+  chunkMetaCache.set(out, meta)
+  return out
 }
 
 /**

@@ -32,6 +32,9 @@ export interface ShoreBoulderProximity {
 }
 
 const roots = new WeakMap<TerrainData, SceneryOccupancy<ContactFootprint>>()
+const fanRoots = new WeakMap<TerrainData, SceneryOccupancy<ContactFootprint>>()
+const fanClearings = new WeakMap<TerrainData, SceneryOccupancy>()
+export const paddleClearings = (data: TerrainData) => fanClearings.get(data)
 const stones = new WeakMap<TerrainData, SceneryOccupancy<ContactFootprint>>()
 const shoreStones = new WeakMap<TerrainData, SceneryOccupancy<ShoreStoneFootprint>>()
 
@@ -126,9 +129,46 @@ export function prepareSierraRootContacts(data: TerrainData): void {
   roots.set(data, index)
 }
 
+/** Paddle fans can be replanted over the same terrain when detail changes. */
+export function recordPaddleContacts(data: TerrainData,
+  fans: readonly { x: number; z: number; age: number; length: number; landing: {x: number; z: number} }[],
+  runs: readonly { x: number; z: number; dx: number; dz: number; length: number }[] = []) {
+  const index = new SceneryOccupancy<ContactFootprint>(data.size)
+  const clear = new SceneryOccupancy(data.size)
+  // The buried rim of the largest Desert stone reaches .69 m. The cover
+  // already queries with a grass radius. Reserve the rest here, once,
+  // independent of whether a leaf has fallen or a rider is present.
+  const reserve = (x: number, z: number, radius: number) => clear.register({
+    x, z, radius, clearance: .72 - SceneryCatalog.grass.radius, category: 'paddle',
+  })
+  for (const { x, z, age, landing, length } of fans) {
+    index.register({ x, z, radius: .49 + .13 * age, core: .15, weight: .85, clearance: PUDDLE_REACH, category: 'root' })
+    reserve(x, z, .36)
+    // Cover the whole blade as it rolls onto the slope, including the curl.
+    reserve(landing.x, landing.z, .58 * length)
+  }
+  for (const { x, z, dx, dz, length } of runs) {
+    // Overlapping discs enclose the full 7 m strip, including a board
+    // laid across either end. Only the real roots cast contact shade.
+    const steps = Math.ceil(length / 2)
+    for (let i = 0; i <= steps; i++) {
+      const d = length * i / steps
+      reserve(x + dx * d, z + dz * d, Math.hypot(3.5, 1) + .9)
+    }
+  }
+  fanRoots.set(data, index)
+  fanClearings.set(data, clear)
+  return () => {
+    if (fanRoots.get(data) !== index) return
+    fanRoots.delete(data)
+    fanClearings.delete(data)
+  }
+}
+
 /** Paint only candidates in the camera's bucket, with the same wrap as the scenery. */
-export function shadeSierraContacts(data: TerrainData, field: PuddleField): void {
-  if (!isFreshwaterWorld(data)) return
+export function shadeSceneryContacts(data: TerrainData, field: PuddleField): void {
+  const fans = fanRoots.get(data)
+  if (!fans && !isFreshwaterWorld(data)) return
   const { centreX, centreZ } = field
   const shade = (index?: SceneryOccupancy<ContactFootprint>) => {
     for (const foot of index?.candidates(centreX, centreZ) ?? []) {
@@ -136,6 +176,7 @@ export function shadeSierraContacts(data: TerrainData, field: PuddleField): void
         foot.radius, foot.weight, foot.core)
     }
   }
+  if (fans) shade(fans)
   shade(roots.get(data))
   shade(stones.get(data))
   shade(shoreStones.get(data))

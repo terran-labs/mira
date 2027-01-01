@@ -23,8 +23,8 @@ export const TUB = {
   y: .02, halfLen: .66, halfWid: .4, square: .6,
   /** Deck height at the opening's centre, and its rise per metre toward the tail. */
   deck: .739, deckRise: .123,
-  /** Bowl bottom height; the wall falls to it as the fourth power of the way out. */
-  floor: .42,
+  /** Leave 30 mm above the bottom of the collision hull. The wall turns up beyond the heels. */
+  floor: .202,
   /**
    * The rim, a rolled edge along the opening: its crown this far above the deck plane, the
    * radius it rolls into the cabin with, and how far out and down its outer side runs to sink
@@ -88,9 +88,9 @@ export function buildInterior(detail: 0 | 1 | 2): { part: 'interior'; role: stri
   }
   // The wall, from the rim's inner foot inward. It turns fastest near its top, so the rings crowd there.
   for (let j = 0; j < m; j++) {
-    const g = (1 - j * invM) ** .45, g2 = g * g, g4 = g2 * g2
+    const g = (1 - j * invM) ** .45, rise = g ** 10.8
     const row = new Array<number>(n)
-    for (let k = 0; k < n; k++) row[k] = tub.vert(inX[k] * g, T.y + inY[k] * g, T.floor + (inTop[k] - T.floor) * g4)
+    for (let k = 0; k < n; k++) row[k] = tub.vert(inX[k] * g, T.y + inY[k] * g, T.floor + (inTop[k] - T.floor) * rise)
     rows.push(row)
   }
   for (let j = 0; j + 1 < rows.length; j++) tub.skin(rows[j], rows[j + 1])

@@ -2,7 +2,7 @@
  * Wave 33C (#151): SpaceBaseSystem lazy distant LOD1/LOD2 + mover-aware streaming Rapier colliders.
  */
 import * as THREE from 'three/webgpu'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, initPhysics } from '../../src/core/physics'
 import { SpaceBaseSystem } from '../../src/world/architecture/SpaceBaseSystem'
 import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
@@ -27,8 +27,9 @@ function collidersAt(world: RAPIER.World, x: number, y: number, z: number): RAPI
   return colliders
 }
 
+/** Which groups the base's solids belong to. It has one road surface and any number of walls and columns. */
 function membershipsAt(world: RAPIER.World, x: number, y: number, z: number): number[] {
-  return collidersAt(world, x, y, z).map(collider => collider.collisionGroups()).sort()
+  return [...new Set(collidersAt(world, x, y, z).map(collider => collider.collisionGroups() >>> 16))].sort()
 }
 
 function expectLoadedWrap(
@@ -49,7 +50,7 @@ function expectLoadedWrap(
     { x: wx + gx, y: y + corner(1), z: wz + gz }, { x: 0, y: 0, z: 0, w: 1 },
     probe, undefined, groups(GROUP_ALL, GROUP_BASE_GUARD),
   )?.handle
-  const guardHandle = collidersAt(world, x, y, z).find(c => c.collisionGroups() === groups(GROUP_BASE_GUARD, GROUP_ALL))!.handle
+  const guardHandle = collidersAt(world, x, y, z).find(c => c.collisionGroups() >>> 16 === GROUP_BASE_GUARD)!.handle
   for (const [wx, wz] of [[x + size, z], [x, z - size]]) {
     system.syncColliders(wx, wz)
     world.step()
@@ -67,7 +68,7 @@ function expectLoadedWrap(
 }
 
 function expectedLayers(guards: boolean): number[] {
-  return [groups(GROUP_TERRAIN, GROUP_ALL), ...(guards ? [groups(GROUP_BASE_GUARD, GROUP_ALL)] : [])].sort()
+  return [GROUP_TERRAIN, ...(guards ? [GROUP_BASE_GUARD] : [])].sort()
 }
 
 describe('SpaceBaseSystem lazy distant LOD1/LOD2 & mover-aware collider streaming (#151)', () => {
@@ -98,7 +99,7 @@ describe('SpaceBaseSystem lazy distant LOD1/LOD2 & mover-aware collider streamin
       const arrivalGuards = buildSpaceBaseGeometry(arrivalPlan, 1, true).collider.guards
       const arrivalLayers = expectedLayers(Boolean(arrivalGuards))
       expect(membershipsAt(world, pad.x, y, pad.z)).toEqual(arrivalLayers)
-      expect(world.colliders.len()).toBe(arrivalLayers.length)
+      expect(world.colliders.len()).toBe(collidersAt(world, pad.x, y, pad.z).length)
       expectLoadedWrap(world, system, { x: pad.x, y, z: pad.z, yaw: pad.heading }, data.size, arrivalGuards)
 
       // Arrival Court has eager LOD1/LOD2/LOD3; distant non-arrival stations have only LOD3 at boot.
@@ -239,6 +240,84 @@ describe('SpaceBaseSystem lazy distant LOD1/LOD2 & mover-aware collider streamin
       expect(membershipsAt(world, target.x, target.y, target.z)).toEqual([])
       expect(world.colliders.len()).toBe(0)
     } finally {
+      system.dispose()
+      expect(world.colliders.len()).toBe(0)
+      world.free()
+      applyPlanet('volcanic', 1)
+    }
+  })
+
+  // Made in the frame that first showed it, a base's nearer shape held a phone's picture for 165 ms (#542).
+  it('makes the shape and the solids of a base somebody drives up to in pieces, and shows neither half made', () => {
+    applyPlanet('archipelago', 4)
+    const data = generateTerrain(4, { ...currentTerrainSettings(), spaceBases: 1, arrivalCourt: 0 }), sampler = new HeightSampler(data)
+    const bases = data.spaceBases!, target = bases[0], r = target.footprintRadius
+    const scene = new THREE.Scene(), world = new RAPIER.World({ x: 0, y: -9.81, z: 0 }), camera = new THREE.PerspectiveCamera()
+    const stand = (away: number) => camera.position.set(target.x + r * 0.5 + away, target.y + 20, target.z)
+    stand(700)
+    const system = new SpaceBaseSystem(scene, world, sampler, camera, true)
+    // A fifth of a millisecond goes by at every look at the clock, so a frame's share is the same few pieces on any machine.
+    let clock = 0, look = 0.2
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => clock += look)
+    try {
+      const root = scene.getObjectByName('space-bases')!.children[0]
+      const shown = () => root.children.filter(o => o.visible && o.name.includes('-solid-lod')).map(o => +o.name.slice(-1))
+      const lods = () => root.children.filter(o => o.name.includes('-solid-lod')).map(o => +o.name.slice(-1)).sort()
+      system.update(0.016); system.syncColliders(camera.position.x, camera.position.z)
+      expect(shown()).toEqual([3])
+      const first: Record<number, number> = {}
+      for (let away = 700; away > 10; away -= 1) {
+        stand(away)
+        system.update(0.016); system.syncColliders(camera.position.x, camera.position.z)
+        const [lod, ...more] = shown()
+        expect(more).toEqual([])
+        expect(lod).toBe(system.entryLods()[0])
+        first[lod] ??= away
+        // Whatever else, nobody reaches a base that is not solid.
+        if (camera.position.x - target.x - r < 120) expect(membershipsAt(world, target.x, target.y, target.z)).not.toEqual([])
+      }
+      // At the distances of the table, not a metre later: they were ready.
+      for (const [lod, away] of [[2, 600], [1, 248], [0, 89]]) expect(Math.abs(first[lod] - away), `level ${lod}`).toBeLessThanOrEqual(1)
+      expect(lods()).toEqual([0, 1, 2, 3])
+
+      // A step of the graphics level in front of one keeps what stands until the other is there.
+      system.rebuild()
+      const again = scene.getObjectByName('space-bases')!.children[0]
+      const seen = () => again.children.filter(o => o.visible && o.name.includes('-solid-lod')).map(o => +o.name.slice(-1))
+      expect(seen()).toEqual([0])
+      system.setRenderQuality({ detail: 0.4, drawDistance: 900, quality: 1 })
+      expect(seen()).toEqual([0])
+      system.update(0.016)
+      expect(seen()).toEqual([0])
+      let waits = 0
+      while (seen()[0] !== 1 && waits < 2000) { system.update(0.016); expect(seen()).toHaveLength(1); waits++ }
+      expect(waits, 'in more than one frame').toBeGreaterThan(0)
+      expect(waits).toBeLessThan(2000)
+
+      // At a jet's pace on a slow device it is not ready. Then it is made at once, before anybody can touch it.
+      look = 3
+      stand(700); system.rebuild(); system.syncColliders(camera.position.x, camera.position.z)
+      const onTheWay: number[] = []
+      for (let away = 650; away > 0; away -= 50) {
+        stand(away)
+        system.update(0.016); system.syncColliders(camera.position.x, camera.position.z)
+        const left = camera.position.x - target.x - r, solids = membershipsAt(world, target.x, target.y, target.z).length
+        if (left <= 120) expect(solids, `${left} m off`).toBeGreaterThan(0)
+        else if (left < 260) onTheWay.push(solids)
+      }
+      expect(onTheWay).toContain(0)
+
+      // A bot at the door meets a solid one, however far off the driver is and whoever else is on the way there.
+      const reach = target.plan?.footprintRadius ?? r
+      const bot = (left: number) => ({ isValid: () => true, translation: () => ({ x: target.x + reach + left, y: target.y, z: target.z }) }) as RAPIER.RigidBody
+      for (const driver of [200, 400]) for (const [bots, there] of [[[150], false], [[150, 40], true], [[40, 150], true]] as const) {
+        stand(700); system.rebuild(); system.syncColliders(camera.position.x, camera.position.z)
+        for (let left = 700; left >= driver; left -= 50) system.syncColliders(target.x + reach + left, target.z)
+        system.syncColliders(target.x + reach + driver - 20, target.z, bots.map(bot))
+        expect(membershipsAt(world, target.x, target.y, target.z).length > 0, `the driver ${driver} m off, bots at ${bots} m`).toBe(there)
+      }
+    } finally {
+      now.mockRestore()
       system.dispose()
       expect(world.colliders.len()).toBe(0)
       world.free()

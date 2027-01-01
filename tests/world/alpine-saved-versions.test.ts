@@ -6,18 +6,20 @@
  * hanging in the air (a reload resumes the saved pose; nothing re-seats it). The relief
  * parameter exists to keep those rooms on their own landscape (shared/previewParams.ts).
  *
- * The checksums were taken from live beta source (08827a5a0, identical terrain to dfa337bf6)
- * on 18 December 2026 and matched the Canopy merge exactly. A new landscape gets a new
- * relief version; it never changes these. Those worlds had no space base, so none is built here:
- * a base grades the ground it stands on, and this holds the ground itself.
+ * The original checksums came from beta 08827a5a0. Open springs (#1386) apply to saved
+ * worlds too (#819). Relief 0 through 2 changed only around their headwaters, verified
+ * against the previous terrain outside the spring footprints. Keep checking the whole
+ * heightfield, including the new spring beds. These worlds predate space base grading.
+ * Every spring pool sits behind the start of its stream since #1383, which moved the ground of 373048 once more in
+ * relief 0 through 2, at two stream heads and nowhere else.
  */
 import { describe, expect, it } from 'vitest'
 import { generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
 import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/world/terrain/settings'
 
 const SAVED: ReadonlyArray<[seed: number, relief: number, checksum: number]> = [
-  [1, 0, 1557572333], [1, 1, 4133015459], [1, 2, 3195206103], [1, 3, 2249886394],
-  [373048, 0, 687814984], [373048, 1, 1474103828], [373048, 2, 2581963255], [373048, 3, 2519532636],
+  [1, 0, 2505327135], [1, 1, 4250658737], [1, 2, 3037282578], [1, 3, 2249886394],
+  [373048, 0, 2819804729], [373048, 1, 1908066749], [373048, 2, 890276845], [373048, 3, 2519532636],
 ]
 
 describe('Alpine worlds saved before relief 4', () => {

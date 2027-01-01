@@ -74,7 +74,7 @@ The fawn is the smallest deer and the most expensive. The cottontail, chipmunk a
 
 ## Distance
 
-- Separate versions, switched whole by distance and graphics level (owner, 4 December 2026).
+- Separate versions for each object, chosen by its own size on screen and the graphics level (owner, 4 December 2026), with a short hand-over between them (owner, 24 December 2026, #1015). Register the kind with `registerLodKind` (`src/world/lod/lodTransitions.ts`).
 - Deer change at 9 and 30 m on desktop, 6 and 18 on a phone, and stop at 110 and 60. All scale with `fauna.range`.
 - Fewer animals at low levels, never worse-looking ones.
 - No version may change colour, stance or outline enough for a player to see the switch.

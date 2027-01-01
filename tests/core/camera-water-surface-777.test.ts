@@ -1,8 +1,6 @@
 /**
- * Blocking invariants for #777 Orbit camera water-surface pitch clearance:
- * 1. Pitching the Orbit camera upward while floating on water (e.g. Hovercraft in Hover mode
- *    inside a coastal sea grotto admiring the Glow-Worm Sky ceiling, or a floating Buggy/Jet)
- *    keeps the lens cleanly above the water surface instead of dunking underwater.
+ * Orbit camera water-surface clearance (#777, #1455):
+ * 1. Floating keeps the ordinary follow camera dry until the player drags to look up.
  * 2. Hovercraft in Sub mode (`wingsOpen: true`) and genuinely submerged vehicles (e.g. Omega or
  *    Tank driving along a seabed) keep full underwater camera freedom.
  * 3. Free Roam camera keeps full underwater freedom regardless of vehicle altitude.
@@ -10,7 +8,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { Object3D, PerspectiveCamera } from 'three/webgpu'
 import { params } from '../../shared/params'
-import { ChaseCamera, allowsUnderwaterLens, type CameraVehicle } from '../../src/core/ChaseCamera'
+import { ChaseCamera, allowsUnderwaterLens, camSensitivity, type CameraVehicle } from '../../src/core/ChaseCamera'
 import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 
@@ -42,20 +40,16 @@ function seaHarness(kind: string, y: number, wingsOpen = false) {
 }
 
 describe('Orbit camera water-surface pitch clearance (#777)', () => {
-  it('keeps the Orbit lens above water when pitching up on a floating Hovercraft in Hover mode', () => {
+  it('lets the floating Hovercraft look up through water in both live and paused orbit', () => {
     const { camera, chase, terrain, object, vehicle } = seaHarness('hovercraft', 0.85, false)
     expect(allowsUnderwaterLens(terrain, object.position, vehicle, true)).toBe(false)
     chase.update(1 / 60)
-    // Pitch up +28 deg to admire a sea-grotto ceiling or sky.
-    const internal = chase as unknown as { pitch: number; shownPitch: number; lastManual: number; elapsed: number }
-    internal.pitch = (28 * Math.PI) / 180
-    internal.shownPitch = internal.pitch
-    internal.lastManual = internal.elapsed
+    expect(camera.position.y).toBeGreaterThan(0)
+    chase.look(0, -320 / camSensitivity.value)
     for (let i = 0; i < 60; i++) chase.update(1 / 60)
-    expect(camera.position.y).toBeGreaterThanOrEqual(1.15)
-    // Paused orbit upward also stays above the water surface.
-    chase.orbitWhilePaused(0, -120)
-    expect(camera.position.y).toBeGreaterThanOrEqual(1.15)
+    expect(camera.position.y).toBeLessThan(0)
+    chase.orbitWhilePaused(0, -30 / camSensitivity.value)
+    expect(camera.position.y).toBeLessThan(0)
     chase.dispose()
   })
 
@@ -85,11 +79,8 @@ describe('Orbit camera water-surface pitch clearance (#777)', () => {
     // Minor wave trough (-0.15 m) stays above the -0.35 m submersion threshold.
     expect(allowsUnderwaterLens(buggy.terrain, buggy.object.position, buggy.vehicle, true)).toBe(false)
     buggy.chase.update(1 / 60)
-    const buggyInt = buggy.chase as unknown as { pitch: number; shownPitch: number }
-    buggyInt.pitch = (30 * Math.PI) / 180
-    buggyInt.shownPitch = buggyInt.pitch
     for (let i = 0; i < 40; i++) buggy.chase.update(1 / 60)
-    expect(buggy.camera.position.y).toBeGreaterThanOrEqual(1.15)
+    expect(buggy.camera.position.y).toBeGreaterThan(0)
 
     // Switching to Roam mode lets the free camera dive underwater even when the vehicle floats.
     params.set('camera.mode', 4)

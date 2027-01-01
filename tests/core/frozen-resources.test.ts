@@ -45,11 +45,11 @@ describe('frozen production resources', () => {
     expect(createFrozenResourceResolver(root + '/').resolve('/models/buggy.glb')).toBe('/models/buggy.glb')
   })
 
-  it('covers all ten production licence anchors without changing external credits links', () => {
+  it('covers all eleven production licence anchors without changing external credits links', () => {
     const hrefs = [...creditsHtml.matchAll(/href="([^"]+)"/g)].map(match => match[1]!)
     const licences = hrefs.filter(href => href.startsWith('/brand/licenses/'))
     expect(licences.map(href => href.split('/').at(-1))).toEqual([
-      'three.txt', 'qr.txt', 'rapier.txt', 'tweakpane.txt', 'lato.txt',
+      'three.txt', 'three-gtvbao.txt', 'qr.txt', 'rapier.txt', 'tweakpane.txt', 'lato.txt',
       'roboto-apache.txt', 'roboto-notice.txt', 'barlow.txt', 'marked.txt', 'ws.txt',
     ])
     for (const href of licences) expect(frozen.resolve(href)).toBe('/v/26.11.1519' + href)

@@ -60,7 +60,7 @@ Plants bend on joints and keep their thickness. A stem that flattens as it leans
 
 ### N20. Distant trees keep their fullness
 
-Owner approved, 24 December 2026 (#1065). To make a far version, drop leaves in a fixed random order and enlarge the ones that stay, so the crown covers the same area (Pixar, 2007). It is worked out when the tree is generated and costs nothing in a frame. A tree must never go bald as you drive away. Round the crown's normals as if it were one soft mass and darken its inside, both stored in the vertices, so that it does not sparkle. Beyond the last shape, use a baked picture from many angles, as the conifers do. Small plants shrink into the ground at the limit of their range; they do not vanish.
+Owner approved, 24 December 2026 (#1065). To make a far version, drop leaves in a fixed random order and enlarge the ones that stay, so the crown covers the same area (Pixar, 2007). It is worked out when the tree is generated and costs nothing in a frame. Boughs, fronds, petals and roots are large parts and are not dropped this way: they stay in the same places at every distance (#1015). A tree must never go bald as you drive away. Round the crown's normals as if it were one soft mass and darken its inside, both stored in the vertices, so that it does not sparkle. Beyond the last shape, use a baked picture from many angles, as the conifers do. Small plants shrink into the ground at the limit of their range; they do not vanish.
 
 ### N21. Mostly familiar, partly strange
 

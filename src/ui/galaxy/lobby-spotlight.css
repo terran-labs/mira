@@ -4,9 +4,11 @@
   --spotlight-pad: clamp(16px, 4vw, 24px);
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  width: min(560px, calc(100% - 24px));
+  --side-gap: max(12px, env(safe-area-inset-left), env(safe-area-inset-right));
+  width: min(500px, calc(100% - 2 * var(--side-gap)));
+  touch-action: pan-x pan-y;
   margin: max(12px, min(15dvh, 120px), env(safe-area-inset-top)) auto auto;
-  max-height: min(76dvh, calc(100dvh - max(32px, env(safe-area-inset-top) + env(safe-area-inset-bottom))));
+  max-height: calc(100dvh - max(32px, env(safe-area-inset-top) + env(safe-area-inset-bottom)));
   padding: 0;
   overflow: hidden;
   color: var(--s3-ink);
@@ -26,11 +28,11 @@ html[data-glass-material="frost"] .mira-shell:not([data-ui-frost="off"]) #lobby-
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px 12px;
-  padding: 10px var(--spotlight-pad) 14px;
+  gap: 20px 12px;
+  padding: 18px var(--spotlight-pad) 16px;
 }
-#lobby-spotlight h2 { font: 500 13px/1.3 system-ui, sans-serif; letter-spacing: .2em; }
-#lobby-spotlight .card-close { justify-self: end; margin-inline-end: -10px; }
+#lobby-spotlight h2 { margin: 0; font: 500 13px/1.3 system-ui, sans-serif; letter-spacing: .2em; }
+#lobby-spotlight .card-close { justify-self: end; margin: -12px -10px -12px 0; }
 /* Inherit the inspector's rail and row styles without mounting a second sidebar. */
 #lobby-spotlight .spotlight-inspector {
   display: contents;
@@ -67,19 +69,27 @@ html[data-glass-material="frost"] .mira-shell:not([data-ui-frost="off"]) #lobby-
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   padding: 0 calc(var(--spotlight-pad) - 10px) 14px;
   scrollbar-width: thin;
 }
+#lobby-spotlight:not([data-guide]) .lobby-spotlight-scroll { max-height: max(56px, 76dvh - 122px); }
 #lobby-spotlight .lobby-spotlight-status { margin: 12px 10px 0; color: var(--s3-soft); font-size: 13px; }
 .lobby-spotlight-status:empty, .lobby-spotlight-refresh[hidden] { display: none; }
 .lobby-spotlight-refresh { margin: 8px 10px 0; min-height: 44px; }
 .lobby-spotlight-group { display: grid; gap: 4px; margin-block-start: 6px; }
 .lobby-spotlight-group + .lobby-spotlight-group { margin-block-start: 18px; }
-#lobby-spotlight h3 {
+#lobby-spotlight .lobby-spotlight-group h3 {
   margin: 0 10px 3px; color: var(--s3-soft); font: 500 11px/1.4 system-ui, sans-serif;
   letter-spacing: .16em; text-transform: uppercase;
 }
-#lobby-spotlight [role=row] { min-width: 0; border-radius: 12px; }
+#lobby-spotlight .lobby-spotlight-group h3 button {
+  padding: 4px 10px; margin: -4px -10px; border: 0; background: none; color: inherit;
+  font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer;
+}
+#lobby-spotlight .lobby-spotlight-group h3 button::after { content: ' ›'; }
+#lobby-spotlight .lobby-spotlight-group h3 button:hover { color: var(--s3-ink); }
+#lobby-spotlight [role=row] { min-width: 0; border-radius: 12px; transition: background-color 180ms ease; }
 #lobby-spotlight [role=row]:is(:hover, :focus-within) { background-color: rgb(255 255 255 / .06); }
 #lobby-spotlight [role=row][aria-selected=true] {
   background: linear-gradient(105deg, rgb(255 225 183 / .095), rgb(228 232 255 / .04));
@@ -170,8 +180,45 @@ html[data-focus-by="keyboard"] #lobby-spotlight .spotlight-field > :is(select, i
   letter-spacing: normal; background: transparent; border: 0; border-radius: inherit;
   box-shadow: none; text-shadow: none; cursor: pointer; overflow-wrap: anywhere;
 }
+#lobby-spotlight .spotlight-destination:is(:hover, :focus-visible) { transform: none; }
+#lobby-spotlight .spotlight-destination:disabled { color: var(--s3-dim); cursor: default; }
 #lobby-spotlight .spotlight-destination small { color: var(--s3-dim); font: 400 12px/1.35 system-ui, sans-serif; }
 #lobby-spotlight .spotlight-destination:focus-visible { outline: 2px solid var(--s3-accent-2); outline-offset: -2px; }
+#lobby-spotlight:not([data-guide="search"]) .spotlight-back,
+#lobby-spotlight:not([data-guide]) .spotlight-guide,
+#lobby-spotlight[data-guide] > header > .spotlight-inspector,
+#lobby-spotlight[data-guide] .lobby-spotlight-scroll > :not(.spotlight-guide) { display: none; }
+#lobby-spotlight .lobby-spotlight-scroll { touch-action: pan-y; }
+#lobby-spotlight .spotlight-world-finder[hidden] { display: none; }
+#lobby-spotlight .spotlight-world-finder {
+  margin: 12px 2px 2px;
+  padding-top: 10px;
+  border-top: 1px solid transparent;
+  border-image: var(--rule) 1;
+}
+#lobby-spotlight .spotlight-world-finder > h3 {
+  margin: 0 8px 8px;
+  color: var(--s3-soft);
+  font: 500 11px/1.4 system-ui, sans-serif;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+}
+#lobby-spotlight .spotlight-world-finder .finder-categories {
+  gap: 6px;
+}
+#lobby-spotlight .spotlight-destination[data-search-action="help"] {
+  display: flex; align-items: center; gap: 12px; padding-inline: 14px;
+  color: var(--s3-ink); background: rgb(255 255 255 / .055);
+  border: 1px solid var(--s3-line-quiet); border-radius: 12px;
+}
+#lobby-spotlight .spotlight-destination[data-search-action="help"]::before {
+  content: "?"; position: static; display: grid; place-items: center;
+  width: 22px; height: 22px; border-radius: 50%; border: 1px solid currentColor;
+  color: var(--s3-accent-2); background: none; opacity: 1;
+}
+#lobby-spotlight .spotlight-destination[data-search-action="help"]::after {
+  content: "›"; margin-inline-start: auto; font-size: 22px;
+}
 @media (forced-colors: active) {
   #lobby-spotlight[open], #lobby-spotlight .rail-command > input.wi-search[type=search] {
     background: Canvas; color: CanvasText; border-color: CanvasText; color-scheme: light dark;

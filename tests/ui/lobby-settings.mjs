@@ -34,7 +34,6 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
       mira.game.quality.setAuto(false)
       mira.game.quality.setLevel(3)
     })
-    await page.waitForFunction(() => Number(document.documentElement.dataset.gfx) > 0 && document.querySelector('.mira-shell').dataset.uiFrost === 'on')
     const tap = (locator) => touch ? locator.tap() : locator.click()
     const menu = page.locator('.lobby-menu-button')
     const compact = await menu.isVisible()
@@ -123,26 +122,6 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
     assert.ok(cardOrder.includes('lobby-scene'), `${mode}: advanced scene settings follow the common cards`)
     assert.match(await panel.locator('.wi-card[data-section=sound] .wi-sum').textContent(), /Music \d+% · Master \d+%/)
 
-    const panelFilters = await panel.evaluate(el => {
-      const shell = el.closest('.mira-shell'), root = document.documentElement
-      const filter = node => getComputedStyle(node).backdropFilter || getComputedStyle(node).webkitBackdropFilter
-      const normal = filter(el)
-      const nested = [...el.querySelectorAll('.wi-glass, button')].map(filter)
-      const toggle = (node, name, value) => {
-        const saved = node.getAttribute(name)
-        node.setAttribute(name, value)
-        const off = filter(el)
-        if (saved === null) node.removeAttribute(name)
-        else node.setAttribute(name, saved)
-        return off
-      }
-      return { normal, nested, lowest: toggle(root, 'data-gfx', '0'), shed: toggle(shell, 'data-ui-frost', 'off'), driveShed: toggle(root, 'data-drive-glass', 'shed') }
-    })
-    assert.match(panelFilters.normal, /blur\(/, `${mode}: Flat Settings card carries backdrop frost at full quality`)
-    assert.ok(panelFilters.nested.every(value => value === 'none'), `${mode}: Flat Settings controls carry no additional filter`)
-    assert.deepEqual([panelFilters.lowest, panelFilters.shed, panelFilters.driveShed], ['none', 'none', 'none'])
-    await page.screenshot({ path: `${out}/${mode}-flat-settings.png` })
-
     // Glass: Style and Tint, and the Liquid style's tuning in one fold, closed at first, there only
     // at Liquid. Bug caught: Liquid's sliders shown at Flat, where they do nothing, or
     // missing at Liquid (the owner, 22 November 2026).
@@ -161,10 +140,53 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
       assert.equal(await tintReset.getAttribute('aria-label'), `Reset Tint to ${expected}%`)
     }
     const checkTint = expected => page.waitForFunction(value => window.mira.params.get('hud.surfaceCoverage').value === value, expected)
-    assert.deepEqual(await choices.allTextContents(), ['Liquid', 'Flat'])
-    assert.equal(style0, 2)
-    assert.equal(await tint.inputValue(), '65')
-    await offerTintReset(65)
+    // Every style on offer can be chosen, takes effect and is then the only one marked as chosen.
+    const styles = []
+    assert.ok(await choices.count() > 1, `${mode}: more than one style on offer`)
+    for (const choice of await choices.all()) {
+      await tap(choice)
+      assert.equal(await choice.getAttribute('aria-pressed'), 'true', `${mode}: the tapped style is marked as chosen`)
+      assert.equal(await glass.locator('.glass-stops [aria-pressed=true]').count(), 1, `${mode}: one style is chosen at a time`)
+      styles.push(await page.evaluate(() => window.mira.params.get('hud.glass').value))
+    }
+    assert.equal(new Set(styles).size, styles.length, `${mode}: each style is its own ${JSON.stringify(styles)}`)
+    assert.ok(styles.includes(style0), `${mode}: the style a new player has is on offer`)
+    // From here in Flat. Its tint and Liquid's come from the game, so that retuning them is not a failure.
+    await tap(glass.getByRole('button', { name: 'Flat', exact: true }))
+    const [flatTint, liquidTint] = await page.evaluate(async () => {
+      const { defaultTint } = await import('/src/ui/glassMaterial.ts'), { GLASS_FLAT, GLASS_LIQUID } = await import('/shared/params.ts')
+      return [defaultTint(GLASS_FLAT), defaultTint(GLASS_LIQUID)]
+    })
+    await checkTint(flatTint)
+    // Flat's frost, read with everything that may shed it held at full: which level this
+    // machine settles at is not the question here.
+    const panelFilters = await panel.evaluate(el => {
+      const shell = el.closest('.mira-shell'), root = document.documentElement
+      const filter = node => getComputedStyle(node).backdropFilter || getComputedStyle(node).webkitBackdropFilter
+      const held = [[root, 'data-gfx', '2'], [root, 'data-drive-glass', 'on'], [shell, 'data-ui-frost', 'on']].map(([node, name, full]) => {
+        const saved = node.getAttribute(name)
+        node.setAttribute(name, full)
+        return () => saved === null ? node.removeAttribute(name) : node.setAttribute(name, saved)
+      })
+      const normal = filter(el)
+      const nested = [...el.querySelectorAll('.wi-glass, button')].map(filter)
+      const toggle = (node, name, value) => {
+        const saved = node.getAttribute(name)
+        node.setAttribute(name, value)
+        const off = filter(el)
+        if (saved === null) node.removeAttribute(name)
+        else node.setAttribute(name, saved)
+        return off
+      }
+      const read = { normal, nested, lowest: toggle(root, 'data-gfx', '0'), shed: toggle(shell, 'data-ui-frost', 'off'), driveShed: toggle(root, 'data-drive-glass', 'shed') }
+      for (const restore of held) restore()
+      return read
+    })
+    assert.match(panelFilters.normal, /blur\(/, `${mode}: Flat Settings card carries backdrop frost at full quality`)
+    assert.ok(panelFilters.nested.every(value => value === 'none'), `${mode}: Flat Settings controls carry no additional filter`)
+    assert.deepEqual([panelFilters.lowest, panelFilters.shed, panelFilters.driveShed], ['none', 'none', 'none'])
+    await page.screenshot({ path: `${out}/${mode}-flat-settings.png` })
+    await offerTintReset(flatTint)
     await page.waitForFunction(() => {
       const section = document.querySelector('#lobby-settings .wi-card[data-section="glass"]')
       const button = section?.querySelector('.tint-row .wi-reset-row')
@@ -173,11 +195,11 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
     })
     await page.screenshot({ path: `${out}/${mode}-flat-reset.png` })
     await tap(tintReset)
-    await checkTint(65)
-    await page.waitForFunction(() => document.querySelector('#lobby-settings .tint-row input').value === '65')
+    await checkTint(flatTint)
+    await page.waitForFunction(value => document.querySelector('#lobby-settings .tint-row input').value === String(value), flatTint)
     await page.screenshot({ path: `${out}/${mode}-flat-style.png` })
     await tap(glass.getByRole('button', { name: 'Liquid', exact: true }))
-    await checkTint(25)
+    await checkTint(liquidTint)
     const fold = glass.locator('details.lobby-liquid')
     // Lazy registration can rebuild the fold after the tint changes. Wait for the fold itself.
     await page.waitForFunction(() => window.mira.params.get('glass.thickness'), null, { timeout: 20000 })
@@ -186,9 +208,9 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
     } catch (cause) {
       throw new Error(`${mode}: Liquid settings registered, but the Liquid glass fold did not appear within 20 seconds`, { cause })
     }
-    await offerTintReset(25)
+    await offerTintReset(liquidTint)
     await tap(tintReset)
-    await checkTint(25)
+    await checkTint(liquidTint)
     assert.equal(await fold.evaluate((d) => d.open), false, `${mode}: Liquid glass starts closed`)
     await tap(fold.locator('summary'))
     const liquidIds = await page.evaluate(() => window.mira.params.all().filter((p) => ['Glass', 'Clear lens'].includes(p.def.group)).map((p) => p.def.id).sort())
@@ -202,7 +224,9 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
     assert.ok(await fold.evaluate((d) => d.closest('.lobby-liquid-wrap').hidden && d.closest('.lobby-liquid-wrap').inert), `${mode}: at Flat Liquid glass is gone`)
     // A style change (which loads Liquid's settings the first time) leaves the card open.
     assert.ok(await glass.evaluate((c) => c.classList.contains('is-open')), `${mode}: the Glass card stays open through style changes`)
-    await page.evaluate((v) => window.mira.params.set('hud.glass', v), style0); await page.waitForTimeout(400)
+    // Flat stays chosen: the reload at the end checks that it is kept.
+    const chosenStyle = await page.evaluate(() => window.mira.params.get('hud.glass').value)
+    assert.notEqual(chosenStyle, style0, `${mode}: the chosen style differs from the one a new player has`)
     await tap(glass.locator('.wi-head'))
 
     // Sound: music and master volume and mute; the world's own sounds are not here.
@@ -231,16 +255,16 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
     })
     assert.ok(whole >= 3, `${mode}: ${whole} whole rows in view`)
     await page.screenshot({ path: `${out}/${mode}-sound.png` })
-    // Mute is the standard switch: role and aria-checked agree with the setting, Space and
-    // Enter toggle it, and its label text toggles it too.
-    const muteSwitch = sound.getByRole('switch', { name: 'Mute audio' })
+    // Audio is the standard switch (ON = audible, OFF = muted): role and aria-checked reflect
+    // !audio.muted, Space and Enter toggle it, and its label text toggles it too.
+    const muteSwitch = sound.getByRole('switch', { name: 'Audio' })
     const muted = () => page.evaluate(() => window.mira.params.get('audio.muted').value)
     const wasMuted = await muted()
-    assert.equal(await muteSwitch.getAttribute('aria-checked'), String(wasMuted), `${mode}: mute aria-checked`)
+    assert.equal(await muteSwitch.getAttribute('aria-checked'), String(!wasMuted), `${mode}: audio aria-checked`)
     await muteSwitch.focus(); await page.keyboard.press('Space')
-    assert.equal(await muted(), !wasMuted, `${mode}: Space toggles`); assert.equal(await muteSwitch.getAttribute('aria-checked'), String(!wasMuted))
+    assert.equal(await muted(), !wasMuted, `${mode}: Space toggles`); assert.equal(await muteSwitch.getAttribute('aria-checked'), String(wasMuted))
     await page.keyboard.press('Enter')
-    assert.equal(await muted(), wasMuted, `${mode}: Enter toggles`); assert.equal(await muteSwitch.getAttribute('aria-checked'), String(wasMuted))
+    assert.equal(await muted(), wasMuted, `${mode}: Enter toggles`); assert.equal(await muteSwitch.getAttribute('aria-checked'), String(!wasMuted))
     if (!touch) { await sound.locator('.wi-row[data-id="audio.muted"] .wi-label').click(); assert.equal(await muted(), !wasMuted, `${mode}: the label toggles`); await page.evaluate((v) => window.mira.params.set('audio.muted', v), wasMuted) }
     assert.ok((await sound.locator('.wi-row[data-id="audio.muted"] .wi-hit').boundingBox()).height >= 44 - .5, `${mode}: the switch is a 44 px target`)
     await page.evaluate((value) => window.mira.params.set('audio.music', value), before)
@@ -275,9 +299,9 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
     await tap(graphics.locator('.wi-auto .s3-switch-text'))
     assert.equal(await autoOn(), autoBefore)
 
-    // Play: "Bots may play with me", the personal setting a room hears as you join.
+    // Play: "Bots play with me", the personal setting a room hears as you join.
     await tap(panel.locator('.wi-card[data-section=play] .wi-head'))
-    const play = panel.getByRole('switch', { name: 'Bots may play with me' })
+    const play = panel.getByRole('switch', { name: 'Bots play with me' })
     await play.waitFor({ state: 'visible' })
     const playing = () => page.evaluate(() => window.mira.params.get('bots.playWithMe').value)
     const wasPlaying = await playing()
@@ -353,6 +377,7 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
       await page.waitForFunction(() => window.mira?.params)
       assert.equal(await page.evaluate(() => mira.params.get('audio.muted').value), true)
       await waitForLobby(page)
+      assert.equal(await page.evaluate(() => mira.params.get('hud.glass').value), chosenStyle, `${mode}: the chosen style is kept after a reload`)
       await mute.waitFor({ state: 'visible' })
       assert.equal(await mute.getAttribute('aria-label'), 'Unmute sound')
     }

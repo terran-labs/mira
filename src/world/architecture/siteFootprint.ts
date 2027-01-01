@@ -1,7 +1,8 @@
 import { MAX_WORLD_VEHICLES } from '../../../shared/params'
 import { ARRIVAL_SLOT_RADIUS, slotsWithin } from '../terrain/arrivalSlots'
 import type { HeightSampler } from '../terrain/sampler'
-import { MAX_DRIVABLE_RAMP_TAN, type ArchPrimitive, type AvenueSpec, type SpaceBasePlan } from './grammar'
+import { PAD_DECK_RADIUS } from '../terrain/roadConstants'
+import { isClearOfDrivables, MAX_DRIVABLE_RAMP_TAN, type ArchPrimitive, type AvenueSpec, type SpaceBasePlan } from './grammar'
 import { gradeFitsFeatures, gradeSpares, groundFeatures, landingOn, planSiteGrade, sampleSiteGrade, withLanding, type SiteGrade } from './siteGrading'
 
 import { ribbonEdges, skybridgeCenterline } from './roadRibbon'
@@ -81,8 +82,8 @@ export function districtFootprintClear(
       case 'onion-dome':
       case 'girih-rosette':
       case 'oasis-pool': return disk(p.x, p.z, p.radius)
-      case 'minaret':
-      case 'spire': return disk(p.x, p.z, p.baseRadius * 1.5)
+      case 'minaret': return disk(p.x, p.z, p.baseRadius * 1.5)
+      case 'spire': return disk(p.x, p.z, p.orreryRadius ?? p.baseRadius * 1.5)
       case 'shard': return disk(p.x, p.z, p.width * 0.5)
       case 'plinth': return disk(p.x, p.z, p.topRadius)
       case 'sail': return disk(p.x, p.z, p.mastRadius * 2, p.y + p.foot)
@@ -135,6 +136,22 @@ type Landed = { grade: SiteGrade; spots: { x: number; z: number }[]; open: boole
 /** Whether a landing has a side with open country to face, on the ground as its base would leave it (#1119). */
 export type Opens = (height: (x: number, z: number) => number, at: { x: number; z: number }, standing: readonly Standing[]) => boolean
 export type Standing = { x: number; z: number; top: number }
+/** Solid parts that stand close together, all of them within `r` of the middle. */
+export interface StandingSquare { readonly x: number; readonly z: number; readonly r: number; readonly parts: readonly Standing[] }
+
+/** A harbour stands in thousands of parts. In squares, whatever passes a square by need not ask each part in it. */
+export function inSquares(standing: readonly Standing[], side = 12): StandingSquare[] {
+  const squares = new Map<string, Standing[]>()
+  for (const p of standing) {
+    const key = `${Math.floor(p.x / side)},${Math.floor(p.z / side)}`, square = squares.get(key)
+    if (square) square.push(p); else squares.set(key, [p])
+  }
+  // The millimetre is for rounding: a square is only ever passed by when all of its parts are.
+  return [...squares.values()].map(parts => {
+    const x = (Math.floor(parts[0].x / side) + 0.5) * side, z = (Math.floor(parts[0].z / side) + 0.5) * side
+    return { x, z, r: side * Math.SQRT1_2 + 0.001, parts }
+  })
+}
 
 /** Every solid part of a plan, with its height above the pad where it has one to drive or stand under. */
 export function standingParts(plan: SpaceBasePlan, place: (x: number, z: number) => readonly [number, number], ground: number): Standing[] {
@@ -179,12 +196,21 @@ function planLanding(
   groundFree: (x: number, z: number) => boolean, reachable: (x: number, z: number) => boolean, opens: Opens,
 ): Landed | null {
   const standing = standingParts(plan, toWorld, site.y)
+  // Flush pavement blocks no sightline, but a district can pave the very lane we
+  // would otherwise choose. Check the whole disc against the road in world space.
+  const avenues = plan.primitives.filter(p => p.kind === 'avenue').map(p => ({
+    ...p, points: p.points.map(([u, h, v]): Point => {
+      const [x, z] = toWorld(u, v)
+      return [x, h, z]
+    }),
+  }))
   let shut: Landed | null = null
   for (const setback of LANDING_SETBACKS) for (const lane of site.lanes) {
     const { dx, dz, length } = lane
     if (!reachable(lane.x + dx * (length + 8), lane.z + dz * (length + 8))) continue
     // What stands in the way is far cheaper to ask than what the ground would need.
     const at = landingOn(site, lane, setback), { x, y, z } = at
+    if (!isClearOfDrivables(x, z, PAD_DECK_RADIUS, avenues)) continue
     if (inTheWay(standing, at, dx, dz)) continue
     const grade = withLanding(sampler, site, lane, setback, groundFree)
     if (!grade) continue
@@ -198,6 +224,7 @@ function planLanding(
       if (spots.length + Math.max(0, nearSlots - i) < SPOTS_NEAR) break
       const spot = { x: x + slot.x * dz + slot.z * dx, z: z - slot.x * dx + slot.z * dz }
       if (!spots.length || (!beside.some(p => (p.x - spot.x) ** 2 + (p.z - spot.z) ** 2 < SPOT_ROOM ** 2)
+        && isClearOfDrivables(spot.x, spot.z, SPOT_ROOM, avenues)
         && groundFree(spot.x, spot.z) && standsLevel(height, spot, y))) spots.push(spot)
     }
     // One for every vehicle a world holds.
@@ -213,19 +240,31 @@ export function laneDrives(height: (x: number, z: number) => number, { x, z }: {
   const step = 2
   return [-1.2, 1.2].every(side => {
     const on = (k: number) => height(x - dx * k + dz * side, z - dz * k - dx * side)
-    for (let k = 0; k + step <= setback; k += step) if (Math.abs(on(k + step) - on(k)) > MAX_DRIVABLE_RAMP_TAN * step + 0.08) return false
+    let last = on(0)
+    for (let k = step; k <= setback; k += step) {
+      const next = on(k)
+      if (Math.abs(next - last) > MAX_DRIVABLE_RAMP_TAN * step + 0.08) return false
+      last = next
+    }
     return true
   })
 }
 
+const wheelSamples = [[3, 0], [-3, 0], [0, 3], [0, -3], [2, 2], [2, -2], [-2, 2], [-2, -2]]
 /** Whether a vehicle set down here rests as it was placed, on ground about as high as the landing. */
-function standsLevel(height: (x: number, z: number) => number, { x, z }: { x: number; z: number }, landing: number): boolean {
+export function standsLevel(height: (x: number, z: number) => number, { x, z }: { x: number; z: number }, landing: number): boolean {
   const floor = height(x, z)
   if (Math.abs(floor - landing) > 1.5) return false
   // Level where it stands, and no bump or hollow under any wheel.
   if (Math.hypot(height(x + 1, z) - floor, height(x, z + 1) - floor) > 0.1) return false
-  const under = [[3, 0], [-3, 0], [0, 3], [0, -3], [2, 2], [2, -2], [-2, 2], [-2, -2]].map(([u, v]) => height(x + u, z + v))
-  return Math.max(floor, ...under) - Math.min(floor, ...under) < 0.4
+  let low = floor, high = floor
+  for (const [u, v] of wheelSamples) {
+    const h = height(x + u, z + v)
+    low = Math.min(low, h)
+    high = Math.max(high, h)
+    if (!(high - low < 0.4)) return false
+  }
+  return true
 }
 
 /** Fit one candidate on its actual terrain. The caller may try another pose without mutating the heightfield. */

@@ -150,17 +150,32 @@ export function nightLightOnFace(up: number, toKey: number, sky: number, bounce:
   return Math.max(0, (sky + bounce) / 2 + up * (sky - bounce) / 2) + key * Math.max(0, toKey)
 }
 
+/** Linear blue light shared by Glacial hall rock, hanging crystals and frozen pools (#1606, #1555). */
+export const ICE_HALL_BASE_RGB = [0.013, 0.022, 0.035] as const
+
 /** Cool tint of the minimum (about unit luminance): moonlit rather than warm, so it never reads as a lamp. */
 export const CAVE_MIN_TINT: readonly [number, number, number] = [0.86, 0.98, 1.16]
+/**
+ * The same minimum outdoors on a moonlit night (#1844): cobalt, and as bright. The cool grey, half mixed with the
+ * ground's own colour, made Alpine's shaded mountains muddy brown under a blue sky. The owner had approved "cobalt
+ * zenith fill instead of muddy grey-brown ambient".
+ */
+export const MOONLIT_MIN_TINT: readonly [number, number, number] = [0.69, 0.985, 1.62]
+/** How much of `light.nightGroundOwnColour` that minimum keeps in moonlight. */
+export const MOONLIT_OWN_COLOUR = 0.6
+/** The open ground's minimum's tint, channel `c`, with the moon this far up. */
+export const openMinimumTint = (c: 0 | 1 | 2, moonUp: number): number => CAVE_MIN_TINT[c] + (MOONLIT_MIN_TINT[c] - CAVE_MIN_TINT[c]) * Math.max(0, Math.min(1, moonUp))
 /** Share of the facing-on minimum that rock seen edge-on gets, as radiance; edge-on is the one held to the setting. */
 export const CAVE_MIN_EDGE = 0.55
 
 /**
  * The display grade the post chain applies after the tone map (src/fx/post/looks.ts gradeFor), as a
  * grey sees it: luminance-weighted gain and shadow lift, and the S-curve's contrast. PostChain writes
- * it whenever the grade changes; with post processing off it stays at no grade.
+ * it whenever the grade changes; with post processing off it stays at no grade. `toe` is how far the curve is
+ * eased in the darkest tones now (post.shadowToe, #1080), written every frame.
  */
-export const liveGrade = { gain: 1, lift: 0, contrast: 0 }
+export interface GreyGrade { gain: number; lift: number; contrast: number; toe?: number }
+export const liveGrade = { gain: 1, lift: 0, contrast: 0, toe: 0 }
 /** The tone curve on screen, as post.toneMap numbers them: 0 ACES, 1 AgX, 2 Neutral. PostChain writes it. */
 export const liveTone = { map: 0 }
 
@@ -184,17 +199,18 @@ export function agxDisplay(exposed: number): number {
 }
 
 /** The post chain's display grade for a grey value (gain, shadow lift, S curve), as its shader does it. */
-export function gradeDisplay(v: number, g: { gain: number; lift: number; contrast: number }): number {
+export function gradeDisplay(v: number, g: GreyGrade): number {
   const safeV = Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0
   const c0 = safeV * g.gain
   const inv = 1 - c0
   const c1 = c0 + g.lift * inv * inv
   const sCurve = c1 * c1 * (3 - 2 * c1)
-  return c1 + (sCurve - c1) * g.contrast
+  const e = 1 - Math.min(1, 9 * c1 * c1)
+  return c1 + (sCurve - c1) * g.contrast * (1 - (g.toe ?? 0) * e * e)
 }
 
 /** What the screen shows for a grey radiance already times the exposure, after tone map and grade. */
-export function shownFor(exposed: number, g: { gain: number; lift: number; contrast: number }, toneMap: number): number {
+export function shownFor(exposed: number, g: GreyGrade, toneMap: number): number {
   return gradeDisplay(toneMap === 1 ? agxDisplay(exposed) : acesDisplay(exposed), g)
 }
 
@@ -205,7 +221,7 @@ export function shownFor(exposed: number, g: { gain: number; lift: number; contr
  * showed at over twice their settings (#1156). 0 when the grade's own lift already shows
  * the target, or the target is 0.
  */
-export function exposedForShown(target: number, g: { gain: number; lift: number; contrast: number }, toneMap: number): number {
+export function exposedForShown(target: number, g: GreyGrade, toneMap: number): number {
   if (!(target > 0) || shownFor(0, g, toneMap) >= target) return 0
   let lo = 0, hi = 4
   for (let i = 0; i < 40; i++) {
@@ -216,7 +232,7 @@ export function exposedForShown(target: number, g: { gain: number; lift: number;
 }
 
 /** What edge-on cave rock shows with nothing but the minimum lighting it, for the invariant test. */
-export function caveMinimumShown(minimum: number, g: { gain: number; lift: number; contrast: number } = liveGrade, toneMap = liveTone.map): number {
+export function caveMinimumShown(minimum: number, g: GreyGrade = liveGrade, toneMap = liveTone.map): number {
   return shownFor(exposedForShown(minimum, g, toneMap), g, toneMap)
 }
 
@@ -229,6 +245,22 @@ export function skyAccess(d: number, falloff: number, floor: number): number {
 }
 
 /**
+ * The sun on a surface that takes no shadow of it (#1028): cave rock on phones, everything where shadows are
+ * off. The hill cannot darken such a surface, so the sun shone through 30 m of rock. The passage distance stands
+ * in for the shadow: all of the sun to about 15 m from an opening, none from about 30 m. It must not start
+ * sooner. A mouth wears the outdoor ground for its first 7 to 12 m, that ground counts as open air, and a sun
+ * already fading there drew a hard line where the cave's own rock begins.
+ */
+export const CAVE_SUN_GONE = 0.11
+export const CAVE_SUN_FULL = 0.31
+/** The share of the sun left at sky access `access`, for surfaces without its shadow. The shader's twin. */
+export function caveSunShare(access: number): number {
+  if (!Number.isFinite(access)) return 1
+  const t = Math.min(1, Math.max(0, (access - CAVE_SUN_GONE) / (CAVE_SUN_FULL - CAVE_SUN_GONE)))
+  return t * t * (3 - 2 * t)
+}
+
+/**
  * Smooth subterranean depth-cue factor [0..1] derived from sky access: 0 in open air or directly
  * beneath a skylight shaft, rising smoothly toward 1 in deep side branches and rear chambers (#805).
  */
@@ -237,6 +269,18 @@ export function cavernDepthCue(access: number): number {
   const a = access < 0 ? 0 : access > 1 ? 1 : access
   const t = 1 - a
   return t * t * (3 - 2 * t)
+}
+
+// Metres of air in front of the entrance, excluding the covered passage.
+// At the threshold keep the rock's shadow. Across a valley let the same
+// veil of haze cross the whole hillside, including its openings.
+export const CAVE_FOG_NEAR = 15
+export const CAVE_FOG_FAR = 150
+
+/** CPU equivalent of the sky share of the air in SharedFogScaleNode (#1360). */
+export function caveFogAccess(camera: number, surface: number, ray: number, covered: number): number {
+  const t = Math.min(1, Math.max(0, (ray - covered - CAVE_FOG_NEAR) / (CAVE_FOG_FAR - CAVE_FOG_NEAR)))
+  return Math.max(surface, (1 - cavernDepthCue(camera)) * t * t * (3 - 2 * t))
 }
 
 /** Grid cell size in metres. Sky access changes over metres, and the texture is filtered. */
@@ -273,7 +317,7 @@ export interface AccessGrid {
   d: Float32Array
   /** The hill's height over each cell, relative to `baseY`. */
   roof: Float32Array
-  /** The spring vault's local crown and covered passage footprint, used only by terrain. */
+  /** Where the terrain runs inside as the floor, and the height it is inside under. Used only by terrain. */
   terrain?: { crown: Float32Array; passage: Uint8Array }
 }
 

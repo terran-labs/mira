@@ -7,23 +7,25 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && npm run check:rules",
+    "check:rules": "node tools/check-rules.mjs",
     "test": "vitest run && npm run test:tools",
     "test:tools": "node tools/run-tool-tests.mjs",
-    "test:sweeps": "MIRA_LONG_SWEEPS=1 vitest run tests/bots/island-chase.test.ts tests/core/camera-cave-lens-713.test.ts tests/vehicles2/cave-drive-through-705.test.ts tests/world/alpine-multilake-762.test.ts tests/world/cave-clear-lane-705.test.ts tests/world/massif-routes.test.ts tests/world/talus-outside-cliffs.test.ts",
+    "test:sweeps": "MIRA_LONG_SWEEPS=1 vitest run tests/bots/island-chase.test.ts tests/core/camera-cave-lens-713.test.ts tests/vehicles2/cave-drive-through-705.test.ts tests/world/alpine-multilake-762.test.ts tests/world/cave-clear-lane-705.test.ts tests/world/desert-lizards.test.ts tests/world/first-world-866.test.ts tests/world/gecko-rave-v3-1690.test.ts tests/world/homes-off-open-water-1019.test.ts tests/world/massif-routes.test.ts tests/world/meet-any-1065.test.ts tests/world/rift-landing-1097.test.ts tests/world/streams-stay-open-1325.test.ts tests/world/talus-outside-cliffs.test.ts tests/world/yeti-cave-civ-1272.test.ts tests/world/yeti-evening-1284.test.ts tests/world/yeti-rey-reunion-1794.test.ts",
     "test:cinema": "node tools/run-tool-tests.mjs --cinema",
     "server": "tsx server/dev.ts"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
     "marked": "^18.2.0",
-    "three": "^0.187.0",
+    "three": "^0.188.0",
+    "three-mesh-bvh": "0.10.1",
     "tweakpane": "^4.0.5"
   },
   "devDependencies": {
     "@tweakpane/core": "^2.0.5",
     "@types/node": "^26.6.6",
-    "@types/three": "^0.187.0",
+    "@types/three": "^0.188.0",
     "@types/ws": "^8.18.2",
     "playwright-core": "^1.65.1",
     "sharp": "0.35.5",

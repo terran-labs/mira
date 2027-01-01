@@ -1,0 +1,65 @@
+import { Mesh, PerspectiveCamera, Scene } from 'three/webgpu'
+import { expect, it } from 'vitest'
+import { createCast, reshapeCast } from '../../src/world/creatures/cast'
+import { MONK_SEALS } from '../../src/world/creatures/monkSeals'
+import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
+import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
+import { forestOccupancy } from '../../src/world/terrain/forest'
+import { changedGround, NotingSampler } from '../../src/world/terrain/groundTiles'
+import { homeGround } from './homeGround'
+import { SCULPT } from '../../src/world/terrain/sculpt'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { sharedTerrain } from '../world/sharedTerrain'
+
+it('keeps the monk seals and their trail through a distant hill, a lost beach and undo', () => {
+  const seed = 8526
+  applyPlanet('archipelago', seed, { nameSeed: 1, resetWorld: true, fresh: true })
+  snapSeaLevel()
+  const { made, shape: hill } = homeGround(sharedTerrain(seed, currentTerrainSettings()))
+  const sampler = new NotingSampler(made), scene = new Scene()
+  const game = { scene, camera: new PerspectiveCamera() } as unknown as WorldFaunaContext['game']
+  const context = (): WorldFaunaContext => {
+    const data = sampler.data, forest = forestOccupancy(data)
+    return { data, sampler, game, clear: (x,z,r) => !forest.overlaps(x,z,r), liquidHeightAt: () => -Infinity }
+  }
+  let cast = createCast(context(), [MONK_SEALS])!
+  const beach = () => scene.getObjectByName('Tropic monk seals')!.userData.fauna.beach
+  const start = beach()
+  const meshes = new Map<Mesh, Mesh['material']>()
+  scene.traverse(node => { if (node instanceof Mesh) meshes.set(node, node.material) })
+  const trail = scene.getObjectByName('Belly and flipper marks in damp sand') as Mesh
+  const positions = trail.geometry.attributes.position
+  const original = positions.array.slice()
+  function shape(x: number, z: number) {
+    const old = sampler.data
+    const data = hill([{ t: SCULPT.raise, x, z, r: 30, a: 12 }])
+    sampler.data = data
+    const change = changedGround(old, data)!
+    cast = reshapeCast(cast, context(), asked => !change.meets(asked))!
+  }
+  try {
+    shape(start.x+300, start.z)
+    expect(beach()).toBe(start)
+    shape(start.x, start.z)
+    expect(beach()).toBeUndefined()
+    expect(trail.parent!.visible).toBe(false)
+    cast.update(1)
+    const joined = createCast({ ...context(), game: { ...game, scene: new Scene() } as typeof game }, [MONK_SEALS])!
+    try {
+      const where = joined.whereabouts('monk-seals', 0)
+      expect(cast.whereabouts('monk-seals', 0)?.x).toEqual(where?.x)
+    } finally { joined.dispose() }
+    if (beach()) expect(positions.array).not.toEqual(original)
+    // Each stroke in this fixture replaces the previous one. Undo the
+    // hill at home while leaving the distant hill standing.
+    shape(start.x+300, start.z)
+    cast.update(2)
+    expect(beach()).toBe(start)
+    expect(positions.array).toEqual(original)
+    for (const [mesh, material] of meshes) {
+      expect(scene.getObjectById(mesh.id) === mesh, mesh.name).toBe(true)
+      expect(mesh.material === material, mesh.name).toBe(true)
+    }
+  } finally { cast.dispose() }
+})

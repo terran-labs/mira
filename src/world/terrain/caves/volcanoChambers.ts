@@ -14,10 +14,12 @@ import { distanceToPolylineCapped } from '../raster'
 import { HeightSampler } from '../sampler'
 import { reachableMouthFloor } from './mouthApproach'
 import { KIND_ALPINE, KIND_VOLCANIC, LOOK_ALPINE } from '../settings'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import { wrapDelta } from '../../../../shared/wrap'
+import { clearOfBase } from '../../architecture/baseFootprint'
 import {
   CAVERN_REACH, type CavernKind, type CavernPlacement,
-  besideTurnRoom, centreline, deriveOpeningParams, floorAt, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld,
+  besideTurnRoom, centreline, deriveOpeningParams, floorAt, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld, clearOfCaves
 } from './cavernShape'
 
 /** Minimum clearance from the caldera lava lake rim to any carved cavity or heightfield cell (m). */
@@ -164,23 +166,6 @@ function gridRoadDist(data: TerrainData, x: number, z: number): number {
   return data.roadDist[iz * n + ix]
 }
 
-function clearOfExisting(
-  existing: readonly CavernPlacement[],
-  cx: number,
-  cz: number,
-  clearRadius: number,
-  size: number,
-): boolean {
-  for (let i = 0; i < existing.length; i++) {
-    const ex = existing[i]
-    const minD = ex.clearRadius + clearRadius + 44
-    const dx = wrapDelta(cx, ex.centreX, size)
-    const dz = wrapDelta(cz, ex.centreZ, size)
-    if (dx * dx + dz * dz < minD * minD) return false
-  }
-  return true
-}
-
 function clearOfVolcanoHazards(
   data: TerrainData,
   x: number,
@@ -212,7 +197,7 @@ function clearOfVolcanoHazards(
   if (data.monument && !far(data.monument.x, data.monument.z, data.monument.radius + 54)) return false
   for (const a of data.architectures ?? []) if (!far(a.x, a.z, a.radius * a.scale + 54)) return false
   for (const a of data.arches ?? []) if (!far(a.x, a.z, a.halfSpan + 54)) return false
-  for (const sb of data.spaceBases ?? []) if (!far(sb.x, sb.z, Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + 50)) return false
+  for (const sb of data.spaceBases ?? []) if (!clearOfBase(sb, x, z, 50, size)) return false
   for (const cave of data.caves ?? []) if (!far(cave.x, cave.z, cave.clearRadius + 28)) return false
   return true
 }
@@ -281,6 +266,7 @@ function findSingleVolcanoChamber(
   spec: VolcanoChamberSpec,
   existing: readonly CavernPlacement[],
   avoidAngles: readonly number[],
+  viable?: (site: CavernPlacement, prior: readonly CavernPlacement[]) => boolean,
 ): CavernPlacement | null {
   const v = data.layout.volcano
   const lake = data.lava.lake
@@ -315,9 +301,8 @@ function findSingleVolcanoChamber(
   const clearRadius = (spec.length + spec.chamberLong + spec.apron) / 2 + spec.bendMag + Math.max(spec.chamberWide, spec.tunnelHalf * 1.25)
 
   const opening = deriveOpeningParams(seed, spec.kind, data.settings.look)
-  const isHotVolcano = data.settings.kind === KIND_VOLCANIC && !dry
-  // A cold world's chamber has no heat to show and no glow (#724: on Alpine its baked glow lit a
-  // whole chamber orange from nothing); on a hot world the light comes from its fissures and pool.
+  const isHotVolcano = !dry && isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'geology:volcano-chambers-hot')
+  // A cold world's chamber has no heat to show and no glow (#724, #1296 P1: Moon/Mars shape 0 are cold).
   const volcanicGlow = isHotVolcano ? (spec.kind === 'volcano-chamber' ? 1.0 : 0.85) : 0
 
   const cand: CavernPlacement = {
@@ -387,22 +372,22 @@ function findSingleVolcanoChamber(
         // Confirm inward direction actually climbs into the volcano flank.
         if (dirX * gx + dirZ * gz < 0.14) continue
 
-        // A mouth every vehicle can drive up to from the open ground in front (#720).
-        const floor = reachableMouthFloor(s, ex, ez, dirX, dirZ, g - 0.35)
-        if (floor === null) continue
-        cand.x = ex; cand.z = ez; cand.y = floor; cand.dirX = dirX; cand.dirZ = dirZ
-
         // Drivable entrance approach apron: open, dry, and <= 24 deg grade for every vehicle.
         const ap8 = s.heightAt(ex - dirX * 8, ez - dirZ * 8)
         const ap16 = s.heightAt(ex - dirX * 16, ez - dirZ * 16)
         const ap24 = s.heightAt(ex - dirX * 24, ez - dirZ * 24)
         if (ap8 < minDryH || ap16 < minDryH || ap24 < minDryH) continue
         if (ap8 > g + 1.2 || ap16 > g + 2.0) continue
-        if (Math.abs(cand.y - ap8) / 8 > MAX_VOLCANO_ENTRY_GRADE) continue
-        if (Math.abs(cand.y - ap16) / 16 > MAX_VOLCANO_ENTRY_GRADE) continue
         const sideL = s.heightAt(ex - dirZ * 10, ez + dirX * 10)
         const sideR = s.heightAt(ex + dirZ * 10, ez - dirX * 10)
         if (Math.abs(sideL - g) > 8.0 || Math.abs(sideR - g) > 8.0) continue
+
+        // Check all three wheel tracks only on dry, open approaches (#720).
+        const floor = reachableMouthFloor(s, ex, ez, dirX, dirZ, g - 0.35)
+        if (floor === null) continue
+        if (Math.abs(floor - ap8) / 8 > MAX_VOLCANO_ENTRY_GRADE) continue
+        if (Math.abs(floor - ap16) / 16 > MAX_VOLCANO_ENTRY_GRADE) continue
+        cand.x = ex; cand.z = ez; cand.y = floor; cand.dirX = dirX; cand.dirZ = dirZ
 
         for (let bi = 0; bi < bendSigns.length; bi++) {
           const bend = bendSigns[bi] * spec.bendMag
@@ -411,7 +396,7 @@ function findSingleVolcanoChamber(
           const candCX = w.x, candCZ = w.z
           if (Math.abs(candCX) > half - clearRadius - CAVERN_REACH - 8) continue
           if (Math.abs(candCZ) > half - clearRadius - CAVERN_REACH - 8) continue
-          if (!clearOfExisting(existing, candCX, candCZ, clearRadius, data.size)) continue
+          if (!clearOfCaves(data, existing, candCX, candCZ, clearRadius, 44)) continue
 
           // Verify solid rock overburden along the full lava-tube bore and vaulted back chamber.
           let ok = true
@@ -473,7 +458,6 @@ function findSingleVolcanoChamber(
           if (score >= bestScore) continue
           if (!verifyCarveSafety(data, cand, lakeX, lakeZ, minLakeClearR)) continue
           if (score < bestScore) {
-            bestScore = score
             const copy: CavernPlacement = {
               ...cand,
               ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
@@ -493,6 +477,8 @@ function findSingleVolcanoChamber(
                 break
               }
             }
+            if (viable && !viable(copy, existing)) continue
+            bestScore = score
             best = copy
           }
           break
@@ -512,6 +498,7 @@ function findSingleVolcanoChamber(
 export function findVolcanoChambers(
   data: TerrainData,
   existing: readonly CavernPlacement[],
+  viable?: (site: CavernPlacement, prior: readonly CavernPlacement[]) => boolean,
 ): CavernPlacement[] {
   const v = data.layout.volcano
   // Skip flat/small central cones that cannot house a deep vaulted flank chamber safely.
@@ -526,19 +513,17 @@ export function findVolcanoChambers(
     && data.settings.look === LOOK_ALPINE
     && (data.settings.alpineAscent ?? 0) === 1
     && (data.settings.alpineRelief ?? 0) < 4
-  const primary = (!preSierra ? findSingleVolcanoChamber(data, s, VOLCANO_CHAMBER_DEEP, all, usedAngles) : null)
-    ?? findSingleVolcanoChamber(data, s, VOLCANO_CHAMBER_PRIMARY, all, usedAngles)
-    ?? findSingleVolcanoChamber(data, s, VOLCANO_CHAMBER_COMPACT, all, usedAngles)
-    ?? findSingleVolcanoChamber(data, s, VOLCANO_CHAMBER_ISLAND, all, usedAngles)
+  const find = (spec: VolcanoChamberSpec) => findSingleVolcanoChamber(data, s, spec, all, usedAngles, viable)
+  const primary = (!preSierra ? find(VOLCANO_CHAMBER_DEEP) : null)
+    ?? find(VOLCANO_CHAMBER_PRIMARY) ?? find(VOLCANO_CHAMBER_COMPACT) ?? find(VOLCANO_CHAMBER_ISLAND)
   if (primary) {
     placed.push(primary)
     all.push(primary)
     usedAngles.push(Math.atan2(primary.z - v.z, primary.x - v.x))
   }
 
-  const secondary = (!preSierra ? findSingleVolcanoChamber(data, s, LAVA_TUBE_DEEP, all, usedAngles) : null)
-    ?? findSingleVolcanoChamber(data, s, LAVA_TUBE_PRIMARY, all, usedAngles)
-    ?? findSingleVolcanoChamber(data, s, LAVA_TUBE_COMPACT, all, usedAngles)
+  const secondary = (!preSierra ? find(LAVA_TUBE_DEEP) : null)
+    ?? find(LAVA_TUBE_PRIMARY) ?? find(LAVA_TUBE_COMPACT)
   if (secondary) {
     placed.push(secondary)
     all.push(secondary)

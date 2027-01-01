@@ -14,6 +14,7 @@
  *   node tools/bots-net-check.mjs
  */
 import './lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
+import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -89,7 +90,7 @@ try {
   await wait(1500)
   const mixed = { host: await hostKinds(a), guest: await guestKinds(b) }
   check('1. the guest sees each bot of a mixed fleet as the vehicle the host drives', mixed.host.length === 4 && new Set(mixed.host).size > 1 && JSON.stringify(mixed.host) === JSON.stringify(mixed.guest), mixed)
-  await b.screenshot({ path: '/tmp/syn3h-bots-fleet.png' })
+  await b.screenshot({ path: `${tmpdir()}/syn3h-bots-fleet.png` })
 
   // 2. The same bot slots come back as buggies (the fleet is chosen when bots are made, so
   // remove them, switch, and add them again): the guest's copies must change kind too.
@@ -169,7 +170,7 @@ try {
   proxy.kill()
 }
 const ok = results.length >= 8 && results.every(Boolean)
-console.log(ok ? 'BOTS NET CHECK OK, screenshot /tmp/syn3h-bots-fleet.png' : 'BOTS NET CHECK FAILED')
+console.log(ok ? `BOTS NET CHECK OK, screenshot ${tmpdir()}/syn3h-bots-fleet.png` : 'BOTS NET CHECK FAILED')
 process.exit(ok ? 0 : 1)
 }
 

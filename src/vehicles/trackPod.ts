@@ -5,11 +5,11 @@
  * share the pod geometry and map its material roles to their own showroom palettes.
  */
 import * as T from 'three/webgpu'
+import { stockTrackPod } from './tracks/stockTrackPod'
 import { retainVehicleGeometry } from './skins/geometryLifetime'
 
 /** Only the selected Tracks configuration needs the authored running gear. */
 export async function loadTrackPod(detail: 'full' | 'compact' = 'full'): Promise<T.Group> {
-  const { stockTrackPod } = await import('./tracks/stockTrackPod')
   return stockTrackPod(detail)
 }
 

@@ -8,6 +8,10 @@
  *                   high at night, and midday at the same moment's sky: the floor from above, from a
  *                   diver's eye, from its edge, and the sea and the sky from the surface over it. The phone page has a phone's user agent and touch, and the
  *                   run fails if the game does not take its phone profile.
+ *   lights, lights-phone  the ways to find the floor: the thread of lights past a hovercraft at rest at set
+ *                   distances by night and day, from right above, halfway down and at the stone; the map with
+ *                   the floor's mark, what Search answers and what the guide's chip says. On desktop also the
+ *                   lightest graphics level.
  *   site, site-phone  no picture: where the floor lies, how long the search took, and over one whole
  *                   day how fast each stone runs and how near stones come to each other.
  *   dive            a hovercraft at rest on the sea over the floor becomes the submarine by its own
@@ -56,7 +60,7 @@ const read = async () => {
     sea: s.params.get('world.lavaAltitude')?.value ?? 0,
     radius: s.params.get('water.skyFloorRadius')?.value,
     stones: s.skyFloor.floor.placed.map(p => ({ id: p.id, kind: p.kind, x: +p.x.toFixed(2), z: +p.z.toFixed(2), radius: +p.radius.toFixed(2), glow: +p.glow.toFixed(2), pixel: site && pixel(drawn(new V(at.x + p.x, site.y + p.radius * 0.6, at.z + p.z))) })),
-    drawn: { stones: s.skyFloor.floor.stones.reduce((sum, m) => sum + m.count, 0), chart: s.skyFloor.floor.near.count, contactCorners: s.skyFloor.floor.contact.geometry.drawRange.count, near: s.skyFloor.floor.near.visible, visible: s.skyFloor.floor.group.visible },
+    drawn: { stones: s.skyFloor.floor.stones.reduce((sum, m) => sum + m.count, 0), chart: s.skyFloor.floor.near.count, contactCorners: s.skyFloor.floor.contact.geometry.drawRange.count, near: s.skyFloor.floor.near.visible, visible: s.skyFloor.floor.group.visible, lights: s.skyFloor.floor.lights.mesh.visible ? s.skyFloor.floor.lights.mesh.geometry.instanceCount : 0 },
     sky: [...sky].map(b => ({ id: b.id, kind: b.kind, direction: b.direction.map(v => +v.toFixed(4)), pixel: pixel(new V(...b.direction).multiplyScalar(1000).add(camera.position)) })),
   }
 }
@@ -89,12 +93,12 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true, args:
 const report = { world, shots: [], dives: [] }
 let failed = false, hours = null
 
-async function open(size, vehicle) {
+async function open(size, vehicle, gfx = size === 'phone' ? 3 : 4) {
   const page = await browser.newPage(SIZES[size])
   page.faults = []
   page.on('pageerror', e => page.faults.push(`pageerror: ${e.message}`))
   page.on('console', m => { if (m.type() === 'error') page.faults.push(`console: ${m.text()}`) })
-  await page.goto(`${url}?autoplay=1&vehicle=${vehicle}&planet=${planet}&seed=${seed}&gfx=${size === 'phone' ? 3 : 4}&daydream=0&room=skyfloor-${size}-${Date.now().toString(36)}`)
+  await page.goto(`${url}?autoplay=1&vehicle=${vehicle}&planet=${planet}&seed=${seed}&gfx=${gfx}&daydream=0&room=skyfloor-${size}-${Date.now().toString(36)}`)
   await page.waitForFunction(() => window.mira?.game.tick > 10 && window.mira.shell?.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
   const profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
   if (profile !== (size === 'phone' ? 'mobile' : 'desktop')) throw new Error(`the ${size} page runs the ${profile} profile`)
@@ -330,8 +334,116 @@ async function dive() {
   await page.close()
 }
 
+/** The lights from the water and on the way down, then the map, Search and the chip, as a player meets them. */
+async function lights(size) {
+  const { page, first } = await open(size, 'hovercraft')
+  const { x, z, y } = first.site, sea = first.sea
+  const { night, day } = await findMoment(page, first.site, first.radius)
+  // Seen from the south west, so neither the stones' ring nor the frame lines up with the compass.
+  const from = d => ({ x: x - d * 0.8, z: z + d * 0.6 }), wide = size === 'phone' ? 82 : 64
+  const past = d => {
+    const eye = from(d + 9), craft = from(d)
+    // The craft stands a little to one side of the line of sight.
+    return { name: `boat-${d}m`, from: { x: eye.x, y: sea + 4.5, z: eye.z }, to: { x, y: sea - 1, z }, fov: wide, craft: { x: craft.x + 2.6, z: craft.z + 3.4 } }
+  }
+  // A place on the bed from which the ground hides the thread's foot and not the rest of it.
+  const ridge = await page.evaluate(({ x, y, z }) => {
+    const ground = (a, b) => window.mira.terrain.heightAt(a, b)
+    let best = null
+    for (let r = 24; r <= 64; r += 4) for (let k = 0; k < 48; k++) {
+      const a = k / 48 * 2 * Math.PI, fx = x + Math.cos(a) * r, fz = z + Math.sin(a) * r, fy = ground(fx, fz) + 1.2
+      let top = -Infinity // How high up the thread the ground covers.
+      for (let t = 0.05; t < 0.9; t += 0.025) top = Math.max(top, fy + (ground(fx + (x - fx) * t, fz + (z - fz) * t) - fy) / t)
+      if (top < y + 22 && (!best || top > best.top)) best = { from: { x: fx, y: fy, z: fz }, top }
+    }
+    return best && best.top > y + 1.5 ? best : null
+  }, { x, y, z })
+  console.log(`ridge ${JSON.stringify(ridge)}`)
+  const views = [
+    ...[12, 25, 40, 60, 80, 110, 140].map(past),
+    { name: 'over', from: { x: x - 3, y: sea + 6, z: z + 4 }, to: { x, y: sea - 12, z: z - 1 }, fov: wide, craft: { x: x + 9, z: z + 12 } },
+    // What stands in front must hide them: a hull, and rising ground.
+    { name: 'hull', from: { x: x - 9, y: sea + 9, z: z + 6 }, to: { x, y: sea - 3, z }, fov: wide, craft: { x: x - 1.5, z: z + 1 } },
+    ...ridge ? [{ name: 'ridge', from: ridge.from, to: { x, y: ridge.top, z }, fov: 64, craft: { x: x + 60, z } }] : [],
+    // The same place a moment before and after going under: the thread must not seem to go out.
+    { name: 'dip-over', from: { x: x - 7, y: sea + 1.8, z: z + 5 }, to: { x, y: sea - 14, z }, fov: 72, craft: { x: x + 60, z } },
+    { name: 'dip-under', from: { x: x - 7, y: sea - 1.8, z: z + 5 }, to: { x, y: sea - 14, z }, fov: 72, craft: { x: x + 60, z } },
+    { name: 'under-surface', from: { x: x - 7, y: sea - 5, z: z + 5 }, to: { x, y: sea - 22, z }, fov: 72, craft: { x: x + 60, z } },
+    { name: 'halfway', from: { x: x - 9, y: y + 30, z: z + 7 }, to: { x, y: y + 18, z }, fov: 72, craft: { x: x + 60, z } },
+    { name: 'arrive', from: { x: x - 11, y: y + 7, z: z + 8 }, to: { x, y: y + 2, z }, fov: 68, craft: { x: x + 60, z } },
+    { name: 'look-up', from: { x: x - 5, y: y + 2, z: z + 3.5 }, to: { x, y: y + 16, z }, fov: 78, craft: { x: x + 60, z } },
+  ]
+  for (const [label, hour] of [['night', night.hour], ['day', day.hour]]) {
+    if (only && ![...only].some(n => n.startsWith(`${label}-`))) continue
+    await setParam(page, 'sun.timeOfDay', hour)
+    for (const view of views) {
+      if (!wants(label, view.name, size)) continue
+      await page.evaluate(([x, y, z, yaw]) => { const s = window.mira; s.player.teleport(new s.game.camera.position.constructor(x, y, z), yaw) }, [view.craft.x, sea + 1.5, view.craft.z, -0.93])
+      await page.evaluate(pose, view)
+      await ticks(page, 300) // The craft at rest and the eye used to the dark.
+      const shot = await shoot(page, size, label, view.name)
+      if (!shot.drawn.lights) { failed = true; console.log('  the lights are not drawn') }
+    }
+  }
+  if (wants('day', 'map', size)) {
+    await page.evaluate(pose, null)
+    // Afloat on open water some way off: deep all round, so the craft lies at rest.
+    const afloat = await page.evaluate(({ x, z, sea }) => {
+      const ground = (a, b) => window.mira.terrain.heightAt(a, b)
+      for (let r = 120; r <= 260; r += 20) for (let k = 0; k < 24; k++) {
+        const a = k / 24 * 2 * Math.PI, at = { x: x + Math.cos(a) * r, z: z + Math.sin(a) * r }
+        let top = -Infinity
+        for (let j = 0; j < 12; j++) for (const d of [0, 10, 25]) top = Math.max(top, ground(at.x + Math.cos(j) * d, at.z + Math.sin(j) * d))
+        if (top < sea - 6) return at
+      }
+      return null
+    }, { x, z, sea })
+    if (!afloat) throw new Error('no open water near the floor')
+    console.log(`the map is read from ${JSON.stringify(afloat)}`)
+    await page.evaluate(([x, y, z]) => { const s = window.mira; s.player.teleport(new s.game.camera.position.constructor(x, y, z), 0.6) }, [afloat.x, sea + 1.5, afloat.z])
+    const found = await page.evaluate(() => {
+      const map = document.querySelector('.shell-minimap')
+      for (const el of [...map.querySelectorAll('*'), ...document.querySelectorAll('.guide-chip *')]) el.style.visibility = ''
+      // Said outright: what they stand in is still hidden, and they would take after it.
+      for (const el of [map, ...document.querySelectorAll('.guide-chip')]) el.style.visibility = 'visible'
+      const s = window.mira, guide = s.shell.guide, rows = {}
+      for (const words of ['sky floor', 'star map', 'whales', 'seabed', 'constellation']) rows[words] = guide.find(words).slice(0, 3).map(f => [f.name, +f.x.toFixed(1), +f.y.toFixed(1), +f.z.toFixed(1)])
+      const whales = guide.find('whales').map(f => f.name)
+      return { rows, whales: `${whales.indexOf('Sky floor') + 1} of ${whales.length}`, mark: s.terrain.landmarks().filter(l => l.kind === 'skyfloor').map(l => [l.x, l.z]), site: [s.skyFloor.site().x, s.skyFloor.site().z] }
+    })
+    console.log(`search ${JSON.stringify(found)}`)
+    if (found.mark.length !== 1 || found.mark[0].join() !== found.site.join()) { failed = true; console.log('  the map and the stone disagree') }
+    await ticks(page, 240)
+    const close = async name => { const box = await page.locator('.shell-minimap').boundingBox(); if (box) await page.screenshot({ path: `${out}/${name}-${size}.png`, clip: box }) }
+    // The floor's own mark, with nothing guiding to it.
+    await close('map-close')
+    await shoot(page, size, 'day', 'map')
+    await page.evaluate(() => { const { guide } = window.mira.shell; guide.pick(guide.find('sky floor')[0]) })
+    await ticks(page, 60)
+    const chip = () => page.evaluate(() => document.querySelector('.guide-chip')?.innerText.replace(/\s+/g, ' ').trim())
+    await close('map-close-guided')
+    await shoot(page, size, 'day', 'map-guided')
+    const afar = await chip()
+    console.log(`chip from afar: ${afar}`)
+    await page.evaluate(([x, y, z]) => { const s = window.mira; s.player.teleport(new s.game.camera.position.constructor(x, y, z), 0.6) }, [x + 4, sea + 1.5, z + 3])
+    await ticks(page, 240)
+    await shoot(page, size, 'day', 'map-over')
+    const over = await chip()
+    console.log(`chip right over it: ${over}`)
+    if (!afar || !over?.includes('below')) { failed = true; console.log('  the chip does not lead down to the floor') }
+  }
+  await page.close()
+  if (size !== 'desktop' || !wants('night', 'arrive-least', size)) return
+  const low = await open('desktop', 'hovercraft', 0)
+  await setParam(low.page, 'sun.timeOfDay', night.hour)
+  await low.page.evaluate(pose, views.find(v => v.name === 'arrive'))
+  await ticks(low.page, 300)
+  await shoot(low.page, size, 'night', 'arrive-least')
+  await low.page.close()
+}
+
 try {
-  for (const part of parts) await (part === 'dive' ? dive() : part === 'site' ? site('desktop') : part === 'site-phone' ? site('phone') : stills(part))
+  for (const part of parts) await (part === 'dive' ? dive() : part === 'lights' ? lights('desktop') : part === 'lights-phone' ? lights('phone') : part === 'site' ? site('desktop') : part === 'site-phone' ? site('phone') : stills(part))
 } catch (e) {
   failed = true
   console.log(`sky-floor-shots failed: ${e?.stack ?? e}`)

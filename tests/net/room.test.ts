@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { IDLE_RESET_MS, type Peer, Room } from '../../server/room'
+import { RoomRegistry } from '../../server/registry'
+import { worldName } from '../../src/world/worldName'
+import { IDLE_RESET_MS, LEFT_RESET_MS, type Peer, Room } from '../../server/room'
 import { REJOIN_GRACE } from '../../src/modes/params'
-import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdentity'
+import { canonicalNameSeed, canonicalSeed, randomPublicPlanet } from '../../shared/publicWorldIdentity'
 import { planetById } from '../../src/world/planetRecipes'
 import { previewFixture } from '../core/previewFixture'
 import { defineParam, params } from '../../shared/params'
-import { BOT_ID_BASE, DEFAULT_COLORS, DEFAULT_TRIM, PROTOCOL_VERSION, MAX_BOTS, MAX_ROOM_PLAYERS, MAX_EXTRA_ROOM_PARAMS, MAX_JSON_BYTES, parseJson, type ServerMessage, type WireState, decodeState, encodeState } from '../../shared/protocol'
+import { BOT_ID_BASE, DEFAULT_COLORS, DEFAULT_SKIN, DEFAULT_TRIM, PROTOCOL_VERSION, MAX_BOTS, MAX_ROOM_PLAYERS, MAX_EXTRA_ROOM_PARAMS, MAX_JSON_BYTES, parseJson, type ServerMessage, type WireState, decodeState, encodeState } from '../../shared/protocol'
 import { roomName } from '../../server/util'
 import { emptyInputLike } from './helpers'
 import { knownPlayers } from './known-players'
@@ -37,24 +39,28 @@ let clock = 0
 let room: Room
 
 describe.each([['public-archipelago', 'archipelago'], ['public-swamp#2', 'swamp']])('%s planet identity', (name, recipe) => {
-  const canonical = { ...planetById(recipe)!.values, 'world.seed': canonicalSeed(recipe), 'world.nameSeed': canonicalNameSeed(recipe) }
+  const biome = planetById(recipe)!.values
 
-  it('keeps its own terrain on first welcome, host reset, idle reset and held rejoin', () => {
+  it('keeps its biome, changes identity on idle reset and preserves the new world on rejoin', () => {
     room = new Room(name, { now: () => clock })
     const resume = 's'.repeat(32)
     const a = join('A', { 'terrain.look': 0, 'world.seed': 1, 'world.nameSeed': 0 }, { resume, largeWelcome: true, sparseWorld: true })
-    expect(knownParams(a.peer.json)).toMatchObject({ 'world.seed': canonicalSeed(recipe), 'world.nameSeed': canonicalNameSeed(recipe) })
-    expect(room.snapshot().params).toMatchObject(canonical)
+    const first = knownParams(a.peer.json)
+    const pair = { 'world.seed': first['world.seed'], 'world.nameSeed': first['world.nameSeed'] }
+    expect(first['world.nameSeed']).toBeGreaterThan(0)
+    expect(room.snapshot().params).toMatchObject({ ...biome, ...pair })
     send(a.peer, { type: 'reset' })
-    expect(a.peer.last('reset')!.params).toMatchObject(canonical)
+    expect(a.peer.last('reset')!.params).toMatchObject({ ...biome, ...pair })
     // Keep the paused socket alive until the room's own idle reset fires.
     for (let elapsed = 0; elapsed <= IDLE_RESET_MS * 2 && a.peer.last('reset')?.reason !== 'idle'; elapsed += 1000) {
       clock += 1000
       room.receive(a.peer, state([0, 1, 0], undefined, { paused: true }))
     }
-    expect(a.peer.last('reset')).toMatchObject({ reason: 'idle', params: canonical })
+    expect(a.peer.last('reset')).toMatchObject({ reason: 'idle', params: biome })
+    const idle = a.peer.last('reset')!.params
+    expect(idle).not.toMatchObject(pair)
     room.disconnect(a.peer)
-    expect(join('A', {}, { resume, largeWelcome: true }).peer.last('welcome')).toMatchObject({ id: a.id, params: canonical })
+    expect(join('A', {}, { resume, largeWelcome: true }).peer.last('welcome')).toMatchObject({ id: a.id, params: { ...biome, 'world.seed': idle['world.seed'], 'world.nameSeed': idle['world.nameSeed'] } })
   })
 
   it('repairs a persisted generic reset and preserves a deliberately edited world', () => {
@@ -62,8 +68,8 @@ describe.each([['public-archipelago', 'archipelago'], ['public-swamp#2', 'swamp'
     const saved = room.snapshot()
     saved.params = { 'world.seed': 1, 'world.nameSeed': 0, 'bots.count': 2 }
     room.restore(saved)
-    expect(room.snapshot().params).toMatchObject({ ...canonical, 'bots.count': 2 })
-    saved.params = { ...canonical, 'terrain.look': 0, 'world.seed': 123 }
+    expect(room.snapshot().params).toMatchObject({ ...biome, 'bots.count': 2, 'world.nameSeed': expect.any(Number) })
+    saved.params = { ...biome, 'terrain.look': 0, 'world.seed': 123, 'world.nameSeed': 456 }
     room.restore(saved)
     expect(room.snapshot().params).toMatchObject(saved.params)
   })
@@ -87,6 +93,58 @@ const send = (peer: Peer, msg: object) => room.receive(peer, JSON.stringify(msg)
 beforeEach(() => {
   clock = 100_000
   room = new Room('test', { now: () => clock })
+})
+
+describe.each(['alpine', 'ice', 'volcanic'] as const)('public %s planet lifetime', recipe => {
+  const address = 'public-' + recipe
+  const caps = { largeWelcome: true, alpineRelief4: true, sparseWorld: true }
+  const offer = (pair: { seed: number; nameSeed: number }) => ({
+    ...planetById(recipe)!.values, 'world.seed': pair.seed, 'world.nameSeed': pair.nameSeed,
+  })
+
+  it.each([true, false])('keeps the same world until the exact vacancy deadline (clean leave %s)', clean => {
+    const preview = randomPublicPlanet()
+    const resume = 'h'.repeat(32)
+    room = new Room(address, { now: () => clock })
+    const first = join('First', offer(preview), { ...caps, resume })
+    const identity = { 'world.seed': preview.seed, 'world.nameSeed': preview.nameSeed }
+    expect(knownParams(first.peer.json)).toMatchObject(identity)
+    const leave = (peer: FakePeer) => {
+      room.receive(peer, state([12, 35, 57]))
+      if (clean) send(peer, { type: 'leave' })
+      room.disconnect(peer)
+    }
+    leave(first.peer)
+    const stored = room.snapshot()
+    room = new Room(address, { now: () => clock })
+    room.restore(stored)
+    clock += LEFT_RESET_MS - 1
+    const back = join('First', offer({ seed: 97, nameSeed: 98 }), { ...caps, resume })
+    expect(knownParams(back.peer.json)).toMatchObject(identity)
+    if (!clean) expect(back.id).toBe(first.id)
+    leave(back.peer)
+    clock += LEFT_RESET_MS
+    const fresh = randomPublicPlanet()
+    const next = join('Next', offer(fresh), caps)
+    expect(knownParams(next.peer.json)).toMatchObject({ 'world.seed': fresh.seed, 'world.nameSeed': fresh.nameSeed })
+    expect(fresh).not.toEqual(preview)
+    expect(fresh).not.toEqual({ seed: canonicalSeed(recipe), nameSeed: canonicalNameSeed(recipe) })
+  })
+
+  it('shows the occupied world and rejects a competing preview and gravity', () => {
+    room = new Room(address, { now: () => clock })
+    const pair = { seed: 3824, nameSeed: 47323 }
+    const first = join('First', offer(pair), caps)
+    send(first.peer, { type: 'param', id: 'world.gravity', value: 4 })
+    const directory = new RoomRegistry()
+    const report = room.presence()
+    directory.report(address, report.players, clock, recipe, report.active, report.held, report.seed, room.worldNameSeed)
+    const summary = directory.publicSummary(clock, 12)
+    expect(summary.byRecipe[0].sample[0]).toMatchObject(pair)
+    expect(summary.byRecipe[0].sample[0].name).toBe(worldName(pair.nameSeed, pair.seed))
+    const second = join('Second', { ...offer({ seed: 87, nameSeed: 88 }), 'world.gravity': 2 }, caps)
+    expect(knownParams(second.peer.json)).toMatchObject({ 'world.seed': pair.seed, 'world.nameSeed': pair.nameSeed, 'world.gravity': 4 })
+  })
 })
 
 describe('Room', () => {
@@ -389,6 +447,22 @@ describe('Room identity', () => {
     // An unknown kind is rejected; jet, hovercraft and tank are real kinds now.
     send(b.peer, { type: 'profile', kind: 'submarine' })
     expect(a.peer.all('profile').length).toBe(1)
+  })
+
+  it('relays skin independently and clears a custom tone when orange is selected', () => {
+    const a = join('A', {}, { colors: ['#112233', '#445566'], trim: '#123456', skin: '#AABBCC' })
+    const b = join('B')
+    const c = join('C', {}, { skin: 'invalid', largeWelcome: true })
+    const players = c.peer.last('welcome')!.players
+    expect(players[0].skin).toBe('#aabbcc')
+    expect(players[1].skin).toBeUndefined()
+    expect(players[2].skin).toBeUndefined()
+    send(a.peer, { type: 'profile', skin: '#21bfad' })
+    expect(b.peer.last('profile')!.player).toMatchObject({ colors: ['#112233', '#445566'], trim: '#123456', skin: '#21bfad' })
+    send(a.peer, { type: 'profile', trim: '#445577' })
+    expect(b.peer.last('profile')!.player.skin).toBe('#21bfad')
+    send(a.peer, { type: 'profile', skin: DEFAULT_SKIN })
+    expect(b.peer.last('profile')!.player.skin).toBeUndefined()
   })
 
   it('carries the trim colour beside the pair, absent for gloss black and for older clients (issue 529)', () => {
@@ -763,7 +837,131 @@ describe('Room idle reset', () => {
   const parked = (p: Peer) => room.receive(p, state([0, 0, 0], [0, 0, 0], { paused: true }))
   const live = (p: Peer) => room.receive(p, state([0, 0, 0]))
 
-  it.each([false, true])('keeps the same ground for a parked player and a Sierra visitor (parked support %s)', supported => {
+  // #965, the owner on 23 December 2026: a room never resets its world while a person is still
+  // connected to it, "Never in private rooms". Paused and background tabs included.
+  it('never resets a private room under a connected player, paused or in a hidden tab, however long', () => {
+    const a = join('A', { ...planetById('desert')!.values, 'world.seed': 4242, 'world.nameSeed': 77 }, { sparseWorld: true })
+    send(a.peer, { type: 'param', id: 'world.gravity', value: 3 })
+    send(a.peer, { type: 'param', id: 'game.mode', value: 1 })
+    // An hour of heartbeats only: Escape, or a tab in the background.
+    for (let t = 0; t < 3600; t++) { clock += 1000; parked(a.peer) }
+    expect(a.peer.all('reset')).toEqual([])
+    expect(room.snapshot().params['terrain.look']).toBe(planetById('desert')!.values['terrain.look'])
+    expect(room.snapshot().params['world.seed']).toBe(4242)
+    expect(room.snapshot().params['world.gravity']).toBe(3)
+    // A visitor joins that world; they do not bring another one in over the parked player.
+    const b = join('Visitor', { 'world.gravity': 9, 'world.seed': 5 })
+    expect(knownParams(b.peer.json)['world.gravity']).toBe(3)
+    expect(knownParams(b.peer.json)['world.seed']).toBe(4242)
+    expect(a.peer.all('reset')).toEqual([])
+  })
+
+  it('keeps a private room for a paused player when an active one leaves', () => {
+    const a = join('A')
+    const b = join('B')
+    send(a.peer, { type: 'param', id: 'world.gravity', value: 3 })
+    clock += 20_000
+    parked(b.peer)
+    live(a.peer)
+    room.disconnect(a.peer)
+    // Far past both limits (15 s after an active player left, five minutes idle): B is still here.
+    for (let t = 0; t < 400; t++) { clock += 1000; parked(b.peer) }
+    expect(b.peer.all('reset')).toEqual([])
+    expect(room.snapshot().params['world.gravity']).toBe(3)
+  })
+
+  it('keeps the same ground under a parked player in a private room when a Sierra visitor joins', () => {
+    const a = join('Parked')
+    for (let elapsed = 0; elapsed < IDLE_RESET_MS * 2; elapsed += 1000) {
+      clock += 1000
+      parked(a.peer)
+    }
+    const before = room.snapshot().params['terrain.alpineRelief']
+    const b = join('Visitor', {
+      'terrain.kind': 2, 'terrain.alpineAscent': 1, 'terrain.alpineRelief': 4,
+    }, { alpineRelief4: true })
+    // The parked player is connected, so the room was never vacant and the visitor's world is not taken.
+    expect(a.peer.all('reset')).toEqual([])
+    expect(knownParams(b.peer.json)['terrain.alpineRelief']).toBe(before)
+    expect(room.snapshot().params['terrain.alpineRelief']).toBe(before)
+  })
+
+  // Bug caught (#973): alone on Alpine, a slow reload kept the mountains and the place but put
+  // gravity, sea, sky and game settings back to defaults, because the room refused the whole offer.
+  it('a returning Alpine host brings back gravity without changing the ground', () => {
+    const alpine = { 'terrain.kind': 2, 'terrain.alpineAscent': 1, 'terrain.alpineRelief': 4, 'world.seed': 4242 }
+    const a = join('A', alpine, { alpineRelief4: true, sparseWorld: true })
+    send(a.peer, { type: 'param', id: 'world.gravity', value: 3 })
+    live(a.peer)
+    // The page unloads (it says it is leaving) and takes more than the 15 s left reset to come back.
+    send(a.peer, { type: 'leave' })
+    room.disconnect(a.peer)
+    for (let t = 0; t < 20; t++) { clock += 1000; room.tick() }
+    expect(room.snapshot().params['world.gravity']).toBe(GRAVITY_DEFAULT())
+    expect(room.snapshot().params['world.seed']).toBe(4242)
+    // It offers its own settings back, on another seed and relief to show the ground is not taken.
+    const back = join('A', { ...alpine, 'world.seed': 7, 'terrain.alpineRelief': 2, 'world.gravity': 3 }, { alpineRelief4: true, sparseWorld: true })
+    expect(knownParams(back.peer.json)['world.gravity']).toBe(3)
+    expect(knownParams(back.peer.json)['world.seed']).toBe(4242)
+    expect(room.snapshot().params).toMatchObject({ 'world.gravity': 3, 'world.seed': 4242, 'terrain.alpineRelief': 4 })
+  })
+
+  it('a returning public-alpine host brings back day length, sky, weather and gravity after idle reset (#973)', () => {
+    room = new Room('public-alpine', { now: () => clock })
+    const first = join('A', { 'terrain.kind': 2, 'terrain.look': 2 }, { alpineRelief4: true, sparseWorld: true })
+    const canonical = room.snapshot().params
+    for (const [id, value] of Object.entries({
+      'world.gravity': 3, 'sun.dayLength': 1800, 'weather.cloudCoverage': 0.8,
+      'sky.exposure': 0.35, 'weather.alpineValleyMist': 0, 'bots.count': 0,
+    })) send(first.peer, { type: 'param', id, value })
+    live(first.peer)
+    send(first.peer, { type: 'leave' })
+    room.disconnect(first.peer)
+    for (let t = 0; t < 20; t++) { clock += 1000; room.tick() }
+    expect(room.snapshot().params['world.gravity']).toBe(GRAVITY_DEFAULT())
+    expect(room.snapshot().params['weather.alpineValleyMist']).toBe(1)
+
+    // Returning host sends a sparse Alpine offer: weather.alpineValleyMist=0 is omitted (default).
+    const back = join('A', {
+      'terrain.kind': 2, 'terrain.look': 2, 'terrain.alpineAscent': 1, 'terrain.alpineRelief': 4,
+      'world.seed': canonical['world.seed'], 'world.nameSeed': canonical['world.nameSeed'],
+      'world.gravity': 3, 'sun.dayLength': 1800, 'weather.cloudCoverage': 0.8, 'sky.exposure': 0.35, 'bots.count': 0,
+    }, { alpineRelief4: true, sparseWorld: true })
+    expect(knownParams(back.peer.json)).toMatchObject({
+      'world.gravity': 3, 'sun.dayLength': 1800, 'weather.cloudCoverage': 0.8,
+      'sky.exposure': 0.35, 'bots.count': 0,
+    })
+    expect(room.snapshot().params).toMatchObject({
+      'world.seed': canonical['world.seed'], 'world.nameSeed': canonical['world.nameSeed'],
+      'terrain.alpineRelief': 4, 'world.gravity': 3, 'sun.dayLength': 1800,
+      'weather.cloudCoverage': 0.8, 'sky.exposure': 0.35, 'weather.alpineValleyMist': 0, 'bots.count': 0,
+    })
+  })
+
+  // Bug caught (#995): back 20 s after a dropped connection, a player kept their seat but found
+  // the default world, because the 15 s left reset ran out inside the 30 s the seat is held.
+  it('keeps the world for a dropped player who takes their held place back', () => {
+    const resume = 'h'.repeat(32)
+    const a = join('A', { 'game.rejoin': true }, { resume })
+    send(a.peer, { type: 'param', id: 'world.gravity', value: 3 })
+    live(a.peer)
+    room.disconnect(a.peer)
+    expect(room.heldCount).toBe(1)
+    for (let t = 0; t < 20; t++) { clock += 1000; room.tick() }
+    expect(room.snapshot().params['world.gravity']).toBe(3)
+    const back = join('A', {}, { resume })
+    expect(back.id).toBe(a.id)
+    expect(knownParams(back.peer.json)['world.gravity']).toBe(3)
+    // Dropped again and not back before the hold runs out: the empty room resets as before.
+    live(back.peer)
+    room.disconnect(back.peer)
+    for (let t = 0; t < REJOIN_GRACE + 2; t++) { clock += 1000; room.tick() }
+    expect(room.heldCount).toBe(0)
+    expect(room.snapshot().params['world.gravity']).toBe(GRAVITY_DEFAULT())
+  })
+
+  it.each([false, true])('a public room keeps the same ground for a parked player and a Sierra visitor after its idle reset (parked support %s)', supported => {
+    room = new Room('lobby', { now: () => clock })
     const a = join('Parked', {}, supported ? { alpineRelief4: true } : {})
     for (let elapsed = 0; elapsed < IDLE_RESET_MS * 2 && !a.peer.last('reset'); elapsed += 1000) {
       clock += 1000
@@ -788,7 +986,27 @@ describe('Room idle reset', () => {
     expect(knownParams(join('B').peer.json)['sun.timeOfDay']).toBe(23)
   })
 
-  it('forgets a world held only by a hidden tab, and the next visitor brings theirs', () => {
+  it('forgets a private world once its hidden tab has gone, and the next visitor brings theirs', () => {
+    const a = join('A')
+    send(a.peer, { type: 'param', id: 'sun.timeOfDay', value: 23 })
+    send(a.peer, { type: 'param', id: 'world.gravity', value: 3 })
+    send(a.peer, { type: 'param', id: 'game.rejoin', value: false })
+    // A's tab is hidden for ten minutes, heartbeats only: the world stands.
+    for (let t = 0; t < 10 * 60; t++) { clock += 1000; parked(a.peer) }
+    expect(a.peer.last('reset')).toBeUndefined()
+    // The tab closes. The idle limit runs from now, not from when A last drove.
+    room.disconnect(a.peer)
+    for (let t = 0; t < 4 * 60; t++) { clock += 1000; room.tick() }
+    expect(room.snapshot().params['world.gravity']).toBe(3)
+    for (let t = 0; t < 61; t++) { clock += 1000; room.tick() }
+    expect(room.snapshot().params['world.gravity']).toBe(GRAVITY_DEFAULT())
+    // Only now does the next visitor bring their own world.
+    const b = join('B', { 'sun.timeOfDay': 12 })
+    expect(knownParams(b.peer.json)['sun.timeOfDay']).toBe(12)
+  })
+
+  it('a public room forgets a world held only by a hidden tab, and the next visitor brings theirs', () => {
+    room = new Room('lobby', { now: () => clock })
     const a = join('A')
     send(a.peer, { type: 'param', id: 'sun.timeOfDay', value: 23 })
     send(a.peer, { type: 'param', id: 'world.gravity', value: 3 })
@@ -812,7 +1030,8 @@ describe('Room idle reset', () => {
     expect(a.peer.last('reset')).toMatchObject({ reason: 'join', params: { 'sun.timeOfDay': 12 } })
   })
 
-  it('resets 15 s after the last active player leaves, but not on a quick reload', () => {
+  it('a public room resets 15 s after the last active player leaves, but not on a quick reload', () => {
+    room = new Room('public-swamp', { now: () => clock })
     const a = join('A')
     const b = join('B')
     send(a.peer, { type: 'param', id: 'world.gravity', value: 3 })
@@ -830,19 +1049,23 @@ describe('Room idle reset', () => {
     expect(b.peer.last('reset')).toBeUndefined()
     clock += 2000
     parked(b.peer)
-    expect(b.peer.last('reset')!.params['world.gravity']).toBe(GRAVITY_DEFAULT())
+    expect(b.peer.last('reset')!.params['world.gravity']).toBe(new Room('public-swamp').snapshot().params['world.gravity'])
   })
 
-  it('resets mode, scores, lock and hill with the world', () => {
+  it('resets mode, lock and hill with the world', () => {
     const a = join('A')
     send(a.peer, { type: 'param', id: 'game.mode', value: 1 })
+    send(a.peer, { type: 'param', id: 'game.rejoin', value: false })
     send(a.peer, { type: 'lock', locked: true })
-    for (let t = 0; t < 6 * 60; t++) { clock += 1000; parked(a.peer) }
-    const g = a.peer.last('reset')!.game
+    send(a.peer, { type: 'zone', zone: { x: 0, z: 0, inner: 0, outer: 20, yMin: -10, yMax: 20 } })
+    live(a.peer)
+    room.disconnect(a.peer)
+    for (let t = 0; t < 20; t++) { clock += 1000; room.tick() }
     // Back to the default, which is Explore: an idle room does not restart a game.
-    expect(g.mode).toBe(2)
-    expect(g.locked).toBe(false)
-    expect(g.koth.zone).toBeNull()
+    const snap = room.snapshot()
+    expect(snap.params['game.mode']).toBe(2)
+    expect(snap.locked).toBe(false)
+    expect(snap.zone ?? null).toBeNull()
   })
 
   it('lets the host, or anyone while unlocked, reset the world to defaults', () => {
@@ -893,13 +1116,15 @@ describe('Room idle reset', () => {
     expect(hostReset.params['bots.rescue']).toBe(true)
   })
 
-  it('a Durable Object woken tomorrow does not restore tonight\'s world', () => {
+  it('a Durable Object woken tomorrow keeps tonight\'s private world only for a socket still connected', () => {
     const a = join('A')
     send(a.peer, { type: 'param', id: 'world.gravity', value: 3 })
     live(a.peer)
     parked(a.peer)
     const snap = room.snapshot()
-    // Hibernated with a parked socket; a visitor arrives the next morning.
+    const hello = (name: string) => JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name, params: { 'world.gravity': 7 } })
+    // Hibernated with a parked socket still open; a visitor arrives the next morning and joins
+    // that player's world (#965: never reset under a connected person in a private room).
     clock += 10 * 3600_000
     const again = new Room('test', { now: () => clock })
     again.restore(snap)
@@ -907,18 +1132,16 @@ describe('Room idle reset', () => {
     again.adopt(hidden, room.info(a.peer)!)
     const late = new FakePeer()
     again.connect(late)
-    again.receive(late, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name: 'L', params: { 'world.gravity': 7 } }))
-    expect(knownParams(late.json)['world.gravity']).toBe(7)
-    expect(hidden.last('reset')).toMatchObject({ reason: 'join' })
-    // A snapshot that recent activity keeps fresh still restores.
-    const busy = new Room('test', { now: () => clock })
-    busy.restore({ ...snap, activeAt: clock - 60_000 })
-    const p2 = new FakePeer()
-    busy.adopt(p2, room.info(a.peer)!)
+    again.receive(late, hello('L'))
+    expect(knownParams(late.json)['world.gravity']).toBe(3)
+    expect(hidden.last('reset')).toBeUndefined()
+    // Nobody connected at the wake: last night's world is not restored, the visitor brings theirs.
+    const empty = new Room('test', { now: () => clock })
+    empty.restore(snap)
     const late2 = new FakePeer()
-    busy.connect(late2)
-    busy.receive(late2, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name: 'M', params: { 'world.gravity': 7 } }))
-    expect(knownParams(late2.json)['world.gravity']).toBe(3)
+    empty.connect(late2)
+    empty.receive(late2, hello('M'))
+    expect(knownParams(late2.json)['world.gravity']).toBe(7)
   })
 })
 
@@ -1737,7 +1960,33 @@ describe('Tag and KotH away/leave reassignment edge cases', () => {
     expect(b.peer.last('game')).toMatchObject({ event: 'leave', game: { it: b.id } })
   })
 
-  it('excludes lobby spectators (play=false) from holding the KotH hill immediately', () => {
+  // #944: "Bots may play with me: no" is a preference about bots. It never makes a player away.
+  it('a player who said no to bots still holds the hill and keeps the room and its world alive', () => {
+    const a = join('Shy', { 'game.mode': 1 }, { play: false })
+    send(a.peer, { type: 'param', id: 'sun.timeOfDay', value: 23 })
+    send(a.peer, { type: 'zone', zone: { x: 0, z: 0, inner: 0, outer: 20, yMin: -10, yMax: 20 } })
+    for (let i = 0; i < 3; i++) { clock += 1000; room.receive(a.peer, here()) }
+    expect(a.peer.last('game')?.game.koth.holder).toBe(a.id)
+    // Alone and driving for longer than the idle limit: the world is never reset under them.
+    for (let i = 0; i < 400; i++) { clock += 1000; room.receive(a.peer, here()) }
+    expect(a.peer.all('reset')).toEqual([])
+    expect(room.snapshot().params['sun.timeOfDay']).toBe(23)
+  })
+
+  it('a player who says no to bots while "it" in Tag keeps "it"', () => {
+    const a = join('Shy', { 'game.mode': 0 }, { play: false })
+    const b = join('B')
+    // Well past IT_ABSENT_MS (8 s), both driving: nothing takes "it" from its first holder.
+    for (let s = 0; s < 30; s++) {
+      clock += 1000
+      room.receive(a.peer, here())
+      room.receive(b.peer, here())
+    }
+    expect(b.peer.all('game').filter((m) => m.event === 'leave')).toEqual([])
+    expect(join('Probe').peer.last('welcome')!.game.it).toBe(a.id)
+  })
+
+  it('excludes a player in the lobby (race-ready, not driving) from holding the KotH hill immediately', () => {
     const a = join('LobbyHill', { 'game.mode': 1 })
     send(a.peer, { type: 'zone', zone: { x: 0, z: 0, inner: 0, outer: 20, yMin: -10, yMax: 20 } })
     clock += 1000
@@ -1746,10 +1995,15 @@ describe('Tag and KotH away/leave reassignment edge cases', () => {
     room.receive(a.peer, here())
     expect(a.peer.last('game')?.game.koth.holder).toBe(a.id)
 
-    // Player switches to lobby (play=false): next tick must clear hill holder without waiting for state expiry.
-    send(a.peer, { type: 'profile', kind: 'buggy', colors: ['#ff0000', '#00ff00'], name: 'LobbyHill', play: false })
+    // Exit world opens the lobby over a running game: the client says it is not driving, and the
+    // next tick must clear the hill holder without waiting for state expiry.
+    send(a.peer, { type: 'race-ready', driving: false })
     clock += 500
     room.tick()
     expect(a.peer.last('game')?.game.koth.holder).toBe(0)
+    // Back in the world, the hill is theirs to take again.
+    send(a.peer, { type: 'race-ready', driving: true })
+    for (let i = 0; i < 2; i++) { clock += 1000; room.receive(a.peer, here()) }
+    expect(a.peer.last('game')?.game.koth.holder).toBe(a.id)
   })
 })

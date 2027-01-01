@@ -1,12 +1,14 @@
-import { BufferGeometry, Float32BufferAttribute, type Vector3 } from 'three/webgpu'
+import { BufferAttribute, BufferGeometry, type Vector3 } from 'three/webgpu'
+import { drain, type SliceStep } from '../../core/sliced'
 import type { TerrainData } from './generate'
-import { KIND_ALPINE } from './settings'
+import { KIND_ALPINE, KIND_VOLCANIC } from './settings'
 import { smoothstep } from './noise'
 
 /** The last metre of water elevation settles into the stationary ice edge. */
 export const ICE_WAVE_BLEND = 1
 
 export function alpineIceWaveScale(line: number, level: number): number {
+  if (line === -Infinity) return 0
   return Number.isFinite(line) ? smoothstep(0, ICE_WAVE_BLEND, line - level) : 1
 }
 
@@ -15,7 +17,9 @@ export function terrainSnowHeight(data: Pick<TerrainData, 'settings' | 'layout'>
   return line >= 2 ? 1e6 : data.layout.summitHeight * line
 }
 
-export function alpineIceLine(data: Pick<TerrainData, 'settings' | 'layout'>): number {
+/** A frozen world has ice at every inland water elevation, even below sea level. */
+export function alpineIceLine(data: Pick<TerrainData, 'settings' | 'layout'>, frozen = false): number {
+  if (frozen && data.settings.kind !== KIND_VOLCANIC) return -Infinity
   return data.settings.kind === KIND_ALPINE && data.settings.alpineIceLine === 1 && data.settings.snowLine < 2
     ? terrainSnowHeight(data)
     : Infinity
@@ -29,72 +33,73 @@ type WaterParts = { ice?: BufferGeometry; water?: BufferGeometry }
  * Whole lakes and reaches keep their existing geometry and the caller retains ownership.
  */
 export function splitWaterAtIceLine(geometry: BufferGeometry, line: number): WaterParts {
+  return drain(splitWaterAtIceLineSteps(geometry, line))
+}
+
+/** Triangles of the water sorted to one side in one piece. */
+const SPLIT_PIECE = 1000
+
+/** `splitWaterAtIceLine`, a share of the triangles at a time, for a stream laid again in play (#1559). */
+export function* splitWaterAtIceLineSteps(geometry: BufferGeometry, line: number): Generator<SliceStep, WaterParts> {
+  if (line === -Infinity) return { ice: geometry }
   if (!Number.isFinite(line)) return { water: geometry }
   geometry.computeBoundingBox()
   const bounds = geometry.boundingBox!
   if (bounds.max.y < line) return { water: geometry }
   if (bounds.min.y >= line) return { ice: geometry }
-  const position = geometry.getAttribute('position')
-  const sourceIndex = geometry.getIndex()
-  const attrs = Object.entries(geometry.attributes)
-  const indexCount = sourceIndex?.count ?? position.count
-  const above = (i: number) => position.getY(i) >= line
-  const makeSide = (ice: boolean) => {
-    const vertices = new Map<number, number>()
-    const crossings = new Map<number, number>()
-    const values = attrs.map((): number[] => [])
-    const indices: number[] = []
-    let vertexCount = 0
+  const position = geometry.getAttribute('position'), sourceIndex = geometry.getIndex(), count = position.count
+  const height = new Float64Array(count)
+  for (let i = 0; i < count; i++) height[i] = position.getY(i)
+  const makeSide = function* (ice: boolean): Generator<SliceStep, BufferGeometry | undefined> {
+    // Each corner of a side is one of the water's own (`from` and `to` the same) or where the line cuts the edge between two.
+    const own = new Int32Array(count).fill(-1), crossings = new Map<number, number>()
+    const from: number[] = [], to: number[] = [], indices: number[] = []
+    const keeps = (i: number) => height[i] >= line === ice
     const add = (i: number, j: number): number => {
-      if (position.getY(i) === line) j = i
-      else if (position.getY(j) === line) i = j
-      const same = i === j
-      const a = Math.min(i, j), b = Math.max(i, j)
-      const map = same ? vertices : crossings
-      const key = same ? a : a * position.count + b
-      const previous = map.get(key)
-      if (previous !== undefined) return previous
-      const result = vertexCount++
-      map.set(key, result)
-      const t = same ? 0 : (line - position.getY(a)) / (position.getY(b) - position.getY(a))
-      for (let k = 0; k < attrs.length; k++) {
-        const [name, attr] = attrs[k]
-        for (let component = 0; component < attr.itemSize; component++) {
-          const from = attr.getComponent(a, component)
-          const to = attr.getComponent(b, component)
-          values[k].push(!same && name === 'position' && component === 1 ? line : from + (to - from) * t)
-        }
-      }
-      return result
+      if (height[i] === line) j = i
+      else if (height[j] === line) i = j
+      const a = Math.min(i, j), b = Math.max(i, j), key = a * count + b, had = a === b ? own[a] : crossings.get(key) ?? -1
+      if (had >= 0) return had
+      if (a === b) own[a] = from.length
+      else crossings.set(key, from.length)
+      to.push(b)
+      return from.push(a) - 1
     }
-    for (let i = 0; i < indexCount; i += 3) {
-      const a = sourceIndex?.getX(i) ?? i
-      const b = sourceIndex?.getX(i + 1) ?? i + 1
-      const c = sourceIndex?.getX(i + 2) ?? i + 2
+    const triangle = (a: number, b: number, c: number) => { if (a !== b && b !== c && c !== a) indices.push(a, b, c) }
+    for (let i = 0; i < (sourceIndex?.count ?? count); i += 3) {
+      if (i % (3 * SPLIT_PIECE) === 0) yield
+      const a = sourceIndex?.getX(i) ?? i, b = sourceIndex?.getX(i + 1) ?? i + 1, c = sourceIndex?.getX(i + 2) ?? i + 2
+      const kept = +keeps(a) + +keeps(b) + +keeps(c)
+      if (kept === 3) triangle(add(a, a), add(b, b), add(c, c))
+      if (kept === 0 || kept === 3) continue
       const polygon: number[] = []
-      const addEdge = (start: number, end: number) => {
-        const keep = above(start) === ice
-        if (keep) polygon.push(add(start, start))
-        if (keep !== (above(end) === ice)) polygon.push(add(start, end))
+      for (const [start, end] of [[a, b], [b, c], [c, a]]) {
+        if (keeps(start)) polygon.push(add(start, start))
+        if (keeps(start) !== keeps(end)) polygon.push(add(start, end))
       }
-      addEdge(a, b)
-      addEdge(b, c)
-      addEdge(c, a)
-      for (let j = 2; j < polygon.length; j++) {
-        const i0 = polygon[0], i1 = polygon[j - 1], i2 = polygon[j]
-        if (i0 !== i1 && i1 !== i2 && i2 !== i0) indices.push(i0, i1, i2)
-      }
+      for (let j = 2; j < polygon.length; j++) triangle(polygon[0], polygon[j - 1], polygon[j])
     }
     if (!indices.length) return undefined
     const side = new BufferGeometry()
-    for (let k = 0; k < attrs.length; k++) {
-      const [name, attr] = attrs[k]
-      side.setAttribute(name, new Float32BufferAttribute(values[k], attr.itemSize))
+    for (const [name, attr] of Object.entries(geometry.attributes)) {
+      yield
+      const size = attr.itemSize, values = new Float32Array(from.length * size)
+      // Read straight from the array where it holds the numbers as they are: a long stream has tens of thousands of corners.
+      const plain = attr instanceof BufferAttribute && !attr.normalized ? attr.array : undefined
+      const read = (i: number, k: number) => plain ? plain[i * size + k] : attr.getComponent(i, k)
+      for (let v = 0; v < from.length; v++) {
+        const a = from[v], b = to[v], t = a === b ? 0 : (line - height[a]) / (height[b] - height[a])
+        for (let k = 0; k < size; k++) {
+          const start = read(a, k)
+          values[v * size + k] = a === b ? start : name === 'position' && k === 1 ? line : start + (read(b, k) - start) * t
+        }
+      }
+      side.setAttribute(name, new BufferAttribute(values, size))
     }
     side.setIndex(indices)
     return side
   }
-  return { ice: makeSide(true), water: makeSide(false) }
+  return { ice: yield* makeSide(true), water: yield* makeSide(false) }
 }
 
 /**
@@ -105,10 +110,33 @@ export function splitWaterAtIceLine(geometry: BufferGeometry, line: number): Wat
  * clipped geometry when straddling `line`, or `null` when wholly at/above `line`.
  */
 export function liquidFallSheetAtIceLine(geometry: BufferGeometry, line: number): BufferGeometry | null {
+  if (line === -Infinity) return null
   if (!Number.isFinite(line)) return geometry
   const { ice, water } = splitWaterAtIceLine(geometry, line)
   if (ice && ice !== geometry) ice.dispose()
-  return water ?? null
+  if (!water) return null
+  // When clipped at the ice line, remap `flight` from 0 at the cut edge to 1 at the foot while
+  // keeping physical `uv.y` fall age intact so the sheet feathers smoothly out from under the ice
+  // instead of exposing a hard horizontal cut edge (#1657).
+  if (water !== geometry) {
+    const flight = water.getAttribute('flight')
+    if (flight && flight.count > 0) {
+      let minF = Infinity, maxF = -Infinity
+      for (let i = 0; i < flight.count; i++) {
+        const f = flight.getX(i)
+        if (f < minF) minF = f
+        if (f > maxF) maxF = f
+      }
+      const span = maxF - minF
+      if (minF > 1e-4 && span > 1e-4) {
+        for (let i = 0; i < flight.count; i++) {
+          flight.setX(i, Math.min(1, Math.max(0, (flight.getX(i) - minF) / span)))
+        }
+        flight.needsUpdate = true
+      }
+    }
+  }
+  return water
 }
 
 const CELL = 4
@@ -128,7 +156,17 @@ export class AlpineIceGround {
 
   clear(): void { this.cells.clear() }
 
-  add(geometry: BufferGeometry): void {
+  /** Everything `other` holds too: a lake or stream that stayed through a reshape (#542). */
+  merge(other: AlpineIceGround): this {
+    for (const [key, from] of other.cells) {
+      const cell = this.cells.get(key)
+      if (cell) cell.push(...from)
+      else this.cells.set(key, from.slice())
+    }
+    return this
+  }
+
+  add(geometry: BufferGeometry): this {
     const p = geometry.getAttribute('position')
     const index = geometry.getIndex()
     for (let i = 0; i < (index?.count ?? p.count); i += 3) {
@@ -150,6 +188,7 @@ export class AlpineIceGround {
         }
       }
     }
+    return this
   }
 
   heightAt(x: number, z: number, normal?: Vector3): number {
@@ -179,6 +218,24 @@ export class AlpineIceGround {
 
 /** Metres a stream's ice passes below a frozen lake's, so the two never share a depth. */
 export const STREAM_TUCK = 0.05
+
+/** Metres over which a spring pool's ice thins out toward its rim. */
+const POOL_THIN = 1.6
+
+/**
+ * Let a spring pool's ice thin to nothing at the rim of its disc, over the stream's own ice, which runs on under it to
+ * the pool's middle: the two are one sheet with no line across it (#1383). `edge` is the stream ice's clearance from
+ * its bank, read against the distance from its middle (`uv.x`), which on a pool is a place in the world.
+ */
+export function thinPoolIce(ice: BufferGeometry): void {
+  const p = ice.getAttribute('position'), uv = ice.getAttribute('uv'), edge = ice.getAttribute('edge')
+  // buildStillSurface stores the centre first and the outer ring last.
+  const x = p.getX(0), z = p.getZ(0), radius = Math.hypot(p.getX(p.count - 1) - x, p.getZ(p.count - 1) - z)
+  for (let i = 0; i < p.count; i++) {
+    const share = Math.min(0.98, Math.max(0, (radius - Math.hypot(p.getX(i) - x, p.getZ(i) - z)) / POOL_THIN))
+    edge.setX(i, 1.25 + Math.max(0.4, Math.abs(uv.getX(i))) * share / (1 - share))
+  }
+}
 
 /**
  * End a frozen stream at the lakes it runs out of and into (#829). Its ribbon is carried on over

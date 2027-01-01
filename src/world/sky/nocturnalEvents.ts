@@ -18,9 +18,10 @@
  * follow the general atmosphere rule safely for legacy bookmarks.
  */
 import { auroraNoise } from './auroraNoise'
-import { cyclePhaseFromSolarHour, solarHourFromCyclePhase } from './dayCycle'
+import { currentDeclination, cyclePhaseFromSolarHour, solarHourFromCyclePhase } from './dayCycle'
 import { sunNightShare } from './dayParams'
-import { smoothstep, wrapHour } from './skyMath'
+import { sunTilt } from './skyParams'
+import { clamp, daylightWindow, smoothstep, wrapHour } from './skyMath'
 import {
   skyNightAuroraChance,
   skyNightAuroraSurge,
@@ -107,13 +108,17 @@ export function nocturnalNightIndex(
 }
 
 /**
- * C1-smooth overlapping envelopes for the two nocturnal acts across solar night (18:00 to 06:00).
- * Daytime hours [06:00, 18:00] return exact 0 on both acts; midnight (23:59 -> 00:01) is
- * strictly continuous in the middle of Act 2.
+ * C1-smooth overlapping envelopes for the two nocturnal acts across the actual geometric night
+ * `[sunsetHour, 24) U [0, sunriseHour)` (#1335). When omitted, `sunriseHour` and `sunsetHour`
+ * come from the current spherical daylight window (`daylightWindow(sunTilt.value, currentDeclination())`).
+ * Sunlit daytime hours `[sunriseHour, sunsetHour)` return exact 0 on both acts; midnight
+ * (23:59 -> 00:01) is strictly continuous at the center (`t = 0.5`) of Act 2.
  */
 export function nocturnalActWeights(
   hour: number,
   out: NocturnalActWeights = { nightProgress: -1, act1: 0, act2: 0 },
+  sunriseHour?: number,
+  sunsetHour?: number,
 ): NocturnalActWeights {
   if (!Number.isFinite(hour)) {
     out.nightProgress = -1
@@ -121,20 +126,30 @@ export function nocturnalActWeights(
     out.act2 = 0
     return out
   }
+  let rise = sunriseHour
+  let set = sunsetHour
+  if (rise === undefined || set === undefined || !Number.isFinite(rise) || !Number.isFinite(set)) {
+    const win = daylightWindow(sunTilt.value, currentDeclination())
+    rise = win.sunrise
+    set = win.sunset
+  }
+  rise = clamp(rise, 0, 12)
+  set = clamp(set, 12, 24)
+  const nightSpan = (24 - set) + rise
   const h = wrapHour(hour)
-  // Solar night is [18, 24) U [0, 6); map continuously to t in [0, 1).
-  if (h >= 6 && h < 18) {
+  // Polar day (sun never sets) or sunlit daytime [rise, set): strictly neutral.
+  if (nightSpan <= 1e-6 || (h >= rise && h < set)) {
     out.nightProgress = -1
     out.act1 = 0
     out.act2 = 0
     return out
   }
-  const nightHours = h >= 18 ? h - 18 : h + 6
-  const t = nightHours / 12
+  const nightHours = h >= set ? h - set : (24 - set) + h
+  const t = clamp(nightHours / nightSpan, 0, 1)
   out.nightProgress = t
-  // Act 1 (Dusk Settle): rises 18:15..19:30, fades 20:30..22:00.
+  // Act 1 (Dusk Settle): rises right after sunset, fades as deep night settles.
   out.act1 = smoothstep(0.02, 0.125, t) * (1 - smoothstep(0.21, 0.33, t))
-  // Act 2 (Deep Night Feature): rises 20:25..22:20, plateaus across midnight, fades 01:40..03:35.
+  // Act 2 (Deep Night Feature): rises into full dark, plateaus across midnight (t = 0.5), fades before dawn twilight.
   out.act2 = smoothstep(0.20, 0.36, t) * (1 - smoothstep(0.64, 0.80, t))
   return out
 }
@@ -194,6 +209,8 @@ export function evaluateNocturnalStage(
   airVis: number,
   out: NocturnalStage = createNocturnalStage(),
   auroraAllowed = true,
+  sunriseHour?: number,
+  sunsetHour?: number,
 ): NocturnalStage {
   const safeAir = Number.isFinite(airVis) ? Math.max(0, Math.min(1, airVis)) : 0
   const safeLook = Number.isFinite(lookIdx) ? Math.round(lookIdx) : 0
@@ -213,7 +230,7 @@ export function evaluateNocturnalStage(
     return out
   }
 
-  nocturnalActWeights(hour, out)
+  nocturnalActWeights(hour, out, sunriseHour, sunsetHour)
   if (out.nightProgress < 0) {
     out.event = 'calm'
     out.act = 0

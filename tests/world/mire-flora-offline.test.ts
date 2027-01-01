@@ -8,6 +8,7 @@ vi.mock('../../src/world/terrain/mireFlora/grove', () => {
   loadAttempts++
   if (shouldFail) throw new TypeError('Failed to fetch dynamically imported module: grove')
   return {
+    prepareGrove: function* () { return null },
     createGrove: () => ({
       floraSprings: [],
       springPlantCount: 0,
@@ -42,7 +43,6 @@ describe('MireFlora offline dynamic import resilience', () => {
         { position: { x: 0, y: 0, z: 0 } } as never,
         () => true,
         () => [],
-        () => 0,
         () => 0,
         () => 1,
       )

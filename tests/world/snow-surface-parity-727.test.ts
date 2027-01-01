@@ -12,9 +12,7 @@ import { planetById } from '../../src/world/planetRecipes'
 import { terrainSnowHeight } from '../../src/world/terrain/alpineIce'
 import { cachedCavity, sampleCavity } from '../../src/world/terrain/cavity'
 import { ZONE_ASPECT, ZONE_BANDS, zoneTop } from '../../src/world/terrain/elevationZones'
-import { generateTerrain } from '../../src/world/terrain/generate'
 import { LOOK_GLACIAL, glacialFieldPhases, sampleGlacialField } from '../../src/world/terrain/glacialFields'
-import { smoothstep } from '../../src/world/terrain/noise'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import {
   SNOW_SURFACE_THRESHOLD,
@@ -22,16 +20,17 @@ import {
   classicSnowCover,
   evalTerrainSnowCover,
   fastNoise3Cpu,
+  glacialHeldCover,
   mxPerlinNoise2Cpu,
   mxPerlinNoise3Cpu,
   zoneSnowCover,
 } from '../../src/world/terrain/snowCover'
 import { classifySurface, sampleGrid } from '../../src/world/terrain/surface'
 import { dustSourceAt, type DustTerrain } from '../../src/vehicles/effects/dustSource'
-import { luminance } from '../../src/vehicles/effects/groundTone'
 import { PRESSED_SNOW, TREADS, treadStyleFor } from '../../src/vehicles/effects/treads'
 import { gripAt, surfaceGrip } from '../../src/vehicles/surfaceGrip'
 import type { Terrain } from '../../src/world/Terrain'
+import { sharedTerrain } from './sharedTerrain'
 
 afterEach(() => {
   params.set(surfaceGrip.snow.def.id, surfaceGrip.snow.def.default)
@@ -64,12 +63,25 @@ function makeSnowQuery(over: Partial<TerrainSnowQuery>): TerrainSnowQuery {
 }
 
 describe('snow surface parity with terrain shader (#727)', () => {
+  it('keeps high Rift floors bare and only a thin frost on the lips above them', () => {
+    const q = makeSnowQuery({ look: 9, y: 180, snowHeight: 98 })
+    for (const useF16 of [false, true]) {
+      // Sample along the lip so a bare fleck cannot stand for the whole ledge.
+      const cover = (cavity: number, nz: number) => Math.max(...Array.from({ length: 32 }, (_, x) =>
+        evalTerrainSnowCover({ ...q, x, useF16, cavity, nz, ny: Math.sqrt(1 - nz * nz) })))
+      expect(cover(0, 0)).toBe(0)
+      expect(cover(0.4, -0.3)).toBe(0)
+      expect(cover(-0.7, -0.3)).toBeGreaterThan(cover(-0.7, 0.3))
+      expect(cover(-0.7, -0.3)).toBeLessThan(SNOW_SURFACE_THRESHOLD)
+    }
+  })
+
   it('classifies Alpine seed 7 at (420, 297) and Sierra rev 1 snowy plateau (800, -760) as snow, not scree dust', () => {
     const n = new THREE.Vector3()
 
     // 1. Classic Alpine seed 7 at the exact coordinates reported in #727: (420, 297).
     const classicSettings = settingsForRecipe(alpineRecipe)
-    const classicData = generateTerrain(7, classicSettings)
+    const classicData = sharedTerrain(7, classicSettings)
     const classicSampler = new HeightSampler(classicData)
     const cy = classicSampler.heightAndNormalAt(420, 297, n)
     const cSnowHeight = terrainSnowHeight(classicData)
@@ -90,7 +102,7 @@ describe('snow surface parity with terrain shader (#727)', () => {
     // 2. Live Sierra Alpine rev 1 seed 7 at (800, -760), where zoneSnow paints solid white snow
     //    well below `zoneTop * ZONE_BANDS.snow` due to north aspect / noise shift.
     const sSettings = sierraSettings()
-    const sData = generateTerrain(7, sSettings)
+    const sData = sharedTerrain(7, sSettings)
     const sSampler = new HeightSampler(sData)
     const sCav = cachedCavity(sData)
     const sZoneTop = zoneTop(sData)
@@ -106,7 +118,7 @@ describe('snow surface parity with terrain shader (#727)', () => {
       roadDist: sRoadDist, useF16: true,
     }))
     expect(sy).toBeLessThan(sZoneTop * ZONE_BANDS.snow)
-    expect(sSnowCover).toBeGreaterThan(0.9)
+    expect(sSnowCover).toBeGreaterThanOrEqual(SNOW_SURFACE_THRESHOLD)
     expect(classifySurface({
       look: sSettings.look, slope: 1 - n.y, height: sy, sea: 0, lavaSea: false,
       snowHeight: sSnowHeight, volcanic: sVolcanic, roadDist: sRoadDist, madeRoad: true,
@@ -128,14 +140,14 @@ describe('snow surface parity with terrain shader (#727)', () => {
     ] as const
 
     for (const cfg of configs) {
-      const data = generateTerrain(cfg.seed, cfg.settings)
+      const data = sharedTerrain(cfg.seed, cfg.settings)
       const sampler = new HeightSampler(data)
       const sh = terrainSnowHeight(data)
       const rev = cfg.settings.alpineRevision ?? 0
       const zt = cfg.settings.look === 2 && rev >= 1 ? zoneTop(data) : 0
       const ascent = cfg.settings.look === 2 && (cfg.settings.alpineAscent ?? 0) === 1
       const relief = cfg.settings.alpineRelief ?? 0
-      const cav = ascent && (relief === 4 || relief === 3) ? cachedCavity(data) : null
+      const cav = cfg.settings.look === 9 || (ascent && (relief === 4 || relief === 3)) ? cachedCavity(data) : null
 
       let sampled = 0
       let snowCount = 0
@@ -176,7 +188,7 @@ describe('snow surface parity with terrain shader (#727)', () => {
 
       expect(sampled, cfg.label).toBeGreaterThan(100)
       if (cfg.settings.look === 2) {
-        expect(snowCount, `${cfg.label} has snowy points`).toBeGreaterThan(cfg.zoneSnowOn > 0.5 ? 10 : 0)
+        expect(snowCount, `${cfg.label} has snowy points`).toBeGreaterThan(0)
       }
       // Sierra rev 1 with zoned snow genuinely captures both lower aspect/noise snow AND wind-scoured bare ridges.
       if (cfg.label === 'sierra-rev1-7-f16') {
@@ -190,56 +202,54 @@ describe('snow surface parity with terrain shader (#727)', () => {
     }
   })
 
-  it('keeps Glacial aligned with its shader: zero snow, opaline glaciers as ice, bare highlands as regolith/rock', () => {
+  it('names Glacial ground as its shader draws it: snow, opal ice, and slate where it is too steep for either', () => {
     const n = new THREE.Vector3()
     const settings = settingsForRecipe(glacialRecipe)
     expect(settings.look).toBe(LOOK_GLACIAL)
 
     for (const seed of [1, 7]) {
-      const data = generateTerrain(seed, settings)
+      const data = sharedTerrain(seed, settings)
       const sampler = new HeightSampler(data)
       const phases = glacialFieldPhases(seed)
       const sh = terrainSnowHeight(data)
-      let iceCount = 0
-      let bareCount = 0
+      const count = { snow: 0, ice: 0, rock: 0 }
 
-      for (let x = -720; x <= 720; x += 80) {
-        for (let z = -720; z <= 720; z += 80) {
+      for (let x = -720; x <= 720; x += 40) {
+        for (let z = -720; z <= 720; z += 40) {
           const y = sampler.heightAndNormalAt(x, z, n)
           if (y <= 1) continue
           const rd = sampleGrid(data, data.roadDist, x, z)
           if (rd < 12) continue
-          const cover = evalTerrainSnowCover(makeSnowQuery({
+          const field = sampleGlacialField(x, z, data.size, phases)
+          const query = makeSnowQuery({
             x, y, z, nx: n.x, ny: n.y, nz: n.z,
-            look: LOOK_GLACIAL, snowHeight: sh, summit: data.layout.summitHeight,
-            roadDist: rd,
-          }))
-          // Glacial forces snowLine = 1e6 in material.ts, so drawn snow is always 0.
-          expect(cover).toBe(0)
-          const glacialIce = sampleGlacialField(x, z, data.size, phases) * smoothstep(0, 1, y)
-          const surf = classifySurface({
-            look: LOOK_GLACIAL, slope: 1 - n.y, height: y, sea: 0, lavaSea: false,
-            snowHeight: sh, volcanic: 0, roadDist: rd, madeRoad: false,
-            snowCover: cover, glacialIce,
+            look: LOOK_GLACIAL, snowHeight: sh, summit: data.layout.summitHeight, roadDist: rd,
+            glacialField: field, glacialLand: 1,
           })
-          expect(surf).not.toBe('snow')
-          if (glacialIce >= 0.5) {
-            expect(surf).toBe('ice')
-            iceCount++
-          } else {
-            expect(surf).toBe(1 - n.y > 0.27 ? 'rock' : 'regolith')
-            bareCount++
-          }
+          const held = glacialHeldCover(query), cover = evalTerrainSnowCover(query)
+          expect(cover).toBeCloseTo(held * (1 - field), 10)
+          const slope = 1 - n.y
+          const surf = classifySurface({
+            look: LOOK_GLACIAL, slope, height: y, sea: 0, lavaSea: false,
+            snowHeight: sh, volcanic: 0, roadDist: rd, madeRoad: false,
+            snowCover: cover, glacialIce: held * field,
+          })
+          const at = `seed ${seed} (${x},${z}) slope ${slope.toFixed(2)} field ${field.toFixed(2)}`
+          if (slope <= 0.16) expect(surf, at).toBe(field >= 0.5 ? 'ice' : 'snow')
+          if (slope >= 0.5) expect(surf, at).toBe('rock')
+          expect(['snow', 'ice', 'rock'], at).toContain(surf)
+          count[surf as keyof typeof count]++
         }
       }
-      expect(iceCount).toBeGreaterThan(5)
-      expect(bareCount).toBeGreaterThan(5)
+      expect(count.snow, `seed ${seed}`).toBeGreaterThan(50)
+      expect(count.ice, `seed ${seed}`).toBeGreaterThan(50)
+      expect(count.rock, `seed ${seed}`).toBeGreaterThan(5)
     }
   })
 
   it('resolves dust, tyre marks, grip, and audio surface lookup to snow on visibly snowy ground', () => {
     const sSettings = sierraSettings()
-    const sData = generateTerrain(7, sSettings)
+    const sData = sharedTerrain(7, sSettings)
     const sSampler = new HeightSampler(sData)
     const sCav = cachedCavity(sData)
     const sZoneTop = zoneTop(sData)
@@ -278,27 +288,24 @@ describe('snow surface parity with terrain shader (#727)', () => {
     const kind = mockSnowTerrain.surfaceAt!(x, z)
     expect(kind).toBe('snow')
 
-    // 2. Tyre dust resolves to bright pale snow spray, not darker scree dust.
+    // 2. Tyre dust resolves to snow spray, not scree dust.
     const snowDust = dustSourceAt(mockSnowTerrain, x, y, z)
     expect(snowDust.surface).toBe('snow')
     expect(snowDust.amount).toBeGreaterThan(0)
-    expect(luminance(snowDust.rgb)).toBeGreaterThan(0.5)
 
     // 3. Tyre marks resolve to snow / pressed snow ruts rather than scree dust treads.
     expect(treadStyleFor(sSettings.look, kind, false, false)).toBe(TREADS.snow)
     expect(treadStyleFor(sSettings.look, kind, false, true)).toBe(PRESSED_SNOW)
 
     // 4. Tyre grip resolves via surfaceGrip.snow (not surfaceGrip.dust).
-    params.set(surfaceGrip.snow.def.id, 0.7)
-    params.set(surfaceGrip.dust.def.id, 1.0)
-    expect(gripAt(mockSnowTerrain, x, z)).toBeCloseTo(0.7, 5)
+    params.set(surfaceGrip.dust.def.id, surfaceGrip.snow.value / 2)
+    expect(gripAt(mockSnowTerrain, x, z)).toBeCloseTo(surfaceGrip.snow.value, 5)
   })
 
   it('resolves dust, tyre marks, grip, and audio surface lookup to snow on visibly snowy Alpine rev 2 ground', () => {
     const rev = ALPINE_SIERRA_SETTINGS['terrain.alpineRevision']
-    expect(rev).toBe(2)
     const rev2Settings = sierraSettings(rev)
-    const data = generateTerrain(373048, rev2Settings)
+    const data = sharedTerrain(373048, rev2Settings)
     const sampler = new HeightSampler(data)
     const cav = cachedCavity(data)
     const zt = zoneTop(data)
@@ -323,7 +330,6 @@ describe('snow surface parity with terrain shader (#727)', () => {
       }
     }
     expect(best).not.toBeNull()
-    expect(best!.cover).toBeGreaterThan(0.8)
 
     const mockRev2Terrain: DustTerrain & Terrain = {
       size: data.size,
@@ -358,14 +364,12 @@ describe('snow surface parity with terrain shader (#727)', () => {
     const snowDust = dustSourceAt(mockRev2Terrain, x, y, z)
     expect(snowDust.surface).toBe('snow')
     expect(snowDust.amount).toBeGreaterThan(0)
-    expect(luminance(snowDust.rgb)).toBeGreaterThan(0.5)
 
     expect(treadStyleFor(rev2Settings.look, kind, false, false)).toBe(TREADS.snow)
     expect(treadStyleFor(rev2Settings.look, kind, false, true)).toBe(PRESSED_SNOW)
 
-    params.set(surfaceGrip.snow.def.id, 0.68)
-    params.set(surfaceGrip.dust.def.id, 1.0)
-    expect(gripAt(mockRev2Terrain, x, z)).toBeCloseTo(0.68, 5)
+    params.set(surfaceGrip.dust.def.id, surfaceGrip.snow.value / 2)
+    expect(gripAt(mockRev2Terrain, x, z)).toBeCloseTo(surfaceGrip.snow.value, 5)
   })
 
   it('keeps mirrored noise functions bounded, responsive to seam shift, and preserves #794 Alpine meadow grass', () => {

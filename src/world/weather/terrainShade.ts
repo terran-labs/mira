@@ -131,6 +131,28 @@ export function landSunlightAt(edge: number, clearance: number, ground: number, 
   const under = ramp(0, Math.max(1e-3, soft), clearance + soft - Math.max(height - ground, 0))
   return 1 - amount * ramp(LAND_EDGE_FROM * span, LAND_EDGE_TO * span, edge) * under
 }
+/**
+ * The same at any point (x, z) of a wrapping tile `size` metres across, between the middles of its cells as the
+ * texture is filtered: what the shaders work out, for a reader off the GPU. `cellAt` gives one cell (sampleShadeGround's
+ * order) as `landSunlightAt` takes it: its edge field, the shadow's clearance and the coarse ground.
+ */
+export function landSunlightOver(
+  cellAt: (index: number) => readonly [edge: number, clearance: number, ground: number],
+  cells: number, size: number, x: number, z: number, height: number, soft: number, amount: number, span: number,
+): number {
+  const u = (x / size + 0.5) * cells - 0.5, v = (z / size + 0.5) * cells - 0.5
+  const column = Math.floor(u), row = Math.floor(v)
+  const wrap = (n: number) => ((n % cells) + cells) % cells
+  let edge = 0, clearance = 0, ground = 0
+  for (const j of [0, 1]) for (const i of [0, 1]) {
+    const share = Math.abs(1 - i - (u - column)) * Math.abs(1 - j - (v - row))
+    const cell = cellAt(wrap(row + j) * cells + wrap(column + i))
+    edge += cell[0] * share
+    clearance += cell[1] * share
+    ground += cell[2] * share
+  }
+  return landSunlightAt(edge, clearance, ground, height, soft, amount, span)
+}
 
 // What surfaces read. One world is drawn at a time: its shade publishes itself here, so the
 // sea, the sun's shadow node and anything else can ask without being handed an Environment.
@@ -144,7 +166,8 @@ blank.generateMipmaps = false
 blank.needsUpdate = true
 const published = { amount: 0, sky: 0, soft: 4, span: 1, invSize: 1 / 2048, blend: 1 }
 let activeUpload: ((renderer: unknown) => boolean) | null = null
-const landMap = texture(blank) as N
+/** Also lends its sampler to the ground's other fields that repeat and filter alike (core/sharedSampler.ts). */
+export const landMap = texture(blank) as N
 
 /** Current published terrain shade texture (or its 1x1 stand-in before the first world publishes). */
 export function getLandShadowMap(): THREE.Texture {
@@ -529,6 +552,8 @@ export interface TerrainShade {
    * keep the shade current while it does. With the switch off nothing is swept.
    */
   cast(light: THREE.Vector3Like, handover?: number, immediate?: boolean): void
+  /** The shares of the sun's light and the sky's that the land's shadow leaves at a point, as surfaces there are drawn now. It sweeps nothing: for one reading, not for every frame. */
+  lightLeft(at: THREE.Vector3Like): { readonly sun: number; readonly sky: number }
   /** The land's heights at cell centres (sampleShadeGround), `cells` across, sampled again when the land changes: `version` counts that. For the sky's own shade (skyShade.ts). */
   heights(): { readonly data: Float32Array; readonly cells: number; readonly version: number }
   /** Sweeps so far, for checks. */
@@ -795,7 +820,8 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       const curve = curveFactor()
       // A new world or a changed planet is swept whole and shown at once: there is nothing to glide from.
       const land = sampled()
-      if (immediate || land.version !== sweptVersion || curve !== (stage > 0 ? sweepingCurve : sweptCurve)) {
+      const changedMode = (curve > 0) !== ((stage > 0 ? sweepingCurve : sweptCurve) > 0)
+      if (immediate || land.version !== sweptVersion || changedMode) {
         sweptVersion = land.version
         sweeping.copy(dir); sweepingCurve = curve
         for (stage = 1; stage <= STAGES;) work()
@@ -811,7 +837,9 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       if (now - stagedAt < SAME_FRAME_MS) return
       if (stage === 0) {
         const step = resweepStep(dir.y)
-        if (dir.dot(swept) >= Math.cos((step.degrees * Math.PI) / 180) || now - startedAt < step.ms) return
+        // Flight changes the drawn radius continuously. Finish the current
+        // staged sweep and blend to the next instead of restarting every frame.
+        if ((curve === sweptCurve && dir.dot(swept) >= Math.cos((step.degrees * Math.PI) / 180)) || now - startedAt < step.ms) return
         // The blend takes as long as the light took to move a step, so the shadow arrives as the next sweep is ready.
         blendMs = Math.min(BLEND_MS_MOST, Math.max(BLEND_MS_LEAST, now - startedAt))
         sweeping.copy(dir); sweepingCurve = curve; startedAt = now
@@ -833,6 +861,18 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       published.span = landEdgeSpan(landShadowSoftness.value, y)
       published.invSize = 1 / terrain.size
       this.refresh(light, immediate)
+    },
+    lightLeft(at) {
+      const { amount, sky, soft, span, invSize } = published
+      if (!(amount > 0)) return { sun: 1, sky: 1 }
+      const between = (o: number) => {
+        const before = THREE.DataUtils.fromHalfFloat(data[o])
+        return before + (THREE.DataUtils.fromHalfFloat(data[o + 2]) - before) * published.blend
+      }
+      // A texel holds the shadow's top: its clearance is what that stands over the cell's own ground.
+      const shade = 1 - landSunlightOver(i => [between(i * 4 + 1), Math.max(0, between(i * 4) - ground[i]), ground[i]],
+        cells, 1 / invSize, at.x, at.z, at.y, soft, 1, span)
+      return { sun: 1 - amount * shade, sky: 1 - sky * shade }
     },
     upload,
     dispose() {

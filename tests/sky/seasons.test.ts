@@ -6,6 +6,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { PLANETS } from '../../src/world/planets'
+import { SUMMER_DECLINATION } from '../../src/world/sky/dayCycle'
 import { surfaceSky } from '../../src/world/sky/ephemeris'
 import { sunDirection, type Vec3 } from '../../src/world/sky/skyMath'
 import { sunDayEpoch, sunDayLength, sunYearDays } from '../../src/world/sky/dayParams'
@@ -27,12 +28,12 @@ it('is off by default on every channel', () => {
   expect(sunYearDays.def.scope).toBe('world')
 })
 
-it.each(PLANETS.map(p => p.id))('with seasons off, %s has one sun for each hour whatever the room clock', id => {
+it.each(PLANETS.map(p => p.id))('with seasons off, %s has one fixed summer sun for each hour whatever the room clock', id => {
   params.set(sunDayEpoch.def.id, T - 500)
-  const equinox = sunDirection(9, 12, 0, [0, 0, 0], 0)
+  const summer = sunDirection(9, 12, 0, [0, 0, 0], SUMMER_DECLINATION)
   for (const now of CLOCKS) {
     const sun = sunAt(surfaceSky, id, now)
-    for (let i = 0; i < 3; i++) expect(sun[i]).toBeCloseTo(equinox[i], 12)
+    for (let i = 0; i < 3; i++) expect(sun[i]).toBeCloseTo(summer[i], 12)
   }
 })
 

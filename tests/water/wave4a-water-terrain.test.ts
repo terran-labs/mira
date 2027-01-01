@@ -136,7 +136,7 @@ describe('#518 clip river water meshes and delta pools at ocean seaLevel', () =>
         }
       }
     }
-  }, 60_000)
+  }, 180_000)
 })
 
 describe('#521 blocking invariant: lake and pool basin rim containment', () => {

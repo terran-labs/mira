@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os'
 import {chromium} from 'playwright-core'
 import fs from 'node:fs'
 const browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-webgpu','--use-angle=metal','--ignore-gpu-blocklist','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows']})
@@ -43,9 +44,9 @@ try{
  if(settledError>1)throw Error('Remote did not converge in hover '+settledError)
  await Promise.all(pages.map(p=>p.evaluate(()=>window.mira.camera.setVehicle([...window.miraNet.remotes.values()][0].vehicle))))
  await a.waitForTimeout(1000)
- await a.screenshot({path:'/tmp/syn3h-vehicles2/multiplayer-remote-hovercraft.png'});await b.screenshot({path:'/tmp/syn3h-vehicles2/multiplayer-remote-jet.png'})
+ await a.screenshot({path:`${tmpdir()}/syn3h-vehicles2/multiplayer-remote-hovercraft.png`});await b.screenshot({path:`${tmpdir()}/syn3h-vehicles2/multiplayer-remote-jet.png`})
  // Restore local targets before contexts close and remove their remote rigid bodies.
  await Promise.all(pages.map(p=>p.evaluate(()=>window.mira.camera.setVehicle(window.mira.player))))
- const report={error,sampleError,settledError,errors,snapshots};fs.writeFileSync('/tmp/syn3h-vehicles2/multiplayer.json',JSON.stringify(report,null,2));console.log(JSON.stringify({error,sampleError,settledError,errors,remoteKinds:snapshots[0].map(s=>s.kind),gear:remoteA.gear,physical:remoteA.physical}))
+ const report={error,sampleError,settledError,errors,snapshots};fs.writeFileSync(`${tmpdir()}/syn3h-vehicles2/multiplayer.json`,JSON.stringify(report,null,2));console.log(JSON.stringify({error,sampleError,settledError,errors,remoteKinds:snapshots[0].map(s=>s.kind),gear:remoteA.gear,physical:remoteA.physical}))
  if(errors.length)throw Error('Browser errors')
 }finally{await browser.close()}

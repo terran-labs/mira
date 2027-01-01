@@ -1,10 +1,11 @@
 // Zorb hop and pulse browser evidence: rest, the pulse peak, mid-hop and settled, through the
 // real KeyZ and Space paths, with the shield's alpha and swell and the vehicle's wing and gear
 // state. Serve with a private cache (see zorb-vite.config.ts) and run:
-//   KIND=buggy,jet node tests/vehicles2/zorb-hop-capture.mjs [/tmp/syn3h-zorb-hop] [url]
+//   KIND=buggy,jet node tests/vehicles2/zorb-hop-capture.mjs [$TMPDIR/syn3h-zorb-hop] [url]
+import { tmpdir } from 'node:os'
 import {chromium} from 'playwright-core'
 import {mkdir} from 'node:fs/promises'
-const out=process.argv[2]??'/tmp/syn3h-zorb-hop',base=process.argv[3]??'http://localhost:5206/'
+const out=process.argv[2]??`${tmpdir()}/syn3h-zorb-hop`,base=process.argv[3]??'http://localhost:5206/'
 await mkdir(out,{recursive:true})
 const kinds=(process.env.KIND??'buggy,jet').split(',')
 const browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=metal','--ignore-gpu-blocklist']})

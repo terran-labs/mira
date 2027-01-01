@@ -42,7 +42,9 @@ it('keeps surface lighting out of the unlit sky fragment in both beauty passes',
       const litPass = fragment()
       expect(samples(litPass).size).toBeLessThanOrEqual(6)
       expect(litPass).not.toContain('AmbientOcclusion')
-      expect(litPass === plain).toBe(true)
+      // MaterialX can emit helpers in a different order after the first build.
+      // Compare every declaration and complete body, including the entry point.
+      expect(litPass.split(/^fn /m).sort()).toEqual(plain.split(/^fn /m).sort())
     }
   } finally {
     map.dispose()

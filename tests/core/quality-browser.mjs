@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os'
 import { chromium } from 'playwright-core'
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 const results = []
@@ -27,7 +28,7 @@ try {
     await page.keyboard.press('F3'); await page.waitForTimeout(300)
     const hud = await page.locator('#frame-time-hud').textContent()
     if (!hud.includes('Physics') || !hud.includes('triangles')) throw new Error('Frame HUD missing fields')
-    await page.screenshot({ path: `/tmp/syn3h-quality-${profile}.png` })
+    await page.screenshot({ path: `${tmpdir()}/syn3h-quality-${profile}.png` })
     if (profile === 'desktop') {
       await page.evaluate(() => { sessionStorage.setItem('mira.loading.level', '2'); sessionStorage.removeItem('mira.graphics.level') })
       await page.reload(); await page.waitForFunction(() => window.mira?.game.performance.firstFrameMs > 0)

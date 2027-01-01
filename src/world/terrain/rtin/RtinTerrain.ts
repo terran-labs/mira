@@ -16,13 +16,17 @@
  */
 import * as THREE from 'three/webgpu'
 import type { System } from '../../../core/Game'
+import { startRatio, type QualityController } from '../../../core/quality'
 import { retire } from '../../../core/retire'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { horizonState, markStaticCurveTree, overHorizon } from '../../curve'
+import { iceLight } from '../../sky/glacialOrbitNodes'
 import { snapRing } from '../clipmapGrid'
+import { sameValue } from '../groundTiles'
 import type { HeightSampler } from '../sampler'
-import { insetHoleCells } from '../terrainInsets'
+import { insetHoleCellsSteps } from '../terrainInsets'
 import type { TerrainWorkerLike } from '../terrainWorkerClient'
-import { CHUNK_CELLS, MAX_FINEST_CELLS, type RtinBuild, type RtinChunk, buildRtinChunks, levelsDownTo } from './rtinMesh'
+import { type RtinBuild, type RtinChunk, buildRtinChunks, chunkCellsFor, levelsDownTo, maxFinestCellsFor, skirtDepth } from './rtinMesh'
 import { rtinDrawn, rtinFinest, rtinOn, rtinPixels } from './rtinParams'
 import { requestRtin } from './rtinWorkerClient'
 
@@ -31,6 +35,8 @@ const finestWanted = () => Math.max(1, Number(rtinFinest.value) || 1)
 
 /** How far a chunk's vertices sink under the near rings (clipmapField.ts farSink), metres. */
 const FAR_SINK = 500
+/** How long a frame may look for the cells caves draw themselves, before another level's pieces are asked for (ms). */
+const CELLS_MS = 2
 /** Hysteresis factor when coarsening an already-shown chunk level (1.39x distance deadband). */
 const COARSEN_HYSTERESIS = 0.72
 
@@ -75,6 +81,16 @@ interface ChunkEntry {
   images: ChunkImage[]
 }
 
+/**
+ * The box round a level of a chunk, and the sphere round that box, from the heights the builder read: nobody walks the
+ * corners again. That walk held one frame for 138 ms at a phone's speed each time the game lowered its own graphics
+ * level in play (#542).
+ */
+export function bound(g: THREE.BufferGeometry, chunk: Pick<RtinChunk, 'yMin' | 'yMax'>, span: number, finest: number): void {
+  g.boundingBox = new THREE.Box3(new THREE.Vector3(0, chunk.yMin - skirtDepth(finest), 0), new THREE.Vector3(span, chunk.yMax, span))
+  g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere())
+}
+
 export class RtinTerrain implements System {
   private readonly group = new THREE.Group()
   private entries: ChunkEntry[] = []
@@ -84,13 +100,21 @@ export class RtinTerrain implements System {
   private generation = 0
   /** The finest level asked for by the build held or in flight (0: none). */
   private requested = 0
-  /** The finest bound the held meshes were built down to (terrain.rtinFinest at the build). */
+  /** The finest level of the chunks that stand. */
   private builtFinest = 0
+  /**
+   * Another level's pieces, come from the worker between two frames. `update` puts them up and picks which of them show:
+   * a game paused before that keeps what stands, where new pieces nobody had picked from left the horizon bare.
+   */
+  private arrived: { generation: number; putUp: () => void } | null = null
+  /** Another level's pieces, about to be asked for: the cells caves draw themselves are found a cave at a time (#1559). */
+  private asking: { generation: number; cells: Generator<SliceStep, Uint8Array | null>; ask: (holes: Uint8Array | null) => void } | null = null
   /** Chunks the terrain worker built with the world's heights (ProceduralTerrain.prepare), for rebuild. */
   private offered: { build: RtinBuild; finest: number; data: unknown } | null = null
   private readonly frustum = new THREE.Frustum()
   private readonly projScreen = new THREE.Matrix4()
   private readonly box = new THREE.Box3()
+  private readonly viewport = new THREE.Vector2()
   stats: RtinStats = { chunks: 0, drawn: 0, triangles: 0, byBound: {}, buildMs: 0, bytes: 0, worker: false }
 
   constructor(
@@ -101,8 +125,10 @@ export class RtinTerrain implements System {
     private readonly materialOf: () => THREE.Material | null,
     /** The near rings' square reach round the eye (metres, clipmapField farReach). */
     private readonly nearReachOf: () => number,
-    /** Drawing buffer height in pixels, for the screen error budget. */
-    private readonly viewHeightOf: () => number = () => 900,
+    private readonly view?: {
+      renderer: Pick<THREE.WebGPURenderer, 'getSize' | 'getPixelRatio'>
+      quality: Pick<QualityController, 'governor' | 'isUltraCapturing'>
+    },
     /** The terrain worker, or null to build on the main thread (tests, no Worker, a broken one). */
     private readonly workerOf: () => TerrainWorkerLike | null = () => null,
   ) {
@@ -111,11 +137,26 @@ export class RtinTerrain implements System {
     scene.add(this.group)
   }
 
+  private drop(e: ChunkEntry): void {
+    for (const img of e.images) for (const m of img.meshes) if (m) { this.group.remove(m); retire(m) }
+    for (const g of e.geometries) g.dispose()
+  }
+
+  /** Keep the preset's pixel budget across governor steps (#1022). Only an Ultra Shot
+   * deliberately sizes detail to its temporary output resolution. */
+  private viewHeight(): number {
+    if (!this.view?.renderer?.getSize) return 900
+    const { renderer, quality } = this.view
+    const height = renderer.getSize(this.viewport).y
+    if (!quality?.governor) return height
+    const g = quality.governor
+    const ratio = quality.isUltraCapturing ? renderer.getPixelRatio()
+      : startRatio(g.level, g.devicePixelRatio, null, g.ratioCap())
+    return height * ratio
+  }
+
   private clear(): void {
-    for (const e of this.entries) {
-      for (const img of e.images) for (const m of img.meshes) if (m) { this.group.remove(m); retire(m) }
-      for (const g of e.geometries) g.dispose()
-    }
+    for (const e of this.entries) this.drop(e)
     this.entries = []
     this.built = false
     rtinDrawn.ready = false
@@ -136,48 +177,88 @@ export class RtinTerrain implements System {
    * here. Runs under the entry cover, and on a quality change that moves the finest level.
    */
   rebuild(): void {
+    // A stroke of a brush moves the ground in one or two chunks: the others are kept as they are (#542).
+    const old = this.built && this.materialOf() && rtinOn.value > 0.5 && this.offered?.data === this.sampler.data ? this.entries.splice(0) : []
     this.clear()
     if (!this.materialOf() || rtinOn.value <= 0.5) return
     // Only the levels the quality level can choose: a phone at Medium holds 8 m and 4 m.
     const finest = finestWanted()
-    const levels = levelsDownTo(finest)
     const data = this.sampler.data
     // Built with these heights in the worker's terrain job: no second request, nothing to wait for.
     const offered = this.offered
     this.offered = null
-    if (offered && offered.data === data && offered.finest === finest) {
-      this.requested = finest
-      this.adopt(offered.build, finest, true)
+    // The game may have changed its level since it asked for them. Over ground that stands they are taken at the level
+    // they were made for, and `update` asks for the other one: thrown away, all of the far ground went with them.
+    if (offered && offered.data === data && (offered.finest === finest || old.length)) {
+      this.adopt(offered.build, offered.finest, true, 0, old)
+      this.requested = offered.finest
       return
     }
-    // The cells caves and other insets draw themselves, left out of the chunks (as the clipmap sinks them).
-    const holes = insetHoleCells(data)
-    const generation = this.generation
+    this.build(finest)
+  }
+
+  /** Ask for the chunks down to `finest`. What stands is drawn until they are here. */
+  private build(finest: number): void {
+    const data = this.sampler.data, levels = levelsDownTo(finest)
+    const generation = ++this.generation
     this.requested = finest
+    // The cells caves and other insets draw themselves, left out of the chunks (as the clipmap sinks them).
+    const cells = insetHoleCellsSteps(data)
+    const ask = (holes: Uint8Array | null) => this.ask(finest, generation, data, levels, holes)
+    // Finding them for all of a world's caves at once held a frame for 10 to 18 ms on a fast computer, in play.
+    if (this.built) this.asking = { generation, cells, ask }
+    else ask(drain(cells))
+  }
+
+  /** A little of what `build` left to do in play. */
+  private findCells(): void {
+    const asking = this.asking
+    if (!asking) return
+    if (asking.generation !== this.generation) { this.asking = null; return }
+    for (const start = performance.now(); performance.now() - start < CELLS_MS;) {
+      const step = asking.cells.next()
+      if (!step.done) continue
+      this.asking = null
+      asking.ask(step.value)
+      return
+    }
+  }
+
+  private ask(finest: number, generation: number, data: HeightSampler['data'], levels: number[], holes: Uint8Array | null): void {
     const worker = this.workerOf()
-    if (!worker) { this.adopt(buildRtinChunks(data, levels, holes), finest, false); return }
+    const swap = (build: RtinBuild, made: boolean, waitMs = 0) => this.adopt(build, finest, made, waitMs, this.materialOf() ? this.entries.splice(0) : [])
+    if (!worker) { swap(buildRtinChunks(data, levels, holes), false); return }
     const started = performance.now()
     void requestRtin(worker, `rtin:${generation}`, data, levels, holes).then(build => {
       if (generation !== this.generation || this.disposed) return
-      if (build) this.adopt(build, finest, true, performance.now() - started)
-      else this.adopt(buildRtinChunks(data, levels, holes), finest, false)
+      const waited = performance.now() - started
+      const putUp = () => build ? swap(build, true, waited) : swap(buildRtinChunks(data, levels, holes), false)
+      if (this.built) this.arrived = { generation, putUp }
+      else putUp()
     })
   }
 
   /** Make the meshes for a finished build. */
-  private adopt(build: RtinBuild, finest: number, worker: boolean, waitMs = 0): void {
+  private adopt(build: RtinBuild, finest: number, worker: boolean, waitMs = 0, old: ChunkEntry[] = []): void {
     const material = this.materialOf()
     if (!material) { this.requested = 0; return }
     const t0 = performance.now()
+    const span = this.sampler.data.size / Math.sqrt(build.chunks.length)
+    const standing = new Map(old.map(e => [`${e.chunk.x0},${e.chunk.z0}`, e]))
     for (const chunk of build.chunks) {
+      const at = `${chunk.x0},${chunk.z0}`, stands = standing.get(at)
+      if (stands && sameValue(stands.chunk, chunk)) {
+        standing.delete(at)
+        this.entries.push(stands)
+        continue
+      }
       const geometries = chunk.levels.map(level => {
         const g = new THREE.BufferGeometry()
         g.name = `terrain-rtin-${level.bound}m`
         g.setAttribute('position', new THREE.BufferAttribute(level.positions, 3))
         g.setAttribute('insetFrame', new THREE.BufferAttribute(level.frame, 4))
         g.setIndex(new THREE.BufferAttribute(level.indices, 1))
-        g.computeBoundingBox()
-        g.computeBoundingSphere()
+        bound(g, chunk, span, level.bound)
         return g
       })
       const entry: ChunkEntry = { chunk, geometries, images: [] }
@@ -186,6 +267,7 @@ export class RtinTerrain implements System {
       for (let k = 0; k < geometries.length; k++) this.mesh(entry.images[0], geometries, k, material)
       this.entries.push(entry)
     }
+    for (const e of standing.values()) this.drop(e)
     this.stats.chunks = build.chunks.length
     this.stats.buildMs = build.ms
     this.stats.bytes = build.bytes
@@ -193,9 +275,9 @@ export class RtinTerrain implements System {
     this.stats.waitMs = waitMs
     this.stats.adoptMs = performance.now() - t0
     this.built = true
-    this.builtFinest = finest
     // Set here as well as each frame, so the clipmap cuts its rings back on the frame the chunks show.
     rtinDrawn.ready = rtinOn.value > 0.5
+    rtinDrawn.finest = this.builtFinest = finest
     markStaticCurveTree(this.group)
   }
 
@@ -236,8 +318,20 @@ export class RtinTerrain implements System {
 
   update(): void {
     const on = rtinOn.value > 0.5
-    // A quality change that moves the finest level rebuilds (behind the settings veil).
-    if (on && this.requested !== finestWanted()) this.rebuild()
+    // Another finest level of the same ground. The game lowers its own graphics level in play, with nothing over the
+    // view: the pieces that stand stay until the new ones are here, where the near rings used to draw the whole land
+    // to the horizon on a device that was too slow already (#1511).
+    const finest = finestWanted()
+    if (on && this.requested !== finest) {
+      if (!this.built) this.rebuild()
+      else if (this.builtFinest !== finest) this.build(finest)
+      // Back to what stands before the others came: those are not wanted any more.
+      else { this.generation++; this.requested = finest }
+    }
+    this.findCells()
+    const arrived = this.arrived
+    this.arrived = null
+    if (arrived?.generation === this.generation) arrived.putUp()
     this.group.visible = on && this.built
     rtinDrawn.ready = this.group.visible
     if (!this.group.visible || !this.camera) {
@@ -248,10 +342,10 @@ export class RtinTerrain implements System {
     if (!Number.isFinite(cam.x + cam.y + cam.z)) return
     const size = this.sampler.data.size
     const cell = this.sampler.data.cell
-    const chunkSpan = size / Math.max(1, Math.round((this.sampler.data.resolution - 1) / CHUNK_CELLS))
+    const chunkSpan = size / Math.max(1, Math.round((this.sampler.data.resolution - 1) / chunkCellsFor(cell)))
     const halfChunk = chunkSpan * 0.5
     const chunkRadius = chunkSpan * Math.SQRT1_2
-    const collarMargin = MAX_FINEST_CELLS * cell
+    const collarMargin = maxFinestCellsFor(cell) * cell
     const reach = this.nearReachOf()
     // Reconstruct the exact snapped outer rectangle of the clipmap's terminal ring (clipmap.ts)
     // so inside-culling and boundary finest-level forcing match clipmapField.ts farBox exactly.
@@ -260,7 +354,7 @@ export class RtinTerrain implements System {
     const clipMinX = clipOx - ringHalfSpan, clipMaxX = clipOx + ringHalfSpan
     const clipMinZ = clipOz - ringHalfSpan, clipMaxZ = clipOz + ringHalfSpan
     // Metres of error per metre of distance that make one pixel.
-    const perPixel = 2 * Math.tan((this.camera.fov * Math.PI) / 360) / Math.max(1, this.viewHeightOf())
+    const perPixel = 2 * Math.tan((this.camera.fov * Math.PI) / 360) / Math.max(1, this.viewHeight())
     const budget = rtinPixels.value * perPixel
     // The renderer cannot cull these: on a round world the curve walk turns frustum culling off
     // (curve.ts walkCurve), as the limb drop moves vertices off their flat bounds. So cull here, as
@@ -271,6 +365,10 @@ export class RtinTerrain implements System {
     this.frustum.setFromProjectionMatrix(this.projScreen)
     const hs = horizonState()
     const inv2R = hs.invR > 0 ? 0.5 / hs.R : 0
+    // During the Glacial pullback the sphere draws distant chunks inward as
+    // well as down. Their flat XZ boxes can miss the camera while the bent
+    // ridges are still in view. Keep the horizon test and the usual LOD budget.
+    const orbital = hs.invR > 0 && iceLight.value.x > 0
     let drawn = 0, triangles = 0
     const byBound: Record<string, number> = {}
     const material = this.materialOf()
@@ -290,7 +388,7 @@ export class RtinTerrain implements System {
         if (seen && hs.invR > 0 && overHorizon(ix + halfChunk, iz + halfChunk, chunkRadius, c.yMax)) {
           seen = false
         }
-        if (seen) {
+        if (seen && !orbital) {
           const fx = Math.max(Math.abs(ix - hs.x), Math.abs(ix + chunkSpan - hs.x))
           const fz = Math.max(Math.abs(iz - hs.z), Math.abs(iz + chunkSpan - hs.z))
           const drop = inv2R > 0 ? Math.min(hs.R, (fx * fx + fz * fz) * inv2R) : 0

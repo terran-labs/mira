@@ -3,13 +3,15 @@
 // parallel universe (reduced motion, v26.11.2405 review), as if their tap had been cancelled.
 // What must stay true, at phone size, with reduced motion off and on, on every move: from the move
 // until the first driving frame, the lobby's planets are never on screen uncovered by the loading
-// veil, and the veil says what is happening. Paths: a refused newcomer after a long lobby wait,
+// veil, and the veil says what is happening. Paths: a newcomer to a full public planet, who is
+// seated in a second copy of it (#1274) and never leaves the page; a refused newcomer after a long
+// lobby wait, with that seating taken away as the room server's emergency switch does,
 // the Players & session button into a universe, Try the main world again while it is still full
 // (back to the same universe), and Return to the main world once a seat is free.
 //   MIRA_URL=http://127.0.0.1:8795/ node tests/ui/parallel-universe-entry.mjs [shot dir] [lobby wait ms]
 //   THROTTLE=6 slows each page's CPU that many times (CDP), as a phone preparing a world is slow:
 //   the review's failure showed the lobby while the destination prepared its world for 9 s.
-//   PATHS=refused runs only the refused newcomer (the path most of a crowd takes); MOTIONS=reduce
+//   PATHS=refused runs only the refused newcomer, PATHS=copy only the one seated in a second copy; MOTIONS=reduce
 //   one motion setting.
 // What it proves and what it does not (25 November 2026): it passes on the fix, at both motion
 // settings after a 65 s lobby wait. It also passed against a build with the veil hold disabled,
@@ -127,8 +129,56 @@ try {
     await new Promise(r => setTimeout(r, 32000))
     }
 
-    // A refused newcomer after a long wait in the lobby.
+    // The planet's public world is full: the newcomer drives in a second copy of it, without a page
+    // load and without falling back to the lobby, and Invite players names the copy they are in.
+    if (run('copy')) {
     ;({ context, page, seen } = await phone(motion))
+    await page.goto(base); await page.waitForSelector('.galaxy-label', { state: 'visible', timeout: 120000 })
+    const planet = await page.evaluate(() => { const w = window.mira.shell.galaxyWorlds; return (w[1] ?? w[0]).id })
+    const full = 'public-' + String(planet).toLowerCase().replace(/[^a-z0-9]+/g, '')
+    const others = await fill(CAP, full)
+    await page.evaluate(id => {
+      window.__samePage = true
+      const shell = document.querySelector('.mira-shell'); let left = false
+      new MutationObserver(() => {
+        const gone = shell.classList.contains('is-descending') || shell.classList.contains('is-playing')
+        if (left && !gone) window.__backInLobby = true
+        left ||= gone
+      }).observe(shell, { attributeFilter: ['class'] })
+      window.mira.shell.galaxy.choose(id)
+    }, planet)
+    await driving(page)
+    const seat = await page.evaluate(() => ({ samePage: window.__samePage === true, backInLobby: window.__backInLobby === true, room: window.miraNet.actualRoomName }))
+    assert.deepEqual({ samePage: seat.samePage, backInLobby: seat.backInLobby }, { samePage: true, backInLobby: false }, `${tag}: the newcomer to a full planet goes straight in`)
+    assert.ok(seat.room?.startsWith(`${full}#`), `${tag}: seated in another copy of the same planet (${seat.room})`)
+    await page.keyboard.press('KeyJ')
+    await page.locator('.join-room').waitFor({ state: 'visible' })
+    const invite = await page.evaluate(async ([planet, room]) => {
+      const { publicPlanetIdentity } = await import('/shared/publicPlanetNames.ts'), { exactPublicRoom } = await import('/shared/publicRooms.ts')
+      return { name: document.querySelector('.join-room').textContent, copy: publicPlanetIdentity(planet, Number(room.split('#')[1]))?.name,
+        leadsTo: exactPublicRoom(new URL(document.querySelector('.invite-link').textContent).searchParams.get('room')) }
+    }, [planet, seat.room])
+    assert.ok(invite.copy && invite.name === invite.copy, `${tag}: the invite names this copy (${JSON.stringify(invite)})`)
+    const top = await page.locator('.fh-top [data-t="world"]').textContent()
+    assert.ok(top.startsWith(`${invite.name} ·`), `${tag}: the top of the screen names the same copy (${top})`)
+    assert.equal(invite.leadsTo, seat.room, `${tag}: the invite leads friends to this copy`)
+    if (out) await page.screenshot({ path: `${out}/${motion}-copy-invite.png` })
+    console.log(`${tag}, newcomer to a full planet: ${seat.room}, invite says "${invite.name}"`)
+    await context.close()
+    for (const s of others) s.close()
+    await new Promise(r => setTimeout(r, 32000)) // the held seats of the scripted players lapse
+    }
+
+    // A refused newcomer after a long wait in the lobby. Without `assign` the room server offers no
+    // second copy, exactly as with its emergency switch off, and refuses at the cap.
+    if (!run('refused') && !run('still-full') && !run('return')) continue
+    ;({ context, page, seen } = await phone(motion))
+    await page.addInitScript(() => {
+      const Socket = window.WebSocket
+      window.WebSocket = class extends Socket {
+        constructor(url, ...rest) { const u = new URL(url, location.href); u.searchParams.delete('assign'); super(u.href, ...rest) }
+      }
+    })
     await page.goto(base); await page.waitForSelector('.galaxy-label', { state: 'visible', timeout: 120000 })
     // Each planet has its own public world (src/core/publicWorlds.ts, publicRoomFor): fill the one
     // the newcomer is about to ask for, so it is refused there.

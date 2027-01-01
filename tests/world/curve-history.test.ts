@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { Vector3 } from 'three/webgpu'
-import { copyCurveState, curveOffset, curveOffsetAt, curveParam, updateCurve } from '../../src/world/curve'
+import { copyCurveState, curveOffset, curveOffsetAt, curveParam, setLimbEase, updateCurve } from '../../src/world/curve'
 
 const size = 2048
 const sample = new Vector3(250, 60, -190)
@@ -12,6 +12,17 @@ const offset = (state: Vector3, point = sample) => {
 afterEach(() => { curveParam.value = curveParam.def.default; updateCurve(new Vector3(), size) })
 
 describe('historical planet bend', () => {
+  it('keeps the old mountain profile for reprojection after descending', () => {
+    updateCurve(new Vector3(0, 900, 0), size)
+    setLimbEase(0.5, 0.1, 0.5)
+    const peak = new Vector3(700, 600, 0)
+    const previous = copyCurveState(new Vector3())
+    const before = offset(previous, peak)
+    setLimbEase(0, 0, 1)
+    updateCurve(new Vector3(0, 25, 0), size)
+    expect(offset(previous, peak)).toEqual(before)
+  })
+
   it('retains the old projection when the camera anchor moves', () => {
     curveParam.value = .71
     updateCurve(new Vector3(10, 50, -20), size)

@@ -28,6 +28,7 @@
  * Exits non zero on any failure or page error.
  */
 import './lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
+import { tmpdir } from 'node:os'
 import { randomBytes } from 'node:crypto'
 import { writeFileSync, mkdirSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
@@ -52,13 +53,14 @@ const base = process.argv[2] ?? 'http://localhost:5183/'
 const room = `smoke${Date.now()}-${randomBytes(6).toString('hex')}`
 if (room.length > 32 || !/^[a-z0-9_-]+$/.test(room)) throw new Error('Invalid smoke room identity')
 console.log('NET SMOKE RUN', JSON.stringify({ base, room }))
-const diagnosticPath = `/tmp/syn3h-net-smoke-${room}.json`
+const scratch = process.env.MIRA_SMOKE_OUT || tmpdir()
+const diagnosticPath = `${scratch}/syn3h-net-smoke-${room}.json`
 const clients = []
 /** Pages whose browser process crashed: the machine failed, not the game (see isBrowserCrash). */
 const crashedPages = []
 /** Console errors that are failed WebSocket connections to the room: counted beside the drops. */
 const transportErrors = []
-const shot = '/tmp/syn3h-net-smoke.png'
+const shot = `${scratch}/syn3h-net-smoke.png`
 
 // One browser process per page: a crashed page takes down only itself, not every client in the
 // check (reliability plan, section 3). Each is launched in open() and closed at the end.
@@ -66,10 +68,10 @@ const browsers = []
 /**
  * Why a page crashed, kept for the next crash anywhere in the release path: each page's Chrome
  * logs to stderr, kept per page in a capped file, with crash dumps beside it, outside the repo
- * (MIRA_SMOKE_CHROME_LOGS, default /tmp/syn3h-smoke-chrome; the ten newest runs are kept). On a
+ * (MIRA_SMOKE_CHROME_LOGS, default $TMPDIR/syn3h-smoke-chrome; the ten newest runs are kept). On a
  * crash the smoke prints that page's last stderr and console lines and its last memory sample.
  */
-const chromeLogRoot = process.env.MIRA_SMOKE_CHROME_LOGS || '/tmp/syn3h-smoke-chrome'
+const chromeLogRoot = process.env.MIRA_SMOKE_CHROME_LOGS || `${scratch}/syn3h-smoke-chrome`
 const chromeLogDir = prepareChromeLogs(chromeLogRoot, room)
 const pageTrace = new Map()
 const traceFor = (name) => { if (!pageTrace.has(name)) pageTrace.set(name, { console: [], memory: null }); return pageTrace.get(name) }
@@ -94,7 +96,15 @@ const SMOKE_QUALITY = { level: 1, auto: false, pinned: true, overrides: {} }
 const SMOKE_VIEWPORT = { width: 960, height: 540 }
 const errors = []
 const handlerErrors = []
-async function open(name, extra = '') {
+
+function clientAddress(name, extra = '') {
+  // Teleports and shots don't reset the idle timer. On a slow join Daydream drove Bob off his mark (#1425).
+  const url = new URL(`${base}?room=${room}&name=${name}&autoplay=1${extra}`)
+  if (!url.searchParams.has('daydream')) url.searchParams.set('daydream', '0')
+  return url.href
+}
+
+async function open(name, extra) {
   const browser = await launch(name)
   browsers.push(browser)
   const ctx = await browser.newContext({ viewport: SMOKE_VIEWPORT })
@@ -148,7 +158,7 @@ async function open(name, extra = '') {
   page.on('requestfailed', (r) => console.log(`REQUEST FAILED ${r.url()} ${r.failure()?.errorText}`))
   // A transport error, or a 5xx or 429 for the page itself, is retried twice (after 1 s, then
   // 3 s) and logged with its URL; any other answer is tested as it is.
-  const address = `${base}?room=${room}&name=${name}&autoplay=1${extra}`
+  const address = clientAddress(name, extra)
   for (const [attempt, delay] of [1000, 3000, null].entries()) {
     let problem = null
     try {
@@ -219,6 +229,14 @@ const spyAudio = (page) => page.evaluate((factorySource) => {
     impact: (strength) => calls.push(`impact:${strength.toFixed(1)}`),
     vehicleContact: (_other, speed) => calls.push(`impact:contact${speed === undefined ? '' : `:${speed.toFixed(1)}`}`),
     vehicleRub: () => {},
+  }
+  // A newcomer whose vehicle waits unseen for its body is shown, and heard, by Materialize's own cue (#1408):
+  // the network code plays the sound itself only for one it shows at once. People only: a bot is not B.
+  const heard = window.mira.audio, own = heard.materialize
+  heard.materialize = function (cue, position, vehicle, seconds) {
+    const n = window.miraNet, who = cue === 'materializeStart' && [...n.remotes].find(([, r]) => r.vehicle === vehicle)?.[0]
+    if (who && who < 65280 && !n.players.get(who)?.bot) calls.push('materialize')
+    return own.call(this, cue, position, vehicle, seconds)
   }
   // Test-owned factory is identical to the one imported by the fake-clock tests.
   if (!factorySource) return
@@ -364,7 +382,7 @@ async function rejoined(hostBefore) {
 
 try {
   const a = await open('Alice')
-  await a.waitForFunction(() => window.miraNet?.connected, null, { timeout: 30000 })
+  await a.waitForFunction(() => window.miraNet?.connected, null, { timeout: 120000 })
   check('new room defaults to Explore', await a.evaluate(() => window.miraNet.game.mode === 2 && window.miraNet.game.it === 0))
   // The host keeps the bots it asked for whatever its frame rate (bots.keepCount, v26.11.1713):
   // on a loaded test machine the pacer otherwise judges the first bot costly and allows none
@@ -377,7 +395,11 @@ try {
   if (!hadBots) console.log('No host bot arrived before the late join. Checking human admission only.')
   const b = await open('Bob')
   const both = (fn, arg) => Promise.all([a.evaluate(fn, arg), b.evaluate(fn, arg)])
-  await Promise.all([a, b].map((p) => p.waitForFunction(() => window.miraNet?.connected && [...window.miraNet.players.values()].filter(p => !p.bot).length === 2, null, { timeout: 30000 })))
+  // On 27 December 2026, at a load of 74, this took longer than the 30 s it had here (#1490). How long it takes is printed instead.
+  const bobOpened = Date.now()
+  await Promise.all([['Alice', a], ['Bob', b]].map(([name, page]) => page.waitForFunction(() => window.miraNet?.connected && [...window.miraNet.players.values()].filter(p => !p.bot).length === 2, null, { timeout: 120000 })
+    .catch((error) => { throw new Error(`${name}'s page did not have two players 120 s after Bob's had opened: ${String(error?.message ?? error).split('\n')[0]}`) })))
+  console.log(`Both have joined ${((Date.now() - bobOpened) / 1000).toFixed(1)} s after Bob's page had opened.`)
   const [idA, idB] = await both(() => window.miraNet.id)
   ids.set('Alice', idA); ids.set('Bob', idB)
   const humanViews = await both(() => [...window.miraNet.players.values()].filter(p => !p.bot))
@@ -391,6 +413,13 @@ try {
     }
     check('late join receives the host roster including its bots', JSON.stringify(rosters[0]) === JSON.stringify(rosters[1]), rosters)
   }
+  // The ten seconds the bots have to leave begin when both pages are playing (#1490). On a busy machine Bob is
+  // connected long before: his page was still preparing vehicles under its cover, at under one frame a second, and
+  // the bots had left the host while his list still named them. The limit for the bots stays as it is.
+  const joined = Date.now()
+  await Promise.all([['Alice', a], ['Bob', b]].map(([name, page]) => page.waitForFunction(() => window.mira?.shell?.playing && !window.mira.shell.transitioning, null, { timeout: 120000 })
+    .catch((error) => { throw new Error(`${name}'s page was not playing 120 s after both had joined: ${String(error?.message ?? error).split('\n')[0]}`) })))
+  console.log(`Both pages play ${((Date.now() - joined) / 1000).toFixed(1)} s after both had joined.`)
   // Preserve normal-default coverage above, then isolate the two-human scoring fixture.
   // Section 9 separately exercises the real manager and bot hit authority.
   await a.evaluate(() => window.mira.params.set('bots.count', 0))
@@ -672,7 +701,9 @@ try {
     const { body } = window.mira.player, p = body.translation(), q = body.rotation(), v = body.linvel()
     return { put, at: p, moved: +Math.hypot(p.x - put.x, p.z - put.z).toFixed(2), fell: +(put.y - p.y).toFixed(2), up: +(1 - 2 * (q.x * q.x + q.z * q.z)).toFixed(3), speed: +Math.hypot(v.x, v.y, v.z).toFixed(2) }
   }, parkedB), (r) => r.fell > 0.3 && r.speed < 0.1)).value
-  check('B stands level where it was put, on open ground', rest.fell > 0.3 && rest.speed < 0.1 && rest.moved < 0.4 && rest.up > 0.95, rest)
+  const [idleA, idleB] = await both(() => window.mira.params.get('daydream.seconds')?.value)
+  check('B stands level where it was put, on open ground', rest.fell > 0.3 && rest.speed < 0.1 && rest.moved < 0.4 && rest.up > 0.95,
+    { ...rest, daydreamSeconds: { Alice: idleA, Bob: idleB } })
   })
 
   // 8. Hidden tab heartbeat.
@@ -781,7 +812,12 @@ try {
   const seedB = (await settle(() => onGround(b), landed)).value
   check('seed reaches B and B stays on the new ground', seedB.seed === 4242 && seedB.y > seedB.ground - 1 && seedB.y < seedB.ground + 6, seedB)
   const c = await open('Carol', '&seed=777')
-  await c.waitForFunction(() => window.miraNet?.connected, null, { timeout: 30000 })
+  // The third page gets the same time as the first two (#1490). On 28 December 2026 it connected just after the 30 s
+  // it had here, and it was not playing yet; the ground is asked for only once it is.
+  const opened = Date.now()
+  await c.waitForFunction(() => window.miraNet?.connected && window.mira?.shell?.playing && !window.mira.shell.transitioning, null, { timeout: 120000 })
+    .catch((error) => { throw new Error(`Carol's page was not connected and playing 120 s after it had opened: ${String(error?.message ?? error).split('\n')[0]}`) })
+  console.log(`Carol's page plays ${((Date.now() - opened) / 1000).toFixed(1)} s after it had opened.`)
   ids.set('Carol', await c.evaluate(() => window.miraNet.id))
   const seedC = (await settle(() => onGround(c), landed)).value
   check('late joiner gets the room seed and lands on that ground', seedC.seed === 4242 && seedC.y > seedC.ground - 1 && seedC.y < seedC.ground + 6, seedC)
@@ -901,7 +937,7 @@ try {
     await b.waitForFunction(() => window.__match.at(-1)?.scores.some((x) => x.name === 'Alice' && x.score >= 2), null, { timeout: 5000 }).catch(() => {})
     const held = await b.evaluate(() => window.__match.at(-1))
     check('match display: A holds, scores in seconds, target 60', held?.mode === 'koth' && held.holderName === 'Alice' && !held.holderIsYou && held.target === 60 && held.scores.find((x) => x.name === 'Alice')?.score >= 2 && held.scores.some((x) => x.you), held)
-    await b.screenshot({ path: '/tmp/syn3h-koth-far.png' })
+    await b.screenshot({ path: `${scratch}/syn3h-koth-far.png` })
 
     // A teleport stops a buggy for one tick. Hold both positions on the slope while the room
     // receives their ordinary poses and scores the stationary contest.
@@ -937,7 +973,7 @@ try {
       check('B joins and the hill is contested, nobody scores', steady, { before, after })
       const cont = await b.evaluate(() => ({ last: window.__match.at(-1), updates: window.__match.length, botName: window.miraNet.displayName(0xff00) }))
       check('match display: contested, few updates, seeded bot name', cont.last?.contested === true && cont.last.holderName === null && cont.updates < 40 && cont.botName.startsWith('bot-4242:65280'), cont)
-      await b.screenshot({ path: '/tmp/syn3h-koth.png' })
+      await b.screenshot({ path: `${scratch}/syn3h-koth.png` })
     } finally {
       await Promise.all(heldAxes.map(({ page, axes }) => page.evaluate(([x, y, z]) => {
         window.mira.player.body.setEnabledTranslations(x, y, z, true)
