@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdentity'
 import { wrapDistance } from '../../shared/wrap'
+import { flashSwitches } from '../../src/core/flashSwitches'
 import type { Game, System } from '../../src/core/Game'
 import { drain, LateJob } from '../../src/core/sliced'
 import { GroundShade } from '../../src/world/creatures/groundShade'
@@ -143,6 +144,22 @@ describe('animals sculpted while the shaders compile', () => {
       expect(circle.visible).toBe(true)
     } finally { family.dispose() }
     if (start !== 'circle') expect(cancel).toHaveBeenCalledOnce()
+  })
+
+  it('prepares a whale visit before the vehicle leaves a distant landing pad', async () => {
+    const s = stage(), family = whalesOf(s)
+    const previous = flashSwitches.meet
+    try {
+      const site = family.whereabouts('great-whale', 5000)!
+      const pad = s.game.camera.position.set(site.x + s.data.size / 2, 4, site.z)
+      const whales = [...s.systems].flatMap(x => [...x.farGroups?.() ?? []]).find(g => g.name === 'Great whales')!
+      flashSwitches.meet = undefined
+      expect(whales.unseenFrom([pad])).toBe(true)
+      flashSwitches.meet = 'great-whale'
+      expect(whales.unseenFrom([pad])).toBe(false)
+      await s.prepare()
+      expect(skins(s.game.scene).animals.length).toBeGreaterThan(0)
+    } finally { flashSwitches.meet = previous; family.dispose() }
   })
 
   it('knows where the whales are before they have bodies, and says the same afterwards', async () => {
