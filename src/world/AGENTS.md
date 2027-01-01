@@ -41,6 +41,14 @@ Apply better terrain to saves and old links; never add a setting or link row for
 
 Ice slabs (#1019, `src/world/terrain/floes/`) drift by room clock while paused. Vehicles resting on one resume at the same slab-local spot, heading, and speed after pause, hidden tab, room join, or reload. One step, once, never a rescue; move nothing in water, on shore, or in air. If the slab is gone, stay put (or lift above newly risen ground on reload). Held by `tests/vehicles2/no-reset.test.ts`.
 
+One moored slab per basin (`sea.floes.moored`, `moorSteps`) neither drifts nor turns. A tongue of shelf ice lets every vehicle drive on.
+
+- `tongueRide` joins firm ice to the slab rim. `passToSlab` transfers its load. Read `leadOf` before `state`. Only the slab sends its six numbers.
+- Face the nearest rim squarely. Lean only along the tongue (`wayX` in `tilt.ts`). Sideways lean makes a step. Keep the drawn mouth, bent collision face and shared outline together (`MOUTH`).
+- In play, `mount.ts` replans across frames. Keep old slabs until ready. Dependent plans wait for `floesUnderWay` to clear.
+- Keep open water animals clear of held ice (`FloePlan.held`, `smallLife/nursery.ts`). Preserve the last beluga home (`sharedFloesSteps`).
+- Plan ice animals after slabs. Check `onTongueWay` for seal rests, penguin routes, walrus banks and any new resting animal.
+
 ## Art style, creatures, and performance
 
 - **Samplers run out before textures do (#1262):** fragment shaders cap at 16 samplers on any device, and three.js gives each filtered texture its own (above 16, ground stops drawing). Repeating filtered ground textures share the hill-shade sampler via `sampleThrough` (`src/core/sharedSampler.ts`); held by `tests/core/texture-budget-772.test.ts` across `f32`/`f16`.
