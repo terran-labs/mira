@@ -17,9 +17,13 @@ export { glassX }
 export const stockCrown = stockSpec.crown
 /** Front I-bar tips in the drawing frame, where the fixed roof sockets meet it. */
 export const FRONT_ROOF_BAR_TIPS = [0.611, -0.194] as const
-/** Inside of the fixed channel, outside the rigid edge of the sliding glass. */
+/** Inside of the side header, outside the rigid edge of the sliding glass. */
 export const ROOF_GUIDE_X = 0.738
 export const SCREEN_CORNER_Y = 0.733
+// Cut the cant rails at the pillar shoulders. Both sides of each joint use
+// the same section, so closing the panels restores the continuous roof edge.
+// Leave the exposed caps 2 mm proud of the post faces when open.
+export const DOOR_HEADERS = [[0.583, 0.28, -0.163], [-0.277, -0.78, -0.981]] as const
 /** The two centre bars have the same weather lip above the glass. Their
  * webs stay inside the rigid pane edges for the whole vertical release. */
 export function roofBarSection(y: number, z: number, depth: number): Point[] {
@@ -95,6 +99,38 @@ export function innerBody(parts: StockParts, spec: OmegaShapeSpec, hybrid: boole
     ]), 25)
 }
 
+export function roofRail(parts: StockParts, spec: OmegaShapeSpec, side: number, stations: readonly number[], removable = false) {
+  const spoiler = spec.rear + 0.345, quarter = spec.rear + 0.395
+  const half = glassX(0.88) + 0.014
+  const section = (y: number, inset = 0) => {
+    const deck = smooth(-y, 1.154, 1.34)
+    const lip = smooth(y, 0.64, SCREEN_CORNER_Y)
+    const width = mix(half, 0.74, smooth(quarter + 0.08 - y, 0, quarter + 0.08 - spoiler))
+    const top = fixedRoofZ(spec, 0.74, y) + 0.003 + lip * 0.011
+    const foot = mix(spec.crown(y) - 0.095, top - 0.052, deck) + lip * 0.041
+    const outer = mix(glassX(foot) + 0.014, width, deck)
+    const inner = mix(ROOF_GUIDE_X, width - 0.062, deck)
+    return [
+      [inner, top - 0.005], [inner + 0.006, top], [outer - 0.026, top - 0.001],
+      [outer - 0.014, top - 0.008], [outer, foot + 0.007], [outer - 0.005, foot],
+      [inner + 0.014, foot], [inner, foot + 0.012],
+    ].map(([x, z]): Point => [
+      side * mix(x, (inner + outer) / 2, inset), y, mix(z, (top + foot) / 2, inset),
+    ])
+  }
+  const rings = stations.map(y => section(y))
+  if (removable) {
+    // Recess the ends 3 mm into their sockets. Only the bevel meets the
+    // fixed rail at the parting line, never two overlapping cap faces.
+    const front = stations[0], back = stations[stations.length - 1]
+    rings[0] = section(front - 0.003)
+    rings[rings.length - 1] = section(back + 0.003)
+    rings.unshift(section(front + 0.003, 0.14))
+    rings.push(section(back - 0.003, 0.14))
+  }
+  parts.rings('gloss', rings, 38)
+}
+
 function fixedRoof(parts: StockParts, spec: OmegaShapeSpec) {
   const spoiler = spec.rear + 0.345,
     quarter = spec.rear + 0.395
@@ -147,23 +183,10 @@ function fixedRoof(parts: StockParts, spec: OmegaShapeSpec) {
 
   const half = glassX(0.88) + 0.014
   for (const side of [-1, 1]) {
-    // One fixed cant rail from the screen corner to the spoiler. The sloping
-    // outside follows the pillar rake. The return inside is the pane guide.
-    const rails = [SCREEN_CORNER_Y, 0.685, 0.616, 0.28, -0.267, -0.78, -1.154, quarter + 0.1, spoiler + 0.03].map((y) => {
-      const deck = smooth(-y, 1.154, 1.34)
-      const lip = smooth(y, 0.64, SCREEN_CORNER_Y)
-      const width = mix(half, 0.74, smooth(quarter + 0.08 - y, 0, quarter + 0.08 - spoiler))
-      const top = roofZ(0.74, y) + 0.003 + lip * 0.011
-      const foot = mix(spec.crown(y) - 0.095, top - 0.052, deck) + lip * 0.041
-      const outer = mix(glassX(foot) + 0.014, width, deck)
-      const inner = mix(ROOF_GUIDE_X, width - 0.062, deck)
-      return [
-        [inner, top - 0.005], [inner + 0.006, top], [outer - 0.026, top - 0.001],
-        [outer - 0.014, top - 0.008], [outer, foot + 0.007], [outer - 0.005, foot],
-        [inner + 0.014, foot], [inner, foot + 0.012],
-      ].map(([x, z]): Point => [side * x, y, z])
-    })
-    parts.rings('gloss', rails, 38)
+    const [front, rear] = DOOR_HEADERS
+    roofRail(parts, spec, side, [SCREEN_CORNER_Y, 0.685, 0.616, front[0]])
+    roofRail(parts, spec, side, [front[2], -0.267, rear[0]])
+    roofRail(parts, spec, side, [rear[2], -1.154, quarter + 0.1, spoiler + 0.03])
   }
 
   const spine = [-0.267, -0.317, -0.68, -0.94, -1.194].map(y => roofBarSection(y, roofZ(0, y), 0.032))
@@ -708,7 +731,8 @@ function doorReturns(parts: StockParts, side: number, tracks: boolean) {
 export function buildStockTrim(spec: OmegaShapeSpec = stockSpec, hybrid = false) {
   const parts = new StockParts()
   innerBody(parts, spec, hybrid)
-  fixedRoof(parts, spec)
+  const roof = new StockParts(true)
+  fixedRoof(roof, spec)
   if (hybrid) {
     // The mounted hybrid already has control arms that follow each wheel hub.
     for (const side of [-1, 1]) cargoSail(parts, spec, side)
@@ -718,6 +742,7 @@ export function buildStockTrim(spec: OmegaShapeSpec = stockSpec, hybrid = false)
   const tracks = OMEGA_BUILDS[spec.build].gear === 'tracks'
   for (const side of [-1, 1]) doorReturns(parts, side, tracks)
   const trim = parts.build()
+  trim.add(...roof.build().children.slice())
   trim.userData.trackJamb = tracks
   return trim
 }

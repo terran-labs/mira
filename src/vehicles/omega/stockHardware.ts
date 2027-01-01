@@ -583,7 +583,7 @@ function* stockFrontSteps(hybrid: boolean, tracks: boolean): Generator<SliceStep
 }
 
 function buildStockRear(hybrid: boolean) {
-  const p = new StockParts()
+  const p = new StockParts(hybrid)
   const rear = -2.495,
     gate = rear + 0.105,
     spoiler = rear + 0.345,
@@ -611,8 +611,8 @@ function buildStockRear(hybrid: boolean) {
   }
 
   for (const side of sides) {
-    const browSeat = tailAssembly(hybrid ? null : p, side, gate, end)
-    rearPillar(p, side, gate, quarter, spoiler, browSeat)
+    if (hybrid) sculptedLampShoulder(p, side, gate)
+    rearPillar(p, side, gate, quarter, spoiler, hybrid ? undefined : tailAssembly(p, side, gate, end))
   }
   if (!hybrid) {
     p.roundedBox('accent', [1.14, 0.24, 0.3], [0, rear + 0.12, -0.33], 0.015)
@@ -645,8 +645,39 @@ function buildStockRear(hybrid: boolean) {
   return group
 }
 
+/** The sculpted lamp has a level rim at 490 mm (sculptlamps.py), unlike
+ * the generated lamp's curved brow. Sweep the return from behind that rim
+ * into the D-post and quarter, clear of the descending tailgate glass.
+ * Each station pairs the lamp flange and the shoulder in plan, relative
+ * to the gate so the entire joint travels with the six-wheeler's tail. */
+function sculptedLampShoulder(p: StockParts, side: number, gate: number) {
+  const profile = [
+    [0.685, 0.009, 0.690, 0.036],
+    [0.739, -0.004, 0.728, 0.044],
+    [0.813, -0.006, 0.776, 0.050],
+    [0.869, -0.006, 0.819, 0.058],
+    [0.917, 0.008, 0.854, 0.073],
+    [0.934, 0.020, 0.873, 0.096],
+    [0.939, 0.043, 0.881, 0.125],
+    [0.939, 0.084, 0.885, 0.160],
+    [0.936, 0.096, 0.887, 0.181],
+    [0.922, 0.110, 0.885, 0.196],
+    [0.886, 0.183, 0.871, 0.215],
+    [0.811, 0.189, 0.808, 0.202],
+    [0.701, 0.122, 0.705, 0.124],
+    [0.684, 0.065, 0.687, 0.077],
+  ]
+  // Bury the lower lip, round the exposed arris, then roll the upper
+  // edge into the pillar. The broad faces carry the bevel's normals.
+  p.rings('gloss', [
+    [0.438, 0.11], [0.481, 0], [0.489, 0.015], [0.493, 0.06],
+    [0.497, 0.16], [0.517, 0.84], [0.522, 0.96], [0.523, 1],
+  ].map(([z, t]) => profile.map(([x, y, postX, postY]): Point =>
+    [side * mix(x, postX, t), gate + mix(y, postY, t), z])), 44)
+}
+
 function rearPillar(
-  p: StockParts, side: number, gate: number, quarter: number, spoiler: number, browSeat: (fraction: number) => Point,
+  p: StockParts, side: number, gate: number, quarter: number, spoiler: number, browSeat?: (fraction: number) => Point,
 ) {
   const columns = 8
   const glassEdge = 0.70
@@ -674,7 +705,7 @@ function rearPillar(
     const y = j === 0 ? front : yBack + depth * (1 - si)
     // Keep the foot on the lamp datum, and ease that fit out of the visible sweep.
     const blend = ease(Math.min(1, turn(j) * 3)) * (1 - ease(Math.min(1, t / 0.44)))
-    const seat = blend > 0 ? browSeat(turn(j)) : [x, y, z]
+    const seat = browSeat && blend > 0 ? browSeat(turn(j)) : [x, y, z]
     const a: Point = [mix(x, seat[0], blend), mix(y, seat[1], blend), mix(z, seat[2], blend)]
     const nx = co / width, ny = -si / depth, thickness = 0.045 / Math.hypot(nx, ny)
     return [a, [a[0] - nx * thickness, a[1] - ny * thickness, a[2]]]
@@ -763,7 +794,7 @@ type LensPoint = readonly [u: number, z: number]
 type LensSurface = (u: number, z: number, depth: number) => Point
 
 /** Rounded housing contours across the rear face, corner and side reflector. */
-function tailAssembly(p: StockParts | null, side: number, gate: number, end: number) {
+function tailAssembly(p: StockParts, side: number, gate: number, end: number) {
   const bend = 0.856
   const cornerWidth = xPlan(end) + quarterBulge(end) - dIn(0.252)
   const radius = cornerWidth - bend
@@ -807,7 +838,6 @@ function tailAssembly(p: StockParts | null, side: number, gate: number, end: num
     // Keep the seal outboard of the .70 m dropping rear glass.
     return [Math.max(0.722, Math.abs(x)), y, z]
   }
-  if (!p) return browSeat
   // The outer moulding seats against the painted quarter and rolls into the
   // black pillar. The top and bottom of the optical pocket stay dark.
   const unit = (t: number) => Math.max(0, Math.min(1, t))
