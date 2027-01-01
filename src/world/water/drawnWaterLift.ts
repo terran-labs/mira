@@ -7,14 +7,14 @@
  * ride it. This sums the same nodes the sea's vertices do (surface.ts, mobileSea.ts), for the vertices of
  * something light enough to lie on the water.
  */
-import { Fn, If, abs, cameraPosition, ceil, exp2, float, log2, max, mix, renderGroup, uniform, vec2, vec3 } from 'three/tsl'
+import { Fn, If, Loop, abs, cameraPosition, ceil, exp2, float, floor, fract, log2, max, mix, renderGroup, select, smoothstep, uniform, vec2, vec3 } from 'three/tsl'
 import * as THREE from 'three/webgpu'
 import { qualityLevel } from '../../core/quality'
 import { clipmapLayoutFor } from './clipmap'
-import { inlandShoal, seaShoal, shoalNode } from './localSurface'
+import { inlandShoal, localWaterNode, seaShoal, shoalNode } from './localSurface'
 import { rippleField } from './ripples'
 import { detailHeight } from './seaDetail'
-import { withLiveSurface } from './sideOfSurface'
+import { seaLevelDelta, seaSurfaceNode, splitBedFrame, splitBedHeightNode, withLiveSurface } from './sideOfSurface'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -49,4 +49,53 @@ export const drawnWaterLift: (xz: N) => N = Fn(([at]: [N]) => {
     })
   }, true)
   return out
+})
+
+// Match sampleBedHeight in both sea materials. The coarser water field can
+// give a different depth and therefore a different wave at the same point.
+function triangleBed(xz: N): N {
+  const scale = splitBedFrame.x.mul(splitBedFrame.w).toVar()
+  const g = xz.mul(scale).toVar(), i = floor(g).toVar(), f = g.sub(i).toVar()
+  const high = f.x.add(f.y).greaterThan(1)
+  const corner = select(high, vec2(1), vec2(0))
+  const weights = select(high, vec2(1).sub(f.yx), f).toVar()
+  const at = (offset: N) => splitBedHeightNode(i.add(offset).div(scale))
+  return at(corner).mul(float(1).sub(weights.x).sub(weights.y))
+    .add(at(vec2(1, 0)).mul(weights.x)).add(at(vec2(0, 1)).mul(weights.y))
+}
+
+/** Close to the eye a lily must follow the drawn triangle, including its
+ * diagonal, or the sea cuts through the pad at a crest (#1944). Fade back
+ * to the single sample before the inner ring starts to morph. Return the
+ * same weight for the leaf curl so distant and inland plants stay put. */
+export const drawnPadLift: (xz: N, above: N) => N = Fn(([xz, above]: [N, N]) => {
+  const off = abs(xz.sub(cameraPosition.xz))
+  const near = smoothstep(.66, .75, max(off.x, off.y).mul(seaGrid.y)).oneMinus()
+  const weight = above.mul(near).toVar(), level = float(0).toVar()
+  If(weight.greaterThan(0), () => {
+    const field = localWaterNode(xz).toVar()
+    weight.mulAssign(field.w)
+    level.assign(field.y.add(seaLevelDelta))
+  })
+  const out = float(0).toVar()
+  If(weight.lessThan(1), () => { out.assign(drawnWaterLift(xz).mul(weight.oneMinus())) })
+  If(weight.greaterThan(0), () => {
+    // Reflect odd cells of the checkerboard so the diagonal runs from
+    // (0,0) to (1,1). The middle vertex lies along the longer component.
+    const g = xz.div(seaGrid.x).toVar(), i = floor(g).toVar()
+    const odd = fract(i.x.add(i.y).mul(.5)).greaterThan(.25)
+    const flip = (p: N) => vec2(select(odd, p.x.oneMinus(), p.x), p.y)
+    const f = flip(g.sub(i)).toVar()
+    const middle = select(f.x.greaterThan(f.y), vec2(1, 0), vec2(0, 1))
+    Loop(3, ({ i: k }) => {
+      const corner = select(k.equal(0), vec2(0), select(k.equal(1), middle, vec2(1)))
+      const w = select(k.equal(0), f.x.max(f.y).oneMinus(), select(k.equal(1), abs(f.x.sub(f.y)), f.x.min(f.y)))
+      const at = i.add(flip(corner)).mul(seaGrid.x).toVar()
+      const shoal = shoalNode(level.sub(triangleBed(at)), seaShoal)
+      const swell = seaSurfaceNode(at, level).sub(level)
+      const lift = swell.add(detailHeight(at, seaGrid.x)).add(rippleField.rippleLift(at))
+      out.addAssign(lift.mul(shoal).mul(w).mul(weight))
+    })
+  })
+  return vec2(out, weight)
 })
