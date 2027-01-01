@@ -80,6 +80,80 @@ it.each([0, 3])('climbs around a %s m bend, holds the roof, traverses and kicks 
   expect(translate).not.toHaveBeenCalled()
 })
 
+it('keeps the same face when climbing straight up a spire edge and pausing', () => {
+  const h = harness()
+  h.world.createCollider(RAPIER.ColliderDesc.cuboid(10, 25, 10)
+    .setTranslation(0, 25, -10).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+  const rey = new Rey(h.game, h.terrain, new Vector3(10.39, 9, .48))
+  onTestFinished(() => { rey.dispose(); h.world.free() })
+  rey.body.setRotation(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.PI / 4), true)
+  h.world.step()
+  const { cliff } = rey.traversal
+  const input = h.game.input.state
+  for (let i = 0; i < 120; i++) {
+    input.y = i < 50 ? 1 : 0
+    input.sprint = i < 50
+    h.step(rey)
+    rey.update(dt, 1)
+    expect(cliff.mode).toBeDefined()
+    expect(cliff.support.z).toBeCloseTo(1)
+    expect(cliff.normal.z).toBeCloseTo(1)
+    expect(cliff.contacts.some(c => c.hand && c.supported)).toBe(true)
+  }
+  expect(rey.body.translation().y).toBeGreaterThan(9)
+  expect(rey.body.linvel().y).toBeCloseTo(0)
+})
+
+it.each(['spire', 'underside'])('holds, rounds and reverses the outside %s ridge without a single air tick', kind => {
+  const h = harness()
+  const rock = h.world.createCollider(RAPIER.ColliderDesc.cuboid(10, 15, 10)
+    .setTranslation(0, 20, -10).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+  const roof = kind === 'underside'
+  const rey = new Rey(h.game, h.terrain, roof ? new Vector3(0, 5.5, .52) : new Vector3(9.45, 9, .52))
+  onTestFinished(() => { rey.dispose(); h.world.free() })
+  h.world.step()
+  const translate = vi.spyOn(rey.body, 'setTranslation')
+  const { cliff } = rey.traversal
+  const { state } = h.game.input
+  const target = roof ? new Vector3(0, -1, 0) : new Vector3(1, 0, 0)
+  const normal = new Vector3(0, 0, 1), support = normal.clone()
+  let switches = 0
+  function tick(count: number, x: number, y: number) {
+    state.x = x
+    state.y = y
+    for (let i = 0; i < count; i++) {
+      h.step(rey)
+      rey.update(dt, 1)
+      expect(cliff.mode).toBeDefined()
+      expect(normal.dot(cliff.normal)).toBeGreaterThan(0)
+      if (support.dot(cliff.support) < .5) switches++
+      normal.copy(cliff.normal)
+      support.copy(cliff.support)
+      expect(rey.rig.pelvis.quaternion.length()).toBeCloseTo(1)
+    }
+    return new Vector3().copy(rey.body.translation())
+  }
+  tick(3, 0, 1)
+  const move = (count: number, sign: number) => tick(count, roof ? 0 : sign, roof ? -sign : 0)
+  for (let i = 0; i < 40 && !switches; i++) move(1, 1)
+  expect(switches).toBe(1)
+  const rest = move(25, 0)
+  expect(move(35, 0).distanceTo(rest)).toBeLessThan(.01)
+  expect(normal.dot(target)).toBeCloseTo(1)
+  expect(cliff.contacts.some(c => c.hand && c.supported)).toBe(true)
+  expect(move(38, 1).z).toBeLessThan(0)
+  expect(switches).toBe(1)
+  expect(move(65, -1).z).toBeGreaterThan(0)
+  expect(normal.z).toBeCloseTo(1)
+  expect(switches).toBe(2)
+  expect(translate).not.toHaveBeenCalled()
+  h.world.removeCollider(rock, true)
+  h.world.step()
+  state.x = state.y = 0
+  h.step(rey)
+  expect(cliff.mode).toBeUndefined()
+})
+
 it('gains speed through longer pulls with planted palms and soles', () => {
   function measure(sprint: boolean) {
     const { tick, rey, input, cliff } = cave(0, 50)

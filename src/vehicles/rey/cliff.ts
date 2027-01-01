@@ -35,6 +35,8 @@ export class Cliff {
   private readonly origin = new Vector3()
   private readonly motion = new Vector3()
   private readonly centre = new Vector3()
+  private readonly previousFace = new Vector3()
+  private readonly edge = new Vector3()
   private readonly ik = new ContactIK()
   private readonly frame = new Matrix4()
   private readonly turn = new Quaternion()
@@ -59,13 +61,15 @@ export class Cliff {
     const plane = this.support
     const travel = this.motion.copy(this.rise).multiplyScalar(along).addScaledVector(this.right, across)
     const moving = attached && travel.lengthSq() > .01
+    if (!attached) this.previousFace.set(0, 0, 0)
+    const wrapping = this.previousFace.lengthSq() > 0
     // Probe in the direction of travel as well as into the rock. An upright
     // capsule meets a roof a whole half-cylinder earlier than a side wall.
     // Once selected, keep probing the new face even if input stops mid-turn.
     q.copy(p)
     let hit = null
-    if (moving) {
-      travel.normalize().applyQuaternion(this.turn.setFromUnitVectors(this.normal, plane))
+    if (moving) travel.normalize().applyQuaternion(this.turn.setFromUnitVectors(this.normal, plane))
+    if (moving && !wrapping) {
       // A tangent finds a square corner, a diagonal finds the next facet
       // on a curve before the end of the capsule catches it.
       for (let i = 0; i < 2; i++) {
@@ -88,11 +92,45 @@ export class Cliff {
       } else dir.copy(forward)
       hit = this.cast(body, q, dir, rope ? 1.5 : attached ? 1.32 : 1.09)
     }
-    if (!hit && moving) {
-      // At a convex edge reach back from beyond the leading shoulder.
-      q.copy(p).addScaledVector(travel, .68)
-      dir.addScaledVector(travel, -.58).normalize()
-      hit = this.cast(body, q, dir, 1.55)
+    if (hit && wrapping) this.previousFace.set(0, 0, 0)
+    if (!hit && attached && !wrapping) {
+      // A diagonal approach can plant a palm on one face with the body
+      // just beyond its edge. Track that hold along the ridge until the
+      // player actually asks to round it.
+      const back = this.target.subVectors(this.face, q).projectOnPlane(plane)
+      if (back.lengthSq() < .49 && travel.dot(back.normalize()) >= -.55) {
+        if (Math.abs(plane.y) < .01 && Math.hypot(back.x, back.z) > .3) back.setY(0).normalize()
+        q.addScaledVector(back, .5)
+        hit = this.cast(body, q, dir, 1.32)
+        if (hit && plane.dot(hit.normal) < .85) hit = null
+      }
+    }
+    if (!hit && attached) {
+      // Outside a convex ridge the capsule can see neither face on a
+      // perpendicular ray. Keep the selected side until the centre clears
+      // the ridge or the player deliberately reverses. Verify real stone
+      // every tick, including when input stops halfway around the edge.
+      if (wrapping && travel.dot(this.previousFace) < .35) {
+        const over = this.target.subVectors(p, this.edge).dot(this.previousFace)
+        if (over > 1.18) return false
+        q.copy(p).addScaledVector(this.previousFace, -over - .12).addScaledVector(plane, .3)
+        dir.copy(plane).negate()
+        hit = this.cast(body, q, dir, 1.62)
+        if (!hit || plane.dot(hit.normal) < .85) return false
+      } else {
+        // Cast back across the leading edge from just inside the old
+        // plane. Residual velocity can carry us across on the release tick.
+        if (wrapping) travel.copy(this.previousFace)
+        else if (!moving) travel.copy(body.linvel()).projectOnPlane(plane).normalize()
+        const offset = this.target.subVectors(p, this.face).dot(plane)
+        if (travel.lengthSq() < .5 || Math.abs(offset) > 1.32) return false
+        q.copy(p).addScaledVector(plane, -offset - .12).addScaledVector(travel, .5)
+        dir.copy(travel).negate()
+        hit = this.cast(body, q, dir, 1.25)
+        if (!hit || travel.dot(hit.normal) < .4 || Math.abs(plane.dot(hit.normal)) > .7) return false
+        this.previousFace.copy(plane)
+        this.edge.copy(this.face)
+      }
     }
     if (!hit || hit.timeOfImpact < .08 || hit.normal.y > .706 ||
       (attached && plane.dot(hit.normal) < -.15) ||
@@ -193,6 +231,16 @@ export class Cliff {
         ray.subVectors(q, this.centre).addScaledVector(n, -this.gap).normalize()
         q.copy(this.centre)
         hit = this.cast(body, q, ray, 1.6)
+      }
+      if (!hit) {
+        // At the outside corner reach just past the ridge, keeping the
+        // hand or foot's position along the common edge.
+        q.copy(this.face).addScaledVector(n, .5)
+        this.target.copy(this.rise).multiplyScalar(c.hand ? .455 : -.35).addScaledVector(dir, stride * span * this.effort)
+          .projectOnPlane(n)
+        if (this.previousFace.lengthSq() > 0) this.target.projectOnPlane(this.previousFace)
+        q.add(this.target)
+        hit = this.cast(body, q, ray.copy(n).negate(), 1.1)
       }
       if (!hit || hit.timeOfImpact < .08 || this.normal.dot(hit.normal) < -.1) continue
       c.point.copy(q).addScaledVector(ray, hit.timeOfImpact)
