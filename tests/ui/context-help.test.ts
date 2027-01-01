@@ -25,7 +25,7 @@ describe('contextual help', () => {
   it.each([false,true])('offers both fox gestures on foot (touch %s)', touch => {
     const state = {...base,kind:'rey',foxInvite:true,touch}
     expect(helpEntries(state).map(row => [row.action,...row.caps])).toEqual([
-      ['wave',touch ? 'WAVE' : 'T'], ['sit',touch ? 'SIT' : 'C'],
+      ['wave',touch ? 'WAVE' : 'H'], ['sit',touch ? 'SIT' : 'C'],
     ])
     expect(ids({...state,flight:true})).not.toContain('fox.sit')
     expect(ids({...state,grappleAttached:true})).not.toContain('fox.wave')

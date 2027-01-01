@@ -4110,12 +4110,12 @@ export class Shell implements System {
     }
     // Ctrl or Command with a letter is a shortcut (the browser's, or Search's), never one of these (#747).
     const plainKey = !event.ctrlKey && !event.metaKey
-    // Only claim camera keys while the invitation is in reach. N still waves everywhere.
-    if ((event.code === 'KeyC' || event.code === 'KeyT') && plainKey && !editing && !event.shiftKey && !event.altKey && !event.repeat &&
+    // Only claim C while the invitation is in reach. Everywhere else the camera owns it.
+    if (event.code === 'KeyC' && plainKey && !editing && !event.shiftKey && !event.altKey && !event.repeat &&
         this.helpStateCache?.foxInvite && !this.game.input.suspended && !this.game.input.typing && !this.menuVisible) {
       event.preventDefault()
       event.stopImmediatePropagation()
-      this.helpAction(event.code === 'KeyC' ? 'sit' : 'wave')
+      this.helpAction('sit')
       return
     }
     if (!editing && plainKey && !event.shiftKey && !event.repeat && event.code === 'KeyP') { event.preventDefault(); event.stopImmediatePropagation(); this.setPresentation(!this.presentation); return }

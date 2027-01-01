@@ -137,7 +137,7 @@ export function helpEntries(s: HelpState): HelpEntry[] {
   // Daydream: nobody is driving, so no key list or prompt applies. The notice is plain words, no cap.
   if (s.daydream) { out.push({ id: 'daydream', kind: 'keys', priority: 100, caps: CAPS_EMPTY, text: 'Daydreaming', quiet: true }); return out }
   if (s.foxInvite && !s.tipsDisabled && s.kind === 'rey' && !s.zorbed && !s.flight && !s.grappleAttached) {
-    out.push({ id: 'fox.wave', kind: 'prompt', priority: 10, caps: [s.touch ? 'WAVE' : 'T'], text: 'Wave to the Arctic foxes', action: 'wave' })
+    out.push({ id: 'fox.wave', kind: 'prompt', priority: 10, caps: [s.touch ? 'WAVE' : 'H'], text: 'Wave to the Arctic foxes', action: 'wave' })
     out.push({ id: 'fox.sit', kind: 'prompt', priority: 11, caps: [s.touch ? 'SIT' : 'C'], text: 'Sit quietly with them', action: 'sit' })
     return out.sort((a,b) => a.priority-b.priority)
   }
