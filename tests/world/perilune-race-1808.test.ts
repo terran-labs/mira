@@ -157,16 +157,18 @@ it('moves the only wheel support across the bridge gap and bumps a stationary Bu
     h.world.step()
     centre.origin.x = crossing
     expect(h.world.castRay(centre,3,true)?.timeOfImpact).toBeCloseTo(2)
-    const buggy = new MiraBuggy(h.game,h.terrain,new Vector3(back-12,1,sweeper.z-7))
+    const buggy = new MiraBuggy(h.game,h.terrain,new Vector3(back-11,1,sweeper.z-13))
     buggy.isLocal = false
     h.step(buggy,80)
     const seq = buggy.teleportSeq
-    let touched = false
+    let touched = false, fell = false
     // A car just behind the tip waits nearly half a revolution for
     // contact. Allow that full sweep and a second to leave the road.
     for (let i=1; i*FIXED_DT <= PERILUNE_PERIODS.rotor/2+1; i++) {
       race.step(0,0,0,0,i*FIXED_DT)
       h.step(buggy)
+      const p = buggy.body.translation()
+      if (touched && p.y < -1 && Math.abs(p.x-back) > rows('return').at(-1)!.half) fell = true
       for (let j=0; j<buggy.body.numColliders(); j++) {
         h.world.contactPairsWith(buggy.body.collider(j), other => {
           if (other.parent()?.isKinematic()) h.world.contactPair(buggy.body.collider(j),other,manifold => {
@@ -176,7 +178,7 @@ it('moves the only wheel support across the bridge gap and bumps a stationary Bu
       }
     }
     expect(touched).toBe(true)
-    expect(Math.abs(buggy.body.translation().x-back)).toBeGreaterThan(rows('return').at(-1)!.half)
+    expect(fell).toBe(true)
     expect(buggy.teleportSeq).toBe(seq)
   } finally { dispose(); h.world.free() }
 })
