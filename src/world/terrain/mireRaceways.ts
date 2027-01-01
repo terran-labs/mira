@@ -385,7 +385,8 @@ export function bankHeight(offset: number) {
 
 // A cut across the bank gives a stopped vehicle a shallow exit on either
 // side. The two launch lines run tangent to the turns beyond the straights.
-function cut(track: Raceway, x: number, z: number, ground: number, surface: Uint8Array, k: number) {
+function cut(track: Raceway, x: number, z: number, ground: number, surface: Uint8Array, k: number,
+  back: number, front: number) {
   const { radius, straight, floor } = track
   const a = x * track.dx + z * track.dz
   const b = z * track.dx - x * track.dz
@@ -405,9 +406,7 @@ function cut(track: Raceway, x: number, z: number, ground: number, surface: Uint
   const offset = round + shift
   const out = smoothstep(rim, rim + fade, round)
   let h = bankHeight(offset) * (1 + .12 * v0 - .06 * u0)
-  const exit = (1 - smoothstep(6, 24, Math.abs(b))) * smoothstep(11, 26, offset)
-  const lane = 6 * smoothstep(-10, rim + 4, end - radius)
-  h += exit * (lane - h)
+  const exit = 1 - smoothstep(5, 19, Math.abs(b))
   const fromLine = Math.abs((a < 0 ? -b : b) - (radius + 24))
   if (track.crossing) {
     // A shallow ford with a dry detour either side. The last 16 m
@@ -422,7 +421,15 @@ function cut(track: Raceway, x: number, z: number, ground: number, surface: Uint
   // Blend towards steep natural backs early, preserving the fast line.
   const a0 = smoothstep(18, rim + 5, offset)
   const delta = floor + h - ground
-  const bankY = ground + (delta + a0 * (Math.max(-5.5, Math.min(5.5, delta)) - delta)) * (1 - out)
+  let bankY = ground + (delta + a0 * (Math.max(-5.5, Math.min(5.5, delta)) - delta)) * (1 - out)
+  // Climb to the actual height of the meadow. A fixed rise followed
+  // by a second climb can throw the nose into a slope at the crest.
+  if (exit > 0 && end > radius - 8) {
+    const u = end - radius
+    const shore = a < 0 ? back : front
+    const ramp = floor + (shore - floor) * smoothstep(-8, 42, u)
+    bankY += (ramp - bankY) * exit * smoothstep(-8, 2, u) * (1 - smoothstep(30, rim + fade, u))
+  }
   // Decode these four discrete weights at the corners of the same triangles
   // the wheels follow. Worn lines run below the moss, through both exits.
   const rut = offset - 12 - 2.5 * u0 * v0
@@ -480,10 +487,14 @@ export function shapeMire(data: TerrainData, course: MireCourse) {
       }
     }
   }
+  const ground = new HeightSampler(data)
   const blend: number[] = []
   for (const p of course.tracks) {
+    const edge = p.straight / 2 + p.radius + 38
+    const back = ground.heightAt(p.x - edge * p.dx, p.z - edge * p.dz)
+    const front = ground.heightAt(p.x + edge * p.dx, p.z + edge * p.dz)
     stamp(p, p.straight / 2 + p.radius + bank + shoulder + fade + 12, (t, x, z, y, surface, k) => {
-      const next = cut(t, x, z, y, surface, k)
+      const next = cut(t, x, z, y, surface, k, back, front)
       if (surface[k] & 8) {
         surface[k] &= 7
         blend.push(k)
@@ -516,7 +527,6 @@ export function shapeMire(data: TerrainData, course: MireCourse) {
       }
     }
   }
-  const ground = new HeightSampler(data)
   for (const s of course.slabs) {
     const toe = ground.heightAt(s.x - s.length * s.dx, s.z - s.length * s.dz)
     const top = ground.heightAt(s.x, s.z)
