@@ -161,27 +161,30 @@ html .mira-shell .pause-actions button {
 @media (max-height: 720px), (max-width: 520px) {
   .mira-shell.exploration-ui .pause-veil { padding-block-end: max(24px, calc(280px + var(--pause-chip, 0px) + var(--edge-bottom, 24px))); }
 }
-@media (max-width: 1080px), (max-height: 480px) {
+@media (max-width: 1160px), (max-height: 480px) {
   .mira-shell .pause-actions {
     --pause-gap: 6px; --pause-height: 44px;
     grid-template-columns: repeat(3, max-content) [shot] 158px repeat(2, max-content);
   }
   html .mira-shell .pause-actions button {
-    padding-inline: 10px; gap: 5px; font-size: 11px; letter-spacing: .06em;
+    padding-inline: 7px; gap: 5px; font-size: 11px; letter-spacing: .04em;
   }
 }
-@media (max-width: 900px) {
+@media (720px < width <= 830px) {
   html .mira-shell .pause-utility :is(.pause-daydream, .pause-report) { width: 44px; padding: 0; }
   .mira-shell .pause-utility .pause-long { display: none; }
 }
 @media (max-width: 720px) {
+  /* Keep the camera label legible and give each icon a usable touch target. */
+  .mira-shell.is-paused > .bottom-stack {
+    --edge-left: max(12px, var(--safe-left)); --edge-right: max(12px, var(--safe-right));
+  }
   .mira-shell .pause-actions {
     --pause-gap: 4px;
-    width: min(100vw, 398px);
-    grid-template-columns: repeat(3, 1fr) [shot] clamp(114px, 31vw, 158px) repeat(2, 1fr);
+    width: min(100vw, 416px);
+    grid-template-columns: repeat(3, 1fr) [shot] clamp(134px, 35vw, 158px) repeat(2, 1fr);
   }
   html .mira-shell .pause-actions button { padding-inline: 0; letter-spacing: .02em; }
-  html .mira-shell .pause-utility :is(.pause-daydream, .pause-report) { width: auto; }
   .mira-shell .pause-utility button:not(.pause-shot) span, .mira-shell .pause-actions kbd { display: none; }
 }
 /* On a phone in voice the mic stays at its driving position. Leave its slot between
