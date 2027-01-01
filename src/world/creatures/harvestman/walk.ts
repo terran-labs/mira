@@ -1,4 +1,4 @@
-/** Laboratory path for the spire root study. +X down the bank, +Z across it. */
+/** Local path for the spire root crossing. +X down the bank, +Z across it. */
 import * as T from 'three/webgpu'
 import { legOn, turnOnSpot, type CreatureLeg, type CreatureMember, type GaitSpec, type LegSpec } from '../plan'
 import { archedWalkPose, newCreaturePose, pathSeat, settlePose, standPose, type CreatureGround } from '../pose'
@@ -75,11 +75,20 @@ function itinerary(member: CreatureMember) {
   return duration
 }
 
-export function walkingStudy(pairs: 3 | 4 = 4, ground: CreatureGround = bank, car?: Parked) {
+export function walkingStudy(pairs: 3 | 4 = 4, ground: CreatureGround = bank, car?: Parked, bankSide?: 'path' | 'seat') {
   const { member, probes }=memberFor(pairs)
   const { legs, radius, walk }=member.spec.species
   const duration=itinerary(member), pose=newCreaturePose(legs.length)
-  const clear=clearLane(ground,radius,car)
+  // Real crossings are surveyed before seating. On this bank the inner feet
+  // plant on the buttress. Contract only their prints near the trunk. The
+  // mapping depends on the chosen print, never on the moving centre of mass.
+  const clear=!!bankSide || clearLane(ground,radius,car)
+  function narrow(x:number,z:number) {
+    if (z<.86 || Math.abs(x)>1.45) return z
+    const bend=Math.min(1,(z-.86)/.41)
+    return z-.25*bend*bend*(1-T.MathUtils.smoothstep(Math.abs(x),.25,1.45))
+  }
+  const footGround:CreatureGround=bankSide==='path' ? (x,z)=>ground(x,narrow(x,z)) : ground
   const root=new T.Group(), body=new T.Bone()
   body.position.y=HIP
   root.add(body)
@@ -108,14 +117,24 @@ export function walkingStudy(pairs: 3 | 4 = 4, ground: CreatureGround = bank, ca
   let missed=0, short=0
   function at(seconds:number,stand=false) {
     if (!clear || stand) {
-      standPose(member,starts[0],ground,pose)
+      standPose(member,bankSide==='seat' ? {x:0,z:0,hx:1,hz:0} : starts[0],ground,pose)
       settlePose(member,ground,pose)
     } else {
       const t=((seconds%duration)+duration)%duration
       let i=0
       while (i+1<member.legs.length && t>=member.legs[i+1].start) i++
       const leg=member.legs[i]
-      archedWalkPose(member,leg,t-leg.start,starts[i],ground,pose,probes,1-walk.duty)
+      archedWalkPose(member,leg,t-leg.start,starts[i],footGround,pose,probes,1-walk.duty)
+      if (bankSide==='path') for (let j=0;j<pose.feet.length;j++) {
+        const foot=pose.feet[j]
+        if (!probes.includes(j)) foot.z=narrow(foot.x,foot.z)
+        else if (foot.z>0 && Math.abs(foot.x)<1.3 && Math.abs(pose.hz)<.001) {
+          // The second pair taps the crest before committing a supporting foot.
+          const feel=1-T.MathUtils.smoothstep(Math.abs(foot.x),.12,1.12)
+          foot.z+=(1.05-foot.z)*feel
+          foot.y=ground(foot.x,foot.z)+foot.lift
+        }
+      }
     }
     const {hx,hz}=pose
     root.position.set(pose.x,pose.y,pose.z)

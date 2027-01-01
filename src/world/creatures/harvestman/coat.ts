@@ -1,4 +1,6 @@
 import * as T from 'three/webgpu'
+import { drain } from '../../../core/sliced'
+import { thinRed } from '../thinParts'
 import type { Study } from './walk'
 
 type V = T.Vector3
@@ -11,16 +13,17 @@ export type Detail = 0 | 1 | 2
 /** Positions in the body's bind frame. One material for the saddle, face,
  * eight legs and twenty five bones. The geometry never changes during a step. */
 class Skin {
+  constructor(readonly mobile:boolean) {}
   private positions: number[] = []
   private colours: number[] = []
   private indices: number[] = []
   private bones: number[] = []
   private weights: number[] = []
 
-  point(p: V, c: T.Color, bone = 0, other = bone, weight = 0) {
+  point(p: V, c: T.Color, bone = 0, other = bone, weight = 0, radius = 0) {
     const id = this.positions.length / 3
     this.positions.push(p.x, p.y, p.z)
-    this.colours.push(c.r, c.g, c.b)
+    this.colours.push(this.mobile && radius ? thinRed(c.r,radius) : c.r, c.g, c.b)
     this.bones.push(bone, other, 0, 0)
     this.weights.push(1 - weight, weight, 0, 0)
     return id
@@ -191,7 +194,7 @@ function leg(skin: Skin, study: Study, i: number, frame: T.Matrix4, detail: Deta
     const ring = Array.from({length:s.radius ? sides : 1}, (_, k) => {
       const t = 2 * PI * k / sides
       const v = s.at.clone().addScaledVector(across, cos(t) * s.radius).addScaledVector(along, sin(t) * s.radius)
-      return skin.point(v, colour(s.ink), s.bone, s.other, s.mix)
+      return skin.point(v, colour(s.ink), s.bone, s.other, s.mix, s.radius)
     })
     if (prev.length) skin.join(prev, ring)
     prev = ring
@@ -199,14 +202,20 @@ function leg(skin: Skin, study: Study, i: number, frame: T.Matrix4, detail: Deta
 }
 
 export function coat(study: Study, detail: Detail) {
+  return drain(coatSteps(study, detail, new T.MeshStandardMaterial({ vertexColors:true, roughness:.65 }), false))
+}
+
+export function* coatSteps(study: Study, detail: Detail, material: T.Material, mobile:boolean) {
   study.at(0, true)
   const frame = study.body.matrixWorld.clone().invert()
-  const skin = new Skin()
+  const skin = new Skin(mobile)
   shell(skin, detail)
   eyes(skin, detail)
-  for (let i = 0; i < study.limbs.length; i++) leg(skin, study, i, frame, detail)
-
-  const material = new T.MeshStandardMaterial({ vertexColors:true, roughness:.65 })
+  yield
+  for (let i = 0; i < study.limbs.length; i++) {
+    leg(skin, study, i, frame, detail)
+    if (i % 2) yield
+  }
   const mesh = new T.SkinnedMesh(skin.geometry(), material)
   const bones = [study.body, ...study.limbs.flatMap(l => [l.upper, l.lower, l.foot])]
   study.body.add(mesh)
