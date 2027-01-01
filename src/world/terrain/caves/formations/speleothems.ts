@@ -30,6 +30,7 @@ import {
   tunnelEndS,
   hasChamber,
   isBurrow,
+  mouthThroat,
 } from '../cavernShape'
 import {
   type BiomeWonderPalette,
@@ -58,6 +59,8 @@ export interface SpeleothemSite {
 interface Cell {
   x: number
   z: number
+  /** At a mouth, where no stone hangs. */
+  mouth: boolean
   floor: number
   gallery: number
   seed: number
@@ -72,6 +75,19 @@ interface Cell {
 
 const ROOF_GAP = 4.2
 const MIDDLE = 0.3 // fraction of the vault's plan area
+
+/** How far behind the lip of a mouth the first stone may hang, and how far its skirt reaches, metres. */
+const MOUTH_CLEAR = 4, SKIRT = 1.2
+
+/**
+ * Whether (s, t) lies in front of a mouth, in its lip or within MOUTH_CLEAR behind it (#1842). Dripstone needs the still, wet air
+ * of a cave, and a pale cone hung before the Archipelago's arch like a thing forgotten there. Standing stones stay.
+ */
+export function atMouth(c: CavernPlacement, s: number, t: number): boolean {
+  const clear = mouthThroat(c) + MOUTH_CLEAR + SKIRT
+  const behind = Math.min(s - c.portal, c.through && c.exitPortal !== undefined ? c.exitPortal - s : Infinity)
+  return behind < clear && Math.abs(t - centreline(c, s)) < c.tunnelHalf * 1.25 + MOUTH_CLEAR
+}
 
 const fraction = (seed: number, stream: number) => hash2(seed, stream, 0x51e107a) / 0x100000000
 
@@ -114,7 +130,7 @@ function candidateCells(c: CavernPlacement, allBranches: readonly CavernBranch[]
         const overLane = lane < CLEAR_LANE_HALF + 0.9
         if (d > -3 && lane >= CLEAR_LANE_HALF + 1.25) {
           const seed = hash2(i, j, salt ^ 0x6c8e9cf5)
-          feet.push({ x, z, floor, overLane, gallery, seed, threshold: seed, rank: fraction(seed, 2) + Math.abs(d + 1.4) * 0.45 })
+          feet.push({ x, z, mouth: false, floor, overLane, gallery, seed, threshold: seed, rank: fraction(seed, 2) + Math.abs(d + 1.4) * 0.45 })
         }
         if (d > -1.8 || c.skylights?.some(sk => (s - sk.s) ** 2 + (t - sk.t) ** 2 <= (sk.radius + 2) ** 2)) continue
         // Give the middle of every vaulted room first pick of the ceiling,
@@ -129,7 +145,7 @@ function candidateCells(c: CavernPlacement, allBranches: readonly CavernBranch[]
         }
         const seed = hash2(i, j, salt ^ 0x51e107a)
         const rank = fraction(seed, 2) - (vault >= 0 ? 1 : 0)
-        roofs.push({ x, z, floor, overLane, gallery, seed, threshold: seed, rank, vault, passage })
+        roofs.push({ x, z, mouth: atMouth(c, s, t), floor, overLane, gallery, seed, threshold: seed, rank, vault, passage })
       }
     }
   }
@@ -178,7 +194,8 @@ export function planSpeleothems(c: CavernPlacement, rock: CavernRockMesh, densit
   groupVaults(chosen, vaults)
   const roofCount = chosen.length
   reserve(feet, true, maxStalagmites)
-  return attachToRock(rock, chosen, roofCount, density)
+  // Taken out last: every other stone, hanging or standing, stays where it was.
+  return attachToRock(rock, chosen.filter(a => !a.mouth), roofCount - chosen.filter(a => a.mouth).length, density)
 }
 
 function groupVaults(chosen: Cell[], vaults: readonly { radiusLong: number; radiusWide: number }[]) {

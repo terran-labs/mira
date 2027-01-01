@@ -671,6 +671,11 @@ export function clearOfCaves(
   return true
 }
 
+/** How deep a mouth's lip reaches behind its portal, metres: that far in the hill's own ground goes round the arch (Caverns.ts). */
+export function mouthThroat(c: CavernPlacement): number {
+  return Math.min(c.tunnelHalf * 1.25, Math.max(1, ((c.exitPortal ?? c.length) - c.portal) * 0.22))
+}
+
 /** World position of local coordinates. */
 export function toWorld(c: CavernPlacement, s: number, t: number, out: { x: number; z: number }): { x: number; z: number } {
   out.x = c.x + s * c.dirX - t * c.dirZ

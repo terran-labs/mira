@@ -7,7 +7,7 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { sealSeam } from '../../src/world/terrain/sampler'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { buildCavernVolume, nearVoxel } from '../../src/world/terrain/caves/cavernVolume'
-import { chamberCentreS, centreline, toLocal } from '../../src/world/terrain/caves/cavernShape'
+import { chamberCentreS, centreline, mouthThroat, toLocal } from '../../src/world/terrain/caves/cavernShape'
 import { caveDripstoneDensity } from '../../src/world/terrain/caves/formations'
 import { planStone } from '../../src/world/terrain/caves/formations/hallStone'
 
@@ -57,4 +57,23 @@ it('keeps the ice hall roof populated and distant drips identical after local ro
   expect(after.filter(far)).toEqual(original.filter(far))
   const thinned = planStone(data, c, { ...volume, rock: edited }, density).speleothems
   expect(thinned.filter(far)).toEqual(visible.filter(far))
+})
+
+it('hangs no stone before a mouth or within four metres behind its lip', () => {
+  const seed = canonicalSeed('archipelago')
+  applyPlanet('archipelago', seed, { fresh: true, resetWorld: true, nameSeed: canonicalNameSeed('archipelago') })
+  snapSeaLevel()
+  const data = generateTerrain(seed, currentTerrainSettings())
+  sealSeam(data)
+  applyRealHoleOpenings(data)
+  let deep = 0
+  for (const c of data.caverns!.slice(0, 6)) {
+    for (const a of planStone(data, c, buildCavernVolume(data, c, nearVoxel(c)), 1).speleothems) {
+      if (a.kind === 'stalagmite') continue
+      const { s, t } = toLocal(c, a.x + c.centreX, a.z + c.centreZ, { s: 0, t: 0 })
+      const behind = Math.min(s - c.portal, c.through && c.exitPortal !== undefined ? c.exitPortal - s : Infinity) - mouthThroat(c)
+      if (Math.abs(t - centreline(c, s)) < c.tunnelHalf * 1.25) { expect(behind, `${c.kind} at ${s.toFixed(1)}`).toBeGreaterThan(4); deep++ }
+    }
+  }
+  expect(deep).toBeGreaterThan(0)
 })
