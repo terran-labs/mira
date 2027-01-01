@@ -221,7 +221,11 @@ function drawOuterLane(m: Builder, rows: Section[], lod: SpaceBaseLod) {
         offset(s, 0, -1.05), offset(r, 0, -1.05))
     }
     if (lod < 2 && i%8 === 4) {
-      m.addBeam('shell', offset(a[0], 4, -1.3), offset(a[7], 0, -1.12), .48)
+      // Follow the underside. A straight chord would emerge through
+      // the riding surface as the high lane rolls past vertical.
+      for (let j=0; j<8; j+=2) {
+        m.addBeam('shell', offset(a[j],0,-1.65), offset(a[j+2],0,-1.65), .48)
+      }
     }
   }
 }

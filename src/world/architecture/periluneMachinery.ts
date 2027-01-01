@@ -88,7 +88,9 @@ export class PeriluneMachinery {
   private attach(isDeck: boolean) {
     const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased())
     if (isDeck) {
-      this.world.createCollider(RAPIER.ColliderDesc.cuboid(bridge.half, .64, deckLength)
+      // Leave a visual expansion joint, but meet the next support
+      // exactly. A probe must never fall between coplanar end faces.
+      this.world.createCollider(RAPIER.ColliderDesc.cuboid(bridge.half, .64, bridge.length/2)
         .setTranslation(0,-.64,0).setFriction(.95).setCollisionGroups(groups(GROUP_TERRAIN,GROUP_ALL)), body)
     } else {
       // Like a tree trunk the arm pushes the chassis, never the suspension.
