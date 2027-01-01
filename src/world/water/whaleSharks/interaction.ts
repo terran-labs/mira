@@ -145,6 +145,7 @@ export class WhaleSharkInteraction {
   constructor(private readonly traffic?: SharkTraffic) {}
 
   get towing(): boolean { return this.stage === 'towing' }
+  get breaching(): boolean { return this.towing && this.breachElapsed >= 0 }
 
   private stage: WhaleSharkInteractionStage = 'idle'
   private fi = -1
@@ -280,7 +281,7 @@ export class WhaleSharkInteraction {
       member: this.mi,
       inviting: this.inviting,
       towing: this.stage === 'towing',
-      breaching: this.stage === 'towing' && this.breachElapsed >= 0,
+      breaching: this.breaching,
       stageTime: this.stageTime,
       breachCount: this.breachCount,
       speed: this.speed,
@@ -386,7 +387,7 @@ export class WhaleSharkInteraction {
     out.speed = this.speed
     out.turn = this.turn
     out.tail = this.tail
-    out.mood = this.stage === 'towing' && this.breachElapsed >= 0 ? 'breach' : 'curious'
+    out.mood = this.breaching ? 'breach' : 'curious'
     if (flex) {
       flex.arch = this.arch
       flex.nod = this.nod

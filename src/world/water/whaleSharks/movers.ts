@@ -13,6 +13,7 @@ const playerMovers: BungeeMovers = {
   refuses: handle => !grappleMayHook(handle) || (active ? !active.mayPlayerHook(handle) : false),
   catch: (handle, at) => (active && active.mayPlayerHook(handle) ? active.catchAt(handle, at) : null),
   anchor: (key, local, pos, vel) => active?.anchorAt(key, local, pos, vel) ?? false,
+  breaching: key => !!active?.interaction.breaching && active.interaction.owns(Math.floor(key / 64), key % 64),
   held: (key, on) => active?.setHooked(Math.floor(key / 64), key % 64, on),
 }
 
