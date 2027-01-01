@@ -180,7 +180,11 @@ function inspect(d: TerrainData) {
       bench = 0,
       behind = 0,
       wall = Infinity
-    for (let u = 0; u <= run; u += 2) steep = Math.max(steep, Math.abs(at(-32 - u, 0) - at(-30 - u, 0)) / 2)
+    for (let index=1;index<p.exit.length;index++) {
+      const q=p.exit[index-1],r=p.exit[index],length=gap(q,r)
+      const point=(i:number)=>sampler.heightAt(q.x+wrap(r.x-q.x)*i/10,q.z+wrap(r.z-q.z)*i/10)
+      for(let i=1;i<=10;i++)steep=Math.max(steep,10*Math.abs(point(i)-point(i-1))/length)
+    }
     for (let v = -20; v <= 20; v += 2) {
       for (let u = -30; u <= 0; u++) bench = Math.max(bench, Math.abs(at(u, v) - p.floor))
       for (let u = 24; u <= 84; u += 2) behind = Math.max(behind, at(24, v) - at(u, v))

@@ -88,7 +88,8 @@ for (const mix of process.env.MIX ? [process.env.MIX] : ['forest', 'garden', 'sw
     // Measure one metre lanes across the gentle bank. A lane qualifies
     // only if every sampled face is shallow to and including 12 m depth.
     function transect(v: number) {
-      const shore = Math.sqrt(r * r - v * v)
+      let shore = Math.sqrt(r * r - v * v)
+      while (shore > 0 && depth(pos(shore, v)) < 0) shore -= .25
       let steep = 0,
         run = 0,
         reached = false
@@ -143,7 +144,7 @@ for (const mix of process.env.MIX ? [process.env.MIX] : ['forest', 'garden', 'sw
       z: b.z,
       radius: r,
       depth: round(maxDepth),
-      entry: pos(r, 0),
+      entry: pos(b.entry, 0),
       maxSlope: round(middle.steep),
       width: lanes * 2,
       shelfMax: round(maximum),

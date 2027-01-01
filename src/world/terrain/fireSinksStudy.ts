@@ -5,7 +5,7 @@ import { findDrops } from './lava'
 import { HeightSampler } from './sampler'
 import { launchCorridor, touchesLaunch, type LaunchCorridor } from './launchCorridor'
 import { KIND_VOLCANIC, massifArchetype, type TerrainSettings } from './settings'
-import { length2D, perlin, pperlin, smoothstep as ease, subSeed } from './noise'
+import { length2D, perlin, pperlin, rng, smoothstep as ease, subSeed } from './noise'
 import { fanHeight, makeCountry, reserves, runUp, type Mix, type Site } from './fireCountryStudy'
 
 type XZ = { x: number; z: number }
@@ -22,7 +22,7 @@ type Deep = {
   shaft: XZ & { radius: number }
   root: XZ & { radius: number }
 }
-type Basin = XZ & { radius: number; surface: number; floor: number; shelfX: number; shelfZ: number }
+type Basin = XZ & { radius: number; surface: number; floor: number; shelfX: number; shelfZ: number; entry: number }
 type Stream = { basin: number; halfWidth: number; points: Point[] }
 export interface Country {
   sinks: Sink[]
@@ -107,6 +107,11 @@ export function newLand(d: TerrainData, mix: Mix) {
   const country: Country = { sinks: [], deeps: [], basins: [], streams: [], corridors: [] }
   const protectedLand = new Uint8Array(N)
   const noise = subSeed(seed, 1999)
+  const draws = rng(subSeed(seed, 19991))
+  const nearRadius = 46 + Math.floor(10 * draws())
+  const hotCount = draws() < .35 ? 2 : 3
+  const lakeCount = 3 + Math.floor(3 * draws())
+  const sinkCount = 4 + Math.floor(3 * draws())
   const bound = (p: XZ, r: number, write: (k: number, x: number, z: number) => void) => {
     const ex = Math.floor(r / cell) + 2,
       cx = ix(p.x),
@@ -174,9 +179,9 @@ export function newLand(d: TerrainData, mix: Mix) {
       const b = pperlin((i * 15) / m, (j * 15) / m, noise + 1, 15, 15)
       // Folds in a cooling tongue follow its flow. Use whole cycles
       // across both axes, with curled fronts 48 m apart on average.
-      const phase = (i * 36 + j * 23) / m + 0.86 * a + 0.44 * b
+      const phase = (i * 36 + j * 23) / m + 1.64 * a + .82 * b
       const back = 48 * Math.abs(phase - Math.floor(phase + 0.5))
-      pressure[k] = (fanHeight(back) - 1.6) * (1.14 + 0.32 * b) * ease(5, 25, Math.min(space[k], sea[k]))
+      pressure[k] = (fanHeight(back) - 1.6) * (1.14 + .52 * b) * ease(5, 25, Math.min(space[k], sea[k]))
       const f = a + 0.26 * b
       const shelf = ease(-0.47, -0.17, f) + ease(0.07, 0.42, f)
       const y = 24 + 22 * shelf + 16 * f + 5 * b
@@ -206,13 +211,13 @@ export function newLand(d: TerrainData, mix: Mix) {
         dv = dist(tip.z - prev.z, size),
         len = length2D(du, dv) || 1
       const axis = { x: tip.x, z: tip.z, dx: du / len, dz: dv / len }
-      const radius = 40
+      const radius = 36 + Math.floor(18 * draws())
       const body = { ...off(axis, 30, 0), surface: tip.y, radius }
       receivers.add(body)
       r.pool = body
       delete r.seaMouth
       d.lava.pools.push(body)
-      if (d.lava.pools.length === 1) {
+      if (d.lava.pools.length < hotCount) {
         // In a one-outlet world the feeder crosses a field of vents.
         // Give it a second, separate hot pool on the low side.
         let best = -Infinity,
@@ -221,25 +226,44 @@ export function newLand(d: TerrainData, mix: Mix) {
           for (const v of [-90, 0, 90]) {
             const p = off(axis, u, v),
               k = at(p.x, p.z)
-            if (gap(body, p) < 84) continue
+            if (gap(body, p) < radius + 50 || space[k] < 36) continue
             const score = Math.min(48, space[k]) - old[k] * 0.5 - gap(p, body) * 0.15
             if (score > best) {
               place = p
               best = score
             }
           }
-        const other = { ...place, surface: Math.max(2, old[at(place.x, place.z)] - 3), radius: 32 }
+        const other = { ...place, surface: Math.max(2, old[at(place.x, place.z)] - 3), radius: 24 + Math.floor(12 * draws()) }
         receivers.add(other)
         d.lava.pools.push(other)
       }
     }
   for (const p of d.lava.pools) {
     protect(p, p.radius + 34)
-    if (!receivers.has(p)) continue
+    const salt = subSeed(noise, 110 + d.lava.pools.indexOf(p))
+    const mouth = d.lava.rivers.find(r => r.pool === p)?.points.at(-1)
+    // Preserve existing feeder levels and their open throats. Broken
+    // inward ledges cool in shallow lava, leaving a crooked wet edge.
+    const lip = (x:number,z:number) => {
+      const r = length2D(x,z)
+      const open = mouth ? ease(12,23,length2D(p.x+x-mouth.x,p.z+z-mouth.z)) : 1
+      const fold = perlin(x / 21,z / 32,salt)
+      const lobe = perlin(x / 49,z / 41,salt+1)
+      const shore = .89 + open * Math.min(0,.34*fold + .44*lobe - .15)
+      return p.surface + (r-p.radius*shore)*.30
+    }
+    if (!receivers.has(p)) {
+      bound(p,p.radius,(k,x,z)=>{
+        const edge=length2D(x,z)/p.radius
+        if (road[k]<12 || edge<.3) return
+        h[k]+=Math.max(0,lip(x,z)-h[k])*ease(.3,.59,edge)*ease(1,.76,edge)
+      })
+      continue
+    }
     bound(p, p.radius + 32, (k, x, z) => {
       if (road[k] < 12 || !terminal[k]) return
       const r = length2D(x, z)
-      const y = p.surface - 4 + 4 * sq(r / p.radius)
+      const y = Math.max(p.surface - 5 + sq(r / p.radius), lip(x,z))
       const blend = terminal[k] * ease(p.radius + 32, p.radius + 2, r) * ease(12, 19, road[k])
       h[k] += (y - h[k]) * blend
       if (free[k] === 0) h[k] = Math.min(h[k], old[k])
@@ -277,49 +301,65 @@ export function newLand(d: TerrainData, mix: Mix) {
       const q = t < 0.06 ? sq(t) / 0.1128 : t > 0.94 ? 1 - sq(1 - t) / 0.1128 : (t - 0.03) / 0.94
       return floor + depth * q
     }
+    const curve = (near:number) => {
+      const t=near*(1-near)
+      return bend*16*t*t*(1.4-near)
+    }
+    const bend=perlin(radius*.05,1.58,noise+country.sinks.length)*54
     const exit: Point[] = []
     for (let i = 0; i <= 16; i++) {
       const u = -32 - (run * i) / 16,
-        p = off(toe, u, 0)
+        p = off(toe, u, curve(i/16))
       exit.push({ ...p, y: grade(i / 16) })
     }
     const s = { ...centre, radius, floor, rim, mouth: toe, exit }
     country.sinks.push(s)
+    const salt = subSeed(noise, 190 + country.sinks.length)
+    const stretch = 1.04 + .28 * draws()
+    const slump = draws() > .5 ? 1 : -1
     const extent = radius * 2 + 54
     patch(toe, -run - 100, main ? 54 : 135, radius + 96, (k, u, v) => {
       if (!main && (free[k] <= 0 || road[k] < 12 || protectedLand[k])) return
       const span = Math.abs(v)
-      const noiseEdge = perlin(u / 59, v / 55, noise + country.sinks.length) * ease(23, 68, span)
-      // Straight across the mouth, curving into the two side walls.
-      const r = length2D(u + radius, Math.max(0, span - 22) * 1.15) + 6 * noiseEdge
+      // Keep a straight portal and its roof. Away from it the blocks
+      // drop along a pair of offset faults, with a remnant on the floor.
+      const broken = ease(21,58,span)*ease(0,-32,u)
+      const shear = perlin(u/72, v/58, salt), chip = perlin(u/29, v/24, salt+1)
+      const r = length2D(u + radius + broken * (v * .15 * slump + 14 * shear),
+        Math.max(0,span-22)*stretch) + broken * (19*shear+6*chip)
       const side = r - radius
-      const upper = ease(2, 21, side)
-      const face = floor + depth * upper
+      const upper = ease(2,21,side)
+      const block = ease(25, 11, length2D(u + .86*radius, v - slump*.63*radius) + 6*chip)
+      const terrace = .32*ease(-8,4,side)+.42*ease(5,16,side)+.26*ease(22,29,side)
+      const fall = 8 * ease(-.32,.08,shear) + 5 * ease(-.18,.26,chip)
+      const rock = (depth + 3 - fall)*terrace+block*8 + 1.9*chip
+      const face = floor + depth*upper + broken*(rock - depth*upper)
       const behind = main && u >= 0
       const back = main ? 0 : ease(0, 20, u) * ease(135, 86, u) * ease(66, 23, span)
       const wall = behind ? ease(49, 23, side) : Math.max(back, ease(73, 24, side))
       const levee = 4.3 * runUp(Math.abs(side - 24)) * ease(26, 54, span)
-      const path = ease(26, 10, span) * ease(-run - 100, -run - 32, u) * ease(-10, -32, u)
+      const t = Math.max(0, Math.min(1, (-u - 32) / run))
+      const lane = Math.abs(v - curve(t))
+      const path = ease(33 + 31*ease(-radius,-radius*2,u) + 12*shear, 10, lane) * ease(-run - 100, -run - 32, u) * ease(-10, -32, u)
       let y = h[k]
       if (u >= -extent || wall > 0) y += (face + levee - y) * wall
       // A constant grade between eased ends, merging into the saddle.
-      const t = Math.max(0, Math.min(1, (-u - 32) / run))
-      const bank = 0.004 * sq(Math.min(span, 13)) * ease(0.02, 0.14, t) * ease(1, 0.88, t)
+      const bank = 0.004 * sq(Math.min(lane, 13)) * ease(0.02, 0.14, t) * ease(1, 0.88, t)
       y += (grade(t) + bank - y) * path
       h[k] += (y - h[k]) * (main ? 1 : free[k] * ease(11, 21, road[k]))
       if (wall > 0 || path > 0) protectedLand[k] = 1
     })
     return s
   }
-  addSink(deep.a, 88, 52, true)
-  addSink(deep.b, 92, 52, true)
-  // One near arrival and two in open country. Survey the whole run,
+  addSink(deep.a, 73 + Math.floor(18*draws()), 52, true)
+  addSink(deep.b, 79 + Math.floor(15*draws()), 52, true)
+  // One near arrival and the rest in open country. Survey the whole run,
   // including the hillside on the other side of each proposed portal.
-  for (let a = 0; a < 3; a++) {
+  for (let a = 0; a < sinkCount - 2; a++) {
     let chosen: Mouth | undefined,
       best = -Infinity
     const near = a === 0,
-      r = near ? 56 : 76,
+      r = near ? nearRadius : 58 + Math.floor(25 * draws()),
       stride = near ? 4 : 6
     pathSamples[7] = r + 84
     for (let j = 0; j < m; j += stride)
@@ -360,7 +400,7 @@ export function newLand(d: TerrainData, mix: Mix) {
           }
         }
       }
-    if (chosen) addSink(chosen, r, chosen.y + (near ? 31 : 34))
+    if (chosen) addSink(chosen, r, chosen.y + 30 + Math.floor(5 * draws()))
   }
   // Measure the rock from crest to crest, above both mouth faces.
   patch(deep.a, 21, SPAN - 21, WIDTH / 2, (k) => {
@@ -368,9 +408,8 @@ export function newLand(d: TerrainData, mix: Mix) {
     roof.low = Math.min(roof.low, h[k])
     protectedLand[k] = 1
   })
-  // Lakes need a grade to the deep floor as well as a dry way out.
-  // Keep the surface circular to agree with liquid sampling. The deepest
-  // point is offset so one bank has a long shallow shelf.
+  // The circle only bounds the surface for the liquid query. The bed
+  // crosses that plane inside the disc on its own scalloped shoreline.
   const wet = new Uint8Array(N)
   for (const p of d.lava.pools)
     bound(p, p.radius + 3, (k) => {
@@ -387,24 +426,48 @@ export function newLand(d: TerrainData, mix: Mix) {
     })
   const roomForWater = clearance(protectedLand, n, cell)
   function bowl(p: XZ & Axis, radius: number, surface: number) {
-    const depth = Math.min(16, 0.212 * radius)
-    const basin = { x: p.x, z: p.z, shelfX: p.dx, shelfZ: p.dz, radius, surface, floor: surface - depth }
+    const salt = subSeed(seed, 21000 + country.basins.length)
+    const width = .80 + .10 * draws()
+    const deep = .25 + draws() * .14
+    const entry = radius * (width - deep * (1 - width))
+    const depth = Math.min(20, radius*(1+deep)*width*(.14+.027*draws()))
+    const basin = { x:p.x, z:p.z, shelfX:p.dx, shelfZ:p.dz, radius, surface, floor:surface-depth, entry }
+    const side = draws() < .5 ? -1 : 1
+    const horn = draws()*.58-.28, cross = .38+.19*draws()
+    const island = radius>80 && draws()<.5
+    const bias = draws()*.7-.35
+    const halfLane = 11 + draws()*6
     country.basins.push(basin)
-    bound(p, radius + 47, (k, x, z) => {
-      if (protectedLand[k] || !free[k] || road[k] < 12) return
-      const r = length2D(x, z),
-        shore = r - radius
-      const u = x * p.dx + z * p.dz,
-        v = z * p.dx - x * p.dz
-      // Intersect a ray from the deep point with the margin. The
-      // shelf runs 1.36 radii, its long grade at most 16 percent.
-      const a = u + 0.36 * radius
-      const t = Math.max(0, 1 - (length2D(a, v * 0.9329523031752481) - 0.36 * a) / (0.8704 * radius))
-      const rim = shore * (0.17 + 0.21 * ease(15, 51, Math.abs(v)))
-      const y = surface + (shore > 0 ? rim : -depth * t)
-      h[k] += (y - h[k]) * ease(47, 3, shore) * free[k] * ease(12, 21, road[k])
-      protectedLand[k] = 1
-      if (shore <= cell * 0.8) wet[k] = 1
+    bound(p,radius+47,(k,x,z)=>{
+      if(protectedLand[k]||!free[k]||road[k]<12)return
+      const u=x*p.dx+z*p.dz, v=z*p.dx-x*p.dz
+      const a=u+deep*radius,b=v*side
+      const ray=(length2D(a,b*Math.sqrt(1-deep*deep))-deep*a)/(1-deep*deep)
+      const r=length2D(x,z)
+      const folding=perlin(x/55,z/49,salt)
+      const fine=perlin(x/18,z/26,salt+1)
+      const irregular=ease(halfLane,halfLane+18,Math.abs(v)+Math.max(0,-a)*.65)
+      // A flanking headland and the opposing narrow bay interrupt
+      // the older caldera. The gentle side keeps its measured slope.
+      const spit=ease(.57,.14,length2D(u/radius-horn,b/radius-cross))
+      const bay=ease(.47,.09,length2D(u/radius+horn,b/radius+.7))
+      const bend = Math.min(.93, Math.max(.39,
+        .70 + .32*folding + .11*fine - .33*spit + .37*bay + bias*u*b/(radius*radius)))
+      const extent = width + irregular*(bend-width)
+      const shore = ray-radius*extent
+      const rim = Math.min(shore*(.15+.24*irregular),Math.max(4,(r-radius)*.25+8+4*folding))
+      let y = surface + (shore>0?rim:depth*shore/(radius*extent))
+      if(island) {
+        const rock=length2D((u+radius*.22)*.77,(b+radius*.32)*1.24)+4*fine
+        y=Math.max(y,surface+4-.39*rock)
+      }
+      // Blend against the cut itself. A constant apron around the
+      // bounding disc would leave an artificial ridge outside the bay.
+      const edge = Math.max(0,Math.min(r-radius+5,shore, (r-radius)*.54 + 15*folding + 9*fine))
+      const tie = Math.max(ease(46,15,shore),ease(38,1,edge)*ease(47,2,r-radius))
+      h[k]+=(y-h[k])*tie*free[k]*ease(12,21,road[k])
+      protectedLand[k]=1
+      if(h[k]<=surface+.35)wet[k]=1
     })
     return basin
   }
@@ -416,7 +479,8 @@ export function newLand(d: TerrainData, mix: Mix) {
       reach = run + 10
     // The points and the bed use the same gently bending centre line.
     // Never put a wrapped coordinate jump into a river segment.
-    const curve = (t: number) => 12 * t * (1 - t) * (3 - 8 * t)
+    const bend = perlin(b.x / 87, b.z / 121, noise)
+    const curve = (t: number) => t * (1 - t) * (74 - 172 * t + 74 * bend)
     const head = (t: number) => b.surface + 0.085 * reach * t
     const count = Math.floor(reach / 6) + 1
     for (let i = count; i >= 0; i--) {
@@ -426,11 +490,11 @@ export function newLand(d: TerrainData, mix: Mix) {
       points.push({ x: p.x + u * p.dx - v * p.dz, z: p.z + u * p.dz + v * p.dx, y: head(t) })
     }
     country.streams.push({ basin: country.basins.length - 1, halfWidth, points })
-    patch(p, b.radius - 14, crest + 32, 38, (k, u, v) => {
+    patch(p, b.radius * .32, crest + 32, 54, (k, u, v) => {
       const t = Math.min(1, Math.max(0, (u - b.radius + 10) / reach))
       const r = length2D(v - curve(t), Math.max(0, u - crest))
       const y = head(t) - 1.8 + 0.042 * sq(Math.min(r, 13)) + 0.32 * Math.max(0, r - 13)
-      const blend = ease(32, 11, r) * ease(b.radius - 14, b.radius - 8, u)
+      const blend = ease(32, 11, r) * ease(b.radius*.32, b.radius*.55, u)
       const bed = u < b.radius ? Math.min(h[k], y) : y
       h[k] += (bed - h[k]) * blend
       if (blend) protectedLand[k] = 1
@@ -441,9 +505,9 @@ export function newLand(d: TerrainData, mix: Mix) {
     const k = at(p.x, p.z)
     return Math.min(space[k], roomForWater[k])
   }
-  for (let lake = 0; lake < 4; lake++) {
+  for (let lake = 0; lake < lakeCount; lake++) {
     const near = lake === 0,
-      radius = [56, 84, 76, 68][lake]
+      radius = near ? 50+Math.floor(draws()*7) : lake===1 ? 88+Math.floor(draws()*28) : 62+Math.floor(draws()*36)
     let best = -Infinity,
       pick: (XZ & Axis) | undefined
     const stride = near ? 3 : 6
@@ -457,7 +521,8 @@ export function newLand(d: TerrainData, mix: Mix) {
         if (near && from > 300) continue
         let spacing = size
         for (const b of country.basins) spacing = Math.min(spacing, gap(b, p))
-        if (spacing < 435) continue
+        if (spacing < 370) continue
+        if (country.streams.some(line=>line.points.some(q=>gap(q,p)<radius+56)))continue
         for (const axis of cardinal) {
           const q = { ...p, ...axis }
           const edge = off(q, radius, 0),
@@ -487,7 +552,7 @@ export function newLand(d: TerrainData, mix: Mix) {
       for (let s = radius; s <= radius + 172; s += 12) {
         const c = off(q, s, 0)
         if (
-          clearAt(c) < 46 ||
+          clearAt(c) < 54 ||
           Math.max(Math.abs(c.x), Math.abs(c.z)) > half - 38 ||
           country.basins.some((a) => a !== b && gap(a, c) < a.radius + 58)
         )
@@ -504,16 +569,10 @@ export function newLand(d: TerrainData, mix: Mix) {
     }
     if (dir) spring(b, dir, run)
   }
-  // Keep the whole approach and the flat area in front of a cave
-  // available to a driver. Neither plants nor a second ramp belongs here.
-  for (const s of country.sinks) {
-    const length = gap(s.exit[0], s.exit[16])
-    patch(s.mouth, -length - 52, 4, 23, (k, u, v) => {
-      ground[k] *= ease(u > -36 ? 15 : 10, u > -36 ? 22 : 16, Math.abs(v))
-    })
-  }
-  bound(deep.shaft, 25, (k, x, z) => {
-    ground[k] *= ease(18, 25, length2D(x, z))
+  // The driver needs a clear approach, yet forest soil continues
+  // underneath. Reserve the route for plants in structuralOccupancy.
+  bound(deep.shaft,25,(k,x,z)=>{
+    ground[k]*=ease(16,23,length2D(x,z)+5*perlin(x/15,z/19,noise))
   })
   const apron = clearance(protectedLand, n, cell)
   for (let k = 0; k < N; k++) {

@@ -209,6 +209,11 @@ export function structuralOccupancy(data: TerrainData, wrecks: readonly { x: num
   for (const spawn of data.layout.spawns) reserve(spawn, pad, 'pad')
   for (const cluster of data.bladeClusters ?? []) reserve(cluster, cluster.radius, 'obsidian')
   for (const c of data.fireCountry?.corridors ?? []) reserveLaunch(occupancy, c)
+  for (const sink of data.fireCountry?.sinks ?? []) {
+    for (const p of sink.exit) reserve(p, 13, 'access')
+    const a = sink.mouth
+    reserve({ x: a.x - a.dx * 15, z: a.z - a.dz * 15 }, 22, 'mouth')
+  }
   for (const sill of sillSites(data.lava?.rivers)) reserve(sill, sill.radius, 'obsidian')
   // The ground beneath the decks is flat enough to grow trees. Leave both
   // the deck and the run onto its toe open, including the outer corners.
