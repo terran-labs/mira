@@ -65,6 +65,8 @@ function player(name: string, token: string, store = new Map<string, string>(), 
   const me = { key: KEY, vehicle: { x: 900, y: 31, z: 900 }, bots: [] as { x: number; y: number; z: number }[], reshaped: 0,
     /** How high each thing in this player's world stands. */
     standing: [] as number[],
+    /** How often strokes were drawn ahead of the ground, and the one growing under a held brush the last time. */
+    drawn: 0, held: null as { a: number } | null,
     /** How high every floor of it is. */
     floors: [] as number[],
     /** The Build card in the side panel, whether it is open, and whether its camera flies. */
@@ -91,7 +93,7 @@ function player(name: string, token: string, store = new Map<string, string>(), 
     onWorldRebuilt: run => { rebuilt.push(run); return () => {} }, basesWait: () => me.waits,
     card: body => { me.card = body !== null; if (!body) me.open = false }, cardOpen: () => me.open,
     buildCamera: reach => { me.flying = reach !== null }, buildCameraHolds: () => me.holds, moveCamera: () => {}, aimCamera: () => {},
-    solo: () => !net, reshape: () => { me.reshaped++ }, vehicle: () => me.vehicle, others: () => me.bots, bots: () => me.bots, worldSize: () => 4096,
+    solo: () => !net, reshape: () => { me.reshaped++ }, drawStrokes: held => { me.drawn++; me.held = held }, vehicle: () => me.vehicle, others: () => me.bots, bots: () => me.bots, worldSize: () => 4096,
     // A foundation: the ground it buried is shut in under its floor (built-solid.test.ts asks real ones).
     vehicleRest: () => REST, solidAt: (x, y, z) => Math.hypot(x, z) < 8 && y - REST < (me.standing[0] ?? -Infinity),
     arriveAt: (x, y, z) => { me.vehicle = { x, y: y + REST, z } }, carryTo: y => { me.vehicle = { ...me.vehicle, y } },
@@ -567,6 +569,40 @@ describe('somebody else\'s ground', () => {
     const before = host.me.reshaped
     host.brush(-600, 600); play(500, host, sam)
     expect(host.me.reshaped).toBe(before + 1)
+  })
+
+  // The bugs this catches (#1822): nothing moves until the hand has rested, and a friend's hill pops up seconds later.
+  it('shows a stroke in the moment it is made, a friend\'s when it arrives, and the ground follows', () => {
+    const host = player('Host', HOST), sam = player('Sam', SAM)
+    open(host); play(1000, host, sam)
+    const made = host.me.reshaped, drawn = host.me.drawn
+    host.brush(-600, 600)
+    expect(host.me.drawn).toBeGreaterThan(drawn)
+    expect(host.me.reshaped, 'the ground waits for the hand to rest').toBe(made)
+    play(500, host, sam)
+    expect(host.me.reshaped).toBe(made + 1)
+    const again = host.me.drawn
+    sam.brush(600, 600); play(150, host, sam)
+    expect(host.me.drawn).toBeGreaterThan(again)
+    expect(host.me.reshaped).toBe(made + 1)
+  })
+
+  it('goes on raising under a mouse held still, and lays one more stroke when it is let go', () => {
+    const host = player('Host', HOST)
+    play(500, host); host.brush(-600, 600); play(500, host)
+    const hand = host.dock as unknown as { beginStroke(hit: object): void; onPointerUp(e: object): void }, made = host.me.reshaped
+    const laid = () => host.copy.land(KEY)!, before = laid().length
+    host.on(() => hand.beginStroke({ x: -600, y: 30, z: 600 })); play(1250, host)
+    expect(host.me.held!.a, 'four metres, twice a second, for a second').toBeGreaterThan(6)
+    expect([laid().length, host.me.reshaped], 'the room and the ground hear of it at the end').toEqual([before + 1, made])
+    const grown = host.me.held!.a
+    host.on(() => hand.onPointerUp({ pointerType: 'mouse' })); play(500, host)
+    expect(host.me.held).toBeNull()
+    expect(laid().length).toBe(before + 2)
+    expect(laid().at(-1)!.a).toBeCloseTo(grown, 1)
+    expect(host.me.reshaped).toBe(made + 1)
+    host.undo()
+    expect(laid().length, 'one press, one undo').toBe(before)
   })
 
   it('carries a road on while somebody else lays theirs', () => {

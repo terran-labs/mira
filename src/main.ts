@@ -1823,6 +1823,8 @@ async function main(): Promise<void> {
     canvas: game.canvas,
     camera: game.camera,
     heightAt: (x, z) => terrain.heightAt(x, z),
+    drawnHeightAt: (x, z) => terrain.drawnHeightAt?.(x, z) ?? terrain.heightAt(x, z),
+    drawStrokes: held => terrain.drawStrokes?.(held),
     liquidHeightAt: (x, z) => terrain.liquidHeightAt?.(x, z) ?? -Infinity,
     groundHeld: (x, z) => { const data = (terrain as { data?: TerrainData }).data; return !!data && groundIsHeld(data, x, z) },
     arch: () => (terrain as { worldArchSite?: () => ArchSite | null }).worldArchSite?.() ?? null,

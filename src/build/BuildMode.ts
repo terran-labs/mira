@@ -127,6 +127,10 @@ export interface BuildHost {
   room?: RoomBuild
   /** Regenerate the ground after the player shaped it. Absent where the ground cannot be reshaped. */
   reshape?(): void
+  /** Show the newest strokes on the drawn ground at once, and one still growing under a held brush; `reshape` follows when the hand rests (#1822). */
+  drawStrokes?(held: SculptStamp | null): void
+  /** The ground as it is drawn, strokes ahead of the ground itself included. */
+  drawnHeightAt?(x: number, z: number): number
   /** Whether the ground now standing is this world's, made with exactly this shaping and these paths. Absent: it always is. */
   groundMadeWith?(stamps: readonly SculptStamp[], paths: PlayerPaths): boolean
   /** The scatter brushes this world offers (scatter.ts scatterKindsFor). Absent: none. */
@@ -182,6 +186,14 @@ const STORE = 'mira.build.v1:'
 const othersGround = defineParam<number>({
   id: 'build.othersGround', label: 'Seconds between other players\' changes to the ground', group: 'Build', scope: 'client', default: 3, min: 0.5, max: 30, step: 0.5,
 })
+/** Raising and carving go on while the mouse is held still (#1822): how much of the brush's strength each second adds. */
+const brushGrowth = defineParam<number>({
+  id: 'build.brushGrowth', label: 'Brush strength added for each second a brush is held still', group: 'Build', scope: 'client', default: 2, min: 0, max: 8, step: 0.25,
+})
+/** A click is over by then, ms. */
+const HOLD_AFTER = 250
+/** The most one held brush raises or carves, m. */
+const HOLD_MOST = 120
 /** Other players' work is kept in this browser once it has been quiet for this long, ms. */
 const KEEP_THEIRS_MS = 2000
 const REACH = 700
@@ -297,7 +309,7 @@ export class BuildMode {
    * clear enough for one, so a player's first strokes there were refused. The wheel and + widen it. */
   private brushRadius = MIN_POND
   private brushStrength = 4
-  private stroke: { x: number; z: number; level: number } | null = null
+  private stroke: { x: number; z: number; level: number; set?: number; grown?: number; held?: SculptStamp | null } | null = null
   private reshapeTimer: ReturnType<typeof setTimeout> | undefined
   /** When the waiting remake is due, and when the world was last remade for a change to its ground. */
   private reshapeDue = 0
@@ -422,7 +434,7 @@ export class BuildMode {
     window.addEventListener('pointerdown', e => this.onPointerDown(e), capture)
     window.addEventListener('pointermove', e => this.onPointerMove(e), capture)
     window.addEventListener('pointerup', e => this.onPointerUp(e), capture)
-    window.addEventListener('pointercancel', () => { this.looking = false; this.tap = null; if (this.stroke) this.dropEmptyStep(); this.stroke = null }, capture)
+    window.addEventListener('pointercancel', () => { this.looking = false; this.tap = null; this.keepHeld(); if (this.stroke) this.dropEmptyStep(); this.stroke = null }, capture)
     window.addEventListener('wheel', e => this.onWheel(e), { capture: true, passive: false, signal })
     const off = host.onWorldRebuilt(() => { this.shownShape = ''; this.pondGround = ''; this.renderPlants(); this.takeUp(true) })
     signal.addEventListener('abort', off, { once: true })
@@ -687,7 +699,7 @@ export class BuildMode {
       this.history = []
       this.undone = []
       this.spanStart = null
-      this.stroke = null
+      this.dropStroke()
       this.placed = null
       this.theirs.clear()
       this.keeps = !live
@@ -724,7 +736,7 @@ export class BuildMode {
     // Brought up as the player comes back to the world: they are found a clear place in it, as on joining a room.
     if (lifted && !this.placed) arrived = true
     this.settled = stamp()
-    if (!this.canEdit) { this.stroke = null; this.spanStart = null }
+    if (!this.canEdit) { this.dropStroke(); this.spanStart = null }
     if (force || switched || first || wasShown !== this.shown || lifted || this.theirs.has('p')) this.apply()
     else this.renderState()
     // After the pieces are in the world: where the player may stand is asked of their colliders.
@@ -796,6 +808,7 @@ export class BuildMode {
     else if (ask === 'soon') this.reshapeSoon()
     // Somebody else's: soon after a quiet spell, and no more often than `othersGround` while they go on.
     else if (ask === 'now') {
+      this.host.drawStrokes?.(this.stroke?.held ?? null)
       const now = performance.now(), due = Math.max(now + 350, this.reshapedAt + othersGround.value * 1000)
       if (this.reshapeTimer === undefined || this.reshapeDue > due) this.reshapeSoon(due - now)
     }
@@ -943,6 +956,7 @@ export class BuildMode {
   }
 
   private reshapeSoon(delay = 350): void {
+    this.host.drawStrokes?.(this.stroke?.held ?? null)
     clearTimeout(this.reshapeTimer)
     this.reshapeDue = performance.now() + delay
     this.reshapeTimer = setTimeout(() => {
@@ -998,6 +1012,7 @@ export class BuildMode {
   /** Nothing in hand. The card and the camera stay as they are. */
   private putDown(): void {
     // A brush still pressed is let go: the pointer's release is not seen once nothing is in hand.
+    this.keepHeld()
     if (this.stroke) this.dropEmptyStep()
     this.stroke = null
     this.spanStart = null
@@ -1014,6 +1029,7 @@ export class BuildMode {
   /** Take something in hand from the card. */
   private pickUp(tool: 'place' | 'erase' | 'land' | 'linked'): void {
     this.tool = tool
+    this.keepHeld()
     this.stroke = null
     this.spanStart = null
     this.shownShape = ''
@@ -1053,11 +1069,11 @@ export class BuildMode {
   // Where the cursor points
 
   /** The top of the ground, or of the water over it at rest: a wave passing under a base moves nothing. */
-  private surface(x: number, z: number): number {
+  private surface(x: number, z: number, heightAt = this.host.heightAt): number {
     const { liquidKindAt: kindAt, liquidLevelAt: levelAt } = this.host
     // Sea ice is ground, and has a level still.
     const liquid = !levelAt ? this.host.liquidHeightAt(x, z) : kindAt?.(x, z) === null ? -Infinity : levelAt(x, z)
-    return Math.max(this.host.heightAt(x, z), Number.isFinite(liquid) ? liquid + 0.3 : -Infinity)
+    return Math.max(heightAt(x, z), Number.isFinite(liquid) ? liquid + 0.3 : -Infinity)
   }
 
   /** What a piece stands on: the ground or the water over it, and for a seabed dome the sea's floor. */
@@ -1073,7 +1089,8 @@ export class BuildMode {
     this.ray.setFromCamera(this.ndc, this.host.camera)
     const ray = this.ray.ray, bend = copyCurveState(this.bend), spot = this.spot
     const size = this.size
-    const ground = groundUnder(ray, bend, (x, z) => this.surface(x, z), REACH, spot)
+    const drawn = this.host.drawnHeightAt ?? this.host.heightAt
+    const ground = groundUnder(ray, bend, (x, z) => this.surface(x, z, drawn), REACH, spot)
     // Into the tile here, once: everything built or brushed from a hit is stored inside the world,
     // where the ground, the water and the course clock all look for it.
     const gx = wrapCoord(spot.x, size), gz = wrapCoord(spot.z, size)
@@ -1097,7 +1114,7 @@ export class BuildMode {
       }
     }
     if (best) return best
-    return Number.isFinite(ground) ? { x: gx, y: this.surface(gx, gz), z: gz } : null
+    return Number.isFinite(ground) ? { x: gx, y: this.surface(gx, gz, drawn), z: gz } : null
   }
 
   /** The side of the wrapping world, or 0 where it does not wrap (shared/wrap.ts treats 0 as no wrap). */
@@ -1673,7 +1690,7 @@ export class BuildMode {
       this.renderState()
       return
     }
-    this.stroke = { x: Infinity, z: Infinity, level: this.host.heightAt(hit.x, hit.z) }
+    this.stroke = { x: Infinity, z: Infinity, level: (this.host.drawnHeightAt ?? this.host.heightAt)(hit.x, hit.z) }
     this.scatterSeed = strokeSeed()
     this.paint(hit)
   }
@@ -1693,7 +1710,8 @@ export class BuildMode {
       return
     }
     if (!stroke) return
-    if (Math.hypot(hit.x - stroke.x, hit.z - stroke.z) < this.brushWidth * 0.45) return
+    if (Math.hypot(hit.x - stroke.x, hit.z - stroke.z) < this.brushWidth * 0.45) { this.grow(); return }
+    this.keepHeld()
     const brush = this.brush
     if ('scatter' in brush) {
       if (this.now.c.length >= MAX_SCATTER) return
@@ -1708,9 +1726,37 @@ export class BuildMode {
     const t = brush.kind
     const a = t === SCULPT.level ? stroke.level : t === SCULPT.smooth ? 0.8 : t === SCULPT.pond ? 0 : this.brushStrength
     if (this.put('s', [...this.now.s, { t, x: hit.x, z: hit.z, r: this.brushWidth, a }])) this.reshapeSoon()
+    stroke.set = stroke.grown = performance.now()
     // A pond is poured once per press, not smeared along a drag.
     if (t === SCULPT.pond) this.stroke = null
     this.renderState()
+  }
+
+  /** A brush held still goes on raising or carving, a little every frame. Only this screen shows it until it is let go. */
+  private grow(): void {
+    const stroke = this.stroke!, t = this.sculptKind, now = performance.now()
+    if ((t !== SCULPT.raise && t !== SCULPT.carve) || stroke.set === undefined || this.now.s.length >= MAX_STAMPS) return
+    const since = Math.min(100, now - stroke.grown!) / 1000
+    stroke.grown = now
+    if (now - stroke.set < HOLD_AFTER || !(brushGrowth.value > 0)) return
+    const a = Math.min(HOLD_MOST, (stroke.held?.a ?? 0) + this.brushStrength * brushGrowth.value * since)
+    stroke.held = { t, x: stroke.x, z: stroke.z, r: this.brushWidth, a }
+    this.reshapeSoon()
+  }
+
+  /** The brush is out of this world: what was still growing under it is not laid in the next. */
+  private dropStroke(): void {
+    if (this.stroke?.held) this.host.drawStrokes?.(null)
+    this.stroke = null
+  }
+
+  /** What grew under a held brush becomes a stroke like any other. */
+  private keepHeld(): void {
+    const held = this.stroke?.held
+    if (!held) return
+    this.stroke!.held = null
+    if (held.a >= 0.05 && this.canEdit) this.put('s', [...this.now.s, { ...held, a: Math.round(held.a * 100) / 100 }])
+    this.reshapeSoon()
   }
 
   /** The sculpt kind of the brush in hand, or -1 for a scatter brush. */
@@ -1823,6 +1869,7 @@ export class BuildMode {
       }
       return
     }
+    this.keepHeld()
     if (this.stroke && this.brush.path) this.dropEmptyStep()
     this.stroke = null
     if (this.looking) { this.looking = false; e.stopImmediatePropagation() }
@@ -2144,7 +2191,7 @@ export class BuildMode {
         : moved ? `No room for a pond there. ${touch ? 'Press Shape' : 'Click'} to pour it at the ring instead.`
         : this.sculptKind === SCULPT.pond ? `${touch ? 'Tap open ground, then press Shape.' : 'Click open ground.'} The pond digs its own basin.`
         : hit && this.host.groundHeld?.(hit.x, hit.z) ? 'Something stands here, so this ground keeps its shape. Move the brush clear of it.'
-        : touch ? 'Tap the ground, then press Shape.' : 'Click or drag on the ground. The wheel changes the brush width.'
+        : touch ? 'Tap the ground, then press Shape.' : 'Click, drag or hold on the ground. The wheel changes the brush width.'
     } else if (this.tool === 'linked') {
       can = !!hit
       text = touch ? 'Tap where its middle goes, then press Place.' : 'Click where its middle goes. The wheel turns it.'

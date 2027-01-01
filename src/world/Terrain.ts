@@ -413,6 +413,10 @@ export interface Terrain {
   madeWith?(sculpt: readonly SculptStamp[], paths: PlayerPaths): boolean
   /** Regenerate the ground in place after the player shaped it by hand (sculpt.ts). */
   reshape?(): void
+  /** Show the newest brush strokes on the drawn ground at once, ahead of `reshape`, and one still growing under a held brush (#1822). */
+  drawStrokes?(held: SculptStamp | null): void
+  /** The ground as it is drawn, with strokes that `heightAt` does not know yet. */
+  drawnHeightAt?(x: number, z: number): number
   /**
    * True when the regeneration the `onRegenerate` listeners are being told of (or the last one)
    * was a reshape of the same world: a player's brush, road, river, plants or pieces. It is not

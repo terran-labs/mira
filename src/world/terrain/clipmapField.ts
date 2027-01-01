@@ -20,6 +20,8 @@ import { MAX_GRADE, ROAD_WIDTH } from './roadConstants'
 import { crownReach, hasGlassCrown } from './massif'
 import { drain, type SliceStep } from '../../core/sliced'
 import { snowDeformCompiled, snowDeformVertexDispNode } from './snowDeform'
+import { StrokeSketch, type CellBox } from './strokeSketch'
+import type { SculptStamp } from './sculpt'
 
 // Two 10-bit octahedral normal coordinates and one smoothing flag fit exactly in a float.
 const NORMAL_RANGE = 1024
@@ -459,6 +461,12 @@ export function packClipmap(data: TerrainData, cavity = false, holes = false): F
   return packClipmapWithRelief(data, cavity, holes).rgba
 }
 
+/** The normal's part of the alpha channel, from the falls of height across the sample: as the loops of packClipmapSteps have it. */
+function packNormal(nx: number, nz: number, twoCell: number): number {
+  const halfScale = (0.5 / (Math.abs(nx) + twoCell + Math.abs(nz))) * (NORMAL_RANGE - 1), halfOffset = 0.5 * (NORMAL_RANGE - 1)
+  return (((halfOffset + nx * halfScale) + 0.5) | 0) + NORMAL_RANGE * (((halfOffset + nz * halfScale) + 0.5) | 0)
+}
+
 /** The packed normal of one atlas texel, its flags taken off. */
 // Shared WGSL/GLSL helper functions so Catmull-Rom elevation and derivatives emit once
 // instead of inline-expanding 10 polynomial copies into the terrain vertex shader (#1352).
@@ -571,6 +579,17 @@ export class ClipmapField {
   private disposed = false
   /** An atlas packed ahead by `prepareSteps`, for the next `update` of the same ground. */
   private prepared: { data: TerrainData; cavity: boolean; holes: boolean; packed: PackedClipmap } | null = null
+  /**
+   * The strokes made since a ground was asked for (#1822): asked whenever the atlas is packed, so a ground that
+   * arrives in the middle of a drag takes its place without the newest strokes leaving the screen.
+   */
+  strokesAhead: ((data: TerrainData) => readonly SculptStamp[]) | null = null
+  /** Copies part of one texture into another (the renderer's `copyTextureToTexture`). Without it the whole atlas goes up again. */
+  copyPart: ((from: T.Texture, to: T.Texture, part: T.Box2, at: T.Vector3) => void) | null = null
+  private drawn: StrokeSketch | null = null
+  private patch: T.DataTexture | null = null
+  private readonly part = new T.Box2()
+  private readonly partAt = new T.Vector3()
   constructor() {
     this.atlas.wrapS = this.atlas.wrapT = T.RepeatWrapping
     this.atlas.minFilter = this.atlas.magFilter = T.NearestFilter
@@ -623,6 +642,72 @@ export class ClipmapField {
     this.relief = packed.relief
     this.profile.value.fromArray(reliefProfile(data.settings?.look ?? 0, data.size))
     this.harmonics.value.fromArray(reliefHarmonics(data.settings?.look ?? 0))
+    this.drawn = null
+    const ahead = this.strokesAhead?.(data)
+    if (ahead?.length) this.sketch(ahead, true)
+  }
+
+  /**
+   * Draw strokes on the ground as it stands, in the frame they are made (#1822): heights and the normals that light
+   * them, nothing else. Roads, plants, water and what is driven on follow with the ground itself.
+   */
+  sketch(stamps: readonly SculptStamp[], whole = false): void {
+    const data = this.data
+    if (this.disposed || !data || (!stamps.length && !this.drawn)) return
+    const drawn = this.drawn ??= new StrokeSketch(data), moved = drawn.draw(stamps)
+    for (const box of moved) this.packHeights(box, drawn.heights)
+    if (!stamps.length) this.drawn = null
+    // An atlas still to go up takes them along.
+    if (!whole && !(moved.length <= 4 && moved.every(box => this.copyBox(box)))) this.atlas.needsUpdate = true
+  }
+
+  /** Draw what is ahead of the ground now, after the strokes have changed. */
+  drawStrokes(): void { if (this.data && this.strokesAhead) this.sketch(this.strokesAhead(this.data)) }
+
+  /** The ground as drawn while strokes are ahead of it, null once it has caught up. */
+  get sketched(): StrokeSketch['sampler'] | null { return this.drawn?.sampler ?? null }
+
+  /** Heights and normals of a box and the samples round it, whose normals it bends. The flags beside the normal stay. */
+  private packHeights({ x0, z0, w, h }: CellBox, heights: Float32Array): void {
+    const data = this.data!, n = data.resolution - 1, row = n + 1, twoCell = 2 * data.cell
+    const rgba = this.atlas.image.data as Float32Array, wrap = (i: number) => ((i % n) + n) % n
+    for (let z = z0 - 1; z <= z0 + h; z++) {
+      const at = wrap(z), above = wrap(z - 1) * row, below = wrap(z + 1) * row
+      for (let x = x0 - 1; x <= x0 + w; x++) {
+        const ix = wrap(x), k = 4 * (at * n + ix), height = heights[at * row + ix]
+        rgba[k] = height
+        if (height > this.relief) this.relief = height
+        rgba[k + 3] = Math.floor(rgba[k + 3] / SMOOTH_FLAG) * SMOOTH_FLAG
+          + packNormal(heights[at * row + wrap(x - 1)] - heights[at * row + wrap(x + 1)], heights[above + ix] - heights[below + ix], twoCell)
+      }
+    }
+  }
+
+  /** Send only a box of the atlas up, over the tile's edge in up to four parts. False where that cannot be done. */
+  private copyBox(box: CellBox): boolean {
+    const n = this.atlas.image.width, w = box.w + 2, h = box.h + 2
+    if (!this.copyPart || w > n || h > n) return false
+    const side = Math.max(w, h)
+    if (!this.patch || this.patch.image.width < side) {
+      this.patch?.dispose()
+      this.patch = new T.DataTexture(new Float32Array(4 * side * side), side, side, T.RGBAFormat, T.FloatType)
+    }
+    const from = this.atlas.image.data as Float32Array, { data, width } = this.patch.image as { data: Float32Array; width: number }
+    const x0 = (((box.x0 - 1) % n) + n) % n, z0 = (((box.z0 - 1) % n) + n) % n
+    const first = Math.min(w, n - x0), top = Math.min(h, n - z0)
+    for (let z = 0; z < h; z++) {
+      const row = ((z0 + z) % n) * n
+      data.set(from.subarray(4 * (row + x0), 4 * (row + x0 + first)), 4 * z * width)
+      if (first < w) data.set(from.subarray(4 * row, 4 * (row + w - first)), 4 * (z * width + first))
+    }
+    this.patch.needsUpdate = true
+    for (const [px, pw, ax] of [[0, first, x0], [first, w - first, 0]]) for (const [pz, ph, az] of [[0, top, z0], [top, h - top, 0]]) {
+      if (!pw || !ph) continue
+      this.part.min.set(px, pz)
+      this.part.max.set(px + pw, pz + ph)
+      this.copyPart(this.patch, this.atlas, this.part, this.partAt.set(ax, az, 0))
+    }
+    return true
   }
 
   private applyCavityInPlace(): void {
@@ -673,6 +758,8 @@ export class ClipmapField {
       // Packed whole meanwhile, for another reason: that took the same settings.
       if (this.disposed || this.revision !== rev) return
       this.atlas.image.data = next
+      // Strokes drawn since their rows were copied.
+      if (this.drawn) for (const box of this.drawn.boxes) this.packHeights(box, this.drawn.heights)
       this.shade = shade
       this.atlas.needsUpdate = true
     }
@@ -724,6 +811,8 @@ export class ClipmapField {
     this.revision++
     this.data = null
     this.microListeners.clear()
+    this.drawn = null
+    this.patch?.dispose()
     deferTextureDispose(this.atlas)
   }
 

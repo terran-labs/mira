@@ -126,7 +126,8 @@ import { alpineAscentActive, alpineAscentRoute, alpineLandscapeEnabled, alpineVa
 import { type WaterIn, builtOn, madeGround, madeWorld, sameWorld } from './madeGround'
 import { piecesChanged } from '../creatures/ways'
 import { HeightSampler, sealSeam } from './sampler'
-import type { SculptStamp } from './sculpt'
+import { currentSculpt, type SculptStamp } from './sculpt'
+import { strokesBetween } from './strokeSketch'
 import { hasPaths, pathTuning, type PlayerPaths } from './playerPaths'
 import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSettings, hasMarsOceans, isLandlocked, terrainRoadStyle, worldSeaKind } from './settings'
 
@@ -348,6 +349,13 @@ export class ProceduralTerrain implements Terrain {
     const field = new ClipmapField()
     this.groundReader.follow(field)
     field.setInsetHoles(true)
+    field.strokesAhead = data => {
+      const had = this.strokesOf.get(data)
+      const ahead = had && data.seed === this.seed ? strokesBetween(had, currentSculpt()) : []
+      return this.heldStroke ? [...ahead, this.heldStroke] : ahead
+    }
+    const renderer = this.game.renderer as Partial<typeof this.game.renderer> | undefined
+    if (renderer?.copyTextureToTexture) field.copyPart = (from, to, part, at) => { this.game.renderer.copyTextureToTexture(from, to, part, at) }
     const snow = this.usesSnowField()
     const look = createTerrainMaterial(field.nodes(snow), this.look.roadField)
     this.clip = { field, look, snow }
@@ -1758,6 +1766,7 @@ export class ProceduralTerrain implements Terrain {
         scatter: work.scatter, scatterKeepOut: work.keepOut, made: !this.holdsMade(this.seed, settings, work.arch),
         ...(work.arch ? { arch: archOnPlanet(work.arch) } : {}),
       })
+      this.strokesOf.set(data, work.sculpt)
       if (data.made) { sealSeam(data.made); applyRealHoleOpenings(data.made) }
       if (work.arch) this.worldArchSea = work.arch.sea
       this.keepMade(data, currentTerrainSettings(), work.arch)
@@ -2610,6 +2619,7 @@ export class ProceduralTerrain implements Terrain {
             unused.caves?.close()
             this.prepared.delete(oldest)
           }
+          this.strokesOf.set(result.data, work.sculpt)
           this.prepared.set(key, { ...result, rtinFinest, sites })
           this.silentWorkers = 0
         } else if ('broken' in result) {
@@ -4989,6 +4999,23 @@ export class ProceduralTerrain implements Terrain {
     // Named before it starts: a rebuild whose heights are ready may reach its listeners at once.
     this.reshapeToken = this.serial + 1
     void this.regenerateStaged()
+  }
+  /** The brush strokes each ground was made with. */
+  private readonly strokesOf = new WeakMap<TerrainData, readonly SculptStamp[]>()
+  /** The stroke still growing under a brush held still. */
+  private heldStroke: SculptStamp | null = null
+  /** Show on the drawn ground, in this frame, the strokes it is still to be made with (#1822). `reshape` makes it. */
+  drawStrokes(held: SculptStamp | null = null): void {
+    this.heldStroke = held
+    // On the way to another world the strokes are already that one's.
+    if (!this.building || this.building === this.reshapeToken) this.clip?.field.drawStrokes()
+  }
+  /** The ground as it is drawn: `heightAt`, but for strokes that are on screen ahead of it. */
+  drawnHeightAt(x: number, z: number): number {
+    const drawn = this.clip?.field.sketched
+    if (!drawn) return this.heightAt(x, z)
+    const size = this.data.size, wx = wrapCoord(x, size), wz = wrapCoord(z, size)
+    return Math.max(drawn.heightAt(wx, wz), this.iceTopHere(wx, wz), this.inlandIceHeightAt(wx, wz))
   }
   regeneratedByReshape(): boolean { return this.byReshape }
   groundRiseAt(x: number, z: number): number {

@@ -239,6 +239,58 @@ function falloff(t: number): number {
   return u * u
 }
 
+/** The lattice samples a stamp reaches, unwrapped: a brush over the tile's edge runs past it on both sides. */
+export function stampReach({ cell, size }: Pick<TerrainData, 'cell' | 'size'>, s: SculptStamp): { x0: number; x1: number; z0: number; z1: number } {
+  // Into the tile first: a far coordinate in float arithmetic never steps a loop over these forward.
+  const cx = (wrapCoord(s.x, size) + size / 2) / cell, cz = (wrapCoord(s.z, size) + size / 2) / cell
+  const reach = Math.ceil(s.r / cell)
+  return { x0: Math.floor(cx) - reach, x1: Math.ceil(cx) + reach, z0: Math.floor(cz) - reach, z1: Math.ceil(cz) + reach }
+}
+
+/**
+ * One stamp on the heights, all but a pond, which is poured later. `original` is the ground no brush moves further than
+ * MAX_CHANGE from; `read` is as long as the heights, and smoothing notes there what it reads.
+ */
+export function applyStamp(
+  { resolution: n, cell, heights, size }: Pick<TerrainData, 'resolution' | 'cell' | 'heights' | 'size'>,
+  s: SculptStamp, original: Float32Array, read: () => Float32Array,
+): void {
+  if (s.t === SCULPT.pond) return
+  const m = n - 1
+  const half = size / 2
+  const wrap = (i: number): number => ((i % m) + m) % m
+  const cx = (wrapCoord(s.x, size) + half) / cell, cz = (wrapCoord(s.z, size) + half) / cell
+  const { x0, x1, z0, z1 } = stampReach({ cell, size }, s)
+  let before: Float32Array | null = null
+  if (s.t === SCULPT.smooth) {
+    // Smoothing reads the ground as it was before this stamp: copy the cells it will read.
+    before = read()
+    for (let iz = z0 - 1; iz <= z1 + 1; iz++) {
+      const row = wrap(iz) * n
+      for (let ix = x0 - 1; ix <= x1 + 1; ix++) before[row + wrap(ix)] = heights[row + wrap(ix)]
+    }
+  }
+  for (let iz = z0; iz <= z1; iz++) {
+    const row = wrap(iz) * n
+    for (let ix = x0; ix <= x1; ix++) {
+      const w = falloff(Math.hypot(ix - cx, iz - cz) * cell / s.r)
+      if (w <= 0) continue
+      const i = row + wrap(ix)
+      let h = heights[i]
+      if (s.t === SCULPT.raise) h += s.a * w
+      else if (s.t === SCULPT.carve) h -= s.a * w
+      else if (s.t === SCULPT.level) h += (s.a - h) * Math.min(1, w * 1.6)
+      else if (s.t === SCULPT.smooth && before) {
+        const l = before[row + wrap(ix - 1)], r = before[row + wrap(ix + 1)]
+        const u = before[wrap(iz - 1) * n + wrap(ix)], d = before[wrap(iz + 1) * n + wrap(ix)]
+        h += ((l + r + u + d) * 0.25 - h) * Math.min(1, w * Math.max(0, Math.min(1, s.a)))
+      }
+      const base = original[i]
+      heights[i] = Math.max(base - MAX_CHANGE, Math.min(base + MAX_CHANGE, h))
+    }
+  }
+}
+
 /**
  * Apply the stamps to the heights, in order. The world wraps, so a brush over an edge shapes
  * both sides. The last row and column are the image of the first and are sealed afterwards
@@ -246,47 +298,12 @@ function falloff(t: number): number {
  */
 export function applySculpt(data: TerrainData, stamps: readonly SculptStamp[]): void {
   if (!stamps.length) return
-  const { resolution: n, cell, heights, size } = data
+  const { resolution: n, heights } = data
   const m = n - 1
-  const half = size / 2
   const original = new Float32Array(heights)
-  const wrap = (i: number): number => ((i % m) + m) % m
   let before: Float32Array | null = null
-  for (const s of stamps) {
-    if (s.t === SCULPT.pond) continue
-    // Into the tile first: a far coordinate in float arithmetic never steps the loops below forward.
-    const cx = (wrapCoord(s.x, size) + half) / cell, cz = (wrapCoord(s.z, size) + half) / cell
-    const reach = Math.ceil(s.r / cell)
-    const x0 = Math.floor(cx) - reach, x1 = Math.ceil(cx) + reach
-    const z0 = Math.floor(cz) - reach, z1 = Math.ceil(cz) + reach
-    if (s.t === SCULPT.smooth) {
-      // Smoothing reads the ground as it was before this stamp: copy the cells it will read.
-      before ??= new Float32Array(heights.length)
-      for (let iz = z0 - 1; iz <= z1 + 1; iz++) {
-        const row = wrap(iz) * n
-        for (let ix = x0 - 1; ix <= x1 + 1; ix++) before[row + wrap(ix)] = heights[row + wrap(ix)]
-      }
-    }
-    for (let iz = z0; iz <= z1; iz++) {
-      const row = wrap(iz) * n
-      for (let ix = x0; ix <= x1; ix++) {
-        const w = falloff(Math.hypot(ix - cx, iz - cz) * cell / s.r)
-        if (w <= 0) continue
-        const i = row + wrap(ix)
-        let h = heights[i]
-        if (s.t === SCULPT.raise) h += s.a * w
-        else if (s.t === SCULPT.carve) h -= s.a * w
-        else if (s.t === SCULPT.level) h += (s.a - h) * Math.min(1, w * 1.6)
-        else if (s.t === SCULPT.smooth && before) {
-          const l = before[row + wrap(ix - 1)], r = before[row + wrap(ix + 1)]
-          const u = before[wrap(iz - 1) * n + wrap(ix)], d = before[wrap(iz + 1) * n + wrap(ix)]
-          h += ((l + r + u + d) * 0.25 - h) * Math.min(1, w * Math.max(0, Math.min(1, s.a)))
-        }
-        const base = original[i]
-        heights[i] = Math.max(base - MAX_CHANGE, Math.min(base + MAX_CHANGE, h))
-      }
-    }
-  }
+  const read = (): Float32Array => before ??= new Float32Array(heights.length)
+  for (const s of stamps) applyStamp(data, s, original, read)
   // Keep the tile exactly periodic.
   for (let i = 0; i < n; i++) {
     heights[i * n + m] = heights[i * n]
