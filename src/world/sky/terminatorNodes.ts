@@ -21,7 +21,7 @@ import {
 } from 'three/tsl'
 import { MOON_RISE } from './skyMath'
 import { AMBIENT_HEIGHTS, AMBIENT_SCALE_MAX, LIGHT_KEYS, NEAR_BAND, SUN_SET_HEIGHT, terminatorLive } from './terminator'
-import { landShadeHere, landSkylightHere, landSunlightHere } from '../weather/terrainShade'
+import { landGroundlightHere, landShadeHere, landSkylightHere, landSunlightHere } from '../weather/terrainShade'
 import { caveInside, caveMinimumRadiance, caveSkySample, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
 import { CAVE_FOG_FAR, CAVE_FOG_NEAR, CAVE_MIN_EDGE, CAVE_SUN_FULL, CAVE_SUN_GONE } from '../terrain/caves/skyAccessParams'
 import { dimGainHere, dimMinimumLight, followsDimLight, moonlitPaint } from './dimLightNodes'
@@ -604,7 +604,7 @@ class TerminatorSunLightNode extends DirectionalLightNode {
  * mirror the camera's day. With the gate off the share is 1 and it is three's HemisphereLight.
  */
 export class TerminatorSkyLight extends HemisphereLight {
-  /** Whether hills shade this light (Environment.ts multiplies its colour by landSkylightHere). */
+  /** Whether hills shade this light. Environment.ts multiplies its colour by landSkylightHere; the node below does the same for the light from below. */
   land = false
 }
 class TerminatorSkyLightNode extends HemisphereLightNode {
@@ -624,7 +624,11 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
     })
   }
   override setup(builder: NodeBuilder) {
+    const self = this as unknown as { groundColorNode: N; light: TerminatorSkyLight | null }, whole = self.groundColorNode
+    // Three writes the ground's colour into its own uniform, so the share goes on only while the light is set up (#1842).
+    if (self.light?.land) self.groundColorNode = whole.mul(landGroundlightHere)
     ;(HemisphereLightNode.prototype.setup as unknown as (this: unknown, builder: NodeBuilder) => void).call(this, builder)
+    self.groundColorNode = whole
     const { ambientOcclusion: occlusion, irradiance } = builder.context as { ambientOcclusion?: N; irradiance?: N }
     if (!occlusion) return undefined as never
     // The place's share of the sky light, and inside a cave its sky access (#715): both are on the
