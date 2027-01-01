@@ -31,7 +31,7 @@ function scene(y = 5, angle = 0, height = 40) {
     return new Vector3().copy(rey.body.translation())
   }
   const translate = vi.spyOn(rey.body, 'setTranslation')
-  return { rey, normal, input, tick, translate, move: rey.traversal, cliff: rey.traversal.cliff }
+  return { rey, normal, input, tick, translate, world: h.world, move: rey.traversal, cliff: rey.traversal.cliff }
 }
 
 it.each([0, .42])('climbs hand over foot and traverses both ways at wall tilt %s', angle => {
@@ -192,6 +192,26 @@ it.each(['pause', 'up', 'across'])('keeps continuous four-point contact at a con
     expect(Math.min(normal.x, normal.z)).toBeGreaterThan(.4)
     if (path === 'up') expect(end.y).toBeGreaterThan(start.y)
   }
+})
+
+it('turns onto an inside wall, then releases when the wall ends', () => {
+  const { input, tick, cliff, world, rey } = scene()
+  const side = world.createCollider(RAPIER.ColliderDesc.cuboid(1, 20, 5)
+    .setTranslation(2, 20, 5).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+  world.step()
+  input.y = 1
+  tick(3)
+  input.y = 0
+  input.x = 1
+  for (let i = 0; i < 40; i++) {
+    tick()
+    expect(cliff.mode).toBe('crawl')
+  }
+  expect(cliff.normal.x).toBeLessThan(-.99)
+  expect(rey.body.translation().z).toBeGreaterThan(1)
+  world.removeCollider(side, true)
+  tick(2)
+  expect(cliff.mode).toBeUndefined()
 })
 
 it('releases at the base and lets Rey back away on foot', () => {
