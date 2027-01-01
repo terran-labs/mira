@@ -16,7 +16,7 @@ import { localSolarHour, skyClock } from './sky/localHour'
 import * as THREE from 'three/webgpu'
 import { Fn, If, Loop, array, clamp, floor, ivec2, step, textureLoad, vec4, cameraPosition, context, cos, dot, float, getCurrentStack, interleavedGradientNoise, max, min, mix, normalWorld, normalize, positionWorld, pow, reference, renderGroup, screenCoordinate, setCurrentStack, sin, smoothstep as smoothstepNode, texture, uniform, vec2, vec3, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../core/shaderF16'
-import { AMBIENT_HEIGHTS, LIGHT_KEYS, ambientAt, brightestSunHeight, keyHeight, limbClearance, planetStarFrame, skyGradeHeight, terminatorLive, terminatorSpread, duskLiftAtSun, SUN_SET_HEIGHT } from './sky/terminator'
+import { AMBIENT_HEIGHTS, LIGHT_KEYS, ambientAt, brightestSunHeight, duskLandKey, keyHeight, limbClearance, planetStarFrame, skyGradeHeight, terminatorLive, terminatorSpread, duskLiftAtSun, SUN_SET_HEIGHT } from './sky/terminator'
 import { TerminatorSkyLight, TerminatorSunLight, caveFogFloorAt, fogScaleAt, shadowTrust } from './sky/terminatorNodes'
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
 import { captureShadowFar, effectiveShadowFar } from '../core/captureLimits'
@@ -2316,6 +2316,8 @@ export function createEnvironment(
           }
         }
       }
+      // Far land still at dusk does not blaze over moonlit land (#1844).
+      if (moonUp > 0) tl.ambientKeys[1] = duskLandKey(tl.ambientKeys[1], tl.ambientKeys[0], luminance(directScratch) * NIGHT_SKY_DIR_Y + tl.camAmbient, moonUp * night * Math.min(1, Math.max(0, atmoLive.air)))
     } else ambientKeysReady = false
     // What the cloud strata light themselves with (src/fx/post/cloudStrata.ts).
     cloudSky.params = sp
