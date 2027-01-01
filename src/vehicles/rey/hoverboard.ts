@@ -13,6 +13,10 @@
  *   - Single unbroken travelling maglev wave ribbon flowing continuously along the entire
  *     underside of the board, flaring warmly when automatic maglev landing cushion activates.
  *   - The membrane and the wave split per fragment at the local water surface.
+ *   - The wave is laid on the ground where the ground comes up to it (`conformGlow`): over a
+ *     crest or across a slope it bends to the land a hand's width above it, so it is never cut
+ *     off along a hard line (the owner, 31 December 2026: "some kind of smoother projector so it
+ *     never cuts into the terrain").
  */
 import { REY_BOARD_LENGTH, REY_BOARD_WIDTH, boardDeckHeight, boardWidthAt } from './boardContact'
 import * as T from 'three/webgpu'
@@ -59,6 +63,18 @@ function buildSnowboardFieldGeometry(length = 1.72, width = 0.48, segL = 24, seg
   geom.computeVertexNormals()
   return geom
 }
+
+/** The glow keeps this far above the ground it is laid on (m). */
+export const GLOW_GROUND_MARGIN = 0.06
+/** No part of the glow is lifted further than this from its place under the deck (m). */
+export const GLOW_MAX_LIFT = 0.6
+/** Places along and across the glow where the ground is asked first, on a grid. */
+const GLOW_ALONG = 11, GLOW_ACROSS = 3
+/**
+ * Ground this close under one of those places (m) has it asked again under every vertex. It is
+ * more than a ridge between two places can hide.
+ */
+const GLOW_NEAR = 0.2
 
 export interface HoverboardShaderBundle {
   readonly deckMaterial: T.MeshBasicNodeMaterial
@@ -179,6 +195,12 @@ export class EnergyHoverboard {
   private level: 0 | 1 | 2 = 0
   private deployAmount = 0
   private elapsed = 0
+  /** The wave's vertices as built, flat under the deck. */
+  private readonly waveRest: Float32Array
+  /** The lowest the wave lies in its own frame: the asked places are taken there, so none is missed. */
+  private readonly waveFloor: number
+  private readonly glowPoint = new T.Vector3()
+  private glowLifted = false
 
   constructor(initialTint: T.ColorRepresentation = '#49e6ff') {
     this.object.name = 'rey-hoverboard'
@@ -197,6 +219,13 @@ export class EnergyHoverboard {
     this.waveMesh.name = 'rey-hoverboard-maglev-wave'
     this.waveMesh.position.y = -0.095
     this.waveMesh.renderOrder = 1
+    this.waveRest = Float32Array.from(waveGeometry.getAttribute('position').array)
+    let floor = Infinity
+    for (let i = 1; i < this.waveRest.length; i += 3) floor = Math.min(floor, this.waveRest[i])
+    this.waveFloor = floor
+    // Room for the lift, so a glow laid on a crest is not culled with the flat one's bounds.
+    waveGeometry.computeBoundingSphere()
+    waveGeometry.boundingSphere!.radius += GLOW_MAX_LIFT
 
     this.object.add(this.deckMesh, this.waveMesh)
     this.object.visible = false
@@ -248,6 +277,59 @@ export class EnergyHoverboard {
     // Maglev wave thickens slightly underneath during landing cushion flare.
     this.waveMesh.position.y = -0.095 - this.bundle.cushion.value * 0.08
     this.object.visible = this.deployAmount > 0.01
+  }
+
+  /**
+   * Lay the glow on the ground where the ground reaches it. Call once the board stands where it
+   * will be drawn. `groundAt` is the height of the land at a place in the world. The ground is
+   * asked at 33 places under the wave. Where it is near, it is asked again under every vertex,
+   * and each rises straight up until it is `GLOW_GROUND_MARGIN` clear: the ribbon bends over a
+   * crest or along a bank instead of passing through it. A board rides well clear of the ground,
+   * so on most frames this costs the 33 questions and writes nothing.
+   */
+  conformGlow(groundAt: ((x: number, z: number) => number) | undefined): void {
+    const wave = this.waveMesh, position = wave.geometry.getAttribute('position') as T.BufferAttribute
+    const rest = this.waveRest, p = this.glowPoint
+    const halfL = 1.66 * 0.5, halfW = 0.56 * 0.5
+    let near = false
+    if (groundAt && this.object.visible && wave.visible) {
+      wave.updateWorldMatrix(true, false)
+      for (let j = 0; j < GLOW_ALONG && !near; j++) {
+        for (let i = 0; i < GLOW_ACROSS && !near; i++) {
+          p.set((i / (GLOW_ACROSS - 1) * 2 - 1) * halfW, this.waveFloor, (j / (GLOW_ALONG - 1) * 2 - 1) * halfL).applyMatrix4(wave.matrixWorld)
+          near = groundAt(p.x, p.z) + GLOW_GROUND_MARGIN + GLOW_NEAR > p.y
+        }
+      }
+    }
+    if (!near || !groundAt) {
+      if (!this.glowLifted) return
+      ;(position.array as Float32Array).set(rest)
+      position.needsUpdate = true
+      this.glowLifted = false
+      return
+    }
+    // Straight up in the world, said in the wave's own frame: the second row of its rotation.
+    const e = wave.matrixWorld.elements
+    let ux = e[1], uy = e[5], uz = e[9]
+    const scale = Math.hypot(ux, uy, uz) || 1, per = 1 / (scale * scale)
+    ux *= per; uy *= per; uz *= per
+    const out = position.array as Float32Array
+    let lifted = false
+    for (let n = 0; n < position.count; n++) {
+      const x = rest[n * 3], y = rest[n * 3 + 1], z = rest[n * 3 + 2]
+      p.set(x, y, z).applyMatrix4(wave.matrixWorld)
+      const need = groundAt(p.x, p.z) + GLOW_GROUND_MARGIN - p.y
+      // Ground that is not known lifts nothing.
+      const lift = need > 0 ? Math.min(GLOW_MAX_LIFT, need) : 0
+      lifted ||= lift > 0
+      out[n * 3] = x + ux * lift
+      out[n * 3 + 1] = y + uy * lift
+      out[n * 3 + 2] = z + uz * lift
+    }
+    // Near the ground but clear of it, nothing has changed and nothing is sent to the GPU.
+    if (!lifted && !this.glowLifted) return
+    position.needsUpdate = true
+    this.glowLifted = lifted
   }
 
   dispose(): void {

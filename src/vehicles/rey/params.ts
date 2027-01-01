@@ -58,7 +58,7 @@ export const reyHoverCarve = defineParam({ id: 'rey.hoverCarve', label: 'Hoverbo
 export const reyHoverDrag = defineParam({ id: 'rey.hoverDrag', label: 'Hoverboard glide drag', group: 'Rey', scope: 'world', default: 0.055, min: 0.01, max: 0.4, step: 0.005 })
 export const reyHoverSideGrip = defineParam({ id: 'rey.hoverSideGrip', label: 'Hoverboard edge carving grip', group: 'Rey', scope: 'world', default: 18, min: 4, max: 45, step: 1 })
 export const reyHoverOllie = defineParam({ id: 'rey.hoverOllie', label: 'Hoverboard ollie pop (m/s)', group: 'Rey', scope: 'world', default: 10.8, min: 4, max: 22, step: 0.4 })
-export const reyHoverAirSpin = defineParam({ id: 'rey.hoverAirSpin', label: 'Air spin & flip rate (deg/s)', group: 'Rey', scope: 'world', default: 270, min: 60, max: 540, step: 10 })
+export const reyHoverAirSpin = defineParam({ id: 'rey.hoverAirSpin', label: 'Air spin & flip rate (deg/s)', group: 'Rey', scope: 'world', default: 400, min: 60, max: 540, step: 10 })
 export const reyRailGrind = defineParam({ id: 'rey.railGrind', label: 'Hoverboard rail grinding', group: 'Rey', scope: 'world', default: 1, min: 0, max: 1, step: 1 })
 export const reyMaglevFeel = defineParam({ id: 'rey.maglevFeel', label: 'Hoverboard maglev body roll', group: 'Rey', scope: 'world', default: 1, min: 0, max: 2, step: 0.05 })
 
@@ -78,7 +78,7 @@ export const reyGliderSpeed = defineParam({ id: 'rey.gliderSpeed', label: 'Board
 export const reyGliderBank = defineParam({ id: 'rey.gliderBank', label: 'Board glider maximum bank (deg)', group: 'Rey', scope: 'world', default: 28, min: 10, max: 45, step: 1 })
 
 // --- Energy grapple (#1753): how much faster Rey reels in than a vehicle does ---
-export const reyGrappleReelMult = defineParam({ id: 'rey.grappleReelMult', label: 'Grapple reel speed multiple', group: 'Rey', scope: 'world', default: 2.4, min: 2, max: 4, step: 0.1 })
+export const reyGrappleReelMult = defineParam({ id: 'rey.grappleReelMult', label: 'Grapple reel speed multiple', group: 'Rey', scope: 'world', default: 3, min: 2, max: 4, step: 0.1 })
 
 // --- Hovercraft Wakeboarding ---
 export const reyWakeCarve = defineParam({ id: 'rey.wakeCarve', label: 'Wakeboard carving response', group: 'Rey', scope: 'world', default: 1.4, min: 0.4, max: 3, step: 0.05 })

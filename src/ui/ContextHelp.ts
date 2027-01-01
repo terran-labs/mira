@@ -97,6 +97,7 @@ const CAPS_THR = ['THR +', 'THR −'] as const
 const CAPS_DOWN_S = ['↓', 'S'] as const
 const CAPS_STICK_DOWN = ['Stick ↓'] as const
 const CAPS_SPACE = ['Space'] as const
+const CAPS_SHIFT = ['Shift'] as const
 const CAPS_SP = ['SP'] as const
 const CAPS_MODE = ['MODE'] as const
 const CAPS_UP = [UP] as const
@@ -154,15 +155,15 @@ export function helpEntries(s: HelpState): HelpEntry[] {
     // `flight` is the board key's state: for Rey, riding the hoverboard (#1753). The rows name
     // the controls as they are on the ride and on foot, so nothing listed does something else.
     if (s.flight) {
-      out.push({ id: 'rey.board', kind: 'keys', priority: 13, caps: CAPS_SPACE, text: 'Step off the board' })
-      out.push({ id: 'rey.jump', kind: 'keys', priority: 14, caps: ['Hold Shift'], text: 'Crouch, let go to ollie' })
+      out.push({ id: 'rey.board', kind: 'keys', priority: 13, caps: CAPS_SHIFT, text: 'Step off the board' })
+      out.push({ id: 'rey.jump', kind: 'keys', priority: 14, caps: ['Hold Space'], text: 'Crouch, let go to ollie' })
       out.push({ id: 'rey.slide', kind: 'keys', priority: 15, caps: ['S', 'A', 'D'], text: 'Brake and turn to power slide' })
       out.push({ id: 'rey.grab', kind: 'keys', priority: 16, caps: ['Q', 'E'], text: 'Grab in the air, switch stance on a rail' })
     } else {
-      out.push({ id: 'rey.board', kind: 'keys', priority: 13, caps: CAPS_SPACE, text: 'Hoverboard' })
-      out.push({ id: 'rey.jump', kind: 'keys', priority: 14, caps: ['Shift'], text: 'Jump, vault and wall run' })
+      out.push({ id: 'rey.board', kind: 'keys', priority: 13, caps: CAPS_SHIFT, text: 'Hoverboard' })
+      out.push({ id: 'rey.jump', kind: 'keys', priority: 14, caps: CAPS_SPACE, text: 'Jump, vault and wall run' })
     }
-    out.push({ id: 'rey.glide', kind: 'keys', priority: 17, caps: ['Hold Shift'], text: 'Overhead glider while falling' })
+    out.push({ id: 'rey.glide', kind: 'keys', priority: 17, caps: ['Hold Space'], text: 'Overhead glider while falling' })
     out.push({ id: 'rey.wing', kind: 'keys', priority: 18, caps: ['A', 'D', 'W', 'S'], text: 'Glider: bank, dive, flare' })
     if (!s.grappleAttached) out.push({ id: 'rey.greet', kind: 'keys', priority: 19, caps: ['N'], text: 'High-five a nearby Yeti' })
   }
