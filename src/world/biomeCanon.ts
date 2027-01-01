@@ -602,7 +602,8 @@ export const BIOME_CANON: Readonly<Record<RecipeId, BiomeCanonRow>> = {
       'geology:mars-rocks',
     ]),
     flora: set([]),
-    fauna: set(['fauna:ares-cast']),
+    // The prairie dog town came with the Badlands, now a region of Mars (#1093).
+    fauna: set(['fauna:ares-cast', 'fauna:drylands-cast']),
     peoples: set([]),
     weather: set([
       'weather:dust-devils',

@@ -262,7 +262,8 @@ describe('All 10 presets positive/negative controls and cold lead / transition c
     expect(hasCast(moon)).toBe(false)
     for (const world of [mars, marsNoOceans]) {
       expect(hasCast(world)).toBe(true)
-      expect(hasCast(world, CAST.filter(family => family.id !== 'ares-cast'))).toBe(false)
+      // The tumblers, and the prairie dog town that came with the Badlands, now a region of Mars (#1093).
+      expect(CAST.filter(family => hasCast(world, [family])).map(family => family.id).sort()).toEqual(['ares-cast', 'drylands-cast'])
     }
 
     for (const [label, data] of [['moon', moon], ['mars', mars], ['mars-no-oceans', marsNoOceans]] as const) {

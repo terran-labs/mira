@@ -76,7 +76,7 @@ function overMound(scene: T.Scene, name: string): number {
   return low.y-hit.point.y
 }
 
-for (const biome of ['desert','badlands']) describe.each([373048,1,4242,90210])(
+for (const biome of ['desert','badlands','ares']) describe.each([373048,1,4242,90210])(
   biome+' on seed %i', seed => {
     const recipe = PLANETS.find(r => r.id === biome)!
     const data = sharedTerrain(seed,settingsForRecipe(recipe))
@@ -84,15 +84,20 @@ for (const biome of ['desert','badlands']) describe.each([373048,1,4242,90210])(
     const ground = (x: number,z: number) => sampler.heightAt(x,z)
     // As the game asks. Without a first view they may live round one pad only, and a base beside that pad leaves them no room.
     const arrival = () => new Arrival(data,sampler), built = (data.spaceBases ?? []).flatMap(spaceBaseSolids)
-    const plan = () => planDrylands({ data,sampler,arrival: arrival() },0)
+    // The small seas of Mars lie far below the others.
+    const sea = biome === 'ares' ? Number(recipe.values['world.lavaAltitude']) : 0
+    const plan = () => planDrylands({ data,sampler,arrival: arrival() },sea)
 
     it('keeps a whole round continuous on dry ground outside the roads, pads and buildings', () => {
       const site = plan()!, again = plan()!
       expect(site).toBeDefined()
       expect(site).toEqual(again)
-      expect(planDrylands({ data,sampler,clear: () => false },0)).toBeUndefined()
+      expect(planDrylands({ data,sampler,clear: () => false },sea)).toBeUndefined()
       const now: Moment = { ground, visitors: [], size: data.size, seconds: 0, watch: 10, hour: 0, reach: .24 }
       const hz = 30
+      // The Badlands are a region of Mars, and nothing grows on Mars for a prairie dog to nibble (#1093).
+      expect(site.town).toBe(biome !== 'desert')
+      let nibbled = false
       for (const role of site.town ? TOWN : SAND) {
         const a = newFrame(), b = newFrame()
         for (let i=0;i<=CYCLE*hz;i++) {
@@ -110,8 +115,9 @@ for (const biome of ['desert','badlands']) describe.each([373048,1,4242,90210])(
           if (i && (Math.hypot(x-beforeX,y-beforeY,z-beforeZ) > 6/hz || Math.cos(yaw-beforeYaw)<.9))
             throw Error(role+' jumped at '+i)
           const h = ground(x,z)
+          if ((role==='west' || role==='east') && a.look.pitch<-.01) nibbled = true
           if (role==='owl' && y-h>.3 && a.look.open<.99) throw Error('the owl rises on folded wings at '+i)
-          if (y<h || h<=lavaSurfaceAt(data.lava,x,z,0)) throw Error(role+' entered the ground or liquid')
+          if (y<h || h<=lavaSurfaceAt(data.lava,x,z,sea)) throw Error(role+' entered the ground or liquid')
           const ix = Math.round((x+data.size/2)/data.cell), iz = Math.round((z+data.size/2)/data.cell)
           if (data.roadDist[iz*data.resolution+ix] <= ROAD_FLAT_HALF) throw Error(role+' entered the road')
           for (const pad of data.layout.spawns) {
@@ -125,6 +131,7 @@ for (const biome of ['desert','badlands']) describe.each([373048,1,4242,90210])(
           }
         }
       }
+      if (site.town) expect(nibbled,'a prairie dog puts its nose down to grass').toBe(biome === 'badlands')
     })
 
     it('mounts with the same poses across profiles, warms before play, freezes and releases its resources', () => {

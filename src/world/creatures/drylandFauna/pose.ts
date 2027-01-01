@@ -145,7 +145,7 @@ function town(site: DrylandPlan, role: Role, t: number, now: Moment, out: Frame)
   if (t>=16 && t<17.2) route(out,4,1-facing,0,0,-d*PI*.5)
   p.stride = 7*TAU*together
   p.greet = interval(t,9.25,13.75,.75)
-  p.pitch = -.32*(1-facing)*(.8+.2*Math.sin(t*TAU/2+d))
+  p.pitch = site.barren ? 0 : -.32*(1-facing)*(.8+.2*Math.sin(t*TAU/2+d))
   p.tilt = d*.18*interval(t,9.61,13.39,.57)
   const start = d<0 ? 23.28 : 24.07
   p.yip = interval(t,start,start+.88,.44)

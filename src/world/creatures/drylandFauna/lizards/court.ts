@@ -20,6 +20,8 @@ import { slabPlan } from './slabPlan'
 import { pebbleCount, riverStone, stones, type Cargo } from './stones'
 import type { Hull } from './traffic'
 
+/** The Desert's palette: the lizards live nowhere else. */
+const DESERT=1
 const sides=[-1,1]
 const rimCount=24, twigCount=10
 const levels=registerLodKind({
@@ -33,7 +35,7 @@ export function courtMaterials(mobile:boolean,look?:WorldFaunaContext['look']) {
     // The drifts sample the same world fields as the pond bank.
     // The grid strokes (soil.z = 0) keep the deck's own grit.
     const soil=attribute<'vec3'>('aSoil','vec3')
-    const earth=look.openGround(soil.x,soil.y,false)
+    const earth=look.openGround(soil.x,soil.y,DESERT)
     sand.colorNode=mix(vec3(1),vec3(earth.col),soil.z)
     sand.roughnessNode=mix(float(1),earth.roughness,soil.z)
     sand.normalNode=mix(normalView,earth.normal(normalView),soil.z).normalize()

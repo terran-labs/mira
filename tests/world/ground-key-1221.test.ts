@@ -36,6 +36,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { type TerrainData, generateTerrain } from '../../src/world/terrain/generate'
 import { KIND_VOLCANIC, currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
 import { alpineLandscapeEnabled, alpineValleyActive } from '../../src/world/terrain/alpineValley'
+import { LOOK_BADLANDS } from '../../src/world/terrain/regionalGeology'
 import { terrainSnowHeight } from '../../src/world/terrain/alpineIce'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import type { DeviceClass } from '../../shared/device'
@@ -185,7 +186,7 @@ describe('the ground after a flight (#1221)', () => {
       const banks: T.Material[] = []
       const bank = (g: Ground): T.Material => {
         const m = new T.MeshStandardNodeMaterial()
-        m.colorNode = g.openGround(float(1), float(0), true).col
+        m.colorNode = g.openGround(float(1), float(0), LOOK_BADLANDS).col
         banks.push(m)
         return m
       }

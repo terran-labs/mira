@@ -16,7 +16,7 @@ import { deferTextureDispose } from '../../core/textureLifecycle'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, Loop, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, color, cos, dot, float, floor, inverseSqrt, max, min, mix, mod as wrap,
-  normalGeometry, normalView, normalViewGeometry, positionView, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
+  normalGeometry, normalView, normalWorldGeometry, normalViewGeometry, positionView, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
   uniform, uniformArray, vec2, vec3, vec4, viewportSize, wgslFn, length, round,
 } from 'three/tsl'
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
@@ -68,7 +68,7 @@ import { BED_BREAK, BED_LOOKS, FAULT_CRACK, JOINT_PIXELS, bandPhaseOf, bandRunFn
 import {
   LOOK_MARS, MARS_BASALT_ROUGHNESS, MARS_BEDS, MARS_COLORS, MARS_CROSS, MARS_DUST_ROUGHNESS, MARS_FINE_AMP, MARS_FINE_FREQ,
   MARS_FINE_REACH, MARS_MEGA_AMP, MARS_MEGA_FREQ, MARS_MEGA_REACH, MARS_RIPPLE_SLOPE_HI, MARS_RIPPLE_SLOPE_LO,
-  MARS_WIND, marsRealismActive,
+  MARS_ROUGHNESS_MAX, MARS_SAND_ROUGHNESS, MARS_WIND, marsRealismActive,
 } from './marsRegolith'
 import { marsBasalt, marsRockRoughness, marsSandDrift, marsWallColour, marsWallRelief } from './marsStrata'
 import {
@@ -726,9 +726,11 @@ export interface TerrainMaterial {
    * Open ground at the caller's OWN pixels, off roads and pads and above any shore: for earth that lies on the
    * ground and has to run into it without a line (#863). Colour, roughness and the small bumps that shade it are
    * worked out per pixel with the ground's own fields, so its clouds and its grain go on unbroken.
-   * `normal` leans a view normal by those bumps.
+   * `normal` leans a view normal by those bumps. `look` is the planet's palette: the Badlands' regions and Mars's dark
+   * sand and wind ripples are part of the ground there. `cavity` is the land's baked hollow there (cavity.ts), where Mars's
+   * sand gathers; the caller shades its earth by it.
    */
-  openGround(normalY: GroundNode, rockMask: GroundNode, badlands: boolean): {
+  openGround(normalY: GroundNode, rockMask: GroundNode, look: number, cavity?: GroundNode): {
     col: GroundNode; roughness: GroundNode; normal(view: GroundNode): GroundNode
   }
   setCoverShade(fn: ((at: GroundNode, col: GroundNode) => GroundNode) | null): void
@@ -2856,6 +2858,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
    *  - y: signed crest/trough contrast (-0.5..0.5) for windward ochre dust vs leeward hematite
    *  - z: dark wind-sorted basaltic sand pocket share (0..1) in crater basins and hollows
    *  - w: exposed fractured dark basaltic bedrock share (0..1) on steep walls and scarps
+   *
+   * `at` is the ground it is worked out for: the terrain's own pixels, or another mesh's (`openGround`).
    */
   const marsAeolianCrest = (phase: GroundNode): GroundNode => {
     const skewed = sin(phase.add(sin(phase).mul(0.38)))
@@ -2877,18 +2881,24 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const cutCover = float(clipmap?.canopy ?? 0).mul(smoothstep(0.035, 0.13, marsSurface.x)).toVar()
   const marsCut = marsLoose.mul(cutCover).toVar()
   const exposedWall = (natural: GroundNode) => mix(natural, marsLoose, cutCover)
-  const makeMarsSignal = (curSnow: GroundNode | null, curRock: GroundNode, pavedNode: GroundNode): GroundNode => Fn(() => {
+  const makeMarsSignal = (
+    curSnow: GroundNode | null, curRock: GroundNode, pavedNode: GroundNode,
+    at?: Record<'normalY' | 'normal' | 'big' | 'mid' | 'cavity' | 'cliff', GroundNode>,
+  ): GroundNode => Fn(() => {
+    // Another mesh's earth lies on open, level ground: no lanes, no cuts, no fallen beds, and its own shape is not the land's.
+    const { big: bigN, mid: midN, cavity } = at ?? { big, mid, cavity: bakedCavity }
     const out = vec4(0, 0, 0, 0).toVar()
     // An interpolated normal at a rim can point up on a steep triangle.
     // Take derivatives outside the branch and test the face as well.
-    const face = vec3(pDx).cross(vec3(pDy)).toVar()
+    const face = at ? null : vec3(pDx).cross(vec3(pDy)).toVar()
     If(uMarsRealism.greaterThan(0.5), () => {
-      const slope = marsSurface.x
+      const slope = at ? float(1).sub(at.normalY).toVar() : marsSurface.x
       const notRoad = (curSnow ? float(1).sub(pavedNode).mul(float(1).sub(curSnow)) : float(1).sub(pavedNode)).toVar()
-      const up = face.y.abs().div(face.length().max(1e-9))
-      const flatW = invHermite(slope, MARS_RIPPLE_SLOPE_LO, 1 / (MARS_RIPPLE_SLOPE_HI - MARS_RIPPLE_SLOPE_LO))
-        .mul(smoothstep(0.95, 0.99, up)).mul(marsLoose).mul(notRoad).mul(float(1).sub(marsCut)).toVar()
-      const warp = big.mul(0.75).add(mid.mul(0.35)).toVar()
+      const level = invHermite(slope, MARS_RIPPLE_SLOPE_LO, 1 / (MARS_RIPPLE_SLOPE_HI - MARS_RIPPLE_SLOPE_LO))
+      const flatW = (face
+        ? level.mul(smoothstep(0.95, 0.99, face.y.abs().div(face.length().max(1e-9)))).mul(marsLoose).mul(notRoad).mul(float(1).sub(marsCut))
+        : level.mul(notRoad)).toVar()
+      const warp = bigN.mul(0.75).add(midN.mul(0.35)).toVar()
       const across = pN.x.mul(MARS_CROSS[0]).add(pN.z.mul(MARS_CROSS[1])).toVar()
       const rippleH = float(0).toVar()
       const crestTone = float(0).toVar()
@@ -2897,9 +2907,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         // Medium wind-aligned Transverse Aeolian Ridges (megaripples, ~1.7 m spacing), bifurcating cross-wind.
         const megaRes = resolved(MARS_MEGA_FREQ).mul(invHermite(camDist, 38, 1 / (MARS_MEGA_REACH - 38))).toVar()
         If(megaRes.greaterThan(0.002), () => {
-          const bifurcate = sin(across.mul(0.15).add(warp.mul(3.4))).mul(1.85).add(sin(across.mul(0.065).sub(big.mul(2.8))).mul(2.35))
+          const bifurcate = sin(across.mul(0.15).add(warp.mul(3.4))).mul(1.85).add(sin(across.mul(0.065).sub(bigN.mul(2.8))).mul(2.35))
           // Organic TAR dune corridors interleaved with firmer oxidized gravel lag flats (zero uniform corduroy stripes).
-          const corridor = big.mul(0.95).add(mid.mul(0.65)).add(bakedCavity.max(0).mul(0.70))
+          const corridor = bigN.mul(0.95).add(midN.mul(0.65)).add(cavity.max(0).mul(0.70))
           const trainMask = hermite(corridor, 0.02, 1 / 0.62).mul(0.92).add(0.08)
           const megaC = marsAeolianCrest(along.mul(Math.PI * 2 * MARS_MEGA_FREQ).add(warp.mul(6.8)).add(bifurcate))
           const signed = megaC.sub(0.5).mul(megaRes).mul(trainMask)
@@ -2924,15 +2934,29 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         rippleH.mulAssign(flatW)
         crestTone.mulAssign(flatW)
       })
-      const sandPocket = marsSandDrift(across, surfaceNormal, big, mid, bakedCavity.max(0)).mul(flatW)
+      const sandPocket = marsSandDrift(across, at?.normal ?? surfaceNormal, bigN, midN, cavity.max(0)).mul(flatW)
       // Exposed fractured dark basalt bedrock on steep crater walls, caldera rims, canyon scarps, and Mars buttes.
-      const wallMask = exposedWall(max(max(cliff, marsSurface.y), curRock.mul(0.88)).mul(notRoad)).toVar()
-      const basaltOutcrop = marsBasalt(marsBedPoint, big, mid, wallMask, mix(curRock, float(0), marsCut))
+      const wallMask = (at ? max(at.cliff, curRock.mul(0.88)).mul(notRoad)
+        : exposedWall(max(max(cliff, marsSurface.y), curRock.mul(0.88)).mul(notRoad))).toVar()
+      const basaltOutcrop = marsBasalt(at ? p : marsBedPoint, bigN, midN, wallMask, at ? curRock : mix(curRock, float(0), marsCut))
       out.assign(vec4(rippleH, crestTone, sandPocket, basaltOutcrop))
     })
     return out
   })().toVar()
   let curMarsSignal: GroundNode = vec4(0, 0, 0, 0)
+
+  /** Lays Mars's wind ripples and dark sand (`ms`, makeMarsSignal) over the ground's colour `out`; gives the sand's colour. */
+  const marsSand = (out: GroundNode, ms: GroundNode, fine: GroundNode): GroundNode => {
+    // 1. Directional aeolian ripples: warm sunlit ochre dust crests vs deeper oxidized hematite troughs.
+    const crestAmt = ms.y.max(0).mul(1.05).clamp(0, 0.44)
+    const troughAmt = ms.y.negate().max(0).mul(1.15).clamp(0, 0.42)
+    out.assign(mix(out, color(MARS_COLORS.ochreCrest), crestAmt))
+    out.assign(mix(out, color(MARS_COLORS.hematiteTrough), troughAmt))
+    // 2. Wind-sorted dark basaltic sand drifts in crater basins, leeward pockets, and sheltered hollows.
+    const basaltSandCol = mix(color(MARS_COLORS.basaltSand), color(MARS_COLORS.charcoalBasalt), fine.mul(0.35).add(0.5).clamp(0, 1))
+    out.assign(mix(out, basaltSandCol, ms.z.mul(0.74)))
+    return basaltSandCol
+  }
 
   /**
    * Kalraith coalesced obsidian lava-flow vein mask (`look === 0`, #690): exact periodic TSL mirror
@@ -3380,16 +3404,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const closeDust = invHermite(camDist, 8, 1 / 7).mul(invHermite(slopeM, 0.04, 1 / 0.1))
           const pressed = withRouteLook ? curLookPat.w.mul(curLookPat.z) : rut
           out.mulAssign(float(1).add(curCloseGrain.y.mul(closeDust).mul(float(0.62).sub(pressed.mul(0.4)))))
-          // 1. Directional aeolian ripples: warm sunlit ochre dust crests vs deeper oxidized hematite troughs.
-          const ochre = color(MARS_COLORS.ochreCrest)
-          const hemTrough = color(MARS_COLORS.hematiteTrough)
-          const crestAmt = ms.y.max(0).mul(1.05).clamp(0, 0.44)
-          const troughAmt = ms.y.negate().max(0).mul(1.15).clamp(0, 0.42)
-          out.assign(mix(out, ochre, crestAmt))
-          out.assign(mix(out, hemTrough, troughAmt))
-          // 2. Wind-sorted dark basaltic sand drifts in crater basins, leeward pockets, and sheltered hollows.
-          const basaltSandCol = mix(color(MARS_COLORS.basaltSand), color(MARS_COLORS.charcoalBasalt), fine.mul(0.35).add(0.5).clamp(0, 1))
-          out.assign(mix(out, basaltSandCol, ms.z.mul(0.74)))
+          const basaltSandCol = marsSand(out, ms, fine)
           // 2b. Weathered basaltic scree and talus aprons transitioning escarpments into dusty plains.
           const talusBand = hermite(slopeM, 0.11, 1 / 0.14).mul(invHermite(slopeM, 0.28, 1 / 0.18)).mul(notRoad)
           const screeNoise = hermite(mid.mul(0.65).add(fine.mul(0.55)), -0.15, 1 / 0.75)
@@ -5258,14 +5273,23 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       }
       return out
     },
-    openGround(normalY, rockMask, badlands) {
+    openGround(normalY, rockMask, look, cavity = float(0)) {
       // Not `p` itself: the terrain's own pixels read slope and grain from its baked map, which no other mesh has.
       const g = ground(p.toVar(), normalY, rockMask, false, { alpine: false, snow: false, lava: false })
       const close = curCloseGrain
+      const ms = Math.round(look) === LOOK_MARS
+        ? makeMarsSignal(null, g.rockAmount, float(0), { normalY, normal: normalWorldGeometry, big: g.big, mid: g.mid, cavity, cliff: g.cliff })
+        : null
       const col = Fn(() => {
         const out = vec3(g.col).mul(g.grit.mul(0.08).add(0.96)).toVar()
         out.mulAssign(float(1).add(close.y.mul(GRAIN_ALBEDO).mul(step(1.5, uGeology))))
-        if (badlands) {
+        if (ms) {
+          // The close grit of the land beside it, off the lanes.
+          const closeDust = invHermite(camDist, 8, 1 / 7).mul(invHermite(float(1).sub(normalY), 0.04, 1 / 0.1)).mul(step(0.5, uMarsRealism))
+          out.mulAssign(float(1).add(close.y.mul(closeDust).mul(0.62)))
+          marsSand(out, ms, g.grit)
+        }
+        if (Math.round(look) === LOOK_BADLANDS) {
           paintBadlandsProvinces(out, makeBadlandsProvinces(), { y: p.y, big: g.big, mid: g.mid, fine: g.grit, cliff: g.cliff, rockAmount: g.rockAmount }, undefined, {
             // Level ground is not moved by a fault, but its bands end where the ground's round it do. The caller keeps
             // this material until the next world, and a phone that climbs a level gets its broken beds before that.
@@ -5274,9 +5298,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         }
         return out
       })()
-      const roughness = mix(mix(float(0.9), float(0.52), g.rockAmount), float(0.8), g.cliff.mul(float(1).sub(g.rockAmount)))
+      const plain = mix(mix(float(0.9), float(0.52), g.rockAmount), float(0.8), g.cliff.mul(float(1).sub(g.rockAmount)))
+      const roughness = ms
+        ? select(uMarsRealism.greaterThan(0.5), mix(float(MARS_DUST_ROUGHNESS), float(MARS_SAND_ROUGHNESS), ms.z).add(ms.y.max(0).mul(0.04)).min(MARS_ROUGHNESS_MAX), plain)
+        : plain
       // As buildNormal's height for level ground, in metres.
-      const height = g.mid.mul(0.5).add(g.grit.mul(0.1).mul(resolved(0.7))).mul(invHermite(camDist, 40, 1 / 180)).add(close.x).mul(uRelief)
+      const bumps = g.mid.mul(0.5).add(g.grit.mul(0.1).mul(resolved(0.7))).mul(invHermite(camDist, 40, 1 / 180)).add(close.x)
+      const height = (ms ? bumps.add(ms.x) : bumps).mul(uRelief)
       return {
         col, roughness,
         normal: view => Fn(() => {
