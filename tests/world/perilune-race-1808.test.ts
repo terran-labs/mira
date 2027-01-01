@@ -162,12 +162,16 @@ it('moves the only wheel support across the bridge gap and bumps a stationary Bu
     h.step(buggy,80)
     const seq = buggy.teleportSeq
     let touched = false
-    for (let i=1; i<=150; i++) {
+    // A car just behind the tip waits nearly half a revolution for
+    // contact. Allow that full sweep and a second to leave the road.
+    for (let i=1; i*FIXED_DT <= PERILUNE_PERIODS.rotor/2+1; i++) {
       race.step(0,0,0,0,i*FIXED_DT)
       h.step(buggy)
       for (let j=0; j<buggy.body.numColliders(); j++) {
         h.world.contactPairsWith(buggy.body.collider(j), other => {
-          if (other.parent()?.isKinematic()) touched = true
+          if (other.parent()?.isKinematic()) h.world.contactPair(buggy.body.collider(j),other,manifold => {
+            if (manifold.numSolverContacts()) touched = true
+          })
         })
       }
     }
