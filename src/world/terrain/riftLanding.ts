@@ -120,7 +120,17 @@ export function* surveyRift(data: TerrainData, sea: number) {
     }
   }
 
-  for (const {town,portFor} of destinations(data,ground,(x,z,r) => blocked(x,z,r,true))) {
+  // Neighbouring exits often repeat a failed pass over the same ridge.
+  // Try direct approaches in other valleys before grading all the bends.
+  function* valleys() {
+    const reserved = (x: number,z: number,r: number) => blocked(x,z,r,true)
+    for (const coarse of [true,false]) {
+      for (const pair of destinations(data,ground,reserved,coarse)) yield { ...pair, coarse }
+    }
+  }
+  let first = true
+  for (const {town,portFor,coarse} of valleys()) {
+    const approaches = coarse ? (first ? 2 : 1) : 4
     const choices: View[] = []
     for (let i = -320; i <= 320; i += 8) for (let j = -320; j <= 320; j += 8) {
       const d = length2D(i,j)
@@ -163,9 +173,10 @@ export function* surveyRift(data: TerrainData, sea: number) {
         return laneDrives(read,p,-dx,-dz,45) && opening(read,p,town) > 0 &&
           seats.every(q => read(q.x,q.z) === h(q.x,q.z) && level(read,q.x,q.z,h(q.x,q.z)))
       }
-      yield { start,dx,dz,town,port,rocks,blocked,valid }
+      yield { start,dx,dz,town,port,rocks,blocked,valid,approaches }
+      first = false
       tried.push(p)
-      if (tried.length === 4) break
+      if (tried.length === approaches) break
     }
   }
 }

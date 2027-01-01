@@ -54,7 +54,7 @@ const sites: Record<number, readonly [number, number, number, number]> = {
 }
 
 export function* destinations(data: TerrainData, ground: HeightSampler,
-  reserved: (x: number, z: number, margin: number) => boolean) {
+  reserved: (x: number, z: number, margin: number) => boolean, coarse = false) {
   const { size } = data
   const distance = (a: Point, b: Point) => length2D(wrapDelta(a.x,b.x,size), wrapDelta(a.z,b.z,size))
   function fits(p: Point, town: boolean) {
@@ -80,7 +80,9 @@ export function* destinations(data: TerrainData, ground: HeightSampler,
       const p = town ? {x:pin[0],z:pin[1]} : {x:pin[2],z:pin[3]}
       if (fits(p,town)) { found.push(p); yield p }
     }
-    for (const step of [48, 16, 4]) {
+    // Search both ends at the same spacing first. A second landing
+    // should not trigger a four metre search for ports across the map.
+    for (const step of coarse ? [48] : [48, 16, 4]) {
       if (step < 48) yield undefined
       for (let x = r-size/2; x <= size/2-r; x += step) {
         for (let z = r-size/2; z <= size/2-r; z += step) {
