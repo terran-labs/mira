@@ -25,6 +25,7 @@ import type { CastMember } from './cast'
 import { allOf, homeSteps, keepsHome, type Grounds, type Home, type HomeRecipe } from './home'
 import { keepsake } from './keepsakes'
 import { meetAnimal, planWay, planWhereabouts, type Whereabouts } from './meet'
+import { farStart, nearEnd } from './nearFloor'
 import { prepareHomeDay } from './bigfootDay'
 import { homeHands } from './bigfootHands'
 import { onWildlifeHorn } from '../creatureSounds'
@@ -33,6 +34,11 @@ import { applyCreatureLegs, applyCreaturePose } from './rig'
 import type { WorldFaunaContext } from './worldFauna'
 import { FaunaBatch } from './worldFauna/batch'
 import { joint, randomStream } from './worldFauna/sculpt'
+
+export function bigfootLevel(distance: number, full: number, middle: number) {
+  const near = nearEnd(full)
+  return distance <= near ? 0 : distance > farStart(near, middle) ? 2 : 1
+}
 
 export function createForestWalker(ctx: WorldFaunaContext) {
   return drain(forestWalkerSteps(ctx))
@@ -336,7 +342,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
       introduced = distance >= range || !frustum.intersectsSphere(body)
     }
     root.visible = introduced && distance < range
-    root.userData.level = distance > residentMid.value ? 2 : distance < residentNear.value ? 0 : 1
+    root.userData.level = bigfootLevel(distance, residentNear.value, residentMid.value)
     const day=walker.day
     if (root.visible || first) {
       if(day) hands.begin(day,shown)
