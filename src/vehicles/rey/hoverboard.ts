@@ -23,7 +23,7 @@ import { REY_BOARD_LENGTH, REY_BOARD_WIDTH, boardDeckHeight, boardWidthAt } from
 import * as T from 'three/webgpu'
 import { retire } from '../../core/retire'
 import {
-  abs, attribute, float, mix, pow, sin, smoothstep, uniform, uv, vec3,
+  abs, attribute, cameraPosition, float, mix, modelWorldMatrixInverse, positionLocal, pow, sin, smoothstep, uniform, uv, vec3, vec4,
 } from 'three/tsl'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { attachFollowingWaterHalf, weighWaterHalf } from '../../world/water/sideOfSurface'
@@ -77,6 +77,14 @@ export const GLOW_FADE_HEIGHT = 3.2
 /** How much wider than the board the pool is at the surface, and how much more for each metre of height. */
 export const GLOW_SPREAD = 1.2
 export const GLOW_SPREAD_PER_M = 0.4
+/**
+ * The glow is drawn this much nearer the eye than it lies (m), along the line of sight, so it
+ * stays where it is on the screen. The land as drawn is flat triangles, coarser on a phone, and
+ * on a slope they stand proud of the land's own heights by more than any margin that would still
+ * look laid on the ground: a strip of the glow was hidden there. It is less than the ride
+ * height, so the glow never comes in front of his boots.
+ */
+export const GLOW_SIGHT_PULL = 0.25
 /** A surface this far above the board still takes the glow, and from the second height none (m). */
 const GLOW_BURIED = 0.2, GLOW_BURIED_END = 0.45
 /** The glow is made of this many strips along and across. Each corner asks the surface once a frame. */
@@ -204,7 +212,9 @@ export function createHoverboardMaterials(initialTint: T.ColorRepresentation = '
   waveMaterial.blending = T.AdditiveBlending
   waveMaterial.side = T.DoubleSide
   waveMaterial.forceSinglePass = true
-  // It lies a hand's width above the land's own heights: drawn land may differ by a little.
+  // Drawn a little nearer the eye than it lies (`GLOW_SIGHT_PULL`), so drawn land does not hide it.
+  const eye = modelWorldMatrixInverse.mul(vec4(cameraPosition, 1)).xyz
+  waveMaterial.positionNode = positionLocal.add(eye.sub(positionLocal).normalize().mul(GLOW_SIGHT_PULL))
   waveMaterial.polygonOffset = true
   waveMaterial.polygonOffsetFactor = -4
   waveMaterial.polygonOffsetUnits = -4
