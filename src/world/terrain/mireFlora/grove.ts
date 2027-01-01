@@ -96,6 +96,7 @@ export interface GroveSkin {
   atlas: ReturnType<typeof paintVeins>; masked: boolean
   skin: ReturnType<typeof surface>; afloat: ReturnType<typeof surface>; cups?: ReturnType<typeof lobeSurface>
   ring: LodRing
+  floatingEdge?: T.InstancedMesh
   edges: ReturnType<typeof mireEdges>
   batches: Map<Kind, { levels: LodLevelMesh[]; bounds: T.Sphere }>
   lobes?: ReturnType<typeof lobeBeds>
@@ -108,7 +109,9 @@ function groveSkin(masked: boolean, plan: readonly Plant[]): GroveSkin {
   // Only the floating plants need the drawn water. Both masks share the solid clock.
   const afloat = surface(atlas, false, skin), ring = new LodRing(), edges = mireEdges()
   const landEdge = edges.prepare(surface(atlas, true, undefined, skin).material)
-  const waterEdge = edges.prepare(surface(atlas, true, skin).material)
+  const maskedWater = surface(atlas, true, skin).material
+  const waterEdge = edges.prepare(maskedWater)
+  let floatingEdge: T.InstancedMesh | undefined
   const batches: GroveSkin['batches'] = new Map()
   for (const kind of species) {
     const capacity = plan.filter(p => p.kind === kind).length
@@ -122,13 +125,14 @@ function groveSkin(masked: boolean, plan: readonly Plant[]): GroveSkin {
     batches.set(kind, { levels: tiers, bounds: shape.boundingSphere! })
     for (const b of tiers) {
       const edge = ring.add(b, floats ? waterEdge : landEdge, masked)
-      // A shrimp visit can open under a pad. Discover its masked shader under
-      // cover even if the main batch has already answered (#1944, #1130).
-      if (floats) edge.mesh.userData.coveredGraphGroup = afloat.material.uuid
+      if (floats && !floatingEdge) {
+        floatingEdge = edge.mesh
+        floatingEdge.material = maskedWater
+      }
     }
   }
   return {
-    atlas, masked, skin, afloat, batches, ring, edges, warmMeshes: [],
+    atlas, masked, skin, afloat, batches, ring, edges, floatingEdge, warmMeshes: [],
     free() {
       ring.clear()
       this.lobes?.free()
@@ -299,6 +303,15 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
         warmMesh.instanceMatrix.needsUpdate = true
       }
       yield* warmMeshes
+      // The shrimp link can open under a pad. Include the ring's own
+      // masked mesh in the covered draw before it takes live instances.
+      const edge = own.floatingEdge
+      if (edge && !ring.ready) {
+        if (!edge.parent) scene.add(edge)
+        edge.setMatrixAt(0, matrix)
+        edge.instanceMatrix.needsUpdate = true
+        yield edge
+      }
       yield* geckos.warm(matrix, camera, driver)
       if (cups) yield cups.precompile(camera)
     },

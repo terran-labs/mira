@@ -3,7 +3,8 @@ import * as THREE from 'three/webgpu'
 import { Fn, positionLocal, positionWorld, vec3 } from 'three/tsl'
 import { buildBedTexture } from '../../src/world/water/surface'
 import { beyondSurfaceNode, seaSurfaceNode, setWaterSplitBed, surfaceOffsetNode, waterHalfWeight } from '../../src/world/water/sideOfSurface'
-import { drawnWaterLift } from '../../src/world/water/drawnWaterLift'
+import { drawnPadLift, drawnWaterLift } from '../../src/world/water/drawnWaterLift'
+import { lensBlend } from '../../src/world/water/drawnSurface'
 import { RibbonBatch } from '../../src/vehicles/effects/RibbonBatch'
 import { ParticleBatch } from '../../src/vehicles/effects/ParticleBatch'
 import { dustSprite, tyreMarkAlpha } from '../../src/vehicles/effects/sprites'
@@ -78,6 +79,9 @@ describe('sideOfSurface swellHeightNode de-unroll (Wave 41A, #151)', () => {
     const floatMat = new THREE.MeshBasicNodeMaterial()
     floatMat.positionNode = Fn(() => positionLocal.add(vec3(0, drawnWaterLift(positionWorld.xz), 0)))()
     const floatMesh = new THREE.Mesh(geo, floatMat)
+    const padMat = new THREE.MeshBasicNodeMaterial()
+    padMat.positionNode = Fn(() => positionLocal.add(vec3(0, drawnPadLift(positionWorld.xz, lensBlend.oneMinus()).x, 0)))()
+    const padMesh = new THREE.Mesh(geo, padMat)
 
     const skid = new RibbonBatch(32, tyreMarkAlpha, false, 1)
     const trail = new RibbonBatch(32, undefined, true, 1, { facing: true })
@@ -90,6 +94,7 @@ describe('sideOfSurface swellHeightNode de-unroll (Wave 41A, #151)', () => {
         { name: 'frag-surfOffset', mesh: surfOffMesh, stages: ['fragment'], singleRenderUbo: true },
         { name: 'dual-stage', mesh: dualMesh, stages: ['vertex', 'fragment'], singleRenderUbo: true },
         { name: 'vert-afloat', mesh: floatMesh, stages: ['vertex'], singleRenderUbo: false },
+        { name: 'vert-pad', mesh: padMesh, stages: ['vertex'], singleRenderUbo: false },
         { name: 'vehicle-skid-marks', mesh: skid.mesh, stages: ['fragment'], singleRenderUbo: false },
         { name: 'vehicle-trails', mesh: trail.mesh, stages: ['fragment'], singleRenderUbo: false },
         { name: 'particle-dust', mesh: particles.mesh, stages: ['vertex'], singleRenderUbo: true },
@@ -116,6 +121,7 @@ describe('sideOfSurface swellHeightNode de-unroll (Wave 41A, #151)', () => {
       surfOffMat.dispose()
       dualMat.dispose()
       floatMat.dispose()
+      padMat.dispose()
       setWaterSplitBed(null)
       bed.texture.dispose()
     }

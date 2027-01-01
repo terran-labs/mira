@@ -8,7 +8,7 @@ import { rootInGround } from '../vegBlend'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { lodDitherKeep } from '../../lod/lodFadeNode'
 import { MIRE_LOOK } from '../../water/mireGlow'
-import { drawnWaterLift } from '../../water/drawnWaterLift'
+import { drawnPadLift } from '../../water/drawnWaterLift'
 import { lensBlend } from '../../water/drawnSurface'
 import { BarkMaterial } from '../barkGround'
 import { rng } from '../noise'
@@ -133,7 +133,7 @@ export function surface(atlas: T.Texture, masked: boolean, land?: Clock, clock: 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     material.positionNode = Fn((_: unknown[], builder: any) => {
       const p = positionLocal.toVar()
-      const lift = drawnWaterLift(modelWorldMatrix.mul(vec4(p, 1)).xz)
+      const lift = drawnPadLift(modelWorldMatrix.mul(vec4(p, 1)).xz, lensBlend.oneMinus())
       // From below the water cuts teeth into the raised lip (#1944). Ease the whole
       // plant down with the lens, keeping the bloom intact. Only the leaf (tissue.w
       // = -1) uncurls, measured from its own scaled, drifting instance base.

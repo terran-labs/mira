@@ -324,6 +324,18 @@ export function splitBedHeightNode(xz: N): N {
   return splitBedMap.sample(xz.mul(splitBedFrame.x).add(splitBedFrame.y.add(0.5))).level(float(0)).r.add(splitBedFrame.z)
 }
 
+// The sea vertices use the three corners of the bed triangle (sampleBedHeight
+// in both sea materials). A bilinear sample rounds off a steep bank.
+function triangleBed(xz: N): N {
+  const scale = splitBedFrame.x.mul(splitBedFrame.w).toVar()
+  const g = xz.mul(scale).toVar(), i: N = floor(g).toVar(), f = g.sub(i).toVar()
+  const high = f.x.add(f.y).greaterThan(1)
+  const weights = select(high, vec2(1).sub(f.yx), f).toVar()
+  const at = (offset: N) => splitBedHeightNode(i.add(offset).div(scale))
+  return at(select(high, vec2(1), vec2(0))).mul(float(1).sub(weights.x).sub(weights.y))
+    .add(at(vec2(1, 0)).mul(weights.x)).add(at(vec2(0, 1)).mul(weights.y))
+}
+
 function swellHeightNode(xz: N, baseLevel: N): N {
   let swellSum: N = evalSwellSlotFn(xz, swell[0])
   for (let i = 1; i < swell.length; i++) {
@@ -392,7 +404,7 @@ const seaLevelDelta = uniform(0).setGroup(renderGroup).onRenderUpdate(() =>
  * `afloat`: `pos` belongs to something lying on the water, so its waves count however high that point of it stands;
  * its y is not read.
  */
-export function withLiveSurface(pos: N, level: N | undefined, body: (surface: N, wet: N, at: { rest: N; depth: N; seaShare: N }) => void, afloat = false): void {
+export function withLiveSurface(pos: N, level: N | undefined, body: (surface: N, wet: N, at: { rest: N; depth: N; seaShare: N }) => void, afloat = false, bedWeight?: N): void {
   // A node of its own for each use: one shared by two blocks is declared in the first and missing in the second.
   const always = () => float(1).greaterThan(0.5)
   const managed = level !== undefined ? waterSplitParamsNode.w.greaterThan(0.5) : float(1).greaterThan(0.5)
@@ -415,6 +427,9 @@ export function withLiveSurface(pos: N, level: N | undefined, body: (surface: N,
         const rise = seaLevelDelta.mul(water.w)
         baseLevel.assign(water.y.add(rise))
         depth.assign(water.z.add(rise))
+        // A floating leaf sees a weaker wave than the sea when the coarse
+        // water field blends in a nearby bank (#1944).
+        if (bedWeight) depth.assign(mix(depth, baseLevel.sub(triangleBed(pos.xz)), bedWeight.mul(water.w)))
         wet.assign(depth.greaterThan(0).toFloat())
         seaShare.assign(water.w)
         // Dry by the field, but the open leads of a frozen sea are here: flat water at the sea's level.
