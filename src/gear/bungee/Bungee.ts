@@ -20,9 +20,11 @@
  * `applyRemote` takes another player's. The room relays and checks cords, so a cord to
  * another player pulls both vehicles: each client pulls the end it simulates.
  */
+import { flashSwitches } from '../../core/flashSwitches'
+import { VehicleAim, hitchNear } from './vehicleAim'
 import { readGamepads } from '../../../shared/gamepad'
 import { whaleSharkTowPull, whaleSharkTowStiffness } from '../../../shared/whaleSharkParams'
-import { worldGravity, zorbMaglevBank, zorbMaglevLevel } from '../../../shared/params'
+import { reyVehicleAimAssist, worldGravity, zorbMaglevBank, zorbMaglevLevel } from '../../../shared/params'
 import { reyGrappleReelMult } from '../../vehicles/rey/params'
 import * as THREE from 'three/webgpu'
 import type { CordWire } from '../../../shared/protocol'
@@ -137,6 +139,7 @@ export interface BungeeHooks {
 
   /** The local player's id. */
   self(): number
+  vehicleIds?(): readonly number[]
   vehicleOf(id: number): BungeeVehicle | undefined
   /** Id of any vehicle with this body handle, local, remote or bot. */
   idOfBody(handle: number): number | null
@@ -189,6 +192,7 @@ interface Hook {
 interface Cord {
   owner: number
   hook: Hook | null
+  guide?: { target: BungeeVehicle; seq: number }
   /** Vehicle at the far end, or null for a ground anchor. */
   to: number | null
   /**
@@ -557,6 +561,7 @@ export class Bungee implements System {
       }
     }
     if (aim.d.lengthSq() < 1e-8 || !Number.isFinite(aim.d.lengthSq())) aim.d.set(0, 0, -1)
+    const lock = !direction && !this.daydreaming() ? this.lockVehicle(me, aim) : undefined
     if (me.zorbed && me.zorb && me.zorb.radius > 0) {
       me.zorb.centre(aim.o).addScaledVector(aim.d, me.zorb.radius)
     }
@@ -572,6 +577,7 @@ export class Bungee implements System {
     const vel = aim.d.clone().multiplyScalar(bungeeHookSpeed.value)
     this.startHook(this.hooks.self(), aim.o, vel)
     this.stats.launched++
+    if (lock) this.cords.get(this.hooks.self())!.guide = { target: lock, seq: lock.teleportSeq ?? 0 }
     this.hooks.cue?.('bungeeLaunch', aim.o)
     this.hooks.send?.({ s: 'hook', o: this.canonical(aim.o), d: [vel.x, vel.y, vel.z], t: this.hooks.now() })
     return true
@@ -858,18 +864,41 @@ export class Bungee implements System {
   /** Blend between physics steps for this frame, for drawing from vehicles not yet updated. */
   private alpha = 1
   private readonly launchTarget = new THREE.Vector3()
+  private readonly vehicleAim = new VehicleAim()
+  private readonly receiver = new THREE.Vector3()
+  private readonly bearing = new THREE.Vector3()
+  private pointing = false
+
+  private lockVehicle(me: BungeeVehicle, aim: ReturnType<typeof aimFrom>) {
+    return this.vehicleAim.pick(this.hooks, me, aim, (dir, distance, handle) => {
+      const first = this.castHook(aim.o, dir, distance, me.body)
+      return !first || first.handle === handle
+    })
+  }
+
   private equipped?: BungeeVehicle['rig']
 
   update(dt: number, alpha = 1): void {
     const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
     this.alpha = Number.isFinite(alpha) ? Math.max(0, Math.min(1, alpha)) : 1
-    const needReticle = this.marker >= 0 && !this.hooks.control && bungeeAllowed.value && this.hooks.inHand() && !this.mine && !this.daydreaming()
+    const aiming = this.marker >= 0 && !this.hooks.control && bungeeAllowed.value && this.hooks.inHand() && !this.mine && !this.daydreaming()
+    // The landing ring shares its mesh with live tether sparks. Keep the
+    // equipment and cord in the shot and clear only the marker slot.
+    const needReticle = aiming && !this.game.capturing
     if (!this.hooks.control) {
       const me = this.hooks.vehicleOf(this.hooks.self())
-      const rig = me?.kind === 'rey' && !me.zorbed && (needReticle || this.mine) ? me.rig : undefined
+      const rig = me?.kind === 'rey' && !me.zorbed && (aiming || this.mine) ? me.rig : undefined
       if (this.equipped !== rig) this.equipped?.setGrappleEquipped(false)
       this.equipped = rig
       rig?.setGrappleEquipped(true)
+      this.pointing = false
+      if (aiming && rig && me && reyVehicleAimAssist.value && bungeeVehicles.value && this.hooks.vehicleIds) {
+        const aim = aimFrom(this.game, me.body, bungeeLength.value, BUNGEE_MUZZLE_UP, BUNGEE_MUZZLE_AHEAD, LIFT, true, noseWorld(me, this.noseAim))
+        if (this.lockVehicle(me, aim)) {
+          rig.getGrappleMuzzleWorld(aim.o, this.vehicleAim.hitch)
+          this.pointing = true
+        }
+      }
     }
     if (this.cords.size === 0 && this.loose.length === 0 && !needReticle) {
       if (this.wasDrawing) {
@@ -887,7 +916,7 @@ export class Bungee implements System {
       for (const c of this.cords.values()) this.drawCord(c, safeDt, camPos, t)
     }
     if (this.loose.length) this.drawLoose(safeDt)
-    this.drawReticle(camPos)
+    this.drawReticle(camPos, needReticle)
     this.look.flush()
   }
 
@@ -1042,6 +1071,19 @@ export class Bungee implements System {
     const h = c.hook!
     const owner = this.hooks.vehicleOf(c.owner)
     if (!owner) { this.remove(c.owner); return }
+    if (c.guide) {
+      const { target, seq } = c.guide
+      if (!reyVehicleAimAssist.value || !bungeeVehicles.value || !target.body.isValid() ||
+          (target.teleportSeq ?? 0) !== seq || this.hooks.idOfBody(target.body.handle) === null) {
+        c.guide = undefined
+      } else {
+        // Follow the live receiver at hook speed. The ordinary sweep still
+        // decides first contact, so an intervening wall catches the hook.
+        hitchNear(target, h.pos, this.hooks.wrapSize(), this.receiver)
+        this.bearing.subVectors(this.receiver, h.pos)
+        if (this.bearing.lengthSq() > .0001) h.vel.copy(this.bearing).setLength(bungeeHookSpeed.value)
+      }
+    }
     const ref = this.ownerEnd(owner, this.ctrlCom)
     const size = this.hooks.wrapSize()
     if (size > 0) {
@@ -1080,7 +1122,8 @@ export class Bungee implements System {
     c.to = victim
     c.targetVehicle = targetVehicle
     c.targetTeleportSeq = targetVehicle?.teleportSeq ?? 0
-    c.toEnd = targetVehicle ? this.endFacing(targetVehicle, owner) : 'hitch'
+    c.toEnd = targetVehicle && owner.kind !== 'rey' ? this.endFacing(targetVehicle, owner) : 'hitch'
+    c.guide = undefined
     c.fromEnd = targetVehicle ? this.endFacing(owner, targetVehicle) : 'nose'
     c.at = victim === null ? this.canonical3(h.pos) : null
     c.mover = undefined
@@ -1163,6 +1206,21 @@ export class Bungee implements System {
         this.ray, remaining, true, undefined, groups(GROUP_PROJECTILE, GROUP_ALL & ~GROUP_LIQUID),
         undefined, skip, this.castFilter,
       )
+      // The hitch can sit outside the collision hull. Give only the fired,
+      // guided hook a receiver there, never a preview ray or a remote hook.
+      const cord = skipped ? this.mine : undefined
+      if (cord?.guide && cord.hook && cord.hook.skipped === skipped) {
+        const distance = from.distanceTo(this.receiver)
+        if (distance <= dist && distance + cord.hook.travelled <= bungeeLength.value &&
+            (!hit || distance < hit.timeOfImpact)) {
+          const receiver = this.castHit
+          receiver.point.copy(this.receiver)
+          receiver.normal.copy(dir).negate()
+          receiver.handle = cord.guide.target.body.handle
+          receiver.collider = -1
+          return receiver
+        }
+      }
       if (!hit) return null
       const parent = hit.collider.parent()
       const handle = parent && !parent.isFixed() ? parent.handle : null
@@ -1729,12 +1787,19 @@ export class Bungee implements System {
   private daydreaming(): boolean { return this.hooks.vehicleOf(this.hooks.self())?.object?.userData?.autopilot === true }
 
   /** The landing marker: where the hook would catch, shown while the Bungee is in hand. */
-  private drawReticle(camPos: THREE.Vector3): void {
+  private drawReticle(camPos: THREE.Vector3, show: boolean): void {
     if (this.marker < 0) return
-    const me = this.hooks.vehicleOf(this.hooks.self())
-    const show = !this.hooks.control && bungeeAllowed.value && this.hooks.inHand() && !this.mine && me && !me.object.userData?.autopilot
-    if (!show) { this.look.showMarker(this.marker, false); return }
+    const me = show && this.hooks.vehicleOf(this.hooks.self())
+    if (!me) { this.look.showMarker(this.marker, false); return }
     const aim = aimFrom(this.game, me.body, bungeeLength.value, BUNGEE_MUZZLE_UP, BUNGEE_MUZZLE_AHEAD, LIFT, !this.hooks.control, noseWorld(me, this.noseAim))
+    if (flashSwitches.capture) { this.look.showMarker(this.marker, false); return }
+    if (this.pointing) {
+      const at = this.vehicleAim.hitch
+      const normal = this.bearing.subVectors(camPos, at).normalize()
+      this.look.showMarker(this.marker, true)
+      this.look.ring(this.marker, at, normal, Math.max(.6, camPos.distanceTo(at) * .018), TAUT_RGB, 1, 0, true)
+      return
+    }
     if (me.zorbed && me.zorb && me.zorb.radius > 0) {
       me.zorb.centre(aim.o).addScaledVector(aim.d, me.zorb.radius)
     }
