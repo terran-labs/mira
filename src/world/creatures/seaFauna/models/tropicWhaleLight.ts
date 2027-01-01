@@ -14,7 +14,7 @@ import { liquidDaylightNode } from '../../../water/daylight'
 import { randomStream, smooth } from '../../worldFauna/sculpt'
 import { strokePhase } from '../swimBody'
 import { makeSeaDermal, SEA_SKIN_ROUGHNESS } from '../skin'
-import { CROWN } from './tropicWhaleSkin'
+import { CROWN, eye } from './tropicWhaleSkin'
 
 export type WhaleAge = 'calf' | 'adult'
 const width = 1024, half = 128
@@ -168,9 +168,12 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
   const chin = smoothstep(.48, 1.04, down).mul(smoothstep(1.03, 1.17, angle).oneMinus())
     .mul(smoothstep(-3.4, 1.3, p.x)).mul(smoothstep(12.6, 13.76, p.x).oneMinus())
     .mul(smoothstep(2.81, 3.1, z).oneMinus())
-  // A narrow dark bottom within each broader groove. Only take light
-  // away, so the pleats have no bright rim when a lamp sweeps across.
-  const shadow = chin.mul(resolved).mul(valley.pow(2).mul(.26).add(valley.pow(6).mul(.58)))
+  // Daylight reaches the lower slope of each pleat. Return some of its
+  // own colour there, over a broader area than the dark groove.
+  const hollow = valley.pow(2).mul(.26).add(valley.pow(6).mul(.58))
+  const lowerSlope = cosine(phase.add(1.55)).mul(.5).add(.5).pow(2)
+  const daylight = hollow.mul(2 / 3).sub(lowerSlope.mul(.05))
+  const shadow = chin.mul(resolved).mul(mix(daylight, hollow, night))
   // Two soft folds trailing away from the eye. Vary their spacing
   // and let the lower one disappear into the pale throat first.
   const cheek = smoothstep(4.8, 8, p.x).mul(smoothstep(8.7, 9.54, p.x).oneMinus())
@@ -179,10 +182,16 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
   const folds = seam(crease)
     .add(seam(crease.add(.29).sub(run.mul(.055))).mul(.58))
     .mul(cheek)
-  // Let the small lines drift with the long cheek folds, breaking up
-  // where the grain changes. They affect colour only and retire up close.
-  const fibres = crease.add(dermal.grain.mul(.009)).mul(31).fract().sub(.5).abs()
-  const lines = smoothstep(.015, .23, fibres).oneMinus().mul(smoothstep(-.6, .44, dermal.grain))
+  // Shift each line inside its own strip, fading out before either edge.
+  // Interrupt it with the grain and keep the skin round the eye smooth.
+  const strip = crease.add(dermal.grain.mul(.011)).mul(24)
+  const index = strip.floor()
+  const centreLine = index.mul(.381966).fract().mul(.54).add(.23)
+  const fibres = strip.fract().sub(centreLine).abs()
+  const broken = dermal.grain.add(index.mul(.7236).fract().mul(.72)).add(grain.mul(.24))
+  const fromEye = p.xy.sub(vec2(eye.x, eye.y)).length()
+  const lines = smoothstep(.012, .19, fibres).oneMinus().mul(smoothstep(.11, .79, broken))
+    .mul(smoothstep(.21, .53, fromEye))
     .mul(smoothstep(1.9, 3.6, metres).oneMinus()).mul(smoothstep(1.4, 2.1, z))
   const detail = grain.mul(.13).add(dermal.grain.mul(.024)).sub(lines.mul(.17))
     .mul(near).mul(hideDetail).sub(shadow).sub(folds.mul(.32)).add(1)
