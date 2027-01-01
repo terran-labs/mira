@@ -73,7 +73,8 @@ export function buildShoreStoneGeometry(detail: number, kind: 0 | 1, form: Grani
 
 export const createShoreBoulderMaterial = () => graniteMaterial()
 
-export type GraniteInstance = Omit<ShoreBoulder, 'form'> & { form: GraniteForm; erratic?: boolean }
+/** `floor`: the height of level ground under a stone where the terrain grid does not have it, in a cave's mouth. */
+export type GraniteInstance = Omit<ShoreBoulder, 'form'> & { form: GraniteForm; erratic?: boolean; floor?: number }
 interface Level extends LodLevelMesh {
   /**
    * What a stone carries besides its pose (`aStoneSite`): x and z of the ground's normal under it, the ground plane's
@@ -195,8 +196,8 @@ export class ShoreBoulders {
       batch.list.push(s)
       q.setFromEuler(e.set(s.pitch, s.yaw, s.roll, 'YXZ'))
       batch.poses.push(new THREE.Matrix4().compose(v.set(s.x, s.y, s.z), q, sc.set(s.sx, s.sy, s.sz)))
-      const y = sampler ? sampler.heightAndNormalAt(s.x, s.z, v) : s.y
-      if (!sampler) v.set(0, 1, 0)
+      const y = s.floor ?? (sampler ? sampler.heightAndNormalAt(s.x, s.z, v) : s.y)
+      if (!sampler || s.floor !== undefined) v.set(0, 1, 0)
       batch.planes.push(new THREE.Vector4(v.x, v.y, v.z, -v.y * y))
       if (s.kind === 0) this.stats.boulders++
       else this.stats.cobbles++

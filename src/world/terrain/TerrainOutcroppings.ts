@@ -37,6 +37,7 @@ import { CliffRock } from './alpineCliffs/cliffRock'
 import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
 import { graniteSurface, graniteCollider } from './graniteBoulders/collision'
 import { rockShell, type RockShell } from './graniteBoulders/rockShell'
+import { plantMouthStones } from './graniteBoulders/mouthStones'
 import { outsideCliffsSteps, plantTalusSteps } from './graniteBoulders/talus'
 import { OutcropBatch } from './OutcropBatch'
 import { drain, type SliceStep } from '../../core/sliced'
@@ -244,6 +245,8 @@ export class TerrainOutcroppings implements System {
   knobStones: readonly GraniteInstance[] = []
   /** The talus as drawn, collided and listed for bots: one array feeds all three (#821). */
   talusStones: readonly GraniteInstance[] = []
+  /** The few along the walls of cave mouths (#1842), drawn with the talus. None is solid. */
+  mouthStones: readonly GraniteInstance[] = []
   private cliffView: CliffView | null = null
   /** The rock of the walls, and of the meadow knobs in their own shell, as rockOver() last worked it out. */
   private cliffRock: { of: readonly TerrainOutcropping[]; shells: readonly CliffRock[] } | null = null
@@ -481,6 +484,7 @@ export class TerrainOutcroppings implements System {
     // boulders could land on a vehicle parked in a saved world (#1169).
     const talus = bands && assets ? yield* plantTalusSteps(data, this.sampler, planned, gone) : []
     const debris = bands && assets ? yield* clearOfCliffs(talus) : []
+    const mouths = bands && assets ? yield* clearOfCliffs(plantMouthStones(data, this.sampler)) : []
     yield
     // A knob's own scree (#1033), kept out of the rock of every wall and knob.
     const aprons = variants ? plantKnobAprons(data, this.sampler, knobs, knobScreeShare.value) : []
@@ -507,7 +511,7 @@ export class TerrainOutcroppings implements System {
     }) : undefined
     const snow = snowKey(data)
     const kept = changed && recipe === this.activeRecipe && data.size === this.size && snow === this.snow ? changed : null
-    if (kept && this.stands(items, debris, scree, kept)) {
+    if (kept && this.stands(items, debris, mouths, scree, kept)) {
       assets?.matBundle.syncTerrain?.(data)
       yield* this.standOn(data, this.items)
       return
@@ -518,7 +522,7 @@ export class TerrainOutcroppings implements System {
       const sites = items.map(it => { const was = old.get(at(it)); return was && !touched(it, kept) && sameValue(was, it, true) ? was : it })
       if (assets.matBundle.rebakeContacts) yield* assets.matBundle.rebakeContacts(this.sampler, sites, assets.geometries[0], variants?.[0])
       assets.matBundle.syncTerrain?.(data)
-      this.adopt(sites, debris, scree, assets, variants, kept)
+      this.adopt(sites, debris, mouths, scree, assets, variants, kept)
       yield* this.standOn(data, sites)
       return
     }
@@ -533,14 +537,14 @@ export class TerrainOutcroppings implements System {
         return false
       }))
     }
-    const raised = this.raise({ data, recipe, items, debris, scree, assets, variants, snow, levels }, !!kept)
+    const raised = this.raise({ data, recipe, items, debris, mouths, scree, assets, variants, snow, levels }, !!kept)
     if (inView) drain(raised)
     else yield* raised
   }
 
   /** Take down what stands and put up what has been laid out. */
-  private *raise({ data, recipe, items, debris, scree, assets, variants, snow, levels }: {
-    data: TerrainData; recipe: OutcropRecipe | null; items: TerrainOutcropping[]; debris: GraniteInstance[]; scree: GraniteInstance[]
+  private *raise({ data, recipe, items, debris, mouths, scree, assets, variants, snow, levels }: {
+    data: TerrainData; recipe: OutcropRecipe | null; items: TerrainOutcropping[]; debris: GraniteInstance[]; mouths: GraniteInstance[]; scree: GraniteInstance[]
     assets: RecipeAssets | null; variants: THREE.BufferGeometry[] | null; snow: string; levels?: THREE.BufferGeometry[][]
   }, keepStones: boolean): Generator<SliceStep, void> {
     const procedural = !!recipe && usesButtresses(recipe), bands = recipe?.buttresses === 'bands'
@@ -565,7 +569,7 @@ export class TerrainOutcroppings implements System {
 
     if (bands) {
       yield* this.screeSteps(scree)
-      yield* this.talusSteps(debris)
+      yield* this.talusSteps(debris, mouths)
     }
     this.setSolids(items, (it, i) => near ? near[i] : geometries[procedural ? 0 : it.archetype], variants)
 
@@ -626,20 +630,20 @@ export class TerrainOutcroppings implements System {
     if (procedural) this.refreshVisibility()
   }
 
-  private stands(items: readonly TerrainOutcropping[], debris: readonly GraniteInstance[], scree: readonly GraniteInstance[], changed: GroundTiles): boolean {
+  private stands(items: readonly TerrainOutcropping[], debris: readonly GraniteInstance[], mouths: readonly GraniteInstance[], scree: readonly GraniteInstance[], changed: GroundTiles): boolean {
     return sameValue(this.items, items, true) && !items.some(it => touched(it, changed))
-      && stonesStand(this.talusStones, debris, changed) && stonesStand(this.knobStones, scree, changed)
+      && stonesStand(this.talusStones, debris, changed) && stonesStand(this.mouthStones, mouths, changed) && stonesStand(this.knobStones, scree, changed)
   }
 
   /**
    * The cliffs of the same world after a brush stroke, in the meshes that stand: a mesh made while somebody
    * plays costs the renderer a program for it (#542). `sites` that came out as they were are the old ones.
    */
-  private adopt(sites: TerrainOutcropping[], debris: GraniteInstance[], scree: GraniteInstance[], assets: RecipeAssets, variants: THREE.BufferGeometry[] | null, changed: GroundTiles): void {
+  private adopt(sites: TerrainOutcropping[], debris: GraniteInstance[], mouths: GraniteInstance[], scree: GraniteInstance[], assets: RecipeAssets, variants: THREE.BufferGeometry[] | null, changed: GroundTiles): void {
     this.items = sites
     this.lastActive = sites.length > 0
     if (!stonesStand(this.knobStones, scree, changed)) drain(this.screeSteps(scree))
-    if (!stonesStand(this.talusStones, debris, changed)) drain(this.talusSteps(debris))
+    if (!stonesStand(this.talusStones, debris, changed) || !stonesStand(this.mouthStones, mouths, changed)) drain(this.talusSteps(debris, mouths))
     this.setSolids(sites, () => assets.geometries[0], variants)
     this.fillBatches(sites, true)
     this.refreshVisibility()
@@ -654,12 +658,13 @@ export class TerrainOutcroppings implements System {
     yield* this.knobScree.rebuildSteps(scree, this.sampler.data.size, this.sampler)
   }
 
-  private *talusSteps(debris: GraniteInstance[]): Generator<SliceStep, void> {
+  private *talusSteps(debris: GraniteInstance[], mouths: GraniteInstance[]): Generator<SliceStep, void> {
     this.talusStones = debris
-    if (!debris.length) { this.talus?.clear(true); return }
+    this.mouthStones = mouths
+    if (!debris.length && !mouths.length) { this.talus?.clear(true); return }
     this.talus ??= new ShoreBoulders(this.scene, true)
     this.talus.group.name = 'granite-talus'
-    yield* this.talus.rebuildSteps(debris, this.sampler.data.size, this.sampler)
+    yield* this.talus.rebuildSteps([...debris, ...mouths], this.sampler.data.size, this.sampler)
   }
 
   /** What is solid and what bots drive round. A rock that stood here already keeps its body: something may lean on it. */
@@ -1110,7 +1115,7 @@ export class TerrainOutcroppings implements System {
 
   private clear(keepStones = false): void {
     this.talus?.clear(keepStones)
-    this.talusStones = []
+    this.talusStones = this.mouthStones = []
     this.items = []
     this.knobScree?.clear(keepStones)
     this.knobStones = []

@@ -124,7 +124,7 @@ for (const [run, seeds] of [[true, [894493, 373048]], [LONG_SWEEPS, [4, 7, 12345
     const dropped = raw.filter(s => !keptAt.has(`${s.x},${s.z}`))
     for (const s of dropped) if (s.solid) expect(obstacles.some(o => o.x === s.x && o.z === s.z && o.radius === s.radius)).toBe(false)
     const drawnBy = (d?: Drawer) => d ? d.stats.boulders + d.stats.cobbles : 0
-    expect(drawnBy(internal.talus)).toBe(kept.length)
+    expect(drawnBy(internal.talus)).toBe(kept.length + cliffs.mouthStones.length)
     expect(drawnBy(internal.knobScree)).toBe(scree.length)
 
     console.log(`Talus seed ${seed}: planted ${raw.length}, kept ${kept.length}, dropped ${dropped.length} (${dropped.filter(s => s.solid).length} solid), knob scree ${scree.length} (${screeSolid.length} solid); plant ${(t1 - t0).toFixed(1)} ms, filter ${(t2 - t1).toFixed(1)} ms`)
