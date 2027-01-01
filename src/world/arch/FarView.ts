@@ -2244,7 +2244,7 @@ export class FarView {
       // A lake, river or pool: molten where the sampled body is lava, else a mirror of its sky.
       const mirror = this.skyAt(reflect(sight, vec3(0, 1, 0))).mul(0.55).add(albedo.mul(this.uFillSky).mul(0.25 / Math.PI).mul(this.waterShade(hill.x)))
       // Molten rock makes its own light, whatever the hour: bright enough to hold at a day exposure.
-      lit.assign(mix(mix(mirror, albedo.mul(14), rocks.a), lit, tint.a))
+      lit.assign(lit.mul(tint.a).add(albedo.mul(14).mul(rocks.a)).add(mirror.mul(float(1).sub(tint.a).sub(rocks.a))))
       // The far ground ends two tiles out: it melts into the horizon before its edge.
       const edge = smoothstep(this.uEdge.mul(0.7), this.uEdge.mul(0.97), length(world.xz))
       return this.stored(this.aired(lit, world, edge, n))

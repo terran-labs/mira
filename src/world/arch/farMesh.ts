@@ -96,7 +96,7 @@ export function buildFarMesh(w: FarWorld, cx: number, cz: number, out: FarMesh =
       if (!ok) {
         positions[p + 1] = w.lowest; normals[p] = 0; normals[p + 1] = 1; normals[p + 2] = 0
         colors[c] = colors[c + 1] = colors[c + 2] = 128; colors[c + 3] = 255
-        rocks[c] = rocks[c + 1] = rocks[c + 2] = 0
+        rocks[c] = rocks[c + 1] = rocks[c + 2] = rocks[c + 3] = 0
         continue
       }
       const g = zr + ix
@@ -106,7 +106,7 @@ export function buildFarMesh(w: FarWorld, cx: number, cz: number, out: FarMesh =
       normals[p] = -gx * inv; normals[p + 1] = inv; normals[p + 2] = -gz * inv
       const k = g * 4
       colors[c] = w.colors[k]; colors[c + 1] = w.colors[k + 1]; colors[c + 2] = w.colors[k + 2]; colors[c + 3] = w.colors[k + 3]
-      rocks[c] = w.rocks[k]; rocks[c + 1] = w.rocks[k + 1]; rocks[c + 2] = w.rocks[k + 2]
+      rocks[c] = w.rocks[k]; rocks[c + 1] = w.rocks[k + 1]; rocks[c + 2] = w.rocks[k + 2]; rocks[c + 3] = w.rocks[k + 3]
     }
   }
   return out

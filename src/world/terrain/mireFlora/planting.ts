@@ -11,8 +11,6 @@
  * Both are planned on the world as it was made (madeGround.ts). Ground a player has shaped is then asked only which of them
  * it still takes, so a stroke moves no plant it does not touch (#542).
  */
-import { wrapCoord } from '../../../../shared/wrap'
-import { cavernPoolAt } from '../caves/cavernShape'
 import { fireBaseGround } from '../fireFlora/layout'
 import type { TerrainData } from '../generate'
 import { builtOn, carried, keepPlants, laidOnce, madeGround, roundStands, standing, type WaterIn } from '../madeGround'
@@ -29,10 +27,7 @@ const BLOOM_REACH = 1.31
 
 /** The still water at level 0, with the pools inside the hills, in whichever world the sampler reads. */
 export function mireWater(sampler: HeightSampler): Water {
-  return (x, z) => {
-    const { caverns = [], size } = sampler.data, y = fireBaseGround(sampler).liquid(x, z)
-    return cavernPoolAt(caverns, wrapCoord(x, size), wrapCoord(z, size), y)?.mineralPool?.surface ?? y
-  }
+  return (x, z) => fireBaseGround(sampler).liquid(x, z)
 }
 
 interface Forest { data: TerrainData; plants: readonly Plant[]; lobes: readonly LobeSite[] }

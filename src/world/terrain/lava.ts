@@ -2020,7 +2020,9 @@ export function lavaSurfaceAt(
     const reachX = size > 0 && (b.minX - reach < -half || b.maxX + reach > half) ? 1 : 0
     const reachZ = size > 0 && (b.minZ - reach < -half || b.maxZ + reach > half) ? 1 : 0
     for (let ix = -reachX; ix <= reachX; ix++) for (let iz = -reachZ; iz <= reachZ; iz++) {
-      const sy = riverSurfaceAt(r, ri, x + ix * size, z + iz * size, w, rivers, seatGround, readStrip)
+      // Unseated molten ribbons follow their original points, even beside a draped watercourse.
+      const line = rivers?.[ri] === r.points ? undefined : rivers
+      const sy = riverSurfaceAt(r, ri, x + ix * size, z + iz * size, w, line, seatGround, readStrip)
       if (sy > y) { y = sy; if (hit) hit.liquid = r.liquid }
     }
   }
@@ -2119,6 +2121,7 @@ export function riverSpeed(slope: number, maxSpeed: number): number {
  */
 export function liquidFlowAt(
   lava: LavaFeatures, x: number, z: number, maxSpeed: number, out: { x: number; z: number },
+  frozenDefault?: 'water' | 'lava',
 ): { x: number; z: number } {
   out.x = 0
   out.z = 0
@@ -2161,7 +2164,7 @@ export function liquidFlowAt(
           const sy = segs[o + 6] + segs[o + 7] * t
           if (sy <= best) continue
           best = sy
-          const speed = riverSpeed(segs[o + 14], maxSpeed)
+          const speed = frozenDefault && (r.liquid ?? frozenDefault) === 'water' ? 0 : riverSpeed(segs[o + 14], maxSpeed)
           out.x = segs[o + 12] * speed
           out.z = segs[o + 13] * speed
         }

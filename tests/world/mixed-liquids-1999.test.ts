@@ -1,5 +1,7 @@
+import { fireLightAt } from '../../src/world/creatures/fireLight'
+import { waterSeaFrozen } from '../../src/world/water/params'
 import { describe, expect, it, vi } from 'vitest'
-import { DirectionalLight, PerspectiveCamera, Scene } from 'three/webgpu'
+import { DirectionalLight, PerspectiveCamera, Scene, Vector4 } from 'three/webgpu'
 import { lavaProximity } from '../../src/audio/WorldAudio'
 import { podCorridorClear } from '../../src/bots/play/HoverPodBreach'
 import { allowsUnderwaterLens } from '../../src/core/ChaseCamera'
@@ -127,8 +129,35 @@ describe('Fire with a freshwater and a molten catchment', () => {
     const ground = fireBaseGround(sampler)
     expect(ground.liquid(200, 200)).toBe(32)
     expect(ground.banks.discs.map(p => p.z)).toEqual([-200])
+    expect(fireLightAt(sampler, ground.banks, 264, 34, 200, false, new Vector4()).w).toBe(0)
+    expect(fireLightAt(sampler, ground.banks, 264, 34, -200, false, new Vector4()).w).toBeGreaterThan(0)
     expect(ground.molten(0, 200)).toBe(-Infinity)
     expect(ground.molten(0, -200)).toBeGreaterThan(14)
+  })
+
+  it('keeps cascades audible and dry sinks dark with the sea slider set to lava', () => {
+    const { terrain, data } = fire()
+    const sea = worldSeaKind.value
+    try {
+      worldSeaKind.value = 0
+      for (const river of data.lava.rivers) {
+        river.drops.push({ start: 0, end: 1, height: 2, steepest: { start: 0, end: 1, height: 2 } })
+      }
+      expect(terrain.ddgiLavaSea()).toBe(false)
+      expect(terrain.waterfallProximity({ x: -200, y: 34, z: 200 })).toBe(1)
+      expect(terrain.waterfallProximity({ x: -200, y: 34, z: -200 })).toBe(0)
+    } finally { worldSeaKind.value = sea }
+  })
+
+  it('stops water currents alone when the world freezes', () => {
+    const { terrain } = fire()
+    const frozen = waterSeaFrozen.value
+    try {
+      waterSeaFrozen.value = true
+      const out = { x: 0, z: 0 }
+      expect(terrain.liquidFlowAt(0, 200, out).x).toBe(0)
+      expect(terrain.liquidFlowAt(0, -200, out).x).toBeGreaterThan(0)
+    } finally { waterSeaFrozen.value = frozen }
   })
 
   it('finds separate pools below the former sea, without wetting the hill above', () => {
@@ -142,5 +171,10 @@ describe('Fire with a freshwater and a molten catchment', () => {
     expect(terrain.liquidKindAt(80, 0)).toBe('lava')
     expect(terrain.liquidKindAt(0, 0)).toBeNull()
     expect(terrain.liquidHeightAt(-80, 0, 14)).toBeLessThan(14)
+    const ground = fireBaseGround({ data })
+    expect(ground.liquid(-80, 0)).toBe(-41)
+    expect(ground.molten(-80, 0)).toBe(-Infinity)
+    expect(ground.molten(80, 0)).toBe(-39)
+    expect(ground.liquid(0, 0)).toBe(-Infinity)
   })
 })

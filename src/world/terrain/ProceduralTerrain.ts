@@ -1296,7 +1296,7 @@ export class ProceduralTerrain implements Terrain {
         }
         if (this.data.settings.look === 0 && !game.isPreEntry?.() && !isCoveredIdle()) {
           startFireFloraLoad()
-          this.fireFlora?.update(dt, game.camera, seaLevel())
+          this.fireFlora?.update(dt, game.camera, this.seaHere())
         }
         if (!isCoveredIdle()) {
           this.snowDeform?.update(
@@ -1920,7 +1920,7 @@ export class ProceduralTerrain implements Terrain {
     this.trees.syncColliders(px, pz, unseen?.trunk)
     if (!unseen) this.monument.syncColliders(px, pz, otherBodies)
     this.spaceBases.syncColliders(px, pz, otherBodies)
-    const liveSea = seaLevel()
+    const liveSea = this.seaHere()
     if (!unseen) this.syncScenery(f.player.body, px, p.y, pz, otherBodies, liveSea)
     else if (!hidden) unseen.during(() => {
       this.seabed.syncColliders(px, pz)
@@ -3849,7 +3849,7 @@ export class ProceduralTerrain implements Terrain {
     let surface = lavaSurfaceAt(world.lava, x, z, sea, lines, ground, strip, hit)
     if (world.caves?.length) surface = springCavePoolSurfaceAt(world.caves, x, z, surface, hit)
     if (world.caverns?.length && cavernPoolAt(world.caverns, x, z, surface, hit)) return hit.surface
-    hit.liquid ??= defaultLiquid(world.settings)
+    if (surface > sea) hit.liquid ??= defaultLiquid(world.settings)
     return surface
   }
 
@@ -4016,14 +4016,15 @@ export class ProceduralTerrain implements Terrain {
   }
   /** Velocity of the water or lava at (x, z), m/s: rivers flow, the sea, lake and pools do not. */
   liquidFlowAt(x: number, z: number, out: { x: number; z: number }): { x: number; z: number } {
-    if (waterSeaFrozen.value && this.data.settings.kind !== KIND_VOLCANIC) {
+    const frozen = waterSeaFrozen.value
+    if (frozen && !this.hasInlandLava()) {
       out.x = out.z = 0
       return out
     }
     const size = this.data.size, half = size * 0.5
     const wx = x >= -half && x < half ? x : wrapCoord(x, size)
     const wz = z >= -half && z < half ? z : wrapCoord(z, size)
-    return liquidFlowAt(this.data.lava, wx, wz, waterRiverMaxSpeed.value, out)
+    return liquidFlowAt(this.data.lava, wx, wz, waterRiverMaxSpeed.value, out, frozen ? defaultLiquid(this.data.settings) : undefined)
   }
 
   /** World acceleration (m/s^2) at (x, y, z) from synced caldera magma geysers, landmarks, arches and sunken gates. */
@@ -4042,7 +4043,7 @@ export class ProceduralTerrain implements Terrain {
 
   waterfallProximity(p: { x: number; y: number; z: number }): number {
     const rivers = this.data.lava.rivers
-    if (this.data.settings.dry > 0 || (worldSeaKind.value as number) !== 1 || rivers.length === 0) return 0
+    if (this.data.settings.dry > 0 || rivers.length === 0) return 0
     const sea = this.seaHere()
     const iceLine = Math.fround(alpineIceLine(this.data, waterSeaFrozen.value))
     let bestD2 = 9025 // 95^2
@@ -4050,6 +4051,7 @@ export class ProceduralTerrain implements Terrain {
     const px = p.x, py = p.y, pz = p.z
     for (let ri = 0; ri < rivers.length; ri++) {
       const r = rivers[ri], drops = r.drops, pts = r.points
+      if (!drops.length || (r.liquid ?? defaultLiquid(this.data.settings)) !== 'water') continue
       for (let di = 0; di < drops.length; di++) {
         const drop = drops[di]
         // Only exposed liquid waterfall reaches emit liquid waterfall audio (#1296 P1).
@@ -4111,7 +4113,7 @@ export class ProceduralTerrain implements Terrain {
   }
 
   ddgiLavaSea(): boolean {
-    return (worldSeaKind.value as number) === 0
+    return (worldSeaKind.value as number) === 0 && this.seaHere() !== NO_SEA
   }
 
   /**

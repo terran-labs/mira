@@ -24,7 +24,7 @@ export function bubbleGlint(depth:number,vent=false):number {
 export interface Bubble { vent?:boolean; vehicle?:boolean; plunge?:boolean; x:number; y:number; z:number; radius:number; age:number; life:number; speed:number; phase:number; drift:number; top?:number; vx?:number; vy?:number; vz?:number; ax?:number; ay?:number; az?:number; jetTime?:number }
 export interface PlungePoolSite { x:number; y:number; z:number; height:number; width:number; dirX:number; dirZ:number }
 type Water = Pick<Terrain, 'heightAt'|'liquidHeightAt'|'liquidKindAt'>
-type PlungeTerrainData = { lava: LavaFeatures; settings: { kind: number; dry: number; riverSeating?: number } }
+type PlungeTerrainData = { lava: LavaFeatures; settings: { kind: number; dry: number; riverSeating?: number; landlocked?: number } }
 // A lively stream of bubbles off big submerged vehicles (and multiple vehicles underwater)
 // needs generous headroom at medium/high quality (#522), while ambient bubbles stay sparse.
 const capacities=[24,112,240]
@@ -480,7 +480,7 @@ export class UnderwaterBubbles {
     const data=this.terrain.data
     if(!data||!data.lava||data.settings.dry>0||this.terrain.hasInlandWater?.()===false||data.lava.rivers.length===0)return []
     if(this.plungeSites&&this.plungeSource===data)return this.plungeSites
-    const sea=seaLevel()
+    const sea=data.settings.landlocked ? -Infinity : seaLevel()
     const seated=!!data.settings.riverSeating
     const draped=cachedDrapedRivers(data.lava,sea,seated)??drapedRivers(data.lava,this.terrain,sea,seated)
     const sites:PlungePoolSite[]=[]

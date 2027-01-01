@@ -12,6 +12,7 @@
  * chunks make, so the sea never ends. Vents are re-placed at their nearest images whenever
  * the camera has moved an eighth of a tile.
  */
+import { cavernPoolBed } from './caves/cavernShape'
 import { defaultLiquid, hasInland } from './inlandLiquid'
 import * as THREE from 'three/webgpu'
 import { deferTextureDispose } from '../../core/textureLifecycle'
@@ -1555,7 +1556,7 @@ export class Volcanics implements System {
         // At a frozen mouth the other surface is the sea ice, not the seabed.
         // Feed that clearance to the existing depth fade so the last row
         // disappears into the sheet without moving the river or its collider.
-        if (!worldUv && bodies.builtFrozen && !data.settings.dry) {
+        if (!worldUv && bodies.builtFrozen && !data.settings.dry && !isLandlocked(data.settings)) {
           const bed = ice.getAttribute('groundHeight')
           for (let i = 0; i < bed.count; i++) {
             if (bed.getX(i) < bodies.builtSea) bed.setX(i, bodies.builtSea)
@@ -1583,6 +1584,18 @@ export class Volcanics implements System {
       if (water) bodies.addMesh(water, material, worldUv, spacing, order, hot)
       if (geometry !== ice && geometry !== water) geometry.dispose()
     }
+    const seaLevel = data.settings.dry || isLandlocked(data.settings) ? -Infinity : this.builtSea
+    // A deep hall keeps the height grid above it. Sample the same bed as the wheels.
+    for (const c of data.caverns ?? []) if (c.pools) for (const p of c.pools) {
+      if (!matches(p) || p.surface <= seaLevel + 0.02) continue
+      const bed = { heightAt: (x: number, z: number) => cavernPoolBed(p, x, z) }
+      yield* this.lay(this.nameBody('still', p, p.radius), poolTouched(p.x, p.z, p.radius), () => {
+        const disc = buildStillSurface(bed, p.x, p.surface, p.z, p.radius, stillSpacing, undefined, true)
+        disc.userData.hallIce = true
+        return add(disc, hot ? this.lavaStill.material : this.newStill.material, true)
+      })
+      this.hasStillMesh = true
+    }
     if (!hot) {
       if (!finer && !mixed) {
         this.banks.setSources({ strips: [], discs: [], worldSize: data.size })
@@ -1591,7 +1604,6 @@ export class Volcanics implements System {
         this.bankRocks?.rebuild(this.banks.current, { size: data.size, heightAt: () => 0, roadDistanceAt: () => 1e6 }, data.seed)
       }
       // Receiving water for a river's mouth: the lake, a pool or the sea, never a river.
-      const seaLevel = data.settings.dry || isLandlocked(data.settings) ? -Infinity : this.builtSea
       const aboveSea = (surface: number) => data.settings.dry > 0 || surface > seaLevel + 0.02
       const pendingStills: PendingStillBody[] = []
       // Water: still surfaces with the bed under them, rivers at their true surface.
@@ -1666,9 +1678,6 @@ export class Volcanics implements System {
       if (this.builtFrozen) for (const c of data.caverns ?? []) {
         const p = c.mineralPool
         if (p && aboveSea(p.surface)) yield* queueStill(p.x, p.surface, p.z, p.radius, false, false, still, 'hall')
-      }
-      for (const c of data.caverns ?? []) if (c.pools) for (const p of c.pools) {
-        if (matches(p) && aboveSea(p.surface)) yield* queueStill(p.x, p.surface, p.z, p.radius, false, true, still, 'hall')
       }
       const caves = data.caves ?? []
       for (const c of caves) {
@@ -1794,7 +1803,7 @@ export class Volcanics implements System {
       this.mist.clear()
     }
     const still = this.lavaStill.material
-    const hotSeaLevel = data.settings.dry || isLandlocked(data.settings) ? -Infinity : this.builtSea
+    const hotSeaLevel = seaLevel
     const aboveHotSea = (surface: number) => data.settings.dry > 0 || surface > hotSeaLevel + 0.02
     const pendingLavaStills: PendingStillBody[] = []
     const queueLavaStill = function* (x: number, y: number, z: number, radius: number, useLip: boolean, calm: boolean, minY: number): Generator<SliceStep, void> {
@@ -1821,9 +1830,6 @@ export class Volcanics implements System {
       }
     }
     for (const c of data.caverns ?? []) {
-      if (c.pools) for (const p of c.pools) {
-        if (matches(p) && aboveHotSea(p.surface)) yield* queueLavaStill(p.x, p.surface, p.z, p.radius, false, true, -Infinity)
-      }
       const mp = c.magmaPool
       if (mp && aboveHotSea(mp.surface)) {
         // Extend disc 1.6 m past nominal radius so molten edge tucks seamlessly under the rising basalt dish lip (#705 Phase 3).
@@ -1840,8 +1846,8 @@ export class Volcanics implements System {
     // off that bed. Its planned line stood metres above a steep flank, whose 4 m ground
     // cells are carved down to the lowest point of the channel crossing them, and tens of
     // metres above the bowl of the pool it ends in.
-    const lines = seated ? waterRiverLines(data, this.sampler, this.builtSea) : undefined
-    const stillAt = receivingWater(lava, data.settings.dry || isLandlocked(data.settings) ? -Infinity : this.builtSea, true)
+    const lines = seated ? waterRiverLines(data, this.sampler, hotSeaLevel) : undefined
+    const stillAt = receivingWater(lava, hotSeaLevel, true)
     yield
     // The banks' field: every river as it is drawn, and the lake and pools.
     const strips: BankStrip[] = []
@@ -2357,8 +2363,8 @@ export class Volcanics implements System {
     const seaIsLava = this.seaIsLava
     const flowsAreLava = this.flowsAreLava
     const dry = !!this.sampler.data.settings.dry
-    const lavaSeaLive = seaIsLava && !dry
-    this.ambient.on = (seaIsLava || getLavaContacts().length > 0) && !dry
+    const lavaSeaLive = seaIsLava && !dry && !isLandlocked(this.sampler.data.settings)
+    this.ambient.on = lavaSeaLive || (!dry && getLavaContacts().length > 0)
     const needExposureDim = seaIsLava || flowsAreLava || this.hasFalls || this.ambient.on
     let dim = 1
     let crustDim = 1

@@ -144,6 +144,7 @@ export function drapedRivers(lava: LavaFeatures, ground: Ground, sea: number, se
   const poolAndSea = receivingWater({ lake: null, rivers: lava.rivers, pools: lava.pools }, sea, false, false)
   const standAt = receivingWater(lava, sea, true, true)
   const rivers = lava.rivers.map((r) => {
+    if (!seated && r.liquid === 'lava') return r.points
     if (r.points.length < 2) return []
     const baseArrive = r.overflow ? poolAndSea : waterAt
     const arriveAt = r.tributary && !r.pool.flowingMouth

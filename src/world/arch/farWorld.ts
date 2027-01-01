@@ -110,7 +110,7 @@ export interface FarWorld {
   /**
    * What the ground's shader needs to draw bare rock as the game does, bytes per sample: how much of
    * it is basalt, how much is Fire's volcanic glass (regionalGeology.ts), and how much of the rock
-   * is covered, by snow, a road, a shore or trees. The fourth is spare.
+   * is covered, by snow, a road, a shore or trees. The fourth is molten coverage.
    */
   rocks: Uint8Array
   /** The world's own ground at the middle of each of FAR_SHADE_CELLS cells a side, as `sampleShadeGround` takes it: what its hills' shade is swept over. */
@@ -121,8 +121,6 @@ export interface FarWorld {
   highest: number
   /** The sea. `level` is metres; `kind` is 'none' on a world with no sea. Colours are sRGB hex. */
   liquid: { kind: FarLiquidKind; level: number; deep: number; shallow: number }
-  /** Lakes and rivers are lava on a volcanic world. */
-  inlandLava: boolean
   /** The cliffs' two colours, the two of basalt, and the mineral in their seams or streaks (0: none), sRGB hex. */
   rock: { dark: number; light: number; basaltDark: number; basaltLight: number; accent: number }
   snow: { colour: number; line: number }
@@ -516,7 +514,6 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
   const dry = settings.dry > 0
   const seaLevel = num(recipe, 'world.lavaAltitude', 0)
   const fallback = defaultLiquid(settings)
-  const inlandLava = fallback === 'lava'
   const snowLine = settings.snowLine < 2 ? data.layout.summitHeight * settings.snowLine : Infinity
   const isAlpine = look === 2
   const alpineBroaden = isAlpine && settings.snowLine < 1
@@ -618,9 +615,9 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
       if (h > highest) highest = h
       const x = -half + ix * cell, z = -half + iz * cell
       const wet = wetAt(x, z, h, rivers[i])
-      rocks[o + 3] = (wet ? wet < 0 : inlandLava) ? 255 : 0
       const dryness = colourAt(x, z, h, (H[zr + xp] - H[zr + xm]) * inv2Cell, (H[zp + x0] - H[zm + x0]) * inv2Cell, data.volcanic[i], wet, trees[i], data.roadDist[i], cell, 0.5)
       colors[o] = col[0] + 0.5; colors[o + 1] = col[1] + 0.5; colors[o + 2] = col[2] + 0.5; colors[o + 3] = dryness * 255 + 0.5
+      rocks[o + 3] = wet < 0 ? 255 - colors[o + 3] : 0
       for (let k = 0; k < 3; k++) rocks[o + k] = laid[k] * 255 + 0.5
       depth[i] = dry ? 0 : clamp01((seaLevel - h) / FAR_DEPTH_SPAN) * 255 + 0.5
     }
@@ -641,8 +638,8 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
       const dryness = colourAt(-half + gx * full.cell, -half + gz * full.cell, F[at], (F[gz * fn + wrap(gx + 1)] - F[gz * fn + wrap(gx - 1)]) / (2 * full.cell), (F[wrap(gz + 1) * fn + gx] - F[wrap(gz - 1) * fn + gx]) / (2 * full.cell), full.volcanic[at], wet, leaf * 0.5, full.roadDist[at], ROAD_SHOWN, 0.8)
       farColourAt(colors, n, size, x, z, under)
       for (let k = 0; k < 3; k++) fine.colors[o + k] = under[k] + (col[k] - under[k]) * share + 0.5
-      fine.rocks[o + 3] = (wet ? wet < 0 : inlandLava) ? 255 : 0
       fine.colors[o + 3] = dryness * 255 + 0.5
+      fine.rocks[o + 3] = wet < 0 ? 255 - fine.colors[o + 3] : 0
       farColourAt(rocks, n, size, x, z, under)
       for (let k = 0; k < 3; k++) fine.rocks[o + k] = under[k] + (laid[k] * 255 - under[k]) * share + 0.5
     }
@@ -661,7 +658,6 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
       deep: lavaSea ? 0x2a0703 : frozen ? SEA_ICE.old : pal.seaDeep,
       shallow: lavaSea ? 0xff7a1a : frozen ? SEA_ICE.floe : pal.seaShallow,
     },
-    inlandLava,
     // A mineral that lies along the shore instead (accentShore) is not on the cliffs.
     rock: { dark: groundPal.rockDark, light: groundPal.rockLight, basaltDark: groundPal.darkRockA, basaltLight: groundPal.darkRockB, accent: groundPal.accentShore > 0 ? 0 : groundPal.accent },
     snow: { colour: pal.snow, line: Number.isFinite(effSnow) ? effSnow : 1e9 },

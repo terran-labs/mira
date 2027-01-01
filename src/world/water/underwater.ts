@@ -1008,7 +1008,7 @@ export class Underwater {
     // A frozen sea with open leads has water to dive into (#1019): it is in the first graph, or the first
     // camera over a lead would rebuild every material in the scene in view.
     this.waterInGraph = (!initDry && initSeaKind === 1 && (!initFrozen || seaLeadsWanted())) || !!terrain.hasInlandWater?.() || initCamKind === 'water' || liquidsAhead.water
-    this.lavaInGraph = (!initDry && (initSeaKind === 0 || initKind === 0)) || initCamKind === 'lava' || liquidsAhead.lava
+    this.lavaInGraph = !!terrain.hasInlandLava?.() || (!initDry && (initSeaKind === 0 || initKind === 0)) || initCamKind === 'lava' || liquidsAhead.lava
     this.mireInGraph = this.waterInGraph && (initLook === MIRE_LOOK || liquidsAhead.mire) && waterMireNightGlow.value > 0
     this.marshMistInGraph = initLook === MIRE_LOOK
     if (this.waterInGraph && wakeTier(game.renderer)) this.wake = new WakeCaustics()
@@ -1147,7 +1147,7 @@ export class Underwater {
     const seaKind = Number(this.seaKindParam?.value ?? params.get('world.seaKind')?.value ?? 1)
     const seaHasWater = !dry && seaKind === 1 && ((this.seaFrozenParam?.value ?? params.get('world.seaFrozen')?.value) !== true || seaLeadsWanted())
     const kindIsVolcanic = Number(params.get('terrain.kind')?.value ?? 1) === 0
-    this.ensureMediaInGraph(seaHasWater || !!this.terrain.hasInlandWater?.(), !dry && (seaKind === 0 || kindIsVolcanic), !dry && look === MIRE_LOOK && waterMireNightGlow.value > 0)
+    this.ensureMediaInGraph(seaHasWater || !!this.terrain.hasInlandWater?.(), !!this.terrain.hasInlandLava?.() || (!dry && (seaKind === 0 || kindIsVolcanic)), !dry && look === MIRE_LOOK && waterMireNightGlow.value > 0)
     const palette = paletteFor(look)
     this.settings.shallow = fresh && body ? [...body.shallowColor] : srgbToLinear(palette.seaShallow)
     this.settings.deep = fresh && body ? [...body.deepColor] : srgbToLinear(palette.seaDeep)
@@ -1372,7 +1372,7 @@ export class Underwater {
     const lensInWater = (wet || waterCross) && kind === 'water'
     this.causticLevel.value = lensInWater ? surface : seaIsWater ? sl : CAUSTIC_NO_LEVEL
     this.bedSeaLevel.value = seaIsWater ? sl : leadWater && lensInWater ? surface : CAUSTIC_NO_LEVEL
-    this.updateElevatedCausticMask(p.x, p.z, wrap, dry || seaKind !== 1 || this.seaFrozenParam?.value ? undefined : terrainData)
+    this.updateElevatedCausticMask(p.x, p.z, wrap, dry || this.seaFrozenParam?.value ? undefined : terrainData)
     if (waterField.live) {
       // The shared sea waves keep moving when the camera enters an inland lake.
       setWaterSplitSurface(true, seaIsWater || leadWater ? sl : waterField.maxLevel, seaIsWater, leadWater)
@@ -1576,6 +1576,9 @@ export class Underwater {
         const c = caves[i]
         if (c.poolRadius > 0 && (c.liquid ?? fallback) === 'water') testDisc(c.poolX, c.poolZ, c.poolRadius, c.surfaceY)
       }
+    }
+    if (data.caverns) for (const c of data.caverns) {
+      if (c.pools) for (const p of c.pools) if (p.liquid === 'water') testDisc(p.x, p.z, p.radius, p.surface)
     }
     if (bestInR > 0) {
       const effR = Math.max(0, bestInR - 0.35)
