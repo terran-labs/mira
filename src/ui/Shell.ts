@@ -533,7 +533,7 @@ export class Shell implements System {
   /** Search is open over a world: driving is held until it closes (openSearch). */
   private searchInPlay = false
   private welcomePaused = false
-  private firstEntry?: 'automatic' | 'manual'
+  private welcomePending = true
   /** Dimensional portal is open over a world: driving and panels are held until it closes (#1367). */
   private portalInPlay = false
   private logoStudyEscape?: (event: KeyboardEvent) => boolean
@@ -977,7 +977,13 @@ export class Shell implements System {
     })
     this.element.querySelector('.galaxy-ui')!.append(this.lobbySettings.dock, this.lobbySettings.versionDock)
     this.lobbySpotlight = new LobbySpotlight(this.element, signal, {
-      touch: () => this.touch.layout || this.touch.inUse,
+      // A hybrid's fixed panel layout can outlast the last touch. Teach the input in use.
+      touch: () => this.touch.inUse,
+      guideVehicle: () => ({
+        kind: this.activeVehicleKind, config: this.activeVehicleConfig, subMode: this.hoverSubMode,
+        zorbed: this.drivenVehicle?.zorbed,
+        jumpOnSpace: 'jumpOnSpace' in game.input && game.input.jumpOnSpace === true,
+      }),
       leftHanded: () => Boolean(params.get('touch.leftHanded')?.value),
       closed: () => {
         if (this.galaxy?.backdrop === SHEET_BACKDROP) this.galaxy.backdrop = 1
@@ -2294,7 +2300,6 @@ export class Shell implements System {
   }
   /** The session starts: the name is kept and the choices that cannot change in play are fixed. */
   private begin(automatic = false): void {
-    this.firstEntry = automatic ? 'automatic' : 'manual'
     longFrames.event('Join world')
     // A world the player chose replaces the link that could not be opened (#1036). One the tab resumed
     // by itself does not: Reload still takes them to what they asked for.
@@ -2967,10 +2972,9 @@ export class Shell implements System {
     this.sayApart()
     this.element.querySelector<HTMLElement>('.hud-navigation')!.hidden = false
     this.touchPanels = false; this.syncPanels()
-    if (this.firstEntry) {
-      const automatic = this.firstEntry === 'automatic'
-      this.firstEntry = undefined
-      welcomeOnEntry(this.touch.layout || this.touch.inUse, automatic, () => this.openSearch(this.element, 'welcome'))
+    if (this.welcomePending) {
+      this.welcomePending = false
+      welcomeOnEntry(() => this.openSearch(this.element, 'welcome'))
     }
   }
   get lobbyGlassContextLost() { return this.galaxy?.glassContextLost === true }
