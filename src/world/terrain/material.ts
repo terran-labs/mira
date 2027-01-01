@@ -10,6 +10,7 @@
 import { BASALT, CLIFF, GRANITE_FACE, INLAND_WATER_FEATHER, ROCK_NOISE, cliffSpan, cliffStart } from './rockCover'
 import { RUT_HALF_TRACK } from './ruts'
 import { bankGround } from './lavaBanks'
+import { mireEarth } from './mireEarth'
 import { shadeRiverBed } from '../water/riverBed'
 import { longFrames } from '../../core/longFrames'
 import { deferTextureDispose } from '../../core/textureLifecycle'
@@ -1294,6 +1295,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const bedStyle = (): GroundNode => biomeKalraith || biomeSeam
     ? vec4(uBedBreak.x, uBedBreak.y.mul(float(1).sub(lyingGlass())), uBedBreak.z, uBedBreak.w)
     : uBedBreak
+  // Turf fills shallow faults and partings. Leave the exposed cliff above it alone.
+  const exposedBed = (amount: GroundNode): GroundNode => biomeLayeredPack === 'mire' ? amount.mul(smoothstep(0.48, 0.72, terrainSlope)) : amount
   const makeBedNodes = (): void => {
     curBlock = curBed = curWide = curParting = null
     if (bedBlocks) {
@@ -1307,7 +1310,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     if (!bedBreakOn) return
     const block = curBlock = onSteepRock(() => vec4(0, 0, 1, 0), () => [], () => bedBlockFn(p.mul(float(BED_BREAK.cell).div(uBedSeam.y)), uBedBreak.w))
     // Always worked out: the near beds are counted from it. Without a dip or a throw it moves nothing.
-    const bed = curBed = onSteepRock(() => vec4(0, 0, 0, 0.5), () => [vec4(block), bedWarp(), worldFoot, vec4(surfaceNormal, terrainCliff)],
+    const bed = curBed = onSteepRock(() => vec4(0, 0, 0, 0.5), () => [vec4(block), bedWarp(), worldFoot, vec4(surfaceNormal, exposedBed(terrainCliff))],
       (at, wave, foot, up) => {
         const moved = vec4(bedMoveFn(at, p, bedStyle(), vec3(geologyRock.x, uBedSeam.y, foot), wave, up)).toVar()
         // A crack of the hill ends as a cave's lip turns in: on the lip's smooth wall it hung as a black line inside the arch (#1383).
@@ -2734,7 +2737,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             // Pale dust lies on the top of a bed, least on a hard one and none in a parting.
             dust.assign(hermite(through.sub(into), 0.74, 1 / 0.2).mul(float(1).sub(hard.mul(0.5))).mul(float(1).sub(parting)).mul(geologyDust))
           })
-          out.assign(vec4(tone, cast, parting, dust))
+          out.assign(vec4(tone, cast, exposedBed(parting), dust))
         } else {
           out.assign(vec4(hard, castOf(bedFloor), float(0), float(0)))
         }
@@ -4658,18 +4661,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         }
       }
       if (biomeLayeredPack === 'mire' && clipmap) {
-        // Earth cut through the peat exposes fine root beds. Keep the ground
-        // pack's grain and normals, including where the moss grows back.
-        const course = clipmap.course
-        const soil = vec3(material.colorNode as GroundNode).toVar()
-        const grain = soil.dot(vec3(.25, .6, .15)).mul(2.5).clamp(0, .55).add(.75)
-        const layer = sin(p.y.mul(5).add(mid.mul(2)).add(fine)).mul(.5).add(.5)
-        const banks = mix(color(0x764329), color(0xa66d41), layer).mul(course.x)
-        const track = color(0x492d20).mul(course.y)
-        const moss = mix(color(0x46562c), color(0x7c8a3e), mid.mul(.5).add(.5)).mul(course.z)
-        const shale = mix(color(0x383539), color(0x615755), layer).mul(course.w)
-        material.colorNode = soil.mul(course.dot(vec4(1)).oneMinus())
-          .add(banks.add(track).add(moss).add(shale).mul(grain))
+        material.colorNode = mireEarth(material.colorNode as GroundNode, clipmap.course, surfaceNormal.dot(sunDir), mid, fine, pN, surfaceNormal)
       }
       applyBank()
       surfaces.set(key, snapshot())
