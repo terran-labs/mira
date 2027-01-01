@@ -138,7 +138,7 @@ const LOOK_HOLDS = 3000
 export function readLinkStart(query: URLSearchParams, log: (line: string) => void = line => console.info(line), reloaded = false, clock: () => number = () => performance.now()): LinkStart {
   const raw = query.get('meet'), direct = directMeet(query), animal = meetAnimal(raw), asked = linkHour(query.get('time'))
   // The aerodrome uses first-entry placement only. Reloads still restore the saved pose.
-  const runway = query.get('planet') === 'moon' && raw && /^perilune(?:-low|-medium|-steep|-bank)?$/.test(raw)
+  const runway = query.get('planet') === 'moon' && raw && /^perilune(?:-low|-medium|-steep|-bank|-access)?$/.test(raw)
   const destination = animal ?? direct?.vehicle ?? (runway ? raw : undefined)
   if (raw && !destination) log(`[meet] "${raw}" is not a destination this link knows (${MEET_LINKS.join(', ')}); starting at the pad`)
   let taken = false, restored = false, used = false, left = LINK_WAIT

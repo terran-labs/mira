@@ -65,7 +65,7 @@ import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
 import { type BaseDisc, spaceBaseOverhangs, spaceBaseSolids, spaceBaseSteerSolids, spaceBaseTop } from '../architecture/baseFootprint'
 import { SpaceBaseSystem, type BaseArrivalCue, type Occupant } from '../architecture/SpaceBaseSystem'
-import { jumps, loopRows } from '../architecture/lunarCircuit'
+import { entrance, jumps, loopRows } from '../architecture/lunarCircuit'
 import { coursePoint, periluneSite } from '../architecture/perilune'
 import { builtSolidAt } from '../../build/builtSolid'
 import { builtPassage, type Passage } from '../../build/builtPassage'
@@ -3957,11 +3957,14 @@ export class ProceduralTerrain implements Terrain {
     const line = animal.split('-')[1]
     const jump = jumps[['low', 'medium', 'steep'].indexOf(line)]
     const entry = line === 'bank' ? loopRows().at(-1)! : loopRows()[0]
-    const { x, z } = coursePoint(site, jump?.x ?? entry.centre[0],
-      jump?.start ?? (line === 'bank' ? -194 : entry.centre[2] + 8))
-    const position = new THREE.Vector3(x, site.y + 1.15, z)
+    const access = line === 'access'
+    const { x, z } = access ? coursePoint(site, entrance.x+15, entrance.z)
+      : coursePoint(site, jump?.x ?? entry.centre[0], jump?.start ?? (line === 'bank' ? -194 : entry.centre[2] + 8))
+    const deckY = access ? this.sampler.heightAt(x,z) : site.y
+    const heading = site.yaw + (access ? Math.PI/2 : jump?.direction === 1 ? Math.PI : 0)
+    const position = new THREE.Vector3(x, deckY + 1.15, z)
     if (others?.some(p => Math.hypot(wrapDelta(x, p.x, this.wrapSize), wrapDelta(z, p.z, this.wrapSize)) < 8)) return
-    return { position, deckY: site.y, heading: site.yaw + (jump?.direction === 1 ? Math.PI : 0), look: 0, animal: { x: site.x, y: site.y, z: site.z },
+    return { position, deckY, heading, look: 0, animal: { x: site.x, y: site.y, z: site.z },
       home: site.x, hour: 10, beside: [], note: 'Perilune ' + (line ?? 'loop') }
   }
 
