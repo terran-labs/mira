@@ -3,6 +3,7 @@ import { beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { Rey } from '../../src/vehicles/rey/Rey'
 import { parkourFor } from '../../src/vehicles/rey/parkour'
+import { entryTime } from '../../src/vehicles/rey/highDive'
 import { reyJumpSpeed } from '../../src/vehicles/rey/params'
 import { harness } from './harness'
 
@@ -134,4 +135,106 @@ it('lets go of a stationary ledge hang only when tuck is released', () => {
   tick(70)
   expect(rey.climbing).toBe(false)
   expect(rey.body.translation().y).toBeGreaterThan(3.5)
+})
+
+it.each([-1, 1])('plants an inverted cartwheel %s and converts one buffered jump to real height', side => {
+  const { input, tick, move, rey } = track()
+  input.z = -1
+  input.w = side
+  tick()
+  expect(move.state).toBe('cartwheel')
+  input.w = input.z = 0
+  let inverted = false
+  let palm = Infinity
+  for (let i = 0; i < 44 && move.state === 'cartwheel'; i++) {
+    input.brakes = i === 13
+    tick()
+    const { pelvis, leftArm, rightArm } = rey.rig
+    if (new Vector3(0, 1, 0).applyQuaternion(pelvis.quaternion).y < 0) {
+      inverted = true
+      for (const arm of [leftArm, rightArm]) palm = Math.min(palm, arm.wrist.getWorldPosition(new Vector3()).y)
+    }
+  }
+  expect(inverted).toBe(true)
+  expect(palm).toBeLessThan(.3)
+  expect(move.aerial).toBe('handspring')
+  expect(side * rey.body.translation().x).toBeGreaterThan(0)
+  expect(rey.body.linvel().y).toBeGreaterThan(reyJumpSpeed.value)
+  input.brakes = false
+  tick(20)
+  expect(rey.jumps).toBe(1)
+})
+
+it.each([
+  [0, 1, 0, 0, 'front'], [0, -1, 0, 0, 'back'], [-1, 0, 0, 0, 'aerial'],
+  [0, 0, 1, 0, 'corkscrew'], [0, 0, 0, -1, 'tuck'], [0, 1, 0, -1, 'pike'],
+  [0, 0, 0, 0, 'layout'],
+] as const)('turns a second jump into one directed aerial (%s,%s,%s,%s) %s', (x, y, w, z, aerial) => {
+  const { rey, tick, input, move } = track()
+  input.brakes = true
+  tick(6)
+  input.brakes = false
+  tick(10)
+  Object.assign(input, { x, y, w, z, brakes: true })
+  tick()
+  expect(move.aerial).toBe(aerial)
+  input.brakes = false
+  tick(12)
+  const { leftLeg, pelvis } = rey.rig
+  if (aerial === 'pike' || aerial === 'layout') expect(Math.abs(leftLeg.knee.rotation.x)).toBeLessThan(.5)
+  if (aerial === 'tuck') expect(leftLeg.knee.rotation.x).toBeLessThan(-1)
+  const up = new Vector3(0, 1, 0).applyQuaternion(pelvis.quaternion)
+  if (aerial === 'corkscrew') expect(Math.abs(pelvis.rotation.y)).toBeGreaterThan(1)
+  else expect(up.y).toBeLessThan(0)
+  input.brakes = true
+  tick()
+  expect(rey.jumps).toBe(2)
+})
+
+it('cartwheels off real rock, tucks above deep water and seats the rebreather before entry', () => {
+  const { rey, tick, input, move, terrain, world } = track(19)
+  world.createCollider(RAPIER.ColliderDesc.cuboid(8, 1, 6).setTranslation(-6.6, 17, 0)
+    .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+  terrain.liquidHeightAt = () => 7
+  terrain.liquidKindAt = () => 'water'
+  tick(20)
+  input.w = 1
+  input.z = -1
+  tick()
+  expect(move.state).toBe('cartwheel')
+  input.z = input.w = 0
+  let swan = false, folded = false, equipped = false, retracted = false
+  for (let i = 0; i < 155 && !rey.swimming; i++) {
+    tick()
+    const gap = rey.body.translation().y - 7
+    if (gap > 0 && rey.highDive.active) {
+      swan ||= Math.abs(rey.rig.rightArm.shoulder.rotation.z) > 1 && rey.rig.pelvis.rotation.x < -.8
+      folded ||= swan && rey.rig.rightLeg.knee.rotation.x < -1.5
+      equipped ||= rey.rig.rebreather.seated
+      retracted ||= rey.highDive.cape > .95
+    }
+    expect(rey.gliderDeployed).toBe(false)
+  }
+  expect({ swan, folded, equipped, retracted }).toEqual({ swan: true, folded: true, equipped: true, retracted: true })
+  expect(rey.swimming).toBe(true)
+  tick(30)
+  expect(rey.highDive.active).toBe(false)
+  expect(rey.highDive.weight).toBeLessThan(.05)
+})
+
+it.each(['lava', 'shallow', 'bridge'])('leaves the automatic dive off over %s', kind => {
+  const { terrain, tick, rey, block } = track(12)
+  terrain.liquidKindAt = () => kind === 'lava' ? 'lava' : 'water'
+  terrain.liquidHeightAt = () => kind === 'shallow' ? 1 : 6
+  if (kind === 'bridge') block(7, 0, .5, 8)
+  for (let i = 0; i < 45; i++) {
+    tick()
+    expect(rey.highDive.active).toBe(false)
+    expect(rey.highDive.breath).toBe(0)
+  }
+})
+
+it('rejects invalid or rising water approaches and predicts faster entries sooner', () => {
+  for (const v of [NaN, Infinity, 0, 1]) expect(entryTime(10, v, 9.81)).toBe(Infinity)
+  expect(entryTime(10, -20, 9.81)).toBeLessThan(entryTime(10, -8, 9.81))
 })
