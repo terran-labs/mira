@@ -48,13 +48,19 @@ export interface WhaleVoice {
 /** The bones of a whale, adult or calf: the spine, the fins, the lids, the eyes and the vents. */
 export const WHALE_BONES = 28
 
+/** Even on a reduced view range keep the near shape throughout the visit. */
+export function whaleLevel(distance: number, scale: number, range: number) {
+  const near = Math.max(25, Math.max(25, 21 * scale) * range)
+  return distance <= near ? 0 : distance < Math.max(55, 63 * scale) * range ? 1 : 2
+}
+
 type WhaleSkin = ReturnType<typeof skinOf>
 
 /** One whale's skin, and the speck of it that is drawn under the cover. Her body is sculpted later. */
 function skinOf(top: THREE.Group, mobile: boolean, seed: number, index: number, sun: THREE.Node<'vec3'>) {
   const batch = new FaunaBatch(), palette = seaSkin(mobile), age = index === 2 ? 'calf' : 'adult'
   const runoff = uniform(0), water = { height: surfaceOffsetNode(positionWorld).y, runoff, sun, song: uniform(0) }
-  const light = whaleLight(palette.fur, palette.polished, seed, age, water)
+  const light = whaleLight(palette.fur, palette.polished, seed, age, mobile, water)
   batch.standIn(top, palette.fur, palette.polished, false, WHALE_BONES)
   return { batch, palette, seed, index, age, runoff, water, light } as const
 }
@@ -233,8 +239,7 @@ export class GreatWhales {
         model.root.position.y = -lift
         model.root.scale.setScalar(scale)
         model.root.quaternion.copy(watch.turn)
-        // Keep both adults and the calf (scale 0.25) at full LOD 0 past 25 m (#1738).
-        const level = detail < Math.max(25, 21 * scale) * range ? 0 : detail < Math.max(55, 63 * scale) * range ? 1 : 2
+        const level = whaleLevel(detail, scale, range)
         root.userData.level = level
         const breathSec = watch.breathSeconds + 1
         const breathHeight = 10 * scale

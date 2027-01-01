@@ -3,7 +3,7 @@
 import * as THREE from 'three/webgpu'
 import { color, mix, smooth, type Paint } from '../../worldFauna/sculpt'
 
-const { abs, acos, cos, exp, PI, sin, sqrt } = Math
+const { abs, acos, exp, PI, sin, sqrt } = Math
 const { lerp, clamp } = THREE.MathUtils
 const bell = (t: number) => exp(-t * t)
 const slate = color(0x233e56), blue = color(0x52798a), ivory = color(0xf4e3c5)
@@ -160,28 +160,15 @@ export function contour(p: THREE.Vector3, top: number, side: number, level: numb
 
 export function skin(seed: number): Paint {
   const phase = 2 * PI * seed
-  return (p, top, side) => {
+  return (p, top) => {
     const { x, y, z } = p
     const band = .038 * sin(.88 * x + .41 * z + phase) + .014 * sin(2 * x + z)
     const throat = smooth(x, 5, 12)
     const chine = mix(blue, slate, smooth(top + band, -.27, .84))
     const coast = top + band - .27 * throat
     const coat = mix(ivory, chine, smooth(coast, -.69, -.34))
-    const eddy = sin(x * 1.9 + z * 2 + phase) * cos(y * 3.2 + sin(x + z))
-    const cloud = cos(x * 3.2 - y * 2.1 + eddy) * sin(3.4 * z + eddy * 2)
-    // Let broad, unequal patches trail along the spine. Leave only
-    // the lengthwise pleats on the underside of the jaw.
-    const bend = sin(.86 * x + phase + .57 * sin(2.7 * y + z))
-    const patch = sin(4.8 * y + bend + .83 * x + .67 * z) + .53 * cos(2.1 * x - 3 * z + .85 * bend)
-    const blotch = .064 * patch + .041 * eddy + .019 * cloud
-    coat.multiplyScalar(1 + blotch * smooth(top, -.63, -.14))
-
-    // Pale healed tracks across the shoulder and behind the cheek.
-    const scar = x - (3.6 + 1.7 * seed) - top * 1.4 + .14 * cos(top * 5)
-    const healed = bell(scar / .19) + .6 * bell((scar + .46) / .14)
-    const trace = bell((y - .42 + .22 * (x - 9.1)) / .13) * bell((x - 9.19) / .35)
-    coat.lerp(pearl, (side > 0 ? .36 : .17) * healed * bell((top - .45) / .26) + .045 * trace)
-
+    // Small variations and healed marks belong to the continuous skin.
+    // Only the broad colour boundary and sculpted features follow vertices.
     const dx = x - eye.x, dy = y - eye.y
     if (abs(dx) < .52 && abs(dy) < .32) {
       const d = lidDistance(dx, dy)

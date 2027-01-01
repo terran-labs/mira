@@ -1,5 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { uniform } from 'three/tsl'
+import { whaleLevel } from '../../src/world/creatures/seaFauna/whales'
 import { tropicWhaleGlow, tropicWhaleLength } from '../../shared/faunaParams'
 import { validateShaderMesh } from '../lib/shaderScope'
 import { whaleIntensity, whaleMask } from '../../src/world/creatures/seaFauna/models/tropicWhaleLight'
@@ -44,9 +46,16 @@ it('keeps the whale recognisable when a visitor returns at night', () => {
   }
 })
 
-it('builds the light on the same coat at all distances on both renderers', () => {
-  const top = new THREE.Group(), batch = new FaunaBatch(), palette = seaSkin(true)
-  const { root, pose } = buildTropicWhale({ mobile: true, batch, palette, random: randomStream(1) })
+it('keeps the adult and calf in their near shapes throughout the 25 m visit even at reduced range', () => {
+  for (const scale of [.25, .75, 1, 1.4]) for (const range of [.5, .75, 1]) {
+    expect(whaleLevel(25, scale, range)).toBe(0)
+  }
+})
+
+it.each([true, false])('builds the whale coat on both renderers at all distances (mobile %s)', mobile => {
+  const top = new THREE.Group(), batch = new FaunaBatch(), palette = seaSkin(mobile)
+  const water = { height: uniform(1), sun: uniform(new THREE.Vector3(0, 1, 0)), song: uniform(0), runoff: uniform(0) }
+  const { root, pose } = buildTropicWhale({ mobile, batch, palette, random: randomStream(1) }, 1089, 'adult', water)
   top.add(root)
   batch.build(top, palette.fur, palette.polished, false)
   pose(1_800_000_000, undefined, 1, 0)

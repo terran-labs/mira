@@ -182,7 +182,7 @@ export function* tropicWhaleSteps(ctx: Coat, seed: number, age: WhaleAge, water?
   const valve = joint(body.spine[0], 'Blowhole', CROWN - body.stations[0], forehead[1] + forehead[2] + guard(CROWN, 0))
   const look = whaleFace(ctx, root, body.spine[0], body.stations[0], offset, blink)
   yield
-  const light = lit ?? whaleLight(ctx.palette.fur, ctx.palette.polished, seed, age, water)
+  const light = lit ?? whaleLight(ctx.palette.fur, ctx.palette.polished, seed, age, ctx.mobile, water)
 
   // Both landmarks follow the skull, including its independent turn and lift.
   const skull = body.spine[0]
