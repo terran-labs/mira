@@ -1579,13 +1579,14 @@ export function createEnvironment(
     // the starlight key and fill (starlightNight.ts), the sky's own night term on the ground, the
     // night mist and the fog banks' night colour, by the night's share. 1 by day, and with the
     // legacy moonlight night (sky.starlightNight 0) nothing here changes.
-    nightLevelNow = skyStarlightNight.value > 0 ? 1 + (skyStarlightBrightness.value - 1) * night : 1
+    const starlightOn = skyStarlightNight.value > 0
+    const moon = moonAmount(sun[1])
+    nightLevelNow = starlightOn ? 1 + (skyStarlightBrightness.value - 1) * night : 1
     skyAccessLight.nightLevel = nightLevelNow
     // Eased in and out like an eye getting used to it.
     skyAccessLight.workLight += (workLight - skyAccessLight.workLight) * Math.min(1, dt * 4)
-    updateFogLighting(night, nightLevelNow)
+    updateFogLighting(night, nightLevelNow, starlightOn ? moon : 0)
     fogState.density = P.fogDensity.value * fogLighting.densityScale
-    const moon = moonAmount(sun[1])
     const diffuse = diffuseSkyLevel(sun[1], sp)
     sky.nightColor.value.set(cachedNightTint[0] * diffuse, cachedNightTint[1] * diffuse, cachedNightTint[2] * diffuse)
     const twAmt = twilightAmount(sun[1])
@@ -1770,7 +1771,6 @@ export function createEnvironment(
     // The old curtains have no pole of their own; in the shell their sheets run across its bearing.
     if (!confluence && ionoOn && aurora.style === 0) turnPole(dt)
     let polar = 0
-    const starlightOn = skyStarlightNight.value > 0
     if (!auroraAllowed) {
       auroraOut = 0
       auroraLit = 0
@@ -1891,8 +1891,7 @@ export function createEnvironment(
       sunColor.setRGB(cachedSunlight[0] * k, cachedSunlight[1] * k, cachedSunlight[2] * k, THREE.LinearSRGBColorSpace)
       light.position.copy(sunDirection).multiplyScalar(500)
     } else if (starlightOn) {
-      // Shadowless stylized night key at raking 19 deg elevation, cross-lit from sun.azimuth
-      // with a gentle nocturnal drift so ridges and cliffs sculpt cleanly on every world (#659, #808).
+      // Keep the direction used to shade the slopes and to sweep the land shadow identical.
       starlightKeyDirection(P.sunAzimuth.value, hour, nightKeyDirScratch)
       lightDirection.set(nightKeyDirScratch[0], nightKeyDirScratch[1], nightKeyDirScratch[2])
       starlightKeyColor(moon, starBrightness, nightRefExp, sunNightSkyFill.value, starKeyScratch)
@@ -2134,7 +2133,7 @@ export function createEnvironment(
       : 1
     const fireHemiScale = fireClearBoost * fireStormFill
     if (starlightOn) {
-      // Calibrate the shadowless starlight key to liveExposure during twilight/night so a bright
+      // Calibrate the moonlight key to liveExposure during twilight/night so a bright
       // pre-dawn or post-dusk horizon pulling exposure down never crushes 3D terrain relief (#696).
       if (moon > 0) {
         starlightKeyColor(moon, starBrightness, Math.max(liveExposure, 0.25), sunNightSkyFill.value, starKeyScratch)
@@ -2641,7 +2640,11 @@ export function createEnvironment(
     // has the shade swept for it. It comes in again with the far world's light, and never from quite nothing: the far ground is
     // swept in the long frame the hold ends in, not in the driver's first.
     const shaded = !crossing ? 1 : crossing.held ? 0 : Math.max(crossing.shown, 1e-6)
-    terrainShade.cast(lightDirection, starlightOn && moon > 0 ? 0 : lightHandover(sun[1]) * shaded * (moon <= 0 ? ecl.shadowScale : 1), snapLandShadow)
+    // Let terrain interrupt the night key as it rises. The land map is sampled
+    // independently of the sleeping cascades in QualitySunShadow (#1844).
+    // Leave some reflected light on the lee slope under the dimmer night sky.
+    const castShare = starlightOn && moon > 0 ? moon * 0.68 : lightHandover(sun[1])
+    terrainShade.cast(lightDirection, castShare * shaded * (moon <= 0 ? ecl.shadowScale : 1), snapLandShadow)
     snapLandShadow = false
     const stabilize = lowSunShadow.value && moon <= 0
     const restoreBias = csm?.stabilizeSun && !stabilize
@@ -2652,12 +2655,17 @@ export function createEnvironment(
     if (sf !== lastShadowFloor) { lastShadowFloor = sf; cachedSinShadowFloor = Math.sin(THREE.MathUtils.degToRad(sf * 2)) }
     const grazing = stabilize ? 1 - smoothstep(0, cachedSinShadowFloor, sun[1]) : 0
     const shadowRad = shadowSoftness.value
-    const shadowInt = shadowStrength.value * horizonFade * (moon <= 0 ? ecl.shadowScale : 1)
+    // The land map has no ceiling above a carved floor. Inside a desktop cave
+    // the prewarmed cascades see the actual roof and its openings (#1857).
+    // A solid roof blocks the entire key, even when outdoor shadows are softer.
+    const roof = starlightOn && moon > 0 && shadowsPrefEnabled && resolvedQualityProfile() === 'desktop'
+      && _terrain.isInsideCavernAt?.(camPos.x, camPos.y, camPos.z)
+    const shadowInt = roof ? 1 : shadowStrength.value * horizonFade * (moon <= 0 ? ecl.shadowScale : 1)
     const wantShadows = shouldRenderSunShadows(shadowsPrefEnabled, shadowInt)
     light.shadow.radius = shadowRad
     light.shadow.intensity = shadowInt
     if (csm) {
-      // Skip all CSM depth-pass renders and fragment PCF lookups at night when shadows are off
+      // Skip CSM depth draws and filtered lookups outdoors under starlight
       // (zero shader recompiles, #408, #808). Restores cleanly on sunrise via resetCadence().
       // A draw that only builds shaders still makes them (castForPreparation).
       drawShadowMaps(wantShadows || preparingShadows())

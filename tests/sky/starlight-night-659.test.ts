@@ -122,9 +122,8 @@ describe('uniform starlight night and monotonic twilight handover (issue #659)',
     // The night level is the owner's to tune (0.25 since 15 December 2026, #715): not pinned here.
     expect(skyStarlightBrightness.def.default).toBeGreaterThan(0)
     expect(Math.hypot(NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z)).toBeCloseTo(1, 6)
-    // #808 lowered the raking key to 19 deg (sin ~0.326) for crisp nocturnal cliff/snow relief.
-    expect(NIGHT_SKY_DIR_Y).toBeGreaterThan(0.25)
-    expect(NIGHT_SKY_DIR_Y).toBeLessThan(0.45)
+    // A horizontal component is needed to distinguish opposite slopes.
+    expect(Math.hypot(NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Z)).toBeGreaterThan(0)
   })
 
   it('reproduces the legacy -2.6 deg blackout trough when off and eliminates it across worlds when on', () => {
@@ -142,7 +141,7 @@ describe('uniform starlight night and monotonic twilight handover (issue #659)',
         // Calibrated moody starry night in ~0.45..0.55 range.
         expect(night15.exposed, `${planet} night exposed`).toBeGreaterThanOrEqual(0.45)
         expect(night15.exposed, `${planet} night exposed`).toBeLessThanOrEqual(0.56)
-        // Non-zero directional key for 3D terrain relief (~50% of night budget) with zero night shadows.
+        // The key lights open ground while the shadow cascades sleep.
         const nightDirectShare = (night15.exposure * night15.directGround) / night15.exposed
         expect(nightDirectShare, `${planet} 3D key share`).toBeGreaterThan(STARLIGHT_KEY_SHARE * 0.75)
         expect(nightDirectShare, `${planet} 3D key share`).toBeLessThan(STARLIGHT_KEY_SHARE * 1.25)

@@ -1,9 +1,8 @@
 /**
  * Uniform starlight night and monotonic dusk/dawn handover (issues #659, #808).
  *
- * Replaces variable moonlight (`brightest` moon lottery) with shadowless stylized starlight:
- * a raking 19 deg directional key (decoupled from real moons, cross-lit from `sun.azimuth`
- * with a gentle ~35 deg nocturnal drift) paired with deep nocturnal indigo hemisphere fill.
+ * The moonlight key (#1844) drifts across the hills with the local hour. Keep it
+ * independent of the number and phase of visible moons so every night is driveable.
  *
  * Strictly preserves #415's black directional-light swap window (-0.0403 to -0.045): the
  * starlight key starts from 0 only below `MOON_RISE` (-0.045), after sunlight has hit 0.
@@ -13,22 +12,22 @@
 import { luminance, smoothstep, type RGB, type Vec3 } from './skyMath'
 
 const DEG_TO_RAD = Math.PI / 180
-/** Raking night key elevation (19 deg) to carve crisp 3D relief across ridges and cliffs without cast shadows (#808). */
-export const NIGHT_KEY_ELEVATION_DEG = 19
+/** Low enough for a ridge to throw its shadow across roughly twice its height. */
+export const NIGHT_KEY_ELEVATION_DEG = 25
 export const NIGHT_SKY_DIR_Y = Math.sin(NIGHT_KEY_ELEVATION_DEG * DEG_TO_RAD)
 const NIGHT_SKY_DIR_H = Math.cos(NIGHT_KEY_ELEVATION_DEG * DEG_TO_RAD)
 /** Cross-light azimuth offset relative to the world's solar azimuth, plus slow nocturnal sweep amplitude (deg). */
-export const NIGHT_KEY_AZIMUTH_OFFSET_DEG = 125
+export const NIGHT_KEY_AZIMUTH_OFFSET_DEG = 82
 export const NIGHT_KEY_DRIFT_HALF_DEG = 17.5
 
 const DEFAULT_AZIMUTH_RAD = NIGHT_KEY_AZIMUTH_OFFSET_DEG * DEG_TO_RAD
-/** Default unit starlight key direction (19 deg elevation, azimuth 125 deg at midnight). */
+/** Default unit starlight key direction at midnight for a zero solar azimuth. */
 export const NIGHT_SKY_DIR_X = Math.cos(DEFAULT_AZIMUTH_RAD) * NIGHT_SKY_DIR_H
 export const NIGHT_SKY_DIR_Z = Math.sin(DEFAULT_AZIMUTH_RAD) * NIGHT_SKY_DIR_H
 
 /**
- * Deterministic unit direction for the shadowless stylized night key (#808).
- * Anchored 125 deg across from `sunAzimuthDeg` with a smooth, 24 h periodic ±17.5 deg
+ * Deterministic unit direction for the moonlight key.
+ * Offset from `sunAzimuthDeg` with a smooth, 24 h periodic ±17.5 deg
  * (~35 deg total) drift from dusk (18 h) through midnight (0 h) to dawn (6 h).
  */
 export function starlightKeyDirection(sunAzimuthDeg: number, hour: number, out: Vec3 = [0, 0, 0]): Vec3 {
@@ -42,8 +41,8 @@ export function starlightKeyDirection(sunAzimuthDeg: number, hour: number, out: 
   return out
 }
 
-/** Crisp silver-white directional starlight key tint for sunlit-style nocturnal relief (#808). */
-export const STARLIGHT_KEY_TINT: Readonly<RGB> = [0.82, 0.88, 1.0]
+/** Silver-blue cross-light on the ridges (#1844). */
+export const STARLIGHT_KEY_TINT: Readonly<RGB> = [0.69, 0.82, 1.0]
 /** Deep nocturnal indigo hemisphere fill tint for cool shadow separation (#808). */
 export const STARLIGHT_AMBIENT_TINT: Readonly<RGB> = [0.26, 0.36, 0.62]
 /** Reduced night hemisphere ground-bounce share so shadows stay grounded instead of flat (#808). */
@@ -72,12 +71,10 @@ export const STARLIGHT_AMBIENT_LUM = luminance(STARLIGHT_AMBIENT_TINT as RGB)
 
 /**
  * Calibrated exposed ground luminance at full starry night (`sky.starlightBrightness = 1`).
- * Lands cleanly in the owner's locked ~0.45..0.55 range while dedicating 78% of flat-ground
- * irradiance to the raking directional key (~3.6:1 key-to-fill on level ground, ~10:1 on
- * slopes) so mountains, snow drifts, craters, and vehicles sculpt crisply with zero shadows.
+ * Changing elevation or key share redistributes the same exposed light between
+ * the key and the fill on open, level ground. A ridge can interrupt the key.
  */
 export const STARLIGHT_EXPOSED_TARGET = 0.50
-/** Dominant directional key share (78% key / 22% indigo sky fill) for strong 3D nocturnal relief (#808). */
 export const STARLIGHT_KEY_SHARE = 0.78
 /** Reference `sun.nightSkyFill` on ordinary worlds (Obsidian raises it for black glass). */
 const DEFAULT_NIGHT_SKY_FILL = 0.38
@@ -91,7 +88,7 @@ export function starlightAlbedoScale(nightSkyFill: number): number {
 }
 
 /**
- * Linear RGB of the shadowless stylized starlight key at night.
+ * Linear RGB of the moonlight key.
  * Returns exact `[0, 0, 0]` whenever `moon <= 0` (`sunY >= MOON_RISE = -0.045`), preserving
  * #415's black directional-light swap window.
  */
@@ -151,7 +148,7 @@ export function starlightAmbientFill(
   const targetExposed = baseTarget * sunsetLift
   const gap = targetExposed - Math.max(0, naturalExposed)
   // Scale the C-infinity smoothing knee with brightness so moody low night levels (0.25) do not
-  // inflate ambient fill and flatten the 78/22 key-to-fill contrast ratio (#808).
+  // inflate ambient fill and flatten the key-to-fill contrast.
   const knee = TWILIGHT_KNEE * Math.min(1, Math.max(0.15, brightness))
   const deficit = 0.5 * (gap + Math.sqrt(gap * gap + knee * knee))
   const addedExposed = deficit * twilight

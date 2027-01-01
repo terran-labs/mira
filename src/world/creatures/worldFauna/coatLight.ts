@@ -14,7 +14,7 @@
  * a coat as they light anything, a brown coat stays brown, blue and green paint keep their colour, at night a white
  * bear turns green under a green aurora, and under water a coat is as blue as the bed below it.
  *
- * AT NIGHT. The night has one low light that casts no shadow, and a dim fill (starlightNight.ts). Level snow takes both.
+ * AT NIGHT. The night has one low light and a dim fill (starlightNight.ts). Level snow takes both.
  * A flank turned from that light had only the fill, a seventh of what the snow has, so a polar bear stood nearly black
  * on pale snow. Snow and earth throw their light back up at what stands on them, as they do for a tree's far side
  * (#1056, #1117), so an animal takes that light too, times its own colour, on the side away from the moon. The moonlit
@@ -67,7 +67,9 @@ const nightU: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => skyAcces
 /** All the night light level ground has, the fill included, as a share of its one low light. */
 const LEVEL = NIGHT_SKY_DIR_Y / STARLIGHT_KEY_SHARE
 /** The most of it that comes back to an upright surface, how much more to one that leans over the ground, and the share lost where it is turned right away. */
-const MOST = .84, BENEATH = .1, SHADOWED = .6
+// With the higher key (#1844), the back catches more direct light. Keep
+// reflected snow light on the downward-facing flank so the back stays dimmer than snow.
+const MOST = .8, BENEATH = .18, SHADOWED = .6
 /** The level part of the direction that light comes from. */
 const LEVELWARD = Math.sqrt(1 - NIGHT_SKY_DIR_Y ** 2)
 
