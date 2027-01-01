@@ -11,7 +11,7 @@ Follow the [release protocol](../../../ops/RELEASE.md) for checks by stage, live
 
 ## One managed live preview
 
-Keep one managed Tailscale HTTPS preview throughout Mira work. Track the latest verified accepted candidate on top of live beta. Use the verified beta when no candidate is ahead. Never put unreviewed work on it. Keep it through handoffs. Use matched captures for design alternatives.
+Keep one primary Tailscale HTTPS preview (`mira-live`, port `32821`) throughout Mira work. Never start separate isolated WIP preview ports or services (`mira-*-wip`). When no features await owner playtest, track the latest verified accepted candidate on top of live beta (or live beta when no candidate is ahead). When interactive or playtestable features await owner feedback or approval, merge them together on top of live beta inside the local detached playtest worktree (`/Users/vtn/dev/Syn3h-wt/mira-live-playtest`), build on Nexus, and serve that build from `mira-live` without ever pushing the detached worktree to any `release/beta-*` branch (so `beta.mira.cc` stays strictly approved-only). Always verify playtestable work live in `mira-live` and include the verified live link on the approval Question Card rather than asking from screenshots alone. Keep the service through handoffs and use matched captures alongside the link for visual inspection.
 
 Read the `paseo-preview` skill first. Reuse the managed service. Stop superseded Mira previews through the broker and retire their entries with `remove_artifact` before switching. Use `paseo-preview.mjs stop` for obsolete services. If the service uses a target file, store the absolute worktree path as plain text locally, never a symlink. Preserve other projects' services and owner holds.
 
